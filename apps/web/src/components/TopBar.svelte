@@ -91,7 +91,11 @@
   <div class="end">
     <button class="status-control" data-layout-opener onclick={(e) => ui.open('layout', e.currentTarget)}>Layout</button>
     <span class="wallet"><span class="visually-hidden">Money: </span>{v.money}</span>
-    <button class="pause" aria-label="{v.look.title} (pause screen){v.unseen ? `, ${v.unseen} new` : ''}" onclick={() => ui.openPause()}>
+    <button
+      class="pause"
+      aria-label="{v.look.title} (pause screen){v.unseen ? `, ${v.unseen} new` : ''}"
+      onclick={(e) => ui.openPause('home', e.currentTarget)}
+    >
       <svg
         width="18"
         height="18"
@@ -272,12 +276,19 @@
       order: 3;
       width: 100%;
     }
-    .pause-label {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
+    .pause {
+      padding-inline: 0.65rem;
+      gap: 0.3rem;
+      font-size: var(--t-sm);
+    }
+  }
+  @media (max-width: 520px) {
+    .when {
+      flex-direction: column;
+      gap: 0;
+    }
+    .day {
+      font-size: var(--t-xs);
     }
   }
 </style>

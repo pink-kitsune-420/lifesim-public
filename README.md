@@ -152,8 +152,8 @@ world; **Customize character** takes you to the full setup. Existing lives are l
 it, earlier lines scroll inside it and its choices stay on screen, at both widths. Conversations still take the screen.
 
 **The pause screen, dressed by the setting.** The button at the top right opens everything that isn't the scene: Me,
-Goals, People, Journal, Money, Jobs and Settings, with what's new first (rent due soon, goals not yet set) and a count
-on the button. Its look and the sections' names come from the setting mod (`api.look`): in Linden City and Harrow Bay it
+Goals, People, Journal, Money, Jobs and Settings, followed by what’s new (rent due soon, goals not yet set). The button shows the setting’s menu name and an unread count.
+Returning from a section brings keyboard focus back to the tile or update that opened it. Its look and the sections' names come from the setting mod (`api.look`): in Linden City and Harrow Bay it
 is a phone and People are Contacts; a period setting could make it a satchel with a Diary and a Purse. Mods fill its
 sections through slots (`SLOTS.me`, `goals`, `money`, `jobs`, `notes`, `settings`). Every feature is within two clicks
 of the scene at both widths (`e2e/features.spec.ts`).

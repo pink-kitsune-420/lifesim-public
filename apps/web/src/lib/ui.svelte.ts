@@ -1,6 +1,8 @@
 // What is open on the play screen (M14): at most one small panel (Act, a person, the place, a need) and the pause
 // screen. Display state only: never saved with the world.
 
+import { tick } from 'svelte';
+
 export type PopKind = 'act' | 'person' | 'place' | 'need' | 'keys' | 'stats' | 'layout';
 
 export interface Anchor {
@@ -51,8 +53,14 @@ class Ui {
       this.pause = active ? entry.pause : null;
       this.pop = active ? entry.pop : null;
       this.returning = false;
-      if (!this.depth && this.opener?.isConnected) this.opener.focus({ preventScroll: true });
-      if (!this.depth) this.opener = null;
+      if (!this.depth) {
+        const opener = this.opener;
+        this.opener = null;
+        // Wait for the native pause dialog to release the world before returning focus.
+        void tick().then(() => {
+          if (!this.depth && opener?.isConnected) opener.focus({ preventScroll: true });
+        });
+      }
     };
     window.addEventListener('popstate', restore);
     return () => {
@@ -99,8 +107,10 @@ class Ui {
     if (this.pop) this.back(this.depth);
   }
 
-  openPause(section = 'home') {
-    if (!this.depth) this.opener = document.activeElement as HTMLElement | null;
+  openPause(section = 'home', from?: HTMLElement) {
+    if (!this.depth) this.opener = from ?? (document.activeElement as HTMLElement | null);
+    // Touch browsers can activate a button without focusing it. Preserve the same return path.
+    if (this.pause) from?.focus({ preventScroll: true });
     this.push(null, section);
   }
 

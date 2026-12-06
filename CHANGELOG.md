@@ -64,6 +64,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Show upcoming payments and monthly income and spending by category (T-1905)
 - Set credit limits and loan terms from payment history (T-1906)
 - Improve mobile play with a compact action dock, scroll-preserving travel and browser Back, and a one-tap start in the selected world. (T-2001)
+- Show the Phone name on small screens, fit its destinations in landscape, and return keyboard focus to the selected tile or update. (T-2303)
 
 ### Changed
 - Imported packs can add character actions with their own writing. The modding guide includes a dance example. (T-2004)

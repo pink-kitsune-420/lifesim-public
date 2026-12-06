@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cycleDialogTab } from '../lib/dialog-tab';
   import { onMount, type Snippet } from 'svelte';
   import { ui } from '../lib/ui.svelte';
 
@@ -89,8 +90,10 @@
   style={place || undefined}
   style:--keyboard-inset={keyboardInset + 'px'}
   style:--sheet-height={visibleHeight ? visibleHeight * 0.88 + 'px' : undefined}
+  aria-modal="true"
   role="dialog"
   aria-label={label}
+  use:cycleDialogTab
   bind:this={box}
 >
   <div class="head">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { cycleDialogTab } from '../lib/dialog-tab';
   import { ui } from '../lib/ui.svelte';
   import { SLOTS } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
@@ -59,31 +60,13 @@
       if (ui.pop?.kind === 'layout' || ui.pop?.kind === 'keys') return;
       if (!node.contains(e.target as Node)) enter();
     };
-    const tab = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
-      const buttons = Array.from(node.querySelectorAll<HTMLElement>('button:enabled,input:enabled,summary,[tabindex="0"]')).filter((el) =>
-        el.checkVisibility(),
-      );
-      const first = buttons[0],
-        last = buttons.at(-1);
-      if (
-        !first ||
-        (e.shiftKey && (document.activeElement === node || document.activeElement === first)) ||
-        (!e.shiftKey && document.activeElement === last)
-      ) {
-        e.preventDefault();
-        (e.shiftKey ? last : first)?.focus();
-      }
-    };
     enter();
     document.addEventListener('focusin', contain);
-    node.addEventListener('keydown', tab);
     return {
       destroy() {
         viewport?.removeEventListener('resize', size);
         viewport?.removeEventListener('scroll', size);
         document.removeEventListener('focusin', contain);
-        node.removeEventListener('keydown', tab);
         const opener = original instanceof HTMLElement && original.isConnected && original !== document.body ? original : null;
         const face = speaker ? document.querySelector<HTMLElement>('[data-character="' + CSS.escape(speaker) + '"]') : null;
         queueMicrotask(() => (opener ?? face ?? document.querySelector<HTMLElement>('.dock .act'))?.focus({ preventScroll: true }));
@@ -101,6 +84,7 @@
       aria-modal="true"
       aria-label={panels[0]!.title ?? 'Dialog'}
       tabindex="-1"
+      use:cycleDialogTab
       use:focusDialog
       use:follow
     >
