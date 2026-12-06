@@ -6,7 +6,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.10.0-alpha.1] - 2026-12-06
+
 ### Added
+
+- A local playtest recorder for gameplay input, dialogue, model responses and world events (T-2201).
 
 - A café break with a chosen companion, interior viewpoints, and room illustrations supplied by the host.
 - Visible need summaries, a Stats control, and personal desktop and phone layouts with declarative mod presets.
@@ -64,7 +68,28 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Show upcoming payments and monthly income and spending by category (T-1905)
 - Set credit limits and loan terms from payment history (T-1906)
 - Improve mobile play with a compact action dock, scroll-preserving travel and browser Back, and a one-tap start in the selected world. (T-2001)
+- Start at Bean & Bloom, choose your words, revisit a remembered sketch and commit to shared activities with the person you approached. (T-2202)
+- Start talking directly from a resident in the scene or Act → People. Inspect opens their other actions without advancing time. (T-2203)
+- Choose illustrated activities in the scene and pick who joins, or start directly with the current conversation partner. Price and time are visible before you choose. (T-2204)
+- Shared activities live in All actions and the dock, keep the current conversation partner, and support per-device layouts, pins, and activity packs. (T-2301)
+- The action dock pairs solo and shared choices, uses the same controls for both, and opens local activity categories directly. (T-2302)
 - Show the Phone name on small screens, fit its destinations in landscape, and return keyboard focus to the selected tile or update. (T-2303)
+- Play American checkers at the café, resume forced jumps and hear a resident remember the result (T-2401)
+- Import, preview, edit and exchange versioned board games (T-2402)
+- Play and author illustrated storylets with choices and puzzle endings (T-2403)
+- Play chess against a resident or a second seat and install interchangeable piece sets (T-2404)
+- Invite and reconnect a guest seat (T-2405)
+- Install and play a bounded custom repair activity (T-2406)
+- Confirm a guest match across independent Internet connections (T-2407)
+- Practice chess and checkers solo and earn board-game skill (T-2408)
+- Audit and polish game navigation on desktop and mobile (T-2409)
+- Café practice shortcuts, resident chess and checkers table talk, and separate desktop and phone layout previews with Apply, Cancel and an importable Travel notes panel (T-2501).
+- Resident board-game styles and rematch memories, optional move explanations for solo hints, and a title-screen shortcut to the unfinished match (T-2502).
+- Residents pause before reacting to meaningful board moves. Their dialogue draws on character voice, game experience and the actual position, with authored replies available offline (T-2503).
+- A compact phone board shows the latest moves and expands into full move history. Players can send messages to resident opponents and keep playing while they answer (T-2504).
+- When a local model runs out of room during table chat, residents finish at the last complete sentence or use a written reply (T-2505).
+- Resident action menus include shared activities and unavailable choices. Board opponents pause between turns, and players can resign and leave in one action (T-2506).
+- Show the alpha version at launch and highlight the café start. Package the web game and Linux desktop app with a player guide, license notices and SHA-256 checksums (T-2507).
 
 ### Changed
 - Imported packs can add character actions with their own writing. The modding guide includes a dance example. (T-2004)
@@ -90,6 +115,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Keep keyboard focus inside Talk and restore it on exit (B-020)
 - Reuse the speaker portrait in the conversation header (B-021)
 - Check imported portraits and place art in both distribution modes (B-022)
+- Offline conversations quote the cheapest pastry on the current menu. (B-023)
+- Leaving a conversation waits for the committed turn to save before returning to the scene. (B-024)
+- Destination searches let the player inspect a fare before activating a route. (B-025)
+- Urgent meal shortcuts include affordable food served at the venue. (B-026)
+- Imported board opens before its save slot is durable (B-028)
+- Postcard keyboard test can send the second move before the first is saved (B-030)
+- Guest invitations can lose their rules version when shared (B-029)
+- Idle guest refreshes replace touch targets and can delay a tapped move (B-031)
 
 ## [0.9.0] - 2026-12-04 (M8)
 

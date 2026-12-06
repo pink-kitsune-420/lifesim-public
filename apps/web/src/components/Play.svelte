@@ -1,12 +1,15 @@
 <script lang="ts">
+  import { observer } from '../lib/observer.svelte';
   import { onMount } from 'svelte';
-  import { buildMenu, SLOTS } from '@lifesim/engine';
-  import { MENU_ORDER } from '@lifesim/bundled';
+  import { SLOTS } from '@lifesim/engine';
+  import { actionView } from '../lib/shortcuts';
+  import { workspace } from '../lib/workspace.svelte';
   import { commandFor } from '../lib/keys';
   import { ui } from '../lib/ui.svelte';
   import KeysPop from './KeysPop.svelte';
   import { artTick } from '../lib/art-queue';
   import { session } from '../lib/session.svelte';
+  import ActivityPop from './ActivityPop.svelte';
   import ActPop from './ActPop.svelte';
   import Dialog from './Dialog.svelte';
   import Dock from './Dock.svelte';
@@ -20,15 +23,14 @@
   // The play screen (M14, mockup version 2): one column at every width. A top bar, the scene, and an action bar;
   // small panels open where you click, and everything else is on the pause screen.
 
-  const now = $derived.by(() => {
+  const view = $derived.by(() => {
     session.version;
-    const g = session.game!;
-    return buildMenu(
-      g.options().filter((o) => o.listed),
-      MENU_ORDER,
-    ).now;
+    return actionView(session.game!, session.pins, workspace.activities);
   });
-
+  const dock = $derived(view.shortcuts.slice(0, ui.narrow ? (view.shortcuts.some((s) => 'activity' in s) && view.solo.length ? 2 : 1) : 3));
+  const sceneActivities = $derived(
+    workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
+  );
   onMount(() => ui.bindHistory());
 
   // Pictures in the background (T-1506): queued when the game starts and whenever you move.
@@ -45,15 +47,15 @@
     const dialog = g.panels(SLOTS.dialog, { viewer: g.world.playerId });
     const card = dialog.length > 0 && dialog.every((p) => p.card);
     const cmd = commandFor(e, { pop: !!ui.pop, pause: !!ui.pause, card, talk: dialog.length > 0 && !card });
-    if (!cmd) return;
+    if (!cmd || ((session.dialogWrites || session.dialogSaveFailed) && cmd.kind !== 'help')) return;
+    observer.record('shortcut', cmd);
     e.preventDefault();
     if (cmd.kind === 'act') ui.open('act', document.querySelector<HTMLElement>('.dock .act'));
     else if (cmd.kind === 'pause') ui.openPause();
     else if (cmd.kind === 'help') ui.open('keys', null);
     else if (g.pending) return;
     else if (cmd.kind === 'now') {
-      const o = now[cmd.n - 1];
-      if (o?.enabled) void session.perform(o.key);
+      document.querySelector<HTMLButtonElement>(`.dock [aria-keyshortcuts="${cmd.n}"]:enabled`)?.click();
     } else {
       const a = dialog.flatMap((p) => p.blocks.flatMap((b) => (b.type === 'actions' ? b.actions : [])))[cmd.n - 1];
       if (a?.enabled) void session.perform(a.key, undefined, a.invited);
@@ -66,14 +68,19 @@
 <div class="play">
   <TopBar />
   <main class="stage">
-    <Scene />
+    <Scene activities={sceneActivities} />
   </main>
-  <Dock {now} />
+  <Dock shortcuts={dock} />
 
-  {#if ui.pop?.kind === 'act'}
-    <ActPop {now} />
+  {#if ui.pop?.kind === 'act' || ui.pop?.fromAct}
+    <div hidden={ui.pop?.kind !== 'act'}>
+      <ActPop options={view.options} tree={view.tree} activities={view.activities} solo={view.localChoices} />
+    </div>
+  {/if}
+  {#if ui.pop?.kind === 'activity'}
+    {#key ui.pop.id}<ActivityPop activity={view.activities.find((a) => a.id === ui.pop?.id)} />{/key}
   {:else if ui.pop?.kind === 'person' && ui.pop.id}
-    {#key ui.pop.id}<PersonPop id={ui.pop.id} />{/key}
+    {#key ui.pop.id}<PersonPop id={ui.pop.id} tree={view.tree} activities={view.activities} options={view.options} />{/key}
   {:else if ui.pop?.kind === 'place'}
     <PlacePop />
   {:else if ui.pop?.kind === 'need' && ui.pop.id}

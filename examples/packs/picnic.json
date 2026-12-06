@@ -1,0 +1,23 @@
+{
+  "format": "lifesim-pack",
+  "id": "picnic",
+  "name": "Picnic basket",
+  "version": "1.0.0",
+  "actions": [
+    {
+      "id": "picnic.lunch",
+      "category": "Social",
+      "label": "Share a picnic",
+      "minutes": 10,
+      "outcome": "You and {name} split a picnic basket.",
+      "shared": { "places": ["park", "cafe", "quay"], "price": 2, "icon": "🧺" }
+    }
+  ],
+  "layout": {
+    "version": 1,
+    "panels": [],
+    "presets": [
+      { "id": "picnic.outdoors", "label": "Picnic in the scene", "activities": "scene", "panels": [{ "id": "life.scene" }, { "id": "life.people" }] }
+    ]
+  }
+}

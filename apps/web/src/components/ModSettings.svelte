@@ -23,7 +23,7 @@
 </script>
 
 {#if groups.length}
-  <div class="settings">
+  <div class="settings" data-observer-private>
     {#each groups as g (g.id)}
       <fieldset>
         <legend>{g.name}</legend>

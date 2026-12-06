@@ -46,6 +46,10 @@ export function previewAvatar(game: Game, id: string) {
   return game.avatarOf(id) ?? (gallery?.appearances?.[id] && gallery.appearances[id] !== signature ? undefined : image(gallery?.people[id]));
 }
 
+export function activityPicture(game: Game, key: string) {
+  if (!session.hidePictures) return image(imagesFor(worldOf(game))?.events?.[key]) ?? eventFallback(key);
+}
+
 export function eventPicture(game: Game) {
   const story = activeStory(game);
   if (!story || session.hidePictures) return;
@@ -53,7 +57,6 @@ export function eventPicture(game: Game) {
   if (!visual) return;
   const world = worldOf(game),
     place = game.player.location;
-  const gallery = imagesFor(world);
   const companion = visual === 'companions' && story.with ? game.world.characters[story.with] : undefined;
   const activity = visual === 'leak' ? 'leak' : (story.vars.activity ?? 'visit');
   const { band } = sceneMoment(game, place, true);
@@ -76,7 +79,7 @@ export function eventPicture(game: Game) {
     activity,
     who,
     portrait,
-    asset: image(gallery?.events?.[activity]) ?? eventFallback(activity),
+    asset: activityPicture(game, activity),
     label:
       activity === 'leak'
         ? 'Water spraying from a broken pipe'

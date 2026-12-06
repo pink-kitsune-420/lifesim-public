@@ -29,6 +29,7 @@ import {
   type ModApi,
   type ModDefinition,
   type Panel,
+  type ScenarioDef,
 } from '@lifesim/engine';
 import { moveHome } from '@lifesim/mod-home';
 import type { BillDef, PaymentSource } from '@lifesim/mod-bank';
@@ -608,12 +609,13 @@ export const city: ModDefinition = {
       colors: { bg: '#1d212a', ink: '#ebe6dc', muted: '#9aa3b2', tile: '#2c323f', line: '#3a4152', accent: '#f0a43a' },
     });
 
-    api.scenario({
+    const firstMorning: ScenarioDef = {
       id: 'city.new-in-town',
       label: 'New in town',
       description: `You've just moved to Linden City with a suitcase, your savings and no job. Rent is ${money(RENT)} a week, due Mondays. The first week is paid.`,
       tags: ['modern', 'realistic', 'city'],
       setup({ game, player }) {
+        const cafe = game.world.scenario === 'city.cafe-visit';
         const t0 = hm(7, 30);
         game.emit('time.advance', { to: t0 });
         for (const d of DISTRICTS) game.emit('district.add', { district: d });
@@ -629,7 +631,7 @@ export const city: ModDefinition = {
           age: player.age,
           isPlayer: true,
           lod: 'full',
-          location: PLAYER_HOME,
+          location: cafe ? 'oldtown.cafe' : PLAYER_HOME,
           homeId: PLAYER_HOME,
           stats: {
             ...needs,
@@ -674,12 +676,22 @@ export const city: ModDefinition = {
         const cash = money(game.stat(me.id, MONEY));
         game.remember(me.id, [], `Moved into Linden Street 12, flat 4B, with ${cash} and no job.`, { kind: 'life', salience: 7 });
         game.narrate(
-          'Your first morning in Linden City. Boxes in the hall, a mattress on the floor, sun through curtains that came with the flat. ' +
-            `You have ${cash}, two bags of groceries and a week until rent is due. Time to find work, and maybe a few people to know.`,
+          cafe
+            ? 'At Bean & Bloom a barista wipes the counter. A streak of paint runs across her fingers. Your boxes can wait at the flat.'
+            : 'Your first morning in Linden City. Boxes in the hall, a mattress on the floor, sun through curtains that came with the flat. ' +
+                `You have ${cash}, two bags of groceries and a week until rent is due. Time to find work, and maybe a few people to know.`,
           'scene',
         );
         if (bg?.intro) game.narrate(bg.intro, 'scene');
       },
+    };
+    api.scenario(firstMorning);
+    api.scenario({
+      ...firstMorning,
+      id: 'city.cafe-visit',
+      label: 'Morning at Bean & Bloom',
+      quickStart: 'Start at Bean & Bloom',
+      description: 'Your boxes are unpacked enough. Begin your first morning at the café in Old Town.',
     });
   },
 };

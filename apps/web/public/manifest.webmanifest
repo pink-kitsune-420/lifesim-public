@@ -1,6 +1,6 @@
 {
-  "name": "lifesim",
-  "short_name": "lifesim",
+  "name": "LifeSim",
+  "short_name": "LifeSim",
   "description": "A text-based life sim: live a life, one hour at a time.",
   "start_url": "./",
   "scope": "./",

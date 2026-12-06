@@ -75,6 +75,22 @@ button {
   cursor: pointer;
 }
 
+.panel-controls :where(button) {
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  color: var(--paper);
+  font-size: var(--t-sm);
+}
+.panel-controls :where(button):hover:enabled {
+  border-color: var(--sodium);
+}
+.panel-controls :where(button):disabled {
+  opacity: 0.6;
+}
 button:disabled {
   cursor: not-allowed;
 }

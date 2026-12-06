@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { type Snippet, tick } from 'svelte';
-  import { SLOTS, type LayoutPreset, type PanelPlacement } from '@lifesim/engine';
+  import { type Snippet, tick, untrack, onDestroy } from 'svelte';
+  import { placement, SLOTS, type LayoutPreset, type PanelPlacement } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { workspace as ws } from '../lib/workspace.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -32,7 +32,8 @@
         .filter((p) => p.version === 1 && Array.isArray(p.panels)) ?? []
     );
   });
-  const opened = $derived(panels.filter((p) => p.open));
+  let preview = $state<PanelPlacement | null>(null);
+  const opened = $derived(panels.filter((p) => p.open).map((p) => (preview?.id === p.id ? preview : p)));
   const compact = $derived(ui.narrow && opened.map((p) => p.id).join(',') === 'life.scene,life.people');
   const reading = $derived(
     !ui.narrow && opened[0]?.id === 'life.scene' && opened[1]?.id === 'life.people' && opened.length <= 3 && opened.every((p) => !p.floating),
@@ -41,12 +42,36 @@
     selected = $state('life.scene'),
     area: HTMLElement;
   const current = $derived(panels.find((p) => p.id === selected) ?? panels[0]!);
+  let preset = $state(''),
+    arranging = $state(false);
+  const presetDescription = $derived(
+    preset === 'default'
+      ? 'Scene and People, with Stats open on desktop.'
+      : preset === 'reading'
+        ? 'Read the scene alongside People. Stats stays tucked away.'
+        : preset === 'stats'
+          ? 'Stats comes first, followed by Scene and People.'
+          : '',
+  );
+  $effect.pre(() => {
+    const active = ui.pop?.kind === 'layout',
+      mode = ws.mode;
+    untrack(() => {
+      if (active) {
+        ws.beginEdit(mode);
+        name = '';
+        preset = '';
+        arranging = !!document.activeElement?.closest('.window');
+      } else ws.cancelEdit();
+    });
+  });
+  onDestroy(() => ws.cancelEdit());
   function restoreFocus() {
     tick().then(() => document.querySelector<HTMLElement>('.status-control[aria-expanded]')?.focus());
   }
   let moved = false;
   function drag(e: PointerEvent, p: PanelPlacement, resize = false) {
-    if (e.button !== 0 || ui.narrow) return;
+    if (e.button !== 0 || !e.isPrimary || ui.narrow) return;
     const target = e.currentTarget as HTMLElement,
       bounds = area.getBoundingClientRect(),
       sx = e.clientX,
@@ -54,15 +79,24 @@
     moved = false;
     target.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       const x = ((ev.clientX - sx) * 100) / bounds.width,
         y = ((ev.clientY - sy) * 100) / bounds.height;
       moved ||= Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 4;
-      ws.update(p.id, resize ? { width: p.width + x, height: p.height + y } : { x: p.x + x, y: p.y + y });
+      if (moved) preview = placement(p.id, { ...p, ...(resize ? { width: p.width + x, height: p.height + y } : { x: p.x + x, y: p.y + y }) });
     };
-    const end = () => {
+    const mode = ws.mode;
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (ev.type === 'pointerup' && ws.mode === mode && preview) ws.update(p.id, preview);
+      preview = null;
+      target.removeEventListener('pointerup', end);
+      target.removeEventListener('pointercancel', end);
       target.removeEventListener('pointermove', move);
       target.removeEventListener('lostpointercapture', end);
     };
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
     target.addEventListener('pointermove', move);
     target.addEventListener('lostpointercapture', end);
   }
@@ -117,7 +151,7 @@
       {#if p.id === 'life.scene'}{@render scene()}
       {:else if p.id === 'life.people'}{@render people()}
       {:else if p.id === 'life.stats'}<div class="body"><Stats /></div>
-      {:else}{@const mod = mods.find((m) => m.id === p.id)}{#if mod}<div class="body"><SlotPanel panel={mod} /></div>{/if}{/if}
+      {:else}{@const mod = mods.find((m) => m.id === p.id)}{#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}{/if}
       {#if !ui.narrow && p.floating}<button
           class="resize"
           aria-label={'Resize ' + titles.get(p.id)}
@@ -139,56 +173,82 @@
 {#if ui.pop?.kind === 'stats'}<Pop title="Stats"><Stats /></Pop>{/if}
 {#if ui.pop?.kind === 'layout'}
   <Pop title="Layout" wide>
-    <div class="editor">
-      <label>
-        Preset <select
-          value=""
-          onchange={(e) => {
-            const v = e.currentTarget.value;
-            if (v === 'default') ws.restore();
-            else if (v === 'stats') ws.statsFirst();
-            else if (v.startsWith('user:')) ws.apply(ws.data.saved[v.slice(5)]);
-            else {
-              const p = presets.find((p) => p.id === v);
-              if (p) ws.apply(p.panels);
-            }
-            e.currentTarget.value = '';
-          }}
-        >
-          <option disabled value="">Choose a layout</option><option value="default">Default</option><option value="stats">Stats focused</option>
-          {#each presets as p}<option value={p.id}>{p.label}</option>{/each}{#each Object.keys(ws.data.saved) as n}<option value={'user:' + n}>
-              {n}
-            </option>{/each}
-        </select>
-      </label>
-      <div>
+    <div class="editor panel-controls">
+      <div class="switcher" role="group" aria-label="Layout tools">
+        <button aria-pressed={!arranging} onclick={() => (arranging = false)}>Choose a preset</button>
+        <button aria-pressed={arranging} onclick={() => (arranging = true)}>Arrange panels</button>
+      </div>
+      {#if !arranging}
         <label>
-          Panel <select bind:value={selected}>
-            {#each panels as p}<option value={p.id}>{titles.get(p.id)}</option>{/each}
+          Preset <select
+            value={preset}
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              preset = v;
+              if (v === 'reading') ws.reading();
+              else if (v === 'default') ws.restore();
+              else if (v === 'stats') ws.statsFirst();
+              else if (v.startsWith('user:')) ws.apply(ws.data.saved[v.slice(5)], ws.data.placements[v.slice(5)]);
+              else {
+                const p = presets.find((p) => p.id === v);
+                if (p) ws.apply(p.panels, p.activities);
+              }
+            }}
+          >
+            <option disabled value="">Choose a layout</option><option value="default">Default</option><option value="reading">Reading</option><option
+              value="stats"
+            >
+              Stats focused
+            </option>
+            {#each presets as p}<option value={p.id}>{p.label}</option>{/each}{#each Object.keys(ws.data.saved) as n}<option value={'user:' + n}>
+                {n}
+              </option>{/each}
           </select>
         </label>
-      </div>
-      <div class="tools">
-        <button onclick={() => ws.update(current.id, { open: !current.open })}>
-          {current.open ? 'Collapse' : 'Reopen'}
-          {titles.get(current.id)}
-        </button>
-        <button onclick={() => ws.move(current.id, -1, ids)}>Earlier</button><button onclick={() => ws.move(current.id, 1, ids)}>Later</button>
-        {#if !ui.narrow}<button onclick={() => ws.update(current.id, { floating: !current.floating, open: true })}>
-            {current.floating ? 'Dock' : 'Float'}
+        {#if preset}<p class="description">{presetDescription || 'Visible panels: ' + opened.map((p) => titles.get(p.id)).join(', ')}</p>{/if}
+        <label>
+          Shared activities <select value={ws.data.preference ?? 'preset'} onchange={(e) => ws.setActivities(e.currentTarget.value)}>
+            <option value="preset">Automatic ({ws.data.suggestion ?? 'dock'})</option>
+            <option value="dock">Dock</option><option value="scene">Scene</option>
+          </select>
+        </label>
+      {:else}
+        <div>
+          <label>
+            Panel <select bind:value={selected}>
+              {#each panels as p}<option value={p.id}>{titles.get(p.id)}</option>{/each}
+            </select>
+          </label>
+        </div>
+        <div class="tools">
+          <button onclick={() => ws.update(current.id, { open: !current.open })}>
+            {current.open ? 'Collapse' : 'Reopen'}
             {titles.get(current.id)}
-          </button>{/if}
-      </div>
-      {#if !ui.narrow && current.floating}<div class="tools">
-          {#each [['Left', 'x', -5], ['Right', 'x', 5], ['Up', 'y', -5], ['Down', 'y', 5], ['Wider', 'width', 5], ['Narrower', 'width', -5], ['Taller', 'height', 5], ['Shorter', 'height', -5]] as a}<button
-              onclick={() => adjust(a[1] as 'x' | 'y' | 'width' | 'height', Number(a[2]))}
-            >
-              {a[0]}
-            </button>{/each}
-        </div>{/if}
-      <div class="tools">
-        {#if !ui.narrow}<button onclick={() => ws.pack(ids)}>Pack windows</button>{/if}<button onclick={() => ws.restore()}>Restore defaults</button>
-      </div>
+          </button>
+          <button disabled={panels[0]?.id === current.id} onclick={() => ws.move(current.id, -1, ids)}>Earlier</button><button
+            disabled={panels.at(-1)?.id === current.id}
+            onclick={() => ws.move(current.id, 1, ids)}
+          >
+            Later
+          </button>
+          {#if !ui.narrow}<button onclick={() => ws.update(current.id, { floating: !current.floating, open: true })}>
+              {current.floating ? 'Dock' : 'Float'}
+              {titles.get(current.id)}
+            </button>{/if}
+        </div>
+        {#if !ui.narrow && current.floating}<details>
+            <summary>Position and size</summary>
+            <div class="tools">
+              {#each [['Left', 'x', -5], ['Right', 'x', 5], ['Up', 'y', -5], ['Down', 'y', 5], ['Wider', 'width', 5], ['Narrower', 'width', -5], ['Taller', 'height', 5], ['Shorter', 'height', -5]] as a}<button
+                  onclick={() => adjust(a[1] as 'x' | 'y' | 'width' | 'height', Number(a[2]))}
+                >
+                  {a[0]}
+                </button>{/each}
+            </div>
+          </details>{/if}
+        {#if !ui.narrow}<div><button onclick={() => ws.pack(ids)}>Pack windows</button></div>{/if}
+      {/if}
+      <p class="description" aria-live="polite">Visible order · {opened.map((p) => titles.get(p.id)).join(' → ') || 'All panels closed'}</p>
       <form
         onsubmit={(e) => {
           e.preventDefault();
@@ -198,6 +258,33 @@
       >
         <label>Personal layout name <input bind:value={name} maxlength="60" /></label><button disabled={!name.trim()}>Save layout</button>
       </form>
+      <div class="decisions">
+        <button
+          class="restore"
+          onclick={() => {
+            ws.restore();
+            preset = 'default';
+          }}
+        >
+          Restore defaults
+        </button>
+        <span>{ui.narrow ? 'Phone' : 'Desktop'} preview</span><button
+          onclick={() => {
+            ws.cancelEdit();
+            ui.close();
+          }}
+        >
+          Cancel
+        </button><button
+          class="primary"
+          onclick={() => {
+            ws.commitEdit();
+            ui.close();
+          }}
+        >
+          Apply
+        </button>
+      </div>
     </div>
   </Pop>
 {/if}
@@ -320,6 +407,77 @@
   .compact :global(.story) {
     order: 2;
   }
+  .description {
+    margin: 0;
+  }
+  .description,
+  .decisions span {
+    color: var(--muted);
+    font-size: var(--t-sm);
+  }
+  .switcher {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .switcher button[aria-pressed='true'] {
+    color: var(--sodium);
+    border-color: var(--sodium);
+  }
+  .decisions {
+    flex-wrap: wrap;
+  }
+  .editor label {
+    display: grid;
+    gap: 0.25rem;
+    font-weight: 600;
+  }
+  .editor form {
+    border-top: 1px solid var(--line);
+    padding-top: 0.75rem;
+    align-items: end;
+  }
+  .editor form label {
+    flex: 1;
+    min-width: 8rem;
+  }
+  .editor input {
+    width: 100%;
+    min-width: 0;
+  }
+  .editor .restore {
+    background: none;
+  }
+  @media (max-width: 460px) {
+    .decisions span {
+      display: none;
+    }
+    .decisions .restore {
+      margin-right: auto;
+    }
+  }
+  summary {
+    cursor: pointer;
+    padding-block: 0.5rem;
+  }
+  .decisions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    position: sticky;
+    bottom: 0;
+    padding: 0.5rem 0;
+    background: var(--raised);
+    border-top: 1px solid var(--line);
+  }
+  .decisions span {
+    margin-right: auto;
+  }
+  .decisions button.primary {
+    background: var(--sodium);
+    color: var(--asphalt);
+  }
   .editor {
     display: grid;
     gap: 0.9rem;
@@ -331,12 +489,12 @@
     gap: 0.4rem;
     flex-wrap: wrap;
   }
-  .editor :is(input, select, button) {
+  .editor :is(input, select) {
     max-width: 100%;
     padding: 0.4rem 0.6rem;
     min-height: 2.5rem;
     border: 1px solid var(--line);
-    border-radius: 0.4rem;
+    border-radius: var(--r-md);
     background: var(--raised);
     color: var(--paper);
   }

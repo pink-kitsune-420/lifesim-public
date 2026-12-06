@@ -22,7 +22,7 @@ const setting = at > 0 ? process.argv[at + 1]! : (Object.keys(r.pack.requires).f
 const { content } = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, setting, DEFAULT_MODS));
 const issues = checkPack(r.pack, content, settingScenarios(content, setting)[0]!.id);
 console.log(
-  `${r.pack.name} ${r.pack.version} in ${setting}: ${r.pack.places.length} places, ${r.pack.people.length} people, ${r.pack.items.length} items, ${r.pack.jobs.length} jobs, ${r.pack.actions.length} actions`,
+  `${r.pack.name} ${r.pack.version} in ${setting}: ${r.pack.places.length} places, ${r.pack.people.length} people, ${r.pack.items.length} items, ${r.pack.jobs.length} jobs, ${r.pack.actions.length} actions, ${r.pack.boards.length} boards, ${r.pack.scenes.length} scenes`,
 );
 for (const i of issues) console.log(`  ${i.severity === 'error' ? 'error  ' : 'warning'} ${i.where}: ${i.message}`);
 const errors = issues.filter((i) => i.severity === 'error').length;

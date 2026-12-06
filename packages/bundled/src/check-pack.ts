@@ -51,6 +51,10 @@ export function checkPack(pack: Pack, content: Content, scenarioId: string): Pac
   const world = Game.create(content, scenarioId, { seed: 1, player: { name: 'Check', pronouns: 'they', age: 30 } }).world;
 
   const places = new Map<string, Place>([...Object.entries(world.places), ...pack.places.map((p) => [p.id, p] as const)]);
+  for (const [index, board] of pack.boards.entries()) {
+    if (!Array.from(places.values()).some((p) => board.venues.some((tag) => p.tags.includes(tag))))
+      error('boards[' + index + '].venues', 'No eligible venue in this setting.');
+  }
   const people = new Set([...Object.keys(world.characters), ...pack.people.map((p) => p.id)]);
   const worldTags = new Set(Object.values(world.places).flatMap((p) => p.tags));
   const knownPlaceTag = (t: string) => PLACE_TAGS.includes(t) || worldTags.has(t) || PLACE_TAG_PREFIXES.some((p) => t.startsWith(p));

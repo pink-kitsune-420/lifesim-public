@@ -8,6 +8,7 @@
     "apps/*"
   ],
   "scripts": {
+    "release:package": "python3 scripts/package-release.py",
     "dev": "npm run dev -w @lifesim/web",
     "build": "npm run build -w @lifesim/web",
     "test": "vitest run",
@@ -20,9 +21,11 @@
     "pack:check": "tsx scripts/check-pack.ts",
     "desktop:dev": "npm run dev -w @lifesim/desktop",
     "desktop:build": "npm run build -w @lifesim/desktop",
+    "extension:check": "node --experimental-strip-types scripts/check-extension.mjs",
+    "room:test": "node --test apps/relay/room.test.mjs",
     "desktop:test": "npm run test -w @lifesim/desktop",
     "tk": "tsx scripts/tk.ts",
-    "verify": "npm run typecheck && npm run format:check && npm test && npm run licenses && npm run build && npm run sim -- 7 1 --quiet && playwright test",
+    "verify": "npm run typecheck && npm run format:check && npm test && npm run room:test && npm run licenses && npm run build && npm run sim -- 7 1 --quiet && playwright test",
     "e2e": "npm run build && playwright test",
     "bench": "tsx scripts/bench.ts",
     "ai:check": "tsx scripts/ai-check.ts",
@@ -41,7 +44,7 @@
     "typescript": "~5.9.3",
     "vitest": "^5.1.2"
   },
-  "version": "0.9.0",
+  "version": "0.10.0-alpha.1",
   "description": "A modular, text-based life sim engine with AI roleplay. MIT licensed.",
   "license": "MIT",
   "engines": {

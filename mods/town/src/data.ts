@@ -137,7 +137,7 @@ export const PLACES: Place[] = [
     district: 'harbour',
     kind: 'quay',
     viewpoint: 'exterior',
-    tags: ['outdoors'],
+    tags: ['quay', 'outdoors'],
     public: true,
     description: 'Fishing boats knock gently against the quay. Coiled ropes dry on the stone.',
   },
@@ -209,7 +209,7 @@ export const ITEMS: ItemDef[] = [
     id: 'scone',
     label: 'Scone with jam',
     price: 3.1,
-    tags: ['served', 'sold:cafe'],
+    tags: ['pastry', 'served', 'sold:cafe'],
     minutes: 15,
     effects: { stats: { 'need.food': 18, 'need.fun': 3 } },
   },
@@ -464,6 +464,9 @@ export const VOICES: VoiceSheet[] = [
     },
     samples: ['Wind’s backing west. Be rough by Thursday.', 'Never been seasick. Not once. Forty years.'],
     lines: {
+      'table.turn': ['Aye. {Fact}.'],
+      'table.answer': ['Had my eye on one thing. {Fact}.'],
+      'table.explain': ['Aye, there was a reason. {Fact}. See it from here?'],
       'talk.bye.plain': ['"Aye."', '{Name} nods once.', '"Mind the tide."', '"Right, then."', '{Name} turns back to the water.'],
     },
   },
@@ -482,6 +485,11 @@ export const VOICES: VoiceSheet[] = [
       "Look at that line. Clinker-built, eighty years old, and she's still sweet as anything.",
       'Bryn says it’ll never float. Bryn says that about everything.',
     ],
+    lines: {
+      'table.turn': ['Right then. {Fact}. Let’s have a look.'],
+      'table.answer': ['Here, give me your hand a second. See? {Fact}.'],
+      'table.explain': ['Look along the board from here. There, see how {fact}?'],
+    },
   },
   {
     id: 'ffion',
@@ -498,6 +506,9 @@ export const VOICES: VoiceSheet[] = [
     },
     samples: ["Now then, bach. You'll never guess who was in here this morning.", "I'm not one to talk, mind. But."],
     lines: {
+      'table.turn': ['Well, well. {Fact}. I’ll remember that.'],
+      'table.answer': ['Between you and me? {Fact}.'],
+      'table.explain': ['I was watching where you were looking. Got me thinking, {fact}.'],
       'talk.greet.stranger': [
         '"Now then, bach. You\'re the one in my cottage, aren\'t you?"',
         '"I don\'t think we\'ve met. Well, I know who you are."',
@@ -528,6 +539,11 @@ export const VOICES: VoiceSheet[] = [
       'Came for one summer. That was three summers ago. Tea?',
       'Picture it: a terrace, right over the water. Fairy lights. I just need a Sunday and some mates.',
     ],
+    lines: {
+      'table.turn': ['Oh, that’s good. {Fact}. I want another go already.'],
+      'table.answer': ['I had this whole plan. So far all I’ve got is this: {fact}.'],
+      'table.explain': ['I tried to work it out two ways and got the same answer. {Fact}.'],
+    },
   },
   {
     id: 'rosa',
@@ -540,6 +556,11 @@ export const VOICES: VoiceSheet[] = [
       ffion: 'she knows your patients’ news before you do, which is unsettling',
     },
     samples: ['How are you sleeping? Actually sleeping, I mean.', 'Did you know the harbour wall is older than the church? I read it on Saturday.'],
+    lines: {
+      'table.turn': ['A moment. {Fact}. Did you see it coming?'],
+      'table.answer': ['Look at it from my chair. {Fact}.'],
+      'table.explain': ['I turned it round in my head. From either side, {fact}.'],
+    },
   },
   {
     id: 'theo',
@@ -552,5 +573,10 @@ export const VOICES: VoiceSheet[] = [
       ffion: 'she has known you all your life, and still asks too many questions',
     },
     samples: ['Oh. Hi. Sorry, I was... the returns trolley.', "There's a line I can't finish. About the tide. Never mind."],
+    lines: {
+      'table.turn': ['Oh. {Fact}. That’s rather beautiful, actually.'],
+      'table.answer': ['I’m not sure how to put it. I suppose… {fact}.'],
+      'table.explain': ['Imagine it from this end for a second. See? {Fact}.'],
+    },
   },
 ];

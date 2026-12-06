@@ -1,0 +1,40 @@
+{
+  "format": "lifesim-extension",
+  "apiVersion": 1,
+  "id": "ext-workshop-counter",
+  "name": "Workshop counter",
+  "version": "1.0.0",
+  "author": "LifeSim contributors",
+  "license": "MIT",
+  "description": "Wind the dial twice and test the counter. You can leave at any time for free.",
+  "permissions": ["match-state", "bounded-outcome"],
+  "venues": ["cafe", "quay", "home"],
+  "inputs": ["Wind the dial", "Test the counter"],
+  "registers": [
+    {
+      "label": "Windings",
+      "initial": 0
+    }
+  ],
+  "outcomes": [
+    {
+      "label": "The workshop counter clicks into place.",
+      "fun": 1
+    }
+  ],
+  "program": [
+    ["input"],
+    ["jz", 8],
+    ["load", 0],
+    ["const", 2],
+    ["lt"],
+    ["jz", 7],
+    ["halt"],
+    ["finish", 0],
+    ["load", 0],
+    ["const", 1],
+    ["add"],
+    ["store", 0],
+    ["halt"]
+  ]
+}

@@ -15,7 +15,11 @@
       g.options().filter((o) => o.listed && o.category !== 'Time'),
       MENU_ORDER,
     );
-    const here = [...menu.now, ...menu.more.flatMap(([, os]) => os)].filter((o) => o.category !== 'Time' && (o.urgency ?? 0) >= 0).slice(0, 4);
+    const priority = (id: string) => (['core-life.cook', 'core-life.study', 'core-life.buy'].includes(id) ? 0 : 1);
+    const here = [...menu.now, ...menu.more.flatMap(([, os]) => os)]
+      .filter((o) => o.category !== 'Time' && (o.urgency ?? 0) >= 0)
+      .sort((a, b) => priority(a.actionId) - priority(b.actionId))
+      .slice(0, 4);
     const people = g.presentAt(place.id, g.player.id).length;
     const district = g.world.districts[place.district]?.name ?? '';
     const hours = place.hours ? (g.isOpen(place) ? `open ${fmtHours(place.hours)}` : `closed now (${fmtHours(place.hours)})`) : '';
@@ -36,7 +40,7 @@
       {#each v.here as o (o.key)}<li><OptionRow option={o} /></li>{/each}
     </ul>
   {/if}
-  <button class="all" onclick={(e) => ui.open('act', e.currentTarget, { path: ['Do'] })}>Everything here <span aria-hidden="true">›</span></button>
+  <button class="all" onclick={(e) => ui.open('act', e.currentTarget)}>Everything here <span aria-hidden="true">›</span></button>
 </Pop>
 
 <style>

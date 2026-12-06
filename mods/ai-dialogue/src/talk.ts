@@ -7,10 +7,13 @@ import {
   fill,
   fmtClock,
   fmtDuration,
+  money,
   freshPick,
   SLOTS,
   type ActionCtx,
   type ActionDef,
+  type ActionOption,
+  type SharedActivity,
   type Game,
   type Id,
   type Json,
@@ -20,8 +23,14 @@ import {
 } from '@lifesim/engine';
 import { checkSchema, providerFor, SLOW_REPLY_MS, type ChatMessage, type CompleteResult, type JsonSchema } from '@lifesim/mod-ai';
 import { checkLine, lineContext, type LineIssue } from './check';
+import { chessRules, startBoard } from '@lifesim/mod-activities';
 import { chatTopics, diceFor, pickTopic, say } from '@lifesim/mod-core-life';
 import {
+  holdFor,
+  cafeActivities,
+  cafeActivityAvailable,
+  reserveCafeBreak,
+  shareCafeActivity,
   addFact,
   airPromises,
   AXES,
@@ -35,6 +44,8 @@ import {
   unsettled,
   type Outcome,
 } from '@lifesim/mod-social';
+import { visitAt, visitReply, visitMemory, dayQuestion } from './visits';
+import { canRecallSketch, isSketchCallback, sketchExchange, sketchOpening } from './sketch';
 import { budgetFor, buildSceneCard, DIRECTOR_PREFIX } from './card';
 
 // ---- state --------------------------------------------------------------------------------------
@@ -482,7 +493,7 @@ export function checkSuggestions(game: Game, npc: Id, player: Id, json: unknown)
   const ctx = lineContext(game, npc, player, lastPlayer);
   return suggest
     .map((text, i) => ({ text: checkLine(text, ctx).text ?? '', intent: (suggest_as[i] ?? 'chat') as Intent }))
-    .filter((s) => s.text && s.text.length <= 140);
+    .filter((s) => s.text && s.text.length <= 140 && (!isSketchCallback(s.text) || canRecallSketch(game, npc, player)));
 }
 
 export const asVoiced = (prepared: unknown): Voiced | undefined => prepared as Voiced | undefined;
@@ -529,6 +540,12 @@ function greetingKey(game: Game, npc: Id, player: Id): string {
 }
 
 export function writtenSuggestions(game: Game, npc: Id, player: Id): Suggestion[] {
+  if (!activeTalk(game)?.lines.some((line) => line.by === player)) {
+    const visit = visitAt(game);
+    const memory = visitMemory(game, npc, player);
+    const opening = sketchOpening(game, npc, player) ?? (memory ? [memory.callback, dayQuestion] : visit ? [visit.question, dayQuestion] : undefined);
+    if (opening) return opening.map((text) => ({ text, intent: guessIntent(text) }));
+  }
   const v = vars(game, npc);
   const pool: Intent[] = ['ask', 'chat', 'joke'];
   if (game.axis(npc, player, AXES.tension) > 0) pool[2] = 'apologize';
@@ -537,6 +554,7 @@ export function writtenSuggestions(game: Game, npc: Id, player: Id): Suggestion[
 }
 
 function writtenReply(game: Game, npc: Id, intent: Intent, outcome: Outcome): string {
+  if (intent === 'leave') return say(game, 'talk.bye.plain', vars(game, npc), { who: npc });
   const bucket = outcome === 'great' || outcome === 'good' ? 'good' : outcome;
   // Their own words if their voice sheet has them, else lines that fit their mood, the stage and the place (T-1002),
   // about something real (T-1003): news they know, what they want, the weather.
@@ -559,16 +577,40 @@ export function sayLine(game: Game, line: Omit<TalkLine, 't'>, suggestions?: Sug
   else game.emit('talk.line', { line: { ...line, t: game.world.time }, suggestions: suggestions ?? null });
 }
 
+/** Quote the visible sale menu, including prices a broke shopper can still read. */
+function pastryReply(ctx: ActionCtx, words: string) {
+  if (!/\bpastr(?:y|ies)\b/i.test(words) || !/least|cheap|lowest/i.test(words)) return;
+  const g = ctx.game;
+  let cheapest: { label: string; price: number } | undefined;
+  for (const option of g.options(ctx.actor.id, { action: 'core-life.buy' })) {
+    const item = g.content.items.get(option.variant?.replace(/^cash:/, '') ?? '');
+    if (item?.tags.includes('pastry') && item.price !== undefined && (!cheapest || item.price < cheapest.price))
+      cheapest = { label: item.label, price: item.price };
+  }
+  let line = 'I don’t see any pastries for sale here.';
+  if (cheapest) {
+    const item = cheapest.label.toLowerCase();
+    line = isBusy(ctx.target!, g.world.time)
+      ? `Our cheapest is the ${item}. It’s ${money(cheapest.price)}.`
+      : `The menu says the ${item} is ${money(cheapest.price)}. That’s the lowest I see.`;
+  }
+  return { line, next: ['Thanks for checking.', dayQuestion] };
+}
+
 /** The player says `text` (doing `intent`); the other person answers (model reply or written line). */
 function exchange(ctx: ActionCtx, text: string, intent: Intent): void {
   const g = ctx.game;
   const a = ctx.actor.id;
   const npc = ctx.target!.id;
+  if (activeTalk(g)?.with !== npc || g.char(npc).location !== ctx.actor.location) return;
   const voiced = asVoiced(ctx.prepared);
   const reply = voiced?.reply;
   // A typed line's intent comes from the model when it answered, otherwise from its words.
   let effective = intent;
   if (effective === 'flirt' && !g.romanceAllowed(a, npc)) effective = 'rude';
+  const previous = activeTalk(g)?.lines.at(-1)?.text;
+  const sketch = sketchExchange(g, npc, a, text, previous);
+  const authored = sketch ?? pastryReply(ctx, text) ?? visitReply(g, npc, a, text);
   sayLine(g, { by: a, text, intent: effective, source: 'player' });
   // The engine owns the outcome: from the model's tone (capped by receptiveness) when it answered, else a roll.
   const p = receptiveness(g, g.char(npc), ctx.actor) + intentBonus(g, npc, a, effective);
@@ -595,10 +637,12 @@ function exchange(ctx: ActionCtx, text: string, intent: Intent): void {
   }
   // An argument, for the pair's shared history (T-302): rudeness, or a bad exchange when it's already tense.
   if (effective === 'rude' || (outcome === 'bad' && g.axis(npc, a, AXES.tension) >= 20)) noteBeat(g, a, npc, 'argument', { place: ctx.place.id });
+  if (sketch?.remember && !g.memoriesOf(npc, a).some((m) => m.kind === 'talk:sketch'))
+    g.remember(npc, [a], `${ctx.actor.name} asked me about my sketch: "${text}"`, { kind: 'talk:sketch', salience: 4 });
   sayLine(
     g,
-    { ...npcLine(npc, voiced, () => writtenReply(g, npc, effective, outcome)), ...settleOffer(g, npc, a, voiced) },
-    reply ? 'model' : writtenSuggestions(g, npc, a),
+    { ...npcLine(npc, voiced, () => authored?.line ?? writtenReply(g, npc, effective, outcome)), ...settleOffer(g, npc, a, voiced) },
+    reply ? 'model' : (authored?.next.map((text) => ({ text, intent: guessIntent(text) })) ?? writtenSuggestions(g, npc, a)),
   );
   // The player said goodbye (a typed line): that's the end, as with the Leave button.
   if (effective === 'leave') endTalk(g, 'left');
@@ -647,6 +691,60 @@ const REPLY_BUTTONS: { key: Exclude<Intent, 'flirt' | 'rude' | 'leave' | 'chat'>
 ];
 
 const inTalkWith = (ctx: ActionCtx) => !!ctx.target && activeTalk(ctx.game)?.with === ctx.target.id && ctx.actor.isPlayer === true;
+
+/** Register both entry points with the same engine checks and consequence. */
+export function registerSharedActivity(
+  api: ModApi,
+  kind: string,
+  describe: (game: Game, o: ActionOption) => Pick<SharedActivity, 'label' | 'price' | 'illustration' | 'icon' | 'soloAction'> & { minutes?: number },
+  def: Omit<ActionDef, 'id' | 'category' | 'target' | 'listed'>,
+) {
+  for (const route of ['scene', 'talk']) {
+    api.action({
+      ...def,
+      id: route + '.' + kind,
+      explicitTarget: route === 'scene',
+      category: 'Talk',
+      target: 'character',
+      listed: false,
+      visible: (c) => {
+        if (!c.actor.isPlayer || !c.target || c.target.activity) return false;
+        const canApproach = route === 'talk' ? inTalkWith(c) : !activeTalk(c.game) && !c.world.flags.story;
+        return canApproach && (def.visible?.(c) ?? true);
+      },
+    });
+  }
+  api.panel({
+    id: kind + '.shared-choices',
+    slot: SLOTS.activities,
+    render(g, { viewer, subject }) {
+      const action = (subject ? 'talk.' : 'scene.') + kind;
+      const opts = g.options(viewer, { action }).filter((o) => o.target && (!subject || o.target === subject));
+      const choices = new Map<string, SharedActivity>();
+      for (const o of opts) {
+        const id = kind + (o.variant ? '|' + o.variant : '');
+        let choice = choices.get(id);
+        if (!choice) {
+          choice = { id, minutes: o.minutes, ...describe(g, o), companions: [] };
+          choices.set(id, choice);
+        }
+        choice.companions.push({ who: o.target!, name: g.displayName(viewer, o.target!), key: o.key, enabled: o.enabled, reason: o.reason });
+      }
+      return choices.size
+        ? {
+            blocks: [
+              {
+                type: 'activities',
+                place: g.place(g.player.location).name,
+                companion: subject ? g.displayName(viewer, subject) : undefined,
+                choices: [...choices.values()],
+              },
+            ],
+          }
+        : null;
+    },
+  });
+}
 
 export function registerTalk(api: ModApi): void {
   api.event<{ with: Id; place: Id; by?: Id }>({
@@ -741,6 +839,17 @@ export function registerTalk(api: ModApi): void {
       const voiced = asVoiced(ctx.prepared);
       g.emit('talk.start', { with: npc, place: ctx.place.id });
       noteTalk(g, npc, a);
+      const recall = g.rel(npc, a).flags.checkersRecall;
+      if (typeof recall === 'string' && ctx.place.tags.includes('cafe')) {
+        sayLine(
+          g,
+          npcLine(npc, undefined, () => recall),
+          writtenSuggestions(g, npc, a),
+        );
+        g.setRelFlag(npc, a, 'checkersRecall', null);
+        g.setRelFlag(a, npc, 'checkersRematch', true);
+        return;
+      }
       sayLine(
         g,
         { ...npcLine(npc, voiced, () => say(g, greetingKey(g, npc, a), vars(g, npc), { who: npc })), ...settleOffer(g, npc, a, voiced) },
@@ -749,7 +858,7 @@ export function registerTalk(api: ModApi): void {
     },
   });
 
-  const replyAction = (def: Omit<ActionDef, 'category' | 'target' | 'listed' | 'minutes'> & { minutes?: number }): ActionDef => ({
+  const replyAction = (def: Omit<ActionDef, 'category' | 'target' | 'listed' | 'minutes'> & { minutes?: ActionDef['minutes'] }): ActionDef => ({
     category: 'Talk',
     target: 'character',
     listed: false,
@@ -757,6 +866,85 @@ export function registerTalk(api: ModApi): void {
     ...def,
   });
 
+  registerSharedActivity(
+    api,
+    'activity',
+    (_g, o) => {
+      const a = cafeActivities.find((a) => a.key === o.variant)!;
+      return {
+        label: a.title,
+        icon: a.icon,
+        illustration: a.key,
+        minutes: a.minutes,
+        price: a.cost ? '€' + a.cost : 'Free',
+        ...(a.key === 'game' ? { soloAction: 'activities.practice-checkers' } : {}),
+      };
+    },
+    {
+      label: 'Shared activities',
+      visible: (c) => c.place.tags.includes('cafe'),
+      variants: () => cafeActivities,
+      minutes: (c) =>
+        c.variant?.key === 'game' && c.game.content.actions.has('activities.checkers')
+          ? 0
+          : cafeActivities.find((a) => a.key === c.variant?.key)!.minutes,
+      available: cafeActivityAvailable,
+      start(c) {
+        endTalk(c.game, 'left');
+        if (c.variant?.key !== 'game' || !c.game.content.actions.has('activities.checkers')) reserveCafeBreak(c);
+      },
+      perform: shareCafeActivity,
+    },
+  );
+  registerSharedActivity(api, 'chess', () => ({ label: 'Play chess', icon: '♞', price: 'Free', soloAction: 'activities.practice-chess' }), {
+    label: 'Play chess',
+    minutes: 15,
+    visible: (c) => c.game.content.actions.has('activities.local-chess') && (c.place.tags.includes('cafe') || c.place.tags.includes('library')),
+    available: (c) => c.game.isOpen(c.place) || 'This venue is closed.',
+    start(c) {
+      endTalk(c.game, 'left');
+      holdFor(c.game, c.target!.id, c.place.id, 16);
+    },
+    perform: (c) => startBoard(c.game, c.target!.id, chessRules),
+  });
+  registerSharedActivity(
+    api,
+    'visit',
+    (g) => {
+      const v = visitAt(g)!;
+      return { label: v.label, icon: v.icon, illustration: v.key, price: 'Free' };
+    },
+    {
+      label: 'Spend time together',
+      variants: (c) => {
+        const v = visitAt(c.game);
+        return v ? [{ key: v.key, label: v.label + ' · No charge' }] : [];
+      },
+      available: (c) => c.game.isOpen(c.place) || 'This place is closed.',
+      minutes: (c) => visitAt(c.game)!.minutes,
+      start(c) {
+        endTalk(c.game, 'left');
+        holdFor(c.game, c.target!.id, c.place.id, visitAt(c.game)!.minutes + 1);
+      },
+      perform(c) {
+        const v = visitAt(c.game)!;
+        c.game.addStats(c.actor.id, { 'need.fun': 3, 'need.social': 3 });
+        both(c.game, c.actor.id, c.target!.id, { [AXES.familiarity]: 1 });
+        c.game.narrate(v.outcome);
+        c.game.remember(c.target!.id, [c.actor.id], v.outcome.replace(/^You /, c.actor.name + ' and I '), { kind: 'visit:' + v.key, salience: 3 });
+      },
+    },
+  );
+  api.on('move', (_event, g) => {
+    const t = activeTalk(g);
+    if (t && (g.player.location !== t.place || g.char(t.with).location !== t.place)) {
+      g.narrate(`You and ${g.displayName(g.player.id, t.with)} are no longer in the same place.`, 'info');
+      endTalk(g, 'apart');
+    }
+  });
+
+  // A remembered sketch is an authored callback. The model cannot confer a memory.
+  const voicePlayerLine = async (ctx: ActionCtx, words: string) => (isSketchCallback(words) ? undefined : voice(ctx, words, ''));
   // Suggested lines and reply buttons.
   api.action(
     replyAction({
@@ -767,7 +955,7 @@ export function registerTalk(api: ModApi): void {
         const talk = activeTalk(ctx.game)!;
         return [
           ...talk.suggestions.map((s, i) => ({ key: `s${i}`, label: s.text, category: 'Suggested', data: { text: s.text, intent: s.intent } })),
-          ...REPLY_BUTTONS.map((b) => ({ key: b.key, label: b.label, category: 'Reply', data: { intent: b.key } })),
+          ...REPLY_BUTTONS.map((b) => spokenOption(ctx, b.key, b.key, b.label)),
         ];
       },
       available(ctx) {
@@ -776,7 +964,7 @@ export function registerTalk(api: ModApi): void {
         if (k === 'promise' && !knows(ctx.game, ctx.actor.id, ctx.target!.id)) return 'You barely know each other.';
         return true;
       },
-      prepare: (ctx) => voice(ctx, lineFor(ctx, intentFor(ctx)), ''),
+      prepare: (ctx) => voicePlayerLine(ctx, lineFor(ctx, intentFor(ctx))),
       perform: (ctx) => exchange(ctx, lineFor(ctx, intentFor(ctx)), intentFor(ctx)),
     }),
   );
@@ -785,6 +973,7 @@ export function registerTalk(api: ModApi): void {
     replyAction({
       id: 'talk.flirt',
       label: 'Flirt',
+      variants: (ctx) => [spokenOption(ctx, '', 'flirt', 'Flirt')],
       romantic: true,
       visible: inTalkWith,
       prepare: (ctx) =>
@@ -799,7 +988,7 @@ export function registerTalk(api: ModApi): void {
       label: 'Say',
       visible: inTalkWith,
       input: { label: 'Say something', placeholder: 'Type what you say…', maxLength: 200 },
-      prepare: (ctx) => voice(ctx, ctx.input!, ''),
+      prepare: (ctx) => voicePlayerLine(ctx, ctx.input!),
       perform(ctx) {
         exchange(ctx, ctx.input!, asVoiced(ctx.prepared)?.reply?.heard ?? guessIntent(ctx.input!));
       },
@@ -845,6 +1034,11 @@ export function registerTalk(api: ModApi): void {
       const npc = ctx.target!.id;
       const got = (ctx.prepared as Suggestion[] | undefined) ?? [];
       const ok = got.filter((x) => x.intent !== 'flirt' || g.romanceAllowed(a, npc)).slice(0, 3);
+      if (ok.length && canRecallSketch(g, npc, a) && activeTalk(g)?.lines.length === 1) {
+        const [callback] = sketchOpening(g, npc, a)!;
+        if (!ok.some((s) => isSketchCallback(s.text))) ok.unshift({ text: callback!, intent: 'ask' });
+        ok.splice(3);
+      }
       g.emit('talk.suggestions', ok.length ? { suggestions: ok, source: 'ai' } : { suggestions: writtenSuggestions(g, npc, a), source: 'template' });
     },
   });
@@ -879,6 +1073,11 @@ export function registerTalk(api: ModApi): void {
  * The player's words for a suggestion or button. Picked without the RNG (by how far the conversation has got), so
  * `prepare` and `perform` see the same line.
  */
+function spokenOption(ctx: ActionCtx, key: string, intent: Intent, description: string) {
+  const text = lineFor(ctx, intent);
+  return { key, label: text, description, category: 'Reply', data: { text, intent } };
+}
+
 function lineFor(ctx: ActionCtx, intent: Intent): string {
   const data = ctx.variant?.data as { text?: string } | undefined;
   if (typeof data?.text === 'string') return data.text;
@@ -952,8 +1151,20 @@ function renderDialog(game: Game, ctx: { viewer: Id }): Panel | null {
   const offered = offer && game.options(ctx.viewer).find((o) => o.key === offer.key && o.enabled);
   if (offered) blocks.push({ type: 'actions', label: `${capital(name)} suggests`, actions: [{ ...btn(offered), invited: true }] });
   const suggested = opts.filter((o) => o.actionId === 'talk.say' && o.variant?.startsWith('s'));
-  if (suggested.length) blocks.push({ type: 'actions', label: 'Say', actions: suggested.map(btn) });
+  if (suggested.length) blocks.push({ type: 'actions', label: 'Say', actions: suggested.slice(0, 2).map(btn) });
   else if (talk.suggesting) blocks.push({ type: 'text', text: 'Thinking of what you might say…', tone: 'muted' });
+  const sharedChoices: SharedActivity[] = [];
+  for (const panel of game.panels(SLOTS.activities, { viewer: ctx.viewer, subject: npc })) {
+    for (const block of panel.blocks)
+      if (block.type === 'activities') {
+        const choices = block.choices
+          .map((a) => ({ ...a, companions: a.companions.filter((c) => c.who === npc) }))
+          .filter((a) => a.companions.length);
+        sharedChoices.push(...choices);
+      }
+  }
+  if (sharedChoices.length)
+    blocks.push({ type: 'activities', place: game.place(game.player.location).name, companion: name, choices: sharedChoices });
   const typed = opts.find((o) => o.actionId === 'talk.type');
   if (typed)
     blocks.push({
@@ -967,6 +1178,7 @@ function renderDialog(game: Game, ctx: { viewer: Id }): Panel | null {
       reason: typed.reason,
     });
   const buttons = [
+    ...suggested.slice(2),
     ...opts.filter((o) => o.actionId === 'talk.say' && !o.variant?.startsWith('s')),
     ...opts.filter((o) => o.actionId === 'talk.flirt'),
     ...opts.filter((o) => o.actionId === 'talk.leave'),
@@ -975,9 +1187,7 @@ function renderDialog(game: Game, ctx: { viewer: Id }): Panel | null {
     type: 'actions',
     label: 'Replies',
     actions: buttons.map(btn),
-    secondary: buttons
-      .filter((o) => !['talk.leave', 'talk.say'].includes(o.actionId) || (o.actionId === 'talk.say' && o.variant !== 'ask'))
-      .map((o) => o.key),
+    secondary: buttons.filter((o) => o.actionId !== 'talk.leave').map((o) => o.key),
   });
   // The suggestions request isn't them thinking: the line is already there.
   const waiting =

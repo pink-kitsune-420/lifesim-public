@@ -6,6 +6,7 @@ const publicDir = process.env.LIFESIM_PUBLIC_DIR;
 const gallery = publicDir ? publicDir + '/world-art/manifest.json' : new URL('./public/world-art/manifest.json', import.meta.url);
 
 export default defineConfig({
+  base: './',
   publicDir,
   define: { __HOSTED_ART__: existsSync(gallery) ? JSON.stringify(JSON.parse(readFileSync(gallery, 'utf8'))) : 'null' },
   plugins: [

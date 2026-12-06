@@ -6,12 +6,15 @@
   import { pictureFile } from '../lib/pictures';
   import { skyAt } from '../lib/sky';
   import { ui } from '../lib/ui.svelte';
-  import { SLOTS, type BackdropMenuItem } from '@lifesim/engine';
+  import { SLOTS, type SharedActivity, type BackdropMenuItem } from '@lifesim/engine';
+  import ResidentRow from './ResidentRow.svelte';
+  import ActivityChoices from './ActivityChoices.svelte';
   import Workspace from './Workspace.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
   // The scene (M14): the place's picture with its name as a button, the faces of who is here, then the story so far.
 
+  let { activities }: { activities: SharedActivity[] } = $props();
   let feedEl: HTMLElement | undefined = $state();
 
   /** A portrait from an avatar mod, if one is ready (T-703); re-read when pictures arrive. */
@@ -37,10 +40,16 @@
     const place = g.place(me.location);
     const mod = minuteOfDay(g.world.time);
     const weather = g.world.flags.weather as { id: string } | undefined;
+    const talks = new Map(
+      g
+        .options(me.id, { action: 'talk.start' })
+        .filter((o) => o.listed)
+        .map((o) => [o.target, o]),
+    );
     const people = g.presentAt(place.id, me.id).map((c) => {
       const name = g.displayName(me.id, c.id);
       const known = !!g.rel(me.id, c.id).flags.knowsName;
-      return { id: c.id, name, known, short: known ? name.split(' ')[0]! : shortStranger(name) };
+      return { id: c.id, name, known, talk: talks.get(c.id), short: known ? name.split(' ')[0]! : shortStranger(name) };
     });
     return {
       place,
@@ -119,19 +128,24 @@
         <ul>
           {#each v.people as p (p.id)}
             <li>
-              <button
-                class="face"
-                data-character={p.id}
-                class:on={ui.pop?.kind === 'person' && ui.pop.id === p.id}
-                aria-expanded={ui.pop?.kind === 'person' && ui.pop.id === p.id}
-                aria-label={p.known ? p.name : p.name.charAt(0).toUpperCase() + p.name.slice(1)}
-                onclick={(e) => ui.open('person', e.currentTarget, { id: p.id })}
+              <ResidentRow
+                name={p.known ? p.name : p.name.charAt(0).toUpperCase() + p.name.slice(1)}
+                label={p.short}
+                sceneId={p.id}
+                talk={p.talk}
+                expanded={ui.pop?.kind === 'person' && ui.pop.id === p.id}
+                inspect={(from) => ui.open('person', from, { id: p.id })}
               >
-                {#if pic(p.id)}<img class="avatar pic" src={pic(p.id)} alt="" />{:else}<span class="avatar" class:known={p.known} aria-hidden="true">
-                    {p.known ? initials(p.name) : ''}
-                  </span>{/if}
-                <span class="tag" aria-hidden="true">{p.short}</span>
-              </button>
+                {#snippet portrait()}
+                  {#if pic(p.id)}<img class="avatar pic" src={pic(p.id)} alt="" />{:else}<span
+                      class="avatar"
+                      class:known={p.known}
+                      aria-hidden="true"
+                    >
+                      {p.known ? initials(p.name) : ''}
+                    </span>{/if}
+                {/snippet}
+              </ResidentRow>
             </li>
           {/each}
         </ul>
@@ -140,7 +154,7 @@
   {/snippet}
   {#snippet scene()}
     <div class="scene">
-      <figure class="backdrop" style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon}>
+      <figure class="backdrop" class:hasActivities={activities.length > 0} style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon}>
         {#if v.event?.activity === 'leak' && v.event.asset && !v.backdrop?.supplied}
           <img src={v.event.asset} alt={v.event.label} />
         {:else if v.backdrop}
@@ -197,6 +211,9 @@
       </figure>
       {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
 
+      {#if activities.length}
+        <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
+      {/if}
       <div class="story" bind:this={feedEl}>
         {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
         {#if previously.length}
@@ -409,29 +426,6 @@
     font-size: var(--t-sm);
     line-height: 2.75rem;
   }
-  .face {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 2.75rem;
-    max-width: 16rem;
-    padding: 0.25rem 0.8rem 0.25rem 0.25rem;
-    border-radius: 99px;
-    border: 1px solid var(--line);
-    background: var(--raised);
-    font-size: var(--t-sm);
-  }
-  .face:hover {
-    border-color: var(--muted);
-  }
-  .face.on {
-    border-color: var(--sodium);
-  }
-  .tag {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .avatar {
     flex: none;
     width: 2.1rem;
@@ -451,6 +445,20 @@
   }
   .avatar.known {
     background: var(--paper);
+  }
+  .activity-strip {
+    flex: none;
+    order: 1;
+    padding: 0.35rem 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .scene > .story {
+    order: 2;
+  }
+  @media (max-width: 860px) and (orientation: portrait) {
+    figure.backdrop.hasActivities {
+      height: 7rem;
+    }
   }
   /* ---- the story ---- */
   .story {
@@ -559,12 +567,23 @@
     .people {
       padding: 0.6rem 1rem;
     }
+    .people li {
+      flex: none;
+    }
     .people ul {
       flex-wrap: nowrap;
       overflow-x: auto;
     }
     .story {
       padding: 0.75rem 1rem 1rem;
+    }
+  }
+  @media (max-width: 420px) {
+    .people {
+      padding-inline: 0.5rem;
+    }
+    .people ul {
+      gap: 0.25rem;
     }
   }
   @media (max-height: 500px) and (orientation: landscape) {

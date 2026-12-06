@@ -21,6 +21,7 @@ saves/
 *.[iI][pP][yY][nN][bB]
 !/README.md
 !/CONTRIBUTING.md
+!/AGENTS.md
 !/CHANGELOG.md
 !/CODE_OF_CONDUCT.md
 !/SECURITY.md
@@ -36,6 +37,7 @@ saves/
 # docs/ holds local material of any format, including datasets and screenshots.
 /docs/*
 !/docs/MODDING.md
+!/docs/ALPHA.md
 !/docs/img/
 /docs/img/*
 !/docs/img/screenshot.png
@@ -83,4 +85,5 @@ playwright-report/
 .env.*
 /art/
 *.art.json
+lifesim-play-observer-*.json
 /apps/web/public/world-art/

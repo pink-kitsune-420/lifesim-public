@@ -3,7 +3,7 @@
 
 import { tick } from 'svelte';
 
-export type PopKind = 'act' | 'person' | 'place' | 'need' | 'keys' | 'stats' | 'layout';
+export type PopKind = 'act' | 'activity' | 'person' | 'place' | 'need' | 'keys' | 'stats' | 'layout';
 
 export interface Anchor {
   top: number;
@@ -18,6 +18,7 @@ export interface Pop {
   id?: string;
   /** Where it was opened from, so a desktop panel sits next to it; a phone ignores it (bottom sheet). */
   anchor?: Anchor;
+  fromAct?: boolean;
   /** Act: the branch to start in, as labels from the root ("Do"). */
   path?: string[];
 }
@@ -31,6 +32,7 @@ class Ui {
   pause = $state<string | null>(null);
   narrow = $state(typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches);
   /** The element that opened the panel, to give focus back when it closes. */
+  private activityOpener: HTMLElement | null = null;
   private opener: HTMLElement | null = null;
 
   constructor() {
@@ -49,10 +51,12 @@ class Ui {
     const restore = (event: PopStateEvent) => {
       const entry = event.state?.lifePanel;
       const active = entry?.visit === this.visit;
+      const restoreActivity = this.pop?.fromAct && entry?.pop?.kind === 'act';
       this.depth = active ? entry.depth : 0;
       this.pause = active ? entry.pause : null;
       this.pop = active ? entry.pop : null;
       this.returning = false;
+      if (restoreActivity) queueMicrotask(() => this.activityOpener?.focus({ preventScroll: true }));
       if (!this.depth) {
         const opener = this.opener;
         this.opener = null;
@@ -68,6 +72,7 @@ class Ui {
       this.pop = null;
       this.pause = null;
       this.opener = null;
+      this.activityOpener = null;
       this.depth = 0;
       this.returning = false;
     };
@@ -94,13 +99,25 @@ class Ui {
     if (this.pop?.kind === kind && this.pop.id === extra.id && !extra.path) return this.close();
     if (!this.depth) this.opener = from ?? (document.activeElement as HTMLElement | null);
     const r = from?.getBoundingClientRect();
-    const pop = { kind, id: extra.id, anchor: r ? { top: r.top, left: r.left, bottom: r.bottom, right: r.right } : undefined };
+    const fromAct = kind === 'activity' && this.pop?.kind === 'act';
+    if (fromAct) this.activityOpener = from ?? null;
+    const pop = {
+      kind,
+      id: extra.id,
+      ...(fromAct ? { fromAct, path: this.pop?.path } : {}),
+      anchor: r ? { top: r.top, left: r.left, bottom: r.bottom, right: r.right } : undefined,
+    };
     this.push(pop, null);
     for (const label of extra.path ?? []) this.enterBranch(label);
   }
 
-  enterBranch(label: string) {
-    if (this.pop?.kind === 'act') this.push({ ...this.pop, path: [...(this.pop.path ?? []), label] }, null);
+  enterBranch(...labels: string[]) {
+    if (this.pop?.kind === 'act') this.push({ ...this.pop, path: [...(this.pop.path ?? []), ...labels] }, null);
+  }
+
+  dismiss() {
+    if (this.pop?.fromAct) this.back();
+    else this.close();
   }
 
   close() {

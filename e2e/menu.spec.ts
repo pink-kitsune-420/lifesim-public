@@ -27,11 +27,9 @@ test('the Act tree: Go, Do, People, a path back, Not yet with reasons (T-1404)',
   page.on('pageerror', (e) => errors.push(e.message));
   await cafe(page);
   const act = await openAct(page);
-  const rows = act.getByRole('list').first().getByRole('button');
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toHaveAccessibleName(/^Go/);
-  await expect(rows.nth(1)).toHaveAccessibleName(/^Do Here at Bean & Bloom/);
-  await expect(rows.nth(2)).toHaveAccessibleName(/^People \d+ here/);
+  await expect(act.getByRole('button', { name: 'Go somewhere' })).toBeVisible();
+  await expect(act.getByRole('button', { name: 'People here' })).toBeVisible();
+  await expect(act.getByRole('button', { name: 'Order', exact: true })).toBeVisible();
   await shot(page, 'm14-act-root');
 
   // Go: the area you're in first.
@@ -55,7 +53,7 @@ test('the Act tree: Go, Do, People, a path back, Not yet with reasons (T-1404)',
 
   // People: a stranger by how they look, then what you can do with them.
   await actPath(page, 'People');
-  await act.getByRole('button', { name: /^A barista with paint/ }).click();
+  await act.getByRole('button', { name: /^Inspect a barista with paint/ }).click();
   await expect(act.getByRole('button', { name: /^Introduce yourself/ })).toBeVisible();
 
   // Do something from the tree: it happens, and the panel closes.
@@ -90,6 +88,6 @@ test('no nap or sleep suggested on waking (T-1402)', async ({ page }) => {
   await expect(now.getByRole('button').first()).toBeVisible();
   await expect(now.getByRole('button', { name: /nap|sleep/i })).toHaveCount(0);
   // Durations once: the label doesn't say it, the time beside it does.
-  const suggestions = test.info().project.name === 'mobile' ? (await openAct(page)).getByRole('group', { name: 'Suggested actions' }) : now;
+  const suggestions = test.info().project.name === 'mobile' ? (await openAct(page)).getByRole('group', { name: 'On your own' }) : now;
   await expect(suggestions.getByRole('button', { name: /^Wait a little 15 min$/ })).toBeVisible();
 });

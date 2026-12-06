@@ -345,8 +345,8 @@ export const work: ModDefinition = {
           if ('flag' in r ? ctx.actor.flags[r.flag] !== true : g.stat(ctx.actor.id, r.stat) < r.min) return `Needs ${r.label}.`;
         return true;
       },
-      // Out of work (only then is it enabled) and they're hiring here.
-      urgency: () => 0.5,
+      // An ongoing vacancy can fill an empty shortcut. Only an actual shift is time-sensitive.
+      urgency: () => 0.1,
       minutes: 30,
       perform(ctx) {
         const g = ctx.game;

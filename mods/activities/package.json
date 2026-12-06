@@ -1,0 +1,14 @@
+{
+  "name": "@lifesim/mod-activities",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "chess.js": "1.4.0"
+  },
+  "license": "MIT"
+}

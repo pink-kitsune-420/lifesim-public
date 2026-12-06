@@ -1,11 +1,23 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { deliverTableSpeech } from '../lib/table-speech';
   import { fmtDuration, type RenderedPanel } from '@lifesim/engine';
+  import MatchRoom from './MatchRoom.svelte';
+  import SceneFrame from './SceneFrame.svelte';
+  import BoardChat from './BoardChat.svelte';
+  import GameBoard from './GameBoard.svelte';
+  import ActivityChoices from './ActivityChoices.svelte';
   import { previewAvatar } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
 
   // Renders one mod panel (plain data blocks). Mods never ship markup (mods own their UI).
   // `keys`: number the panel's choices from this digit (a scene card: T-1801), as the keys that pick them.
-  let { panel, heading = 'h3', keys }: { panel: RenderedPanel; heading?: 'h2' | 'h3'; keys?: number } = $props();
+  let {
+    panel,
+    heading = 'h3',
+    keys,
+    showTitle = true,
+  }: { panel: RenderedPanel; showTitle?: boolean; heading?: 'h2' | 'h3'; keys?: number } = $props();
   /** Where each block's actions start in the panel's numbering. */
   const firstAction = $derived(
     panel.blocks.reduce<number[]>((out, b, i) => [...out, (out[i - 1] ?? 0) + (i ? actionsIn(panel.blocks[i - 1]!) : 0)], []),
@@ -15,6 +27,15 @@
   }
   const keyOf = (block: number, k: number) =>
     keys !== undefined && firstAction[block]! + k + keys <= 9 ? String(firstAction[block]! + k + keys) : undefined;
+
+  const speech = $derived(panel.blocks.find((b) => b.type === 'lines' && b.beat));
+  const pendingCue = $derived(speech?.type === 'lines' && !speech.beat?.ready ? speech.beat?.key : undefined);
+  $effect(() => {
+    const key = pendingCue,
+      g = session.game;
+    if (!key || !g) return;
+    return untrack(() => (speech?.type === 'lines' ? deliverTableSpeech(g, speech) : undefined));
+  });
 
   // Typed lines, per input block.
   let drafts = $state<Record<string, string>>({});
@@ -34,11 +55,30 @@
 
 <section class="panel" data-panel={panel.id}>
   <!-- A panel that opens with a person block puts its title in it (T-1204). -->
-  {#if panel.title && panel.blocks[0]?.type !== 'person'}
+  {#if panel.blocks[0]?.type === 'board' && panel.blocks[0].exit}
+    {@const exit = panel.blocks[0].exit}
+    <header class="board-heading panel-controls">
+      {#if showTitle && panel.title}<svelte:element this={heading} class="section-heading">{panel.title}</svelte:element>{/if}
+      <button disabled={!exit.enabled || busy} onclick={() => session.perform(exit.key)}>{exit.label}</button>
+    </header>
+  {:else if showTitle && panel.title && panel.blocks[0]?.type !== 'person'}
     <svelte:element this={heading} class={heading === 'h2' ? 'section-heading' : 'col-heading'}>{panel.title}</svelte:element>
   {/if}
   {#snippet block(b: RenderedPanel['blocks'][number], i: number)}
-    {#if b.type === 'text'}
+    {#if b.type === 'matchRoom'}<MatchRoom />
+    {:else if b.type === 'boardChat'}<BoardChat chat={b} />
+    {:else if b.type === 'boardGuide'}
+      {#if b.progress}<p class="text">{b.progress}</p>{/if}
+      <details class="guide">
+        <summary>How to play</summary>
+        {#if b.seat}<p>{b.seat}</p>{/if}
+        <p>{b.text}</p>
+      </details>
+    {:else if b.type === 'frame'}
+      <SceneFrame frame={b} />
+    {:else if b.type === 'board'}
+      <GameBoard board={b} />
+    {:else if b.type === 'text'}
       <p class="text {b.tone ?? ''}">
         {#if b.strong}<strong>{b.text}</strong>{:else}{b.text}{/if}
       </p>
@@ -56,7 +96,7 @@
       {@const groups = b.groups
         .map((group) => ({ ...group, entries: group.entries.filter((entry) => (group.label + ' ' + entry).toLowerCase().includes(query)) }))
         .filter((group) => group.entries.length)}
-      <label>{b.label} <input type="search" bind:value={drafts[i]} /></label>
+      <label>{b.label} <input type="search" data-observe-text={b.label} bind:value={drafts[i]} /></label>
       {#each groups as group (group.label)}
         <h4>{group.label}</h4>
         <ul class="list">
@@ -82,38 +122,43 @@
         </span>
         <span class="num">{Math.round(b.value)}</span>
       </div>
+    {:else if b.type === 'activities'}
+      <ActivityChoices choices={b.choices} place={b.place} companion={b.companion} />
     {:else if b.type === 'actions'}
-      <div class="actions">
-        {#if b.label}<span class="alabel">{b.label}</span>{/if}
-        {#snippet action(a: (typeof b.actions)[number], k: number)}
-          <button
-            class:offer={a.invited}
-            disabled={!a.enabled || busy}
-            title={a.reason}
-            aria-keyshortcuts={keyOf(i, k)}
-            onclick={() => session.perform(a.key, undefined, a.invited)}
-          >
-            {#if keyOf(i, k)}<span class="key" aria-hidden="true">{keyOf(i, k)}</span>{/if}
-            {a.label}
-            {#if a.minutes}<span class="time">{fmtDuration(a.minutes)}</span>{/if}
-            <!-- Disabled options say why, on a phone too (no hover there). -->
-            {#if !a.enabled && a.reason}<span class="why">{a.reason}</span>{/if}
-          </button>
-        {/snippet}
-        {#each b.actions as a, k (a.key)}
-          {#if !b.secondary?.includes(a.key)}{@render action(a, k)}{/if}
-        {/each}
-        {#if b.secondary?.length}
-          <details>
-            <summary>More replies</summary>
-            <div class="actions">
-              {#each b.actions as a, k (a.key)}
-                {#if b.secondary.includes(a.key)}{@render action(a, k)}{/if}
-              {/each}
-            </div>
-          </details>
-        {/if}
-      </div>
+      {#snippet choices()}
+        <div class="actions panel-controls">
+          {#if b.label}<span class="alabel">{b.label}</span>{/if}
+          {#snippet action(a: (typeof b.actions)[number], k: number)}
+            <button
+              class:offer={a.invited}
+              disabled={!a.enabled || busy}
+              title={a.reason}
+              aria-keyshortcuts={keyOf(i, k)}
+              onclick={() => session.perform(a.key, undefined, a.invited)}
+            >
+              {#if keyOf(i, k)}<span class="key" aria-hidden="true">{keyOf(i, k)}</span>{/if}
+              {a.label}
+              {#if a.minutes}<span class="time">{fmtDuration(a.minutes)}</span>{/if}
+              <!-- Disabled options say why, on a phone too (no hover there). -->
+              {#if !a.enabled && a.reason}<span class="why">{a.reason}</span>{/if}
+            </button>
+          {/snippet}
+          {#each b.actions as a, k (a.key)}
+            {#if !b.secondary?.includes(a.key)}{@render action(a, k)}{/if}
+          {/each}
+          {#if b.secondary?.length}
+            <details>
+              <summary>More replies</summary>
+              <div class="actions panel-controls">
+                {#each b.actions as a, k (a.key)}
+                  {#if b.secondary.includes(a.key)}{@render action(a, k)}{/if}
+                {/each}
+              </div>
+            </details>
+          {/if}
+        </div>
+      {/snippet}
+      {#if b.disclosure}<details><summary>{b.disclosure}</summary>{@render choices()}</details>{:else}{@render choices()}{/if}
     {:else if b.type === 'person'}
       {@const face =
         session.hidePictures || (session.game?.world.characters[b.who]?.age ?? 18) < 18
@@ -133,11 +178,12 @@
     {:else if b.type === 'lines'}
       <ol class="lines" aria-live="polite">
         {#each b.lines as l, j (j)}
-          <li class:me={l.me} class={l.tone ?? ''}>
-            <span class="who">{l.speaker}</span>
-            <span class="said">{l.text}</span>
-            {#if l.note}<span class="note">{l.note}</span>{/if}
-          </li>
+          {#if !b.beat || b.beat.ready || l.me}
+            <li class:me={l.me} class={l.tone ?? ''}>
+              <span class="who">{l.speaker}</span>
+              <span class="said">{l.text}</span>
+              {#if l.note}<span class="note">{l.note}</span>{/if}
+            </li>{/if}
         {/each}
         {#if panel.waiting}
           <li class="waiting" role="status"><span class="said">{panel.waiting}</span></li>
@@ -147,6 +193,7 @@
       <form class="say" onsubmit={(e) => submit(e, b.key)}>
         <label for="in-{panel.id}-{i}" class="visually-hidden">{b.label}</label>
         <input
+          data-observe-text={b.label}
           id="in-{panel.id}-{i}"
           type="text"
           autocomplete="off"
@@ -160,7 +207,16 @@
       </form>
     {/if}
   {/snippet}
-  {#if panel.blocks[0]?.type === 'person' && panel.blocks[1]?.type === 'lines'}
+  {#if panel.blocks[0]?.type === 'board' && panel.blocks[0].history}
+    <div class="match-layout">
+      <div class="playing-area">{@render block(panel.blocks[0], 0)}</div>
+      <div class="table-controls">
+        {#each panel.blocks.slice(1) as b, i (b.type)}
+          {@render block(b, i + 1)}
+        {/each}
+      </div>
+    </div>
+  {:else if panel.blocks[0]?.type === 'person' && panel.blocks[1]?.type === 'lines'}
     {@render block(panel.blocks[0], 0)}
     {@render block(panel.blocks[1], 1)}
     <div class="replies">
@@ -172,6 +228,66 @@
 </section>
 
 <style>
+  .board-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55rem;
+    margin-bottom: 0.4rem;
+  }
+  .board-heading button {
+    flex: none;
+    min-height: 2.75rem;
+  }
+  .board-heading .section-heading {
+    margin: 0;
+  }
+  .table-controls {
+    display: grid;
+    align-content: start;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .playing-area {
+    min-width: 0;
+  }
+  .match-layout {
+    display: grid;
+    gap: 0.5rem;
+  }
+  .table-controls .lines {
+    margin: 0;
+  }
+  .table-controls .lines:empty {
+    display: none;
+  }
+  .table-controls .text {
+    margin: 0;
+    color: var(--muted);
+  }
+  .guide {
+    font-size: var(--t-sm);
+  }
+  .guide summary {
+    cursor: pointer;
+    color: var(--sodium);
+    padding: 0.5rem 0;
+  }
+  .guide p {
+    margin: 0.15rem 0 0.5rem;
+  }
+  @media (min-width: 780px), (orientation: landscape) and (min-width: 540px) and (max-height: 540px) {
+    .match-layout {
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      align-items: start;
+      gap: 1.25rem;
+    }
+  }
+  @media (orientation: landscape) and (min-width: 540px) and (max-height: 540px) {
+    .playing-area :global(.board) {
+      width: min(100%, max(12rem, calc(var(--visible-height, 100dvh) - 6.6rem)));
+    }
+  }
   .person {
     display: flex;
     align-items: center;
@@ -379,10 +495,6 @@
     border-color: var(--sodium);
     color: var(--sodium);
   }
-  .actions button:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
   .actions button:disabled:has(.why) {
     opacity: 0.75;
   }
@@ -409,12 +521,5 @@
     display: block;
     font-size: var(--t-xs);
     color: var(--muted);
-  }
-  .actions button {
-    background: var(--raised);
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    padding: 0.35rem 0.7rem;
-    font-size: var(--t-sm);
   }
 </style>

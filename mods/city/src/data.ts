@@ -490,7 +490,14 @@ export const ITEMS: ItemDef[] = [
     minutes: 15,
     effects: { stats: { 'need.energy': 8, 'need.fun': 2 }, condition: { id: 'caffeinated', hours: 3 } },
   },
-  { id: 'pastry', label: 'Pastry', price: 2.9, tags: ['served', 'sold:cafe'], minutes: 15, effects: { stats: { 'need.food': 15, 'need.fun': 3 } } },
+  {
+    id: 'pastry',
+    label: 'Pastry',
+    price: 2.9,
+    tags: ['pastry', 'served', 'sold:cafe'],
+    minutes: 15,
+    effects: { stats: { 'need.food': 15, 'need.fun': 3 } },
+  },
   {
     id: 'cafe-sandwich',
     label: 'Toasted sandwich',
@@ -1044,6 +1051,29 @@ export const VOICES: VoiceSheet[] = [
       'Honestly, if one more person asks for oat milk "but not too oaty", I will paint them.',
       "I was up till two with a canvas again. Don't tell Jonas.",
     ],
+    lines: {
+      'table.chat.day': ['Honestly? My feet are glad I sat down. How’s your day treating you?'],
+      'table.chat.interest': ['Watercolours, mostly. I can lose a whole evening getting one patch of sky right. What about you?'],
+      'table.chat.listen': [
+        'Oh? Tell me more. I can look at the board and listen at the same time.',
+        'Was that something you always did, or did you just get into it?',
+      ],
+      'table.your-combination': ['Oh, honestly. I was so pleased with myself for spotting the first one.'],
+      'table.my-combination': ['I nearly stopped after the first one. Look what I would’ve missed!'],
+      'table.your-crown': ['You made it all the way down. Here, let me give you the other piece.'],
+      'table.my-crown': ['Finally! I’ve been trying to get that little one across for ages.'],
+      'table.your-mate': ['Oh, that’s lovely. Leave it there a minute? I want to see how you did it.'],
+      'table.my-mate': ['I think… yes! I wasn’t sure I’d actually get there.'],
+      'table.turn': ['Oh, give me a second. I want to remember how we got here.'],
+      'table.answer': ['Honestly? {Fact}. I nearly talked myself out of it.'],
+      'table.explain': ['I kept looking at it from your side, and… {fact}. Is that what you saw?', 'Honestly, {fact}. Took me a minute to see it.'],
+      'table.study': ['Let me put my cup down. If I don’t look twice, I’ll see the good move just as you play it.'],
+      'table.regular': ['Go on, you start. I get enough practice between coffees.'],
+      'table.curious': ['Hang on, let me look from your side. I’m trying to get better at this.'],
+      'table.new': ['You start. Honestly, the last time I sat here I mostly drew the pieces.'],
+      'table.chain': ['Hang on, don’t lift your hand yet. I think {fact}.'],
+      'table.rematch': ['I was thinking about this while I wiped the tables. Last time, {fact}.'],
+    },
   },
   {
     id: 'jonas',
@@ -1058,6 +1088,24 @@ export const VOICES: VoiceSheet[] = [
     },
     samples: ["Rent's going up again. Course it is.", 'You want it to go? Fine. Lid is over there.'],
     lines: {
+      'table.chat.day': ['Long morning. Better now I’m sitting down. You?'],
+      'table.chat.interest': ['Football on the radio. Don’t need to watch to know when it’s getting good.'],
+      'table.chat.listen': ['Go on. You’ve got my attention.', 'How’d you get into that, then?'],
+      'table.your-combination': ['Saw the first. Missed the second. Nice.'],
+      'table.my-combination': ['There. That second one was worth waiting for.'],
+      'table.your-crown': ['Here’s your king. Earned it.'],
+      'table.my-crown': ['Made it across. Your move.'],
+      'table.your-mate': ['You had me. Well played.'],
+      'table.my-mate': ['There it is. Good game.'],
+      'table.turn': ['Hm. Give me a minute with that one.'],
+      'table.answer': ['Simple enough. {Fact}.'],
+      'table.explain': ['Count it from your side. {Fact}. That was my thinking.'],
+      'table.study': ['Give me a second. I like to count what comes next.'],
+      'table.regular': ['My break. Your move.'],
+      'table.curious': ['You first. I’m still working out what to watch for.'],
+      'table.new': ['Bit rusty. Go on.'],
+      'table.chain': ['Hold it. {Fact}.'],
+      'table.rematch': ['I remember. Last time, {fact}. Sit down.'],
       'talk.greet.known': [
         '"Mm. You again."',
         '{Name} grunts a hello.',
@@ -1079,6 +1127,11 @@ export const VOICES: VoiceSheet[] = [
       sam: 'they push you hard at the gym, and you secretly like it',
     },
     samples: ["Sorry, I've got about four minutes. Go.", "I ran twelve kilometres before work and I'm still the calmest person in that office."],
+    lines: {
+      'table.turn': ['Right. {Fact}. Give me a second to catch up.'],
+      'table.answer': ['Short version? {Fact}.'],
+      'table.explain': ['I was trying to rule things out. Once I saw that {fact}, I stopped looking.'],
+    },
   },
   {
     id: 'tom',
@@ -1097,6 +1150,9 @@ export const VOICES: VoiceSheet[] = [
       "Sit down, sit down. The first one's never the last one.",
     ],
     lines: {
+      'table.turn': ['Well, friend, {fact}. That’s one to remember.'],
+      'table.answer': ['I’ll tell you, friend. {Fact}.'],
+      'table.explain': ['Come round to my side a moment. See how {fact}? That’s what decided it for me.'],
       'talk.greet.known': [
         '"Friend! Sit down, sit down."',
         '"There they are. The usual?"',
@@ -1124,6 +1180,11 @@ export const VOICES: VoiceSheet[] = [
       'Sorry, I was... I was in the middle of a load calculation. Hi.',
       'Did you know the river bridge here is older than the city hall? Nobody looks at it.',
     ],
+    lines: {
+      'table.turn': ['Wait. {Fact}. I didn’t see that at first.'],
+      'table.answer': ['Here, look. {Fact}. That’s the bit I kept coming back to.'],
+      'table.explain': ['I tried to picture your next turn. That was when I noticed that {fact}.'],
+    },
   },
   {
     id: 'daniel',
@@ -1137,6 +1198,11 @@ export const VOICES: VoiceSheet[] = [
       elif: 'a smart kid working too hard; you look out for her',
     },
     samples: ['Fair enough, mate. Next time, eh?', 'Under-nines won on Sunday. Three-two. I nearly cried.'],
+    lines: {
+      'table.turn': ['Fair enough, mate. {Fact}.'],
+      'table.answer': ['Watch this bit, mate. {Fact}.'],
+      'table.explain': ['Look at it from here, mate. {Fact}. Would you have played it?'],
+    },
   },
   {
     id: 'greta',
@@ -1151,6 +1217,9 @@ export const VOICES: VoiceSheet[] = [
     },
     samples: ['New on the street, are you? I thought so. I know everyone.', "Pepper, leave it. She's friendly, really. Well, mostly."],
     lines: {
+      'table.turn': ['And did I see that coming? I did not. {Fact}.'],
+      'table.answer': ['Now, what put that idea in my head? Oh, yes. {Fact}.'],
+      'table.explain': ['I had half a mind to do something else. Then I thought, hang on, {fact}.'],
       'talk.greet.stranger': [
         '"New, aren\'t you? I know every face on this street."',
         '{Name} peers at you. "You\'re not from round here. Where are you living?"',
@@ -1176,6 +1245,11 @@ export const VOICES: VoiceSheet[] = [
       "Let's go! You look like someone who could do ten more.",
       "Honestly, I'm one good website away from quitting the gym and coaching online.",
     ],
+    lines: {
+      'table.turn': ['Oh, come on! {Fact}. I love this.'],
+      'table.answer': ['Look, look. {Fact}.'],
+      'table.explain': ['Oh, I can show you! If you sit here you can see that {fact}.'],
+    },
   },
   {
     id: 'viktor',
@@ -1188,6 +1262,11 @@ export const VOICES: VoiceSheet[] = [
       tom: 'decent, and he does not ask questions',
     },
     samples: ['It is a 1962 movement. Hand-wound. They do not make them like that.', "I'm fine. Everyone asks. I'm fine."],
+    lines: {
+      'table.turn': ['Let me be precise. {Fact}.'],
+      'table.answer': ['One detail matters here. {Fact}.'],
+      'table.explain': ['I went through the alternatives twice. Both times I came back to this. {Fact}.'],
+    },
   },
   {
     id: 'nina',
@@ -1201,6 +1280,11 @@ export const VOICES: VoiceSheet[] = [
       mara: 'she saves you a croissant and never makes a thing of it',
     },
     samples: ["Sorry, I've been awake for twenty hours. Like a character in Dostoevsky, only less interesting.", 'Tea. Then words.'],
+    lines: {
+      'table.turn': ['Took me a moment to see it. {Fact}.'],
+      'table.answer': ['I think it was this. {Fact}.'],
+      'table.explain': ['Give me a moment to put it into words. I kept coming back to this. {Fact}.'],
+    },
   },
   {
     id: 'kofi',
@@ -1209,6 +1293,11 @@ export const VOICES: VoiceSheet[] = [
     dislikes: ['silence in a shared flat', 'people who borrow records'],
     topics: ['music', 'Sunday jollof', 'Accra'],
     samples: ["You hear that bassline? That's a 1978 pressing. Sit down, listen.", "Jollof on Sunday, if you're in. No arguments."],
+    lines: {
+      'table.turn': ['There we go. {Fact}. That had a nice rhythm to it.'],
+      'table.answer': ['Hear me out. {Fact}.'],
+      'table.explain': ['When I looked over from your side, it clicked. {Fact}.'],
+    },
   },
   {
     id: 'ines',
@@ -1220,5 +1309,10 @@ export const VOICES: VoiceSheet[] = [
       'Sorry! Sorry. I was just... flashcards. Forty-two bones in the hand. No, wait, twenty-seven.',
       'Have you seen the bike lane on the bridge? It just stops. Like it gave up.',
     ],
+    lines: {
+      'table.turn': ['Oh! {Fact}. Sorry, I was busy looking clever.'],
+      'table.answer': ['This might sound silly, but {fact}.'],
+      'table.explain': ['I’d love to say I had a grand plan. I noticed that {fact} and went with it.'],
+    },
   },
 ];

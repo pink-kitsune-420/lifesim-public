@@ -33,6 +33,15 @@
     };
   });
 
+  const sectionDetails: Record<string, string> = {
+    me: 'Needs, skills and belongings',
+    goals: 'Choose and track goals',
+    people: 'People and messages',
+    journal: 'Memories and diary',
+    money: 'Balance and bills',
+    jobs: 'Work and openings',
+    settings: 'Saves, display and mods',
+  };
   const at = $derived(ui.pause ?? 'home');
   /** Pictures is a page of Settings (T-1504): back goes to Settings. */
   const here = $derived(at === 'pictures' ? { id: 'pictures', label: 'Pictures' } : v.sections.find((s) => s.id === at));
@@ -123,7 +132,14 @@
       {#if at === 'home'}
         <nav class="apps" aria-label="{v.look.title} sections">
           {#each v.sections as s (s.id)}
-            <button class="app" data-section={s.id} data-pause-entry={s.id} onclick={(e) => ui.openPause(s.id, e.currentTarget)}>
+            <button
+              class="app"
+              aria-label={s.label}
+              aria-describedby={sectionDetails[s.id] ? 'pause-detail-' + s.id : undefined}
+              data-section={s.id}
+              data-pause-entry={s.id}
+              onclick={(e) => ui.openPause(s.id, e.currentTarget)}
+            >
               <svg
                 width="26"
                 height="26"
@@ -137,7 +153,9 @@
               >
                 <path d={ICONS[s.id]} />
               </svg>
-              <span>{s.label}</span>
+              <span class="tile-label">
+                {s.label}{#if sectionDetails[s.id]}<small id={'pause-detail-' + s.id}>{sectionDetails[s.id]}</small>{/if}
+              </span>
             </button>
           {/each}
         </nav>
@@ -336,6 +354,21 @@
     border-radius: 10px;
     font-weight: 700;
     font-size: var(--t-sm);
+  }
+  .tile-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .tile-label small {
+    display: block;
+    margin-top: 0.18rem;
+    color: var(--k-muted);
+    font: 400 var(--t-xs)/1.3 var(--ui, sans-serif);
+  }
+  @media (max-height: 480px) {
+    .tile-label small {
+      display: none;
+    }
   }
   .app svg {
     flex: none;

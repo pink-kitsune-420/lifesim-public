@@ -67,9 +67,9 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape' && ui.pop) {
+    if (e.key === 'Escape' && ui.pop && box?.checkVisibility()) {
       e.preventDefault();
-      ui.close();
+      ui.dismiss();
     }
   }}
 />
@@ -78,7 +78,7 @@
   class:above={ui.pop?.kind === 'layout' || ui.pop?.kind === 'keys'}
   class="shade"
   class:sheet={ui.narrow}
-  onclick={() => ui.close()}
+  onclick={() => ui.dismiss()}
   aria-hidden="true"
 ></div>
 <div
@@ -100,10 +100,10 @@
     {#if back}<button class="close" onclick={back}>Back</button>{/if}
     {#if head}{@render head()}{/if}
     <div class="titles">
-      <h2>{title}</h2>
+      <h2 tabindex="-1">{title}</h2>
       {#if sub}<p class="sub">{sub}</p>{/if}
     </div>
-    <button class="close" onclick={() => ui.close()}>Close</button>
+    <button class="close" onclick={() => ui.dismiss()}>Close</button>
   </div>
   <div class="panel-body" bind:this={scroller}>{@render children()}</div>
 </div>

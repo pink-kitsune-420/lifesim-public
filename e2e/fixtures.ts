@@ -120,7 +120,7 @@ export async function closeView(page: Page) {
 /** The Act panel, opened. */
 export async function openAct(page: Page) {
   const pop = page.getByRole('dialog', { name: 'What do you do?' });
-  if (!(await pop.count())) await page.getByRole('button', { name: 'Act', exact: true }).click();
+  if (!(await pop.count())) await page.getByRole('button', { name: 'All actions…', exact: true }).click();
   await expect(pop).toBeVisible();
   return pop;
 }
@@ -140,13 +140,23 @@ export async function actPath(page: Page, ...labels: string[]) {
   const pop = await openAct(page);
   const search = pop.getByRole('searchbox', { name: 'What do you do?' });
   if (await search.inputValue()) await search.fill('');
-  const root = pop.getByRole('navigation', { name: 'Where you are in the menu' }).getByRole('button', { name: 'Act', exact: true });
+  const root = pop.getByRole('navigation', { name: 'Where you are in the menu' }).getByRole('button', { name: 'All actions', exact: true });
   if (await root.count()) await root.click();
-  for (const label of labels)
-    await pop
-      .getByRole('button', { name: new RegExp(`^${esc(label)}(?: \\(\\d+\\))?(?: |$)`) })
-      .first()
-      .click();
+  for (const [index, label] of labels.entries()) {
+    if (!index && label === 'Do') continue;
+    if (index === 1 && labels[0] === 'People') {
+      await pop
+        .getByRole('group', { name: label, exact: true })
+        .getByRole('button', { name: /^Inspect / })
+        .click();
+    } else {
+      await pop
+        .locator('button.branch')
+        .and(pop.getByRole('button', { name: new RegExp(`^${esc(label)}(?: \\(\\d+\\))?(?: |$)`) }))
+        .first()
+        .click();
+    }
+  }
   return pop;
 }
 
@@ -176,9 +186,14 @@ export async function goTo(page: Page, place: string) {
     .click();
 }
 
-/** Click someone's face in the scene: their panel. */
+/** Open a resident’s details from the scene. */
 export async function person(page: Page, name: RegExp) {
-  await page.getByRole('region', { name: 'People here' }).getByRole('button', { name }).first().click();
+  await page
+    .getByRole('region', { name: 'People here' })
+    .getByRole('group', { name })
+    .first()
+    .getByRole('button', { name: /^Inspect / })
+    .click();
   const pop = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name }) });
   await expect(pop).toBeVisible();
   return pop;

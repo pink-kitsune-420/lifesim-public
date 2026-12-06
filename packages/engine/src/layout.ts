@@ -12,6 +12,7 @@ export interface LayoutPreset {
   id: string;
   label: string;
   version: 1;
+  activities?: 'dock' | 'scene';
   panels: PanelPlacement[];
 }
 export function placement(id: string, raw: Partial<PanelPlacement> = {}): PanelPlacement {

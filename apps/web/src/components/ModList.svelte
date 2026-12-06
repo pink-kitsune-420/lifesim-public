@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ExtensionInstall from './ExtensionInstall.svelte';
+  import PackEditor from './PackEditor.svelte';
   import { session } from '../lib/session.svelte';
 
   const loaded = $derived(new Set(session.preview.content.mods.map((m) => m.id)));
@@ -17,7 +19,9 @@
 
 <div class="modlist">
   <h2>Mods</h2>
-  <p class="hint">Changes apply to the next new game. A save always loads with the mods it was made with.</p>
+  <p class="hint">
+    Changes apply to the next new game. Disable an imported board pack to suspend its games in saved lives. Other mods follow the save’s mod list.
+  </p>
   <div class="import">
     <button type="button" class="link" onclick={() => packInput?.click()}>Import a mod pack (.json or .zip)</button>
     <input
@@ -38,6 +42,7 @@
       </div>
     {/if}
   </div>
+  <ExtensionInstall />
   <ul>
     {#each session.available as mod (mod.id)}
       {@const on = session.enabled.includes(mod.id)}
@@ -66,7 +71,9 @@
           </p>
         {/if}
         {#if auto}<p class="deps">Turned on because another mod needs it.</p>{/if}
+        {#if session.extensions[mod.id]}<button type="button" onclick={() => session.removeExtension(mod.id)}>Remove extension</button>{/if}
         {#if session.packs[mod.id]}
+          <PackEditor source={session.packs[mod.id]} />
           <p class="deps">Imported pack. <button type="button" class="link danger" onclick={() => session.removePack(mod.id)}>Remove</button></p>
         {/if}
         {#if issue}<p class="issue" class:warning={issue.severity === 'warning'}>{issue.message}</p>{/if}

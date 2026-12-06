@@ -36,7 +36,24 @@ test('slots, copies, download and import', async ({ page }) => {
   await expect(slots).toHaveCount(2);
   await expect(slots.filter({ hasText: 'copy' })).toHaveCount(1);
 
+  // Hold the slot write open to reproduce closing an imported life before IndexedDB commits it.
+  await page.evaluate(() => {
+    const w = window as any,
+      session = w.lifesim.session,
+      save = session.save.bind(session);
+    session.save = async () => {
+      await new Promise<void>((resolve) => {
+        w.releaseImport = resolve;
+      });
+      session.save = save;
+      return save();
+    };
+  });
   await page.locator('input[type=file]').setInputFiles({ name: 'save.json', mimeType: 'application/json', buffer: readFileSync(file) });
+  await page.waitForFunction(() => typeof (window as any).releaseImport === 'function');
+  await expect(page.getByRole('status', { name: 'Save import' })).toHaveText('Opening saved life…');
+  await expect(page.locator('.place-name')).toHaveCount(0);
+  await page.evaluate(() => (window as any).releaseImport());
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   await openView(page, 'settings');
   await page.getByRole('button', { name: 'Back to title' }).click();

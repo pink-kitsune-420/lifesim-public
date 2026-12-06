@@ -82,7 +82,7 @@ test('a first day, title to the next morning, through the new screen only (M14)'
   await goTo(page, 'Bean & Bloom');
   await settle(page);
   await expect(page.getByRole('heading', { name: 'Bean & Bloom' })).toBeVisible();
-  const barista = page.getByRole('region', { name: 'People here' }).getByRole('button', { name: /barista with paint|^Mara Kovač/ });
+  const barista = page.getByRole('region', { name: 'People here' }).getByRole('group', { name: /barista with paint|^Mara Kovač/ });
   if (await barista.count()) {
     const pop = await person(page, /barista with paint|^Mara Kovač/);
     const hello = pop.getByRole('button', { name: /^(Introduce yourself|Make small talk)/ });

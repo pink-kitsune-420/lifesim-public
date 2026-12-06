@@ -8,6 +8,12 @@ itself) is a mod with declared dependencies that can be turned on or off.
 
 The project’s own code is [MIT licensed](LICENSE). Dependencies retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) and the [changelog](CHANGELOG.md).
 
+## Play the alpha
+
+LifeSim **0.10.0-alpha.1** includes Linden City and Harrow Bay. For a first visit, choose **Start at Bean & Bloom** and inspect a resident to find shared activities. [Player guide and alpha release notes](docs/ALPHA.md)
+
+To build the web ZIP from a checkout, run `npm ci` and `npm run release:package`. On Debian-based Linux with the desktop build prerequisites, `npm run release:package -- --linux` builds the web ZIP and a native Debian package together. Packaging requires Python 3.9 or newer. Find the downloads and `SHA256SUMS` under `dist/release/<version>/`. Run `sha256sum -c SHA256SUMS` in the download directory to verify both files.
+
 ## Run from source
 
 Use Node.js 22.12 or newer and npm. The source build includes the bundled settings, written dialogue, and built-in scene graphics. The optional illustrated city pack and model weights are outside this source release.
@@ -422,9 +428,9 @@ learned (strangers appear by how they look); and their own memories picked by im
 present. Another character's secrets never reach it. The card fits a budget set by **Model size** (about 1,800
 tokens for a 7–9B model); `npm run ai:cards` measures the ten golden cards with your server's tokenizer.
 
-**Talking.** Pick someone in the scene and choose **Talk with…**: a dialog opens and they speak first. Answer with one
-of three suggested lines, type your own, or use the reply buttons (Ask, Joke, Comfort, Apologize, Promise, Flirt,
-Leave). The model only voices them. It picks a tone and an intent for its reply from fixed lists (and says what your line
+**Talking.** Choose **Start at Bean & Bloom** to begin at the café, or visit during any city life. Choose **Talk** beside a resident in the scene or under **Act → People** to open the conversation. Choose **Inspect** to browse their other actions. The first two replies show the words you will say. You can also type a line, browse **More replies**, or leave. Ask about the paint on the barista’s fingers and return later to follow up with her. Choose an illustrated activity in the scene, then choose who joins you. Browsing is free. During Talk, the same choices appear beside the replies and start immediately with your current companion. Each shows the price and duration. At home you can plan dinner with a visitor. In a library you can read together. Select the room for local actions or open **Act → Find food** to choose what to eat.
+
+The model only voices them. It picks a tone and an intent for its reply from fixed lists (and says what your line
 was doing); the game maps those to an outcome, capped by how receptive the character really is (one warm reply
 doesn't make a stranger a friend, and rudeness is always bad), then to small relationship changes with hard caps
 per exchange (affection ±8, trust ±6, tension ±8, attraction ±5). The model never sets a number; it is told the
@@ -692,9 +698,27 @@ updated under Settings, and a `world.checkpoint` event records the migrated worl
 that throws stops the load with a clear message; nothing is half-migrated. A save made with a *newer* mod loads with a
 warning.
 
+### Reviewing a roleplay session
+
+On the title screen or under Settings, open **Playtest recorder**. Check **Record this playtest** to start. New tabs start with recording off in development and release builds. The recording preference and log belong to the current browser tab. Use **Stop playtest recording** during play to pause, **Download playtest log** to keep a copy, or **Clear log and stop** to discard it.
+
+The timeline records gameplay controls, edits to dialogue and action search, committed actions, world checkpoints and subsequent engine events. It records completed text-model replies with their purpose, timing and outcome. Under **Recent dialogue** you can compare what the player said with the lines the game actually used. In the JSON, `talk.line` distinguishes player, model and authored lines. Each action result refers to its initiating record. Checkpoints mark when a life was opened or recording resumed. Record numbers give the order even when multiple events share a game minute.
+
+The log stays in tab storage and recording stops when its one-million-character budget is full. Download before closing the tab. Gameplay text and character state can contain personal writing. Provider configuration, pairing credentials, request headers and uploaded files are excluded. A log is shared only when you choose to send the downloaded file.
+
 ### Playing with a workspace
 
-Stats shows your needs, descriptions and recent trends. Select a need for actions that can help. On desktop the detail can stay beside the room while you play. Layout lets you move, size, dock and pack windows, change the panel order, save a personal layout or restore defaults. Phone and desktop choices are kept separately on this device. During a café visit, select a resident and take a short break together for coffee or checkers.
+Stats shows your needs, descriptions and recent trends. Select a need for actions that can help. On desktop the detail can stay beside the room while you play. Layout lets you move, size, dock and pack windows, change the panel order, save a personal layout or restore defaults. Choose **Reading** for Scene and People or **Stats focused** to put needs first. Use **Arrange panels** to change their order. Preview the result, then **Apply** to keep it or **Cancel** to discard the edit. To recover, choose **Restore defaults → Apply**. Phone and desktop choices are kept separately on this device. During a café visit, select a resident and take a short break together for coffee or checkers.
+
+On the title screen, use **Load a save file** or **Mods** beside the quick-start choices. In play, **All actions…** shows what you can do here, what you can do with someone and which actions are unavailable. Search by activity or place, then choose **Show more results** to see further matches. A pressing need gets a shortcut to relevant actions. Open the pause menu for skills, contacts, goals and your journal. In **Settings**, jump directly to saves, display or mod controls.
+
+At home, the café or the library, open **All actions** and search for **Practice checkers solo** or **Practice chess solo**. The computer plays black, pauses briefly to consider each turn, works offline and can suggest a legal move with **Show a hint**. Choose **Other seat… → Play same-device turns** to pass the board to a friend. Each game can earn one point toward its own skill after three of your turns or an earlier win, loss or draw. A chain of jumps counts as one turn.
+
+Inspect a resident from the scene or **All actions → People here**. Open **All actions with this person** to browse their choices by category. **Shared activities** includes board games and other activities at the current venue. **Not yet** explains unavailable choices.
+
+For a resident opponent at Bean & Bloom, choose **Play checkers with…**, pick a resident and select **Play the board**. Your move appears immediately, then the resident thinks for about a second before playing. Use **Resign and leave** at the top of the board to end the match in one tap. In solo play, use **End practice**. Type in **Talk to your opponent** to chat while playing. You can move while they answer, reopen **Earlier conversation** to see recent exchanges, and expand **Moves** for the full move history. On phones, the latest two moves stay next to the board. Residents pause before speaking. Routine moves pass quietly. A continued jump, promotion or game ending can draw a reaction in the resident’s own words. After their reply, choose **Ask about that move** to hear their reasoning. Their skill and Intelligence shape the answer. With local AI enabled, residents draw on their voice, memories and the recent moves. Authored dialogue also works offline. You can take your next turn while they think, and a delivered answer stays with the saved board. Asking costs no game time. More experienced residents look ahead for tactics. Their personalities break close choices, so two opponents can answer the same opening differently. Checkers and chess rematches can bring up a jump, promotion, or other move from the last game you played together.
+
+In solo practice, open **Why this move?** beside a hint for one lesson about the suggested move. If you close the game mid-match, the title screen’s **Resume** button identifies the board and opponent or seat type.
 
 ### UI panels
 
@@ -777,3 +801,8 @@ place ids, so a different setting mod can reuse every action. Items are sold whe
 The loader (`resolveMods`) never throws: missing dependencies, version mismatches, conflicts, cycles and a mod whose
 `setup` throws are reported, and anything depending on a broken mod is skipped. Saves record their mod list and warn
 on load when it differs.
+
+
+### Shared activities
+
+At Bean & Bloom, **Order coffee** buys a solo drink for €3.20 and takes 15 minutes. **Share a coffee…** opens the companion picker for a €3, five-minute break. The dock makes room for both, including on a phone. Pins and urgent needs take priority. **All actions…** shows suggestions under **On your own** and **With someone**. Open a category such as **Order** directly, choose **Go somewhere** or **People here**, or search by name. During Talk, the activity beside the replies uses the current speaker directly. Use **Layout → Shared activities** to choose the dock or scene for this screen size. Choose **Edit pins** in All actions, then star a solo or shared action to reserve a shortcut in this life. An unavailable pin keeps its place in your preferences. Open All actions to inspect its reason or unpin it. The [picnic pack](examples/packs/picnic.json) adds another activity and a layout preset.

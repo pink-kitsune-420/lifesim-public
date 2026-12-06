@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { version } from '../../../../package.json';
+  import { observer } from '../lib/observer.svelte';
+  import PlayObserver from './PlayObserver.svelte';
   import { coverFor } from '../lib/hosted-art';
   import { activeSetting, modsForSetting, settingScenarios, settingsIn, settingTags } from '@lifesim/bundled';
   import { fmtClock, type Pronouns, type SettingValue } from '@lifesim/engine';
@@ -56,6 +59,7 @@
   let appearance = $state<Record<string, string>>({});
 
   const scenarios = $derived(setting ? settingScenarios(session.preview.content, setting) : session.preview.content.scenarios.all());
+  const quickStarts = $derived(scenarios.filter((s) => s.quickStart));
   let scenarioId = $state('');
   const chosen = $derived(scenarios.find((s) => s.id === scenarioId) ?? scenarios[0]);
   const blocking = $derived(session.preview.content.problems.filter((p) => p.severity === 'error'));
@@ -63,8 +67,7 @@
 
   const cannotStart = $derived(blocking.length > 0 || (session.saveLocation === 'remote' && !!session.loadError));
   let nameInput: HTMLInputElement;
-  function startDefaults() {
-    const scenario = scenarios[0];
+  function startDefaults(scenario = scenarios[0]) {
     if (!scenario || cannotStart) return;
     session.newGame(scenario.id, {
       name: 'Alex',
@@ -99,23 +102,71 @@
 <main class="title" style:--sky-top={sky.top} style:--sky-horizon={sky.horizon}>
   <header class="dawn" class:illustrated={!!cover}>
     {#if cover}<img class="cover" src={cover} alt="" />{/if}
+    <p class="edition">LifeSim · {version}</p>
     <h1>{settingName}</h1>
-    <p>A life, one hour at a time.</p>
+    {#if observer.enabled}<button type="button" data-observer-private onclick={() => observer.setEnabled(false)}>Stop playtest recording</button>{/if}
+    <p>Meet your neighbors and choose how to spend the day.</p>
   </header>
 
   <div class="body">
     {#if session.saveLocation === 'remote' && session.loadError}
       <!-- A phone that isn't paired (or can't reach the PC) can't play: say what to do first. -->
-      <section class="pairing" role="alert">
+      <section class="pairing" data-observer-private role="alert">
         <h2>Connect to your PC</h2>
         <p>{session.loadError}</p>
       </section>
     {/if}
     {#if session.hasSave()}
       <section class="continue">
-        <button class="primary" onclick={() => session.continue()}>Continue your life</button>
+        <button class="primary" onclick={() => session.continue()}>{session.slots[0]?.resume ?? 'Continue your life'}</button>
         <span class="or">or pick a save, or start over below</span>
       </section>
+    {/if}
+    <div class="quick">
+      <h2>Start a life</h2>
+      <div class="actions">
+        {#each quickStarts as scenario, index}<button
+            type="button"
+            class={index === 0 ? 'primary' : 'link'}
+            disabled={cannotStart}
+            onclick={() => startDefaults(scenario)}
+          >
+            {scenario.quickStart}
+          </button>{/each}
+        <button type="button" class={quickStarts.length ? 'link' : 'primary'} disabled={!scenarios[0] || cannotStart} onclick={() => startDefaults()}>
+          Start with defaults
+        </button>
+        <button type="button" class="link" onclick={() => nameInput.focus()}>Customize character</button>
+      </div>
+    </div>
+    <div class="utilities" role="group" aria-label="Saves and mods">
+      <button type="button" class="link" onclick={() => (showMods = !showMods)} aria-expanded={showMods} aria-controls="title-mods">
+        {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} loaded)`}
+      </button>
+      <button type="button" class="link" onclick={() => fileInput?.click()}>Load a save file</button>
+      <input
+        bind:this={fileInput}
+        class="visually-hidden"
+        type="file"
+        tabindex="-1"
+        aria-label="Save file"
+        accept="application/json"
+        onchange={(e) => {
+          const f = (e.currentTarget as HTMLInputElement).files?.[0];
+          if (f) session.importSave(f);
+        }}
+      />
+    </div>
+    <!-- On a phone, the same message is shown at the top under "Connect to your PC". -->
+    {#if session.loadError && session.saveLocation !== 'remote'}
+      <p class="problem" role="alert">{session.loadError}</p>
+    {/if}
+    {#if showMods}
+      <section class="mods" id="title-mods">
+        <ModList />
+      </section>
+    {/if}
+    {#if session.hasSave()}
       <section class="slots" aria-label="Saved games">
         <h2>Saved games</h2>
         <ul>
@@ -149,13 +200,6 @@
 
     <form onsubmit={start}>
       <h2>What world would you like to live in?</h2>
-      <div class="quick">
-        <strong>{settingName}</strong>
-        <div class="actions">
-          <button type="button" class="primary" disabled={!scenarios[0] || cannotStart} onclick={startDefaults}>Start with defaults</button>
-          <button type="button" class="link" onclick={() => nameInput.focus()}>Customize character</button>
-        </div>
-      </div>
       {#if tags.length > 1}
         <div class="tags" role="group" aria-label="Filter worlds">
           {#each tags as t (t)}
@@ -181,7 +225,7 @@
       <div class="fields">
         <label>
           <span>Name</span>
-          <input bind:this={nameInput} bind:value={name} maxlength="40" required autocomplete="off" />
+          <input data-observe-text="Character name" bind:this={nameInput} bind:value={name} maxlength="40" required autocomplete="off" />
         </label>
         <label>
           <span>Pronouns</span>
@@ -307,37 +351,12 @@
 
       <div class="actions">
         <button class="primary" type="submit" disabled={!chosen || cannotStart}> Start a new life </button>
-        <button type="button" class="link" onclick={() => (showMods = !showMods)} aria-expanded={showMods}>
-          {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} loaded)`}
-        </button>
-        <button type="button" class="link" onclick={() => fileInput?.click()}>Load a save file</button>
-        <input
-          bind:this={fileInput}
-          class="visually-hidden"
-          type="file"
-          tabindex="-1"
-          aria-label="Save file"
-          accept="application/json"
-          onchange={(e) => {
-            const f = (e.currentTarget as HTMLInputElement).files?.[0];
-            if (f) session.importSave(f);
-          }}
-        />
       </div>
-      <!-- On a phone, the same message is shown at the top under "Connect to your PC". -->
-      {#if session.loadError && session.saveLocation !== 'remote'}
-        <p class="problem" role="alert">{session.loadError}</p>
-      {/if}
       {#if blocking.length}
         <p class="problem">Fix the mod list first: {blocking[0]!.message}</p>
       {/if}
     </form>
-
-    {#if showMods}
-      <section class="mods">
-        <ModList />
-      </section>
-    {/if}
+    <PlayObserver />
   </div>
 </main>
 
@@ -345,11 +364,30 @@
   .title {
     min-height: 100vh;
   }
+  .utilities {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 1rem;
+    padding: 0.25rem 0 0.75rem;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 1.25rem;
+  }
+  .utilities button {
+    min-height: 2.75rem;
+  }
   .quick {
     margin-block: 1rem;
   }
   .quick .actions {
     margin-top: 0.45rem;
+  }
+  .dawn button {
+    background: var(--raised);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    min-height: 2.75rem;
+    padding: 0.35rem 0.7rem;
   }
   .dawn {
     background: linear-gradient(180deg, var(--sky-top), var(--sky-horizon));
@@ -392,6 +430,11 @@
   .dawn p {
     font-size: var(--t-lg);
     margin-top: 0.5rem;
+  }
+  .dawn .edition {
+    margin-block: 0 0.25rem;
+    font-size: var(--t-sm);
+    font-weight: 700;
   }
   .body {
     max-width: 46rem;
@@ -614,9 +657,20 @@
     color: var(--muted);
   }
   .mods {
-    margin-top: 2.5rem;
+    margin-block: 1.25rem;
   }
   @media (max-width: 600px) {
+    .dawn {
+      padding-block: 2rem 1.5rem;
+    }
+    .continue {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.4rem;
+    }
+    .continue button {
+      overflow-wrap: anywhere;
+    }
     .fields {
       grid-template-columns: 1fr 1fr;
     }

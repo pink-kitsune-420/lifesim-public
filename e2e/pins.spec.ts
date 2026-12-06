@@ -78,7 +78,7 @@ test('a face opens their panel, next to it or as a sheet (T-1405)', async ({ pag
     session.game.advance(60);
     session.version++;
   });
-  const face = page.getByRole('region', { name: 'People here' }).getByRole('button', { name: /^A barista with paint on her fingers$/ });
+  const face = page.getByRole('region', { name: 'People here' }).getByRole('button', { name: /^Inspect a barista with paint on her fingers$/ });
   await face.click();
   const pop = page.getByRole('dialog', { name: /^A barista with paint/ });
   await expect(pop).toBeVisible();

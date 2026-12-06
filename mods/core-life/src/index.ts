@@ -443,6 +443,7 @@ export const coreLife: ModDefinition = {
         describe: (v) => needWord(n.id, v),
       });
     api.stat({ id: MONEY, label: 'Money', kind: 'resource', initial: 0, format: 'money' });
+    api.stat({ id: 'attribute.intelligence', label: 'Intelligence', kind: 'attribute', min: 0, max: 100, initial: 50, format: 'number' });
     api.stat({ id: 'skill.cooking', label: 'Cooking', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
     api.stat({ id: 'skill.fitness', label: 'Fitness', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
     api.derived({ id: MOOD, label: 'Mood', format: 'percent', compute: computeMood, describe: moodWord });
@@ -1151,7 +1152,9 @@ export const coreLife: ModDefinition = {
       // Hungry: food you can have here. Nothing to eat at home: food to take home.
       urgency(ctx) {
         const it = ctx.variant && checkout(ctx).item;
-        if (!it?.tags.includes('food')) return 0;
+        if (!it) return 0;
+        const servedMeal = it.tags.includes('served') && (it.effects?.stats?.['need.food'] ?? 0) > 0;
+        if (!servedMeal && !it.tags.includes('food')) return 0;
         const hungry = pressing(ctx.game, ctx.actor.id, 'need.food', 50);
         if (it.tags.includes('served') || it.tags.includes('snack')) return hungry * 0.8;
         const stocked = Object.keys(ctx.actor.inventory).some((id) => ctx.game.content.items.get(id)?.tags.includes('food'));

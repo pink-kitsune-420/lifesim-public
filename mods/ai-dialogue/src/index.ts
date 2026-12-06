@@ -1,5 +1,6 @@
 import type { ModDefinition } from '@lifesim/engine';
 
+export { voiceTableBeat } from './table-voice';
 export * from './card';
 export * from './talk';
 export * from './check';

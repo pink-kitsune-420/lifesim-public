@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { leavesOf, type ActBranch, type ActLeaf, type ActionOption, type SharedActivity } from '@lifesim/engine';
+  import { ui } from '../lib/ui.svelte';
+  import OptionRow from './OptionRow.svelte';
+  let { branch, activities, options }: { branch: ActBranch; activities: SharedActivity[]; options: ActionOption[] } = $props();
+  let expanded = $state(false);
+  const priority = (leaf: ActLeaf) =>
+    ({ 'talk.start': 0, 'social.introduce': 1, 'social.chat': 2, 'social.cafe-break': 3 })[leaf.option.actionId] ?? 4;
+  const listed = $derived(leavesOf(branch).map(({ leaf }) => leaf));
+  const quick = $derived(
+    listed
+      .filter((l) => l.option.enabled)
+      .sort((a, b) => priority(a) - priority(b))
+      .slice(0, 3),
+  );
+  const groups = $derived.by(() => {
+    const byKey = new Map(options.map((o) => [o.key, o]));
+    const groups = new Map<string, ActLeaf[]>();
+    const seen = new Set<string>();
+    function add(group: string, leaf: ActLeaf) {
+      if (seen.has(leaf.option.key)) return;
+      seen.add(leaf.option.key);
+      const label = leaf.option.enabled ? group : 'Not yet';
+      const rows = groups.get(label) ?? [];
+      rows.push(leaf);
+      groups.set(label, rows);
+    }
+    for (const activity of activities) {
+      const choice = activity.companions.find((c) => c.who === branch.who);
+      const o = choice && byKey.get(choice.key);
+      if (o) add('Shared activities', { kind: 'leaf', label: activity.label, note: activity.price, option: { ...o, minutes: activity.minutes } });
+    }
+    for (const leaf of listed) add(leaf.option.category, leaf);
+    return [...groups].sort(([a], [b]) => Number(a === 'Not yet') - Number(b === 'Not yet'));
+  });
+</script>
+
+<div class="person-actions">
+  {#if !expanded}<ul>
+      {#each quick as leaf (leaf.option.key)}<li><OptionRow option={leaf.option} label={leaf.label} note={leaf.note} /></li>{/each}
+    </ul>{/if}
+  {#if groups.length}
+    <details class="all" bind:open={expanded}>
+      <summary>All actions with this person</summary>
+      {#if expanded}
+        {#each groups as [label, rows] (label)}
+          <details class="group">
+            <summary><span>{label}</span><small>{rows.length}</small></summary>
+            <ul>
+              {#each rows as leaf (leaf.option.key)}<li data-option-key={leaf.option.key}>
+                  <OptionRow option={leaf.option} label={leaf.label} note={leaf.note} pinning={leaf.option.listed} />
+                </li>{/each}
+            </ul>
+          </details>
+        {/each}
+        {#if ui.pop?.kind === 'person'}<button class="world" onclick={(e) => ui.open('act', e.currentTarget)}>Browse all world actions</button>{/if}
+      {/if}
+    </details>
+  {:else}<p>No actions available here.</p>{/if}
+</div>
+
+<style>
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.4rem;
+  }
+  summary {
+    cursor: pointer;
+    padding: 0.65rem 0.3rem;
+    min-height: 2.75rem;
+    color: var(--paper);
+    font-size: var(--t-sm);
+  }
+  .all {
+    margin-top: 0.4rem;
+  }
+  .group {
+    margin-left: 0.6rem;
+    border-top: 1px solid var(--line);
+  }
+  .group ul {
+    padding: 0.25rem 0 0.55rem;
+  }
+  .world {
+    margin-block: 0.5rem;
+    min-height: 2.75rem;
+  }
+  small {
+    float: right;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+</style>

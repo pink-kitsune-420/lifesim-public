@@ -1,5 +1,8 @@
+import { observer } from './observer.svelte';
+import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
 import { BUNDLED_MODS, DEFAULT_MODS, MENU_ORDER, migratePictures, packToMod, providerFor, readPackBytes } from '@lifesim/bundled';
 import {
+  SLOTS,
   buildTree,
   checkSetting,
   leavesOf,
@@ -43,9 +46,10 @@ const SETTINGS_KEY = 'lifesim.settings.v1';
 /** Imported data-only mod packs (T-801), by id, as the JSON they came in. */
 const PACKS_KEY = 'lifesim.packs.v1';
 
-function storedPacks(): Record<string, unknown> {
+const EXTENSIONS_KEY = 'lifesim.installedExtensions.v1';
+function storedPacks(key = PACKS_KEY): Record<string, unknown> {
   try {
-    const raw = localStorage.getItem(PACKS_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw) as Record<string, unknown>;
   } catch {
     /* fall through */
@@ -121,6 +125,7 @@ class Session {
   }
   /** Why the last attempt to load a save failed (shown on the title screen). */
   loadError = $state<string | null>(null);
+  importingSave = $state(false);
   /** Person the action column is turned toward. */
   target = $state<string | null>(null);
   /** Mods chosen for the next new game. */
@@ -135,7 +140,17 @@ class Session {
       return r.ok ? [r.mod] : [];
     }),
   );
-  allMods = $derived([...BUNDLED_MODS, ...this.packMods]);
+  extensions = $state<Record<string, unknown>>(storedPacks(EXTENSIONS_KEY));
+  extensionMods = $derived(
+    Object.values(this.extensions).flatMap((raw) => {
+      try {
+        return [extensionMod(readExtension(raw))];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  allMods = $derived([...BUNDLED_MODS, ...this.packMods, ...this.extensionMods]);
   /** Why the last pack import failed, one line per problem. */
   packErrors = $state<string[]>([]);
   /** The settings the mods get: on a phone, AI requests go to the PC's relay instead of this device. */
@@ -161,6 +176,7 @@ class Session {
     return this.slot;
   }
   set slotId(id: string | null) {
+    this.dialogSaveFailed = false;
     this.slot = id;
     this.pins = readPins(id);
     this.seen = readSeen(id);
@@ -248,6 +264,7 @@ class Session {
 
   /** Leave a life another device has taken over, without saving over it. */
   async leave() {
+    observer.bind(null);
     this.game = null;
     this.slotId = null;
     this.takenOver = false;
@@ -271,6 +288,7 @@ class Session {
 
   /** Check the AI server in the background and redraw when its status changes. */
   private watchAi(game: Game) {
+    observer.bind(game);
     this.unwatchAi?.();
     // Pictures from an avatar mod (T-703) arrive in the background: look again when one does.
     const unwatchPictures = [...game.content.avatars.all(), ...game.content.backdrops.all()].flatMap((a) =>
@@ -305,6 +323,10 @@ class Session {
         this.packErrors = r.errors;
         return false;
       }
+      if (this.extensions[r.mod.id]) {
+        this.packErrors = ['This id belongs to an installed code extension.'];
+        return false;
+      }
       if (BUNDLED_MODS.some((m) => m.id === r.mod.id)) {
         this.packErrors = [`id: "${r.mod.id}" is already a built-in mod`];
         return false;
@@ -319,6 +341,19 @@ class Session {
     }
   }
 
+  installExtension(d: Extension) {
+    if (this.packs[d.id] || BUNDLED_MODS.some((m) => m.id === d.id)) throw Error('This id is already in use.');
+    const updated = { ...this.extensions, [d.id]: readExtension(d) };
+    localStorage.setItem(EXTENSIONS_KEY, JSON.stringify(updated));
+    this.extensions = updated;
+    if (!this.enabled.includes(d.id)) this.setEnabled([...this.enabled, d.id]);
+  }
+  removeExtension(id: string) {
+    const { [id]: removed, ...rest } = this.extensions;
+    localStorage.setItem(EXTENSIONS_KEY, JSON.stringify(rest));
+    this.extensions = rest;
+    this.setEnabled(this.enabled.filter((k) => k !== id));
+  }
   removePack(id: string) {
     const { [id]: _gone, ...rest } = this.packs;
     this.packs = rest;
@@ -398,21 +433,44 @@ class Session {
   /** A follow-up step (`auto` options) running by itself, or a resolved promise. */
   private background: Promise<unknown> = Promise.resolve();
 
+  dialogWrites = $state(0);
+  dialogSaveFailed = $state(false);
+
+  async retryDialogSave() {
+    this.dialogWrites++;
+    this.dialogSaveFailed = !(await this.save()) && !this.takenOver;
+    this.dialogWrites--;
+  }
+
   private async run(key: string, input?: string, invited?: boolean, autos = 0): Promise<PerformResult> {
     const g = this.game!;
     this.noteNeeds();
-    const running = g.performAsync(key, undefined, { input, invited });
-    this.version++;
-    const result = await running;
-    if (this.game !== g) return result;
-    this.noteNeeds();
-    // A follow-up's result isn't what the player did: keep showing theirs.
-    if (!autos) this.lastResult = result;
-    if (this.target && g.world.characters[this.target]?.location !== g.player.location) this.target = null;
-    this.save();
-    this.version++;
-    this.followUp(autos);
-    return result;
+    const observed = observer.action(g, key, input, invited, autos > 0);
+    const wasDialog = g.openPanels(SLOTS.dialog, { viewer: g.player.id }).length > 0;
+    if (wasDialog) this.dialogWrites++;
+    try {
+      const running = g.performAsync(key, undefined, { input, invited });
+      this.version++;
+      const result = await running.catch((error: unknown) => {
+        observed?.({ ok: false, reason: 'Action raised an exception' });
+        throw error;
+      });
+      observed?.(result);
+      if (this.game !== g) return result;
+      this.noteNeeds();
+      // A follow-up's result isn't what the player did: keep showing theirs.
+      if (!autos) this.lastResult = result;
+      if (this.target && g.world.characters[this.target]?.location !== g.player.location) this.target = null;
+      const saved = this.save();
+      this.version++;
+      if (wasDialog && (key.startsWith('activities.') || !g.openPanels(SLOTS.dialog, { viewer: g.player.id }).length)) {
+        this.dialogSaveFailed = !(await saved) && !this.takenOver;
+      }
+      this.followUp(autos);
+      return result;
+    } finally {
+      if (wasDialog) this.dialogWrites--;
+    }
   }
 
   /**
@@ -427,20 +485,22 @@ class Session {
   }
 
   /** Autosave the running game to its slot. Writes are queued so they land in order. */
-  save(): Promise<void> {
+  save(): Promise<boolean> {
     const g = this.game;
     const id = this.slotId;
-    if (!g || !id) return Promise.resolve();
+    if (!g || !id) return Promise.resolve(false);
     const name = this.slotName;
     // Fold old bookkeeping events into a checkpoint now and then (a no-op most of the time).
     g.compact();
     const job = this.writing.then(async () => {
-      if (this.takenOver) return;
+      if (this.takenOver) return false;
       try {
         await this.store.writeGame(id, g, name, this.device);
+        return true;
       } catch (err) {
         if (err instanceof TakenOverError) this.takenOver = this.slotId === id;
         else this.warnings = [...this.warnings, `Couldn't save: ${(err as Error).message}`];
+        return false;
       }
     });
     this.writing = job;
@@ -454,7 +514,22 @@ class Session {
   load(save: SaveFile) {
     // A save brings its own mod list; load whatever of it is installed.
     const ids = save.mods.map((m) => m.id).filter((id) => this.allMods.some((b) => b.id === id));
-    const { content } = loadMods(this.allMods, ids, { settings: this.modSettings });
+    const installed = this.allMods.filter((mod) => {
+      const pack = this.packs[mod.id] as { boards?: unknown[] } | undefined;
+      if (this.extensions[mod.id]) return this.enabled.includes(mod.id);
+      return !pack?.boards?.length || this.enabled.includes(mod.id);
+    });
+    const cosmetics = this.enabled.filter((id) => {
+      const raw = this.packs[id] as Record<string, unknown> | undefined;
+      return (
+        raw &&
+        Array.isArray(raw.chessSets) &&
+        !['actions', 'people', 'items', 'places', 'ties', 'jobs', 'boards', 'scenes', 'layout', 'texts'].some((k) => k in raw)
+      );
+    });
+    const { content } = loadMods(installed, [...new Set([...ids.filter((id) => installed.some((m) => m.id === id)), ...cosmetics])], {
+      settings: this.modSettings,
+    });
     const { game, warnings, migrated } = Game.load(content, save);
     this.game = game;
     this.watchAi(game);
@@ -519,7 +594,7 @@ class Session {
   /** Keep the current moment as its own slot; the game goes on autosaving to the original one. */
   async saveCopy(): Promise<string | null> {
     if (!this.game || !this.slotId) return null;
-    await this.save();
+    if (!(await this.save())) return null;
     const id = newSlotId();
     await this.store.copy(this.slotId, id, `${this.slotName} (day ${dayOf(this.game.world.time) + 1} copy)`);
     writePins(id, this.pins);
@@ -538,18 +613,32 @@ class Session {
   }
 
   async importSave(file: File) {
-    const text = await file.text();
-    if (!this.tryLoad(() => JSON.parse(text) as SaveFile)) return;
-    this.slotId = newSlotId();
-    this.takenOver = false;
-    this.slotName = `${this.game!.player.name} (imported)`;
-    await this.save();
-    await this.refreshSlots();
+    if (this.importingSave) return;
+    this.importingSave = true;
+    try {
+      const text = await file.text();
+      if (!this.tryLoad(() => JSON.parse(text) as SaveFile)) return;
+      this.slotId = newSlotId();
+      this.takenOver = false;
+      this.slotName = `${this.game!.player.name} (imported)`;
+      if (!(await this.save())) {
+        this.loadError = this.warnings.at(-1) ?? 'Could not save the imported life. Try importing the file again.';
+        this.game = null;
+        this.slotId = null;
+        return;
+      }
+      await this.refreshSlots();
+    } catch (error) {
+      this.loadError = (error as Error).message;
+    } finally {
+      this.importingSave = false;
+    }
   }
 
   async quit() {
     if (this.takenOver) return this.leave();
-    await this.save();
+    if (!(await this.save())) return;
+    observer.bind(null);
     this.game = null;
     this.slotId = null;
     await this.refreshSlots();

@@ -19,3 +19,7 @@ LifeSim bundles or builds with:
 The web build includes the project license in `licenses/lifesim.txt`. Vite collects the bundled dependencies’ licenses, including both fonts’ original copyrights and OFL texts, in `licenses/dependencies.md` under `apps/web/dist/`. Keep this directory with the web assets when redistributing them. The two Fontsource packages retain their own licenses.
 
 The optional illustrated city pack, user-supplied reference images, and model weights are outside this source release. Check the applicable permissions separately before distributing any of those materials or a native binary.
+
+The café checkers rules implementation, board layout, checker styling and dialogue are original LifeSim contributions under the repository MIT license. The board uses text symbols rendered by the player's installed fonts.
+
+Chess move generation uses chess.js 1.4.0 by Jeff Hlywa under BSD-2-Clause. The web distribution includes its license in the bundled dependency notices. The LifeSim opponent, board controls and harbour set are original contributions. [chess.js source and license](https://github.com/jhlywa/chess.js)

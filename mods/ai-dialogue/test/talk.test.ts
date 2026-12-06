@@ -156,7 +156,7 @@ describe('conversations', () => {
     await g.performAsync(key(g, 'talk.start'));
     // While the suggestions are on their way: the line, a note, the text box and the buttons; nobody "thinking".
     const early = g.panels(SLOTS.dialog, { viewer: 'player' })[0]!;
-    expect(early.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'text', 'input', 'actions']);
+    expect(early.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'text', 'activities', 'input', 'actions']);
     // A stranger is a description, not a name, in the header too.
     expect(early.blocks[0]).toMatchObject({ type: 'person', name: 'A barista with paint on her fingers' });
     expect(early.blocks[0]).not.toHaveProperty('initials');
@@ -167,21 +167,18 @@ describe('conversations', () => {
     await asking;
     const panel = g.panels(SLOTS.dialog, { viewer: 'player' })[0]!;
     expect(panel.title).toBe('Talking with a barista with paint on her fingers');
-    expect(panel.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'actions', 'input', 'actions']);
+    expect(panel.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'actions', 'activities', 'input', 'actions']);
     const buttons = panel.blocks.filter((b) => b.type === 'actions').flatMap((b) => (b.type === 'actions' ? b.actions : []));
-    expect(buttons.map((b) => b.label)).toEqual([
-      'Suggestion A0',
-      'Suggestion B0',
-      'Suggestion C0',
-      'Ask',
-      'Joke',
-      'Comfort',
-      'Apologize',
-      'Promise',
-      'Flirt',
-      'Leave',
-    ]);
-    expect(buttons.find((b) => b.label === 'Apologize')).toMatchObject({ enabled: false, reason: 'Nothing to apologize for.' });
+    expect(buttons.slice(0, 3).map((b) => b.label)).toEqual(['Suggestion A0', 'Suggestion B0', 'Suggestion C0']);
+    const extra = buttons.find((b) => b.key === 'talk.say|mara|apologize')!;
+    expect(extra.label.length).toBeGreaterThan('Apologize'.length);
+    expect(extra).toMatchObject({ enabled: false, reason: 'Nothing to apologize for.' });
+    const activities = panel.blocks.find((b) => b.type === 'activities');
+    expect(activities?.choices.find((a) => a.label === 'Share a coffee')).toMatchObject({
+      minutes: 5,
+      price: '€3',
+      companions: [{ who: 'mara', key: 'talk.activity|mara|coffee' }],
+    });
 
     const slow = fake.complete.bind(fake);
     fake.complete = async (req) => {

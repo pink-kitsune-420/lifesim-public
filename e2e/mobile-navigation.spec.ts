@@ -9,7 +9,7 @@ test('compact scene and quick start on a small phone', async ({ page }) => {
   await expect(page.locator('.dock .now button')).toHaveCount(1);
   expect((await page.locator('.story').boundingBox())!.height).toBeGreaterThanOrEqual(180);
   await page.locator('.dock .act').click();
-  await expect(page.getByRole('group', { name: 'Suggested actions' }).locator('button.opt')).toHaveCount(2);
+  await expect(page.getByRole('group', { name: 'On your own' }).locator('button.opt')).toHaveCount(3);
 });
 
 test('travel restores its parent row and settings follows browser history', async ({ page }) => {
@@ -51,7 +51,7 @@ test('a resident can be selected above the landscape dock without advancing time
   await page.locator('.rows .opt:enabled').first().click();
   await expect(page.locator('.place-name')).toHaveText('Bean & Bloom');
   const time = await page.locator('.clock').innerText();
-  await page.getByRole('button', { name: /barista with paint/i }).click();
+  await page.getByRole('button', { name: /^Inspect .*barista with paint/i }).click();
   await expect(page.locator('.pop h2')).toContainText(/barista/i);
   await expect(page.locator('.clock')).toHaveText(time);
 });

@@ -1,0 +1,36 @@
+{
+  "format": "lifesim-pack",
+  "id": "harbour-set",
+  "version": "1.0.0",
+  "name": "Harbour chess pieces",
+  "description": "An interchangeable set of harbour marks for the chess table.",
+  "assets": [
+    {
+      "name": "Harbour marks",
+      "creator": "LifeSim contributors",
+      "source": "Original selection of text symbols rendered by the device's fonts",
+      "license": "MIT",
+      "credit": "LifeSim contributors"
+    }
+  ],
+  "chessSets": [
+    {
+      "id": "harbour-set.pilots",
+      "title": "Harbour pieces",
+      "marks": {
+        "p": "•",
+        "n": "⚑",
+        "b": "◈",
+        "r": "⚓",
+        "q": "✶",
+        "k": "☼",
+        "P": "•",
+        "N": "⚑",
+        "B": "◈",
+        "R": "⚓",
+        "Q": "✶",
+        "K": "☼"
+      }
+    }
+  ]
+}

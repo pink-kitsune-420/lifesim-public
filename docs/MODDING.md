@@ -338,8 +338,90 @@ player through events. See `mods/town` (Harrow Bay, under 600 lines) for a small
 
 ## Workspace panels and presets
 
+The [picnic pack](../examples/packs/picnic.json) is a working shared activity. Import it under Mods on the title screen, start at Bean & Bloom, and search All actions… for “picnic”. Pick a companion to spend €2 and ten minutes. During Talk the same choice uses the speaker directly. The scene feed and the companion’s memory record the outing.
+
+A Social pack action can include a `shared` object. Its `places` array matches any of the venue’s tags. The optional `companions` array limits the action to those resident IDs. Everyone present and available is eligible when the array is empty. `price` is a nonnegative cost in euros and defaults to zero. `icon` is the artwork fallback. Give the action a stable namespaced ID, a short label, a duration in whole minutes and an outcome using the ordinary character placeholders. The engine rechecks presence, venue and funds at commitment, reserves the companion, and records the payment once. Removing a pack removes its controls. Turn it off on the title screen to try a new life without it.
+
+Code mods can call `registerSharedActivity(api, kind, describe, def)` from `@lifesim/mod-ai-dialogue`. Register a namespaced kind. Return the label, icon, optional illustration and displayed price from `describe(game, option)`. The action definition owns eligibility, variants, time and consequences. The helper registers matching scene and Talk keys and contributes to `SLOTS.activities`. Custom slot panels can render grouped `activities` blocks directly, using the current engine option key per companion. In Talk, `ctx.subject` is the speaker.
+
 A JSON pack can include a version 1 `layout` with `panels` and `presets` arrays. Each panel declares an ID, label and text. It renders through the workspace UI slot. A code mod can register richer blocks with `api.panel` in `SLOTS.workspace` and add a version 1 preset to the `layout-presets` registry.
 
-A preset has an ID, a label and an ordered array of panel placements. Core panel IDs are `life.scene`, `life.people` and `life.stats`. Give your panel and preset IDs the pack ID as a prefix. Placements accept `open`, `floating`, `x`, `y`, `width` and `height`. Coordinates and sizes use percentages of the play area. Width and height range from 18 to 100. On narrow screens panels use the preset order. Installing a pack makes its preset available in Layout. Players choose it explicitly. See `examples/packs/reading-desk.json` for a working example.
+A preset may suggest `"activities": "scene"` or `"dock"`. Layout stores an explicit placement independently at each screen width class. It wins over preset suggestions. Restore defaults clears the override. A preset has an ID, a label and an ordered array of panel placements. Core panel IDs are `life.scene`, `life.people` and `life.stats`. Give your panel and preset IDs the pack ID as a prefix. Placements accept `open`, `floating`, `x`, `y`, `width` and `height`. Coordinates and sizes use percentages of the play area. Width and height range from 18 to 100. On narrow screens panels use the preset order. Installing a pack makes its preset available in Layout. Players choose it explicitly. See `examples/packs/reading-desk.json` for a working example.
+
+Try the [Travel notes pack](../examples/packs/travel-notes.json) in a clean profile. From the title, open Mods and import the JSON file. Start a life and choose **Layout → Preset → Travel reading desk**. Open **Arrange panels**, select **Travel notebook** and choose **Earlier → Apply**. Continue the life after a reload to see the notebook first. Disable the pack from Mods before starting a life and its panel disappears. Re-enable it and start again to restore the panel in the chosen position. To rename your panel, edit its `label` and keep the panel and preset IDs stable across releases. **Restore defaults → Apply** returns the current device layout to its starting arrangement. Desktop and phone keep separate choices.
 
 Places optionally specify `viewpoint` as `interior`, `exterior` or `mixed`. An interior uses a room view on arrival. Mixed places can show a threshold or a combined view.
+
+### Solo practice and skill gains
+
+The **Games** actions **Practice checkers solo** and **Practice chess solo** are available at home and at an open café or library. Checkers takes five in-world minutes and chess takes fifteen. Both are free. The computer plays black using the offline board rules. **Show a hint** suggests a legal move for the current position, including the next jump in a chain. Lives resume with the same position, hint and progress after saving.
+
+Built-in tables award the life’s player one point in `skill.checkers` or `skill.chess` after three completed turns by red or white, or when a played game ends in a win, loss or draw. The award is capped at one per game and at 100 per skill. Ending practice early preserves points already earned. The board shows the exact total and the Skills list shows the level. Same-device and guest play use the host life’s skill. Embedded story boards, quick social games and installed board definitions have their own rewards.
+
+### Café checkers
+
+The resident table composer saves up to twelve exchanges with the match. A pending reply uses the position at the time of the message. Voice sheets can add offline replies for `table.chat.hello`, `table.chat.day`, `table.chat.interest`, `table.chat.thanks` and `table.chat.listen`. The `table.chat.hint` and `table.chat.move` keys can include `{fact}` for a legal suggestion or the opponent’s most recent move.
+
+Resident voice sheets can supply `table.*` lines for board games. Opening keys are `table.new`, `table.curious`, `table.regular` and `table.study`. Use `table.answer` and `table.explain` for move questions, `table.chain` for a forced continuation, and `table.rematch` for a remembered move. Insert `{fact}` or sentence-initial `{Fact}` to quote the game’s verified detail. For an emotional reaction to a move, write a line without either placeholder. For example, `table.your-combination` reacts to the player finishing multiple jumps, and `table.my-combination` reacts to the resident doing it. `table.turn` supplies a general reaction when a specific move has no authored entry.
+
+The Table games mod supplies American checkers. At Bean & Bloom, select Play checkers and choose a resident. The invitation shows the quick game and the full board. Either takes five in-world minutes and costs no money. The match saves after each move. Choose a red piece and then a highlighted destination using touch, mouse or Tab and Enter. When a jump is available it must be taken, including additional jumps with the same piece. Reaching the far row crowns a checker and ends its turn. Kings move and jump diagonally in either direction. A player without a legal move loses. Eighty consecutive king moves without a capture end in a draw. Forfeiting ends the reservation without awarding fun or social gains. Talk to the same resident at the café again to hear their response.
+
+### Make a board pack
+
+Copy `templates/activity/pack.json` into an empty folder. Give the pack a unique lowercase `id`; each board's id must start with that id and a dot. In a board with `apiVersion: 1`, use `display: "board"` and declare two seat names, two piece marks, venue tags, minutes and the four result lines. `{name}` in a result line refers to the selected resident. Keep source, creator, license and credit for your marks, lines and other assets in the file.
+
+For a placement game set `rules: "line"` and `input: "place"`. Choose a square board from 2 to 8 cells on a side and a `run` from 2 to the board size. A horizontal, vertical or diagonal line of that length wins. A full board draws. For a checker set use `rules: "american-checkers"`, `size: 8` and `input: "move"`. Changing its marks and dialogue leaves the original rules available to other packs. Increment the board version when the legal inputs or results change. Saved matches request their original definition and version.
+
+Run `npm run pack:check -- your-pack.json`. On the title screen open **Mods**, import the file and choose **Edit, preview or export pack**. **Preview two local seats** uses the checked rules and advances no life clock. Edit the JSON and restart the preview to try a different win condition. **Install edited pack** uses it for a new life. **Export pack** downloads the JSON for another profile.
+
+To play the included example, import `examples/packs/library-lines.json`, start a life and visit Old Town Library during opening hours when a resident is present. In **All actions** search for **Library Lines**, choose a companion and place a mark. Finishing or forfeiting settles the match in the host's life. Turn off the imported board pack on the title screen and reopen a saved match to see its required version. Reinstall and enable that version to resume, or choose **Return to your day** to end the suspended match. Resolved history uses recorded events.
+
+### Storylet scene packs
+
+A pack can include `scenes` alongside its boards. Each scene has a pack-prefixed id, a version, a title, venue tags and a list of frames. The first frame opens from the venue’s action menu. Every frame has an id and a caption. Embed an optional PNG, JPEG or WebP illustration, WAV, MPEG or Ogg audio, or MP4 or WebM video as a base64 data URL. Include creator, source, license and credit in the pack. Each media field is limited to two million characters.
+
+A frame can name a `next` frame, offer explicit `choices`, start a `puzzle`, or end the scene. A choice has a label, a destination and optional hotspot coordinates as percentages from the left and top. Its button works with pictures hidden. A puzzle names a board in the same pack and supplies win, loss, draw and forfeit destinations. Ending rewards add at most five fun, once per scene per life. Reopening an outstanding choice restores the recorded step. Skip follows presentation until a choice, puzzle or ending. Reduced motion waits for the player to advance.
+
+Import `examples/packs/harbour-arrival.json` and select Harbour Arrival at home or on a quay. For `examples/packs/postcard.json`, start at Bean & Bloom and search All actions for The Café Postcard.
+
+### Chess and piece sets
+
+At a café or library, choose **Play chess** and a resident for an offline game, or find **Chess · same-device seats** in All actions to pass the board between players. It costs fifteen in-world minutes and no money. White moves first. Select a square and a destination. For a promotion, choose queen, rook, bishop or knight. The move history, side to move, castling rights, en passant square, quiet-move count and repetition counts survive saving.
+
+Checkmate wins. Stalemate and insufficient mating material draw automatically. The player to move can claim a draw on the third occurrence of a position with the same legal rights, or after fifty moves by each side without a capture or pawn move. An eligible declared next move also offers a claim. Five occurrences or seventy-five moves per side draw automatically, with checkmate taking precedence. Resigning ends the match and returns you to the scene. In same-device play the moving seat resigns. With a resident opponent the human plays white. A pending resident or computer turn resumes when the board is reopened.
+
+Import `examples/packs/harbour-set.json` under Mods, continue a saved chess game, then choose **Use Harbour pieces**. Switch back with **Use classic pieces**. A cosmetic-only pack can join an existing life. A set has a pack-prefixed id, a title and a short mark for each of K, Q, R, B, N, P and their lowercase counterparts. Piece names and square labels stay available with either set.
+
+### Private guest seats
+
+At a checkers or chess table, open **Other seat…**. For pass-and-play choose **Play same-device turns**. To play on two devices, choose **Create private invitation**, copy **Guest invitation**, and give that link to your friend. Your friend opens it in a browser with access to the private relay and takes black. Use **Watch only** for a spectator. The first successful join consumes the invitation. The same guest browser keeps its seat when reopened. The **Disconnect seat** button leaves the position intact.
+
+Keep the host life open. If the host disconnects, the guest sees the last position and can resume once the host reopens that life. The host can close a room and take back the seat. A relay restart or six hours without the host expires a room. Create a fresh invitation for a new guest. Multiplayer is available to the two built-in board rules at version 1. The guest page receives board symbols, legal moves, turn, move number and match result. It has no LifeSim save access and does not install content.
+
+To operate a private relay, run `ROOM_HOST_ORIGIN=<host-game-origin> ROOM_PORT=5205 node apps/relay/server.mjs` and proxy the loopback listener through private HTTPS. Set the host build's `lifesim-match-relay` meta value to that HTTPS origin or enter it under Other seat. The match origin serves its own guest page. Owner phone pairing remains separate.
+## Make a custom activity from a fresh checkout
+
+Use the board or story pack editor for ordinary games and scenes. For a mechanic that needs its own logic, LifeSim accepts a local program written for code-extension API 1. Workshop Counter is the smallest complete example. The Harbour Radio example adds a second operator and alternating controls. Both programs and their text are original work by the LifeSim contributors under MIT.
+
+1. With Node 22.6 or newer, copy `templates/extension/extension.json` into an empty project directory as `my-counter.json`. Choose a new `ext-` id, name, author, license, and three-part version. Keep a copy of each released version for saved games.
+2. Edit the input labels, the initial registers and their labels, the success message, and the program. In Workshop Counter, change the comparison constant from 2 to 3 to require three turns. Select venue tags such as `cafe`. Share the controls locally by passing the keyboard when the displayed operator changes.
+3. From the checkout, run `node --experimental-strip-types scripts/check-extension.mjs /path/to/my-counter.json 0,0,0,1`. The checker prints the saved registers and outcome. Run a shorter sequence to see an unfinished game. It requires no package installation. Edit and repeat until both results match your design.
+4. Open LifeSim in a clean browser profile. From the title choose **Mods → Install a code extension → Extension file**. Review the author, license and permissions, then choose **Install and enable this extension**. Start at Bean & Bloom, find the new action under **All actions** if needed and try it with the keyboard. Close and continue between two inputs to check the readout and next operator.
+5. Share the JSON file itself. The receiving player repeats the review in their own profile. Use **Remove extension** in Mods to uninstall. A saved session with a missing or different version offers a return to the world. The guest-seat client accepts checkers and chess moves only. It has no extension installer.
+
+### Program and save format
+
+The file declares `format: "lifesim-extension"`, `apiVersion: 1`, permissions `match-state` and `bounded-outcome`, and 1–12 labelled inputs. The UI renders each register as text, using its optional `values` list for named values. Inputs are keyboard-focusable buttons. Execution starts at instruction 0 with an empty stack on every input. Positions, register indices, input indices and outcome indices start at zero.
+
+| Instruction | Effect |
+| --- | --- |
+| `["input"]`, `["const", n]`, `["load", r]` | Push the chosen input, a signed 16-bit literal, or register r. |
+| `["store", r]` | Pop into register r. |
+| `["add"]`, `["sub"]`, `["mul"]`, `["mod"]` | Pop b then a and push a + b, a − b, a × b, or the signed remainder of a divided by b. Arithmetic uses signed 32-bit integers. |
+| `["eq"]`, `["lt"]` | Pop b then a and push 1 if a equals b or a is less than b, respectively, and 0 otherwise. |
+| `["jump", pc]`, `["jz", pc]` | Jump to pc unconditionally, or pop a value and jump only if it is zero. |
+| `["halt"]`, `["finish", i]` | Save register changes and wait for another input, or settle declared outcome i. |
+
+Each file may use 64 KiB, 16 registers, 32 stack entries, 256 program instructions, eight outcomes, 512 instructions per input and 512 accepted inputs per session. Each outcome can add 0–5 fun once. Programs get their own registers and the current input only. They have no host calls, storage handles, clocks, network, file access or arbitrary script execution. On a fault or budget overrun LifeSim discards changes from the failing input, closes the activity and records the reason.
+
+A save records the program id and version, instance, participants, register values, accepted input sequence and outcome. While the outcome is open the player can choose any declared input, whose labels come from that exact program version. World events record accepted changes and rewards for replay. Browsing, thinking and leaving this custom activity spend zero world minutes. Leaving an unfinished session discards its progress.

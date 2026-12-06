@@ -8,6 +8,7 @@
 //   lock:<id>       SlotLock: the device that has the life open (T-804)
 
 import { dayOf, type Game, type GameEvent, type SaveFile } from '@lifesim/engine';
+import { boardResumeLabel } from '@lifesim/bundled';
 
 export const CHUNK = 1000;
 
@@ -30,6 +31,8 @@ export interface SlotMeta {
   time: number;
   savedAt: string;
   events: number;
+  /** Current board label. Absent from older slot records. */
+  resume?: string | null;
   /** Bookkeeping for incremental writes. */
   chunks: number;
   firstSeq: number;
@@ -124,7 +127,13 @@ export class SaveStore {
   async list(): Promise<SlotMeta[]> {
     const keys = await this.kv.keys('slot:');
     const metas = await Promise.all(keys.map((k) => this.kv.get<SlotMeta>(k)));
-    return metas.filter((m): m is SlotMeta => !!m).sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.id.localeCompare(a.id));
+    const sorted = metas.filter((m): m is SlotMeta => !!m).sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.id.localeCompare(a.id));
+    const latest = sorted[0];
+    if (latest && latest.resume === undefined) {
+      const state = await this.kv.get<SaveState>('state:' + latest.id);
+      if (state) latest.resume = boardResumeLabel(state.world);
+    }
+    return sorted;
   }
 
   /**
@@ -150,6 +159,7 @@ export class SaveStore {
       id,
       name,
       player: game.player.name,
+      resume: boardResumeLabel(game.world),
       scenario: game.world.scenario,
       day: dayOf(game.world.time) + 1,
       time: game.world.time,
@@ -229,6 +239,7 @@ export class SaveStore {
       name,
       player,
       scenario: save.world.scenario,
+      resume: boardResumeLabel(save.world),
       day: dayOf(save.world.time) + 1,
       time: save.world.time,
       savedAt: new Date().toISOString(),

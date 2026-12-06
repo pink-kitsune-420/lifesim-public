@@ -3,6 +3,7 @@
 // cost or give different things, and they move the odds of how it goes (asking about their day helps most when
 // they're low; teasing makes a good evening great and a so-so one bad; advice lands only with someone who trusts you).
 
+import { startCheckers } from '@lifesim/mod-activities';
 import { romanceAllowed, type Game, type Id } from '@lifesim/engine';
 import { impression, MONEY, voiceOf, addStatsPaying } from '@lifesim/mod-core-life';
 import type { StoryChoice, StoryCtx, StoryletDef } from '@lifesim/mod-story';
@@ -195,16 +196,40 @@ export const DATE_STORY: StoryletDef = {
 };
 
 // A short café visit can happen before a friendship grows into a longer outing.
+const coffeeBreak = { key: 'coffee', title: 'Share a coffee', minutes: 5, cost: 3, icon: '☕' };
+const checkerBreak = { key: 'game', title: 'Play checkers', minutes: 5, cost: 0, icon: '▦' };
+export const cafeActivities = [coffeeBreak, checkerBreak].map((a) => ({ ...a, label: a.cost ? a.title + ' · €' + a.cost : a.title }));
+
+function bookBreak(c: StoryCtx) {
+  if (c.game.rel(me(c), npc(c)).flags.checkersRematch) c.game.setRelFlag(me(c), npc(c), 'checkersRematch', null);
+  c.game.setRelFlag(me(c), npc(c), 'cafeBreakDay', Math.floor(c.game.world.time / 1440));
+  holdFor(c.game, npc(c), c.actor.location, 12);
+}
+
 const checkers: StoryChoice = {
-  id: 'game',
-  label: 'Play a quick game of checkers',
-  minutes: 5,
+  id: checkerBreak.key,
+  label: 'Quick game · free',
+  minutes: checkerBreak.minutes,
+  start: bookBreak,
   available: together,
   choose: (c) => {
     c.game.addStats(me(c), { 'need.fun': 4, 'need.social': 2 });
     return { next: 'board', vars: { activity: 'game' } };
   },
 };
+const playBoard: StoryChoice = {
+  id: 'play-board',
+  label: 'Play the board · free',
+  minutes: 5,
+  available: (c) => c.game.content.actions.has('activities.checkers') && together(c),
+  start: bookBreak,
+  choose: (c) => {
+    startCheckers(c.game, npc(c));
+    return {};
+  },
+};
+const boardPolicy =
+  'Both games take five minutes and cost nothing. On the board, thinking time is free. Close LifeSim to resume later, or forfeit to leave without a win.';
 const returnToDay: StoryChoice = { id: 'leave', label: 'Get back to your day', fallback: true, choose: () => ({}) };
 export const CAFE_BREAK: StoryletDef = {
   id: 'social.cafe-break',
@@ -212,28 +237,37 @@ export const CAFE_BREAK: StoryletDef = {
   illustration: 'companions',
   steps: {
     start: {
-      text: 'There is time for a short break. {Name} pulls up a chair.',
+      text: (c) =>
+        'There is time for a short break. {Name} pulls up a chair.' + (c.game.content.actions.has('activities.checkers') ? ' ' + boardPolicy : ''),
       choices: [
         {
-          id: 'coffee',
-          label: 'Share a coffee (€3)',
-          minutes: 5,
-          available: (c) => (c.game.stat(me(c), MONEY) < 3 ? "You can't spare €3." : together(c)),
+          id: coffeeBreak.key,
+          label: coffeeBreak.title + ' · €' + coffeeBreak.cost,
+          minutes: coffeeBreak.minutes,
+          start: bookBreak,
+          available: (c) => (c.game.stat(me(c), MONEY) < coffeeBreak.cost ? `You can't spare €${coffeeBreak.cost}.` : together(c)),
           choose: (c) => {
             addStatsPaying(
               c.game,
               me(c),
-              { [MONEY]: -3, 'need.energy': 3, 'need.social': 2 },
+              { [MONEY]: -coffeeBreak.cost, 'need.energy': 3, 'need.social': 2 },
               { with: c.game.place(c.actor.location).name, category: 'going out', note: 'Coffee' },
             );
             return { next: 'cups', vars: { activity: 'coffee' } };
           },
         },
         checkers,
+        playBoard,
         returnToDay,
       ],
     },
-    cups: { text: 'The cups warm your hands. {Name} sets a small checkerboard beside the saucers.', choices: [checkers, returnToDay] },
+    invitation: { text: boardPolicy, choices: [playBoard, checkers, returnToDay] },
+    cups: {
+      text: (c) =>
+        'The cups warm your hands. {Name} sets a small checkerboard beside the saucers.' +
+        (c.game.content.actions.has('activities.checkers') ? ' ' + boardPolicy : ''),
+      choices: [checkers, playBoard, returnToDay],
+    },
     board: { text: 'A red checker hops across the board. {Name} waits to see your next move.', choices: [returnToDay] },
   },
 };

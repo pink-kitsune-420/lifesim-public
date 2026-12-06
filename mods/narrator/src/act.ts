@@ -18,7 +18,17 @@ export interface Proposal {
 /** Options the typed line may map to: enabled, not a follow-up, not needing their own typed text, not this mod's. */
 /** Trips come last and once per destination (the first way there: walking, when you can). */
 export function candidates(game: Game, viewer: Id): ActionOption[] {
-  const open = game.options(viewer).filter((o) => o.enabled && !o.auto && !o.input && !o.actionId.startsWith('narrator.') && (o.listed || o.target));
+  const open = game
+    .options(viewer)
+    .filter(
+      (o) =>
+        o.enabled &&
+        !o.auto &&
+        !o.input &&
+        !o.actionId.startsWith('narrator.') &&
+        (o.listed || o.target) &&
+        !game.content.actions.get(o.actionId)?.explicitTarget,
+    );
   const seen = new Set<string>();
   const trips = open.filter((o) => {
     if (o.category !== 'Travel') return false;

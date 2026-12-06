@@ -1,6 +1,6 @@
 [package]
 name = "lifesim-desktop"
-version = "0.9.0"
+version = "0.10.0-alpha.1"
 description = "lifesim desktop app"
 license = "MIT"
 edition = "2021"

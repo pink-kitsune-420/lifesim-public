@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@lifesim/mod-activities": "*",
     "@lifesim/engine": "*",
     "@lifesim/mod-ai": "*",
     "@lifesim/mod-core-life": "*",

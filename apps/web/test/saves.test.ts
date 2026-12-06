@@ -125,3 +125,20 @@ describe('SaveStore', () => {
     expect(load).toBeLessThan(300);
   });
 });
+it('describes active boards for imported and older slot records, using only the name the player knows', async () => {
+  const kv = new MemoryKV(),
+    store = new SaveStore(kv),
+    g = newGame();
+  const match = { definition: 'american-checkers', resident: 'mara', player: 'player', outcome: null };
+  g.setFlag(undefined, 'activities.match', match);
+  const old = await store.writeGame('old', g, 'Morning');
+  expect(old.resume).toBe('Resume checkers with ' + g.char('mara').descriptor);
+  delete old.resume;
+  await kv.setMany([['slot:old', old]]);
+  expect((await store.list())[0]?.resume).toBe('Resume checkers with ' + g.char('mara').descriptor);
+  g.setRelFlag('player', 'mara', 'knowsName', true);
+  await store.writeFile('import', g.save(), 'Imported');
+  expect((await store.meta('import'))?.resume).toBe('Resume checkers with ' + g.char('mara').name);
+  g.setFlag(undefined, 'activities.match', { ...match, outcome: 'draw' });
+  expect((await store.writeGame('import', g, 'Imported')).resume).toBeNull();
+});

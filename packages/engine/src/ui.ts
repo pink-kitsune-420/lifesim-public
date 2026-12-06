@@ -37,6 +37,7 @@ export const SLOTS = {
   /** A card shown once after a save is loaded: where things stand ("Previously..."). */
   previously: 'previously',
   workspace: 'workspace',
+  activities: 'scene-activities',
 } as const;
 
 /** The pause screen's sections (M14), in order. A setting's look renames them (`LookDef.names`). */
@@ -80,7 +81,47 @@ export function pauseLook(look: LookDef | undefined): { look: LookDef; sections:
 
 export type Tone = 'muted' | 'good' | 'warn' | 'bad';
 
+/** One shared activity, with the current engine option for each possible companion. */
+export interface SharedActivity {
+  id: string;
+  /** Optional listed action offering solo play at the same venue. */
+  soloAction?: string;
+  label: string;
+  icon: string;
+  illustration?: string;
+  price: string;
+  minutes: number;
+  companions: { who: Id; name: string; key: string; enabled: boolean; reason?: string }[];
+}
+
 export type PanelBlock =
+  | { type: 'matchRoom' }
+  | { type: 'boardGuide'; text: string; seat?: string; progress?: string }
+  | { type: 'boardChat'; key?: string; resident: string; exchanges: { id: number; said: string; reply?: string }[] }
+  | {
+      type: 'frame';
+      id: string;
+      caption: string;
+      image?: string;
+      audio?: string;
+      video?: string;
+      seconds: number;
+      advance?: string;
+      hotspots: { x: number; y: number; key: string; label: string }[];
+    }
+  | {
+      type: 'board';
+      columns: number;
+      history?: string[];
+      opponentKey?: string;
+      exit?: { key: string; label: string; enabled: boolean };
+      cells: { label: string; mark: string; side: number }[];
+      status: string;
+      forced: number | null;
+      hint?: { from: number; to: number; text: string; lesson?: string };
+      moves: { from: number; to: number; key: string; choice?: string }[];
+    }
+  | { type: 'activities'; place: string; companion?: string; choices: SharedActivity[] }
   | { type: 'text'; text: string; tone?: Tone; strong?: boolean }
   | { type: 'rows'; rows: { label: string; value: string; tone?: Tone }[] }
   | { type: 'searchable'; label: string; empty: string; groups: { label: string; entries: string[] }[] }
@@ -90,6 +131,7 @@ export type PanelBlock =
   /** `invited`: performing it accepts someone's offer (see `ctx.invited`). */
   | {
       type: 'actions';
+      disclosure?: string;
       secondary?: string[];
       /** `minutes`: how long the choice takes, shown next to its label (a label never says it: T-1402). */
       actions: { label: string; key: string; enabled: boolean; reason?: string; invited?: boolean; minutes?: number }[];
@@ -102,7 +144,11 @@ export type PanelBlock =
    */
   | { type: 'person'; who: string; name: string; pic?: string; initials?: string; mood?: string; note?: string; clock?: string }
   /** A transcript: who said what, oldest first. `me` marks the viewer's own lines. */
-  | { type: 'lines'; lines: { speaker: string; text: string; me?: boolean; tone?: Tone; note?: string }[] }
+  | {
+      type: 'lines';
+      beat?: { key: string; delay: number; event: string; fact: string; ready: boolean };
+      lines: { speaker: string; text: string; me?: boolean; tone?: Tone; note?: string }[];
+    }
   /** A text box whose submit performs the option `key` with the typed line (an action with `input`). */
   | {
       type: 'input';

@@ -44,7 +44,7 @@ test('one scene and an action bar, the same at both widths (T-1403)', async ({ p
   const now = page.getByRole('list', { name: 'Now' }).getByRole('button');
   expect(await now.count()).toBeGreaterThan(0);
   expect(await now.count()).toBeLessThanOrEqual(3);
-  await expect(page.getByRole('button', { name: 'Act', exact: true })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'All actions…', exact: true })).toBeInViewport();
   // The clock, the day, money and mood in the top bar.
   await expect(page.getByRole('banner')).toContainText(/\d\d:\d\d/);
   await expect(page.getByRole('banner')).toContainText('Monday, day 1');

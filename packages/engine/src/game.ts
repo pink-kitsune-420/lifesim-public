@@ -86,6 +86,16 @@ export class Game {
   readonly log: GameEvent[];
   /** Errors thrown by mod code at runtime. The game keeps going; the UI can show these. */
   readonly runtimeProblems: RuntimeProblem[] = [];
+  private eventListeners = new Set<(event: GameEvent) => void>();
+
+  /** Observe newly reduced events in sequence, including events emitted by hooks. */
+  onEvent(listener: (event: GameEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
+  }
+
   private hookDepth = 0;
   /** Lines shown recently, read from the log (see recentLines). */
   private recent: { count: number; lastSeq: number; lines: { t: number; text: string }[]; last: Map<string, number> } | null = null;
@@ -271,6 +281,13 @@ export class Game {
     const event: GameEvent<T> = { seq: last ? last.seq + 1 : 1, t: this.world.time, type, data: structuredClone(data) };
     def.reduce(this.world, event.data, this.content);
     this.log.push(event);
+    for (const listener of this.eventListeners) {
+      try {
+        listener(event);
+      } catch {
+        /* Observation must never interrupt simulation. */
+      }
+    }
 
     const hooks = [...(this.content.hooks.get(type) ?? []), ...(this.content.hooks.get('*') ?? [])];
     if (hooks.length) {

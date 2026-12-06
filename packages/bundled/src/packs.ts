@@ -16,10 +16,15 @@ import {
   type Pronouns,
   type RoutineBlock,
 } from '@lifesim/engine';
-import { MONEY, routineSpot, type Budget } from '@lifesim/mod-core-life';
-import { AXES } from '@lifesim/mod-social';
+import { MONEY, pay, routineSpot, type Budget } from '@lifesim/mod-core-life';
+import { registerSharedActivity, endTalk } from '@lifesim/mod-ai-dialogue';
+import { AXES, holdFor } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
 
+import { parseBoard } from '@lifesim/mod-activities';
+import { boardFromPack, startBoard, type ChessSet, type BoardPack, type BoardRules } from '@lifesim/mod-activities';
+
+import { readScene, registerScene, type ScenePack } from './pack-scenes';
 export const PACK_FORMAT = 'lifesim-pack';
 
 type Raw = Record<string, unknown>;
@@ -33,7 +38,17 @@ export interface Pack {
   description?: string;
   author?: string;
   requires: Record<string, string>;
-  actions: { id: string; category: 'Social' | 'Romance'; label: string; minutes: number; outcome: string }[];
+  boards: BoardPack[];
+  scenes: ScenePack[];
+  chessSets: ChessSet[];
+  actions: {
+    id: string;
+    category: 'Social' | 'Romance';
+    label: string;
+    minutes: number;
+    outcome: string;
+    shared?: { places: string[]; companions: string[]; price: number; icon: string };
+  }[];
   items: ItemDef[];
   texts: Record<string, string[]>;
   layout?: { panels: { id: string; label: string; text: string }[]; presets: LayoutPreset[] };
@@ -105,7 +120,27 @@ export function packToMod(json: unknown): PackResult {
     if (!outcome) err(`${where}.outcome`, 'needs an outcome');
     if (!Number.isInteger(minutes)) err(`${where}.minutes`, 'must be a whole number from 1 to 600');
     if (raw.category !== 'Social' && raw.category !== 'Romance') err(`${where}.category`, 'must be "Social" or "Romance"');
-    return { id, label: label ?? '', outcome: outcome ?? '', minutes: minutes ?? 0, category: raw.category === 'Romance' ? 'Romance' : 'Social' };
+    let shared: Pack['actions'][number]['shared'];
+    if (raw.shared !== undefined) {
+      if (!isObj(raw.shared)) err(where, 'shared must describe places and a price');
+      else {
+        const places = strings(raw.shared.places, where + '.shared.places', err);
+        const companions = strings(raw.shared.companions ?? [], where + '.shared.companions', err);
+        const price = num(raw.shared.price ?? 0, 0, 100000);
+        if (!places.length || price === undefined) err(where, 'shared needs place tags and a nonnegative price');
+        if (raw.category !== 'Social') err(where, 'shared activities require the Social category');
+        shared = { places, companions, price: price ?? 0, icon: str(raw.shared.icon) ?? '✦' };
+        requires['ai-dialogue'] ??= '^0.1.0';
+      }
+    }
+    return {
+      id,
+      ...(shared ? { shared } : {}),
+      label: label ?? '',
+      outcome: outcome ?? '',
+      minutes: minutes ?? 0,
+      category: raw.category === 'Romance' ? 'Romance' : 'Social',
+    };
   });
 
   const items: ItemDef[] = list(json.items, 'items', err).map((raw, i) => {
@@ -296,11 +331,58 @@ export function packToMod(json: unknown): PackResult {
           for (const k of ['floating', 'open']) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') err(where, 'invalid ' + k);
           return placement(panel, raw);
         });
-        return { id: key, label: str(p.label) ?? '', version: 1, panels: arranged };
+        const activities = p.activities;
+        if (activities !== undefined && activities !== 'dock' && activities !== 'scene') err(where, 'activities must be dock or scene');
+        return {
+          id: key,
+          label: str(p.label) ?? '',
+          version: 1,
+          panels: arranged,
+          ...(activities === 'dock' || activities === 'scene' ? { activities } : {}),
+        };
       });
       layout = { panels, presets };
     }
   }
+  const boards = list(json.boards, 'boards', err).flatMap((raw, i) => {
+    const where = 'boards[' + i + ']';
+    const key = ownId(where + '.id', raw.id);
+    unique(where, key);
+    const board = parseBoard(raw, where, errors);
+    return board ? [board] : [];
+  });
+  if (boards.length) {
+    requires.activities ??= '^1.0.0';
+    requires['ai-dialogue'] ??= '^0.1.0';
+  }
+  const scenes = list(json.scenes, 'scenes', err).flatMap((raw, i) => {
+    const where = 'scenes[' + i + ']';
+    unique(where, ownId(where + '.id', raw.id));
+    const scene = readScene(
+      raw,
+      where,
+      errors,
+      boards.map((b) => b.id),
+    );
+    return scene ? [scene] : [];
+  });
+  if (scenes.length) requires.story ??= '^0.1.0';
+  const chessSets = list(json.chessSets, 'chessSets', err).flatMap((raw, i) => {
+    const where = 'chessSets[' + i + ']',
+      key = ownId(where + '.id', raw.id);
+    unique(where, key);
+    const marks = raw.marks;
+    if (
+      !str(raw.title) ||
+      !isObj(marks) ||
+      ![...'KQRBNPkqrbnp'].every((p) => typeof marks[p] === 'string' && (marks[p] as string).trim().length > 0 && (marks[p] as string).length <= 8)
+    ) {
+      err(where, 'provide a title and a short mark for each white and black piece');
+      return [];
+    }
+    return [{ id: key, title: str(raw.title)!, marks: Object.fromEntries([...'KQRBNPkqrbnp'].map((p) => [p, String(marks[p])])) }];
+  });
+  if (chessSets.length) requires.activities ??= '^1.0.0';
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
     id,
@@ -309,6 +391,9 @@ export function packToMod(json: unknown): PackResult {
     description: str(json.description),
     author: str(json.author),
     requires,
+    boards,
+    scenes,
+    chessSets,
     actions,
     ...(layout ? { layout } : {}),
     items,
@@ -334,10 +419,52 @@ function modOf(pack: Pack): ModDefinition {
     loadAfter: Object.keys(pack.requires),
     tags: ['pack'],
     setup(api) {
+      for (const set of pack.chessSets) api.registry<ChessSet>('chess-sets').add(set);
+      for (const scene of pack.scenes) registerScene(api, scene);
+      for (const board of pack.boards) {
+        const rules = boardFromPack(board);
+        api.registry<BoardRules>('board-rules').add(rules);
+        registerSharedActivity(api, board.id, () => ({ label: board.title, price: 'Free', icon: board.marks[0] }), {
+          label: board.title,
+          minutes: board.minutes,
+          visible: (c) => board.venues.some((v) => c.place.tags.includes(v)),
+          available: (c) => c.game.isOpen(c.place) || 'This venue is closed.',
+          start(c) {
+            endTalk(c.game, 'left');
+            holdFor(c.game, c.target!.id, c.place.id, board.minutes + 1);
+          },
+          perform(c) {
+            startBoard(c.game, c.target!.id, rules);
+          },
+        });
+      }
       for (const p of pack.layout?.panels ?? [])
         api.panel({ id: p.id, slot: SLOTS.workspace, render: () => ({ title: p.label, blocks: [{ type: 'text', text: p.text }] }) });
       for (const p of pack.layout?.presets ?? []) api.registry<LayoutPreset>('layout-presets').add(p);
       for (const action of pack.actions) {
+        const shared = action.shared;
+        if (shared) {
+          const price = shared.price ? '€' + shared.price : 'Free';
+          registerSharedActivity(api, action.id, () => ({ label: action.label, price, icon: shared.icon }), {
+            label: action.label,
+            minutes: action.minutes,
+            visible: (c) =>
+              shared.places.some((tag) => c.place.tags.includes(tag)) && (!shared.companions.length || shared.companions.includes(c.target!.id)),
+            available: (c) =>
+              !c.game.isOpen(c.place) ? 'This place is closed.' : c.game.stat(c.actor.id, MONEY) >= shared.price || 'You need ' + price + '.',
+            start(c) {
+              endTalk(c.game, 'left');
+              holdFor(c.game, c.target!.id, c.place.id, action.minutes + 1);
+              if (shared.price) pay(c.game, c.actor.id, -shared.price, { with: c.place.name, category: 'going out', note: action.label });
+            },
+            perform(c) {
+              const line = fill(action.outcome, c.game.vars(c.target!.id, c.actor.id));
+              c.game.narrate(line, 'scene', c.actor.location);
+              c.game.remember(c.target!.id, [c.actor.id], line, { kind: action.id, salience: 3 });
+            },
+          });
+          continue;
+        }
         api.action({
           id: action.id,
           category: action.category,

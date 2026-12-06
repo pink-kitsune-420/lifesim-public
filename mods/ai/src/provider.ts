@@ -68,6 +68,8 @@ export type CompleteResult =
       partial?: unknown;
     };
 
+type RequestListener = (purpose: string) => (result: CompleteResult) => void;
+
 export interface ProviderStatus {
   state: 'unknown' | 'ok' | 'down' | 'disabled';
   message: string;
@@ -86,6 +88,8 @@ export interface Provider {
   onStatus(fn: (s: ProviderStatus) => void): () => void;
   /** How long the last few short replies took, ms (T-1703). */
   recentTimes?(): number[];
+  /** Local observers receive completed chat calls that began during their subscription. */
+  observeRequests?(listener: RequestListener): () => void;
 }
 
 /**
@@ -113,6 +117,15 @@ export class OpenAIProvider implements Provider {
   status: ProviderStatus;
   private resolvedModel: string | null;
   private listeners = new Set<(s: ProviderStatus) => void>();
+  private requestListeners = new Set<RequestListener>();
+
+  observeRequests(listener: RequestListener): () => void {
+    this.requestListeners.add(listener);
+    return () => {
+      this.requestListeners.delete(listener);
+    };
+  }
+
   private lastFailure: ProviderError | null = null;
   private downSince = 0;
   /** The last few short replies: how long each took, and whether it was late (T-1702). */
@@ -215,8 +228,25 @@ export class OpenAIProvider implements Provider {
    */
   async complete(req: CompleteRequest): Promise<CompleteResult> {
     const release = gpu.hold();
+    const completions = new Map<RequestListener, (result: CompleteResult) => void>();
     try {
+      for (const listener of this.requestListeners) {
+        try {
+          completions.set(listener, listener(req.schemaName ?? 'text'));
+        } catch {
+          /* Diagnostics are optional. */
+        }
+      }
       const r = await this.completeNow(req);
+      for (const [listener, finish] of completions) {
+        if (this.requestListeners.has(listener)) {
+          try {
+            finish(r);
+          } catch {
+            /* A recorder cannot change the model result. */
+          }
+        }
+      }
       this.timed(req, r);
       return r;
     } finally {

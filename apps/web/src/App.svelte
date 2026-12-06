@@ -1,10 +1,25 @@
 <script lang="ts">
   import { session } from './lib/session.svelte';
+  import { observer } from './lib/observer.svelte';
+  import { ui } from './lib/ui.svelte';
+  $effect(() => {
+    if (!observer.enabled) return;
+    observer.record('view', {
+      screen: session.game ? 'play' : 'title',
+      panel: ui.pop?.kind,
+      target: ui.pop?.id,
+      path: ui.pop?.path,
+      pause: ui.pause,
+      narrow: ui.narrow,
+    });
+  });
   import Play from './components/Play.svelte';
   import Title from './components/Title.svelte';
 </script>
 
-{#if session.game}
+{#if session.importingSave}
+  <main><p role="status" aria-label="Save import">Opening saved life…</p></main>
+{:else if session.game}
   <Play />
 {:else}
   <Title />

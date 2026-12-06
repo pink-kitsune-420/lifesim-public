@@ -38,6 +38,8 @@ export interface StoryChoice {
   available?(c: StoryCtx): boolean | string;
   /** Game minutes the choice takes. Default 0. */
   minutes?: number;
+  /** Reserve people or resources before the choice advances the clock. */
+  start?(c: StoryCtx): void;
   /** What happens. Change the world only through events and helpers that emit them. */
   choose(c: StoryCtx): StoryOutcome | void;
   /** Taken by itself if nobody chooses for STORY_TIMEOUT (a player who walked away). Default: the last choice. */
@@ -48,12 +50,23 @@ export interface StoryChoice {
 export const STORY_TIMEOUT = 12 * 60;
 
 export interface StoryStep {
+  frame?: {
+    image?: string;
+    audio?: string;
+    video?: string;
+    seconds: number;
+    advance?: string;
+    hotspots?: { choice: string; x: number; y: number }[];
+  };
+  suspended?(game: Game): boolean;
   text: string | ((c: StoryCtx) => string);
   tone?: StoryTone;
   choices: StoryChoice[];
 }
 
 export interface StoryletDef {
+  awaitPlayer?: boolean;
+  version?: string;
   illustration?: 'leak' | 'companions';
   id: string;
   title: string | ((c: StoryCtx) => string);
@@ -83,6 +96,7 @@ export interface ActiveStory {
 }
 
 export interface QueuedStory {
+  step?: string;
   id: string;
   with?: Id;
   vars: Record<string, string>;
@@ -111,9 +125,16 @@ function otherDialogOpen(game: Game): boolean {
  * Start a storylet now, or queue it if one is playing or a conversation is open. `vars` fill `{placeholders}` in its
  * text; `with` is who it is with (their name and pronouns are placeholders too). Returns false if `id` is unknown.
  */
-export function startStory(game: Game, id: string, opts: { with?: Id; vars?: Record<string, string> } = {}): boolean {
-  if (!storylets(game)?.get(id)) return false;
-  const q: QueuedStory = { id, vars: opts.vars ?? {}, at: game.world.time, ...(opts.with ? { with: opts.with } : {}) };
+export function startStory(game: Game, id: string, opts: { with?: Id; vars?: Record<string, string>; step?: string } = {}): boolean {
+  const story = storylets(game)?.get(id);
+  if (!story || (opts.step && !story.steps[opts.step])) return false;
+  const q: QueuedStory = {
+    id,
+    ...(opts.step ? { step: opts.step } : {}),
+    vars: opts.vars ?? {},
+    at: game.world.time,
+    ...(opts.with ? { with: opts.with } : {}),
+  };
   game.emit('story.queue', { story: q as unknown as Json });
   next(game);
   return true;
@@ -130,7 +151,7 @@ function next(game: Game): void {
     return;
   }
   const c = storyCtx(game, q);
-  const step = def.start ?? 'start';
+  const step = q.step ?? def.start ?? 'start';
   const text = textOf(def.steps[step]!.text, c);
   const picture = def.picture ? textOf(def.picture, c).trim() : '';
   game.emit('story.start', {
@@ -163,7 +184,20 @@ function next(game: Game): void {
 
 function choicesNow(game: Game): { def: StoryletDef; step: StoryStep; c: StoryCtx } | null {
   const s = activeStory(game);
-  const def = s && storylets(game)?.get(s.id);
+  let def = s && storylets(game)?.get(s.id);
+  if (s && (!def?.steps[s.step] || (def.version && s.vars.sceneVersion !== def.version))) {
+    def = {
+      id: s.id,
+      title: s.title,
+      awaitPlayer: true,
+      steps: {
+        [s.step]: {
+          text: 'Scene unavailable',
+          choices: [{ id: 'recover', label: 'End unavailable scene and return to your day', choose: () => ({}) }],
+        },
+      },
+    };
+  }
   const step = def?.steps[s!.step];
   return s && def && step ? { def, step, c: storyCtx(game, s) } : null;
 }
@@ -303,6 +337,10 @@ export function registerStory(api: ModApi): void {
       const now = choicesNow(ctx.game);
       return now?.step.choices.find((x) => x.id === (ctx.variant?.data as { choice?: string } | undefined)?.choice)?.minutes ?? 0;
     },
+    start(ctx) {
+      const now = choicesNow(ctx.game);
+      now?.step.choices.find((ch) => ch.id === ctx.variant?.key)?.start?.(now.c);
+    },
     perform(ctx: ActionCtx) {
       choose(ctx.game, (ctx.variant?.data as { choice?: string } | undefined)?.choice);
     },
@@ -315,6 +353,7 @@ export function registerStory(api: ModApi): void {
       const s = activeStory(game);
       if (s && game.world.time - s.since >= STORY_TIMEOUT) {
         const now = choicesNow(game);
+        if (now?.def.awaitPlayer) return;
         const ok = now?.step.choices.filter((ch) => (ch.available ? ch.available(now.c) : true) === true) ?? [];
         const pick = ok.find((ch) => ch.fallback) ?? ok.at(-1);
         if (pick) choose(game, pick.id, true);
@@ -333,6 +372,32 @@ function renderStory(game: Game, ctx: { viewer: Id }): Panel | null {
   if (!s || ctx.viewer !== game.world.playerId) return null;
   // Only this action's options: panels render often (other mods ask whether a dialog is open).
   const opts = game.options(ctx.viewer, { action: 'story.choose' });
+  const step = choicesNow(game)?.step;
+  if (step?.suspended?.(game)) return null;
+  const frame = step?.frame;
+  if (frame) {
+    const caption = s.lines.at(-1)?.text ?? '';
+    return {
+      title: s.title,
+      blocks: [
+        {
+          type: 'frame',
+          id: s.id + '-' + s.step,
+          caption,
+          seconds: frame.seconds,
+          image: frame.image,
+          audio: frame.audio,
+          video: frame.video,
+          advance: opts.find((o) => o.enabled && o.variant === frame.advance)?.key,
+          hotspots: (frame.hotspots ?? []).flatMap((h) => {
+            const o = opts.find((o) => o.enabled && o.variant === h.choice);
+            return o ? [{ key: o.key, label: o.label, x: h.x, y: h.y }] : [];
+          }),
+        },
+        { type: 'actions', actions: opts.map((o) => ({ label: o.label, key: o.key, enabled: o.enabled, reason: o.reason })) },
+      ],
+    };
+  }
   // Choices the step offers but can't be taken now are shown with the reason.
   return {
     title: s.title,

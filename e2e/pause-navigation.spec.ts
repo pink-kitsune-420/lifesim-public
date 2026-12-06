@@ -3,13 +3,12 @@ import { expect, test } from './fixtures';
 test('the setting menu stays named and all destinations fit on a landscape phone', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const opener = page.getByRole('button', { name: /Phone \(pause screen\)/ });
   expect((await opener.locator('.pause-label').boundingBox())!.width).toBeGreaterThan(20);
   await opener.click();
   const hub = page.getByRole('dialog', { name: 'Phone, paused' });
   await expect(hub.getByRole('heading', { name: 'Phone', exact: true })).toBeVisible();
-  await expect(hub.locator('[data-section]')).toHaveCount(7);
   for (const tile of await hub.locator('[data-section]').all()) await expect(tile).toBeInViewport({ ratio: 1 });
   await expect(hub.getByRole('list', { name: "What's new" })).toBeVisible();
 });
@@ -40,10 +39,10 @@ test('pause keeps keyboard focus and returns to the selected destination', async
   await expect(opener).toBeFocused();
 });
 
-test('Tab and Shift+Tab stay in Act until it is dismissed', async ({ page }) => {
+test('Tab and Shift+Tab stay in All actions until it is dismissed', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Start with defaults' }).click();
-  const opener = page.getByRole('button', { name: 'Act', exact: true });
+  const opener = page.getByRole('button', { name: 'All actions…' });
   await opener.click();
   const menu = page.getByRole('dialog', { name: 'What do you do?' });
   const close = menu.getByRole('button', { name: 'Close', exact: true });

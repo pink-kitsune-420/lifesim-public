@@ -287,6 +287,8 @@ export interface ActionDef {
   romantic?: boolean;
   /** false: offered only through panels (a dialog), not in the main list of things to do. */
   listed?: boolean;
+  /** A player must choose the companion; a free-text action resolver may not choose one implicitly. */
+  explicitTarget?: boolean;
   /**
    * How much this matters right now, 0..1 (hungry and food is here, a shift starting): menus show the most urgent
    * first, under "Now". Only asked for enabled options. Default 0. Negative: something drastic and rarely wanted
@@ -351,6 +353,8 @@ export interface ScenarioCtx {
 
 /** A starting situation: a world (the city), who you are in it, and what happens first. */
 export interface ScenarioDef {
+  /** Optional shortcut to this starting situation on the title screen. */
+  quickStart?: string;
   id: string;
   label: string;
   description: string;

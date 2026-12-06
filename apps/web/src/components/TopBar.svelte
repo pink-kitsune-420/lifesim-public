@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { observer } from '../lib/observer.svelte';
   import { visibleNeeds } from '../lib/needs';
   import { workspace } from '../lib/workspace.svelte';
   import { buildTree, fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay, trendOf } from '@lifesim/engine';
@@ -89,6 +90,14 @@
     {/each}
   </div>
   <div class="end">
+    {#if observer.enabled}<button
+        data-observer-private
+        class="status-control"
+        aria-label="Stop playtest recording"
+        onclick={() => observer.setEnabled(false)}
+      >
+        Recording
+      </button>{/if}
     <button class="status-control" data-layout-opener onclick={(e) => ui.open('layout', e.currentTarget)}>Layout</button>
     <span class="wallet"><span class="visually-hidden">Money: </span>{v.money}</span>
     <button

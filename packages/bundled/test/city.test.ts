@@ -21,6 +21,7 @@ describe('bundled mods', () => {
     expect(content.problems).toEqual([]);
     const order = resolution.order.map((m) => m.id);
     expect(order.sort()).toEqual([
+      'activities',
       'ai',
       'ai-dialogue',
       'aspirations',

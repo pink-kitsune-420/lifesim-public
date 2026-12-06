@@ -1,0 +1,40 @@
+{
+  "format": "lifesim-pack",
+  "id": "my-table-game",
+  "name": "My table game",
+  "version": "1.0.0",
+  "description": "A pencil-and-paper game for the library table.",
+  "author": "LifeSim contributors",
+  "assets": [
+    {
+      "name": "Pencil marks and dialogue",
+      "creator": "LifeSim contributors",
+      "source": "Original text and marks in this pack",
+      "license": "MIT",
+      "credit": "LifeSim contributors"
+    }
+  ],
+  "boards": [
+    {
+      "apiVersion": 1,
+      "id": "my-table-game.board",
+      "version": "1.0.0",
+      "title": "My table game",
+      "venues": ["library"],
+      "seats": ["Cross", "Ring"],
+      "display": "board",
+      "input": "place",
+      "rules": "line",
+      "size": 3,
+      "run": 3,
+      "marks": ["×", "○"],
+      "minutes": 5,
+      "outcomes": {
+        "red": "You finish the line. {name} slides the notebook back with a smile.",
+        "black": "{name} circles the winning line.",
+        "draw": "The last square fills. You share the honours.",
+        "forfeit": "You slip a bookmark between the unfinished pages."
+      }
+    }
+  ]
+}

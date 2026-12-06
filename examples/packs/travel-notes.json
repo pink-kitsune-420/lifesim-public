@@ -1,0 +1,37 @@
+{
+  "format": "lifesim-pack",
+  "id": "travel-notes",
+  "version": "1.0.0",
+  "name": "Travel notes",
+  "layout": {
+    "version": 1,
+    "panels": [
+      {
+        "id": "travel-notes.notebook",
+        "label": "Travel notebook",
+        "text": "Which place would you visit again? Find the day’s stops in your journal."
+      }
+    ],
+    "presets": [
+      {
+        "id": "travel-notes.reading",
+        "label": "Travel reading desk",
+        "panels": [
+          {
+            "id": "life.scene"
+          },
+          {
+            "id": "travel-notes.notebook"
+          },
+          {
+            "id": "life.people"
+          },
+          {
+            "id": "life.stats",
+            "open": false
+          }
+        ]
+      }
+    ]
+  }
+}

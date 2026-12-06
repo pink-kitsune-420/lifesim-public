@@ -64,8 +64,8 @@ for (const pinned of [false, true])
 
     // Talk: pick the barista and introduce yourself, unless she came over first and did it herself (T-902, B-013).
     const faces = page.getByRole('region', { name: 'People here' });
-    const stranger = faces.getByRole('button', { name: /barista with paint/i });
-    const mara = faces.getByRole('button', { name: /^Mara Kovač/ });
+    const stranger = faces.getByRole('group', { name: /barista with paint/i });
+    const mara = faces.getByRole('group', { name: /^Mara Kovač/ });
     await expect(stranger.or(mara).first()).toBeVisible();
     if (await stranger.count()) {
       const pop = await person(page, /barista with paint/i);

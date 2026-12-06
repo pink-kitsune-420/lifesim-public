@@ -1,0 +1,94 @@
+{
+  "format": "lifesim-pack",
+  "id": "postcard",
+  "name": "The Café Postcard",
+  "version": "1.0.0",
+  "author": "LifeSim contributors",
+  "assets": [
+    {
+      "name": "Harbour artwork, words and bell",
+      "creator": "LifeSim contributors",
+      "source": "Original illustration, dialogue and synthesized audio",
+      "license": "MIT",
+      "credit": "LifeSim contributors"
+    }
+  ],
+  "boards": [
+    {
+      "apiVersion": 1,
+      "id": "postcard.routes",
+      "version": "1.0.0",
+      "title": "Postcard routes",
+      "venues": ["cafe"],
+      "seats": ["Boat", "Buoy"],
+      "display": "board",
+      "input": "place",
+      "rules": "line",
+      "size": 3,
+      "run": 2,
+      "marks": ["◆", "○"],
+      "minutes": 5,
+      "outcomes": {
+        "red": "The marked crossings line up.",
+        "black": "The buoy blocks the crossing.",
+        "draw": "The crossings meet at low tide.",
+        "forfeit": "You fold the route card."
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "id": "postcard.mystery",
+      "version": "1.0.0",
+      "title": "The Café Postcard",
+      "venues": ["cafe"],
+      "frames": [
+        {
+          "id": "start",
+          "caption": "A postcard slips from beneath the sugar bowl. Its stamp is upside down.",
+          "image": "data:image/png;base64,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",
+          "next": "postcard"
+        },
+        {
+          "id": "postcard",
+          "caption": "Four ink strokes cross the harbour stamp. Look closer or leave the postcard for the next visitor.",
+          "image": "data:image/png;base64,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",
+          "choices": [
+            {
+              "label": "Inspect the harbour stamp",
+              "hotspot": [88, 18],
+              "next": "clue"
+            },
+            {
+              "label": "Turn the postcard over",
+              "next": "quiet"
+            }
+          ]
+        },
+        {
+          "id": "clue",
+          "caption": "The ink strokes are crossings. Link two before the buoy cuts you off to read the message.",
+          "puzzle": {
+            "board": "postcard.routes",
+            "branches": {
+              "win": "found",
+              "loss": "quiet",
+              "draw": "quiet",
+              "forfeit": "quiet"
+            }
+          }
+        },
+        {
+          "id": "found",
+          "caption": "At the crossing, two pencilled words appear: WEST PIER. Someone is waiting there.",
+          "reward": 3
+        },
+        {
+          "id": "quiet",
+          "caption": "On the back, there is only a tide table. The sender keeps their secret.",
+          "reward": 1
+        }
+      ]
+    }
+  ]
+}

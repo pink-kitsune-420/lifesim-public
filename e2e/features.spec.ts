@@ -12,7 +12,7 @@ const tile =
   (id: string): Step =>
   (p) =>
     p.locator(`[data-section="${id}"]`);
-const act: Step = (p) => p.getByRole('button', { name: 'Act', exact: true });
+const act: Step = (p) => p.getByRole('button', { name: 'All actions…', exact: true });
 const branch =
   (label: string): Step =>
   (p) =>
@@ -58,9 +58,13 @@ const FEATURES: { name: string; clicks: Step[]; shows: (page: Page) => Locator }
   { name: 'saves, settings and mods', clicks: [pauseButton, tile('settings')], shows: (p) => pause(p).getByRole('button', { name: 'Save a copy' }) },
   { name: 'everything you can do, searched', clicks: [act], shows: (p) => actPop(p).getByRole('searchbox', { name: 'What do you do?' }) },
   { name: 'places to go', clicks: [act, branch('Go')], shows: (p) => actPop(p).getByRole('button', { name: /^Old Town Where you are/ }) },
-  { name: 'what this place offers, and not yet', clicks: [act, branch('Do')], shows: (p) => actPop(p).getByRole('button', { name: /^Not yet/ }) },
-  { name: 'pinning a shortcut', clicks: [act, branch('Do')], shows: (p) => actPop(p).getByRole('button', { name: /^Not yet/ }) },
-  { name: 'everyone here', clicks: [act, branch('People')], shows: (p) => actPop(p).getByRole('button', { name: /^A barista/ }) },
+  { name: 'what this place offers, and not yet', clicks: [act], shows: (p) => actPop(p).getByRole('button', { name: /^Not yet/ }) },
+  {
+    name: 'pinning a shortcut',
+    clicks: [act, (p) => actPop(p).getByRole('button', { name: 'Edit pins' })],
+    shows: (p) => actPop(p).getByRole('button', { name: /^Pin / }).first(),
+  },
+  { name: 'everyone here', clicks: [act, branch('People')], shows: (p) => actPop(p).getByRole('button', { name: /^Talk to a barista/ }) },
   {
     name: 'the place',
     clicks: [(p) => p.getByRole('button', { name: 'Bean & Bloom', exact: true })],
@@ -68,15 +72,18 @@ const FEATURES: { name: string; clicks: Step[]; shows: (page: Page) => Locator }
   },
   {
     name: 'someone here',
-    clicks: [(p) => p.getByRole('region', { name: 'People here' }).getByRole('button').first()],
+    clicks: [
+      (p) =>
+        p
+          .getByRole('region', { name: 'People here' })
+          .getByRole('button', { name: /^Inspect / })
+          .first(),
+    ],
     shows: (p) => p.getByRole('dialog').getByRole('button', { name: /^Make small talk/ }),
   },
   {
     name: 'talking to someone',
-    clicks: [
-      (p) => p.getByRole('region', { name: 'People here' }).getByRole('button', { name: /^A barista/ }),
-      (p) => p.getByRole('dialog').getByRole('button', { name: /^Talk(?: \d|$)/ }),
-    ],
+    clicks: [(p) => p.getByRole('region', { name: 'People here' }).getByRole('button', { name: /^Talk to a barista/ })],
     shows: (p) => p.getByRole('dialog', { name: /Talking with/ }),
   },
   {

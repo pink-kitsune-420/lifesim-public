@@ -16,9 +16,11 @@ test('layout choices persist independently of the life and screen size', async (
   await button(page, 'Layout').click();
   const editor = page.getByRole('dialog', { name: 'Layout' });
   await editor.getByLabel('Preset').selectOption('stats');
+  await editor.getByRole('button', { name: 'Arrange panels' }).click();
   await editor.getByRole('combobox', { name: 'Panel', exact: true }).selectOption('life.people');
   if (!small) {
     await editor.getByRole('button', { name: 'Float People' }).click();
+    await editor.getByText('Position and size', { exact: true }).click();
     await editor.getByRole('button', { name: 'Right', exact: true }).click();
     await editor.getByRole('button', { name: 'Wider' }).click();
     await editor.getByRole('button', { name: 'Dock People' }).click();
@@ -27,8 +29,9 @@ test('layout choices persist independently of the life and screen size', async (
   await editor.getByLabel('Personal layout name').fill('My afternoon');
   await editor.getByRole('button', { name: 'Save layout' }).click();
   await editor.getByRole('button', { name: 'Restore defaults' }).click();
+  await editor.getByRole('button', { name: 'Choose a preset' }).click();
   await editor.getByLabel('Preset').selectOption('user:My afternoon');
-  await editor.getByRole('button', { name: 'Close', exact: true }).click();
+  await editor.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(editor).toBeHidden();
   const panes = page.locator('.window[data-window]');
   await expect(panes.first()).toHaveAttribute('data-window', 'life.stats');
@@ -70,9 +73,10 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   await button(page, 'Layout').click();
   let editor = page.getByRole('dialog', { name: 'Layout' });
   await editor.getByLabel('Preset').selectOption('reading-desk.study');
+  await editor.getByRole('button', { name: 'Arrange panels' }).click();
   await editor.getByRole('combobox', { name: 'Panel', exact: true }).selectOption('life.people');
   await editor.getByRole('button', { name: 'Collapse People' }).click();
-  await editor.getByRole('button', { name: 'Close', exact: true }).click();
+  await editor.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(panel).toContainText('Who did you meet');
   await expect(page.locator('[data-window="life.people"]')).toHaveCount(0);
   await page.reload();
@@ -89,7 +93,7 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   await button(page, 'Layout').click();
   editor = page.getByRole('dialog', { name: 'Layout' });
   await editor.getByRole('button', { name: 'Restore defaults' }).click();
-  await editor.getByRole('button', { name: 'Close', exact: true }).click();
+  await editor.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.locator('[data-window="life.people"] .people')).toBeVisible();
 });
 

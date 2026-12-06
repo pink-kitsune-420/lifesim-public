@@ -94,6 +94,39 @@ export function endRelationship(game: Game, player: Id, npc: Id, by: Id, why: st
   }
 }
 
+export { holdFor };
+
+export function cafeBreakAvailable(c: ActionCtx): true | string {
+  return !c.game.isOpen(c.place)
+    ? 'The café is closed.'
+    : c.game.rel(c.actor.id, c.target!.id).flags.cafeBreakDay === Math.floor(c.world.time / MINUTES_PER_DAY)
+      ? "You've already taken a break together today."
+      : true;
+}
+export function reserveCafeBreak(c: ActionCtx) {
+  const who = c.target!.id;
+  c.game.setRelFlag(c.actor.id, who, 'cafeBreakDay', Math.floor(c.world.time / MINUTES_PER_DAY));
+  holdFor(c.game, who, c.actor.location, 12);
+}
+
+const cafeChoices = CAFE_BREAK.steps.start!.choices.filter((ch) => !ch.fallback);
+export { cafeActivities } from './outings';
+const cafeContext = (c: ActionCtx) => ({ game: c.game, actor: c.actor, with: c.target!.id, vars: c.game.vars(c.target!.id) });
+export function cafeActivityAvailable(c: ActionCtx) {
+  if (c.variant?.key === 'game' && c.game.rel(c.actor.id, c.target!.id).flags.checkersRematch && c.game.isOpen(c.place)) return true;
+  const ready = cafeBreakAvailable(c);
+  if (ready !== true) return ready;
+  return cafeChoices.find((ch) => ch.id === c.variant?.key)?.available?.(cafeContext(c)) ?? true;
+}
+export function shareCafeActivity(c: ActionCtx) {
+  if (c.variant?.key === 'game' && c.game.content.actions.has('activities.checkers')) {
+    startStory(c.game, CAFE_BREAK.id, { with: c.target!.id, step: 'invitation' });
+    return;
+  }
+  const result = cafeChoices.find((ch) => ch.id === c.variant?.key)?.choose(cafeContext(c));
+  if (result?.next) startStory(c.game, CAFE_BREAK.id, { with: c.target!.id, step: result.next, vars: result.vars });
+}
+
 export function registerStages(api: ModApi): void {
   // Dates and hang-outs are scenes (T-1103).
   const stories = api.registry<StoryletDef>('storylets');
@@ -107,16 +140,9 @@ export function registerStages(api: ModApi): void {
     target: 'character',
     minutes: 0,
     visible: (c) => !!c.target && !c.target.isPlayer && !c.target.activity && c.game.place(c.actor.location).tags.includes('cafe'),
-    available: (c) =>
-      !c.game.isOpen(c.place)
-        ? 'The café is closed.'
-        : c.game.rel(c.actor.id, c.target!.id).flags.cafeBreakDay === Math.floor(c.world.time / MINUTES_PER_DAY)
-          ? "You've already taken a break together today."
-          : true,
+    available: cafeBreakAvailable,
     perform: (c) => {
       const who = c.target!.id;
-      c.game.setRelFlag(c.actor.id, who, 'cafeBreakDay', Math.floor(c.world.time / MINUTES_PER_DAY));
-      holdFor(c.game, who, c.actor.location, 12);
       startStory(c.game, CAFE_BREAK.id, { with: who });
     },
   });

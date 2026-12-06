@@ -51,7 +51,16 @@
       node.parentElement?.style.setProperty('--visible-top', (viewport?.offsetTop ?? 0) + 'px');
     };
     size();
-    viewport?.addEventListener('resize', size);
+    const resize = () => {
+      size();
+      const field = document.activeElement;
+      if (field instanceof HTMLInputElement && node.contains(field) && field.closest('.chat')) {
+        requestAnimationFrame(() => {
+          if (document.activeElement === field) field.scrollIntoView({ block: 'nearest' });
+        });
+      }
+    };
+    viewport?.addEventListener('resize', resize);
     viewport?.addEventListener('scroll', size);
     const original = document.activeElement;
     const speaker = node.querySelector<HTMLElement>('[data-speaker]')?.dataset.speaker;
@@ -64,30 +73,37 @@
     document.addEventListener('focusin', contain);
     return {
       destroy() {
-        viewport?.removeEventListener('resize', size);
+        viewport?.removeEventListener('resize', resize);
         viewport?.removeEventListener('scroll', size);
         document.removeEventListener('focusin', contain);
         const opener = original instanceof HTMLElement && original.isConnected && original !== document.body ? original : null;
         const face = speaker ? document.querySelector<HTMLElement>('[data-character="' + CSS.escape(speaker) + '"]') : null;
-        queueMicrotask(() => (opener ?? face ?? document.querySelector<HTMLElement>('.dock .act'))?.focus({ preventScroll: true }));
+        queueMicrotask(() => !ui.pop && (opener ?? face ?? document.querySelector<HTMLElement>('.dock .act'))?.focus({ preventScroll: true }));
       },
     };
   }
 </script>
 
-{#if panels.length}
+{#if panels.length || session.dialogWrites || session.dialogSaveFailed}
   <div class="backdrop" class:card>
     <div
       class="dialog scroll"
       class:card
       role="dialog"
       aria-modal="true"
-      aria-label={panels[0]!.title ?? 'Dialog'}
+      aria-label={panels[0]?.title ?? 'Dialog'}
       tabindex="-1"
       use:cycleDialogTab
       use:focusDialog
       use:follow
     >
+      {#if !panels.length}
+        {#if session.dialogSaveFailed}
+          <p role="alert">Your last turn could not be saved.</p>
+          <button disabled={!!session.dialogWrites} onclick={() => session.retryDialogSave()}>Retry save</button>
+          <button onclick={() => session.exportSave()}>Download this life</button>
+        {:else}<p role="status">Saving your turn…</p>{/if}
+      {/if}
       {#if card}<button class="card-layout" onclick={(e) => ui.open('layout', e.currentTarget)}>Layout</button>{/if}
       {#each panels as p, i (p.id)}
         <SlotPanel panel={p} heading="h2" keys={card ? 1 + offsets[i]! : undefined} />
@@ -129,6 +145,28 @@
     border-radius: var(--r-md);
     padding: 1.2rem 1.4rem 0.6rem;
     box-shadow: 0 20px 60px #0008;
+  }
+  .dialog:has(:global(.match-layout)) {
+    width: min(54rem, 100%);
+  }
+  .dialog :global(.panel:has(.match-layout)) {
+    margin-bottom: 0;
+  }
+  @media (max-width: 600px), (orientation: landscape) and (max-height: 540px) {
+    .backdrop:has(:global(.match-layout)) {
+      padding: 0;
+    }
+    .dialog:has(:global(.match-layout)) {
+      height: 100%;
+      max-height: var(--visible-height, 100dvh);
+      padding: 0.55rem max(0.65rem, env(safe-area-inset-right)) max(0.55rem, env(safe-area-inset-bottom)) max(0.65rem, env(safe-area-inset-left));
+      border-radius: 0;
+    }
+    .dialog :global(.panel:has(.match-layout) .section-heading) {
+      font-size: var(--t-md);
+      line-height: 1.2;
+      margin: 0 0 0.4rem;
+    }
   }
   /* Who you're with and the clock stay in view as the conversation grows (T-1204). */
   .dialog :global(.person) {

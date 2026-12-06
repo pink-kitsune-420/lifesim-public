@@ -81,7 +81,7 @@
     });
 </script>
 
-<div class="phone">
+<div class="phone" data-observer-private>
   {#if !info}
     <p class="muted">
       Open this game on your phone and carry on the same lives. The phone needs to be on the same Wi-Fi as this PC, or on your tailnet. Nothing is

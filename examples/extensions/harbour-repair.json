@@ -1,0 +1,68 @@
+{
+  "format": "lifesim-extension",
+  "apiVersion": 1,
+  "id": "ext-harbour-repair",
+  "name": "Repair the harbour radio",
+  "version": "1.0.0",
+  "author": "LifeSim contributors",
+  "license": "MIT",
+  "description": "Pass the controls between the coil winder and the signal tester. Turn each spindle to 2, then test the circuit.",
+  "permissions": ["match-state", "bounded-outcome"],
+  "venues": ["cafe", "quay", "home"],
+  "inputs": ["Turn your spindle", "Test the circuit"],
+  "registers": [
+    {
+      "label": "Left spindle",
+      "initial": 0
+    },
+    {
+      "label": "Right spindle",
+      "initial": 0
+    },
+    {
+      "label": "Next operator",
+      "initial": 0,
+      "values": ["Coil winder", "Signal tester"]
+    }
+  ],
+  "outcomes": [
+    {
+      "label": "The radio crackles back to life. Both operators hear the harbour bell.",
+      "fun": 3
+    }
+  ],
+  "program": [
+    ["input"],
+    ["jz", 12],
+    ["load", 0],
+    ["const", 2],
+    ["eq"],
+    ["load", 1],
+    ["const", 2],
+    ["eq"],
+    ["mul"],
+    ["jz", 27],
+    ["finish", 0],
+    ["halt"],
+    ["load", 2],
+    ["jz", 21],
+    ["load", 1],
+    ["const", 1],
+    ["add"],
+    ["const", 4],
+    ["mod"],
+    ["store", 1],
+    ["jump", 27],
+    ["load", 0],
+    ["const", 1],
+    ["add"],
+    ["const", 4],
+    ["mod"],
+    ["store", 0],
+    ["const", 1],
+    ["load", 2],
+    ["sub"],
+    ["store", 2],
+    ["halt"]
+  ]
+}

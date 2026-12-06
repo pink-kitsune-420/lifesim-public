@@ -1,6 +1,7 @@
 // The mods that ship with the game. A future loader adds user mods from disk next to these.
 import type { ModDefinition } from '@lifesim/engine';
 import { coreLife } from '@lifesim/mod-core-life';
+import { activities } from '@lifesim/mod-activities';
 import { social } from '@lifesim/mod-social';
 import { weather } from '@lifesim/mod-weather';
 import { work } from '@lifesim/mod-work';
@@ -24,6 +25,7 @@ import { scenes } from '@lifesim/mod-scenes';
 import { town } from '@lifesim/mod-town';
 
 export const BUNDLED_MODS: ModDefinition[] = [
+  activities,
   coreLife,
   story,
   diary,
@@ -48,6 +50,7 @@ export const BUNDLED_MODS: ModDefinition[] = [
   scenes,
 ];
 export const DEFAULT_MODS = [
+  'activities',
   'city',
   'weather',
   'transport',
@@ -65,6 +68,18 @@ export const DEFAULT_MODS = [
 ];
 export { checkModel, providerFor, setProvider, type ModelCheck } from '@lifesim/mod-ai';
 export { activeStory, storylets } from '@lifesim/mod-story';
+export { voiceTableBeat } from '@lifesim/mod-ai-dialogue';
+export {
+  recordTableSpeech,
+  boardFromPack,
+  boardResumeLabel,
+  renderBoard,
+  matchOf,
+  matchView,
+  setMatchSeats,
+  acceptSeatMove,
+} from '@lifesim/mod-activities';
+export { extensionMod, readExtension, type Extension } from '@lifesim/mod-activities';
 export * from './worlds';
 export * from './packs';
 export * from './sim';
