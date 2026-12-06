@@ -2,6 +2,17 @@ import { expect, it } from 'vitest';
 import { Game, loadMods, hm, SLOTS } from '@lifesim/engine';
 import { ledgerOf } from '@lifesim/mod-core-life';
 import { BUNDLED_MODS, DEFAULT_MODS, modsForSetting } from '../src';
+it('credits the final half hour of a six-hour shift proportionately', () => {
+  const c = loadMods(BUNDLED_MODS, DEFAULT_MODS).content;
+  const g = Game.create(c, 'city.new-in-town', { seed: 1, player: { name: 'Alex', pronouns: 'they', age: 24 } });
+  g.advance(hm(12, 30) - g.world.time);
+  g.emit('move', { who: 'player', to: 'oldtown.cafe' });
+  g.setFlag('player', 'job', { id: 'city.barista', since: g.world.time, performance: 60, missed: 0, owed: 0, done: [] });
+  g.setStats('player', { 'need.energy': 95, 'skill.service': 0 });
+  expect(g.perform('work.shift||')).toMatchObject({ ok: true, minutes: 30 });
+  expect(g.player.flags.job).toMatchObject({ minutesWorked: 30, owed: 6.25, performance: 45 });
+  expect(g.stat('player', 'skill.service')).toBeCloseTo(0.25);
+});
 for (const [setting, scenario, job, hour, rate] of [
   ['city', 'city.new-in-town', 'city.barista', 18, 0.1],
   ['town', 'town.cottage', 'town.porter', 17, 0.08],

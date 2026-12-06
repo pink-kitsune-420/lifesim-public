@@ -425,8 +425,9 @@ export const work: ModDefinition = {
         const paid = Math.round(hours * wageOf(j, st) * 100) / 100;
         const skill = j.skill ? g.stat(a, j.skill) : 0;
         const tired = g.stat(a, 'need.energy') < 20 || g.derived(a, 'mood') < 30;
-        const perfDelta = (tired ? -3 : 3) + Math.round(skill / 30);
-        if (j.skill) g.addStats(a, { [j.skill]: Math.max(0.5, 3 - skill / 35) });
+        const share = s ? Math.min(1, (hours * 60) / (s.end - s.start)) : 0;
+        const perfDelta = Math.round(((tired ? -3 : 3) + Math.round(skill / 30)) * share);
+        if (j.skill) g.addStats(a, { [j.skill]: Math.max(0.5, 3 - skill / 35) * share });
         g.setFlag(a, 'shiftStart', null);
         setJob(g, a, {
           ...st,

@@ -13,13 +13,13 @@ function choose(g: Game, prefix: string) {
   return option!.key;
 }
 it.each([
-  ['checkers', 5],
-  ['chess', 15],
-] as const)('practises %s offline with hints, saved progress and one skill point', (game, minutes) => {
+  ['checkers', 1],
+  ['chess', 2],
+] as const)('practises %s offline with hints, saved progress and one skill point', (game, roundMinutes) => {
   let g = life();
   const t = g.world.time;
   expect(g.perform('activities.practice-' + game + '||').ok).toBe(true);
-  expect(g.world.time).toBe(t + minutes);
+  expect(g.world.time).toBe(t + 2);
   expect(matchOf(g)?.resident).toBeNull();
   choose(g, 'hint-');
   expect(matchOf(g)?.moves).toHaveLength(0);
@@ -27,7 +27,9 @@ it.each([
   choose(g, 'move-');
   expect(matchOf(g)!.moves).toHaveLength(1);
   g = Game.load(content, g.save()).game;
+  expect(g.world.time).toBe(t + 2 + roundMinutes);
   choose(g, 'reply-');
+  expect(g.world.time).toBe(t + 2 + roundMinutes);
   choose(g, 'move-');
   expect(g.stat('player', 'skill.' + game)).toBe(0);
   while ((matchOf(g)?.playerTurns ?? 0) < 3 && !matchOf(g)?.outcome) choose(g, matchOf(g)!.position.turn === 'black' ? 'reply-' : 'move-');
@@ -36,7 +38,7 @@ it.each([
   choose(g, matchOf(g)?.outcome ? 'leave-' : 'forfeit-');
   expect(matchOf(g)).toBeUndefined();
   expect(g.stat('player', 'skill.' + game)).toBe(1);
-  expect(g.world.time).toBe(t + minutes);
+  expect(g.world.time).toBe(t + 2 + 3 * roundMinutes);
   expect(g.memoriesOf('player', 'player')).toHaveLength(0);
   expect(Game.replay(content, g.log).world).toEqual(g.world);
 });
@@ -50,13 +52,16 @@ it('counts a whole jump sequence as a turn and settles a hosted win once, includ
   cells[44] = 'r';
   g.setFlag(undefined, 'activities.match', { ...m, position: { ...m.position, board: cells.join('') } });
   setMatchSeats(g, 'test-room');
+  const before = g.world.time;
   choose(g, 'move-44-35-');
+  expect(g.world.time).toBe(before + 1);
   const request = { id: 'one', definition: checkersRules.id, version: 1, expected: 1, move: { from: 8, to: 26 } };
   expect(acceptSeatMove(g, 'test-room', request)).toBe(true);
   expect(g.stat('player', 'skill.checkers')).toBe(0);
   const last = { ...request, id: 'two', expected: 2, move: { from: 26, to: 44 } };
   expect(acceptSeatMove(g, 'test-room', last)).toBe(true);
   expect(acceptSeatMove(g, 'test-room', last)).toBe(true);
+  expect(g.world.time).toBe(before + 1);
   expect(g.stat('player', 'skill.checkers')).toBe(1);
   expect(g.memoriesOf('mara', 'player')).toHaveLength(0);
 });

@@ -419,7 +419,7 @@ function renderStory(game: Game, ctx: { viewer: Id }): Panel | null {
           key: o.key,
           enabled: o.enabled,
           reason: o.reason,
-          ...(o.minutes >= 5 ? { minutes: o.minutes } : {}),
+          ...(o.minutes > 0 ? { minutes: o.minutes } : {}),
         })),
       },
     ],

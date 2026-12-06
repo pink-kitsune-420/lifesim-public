@@ -44,7 +44,7 @@ test('a 10-turn conversation: suggestions, typed lines, buttons; saved and still
       await dialog.getByLabel('Say something').fill(typed[(turn - 1) / 3]!);
       await dialog.getByRole('button', { name: 'Say', exact: true }).click();
     } else if (turn === 4) {
-      await dialog.getByRole('button', { name: 'Ask', exact: true }).click();
+      await dialog.getByRole('button', { name: /^Ask 2 min$/ }).click();
     } else {
       // The first suggested line, once the suggestions have arrived (they follow the line in a second request).
       await expect(dialog.getByText('Thinking of what you might say')).toHaveCount(0, { timeout: live ? 60_000 : 5_000 });

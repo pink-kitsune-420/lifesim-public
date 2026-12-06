@@ -9,7 +9,7 @@ LifeSim is a text-based game about getting to know a place and the people who li
 **Web download.** Extract the web ZIP into a folder. In that folder, run `python3 -m http.server 8000 --bind 127.0.0.1` and open `http://localhost:8000/`. Keep the server running while playing. Site operators can serve the same extracted files from an HTTPS directory, including a project subdirectory.
 
 1. Choose **Start at Bean & Bloom** to begin at the café in Linden City.
-2. Choose **Inspect** on a resident, then **All actions with this person → Shared activities**. Pick chess or checkers to play against them. You can also practice on your own from the café's actions.
+2. Choose **Inspect** on a resident, then **Shared activities**. Pick chess or checkers to play against them. You can also practice on your own from the café's actions.
 3. Select a piece and its destination. Your opponent takes a moment to reply. Use the conversation field at the table to ask about the game or get to know them.
 4. Choose **Resign and leave** to return to the café or **End practice** to finish a solo session.
 
@@ -20,6 +20,12 @@ For two people on one device, open **Other seat…** at the table and choose **P
 The game saves as you play. Web saves belong to the browser profile and site address where you started. On the pause screen, open **Settings → Saved game → Download save file** for a backup before switching browsers or updating. On the title screen, **Load a save file** restores it.
 
 For an issue report, include the version shown above the world name, your platform and the steps that led to the problem. [LifeSim public issues](https://github.com/pink-kitsune-420/lifesim-public/issues)
+
+## Preview changes in 0.10.0-alpha.2
+
+Inspect a resident to open **Shared activities** directly. On a later day, Mara can bring up an actual move from your last café game, talk about it, and offer another game. The board exit stays within reach when the phone keyboard is open.
+
+Both boards take two in-game minutes to set up. A round includes both sides’ moves and takes one more minute in checkers or two in chess. Each conversation exchange at the table takes two minutes. The clock pauses while you read, choose a piece, or wait for a reply. The café’s quick checkers option still plays out the whole game in five minutes.
 
 ## What’s in 0.10.0-alpha.1
 

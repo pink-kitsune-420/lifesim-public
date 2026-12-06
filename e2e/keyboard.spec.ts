@@ -74,6 +74,8 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
   const card = page.locator('.dialog.card');
   const talk = page.getByRole('dialog', { name: /^Talking with/ });
   let cards = 0;
+  let finishedGame = false;
+  let wentHome = false;
   for (
     let i = 0;
     i < 400 &&
@@ -100,6 +102,7 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
     if (await page.getByRole('group', { name: 'Game board' }).isVisible()) {
       await tabTo(page, /^(Resign and leave|Leave puzzle|End practice|Return to)/);
       await page.keyboard.press('Enter');
+      finishedGame = true;
       continue;
     }
     if (await page.getByRole('status').filter({ hasText: 'Saving your turn…' }).isVisible()) {
@@ -107,9 +110,31 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
       continue;
     }
     if (await talk.isVisible()) {
-      await tabTo(talk.page(), /^Leave$/);
+      await tabTo(talk.page(), /^Leave\s+1 min$/);
       await page.keyboard.press('Enter');
       await expect(talk).toBeHidden();
+      continue;
+    }
+    // After leaving a table, choose how to spend the rest of the day from the keyboard.
+    if (finishedGame) {
+      await page.keyboard.press('a');
+      await expect(act).toBeVisible();
+      if (!(await box.evaluate((el) => el === document.activeElement))) await page.keyboard.press('ArrowUp');
+      await expect(box).toBeFocused();
+      if (!wentHome) {
+        await page.keyboard.type('Your flat');
+        await page.keyboard.press('Enter');
+        await tabTo(page, /Walk to Your flat/i);
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+        wentHome = true;
+      } else {
+        await page.keyboard.type('Wait until something happens');
+        await page.keyboard.press('ArrowDown');
+        await expect(act.locator('.rows button.opt').first()).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(act).toBeHidden();
+      }
       continue;
     }
     // Make sure no control holds focus that eats the key (a button would just be pressed by Enter, not by "1").

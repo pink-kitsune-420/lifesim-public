@@ -83,22 +83,24 @@ const scheduleText = (c: CourseDef) =>
   (c.schedule ?? []).map((s) => `${s.days.map((d) => WEEKDAYS_SHORT[d]).join('/')} ${fmtClock(s.from)}–${fmtClock(s.to)}`).join(', ');
 
 /** The session `t` falls in (from 15 minutes before it starts until 15 minutes in). */
-function sessionNow(c: CourseDef, t: number): { key: string; end: number } | null {
+function sessionNow(c: CourseDef, t: number): { key: string; start: number; end: number } | null {
   const day0 = startOfDay(t);
   const wd = weekdayOf(t);
   for (const s of c.schedule ?? []) {
     if (!s.days.includes(wd)) continue;
-    if (t >= day0 + s.from - 15 && t <= day0 + s.from + 15) return { key: `${Math.floor(t / DAY)}`, end: day0 + s.to };
+    if (t >= day0 + s.from - 15 && t <= day0 + s.from + 15) return { key: `${Math.floor(t / DAY)}`, start: day0 + s.from, end: day0 + s.to };
   }
   return null;
 }
 
 /** "Mon 19:00": the next session after `t`. */
 function nextSession(c: CourseDef, t: number): string {
+  const current = sessionNow(c, t);
+  if (current) return `${WEEKDAYS_SHORT[weekdayOf(t)]} ${fmtClock(current.start)}`;
   for (let i = 0; i < 8; i++) {
     const d0 = startOfDay(t) + i * DAY;
     const wd = weekdayOf(d0);
-    const s = (c.schedule ?? []).filter((x) => x.days.includes(wd) && d0 + x.from > t + 15).sort((a, b) => a.from - b.from)[0];
+    const s = (c.schedule ?? []).filter((x) => x.days.includes(wd) && d0 + x.from > t).sort((a, b) => a.from - b.from)[0];
     if (s) return `${WEEKDAYS_SHORT[wd]} ${fmtClock(s.from)}`;
   }
   return '?';
@@ -162,7 +164,9 @@ export const learning: ModDefinition = {
         pay(g, ctx.actor.id, -c.fee, { with: ctx.place.name, category: 'learning', note: c.title });
         const l = learningOf(g, ctx.actor.id);
         setLearning(g, ctx.actor.id, { ...l, courses: { ...l.courses, [c.id]: { attended: 0, enrolled: g.world.time } } });
-        g.narrate(`You sign up for ${c.title.toLowerCase()}: ${scheduleText(c)}, starting ${nextSession(c, g.world.time)}.`, 'info');
+        const current = sessionNow(c, g.world.time);
+        const first = current ? `You can join now. Class ends at ${fmtClock(current.end)}.` : `Your first class is ${nextSession(c, g.world.time)}.`;
+        g.narrate(`You sign up for ${c.title.toLowerCase()}. ${first}`, 'info');
       },
     });
 

@@ -27,7 +27,7 @@ it.each([checkersRules, chessRules])('pending table conversation survives a turn
   expect(recordTableSpeech(restored, line.beat!.key, 'late')).toBe(false);
   const m = matchOf(restored)!;
   expect(m.chat?.[0]).toMatchObject({ said: 'Any advice?', reply: line.lines[0]!.text, ply: 0 });
-  expect(restored.world.time).toBe(before);
+  expect(restored.world.time).toBe(before + 2 + (rules === chessRules ? 2 : 1));
   expect(Game.replay(restored.content, restored.log).world).toEqual(restored.world);
   setMatchSeats(restored, null);
   expect(restored.options('player', { action: 'activities.table-chat' })).toHaveLength(0);
@@ -37,6 +37,7 @@ it.each(['quick', 'forfeit', 'finish'] as const)('commits the %s route just once
   let g = start();
   const t = g.world.time,
     cash = g.stat('player', 'money');
+  let rounds = 0;
   const run = (key: string) => expect(g.perform(key).ok, key).toBe(true);
   run('social.cafe-break|mara|');
   run('story.choose||leave');
@@ -55,6 +56,7 @@ it.each(['quick', 'forfeit', 'finish'] as const)('commits the %s route just once
     while (matchOf(g) && !matchOf(g)?.outcome && n++ < 800) {
       const prefix = route === 'forfeit' ? 'forfeit-' : matchOf(g)!.position.turn === 'black' ? 'reply-' : 'move-';
       const key = options().find((o) => o.variant?.startsWith(prefix))!.key;
+      if (prefix === 'move-' && matchOf(g)!.position.continuation === null) rounds++;
       run(key);
       expect(g.perform(key).ok).toBe(false);
     }
@@ -64,7 +66,7 @@ it.each(['quick', 'forfeit', 'finish'] as const)('commits the %s route just once
     if (route === 'finish') run(options()[0]!.key);
     expect(matchOf(g)).toBeUndefined();
   }
-  expect([g.world.time, g.stat('player', 'money')]).toEqual([t + 5, cash]);
+  expect([g.world.time, g.stat('player', 'money')]).toEqual([t + (route === 'quick' ? 5 : 2 + rounds), cash]);
   expect(Game.replay(g.content, g.log).world).toEqual(g.world);
   const without = loadMods(
     BUNDLED_MODS,
@@ -105,7 +107,7 @@ it.each(['checkers', 'chess'])('resident table talk follows board skill and inte
   expect(g.perform(ask.key).ok).toBe(true);
   expect(g.perform(ask.key).ok).toBe(false);
   expect(matchOf(g)!.position).toEqual(position);
-  expect(g.world.time).toBe(time);
+  expect(g.world.time).toBe(time + 2);
   expect(text()).toMatchObject({ lines: [{ me: true }, { speaker: g.displayName('player', 'mara') }] });
   const restored = Game.load(g.content, g.save()).game;
   expect(restored.panels(SLOTS.dialog, { viewer: 'player' })).toEqual(g.panels(SLOTS.dialog, { viewer: 'player' }));

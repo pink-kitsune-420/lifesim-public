@@ -3,7 +3,9 @@
   import { ui } from '../lib/ui.svelte';
   import OptionRow from './OptionRow.svelte';
   let { branch, activities, options }: { branch: ActBranch; activities: SharedActivity[]; options: ActionOption[] } = $props();
+  type ResidentLeaf = ActLeaf & { timeLabel?: string };
   let expanded = $state(false);
+  let sharedOpen = $state(false);
   const priority = (leaf: ActLeaf) =>
     ({ 'talk.start': 0, 'social.introduce': 1, 'social.chat': 2, 'social.cafe-break': 3 })[leaf.option.actionId] ?? 4;
   const listed = $derived(leavesOf(branch).map(({ leaf }) => leaf));
@@ -15,9 +17,9 @@
   );
   const groups = $derived.by(() => {
     const byKey = new Map(options.map((o) => [o.key, o]));
-    const groups = new Map<string, ActLeaf[]>();
+    const groups = new Map<string, ResidentLeaf[]>();
     const seen = new Set<string>();
-    function add(group: string, leaf: ActLeaf) {
+    function add(group: string, leaf: ResidentLeaf) {
       if (seen.has(leaf.option.key)) return;
       seen.add(leaf.option.key);
       const label = leaf.option.enabled ? group : 'Not yet';
@@ -28,17 +30,29 @@
     for (const activity of activities) {
       const choice = activity.companions.find((c) => c.who === branch.who);
       const o = choice && byKey.get(choice.key);
-      if (o) add('Shared activities', { kind: 'leaf', label: activity.label, note: activity.price, option: { ...o, minutes: activity.minutes } });
+      if (o) add('Shared activities', { kind: 'leaf', label: activity.label, note: activity.price, timeLabel: activity.timeLabel, option: o });
     }
     for (const leaf of listed) add(leaf.option.category, leaf);
     return [...groups].sort(([a], [b]) => Number(a === 'Not yet') - Number(b === 'Not yet'));
   });
+  const shared = $derived(groups.find(([label]) => label === 'Shared activities')?.[1] ?? []);
 </script>
 
 <div class="person-actions">
   {#if !expanded}<ul>
       {#each quick as leaf (leaf.option.key)}<li><OptionRow option={leaf.option} label={leaf.label} note={leaf.note} /></li>{/each}
-    </ul>{/if}
+    </ul>
+    {#if shared.length}
+      <details class="shortcuts" bind:open={sharedOpen}>
+        <summary>Shared activities</summary>
+        {#if sharedOpen}<ul>
+            {#each shared as leaf (leaf.option.key)}<li>
+                <OptionRow timeLabel={leaf.timeLabel} option={leaf.option} label={leaf.label} note={leaf.note} />
+              </li>{/each}
+          </ul>{/if}
+      </details>
+    {/if}
+  {/if}
   {#if groups.length}
     <details class="all" bind:open={expanded}>
       <summary>All actions with this person</summary>
@@ -48,7 +62,7 @@
             <summary><span>{label}</span><small>{rows.length}</small></summary>
             <ul>
               {#each rows as leaf (leaf.option.key)}<li data-option-key={leaf.option.key}>
-                  <OptionRow option={leaf.option} label={leaf.label} note={leaf.note} pinning={leaf.option.listed} />
+                  <OptionRow timeLabel={leaf.timeLabel} option={leaf.option} label={leaf.label} note={leaf.note} pinning={leaf.option.listed} />
                 </li>{/each}
             </ul>
           </details>
@@ -73,6 +87,12 @@
     min-height: 2.75rem;
     color: var(--paper);
     font-size: var(--t-sm);
+  }
+  .shortcuts {
+    border-bottom: 1px solid var(--line);
+  }
+  .shortcuts ul {
+    margin: 0 0 0.45rem 0.6rem;
   }
   .all {
     margin-top: 0.4rem;

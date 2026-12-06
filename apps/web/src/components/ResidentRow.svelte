@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { ActionOption } from '@lifesim/engine';
+  import { fmtDuration, type ActionOption } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
 
@@ -22,6 +22,7 @@
     expanded?: boolean;
   } = $props();
 
+  const timeId = $props.id();
   const who = $derived(name.replace(/^(A|An|The) /, (article) => article.toLowerCase()));
   function start() {
     if (!talk?.enabled || session.game?.pending) return;
@@ -36,13 +37,17 @@
     data-character={sceneId}
     data-branch-label={talk ? undefined : name}
     aria-label={talk ? `Talk to ${who}` : `Inspect ${who}`}
+    aria-describedby={talk?.minutes ? timeId : undefined}
     aria-expanded={talk ? undefined : expanded}
     disabled={!!talk && (!talk.enabled || !!session.game?.pending)}
     onclick={(e) => (talk ? start() : inspect(e.currentTarget))}
   >
     {@render portrait?.()}
     <span class="text">
-      <strong>{label}</strong><span class="verb">{talk ? 'Talk' : 'Inspect'}</span>
+      <strong>{label}</strong><span class="verb">
+        {talk ? 'Talk' : 'Inspect'}{#if talk?.minutes}
+          · <span id={timeId}>{fmtDuration(talk.minutes)}</span>{/if}
+      </span>
       {#if talk && !talk.enabled && talk.reason}<small>{talk.reason}</small>{/if}
     </span>
   </button>

@@ -18,6 +18,8 @@ export interface ActionOption {
   category: string;
   description?: string;
   minutes: number;
+  totalMinutes?: number;
+  timeNote?: string;
   enabled: boolean;
   reason?: string;
   target?: Id;
@@ -663,6 +665,8 @@ export class Game {
                 category,
                 description: variant?.description ?? def.description,
                 minutes,
+                ...(def.timeNote ? { timeNote: def.timeNote } : {}),
+                ...(def.totalMinutes === undefined ? {} : { totalMinutes: def.totalMinutes }),
                 enabled: available === true,
                 reason: typeof available === 'string' ? available : undefined,
                 target: target?.id,

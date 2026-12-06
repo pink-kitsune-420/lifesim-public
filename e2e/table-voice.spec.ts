@@ -38,7 +38,7 @@ test('talk at the table while playing and reopen the conversation and moves', as
   await input.fill('Do you still paint?');
   await input.press('Enter');
   await expect(board.getByText('Do you still paint?', { exact: true })).toBeVisible();
-  expect(await state()).toEqual(start);
+  expect(await state()).toEqual([start[0]! + 2, start[1]]);
   await grid.getByRole('button', { name: /^a3 · Red checker/ }).click();
   await grid.getByRole('button', { name: /^b4 · Empty/ }).click();
   await expect(board.getByText('I sketch between shifts. Do you draw too?', { exact: true })).toBeVisible();
@@ -63,7 +63,7 @@ test('talk at the table while playing and reopen the conversation and moves', as
   await expect(board.getByText('Only with pencils.', { exact: true })).toBeVisible();
   await board.getByText('Earlier conversation', { exact: true }).click();
   await expect(board.getByText('Do you still paint?', { exact: true })).toBeVisible();
-  expect(await state()).toEqual(after);
+  expect(await state()).toEqual([after[0]! + 2, after[1]]);
   await page.setViewportSize({ width: 640, height: 360 });
   const landscape = (await grid.boundingBox())!;
   expect(landscape.height).toBeLessThan(300);

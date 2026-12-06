@@ -65,7 +65,8 @@
 </script>
 
 <p class="board-status" role="status">
-  {board.status}
+  {#if board.timing}<small>{board.timing}</small> ·
+  {/if}{board.status}
   {#if destinations.length}Legal destinations · {destinations.map((m) => board.cells[m.to]!.label.split(' · ')[0]).join(', ')}{/if}
 </p>
 {#if board.hint}<p class="hint" id={hintId} role="status">{board.hint.text}</p>

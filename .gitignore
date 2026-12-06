@@ -38,6 +38,7 @@ saves/
 /docs/*
 !/docs/MODDING.md
 !/docs/ALPHA.md
+!/docs/CAFE-PLAYTEST.md
 !/docs/img/
 /docs/img/*
 !/docs/img/screenshot.png

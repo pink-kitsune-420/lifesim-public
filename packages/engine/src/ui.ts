@@ -90,6 +90,7 @@ export interface SharedActivity {
   icon: string;
   illustration?: string;
   price: string;
+  timeLabel?: string;
   minutes: number;
   companions: { who: Id; name: string; key: string; enabled: boolean; reason?: string }[];
 }
@@ -97,7 +98,7 @@ export interface SharedActivity {
 export type PanelBlock =
   | { type: 'matchRoom' }
   | { type: 'boardGuide'; text: string; seat?: string; progress?: string }
-  | { type: 'boardChat'; key?: string; resident: string; exchanges: { id: number; said: string; reply?: string }[] }
+  | { type: 'boardChat'; key?: string; minutes: number; resident: string; exchanges: { id: number; said: string; reply?: string }[] }
   | {
       type: 'frame';
       id: string;
@@ -111,6 +112,7 @@ export type PanelBlock =
     }
   | {
       type: 'board';
+      timing?: string;
       columns: number;
       history?: string[];
       opponentKey?: string;
@@ -134,7 +136,7 @@ export type PanelBlock =
       disclosure?: string;
       secondary?: string[];
       /** `minutes`: how long the choice takes, shown next to its label (a label never says it: T-1402). */
-      actions: { label: string; key: string; enabled: boolean; reason?: string; invited?: boolean; minutes?: number }[];
+      actions: { label: string; key: string; enabled: boolean; reason?: string; invited?: boolean; minutes?: number; timeNote?: string }[];
       label?: string;
     }
   /**
@@ -157,6 +159,7 @@ export type PanelBlock =
       placeholder?: string;
       maxLength: number;
       submit: string;
+      minutes?: number;
       enabled: boolean;
       reason?: string;
     };

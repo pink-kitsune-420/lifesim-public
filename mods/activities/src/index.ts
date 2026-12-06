@@ -1,4 +1,14 @@
-import { SLOTS, type Game, type World, type ModApi, type ModDefinition, type Panel, type PanelBlock } from '@lifesim/engine';
+import {
+  fmtClock,
+  SLOTS,
+  type ActionCtx,
+  type Game,
+  type World,
+  type ModApi,
+  type ModDefinition,
+  type Panel,
+  type PanelBlock,
+} from '@lifesim/engine';
 import { chatKey, lastExchange, newExchange, type TableExchange } from './table-chat';
 import { boardMoment, type BoardMoment } from './board-moments';
 import { playsBoldly, speechKey, tableTalk } from './table-talk';
@@ -103,10 +113,30 @@ const callbacks: Record<BoardResult, string> = {
   draw: '“Our checkers tie deserves a rematch, don’t you think?”',
   forfeit: '“Time for another game? We packed up early last time.”',
 };
+export const BOARD_SETUP_MINUTES = 2;
+const TABLE_EXCHANGE_MINUTES = 2;
 const boardGames = [
-  { rules: checkersRules, game: 'checkers', minutes: 5 },
-  { rules: chessRules, game: 'chess', minutes: 15 },
+  { rules: checkersRules, game: 'checkers', roundMinutes: 1 },
+  { rules: chessRules, game: 'chess', roundMinutes: 2 },
 ];
+// The opening side pays for the round, including the reply and every forced jump.
+function roundMinutes(m: Match) {
+  return m.embedded ? 0 : (boardGames.find(({ rules }) => rules.id === m.definition)?.roundMinutes ?? 0);
+}
+function boardMinutes(c: ActionCtx) {
+  const m = matchOf(c.game)!;
+  if (c.variant?.key.startsWith('ask-')) return TABLE_EXCHANGE_MINUTES;
+  return c.variant?.key.startsWith('move-') && m.position.turn === 'red' && m.position.continuation === null ? roundMinutes(m) : 0;
+}
+function reserveOpponent(c: ActionCtx, minutes: number) {
+  const m = matchOf(c.game)!;
+  if (!minutes || !m.resident || m.local || m.embedded) return;
+  const person = c.game.char(m.resident);
+  const appointment = person.flags.appointment as { place: string; until: number } | undefined;
+  const until = c.world.time + minutes + 1;
+  if (appointment && appointment.until > c.world.time && (appointment.place !== c.place.id || appointment.until >= until)) return;
+  c.game.setFlag(person.id, 'appointment', { place: c.place.id, from: c.world.time, until });
+}
 function boardSkill(m: Match) {
   const entry = !m.embedded && boardGames.find(({ rules }) => rules.id === m.definition);
   return entry ? 'skill.' + entry.game : undefined;
@@ -147,7 +177,9 @@ function settle(g: Game, m: Match, rules: BoardRules, outcome: BoardResult) {
   g.narrate(line, 'scene', undefined, { tag: kind, who: [m.resident] });
   if (boardSkill(m)) {
     const first = m.moves[0];
-    const detail = m.highlight?.detail ?? (first ? 'you opened with ' + rules.name(first.from) + ' to ' + rules.name(first.to) : null);
+    const opening = first ? 'you opened with ' + rules.name(first.from) + ' to ' + rules.name(first.to) : null;
+    const detail = m.highlight?.detail ?? opening;
+    g.setRelFlag(m.resident, m.player, 'activities.opening.' + rules.id, opening);
     g.setRelFlag(m.resident, m.player, 'activities.recall.' + rules.id, detail);
   }
   if (cafe) g.setRelFlag(m.resident, m.player, 'checkersRecall', callbacks[outcome]);
@@ -235,7 +267,7 @@ function boardPanel(g: Game): Panel | null {
     type: 'actions',
     actions: opts
       .filter((o) => o !== opponent && o !== exit && !o.variant?.startsWith('move-'))
-      .map((o) => ({ key: o.key, label: o.label, enabled: o.enabled })),
+      .map((o) => ({ key: o.key, label: o.label, enabled: o.enabled, minutes: o.minutes })),
   };
   if (!rules)
     return {
@@ -307,6 +339,7 @@ function boardPanel(g: Game): Panel | null {
               }
             : undefined,
         ),
+        timing: roundMinutes(m) ? `${fmtClock(g.world.time)} · ${roundMinutes(m)} min per round` : undefined,
         opponentKey: opponent?.key,
         exit: exit ? { key: exit.key, label: exit.label, enabled: exit.enabled } : undefined,
         history: m.moves.map(
@@ -318,6 +351,7 @@ function boardPanel(g: Game): Panel | null {
             {
               type: 'boardChat' as const,
               key: chat?.key,
+              minutes: TABLE_EXCHANGE_MINUTES,
               resident: g.displayName(m.player, m.resident!),
               exchanges: (m.chat ?? []).map(({ id, said, reply }) => ({ id, said, reply })),
             },
@@ -342,7 +376,8 @@ function registerBoard(api: ModApi) {
     label: 'Talk to your opponent',
     category: 'Games',
     listed: false,
-    minutes: 0,
+    minutes: TABLE_EXCHANGE_MINUTES,
+    start: (c) => reserveOpponent(c, TABLE_EXCHANGE_MINUTES),
     input: { label: 'Talk to your opponent', maxLength: 200 },
     visible(c) {
       const m = matchOf(c.game);
@@ -366,7 +401,8 @@ function registerBoard(api: ModApi) {
     label: (c) => c.variant!.label!,
     category: 'Games',
     listed: false,
-    minutes: 0,
+    minutes: boardMinutes,
+    start: (c) => reserveOpponent(c, boardMinutes(c)),
     visible: (c) => c.actor.isPlayer === true && !!matchOf(c.game),
     variants(c) {
       const m = matchOf(c.game)!;
@@ -481,18 +517,20 @@ export const activities: ModDefinition = {
       id: 'activities.local-chess',
       label: 'Chess · same-device seats · free',
       category: 'Games',
-      minutes: 15,
+      minutes: BOARD_SETUP_MINUTES,
+      timeNote: 'to start + 2 min/round',
       visible: (c) => !!c.actor.isPlayer && (c.place.tags.includes('cafe') || c.place.tags.includes('library')),
       available: (c) => c.game.isOpen(c.place) || 'This venue is closed.',
       perform: (c) => startBoard(c.game, c.actor.id, chessRules, false, true),
     });
-    for (const { rules, game, minutes } of boardGames) {
+    for (const { rules, game, roundMinutes } of boardGames) {
       api.stat({ id: 'skill.' + game, label: rules.title, kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
       api.action({
         id: 'activities.practice-' + game,
         label: 'Practice ' + game + ' solo · free',
         category: 'Games',
-        minutes,
+        minutes: BOARD_SETUP_MINUTES,
+        timeNote: `to start + ${roundMinutes} min/round`,
         visible: (c) => !!c.actor.isPlayer && ['home', 'cafe', 'library'].some((tag) => c.place.tags.includes(tag)),
         available: (c) => c.place.tags.includes('home') || c.game.isOpen(c.place) || 'This venue is closed.',
         perform: (c) => startBoard(c.game, null, rules),

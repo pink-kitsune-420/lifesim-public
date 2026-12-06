@@ -38,7 +38,7 @@
 
 <Pop
   title={activity ? activity.label + ' with whom?' : 'Activity unavailable'}
-  sub={activity ? `${place} · ${activity.price} · ${fmtDuration(activity.minutes)}` : undefined}
+  sub={activity ? `${place} · ${activity.price} · ${activity.timeLabel ?? fmtDuration(activity.minutes)}` : undefined}
 >
   {#if activity}
     <ul>

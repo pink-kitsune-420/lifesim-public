@@ -62,9 +62,18 @@ test('a guest captures, disconnects, rejoins, retries and finishes the same matc
     for (let i = 0; i < 2; i++) await guest.waitForResponse((r) => r.url().endsWith('/view'));
     expect(await checker!.evaluate((button) => button.isConnected)).toBe(true);
     await guest.getByRole('button', { name: 'a7 · Black checker' }).click();
+    // Cut the host connection after it saves the guest move but before the relay receives the receipt.
+    let cut = true;
+    const receiptSent = page.waitForRequest((r) => r.url().endsWith('/publish') && r.method() === 'POST' && r.postDataJSON().receipt?.ok === true);
+    await page.route('**/publish', (r) => (cut && r.request().method() === 'POST' && r.request().postDataJSON().receipt ? r.abort() : r.continue()));
     const submitted = guest.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/move'));
     await guest.getByRole('button', { name: 'c5 · Empty' }).click();
     const order = (await submitted).postDataJSON();
+    await receiptSent;
+    await page.reload();
+    await expect(guest.getByRole('status')).toContainText('Host disconnected', { timeout: 14000 });
+    cut = false;
+    await page.getByRole('button', { name: 'Resume private checkers table' }).click();
     await expect(guest.locator('#moves')).toContainText('2');
     await guest.getByRole('button', { name: 'Disconnect seat' }).click();
     await guest.close();
@@ -83,9 +92,6 @@ test('a guest captures, disconnects, rejoins, retries and finishes the same matc
       ).json();
     }, order);
     expect(receipt.status).toBe('accepted');
-    await page.reload();
-    await expect(again.getByRole('status')).toContainText('Host disconnected', { timeout: 14000 });
-    await page.getByRole('button', { name: 'Resume private checkers table' }).click();
     await expect(again.getByRole('status')).toHaveText('Your turn', { timeout: 10000 });
     await again.getByRole('button', { name: 'c5 · Black checker' }).click();
     await again.getByRole('button', { name: 'e3 · Empty' }).click();

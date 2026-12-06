@@ -32,6 +32,18 @@ function learnToDrive(g: Game): number {
 }
 
 describe('learning', () => {
+  it('enrolment finishing inside the admission window announces the class you can still attend', () => {
+    const g = start();
+    until(g, day(0, 18, 40));
+    g.setStats('player', fresh);
+    g.emit('move', { who: 'player', to: 'northgate.college' });
+    g.perform(opt(g, 'learning.enrol', 'bookkeeping')!.key);
+    expect(g.log.filter((e) => e.type === 'narrate').at(-1)?.data.text).toContain('join now');
+    const attend = opt(g, 'learning.attend', 'bookkeeping')!;
+    expect(attend).toMatchObject({ enabled: true, minutes: 125 });
+    g.perform(attend.key);
+    expect(g.world.time).toBe(day(0, 21));
+  });
   it('a new game starts without a licence: lessons, then a test, then you can drive', () => {
     const g = start();
     until(g, day(0, 10));

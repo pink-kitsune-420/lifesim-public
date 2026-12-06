@@ -162,6 +162,14 @@
       padding: 0.55rem max(0.65rem, env(safe-area-inset-right)) max(0.55rem, env(safe-area-inset-bottom)) max(0.65rem, env(safe-area-inset-left));
       border-radius: 0;
     }
+    .dialog :global(.board-heading) {
+      position: sticky;
+      top: -0.55rem;
+      background: var(--asphalt);
+      z-index: 2;
+      padding-block: 0.25rem;
+      border-bottom: 1px solid var(--line);
+    }
     .dialog :global(.panel:has(.match-layout) .section-heading) {
       font-size: var(--t-md);
       line-height: 1.2;

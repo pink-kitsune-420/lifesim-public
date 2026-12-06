@@ -10,7 +10,7 @@ The project’s own code is [MIT licensed](LICENSE). Dependencies retain their o
 
 ## Play the alpha
 
-LifeSim **0.10.0-alpha.1** includes Linden City and Harrow Bay. For a first visit, choose **Start at Bean & Bloom** and inspect a resident to find shared activities. [Player guide and alpha release notes](docs/ALPHA.md)
+LifeSim **0.10.0-alpha.2** includes Linden City and Harrow Bay. For a first visit, choose **Start at Bean & Bloom** and inspect a resident to find shared activities. [Player guide and alpha release notes](docs/ALPHA.md) · [Two-visit playtest](docs/CAFE-PLAYTEST.md)
 
 To build the web ZIP from a checkout, run `npm ci` and `npm run release:package`. On Debian-based Linux with the desktop build prerequisites, `npm run release:package -- --linux` builds the web ZIP and a native Debian package together. Packaging requires Python 3.9 or newer. Find the downloads and `SHA256SUMS` under `dist/release/<version>/`. Run `sha256sum -c SHA256SUMS` in the download directory to verify both files.
 
@@ -712,7 +712,7 @@ Stats shows your needs, descriptions and recent trends. Select a need for action
 
 On the title screen, use **Load a save file** or **Mods** beside the quick-start choices. In play, **All actions…** shows what you can do here, what you can do with someone and which actions are unavailable. Search by activity or place, then choose **Show more results** to see further matches. A pressing need gets a shortcut to relevant actions. Open the pause menu for skills, contacts, goals and your journal. In **Settings**, jump directly to saves, display or mod controls.
 
-At home, the café or the library, open **All actions** and search for **Practice checkers solo** or **Practice chess solo**. The computer plays black, pauses briefly to consider each turn, works offline and can suggest a legal move with **Show a hint**. Choose **Other seat… → Play same-device turns** to pass the board to a friend. Each game can earn one point toward its own skill after three of your turns or an earlier win, loss or draw. A chain of jumps counts as one turn.
+At home, the café or the library, open **All actions** and search for **Practice checkers solo** or **Practice chess solo**. The computer plays black, pauses briefly to consider each turn, works offline and can suggest a legal move with **Show a hint**. Choose **Other seat… → Play same-device turns** to pass the board to a friend. Each game can earn one point toward its own skill after three of your turns or an earlier win, loss or draw. A chain of jumps counts as one turn. Setting up either board takes two in-game minutes. Each checkers round advances the clock by one minute and each chess round by two, including both players’ moves. Asking about a move or sending your opponent a message takes two minutes. You can leave the board open while you think.
 
 Inspect a resident from the scene or **All actions → People here**. Open **All actions with this person** to browse their choices by category. **Shared activities** includes board games and other activities at the current venue. **Not yet** explains unavailable choices.
 

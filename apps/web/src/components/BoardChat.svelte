@@ -1,8 +1,9 @@
 <script lang="ts">
-  import type { PanelBlock } from '@lifesim/engine';
+  import { fmtDuration, type PanelBlock } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
 
   let { chat }: { chat: Extract<PanelBlock, { type: 'boardChat' }> } = $props();
+  const timeId = $props.id();
   let draft = $state('');
   let sending = $state(false);
   let error = $state('');
@@ -53,7 +54,9 @@
         autocomplete="off"
         enterkeyhint="send"
       />
-      <button type="submit" disabled={!draft.trim() || sending || pending}>Send</button>
+      <button type="submit" aria-label="Send" aria-describedby={timeId} disabled={!draft.trim() || sending || pending}>
+        Send · <span id={timeId}>{fmtDuration(chat.minutes)}</span>
+      </button>
     </form>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}

@@ -12,14 +12,21 @@
     label = option.label,
     note = '',
     shortcut,
+    timeLabel,
     pinning = true,
-  }: { option: ActionOption; label?: string; note?: string; shortcut?: number; pinning?: boolean } = $props();
+  }: { option: ActionOption; label?: string; note?: string; timeLabel?: string; shortcut?: number; pinning?: boolean } = $props();
 
   const pinId = $derived(pinIdOf(option));
   const pinned = $derived(session.pins.includes(pinId));
   const full = $derived(!pinned && session.pins.length >= MAX_PINS);
 
-  const time = $derived(option.minutes >= 5 ? `${option.upTo ? 'up to ' : ''}${fmtDuration(option.minutes)}` : '');
+  const time = $derived(
+    option.totalMinutes
+      ? `${fmtDuration(option.totalMinutes)} total`
+      : option.minutes > 0
+        ? `${option.upTo ? 'up to ' : ''}${fmtDuration(option.minutes)}${option.timeNote ? ' ' + option.timeNote : ''}`
+        : '',
+  );
   const why = $derived(!option.enabled && option.reason ? option.reason : note);
 
   function run() {
@@ -30,7 +37,7 @@
 </script>
 
 <div class="row">
-  <ActionButton {label} detail={time} note={why} {shortcut} disabled={!option.enabled} title={option.description} select={run} />
+  <ActionButton {label} detail={timeLabel ?? time} note={why} {shortcut} disabled={!option.enabled} title={option.description} select={run} />
   {#if option.enabled && !shortcut && pinning}
     <button
       class="star"

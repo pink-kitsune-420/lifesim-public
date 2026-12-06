@@ -326,6 +326,10 @@ export interface ActionDef {
   /** true = can do; false = hidden; a string = shown, disabled, with this reason. */
   available?(ctx: ActionCtx): boolean | string;
   minutes: number | ((ctx: ActionCtx) => number);
+  /** Total for a staged activity, including time charged by its later choices. */
+  totalMinutes?: number;
+  /** Qualifies the initial time quote for open-ended activities. */
+  timeNote?: string;
   /** Right when the action starts, before time passes. */
   start?(ctx: ActionCtx): void;
   /** Continuous effects while time passes, called per step (≤ TICK minutes). */

@@ -11,7 +11,7 @@ test('the cafe offers practice and resident checkers together with the actual du
   const start = await unchanged();
   await page.getByRole('button', { name: 'All actions…' }).click();
   const menu = page.locator('.pop');
-  await expect(menu.getByRole('group', { name: 'On your own' }).getByRole('button', { name: /^Practice checkers solo.*5 min/ })).toBeVisible();
+  await expect(menu.getByRole('group', { name: 'On your own' }).getByRole('button', { name: /^Practice checkers solo.*2 min/ })).toBeVisible();
   await menu.getByRole('button', { name: /^Play checkers with….*Free.*5 min/ }).click();
   await expect(page.getByRole('dialog', { name: /with whom/ })).toContainText('5 min');
   await page.keyboard.press('Escape');

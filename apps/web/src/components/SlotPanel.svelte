@@ -138,7 +138,7 @@
             >
               {#if keyOf(i, k)}<span class="key" aria-hidden="true">{keyOf(i, k)}</span>{/if}
               {a.label}
-              {#if a.minutes}<span class="time">{fmtDuration(a.minutes)}</span>{/if}
+              {#if a.minutes}<span class="time">{fmtDuration(a.minutes)}{a.timeNote ? ' ' + a.timeNote : ''}</span>{/if}
               <!-- Disabled options say why, on a phone too (no hover there). -->
               {#if !a.enabled && a.reason}<span class="why">{a.reason}</span>{/if}
             </button>
@@ -203,7 +203,15 @@
           title={b.reason}
           bind:value={drafts[b.key]}
         />
-        <button type="submit" disabled={!b.enabled || busy || !(drafts[b.key] ?? '').trim()}>{b.submit}</button>
+        <button
+          type="submit"
+          aria-label={b.submit}
+          aria-describedby={b.minutes ? `time-${panel.id}-${i}` : undefined}
+          disabled={!b.enabled || busy || !(drafts[b.key] ?? '').trim()}
+        >
+          {b.submit}{#if b.minutes}
+            <span class="time" id="time-{panel.id}-{i}">{fmtDuration(b.minutes)}</span>{/if}
+        </button>
       </form>
     {/if}
   {/snippet}

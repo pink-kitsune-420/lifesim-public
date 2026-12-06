@@ -47,7 +47,7 @@
       <div class="choice">
         <ActionButton
           label={a.label + (companion ? '' : a.soloAction ? ' with…' : '…')}
-          detail={a.price + ' · ' + fmtDuration(a.minutes)}
+          detail={a.price + ' · ' + (a.timeLabel ?? fmtDuration(a.minutes))}
           note={companion && !option?.enabled ? option?.reason : undefined}
           picture={session.hidePictures ? undefined : picture}
           icon={session.hidePictures ? undefined : a.icon}

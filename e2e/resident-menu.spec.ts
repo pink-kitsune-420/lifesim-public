@@ -37,7 +37,8 @@ for (const route of ['scene', 'People'])
     expect(rendered).toEqual(keys);
     await menu.getByText('Shared activities', { exact: true }).click();
     const chess = menu.getByRole('button', { name: /^Play chess/ });
-    await expect(chess).toBeVisible();
+    await expect(chess).toContainText('2 min to start + 2 min/round');
+    await expect(menu.getByRole('button', { name: /^Play checkers/ })).toContainText('5 min quick · board from 2 min');
     expect(await page.evaluate(() => (window as any).lifesim.session.game.world.time)).toBe(start);
     await chess.click();
     const board = page.getByRole('dialog', { name: /Chess with .*barista/i });

@@ -48,7 +48,7 @@ test('shares a chess table with a resident who replies offline', async ({ page, 
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.getByRole('button', { name: /^Talk to .*barista/i }).click();
   const dlg = page.locator('.dialog');
-  await dlg.getByRole('button', { name: /^Play chess.*Free.*15 min/ }).click();
+  await dlg.getByRole('button', { name: /^Play chess.*Free.*2 min/ }).click();
   await dlg.getByRole('button', { name: 'e2 · White pawn' }).click();
   await dlg.getByRole('button', { name: 'e4 · Empty' }).click();
   await expect(dlg).toContainText('White to move');

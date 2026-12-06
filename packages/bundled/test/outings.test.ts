@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Game, hm, loadMods } from '@lifesim/engine';
 import { AXES } from '@lifesim/mod-social';
+import { ledgerOf } from '@lifesim/mod-core-life';
 import { activeStory } from '@lifesim/mod-story';
 import { BUNDLED_MODS, DEFAULT_MODS } from '../src';
 
@@ -9,7 +10,7 @@ const content = loadMods(BUNDLED_MODS, DEFAULT_MODS).content;
 const fresh = { 'need.food': 80, 'need.energy': 80, 'need.hygiene': 80, 'need.fun': 50, 'need.social': 50, money: 200 };
 
 /** Monday 20:00 in Riverside Park with Mara (off work): dating, or friends. */
-function withMara(kind: 'date' | 'hang-out', seed = 1, maraLow = false, affection = 45): Game {
+function withMara(kind: 'date' | 'hang-out', seed = 1, maraLow = false, affection = 45, venue = 'riverside.park'): Game {
   const g = Game.create(content, 'city.new-in-town', { seed, player: { name: 'Alex', pronouns: 'they', age: 24 } });
   g.advance(hm(20) - g.world.time);
   for (const [a, b] of [
@@ -26,10 +27,11 @@ function withMara(kind: 'date' | 'hang-out', seed = 1, maraLow = false, affectio
     who: 'mara',
     values: maraLow ? { 'need.fun': 2, 'need.social': 2, 'need.food': 15, 'need.energy': 15 } : { 'need.fun': 70, 'need.social': 70 },
   });
-  g.emit('move', { who: 'player', to: 'riverside.park' });
-  g.emit('move', { who: 'mara', to: 'riverside.park' });
+  g.emit('move', { who: 'player', to: venue });
+  g.emit('move', { who: 'mara', to: venue });
   const o = g.options().find((x) => x.actionId === `social.${kind}` && x.target === 'mara')!;
   expect(o?.enabled, `${kind}: ${o?.reason}`).toBe(true);
+  expect(o).toMatchObject({ minutes: 0, totalMinutes: kind === 'date' ? 90 : 60 });
   g.perform(o.key);
   return g;
 }
@@ -38,6 +40,13 @@ const pick = (g: Game, label: string) => g.perform(choices(g).find((o) => o.labe
 const outcome = (g: Game) => g.log.filter((e) => e.type === 'story.choose').at(-1)!.data.vars.outcome as string;
 
 describe('dates and hang-outs as scenes', () => {
+  it('lists a paid date once in the ledger and leaves a park date free', () => {
+    for (const venue of ['oldtown.cafe', 'riverside.park']) {
+      const g = withMara('date', 1, false, 45, venue);
+      const charges = ledgerOf(g).lines.filter((line) => line.note === 'Date');
+      expect(charges.map((line) => [line.category, line.amount])).toEqual(venue === 'oldtown.cafe' ? [['going out', -15]] : []);
+    }
+  });
   for (const kind of ['date', 'hang-out'] as const)
     it(`${kind}: two choice points; every path ends differently, and replays`, () => {
       const g0 = withMara(kind);

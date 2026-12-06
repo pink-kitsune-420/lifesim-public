@@ -3,7 +3,7 @@
 // cost or give different things, and they move the odds of how it goes (asking about their day helps most when
 // they're low; teasing makes a good evening great and a so-so one bad; advice lands only with someone who trusts you).
 
-import { startCheckers } from '@lifesim/mod-activities';
+import { BOARD_SETUP_MINUTES, startCheckers } from '@lifesim/mod-activities';
 import { romanceAllowed, type Game, type Id } from '@lifesim/engine';
 import { impression, MONEY, voiceOf, addStatsPaying } from '@lifesim/mod-core-life';
 import type { StoryChoice, StoryCtx, StoryletDef } from '@lifesim/mod-story';
@@ -220,7 +220,7 @@ const checkers: StoryChoice = {
 const playBoard: StoryChoice = {
   id: 'play-board',
   label: 'Play the board · free',
-  minutes: 5,
+  minutes: BOARD_SETUP_MINUTES,
   available: (c) => c.game.content.actions.has('activities.checkers') && together(c),
   start: bookBreak,
   choose: (c) => {
@@ -229,7 +229,7 @@ const playBoard: StoryChoice = {
   },
 };
 const boardPolicy =
-  'Both games take five minutes and cost nothing. On the board, thinking time is free. Close LifeSim to resume later, or forfeit to leave without a win.';
+  'The quick game takes five minutes. At the board, setup takes two minutes and each round takes one more minute. Take your time choosing a move.';
 const returnToDay: StoryChoice = { id: 'leave', label: 'Get back to your day', fallback: true, choose: () => ({}) };
 export const CAFE_BREAK: StoryletDef = {
   id: 'social.cafe-break',

@@ -5,7 +5,7 @@ test('the visible end of a conversation survives reload during slow storage', as
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.locator('[data-character="mara"]').click();
-  await page.getByRole('button', { name: 'Leave', exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Leave 1 min$/ }).waitFor();
   await page.evaluate(async () => {
     const s = (window as any).lifesim.session;
     await s.save();
@@ -15,7 +15,7 @@ test('the visible end of a conversation survives reload during slow storage', as
       return write(entries);
     };
   });
-  await page.getByRole('button', { name: 'Leave', exact: true }).click();
+  await page.getByRole('button', { name: /^Leave 1 min$/ }).click();
   await page.locator('.dialog').waitFor({ state: 'hidden' });
   const snapshot = () =>
     page.evaluate(() => {

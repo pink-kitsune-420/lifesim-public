@@ -6,6 +6,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Added
+- Prepare a two-day café playtest with remembered rematches and a phone-friendly preview (T-2508)
+- Audit action times and prices across the bundled worlds (T-2509)
+
 ## [0.10.0-alpha.1] - 2026-12-06
 
 ### Added

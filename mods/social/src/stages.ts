@@ -4,7 +4,7 @@
 // its own expectations: a partner you never see starts to wonder, and in the end ends it.
 
 import { MINUTES_PER_DAY, money, romanceAllowed, SLOTS, type ActionCtx, type Game, type Id, type ModApi } from '@lifesim/engine';
-import { impression } from '@lifesim/mod-core-life';
+import { impression, pay } from '@lifesim/mod-core-life';
 import { contactOf, phoneText } from '@lifesim/mod-phone';
 import { attachedTo } from './drift';
 import { AXES, isBusy, knows, noteTalk, receptiveness, rollOutcome } from './index';
@@ -278,7 +278,7 @@ export function registerStages(api: ModApi): void {
       if (ctx.game.stat(ctx.actor.id, 'need.energy') < 15) return 'Too tired.';
       return true;
     },
-    // Meeting up; the time together is a scene with them (T-1103).
+    totalMinutes: 2 * OUTING_MINUTES['hang-out'],
     minutes: 0,
     perform(ctx) {
       const g = ctx.game;
@@ -411,6 +411,7 @@ export function registerStages(api: ModApi): void {
     label: (ctx) => `Go on a date with ${name(ctx)}${ctx.place.tags.includes('park') ? '' : ` (${money(DATE_COST)})`}`,
     category: 'Romance',
     romantic: true,
+    totalMinutes: 2 * OUTING_MINUTES.date,
     target: 'character',
     visible: (ctx) => npcHere(ctx) && atLeast(stage(ctx), 'dating') && DATE_TAGS.some((tag) => ctx.place.tags.includes(tag)),
     available(ctx) {
@@ -427,7 +428,7 @@ export function registerStages(api: ModApi): void {
       const g = ctx.game;
       const a = ctx.actor.id;
       const t = ctx.target!;
-      if (!ctx.place.tags.includes('park')) g.addStats(a, { money: -DATE_COST });
+      if (!ctx.place.tags.includes('park')) pay(g, a, -DATE_COST, { with: ctx.place.name, category: 'going out', note: 'Date' });
       noteTalk(g, t.id, a);
       const d = datingOf(g, a, t.id) ?? { since: g.world.time, dates: 0 };
       setBoth(g, a, t.id, 'dating', { ...d, dates: d.dates + 1, lastDate: g.world.time } satisfies Dating);

@@ -23,10 +23,11 @@ test('save a café double jump, reopen the life, finish it and hear the resident
     .getByRole('button', { name: /barista/i })
     .click();
   const dlg = page.locator('.dialog');
-  await expect(dlg).toContainText('Both games take five minutes');
+  await expect(dlg).toContainText('each round takes one more minute');
   await expect(dlg.getByRole('button', { name: /Quick game.*5 min/ })).toBeVisible();
-  await dlg.getByRole('button', { name: /Play the board.*5 min/ }).press('Enter');
+  await dlg.getByRole('button', { name: /Play the board.*2 min/ }).press('Enter');
   await expect(dlg.getByRole('group', { name: 'Game board' })).toBeVisible();
+  await expect(dlg).toContainText('1 min per round');
   // Rare-position fixture: only the board is replaced; the invitation, seats and clock came from the café.
   await page.evaluate(() => {
     const s = (window as any).lifesim.session,
@@ -71,7 +72,7 @@ test('save a café double jump, reopen the life, finish it and hear the resident
     const g = (window as any).lifesim.session.game;
     return [g.world.time, g.stat('player', 'money'), g.memoriesOf('mara', 'player').filter((m: any) => m.kind === 'checkers').length];
   });
-  expect(after).toEqual([before[0] + 5, before[1], 1]);
+  expect(after).toEqual([before[0] + 3, before[1], 1]);
   await goTo(reopened, 'Old Town Library');
   await goTo(reopened, 'Bean & Bloom');
   await reopened.getByRole('button', { name: /^Talk to .*barista/i }).click();
