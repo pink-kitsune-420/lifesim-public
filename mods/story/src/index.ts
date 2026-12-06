@@ -54,6 +54,7 @@ export interface StoryStep {
 }
 
 export interface StoryletDef {
+  illustration?: 'leak' | 'companions';
   id: string;
   title: string | ((c: StoryCtx) => string);
   /**
@@ -78,6 +79,7 @@ export interface ActiveStory {
   lines: { text: string; me?: boolean; tone?: StoryTone }[];
   /** What a picture of this moment shows, if the storylet says (T-1605). */
   picture?: string;
+  pictureIdentity?: string;
 }
 
 export interface QueuedStory {
@@ -139,7 +141,20 @@ function next(game: Game): void {
     vars: q.vars,
     text,
     tone: def.steps[step]!.tone ?? 'scene',
-    ...(picture ? { picture } : {}),
+    ...(picture
+      ? {
+          picture,
+          pictureIdentity: JSON.stringify([
+            game.content.scenarios.ownerOf(game.world.scenario),
+            game.player.location,
+            def.id,
+            step,
+            q.with ?? null,
+            q.with ? game.world.characters[q.with]?.descriptor : null,
+            q.with ? game.world.characters[q.with]?.flags.appearance : null,
+          ]),
+        }
+      : {}),
   });
   game.narrate(text, def.steps[step]!.tone ?? 'scene', undefined, { tag: 'story', who: q.with ? [q.with] : [] });
   // A wait or a quiet evening stops here: the scene wants an answer (T-1203).
@@ -219,6 +234,7 @@ export function registerStory(api: ModApi): void {
     text: string;
     tone: StoryTone;
     picture?: string;
+    pictureIdentity?: string;
   }>({
     id: 'story.start',
     reduce(world, d) {
@@ -233,6 +249,7 @@ export function registerStory(api: ModApi): void {
         lines: [{ text: d.text, tone: d.tone }],
         ...(d.with ? { with: d.with } : {}),
         ...(d.picture ? { picture: d.picture } : {}),
+        ...(d.pictureIdentity ? { pictureIdentity: d.pictureIdentity } : {}),
       };
       world.flags.story = s as unknown as Json;
     },

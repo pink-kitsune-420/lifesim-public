@@ -29,17 +29,17 @@ describe('T-1502: npm run art', () => {
         before++;
       },
     });
-    expect(again).toMatchObject({ total: 126, stored: 30, made: 96, failed: 0 });
+    expect(again).toMatchObject({ total: 138, stored: 30, made: 108, failed: 0 });
     expect(before).toBe(1);
-    expect(comfy.jobs).toHaveLength(126);
+    expect(comfy.jobs).toHaveLength(138);
     // Every job a different picture: nothing was drawn twice.
-    expect(new Set(comfy.jobs.map((j) => `${j.seed}|${j.prompt}`)).size).toBe(126);
+    expect(new Set(comfy.jobs.map((j) => `${j.seed}|${j.prompt}`)).size).toBe(138);
     // A third run draws nothing and never unloads the chat model.
     keepPicturesIn(cache);
     const third = await makeArt(artWorld('town', 1, SERVER), { beforeFirst: async () => void before++ });
-    expect(third).toMatchObject({ stored: 126, made: 0 });
+    expect(third).toMatchObject({ stored: 138, made: 0 });
     expect(before).toBe(1);
-    expect(comfy.jobs).toHaveLength(126);
+    expect(comfy.jobs).toHaveLength(138);
   });
 
   it('SD API draws every adult resident as well as every place, and resumes with no requests', async () => {
@@ -53,13 +53,13 @@ describe('T-1502: npm run art', () => {
     keepPicturesIn(cache);
     const api = { source: 'sdapi', endpoint: 'http://127.0.0.1:5001' };
     const world = () => artWorld('town', 1, { scenes: api, portraits: api });
-    expect(await makeArt(world())).toMatchObject({ made: 126, failed: 0 });
+    expect(await makeArt(world())).toMatchObject({ made: 138, failed: 0 });
     const portraits = requests.filter((r) => r.prompt.includes('head-and-shoulders portrait'));
     expect(portraits).toHaveLength(6);
     expect(portraits.every((r) => r.prompt.includes('everyday clothes') && r.negative_prompt.includes('full body'))).toBe(true);
     keepPicturesIn(cache);
-    expect(await makeArt(world())).toMatchObject({ stored: 126, made: 0 });
-    expect(requests).toHaveLength(126);
+    expect(await makeArt(world())).toMatchObject({ stored: 138, made: 0 });
+    expect(requests).toHaveLength(138);
   });
   it('--hybrid makes the most-seen set first and leaves the rest for the background queue', async () => {
     keepPicturesIn(memoryCache());
@@ -70,7 +70,7 @@ describe('T-1502: npm run art', () => {
     const seen = artOf(g).filter((i) => !i.perSave && (counts.get(i.key) ?? 0) > 0);
     expect(r.made).toBe(seen.length);
     expect(r.made).toBeGreaterThan(3);
-    expect(r.made + r.left.length).toBe(126);
+    expect(r.made + r.left.length).toBe(138);
     // Most-seen first.
     const n = order.map((k) => counts.get(k)!);
     expect(n).toEqual([...n].sort((a, b) => b - a));

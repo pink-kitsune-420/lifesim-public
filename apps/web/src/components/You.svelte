@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { fmtDuration, SLOTS, trendOf } from '@lifesim/engine';
+  import { visibleNeeds } from '../lib/needs';
+  import { fmtDuration, SLOTS } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
@@ -8,20 +9,7 @@
     const g = session.game!;
     const me = g.player;
     const stats = g.content.stats.all();
-    const needs = stats
-      .filter((s) => s.kind === 'need' && !s.hidden)
-      .map((s) => {
-        const value = Math.round(g.stat(me.id, s.id));
-        // Higher is better for a need: going down is getting worse.
-        const trend = trendOf(session.needSamples[s.id] ?? [], { t: g.world.time, v: g.stat(me.id, s.id) });
-        return {
-          id: s.id,
-          label: s.label,
-          value,
-          word: s.describe?.(value) ?? '',
-          trend: trend === 'down' ? 'getting worse' : trend === 'up' ? 'getting better' : '',
-        };
-      });
+    const needs = visibleNeeds(g, session.needSamples);
     const skills = stats
       .filter((s) => s.kind === 'skill' && !s.hidden)
       .map((s) => ({ label: s.label, value: g.stat(me.id, s.id) }))

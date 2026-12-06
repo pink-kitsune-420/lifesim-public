@@ -78,7 +78,8 @@ for (const pinned of [false, true])
     await openView(page, 'people');
     await expect(page.getByRole('heading', { name: /^Mara Kovač \d+/ })).toBeVisible();
     // How things stand (T-305), from the records.
-    await expect(page.getByText(/You have talked (once|twice|\d+ times)\..*Last talked just now\./)).toBeVisible();
+    const maraContact = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^Mara Kovač \d+/ }) });
+    await expect(maraContact.getByText(/You have talked (once|twice|\d+ times)\..*Last talked just now\./)).toBeVisible();
     await shot(page, '04-people');
 
     await openView(page, 'journal');

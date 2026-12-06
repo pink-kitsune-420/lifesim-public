@@ -73,8 +73,15 @@
   }}
 />
 
-<div class="shade" class:sheet={ui.narrow} onclick={() => ui.close()} aria-hidden="true"></div>
 <div
+  class:above={ui.pop?.kind === 'layout' || ui.pop?.kind === 'keys'}
+  class="shade"
+  class:sheet={ui.narrow}
+  onclick={() => ui.close()}
+  aria-hidden="true"
+></div>
+<div
+  class:above={ui.pop?.kind === 'layout' || ui.pop?.kind === 'keys'}
   class="pop"
   class:sheet={ui.narrow}
   class:wide
@@ -99,6 +106,12 @@
 </div>
 
 <style>
+  .shade.above {
+    z-index: 49;
+  }
+  .pop.above {
+    z-index: 50;
+  }
   .shade {
     position: fixed;
     inset: 0;

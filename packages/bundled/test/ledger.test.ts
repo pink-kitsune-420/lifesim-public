@@ -28,6 +28,17 @@ describe('T-1901: one ledger', () => {
   ] as const)
     it(`${name}: 30 days reconcile to the cent, every change has its line, replay equal`, () => {
       const g = start(content, seed);
+      // Begin with earned pay on the books so every simulated route exercises an actual payroll deposit.
+      // Random leisure choices can otherwise leave a character unemployed for the whole month.
+      g.setFlag('player', 'job', {
+        id: content === city ? 'city.barista' : 'town.porter',
+        since: g.world.time,
+        performance: 70,
+        missed: 0,
+        owed: 65,
+        minutesWorked: 240,
+        done: [],
+      });
       play(g, 30, seed);
       expect(ledgerProblems(g)).toEqual([]);
       const led = ledgerOf(g);

@@ -64,6 +64,7 @@
 <div
   class="pause {v.look.frame ?? 'plain'}"
   class:serif={v.look.font === 'serif'}
+  class:settings={at === 'settings' || at === 'pictures'}
   {style}
   role="dialog"
   aria-modal="true"
@@ -167,6 +168,11 @@
   .device {
     width: 26rem;
     height: min(46rem, calc(100vh - 2rem));
+  }
+  @media (min-width: 861px) {
+    .settings .device {
+      width: min(66rem, 92vw);
+    }
   }
   .plain .device {
     width: min(44rem, calc(100vw - 2rem));

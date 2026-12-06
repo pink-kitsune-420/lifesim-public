@@ -16,10 +16,10 @@ import {
 } from '@lifesim/engine';
 import { ComfySource, hash32, keyOf, managedStore, SdApiSource, type ImageRequest, type ImageSource } from '@lifesim/images';
 import { bandAt, momentPrompt, PLAIN_BIBLE, scenePrompt, skyOf, type ArtBible, type Band, type Sky } from './bible';
-import { painting } from './paint';
+import { indoorPainting, painting } from './paint';
 
 export * from './bible';
-export { painting } from './paint';
+export { indoorPainting, painting } from './paint';
 
 /** Shared by every loaded world: the same picture is drawn once. */
 export const sceneStore = managedStore();
@@ -122,34 +122,46 @@ export function sceneRequest(
   redo = 0,
 ): ImageRequest {
   const bible = bibleOf(game);
-  const view = { kind: place.kind, description: place.description, district: game.world.districts[place.district]?.name };
+  const view = { viewpoint: place.viewpoint, kind: place.kind, description: place.description, district: game.world.districts[place.district]?.name };
   const { prompt, negative } = scenePrompt(bible, view, band, sky, o.style, o.avoid);
   const seed = hash32(`scene|${place.id}|${variant}${redo ? `|redo${redo}` : ''}`);
   const style = styleRef ? { image: styleRef.image, weight: o.match } : undefined;
   const key = keyOf('s', [o.source?.id ?? '', prompt, negative, seed, o.width, o.height, styleRef?.key ?? '', style?.weight ?? 0]);
-  return { key, prompt, negative, seed, width: o.width, height: o.height, style };
+  const previous =
+    place.viewpoint && place.viewpoint !== 'exterior'
+      ? sceneRequest(game, { ...place, viewpoint: undefined }, band, sky, variant, o, styleRef, redo)
+      : undefined;
+  return { previous, key, prompt, negative, seed, width: o.width, height: o.height, style };
 }
 
 /** The picture of a story's moment (T-1605) at a time of day. */
-export function momentRequest(game: Game, what: string, band: Band, o: SceneOptions, styleRef?: { key: string; image: string }): ImageRequest {
+export function momentRequest(
+  game: Game,
+  what: string,
+  band: Band,
+  o: SceneOptions,
+  styleRef?: { key: string; image: string },
+  identity = '',
+): ImageRequest {
   const { prompt, negative } = momentPrompt(bibleOf(game), what, band, o.style, o.avoid);
-  const seed = hash32(`moment|${what}`);
+  const seed = hash32(`moment|${what}` + (identity ? '|' + identity : ''));
   const style = styleRef ? { image: styleRef.image, weight: o.match } : undefined;
   const key = keyOf('s', [o.source?.id ?? '', prompt, negative, seed, o.width, o.height, styleRef?.key ?? '', style?.weight ?? 0]);
   return { key, prompt, negative, seed, width: o.width, height: o.height, style };
 }
 /** The story open now, if it has a picture to show (the story mod keeps it in world.flags.story). */
 const storyMoment = (game: Game) => {
-  const s = game.world.flags.story as { picture?: string; title?: string } | undefined;
-  return s?.picture ? { what: s.picture, title: s.title ?? '' } : null;
+  const s = game.world.flags.story as { picture?: string; title?: string; pictureIdentity?: string } | undefined;
+  return s?.picture ? { what: s.picture, title: s.title ?? '', identity: s.pictureIdentity } : null;
 };
 /** Every moment this save has seen, with its time of day (story starts survive compaction). */
-function seenMoments(game: Game): { what: string; title: string; band: Band }[] {
-  const out = new Map<string, { what: string; title: string; band: Band }>();
+function seenMoments(game: Game): { what: string; title: string; band: Band; identity?: string }[] {
+  const out = new Map<string, { what: string; title: string; band: Band; identity?: string }>();
   for (const e of game.log) {
     if (e.type !== 'story.start' || typeof e.data.picture !== 'string') continue;
     const band = bandAt(minuteOfDay(e.t));
-    out.set(`${e.data.picture}|${band}`, { what: e.data.picture, title: String(e.data.title ?? ''), band });
+    const identity = typeof e.data.pictureIdentity === 'string' ? e.data.pictureIdentity : undefined;
+    out.set(JSON.stringify([e.data.picture, band, identity]), { identity, what: e.data.picture, title: String(e.data.title ?? ''), band });
   }
   return [...out.values()];
 }
@@ -181,28 +193,30 @@ export function sceneBackdrop(o: SceneOptions, why?: string) {
   function current(game: Game, placeId: Id): { shown: Backdrop; key?: string; prefs?: Prefs } {
     const place = game.world.places[placeId];
     const { band, sky } = moment(game, placeId, o.weather);
-    const painted = (note?: string): { shown: Backdrop } => ({ shown: { url: painting(placeId, band, sky), note } });
+    const painted = (note?: string): { shown: Backdrop } => ({
+      shown: { url: place?.viewpoint === 'interior' ? indoorPainting(place.kind, band, sky) : painting(placeId, band, sky, place?.kind), note },
+    });
     if (!place) return painted();
     const prefs = prefsFor(world(game));
     if (!prefs) return painted();
-    // A story with a picture of its own is open (T-1605): its moment, found at once (stored, or from an art pack) or
-    // drawn; the place's picture until it is ready.
-    const m = placeId === game.player.location ? storyMoment(game) : null;
-    if (m) {
-      const ref = styleRef(prefs);
-      if (ref !== 'loading') {
-        const req = momentRequest(game, m.what, band, o, ref);
-        const url = sceneStore.get(req.key);
-        if (url) return { shown: { url, alt: `Picture: ${m.title}` }, key: req.key, prefs };
-        want(req, true);
-      }
-    }
     if (prefs.own[placeId]) {
       const key = ownKey(world(game), placeId);
       const own = sceneStore.get(key);
       if (own) return { shown: { url: own, note: 'Your own picture' }, key, prefs };
       void sceneStore.load(key);
       return { ...painted(), prefs };
+    }
+    // A story with a picture of its own is open (T-1605): its moment, found at once (stored, or from an art pack) or
+    // drawn; the place's picture until it is ready.
+    const m = placeId === game.player.location ? storyMoment(game) : null;
+    if (m) {
+      const ref = styleRef(prefs);
+      if (ref !== 'loading') {
+        const req = momentRequest(game, m.what, band, o, ref, m.identity);
+        const url = sceneStore.get(req.key);
+        if (url) return { shown: { url, alt: `Picture: ${m.title}` }, key: req.key, prefs };
+        want(req, true);
+      }
     }
     const ref = styleRef(prefs);
     if (ref === 'loading') return { ...painted(), prefs };
@@ -340,12 +354,20 @@ export function sceneArt(o: SceneOptions): ArtDef {
         for (const sky of skies) {
           const request = sceneRequest(game, p, band, sky, prefs.variant[p.id] ?? 0, o, style, prefs.redo?.[momentKey(p.id, band, sky)]);
           momentOf.set(request.key, momentKey(p.id, band, sky));
-          out.push({ key: request.key, kind: 'place', subject: p.id, label: p.name, note: o.weather ? `${band}, ${SKY_WORDS[sky]}` : band, request });
+          out.push({
+            ...(request.previous ? { previousRequest: request.previous } : {}),
+            key: request.key,
+            kind: 'place',
+            subject: p.id,
+            label: p.name,
+            note: o.weather ? `${band}, ${SKY_WORDS[sky]}` : band,
+            request,
+          });
         }
     }
     // Moments this save has seen (T-1605), at the time of day they happened.
     for (const m of seenMoments(game)) {
-      const request = momentRequest(game, m.what, m.band, o, style);
+      const request = momentRequest(game, m.what, m.band, o, style, m.identity);
       out.push({ key: request.key, kind: 'moment', subject: m.what, label: m.title, note: m.band, request });
     }
     return out;

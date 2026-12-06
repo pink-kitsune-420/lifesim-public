@@ -6,7 +6,7 @@ import { artWorld } from './art-helpers';
 describe('T-1501: the art list', () => {
   for (const [setting, places, people] of [
     ['city', 264, 10],
-    ['town', 120, 6],
+    ['town', 132, 6],
   ] as const)
     it(`${setting}: ${places} place pictures + ${people} portraits for the world, and the player for the save`, () => {
       const g = artWorld(setting);

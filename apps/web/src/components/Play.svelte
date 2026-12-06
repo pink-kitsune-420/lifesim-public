@@ -34,7 +34,7 @@
   // Pictures in the background (T-1506): queued when the game starts and whenever you move.
   $effect(() => {
     session.version;
-    artTick(session.game);
+    if (!session.hidePictures) artTick(session.game);
   });
 
   // Keyboard play (T-1801): the same things the buttons do, never while typing.

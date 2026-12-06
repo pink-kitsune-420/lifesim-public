@@ -205,6 +205,7 @@ export const DRAMA_STORIES: StoryletDef[] = [
   },
   {
     id: 'drama.burst-pipe',
+    illustration: 'leak',
     title: 'A burst pipe',
     picture: 'water spreading across a bathroom floor from a burst pipe',
     steps: {

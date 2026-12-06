@@ -53,6 +53,7 @@ export function skyOf(weather: string | undefined): Sky {
 }
 
 export interface PlaceView {
+  viewpoint?: 'interior' | 'exterior' | 'mixed';
   kind: string;
   description: string;
   district?: string;
@@ -82,6 +83,11 @@ export function scenePrompt(bible: ArtBible, place: PlaceView, band: Band, sky: 
     bible.palette,
     `a ${place.kind.replace(/[-_]/g, ' ')}${place.district ? ` in ${place.district}` : ''}`,
     place.description,
+    place.viewpoint === 'interior'
+      ? 'camera inside the room, weather visible only through the window'
+      : place.viewpoint === 'mixed'
+        ? 'view across the threshold'
+        : '',
     bible.light[band],
     bible.sky[sky],
     'empty of people or with only distant figures',

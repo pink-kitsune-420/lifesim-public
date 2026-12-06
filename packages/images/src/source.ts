@@ -19,6 +19,8 @@ export interface ImageRequest {
   style?: StyleReference;
   /** Where it stands in the order pictures are wanted (T-1506): lower is drawn first. Not part of the picture. */
   rank?: number;
+  /** Compatible earlier rendition to check in local storage. */
+  previous?: ImageRequest;
 }
 
 export interface ImageSource {

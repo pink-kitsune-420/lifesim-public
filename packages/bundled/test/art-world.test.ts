@@ -27,12 +27,12 @@ describe('T-1503: pictures per world', () => {
     const cache = memoryCache();
     keepPicturesIn(cache);
     await makeArt(artWorld('town', 1, SERVER));
-    expect(comfy.jobs).toHaveLength(126);
+    expect(comfy.jobs).toHaveLength(138);
     keepPicturesIn(cache);
     const save = artWorld('town', 42, SERVER);
-    expect(await showAll(save)).toBe(127);
+    expect(await showAll(save)).toBe(139);
     // One more job: this save's player.
-    expect(comfy.jobs).toHaveLength(127);
+    expect(comfy.jobs).toHaveLength(139);
     expect(comfy.jobs.at(-1)!.prompt).toContain('24-year-old person');
   });
 
@@ -45,7 +45,7 @@ describe('T-1503: pictures per world', () => {
     const other = artWorld('town', 2, { scenes: { checkpoint: 'other.safetensors', size: 'sharp' }, portraits: { checkpoint: 'other.safetensors' } });
     for (const d of other.content.art.all()) d.queue?.(d.list(other).filter((i) => !i.perSave));
     for (const d of other.content.art.all()) await d.idle?.();
-    expect(comfy.jobs).toHaveLength(126);
+    expect(comfy.jobs).toHaveLength(138);
     // No server: shown all the same.
     keepPicturesIn(cache);
     const none = artWorld('town', 3);
@@ -57,7 +57,7 @@ describe('T-1503: pictures per world', () => {
     none.avatarOf(someone);
     for (const d of none.content.art.all()) await d.idle?.();
     expect(none.avatarOf(someone)).toMatch(/^data:image\/png/);
-    expect(comfy.jobs).toHaveLength(126);
+    expect(comfy.jobs).toHaveLength(138);
   });
 
   it('migration: pictures made before looks were kept are found by every save, once per world', async () => {
@@ -73,14 +73,14 @@ describe('T-1503: pictures per world', () => {
     expect(before.backdropOf('harbour.cottage')?.url).toMatch(/^data:image\/svg/);
     // The game migrates on load: one pass for the world, then never again.
     keepPicturesIn(cache);
-    expect(await migratePictures(artWorld('town', 1, SERVER), cache)).toBe(126);
+    expect(await migratePictures(artWorld('town', 1, SERVER), cache)).toBe(138);
     expect(await migratePictures(artWorld('town', 1, SERVER), cache)).toBe(0);
     keepPicturesIn(cache);
     const after = artWorld('town', 3);
     after.backdropOf('harbour.cottage');
     for (const d of after.content.art.all()) await d.idle?.();
     expect(after.backdropOf('harbour.cottage')?.url).toMatch(/^data:image\/png/);
-    expect(comfy.jobs).toHaveLength(126);
+    expect(comfy.jobs).toHaveLength(138);
   });
 });
 

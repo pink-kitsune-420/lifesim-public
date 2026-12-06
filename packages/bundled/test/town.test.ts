@@ -15,6 +15,16 @@ const opt = (g: Game, action: string, variant?: string) =>
   g.options().find((o) => o.actionId === action && (variant === undefined || o.variant === variant));
 
 describe('Harrow Bay', () => {
+  it('opens the harbour quay in an existing cottage save', () => {
+    const save = structuredClone(start().save());
+    for (const mods of [save.mods, save.world.mods]) mods.find((m) => m.id === 'town')!.version = '0.1.1';
+    delete save.world.places['harbour.quay'];
+    const { game, warnings } = Game.load(content, save);
+    expect(warnings).toEqual([]);
+    expect(game.place('harbour.quay').viewpoint).toBe('exterior');
+    expect(game.player.location).toBe('harbour.cottage');
+  });
+
   it('loads with every default mod but the city, and offers its own scenario', () => {
     expect(mods).not.toContain('city');
     expect(content.problems.filter((p) => p.severity === 'error')).toEqual([]);

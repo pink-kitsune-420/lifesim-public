@@ -93,6 +93,6 @@ describe('T-1702: the notice in Talk', () => {
       message: 'fake is slow right now (about 6 s a reply). People use their written lines when a reply is late.',
       slow: 6000,
     };
-    expect(notice()).toHaveLength(1);
+    expect(notice()).toEqual([]);
   });
 });

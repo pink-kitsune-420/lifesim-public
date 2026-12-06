@@ -335,3 +335,11 @@ player through events. See `mods/town` (Harrow Bay, under 600 lines) for a small
 - checks the replay.
 
 `npm run sim -- 30 1` plays a month with a bot and checks for runtime problems.
+
+## Workspace panels and presets
+
+A JSON pack can include a version 1 `layout` with `panels` and `presets` arrays. Each panel declares an ID, label and text. It renders through the workspace UI slot. A code mod can register richer blocks with `api.panel` in `SLOTS.workspace` and add a version 1 preset to the `layout-presets` registry.
+
+A preset has an ID, a label and an ordered array of panel placements. Core panel IDs are `life.scene`, `life.people` and `life.stats`. Give your panel and preset IDs the pack ID as a prefix. Placements accept `open`, `floating`, `x`, `y`, `width` and `height`. Coordinates and sizes use percentages of the play area. Width and height range from 18 to 100. On narrow screens panels use the preset order. Installing a pack makes its preset available in Layout. Players choose it explicitly. See `examples/packs/reading-desk.json` for a working example.
+
+Places optionally specify `viewpoint` as `interior`, `exterior` or `mixed`. An interior uses a room view on arrival. Mixed places can show a threshold or a combined view.

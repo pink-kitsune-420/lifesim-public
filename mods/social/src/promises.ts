@@ -428,13 +428,17 @@ export function registerPromises(api: ModApi): void {
       return true;
     },
     minutes: 120,
+    start(ctx) {
+      // Showing up before the deadline keeps the promise even if the work takes us past it.
+      const pledge = openBetween(ctx.game, ctx.actor.id, ctx.target!.id, 'help');
+      if (pledge) settle(ctx.game, pledge, 'kept');
+    },
     perform(ctx) {
       // Face to face: it's a talk (B-003).
       noteTalk(ctx.game, ctx.target!.id, ctx.actor.id);
       const g = ctx.game;
       const t = ctx.target!;
       g.relate(t.id, ctx.actor.id, { [AXES.familiarity]: 3 });
-      settle(g, openBetween(g, ctx.actor.id, t.id, 'help')!, 'kept');
       g.narrate(g.text('social.help', { ...g.vars(t.id), name: name(ctx) }), 'good');
     },
   });

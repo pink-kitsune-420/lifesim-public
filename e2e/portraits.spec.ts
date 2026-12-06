@@ -32,5 +32,7 @@ test('portraits on: people in the scene get pictures', async ({ page }) => {
 test('portraits off: initials', async ({ page }) => {
   await fresh(page);
   await expect(page.locator('.face .avatar').first()).toBeVisible();
-  await expect(page.locator('img.avatar')).toHaveCount(0);
+  if (process.env.LIFESIM_HOSTED) {
+    await expect(page.locator('[data-character="mara"] img.avatar')).toHaveAttribute('src', /world-art\/[^/]+\.webp$/);
+  } else await expect(page.locator('img.avatar')).toHaveCount(0);
 });

@@ -144,6 +144,7 @@ export class ImageStore {
       const other = await this.cache?.get(lookOf(req)).catch(() => undefined);
       if (other && other !== req.key) url = this.ready.get(other) ?? (await this.cache?.get(other).catch(() => undefined));
     }
+    if (!url && req.previous) url = await this.find(req.previous);
     if (url) {
       this.ready.set(req.key, url);
       this.notify();

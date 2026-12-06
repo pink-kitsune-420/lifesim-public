@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { visibleNeeds } from '../lib/needs';
+  import { workspace } from '../lib/workspace.svelte';
   import { buildTree, fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay, trendOf } from '@lifesim/engine';
   import { MENU_ORDER } from '@lifesim/bundled';
   import { resolvePins } from '../lib/pins';
@@ -20,16 +22,8 @@
       .all()
       .filter((d) => d.describe)
       .map((d) => ({ id: d.id, label: d.label, value: g.derived(me.id, d.id), word: d.describe!(g.derived(me.id, d.id)) }))[0];
-    const chips = g.content.stats
-      .all()
-      .filter((s) => s.kind === 'need' && !s.hidden)
-      .map((s) => {
-        const value = g.stat(me.id, s.id);
-        const trend = trendOf(session.needSamples[s.id] ?? [], { t, v: value });
-        return { id: s.id, label: s.label, value, word: s.describe?.(value) ?? s.label.toLowerCase(), worse: trend === 'down' };
-      })
-      .filter((n) => n.value < CHIP_BELOW)
-      .sort((a, b) => a.value - b.value);
+    const needs = visibleNeeds(g, session.needSamples).sort((a, b) => a.priority - b.priority);
+    const chips = needs.filter((n) => n.priority < CHIP_BELOW / 100).map((n) => ({ ...n, worse: n.trend === 'getting worse' }));
     return {
       clock: fmtClock(t),
       day: `${WEEKDAYS[weekdayOf(t)]}, day ${dayOf(t) + 1}`,
@@ -38,6 +32,7 @@
       sky: skyAt(minuteOfDay(t), weather?.id),
       mood,
       chips,
+      attention: needs[0],
       look: g.look().look,
       unseen: pauseNotes(g).filter((n) => !session.seen.includes(n.key)).length,
       // Pinned shortcuts that can be done here and now (T-1405).
@@ -64,6 +59,17 @@
         <strong>{v.mood.word}</strong>{#if session.showNumbers}<span class="num"> ({Math.round(v.mood.value)})</span>{/if}
       </span>
     {/if}
+    {#if v.attention && !v.chips.length}<span class="attention">{v.attention.label} · {v.attention.word || v.attention.value}</span>{/if}
+    <button
+      class="status-control"
+      aria-expanded={ui.narrow ? ui.pop?.kind === 'stats' : !!workspace.data.panels.find((p) => p.id === 'life.stats')?.open}
+      onclick={(e) =>
+        ui.narrow
+          ? ui.open('stats', e.currentTarget)
+          : workspace.update('life.stats', { open: !workspace.data.panels.find((p) => p.id === 'life.stats')?.open })}
+    >
+      Stats
+    </button>
     {#each v.chips as c (c.id)}
       <button
         class="chip"
@@ -83,6 +89,7 @@
     {/each}
   </div>
   <div class="end">
+    <button class="status-control" data-layout-opener onclick={(e) => ui.open('layout', e.currentTarget)}>Layout</button>
     <span class="wallet"><span class="visually-hidden">Money: </span>{v.money}</span>
     <button class="pause" aria-label="{v.look.title} (pause screen){v.unseen ? `, ${v.unseen} new` : ''}" onclick={() => ui.openPause()}>
       <svg
@@ -116,6 +123,18 @@
     color: var(--sky-ink);
     background: linear-gradient(180deg, var(--sky-top), var(--sky-horizon));
     transition: background 1.2s ease;
+  }
+  .attention {
+    font-size: var(--t-sm);
+  }
+  .status-control {
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: 0.5rem;
+    background: transparent;
+    font-weight: 700;
+    min-height: 2rem;
+    padding: 0 0.5rem;
   }
   .when {
     display: flex;
@@ -220,6 +239,18 @@
     padding: 0 5px;
   }
   @media (max-width: 860px) {
+    .end {
+      gap: 0.35rem;
+    }
+    .status-control {
+      font-size: var(--t-xs);
+    }
+    .day {
+      font-size: var(--t-sm);
+    }
+    .when {
+      gap: 0.35rem;
+    }
     .top {
       padding: 0.5rem 1rem;
       padding-top: calc(0.5rem + env(safe-area-inset-top));

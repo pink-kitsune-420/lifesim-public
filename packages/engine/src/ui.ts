@@ -36,6 +36,7 @@ export const SLOTS = {
   journal: 'journal',
   /** A card shown once after a save is loaded: where things stand ("Previously..."). */
   previously: 'previously',
+  workspace: 'workspace',
 } as const;
 
 /** The pause screen's sections (M14), in order. A setting's look renames them (`LookDef.names`). */
@@ -89,6 +90,7 @@ export type PanelBlock =
   /** `invited`: performing it accepts someone's offer (see `ctx.invited`). */
   | {
       type: 'actions';
+      secondary?: string[];
       /** `minutes`: how long the choice takes, shown next to its label (a label never says it: T-1402). */
       actions: { label: string; key: string; enabled: boolean; reason?: string; invited?: boolean; minutes?: number }[];
       label?: string;

@@ -2,6 +2,9 @@
 // build step. `packToMod` checks a pack and turns it into an ordinary mod. Its places and people arrive through
 // events when a new game's player is created, so replays and saves work like any other mod's.
 import {
+  placement,
+  SLOTS,
+  type LayoutPreset,
   fill,
   hm,
   type Character,
@@ -33,6 +36,7 @@ export interface Pack {
   actions: { id: string; category: 'Social' | 'Romance'; label: string; minutes: number; outcome: string }[];
   items: ItemDef[];
   texts: Record<string, string[]>;
+  layout?: { panels: { id: string; label: string; text: string }[]; presets: LayoutPreset[] };
   places: Place[];
   people: PackPerson[];
   ties: { a: string; b: string; familiarity: number; affection: number }[];
@@ -159,6 +163,8 @@ export function packToMod(json: unknown): PackResult {
     unique(where, p.id);
     if (!p.name) err(where, 'needs a name');
     if (!p.district) err(where, 'needs a district (one the setting has, like "oldtown")');
+    if (raw.viewpoint === 'interior' || raw.viewpoint === 'exterior' || raw.viewpoint === 'mixed') p.viewpoint = raw.viewpoint;
+    else if (raw.viewpoint !== undefined) err(where + '.viewpoint', 'must be interior, exterior or mixed');
     if (raw.hidden === true) p.hidden = true;
     if (raw.hours !== undefined) {
       const h = raw.hours;
@@ -261,6 +267,40 @@ export function packToMod(json: unknown): PackResult {
   });
   if (jobs.length) requires.work ??= '^0.1.0';
 
+  let layout: Pack['layout'];
+  if (json.layout !== undefined) {
+    if (!isObj(json.layout) || json.layout.version !== 1) err('layout', 'requires version 1');
+    else {
+      const panels = list(json.layout.panels, 'layout.panels', err).map((p, i) => {
+        const where = 'layout.panels[' + i + ']',
+          key = ownId(where, p.id);
+        unique(where, key);
+        if (!str(p.label) || !str(p.text)) err(where, 'requires a label and text');
+        return { id: key, label: str(p.label) ?? '', text: str(p.text) ?? '' };
+      });
+      const presets = list(json.layout.presets, 'layout.presets', err).map((p, i): LayoutPreset => {
+        const where = 'layout.presets[' + i + ']',
+          key = ownId(where, p.id);
+        unique(where, key);
+        if (!str(p.label)) err(where, 'requires a label');
+        const seenPanels = new Set<string>();
+        const arranged = list(p.panels, where + '.panels', err).map((raw) => {
+          const panel = str(raw.id) ?? '';
+          if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(panel) || seenPanels.has(panel)) err(where, 'panel IDs must be namespaced and unique');
+          seenPanels.add(panel);
+          for (const dim of ['width', 'height', 'x', 'y']) {
+            const v = raw[dim];
+            if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < (dim === 'width' || dim === 'height' ? 18 : 0) || v > 100))
+              err(where, 'invalid ' + dim);
+          }
+          for (const k of ['floating', 'open']) if (raw[k] !== undefined && typeof raw[k] !== 'boolean') err(where, 'invalid ' + k);
+          return placement(panel, raw);
+        });
+        return { id: key, label: str(p.label) ?? '', version: 1, panels: arranged };
+      });
+      layout = { panels, presets };
+    }
+  }
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
     id,
@@ -270,6 +310,7 @@ export function packToMod(json: unknown): PackResult {
     author: str(json.author),
     requires,
     actions,
+    ...(layout ? { layout } : {}),
     items,
     texts,
     places,
@@ -293,6 +334,9 @@ function modOf(pack: Pack): ModDefinition {
     loadAfter: Object.keys(pack.requires),
     tags: ['pack'],
     setup(api) {
+      for (const p of pack.layout?.panels ?? [])
+        api.panel({ id: p.id, slot: SLOTS.workspace, render: () => ({ title: p.label, blocks: [{ type: 'text', text: p.text }] }) });
+      for (const p of pack.layout?.presets ?? []) api.registry<LayoutPreset>('layout-presets').add(p);
       for (const action of pack.actions) {
         api.action({
           id: action.id,

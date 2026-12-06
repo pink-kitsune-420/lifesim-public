@@ -7,6 +7,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Added
+
+- A café break with a chosen companion, interior viewpoints, and room illustrations supplied by the host.
+- Visible need summaries, a Stats control, and personal desktop and phone layouts with declarative mod presets.
+- Talk keeps the speaker, transcript and replies reachable with keyboard and touch.
+
 - Desktop app for Linux (Tauri 2): npm run desktop:build makes an AppImage and a .deb; saves are files in ~/.local/share/lifesim/saves, written so a crash never leaves half a save (T-803)
 - Play on your phone: the desktop app serves the game to phones on the home Wi-Fi or a tailnet (QR code, pairing code), on the PC's saves and with AI relayed to the PC's model server; the newest device takes a life over and the other offers to take it back (T-804)
 - Phone layout: the things you can do come first, with tabs at the bottom, your stats in their own tab, foldable option groups and a full-screen Go somewhere picker (T-805)
@@ -80,6 +85,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Checking for an open dialog renders panels: the talk dialog's render asks for a portrait, so a headless counting run draws pictures (B-016)
 - SD API art command substitutes silhouette portraits for generated residents (B-017)
 - Recognise grounded common nouns when checking generated event headings (B-018)
+- Keep conversation openings readable on short screens (B-019)
+- Keep keyboard focus inside Talk and restore it on exit (B-020)
+- Reuse the speaker portrait in the conversation header (B-021)
+- Check imported portraits and place art in both distribution modes (B-022)
 
 ## [0.9.0] - 2026-12-04 (M8)
 
