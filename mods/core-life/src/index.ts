@@ -24,6 +24,7 @@ export const NEEDS = [
   {
     id: 'need.food',
     label: 'Food',
+    description: 'A meal or snack helps when you feel hungry.',
     perHour: 5.5,
     warn: 'Your stomach is growling.',
     critical: "You're starving; it's hard to think about anything else.",
@@ -31,6 +32,7 @@ export const NEEDS = [
   {
     id: 'need.energy',
     label: 'Energy',
+    description: 'Sleep or take a nap to feel rested.',
     perHour: 4.2,
     warn: "You're getting tired.",
     critical: "You're exhausted. Your eyes keep closing on their own.",
@@ -38,6 +40,7 @@ export const NEEDS = [
   {
     id: 'need.hygiene',
     label: 'Hygiene',
+    description: 'Showering helps you feel clean again.',
     perHour: 2.5,
     warn: 'You could really use a shower.',
     critical: 'People are starting to keep their distance. You need a shower.',
@@ -45,6 +48,7 @@ export const NEEDS = [
   {
     id: 'need.fun',
     label: 'Fun',
+    description: 'Make time for a pastime you enjoy.',
     perHour: 3,
     warn: "You're bored.",
     critical: 'Everything feels grey and pointless. You need to do something you enjoy.',
@@ -52,6 +56,7 @@ export const NEEDS = [
   {
     id: 'need.social',
     label: 'Social',
+    description: 'Spending time with someone helps you feel connected.',
     perHour: 1.6,
     warn: 'You feel a bit lonely.',
     critical: "You haven't really talked to anyone in ages. It's getting to you.",
@@ -411,6 +416,7 @@ export const coreLife: ModDefinition = {
     });
     api.defineRegistry<ImpressionDef>('impressions').add(HYGIENE_IMPRESSION);
     api.defineRegistry<BackgroundDef>('backgrounds');
+    api.defineRegistry<import('@lifesim/engine').LayoutPreset>('layout-presets');
     api.event<{ who: Id; appearance: Record<string, string> }>({
       id: 'appearance.set',
       reduce(world, d) {
@@ -425,7 +431,17 @@ export const coreLife: ModDefinition = {
     looks.add({ id: 'hair', label: 'Hair', options: APPEARANCE.hair.map(({ value, label }) => ({ value, label })) });
     looks.add({ id: 'look', label: 'Something people notice', options: APPEARANCE.look.map(({ value, label }) => ({ value, label })) });
     for (const n of NEEDS)
-      api.stat({ id: n.id, label: n.label, kind: 'need', min: 0, max: 100, initial: 75, format: 'percent', describe: (v) => needWord(n.id, v) });
+      api.stat({
+        id: n.id,
+        label: n.label,
+        description: n.description,
+        kind: 'need',
+        min: 0,
+        max: 100,
+        initial: 75,
+        format: 'percent',
+        describe: (v) => needWord(n.id, v),
+      });
     api.stat({ id: MONEY, label: 'Money', kind: 'resource', initial: 0, format: 'money' });
     api.stat({ id: 'skill.cooking', label: 'Cooking', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
     api.stat({ id: 'skill.fitness', label: 'Fitness', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });

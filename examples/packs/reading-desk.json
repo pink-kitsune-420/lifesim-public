@@ -1,0 +1,44 @@
+{
+  "format": "lifesim-pack",
+  "id": "reading-desk",
+  "version": "1.0.0",
+  "name": "Reading desk",
+  "layout": {
+    "version": 1,
+    "panels": [
+      {
+        "id": "reading-desk.notebook",
+        "label": "Field notebook",
+        "text": "Who did you meet today? Open your journal to revisit the day."
+      }
+    ],
+    "presets": [
+      {
+        "id": "reading-desk.study",
+        "label": "Reading desk",
+        "panels": [
+          {
+            "id": "life.scene",
+            "open": true
+          },
+          {
+            "id": "reading-desk.notebook",
+            "floating": true,
+            "x": 62,
+            "y": 5,
+            "width": 35,
+            "height": 40
+          },
+          {
+            "id": "life.stats",
+            "open": true
+          },
+          {
+            "id": "life.people",
+            "open": true
+          }
+        ]
+      }
+    ]
+  }
+}

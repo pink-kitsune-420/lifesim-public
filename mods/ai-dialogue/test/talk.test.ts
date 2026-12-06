@@ -113,7 +113,7 @@ describe('conversations', () => {
     expect(lines.filter((l) => l.by === 'mara').every((l) => l.source === 'template' && !l.text.includes('[missing'))).toBe(true);
     expect(lines.at(-2)!.intent).toBe('apologize');
     const panel = g.panels(SLOTS.dialog, { viewer: 'player' })[0]!;
-    expect(panel.blocks.some((b) => b.type === 'text' && /Can't reach the AI server.*written lines/.test(b.text))).toBe(true);
+    expect(panel.blocks.some((b) => b.type === 'text' && /Can't reach the AI server.*written lines/.test(b.text))).toBe(false);
     setProvider(content, null);
   });
 

@@ -9,7 +9,7 @@ import { contactOf, phoneText } from '@lifesim/mod-phone';
 import { attachedTo } from './drift';
 import { AXES, isBusy, knows, noteTalk, receptiveness, rollOutcome } from './index';
 import { startStory, type StoryletDef } from '@lifesim/mod-story';
-import { DATE_STORY, HANG_OUT_STORY, holdFor, OUTING_MINUTES, OUTING_TEXTS, outingTopic, type OutingKind } from './outings';
+import { CAFE_BREAK, DATE_STORY, HANG_OUT_STORY, holdFor, OUTING_MINUTES, OUTING_TEXTS, outingTopic, type OutingKind } from './outings';
 
 /** Start a date or a hang-out with `who`, where the player is: they stay for it. */
 function startOuting(game: Game, kind: OutingKind, who: Id): void {
@@ -99,6 +99,27 @@ export function registerStages(api: ModApi): void {
   const stories = api.registry<StoryletDef>('storylets');
   stories.add(DATE_STORY);
   stories.add(HANG_OUT_STORY);
+  stories.add(CAFE_BREAK);
+  api.action({
+    id: 'social.cafe-break',
+    label: (c) => 'Take a café break with ' + c.game.displayName(c.actor.id, c.target!.id),
+    category: 'Social',
+    target: 'character',
+    minutes: 0,
+    visible: (c) => !!c.target && !c.target.isPlayer && !c.target.activity && c.game.place(c.actor.location).tags.includes('cafe'),
+    available: (c) =>
+      !c.game.isOpen(c.place)
+        ? 'The café is closed.'
+        : c.game.rel(c.actor.id, c.target!.id).flags.cafeBreakDay === Math.floor(c.world.time / MINUTES_PER_DAY)
+          ? "You've already taken a break together today."
+          : true,
+    perform: (c) => {
+      const who = c.target!.id;
+      c.game.setRelFlag(c.actor.id, who, 'cafeBreakDay', Math.floor(c.world.time / MINUTES_PER_DAY));
+      holdFor(c.game, who, c.actor.location, 12);
+      startStory(c.game, CAFE_BREAK.id, { with: who });
+    },
+  });
   for (const [k, v] of Object.entries(OUTING_TEXTS)) api.text(k, v);
   // World option (T-701): a world without romance for the player. Residents' own couples still form.
   api.worldOption({

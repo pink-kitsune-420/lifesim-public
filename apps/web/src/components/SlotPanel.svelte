@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fmtDuration, type RenderedPanel } from '@lifesim/engine';
+  import { previewAvatar } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
 
   // Renders one mod panel (plain data blocks). Mods never ship markup (mods own their UI).
@@ -36,7 +37,7 @@
   {#if panel.title && panel.blocks[0]?.type !== 'person'}
     <svelte:element this={heading} class={heading === 'h2' ? 'section-heading' : 'col-heading'}>{panel.title}</svelte:element>
   {/if}
-  {#each panel.blocks as b, i (i)}
+  {#snippet block(b: RenderedPanel['blocks'][number], i: number)}
     {#if b.type === 'text'}
       <p class="text {b.tone ?? ''}">
         {#if b.strong}<strong>{b.text}</strong>{:else}{b.text}{/if}
@@ -84,7 +85,7 @@
     {:else if b.type === 'actions'}
       <div class="actions">
         {#if b.label}<span class="alabel">{b.label}</span>{/if}
-        {#each b.actions as a, k (a.key)}
+        {#snippet action(a: (typeof b.actions)[number], k: number)}
           <button
             class:offer={a.invited}
             disabled={!a.enabled || busy}
@@ -98,11 +99,30 @@
             <!-- Disabled options say why, on a phone too (no hover there). -->
             {#if !a.enabled && a.reason}<span class="why">{a.reason}</span>{/if}
           </button>
+        {/snippet}
+        {#each b.actions as a, k (a.key)}
+          {#if !b.secondary?.includes(a.key)}{@render action(a, k)}{/if}
         {/each}
+        {#if b.secondary?.length}
+          <details>
+            <summary>More replies</summary>
+            <div class="actions">
+              {#each b.actions as a, k (a.key)}
+                {#if b.secondary.includes(a.key)}{@render action(a, k)}{/if}
+              {/each}
+            </div>
+          </details>
+        {/if}
       </div>
     {:else if b.type === 'person'}
-      <div class="person">
-        {#if b.pic}<img class="face" src={b.pic} alt="" />{:else}<span class="face" aria-hidden="true">{b.initials ?? ''}</span>{/if}
+      {@const face =
+        session.hidePictures || (session.game?.world.characters[b.who]?.age ?? 18) < 18
+          ? undefined
+          : (b.pic ?? (session.game && previewAvatar(session.game, b.who)))}
+      <div class="person" data-speaker={b.who}>
+        {#if face}<img class="face" src={face} alt="" />{:else}<span class="face" class:stranger={!b.initials} aria-hidden="true">
+            {b.initials ?? ''}
+          </span>{/if}
         <div class="about">
           <svelte:element this={heading} class="who-title">{(i === 0 && panel.title) || b.name}</svelte:element>
           {#if b.mood}<span class="mood">{b.mood}</span>{/if}
@@ -139,7 +159,16 @@
         <button type="submit" disabled={!b.enabled || busy || !(drafts[b.key] ?? '').trim()}>{b.submit}</button>
       </form>
     {/if}
-  {/each}
+  {/snippet}
+  {#if panel.blocks[0]?.type === 'person' && panel.blocks[1]?.type === 'lines'}
+    {@render block(panel.blocks[0], 0)}
+    {@render block(panel.blocks[1], 1)}
+    <div class="replies">
+      {#each panel.blocks.slice(2) as b, i (i)}{@render block(b, i + 2)}{/each}
+    </div>
+  {:else}
+    {#each panel.blocks as b, i (i)}{@render block(b, i)}{/each}
+  {/if}
 </section>
 
 <style>
@@ -160,6 +189,9 @@
     background: var(--paper);
     color: var(--asphalt);
     font-weight: 700;
+  }
+  .person .face.stranger {
+    background: radial-gradient(circle at 50% 38%, #9aa3b2 0 22%, transparent 23%), radial-gradient(ellipse at 50% 100%, #9aa3b2 0 42%, #4a5263 43%);
   }
   .person .about {
     display: flex;

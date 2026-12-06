@@ -1,30 +1,85 @@
-import { sceneMoment, worldOf } from '@lifesim/bundled';
-import type { Game } from '@lifesim/engine';
+import { activeStory, storylets, indoorPainting, painting, sceneMoment, worldOf } from '@lifesim/bundled';
+import type { Backdrop, Game } from '@lifesim/engine';
+import { eventFallback } from './event-art';
+import { session } from './session.svelte';
 
-// Supplied by the host at build time. Source-only builds use the normal art providers.
-declare const __HOSTED_ART__: {
+interface Gallery {
   world: string;
   cover?: string;
   places: Record<string, Record<string, string>>;
   people: Record<string, string>;
-} | null;
-
+  appearances?: Record<string, string>;
+  rooms?: Record<string, string>;
+  events?: Record<string, string>;
+  otherWorlds?: Record<string, Gallery>;
+}
+declare const __HOSTED_ART__: Gallery | null;
 const gallery = __HOSTED_ART__;
-const image = (key?: string) => (key && /^[\w-]+$/.test(key) ? `./world-art/${key}.webp` : undefined);
+const imagesFor = (world?: string) => (world && gallery ? (gallery.world === world ? gallery : gallery.otherWorlds?.[world]) : undefined);
+const image = (key?: string) => (key && /^[\w-]+$/.test(key) ? './world-art/' + key + '.webp' : undefined);
+export const coverFor = (world?: string) => (session.hidePictures ? undefined : image(imagesFor(world)?.cover));
 
-export const coverFor = (world: string | undefined) => (gallery && gallery.world === world ? image(gallery.cover) : undefined);
-
-export function previewBackdrop(game: Game, place: string) {
-  const custom = game.backdropOf(place);
-  if (!gallery || worldOf(game) !== gallery.world) return custom;
-  if (custom && !(custom.by === 'scenes.picture' && custom.url.startsWith('data:image/svg+xml'))) return custom;
-  const { band, sky } = sceneMoment(game, place, true);
-  const url = image(gallery.places[place]?.[`${band}|${sky}`]);
-  return url ? { url, note: undefined, alt: undefined } : custom;
+export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boolean; supplied?: boolean }) | undefined {
+  if (session.hidePictures) return;
+  const custom = game.backdropOf(id);
+  if (custom && !(custom.by === 'scenes.picture' && custom.url.startsWith('data:image/svg+xml'))) return { ...custom, supplied: true };
+  const place = game.place(id),
+    gallery = imagesFor(worldOf(game)),
+    { band, sky } = sceneMoment(game, id, true);
+  const indoor =
+    place.viewpoint === 'interior' ||
+    (!place.viewpoint && ['home', 'library', 'cafe', 'pub', 'shop', 'clinic', 'office', 'hostel', 'gym', 'bank'].includes(place.kind));
+  const room = image(gallery?.rooms?.[id]);
+  if (room) return { url: room, dim: band === 'night' || band === 'evening' };
+  if (indoor) return { url: indoorPainting(place.kind, band, sky), note: custom?.note };
+  const street = image(gallery?.places[id]?.[band + '|' + sky]);
+  if (street) return { url: street };
+  if (custom) return custom;
+  if (place.kind === 'quay' || place.kind === 'park') return { url: painting(id, band, sky, place.kind) };
+  return undefined;
+}
+export function previewAvatar(game: Game, id: string) {
+  const person = game.world.characters[id];
+  if (session.hidePictures || !person || person.age < 18) return;
+  const gallery = imagesFor(worldOf(game));
+  const signature = JSON.stringify([person.descriptor, person.flags.appearance ?? null]);
+  return game.avatarOf(id) ?? (gallery?.appearances?.[id] && gallery.appearances[id] !== signature ? undefined : image(gallery?.people[id]));
 }
 
-export function previewAvatar(game: Game, id: string) {
-  const custom = game.avatarOf(id);
-  if (custom || !gallery || worldOf(game) !== gallery.world || game.char(id).age < 18) return custom;
-  return image(gallery.people[id]);
+export function eventPicture(game: Game) {
+  const story = activeStory(game);
+  if (!story || session.hidePictures) return;
+  const visual = storylets(game)?.get(story.id)?.illustration;
+  if (!visual) return;
+  const world = worldOf(game),
+    place = game.player.location;
+  const gallery = imagesFor(world);
+  const companion = visual === 'companions' && story.with ? game.world.characters[story.with] : undefined;
+  const activity = visual === 'leak' ? 'leak' : (story.vars.activity ?? 'visit');
+  const { band } = sceneMoment(game, place, true);
+  const who = companion ? game.displayName(game.player.id, companion.id) : undefined;
+  const portrait = companion ? previewAvatar(game, companion.id) : undefined;
+  const key = JSON.stringify([
+    world,
+    place,
+    story.id,
+    story.step,
+    activity,
+    companion?.id,
+    companion?.descriptor,
+    companion?.flags.appearance,
+    band,
+    portrait,
+  ]);
+  return {
+    key,
+    activity,
+    who,
+    portrait,
+    asset: image(gallery?.events?.[activity]) ?? eventFallback(activity),
+    label:
+      activity === 'leak'
+        ? 'Water spraying from a broken pipe'
+        : (activity === 'coffee' ? 'Coffee' : activity === 'game' ? 'Checkers' : 'Time together') + (who ? ' with ' + who : ''),
+  };
 }

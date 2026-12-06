@@ -287,7 +287,7 @@ difficulty (easy: half again the starting money and needs wear down 20% slower; 
 life events, catching the flu, and romance (off: friendships only). Options belong to the world: they are saved with
 it and can't be changed later.
 
-**Harrow Bay.** A second setting, a small fishing harbour: three parts of town, ten places, six residents with their
+**Harrow Bay.** A second setting, a small fishing harbour: three parts of town, eleven places, six residents with their
 own routines and wants, three jobs (café hand, fish-market porter, boatyard hand) and a cottage whose rent goes to the
 shopkeeper as a weekly bill. It is only a mod (`mods/town`): the city is off, every other mod works unchanged through
 place tags, and the engine knows nothing about either. It has its own written lines too: waits with gulls and
@@ -691,6 +691,10 @@ On load, every step between the save's version and the installed one runs in ver
 updated under Settings, and a `world.checkpoint` event records the migrated world so the log still replays. A step
 that throws stops the load with a clear message; nothing is half-migrated. A save made with a *newer* mod loads with a
 warning.
+
+### Playing with a workspace
+
+Stats shows your needs, descriptions and recent trends. Select a need for actions that can help. On desktop the detail can stay beside the room while you play. Layout lets you move, size, dock and pack windows, change the panel order, save a personal layout or restore defaults. Phone and desktop choices are kept separately on this device. During a café visit, select a resident and take a short break together for coffee or checkers.
 
 ### UI panels
 

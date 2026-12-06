@@ -37,7 +37,14 @@ test('the talk dialog: face, mood, a clock that moves (M12)', async ({ page }) =
   await (await person(page, /^Mara Kovač/)).getByRole('button', { name: /^Talk(?: \d|$)/ }).click();
   const dialog = page.getByRole('dialog');
   const clock = dialog.locator('.person .clock');
-  await expect(dialog.locator('.person .face')).toHaveText('MK');
+  const roomFace = page.locator('button.face').filter({ hasText: 'Mara' });
+  const portrait = (await roomFace.locator('img').count()) ? await roomFace.locator('img').getAttribute('src') : null;
+  if (portrait) await expect(dialog.locator('.person img.face')).toHaveAttribute('src', portrait);
+  else await expect(dialog.locator('.person .face')).toHaveText('MK');
+  await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  await dialog.getByRole('button', { name: 'Leave' }).focus();
+  await page.keyboard.press('Tab');
+  await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await expect(dialog.locator('.person .mood')).toHaveText(/^Seems (great|good|okay|low|miserable)\.$/);
   const before = await clock.textContent();
   await shot(page, 'm12-dialog');

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { previewAvatar, previewBackdrop } from '../lib/hosted-art';
+  import { eventPicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
   import { fmtClock, fmtHours, inWindow, minuteOfDay, WEEKDAYS } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { feed, initials } from '../lib/view';
@@ -7,6 +7,7 @@
   import { skyAt } from '../lib/sky';
   import { ui } from '../lib/ui.svelte';
   import { SLOTS, type BackdropMenuItem } from '@lifesim/engine';
+  import Workspace from './Workspace.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
   // The scene (M14): the place's picture with its name as a button, the faces of who is here, then the story so far.
@@ -44,8 +45,9 @@
     return {
       place,
       // A picture of the place (T-806), if a mod draws them, and what you can do with it.
+      event: eventPicture(g),
       backdrop: previewBackdrop(g, place.id),
-      pictureMenu: g.backdropMenu(place.id),
+      pictureMenu: session.hidePictures ? [] : g.backdropMenu(place.id),
       district: g.world.districts[place.district]?.name,
       open: g.isOpen(place),
       ambience: place.ambience?.find((a) => inWindow(mod, a.from, a.to))?.text,
@@ -108,102 +110,121 @@
   }}
 />
 
-<div class="scene">
-  <figure class="backdrop" style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon}>
-    {#if v.backdrop}
-      <img src={v.backdrop.url} alt={v.backdrop.alt ?? `Picture of ${v.place.name}`} />
-      {#if v.backdrop.note}<figcaption>{v.backdrop.note}</figcaption>{/if}
-    {:else}
-      <!-- No picture (M15 draws them): the sky at this hour over a plain street. -->
-      <svg class="placeholder" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-        <rect width="800" height="220" fill="var(--sky-top)" />
-        <rect y="90" width="800" height="130" fill="var(--sky-horizon)" opacity="0.55" />
-        <path d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z" fill="#1d212a" opacity="0.55" />
-      </svg>
-    {/if}
-    <div class="overlay">
-      <h1>
-        <button class="place-name" aria-expanded={ui.pop?.kind === 'place'} onclick={(e) => ui.open('place', e.currentTarget)}>{v.place.name}</button>
-      </h1>
-      <p class="where">
-        {v.district}{#if v.place.hours}<span class:closed={!v.open}>
-            {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
-          </span>{/if}
-      </p>
-    </div>
-    {#if v.pictureMenu.length}
-      <button class="pic-button" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>Picture ⋯</button>
-      {#if menuOpen}
-        <ul class="pic-menu" role="menu" aria-label="Picture">
-          {#each v.pictureMenu as m (m.by + m.id)}
-            <li role="none"><button role="menuitem" onclick={() => pick(m)}>{m.label}</button></li>
+<Workspace>
+  {#snippet people()}
+    <section class="people" aria-label="People here">
+      {#if v.people.length === 0}
+        <p class="nobody">Nobody else is here.</p>
+      {:else}
+        <ul>
+          {#each v.people as p (p.id)}
+            <li>
+              <button
+                class="face"
+                data-character={p.id}
+                class:on={ui.pop?.kind === 'person' && ui.pop.id === p.id}
+                aria-expanded={ui.pop?.kind === 'person' && ui.pop.id === p.id}
+                aria-label={p.known ? p.name : p.name.charAt(0).toUpperCase() + p.name.slice(1)}
+                onclick={(e) => ui.open('person', e.currentTarget, { id: p.id })}
+              >
+                {#if pic(p.id)}<img class="avatar pic" src={pic(p.id)} alt="" />{:else}<span class="avatar" class:known={p.known} aria-hidden="true">
+                    {p.known ? initials(p.name) : ''}
+                  </span>{/if}
+                <span class="tag" aria-hidden="true">{p.short}</span>
+              </button>
+            </li>
           {/each}
         </ul>
       {/if}
-    {/if}
-    <input
-      class="visually-hidden"
-      type="file"
-      accept="image/png,image/jpeg,image/webp"
-      tabindex="-1"
-      aria-hidden="true"
-      bind:this={fileEl}
-      onchange={picked}
-    />
-  </figure>
-  {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
-
-  <section class="people" aria-label="People here">
-    {#if v.people.length === 0}
-      <p class="nobody">Nobody else is here.</p>
-    {:else}
-      <ul>
-        {#each v.people as p (p.id)}
-          <li>
-            <button
-              class="face"
-              class:on={ui.pop?.kind === 'person' && ui.pop.id === p.id}
-              aria-expanded={ui.pop?.kind === 'person' && ui.pop.id === p.id}
-              aria-label={p.known ? p.name : p.name.charAt(0).toUpperCase() + p.name.slice(1)}
-              onclick={(e) => ui.open('person', e.currentTarget, { id: p.id })}
-            >
-              {#if pic(p.id)}<img class="avatar pic" src={pic(p.id)} alt="" />{:else}<span class="avatar" class:known={p.known} aria-hidden="true">
-                  {p.known ? initials(p.name) : ''}
-                </span>{/if}
-              <span class="tag" aria-hidden="true">{p.short}</span>
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </section>
-
-  <div class="story" bind:this={feedEl}>
-    {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
-    {#if previously.length}
-      <section class="previously" aria-label="Previously">
-        {#each previously as p (p.id)}
-          <SlotPanel panel={p} heading="h2" />
-        {/each}
-        <button class="carry-on" onclick={() => (session.welcomeBack = false)}>Carry on</button>
-      </section>
-    {/if}
-    <ol class="feed" aria-live="polite" aria-label="What happened">
-      {#each v.entries as e, i (e.seq)}
-        {#if i === 0 || v.entries[i - 1]!.day !== e.day}
-          <li class="daybreak" aria-hidden={i === 0 ? 'true' : undefined}>{dayName(e.day)}</li>
+    </section>
+  {/snippet}
+  {#snippet scene()}
+    <div class="scene">
+      <figure class="backdrop" style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon}>
+        {#if v.event?.activity === 'leak' && v.event.asset && !v.backdrop?.supplied}
+          <img src={v.event.asset} alt={v.event.label} />
+        {:else if v.backdrop}
+          <img class:dim={v.backdrop.dim} src={v.backdrop.url} alt={v.backdrop.alt ?? `Picture of ${v.place.name}`} />
+          {#if v.backdrop.note}<figcaption>{v.backdrop.note}</figcaption>{/if}
+        {:else if !session.hidePictures}
+          <!-- No picture (M15 draws them): the sky at this hour over a plain street. -->
+          <svg class="placeholder" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect width="800" height="220" fill="var(--sky-top)" />
+            <rect y="90" width="800" height="130" fill="var(--sky-horizon)" opacity="0.55" />
+            <path d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z" fill="#1d212a" opacity="0.55" />
+          </svg>
         {/if}
-        <li class="entry {e.kind}">
-          {#if e.kind === 'choice'}
-            <time>{fmtClock(e.t)}</time> <span>{e.text}</span>
-          {:else}
-            {e.text}
+        {#if v.event}{#key v.event.key}
+            <div class="moment-art" role="img" aria-label={v.event.label}>
+              {#if v.event.portrait}<img class="cast" src={v.event.portrait} alt="" />{:else if v.event.who}<span class="cast-word">
+                  {v.event.who}
+                </span>{/if}
+              {#if v.event.asset && v.event.activity !== 'leak'}<img class="prop" src={v.event.asset} alt="" />
+              {/if}
+            </div>
+          {/key}{/if}
+        <div class="overlay">
+          <h1>
+            <button class="place-name" aria-expanded={ui.pop?.kind === 'place'} onclick={(e) => ui.open('place', e.currentTarget)}>
+              {v.place.name}
+            </button>
+          </h1>
+          <p class="where">
+            {v.district}{#if v.place.hours}<span class:closed={!v.open}>
+                {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
+              </span>{/if}
+          </p>
+        </div>
+        {#if v.pictureMenu.length}
+          <button class="pic-button" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>Picture ⋯</button>
+          {#if menuOpen}
+            <ul class="pic-menu" role="menu" aria-label="Picture">
+              {#each v.pictureMenu as m (m.by + m.id)}
+                <li role="none"><button role="menuitem" onclick={() => pick(m)}>{m.label}</button></li>
+              {/each}
+            </ul>
           {/if}
-        </li>
-      {/each}
-    </ol>
-  </div>
-</div>
+        {/if}
+        <input
+          class="visually-hidden"
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          tabindex="-1"
+          aria-hidden="true"
+          bind:this={fileEl}
+          onchange={picked}
+        />
+      </figure>
+      {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
+
+      <div class="story" bind:this={feedEl}>
+        {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
+        {#if previously.length}
+          <section class="previously" aria-label="Previously">
+            {#each previously as p (p.id)}
+              <SlotPanel panel={p} heading="h2" />
+            {/each}
+            <button class="carry-on" onclick={() => (session.welcomeBack = false)}>Carry on</button>
+          </section>
+        {/if}
+        <ol class="feed" aria-live="polite" aria-label="What happened">
+          {#each v.entries as e, i (e.seq)}
+            {#if i === 0 || v.entries[i - 1]!.day !== e.day}
+              <li class="daybreak" aria-hidden={i === 0 ? 'true' : undefined}>{dayName(e.day)}</li>
+            {/if}
+            <li class="entry {e.kind}">
+              {#if e.kind === 'choice'}
+                <time>{fmtClock(e.t)}</time> <span>{e.text}</span>
+              {:else}
+                {e.text}
+              {/if}
+            </li>
+          {/each}
+        </ol>
+      </div>
+    </div>
+  {/snippet}
+</Workspace>
 
 <style>
   .scene {
@@ -211,6 +232,15 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  @media (min-width: 861px) {
+    .scene .backdrop {
+      height: clamp(12rem, 35vh, 25rem);
+    }
+    .story {
+      width: 100%;
+      max-width: 54rem;
+    }
   }
   /* ---- the place's picture (T-806), with its name on it ---- */
   .backdrop {
@@ -230,6 +260,40 @@
     object-fit: cover;
     display: block;
   }
+  .backdrop img.dim {
+    filter: brightness(0.58) saturate(0.78);
+  }
+  .moment-art {
+    position: absolute;
+    inset: 0.4rem 10% 24% 30%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    pointer-events: none;
+  }
+  .moment-art .cast,
+  .moment-art .prop {
+    position: static;
+    width: auto;
+    max-width: 50%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .moment-art .cast {
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 50%;
+    border: 3px solid #efd9af;
+    box-shadow: 0 3px 10px #28242099;
+  }
+  .cast-word {
+    background: var(--asphalt);
+    color: var(--paper);
+    padding: 0.45rem;
+    border-radius: 0.5rem;
+  }
+
   .overlay {
     position: absolute;
     left: 0;

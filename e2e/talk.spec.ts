@@ -90,7 +90,7 @@ test('with the AI server down, the conversation still works with written lines a
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('.lines li')).toHaveCount(1);
   await expect(dialog.locator('.note').first()).toHaveText('written line');
-  await expect(dialog).toContainText("Can't reach the AI server");
+  await expect(dialog).not.toContainText("Can't reach the AI server");
   await dialog.getByLabel('Say something').fill('Sorry, I think I was rude earlier.');
   await dialog.getByLabel('Say something').press('Enter');
   await expect(dialog.locator('.lines li')).toHaveCount(3);

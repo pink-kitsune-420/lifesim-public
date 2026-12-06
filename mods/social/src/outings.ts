@@ -194,8 +194,53 @@ export const DATE_STORY: StoryletDef = {
   },
 };
 
+// A short café visit can happen before a friendship grows into a longer outing.
+const checkers: StoryChoice = {
+  id: 'game',
+  label: 'Play a quick game of checkers',
+  minutes: 5,
+  available: together,
+  choose: (c) => {
+    c.game.addStats(me(c), { 'need.fun': 4, 'need.social': 2 });
+    return { next: 'board', vars: { activity: 'game' } };
+  },
+};
+const returnToDay: StoryChoice = { id: 'leave', label: 'Get back to your day', fallback: true, choose: () => ({}) };
+export const CAFE_BREAK: StoryletDef = {
+  id: 'social.cafe-break',
+  title: 'A café break with {name}',
+  illustration: 'companions',
+  steps: {
+    start: {
+      text: 'There is time for a short break. {Name} pulls up a chair.',
+      choices: [
+        {
+          id: 'coffee',
+          label: 'Share a coffee (€3)',
+          minutes: 5,
+          available: (c) => (c.game.stat(me(c), MONEY) < 3 ? "You can't spare €3." : together(c)),
+          choose: (c) => {
+            addStatsPaying(
+              c.game,
+              me(c),
+              { [MONEY]: -3, 'need.energy': 3, 'need.social': 2 },
+              { with: c.game.place(c.actor.location).name, category: 'going out', note: 'Coffee' },
+            );
+            return { next: 'cups', vars: { activity: 'coffee' } };
+          },
+        },
+        checkers,
+        returnToDay,
+      ],
+    },
+    cups: { text: 'The cups warm your hands. {Name} sets a small checkerboard beside the saucers.', choices: [checkers, returnToDay] },
+    board: { text: 'A red checker hops across the board. {Name} waits to see your next move.', choices: [returnToDay] },
+  },
+};
+
 export const HANG_OUT_STORY: StoryletDef = {
   id: 'social.hang-out',
+  illustration: 'companions',
   title: (c) => `Time with ${c.vars.name}`,
   steps: {
     start: {
@@ -213,7 +258,7 @@ export const HANG_OUT_STORY: StoryletDef = {
               { [MONEY]: -3, 'need.energy': 6, 'need.fun': 5, 'need.social': 8 },
               { with: c.game.place(c.game.player.location).name, category: 'going out', note: 'Coffee' },
             );
-            return { text: c.game.text('social.hang-out.coffee', c.vars), ...toMiddle({ bonus: plus(c, 'bonus', 0.05) }) };
+            return { text: c.game.text('social.hang-out.coffee', c.vars), ...toMiddle({ activity: 'coffee', bonus: plus(c, 'bonus', 0.05) }) };
           },
         },
         {
@@ -225,7 +270,7 @@ export const HANG_OUT_STORY: StoryletDef = {
             c.game.addStats(me(c), { 'need.fun': 12, 'need.social': 6 });
             // Competitive: closer if it goes well, a little prickly otherwise.
             c.game.relate(npc(c), me(c), { [AXES.familiarity]: 2, [AXES.tension]: 1 });
-            return { text: c.game.text('social.hang-out.game', c.vars), ...toMiddle({ bonus: plus(c, 'bonus', 0.03) }) };
+            return { text: c.game.text('social.hang-out.game', c.vars), ...toMiddle({ activity: 'game', bonus: plus(c, 'bonus', 0.03) }) };
           },
         },
         {
@@ -237,7 +282,7 @@ export const HANG_OUT_STORY: StoryletDef = {
           choose: (c) => {
             c.game.addStats(me(c), { 'need.fun': 4, 'need.social': 12 });
             c.game.relate(npc(c), me(c), { [AXES.familiarity]: 3 });
-            return { text: c.game.text('social.hang-out.talk', c.vars), ...toMiddle({ bonus: plus(c, 'bonus', 0) }) };
+            return { text: c.game.text('social.hang-out.talk', c.vars), ...toMiddle({ activity: 'talk', bonus: plus(c, 'bonus', 0) }) };
           },
         },
       ],

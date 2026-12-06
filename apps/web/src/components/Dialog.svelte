@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ui } from '../lib/ui.svelte';
   import { SLOTS } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import SlotPanel from './SlotPanel.svelte';
@@ -20,24 +21,90 @@
     ),
   );
 
-  let box = $state<HTMLElement | null>(null);
-  // Keep the newest line in view and the text box focused after each reply.
-  $effect(() => {
-    session.version;
-    if (!box) return;
-    queueMicrotask(() => {
-      box!.scrollTop = box!.scrollHeight;
-      // A card scrolls its lines, not itself: its choices stay put.
-      for (const el of box!.querySelectorAll<HTMLElement>('.lines')) el.scrollTop = el.scrollHeight;
-      const input = box!.querySelector<HTMLInputElement>('input[type=text]:not(:disabled)');
-      if (input && !session.game?.pending && !box!.contains(document.activeElement)) input.focus();
-    });
-  });
+  function follow(node: HTMLElement) {
+    const lines = node.querySelector<HTMLElement>('.lines');
+    if (!lines) return;
+    let following = true;
+    const onScroll = () => {
+      following = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 4;
+    };
+    const scroll = () => {
+      if (following) lines.scrollTop = lines.scrollHeight;
+    };
+    const observer = new MutationObserver(scroll);
+    observer.observe(lines, { childList: true, subtree: true, characterData: true });
+    lines.addEventListener('scroll', onScroll);
+    scroll();
+    return {
+      destroy() {
+        observer.disconnect();
+        lines.removeEventListener('scroll', onScroll);
+      },
+    };
+  }
+
+  function focusDialog(node: HTMLElement) {
+    const viewport = window.visualViewport;
+    const size = () => {
+      node.parentElement?.style.setProperty('--visible-height', (viewport?.height ?? innerHeight) + 'px');
+      node.parentElement?.style.setProperty('--visible-top', (viewport?.offsetTop ?? 0) + 'px');
+    };
+    size();
+    viewport?.addEventListener('resize', size);
+    viewport?.addEventListener('scroll', size);
+    const original = document.activeElement;
+    const speaker = node.querySelector<HTMLElement>('[data-speaker]')?.dataset.speaker;
+    const enter = () => node.focus({ preventScroll: true });
+    const contain = (e: FocusEvent) => {
+      if (ui.pop?.kind === 'layout' || ui.pop?.kind === 'keys') return;
+      if (!node.contains(e.target as Node)) enter();
+    };
+    const tab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const buttons = Array.from(node.querySelectorAll<HTMLElement>('button:enabled,input:enabled,summary,[tabindex="0"]')).filter((el) =>
+        el.checkVisibility(),
+      );
+      const first = buttons[0],
+        last = buttons.at(-1);
+      if (
+        !first ||
+        (e.shiftKey && (document.activeElement === node || document.activeElement === first)) ||
+        (!e.shiftKey && document.activeElement === last)
+      ) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
+    };
+    enter();
+    document.addEventListener('focusin', contain);
+    node.addEventListener('keydown', tab);
+    return {
+      destroy() {
+        viewport?.removeEventListener('resize', size);
+        viewport?.removeEventListener('scroll', size);
+        document.removeEventListener('focusin', contain);
+        node.removeEventListener('keydown', tab);
+        const opener = original instanceof HTMLElement && original.isConnected && original !== document.body ? original : null;
+        const face = speaker ? document.querySelector<HTMLElement>('[data-character="' + CSS.escape(speaker) + '"]') : null;
+        queueMicrotask(() => (opener ?? face ?? document.querySelector<HTMLElement>('.dock .act'))?.focus({ preventScroll: true }));
+      },
+    };
+  }
 </script>
 
 {#if panels.length}
   <div class="backdrop" class:card>
-    <div class="dialog scroll" class:card role="dialog" aria-modal="true" aria-label={panels[0]!.title ?? 'Dialog'} bind:this={box}>
+    <div
+      class="dialog scroll"
+      class:card
+      role="dialog"
+      aria-modal="true"
+      aria-label={panels[0]!.title ?? 'Dialog'}
+      tabindex="-1"
+      use:focusDialog
+      use:follow
+    >
+      {#if card}<button class="card-layout" onclick={(e) => ui.open('layout', e.currentTarget)}>Layout</button>{/if}
       {#each panels as p, i (p.id)}
         <SlotPanel panel={p} heading="h2" keys={card ? 1 + offsets[i]! : undefined} />
       {/each}
@@ -55,6 +122,19 @@
     padding: 1rem;
     /* Above the pause screen too: something done from it can open a conversation. */
     z-index: 45;
+  }
+  .backdrop:not(.card) {
+    top: var(--visible-top, 0px);
+    bottom: auto;
+    height: var(--visible-height, 100dvh);
+  }
+  .card-layout {
+    align-self: flex-end;
+    background: transparent;
+    color: var(--muted);
+    border: 0;
+    font-size: var(--t-xs);
+    text-decoration: underline;
   }
   .dialog {
     width: min(42rem, 100%);
@@ -127,6 +207,50 @@
       height: 100%;
       border-radius: 0;
       padding: 1rem;
+    }
+  }
+  .dialog:has(:global(.replies)) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    height: min(43rem, calc(var(--visible-height, 100dvh) - 2rem));
+  }
+  .dialog :global(.panel:has(.replies)) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+    flex: 1;
+    margin: 0;
+  }
+  .dialog :global(.panel:has(.replies) .person) {
+    position: static;
+    flex: none;
+    margin: 0;
+    padding: 0 0 0.6rem;
+  }
+  .dialog :global(.panel:has(.replies) .lines) {
+    flex: 1;
+    overflow: auto;
+    min-height: 0;
+    margin: 0.5rem 0;
+  }
+  .dialog :global(.replies) {
+    flex: 0 1 auto;
+    max-height: 47%;
+    overflow: auto;
+    border-top: 1px solid var(--line);
+    padding-top: 0.35rem;
+  }
+  .dialog :global(.replies summary) {
+    cursor: pointer;
+    padding: 0.45rem;
+  }
+  @media (max-width: 600px) {
+    .dialog:has(:global(.replies)) {
+      height: var(--visible-height, 100dvh);
+      max-height: var(--visible-height, 100dvh);
+      padding-bottom: max(1rem, env(safe-area-inset-bottom));
     }
   }
 </style>

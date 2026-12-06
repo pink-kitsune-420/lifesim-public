@@ -114,8 +114,16 @@ const ART_BIBLE: ArtBible = {
 export const town: ModDefinition = {
   id: 'town',
   name: 'Harrow Bay',
-  version: '0.1.1',
+  version: '0.1.2',
   migrations: [
+    {
+      to: '0.1.2',
+      describe: 'The harbour quay is open for a walk.',
+      run(world) {
+        const quay = PLACES.find((p) => p.id === 'harbour.quay')!;
+        world.places[quay.id] ??= structuredClone(quay);
+      },
+    },
     {
       to: '0.1.1',
       describe: 'Existing shops and cash machines accept their new payment methods.',
@@ -131,7 +139,7 @@ export const town: ModDefinition = {
       },
     },
   ],
-  description: 'A small fishing harbour: three parts of town, ten places, six residents, three jobs and a cottage by the boats.',
+  description: 'A small fishing harbour: three parts of town, eleven places, six residents, three jobs and a cottage by the boats.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0' },
   optional: { bank: '^0.1.0', weather: '^0.2.0', transport: '^0.1.0', scenes: '^0.1.0' },
   // Two settings define the same skills and shop items; pick one world at a time.

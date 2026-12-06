@@ -1,7 +1,7 @@
 // What is open on the play screen (M14): at most one small panel (Act, a person, the place, a need) and the pause
 // screen. Display state only: never saved with the world.
 
-export type PopKind = 'act' | 'person' | 'place' | 'need' | 'keys';
+export type PopKind = 'act' | 'person' | 'place' | 'need' | 'keys' | 'stats' | 'layout';
 
 export interface Anchor {
   top: number;

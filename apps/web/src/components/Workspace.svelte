@@ -1,0 +1,343 @@
+<script lang="ts">
+  import { type Snippet, tick } from 'svelte';
+  import { SLOTS, type LayoutPreset, type PanelPlacement } from '@lifesim/engine';
+  import { session } from '../lib/session.svelte';
+  import { workspace as ws } from '../lib/workspace.svelte';
+  import { ui } from '../lib/ui.svelte';
+  import SlotPanel from './SlotPanel.svelte';
+  import Stats from './Stats.svelte';
+  import Pop from './Pop.svelte';
+  let { scene, people }: { scene: Snippet; people: Snippet } = $props();
+  const mods = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    return g.panels(SLOTS.workspace, { viewer: g.player.id });
+  });
+  const titles = $derived(
+    new Map([
+      ['life.scene', 'Scene'],
+      ['life.people', 'People'],
+      ['life.stats', 'Stats'],
+      ...mods.map((p) => [p.id, p.title ?? p.id] as [string, string]),
+    ]),
+  );
+  const ids = $derived([...titles.keys()]);
+  const panels = $derived(ws.list(ids));
+  const presets = $derived.by(() => {
+    session.version;
+    return (
+      session
+        .game!.content.customRegistry<LayoutPreset>('layout-presets')
+        ?.all()
+        .filter((p) => p.version === 1 && Array.isArray(p.panels)) ?? []
+    );
+  });
+  const opened = $derived(panels.filter((p) => p.open));
+  const compact = $derived(ui.narrow && opened.map((p) => p.id).join(',') === 'life.scene,life.people');
+  const reading = $derived(
+    !ui.narrow && opened[0]?.id === 'life.scene' && opened[1]?.id === 'life.people' && opened.length <= 3 && opened.every((p) => !p.floating),
+  );
+  let name = $state(''),
+    selected = $state('life.scene'),
+    area: HTMLElement;
+  const current = $derived(panels.find((p) => p.id === selected) ?? panels[0]!);
+  function restoreFocus() {
+    tick().then(() => document.querySelector<HTMLElement>('.status-control[aria-expanded]')?.focus());
+  }
+  let moved = false;
+  function drag(e: PointerEvent, p: PanelPlacement, resize = false) {
+    if (e.button !== 0 || ui.narrow) return;
+    const target = e.currentTarget as HTMLElement,
+      bounds = area.getBoundingClientRect(),
+      sx = e.clientX,
+      sy = e.clientY;
+    moved = false;
+    target.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      const x = ((ev.clientX - sx) * 100) / bounds.width,
+        y = ((ev.clientY - sy) * 100) / bounds.height;
+      moved ||= Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 4;
+      ws.update(p.id, resize ? { width: p.width + x, height: p.height + y } : { x: p.x + x, y: p.y + y });
+    };
+    const end = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('lostpointercapture', end);
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('lostpointercapture', end);
+  }
+  function adjust(key: 'x' | 'y' | 'width' | 'height', d: number) {
+    ws.update(current.id, { [key]: current[key] + d });
+  }
+</script>
+
+<div class="workspace" class:compact class:reading class:narrow={ui.narrow} bind:this={area}>
+  {#each opened as p (p.id)}
+    <section
+      class="window"
+      class:room={p.id === 'life.scene'}
+      class:residents={p.id === 'life.people'}
+      class:floating={!ui.narrow && p.floating}
+      data-window={p.id}
+      aria-label={titles.get(p.id) + ' panel'}
+      style:--x={p.x + '%'}
+      style:--y={p.y + '%'}
+      style:--w={p.width + '%'}
+      style:--h={p.height + '%'}
+    >
+      {#if !compact}
+        <header class="window-head">
+          {#if !ui.narrow && p.floating}<button
+              class="handle"
+              title="Drag to move or use Layout controls"
+              onpointerdown={(e) => drag(e, p)}
+              onclick={(e) => {
+                if (moved) {
+                  moved = false;
+                  return;
+                }
+                selected = p.id;
+                ui.open('layout', e.currentTarget);
+              }}
+            >
+              {titles.get(p.id)}
+            </button>
+          {:else}<h2>{titles.get(p.id)}</h2>{/if}
+          <button
+            aria-label={'Collapse ' + titles.get(p.id)}
+            onclick={() => {
+              ws.update(p.id, { open: false });
+              if (p.id === 'life.stats') restoreFocus();
+              else document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
+            }}
+          >
+            −
+          </button>
+        </header>{/if}
+      {#if p.id === 'life.scene'}{@render scene()}
+      {:else if p.id === 'life.people'}{@render people()}
+      {:else if p.id === 'life.stats'}<div class="body"><Stats /></div>
+      {:else}{@const mod = mods.find((m) => m.id === p.id)}{#if mod}<div class="body"><SlotPanel panel={mod} /></div>{/if}{/if}
+      {#if !ui.narrow && p.floating}<button
+          class="resize"
+          aria-label={'Resize ' + titles.get(p.id)}
+          onpointerdown={(e) => drag(e, p, true)}
+          onclick={(e) => {
+            if (moved) {
+              moved = false;
+              return;
+            }
+            selected = p.id;
+            ui.open('layout', e.currentTarget);
+          }}
+        >
+          ↘
+        </button>{/if}
+    </section>
+  {/each}
+</div>
+{#if ui.pop?.kind === 'stats'}<Pop title="Stats"><Stats /></Pop>{/if}
+{#if ui.pop?.kind === 'layout'}
+  <Pop title="Layout" wide>
+    <div class="editor">
+      <label>
+        Preset <select
+          value=""
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            if (v === 'default') ws.restore();
+            else if (v === 'stats') ws.statsFirst();
+            else if (v.startsWith('user:')) ws.apply(ws.data.saved[v.slice(5)]);
+            else {
+              const p = presets.find((p) => p.id === v);
+              if (p) ws.apply(p.panels);
+            }
+            e.currentTarget.value = '';
+          }}
+        >
+          <option disabled value="">Choose a layout</option><option value="default">Default</option><option value="stats">Stats focused</option>
+          {#each presets as p}<option value={p.id}>{p.label}</option>{/each}{#each Object.keys(ws.data.saved) as n}<option value={'user:' + n}>
+              {n}
+            </option>{/each}
+        </select>
+      </label>
+      <div>
+        <label>
+          Panel <select bind:value={selected}>
+            {#each panels as p}<option value={p.id}>{titles.get(p.id)}</option>{/each}
+          </select>
+        </label>
+      </div>
+      <div class="tools">
+        <button onclick={() => ws.update(current.id, { open: !current.open })}>
+          {current.open ? 'Collapse' : 'Reopen'}
+          {titles.get(current.id)}
+        </button>
+        <button onclick={() => ws.move(current.id, -1, ids)}>Earlier</button><button onclick={() => ws.move(current.id, 1, ids)}>Later</button>
+        {#if !ui.narrow}<button onclick={() => ws.update(current.id, { floating: !current.floating, open: true })}>
+            {current.floating ? 'Dock' : 'Float'}
+            {titles.get(current.id)}
+          </button>{/if}
+      </div>
+      {#if !ui.narrow && current.floating}<div class="tools">
+          {#each [['Left', 'x', -5], ['Right', 'x', 5], ['Up', 'y', -5], ['Down', 'y', 5], ['Wider', 'width', 5], ['Narrower', 'width', -5], ['Taller', 'height', 5], ['Shorter', 'height', -5]] as a}<button
+              onclick={() => adjust(a[1] as 'x' | 'y' | 'width' | 'height', Number(a[2]))}
+            >
+              {a[0]}
+            </button>{/each}
+        </div>{/if}
+      <div class="tools">
+        {#if !ui.narrow}<button onclick={() => ws.pack(ids)}>Pack windows</button>{/if}<button onclick={() => ws.restore()}>Restore defaults</button>
+      </div>
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          ws.save(name);
+          name = '';
+        }}
+      >
+        <label>Personal layout name <input bind:value={name} maxlength="60" /></label><button disabled={!name.trim()}>Save layout</button>
+      </form>
+    </div>
+  </Pop>
+{/if}
+
+<style>
+  .workspace {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    gap: 1px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .window {
+    background: var(--asphalt);
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+  }
+  .window.room {
+    flex: 2.6;
+  }
+  .reading {
+    display: grid;
+    grid-template-columns: minmax(0, 2.15fr) minmax(15rem, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .reading .room {
+    grid-row: 1/3;
+  }
+  .reading .residents:last-child {
+    grid-row: 1/3;
+  }
+  .window-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.85rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .window-head h2,
+  .handle {
+    margin: 0;
+    font-size: var(--t-sm);
+    font-family: var(--ui);
+  }
+  .window-head button,
+  .resize {
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: 0.35rem;
+    color: var(--paper);
+    min-width: 2rem;
+    min-height: 2rem;
+  }
+  .body {
+    overflow: auto;
+    padding: 1rem;
+  }
+  .window.floating {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: var(--w);
+    height: var(--h);
+    z-index: 2;
+    border: 1px solid var(--muted);
+    border-radius: 0.5rem;
+    box-shadow: 0 6px 20px #0006;
+  }
+  .floating:focus-within {
+    z-index: 3;
+  }
+  .handle {
+    touch-action: none;
+    cursor: move;
+    flex: 1;
+    text-align: left;
+  }
+  .resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+  .narrow {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .narrow:not(.compact) .window {
+    flex: none;
+    max-height: 68%;
+    min-height: 4rem;
+  }
+  .narrow:not(.compact) .room {
+    min-height: min(22rem, 66%);
+  }
+  .compact {
+    display: flex;
+    gap: 0;
+    background: var(--asphalt);
+  }
+  .compact .window,
+  .compact :global(.scene) {
+    display: contents;
+  }
+  .compact :global(figure.backdrop) {
+    order: 0;
+  }
+  .compact :global(.people) {
+    order: 1;
+  }
+  .compact :global(.story) {
+    order: 2;
+  }
+  .editor {
+    display: grid;
+    gap: 0.9rem;
+  }
+  .tools,
+  .editor form {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+  .editor :is(input, select, button) {
+    max-width: 100%;
+    padding: 0.4rem 0.6rem;
+    min-height: 2.5rem;
+    border: 1px solid var(--line);
+    border-radius: 0.4rem;
+    background: var(--raised);
+    color: var(--paper);
+  }
+</style>

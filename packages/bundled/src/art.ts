@@ -57,7 +57,7 @@ export function queueArt(game: Game): number {
   let n = 0;
   for (const d of game.content.art.all()) {
     if (!d.status?.().canDraw) continue;
-    const mine = order.filter((i) => i.by === d.id && !d.url?.(i.key));
+    const mine = order.filter((i) => i.by === d.id && i.kind !== 'moment' && !d.url?.(i.key));
     d.queue?.(
       mine.filter((i) => now.has(i.key)),
       true,
@@ -281,7 +281,8 @@ export async function importPack(game: Game, pack: ArtPack): Promise<{ added: nu
   let added = 0;
   const used = new Set<string>();
   for (const item of artOf(game)) {
-    const pic = byLook.get(lookOf(item.request as ImageRequest));
+    const pic =
+      byLook.get(lookOf(item.request as ImageRequest)) ?? (item.previousRequest && byLook.get(lookOf(item.previousRequest as ImageRequest)));
     const def = artDef(game, item.by);
     if (!pic || !def?.put) continue;
     await def.put(item, pic.url);

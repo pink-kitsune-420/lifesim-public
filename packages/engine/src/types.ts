@@ -32,6 +32,7 @@ export interface Place {
   name: string;
   district: Id;
   kind: string;
+  viewpoint?: 'interior' | 'exterior' | 'mixed';
   /** What the place affords. Actions check tags, never place ids, so content packs stay swappable. */
   tags: string[];
   description: string;

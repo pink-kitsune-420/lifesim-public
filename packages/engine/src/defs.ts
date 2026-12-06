@@ -195,6 +195,8 @@ export interface ArtRequest {
 
 /** One picture a world or a save needs (T-1501). */
 export interface ArtItem {
+  /** Earlier rendering of this same place, for existing art packs. */
+  previousRequest?: ArtItem['request'];
   key: string;
   /** What it is of: a place (`subject` = place id), a person (`subject` = character id) or a moment in a story (T-1605). */
   kind: 'place' | 'person' | 'moment';

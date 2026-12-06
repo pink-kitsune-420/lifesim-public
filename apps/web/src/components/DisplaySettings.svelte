@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { session } from '../lib/session.svelte';
   import { applyDisplay, loadDisplay, saveDisplay, type Display } from '../lib/display';
 
   // T-1802: text size, contrast and motion, for every game in this browser; a change shows at once.
@@ -11,6 +12,14 @@
 </script>
 
 <div class="display">
+  <label>
+    <span>Artwork</span><select
+      value={session.hidePictures ? 'hidden' : 'show'}
+      onchange={(e) => session.setPicturesHidden(e.currentTarget.value === 'hidden')}
+    >
+      <option value="show">Show available pictures</option><option value="hidden">Hide pictures</option>
+    </select>
+  </label>
   <label>
     <span>Text size</span>
     <select value={d.text} onchange={(e) => set('text', e.currentTarget.value as Display['text'])}>

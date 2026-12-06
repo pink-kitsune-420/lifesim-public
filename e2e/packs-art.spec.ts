@@ -37,7 +37,7 @@ test('an art pack, saved in one game and imported in another with no picture ser
   await page2.route('http://127.0.0.1:8188/**', (r) => r.abort('connectionrefused'));
   await fresh(page2, ['scenes', 'portraits']);
   await page2.getByRole('button', { name: 'Start a new life' }).click();
-  await expect(scenePicture(page2)).toHaveAttribute('src', /^data:image\/svg/);
+  await expect(scenePicture(page2)).toHaveAttribute('src', process.env.LIFESIM_HOSTED ? /world-art\/lifesim-room-flat\.webp$/ : /^data:image\/svg/);
   pause = await openPictures(page2);
   await expect(pause.getByRole('progressbar', { name: 'Pictures made' })).toHaveAttribute('aria-valuenow', '0');
   await pause.locator('input[type=file]').setInputFiles(file);

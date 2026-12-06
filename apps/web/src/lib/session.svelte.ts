@@ -86,6 +86,15 @@ class Session {
   /** Just loaded a save: show the "Previously" card (mods fill SLOTS.previously) until the player carries on. */
   welcomeBack = $state(false);
   /** Show needs, mood and feelings as numbers too (T-1202); words only by default. */
+  hidePictures = $state(readFlag('lifesim.hidePictures.v1'));
+  setPicturesHidden(hidden: boolean) {
+    this.hidePictures = hidden;
+    try {
+      localStorage.setItem('lifesim.hidePictures.v1', hidden ? '1' : '0');
+    } catch {
+      /* session only */
+    }
+  }
   showNumbers = $state(readFlag(NUMBERS_KEY));
   setShowNumbers(on: boolean) {
     this.showNumbers = on;

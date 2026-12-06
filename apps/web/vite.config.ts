@@ -2,9 +2,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 
-const gallery = new URL('./public/world-art/manifest.json', import.meta.url);
+const publicDir = process.env.LIFESIM_PUBLIC_DIR;
+const gallery = publicDir ? publicDir + '/world-art/manifest.json' : new URL('./public/world-art/manifest.json', import.meta.url);
 
 export default defineConfig({
+  publicDir,
   define: { __HOSTED_ART__: existsSync(gallery) ? JSON.stringify(JSON.parse(readFileSync(gallery, 'utf8'))) : 'null' },
   plugins: [
     svelte(),

@@ -162,6 +162,17 @@ describe('promises', () => {
     expect(opt(g, 'social.borrow')!.reason).toMatch(/trust/i);
   });
 
+  it('keeps help started before its deadline even when the work ends later', () => {
+    const g = park();
+    g.emit('promise.make', {
+      promise: { id: 'test.help', kind: 'help', by: 'player', to: 'mara', made: g.world.time, due: g.world.time + 5, status: 'open' },
+    });
+    const help = opt(g, 'social.help')!;
+    expect(g.perform(help.key).ok).toBe(true);
+    expect(promisesOf(g, 'player', 'all')[0]!.status).toBe('kept');
+    expect(g.memoriesOf('mara', 'player').filter((m) => m.kind === 'promise-broken')).toHaveLength(0);
+  });
+
   it('offering help: kept by spending time helping before the deadline', () => {
     for (let seed = 1; seed < 40; seed++) {
       const g = park(seed);

@@ -64,10 +64,12 @@ export const DEFAULT_MODS = [
   'ai-dialogue',
 ];
 export { checkModel, providerFor, setProvider, type ModelCheck } from '@lifesim/mod-ai';
+export { activeStory, storylets } from '@lifesim/mod-story';
 export * from './worlds';
 export * from './packs';
 export * from './sim';
 export * from './zip';
 export * from './check-pack';
 export * from './art';
+export { indoorPainting, painting } from '@lifesim/mod-scenes';
 export { moment as sceneMoment } from '@lifesim/mod-scenes';

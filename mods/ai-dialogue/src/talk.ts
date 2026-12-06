@@ -947,11 +947,6 @@ function renderDialog(game: Game, ctx: { viewer: Id }): Panel | null {
       })),
     },
   ];
-  const provider = providerFor(game.content);
-  if (provider?.status.state === 'down')
-    blocks.push({ type: 'text', text: `${provider.status.message} Using written lines for now.`, tone: 'muted' });
-  // A model too slow for a conversation (T-1702): why lines are written ones.
-  else if (provider?.status.slow !== undefined) blocks.push({ type: 'text', text: provider.status.message, tone: 'muted' });
   // Their latest suggestion, while it is still possible.
   const offer = [...talk.lines].reverse().find((l) => l.by === npc)?.offer;
   const offered = offer && game.options(ctx.viewer).find((o) => o.key === offer.key && o.enabled);
@@ -976,7 +971,14 @@ function renderDialog(game: Game, ctx: { viewer: Id }): Panel | null {
     ...opts.filter((o) => o.actionId === 'talk.flirt'),
     ...opts.filter((o) => o.actionId === 'talk.leave'),
   ];
-  blocks.push({ type: 'actions', label: 'Or', actions: buttons.map(btn) });
+  blocks.push({
+    type: 'actions',
+    label: 'Replies',
+    actions: buttons.map(btn),
+    secondary: buttons
+      .filter((o) => !['talk.leave', 'talk.say'].includes(o.actionId) || (o.actionId === 'talk.say' && o.variant !== 'ask'))
+      .map((o) => o.key),
+  });
   // The suggestions request isn't them thinking: the line is already there.
   const waiting =
     game.pending?.target === npc && game.pending.actionId.startsWith('talk.') && game.pending.actionId !== 'talk.suggest'
