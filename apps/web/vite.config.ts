@@ -1,0 +1,20 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { defineConfig } from 'vite';
+
+const gallery = new URL('./public/world-art/manifest.json', import.meta.url);
+
+export default defineConfig({
+  define: { __HOSTED_ART__: existsSync(gallery) ? JSON.stringify(JSON.parse(readFileSync(gallery, 'utf8'))) : 'null' },
+  plugins: [
+    svelte(),
+    {
+      name: 'distribution-notices',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'licenses/lifesim.txt', source: readFileSync(new URL('../../LICENSE', import.meta.url), 'utf8') });
+      },
+    },
+  ],
+  build: { license: { fileName: 'licenses/dependencies.md' } },
+  server: { port: 5178 },
+});

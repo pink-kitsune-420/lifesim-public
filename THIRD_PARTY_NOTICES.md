@@ -1,0 +1,21 @@
+# Third-party notices
+
+LifeSim's own code is MIT licensed (see `LICENSE`).
+
+LifeSim bundles or builds with:
+
+| Component | License | Notes |
+|---|---|---|
+| Atkinson Hyperlegible (via `@fontsource/atkinson-hyperlegible`) | SIL Open Font License 1.1 | UI typeface, bundled in the web build. Font by the Braille Institute. |
+| Literata (via `@fontsource-variable/literata`) | SIL Open Font License 1.1 | Story typeface, bundled in the web build. Font by TypeTogether for Google. |
+| Svelte, Vite, Vitest, TypeScript, Prettier, tsx | MIT / Apache-2.0 | Build and test tooling. |
+| Playwright, svelte-check | Apache-2.0 / MIT | Browser tests and Svelte type checks; not shipped. |
+| Tauri and its Rust crates (desktop app only) | MIT / Apache-2.0, plus Unicode-3.0, Zlib, BSD-3-Clause, ISC | The native window and its webview bindings. `npm run licenses` lists and checks all of them. |
+| cssparser, selectors, dtoa-short, option-ext (desktop app only) | MPL-2.0 | Compiled unmodified into the desktop binary; sources on crates.io. File-level copyleft, no effect on our code. |
+| webpki-roots (desktop app only) | CDLA-Permissive-2.0 ([text](https://cdla.dev/permissive-2-0/)) | Mozilla's list of trusted certificate authorities, used when phone access relays AI requests to an HTTPS endpoint. |
+| uqr | MIT | QR codes for phone pairing. |
+| lightningcss | MPL-2.0 | Build-time CSS tool used by Vite; not shipped in the game. |
+
+The web build includes the project license in `licenses/lifesim.txt`. Vite collects the bundled dependencies’ licenses, including both fonts’ original copyrights and OFL texts, in `licenses/dependencies.md` under `apps/web/dist/`. Keep this directory with the web assets when redistributing them. The two Fontsource packages retain their own licenses.
+
+The optional illustrated city pack, user-supplied reference images, and model weights are outside this source release. Check the applicable permissions separately before distributing any of those materials or a native binary.

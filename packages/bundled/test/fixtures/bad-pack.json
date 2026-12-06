@@ -1,0 +1,53 @@
+{
+  "format": "lifesim-pack",
+  "id": "bad",
+  "name": "A pack with one of every mistake",
+  "version": "0.1.0",
+  "requires": { "city": "^0.7.0" },
+  "items": [
+    { "id": "bad.cake", "label": "Cake", "price": 3, "tags": ["served", "sold:bakery"], "effects": { "stats": { "need.fud": 10 } } },
+    { "id": "bad.bun", "label": "Bun", "price": 2, "tags": ["snak", "sold:corner"] }
+  ],
+  "places": [
+    { "id": "bad.bakery", "name": "Bakery", "district": "oldtown", "kind": "shop", "tags": ["shop:bakery", "cafee"], "description": "" },
+    { "id": "bad.island", "name": "Island", "district": "atlantis", "kind": "park", "tags": ["park"], "description": "" },
+    { "id": "bad.cellar", "name": "Cellar", "district": "oldtown", "kind": "room", "tags": [], "public": false, "description": "" },
+    {
+      "id": "bad.shut",
+      "name": "Shut shop",
+      "district": "oldtown",
+      "kind": "shop",
+      "tags": ["shop:nothing"],
+      "hours": { "open": "09:00", "close": "09:00" },
+      "description": ""
+    }
+  ],
+  "people": [
+    {
+      "id": "bad.baker",
+      "name": "Baker",
+      "descriptor": "a baker",
+      "pronouns": "he",
+      "age": 40,
+      "traits": ["friendley"],
+      "home": "bad.nowhere",
+      "routine": [
+        { "days": "weekdays", "from": "06:00", "to": "14:00", "at": "bad.bakery", "doing": "baking" },
+        { "days": ["mon"], "from": "12:00", "to": "15:00", "at": "oldtown.pub", "doing": "lunch" },
+        { "days": ["sun"], "from": "10:00", "to": "12:00", "at": "bad.moon", "doing": "nothing" },
+        { "days": ["sat"], "from": "05:00", "to": "07:00", "at": "oldtown.cafe", "doing": "an early shift", "busy": true }
+      ]
+    }
+  ],
+  "ties": [{ "a": "bad.baker", "b": "bad.ghost", "familiarity": 10, "affection": 10 }],
+  "jobs": [
+    {
+      "id": "bad.job",
+      "title": "Night baker",
+      "place": "bad.void",
+      "wage": 10,
+      "skill": "skill.baking",
+      "shifts": [{ "days": ["mon"], "from": "02:00", "to": "06:00" }]
+    }
+  ]
+}

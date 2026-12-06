@@ -1,0 +1,17 @@
+{
+  "name": "@lifesim/mod-narrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-ai": "*",
+    "@lifesim/mod-ai-dialogue": "*",
+    "@lifesim/mod-drama": "*",
+    "@lifesim/mod-story": "*"
+  },
+  "license": "MIT"
+}

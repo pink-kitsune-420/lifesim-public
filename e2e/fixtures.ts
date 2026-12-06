@@ -1,0 +1,185 @@
+import { test as base, expect, type Page, type Route } from '@playwright/test';
+
+// Every e2e page talks to a fake model server instead of a real one: deterministic, and CI has no GPU.
+// Tests can replace `fake.reply` to script what the "model" says. Like a schema-constrained server, it only sends
+// the fields the request's JSON schema has, so one script answers both line requests and suggestion requests.
+export interface FakeModel {
+  /** Return the assistant's message content for a chat request body. */
+  reply: (body: { messages: { role: string; content: string }[]; response_format?: unknown }) => string;
+  requests: unknown[];
+  /** When true, the server is "down" (connection refused). */
+  down: boolean;
+  /** A slow model (T-1701): every chat answer takes this many ms. */
+  delay: number;
+}
+
+export async function fakeModel(page: Page): Promise<FakeModel> {
+  const fake: FakeModel = {
+    reply: () =>
+      JSON.stringify({
+        say: 'Hello.',
+        tone: 'neutral',
+        intent: 'chat',
+        do: 'none',
+        wish: '',
+        heard: 'chat',
+        suggest: ['Hi!', 'How are you?', 'Nice day.'],
+        suggest_as: ['chat', 'ask', 'chat'],
+      }),
+    requests: [],
+    down: false,
+    delay: 0,
+  };
+  const handle = async (route: Route) => {
+    if (fake.down) return route.abort('connectionrefused');
+    const req = route.request();
+    if (req.url().endsWith('/models')) return route.fulfill({ json: { data: [{ id: 'fake-9b', status: { value: 'loaded' } }] } });
+    const body = req.postDataJSON();
+    fake.requests.push(body);
+    if (fake.delay) {
+      await new Promise((r) => setTimeout(r, fake.delay));
+      // The page may have given up on it meanwhile.
+      return route
+        .fulfill({
+          json: {
+            model: 'fake-9b',
+            choices: [{ message: { content: constrained(fake.reply(body), body) }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 100, completion_tokens: 20 },
+          },
+        })
+        .catch(() => undefined);
+    }
+    return route.fulfill({
+      json: {
+        model: 'fake-9b',
+        choices: [{ message: { content: constrained(fake.reply(body), body) }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 100, completion_tokens: 20 },
+      },
+    });
+  };
+  // LIVE_AI=1: talk to the real local model server instead (a manual check, never in CI).
+  if (!process.env.LIVE_AI) await page.route('http://127.0.0.1:8080/v1/**', handle);
+  await page.route('http://127.0.0.1:9/v1/**', (route) => route.abort('connectionrefused'));
+  return fake;
+}
+
+/** Keep only the fields the request's schema has (as llama.cpp's grammar would); other replies pass unchanged. */
+function constrained(content: string, body: { response_format?: unknown }): string {
+  const props = (body.response_format as { json_schema?: { schema?: { properties?: object } } } | undefined)?.json_schema?.schema?.properties;
+  if (!props) return content;
+  try {
+    const json = JSON.parse(content) as Record<string, unknown>;
+    return JSON.stringify(Object.fromEntries(Object.entries(json).filter(([k]) => k in props)));
+  } catch {
+    return content;
+  }
+}
+
+export const test = base.extend<{ fake: FakeModel }>({
+  fake: [
+    async ({ page }, use) => {
+      await use(await fakeModel(page));
+    },
+    { auto: true },
+  ],
+});
+export { expect };
+
+/** Console errors a test should fail on (network refusals from a deliberately dead AI endpoint aside). */
+export function watchErrors(page: Page, allow: RegExp[] = []): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !allow.some((r) => r.test(m.text()))) errors.push(m.text());
+  });
+  return errors;
+}
+
+// ---- the play screen (M14) ----------------------------------------------------------------------------------------
+// Specs reach things through these helpers, so a change of layout changes them here only.
+
+/** The pause screen (its name comes from the setting: "Phone, paused"). */
+export const pauseScreen = (page: Page) => page.getByRole('dialog', { name: /, paused$/ });
+
+/** The pause screen, opened at a section by its id (me, goals, people, journal, money, jobs, settings). */
+export async function openView(page: Page, section: string) {
+  const pause = pauseScreen(page);
+  if (!(await pause.count())) await page.getByRole('button', { name: /\(pause screen\)/ }).click();
+  const back = pause.locator('.head .back');
+  if (await back.count()) await back.click();
+  await pause.locator(`[data-section="${section}"]`).click();
+  return pause;
+}
+
+/** Back from the pause screen to the scene. */
+export async function closeView(page: Page) {
+  const back = page.getByRole('button', { name: 'Back to the world' });
+  if (await back.count()) await back.click();
+}
+
+/** The Act panel, opened. */
+export async function openAct(page: Page) {
+  const pop = page.getByRole('dialog', { name: 'What do you do?' });
+  if (!(await pop.count())) await page.getByRole('button', { name: 'Act', exact: true }).click();
+  await expect(pop).toBeVisible();
+  return pop;
+}
+
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+interface TreeLeaf {
+  label: string;
+  full: string;
+  enabled: boolean;
+  trail: string[];
+}
+const treeOf = (page: Page) => page.evaluate(() => (globalThis as unknown as { lifesim: { tree(): TreeLeaf[] } }).lifesim.tree());
+
+/** Walk the Act tree down a path of branch labels (counts like "(3)" may be left out). */
+export async function actPath(page: Page, ...labels: string[]) {
+  const pop = await openAct(page);
+  const search = pop.getByRole('searchbox', { name: 'What do you do?' });
+  if (await search.inputValue()) await search.fill('');
+  const root = pop.getByRole('navigation', { name: 'Where you are in the menu' }).getByRole('button', { name: 'Act', exact: true });
+  if (await root.count()) await root.click();
+  for (const label of labels)
+    await pop
+      .getByRole('button', { name: new RegExp(`^${esc(label)}(?: \\(\\d+\\))?(?: |$)`) })
+      .first()
+      .click();
+  return pop;
+}
+
+/** Do something by its name: from the action bar when it is there, else by walking the Act tree to it. */
+export async function doOption(page: Page, name: RegExp) {
+  const now = page.getByRole('navigation', { name: 'What you do' }).getByRole('button', { name });
+  if (await now.count()) return now.first().click();
+  const leaves = await treeOf(page);
+  const leaf =
+    leaves.find((l) => l.enabled && (name.test(l.label) || name.test(l.full))) ?? leaves.find((l) => name.test(l.label) || name.test(l.full));
+  if (!leaf) throw new Error(`nothing in the Act tree matches ${name}`);
+  const pop = await actPath(page, ...leaf.trail);
+  await pop
+    .getByRole('button', { name: new RegExp(`^${esc(leaf.label)}`) })
+    .first()
+    .click();
+}
+
+/** Go to a place by its name: Act › Go › its area › the place. */
+export async function goTo(page: Page, place: string) {
+  const leaf = (await treeOf(page)).find((l) => l.trail[0] === 'Go' && l.trail.length === 2 && l.label === place);
+  if (!leaf) throw new Error(`no way to go to ${place} from here`);
+  const pop = await actPath(page, ...leaf.trail);
+  await pop
+    .getByRole('button', { name: new RegExp(`^${esc(place)}`) })
+    .first()
+    .click();
+}
+
+/** Click someone's face in the scene: their panel. */
+export async function person(page: Page, name: RegExp) {
+  await page.getByRole('region', { name: 'People here' }).getByRole('button', { name }).first().click();
+  const pop = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name }) });
+  await expect(pop).toBeVisible();
+  return pop;
+}

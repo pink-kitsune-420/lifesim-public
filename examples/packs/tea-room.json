@@ -1,0 +1,107 @@
+{
+  "format": "lifesim-pack",
+  "id": "tea-room",
+  "name": "The Copper Kettle Tea Room",
+  "version": "0.1.0",
+  "description": "A tea room in Old Town, its owner and her nephew, and a weekend job.",
+  "author": "lifesim example",
+  "requires": { "city": "^0.7.0" },
+  "actions": [
+    {
+      "id": "tea-room.dance",
+      "category": "Romance",
+      "label": "Ask {name} to dance",
+      "minutes": 10,
+      "outcome": "You and {name} share a slow dance."
+    }
+  ],
+  "items": [
+    {
+      "id": "tea-room.earl-grey",
+      "label": "Pot of Earl Grey",
+      "price": 3.4,
+      "tags": ["served", "sold:tea-room"],
+      "minutes": 25,
+      "effects": { "stats": { "need.energy": 4, "need.fun": 5 }, "condition": { "id": "caffeinated", "hours": 2 } }
+    },
+    {
+      "id": "tea-room.sponge",
+      "label": "Slice of sponge cake",
+      "price": 3.8,
+      "tags": ["served", "sold:tea-room"],
+      "minutes": 15,
+      "effects": { "stats": { "need.food": 18, "need.fun": 6 } }
+    }
+  ],
+  "texts": {
+    "served.tea-room.earl-grey": ["Bone china, a strainer, a little jug of milk. Time slows down a bit."],
+    "served.tea-room.sponge": ["Jam and cream in the middle, a dusting of sugar on top. Agnes watches you take the first bite."]
+  },
+  "places": [
+    {
+      "id": "tea-room.shop",
+      "name": "The Copper Kettle",
+      "district": "oldtown",
+      "kind": "cafe",
+      "tags": ["shop:tea-room", "cafe"],
+      "hours": { "open": "09:00", "close": "17:30", "days": ["tue", "wed", "thu", "fri", "sat", "sun"] },
+      "description": "Lace curtains, a copper kettle on every table and a cake stand that never seems to empty.",
+      "ambience": [{ "from": "15:00", "to": "17:00", "text": "Afternoon tea: the clink of spoons and quiet gossip." }]
+    }
+  ],
+  "people": [
+    {
+      "id": "tea-room.agnes",
+      "name": "Agnes Pell",
+      "descriptor": "a silver-haired woman with a cake slice in hand",
+      "pronouns": "she",
+      "age": 63,
+      "traits": ["friendly", "nosy"],
+      "home": "oldtown.homes",
+      "bio": "Owns The Copper Kettle.",
+      "money": { "income": 420, "rent": 0, "savings": 6000 },
+      "routine": [
+        {
+          "days": ["tue", "wed", "thu", "fri", "sat", "sun"],
+          "from": "08:30",
+          "to": "18:00",
+          "at": "tea-room.shop",
+          "doing": "pouring tea",
+          "busy": true
+        },
+        { "days": ["mon"], "from": "10:00", "to": "12:00", "at": "riverside.park", "doing": "feeding the ducks" }
+      ],
+      "facts": ["she has run the tea room for twenty-five years", "she bakes every cake herself, starting at five in the morning"],
+      "secrets": ["her knees are going and she doesn't know how much longer she can keep the place"]
+    },
+    {
+      "id": "tea-room.femi",
+      "name": "Femi Adeyemi",
+      "descriptor": "a young man in a waistcoat balancing three teapots",
+      "pronouns": "he",
+      "age": 26,
+      "traits": ["outgoing", "creative"],
+      "home": "riverside.homes",
+      "bio": "Agnes's nephew. Waits tables at The Copper Kettle.",
+      "money": { "income": 300, "rent": 140, "savings": 400 },
+      "routine": [
+        { "days": ["fri", "sat", "sun"], "from": "09:00", "to": "17:30", "at": "tea-room.shop", "doing": "waiting tables", "busy": true },
+        { "days": ["mon", "wed"], "from": "19:00", "to": "22:00", "at": "oldtown.pub", "doing": "at the quiz with friends" }
+      ],
+      "facts": ["he is training to be a pastry chef", "he plays the trumpet, badly, on Sunday nights"]
+    }
+  ],
+  "ties": [{ "a": "tea-room.agnes", "b": "tea-room.femi", "familiarity": 85, "affection": 70 }],
+  "jobs": [
+    {
+      "id": "tea-room.weekend-server",
+      "title": "Weekend server",
+      "place": "tea-room.shop",
+      "wage": 11.8,
+      "shifts": [{ "days": ["sat", "sun"], "from": "10:00", "to": "17:00" }],
+      "skill": "skill.service",
+      "hiring": 0.6,
+      "description": "Weekends only: tea, cake and remembering who takes sugar."
+    }
+  ]
+}

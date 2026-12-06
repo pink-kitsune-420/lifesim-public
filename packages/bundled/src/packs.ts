@@ -1,0 +1,428 @@
+// Data-only mod packs (T-801): a JSON file adds places, people, items, texts and jobs to a setting, no code and no
+// build step. `packToMod` checks a pack and turns it into an ordinary mod. Its places and people arrive through
+// events when a new game's player is created, so replays and saves work like any other mod's.
+import {
+  fill,
+  hm,
+  type Character,
+  type Game,
+  type Hours,
+  type ItemDef,
+  type ModDefinition,
+  type Place,
+  type Pronouns,
+  type RoutineBlock,
+} from '@lifesim/engine';
+import { MONEY, routineSpot, type Budget } from '@lifesim/mod-core-life';
+import { AXES } from '@lifesim/mod-social';
+import type { JobDef } from '@lifesim/mod-work';
+
+export const PACK_FORMAT = 'lifesim-pack';
+
+type Raw = Record<string, unknown>;
+export type PackResult = { ok: true; mod: ModDefinition; pack: Pack } | { ok: false; errors: string[] };
+
+/** A pack after checking: times in minutes, days as numbers. */
+export interface Pack {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  requires: Record<string, string>;
+  actions: { id: string; category: 'Social' | 'Romance'; label: string; minutes: number; outcome: string }[];
+  items: ItemDef[];
+  texts: Record<string, string[]>;
+  places: Place[];
+  people: PackPerson[];
+  ties: { a: string; b: string; familiarity: number; affection: number }[];
+  jobs: JobDef[];
+}
+
+export interface PackPerson {
+  id: string;
+  name: string;
+  descriptor: string;
+  pronouns: Pronouns;
+  age: number;
+  traits: string[];
+  home: string;
+  bio: string;
+  facts: string[];
+  secrets: string[];
+  money: { income: number; rent: number; savings: number };
+  routine: RoutineBlock[];
+}
+
+const DAY_NAMES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+/** Check a parsed JSON pack and build its mod. Every problem is reported, with where it is. */
+export function packToMod(json: unknown): PackResult {
+  const errors: string[] = [];
+  const err = (where: string, what: string) => errors.push(`${where}: ${what}`);
+  if (!isObj(json)) return { ok: false, errors: ['The file is not a JSON object.'] };
+  if (json.format !== PACK_FORMAT) err('format', `must be "${PACK_FORMAT}"`);
+  const id = str(json.id);
+  if (!id || !ID.test(id)) err('id', 'must be lowercase letters, digits and dashes, like "tea-room"');
+  const name = str(json.name) ?? '';
+  if (!name) err('name', 'is required');
+  const version = str(json.version) ?? '';
+  if (!SEMVER.test(version)) err('version', 'must look like 0.1.0');
+  const prefix = `${id}.`;
+  const ownId = (where: string, v: unknown): string => {
+    const s = str(v);
+    if (!s) err(where, 'needs an id');
+    else if (!s.startsWith(prefix) || !ID.test(s.slice(prefix.length).replace(/\./g, '-'))) err(where, `id "${s}" must start with "${prefix}"`);
+    return s ?? '';
+  };
+  const seen = new Set<string>();
+  const unique = (where: string, v: string) => {
+    if (seen.has(v)) err(where, `"${v}" is used twice`);
+    seen.add(v);
+  };
+
+  const requires: Record<string, string> = { 'core-life': '^0.3.0', social: '^0.2.0' };
+  if (json.requires !== undefined) {
+    if (!isObj(json.requires)) err('requires', 'must be an object like { "city": "^0.7.0" }');
+    else
+      for (const [k, v] of Object.entries(json.requires)) typeof v === 'string' ? (requires[k] = v) : err(`requires.${k}`, 'must be a version range');
+  }
+
+  const actions = list(json.actions, 'actions', err).map((raw, i): Pack['actions'][number] => {
+    const where = `actions[${i}]`;
+    const id = ownId(where, raw.id);
+    unique(where, id);
+    const label = str(raw.label);
+    const outcome = str(raw.outcome);
+    const minutes = num(raw.minutes, 1, 600);
+    if (!label) err(`${where}.label`, 'needs a label');
+    if (!outcome) err(`${where}.outcome`, 'needs an outcome');
+    if (!Number.isInteger(minutes)) err(`${where}.minutes`, 'must be a whole number from 1 to 600');
+    if (raw.category !== 'Social' && raw.category !== 'Romance') err(`${where}.category`, 'must be "Social" or "Romance"');
+    return { id, label: label ?? '', outcome: outcome ?? '', minutes: minutes ?? 0, category: raw.category === 'Romance' ? 'Romance' : 'Social' };
+  });
+
+  const items: ItemDef[] = list(json.items, 'items', err).map((raw, i) => {
+    const where = `items[${i}]`;
+    const item: ItemDef = { id: ownId(where, raw.id), label: str(raw.label) ?? '', tags: strings(raw.tags, `${where}.tags`, err) };
+    unique(where, item.id);
+    if (!item.label) err(where, 'needs a label');
+    if (raw.price !== undefined)
+      num(raw.price, 0, 100_000) !== undefined ? (item.price = raw.price as number) : err(`${where}.price`, 'must be a number ≥ 0');
+    if (raw.minutes !== undefined)
+      num(raw.minutes, 1, 600) !== undefined ? (item.minutes = raw.minutes as number) : err(`${where}.minutes`, 'must be 1–600');
+    if (typeof raw.description === 'string') item.description = raw.description;
+    if (raw.effects !== undefined) {
+      if (!isObj(raw.effects)) err(`${where}.effects`, 'must be an object');
+      else {
+        const e = raw.effects;
+        item.effects = {};
+        if (e.stats !== undefined) {
+          if (!isObj(e.stats) || Object.values(e.stats).some((v) => num(v, -100, 100) === undefined))
+            err(`${where}.effects.stats`, 'must map stat ids to numbers from -100 to 100');
+          else item.effects.stats = e.stats as Record<string, number>;
+        }
+        if (e.condition !== undefined) {
+          const c = e.condition;
+          if (!isObj(c) || !str(c.id) || num(c.hours, 0.1, 72) === undefined)
+            err(`${where}.effects.condition`, 'must be { "id": "...", "hours": 1–72 }');
+          else item.effects.condition = { id: c.id as string, hours: c.hours as number };
+        }
+      }
+    }
+    return item;
+  });
+
+  const texts: Record<string, string[]> = {};
+  if (json.texts !== undefined) {
+    if (!isObj(json.texts)) err('texts', 'must map text ids to lists of lines');
+    else
+      for (const [k, v] of Object.entries(json.texts)) {
+        if (!Array.isArray(v) || !v.length || v.some((x) => typeof x !== 'string')) err(`texts.${k}`, 'must be a non-empty list of strings');
+        else texts[k] = v as string[];
+      }
+  }
+
+  const places: Place[] = list(json.places, 'places', err).map((raw, i) => {
+    const where = `places[${i}]`;
+    const p: Place = {
+      id: ownId(where, raw.id),
+      name: str(raw.name) ?? '',
+      district: str(raw.district) ?? '',
+      kind: str(raw.kind) ?? 'place',
+      tags: strings(raw.tags, `${where}.tags`, err),
+      description: str(raw.description) ?? '',
+      public: raw.public === undefined ? true : raw.public === true,
+    };
+    unique(where, p.id);
+    if (!p.name) err(where, 'needs a name');
+    if (!p.district) err(where, 'needs a district (one the setting has, like "oldtown")');
+    if (raw.hidden === true) p.hidden = true;
+    if (raw.hours !== undefined) {
+      const h = raw.hours;
+      const open = isObj(h) ? time(h.open) : undefined;
+      const close = isObj(h) ? time(h.close) : undefined;
+      if (open === undefined || close === undefined) err(`${where}.hours`, 'must be { "open": "08:00", "close": "18:00", "days": [...] }');
+      else {
+        const hours: Hours = { open, close };
+        if (isObj(h) && h.days !== undefined) hours.days = days(h.days, `${where}.hours.days`, err);
+        p.hours = hours;
+      }
+    }
+    if (raw.ambience !== undefined)
+      p.ambience = list(raw.ambience, `${where}.ambience`, err).map((a, j) => {
+        const from = time(a.from);
+        const to = time(a.to);
+        if (from === undefined || to === undefined || !str(a.text))
+          err(`${where}.ambience[${j}]`, 'must be { "from": "HH:MM", "to": "HH:MM", "text": "..." }');
+        return { from: from ?? 0, to: to ?? 0, text: str(a.text) ?? '' };
+      });
+    return p;
+  });
+
+  const people: PackPerson[] = list(json.people, 'people', err).map((raw, i) => {
+    const where = `people[${i}]`;
+    const pronouns = raw.pronouns;
+    if (pronouns !== 'she' && pronouns !== 'he' && pronouns !== 'they') err(`${where}.pronouns`, 'must be "she", "he" or "they"');
+    const age = num(raw.age, 1, 110);
+    if (age === undefined || !Number.isInteger(age)) err(`${where}.age`, 'must be a whole number of years');
+    const m = isObj(raw.money) ? raw.money : {};
+    const person: PackPerson = {
+      id: ownId(where, raw.id),
+      name: str(raw.name) ?? '',
+      descriptor: str(raw.descriptor) ?? '',
+      pronouns: (pronouns as Pronouns) ?? 'they',
+      age: age ?? 30,
+      traits: strings(raw.traits, `${where}.traits`, err),
+      home: str(raw.home) ?? '',
+      bio: str(raw.bio) ?? '',
+      facts: strings(raw.facts, `${where}.facts`, err),
+      secrets: strings(raw.secrets, `${where}.secrets`, err),
+      money: { income: num(m.income, 0, 1e5) ?? 350, rent: num(m.rent, 0, 1e5) ?? 150, savings: num(m.savings, 0, 1e7) ?? 500 },
+      routine: list(raw.routine, `${where}.routine`, err).map((b, j) => {
+        const w = `${where}.routine[${j}]`;
+        const from = time(b.from);
+        const to = time(b.to);
+        if (from === undefined || to === undefined) err(w, '"from" and "to" must be times like "07:30"');
+        if (!str(b.at)) err(w, 'needs "at": a place id');
+        return {
+          days: days(b.days, `${w}.days`, err),
+          from: from ?? 0,
+          to: to ?? 0,
+          at: str(b.at) ?? '',
+          doing: str(b.doing) ?? '',
+          busy: b.busy === true,
+        };
+      }),
+    };
+    unique(where, person.id);
+    if (!person.name) err(where, 'needs a name');
+    if (!person.descriptor) err(where, 'needs a descriptor (how strangers see them: "a woman in a green apron")');
+    if (!person.home) err(where, 'needs a home (a place id; hidden homes like "oldtown.homes" are fine)');
+    return person;
+  });
+
+  const ties = list(json.ties, 'ties', err).map((raw, i) => {
+    const t = {
+      a: str(raw.a) ?? '',
+      b: str(raw.b) ?? '',
+      familiarity: num(raw.familiarity, 0, 100) ?? 30,
+      affection: num(raw.affection, -100, 100) ?? 20,
+    };
+    if (!t.a || !t.b || t.a === t.b) err(`ties[${i}]`, 'needs two different people, "a" and "b"');
+    return t;
+  });
+
+  const jobs: JobDef[] = list(json.jobs, 'jobs', err).map((raw, i) => {
+    const where = `jobs[${i}]`;
+    const job: JobDef = {
+      id: ownId(where, raw.id),
+      title: str(raw.title) ?? '',
+      placeId: str(raw.place) ?? '',
+      wagePerHour: num(raw.wage, 0, 1000) ?? 0,
+      shifts: list(raw.shifts, `${where}.shifts`, err).map((s, j) => {
+        const from = time(s.from);
+        const to = time(s.to);
+        if (from === undefined || to === undefined) err(`${where}.shifts[${j}]`, '"from" and "to" must be times like "09:00"');
+        return { days: days(s.days, `${where}.shifts[${j}].days`, err), from: from ?? 0, to: to ?? 0 };
+      }),
+      description: str(raw.description) ?? '',
+    };
+    if (typeof raw.skill === 'string') job.skill = raw.skill;
+    if (raw.hiring !== undefined) job.hiring = num(raw.hiring, 0, 1) ?? 0.5;
+    unique(where, job.id);
+    if (!job.title) err(where, 'needs a title');
+    if (!job.placeId) err(where, 'needs a place');
+    if (!job.wagePerHour) err(`${where}.wage`, 'must be an hourly wage above 0');
+    if (!job.shifts.length) err(where, 'needs at least one shift');
+    return job;
+  });
+  if (jobs.length) requires.work ??= '^0.1.0';
+
+  if (errors.length || !id) return { ok: false, errors };
+  const pack: Pack = {
+    id,
+    name,
+    version,
+    description: str(json.description),
+    author: str(json.author),
+    requires,
+    actions,
+    items,
+    texts,
+    places,
+    people,
+    ties,
+    jobs,
+  };
+  return { ok: true, pack, mod: modOf(pack) };
+}
+
+function modOf(pack: Pack): ModDefinition {
+  return {
+    id: pack.id,
+    name: pack.name,
+    version: pack.version,
+    description:
+      pack.description ??
+      `A content pack: ${[count(pack.places.length, 'place'), count(pack.people.length, 'person', 'people'), count(pack.actions.length, 'action')].join(', ')}.`,
+    author: pack.author,
+    requires: pack.requires,
+    loadAfter: Object.keys(pack.requires),
+    tags: ['pack'],
+    setup(api) {
+      for (const action of pack.actions) {
+        api.action({
+          id: action.id,
+          category: action.category,
+          minutes: action.minutes,
+          target: 'character',
+          label: ({ game, target, actor }) => fill(action.label, game.vars(target!.id, actor.id)),
+          perform: ({ game, target, actor }) => game.narrate(fill(action.outcome, game.vars(target!.id, actor.id)), 'scene', actor.location),
+        });
+      }
+      for (const item of pack.items) api.item(item);
+      for (const [id, lines] of Object.entries(pack.texts)) api.text(id, lines);
+      if (pack.jobs.length) {
+        const jobs = api.registry<JobDef>('jobs');
+        for (const j of pack.jobs) jobs.add(j);
+      }
+      // A new game: once the scenario has made the player, the pack's places and people move in.
+      api.on('player.set', (_ev, game) => addToWorld(game, pack));
+    },
+  };
+}
+
+/** Put the pack's places and people into the world (through events). Skips anything already there. */
+function addToWorld(game: Game, pack: Pack): void {
+  const w = game.world;
+  const skipped: string[] = [];
+  for (const p of pack.places) {
+    if (w.places[p.id]) continue;
+    if (!w.districts[p.district]) {
+      skipped.push(`place "${p.id}" is in district "${p.district}", which this world doesn't have`);
+      continue;
+    }
+    game.emit('place.add', { place: structuredClone(p) });
+  }
+  for (const n of pack.people) {
+    if (w.characters[n.id]) continue;
+    const missing = [n.home, ...n.routine.map((b) => b.at)].find((at) => !w.places[at]);
+    if (missing) {
+      skipped.push(`"${n.id}" lives or goes to "${missing}", which this world doesn't have`);
+      continue;
+    }
+    const budget: Budget = { income: n.money.income, payday: 4, rent: n.money.rent, rentDay: 0, daily: 6, mealOut: 9, mealHome: 3, outHour: 6 };
+    const c: Character = {
+      id: n.id,
+      name: n.name,
+      descriptor: n.descriptor,
+      pronouns: n.pronouns,
+      age: n.age,
+      lod: 'abstract',
+      location: n.home,
+      homeId: n.home,
+      stats: { [MONEY]: n.money.savings },
+      inventory: {},
+      conditions: {},
+      traits: n.traits.filter((t) => game.content.traits.get(t)),
+      routine: structuredClone(n.routine),
+      flags: { facts: [...n.facts], ...(n.secrets.length ? { secrets: [...n.secrets] } : {}), budget: budget as never },
+      bio: n.bio,
+    };
+    c.location = routineSpot(c, w.time)?.at ?? n.home;
+    game.emit('character.add', { character: c });
+  }
+  for (const t of pack.ties) {
+    if (!w.characters[t.a] || !w.characters[t.b]) continue;
+    for (const [x, y] of [
+      [t.a, t.b],
+      [t.b, t.a],
+    ]) {
+      game.relate(x!, y!, { [AXES.familiarity]: t.familiarity, [AXES.affection]: t.affection });
+      game.setRelFlag(x!, y!, 'knowsName', true);
+    }
+  }
+  // Everything that fits is in; the rest is reported (the engine records a hook's error as a runtime problem).
+  if (skipped.length) throw new Error(`"${pack.name}" doesn't fit this world, skipped: ${skipped.join('; ')}.`);
+}
+
+// ---- small checkers ----
+
+const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+const num = (v: unknown, min: number, max: number): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : undefined;
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function list(v: unknown, where: string, err: (w: string, m: string) => void): Raw[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) {
+    err(where, 'must be a list');
+    return [];
+  }
+  return v.map((x, i) => {
+    if (!isObj(x)) err(`${where}[${i}]`, 'must be an object');
+    return isObj(x) ? x : {};
+  });
+}
+
+function strings(v: unknown, where: string, err: (w: string, m: string) => void): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) {
+    err(where, 'must be a list of strings');
+    return [];
+  }
+  return v as string[];
+}
+
+/** "07:30" → minutes after midnight ("24:00" allowed as the end of a day). */
+export function time(v: unknown): number | undefined {
+  if (typeof v !== 'string') return undefined;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
+  if (!m) return undefined;
+  const [h, min] = [Number(m[1]), Number(m[2])];
+  if (h > 24 || min > 59 || (h === 24 && min > 0)) return undefined;
+  return h === 24 ? hm(24) : hm(h, min);
+}
+
+/** [0, 2] or ["mon", "wed"], or "daily", "weekdays", "weekends". */
+function days(v: unknown, where: string, err: (w: string, m: string) => void): number[] {
+  if (v === 'daily') return [0, 1, 2, 3, 4, 5, 6];
+  if (v === 'weekdays') return [0, 1, 2, 3, 4];
+  if (v === 'weekends') return [5, 6];
+  if (Array.isArray(v)) {
+    const out = v.map((d) =>
+      typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6
+        ? d
+        : typeof d === 'string'
+          ? DAY_NAMES.indexOf(d.slice(0, 3).toLowerCase())
+          : -1,
+    );
+    if (out.every((d) => d >= 0) && out.length) return [...new Set(out)].sort();
+  }
+  err(where, 'must be "daily", "weekdays", "weekends" or a list like ["mon", "wed"]');
+  return [];
+}

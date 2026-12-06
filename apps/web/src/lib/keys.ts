@@ -1,0 +1,60 @@
+// Keyboard play (T-1801): a few keys for what you do most, and never while you type. Every control is a button, so
+// Tab and Enter already reach everything; these are the short way.
+//   1–3  the things in Now              1–9  a scene card's choices, in order
+//   A    Act (type to search; ↓ to the list)
+//   P, Esc  the pause screen            ?    this list
+
+export type KeyCommand = { kind: 'now'; n: number } | { kind: 'card'; n: number } | { kind: 'act' } | { kind: 'pause' } | { kind: 'help' };
+
+export interface KeyState {
+  /** A small panel is open (Act, a person, help): it has its own keys (Esc closes it). */
+  pop: boolean;
+  /** The pause screen is open (Esc closes it). */
+  pause: boolean;
+  /** A scene card is open: digits pick its choices. */
+  card: boolean;
+  /** A conversation covers the screen: it has a text box and its own buttons. */
+  talk: boolean;
+}
+
+export interface KeyLike {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  target?: EventTarget | null;
+}
+
+/** Typing somewhere: a text box, a list to pick from, or anything editable. */
+export function typingIn(t: EventTarget | null | undefined): boolean {
+  const el = t as (HTMLElement & { isContentEditable?: boolean }) | null | undefined;
+  if (!el || typeof el.tagName !== 'string') return false;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'textarea' || tag === 'select' || el.isContentEditable) return true;
+  if (tag !== 'input') return false;
+  const type = ((el as HTMLInputElement).type ?? 'text').toLowerCase();
+  return !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'file', 'color'].includes(type);
+}
+
+export function commandFor(e: KeyLike, s: KeyState): KeyCommand | null {
+  if (e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target)) return null;
+  if (s.pop || s.pause || s.talk) return null;
+  const digit = /^[1-9]$/.test(e.key) ? Number(e.key) : 0;
+  if (s.card) return digit ? { kind: 'card', n: digit } : e.key === '?' ? { kind: 'help' } : null;
+  if (digit && digit <= 3) return { kind: 'now', n: digit };
+  if (e.key === 'a' || e.key === 'A') return { kind: 'act' };
+  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') return { kind: 'pause' };
+  if (e.key === '?') return { kind: 'help' };
+  return null;
+}
+
+/** For the help list. */
+export const KEYS: [string, string][] = [
+  ['1 – 3', 'Do one of the things in Now'],
+  ['1 – 9', 'In a scene, pick a choice'],
+  ['A', 'Act: everything you can do (type to search, ↓ to the list)'],
+  ['P or Esc', 'Pause: you, people, money, settings…'],
+  ['Esc', 'Close what is open'],
+  ['Tab, Enter', 'Move between buttons and press one'],
+  ['?', 'This list'],
+];

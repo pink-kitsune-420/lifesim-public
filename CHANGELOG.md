@@ -1,0 +1,196 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+Each mod also carries its own semver in its definition; breaking data changes ship with a save migration.
+
+## [Unreleased]
+
+### Added
+- Desktop app for Linux (Tauri 2): npm run desktop:build makes an AppImage and a .deb; saves are files in ~/.local/share/lifesim/saves, written so a crash never leaves half a save (T-803)
+- Play on your phone: the desktop app serves the game to phones on the home Wi-Fi or a tailnet (QR code, pairing code), on the PC's saves and with AI relayed to the PC's model server; the newest device takes a life over and the other offers to take it back (T-804)
+- Phone layout: the things you can do come first, with tabs at the bottom, your stats in their own tab, foldable option groups and a full-screen Go somewhere picker (T-805)
+- Scene pictures (optional mod): a picture of each place in the world's art bible, by time of day and weather, from ComfyUI or a KoboldCpp/Forge/A1111 server, kept next to the saves (and shown on the phone); draw another, use your own, copy a picture's style, prepare every place. (T-806)
+- Witnessed moments: residents talking, arguing, making friends or breaking up are narrated when you are in the room; quiet hours get a beat of what someone is doing (T-901)
+- Residents come over: someone with a reason (a broken promise, a want, a friend, a curious stranger, a neighbour at the door) opens the conversation, speaking first (T-902)
+- Arrivals and departures in the weather, the hour and the place; news passed on beside you is overheard, and you know it (T-903)
+- Every resident has a voice sheet (how they talk, likes, topics, opinions of others, sample lines); the AI scene card uses it (T-1001)
+- Lines vary: five or more ways to say each thing, a character's own words, mood and friendship colour the line, and nothing you saw in the last two days repeats while there are others (T-1002)
+- Small talk is about what's going on: the weather, news they know (and now you do), what they want, your job (T-1003)
+- npm run sim prints how often written lines repeat (under 5% in a week); more beats, and walks that fit the setting (T-1004)
+- Storylets: situations in a few steps with choices, shown in a dialog; mods add them to the storylets registry (T-1101)
+- Life events and wants as storylets (T-1102)
+- Dates and hangouts with choice points (T-1103)
+- Previously on, end-of-day recap and a diary-style Journal, without AI (T-1104)
+- A shorter menu: short labels, a Now list, Not yet (n) (T-1201)
+- Feelings and needs in words with trends, numbers behind a setting (T-1202)
+- Wait until..., and the usual evening (T-1203)
+- Talk dialog with portrait, mood word and passing time (T-1204)
+- Narrator mod: the model writes scene openings, life events and recaps (T-1301)
+- Say what you do: typed actions mapped to real options, confirmed (T-1302)
+- Mockup of the new play screen, desktop and phone (T-1401)
+- Quick fixes: no sleep suggested on waking, durations shown once (T-1402)
+- One scene and an action bar, no sidebar (T-1403)
+- The Act tree: Go, Do, People, with search (T-1404)
+- Panels where you click, and pinned shortcuts (T-1405)
+- The pause screen, dressed by the setting (T-1406)
+- Scenes and life events as cards over the feed (T-1407)
+- Art list: every picture a world or save needs (T-1501)
+- npm run art: generate a world's pictures, full or hybrid, resumable (T-1502)
+- Pictures per world, shared by saves; migration of existing pictures (T-1503)
+- Pictures page in Settings: progress, review grid, redo, pause (T-1504)
+- Art packs: export and import a world's pictures (T-1505)
+- Background picture queue that takes turns with the chat model (T-1506)
+- Event parts and a director that reads the player's life (T-1601)
+- Threads: events that come back days later (T-1602)
+- Residents' lives as events the player can step into (T-1603)
+- Optional AI event writer with bounded effects (T-1604)
+- Pictures for moments: events can bring their own picture (T-1605)
+- No silent waits in Talk (T-1701)
+- Slow-model notice (T-1702)
+- Model check in Settings: speed and reply times (T-1703)
+- Keyboard play (T-1801)
+- Text size, contrast and reduced motion; accessibility check (T-1802)
+- Harrow Bay catches up on lines and gaps (T-1803)
+- Record and reconcile every money movement in one ledger (T-1901)
+- Search account statements by day and transfer between current and savings (T-1902)
+- Withdraw cash and choose how to pay in city and harbour shops (T-1903)
+- Deposit wages on local pay schedules with itemised payslips (T-1904)
+- Show upcoming payments and monthly income and spending by category (T-1905)
+- Set credit limits and loan terms from payment history (T-1906)
+- Improve mobile play with a compact action dock, scroll-preserving travel and browser Back, and a one-tap start in the selected world. (T-2001)
+
+### Changed
+- Imported packs can add character actions with their own writing. The modding guide includes a dance example. (T-2004)
+- Working documents and local agent instructions are excluded from source distributions. (T-2003)
+- Source builds can load an optional host-provided art gallery. Web distributions now include the project and bundled dependency license texts. (T-2002)
+- Conversations reply faster: the other person's line comes in its own request and your three suggested lines follow in a second one (p50 1.85 s against a local 9B model, was 2.94 s). Mods can mark an action auto: the UI runs it by itself as a follow-up step (T-207)
+
+### Fixed
+- Waking up in the evening no longer says 'Morning light finds you' (B-007)
+- Buy stops at what you can carry (6 of a thing, one piece of furniture) and says why (B-008)
+- Talk transcript says the name twice when a line is narration ("Theo Marsh: Theo Marsh checks the time.") (B-009)
+- Approach memory says 'introduced themselves' for everyone ("Elif Demir came over and introduced themselves") (B-010)
+- Idle year over the bench budget (2.62 s > 2 s): a waiting story makes every dialog check build all options (B-011)
+- Burst pipe and power cut scenes say 'a bang from the bathroom' / 'the lights die' while you are out (B-012)
+- smoke e2e (mobile) timed out once at 60 s in a full verify run (B-013)
+- sim bot takes 'Wait until something happens' as its default wait since T-1203; 'nothing happens' lines dominate 30-day repeats (B-014)
+- Possessive on an unnamed person's description reads "fingers's look" (B-006)
+- Live event writer: every written event rejected (Title Case titles read as invented names; opinion effects targeted at a person's name) (B-015)
+- Checking for an open dialog renders panels: the talk dialog's render asks for a portrait, so a headless counting run draws pictures (B-016)
+- SD API art command substitutes silhouette portraits for generated residents (B-017)
+- Recognise grounded common nouns when checking generated event headings (B-018)
+
+## [0.9.0] - 2026-12-04 (M8)
+
+### Added
+- Mod packs: data-only JSON files (or zips) that add places, people, items, texts and jobs to a setting, no code and no build step. Import them under Mods in the browser, or load a folder with npm run sim -- 7 1 --packs <dir>. Every mistake is listed with where it is. Example: examples/packs/tea-room.json (T-801)
+
+### Changed
+- Modding guide (docs/MODDING.md), a mod template and a pack template (templates/), and a pack checker: npm run pack:check -- <file> finds unknown tags (with suggestions), places nobody can reach, routines that can't happen and references to things that don't exist (T-802)
+
+## [0.8.0] - 2026-12-04 (M7)
+
+### Added
+- World picker: the title screen asks "What world would you like to live in?" with settings (mods tagged setting) filtered by tag, the setting's scenarios, and world options saved with the world: difficulty, life events, catching the flu, romance. Mods add options with api.worldOption and read them with game.option (T-701)
+- Character creator: pick a background (Linden City has five, each with its own money, skills, papers and people you already know), up to two personality traits that change how you grow, and your looks, which is how strangers and the AI see you (T-702)
+- Portraits (optional mod, off by default): pictures of people instead of initials, from a local ComfyUI server (set a checkpoint in its settings) or placeholders. A fixed seed per person; a new look (dye your hair at home) draws a new picture. Nobody under 18 gets one. Engine: api.avatar and game.avatarOf (T-703)
+- Harrow Bay, a second setting: a small fishing harbour with its own places, six residents, three jobs, backgrounds and a cottage, built only from mods with no engine changes. Pick it on the title screen (the heading follows the setting) or simulate it with npm run sim -- 7 1 --setting town (T-704)
+
+## [0.7.0] - 2026-12-04 (M6)
+
+### Fixed
+- A layoff during a shift crashes work.shift perform (B-004)
+- The 60-day save timing test fails under the parallel suite (B-005)
+
+### Added
+- Careers: jobs have ladders (barista → shift lead → assistant manager, and one step up in the kitchen, the depot and the office). A weekly review promotes you when you've earned it or gives a 5% raise; the Work panel shows what the next step needs. Fixed a crash when a layoff landed mid-shift (B-004) (T-601)
+- Learning: a new Learning mod with evening classes at Linden Adult College (Bookkeeping, Home cooking) that teach a skill and end in a certificate, driving lessons and a real driving test at Ringroad Driving School, and a Bookkeeper job that needs the certificate. New games start without a driving licence (city 0.7.0, with a save migration) (T-602)
+- Relationship stages: stranger, acquaintance, friend, close friend, dating, partner and living together, each with its own actions (hang out, confide, lean on, ask out, dates, make it official, move in, break up) and expectations. Neglect a partner and they say so, then end it; a partner who moves in shares the rent. Romance stays adults-only through the engine's age guard. The AI scene card says where you stand (T-603)
+- Goals: a new Aspirations mod. Pick up to three long-term goals in the Game tab (promotion, savings, friends, someone special, driving test, a certificate, a homely flat, fitness); they show with progress in the You column and are reached only through what actually happens (T-604)
+- The phone: a new Phone mod and a Phone tab with message threads, a call log and a feed that only shows what you could plausibly know (posts from people whose number you have, public notices, news you've actually heard). Mods write to it with phoneText, phoneCall and phonePost, and can fill the new phone slot (T-605)
+
+## [0.6.0] - 2026-12-04 (M5)
+
+### Added
+- Health: a new optional mod (on by default) with sprains and the flu, which have severity, stages and recovery; a skateboard fall can sprain an ankle (no skating or cycling for days), flu spreads between people who share a place (mostly at work); Linden Pharmacy, Northgate Medical Practice and A&E at St Brigid's (city 0.3.0 with a save migration); call in sick from your phone (T-501)
+- What you wear: a new optional Clothes & Grooming mod (on by default); outfits change how interviews, first chats and (later) dates go (hire chance 0.80 in a smart shirt vs 0.53 in gym clothes), clothes get dirty and need Suds Laundrette, Second Look sells outfits, and getting ready gives a boost for the day (city 0.4.0 with a save migration) (T-502)
+- Home: furniture changes your days (a good mattress, a sofa, decorations that make it cosy), you can move flats and take a flatmate who pays half the rent, and eviction is real: a fourth missed rent puts you in Riverside Hostel without your furniture, kitchen or TV (paying the arrears in time takes the notice down; city 0.5.0 with a save migration) (T-503)
+- Money and bills: a new Money & Bills mod (on by default) with a bank account, a €200 overdraft for bills, savings and a small loan at Linden Savings Bank; phone and electricity bills arrive every four weeks, and missing one escalates from a late fee to a cut-off phone or power to debt collectors (city 0.6.0 with a save migration). Engine: gates let a mod disable options from every mod, with a reason (ADR 0005) (T-504)
+
+## [0.5.0] - 2026-12-04 (M4)
+
+### Added
+- Residents have lives: everyone in the city eats, sleeps, washes, works, goes out and pays their way (income, rent, meals), in full detail next to the player and coarsely elsewhere with the same rates; their mood is real and the scene card says when they're tired or hungry; a simulated year takes under a second (core-life 0.3.0, city 0.2.0 with a save migration) (T-401)
+- Residents with each other: when residents meet they talk, well or badly by mood, history and personality; friendships, falling out, new couples and breakups happen off-screen as story events with their reasons, remembered by both and passed on as gossip; Sam and Nina start as a couple (adults only, backed by the engine's age guard) (T-402)
+- Everyone wants something: each resident has a want (an art course, a rent crisis, a half-marathon, exams, a deposit, a website, day shifts...) that time, money, friendship or your help can resolve, and resolving it (or missing a deadline) changes their routine, money, home or hours; they mention it once you know them, and their scene card carries it (T-403)
+- They reach out: friends with your number text you and invite you to where they'll be; accepting is a promise (keep it or break it, and someone you stood up stops inviting you for two weeks); neighbours knock on the door in the evening (T-404)
+- Life happens: a new optional Life Events mod (on by default) breaks up quiet stretches with a windfall, a call from an old friend, a street festival, a cold, a burst pipe, a power cut, a lost wallet or a layoff, following a tension curve (relief when you're struggling, trouble when you're thriving) with per-event cooldowns; broken things at home say why (T-405)
+
+### Fixed
+- Long saves load about twice as fast (the log's events are shared, not cloned), and residents' updates are packed, so a 60-day save without compaction is about a quarter smaller
+
+## [0.4.0] - 2026-12-04 (M3)
+
+### Added
+- Promises: promise to meet someone (they hold the time and place), borrow and pay back €20, or offer to help; deadlines the game checks, kept or broken outcomes remembered on both sides, and a broken promise comes up the next time you talk (written greeting and the model); npm run ai:promise checks it live (T-301)
+- Shared history: every pair has a thread (when and where they met, talks, arguments, promises kept and broken, swapped numbers); the scene card shows the counts and the three beats that matter most, from the speaker's side, plus anniversaries (T-302)
+- Gossip: facts about people travel along who-knows-whom, faster when people are together, close, talkative and the news is juicy; every knowing records who told whom and how, and nobody hears anything without a chain of acquaintances; tell people you're new in town or pass on what you've learned (T-303)
+- Beliefs, lies and secrets: what people believe can differ from what's true; excuse a missed meeting honestly or with a lie that's believed unless they know better, and exposed when someone who saw you elsewhere tells them; secrets told in confidence come out when passed on, and the person knows who they told (T-304)
+- How things stand: a short digest per person in the People tab and on the scene card, built from the records with no AI (feelings and the weekly trend, talks and arguments, promises, debts, what's unsettled, a caught lie, second-hand news, when you last talked) (T-305)
+
+### Fixed
+- Promising, borrowing, repaying, helping, passing on news and making excuses now count as talking ("last talked", talk counts) (B-003)
+
+## [0.3.0] - 2026-12-04 (M2)
+
+### Added
+- Local AI mod: an OpenAI-compatible provider with JSON-schema constrained replies, streaming, timeouts, health check and warm-up, a status panel in the Game tab, and written-line fallback when the server is off or unreachable; `npm run ai:check` scores a live server (T-201)
+- Conversations mod with the AI director: a fixed, cache-friendly director prefix and per-scene cards built only from what the speaking character knows, with memories picked by importance, recency and who is present, inside a budget set by the new Model size setting (T-202)
+- Conversations: Talk with anyone in the scene in a dialog; pick a suggested line, type your own, or use reply buttons (Ask, Joke, Comfort, Apologize, Promise, Flirt, Leave). The local model voices the other person; the game decides what each line does. Every line is an event, so transcripts are saved and replay; written lines when the AI is off. Engine: async `prepare` for model calls, typed input and panel-only actions (ADR 0004) (T-203)
+- Conversation outcomes are the engine's: the model picks a tone and intent from fixed lists, the game maps them to an outcome capped by the character's real receptiveness and to relationship changes with hard per-exchange caps; `npm run ai:talk` logs a live scripted conversation (T-204)
+- Line check for model replies: stage directions, meta talk, other speakers' turns, unknown people and invented places or names are removed before anyone sees them, with one retry and a written fallback; cut-off JSON replies are repaired; `npm run ai:lines` runs a 50-scene suite and can re-check saved replies offline (T-205)
+- Conversation intents: the other person can suggest something from the scene's real action menu (shown as an offer you can accept); anything off the menu or no longer possible becomes a wish they remember; typed goodbyes end the conversation (T-206)
+- Eval harness: `npm run eval` scores the 50-scene suite as ten conversations against a fake model with known faults (CI) or `--live <model>`: validity, latency p50/p95 (first reply vs later), tokens and prompt-cache share, line-check catches, invented names shown, repetition, offers/wishes, saved baselines and regressions. The live latency gate (p50 < 2.5 s) is not met yet on the reference machine (T-207, blocked)
+
+### Changed
+- Faster model replies: the scene card no longer carries the exact clock (it goes with each turn), so the server reuses its prompt cache for the whole conversation; replies are shorter and suggestions come as two flat arrays (`suggest`, `suggest_as`). On the reference 9B: p50 3.8 s -> 2.9 s, 126 -> 97 output tokens (T-207)
+
+### Fixed
+- The engine's hard age guard now exists: romantic actions are never offered to or by anyone under 18 and romantic relation axes never move for minors; mods can't patch it away (B-002) (B-002)
+
+## [0.2.0] - 2026-12-04 (M1)
+
+### Added
+
+- Open-source release groundwork: MIT `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+  `CODE_OF_CONDUCT.md`, a dependency license check (`npm run licenses`) and a CI workflow running `npm run verify`.
+- Project tracker (`npm run tk`): tickets and bugs as Markdown in `tracker/`, a generated board, CHANGELOG entries on
+  close.
+- Mod settings: mods declare typed settings (url, number, select, toggle, text, secret) that are checked before `setup` reads them, stored per browser and edited in the Game tab; the weather mod gains a Climate setting (T-101)
+- UI slots: mods fill the You column, person cards, person lines and the Game tab with read-only data panels; the web app no longer imports any mod package (T-102)
+- IndexedDB save slots: autosave after every action writes only the newest part of the log; several slots with open, delete and copy; the full event log is kept; a 60-day game saves and loads in well under 300 ms (T-104)
+- Save migrations: mods list `migrations` steps that run on load when a save is older; a checkpoint event keeps replay exact; a failed step stops the load with a clear message instead of half-migrating (T-103)
+- Log compaction: old bookkeeping events fold into a checkpoint (checked by replay before it is kept) while story events stay forever; 60 days of play keep about 3–4k events instead of ~25–30k (T-105)
+
+### Changed
+
+- Fonts are self-hosted (OFL, via Fontsource) instead of loaded from Google Fonts.
+- Code is formatted with Prettier; `npm run verify` checks it.
+- Browser smoke test (`npm run e2e`, part of `npm run verify`): starts a game, travels, orders, talks, reloads and continues at desktop and mobile widths, failing on any console error (T-106)
+
+### Fixed
+- Title screen overflows horizontally (page wider than the viewport) (B-001)
+
+## [0.1.0] - 2026-12-04
+
+### Added
+
+- Engine: event-sourced world with replay, dependency-resolving mod loader (requires, optional, conflicts, loadAfter,
+  semver), registries, custom registries, patching, actions with variants and disabled reasons, systems, hooks,
+  seeded RNG, saves with mod-list warnings.
+- Mods: core-life (needs, mood, money, food, sleep, hygiene, shopping, routines, travel-modes registry), social
+  (directed relationships, introductions, small talk, facts, numbers, texting), work (jobs, shifts, attendance,
+  paydays), weather, transport (bike, skateboard, e-scooter, car, taxi; parked vehicles, bike theft), Linden City.
+- Web UI (Svelte 5): title and new game, scene and story feed, actions column, people, journal, game menu, mod list.
+- Tests: engine, mods, transport, a random-week playthrough with replay checks; headless simulator script.

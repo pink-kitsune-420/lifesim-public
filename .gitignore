@@ -1,0 +1,86 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+saves/
+# Working documents stay local wherever they are drafted. List public documents explicitly.
+*.[mM][dD]
+*.[mM][aA][rR][kK][dD][oO][wW][nN]
+*.[tT][xX][tT]
+*.[rR][sS][tT]
+*.[hH][tT][mM]
+*.[hH][tT][mM][lL]
+*.[pP][dD][fF]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[rR][tT][fF]
+*.[oO][dD][tTsSpP]
+*.[oO][rR][gG]
+*.[pP][pP][tT][xX]
+*.[xX][lL][sS][xX]
+*.[iI][pP][yY][nN][bB]
+!/README.md
+!/CONTRIBUTING.md
+!/CHANGELOG.md
+!/CODE_OF_CONDUCT.md
+!/SECURITY.md
+!/THIRD_PARTY_NOTICES.md
+!/apps/web/index.html
+!/mods/ai-dialogue/test/golden/[0-9][0-9]-*.txt
+
+# Keep copyright notices eligible for inclusion.
+!LICENSE.txt
+!NOTICE.txt
+!COPYING.txt
+
+# docs/ holds local material of any format, including datasets and screenshots.
+/docs/*
+!/docs/MODDING.md
+!/docs/img/
+/docs/img/*
+!/docs/img/screenshot.png
+
+# Loose planning data can also be exported alongside the source.
+*[Rr][Oo][Aa][Dd][Mm][Aa][Pp]*.[Jj][Ss][Oo][Nn]
+*[Rr][Oo][Aa][Dd][Mm][Aa][Pp]*.[Yy]*[Mm][Ll]
+*[Rr][Oo][Aa][Dd][Mm][Aa][Pp]*.[Cc][Ss][Vv]
+*[Rr][Ee][Ss][Ee][Aa][Rr][Cc][Hh]*.[Jj][Ss][Oo][Nn]
+*[Rr][Ee][Ss][Ee][Aa][Rr][Cc][Hh]*.[Yy]*[Mm][Ll]
+*[Rr][Ee][Ss][Ee][Aa][Rr][Cc][Hh]*.[Cc][Ss][Vv]
+*[Pp][Rr][Oo][Mm][Pp][Tt]*.[Jj][Ss][Oo][Nn]
+*[Pp][Rr][Oo][Mm][Pp][Tt]*.[Yy]*[Mm][Ll]
+*[Pp][Rr][Oo][Mm][Pp][Tt]*.[Cc][Ss][Vv]
+*[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.[Jj][Ss][Oo][Nn]
+*[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.[Yy]*[Mm][Ll]
+*[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.[Cc][Ss][Vv]
+*[Aa][Uu][Dd][Ii][Tt]*.[Jj][Ss][Oo][Nn]
+*[Aa][Uu][Dd][Ii][Tt]*.[Yy]*[Mm][Ll]
+*[Aa][Uu][Dd][Ii][Tt]*.[Cc][Ss][Vv]
+
+# Local workspaces and drafts that may also contain scripts, JSON or media.
+tracker/
+.agent/
+.agents/
+.codex/
+.claude/
+[Pp][Rr][Ii][Vv][Aa][Tt][Ee]/
+[Rr][Ee][Ss][Ee][Aa][Rr][Cc][Hh]/
+[Pp][Rr][Oo][Mm][Pp][Tt]*/
+[Rr][Oo][Aa][Dd][Mm][Aa][Pp]*/
+[Nn][Oo][Tt][Ee][Ss]/
+[Pp][Ll][Aa][Nn][Ss]/
+[Aa][Uu][Dd][Ii][Tt][Ss]/
+[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*/
+scripts/overnight.sh
+test-results/
+playwright-report/
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Secrets and machine-local settings, never committed
+.env
+.env.*
+/art/
+*.art.json
+/apps/web/public/world-art/

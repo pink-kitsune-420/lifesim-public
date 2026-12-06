@@ -1,0 +1,144 @@
+:root {
+  --asphalt: #232833;
+  --raised: #2c323f;
+  --sunken: #1d212a;
+  --line: #3a4152;
+  --paper: #ebe6dc;
+  --muted: #9aa3b2;
+  /* Quiet, but readable: 4.6:1 or more on every surface (T-1802). */
+  --faint: #939cac;
+  --sodium: #f0a43a;
+  --sodium-dim: #f0a43a26;
+  --good: #7cc596;
+  --warn: #e8b04a;
+  --bad: #e8806e;
+
+  --ui: 'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif;
+  --story: 'Literata Variable', 'Literata', Georgia, 'Times New Roman', serif;
+
+  /* Scale: 13 / 15 / 17 / 21 / 28 / 56 */
+  --t-xs: 0.8125rem;
+  --t-sm: 0.9375rem;
+  --t-md: 1.0625rem;
+  --t-lg: 1.3125rem;
+  --t-xl: 1.75rem;
+  --t-clock: 3.5rem;
+
+  --r-sm: 4px;
+  --r-md: 8px;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+}
+/* Text size (Settings, T-1802): every size is in rem, so the whole page scales. */
+html[data-text='large'] {
+  font-size: 18px;
+}
+html[data-text='larger'] {
+  font-size: 20px;
+}
+/* High contrast (T-1802): quiet text and lines brighter, text white. */
+html[data-contrast='high'] {
+  --paper: #ffffff;
+  --muted: #d0d5de;
+  --faint: #bcc3cf;
+  --line: #7a849a;
+  --sodium-dim: #f0a43a40;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--asphalt);
+  color: var(--paper);
+  font-family: var(--ui);
+  line-height: 1.45;
+}
+body {
+  font-size: 1rem;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sodium);
+  outline-offset: 2px;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.visually-hidden {
+  /* !important: component rules such as `input { width: 100% }` must not make this wider (B-001). */
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* A quiet section heading used inside the side columns. */
+.col-heading {
+  font-size: var(--t-sm);
+  color: var(--muted);
+  font-weight: 700;
+  margin: 0 0 0.5rem;
+}
+
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+/* Touch targets of at least 24 × 24 px on a phone (WCAG 2.5.8; T-1802). */
+@media (max-width: 860px) {
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  button {
+    min-height: 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+/* Reduced motion chosen in Settings, whatever the device says (T-1802). */
+html[data-motion='reduce'] * {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}

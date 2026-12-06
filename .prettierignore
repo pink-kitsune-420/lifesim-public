@@ -1,0 +1,8 @@
+node_modules
+dist
+package-lock.json
+tracker/BOARD.md
+test-results
+*.md
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen

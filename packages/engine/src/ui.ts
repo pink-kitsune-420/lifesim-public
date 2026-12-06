@@ -1,0 +1,154 @@
+// UI slots. Mods describe panels as plain data; any front end (the Svelte app, a terminal, a desktop build) renders
+// them. A panel reads the world and returns blocks; it must not change anything (no emit in render).
+
+import type { Game } from './game';
+import type { Id } from './types';
+
+/** Named places in the UI a mod can fill. Front ends may add more; unknown slots are simply not shown. */
+export const SLOTS = {
+  /** Me on the pause screen (M14): your job, looks, home, vehicles... (`you` is the old name of the same slot). */
+  me: 'you-panel',
+  /** @deprecated The same slot as `me` (the You column before M14). */
+  you: 'you-panel',
+  /** Goals on the pause screen. */
+  goals: 'goals',
+  /** Money on the pause screen: accounts, rent, bills. */
+  money: 'money',
+  /** Jobs on the pause screen: your job, and work you could get. */
+  jobs: 'jobs',
+  /** Settings on the pause screen (`game` is the old name of the same slot). */
+  settings: 'game-tab',
+  /** @deprecated The same slot as `settings` (the Game tab before M14). */
+  game: 'game-tab',
+  /** What's new, on the pause screen's first page and counted on its button (rent due, a reply...). */
+  notes: 'notes',
+  /** The card for one person in the People section (`subject` = that person). */
+  person: 'person-card',
+  /** One short line under a person's name (`subject` = that person). */
+  personLine: 'person-line',
+  /** Messages, calls, a feed: on the pause screen with People. */
+  phone: 'phone-tab',
+  /** The Act panel, under its search box: other ways to act than the tree (the narrator's proposal, T-1302). */
+  act: 'act',
+  /** A conversation or other modal exchange (see the dialog types, T-203). */
+  dialog: 'dialog',
+  /** The Journal: the player's days, newest first. */
+  journal: 'journal',
+  /** A card shown once after a save is loaded: where things stand ("Previously..."). */
+  previously: 'previously',
+} as const;
+
+/** The pause screen's sections (M14), in order. A setting's look renames them (`LookDef.names`). */
+export const PAUSE_SECTIONS = ['me', 'goals', 'people', 'journal', 'money', 'jobs', 'settings'] as const;
+export type PauseSection = (typeof PAUSE_SECTIONS)[number];
+const SECTION_NAMES: Record<PauseSection, string> = {
+  me: 'Me',
+  goals: 'Goals',
+  people: 'People',
+  journal: 'Journal',
+  money: 'Money',
+  jobs: 'Jobs',
+  settings: 'Settings',
+};
+
+/**
+ * How the pause screen looks and what it calls things (T-1406), from the setting: a smartphone in a modern city, a
+ * satchel in a period one. `frame` and `colors` are hints a UI may follow; `names` rename sections.
+ */
+export interface LookDef {
+  id: string;
+  /** What it is: "Phone", "Satchel". Also the label of the button that opens it. */
+  title: string;
+  /** A generic icon word: 'phone', 'bag', 'book', 'menu'. */
+  icon: string;
+  frame?: 'phone' | 'satchel' | 'plain';
+  names?: Partial<Record<PauseSection, string>>;
+  colors?: { bg: string; ink: string; muted: string; tile: string; line: string; accent: string };
+  /** 'serif' for a period look. */
+  font?: 'sans' | 'serif';
+}
+
+/** The default look: a plain pause screen. */
+export const PLAIN_LOOK: LookDef = { id: 'plain', title: 'Menu', icon: 'menu', frame: 'plain' };
+
+/** The look in use (the last one registered: settings conflict with each other, so there is one) and its sections. */
+export function pauseLook(look: LookDef | undefined): { look: LookDef; sections: { id: PauseSection; label: string }[] } {
+  const l = look ?? PLAIN_LOOK;
+  return { look: l, sections: PAUSE_SECTIONS.map((id) => ({ id, label: l.names?.[id] ?? SECTION_NAMES[id] })) };
+}
+
+export type Tone = 'muted' | 'good' | 'warn' | 'bad';
+
+export type PanelBlock =
+  | { type: 'text'; text: string; tone?: Tone; strong?: boolean }
+  | { type: 'rows'; rows: { label: string; value: string; tone?: Tone }[] }
+  | { type: 'searchable'; label: string; empty: string; groups: { label: string; entries: string[] }[] }
+  | { type: 'list'; items: { text: string; note?: string; tone?: Tone }[] }
+  | { type: 'meter'; label: string; value: number; min?: number; max: number; tone?: Tone }
+  /** Buttons that perform an action option by its key (from `game.options()`). */
+  /** `invited`: performing it accepts someone's offer (see `ctx.invited`). */
+  | {
+      type: 'actions';
+      /** `minutes`: how long the choice takes, shown next to its label (a label never says it: T-1402). */
+      actions: { label: string; key: string; enabled: boolean; reason?: string; invited?: boolean; minutes?: number }[];
+      label?: string;
+    }
+  /**
+   * Who you're with (T-1204): their picture (`pic`, else `initials`, which a mod leaves out for someone whose name
+   * the viewer doesn't know), a few words on how they seem, and the time (`clock`, already formatted), which UIs show
+   * so it can be seen moving.
+   */
+  | { type: 'person'; who: string; name: string; pic?: string; initials?: string; mood?: string; note?: string; clock?: string }
+  /** A transcript: who said what, oldest first. `me` marks the viewer's own lines. */
+  | { type: 'lines'; lines: { speaker: string; text: string; me?: boolean; tone?: Tone; note?: string }[] }
+  /** A text box whose submit performs the option `key` with the typed line (an action with `input`). */
+  | {
+      type: 'input';
+      key: string;
+      label: string;
+      placeholder?: string;
+      maxLength: number;
+      submit: string;
+      enabled: boolean;
+      reason?: string;
+    };
+
+export interface Panel {
+  title?: string;
+  blocks: PanelBlock[];
+  /** Shown while the game waits on an action from this panel (a model call): "Mara is thinking…". */
+  waiting?: string;
+  /** A note (SLOTS.notes) that leads somewhere: the pause screen section it opens ('goals', 'money'...). */
+  opens?: string;
+  /**
+   * In the dialog slot: a scene or life event shown as a card over the feed, the place still in view and its choices
+   * always on screen (T-1407), rather than a conversation that covers the game.
+   */
+  card?: boolean;
+}
+
+export interface PanelCtx {
+  /** Whose point of view: usually the player. */
+  viewer: Id;
+  /** The character the panel is about (person-card, person-line). */
+  subject?: Id;
+}
+
+export interface PanelDef {
+  id: string;
+  slot: string;
+  /** Lower comes first. Default 50. */
+  order?: number;
+  /** Return null to show nothing right now. Read-only: never emit from here. */
+  render(game: Game, ctx: PanelCtx): Panel | null;
+  /**
+   * Whether it would show anything, without rendering it (B-016): for mods that only ask whether a dialog is open. A
+   * render can ask for pictures (a face); this must not. Without it, `game.openPanels` renders to find out.
+   */
+  open?(game: Game, ctx: PanelCtx): boolean;
+}
+
+export interface RenderedPanel extends Panel {
+  id: string;
+  mod: string;
+}

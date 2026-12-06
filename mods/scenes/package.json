@@ -1,0 +1,15 @@
+{
+  "name": "@lifesim/mod-scenes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/images": "*",
+    "@lifesim/mod-core-life": "*"
+  },
+  "license": "MIT"
+}

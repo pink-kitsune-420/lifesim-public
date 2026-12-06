@@ -1,0 +1,653 @@
+<script lang="ts">
+  import { coverFor } from '../lib/hosted-art';
+  import { activeSetting, modsForSetting, settingScenarios, settingsIn, settingTags } from '@lifesim/bundled';
+  import { fmtClock, type Pronouns, type SettingValue } from '@lifesim/engine';
+  import { session } from '../lib/session.svelte';
+  import { skyAt } from '../lib/sky';
+  import ModList from './ModList.svelte';
+  import PhoneAccess from './PhoneAccess.svelte';
+
+  let name = $state('Alex');
+  let pronouns = $state<Pronouns>('they');
+  let age = $state(24);
+  let showMods = $state(false);
+  let fileInput: HTMLInputElement | undefined = $state();
+
+  // The world picker (T-701): a setting (a mod tagged 'setting'), its scenarios, and the world options.
+  const settings = $derived(settingsIn(session.allMods));
+  const tags = $derived(settingTags(session.allMods));
+  let tagFilter = $state<string[]>([]);
+  const shownSettings = $derived(settings.filter((m) => tagFilter.every((t) => (m.tags ?? []).includes(t))));
+  const setting = $derived(activeSetting(session.allMods, session.enabled));
+  const cover = $derived(coverFor(setting));
+  const settingName = $derived(settings.find((m) => m.id === setting)?.name ?? 'lifesim');
+  const pickSetting = (id: string) => session.setEnabled(modsForSetting(session.allMods, id, session.enabled));
+  const toggleTag = (t: string) => (tagFilter = tagFilter.includes(t) ? tagFilter.filter((x) => x !== t) : [...tagFilter, t]);
+  const worldOptions = $derived(session.preview.content.worldOptions.all());
+  let optionValues = $state<Record<string, SettingValue>>({});
+  const optionValue = (id: string, fallback: SettingValue) => optionValues[id] ?? fallback;
+
+  // The character creator (T-702): registries the setting and core mods fill; no mod imports here.
+  type Choice = { id: string; label: string; description?: string };
+  type Look = { id: string; label: string; options: { value: string; label: string }[] };
+  const backgrounds = $derived((session.preview.content.customRegistry<Choice>('backgrounds')?.all() ?? []) as Choice[]);
+  let backgroundId = $state('');
+  const background = $derived(backgrounds.find((b) => b.id === backgroundId) ?? backgrounds[0]);
+  const traitDefs = $derived(session.preview.content.traits.all());
+  let traits = $state<string[]>([]);
+  const traitBlock = (id: string): string | undefined => {
+    if (traits.includes(id)) return undefined;
+    if (traits.length >= 2) return 'Two traits at most.';
+    const def = traitDefs.find((t) => t.id === id);
+    const clash = traits.find((t) => def?.opposes?.includes(t) || traitDefs.find((d) => d.id === t)?.opposes?.includes(id));
+    return clash ? `Doesn't go with ${traitDefs.find((d) => d.id === clash)?.label ?? clash}.` : undefined;
+  };
+  /** Why some chips are greyed out, in words (disabled options show a reason). */
+  const traitHint = $derived(
+    traits.length >= 2
+      ? 'Two traits at most. Tap one to drop it.'
+      : traitDefs
+          .filter((t) => traitBlock(t.id))
+          .map((t) => `${t.label}: ${traitBlock(t.id)!.toLowerCase().replace(/\.$/, '')}`)
+          .join(' · '),
+  );
+  const toggleTrait = (id: string) => (traits = traits.includes(id) ? traits.filter((t) => t !== id) : [...traits, id]);
+  const looks = $derived((session.preview.content.customRegistry<Look>('appearance')?.all() ?? []) as Look[]);
+  let appearance = $state<Record<string, string>>({});
+
+  const scenarios = $derived(setting ? settingScenarios(session.preview.content, setting) : session.preview.content.scenarios.all());
+  let scenarioId = $state('');
+  const chosen = $derived(scenarios.find((s) => s.id === scenarioId) ?? scenarios[0]);
+  const blocking = $derived(session.preview.content.problems.filter((p) => p.severity === 'error'));
+  const sky = skyAt(7 * 60 + 30, 'sunny');
+
+  const cannotStart = $derived(blocking.length > 0 || (session.saveLocation === 'remote' && !!session.loadError));
+  let nameInput: HTMLInputElement;
+  function startDefaults() {
+    const scenario = scenarios[0];
+    if (!scenario || cannotStart) return;
+    session.newGame(scenario.id, {
+      name: 'Alex',
+      pronouns: 'they',
+      age: 24,
+      background: backgrounds[0]?.id,
+      traits: [],
+      appearance: looks.length ? Object.fromEntries(looks.map((l) => [l.id, l.options[0]?.value ?? ''])) : undefined,
+    });
+  }
+  function start(e: SubmitEvent) {
+    e.preventDefault();
+    if (!chosen || !name.trim()) return;
+    const options = Object.fromEntries(Object.entries(optionValues).filter(([id]) => worldOptions.some((o) => o.id === id)));
+    const look = Object.fromEntries(looks.map((l) => [l.id, appearance[l.id] ?? l.options[0]?.value ?? '']));
+    session.newGame(
+      chosen.id,
+      {
+        name: name.trim(),
+        pronouns,
+        age: Math.max(18, Math.min(90, Number(age) || 24)),
+        background: background?.id,
+        traits: traits.filter((t) => traitDefs.some((d) => d.id === t)),
+        appearance: looks.length ? look : undefined,
+      },
+      undefined,
+      options,
+    );
+  }
+</script>
+
+<main class="title" style:--sky-top={sky.top} style:--sky-horizon={sky.horizon}>
+  <header class="dawn" class:illustrated={!!cover}>
+    {#if cover}<img class="cover" src={cover} alt="" />{/if}
+    <h1>{settingName}</h1>
+    <p>A life, one hour at a time.</p>
+  </header>
+
+  <div class="body">
+    {#if session.saveLocation === 'remote' && session.loadError}
+      <!-- A phone that isn't paired (or can't reach the PC) can't play: say what to do first. -->
+      <section class="pairing" role="alert">
+        <h2>Connect to your PC</h2>
+        <p>{session.loadError}</p>
+      </section>
+    {/if}
+    {#if session.hasSave()}
+      <section class="continue">
+        <button class="primary" onclick={() => session.continue()}>Continue your life</button>
+        <span class="or">or pick a save, or start over below</span>
+      </section>
+      <section class="slots" aria-label="Saved games">
+        <h2>Saved games</h2>
+        <ul>
+          {#each session.slots as slot (slot.id)}
+            <li>
+              <button class="slot" onclick={() => session.open(slot.id)}>
+                <strong>{slot.name}</strong>
+                <span>Day {slot.day}, {fmtClock(slot.time)} · saved {new Date(slot.savedAt).toLocaleString()}</span>
+              </button>
+              <button
+                class="link danger"
+                aria-label="Delete {slot.name}"
+                onclick={() => {
+                  if (confirm(`Delete "${slot.name}"? This can't be undone.`)) session.deleteSlot(slot.id);
+                }}
+              >
+                Delete
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    {#if session.saveLocation === 'desktop'}
+      <details class="phone-access">
+        <summary>Play on your phone</summary>
+        <PhoneAccess />
+      </details>
+    {/if}
+
+    <form onsubmit={start}>
+      <h2>What world would you like to live in?</h2>
+      <div class="quick">
+        <strong>{settingName}</strong>
+        <div class="actions">
+          <button type="button" class="primary" disabled={!scenarios[0] || cannotStart} onclick={startDefaults}>Start with defaults</button>
+          <button type="button" class="link" onclick={() => nameInput.focus()}>Customize character</button>
+        </div>
+      </div>
+      {#if tags.length > 1}
+        <div class="tags" role="group" aria-label="Filter worlds">
+          {#each tags as t (t)}
+            <button type="button" class="tag" aria-pressed={tagFilter.includes(t)} onclick={() => toggleTag(t)}>{t}</button>
+          {/each}
+        </div>
+      {/if}
+      {#if shownSettings.length === 0}
+        <p class="empty">No world has all of those tags.</p>
+      {:else}
+        <div class="scenarios" role="radiogroup" aria-label="World">
+          {#each shownSettings as m (m.id)}
+            <label class="scenario" class:on={setting === m.id}>
+              <input type="radio" name="setting" value={m.id} checked={setting === m.id} onchange={() => pickSetting(m.id)} />
+              <strong>{m.name}</strong>
+              <span>{m.description ?? ''}</span>
+            </label>
+          {/each}
+        </div>
+      {/if}
+
+      <h2>Who are you?</h2>
+      <div class="fields">
+        <label>
+          <span>Name</span>
+          <input bind:this={nameInput} bind:value={name} maxlength="40" required autocomplete="off" />
+        </label>
+        <label>
+          <span>Pronouns</span>
+          <select bind:value={pronouns}>
+            <option value="she">she / her</option>
+            <option value="he">he / him</option>
+            <option value="they">they / them</option>
+          </select>
+        </label>
+        <label class="age">
+          <span>Age</span>
+          <input type="number" bind:value={age} min="18" max="90" />
+        </label>
+      </div>
+
+      {#if looks.length}
+        <div class="fields looks">
+          {#each looks as l (l.id)}
+            <label>
+              <span>{l.label}</span>
+              <select
+                value={appearance[l.id] ?? l.options[0]?.value}
+                onchange={(e) => (appearance[l.id] = (e.currentTarget as HTMLSelectElement).value)}
+              >
+                {#each l.options as o (o.value)}
+                  <option value={o.value}>{o.label}</option>
+                {/each}
+              </select>
+            </label>
+          {/each}
+        </div>
+      {/if}
+
+      {#if traitDefs.length}
+        <h3 id="traits-label">Personality <small>(up to two)</small></h3>
+        <div class="tags" role="group" aria-labelledby="traits-label">
+          {#each traitDefs as t (t.id)}
+            {@const why = traitBlock(t.id)}
+            <button
+              type="button"
+              class="tag"
+              aria-pressed={traits.includes(t.id)}
+              disabled={!!why}
+              title={why ?? t.description}
+              onclick={() => toggleTrait(t.id)}
+            >
+              {t.label}
+            </button>
+          {/each}
+        </div>
+        {#if traitHint}<p class="hint">{traitHint}</p>{/if}
+      {/if}
+
+      {#if backgrounds.length}
+        <h2>Before you came here</h2>
+        <div class="scenarios" role="radiogroup" aria-label="Background">
+          {#each backgrounds as b (b.id)}
+            <label class="scenario" class:on={background?.id === b.id}>
+              <input type="radio" name="background" value={b.id} checked={background?.id === b.id} onchange={() => (backgroundId = b.id)} />
+              <strong>{b.label}</strong>
+              <span>{b.description ?? ''}</span>
+            </label>
+          {/each}
+        </div>
+      {/if}
+
+      <h2>Where does it start?</h2>
+      {#if scenarios.length === 0}
+        <p class="empty">No scenario is available with these mods. Turn on a setting mod such as Linden City below.</p>
+      {:else}
+        <div class="scenarios" role="radiogroup" aria-label="Scenario">
+          {#each scenarios as s (s.id)}
+            <label class="scenario" class:on={chosen?.id === s.id}>
+              <input type="radio" name="scenario" value={s.id} checked={chosen?.id === s.id} onchange={() => (scenarioId = s.id)} />
+              <strong>{s.label}</strong>
+              <span>{s.description}</span>
+            </label>
+          {/each}
+        </div>
+      {/if}
+
+      {#if worldOptions.length}
+        <h2>World options</h2>
+        <div class="options">
+          {#each worldOptions as o (o.id)}
+            {#if o.type === 'boolean'}
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={optionValue(o.id, o.default) === true}
+                  onchange={(e) => (optionValues[o.id] = (e.currentTarget as HTMLInputElement).checked)}
+                />
+                <span>
+                  <strong>{o.label}</strong>{#if o.description}<small>{o.description}</small>{/if}
+                </span>
+              </label>
+            {:else if o.type === 'select'}
+              <label>
+                <span>{o.label}</span>
+                <select value={optionValue(o.id, o.default)} onchange={(e) => (optionValues[o.id] = (e.currentTarget as HTMLSelectElement).value)}>
+                  {#each o.options ?? [] as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+                {#if o.description}<small>{o.description}</small>{/if}
+              </label>
+            {:else if o.type === 'number'}
+              <label>
+                <span>{o.label}</span>
+                <input
+                  type="number"
+                  min={o.min}
+                  max={o.max}
+                  value={optionValue(o.id, o.default)}
+                  onchange={(e) => (optionValues[o.id] = Number((e.currentTarget as HTMLInputElement).value))}
+                />
+                {#if o.description}<small>{o.description}</small>{/if}
+              </label>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+
+      <div class="actions">
+        <button class="primary" type="submit" disabled={!chosen || cannotStart}> Start a new life </button>
+        <button type="button" class="link" onclick={() => (showMods = !showMods)} aria-expanded={showMods}>
+          {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} loaded)`}
+        </button>
+        <button type="button" class="link" onclick={() => fileInput?.click()}>Load a save file</button>
+        <input
+          bind:this={fileInput}
+          class="visually-hidden"
+          type="file"
+          tabindex="-1"
+          aria-label="Save file"
+          accept="application/json"
+          onchange={(e) => {
+            const f = (e.currentTarget as HTMLInputElement).files?.[0];
+            if (f) session.importSave(f);
+          }}
+        />
+      </div>
+      <!-- On a phone, the same message is shown at the top under "Connect to your PC". -->
+      {#if session.loadError && session.saveLocation !== 'remote'}
+        <p class="problem" role="alert">{session.loadError}</p>
+      {/if}
+      {#if blocking.length}
+        <p class="problem">Fix the mod list first: {blocking[0]!.message}</p>
+      {/if}
+    </form>
+
+    {#if showMods}
+      <section class="mods">
+        <ModList />
+      </section>
+    {/if}
+  </div>
+</main>
+
+<style>
+  .title {
+    min-height: 100vh;
+  }
+  .quick {
+    margin-block: 1rem;
+  }
+  .quick .actions {
+    margin-top: 0.45rem;
+  }
+  .dawn {
+    background: linear-gradient(180deg, var(--sky-top), var(--sky-horizon));
+    color: #1d2230;
+    padding: 4.5rem 1.5rem 3rem;
+  }
+  .dawn.illustrated {
+    position: relative;
+    isolation: isolate;
+    background: #202824;
+    color: white;
+  }
+  .cover {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 55%;
+  }
+  .illustrated::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(0deg, rgb(0 0 0 / 75%), rgb(0 0 0 / 18%));
+  }
+  .dawn h1,
+  .dawn p {
+    max-width: 46rem;
+    margin-inline: auto;
+  }
+  .dawn h1 {
+    font-family: var(--story);
+    font-weight: 600;
+    font-size: clamp(2.5rem, 7vw, 4.5rem);
+    letter-spacing: -0.02em;
+  }
+  .dawn p {
+    font-size: var(--t-lg);
+    margin-top: 0.5rem;
+  }
+  .body {
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 2rem 1.5rem 4rem;
+  }
+  .continue {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 2.5rem;
+  }
+  .or {
+    color: var(--muted);
+  }
+  .slots {
+    margin-bottom: 2.5rem;
+  }
+  .slots ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.4rem;
+  }
+  .slots li {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .slot {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 0.6rem 0.9rem;
+  }
+  .slot:hover {
+    border-color: var(--sodium);
+  }
+  .slot strong {
+    display: block;
+  }
+  .slot span {
+    color: var(--muted);
+    font-size: var(--t-sm);
+  }
+  .danger:hover {
+    color: var(--bad);
+  }
+  h2 {
+    font-size: var(--t-lg);
+    margin: 2rem 0 0.75rem;
+  }
+  h2:first-child {
+    margin-top: 0;
+  }
+  .fields {
+    display: grid;
+    grid-template-columns: 2fr 1.4fr 0.8fr;
+    gap: 0.75rem;
+  }
+  label span {
+    display: block;
+    font-size: var(--t-sm);
+    color: var(--muted);
+    margin-bottom: 0.25rem;
+  }
+  input:not([type='radio']),
+  select {
+    width: 100%;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    padding: 0.55rem 0.7rem;
+  }
+  .scenarios {
+    display: grid;
+    gap: 0.5rem;
+  }
+  .scenario {
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 0.9rem 1rem;
+    cursor: pointer;
+  }
+  .scenario.on {
+    border-color: var(--sodium);
+    background: var(--sodium-dim);
+  }
+  .scenario input {
+    position: absolute;
+    opacity: 0;
+  }
+  .scenario:has(input:focus-visible) {
+    outline: 2px solid var(--sodium);
+    outline-offset: 2px;
+  }
+  .scenario strong {
+    display: block;
+    font-size: var(--t-md);
+  }
+  .scenario span {
+    color: var(--muted);
+    font-size: var(--t-sm);
+    margin: 0;
+  }
+  /* On the amber tint of the chosen world, muted grey is too faint (T-1802). */
+  .scenario.on span {
+    color: #c9ced8;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+  }
+  .tag {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.2rem 0.75rem;
+    font-size: var(--t-sm);
+    background: none;
+    color: var(--muted);
+  }
+  .hint {
+    color: var(--muted);
+    font-size: var(--t-sm);
+    margin: 0.4rem 0 0;
+  }
+  .tag:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  h3 {
+    font-size: var(--t-md);
+    margin: 1.25rem 0 0.5rem;
+  }
+  h3 small {
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .looks {
+    grid-template-columns: 1fr 1fr;
+    margin-top: 0.75rem;
+  }
+  .tag[aria-pressed='true'] {
+    border-color: var(--sodium);
+    color: inherit;
+    background: var(--sodium-dim);
+  }
+  .options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 0.75rem 1rem;
+  }
+  .options small {
+    display: block;
+    color: var(--muted);
+    font-size: var(--t-xs, 0.78rem);
+    margin-top: 0.25rem;
+  }
+  .check {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-start;
+  }
+  .check input {
+    width: auto;
+    flex: none;
+    margin-top: 0.2rem;
+    accent-color: var(--sodium);
+  }
+  @media (max-width: 860px) {
+    .check input {
+      width: 1.5rem;
+      height: 1.5rem;
+      margin-top: 0;
+    }
+  }
+  .check strong {
+    font-weight: 600;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.25rem;
+    margin-top: 2rem;
+  }
+  .primary {
+    background: var(--sodium);
+    color: #24190a;
+    border: 0;
+    border-radius: var(--r-sm);
+    padding: 0.7rem 1.2rem;
+    font-weight: 700;
+  }
+  .primary:disabled {
+    opacity: 0.5;
+  }
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    color: var(--paper);
+  }
+  .problem {
+    color: var(--bad);
+  }
+  .empty {
+    color: var(--muted);
+  }
+  .mods {
+    margin-top: 2.5rem;
+  }
+  @media (max-width: 600px) {
+    .fields {
+      grid-template-columns: 1fr 1fr;
+    }
+    .fields label:first-child {
+      grid-column: 1 / -1;
+    }
+    .looks {
+      grid-template-columns: 1fr;
+    }
+  }
+  .pairing {
+    border: 1px solid var(--sodium);
+    background: var(--sodium-dim);
+    border-radius: var(--r-md);
+    padding: 1rem 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+  .pairing p {
+    margin: 0.4rem 0 0;
+  }
+  .phone-access {
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 0.75rem 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .phone-access summary {
+    cursor: pointer;
+    font-weight: 700;
+  }
+  .phone-access[open] summary {
+    margin-bottom: 0.75rem;
+  }
+</style>

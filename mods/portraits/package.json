@@ -1,0 +1,15 @@
+{
+  "name": "@lifesim/mod-portraits",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/images": "*"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,71 @@
+<script lang="ts">
+  import { session } from './lib/session.svelte';
+  import Play from './components/Play.svelte';
+  import Title from './components/Title.svelte';
+</script>
+
+{#if session.game}
+  <Play />
+{:else}
+  <Title />
+{/if}
+
+{#if session.takenOver}
+  <div class="taken" role="alertdialog" aria-modal="true" aria-labelledby="taken-title" aria-describedby="taken-text">
+    <div class="box">
+      <h2 id="taken-title">Playing on another device</h2>
+      <p id="taken-text">
+        This life is open on your other device now, so it stopped saving here. Take it back to carry on from where that device left off.
+      </p>
+      <div class="buttons">
+        <button class="primary" onclick={() => session.takeBack()}>Take it back</button>
+        <button onclick={() => session.leave()}>Back to the title screen</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .taken {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    background: rgb(15 17 22 / 0.8);
+  }
+  .box {
+    max-width: 26rem;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 1.25rem 1.5rem;
+    display: grid;
+    gap: 0.75rem;
+  }
+  h2 {
+    font-size: var(--t-lg);
+  }
+  p {
+    margin: 0;
+    color: var(--muted);
+  }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  button {
+    background: var(--asphalt);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    padding: 0.55rem 1rem;
+  }
+  .primary {
+    background: var(--sodium);
+    color: #24190a;
+    border: 0;
+    font-weight: 700;
+  }
+</style>

@@ -1,0 +1,337 @@
+# Modding lifesim
+
+Everything in lifesim except the engine is a mod: needs, jobs, friendships, the phone, Linden City and Harrow Bay.
+There are two ways to add your own:
+
+| | **Packs** | **Code mods** |
+|---|---|---|
+| What | One JSON file (or a zip with one in it) | A TypeScript module |
+| Adds | Places, people, items, texts, jobs, ties, character actions | Anything: actions, systems, panels, events, settings, whole settings |
+| Needs | A text editor | Node 22 and this repository |
+| Load | Title screen → Mods → *Import a mod pack*, or `npm run sim -- 7 1 --packs <folder>` | Add it to `packages/bundled` |
+| Start from | [`templates/pack/pack.json`](../templates/pack/pack.json) | [`templates/mod`](../templates/mod) |
+
+## Packs
+
+A pack adds content to a setting. It can't run code, so it is safe to share. Check one before sharing it:
+
+```
+npm run pack:check -- my-pack.json            # against Linden City (or the setting the pack requires)
+npm run pack:check -- my-pack.json --setting town
+```
+
+The checker lists every problem with where it is (`people[0].routine[2]: "oldtown.pubb" isn't a place...`).
+Errors mean something won't load or won't work; warnings are probably mistakes. The same checks run when a pack is
+imported (structure) and when its content goes into a new world (places and people that don't fit are skipped and
+reported).
+
+### The format
+
+```json
+{
+  "format": "lifesim-pack",
+  "id": "my-pack",
+  "name": "My pack",
+  "version": "0.1.0",
+  "description": "What it adds.",
+  "author": "you",
+  "requires": { "city": "^0.7.0" },
+  "items": [], "texts": {}, "places": [], "people": [], "ties": [], "jobs": [], "actions": []
+}
+```
+
+- **ids:** `id` is lowercase letters, digits and dashes. Every item, place, person and job id starts with it:
+  `my-pack.kiosk`.
+- **Times:** `"HH:MM"`, 24-hour. A block ending before it starts runs past midnight.
+- **Days:** `"daily"`, `"weekdays"`, `"weekends"`, or a list such as `["mon", "wed", "sat"]`. Days run Monday to
+  Sunday.
+- **requires:** the setting your content belongs in, with a version range. The packs are added to new games only.
+
+| Section | Fields |
+|---|---|
+| `items[]` | `id`, `label`, `price`, `tags` (`food`, `snack`, `served`, `groceries`, `sold:<shop>`, `carry:<n>`: hold at most n; default 6, furniture 1, served items no limit), `minutes`, `effects: { stats: { "need.food": 20 }, condition: { id, hours } }`, `description` |
+| `texts` | `"served.<item id>": ["a line", "another line"]`: what the player reads after a served item |
+| `places[]` | `id`, `name`, `district` (one the setting has), `kind`, `tags`, `hours: { open, close, days }`, `description`, `public` (default true), `hidden`, `ambience: [{ from, to, text }]` |
+| `people[]` | `id`, `name`, `descriptor` (how strangers see them), `pronouns` (`she`/`he`/`they`), `age`, `traits`, `home`, `bio`, `facts`, `secrets`, `money: { income, rent, savings }` (weekly), `routine: [{ days, from, to, at, doing, busy }]` |
+| `ties[]` | `a`, `b`, `familiarity` (0–100), `affection` (−100–100): people who already know each other |
+| `jobs[]` | `id`, `title`, `place`, `wage` (per hour), `shifts: [{ days, from, to }]`, `skill`, `hiring` (0–1), `description` |
+
+### Character actions in a pack
+
+An optional `actions` list adds choices for interacting with another character at the same place. Import the pack
+from the title screen and start a life with it enabled. No code or rebuild is needed.
+
+```json
+{
+  "format": "lifesim-pack",
+  "id": "dance-night",
+  "version": "1.0.0",
+  "name": "Dance night",
+  "actions": [
+    {
+      "id": "dance-night.dance",
+      "category": "Romance",
+      "label": "Ask {name} to dance",
+      "minutes": 10,
+      "outcome": "You and {name} share a slow dance."
+    }
+  ]
+}
+```
+
+Use a pack-prefixed id, a label, an outcome, and a whole duration from 1 to 600 minutes. Both strings accept
+character placeholders such as `{name}`. Choose `Social` for ordinary interactions or `Romance` for interactions
+between adults. The engine checks both participants and the world's Romance setting before a Romance action can run.
+
+### Place tags
+
+Actions look at tags, never at place ids, so a place does what its tags say:
+
+| Tag | What it gives |
+|---|---|
+| `home`, `bed`, `shower`, `kitchen`, `tv` | Sleep, wash, cook, watch TV (at a home the player owns) |
+| `public-shower` | A shower anyone can use (gyms, hostels) |
+| `shop:<what>` | Sells items tagged `sold:<what>`; `served` items are eaten or drunk there |
+| `cafe`, `bar` | Somewhere to meet, invite people to and go on dates |
+| `park`, `outdoors` | Walks and runs; weather reaches you |
+| `gym` | Workouts |
+| `library`, `study:<skill>` | Study a skill, such as `study:skill.computing` |
+| `laundry` | Wash clothes |
+| `clinic`, `hospital` | See a doctor; the hospital |
+| `bank` | Loans and the bank counter |
+| `college`, `driving-school` | Classes and the driving test (with the learning mod's courses) |
+| `paid-parking`, `secure-parking`, `vehicles:<kind>` | Parking costs, safe parking, a vehicle dealer |
+| `dorm`, `spare-room` | Shared rooms; a room a flatmate or partner can move into |
+
+A setting's own places can use more tags, and the checker accepts any tag that a place in the world already has.
+
+### Stats you can use in effects
+
+- **Needs (0–100):** `need.food`, `need.energy`, `need.hygiene`, `need.fun`, `need.social`.
+- **Money:** `money`.
+- **Skills (0–100, level = value / 10):** `skill.cooking`, `skill.fitness`, `skill.charisma`, `skill.computing`,
+  `skill.service`, `skill.driving`, plus whatever the setting adds (Harrow Bay has `skill.seamanship`).
+- **Conditions:** `caffeinated`, `endorphins`, and the others the mods define (see the checker's suggestions).
+
+## Code mods
+
+Copy [`templates/mod`](../templates/mod) to `mods/<your-mod>`. Then:
+- rename the ids and the package;
+- add it to `packages/bundled` (its `package.json`, and `BUNDLED_MODS` in `src/index.ts`);
+- run `npm install`, then `npm run verify`.
+
+The template adds an action, a stat, a text and a panel, with a test.
+
+### The manifest
+
+```ts
+export const myMod: ModDefinition = {
+  id: 'my-mod',                         // lowercase, dashes; used in saves
+  name: 'My mod',
+  version: '0.1.0',                     // semver; bump it when you change saved data, with a migration
+  requires: { 'core-life': '^0.3.0' },  // loaded first; the mod won't load without them
+  optional: { phone: '^0.1.0' },        // loaded first if present: check api.isLoaded('phone')
+  conflicts: ['other-mod'],
+  tags: ['setting'],                    // 'setting' makes it a world on the title screen
+  settings: [/* the player's choices, per browser */],
+  migrations: [/* steps that bring older saves up to date */],
+  setup(api) { /* register everything here */ },
+};
+```
+
+### What `api` can register
+
+| Call | For |
+|---|---|
+| `api.stat`, `api.item`, `api.condition`, `api.trait` | Data. Traits can scale stats: `gains: { 'skill.fitness': 1.3 }`, `drains: { 'need.fun': 1.15 }` |
+| `api.action` | Something to do: `visible`, `available` (return a reason string to disable), `minutes`, `perform`, `variants`, `target: 'character'` |
+| `api.system` | Runs on a schedule (`every` minutes, `offset`), for everyone or the world |
+| `api.event` | A new kind of event with its `reduce(world, data)`: the only way to change new kinds of state |
+| `api.on(type, fn)` | React to an event as it happens (not during replay; the reaction's own events are logged) |
+| `api.art` | The pictures a mod makes ahead of time (T-1501): `list(game)` (every picture a world and save needs, each an `ArtItem` of a place, person or moment with its image request; `perSave` marks the player's own), `seenNow`, `queue`, `redo`, `pause`, `status`, `idle`, and `keep(look, url)` for an art pack's moments this game hasn't seen yet. The generator, the Pictures page and the background queue use it. |
+| `api.look` | The pause screen's look in this setting (T-1406): `title` ("Phone"), `icon`, `frame` (`phone`, `satchel`, `plain`), `colors`, `font`, and `names` to rename sections (`{ people: 'Contacts' }`). One per setting. |
+| `api.panel` | UI in a slot: `SLOTS.act` (under the Act panel's search box), the pause screen's sections `SLOTS.me`, `goals`, `money`, `jobs`, `settings` (`you` and `game` are old names for `me` and `settings`), `notes` (what's new: a panel with `opens: 'money'` leads to that section), `person`, `personLine`, `dialog`, `phone`, `journal`, `previously` (a card above the scene after a save is loaded, until the player carries on or acts), built from blocks (text, rows, list, meter, actions (each with an optional `minutes`, shown next to its label), lines, input, person: a face or initials, how someone seems and the time; a panel that opens with one shows its title in it, and in the dialog it stays in view) |
+| `api.gate` | Disable options from every mod, with a reason (a cut-off phone, romance turned off) |
+| `api.worldOption` | A choice made when a world is created, read with `game.option(id)` |
+| `api.avatar` | Pictures for characters (`game.avatarOf`) |
+| `api.scenario` | A starting situation (settings) |
+| `api.text` | Lines to pick from: `game.text('my-mod.line')` |
+| `api.defineRegistry` / `api.registry` | Your own extension points, and adding to other mods' (jobs, bills, courses, backgrounds, agendas) |
+| `api.patch` | Change another mod's definition (list it in `requires` or `loadAfter`) |
+| `api.setting` | Read one of your settings |
+
+### Rules that keep saves and replays working
+
+1. **Change the world only through events** (`game.emit`, or helpers like `addStats`, `setFlag`, `relate`,
+   `remember`, `narrate`). `Game.replay(log)` must equal the world; test it. `narrate(text, kind, at, { tag, who })`:
+   the optional `tag` says what kind of line it is (`moment`, `arrival`...) and `who` whom it is about.
+2. **Check tags, not place ids,** so your mod works in every setting.
+3. **Disabled options say why:** `available()` returns a reason, not `false`.
+4. **Your own dice:** hash `world.seed`, the time and a salt into `Rng.fromSeed`, rather than drawing from
+   `game.rng` in systems, so other mods' randomness doesn't shift.
+5. **Bump your version and ship a migration** whenever saved data changes shape.
+6. **UI goes in panels,** never in `apps/web`.
+7. **The age guard is in the engine:** actions in the `Romance` category or marked `romantic: true` are never offered
+   to or by anyone under 18. Use the `Romance` category for relationship actions that should also respect the world's Romance setting.
+
+### Lines that fit the moment
+
+Written lines are picked from a key's variants (`api.text(key, [...])`); give a key five or more. Two rules hold for
+every pick:
+
+- **No line twice in two days while others remain.** `game.text` and core-life's `say` skip a variant the player was
+  shown in the last two game days (`game.recentLines()`, read from the log, so it is the same after a load); when
+  every variant was shown, the one shown longest ago comes back. An event shows lines if its definition has
+  `lines(data)` (`narrate` and `talk.line` do); give your own event `lines` if it carries text the player reads.
+  `game.text` still makes one draw from the shared dice, so a pick never changes the game's luck.
+- **Context.** Lines said with `say(game, key, vars, { who, at })` (talk lines, arrivals, departures, moments,
+  people coming over, need warnings) also draw on `<key>.<tag>` for every context tag of that moment, counted twice:
+  in the rain, `core-life.arrives.rain` joins `core-life.arrives`. Tags come from the `line-contexts` registry:
+  core-life gives the part of the day (`morning` ... `night`), the place's plain tags (`cafe`, `park`) and the
+  speaker's mood (`mood-low`, `mood-high`); social gives where the speaker stands with the player (`stage-friend`,
+  `stage-dating`, `stage-close` for close friends and partners); the weather mod gives today's weather (`rain`
+  indoors, `rain-out` in the open). Add your own with `api.registry<LineContextDef>('line-contexts').add({ id,
+  tags(game, about) })`, and variants with `api.text('<key>.<tag>', [...])`. `say` uses dice of its own.
+- **A setting's own lines.** A setting mod can give every line in its world a tag of its own: Harrow Bay adds
+  `coast` (`mods/town/src/lines.ts`) and its own `core-life.wait.nothing.coast`, `core-life.evening.end.coast`,
+  `core-life.tv.coast`, `moment.beat.cafe.work.coast` and so on, plus `work.shift.<job id>` for each of its jobs.
+  Waits, evenings, the TV, eating, studying and moments all go through `say`, so they pick these up.
+
+A character's own lines (`lines` in their voice sheet, below) replace the shared variants of a key for them.
+
+### Stats in words (`describe`)
+
+`api.stat({ ..., describe: (v) => 'hungry' })` gives a stat words for its value. The web app shows needs and
+relationship axes as words by default ("hungry, getting worse"; "fond"), with numbers behind Settings' "Show
+numbers" setting. Trends are worked out by the UI from the values it has seen (`trendOf(samples, now)`: an hour
+back, a move of 3 or more); nothing is saved.
+
+### Retelling a narration (`narrate.revise`)
+
+A later voice can retell a line already narrated: emit `narrate.revise { seq, text }` with the `narrate` event's
+`seq`, and UIs show the new text in its place (the feed does). The story mod's `story.retell { from, text }` does the
+same for a line in the open scene. The narrator mod uses both, after `checkLine(raw, narrationContext(game, viewer,
+passage))` (ai-dialogue) finds nothing; a mod with its own voice can do the same. Record the text in the event:
+replay never calls a model.
+
+### Stopping a wait (`interruptible`, `game.interrupt`)
+
+An action with `interruptible: true` (or a function of the context) ends early, at the end of the tick, when
+something calls `game.interrupt(reason)` while the player is doing it: core-life's "Wait until something happens"
+and the usual evening. Core-life interrupts when someone you know arrives, ai-dialogue when someone comes over, the
+story mod when a scene starts, the phone when a text comes in. `perform` still runs; the result carries
+`interrupted`, and the `activity.set` that ends it carries `stopped`, which the feed shows ("Stopped: Mara Kovač
+arrives."). Outside an interruptible activity `interrupt` does nothing, so call it freely when something happens
+the player should see.
+
+### What matters now (`urgency`)
+
+The web app shows a short menu: up to four options under **Now**, then everything else folded into **More**, the
+disabled options (with their reasons) into **Not yet**, and travel as **Go somewhere**. An action decides how much it
+matters at the moment with `urgency(ctx)`, 0 to 1, asked only for enabled options: core-life's eat and cook rise as
+food falls below 50, sleep with tiredness or after 22:30, the shower with hygiene; work's shift is 1 while it's on.
+Return a negative number for something drastic that should never come first (`work.quit`). With nothing urgent, Now
+shows the first options of the best-ranked groups and a way to wait. `buildMenu(options, order)` in the engine is
+the same model the sim measures (`npm run sim` prints the median rows visible); `shortLabel` drops a person's name
+from labels listed under it.
+
+### Storylets
+
+A situation in a few steps with choices (a life event, a want, a date) is a storylet: add it to the `storylets`
+registry (the `story` mod) and start it with `startStory(game, id, { with, vars })`.
+
+```ts
+api.registry<StoryletDef>('storylets').add({
+  id: 'mymod.lost-cat',
+  title: 'A cat on the stairs',
+  steps: {
+    start: {
+      text: 'A thin grey cat is crying on the stairs. Its collar says {cat}.',
+      choices: [
+        { id: 'feed', label: 'Feed it', available: (c) => (c.actor.inventory.groceries ?? 0) > 0 || 'You have no food.',
+          choose: (c) => { c.game.give(c.actor.id, 'groceries', -1); return { text: '{cat} eats.', next: 'owner' }; } },
+        { id: 'leave', label: 'Leave it be', choose: () => ({ text: 'It watches you go.' }) },
+      ],
+    },
+    owner: { text: 'A door opens upstairs...', choices: [/* ... */] },
+  },
+});
+```
+
+`text`, `title` and `label` may be functions of the context (`game`, `actor`, `with`, `vars`); `{placeholders}`
+come from `vars` and, with `with`, that person's name and pronouns. `choose` changes the world only through events
+and helpers, and returns `{ text, tone, next, vars }`: no `next` ends the story. `available` returns true, false
+(not offered) or the reason shown on the disabled choice; `minutes` is how long it takes. Step text is worked out
+when the step is reached and stored in the event, so replay never runs your functions again. One story plays at a
+time (others queue) and it waits while a conversation is open. The choices show in the dialog slot (modal in the web
+app) and the text in the feed (tagged `story`). `picture` (a string, or a function of the context) says what a
+picture of the moment shows, for a mod that draws: things and a setting, never people ("water spreading across a
+bathroom floor from a burst pipe"). It is worked out at the start and kept with the story (`ActiveStory.picture`); the
+scene pictures mod shows it while the story is open (T-1605). A story nobody answers for `STORY_TIMEOUT` (12 game hours: a headless
+run, a player who walked away) ends with its `fallback` choice, or else its last one.
+
+### Life events from the player's own life
+
+The drama mod's director picks what happens when life goes quiet. It chooses from its `drama` registry (fixed events:
+`{ id, valence, weight, cooldownDays, eligible, fire }`) and from `drama-situations`: situations whose roles are
+filled from the world. A `SituationDef` is `{ id, valence, weight, cooldownDays, story, casts(game) }`. `casts`
+returns who and what it could be about right now (`{ who?, kind?, vars?, score }`; empty when it can't happen), built
+from relationships, memories and goals. `knownPeople(game)` gives the adults the player knows by name, closest
+first. The cast's `score` weighs the pick, and the director plays `story` with `with: who` and the cast's `kind` and
+`vars` (plus `first`, the person's first name). A choice can call `openThread(game, story, who, dice, minDays,
+maxDays, vars)`: that storylet comes back as a follow-up once it is due. Use `opening(game, textId, vars)` for a
+story's first text, so it avoids every opening shown in the last 14 days. Effects go through events
+(`relate`, `remember`, `addStats`), and the age guard holds: casts are adults.
+
+A mod can write life events too (T-1604): add a `DramaWriterDef` (`{ id, ready(game) }`) to drama's `drama-writers`
+registry. While one is ready, a personal pick becomes a write job (`writeJob(game)`: up to four `{ situation, valence,
+cast }` options, the director's own pick first). Settle it with `settleWrite(game, written | null, source, issues)`,
+where `written` is `{ pick, title, text, choices: [{ label, outcome, effects }] × 2 }`. Effects come from
+`EFFECT_MENU` and are checked with `effectIssues` (they are checked again when settled, and clamped when played).
+`null` plays the director's written pick, and so does a job left for `WRITE_WAIT` (60) game minutes. The narrator is
+the bundled writer.
+
+Residents' own lives become scenes in the social mod (`lifescenes.ts`): a `social.bond` between two residents
+(breakup, fell-out, couple) or an `agenda.change` (a want done or failed; a `home` in it makes it a move) plays as a
+`social.life.<kind>` storylet. It plays when the player is there (`vars.how = 'here'`) or knows the person (name and
+familiarity ≥ 15; `how = 'news'`). There is at most one a day and none with the same person within a week, adults
+only. A want's `fact` is the news, and a fact with `{player}` in it is told as thanks. Call
+`lifeScene(game, kind, who, how, vars)` to start one from another mod.
+
+### Small-talk topics
+
+Small talk (`social.chat`, and written replies in a conversation) is about something real, picked by weight from
+core-life's `chat-topics` registry: social offers news the speaker knows from the last week (the listener learns it
+when it comes up), the speaker's want, and the topics on their voice sheet; the weather mod offers today's weather;
+work offers the listener's job. Add a source with `api.registry<ChatTopicDef>('chat-topics').add({ id, topics(game,
+speaker, listener) })` returning `{ text, weight?, aboutListener?, used? }`: `text` fits "You chat with Mara about
+{topic}", `aboutListener` marks "your job" so a speaker never tells you about it, and `used(game)` runs when the
+topic comes up (change the world only through events there).
+
+### Voice sheets
+
+A setting gives each resident a voice sheet in core-life's `voices` registry (content, not saved data):
+`api.registry<VoiceSheet>('voices').add({ id: 'mara', style, likes, dislikes, topics, opinions: { jonas: '...' },
+samples: [...], lines: { 'talk.greet.known': [...] } })`. `id` is the character's id; `lines` are their own words
+for any written key said with `say` (five or more, so they don't repeat). The AI scene card shows the
+style, likes, topics and two sample lines, and an opinion of anyone present the speaker knows by name. Write
+`style`, `likes`, `dislikes` and `topics` without pronouns ("last night's painting", not "what she painted"): they
+are read both as "you" in a model's card and as "she" in written lines. Opinions may name only real residents.
+
+### Making a setting
+
+A setting is a mod tagged `setting` that registers a scenario. The scenario adds districts, places, residents and the
+player through events. See `mods/town` (Harrow Bay, under 600 lines) for a small one. It:
+- registers its skills and items;
+- registers `backgrounds` (core-life's registry) and calls `applyBackground` after adding the residents;
+- uses `pickTraits` and `appearanceDescriptor` for the player;
+- declares `conflicts` with other settings that define the same items.
+
+### Testing
+
+`npm test` runs vitest over `packages/*/test`, `mods/*/test` and `templates/*/test`. A good mod test:
+- builds a real world (`loadMods(BUNDLED_MODS, [...DEFAULT_MODS, 'my-mod'])`);
+- plays the feature through `options()` and `perform()`;
+- checks the replay.
+
+`npm run sim -- 30 1` plays a month with a bot and checks for runtime problems.

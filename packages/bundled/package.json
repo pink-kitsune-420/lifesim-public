@@ -1,0 +1,36 @@
+{
+  "name": "@lifesim/bundled",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/images": "*",
+    "@lifesim/mod-ai": "*",
+    "@lifesim/mod-ai-dialogue": "*",
+    "@lifesim/mod-aspirations": "*",
+    "@lifesim/mod-bank": "*",
+    "@lifesim/mod-city": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-diary": "*",
+    "@lifesim/mod-drama": "*",
+    "@lifesim/mod-health": "*",
+    "@lifesim/mod-home": "*",
+    "@lifesim/mod-learning": "*",
+    "@lifesim/mod-narrator": "*",
+    "@lifesim/mod-phone": "*",
+    "@lifesim/mod-portraits": "*",
+    "@lifesim/mod-scenes": "*",
+    "@lifesim/mod-social": "*",
+    "@lifesim/mod-story": "*",
+    "@lifesim/mod-style": "*",
+    "@lifesim/mod-town": "*",
+    "@lifesim/mod-transport": "*",
+    "@lifesim/mod-weather": "*",
+    "@lifesim/mod-work": "*"
+  },
+  "license": "MIT"
+}

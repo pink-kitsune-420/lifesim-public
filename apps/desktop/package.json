@@ -1,0 +1,16 @@
+{
+  "name": "@lifesim/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "lifesim as a desktop app (Tauri 2): the web app in a native window, saves as files on disk.",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build --bundles appimage,deb",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  },
+  "license": "MIT"
+}

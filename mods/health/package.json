@@ -1,0 +1,16 @@
+{
+  "name": "@lifesim/mod-health",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-work": "*",
+    "@lifesim/mod-phone": "*"
+  },
+  "license": "MIT"
+}

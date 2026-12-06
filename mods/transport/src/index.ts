@@ -1,0 +1,317 @@
+import { MONEY, round5, type TravelMode, pay } from '@lifesim/mod-core-life';
+import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place } from '@lifesim/engine';
+
+/** A kind of vehicle you can own. */
+export interface VehicleDef {
+  id: string;
+  label: string;
+  /** The travel mode it unlocks. */
+  mode: string;
+  price: number;
+  /** Sold at places tagged `vehicles:<soldAt>`. */
+  soldAt: string;
+  /** true: it stays where you leave it (bike, car). false: you carry it (skateboard). */
+  parks: boolean;
+  needsLicence?: boolean;
+  description: string;
+}
+
+/** One vehicle someone owns, saved in their flags.vehicles. */
+export interface OwnedVehicle {
+  uid: string;
+  kind: string;
+  /** Where it's parked; null = with its owner. */
+  at: Id | null;
+  /** Taken while parked; the owner finds out on arrival. */
+  stolen?: boolean;
+}
+
+export const LICENCE_FLAG = 'drivingLicence';
+const TIPSY = 'tipsy';
+
+export function vehiclesOf(game: Game, who: Id): OwnedVehicle[] {
+  return (game.char(who).flags.vehicles as unknown as OwnedVehicle[] | undefined) ?? [];
+}
+
+function setVehicles(game: Game, who: Id, list: OwnedVehicle[]): void {
+  game.setFlag(who, 'vehicles', list as never);
+}
+
+function vehicleDefs(game: Game) {
+  return game.content.customRegistry<VehicleDef>('vehicles')!;
+}
+
+/** The vehicle for a mode that is usable from where `who` is standing, or why not. */
+export function vehicleFor(
+  game: Game,
+  who: Id,
+  mode: string,
+  here = game.char(who).location,
+): { vehicle: OwnedVehicle; def: VehicleDef } | string | null {
+  const defs = vehicleDefs(game);
+  const mine = vehiclesOf(game, who).filter((v) => defs.get(v.kind)?.mode === mode);
+  if (mine.length === 0) return null;
+  const usable = mine.find((v) => v.at === null || v.at === here);
+  if (usable) return { vehicle: usable, def: defs.get(usable.kind)! };
+  const elsewhere = mine[0]!;
+  return `Your ${defs.get(elsewhere.kind)!.label.toLowerCase()} is at ${game.world.places[elsewhere.at!]?.name ?? 'somewhere else'}.`;
+}
+
+function moveVehicle(game: Game, who: Id, uid: string, to: Id | null): void {
+  setVehicles(
+    game,
+    who,
+    vehiclesOf(game, who).map((v) => (v.uid === uid ? { ...v, at: to } : v)),
+  );
+}
+
+/** After a trip: the vehicle used from `from` is now parked at `to` (carried ones stay with you). */
+function ride(game: Game, who: Id, mode: string, from: Place, to: Place): void {
+  const found = vehicleFor(game, who, mode, from.id);
+  if (found && typeof found !== 'string' && found.def.parks) moveVehicle(game, who, found.vehicle.uid, to.id);
+}
+
+function ownedMode(mode: string, extra?: (game: Game, who: Id, km: number) => boolean | string) {
+  return (game: Game, who: Id, _from: Place, _to: Place, km: number): boolean | string => {
+    const found = vehicleFor(game, who, mode);
+    if (found === null) return false;
+    if (typeof found === 'string') return found;
+    return extra ? extra(game, who, km) : true;
+  };
+}
+
+const raining = (game: Game) => (game.world.flags.weather as { id?: string } | undefined)?.id === 'rain';
+const parkingFee = (to: Place) => (to.tags.includes('paid-parking') ? 2.5 : 0);
+
+export const transport: ModDefinition = {
+  id: 'transport',
+  name: 'Getting Around',
+  version: '0.1.0',
+  description: 'Bikes, skateboards, rental e-scooters, cars and taxis. Bikes and cars stay where you park them.',
+  requires: { 'core-life': '^0.3.0' },
+  setup(api) {
+    const vehicles = api.defineRegistry<VehicleDef>('vehicles');
+    const modes = api.registry<TravelMode>('travel-modes');
+
+    api.panel({
+      id: 'transport.rides',
+      slot: SLOTS.me,
+      order: 40,
+      render(game, ctx) {
+        const me = game.char(ctx.viewer);
+        // A stolen bike still shows as parked: you don't know yet.
+        const items = vehiclesOf(game, me.id).map((v) => ({
+          text: vehicles.get(v.kind)?.label ?? v.kind,
+          note: v.at === null ? 'with you' : v.at === me.location ? 'here' : `at ${game.world.places[v.at]?.name ?? '?'}`,
+        }));
+        const blocks: Panel['blocks'] = items.length ? [{ type: 'list', items }] : [{ type: 'text', text: 'On foot for now.', tone: 'muted' }];
+        blocks.push({ type: 'text', text: me.flags[LICENCE_FLAG] ? 'You have a driving licence.' : 'No driving licence yet.', tone: 'muted' });
+        return { title: 'Getting around', blocks };
+      },
+    });
+
+    api.stat({ id: 'skill.skating', label: 'Skating', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({ id: 'skill.driving', label: 'Driving', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
+    api.condition({ id: 'scraped', label: 'Scraped', description: 'Grazed palms and a bruised ego.', tone: 'bad', mood: -4 });
+
+    vehicles.add({
+      id: 'bike',
+      label: 'Bike',
+      mode: 'bike',
+      price: 140,
+      soldAt: 'bikes',
+      parks: true,
+      description: 'A second-hand city bike with a lock and a squeaky bell.',
+    });
+    vehicles.add({
+      id: 'skateboard',
+      label: 'Skateboard',
+      mode: 'skate',
+      price: 60,
+      soldAt: 'bikes',
+      parks: false,
+      description: 'A cruiser board. Fits under a café table.',
+    });
+    vehicles.add({
+      id: 'car',
+      label: 'Car',
+      mode: 'car',
+      price: 2600,
+      soldAt: 'cars',
+      parks: true,
+      needsLicence: true,
+      description: 'A used hatchback, 140,000 km, one previous owner who smoked.',
+    });
+
+    modes.add({
+      id: 'bike',
+      label: 'Bike',
+      verb: 'Cycle',
+      order: 10,
+      exposed: true,
+      minutes: (km) => round5(km * 4 + 3),
+      available: ownedMode('bike', (game, who) => (game.hasCondition(who, TIPSY) ? false : true)),
+      tick: (game, who, m) => game.addStats(who, { 'skill.fitness': (0.8 * m) / 60, 'need.energy': (-3 * m) / 60, 'need.fun': (2 * m) / 60 }),
+      arrive: (game, who, from, to) => ride(game, who, 'bike', from, to),
+    });
+
+    modes.add({
+      id: 'skate',
+      label: 'Skate',
+      order: 20,
+      exposed: true,
+      minutes: (km) => round5(km * 5.5 + 2),
+      available: ownedMode('skate', (game, who, km) => (km > 4 ? false : game.hasCondition(who, TIPSY) ? 'Not after drinks.' : true)),
+      tick: (game, who, m) =>
+        game.addStats(who, {
+          'need.fun': (8 * m) / 60,
+          'skill.skating': (Math.max(0.6, 3 - game.stat(who, 'skill.skating') / 35) * m) / 60,
+          'need.energy': (-2 * m) / 60,
+        }),
+      arrive(game, who) {
+        const skill = game.stat(who, 'skill.skating');
+        const risk = Math.max(0.02, 0.22 - skill / 300) + (raining(game) ? 0.15 : 0);
+        if (game.rng.chance(risk)) {
+          game.addStats(who, { 'need.hygiene': -8, 'need.fun': -6, 'skill.skating': 1 });
+          game.addCondition(who, 'scraped', 8);
+          game.narrate(
+            game.rng.pick([
+              'Your wheel catches a crack in the pavement and you go down hard. Scraped palms, bruised pride.',
+              'A pebble stops the board dead. You do not stop. Someone across the street winces for you.',
+            ]),
+            'bad',
+          );
+        }
+      },
+    });
+
+    // Rental e-scooters: unlock with the app wherever you are, pay by the minute.
+    modes.add({
+      id: 'scooter',
+      label: 'E-scooter',
+      verb: 'Scoot',
+      order: 30,
+      exposed: true,
+      minutes: (km) => round5(km * 3.3 + 4),
+      cost: (_g, _w, _km, minutes) => 1 + 0.22 * minutes,
+      available(game, who, _from, _to, km) {
+        if (km < 0.5) return false;
+        if (game.hasCondition(who, TIPSY)) return 'The app makes you confirm you haven’t been drinking. You have.';
+        const m = minuteOfDay(game.world.time);
+        if (m >= hm(1) && m < hm(5)) return 'Scooters are locked overnight.';
+        return true;
+      },
+    });
+
+    modes.add({
+      id: 'car',
+      label: 'Car',
+      verb: 'Drive',
+      order: 50,
+      minutes: (km) => round5(km * 2.2 + 6),
+      cost: (_g, _w, km) => 0.14 * km,
+      available: ownedMode('car', (game, who) => {
+        if (!game.char(who).flags[LICENCE_FLAG]) return "You don't have a driving licence.";
+        if (game.hasCondition(who, TIPSY)) return "You've been drinking. Leave the car.";
+        return true;
+      }),
+      tick: (game, who, m) => game.addStats(who, { 'skill.driving': (0.8 * m) / 60 }),
+      arrive(game, who, from, to) {
+        ride(game, who, 'car', from, to);
+        const fee = parkingFee(to);
+        if (fee) {
+          pay(game, who, -fee, { with: `Parking, ${to.name}`, category: 'transport' });
+          game.narrate(`You circle the block twice and pay ${money(fee)} for parking.`, 'info');
+        }
+      },
+    });
+
+    modes.add({
+      id: 'taxi',
+      label: 'Taxi',
+      order: 60,
+      minutes: (km) => round5(km * 2.2 + 8),
+      cost: (_g, _w, km) => 3.6 + 1.9 * km,
+      available: (_g, _w, _f, _t, km) => km >= 0.5,
+    });
+
+    // Buying: places tagged vehicles:<cat> sell vehicles whose soldAt is <cat>.
+    api.action({
+      id: 'transport.buy',
+      label: 'Buy a vehicle',
+      category: 'Shop',
+      visible: (ctx) => ctx.place.tags.some((t) => t.startsWith('vehicles:')),
+      variants(ctx) {
+        const cats = ctx.place.tags.filter((t) => t.startsWith('vehicles:')).map((t) => t.slice(9));
+        return vehicles
+          .all()
+          .filter((v) => cats.includes(v.soldAt))
+          .map((v) => ({ key: v.id, label: `Buy a ${v.label.toLowerCase()} (${money(v.price)})`, description: v.description }));
+      },
+      available(ctx) {
+        const g = ctx.game;
+        const def = vehicles.require(ctx.variant!.key);
+        if (!g.isOpen(ctx.place)) return 'Closed.';
+        if (vehiclesOf(g, ctx.actor.id).some((v) => v.kind === def.id)) return 'You already have one.';
+        if (def.needsLicence && !ctx.actor.flags[LICENCE_FLAG]) return 'You need a driving licence first.';
+        if (g.stat(ctx.actor.id, MONEY) < def.price) return "You can't afford it.";
+        return true;
+      },
+      minutes: (ctx) => (vehicles.get(ctx.variant?.key ?? '')?.needsLicence ? 60 : 20),
+      perform(ctx) {
+        const g = ctx.game;
+        const def = vehicles.require(ctx.variant!.key);
+        pay(g, ctx.actor.id, -def.price, { with: ctx.place.name, category: 'transport', note: def.label });
+        const uid = `${def.id}-${g.world.time}`;
+        setVehicles(g, ctx.actor.id, [...vehiclesOf(g, ctx.actor.id), { uid, kind: def.id, at: def.parks ? ctx.place.id : null }]);
+        g.narrate(
+          def.parks
+            ? `You buy the ${def.label.toLowerCase()}. It's waiting outside.`
+            : `You buy the ${def.label.toLowerCase()} and tuck it under your arm.`,
+          'good',
+        );
+        g.remember(ctx.actor.id, [], `Bought a ${def.label.toLowerCase()} for ${money(def.price)}.`, {
+          kind: 'purchase',
+          salience: def.price > 1000 ? 6 : 4,
+        });
+      },
+    });
+
+    // Bikes left overnight on a public street can disappear. You find out when you come back for it.
+    api.system({
+      id: 'transport.bike-theft',
+      every: 1440,
+      offset: hm(3),
+      run(game) {
+        for (const c of Object.values(game.world.characters)) {
+          const list = vehiclesOf(game, c.id);
+          if (!list.length) continue;
+          let changed = false;
+          const next = list.map((v) => {
+            const place = v.at ? game.world.places[v.at] : null;
+            if (v.stolen || v.kind !== 'bike' || !place || place.owner === c.id || !place.public) return v;
+            if (!game.rng.chance(place.tags.includes('secure-parking') ? 0.01 : 0.07)) return v;
+            changed = true;
+            return { ...v, stolen: true };
+          });
+          if (changed) setVehicles(game, c.id, next);
+        }
+      },
+    });
+
+    api.on('move', (ev, game) => {
+      const { who, to } = ev.data as { who: Id; to: Id };
+      const gone = vehiclesOf(game, who).filter((v) => v.stolen && v.at === to);
+      if (!gone.length) return;
+      setVehicles(
+        game,
+        who,
+        vehiclesOf(game, who).filter((v) => !gone.includes(v)),
+      );
+      if (who === game.world.playerId) {
+        game.narrate('Your bike is gone. Just the cut lock lying on the pavement by the rack.', 'bad');
+        game.remember(who, [], `My bike was stolen outside ${game.place(to).name}.`, { kind: 'loss', salience: 5 });
+      }
+    });
+  },
+};

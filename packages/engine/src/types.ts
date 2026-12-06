@@ -1,0 +1,148 @@
+// Plain-data world state. Everything here is JSON-serializable: a save is this object plus the event log.
+// Behaviour (actions, systems, reducers) lives in mod code and is looked up by id, never stored.
+
+export type Id = string;
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export type Pronouns = 'she' | 'he' | 'they';
+
+/** Minutes of the day. `close <= open` means the place closes after midnight. `days`: 0 = Monday. */
+export interface Hours {
+  open: number;
+  close: number;
+  days?: number[];
+}
+
+export interface AmbienceLine {
+  from: number;
+  to: number;
+  text: string;
+}
+
+export interface District {
+  id: Id;
+  name: string;
+  /** Kilometres on a flat city map; used for travel times. */
+  x: number;
+  y: number;
+  description: string;
+}
+
+export interface Place {
+  id: Id;
+  name: string;
+  district: Id;
+  kind: string;
+  /** What the place affords. Actions check tags, never place ids, so content packs stay swappable. */
+  tags: string[];
+  description: string;
+  hours?: Hours;
+  /** Anyone may go there. Private places are reachable only by their owner. */
+  public: boolean;
+  /** Never listed as a destination (NPC homes, off-screen spots). */
+  hidden?: boolean;
+  owner?: Id;
+  ambience?: AmbienceLine[];
+}
+
+/** Where an NPC is during a weekly time window. `days`: 0 = Monday; `to <= from` wraps past midnight. */
+export interface RoutineBlock {
+  days: number[];
+  from: number;
+  to: number;
+  at: Id;
+  /** What a visitor sees them doing ("working the counter"). */
+  doing?: string;
+  /** On the clock: friendly but brief, less open to long talks. */
+  busy?: boolean;
+}
+
+export interface Activity {
+  action: string;
+  label: string;
+  from: number;
+  until: number;
+}
+
+export interface Character {
+  id: Id;
+  name: string;
+  /** How a stranger sees them, before they know the name. */
+  descriptor: string;
+  pronouns: Pronouns;
+  age: number;
+  isPlayer?: boolean;
+  /** Level of detail: 'full' characters have needs simulated every tick; 'abstract' ones only follow routines. */
+  lod: 'full' | 'abstract';
+  location: Id;
+  homeId?: Id;
+  stats: Record<string, number>;
+  inventory: Record<Id, number>;
+  /** Condition id -> game minute it ends. */
+  conditions: Record<Id, number>;
+  traits: Id[];
+  routine?: RoutineBlock[];
+  activity?: Activity;
+  flags: Record<string, Json>;
+  bio?: string;
+}
+
+export interface Relation {
+  axes: Record<string, number>;
+  flags: Record<string, Json>;
+}
+
+export interface Memory {
+  t: number;
+  who: Id;
+  about: Id[];
+  text: string;
+  kind: string;
+  /** 1 (trivial) .. 10 (life-changing). Used later to pick what an AI prompt gets to see. */
+  salience: number;
+  place?: Id;
+}
+
+export interface World {
+  format: 'lifesim-world';
+  version: 1;
+  scenario: Id;
+  seed: number;
+  mods: { id: string; version: string }[];
+  /** Game minutes since Monday 00:00 of day 1. */
+  time: number;
+  playerId: Id;
+  districts: Record<Id, District>;
+  places: Record<Id, Place>;
+  characters: Record<Id, Character>;
+  /** relations[from][to]: how `from` sees `to`. Directed on purpose. */
+  relations: Record<Id, Record<Id, Relation>>;
+  memories: Memory[];
+  flags: Record<string, Json>;
+  /** World options chosen at creation (T-701); absent means every option at its default. */
+  options?: Record<string, string | number | boolean>;
+}
+
+export interface GameEvent<T = any> {
+  seq: number;
+  t: number;
+  type: string;
+  data: T;
+}
+
+export function emptyWorld(scenario = ''): World {
+  return {
+    format: 'lifesim-world',
+    version: 1,
+    scenario,
+    seed: 0,
+    mods: [],
+    time: 0,
+    playerId: '',
+    districts: {},
+    places: {},
+    characters: {},
+    relations: {},
+    memories: [],
+    flags: {},
+  };
+}

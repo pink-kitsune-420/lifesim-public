@@ -1,0 +1,360 @@
+import type { SettingDef } from './settings';
+// Definitions mods register. Data fields are plain; behaviour is functions that receive the Game.
+
+import type { Game } from './game';
+import type { Content } from './content';
+import type { Rng } from './rng';
+import type { Character, GameEvent, Id, Json, Place, Pronouns, World } from './types';
+
+export type StatKind = 'need' | 'skill' | 'resource' | 'attribute' | 'relation';
+export type StatFormat = 'percent' | 'money' | 'level' | 'number' | 'signed';
+
+export interface StatDef {
+  id: string;
+  label: string;
+  kind: StatKind;
+  min?: number;
+  max?: number;
+  initial: number;
+  format?: StatFormat;
+  description?: string;
+  hidden?: boolean;
+  /** Higher is worse (tension, debt): UIs colour it as a warning. */
+  negative?: boolean;
+  /** A romantic relation axis (attraction): the engine never changes it between a minor and anyone. */
+  romantic?: boolean;
+  /** The value in a word or two ("hungry", "warm"): UIs show this instead of the number (T-1202). */
+  describe?(value: number): string;
+}
+
+export interface ItemEffects {
+  stats?: Record<string, number>;
+  condition?: { id: string; hours: number };
+}
+
+export interface ItemDef {
+  id: string;
+  label: string;
+  description?: string;
+  price?: number;
+  /** e.g. 'food', 'snack', 'served', 'sold:groceries'. Actions look at tags. */
+  tags: string[];
+  /** Time to use or eat it. */
+  minutes?: number;
+  effects?: ItemEffects;
+}
+
+export interface ConditionDef {
+  id: string;
+  label: string;
+  description: string;
+  tone: 'good' | 'bad' | 'neutral';
+  /** Added to the derived mood while active. */
+  mood?: number;
+}
+
+export interface TraitDef {
+  id: string;
+  label: string;
+  description: string;
+  opposes?: string[];
+  /** Multiplies gains (positive changes through `game.addStats`) of these stats for anyone with the trait. */
+  gains?: Record<string, number>;
+  /** Multiplies losses (negative changes through `game.addStats`) of these stats for anyone with the trait. */
+  drains?: Record<string, number>;
+}
+
+export interface TextDef {
+  id: string;
+  variants: string[];
+}
+
+export interface DerivedDef {
+  id: string;
+  label: string;
+  format?: StatFormat;
+  compute(game: Game, who: Id): number;
+  /** A word for the value ("good" for mood 70), shown next to the number. */
+  describe?(value: number): string;
+}
+
+export interface EventDef<T = any> {
+  /** The event type. */
+  id: string;
+  /** Apply the event to the world. Must be deterministic and use nothing but the world, the data and content. */
+  reduce(world: World, data: T, content: Content): void;
+  /** One line for the history view, or null to leave it out. */
+  describe?(data: T, world: World): string | null;
+  /** Bookkeeping (decay, timers): hidden from history views. */
+  noise?: boolean;
+  /** The lines of text this event shows the player, so written-line pickers can avoid repeating them (T-1002). */
+  lines?(data: T): string[];
+}
+
+export interface SystemDef {
+  id: string;
+  /** Run every N minutes (a multiple of TICK). Default TICK. */
+  every?: number;
+  /** Minutes past the period: every 1440 with offset 540 = daily at 09:00. */
+  offset?: number;
+  run(game: Game): void;
+}
+
+export interface ActionVariant {
+  key: string;
+  label: string;
+  category?: string;
+  description?: string;
+  data?: Json;
+}
+
+export interface ActionCtx {
+  readonly game: Game;
+  readonly world: World;
+  readonly rng: Rng;
+  readonly actor: Character;
+  readonly place: Place;
+  readonly target?: Character;
+  readonly variant?: ActionVariant;
+  /** The line the player typed, for actions with `input` (trimmed, at most `maxLength`). */
+  readonly input?: string;
+  /** What `prepare` returned (only in `perform`, only via `performAsync`, undefined if it failed). */
+  readonly prepared?: Json;
+  /** The other person asked for this (accepting their offer). A hint; availability is still checked. */
+  readonly invited?: boolean;
+}
+
+export interface ActionInput {
+  label: string;
+  placeholder?: string;
+  maxLength: number;
+  /**
+   * A way to say what you do in your own words (T-1404): a UI's Act search box may send what the player typed to
+   * this option when they ask, instead of showing a box of its own.
+   */
+  act?: boolean;
+}
+
+/**
+ * A gate disables options from any mod (a cut-off phone disables everything in 'Phone'). It runs after an option's
+ * own `available()` says yes, and returns true or the reason shown on the disabled option.
+ */
+/**
+ * A picture for a character (T-703), drawn by a mod (portraits). The UI shows the first avatar that has a picture
+ * and falls back to initials. `src` must be cheap and may start work in the background (it returns undefined until
+ * the picture is ready); call the `onChange` listeners when pictures arrive so the UI looks again.
+ */
+export interface AvatarDef {
+  id: string;
+  src(game: Game, who: Id): string | undefined;
+  onChange?(listener: () => void): () => void;
+}
+
+/** A picture of a place (T-806), as a backdrop mod gives it to the UI. */
+export interface Backdrop {
+  url: string;
+  /** What the picture shows, for a screen reader, when it isn't the place itself (a moment: T-1605). */
+  alt?: string;
+  /** A short line under the picture ("Drawing a new one…", "Your own picture"). */
+  note?: string;
+}
+
+/** Something the player can do with a place's picture. `file` asks the UI for a picture file first. */
+export interface BackdropMenuItem {
+  id: string;
+  label: string;
+  file?: boolean;
+  /** Ask this first ("Delete every drawn picture?"); the UI only goes ahead on yes. */
+  confirm?: string;
+}
+
+/**
+ * A picture for a place (T-806), drawn by a mod (scenes). Like avatars: `src` must be cheap and may start work in the
+ * background, returning undefined until something is ready; call the `onChange` listeners when pictures arrive. The
+ * menu holds what the player can do with the picture (draw another, use their own); `choose` does it. None of this
+ * touches the world: pictures are not part of the save's events.
+ */
+export interface BackdropDef {
+  id: string;
+  src(game: Game, place: Id): Backdrop | undefined;
+  menu?(game: Game, place: Id): BackdropMenuItem[];
+  /** `file`: a data: URL of the picture the player picked, for items with `file: true`. */
+  choose?(game: Game, place: Id, item: string, file?: string): void | Promise<void>;
+  onChange?(listener: () => void): () => void;
+}
+
+/** What to draw (T-1501): an image request, as a picture mod makes it. `key` changes when anything that shapes it does. */
+export interface ArtRequest {
+  key: string;
+  prompt: string;
+  negative: string;
+  seed: number;
+  width: number;
+  height: number;
+}
+
+/** One picture a world or a save needs (T-1501). */
+export interface ArtItem {
+  key: string;
+  /** What it is of: a place (`subject` = place id), a person (`subject` = character id) or a moment in a story (T-1605). */
+  kind: 'place' | 'person' | 'moment';
+  subject: Id;
+  /** "Bean & Bloom", "Mara Kovač". */
+  label: string;
+  /** Which picture of it: "morning, rain". */
+  note?: string;
+  /** Belongs to this save only (the player's portrait), not to the world every save shares. */
+  perSave?: boolean;
+  request: ArtRequest;
+}
+
+export interface ArtStatus {
+  ready: number;
+  drawing: boolean;
+  waiting: number;
+  failed: number;
+  lastError: string | null;
+  /** The queue is paused by the player (T-1504). */
+  paused?: boolean;
+  /** A picture server is set up, so pictures can be made (else only stored ones, from a pack, show). */
+  canDraw?: boolean;
+}
+
+/**
+ * The pictures a mod makes (T-1501): the full list for a world (and save), what the player sees right now, and a way
+ * to have them made ahead of time. A generator, a Pictures page or a background queue works through this registry
+ * without knowing the mods. None of it touches the world.
+ */
+export interface ArtDef {
+  id: string;
+  /** Every picture this mod would show in this world and save, in a stable order. */
+  list(game: Game): ArtItem[];
+  /** The keys of what the player sees right now (the place now, the people here): drawn first, counted by `--hybrid`. */
+  seenNow?(game: Game): string[];
+  /** The finished picture for a key, if it is ready in memory. */
+  url?(key: string): string | undefined;
+  /** Look in the stored pictures without drawing (by key, or the same look made elsewhere): the picture or undefined. */
+  find?(item: ArtItem): Promise<string | undefined>;
+  /** Pictures kept before looks were (T-1503): keep each of these that is stored under its look too. Resolves to how many. */
+  remember?(items: ArtItem[]): Promise<number>;
+  /** Keep a picture made elsewhere (an art pack, T-1505) for this item: under its key and its look. */
+  put?(item: ArtItem, url: string): Promise<void>;
+  /** Keep a picture that isn't on the list yet (a moment from an art pack), to be found by its look when it is wanted. */
+  keep?(look: string, url: string): Promise<void>;
+  /** Have these drawn, in this order (`first`: ahead of the rest). Already stored ones are skipped. */
+  queue?(items: ArtItem[], first?: boolean): void;
+  /** Draw this one again, differently (T-1504). Resolves once the new request replaces it in the list. */
+  redo?(game: Game, key: string): Promise<void>;
+  /** Stop or restart the queue (the picture being drawn finishes). */
+  pause?(paused: boolean): void;
+  status?(): ArtStatus;
+  /** Resolves when nothing is waiting or being drawn. */
+  idle?(): Promise<void>;
+  onChange?(listener: () => void): () => void;
+}
+
+/**
+ * A choice made when a world is created (difficulty, starting money, content toggles), stored in that world and read
+ * with `game.option(id)`. Same shape as a mod setting; ids are global, so prefix them with the mod id.
+ */
+export type WorldOptionDef = SettingDef;
+
+/** What a typed word may mean, for searching what you can do (T-1404). */
+export interface WordsDef {
+  id: string;
+  means: string[];
+}
+
+export interface GateDef {
+  id: string;
+  check(ctx: ActionCtx, option: { actionId: string; category: string }): true | string;
+}
+
+export interface ActionDef {
+  id: string;
+  label: string | ((ctx: ActionCtx) => string);
+  /** Groups buttons in the UI: 'Needs', 'Social', 'Work', 'Travel', 'Shop'... */
+  category: string;
+  description?: string;
+  /** 'character': offered once per other character present. */
+  target?: 'character';
+  /**
+   * Marks a relationship action as adults-only. The engine never offers it to or by anyone under 18 (also implied by category 'Romance').
+   * The mark can't be removed by an override or patch.
+   */
+  romantic?: boolean;
+  /** false: offered only through panels (a dialog), not in the main list of things to do. */
+  listed?: boolean;
+  /**
+   * How much this matters right now, 0..1 (hungry and food is here, a shift starting): menus show the most urgent
+   * first, under "Now". Only asked for enabled options. Default 0. Negative: something drastic and rarely wanted
+   * (quitting a job) that a menu never puts first.
+   */
+  urgency?(ctx: ActionCtx): number;
+  /**
+   * The player's activity may end early when something happens (`game.interrupt(reason)`: someone arrives, comes
+   * over, a scene begins): a wait. Time stops at the end of that tick; `perform` still runs.
+   */
+  interruptible?: boolean | ((ctx: ActionCtx) => boolean);
+  /**
+   * A follow-up step the UI runs by itself as soon as it is enabled (with `performAsync`, so its `prepare` runs):
+   * a second model request after a line is shown, say. It must stop being enabled once performed, and `perform`
+   * must work without `prepare` too, because headless runs never trigger it. Implies `listed: false`.
+   */
+  auto?: boolean;
+  /**
+   * The other person can suggest this (a conversation's action menu), worded from their side: "swap phone numbers".
+   * Accepting their suggestion performs it with `ctx.invited`.
+   */
+  offer?: string | ((ctx: ActionCtx) => string);
+  /** The action takes a line of typed text (`ctx.input`). */
+  input?: ActionInput;
+  /**
+   * The one async step, and the only place I/O (a model call) may happen. It must not change the world: `perform`
+   * gets its result in `ctx.prepared` and records what it uses as events, so replay never needs it. Only
+   * `game.performAsync` runs it; plain `perform` skips it, so `perform` must work without (a written fallback).
+   */
+  prepare?(ctx: ActionCtx): Promise<Json | undefined>;
+  /** Cheap filter before variants are built: false hides the action entirely. */
+  visible?(ctx: ActionCtx): boolean;
+  /** One action, several choices: destinations, items for sale, durations... */
+  variants?(ctx: ActionCtx): ActionVariant[];
+  /** true = can do; false = hidden; a string = shown, disabled, with this reason. */
+  available?(ctx: ActionCtx): boolean | string;
+  minutes: number | ((ctx: ActionCtx) => number);
+  /** Right when the action starts, before time passes. */
+  start?(ctx: ActionCtx): void;
+  /** Continuous effects while time passes, called per step (≤ TICK minutes). */
+  tick?(ctx: ActionCtx, minutes: number): void;
+  /** When the action is done. */
+  perform(ctx: ActionCtx): void;
+}
+
+export interface PlayerSpec {
+  name: string;
+  pronouns: Pronouns;
+  age: number;
+  traits?: string[];
+  /** A starting background the setting offers (T-702), e.g. 'city.bookkeeper'. The scenario applies it. */
+  background?: string;
+  /** Looks, as keys a setting understands (e.g. { hair: 'long-red', look: 'glasses' }). */
+  appearance?: Record<string, string>;
+}
+
+export interface ScenarioCtx {
+  readonly game: Game;
+  readonly rng: Rng;
+  readonly player: PlayerSpec;
+}
+
+/** A starting situation: a world (the city), who you are in it, and what happens first. */
+export interface ScenarioDef {
+  id: string;
+  label: string;
+  description: string;
+  /** e.g. 'modern', 'city', 'realistic'. A setup wizard can filter by these. */
+  tags?: string[];
+  setup(ctx: ScenarioCtx): void;
+}
+
+export type HookFn = (event: GameEvent, game: Game) => void;

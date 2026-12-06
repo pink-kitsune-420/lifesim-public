@@ -1,0 +1,168 @@
+import { hm, type Game, type ModDefinition } from '@lifesim/engine';
+import { say, type ChatTopicDef, type LineContextDef, type TravelData, type TravelMode } from '@lifesim/mod-core-life';
+
+export interface Weather {
+  id: 'sunny' | 'cloudy' | 'rain' | 'cold';
+  label: string;
+  line: string;
+}
+
+export const WEATHER: (Weather & { weight: number })[] = [
+  { id: 'sunny', label: 'Sunny', line: 'Clear skies.', weight: 3 },
+  { id: 'cloudy', label: 'Cloudy', line: 'A flat grey sky.', weight: 4 },
+  { id: 'rain', label: 'Rain', line: 'Steady rain.', weight: 3 },
+  { id: 'cold', label: 'Cold', line: 'A sharp, bitter cold.', weight: 1 },
+];
+
+export const weatherNow = (game: Game): Weather | null => (game.world.flags.weather as unknown as Weather | undefined) ?? null;
+
+/** Weight multipliers per climate setting. */
+const CLIMATES: Record<string, Partial<Record<Weather['id'], number>>> = {
+  mild: {},
+  wet: { rain: 2, sunny: 0.5 },
+  dry: { rain: 0.3, sunny: 1.5 },
+};
+
+function roll(game: Game, climate = 'mild'): void {
+  const weights = WEATHER.map((w) => w.weight * (CLIMATES[climate]?.[w.id] ?? 1));
+  const total = weights.reduce((s, w) => s + w, 0);
+  let r = game.rng.next() * total;
+  const pick = WEATHER.find((_w, i) => (r -= weights[i]!) < 0) ?? WEATHER[0]!;
+  game.setFlag(undefined, 'weather', { id: pick.id, label: pick.label, line: pick.line });
+}
+
+/**
+ * Optional mod: daily weather. Shows the patch API: it wraps core-life's travel and park-walk
+ * actions instead of editing them, so removing this mod leaves them exactly as they were.
+ */
+export const weather: ModDefinition = {
+  id: 'weather',
+  name: 'Weather',
+  version: '0.2.1',
+  description: 'Daily weather. Walking in the rain gets you wet; parks are less fun in a downpour.',
+  requires: { 'core-life': '^0.3.0' },
+  settings: [
+    {
+      id: 'climate',
+      label: 'Climate',
+      type: 'select',
+      default: 'mild',
+      description: 'How often it rains. Applies from the next weather change.',
+      options: [
+        { value: 'mild', label: 'Mild (mixed)' },
+        { value: 'wet', label: 'Wet (rain twice as often)' },
+        { value: 'dry', label: 'Dry (mostly sun)' },
+      ],
+    },
+  ],
+  setup(api) {
+    const climate = api.setting<string>('climate');
+    api.system({ id: 'weather.daily', every: 1440, offset: hm(5), run: (game) => roll(game, climate) });
+    api.on('player.set', (_ev, game) => {
+      if (!game.world.flags.weather) roll(game, climate);
+    });
+
+    // Written lines in the weather (T-903): "rain" indoors (coming in out of it), "rain-out" in the open.
+    api.registry<LineContextDef>('line-contexts').add({
+      id: 'weather.today',
+      tags(game, about) {
+        const w = weatherNow(game);
+        if (!w) return [];
+        const at = about.at ?? (about.who ? game.world.characters[about.who]?.location : undefined);
+        const out = !!at && !!game.world.places[at]?.tags.includes('outdoors');
+        return [out ? `${w.id}-out` : w.id];
+      },
+    });
+    api.text('core-life.arrives.rain', [
+      '{Name} comes in out of the rain, shaking {their} umbrella.',
+      '{Name} arrives soaked to the knees and laughing about it.',
+      '{Name} hurries in, rain dripping from {their} hood.',
+      '{Name} stamps the wet off {their} shoes in the doorway.',
+    ]);
+    api.text('core-life.leaves.rain', [
+      '{Name} pulls up {their} hood and heads out into the rain.',
+      '{Name} looks at the rain, sighs, and goes anyway.',
+      '{Name} makes a run for it through the rain.',
+    ]);
+    api.text('core-life.arrives.cold', [
+      '{Name} comes in red-cheeked from the cold, rubbing {their} hands.',
+      '{Name} arrives wrapped in a scarf up to the eyes.',
+      '{Name} hurries in out of the cold and stands by the radiator.',
+    ]);
+    api.text('core-life.leaves.cold', ['{Name} zips up {their} coat to the chin and goes.', '{Name} braces for the cold and steps out.']);
+    api.text('core-life.arrives.sunny', [
+      '{Name} comes in squinting from the sunshine.',
+      '{Name} arrives with sunglasses pushed up on {their} head.',
+    ]);
+    api.text('core-life.arrives.rain-out', ['{Name} trudges along the wet path, hood up.', '{Name} comes through the rain under a big umbrella.']);
+    api.text('core-life.arrives.sunny-out', ['{Name} strolls up, enjoying the sun.', '{Name} wanders over, face turned to the sun.']);
+    api.text('core-life.arrives.cold-out', ['{Name} comes along stamping {their} feet against the cold.', '{Name} arrives, breath steaming.']);
+
+    // Everyone talks about the weather (T-1003), more so when there's something to say.
+    const TALK: Record<Weather['id'], [string, number]> = {
+      rain: ['the rain', 2],
+      cold: ['the cold snap', 2],
+      sunny: ['the sunshine', 1.5],
+      cloudy: ['the grey sky', 0.6],
+    };
+    api.registry<ChatTopicDef>('chat-topics').add({
+      id: 'weather.topics',
+      topics: (game) => {
+        const w = weatherNow(game);
+        return w ? [{ text: TALK[w.id][0], weight: TALK[w.id][1] }] : [];
+      },
+    });
+    api.text('weather.soaked.walk', [
+      'You arrive soaked, hair plastered to your forehead.',
+      'You arrive dripping. Your shoes squelch.',
+      'The rain found every gap in your coat. You arrive wet through.',
+      'You arrive soaked to the knees, shaking water off your sleeves.',
+      'Rain down your collar, rain in your socks. You arrive drenched.',
+      'You arrive with rain running off your nose and a puddle forming at your feet.',
+      'By the time you get there your coat is twice as heavy.',
+      'You arrive wet through and steaming slightly.',
+      'Your umbrella gave up halfway. You arrive soaked.',
+      'You squelch in, wringing out your sleeves.',
+    ]);
+    api.text('weather.soaked.ride', [
+      'You arrive soaked, with a stripe of road spray up your back.',
+      'You arrive wet through, every puddle on the way splashed up your legs.',
+      'The rain stung your face the whole way. You arrive drenched.',
+      'You arrive dripping, fingers numb with wet and cold.',
+      'Soaked from the ride, you peel off your wet jacket.',
+    ]);
+    // Any way of travelling that is out in the open (walking, cycling, skating...) gets rained on.
+    const modes = api.registry<TravelMode>('travel-modes');
+    api.patch('action', 'core-life.travel', (def) => {
+      const perform = def.perform;
+      def.perform = (ctx) => {
+        perform(ctx);
+        const w = weatherNow(ctx.game);
+        const d = ctx.variant?.data as unknown as TravelData | undefined;
+        const mode = d && modes.get(d.mode);
+        if (!mode?.exposed || !w) return;
+        if (w.id === 'rain') {
+          const wet = mode.id === 'walk' ? 6 : 9;
+          ctx.game.addStats(ctx.actor.id, { 'need.hygiene': -wet, 'need.fun': -3 });
+          // Said once per wet spell: three more soaked arrivals in an afternoon would be noise (T-1002).
+          const last = ctx.actor.flags.soakedAt as number | undefined;
+          if (last === undefined || ctx.game.world.time - last >= 180)
+            ctx.game.narrate(say(ctx.game, mode.id === 'walk' ? 'weather.soaked.walk' : 'weather.soaked.ride', {}, { who: ctx.actor.id }), 'warn');
+          ctx.game.setFlag(ctx.actor.id, 'soakedAt', ctx.game.world.time);
+        } else if (w.id === 'cold') {
+          ctx.game.addStats(ctx.actor.id, { 'need.energy': -3 });
+        }
+      };
+    });
+
+    api.patch('action', 'core-life.walk', (def) => {
+      const tick = def.tick;
+      def.tick = (ctx, m) => {
+        tick?.(ctx, m);
+        const w = weatherNow(ctx.game)?.id;
+        if (w === 'rain') ctx.game.addStats(ctx.actor.id, { 'need.fun': (-5 * m) / 60, 'need.hygiene': (-6 * m) / 60 });
+        if (w === 'sunny') ctx.game.addStats(ctx.actor.id, { 'need.fun': (3 * m) / 60 });
+      };
+    });
+  },
+};

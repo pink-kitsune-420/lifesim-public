@@ -1,0 +1,18 @@
+{
+  "name": "@lifesim/mod-town",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-bank": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-social": "*",
+    "@lifesim/mod-work": "*",
+    "@lifesim/mod-scenes": "*"
+  },
+  "license": "MIT"
+}

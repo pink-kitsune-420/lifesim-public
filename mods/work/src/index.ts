@@ -1,0 +1,570 @@
+import { impression, MONEY, type ChatTopicDef, pay } from '@lifesim/mod-core-life';
+import { phoneText } from '@lifesim/mod-phone';
+import {
+  dayOf,
+  fmtClock,
+  hm,
+  money,
+  SLOTS,
+  startOfDay,
+  weekdayOf,
+  WEEKDAYS,
+  WEEKDAYS_SHORT,
+  type Json,
+  type Game,
+  type Id,
+  type ModDefinition,
+} from '@lifesim/engine';
+
+export interface Shift {
+  /** 0 = Monday. */
+  days: number[];
+  /** Minutes of day; shifts end the same day. */
+  from: number;
+  to: number;
+}
+
+export interface JobDef {
+  id: string;
+  title: string;
+  /** The place you work at; a place id from the scenario. */
+  placeId: Id;
+  wagePerHour: number;
+  shifts: Shift[];
+  /** Skill that grows on the job and helps performance. */
+  skill?: string;
+  /** Hard requirements to get hired. */
+  requires?: ({ stat: string; min: number; label: string } | { flag: string; label: string })[];
+  description: string;
+  /** Base chance an application succeeds. */
+  hiring?: number;
+  /** false: reached only by promotion, never offered under Apply. */
+  hireable?: boolean;
+  /** The next rung (T-601): checked at the weekly review. */
+  promotion?: { to: string; days: number; performance: number; skill?: { stat: string; min: number; label: string } };
+}
+
+/** Saved on the character as flags.job. */
+export interface JobState {
+  id: string;
+  since: number;
+  /** 0..100. Below 20 you get let go. */
+  performance: number;
+  missed: number;
+  /** Earned since the last payday. */
+  owed: number;
+  minutesWorked?: number;
+  /** Previous versions saved accrued pay without the corresponding hours. */
+  unrecordedHours?: boolean;
+  /** Shift keys ("day:index") already worked or missed. */
+  done: string[];
+  /** Pay rise on top of the job's wage, as a fraction (0.05 = 5%). */
+  raise?: number;
+  /** Last raise or promotion (else `since`). */
+  reviewed?: number;
+}
+
+export const getJob = (game: Game, who: Id): JobState | null => (game.char(who).flags.job as unknown as JobState | undefined) ?? null;
+
+export function jobsRegistry(game: Game) {
+  const reg = game.content.customRegistry<JobDef>('jobs');
+  if (!reg) throw new Error('jobs registry missing');
+  return reg;
+}
+
+export interface ShiftAt {
+  key: string;
+  start: number;
+  end: number;
+}
+
+/** The shift of `job` that `t` falls in (or is about to: up to 30 minutes early). */
+export function currentShift(job: JobDef, t: number): ShiftAt | null {
+  const day0 = startOfDay(t);
+  const wd = weekdayOf(t);
+  for (let i = 0; i < job.shifts.length; i++) {
+    const s = job.shifts[i]!;
+    if (!s.days.includes(wd)) continue;
+    const start = day0 + s.from;
+    const end = day0 + s.to;
+    if (t >= start - 30 && t < end) return { key: `${dayOf(t)}:${i}`, start, end };
+  }
+  return null;
+}
+
+export function shiftText(job: JobDef): string {
+  return job.shifts.map((s) => `${s.days.map((d) => WEEKDAYS_SHORT[d]).join('/')} ${fmtClock(s.from)}–${fmtClock(s.to)}`).join(', ');
+}
+
+/** The workplace as a phone contact (T-605). */
+const workContact = (game: Game, j: JobDef) => ({ key: `place:${j.placeId}`, name: game.place(j.placeId).name });
+
+function setJob(game: Game, who: Id, job: JobState | null): void {
+  game.setFlag(who, 'job', job as never);
+}
+
+const RAISE = 0.05;
+const MAX_RAISE = 0.2;
+const RAISE_AFTER = 21 * 1440;
+const RAISE_STANDING = 75;
+/** The hourly wage with any raise. */
+export const wageOf = (def: JobDef, st: JobState) => Math.round(def.wagePerHour * (1 + (st.raise ?? 0)) * 100) / 100;
+const standingWord = (p: number) => (p >= 80 ? 'great' : p >= 70 ? 'good' : p >= 40 ? 'okay' : 'shaky');
+/** What the next rung needs, in words ("3 weeks in the job, standing great, customer service level 3"). */
+export function promotionNeeds(def: JobDef): string | null {
+  const p = def.promotion;
+  if (!p) return null;
+  const weeks = Math.round(p.days / 7);
+  return [`${weeks} week${weeks === 1 ? '' : 's'} in the job`, `standing ${standingWord(p.performance)}`, p.skill?.label].filter(Boolean).join(', ');
+}
+/** Whether `st` meets its job's promotion rules now. */
+export function canPromote(game: Game, who: Id, def: JobDef, st: JobState): boolean {
+  const p = def.promotion;
+  if (!p) return false;
+  if (game.world.time - st.since < p.days * 1440) return false;
+  if (st.performance < p.performance || st.missed > 1) return false;
+  return !p.skill || game.stat(who, p.skill.stat) >= p.skill.min;
+}
+
+/** The odds of being hired on the spot: the job's base rate, charisma, mood, the job's skill and first impressions. */
+export function hireChance(game: Game, who: Id, jobId: string): number {
+  const j = jobsRegistry(game).require(jobId);
+  let p = (j.hiring ?? 0.6) + game.stat(who, 'skill.charisma') / 300 + (game.derived(who, 'mood') - 50) / 400;
+  p += impression(game, who, 'interview');
+  if (j.skill) p += game.stat(who, j.skill) / 200;
+  return Math.max(0.05, Math.min(0.95, p));
+}
+
+export interface PayrollRule {
+  id: string;
+  weekday: number;
+  hour: number;
+  allowance: number;
+  rate: number;
+}
+const standardPay: PayrollRule = { id: 'weekly', weekday: 4, hour: 18, allowance: 0, rate: 0 };
+const payrollRule = (game: Game) => game.content.customRegistry<PayrollRule>('payroll')?.get('weekly') ?? standardPay;
+interface Payslip {
+  at: number;
+  employer: string;
+  minutes: number | null;
+  gross: number;
+  deduction: number;
+  net: number;
+  note: string;
+}
+const slipsOf = (game: Game, who: Id) => (game.char(who).flags.payslips ?? []) as unknown as Payslip[];
+function settlePay(game: Game, who: Id, st: JobState, note: string): number {
+  if (st.owed <= 0) return 0;
+  const rule = payrollRule(game);
+  const deduction = Math.round(Math.max(0, st.owed - rule.allowance) * rule.rate * 100) / 100;
+  const net = Math.round((st.owed - deduction) * 100) / 100;
+  const workplace = employer(game, st.id);
+  pay(game, who, net, { with: workplace, category: 'wages', note });
+  if (game.char(who).isPlayer) {
+    const slip: Payslip = {
+      at: game.world.time,
+      employer: workplace,
+      minutes: st.unrecordedHours ? null : (st.minutesWorked ?? null),
+      gross: st.owed,
+      deduction,
+      net,
+      note,
+    };
+    game.setFlag(who, 'payslips', [...slipsOf(game, who).slice(-19), slip] as unknown as Json);
+  }
+  return net;
+}
+
+/** Who pays a job's wages, for the ledger: its workplace's name. */
+const employer = (game: Game, jobId: string): string => {
+  const j = jobsRegistry(game).get(jobId);
+  return j ? game.place(j.placeId).name : 'Work';
+};
+
+/**
+ * End someone's job from outside (a layoff, a closure): they are paid what they're owed. Returns false without a job.
+ * `why` completes "...is letting you go" style lines, e.g. "cutting staff".
+ */
+export function layOff(game: Game, who: Id, why: string): boolean {
+  const st = getJob(game, who);
+  if (!st) return false;
+  const j = jobsRegistry(game).get(st.id);
+  const net = settlePay(game, who, st, 'Final pay');
+  setJob(game, who, null);
+  const place = j ? game.place(j.placeId).name : 'Work';
+  if (game.char(who).isPlayer) {
+    game.narrate(
+      `Your phone buzzes. ${place} is ${why} and letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
+      'bad',
+    );
+    if (j) phoneText(game, workContact(game, j), false, `I'm sorry, we're ${why} and we have to let you go.`);
+  }
+  game.remember(who, [], `Laid off from ${place}: they were ${why}.`, { kind: 'career', salience: 7 });
+  return true;
+}
+
+export const work: ModDefinition = {
+  id: 'work',
+  name: 'Work',
+  version: '0.1.0',
+  description: 'Jobs, applications, shifts, lateness, missed shifts, performance and weekly paydays.',
+  requires: { 'core-life': '^0.3.0' },
+  setup(api) {
+    // A shift worked tired (T-1803): someone notices, said a few ways.
+    api.text('work.shift.tired', [
+      'You dragged yourself through it. Someone noticed.',
+      'You were half asleep all shift, and it showed.',
+      'You got through it, just. Your boss gave you a long look.',
+      'A slow, foggy shift. You made mistakes someone had to fix.',
+      'You yawned through the whole thing. It did not go unnoticed.',
+    ]);
+    api.defineRegistry<PayrollRule>('payroll');
+    api.panel({
+      id: 'work.payslips',
+      slot: SLOTS.money,
+      order: 34,
+      render(game, ctx) {
+        const slips = slipsOf(game, ctx.viewer);
+        return slips.length
+          ? {
+              title: 'Payslips',
+              blocks: slips
+                .slice()
+                .reverse()
+                .map((s) => ({
+                  type: 'rows',
+                  rows: [
+                    { label: `Day ${dayOf(s.at) + 1} · ${s.employer}`, value: s.note },
+                    { label: 'Hours', value: s.minutes === null ? 'Unavailable for older earnings' : (s.minutes / 60).toFixed(2) + ' h' },
+                    { label: 'Gross', value: money(s.gross) },
+                    { label: 'Deduction', value: money(-s.deduction) },
+                    { label: 'Net deposit', value: money(s.net) },
+                  ],
+                })),
+            }
+          : null;
+      },
+    });
+    const jobs = api.defineRegistry<JobDef>('jobs');
+    const job = (id: string) => jobs.require(id);
+
+    // Small talk about the listener's work (T-1003): a new job is news, an old one is something to grumble about.
+    api.registry<ChatTopicDef>('chat-topics').add({
+      id: 'work.topics',
+      topics: (game, _speaker, listener) => {
+        const st = getJob(game, listener);
+        const j = st && jobsRegistry(game).get(st.id);
+        if (!st || !j) return listener === game.world.playerId ? [{ text: 'your job hunt', weight: 0.8, aboutListener: true }] : [];
+        const at = game.world.places[j.placeId]?.name ?? 'work';
+        const fresh = game.world.time - st.since < 7 * 1440;
+        return [{ text: fresh ? `your new job at ${at}` : `your shifts at ${at}`, weight: fresh ? 2 : 1, aboutListener: true }];
+      },
+    });
+
+    api.panel({
+      id: 'work.job',
+      slot: SLOTS.jobs,
+      order: 20,
+      render(game, ctx) {
+        const st = getJob(game, ctx.viewer);
+        const def = st && jobs.get(st.id);
+        if (!st || !def) return { title: 'Work', blocks: [{ type: 'text', text: 'No job. Places that hire have an Apply option.', tone: 'muted' }] };
+        const standing = standingWord(st.performance);
+        return {
+          title: 'Work',
+          blocks: [
+            { type: 'text', text: `${def.title}, ${game.world.places[def.placeId]?.name ?? ''}`, strong: true },
+            {
+              type: 'text',
+              text: `${shiftText(def)}. ${money(wageOf(def, st))}/h${st.raise ? ` (with a ${Math.round(st.raise * 100)}% raise)` : ''}.`,
+              tone: 'muted',
+            },
+            {
+              type: 'text',
+              text: `Standing ${standing}${st.missed ? `, ${st.missed} missed` : ''}. ${money(st.owed)} due ${WEEKDAYS[payrollRule(game).weekday]}.`,
+              tone: standing === 'shaky' ? 'warn' : 'muted',
+            },
+            ...(def.promotion && jobs.get(def.promotion.to)
+              ? [{ type: 'text' as const, text: `Next: ${jobs.get(def.promotion.to)!.title}: ${promotionNeeds(def)}.`, tone: 'muted' as const }]
+              : []),
+          ],
+        };
+      },
+    });
+
+    // Work you could get (T-1406): every job taken on directly, where it is, the pay and what it needs.
+    api.panel({
+      id: 'work.openings',
+      slot: SLOTS.jobs,
+      order: 30,
+      render(game, ctx) {
+        const mine = getJob(game, ctx.viewer)?.id;
+        const items = jobs
+          .all()
+          .filter((j) => j.hireable !== false && j.id !== mine && game.world.places[j.placeId])
+          .map((j) => {
+            const place = game.world.places[j.placeId]!;
+            const area = game.world.districts[place.district]?.name;
+            const missing = (j.requires ?? []).filter((r) =>
+              'stat' in r ? game.stat(ctx.viewer, r.stat) < r.min : !game.char(ctx.viewer).flags[r.flag],
+            );
+            return {
+              text: `${j.title} · ${place.name}`,
+              note: `${money(j.wagePerHour)}/h${area ? ` · ${area}` : ''}${missing.length ? ` · Not yet: needs ${missing.map((r) => r.label).join(', ')}` : ' · apply there in person'}`,
+              tone: missing.length ? ('muted' as const) : undefined,
+            };
+          });
+        return items.length ? { title: 'Work you could get', blocks: [{ type: 'list', items }] } : null;
+      },
+    });
+
+    api.action({
+      id: 'work.apply',
+      label: 'Apply',
+      category: 'Work',
+      variants: (ctx) =>
+        jobs
+          .all()
+          .filter((j) => j.placeId === ctx.place.id && j.hireable !== false)
+          .map((j) => ({
+            key: j.id,
+            label: `Apply: ${j.title} (${money(j.wagePerHour)}/h)`,
+            description: `${j.description} Shifts: ${shiftText(j)}.`,
+          })),
+      available(ctx) {
+        const g = ctx.game;
+        const j = job(ctx.variant!.key);
+        const current = getJob(g, ctx.actor.id);
+        if (current?.id === j.id) return 'You already work here.';
+        if (current) return `You already have a job (${job(current.id).title}). Quit first.`;
+        if (!g.isOpen(ctx.place)) return 'Closed. Come back during opening hours.';
+        const rejected = ctx.actor.flags[`rejected:${j.id}`] as number | undefined;
+        if (rejected !== undefined && g.world.time - rejected < 3 * 1440) return 'They turned you down recently. Try again in a few days.';
+        for (const r of j.requires ?? [])
+          if ('flag' in r ? ctx.actor.flags[r.flag] !== true : g.stat(ctx.actor.id, r.stat) < r.min) return `Needs ${r.label}.`;
+        return true;
+      },
+      // Out of work (only then is it enabled) and they're hiring here.
+      urgency: () => 0.5,
+      minutes: 30,
+      perform(ctx) {
+        const g = ctx.game;
+        const a = ctx.actor.id;
+        const j = job(ctx.variant!.key);
+        if (g.rng.chance(hireChance(g, a, j.id))) {
+          setJob(g, a, { id: j.id, since: g.world.time, performance: 60, missed: 0, owed: 0, done: [] });
+          g.narrate(
+            `You're hired as ${j.title.toLowerCase()} at ${ctx.place.name}. Shifts: ${shiftText(j)}. Pay is ${money(j.wagePerHour)} an hour, every ${WEEKDAYS[payrollRule(g).weekday]}.`,
+            'good',
+          );
+          g.remember(a, [], `Got hired as ${j.title.toLowerCase()} at ${ctx.place.name}.`, { kind: 'career', salience: 6 });
+        } else {
+          g.setFlag(a, `rejected:${j.id}`, g.world.time);
+          const why = impression(g, a, 'interview') <= -0.15 ? ' You catch the manager glancing at your clothes.' : '';
+          g.narrate(`"We'll keep your details on file." It doesn't sound promising.${why}`, 'warn');
+        }
+      },
+    });
+
+    api.action({
+      id: 'work.shift',
+      label: 'Work your shift',
+      category: 'Work',
+      visible(ctx) {
+        const st = getJob(ctx.game, ctx.actor.id);
+        return !!st && job(st.id).placeId === ctx.place.id;
+      },
+      available(ctx) {
+        const g = ctx.game;
+        const st = getJob(g, ctx.actor.id)!;
+        const j = job(st.id);
+        const s = currentShift(j, g.world.time);
+        if (!s) return `No shift now. Yours: ${shiftText(j)}.`;
+        if (st.done.includes(s.key)) return 'This shift is over for you.';
+        if (g.world.time > s.end - 30) return 'Too late; the shift is nearly over.';
+        if (g.stat(ctx.actor.id, 'need.energy') < 8) return 'Too exhausted to work.';
+        return true;
+      },
+      // Your shift is on: that comes first.
+      urgency: () => 1,
+      minutes(ctx) {
+        const st = getJob(ctx.game, ctx.actor.id);
+        const s = st && currentShift(job(st.id), ctx.world.time);
+        return s ? s.end - ctx.world.time : 0;
+      },
+      start(ctx) {
+        const g = ctx.game;
+        const st = getJob(g, ctx.actor.id)!;
+        const s = currentShift(job(st.id), g.world.time)!;
+        const late = g.world.time - s.start;
+        g.setFlag(ctx.actor.id, 'shiftStart', g.world.time);
+        if (late > 10) {
+          g.narrate(`You clock in ${late} minutes late. Your manager notices.`, 'warn');
+          setJob(g, ctx.actor.id, { ...st, performance: Math.max(0, st.performance - Math.min(15, Math.round(late / 6))) });
+        } else {
+          g.narrate(`You clock in at ${fmtClock(g.world.time)}.`, 'info');
+        }
+      },
+      tick(ctx, m) {
+        ctx.game.addStats(ctx.actor.id, { 'need.energy': (-2.5 * m) / 60, 'need.fun': (-2.5 * m) / 60, 'need.social': (1.4 * m) / 60 });
+      },
+      perform(ctx) {
+        const g = ctx.game;
+        const a = ctx.actor.id;
+        const st = getJob(g, a);
+        // The job can end during the shift (a layoff, a promotion): then this shift just stops (B-004).
+        if (!st || !jobs.get(st.id) || st.since > ((ctx.actor.flags.shiftStart as number | undefined) ?? g.world.time)) {
+          g.setFlag(a, 'shiftStart', null);
+          return;
+        }
+        const j = job(st.id);
+        const s = currentShift(j, g.world.time - 1);
+        const began = (ctx.actor.flags.shiftStart as number | undefined) ?? g.world.time;
+        const hours = Math.max(0, (g.world.time - Math.max(began, s?.start ?? began)) / 60);
+        const paid = Math.round(hours * wageOf(j, st) * 100) / 100;
+        const skill = j.skill ? g.stat(a, j.skill) : 0;
+        const tired = g.stat(a, 'need.energy') < 20 || g.derived(a, 'mood') < 30;
+        const perfDelta = (tired ? -3 : 3) + Math.round(skill / 30);
+        if (j.skill) g.addStats(a, { [j.skill]: Math.max(0.5, 3 - skill / 35) });
+        g.setFlag(a, 'shiftStart', null);
+        setJob(g, a, {
+          ...st,
+          performance: Math.max(0, Math.min(100, st.performance + perfDelta)),
+          minutesWorked: (st.minutesWorked ?? 0) + Math.round(hours * 60),
+          unrecordedHours: st.unrecordedHours || (st.minutesWorked === undefined && st.owed > 0),
+          owed: Math.round((st.owed + paid) * 100) / 100,
+          done: [...st.done.slice(-20), ...(s ? [s.key] : [])],
+        });
+        g.narrate(g.content.texts.has(`work.shift.${j.id}`) ? g.text(`work.shift.${j.id}`) : `You finish your shift as ${j.title.toLowerCase()}.`);
+        if (tired) g.narrate(g.text('work.shift.tired'), 'warn');
+        g.narrate(`${money(paid)} added to ${WEEKDAYS[payrollRule(g).weekday]}'s pay.`, 'info');
+      },
+    });
+
+    api.action({
+      id: 'work.quit',
+      label: 'Quit your job',
+      category: 'Work',
+      visible: (ctx) => !!getJob(ctx.game, ctx.actor.id) && job(getJob(ctx.game, ctx.actor.id)!.id).placeId === ctx.place.id,
+      // Drastic: never first in a menu.
+      urgency: () => -1,
+      minutes: 10,
+      perform(ctx) {
+        const g = ctx.game;
+        const st = getJob(g, ctx.actor.id)!;
+        const net = settlePay(g, ctx.actor.id, st, 'Final pay');
+        setJob(g, ctx.actor.id, null);
+        g.narrate(`You hand in your notice. ${st.owed > 0 ? `They pay out ${money(net)} after deductions.` : ''}`, 'info');
+        g.remember(ctx.actor.id, [], `Quit my job as ${job(st.id).title.toLowerCase()}.`, { kind: 'career', salience: 5 });
+      },
+    });
+
+    // Missed shifts: an hour into a shift you are not working, it counts as missed.
+    api.system({
+      id: 'work.attendance',
+      run(game) {
+        for (const c of Object.values(game.world.characters)) {
+          const st = getJob(game, c.id);
+          if (!st) continue;
+          const j = jobs.get(st.id);
+          if (!j) continue;
+          const s = currentShift(j, game.world.time);
+          if (!s || game.world.time !== s.start + 60) continue;
+          if (st.done.includes(s.key) || c.activity?.action === 'work.shift') continue;
+          // Excused (called in sick, signed off): neither worked nor missed, and not paid.
+          if (((c.flags.excusedUntil as number | undefined) ?? -1) > s.start) {
+            setJob(game, c.id, { ...st, done: [...st.done.slice(-20), s.key] });
+            continue;
+          }
+          const missed = st.missed + 1;
+          const performance = Math.max(0, st.performance - 15);
+          if (missed >= 3 || performance < 20) {
+            const net = settlePay(game, c.id, st, 'Final pay');
+            setJob(game, c.id, null);
+            if (c.isPlayer) {
+              game.narrate(
+                `Your phone buzzes. ${game.place(j.placeId).name} is letting you go.${st.owed > 0 ? ` Your last ${money(net)} will be paid out.` : ''}`,
+                'bad',
+              );
+              phoneText(game, workContact(game, j), false, "That's three. Don't come in tomorrow.");
+              game.remember(c.id, [], `Got fired from ${game.place(j.placeId).name} for missing shifts.`, { kind: 'career', salience: 7 });
+            }
+          } else {
+            setJob(game, c.id, { ...st, missed, performance, done: [...st.done.slice(-20), s.key] });
+            if (c.isPlayer) {
+              const line = missed === 2 ? "One more and we're done." : 'Where are you?';
+              game.narrate(
+                `You missed your shift at ${game.place(j.placeId).name}. ${missed === 2 ? 'Your manager texts' : 'A text from your manager'}: "${line}"`,
+                'bad',
+              );
+              phoneText(game, workContact(game, j), false, line);
+            }
+          }
+        }
+      },
+    });
+
+    // Payday: Fridays at 18:00.
+    api.system({
+      id: 'work.payday',
+      every: 60,
+      run(game) {
+        const rule = payrollRule(game);
+        if (weekdayOf(game.world.time) !== rule.weekday || game.world.time % 1440 !== hm(rule.hour)) return;
+        for (const c of Object.values(game.world.characters)) {
+          const st = getJob(game, c.id);
+          if (!st || st.owed <= 0) continue;
+          const net = settlePay(game, c.id, st, 'Weekly pay');
+          setJob(game, c.id, { ...st, owed: 0, minutesWorked: 0, unrecordedHours: false });
+          if (c.isPlayer) game.narrate(`Payday: ${money(net)} lands in your account.`, 'good');
+        }
+      },
+    });
+
+    // The weekly review, Friday night after every shift has ended: a promotion if you've earned it, otherwise maybe a
+    // raise.
+    api.system({
+      id: 'work.review',
+      every: 1440,
+      offset: hm(23, 45),
+      run(game) {
+        if (weekdayOf(game.world.time) !== 4) return;
+        const now = game.world.time;
+        for (const c of Object.values(game.world.characters)) {
+          const st = getJob(game, c.id);
+          const def = st && jobs.get(st.id);
+          // Mid-shift (an evening shift over the review): next week.
+          if (!st || !def || c.flags.shiftStart != null) continue;
+          const next = def.promotion && jobs.get(def.promotion.to);
+          if (next && canPromote(game, c.id, def, st)) {
+            setJob(game, c.id, { ...st, id: next.id, since: now, performance: 60, missed: 0, raise: 0, done: [], reviewed: now });
+            if (c.isPlayer) {
+              const place = game.world.places[next.placeId]?.name ?? '';
+              game.narrate(
+                `An email from your manager: you're promoted to ${next.title.toLowerCase()} at ${place}: ${money(next.wagePerHour)} an hour, ${shiftText(next)}.`,
+                'good',
+              );
+            }
+            game.remember(c.id, [], `Got promoted to ${next.title.toLowerCase()} at ${game.world.places[next.placeId]?.name ?? ''}.`, {
+              kind: 'career',
+              salience: 7,
+            });
+            continue;
+          }
+          const raise = st.raise ?? 0;
+          if (st.performance >= RAISE_STANDING && raise < MAX_RAISE && now - (st.reviewed ?? st.since) >= RAISE_AFTER) {
+            const r = Math.round(Math.min(MAX_RAISE, raise + RAISE) * 100) / 100;
+            setJob(game, c.id, { ...st, raise: r, reviewed: now });
+            if (c.isPlayer)
+              game.narrate(
+                `An email from your manager: a good review, and a ${Math.round(RAISE * 100)}% raise, to ${money(wageOf(def, { ...st, raise: r }))} an hour.`,
+                'good',
+              );
+            game.remember(c.id, [], `Got a raise as ${def.title.toLowerCase()}.`, { kind: 'career', salience: 5 });
+          }
+        }
+      },
+    });
+  },
+};

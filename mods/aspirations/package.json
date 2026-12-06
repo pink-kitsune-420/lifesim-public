@@ -1,0 +1,20 @@
+{
+  "name": "@lifesim/mod-aspirations",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lifesim/engine": "*",
+    "@lifesim/mod-core-life": "*",
+    "@lifesim/mod-social": "*",
+    "@lifesim/mod-work": "*",
+    "@lifesim/mod-bank": "*",
+    "@lifesim/mod-learning": "*",
+    "@lifesim/mod-home": "*",
+    "@lifesim/mod-transport": "*"
+  },
+  "license": "MIT"
+}

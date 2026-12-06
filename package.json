@@ -1,0 +1,50 @@
+{
+  "name": "lifesim",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "mods/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @lifesim/web",
+    "build": "npm run build -w @lifesim/web",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && npm run check -w @lifesim/web",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "licenses": "tsx scripts/check-licenses.ts",
+    "sim": "tsx scripts/simulate.ts",
+    "art": "tsx scripts/art.ts",
+    "pack:check": "tsx scripts/check-pack.ts",
+    "desktop:dev": "npm run dev -w @lifesim/desktop",
+    "desktop:build": "npm run build -w @lifesim/desktop",
+    "desktop:test": "npm run test -w @lifesim/desktop",
+    "tk": "tsx scripts/tk.ts",
+    "verify": "npm run typecheck && npm run format:check && npm test && npm run licenses && npm run build && npm run sim -- 7 1 --quiet && playwright test",
+    "e2e": "npm run build && playwright test",
+    "bench": "tsx scripts/bench.ts",
+    "ai:check": "tsx scripts/ai-check.ts",
+    "ai:cards": "tsx scripts/ai-cards.ts",
+    "ai:talk": "tsx scripts/ai-talk.ts",
+    "ai:lines": "tsx scripts/ai-lines.ts",
+    "eval": "tsx scripts/eval.ts",
+    "ai:promise": "tsx scripts/ai-promise.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.20.7",
+    "prettier": "^3.10.2",
+    "prettier-plugin-svelte": "^4.2.0",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "version": "0.9.0",
+  "description": "A modular, text-based life sim engine with AI roleplay. MIT licensed.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  }
+}

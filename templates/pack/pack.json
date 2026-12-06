@@ -1,0 +1,46 @@
+{
+  "format": "lifesim-pack",
+  "id": "my-pack",
+  "name": "My pack",
+  "version": "0.1.0",
+  "description": "Replace this: what your pack adds.",
+  "requires": { "city": "^0.7.0" },
+  "items": [
+    {
+      "id": "my-pack.cocoa",
+      "label": "Hot chocolate",
+      "price": 3,
+      "tags": ["served", "sold:kiosk"],
+      "minutes": 15,
+      "effects": { "stats": { "need.fun": 5, "need.food": 5 } }
+    }
+  ],
+  "texts": {
+    "served.my-pack.cocoa": ["Too hot to drink, then suddenly gone."]
+  },
+  "places": [
+    {
+      "id": "my-pack.kiosk",
+      "name": "Park kiosk",
+      "district": "riverside",
+      "kind": "kiosk",
+      "tags": ["shop:kiosk", "park", "outdoors"],
+      "hours": { "open": "10:00", "close": "18:00", "days": "daily" },
+      "description": "A green hut by the river with a hatch and a chalkboard."
+    }
+  ],
+  "people": [
+    {
+      "id": "my-pack.ola",
+      "name": "Ola Berg",
+      "descriptor": "someone in a green apron and fingerless gloves",
+      "pronouns": "they",
+      "age": 34,
+      "traits": ["friendly"],
+      "home": "riverside.homes",
+      "bio": "Runs the park kiosk.",
+      "facts": ["they used to be a ferry deckhand"],
+      "routine": [{ "days": "daily", "from": "09:45", "to": "18:00", "at": "my-pack.kiosk", "doing": "serving at the hatch", "busy": true }]
+    }
+  ]
+}

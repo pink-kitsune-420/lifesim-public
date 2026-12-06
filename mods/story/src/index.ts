@@ -1,0 +1,355 @@
+// Storylets (T-1101): situations in a few steps, with choices, instead of one-off actions. A storylet is data
+// (steps, each with text and choices); the mod keeps which one is playing, offers the current step's choices as
+// options, and shows them in the dialog slot. Text is worked out when a step is reached and stored in the event, so
+// replay never recomputes it. Settings and other mods add storylets to the `storylets` registry and start them with
+// `startStory`; one plays at a time, and others wait their turn (or for a conversation to end).
+
+import { SLOTS, type ActionCtx, type Character, type Game, type Id, type Json, type ModApi, type ModDefinition, type Panel } from '@lifesim/engine';
+
+export type StoryTone = 'scene' | 'good' | 'warn' | 'bad';
+
+/** What a storylet's text and choices can see. */
+export interface StoryCtx {
+  game: Game;
+  /** The player. */
+  actor: Character;
+  /** Who the story is with, if anyone. */
+  with?: Id;
+  /** Values set when it started or by earlier choices ("amount": "€40"). */
+  vars: Record<string, string>;
+  /** Nobody chose: the story timed out and took its fallback (the player wasn't there, so it wasn't a refusal). */
+  timedOut?: boolean;
+}
+
+export interface StoryOutcome {
+  /** Shown after the choice (narrated). */
+  text?: string;
+  tone?: StoryTone;
+  /** The next step's id; none ends the story. */
+  next?: string;
+  /** Values for later steps. */
+  vars?: Record<string, string>;
+}
+
+export interface StoryChoice {
+  id: string;
+  label: string | ((c: StoryCtx) => string);
+  /** true, false (not offered), or the reason it can't be chosen (shown, disabled). */
+  available?(c: StoryCtx): boolean | string;
+  /** Game minutes the choice takes. Default 0. */
+  minutes?: number;
+  /** What happens. Change the world only through events and helpers that emit them. */
+  choose(c: StoryCtx): StoryOutcome | void;
+  /** Taken by itself if nobody chooses for STORY_TIMEOUT (a player who walked away). Default: the last choice. */
+  fallback?: boolean;
+}
+
+/** A story left unanswered this long (game minutes) ends with its fallback choice. */
+export const STORY_TIMEOUT = 12 * 60;
+
+export interface StoryStep {
+  text: string | ((c: StoryCtx) => string);
+  tone?: StoryTone;
+  choices: StoryChoice[];
+}
+
+export interface StoryletDef {
+  id: string;
+  title: string | ((c: StoryCtx) => string);
+  /**
+   * What a picture of this moment shows (T-1605), for a mod that draws pictures: things and a setting, no people
+   * ("a heavy wardrobe on a narrow stairwell landing"). Worked out when the story starts and kept with it.
+   */
+  picture?: string | ((c: StoryCtx) => string);
+  /** The first step is `start` unless given. */
+  start?: string;
+  steps: Record<string, StoryStep>;
+}
+
+/** The story playing now (world.flags.story). */
+export interface ActiveStory {
+  id: string;
+  title: string;
+  step: string;
+  with?: Id;
+  vars: Record<string, string>;
+  since: number;
+  /** What has been said and chosen in this story, for the dialog. */
+  lines: { text: string; me?: boolean; tone?: StoryTone }[];
+  /** What a picture of this moment shows, if the storylet says (T-1605). */
+  picture?: string;
+}
+
+export interface QueuedStory {
+  id: string;
+  with?: Id;
+  vars: Record<string, string>;
+  at: number;
+}
+
+export const storylets = (game: Game) => game.content.customRegistry<StoryletDef>('storylets');
+export const activeStory = (game: Game): ActiveStory | undefined => game.world.flags.story as unknown as ActiveStory | undefined;
+export const storyQueue = (game: Game): QueuedStory[] => (game.world.flags.storyQueue as unknown as QueuedStory[] | undefined) ?? [];
+
+const fill = (s: string, vars: Record<string, string>) => s.replace(/\{([A-Za-z_.]+)\}/g, (w, k: string) => vars[k] ?? w);
+
+function storyCtx(game: Game, s: { with?: Id; vars: Record<string, string> }): StoryCtx {
+  const vars = { ...(s.with && game.world.characters[s.with] ? game.vars(s.with) : {}), ...s.vars };
+  return { game, actor: game.player, ...(s.with ? { with: s.with } : {}), vars };
+}
+
+const textOf = (t: string | ((c: StoryCtx) => string), c: StoryCtx) => fill(typeof t === 'function' ? t(c) : t, c.vars);
+
+/** Another mod's dialog (a conversation) is open: a story waits for it. */
+function otherDialogOpen(game: Game): boolean {
+  return game.openPanels(SLOTS.dialog, { viewer: game.world.playerId }).some((id) => id !== 'story.dialog');
+}
+
+/**
+ * Start a storylet now, or queue it if one is playing or a conversation is open. `vars` fill `{placeholders}` in its
+ * text; `with` is who it is with (their name and pronouns are placeholders too). Returns false if `id` is unknown.
+ */
+export function startStory(game: Game, id: string, opts: { with?: Id; vars?: Record<string, string> } = {}): boolean {
+  if (!storylets(game)?.get(id)) return false;
+  const q: QueuedStory = { id, vars: opts.vars ?? {}, at: game.world.time, ...(opts.with ? { with: opts.with } : {}) };
+  game.emit('story.queue', { story: q as unknown as Json });
+  next(game);
+  return true;
+}
+
+/** Begin the next queued story if nothing is in the way. */
+function next(game: Game): void {
+  if (activeStory(game) || otherDialogOpen(game)) return;
+  const q = storyQueue(game)[0];
+  if (!q) return;
+  const def = storylets(game)?.get(q.id);
+  if (!def) {
+    game.emit('story.unqueue', {});
+    return;
+  }
+  const c = storyCtx(game, q);
+  const step = def.start ?? 'start';
+  const text = textOf(def.steps[step]!.text, c);
+  const picture = def.picture ? textOf(def.picture, c).trim() : '';
+  game.emit('story.start', {
+    id: def.id,
+    title: textOf(def.title, c),
+    step,
+    with: q.with ?? null,
+    vars: q.vars,
+    text,
+    tone: def.steps[step]!.tone ?? 'scene',
+    ...(picture ? { picture } : {}),
+  });
+  game.narrate(text, def.steps[step]!.tone ?? 'scene', undefined, { tag: 'story', who: q.with ? [q.with] : [] });
+  // A wait or a quiet evening stops here: the scene wants an answer (T-1203).
+  game.interrupt(textOf(def.title, c));
+}
+
+function choicesNow(game: Game): { def: StoryletDef; step: StoryStep; c: StoryCtx } | null {
+  const s = activeStory(game);
+  const def = s && storylets(game)?.get(s.id);
+  const step = def?.steps[s!.step];
+  return s && def && step ? { def, step, c: storyCtx(game, s) } : null;
+}
+
+/** Take choice `id` of the current step (the action, or the timeout). */
+function choose(g: Game, id: string | undefined, timedOut = false): void {
+  const now = choicesNow(g);
+  const ch = now?.step.choices.find((x) => x.id === id);
+  if (!now || !ch) return;
+  const label = textOf(ch.label, now.c);
+
+  const out = ch.choose(timedOut ? { ...now.c, timedOut } : now.c) ?? {};
+  // The outcome's text sees the values the choice set.
+  const c2 = { ...now.c, vars: { ...now.c.vars, ...(out.vars ?? {}) } };
+  const text = out.text ? fill(out.text, c2.vars) : null;
+  const step = out.next ? now.def.steps[out.next] : undefined;
+  const nextText = step ? textOf(step.text, c2) : null;
+  const s = activeStory(g)!;
+  g.emit('story.choose', {
+    choice: ch.id,
+    label,
+    text,
+    tone: out.tone ?? 'scene',
+    next: step ? out.next! : null,
+    nextText,
+    vars: out.vars ?? {},
+  });
+  const who = s.with ? [s.with] : [];
+  if (text) g.narrate(text, out.tone ?? 'scene', undefined, { tag: 'story', who });
+  if (nextText) g.narrate(nextText, step!.tone ?? 'scene', undefined, { tag: 'story', who });
+  if (!step) next(g);
+}
+
+export function registerStory(api: ModApi): void {
+  api.defineRegistry<StoryletDef>('storylets');
+
+  api.event<{ story: QueuedStory }>({
+    id: 'story.queue',
+    noise: true,
+    reduce(world, d) {
+      world.flags.storyQueue = [...((world.flags.storyQueue as unknown as QueuedStory[] | undefined) ?? []), d.story] as unknown as Json;
+    },
+  });
+  api.event<Record<string, never>>({
+    id: 'story.unqueue',
+    noise: true,
+    reduce(world) {
+      const q = (world.flags.storyQueue as unknown as QueuedStory[] | undefined) ?? [];
+      world.flags.storyQueue = q.slice(1) as unknown as Json;
+    },
+  });
+  // A later telling of a line already in the story (a narrator's, T-1301): the dialog shows it in its place.
+  api.event<{ from: string; text: string }>({
+    id: 'story.retell',
+    reduce(world, d) {
+      const s = world.flags.story as unknown as ActiveStory | undefined;
+      const line = s?.lines.find((l) => l.text === d.from && !l.me);
+      if (line) line.text = d.text;
+    },
+    lines: (d) => [d.text],
+  });
+  api.event<{
+    id: string;
+    title: string;
+    step: string;
+    with: Id | null;
+    vars: Record<string, string>;
+    text: string;
+    tone: StoryTone;
+    picture?: string;
+  }>({
+    id: 'story.start',
+    reduce(world, d) {
+      const q = (world.flags.storyQueue as unknown as QueuedStory[] | undefined) ?? [];
+      world.flags.storyQueue = q.slice(1) as unknown as Json;
+      const s: ActiveStory = {
+        id: d.id,
+        title: d.title,
+        step: d.step,
+        vars: d.vars,
+        since: world.time,
+        lines: [{ text: d.text, tone: d.tone }],
+        ...(d.with ? { with: d.with } : {}),
+        ...(d.picture ? { picture: d.picture } : {}),
+      };
+      world.flags.story = s as unknown as Json;
+    },
+    describe: (d) => d.title,
+  });
+  api.event<{
+    choice: string;
+    label: string;
+    text: string | null;
+    tone: StoryTone;
+    next: string | null;
+    nextText: string | null;
+    vars: Record<string, string>;
+  }>({
+    id: 'story.choose',
+    reduce(world, d) {
+      const s = world.flags.story as unknown as ActiveStory | undefined;
+      if (!s) return;
+      s.lines.push({ text: d.label, me: true });
+      if (d.text) s.lines.push({ text: d.text, tone: d.tone });
+      s.vars = { ...s.vars, ...d.vars };
+      if (d.next) {
+        s.step = d.next;
+        if (d.nextText) s.lines.push({ text: d.nextText });
+      } else delete world.flags.story;
+    },
+    describe: (d) => `Chose: ${d.label}`,
+  });
+
+  api.action({
+    id: 'story.choose',
+    label: (ctx) => ctx.variant?.label ?? 'Choose',
+    category: 'Story',
+    listed: false,
+    visible: (ctx) => ctx.actor.id === ctx.world.playerId && !!activeStory(ctx.game),
+    variants(ctx) {
+      const now = choicesNow(ctx.game);
+      if (!now) return [];
+      return now.step.choices
+        .filter((ch) => (ch.available ? ch.available(now.c) : true) !== false)
+        .map((ch) => ({ key: ch.id, label: textOf(ch.label, now.c), data: { choice: ch.id } }));
+    },
+    available(ctx) {
+      const now = choicesNow(ctx.game);
+      const ch = now?.step.choices.find((x) => x.id === (ctx.variant?.data as { choice?: string } | undefined)?.choice);
+      if (!now || !ch) return 'Not now.';
+      const ok = ch.available ? ch.available(now.c) : true;
+      return ok === false ? 'Not now.' : ok;
+    },
+    minutes: (ctx) => {
+      const now = choicesNow(ctx.game);
+      return now?.step.choices.find((x) => x.id === (ctx.variant?.data as { choice?: string } | undefined)?.choice)?.minutes ?? 0;
+    },
+    perform(ctx: ActionCtx) {
+      choose(ctx.game, (ctx.variant?.data as { choice?: string } | undefined)?.choice);
+    },
+  });
+
+  // Waiting stories start when the way is clear (a conversation ended); one left unanswered ends by itself.
+  api.system({
+    id: 'story.next',
+    run(game) {
+      const s = activeStory(game);
+      if (s && game.world.time - s.since >= STORY_TIMEOUT) {
+        const now = choicesNow(game);
+        const ok = now?.step.choices.filter((ch) => (ch.available ? ch.available(now.c) : true) === true) ?? [];
+        const pick = ok.find((ch) => ch.fallback) ?? ok.at(-1);
+        if (pick) choose(game, pick.id, true);
+        else game.emit('story.choose', { choice: '', label: 'Let it go', text: null, tone: 'scene', next: null, nextText: null, vars: {} });
+      }
+      next(game);
+    },
+  });
+  api.on('talk.end', (_e, game) => next(game));
+
+  api.panel({ id: 'story.dialog', slot: SLOTS.dialog, order: 5, render: renderStory });
+}
+
+function renderStory(game: Game, ctx: { viewer: Id }): Panel | null {
+  const s = activeStory(game);
+  if (!s || ctx.viewer !== game.world.playerId) return null;
+  // Only this action's options: panels render often (other mods ask whether a dialog is open).
+  const opts = game.options(ctx.viewer, { action: 'story.choose' });
+  // Choices the step offers but can't be taken now are shown with the reason.
+  return {
+    title: s.title,
+    card: true,
+    blocks: [
+      {
+        type: 'lines',
+        lines: s.lines.map((l) => ({
+          speaker: l.me ? 'You' : '',
+          text: l.text,
+          me: !!l.me,
+          ...(l.tone && l.tone !== 'scene' ? { tone: l.tone } : {}),
+        })),
+      },
+      {
+        type: 'actions',
+        actions: opts.map((o) => ({
+          label: o.label,
+          key: o.key,
+          enabled: o.enabled,
+          reason: o.reason,
+          ...(o.minutes >= 5 ? { minutes: o.minutes } : {}),
+        })),
+      },
+    ],
+  };
+}
+
+export const story: ModDefinition = {
+  id: 'story',
+  name: 'Storylets',
+  version: '0.1.1',
+  description: 'Situations in a few steps, with choices: life events, wants, dates. Other mods add the stories.',
+  setup(api) {
+    registerStory(api);
+  },
+};
