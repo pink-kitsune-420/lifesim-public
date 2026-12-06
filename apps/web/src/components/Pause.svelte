@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { cycleDialogTab } from '../lib/dialog-tab';
+  import { onMount, tick } from 'svelte';
   import { fmtClock, money, SLOTS, WEEKDAYS, weekdayOf } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -41,10 +43,34 @@
       : '',
   );
 
+  let modal: HTMLDialogElement;
   let screen: HTMLElement;
-  $effect(() => {
-    at;
-    screen?.scrollTo(0, 0);
+  let heading: HTMLElement;
+  let previous = '';
+  const returns = new Map<string, { entry: string; scroll: number }>();
+
+  onMount(() => {
+    const dialog = modal;
+    dialog.showModal();
+    return () => dialog.close();
+  });
+
+  // Remember the exact tile or notification that opened the next page, including its scroll position.
+  $effect.pre(() => {
+    const page = at;
+    const active = document.activeElement;
+    if (previous && active instanceof HTMLElement && active.dataset.pauseEntry) {
+      returns.set(previous, { entry: active.dataset.pauseEntry, scroll: screen.scrollTop });
+    }
+    previous = page;
+    const back = returns.get(page);
+    returns.delete(page);
+    tick().then(() => {
+      if (ui.pause !== page) return;
+      const target = back && screen.querySelector<HTMLElement>(`[data-pause-entry="${CSS.escape(back.entry)}"]`);
+      screen.scrollTop = back?.scroll ?? 0;
+      (target || heading).focus({ preventScroll: true });
+    });
   });
 
   // Opening the first page counts its notes as seen (the badge on the button).
@@ -61,12 +87,17 @@
   }}
 />
 
-<div
+<dialog
+  use:cycleDialogTab
+  bind:this={modal}
   class="pause {v.look.frame ?? 'plain'}"
   class:serif={v.look.font === 'serif'}
   class:settings={at === 'settings' || at === 'pictures'}
   {style}
-  role="dialog"
+  oncancel={(e) => {
+    e.preventDefault();
+    ui.back();
+  }}
   aria-modal="true"
   aria-label="{v.look.title}, paused"
 >
@@ -82,31 +113,17 @@
             ‹
           </button>
         {/if}
-        <h2>{at === 'home' ? (v.look.frame === 'phone' ? v.clock : v.look.title) : (here?.label ?? '')}</h2>
+        <div class="page-title">
+          <h2 bind:this={heading} tabindex="-1">{at === 'home' ? v.look.title : (here?.label ?? '')}</h2>
+          {#if at === 'home' && v.look.frame === 'phone'}<span class="time">{v.clock}</span>{/if}
+        </div>
         <button class="world" onclick={() => ui.closePause()}>Back to the world</button>
       </div>
 
       {#if at === 'home'}
-        {#if v.notes.length}
-          <ul class="notes" aria-label="What's new">
-            {#each v.notes as n (n.key)}
-              <li>
-                {#if n.opens}
-                  <button class="note" onclick={() => ui.openPause(n.opens!)}>
-                    <strong>{n.title}</strong>{#if n.text}<span>{n.text}</span>{/if}
-                  </button>
-                {:else}
-                  <div class="note">
-                    <strong>{n.title}</strong>{#if n.text}<span>{n.text}</span>{/if}
-                  </div>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
         <nav class="apps" aria-label="{v.look.title} sections">
           {#each v.sections as s (s.id)}
-            <button class="app" data-section={s.id} onclick={() => ui.openPause(s.id)}>
+            <button class="app" data-section={s.id} data-pause-entry={s.id} onclick={(e) => ui.openPause(s.id, e.currentTarget)}>
               <svg
                 width="26"
                 height="26"
@@ -124,6 +141,24 @@
             </button>
           {/each}
         </nav>
+        {#if v.notes.length}
+          <h3 class="notes-title">What's new</h3>
+          <ul class="notes" aria-label="What's new">
+            {#each v.notes as n (n.key)}
+              <li>
+                {#if n.opens}
+                  <button class="note" data-pause-entry={'note-' + n.key} onclick={(e) => ui.openPause(n.opens!, e.currentTarget)}>
+                    <strong>{n.title}</strong>{#if n.text}<span>{n.text}</span>{/if}
+                  </button>
+                {:else}
+                  <div class="note">
+                    <strong>{n.title}</strong>{#if n.text}<span>{n.text}</span>{/if}
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
       {:else if at === 'me'}
         <section class="you" aria-label="You"><You /></section>
       {:else if at === 'goals'}
@@ -147,7 +182,7 @@
       {/if}
     </div>
   </div>
-</div>
+</dialog>
 
 <style>
   .pause {
@@ -157,6 +192,13 @@
     --k-tile: var(--raised);
     --k-line: var(--line);
     --k-accent: var(--sodium);
+    border: 0;
+    padding: 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
     position: fixed;
     inset: 0;
     z-index: 40;
@@ -219,10 +261,16 @@
     gap: 0.5rem;
     margin-bottom: 1rem;
   }
-  h2 {
+  .page-title {
     flex: 1;
     min-width: 0;
+  }
+  h2 {
     font-size: 1.2rem;
+  }
+  .time {
+    color: var(--k-muted);
+    font-size: var(--t-sm);
   }
   .back,
   .world {
@@ -239,6 +287,10 @@
   .back {
     font-size: 1.4rem;
     padding: 0;
+  }
+  .notes-title {
+    font-size: var(--t-sm);
+    margin: 1.25rem 0 0.5rem;
   }
   .notes {
     list-style: none;
@@ -268,21 +320,32 @@
   }
   .apps {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.75rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
   }
   .app {
-    aspect-ratio: 1;
+    min-height: 3.25rem;
+    padding: 0.6rem 0.75rem;
+    text-align: left;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 0.4rem;
+    gap: 0.65rem;
     color: var(--k-ink);
     background: var(--k-tile);
     border: 1px solid var(--k-line);
-    border-radius: 18px;
+    border-radius: 10px;
+    font-weight: 700;
     font-size: var(--t-sm);
+  }
+  .app svg {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  @media (min-width: 600px) and (max-width: 860px) {
+    .apps {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
   .satchel .app {
     border-radius: 6px;

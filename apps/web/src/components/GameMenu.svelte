@@ -53,7 +53,7 @@
     <section>
       <h2>Pictures</h2>
       <p class="muted">Every picture this world needs: how many are made, a look at each, and art packs.</p>
-      <div class="buttons"><button onclick={() => ui.openPause('pictures')}>Pictures ›</button></div>
+      <div class="buttons"><button data-pause-entry="pictures" onclick={(e) => ui.openPause('pictures', e.currentTarget)}>Pictures ›</button></div>
     </section>
   {/if}
 

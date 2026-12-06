@@ -38,7 +38,7 @@ test('travel restores its parent row and settings follows browser history', asyn
   await page.goBack();
   await expect(page.locator('.apps')).toBeVisible();
   await page.goBack();
-  await expect(page.locator('.pause[role=dialog]')).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: /paused$/ })).toHaveCount(0);
   await expect(page.locator('.place-name')).toHaveText('Your flat');
 });
 
