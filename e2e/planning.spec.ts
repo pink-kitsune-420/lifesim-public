@@ -39,6 +39,10 @@ test('job and rent searches reach planning and Back restores the search and rout
 
 test('a café visitor can recover Food and apply from the counter listing', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  // Keep resident-initiated conversations reproducible during the meal.
+  await page.addInitScript(() => {
+    Math.random = () => 1.5 / 2 ** 32;
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const act = await openAct(page);

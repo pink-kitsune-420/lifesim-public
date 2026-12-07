@@ -109,6 +109,7 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
   expect(after.cash - before.cash).toBe(-2);
   await page.locator('[data-character="mara"]').click();
   const talk = page.locator('.dialog');
+  await talk.locator('summary').filter({ hasText: 'Shared activities' }).press('Enter');
   await talk.getByRole('button', { name: /^Share a picnic.*€2.*10 min/ }).press('Enter');
   await expect(page.locator('.story')).toContainText(/split a picnic basket/);
   await expect.poll(async () => (await state()).time).toBe(after.time + 11);
