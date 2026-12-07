@@ -110,8 +110,26 @@ export const transport: ModDefinition = {
       },
     });
 
-    api.stat({ id: 'skill.skating', label: 'Skating', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
-    api.stat({ id: 'skill.driving', label: 'Driving', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({
+      id: 'skill.skating',
+      label: 'Skating',
+      kind: 'skill',
+      skill: { category: 'Movement', scale: 'specialist', parent: 'skill.fitness' },
+      min: 0,
+      max: 100,
+      initial: 0,
+      format: 'level',
+    });
+    api.stat({
+      id: 'skill.driving',
+      label: 'Driving',
+      kind: 'skill',
+      skill: { category: 'Transport' },
+      min: 0,
+      max: 100,
+      initial: 0,
+      format: 'level',
+    });
     api.condition({ id: 'scraped', label: 'Scraped', description: 'Grazed palms and a bruised ego.', tone: 'bad', mood: -4 });
 
     vehicles.add({

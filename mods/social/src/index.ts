@@ -261,7 +261,16 @@ export const social: ModDefinition = {
       negative: true,
       describe: (v) => band(v, [10, 'none'], [30, 'a little'], [60, 'some'], [101, 'a lot']),
     });
-    api.stat({ id: 'skill.charisma', label: 'Charisma', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({
+      id: 'skill.charisma',
+      label: 'Charisma',
+      kind: 'skill',
+      skill: { category: 'Social', scale: 'specialist' },
+      min: 0,
+      max: 100,
+      initial: 0,
+      format: 'level',
+    });
 
     // Personality. The modifiers (T-702) scale gains and losses through addStats and the player's need tick.
     const TRAITS: TraitDef[] = [

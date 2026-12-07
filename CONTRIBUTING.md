@@ -1,39 +1,49 @@
-# Contributing
+# Contributing to LifeSim
 
-By contributing original work, you agree to release it under the project’s MIT license. Identify third-party material in your contribution, include its applicable license and attribution, and submit only material you have permission to share.
+## Getting started
 
-## Setup
-
-```
+```sh
 npm ci
-npm run dev      # http://localhost:5178
 npx playwright install chromium
-npm run verify   # what CI runs: types, format, tests, licenses, build, a headless week, browser e2e
+npm run dev
 ```
 
-Writing a mod or a content pack: [docs/MODDING.md](docs/MODDING.md), with templates in `templates/`. Check a pack
-with `npm run pack:check -- <file>`.
+The development game opens at `http://localhost:5178`. To build a mod or content pack, start with the [modding guide](docs/MODDING.md) and the examples in `templates/`.
 
-## How work is tracked
+## Focused checks during development
 
-- Bugs and ideas: open a GitHub issue. The maintainer's own tickets live in a local, git-ignored `tracker/`
-  folder, managed with `npm run tk -- <command>` (`board`, `next`, `start`, `log`, `done`, `bug`, `fix`); you
-  can use it for your own work too, as it creates the folder on first use.
-- See [How the engine works](README.md#how-the-engine-works) for the architecture.
-- `CHANGELOG.md` follows Keep a Changelog. `tk done` and `tk fix` add entries for you.
+After installing Chromium, run the command for the behavior you changed. Each command runs the relevant unit tests, builds the web client, and exercises the desktop and phone browser flows.
 
-## Rules for changes
+| Working on | Command |
+| --- | --- |
+| Board moves, clocks, practice, or guest seats | `npm run check:boards` |
+| NPC dialogue, authored lines, or remembered rematches | `npm run check:dialogue` |
+| Save slots, migrations, autosave, or device handoff | `npm run check:saves` |
 
-- Engine code stays setting-free. Content and features go in mods (`mods/*`) with declared dependencies.
-- Every state change goes through `game.emit()`; the replay test enforces it.
-- New features come with tests: unit, a scenario, and the random-week replay must stay green.
-- A mod version bump that changes saved data ships a save migration.
-- New dependencies must pass `npm run licenses` (MIT-compatible) and be worth their weight.
-- No personal data, machine-specific paths, secrets or IP addresses other than localhost in tracked files.
-  Keep working documents under `docs/private/` so Git ignores them in any format. When adding a public guide,
-  include its path in `.gitignore` alongside the existing public documents.
-- Write your own code. Don't paste code from projects with incompatible licenses.
+## Getting a change into main
 
-## Commits
+1. Start a branch from the latest `main` in `lifesim-public`. If you work in a fork, sync it first.
+2. Make a focused change. Include a regression test for a bug fix and a changelog entry for a change players or mod authors will notice. Link a relevant GitHub issue when one exists.
+3. Stage the intended files. Review `git diff --cached`, run `npm run public:check`, then run `npm run verify`. The latter checks types, formatting, tests, licenses, the web build, a headless week and browser play.
+4. Open a pull request targeting `main`. Describe what changed and how you tested it. A maintainer reviews the diff and green CI on the proposed revision, resolves any conflicts with current `main`, and merges the PR.
 
-One ticket per commit or small series, message starting with the ticket id: `T-201: OpenAI-compatible provider`.
+When bringing work from a separate development history, start the review branch on **current public main**. Apply the changes since the last shared version, including intended deletions. Review any overlapping public edits and run the same checks on the combined tree before pushing the branch. This keeps public contributions and their history intact.
+
+A merge updates the source. For a versioned release, tag the verified commit on public `main`. Attach the matching web ZIP, Linux installer and `SHA256SUMS` to a draft prerelease. Publish the downloads when the maintainer chooses to release them. [Packaging instructions](README.md)
+
+## Which files belong in the public repository?
+
+| Include in a PR | Keep local |
+| --- | --- |
+| Source, tests, examples, CI configuration, licenses and redistributable game assets | Saves, credentials, private relay addresses, generated builds and local world art |
+| Contributor instructions, player guides and modding documentation | Maintainer tickets, draft plans, playtest participant records and workstation notes |
+
+Keep `AGENTS.md` and `.gitignore` tracked. Put working documents in `docs/private/`. To add a public guide, add a specific exception beside the existing public documents in `.gitignore` and include the guide in the same PR. Personal editor exclusions belong in `.git/info/exclude`.
+
+`npm run public:check` reports indexed paths that match the repository’s ignore rules, including previously tracked or force-added files. Review the contents of the diff as well. Check that fixtures use synthetic data, assets have redistribution rights, and configuration contains no credentials or machine-specific addresses.
+
+## Code and licensing
+
+Follow the architecture rules in [AGENTS.md](AGENTS.md). Keep the engine setting-free, change state through events, preserve replay and save compatibility, and provide a written fallback for AI features. New dependencies must pass `npm run licenses`.
+
+By contributing original work, you agree to release it under the project’s MIT license. Identify third-party material, include its applicable license and attribution, and submit only material you have permission to share.

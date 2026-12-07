@@ -7,8 +7,21 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Added
+- Group learned skills by category in the You view, with individual games listed first and shared skills in an expandable list.
+- Hover, focus, or tap the chess or checkers skill during play to see practice turns and how points are earned.
+- Rank learned skills using skill-specific levels and related practice. Use character-driven autoplay or skip up to five chess or checkers rounds while earning half skill credit.
+- Play and resume Solitaire with the café’s house deck or with your own deck at home.
+- Earn Fun and small practice gains during minigames. Solitaire and poker share a Cards skill, and board games train Intelligence as you play.
+- Move Solitaire cards and runs by tap or drag, cycle hints, undo and redo across sessions, restart a deal, and automatically finish a cleared table.
+- Buy a reusable deck or chess and checkers set and play at home, including a resumable game of draw-one Klondike Solitaire.
+- Choose poker wagers, go all in, follow the pot by round, or buy in with in-game cash. Residents remember wagers, conversations, and results in their own voices.
+- Seat two to four players at a poker table, talk with café residents during a hand, and pass the device between friends. (T-2514)
+- Play heads-up five-card draw and Texas Hold’em with café residents using free table chips. (T-2513)
+- Start chess or checkers from a resident’s Inspect menu and switch between computer and same-device turns during a game. (T-2512)
 - Prepare a two-day café playtest with remembered rematches and a phone-friendly preview (T-2508)
 - Audit action times and prices across the bundled worlds (T-2509)
+- Review changes to public main and check tracked files (T-2510)
+- Show setup and round times when choosing a board game. The playtest recorder now measures board updates, opponent replies and autosaves. (T-2511)
 
 ## [0.10.0-alpha.1] - 2026-12-06
 

@@ -5,11 +5,22 @@
 
 import { MINUTES_PER_DAY, money, romanceAllowed, SLOTS, type ActionCtx, type Game, type Id, type ModApi } from '@lifesim/engine';
 import { impression, pay } from '@lifesim/mod-core-life';
+import { boardTiming } from '@lifesim/mod-activities';
 import { contactOf, phoneText } from '@lifesim/mod-phone';
 import { attachedTo } from './drift';
 import { AXES, isBusy, knows, noteTalk, receptiveness, rollOutcome } from './index';
 import { startStory, type StoryletDef } from '@lifesim/mod-story';
-import { CAFE_BREAK, DATE_STORY, HANG_OUT_STORY, holdFor, OUTING_MINUTES, OUTING_TEXTS, outingTopic, type OutingKind } from './outings';
+import {
+  cafeBoardChoice,
+  CAFE_BREAK,
+  DATE_STORY,
+  HANG_OUT_STORY,
+  holdFor,
+  OUTING_MINUTES,
+  OUTING_TEXTS,
+  outingTopic,
+  type OutingKind,
+} from './outings';
 
 /** Start a date or a hang-out with `who`, where the player is: they stay for it. */
 function startOuting(game: Game, kind: OutingKind, who: Id): void {
@@ -112,11 +123,11 @@ export function reserveCafeBreak(c: ActionCtx) {
 const cafeChoices = CAFE_BREAK.steps.start!.choices.filter((ch) => !ch.fallback);
 export { cafeActivities } from './outings';
 const cafeContext = (c: ActionCtx) => ({ game: c.game, actor: c.actor, with: c.target!.id, vars: c.game.vars(c.target!.id) });
-export function cafeActivityAvailable(c: ActionCtx) {
-  if (c.variant?.key === 'game' && c.game.rel(c.actor.id, c.target!.id).flags.checkersRematch && c.game.isOpen(c.place)) return true;
+export function cafeActivityAvailable(c: ActionCtx, kind = c.variant?.key) {
+  if (kind === 'game' && c.game.rel(c.actor.id, c.target!.id).flags.checkersRematch && c.game.isOpen(c.place)) return true;
   const ready = cafeBreakAvailable(c);
   if (ready !== true) return ready;
-  return cafeChoices.find((ch) => ch.id === c.variant?.key)?.available?.(cafeContext(c)) ?? true;
+  return cafeChoices.find((ch) => ch.id === kind)?.available?.(cafeContext(c)) ?? true;
 }
 export function shareCafeActivity(c: ActionCtx) {
   if (c.variant?.key === 'game' && c.game.content.actions.has('activities.checkers')) {
@@ -133,6 +144,30 @@ export function registerStages(api: ModApi): void {
   stories.add(DATE_STORY);
   stories.add(HANG_OUT_STORY);
   stories.add(CAFE_BREAK);
+  api.action({
+    id: 'social.checkers-board',
+    label: 'Set up checkers',
+    category: 'Games',
+    target: 'character',
+    explicitTarget: true,
+    minutes: boardTiming.checkers.setupMinutes,
+    timeNote: boardTiming.checkers.timeNote,
+    visible: (c) =>
+      !!(
+        c.actor.isPlayer &&
+        c.target &&
+        !c.target.activity &&
+        !c.world.flags.story &&
+        !c.world.flags.talk &&
+        c.place.tags.includes('cafe') &&
+        c.game.content.actions.has('activities.checkers')
+      ),
+    available: (c) => cafeActivityAvailable(c, 'game'),
+    start: (c) => cafeBoardChoice.start(cafeContext(c)),
+    perform(c) {
+      cafeBoardChoice.choose(cafeContext(c));
+    },
+  });
   api.action({
     id: 'social.cafe-break',
     label: (c) => 'Take a café break with ' + c.game.displayName(c.actor.id, c.target!.id),

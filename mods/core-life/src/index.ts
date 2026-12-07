@@ -444,8 +444,26 @@ export const coreLife: ModDefinition = {
       });
     api.stat({ id: MONEY, label: 'Money', kind: 'resource', initial: 0, format: 'money' });
     api.stat({ id: 'attribute.intelligence', label: 'Intelligence', kind: 'attribute', min: 0, max: 100, initial: 50, format: 'number' });
-    api.stat({ id: 'skill.cooking', label: 'Cooking', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
-    api.stat({ id: 'skill.fitness', label: 'Fitness', kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
+    api.stat({
+      id: 'skill.cooking',
+      label: 'Cooking',
+      kind: 'skill',
+      skill: { category: 'Everyday life' },
+      min: 0,
+      max: 100,
+      initial: 0,
+      format: 'level',
+    });
+    api.stat({
+      id: 'skill.fitness',
+      label: 'Fitness',
+      kind: 'skill',
+      skill: { category: 'Movement' },
+      min: 0,
+      max: 100,
+      initial: 0,
+      format: 'level',
+    });
     api.derived({ id: MOOD, label: 'Mood', format: 'percent', compute: computeMood, describe: moodWord });
 
     api.condition({ id: 'well-rested', label: 'Well rested', description: 'A full night of sleep.', tone: 'good', mood: 8 });

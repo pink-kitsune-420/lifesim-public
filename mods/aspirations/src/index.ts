@@ -2,7 +2,7 @@
 // reached through what actually happens in the world. Each goal reads the state another mod keeps, so a goal is only
 // offered when that mod is on. Mods add goals to the `aspirations` registry.
 
-import { MINUTES_PER_DAY, SLOTS, type Game, type Id, type Json, type ModDefinition, type PanelBlock } from '@lifesim/engine';
+import { MINUTES_PER_DAY, SLOTS, skillLevel, type Game, type Id, type Json, type ModDefinition, type PanelBlock } from '@lifesim/engine';
 import { SAVINGS } from '@lifesim/mod-bank';
 import { certFlag } from '@lifesim/mod-learning';
 import { decorOf } from '@lifesim/mod-home';
@@ -92,7 +92,13 @@ const BUILTIN: AspirationDef[] = [
     needs: 'learning',
     progress(game, who) {
       const has = game.char(who).flags[LICENCE_FLAG] === true;
-      return of(has ? 1 : 0, 1, has ? 'Passed.' : `Driving level ${Math.floor(game.stat(who, 'skill.driving') / 10)} of the 4 the test needs`);
+      return of(
+        has ? 1 : 0,
+        1,
+        has
+          ? 'Passed.'
+          : `Driving level ${skillLevel(game.content.stats.get('skill.driving'), game.stat(who, 'skill.driving')).level} of the 4 the test needs`,
+      );
     },
   },
   {
@@ -121,7 +127,11 @@ const BUILTIN: AspirationDef[] = [
     label: 'Get fit',
     description: 'Fitness level 5: stairs stop being a problem.',
     progress: (game, who) =>
-      of(Math.floor(game.stat(who, 'skill.fitness') / 10), 5, `Fitness level ${Math.floor(game.stat(who, 'skill.fitness') / 10)} of 5`),
+      of(
+        skillLevel(game.content.stats.get('skill.fitness'), game.stat(who, 'skill.fitness')).level,
+        5,
+        `Fitness level ${skillLevel(game.content.stats.get('skill.fitness'), game.stat(who, 'skill.fitness')).level} of 5`,
+      ),
   },
 ];
 

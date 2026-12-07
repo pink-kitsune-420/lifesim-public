@@ -1,4 +1,4 @@
-import { dayOf, money, routineAt, SLOTS, type Game, type StatDef } from '@lifesim/engine';
+import { dayOf, money, skillLevel, routineAt, SLOTS, type Game, type StatDef } from '@lifesim/engine';
 
 export type FeedKind = 'choice' | 'scene' | 'info' | 'good' | 'warn' | 'bad';
 export interface FeedEntry {
@@ -34,7 +34,7 @@ export function fmtStat(def: StatDef | undefined, v: number): string {
     case 'money':
       return money(v);
     case 'level':
-      return `${Math.floor(v / 10)}`;
+      return String(skillLevel(def, v).level);
     case 'signed':
       return `${v > 0 ? '+' : ''}${Math.round(v)}`;
     default:

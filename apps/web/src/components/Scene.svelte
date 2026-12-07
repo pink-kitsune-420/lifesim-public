@@ -53,6 +53,7 @@
     });
     return {
       place,
+      sceneActions: g.panels(SLOTS.sceneActions, { viewer: me.id }),
       // A picture of the place (T-806), if a mod draws them, and what you can do with it.
       event: eventPicture(g),
       backdrop: previewBackdrop(g, place.id),
@@ -211,6 +212,9 @@
       </figure>
       {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
 
+      {#each v.sceneActions as panel (panel.id)}<details class="local-games">
+          <summary>{panel.title}</summary><SlotPanel {panel} showTitle={false} />
+        </details>{/each}
       {#if activities.length}
         <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
       {/if}
@@ -445,6 +449,18 @@
   }
   .avatar.known {
     background: var(--paper);
+  }
+  .local-games {
+    margin: 0.25rem 0.6rem;
+    max-height: 42dvh;
+    overflow: auto;
+    flex-shrink: 0;
+  }
+  .local-games summary {
+    cursor: pointer;
+    min-height: 2.5rem;
+    align-content: center;
+    font-weight: 650;
   }
   .activity-strip {
     flex: none;

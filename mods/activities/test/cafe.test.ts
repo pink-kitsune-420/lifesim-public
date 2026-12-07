@@ -46,6 +46,7 @@ it.each(['quick', 'forfeit', 'finish'] as const)('commits the %s route just once
   run('story.choose||' + (route === 'quick' ? 'game' : 'play-board'));
   if (route === 'quick') {
     expect(g.world.flags.story).toMatchObject({ step: 'board' });
+    expect(g.stat('player', 'skill.checkers')).toBe(0.25);
     expect(g.perform('story.choose||game').ok).toBe(false);
   } else {
     const options = () => g.options('player', { action: 'activities.checkers' });
@@ -114,4 +115,14 @@ it.each(['checkers', 'chess'])('resident table talk follows board skill and inte
   expect(Game.replay(g.content, g.log).world).toEqual(g.world);
   setMatchSeats(g, null);
   expect(text()).toBeUndefined();
+});
+
+it('quotes both the quick game and the playable board from the café picker', () => {
+  const g = start();
+  const choices = g
+    .panels(SLOTS.activities, { viewer: 'player' })
+    .flatMap((p) => p.blocks.flatMap((b) => (b.type === 'activities' ? b.choices : [])));
+  const checkers = choices.find((o) => o.soloAction === 'activities.practice-checkers');
+  const practice = g.options().find((o) => o.actionId === 'activities.practice-checkers')!;
+  expect(checkers?.timeLabel).toBe(`5 min quick · board ${practice.minutes} min ${practice.timeNote}`);
 });

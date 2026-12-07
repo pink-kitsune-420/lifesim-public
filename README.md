@@ -30,7 +30,8 @@ npm run typecheck  # engine + mods + the Svelte app
 npm run sim -- 7 1 # headless: a bot lives 7 days (seed 1) and prints what it read (--with narrator: optional mods too)
 npx playwright install chromium  # once, for the browser tests
 npm run e2e        # browser smoke test (Playwright, Chromium); screenshots in test-results/screens
-npm run verify     # everything CI checks (includes the e2e test)
+npm run public:check # check tracked files against repository ignore rules
+npm run verify     # verify the game, including the browser tests
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and contribution guidelines.
@@ -702,6 +703,8 @@ warning.
 
 On the title screen or under Settings, open **Playtest recorder**. Check **Record this playtest** to start. New tabs start with recording off in development and release builds. The recording preference and log belong to the current browser tab. Use **Stop playtest recording** during play to pause, **Download playtest log** to keep a copy, or **Clear log and stop** to discard it.
 
+To measure a board round on a phone, enable the recorder, play a move against a resident, and let the resident reply. In Settings, open **Playtest recorder → Latest timings**. **Tap to board update** runs from the destination tap to the first animation-frame callback showing the new position. **Opponent reply** runs from that frame to the reply frame and includes the deliberate thinking pause. **Autosave** measures a successful save from the request through queueing and storage completion. These intervals can overlap. Samples spanning a backgrounded tab are discarded. For a handset comparison, play five rounds in the foreground and note the device, browser and save location along with the readings. The downloaded JSON contains each sample in milliseconds.
+
 The timeline records gameplay controls, edits to dialogue and action search, committed actions, world checkpoints and subsequent engine events. It records completed text-model replies with their purpose, timing and outcome. Under **Recent dialogue** you can compare what the player said with the lines the game actually used. In the JSON, `talk.line` distinguishes player, model and authored lines. Each action result refers to its initiating record. Checkpoints mark when a life was opened or recording resumed. Record numbers give the order even when multiple events share a game minute.
 
 The log stays in tab storage and recording stops when its one-million-character budget is full. Download before closing the tab. Gameplay text and character state can contain personal writing. Provider configuration, pairing credentials, request headers and uploaded files are excluded. A log is shared only when you choose to send the downloaded file.
@@ -712,7 +715,7 @@ Stats shows your needs, descriptions and recent trends. Select a need for action
 
 On the title screen, use **Load a save file** or **Mods** beside the quick-start choices. In play, **All actions…** shows what you can do here, what you can do with someone and which actions are unavailable. Search by activity or place, then choose **Show more results** to see further matches. A pressing need gets a shortcut to relevant actions. Open the pause menu for skills, contacts, goals and your journal. In **Settings**, jump directly to saves, display or mod controls.
 
-At home, the café or the library, open **All actions** and search for **Practice checkers solo** or **Practice chess solo**. The computer plays black, pauses briefly to consider each turn, works offline and can suggest a legal move with **Show a hint**. Choose **Other seat… → Play same-device turns** to pass the board to a friend. Each game can earn one point toward its own skill after three of your turns or an earlier win, loss or draw. A chain of jumps counts as one turn. Setting up either board takes two in-game minutes. Each checkers round advances the clock by one minute and each chess round by two, including both players’ moves. Asking about a move or sending your opponent a message takes two minutes. You can leave the board open while you think.
+At home, the café or the library, open **All actions** and search for **Practice checkers solo** or **Practice chess solo**. The computer plays black, pauses briefly to consider each turn, works offline and can suggest a legal move with **Show a hint**. Choose **Same device** to pass the board to a friend, or **Computer** to hand black back. Both controls keep the current turn and position. Each game can earn one point toward its own skill after three of your turns or an earlier win, loss or draw. A chain of jumps counts as one turn. Setting up either board takes two in-game minutes. Each checkers round advances the clock by one minute and each chess round by two, including both players’ moves. Asking about a move or sending your opponent a message takes two minutes. You can leave the board open while you think.
 
 Inspect a resident from the scene or **All actions → People here**. Open **All actions with this person** to browse their choices by category. **Shared activities** includes board games and other activities at the current venue. **Not yet** explains unavailable choices.
 

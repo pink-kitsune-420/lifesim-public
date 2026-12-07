@@ -1,3 +1,4 @@
+import type { SkillProfile } from './skills';
 import type { SettingDef } from './settings';
 // Definitions mods register. Data fields are plain; behaviour is functions that receive the Game.
 
@@ -13,6 +14,7 @@ export interface StatDef {
   id: string;
   label: string;
   kind: StatKind;
+  skill?: SkillProfile;
   min?: number;
   max?: number;
   initial: number;

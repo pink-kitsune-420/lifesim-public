@@ -14,7 +14,7 @@ const FACTS: { fact: string; where: string; file: string; shows: RegExp }[] = [
   { fact: 'conditions (caffeinated...)', where: 'pause screen, Me', file: 'You.svelte', shows: /v\.conditions/ },
   { fact: "mods' panels (job, rent, home...)", where: 'pause screen, Me', file: 'You.svelte', shows: /SLOTS\.you/ },
   { fact: 'what you carry', where: 'pause screen, Me', file: 'You.svelte', shows: /v\.items/ },
-  { fact: 'skills', where: 'pause screen, Me', file: 'You.svelte', shows: /v\.skills/ },
+  { fact: 'skills', where: 'pause screen, Me', file: 'You.svelte', shows: /<h3[^>]*>Skills<\/h3>/ },
   { fact: 'money', where: 'top bar', file: 'TopBar.svelte', shows: /v\.money/ },
 ];
 

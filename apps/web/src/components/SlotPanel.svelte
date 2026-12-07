@@ -5,6 +5,9 @@
   import MatchRoom from './MatchRoom.svelte';
   import SceneFrame from './SceneFrame.svelte';
   import BoardChat from './BoardChat.svelte';
+  import Solitaire from './Solitaire.svelte';
+  import PokerTable from './PokerTable.svelte';
+  import SkillProgress from './SkillProgress.svelte';
   import GameBoard from './GameBoard.svelte';
   import ActivityChoices from './ActivityChoices.svelte';
   import { previewAvatar } from '../lib/hosted-art';
@@ -65,10 +68,13 @@
     <svelte:element this={heading} class={heading === 'h2' ? 'section-heading' : 'col-heading'}>{panel.title}</svelte:element>
   {/if}
   {#snippet block(b: RenderedPanel['blocks'][number], i: number)}
-    {#if b.type === 'matchRoom'}<MatchRoom />
+    {#if b.type === 'matchRoom'}<MatchRoom switchKey={b.switchKey} />
+    {:else if b.type === 'solitaire'}<Solitaire board={b} />
+    {:else if b.type === 'pokerTable'}<PokerTable table={b} />
     {:else if b.type === 'boardChat'}<BoardChat chat={b} />
     {:else if b.type === 'boardGuide'}
-      {#if b.progress}<p class="text">{b.progress}</p>{/if}
+      {#if b.progress && b.progressHint}<SkillProgress progress={b.progress} hint={b.progressHint} />
+      {:else if b.progress}<p class="text">{b.progress}</p>{/if}
       <details class="guide">
         <summary>How to play</summary>
         {#if b.seat}<p>{b.seat}</p>{/if}
@@ -77,7 +83,7 @@
     {:else if b.type === 'frame'}
       <SceneFrame frame={b} />
     {:else if b.type === 'board'}
-      <GameBoard board={b} />
+      {#key b.control}<GameBoard board={b} />{/key}
     {:else if b.type === 'text'}
       <p class="text {b.tone ?? ''}">
         {#if b.strong}<strong>{b.text}</strong>{:else}{b.text}{/if}

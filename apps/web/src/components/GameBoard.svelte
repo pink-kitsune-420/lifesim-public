@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { PanelBlock } from '@lifesim/engine';
+  import { ui } from '../lib/ui.svelte';
+  import { observer } from '../lib/observer.svelte';
   import { session } from '../lib/session.svelte';
   let { board, previewMove }: { board: Extract<PanelBlock, { type: 'board' }>; previewMove?: (key: string) => void } = $props();
   const hintId = $props.id();
@@ -15,15 +17,37 @@
     }
     lastHint = key;
   });
+  let automatic = $state<{ match: string; until?: number } | null>(null);
+  const control = $derived(board.autoplay);
+  function beginAuto(bounded: boolean) {
+    if (!control || previewMove) return;
+    selected = null;
+    promoteTo = null;
+    automatic = { match: control.match, until: bounded ? control.turns + 5 : undefined };
+  }
   const opponentKey = $derived(board.opponentKey);
   $effect(() => {
-    const key = opponentKey,
-      game = session.game,
-      taken = session.takenOver;
-    if (!key || !game || taken || previewMove) return;
-    const timer = setTimeout(() => {
-      if (session.game === game && !session.takenOver) void session.perform(key);
-    }, 1150);
+    const game = session.game;
+    if (
+      automatic &&
+      (automatic.match !== control?.match ||
+        session.takenOver ||
+        session.dialogSaveFailed ||
+        ui.pause ||
+        ui.pop?.kind === 'layout' ||
+        (automatic.until !== undefined && control.turns >= automatic.until && !opponentKey))
+    ) {
+      automatic = null;
+      return;
+    }
+    const key = opponentKey ?? (automatic ? control?.key : undefined);
+    if (!key || !game || session.takenOver || previewMove || session.dialogWrites || session.dialogSaveFailed) return;
+    const delay = automatic?.until !== undefined ? 220 : 1150;
+    const timer = setTimeout(async () => {
+      if (session.game !== game || session.takenOver || (automatic && document.hidden)) return;
+      const result = await session.perform(key);
+      if (!result.ok) automatic = null;
+    }, delay);
     return () => clearTimeout(timer);
   });
   let selected = $state<number | null>(null);
@@ -35,7 +59,35 @@
   function canUse(i: number) {
     return board.moves.some((m) => m.from === i) || destinations.some((m) => m.to === i);
   }
-  async function select(i: number, choice?: string) {
+  // Sample the first animation frame with the new position, independently of its pending save.
+  let lastTap: { button: EventTarget | null; at: number } | undefined;
+  function rememberTap(event: PointerEvent) {
+    if (observer.enabled && event.isPrimary && event.button === 0) lastTap = { button: event.currentTarget, at: event.timeStamp };
+  }
+  let sample: { ply: number; start: number; moveFrameAt?: number; record: NonNullable<ReturnType<typeof observer.timing>> } | undefined;
+  $effect(() => {
+    const ply = board.history?.length;
+    const waitingForReply = !!board.opponentKey;
+    const current = sample;
+    if (!current || ply === undefined || ply <= current.ply) return;
+    const frame = requestAnimationFrame(() => {
+      if (sample !== current) return;
+      const now = performance.now();
+      if (current.moveFrameAt === undefined) {
+        current.record('timing.board.move', current.start, now);
+        if (waitingForReply) {
+          current.ply = ply;
+          current.moveFrameAt = now;
+          return;
+        }
+      } else current.record('timing.board.reply', current.moveFrameAt, now);
+      sample = undefined;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  async function select(event: MouseEvent, i: number, choice?: string) {
+    const inputAt = event.detail > 0 && lastTap?.button === event.currentTarget ? lastTap.at : event.timeStamp;
+    lastTap = undefined;
     if (sending) return;
     if (!choice && destinations.filter((m) => m.to === i && m.choice).length > 1) {
       promoteTo = i;
@@ -52,10 +104,16 @@
       selected = null;
       return;
     }
+    const record = observer.timing(session.game);
+    if (record && board.history) {
+      const now = performance.now();
+      sample = { ply: board.history.length, start: inputAt > 0 && inputAt <= now ? inputAt : now, record };
+    }
     sending = true;
     saved = false;
     try {
       const result = await session.perform(m.key);
+      if (!result.ok) sample = undefined;
       selected = null;
       saved = result.ok && !session.dialogSaveFailed;
     } finally {
@@ -64,9 +122,14 @@
   }
 </script>
 
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.hidden) automatic = null;
+  }}
+/>
 <p class="board-status" role="status">
   {#if board.timing}<small>{board.timing}</small> ·
-  {/if}{board.status}
+  {/if}{automatic && !opponentKey ? 'Your character is choosing a move…' : board.status}
   {#if destinations.length}Legal destinations · {destinations.map((m) => board.cells[m.to]!.label.split(' · ')[0]).join(', ')}{/if}
 </p>
 {#if board.hint}<p class="hint" id={hintId} role="status">{board.hint.text}</p>
@@ -81,13 +144,14 @@
       class:dark={(Math.floor(i / board.columns) + (i % board.columns)) % 2 === 1}
       class:active={origin === i}
       class:legal={destinations.some((m) => m.to === i)}
-      disabled={!canUse(i) || sending}
+      disabled={!canUse(i) || sending || !!automatic}
       data-square={i}
       class:suggested={board.hint?.from === i || board.hint?.to === i}
       aria-describedby={board.hint?.from === i || board.hint?.to === i ? hintId : undefined}
       aria-label={cell.label}
       aria-pressed={origin === i}
-      onclick={() => select(i)}
+      onpointerup={rememberTap}
+      onclick={(event) => select(event, i)}
     >
       <small>{cell.label.split(' · ')[0]}</small>
       <span class:red={cell.side === 1}>{cell.mark}</span>
@@ -95,8 +159,26 @@
   {/each}
 </div>
 {#if promoteTo !== null}<div role="group" aria-label="Promote pawn">
-    {#each destinations.filter((m) => m.to === promoteTo) as m}<button onclick={() => select(m.to, m.choice)}>Promote to {m.choice}</button>{/each}
+    {#each destinations.filter((m) => m.to === promoteTo) as m}<button onpointerup={rememberTap} onclick={(event) => select(event, m.to, m.choice)}>
+        Promote to {m.choice}
+      </button>{/each}
   </div>{/if}
+{#if control && !previewMove}
+  <div class="autoplay" role="group" aria-label="Autoplay controls">
+    {#if automatic}
+      <button onclick={() => (automatic = null)}>Take over</button>
+      <small role="status">
+        {automatic.until === undefined ? 'Autoplay' : 'Fast-forward'} · level {control.level}{automatic.until !== undefined
+          ? ' · ' + Math.max(0, automatic.until - control.turns) + ' rounds left'
+          : ''}
+      </small>
+    {:else}
+      <button onclick={() => beginAuto(false)}>Autoplay</button>
+      <button onclick={() => beginAuto(true)}>Skip 5 rounds</button>
+      <small>Half skill credit · {control.minutes} min/round</small>
+    {/if}
+  </div>
+{/if}
 <div class="board-footer">
   {#if board.history?.length}
     <details class="move-history">
@@ -114,6 +196,25 @@
 </div>
 
 <style>
+  .autoplay {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.5rem;
+    margin: 0.35rem 0;
+  }
+  .autoplay button {
+    min-height: 2.75rem;
+    padding: 0.3rem 0.65rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font: inherit;
+  }
+  .autoplay small {
+    color: var(--muted);
+  }
   .board-footer {
     display: flex;
     align-items: baseline;

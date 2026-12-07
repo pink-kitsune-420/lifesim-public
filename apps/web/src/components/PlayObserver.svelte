@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { observer } from '../lib/observer.svelte';
+  import { observer, timingLabels } from '../lib/observer.svelte';
 </script>
 
 <details data-observer-private>
@@ -14,6 +14,18 @@
   <p>{observer.count} records</p>
   <button type="button" disabled={!observer.count} onclick={() => observer.download()}>Download playtest log</button>
   <button type="button" disabled={!observer.count && !observer.enabled} onclick={() => observer.clear()}>Clear log and stop</button>
+  {#if Object.keys(observer.latestTimings).length}
+    <details>
+      <summary>Latest timings</summary>
+      <dl>
+        {#each Object.entries(timingLabels) as [key, label]}
+          {@const ms = observer.latestTimings[key as keyof typeof timingLabels]}
+          {#if ms !== undefined}<dt>{label}</dt>
+            <dd>{ms} ms</dd>{/if}
+        {/each}
+      </dl>
+    </details>
+  {/if}
   {#if observer.count}
     <details>
       <summary>Recent dialogue</summary>

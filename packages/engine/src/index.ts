@@ -9,6 +9,7 @@ export * from './content';
 export * from './game';
 export * from './text';
 export * from './settings';
+export * from './skills';
 export * from './ui';
 export * from './safety';
 export * from './menu';

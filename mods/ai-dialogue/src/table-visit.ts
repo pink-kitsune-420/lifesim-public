@@ -1,15 +1,16 @@
 import { dayOf, type Game, type Id } from '@lifesim/engine';
 import { unsettled } from '@lifesim/mod-social';
-import { checkersRules, chessRules } from '@lifesim/mod-activities';
+import { checkersRules, chessRules, pokerVisit } from '@lifesim/mod-activities';
 
 export const tableQuestion = 'What stayed with you about that game?';
 
 export function previousTable(g: Game, who: Id, me: Id) {
-  if (who !== 'mara' || !g.place(g.player.location).tags.includes('cafe')) return;
   const memory = g
     .memoriesOf(who, me)
-    .filter((m) => m.kind === chessRules.id || m.kind === 'checkers')
+    .filter((m) => m.kind === 'poker' || (who === 'mara' && (m.kind === chessRules.id || m.kind === 'checkers')))
     .at(-1);
+  if (memory?.kind === 'poker') return pokerVisit(g, who, me);
+  if (!g.place(g.player.location).tags.includes('cafe')) return;
   if (!memory || dayOf(memory.t) >= dayOf(g.world.time)) return;
   const chess = memory.kind === chessRules.id;
   const rules = chess ? chessRules : checkersRules;
@@ -37,7 +38,7 @@ export function previousTable(g: Game, who: Id, me: Id) {
 }
 
 export function newTableVisit(g: Game, who: Id, me: Id) {
-  if (who !== 'mara' || unsettled(g, who, me).length) return;
+  if (unsettled(g, who, me).length) return;
   const visit = previousTable(g, who, me);
   return visit && g.rel(who, me).flags['talk.lastTableVisit'] !== visit.id ? visit : undefined;
 }
