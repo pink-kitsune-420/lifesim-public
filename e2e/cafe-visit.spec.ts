@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { actPath, expect, test } from './fixtures';
 
 test('a café visit remembers the chosen words and charges once for the chosen companion', async ({ page, fake }) => {
   fake.down = true;
@@ -98,7 +98,7 @@ test('choose a café activity, back out freely, then commit with the chosen comp
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 640 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: 'Order…', exact: true }).click();
+  await actPath(page, 'Do', 'Order');
   const coffee = page.getByRole('button', { name: /Share a coffee.*€3.*5 min/ });
   await expect(coffee).toBeInViewport({ ratio: 1 });
   expect((await page.locator('.story').boundingBox())!.height).toBeGreaterThanOrEqual(180);
@@ -134,7 +134,7 @@ test('a name learned over coffee follows the resident to chess and survives reop
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await page.getByRole('button', { name: 'Order…', exact: true }).click();
+  await actPath(page, 'Do', 'Order');
   await page
     .locator('.pop')
     .getByRole('button', { name: /^Share a coffee…/ })

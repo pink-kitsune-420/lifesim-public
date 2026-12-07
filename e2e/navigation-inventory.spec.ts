@@ -27,28 +27,34 @@ for (const world of ['Linden City', 'Harrow Bay']) {
       const menu = await actPath(page, ...JSON.parse(route));
       await expect(menu.getByRole('heading', { level: 2 }).first(), route).toBeFocused();
       if (leaves[0]?.trail[0] === 'People' && leaves[0].trail.length === 2) {
-        await menu.getByText('All actions with this person', { exact: true }).click();
-        const listed = await page.evaluate(() =>
-          (window as any).lifesim.session.game
+        const expected = await page.evaluate((personLabel) => {
+          const g = (window as any).lifesim.session.game;
+          const me = g.player.id;
+          const target = g.presentAt(g.player.location, me).find((c: any) => {
+            const name = g.displayName(me, c.id);
+            const shown = g.rel(me, c.id).flags.knowsName ? name : name.charAt(0).toUpperCase() + name.slice(1);
+            return shown === personLabel;
+          });
+          return g
             .options()
-            .filter((o: any) => o.listed)
-            .map((o: any) => o.key),
-        );
-        const actual: string[] = [];
+            .filter((o: any) => o.listed && o.target === target?.id)
+            .map((o: any) => JSON.stringify([o.key, o.enabled]))
+            .sort();
+        }, leaves[0].trail[1]);
+        const listedKeys = new Set(expected.map((e: string) => JSON.parse(e)[0]));
         const categories = menu.locator('details.group');
-        await expect(categories.first()).toBeVisible();
-        for (const group of await categories.all()) {
-          await group.locator('summary').click();
-          const entries = group.locator('li[data-option-key]');
-          for (const entry of await entries.all()) {
-            if (!listed.includes(await entry.getAttribute('data-option-key'))) continue;
-            const button = entry.locator('button.opt');
-            await expect(button).toBeVisible();
-            actual.push(JSON.stringify([(await button.locator('strong').innerText()).trim(), await button.isEnabled()]));
-          }
-          await group.locator('summary').click();
+        for (const group of await categories.all()) await group.locator('summary').click();
+        const actual: string[] = [];
+        const seen = new Set<string>();
+        for (const entry of await menu.locator('[data-option-key]').all()) {
+          const key = await entry.getAttribute('data-option-key');
+          if (!key || seen.has(key) || !listedKeys.has(key)) continue;
+          seen.add(key);
+          const button = entry.locator('button.opt');
+          await expect(button).toBeVisible();
+          actual.push(JSON.stringify([key, await button.isEnabled()]));
         }
-        expect(actual.sort(), route).toEqual(leaves.map((l) => JSON.stringify([l.label.replace(/ \(€[\d,.]+\)$/, ''), l.enabled])).sort());
+        expect(actual.sort(), route).toEqual(expected);
         expect(await menu.locator('.panel-body').evaluate((e) => e.scrollWidth - e.clientWidth), route).toBeLessThanOrEqual(1);
         continue;
       }

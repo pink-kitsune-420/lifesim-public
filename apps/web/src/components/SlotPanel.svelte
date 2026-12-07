@@ -80,8 +80,12 @@
   <!-- A panel that opens with a person block puts its title in it (T-1204). -->
   {#if panel.blocks[0]?.type === 'board' && panel.blocks[0].exit}
     {@const exit = panel.blocks[0].exit}
+    {@const oppPic = panel.blocks[0].residentId && session.game ? previewAvatar(session.game, panel.blocks[0].residentId) : undefined}
     <header class="board-heading panel-controls">
-      {#if showTitle && panel.title}<svelte:element this={heading} class="section-heading">{panel.title}</svelte:element>{/if}
+      <div class="board-title-who">
+        {#if oppPic}<img class="board-avatar" src={oppPic} alt="" />{/if}
+        {#if showTitle && panel.title}<svelte:element this={heading} class="section-heading">{panel.title}</svelte:element>{/if}
+      </div>
       <button disabled={!exit.enabled || busy} onclick={() => session.perform(exit.key)}>{exit.label}</button>
     </header>
   {:else if showTitle && panel.title && panel.blocks[0]?.type !== 'person'}
@@ -331,6 +335,20 @@
   }
   .board-heading .section-heading {
     margin: 0;
+  }
+  .board-title-who {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+  .board-avatar {
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1.5px solid var(--sodium);
+    flex: none;
   }
   .table-controls {
     display: grid;

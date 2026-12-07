@@ -5,8 +5,7 @@
   import { ui } from '../lib/ui.svelte';
   import { MAX_PINS, pinIdOf } from '../lib/pins';
 
-  // One thing you can do, as a row: its label, a note (where it is, or why not yet), and how long it takes. A star
-  // pins it to the top bar (T-1405).
+  // One thing you can do, as a row: its label, a note (where it is, or why not yet), and how long it takes.
   let {
     option,
     label = option.label,
@@ -25,9 +24,9 @@
       ? `${fmtDuration(option.totalMinutes)} total`
       : option.minutes > 0
         ? `${option.upTo ? 'up to ' : ''}${fmtDuration(option.minutes)}${option.timeNote ? ' ' + option.timeNote : ''}`
-        : '',
+        : (option.timeNote ?? ''),
   );
-  const why = $derived(!option.enabled && option.reason ? option.reason : note);
+  const why = $derived(!option.enabled && option.reason ? option.reason : note || option.note || '');
 
   function run() {
     if (!option.enabled) return;

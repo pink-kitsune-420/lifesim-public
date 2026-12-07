@@ -172,6 +172,7 @@ export function registerStages(api: ModApi): void {
     id: 'social.cafe-break',
     label: (c) => 'Take a café break with ' + c.game.displayName(c.actor.id, c.target!.id),
     category: 'Social',
+    priority: 40,
     target: 'character',
     minutes: 0,
     visible: (c) => !!c.target && !c.target.isPlayer && !c.target.activity && c.game.place(c.actor.location).tags.includes('cafe'),

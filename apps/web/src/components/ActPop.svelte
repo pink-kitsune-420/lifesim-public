@@ -2,20 +2,9 @@
   import { needRemedies } from '@lifesim/bundled';
   import ActivityChoices from './ActivityChoices.svelte';
   import { visibleNeeds } from '../lib/needs';
-  import { pinnedActivity } from '../lib/shortcuts';
+  import { pinnedActivity, type ActionView } from '../lib/shortcuts';
   import { tick, untrack } from 'svelte';
-  import {
-    branchAt,
-    scoreOption,
-    wordsOf,
-    searchTree,
-    SLOTS,
-    type ActionOption,
-    type ActBranch,
-    type ActNode,
-    type SharedActivity,
-    type RenderedPanel,
-  } from '@lifesim/engine';
+  import { branchAt, SLOTS, TREE, type ActBranch, type ActNode } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import PersonActions from './PersonActions.svelte';
@@ -24,38 +13,19 @@
   import Pop from './Pop.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
-  // Act (T-1404): one tree of everything you can do right now. Go / Do / People, a path back, and a box that
-  // searches the whole tree by your own words.
-  let {
-    activities,
-    solo,
-    tree,
-    catalog,
-    options,
-    categoryPanels,
-    sharedByBranch,
-    blockedByBranch,
-  }: {
-    categoryPanels: RenderedPanel[];
-    blockedByBranch: Map<ActBranch, ActionOption[]>;
-    sharedByBranch: Map<ActBranch, SharedActivity[]>;
-    activities: SharedActivity[];
-    solo: ActionOption[];
-    tree: ActBranch;
-    catalog: ActBranch;
-    options: ActionOption[];
-  } = $props();
+  let { view }: { view: ActionView } = $props();
+
   const enginePath = $derived(ui.pop?.path ?? []);
-  // Local categories are shown on the first screen, so Do occupies no history entry.
-  const path = $derived(enginePath[0] === 'Do' ? enginePath.slice(1) : enginePath);
+  const path = $derived(enginePath[0] === TREE.do ? enginePath.slice(1) : enginePath);
+
   let scroller = $state<HTMLElement>();
   let previousPath: string[] | undefined;
   const positions = new Map<string, number>();
+
   $effect.pre(() => {
     const next = path;
     const body = scroller;
     if (!body) return;
-    // Measure before Svelte replaces the old rows. Restore only when going up a level.
     const previous = previousPath;
     previousPath = next;
     if (!previous || JSON.stringify(previous) === JSON.stringify(next)) return;
@@ -73,12 +43,14 @@
       body.scrollTop = top;
     });
   });
+
   let q = $state('');
   let adviceFor = $state('');
   let searchBox: HTMLInputElement;
   const pageSize = 12;
   let expanded = $state({ query: '', limit: pageSize });
   const limit = $derived(q === expanded.query ? expanded.limit : pageSize);
+  let editingPins = $state(false);
 
   function clearSearch() {
     adviceFor = '';
@@ -94,68 +66,81 @@
     const firstNew = list?.querySelector<HTMLElement>('.rows li:nth-child(' + (previous + 1) + ')');
     (firstNew?.querySelector<HTMLElement>('button.opt:enabled') ?? firstNew)?.focus();
   }
-  let editingPins = $state(false);
 
   const place = $derived.by(() => {
     session.version;
-    const g = session.game!;
-    return g.place(g.player.location).name;
+    return session.game!.place(session.game!.player.location).name;
   });
-  const urgentNeed = $derived.by(() => {
+
+  const needsSorted = $derived.by(() => {
     session.version;
-    return visibleNeeds(session.game!, session.needSamples)
-      .filter((n) => n.priority < 0.35)
-      .sort((a, b) => a.priority - b.priority)[0];
+    return visibleNeeds(session.game!, session.needSamples).sort((a, b) => a.priority - b.priority);
   });
-  const searchActivities = $derived.by(() => {
-    const typed = wordsOf(q);
-    if (adviceFor || !typed.length) return [];
-    const g = session.game!;
-    return activities.filter((a) => {
-      const option = options.find((o) => o.key === a.companions[0]?.key);
-      return option && scoreOption(g, option, typed, [a.label, 'Shared activities']) > 0;
-    });
-  });
-  const at = $derived(branchAt(tree, enginePath));
-  const localCategories = $derived(branchAt(tree, ['Do']).node.children);
-  const jobsAvailable = $derived(session.game!.content.panels.all().some((p) => p.slot === SLOTS.jobs));
-  const shared = $derived(sharedByBranch.get(at.node) ?? []);
-  const category = $derived(enginePath[0] === 'Do' ? path[0] : undefined);
-  const guidance = $derived(path.length === 1 ? categoryPanels.filter((p) => p.title === category) : []);
-  // Disabled choices also belong beside their playable alternatives. The global Not yet list stays searchable.
-  const blocked = $derived(blockedByBranch.get(at.node) ?? []);
+  const urgentNeed = $derived(needsSorted.find((n) => n.priority < 0.35));
+  const lowestNeed = $derived(needsSorted[0]);
+
+  const at = $derived(branchAt(view.tree, enginePath));
+  const shared = $derived(view.sharedByBranch.get(at.node) ?? []);
+  const category = $derived(enginePath[0] === TREE.do ? path[0] : undefined);
+  const guidance = $derived(path.length === 1 ? view.panels.filter((p) => p.title === category) : []);
+  const blocked = $derived(view.blockedByBranch.get(at.node) ?? []);
+
   const origin = untrack(() => session.game!.player.location);
   $effect(() => {
     session.version;
     if (ui.pop?.kind === 'act' && session.game!.player.location !== origin) ui.close();
   });
-  const found = $derived(adviceFor ? needRemedies(session.game!, adviceFor, options) : q.trim() ? searchTree(session.game!, catalog, q) : []);
-  /** A mod that reads typed lines (the narrator): it can be asked to pick instead. */
-  const asker = $derived(options.find((o) => o.input?.act && o.enabled));
+
+  const searchResult = $derived(
+    adviceFor
+      ? { options: needRemedies(session.game!, adviceFor, view.options), activities: [], sections: [] }
+      : q.trim()
+        ? view.search(q)
+        : { options: [], activities: [], sections: [] },
+  );
+
+  const asker = $derived(view.options.find((o) => o.input?.act && o.enabled));
   const panels = $derived.by(() => {
     session.version;
     const g = session.game!;
     return g.panels(SLOTS.act, { viewer: g.player.id });
   });
 
-  const destination = $derived(
-    !adviceFor && /\b(job|jobs|work|employer|employment|hiring|career)\b/i.test(q)
-      ? 'jobs'
-      : !adviceFor && /\b(rent|bill|bills|budget|money|credit)\b/i.test(q)
-        ? 'money'
-        : undefined,
+  const activeMode = $derived(
+    enginePath[0] === TREE.go
+      ? 'go'
+      : enginePath[0] === TREE.people
+        ? 'people'
+        : enginePath[0] === TREE.do && path[0]?.startsWith(`${TREE.notYet} (`)
+          ? 'notYet'
+          : 'here',
   );
-  const title = $derived(q.trim() ? 'What do you do?' : at.node === tree ? 'All actions' : at.node.label);
-  const sub = $derived(q.trim() ? 'Everything you can do right now that matches' : at.node === tree ? place : (at.node.note ?? ''));
+
+  const notYetBranchLabel = $derived(
+    branchAt(view.tree, [TREE.do]).node.children.find((n) => n.kind === 'branch' && n.label.startsWith(`${TREE.notYet} (`))?.label,
+  );
+
+  const title = $derived(q.trim() ? 'What do you do?' : at.node === view.tree ? 'All actions' : at.node.label);
+  const sub = $derived(q.trim() ? 'Matching actions, places, and menus' : at.node === view.tree ? place : (at.node.note ?? ''));
+
   const count = (b: ActBranch) => {
-    const n = b.children.length + (sharedByBranch.get(b)?.length ?? 0) + (blockedByBranch.get(b)?.length ?? 0);
+    const n = b.children.length + (view.sharedByBranch.get(b)?.length ?? 0) + (view.blockedByBranch.get(b)?.length ?? 0);
     return `${n} ${n === 1 ? 'option' : 'options'}`;
   };
 
   function open(n: ActNode) {
     if (n.kind === 'branch') ui.enterBranch(n.label);
   }
-  /** ↓ from the box into the list, ↑ / ↓ along it, ↑ from the top back to the box (T-1801). */
+
+  function switchTab(mode: 'here' | 'go' | 'people' | 'notYet') {
+    q = '';
+    adviceFor = '';
+    if (path.length) ui.back(path.length);
+    if (mode === 'go') ui.enterBranch(TREE.go);
+    else if (mode === 'people') ui.enterBranch(TREE.people);
+    else if (mode === 'notYet' && notYetBranchLabel) ui.enterBranch(TREE.do, notYetBranchLabel);
+  }
+
   let list = $state<HTMLElement | null>(null);
   function arrows(e: KeyboardEvent) {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -166,17 +151,19 @@
     ];
     const visible = rows.filter((row) => row.checkVisibility());
     if (!visible.length) return;
-    const at = visible.indexOf(document.activeElement as HTMLElement);
-    const next = e.key === 'ArrowDown' ? (at < 0 ? 0 : Math.min(visible.length - 1, at + 1)) : at - 1;
+    const idx = visible.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'ArrowDown' ? (idx < 0 ? 0 : Math.min(visible.length - 1, idx + 1)) : idx - 1;
     e.preventDefault();
     if (next < 0) document.getElementById('act-q')?.focus();
     else visible[next]!.focus();
   }
+
   function searchSubmit() {
-    // Submitting a search selects a result. Only activating a choice can commit it.
-    if (q.trim())
+    if (q.trim()) {
       list?.querySelector<HTMLButtonElement>('.rows .opt:enabled, .activities button:enabled, [data-planning-link], .ask:enabled')?.focus();
+    }
   }
+
   function ask() {
     if (!asker || !q.trim()) return;
     void session.perform(asker.key, q.trim());
@@ -201,7 +188,7 @@
           id="act-q"
           type="search"
           bind:value={q}
-          placeholder="Try coffee, food or a place"
+          placeholder="Search actions, places, people, or menus…"
           autocomplete="off"
           maxlength="120"
           oninput={() => {
@@ -213,146 +200,242 @@
       </div>
     </form>
 
+    {#if !q.trim()}
+      <nav class="mode-tabs" aria-label="Action areas">
+        <button
+          type="button"
+          class="mode-tab"
+          aria-current={activeMode === 'here' && !path.length ? 'page' : undefined}
+          onclick={() => switchTab('here')}
+        >
+          Here
+        </button>
+        <button
+          type="button"
+          class="branch mode-tab"
+          data-branch-label="Go"
+          aria-current={activeMode === 'go' ? 'page' : undefined}
+          onclick={() => switchTab('go')}
+        >
+          Go somewhere
+        </button>
+        <button
+          type="button"
+          class="branch mode-tab"
+          data-branch-label="People"
+          aria-current={activeMode === 'people' ? 'page' : undefined}
+          onclick={() => switchTab('people')}
+        >
+          People here {#if view.people.length}<span class="pill-count" aria-hidden="true">{view.people.length}</span>{/if}
+        </button>
+        {#if notYetBranchLabel}
+          <button
+            type="button"
+            class="branch mode-tab"
+            data-branch-label={notYetBranchLabel}
+            aria-current={activeMode === 'notYet' ? 'page' : undefined}
+            onclick={() => switchTab('notYet')}
+          >
+            {notYetBranchLabel}
+          </button>
+        {/if}
+      </nav>
+    {/if}
+
     {#each panels as p (p.id)}
       <div class="panel"><SlotPanel panel={p} /></div>
     {/each}
 
     {#if q.trim()}
-      <ul class="rows">
-        {#each found.slice(0, limit) as f (f.leaf.option.key)}
-          <li tabindex="-1">
-            <OptionRow
-              option={f.leaf.option}
-              label={f.leaf.label}
-              note={[
-                ...(f.trail[0] === 'Go' ? [] : [session.game!.place(session.game!.player.location).name]),
-                ...(f.trail[0] === 'Do' ? f.trail.slice(1) : f.trail),
-                f.leaf.note,
-                f.leaf.option.actionId === 'core-life.cook'
-                  ? 'Uses one bag of groceries'
-                  : f.leaf.option.actionId === 'core-life.eat'
-                    ? 'From your inventory'
-                    : '',
-              ]
-                .filter(Boolean)
-                .join(' › ')}
-            />
-          </li>
-        {/each}
-      </ul>
-      {#if found.length > limit}<button class="more-results" onclick={showMore}>Show more results ({found.length - limit} remaining)</button>{/if}
-      {#if searchActivities.length}<ActivityChoices choices={searchActivities} {place} pinning />{/if}
-      {#if destination}<button class="branch" data-planning-link onclick={(e) => ui.openPlanning(destination!, e.currentTarget)}>
-          {destination === 'jobs' ? 'Jobs · employers and openings' : 'Money · rent, bills and budget'}
-        </button>{/if}
-      {#if !found.length && !searchActivities.length && !destination}<p class="none">Nothing you can do here fits. Try other words.</p>{/if}
+      {#if searchResult.options.length}
+        <ul class="rows">
+          {#each searchResult.options.slice(0, limit) as f (f.leaf.option.key)}
+            <li tabindex="-1">
+              <OptionRow
+                option={f.leaf.option}
+                label={f.leaf.label}
+                note={[
+                  ...(f.trail[0] === TREE.go ? [] : [place]),
+                  ...(f.trail[0] === TREE.do ? f.trail.slice(1) : f.trail),
+                  f.leaf.note ?? f.leaf.option.note,
+                ]
+                  .filter(Boolean)
+                  .join(' › ')}
+              />
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if searchResult.options.length > limit}
+        <button class="more-results" onclick={showMore}>Show more results ({searchResult.options.length - limit} remaining)</button>
+      {/if}
+      {#if searchResult.activities.length}
+        <ActivityChoices choices={searchResult.activities} {place} pinning />
+      {/if}
+      {#each searchResult.sections as sec (sec.id)}
+        <button class="branch hub-match" data-planning-link onclick={(e) => ui.openPlanning(sec.id, e.currentTarget)}>
+          <span class="text">
+            <span class="label">{sec.label}</span>
+            {#if sec.summary}<span class="note">{sec.summary}</span>{/if}
+          </span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+      {/each}
+      {#if !searchResult.options.length && !searchResult.activities.length && !searchResult.sections.length}
+        <p class="none">Nothing you can do here fits. Try other words.</p>
+      {/if}
       {#if asker}
         <button class="ask" onclick={ask} disabled={!!session.game?.pending}>{asker.label}: “{q.trim()}”</button>
       {/if}
-    {:else}
-      {#if !path.length}
-        <nav class="routes" aria-label="Explore">
-          <button class="branch" data-branch-label="Go" onclick={() => ui.enterBranch('Go')}>Go somewhere <span aria-hidden="true">›</span></button>
-          <button class="branch" data-branch-label="People" onclick={() => ui.enterBranch('People')}>
-            People here <span aria-hidden="true">›</span>
-          </button>
-          {#if jobsAvailable && !localCategories.some((n) => n.label === 'Work')}<button
-              class="branch"
-              onclick={(e) => ui.openPlanning('jobs', e.currentTarget)}
-            >
-              Work <span aria-hidden="true">›</span>
-            </button>{/if}
-        </nav>
-        {#if localCategories.length}<h3>Browse by activity</h3>
+    {:else if !path.length}
+      {#if view.directNow.length}
+        <section class="section-block" aria-label="Quick actions here">
+          <h3>Do right now</h3>
+          <ul class="rows quick-grid">
+            {#each view.directNow.slice(0, 4) as opt (opt.key)}
+              <li><OptionRow option={opt} pinning={editingPins} /></li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      {#if view.localCategories.length}
+        <section class="section-block" aria-label="Browse by activity">
+          <h3>Browse by activity</h3>
           <div class="categories">
-            {#each localCategories as category}
-              <button class="branch" data-branch-label={category.label} onclick={() => ui.enterBranch('Do', category.label)}>
-                {category.label} <span aria-hidden="true">›</span>
+            {#each view.localCategories as cat (cat.label)}
+              <button class="branch cat-tile" data-branch-label={cat.label} onclick={() => ui.enterBranch(TREE.do, cat.label)}>
+                <span class="cat-label">{cat.label}</span>
+                <span class="cat-meta" aria-hidden="true">
+                  {cat.enabledCount > 0 ? cat.enabledCount : cat.blockedCount ? `${cat.blockedCount} locked` : 0}
+                  <span>›</span>
+                </span>
               </button>
             {/each}
           </div>
+        </section>
+      {/if}
+
+      <div class="menu-tools">
+        {#if urgentNeed}
+          <button
+            class="goal"
+            onclick={() => {
+              adviceFor = urgentNeed!.id;
+              q = urgentNeed!.label + ' ' + urgentNeed!.word;
+              searchBox.focus();
+            }}
+          >
+            Help with {urgentNeed.label.toLowerCase()}
+          </button>
+        {:else if lowestNeed}
+          <button
+            class="goal"
+            onclick={() => {
+              adviceFor = lowestNeed!.id;
+              q = lowestNeed!.label;
+              searchBox.focus();
+            }}
+          >
+            Care for {lowestNeed.label.toLowerCase()}
+          </button>
         {/if}
-        <div class="menu-tools">
-          {#if urgentNeed}<button
-              class="goal"
-              onclick={() => {
-                adviceFor = urgentNeed!.id;
-                q = urgentNeed!.label + ' ' + urgentNeed!.word;
-                searchBox.focus();
-              }}
-            >
-              Help with {urgentNeed.label.toLowerCase()}
-            </button>
-          {:else}<button
-              class="goal"
-              onclick={() => {
-                adviceFor = 'need.food';
-                q = 'get food';
-                searchBox.focus();
-              }}
-            >
-              Find food
-            </button>{/if}
-          <button aria-pressed={editingPins} onclick={() => (editingPins = !editingPins)}>{editingPins ? 'Done pinning' : 'Edit pins'}</button>
-        </div>
-        {#if editingPins}<div class="groups">
-            {#if solo.length}<div class="action-group" role="group" aria-label="On your own">
-                <h3>On your own</h3>
-                {#each solo as option (option.key)}<OptionRow {option} pinning={editingPins} />{/each}
-              </div>{/if}
-            {#if activities.length}<div class="action-group" role="group" aria-label="With someone">
-                <h3>With someone</h3>
-                <ActivityChoices choices={activities} {place} pinning={editingPins} />
-              </div>{/if}
-          </div>
-        {/if}
-        {#each session.pins as pin}
-          {@const a = pinnedActivity(pin)}
-          {#if a && !activities.some((item) => item.id === a.id)}
-            <p>
-              {a.label} is pinned. No eligible companions or activity here. <button onclick={() => session.togglePin(pin)}>Unpin {a.label}</button>
-            </p>
+        <button aria-pressed={editingPins} onclick={() => (editingPins = !editingPins)}>{editingPins ? 'Done pinning' : 'Edit pins'}</button>
+      </div>
+
+      {#if editingPins}
+        <div class="groups">
+          {#if view.solo.length}
+            <div class="action-group" role="group" aria-label="On your own">
+              <h3>On your own</h3>
+              {#each view.solo as option (option.key)}<OptionRow {option} pinning />{/each}
+            </div>
           {/if}
+          {#if view.activities.length}
+            <div class="action-group" role="group" aria-label="With someone">
+              <h3>With someone</h3>
+              <ActivityChoices choices={view.activities} {place} pinning />
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#each session.pins as pin}
+        {@const a = pinnedActivity(pin)}
+        {#if a && !view.activities.some((item) => item.id === a.id)}
+          <p class="pin-note">
+            {a.label} is pinned. No eligible companions or activity here. <button onclick={() => session.togglePin(pin)}>Unpin {a.label}</button>
+          </p>
+        {/if}
+      {/each}
+    {:else}
+      <nav class="crumbs" aria-label="Where you are in the menu">
+        <button onclick={() => ui.back(path.length)}>All actions</button>
+        {#each path as label, i (i)}
+          <span aria-hidden="true">›</span>
+          <button aria-current={i === path.length - 1 ? 'page' : undefined} onclick={() => ui.back(path.length - i - 1)}>{label}</button>
         {/each}
+      </nav>
+
+      {#if at.node.who}
+        {@const person = view.people.find((p) => p.who === at.node.who)}
+        {#if person}
+          {#key person.who}<PersonActions {person} />{/key}
+        {/if}
       {:else}
-        <nav class="crumbs" aria-label="Where you are in the menu">
-          <button onclick={() => ui.back(path.length)}>All actions</button>
-          {#each path as label, i (i)}
-            <span aria-hidden="true">›</span>
-            <button aria-current={i === path.length - 1 ? 'page' : undefined} onclick={() => ui.back(path.length - i - 1)}>{label}</button>
-          {/each}
-        </nav>
-        {#if at.node.who}
-          {#key at.node.who}<PersonActions branch={at.node} {activities} {options} />{/key}
-        {:else}
-          <div class="branch-options">
-            {#if at.node.children.length}<ul class="rows">
-                {#each at.node.children as n, i (n.kind === 'leaf' ? n.option.key : `${n.label}/${i}`)}
+        <div class="branch-options">
+          {#if path.at(-1) === 'Games' && view.localCategories.some((c) => c.label === 'Games' && c.enabledCount > 0)}
+            <button type="button" class="branch launch-games" onclick={() => ui.open('games')}>
+              <span class="text">
+                <span class="label">Play a game…</span>
+                <span class="note">Choose game, opponent &amp; stakes in one place</span>
+              </span>
+              <span class="chev" aria-hidden="true">›</span>
+            </button>
+          {/if}
+          {#if activeMode === 'go' && path.length === 1 && view.nearbyPlaces.length}
+            <section class="section-block" aria-label="Nearby places">
+              <h3>Nearby</h3>
+              <ul class="rows">
+                {#each view.nearbyPlaces as dest (dest.option.key)}
                   <li>
-                    {#if n.kind === 'branch' && n.who}
-                      {@const talk = n.children.find((child) => child.kind === 'leaf' && child.option.actionId === 'talk.start')}
-                      <ResidentRow name={n.label} talk={talk?.kind === 'leaf' ? talk.option : undefined} inspect={() => open(n)} />
-                    {:else if n.kind === 'branch'}
-                      <button class="branch" onclick={() => open(n)}>
-                        <span class="text">
-                          <span class="label">{n.label}</span>
-                          <span class="note">{n.note ?? count(n)}</span>
-                        </span>
-                        <span class="chev" aria-hidden="true">›</span>
-                      </button>
-                    {:else}
-                      <OptionRow option={n.option} label={n.label} note={n.note ?? ''} />
-                    {/if}
+                    <OptionRow option={dest.option} label={dest.label} note={[dest.district, dest.note].filter(Boolean).join(' · ')} />
                   </li>
                 {/each}
-              </ul>{/if}
-            {#if shared.length}<ActivityChoices choices={shared} {place} pinning showArt={false} />{/if}
-            {#each blocked as option (option.key)}<OptionRow {option} />{/each}
-            {#each guidance as panel (panel.id)}<SlotPanel {panel} showTitle={false} />{/each}
-          </div>
-          {#if !at.node.children.length && !guidance.length && !shared.length && !blocked.length}<p class="none">
-              {at.node.label === 'People' ? 'Nobody else is here.' : 'Nothing here.'}
-            </p>{/if}
+              </ul>
+            </section>
+            <h3>All districts</h3>
+          {/if}
+
+          {#if at.node.children.length}
+            <ul class="rows">
+              {#each at.node.children as n, i (n.kind === 'leaf' ? n.option.key : `${n.label}/${i}`)}
+                <li>
+                  {#if n.kind === 'branch' && n.who}
+                    {@const person = view.people.find((p) => p.who === n.who)}
+                    <ResidentRow name={n.label} talk={person?.primary} inspect={() => open(n)} />
+                  {:else if n.kind === 'branch'}
+                    <button class="branch" onclick={() => open(n)}>
+                      <span class="text">
+                        <span class="label">{n.label}</span>
+                        <span class="note">{n.note ?? count(n)}</span>
+                      </span>
+                      <span class="chev" aria-hidden="true">›</span>
+                    </button>
+                  {:else}
+                    <OptionRow option={n.option} label={n.label} note={n.note ?? ''} />
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+
+          {#if shared.length}<ActivityChoices choices={shared} {place} pinning showArt={false} />{/if}
+          {#each blocked as option (option.key)}<OptionRow {option} />{/each}
+          {#each guidance as panel (panel.id)}<SlotPanel {panel} showTitle={false} />{/each}
+        </div>
+        {#if !at.node.children.length && !guidance.length && !shared.length && !blocked.length}
+          <p class="none">{at.node.label === TREE.people ? 'Nobody else is here.' : 'Nothing here.'}</p>
         {/if}
       {/if}
     {/if}
@@ -360,61 +443,86 @@
 </Pop>
 
 <style>
-  .menu-tools,
-  .routes,
-  .categories {
+  .mode-tabs {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-  .routes {
-    align-items: center;
-    margin-bottom: 0.8rem;
-  }
-  .routes button,
-  .categories button {
-    flex: 0 1 auto;
-    font-size: var(--t-sm);
     gap: 0.35rem;
+    margin-bottom: 0.85rem;
+  }
+  .mode-tabs .mode-tab {
+    flex: 0 0 auto;
     width: auto;
-    min-height: 2.75rem;
-    padding: 0.35rem 0.65rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.35rem;
+    padding: 0.3rem 0.7rem;
     border: 1px solid var(--line);
+    border-radius: 99px;
     background: var(--raised);
     color: var(--paper);
-    border-radius: var(--r-md);
-    font-weight: 600;
+    font-size: var(--t-xs);
+    font-weight: 700;
   }
-  .menu-tools {
-    margin-top: 0.8rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--line);
+  .mode-tabs .mode-tab[aria-current='page'] {
+    border-color: var(--sodium);
+    background: var(--sodium);
+    color: #1c2029;
   }
-  .menu-tools button {
-    padding: 0.4rem;
-    min-height: 2.75rem;
-    color: var(--sodium);
-    border: 0;
-    background: transparent;
+  .mode-tabs .mode-tab[aria-current='page'] .pill-count {
+    color: #1c2029;
+  }
+  .pill-count {
+    font-size: 0.75rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .section-block {
+    margin-bottom: 0.8rem;
+  }
+  .quick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .categories {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
+    gap: 0.4rem;
   }
-  .routes span,
-  .categories span {
+  .cat-tile {
+    padding: 0.45rem 0.75rem;
+  }
+  .cat-label {
+    font-weight: 700;
+    font-size: var(--t-sm);
+  }
+  .cat-meta {
     color: var(--muted);
+    font-size: var(--t-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .menu-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.9rem;
+    margin-top: 0.7rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--line);
+  }
+  .menu-tools button {
+    padding: 0.35rem 0.2rem;
+    min-height: 2.5rem;
+    color: var(--sodium);
+    border: 0;
+    background: transparent;
+    font-size: var(--t-sm);
+    font-weight: 600;
   }
   .groups {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
     gap: 0.8rem;
     align-items: start;
-  }
-  @media (min-width: 340px) and (max-width: 600px) {
-    .groups {
-      grid-template-columns: 1fr;
-    }
+    margin-top: 0.5rem;
   }
   .action-group {
     min-width: 0;
@@ -422,11 +530,14 @@
     gap: 0.4rem;
   }
   h3 {
-    margin: 0.65rem 0 0.3rem;
-    font-size: var(--t-sm);
+    margin: 0.5rem 0 0.35rem;
+    font-size: var(--t-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
   }
   .search {
-    margin-bottom: 0.75rem;
+    margin-bottom: 0.65rem;
   }
   .search-field {
     display: flex;
@@ -454,11 +565,11 @@
     font-size: var(--t-xs);
     font-weight: 700;
     color: var(--muted);
-    margin-bottom: 0.3rem;
+    margin-bottom: 0.25rem;
   }
   .search input {
     width: 100%;
-    min-height: 2.75rem;
+    min-height: 2.65rem;
     padding: 0 0.85rem;
     background: var(--sunken);
     border: 1px solid var(--line);
@@ -505,18 +616,16 @@
     display: grid;
     gap: 0.5rem;
   }
-  .branch-options .rows,
-  .branch-options :global(.choices) {
-    gap: 0.5rem;
-  }
-  .branch-options :global(.opt) {
-    padding: 0.625rem 0.875rem;
+  .launch-games {
+    border-color: var(--sodium);
+    background: var(--raised);
   }
   .rows li {
     display: flex;
   }
   .branch {
     flex: 1;
+    width: 100%;
     min-width: 0;
     min-height: 2.75rem;
     display: flex;
@@ -531,6 +640,9 @@
   }
   .branch:hover {
     border-color: var(--sodium);
+  }
+  .hub-match {
+    margin-top: 0.4rem;
   }
   .branch .label {
     font-weight: 700;
@@ -551,6 +663,11 @@
   .none {
     color: var(--muted);
     margin: 0.5rem 0;
+  }
+  .pin-note {
+    font-size: var(--t-xs);
+    color: var(--muted);
+    margin: 0.5rem 0 0;
   }
   .ask {
     width: 100%;

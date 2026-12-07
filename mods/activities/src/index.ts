@@ -418,6 +418,7 @@ function boardPanel(g: Game): Panel | null {
             : undefined,
         ),
         timing: roundMinutes(m) ? `${fmtClock(g.world.time)} · ${roundMinutes(m)} min per round` : undefined,
+        residentId: m.resident ?? undefined,
         opponentKey: opponent?.key,
         autoplay:
           skill && !m.local && !m.room && !m.outcome
@@ -445,6 +446,7 @@ function boardPanel(g: Game): Panel | null {
               suggestions,
               speech,
               resident: g.displayName(m.player, m.resident!),
+              residentId: m.resident ?? undefined,
               exchanges: conversationHistory(m).map(({ id, said, reply }) => ({ id, said, reply })),
             },
           ]

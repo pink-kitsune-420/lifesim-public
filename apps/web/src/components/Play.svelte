@@ -13,6 +13,7 @@
   import ActPop from './ActPop.svelte';
   import Dialog from './Dialog.svelte';
   import Dock from './Dock.svelte';
+  import GameLauncherPop from './GameLauncherPop.svelte';
   import NeedPop from './NeedPop.svelte';
   import Pause from './Pause.svelte';
   import PersonPop from './PersonPop.svelte';
@@ -31,6 +32,12 @@
   const sceneActivities = $derived(
     workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
   );
+  const dialogOpen = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    return g.panels(SLOTS.dialog, { viewer: g.world.playerId }).length > 0 || !!session.dialogWrites || !!session.dialogSaveFailed;
+  });
+  const modalOpen = $derived(!!ui.pop || !!ui.pause || dialogOpen);
   onMount(() => ui.bindHistory());
 
   // Pictures in the background (T-1506): queued when the game starts and whenever you move.
@@ -66,32 +73,25 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="play">
-  <TopBar />
+  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}><TopBar {view} /></div>
   <main class="stage">
-    <Scene categoryPanels={view.panels} activities={sceneActivities} />
+    <Scene {view} activities={sceneActivities} {modalOpen} />
   </main>
-  <Dock shortcuts={dock} />
+  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}><Dock shortcuts={dock} {view} /></div>
 
   {#if ui.pop?.kind === 'act' || ui.pop?.fromAct || ui.planningFromAct}
     <div hidden={ui.pop?.kind !== 'act'}>
-      <ActPop
-        options={view.options}
-        tree={view.tree}
-        catalog={view.catalog}
-        activities={view.activities}
-        solo={view.solo}
-        categoryPanels={view.panels}
-        sharedByBranch={view.sharedByBranch}
-        blockedByBranch={view.blockedByBranch}
-      />
+      <ActPop {view} />
     </div>
   {/if}
   {#if ui.pop?.kind === 'activity'}
     {#key ui.pop.id}<ActivityPop activity={view.activities.find((a) => a.id === ui.pop?.id)} />{/key}
+  {:else if ui.pop?.kind === 'games'}
+    <GameLauncherPop {view} />
   {:else if ui.pop?.kind === 'person' && ui.pop.id}
-    {#key ui.pop.id}<PersonPop id={ui.pop.id} tree={view.tree} activities={view.activities} options={view.options} />{/key}
+    {#key ui.pop.id}<PersonPop id={ui.pop.id} {view} />{/key}
   {:else if ui.pop?.kind === 'place'}
-    <PlacePop />
+    <PlacePop {view} />
   {:else if ui.pop?.kind === 'need' && ui.pop.id}
     {#key ui.pop.id}<NeedPop id={ui.pop.id} />{/key}
   {:else if ui.pop?.kind === 'keys'}
@@ -105,6 +105,11 @@
   .play {
     height: 100vh;
     height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+  .chrome-wrap {
+    flex: none;
     display: flex;
     flex-direction: column;
   }

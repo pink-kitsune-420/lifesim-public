@@ -8,14 +8,15 @@ for (const route of ['scene', 'People'])
     const start = await page.evaluate(() => (window as any).lifesim.session.game.world.time);
     if (route === 'People') {
       await page.getByRole('button', { name: 'All actions…', exact: true }).click();
-      await page.getByRole('button', { name: 'People here' }).click();
+      await page.locator('.pop').getByRole('button', { name: 'People here' }).click();
     }
     await page
       .locator(route === 'scene' ? '[aria-label="People here"]' : '.pop')
       .getByRole('button', { name: /^Inspect .*barista/i })
       .click();
     const menu = page.locator('.pop');
-    await menu.getByText('All actions with this person', { exact: true }).click();
+    // Expand any collapsed category disclosures so every resident action is rendered.
+    for (const summary of await menu.locator('details.group summary').all()) await summary.click();
     const keys = await page.evaluate(() => {
       const g = (window as any).lifesim.session.game;
       const options = g
@@ -32,13 +33,11 @@ for (const route of ['scene', 'People'])
       return [...new Set([...options, ...shared])].sort();
     });
     const rows = menu.locator('[data-option-key]');
-    await expect(rows).toHaveCount(keys.length);
-    const rendered = await rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.optionKey!).sort());
+    const rendered = await rows.evaluateAll((els) => [...new Set(els.map((el) => (el as HTMLElement).dataset.optionKey!))].sort());
     expect(rendered).toEqual(keys);
-    await menu.getByText('Shared activities', { exact: true }).click();
-    const chess = menu.getByRole('button', { name: /^Play chess/ });
+    const chess = menu.getByRole('button', { name: /^Chess/ });
     await expect(chess).toContainText('2 min to start + 2 min/round');
-    await expect(menu.getByRole('button', { name: /^Play checkers/ })).toContainText('5 min quick · board 2 min to start + 1 min/round');
+    await expect(menu.getByRole('button', { name: /^Checkers/ })).toContainText('2 min to start + 1 min/round');
     expect(await page.evaluate(() => (window as any).lifesim.session.game.world.time)).toBe(start);
     await chess.click();
     const board = page.getByRole('dialog', { name: /Chess with .*barista/i });

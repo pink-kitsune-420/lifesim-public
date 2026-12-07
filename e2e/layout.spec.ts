@@ -30,8 +30,12 @@ test('one scene and an action bar, the same at both widths (T-1403)', async ({ p
   await page.getByRole('button', { name: 'Start a new life' }).click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
 
-  // No columns beside the scene.
-  await expect(page.getByRole('complementary')).toHaveCount(0);
+  // Desktop shows the compact Context Rail (Needs, People, Actions); mobile stays a single column.
+  if (screen.width > 860) {
+    await expect(page.getByRole('complementary', { name: 'Context panels' })).toBeVisible();
+  } else {
+    await expect(page.getByRole('complementary')).toHaveCount(0);
+  }
   await expect(page.getByRole('region', { name: 'You', exact: true })).toHaveCount(0);
   const top = (await page.getByRole('banner').boundingBox())!;
   const dock = (await page.getByRole('navigation', { name: 'What you do' }).boundingBox())!;
@@ -59,14 +63,17 @@ test('one scene and an action bar, the same at both widths (T-1403)', async ({ p
     session.game.emit('stats.set', { who: 'player', values: { 'need.food': 20 } });
     session.version++;
   });
-  await page.getByRole('button', { name: /^Food: hungry/ }).click();
+  await page
+    .getByRole('banner')
+    .getByRole('button', { name: /^Food: hungry/ })
+    .click();
   await expect(page.getByRole('dialog', { name: /^Food: hungry/ })).toBeVisible();
   await shot(page, 'm14-need');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // The place name opens what the place is.
-  await page.getByRole('button', { name: 'Your flat' }).click();
+  await page.getByRole('heading', { name: 'Your flat' }).getByRole('button').click();
   await expect(page.getByRole('dialog', { name: 'Your flat' })).toContainText('Riverside');
   await shot(page, 'm14-place');
   await page.keyboard.press('Escape');

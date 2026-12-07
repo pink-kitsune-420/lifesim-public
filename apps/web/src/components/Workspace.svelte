@@ -7,22 +7,26 @@
   import SlotPanel from './SlotPanel.svelte';
   import Stats from './Stats.svelte';
   import Pop from './Pop.svelte';
-  let { scene, people }: { scene: Snippet; people: Snippet } = $props();
+
+  let { scene, people, actions, modalOpen = false }: { scene: Snippet; people: Snippet; actions: Snippet; modalOpen?: boolean } = $props();
+
   const mods = $derived.by(() => {
     session.version;
     const g = session.game!;
     return g.panels(SLOTS.workspace, { viewer: g.player.id });
   });
+  const defaultOpenMods = $derived(new Set(mods.filter((m) => m.defaultOpen).map((m) => m.id)));
   const titles = $derived(
     new Map([
       ['life.scene', 'Scene'],
-      ['life.people', 'People'],
-      ['life.stats', 'Stats'],
+      ['life.stats', 'Needs'],
+      ['life.people', 'People here'],
+      ['life.actions', 'Actions'],
       ...mods.map((p) => [p.id, p.title ?? p.id] as [string, string]),
     ]),
   );
   const ids = $derived([...titles.keys()]);
-  const panels = $derived(ws.list(ids));
+  const panels = $derived(ws.list(ids, defaultOpenMods));
   const presets = $derived.by(() => {
     session.version;
     return (
@@ -32,30 +36,33 @@
         .filter((p) => p.version === 1 && Array.isArray(p.panels)) ?? []
     );
   });
+
   let preview = $state<PanelPlacement | null>(null);
   const opened = $derived(panels.filter((p) => p.open).map((p) => (preview?.id === p.id ? preview : p)));
   const compact = $derived(ui.narrow && opened.map((p) => p.id).join(',') === 'life.scene,life.people');
-  const reading = $derived(
-    !ui.narrow && opened[0]?.id === 'life.scene' && opened[1]?.id === 'life.people' && opened.length <= 3 && opened.every((p) => !p.floating),
-  );
-  let name = $state(''),
-    selected = $state('life.scene'),
-    area: HTMLElement;
+  const splitRail = $derived(!ui.narrow && opened.length >= 2 && opened[0]?.id === 'life.scene' && opened.every((p) => !p.floating));
+  const railPanels = $derived(splitRail ? opened.slice(1) : []);
+
+  let name = $state('');
+  let selected = $state('life.scene');
+  let area: HTMLElement;
   const current = $derived(panels.find((p) => p.id === selected) ?? panels[0]!);
-  let preset = $state(''),
-    arranging = $state(false);
+  let preset = $state('');
+  let arranging = $state(false);
+
   const presetDescription = $derived(
     preset === 'default'
-      ? 'Scene and People, with Stats open on desktop.'
+      ? 'Scene on the left with compact Needs, People, and Actions on the right.'
       : preset === 'reading'
-        ? 'Read the scene alongside People. Stats stays tucked away.'
+        ? 'Focus on the Scene and People. Needs and Actions stay tucked away.'
         : preset === 'stats'
-          ? 'Stats comes first, followed by Scene and People.'
+          ? 'Needs comes first, followed by Scene, People, and Actions.'
           : '',
   );
+
   $effect.pre(() => {
-    const active = ui.pop?.kind === 'layout',
-      mode = ws.mode;
+    const active = ui.pop?.kind === 'layout';
+    const mode = ws.mode;
     untrack(() => {
       if (active) {
         ws.beginEdit(mode);
@@ -66,22 +73,24 @@
     });
   });
   onDestroy(() => ws.cancelEdit());
+
   function restoreFocus() {
-    tick().then(() => document.querySelector<HTMLElement>('.status-control[aria-expanded]')?.focus());
+    tick().then(() => document.querySelector<HTMLElement>('.status-control[aria-expanded], [data-layout-opener]')?.focus());
   }
+
   let moved = false;
   function drag(e: PointerEvent, p: PanelPlacement, resize = false) {
     if (e.button !== 0 || !e.isPrimary || ui.narrow) return;
-    const target = e.currentTarget as HTMLElement,
-      bounds = area.getBoundingClientRect(),
-      sx = e.clientX,
-      sy = e.clientY;
+    const target = e.currentTarget as HTMLElement;
+    const bounds = area.getBoundingClientRect();
+    const sx = e.clientX;
+    const sy = e.clientY;
     moved = false;
     target.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return;
-      const x = ((ev.clientX - sx) * 100) / bounds.width,
-        y = ((ev.clientY - sy) * 100) / bounds.height;
+      const x = ((ev.clientX - sx) * 100) / bounds.width;
+      const y = ((ev.clientY - sy) * 100) / bounds.height;
       moved ||= Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 4;
       if (moved) preview = placement(p.id, { ...p, ...(resize ? { width: p.width + x, height: p.height + y } : { x: p.x + x, y: p.y + y }) });
     };
@@ -100,77 +109,147 @@
     target.addEventListener('pointermove', move);
     target.addEventListener('lostpointercapture', end);
   }
+
   function adjust(key: 'x' | 'y' | 'width' | 'height', d: number) {
     ws.update(current.id, { [key]: current[key] + d });
   }
 </script>
 
-<div class="workspace" class:compact class:reading class:narrow={ui.narrow} bind:this={area}>
-  {#each opened as p (p.id)}
-    <section
-      class="window"
-      class:room={p.id === 'life.scene'}
-      class:residents={p.id === 'life.people'}
-      class:floating={!ui.narrow && p.floating}
-      data-window={p.id}
-      aria-label={titles.get(p.id) + ' panel'}
-      style:--x={p.x + '%'}
-      style:--y={p.y + '%'}
-      style:--w={p.width + '%'}
-      style:--h={p.height + '%'}
-    >
-      {#if !compact}
-        <header class="window-head">
-          {#if !ui.narrow && p.floating}<button
-              class="handle"
-              title="Drag to move or use Layout controls"
-              onpointerdown={(e) => drag(e, p)}
-              onclick={(e) => {
-                if (moved) {
-                  moved = false;
-                  return;
-                }
-                selected = p.id;
-                ui.open('layout', e.currentTarget);
+<div
+  class="workspace"
+  class:compact
+  class:split={splitRail}
+  class:narrow={ui.narrow}
+  inert={modalOpen}
+  aria-hidden={modalOpen ? 'true' : undefined}
+  bind:this={area}
+>
+  {#if splitRail}
+    <section class="window room stage-pane" data-window="life.scene" aria-label="Scene panel">
+      {@render scene()}
+    </section>
+    <aside class="context-rail" aria-label="Context panels">
+      {#each railPanels as p (p.id)}
+        <section
+          class="window rail-section"
+          class:rail-grow={p.id === 'life.actions'}
+          class:residents={p.id === 'life.people'}
+          class:stats-pane={p.id === 'life.stats'}
+          data-window={p.id}
+          aria-label={titles.get(p.id) + ' panel'}
+        >
+          <header class="rail-head">
+            <h2>{titles.get(p.id)}</h2>
+            <button
+              class="rail-close"
+              aria-label={'Collapse ' + titles.get(p.id)}
+              onclick={() => {
+                ws.update(p.id, { open: false });
+                if (p.id === 'life.stats') restoreFocus();
+                else document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
               }}
             >
-              {titles.get(p.id)}
+              −
             </button>
-          {:else}<h2>{titles.get(p.id)}</h2>{/if}
+          </header>
+          {#if p.id === 'life.people'}
+            {@render people()}
+          {:else if p.id === 'life.stats'}
+            <div class="body compact-body"><Stats compact /></div>
+          {:else if p.id === 'life.actions'}
+            {@render actions()}
+          {:else}
+            {@const mod = mods.find((m) => m.id === p.id)}
+            {#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}
+          {/if}
+        </section>
+      {/each}
+    </aside>
+  {:else}
+    {#each opened as p (p.id)}
+      <section
+        class="window"
+        class:room={p.id === 'life.scene'}
+        class:residents={p.id === 'life.people'}
+        class:floating={!ui.narrow && p.floating}
+        data-window={p.id}
+        aria-label={titles.get(p.id) + ' panel'}
+        style:--x={p.x + '%'}
+        style:--y={p.y + '%'}
+        style:--w={p.width + '%'}
+        style:--h={p.height + '%'}
+      >
+        {#if !compact && (p.id !== 'life.scene' || p.floating || opened.length > 1)}
+          <header class="window-head">
+            {#if !ui.narrow && p.floating}
+              <button
+                class="handle"
+                title="Drag to move or use Layout controls"
+                onpointerdown={(e) => drag(e, p)}
+                onclick={(e) => {
+                  if (moved) {
+                    moved = false;
+                    return;
+                  }
+                  selected = p.id;
+                  ui.open('layout', e.currentTarget);
+                }}
+              >
+                {titles.get(p.id)}
+              </button>
+            {:else}
+              <h2>{titles.get(p.id)}</h2>
+            {/if}
+            {#if p.id !== 'life.scene'}
+              <button
+                aria-label={'Collapse ' + titles.get(p.id)}
+                onclick={() => {
+                  ws.update(p.id, { open: false });
+                  if (p.id === 'life.stats') restoreFocus();
+                  else document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
+                }}
+              >
+                −
+              </button>
+            {/if}
+          </header>
+        {/if}
+        {#if p.id === 'life.scene'}
+          {@render scene()}
+        {:else if p.id === 'life.people'}
+          {@render people()}
+        {:else if p.id === 'life.stats'}
+          <div class="body"><Stats compact={!ui.narrow} /></div>
+        {:else if p.id === 'life.actions'}
+          {@render actions()}
+        {:else}
+          {@const mod = mods.find((m) => m.id === p.id)}
+          {#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}
+        {/if}
+        {#if !ui.narrow && p.floating}
           <button
-            aria-label={'Collapse ' + titles.get(p.id)}
-            onclick={() => {
-              ws.update(p.id, { open: false });
-              if (p.id === 'life.stats') restoreFocus();
-              else document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
+            class="resize"
+            aria-label={'Resize ' + titles.get(p.id)}
+            onpointerdown={(e) => drag(e, p, true)}
+            onclick={(e) => {
+              if (moved) {
+                moved = false;
+                return;
+              }
+              selected = p.id;
+              ui.open('layout', e.currentTarget);
             }}
           >
-            −
+            ↘
           </button>
-        </header>{/if}
-      {#if p.id === 'life.scene'}{@render scene()}
-      {:else if p.id === 'life.people'}{@render people()}
-      {:else if p.id === 'life.stats'}<div class="body"><Stats /></div>
-      {:else}{@const mod = mods.find((m) => m.id === p.id)}{#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}{/if}
-      {#if !ui.narrow && p.floating}<button
-          class="resize"
-          aria-label={'Resize ' + titles.get(p.id)}
-          onpointerdown={(e) => drag(e, p, true)}
-          onclick={(e) => {
-            if (moved) {
-              moved = false;
-              return;
-            }
-            selected = p.id;
-            ui.open('layout', e.currentTarget);
-          }}
-        >
-          ↘
-        </button>{/if}
-    </section>
-  {/each}
+        {/if}
+      </section>
+    {/each}
+  {/if}
 </div>
-{#if ui.pop?.kind === 'stats'}<Pop title="Stats"><Stats /></Pop>{/if}
+
+{#if ui.pop?.kind === 'stats'}<Pop title="Needs"><Stats /></Pop>{/if}
+
 {#if ui.pop?.kind === 'layout'}
   <Pop title="Layout" wide>
     <div class="editor panel-controls">
@@ -180,7 +259,8 @@
       </div>
       {#if !arranging}
         <label>
-          Preset <select
+          Preset
+          <select
             value={preset}
             onchange={(e) => {
               const v = e.currentTarget.value;
@@ -197,64 +277,66 @@
               }
             }}
           >
-            <option disabled value="">Choose a layout</option><option value="default">Default</option><option value="reading">Reading</option><option
-              value="stats"
-            >
-              Stats focused
-            </option>
-            {#each presets as p}<option value={p.id}>{p.label}</option>{/each}{#each Object.keys(ws.data.saved) as n}<option value={'user:' + n}>
-                {n}
-              </option>{/each}
+            <option disabled value="">Choose a layout</option>
+            <option value="default">Default</option>
+            <option value="reading">Reading</option>
+            <option value="stats">Needs focused</option>
+            {#each presets as p}<option value={p.id}>{p.label}</option>{/each}
+            {#each Object.keys(ws.data.saved) as n}<option value={'user:' + n}>{n}</option>{/each}
           </select>
         </label>
         {#if preset}<p class="description">{presetDescription || 'Visible panels: ' + opened.map((p) => titles.get(p.id)).join(', ')}</p>{/if}
         <label>
-          Action bar shortcuts <select value={String(ws.data.count ?? 'auto')} onchange={(e) => ws.setShortcutCount(e.currentTarget.value)}>
-            <option value="auto">Automatic ({ui.narrow ? 1 : 2})</option>
+          Action bar shortcuts
+          <select value={String(ws.data.count ?? 'auto')} onchange={(e) => ws.setShortcutCount(e.currentTarget.value)}>
+            <option value="auto">Automatic ({ui.narrow ? 1 : 3})</option>
             <option value="0">All actions only</option>
             {#each [1, 2, 3] as count}<option value={String(count)}>{count}</option>{/each}
           </select>
         </label>
         <label>
-          Shared activities <select value={ws.data.preference ?? 'preset'} onchange={(e) => ws.setActivities(e.currentTarget.value)}>
+          Shared activities
+          <select value={ws.data.preference ?? 'preset'} onchange={(e) => ws.setActivities(e.currentTarget.value)}>
             <option value="preset">Automatic ({ws.data.suggestion ?? 'dock'})</option>
-            <option value="dock">Action bar</option><option value="scene">Scene</option>
+            <option value="dock">Action bar</option>
+            <option value="scene">Scene</option>
           </select>
         </label>
       {:else}
         <div>
           <label>
-            Panel <select bind:value={selected}>
+            Panel
+            <select bind:value={selected}>
               {#each panels as p}<option value={p.id}>{titles.get(p.id)}</option>{/each}
             </select>
           </label>
         </div>
         <div class="tools">
-          <button onclick={() => ws.update(current.id, { open: !current.open })}>
-            {current.open ? 'Collapse' : 'Reopen'}
-            {titles.get(current.id)}
-          </button>
-          <button disabled={panels[0]?.id === current.id} onclick={() => ws.move(current.id, -1, ids)}>Earlier</button><button
-            disabled={panels.at(-1)?.id === current.id}
-            onclick={() => ws.move(current.id, 1, ids)}
-          >
-            Later
-          </button>
-          {#if !ui.narrow}<button onclick={() => ws.update(current.id, { floating: !current.floating, open: true })}>
+          {#if current.id !== 'life.scene'}
+            <button onclick={() => ws.update(current.id, { open: !current.open })}>
+              {current.open ? 'Collapse' : 'Reopen'}
+              {titles.get(current.id)}
+            </button>
+          {/if}
+          <button disabled={panels[0]?.id === current.id} onclick={() => ws.move(current.id, -1, ids)}>Earlier</button>
+          <button disabled={panels.at(-1)?.id === current.id} onclick={() => ws.move(current.id, 1, ids)}>Later</button>
+          {#if !ui.narrow}
+            <button onclick={() => ws.update(current.id, { floating: !current.floating, open: true })}>
               {current.floating ? 'Dock' : 'Float'}
               {titles.get(current.id)}
-            </button>{/if}
+            </button>
+          {/if}
         </div>
-        {#if !ui.narrow && current.floating}<details>
+        {#if !ui.narrow && current.floating}
+          <details>
             <summary>Position and size</summary>
             <div class="tools">
-              {#each [['Left', 'x', -5], ['Right', 'x', 5], ['Up', 'y', -5], ['Down', 'y', 5], ['Wider', 'width', 5], ['Narrower', 'width', -5], ['Taller', 'height', 5], ['Shorter', 'height', -5]] as a}<button
-                  onclick={() => adjust(a[1] as 'x' | 'y' | 'width' | 'height', Number(a[2]))}
-                >
-                  {a[0]}
-                </button>{/each}
+              {#each [['Left', 'x', -5], ['Right', 'x', 5], ['Up', 'y', -5], ['Down', 'y', 5], ['Wider', 'width', 5], ['Narrower', 'width', -5], ['Taller', 'height', 5], ['Shorter', 'height', -5]] as a}
+                <button onclick={() => adjust(a[1] as 'x' | 'y' | 'width' | 'height', Number(a[2]))}>{a[0]}</button>
+              {/each}
             </div>
-          </details>{/if}
+          </details>
+        {/if}
         {#if !ui.narrow}<div><button onclick={() => ws.pack(ids)}>Pack windows</button></div>{/if}
       {/if}
       <p class="description" aria-live="polite">Visible order · {opened.map((p) => titles.get(p.id)).join(' → ') || 'All panels closed'}</p>
@@ -265,7 +347,8 @@
           name = '';
         }}
       >
-        <label>Personal layout name <input bind:value={name} maxlength="60" /></label><button disabled={!name.trim()}>Save layout</button>
+        <label>Personal layout name <input bind:value={name} maxlength="60" /></label>
+        <button disabled={!name.trim()}>Save layout</button>
       </form>
       <div class="decisions">
         <button
@@ -277,14 +360,16 @@
         >
           Restore defaults
         </button>
-        <span>{ui.narrow ? 'Phone' : 'Desktop'} preview</span><button
+        <span>{ui.narrow ? 'Phone' : 'Desktop'} preview</span>
+        <button
           onclick={() => {
             ws.cancelEdit();
             ui.close();
           }}
         >
           Cancel
-        </button><button
+        </button>
+        <button
           class="primary"
           onclick={() => {
             ws.commitEdit();
@@ -308,6 +393,79 @@
     gap: 1px;
     background: var(--line);
     overflow: hidden;
+    transition: opacity 0.14s ease;
+  }
+  .workspace[inert] {
+    opacity: 0.35;
+  }
+  .workspace.split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(21rem, 1fr);
+    gap: 1px;
+  }
+  .stage-pane {
+    overflow: hidden;
+  }
+  .context-rail {
+    background: var(--asphalt);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .rail-section {
+    flex: none;
+    border-bottom: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .rail-section:last-child {
+    border-bottom: 0;
+  }
+  .rail-section.rail-grow {
+    flex: 1;
+    min-height: 10rem;
+    display: flex;
+    flex-direction: column;
+  }
+  .rail-section.residents {
+    max-height: 11rem;
+    overflow-y: auto;
+  }
+  .rail-head {
+    flex: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.75rem;
+    background: var(--sunken);
+    border-bottom: 1px solid var(--line);
+  }
+  .rail-head h2 {
+    margin: 0;
+    font-size: var(--t-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    font-family: var(--ui);
+  }
+  .rail-close {
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: var(--r-sm);
+    font-size: 0.95rem;
+    line-height: 1;
+  }
+  .rail-close:hover {
+    background: var(--raised);
+    color: var(--paper);
+  }
+  .compact-body {
+    padding: 0.45rem 0.6rem;
   }
   .window {
     background: var(--asphalt);
@@ -318,19 +476,22 @@
     min-height: 0;
     overflow: auto;
   }
+  .context-rail .rail-section {
+    flex: 0 0 auto;
+    overflow: hidden;
+  }
+  .context-rail .rail-section.rail-grow {
+    flex: 1 1 0;
+    min-height: 12rem;
+    display: flex;
+    flex-direction: column;
+  }
+  .context-rail .rail-section.residents {
+    max-height: 11rem;
+    overflow-y: auto;
+  }
   .window.room {
-    flex: 2.6;
-  }
-  .reading {
-    display: grid;
-    grid-template-columns: minmax(0, 2.15fr) minmax(15rem, 1fr);
-    grid-template-rows: auto 1fr;
-  }
-  .reading .room {
-    grid-row: 1/3;
-  }
-  .reading .residents:last-child {
-    grid-row: 1/3;
+    flex: 2.2;
   }
   .window-head {
     display: flex;
@@ -357,7 +518,7 @@
   }
   .body {
     overflow: auto;
-    padding: 1rem;
+    padding: 0.85rem;
   }
   .window.floating {
     position: absolute;
@@ -434,46 +595,11 @@
     border-color: var(--sodium);
   }
   .decisions {
-    flex-wrap: wrap;
-  }
-  .editor label {
-    display: grid;
-    gap: 0.25rem;
-    font-weight: 600;
-  }
-  .editor form {
-    border-top: 1px solid var(--line);
-    padding-top: 0.75rem;
-    align-items: end;
-  }
-  .editor form label {
-    flex: 1;
-    min-width: 8rem;
-  }
-  .editor input {
-    width: 100%;
-    min-width: 0;
-  }
-  .editor .restore {
-    background: none;
-  }
-  @media (max-width: 460px) {
-    .decisions span {
-      display: none;
-    }
-    .decisions .restore {
-      margin-right: auto;
-    }
-  }
-  summary {
-    cursor: pointer;
-    padding-block: 0.5rem;
-  }
-  .decisions {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 0.5rem;
+    flex-wrap: wrap;
     position: sticky;
     bottom: 0;
     padding: 0.5rem 0;
@@ -491,8 +617,31 @@
     display: grid;
     gap: 0.9rem;
   }
-  .tools,
+  .editor label {
+    display: grid;
+    gap: 0.25rem;
+    font-weight: 600;
+  }
   .editor form {
+    border-top: 1px solid var(--line);
+    padding-top: 0.75rem;
+    align-items: end;
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+  .editor form label {
+    flex: 1;
+    min-width: 8rem;
+  }
+  .editor input {
+    width: 100%;
+    min-width: 0;
+  }
+  .editor .restore {
+    background: none;
+  }
+  .tools {
     display: flex;
     align-items: center;
     gap: 0.4rem;
@@ -506,5 +655,17 @@
     border-radius: var(--r-md);
     background: var(--raised);
     color: var(--paper);
+  }
+  @media (max-width: 460px) {
+    .decisions span {
+      display: none;
+    }
+    .decisions .restore {
+      margin-right: auto;
+    }
+  }
+  summary {
+    cursor: pointer;
+    padding-block: 0.5rem;
   }
 </style>

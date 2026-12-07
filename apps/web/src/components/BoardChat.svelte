@@ -1,8 +1,10 @@
 <script lang="ts">
   import { fmtDuration, type PanelBlock } from '@lifesim/engine';
+  import { previewAvatar } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
 
   let { chat }: { chat: Extract<PanelBlock, { type: 'boardChat' }> } = $props();
+  const opponentPic = $derived(chat.residentId && session.game ? previewAvatar(session.game, chat.residentId) : undefined);
   let draft = $state('');
   let input = $state<HTMLInputElement>();
   let sending = $state(false);
@@ -30,7 +32,12 @@
 <section class="chat" aria-label="Table conversation">
   {#snippet exchange(x: (typeof chat.exchanges)[number])}
     {#if x.said}<p class="player-line"><strong>You</strong> <span>{x.said}</span></p>{/if}
-    {#if x.reply}<p class="resident-line"><strong>{chat.resident}</strong> <span>{x.reply}</span></p>{/if}
+    {#if x.reply}
+      <div class="resident-row">
+        {#if opponentPic}<img class="chat-avatar" src={opponentPic} alt="" />{/if}
+        <p class="resident-line"><strong>{chat.resident}</strong> <span>{x.reply}</span></p>
+      </div>
+    {/if}
   {/snippet}
   {#if earlier.length}
     <details class="archive">
@@ -89,6 +96,39 @@
   .chat {
     min-width: 0;
     font-size: var(--t-sm);
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 0.65rem 0.75rem;
+  }
+  .resident-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.45rem;
+  }
+  .chat-avatar {
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    object-fit: cover;
+    flex: none;
+    margin-top: 0.25rem;
+    border: 1px solid var(--line);
+  }
+  .player-line,
+  .resident-line {
+    padding: 0.4rem 0.6rem;
+    border-radius: var(--r-sm);
+    flex: 1;
+    min-width: 0;
+  }
+  .player-line {
+    background: var(--sodium-dim);
+    border: 1px solid #f4bf6544;
+  }
+  .resident-line {
+    background: var(--raised);
+    border: 1px solid var(--line);
   }
   form {
     display: flex;

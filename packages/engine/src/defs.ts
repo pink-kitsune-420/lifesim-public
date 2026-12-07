@@ -281,6 +281,12 @@ export interface ActionDef {
   category: string;
   /** Optional branch inside this action’s local category. */
   menuGroup?: string;
+  /** Lower numbers sort first within a category, place preview, or resident menu (default 50). */
+  priority?: number;
+  /** Marks the primary interaction with a present character (for example, starting a conversation). */
+  primary?: boolean;
+  /** Concise contextual note shown beside the action label (for example, item consumed). */
+  note?: string | ((ctx: ActionCtx) => string | undefined);
   /** An alternate entry point available through action search and existing pins. */
   searchOnly?: boolean;
   description?: string;

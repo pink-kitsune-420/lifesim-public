@@ -3,7 +3,7 @@
 
 import { tick } from 'svelte';
 
-export type PopKind = 'act' | 'activity' | 'person' | 'place' | 'need' | 'keys' | 'stats' | 'layout';
+export type PopKind = 'act' | 'activity' | 'games' | 'person' | 'place' | 'need' | 'keys' | 'stats' | 'layout';
 
 export interface Anchor {
   top: number;

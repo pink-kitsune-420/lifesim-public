@@ -1,4 +1,4 @@
-import { expect, test, goTo, fakeModel } from './fixtures';
+import { actPath, expect, test, goTo, fakeModel } from './fixtures';
 
 test('save a café double jump, reopen the life, finish it and hear the resident recall the win', async ({ page, context, fake }, info) => {
   fake.down = true;
@@ -10,7 +10,7 @@ test('save a café double jump, reopen the life, finish it and hear the resident
     const g = (window as any).lifesim.session.game;
     return [g.world.time, g.stat('player', 'money')];
   });
-  await page.getByRole('button', { name: 'Browse the game table' }).click();
+  await actPath(page, 'Do', 'Games');
   await page
     .locator('.pop')
     .getByRole('button', { name: /^Checkers / })

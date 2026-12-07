@@ -21,9 +21,11 @@ export function feed(game: Game, limit = 90): FeedEntry[] {
       if (!retold.has(ev.data.seq)) retold.set(ev.data.seq, ev.data.text);
     } else if (ev.type === 'narrate')
       out.push({ seq: ev.seq, t: ev.t, day: dayOf(ev.t), kind: (ev.data.kind ?? 'scene') as FeedKind, text: retold.get(ev.seq) ?? ev.data.text });
-    else if (ev.type === 'activity.set' && ev.data.who === me && ev.data.activity)
+    else if (ev.type === 'activity.set' && ev.data.who === me && ev.data.activity) {
+      const def = game.content.actions.get(ev.data.activity.action);
+      if (def?.listed === false) continue;
       out.push({ seq: ev.seq, t: ev.t, day: dayOf(ev.t), kind: 'choice', text: ev.data.activity.label });
-    else if (ev.type === 'activity.set' && ev.data.who === me && ev.data.stopped)
+    } else if (ev.type === 'activity.set' && ev.data.who === me && ev.data.stopped)
       out.push({ seq: ev.seq, t: ev.t, day: dayOf(ev.t), kind: 'choice', text: `Stopped: ${ev.data.stopped}` });
   }
   return out.reverse();

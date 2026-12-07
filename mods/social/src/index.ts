@@ -355,6 +355,7 @@ export const social: ModDefinition = {
       benefits: () => ({ 'need.social': 4 }),
       label: (ctx) => `Introduce yourself to ${ctx.game.displayName(ctx.actor.id, ctx.target!.id)}`,
       category: 'Social',
+      priority: 20,
       target: 'character',
       visible: (ctx) => npcTarget(ctx) && !knows(ctx.game, ctx.actor.id, ctx.target!.id),
       minutes: 5,
@@ -411,6 +412,7 @@ export const social: ModDefinition = {
       benefits: () => ({ 'need.social': 5 }),
       label: (ctx) => `Make small talk with ${ctx.game.displayName(ctx.actor.id, ctx.target!.id)}`,
       category: 'Social',
+      priority: 30,
       target: 'character',
       visible: npcTarget,
       available: (ctx) =>

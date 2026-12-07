@@ -6,6 +6,20 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Added
+
+- Unified, setting-free `buildActionIndex` in `@lifesim/engine` plus declarative `ActionDef` metadata (`priority`, `primary`, `note`), `HubSectionDef` / `api.hubSection()` registration, and automated modularity tests enforcing zero `@lifesim/mod-*` coupling in `apps/web`.
+- Desktop 2-column split-rail workspace with full-bleed scene canvas on the left and a compact `Needs`, `People here`, and always-visible `Actions` rail (`Here` / `Go` tabs + inline search) on the right, with `Phone & time` kept neatly separated below venue actions.
+- Adaptive Life Hub (`Pause`) with a persistent desktop navigation sidebar alongside a wide content pane, plus a balanced mobile overview grid and 1-tap horizontal section-switcher bar on subpages.
+- Unified **Play a game…** launcher modal (`Game`, `Opponents / Solo / Pass-and-play`, and `Mode / Stakes`) that starts live boards or deals multi-seat poker hands in one step.
+- Redesigned 2-column Poker table with opponent portraits, visual card backs, live hand-strength badge, 1-click wager presets (`Min`, `½ Pot`, `Pot`, `Max`), and a unified Table Talk sidebar with natural banter lines, `Introduce yourself`, and quick-reply chips.
+
+### Changed
+
+- Streamlined the TopBar, Dock, All Actions drawer (`Do right now` 2-column grid, high-contrast mode tabs, `Nearby` places), Resident/Place inspection sheets, and Title screen (single World picker).
+- Polished Solitaire (wider felt, larger ivory cards, matching card backs, double-click auto-move to foundations), Chess/Checkers opponent portraits & chat bubbles, and Scene Dialog cards (integrated speaker portrait, larger choices, removed stray `Layout` link).
+- Suppressed noisy internal unlisted game ticks from the main narrative feed without changing the event log or replay determinism.
+
 ## [0.10.0-alpha.3] - 2026-12-06
 
 ### Added

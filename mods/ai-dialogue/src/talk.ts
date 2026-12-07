@@ -874,6 +874,8 @@ export function registerTalk(api: ModApi): void {
     id: 'talk.start',
     label: (ctx) => `Talk with ${ctx.game.displayName(ctx.actor.id, ctx.target!.id)}`,
     category: 'Social',
+    priority: 10,
+    primary: true,
     description: 'Open a conversation: say what you like.',
     target: 'character',
     visible: (ctx) => npcHere(ctx) && ctx.actor.isPlayer === true && !activeTalk(ctx.game),
@@ -1053,6 +1055,7 @@ export function registerTalk(api: ModApi): void {
       {
         label: name,
         minutes: 0,
+        timeNote: '1 min/round',
         visible: (c) => c.game.content.actions.has('activities.poker') && (atHome(c.game) || c.place.tags.includes('cafe')),
         available: (c) => (atHome(c.game) ? needsEquipment(c.game, deckItem) : c.game.isOpen(c.place) || 'The café is closed.'),
         start: (c) => endTalk(c.game, 'left'),

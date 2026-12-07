@@ -56,6 +56,90 @@ const SECTION_NAMES: Record<PauseSection, string> = {
   jobs: 'Jobs',
   settings: 'Settings',
 };
+const SECTION_SUMMARIES: Record<PauseSection, string> = {
+  me: 'Needs, skills and belongings',
+  goals: 'Choose and track goals',
+  people: 'People and messages',
+  journal: 'Memories and diary',
+  money: 'Balance and bills',
+  jobs: 'Work and openings',
+  settings: 'Saves, display and mods',
+};
+const SECTION_ORDERS: Record<PauseSection, number> = {
+  me: 10,
+  goals: 20,
+  people: 30,
+  journal: 40,
+  money: 50,
+  jobs: 60,
+  settings: 90,
+};
+
+/**
+ * A top-level destination in the Life Hub (pause/phone screen). Built-in sections exist automatically; mods may
+ * register new sections (filling `slot`) or augment built-in sections with search `keywords` or a `summary`.
+ */
+export interface HubSectionDef {
+  id: string;
+  label?: string;
+  summary?: string;
+  icon?: string;
+  order?: number;
+  /** For custom mod sections: the UI slot whose panels render inside this hub section. */
+  slot?: string;
+  /** Search terms in Action Search that offer a direct jump to this section. */
+  keywords?: string[];
+}
+
+export interface ResolvedHubSection {
+  id: string;
+  label: string;
+  summary: string;
+  icon: string;
+  order: number;
+  builtin: boolean;
+  slot?: string;
+  keywords: string[];
+}
+
+export function resolveHubSections(look: LookDef | undefined, registered: readonly HubSectionDef[] = []): ResolvedHubSection[] {
+  const { sections } = pauseLook(look);
+  const byId = new Map<string, ResolvedHubSection>();
+  for (const s of sections) {
+    byId.set(s.id, {
+      id: s.id,
+      label: s.label,
+      summary: SECTION_SUMMARIES[s.id],
+      icon: s.id,
+      order: SECTION_ORDERS[s.id],
+      builtin: true,
+      keywords: [],
+    });
+  }
+  for (const def of registered) {
+    const existing = byId.get(def.id);
+    if (existing) {
+      if (def.label && !look?.names?.[def.id as PauseSection]) existing.label = def.label;
+      if (def.summary) existing.summary = def.summary;
+      if (def.icon) existing.icon = def.icon;
+      if (def.order !== undefined) existing.order = def.order;
+      if (def.slot) existing.slot = def.slot;
+      if (def.keywords?.length) existing.keywords = [...new Set([...existing.keywords, ...def.keywords.map((k) => k.toLowerCase())])];
+    } else if (def.label) {
+      byId.set(def.id, {
+        id: def.id,
+        label: def.label,
+        summary: def.summary ?? '',
+        icon: def.icon ?? 'menu',
+        order: def.order ?? 70,
+        builtin: false,
+        slot: def.slot,
+        keywords: [...new Set((def.keywords ?? []).map((k) => k.toLowerCase()))],
+      });
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+}
 
 /**
  * How the pause screen looks and what it calls things (T-1406), from the setting: a smartphone in a modern city, a
@@ -136,7 +220,10 @@ export type PanelBlock =
       finished: boolean;
       stage: string;
       pot: number;
+      handRank?: string;
+      winners?: number[];
       seats: {
+        who?: string;
         name: string;
         chips: number;
         committed: number;
@@ -160,8 +247,9 @@ export type PanelBlock =
       invites: { label: string; key: string }[];
       opponentKey?: string;
       replyKey?: string;
-      contacts: { who: string; name: string; key?: string }[];
-      conversation: { id: number; name: string; said: string; reply?: string }[];
+      contacts: { who: string; name: string; key?: string; introduceKey?: string }[];
+      suggestions?: { label: string; message: string }[];
+      conversation: { id: number; who?: string; name: string; said: string; reply?: string }[];
     }
   | { type: 'matchRoom'; switchKey?: string }
   | { type: 'boardGuide'; text: string; seat?: string; progress?: string; progressHint?: string }
@@ -173,6 +261,7 @@ export type PanelBlock =
       suggestions?: { label: string; key?: string; message?: string }[];
       speech?: Extract<PanelBlock, { type: 'lines' }>;
       resident: string;
+      residentId?: string;
       exchanges: { id: number; said: string; reply?: string }[];
     }
   | {
@@ -189,6 +278,7 @@ export type PanelBlock =
   | {
       type: 'board';
       timing?: string;
+      residentId?: string;
       columns: number;
       history?: string[];
       opponentKey?: string;
@@ -257,6 +347,8 @@ export interface Panel {
   /** In actionCategory, opt into a dock shortcut or a contextual link on the scene. */
   shortcutLabel?: string;
   sceneLink?: string;
+  /** In SLOTS.workspace, opt into opening by default when the mod is active. */
+  defaultOpen?: boolean;
   blocks: PanelBlock[];
   /** Shown while the game waits on an action from this panel (a model call): "Mara is thinking…". */
   waiting?: string;

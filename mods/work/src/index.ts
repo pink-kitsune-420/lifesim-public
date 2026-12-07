@@ -265,6 +265,10 @@ export const work: ModDefinition = {
       },
     });
 
+    api.hubSection({
+      id: 'jobs',
+      keywords: ['job', 'jobs', 'work', 'employer', 'employment', 'hiring', 'career', 'shift'],
+    });
     api.panel({
       id: 'work.job',
       slot: SLOTS.jobs,

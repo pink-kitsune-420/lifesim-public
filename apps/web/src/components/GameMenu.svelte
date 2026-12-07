@@ -99,6 +99,9 @@
         <input type="checkbox" checked={session.showNumbers} onchange={(e) => session.setShowNumbers(e.currentTarget.checked)} />
         <span>Show numbers (needs, mood, feelings)</span>
       </label>
+      <div class="buttons">
+        <button type="button" onclick={(e) => ui.open('layout', e.currentTarget)}>Customize workspace layout</button>
+      </div>
     </section>
     <section>
       <h2 id="settings-mods" tabindex="-1">Mods and AI</h2>

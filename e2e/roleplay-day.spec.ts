@@ -34,7 +34,7 @@ test('a café shortcut opens a picker from the dock and shared choices are searc
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await expect(page.locator('.dock').getByRole('button', { name: 'Order…' })).toBeVisible();
+  await expect(page.locator('.dock').getByRole('button', { name: /^Order coffee/ })).toBeVisible();
   await page.getByRole('button', { name: 'All actions…', exact: true }).click();
   await page.getByRole('searchbox').fill('checkers');
   await page
@@ -200,8 +200,8 @@ test('solo and shared café choices are peers and a local category opens directl
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const dock = page.getByRole('navigation', { name: 'What you do' });
-  await expect(dock.getByRole('button', { name: 'Order…', exact: true })).toBeVisible();
-  await expect(dock.getByRole('button')).toHaveCount(page.viewportSize()!.width <= 860 ? 2 : 3);
+  await expect(dock.getByRole('button', { name: /^Order coffee/ })).toBeVisible();
+  await expect(dock.locator('.now button')).toHaveCount(page.viewportSize()!.width <= 860 ? 1 : 3);
   await expect(page.locator('.scene summary').filter({ hasText: 'Table games' })).toHaveCount(0);
   await dock.getByRole('button', { name: 'All actions…' }).click();
   const menu = page.getByRole('dialog', { name: 'What do you do?' });

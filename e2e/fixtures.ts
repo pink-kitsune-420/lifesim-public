@@ -105,9 +105,14 @@ export const pauseScreen = (page: Page) => page.getByRole('dialog', { name: /, p
 export async function openView(page: Page, section: string) {
   const pause = pauseScreen(page);
   if (!(await pause.count())) await page.getByRole('button', { name: /\(pause screen\)/ }).click();
+  const railTarget = pause.locator(`.hub-rail [data-rail-section="${section}"]`);
+  if (await railTarget.isVisible()) {
+    await railTarget.click();
+    return pause;
+  }
   const back = pause.locator('.head .back');
   if (await back.count()) await back.click();
-  await pause.locator(`[data-section="${section}"]`).click();
+  await pause.locator(`.apps [data-section="${section}"]`).click();
   return pause;
 }
 
