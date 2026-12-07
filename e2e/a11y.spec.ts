@@ -40,6 +40,8 @@ test('no serious accessibility problems on the main screens (T-1802)', async ({ 
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Leave' })).toBeEnabled();
   await check(page, 'talk', all);
+  await page.getByRole('dialog').locator('summary').filter({ hasText: 'Shared activities' }).click();
+  await check(page, 'talk activities', all);
   await page.getByRole('dialog').getByRole('button', { name: 'Leave' }).click();
   await expect(page.getByRole('dialog')).toBeHidden();
   // A scene card.

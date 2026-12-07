@@ -2,6 +2,7 @@ import { placement, type PanelPlacement } from '@lifesim/engine';
 import { ui } from './ui.svelte';
 type Placement = 'dock' | 'scene';
 const activityPlacement = (v: unknown): Placement | undefined => (v === 'scene' || v === 'dock' ? v : undefined);
+const readCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3 ? v : undefined);
 type Mode = 'desktop' | 'phone';
 const ids = ['life.scene', 'life.people', 'life.stats'];
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
@@ -21,12 +22,16 @@ function read(mode: Mode) {
   }
   const saved: Record<string, PanelPlacement[]> = Object.create(null);
   const placements: Record<string, Placement | undefined> = Object.create(null);
+  const counts: Record<string, number | undefined> = Object.create(null);
   if (Array.isArray(data?.saved))
-    for (const [name, panels, activities] of data.saved.filter((pair: unknown) => Array.isArray(pair) && typeof pair[0] === 'string')) {
+    for (const [name, panels, activities, count] of data.saved.filter((pair: unknown) => Array.isArray(pair) && typeof pair[0] === 'string')) {
+      counts[name] = readCount(count);
       saved[name] = normalize(panels);
       placements[name] = activityPlacement(activities);
     }
   return {
+    count: readCount(data?.count),
+    counts,
     preference: activityPlacement(data?.preference),
     suggestion: activityPlacement(data?.suggestion),
     panels: !data && mode === 'desktop' ? defaults().map((p) => ({ ...p, open: true })) : normalize(data?.panels),
@@ -58,6 +63,13 @@ class Workspace {
   get activities(): Placement {
     return this.data.preference ?? this.data.suggestion ?? 'dock';
   }
+  get shortcutCount() {
+    return this.data.count ?? (ui.narrow ? 1 : 2);
+  }
+  setShortcutCount(value: string) {
+    this.data.count = value === 'auto' ? undefined : readCount(Number(value));
+    this.persist();
+  }
   setActivities(value: string) {
     this.data.preference = activityPlacement(value);
     this.persist();
@@ -68,10 +80,11 @@ class Workspace {
       localStorage.setItem(
         'lifesim.layout.v1.' + this.mode,
         JSON.stringify({
+          count: this.data.count,
           preference: this.data.preference,
           suggestion: this.data.suggestion,
           panels: this.data.panels,
-          saved: Object.entries(this.data.saved).map(([name, panels]) => [name, panels, this.data.placements[name]]),
+          saved: Object.entries(this.data.saved).map(([name, panels]) => [name, panels, this.data.placements[name], this.data.counts[name]]),
         }),
       );
     } catch {
@@ -105,6 +118,7 @@ class Workspace {
     this.persist();
   }
   restore() {
+    this.data.count = undefined;
     this.data.preference = undefined;
     this.apply(defaults().map((p) => ({ ...p, open: p.open || !ui.narrow })));
   }
@@ -117,6 +131,7 @@ class Workspace {
   save(name: string) {
     name = name.trim().slice(0, 60);
     if (!name) return;
+    this.data.counts = { ...this.data.counts, [name]: this.data.count };
     this.data.placements = { ...this.data.placements, [name]: this.activities };
     this.data.saved = { ...this.data.saved, [name]: normalize(this.data.panels) };
     this.persist();

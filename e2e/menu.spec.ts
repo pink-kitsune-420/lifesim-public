@@ -88,6 +88,6 @@ test('no nap or sleep suggested on waking (T-1402)', async ({ page }) => {
   await expect(now.getByRole('button').first()).toBeVisible();
   await expect(now.getByRole('button', { name: /nap|sleep/i })).toHaveCount(0);
   // Durations once: the label doesn't say it, the time beside it does.
-  const suggestions = test.info().project.name === 'mobile' ? (await openAct(page)).getByRole('group', { name: 'On your own' }) : now;
+  const suggestions = await actPath(page, 'Do', 'Time');
   await expect(suggestions.getByRole('button', { name: /^Wait a little 15 min$/ })).toBeVisible();
 });

@@ -18,6 +18,7 @@ test('a guest captures, disconnects, rejoins, retries and finishes the same matc
     await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
     await page.getByRole('button', { name: /^Talk to .*barista/i }).click();
     const dlg = page.locator('.dialog');
+    await dlg.locator('summary').filter({ hasText: 'Shared activities' }).click();
     await dlg.getByRole('button', { name: /^Play checkers/ }).click();
     await dlg.getByRole('button', { name: /Play the board/ }).click();
     // Three-piece fixture. The guest has a forced double capture after e3–d4.

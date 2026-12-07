@@ -49,6 +49,8 @@
       <h2 id="settings-save" tabindex="-1">Your game</h2>
       <p class="muted">
         Saved after every action {where} in “{session.slotName}”.
+        {#if session.saveLocation === 'browser'}This save belongs to this site and browser profile. Download it and choose “Load a save file” on the
+          other device’s title screen.{/if}
       </p>
       <div class="buttons">
         <button

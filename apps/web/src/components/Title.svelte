@@ -124,6 +124,7 @@
     {/if}
     <div class="quick">
       <h2>Start a life</h2>
+      <p>Quick-start in {settingName} with the default character, or customize below.</p>
       <div class="actions">
         {#each quickStarts as scenario, index}<button
             type="button"
@@ -206,6 +207,10 @@
             <button type="button" class="tag" aria-pressed={tagFilter.includes(t)} onclick={() => toggleTag(t)}>{t}</button>
           {/each}
         </div>
+      {/if}
+      {#if setting && !shownSettings.some((m) => m.id === setting)}
+        <p role="status">{settingName} is still selected. Choose a visible world or clear the filters.</p>
+        <button type="button" class="link" onclick={() => (tagFilter = [])}>Clear world filters</button>
       {/if}
       {#if shownSettings.length === 0}
         <p class="empty">No world has all of those tags.</p>

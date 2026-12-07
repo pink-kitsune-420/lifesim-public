@@ -36,7 +36,7 @@ export const ai: ModDefinition = {
   description:
     'Connects to a local (or any OpenAI-compatible) language model server. Other mods use it to voice characters; with it off or unreachable they use written lines.',
   settings: [
-    { id: 'enabled', label: 'Use the AI', type: 'boolean', default: true, description: 'Off: characters always use written lines.' },
+    { id: 'enabled', label: 'Use the AI', type: 'boolean', default: true, description: 'When disabled, characters always use written lines.' },
     {
       id: 'endpoint',
       label: 'Server address',

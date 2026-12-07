@@ -6,6 +6,7 @@
   import { ui } from '../lib/ui.svelte';
   import { ICONS, pauseNotes } from '../lib/pause';
   import GameMenu from './GameMenu.svelte';
+  import PageJumps from './PageJumps.svelte';
   import Pictures from './Pictures.svelte';
   import Journal from './Journal.svelte';
   import People from './People.svelte';
@@ -116,7 +117,11 @@
         {#if at !== 'home'}
           <button
             class="back"
-            aria-label="Back to {up === 'home' ? v.look.title : (v.sections.find((s) => s.id === up)?.label ?? up)}"
+            aria-label="Back to {ui.planningFromAct
+              ? 'All actions'
+              : up === 'home'
+                ? v.look.title
+                : (v.sections.find((s) => s.id === up)?.label ?? up)}"
             onclick={() => ui.back()}
           >
             ‹
@@ -126,7 +131,9 @@
           <h2 bind:this={heading} tabindex="-1">{at === 'home' ? v.look.title : (here?.label ?? '')}</h2>
           {#if at === 'home' && v.look.frame === 'phone'}<span class="time">{v.clock}</span>{/if}
         </div>
-        <button class="world" onclick={() => ui.closePause()}>Back to the world</button>
+        <button class="world" aria-label="Back to the world" onclick={() => ui.closePause()}>
+          <span class="full-label">Back to the world</span><span class="short-label">World</span>
+        </button>
       </div>
 
       {#if at === 'home'}
@@ -183,13 +190,23 @@
         {#each v.goals as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
         {#if !v.goals.length}<p class="empty">No goals to set in this world.</p>{/if}
       {:else if at === 'people'}
-        {#each v.messages as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
+        <PageJumps
+          label="Contacts sections"
+          items={[
+            ...(v.messages.length ? [{ id: 'phone-messages', label: 'Messages and feed' }] : []),
+            { id: 'phone-people', label: 'People you know' },
+          ]}
+        />
+        {#if v.messages.length}<div id="phone-messages" tabindex="-1" aria-label="Messages and feed">
+            {#each v.messages as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
+          </div>{/if}
         <People />
       {:else if at === 'journal'}
         <Journal />
       {:else if at === 'money'}
+        <PageJumps label="Money sections" items={v.moneyPanels.filter((p) => p.title).map((p) => ({ id: 'money-' + p.id, label: p.title! }))} />
         <div class="block total"><span>Money</span><strong>{v.money}</strong></div>
-        {#each v.moneyPanels as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
+        {#each v.moneyPanels as p (p.id)}<div class="block" id={'money-' + p.id} tabindex="-1"><SlotPanel panel={p} heading="h3" /></div>{/each}
       {:else if at === 'jobs'}
         {#each v.jobs as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
         {#if !v.jobs.length}<p class="empty">No work in this world.</p>{/if}
@@ -203,6 +220,9 @@
 </dialog>
 
 <style>
+  .screen :global([tabindex='-1']) {
+    scroll-margin-block-start: 4.5rem;
+  }
   .pause {
     --k-bg: var(--asphalt);
     --k-ink: var(--paper);
@@ -278,6 +298,23 @@
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 1rem;
+  }
+  .short-label {
+    display: none;
+  }
+  @media (max-width: 420px) {
+    .full-label {
+      display: none;
+    }
+    .short-label {
+      display: inline;
+    }
+    .screen {
+      padding-block-start: 0;
+    }
+    .head {
+      padding-block: 0.65rem;
+    }
   }
   .page-title {
     flex: 1;

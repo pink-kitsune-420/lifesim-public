@@ -1,11 +1,22 @@
-import { expect, test, doOption } from './fixtures';
+import { expect, test, actPath } from './fixtures';
 import { chessPosition, chessRules } from '../mods/activities/src/chess';
 test('save a double pawn move, install a piece set and resume the en passant capture', async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 640 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await doOption(page, /Chess · same-device seats/);
+  const choices = await actPath(page, 'Do', 'Games', 'Chess');
+  await expect(choices.getByRole('button', { name: /same.device/i })).toHaveCount(0);
+  const solo = choices.getByRole('button', { name: /^Practice chess solo/ });
+  const shared = choices.getByRole('button', { name: /^Play chess with/ });
+  const [first, second] = await Promise.all([solo.boundingBox(), shared.boundingBox()]);
+  expect(second!.y - first!.y - first!.height).toBeGreaterThanOrEqual(7);
+  expect(second!.x).toBe(first!.x);
+  await choices.getByRole('searchbox').fill('same-device seats');
+  await expect(choices.getByRole('button', { name: /^Chess · same-device seats/ })).toBeVisible();
+  await choices.getByRole('button', { name: 'Clear search' }).click();
+  await solo.click();
+  await page.getByRole('group', { name: 'Black seat control' }).getByRole('button', { name: 'Same device' }).click();
   const dlg = page.locator('.dialog'),
     board = dlg.getByRole('group', { name: 'Game board' });
   await expect(dlg).toContainText('White to move');
@@ -48,6 +59,7 @@ test('shares a chess table with a resident who replies offline', async ({ page, 
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.getByRole('button', { name: /^Talk to .*barista/i }).click();
   const dlg = page.locator('.dialog');
+  await dlg.locator('summary').filter({ hasText: 'Shared activities' }).click();
   await dlg.getByRole('button', { name: /^Play chess.*Free.*2 min/ }).click();
   await dlg.getByRole('button', { name: 'e2 · White pawn' }).click();
   await dlg.getByRole('button', { name: 'e4 · Empty' }).click();

@@ -36,6 +36,7 @@ export interface ActionOption {
   offer?: string;
   /** How much it matters right now, 0..1 (enabled options of actions with `urgency` only): menus put it first. */
   urgency?: number;
+  benefits?: Record<string, number>;
   /** It may stop early (an interruptible wait): `minutes` is the most it takes, so UIs say "up to". */
   upTo?: true;
 }
@@ -685,6 +686,7 @@ export class Game {
                 ...(def.auto ? { auto: true } : {}),
                 input: def.input,
                 offer: typeof def.offer === 'function' ? def.offer(ctx) : def.offer,
+                ...(available === true && def.benefits ? { benefits: def.benefits(ctx) } : {}),
                 ...(available === true && def.urgency ? urgencyOf(def.urgency(ctx)) : {}),
                 ...((typeof def.interruptible === 'function' ? def.interruptible(ctx) : def.interruptible) ? { upTo: true as const } : {}),
               },

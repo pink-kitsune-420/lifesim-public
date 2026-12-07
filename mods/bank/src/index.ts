@@ -3,7 +3,19 @@
 // Setting-free: bills come from the `bills` registry (a setting adds its phone and power companies), the bank counter
 // is any place tagged `bank`, and "cut off" means the Phone category (a gate) or the home's tv and kitchen.
 
-import { dayOf, hm, money, MINUTES_PER_DAY, SLOTS, WEEKDAYS, type ActionCtx, type Game, type Json, type ModDefinition } from '@lifesim/engine';
+import {
+  dayOf,
+  fmtDateTime,
+  hm,
+  money,
+  MINUTES_PER_DAY,
+  SLOTS,
+  WEEKDAYS,
+  type ActionCtx,
+  type Game,
+  type Json,
+  type ModDefinition,
+} from '@lifesim/engine';
 import { ledgerOf, MONEY, moveMoney, pay, type MoneyMeta, type OutOfOrder } from '@lifesim/mod-core-life';
 import { phoneText } from '@lifesim/mod-phone';
 
@@ -162,6 +174,20 @@ export const bank: ModDefinition = {
   setup(api) {
     api.defineRegistry<BillDef>('bills');
     api.defineRegistry<PaymentSource>('payment-schedules');
+    api.panel({
+      id: 'bank.next-payment',
+      slot: SLOTS.commitments,
+      render(g) {
+        const pay = upcomingPayments(g)[0];
+        return pay
+          ? {
+              title: 'Next commitment',
+              dueAt: pay.at,
+              blocks: [{ type: 'text', text: fmtDateTime(pay.at) + ' · ' + pay.label + ' ' + money(pay.amount) }],
+            }
+          : null;
+      },
+    });
     api.panel({
       id: 'bank.budget',
       slot: SLOTS.money,

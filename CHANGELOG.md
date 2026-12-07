@@ -7,6 +7,20 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Added
+
+- Resident Talk keeps the typing field, suggested replies and Leave in view. More replies and shared activities expand on demand.
+
+- Chess and checkers share one table conversation for resident remarks, typed messages and suggested replies. Suggested replies pick up details from the resident’s delivered line. The two latest exchanges stay visible above the composer, with older exchanges in a counted history. Brief exchanges and café introductions leave the game clock in place.
+- Recognize café companions by appearance and shared history. Exchange names during coffee, quick checkers, or a resident board game. A returning opponent can introduce themselves at a rematch.
+
+- Browse café orders, companions and table games from one Actions menu. Choose how many shortcuts appear on each screen size and keep a personal layout. The Chess menu offers solo practice or a resident opponent. Use the board’s Black seat control for same-device play.
+
+- Chess and checkers skill tips float beside their control. Wide tables keep hints, autoplay and move history alongside the board.
+
+- Follow a paid two-day landing in Harrow Bay from the quay to the Fish Market and Hughes Boatyard, with resident memories and illustrated landmarks.
+- Apply or preview travel from Jobs, search for rent or work from All actions, look up residents and diary days, and jump to skills, inventory and financial records.
+- Need advice uses available remedies and routes. Goals explain world requirements and show the next step. Returning players can see their next commitment.
+
 - Group learned skills by category in the You view, with individual games listed first and shared skills in an expandable list.
 - Hover, focus, or tap the chess or checkers skill during play to see practice turns and how points are earned.
 - Rank learned skills using skill-specific levels and related practice. Use character-driven autoplay or skip up to five chess or checkers rounds while earning half skill credit.

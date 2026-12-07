@@ -15,15 +15,19 @@ LifeSim is a text-based game about getting to know a place and the people who li
 
 On a solo board or against a resident, **Autoplay** plays your chess or checkers turns at your current ability. **Skip 5 rounds** speeds through up to five rounds, up to five game minutes for checkers or ten for chess. **Take over** returns control to you. Assisted turns earn half the normal skill and Intelligence practice and the usual Fun. Reloading returns to manual play.
 
-Open **You → Skills** to see learned skills ranked by level. Expand one for its category, rank and next threshold. Captures train Capturing tactics, quiet turns train Piece positioning, and both build Board strategy. Residents learn from their own turns. Solitaire and Poker build Cards. Half of each specialty gain also goes to its parent. Existing practice points carry forward.
+Open **Phone → Me → Skills** to see learned skills ranked by level. Expand one for its category, rank and next threshold. Captures train Capturing tactics, quiet turns train Piece positioning, and both build Board strategy. Residents learn from their own turns. Solitaire and Poker build Cards. Half of each specialty gain also goes to its parent. Existing practice points carry forward.
 
 At the board, choose **Same device** to pass turns between two people. Choose **Computer** to let the resident or practice opponent play black again. Internet invitations require a host-configured relay. [Relay setup](MODDING.md#private-guest-seats)
 
+## Meeting someone at the café
+
+Choose a resident by their appearance. After a coffee or a game, their row remembers what you did together and where. Choose **Introduce yourself** to exchange names over coffee or at the table. During chess or checkers you can also type “What’s your name?” in the conversation. The board keeps its position. A stranger who has already played that game with you will volunteer their name when you sit down for a rematch. Names and memories carry across activities and save/reload.
+
 ## Table games at the café and at home
 
-At an open café, choose **Table games → Play solitaire** to use its deck for free. **Put deck away** saves the deal. You can resume it at the café or at home once you own a deck.
+At an open café, choose **All actions… → Games → Cards → Play solitaire** to use its deck for free. **Put deck away** saves the deal. You can resume it at the café or at home once you own a deck.
 
-At your flat, open **Table games**. A **deck of playing cards (€4)** unlocks draw-one Klondike Solitaire, five-card draw, and Texas Hold’em. A **chess and checkers set (€16)** unlocks both boards. Follow **Walk to Corner Market**, open **Game equipment**, buy the items you want, and walk home. Equipment stays in your inventory across games and moves. The café supplies its own equipment.
+At your flat, open **All actions… → Games**. A **deck of playing cards (€4)** unlocks draw-one Klondike Solitaire, five-card draw, and Texas Hold’em. A **chess and checkers set (€16)** unlocks both boards. Follow **Walk to Corner Market**, open **All actions… → Game equipment**, buy the items you want, and walk home. Equipment stays in your inventory across games and moves. The café supplies its own equipment.
 
 Solitaire and both poker variants train a shared **Cards** skill. In Solitaire, working through the stock earns Fun. Beating the deal’s previous best for cards uncovered and banked also builds Cards and Intelligence. In poker, your first check, call, bet or draw of each round earns the same practice regardless of the stakes. Board games give Fun and a little Intelligence for each full turn you play. Chess and checkers earn a game skill point for every three manual turns, or for finishing a shorter match. The five-minute café quick game gives a quarter point of Checkers practice.
 
@@ -41,9 +45,9 @@ For an issue report, include the version shown above the world name, your platfo
 
 ## Preview changes in 0.10.0-alpha.2
 
-Inspect a resident for board games and other shared activities. On a later day, Mara can bring up an actual move from your last café game, talk about it, and offer another game. The board exit stays within reach when the phone keyboard is open.
+In Talk, type beneath the transcript, choose a suggested line, or open **More replies**. Open **Shared activities** for games and outings with this resident. **Leave** sits beside the clock. On a later day, Mara can bring up an actual move from your last café game, talk about it, and offer another game. The board exit stays within reach when the phone keyboard is open.
 
-Both boards take two in-game minutes to set up. A round includes both sides’ moves and takes one more minute in checkers or two in chess. Each conversation exchange at the table takes two minutes. The clock pauses while you read, choose a piece, or wait for a reply. The café’s quick checkers option still plays out the whole game in five minutes.
+Both boards take two in-game minutes to set up. A round includes both sides’ moves and takes one more minute in checkers or two in chess. The last two exchanges stay visible. Earlier conversation opens the older part of the recent transcript. A suggested line can follow a detail your opponent mentioned, share something about yourself, or bring the conversation back to play. Quick remarks fit within play. Type a line or choose a suggested reply without advancing the clock. The clock pauses while you read, choose a piece, or wait for a reply. The café’s quick checkers option still plays out the whole game in five minutes.
 
 ## What’s in 0.10.0-alpha.1
 
@@ -53,3 +57,12 @@ Both boards take two in-game minutes to set up. A round includes both sides’ m
 - Compact phone layouts, keyboard navigation, and customizable panels.
 
 The packaged web and Linux builds use the bundled illustrations and written dialogue. Optional hosted artwork, model weights and a shared multiplayer relay are supplied separately.
+
+
+### Planning your day
+
+Open Phone → Jobs to see pay, requirements and routes to employers. At the workplace, apply from the listing. Search All actions for “rent” to reach Money. In Stats, select a need for available remedies or a route to help. Goals shows the next step and explains world-specific requirements.
+
+Use the section buttons in Me and Money to jump to your inventory, skills, budget, statement or credit. Contacts lets you look up a resident. In Journal, enter a day number or a resident’s name.
+
+In Harrow Bay, read the chalkboard on the Harbour quay and reach the Fish Market before Bryn finishes landing the catch. Check Goals for the next step after the shift.

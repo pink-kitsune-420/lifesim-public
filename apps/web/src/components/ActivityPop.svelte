@@ -37,8 +37,10 @@
 </script>
 
 <Pop
-  title={activity ? activity.label + ' with whom?' : 'Activity unavailable'}
-  sub={activity ? `${place} · ${activity.price} · ${activity.timeLabel ?? fmtDuration(activity.minutes)}` : undefined}
+  title={activity ? (activity.pickerTitle ?? activity.label + ' with whom?') : 'Activity unavailable'}
+  sub={activity
+    ? [place, activity.price, activity.pickerTime ?? activity.timeLabel ?? fmtDuration(activity.minutes)].filter(Boolean).join(' · ')
+    : undefined}
 >
   {#if activity}
     <ul>
@@ -48,7 +50,10 @@
           <button disabled={starting || !person.enabled} onclick={() => choose(person.key)}>
             {#if pic}<img src={pic} alt="" />{/if}
             <span>
-              {person.name}{#if !person.enabled}<small>{person.reason}</small>{/if}
+              <strong>{person.heading ?? person.name}</strong>
+              {#if person.detail}<small>{person.detail}</small>{/if}
+              {#if person.history}<small>{person.history}</small>{/if}
+              {#if !person.enabled}<small>{person.reason}</small>{/if}
             </span>
           </button>
         </li>
@@ -80,7 +85,7 @@
     color: var(--paper);
     border: 1px solid var(--line);
     border-radius: var(--r-md);
-    padding: 0.35rem 0.7rem;
+    padding: 0.6rem 0.8rem;
   }
   button:hover:enabled {
     border-color: var(--sodium);
@@ -96,6 +101,7 @@
     object-fit: cover;
   }
   small {
+    margin-top: 0.15rem;
     display: block;
   }
 </style>

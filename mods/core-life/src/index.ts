@@ -3,6 +3,8 @@ import { MONEY, moveMoney, pay, registerLedger } from './ledger';
 import { CORE_CONTEXTS, say, type LineContextDef, type VoiceSheet, type ChatTopicDef } from './lines';
 import {
   fmtDuration,
+  fmtDateTime,
+  nextOpening,
   hm,
   routineAt,
   minuteOfDay,
@@ -19,6 +21,8 @@ import {
 } from '@lifesim/engine';
 
 // ---- shared vocabulary other mods build on ----------------------------------------------------
+
+export { rememberEncounter, lastEncounter, learnResidentName, rematchGreeting } from './encounters';
 
 export const NEEDS = [
   {
@@ -302,6 +306,7 @@ export interface TravelData {
   cost: number;
   reason: string | null;
   closed: boolean;
+  opening?: string;
 }
 
 /** What a bought thing counts as in the ledger: a drink at a bar, food, or shopping. */
@@ -744,6 +749,7 @@ export const coreLife: ModDefinition = {
 
     api.action({
       id: 'core-life.sleep',
+      benefits: (ctx) => ({ 'need.energy': (Number(ctx.variant?.data ?? 60) * 16.2) / 60 }),
       label: 'Sleep',
       category: 'Needs',
       visible: (ctx) => ctx.place.tags.includes('bed') && ctx.place.owner === ctx.actor.id,
@@ -831,6 +837,7 @@ export const coreLife: ModDefinition = {
 
     api.action({
       id: 'core-life.shower',
+      benefits: () => ({ 'need.hygiene': 100 }),
       label: 'Take a shower',
       category: 'Needs',
       visible: (ctx) => ctx.place.tags.includes('shower') && (ctx.place.owner === ctx.actor.id || ctx.place.tags.includes('public-shower')),
@@ -852,6 +859,7 @@ export const coreLife: ModDefinition = {
 
     api.action({
       id: 'core-life.eat',
+      benefits: (ctx) => ctx.game.content.items.get(ctx.variant!.key)?.effects?.stats,
       label: 'Eat',
       category: 'Needs',
       variants: (ctx) =>
@@ -879,6 +887,7 @@ export const coreLife: ModDefinition = {
 
     api.action({
       id: 'core-life.cook',
+      benefits: () => ({ 'need.food': 55 }),
       label: 'Cook a meal',
       category: 'Needs',
       description: 'Uses one bag of groceries. Better with practice.',
@@ -993,6 +1002,7 @@ export const coreLife: ModDefinition = {
 
     api.action({
       id: 'core-life.tv',
+      benefits: () => ({ 'need.fun': 9 }),
       label: 'Watch TV',
       category: 'Leisure',
       visible: (ctx) => ctx.place.tags.includes('tv') && ctx.place.owner === ctx.actor.id,
@@ -1036,6 +1046,7 @@ export const coreLife: ModDefinition = {
 
     api.action({
       id: 'core-life.walk',
+      benefits: () => ({ 'need.fun': 6 }),
       label: 'Go for a walk',
       category: 'Leisure',
       visible: (ctx) => ctx.place.tags.includes('park'),
@@ -1132,6 +1143,10 @@ export const coreLife: ModDefinition = {
     // Shopping: places tagged "shop:<cat>" sell items tagged "sold:<cat>". "served" items are consumed on the spot.
     api.action({
       id: 'core-life.buy',
+      benefits: (ctx) => {
+        const { item } = checkout(ctx);
+        return item.tags.includes('served') ? item.effects?.stats : undefined;
+      },
       label: 'Buy',
       category: 'Shop',
       visible: (ctx) => ctx.place.tags.some((t) => t.startsWith('shop:')),
@@ -1235,7 +1250,9 @@ export const coreLife: ModDefinition = {
             const minutes = mode.minutes(km, g, ctx.actor.id);
             const cost = Math.round((mode.cost?.(g, ctx.actor.id, km, minutes) ?? 0) * 100) / 100;
             const closed = p.hours && !g.isOpen(p, g.world.time + minutes);
+            const opens = closed ? nextOpening(p.hours, g.world.time + minutes) : undefined;
             const data: TravelData = {
+              ...(opens === undefined ? {} : { opening: fmtDateTime(opens) }),
               to: p.id,
               mode: mode.id,
               label: mode.label,
@@ -1285,3 +1302,5 @@ function partKey(t: number): 'day' | 'night' {
   const m = minuteOfDay(t);
   return m >= hm(6) && m < hm(20) ? 'day' : 'night';
 }
+
+export { needRemedies } from './advice';

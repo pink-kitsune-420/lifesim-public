@@ -156,18 +156,18 @@ describe('conversations', () => {
     await g.performAsync(key(g, 'talk.start'));
     // While the suggestions are on their way: the line, a note, the text box and the buttons; nobody "thinking".
     const early = g.panels(SLOTS.dialog, { viewer: 'player' })[0]!;
-    expect(early.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'text', 'activities', 'input', 'actions']);
+    expect(early.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'input', 'text', 'actions', 'activities']);
     // A stranger is a description, not a name, in the header too.
-    expect(early.blocks[0]).toMatchObject({ type: 'person', name: 'A barista with paint on her fingers' });
+    expect(early.blocks[0]).toMatchObject({ type: 'person', name: 'A barista with paint on her fingers', exit: { key: 'talk.leave|mara|' } });
     expect(early.blocks[0]).not.toHaveProperty('initials');
-    expect(JSON.stringify(early.blocks[2])).toContain('Thinking of what you might say');
+    expect(JSON.stringify(early.blocks[3])).toContain('Thinking of what you might say');
     const asking = followUp(g);
     expect(g.pending?.actionId).toBe('talk.suggest');
     expect(g.panels(SLOTS.dialog, { viewer: 'player' })[0]!.waiting).toBeUndefined();
     await asking;
     const panel = g.panels(SLOTS.dialog, { viewer: 'player' })[0]!;
     expect(panel.title).toBe('Talking with a barista with paint on her fingers');
-    expect(panel.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'actions', 'activities', 'input', 'actions']);
+    expect(panel.blocks.map((b) => b.type)).toEqual(['person', 'lines', 'input', 'actions', 'actions', 'activities']);
     const buttons = panel.blocks.filter((b) => b.type === 'actions').flatMap((b) => (b.type === 'actions' ? b.actions : []));
     expect(buttons.slice(0, 3).map((b) => b.label)).toEqual(['Suggestion A0', 'Suggestion B0', 'Suggestion C0']);
     const extra = buttons.find((b) => b.key === 'talk.say|mara|apologize')!;

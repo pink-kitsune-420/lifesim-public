@@ -6,6 +6,7 @@
   import SlotPanel from './SlotPanel.svelte';
 
   // Their side of the relationship: every visible relation axis a mod defines, read as how they see you.
+  let query = $state('');
   const v = $derived.by(() => {
     session.version;
     const g = session.game!;
@@ -40,11 +41,13 @@
 </script>
 
 <div class="people scroll">
+  <h3 id="phone-people" tabindex="-1">People you know</h3>
+  {#if v.length}<label>Find a resident <input type="search" bind:value={query} /></label>{/if}
   {#if v.length === 0}
     <p class="empty">You don't know anyone yet. Introduce yourself to someone; people turn up in different places at different hours.</p>
   {:else}
     <ul>
-      {#each v as p (p.id)}
+      {#each v.filter((p) => p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) as p (p.id)}
         <li class="card">
           <div class="head">
             {#if p.pic}<img class="avatar pic" src={p.pic} alt="" />{:else}<span class="avatar" aria-hidden="true">{initials(p.name)}</span>{/if}
@@ -80,7 +83,7 @@
             {/each}
           </dl>
         </li>
-      {/each}
+      {:else}<li>No resident matches “{query}”.</li>{/each}
     </ul>
   {/if}
 </div>

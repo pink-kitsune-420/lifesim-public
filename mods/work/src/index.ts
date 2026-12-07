@@ -1,4 +1,4 @@
-import { impression, MONEY, type ChatTopicDef, pay } from '@lifesim/mod-core-life';
+import { impression, MONEY, type ChatTopicDef, type TravelData, pay } from '@lifesim/mod-core-life';
 import { phoneText } from '@lifesim/mod-phone';
 import {
   dayOf,
@@ -11,6 +11,9 @@ import {
   WEEKDAYS,
   WEEKDAYS_SHORT,
   type Json,
+  type PanelBlock,
+  fmtDateTime,
+  nextOpening,
   type Game,
   type Id,
   type ModDefinition,
@@ -293,6 +296,28 @@ export const work: ModDefinition = {
       },
     });
 
+    api.panel({
+      id: 'work.next-shift',
+      slot: SLOTS.commitments,
+      render(g, { viewer }) {
+        const st = getJob(g, viewer),
+          job = st && jobs.get(st.id);
+        if (!st || !job || !g.world.places[job.placeId]) return null;
+        const now = g.world.time;
+        const shifts = Array.from({ length: 8 }, (_, i) => startOfDay(now) + i * 1440).flatMap((d) =>
+          job.shifts.flatMap((s, i) =>
+            s.days.includes(weekdayOf(d)) && d + s.to > now && !(st.done ?? []).includes(dayOf(d) + ':' + i) ? [d + s.from] : [],
+          ),
+        );
+        if (!shifts.length) return null;
+        const at = Math.min(...shifts);
+        return {
+          title: 'Next commitment',
+          dueAt: at,
+          blocks: [{ type: 'text', text: fmtDateTime(at) + ' · ' + job.title + ' shift at ' + g.place(job.placeId).name }],
+        };
+      },
+    });
     // Work you could get (T-1406): every job taken on directly, where it is, the pay and what it needs.
     api.panel({
       id: 'work.openings',
@@ -300,22 +325,59 @@ export const work: ModDefinition = {
       order: 30,
       render(game, ctx) {
         const mine = getJob(game, ctx.viewer)?.id;
-        const items = jobs
-          .all()
-          .filter((j) => j.hireable !== false && j.id !== mine && game.world.places[j.placeId])
-          .map((j) => {
-            const place = game.world.places[j.placeId]!;
-            const area = game.world.districts[place.district]?.name;
-            const missing = (j.requires ?? []).filter((r) =>
-              'stat' in r ? game.stat(ctx.viewer, r.stat) < r.min : !game.char(ctx.viewer).flags[r.flag],
-            );
-            return {
-              text: `${j.title} · ${place.name}`,
-              note: `${money(j.wagePerHour)}/h${area ? ` · ${area}` : ''}${missing.length ? ` · Not yet: needs ${missing.map((r) => r.label).join(', ')}` : ' · apply there in person'}`,
-              tone: missing.length ? ('muted' as const) : undefined,
-            };
+        const applications = game.options(ctx.viewer, { action: 'work.apply' });
+        const travel = game.options(ctx.viewer, { action: 'core-life.travel' });
+        const blocks: PanelBlock[] = [];
+        for (const job of jobs.all()) {
+          const place = game.world.places[job.placeId];
+          if (job.hireable === false || job.id === mine || !place) continue;
+          const here = game.char(ctx.viewer).location === place.id;
+          const next = here ? nextOpening(place.hours, game.world.time) : undefined;
+          const missing = (job.requires ?? []).filter((r) =>
+            'stat' in r ? game.stat(ctx.viewer, r.stat) < r.min : !game.char(ctx.viewer).flags[r.flag],
+          );
+          const requirements = missing.length
+            ? 'Not yet: needs ' + missing.map((r) => r.label).join(', ')
+            : job.requires?.length
+              ? 'Qualified · ' + job.requires.map((r) => r.label).join(', ')
+              : 'No qualifications required';
+          blocks.push({
+            type: 'list',
+            items: [
+              {
+                text: job.title + ' · ' + place.name,
+                note: [
+                  money(job.wagePerHour) + '/h',
+                  game.world.districts[place.district]?.name,
+                  requirements,
+                  shiftText(job),
+                  next !== undefined && 'opens ' + fmtDateTime(next),
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              },
+            ],
           });
-        return items.length ? { title: 'Work you could get', blocks: [{ type: 'list', items }] } : null;
+          if (here) {
+            const opt = applications.find((o) => o.variant === job.id);
+            if (opt) blocks.push({ type: 'actions', actions: [{ ...opt, label: 'Apply here · ' + job.title }] });
+          } else {
+            const routes = travel
+              .filter((o) => (o.data as unknown as TravelData)?.to === place.id)
+              .map((o) => {
+                const t = o.data as unknown as TravelData;
+                return {
+                  key: o.key,
+                  minutes: o.minutes,
+                  enabled: o.enabled,
+                  reason: o.reason,
+                  label: [o.label, money(t.cost), t.opening ? 'opens ' + t.opening : t.closed ? 'closed on arrival' : 'open on arrival'].join(' · '),
+                };
+              });
+            if (routes.length) blocks.push({ type: 'actions', disclosure: 'Travel to workplace · ' + job.title, actions: routes });
+          }
+        }
+        return blocks.length ? { title: 'Work you could get', blocks } : null;
       },
     });
 

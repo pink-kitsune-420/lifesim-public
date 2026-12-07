@@ -9,7 +9,7 @@ test('compact scene and quick start on a small phone', async ({ page }) => {
   await expect(page.locator('.dock .now button')).toHaveCount(1);
   expect((await page.locator('.story').boundingBox())!.height).toBeGreaterThanOrEqual(180);
   await page.locator('.dock .act').click();
-  await expect(page.getByRole('group', { name: 'On your own' }).locator('button.opt')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Go somewhere' })).toBeInViewport({ ratio: 1 });
 });
 
 test('travel restores its parent row and settings follows browser history', async ({ page }) => {

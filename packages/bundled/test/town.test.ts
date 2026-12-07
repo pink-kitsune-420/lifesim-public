@@ -19,10 +19,51 @@ describe('Harrow Bay', () => {
     const save = structuredClone(start().save());
     for (const mods of [save.mods, save.world.mods]) mods.find((m) => m.id === 'town')!.version = '0.1.1';
     delete save.world.places['harbour.quay'];
+    save.world.places['harbour.fishmarket']!.tags = [];
+    save.world.places['harbour.boatyard']!.tags = [];
     const { game, warnings } = Game.load(content, save);
     expect(warnings).toEqual([]);
     expect(game.place('harbour.quay').viewpoint).toBe('exterior');
     expect(game.player.location).toBe('harbour.cottage');
+    expect(game.place('harbour.fishmarket').tags).toContain('fish-market');
+    expect(game.place('harbour.boatyard').tags).toContain('boatyard');
+  });
+
+  it('pays for the catch once and remembers a two-morning referral across a reload with AI off', () => {
+    let g = Game.create(content, 'town.cottage', {
+      seed: 1,
+      player: { name: 'Alex', age: 24, pronouns: 'they' },
+      options: { 'ai.enabled': false, 'drama.life-events': false },
+    });
+    const act = (action: string, variant?: string) => {
+      const o = opt(g, action, variant);
+      expect(o?.enabled, o?.reason ?? action).toBe(true);
+      expect(g.perform(o!.key).ok).toBe(true);
+    };
+    const walk = (to: string) => act('core-life.travel', 'walk:harbour.' + to);
+    walk('quay');
+    act('town.landing');
+    walk('fishmarket');
+    const cash = g.stat('player', 'money');
+    act('town.landing');
+    expect(g.stat('player', 'money')).toBe(cash + 18);
+    expect(opt(g, 'town.landing')?.reason).toMatch(/later market morning/);
+    expect(g.memoriesOf('bryn').some((m) => m.about.includes('player') && m.text.includes('chalk each crate'))).toBe(true);
+    walk('cottage');
+    g = Game.load(g.content, JSON.parse(JSON.stringify(g.save()))).game;
+    expect(JSON.stringify(g.panels(SLOTS.goals, { viewer: 'player' }))).toContain('later morning');
+    while (g.world.time < day(0, 21)) act('core-life.wait', '60');
+    act('core-life.sleep', 'full');
+    while (g.world.time < day(1, 8)) act('core-life.wait', '60');
+    walk('fishmarket');
+    act('town.landing');
+    walk('boatyard');
+    act('town.landing');
+    expect(g.memoriesOf('gwen').some((m) => m.about.includes('player') && m.text.includes('yard book'))).toBe(true);
+    expect(opt(g, 'town.landing')).toBeUndefined();
+    expect(g.player.flags['town.landing']).toBe(4);
+    expect(Game.replay(content, g.log).world).toEqual(g.world);
+    expect(g.runtimeProblems).toEqual([]);
   });
 
   it('loads with every default mod but the city, and offers its own scenario', () => {

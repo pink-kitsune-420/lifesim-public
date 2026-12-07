@@ -80,6 +80,16 @@ export function isOpen(hours: Hours | undefined, t: number): boolean {
   return inWeeklyWindow(t, hours.days, hours.open, hours.close);
 }
 
+/** The next weekly opening after a closed arrival, including overnight hours. */
+export function nextOpening(hours: Hours | undefined, arrival: number): number | undefined {
+  if (!hours || isOpen(hours, arrival)) return undefined;
+  for (let day = 0; day <= 7; day++) {
+    const t = startOfDay(arrival) + day * MINUTES_PER_DAY + (hours.open === hours.close ? 0 : hours.open);
+    if (t > arrival && isOpen(hours, t)) return t;
+  }
+  return undefined;
+}
+
 export function fmtHours(hours: Hours | undefined): string {
   if (!hours) return 'always open';
   const span = `${fmtClock(hours.open)}–${fmtClock(hours.close)}`;

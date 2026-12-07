@@ -43,7 +43,7 @@ test('a recorded board round separates rendering, the opponent pause and saving'
     .toBe(true);
   await expect(board.getByText('Saving move…')).toBeVisible();
   await page.evaluate(() => (window as any).finishBoardWrite());
-  await expect(board.getByRole('button', { name: /Ask about that move/ })).toBeVisible();
+  await expect(board.getByRole('button', { name: /Why that move/ })).toBeVisible();
   await board.getByRole('button', { name: 'Resign and leave' }).click();
   await openView(page, 'settings');
   await recorder.locator('summary').first().click();

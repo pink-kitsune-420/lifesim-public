@@ -48,6 +48,9 @@
 
 <div class="person-actions">
   {#if !expanded}
+    <ul>
+      {#each quick as leaf (leaf.option.key)}<li><OptionRow option={leaf.option} label={leaf.label} note={leaf.note} /></li>{/each}
+    </ul>
     {#if boards.length}
       <section aria-label="Play a table game">
         <h3>Play a table game</h3>
@@ -56,9 +59,7 @@
         </div>
       </section>
     {/if}
-    <ul>
-      {#each quick as leaf (leaf.option.key)}<li><OptionRow option={leaf.option} label={leaf.label} note={leaf.note} /></li>{/each}
-    </ul>
+
     {#if shared.length}
       <details class="shortcuts" bind:open={sharedOpen}>
         <summary>Shared activities</summary>

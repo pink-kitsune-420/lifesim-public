@@ -5,6 +5,7 @@ async function sitDown(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.getByRole('button', { name: 'All actions…' }).click();
+  await page.getByRole('searchbox').fill('checkers');
   await page
     .locator('.pop')
     .getByRole('button', { name: /^Play checkers with/ })
@@ -38,10 +39,12 @@ test('talk at the table while playing and reopen the conversation and moves', as
   await input.fill('Do you still paint?');
   await input.press('Enter');
   await expect(board.getByText('Do you still paint?', { exact: true })).toBeVisible();
-  expect(await state()).toEqual([start[0]! + 2, start[1]]);
+  expect(await state()).toEqual([start[0], start[1]]);
   await grid.getByRole('button', { name: /^a3 · Red checker/ }).click();
   await grid.getByRole('button', { name: /^b4 · Empty/ }).click();
   await expect(board.getByText('I sketch between shifts. Do you draw too?', { exact: true })).toBeVisible();
+  await expect(board.getByRole('button', { name: 'Do you paint around here?' })).toBeVisible();
+  await expect(board.getByRole('button', { name: 'What makes the sky tricky?' })).toHaveCount(0);
   const prompts = fake.requests.filter((r: any) => JSON.stringify(r).includes('Do you still paint?'));
   expect(prompts.length).toBeGreaterThan(0);
   await expect(board.getByText(/^Moves ·/)).toContainText('a3–b4');
@@ -61,9 +64,8 @@ test('talk at the table while playing and reopen the conversation and moves', as
   await page.reload();
   await page.getByRole('button', { name: /^Resume checkers with/ }).click();
   await expect(board.getByText('Only with pencils.', { exact: true })).toBeVisible();
-  await board.getByText('Earlier conversation', { exact: true }).click();
-  await expect(board.getByText('Do you still paint?', { exact: true })).toBeVisible();
-  expect(await state()).toEqual([after[0]! + 2, after[1]]);
+  await expect(board.locator('.previous')).toContainText('Do you still paint?');
+  expect(await state()).toEqual([after[0], after[1]]);
   await page.setViewportSize({ width: 640, height: 360 });
   const landscape = (await grid.boundingBox())!;
   expect(landscape.height).toBeLessThan(300);
@@ -88,21 +90,82 @@ test('a player can send a personal question offline with the phone keyboard open
   await expect(board.getByRole('region', { name: 'Table conversation' })).toContainText('Watercolours');
   expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
+test('suggested replies share the transcript and leave the draft, board and clock in place', async ({ page, fake }) => {
+  fake.down = true;
+  const board = await sitDown(page);
+  const chat = board.getByRole('region', { name: 'Table conversation' });
+  const choices = chat.getByRole('group', { name: 'Suggested replies' });
+  const field = chat.getByRole('textbox');
+  const state = () =>
+    page.evaluate(() => {
+      const g = (window as any).lifesim.session.game;
+      return [g.world.time, g.world.flags['activities.match'].position];
+    });
+  const before = await state();
+  await field.fill('I have a question about painting.');
+  await choices.getByRole('button', { name: 'Introduce yourself', exact: true }).press('Enter');
+  await expect(chat.locator('.latest')).toContainText('Nice to meet you. I’m Mara');
+  await expect(field).toBeFocused();
+  await choices.getByRole('button', { name: 'How’s your day?' }).click();
+  await expect(chat.locator('.latest')).toContainText('How’s your day treating you?');
+  await choices.getByRole('button', { name: 'It’s been a long day.' }).click();
+  await expect(chat.locator('.latest')).toContainText('take our time');
+  await expect(field).toHaveValue('I have a question about painting.');
+  await expect(chat).not.toContainText(/\bmin(ute)?s?\b/);
+  expect(await state()).toEqual(before);
+  await ask(page);
+  await expect(chat.locator('.latest .resident-line')).toContainText(/[a-h][1-8]/);
+  await expect(field).toHaveValue('I have a question about painting.');
+  await expect(chat.locator('.previous')).toContainText('It’s been a long day.');
+  await chat.locator('summary').filter({ hasText: 'Earlier conversation' }).click();
+  await expect(chat.getByRole('list', { name: 'Earlier exchanges' })).toContainText('How’s your day?');
+});
+
+test('a detail in the delivered line leads to a follow-up, a personal reply, and a quiet return to the board', async ({ page, fake }) => {
+  fake.down = true;
+  const board = await sitDown(page);
+  const chat = board.getByRole('region', { name: 'Table conversation' });
+  const replies = chat.getByRole('group', { name: 'Suggested replies' });
+  await replies.getByText('Introduce yourself', { exact: true }).click();
+  await replies.getByText('What do you like doing?', { exact: true }).click();
+  await expect(chat.locator('.latest')).toContainText('patch of sky');
+  await expect(replies.getByText('I notice the colours at sunset, too.')).toBeVisible();
+  await chat.getByRole('textbox').fill('Maybe we could play again.');
+  await replies.getByText('What makes the sky tricky?').press('Enter');
+  await expect(chat.locator('.previous')).toContainText('patch of sky');
+  await expect(chat.locator('.latest')).toContainText('The light changes before the wash dries.');
+  await expect(replies.getByText('Do you paint around here?')).toBeVisible();
+  await replies.getByText('I notice the colours at sunset, too.').click();
+  await expect(chat.locator('.latest')).toContainText('last strip of pink');
+  await replies.getByText('Back to the game?').click();
+  await expect(chat.locator('.latest')).toContainText('Sure. Let’s play.');
+  await expect(chat.getByRole('textbox')).toHaveValue('Maybe we could play again.');
+  const history = chat.locator('summary').filter({ hasText: 'Earlier conversation' });
+  await history.press('Enter');
+  const archive = chat.getByRole('list', { name: 'Earlier exchanges' });
+  await expect(archive).toContainText('What makes the sky tricky?');
+  await expect(archive).not.toContainText('Back to the game?');
+  await history.press('Enter');
+  await expect(archive).toBeHidden();
+  await expect(chat.locator('.previous')).toContainText('last strip of pink');
+});
+
 async function ask(page: Page) {
   const board = page.locator('.dialog');
   await board.getByRole('button', { name: /^a3 · Red checker/ }).press('Enter');
   await board.getByRole('button', { name: /^b4 · Empty/ }).press('Enter');
-  await expect(board.locator('.lines .said')).toHaveCount(0);
-  await board.getByRole('button', { name: 'Ask about that move' }).press('Enter');
-  await expect(board.locator('.lines .me')).toContainText('What were you thinking');
+  await board.getByRole('button', { name: 'Why that move?' }).press('Enter');
+  await expect(board.locator('.latest .player-line')).toContainText('Why that move?');
 }
 test('a resident has time to think, uses the real board and remembers the delivered answer', async ({ page, fake }) => {
   fake.reply = (body) =>
     JSON.stringify({
-      say: body.messages.at(-1)?.content.includes('just asked') ? 'Well, {fact}. That caught my eye.' : 'Honestly, I needed a minute off my feet.',
+      say: body.messages.at(-1)?.content.includes('Why that move?')
+        ? 'Well, {fact}. That caught my eye.'
+        : 'Honestly, I needed a minute off my feet.',
     });
   const board = await sitDown(page);
-  const line = board.locator('.lines li:not(.me) .said');
+  const line = board.locator('.latest .resident-line span');
   await expect(line).toHaveText('Honestly, I needed a minute off my feet.');
   await ask(page);
   await expect(line).toHaveCount(0);
@@ -131,7 +194,7 @@ test('a slow resident falls back while the board stays playable and a changed se
   fake.delay = 5200;
   fake.reply = () => JSON.stringify({ say: 'I needed a minute off my feet.' });
   const board = await sitDown(page);
-  const line = board.locator('.lines li:not(.me) .said');
+  const line = board.locator('.latest .resident-line span');
   await expect(board.getByRole('button', { name: /^a3 · Red checker/ })).toBeEnabled();
   await expect(line).toBeVisible({ timeout: 7000 });
   const opening = await line.innerText();
@@ -141,7 +204,7 @@ test('a slow resident falls back while the board stays playable and a changed se
   await board.getByRole('button', { name: 'Same device', exact: true }).click();
   // Let both the old provider reply and the fallback deadline expire.
   await page.waitForTimeout(5400);
-  await expect(board.locator('.lines')).toHaveCount(0);
+  await expect(board.locator('.chat')).toHaveCount(0);
   const match = await page.evaluate(() => (window as any).lifesim.session.game.world.flags['activities.match']);
   expect(match.local).toBe(true);
   expect(match.spoken).toBeUndefined();
@@ -154,7 +217,7 @@ for (const [problem, say] of [
     fake.reply = () => JSON.stringify({ say });
     const board = await sitDown(page);
     await ask(page);
-    const line = board.locator('.lines li:not(.me) .said');
+    const line = board.locator('.latest .resident-line span');
     await expect(line).toBeVisible();
     await expect(line).not.toContainText(/h8|queen|\{fact\}|well, I liked/i);
     await expect(line).toContainText(/[a-h][1-8]/);

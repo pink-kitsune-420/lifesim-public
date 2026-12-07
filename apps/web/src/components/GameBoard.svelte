@@ -127,72 +127,76 @@
     if (document.hidden) automatic = null;
   }}
 />
-<p class="board-status" role="status">
-  {#if board.timing}<small>{board.timing}</small> ·
-  {/if}{automatic && !opponentKey ? 'Your character is choosing a move…' : board.status}
-  {#if destinations.length}Legal destinations · {destinations.map((m) => board.cells[m.to]!.label.split(' · ')[0]).join(', ')}{/if}
-</p>
-{#if board.hint}<p class="hint" id={hintId} role="status">{board.hint.text}</p>
-  {#if board.hint.lesson}{#key board.hint.text}<details class="hint-lesson">
-        <summary>Why this move?</summary>
-        <p class="lesson">{board.hint.lesson}</p>
-      </details>{/key}{/if}
-{/if}
-<div class="board" bind:this={grid} role="group" aria-label="Game board" style:--columns={board.columns}>
-  {#each board.cells as cell, i (i)}
-    <button
-      class:dark={(Math.floor(i / board.columns) + (i % board.columns)) % 2 === 1}
-      class:active={origin === i}
-      class:legal={destinations.some((m) => m.to === i)}
-      disabled={!canUse(i) || sending || !!automatic}
-      data-square={i}
-      class:suggested={board.hint?.from === i || board.hint?.to === i}
-      aria-describedby={board.hint?.from === i || board.hint?.to === i ? hintId : undefined}
-      aria-label={cell.label}
-      aria-pressed={origin === i}
-      onpointerup={rememberTap}
-      onclick={(event) => select(event, i)}
-    >
-      <small>{cell.label.split(' · ')[0]}</small>
-      <span class:red={cell.side === 1}>{cell.mark}</span>
-    </button>
-  {/each}
-</div>
-{#if promoteTo !== null}<div role="group" aria-label="Promote pawn">
-    {#each destinations.filter((m) => m.to === promoteTo) as m}<button onpointerup={rememberTap} onclick={(event) => select(event, m.to, m.choice)}>
-        Promote to {m.choice}
-      </button>{/each}
-  </div>{/if}
-{#if control && !previewMove}
-  <div class="autoplay" role="group" aria-label="Autoplay controls">
-    {#if automatic}
-      <button onclick={() => (automatic = null)}>Take over</button>
-      <small role="status">
-        {automatic.until === undefined ? 'Autoplay' : 'Fast-forward'} · level {control.level}{automatic.until !== undefined
-          ? ' · ' + Math.max(0, automatic.until - control.turns) + ' rounds left'
-          : ''}
-      </small>
-    {:else}
-      <button onclick={() => beginAuto(false)}>Autoplay</button>
-      <button onclick={() => beginAuto(true)}>Skip 5 rounds</button>
-      <small>Half skill credit · {control.minutes} min/round</small>
-    {/if}
+<div class="board-position">
+  <p class="board-status" role="status">
+    {#if board.timing}<small>{board.timing}</small> ·
+    {/if}{automatic && !opponentKey ? 'Your character is choosing a move…' : board.status}
+    {#if destinations.length}Legal destinations · {destinations.map((m) => board.cells[m.to]!.label.split(' · ')[0]).join(', ')}{/if}
+  </p>
+  <div class="board" bind:this={grid} role="group" aria-label="Game board" style:--columns={board.columns}>
+    {#each board.cells as cell, i (i)}
+      <button
+        class:dark={(Math.floor(i / board.columns) + (i % board.columns)) % 2 === 1}
+        class:active={origin === i}
+        class:legal={destinations.some((m) => m.to === i)}
+        disabled={!canUse(i) || sending || !!automatic}
+        data-square={i}
+        class:suggested={board.hint?.from === i || board.hint?.to === i}
+        aria-describedby={board.hint?.from === i || board.hint?.to === i ? hintId : undefined}
+        aria-label={cell.label}
+        aria-pressed={origin === i}
+        onpointerup={rememberTap}
+        onclick={(event) => select(event, i)}
+      >
+        <small>{cell.label.split(' · ')[0]}</small>
+        <span class:red={cell.side === 1}>{cell.mark}</span>
+      </button>
+    {/each}
   </div>
-{/if}
-<div class="board-footer">
-  {#if board.history?.length}
-    <details class="move-history">
-      <summary>Moves · {board.history.slice(-2).join(', ')}</summary>
-      <ol aria-label="Move history">
-        {#each board.history as move, i (i)}<li>{move}</li>{/each}
-      </ol>
-    </details>
+  {#if promoteTo !== null}<div role="group" aria-label="Promote pawn">
+      {#each destinations.filter((m) => m.to === promoteTo) as m}<button onpointerup={rememberTap} onclick={(event) => select(event, m.to, m.choice)}>
+          Promote to {m.choice}
+        </button>{/each}
+    </div>{/if}
+</div>
+<div class="board-tools">
+  {#if board.hint}<p class="hint" id={hintId} role="status">{board.hint.text}</p>
+    {#if board.hint.lesson}{#key board.hint.text}<details class="hint-lesson">
+          <summary>Why this move?</summary>
+          <p class="lesson">{board.hint.lesson}</p>
+        </details>{/key}{/if}
   {/if}
-  {#if sending}<p class="save-status" role="status">Saving move…</p>{:else if !previewMove && session.dialogSaveFailed}<button
-      onclick={() => session.retryDialogSave()}
-    >
-      Retry save
-    </button>{:else if saved}<p class="save-status" role="status">Match saved</p>{/if}
+  {#if control && !previewMove}
+    <div class="autoplay" role="group" aria-label="Autoplay controls">
+      {#if automatic}
+        <button onclick={() => (automatic = null)}>Take over</button>
+        <small role="status">
+          {automatic.until === undefined ? 'Autoplay' : 'Fast-forward'} · level {control.level}{automatic.until !== undefined
+            ? ' · ' + Math.max(0, automatic.until - control.turns) + ' rounds left'
+            : ''}
+        </small>
+      {:else}
+        <button onclick={() => beginAuto(false)}>Autoplay</button>
+        <button onclick={() => beginAuto(true)}>Skip 5 rounds</button>
+        <small>Half skill credit · {control.minutes} min/round</small>
+      {/if}
+    </div>
+  {/if}
+  <div class="board-footer">
+    {#if board.history?.length}
+      <details class="move-history">
+        <summary>Moves · {board.history.slice(-2).join(', ')}</summary>
+        <ol aria-label="Move history">
+          {#each board.history as move, i (i)}<li>{move}</li>{/each}
+        </ol>
+      </details>
+    {/if}
+    {#if sending}<p class="save-status" role="status">Saving move…</p>{:else if !previewMove && session.dialogSaveFailed}<button
+        onclick={() => session.retryDialogSave()}
+      >
+        Retry save
+      </button>{:else if saved}<p class="save-status" role="status">Match saved</p>{/if}
+  </div>
 </div>
 
 <style>
@@ -315,6 +319,7 @@
     margin: 0.15rem 0 0.5rem;
   }
   .hint {
+    margin: 0 0 0.15rem;
     font-weight: 700;
     color: var(--sodium);
   }

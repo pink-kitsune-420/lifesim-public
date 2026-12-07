@@ -42,6 +42,7 @@ interface Trip {
   minutes?: number;
   cost?: number;
   closed?: boolean;
+  opening?: string;
 }
 const tripOf = (o: ActionOption): Trip | null =>
   o.category === 'Travel' && o.data && typeof o.data === 'object' && !Array.isArray(o.data) && typeof (o.data as { to?: unknown }).to === 'string'
@@ -85,14 +86,24 @@ export function buildTree(game: Game, options: ActionOption[] = game.options(), 
     const area = game.world.districts[place.district]?.name ?? place.district ?? '';
     const a = areas.get(area) ?? { name: area, best: Infinity, leaves: [], others: [] };
     a.best = Math.min(a.best, main.o.minutes);
-    const how = [main.t.label, main.t.cost ? money(main.t.cost) : '', main.t.closed ? 'closed when you get there' : ''].filter(Boolean).join(', ');
+    const how = [
+      main.t.label,
+      main.t.cost ? money(main.t.cost) : '',
+      main.t.closed ? ['closed when you get there', main.t.opening && 'opens ' + main.t.opening].filter(Boolean).join(' · ') : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
     a.leaves.push({ kind: 'leaf', label: place.name, note: main.o.enabled ? how || undefined : main.o.reason, option: main.o });
     for (const w of ways)
       if (w !== main)
         a.others.push({
           kind: 'leaf',
           label: w.o.label,
-          note: !w.o.enabled ? w.o.reason : w.t.closed ? 'Closed when you get there' : undefined,
+          note: !w.o.enabled
+            ? w.o.reason
+            : w.t.closed
+              ? ['Closed when you get there', w.t.opening && 'opens ' + w.t.opening].filter(Boolean).join(' · ')
+              : undefined,
           option: w.o,
         });
     areas.set(area, a);

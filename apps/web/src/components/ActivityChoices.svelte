@@ -13,7 +13,17 @@
     companion,
     shortcut,
     pinning = false,
-  }: { shortcut?: number; pinning?: boolean; choices: SharedActivity[]; place: string; companion?: string } = $props();
+    showArt = true,
+    compact = false,
+  }: {
+    compact?: boolean;
+    showArt?: boolean;
+    shortcut?: number;
+    pinning?: boolean;
+    choices: SharedActivity[];
+    place: string;
+    companion?: string;
+  } = $props();
   let starting = $state(false);
   let message = $state('');
   const busy = $derived.by(() => {
@@ -38,8 +48,8 @@
   }
 </script>
 
-<div class="activities" role="group" aria-label={companion ? `With ${companion} at ${place}` : `Activities at ${place}`}>
-  {#if companion}<p class="with">With {companion} at {place}</p>{/if}
+<div class="activities" class:compact role="group" aria-label={companion ? `With ${companion} at ${place}` : `Activities at ${place}`}>
+  {#if companion && !compact}<p class="with">With {companion} at {place}</p>{/if}
   <div class="choices">
     {#each choices as a (a.id)}
       {@const option = a.companions[0]}
@@ -49,8 +59,8 @@
           label={a.label + (companion ? '' : a.soloAction ? ' with…' : '…')}
           detail={a.price + ' · ' + (a.timeLabel ?? fmtDuration(a.minutes))}
           note={companion && !option?.enabled ? option?.reason : undefined}
-          picture={session.hidePictures ? undefined : picture}
-          icon={session.hidePictures ? undefined : a.icon}
+          picture={showArt && !session.hidePictures ? picture : undefined}
+          icon={showArt && !session.hidePictures ? a.icon : undefined}
           {shortcut}
           picker={!companion}
           disabled={!!companion && (!option?.enabled || busy || starting)}
@@ -100,6 +110,10 @@
   }
   .star[aria-pressed='true'] {
     color: var(--sodium);
+  }
+  .activities.compact .choices {
+    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+    padding-block: 0.25rem;
   }
   .with {
     font-size: var(--t-xs);
