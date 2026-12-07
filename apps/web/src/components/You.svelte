@@ -1,16 +1,15 @@
 <script lang="ts">
-  import { visibleNeeds } from '../lib/needs';
   import { fmtDuration, skillLevel, SLOTS } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import PageJumps from './PageJumps.svelte';
   import SlotPanel from './SlotPanel.svelte';
+  import Stats from './Stats.svelte';
 
   const v = $derived.by(() => {
     session.version;
     const g = session.game!;
     const me = g.player;
     const stats = g.content.stats.all();
-    const needs = visibleNeeds(g, session.needSamples);
     const skills = stats
       .filter((s) => s.kind === 'skill' && !s.hidden)
       .map((s) => {
@@ -51,10 +50,8 @@
         return { id: d.id, label: d.label, value, word: d.describe!(value) };
       });
     const panels = g.panels(SLOTS.you, { viewer: me.id });
-    return { name: me.name, needs, skillGroups, conditions, items, moods, panels };
+    return { name: me.name, skillGroups, conditions, items, moods, panels };
   });
-
-  const level = (n: number) => (n < 15 ? 'crit' : n < 35 ? 'low' : 'ok');
 </script>
 
 <h2 class="name">{v.name}</h2>
@@ -71,20 +68,7 @@
   items={[{ id: 'me-inventory', label: 'Inventory' }, ...(v.skillGroups.length ? [{ id: 'me-skills', label: 'Skills' }] : [])]}
 />
 <section aria-label="Needs">
-  <ul class="needs">
-    {#each v.needs as n (n.id)}
-      <li class={level(n.value)}>
-        <span class="label">{n.label}</span>
-        <span class="bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={n.value} aria-label={n.label}>
-          <span style:width="{n.value}%"></span>
-        </span>
-        {#if session.showNumbers}<span class="num">{n.value}</span>{/if}
-        {#if n.word}<span class="word">
-            {n.word}{#if n.trend}<span class="trend {n.trend === 'getting worse' ? 'worse' : 'better'}">, {n.trend}</span>{/if}
-          </span>{/if}
-      </li>
-    {/each}
-  </ul>
+  <Stats />
 </section>
 
 {#if v.conditions.length}
@@ -176,15 +160,6 @@
     font-size: var(--t-sm);
     margin: 0.25rem 0 0.5rem;
   }
-  .word {
-    grid-column: 2 / -1;
-    font-size: var(--t-xs);
-    color: var(--muted);
-    margin-top: -0.15rem;
-  }
-  .trend.worse {
-    color: var(--warn);
-  }
   .name {
     font-size: var(--t-xl);
   }
@@ -197,42 +172,6 @@
   }
   section {
     margin-bottom: 1.4rem;
-  }
-  .needs {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.45rem;
-  }
-  .needs li {
-    display: grid;
-    grid-template-columns: 4.6rem 1fr 2rem;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: var(--t-sm);
-  }
-  .bar {
-    height: 0.5rem;
-    background: var(--line);
-    border-radius: 99px;
-    overflow: hidden;
-  }
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--good);
-    border-radius: 99px;
-    transition: width 0.4s ease;
-  }
-  .low .bar span {
-    background: var(--warn);
-  }
-  .crit .bar span {
-    background: var(--bad);
-  }
-  .crit .label {
-    color: var(--bad);
   }
   .num {
     color: var(--muted);

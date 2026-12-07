@@ -7,7 +7,7 @@ import { compareVersions } from './semver';
 import { isMinor, isRomanticAction, romanceAllowed } from './safety';
 import { fill, freshPick, pronounVars, RECENT_LINE_MINUTES } from './text';
 import { isOpen, TICK } from './time';
-import { pauseLook, type PanelCtx, type RenderedPanel } from './ui';
+import { pauseLook, resolveHubSections, type PanelCtx, type RenderedPanel, type ResolvedHubSection } from './ui';
 import { emptyWorld, type Character, type GameEvent, type Id, type Json, type Memory, type Place, type Relation, type World } from './types';
 
 export interface ActionOption {
@@ -37,6 +37,12 @@ export interface ActionOption {
   /** How much it matters right now, 0..1 (enabled options of actions with `urgency` only): menus put it first. */
   urgency?: number;
   benefits?: Record<string, number>;
+  /** Lower numbers sort first within a category, place preview, or resident menu (default 50). */
+  priority?: number;
+  /** Marks the primary interaction with a present character (for example, starting a conversation). */
+  primary?: boolean;
+  /** Concise contextual note shown beside the action label. */
+  note?: string;
   /** It may stop early (an interruptible wait): `minutes` is the most it takes, so UIs say "up to". */
   upTo?: true;
 }
@@ -509,6 +515,11 @@ export class Game {
     return pauseLook(this.content.looks.all().at(-1));
   }
 
+  /** Resolved Life Hub sections (built-in plus mod-registered), renamed by the active setting look. */
+  hubSections(): ResolvedHubSection[] {
+    return resolveHubSections(this.content.looks.all().at(-1), this.content.hubSections.all());
+  }
+
   /** The ids of the panels in a slot that would show something now, asked without rendering where a panel can say (B-016). */
   openPanels(slot: string, ctx: PanelCtx): string[] {
     const out: string[] = [];
@@ -665,6 +676,7 @@ export class Game {
               }
             const minutes = Math.max(0, Math.round(typeof def.minutes === 'function' ? def.minutes(ctx) : def.minutes));
             const label = variant?.label ?? (typeof def.label === 'function' ? def.label(ctx) : def.label);
+            const note = typeof def.note === 'function' ? def.note(ctx) : def.note;
             out.push({
               def,
               ctx,
@@ -677,6 +689,9 @@ export class Game {
                 minutes,
                 ...(def.timeNote ? { timeNote: def.timeNote } : {}),
                 ...(def.totalMinutes === undefined ? {} : { totalMinutes: def.totalMinutes }),
+                ...(def.priority === undefined ? {} : { priority: def.priority }),
+                ...(def.primary ? { primary: true } : {}),
+                ...(note ? { note } : {}),
                 enabled: available === true,
                 reason: typeof available === 'string' ? available : undefined,
                 target: target?.id,

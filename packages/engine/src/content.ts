@@ -20,7 +20,7 @@ import type {
 } from './defs';
 import { resolveMods, type MigrationStep, type ModDefinition, type ModProblem, type Resolution, type ResolveOptions } from './mods';
 import { ModError, Registry, ScopedRegistry, type RegisterOptions } from './registry';
-import type { LookDef, PanelDef } from './ui';
+import type { HubSectionDef, LookDef, PanelDef } from './ui';
 import { keepRomantic } from './safety';
 import { resolveSettings, validateSettingDefs, type SettingDef, type SettingValue } from './settings';
 
@@ -64,6 +64,8 @@ export class Content {
   readonly words = new Registry<WordsDef>('words');
   /** How the pause screen looks in this setting (T-1406). */
   readonly looks = new Registry<LookDef>('look');
+  /** Custom or augmented Life Hub destinations registered by mods. */
+  readonly hubSections = new Registry<HubSectionDef>('hub section');
   readonly hooks = new Map<string, Hook[]>();
   private readonly custom = new Map<string, { registry: Registry<any>; owner: string }>();
   readonly mods: LoadedMod[] = [];
@@ -142,6 +144,8 @@ export interface ModApi {
   words(word: string, means: string[]): void;
   /** The pause screen's look and names in this setting (T-1406): a phone, a satchel. */
   look(def: LookDef, options?: RegisterOptions): void;
+  /** Register a custom Life Hub section or add search keywords/summary to an existing section. */
+  hubSection(def: HubSectionDef): void;
   /** React after an event is applied. '*' hears everything. Emitting from a hook is allowed (depth-limited). */
   on(type: string, fn: HookFn): void;
   /** Create a registry other mods can add to (the work mod defines 'jobs', the city adds jobs to it). */
@@ -217,6 +221,22 @@ function makeApi(content: Content, modId: string): ModApi {
       content.words.add({ id, means: [...(had?.means ?? []), ...means] }, modId, had ? { override: true } : undefined);
     },
     look: (def, o) => void content.looks.add(def, modId, o),
+    hubSection: (def) => {
+      const prev = content.hubSections.get(def.id);
+      if (!prev) {
+        content.hubSections.add(def, modId);
+        return;
+      }
+      content.hubSections.add(
+        {
+          ...prev,
+          ...def,
+          keywords: [...new Set([...(prev.keywords ?? []), ...(def.keywords ?? [])])],
+        },
+        modId,
+        { override: true },
+      );
+    },
     on: (type, fn) => content.addHook(type, modId, fn),
     defineRegistry: <T extends { id: string }>(name: string) => new ScopedRegistry<T>(content.defineCustom<T>(name, modId), modId),
     registry: <T extends { id: string }>(name: string) => {

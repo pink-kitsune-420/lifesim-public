@@ -6,15 +6,17 @@
   import { pictureFile } from '../lib/pictures';
   import { skyAt } from '../lib/sky';
   import { ui } from '../lib/ui.svelte';
-  import { SLOTS, type SharedActivity, type RenderedPanel, type BackdropMenuItem } from '@lifesim/engine';
+  import { SLOTS, type SharedActivity, type BackdropMenuItem } from '@lifesim/engine';
+  import type { ActionView } from '../lib/shortcuts';
+  import ActionsRail from './ActionsRail.svelte';
   import ResidentRow from './ResidentRow.svelte';
   import ActivityChoices from './ActivityChoices.svelte';
   import Workspace from './Workspace.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
-  // The scene (M14): the place's picture with its name as a button, the faces of who is here, then the story so far.
+  // The scene: the place's picture with its name as a button, the faces of who is here, then the story so far.
 
-  let { activities, categoryPanels }: { activities: SharedActivity[]; categoryPanels: RenderedPanel[] } = $props();
+  let { activities, view, modalOpen = false }: { activities: SharedActivity[]; view: ActionView; modalOpen?: boolean } = $props();
   let feedEl: HTMLElement | undefined = $state();
 
   /** A portrait from an avatar mod, if one is ready (T-703); re-read when pictures arrive. */
@@ -47,16 +49,11 @@
     const place = g.place(me.location);
     const mod = minuteOfDay(g.world.time);
     const weather = g.world.flags.weather as { id: string } | undefined;
-    const talks = new Map(
-      g
-        .options(me.id, { action: 'talk.start' })
-        .filter((o) => o.listed)
-        .map((o) => [o.target, o]),
-    );
+    const primaryByWho = new Map(view.people.filter((p) => p.primary).map((p) => [p.who, p.primary!]));
     const people = g.presentAt(place.id, me.id).map((c) => {
       const name = g.displayName(me.id, c.id);
       const known = !!g.rel(me.id, c.id).flags.knowsName;
-      return { id: c.id, name, known, talk: talks.get(c.id), short: known ? name.split(' ')[0]! : shortStranger(name) };
+      return { id: c.id, name, known, talk: primaryByWho.get(c.id), short: known ? name.split(' ')[0]! : shortStranger(name) };
     });
     return {
       place,
@@ -127,7 +124,10 @@
   }}
 />
 
-<Workspace>
+<Workspace {modalOpen}>
+  {#snippet actions()}
+    <ActionsRail {view} />
+  {/snippet}
   {#snippet people()}
     <section class="people" aria-label="People here">
       {#if v.people.length === 0}
@@ -176,7 +176,7 @@
             <path d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z" fill="#1d212a" opacity="0.55" />
           </svg>
         {/if}
-        {#if v.event}{#key v.event.key}
+        {#if v.event && !modalOpen}{#key v.event.key}
             <div class="moment-art" role="img" aria-label={v.event.label}>
               {#if v.event.portrait}<img class="cast" src={v.event.portrait} alt="" />{:else if v.event.who}<span class="cast-word">
                   {v.event.who}
@@ -195,11 +195,6 @@
             {v.district}{#if v.place.hours}<span class:closed={!v.open}>
                 {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
               </span>{/if}
-            {#each categoryPanels as panel (panel.id)}
-              {#if panel.title && panel.sceneLink}<button class="scene-link" onclick={(e) => ui.openCategory(panel.title!, e.currentTarget)}>
-                  {panel.sceneLink} ›
-                </button>{/if}
-            {/each}
           </p>
         </div>
         {#if v.pictureMenu.length}
@@ -433,8 +428,7 @@
   /* ---- faces ---- */
   .people {
     flex: none;
-    padding: 0.75rem 1.5rem;
-    border-bottom: 1px solid var(--line);
+    padding: 0.55rem 0.75rem;
   }
   .people ul {
     list-style: none;

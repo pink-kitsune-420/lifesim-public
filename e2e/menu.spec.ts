@@ -32,9 +32,9 @@ test('the Act tree: Go, Do, People, a path back, Not yet with reasons (T-1404)',
   await expect(act.getByRole('button', { name: 'Order', exact: true })).toBeVisible();
   await shot(page, 'm14-act-root');
 
-  // Go: the area you're in first.
+  // Go: Nearby places at top, and the area you're in first under All districts.
   await actPath(page, 'Go');
-  await expect(act.getByRole('list').first().getByRole('button').first()).toHaveAccessibleName(/^Old Town Where you are/);
+  await expect(act.locator('.branch-options > .rows button.branch').first()).toHaveAccessibleName(/^Old Town Where you are/);
   await actPath(page, 'Go', 'Old Town');
   await shot(page, 'm14-act-go');
   // The path back.

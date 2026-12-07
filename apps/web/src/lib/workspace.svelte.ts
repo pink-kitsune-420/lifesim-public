@@ -1,47 +1,71 @@
 import { placement, type PanelPlacement } from '@lifesim/engine';
 import { ui } from './ui.svelte';
+
 type Placement = 'dock' | 'scene';
+type Mode = 'desktop' | 'phone';
+
 const activityPlacement = (v: unknown): Placement | undefined => (v === 'scene' || v === 'dock' ? v : undefined);
 const readCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3 ? v : undefined);
-type Mode = 'desktop' | 'phone';
-const ids = ['life.scene', 'life.people', 'life.stats'];
+
+const ids = ['life.scene', 'life.stats', 'life.people', 'life.actions'];
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
-const defaults = () => ids.map((id) => placement(id, { open: id !== 'life.stats' }));
-function normalize(raw: unknown) {
-  if (!Array.isArray(raw)) return defaults();
+
+const defaults = (mode: Mode = 'phone') =>
+  ids.map((id) =>
+    placement(id, {
+      open: mode === 'desktop' ? true : id === 'life.scene' || id === 'life.people',
+    }),
+  );
+
+function normalize(raw: unknown, mode: Mode = 'phone') {
+  if (!Array.isArray(raw)) return defaults(mode);
   const result: PanelPlacement[] = [];
-  for (const item of raw.slice(0, 128)) if (item && validId(item.id) && !result.some((p) => p.id === item.id)) result.push(placement(item.id, item));
-  return [...result, ...defaults().filter((p) => !result.some((r) => r.id === p.id))];
-}
-function read(mode: Mode) {
-  let data;
-  try {
-    data = JSON.parse(localStorage.getItem('lifesim.layout.v1.' + mode) ?? 'null');
-  } catch {
-    /* use defaults */
+  for (const item of raw.slice(0, 128)) {
+    if (item && validId(item.id) && !result.some((p) => p.id === item.id)) result.push(placement(item.id, item));
   }
+  return [...result, ...defaults(mode).filter((p) => !result.some((r) => r.id === p.id))];
+}
+
+function readSavedPresets(raw: unknown, mode: Mode) {
   const saved: Record<string, PanelPlacement[]> = Object.create(null);
   const placements: Record<string, Placement | undefined> = Object.create(null);
   const counts: Record<string, number | undefined> = Object.create(null);
-  if (Array.isArray(data?.saved))
-    for (const [name, panels, activities, count] of data.saved.filter((pair: unknown) => Array.isArray(pair) && typeof pair[0] === 'string')) {
+  if (Array.isArray(raw)) {
+    for (const [name, panels, activities, count] of raw.filter((pair: unknown) => Array.isArray(pair) && typeof pair[0] === 'string')) {
       counts[name] = readCount(count);
-      saved[name] = normalize(panels);
+      saved[name] = normalize(panels, mode);
       placements[name] = activityPlacement(activities);
     }
+  }
+  return { saved, placements, counts };
+}
+
+function read(mode: Mode) {
+  let data: any = null;
+  let legacy: any = null;
+  try {
+    data = JSON.parse(localStorage.getItem('lifesim.layout.v2.' + mode) ?? 'null');
+    if (!data) legacy = JSON.parse(localStorage.getItem('lifesim.layout.v1.' + mode) ?? 'null');
+  } catch {
+    /* use defaults */
+  }
+  const presetSource = data?.saved ?? legacy?.saved;
+  const { saved, placements, counts } = readSavedPresets(presetSource, mode);
   return {
-    count: readCount(data?.count),
+    count: readCount(data?.count ?? legacy?.count),
     counts,
-    preference: activityPlacement(data?.preference),
-    suggestion: activityPlacement(data?.suggestion),
-    panels: !data && mode === 'desktop' ? defaults().map((p) => ({ ...p, open: true })) : normalize(data?.panels),
+    preference: activityPlacement(data?.preference ?? legacy?.preference),
+    suggestion: activityPlacement(data?.suggestion ?? legacy?.suggestion),
+    panels: data ? normalize(data.panels, mode) : defaults(mode),
     saved,
     placements,
   };
 }
+
 class Workspace {
   modes = $state({ desktop: read('desktop'), phone: read('phone') });
   draft = $state<{ mode: Mode; data: ReturnType<typeof read> } | null>(null);
+
   beginEdit(mode: Mode) {
     this.draft = { mode, data: $state.snapshot(this.modes[mode]) };
   }
@@ -64,7 +88,7 @@ class Workspace {
     return this.data.preference ?? this.data.suggestion ?? 'dock';
   }
   get shortcutCount() {
-    return this.data.count ?? (ui.narrow ? 1 : 2);
+    return this.data.count ?? (ui.narrow ? 1 : 3);
   }
   setShortcutCount(value: string) {
     this.data.count = value === 'auto' ? undefined : readCount(Number(value));
@@ -78,7 +102,7 @@ class Workspace {
     if (this.draft?.mode === this.mode) return;
     try {
       localStorage.setItem(
-        'lifesim.layout.v1.' + this.mode,
+        'lifesim.layout.v2.' + this.mode,
         JSON.stringify({
           count: this.data.count,
           preference: this.data.preference,
@@ -91,22 +115,22 @@ class Workspace {
       /* session only */
     }
   }
-  list(available: string[]) {
+  list(available: string[], defaultOpen: ReadonlySet<string> = new Set()) {
     return [
       ...this.data.panels.filter((p) => available.includes(p.id)),
-      ...available.filter((id) => !this.data.panels.some((p) => p.id === id)).map((id) => placement(id, { open: false })),
+      ...available.filter((id) => !this.data.panels.some((p) => p.id === id)).map((id) => placement(id, { open: defaultOpen.has(id) })),
     ];
   }
   update(id: string, patch: Partial<PanelPlacement>) {
-    const old = this.data.panels.find((p) => p.id === id),
-      next = placement(id, { ...old, ...patch });
+    const old = this.data.panels.find((p) => p.id === id);
+    const next = placement(id, { ...old, ...patch });
     this.data.panels = old ? this.data.panels.map((p) => (p.id === id ? next : p)) : [...this.data.panels, next];
     this.persist();
   }
   move(id: string, delta: number, available: string[]) {
-    const all = this.list(available),
-      from = all.findIndex((p) => p.id === id),
-      to = Math.min(all.length - 1, Math.max(0, from + delta));
+    const all = this.list(available);
+    const from = all.findIndex((p) => p.id === id);
+    const to = Math.min(all.length - 1, Math.max(0, from + delta));
     if (from < 0 || from === to) return;
     all.splice(to, 0, all.splice(from, 1)[0]!);
     this.data.panels = [...all, ...this.data.panels.filter((p) => !available.includes(p.id))];
@@ -114,33 +138,33 @@ class Workspace {
   }
   apply(raw: unknown, suggestion?: Placement) {
     this.data.suggestion = suggestion;
-    this.data.panels = normalize(raw);
+    this.data.panels = normalize(raw, this.mode);
     this.persist();
   }
   restore() {
     this.data.count = undefined;
     this.data.preference = undefined;
-    this.apply(defaults().map((p) => ({ ...p, open: p.open || !ui.narrow })));
+    this.apply(defaults(this.mode));
   }
   reading() {
-    this.apply(defaults());
+    this.apply(ids.map((id) => placement(id, { open: id === 'life.scene' || id === 'life.people' })));
   }
   statsFirst() {
-    this.apply(['life.stats', 'life.scene', 'life.people'].map((id) => placement(id)));
+    this.apply(['life.stats', 'life.scene', 'life.people', 'life.actions'].map((id) => placement(id, { open: true })));
   }
   save(name: string) {
     name = name.trim().slice(0, 60);
     if (!name) return;
     this.data.counts = { ...this.data.counts, [name]: this.data.count };
     this.data.placements = { ...this.data.placements, [name]: this.activities };
-    this.data.saved = { ...this.data.saved, [name]: normalize(this.data.panels) };
+    this.data.saved = { ...this.data.saved, [name]: normalize(this.data.panels, this.mode) };
     this.persist();
   }
   pack(available: string[]) {
-    const all = this.list(available),
-      open = all.filter((p) => p.open),
-      cols = Math.ceil(Math.sqrt(open.length)),
-      rows = Math.ceil(open.length / cols);
+    const all = this.list(available);
+    const open = all.filter((p) => p.open);
+    const cols = Math.ceil(Math.sqrt(open.length));
+    const rows = Math.ceil(open.length / cols);
     open.forEach((p, i) => {
       all[all.indexOf(p)] = {
         ...p,
@@ -155,4 +179,5 @@ class Workspace {
     this.persist();
   }
 }
+
 export const workspace = new Workspace();

@@ -2,15 +2,17 @@
   import { observer } from '../lib/observer.svelte';
   import { visibleNeeds } from '../lib/needs';
   import { workspace } from '../lib/workspace.svelte';
-  import { buildTree, fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay, trendOf } from '@lifesim/engine';
-  import { MENU_ORDER } from '@lifesim/bundled';
+  import { fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay } from '@lifesim/engine';
   import { resolvePins } from '../lib/pins';
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
   import { skyAt } from '../lib/sky';
   import { ui } from '../lib/ui.svelte';
+  import type { ActionView } from '../lib/shortcuts';
 
-  /** A need shows as a chip only when it matters (below this). */
+  let { view }: { view: ActionView } = $props();
+
+  /** A need shows as a chip in the TopBar only when pressing (below 35%). */
   const CHIP_BELOW = 35;
 
   const v = $derived.by(() => {
@@ -33,14 +35,13 @@
       sky: skyAt(minuteOfDay(t), weather?.id),
       mood,
       chips,
-      attention: needs[0],
       look: g.look().look,
       unseen: pauseNotes(g).filter((n) => !session.seen.includes(n.key)).length,
-      // Pinned shortcuts that can be done here and now (T-1405).
-      pins: session.pins.length ? resolvePins(buildTree(g, g.options(), MENU_ORDER), session.pins) : [],
+      pins: session.pins.length ? resolvePins(view.catalog, session.pins) : [],
     };
   });
 
+  const statsOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.stats')?.open);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 </script>
 
@@ -49,32 +50,30 @@
     <span class="clock">{v.clock}</span>
     <span class="day">{v.day}</span>
     {#if v.weather}
-      <span class="weather"><strong>{v.weather.label}.</strong> <span class="line">{v.weather.line}</span></span>
+      <span class="weather"><strong>{v.weather.label}</strong></span>
     {/if}
   </div>
+
   <div class="state">
-    {#if v.weather}<span class="weather-word" aria-hidden="true">{v.weather.label} ·</span>{/if}
     {#if v.mood}
       <span class="mood">
         {v.mood.label === 'Mood' ? 'Feeling' : v.mood.label}
         <strong>{v.mood.word}</strong>{#if session.showNumbers}<span class="num"> ({Math.round(v.mood.value)})</span>{/if}
       </span>
     {/if}
-    {#if v.attention && !v.chips.length}<span class="attention">{v.attention.label} · {v.attention.word || v.attention.value}</span>{/if}
-    <button
-      class="status-control"
-      aria-expanded={ui.narrow ? ui.pop?.kind === 'stats' : !!workspace.data.panels.find((p) => p.id === 'life.stats')?.open}
-      onclick={(e) =>
-        ui.narrow
-          ? ui.open('stats', e.currentTarget)
-          : workspace.update('life.stats', { open: !workspace.data.panels.find((p) => p.id === 'life.stats')?.open })}
-    >
-      Stats
-    </button>
+    {#if !statsOpenOnDesktop}
+      <button
+        class="status-control"
+        aria-expanded={ui.narrow ? ui.pop?.kind === 'stats' : false}
+        onclick={(e) => (ui.narrow ? ui.open('stats', e.currentTarget) : workspace.update('life.stats', { open: true }))}
+      >
+        Stats
+      </button>
+    {/if}
     {#each v.chips as c (c.id)}
       <button
         class="chip"
-        class:crit={c.value < 15}
+        class:crit={c.priority < 0.15}
         aria-expanded={ui.pop?.kind === 'need' && ui.pop.id === c.id}
         aria-label="{c.label}: {c.word}{c.worse ? ', getting worse' : ''}. Ways to fix it"
         onclick={(e) => ui.open('need', e.currentTarget, { id: c.id })}
@@ -89,16 +88,13 @@
       </button>
     {/each}
   </div>
+
   <div class="end">
-    {#if observer.enabled}<button
-        data-observer-private
-        class="status-control"
-        aria-label="Stop playtest recording"
-        onclick={() => observer.setEnabled(false)}
-      >
-        Recording
-      </button>{/if}
-    <button class="status-control" data-layout-opener onclick={(e) => ui.open('layout', e.currentTarget)}>Layout</button>
+    {#if observer.enabled}
+      <button data-observer-private class="status-control" aria-label="Stop playtest recording" onclick={() => observer.setEnabled(false)}>
+        Rec
+      </button>
+    {/if}
     <span class="wallet"><span class="visually-hidden">Money: </span>{v.money}</span>
     <button
       class="pause"
@@ -121,6 +117,30 @@
       <span class="pause-label">{v.look.title}</span>
       {#if v.unseen}<span class="badge" aria-hidden="true">{v.unseen}</span>{/if}
     </button>
+    <button
+      class="customize"
+      data-layout-opener
+      aria-label="Layout"
+      title="Customize layout"
+      aria-expanded={ui.pop?.kind === 'layout'}
+      onclick={(e) => ui.open('layout', e.currentTarget)}
+    >
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="3" y="3" width="7" height="18" rx="1.5" />
+        <rect x="14" y="3" width="7" height="8" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      </svg>
+    </button>
   </div>
 </header>
 
@@ -131,65 +151,60 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.4rem 1rem;
-    padding: 0.6rem 1.5rem;
+    gap: 0.4rem 0.9rem;
+    padding: 0.45rem 1.25rem;
     color: var(--sky-ink);
     background: linear-gradient(180deg, var(--sky-top), var(--sky-horizon));
     transition: background 1.2s ease;
   }
-  .attention {
-    font-size: var(--t-sm);
-  }
-  .status-control {
-    color: inherit;
-    border: 1px solid currentColor;
-    border-radius: 0.5rem;
-    background: transparent;
-    font-weight: 700;
-    min-height: 2rem;
-    padding: 0 0.5rem;
-  }
   .when {
     display: flex;
     align-items: baseline;
-    gap: 0.75rem;
+    gap: 0.6rem;
     min-width: 0;
   }
   .clock {
     font-family: var(--story);
     font-weight: 600;
-    font-size: 2rem;
+    font-size: 1.75rem;
     line-height: 1;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
   }
   .day {
     font-weight: 700;
+    font-size: var(--t-sm);
     white-space: nowrap;
   }
   .weather {
     font-size: var(--t-sm);
-    min-width: 0;
+    white-space: nowrap;
   }
   .state {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  .weather-word {
-    display: none;
-    font-size: var(--t-sm);
-    font-weight: 700;
+    gap: 0.45rem;
+    min-width: 0;
   }
   .mood {
-    font-size: var(--t-sm);
+    font-size: var(--t-xs);
     white-space: nowrap;
+  }
+  .status-control {
+    color: inherit;
+    border: 1px solid rgb(28 32 41 / 0.35);
+    border-radius: 99px;
+    background: rgb(255 255 255 / 0.25);
+    font-size: var(--t-xs);
+    font-weight: 700;
+    min-height: 2rem;
+    padding: 0 0.65rem;
   }
   .chip {
     font-size: var(--t-xs);
     font-weight: 700;
-    padding: 0 0.75rem;
+    padding: 0 0.7rem;
     min-height: 2rem;
     border-radius: 99px;
     border: 0;
@@ -197,10 +212,13 @@
     color: #f0c46a;
     white-space: nowrap;
   }
+  .chip.crit {
+    color: #ff9a85;
+  }
   .pin {
     font-size: var(--t-xs);
     font-weight: 700;
-    padding: 0 0.75rem;
+    padding: 0 0.65rem;
     min-height: 2rem;
     border-radius: 99px;
     border: 1px solid rgb(28 32 41 / 0.35);
@@ -208,33 +226,42 @@
     color: #1c2029;
     white-space: nowrap;
   }
-  .chip.crit {
-    color: #ff9a85;
-  }
   .end {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.5rem;
     margin-left: auto;
   }
   .wallet {
     font-weight: 700;
-    font-size: 1.125rem;
+    font-size: 1.05rem;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
   .pause {
     position: relative;
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.45rem;
     font-weight: 700;
+    font-size: var(--t-sm);
     color: var(--paper);
     background: #1c2029;
     border: 0;
     border-radius: 10px;
-    padding: 0 0.9rem;
-    min-height: 2.75rem;
+    padding: 0 0.85rem;
+    min-height: 2.45rem;
+  }
+  .customize {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.35rem;
+    height: 2.35rem;
+    border-radius: 10px;
+    border: 1px solid rgb(28 32 41 / 0.3);
+    background: rgb(255 255 255 / 0.25);
+    color: inherit;
   }
   .badge {
     position: absolute;
@@ -252,34 +279,20 @@
     padding: 0 5px;
   }
   @media (max-width: 860px) {
-    .end {
-      gap: 0.35rem;
-    }
-    .status-control {
-      font-size: var(--t-xs);
-    }
-    .day {
-      font-size: var(--t-sm);
-    }
-    .when {
-      gap: 0.35rem;
-    }
     .top {
-      padding: 0.5rem 1rem;
-      padding-top: calc(0.5rem + env(safe-area-inset-top));
-      gap: 0.35rem 0.6rem;
+      padding: 0.45rem 0.85rem;
+      padding-top: calc(0.45rem + env(safe-area-inset-top));
+      gap: 0.3rem 0.5rem;
     }
     .clock {
-      font-size: 1.6rem;
+      font-size: 1.45rem;
     }
-    .weather {
-      display: none;
-    }
-    .weather-word {
-      display: inline;
+    .day {
+      font-size: var(--t-xs);
     }
     .end {
       order: 2;
+      gap: 0.35rem;
     }
     .state {
       order: 3;
@@ -288,7 +301,11 @@
     .pause {
       padding-inline: 0.65rem;
       gap: 0.3rem;
-      font-size: var(--t-sm);
+      min-height: 2.25rem;
+    }
+    .customize {
+      width: 2.25rem;
+      height: 2.25rem;
     }
   }
   @media (max-width: 520px) {
@@ -296,8 +313,8 @@
       flex-direction: column;
       gap: 0;
     }
-    .day {
-      font-size: var(--t-xs);
+    .weather {
+      display: none;
     }
   }
 </style>

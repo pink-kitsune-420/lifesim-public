@@ -36,17 +36,17 @@ test('Evening and phone arrangements survive canceled previews and a reload', as
       return [s.slotId, s.game.world.time, s.game.log.length, ...s.pins];
     });
   const originalLife = await life();
-  const saved = () => page.evaluate(() => [localStorage.getItem('lifesim.layout.v1.desktop'), localStorage.getItem('lifesim.layout.v1.phone')]);
+  const saved = () => page.evaluate(() => [localStorage.getItem('lifesim.layout.v2.desktop'), localStorage.getItem('lifesim.layout.v2.phone')]);
   await open();
   await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('reading');
   await button('Arrange panels').click();
   await editor.getByRole('combobox', { name: 'Panel', exact: true }).selectOption('life.stats');
-  await button('Reopen Stats').click();
+  await button('Reopen Needs').click();
   await button('Earlier').click();
   await editor.getByLabel('Personal layout name').fill('Evening');
   await button('Save layout').click();
   await button('Apply').click();
-  await expect(windows.nth(1)).toHaveAttribute('data-window', 'life.stats');
+  await expect(windows.first()).toHaveAttribute('data-window', 'life.stats');
   await page.setViewportSize({ width: 360, height: 640 });
   await open();
   await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('stats');
@@ -71,13 +71,14 @@ test('Evening and phone arrangements survive canceled previews and a reload', as
   await page.getByRole('button', { name: /Continue your life/ }).click();
   await expect(windows.first()).toHaveAttribute('data-window', 'life.people');
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(windows.nth(1)).toHaveAttribute('data-window', 'life.stats');
+  await expect(windows.first()).toHaveAttribute('data-window', 'life.stats');
   await open();
   await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('user:Evening');
   expect(await life()).toEqual(originalLife);
   await button('Restore defaults').click();
   await button('Apply').click();
-  await expect(windows.nth(1)).toHaveAttribute('data-window', 'life.people');
+  await expect(windows.first()).toHaveAttribute('data-window', 'life.scene');
+  await expect(windows.nth(1)).toHaveAttribute('data-window', 'life.stats');
 });
 test('a notebook pack can be arranged, disabled and restored using the standard controls', async ({ page }) => {
   await page.addInitScript(() => {
@@ -121,7 +122,7 @@ test('the resident talks across the board and answers a question without moving'
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.getByRole('button', { name: 'All actions…' }).click();
-  await page.getByRole('searchbox').fill('checkers');
+  await page.locator('.pop').getByRole('searchbox').fill('checkers');
   await page
     .locator('.pop')
     .getByRole('button', { name: /^Play checkers with/ })
@@ -158,7 +159,7 @@ test('an interrupted desktop drag keeps the last applied position', async ({ pag
   const ed = page.getByRole('dialog', { name: 'Layout' });
   await ed.getByRole('button', { name: 'Arrange panels' }).click();
   await ed.getByRole('combobox', { name: 'Panel', exact: true }).selectOption('life.people');
-  await ed.getByRole('button', { name: 'Float People' }).click();
+  await ed.getByRole('button', { name: 'Float People here' }).click();
   await ed.getByRole('button', { name: 'Apply' }).click();
   const people = page.locator('[data-window="life.people"]');
   const handle = people.locator('.handle');
@@ -166,7 +167,7 @@ test('an interrupted desktop drag keeps the last applied position', async ({ pag
     box = (await handle.boundingBox())!;
   const x = box.x + box.width / 2,
     y = box.y + box.height / 2;
-  const saved = () => page.evaluate(() => localStorage.getItem('lifesim.layout.v1.desktop'));
+  const saved = () => page.evaluate(() => localStorage.getItem('lifesim.layout.v2.desktop'));
   const old = await saved();
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -211,15 +212,13 @@ test('category shortcuts preserve play state and the bar size belongs to the cho
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const bar = page.getByRole('navigation', { name: 'What you do' });
-  const game = bar.getByRole('button', { name: 'Play a game…' });
+  const go = bar.getByRole('button', { name: 'Go', exact: true });
   const clock = await page.locator('.clock').innerText();
-  await game.press('Enter');
+  await go.press('Enter');
   const menu = page.getByRole('dialog', { name: 'What do you do?' });
-  await expect(menu.getByRole('heading', { name: 'Games' })).toBeVisible();
-  await menu.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(menu.getByRole('button', { name: 'Games', exact: true })).toBeFocused();
+  await expect(menu.getByRole('heading', { name: 'Go' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(game).toBeFocused();
+  await expect(go).toBeFocused();
   expect(await page.locator('.clock').innerText()).toBe(clock);
 
   const layout = page.getByRole('dialog', { name: 'Layout', exact: true });
@@ -229,16 +228,16 @@ test('category shortcuts preserve play state and the bar size belongs to the cho
   await layout.getByLabel('Personal layout name').fill('Quiet');
   await layout.getByRole('button', { name: 'Save layout' }).click();
   await layout.getByRole('button', { name: 'Apply' }).click();
-  await expect(bar.getByRole('button')).toHaveCount(1);
+  await expect(bar.locator('.now button')).toHaveCount(0);
   await page.reload();
   await page.getByRole('button', { name: /Continue your life/ }).click();
-  await expect(bar.getByRole('button')).toHaveCount(1);
+  await expect(bar.locator('.now button')).toHaveCount(0);
   await open();
   await layout.getByLabel('Action bar shortcuts').selectOption('3');
   await layout.getByRole('button', { name: 'Cancel' }).click();
-  await expect(bar.getByRole('button')).toHaveCount(1);
+  await expect(bar.locator('.now button')).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 568 });
-  await expect(bar.getByRole('button')).toHaveCount(2);
+  await expect(bar.locator('.now button')).toHaveCount(1);
   await page.setViewportSize({ width: 1280, height: 800 });
   await open();
   await layout.getByRole('button', { name: 'Restore defaults' }).click();

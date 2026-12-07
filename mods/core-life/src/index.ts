@@ -862,6 +862,7 @@ export const coreLife: ModDefinition = {
       benefits: (ctx) => ctx.game.content.items.get(ctx.variant!.key)?.effects?.stats,
       label: 'Eat',
       category: 'Needs',
+      note: 'From your inventory',
       variants: (ctx) =>
         Object.keys(ctx.actor.inventory)
           .map((id) => ctx.game.content.items.get(id))
@@ -890,6 +891,8 @@ export const coreLife: ModDefinition = {
       benefits: () => ({ 'need.food': 55 }),
       label: 'Cook a meal',
       category: 'Needs',
+      priority: 20,
+      note: 'Uses one bag of groceries',
       description: 'Uses one bag of groceries. Better with practice.',
       visible: (ctx) => ctx.place.tags.includes('kitchen') && ctx.place.owner === ctx.actor.id,
       available: (ctx) => broken(ctx, 'kitchen') ?? (ctx.game.has(ctx.actor.id, 'groceries') < 1 ? 'You need groceries.' : true),
@@ -1112,6 +1115,7 @@ export const coreLife: ModDefinition = {
       id: 'core-life.study',
       label: 'Study',
       category: 'Skills',
+      priority: 20,
       variants: (ctx) =>
         ctx.place.tags
           .filter((t) => t.startsWith('study:'))
@@ -1149,6 +1153,7 @@ export const coreLife: ModDefinition = {
       },
       label: 'Buy',
       category: 'Shop',
+      priority: 20,
       visible: (ctx) => ctx.place.tags.some((t) => t.startsWith('shop:')),
       variants(ctx) {
         const cats = ctx.place.tags.filter((t) => t.startsWith('shop:')).map((t) => `sold:${t.slice(5)}`);

@@ -143,6 +143,11 @@
     }
     choice = canPick(from) ? from : '';
   }
+  function sendToFoundation(from: string) {
+    if (confirm || busy) return;
+    const move = board.moves.find((m) => m.from === from && m.to.startsWith('f'));
+    if (move) void play(move.key, true);
+  }
   function showHint() {
     choice = '';
     hintIndex = board.hints.length ? (hintIndex + 1) % board.hints.length : 0;
@@ -264,6 +269,7 @@
         aria-label={board.waste ? 'Waste: ' + name(board.waste) : 'Empty waste'}
         onpointerdown={(e) => begin(e, 'w')}
         onclick={() => pick('w')}
+        ondblclick={() => sendToFoundation('w')}
       >
         {#if board.waste}{@render face(board.waste)}{:else}—{/if}
       </button>
@@ -317,6 +323,7 @@
             aria-pressed={from === choice}
             onpointerdown={(e) => begin(e, from)}
             onclick={() => pick(from, dest)}
+            ondblclick={() => last && sendToFoundation(from)}
           >
             {@render face(card)}
           </button>
@@ -389,15 +396,16 @@
 
 <style>
   .table {
-    --gap: clamp(2px, 0.65vw, 7px);
-    --height: clamp(3.1rem, 12vw, 5.2rem);
-    --card-radius: clamp(4px, 1vw, 8px);
-    --back-pattern: repeating-linear-gradient(45deg, #396c60 0 3px, #275649 3px 7px);
+    --gap: clamp(3px, 0.75vw, 9px);
+    --height: clamp(3.3rem, 11vw, 5.75rem);
+    --card-radius: clamp(5px, 1vw, 9px);
+    --back-pattern: repeating-linear-gradient(45deg, #27537a 0 3px, #1e4263 3px 6px);
     color: #f3eee0;
-    background: #19483c;
-    border: 1px solid #527b69;
-    border-radius: var(--r-md);
-    padding: clamp(5px, 1.6vw, 15px);
+    background: radial-gradient(ellipse at 50% 30%, #1e5245 0%, #14362e 100%);
+    border: 1px solid #4e7d6c;
+    box-shadow: inset 0 0 0 3px #0e282266;
+    border-radius: var(--r-lg);
+    padding: clamp(8px, 1.8vw, 18px);
     user-select: none;
     -webkit-user-select: none;
   }
@@ -453,18 +461,18 @@
   .table button,
   .floating {
     box-sizing: border-box;
-    background: #fff8e9;
-    border: 1px solid #c5bbab;
+    background: linear-gradient(180deg, #fffdf6 0%, #f5edd9 100%);
+    border: 1.5px solid #d4c9b2;
     border-radius: var(--card-radius);
-    box-shadow: 0 1px 2px #11282090;
-    color: #152c2c;
+    box-shadow: 0 3px 7px #00000044;
+    color: #172726;
     height: var(--height);
     width: 100%;
     display: grid;
     place-items: center;
     padding: 0;
     font:
-      700 clamp(1rem, 4.2vw, 1.62rem)/1.1 system-ui,
+      750 clamp(1rem, 4.2vw, 1.62rem)/1.1 system-ui,
       sans-serif;
   }
   .table button:disabled {
@@ -488,20 +496,20 @@
     letter-spacing: -0.045em;
   }
   .ink.red {
-    color: #a32f40;
+    color: #b42832;
   }
   .table .slot,
   .table .stock {
-    background: #225142;
+    background: #0d272066;
     color: #d0e2d2;
     box-shadow: none;
-    border: 1px dashed #83a290;
+    border: 1.5px dashed #7aa39488;
   }
   .table .back,
   .card-back,
   .revealed::after {
     background: var(--back-pattern);
-    border: 3px double #c3d4c5;
+    border: 2px solid #e9dfc8;
   }
   .count {
     display: grid;

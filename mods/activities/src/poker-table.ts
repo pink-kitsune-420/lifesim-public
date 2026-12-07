@@ -221,6 +221,13 @@ function options(g: Game, t: Table) {
               : 'Fold';
       add(action, label);
     }
+  if (h && !h.result && !t.paused && !shared(t)) {
+    for (const s of t.seats) {
+      if (s.kind === 'resident' && !g.rel(g.player.id, s.who).flags.knowsName) {
+        add('introduce:' + s.who, 'Introduce yourself to ' + seatName(g, s));
+      }
+    }
+  }
   if (h && !h.result && !t.paused) add('pause', 'Pause hand');
   add('leave', t.cash && h && !h.result ? 'Finish hand & cash out' : 'Leave table');
   return choices;
@@ -287,9 +294,28 @@ function takeTurn(g: Game, t: Table, command: string) {
   }
   if (fact && residents.length) {
     const resident = residents[(t.sequence + h.dealer) % residents.length]!;
+    const banter = allIn
+      ? 'all in—bold move'
+      : raisedTo
+        ? 'raising to ' + raisedTo + ' keeps things interesting'
+        : h.result?.showdown
+          ? 'cards up, let’s see who took it'
+          : h.result
+            ? 'taking the pot without a fight'
+            : h.stage === 'draw'
+              ? 'time to trade cards, or stand pat if you like them'
+              : h.stage === 'final'
+                ? 'last round of bets'
+                : h.board.length === 3
+                  ? 'three on the flop—let’s see what lands'
+                  : h.board.length === 4
+                    ? 'turn card’s out—getting interesting'
+                    : h.board.length === 5
+                      ? 'river card—last chance to make a move'
+                      : fact;
     t.remark = {
       resident: resident.who,
-      line: pokerVoice(g, resident.who, allIn ? 'allin' : raisedTo ? 'bet' : h.result?.showdown ? 'showdown' : 'fact', fact, raisedTo),
+      line: pokerVoice(g, resident.who, allIn ? 'allin' : raisedTo ? 'bet' : h.result?.showdown ? 'showdown' : 'fact', banter, raisedTo),
     };
   }
   t.selected = [];
@@ -319,6 +345,66 @@ function potRounds(h: PokerHand) {
   if (!h.result || current) rows.push({ label: stageNames[h.stage], amount: current });
   return rows;
 }
+const RANK_LABELS: Record<string, string> = {
+  A: 'Ace',
+  K: 'King',
+  Q: 'Queen',
+  J: 'Jack',
+  T: '10',
+};
+const RANK_PLURAL: Record<string, string> = {
+  A: 'Aces',
+  K: 'Kings',
+  Q: 'Queens',
+  J: 'Jacks',
+  T: 'Tens',
+  '9': 'Nines',
+  '8': 'Eights',
+  '7': 'Sevens',
+  '6': 'Sixes',
+  '5': 'Fives',
+  '4': 'Fours',
+  '3': 'Threes',
+  '2': 'Twos',
+};
+const RANK_ORDER = '23456789TJQKA';
+
+function describeLiveHand(cards: string[], board: string[]): string {
+  const all = [...board, ...cards];
+  if (all.length >= 5) {
+    const score = bestHand(all);
+    const cat = handName(score);
+    const top = Math.floor((score % 15 ** 5) / 15 ** 4);
+    const r = RANK_ORDER[top - 2] ?? '';
+    if (cat === 'One pair' && r) return `Pair of ${RANK_PLURAL[r] ?? r + 's'}`;
+    if (cat === 'Three of a kind' && r) return `Three ${RANK_PLURAL[r] ?? r + 's'}`;
+    if (cat === 'Four of a kind' && r) return `Four ${RANK_PLURAL[r] ?? r + 's'}`;
+    if (cat === 'High card' && r) return `High card ${RANK_LABELS[r] ?? r}`;
+    return cat;
+  }
+  if (cards.length === 2) {
+    const [a, b] = cards.map((c) => c[0]!).sort((x, y) => RANK_ORDER.indexOf(y) - RANK_ORDER.indexOf(x));
+    if (a === b) return `Pocket ${RANK_PLURAL[a!] ?? a + 's'}`;
+    const suited = cards[0]![1] === cards[1]![1];
+    return `${RANK_LABELS[a!] ?? a}–${RANK_LABELS[b!] ?? b}${suited ? ' suited' : ''}`;
+  }
+  return '';
+}
+
+function pokerSuggestions(t: Table, h: PokerHand): { label: string; message: string }[] {
+  const list: { label: string; message: string }[] = [];
+  if (h.result) {
+    list.push({ label: 'Good hand', message: 'Nice hand, well played.' });
+  } else if (t.highlight) {
+    list.push({ label: 'Talk about this hand', message: 'What stood out this hand?' });
+  } else {
+    list.push({ label: 'Are you bluffing?', message: 'Are you bluffing over there?' });
+  }
+  list.push({ label: 'How’s your day?', message: 'How has your day been going?' });
+  list.push({ label: 'Check the pot', message: 'How many chips are in the pot?' });
+  return list;
+}
+
 function resultText(g: Game, t: Table) {
   const h = t.hand!,
     winners = winningSeats(h);
@@ -421,6 +507,29 @@ export function registerPoker(api: ModApi) {
         const i = Number(command.slice(7));
         t.seats.splice(i, 1);
         if (t.nextDealer > i) t.nextDealer--;
+      } else if (command.startsWith('introduce:')) {
+        const who = command.slice(10);
+        if (g.world.characters[who]) {
+          g.setRelFlag(g.player.id, who, 'knowsName', true);
+          g.setRelFlag(who, g.player.id, 'knowsName', true);
+          const myName = g.player.name;
+          const theirName = g.char(who).name;
+          t.conversation = [
+            ...t.conversation.slice(-23),
+            {
+              id: ++t.chatCount,
+              speaker: 'player',
+              resident: who,
+              said: `I’m ${myName}, by the way.`,
+              answer: `Nice to meet you, ${myName}—I’m ${theirName}. Good luck with this hand.`,
+              delivered: true,
+            },
+          ];
+          g.remember(who, [g.player.id], `${myName} introduced themselves over a game of ${pokerNames[t.variant]}.`, {
+            kind: 'poker.chat',
+            salience: 3,
+          });
+        }
       } else if (command === 'clear') t.selected = [];
       else if (command.startsWith('card')) {
         const i = Number(command.slice(4));
@@ -577,7 +686,10 @@ export function registerPoker(api: ModApi) {
         finished: !!h?.result,
         stage: h ? (h.result ? 'Hand complete' : stageNames[h.stage]) : 'Choose seats',
         pot: h ? potOf(h) : 0,
+        handRank: h && i >= 0 && !h.folded?.includes(i) && h.hands[i]?.length ? describeLiveHand(h.hands[i]!, h.board) : undefined,
+        winners: h?.result ? winningSeats(h) : undefined,
         seats: t.seats.map((s, n) => ({
+          who: s.kind === 'resident' ? s.who : undefined,
           name: seatName(g, s, sharedDevice),
           chips: h ? stack(h, n) : STARTING_CHIPS,
           committed: h && !h.result ? h.street[n]! : 0,
@@ -606,17 +718,27 @@ export function registerPoker(api: ModApi) {
             (o) =>
               !['opponent', 'friend', 'computer'].includes(String(o.data)) &&
               !(wagers.length && o.data === 'raise') &&
-              !/^(card|invite:|remove:|wager:)/.test(String(o.data)),
+              !/^(card|invite:|remove:|wager:|introduce:)/.test(String(o.data)),
           )
           .map((o) => ({ command: String(o.data), label: o.label, key: o.key, enabled: o.enabled, reason: o.reason })),
         invites: opts
           .filter((o) => o.data === 'friend' || o.data === 'computer' || String(o.data).startsWith('invite:'))
           .map((o) => ({ label: o.label, key: o.key })),
-        contacts: chatOptions.map((o) => ({ who: String(o.data), name: o.label, key: o.enabled ? o.key : undefined })),
+        contacts: chatOptions.map((o) => {
+          const who = String(o.data);
+          return { who, name: o.label, key: o.enabled ? o.key : undefined, introduceKey: key('introduce:' + who) };
+        }),
+        suggestions: h && chatOptions.length ? pokerSuggestions(t, h) : undefined,
         conversation: seat
           ? t.conversation
               .filter((x) => x.speaker === speakerId(seat))
-              .map((x) => ({ id: x.id, name: g.displayName(viewer, x.resident), said: x.said, reply: x.delivered ? x.answer : undefined }))
+              .map((x) => ({
+                id: x.id,
+                who: x.resident,
+                name: g.displayName(viewer, x.resident),
+                said: x.said,
+                reply: x.delivered ? x.answer : undefined,
+              }))
           : [],
       };
       const help =

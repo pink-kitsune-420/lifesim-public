@@ -2,6 +2,7 @@
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { ui } from '../lib/ui.svelte';
   import { SLOTS } from '@lifesim/engine';
+  import { eventPicture } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
@@ -14,6 +15,10 @@
 
   /** A scene or life event (T-1407): a card over the feed, the place still in view above it. */
   const card = $derived(panels.length > 0 && panels.every((p) => p.card));
+  const cardEvent = $derived.by(() => {
+    session.version;
+    return card && session.game ? eventPicture(session.game) : undefined;
+  });
   /** A card's choices are numbered across its panels, as keys 1–9 pick them (T-1801). */
   const offsets = $derived(
     panels.reduce<number[]>(
@@ -81,7 +86,12 @@
           <button onclick={() => session.exportSave()}>Download this life</button>
         {:else}<p role="status">Saving your turn…</p>{/if}
       {/if}
-      {#if card}<button class="card-layout" onclick={(e) => ui.open('layout', e.currentTarget)}>Layout</button>{/if}
+      {#if card && cardEvent?.portrait}
+        <div class="card-speaker">
+          <img class="card-portrait" src={cardEvent.portrait} alt="" />
+          {#if cardEvent.who}<span>{cardEvent.who}</span>{/if}
+        </div>
+      {/if}
       {#each panels as p, i (p.id)}
         <SlotPanel panel={p} heading="h2" keys={card ? 1 + offsets[i]! : undefined} />
       {/each}
@@ -105,13 +115,26 @@
     bottom: auto;
     height: var(--visible-height, 100dvh);
   }
-  .card-layout {
-    align-self: flex-end;
-    background: transparent;
-    color: var(--muted);
-    border: 0;
+  .card-speaker {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.55rem;
+  }
+  .card-portrait {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--sodium);
+    flex: none;
+  }
+  .card-speaker span {
     font-size: var(--t-xs);
-    text-decoration: underline;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-weight: 700;
   }
   .dialog {
     width: min(42rem, 100%);
@@ -124,7 +147,16 @@
     box-shadow: 0 20px 60px #0008;
   }
   .dialog:has(:global(.match-layout)) {
-    width: min(54rem, 100%);
+    width: min(56rem, 96vw);
+  }
+  .dialog:has(:global(.poker-layout.with-side)) {
+    width: min(62rem, 96vw);
+  }
+  .dialog:has(:global(.poker-layout:not(.with-side))) {
+    width: min(46rem, 96vw);
+  }
+  .dialog:has(:global(.table[aria-label='Solitaire table'])) {
+    width: min(52rem, 96vw);
   }
   .dialog :global(.panel:has(.match-layout)) {
     margin-bottom: 0;
@@ -174,9 +206,22 @@
     flex-direction: column;
     max-height: 64vh;
     overflow: hidden;
-    padding: 1rem 1.2rem 0.8rem;
+    padding: 1.15rem 1.35rem 1rem;
     border-color: var(--sodium);
     border-top-width: 3px;
+  }
+  .dialog.card :global(.actions) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.35rem;
+  }
+  .dialog.card :global(.actions button) {
+    justify-content: flex-start;
+    text-align: left;
+    min-height: 3rem;
+    padding: 0.55rem 0.85rem;
+    border-radius: var(--r-md);
   }
   .dialog.card :global(.panel) {
     display: flex;

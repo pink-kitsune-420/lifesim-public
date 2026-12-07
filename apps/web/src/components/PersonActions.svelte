@@ -1,144 +1,189 @@
 <script lang="ts">
-  import { leavesOf, type ActBranch, type ActLeaf, type ActionOption, type SharedActivity } from '@lifesim/engine';
+  import type { PersonActionIndex } from '@lifesim/engine';
   import { ui } from '../lib/ui.svelte';
   import OptionRow from './OptionRow.svelte';
-  let { branch, activities, options }: { branch: ActBranch; activities: SharedActivity[]; options: ActionOption[] } = $props();
-  type ResidentLeaf = ActLeaf & { timeLabel?: string };
-  let expanded = $state(false);
+
+  let { person }: { person: PersonActionIndex } = $props();
+
   let sharedOpen = $state(false);
-  const priority = (leaf: ActLeaf) =>
-    ({ 'talk.start': 0, 'social.introduce': 1, 'social.chat': 2, 'social.cafe-break': 3 })[leaf.option.actionId] ?? 4;
-  const listed = $derived(leavesOf(branch).map(({ leaf }) => leaf));
-  const boards = $derived(
-    activities.flatMap((a) => {
-      const shortcut = a.boardShortcut;
-      if (!shortcut || !a.companions.some((c) => c.who === branch.who)) return [];
-      const option = options.find((o) => o.actionId === shortcut.action && o.target === branch.who);
-      return option ? [{ label: shortcut.label, option }] : [];
-    }),
+  let openGroups = $state<Record<string, boolean>>({});
+  let notYetOpen = $state(false);
+
+  const shownKeys = $derived(new Set([...person.quick.map((l) => l.option.key), ...person.boards.map((b) => b.option.key)]));
+  const sharedKeys = $derived(new Set(person.shared.map((item) => item.option.key)));
+
+  // Additional categorized actions not already surfaced in quick actions, boards, or shared activities.
+  const moreGroups = $derived(
+    person.groups
+      .filter((g) => g.label !== 'Shared activities')
+      .map((g) => ({
+        label: g.label,
+        items: g.items.filter((item) => !shownKeys.has(item.option.key) && !sharedKeys.has(item.option.key)),
+      }))
+      .filter((g) => g.items.length > 0),
   );
-  const quick = $derived(
-    listed
-      .filter((l) => l.option.enabled && !boards.some((b) => b.option.key === l.option.key))
-      .sort((a, b) => priority(a) - priority(b))
-      .slice(0, 3),
-  );
-  const groups = $derived.by(() => {
-    const byKey = new Map(options.map((o) => [o.key, o]));
-    const groups = new Map<string, ResidentLeaf[]>();
-    const seen = new Set<string>();
-    function add(group: string, leaf: ResidentLeaf) {
-      if (seen.has(leaf.option.key)) return;
-      seen.add(leaf.option.key);
-      const label = leaf.option.enabled ? group : 'Not yet';
-      const rows = groups.get(label) ?? [];
-      rows.push(leaf);
-      groups.set(label, rows);
-    }
-    for (const activity of activities) {
-      const choice = activity.companions.find((c) => c.who === branch.who);
-      const o = choice && byKey.get(choice.key);
-      if (o) add('Shared activities', { kind: 'leaf', label: activity.label, note: activity.price, timeLabel: activity.timeLabel, option: o });
-    }
-    for (const leaf of listed) add(leaf.option.category, leaf);
-    return [...groups].sort(([a], [b]) => Number(a === 'Not yet') - Number(b === 'Not yet'));
-  });
-  const shared = $derived(groups.find(([label]) => label === 'Shared activities')?.[1] ?? []);
 </script>
 
 <div class="person-actions">
-  {#if !expanded}
-    <ul>
-      {#each quick as leaf (leaf.option.key)}<li><OptionRow option={leaf.option} label={leaf.label} note={leaf.note} /></li>{/each}
+  {#if person.quick.length}
+    <ul class="list">
+      {#each person.quick as leaf (leaf.option.key)}
+        <li data-option-key={leaf.option.key}><OptionRow option={leaf.option} label={leaf.label} note={leaf.note ?? ''} /></li>
+      {/each}
     </ul>
-    {#if boards.length}
-      <section aria-label="Play a table game">
-        <h3>Play a table game</h3>
-        <div class="boards">
-          {#each boards as b (b.option.key)}<OptionRow option={b.option} label={b.label} pinning={false} />{/each}
-        </div>
-      </section>
-    {/if}
-
-    {#if shared.length}
-      <details class="shortcuts" bind:open={sharedOpen}>
-        <summary>Shared activities</summary>
-        {#if sharedOpen}<ul>
-            {#each shared as leaf (leaf.option.key)}<li>
-                <OptionRow timeLabel={leaf.timeLabel} option={leaf.option} label={leaf.label} note={leaf.note} />
-              </li>{/each}
-          </ul>{/if}
-      </details>
-    {/if}
   {/if}
-  {#if groups.length}
-    <details class="all" bind:open={expanded}>
-      <summary>All actions with this person</summary>
-      {#if expanded}
-        {#each groups as [label, rows] (label)}
-          <details class="group">
-            <summary><span>{label}</span><small>{rows.length}</small></summary>
-            <ul>
-              {#each rows as leaf (leaf.option.key)}<li data-option-key={leaf.option.key}>
-                  <OptionRow timeLabel={leaf.timeLabel} option={leaf.option} label={leaf.label} note={leaf.note} pinning={leaf.option.listed} />
-                </li>{/each}
-            </ul>
-          </details>
+
+  {#if person.boards.length}
+    <section class="section" aria-label="Play a table game">
+      <h3>Play a table game</h3>
+      <div class="boards">
+        {#each person.boards as b (b.option.key)}
+          <div class="board-item" data-option-key={b.option.key}><OptionRow option={b.option} label={b.label} pinning={false} /></div>
         {/each}
-        {#if ui.pop?.kind === 'person'}<button class="world" onclick={(e) => ui.open('act', e.currentTarget)}>Browse all world actions</button>{/if}
+      </div>
+    </section>
+  {/if}
+
+  {#if person.shared.length}
+    <details class="group" bind:open={sharedOpen}>
+      <summary>Shared activities</summary>
+      {#if sharedOpen}
+        <ul class="list">
+          {#each person.shared as item (item.option.key)}
+            <li data-option-key={item.option.key}>
+              <OptionRow option={item.option} label={item.label} note={item.note ?? ''} timeLabel={item.timeLabel} />
+            </li>
+          {/each}
+        </ul>
       {/if}
     </details>
-  {:else}<p>No actions available here.</p>{/if}
+  {/if}
+
+  {#each moreGroups as group (group.label)}
+    {@const isOpen = !!openGroups[group.label]}
+    <details class="group" open={isOpen}>
+      <summary
+        onclick={(e) => {
+          e.preventDefault();
+          openGroups[group.label] = !isOpen;
+        }}
+      >
+        <span>{group.label}</span><small>{group.items.length}</small>
+      </summary>
+      {#if isOpen}
+        <ul class="list">
+          {#each group.items as item (item.option.key)}
+            <li data-option-key={item.option.key}>
+              <OptionRow option={item.option} label={item.label} note={item.note ?? ''} timeLabel={item.timeLabel} pinning={item.option.listed} />
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </details>
+  {/each}
+
+  {#if person.blocked.length}
+    <details class="group" open={notYetOpen}>
+      <summary
+        onclick={(e) => {
+          e.preventDefault();
+          notYetOpen = !notYetOpen;
+        }}
+      >
+        <span>Not yet</span><small>{person.blocked.length}</small>
+      </summary>
+      {#if notYetOpen}
+        <ul class="list">
+          {#each person.blocked as item (item.option.key)}
+            <li data-option-key={item.option.key}>
+              <OptionRow option={item.option} label={item.label} note={item.note ?? ''} timeLabel={item.timeLabel} pinning={false} />
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </details>
+  {/if}
+
+  {#if !person.quick.length && !person.boards.length && !person.shared.length && !moreGroups.length && !person.blocked.length}
+    <p class="empty">No actions available here.</p>
+  {/if}
+
+  {#if ui.pop?.kind === 'person'}
+    <button class="world" onclick={(e) => ui.open('act', e.currentTarget)}>Browse all world actions ›</button>
+  {/if}
 </div>
 
 <style>
-  .boards {
+  .person-actions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
-    gap: 0.4rem;
-    margin-bottom: 0.55rem;
+    gap: 0.65rem;
+  }
+  .section {
+    display: grid;
+    gap: 0.35rem;
   }
   h3 {
-    margin: 0 0 0.35rem;
-    font-size: var(--t-sm);
+    margin: 0.15rem 0 0;
+    font-size: var(--t-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
   }
-  ul {
+  .boards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+    align-items: stretch;
+  }
+  .boards :global(.row),
+  .boards :global(.opt) {
+    height: 100%;
+  }
+  .list {
     list-style: none;
     margin: 0;
     padding: 0;
     display: grid;
     gap: 0.4rem;
   }
-  summary {
+  .group {
+    border-top: 1px solid var(--line);
+    padding-top: 0.25rem;
+  }
+  .group summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     cursor: pointer;
-    padding: 0.65rem 0.3rem;
-    min-height: 2.75rem;
+    padding: 0.45rem 0.2rem;
+    min-height: 2.5rem;
     color: var(--paper);
     font-size: var(--t-sm);
-  }
-  .shortcuts {
-    border-bottom: 1px solid var(--line);
-  }
-  .shortcuts ul {
-    margin: 0 0 0.45rem 0.6rem;
-  }
-  .all {
-    margin-top: 0.4rem;
-  }
-  .group {
-    margin-left: 0.6rem;
-    border-top: 1px solid var(--line);
+    font-weight: 600;
   }
   .group ul {
-    padding: 0.25rem 0 0.55rem;
+    padding: 0.25rem 0 0.45rem;
   }
   .world {
-    margin-block: 0.5rem;
-    min-height: 2.75rem;
+    width: 100%;
+    min-height: 2.6rem;
+    margin-top: 0.2rem;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    color: var(--sodium);
+    font-weight: 600;
+    font-size: var(--t-sm);
+  }
+  .world:hover {
+    border-color: var(--sodium);
   }
   small {
-    float: right;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
+  }
+  .empty {
+    margin: 0.25rem 0;
+    color: var(--muted);
   }
 </style>

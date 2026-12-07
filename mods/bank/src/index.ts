@@ -188,6 +188,10 @@ export const bank: ModDefinition = {
           : null;
       },
     });
+    api.hubSection({
+      id: 'money',
+      keywords: ['rent', 'bill', 'bills', 'budget', 'money', 'credit', 'bank', 'loan', 'balance'],
+    });
     api.panel({
       id: 'bank.budget',
       slot: SLOTS.money,

@@ -1,25 +1,17 @@
 <script lang="ts">
-  import { buildMenu, fmtHours } from '@lifesim/engine';
-  import { MENU_ORDER } from '@lifesim/bundled';
+  import { fmtHours } from '@lifesim/engine';
+  import type { ActionView } from '../lib/shortcuts';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import OptionRow from './OptionRow.svelte';
   import Pop from './Pop.svelte';
 
-  // The place name clicked (M14): what this place is, and the first things you can do here.
+  let { view }: { view: ActionView } = $props();
+
   const v = $derived.by(() => {
     session.version;
     const g = session.game!;
     const place = g.place(g.player.location);
-    const menu = buildMenu(
-      g.options().filter((o) => o.listed && o.category !== 'Time'),
-      MENU_ORDER,
-    );
-    const priority = (id: string) => (['core-life.cook', 'core-life.study', 'core-life.buy'].includes(id) ? 0 : 1);
-    const here = [...menu.now, ...menu.more.flatMap(([, os]) => os)]
-      .filter((o) => o.category !== 'Time' && (o.urgency ?? 0) >= 0)
-      .sort((a, b) => priority(a.actionId) - priority(b.actionId))
-      .slice(0, 4);
     const people = g.presentAt(place.id, g.player.id).length;
     const district = g.world.districts[place.district]?.name ?? '';
     const hours = place.hours ? (g.isOpen(place) ? `open ${fmtHours(place.hours)}` : `closed now (${fmtHours(place.hours)})`) : '';
@@ -27,7 +19,7 @@
       name: place.name,
       sub: [district, hours, people ? `${people} ${people === 1 ? 'person' : 'people'} here` : 'nobody else here'].filter(Boolean).join(' · '),
       description: place.description,
-      here,
+      here: view.directNow.filter((o) => o.category !== 'Time').slice(0, 4),
     };
   });
 </script>
