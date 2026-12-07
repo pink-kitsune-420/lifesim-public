@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.10.0-alpha.3] - 2026-12-06
+
 ### Added
 
 - Resident Talk keeps the typing field, suggested replies and Leave in view. More replies and shared activities expand on demand.

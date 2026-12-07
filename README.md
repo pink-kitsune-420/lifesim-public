@@ -10,7 +10,7 @@ The project’s own code is [MIT licensed](LICENSE). Dependencies retain their o
 
 ## Play the alpha
 
-LifeSim **0.10.0-alpha.2** includes Linden City and Harrow Bay. For a first visit, choose **Start at Bean & Bloom** and inspect a resident to find shared activities. [Player guide and alpha release notes](docs/ALPHA.md) · [Two-visit playtest](docs/CAFE-PLAYTEST.md)
+LifeSim **0.10.0-alpha.3** includes Linden City and Harrow Bay. For a first visit, choose **Start at Bean & Bloom** and inspect a resident to find shared activities. [Player guide and alpha release notes](docs/ALPHA.md) · [Two-visit playtest](docs/CAFE-PLAYTEST.md)
 
 To build the web ZIP from a checkout, run `npm ci` and `npm run release:package`. On Debian-based Linux with the desktop build prerequisites, `npm run release:package -- --linux` builds the web ZIP and a native Debian package together. Packaging requires Python 3.9 or newer. Find the downloads and `SHA256SUMS` under `dist/release/<version>/`. Run `sha256sum -c SHA256SUMS` in the download directory to verify both files.
 
