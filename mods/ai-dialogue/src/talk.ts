@@ -6,7 +6,6 @@
 import {
   fill,
   fmtClock,
-  fmtDuration,
   money,
   freshPick,
   SLOTS,
@@ -18,12 +17,21 @@ import {
   type Id,
   type Json,
   type ModApi,
-  type Panel,
-  type PanelBlock,
 } from '@lifesim/engine';
 import { checkSchema, providerFor, SLOW_REPLY_MS, type ChatMessage, type CompleteResult, type JsonSchema } from '@lifesim/mod-ai';
 import { checkLine, lineContext, type LineIssue } from './check';
-import { BOARD_SETUP_MINUTES, chessRules, startBoard } from '@lifesim/mod-activities';
+import {
+  atHome,
+  needsEquipment,
+  deckItem,
+  boardItem,
+  checkersRules,
+  boardTiming,
+  chessRules,
+  startBoard,
+  pokerNames,
+  startPoker,
+} from '@lifesim/mod-activities';
 import { chatTopics, diceFor, pickTopic, say } from '@lifesim/mod-core-life';
 import {
   holdFor,
@@ -47,6 +55,9 @@ import {
 import { newTableVisit, previousTable, tableQuestion } from './table-visit';
 import { visitAt, visitReply, visitMemory, dayQuestion } from './visits';
 import { canRecallSketch, isSketchCallback, sketchExchange, sketchOpening } from './sketch';
+import { registerTalkLines } from './talk-lines';
+import { renderTalkPanel } from './talk-panel';
+export { speakerLabel } from './talk-panel';
 import { budgetFor, buildSceneCard, DIRECTOR_PREFIX } from './card';
 
 // ---- state --------------------------------------------------------------------------------------
@@ -711,7 +722,7 @@ export function registerSharedActivity(
   describe: (
     game: Game,
     o: ActionOption,
-  ) => Pick<SharedActivity, 'label' | 'price' | 'illustration' | 'icon' | 'soloAction'> & { minutes?: number; timeLabel?: string },
+  ) => Pick<SharedActivity, 'label' | 'price' | 'illustration' | 'icon' | 'soloAction' | 'boardShortcut'> & { minutes?: number; timeLabel?: string },
   def: Omit<ActionDef, 'id' | 'category' | 'target' | 'listed'>,
 ) {
   for (const route of ['scene', 'talk']) {
@@ -917,7 +928,10 @@ export function registerTalk(api: ModApi): void {
         illustration: a.key,
         minutes: a.minutes,
         ...(a.key === 'game' && g.content.actions.has('activities.checkers')
-          ? { timeLabel: `${a.minutes} min quick · board from ${BOARD_SETUP_MINUTES} min` }
+          ? {
+              timeLabel: `${a.minutes} min quick · board ${boardTiming.checkers.label}`,
+              boardShortcut: { action: 'social.checkers-board', label: 'Checkers' },
+            }
           : {}),
         price: a.cost ? '€' + a.cost : 'Free',
         ...(a.key === 'game' ? { soloAction: 'activities.practice-checkers' } : {}),
@@ -941,27 +955,75 @@ export function registerTalk(api: ModApi): void {
   );
   registerSharedActivity(
     api,
+    'home-checkers',
+    () => ({
+      label: 'Play checkers',
+      icon: '●',
+      price: 'Free',
+      timeLabel: boardTiming.checkers.label,
+      soloAction: 'activities.practice-checkers',
+      boardShortcut: { action: 'scene.home-checkers', label: 'Checkers' },
+    }),
+    {
+      label: 'Play checkers',
+      minutes: boardTiming.checkers.setupMinutes,
+      timeNote: boardTiming.checkers.timeNote,
+      visible: (c) => atHome(c.game) && c.game.content.actions.has('activities.checkers'),
+      available: (c) => needsEquipment(c.game, boardItem),
+      start(c) {
+        endTalk(c.game, 'left');
+        holdFor(c.game, c.target!.id, c.place.id, boardTiming.checkers.setupMinutes + 1);
+      },
+      perform: (c) => startBoard(c.game, c.target!.id, checkersRules),
+    },
+  );
+  registerSharedActivity(
+    api,
     'chess',
     () => ({
       label: 'Play chess',
       icon: '♞',
       price: 'Free',
-      timeLabel: `${BOARD_SETUP_MINUTES} min to start + 2 min/round`,
+      timeLabel: boardTiming.chess.label,
       soloAction: 'activities.practice-chess',
+      boardShortcut: { action: 'scene.chess', label: 'Chess' },
     }),
     {
       label: 'Play chess',
-      timeNote: 'to start + 2 min/round',
-      minutes: BOARD_SETUP_MINUTES,
-      visible: (c) => c.game.content.actions.has('activities.local-chess') && (c.place.tags.includes('cafe') || c.place.tags.includes('library')),
-      available: (c) => c.game.isOpen(c.place) || 'This venue is closed.',
+      timeNote: boardTiming.chess.timeNote,
+      minutes: boardTiming.chess.setupMinutes,
+      visible: (c) =>
+        c.game.content.actions.has('activities.local-chess') && (atHome(c.game) || c.place.tags.includes('cafe') || c.place.tags.includes('library')),
+      available: (c) => (atHome(c.game) ? needsEquipment(c.game, boardItem) : c.game.isOpen(c.place) || 'This venue is closed.'),
       start(c) {
         endTalk(c.game, 'left');
-        holdFor(c.game, c.target!.id, c.place.id, BOARD_SETUP_MINUTES + 1);
+        holdFor(c.game, c.target!.id, c.place.id, boardTiming.chess.setupMinutes + 1);
       },
       perform: (c) => startBoard(c.game, c.target!.id, chessRules),
     },
   );
+  for (const variant of ['draw', 'holdem'] as const) {
+    const name = pokerNames[variant];
+    registerSharedActivity(
+      api,
+      'poker-' + variant,
+      () => ({
+        label: name,
+        icon: '♠',
+        price: 'Free',
+        timeLabel: '1 min per round',
+        boardShortcut: { action: 'scene.poker-' + variant, label: name },
+      }),
+      {
+        label: name,
+        minutes: 0,
+        visible: (c) => c.game.content.actions.has('activities.poker') && (atHome(c.game) || c.place.tags.includes('cafe')),
+        available: (c) => (atHome(c.game) ? needsEquipment(c.game, deckItem) : c.game.isOpen(c.place) || 'The café is closed.'),
+        start: (c) => endTalk(c.game, 'left'),
+        perform: (c) => startPoker(c.game, c.target!.id, variant),
+      },
+    );
+  }
   registerSharedActivity(
     api,
     'visit',
@@ -1117,12 +1179,12 @@ export function registerTalk(api: ModApi): void {
     id: 'talk.dialog',
     slot: SLOTS.dialog,
     order: 10,
-    render: renderDialog,
+    render: (game, ctx) => renderTalkPanel(game, ctx, activeTalk(game)),
     // Asked often (is a conversation open?): without rendering, which would ask for their face (B-016).
     open: (game, ctx) => !!activeTalk(game) && ctx.viewer === game.world.playerId,
   });
 
-  writtenLines(api);
+  registerTalkLines(api);
 }
 
 /**
@@ -1148,436 +1210,4 @@ function stableText(game: Game, id: string, v: Record<string, string>, salt: num
 
 function intentFor(ctx: ActionCtx): Intent {
   return ((ctx.variant?.data as { intent?: Intent } | undefined)?.intent ?? 'chat') as Intent;
-}
-
-// ---- the dialog panel ---------------------------------------------------------------------------------
-
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** Who said a line, for the transcript; none for narration that opens with their name (B-009). */
-export function speakerLabel(game: Game, viewer: Id, l: { by: Id; text: string }): string {
-  if (l.by === viewer) return 'You';
-  const name = game.displayName(viewer, l.by);
-  return l.text.startsWith(name) ? '' : name;
-}
-
-function renderDialog(game: Game, ctx: { viewer: Id }): Panel | null {
-  const talk = activeTalk(game);
-  if (!talk || ctx.viewer !== game.world.playerId) return null;
-  const npc = talk.with;
-  const name = game.displayName(ctx.viewer, npc);
-  const opts = game.options(ctx.viewer).filter((o) => o.target === npc && o.actionId.startsWith('talk.'));
-  const btn = (o: (typeof opts)[number]) => ({
-    label: o.label,
-    key: o.key,
-    enabled: o.enabled,
-    reason: o.reason,
-    minutes: o.minutes,
-    timeNote: o.timeNote,
-  });
-  // Who you're with, how they seem, and the time passing as you talk (T-1204).
-  const mood = game.content.derived.get('mood');
-  const moodText = mood?.describe ? `Seems ${mood.describe(game.derived(npc, 'mood'))}.` : undefined;
-  const spent = game.world.time - talk.started;
-  const blocks: PanelBlock[] = [
-    {
-      type: 'person',
-      who: npc,
-      name: capital(name),
-      // Initials only once you know their name.
-      ...(name === game.char(npc).name
-        ? {
-            initials: name
-              .split(/\s+/)
-              .slice(0, 2)
-              .map((w) => w[0])
-              .join(''),
-          }
-        : {}),
-      ...(game.avatarOf(npc) ? { pic: game.avatarOf(npc) } : {}),
-      ...(moodText ? { mood: moodText } : {}),
-      clock: fmtClock(game.world.time),
-      note: spent > 0 ? `Talking for ${fmtDuration(spent)}` : 'Just started',
-    },
-    {
-      type: 'lines',
-      lines: talk.lines.map((l) => ({
-        speaker: speakerLabel(game, ctx.viewer, l),
-        text: l.text,
-        me: l.by === ctx.viewer,
-        note: l.wish ? `would like to: ${l.wish}` : l.source === 'template' ? 'written line' : undefined,
-      })),
-    },
-  ];
-  // Their latest suggestion, while it is still possible.
-  const offer = [...talk.lines].reverse().find((l) => l.by === npc)?.offer;
-  const offered = offer && game.options(ctx.viewer).find((o) => o.key === offer.key && o.enabled);
-  if (offered)
-    blocks.push({ type: 'actions', label: `${capital(name)} suggests`, actions: [{ ...btn(offered), label: offer!.label, invited: true }] });
-  const suggested = opts.filter((o) => o.actionId === 'talk.say' && o.variant?.startsWith('s'));
-  if (suggested.length) blocks.push({ type: 'actions', label: 'Say', actions: suggested.slice(0, 2).map(btn) });
-  else if (talk.suggesting) blocks.push({ type: 'text', text: 'Thinking of what you might say…', tone: 'muted' });
-  const sharedChoices: SharedActivity[] = [];
-  for (const panel of game.panels(SLOTS.activities, { viewer: ctx.viewer, subject: npc })) {
-    for (const block of panel.blocks)
-      if (block.type === 'activities') {
-        const choices = block.choices
-          .map((a) => ({ ...a, companions: a.companions.filter((c) => c.who === npc) }))
-          .filter((a) => a.companions.length);
-        sharedChoices.push(...choices);
-      }
-  }
-  if (sharedChoices.length)
-    blocks.push({ type: 'activities', place: game.place(game.player.location).name, companion: name, choices: sharedChoices });
-  const typed = opts.find((o) => o.actionId === 'talk.type');
-  if (typed)
-    blocks.push({
-      type: 'input',
-      key: typed.key,
-      label: typed.input!.label,
-      placeholder: typed.input!.placeholder,
-      maxLength: typed.input!.maxLength,
-      submit: 'Say',
-      minutes: typed.minutes,
-      enabled: typed.enabled,
-      reason: typed.reason,
-    });
-  const buttons = [
-    ...suggested.slice(2),
-    ...opts.filter((o) => o.actionId === 'talk.say' && !o.variant?.startsWith('s')),
-    ...opts.filter((o) => o.actionId === 'talk.flirt'),
-    ...opts.filter((o) => o.actionId === 'talk.leave'),
-  ];
-  blocks.push({
-    type: 'actions',
-    label: 'Replies',
-    actions: buttons.map(btn),
-    secondary: buttons.filter((o) => o.actionId !== 'talk.leave').map((o) => o.key),
-  });
-  // The suggestions request isn't them thinking: the line is already there.
-  const waiting =
-    game.pending?.target === npc && game.pending.actionId.startsWith('talk.') && game.pending.actionId !== 'talk.suggest'
-      ? `${name} is thinking…`
-      : undefined;
-  return { title: `Talking with ${name}`, blocks, waiting };
-}
-
-// ---- written lines ---------------------------------------------------------------------------------
-
-function writtenLines(api: ModApi): void {
-  api.text('talk.greet.stranger', [
-    '"Hi. Can I help you?"',
-    '{Name} looks up. "Yes?"',
-    '"Oh, hello." {They} wait{s} to see what you want.',
-    '"Morning. Or afternoon. Whichever it is."',
-    '{Name} glances over. "Sorry, do I know you?"',
-    '"Hi there." A careful, friendly look.',
-  ]);
-  api.text('talk.greet.known', [
-    '"Hey, you. What\'s up?"',
-    '"Oh, hi again."',
-    '"Hey. How are things?"',
-    '"Oh, it\'s you! Hi."',
-    '{Name} lifts a hand. "Hiya."',
-    '"Look who it is."',
-  ]);
-  api.text('talk.greet.known.mood-high', ['"Hey! Isn\'t it a good day?"', '{Name} is grinning already. "Hi!"']);
-  api.text('talk.greet.known.mood-low', ['"Oh. Hi." {They} sound{s} tired.', '{Name} manages a smile. "Hey. Long day."']);
-  api.text('talk.greet.friend', [
-    '"There you are! How are you doing?"',
-    '"Hey! Good to see you."',
-    '"Oh, perfect timing. Hi!"',
-    '"Hey, you! I was hoping I\'d run into you."',
-    '{Name} lights up. "Hi! Come here."',
-    '"Finally, a friendly face."',
-  ]);
-  api.text('talk.greet.friend.stage-close', ['"There\'s my favourite person."', '{Name} hugs you hello.']);
-  api.text('talk.greet.unsettled.meet', [
-    '"Oh. You. I waited for you, you know."',
-    '{Name} folds {their} arms. "So you didn\'t come. I waited."',
-    '"I sat there for an hour, you know."',
-    '{Name} doesn\'t smile. "You said you\'d come."',
-    '"Did something happen? Because I waited."',
-  ]);
-  api.text('talk.greet.unsettled.repay', [
-    '"Hey. About that money you owe me..."',
-    '"So. Were you going to pay me back?"',
-    '"Not to be awkward, but... the money?"',
-    '{Name} clears {their} throat. "So, about what I lent you."',
-    '"I could really use that money back, you know."',
-  ]);
-  api.text('talk.greet.unsettled.help', [
-    '"I thought you were going to help me out. What happened?"',
-    '"You said you\'d help. I ended up doing it on my own."',
-    '{Name} gives you a long look. "I counted on you, you know."',
-    '"So, the help you promised. Remember that?"',
-    '"I kept a space for you. You never came."',
-  ]);
-  api.text('talk.greet.tense', [
-    '"...What now?"',
-    '"Oh. It\'s you."',
-    '{Name} sighs. "Yes?"',
-    '"What do you want?"',
-    '{Name} barely looks up.',
-    '"Make it quick."',
-  ]);
-
-  api.text('talk.suggest.ask', [
-    'How long have you been around here?',
-    "What do you do when you're not busy?",
-    "What's good around here?",
-    "What's the best thing about living here?",
-    'Got any plans this week?',
-    'Where would you go on a free afternoon?',
-  ]);
-  api.text('talk.suggest.chat', [
-    'Nice place, this.',
-    "How's your day going?",
-    'Busy day?',
-    "Quiet one today, isn't it?",
-    'Good to see a familiar face.',
-    'I needed a break. You?',
-  ]);
-  api.text('talk.suggest.joke', [
-    "I'd tell you a joke about the weather, but it keeps changing.",
-    'Is it me, or is this week a month long?',
-    'My plants are doing better than I am. Barely.',
-    "I've decided to be a morning person. Starting tomorrow. Probably.",
-    'I tried to cook yesterday. The smoke alarm reviewed it.',
-  ]);
-  api.text('talk.suggest.apologize', [
-    "About last time... I'm sorry.",
-    'I think I owe you an apology.',
-    "I've been thinking about what happened. Sorry.",
-    "I didn't handle that well. I'm sorry.",
-    'Can we start over?',
-  ]);
-  api.text('talk.suggest.comfort', [
-    'You seem a bit down. Are you okay?',
-    'Rough day?',
-    'Want to talk about it?',
-    'Is everything all right?',
-    'You look like you could use a minute.',
-  ]);
-
-  api.text('talk.player.ask', [
-    'So tell me about yourself.',
-    'What keeps you busy these days?',
-    'How did you end up here?',
-    "What's the best thing that happened to you this week?",
-    'Do you like it here?',
-    'What would you be doing if you could do anything?',
-  ]);
-  api.text('talk.player.joke', [
-    'You know what they say about this city? Neither do I. I just got here.',
-    "I'm told I'm funny. The jury's still out.",
-    "I'd tell you a chemistry joke, but I know I wouldn't get a reaction.",
-    "I'm on a seafood diet. I see food, and then I panic about the price.",
-    "My plants are thriving. I've never watered them. I'm scared to start now.",
-  ]);
-  api.text('talk.player.comfort', [
-    "Hey. Whatever it is, you're handling it.",
-    "If you want to talk about it, I'm listening.",
-    "That sounds hard. I'm sorry.",
-    "You don't have to be fine all the time, you know.",
-    "Take your time. I'm not going anywhere.",
-  ]);
-  api.text('talk.player.apologize', [
-    "I'm sorry about before.",
-    'I was out of line. Sorry.',
-    "I got that wrong. I'm sorry.",
-    "I've been thinking about it, and I owe you an apology.",
-    "That wasn't fair of me. Sorry.",
-  ]);
-  api.text('talk.player.promise', [
-    "I'll be there next time, I promise.",
-    "I won't forget. Promise.",
-    'You can count on me this time.',
-    "I'll make it up to you. I mean it.",
-    "Next time, I'll be there. Early, even.",
-  ]);
-  api.text('talk.player.flirt', [
-    "I have to say, you're the best part of this place.",
-    'Is it just me, or is it easy talking to you?',
-    "You've got a great laugh, you know that?",
-    "I keep finding reasons to come back here. I think it's you.",
-    'Is it warm in here, or is it just good company?',
-  ]);
-  api.text('talk.player.leave', [
-    'I should get going. See you around.',
-    "Anyway, I'll let you get on. Bye!",
-    "I'd better be off. Good talking to you.",
-    "Right, I'll leave you to it. Take care.",
-    "I've kept you long enough. See you!",
-    'I should make a move. This was nice.',
-    "Okay, I'm off. Catch you later.",
-    "Let's do this again. Bye for now.",
-    "I'll get out of your way. See you soon.",
-    'Time I was going. Take it easy.',
-  ]);
-
-  api.text('talk.reply.chat.good', [
-    '"Yeah, it\'s not bad at all."',
-    '"Ha, I know what you mean."',
-    '"Honestly, pretty good so far."',
-    '"Can\'t complain. Well, I can, but I won\'t."',
-    '{Name} smiles. "It\'s better now, anyway."',
-    '"Ha. Same here, honestly."',
-    '{They} get{s} going about {topic}, and you let {them}.',
-    'Somehow you end up on {topic}. {Name} has a lot to say.',
-  ]);
-  api.text('talk.reply.chat.good.mood-high', ['"Honestly? Best day in ages."', '{Name} is practically humming. "Good, really good."']);
-  api.text('talk.reply.chat.meh', ['"Mm-hm."', '"I guess."', '"Sure."', '"Yeah."', '{Name} nods, half listening.', '"Mm. Could be."']);
-  api.text('talk.reply.chat.meh.mood-low', ['"Mm. Sorry, I\'m not much company today."', '{Name} rubs {their} eyes. "Yeah."']);
-  api.text('talk.reply.chat.bad', [
-    '"Right." {They} look{s} away.',
-    '"If you say so."',
-    '"Is there something you wanted?"',
-    '{Name} checks the time.',
-    '"Mm." Nothing more.',
-  ]);
-  api.text('talk.reply.ask.good', [
-    '"Oh, where do I start?" {They} tell{s} you a little about {their} week.',
-    '"Not much to tell, but okay..." {They} warm{s} up as {they} talk{s}.',
-    '"You really want to know? All right." {They} talk{s} for a while, and you listen.',
-    "{Name} thinks about it, then tells you something you didn't expect.",
-    '"Funny you should ask." {They} tell{s} you about {their} plans.',
-    '"Honestly? Busy, but the good kind."',
-    '"Honestly?" {They} tell{s} you about {topic}.',
-    '{Name} ends up telling you all about {topic}.',
-  ]);
-  api.text('talk.reply.ask.meh', [
-    '"This and that."',
-    '"Oh, you know. Things."',
-    '"Same as ever."',
-    '{Name} shrugs. "Nothing exciting."',
-    '"Work, mostly. You know how it is."',
-  ]);
-  api.text('talk.reply.ask.bad', [
-    '"That\'s a bit personal."',
-    '"Why do you want to know?"',
-    '"I don\'t really talk about that."',
-    '{Name} changes the subject.',
-    '"Let\'s not."',
-  ]);
-  api.text('talk.reply.joke.good', [
-    '{Name} laughs. "Okay, that was good."',
-    '"Ha! Where did that come from?"',
-    '{Name} snorts, then looks annoyed at having snorted.',
-    '"Stop it. I\'m supposed to be serious today."',
-    '{Name} laughs properly, head back.',
-  ]);
-  api.text('talk.reply.joke.meh', ['A polite smile.', '"...Sure."', '"Heh."', '{Name} smiles, just about.', '"Okay, okay."']);
-  api.text('talk.reply.joke.bad', [
-    '"Was that supposed to be funny?"',
-    "{Name} doesn't laugh.",
-    '"Not really the time."',
-    '{Name} gives you a flat look.',
-    '"Right. Hilarious."',
-  ]);
-  api.text('talk.reply.comfort.good', [
-    '"Thanks. I mean it."',
-    '{Name} lets out a breath. "Yeah. Thanks for asking."',
-    '"I didn\'t know I needed someone to ask. Thank you."',
-    '{Name}\'s shoulders drop a little. "It helps, talking."',
-    '"You\'re kind. It\'s been a week."',
-  ]);
-  api.text('talk.reply.comfort.meh', [
-    '"I\'m fine. Really."',
-    '"It\'s nothing."',
-    '"Just tired, I think."',
-    '{Name} shrugs it off. "I\'ll be okay."',
-    '"Don\'t worry about me."',
-  ]);
-  api.text('talk.reply.comfort.bad', [
-    '"I don\'t need a pep talk."',
-    '"I\'d rather not get into it."',
-    '"You don\'t know anything about it."',
-    '{Name} stiffens. "I\'m fine."',
-    '"Please don\'t."',
-  ]);
-  api.text('talk.reply.flirt.good', [
-    '{Name} grins. "Smooth."',
-    '"Oh? Go on, then."',
-    '{Name} laughs and looks away, pleased.',
-    '"Careful. I might start believing you."',
-    '"You\'re not so bad yourself."',
-  ]);
-  api.text('talk.reply.flirt.meh', [
-    '"Ha. Okay."',
-    '{Name} raises an eyebrow and lets it pass.',
-    '"Is that so?"',
-    '{Name} smiles, unreadable.',
-    '"Nice try."',
-  ]);
-  api.text('talk.reply.flirt.bad', [
-    '"Let\'s keep it friendly."',
-    '"Uh. No."',
-    '{Name} takes a step back.',
-    '"I\'m not interested. Sorry."',
-    '"That\'s not how I see us."',
-  ]);
-  api.text('talk.reply.apologize.good', [
-    '"Thanks. Let\'s forget it."',
-    '"Okay. Apology accepted."',
-    '"I appreciate that. Really."',
-    '{Name} nods slowly. "Okay. We\'re good."',
-    '"Thank you for saying it."',
-  ]);
-  api.text('talk.reply.apologize.meh', ['"Fine."', '"Okay."', '"Right."', '{Name} nods without much warmth.', '"Noted."']);
-  api.text('talk.reply.apologize.bad', [
-    '"Words are cheap."',
-    '"We\'ll see."',
-    '"Sorry doesn\'t fix it."',
-    '{Name} shakes {their} head.',
-    '"I\'m not ready to hear that."',
-  ]);
-  api.text('talk.reply.promise.good', [
-    '"I\'ll hold you to that."',
-    '"Okay. Deal."',
-    '"Good. I\'d like that."',
-    '{Name} smiles. "Don\'t make me wait."',
-    '"All right. I believe you."',
-  ]);
-  api.text('talk.reply.promise.meh', [
-    '"Sure you will."',
-    '"We\'ll see."',
-    '"Mm. We\'ll see."',
-    "{Name} doesn't look convinced.",
-    '"If you say so."',
-  ]);
-  api.text('talk.reply.promise.bad', [
-    '"Don\'t make promises you can\'t keep."',
-    '"You said that last time."',
-    '{Name} laughs, not kindly. "Sure."',
-    '"I\'ll believe it when I see it."',
-    '"Promises are easy."',
-  ]);
-  api.text('talk.reply.rude.bad', [
-    '"Wow. Okay."',
-    '{Name} stares at you. "Excuse me?"',
-    '"I don\'t have to listen to this."',
-    '"There\'s no need for that."',
-    '{Name} turns away from you.',
-  ]);
-
-  api.text('talk.bye.good', [
-    '"See you around!"',
-    '"Bye! Don\'t be a stranger."',
-    '"Take care of yourself!"',
-    '"That was nice. See you soon."',
-    '{Name} waves. "Bye for now!"',
-  ]);
-  api.text('talk.bye.good.stage-close', ['"Text me later, yeah?"', '{Name} squeezes your arm. "See you soon."']);
-  api.text('talk.bye.plain', [
-    '"Bye."',
-    '"Okay. See you."',
-    '"Bye, then."',
-    '{Name} nods. "See you."',
-    '"Right. Bye."',
-    '"See you around."',
-    '{Name} lifts a hand. "Later."',
-    '"Take care."',
-    '"Mm. Bye."',
-  ]);
 }

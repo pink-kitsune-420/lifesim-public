@@ -109,11 +109,13 @@ A setting's own places can use more tags, and the checker accepts any tag that a
 
 - **Needs (0–100):** `need.food`, `need.energy`, `need.hygiene`, `need.fun`, `need.social`.
 - **Money:** `money`.
-- **Skills (0–100, level = value / 10):** `skill.cooking`, `skill.fitness`, `skill.charisma`, `skill.computing`,
+- **Skill practice (0–100):** `skill.cooking`, `skill.fitness`, `skill.charisma`, `skill.computing`,
   `skill.service`, `skill.driving`, plus whatever the setting adds (Harrow Bay has `skill.seamanship`).
 - **Conditions:** `caffeinated`, `endorphins`, and the others the mods define (see the checker's suggestions).
 
 ## Code mods
+
+A skill stat can declare a profile such as `skill: { category: "Board games", scale: "specialist", parent: "skill.strategy" }`. Use `skillLevel(def, points)` for the level, rank and next threshold. The standard scale has ten equal steps. Foundation, specialist and advanced scales have six, eight and ten levels with increasing thresholds. A positive practice gain transfers half the newly earned points to the registered immediate parent. Setting an initial value or replaying a save does not award extra practice.
 
 Copy [`templates/mod`](../templates/mod) to `mods/<your-mod>`. Then:
 - rename the ids and the package;
@@ -356,7 +358,7 @@ Places optionally specify `viewpoint` as `interior`, `exterior` or `mixed`. An i
 
 The **Games** actions **Practice checkers solo** and **Practice chess solo** are available at home and at an open café or library. Checkers takes five in-world minutes and chess takes fifteen. Both are free. The computer plays black using the offline board rules. **Show a hint** suggests a legal move for the current position, including the next jump in a chain. Lives resume with the same position, hint and progress after saving.
 
-Built-in tables award the life’s player one point in `skill.checkers` or `skill.chess` after three completed turns by red or white, or when a played game ends in a win, loss or draw. The award is capped at one per game and at 100 per skill. Ending practice early preserves points already earned. The board shows the exact total and the Skills list shows the level. Same-device and guest play use the host life’s skill. Embedded story boards, quick social games and installed board definitions have their own rewards.
+Built-in tables award the life’s player one point in `skill.checkers` or `skill.chess` after three completed turns by red or white, or when a played game ends in a win, loss or draw. Each further set of three turns can earn another point, up to 100 practice points per skill. Assisted turns earn half credit. In a mixed set, the award uses the proportion of manual and assisted turns. Ending practice early preserves points already earned. The board shows the exact total and the Skills list shows the level. Same-device and guest play use the host life’s skill. Embedded story boards, quick social games and installed board definitions have their own rewards.
 
 ### Café checkers
 
@@ -394,11 +396,11 @@ Import `examples/packs/harbour-set.json` under Mods, continue a saved chess game
 
 ### Private guest seats
 
-At a checkers or chess table, open **Other seat…**. For pass-and-play choose **Play same-device turns**. To play on two devices, choose **Create private invitation**, copy **Guest invitation**, and give that link to your friend. Your friend opens it in a browser with access to the private relay and takes black. Use **Watch only** for a spectator. The first successful join consumes the invitation. The same guest browser keeps its seat when reopened. The **Disconnect seat** button leaves the position intact.
+At a checkers or chess table, choose **Same device** for pass-and-play or **Computer** for automatic replies. To play on two devices, open **Invite guest…**, choose **Create private invitation**, copy **Guest invitation**, and give that link to your friend. Your friend opens it in a browser with access to the private relay and takes black. Use **Watch only** for a spectator. The first successful join consumes the invitation. The same guest browser keeps its seat when reopened. The **Disconnect seat** button leaves the position intact.
 
 Keep the host life open. If the host disconnects, the guest sees the last position and can resume once the host reopens that life. The host can close a room and take back the seat. A relay restart or six hours without the host expires a room. Create a fresh invitation for a new guest. Multiplayer is available to the two built-in board rules at version 1. The guest page receives board symbols, legal moves, turn, move number and match result. It has no LifeSim save access and does not install content.
 
-To operate a private relay, run `ROOM_HOST_ORIGIN=<host-game-origin> ROOM_PORT=5205 node apps/relay/server.mjs` and proxy the loopback listener through private HTTPS. Set the host build's `lifesim-match-relay` meta value to that HTTPS origin or enter it under Other seat. The match origin serves its own guest page. Owner phone pairing remains separate.
+To operate a private relay, run `ROOM_HOST_ORIGIN=<host-game-origin> ROOM_PORT=5205 node apps/relay/server.mjs` and proxy the loopback listener through private HTTPS. Set the host build's `lifesim-match-relay` meta value to that HTTPS origin or enter it under **Invite guest…**. The match origin serves its own guest page. Owner phone pairing remains separate.
 ## Make a custom activity from a fresh checkout
 
 Use the board or story pack editor for ordinary games and scenes. For a mechanic that needs its own logic, LifeSim accepts a local program written for code-extension API 1. Workshop Counter is the smallest complete example. The Harbour Radio example adds a second operator and alternating controls. Both programs and their text are original work by the LifeSim contributors under MIT.
@@ -422,6 +424,6 @@ The file declares `format: "lifesim-extension"`, `apiVersion: 1`, permissions `m
 | `["jump", pc]`, `["jz", pc]` | Jump to pc unconditionally, or pop a value and jump only if it is zero. |
 | `["halt"]`, `["finish", i]` | Save register changes and wait for another input, or settle declared outcome i. |
 
-Each file may use 64 KiB, 16 registers, 32 stack entries, 256 program instructions, eight outcomes, 512 instructions per input and 512 accepted inputs per session. Each outcome can add 0–5 fun once. Programs get their own registers and the current input only. They have no host calls, storage handles, clocks, network, file access or arbitrary script execution. On a fault or budget overrun LifeSim discards changes from the failing input, closes the activity and records the reason.
+Each file may use 64 KiB, 16 registers, 32 stack entries, 256 program instructions, eight outcomes, 512 instructions per input and 512 accepted inputs per session. Each outcome can add 0–5 fun once. LifeSim also grants 0.04 Intelligence for completing an activity after three or more inputs when that stat is installed. Programs get their own registers and the current input only. They have no host calls, storage handles, clocks, network, file access or arbitrary script execution. On a fault or budget overrun LifeSim discards changes from the failing input, closes the activity and records the reason.
 
 A save records the program id and version, instance, participants, register values, accepted input sequence and outcome. While the outcome is open the player can choose any declared input, whose labels come from that exact program version. World events record accepted changes and rewards for replay. Browsing, thinking and leaving this custom activity spend zero world minutes. Leaving an unfinished session discards its progress.

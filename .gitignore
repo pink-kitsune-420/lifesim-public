@@ -27,6 +27,7 @@ saves/
 !/SECURITY.md
 !/THIRD_PARTY_NOTICES.md
 !/apps/web/index.html
+!/apps/relay/guest.html
 !/mods/ai-dialogue/test/golden/[0-9][0-9]-*.txt
 
 # Keep copyright notices eligible for inclusion.

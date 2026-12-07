@@ -558,6 +558,15 @@ export class Game {
         }
       }
     }
+    // Transfer half of earned specialty practice to its immediate parent once.
+    for (const [id, points] of Object.entries(clean)) {
+      if (points <= 0) continue;
+      const def = this.content.stats.get(id);
+      const parent = def?.skill?.parent;
+      if (def?.kind !== 'skill' || !parent || parent === id || this.content.stats.get(parent)?.kind !== 'skill') continue;
+      const earned = Math.min(points, Math.max(0, (def.max ?? Infinity) - this.stat(who, id)));
+      if (earned > 0) clean[parent] = (clean[parent] ?? 0) + earned / 2;
+    }
     if (Object.keys(clean).length) this.emit('stats.add', { who, deltas: clean });
   }
 

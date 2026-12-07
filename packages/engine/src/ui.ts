@@ -38,6 +38,7 @@ export const SLOTS = {
   previously: 'previously',
   workspace: 'workspace',
   activities: 'scene-activities',
+  sceneActions: 'scene-actions',
 } as const;
 
 /** The pause screen's sections (M14), in order. A setting's look renames them (`LookDef.names`). */
@@ -86,6 +87,8 @@ export interface SharedActivity {
   id: string;
   /** Optional listed action offering solo play at the same venue. */
   soloAction?: string;
+  /** Direct board option on an individual companion’s menu. */
+  boardShortcut?: { action: string; label: string };
   label: string;
   icon: string;
   illustration?: string;
@@ -96,8 +99,63 @@ export interface SharedActivity {
 }
 
 export type PanelBlock =
-  | { type: 'matchRoom' }
-  | { type: 'boardGuide'; text: string; seat?: string; progress?: string }
+  | {
+      type: 'solitaire';
+      turn: string;
+      stock: number;
+      waste?: string;
+      banked: number;
+      hints: string[];
+      foundations: (string | null)[];
+      columns: string[][];
+      hidden: number[];
+      won: boolean;
+      moves: { from: string; to: string; key: string }[];
+      actions: { cmd: string; label: string; key: string }[];
+    }
+  | {
+      type: 'pokerTable';
+      cash: boolean;
+      funding: string;
+      rounds: { label: string; amount: number }[];
+      refund?: string;
+      wagers: { amount: number; key: string }[];
+      remark?: { who: string; name: string; line: string };
+      previous?: string;
+      clock: string;
+      setup: boolean;
+      finished: boolean;
+      stage: string;
+      pot: number;
+      seats: {
+        name: string;
+        chips: number;
+        committed: number;
+        net: number;
+        dealer: boolean;
+        folded: boolean;
+        active: boolean;
+        revealed?: string[];
+        count: number;
+        removeKey?: string;
+      }[];
+      viewer: number;
+      sharedDevice: boolean;
+      privacyToken: string;
+      hand: { card: string; selected: boolean; key?: string }[];
+      community: string[];
+      sharedBoard: boolean;
+      status: string;
+      history: string[];
+      actions: { key: string; label: string; command: string; enabled: boolean; reason?: string }[];
+      invites: { label: string; key: string }[];
+      opponentKey?: string;
+      replyKey?: string;
+      contacts: { who: string; name: string; key?: string }[];
+      conversation: { id: number; name: string; said: string; reply?: string }[];
+    }
+  | { type: 'matchRoom'; switchKey?: string }
+  | { type: 'boardGuide'; text: string; seat?: string; progress?: string; progressHint?: string }
   | { type: 'boardChat'; key?: string; minutes: number; resident: string; exchanges: { id: number; said: string; reply?: string }[] }
   | {
       type: 'frame';
@@ -116,6 +174,8 @@ export type PanelBlock =
       columns: number;
       history?: string[];
       opponentKey?: string;
+      control?: 'computer' | 'same-device' | 'guest';
+      autoplay?: { match: string; key?: string; turns: number; minutes: number; level: number };
       exit?: { key: string; label: string; enabled: boolean };
       cells: { label: string; mark: string; side: number }[];
       status: string;

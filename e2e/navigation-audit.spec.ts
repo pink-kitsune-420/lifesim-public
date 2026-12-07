@@ -33,7 +33,7 @@ test('browse every search result and restore focus when returning to the board',
   await menu.getByRole('button', { name: 'Close', exact: true }).click();
   await doOption(page, /Practice checkers solo/);
   const dialog = page.locator('.dialog');
-  const seats = dialog.getByRole('button', { name: 'Other seat…' });
+  const seats = dialog.getByRole('button', { name: 'Invite guest…' });
   await seats.click();
   await dialog.getByRole('button', { name: 'Back to board' }).click();
   await expect(seats).toBeFocused();

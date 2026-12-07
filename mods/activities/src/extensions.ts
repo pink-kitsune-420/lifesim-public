@@ -76,7 +76,10 @@ export function registerExtensions(api: ModApi) {
         if (result.outcome !== null) {
           const end = d.outcomes[result.outcome]!;
           g.narrate(end.label, 'scene', undefined, { tag: 'custom-activity' });
-          if (end.fun) g.addStats(r.participants[0]!, { 'need.fun': end.fun });
+          g.addStats(r.participants[0]!, {
+            'need.fun': end.fun,
+            'attribute.intelligence': next.inputs.length >= 3 && g.content.stats.has('attribute.intelligence') ? 0.04 : 0,
+          });
         }
       } catch (error) {
         g.setFlag(undefined, FLAG, null);

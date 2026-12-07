@@ -27,14 +27,25 @@ function safeValue(field: string, value: unknown) {
   return value;
 }
 
+export const timingLabels = {
+  'timing.board.move': 'Tap to board update',
+  'timing.board.reply': 'Opponent reply',
+  'timing.autosave': 'Autosave',
+} as const;
+type TimingKind = keyof typeof timingLabels;
+
 class PlayObserver {
+  latestTimings = $state<Partial<Record<TimingKind, number>>>({});
+  private visibilityChanges = 0;
   enabled = $state(read('.enabled') === 'yes');
   count = $state(0);
   notice = $state('');
   dialogue = $state.raw<{ by: string; source: string; text: string }[]>([]);
   private rows: string[] = [];
 
-  private rememberLine(row: { kind: string; data?: { type?: string; data?: { line?: { by?: string; source?: string; text?: string } } } }) {
+  private remember(row: { kind: string; data?: { ms?: number; type?: string; data?: { line?: { by?: string; source?: string; text?: string } } } }) {
+    if (Object.hasOwn(timingLabels, row.kind) && typeof row.data?.ms === 'number')
+      this.latestTimings = { ...this.latestTimings, [row.kind]: row.data.ms };
     if (row.kind !== 'event' || row.data?.type !== 'talk.line') return;
     const line = row.data.data?.line;
     if (typeof line?.text === 'string')
@@ -52,7 +63,7 @@ class PlayObserver {
       try {
         const rows: unknown = JSON.parse(saved);
         if (Array.isArray(rows) && rows.every((r, i) => r && r.id === i + 1 && typeof r.kind === 'string')) {
-          rows.forEach((row) => this.rememberLine(row));
+          rows.forEach((row) => this.remember(row));
           this.rows = rows.map((row) => JSON.stringify(row));
           this.count = this.rows.length;
           this.chars = saved.length;
@@ -64,6 +75,7 @@ class PlayObserver {
     if (typeof window !== 'undefined') {
       window.addEventListener('pagehide', () => this.flush());
       document.addEventListener('visibilitychange', () => {
+        this.visibilityChanges++;
         if (document.hidden) this.flush();
       });
     }
@@ -86,7 +98,7 @@ class PlayObserver {
       return;
     }
     this.rows.push(row);
-    if (kind === 'event' && (data as { type?: string })?.type === 'talk.line') this.rememberLine(JSON.parse(row));
+    if (Object.hasOwn(timingLabels, kind) || (kind === 'event' && (data as { type?: string })?.type === 'talk.line')) this.remember(JSON.parse(row));
     this.chars += row.length + 2;
     this.count = id;
     this.timer ??= setTimeout(() => this.flush(), 250);
@@ -133,6 +145,17 @@ class PlayObserver {
     if (off) this.release.push(off);
   }
 
+  /** Discard spans crossing a hidden tab, a changed life or a different recording. */
+  timing(game: Game | null) {
+    if (!this.enabled || !game || this.game !== game || document.hidden) return;
+    const epoch = this.generation,
+      visibility = this.visibilityChanges;
+    return (kind: TimingKind, start: number, end = performance.now()) => {
+      if (this.enabled && epoch === this.generation && visibility === this.visibilityChanges && !document.hidden)
+        this.record(kind, { ms: Math.max(0, Math.round((end - start) * 10) / 10) });
+    };
+  }
+
   action(game: Game, key: string, input: string | undefined, invited: boolean | undefined, automatic: boolean) {
     if (!this.enabled || game !== this.game) return;
     const epoch = this.generation;
@@ -148,6 +171,7 @@ class PlayObserver {
     this.flush();
     this.rows = [];
     this.dialogue = [];
+    this.latestTimings = {};
     this.count = 0;
     this.chars = 0;
     this.notice = '';

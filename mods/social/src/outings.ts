@@ -3,7 +3,7 @@
 // cost or give different things, and they move the odds of how it goes (asking about their day helps most when
 // they're low; teasing makes a good evening great and a so-so one bad; advice lands only with someone who trusts you).
 
-import { BOARD_SETUP_MINUTES, startCheckers } from '@lifesim/mod-activities';
+import { boardTiming, startCheckers } from '@lifesim/mod-activities';
 import { romanceAllowed, type Game, type Id } from '@lifesim/engine';
 import { impression, MONEY, voiceOf, addStatsPaying } from '@lifesim/mod-core-life';
 import type { StoryChoice, StoryCtx, StoryletDef } from '@lifesim/mod-story';
@@ -213,23 +213,27 @@ const checkers: StoryChoice = {
   start: bookBreak,
   available: together,
   choose: (c) => {
-    c.game.addStats(me(c), { 'need.fun': 4, 'need.social': 2 });
+    c.game.addStats(me(c), {
+      'need.fun': 4,
+      'need.social': 2,
+      'attribute.intelligence': 0.04,
+      'skill.checkers': c.game.content.stats.has('skill.checkers') ? 0.25 : 0,
+    });
     return { next: 'board', vars: { activity: 'game' } };
   },
 };
-const playBoard: StoryChoice = {
+export const cafeBoardChoice = {
   id: 'play-board',
   label: 'Play the board · free',
-  minutes: BOARD_SETUP_MINUTES,
+  minutes: boardTiming.checkers.setupMinutes,
   available: (c) => c.game.content.actions.has('activities.checkers') && together(c),
   start: bookBreak,
   choose: (c) => {
     startCheckers(c.game, npc(c));
     return {};
   },
-};
-const boardPolicy =
-  'The quick game takes five minutes. At the board, setup takes two minutes and each round takes one more minute. Take your time choosing a move.';
+} satisfies StoryChoice;
+const boardPolicy = `The quick game takes ${checkerBreak.minutes} min. Allow ${boardTiming.checkers.label} at the board. Take your time choosing a move.`;
 const returnToDay: StoryChoice = { id: 'leave', label: 'Get back to your day', fallback: true, choose: () => ({}) };
 export const CAFE_BREAK: StoryletDef = {
   id: 'social.cafe-break',
@@ -257,16 +261,16 @@ export const CAFE_BREAK: StoryletDef = {
           },
         },
         checkers,
-        playBoard,
+        cafeBoardChoice,
         returnToDay,
       ],
     },
-    invitation: { text: boardPolicy, choices: [playBoard, checkers, returnToDay] },
+    invitation: { text: boardPolicy, choices: [cafeBoardChoice, checkers, returnToDay] },
     cups: {
       text: (c) =>
         'The cups warm your hands. {Name} sets a small checkerboard beside the saucers.' +
         (c.game.content.actions.has('activities.checkers') ? ' ' + boardPolicy : ''),
-      choices: [checkers, playBoard, returnToDay],
+      choices: [checkers, cafeBoardChoice, returnToDay],
     },
     board: { text: 'A red checker hops across the board. {Name} waits to see your next move.', choices: [returnToDay] },
   },

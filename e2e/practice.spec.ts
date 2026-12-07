@@ -1,12 +1,19 @@
 import { doOption, expect, openView, test } from './fixtures';
 
 for (const game of ['checkers', 'chess']) {
-  test('practice ' + game + ' offline, reopen and find the earned skill', async ({ page, fake }) => {
+  test('practice ' + game + ' offline, reopen and find the earned skill', async ({ page, fake }, testInfo) => {
     fake.down = true;
     // Keep random resident visits from changing the navigation between practice and Skills.
     await page.addInitScript(() => (Math.random = () => 5.5 / 2 ** 32));
     await page.goto('/');
     await page.getByRole('button', { name: game === 'chess' ? 'Start at Bean & Bloom' : 'Start with defaults' }).click();
+    if (game === 'checkers') {
+      await doOption(page, /Walk to Corner Market/);
+      await doOption(page, /Buy chess and checkers set/);
+      await doOption(page, /Buy groceries/i);
+      await doOption(page, /Walk to Your flat/);
+      await doOption(page, /Cook a meal/);
+    }
     await doOption(page, new RegExp('Practice ' + game + ' solo'));
     const dialog = page.locator('.dialog');
     const board = dialog.getByRole('group', { name: 'Game board' });
@@ -26,7 +33,27 @@ for (const game of ['checkers', 'chess']) {
       if (i === 0) {
         await page.reload();
         await page.getByRole('button', { name: 'Resume solo ' + game }).click();
-        await expect(dialog).toContainText('1/3 turns');
+        const skill = dialog.getByRole('button', { name: /skill · level/i });
+        const hint = dialog.getByRole('tooltip');
+        await expect(skill).toHaveAttribute('aria-expanded', 'false');
+        await expect(hint).toBeHidden();
+        if (testInfo.project.use.hasTouch) {
+          await skill.tap();
+          await expect(hint).toContainText('Practice turns: 1/3');
+          await skill.tap();
+          await expect(hint).toBeHidden();
+        } else {
+          await skill.hover();
+          await expect(hint).toContainText('Practice turns: 1/3');
+          await hint.hover();
+          await expect(hint).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(hint).toBeHidden();
+          await skill.focus();
+          await expect(hint).toBeVisible();
+          await skill.press('Tab');
+          await expect(hint).toBeHidden();
+        }
       }
       if (await dialog.getByText(/\+1 this game/).count()) break;
     }
@@ -35,6 +62,57 @@ for (const game of ['checkers', 'chess']) {
     await expect(dialog).toHaveCount(0);
     await openView(page, 'me');
     const title = game[0]!.toUpperCase() + game.slice(1);
-    await expect(page.getByRole('region', { name: 'You', exact: true }).locator('li').filter({ hasText: title }).getByTitle('1 / 100')).toBeVisible();
+    const skills = page.getByRole('region', { name: 'Skills', exact: true });
+    await expect(skills.getByRole('heading', { name: 'Board games' })).toBeVisible();
+    if (game === 'checkers') {
+      await expect(skills.getByRole('list', { name: 'Everyday life' }).getByText('Cooking', { exact: false })).toBeVisible();
+      const headings = await skills.getByRole('heading', { level: 4 }).allTextContents();
+      expect(headings).toEqual([...headings].sort((a, b) => a.localeCompare(b)));
+    }
+    const boardGames = skills.getByRole('list', { name: 'Board games' });
+    const row = boardGames.getByRole('listitem').filter({ hasText: title });
+    await expect(row.getByTitle('1 / 100')).toBeVisible();
+    await row.locator('summary').click();
+    await expect(row.getByText(/Builds Board strategy/)).toBeVisible();
+    const shared = skills.getByRole('list', { name: 'Shared skills in Board games', exact: true });
+    await expect(shared).toBeHidden();
+    await skills.locator('summary[aria-label="Shared skills in Board games"]').click();
+    await expect(shared.getByText(/^Board strategy/)).toBeVisible();
+    await expect(shared.getByText(/^Piece positioning/)).toBeVisible();
+    await expect(shared.locator('summary').filter({ hasText: title })).toHaveCount(0);
+    await expect(skills.getByRole('heading', { name: 'Card games' })).toHaveCount(0);
   });
 }
+
+test('skip five checkers rounds, take over and keep the clock and skill credit', async ({ page, fake }) => {
+  fake.down = true;
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
+  const shelf = page.locator('details.local-games');
+  await shelf.getByText('Table games', { exact: true }).click();
+  await shelf.getByRole('button', { name: /Practice checkers solo/i }).click();
+  const d = page.getByRole('dialog');
+  const read = () =>
+    page.evaluate(() => {
+      const g = (window as any).lifesim.session.game,
+        m = g.world.flags['activities.match'];
+      return { time: g.world.time, moves: m.moves.length, turns: m.playerTurns ?? 0, skill: g.stat('player', 'skill.checkers') };
+    });
+  const before = await read();
+  await d.getByRole('button', { name: 'Autoplay', exact: true }).click();
+  await d.getByRole('button', { name: 'Take over' }).click();
+  expect(await read()).toEqual(before);
+  await d.getByRole('button', { name: 'Skip 5 rounds' }).click();
+  await expect(d.getByRole('button', { name: 'Take over' })).toBeVisible();
+  await expect(d.getByRole('button', { name: 'Autoplay', exact: true })).toBeVisible({ timeout: 15000 });
+  const after = await read();
+  expect(after).toMatchObject({ time: before.time + 5, turns: 5, skill: 0.5 });
+  await d.getByRole('button', { name: 'Autoplay', exact: true }).click();
+  await expect.poll(async () => (await read()).turns).toBe(6);
+  await d.getByRole('button', { name: 'Take over' }).click();
+  await page.evaluate(() => (window as any).lifesim.session.save());
+  await page.reload();
+  await page.getByRole('button', { name: 'Resume solo checkers' }).click();
+  await expect(d.getByRole('button', { name: 'Autoplay', exact: true })).toBeVisible();
+  expect(await read()).toMatchObject({ time: before.time + 6, turns: 6, skill: 1 });
+});

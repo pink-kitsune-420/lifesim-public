@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@lifesim/engine": "*",
+    "@lifesim/mod-core-life": "*",
     "chess.js": "1.4.0"
   },
   "license": "MIT"

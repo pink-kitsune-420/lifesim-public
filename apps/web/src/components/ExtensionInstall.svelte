@@ -41,7 +41,7 @@
     <p>{draft.description}</p>
     <p>
       Permissions requested: read and update its own match registers, and return one declared outcome with up to five fun. Each input can execute up
-      to 512 instructions.
+      to 512 instructions. LifeSim also awards a little Intelligence for completing an activity after three or more inputs.
     </p>
     <button type="button" onclick={install}>Install and enable this extension</button>
     <button type="button" onclick={() => (draft = null)}>Cancel</button>

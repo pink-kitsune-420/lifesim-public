@@ -32,7 +32,7 @@ test('a guest captures, disconnects, rejoins, retries and finishes the same matc
       g.setFlag(undefined, 'activities.match', { ...m, position: { ...m.position, board: cells.join('') } });
       s.version++;
     });
-    await dlg.getByRole('button', { name: 'Other seat…' }).click();
+    await dlg.getByRole('button', { name: 'Invite guest…' }).click();
     await dlg.getByLabel('Private relay address').fill(relay);
     await dlg.getByRole('button', { name: 'Create private invitation' }).click();
     const url = await dlg.getByLabel('Guest invitation').inputValue();

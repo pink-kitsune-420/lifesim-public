@@ -10,6 +10,8 @@ it('runs two alternating operators, restores registers and pays a bounded result
     mod = extensionMod(d),
     content = loadMods([...BUNDLED_MODS, mod], [...DEFAULT_MODS, mod.id]).content;
   let g = Game.create(content, 'city.cafe-visit', { seed: 1, player: { name: 'Alex', pronouns: 'they', age: 24 } });
+  const intelligence = g.stat('player', 'attribute.intelligence');
+  const fun = g.stat('player', 'need.fun');
   expect(g.perform(d.id + '.start||').ok).toBe(true);
   for (const i of [0, 0, 0, 0, 1]) {
     const key = g.options('player', { action: 'activities.extension-input' }).find((o) => o.variant?.startsWith('input-' + i + '-'))!.key;
@@ -17,6 +19,8 @@ it('runs two alternating operators, restores registers and pays a bounded result
     expect(g.perform(key).ok).toBe(false);
     g = Game.load(content, g.save()).game;
   }
+  expect(g.stat('player', 'attribute.intelligence')).toBeCloseTo(intelligence + 0.04);
+  expect(g.stat('player', 'need.fun')).toBeCloseTo(fun + d.outcomes[0]!.fun);
   expect(g.world.flags['activities.extension']).toMatchObject({ registers: [2, 2, 0], outcome: 0 });
   expect(Game.replay(loadMods(BUNDLED_MODS, DEFAULT_MODS).content, g.log).world).toEqual(g.world);
 });

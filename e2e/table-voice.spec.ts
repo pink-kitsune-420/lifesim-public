@@ -68,10 +68,12 @@ test('talk at the table while playing and reopen the conversation and moves', as
   const landscape = (await grid.boundingBox())!;
   expect(landscape.height).toBeLessThan(300);
   expect(await board.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
-  await board.getByRole('button', { name: 'Other seat…' }).click();
-  await board.getByRole('button', { name: 'Play same-device turns' }).click();
+  await board.getByRole('button', { name: 'Same device', exact: true }).click();
   await expect(input).toHaveCount(0);
   await expect(board.getByText('Only with pencils.', { exact: true })).toHaveCount(0);
+  await board.getByRole('button', { name: 'Computer', exact: true }).click();
+  await expect(input).toBeVisible();
+  await expect(board.getByText('Only with pencils.', { exact: true })).toBeVisible();
 });
 test('a player can send a personal question offline with the phone keyboard open', async ({ page, fake }) => {
   fake.down = true;
@@ -136,8 +138,7 @@ test('a slow resident falls back while the board stays playable and a changed se
   expect(opening).not.toBe('I needed a minute off my feet.');
   await ask(page);
   await expect(line).toHaveCount(0);
-  await board.getByRole('button', { name: 'Other seat…' }).click();
-  await board.getByRole('button', { name: 'Play same-device turns' }).click();
+  await board.getByRole('button', { name: 'Same device', exact: true }).click();
   // Let both the old provider reply and the fallback deadline expire.
   await page.waitForTimeout(5400);
   await expect(board.locator('.lines')).toHaveCount(0);

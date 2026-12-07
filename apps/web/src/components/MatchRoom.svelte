@@ -2,6 +2,7 @@
   import { onMount, tick as afterRender } from 'svelte';
   import { matchOf, matchView, setMatchSeats, acceptSeatMove } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
+  let { switchKey }: { switchKey?: string } = $props();
   const g = session.game!;
   const key = 'lifesim.room.' + session.slotId + '.' + matchOf(g)!.id;
   let relay = $state(document.querySelector<HTMLMetaElement>('meta[name="lifesim-match-relay"]')?.content ?? '');
@@ -105,7 +106,8 @@
     };
   });
   async function openRoom() {
-    if (busy || !match) return;
+    if (busy || !match || session.takenOver) return;
+    const matchId = match.id;
     busy = true;
     try {
       const url = new URL(relay);
@@ -121,7 +123,10 @@
       const out = await response.json();
       if (!response.ok) throw Error(out.error);
       const h = { ...out, url: url.origin };
-      setMatchSeats(g, h.id);
+      if (!alive || session.takenOver || matchOf(g)?.id !== matchId || !setMatchSeats(g, h.id)) {
+        await api(h, 'close', {}).catch(() => {});
+        return;
+      }
       host = h;
       localStorage.setItem(key, JSON.stringify(h));
       session.version++;
@@ -134,26 +139,50 @@
     }
   }
   async function reclaim() {
+    if (busy || session.takenOver || !setMatchSeats(g, null)) return;
+    busy = true;
     const h = host;
-    if (h) {
-      await api(h, 'close', {}).catch(() => {});
-      localStorage.removeItem(key);
-      host = null;
-    }
-    setMatchSeats(g, null);
+    host = null;
+    localStorage.removeItem(key);
     session.version++;
-    await session.save();
-    status = 'Same-device turns. Pass the board after each turn.';
+    try {
+      await Promise.all([session.retryDialogSave(), h && api(h, 'close', {}).catch(() => {})]);
+      status = '';
+      await toggleSeats(false);
+    } finally {
+      busy = false;
+    }
   }
 </script>
 
 {#if match}<div class="panel-controls">
-    {#if !opened && !match.outcome}<button bind:this={seatToggle} aria-expanded="false" onclick={() => toggleSeats(true)}>Other seat…</button>{/if}
+    {#if !match.outcome}
+      <div class="seat-bar">
+        {#if !match.room}
+          <div class="control" role="group" aria-label="Black seat control">
+            <span>Black seat</span>
+            {#each [{ label: 'Computer', active: !match.local }, { label: 'Same device', active: !!match.local }] as choice}
+              <button
+                type="button"
+                aria-pressed={choice.active}
+                disabled={busy || session.takenOver || !switchKey}
+                onclick={() => {
+                  if (!choice.active && switchKey) void session.perform(switchKey);
+                }}
+              >
+                {choice.label}
+              </button>
+            {/each}
+          </div>
+        {:else}<strong>Guest plays black</strong>{/if}
+        {#if !opened}<button class="invite" bind:this={seatToggle} aria-expanded="false" onclick={() => toggleSeats(true)}>
+            {match.room ? 'Manage invitation' : 'Invite guest…'}
+          </button>{/if}
+      </div>
+    {/if}
     {#if opened}<section class="seats" aria-label="Play with someone">
         <header><strong>Play with someone</strong><button bind:this={backButton} onclick={() => toggleSeats(false)}>Back to board</button></header>
-        {#if !match.outcome}<button disabled={busy} onclick={reclaim}>
-            {host || match.room ? 'Close room and take back seat' : 'Play same-device turns'}
-          </button>{/if}
+        {#if match.room && !match.outcome}<button disabled={busy || session.takenOver} onclick={reclaim}>Close room and take back seat</button>{/if}
         {#if host}
           {#each [['Guest invitation', invitation], ['Watch only', host.url + '/#room=' + host.id + '&watch=' + host.watch]] as [label, url] (label)}
             <div class="share">
@@ -165,7 +194,7 @@
           {/each}
           {#if copied}<p role="status">{copied}</p>{/if}
           <p>Keep this life open. Reopen the same life to reconnect as host.</p>
-        {:else if !match.outcome}
+        {:else if !match.outcome && !match.room}
           <label>Private relay address<input type="url" bind:value={relay} placeholder="https://…" /></label>
           {#if !relay}<p class="muted">Enter the relay address to invite someone on another device.</p>{/if}
           <button disabled={busy || !relay} onclick={openRoom}>Create private invitation</button>
@@ -176,6 +205,29 @@
   </div>{/if}
 
 <style>
+  .seat-bar,
+  .control {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .seat-bar {
+    justify-content: space-between;
+  }
+  .control span {
+    font-size: var(--t-sm);
+    margin-inline-end: 0.25rem;
+  }
+  .control button,
+  .invite {
+    min-height: 2.75rem;
+  }
+  .control button[aria-pressed='true'] {
+    border-color: var(--sodium);
+    box-shadow: inset 0 -2px var(--sodium);
+    color: var(--sodium);
+  }
   .muted {
     color: var(--muted);
     font-size: var(--t-sm);

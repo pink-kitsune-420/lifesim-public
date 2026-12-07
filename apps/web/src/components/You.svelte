@@ -1,6 +1,6 @@
 <script lang="ts">
   import { visibleNeeds } from '../lib/needs';
-  import { fmtDuration, SLOTS } from '@lifesim/engine';
+  import { fmtDuration, skillLevel, SLOTS } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
@@ -12,9 +12,31 @@
     const needs = visibleNeeds(g, session.needSamples);
     const skills = stats
       .filter((s) => s.kind === 'skill' && !s.hidden)
-      .map((s) => ({ label: s.label, value: g.stat(me.id, s.id) }))
+      .map((s) => {
+        const value = g.stat(me.id, s.id);
+        const parent = s.skill?.parent && g.content.stats.get(s.skill.parent)?.label;
+        return {
+          id: s.id,
+          label: s.label,
+          value,
+          category: s.skill?.category?.trim() || 'General',
+          shared: s.skill?.shared,
+          parent,
+          ...skillLevel(s, value),
+        };
+      })
       .filter((s) => s.value > 0)
-      .sort((a, b) => b.value - a.value);
+      .sort((a, b) => b.level - a.level || b.fraction - a.fraction || a.label.localeCompare(b.label));
+    const categories = new Map<string, { main: typeof skills; shared: typeof skills }>();
+    for (const skill of skills) {
+      let group = categories.get(skill.category);
+      if (!group) {
+        group = { main: [], shared: [] };
+        categories.set(skill.category, group);
+      }
+      (skill.shared ? group.shared : group.main).push(skill);
+    }
+    const skillGroups = [...categories].sort(([a], [b]) => a.localeCompare(b));
     const conditions = Object.entries(me.conditions)
       .filter(([, until]) => until > g.world.time)
       .map(([id, until]) => ({ def: g.content.conditions.get(id), left: until - g.world.time, id }));
@@ -28,7 +50,7 @@
         return { id: d.id, label: d.label, value, word: d.describe!(value) };
       });
     const panels = g.panels(SLOTS.you, { viewer: me.id });
-    return { name: me.name, needs, skills, conditions, items, moods, panels };
+    return { name: me.name, needs, skillGroups, conditions, items, moods, panels };
   });
 
   const level = (n: number) => (n < 15 ? 'crit' : n < 35 ? 'low' : 'ok');
@@ -84,18 +106,73 @@
   </section>
 {/if}
 
-{#if v.skills.length}
-  <section>
+{#if v.skillGroups.length}
+  <section class="skills" aria-label="Skills">
     <h3 class="col-heading">Skills</h3>
-    <ul class="plain skills">
-      {#each v.skills as s (s.label)}
-        <li><span>{s.label}</span> <span class="lvl" title="{Math.round(s.value)} / 100">level {Math.floor(s.value / 10)}</span></li>
-      {/each}
-    </ul>
+    {#each v.skillGroups as [category, group] (category)}
+      <div class="skill-group">
+        <h4>{category}</h4>
+        {#snippet skillList(rows: typeof group.main, label: string)}
+          <ul class="plain" aria-label={label}>
+            {#each rows as s (s.id)}
+              <li>
+                <details>
+                  <summary>{s.label} <span class="lvl" title={s.value + ' / 100'}>Level {s.level} · {s.rank}</span></summary>
+                  <p>
+                    {s.parent ? 'Builds ' + s.parent + '. ' : ''}{s.next === undefined
+                      ? 'Highest level reached.'
+                      : s.value + ' / ' + s.next + ' practice points toward level ' + (s.level + 1) + '.'}
+                  </p>
+                </details>
+              </li>
+            {/each}
+          </ul>
+        {/snippet}
+        {#if group.main.length}{@render skillList(group.main, category)}{/if}
+        {#if group.shared.length}
+          <details class="shared-skills">
+            <summary aria-label={'Shared skills in ' + category}>Shared skills</summary>
+            {@render skillList(group.shared, 'Shared skills in ' + category)}
+          </details>
+        {/if}
+      </div>
+    {/each}
   </section>
 {/if}
 
 <style>
+  .skill-group + .skill-group {
+    margin-top: 0.85rem;
+  }
+  .skill-group h4 {
+    margin: 0 0 0.25rem;
+    padding-bottom: 0.3rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--t-sm);
+  }
+  .shared-skills > summary {
+    color: var(--muted);
+  }
+  .shared-skills > ul {
+    margin-inline-start: 0.4rem;
+    border-inline-start: 1px solid var(--line);
+    padding-inline-start: 0.8rem;
+  }
+  .skills summary {
+    cursor: pointer;
+    padding-block: 0.25rem;
+  }
+  @media (pointer: coarse) {
+    .skills summary {
+      min-height: 2.75rem;
+      padding-block: 0.65rem;
+    }
+  }
+  .skills details p {
+    font-size: var(--t-sm);
+    margin: 0.25rem 0 0.5rem;
+  }
   .word {
     grid-column: 2 / -1;
     font-size: var(--t-xs);
@@ -192,10 +269,6 @@
     font-size: var(--t-sm);
     display: grid;
     gap: 0.2rem;
-  }
-  .skills li {
-    display: flex;
-    justify-content: space-between;
   }
   .lvl {
     color: var(--muted);

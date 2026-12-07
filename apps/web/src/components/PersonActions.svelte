@@ -9,9 +9,17 @@
   const priority = (leaf: ActLeaf) =>
     ({ 'talk.start': 0, 'social.introduce': 1, 'social.chat': 2, 'social.cafe-break': 3 })[leaf.option.actionId] ?? 4;
   const listed = $derived(leavesOf(branch).map(({ leaf }) => leaf));
+  const boards = $derived(
+    activities.flatMap((a) => {
+      const shortcut = a.boardShortcut;
+      if (!shortcut || !a.companions.some((c) => c.who === branch.who)) return [];
+      const option = options.find((o) => o.actionId === shortcut.action && o.target === branch.who);
+      return option ? [{ label: shortcut.label, option }] : [];
+    }),
+  );
   const quick = $derived(
     listed
-      .filter((l) => l.option.enabled)
+      .filter((l) => l.option.enabled && !boards.some((b) => b.option.key === l.option.key))
       .sort((a, b) => priority(a) - priority(b))
       .slice(0, 3),
   );
@@ -39,7 +47,16 @@
 </script>
 
 <div class="person-actions">
-  {#if !expanded}<ul>
+  {#if !expanded}
+    {#if boards.length}
+      <section aria-label="Play a table game">
+        <h3>Play a table game</h3>
+        <div class="boards">
+          {#each boards as b (b.option.key)}<OptionRow option={b.option} label={b.label} pinning={false} />{/each}
+        </div>
+      </section>
+    {/if}
+    <ul>
       {#each quick as leaf (leaf.option.key)}<li><OptionRow option={leaf.option} label={leaf.label} note={leaf.note} /></li>{/each}
     </ul>
     {#if shared.length}
@@ -74,6 +91,16 @@
 </div>
 
 <style>
+  .boards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+    gap: 0.4rem;
+    margin-bottom: 0.55rem;
+  }
+  h3 {
+    margin: 0 0 0.35rem;
+    font-size: var(--t-sm);
+  }
   ul {
     list-style: none;
     margin: 0;

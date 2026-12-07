@@ -148,8 +148,7 @@ test('the resident talks across the board and answers a question without moving'
   await page.reload();
   await page.getByRole('button', { name: /^Resume checkers with .*barista/i }).click();
   await expect(line).toHaveText(reply);
-  await d.getByRole('button', { name: 'Other seat…' }).click();
-  await d.getByRole('button', { name: 'Play same-device turns' }).click();
+  await d.getByRole('button', { name: 'Same device', exact: true }).click();
   await expect(d.locator('.lines')).toHaveCount(0);
 });
 test('an interrupted desktop drag keeps the last applied position', async ({ page }) => {

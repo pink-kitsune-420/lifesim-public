@@ -261,7 +261,8 @@ export const city: ModDefinition = {
   tags: ['setting', 'modern', 'realistic'],
   setup(api) {
     if (api.isLoaded('scenes')) api.registry<ArtBible>('art-bibles').add(ART_BIBLE);
-    for (const s of SKILLS) api.stat({ id: s.id, label: s.label, kind: 'skill', min: 0, max: 100, initial: 0, format: 'level' });
+    for (const s of SKILLS)
+      api.stat({ id: s.id, label: s.label, kind: 'skill', skill: { category: 'Professional' }, min: 0, max: 100, initial: 0, format: 'level' });
     for (const item of ITEMS) api.item(item);
     for (const [id, variants] of Object.entries(SERVED_TEXT)) api.text(`served.${id}`, variants);
     const voiceSheets = api.registry<VoiceSheet>('voices');

@@ -23,7 +23,7 @@ test('save a café double jump, reopen the life, finish it and hear the resident
     .getByRole('button', { name: /barista/i })
     .click();
   const dlg = page.locator('.dialog');
-  await expect(dlg).toContainText('each round takes one more minute');
+  await expect(dlg).toContainText('2 min to start + 1 min/round');
   await expect(dlg.getByRole('button', { name: /Quick game.*5 min/ })).toBeVisible();
   await dlg.getByRole('button', { name: /Play the board.*2 min/ }).press('Enter');
   await expect(dlg.getByRole('group', { name: 'Game board' })).toBeVisible();
