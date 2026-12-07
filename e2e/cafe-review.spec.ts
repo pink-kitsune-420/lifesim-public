@@ -38,7 +38,7 @@ test('a saved next-day café conversation can become a rematch', async ({ page, 
   const board = page.getByRole('dialog', { name: /Chess with/i });
   await board.getByRole('button', { name: /^e2 · White pawn/ }).click();
   await board.getByRole('button', { name: /^e4 · Empty/ }).click();
-  await expect(board.getByRole('button', { name: 'Ask about that move' })).toBeVisible();
+  await expect(board.getByRole('button', { name: 'Why that move?' })).toBeVisible();
   await board.getByRole('button', { name: 'Resign and leave' }).click();
   await expect(board).toHaveCount(0);
   await page.evaluate(async () => {
@@ -77,9 +77,9 @@ test('a suspended computer turn resumes exactly once', async ({ page, context, f
   await lifecycle.send('Page.setWebLifecycleState', { state: 'frozen' });
   await new Promise((resolve) => setTimeout(resolve, 1400));
   await lifecycle.send('Page.setWebLifecycleState', { state: 'active' });
-  await expect(board.getByRole('button', { name: 'Ask about that move' })).toBeVisible();
+  await expect(board.getByRole('button', { name: 'Why that move?' })).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: /Resume chess/ }).click();
-  await expect(board.getByRole('button', { name: 'Ask about that move' })).toBeVisible();
+  await expect(board.getByRole('button', { name: 'Why that move?' })).toBeVisible();
   expect(await page.evaluate(() => (window as any).lifesim.session.game.world.flags['activities.match'].moves.length)).toBe(2);
 });

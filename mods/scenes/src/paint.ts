@@ -59,6 +59,12 @@ export function painting(placeId: string, band: Band, sky: Sky, kind?: string): 
           timber +
           '"/><path d="M27 105h8v41h-8zm216 13h8v42h-8z" fill="#563f36"/>';
   }
+  if (kind === 'quay')
+    landscape +=
+      '<g stroke="#9c7956" stroke-width="3"><path fill="#30464a" d="M46 104h27v29H46zm1 29-3 10m27-10 3 10"/><path stroke="#e5ddca" stroke-width="1" d="M50 110h18m-18 4h15m-15 4h17"/></g>';
+  if (kind === 'yard')
+    landscape =
+      '<path fill="#727e78" d="M0 108h320v92H0z"/><path fill="#774c39" d="M0 102V63l41-28 43 29v38z"/><path fill="#365459" d="M65 82q100 22 205-18l-24 45q-84 38-155 3z"/><path fill="#a6764c" d="M66 83q110 22 203-17l-3 7q-97 37-193 18z"/><path fill="#503e34" d="M110 145l14-28h7l10 28h-6l-9-17-9 17zm86 0 10-29h7l15 29h-7l-11-18-7 18z"/><path stroke="#c4975b" stroke-width="5" fill="none" d="M215 83V27h78v86m-14-86v32"/>';
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">` +
     `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${low}"/></linearGradient></defs>` +
@@ -81,14 +87,23 @@ export function indoorPainting(kind: string, band: Band, sky: Sky): string {
       ['#915841', '#547969', '#b88d54'][i % 3] +
       '"/>',
   ).join('');
+  const landmarks: Record<string, string> = {
+    market:
+      '<path fill="#426c72" d="M0 15h320v14H0z"/><path stroke="#5d5147" fill="none" d="M210 28v19m-18 15 18-15 18 15"/><path fill="#bac4bd" d="M187 62h47q-24 22-47 0z"/><g fill="#99734c" stroke="#584639" stroke-width="3"><path d="M38 83h64v30H38zm69 8h57v28h-57zm-57-37h47v27H50z"/></g><path stroke="#ddd0a9" d="M43 94h54m16 9h45m-103-38h36"/>',
+    cottage:
+      '<path fill="#716b62" d="M14 88h69V55H67V20H52v35H30z"/><path fill="#3b3735" d="M31 87V69q15-18 31 0v18z"/><path fill="#cf985c" d="M41 84q1-16 8-14l3 6 4-5 1 13z"/><path fill="#456774" d="M178 95q45-14 88-3l17 10-98 12z"/><path fill="#bea482" d="M185 111h4v14h-4zm80-8h5v16h-5z"/>',
+    shop: '<g fill="#896947"><path d="M180 45h108v6H180zm0 26h108v6H180zm0 26h108v6H180z"/></g><path fill="#667d62" d="M185 33h13v12h-13zm22 0h14v12h-14zm33 23h19v15h-19z"/><path fill="#b58356" d="M232 27h10v18h-10zm-46 56h24v14h-24z"/>',
+    bank: '<path fill="#795c46" d="M30 83h256v33H30z"/><path stroke="#968872" stroke-width="3" fill="#adbdba" d="M41 83V44h65v39zm85 0V44h65v39zm85 0V44h65v39z"/>',
+  };
   const fixture =
-    kind === 'library'
+    landmarks[kind] ??
+    (kind === 'library'
       ? '<path fill="#624734" d="M167 28h119v99H167z"/>' + shelves + '<path stroke="#c7a77e" d="M169 79h115m-115 28h115"/>'
       : kind === 'cafe'
         ? '<path fill="#79553d" d="M26 87h130v47H26z"/><path stroke="#d7b58a" stroke-width="5" d="M22 85h138"/><path fill="#58765a" d="M91 85q-18-40 1-27 8-28 13-10 17-17 4 34z"/><path fill="#775842" d="M185 96h41v5h-41zm3 5h3v27h-3zm31 0h3v27h-3z"/>'
         : kind === 'home'
           ? '<path fill="#485b65" d="M125 101l101-8 51 18-100 20z"/><path fill="#c4b49b" d="M125 97l100-10 52 18-99 18z"/><path fill="#a47750" d="M55 87h30v30H55zm17-20h26v20H72z"/>'
-          : '<path fill="#725847" d="M60 88h118v8H60zm6 8h6v35h-6zm100 0h6v35h-6z"/>';
+          : '<path fill="#725847" d="M60 88h118v8H60zm6 8h6v35h-6zm100 0h6v35h-6z"/>');
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 145"><rect width="320" height="145" fill="' +
     (night ? '#605953' : '#cbbda6') +

@@ -5,6 +5,8 @@
 import { MONEY, routineSpot, pay } from '@lifesim/mod-core-life';
 import {
   dayOf,
+  SLOTS,
+  fmtDateTime,
   fmtClock,
   minuteOfDay,
   MINUTES_PER_DAY,
@@ -201,6 +203,22 @@ function settle(game: Game, p: Pledge, status: 'kept' | 'broken'): void {
 }
 
 export function registerPromises(api: ModApi): void {
+  api.panel({
+    id: 'social.next-pledge',
+    slot: SLOTS.commitments,
+    render(g, { viewer }) {
+      const p = promisesOf(g, viewer)
+        .filter((p) => p.by === viewer)
+        .sort((a, b) => (a.at ?? a.due) - (b.at ?? b.due))[0];
+      if (!p) return null;
+      const at = p.at ?? p.due;
+      return {
+        title: 'Next commitment',
+        dueAt: at,
+        blocks: [{ type: 'text', text: fmtDateTime(at) + ' · ' + describePledge(g, p, 'you', g.displayName(viewer, p.to)) }],
+      };
+    },
+  });
   api.event<{ promise: Pledge }>({
     id: 'promise.make',
     reduce(world, d) {

@@ -1,9 +1,9 @@
+import { actionView } from './shortcuts';
 import { observer } from './observer.svelte';
 import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
-import { BUNDLED_MODS, DEFAULT_MODS, MENU_ORDER, migratePictures, packToMod, providerFor, readPackBytes } from '@lifesim/bundled';
+import { BUNDLED_MODS, DEFAULT_MODS, migratePictures, packToMod, providerFor, readPackBytes } from '@lifesim/bundled';
 import {
   SLOTS,
-  buildTree,
   checkSetting,
   leavesOf,
   Game,
@@ -435,7 +435,7 @@ export const session = new Session();
   tree: () => {
     const g = session.game;
     if (!g) return [];
-    return leavesOf(buildTree(g, g.options(), MENU_ORDER)).map((f) => ({
+    return leavesOf(actionView(g, [], 'dock').tree).map((f) => ({
       label: f.leaf.label,
       full: f.leaf.option.label,
       enabled: f.leaf.option.enabled,

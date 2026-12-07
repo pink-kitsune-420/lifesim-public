@@ -352,6 +352,7 @@ export const social: ModDefinition = {
     // ---- introduce yourself ----
     api.action({
       id: 'social.introduce',
+      benefits: () => ({ 'need.social': 4 }),
       label: (ctx) => `Introduce yourself to ${ctx.game.displayName(ctx.actor.id, ctx.target!.id)}`,
       category: 'Social',
       target: 'character',
@@ -407,6 +408,7 @@ export const social: ModDefinition = {
     // ---- small talk ----
     api.action({
       id: 'social.chat',
+      benefits: () => ({ 'need.social': 5 }),
       label: (ctx) => `Make small talk with ${ctx.game.displayName(ctx.actor.id, ctx.target!.id)}`,
       category: 'Social',
       target: 'character',
@@ -685,6 +687,7 @@ export const social: ModDefinition = {
 
     api.action({
       id: 'social.text',
+      benefits: () => ({ 'need.social': 2 }),
       label: 'Text',
       category: 'Phone',
       variants(ctx) {

@@ -14,7 +14,7 @@ async function openLibrary(page: import('@playwright/test').Page) {
 }
 async function chooseGame(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: 'All actions…', exact: true }).click();
-  await page.getByRole('searchbox').fill('Library Lines');
+  await page.locator('.pop').getByRole('button', { name: 'Games', exact: true }).click();
   await page
     .locator('.pop')
     .getByRole('button', { name: /^Library Lines…/ })

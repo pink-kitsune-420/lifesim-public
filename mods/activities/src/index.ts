@@ -10,6 +10,7 @@ import {
   type Panel,
   type PanelBlock,
 } from '@lifesim/engine';
+import { rematchGreeting, learnResidentName, rememberEncounter } from '@lifesim/mod-core-life';
 import { registerEquipment, atHome, boardItem, needsEquipment } from './game-equipment';
 import { registerSolitaire, solitaireResume } from './solitaire';
 import { pokerResume, registerPoker } from './poker-table';
@@ -17,7 +18,8 @@ export { atHome, needsEquipment, boardItem, deckItem } from './game-equipment';
 export { startPoker } from './poker-table';
 export { pokerNames } from './poker';
 export { pokerVisit } from './poker-conversation';
-import { chatKey, lastExchange, newExchange, type TableExchange } from './table-chat';
+import { chatKey, conversationHistory, lastExchange, newExchange, type TableExchange } from './table-chat';
+import { tablePrompts } from './table-replies';
 import { boardMoment, type BoardMoment } from './board-moments';
 import { playsBoldly, speechKey, tableTalk } from './table-talk';
 import type { Move, Position } from './checkers';
@@ -43,7 +45,7 @@ export type Match = {
   remark?: string;
   remarkCue?: string;
   chat?: TableExchange[];
-  spoken?: { key: string; text: string; ply: number };
+  spoken?: { key: string; text: string; ply: number; exchangeId?: number };
   version: number | string;
   player: string;
   resident: string | null;
@@ -86,7 +88,14 @@ export function recordTableSpeech(g: Game, key: string, text: string): boolean {
     return true;
   }
   if (speechKey(m) !== key || m.spoken?.key === key || (exchange && !exchange.reply)) return false;
-  g.setFlag(undefined, MATCH, { ...m, spoken: { key, text, ply: m.moves.length } });
+  const id = (exchange?.id ?? 0) + 1;
+  const said = m.asked && !m.outcome ? 'What were you thinking with that move?' : '';
+  const line = { id, ply: m.moves.length, said, written: text, fact: '', reply: text };
+  g.setFlag(undefined, MATCH, {
+    ...m,
+    spoken: { key, text, ply: m.moves.length, exchangeId: id },
+    chat: [...conversationHistory(m).slice(-11), line],
+  });
   return true;
 }
 const rulesFor = (g: Game, m: Match) => {
@@ -110,6 +119,9 @@ export function startBoard(g: Game, resident: string | null, rules: BoardRules, 
   };
   const skill = boardSkill(match);
   if (skill && resident && !local) {
+    const game = rules.id === chessRules.id ? 'chess' : 'checkers';
+    const reply = rematchGreeting(g, resident, game);
+    if (reply) match.chat = [{ id: 1, ply: 0, said: '', written: reply, fact: '', reply }];
     const stats = g.char(resident).stats;
     const initial: Record<string, number> = {};
     if (stats[skill] === undefined) initial[skill] = g.rng.int(10, 80);
@@ -134,7 +146,6 @@ function timingFor(roundMinutes: number) {
   return { setupMinutes: BOARD_SETUP_MINUTES, roundMinutes, timeNote, label: `${BOARD_SETUP_MINUTES} min ${timeNote}` };
 }
 export const boardTiming = { checkers: timingFor(1), chess: timingFor(2) };
-const TABLE_EXCHANGE_MINUTES = 2;
 const boardGames = [
   { rules: checkersRules, game: 'checkers', timing: boardTiming.checkers },
   { rules: chessRules, game: 'chess', timing: boardTiming.chess },
@@ -145,7 +156,6 @@ function roundMinutes(m: Match) {
 }
 function boardMinutes(c: ActionCtx) {
   const m = matchOf(c.game)!;
-  if (c.variant?.key.startsWith('ask-')) return TABLE_EXCHANGE_MINUTES;
   return (c.variant?.key.startsWith('move-') || c.variant?.key.startsWith('auto-')) && m.position.turn === 'red' && m.position.continuation === null
     ? roundMinutes(m)
     : 0;
@@ -270,6 +280,7 @@ function acceptMove(g: Game, m: Match, rules: BoardRules, move: Move, assisted =
   let moment = skill ? boardMoment(isChess, m.position, move, position, m.moves) : undefined;
   const completedTurn = m.position.turn === 'red' && (position.turn === 'black' || !!position.result);
   const moves = [...m.moves, move];
+  if (!m.moves.length && skill && m.resident && !m.room) rememberEncounter(g, m.resident, isChess ? 'chess' : 'checkers');
   const replying = opponentTurn(m);
   if (replying && m.pendingMoment && m.pendingMoment.rank > (moment?.rank ?? 0)) moment = m.pendingMoment;
   while (!m.local && !position.result && position.turn === 'black' && (!boardSkill(m) || replying)) {
@@ -329,10 +340,12 @@ function boardPanel(g: Game): Panel | null {
   const opponent = opts.find((o) => o.variant?.startsWith('reply-'));
   const auto = opts.find((o) => o.variant?.startsWith('auto-'));
   const seat = opts.find((o) => o.variant?.startsWith('seat-'));
+  const introduce = opts.find((o) => o.variant?.startsWith('introduce-'));
+  const ask = opts.find((o) => o.variant?.startsWith('ask-'));
   const buttons: PanelBlock = {
     type: 'actions',
     actions: opts
-      .filter((o) => o !== opponent && o !== auto && o !== exit && o !== seat && !o.variant?.startsWith('move-'))
+      .filter((o) => o !== opponent && o !== auto && o !== exit && o !== seat && o !== introduce && o !== ask && !o.variant?.startsWith('move-'))
       .map((o) => ({ key: o.key, label: o.label, enabled: o.enabled, minutes: o.minutes })),
   };
   if (!rules)
@@ -350,6 +363,11 @@ function boardPanel(g: Game): Panel | null {
   const skill = boardSkill(m);
   const chat = skill && m.resident && !m.local && !m.room ? g.options(m.player, { action: 'activities.table-chat' })[0] : undefined;
   const speech = skill ? tableTalk(g, m, rules, skill) : undefined;
+  const suggestions = [];
+  if (ask) suggestions.push({ label: ask.label, key: ask.key });
+  if (chat) {
+    for (const message of tablePrompts(g, m)) suggestions.push({ label: message, message });
+  }
   const progress = skill ? g.stat(m.player, skill) : 0;
   const detail = m.skillGain ? ' +' + m.skillGain + ' this game.' : progress >= 100 ? ' Mastered.' : '';
   const skin = m.pieceSet ? g.content.customRegistry<ChessSet>('chess-sets')?.get(m.pieceSet) : undefined;
@@ -417,19 +435,21 @@ function boardPanel(g: Game): Panel | null {
           (x) => (x.from === x.to ? '' : rules.name(x.from) + '–') + rules.name(x.to) + (x.promotion ? '=' + x.promotion.toUpperCase() : ''),
         ),
       },
-      ...(canShare(m) ? [{ type: 'matchRoom' as const, switchKey: seat?.enabled ? seat.key : undefined }] : []),
-      ...(chat || (m.chat?.length && !m.local && !m.room)
+      ...(chat || speech || (m.chat?.length && !m.local && !m.room)
         ? [
             {
               type: 'boardChat' as const,
               key: chat?.key,
-              minutes: TABLE_EXCHANGE_MINUTES,
+              introduceKey: introduce?.key,
+              minutes: 0,
+              suggestions,
+              speech,
               resident: g.displayName(m.player, m.resident!),
-              exchanges: (m.chat ?? []).map(({ id, said, reply }) => ({ id, said, reply })),
+              exchanges: conversationHistory(m).map(({ id, said, reply }) => ({ id, said, reply })),
             },
           ]
         : []),
-      ...(speech ? [speech] : []),
+      ...(canShare(m) ? [{ type: 'matchRoom' as const, switchKey: seat?.enabled ? seat.key : undefined }] : []),
       buttons,
       {
         type: 'boardGuide',
@@ -449,14 +469,23 @@ function boardPanel(g: Game): Panel | null {
   };
 }
 
+function sendTableMessage(g: Game, m: Match, rules: BoardRules, said: string) {
+  const exchange = newExchange(g, m, rules, said, boardSkill(m)!);
+  if (/\b(what(?:’s|'s| is) your name|what (?:should|can) I call you|may I (?:ask|have) your name)\b/i.test(said)) {
+    learnResidentName(g, m.resident!, false);
+    exchange.written = exchange.reply = 'I’m ' + g.char(m.resident!).name + '.';
+    exchange.fact = '';
+  }
+  g.setFlag(undefined, MATCH, { ...m, chat: [...(m.chat ?? []).slice(-11), exchange] });
+}
+
 function registerBoard(api: ModApi) {
   api.action({
     id: 'activities.table-chat',
     label: 'Talk to your opponent',
     category: 'Games',
     listed: false,
-    minutes: TABLE_EXCHANGE_MINUTES,
-    start: (c) => reserveOpponent(c, TABLE_EXCHANGE_MINUTES),
+    minutes: 0,
     input: { label: 'Talk to your opponent', maxLength: 200 },
     visible(c) {
       const m = matchOf(c.game);
@@ -471,8 +500,7 @@ function registerBoard(api: ModApi) {
     },
     perform(c) {
       const m = matchOf(c.game)!;
-      const exchange = newExchange(c.game, m, rulesFor(c.game, m)!, c.input!, boardSkill(m)!);
-      c.game.setFlag(undefined, MATCH, { ...m, chat: [...(m.chat ?? []).slice(-11), exchange] });
+      sendTableMessage(c.game, m, rulesFor(c.game, m)!, c.input!);
     },
   });
   api.action({
@@ -505,11 +533,24 @@ function registerBoard(api: ModApi) {
       };
       if (canShare(m) && !m.room)
         extras.push(m.local ? { key: 'seat-computer' + suffix, label: 'Computer' } : { key: 'seat-local' + suffix, label: 'Same device' });
+      const last = lastExchange(m);
+      if (boardSkill(m) && !m.local && !m.room && m.resident && !c.game.rel(m.player, m.resident).flags.knowsName && (!last || last.reply))
+        extras.push({ key: 'introduce' + suffix, label: 'Introduce yourself' });
       if (opponentTurn(m)) return [{ key: 'reply' + suffix, label: 'Play opponent’s turn' }, ...extras, exit];
       if (boardSkill(m) && rules.opponent && !m.local && !m.room && m.position.turn === 'red')
         extras.push({ key: 'auto' + suffix, label: 'Play my turn automatically' });
-      if (boardSkill(m) && m.resident && !m.local && !m.room && !m.asked && m.moves.length && m.position.continuation === null)
-        extras.push({ key: 'ask' + suffix, label: 'Ask about that move' });
+      if (
+        boardSkill(m) &&
+        m.resident &&
+        !m.local &&
+        !m.room &&
+        !m.asked &&
+        (!last || last.reply) &&
+        !m.chat?.some((x) => x.ply === m.moves.length && x.topic === 'move') &&
+        m.moves.length &&
+        m.position.continuation === null
+      )
+        extras.push({ key: 'ask' + suffix, label: 'Why that move?' });
       if (solo && !m.hint) extras.push({ key: 'hint' + suffix, label: 'Show a hint' });
       if (m.definition === chessRules.id) {
         const current = chessClaims(m.position);
@@ -546,20 +587,26 @@ function registerBoard(api: ModApi) {
       const key = c.variant!.key;
       if (key.startsWith('leave-')) {
         leaveTable(c.game, m);
+      } else if (rules && key.startsWith('introduce-') && m.resident) {
+        learnResidentName(c.game, m.resident, true);
+        const said = 'I’m ' + c.actor.name.split(' ')[0] + ', by the way.';
+        const reply = 'Nice to meet you. I’m ' + c.game.char(m.resident).name + '.';
+        const exchange = { id: (lastExchange(m)?.id ?? 0) + 1, ply: m.moves.length, said, written: reply, reply, fact: '' };
+        c.game.setFlag(undefined, MATCH, { ...m, chat: [...(m.chat ?? []).slice(-11), exchange] });
       } else if (rules && key.startsWith('seat-')) {
         changeSeats(
           c.game,
           m,
           key.startsWith('seat-local-'),
           null,
-          m.chat?.filter((exchange) => exchange.reply),
+          conversationHistory(m).filter((exchange) => exchange.reply),
         );
       } else if (rules && key.startsWith('auto-')) {
         acceptMove(c.game, m, rules, assistedMove(c.game, m, rules), true);
       } else if (rules && key.startsWith('reply-')) {
         acceptMove(c.game, m, rules, pickReply(c.game, m, rules, m.position));
       } else if (rules && key.startsWith('ask-')) {
-        c.game.setFlag(undefined, MATCH, { ...m, asked: true });
+        sendTableMessage(c.game, m, rules, c.variant!.label!);
       } else if (rules && key.startsWith('hint-')) {
         c.game.setFlag(undefined, MATCH, { ...m, hint: rules.reply(m.position) });
       } else if (rules && key.startsWith('set-')) {
@@ -613,6 +660,8 @@ export const activities: ModDefinition = {
     api.action({
       id: 'activities.local-chess',
       label: 'Chess · same-device seats · free',
+      // Seat selection lives on the board. Existing pins and explicit searches can still start this way.
+      searchOnly: true,
       category: 'Games',
       minutes: boardTiming.chess.setupMinutes,
       timeNote: boardTiming.chess.timeNote,
@@ -634,6 +683,7 @@ export const activities: ModDefinition = {
       api.action({
         id: 'activities.practice-' + game,
         label: 'Practice ' + game + ' solo · free',
+        menuGroup: rules.title,
         category: 'Games',
         minutes: timing.setupMinutes,
         timeNote: timing.timeNote,

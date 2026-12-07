@@ -10,16 +10,17 @@ test('save a café double jump, reopen the life, finish it and hear the resident
     const g = (window as any).lifesim.session.game;
     return [g.world.time, g.stat('player', 'money')];
   });
-  if (mobile) {
-    await page.getByRole('button', { name: 'All actions…', exact: true }).tap();
-    await page.getByRole('searchbox').fill('checkers');
-  }
+  await page.getByRole('button', { name: 'Browse the game table' }).click();
   await page
-    .locator(mobile ? '.pop' : '.dock')
-    .getByRole('button', { name: /^Play checkers/ })
+    .locator('.pop')
+    .getByRole('button', { name: /^Checkers / })
     .click();
   await page
-    .getByRole('dialog', { name: /with whom/ })
+    .locator('.pop')
+    .getByRole('button', { name: /^Play checkers with/ })
+    .click();
+  await page
+    .getByRole('dialog', { name: /Who’s up for/ })
     .getByRole('button', { name: /barista/i })
     .click();
   const dlg = page.locator('.dialog');
@@ -66,7 +67,7 @@ test('save a café double jump, reopen the life, finish it and hear the resident
   await expect(match).toContainText('Continue jumping with c5');
   await match.getByRole('button', { name: /^e7 · Empty/ }).press('Enter');
   await expect(match).toContainText('You won');
-  await expect(match.locator('.lines .said')).toContainText('spotting the first one');
+  await expect(match.locator('.latest .resident-line span')).toContainText('spotting the first one');
   await match.getByRole('button', { name: 'Return to the café' }).press('Enter');
   const after = await reopened.evaluate(() => {
     const g = (window as any).lifesim.session.game;
@@ -77,6 +78,7 @@ test('save a café double jump, reopen the life, finish it and hear the resident
   await goTo(reopened, 'Bean & Bloom');
   await reopened.getByRole('button', { name: /^Talk to .*barista/i }).click();
   await expect(reopened.locator('.dialog .said').first()).toContainText('You got me last time');
+  await reopened.locator('.dialog').locator('summary').filter({ hasText: 'Shared activities' }).click();
   await reopened
     .locator('.dialog')
     .getByRole('button', { name: /^Play checkers/ })
@@ -85,7 +87,7 @@ test('save a café double jump, reopen the life, finish it and hear the resident
     .locator('.dialog')
     .getByRole('button', { name: /Play the board/ })
     .click();
-  await expect(reopened.locator('.dialog .said')).toContainText(/last time.*double jump.*e7/i);
+  await expect(reopened.locator('.latest .resident-line span')).toContainText(/last time.*double jump.*e7/i);
 });
 test('two café regulars answer the same opening differently, then remember their own game', async ({ page }) => {
   await page.goto('/');
@@ -99,29 +101,30 @@ test('two café regulars answer the same opening differently, then remember thei
   const replies: string[] = [];
   for (const resident of [/barista/i, /flour-dusted apron/i]) {
     await page.getByRole('button', { name: 'All actions…' }).click();
+    await page.getByRole('searchbox').fill('checkers');
     await page
       .locator('.pop')
       .getByRole('button', { name: /^Play checkers with/ })
       .click();
     await page
-      .getByRole('dialog', { name: /with whom/ })
+      .getByRole('dialog', { name: /Who’s up for/ })
       .getByRole('button', { name: resident })
       .click();
     await d.getByRole('button', { name: /Play the board/ }).click();
-    await expect(d.locator('.said')).toBeVisible();
-    await expect(d.locator('.said')).not.toContainText('Last time');
+    await expect(d.locator('.latest .resident-line span')).toBeVisible();
+    await expect(d.locator('.latest .resident-line span')).not.toContainText('Last time');
     await d.getByRole('button', { name: /^a3 · Red checker/ }).press('Enter');
     await d.getByRole('button', { name: /^b4 · Empty/ }).press('Enter');
-    await expect(d.getByRole('button', { name: 'Ask about that move' })).toBeVisible();
+    await expect(d.getByRole('button', { name: 'Why that move?' })).toBeVisible();
     replies.push(await d.getByText(/^Moves ·/).innerText());
-    await d.getByRole('button', { name: 'Ask about that move' }).click();
-    await expect(d.locator('.lines .me')).toContainText('that move');
+    await d.getByRole('button', { name: 'Why that move?' }).click();
+    await expect(d.locator('.latest .player-line')).toContainText('that move');
     await d.getByRole('button', { name: 'Resign and leave' }).click();
     await expect(d).toHaveCount(0);
   }
   expect(replies[0]).not.toEqual(replies[1]);
   await page.getByRole('button', { name: /^Talk to .*barista/i }).click();
-  await d.getByRole('button', { name: /^Play checkers/ }).click();
+  await d.getByRole('button', { name: /^Play a checkers rematch/ }).click();
   await d.getByRole('button', { name: /Play the board/ }).click();
-  await expect(d.locator('.said')).toContainText('Last time, you opened with a3 to b4.');
+  await expect(d.locator('.latest .resident-line span')).toContainText('Last time, you opened with a3 to b4.');
 });

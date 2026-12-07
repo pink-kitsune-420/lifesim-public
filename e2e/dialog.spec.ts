@@ -57,3 +57,35 @@ test('the talk dialog: face, mood, a clock that moves (M12)', async ({ page }) =
   await shot(page, 'm12-dialog-later');
   expect(errors).toEqual([]);
 });
+
+test('talk keeps the field and exit reachable while browsing replies and activities on a short screen', async ({ page, fake }) => {
+  fake.down = true;
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
+  await page.getByRole('button', { name: /^Talk to .*barista/i }).click();
+  const dialog = page.getByRole('dialog');
+  const field = dialog.getByRole('textbox', { name: 'Say something' });
+  const leave = dialog.getByRole('button', { name: /^Leave/ });
+  const state = () =>
+    page.evaluate(() => {
+      const g = (window as any).lifesim.session.game;
+      return [g.world.time, g.stat('player', 'money'), g.world.flags.talk.lines.length];
+    });
+  const before = await state();
+  await expect(dialog.getByRole('button', { name: /^Play chess/ })).toHaveCount(0);
+  await field.fill('I have been meaning to ask.');
+  await page.setViewportSize({ width: 320, height: 320 });
+  for (const name of ['More replies', 'Shared activities']) {
+    const toggle = dialog.locator('summary').filter({ hasText: name });
+    await toggle.press('Enter');
+    if (name === 'Shared activities') await expect(dialog.getByRole('button', { name: /^Play chess/ })).toBeVisible();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await expect(leave).toBeInViewport({ ratio: 1 });
+    await toggle.press('Enter');
+  }
+  await expect(field).toHaveValue('I have been meaning to ask.');
+  expect(await state()).toEqual(before);
+  await leave.click();
+  await expect(dialog).toHaveCount(0);
+});

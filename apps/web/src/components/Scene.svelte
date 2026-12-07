@@ -6,7 +6,7 @@
   import { pictureFile } from '../lib/pictures';
   import { skyAt } from '../lib/sky';
   import { ui } from '../lib/ui.svelte';
-  import { SLOTS, type SharedActivity, type BackdropMenuItem } from '@lifesim/engine';
+  import { SLOTS, type SharedActivity, type RenderedPanel, type BackdropMenuItem } from '@lifesim/engine';
   import ResidentRow from './ResidentRow.svelte';
   import ActivityChoices from './ActivityChoices.svelte';
   import Workspace from './Workspace.svelte';
@@ -14,7 +14,7 @@
 
   // The scene (M14): the place's picture with its name as a button, the faces of who is here, then the story so far.
 
-  let { activities }: { activities: SharedActivity[] } = $props();
+  let { activities, categoryPanels }: { activities: SharedActivity[]; categoryPanels: RenderedPanel[] } = $props();
   let feedEl: HTMLElement | undefined = $state();
 
   /** A portrait from an avatar mod, if one is ready (T-703); re-read when pictures arrive. */
@@ -30,7 +30,14 @@
     session.version;
     if (!session.welcomeBack) return [];
     const g = session.game!;
-    return g.panels(SLOTS.previously, { viewer: g.world.playerId });
+    const who = { viewer: g.world.playerId };
+    const cards = g.panels(SLOTS.previously, who);
+    const next = g
+      .panels(SLOTS.commitments, who)
+      .filter((p) => p.dueAt !== undefined)
+      .sort((a, b) => a.dueAt! - b.dueAt!)[0];
+    const reminders = g.panels(SLOTS.notes, who).filter((p) => p.opens !== 'goals');
+    return [...cards, ...(next ? [next] : []), ...reminders];
   });
 
   const v = $derived.by(() => {
@@ -188,6 +195,11 @@
             {v.district}{#if v.place.hours}<span class:closed={!v.open}>
                 {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
               </span>{/if}
+            {#each categoryPanels as panel (panel.id)}
+              {#if panel.title && panel.sceneLink}<button class="scene-link" onclick={(e) => ui.openCategory(panel.title!, e.currentTarget)}>
+                  {panel.sceneLink} ›
+                </button>{/if}
+            {/each}
           </p>
         </div>
         {#if v.pictureMenu.length}
@@ -342,6 +354,14 @@
     text-decoration-color: rgb(255 255 255 / 0.35);
     text-underline-offset: 6px;
     text-decoration-thickness: 2px;
+  }
+  .scene-link {
+    border: 0;
+    background: transparent;
+    color: white;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    padding: 0.25rem 0.4rem;
   }
   .place-name:hover,
   .place-name[aria-expanded='true'] {

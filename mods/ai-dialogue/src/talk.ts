@@ -32,7 +32,7 @@ import {
   pokerNames,
   startPoker,
 } from '@lifesim/mod-activities';
-import { chatTopics, diceFor, pickTopic, say } from '@lifesim/mod-core-life';
+import { lastEncounter, chatTopics, diceFor, pickTopic, say } from '@lifesim/mod-core-life';
 import {
   holdFor,
   cafeActivities,
@@ -715,6 +715,25 @@ const REPLY_BUTTONS: { key: Exclude<Intent, 'flirt' | 'rude' | 'leave' | 'chat'>
 
 const inTalkWith = (ctx: ActionCtx) => !!ctx.target && activeTalk(ctx.game)?.with === ctx.target.id && ctx.actor.isPlayer === true;
 
+function companionRow(g: Game, viewer: Id, who: Id) {
+  const person = g.char(who);
+  const known = !!g.rel(viewer, who).flags.knowsName;
+  const descriptor = person.descriptor.replace(/^(?:an? |the )/i, '');
+  const parts = /^(.+?) ((?:with|in|on|carrying|wearing|polishing|buried) .+)$/i.exec(descriptor);
+  const appearance = parts?.[1] ?? descriptor;
+  const cue = parts?.[2]?.replace(/^with /i, '');
+  const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+  const first = person.name.split(' ')[0]!;
+  const ambiguous =
+    known && g.presentAt(person.location, viewer).some((c) => c.id !== who && g.rel(viewer, c.id).flags.knowsName && c.name.split(' ')[0] === first);
+  return {
+    name: g.displayName(viewer, who),
+    heading: known ? (ambiguous ? person.name : first) : cap(/^someone\b/i.test(appearance) ? appearance : 'the ' + appearance),
+    detail: known ? [cap(appearance), cue].filter(Boolean).join(' · ') : cue && cap(cue),
+    history: lastEncounter(g, who)?.text,
+  };
+}
+
 /** Register both entry points with the same engine checks and consequence. */
 export function registerSharedActivity(
   api: ModApi,
@@ -722,7 +741,13 @@ export function registerSharedActivity(
   describe: (
     game: Game,
     o: ActionOption,
-  ) => Pick<SharedActivity, 'label' | 'price' | 'illustration' | 'icon' | 'soloAction' | 'boardShortcut'> & { minutes?: number; timeLabel?: string },
+  ) => Pick<
+    SharedActivity,
+    'label' | 'price' | 'illustration' | 'icon' | 'soloAction' | 'boardShortcut' | 'menuCategory' | 'menuGroup' | 'pickerTitle' | 'pickerTime'
+  > & {
+    minutes?: number;
+    timeLabel?: string;
+  },
   def: Omit<ActionDef, 'id' | 'category' | 'target' | 'listed'>,
 ) {
   for (const route of ['scene', 'talk']) {
@@ -756,7 +781,7 @@ export function registerSharedActivity(
         }
         choice.companions.push({
           who: o.target!,
-          name: g.displayName(viewer, o.target!),
+          ...(subject ? { name: g.displayName(viewer, o.target!) } : companionRow(g, viewer, o.target!)),
           key: o.key,
           enabled: o.enabled,
           reason: o.reason,
@@ -892,13 +917,12 @@ export function registerTalk(api: ModApi): void {
       }
       const recall = g.rel(npc, a).flags.checkersRecall;
       if (typeof recall === 'string' && ctx.place.tags.includes('cafe')) {
-        sayLine(
-          g,
-          npcLine(npc, undefined, () => recall),
-          writtenSuggestions(g, npc, a),
-        );
         g.setRelFlag(npc, a, 'checkersRecall', null);
         g.setRelFlag(a, npc, 'checkersRematch', true);
+        const rematch = g.options(a, { action: 'talk.activity' }).find((o) => o.target === npc && o.variant === 'game' && o.enabled);
+        const line = npcLine(npc, undefined, () => recall);
+        if (rematch) line.offer = { key: rematch.key, label: 'Play a checkers rematch' };
+        sayLine(g, line, writtenSuggestions(g, npc, a));
         return;
       }
       sayLine(
@@ -924,11 +948,15 @@ export function registerTalk(api: ModApi): void {
       const a = cafeActivities.find((a) => a.key === o.variant)!;
       return {
         label: a.title,
+        pickerTitle: a.key === 'game' ? 'Who’s up for checkers?' : 'Who’s up for coffee?',
+        menuCategory: a.key === 'game' ? 'Games' : 'Order',
+        menuGroup: a.key === 'game' ? 'Checkers' : undefined,
         icon: a.icon,
         illustration: a.key,
         minutes: a.minutes,
         ...(a.key === 'game' && g.content.actions.has('activities.checkers')
           ? {
+              pickerTime: '',
               timeLabel: `${a.minutes} min quick · board ${boardTiming.checkers.label}`,
               boardShortcut: { action: 'social.checkers-board', label: 'Checkers' },
             }
@@ -958,6 +986,9 @@ export function registerTalk(api: ModApi): void {
     'home-checkers',
     () => ({
       label: 'Play checkers',
+      pickerTitle: 'Who’s up for checkers?',
+      menuCategory: 'Games',
+      menuGroup: 'Checkers',
       icon: '●',
       price: 'Free',
       timeLabel: boardTiming.checkers.label,
@@ -982,6 +1013,9 @@ export function registerTalk(api: ModApi): void {
     'chess',
     () => ({
       label: 'Play chess',
+      pickerTitle: 'Who’s up for chess?',
+      menuCategory: 'Games',
+      menuGroup: 'Chess',
       icon: '♞',
       price: 'Free',
       timeLabel: boardTiming.chess.label,
@@ -1009,6 +1043,8 @@ export function registerTalk(api: ModApi): void {
       'poker-' + variant,
       () => ({
         label: name,
+        menuCategory: 'Games',
+        menuGroup: 'Cards',
         icon: '♠',
         price: 'Free',
         timeLabel: '1 min per round',

@@ -255,7 +255,8 @@ export const city: ModDefinition = {
       },
     },
   ],
-  description: 'A realistic small city: four districts, twenty-two places to go, ten residents with routines, four jobs and weekly rent.',
+  description:
+    'A realistic small city: four districts, twenty-two places to go, ten residents with routines, five direct-entry jobs and weekly rent.',
   requires: { 'core-life': '^0.3.0', social: '^0.2.0', work: '^0.1.0', home: '^0.1.0' },
   optional: { weather: '^0.2.0', transport: '^0.1.0', bank: '^0.1.0', learning: '^0.1.0', scenes: '^0.1.0' },
   tags: ['setting', 'modern', 'realistic'],

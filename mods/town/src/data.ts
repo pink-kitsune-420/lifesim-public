@@ -21,7 +21,7 @@ export const PLACES: Place[] = [
     district: 'harbour',
     kind: 'home',
     viewpoint: 'interior' as const,
-    tags: ['home', 'bed', 'shower', 'kitchen', 'tv'],
+    tags: ['cottage', 'home', 'bed', 'shower', 'kitchen', 'tv'],
     public: false,
     owner: 'player',
     description: 'Two rooms, low ceilings, a window that looks straight at the boats.',
@@ -60,7 +60,7 @@ export const PLACES: Place[] = [
     district: 'harbour',
     kind: 'market',
     viewpoint: 'interior' as const,
-    tags: [],
+    tags: ['fish-market'],
     hours: { open: hm(5), close: hm(11), days: MON_SAT },
     public: true,
     description: 'A cold hall of ice, crates and shouting, done by eleven.',
@@ -71,7 +71,7 @@ export const PLACES: Place[] = [
     district: 'harbour',
     kind: 'yard',
     viewpoint: 'exterior' as const,
-    tags: [],
+    tags: ['boatyard'],
     hours: { open: hm(8), close: hm(17), days: WORKDAYS },
     public: true,
     description: 'Hulls up on blocks, the smell of varnish, a radio playing to nobody.',
@@ -463,10 +463,17 @@ export const VOICES: VoiceSheet[] = [
       kai: 'the café lad is all right, for a city man',
     },
     samples: ['Wind’s backing west. Be rough by Thursday.', 'Never been seasick. Not once. Forty years.'],
+    tableThreads: [
+      {
+        mentions: ['calm sea', 'four in the morning'],
+        followUp: { said: 'What’s it like out that early?', answer: 'Quiet. You can hear the water working its way along the hull.' },
+        share: { said: 'I like the quiet, too.', answer: 'Aye. Worth an early start for that.' },
+      },
+    ],
     lines: {
       'table.turn': ['Aye. {Fact}.'],
-      'table.answer': ['Had my eye on one thing. {Fact}.'],
-      'table.explain': ['Aye, there was a reason. {Fact}. See it from here?'],
+      'table.answer': ['{Fact}. Had my eye on it.'],
+      'table.explain': ['{Fact}. Aye, that decided it.'],
       'talk.bye.plain': ['"Aye."', '{Name} nods once.', '"Mind the tide."', '"Right, then."', '{Name} turns back to the water.'],
     },
   },
@@ -487,8 +494,8 @@ export const VOICES: VoiceSheet[] = [
     ],
     lines: {
       'table.turn': ['Right then. {Fact}. Let’s have a look.'],
-      'table.answer': ['Here, give me your hand a second. See? {Fact}.'],
-      'table.explain': ['Look along the board from here. There, see how {fact}?'],
+      'table.answer': ['{Fact}. Here, have a look.'],
+      'table.explain': ['{Fact}. Follow the line from my chair.'],
     },
   },
   {
@@ -507,8 +514,8 @@ export const VOICES: VoiceSheet[] = [
     samples: ["Now then, bach. You'll never guess who was in here this morning.", "I'm not one to talk, mind. But."],
     lines: {
       'table.turn': ['Well, well. {Fact}. I’ll remember that.'],
-      'table.answer': ['Between you and me? {Fact}.'],
-      'table.explain': ['I was watching where you were looking. Got me thinking, {fact}.'],
+      'table.answer': ['{Fact}. Between you and me, that was enough.'],
+      'table.explain': ['{Fact}. I was wondering what you’d do next.'],
       'talk.greet.stranger': [
         '"Now then, bach. You\'re the one in my cottage, aren\'t you?"',
         '"I don\'t think we\'ve met. Well, I know who you are."',
@@ -541,8 +548,8 @@ export const VOICES: VoiceSheet[] = [
     ],
     lines: {
       'table.turn': ['Oh, that’s good. {Fact}. I want another go already.'],
-      'table.answer': ['I had this whole plan. So far all I’ve got is this: {fact}.'],
-      'table.explain': ['I tried to work it out two ways and got the same answer. {Fact}.'],
+      'table.answer': ['{Fact}. That’s as far as the plan got.'],
+      'table.explain': ['{Fact}. I worked it out twice.'],
     },
   },
   {
@@ -558,8 +565,8 @@ export const VOICES: VoiceSheet[] = [
     samples: ['How are you sleeping? Actually sleeping, I mean.', 'Did you know the harbour wall is older than the church? I read it on Saturday.'],
     lines: {
       'table.turn': ['A moment. {Fact}. Did you see it coming?'],
-      'table.answer': ['Look at it from my chair. {Fact}.'],
-      'table.explain': ['I turned it round in my head. From either side, {fact}.'],
+      'table.answer': ['{Fact}. Look from my chair.'],
+      'table.explain': ['{Fact}. I turned it round in my head first.'],
     },
   },
   {
@@ -575,8 +582,8 @@ export const VOICES: VoiceSheet[] = [
     samples: ['Oh. Hi. Sorry, I was... the returns trolley.', "There's a line I can't finish. About the tide. Never mind."],
     lines: {
       'table.turn': ['Oh. {Fact}. That’s rather beautiful, actually.'],
-      'table.answer': ['I’m not sure how to put it. I suppose… {fact}.'],
-      'table.explain': ['Imagine it from this end for a second. See? {Fact}.'],
+      'table.answer': ['{Fact}. That’s my best guess.'],
+      'table.explain': ['{Fact}. Try looking at it from this end.'],
     },
   },
 ];

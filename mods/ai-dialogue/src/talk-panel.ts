@@ -27,10 +27,12 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
   const mood = game.content.derived.get('mood');
   const moodText = mood?.describe ? `Seems ${mood.describe(game.derived(npc, 'mood'))}.` : undefined;
   const spent = game.world.time - talk.started;
+  const leave = opts.find((o) => o.actionId === 'talk.leave');
   const blocks: PanelBlock[] = [
     {
       type: 'person',
       who: npc,
+      exit: leave && btn(leave),
       name: capital(name),
       // Initials only once you know their name.
       ...(name === game.char(npc).name
@@ -53,30 +55,11 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
         speaker: speakerLabel(game, ctx.viewer, l),
         text: l.text,
         me: l.by === ctx.viewer,
-        note: l.wish ? `would like to: ${l.wish}` : l.source === 'template' ? 'written line' : undefined,
+        note: l.wish ? `would like to: ${l.wish}` : undefined,
+        source: l.source === 'template' ? 'Written dialogue' : undefined,
       })),
     },
   ];
-  // Their latest suggestion, while it is still possible.
-  const offer = [...talk.lines].reverse().find((l) => l.by === npc)?.offer;
-  const offered = offer && game.options(ctx.viewer).find((o) => o.key === offer.key && o.enabled);
-  if (offered)
-    blocks.push({ type: 'actions', label: `${capital(name)} suggests`, actions: [{ ...btn(offered), label: offer!.label, invited: true }] });
-  const suggested = opts.filter((o) => o.actionId === 'talk.say' && o.variant?.startsWith('s'));
-  if (suggested.length) blocks.push({ type: 'actions', label: 'Say', actions: suggested.slice(0, 2).map(btn) });
-  else if (talk.suggesting) blocks.push({ type: 'text', text: 'Thinking of what you might say…', tone: 'muted' });
-  const sharedChoices: SharedActivity[] = [];
-  for (const panel of game.panels(SLOTS.activities, { viewer: ctx.viewer, subject: npc })) {
-    for (const block of panel.blocks)
-      if (block.type === 'activities') {
-        const choices = block.choices
-          .map((a) => ({ ...a, companions: a.companions.filter((c) => c.who === npc) }))
-          .filter((a) => a.companions.length);
-        sharedChoices.push(...choices);
-      }
-  }
-  if (sharedChoices.length)
-    blocks.push({ type: 'activities', place: game.place(game.player.location).name, companion: name, choices: sharedChoices });
   const typed = opts.find((o) => o.actionId === 'talk.type');
   if (typed)
     blocks.push({
@@ -90,18 +73,38 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
       enabled: typed.enabled,
       reason: typed.reason,
     });
+  // Their latest suggestion, while it is still possible.
+  const offer = [...talk.lines].reverse().find((l) => l.by === npc)?.offer;
+  const offered = offer && game.options(ctx.viewer).find((o) => o.key === offer.key && o.enabled);
+  if (offered)
+    blocks.push({ type: 'actions', label: `${capital(name)} suggests`, actions: [{ ...btn(offered), label: offer!.label, invited: true }] });
+  const suggested = opts.filter((o) => o.actionId === 'talk.say' && o.variant?.startsWith('s'));
+  if (suggested.length) blocks.push({ type: 'actions', label: 'You could say', actions: suggested.slice(0, 2).map(btn) });
+  else if (talk.suggesting) blocks.push({ type: 'text', text: 'Thinking of what you might say…', tone: 'muted' });
   const buttons = [
     ...suggested.slice(2),
     ...opts.filter((o) => o.actionId === 'talk.say' && !o.variant?.startsWith('s')),
     ...opts.filter((o) => o.actionId === 'talk.flirt'),
-    ...opts.filter((o) => o.actionId === 'talk.leave'),
   ];
-  blocks.push({
-    type: 'actions',
-    label: 'Replies',
-    actions: buttons.map(btn),
-    secondary: buttons.filter((o) => o.actionId !== 'talk.leave').map((o) => o.key),
-  });
+  if (buttons.length) blocks.push({ type: 'actions', disclosure: 'More replies', actions: buttons.map(btn) });
+  const sharedChoices: SharedActivity[] = [];
+  for (const panel of game.panels(SLOTS.activities, { viewer: ctx.viewer, subject: npc })) {
+    for (const block of panel.blocks)
+      if (block.type === 'activities') {
+        const choices = block.choices
+          .map((a) => ({ ...a, companions: a.companions.filter((c) => c.who === npc) }))
+          .filter((a) => a.companions.length);
+        sharedChoices.push(...choices);
+      }
+  }
+  if (sharedChoices.length)
+    blocks.push({
+      type: 'activities',
+      disclosure: 'Shared activities',
+      place: game.place(game.player.location).name,
+      companion: name,
+      choices: sharedChoices,
+    });
   // The suggestions request isn't them thinking: the line is already there.
   const waiting =
     game.pending?.target === npc && game.pending.actionId.startsWith('talk.') && game.pending.actionId !== 'talk.suggest'

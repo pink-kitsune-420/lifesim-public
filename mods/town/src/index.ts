@@ -18,6 +18,7 @@ import type { VoiceSheet } from '@lifesim/mod-core-life';
 import type { BillDef } from '@lifesim/mod-bank';
 import { COUPLES, DISTRICTS, HOME, ITEMS, JOBS, PLACES, RESIDENTS, SERVED_TEXT, SKILLS, TIES, VOICES, WANTS, type Resident } from './data';
 import type { ArtBible } from '@lifesim/mod-scenes';
+import { registerLanding } from './landing';
 import { registerTownLines } from './lines';
 
 export { HOME, RESIDENTS } from './data';
@@ -114,8 +115,22 @@ const ART_BIBLE: ArtBible = {
 export const town: ModDefinition = {
   id: 'town',
   name: 'Harrow Bay',
-  version: '0.1.2',
+  version: '0.1.3',
   migrations: [
+    {
+      to: '0.1.3',
+      describe: 'Add harbour landing landmarks to the market, cottage and boatyard.',
+      run(world) {
+        for (const [id, tag] of [
+          ['harbour.fishmarket', 'fish-market'],
+          ['harbour.boatyard', 'boatyard'],
+          [HOME, 'cottage'],
+        ] as const) {
+          const place = world.places[id];
+          if (place && !place.tags.includes(tag)) place.tags.push(tag);
+        }
+      },
+    },
     {
       to: '0.1.2',
       describe: 'The harbour quay is open for a walk.',
@@ -177,6 +192,7 @@ export const town: ModDefinition = {
     }
     registerBackgrounds(api);
     registerTownLines(api);
+    registerLanding(api);
 
     // The pause screen is a smartphone here (T-1406).
     api.look({
@@ -246,7 +262,7 @@ export const town: ModDefinition = {
         game.remember(me.id, [], `Moved into a cottage on the harbour at Harrow Bay with ${cash}.`, { kind: 'life', salience: 7 });
         game.narrate(
           'Your first morning in Harrow Bay. The tide is out, the boats sit crooked in the mud, and a gull is staring at you from the wall. ' +
-            `You have ${cash}, a bag of groceries and a week until the rent. The harbour is already busy.`,
+            `You have ${cash}, a bag of groceries and a week until the rent. There is a landing notice on the quay chalkboard.`,
           'scene',
         );
         if (bg?.intro) game.narrate(bg.intro, 'scene');

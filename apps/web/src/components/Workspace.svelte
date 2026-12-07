@@ -188,8 +188,10 @@
               if (v === 'reading') ws.reading();
               else if (v === 'default') ws.restore();
               else if (v === 'stats') ws.statsFirst();
-              else if (v.startsWith('user:')) ws.apply(ws.data.saved[v.slice(5)], ws.data.placements[v.slice(5)]);
-              else {
+              else if (v.startsWith('user:')) {
+                ws.data.count = ws.data.counts[v.slice(5)];
+                ws.apply(ws.data.saved[v.slice(5)], ws.data.placements[v.slice(5)]);
+              } else {
                 const p = presets.find((p) => p.id === v);
                 if (p) ws.apply(p.panels, p.activities);
               }
@@ -207,9 +209,16 @@
         </label>
         {#if preset}<p class="description">{presetDescription || 'Visible panels: ' + opened.map((p) => titles.get(p.id)).join(', ')}</p>{/if}
         <label>
+          Action bar shortcuts <select value={String(ws.data.count ?? 'auto')} onchange={(e) => ws.setShortcutCount(e.currentTarget.value)}>
+            <option value="auto">Automatic ({ui.narrow ? 1 : 2})</option>
+            <option value="0">All actions only</option>
+            {#each [1, 2, 3] as count}<option value={String(count)}>{count}</option>{/each}
+          </select>
+        </label>
+        <label>
           Shared activities <select value={ws.data.preference ?? 'preset'} onchange={(e) => ws.setActivities(e.currentTarget.value)}>
             <option value="preset">Automatic ({ws.data.suggestion ?? 'dock'})</option>
-            <option value="dock">Dock</option><option value="scene">Scene</option>
+            <option value="dock">Action bar</option><option value="scene">Scene</option>
           </select>
         </label>
       {:else}

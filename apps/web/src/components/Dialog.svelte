@@ -22,28 +22,6 @@
     ),
   );
 
-  function follow(node: HTMLElement) {
-    const lines = node.querySelector<HTMLElement>('.lines');
-    if (!lines) return;
-    let following = true;
-    const onScroll = () => {
-      following = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 4;
-    };
-    const scroll = () => {
-      if (following) lines.scrollTop = lines.scrollHeight;
-    };
-    const observer = new MutationObserver(scroll);
-    observer.observe(lines, { childList: true, subtree: true, characterData: true });
-    lines.addEventListener('scroll', onScroll);
-    scroll();
-    return {
-      destroy() {
-        observer.disconnect();
-        lines.removeEventListener('scroll', onScroll);
-      },
-    };
-  }
-
   function focusDialog(node: HTMLElement) {
     const viewport = window.visualViewport;
     const size = () => {
@@ -54,7 +32,7 @@
     const resize = () => {
       size();
       const field = document.activeElement;
-      if (field instanceof HTMLInputElement && node.contains(field) && field.closest('.chat')) {
+      if (field instanceof HTMLInputElement && node.contains(field) && field.closest('.chat, .say')) {
         requestAnimationFrame(() => {
           if (document.activeElement === field) field.scrollIntoView({ block: 'nearest' });
         });
@@ -95,7 +73,6 @@
       tabindex="-1"
       use:cycleDialogTab
       use:focusDialog
-      use:follow
     >
       {#if !panels.length}
         {#if session.dialogSaveFailed}
@@ -243,7 +220,9 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    height: min(43rem, calc(var(--visible-height, 100dvh) - 2rem));
+    height: auto;
+    max-height: calc(var(--visible-height, 100dvh) - 2rem);
+    padding: 1rem 1.25rem 0.55rem;
   }
   .dialog :global(.panel:has(.replies)) {
     display: flex;
@@ -260,26 +239,54 @@
     padding: 0 0 0.6rem;
   }
   .dialog :global(.panel:has(.replies) .lines) {
-    flex: 1;
+    flex: 0 1 auto;
     overflow: auto;
-    min-height: 0;
-    margin: 0.5rem 0;
+    min-height: min(4.5rem, 17dvh);
+    max-height: min(21rem, 37dvh);
+    margin: 0.75rem 0 0.4rem;
   }
   .dialog :global(.replies) {
     flex: 0 1 auto;
-    max-height: 47%;
+    max-height: var(--visible-height, 100dvh);
     overflow: auto;
     border-top: 1px solid var(--line);
-    padding-top: 0.35rem;
+    padding-top: 0.5rem;
   }
   .dialog :global(.replies summary) {
     cursor: pointer;
     padding: 0.45rem;
   }
+  .dialog :global(.panel:has(.replies) .say) {
+    flex: none;
+    margin: 0.25rem 0 0.65rem;
+  }
+  .dialog :global(.panel:has(.replies) .say input) {
+    min-height: 2.75rem;
+    font-size: max(1rem, 16px);
+  }
+  @media (max-width: 430px) {
+    .dialog :global(.panel:has(.replies) .person) {
+      gap: 0.45rem;
+    }
+    .dialog :global(.panel:has(.replies) .person .face) {
+      width: 2.25rem;
+      height: 2.25rem;
+    }
+    .dialog :global(.panel:has(.replies) .person .clock) {
+      font-size: var(--t-sm);
+    }
+    .dialog :global(.panel:has(.replies) .person .leave) {
+      flex-direction: column;
+      gap: 0;
+    }
+  }
   @media (max-width: 600px) {
     .dialog:has(:global(.replies)) {
-      height: var(--visible-height, 100dvh);
+      width: 100%;
+      height: auto;
       max-height: var(--visible-height, 100dvh);
+      padding: 0.8rem;
+      border-radius: var(--r-md);
       padding-bottom: max(1rem, env(safe-area-inset-bottom));
     }
   }

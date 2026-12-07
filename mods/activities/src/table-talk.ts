@@ -32,7 +32,7 @@ function situation(g: Game, m: Match, rules: BoardRules, skill: string): Beat | 
     return {
       event: analytical ? 'explain' : 'answer',
       fact,
-      lines: analytical ? ['I kept coming back to one thing: {fact}. What were you looking at?'] : ['Well, {fact}. Seemed worth a try.'],
+      lines: analytical ? ['{Fact}. I tried to see it from your side.'] : ['Well, {fact}. Seemed worth a try.'],
       delay: 1050,
     };
   }
@@ -59,7 +59,7 @@ export function tableTalk(g: Game, m: Match, rules: BoardRules, skill: string): 
       lines: [{ speaker: g.displayName(m.player, m.resident), text: exchange.written }],
     };
   if (m.position.turn === 'black' && !m.outcome) return;
-  if (exchange?.ply === m.moves.length && !m.asked && !m.outcome) return;
+  if (exchange?.said && exchange.ply === m.moves.length && !m.asked && !m.outcome) return;
   const beat = situation(g, m, rules, skill);
   if (!beat) return;
   const key = speechKey(m),

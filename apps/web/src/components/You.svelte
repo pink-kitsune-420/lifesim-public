@@ -2,6 +2,7 @@
   import { visibleNeeds } from '../lib/needs';
   import { fmtDuration, skillLevel, SLOTS } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
+  import PageJumps from './PageJumps.svelte';
   import SlotPanel from './SlotPanel.svelte';
 
   const v = $derived.by(() => {
@@ -65,6 +66,10 @@
   </p>
 {/each}
 
+<PageJumps
+  label="Me sections"
+  items={[{ id: 'me-inventory', label: 'Inventory' }, ...(v.skillGroups.length ? [{ id: 'me-skills', label: 'Skills' }] : [])]}
+/>
 <section aria-label="Needs">
   <ul class="needs">
     {#each v.needs as n (n.id)}
@@ -97,18 +102,16 @@
   <SlotPanel panel={p} />
 {/each}
 
-{#if v.items.length}
-  <section>
-    <h3 class="col-heading">You have</h3>
-    <ul class="plain">
-      {#each v.items as it (it.label)}<li>{it.label} <span class="muted">×{it.n}</span></li>{/each}
-    </ul>
-  </section>
-{/if}
+<section>
+  <h3 class="col-heading" id="me-inventory" tabindex="-1">You have</h3>
+  <ul class="plain">
+    {#each v.items as it (it.label)}<li>{it.label} <span class="muted">×{it.n}</span></li>{:else}<li>Your inventory is empty.</li>{/each}
+  </ul>
+</section>
 
 {#if v.skillGroups.length}
   <section class="skills" aria-label="Skills">
-    <h3 class="col-heading">Skills</h3>
+    <h3 class="col-heading" id="me-skills" tabindex="-1">Skills</h3>
     {#each v.skillGroups as [category, group] (category)}
       <div class="skill-group">
         <h4>{category}</h4>

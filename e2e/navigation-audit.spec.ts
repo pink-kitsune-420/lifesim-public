@@ -29,7 +29,7 @@ test('browse every search result and restore focus when returning to the board',
   expect(await rows.count()).toBeGreaterThan(before);
   await menu.getByRole('button', { name: 'Clear search' }).click();
   await expect(search).toBeFocused();
-  await expect(menu.getByRole('group', { name: 'On your own' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Games', exact: true })).toBeVisible();
   await menu.getByRole('button', { name: 'Close', exact: true }).click();
   await doOption(page, /Practice checkers solo/);
   const dialog = page.locator('.dialog');

@@ -85,7 +85,7 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
       .isVisible());
     i++
   ) {
-    const picker = page.getByRole('dialog', { name: /with whom/ });
+    const picker = page.getByRole('dialog', { name: /Who’s up for/ });
     if (await picker.isVisible()) {
       await picker.locator('li button:enabled').first().press('Enter');
       continue;
@@ -135,6 +135,13 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
         await page.keyboard.press('Enter');
         await expect(act).toBeHidden();
       }
+      continue;
+    }
+    if (await act.isVisible()) {
+      await box.focus();
+      await page.keyboard.type('Practice chess solo');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
       continue;
     }
     // Make sure no control holds focus that eats the key (a button would just be pressed by Enter, not by "1").

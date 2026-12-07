@@ -3,6 +3,7 @@
   const hintId = $props.id();
   let trigger: HTMLButtonElement;
   let container: HTMLDivElement;
+  let tooltip: HTMLDivElement;
   let open = $state(false);
   let pinned = $state(false);
 
@@ -13,6 +14,27 @@
 
   $effect(() => {
     if (!open) return;
+    // Float next to the trigger, including after the dialog scrolls or the viewport resizes.
+    function place() {
+      const anchor = trigger.getBoundingClientRect();
+      const tip = tooltip.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const left = viewport?.offsetLeft ?? 0;
+      const top = viewport?.offsetTop ?? 0;
+      const right = left + (viewport?.width ?? innerWidth);
+      const bottom = top + (viewport?.height ?? innerHeight);
+      const below = bottom - anchor.bottom;
+      const above = anchor.top - top;
+      tooltip.style.left = Math.max(left + 8, Math.min(anchor.left, right - tip.width - 8)) + 'px';
+      tooltip.style.top = (below >= tip.height + 8 || below >= above ? anchor.bottom : anchor.top - tip.height) + 'px';
+    }
+    place();
+    const size = new ResizeObserver(place);
+    size.observe(tooltip);
+    size.observe(trigger);
+    document.addEventListener('scroll', place, true);
+    window.visualViewport?.addEventListener('resize', place);
+    window.visualViewport?.addEventListener('scroll', place);
     function outside(event: PointerEvent) {
       if (!event.composedPath().includes(container)) dismiss();
     }
@@ -25,6 +47,10 @@
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape, true);
     return () => {
+      size.disconnect();
+      document.removeEventListener('scroll', place, true);
+      window.visualViewport?.removeEventListener('resize', place);
+      window.visualViewport?.removeEventListener('scroll', place);
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', escape, true);
     };
@@ -36,7 +62,7 @@
   role="presentation"
   bind:this={container}
   onpointerenter={(e) => {
-    if (e.pointerType === 'mouse') open = true;
+    if (e.pointerType === 'mouse' && matchMedia('(any-hover: hover)').matches) open = true;
   }}
   onpointerleave={() => {
     if (!pinned && !trigger.matches(':focus-visible')) open = false;
@@ -58,7 +84,7 @@
   >
     {progress} <span aria-hidden="true" class="info">i</span>
   </button>
-  <div id={hintId} role="tooltip" hidden={!open}>{hint}</div>
+  <div bind:this={tooltip} id={hintId} role="tooltip" hidden={!open}>{hint}</div>
 </div>
 
 <style>
@@ -94,7 +120,13 @@
     font: bold var(--t-xs)/1 var(--story);
   }
   [role='tooltip'] {
-    max-width: 31ch;
+    position: fixed;
+    z-index: 4;
+    inset: auto;
+    width: max-content;
+    max-width: min(31ch, calc(100vw - 1rem));
+    box-shadow: 0 0.25rem 1rem #0005;
+    line-height: 1.4;
     padding: 0.6rem 0.8rem;
     border: 1px solid var(--line);
     border-radius: var(--r-md);

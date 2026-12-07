@@ -4,10 +4,11 @@
   import SlotPanel from './SlotPanel.svelte';
 
   // A mod's diary (T-1104), if one is on; otherwise the memories, day by day.
+  let query = $state('');
   const diary = $derived.by(() => {
     session.version;
     const g = session.game!;
-    return g.panels(SLOTS.journal, { viewer: g.world.playerId });
+    return g.panels(SLOTS.journal, { viewer: g.world.playerId, query });
   });
 
   const v = $derived.by(() => {
@@ -17,6 +18,8 @@
     const days: { day: number; items: { t: number; text: string; salience: number }[] }[] = [];
     for (const m of mine) {
       const d = dayOf(m.t);
+      const day = query.trim().match(/^(?:day\s*)?(\d+)$/i);
+      if (day ? Number(day[1]) !== d + 1 : !m.text.toLowerCase().includes(query.trim().toLowerCase())) continue;
       if (days.at(-1)?.day !== d) days.push({ day: d, items: [] });
       days.at(-1)!.items.push({ t: m.t, text: m.text, salience: m.salience });
     }
@@ -26,6 +29,8 @@
 
 <div class="journal scroll">
   <p class="intro">What you'll remember. The people you meet keep their own memories of you.</p>
+  <label>Find a day or person <input type="search" bind:value={query} placeholder="Day 3 or a name" /></label>
+  {#if query && !diary.length && !v.length}<p>No matching memories.</p>{/if}
   {#each diary as p (p.id)}
     <div class="diary"><SlotPanel panel={p} heading="h2" /></div>
   {/each}

@@ -44,12 +44,17 @@ export async function voiceTableBeat(g: Game, beat: Beat, fallback: string, sign
       : m.asked
         ? 'The player just asked what you were thinking with your move.'
         : 'The player has not asked a question.',
+    exchange
+      ? 'Answer the player directly in your first sentence. This written reply supplies the intended meaning and character details: ' +
+        JSON.stringify(fallback)
+      : '',
+    exchange?.topic === 'close' ? 'Acknowledge the return to play in a few words. Let the conversation end without another question.' : '',
     m.spoken ? 'Your previous line was: ' + m.spoken.text : '',
     beat.fact
       ? 'The engine verified this exact fact: ' +
         beat.fact +
         (needsFact
-          ? '. {fact} is a complete clause with its own subject and verb. Write {fact}. as a standalone sentence, with one short personal aside before or after it.'
+          ? '. {fact} is a complete clause with its own subject and verb. Write {fact}. as the first sentence. You may add a short personal aside after it.'
           : '. React to how that feels. You may leave out the factual recap, or insert {fact} once.')
       : exchange
         ? 'Talk about their words and your character. Keep tactics out of this reply.'
@@ -85,6 +90,8 @@ export async function voiceTableBeat(g: Game, beat: Beat, fallback: string, sign
   }
   const mentions = raw.match(/\{fact\}/g)?.length ?? 0;
   if (mentions > (beat.fact ? 1 : 0) || (needsFact && mentions !== 1)) return;
+  if (exchange?.fact && /[.!?…]/.test(raw.split('{fact}')[0])) return;
+  if (exchange?.topic === 'close' && raw.includes('?')) return;
   // A full verified clause cannot be the object of another verb (e.g. “I liked I liked e5”).
   if (mentions && !/(?:^|[.!?,:…]\s+)\{fact\}(?=\s*[.!?,…]|$)/.test(raw)) return;
   const aside = raw.replace('{fact}', '');

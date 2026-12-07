@@ -28,7 +28,7 @@ export function registerEquipment(api: ModApi) {
   const walk = (g: Game, to: string) => g.options(g.player.id, { action: 'core-life.travel' }).filter((o) => o.variant === 'walk:' + to);
   api.panel({
     id: 'activities.equipment-shop',
-    slot: SLOTS.sceneActions,
+    slot: SLOTS.actionCategory,
     render(g, { viewer }) {
       if (viewer !== g.player.id || !g.place(g.player.location).tags.includes('shop:groceries')) return null;
       const items = [deckItem, boardItem];
@@ -40,23 +40,16 @@ export function registerEquipment(api: ModApi) {
       if (owned.length)
         blocks.push({ type: 'text', text: 'In your inventory: ' + owned.map((id) => g.content.items.get(id)!.label).join(', ') + '.' });
       blocks.push(rows([...buy, ...(g.player.homeId ? walk(g, g.player.homeId) : [])]));
-      return { title: 'Game equipment', blocks };
+      return { title: 'Game equipment', shortcutLabel: 'Game equipment…', blocks };
     },
   });
   api.panel({
     id: 'activities.home-table',
-    slot: SLOTS.sceneActions,
+    slot: SLOTS.actionCategory,
     render(g, { viewer }) {
       if (viewer !== g.player.id) return null;
       const home = atHome(g);
       if (!home && !g.place(g.player.location).tags.includes('cafe')) return null;
-      const ids = [
-        'activities.solitaire',
-        'activities.practice-checkers',
-        'activities.practice-chess',
-        ...(home ? ['activities.home-draw', 'activities.home-holdem'] : []),
-      ];
-      const games = ids.flatMap((action) => g.options(viewer, { action }));
       const blocks: PanelBlock[] = [];
       if (!home) blocks.push({ type: 'text', text: 'The café supplies the deck and boards.' });
       const missing = [deckItem, boardItem].filter((id) => !g.has(viewer, id));
@@ -81,8 +74,7 @@ export function registerEquipment(api: ModApi) {
           blocks.push(rows(walk(g, shop.id)));
         }
       }
-      blocks.push(rows(games));
-      return { title: 'Table games', blocks };
+      return { title: 'Games', shortcutLabel: 'Play a game…', sceneLink: home ? undefined : 'Browse the game table', blocks };
     },
   });
 }

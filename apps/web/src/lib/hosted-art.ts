@@ -31,11 +31,11 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
     (!place.viewpoint && ['home', 'library', 'cafe', 'pub', 'shop', 'clinic', 'office', 'hostel', 'gym', 'bank'].includes(place.kind));
   const room = image(gallery?.rooms?.[id]);
   if (room) return { url: room, dim: band === 'night' || band === 'evening' };
-  if (indoor) return { url: indoorPainting(place.kind, band, sky), note: custom?.note };
+  if (indoor) return { url: indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky), note: custom?.note };
   const street = image(gallery?.places[id]?.[band + '|' + sky]);
   if (street) return { url: street };
   if (custom) return custom;
-  if (place.kind === 'quay' || place.kind === 'park') return { url: painting(id, band, sky, place.kind) };
+  if (['quay', 'yard', 'park'].includes(place.kind)) return { url: painting(id, band, sky, place.kind) };
   return undefined;
 }
 export function previewAvatar(game: Game, id: string) {

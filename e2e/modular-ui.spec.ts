@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { actPath, expect, test } from './fixtures';
 
 test('the cafe offers practice and resident checkers together with the actual duration', async ({ page }) => {
   await page.goto('/');
@@ -9,13 +9,12 @@ test('the cafe offers practice and resident checkers together with the actual du
       return [g.world.time, g.stat('player', 'money'), g.log.length];
     });
   const start = await unchanged();
-  await page.getByRole('button', { name: 'All actions…' }).click();
-  const menu = page.locator('.pop');
-  await expect(menu.getByRole('group', { name: 'On your own' }).getByRole('button', { name: /^Practice checkers solo.*2 min/ })).toBeVisible();
+  const menu = await actPath(page, 'Do', 'Games', 'Checkers');
+  await expect(menu.getByRole('button', { name: /^Practice checkers solo.*2 min/ })).toBeVisible();
   await menu.getByRole('button', { name: /^Play checkers with….*Free.*5 min/ }).click();
-  await expect(page.getByRole('dialog', { name: /with whom/ })).toContainText('5 min');
+  await expect(page.getByRole('dialog', { name: /Who’s up for checkers/ })).not.toContainText('5 min');
   await page.keyboard.press('Escape');
-  await expect(menu.getByRole('group', { name: 'On your own' })).toBeVisible();
+  await expect(menu.getByRole('heading', { name: 'Checkers' })).toBeVisible();
   await menu.getByRole('button', { name: 'Close', exact: true }).click();
   expect(await unchanged()).toEqual(start);
 });
@@ -122,6 +121,7 @@ test('the resident talks across the board and answers a question without moving'
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.getByRole('button', { name: 'All actions…' }).click();
+  await page.getByRole('searchbox').fill('checkers');
   await page
     .locator('.pop')
     .getByRole('button', { name: /^Play checkers with/ })
@@ -133,23 +133,22 @@ test('the resident talks across the board and answers a question without moving'
     .click();
   const d = page.locator('.dialog');
   await d.getByRole('button', { name: /Play the board/ }).click();
-  const line = d.locator('.lines .said').last();
+  const line = d.locator('.latest .resident-line span').last();
   await expect(line).toBeVisible();
   const opening = await line.innerText();
   expect(opening.length).toBeGreaterThan(0);
   await d.getByRole('button', { name: /^a3 · Red checker/ }).press('Enter');
   await d.getByRole('button', { name: /^b4 · Empty/ }).press('Enter');
-  await expect(d.locator('.lines .said')).toHaveCount(0);
-  await d.getByRole('button', { name: 'Ask about that move' }).press('Enter');
-  await expect(d.locator('.lines .me')).toContainText('What were you thinking');
-  await expect(d.locator('.lines li:not(.me) .said')).toBeVisible();
+  await d.getByRole('button', { name: 'Why that move?' }).press('Enter');
+  await expect(d.locator('.latest .player-line')).toContainText('Why that move?');
+  await expect(d.locator('.latest .resident-line span')).toBeVisible();
   const reply = await line.innerText();
   await d.getByText('Match saved', { exact: true }).waitFor();
   await page.reload();
   await page.getByRole('button', { name: /^Resume checkers with .*barista/i }).click();
   await expect(line).toHaveText(reply);
   await d.getByRole('button', { name: 'Same device', exact: true }).click();
-  await expect(d.locator('.lines')).toHaveCount(0);
+  await expect(d.locator('.chat')).toHaveCount(0);
 });
 test('an interrupted desktop drag keeps the last applied position', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -202,7 +201,47 @@ test('search and companion selection remain reachable with the phone keyboard ta
     .getByRole('button', { name: /^Play checkers with/ })
     .first()
     .click();
-  await expect(page.getByRole('dialog', { name: /with whom/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /Who’s up for/ })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu.getByRole('button', { name: /^Play checkers with/ }).first()).toBeFocused();
+});
+
+test('category shortcuts preserve play state and the bar size belongs to the chosen layout', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
+  const bar = page.getByRole('navigation', { name: 'What you do' });
+  const game = bar.getByRole('button', { name: 'Play a game…' });
+  const clock = await page.locator('.clock').innerText();
+  await game.press('Enter');
+  const menu = page.getByRole('dialog', { name: 'What do you do?' });
+  await expect(menu.getByRole('heading', { name: 'Games' })).toBeVisible();
+  await menu.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(menu.getByRole('button', { name: 'Games', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(game).toBeFocused();
+  expect(await page.locator('.clock').innerText()).toBe(clock);
+
+  const layout = page.getByRole('dialog', { name: 'Layout', exact: true });
+  const open = () => page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await open();
+  await layout.getByLabel('Action bar shortcuts').selectOption('0');
+  await layout.getByLabel('Personal layout name').fill('Quiet');
+  await layout.getByRole('button', { name: 'Save layout' }).click();
+  await layout.getByRole('button', { name: 'Apply' }).click();
+  await expect(bar.getByRole('button')).toHaveCount(1);
+  await page.reload();
+  await page.getByRole('button', { name: /Continue your life/ }).click();
+  await expect(bar.getByRole('button')).toHaveCount(1);
+  await open();
+  await layout.getByLabel('Action bar shortcuts').selectOption('3');
+  await layout.getByRole('button', { name: 'Cancel' }).click();
+  await expect(bar.getByRole('button')).toHaveCount(1);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(bar.getByRole('button')).toHaveCount(2);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open();
+  await layout.getByRole('button', { name: 'Restore defaults' }).click();
+  await layout.getByLabel('Preset').selectOption('user:Quiet');
+  await expect(layout.getByLabel('Action bar shortcuts')).toHaveValue('0');
 });

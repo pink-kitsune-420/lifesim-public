@@ -1,4 +1,4 @@
-import { doOption, expect, openView, test } from './fixtures';
+import { actPath, doOption, expect, openView, test } from './fixtures';
 
 for (const game of ['checkers', 'chess']) {
   test('practice ' + game + ' offline, reopen and find the earned skill', async ({ page, fake }, testInfo) => {
@@ -88,9 +88,8 @@ test('skip five checkers rounds, take over and keep the clock and skill credit',
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  const shelf = page.locator('details.local-games');
-  await shelf.getByText('Table games', { exact: true }).click();
-  await shelf.getByRole('button', { name: /Practice checkers solo/i }).click();
+  const shelf = await actPath(page, 'Do', 'Games', 'Checkers');
+  await shelf.getByRole('button', { name: /^Practice checkers solo/i }).click();
   const d = page.getByRole('dialog');
   const read = () =>
     page.evaluate(() => {
@@ -115,4 +114,40 @@ test('skip five checkers rounds, take over and keep the clock and skill credit',
   await page.getByRole('button', { name: 'Resume solo checkers' }).click();
   await expect(d.getByRole('button', { name: 'Autoplay', exact: true })).toBeVisible();
   expect(await read()).toMatchObject({ time: before.time + 6, turns: 6, skill: 1 });
+});
+
+test('reading chess skill keeps the board and controls in place', async ({ page }, info) => {
+  const touch = info.project.use.hasTouch;
+  await page.setViewportSize(touch ? { width: 320, height: 568 } : { width: 1366, height: 612 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
+  await doOption(page, /Practice chess solo/);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Show a hint' }).click();
+  const skill = dialog.getByRole('button', { name: /Chess skill · level/i });
+  await skill.scrollIntoViewIfNeeded();
+  const geometry = () =>
+    dialog.evaluate((el) => ({
+      scroll: el.scrollTop,
+      height: el.scrollHeight,
+      positions: ['.board', '.board-heading', '.guide'].map((selector) => {
+        const { x, y, width, height } = el.querySelector(selector)!.getBoundingClientRect();
+        return [x, y, width, height];
+      }),
+    }));
+  const before = await geometry();
+  if (touch) await skill.tap();
+  else await skill.hover();
+  const tip = dialog.getByRole('tooltip');
+  await expect(tip).toBeInViewport({ ratio: 1 });
+  expect(await geometry()).toEqual(before);
+  if (!touch) {
+    await expect(dialog.getByRole('group', { name: 'Game board' })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('button', { name: 'End practice' })).toBeInViewport({ ratio: 1 });
+    await tip.hover();
+    await expect(tip).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+  expect(await geometry()).toEqual(before);
 });

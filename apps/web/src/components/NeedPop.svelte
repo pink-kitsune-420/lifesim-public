@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { buildTree, searchTree, trendOf } from '@lifesim/engine';
-  import { MENU_ORDER } from '@lifesim/bundled';
+  import { trendOf } from '@lifesim/engine';
+  import { needRemedies } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import OptionRow from './OptionRow.svelte';
@@ -16,10 +16,9 @@
     const value = g.stat(g.player.id, id);
     const trend = trendOf(session.needSamples[id] ?? [], { t: g.world.time, v: value });
     const word = def?.describe?.(value) ?? '';
-    // What answers to the need's words ("food", "hungry": eat, cook...), here first; a trip only when nothing here does.
-    const found = searchTree(g, buildTree(g, g.options(), MENU_ORDER), `${def?.label ?? ''} ${word}`).filter((f) => f.leaf.option.enabled);
-    const here = found.filter((f) => f.trail[0] !== 'Go');
-    const fixes = (here.length ? here : found.filter((f) => f.trail.length === 2)).slice(0, 4).map((f) => f.leaf);
+    const fixes = needRemedies(g, id)
+      .slice(0, 4)
+      .map((f) => f.leaf);
     return {
       title: `${def?.label ?? id}: ${word}`,
       sub: `${trend === 'down' ? 'Getting worse.' : trend === 'up' ? 'Getting better.' : ''} Ways to fix it:`.trim(),

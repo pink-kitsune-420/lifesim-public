@@ -134,7 +134,7 @@ let packed: string[] | undefined;
 const keys = () => (packed ??= [...NEEDS.map((n) => n.id), MONEY]);
 const r2 = (x: number) => Math.round(x * 100) / 100;
 /** A quarter-hour of needs wearing down, for someone the player controls. */
-function playerTick(game: Game, c: Character): Record<string, number> {
+export function playerNeedTick(game: Game, c: Character): Record<string, number> {
   const d: Record<string, number> = {};
   const pace = DIFFICULTY[difficultyOf(game)].needs;
   // Traits (T-702): the player's own needs wear down at their trait's pace (the tick is a life row, not addStats).
@@ -193,7 +193,7 @@ export function registerLives(api: ModApi): void {
       for (const c of Object.values(game.world.characters)) {
         if (!isResident(c)) {
           // The player (and anyone else in full detail without a routine): needs wear down every tick.
-          if (c.lod === 'full') rows.push(pack({ who: c.id, d: playerTick(game, c) }));
+          if (c.lod === 'full') rows.push(pack({ who: c.id, d: playerNeedTick(game, c) }));
           continue;
         }
         const want = !hidden && c.location === here ? 'full' : 'abstract';

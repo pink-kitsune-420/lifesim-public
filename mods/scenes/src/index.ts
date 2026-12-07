@@ -194,7 +194,13 @@ export function sceneBackdrop(o: SceneOptions, why?: string) {
     const place = game.world.places[placeId];
     const { band, sky } = moment(game, placeId, o.weather);
     const painted = (note?: string): { shown: Backdrop } => ({
-      shown: { url: place?.viewpoint === 'interior' ? indoorPainting(place.kind, band, sky) : painting(placeId, band, sky, place?.kind), note },
+      shown: {
+        url:
+          place?.viewpoint === 'interior'
+            ? indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky)
+            : painting(placeId, band, sky, place?.kind),
+        note,
+      },
     });
     if (!place) return painted();
     const prefs = prefsFor(world(game));

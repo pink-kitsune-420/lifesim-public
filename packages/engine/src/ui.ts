@@ -36,9 +36,12 @@ export const SLOTS = {
   journal: 'journal',
   /** A card shown once after a save is loaded: where things stand ("Previously..."). */
   previously: 'previously',
+  commitments: 'commitments',
   workspace: 'workspace',
   activities: 'scene-activities',
   sceneActions: 'scene-actions',
+  /** Contribute guidance or actions inside a local category. The panel title names the category. */
+  actionCategory: 'action-category',
 } as const;
 
 /** The pause screen's sections (M14), in order. A setting's look renames them (`LookDef.names`). */
@@ -85,6 +88,9 @@ export type Tone = 'muted' | 'good' | 'warn' | 'bad';
 /** One shared activity, with the current engine option for each possible companion. */
 export interface SharedActivity {
   id: string;
+  /** Where players browse this activity in All actions. Unspecified activities appear under Together. */
+  menuCategory?: string;
+  menuGroup?: string;
   /** Optional listed action offering solo play at the same venue. */
   soloAction?: string;
   /** Direct board option on an individual companion’s menu. */
@@ -95,7 +101,10 @@ export interface SharedActivity {
   price: string;
   timeLabel?: string;
   minutes: number;
-  companions: { who: Id; name: string; key: string; enabled: boolean; reason?: string }[];
+  pickerTitle?: string;
+  /** Empty when a later choice determines the duration. */
+  pickerTime?: string;
+  companions: { who: Id; name: string; heading?: string; detail?: string; history?: string; key: string; enabled: boolean; reason?: string }[];
 }
 
 export type PanelBlock =
@@ -156,7 +165,16 @@ export type PanelBlock =
     }
   | { type: 'matchRoom'; switchKey?: string }
   | { type: 'boardGuide'; text: string; seat?: string; progress?: string; progressHint?: string }
-  | { type: 'boardChat'; key?: string; minutes: number; resident: string; exchanges: { id: number; said: string; reply?: string }[] }
+  | {
+      type: 'boardChat';
+      key?: string;
+      introduceKey?: string;
+      minutes: number;
+      suggestions?: { label: string; key?: string; message?: string }[];
+      speech?: Extract<PanelBlock, { type: 'lines' }>;
+      resident: string;
+      exchanges: { id: number; said: string; reply?: string }[];
+    }
   | {
       type: 'frame';
       id: string;
@@ -183,7 +201,7 @@ export type PanelBlock =
       hint?: { from: number; to: number; text: string; lesson?: string };
       moves: { from: number; to: number; key: string; choice?: string }[];
     }
-  | { type: 'activities'; place: string; companion?: string; choices: SharedActivity[] }
+  | { type: 'activities'; disclosure?: string; place: string; companion?: string; choices: SharedActivity[] }
   | { type: 'text'; text: string; tone?: Tone; strong?: boolean }
   | { type: 'rows'; rows: { label: string; value: string; tone?: Tone }[] }
   | { type: 'searchable'; label: string; empty: string; groups: { label: string; entries: string[] }[] }
@@ -204,12 +222,22 @@ export type PanelBlock =
    * the viewer doesn't know), a few words on how they seem, and the time (`clock`, already formatted), which UIs show
    * so it can be seen moving.
    */
-  | { type: 'person'; who: string; name: string; pic?: string; initials?: string; mood?: string; note?: string; clock?: string }
+  | {
+      type: 'person';
+      who: string;
+      name: string;
+      pic?: string;
+      initials?: string;
+      mood?: string;
+      note?: string;
+      clock?: string;
+      exit?: { key: string; label: string; enabled: boolean; minutes?: number; reason?: string };
+    }
   /** A transcript: who said what, oldest first. `me` marks the viewer's own lines. */
   | {
       type: 'lines';
       beat?: { key: string; delay: number; event: string; fact: string; ready: boolean };
-      lines: { speaker: string; text: string; me?: boolean; tone?: Tone; note?: string }[];
+      lines: { speaker: string; text: string; me?: boolean; tone?: Tone; note?: string; source?: string }[];
     }
   /** A text box whose submit performs the option `key` with the typed line (an action with `input`). */
   | {
@@ -226,9 +254,14 @@ export type PanelBlock =
 
 export interface Panel {
   title?: string;
+  /** In actionCategory, opt into a dock shortcut or a contextual link on the scene. */
+  shortcutLabel?: string;
+  sceneLink?: string;
   blocks: PanelBlock[];
   /** Shown while the game waits on an action from this panel (a model call): "Mara is thinking…". */
   waiting?: string;
+  /** Scheduled game minute for a commitment panel. */
+  dueAt?: number;
   /** A note (SLOTS.notes) that leads somewhere: the pause screen section it opens ('goals', 'money'...). */
   opens?: string;
   /**
@@ -243,6 +276,8 @@ export interface PanelCtx {
   viewer: Id;
   /** The character the panel is about (person-card, person-line). */
   subject?: Id;
+  /** Optional journal lookup, scoped to this render. */
+  query?: string;
 }
 
 export interface PanelDef {

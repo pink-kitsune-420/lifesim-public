@@ -160,7 +160,7 @@
       <div class="seat-bar">
         {#if !match.room}
           <div class="control" role="group" aria-label="Black seat control">
-            <span>Black seat</span>
+            <span title="Pass the board between players for same-device turns.">Black seat</span>
             {#each [{ label: 'Computer', active: !match.local }, { label: 'Same device', active: !!match.local }] as choice}
               <button
                 type="button"
@@ -196,7 +196,9 @@
           <p>Keep this life open. Reopen the same life to reconnect as host.</p>
         {:else if !match.outcome && !match.room}
           <label>Private relay address<input type="url" bind:value={relay} placeholder="https://…" /></label>
-          {#if !relay}<p class="muted">Enter the relay address to invite someone on another device.</p>{/if}
+          <p class="muted">
+            Same device passes the board between players. For another device, enter a running relay’s address and keep this life open as host.
+          </p>
           <button disabled={busy || !relay} onclick={openRoom}>Create private invitation</button>
         {/if}
         {#if status}<p role="status">{status}</p>{/if}

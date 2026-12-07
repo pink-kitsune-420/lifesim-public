@@ -27,7 +27,7 @@
     session.version;
     return actionView(session.game!, session.pins, workspace.activities);
   });
-  const dock = $derived(view.shortcuts.slice(0, ui.narrow ? (view.shortcuts.some((s) => 'activity' in s) && view.solo.length ? 2 : 1) : 3));
+  const dock = $derived(view.shortcuts.slice(0, workspace.shortcutCount));
   const sceneActivities = $derived(
     workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
   );
@@ -68,13 +68,22 @@
 <div class="play">
   <TopBar />
   <main class="stage">
-    <Scene activities={sceneActivities} />
+    <Scene categoryPanels={view.panels} activities={sceneActivities} />
   </main>
   <Dock shortcuts={dock} />
 
-  {#if ui.pop?.kind === 'act' || ui.pop?.fromAct}
+  {#if ui.pop?.kind === 'act' || ui.pop?.fromAct || ui.planningFromAct}
     <div hidden={ui.pop?.kind !== 'act'}>
-      <ActPop options={view.options} tree={view.tree} activities={view.activities} solo={view.localChoices} />
+      <ActPop
+        options={view.options}
+        tree={view.tree}
+        catalog={view.catalog}
+        activities={view.activities}
+        solo={view.solo}
+        categoryPanels={view.panels}
+        sharedByBranch={view.sharedByBranch}
+        blockedByBranch={view.blockedByBranch}
+      />
     </div>
   {/if}
   {#if ui.pop?.kind === 'activity'}

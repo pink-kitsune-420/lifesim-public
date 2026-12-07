@@ -424,7 +424,7 @@ function modOf(pack: Pack): ModDefinition {
       for (const board of pack.boards) {
         const rules = boardFromPack(board);
         api.registry<BoardRules>('board-rules').add(rules);
-        registerSharedActivity(api, board.id, () => ({ label: board.title, price: 'Free', icon: board.marks[0] }), {
+        registerSharedActivity(api, board.id, () => ({ label: board.title, menuCategory: 'Games', price: 'Free', icon: board.marks[0] }), {
           label: board.title,
           minutes: board.minutes,
           visible: (c) => board.venues.some((v) => c.place.tags.includes(v)),
@@ -445,7 +445,7 @@ function modOf(pack: Pack): ModDefinition {
         const shared = action.shared;
         if (shared) {
           const price = shared.price ? '€' + shared.price : 'Free';
-          registerSharedActivity(api, action.id, () => ({ label: action.label, price, icon: shared.icon }), {
+          registerSharedActivity(api, action.id, () => ({ label: action.label, menuCategory: action.category, price, icon: shared.icon }), {
             label: action.label,
             minutes: action.minutes,
             visible: (c) =>

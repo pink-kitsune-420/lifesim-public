@@ -190,17 +190,27 @@ export function registerDiary(api: ModApi): void {
   api.panel({
     id: 'diary.journal',
     slot: SLOTS.journal,
-    render(game): Panel | null {
+    render(game, ctx): Panel | null {
       const blocks: PanelBlock[] = [];
       const today = dayOf(game.world.time);
       const sofar = factsOf(game, today * MINUTES_PER_DAY, game.world.time + 1);
       const now = [...sofar.memories.map((m) => m.text), ...sofar.scenes.map((s) => s.text)].map(sentence);
-      blocks.push({ type: 'text', text: `${WEEKDAYS[today % 7]}, day ${today + 1} (today)`, strong: true });
-      blocks.push({ type: 'text', text: now.length ? now.join(' ') : 'Nothing to write yet.', tone: now.length ? undefined : 'muted' });
-      for (const e of diaryEntries(game).slice().reverse()) {
-        blocks.push({ type: 'text', text: `${WEEKDAYS[e.day % 7]}, day ${e.day + 1}`, strong: true });
-        blocks.push({ type: 'text', text: e.text });
+      const query = (ctx.query ?? '').trim().toLowerCase();
+      const number = query.match(/^(?:day\s*)?(\d+)$/i);
+      const person = query && Object.values(game.world.characters).find((c) => c.name.toLowerCase() === query);
+      const entries = [{ day: today, text: now.join(' ') || 'Nothing to write yet.' }, ...diaryEntries(game).slice().reverse()];
+      for (const e of entries) {
+        const label = WEEKDAYS[e.day % 7] + ', day ' + (e.day + 1) + (e.day === today ? ' (today)' : '');
+        const searchable = (label + ' ' + e.text).toLowerCase();
+        if (
+          number
+            ? e.day + 1 !== Number(number[1])
+            : !searchable.includes(query) && !(person && searchable.includes(person.name.split(' ')[0]!.toLowerCase()))
+        )
+          continue;
+        blocks.push({ type: 'text', text: label, strong: true }, { type: 'text', text: e.text });
       }
+      if (!blocks.length) blocks.push({ type: 'text', text: 'No matching diary entries.', tone: 'muted' });
       return { title: 'Diary', blocks };
     },
   });

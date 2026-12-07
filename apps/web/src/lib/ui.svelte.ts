@@ -32,6 +32,8 @@ class Ui {
   pause = $state<string | null>(null);
   narrow = $state(typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches);
   /** The element that opened the panel, to give focus back when it closes. */
+  planningFromAct = $state(false);
+  private planningOpener: HTMLElement | null = null;
   private activityOpener: HTMLElement | null = null;
   private opener: HTMLElement | null = null;
 
@@ -52,6 +54,9 @@ class Ui {
       const entry = event.state?.lifePanel;
       const active = entry?.visit === this.visit;
       const restoreActivity = this.pop?.fromAct && entry?.pop?.kind === 'act';
+      const restorePlanning = this.planningFromAct && active && !entry.pause && entry.pop?.kind === 'act';
+      this.planningFromAct = !!(active && entry.pause && entry.planning);
+      if (restorePlanning) void tick().then(() => this.planningOpener?.focus({ preventScroll: true }));
       this.depth = active ? entry.depth : 0;
       this.pause = active ? entry.pause : null;
       this.pop = active ? entry.pop : null;
@@ -73,6 +78,8 @@ class Ui {
       this.pause = null;
       this.opener = null;
       this.activityOpener = null;
+      this.planningFromAct = false;
+      this.planningOpener = null;
       this.depth = 0;
       this.returning = false;
     };
@@ -80,7 +87,7 @@ class Ui {
 
   private push(pop: Pop | null, pause: string | null) {
     if (this.returning) return;
-    const entry = { visit: this.visit, depth: this.depth + 1, pop: $state.snapshot(pop), pause };
+    const entry = { visit: this.visit, depth: this.depth + 1, planning: this.planningFromAct, pop: $state.snapshot(pop), pause };
     history.pushState({ ...history.state, lifePanel: entry }, '');
     this.depth = entry.depth;
     this.pop = pop;
@@ -111,6 +118,11 @@ class Ui {
     for (const label of extra.path ?? []) this.enterBranch(label);
   }
 
+  openCategory(category: string, from: HTMLElement) {
+    this.open('act', from);
+    this.enterBranch('Do', category);
+  }
+
   enterBranch(...labels: string[]) {
     if (this.pop?.kind === 'act') this.push({ ...this.pop, path: [...(this.pop.path ?? []), ...labels] }, null);
   }
@@ -122,6 +134,12 @@ class Ui {
 
   close() {
     if (this.pop) this.back(this.depth);
+  }
+
+  openPlanning(section: string, from: HTMLElement) {
+    this.planningOpener = from;
+    this.planningFromAct = true;
+    this.openPause(section, from);
   }
 
   openPause(section = 'home', from?: HTMLElement) {

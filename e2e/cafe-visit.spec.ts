@@ -32,6 +32,7 @@ test('a café visit remembers the chosen words and charges once for the chosen c
   await dlg.getByRole('button', { name: callback }).click();
   await expect(dlg.locator('.said').last()).toContainText('crooked legs');
   const before = await state();
+  await dlg.locator('summary').filter({ hasText: 'Shared activities' }).click();
   await expect(dlg.getByRole('group', { name: /With a barista .* at Bean & Bloom/ })).toBeVisible();
   const coffee = dlg.getByRole('button', { name: /Share a coffee.*€3.*5 min/ });
   await expect(coffee).toBeVisible();
@@ -97,6 +98,7 @@ test('choose a café activity, back out freely, then commit with the chosen comp
   if (info.project.name === 'mobile') await page.setViewportSize({ width: 360, height: 640 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
+  await page.getByRole('button', { name: 'Order…', exact: true }).click();
   const coffee = page.getByRole('button', { name: /Share a coffee.*€3.*5 min/ });
   await expect(coffee).toBeInViewport({ ratio: 1 });
   expect((await page.locator('.story').boundingBox())!.height).toBeGreaterThanOrEqual(180);
@@ -107,7 +109,7 @@ test('choose a café activity, back out freely, then commit with the chosen comp
     });
   const before = await state();
   await coffee.press('Enter');
-  const picker = page.getByRole('dialog', { name: /Share a coffee with whom/ });
+  const picker = page.getByRole('dialog', { name: /Who’s up for coffee/ });
   await expect(picker).toContainText('Bean & Bloom');
   await picker.getByRole('button', { name: 'Close' }).click();
   await expect(coffee).toBeFocused();
@@ -126,4 +128,34 @@ test('choose a café activity, back out freely, then commit with the chosen comp
   await expect(page.locator('.dialog')).toContainText('cups warm your hands');
   const after = await state();
   expect(after).toMatchObject({ time: before.time + 5, cash: before.cash - 3, story: 'jonas' });
+});
+
+test('a name learned over coffee follows the resident to chess and survives reopening the life', async ({ page, fake }) => {
+  fake.down = true;
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
+  await page.getByRole('button', { name: 'Order…', exact: true }).click();
+  await page
+    .locator('.pop')
+    .getByRole('button', { name: /^Share a coffee…/ })
+    .click();
+  const picker = page.getByRole('dialog', { name: 'Who’s up for coffee?' });
+  await expect(picker).not.toContainText('Mara');
+  await picker.getByRole('button', { name: /The barista.*Paint on her fingers/ }).click();
+  const story = page.locator('.dialog');
+  await story.getByRole('button', { name: 'Introduce yourself', exact: true }).click();
+  await expect(story).toContainText('Mara Kovač');
+  await story.getByRole('button', { name: /Get back to your day/ }).click();
+  await page.evaluate(() => (window as any).lifesim.session.save());
+  await page.reload();
+  await page.getByRole('button', { name: /Continue your life/ }).click();
+  await page.getByRole('button', { name: 'All actions…', exact: true }).click();
+  await page.getByRole('searchbox').fill('chess');
+  await page
+    .locator('.pop')
+    .getByRole('button', { name: /^Play chess with…/ })
+    .click();
+  const chess = page.getByRole('dialog', { name: 'Who’s up for chess?' });
+  await expect(chess.getByRole('button', { name: /Mara.*Barista.*paint on her fingers.*Shared a coffee at Bean & Bloom/ })).toBeVisible();
+  await expect(chess.getByRole('button', { name: /The broad man/ })).not.toContainText('Shared a coffee');
 });

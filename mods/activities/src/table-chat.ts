@@ -1,4 +1,6 @@
-import type { Game } from '@lifesim/engine';
+import { fill, type Game } from '@lifesim/engine';
+import { voiceOf } from '@lifesim/mod-core-life';
+import { writtenFollowUp } from './table-replies';
 import type { BoardRules } from './board-rules';
 import type { Match } from './index';
 
@@ -8,11 +10,23 @@ export type TableExchange = {
   said: string;
   written: string;
   fact: string;
+  topic?: string;
   reply?: string;
 };
 
 export function lastExchange(m: Match) {
   return m.chat?.at(-1);
+}
+
+// Older boards saved the last resident remark separately from the typed conversation.
+export function conversationHistory(m: Match): TableExchange[] {
+  const history = m.chat ?? [];
+  if (!m.spoken || m.spoken.exchangeId !== undefined) return history;
+  const { key, text, ply } = m.spoken;
+  const said = key.endsWith('|ask') ? 'What were you thinking with that move?' : '';
+  const entry = { id: 0, said, reply: text, written: text, fact: '', ply };
+  const next = history.findIndex((x) => x.ply > ply || (x.ply === ply && x.said));
+  return next < 0 ? [...history, entry] : [...history.slice(0, next), entry, ...history.slice(next)];
 }
 
 export function chatKey(m: Match, exchange: TableExchange) {
@@ -40,7 +54,9 @@ export function residentMoveFact(m: Match, rules: BoardRules, practiced: boolean
 
 export function newExchange(g: Game, m: Match, rules: BoardRules, said: string, skill: string): TableExchange {
   const id = (lastExchange(m)?.id ?? 0) + 1;
-  const sheet = g.content.customRegistry<{ id: string; likes?: string[]; lines?: Record<string, string[]> }>('voices')?.get(m.resident!);
+  const sheet = voiceOf(g, m.resident!);
+  const followUp = writtenFollowUp(sheet, said);
+  if (followUp) return { id, ply: m.moves.length, said, fact: '', ...followUp };
   let fact = '';
   let topic: string, written: string;
   if (
@@ -51,7 +67,12 @@ export function newExchange(g: Game, m: Match, rules: BoardRules, said: string, 
   ) {
     topic = 'move';
     fact = residentMoveFact(m, rules, g.stat(m.resident!, skill) >= 45);
-    written = 'Well, ' + fact + '.';
+    const analytical = g.stat(m.resident!, 'attribute.intelligence') >= 65;
+    const voice = sheet?.lines?.[analytical ? 'table.explain' : 'table.answer'];
+    written = fill(
+      voice?.length ? voice[(id - 1) % voice.length]! : analytical ? '{Fact}. I tried to see it from your side.' : '{Fact}. Seemed worth a try.',
+      { fact, Fact: fact.charAt(0).toUpperCase() + fact.slice(1) },
+    );
   } else if (/\b(hint|advice|suggest|where should|what (move|should I play)|how (do|can) I (play|move))\b/i.test(said)) {
     topic = 'hint';
     if (m.position.turn === 'black') fact = 'it’s my turn first';
@@ -59,7 +80,7 @@ export function newExchange(g: Game, m: Match, rules: BoardRules, said: string, 
       const move = rules.reply(m.position);
       fact = 'you could play ' + rules.name(move.from) + ' to ' + rules.name(move.to);
     }
-    written = 'From here, ' + fact + '. See what you think.';
+    written = fact.charAt(0).toUpperCase() + fact.slice(1) + '.';
   } else if (/\b(like|love|hobb\w*|paint\w*|draw\w*|favo[u]?rite|interest\w*)\b/i.test(said)) {
     topic = 'interest';
     const likes = sheet?.likes;
@@ -80,6 +101,6 @@ export function newExchange(g: Game, m: Match, rules: BoardRules, said: string, 
     written = id % 2 ? 'Go on. What got you thinking about that?' : 'I’m listening. Tell me a little more?';
   }
   const own = sheet?.lines?.['table.chat.' + topic];
-  if (own?.length) written = own[(id - 1) % own.length]!.replaceAll('{fact}', fact);
-  return { id, ply: m.moves.length, said, written, fact };
+  if (own?.length) written = fill(own[(id - 1) % own.length]!, { fact, Fact: fact.charAt(0).toUpperCase() + fact.slice(1) });
+  return { id, ply: m.moves.length, said, written, fact, topic };
 }

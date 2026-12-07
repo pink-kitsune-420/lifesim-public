@@ -88,3 +88,5 @@ export * from './check-pack';
 export * from './art';
 export { indoorPainting, painting } from '@lifesim/mod-scenes';
 export { moment as sceneMoment } from '@lifesim/mod-scenes';
+
+export { needRemedies } from '@lifesim/mod-core-life';

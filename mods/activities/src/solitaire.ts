@@ -163,6 +163,7 @@ export function registerSolitaire(api: ModApi) {
   api.action({
     id: flag,
     label: (c) => (gameOf(c.world) ? 'Resume solitaire' : 'Play solitaire'),
+    menuGroup: 'Cards',
     category: 'Games',
     visible: (c) => !!c.actor.isPlayer && (atHome(c.game) || c.place.tags.includes('cafe')),
     available: (c) => (atHome(c.game) ? needsEquipment(c.game, deckItem) : c.game.isOpen(c.place) || 'The café is closed.'),

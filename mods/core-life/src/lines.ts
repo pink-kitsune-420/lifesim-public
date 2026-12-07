@@ -109,6 +109,12 @@ export interface VoiceSheet {
   opinions?: Record<string, string>;
   /** Lines that sound like them (used as examples for a model, and as their own small talk). */
   samples: string[];
+  /** Table follow-ups offered when a delivered resident line mentions one of these details. */
+  tableThreads?: {
+    mentions: string[];
+    followUp: { said: string; answer: string };
+    share: { said: string; answer: string };
+  }[];
   /** Their own variants for written text keys, used instead of the shared ones (T-1002). */
   lines?: Record<string, string[]>;
 }

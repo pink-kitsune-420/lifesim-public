@@ -38,6 +38,7 @@ export interface StoryChoice {
   available?(c: StoryCtx): boolean | string;
   /** Game minutes the choice takes. Default 0. */
   minutes?: number;
+  timeNote?: string;
   /** Reserve people or resources before the choice advances the clock. */
   start?(c: StoryCtx): void;
   /** What happens. Change the world only through events and helpers that emit them. */
@@ -372,13 +373,15 @@ function renderStory(game: Game, ctx: { viewer: Id }): Panel | null {
   if (!s || ctx.viewer !== game.world.playerId) return null;
   // Only this action's options: panels render often (other mods ask whether a dialog is open).
   const opts = game.options(ctx.viewer, { action: 'story.choose' });
-  const step = choicesNow(game)?.step;
+  const current = choicesNow(game);
+  const step = current?.step;
+  const title = typeof current?.def.title === 'string' ? textOf(current.def.title, current.c) : s.title;
   if (step?.suspended?.(game)) return null;
   const frame = step?.frame;
   if (frame) {
     const caption = s.lines.at(-1)?.text ?? '';
     return {
-      title: s.title,
+      title,
       blocks: [
         {
           type: 'frame',
@@ -400,7 +403,7 @@ function renderStory(game: Game, ctx: { viewer: Id }): Panel | null {
   }
   // Choices the step offers but can't be taken now are shown with the reason.
   return {
-    title: s.title,
+    title,
     card: true,
     blocks: [
       {
@@ -419,7 +422,7 @@ function renderStory(game: Game, ctx: { viewer: Id }): Panel | null {
           key: o.key,
           enabled: o.enabled,
           reason: o.reason,
-          ...(o.minutes > 0 ? { minutes: o.minutes } : {}),
+          ...(o.minutes > 0 ? { minutes: o.minutes, timeNote: step?.choices.find((ch) => ch.id === o.variant)?.timeNote } : {}),
         })),
       },
     ],

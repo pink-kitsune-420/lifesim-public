@@ -34,14 +34,14 @@ test('a café shortcut opens a picker from the dock and shared choices are searc
   fake.down = true;
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  await expect(page.locator('.dock').getByRole('button', { name: /Share a coffee….*€3.*5 min/ })).toBeVisible();
+  await expect(page.locator('.dock').getByRole('button', { name: 'Order…' })).toBeVisible();
   await page.getByRole('button', { name: 'All actions…', exact: true }).click();
   await page.getByRole('searchbox').fill('checkers');
   await page
     .locator('.pop')
     .getByRole('button', { name: /^Play checkers with…/ })
     .click();
-  await expect(page.getByRole('dialog', { name: /with whom/ })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: /Who’s up for/ })).toBeVisible();
 });
 
 test('a picnic pack uses shared controls, layout presets, per-life pins and exact companions', async ({ page, fake }, info) => {
@@ -79,6 +79,9 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
   await layout.getByRole('button', { name: 'Apply' }).click();
   await page.keyboard.press('a');
   const menu = page.getByRole('dialog', { name: 'What do you do?' });
+  await menu.getByRole('button', { name: 'Social', exact: true }).click();
+  await expect(menu.getByRole('button', { name: /^Share a picnic…/ })).toBeVisible();
+  await menu.getByRole('button', { name: 'Back', exact: true }).click();
   await menu.getByRole('searchbox').fill('picnic');
   await menu.getByRole('button', { name: 'Pin Share a picnic', exact: true }).click();
   const picnic = menu.getByRole('button', { name: /^Share a picnic…/ });
@@ -143,11 +146,13 @@ test('a broke shopper can inspect the price, keep a pin and find a free alternat
   const count = () => page.evaluate(() => (window as any).lifesim.session.game.log.length);
   const before = await count();
   await page.keyboard.press('a');
+  await menu.getByRole('button', { name: 'Order', exact: true }).click();
   await menu.getByRole('button', { name: /^Share a coffee…/ }).click();
-  const picker = page.getByRole('dialog', { name: /coffee with whom/ });
+  const picker = page.getByRole('dialog', { name: /Who’s up for coffee/ });
   await expect(picker.locator('li button').first()).toBeDisabled();
   await expect(picker.locator('li').first()).toContainText('€3');
   await picker.getByRole('button', { name: 'Close' }).click();
+  await menu.getByRole('button', { name: 'Back', exact: true }).click();
   await menu.getByRole('button', { name: 'Edit pins' }).click();
   await expect(menu.getByRole('button', { name: 'Unpin Share a coffee' })).toBeVisible();
   await expect(menu.getByRole('button', { name: /^Play checkers with….*Free/ })).toBeVisible();
@@ -166,7 +171,7 @@ test('an urgent meal takes unpinned space while a valid shared pin stays put', a
   await menu.getByRole('button', { name: 'Edit pins' }).click();
   await menu.getByRole('button', { name: 'Pin Play checkers', exact: true }).click();
   await menu.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(page.locator('.dock').getByRole('button', { name: /^Order coffee/ })).toBeVisible();
+  await expect(first).toContainText('Play checkers');
   const baseline = await page.evaluate(() => {
     const s = (window as any).lifesim.session;
     const g = s.game;
@@ -194,19 +199,22 @@ test('solo and shared café choices are peers and a local category opens directl
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const dock = page.getByRole('navigation', { name: 'What you do' });
-  await expect(dock.getByRole('button', { name: /^Order coffee/ })).toBeVisible();
-  await expect(dock.getByRole('button', { name: /^Share a coffee/ })).toBeVisible();
+  await expect(dock.getByRole('button', { name: 'Order…', exact: true })).toBeVisible();
+  await expect(dock.getByRole('button')).toHaveCount(page.viewportSize()!.width <= 860 ? 2 : 3);
+  await expect(page.locator('.scene summary').filter({ hasText: 'Table games' })).toHaveCount(0);
   await dock.getByRole('button', { name: 'All actions…' }).click();
   const menu = page.getByRole('dialog', { name: 'What do you do?' });
-  await expect(menu.getByRole('group', { name: 'On your own' }).getByRole('button', { name: /^Order coffee/ })).toBeVisible();
-  await expect(menu.getByRole('group', { name: 'With someone' }).getByRole('button', { name: /^Share a coffee/ })).toBeVisible();
+  for (const name of ['Games', 'Work', 'People here', 'Go somewhere']) {
+    await expect(menu.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+  }
   const order = menu.getByRole('button', { name: 'Order', exact: true });
   await order.click();
   await expect(menu.getByRole('heading', { name: 'Order', exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: /^Share a coffee/ })).toBeVisible();
   await menu.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(order).toBeFocused();
   await order.click();
   await menu.getByRole('button', { name: /^Order coffee/ }).click();
   await expect(page.getByLabel('What happened')).toContainText('Order coffee');
-  await expect(page.getByRole('dialog', { name: /with whom/ })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: /Who’s up for/ })).toHaveCount(0);
 });

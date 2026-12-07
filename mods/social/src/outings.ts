@@ -5,7 +5,7 @@
 
 import { boardTiming, startCheckers } from '@lifesim/mod-activities';
 import { romanceAllowed, type Game, type Id } from '@lifesim/engine';
-import { impression, MONEY, voiceOf, addStatsPaying } from '@lifesim/mod-core-life';
+import { learnResidentName, rematchGreeting, rememberEncounter, impression, MONEY, voiceOf, addStatsPaying } from '@lifesim/mod-core-life';
 import type { StoryChoice, StoryCtx, StoryletDef } from '@lifesim/mod-story';
 import { attachedTo } from './drift';
 import { AXES, receptiveness, rollOutcome, type Outcome } from './index';
@@ -219,13 +219,16 @@ const checkers: StoryChoice = {
       'attribute.intelligence': 0.04,
       'skill.checkers': c.game.content.stats.has('skill.checkers') ? 0.25 : 0,
     });
-    return { next: 'board', vars: { activity: 'game' } };
+    const greeting = rematchGreeting(c.game, npc(c), 'checkers');
+    rememberEncounter(c.game, npc(c), 'checkers');
+    return { next: 'board', vars: { activity: 'game', greeting: greeting ? '“' + greeting + '” ' : '' } };
   },
 };
 export const cafeBoardChoice = {
   id: 'play-board',
   label: 'Play the board · free',
   minutes: boardTiming.checkers.setupMinutes,
+  timeNote: boardTiming.checkers.timeNote,
   available: (c) => c.game.content.actions.has('activities.checkers') && together(c),
   start: bookBreak,
   choose: (c) => {
@@ -233,7 +236,20 @@ export const cafeBoardChoice = {
     return {};
   },
 } satisfies StoryChoice;
-const boardPolicy = `The quick game takes ${checkerBreak.minutes} min. Allow ${boardTiming.checkers.label} at the board. Take your time choosing a move.`;
+function introduceOverBreak(next: 'cups' | 'board'): StoryChoice {
+  return {
+    id: 'introduce',
+    label: 'Introduce yourself',
+    available: (c) => !c.game.rel(me(c), npc(c)).flags.knowsName && together(c),
+    choose: (c) => {
+      learnResidentName(c.game, npc(c), true);
+      return {
+        text: '“I’m ' + c.actor.name.split(' ')[0] + ', by the way.” “' + c.game.char(npc(c)).name + '. Nice to meet you.”',
+        next: next === 'cups' ? 'after-coffee-introduction' : 'after-game-introduction',
+      };
+    },
+  };
+}
 const returnToDay: StoryChoice = { id: 'leave', label: 'Get back to your day', fallback: true, choose: () => ({}) };
 export const CAFE_BREAK: StoryletDef = {
   id: 'social.cafe-break',
@@ -241,8 +257,7 @@ export const CAFE_BREAK: StoryletDef = {
   illustration: 'companions',
   steps: {
     start: {
-      text: (c) =>
-        'There is time for a short break. {Name} pulls up a chair.' + (c.game.content.actions.has('activities.checkers') ? ' ' + boardPolicy : ''),
+      text: 'There is time for a short break. {Name} pulls up a chair.',
       choices: [
         {
           id: coffeeBreak.key,
@@ -257,6 +272,7 @@ export const CAFE_BREAK: StoryletDef = {
               { [MONEY]: -coffeeBreak.cost, 'need.energy': 3, 'need.social': 2 },
               { with: c.game.place(c.actor.location).name, category: 'going out', note: 'Coffee' },
             );
+            rememberEncounter(c.game, npc(c), 'coffee');
             return { next: 'cups', vars: { activity: 'coffee' } };
           },
         },
@@ -265,14 +281,17 @@ export const CAFE_BREAK: StoryletDef = {
         returnToDay,
       ],
     },
-    invitation: { text: boardPolicy, choices: [cafeBoardChoice, checkers, returnToDay] },
+    invitation: { text: '{Name} pulls up a chair and sets out the checkers.', choices: [cafeBoardChoice, checkers, returnToDay] },
     cups: {
-      text: (c) =>
-        'The cups warm your hands. {Name} sets a small checkerboard beside the saucers.' +
-        (c.game.content.actions.has('activities.checkers') ? ' ' + boardPolicy : ''),
-      choices: [checkers, cafeBoardChoice, returnToDay],
+      text: 'The cups warm your hands. {Name} sets a small checkerboard beside the saucers.',
+      choices: [introduceOverBreak('cups'), checkers, cafeBoardChoice, returnToDay],
     },
-    board: { text: 'A red checker hops across the board. {Name} waits to see your next move.', choices: [returnToDay] },
+    board: {
+      text: (c) => (c.vars.greeting ?? '') + 'A red checker hops across the board. {Name} waits to see your next move.',
+      choices: [introduceOverBreak('board'), returnToDay],
+    },
+    'after-coffee-introduction': { text: 'There’s still time for a game.', choices: [checkers, cafeBoardChoice, returnToDay] },
+    'after-game-introduction': { text: 'You put the checkers away together.', choices: [returnToDay] },
   },
 };
 

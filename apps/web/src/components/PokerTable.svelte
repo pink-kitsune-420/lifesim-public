@@ -95,6 +95,7 @@
     </ul>
     {#if table.invites.length}<div>
         <h3>Add a player</h3>
+        <p>Local players pass this device between turns. Each player reveals their own hand.</p>
         <div class="buttons">
           {#each table.invites as a}<button onclick={() => session.perform(a.key)}>{a.label}</button>{/each}
         </div>

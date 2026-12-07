@@ -279,6 +279,10 @@ export interface ActionDef {
   label: string | ((ctx: ActionCtx) => string);
   /** Groups buttons in the UI: 'Needs', 'Social', 'Work', 'Travel', 'Shop'... */
   category: string;
+  /** Optional branch inside this action’s local category. */
+  menuGroup?: string;
+  /** An alternate entry point available through action search and existing pins. */
+  searchOnly?: boolean;
   description?: string;
   /** 'character': offered once per other character present. */
   target?: 'character';
@@ -297,6 +301,8 @@ export interface ActionDef {
    * (quitting a job) that a menu never puts first.
    */
   urgency?(ctx: ActionCtx): number;
+  /** Stat gains this option can provide directly, before time-based drains. Used for contextual advice. */
+  benefits?(ctx: ActionCtx): Record<string, number> | undefined;
   /**
    * The player's activity may end early when something happens (`game.interrupt(reason)`: someone arrives, comes
    * over, a scene begins): a wait. Time stops at the end of that tick; `perform` still runs.

@@ -335,6 +335,7 @@ export function registerPoker(api: ModApi) {
   for (const variant of ['draw', 'holdem'] as const)
     api.action({
       id: 'activities.home-' + variant,
+      menuGroup: 'Cards',
       label: pokerNames[variant],
       category: 'Games',
       minutes: 0,

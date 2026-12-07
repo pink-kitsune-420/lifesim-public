@@ -31,7 +31,7 @@
   const keyOf = (block: number, k: number) =>
     keys !== undefined && firstAction[block]! + k + keys <= 9 ? String(firstAction[block]! + k + keys) : undefined;
 
-  const speech = $derived(panel.blocks.find((b) => b.type === 'lines' && b.beat));
+  const speech = $derived(panel.blocks.find((b) => b.type === 'boardChat')?.speech ?? panel.blocks.find((b) => b.type === 'lines' && b.beat));
   const pendingCue = $derived(speech?.type === 'lines' && !speech.beat?.ready ? speech.beat?.key : undefined);
   $effect(() => {
     const key = pendingCue,
@@ -39,6 +39,26 @@
     if (!key || !g) return;
     return untrack(() => (speech?.type === 'lines' ? deliverTableSpeech(g, speech) : undefined));
   });
+
+  function follow(lines: HTMLElement) {
+    let following = true;
+    const onScroll = () => {
+      following = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 4;
+    };
+    const scroll = () => {
+      if (following) lines.scrollTop = lines.scrollHeight;
+    };
+    const observer = new MutationObserver(scroll);
+    observer.observe(lines, { childList: true, subtree: true, characterData: true });
+    lines.addEventListener('scroll', onScroll);
+    scroll();
+    return {
+      destroy() {
+        observer.disconnect();
+        lines.removeEventListener('scroll', onScroll);
+      },
+    };
+  }
 
   // Typed lines, per input block.
   let drafts = $state<Record<string, string>>({});
@@ -52,7 +72,7 @@
     const text = (drafts[key] ?? '').trim();
     if (!text || busy) return;
     const r = await session.perform(key, text);
-    if (r.ok) drafts[key] = '';
+    if (r.ok && drafts[key]?.trim() === text) drafts[key] = '';
   }
 </script>
 
@@ -129,7 +149,12 @@
         <span class="num">{Math.round(b.value)}</span>
       </div>
     {:else if b.type === 'activities'}
-      <ActivityChoices choices={b.choices} place={b.place} companion={b.companion} />
+      {#if b.disclosure}
+        <details class="tool">
+          <summary>{b.disclosure} <span>{b.choices.length}</span></summary>
+          <ActivityChoices choices={b.choices} place={b.place} companion={b.companion} compact />
+        </details>
+      {:else}<ActivityChoices choices={b.choices} place={b.place} companion={b.companion} />{/if}
     {:else if b.type === 'actions'}
       {#snippet choices()}
         <div class="actions panel-controls">
@@ -164,7 +189,7 @@
           {/if}
         </div>
       {/snippet}
-      {#if b.disclosure}<details><summary>{b.disclosure}</summary>{@render choices()}</details>{:else}{@render choices()}{/if}
+      {#if b.disclosure}<details class="tool"><summary>{b.disclosure}</summary>{@render choices()}</details>{:else}{@render choices()}{/if}
     {:else if b.type === 'person'}
       {@const face =
         session.hidePictures || (session.game?.world.characters[b.who]?.age ?? 18) < 18
@@ -180,12 +205,18 @@
           {#if b.note}<span class="since">{b.note}</span>{/if}
         </div>
         {#if b.clock}<time class="clock" aria-label="Time {b.clock}">{b.clock}</time>{/if}
+        {#if b.exit}
+          {@const exit = b.exit}
+          <button class="leave" disabled={!exit.enabled || busy} title={exit.reason} onclick={() => session.perform(exit.key)}>
+            {exit.label}{#if exit.minutes}<small>{fmtDuration(exit.minutes)}</small>{/if}
+          </button>
+        {/if}
       </div>
     {:else if b.type === 'lines'}
-      <ol class="lines" aria-live="polite">
+      <ol class="lines" aria-live="polite" use:follow>
         {#each b.lines as l, j (j)}
           {#if !b.beat || b.beat.ready || l.me}
-            <li class:me={l.me} class={l.tone ?? ''}>
+            <li class:me={l.me} class={l.tone ?? ''} title={l.source}>
               <span class="who">{l.speaker}</span>
               <span class="said">{l.text}</span>
               {#if l.note}<span class="note">{l.note}</span>{/if}
@@ -233,8 +264,13 @@
   {:else if panel.blocks[0]?.type === 'person' && panel.blocks[1]?.type === 'lines'}
     {@render block(panel.blocks[0], 0)}
     {@render block(panel.blocks[1], 1)}
+    {#each panel.blocks.slice(2) as b, i (i)}
+      {#if b.type === 'input'}{@render block(b, i + 2)}{/if}
+    {/each}
     <div class="replies">
-      {#each panel.blocks.slice(2) as b, i (i)}{@render block(b, i + 2)}{/each}
+      {#each panel.blocks.slice(2) as b, i (i)}
+        {#if b.type !== 'input'}{@render block(b, i + 2)}{/if}
+      {/each}
     </div>
   {:else}
     {#each panel.blocks as b, i (i)}{@render block(b, i)}{/each}
@@ -242,6 +278,46 @@
 </section>
 
 <style>
+  .leave {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.5rem 0.65rem;
+    min-height: 2.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    color: var(--paper);
+  }
+  .leave small,
+  .tool summary span {
+    color: var(--muted);
+    font-size: var(--t-xs);
+  }
+  .tool {
+    min-width: 0;
+  }
+  /* Closed controls must also disappear from layout-based focus and visibility checks. */
+  .tool:not([open]) > :global(:not(summary)) {
+    display: none;
+  }
+  .tool summary {
+    color: var(--sodium);
+  }
+  .tool summary span {
+    margin-inline-start: 0.2rem;
+  }
+  .replies {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 0.2rem 0.9rem;
+  }
+  .replies > :not(.tool),
+  .replies > .tool[open] {
+    flex-basis: 100%;
+  }
   .board-heading {
     display: flex;
     align-items: center;
@@ -290,11 +366,46 @@
   .guide p {
     margin: 0.15rem 0 0.5rem;
   }
+  @media (max-height: 620px) and (orientation: portrait) {
+    .playing-area :global(.board) {
+      width: min(100%, max(12rem, 44dvh));
+      margin-inline: auto;
+    }
+    .match-layout,
+    .table-controls {
+      gap: 0.25rem;
+    }
+  }
   @media (min-width: 780px), (orientation: landscape) and (min-width: 540px) and (max-height: 540px) {
     .match-layout {
       grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
       align-items: start;
-      gap: 1.25rem;
+      gap: 0.35rem 1.25rem;
+    }
+    .playing-area {
+      display: contents;
+    }
+    .playing-area :global(.board-position) {
+      grid-column: 1;
+      grid-row: 1 / 3;
+      min-width: 0;
+    }
+    .playing-area :global(.board-tools),
+    .table-controls {
+      grid-column: 2;
+      min-width: 0;
+      border-inline-start: 1px solid var(--line);
+      padding-inline-start: 0.9rem;
+    }
+    .playing-area :global(.board-tools) {
+      grid-row: 1;
+    }
+    .table-controls {
+      grid-row: 2;
+    }
+    .playing-area :global(.board) {
+      width: min(100%, 28rem, max(12rem, calc(var(--visible-height, 100dvh) - 8.75rem)));
     }
   }
   @media (orientation: landscape) and (min-width: 540px) and (max-height: 540px) {
@@ -495,12 +606,19 @@
     font-size: var(--t-md);
   }
   .say button {
+    display: inline-flex;
+    gap: 0.35rem;
+    align-items: center;
     background: var(--sodium);
     color: var(--asphalt);
     border: 0;
     border-radius: var(--r-sm);
     padding: 0.4rem 0.9rem;
     font-weight: 600;
+  }
+  .say button .time {
+    font-size: var(--t-xs);
+    font-weight: 400;
   }
   .say button:disabled {
     opacity: 0.5;

@@ -89,7 +89,7 @@ test('with the AI server down, the conversation still works with written lines a
   await (await person(page, /barista with paint/i)).getByRole('button', { name: /^Talk(?: \d|$)/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('.lines li')).toHaveCount(1);
-  await expect(dialog.locator('.note').first()).toHaveText('written line');
+  await expect(dialog.locator('.lines li').first()).toHaveAttribute('title', 'Written dialogue');
   await expect(dialog).not.toContainText("Can't reach the AI server");
   await dialog.getByLabel('Say something').fill('Sorry, I think I was rude earlier.');
   await dialog.getByLabel('Say something').press('Enter');
@@ -173,7 +173,7 @@ test('no silent waits: with a 10 s model, a line within 4 s, never swapped after
   await talk.click();
   await expect(said).toHaveCount(1, { timeout: 4_000 });
   expect(Date.now() - t0).toBeLessThan(4_000);
-  await expect(said.first().locator('.note')).toHaveText('written line');
+  await expect(said.first()).toHaveAttribute('title', 'Written dialogue');
   // The player's turn, as soon as the dialog takes one.
   await expect(dialog.getByRole('button', { name: 'Leave' })).toBeEnabled({ timeout: 4_000 });
   await dialog.getByLabel('Say something').fill('Is it always this busy?');
