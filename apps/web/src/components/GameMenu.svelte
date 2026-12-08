@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { version } from '../../../../package.json';
+  import { activeEditionAddon, onEditionChange } from '@lifesim/bundled';
   import PlayObserver from './PlayObserver.svelte';
   import { fmtDateTime, SLOTS } from '@lifesim/engine';
   import SlotPanel from './SlotPanel.svelte';
@@ -22,6 +25,14 @@
   let copied = $state<string | null>(null);
   let showModelSetup = $state(false);
   let modsOpen = $state(false);
+  let editionTick = $state(0);
+  const offEdition = onEditionChange(() => editionTick++);
+  onDestroy(() => offEdition());
+  const isFileProtocol = typeof window !== 'undefined' && window.location?.protocol === 'file:';
+  const activeAddon = $derived.by(() => {
+    editionTick;
+    return activeEditionAddon(session.game?.player.age);
+  });
 
   const v = $derived.by(() => {
     session.version;
@@ -42,11 +53,25 @@
 <div class="settings-stack">
   {#if tab === 'settings'}
     <section class="settings-card" aria-label="Your game and saves">
-      <h3 id="settings-save" tabindex="-1">Save &amp; Session</h3>
+      <div class="card-head-row">
+        <h3 id="settings-save" tabindex="-1">Save &amp; Session</h3>
+        <div class="version-pills">
+          <span class="version-pill">LifeSim v{version}</span>
+          {#if activeAddon}
+            <span class="version-pill accent">{activeAddon.label}</span>
+          {/if}
+        </div>
+      </div>
       <p class="muted">
         Saved automatically after every action {where} in “{session.slotName}”.
         {#if session.saveLocation === 'browser'}Download a save file to move this life to another device.{/if}
       </p>
+      {#if isFileProtocol}
+        <p class="file-tip" role="note">
+          Running from a standalone HTML file: moving or renaming the file can isolate browser storage. Use <strong>Download save file</strong> for a portable
+          JSON backup.
+        </p>
+      {/if}
       <div class="buttons">
         <button
           type="button"
@@ -213,6 +238,36 @@
     justify-content: space-between;
     align-items: center;
     gap: 0.5rem;
+  }
+  .version-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+  }
+  .version-pill {
+    padding: 0.14rem 0.55rem;
+    border-radius: var(--r-pill, 999px);
+    border: 1px solid var(--k-line, var(--line));
+    background: var(--sunken);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+  .version-pill.accent {
+    border-color: var(--k-accent, var(--sodium));
+    background: var(--sodium-dim);
+    color: var(--k-accent, var(--sodium));
+  }
+  .file-tip {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    line-height: 1.4;
   }
   .sub-box {
     padding-top: 0.5rem;

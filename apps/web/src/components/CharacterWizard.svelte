@@ -97,7 +97,7 @@
   ] as const;
 
   let step = $state(0);
-  let previewView = $state<'full' | 'portrait' | 'ai'>('full');
+  let previewView = $state<'full' | 'upper' | 'portrait' | 'ai'>('full');
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard' | 'sit-couch-relax'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
@@ -625,16 +625,17 @@
               pose={BUILTIN_POSES[previewPose]}
               prop="none"
               studioMode={true}
-              cameraMode={previewView === 'portrait' ? 'bust' : 'full'}
+              cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : 'full'}
               accent="#f5b942"
               theater={true}
-              playerLabel={`${name.trim() || 'Alex'} · ${previewView === 'portrait' ? 'Portrait' : 'Full Body'}`}
+              playerLabel={`${name.trim() || 'Alex'} · ${previewView === 'portrait' ? 'Portrait' : previewView === 'upper' ? 'Upper' : 'Full Body'}`}
             />
           {/if}
         </div>
         <div class="studio-toolbar">
           <div class="seg-row" role="group" aria-label="Studio camera view">
             <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
+            <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
             <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
             {#if portrait}
               <button type="button" class="seg-btn" class:on={previewView === 'ai'} onclick={() => (previewView = 'ai')}>AI / Photo</button>

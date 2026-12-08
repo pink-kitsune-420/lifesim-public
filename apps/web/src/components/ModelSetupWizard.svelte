@@ -353,6 +353,12 @@
           </div>
           {#if aiStatus}
             <p class="status" class:ok={aiOk === true} class:err={aiOk === false} role="status">{aiStatus}</p>
+            {#if aiOk === false}
+              <p class="cors-tip" role="note">
+                Local launch tip: start Ollama with <code>OLLAMA_ORIGINS=* ollama serve</code> or run
+                <code>llama-server --host 127.0.0.1 --port 8080</code> (especially when playing from standalone <code>file://</code> HTML).
+              </p>
+            {/if}
           {/if}
         {/if}
       {:else if step === 3}
@@ -412,6 +418,12 @@
           </div>
           {#if imgStatus}
             <p class="status" class:ok={imgOk === true} class:err={imgOk === false} role="status">{imgStatus}</p>
+            {#if imgOk === false}
+              <p class="cors-tip" role="note">
+                Local image tip: launch ComfyUI with <code>python main.py --enable-cors-header "*"</code> or A1111/Forge with
+                <code>--api --cors-allow-origins=*</code>.
+              </p>
+            {/if}
           {/if}
         {:else}
           <p class="status ok">Built-in MIT Procedural Vector Art active — zero GPU needed, works offline everywhere!</p>

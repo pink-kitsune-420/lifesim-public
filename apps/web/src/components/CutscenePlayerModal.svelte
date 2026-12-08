@@ -61,6 +61,34 @@
     paused = true;
     beatIndex = Math.min(plan.beats.length - 1, beatIndex + 1);
   }
+  function jumpToBeat(idx: number) {
+    paused = true;
+    beatIndex = Math.max(0, Math.min(plan.beats.length - 1, idx));
+  }
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      prevBeat();
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      nextBeat();
+      return;
+    }
+    if (e.key === ' ' || e.code === 'Space') {
+      const tag = (document.activeElement?.tagName ?? '').toUpperCase();
+      if (!['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(tag)) {
+        e.preventDefault();
+        paused = !paused;
+      }
+    }
+  }
 
   async function generateTier2Storyboard() {
     const imgSrc = activeImageSource(g);
@@ -116,6 +144,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <div class="cs-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
   <div class="cs-modal" role="dialog" aria-modal="true" aria-label="Cutscene Player">
     <header class="cs-head">
@@ -144,7 +174,7 @@
         {:else if beat.imageUrl}
           <img class={`cs-art cam-${beat.camera}`} src={beat.imageUrl} alt={beat.caption} />
         {:else}
-          <div class={`cs-rig-layer cam-${beat.camera}`}>
+          <div class={`cs-rig-layer cam-${beat.camera}`} class:cs-mood-backdrop={!plan.backdropUrl}>
             <PoseRigCanvas
               pose={BUILTIN_POSES[beat.pose]}
               palette={playerPalette}
@@ -159,11 +189,29 @@
             />
           </div>
         {/if}
-        <div class="cs-captions">
-          <strong>{beat.caption}</strong>
-          <p>{beat.narratorLine}</p>
-        </div>
+        {#key beatIndex}
+          <div class="cs-captions">
+            <strong>{beat.caption}</strong>
+            <p>{beat.narratorLine}</p>
+          </div>
+        {/key}
       </div>
+
+      {#if plan.beats.length > 1}
+        <div class="cs-beats" role="group" aria-label="Cutscene beats">
+          {#each plan.beats as b, idx (b.id ?? idx)}
+            <button
+              type="button"
+              class="cs-beat-step"
+              class:done={idx < beatIndex}
+              class:active={idx === beatIndex}
+              aria-label={`Beat ${idx + 1}: ${b.caption}`}
+              aria-current={idx === beatIndex ? 'step' : undefined}
+              onclick={() => jumpToBeat(idx)}
+            ></button>
+          {/each}
+        </div>
+      {/if}
 
       <footer class="cs-foot">
         <div class="cs-nav">
@@ -207,7 +255,7 @@
   .cs-backdrop {
     position: fixed;
     inset: 0;
-    background: rgb(6 9 16 / 0.88);
+    background: var(--modal-backdrop, rgb(6 9 16 / 0.88));
     display: grid;
     place-items: center;
     padding: 1rem;
@@ -219,7 +267,7 @@
     background: var(--asphalt);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
-    box-shadow: 0 28px 72px #000c;
+    box-shadow: var(--modal-shadow, 0 28px 72px #000c);
     display: grid;
     gap: 0.75rem;
     padding: 1rem 1.2rem;
@@ -275,6 +323,9 @@
     display: grid;
     place-items: center;
   }
+  .cs-mood-backdrop {
+    background: radial-gradient(circle at 50% 34%, rgb(240 164 58 / 0.16), rgb(15 23 42 / 0.92) 70%);
+  }
   .cam-pan-left {
     animation: cs-pan-left 8s ease-in-out infinite alternate;
   }
@@ -323,7 +374,8 @@
     .cam-pan-left,
     .cam-pan-right,
     .cam-zoom-in,
-    .cam-wide {
+    .cam-wide,
+    .cs-captions {
       animation: none;
     }
   }
@@ -334,6 +386,39 @@
     padding: 1.5rem 1rem 0.75rem;
     background: linear-gradient(transparent, rgb(5 8 15 / 0.9) 38%);
     color: #f8fafc;
+    animation: cs-caption-fade 220ms ease-out;
+  }
+  @keyframes cs-caption-fade {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .cs-beats {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+  .cs-beat-step {
+    height: 0.42rem;
+    min-height: 0.42rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-pill, 999px);
+    background: var(--line);
+    cursor: pointer;
+    transition: background-color 140ms ease;
+  }
+  .cs-beat-step.done {
+    background: color-mix(in srgb, var(--sodium) 55%, var(--line));
+  }
+  .cs-beat-step.active {
+    background: var(--sodium);
   }
   .cs-captions strong {
     display: block;
@@ -379,8 +464,8 @@
   }
   .cs-btn,
   .cs-close {
-    min-height: 2.25rem;
-    padding: 0.3rem 0.75rem;
+    min-height: 2.4rem;
+    padding: 0.35rem 0.8rem;
     border-radius: var(--r-sm);
     border: 1px solid var(--line);
     background: var(--raised);

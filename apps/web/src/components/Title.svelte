@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { version } from '../../../../package.json';
   import { observer } from '../lib/observer.svelte';
   import PlayObserver from './PlayObserver.svelte';
   import { coverFor } from '../lib/hosted-art';
-  import { activeSetting, modsForSetting, settingScenarios, settingsIn, settingTags } from '@lifesim/bundled';
+  import { activeEditionAddon, activeSetting, modsForSetting, onEditionChange, settingScenarios, settingsIn, settingTags } from '@lifesim/bundled';
   import { fmtClock, type Pronouns, type SettingValue } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { skyAt } from '../lib/sky';
@@ -19,6 +20,14 @@
   let showWizard = $state(false);
   let showModelSetup = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
+  let editionTick = $state(0);
+  const offEdition = onEditionChange(() => editionTick++);
+  onDestroy(() => offEdition());
+  const isFileProtocol = typeof window !== 'undefined' && window.location?.protocol === 'file:';
+  const activeAddon = $derived.by(() => {
+    editionTick;
+    return activeEditionAddon();
+  });
 
   // The world picker (T-701): a setting (a mod tagged 'setting'), its scenarios, and the world options.
   const settings = $derived(settingsIn(session.allMods));
@@ -106,7 +115,12 @@
 <main class="title" style:--sky-top={sky.top} style:--sky-horizon={sky.horizon}>
   <header class="dawn" class:illustrated={!!cover}>
     {#if cover}<img class="cover" src={cover} alt="" />{/if}
-    <p class="edition">LifeSim · {version}</p>
+    <p class="edition">
+      <span>LifeSim · v{version}</span>
+      {#if activeAddon}
+        <span class="edition-badge">{activeAddon.label}</span>
+      {/if}
+    </p>
     <h1>{settingName}</h1>
     {#if observer.enabled}<button type="button" data-observer-private onclick={() => observer.setEnabled(false)}>Stop playtest recording</button>{/if}
     <p>Meet your neighbors and choose how to spend the day.</p>
@@ -195,6 +209,11 @@
         }}
       />
     </div>
+    {#if isFileProtocol}
+      <p class="file-save-tip" role="note">
+        Standalone HTML mode: use <strong>Load a save file</strong> or in-game <strong>Download save file</strong> to keep a portable JSON backup.
+      </p>
+    {/if}
     <!-- On a phone, the same message is shown at the top under "Connect to your PC". -->
     {#if session.loadError && session.saveLocation !== 'remote'}
       <p class="problem" role="alert">{session.loadError}</p>
@@ -537,9 +556,32 @@
     margin-top: 0.5rem;
   }
   .dawn .edition {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
     margin-block: 0 0.25rem;
     font-size: var(--t-sm);
     font-weight: 700;
+  }
+  .edition-badge {
+    padding: 0.12rem 0.55rem;
+    border-radius: var(--r-pill, 999px);
+    background: var(--sodium-dim);
+    border: 1px solid var(--sodium);
+    color: var(--sodium);
+    font-size: 0.72rem;
+    letter-spacing: 0.03em;
+  }
+  .file-save-tip {
+    margin: -0.65rem 0 1.15rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    line-height: 1.45;
   }
   .body {
     max-width: 46rem;

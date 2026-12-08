@@ -27,6 +27,10 @@
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
+  --r-pill: 999px;
+  --modal-backdrop: rgb(8 11 19 / 0.86);
+  --modal-shadow: 0 26px 68px rgb(0 0 0 / 0.72);
+  --touch-min: 2.75rem;
   --btn-min-h: 2.2rem;
   --btn-pad-y: 0.3rem;
   --btn-pad-x: 0.62rem;
@@ -147,7 +151,8 @@ h3 {
   scrollbar-color: var(--line) transparent;
 }
 
-/* Touch targets of at least 24 × 24 px on a phone (WCAG 2.5.8; T-1802). */
+/* Touch targets of at least 24 × 24 px on a phone (WCAG 2.5.8; T-1802),
+   with comfortable >= 40 px primary/modal buttons. */
 @media (max-width: 860px) {
   input[type='checkbox'],
   input[type='radio'] {
@@ -156,6 +161,9 @@ h3 {
   }
   button {
     min-height: 1.5rem;
+  }
+  button:is(.primary, .primary-btn, .secondary, .cs-btn, .cs-close, .close-btn) {
+    min-height: 2.5rem;
   }
 }
 

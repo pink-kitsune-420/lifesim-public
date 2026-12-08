@@ -74,7 +74,7 @@
     playerLabel?: string;
     theater?: boolean;
     studioMode?: boolean;
-    cameraMode?: 'full' | 'bust';
+    cameraMode?: 'full' | 'upper' | 'bust';
   } = $props();
 
   const uid = `pr${++rigUidSeq}`;
@@ -205,6 +205,16 @@
       const cy = (mainRig.nose.y + mainRig.neck.y) / 2 + 10;
       const vw = 166;
       const vh = 104;
+      const vx = Math.max(0, Math.min(W - vw, cx - vw / 2));
+      const vy = Math.max(0, Math.min(H - vh, cy - vh * 0.48));
+      return `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw} ${vh}`;
+    }
+    if (cameraMode === 'upper') {
+      const cx = mainRig.neck.x;
+      const hipMidY = (mainRig.lHip.y + mainRig.rHip.y) / 2;
+      const cy = (mainRig.nose.y + hipMidY) / 2;
+      const vw = 178;
+      const vh = 142;
       const vx = Math.max(0, Math.min(W - vw, cx - vw / 2));
       const vy = Math.max(0, Math.min(H - vh, cy - vh * 0.48));
       return `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw} ${vh}`;
@@ -1268,6 +1278,7 @@
     max-height: none;
     height: 100%;
     border-radius: 12px;
+    transition: transform 180ms ease-out;
   }
   .studio-breathe {
     transform-box: fill-box;

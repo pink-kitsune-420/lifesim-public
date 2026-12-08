@@ -41,7 +41,7 @@
   let chestTrait = $state<ChestTrait>(snapshot.chestTrait);
   let facialHair = $state<FacialHairTrait>(snapshot.facialHair);
   let appearanceNote = $state<string>(snapshot.note);
-  let previewView = $state<'full' | 'portrait'>('full');
+  let previewView = $state<'full' | 'upper' | 'portrait'>('full');
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
@@ -88,6 +88,34 @@
               : 'flat';
   }
 
+  function randomizeLook() {
+    const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]!;
+    const preset = pick(CHARACTER_BODY_OPTIONS.bodyPreset);
+    const chest = pick(CHARACTER_BODY_OPTIONS.chestStyle);
+    setPreset(preset.id);
+    setChest(chest.id);
+    visualLook = {
+      ...visualLook,
+      skin: pick(CHARACTER_VISUAL_OPTIONS.skin).id,
+      hairStyle: pick(CHARACTER_VISUAL_OPTIONS.hairStyle).id,
+      hairColor: pick(CHARACTER_VISUAL_OPTIONS.hairColor).id,
+      outfitColor: pick(CHARACTER_VISUAL_OPTIONS.outfitColor).id,
+      topStyle: pick(CHARACTER_BODY_OPTIONS.topStyle).id,
+      bottomStyle: pick(CHARACTER_BODY_OPTIONS.bottomStyle).id,
+      bottomColor: pick(CHARACTER_BODY_OPTIONS.bottomColor).id,
+      shoeStyle: pick(CHARACTER_BODY_OPTIONS.shoeStyle).id,
+      shoeColor: pick(CHARACTER_BODY_OPTIONS.shoeColor).id,
+    };
+  }
+
+  function resetLook() {
+    visualLook = { ...snapshot.spec };
+    bodyFrame = snapshot.bodyFrame;
+    chestTrait = snapshot.chestTrait;
+    facialHair = snapshot.facialHair;
+    appearanceNote = snapshot.note;
+  }
+
   function save() {
     session.mutate((g) => {
       const cleanNote = appearanceNote.trim().slice(0, 180);
@@ -97,6 +125,12 @@
     onClose();
   }
 </script>
+
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape') onClose();
+  }}
+/>
 
 <div class="look-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
   <div class="look-modal" role="dialog" aria-modal="true" aria-label="Body & Outfit Studio">
@@ -115,13 +149,14 @@
           pose={BUILTIN_POSES[previewPose]}
           prop="none"
           studioMode={true}
-          cameraMode={previewView === 'portrait' ? 'bust' : 'full'}
+          cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : 'full'}
           accent="#f5b942"
           theater={true}
           playerLabel={snapshot.name}
         />
         <div class="seg-row" role="group" aria-label="Studio camera">
           <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
+          <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
           <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
         </div>
         <div class="seg-row" role="group" aria-label="Studio pose">
@@ -138,6 +173,10 @@
           {#each extraModes as wm (wm.id)}
             <button type="button" class="seg-btn" class:on={previewWear === wm.id} onclick={() => (previewWear = wm.id)}>{wm.label}</button>
           {/each}
+        </div>
+        <div class="seg-row">
+          <button type="button" class="seg-btn" onclick={randomizeLook}>Randomize</button>
+          <button type="button" class="seg-btn" onclick={resetLook}>Reset</button>
         </div>
       </aside>
 
@@ -316,7 +355,7 @@
   .look-backdrop {
     position: fixed;
     inset: 0;
-    background: #0c1018d9;
+    background: var(--modal-backdrop, #0c1018d9);
     display: grid;
     place-items: center;
     padding: 1rem;
@@ -328,7 +367,7 @@
     background: var(--asphalt);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
-    box-shadow: 0 24px 64px #000a;
+    box-shadow: var(--modal-shadow, 0 24px 64px #000a);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -394,8 +433,8 @@
   }
   .seg-btn,
   .chip {
-    min-height: 1.95rem;
-    padding: 0.2rem 0.6rem;
+    min-height: 2.35rem;
+    padding: 0.25rem 0.6rem;
     border-radius: 999px;
     border: 1px solid var(--line);
     background: var(--raised);
