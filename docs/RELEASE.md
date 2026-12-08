@@ -8,22 +8,25 @@
 
 ## Release Checklist
 
-1. Verify `package.json` version and move notes cleanly under a release heading in `CHANGELOG.md`.
+1. Bump the unified version across Base manifests and the sibling Uncensored add-on repo, and move notes under a release heading in `CHANGELOG.md`:
+   ```bash
+   npm run version:bump -- 0.10.0-alpha.5
+   ```
 2. Build & package locally:
    ```bash
    npm run release:base
    ```
    Inspect outputs in `release-out/base/`.
-3. Verify tracked public files before committing:
+3. Verify tracked public files & boundaries before committing:
    ```bash
-   npm run public:check && npm run format:check
+   npm run public:check && npm run boundary:check && npm run format:check
    ```
-4. Merge your feature branch into `main` (or push cleanly), then tag & push:
+4. Commit and push to the public GitHub remote (`lifesim-public`), then tag & push:
    ```bash
    git add -A
-   git commit -m "release: v0.10.0-alpha.4"
-   git push origin main
-   git tag -a v0.10.0-alpha.4 -m "LifeSim v0.10.0-alpha.4"
-   git push origin v0.10.0-alpha.4
+   git commit -m "release: v0.10.0-alpha.5"
+   git push lifesim-public HEAD:main
+   git tag -a v0.10.0-alpha.5 -m "LifeSim v0.10.0-alpha.5"
+   git push lifesim-public v0.10.0-alpha.5
    ```
    Wait for GitHub Pages and the **Release (Base Edition)** workflow to finish before running any downstream add-on release tag that pulls from the Base GitHub tag.

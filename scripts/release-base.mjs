@@ -16,6 +16,7 @@ function run(cmd, args) {
 
 if (!skipChecks) {
   run('npm', ['run', 'public:check']);
+  run('npm', ['run', 'boundary:check']);
   run('npm', ['run', 'format:check']);
   run('npm', ['run', 'typecheck']);
   run('npm', ['test']);
@@ -24,6 +25,8 @@ if (!skipChecks) {
   run('npm', ['run', 'build']);
   run('npm', ['run', 'build:html']);
 }
+
+run('node', ['scripts/bump-version.mjs', '--check', '--base-only']);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const version = pkg.version || '0.0.0';

@@ -9,6 +9,8 @@
   ],
   "scripts": {
     "public:check": "node scripts/check-public-files.mjs",
+    "boundary:check": "node scripts/check-base-boundary.mjs",
+    "version:bump": "node scripts/bump-version.mjs",
     "release:package": "python3 scripts/package-release.py",
     "release:base": "node scripts/release-base.mjs",
     "dev": "npm run dev -w @lifesim/web",
@@ -51,7 +53,7 @@
     "typescript": "~5.9.3",
     "vitest": "^5.1.2"
   },
-  "version": "0.10.0-alpha.3",
+  "version": "0.10.0-alpha.5",
   "description": "A modular, text-based life sim engine with AI roleplay. MIT licensed.",
   "license": "MIT",
   "engines": {

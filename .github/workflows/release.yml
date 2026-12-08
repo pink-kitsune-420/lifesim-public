@@ -17,6 +17,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm run public:check
+      - run: npm run boundary:check
+      - run: node scripts/bump-version.mjs --check-tag --base-only
       - run: npm ci
       - run: npm run format:check
       - run: npm run typecheck

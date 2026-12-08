@@ -14,6 +14,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm run public:check
+      - run: npm run boundary:check
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run verify
