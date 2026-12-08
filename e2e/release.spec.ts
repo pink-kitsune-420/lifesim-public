@@ -42,7 +42,7 @@ test('standalone lifesim.html boots cleanly, runs studio + save round-trip, with
   await page.getByRole('button', { name: 'Character Wizard' }).click();
   const wiz = page.getByRole('dialog', { name: 'Character Wizard' });
   await wiz.getByRole('button', { name: 'Upper' }).click();
-  await wiz.getByRole('button', { name: '4. Review & Start' }).click();
+  await wiz.getByRole('button', { name: '5. Review & Start' }).click();
   await wiz.getByRole('button', { name: 'Start life' }).click();
 
   await expect(page.locator('.place-name')).toBeVisible();

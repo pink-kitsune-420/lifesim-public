@@ -1,14 +1,16 @@
 <script lang="ts">
-  import type { AnatomyModExtension, AnatomyModField } from '@lifesim/bundled';
+  import { formatLengthCm, type AnatomyModExtension, type AnatomyModField, type MeasurementUnit } from '@lifesim/bundled';
 
   let {
     extensions,
     values,
+    unit = 'metric',
     onChange,
   }: {
     extensions: AnatomyModExtension[];
-    values: Record<string, string | boolean>;
-    onChange: (next: Record<string, string | boolean>) => void;
+    values: Record<string, string | boolean | number>;
+    unit?: MeasurementUnit;
+    onChange: (next: Record<string, string | boolean | number>) => void;
   } = $props();
 
   type SectionGroup = { title: string; fields: AnatomyModField[] };
@@ -24,8 +26,15 @@
     return [...groups.entries()].map(([title, items]) => ({ title, fields: items }));
   }
 
-  function setField(extId: string, key: string, val: string | boolean) {
+  function setField(extId: string, key: string, val: string | boolean | number) {
     onChange({ ...values, [`${extId}:${key}`]: val });
+  }
+
+  function formatSliderVal(fld: AnatomyModField, raw: unknown): string {
+    const num = Number(raw ?? fld.defaultValue ?? fld.min ?? 100);
+    if (fld.unit === 'cm') return formatLengthCm(num, unit);
+    if (fld.unit === 'pct') return `${Math.round(num)}%`;
+    return String(num);
   }
 </script>
 
@@ -73,6 +82,22 @@
                         <option value={opt.id}>{opt.label}</option>
                       {/each}
                     </select>
+                    {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}
+                  </label>
+                {:else if fld.kind === 'slider'}
+                  <label class="ext-slider">
+                    <span class="ext-lbl">
+                      <span>{fld.label}</span>
+                      <b>{formatSliderVal(fld, curVal)}</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={fld.min ?? 60}
+                      max={fld.max ?? 150}
+                      step={fld.step ?? 5}
+                      value={Number(curVal ?? fld.defaultValue ?? 100)}
+                      oninput={(e) => setField(ext.id, fld.key, Number(e.currentTarget.value))}
+                    />
                     {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}
                   </label>
                 {:else if fld.kind === 'text'}
@@ -223,5 +248,28 @@
     display: block;
     font-size: var(--t-xs);
     color: var(--paper);
+  }
+  .ext-slider {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+  }
+  .ext-slider .ext-lbl {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .ext-slider b {
+    color: var(--sodium);
+    font-size: var(--t-xs);
+    font-weight: 700;
+  }
+  .ext-slider input[type='range'] {
+    width: 100%;
+    accent-color: var(--sodium);
   }
 </style>

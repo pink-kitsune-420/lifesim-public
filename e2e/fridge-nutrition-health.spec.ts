@@ -54,8 +54,14 @@ test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and Vitals & Hormones dash
   await healthDialog.getByRole('button', { name: /Take scheduled dose/ }).click();
   await expect(healthDialog).toContainText('First logged dose');
 
-  await healthDialog.getByRole('tab', { name: /Diabetes & Glucose/ }).click();
-  await healthDialog.getByRole('button', { name: /Type 1 Diabetes/ }).click();
+  // Glucose & CGM tab stays hidden until Diabetes is enabled via Health Conditions
+  await expect(healthDialog.getByRole('tab', { name: /Glucose & CGM/ })).toHaveCount(0);
+
+  await healthDialog.getByRole('tab', { name: /Health Conditions/ }).click();
+  await healthDialog.getByPlaceholder(/Search asthma/i).fill('type 1');
+  await healthDialog.getByRole('button', { name: 'Enable' }).first().click();
+  await expect(healthDialog.getByRole('tab', { name: /Glucose & CGM/ })).toBeVisible();
+  await healthDialog.getByRole('tab', { name: /Glucose & CGM/ }).click();
   await expect(healthDialog).toContainText('mg/dL');
   await healthDialog.getByRole('button', { name: 'mmol/L' }).click();
   await expect(healthDialog).toContainText('mmol/L');

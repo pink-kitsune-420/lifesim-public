@@ -7,7 +7,7 @@
 //   - Automatic HUD/dashboard rendering & GP clinic checkup integration.
 
 import { minuteOfDay, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
-import { absorbNutrients, vitalsOf } from './food-health';
+import { absorbNutrients, setDiabetesMode, vitalsOf } from './food-health';
 import { customMedicalDefsOf, medicalConfigOf, takeSubstance, type CustomConditionSpec } from './medical-sim';
 
 export type ChronicCategory =
@@ -253,7 +253,17 @@ export function toggleChronicCondition(game: Game, who: Id, condId: Id, enabled:
     delete cur[condId];
     game.emit('chronic.update', { who, map: cur as unknown as Json });
     game.removeCondition(who, def.flareCondition.id);
+    if ((condId === 'diabetes-type1' && !cur['diabetes-type2']) || (condId === 'diabetes-type2' && !cur['diabetes-type1'])) {
+      setDiabetesMode(game, who, 'none');
+    }
     return { ok: true, message: `Turned off ${def.label}.` };
+  }
+  if (condId === 'diabetes-type1' && cur['diabetes-type2']) {
+    delete cur['diabetes-type2'];
+    game.removeCondition(who, 'diabetes-t2-flare');
+  } else if (condId === 'diabetes-type2' && cur['diabetes-type1']) {
+    delete cur['diabetes-type1'];
+    game.removeCondition(who, 'diabetes-t1-flare');
   }
   if (!cur[condId]) {
     cur[condId] = {
@@ -263,6 +273,8 @@ export function toggleChronicCondition(game: Game, who: Id, condId: Id, enabled:
     };
     game.emit('chronic.update', { who, map: cur as unknown as Json });
   }
+  if (condId === 'diabetes-type1') setDiabetesMode(game, who, 'type1');
+  else if (condId === 'diabetes-type2') setDiabetesMode(game, who, 'type2');
   return { ok: true, message: `Enabled ${def.label} tracking (starter kit ready).` };
 }
 
@@ -1485,6 +1497,539 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
     triggers: [
       { label: 'Missed nightly CPAP', pressure: (g, who, st) => (st.lastDailyAt === undefined || g.world.time - st.lastDailyAt > 26 * 60 ? 16 : 0) },
       { label: 'Low energy', pressure: (g, who) => (g.stat(who, 'need.energy') < 35 ? 10 : 0) },
+    ],
+  },
+
+  // 26. Type 1 Diabetes (integrated seamlessly into universal conditions + optional CGM tracker)
+  {
+    id: 'diabetes-type1',
+    label: 'Type 1 Diabetes',
+    category: 'endocrine',
+    summary: 'Autoimmune insulin dependence — unlocks meal glycemic load, basal/rapid insulin, glucose tablets & live CGM tracking.',
+    careTips: 'Check glucose before meals, match rapid insulin to carbs, and carry glucose tablets for lows.',
+    dailyMed: {
+      label: 'Daily Basal Insulin Dose',
+      minutes: 2,
+      narration: 'Took steady daily basal insulin to anchor baseline blood sugar.',
+    },
+    rescueAction: {
+      label: 'Chew Glucose Tablets',
+      minutes: 2,
+      reliefAmount: 75,
+      narration: 'Fast-acting glucose tablets stabilize sudden dips quickly.',
+    },
+    flareCondition: {
+      id: 'diabetes-t1-flare',
+      label: 'Glycemic swing',
+      description: 'Blood sugar drifted out of range — check your Glucose & CGM tab.',
+      mood: -5,
+      remedyHint: 'Open Health → Glucose & CGM for insulin or glucose tablets.',
+    },
+    triggers: [
+      {
+        label: 'Skipped meals / high stress',
+        pressure: (g, who) => (g.stat(who, 'need.food') < 24 || vitalsOf(g, who).hormones.cortisol > 72 ? 12 : 0),
+      },
+    ],
+  },
+
+  // 27. Type 2 Diabetes
+  {
+    id: 'diabetes-type2',
+    label: 'Type 2 Diabetes',
+    category: 'endocrine',
+    summary: 'Insulin resistance & glycemic sensitivity — unlocks daily Metformin, low-glycemic meal tracking & optional CGM.',
+    careTips: 'Pair balanced fiber + protein meals with daily Metformin and light movement after eating.',
+    dailyMed: {
+      label: 'Daily Metformin Dose',
+      minutes: 2,
+      narration: 'Took your daily Metformin dose to steady post-meal insulin sensitivity.',
+    },
+    rescueAction: {
+      label: '10-Min Brisk Walk & Water',
+      minutes: 10,
+      reliefAmount: 65,
+      narration: 'A light walk and water gently smooth out a post-meal glucose spike.',
+    },
+    flareCondition: {
+      id: 'diabetes-t2-flare',
+      label: 'Post-meal glucose fatigue',
+      description: 'Feeling sluggish after a heavy spike — check your Glucose & CGM tab.',
+      mood: -4,
+      remedyHint: 'Open Health → Glucose & CGM to review readings and medication.',
+    },
+    triggers: [{ label: 'Low energy / high stress', pressure: (g, who) => (vitalsOf(g, who).hormones.cortisol > 70 ? 12 : 0) }],
+  },
+
+  // 28. Panic Disorder
+  {
+    id: 'panic-disorder',
+    label: 'Panic Disorder',
+    category: 'mental',
+    summary: 'Sudden adrenaline surges with racing heart and breathlessness in crowded or overwhelming moments.',
+    careTips: 'Slow paced breathing, stepping outside for fresh air, and daily SSRI/anxiolytic care keep episodes rare.',
+    dailyMed: {
+      label: 'Daily Nervous-System Stabilizer',
+      minutes: 2,
+      narration: 'Took daily calming maintenance medication — chest tightness stays quieter today.',
+    },
+    rescueAction: {
+      label: '5-4-3-2-1 Grounding Breath',
+      minutes: 4,
+      reliefAmount: 72,
+      narration: 'Grounded all five senses and slowed your exhale — the panic wave recedes cleanly.',
+      onUse: (g, who) => g.addStats(who, { 'need.fun': 5 }),
+    },
+    flareCondition: {
+      id: 'panic-surge',
+      label: 'Panic wave',
+      description: 'Heart pounding fast and chest feels tight — use 5-4-3-2-1 Grounding Breath.',
+      mood: -7,
+      drains: { 'need.energy': 1.15 },
+      remedyHint: 'Use 5-4-3-2-1 Grounding Breath in Health → Conditions.',
+    },
+    triggers: [
+      { label: 'Crowded / noisy venue', pressure: (g, who) => (crowdCount(g, who) >= 3 || isNoisyVenue(g, who) ? 16 : 0) },
+      { label: 'High cortisol / stress', pressure: (g, who) => (vitalsOf(g, who).hormones.cortisol > 64 ? 14 : 0) },
+    ],
+  },
+
+  // 29. BPD / Emotional Intensity
+  {
+    id: 'bpd',
+    label: 'BPD / Emotional Intensity',
+    category: 'mental',
+    summary: 'Deep emotional sensitivity and rapid mood shifts around closeness, abandonment cues, and high stress.',
+    careTips: 'DBT mindfulness skills, trusted relationships, and steady sleep cushion intense emotional waves.',
+    strengthNote: 'Deep empathy, passionate devotion, and vivid creative emotional depth.',
+    dailyMed: {
+      label: 'Morning DBT Emotional Check-In',
+      minutes: 5,
+      narration: 'Checked in with your feelings non-judgmentally — grounded for the day.',
+    },
+    rescueAction: {
+      label: 'TIPP Cool Water & Grounding',
+      minutes: 5,
+      reliefAmount: 75,
+      narration: 'Splashing cool water and paced breathing resets your emotional baseline fast.',
+      onUse: (g, who) => g.addStats(who, { 'need.fun': 6 }),
+    },
+    flareCondition: {
+      id: 'bpd-overwhelm',
+      label: 'Emotional storm',
+      description: 'Feelings feel raw and loud right now — TIPP Cool Water & Grounding helps steady you.',
+      mood: -7,
+      remedyHint: 'Use TIPP Cool Water & Grounding in Health → Conditions.',
+    },
+    triggers: [
+      { label: 'High stress', pressure: (g, who) => (vitalsOf(g, who).hormones.cortisol > 60 ? 15 : 0) },
+      { label: 'Low social or sleep', pressure: (g, who) => (g.stat(who, 'need.social') < 28 || g.stat(who, 'need.energy') < 28 ? 14 : 0) },
+    ],
+  },
+
+  // 30. Seasonal Affective Disorder (SAD)
+  {
+    id: 'seasonal-affective',
+    label: 'Seasonal Affective Disorder (SAD)',
+    category: 'mental',
+    summary: 'Cloudy weather and short grey days noticeably drain energy and spark seasonal low mood.',
+    careTips: 'Morning bright-light therapy lamps, outdoor midday walks, and vitamin D lift gloomy days quickly.',
+    dailyMed: {
+      label: 'Morning Bright-Light Lamp (15m)',
+      minutes: 10,
+      narration: 'Basked in warm 10,000-lux light — brain fog lifts gently even under grey skies.',
+      onUse: (g, who) => g.addStats(who, { 'need.energy': 6, 'need.fun': 5 }),
+    },
+    rescueAction: {
+      label: 'Step Outside for Daylight',
+      minutes: 10,
+      reliefAmount: 65,
+      narration: 'Fresh air and natural sky brightness take the heavy edge off seasonal gloom.',
+    },
+    flareCondition: {
+      id: 'sad-slump',
+      label: 'Grey-sky slump',
+      description: 'Overcast skies are pulling mood and pep downward — light therapy helps.',
+      mood: -5,
+      drains: { 'need.energy': 1.12 },
+      remedyHint: 'Use Morning Bright-Light Lamp in Health → Conditions.',
+    },
+    triggers: [
+      { label: 'Grey / rainy weather', pressure: (g) => (isColdOrWet(g) ? 18 : 0) },
+      { label: 'Indoor isolation', pressure: (g, who) => (!isOutdoors(g, who) && !isWarmOrSunny(g) ? 8 : 0) },
+    ],
+  },
+
+  // 31. Eating / Appetite Recovery
+  {
+    id: 'appetite-recovery',
+    label: 'Eating & Appetite Recovery',
+    category: 'mental',
+    summary: 'Navigating irregular hunger cues, mealtime stress, and steady body-neutral nourishment goals.',
+    careTips: 'Gentle regular snacks, warm comforting meals, and zero-guilt hydration keep nourishment steady.',
+    dailyMed: {
+      label: 'Mindful Nourishment Check',
+      minutes: 3,
+      narration: 'Paused calmly to honor your body with gentle, guilt-free nourishment.',
+    },
+    rescueAction: {
+      label: 'Warm Tea & Safe Snack',
+      minutes: 8,
+      reliefAmount: 70,
+      narration: 'Warm herbal tea and a small comforting bite settle mealtime anxiety smoothly.',
+      onUse: (g, who) => g.addStats(who, { 'need.food': 12 }),
+    },
+    flareCondition: {
+      id: 'appetite-stress',
+      label: 'Mealtime overwhelm',
+      description: 'Appetite feels tangled right now — low-pressure hydration and safe snacks help.',
+      mood: -5,
+      remedyHint: 'Use Warm Tea & Safe Snack in Health → Conditions.',
+    },
+    triggers: [
+      { label: 'Low hunger / skipped meal', pressure: (g, who) => (g.stat(who, 'need.food') < 28 ? 16 : 0) },
+      { label: 'High stress', pressure: (g, who) => (vitalsOf(g, who).hormones.cortisol > 64 ? 12 : 0) },
+    ],
+  },
+
+  // 32. Dyslexia / Reading Processing
+  {
+    id: 'dyslexia',
+    label: 'Dyslexia / Reading Processing',
+    category: 'neurodivergent',
+    summary: 'Dense text blocks and rushed reading tax eyes and energy faster, while big-picture visual thinking shines.',
+    careTips: 'Short structured breaks, high-legibility Display font, and audio/hands-on learning unlock effortless flow.',
+    strengthNote: 'Exceptional spatial intuition, storytelling vision, and creative big-picture synthesis.',
+    dailyMed: {
+      label: 'Set Comfortable Reading Rhythm',
+      minutes: 2,
+      narration: 'Enabled clean chunked notes and generous spacing — zero strain today.',
+    },
+    rescueAction: {
+      label: '20-20-20 Eye & Visual Reset',
+      minutes: 3,
+      reliefAmount: 70,
+      narration: 'Rested your eyes on the horizon — reading focus feels fresh again.',
+    },
+    flareCondition: {
+      id: 'reading-fatigue',
+      label: 'Visual text fatigue',
+      description: 'Letters are swimming slightly after long study — take a brief eye reset.',
+      mood: -3,
+      remedyHint: 'Use 20-20-20 Eye & Visual Reset in Health → Conditions.',
+    },
+    triggers: [{ label: 'Low energy during study', pressure: (g, who) => (g.stat(who, 'need.energy') < 38 ? 14 : 0) }],
+  },
+
+  // 33. Sensory Processing / Misophonia
+  {
+    id: 'sensory-processing',
+    label: 'Sensory Processing / Misophonia',
+    category: 'neurodivergent',
+    summary: 'Sharp repetitive background sounds, flickering lights, and scratchy fabrics spike irritation quickly.',
+    careTips: 'Noise-dampening earbuds, soft textures, and quiet rooms restore calm fast.',
+    strengthNote: 'Fine-tuned environmental awareness and sensitivity to texture, music, and lighting details.',
+    dailyMed: {
+      label: 'Pack Noise-Filtering Earplugs',
+      minutes: 2,
+      narration: 'High-fidelity acoustic earplugs soften harsh clatter wherever you go.',
+    },
+    rescueAction: {
+      label: 'Deep Calm & White Noise Reset',
+      minutes: 6,
+      reliefAmount: 78,
+      narration: 'Soothing pink noise washes out grating triggers completely.',
+      onUse: (g, who) => g.addStats(who, { 'need.fun': 5 }),
+    },
+    flareCondition: {
+      id: 'sensory-spiky',
+      label: 'Sensory irritation',
+      description: 'Every clink and hum feels grating — earplugs or quiet calm help immediately.',
+      mood: -5,
+      remedyHint: 'Use Deep Calm & White Noise Reset in Health → Conditions.',
+    },
+    triggers: [{ label: 'Loud venue / crowd', pressure: (g, who) => (isNoisyVenue(g, who) || crowdCount(g, who) >= 3 ? 18 : 0) }],
+  },
+
+  // 34. Chronic Fatigue (ME/CFS)
+  {
+    id: 'burnout-cfs',
+    label: 'Chronic Fatigue (ME/CFS)',
+    category: 'neurological',
+    summary: 'Deep post-exertional fatigue when pacing is pushed too far, requiring gentle energy-envelope budgeting.',
+    careTips: 'Spread tasks out with unhurried pacing, hydrate with electrolytes, and take horizontal rest before hitting empty.',
+    dailyMed: {
+      label: 'Morning Energy Envelope Check',
+      minutes: 3,
+      narration: 'Mapped today’s pace carefully to avoid post-exertional crashes.',
+    },
+    rescueAction: {
+      label: 'Horizontal Quiet Rest (15m)',
+      minutes: 15,
+      reliefAmount: 70,
+      narration: 'Closed your eyes in stillness — cellular fatigue softens gently.',
+      onUse: (g, who) => absorbNutrients(g, who, { hydration: 14 }),
+    },
+    flareCondition: {
+      id: 'cfs-crash',
+      label: 'Post-exertional heaviness',
+      description: 'Arms and legs feel leaden from overdoing it — rest and electrolytes help.',
+      mood: -6,
+      drains: { 'need.energy': 1.22 },
+      remedyHint: 'Use Horizontal Quiet Rest and sleep early.',
+    },
+    triggers: [{ label: 'Low energy reserve', pressure: (g, who) => (g.stat(who, 'need.energy') < 34 ? 18 : 0) }],
+  },
+
+  // 35. Epilepsy / Seizure Care
+  {
+    id: 'epilepsy',
+    label: 'Epilepsy / Seizure Care',
+    category: 'neurological',
+    summary: 'Neurological threshold kept steady by consistent sleep, regular meals, and daily anti-seizure medication.',
+    careTips: 'Never skip evening sleep or daily medication; avoid strobe fatigue and excessive alcohol.',
+    dailyMed: {
+      label: 'Daily Anti-Seizure Dose',
+      minutes: 2,
+      narration: 'Took your steady daily neurological medication right on schedule.',
+    },
+    rescueAction: {
+      label: 'Quiet Dim-Light Rest',
+      minutes: 10,
+      reliefAmount: 75,
+      narration: 'Dimmed harsh lights and rested calmly until aura ripples passed.',
+    },
+    flareCondition: {
+      id: 'epilepsy-aura',
+      label: 'Neurological aura warning',
+      description: 'Visual shimmer and fatigue signal you need rest, water, and zero stress right now.',
+      mood: -6,
+      remedyHint: 'Use Quiet Dim-Light Rest and stay hydrated.',
+    },
+    triggers: [
+      { label: 'Sleep deprivation', pressure: (g, who) => (g.stat(who, 'need.energy') < 24 ? 18 : 0) },
+      { label: 'Missed daily med', pressure: (g, who, st) => (st.lastDailyAt === undefined || g.world.time - st.lastDailyAt > 26 * 60 ? 14 : 0) },
+    ],
+  },
+
+  // 36. Tinnitus / Sound Sensitivity
+  {
+    id: 'tinnitus',
+    label: 'Tinnitus / Sound Sensitivity',
+    category: 'neurological',
+    summary: 'Faint phantom ringing or hum in quiet rooms that spikes temporarily with stress or loud venues.',
+    careTips: 'Ambient rain soundscapes, jaw/neck relaxation, and ear protection in loud bars keep ringing barely noticeable.',
+    dailyMed: {
+      label: 'Neck & Jaw Release Routine',
+      minutes: 3,
+      narration: 'Gently massaged neck and jaw tension — ambient ringing stays whisper quiet.',
+    },
+    rescueAction: {
+      label: 'Soft Rain Ambient Masking',
+      minutes: 5,
+      reliefAmount: 74,
+      narration: 'Warm rain soundscape blends out ear ringing effortlessly.',
+    },
+    flareCondition: {
+      id: 'tinnitus-ring',
+      label: 'Loud ear ringing',
+      description: 'Persistent ear hum is distracting — ambient sound masking helps immediately.',
+      mood: -4,
+      remedyHint: 'Use Soft Rain Ambient Masking in Health → Conditions.',
+    },
+    triggers: [
+      { label: 'Noisy venue', pressure: (g, who) => (isNoisyVenue(g, who) ? 16 : 0) },
+      { label: 'High stress', pressure: (g, who) => (vitalsOf(g, who).hormones.cortisol > 64 ? 10 : 0) },
+    ],
+  },
+
+  // 37. Hyperthyroidism
+  {
+    id: 'hyperthyroid',
+    label: 'Hyperthyroidism',
+    category: 'endocrine',
+    summary: 'Overactive thyroid metabolism sparking rapid pulse, warmth intolerance, and hunger spikes unless balanced.',
+    careTips: 'Take daily thyroid-balancing medication, eat steady calories, and pace workouts calmly.',
+    dailyMed: {
+      label: 'Daily Thyroid Balancer (Methimazole)',
+      minutes: 2,
+      narration: 'Took your daily thyroid regulator — pulse and metabolic warmth settle calmly.',
+    },
+    rescueAction: {
+      label: 'Cool Water & Seated Pace Break',
+      minutes: 6,
+      reliefAmount: 68,
+      narration: 'Cool water and a calm seated pause slow your racing heartbeat.',
+    },
+    flareCondition: {
+      id: 'hyperthyroid-buzz',
+      label: 'Thyroid over-revving',
+      description: 'Feeling jittery, overheated, and hungry quickly — cool water and rest help.',
+      mood: -4,
+      drains: { 'need.food': 1.15 },
+      remedyHint: 'Take Daily Thyroid Balancer or Cool Water & Seated Break.',
+    },
+    triggers: [{ label: 'Warm weather / stress', pressure: (g, who) => (isWarmOrSunny(g) && vitalsOf(g, who).hormones.cortisol > 58 ? 14 : 0) }],
+  },
+
+  // 38. Low Blood Pressure (Hypotension)
+  {
+    id: 'hypotension',
+    label: 'Low Blood Pressure (Hypotension)',
+    category: 'cardio',
+    summary: 'Occasional head-rush dizziness when standing fast or skipping fluids and savory salt.',
+    careTips: 'Stay hydrated, enjoy salty snacks or broth, and rise smoothly from bed or low chairs.',
+    dailyMed: {
+      label: 'Morning Electrolyte & Salt Drink',
+      minutes: 3,
+      narration: 'Sipped a crisp electrolyte mix — blood volume and head clarity feel strong.',
+      onUse: (g, who) => absorbNutrients(g, who, { hydration: 22 }),
+    },
+    rescueAction: {
+      label: 'Sit Down & Savory Snack',
+      minutes: 5,
+      reliefAmount: 76,
+      narration: 'Seated rest with water and salted crackers clears dizziness fast.',
+    },
+    flareCondition: {
+      id: 'hypotension-dizzy',
+      label: 'Lightheaded head-rush',
+      description: 'Room tilted slightly standing up — hydrate with electrolytes.',
+      mood: -4,
+      remedyHint: 'Use Sit Down & Savory Snack in Health → Conditions.',
+    },
+    triggers: [
+      { label: 'Dehydration / warm weather', pressure: (g, who) => (vitalsOf(g, who).nutrients.hydration < 42 || isWarmOrSunny(g) ? 14 : 0) },
+    ],
+  },
+
+  // 39. Crohn's / IBD
+  {
+    id: 'crohns-ibd',
+    label: "Crohn's / IBD",
+    category: 'digestive',
+    summary: 'Inflammatory bowel sensitivity requiring gentle cooked meals, hydration, and anti-inflammatory upkeep.',
+    careTips: 'Favor well-cooked proteins, rice, hydration, and daily maintenance meds; ease off harsh caffeine during flares.',
+    dailyMed: {
+      label: 'Daily IBD Maintenance Dose',
+      minutes: 2,
+      narration: 'Took your daily gut anti-inflammatory maintenance dose cleanly.',
+    },
+    rescueAction: {
+      label: 'Warm Broth & Heating Pad',
+      minutes: 12,
+      reliefAmount: 72,
+      narration: 'Warm broth electrolytes and soothing heat ease abdominal cramps gently.',
+      onUse: (g, who) => absorbNutrients(g, who, { hydration: 18 }),
+    },
+    flareCondition: {
+      id: 'ibd-flare',
+      label: 'IBD gut flare',
+      description: 'Stomach cramps and drained energy — warm broth and rest settle the flare.',
+      mood: -6,
+      drains: { 'need.energy': 1.15 },
+      remedyHint: 'Use Warm Broth & Heating Pad in Health → Conditions.',
+    },
+    triggers: [{ label: 'High stress', pressure: (g, who) => (vitalsOf(g, who).hormones.cortisol > 64 ? 16 : 0) }],
+  },
+
+  // 40. Psoriasis
+  {
+    id: 'psoriasis',
+    label: 'Psoriasis',
+    category: 'respiratory',
+    summary: 'Autoimmune skin patches on elbows or knees that flare in dry cold weather or high stress.',
+    careTips: 'Daily topical barrier care, warm light, and stress pacing keep skin calm and comfortable.',
+    dailyMed: {
+      label: 'Daily Topical Skin Therapy',
+      minutes: 3,
+      narration: 'Applied soothing topical lotion — skin plaques stay calm and soft.',
+    },
+    rescueAction: {
+      label: 'Warm Oatmeal Soak / Balm',
+      minutes: 8,
+      reliefAmount: 72,
+      narration: 'Gentle oatmeal balm calms tightness and skin flaking cleanly.',
+    },
+    flareCondition: {
+      id: 'psoriasis-flare',
+      label: 'Psoriasis skin flare',
+      description: 'Dry scaly patches feel tight and itchy — topical skin care helps.',
+      mood: -4,
+      remedyHint: 'Use Daily Topical Skin Therapy or Oatmeal Balm.',
+    },
+    triggers: [
+      { label: 'Cold / dry air', pressure: (g) => (isColdOrWet(g) ? 14 : 0) },
+      { label: 'High stress', pressure: (g, who) => (vitalsOf(g, who).hormones.cortisol > 64 ? 12 : 0) },
+    ],
+  },
+
+  // 41. Rheumatoid Arthritis
+  {
+    id: 'rheumatoid-arthritis',
+    label: 'Rheumatoid Arthritis',
+    category: 'musculoskeletal',
+    summary: 'Autoimmune morning joint stiffness in hands and knees eased by gentle warm-ups and anti-inflammatory meds.',
+    careTips: 'Warm water in the morning, low-impact movement, and consistent prescription meds protect joint ease.',
+    dailyMed: {
+      label: 'Daily Joint Care Med',
+      minutes: 2,
+      narration: 'Took daily joint anti-inflammatory medication — hands move smoothly today.',
+    },
+    rescueAction: {
+      label: 'Warm Paraffin / Hand Soak',
+      minutes: 8,
+      reliefAmount: 74,
+      narration: 'Soaking stiff joints in warm water melts away soreness.',
+    },
+    flareCondition: {
+      id: 'ra-stiffness',
+      label: 'Joint stiffness flare',
+      description: 'Knuckles and knees ache and feel stiff — warm soak relieves it fast.',
+      mood: -6,
+      remedyHint: 'Use Warm Paraffin / Hand Soak in Health → Conditions.',
+    },
+    triggers: [
+      { label: 'Damp / cold weather', pressure: (g) => (isColdOrWet(g) ? 16 : 0) },
+      { label: 'Fatigue', pressure: (g, who) => (g.stat(who, 'need.energy') < 30 ? 10 : 0) },
+    ],
+  },
+
+  // 42. PMDD (Premenstrual Dysphoric)
+  {
+    id: 'pmdd',
+    label: 'PMDD (Luteal Sensitivity)',
+    category: 'reproductive',
+    summary: 'Sharp premenstrual mood, sensory, and fatigue shifts during the late luteal phase.',
+    careTips: 'Track cycle phase gently, prioritize extra rest during luteal days, and lean on calming self-care.',
+    dailyMed: {
+      label: 'Luteal Support & B6 Routine',
+      minutes: 2,
+      narration: 'Took calming luteal support — hormone mood turbulence softens noticeably.',
+    },
+    rescueAction: {
+      label: 'Cozy Rest & Warm Compress',
+      minutes: 10,
+      reliefAmount: 72,
+      narration: 'Warm comfort and zero social pressure restore emotional equilibrium.',
+      onUse: (g, who) => g.addStats(who, { 'need.fun': 6 }),
+    },
+    flareCondition: {
+      id: 'pmdd-wave',
+      label: 'PMDD luteal storm',
+      description: 'Heavy luteal irritability and sadness hitting hard — gentle rest helps.',
+      mood: -7,
+      drains: { 'need.energy': 1.15 },
+      remedyHint: 'Use Cozy Rest & Warm Compress in Health → Conditions.',
+    },
+    triggers: [
+      {
+        label: 'Luteal cycle / stress',
+        pressure: (g, who) => {
+          const v = vitalsOf(g, who);
+          return (v.cycle.mode === 'natural' && v.cycle.cycleDay >= 19) || v.hormones.cortisol > 64 ? 16 : 0;
+        },
+      },
     ],
   },
 ];

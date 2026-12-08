@@ -447,7 +447,14 @@ export interface CharacterVisualSpec {
   heightPct?: string;
   buildPct?: string;
   shoulderPct?: string;
+  waistPct?: string;
+  chestPct?: string;
   hipPct?: string;
+  torsoLenPct?: string;
+  legLenPct?: string;
+  armPct?: string;
+  thighPct?: string;
+  headPct?: string;
   chestStyle?: string;
   topStyle?: string;
   bottomStyle?: string;
@@ -456,18 +463,140 @@ export interface CharacterVisualSpec {
   shoeColor?: string;
 }
 
+export type MeasurementUnit = 'metric' | 'imperial';
+
+/** Convert heightPct (82..118, default 100 = 172 cm) to centimeters. */
+export function heightPctToCm(pct: number): number {
+  const clamped = Math.max(82, Math.min(118, Number.isFinite(pct) ? pct : 100));
+  return Math.round(172 * (clamped / 100));
+}
+
+export function formatHeight(pct: number, unit: MeasurementUnit): string {
+  const cm = heightPctToCm(pct);
+  if (unit === 'metric') return `${cm} cm`;
+  const totalIn = Math.round(cm / 2.54);
+  const ft = Math.floor(totalIn / 12);
+  const inch = totalIn % 12;
+  return `${ft}'${inch}"`;
+}
+
+export function formatLengthCm(cm: number, unit: MeasurementUnit): string {
+  const val = Number.isFinite(cm) ? cm : 0;
+  if (unit === 'metric') return `${Number.isInteger(val) ? val : val.toFixed(1)} cm`;
+  const inches = val / 2.54;
+  return `${inches.toFixed(1)}"`;
+}
+
+export function pctToBodyCm(pct: number, baseCm: number): number {
+  const val = Number.isFinite(pct) ? pct : 100;
+  return Math.round(baseCm * (val / 100));
+}
+
+export function formatBodyMeasure(pct: number, baseCm: number, unit: MeasurementUnit): string {
+  const cm = pctToBodyCm(pct, baseCm);
+  return formatLengthCm(cm, unit);
+}
+
 export interface VisualOptionItem {
   id: string;
   label: string;
   swatch?: string;
 }
 
-export const BODY_PRESET_VALUES: Record<string, { heightPct: string; buildPct: string; shoulderPct: string; hipPct: string }> = {
-  slender: { heightPct: '100', buildPct: '88', shoulderPct: '92', hipPct: '92' },
-  average: { heightPct: '100', buildPct: '100', shoulderPct: '100', hipPct: '100' },
-  athletic: { heightPct: '102', buildPct: '103', shoulderPct: '110', hipPct: '96' },
-  curvy: { heightPct: '98', buildPct: '104', shoulderPct: '94', hipPct: '114' },
-  broad: { heightPct: '104', buildPct: '112', shoulderPct: '114', hipPct: '106' },
+export const BODY_PRESET_VALUES: Record<
+  string,
+  {
+    heightPct: string;
+    buildPct: string;
+    shoulderPct: string;
+    waistPct: string;
+    chestPct: string;
+    hipPct: string;
+    torsoLenPct: string;
+    legLenPct: string;
+    armPct: string;
+    thighPct: string;
+    headPct: string;
+  }
+> = {
+  petite: {
+    heightPct: '92',
+    buildPct: '88',
+    shoulderPct: '90',
+    waistPct: '86',
+    chestPct: '92',
+    hipPct: '94',
+    torsoLenPct: '95',
+    legLenPct: '94',
+    armPct: '88',
+    thighPct: '90',
+    headPct: '100',
+  },
+  slender: {
+    heightPct: '100',
+    buildPct: '86',
+    shoulderPct: '92',
+    waistPct: '86',
+    chestPct: '90',
+    hipPct: '92',
+    torsoLenPct: '100',
+    legLenPct: '102',
+    armPct: '86',
+    thighPct: '88',
+    headPct: '100',
+  },
+  average: {
+    heightPct: '100',
+    buildPct: '100',
+    shoulderPct: '100',
+    waistPct: '100',
+    chestPct: '100',
+    hipPct: '100',
+    torsoLenPct: '100',
+    legLenPct: '100',
+    armPct: '100',
+    thighPct: '100',
+    headPct: '100',
+  },
+  athletic: {
+    heightPct: '102',
+    buildPct: '104',
+    shoulderPct: '112',
+    waistPct: '94',
+    chestPct: '108',
+    hipPct: '96',
+    torsoLenPct: '102',
+    legLenPct: '102',
+    armPct: '112',
+    thighPct: '110',
+    headPct: '100',
+  },
+  curvy: {
+    heightPct: '98',
+    buildPct: '106',
+    shoulderPct: '94',
+    waistPct: '92',
+    chestPct: '112',
+    hipPct: '116',
+    torsoLenPct: '98',
+    legLenPct: '100',
+    armPct: '98',
+    thighPct: '114',
+    headPct: '100',
+  },
+  broad: {
+    heightPct: '105',
+    buildPct: '114',
+    shoulderPct: '116',
+    waistPct: '110',
+    chestPct: '114',
+    hipPct: '108',
+    torsoLenPct: '103',
+    legLenPct: '102',
+    armPct: '116',
+    thighPct: '114',
+    headPct: '100',
+  },
 };
 
 export const CHARACTER_BODY_OPTIONS: Record<
@@ -475,6 +604,7 @@ export const CHARACTER_BODY_OPTIONS: Record<
   readonly VisualOptionItem[]
 > = {
   bodyPreset: [
+    { id: 'petite', label: 'Petite' },
     { id: 'slender', label: 'Slender' },
     { id: 'average', label: 'Balanced' },
     { id: 'athletic', label: 'Athletic' },
@@ -710,6 +840,12 @@ export function characterPromptFromVisualSpec(
     parts.push(`${optLabel('earrings', specInput.earrings) ?? specInput.earrings}`);
   }
   if (specInput.chestStyle === 'bound') parts.push('athletic compressed chest silhouette');
+  const hPct = Number(specInput.heightPct ?? 100);
+  if (hPct >= 108) parts.push('tall stature');
+  else if (hPct <= 91) parts.push('petite stature');
+  if (Number(specInput.shoulderPct ?? 100) >= 112) parts.push('broad-shouldered');
+  if (Number(specInput.hipPct ?? 100) >= 112) parts.push('fuller curvy hips');
+  if (Number(specInput.legLenPct ?? 100) >= 109) parts.push('long legs');
   if (opts.includeOutfit !== false) {
     const topCol = optLabel('outfitColor', specInput.outfitColor) ?? 'cobalt';
     const top = bodyLabel('topStyle', specInput.topStyle) ?? 'classic tee';
@@ -826,11 +962,19 @@ export function visualSpecFromCharacter(c: {
     else bodyPreset = 'average';
   }
   const presetDims = BODY_PRESET_VALUES[bodyPreset] ?? BODY_PRESET_VALUES.average!;
-  const heightPct = saved?.heightPct !== undefined ? clampPct(saved.heightPct, 88, 112, Number(presetDims.heightPct)) : presetDims.heightPct;
-  const buildPct = saved?.buildPct !== undefined ? clampPct(saved.buildPct, 84, 118, Number(presetDims.buildPct)) : presetDims.buildPct;
+  const heightPct = saved?.heightPct !== undefined ? clampPct(saved.heightPct, 82, 118, Number(presetDims.heightPct)) : presetDims.heightPct;
+  const buildPct = saved?.buildPct !== undefined ? clampPct(saved.buildPct, 76, 132, Number(presetDims.buildPct)) : presetDims.buildPct;
   const shoulderPct =
-    saved?.shoulderPct !== undefined ? clampPct(saved.shoulderPct, 85, 118, Number(presetDims.shoulderPct)) : presetDims.shoulderPct;
-  const hipPct = saved?.hipPct !== undefined ? clampPct(saved.hipPct, 85, 120, Number(presetDims.hipPct)) : presetDims.hipPct;
+    saved?.shoulderPct !== undefined ? clampPct(saved.shoulderPct, 78, 126, Number(presetDims.shoulderPct)) : presetDims.shoulderPct;
+  const waistPct = saved?.waistPct !== undefined ? clampPct(saved.waistPct, 72, 135, Number(presetDims.waistPct)) : presetDims.waistPct;
+  const chestPct = saved?.chestPct !== undefined ? clampPct(saved.chestPct, 75, 135, Number(presetDims.chestPct)) : presetDims.chestPct;
+  const hipPct = saved?.hipPct !== undefined ? clampPct(saved.hipPct, 78, 132, Number(presetDims.hipPct)) : presetDims.hipPct;
+  const torsoLenPct =
+    saved?.torsoLenPct !== undefined ? clampPct(saved.torsoLenPct, 84, 116, Number(presetDims.torsoLenPct)) : presetDims.torsoLenPct;
+  const legLenPct = saved?.legLenPct !== undefined ? clampPct(saved.legLenPct, 84, 116, Number(presetDims.legLenPct)) : presetDims.legLenPct;
+  const armPct = saved?.armPct !== undefined ? clampPct(saved.armPct, 76, 132, Number(presetDims.armPct)) : presetDims.armPct;
+  const thighPct = saved?.thighPct !== undefined ? clampPct(saved.thighPct, 76, 134, Number(presetDims.thighPct)) : presetDims.thighPct;
+  const headPct = saved?.headPct !== undefined ? clampPct(saved.headPct, 86, 114, Number(presetDims.headPct)) : presetDims.headPct;
 
   let chestStyle = pickBodySaved('chestStyle');
   if (!chestStyle) {
@@ -882,7 +1026,14 @@ export function visualSpecFromCharacter(c: {
     heightPct,
     buildPct,
     shoulderPct,
+    waistPct,
+    chestPct,
     hipPct,
+    torsoLenPct,
+    legLenPct,
+    armPct,
+    thighPct,
+    headPct,
     chestStyle,
     topStyle,
     bottomStyle,

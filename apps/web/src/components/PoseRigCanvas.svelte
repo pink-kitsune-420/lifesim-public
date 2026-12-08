@@ -74,7 +74,7 @@
     playerLabel?: string;
     theater?: boolean;
     studioMode?: boolean;
-    cameraMode?: 'full' | 'upper' | 'bust';
+    cameraMode?: 'full' | 'upper' | 'lower' | 'bust';
   } = $props();
 
   const uid = `pr${++rigUidSeq}`;
@@ -86,15 +86,27 @@
   const OX = $derived(hasCompanion ? 54 : (W - BOX) / 2);
   const OY = 12;
 
-  function projectPose(p: SkeletonPose, ox: number, flipX = false, buildScale = 1, heightScale = 1) {
+  function projectPose(p: SkeletonPose, ox: number, flipX = false, buildScale = 1, heightScale = 1, torsoLenScale = 1, legLenScale = 1) {
     const cx = ox + BOX / 2;
     const cy = OY + BOX * 0.56;
     const groundY = OY + BOX * 0.92;
-    const hScale = Math.max(0.88, Math.min(1.12, heightScale));
-    const bScale = Math.max(0.84, Math.min(1.18, buildScale));
+    const hScale = Math.max(0.82, Math.min(1.18, heightScale));
+    const bScale = Math.max(0.76, Math.min(1.32, buildScale));
+    const tLen = Math.max(0.84, Math.min(1.16, torsoLenScale));
+    const lLen = Math.max(0.84, Math.min(1.16, legLenScale));
+    const hipY = OY + ((p.rHip.y + p.lHip.y) / 2) * BOX;
     const mapPt = (k: OpenPoseJointName) => {
       const rawX = ox + (flipX ? 1 - p[k].x : p[k].x) * BOX;
-      const rawY = OY + p[k].y * BOX;
+      let rawY = OY + p[k].y * BOX;
+      if (k === 'rHip' || k === 'lHip' || k === 'rKnee' || k === 'lKnee' || k === 'rAnkle' || k === 'lAnkle') {
+        // Leg segments stretch/compress vertically relative to hip -> keeping floor groundY anchored below
+        const legSpan = rawY - hipY;
+        rawY = hipY + legSpan * lLen;
+      } else {
+        // Upper torso/head shifts around hips when torso length or leg length changes
+        const legHipOffset = (OY + p.rAnkle.y * BOX - hipY) * (lLen - 1);
+        rawY = hipY + (rawY - hipY) * tLen - legHipOffset * 0.55;
+      }
       const bx = cx + (rawX - cx) * (0.55 + bScale * 0.45);
       const by = cy + (rawY - cy) * (0.65 + hScale * 0.35);
       return {
@@ -149,6 +161,8 @@
   function torsoGeometry(rig: ReturnType<typeof projectPose>, pal: RigPalette) {
     const shScale = pal.shoulderScale ?? 1;
     const hpScale = pal.hipScale ?? 1;
+    const wScale = pal.waistScale ?? 1;
+    const chScale = pal.chestScale ?? 1;
     const bScale = pal.buildScale ?? 1;
     const rShOut = 4.2 * shScale * bScale;
     const lShOut = 4.2 * shScale * bScale;
@@ -175,14 +189,14 @@
     const halfSh = Math.hypot(shR.x - shL.x, shR.y - shL.y) / 2;
     const halfHp = Math.hypot(hpR.x - hpL.x, hpR.y - hpL.y) / 2;
     const waistFactor = pal.dressState === 'basewear' ? 0.78 : 0.84;
-    const waistHalf = Math.max(8, (halfSh + halfHp) * 0.5 * waistFactor * Math.max(0.9, bScale * 0.96));
+    const waistHalf = Math.max(6.5, (halfSh + halfHp) * 0.5 * waistFactor * wScale * Math.max(0.86, bScale * 0.96));
     const wL = { x: waistBase.x - ux * waistHalf, y: waistBase.y - uy * waistHalf };
     const wR = { x: waistBase.x + ux * waistHalf, y: waistBase.y + uy * waistHalf };
 
     const torsoPath = `M ${shL.x.toFixed(1)} ${shL.y.toFixed(1)} L ${shR.x.toFixed(1)} ${shR.y.toFixed(1)} Q ${wR.x.toFixed(1)} ${wR.y.toFixed(1)} ${hpR.x.toFixed(1)} ${hpR.y.toFixed(1)} Q ${mh.x.toFixed(1)} ${(mh.y + 5).toFixed(1)} ${hpL.x.toFixed(1)} ${hpL.y.toFixed(1)} Q ${wL.x.toFixed(1)} ${wL.y.toFixed(1)} ${shL.x.toFixed(1)} ${shL.y.toFixed(1)} Z`;
 
     const chestCenter = lerpPt(ms, mh, 0.3);
-    const chestSpan = Math.max(8, halfSh * 0.62);
+    const chestSpan = Math.max(7.5, halfSh * 0.62 * chScale);
     const skirtBottomL = { x: hpL.x - ux * 6, y: hpL.y + Math.hypot(rig.rKn.x - rig.rHip.x, rig.rKn.y - rig.rHip.y) * 0.76 };
     const skirtBottomR = { x: hpR.x + ux * 6, y: hpR.y + Math.hypot(rig.lKn.x - rig.lHip.x, rig.lKn.y - rig.lHip.y) * 0.76 };
     const skirtPath = `M ${hpL.x.toFixed(1)} ${hpL.y.toFixed(1)} L ${hpR.x.toFixed(1)} ${hpR.y.toFixed(1)} L ${skirtBottomR.x.toFixed(1)} ${skirtBottomR.y.toFixed(1)} Q ${mh.x.toFixed(1)} ${((skirtBottomL.y + skirtBottomR.y) / 2 + 4).toFixed(1)} ${skirtBottomL.x.toFixed(1)} ${skirtBottomL.y.toFixed(1)} Z`;
@@ -193,10 +207,20 @@
     return { ms, mh, shL, shR, hpL, hpR, wL, wR, ux, uy, chestCenter, chestSpan, torsoPath, skirtPath, dressPath, alen };
   }
 
-  const mainRig = $derived(projectPose(pose, OX, false, palette.buildScale ?? 1, palette.heightScale ?? 1));
+  const mainRig = $derived(
+    projectPose(pose, OX, false, palette.buildScale ?? 1, palette.heightScale ?? 1, palette.torsoLenScale ?? 1, palette.legLenScale ?? 1),
+  );
   const npcRig = $derived(
     !studioMode && companionPose && companionPalette
-      ? projectPose(companionPose, W - BOX - 48, true, companionPalette.buildScale ?? 1, companionPalette.heightScale ?? 1)
+      ? projectPose(
+          companionPose,
+          W - BOX - 48,
+          true,
+          companionPalette.buildScale ?? 1,
+          companionPalette.heightScale ?? 1,
+          companionPalette.torsoLenScale ?? 1,
+          companionPalette.legLenScale ?? 1,
+        )
       : null,
   );
   const svgViewBox = $derived.by(() => {
@@ -217,6 +241,16 @@
       const vh = 142;
       const vx = Math.max(0, Math.min(W - vw, cx - vw / 2));
       const vy = Math.max(0, Math.min(H - vh, cy - vh * 0.48));
+      return `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw} ${vh}`;
+    }
+    if (cameraMode === 'lower') {
+      const cx = (mainRig.lHip.x + mainRig.rHip.x) / 2;
+      const hipMidY = (mainRig.lHip.y + mainRig.rHip.y) / 2;
+      const waistY = (mainRig.neck.y + hipMidY) / 2;
+      const vw = 148;
+      const vh = 128;
+      const vx = Math.max(0, Math.min(W - vw, cx - vw / 2));
+      const vy = Math.max(0, Math.min(H - vh, waistY + 4));
       return `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw} ${vh}`;
     }
     if (studioMode) {
@@ -333,7 +367,7 @@
   isMain = false,
 )}
   {@const bScale = pal.buildScale ?? 1}
-  {@const headR = 13.6 * (0.9 + bScale * 0.1)}
+  {@const headR = 13.6 * (0.9 + bScale * 0.1) * (pal.headScale ?? 1)}
   {@const faceDx = Math.max(-4, Math.min(4, (rig.nose.x - rig.neck.x) * 0.42))}
   {@const tg = torsoGeometry(rig, pal)}
   {@const shadowCx = (rig.rAn.x + rig.lAn.x + rig.rHip.x + rig.lHip.x) / 4}
@@ -345,11 +379,13 @@
   {@const sStyle = pal.shoeStyle ?? 'sneakers'}
   {@const chest = pal.chestStyle ?? 'flat'}
   {@const glStyle = pal.glassesStyle ?? (pal.glasses ? 'square' : 'none')}
-  {@const armUpperR = 5.4 * bScale}
-  {@const armMidR = 4.4 * bScale}
-  {@const armWristR = 3.4 * bScale}
-  {@const thighR = 6.9 * bScale * ((pal.hipScale ?? 1) * 0.45 + 0.55)}
-  {@const kneeR = 5.3 * bScale}
+  {@const aScale = pal.armScale ?? 1}
+  {@const tScale = pal.thighScale ?? 1}
+  {@const armUpperR = 5.4 * bScale * aScale}
+  {@const armMidR = 4.4 * bScale * aScale}
+  {@const armWristR = 3.4 * bScale * (0.7 + aScale * 0.3)}
+  {@const thighR = 6.9 * bScale * tScale * ((pal.hipScale ?? 1) * 0.42 + 0.58)}
+  {@const kneeR = 5.3 * bScale * (0.65 + tScale * 0.35)}
   {@const ankleR = 3.9 * bScale}
   {@const isUnclothed = pal.dressState === 'uncensored'}
   {@const isShorts = !isUnclothed && bStyle === 'shorts'}

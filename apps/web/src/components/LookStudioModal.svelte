@@ -18,8 +18,10 @@
     type CharacterVisualSpec,
     type ChestTrait,
     type FacialHairTrait,
+    type MeasurementUnit,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
+  import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import PoseRigCanvas from './PoseRigCanvas.svelte';
 
@@ -45,9 +47,10 @@
   let bodyFrame = $state<BodyFrameTrait>(snapshot.bodyFrame);
   let chestTrait = $state<ChestTrait>(snapshot.chestTrait);
   let facialHair = $state<FacialHairTrait>(snapshot.facialHair);
-  let customAnatomy = $state<Record<string, string | boolean>>({ ...(snapshot.customAnatomy ?? {}) });
+  let customAnatomy = $state<Record<string, string | boolean | number>>({ ...(snapshot.customAnatomy ?? {}) });
   let appearanceNote = $state<string>(snapshot.note);
-  let previewView = $state<'full' | 'upper' | 'portrait'>('full');
+  let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
+  let previewView = $state<'full' | 'upper' | 'lower' | 'portrait'>('full');
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
@@ -162,7 +165,7 @@
           pose={BUILTIN_POSES[previewPose]}
           prop="none"
           studioMode={true}
-          cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : 'full'}
+          cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
           accent="#f5b942"
           theater={true}
           playerLabel={snapshot.name}
@@ -170,6 +173,7 @@
         <div class="seg-row" role="group" aria-label="Studio camera">
           <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
           <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
+          <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => (previewView = 'lower')}>Lower</button>
           <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
         </div>
         <div class="seg-row" role="group" aria-label="Studio pose">
@@ -195,7 +199,13 @@
 
       <div class="look-controls">
         <section class="block">
-          <h3>Body &amp; Proportions</h3>
+          <div class="block-head-row">
+            <h3>Body &amp; Proportions</h3>
+            <div class="unit-toggle" role="group" aria-label="Measurement units">
+              <button type="button" class:on={measureUnit === 'metric'} onclick={() => (measureUnit = saveMeasureUnit('metric'))}>cm</button>
+              <button type="button" class:on={measureUnit === 'imperial'} onclick={() => (measureUnit = saveMeasureUnit('imperial'))}>ft/in</button>
+            </div>
+          </div>
           <div class="chips">
             {#each CHARACTER_BODY_OPTIONS.bodyPreset as p (p.id)}
               <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => setPreset(p.id)}>
@@ -204,46 +214,18 @@
             {/each}
           </div>
           <div class="slider-grid">
-            <label class="slider-field">
-              <span>Height <b>{visualLook.heightPct ?? 100}%</b></span>
-              <input
-                type="range"
-                min="88"
-                max="112"
-                value={Number(visualLook.heightPct ?? 100)}
-                oninput={(e) => (visualLook = { ...visualLook, heightPct: String(e.currentTarget.value) })}
-              />
-            </label>
-            <label class="slider-field">
-              <span>Build <b>{visualLook.buildPct ?? 100}%</b></span>
-              <input
-                type="range"
-                min="84"
-                max="118"
-                value={Number(visualLook.buildPct ?? 100)}
-                oninput={(e) => (visualLook = { ...visualLook, buildPct: String(e.currentTarget.value) })}
-              />
-            </label>
-            <label class="slider-field">
-              <span>Shoulders <b>{visualLook.shoulderPct ?? 100}%</b></span>
-              <input
-                type="range"
-                min="85"
-                max="118"
-                value={Number(visualLook.shoulderPct ?? 100)}
-                oninput={(e) => (visualLook = { ...visualLook, shoulderPct: String(e.currentTarget.value) })}
-              />
-            </label>
-            <label class="slider-field">
-              <span>Hips <b>{visualLook.hipPct ?? 100}%</b></span>
-              <input
-                type="range"
-                min="85"
-                max="120"
-                value={Number(visualLook.hipPct ?? 100)}
-                oninput={(e) => (visualLook = { ...visualLook, hipPct: String(e.currentTarget.value) })}
-              />
-            </label>
+            {#each BODY_PROPORTION_SLIDERS as sl (sl.key)}
+              <label class="slider-field">
+                <span>{sl.label} <b>{formatSliderMeasure(visualLook, sl, measureUnit)}</b></span>
+                <input
+                  type="range"
+                  min={sl.min}
+                  max={sl.max}
+                  value={Number(visualLook[sl.key] ?? 100)}
+                  oninput={(e) => (visualLook = { ...visualLook, [sl.key]: String(e.currentTarget.value) })}
+                />
+              </label>
+            {/each}
           </div>
           <div class="chips">
             {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
@@ -358,7 +340,7 @@
         {#if anatomyExts.length > 0}
           <section class="block" aria-label="Installed body and roleplay extensions">
             <h3>Installed Body &amp; Roleplay Extensions</h3>
-            <AnatomyExtensionsPanel extensions={anatomyExts} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
+            <AnatomyExtensionsPanel extensions={anatomyExts} values={customAnatomy} unit={measureUnit} onChange={(next) => (customAnatomy = next)} />
           </section>
         {/if}
       </div>
@@ -437,6 +419,34 @@
   .block {
     display: grid;
     gap: 0.5rem;
+  }
+  .block-head-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .unit-toggle {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    background: var(--sunken);
+  }
+  .unit-toggle button {
+    min-height: 1.9rem;
+    padding: 0.15rem 0.55rem;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .unit-toggle button.on {
+    background: var(--sodium-dim);
+    color: var(--sodium);
   }
   h3 {
     margin: 0;

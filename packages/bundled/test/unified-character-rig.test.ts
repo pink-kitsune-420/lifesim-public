@@ -4,6 +4,7 @@ import type { ImageSource, VideoRequest, VideoSource } from '@lifesim/images';
 import { DIRECTOR_PREFIX, directorPrefixFor } from '@lifesim/mod-ai-dialogue';
 import {
   BUNDLED_MODS,
+  BUILTIN_CHRONIC_CONDITIONS,
   DEFAULT_MODS,
   MOD_API_VERSION,
   anatomyExtensionsOf,
@@ -16,6 +17,9 @@ import {
   cutsceneBeatCacheKey,
   cutsceneCacheStats,
   cutsceneStore,
+  formatBodyMeasure,
+  formatHeight,
+  formatLengthCm,
   hydrateCutsceneFromCache,
   isAdultHooksAllowed,
   isModApiCompatible,
@@ -32,11 +36,13 @@ import {
   setIdentityAnatomy,
   setPlayerVisualLook,
   summarizeCustomAnatomyContext,
+  toggleChronicCondition,
   unregisterAnatomyExtension,
   unregisterDialogueContextHook,
   unregisterEditionAddon,
   unregisterRigBodyLayerHook,
   visualSpecFromCharacter,
+  vitalsOf,
   type CharacterVisualSpec,
 } from '../src';
 
@@ -473,5 +479,43 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
     expect(drawCount).toBeGreaterThan(0);
     await clearCutsceneCache();
     expect((await cutsceneCacheStats(g)).baseCached).toBe(0);
+  });
+
+  it('supports extended full-body proportions, Metric/Imperial formatters, slider anatomy summaries & 40+ universal health conditions', () => {
+    expect(formatHeight(100, 'metric')).toBe('172 cm');
+    expect(formatHeight(100, 'imperial')).toBe(`5'8"`);
+    expect(formatLengthCm(15, 'metric')).toBe('15 cm');
+    expect(formatLengthCm(15.24, 'imperial')).toBe('6.0"');
+    expect(formatBodyMeasure(100, 76, 'metric')).toBe('76 cm');
+
+    const pal = rigPaletteFromVisualSpec({
+      waistPct: '82',
+      chestPct: '118',
+      torsoLenPct: '108',
+      legLenPct: '112',
+      armPct: '90',
+      thighPct: '116',
+      headPct: '95',
+    });
+    expect(pal.waistScale).toBeCloseTo(0.82, 2);
+    expect(pal.chestScale).toBeCloseTo(1.18, 2);
+    expect(pal.torsoLenScale).toBeCloseTo(1.08, 2);
+    expect(pal.legLenScale).toBeCloseTo(1.12, 2);
+    expect(pal.armScale).toBeCloseTo(0.9, 2);
+    expect(pal.thighScale).toBeCloseTo(1.16, 2);
+    expect(pal.headScale).toBeCloseTo(0.95, 2);
+
+    // Universal health catalog expanded to 40+ disorders with seamless Diabetes condition syncing
+    expect(BUILTIN_CHRONIC_CONDITIONS.length).toBeGreaterThanOrEqual(40);
+    expect(BUILTIN_CHRONIC_CONDITIONS.some((c) => c.id === 'panic-disorder')).toBe(true);
+    expect(BUILTIN_CHRONIC_CONDITIONS.some((c) => c.id === 'rheumatoid-arthritis')).toBe(true);
+    expect(BUILTIN_CHRONIC_CONDITIONS.some((c) => c.id === 'diabetes-type1')).toBe(true);
+
+    const g = start(411);
+    expect(vitalsOf(g, g.player.id).diabetes.mode).toBe('none');
+    toggleChronicCondition(g, g.player.id, 'diabetes-type1', true);
+    expect(vitalsOf(g, g.player.id).diabetes.mode).toBe('type1');
+    toggleChronicCondition(g, g.player.id, 'diabetes-type1', false);
+    expect(vitalsOf(g, g.player.id).diabetes.mode).toBe('none');
   });
 });

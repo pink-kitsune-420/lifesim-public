@@ -12,6 +12,8 @@
     selectedScenarioLabel,
     traitLabels,
     quirks,
+    healthLabels = [],
+    bodySummary = '',
     topSkills,
     worldOptions,
     optionValues,
@@ -28,6 +30,8 @@
     selectedScenarioLabel: string;
     traitLabels: string[];
     quirks: string[];
+    healthLabels?: string[];
+    bodySummary?: string;
     topSkills: { id: string; label: string; value: number }[];
     worldOptions: readonly WorldOptionDef[];
     optionValues: Record<string, SettingValue>;
@@ -47,14 +51,18 @@
         {age} · {pronouns} · {selectedBgLabel} · {selectedScenarioLabel}
         {#if sandbox}<span class="sandbox-tag">Sandbox</span>{/if}
       </p>
+      {#if bodySummary}<p class="bio-preview">{bodySummary}</p>{/if}
       {#if bio.trim()}<p class="bio-preview">{bio.trim()}</p>{/if}
     </div>
   </div>
 
-  {#if traitLabels.length || quirks.length}
+  {#if traitLabels.length || quirks.length || healthLabels.length}
     <div class="chips">
       {#each traitLabels as label, idx (`${label}-${idx}`)}
         <span class="pill trait">{label}</span>
+      {/each}
+      {#each healthLabels as hl (hl)}
+        <span class="pill">{hl}</span>
       {/each}
       {#each quirks as q (q)}
         <span class="pill">{q}</span>

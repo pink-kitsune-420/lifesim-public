@@ -115,7 +115,14 @@ export interface RigPalette {
   heightScale?: number;
   buildScale?: number;
   shoulderScale?: number;
+  waistScale?: number;
+  chestScale?: number;
   hipScale?: number;
+  torsoLenScale?: number;
+  legLenScale?: number;
+  armScale?: number;
+  thighScale?: number;
+  headScale?: number;
   chestStyle?: string;
   facialHair?: string;
   glassesStyle?: string;
@@ -965,10 +972,17 @@ export function rigPaletteFromVisualSpec(
   const spec: CharacterVisualSpec = { ...base, ...specInput };
   const pal = resolveVisualPalette(spec);
 
-  let heightScale = toScale(spec.heightPct, 0.88, 1.12, 1);
-  let buildScale = toScale(spec.buildPct, 0.84, 1.18, 1);
-  let shoulderScale = toScale(spec.shoulderPct, 0.85, 1.18, 1);
-  let hipScale = toScale(spec.hipPct, 0.85, 1.2, 1);
+  let heightScale = toScale(spec.heightPct, 0.82, 1.18, 1);
+  let buildScale = toScale(spec.buildPct, 0.76, 1.32, 1);
+  let shoulderScale = toScale(spec.shoulderPct, 0.78, 1.26, 1);
+  const waistScale = toScale(spec.waistPct, 0.72, 1.35, 1);
+  const chestScale = toScale(spec.chestPct, 0.75, 1.35, 1);
+  let hipScale = toScale(spec.hipPct, 0.78, 1.32, 1);
+  const torsoLenScale = toScale(spec.torsoLenPct, 0.84, 1.16, 1);
+  const legLenScale = toScale(spec.legLenPct, 0.84, 1.16, 1);
+  const armScale = toScale(spec.armPct, 0.76, 1.32, 1);
+  const thighScale = toScale(spec.thighPct, 0.76, 1.34, 1);
+  const headScale = toScale(spec.headPct, 0.86, 1.14, 1);
 
   if (opts.bodyFrame === 'feminine' && specInput.hipPct === undefined) {
     hipScale = Math.max(hipScale, 1.08);
@@ -1013,7 +1027,14 @@ export function rigPaletteFromVisualSpec(
     heightScale,
     buildScale,
     shoulderScale,
+    waistScale,
+    chestScale,
     hipScale,
+    torsoLenScale,
+    legLenScale,
+    armScale,
+    thighScale,
+    headScale,
     chestStyle,
     facialHair,
     glassesStyle,

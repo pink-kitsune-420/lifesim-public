@@ -6,15 +6,22 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   const wiz = page.getByRole('dialog', { name: 'Character Wizard' });
   await expect(wiz).toBeVisible();
 
-  // Identity tab: Base Edition has zero SFW/Uncensored strings, unclipped selects & "Endocrine & cycle baseline"
+  // Base Edition has zero SFW/Uncensored strings; step 2 surfaces full sizing & endocrine controls directly
   await expect(wiz).not.toContainText(/\bSFW\b|Uncensored/i);
-  await wiz.locator('.wiz-anatomy-details summary').first().click();
+  await wiz.getByRole('button', { name: '2. Body & Anatomy' }).click();
   await expect(wiz.getByText('Endocrine & cycle baseline')).toBeVisible();
   const wizBox = await wiz.boundingBox();
   const endoBox = await wiz.getByLabel(/Endocrine & cycle baseline/).boundingBox();
   expect(wizBox).toBeTruthy();
   expect(endoBox).toBeTruthy();
   expect(endoBox!.x + endoBox!.width).toBeLessThanOrEqual(wizBox!.x + wizBox!.width + 2);
+
+  // Metric / Imperial unit toggle & Lower camera view
+  await wiz.getByRole('button', { name: 'ft/in' }).click();
+  await expect(wiz).toContainText(/\d+'\d+"/);
+  await wiz.getByRole('button', { name: 'cm' }).click();
+  await expect(wiz).toContainText(/\d+ cm/);
+  await wiz.getByRole('button', { name: 'Lower' }).click();
 
   // Registering an external 18+ EditionAddon surfaces an explicit 18+ confirmation gate and cleanly toggles Figure mode & labels
   await page.evaluate(() => {
@@ -41,17 +48,19 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
     (globalThis as any).__LIFESIM_MOD_API__.unregisterEditionAddon('test.uncensored');
   });
 
-  await wiz.locator('.cond-group summary', { hasText: 'Neurodivergence' }).click();
-  await wiz.getByRole('button', { name: 'ADHD' }).click();
-  await expect(wiz.locator('.cond-group summary', { hasText: 'Neurodivergence' })).toContainText('1 active');
-
-  // Switch to Body & Outfit studio and verify persistent PoseRigCanvas updates live
-  await wiz
-    .getByRole('tab', { name: /Body & Outfit/ })
-    .or(wiz.getByRole('button', { name: /3\. Body & Outfit/ }))
-    .click();
+  // Step 2: Set body build preset & chest silhouette live on PoseRigCanvas
   await wiz.getByRole('group', { name: 'Body build presets' }).getByRole('button', { name: 'Athletic', exact: true }).click();
   await wiz.getByRole('button', { name: 'Subtle chest', exact: true }).click();
+
+  // Step 4: Background & Searchable Universal Health Catalog (40+ mental/physical disorders)
+  await wiz.getByRole('button', { name: '4. Background & Health' }).click();
+  await wiz.getByPlaceholder(/Search ADHD/i).fill('adhd');
+  await wiz.getByRole('button', { name: 'ADHD' }).click();
+  await expect(wiz.getByRole('button', { name: /Selected \(1\)/ })).toBeVisible();
+
+  // Step 3: Face, Hair & Outfit studio updates persistent PoseRigCanvas live
+  await wiz.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
+  await wiz.getByRole('button', { name: 'Full Body' }).click();
   await wiz.getByLabel('Hair style').selectOption('long');
   await wiz.getByLabel('Top style').selectOption('hoodie');
   await wiz.getByLabel('Bottom style').selectOption('shorts');
@@ -74,7 +83,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await page.screenshot({ path: `test-results/screens/character-studio-${test.info().project.name}.png` });
 
   // Review & Start life
-  await wiz.getByRole('button', { name: /4\. Review & Start/ }).click();
+  await wiz.getByRole('button', { name: /5\. Review & Start/ }).click();
   await wiz.getByRole('button', { name: 'Start life' }).click();
   await expect(wiz).toHaveCount(0);
 

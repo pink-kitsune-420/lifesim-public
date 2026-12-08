@@ -21,6 +21,7 @@
     applyFirstAid,
     attendTherapySession,
     channelFocusFlow,
+    chronicHealthOf,
     chronicHealthReport,
     clinicalRecordOf,
     clinicalVisibility,
@@ -407,8 +408,16 @@
   function chooseDiabetes(mode: DiabetesMode) {
     session.mutate((g) => {
       const r = setDiabetesMode(g, g.player.id, mode);
+      const cur = chronicHealthOf(g, g.player.id);
+      if (mode === 'type1' && !cur['diabetes-type1']) toggleChronicCondition(g, g.player.id, 'diabetes-type1', true);
+      else if (mode === 'type2' && !cur['diabetes-type2']) toggleChronicCondition(g, g.player.id, 'diabetes-type2', true);
+      else if (mode === 'none') {
+        if (cur['diabetes-type1']) toggleChronicCondition(g, g.player.id, 'diabetes-type1', false);
+        if (cur['diabetes-type2']) toggleChronicCondition(g, g.player.id, 'diabetes-type2', false);
+      }
       note = r.message;
     });
+    if (mode === 'none' && tab === 'diabetes') tab = 'conditions';
   }
 
   function chooseUnit(unit: GlucoseUnit) {
@@ -574,7 +583,9 @@
           data.medOverview.pendingPrescriptions.length}){/if}
     </button>
     <button type="button" role="tab" aria-selected={tab === 'cycle'} onclick={() => (tab = 'cycle')}> Cycle / HRT </button>
-    <button type="button" role="tab" aria-selected={tab === 'diabetes'} onclick={() => (tab = 'diabetes')}> Diabetes &amp; Glucose </button>
+    {#if data.report.diabetes.mode !== 'none'}
+      <button type="button" role="tab" aria-selected={tab === 'diabetes'} onclick={() => (tab = 'diabetes')}> Glucose &amp; CGM </button>
+    {/if}
     <button type="button" role="tab" aria-selected={tab === 'conditions'} onclick={() => (tab = 'conditions')}>
       Health Conditions{#if data.activeChronic.length}{' '}({data.activeChronic.length}){/if}
     </button>
@@ -1080,6 +1091,9 @@
                 {/if}
                 {#if c.dailyRefillsInBag + c.rescueRefillsInBag > 0}
                   <button type="button" class="hd-btn" onclick={() => unpackChronicRefills(c.def.id)}>Refill from bag</button>
+                {/if}
+                {#if c.def.id === 'diabetes-type1' || c.def.id === 'diabetes-type2'}
+                  <button type="button" class="hd-btn primary" onclick={() => (tab = 'diabetes')}>Open Glucose &amp; CGM Tracker →</button>
                 {/if}
               </div>
               <small class="care-tip">{c.def.careTips}</small>

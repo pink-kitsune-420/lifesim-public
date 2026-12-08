@@ -2,7 +2,7 @@
   import { BUILTIN_POSES, type EditionWearMode, type RigPalette } from '@lifesim/bundled';
   import PoseRigCanvas from './PoseRigCanvas.svelte';
 
-  export type StudioViewMode = 'full' | 'upper' | 'portrait' | 'ai';
+  export type StudioViewMode = 'full' | 'upper' | 'lower' | 'portrait' | 'ai';
   export type StudioPoseId = 'squat-stand' | 'flow-inhale' | 'combat-guard' | 'sit-couch-relax';
 
   let {
@@ -48,10 +48,10 @@
         pose={BUILTIN_POSES[previewPose]}
         prop="none"
         studioMode={true}
-        cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : 'full'}
+        cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
         accent="#f5b942"
         theater={true}
-        playerLabel={`${name.trim() || 'Alex'} · ${previewView === 'portrait' ? 'Portrait' : previewView === 'upper' ? 'Upper' : 'Full Body'}`}
+        playerLabel={`${name.trim() || 'Alex'} · ${previewView === 'portrait' ? 'Portrait' : previewView === 'upper' ? 'Upper' : previewView === 'lower' ? 'Lower' : 'Full Body'}`}
       />
     {/if}
   </div>
@@ -59,6 +59,7 @@
     <div class="seg-row" role="group" aria-label="Studio camera view">
       <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => onViewChange('full')}>Full Body</button>
       <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => onViewChange('upper')}>Upper</button>
+      <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => onViewChange('lower')}>Lower</button>
       <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => onViewChange('portrait')}>Portrait</button>
       {#if portrait}
         <button type="button" class="seg-btn" class:on={previewView === 'ai'} onclick={() => onViewChange('ai')}>AI / Photo</button>
@@ -80,7 +81,7 @@
     </div>
     <div class="studio-foot-bar">
       <button type="button" class="ghost mini-btn" onclick={onRandomizeLook}>Randomize Look</button>
-      <button type="button" class="ghost mini-btn" onclick={onJumpToStyle}>Body &amp; Style →</button>
+      <button type="button" class="ghost mini-btn" onclick={onJumpToStyle}>Body &amp; Anatomy →</button>
     </div>
   </div>
   <p class="studio-caption">

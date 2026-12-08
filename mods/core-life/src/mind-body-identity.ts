@@ -44,18 +44,22 @@ export interface IdentityAnatomyProfile {
   euphoriaCount: number;
   lastAffirmAt?: number;
   /** Optional key/value extensions registered by external body/anatomy/fantasy/adult mods. */
-  customAnatomy?: Record<string, string | boolean>;
+  customAnatomy?: Record<string, string | boolean | number>;
 }
 
 export interface AnatomyModField {
   key: string;
   label: string;
-  kind: 'select' | 'chips' | 'toggle' | 'text';
+  kind: 'select' | 'chips' | 'toggle' | 'text' | 'slider';
   section?: string;
   placeholder?: string;
   promptChannel?: 'visual' | 'dialogue' | 'both' | 'none';
   options?: { id: string; label: string }[];
-  defaultValue?: string | boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: 'cm' | 'pct';
+  defaultValue?: string | boolean | number;
   hint?: string;
 }
 
@@ -97,7 +101,7 @@ export interface DialogueContextHook {
     game: Game;
     speakerId: Id;
     listenerId: Id;
-    customAnatomy?: Record<string, string | boolean>;
+    customAnatomy?: Record<string, string | boolean | number>;
     romanceAllowed: boolean;
   }): DialogueContextResult | null;
 }
@@ -183,6 +187,11 @@ export function summarizeCustomAnatomyContext(game: Game, who: Id, opts?: { incl
       if (raw === fld.defaultValue && fld.kind !== 'text') continue;
       if (fld.kind === 'toggle') {
         if (raw === true) parts.push(fld.label);
+      } else if (fld.kind === 'slider') {
+        const num = Number(raw);
+        if (Number.isFinite(num) && num !== Number(fld.defaultValue)) {
+          parts.push(`${fld.label}: ${num}${fld.unit === 'cm' ? ' cm' : fld.unit === 'pct' ? '%' : ''}`);
+        }
       } else if (fld.kind === 'text') {
         const clean = String(raw).trim();
         if (clean) parts.push(`${fld.label}: ${clean}`);

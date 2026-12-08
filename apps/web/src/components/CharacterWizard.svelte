@@ -19,6 +19,7 @@
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     CHEST_TRAIT_OPTIONS,
+    CHRONIC_CATEGORIES,
     ENDOCRINE_BASELINE_OPTIONS,
     FACIAL_HAIR_OPTIONS,
     GENDER_IDENTITY_OPTIONS,
@@ -34,6 +35,7 @@
     draftCharacterOffline,
     draftCharacterWithAI,
     editionAddonsOf,
+    formatHeight,
     imageSourceFromContent,
     isAdultHooksAllowed,
     isEditionAddonEnabled,
@@ -49,10 +51,12 @@
     type DiabetesMode,
     type FacialHairTrait,
     type GenderIdentityId,
+    type MeasurementUnit,
     type ReproductiveAnatomyTrait,
     type VoicePitchTrait,
   } from '@lifesim/bundled';
   import { traitEffects } from '../lib/character-effects';
+  import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
@@ -91,13 +95,17 @@
   } = $props();
 
   const STEPS = [
-    { id: 0, label: '1. Identity & Bio' },
-    { id: 1, label: '2. Traits & Stats' },
-    { id: 2, label: '3. Body & Outfit' },
-    { id: 3, label: '4. Review & Start' },
+    { id: 0, label: '1. Identity & Voice' },
+    { id: 1, label: '2. Body & Anatomy' },
+    { id: 2, label: '3. Face, Hair & Outfit' },
+    { id: 3, label: '4. Background & Health' },
+    { id: 4, label: '5. Review & Start' },
   ] as const;
 
   let step = $state(0);
+  let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
+  let condSearch = $state('');
+  let condCategory = $state<'all' | 'selected' | string>('all');
   let previewView = $state<StudioViewMode>('full');
   let previewPose = $state<StudioPoseId>('squat-stand');
   let previewWear = $state<string>('casual');
@@ -190,27 +198,17 @@
   let startingCycleMode = $state<CycleMode>('off');
   let startingDiabetesMode = $state<DiabetesMode>('none');
   let startingConditions = $state<string[]>([...(seed.initial.startingConditions ?? [])]);
-  let customAnatomy = $state<Record<string, string | boolean>>({});
+  let customAnatomy = $state<Record<string, string | boolean | number>>({});
 
   const anatomyMods = $derived(anatomyExtensionsOf({ includeAdult: allowAdultHooks }));
-  const conditionGroups = $derived.by(() => {
-    const groups = [
-      { id: 'neuro', label: 'Neurodivergence & Sensory', cats: new Set(['neurodivergent', 'neurological']) },
-      { id: 'mental', label: 'Mental Health & Mood', cats: new Set(['mental']) },
-      { id: 'endo', label: 'Hormones & Endocrine', cats: new Set(['endocrine', 'reproductive']) },
-    ];
-    const mapped = groups.map((g) => ({
-      id: g.id,
-      label: g.label,
-      items: BUILTIN_CHRONIC_CONDITIONS.filter((c) => g.cats.has(c.category)),
-    }));
-    const used = new Set(groups.flatMap((g) => [...g.cats]));
-    mapped.push({
-      id: 'physical',
-      label: 'Physical, Respiratory & Digestive',
-      items: BUILTIN_CHRONIC_CONDITIONS.filter((c) => !used.has(c.category)),
+  const filteredConditions = $derived.by(() => {
+    const q = condSearch.trim().toLowerCase();
+    return BUILTIN_CHRONIC_CONDITIONS.filter((c) => {
+      if (condCategory === 'selected' && !startingConditions.includes(c.id)) return false;
+      if (condCategory !== 'all' && condCategory !== 'selected' && c.category !== condCategory) return false;
+      if (!q) return true;
+      return c.label.toLowerCase().includes(q) || c.summary.toLowerCase().includes(q) || c.category.toLowerCase().includes(q);
     });
-    return mapped.filter((g) => g.items.length > 0);
   });
 
   const liveRigPalette = $derived.by(() => {
@@ -627,7 +625,7 @@
         {portrait}
         {extraWearModes}
         activeAddonLabel={activeAddon?.label ?? null}
-        bodySummary={`${visualLook.bodyPreset ?? 'average'} build · ${visualLook.heightPct ?? 100}% height · ${visualLook.topStyle ?? 'tee'} & ${visualLook.bottomStyle ?? 'jeans'}`}
+        bodySummary={`${visualLook.bodyPreset ?? 'average'} build · ${formatHeight(Number(visualLook.heightPct ?? 100), measureUnit)} · ${visualLook.topStyle ?? 'tee'} & ${visualLook.bottomStyle ?? 'jeans'}`}
         onViewChange={(v) => (previewView = v)}
         onPoseChange={(p) => (previewPose = p)}
         onWearChange={(w) => (previewWear = w)}
@@ -636,7 +634,7 @@
           previewView = 'full';
           randomizeLook();
         }}
-        onJumpToStyle={() => (step = 2)}
+        onJumpToStyle={() => (step = 1)}
       />
 
       <div class="studio-controls">
@@ -726,142 +724,6 @@
                   </label>
                 {/if}
               </div>
-              <details class="wiz-anatomy-details">
-                <summary>Customize anatomy, voice, endocrine &amp; starting health / neurodivergence (optional)</summary>
-                <div class="row-identity">
-                  <label>
-                    <span>Body frame</span>
-                    <select bind:value={bodyFrame}>
-                      {#each BODY_FRAME_OPTIONS as opt (opt.id)}
-                        <option value={opt.id}>{opt.label}</option>
-                      {/each}
-                    </select>
-                  </label>
-                  <label>
-                    <span>Chest</span>
-                    <select value={chestTrait} onchange={(e) => syncChestFromIdentity(e.currentTarget.value as ChestTrait)}>
-                      {#each CHEST_TRAIT_OPTIONS as opt (opt.id)}
-                        <option value={opt.id}>{opt.label}</option>
-                      {/each}
-                    </select>
-                  </label>
-                  <label>
-                    <span>{activeAddon?.anatomyFieldLabel ?? 'Endocrine & cycle baseline'}</span>
-                    <select bind:value={reproductiveAnatomy}>
-                      {#each activeAddon?.anatomyOptions ?? ENDOCRINE_BASELINE_OPTIONS as opt (opt.id)}
-                        <option value={opt.id}>{opt.label}</option>
-                      {/each}
-                    </select>
-                  </label>
-                </div>
-                <div class="row-identity">
-                  <label>
-                    <span>Voice pitch</span>
-                    <select bind:value={voicePitch}>
-                      {#each VOICE_PITCH_OPTIONS as opt (opt.id)}
-                        <option value={opt.id}>{opt.label}</option>
-                      {/each}
-                    </select>
-                  </label>
-                  <label>
-                    <span>Facial hair</span>
-                    <select value={facialHair} onchange={(e) => syncFacialHair(e.currentTarget.value as FacialHairTrait)}>
-                      {#each FACIAL_HAIR_OPTIONS as opt (opt.id)}
-                        <option value={opt.id}>{opt.label}</option>
-                      {/each}
-                    </select>
-                  </label>
-                  <label>
-                    <span>Diabetes tracking</span>
-                    <select bind:value={startingDiabetesMode}>
-                      <option value="none">None</option>
-                      <option value="type1">Type 1 Diabetes</option>
-                      <option value="type2">Type 2 Diabetes</option>
-                    </select>
-                  </label>
-                </div>
-                {#if registeredAddons.length}
-                  {#each registeredAddons as entry (entry.addon.id)}
-                    <div class="edition-box">
-                      {#if entry.enabled}
-                        <span class="ed-info">{entry.addon.label} active.</span>
-                        <button
-                          type="button"
-                          class="ghost mini-btn"
-                          onclick={() => {
-                            setEditionAddonEnabled(entry.addon.id, false);
-                            previewWear = 'casual';
-                            pendingAddonId = null;
-                          }}
-                        >
-                          Disable {entry.addon.label}
-                        </button>
-                      {:else if !entry.addon.ageGate}
-                        <span class="ed-info">{entry.addon.description}</span>
-                        <button type="button" class="ghost mini-btn" onclick={() => setEditionAddonEnabled(entry.addon.id, true)}>
-                          Enable {entry.addon.label}
-                        </button>
-                      {:else if pendingAddonId !== entry.addon.id}
-                        <span class="ed-info">{entry.addon.description}</span>
-                        <button type="button" class="ghost mini-btn" onclick={() => (pendingAddonId = entry.addon.id)}>
-                          Enable {entry.addon.label} ({entry.addon.ageGate}+)…
-                        </button>
-                      {:else}
-                        <span class="ed-info">
-                          <strong>Age Confirmation ({entry.addon.ageGate}+):</strong> Confirm you are {entry.addon.ageGate}+ to enable {entry.addon
-                            .label}.
-                        </span>
-                        <div class="btn-row">
-                          <button
-                            type="button"
-                            class="primary mini-btn"
-                            onclick={() => {
-                              setEditionAddonEnabled(entry.addon.id, true);
-                              pendingAddonId = null;
-                            }}
-                          >
-                            I confirm I am {entry.addon.ageGate}+ — Enable {entry.addon.label}
-                          </button>
-                          <button type="button" class="ghost mini-btn" onclick={() => (pendingAddonId = null)}>Cancel</button>
-                        </div>
-                      {/if}
-                    </div>
-                  {/each}
-                {/if}
-                {#if anatomyMods.length}
-                  <div class="mod-anatomy-box">
-                    <span class="mod-heading">Installed Body &amp; Roleplay Extensions</span>
-                    <AnatomyExtensionsPanel extensions={anatomyMods} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
-                  </div>
-                {/if}
-                <div class="quirk-editor">
-                  <span>Starting health, mental health &amp; neurodivergence <small>(grouped; toggleable anytime in Health)</small></span>
-                  <div class="cond-groups">
-                    {#each conditionGroups as grp (grp.id)}
-                      {@const activeCount = grp.items.filter((c) => startingConditions.includes(c.id)).length}
-                      <details class="cond-group" open={activeCount > 0}>
-                        <summary>
-                          <span>{grp.label}</span>
-                          <span class="cond-count">{activeCount ? `${activeCount} active` : `${grp.items.length} options`}</span>
-                        </summary>
-                        <div class="chips">
-                          {#each grp.items as cond (cond.id)}
-                            <button
-                              type="button"
-                              class="chip"
-                              class:on={startingConditions.includes(cond.id)}
-                              aria-pressed={startingConditions.includes(cond.id)}
-                              onclick={() => toggleStartingCondition(cond.id)}
-                            >
-                              {startingConditions.includes(cond.id) ? '✓ ' : ''}{cond.label}
-                            </button>
-                          {/each}
-                        </div>
-                      </details>
-                    {/each}
-                  </div>
-                </div>
-              </details>
               <div class="row-2">
                 <label>
                   <span>Speaking voice <small>(shapes reply suggestions &amp; AI rewrite)</small></span>
@@ -922,159 +784,49 @@
               </section>
             {/if}
           {:else if step === 1}
-            <section class="block sandbox-bar">
-              <label class="toggle">
-                <input type="checkbox" bind:checked={sandbox} />
-                <span>
-                  <strong>Sandbox mode</strong>
-                  <small>Unlock unlimited traits, custom starting cash, and unrestricted skill levels.</small>
-                </span>
-              </label>
-              {#if sandbox}
-                <label class="cash-field">
-                  <span>Starting cash</span>
-                  <input type="number" min="0" max="1000000" step="50" bind:value={startingMoney} />
-                </label>
-              {/if}
-            </section>
-
-            {#if backgrounds.length}
-              <section class="block">
-                <h3>Background</h3>
-                <div class="card-grid">
-                  {#each backgrounds as b (b.id)}
-                    <button type="button" class="choice-card" class:selected={selectedBg?.id === b.id} onclick={() => (backgroundId = b.id)}>
-                      <strong>{b.label}</strong>
-                      <small>{b.description ?? ''}</small>
-                    </button>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            {#if attributeDefs.length}
-              <section class="block">
-                <div class="block-head">
-                  <h3>Core attributes</h3>
-                  <span class="badge">
-                    {sandbox ? 'Sandbox: free edit' : attrRemaining >= 0 ? `${attrRemaining} pts unspent` : `${Math.abs(attrRemaining)} pts over`}
-                  </span>
-                </div>
-                <div class="skill-grid">
-                  {#each attributeDefs as attr (attr.id)}
-                    {@const val = effectiveAttr(attr.id, attr.initial ?? 50)}
-                    {@const word = attr.describe?.(val)}
-                    <div class="skill-row">
-                      <div class="skill-meta">
-                        <strong>{attr.label}</strong>
-                        <span>{word ? `${word} · ${val}` : val}</span>
-                      </div>
-                      <div class="stepper">
-                        <button
-                          type="button"
-                          aria-label={`Lower ${attr.label}`}
-                          disabled={val <= (sandbox ? (attr.min ?? 0) : Math.max(attr.min ?? 0, 25))}
-                          onclick={() => adjustAttr(attr.id, -5, attr.min ?? 0, attr.max ?? 100, attr.initial ?? 50)}
-                        >
-                          −
-                        </button>
-                        <progress max={attr.max ?? 100} value={val}></progress>
-                        <button
-                          type="button"
-                          aria-label={`Raise ${attr.label}`}
-                          disabled={val >= (sandbox ? (attr.max ?? 100) : Math.min(attr.max ?? 100, 80)) || (!sandbox && attrRemaining < 5)}
-                          onclick={() => adjustAttr(attr.id, 5, attr.min ?? 0, attr.max ?? 100, attr.initial ?? 50)}
-                        >
-                          +
-                        </button>
-                      </div>
-                      {#if attr.description}<small class="attr-desc">{attr.description}</small>{/if}
-                    </div>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            {#if traitDefs.length}
-              <section class="block">
-                <div class="block-head">
-                  <h3>Personality traits</h3>
-                  <span class="badge">{traits.length}{sandbox ? ' selected' : ` / ${maxTraits}`}</span>
-                </div>
-                <div class="trait-grid">
-                  {#each traitDefs as t (t.id)}
-                    {@const why = traitBlock(t.id)}
-                    {@const effects = traitEffects(content, t)}
-                    <button
-                      type="button"
-                      class="trait-card"
-                      class:on={traits.includes(t.id)}
-                      aria-pressed={traits.includes(t.id)}
-                      disabled={!!why}
-                      title={why ?? t.description}
-                      onclick={() => toggleTrait(t.id)}
-                    >
-                      <div class="trait-top">
-                        <strong>{t.label}</strong>
-                        {#if t.kind === 'habit'}<span class="habit-pill">Habit</span>{/if}
-                      </div>
-                      <small>{t.description}</small>
-                      {#if effects.length}
-                        <div class="effect-pills">
-                          {#each effects.slice(0, 3) as ef (ef.text)}
-                            <span class="ef {ef.tone}">{ef.text}</span>
-                          {/each}
-                        </div>
-                      {/if}
-                    </button>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            {#if skillDefs.length}
-              <section class="block">
-                <div class="block-head">
-                  <h3>Starting skills</h3>
-                  <span class="badge">{sandbox ? 'Sandbox: free edit' : `${remainingPoints} points left`}</span>
-                </div>
-                <div class="skill-grid">
-                  {#each skillDefs as sk (sk.id)}
-                    {@const val = effectiveSkill(sk.id)}
-                    <div class="skill-row">
-                      <div class="skill-meta">
-                        <strong>{sk.label}</strong>
-                        <span>{val}</span>
-                      </div>
-                      <div class="stepper">
-                        <button
-                          type="button"
-                          aria-label={`Lower ${sk.label}`}
-                          disabled={val <= 0 || (!sandbox && (skillBonus[sk.id] ?? 0) <= 0)}
-                          onclick={() => adjustSkill(sk.id, sandbox ? -5 : -1)}
-                        >
-                          −
-                        </button>
-                        <progress max="100" value={val}></progress>
-                        <button
-                          type="button"
-                          aria-label={`Raise ${sk.label}`}
-                          disabled={val >= 100 || (!sandbox && remainingPoints <= 0)}
-                          onclick={() => adjustSkill(sk.id, sandbox ? 5 : 1)}
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-          {:else if step === 2}
-            <section class="block body-studio" aria-label="Full-body proportions and build">
+            <section class="block body-studio" aria-label="Full-body sizing and anatomy">
               <div class="block-head">
-                <h3>Body &amp; Silhouette</h3>
-                <span class="badge">{visualLook.bodyPreset ?? 'average'}</span>
+                <h3>Body, Sizing &amp; Anatomy</h3>
+                <div class="unit-toggle" role="group" aria-label="Measurement units">
+                  <button type="button" class:on={measureUnit === 'metric'} onclick={() => (measureUnit = saveMeasureUnit('metric'))}>cm</button>
+                  <button type="button" class:on={measureUnit === 'imperial'} onclick={() => (measureUnit = saveMeasureUnit('imperial'))}>
+                    ft/in
+                  </button>
+                </div>
+              </div>
+              <div class="row-identity">
+                <label>
+                  <span>Body frame</span>
+                  <select bind:value={bodyFrame}>
+                    {#each BODY_FRAME_OPTIONS as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>
+                  <span>Chest silhouette</span>
+                  <select value={chestTrait} onchange={(e) => syncChestFromIdentity(e.currentTarget.value as ChestTrait)}>
+                    {#each CHEST_TRAIT_OPTIONS as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>
+                  <span>{activeAddon?.anatomyFieldLabel ?? 'Endocrine & cycle baseline'}</span>
+                  <select bind:value={reproductiveAnatomy}>
+                    {#each activeAddon?.anatomyOptions ?? ENDOCRINE_BASELINE_OPTIONS as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>
+                  <span>Voice pitch</span>
+                  <select bind:value={voicePitch}>
+                    {#each VOICE_PITCH_OPTIONS as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
               </div>
               <div class="preset-pills" role="group" aria-label="Body build presets">
                 {#each CHARACTER_BODY_OPTIONS.bodyPreset as p (p.id)}
@@ -1084,49 +836,21 @@
                 {/each}
               </div>
               <div class="slider-grid">
-                <label class="slider-field">
-                  <span>Height <b>{visualLook.heightPct ?? 100}%</b></span>
-                  <input
-                    type="range"
-                    min="88"
-                    max="112"
-                    value={Number(visualLook.heightPct ?? 100)}
-                    oninput={(e) => (visualLook = { ...visualLook, heightPct: String(e.currentTarget.value) })}
-                  />
-                </label>
-                <label class="slider-field">
-                  <span>Build / frame <b>{visualLook.buildPct ?? 100}%</b></span>
-                  <input
-                    type="range"
-                    min="84"
-                    max="118"
-                    value={Number(visualLook.buildPct ?? 100)}
-                    oninput={(e) => (visualLook = { ...visualLook, buildPct: String(e.currentTarget.value) })}
-                  />
-                </label>
-                <label class="slider-field">
-                  <span>Shoulders <b>{visualLook.shoulderPct ?? 100}%</b></span>
-                  <input
-                    type="range"
-                    min="85"
-                    max="118"
-                    value={Number(visualLook.shoulderPct ?? 100)}
-                    oninput={(e) => (visualLook = { ...visualLook, shoulderPct: String(e.currentTarget.value) })}
-                  />
-                </label>
-                <label class="slider-field">
-                  <span>Hips <b>{visualLook.hipPct ?? 100}%</b></span>
-                  <input
-                    type="range"
-                    min="85"
-                    max="120"
-                    value={Number(visualLook.hipPct ?? 100)}
-                    oninput={(e) => (visualLook = { ...visualLook, hipPct: String(e.currentTarget.value) })}
-                  />
-                </label>
+                {#each BODY_PROPORTION_SLIDERS as sl (sl.key)}
+                  <label class="slider-field">
+                    <span>{sl.label} <b>{formatSliderMeasure(visualLook, sl, measureUnit)}</b></span>
+                    <input
+                      type="range"
+                      min={sl.min}
+                      max={sl.max}
+                      value={Number(visualLook[sl.key] ?? 100)}
+                      oninput={(e) => (visualLook = { ...visualLook, [sl.key]: String(e.currentTarget.value) })}
+                    />
+                  </label>
+                {/each}
               </div>
               <div class="quirk-editor">
-                <span>Chest silhouette <small>(clothed &amp; basewear preview)</small></span>
+                <span>Chest profile <small>(live preview on rig)</small></span>
                 <div class="chips">
                   {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
                     <button type="button" class="chip" class:on={(visualLook.chestStyle ?? 'flat') === cs.id} onclick={() => setChestStyle(cs.id)}>
@@ -1135,8 +859,64 @@
                   {/each}
                 </div>
               </div>
+              {#if registeredAddons.length}
+                {#each registeredAddons as entry (entry.addon.id)}
+                  <div class="edition-box">
+                    {#if entry.enabled}
+                      <span class="ed-info">{entry.addon.label} active.</span>
+                      <button
+                        type="button"
+                        class="ghost mini-btn"
+                        onclick={() => {
+                          setEditionAddonEnabled(entry.addon.id, false);
+                          previewWear = 'casual';
+                          pendingAddonId = null;
+                        }}
+                      >
+                        Disable {entry.addon.label}
+                      </button>
+                    {:else if !entry.addon.ageGate}
+                      <span class="ed-info">{entry.addon.description}</span>
+                      <button type="button" class="ghost mini-btn" onclick={() => setEditionAddonEnabled(entry.addon.id, true)}>
+                        Enable {entry.addon.label}
+                      </button>
+                    {:else if pendingAddonId !== entry.addon.id}
+                      <span class="ed-info">{entry.addon.description}</span>
+                      <button type="button" class="ghost mini-btn" onclick={() => (pendingAddonId = entry.addon.id)}>
+                        Enable {entry.addon.label} ({entry.addon.ageGate}+)…
+                      </button>
+                    {:else}
+                      <span class="ed-info">
+                        <strong>Age Confirmation ({entry.addon.ageGate}+):</strong> Confirm you are {entry.addon.ageGate}+ to enable {entry.addon
+                          .label}.
+                      </span>
+                      <div class="btn-row">
+                        <button
+                          type="button"
+                          class="primary mini-btn"
+                          onclick={() => {
+                            setEditionAddonEnabled(entry.addon.id, true);
+                            pendingAddonId = null;
+                          }}
+                        >
+                          I confirm I am {entry.addon.ageGate}+ — Enable {entry.addon.label}
+                        </button>
+                        <button type="button" class="ghost mini-btn" onclick={() => (pendingAddonId = null)}>Cancel</button>
+                      </div>
+                    {/if}
+                  </div>
+                {/each}
+              {/if}
+              {#if anatomyMods.length}
+                <AnatomyExtensionsPanel
+                  extensions={anatomyMods}
+                  values={customAnatomy}
+                  unit={measureUnit}
+                  onChange={(next) => (customAnatomy = next)}
+                />
+              {/if}
             </section>
-
+          {:else if step === 2}
             <section class="block visual-builder" aria-label="Interactive visual portrait builder">
               <h3>Face, Hair &amp; Skin</h3>
               <div class="swatch-groups">
@@ -1364,13 +1144,6 @@
               </div>
             </section>
 
-            {#if anatomyMods.length}
-              <section class="block" aria-label="Installed body and roleplay options">
-                <h3>Extension Customization &amp; Roleplay</h3>
-                <AnatomyExtensionsPanel extensions={anatomyMods} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
-              </section>
-            {/if}
-
             <section class="block portrait-block">
               <div class="portrait-controls">
                 <h3>AI Illustration &amp; Custom Upload</h3>
@@ -1458,6 +1231,204 @@
                 </div>
               </section>
             {/if}
+          {:else if step === 3}
+            <section class="block sandbox-bar">
+              <label class="toggle">
+                <input type="checkbox" bind:checked={sandbox} />
+                <span>
+                  <strong>Sandbox mode</strong>
+                  <small>Unlock unlimited traits, custom starting cash, and unrestricted skill levels.</small>
+                </span>
+              </label>
+              {#if sandbox}
+                <label class="cash-field">
+                  <span>Starting cash</span>
+                  <input type="number" min="0" max="1000000" step="50" bind:value={startingMoney} />
+                </label>
+              {/if}
+            </section>
+
+            {#if backgrounds.length}
+              <section class="block">
+                <h3>Background</h3>
+                <div class="card-grid">
+                  {#each backgrounds as b (b.id)}
+                    <button type="button" class="choice-card" class:selected={selectedBg?.id === b.id} onclick={() => (backgroundId = b.id)}>
+                      <strong>{b.label}</strong>
+                      <small>{b.description ?? ''}</small>
+                    </button>
+                  {/each}
+                </div>
+              </section>
+            {/if}
+
+            <section class="block" aria-label="Universal health and neurodivergence">
+              <div class="block-head">
+                <h3>Health, Mental Health &amp; Neurodivergence</h3>
+                <span class="badge">{startingConditions.length} active</span>
+              </div>
+              <p class="hint">
+                Select any chronic physical, mental, neurological, or neurodivergent conditions to simulate from day one (toggleable anytime in
+                Health).
+              </p>
+              <input
+                type="search"
+                class="cond-search"
+                bind:value={condSearch}
+                placeholder="Search ADHD, anxiety, PTSD, migraine, PCOS, diabetes, asthma…"
+                aria-label="Filter starting health conditions"
+              />
+              <div class="cat-chips" role="group" aria-label="Condition categories">
+                <button type="button" class="chip" class:on={condCategory === 'all'} onclick={() => (condCategory = 'all')}>
+                  All ({BUILTIN_CHRONIC_CONDITIONS.length})
+                </button>
+                <button type="button" class="chip" class:on={condCategory === 'selected'} onclick={() => (condCategory = 'selected')}>
+                  Selected ({startingConditions.length})
+                </button>
+                {#each CHRONIC_CATEGORIES as cat (cat.id)}
+                  <button type="button" class="chip" class:on={condCategory === cat.id} onclick={() => (condCategory = cat.id)}>
+                    {cat.label}
+                  </button>
+                {/each}
+              </div>
+              <div class="chips" role="group" aria-label="Starting health conditions">
+                {#each filteredConditions as cond (cond.id)}
+                  {@const picked = startingConditions.includes(cond.id)}
+                  <button
+                    type="button"
+                    class="chip"
+                    class:on={picked}
+                    aria-pressed={picked}
+                    title={cond.summary}
+                    onclick={() => toggleStartingCondition(cond.id)}
+                  >
+                    {picked ? '✓ ' : ''}{cond.label}
+                  </button>
+                {/each}
+                {#if filteredConditions.length === 0}
+                  <p class="hint">No conditions match “{condSearch}”.</p>
+                {/if}
+              </div>
+            </section>
+
+            {#if attributeDefs.length}
+              <section class="block">
+                <div class="block-head">
+                  <h3>Core attributes</h3>
+                  <span class="badge">
+                    {sandbox ? 'Sandbox: free edit' : attrRemaining >= 0 ? `${attrRemaining} pts unspent` : `${Math.abs(attrRemaining)} pts over`}
+                  </span>
+                </div>
+                <div class="skill-grid">
+                  {#each attributeDefs as attr (attr.id)}
+                    {@const val = effectiveAttr(attr.id, attr.initial ?? 50)}
+                    {@const word = attr.describe?.(val)}
+                    <div class="skill-row">
+                      <div class="skill-meta">
+                        <strong>{attr.label}</strong>
+                        <span>{word ? `${word} · ${val}` : val}</span>
+                      </div>
+                      <div class="stepper">
+                        <button
+                          type="button"
+                          aria-label={`Lower ${attr.label}`}
+                          disabled={val <= (sandbox ? (attr.min ?? 0) : Math.max(attr.min ?? 0, 25))}
+                          onclick={() => adjustAttr(attr.id, -5, attr.min ?? 0, attr.max ?? 100, attr.initial ?? 50)}
+                        >
+                          −
+                        </button>
+                        <progress max={attr.max ?? 100} value={val}></progress>
+                        <button
+                          type="button"
+                          aria-label={`Raise ${attr.label}`}
+                          disabled={val >= (sandbox ? (attr.max ?? 100) : Math.min(attr.max ?? 100, 80)) || (!sandbox && attrRemaining < 5)}
+                          onclick={() => adjustAttr(attr.id, 5, attr.min ?? 0, attr.max ?? 100, attr.initial ?? 50)}
+                        >
+                          +
+                        </button>
+                      </div>
+                      {#if attr.description}<small class="attr-desc">{attr.description}</small>{/if}
+                    </div>
+                  {/each}
+                </div>
+              </section>
+            {/if}
+
+            {#if traitDefs.length}
+              <section class="block">
+                <div class="block-head">
+                  <h3>Personality traits</h3>
+                  <span class="badge">{traits.length}{sandbox ? ' selected' : ` / ${maxTraits}`}</span>
+                </div>
+                <div class="trait-grid">
+                  {#each traitDefs as t (t.id)}
+                    {@const why = traitBlock(t.id)}
+                    {@const effects = traitEffects(content, t)}
+                    <button
+                      type="button"
+                      class="trait-card"
+                      class:on={traits.includes(t.id)}
+                      aria-pressed={traits.includes(t.id)}
+                      disabled={!!why}
+                      title={why ?? t.description}
+                      onclick={() => toggleTrait(t.id)}
+                    >
+                      <div class="trait-top">
+                        <strong>{t.label}</strong>
+                        {#if t.kind === 'habit'}<span class="habit-pill">Habit</span>{/if}
+                      </div>
+                      <small>{t.description}</small>
+                      {#if effects.length}
+                        <div class="effect-pills">
+                          {#each effects.slice(0, 3) as ef (ef.text)}
+                            <span class="ef {ef.tone}">{ef.text}</span>
+                          {/each}
+                        </div>
+                      {/if}
+                    </button>
+                  {/each}
+                </div>
+              </section>
+            {/if}
+
+            {#if skillDefs.length}
+              <section class="block">
+                <div class="block-head">
+                  <h3>Starting skills</h3>
+                  <span class="badge">{sandbox ? 'Sandbox: free edit' : `${remainingPoints} points left`}</span>
+                </div>
+                <div class="skill-grid">
+                  {#each skillDefs as sk (sk.id)}
+                    {@const val = effectiveSkill(sk.id)}
+                    <div class="skill-row">
+                      <div class="skill-meta">
+                        <strong>{sk.label}</strong>
+                        <span>{val}</span>
+                      </div>
+                      <div class="stepper">
+                        <button
+                          type="button"
+                          aria-label={`Lower ${sk.label}`}
+                          disabled={val <= 0 || (!sandbox && (skillBonus[sk.id] ?? 0) <= 0)}
+                          onclick={() => adjustSkill(sk.id, sandbox ? -5 : -1)}
+                        >
+                          −
+                        </button>
+                        <progress max="100" value={val}></progress>
+                        <button
+                          type="button"
+                          aria-label={`Raise ${sk.label}`}
+                          disabled={val >= 100 || (!sandbox && remainingPoints <= 0)}
+                          onclick={() => adjustSkill(sk.id, sandbox ? 5 : 1)}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              </section>
+            {/if}
           {:else}
             <CharacterReviewStep
               {name}
@@ -1469,6 +1440,8 @@
               selectedBgLabel={selectedBg?.label ?? 'Fresh start'}
               selectedScenarioLabel={selectedScenario?.label ?? ''}
               traitLabels={traits.map((tid) => traitDefs.find((t) => t.id === tid)?.label ?? tid)}
+              healthLabels={startingConditions.map((cid) => BUILTIN_CHRONIC_CONDITIONS.find((c) => c.id === cid)?.label ?? cid)}
+              bodySummary={`${visualLook.bodyPreset ?? 'average'} build · ${formatHeight(Number(visualLook.heightPct ?? 100), measureUnit)}`}
               {quirks}
               topSkills={skillDefs
                 .filter((s) => effectiveSkill(s.id) > 0)
@@ -1602,11 +1575,49 @@
   }
   .step-tabs {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr));
     gap: 0.35rem;
     padding: 0.65rem 1.25rem;
     border-bottom: 1px solid var(--line);
     background: var(--asphalt);
+  }
+  .unit-toggle {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    background: var(--sunken);
+  }
+  .unit-toggle button {
+    min-height: 1.9rem;
+    padding: 0.15rem 0.55rem;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .unit-toggle button.on {
+    background: var(--sodium-dim);
+    color: var(--sodium);
+  }
+  .cond-search {
+    width: 100%;
+    min-height: 2.35rem;
+    padding: 0.35rem 0.65rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-sm);
+  }
+  .cat-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
   }
   .step-tab {
     min-height: 2.25rem;
@@ -1769,44 +1780,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.35rem;
-  }
-  .cond-groups {
-    display: grid;
-    gap: 0.45rem;
-  }
-  .cond-group {
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    background: var(--asphalt);
-    padding: 0.42rem 0.6rem;
-  }
-  .cond-group summary {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    cursor: pointer;
-    font-size: var(--t-xs);
-    font-weight: 650;
-    color: var(--paper);
-  }
-  .cond-group[open] summary {
-    margin-bottom: 0.45rem;
-  }
-  .cond-count {
-    font-size: 0.7rem;
-    color: var(--sodium);
-  }
-  .mod-anatomy-box {
-    display: grid;
-    gap: 0.45rem;
-    padding: 0.5rem 0.65rem;
-    border-radius: var(--r-sm);
-    border: 1px dashed var(--line);
-  }
-  .mod-heading {
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: var(--sodium);
   }
   .quirk-editor {
     display: grid;
@@ -2104,22 +2077,6 @@
   }
   .ef.bad {
     color: var(--bad);
-  }
-  .wiz-anatomy-details {
-    margin-top: 0.35rem;
-    padding: 0.6rem 0.75rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--sunken);
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
-  }
-  .wiz-anatomy-details summary {
-    cursor: pointer;
-    font-size: var(--t-xs);
-    font-weight: 700;
-    color: var(--sodium);
   }
   .visual-builder .row-identity {
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
