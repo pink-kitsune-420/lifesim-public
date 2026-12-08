@@ -117,27 +117,31 @@
     <p class="notice {noticeTone}" role="status">{notice}</p>
   {/if}
 
-  <ul class="acct-grid" aria-label="Bank accounts">
-    {#each v.accounts as a (a.def.id)}
-      <li class="acct-card">
-        <div class="acct-top">
-          <strong>{a.def.label}</strong>
-          {#if a.def.apy}
-            <span class="apy">{(a.def.apy * 100).toFixed(1)}% APY</span>
+  {#if v.accounts.length === 0}
+    <p class="empty-accounts">No bank accounts are available in this world setting yet.</p>
+  {:else}
+    <ul class="acct-grid" aria-label="Bank accounts">
+      {#each v.accounts as a (a.def.id)}
+        <li class="acct-card">
+          <div class="acct-top">
+            <strong>{a.def.label}</strong>
+            {#if a.def.apy}
+              <span class="apy">{(a.def.apy * 100).toFixed(1)}% APY</span>
+            {/if}
+          </div>
+          <p class="bal">{money(a.balance)}</p>
+          <small>{a.def.description}</small>
+          {#if a.weeklyEst > 0}
+            <small class="earn">Est. +{money(a.weeklyEst)} interest this Sunday</small>
+          {:else if a.def.id === CD && v.cd}
+            <small class="earn">
+              Matures in {v.cdDaysLeft}d · +{money(v.cd.projectedInterest)} projected interest
+            </small>
           {/if}
-        </div>
-        <p class="bal">{money(a.balance)}</p>
-        <small>{a.def.description}</small>
-        {#if a.weeklyEst > 0}
-          <small class="earn">Est. +{money(a.weeklyEst)} interest this Sunday</small>
-        {:else if a.def.id === CD && v.cd}
-          <small class="earn">
-            Matures in {v.cdDaysLeft}d · +{money(v.cd.projectedInterest)} projected interest
-          </small>
-        {/if}
-      </li>
-    {/each}
-  </ul>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 
   {#if canManageHere}
     {#if v.transferable.length >= 2}
@@ -283,6 +287,14 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
     gap: 0.55rem;
+  }
+  .empty-accounts {
+    margin: 0;
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--r-sm);
+    border: 1px dashed var(--line);
+    color: var(--muted);
+    font-size: var(--t-sm);
   }
   .acct-card {
     background: var(--raised);

@@ -82,6 +82,7 @@
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import MedicalRulesPanel from './MedicalRulesPanel.svelte';
+  import HealthNutritionTab from './HealthNutritionTab.svelte';
 
   let tab = $state<'hormones' | 'mind' | 'identity' | 'care' | 'cycle' | 'diabetes' | 'conditions' | 'nutrition' | 'rules'>('hormones');
   let condFilter = $state<'all' | 'active' | ChronicCategory>('all');
@@ -1087,43 +1088,18 @@
       </ul>
     </section>
   {:else if tab === 'nutrition'}
-    <div class="nutr-actions">
-      {#if data.atHome}
-        <button type="button" class="hd-btn primary" onclick={sipWater}>Drink glass of water (+24 Hydration)</button>
-      {/if}
-      {#each data.ownedSupps as s (s.id)}
-        <button type="button" class="hd-btn" onclick={() => useSupp(s.id)}>Take {s.label} ({s.qty})</button>
-      {/each}
-    </div>
-    {#if data.vis.realisticLabs && !data.vis.labsKnown}
-      <p class="empty">
-        In Realistic Labs mode, you feel thirst and energy directly; get a free blood panel at <strong>{data.clinicName}</strong> to see exact Vitamin D
-        (ng/mL), Ferritin/B12, and nutrient percentages.
-      </p>
-    {/if}
-    <ul class="meter-grid" aria-label="Vitamin and nutrient levels">
-      {#each data.report.nutrients as n (n.key)}
-        {@const unlocked = data.vis.labsKnown || n.key === 'hydration'}
-        <li class="meter-card {unlocked ? (n.tone === 'low' ? 'warn' : n.tone) : 'locked'}">
-          <div class="mc-top">
-            <strong>{n.label}</strong>
-            <span class="mc-word">
-              {#if unlocked}
-                {n.word} · {n.value}%{#if n.key === 'vitD' && data.shownVitDNgMl}
-                  ({data.shownVitDNgMl} ng/mL){:else if n.key === 'ironB12' && data.shownFerritin}
-                  ({data.shownFerritin} ng/mL){/if}
-              {:else}
-                {n.value < 45 ? 'Feels low · Lab needed' : 'Lab test needed'}
-              {/if}
-            </span>
-          </div>
-          {#if unlocked}
-            <meter min="0" max="100" low="30" optimum="80" value={n.value} aria-label={n.label}></meter>
-          {/if}
-          <small>{n.remedy}</small>
-        </li>
-      {/each}
-    </ul>
+    <HealthNutritionTab
+      atHome={data.atHome}
+      ownedSupps={data.ownedSupps}
+      realisticLabs={data.vis.realisticLabs}
+      labsKnown={data.vis.labsKnown}
+      clinicName={data.clinicName}
+      nutrients={data.report.nutrients}
+      shownVitDNgMl={data.shownVitDNgMl}
+      shownFerritin={data.shownFerritin}
+      onSipWater={sipWater}
+      onUseSupp={useSupp}
+    />
   {:else if tab === 'care'}
     <section class="sub-section">
       <h3 class="sub-h">Sleep, Core Temp &amp; Electrolytes</h3>

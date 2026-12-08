@@ -132,6 +132,9 @@
     <p class="intro">What you'll remember. The people you meet keep their own memories of you.</p>
     <label>Find a day or person <input type="search" bind:value={query} placeholder="Day 3 or a name" /></label>
     {#if query && !info.days.length}<p class="muted">No matching memories.</p>{/if}
+    {#if !query && !info.days.length}
+      <p class="empty-hint">No memories recorded yet — visit Bean &amp; Bloom or talk with a neighbor to begin your first chapter.</p>
+    {/if}
     {#each info.days as d (d.day)}
       <section>
         <h2>{WEEKDAYS[d.day % 7]}, day {d.day + 1}</h2>
@@ -167,6 +170,9 @@
 
     <label>Search written diary <input type="search" bind:value={query} placeholder="Day 3 or a name" /></label>
     {#if query && !info.diary.length && !info.days.length}<p class="muted">No matching journal entries.</p>{/if}
+    {#if !query && !info.filteredNotes.length && !info.diary.length && !info.days.length}
+      <p class="empty-hint">No journal entries yet. Write a quick note above or spend time around town to log your day.</p>
+    {/if}
     {#each info.diary as p (p.id)}
       <div class="diary"><SlotPanel panel={p} heading="h2" /></div>
     {/each}
@@ -201,6 +207,15 @@
     color: var(--muted);
     font-size: var(--t-sm);
     margin: 0 0 1rem;
+  }
+  .empty-hint {
+    margin: 0.5rem 0 1rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--r-md);
+    border: 1px dashed var(--line);
+    color: var(--muted);
+    font-size: var(--t-sm);
+    line-height: 1.45;
   }
   section {
     margin-bottom: 1.35rem;

@@ -16,7 +16,6 @@
     BODY_FRAME_OPTIONS,
     BODY_PRESET_VALUES,
     BUILTIN_CHRONIC_CONDITIONS,
-    BUILTIN_POSES,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     CHEST_TRAIT_OPTIONS,
@@ -54,7 +53,8 @@
     type VoicePitchTrait,
   } from '@lifesim/bundled';
   import { traitEffects } from '../lib/character-effects';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import CharacterReviewStep from './CharacterReviewStep.svelte';
+  import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
 
   interface BackgroundChoice {
     id: string;
@@ -97,8 +97,8 @@
   ] as const;
 
   let step = $state(0);
-  let previewView = $state<'full' | 'upper' | 'portrait' | 'ai'>('full');
-  let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard' | 'sit-couch-relax'>('squat-stand');
+  let previewView = $state<StudioViewMode>('full');
+  let previewPose = $state<StudioPoseId>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
   let pendingAddonId = $state<string | null>(null);
@@ -617,72 +617,26 @@
 
     <!-- Split-Screen Studio Workspace -->
     <div class="wiz-studio-shell">
-      <aside class="studio-stage" aria-label="Live character studio preview">
-        <div class="studio-canvas-frame">
-          {#if previewView === 'ai' && portrait}
-            <img class="studio-ai-img" src={portrait} alt="Uploaded or AI portrait" />
-          {:else}
-            <PoseRigCanvas
-              palette={liveRigPalette}
-              pose={BUILTIN_POSES[previewPose]}
-              prop="none"
-              studioMode={true}
-              cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : 'full'}
-              accent="#f5b942"
-              theater={true}
-              playerLabel={`${name.trim() || 'Alex'} · ${previewView === 'portrait' ? 'Portrait' : previewView === 'upper' ? 'Upper' : 'Full Body'}`}
-            />
-          {/if}
-        </div>
-        <div class="studio-toolbar">
-          <div class="seg-row" role="group" aria-label="Studio camera view">
-            <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
-            <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
-            <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
-            {#if portrait}
-              <button type="button" class="seg-btn" class:on={previewView === 'ai'} onclick={() => (previewView = 'ai')}>AI / Photo</button>
-            {/if}
-          </div>
-          <div class="seg-row" role="group" aria-label="Studio preview pose">
-            <button type="button" class="seg-btn" class:on={previewPose === 'squat-stand'} onclick={() => (previewPose = 'squat-stand')}>
-              Stand
-            </button>
-            <button type="button" class="seg-btn" class:on={previewPose === 'flow-inhale'} onclick={() => (previewPose = 'flow-inhale')}>Open</button>
-            <button type="button" class="seg-btn" class:on={previewPose === 'combat-guard'} onclick={() => (previewPose = 'combat-guard')}>
-              Active
-            </button>
-            <button type="button" class="seg-btn" class:on={previewPose === 'sit-couch-relax'} onclick={() => (previewPose = 'sit-couch-relax')}>
-              Sit
-            </button>
-          </div>
-          <div class="seg-row" role="group" aria-label="Studio wear mode">
-            <button type="button" class="seg-btn" class:on={previewWear === 'casual'} onclick={() => (previewWear = 'casual')}>Outfit</button>
-            <button type="button" class="seg-btn" class:on={previewWear === 'athletic'} onclick={() => (previewWear = 'athletic')}>Athletic</button>
-            <button type="button" class="seg-btn" class:on={previewWear === 'basewear'} onclick={() => (previewWear = 'basewear')}>Basewear</button>
-            {#each extraWearModes as wm (wm.id)}
-              <button type="button" class="seg-btn" class:on={previewWear === wm.id} onclick={() => (previewWear = wm.id)}>{wm.label}</button>
-            {/each}
-          </div>
-          <div class="studio-foot-bar">
-            <button
-              type="button"
-              class="ghost mini-btn"
-              onclick={() => {
-                portrait = '';
-                previewView = 'full';
-                randomizeLook();
-              }}
-            >
-              Randomize Look
-            </button>
-            <button type="button" class="ghost mini-btn" onclick={() => (step = 2)}>Body &amp; Style →</button>
-          </div>
-        </div>
-        <p class="studio-caption">
-          {activeAddon ? `${activeAddon.label} · ` : ''}{visualLook.bodyPreset ?? 'average'} build · {visualLook.heightPct ?? 100}% height · {visualLook.topStyle ??
-            'tee'} &amp; {visualLook.bottomStyle ?? 'jeans'}
-        </p>
-      </aside>
+      <CharacterStudioStage
+        {name}
+        {liveRigPalette}
+        {previewView}
+        {previewPose}
+        {previewWear}
+        {portrait}
+        {extraWearModes}
+        activeAddonLabel={activeAddon?.label ?? null}
+        bodySummary={`${visualLook.bodyPreset ?? 'average'} build · ${visualLook.heightPct ?? 100}% height · ${visualLook.topStyle ?? 'tee'} & ${visualLook.bottomStyle ?? 'jeans'}`}
+        onViewChange={(v) => (previewView = v)}
+        onPoseChange={(p) => (previewPose = p)}
+        onWearChange={(w) => (previewWear = w)}
+        onRandomizeLook={() => {
+          portrait = '';
+          previewView = 'full';
+          randomizeLook();
+        }}
+        onJumpToStyle={() => (step = 2)}
+      />
 
       <div class="studio-controls">
         <!-- Step Switcher -->
@@ -1534,68 +1488,26 @@
               </section>
             {/if}
           {:else}
-            <section class="block summary-card">
-              <div class="summary-top">
-                <div class="portrait-preview small">
-                  <img src={livePortraitUrl} alt="" />
-                </div>
-                <div>
-                  <h3>{name.trim() || 'Alex'}</h3>
-                  <p class="meta">
-                    {age} · {pronouns} · {selectedBg?.label ?? 'Fresh start'} · {selectedScenario?.label ?? ''}
-                    {#if sandbox}<span class="sandbox-tag">Sandbox</span>{/if}
-                  </p>
-                  {#if bio.trim()}<p class="bio-preview">{bio.trim()}</p>{/if}
-                </div>
-              </div>
-
-              {#if traits.length || quirks.length}
-                <div class="chips">
-                  {#each traits as tid (tid)}
-                    <span class="pill trait">{traitDefs.find((t) => t.id === tid)?.label ?? tid}</span>
-                  {/each}
-                  {#each quirks as q (q)}
-                    <span class="pill">{q}</span>
-                  {/each}
-                </div>
-              {/if}
-
-              <div class="summary-stats">
-                {#each skillDefs.filter((s) => effectiveSkill(s.id) > 0).slice(0, 6) as sk (sk.id)}
-                  <div class="stat-chip"><span>{sk.label}</span><b>{effectiveSkill(sk.id)}</b></div>
-                {/each}
-              </div>
-
-              <div class="btn-row">
-                <button type="button" class="ghost" onclick={exportCard}>Export Character Card (.json)</button>
-              </div>
-            </section>
-
-            {#if worldOptions.length}
-              <section class="block">
-                <h3>World options</h3>
-                <div class="row-2">
-                  {#each worldOptions as opt (opt.id)}
-                    <label>
-                      <span>{opt.label}</span>
-                      {#if opt.type === 'select'}
-                        <select value={String(optionValues[opt.id] ?? opt.default)} onchange={(e) => (optionValues[opt.id] = e.currentTarget.value)}>
-                          {#each opt.options ?? [] as c (c.value)}
-                            <option value={c.value}>{c.label}</option>
-                          {/each}
-                        </select>
-                      {:else if opt.type === 'boolean'}
-                        <input
-                          type="checkbox"
-                          checked={Boolean(optionValues[opt.id] ?? opt.default)}
-                          onchange={(e) => (optionValues[opt.id] = e.currentTarget.checked)}
-                        />
-                      {/if}
-                    </label>
-                  {/each}
-                </div>
-              </section>
-            {/if}
+            <CharacterReviewStep
+              {name}
+              {age}
+              {pronouns}
+              {bio}
+              {sandbox}
+              {livePortraitUrl}
+              selectedBgLabel={selectedBg?.label ?? 'Fresh start'}
+              selectedScenarioLabel={selectedScenario?.label ?? ''}
+              traitLabels={traits.map((tid) => traitDefs.find((t) => t.id === tid)?.label ?? tid)}
+              {quirks}
+              topSkills={skillDefs
+                .filter((s) => effectiveSkill(s.id) > 0)
+                .slice(0, 6)
+                .map((s) => ({ id: s.id, label: s.label, value: effectiveSkill(s.id) }))}
+              {worldOptions}
+              {optionValues}
+              onExportCard={exportCard}
+              onOptionChange={(id, val) => (optionValues[id] = val)}
+            />
           {/if}
         </div>
       </div>
@@ -1641,70 +1553,6 @@
     display: grid;
     grid-template-columns: minmax(18rem, 22.5rem) minmax(0, 1fr);
     overflow: hidden;
-  }
-  .studio-stage {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    padding: 0.85rem;
-    background: linear-gradient(180deg, rgba(15, 23, 42, 0.72), var(--sunken));
-    border-right: 1px solid var(--line);
-    min-width: 0;
-    overflow-y: auto;
-  }
-  .studio-canvas-frame {
-    border-radius: var(--r-md);
-    border: 1px solid var(--line);
-    background: #0b1120;
-    overflow: hidden;
-    display: grid;
-    place-items: center;
-  }
-  .studio-ai-img {
-    width: 100%;
-    max-height: 18.5rem;
-    object-fit: cover;
-    display: block;
-  }
-  .studio-toolbar {
-    display: grid;
-    gap: 0.42rem;
-  }
-  .seg-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-  }
-  .seg-btn {
-    flex: 1;
-    min-width: 3.4rem;
-    min-height: 1.85rem;
-    padding: 0.18rem 0.45rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--raised);
-    color: var(--muted);
-    font: inherit;
-    font-size: 0.72rem;
-    font-weight: 650;
-    cursor: pointer;
-  }
-  .seg-btn.on {
-    border-color: var(--sodium);
-    background: var(--sodium-dim);
-    color: var(--paper);
-  }
-  .studio-foot-bar {
-    display: flex;
-    gap: 0.45rem;
-    flex-wrap: wrap;
-    justify-content: space-between;
-  }
-  .studio-caption {
-    margin: 0;
-    font-size: 0.72rem;
-    color: var(--muted);
-    text-align: center;
   }
   .studio-controls {
     display: flex;
@@ -2102,25 +1950,6 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .portrait-preview {
-    width: 5.5rem;
-    height: 5.5rem;
-    border-radius: 50%;
-    overflow: hidden;
-    border: 2px solid var(--sodium);
-    background: var(--sunken);
-    display: grid;
-    place-items: center;
-    flex: none;
-  }
-  .portrait-preview.large {
-    width: 7rem;
-    height: 7rem;
-  }
-  .portrait-preview.small {
-    width: 4rem;
-    height: 4rem;
-  }
   .identity-hero {
     display: flex;
     gap: 0.9rem;
@@ -2174,11 +2003,6 @@
       0 0 0 2px var(--asphalt),
       0 0 0 4px var(--sodium);
   }
-  .portrait-preview img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
   .monogram {
     font-size: 1.6rem;
     font-weight: 700;
@@ -2194,72 +2018,6 @@
     margin: 0;
     font-size: var(--t-xs);
     color: var(--muted);
-  }
-  .summary-card {
-    background: var(--sunken);
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    padding: 1rem;
-    gap: 0.75rem;
-  }
-  .summary-top {
-    display: flex;
-    gap: 0.9rem;
-    align-items: center;
-  }
-  .summary-top h3 {
-    font-size: var(--t-lg);
-    text-transform: none;
-    letter-spacing: 0;
-    color: var(--paper);
-  }
-  .meta {
-    margin: 0.15rem 0 0;
-    font-size: var(--t-xs);
-    color: var(--muted);
-  }
-  .bio-preview {
-    margin: 0.4rem 0 0;
-    font-size: var(--t-sm);
-    line-height: 1.45;
-  }
-  .sandbox-tag {
-    margin-left: 0.4rem;
-    padding: 0.1rem 0.4rem;
-    border-radius: 999px;
-    background: var(--sodium-dim);
-    color: var(--sodium);
-    font-weight: 700;
-  }
-  .pill {
-    font-size: var(--t-xs);
-    padding: 0.15rem 0.55rem;
-    border-radius: 999px;
-    background: var(--raised);
-    border: 1px solid var(--line);
-  }
-  .pill.trait {
-    border-color: var(--sodium);
-    color: var(--sodium);
-  }
-  .summary-stats {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
-  .stat-chip {
-    display: inline-flex;
-    gap: 0.4rem;
-    padding: 0.25rem 0.6rem;
-    border-radius: var(--r-sm);
-    background: var(--raised);
-    border: 1px solid var(--line);
-    font-size: var(--t-xs);
-  }
-  .btn-row {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
   }
   .wiz-foot {
     display: flex;
@@ -2400,16 +2158,6 @@
       display: flex;
       flex-direction: column;
       overflow-y: auto;
-    }
-    .studio-stage {
-      flex: none;
-      border-right: none;
-      border-bottom: 1px solid var(--line);
-      overflow: visible;
-    }
-    .studio-canvas-frame :global(svg),
-    .studio-ai-img {
-      max-height: 11.5rem;
     }
     .studio-controls {
       flex: none;
