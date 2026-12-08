@@ -12,6 +12,7 @@
     mindStateOf,
     placeVenueKind,
     skipGuidedStep,
+    type CutscenePlan,
     type MinigameOutcome,
     type MinigameSpec,
   } from '@lifesim/bundled';
@@ -19,6 +20,7 @@
   import { previewBackdrop } from '../lib/hosted-art';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
+  import CutscenePlayerModal from './CutscenePlayerModal.svelte';
   import DishwashSinkGame from './DishwashSinkGame.svelte';
   import KitchenCounterGame, { type CounterIngredient } from './KitchenCounterGame.svelte';
   import UniversalMinigameStage from './UniversalMinigameStage.svelte';
@@ -258,7 +260,18 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#if stage}
+{#if stage?.kind === 'cutscene'}
+  <CutscenePlayerModal
+    initialPlan={stage.plan as CutscenePlan}
+    onClose={() => ui.closeStage()}
+    onSwitchInstant={stage.activityId
+      ? () => {
+          session.setMinigameActivityOverride(stage.activityId!, { mode: 'auto' });
+          ui.closeStage();
+        }
+      : undefined}
+  />
+{:else if stage}
   <div class="theater-stage" role="dialog" aria-modal="true" aria-label="Interactive activity stage">
     {#if hud?.backdropUrl}
       <div class="theater-bg" style:background-image={`url("${hud.backdropUrl}")`} aria-hidden="true"></div>

@@ -8,24 +8,44 @@
     videoSourceFromConfig,
     type CutsceneBeat,
     type CutscenePlan,
+    type CutsceneVibeChoice,
+    type RigContext,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import PoseRigCanvas, { type RigPropKind } from './PoseRigCanvas.svelte';
 
-  let { initialPlan, onClose }: { initialPlan: CutscenePlan; onClose: () => void } = $props();
+  let { initialPlan, onClose, onSwitchInstant }: { initialPlan: CutscenePlan; onClose: () => void; onSwitchInstant?: () => void } = $props();
 
   let plan = $state<CutscenePlan>(untrack(() => initialPlan));
   let beatIndex = $state(0);
   let paused = $state(false);
   let rendering = $state<'' | 'storyboard' | 'video'>('');
   let statusMsg = $state('');
+  let chosenVibeId = $state<string | null>(null);
 
   const g = $derived(session.game!);
   const beat = $derived<CutsceneBeat | undefined>(plan.beats[beatIndex] ?? plan.beats[0]);
   const playerPalette = $derived({
-    ...characterRigPaletteOf(g, g.player.id, 'casual'),
+    ...characterRigPaletteOf(g, g.player.id, (plan.outfitContext as RigContext) ?? 'casual', {
+      ...(plan.dressState ? { dressState: plan.dressState } : {}),
+    }),
     ...(beat?.expression ? { expression: beat.expression } : {}),
   });
+
+  function pickVibe(choice: CutsceneVibeChoice) {
+    if (chosenVibeId) return;
+    chosenVibeId = choice.id;
+    statusMsg = choice.narration;
+    const deltas: Record<string, number> = {};
+    const totalFun = (choice.funDelta ?? 0) + (choice.moodDelta ?? 0);
+    if (totalFun > 0) deltas['need.fun'] = totalFun;
+    if (choice.energyDelta && choice.energyDelta > 0) deltas['need.energy'] = choice.energyDelta;
+    if (Object.keys(deltas).length > 0) {
+      session.mutate((game) => {
+        game.addStats(game.player.id, deltas);
+      });
+    }
+  }
   const companionPalette = $derived(
     plan.companionId
       ? {
@@ -151,13 +171,13 @@
     <header class="cs-head">
       <div>
         <div class="cs-kicker">
-          <span class="cs-tier">Tier {plan.tier} Cutscene</span>
+          <span class="cs-tier">{plan.vignette ? 'Routine Cutscene' : `Tier ${plan.tier} Cutscene`}</span>
           <span>{plan.locationName}</span>
         </div>
         <h2>{plan.title}</h2>
         <p class="cs-sub">{plan.subtitle}</p>
       </div>
-      <button type="button" class="cs-close" onclick={onClose}>Close</button>
+      <button type="button" class="cs-close" aria-label="Close" onclick={onClose}>{plan.vignette ? 'Done' : 'Close'}</button>
     </header>
 
     {#if beat}
@@ -183,10 +203,13 @@
               playerLabel={g.player.name}
               companionLabel={plan.companionName ?? ''}
               stationBackdrop={plan.backdropUrl ?? null}
-              prop="none"
+              prop={(plan.sceneProp as RigPropKind) ?? 'none'}
               theater={true}
               accent="#f5b942"
             />
+            {#if plan.sceneProp === 'shower-booth'}
+              <div class="cs-steam-veil" aria-hidden="true"></div>
+            {/if}
           </div>
         {/if}
         {#key beatIndex}
@@ -209,6 +232,24 @@
               aria-current={idx === beatIndex ? 'step' : undefined}
               onclick={() => jumpToBeat(idx)}
             ></button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if plan.vibeChoices?.length}
+        <div class="cs-vibe-row" role="group" aria-label="Routine vibe choices">
+          <span class="cs-vibe-lbl">Vibe:</span>
+          {#each plan.vibeChoices as choice (choice.id)}
+            <button
+              type="button"
+              class="cs-vibe-chip"
+              class:picked={chosenVibeId === choice.id}
+              disabled={!!chosenVibeId && chosenVibeId !== choice.id}
+              onclick={() => pickVibe(choice)}
+            >
+              <span>{choice.label}</span>
+              <small>{choice.effectHint}</small>
+            </button>
           {/each}
         </div>
       {/if}
@@ -239,6 +280,11 @@
           >
             {rendering === 'video' ? 'Rendering clip…' : 'AI Video Clip'}
           </button>
+          {#if onSwitchInstant}
+            <button type="button" class="cs-btn" title="Run instantly without opening this cutscene" onclick={onSwitchInstant}>
+              Use Instant next time
+            </button>
+          {/if}
         </div>
       </footer>
       <p class="cs-status" role="status">
@@ -487,5 +533,67 @@
     margin: 0;
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  .cs-steam-veil {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at 28% 36%, rgb(226 232 240 / 0.16), transparent 46%),
+      radial-gradient(circle at 72% 48%, rgb(241 245 249 / 0.14), transparent 52%), linear-gradient(to top, rgb(203 213 225 / 0.18), transparent 45%);
+    animation: cs-steam 4.5s ease-in-out infinite alternate;
+  }
+  @keyframes cs-steam {
+    from {
+      opacity: 0.65;
+      transform: translateY(2px);
+    }
+    to {
+      opacity: 0.95;
+      transform: translateY(-4px);
+    }
+  }
+  .cs-vibe-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .cs-vibe-lbl {
+    font-size: var(--t-xs);
+    color: var(--muted);
+    font-weight: 700;
+    margin-right: 0.15rem;
+  }
+  .cs-vibe-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.15rem;
+    padding: 0.22rem 0.65rem;
+    border-radius: var(--r-pill, 999px);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cs-vibe-chip small {
+    color: var(--sodium);
+    font-size: 0.7rem;
+    font-weight: 700;
+  }
+  .cs-vibe-chip:hover:enabled {
+    border-color: var(--sodium);
+  }
+  .cs-vibe-chip.picked {
+    border-color: var(--good);
+    background: color-mix(in srgb, var(--good) 16%, var(--raised));
+  }
+  .cs-vibe-chip:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 </style>

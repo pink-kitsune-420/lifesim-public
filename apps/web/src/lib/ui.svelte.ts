@@ -80,6 +80,12 @@ export type ActivityStage =
       companionId?: string;
       onComplete?: (score: number, autoCompleted: boolean) => void;
       returnToPop?: PopKind;
+    }
+  | {
+      kind: 'cutscene';
+      plan: unknown;
+      activityId?: string;
+      returnToPop?: PopKind;
     };
 
 export interface Pop {

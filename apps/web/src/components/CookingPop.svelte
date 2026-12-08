@@ -8,6 +8,7 @@
     addRecipeMissingToGroceryList,
     askChefFridgeIdeas,
     brainstormFridgeIdeas,
+    buildActivityRoutineCutscene,
     buildFreestyleRecipe,
     buildSingleItemRecipe,
     checkRecipe,
@@ -333,6 +334,31 @@
   }
 
   function startSinkStage() {
+    const ov = session.minigameActivityOverrides['chores.dishwash'];
+    const mode =
+      ov?.mode === 'cutscene' || ov?.mode === 'interactive' || ov?.mode === 'auto' ? ov.mode : session.resolveCategoryActivityMode('chores');
+    if (mode === 'auto') {
+      doWashDishes(false);
+      return;
+    }
+    if (mode === 'cutscene' && session.game) {
+      doWashDishes(false);
+      const plan = buildActivityRoutineCutscene(
+        session.game,
+        {
+          id: 'chores.dishwash',
+          category: 'chores',
+          title: 'Wash Dishes',
+          subtitle: 'Warm soapy water and clean plates stacked to dry.',
+          sceneProp: 'sink',
+          posePair: ['cook-prep', 'cook-sear'],
+          outfitContext: 'chore',
+        },
+        { optionLabel: 'Wash dishes' },
+      );
+      ui.openStage({ kind: 'cutscene', plan, activityId: 'chores.dishwash', returnToPop: 'kitchen' });
+      return;
+    }
     ui.openStage({
       kind: 'dishwash',
       dirtyCount: v.dishes,

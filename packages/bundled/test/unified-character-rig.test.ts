@@ -6,6 +6,7 @@ import {
   DEFAULT_MODS,
   MOD_API_VERSION,
   anatomyExtensionsOf,
+  buildActivityRoutineCutscene,
   buildAdaptiveLiveCutscene,
   buildBaseMilestoneCutscene,
   characterPortraitSvg,
@@ -273,5 +274,47 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
     // Tier 3 Video AI should receive the Tier 2 storyboard frame for I2V consistency.
     expect(videoReqs[0]!.startImage).toBe(rendered.beats[1]!.imageUrl);
     expect(rendered.beats[1]!.videoUrl).toBe('data:video/mp4;base64,FAKE_VIDEO');
+  });
+
+  it('builds 2-beat routine shower vignettes with basewear default and 18+ gated uncensored dressState', () => {
+    const g = start(406);
+    const showerSpec = {
+      id: 'selfcare.hygiene-refresh',
+      category: 'selfcare',
+      title: 'Warm Shower & Refresh',
+      sceneProp: 'shower-booth',
+      posePair: ['stand-shower-wash', 'stand-shower-rinse'] as const,
+      outfitContext: 'selfcare',
+    };
+
+    const basePlan = buildActivityRoutineCutscene(g, showerSpec, { optionLabel: 'Take a shower' });
+    expect(basePlan.kind).toBe('routine');
+    expect(basePlan.vignette).toBe(true);
+    expect(basePlan.beats.length).toBe(2);
+    expect(basePlan.sceneProp).toBe('shower-booth');
+    expect(basePlan.dressState).toBe('basewear');
+    expect((basePlan.vibeChoices ?? []).length).toBeGreaterThanOrEqual(2);
+
+    registerEditionAddon({
+      id: 'test.uncensored',
+      label: 'Uncensored Test',
+      description: 'Test edition',
+      ageGate: 18,
+      extraWearModes: [{ id: 'uncensored', label: 'Figure (18+)', dressState: 'uncensored' }],
+      promptPolicy: 'relaxed',
+    });
+    setEditionAddonEnabled('test.uncensored', true);
+
+    const adultPlan = buildActivityRoutineCutscene(g, showerSpec, { optionLabel: 'Take a shower' });
+    expect(adultPlan.dressState).toBe('uncensored');
+    expect(adultPlan.uncensored).toBe(true);
+
+    const gMinor = Game.create(content, 'city.new-in-town', {
+      seed: 407,
+      player: { name: 'Kid', pronouns: 'they', age: 16 },
+    });
+    const minorPlan = buildActivityRoutineCutscene(gMinor, showerSpec, { optionLabel: 'Take a shower' });
+    expect(minorPlan.dressState).toBe('basewear');
+    expect(minorPlan.uncensored).toBe(false);
   });
 });

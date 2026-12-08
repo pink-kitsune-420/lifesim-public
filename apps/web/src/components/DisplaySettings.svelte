@@ -133,9 +133,10 @@
           </span>
           <select
             value={session.minigameCategoryModes[cat.id] ?? 'default'}
-            onchange={(e) => session.setMinigameCategoryMode(cat.id, e.currentTarget.value as 'default' | 'interactive' | 'auto')}
+            onchange={(e) => session.setMinigameCategoryMode(cat.id, e.currentTarget.value as 'default' | 'cutscene' | 'interactive' | 'auto')}
           >
-            <option value="default">Use default</option>
+            <option value="default">{cat.id === 'selfcare' || cat.id === 'chores' ? 'Use default (Cutscene)' : 'Use default'}</option>
+            <option value="cutscene">Play as Cutscene</option>
             <option value="interactive">Play Interactive</option>
             <option value="auto">Auto-Complete</option>
           </select>

@@ -5,7 +5,7 @@
 
 import { ADULT_AGE, type Game } from '@lifesim/engine';
 import type { ImageRequest, ImageSource, VideoSource } from '@lifesim/images';
-import { activeRelaxedPromptPolicy } from './edition';
+import { activeEditionAddon, activeRelaxedPromptPolicy, isAdultHooksAllowed } from './edition';
 import { characterPromptFromVisualSpec, visualSpecFromCharacter } from './procedural-art';
 import { BUILTIN_POSES, renderOpenPosePng, type ActorExpression, type SkeletonPose } from './pose-rig';
 
@@ -27,11 +27,21 @@ export interface CutsceneBeat {
   videoUrl?: string;
 }
 
+export interface CutsceneVibeChoice {
+  id: string;
+  label: string;
+  effectHint: string;
+  narration: string;
+  moodDelta?: number;
+  energyDelta?: number;
+  funDelta?: number;
+}
+
 export interface CutscenePlan {
   id: string;
   title: string;
   subtitle: string;
-  kind: 'milestone' | 'adaptive';
+  kind: 'milestone' | 'adaptive' | 'routine';
   locationName: string;
   mood: string;
   beats: CutsceneBeat[];
@@ -40,6 +50,12 @@ export interface CutscenePlan {
   companionId?: string;
   companionName?: string;
   uncensored?: boolean;
+  vignette?: boolean;
+  sceneProp?: string;
+  outfitContext?: string;
+  dressState?: 'clothed' | 'basewear' | 'uncensored';
+  activityId?: string;
+  vibeChoices?: CutsceneVibeChoice[];
 }
 
 function placeOf(game: Game) {
@@ -357,6 +373,196 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
       ...b,
       prompt: `cinematic life-sim frame in ${placeName} (${band}), ${charDesc}${hint ? `, action: ${hint}` : ''}, pose ${b.pose}, expressive lighting, painterly realism`,
     })),
+  };
+}
+
+function resolvePoseKey(key: string | undefined, fallback: keyof typeof BUILTIN_POSES): keyof typeof BUILTIN_POSES {
+  return key && key in BUILTIN_POSES ? (key as keyof typeof BUILTIN_POSES) : fallback;
+}
+
+/** Build a snappy 2-beat routine vignette cutscene for daily self-care, chores, or customized activities. */
+export function buildActivityRoutineCutscene(
+  game: Game,
+  spec: {
+    id: string;
+    category: string;
+    title: string;
+    subtitle?: string;
+    sceneProp?: string;
+    posePair?: readonly [string, string];
+    outfitContext?: string;
+  },
+  opts: { optionLabel?: string } = {},
+): CutscenePlan {
+  const me = game.player;
+  const place = placeOf(game);
+  const placeName = place?.name ?? 'Home';
+  const band = timeBandLabel(game);
+  const title = opts.optionLabel || spec.title;
+  const isShower = spec.sceneProp === 'shower-booth' || /shower|bath|hygiene/i.test(`${spec.id} ${spec.title} ${opts.optionLabel ?? ''}`);
+
+  const adultAddon = activeEditionAddon(me.age);
+  const allowUncensored =
+    isShower && me.age >= ADULT_AGE && isAdultHooksAllowed(me.age) && !!adultAddon?.extraWearModes?.some((m) => m.dressState === 'uncensored');
+  const dressState: 'clothed' | 'basewear' | 'uncensored' = !isShower ? 'clothed' : allowUncensored ? 'uncensored' : 'basewear';
+  const relaxedPrompts = allowUncensored && activeRelaxedPromptPolicy(me.age);
+
+  const pose1 = resolvePoseKey(spec.posePair?.[0], isShower ? 'stand-shower-wash' : 'squat-stand');
+  const pose2 = resolvePoseKey(spec.posePair?.[1], isShower ? 'stand-shower-rinse' : 'flow-inhale');
+
+  const specObj = visualSpecFromCharacter(me);
+  const note = typeof me.flags.appearanceNote === 'string' ? me.flags.appearanceNote.trim() : '';
+  const pronouns = me.pronouns === 'she' ? 'woman' : me.pronouns === 'he' ? 'man' : 'person';
+  const wearPrompt =
+    dressState === 'uncensored'
+      ? 'tasteful artistic figure study in warm bathroom steam, bare silhouette'
+      : dressState === 'basewear'
+        ? 'wearing casual swimwear/towel wrap in warm bathroom steam'
+        : characterPromptFromVisualSpec(specObj);
+  const charDesc = `${me.name}, ${me.age}-year-old ${pronouns}, ${wearPrompt}${note ? `, ${note}` : ''}`;
+
+  let beat1Caption = `Settling into ${title.toLowerCase()} in ${placeName}.`;
+  let beat1Line = spec.subtitle || `A brief unhurried moment to catch your breath during ${band}.`;
+  let beat2Caption = `Wrapped up cleanly — refreshed and ready.`;
+  let beat2Line = `${me.name} steps out feeling centered for whatever comes next.`;
+  let vibeChoices: CutsceneVibeChoice[] = [
+    {
+      id: 'easy',
+      label: 'Take it easy',
+      effectHint: '+3 mood',
+      narration: 'Zero rush today — even quiet minutes count.',
+      moodDelta: 3,
+    },
+    {
+      id: 'zone',
+      label: 'Stay in the zone',
+      effectHint: '+3 fun',
+      narration: 'Smooth rhythm from start to finish.',
+      funDelta: 3,
+    },
+  ];
+
+  if (isShower) {
+    beat1Caption = 'Warm steam fills the stall as you turn on the tap.';
+    beat1Line = 'Tension washes off slowly beneath steady warm water and gentle mist.';
+    beat2Caption = 'Stepping out towel-dried and clear-headed.';
+    beat2Line = `${me.name} feels clean, grounded, and lighter on their feet.`;
+    vibeChoices = [
+      {
+        id: 'hot-steam',
+        label: 'Hot & steamy',
+        effectHint: '+3 comfort',
+        narration: 'You lingered in the soothing heat until your shoulders dropped.',
+        moodDelta: 3,
+      },
+      {
+        id: 'cold-rinse',
+        label: 'Quick cold rinse',
+        effectHint: '+4 energy',
+        narration: 'A sharp ten-second cool rinse snaps you wide awake.',
+        energyDelta: 4,
+      },
+      {
+        id: 'reflect',
+        label: 'Think through the day',
+        effectHint: '+4 mood',
+        narration: 'You sorted out your thoughts cleanly before shutting the faucet.',
+        moodDelta: 4,
+      },
+    ];
+  } else if (spec.sceneProp === 'selfcare-aura' || spec.sceneProp === 'couch-lounge') {
+    beat1Caption = 'Finding a quiet pocket of calm.';
+    beat1Line = 'Your breathing slows and the noise around the room softens.';
+    beat2Caption = 'Headspace steadied and unhurried.';
+    beat2Line = `${me.name} lets out a long breath with a little more room to think.`;
+    vibeChoices = [
+      {
+        id: 'breaths',
+        label: 'Slow deep breaths',
+        effectHint: '+4 calm',
+        narration: 'Four counts in, six counts out — shoulders unclenched.',
+        moodDelta: 4,
+      },
+      {
+        id: 'wander',
+        label: 'Let your mind wander',
+        effectHint: '+4 fun',
+        narration: 'Daydreamed for a couple pleasant, weightless minutes.',
+        funDelta: 4,
+      },
+    ];
+  } else if (spec.sceneProp === 'laundry-station' || spec.sceneProp === 'broom' || spec.sceneProp === 'sink') {
+    beat1Caption =
+      spec.sceneProp === 'sink'
+        ? 'Warm soapy suds and a stack of plates waiting by the rack.'
+        : spec.sceneProp === 'laundry-station'
+          ? 'Sorting, folding, and straightening a fresh pile.'
+          : 'Clearing clutter and sweeping the floor bright.';
+    beat1Line = 'Little resets around the house make every room feel nicer to come back to.';
+    beat2Caption = spec.sceneProp === 'sink' ? 'Rack stacked clean, counter wiped down dry.' : 'Stacks folded neatly, space calm and reset.';
+    beat2Line = `Another small chore handled without breaking stride.`;
+    vibeChoices = [
+      {
+        id: 'music',
+        label: 'Put on music',
+        effectHint: '+5 fun',
+        narration: 'Humming through a favorite track turned the chore into a breeze.',
+        funDelta: 5,
+      },
+      {
+        id: 'speed',
+        label: 'Speed through it',
+        effectHint: '+3 energy',
+        narration: 'Crisp, brisk tempo — knocked it out in record time.',
+        energyDelta: 3,
+      },
+      {
+        id: 'unhurried',
+        label: 'Unhurried & methodical',
+        effectHint: '+4 mood',
+        narration: 'Every fold and corner lined up cleanly.',
+        moodDelta: 4,
+      },
+    ];
+  }
+
+  return {
+    id: `routine:${spec.id}:${game.world.time}`,
+    title,
+    subtitle: `${placeName} · Quick Routine`,
+    kind: 'routine',
+    vignette: true,
+    locationName: placeName,
+    mood: 'calm',
+    tier: 1,
+    sceneProp: spec.sceneProp,
+    outfitContext: spec.outfitContext,
+    dressState,
+    activityId: spec.id,
+    uncensored: relaxedPrompts,
+    vibeChoices,
+    beats: [
+      {
+        id: 'routine-1',
+        pose: pose1,
+        expression: 'calm',
+        caption: beat1Caption,
+        narratorLine: beat1Line,
+        camera: 'zoom-in',
+        durationMs: 2100,
+        prompt: `painterly life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat1Caption}, atmospheric lighting`,
+      },
+      {
+        id: 'routine-2',
+        pose: pose2,
+        expression: 'happy',
+        caption: beat2Caption,
+        narratorLine: beat2Line,
+        camera: 'wide',
+        durationMs: 2100,
+        prompt: `painterly life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat2Caption}, warm relaxed finish`,
+      },
+    ],
   };
 }
 

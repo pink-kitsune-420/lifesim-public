@@ -2,6 +2,7 @@
   import ActionButton from './ActionButton.svelte';
   import { fmtDuration, type ActionOption } from '@lifesim/engine';
   import {
+    buildActivityRoutineCutscene,
     enterSpot,
     resolveMinigameForOption,
     roomIdForOption,
@@ -49,7 +50,7 @@
     });
   }
 
-  function run() {
+  async function run() {
     if (!option.enabled) return;
     walkIfNeeded();
     if (option.actionId === 'core-life.cook') {
@@ -84,6 +85,15 @@
     const mg = resolveMinigameForOption(session.game, option);
     if (mg) {
       const resolved = session.resolveEffectiveMinigame(mg);
+      if (resolved.mode === 'cutscene') {
+        ui.close();
+        await session.perform(option.key);
+        if (session.game) {
+          const plan = buildActivityRoutineCutscene(session.game, resolved.spec, { optionLabel: label });
+          ui.openStage({ kind: 'cutscene', plan, activityId: resolved.spec.id });
+        }
+        return;
+      }
       if (resolved.mode === 'interactive') {
         ui.close();
         ui.openStage({

@@ -99,12 +99,14 @@ export interface MinigameSpec {
 }
 
 export interface MinigameActivityOverride {
-  mode?: 'default' | 'interactive' | 'auto';
+  mode?: 'default' | 'cutscene' | 'interactive' | 'auto';
   mechanic?: MinigameMechanic;
   sceneProp?: MinigameSceneProp;
   posePair?: readonly [string, string];
   rounds?: number;
 }
+
+export const DEFAULT_CUTSCENE_CATEGORIES = new Set<MinigameCategory>(['selfcare', 'chores']);
 
 export interface MinigameOutcome {
   score: number; // 0..100

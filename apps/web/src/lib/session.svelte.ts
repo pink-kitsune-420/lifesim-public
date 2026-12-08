@@ -177,14 +177,15 @@ class Session extends SessionSaves {
       /* session only */
     }
   }
-  /** Per-category minigame overrides ('default' inherits global activityMode, or force 'interactive' / 'auto'). */
-  minigameCategoryModes = $state<Record<string, 'default' | 'interactive' | 'auto'>>(
+  /** Per-category minigame overrides ('default' inherits global activityMode/cutscene defaults, or force 'cutscene' / 'interactive' / 'auto'). */
+  minigameCategoryModes = $state<Record<string, 'default' | 'cutscene' | 'interactive' | 'auto'>>(
     (() => {
       try {
         const raw = localStorage.getItem('lifesim.minigameCats.v1');
         if (raw) {
           const parsed = JSON.parse(raw) as unknown;
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, 'default' | 'interactive' | 'auto'>;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+            return parsed as Record<string, 'default' | 'cutscene' | 'interactive' | 'auto'>;
         }
       } catch {
         /* defaults */
@@ -192,7 +193,7 @@ class Session extends SessionSaves {
       return {};
     })(),
   );
-  setMinigameCategoryMode(category: string, mode: 'default' | 'interactive' | 'auto') {
+  setMinigameCategoryMode(category: string, mode: 'default' | 'cutscene' | 'interactive' | 'auto') {
     this.minigameCategoryModes = { ...this.minigameCategoryModes, [category]: mode };
     try {
       localStorage.setItem('lifesim.minigameCats.v1', JSON.stringify(this.minigameCategoryModes));
@@ -200,12 +201,14 @@ class Session extends SessionSaves {
       /* session only */
     }
   }
-  resolveCategoryActivityMode(category: string): 'interactive' | 'auto' | 'ask' {
+  resolveCategoryActivityMode(category: string): 'cutscene' | 'interactive' | 'auto' | 'ask' {
     const ov = this.minigameCategoryModes[category];
-    if (ov === 'interactive' || ov === 'auto') return ov;
+    if (ov === 'cutscene' || ov === 'interactive' || ov === 'auto') return ov;
+    if (this.activityMode === 'auto') return 'auto';
+    if (category === 'selfcare' || category === 'chores') return 'cutscene';
     return this.activityMode;
   }
-  /** Per-activity minigame customization (Play/Auto mode, mechanic type, pose/scene, round count). */
+  /** Per-activity minigame customization (Cutscene/Play/Auto mode, mechanic type, pose/scene, round count). */
   minigameActivityOverrides = $state<Record<string, MinigameActivityOverride>>(
     (() => {
       try {
@@ -239,9 +242,10 @@ class Session extends SessionSaves {
       /* session only */
     }
   }
-  resolveEffectiveMinigame(spec: MinigameSpec): { mode: 'interactive' | 'auto' | 'ask'; spec: MinigameSpec } {
+  resolveEffectiveMinigame(spec: MinigameSpec): { mode: 'cutscene' | 'interactive' | 'auto' | 'ask'; spec: MinigameSpec } {
     const ov = this.minigameActivityOverrides[spec.id];
-    const mode = ov?.mode === 'interactive' || ov?.mode === 'auto' ? ov.mode : this.resolveCategoryActivityMode(spec.category);
+    const mode =
+      ov?.mode === 'cutscene' || ov?.mode === 'interactive' || ov?.mode === 'auto' ? ov.mode : this.resolveCategoryActivityMode(spec.category);
     return { mode, spec: applyMinigameOverride(spec, ov) };
   }
   /** Accessibility assist for minigames: relaxed timing (1.5× wider sweet spots & slower pace). */

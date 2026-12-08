@@ -1148,7 +1148,12 @@ export function rigPaletteFromVisualSpec(
 }
 
 /** Derive a cohesive character skin/hair/body/outfit/expression actor model for the player OR any NPC. */
-export function characterRigPaletteOf(game: Game | null | undefined, who?: Id, context?: RigContext): RigPalette {
+export function characterRigPaletteOf(
+  game: Game | null | undefined,
+  who?: Id,
+  context?: RigContext,
+  opts?: { dressState?: 'clothed' | 'basewear' | 'uncensored' | string },
+): RigPalette {
   const targetId = who ?? game?.player.id;
   const c = game && targetId ? game.world.characters[targetId] : game?.player;
   const spec = visualSpecFromCharacter({
@@ -1204,7 +1209,7 @@ export function characterRigPaletteOf(game: Game | null | undefined, who?: Id, c
     bodyFrame: idAnat?.bodyFrame,
     chestTrait: idAnat?.chestTrait,
     facialHair: idAnat?.facialHair,
-    dressState: (c?.flags?.dressState as string) || 'clothed',
+    dressState: opts?.dressState || (c?.flags?.dressState as string) || 'clothed',
     context: effectiveCtx,
     age: c?.age,
     customAnatomy: idAnat?.customAnatomy,

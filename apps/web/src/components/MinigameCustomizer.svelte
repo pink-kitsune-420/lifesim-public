@@ -125,10 +125,11 @@
               value={curMode}
               onchange={(e) =>
                 session.setMinigameActivityOverride(spec.id, {
-                  mode: e.currentTarget.value as 'default' | 'interactive' | 'auto',
+                  mode: e.currentTarget.value as 'default' | 'cutscene' | 'interactive' | 'auto',
                 })}
             >
               <option value="default">Category Default</option>
+              <option value="cutscene">Cutscene</option>
               <option value="interactive">Play Interactive</option>
               <option value="auto">Always Auto</option>
             </select>
