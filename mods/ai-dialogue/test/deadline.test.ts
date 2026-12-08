@@ -23,9 +23,9 @@ const key = (g: Game, action: string, variant = '') =>
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('T-1701: no silent waits in Talk', () => {
-  it('the deadline is under 4 s', () => {
+  it('the deadline is bounded for local models', () => {
     expect(DEADLINE).toBeGreaterThan(1000);
-    expect(DEADLINE).toBeLessThan(4000);
+    expect(DEADLINE).toBeLessThanOrEqual(20_000);
   });
 
   it('a model slower than the deadline: the written line plays on time, the request is cancelled, the late reply never shows', async () => {

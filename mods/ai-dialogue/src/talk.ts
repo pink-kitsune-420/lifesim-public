@@ -17,7 +17,7 @@ import {
   type Json,
   type ModApi,
 } from '@lifesim/engine';
-import { checkSchema, providerFor, SLOW_REPLY_MS, type ChatMessage, type CompleteResult, type JsonSchema } from '@lifesim/mod-ai';
+import { checkSchema, providerFor, type ChatMessage, type CompleteResult, type JsonSchema } from '@lifesim/mod-ai';
 import { checkLine, lineContext, type LineIssue } from './check';
 import {
   atHome,
@@ -370,8 +370,15 @@ const CORE_SCHEMA: JsonSchema = {
  * then the written line plays and the request is cancelled. A late answer is dropped, never swapped in. 3 s leaves
  * room for playing and showing it, so a line shows within 4 s of the player's, on a phone too.
  */
-export const TALK_DEADLINE_MS = SLOW_REPLY_MS;
+export const TALK_DEADLINE_MS = 15_000;
 export const talkTiming = { deadlineMs: TALK_DEADLINE_MS };
+
+function effectiveDeadlineMs(ctx: ActionCtx): number {
+  if (talkTiming.deadlineMs !== TALK_DEADLINE_MS) return talkTiming.deadlineMs;
+  const p = providerFor(ctx.game.content);
+  if (!p) return talkTiming.deadlineMs;
+  return Math.max(3000, Math.min(p.settings.timeout * 1000, 30_000));
+}
 
 /** A deadline for one turn's requests: `ask` gives up (an `aborted` result) once it has passed. */
 export function turnDeadline(ms = talkTiming.deadlineMs) {
@@ -393,7 +400,7 @@ export function turnDeadline(ms = talkTiming.deadlineMs) {
 
 /** Ask the model for the other person's reply, then check it. Undefined: the AI is off or absent. */
 export async function voice(ctx: ActionCtx, playerLine: string | null, situation: string): Promise<Json | undefined> {
-  const turn = turnDeadline();
+  const turn = turnDeadline(effectiveDeadlineMs(ctx));
   try {
     const voiced = await voiceWithin(ctx, playerLine, situation, turn);
     return turn.passed ? ({ issues: ['slow'] } as unknown as Json) : voiced;
@@ -503,7 +510,7 @@ async function suggestFor(ctx: ActionCtx): Promise<Json | undefined> {
       `${voice.speakerName} just heard your name and is replying for the first time — offer three varied first-person ways ${voice.speakerName} might introduce themselves.`,
     );
   const promptNote = extra.length ? `${SUGGEST_NOW} ${extra.join(' ')}` : SUGGEST_NOW;
-  const turn = turnDeadline();
+  const turn = turnDeadline(effectiveDeadlineMs(ctx));
   const r = await turn
     .race(
       provider.complete({

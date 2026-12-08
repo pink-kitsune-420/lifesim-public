@@ -820,10 +820,9 @@
   }
   .intent-strip {
     display: flex;
-    gap: 0.3rem;
-    overflow-x: auto;
-    padding-bottom: 0.35rem;
-    scrollbar-width: thin;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding-bottom: 0.4rem;
   }
   .intent-chip {
     display: inline-flex;

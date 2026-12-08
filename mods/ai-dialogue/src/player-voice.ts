@@ -241,7 +241,11 @@ const VOICED_POOL: Record<ConcreteVoiceStyleId, Record<'ask' | 'chat' | 'joke' |
       'What do you usually enjoy doing around here?',
       'Got anything nice planned for the rest of the day?',
     ],
-    chat: ['Honestly, it is really nice catching up like this.', 'I needed a little breather today.', 'This spot always puts me in a better mood.'],
+    chat: [
+      'Honestly, it is really nice having someone to chat with.',
+      'I needed a little breather today.',
+      'This spot always puts me in a better mood.',
+    ],
     joke: [
       'If my week moves any slower it will start going backwards.',
       'My houseplants are officially judging my schedule.',
