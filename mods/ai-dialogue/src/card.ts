@@ -37,9 +37,12 @@ import {
   hasCustomStoryDirector,
   identityAnatomyOf,
   medicalOverviewReport,
+  resolveDialogueContext,
   storyDirectorConfigOf,
   voiceOf,
 } from '@lifesim/mod-core-life';
+
+const GENERAL_AUDIENCE_RULE = '- Keep conversations suitable for a general audience. Romance is only between adults; keep it to light flirting.';
 
 export const DIRECTOR_PREFIX = `You are the voice of one character in a text life simulation. The game engine decides what happens; you only decide what your character says and how they say it.
 
@@ -50,8 +53,14 @@ Rules:
 - Keep each line short: one to three sentences of natural speech. No stage directions, no quotation marks around the line.
 - Your feelings toward the player come from the card. They change slowly; one remark does not make a stranger a friend.
 - Facts about yourself are true. Share them only when it fits, a little at a time.
-- Keep conversations suitable for a general audience. Romance is only between adults; keep it to light flirting.
+${GENERAL_AUDIENCE_RULE}
 Answer only with the JSON the request asks for.`;
+
+export function directorPrefixFor(game: Game, speakerId: Id, listenerId: Id): string {
+  const ctx = resolveDialogueContext(game, speakerId, listenerId);
+  if (!ctx.toneRule) return DIRECTOR_PREFIX;
+  return DIRECTOR_PREFIX.replace(GENERAL_AUDIENCE_RULE, `- ${ctx.toneRule}`);
+}
 
 export type ModelSize = 'small' | 'medium' | 'large';
 
@@ -298,6 +307,10 @@ export function buildSceneCard(game: Game, speakerId: Id, listenerId: Id, budget
   for (const ail of listenerMed.activeAilments.slice(0, 1)) listenerCues.push(ail.def.visibleClue);
   if (chronicHealthOf(game, listener.id).autism) listenerCues.push('wearing comfortable noise-cancelling headphones');
   if (listenerCues.length) them.push(`You notice: ${listenerCues.join('; ')}.`);
+  const dialogueExt = resolveDialogueContext(game, me.id, listener.id);
+  for (const noteLine of dialogueExt.sceneNotes ?? []) {
+    them.push(`Scene & roleplay context: ${noteLine}`);
+  }
   // Where you two are (T-603): from the records, so the model plays the relationship, never decides it.
   const stage = STAGE_LINE[stageOf(game, me.id, listener.id)];
   if (stage) them.push(stage);
@@ -334,7 +347,8 @@ export function buildSceneCard(game: Game, speakerId: Id, listenerId: Id, budget
 
   const built: Built = { scene, you, them, history: betweenYou(game, me.id, listener.id), others: othersFull, memories: chronological(kept) };
   let text = render(built, now);
-  const fits = () => estimateTokens(DIRECTOR_PREFIX) + estimateTokens(text) <= budget.tokens;
+  const prefix = directorPrefixFor(game, me.id, listener.id);
+  const fits = () => estimateTokens(prefix) + estimateTokens(text) <= budget.tokens;
   // Trim, least important first.
   while (!fits() && kept.length > 0) {
     kept = kept.slice(0, -1);

@@ -8,10 +8,12 @@ import {
   isEditionAddonEnabled,
   isModApiCompatible,
   registerAnatomyExtension,
+  registerDialogueContextHook,
   registerEditionAddon,
   registerRigBodyLayerHook,
   setEditionAddonEnabled,
   unregisterAnatomyExtension,
+  unregisterDialogueContextHook,
   unregisterEditionAddon,
   unregisterRigBodyLayerHook,
 } from '@lifesim/bundled';
@@ -39,6 +41,8 @@ const modApi = {
   unregisterAnatomyExtension,
   registerRigBodyLayerHook,
   unregisterRigBodyLayerHook,
+  registerDialogueContextHook,
+  unregisterDialogueContextHook,
 };
 (globalThis as Record<string, unknown>).__LIFESIM_MOD_API__ = modApi;
 const preloaded = (globalThis as { __LIFESIM_PRELOADED_ADDONS__?: ((api: typeof modApi) => void)[] }).__LIFESIM_PRELOADED_ADDONS__;

@@ -53,6 +53,7 @@
     type VoicePitchTrait,
   } from '@lifesim/bundled';
   import { traitEffects } from '../lib/character-effects';
+  import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
 
@@ -829,45 +830,8 @@
                 {/if}
                 {#if anatomyMods.length}
                   <div class="mod-anatomy-box">
-                    <span class="mod-heading">Installed Anatomy / Mod Extensions</span>
-                    {#each anatomyMods as ext (ext.id)}
-                      <div class="row-identity">
-                        {#each ext.fields as fld (fld.key)}
-                          {@const key = `${ext.id}:${fld.key}`}
-                          {#if fld.kind === 'select'}
-                            <label>
-                              <span>{fld.label}</span>
-                              <select
-                                value={String(customAnatomy[key] ?? fld.defaultValue ?? fld.options?.[0]?.id ?? '')}
-                                onchange={(e) => (customAnatomy = { ...customAnatomy, [key]: e.currentTarget.value })}
-                              >
-                                {#each fld.options ?? [] as opt (opt.id)}
-                                  <option value={opt.id}>{opt.label}</option>
-                                {/each}
-                              </select>
-                            </label>
-                          {:else if fld.kind === 'text'}
-                            <label>
-                              <span>{fld.label}</span>
-                              <input
-                                type="text"
-                                value={String(customAnatomy[key] ?? fld.defaultValue ?? '')}
-                                onchange={(e) => (customAnatomy = { ...customAnatomy, [key]: e.currentTarget.value })}
-                              />
-                            </label>
-                          {:else}
-                            <label class="toggle">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(customAnatomy[key] ?? fld.defaultValue ?? false)}
-                                onchange={(e) => (customAnatomy = { ...customAnatomy, [key]: e.currentTarget.checked })}
-                              />
-                              <span>{fld.label}</span>
-                            </label>
-                          {/if}
-                        {/each}
-                      </div>
-                    {/each}
+                    <span class="mod-heading">Installed Body &amp; Roleplay Extensions</span>
+                    <AnatomyExtensionsPanel extensions={anatomyMods} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
                   </div>
                 {/if}
                 <div class="quirk-editor">
@@ -1399,6 +1363,13 @@
                 </div>
               </div>
             </section>
+
+            {#if anatomyMods.length}
+              <section class="block" aria-label="Installed body and roleplay options">
+                <h3>Extension Customization &amp; Roleplay</h3>
+                <AnatomyExtensionsPanel extensions={anatomyMods} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
+              </section>
+            {/if}
 
             <section class="block portrait-block">
               <div class="portrait-controls">

@@ -473,7 +473,25 @@
     {@render customLayersSlot(pal.customBodyLayers, 'under-clothes', tg, rig)}
 
     <!-- Contoured Anatomical Torso & Chest -->
-    <path d={tg.torsoPath} fill={`url(#${skinGradId})`} stroke={isUnclothed ? 'rgba(15,23,42,0.38)' : 'none'} stroke-width="1.1" />
+    <path d={tg.torsoPath} fill={`url(#${skinGradId})`} stroke={isUnclothed ? 'rgba(15,23,42,0.42)' : 'none'} stroke-width="1.15" />
+    {#if isUnclothed || pal.dressState === 'basewear'}
+      <path
+        d={`M ${rig.neck.x - 8} ${rig.neck.y + 4} Q ${rig.neck.x} ${rig.neck.y + 7.5} ${rig.neck.x + 8} ${rig.neck.y + 4}`}
+        fill="none"
+        stroke="rgba(65,36,24,0.22)"
+        stroke-width="1"
+        stroke-linecap="round"
+      />
+      {#if studioMode || theater}
+        <path
+          d={`M ${tg.shL.x + 2} ${tg.shL.y + 5} Q ${tg.wL.x + 1.8} ${tg.wL.y} ${tg.hpL.x + 2.5} ${tg.hpL.y - 4}`}
+          fill="none"
+          stroke="rgba(255,255,255,0.22)"
+          stroke-width="1.3"
+          stroke-linecap="round"
+        />
+      {/if}
+    {/if}
 
     {@render customLayersSlot(pal.customBodyLayers, 'over-skin', tg, rig)}
 

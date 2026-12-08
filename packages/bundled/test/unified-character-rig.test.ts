@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Game, loadMods } from '@lifesim/engine';
 import type { ImageSource, VideoRequest, VideoSource } from '@lifesim/images';
+import { DIRECTOR_PREFIX, directorPrefixFor } from '@lifesim/mod-ai-dialogue';
 import {
   BUNDLED_MODS,
   DEFAULT_MODS,
@@ -11,18 +12,28 @@ import {
   buildBaseMilestoneCutscene,
   characterPortraitSvg,
   characterRigPaletteOf,
+  clearCutsceneCache,
+  cutsceneBeatCacheKey,
+  cutsceneCacheStats,
+  cutsceneStore,
+  hydrateCutsceneFromCache,
   isAdultHooksAllowed,
   isModApiCompatible,
+  pregenerateCutscenes,
   registerAnatomyExtension,
+  registerDialogueContextHook,
   registerEditionAddon,
   registerRigBodyLayerHook,
   renderCutsceneMedia,
+  resolveDialogueContext,
   rigBodyLayerHooksOf,
   rigPaletteFromVisualSpec,
   setEditionAddonEnabled,
   setIdentityAnatomy,
   setPlayerVisualLook,
+  summarizeCustomAnatomyContext,
   unregisterAnatomyExtension,
+  unregisterDialogueContextHook,
   unregisterEditionAddon,
   unregisterRigBodyLayerHook,
   visualSpecFromCharacter,
@@ -49,6 +60,8 @@ afterEach(() => {
   unregisterAnatomyExtension('test.adult.mod');
   unregisterRigBodyLayerHook('test.custom.layer');
   unregisterRigBodyLayerHook('test.adult.layer');
+  unregisterDialogueContextHook('test.adult.dialogue');
+  cutsceneStore.reset();
 });
 
 describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutscenes', () => {
@@ -316,5 +329,149 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
     const minorPlan = buildActivityRoutineCutscene(gMinor, showerSpec, { optionLabel: 'Take a shower' });
     expect(minorPlan.dressState).toBe('basewear');
     expect(minorPlan.uncensored).toBe(false);
+  });
+
+  it('summarizes custom chips/section anatomy extensions and gates adult dialogue hooks cleanly', () => {
+    const g = start(408);
+    registerEditionAddon({
+      id: 'test.uncensored',
+      label: 'Uncensored Test',
+      description: 'Test',
+      ageGate: 18,
+      promptPolicy: 'relaxed',
+    });
+    registerAnatomyExtension({
+      id: 'test.adult.mod',
+      label: 'Ext Test',
+      adultOnly: true,
+      fields: [
+        {
+          section: 'Body',
+          key: 'markStyle',
+          label: 'Accent',
+          kind: 'chips',
+          promptChannel: 'visual',
+          options: [
+            { id: 'none', label: 'None' },
+            { id: 'freckles', label: 'Shoulder freckles' },
+          ],
+          defaultValue: 'none',
+        },
+        {
+          section: 'Roleplay',
+          key: 'tone',
+          label: 'Tone',
+          kind: 'select',
+          promptChannel: 'dialogue',
+          options: [
+            { id: 'gentle', label: 'Gentle' },
+            { id: 'bold', label: 'Bold' },
+          ],
+          defaultValue: 'gentle',
+        },
+      ],
+    });
+    setIdentityAnatomy(g, g.player.id, {
+      customAnatomy: {
+        'test.adult.mod:markStyle': 'freckles',
+        'test.adult.mod:tone': 'bold',
+      },
+    });
+
+    // Disabled by default -> omitted and neutral prefix unchanged
+    expect(summarizeCustomAnatomyContext(g, g.player.id, { includeAdult: isAdultHooksAllowed(26), channel: 'visual' })).toBe('');
+    const npc = Object.values(g.world.characters).find((c) => !c.isPlayer && c.age >= 18)!;
+    expect(directorPrefixFor(g, npc.id, g.player.id)).toBe(DIRECTOR_PREFIX);
+
+    registerDialogueContextHook({
+      id: 'test.adult.dialogue',
+      adultOnly: true,
+      resolve: ({ customAnatomy, romanceAllowed }) =>
+        romanceAllowed
+          ? {
+              toneRule: `Custom 18+ consenting adult rule (${String(customAnatomy?.['test.adult.mod:tone'] ?? 'default')}).`,
+              sceneNotes: ['Preference: gentle pacing'],
+            }
+          : null,
+    });
+
+    setEditionAddonEnabled('test.uncensored', true);
+    expect(summarizeCustomAnatomyContext(g, g.player.id, { includeAdult: isAdultHooksAllowed(26), channel: 'visual' })).toContain(
+      'Accent: Shoulder freckles',
+    );
+    expect(directorPrefixFor(g, npc.id, g.player.id)).toContain('Custom 18+ consenting adult rule (bold).');
+    expect(resolveDialogueContext(g, npc.id, g.player.id).sceneNotes).toEqual(['Preference: gentle pacing']);
+
+    // Minor participant strictly blocked even when enabled
+    const gMinor = Game.create(content, 'city.new-in-town', {
+      seed: 409,
+      player: { name: 'Kid', pronouns: 'they', age: 16 },
+    });
+    const npcMinor = Object.values(gMinor.world.characters).find((c) => !c.isPlayer)!;
+    expect(directorPrefixFor(gMinor, npcMinor.id, gMinor.player.id)).toBe(DIRECTOR_PREFIX);
+  });
+
+  it('caches cutscenes, falls back to Base-Model plain txt2img when OpenPose throws, and supports pregeneration', async () => {
+    const g = start(410);
+    const plan = buildBaseMilestoneCutscene(g, 'arrival');
+    let drawCount = 0;
+    const seenReqs: { hasPose: boolean; prompt: string }[] = [];
+
+    const fallbackSource: ImageSource = {
+      id: 'fallback-src',
+      async draw(req) {
+        drawCount += 1;
+        seenReqs.push({ hasPose: !!req.pose, prompt: req.prompt });
+        if (req.pose) throw new Error('ControlNet OpenPose model missing');
+        return `data:image/png;base64,BASE_${req.key}`;
+      },
+    };
+
+    const rendered = await renderCutsceneMedia(plan, {
+      imageSource: fallbackSource,
+      sourceMode: 'character-model',
+      allowBaseFallback: true,
+      poseRefFn: () => 'data:image/png;base64,POSE',
+    });
+
+    expect(rendered.tier).toBe(2);
+    expect(rendered.beats.every((b) => b.renderSource === 'base-model-fallback')).toBe(true);
+    expect(seenReqs.filter((r) => r.hasPose).length).toBe(plan.beats.length);
+    expect(seenReqs.filter((r) => !r.hasPose).length).toBe(plan.beats.length);
+
+    // Re-hydrating another instance of the same template should hit cache with 0 draws
+    const freshPlan = buildBaseMilestoneCutscene(g, 'arrival');
+    const hydrated = await hydrateCutsceneFromCache(freshPlan, 'character-model');
+    expect(hydrated.tier).toBe(2);
+    expect(hydrated.beats.every((b) => b.renderSource === 'cached-base' && !!b.imageUrl)).toBe(true);
+
+    // Character-specific draw populates character cache separately
+    const okCharSource: ImageSource = {
+      id: 'ok-char-src',
+      async draw(req) {
+        drawCount += 1;
+        return `data:image/png;base64,CHAR_${req.key}`;
+      },
+    };
+    const charRendered = await renderCutsceneMedia(freshPlan, {
+      imageSource: okCharSource,
+      sourceMode: 'character-model',
+      poseRefFn: () => 'data:image/png;base64,POSE',
+    });
+    expect(charRendered.beats[0]!.renderSource).toBe('character-model');
+    expect(await cutsceneStore.load(cutsceneBeatCacheKey(freshPlan, freshPlan.beats[0]!, 'character-model'))).toContain('CHAR_');
+
+    // Batch pregeneration caches base-model beats
+    const statsBeforeClear = await cutsceneCacheStats(g);
+    expect(statsBeforeClear.baseCached).toBeGreaterThanOrEqual(plan.beats.length);
+    const pregenRes = await pregenerateCutscenes(g, {
+      mode: 'base-model',
+      imageSource: okCharSource,
+    });
+    expect(pregenRes.total).toBeGreaterThan(plan.beats.length);
+    expect(pregenRes.made + pregenRes.cached).toBe(pregenRes.total);
+    expect(drawCount).toBeGreaterThan(0);
+    await clearCutsceneCache();
+    expect((await cutsceneCacheStats(g)).baseCached).toBe(0);
   });
 });

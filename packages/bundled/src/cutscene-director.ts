@@ -4,10 +4,31 @@
 //   Tier 3 (Video AI): Pluggable Wan 2.1 / LTX-Video / AnimateDiff / OpenAI video generation (with I2V from Tier 2)
 
 import { ADULT_AGE, type Game } from '@lifesim/engine';
-import type { ImageRequest, ImageSource, VideoSource } from '@lifesim/images';
+import { gpu, managedStore, type ImageRequest, type ImageSource, type VideoSource } from '@lifesim/images';
+import { BUILTIN_MINIGAMES, identityAnatomyOf, summarizeCustomAnatomyContext } from '@lifesim/mod-core-life';
 import { activeEditionAddon, activeRelaxedPromptPolicy, isAdultHooksAllowed } from './edition';
 import { characterPromptFromVisualSpec, visualSpecFromCharacter } from './procedural-art';
 import { BUILTIN_POSES, renderOpenPosePng, type ActorExpression, type SkeletonPose } from './pose-rig';
+
+export const cutsceneStore = managedStore();
+
+export type CutsceneAiSourceMode = 'character-model' | 'base-model';
+export type CutsceneRenderSource = 'cached-character' | 'cached-base' | 'character-model' | 'base-model' | 'base-model-fallback';
+
+function hashShort(input: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function negativePromptFor(allowUncensored: boolean): string {
+  return allowUncensored
+    ? 'minor, child, teen, underage, loli, shota, juvenile, text, watermark, blurry, distorted anatomy, extra limbs'
+    : 'text, watermark, blurry, distorted anatomy, extra limbs, nudity, nsfw';
+}
 
 export type CutsceneCamera = 'pan-left' | 'pan-right' | 'zoom-in' | 'wide';
 export type MilestoneCutsceneId = 'arrival' | 'first-shift' | 'promotion' | 'relationship' | 'moving-up' | 'day-reflection';
@@ -23,6 +44,8 @@ export interface CutsceneBeat {
   camera: CutsceneCamera;
   durationMs: number;
   prompt: string;
+  basePrompt?: string;
+  renderSource?: CutsceneRenderSource;
   imageUrl?: string;
   videoUrl?: string;
 }
@@ -39,6 +62,9 @@ export interface CutsceneVibeChoice {
 
 export interface CutscenePlan {
   id: string;
+  templateKey?: string;
+  charLookHash?: string;
+  canToggleUncensored?: boolean;
   title: string;
   subtitle: string;
   kind: 'milestone' | 'adaptive' | 'routine';
@@ -97,6 +123,11 @@ export function buildBaseMilestoneCutscene(game: Game, milestoneId: MilestoneCut
   const place = placeOf(game);
   const placeName = place?.name ?? 'Linden';
   const charDesc = characterPromptDescriptor(game);
+  const customVisual = summarizeCustomAnatomyContext(game, me.id, {
+    includeAdult: isAdultHooksAllowed(me.age),
+    channel: 'visual',
+  });
+  const fullCharDesc = customVisual ? `${charDesc}, ${customVisual}` : charDesc;
   const comp = companionInPlace(game);
   const band = timeBandLabel(game);
 
@@ -272,6 +303,8 @@ export function buildBaseMilestoneCutscene(game: Game, milestoneId: MilestoneCut
   const chosen = presets[milestoneId];
   return {
     id: `milestone:${milestoneId}:${game.world.time}`,
+    templateKey: `milestone:${milestoneId}`,
+    charLookHash: hashShort(fullCharDesc),
     title: chosen.title,
     subtitle: chosen.subtitle,
     kind: 'milestone',
@@ -283,7 +316,8 @@ export function buildBaseMilestoneCutscene(game: Game, milestoneId: MilestoneCut
     uncensored: activeRelaxedPromptPolicy(me.age) && me.age >= ADULT_AGE,
     beats: chosen.beats.map((b) => ({
       ...b,
-      prompt: `cinematic storybook scene at ${placeName} in ${band}, ${charDesc}, pose ${b.pose}, ${b.caption}, expressive lighting, painterly detail`,
+      prompt: `cinematic storybook scene at ${placeName} in ${band}, ${fullCharDesc}, pose ${b.pose}, ${b.caption}, expressive lighting, painterly detail`,
+      basePrompt: `cinematic storybook scene at ${placeName} in ${band}, ${b.caption}, atmospheric environment, expressive lighting, painterly detail`,
     })),
   };
 }
@@ -298,6 +332,11 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
   const energyVal = game.stat(me.id, 'energy') ?? 60;
   const comp = companionInPlace(game);
   const charDesc = characterPromptDescriptor(game);
+  const customVisual = summarizeCustomAnatomyContext(game, me.id, {
+    includeAdult: isAdultHooksAllowed(me.age),
+    channel: 'visual',
+  });
+  const fullCharDesc = customVisual ? `${charDesc}, ${customVisual}` : charDesc;
   const hint = promptHint?.trim();
 
   const expr: ActorExpression = energyVal < 25 ? 'tired' : moodVal >= 75 ? 'happy' : moodVal <= 35 ? 'strained' : 'calm';
@@ -360,6 +399,8 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
 
   return {
     id: `live:${place?.id ?? 'world'}:${game.world.time}`,
+    templateKey: `live:${place?.id ?? 'world'}`,
+    charLookHash: hashShort(fullCharDesc),
     title: hint ? hint.slice(0, 48) : `${placeName} · Live Cutscene`,
     subtitle: `${me.name}${comp ? ` & ${comp.name}` : ''} · ${band}`,
     kind: 'adaptive',
@@ -371,7 +412,8 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
     uncensored: activeRelaxedPromptPolicy(me.age) && me.age >= ADULT_AGE,
     beats: beatsRaw.map((b) => ({
       ...b,
-      prompt: `cinematic life-sim frame in ${placeName} (${band}), ${charDesc}${hint ? `, action: ${hint}` : ''}, pose ${b.pose}, expressive lighting, painterly realism`,
+      prompt: `cinematic life-sim frame in ${placeName} (${band}), ${fullCharDesc}${hint ? `, action: ${hint}` : ''}, pose ${b.pose}, expressive lighting, painterly realism`,
+      basePrompt: `cinematic life-sim frame in ${placeName} (${band})${hint ? `, ${hint}` : ''}, pose ${b.pose}, expressive lighting, painterly realism`,
     })),
   };
 }
@@ -402,9 +444,16 @@ export function buildActivityRoutineCutscene(
   const isShower = spec.sceneProp === 'shower-booth' || /shower|bath|hygiene/i.test(`${spec.id} ${spec.title} ${opts.optionLabel ?? ''}`);
 
   const adultAddon = activeEditionAddon(me.age);
+  const customAnatomy = identityAnatomyOf(game, me.id).customAnatomy;
+  const privateSceneMode = String(customAnatomy?.['lifesim.uncensored.anatomy:privateSceneMode'] ?? customAnatomy?.privateSceneMode ?? 'auto-figure');
   const allowUncensored =
     isShower && me.age >= ADULT_AGE && isAdultHooksAllowed(me.age) && !!adultAddon?.extraWearModes?.some((m) => m.dressState === 'uncensored');
-  const dressState: 'clothed' | 'basewear' | 'uncensored' = !isShower ? 'clothed' : allowUncensored ? 'uncensored' : 'basewear';
+  const dressState: 'clothed' | 'basewear' | 'uncensored' = !isShower
+    ? 'clothed'
+    : allowUncensored && privateSceneMode === 'auto-figure'
+      ? 'uncensored'
+      : 'basewear';
+  const canToggleUncensored = allowUncensored && privateSceneMode !== 'studio-only';
   const relaxedPrompts = allowUncensored && activeRelaxedPromptPolicy(me.age);
 
   const pose1 = resolvePoseKey(spec.posePair?.[0], isShower ? 'stand-shower-wash' : 'squat-stand');
@@ -413,13 +462,17 @@ export function buildActivityRoutineCutscene(
   const specObj = visualSpecFromCharacter(me);
   const note = typeof me.flags.appearanceNote === 'string' ? me.flags.appearanceNote.trim() : '';
   const pronouns = me.pronouns === 'she' ? 'woman' : me.pronouns === 'he' ? 'man' : 'person';
+  const customVisual = summarizeCustomAnatomyContext(game, me.id, {
+    includeAdult: allowUncensored,
+    channel: 'visual',
+  });
   const wearPrompt =
     dressState === 'uncensored'
       ? 'tasteful artistic figure study in warm bathroom steam, bare silhouette'
       : dressState === 'basewear'
         ? 'wearing casual swimwear/towel wrap in warm bathroom steam'
         : characterPromptFromVisualSpec(specObj);
-  const charDesc = `${me.name}, ${me.age}-year-old ${pronouns}, ${wearPrompt}${note ? `, ${note}` : ''}`;
+  const charDesc = `${me.name}, ${me.age}-year-old ${pronouns}, ${wearPrompt}${note ? `, ${note}` : ''}${customVisual ? `, ${customVisual}` : ''}`;
 
   let beat1Caption = `Settling into ${title.toLowerCase()} in ${placeName}.`;
   let beat1Line = spec.subtitle || `A brief unhurried moment to catch your breath during ${band}.`;
@@ -528,6 +581,9 @@ export function buildActivityRoutineCutscene(
 
   return {
     id: `routine:${spec.id}:${game.world.time}`,
+    templateKey: `routine:${spec.id}`,
+    charLookHash: hashShort(charDesc),
+    canToggleUncensored,
     title,
     subtitle: `${placeName} · Quick Routine`,
     kind: 'routine',
@@ -551,6 +607,7 @@ export function buildActivityRoutineCutscene(
         camera: 'zoom-in',
         durationMs: 2100,
         prompt: `painterly life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat1Caption}, atmospheric lighting`,
+        basePrompt: `painterly life-sim scene in ${placeName} (${band}), ${wearPrompt}, ${beat1Caption}, atmospheric lighting`,
       },
       {
         id: 'routine-2',
@@ -561,9 +618,46 @@ export function buildActivityRoutineCutscene(
         camera: 'wide',
         durationMs: 2100,
         prompt: `painterly life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat2Caption}, warm relaxed finish`,
+        basePrompt: `painterly life-sim scene in ${placeName} (${band}), ${wearPrompt}, ${beat2Caption}, warm relaxed finish`,
       },
     ],
   };
+}
+
+export function cutsceneBeatCacheKey(plan: CutscenePlan, beat: CutsceneBeat, mode: CutsceneAiSourceMode): string {
+  const tpl = plan.templateKey ?? plan.id;
+  const dress = plan.dressState ?? 'clothed';
+  if (mode === 'base-model') {
+    return `cutscene:base:${tpl}:${beat.id}:${dress}`;
+  }
+  return `cutscene:char:${tpl}:${beat.id}:${plan.charLookHash ?? 'default'}:${dress}`;
+}
+
+export async function hydrateCutsceneFromCache(plan: CutscenePlan, preferredMode: CutsceneAiSourceMode = 'character-model'): Promise<CutscenePlan> {
+  const out: CutscenePlan = {
+    ...plan,
+    beats: plan.beats.map((b) => ({ ...b })),
+  };
+  let anyCached = false;
+  for (const beat of out.beats) {
+    if (preferredMode === 'character-model') {
+      const charUrl = await cutsceneStore.load(cutsceneBeatCacheKey(out, beat, 'character-model'));
+      if (charUrl) {
+        beat.imageUrl = charUrl;
+        beat.renderSource = 'cached-character';
+        anyCached = true;
+        continue;
+      }
+    }
+    const baseUrl = await cutsceneStore.load(cutsceneBeatCacheKey(out, beat, 'base-model'));
+    if (baseUrl) {
+      beat.imageUrl = baseUrl;
+      beat.renderSource = 'cached-base';
+      anyCached = true;
+    }
+  }
+  if (anyCached) out.tier = Math.max(out.tier, 2) as 1 | 2 | 3;
+  return out;
 }
 
 export interface RenderCutsceneOptions {
@@ -573,13 +667,19 @@ export interface RenderCutsceneOptions {
   onBeatUpdate?: (index: number, beat: CutsceneBeat, tier: 1 | 2 | 3) => void;
   signal?: AbortSignal;
   uncensored?: boolean;
+  sourceMode?: CutsceneAiSourceMode;
+  allowBaseFallback?: boolean;
+  useCache?: boolean;
+  useGpuQueue?: boolean;
+  gpuRank?: number;
 }
 
 /**
- * Progressively enrich a CutscenePlan across Tiers 1 -> 2 -> 3:
- * - Tier 1: offline instant (always succeeds)
- * - Tier 2: generate storyboard frames with character consistency + OpenPose control when imageSource is connected
- * - Tier 3: generate AI motion video clip (I2V seeded from Tier 2 frame when available) when videoSource is connected
+ * Progressively enrich a CutscenePlan across Tiers 1 -> 2 -> 3 with persistent cache + Base-Model backup fallback:
+ * - Cache hit: instant cached Character-Specific or Base-Model backup frame
+ * - Character-Model: OpenPose ControlNet + full character descriptor
+ * - Base-Model / Fallback: generic plain txt2img without OpenPose if ControlNet fails or Base-Model mode is selected
+ * - Tier 3: Video AI clip (I2V seeded from Tier 2 frame when available)
  */
 export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsceneOptions = {}): Promise<CutscenePlan> {
   const out: CutscenePlan = {
@@ -587,35 +687,101 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
     beats: plan.beats.map((b) => ({ ...b })),
   };
   const allowUncensored = opts.uncensored ?? !!plan.uncensored;
+  const sourceMode: CutsceneAiSourceMode = opts.sourceMode ?? 'character-model';
+  const allowBaseFallback = opts.allowBaseFallback !== false;
+  const useCache = opts.useCache !== false;
+  const useGpuQueue = opts.useGpuQueue !== false;
+  const gpuRank = opts.gpuRank ?? 10;
 
   if (opts.imageSource) {
+    const neg = negativePromptFor(allowUncensored);
     for (let i = 0; i < out.beats.length; i++) {
       if (opts.signal?.aborted) break;
       const beat = out.beats[i]!;
-      const poseData = opts.poseRefFn
-        ? await opts.poseRefFn(BUILTIN_POSES[beat.pose]!)
-        : typeof document !== 'undefined'
-          ? await renderOpenPosePng(BUILTIN_POSES[beat.pose]!)
-          : undefined;
-      const req: ImageRequest = {
-        key: `cutscene:${out.id}:${beat.id}`,
-        prompt: beat.prompt,
-        negative: allowUncensored
-          ? 'text, watermark, blurry, distorted anatomy, extra limbs'
-          : 'text, watermark, blurry, distorted anatomy, extra limbs, nudity, nsfw',
-        width: 768,
-        height: 448,
-        seed: Math.abs(beat.id.split('').reduce((s, ch) => s * 31 + ch.charCodeAt(0), 7)),
-        ...(poseData ? { pose: { image: poseData, strength: 0.72 } } : {}),
+      const charKey = cutsceneBeatCacheKey(out, beat, 'character-model');
+      const baseKey = cutsceneBeatCacheKey(out, beat, 'base-model');
+
+      if (useCache) {
+        const hitKey = sourceMode === 'character-model' ? charKey : baseKey;
+        const cached = await cutsceneStore.load(hitKey);
+        if (cached) {
+          beat.imageUrl = cached;
+          beat.renderSource = sourceMode === 'character-model' ? 'cached-character' : 'cached-base';
+          out.tier = Math.max(out.tier, 2) as 1 | 2 | 3;
+          opts.onBeatUpdate?.(i, beat, out.tier);
+          continue;
+        }
+      }
+
+      const seed = Math.abs(beat.id.split('').reduce((s, ch) => s * 31 + ch.charCodeAt(0), 7));
+      const runDraw = async (req: ImageRequest): Promise<string> => {
+        const exec = () => opts.imageSource!.draw(req, opts.signal ?? new AbortController().signal);
+        return useGpuQueue ? gpu.picture(exec, gpuRank) : exec();
       };
-      const url = await opts.imageSource.draw(req, opts.signal ?? new AbortController().signal);
-      beat.imageUrl = url;
+
+      if (sourceMode === 'character-model') {
+        const poseData = opts.poseRefFn
+          ? await opts.poseRefFn(BUILTIN_POSES[beat.pose]!)
+          : typeof document !== 'undefined'
+            ? await renderOpenPosePng(BUILTIN_POSES[beat.pose]!)
+            : undefined;
+        const charReq: ImageRequest = {
+          key: `cutscene:${out.id}:${beat.id}`,
+          prompt: beat.prompt,
+          negative: neg,
+          width: 768,
+          height: 448,
+          seed,
+          ...(poseData ? { pose: { image: poseData, strength: 0.72 } } : {}),
+        };
+        try {
+          const url = await runDraw(charReq);
+          beat.imageUrl = url;
+          beat.renderSource = 'character-model';
+          await cutsceneStore.put(charKey, url);
+        } catch (err) {
+          if (opts.signal?.aborted || !allowBaseFallback) throw err;
+          // Automatic Base-Model backup fallback when pose-guided generation fails.
+          const cachedBase = useCache ? await cutsceneStore.load(baseKey) : undefined;
+          if (cachedBase) {
+            beat.imageUrl = cachedBase;
+            beat.renderSource = 'cached-base';
+          } else {
+            const baseReq: ImageRequest = {
+              key: `cutscene:base:${out.id}:${beat.id}`,
+              prompt: beat.basePrompt || beat.prompt,
+              negative: neg,
+              width: 768,
+              height: 448,
+              seed,
+            };
+            const url = await runDraw(baseReq);
+            beat.imageUrl = url;
+            beat.renderSource = 'base-model-fallback';
+            await cutsceneStore.put(baseKey, url);
+          }
+        }
+      } else {
+        const baseReq: ImageRequest = {
+          key: `cutscene:base:${out.id}:${beat.id}`,
+          prompt: beat.basePrompt || beat.prompt,
+          negative: neg,
+          width: 768,
+          height: 448,
+          seed,
+        };
+        const url = await runDraw(baseReq);
+        beat.imageUrl = url;
+        beat.renderSource = 'base-model';
+        await cutsceneStore.put(baseKey, url);
+      }
+
       out.tier = Math.max(out.tier, 2) as 1 | 2 | 3;
       opts.onBeatUpdate?.(i, beat, out.tier);
     }
   }
 
-  if (opts.videoSource && out.beats.length > 0) {
+  if (opts.videoSource && out.beats.length > 0 && !opts.signal?.aborted) {
     // Animate the hero beat (or first beat without video yet) via Tier 3 Video AI using I2V when Tier 2 art is present.
     const heroIdx = Math.min(1, out.beats.length - 1);
     const hero = out.beats[heroIdx]!;
@@ -623,7 +789,7 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
       {
         key: `cutscene-video:${out.id}:${hero.id}`,
         prompt: hero.prompt,
-        negativePrompt: allowUncensored ? 'text, watermark, jitter, distortion' : 'text, watermark, jitter, distortion, nsfw, nudity',
+        negativePrompt: negativePromptFor(allowUncensored),
         startImage: hero.imageUrl,
         seconds: 4,
         width: 640,
@@ -638,4 +804,103 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
   }
 
   return out;
+}
+
+const PREGEN_MILESTONES: readonly MilestoneCutsceneId[] = ['arrival', 'first-shift', 'promotion', 'relationship', 'moving-up', 'day-reflection'];
+
+/** Canonical list of milestones & routine vignettes eligible for cutscene caching & pre-generation. */
+export function listPregenerableCutscenes(game: Game): CutscenePlan[] {
+  const plans: CutscenePlan[] = PREGEN_MILESTONES.map((id) => buildBaseMilestoneCutscene(game, id));
+  const routineSpecs = BUILTIN_MINIGAMES.filter((m) => m.category === 'selfcare' || m.category === 'chores').slice(0, 5);
+  for (const spec of routineSpecs) {
+    plans.push(buildActivityRoutineCutscene(game, spec));
+  }
+  return plans;
+}
+
+export async function cutsceneCacheStats(game: Game): Promise<{ totalBeats: number; baseCached: number; charCached: number }> {
+  const plans = listPregenerableCutscenes(game);
+  let totalBeats = 0;
+  let baseCached = 0;
+  let charCached = 0;
+  for (const plan of plans) {
+    for (const beat of plan.beats) {
+      totalBeats += 1;
+      if (await cutsceneStore.load(cutsceneBeatCacheKey(plan, beat, 'base-model'))) baseCached += 1;
+      if (await cutsceneStore.load(cutsceneBeatCacheKey(plan, beat, 'character-model'))) charCached += 1;
+    }
+  }
+  return { totalBeats, baseCached, charCached };
+}
+
+export interface PregenProgress {
+  done: number;
+  total: number;
+  made: number;
+  cached: number;
+  failed: number;
+  label: string;
+}
+
+export async function pregenerateCutscenes(
+  game: Game,
+  opts: {
+    mode: CutsceneAiSourceMode | 'both';
+    imageSource: ImageSource;
+    signal?: AbortSignal;
+    gpuRank?: number;
+    onProgress?: (p: PregenProgress) => void;
+  },
+): Promise<{ total: number; made: number; cached: number; failed: number }> {
+  const plans = listPregenerableCutscenes(game);
+  const modes: CutsceneAiSourceMode[] = opts.mode === 'both' ? ['base-model', 'character-model'] : [opts.mode];
+  const total = plans.reduce((acc, p) => acc + p.beats.length, 0) * modes.length;
+  let done = 0;
+  let made = 0;
+  let cached = 0;
+  let failed = 0;
+
+  for (const mode of modes) {
+    for (const plan of plans) {
+      if (opts.signal?.aborted) return { total, made, cached, failed };
+      try {
+        await renderCutsceneMedia(plan, {
+          imageSource: opts.imageSource,
+          sourceMode: mode,
+          allowBaseFallback: mode === 'character-model',
+          useCache: true,
+          useGpuQueue: true,
+          gpuRank: opts.gpuRank ?? 120,
+          signal: opts.signal,
+          onBeatUpdate: (_idx, b) => {
+            done += 1;
+            if (b.renderSource === 'cached-character' || b.renderSource === 'cached-base') cached += 1;
+            else made += 1;
+            opts.onProgress?.({ done, total, made, cached, failed, label: `${plan.title} (${mode})` });
+          },
+        });
+      } catch {
+        if (!opts.signal?.aborted) {
+          failed += plan.beats.length;
+          done += plan.beats.length;
+          opts.onProgress?.({ done, total, made, cached, failed, label: `${plan.title} (skipped)` });
+        }
+      }
+    }
+  }
+  return { total, made, cached, failed };
+}
+
+export async function clearCutsceneCache(): Promise<number> {
+  cutsceneStore.forget();
+  const storage = cutsceneStore.storage;
+  let removed = 0;
+  if (storage?.keys && storage?.del) {
+    const keys = (await storage.keys('cutscene:').catch(() => [])) as string[];
+    if (keys.length) {
+      await storage.del(keys).catch(() => undefined);
+      removed = keys.length;
+    }
+  }
+  return removed;
 }

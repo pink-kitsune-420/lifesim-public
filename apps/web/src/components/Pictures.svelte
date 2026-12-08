@@ -31,10 +31,25 @@
     type CutsceneMode,
     type VideoBackendKind,
   } from '@lifesim/bundled';
+  import type { CutsceneAiSourceMode } from '@lifesim/bundled';
   import { pictureFile } from '../lib/pictures';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import { artTick, backgroundOn, setBackground } from '../lib/art-queue';
+  import {
+    clearCutsceneCache,
+    cutsceneCacheStats,
+    cutscenePregenState,
+    loadCutscenePrefs,
+    onCutscenePregenChange,
+    runCutscenePregen,
+    saveCutscenePrefs,
+    stopCutscenePregen,
+    type CutsceneAutoRenderMode,
+    type CutsceneBgPregenMode,
+    type CutsceneMotionMode,
+    type CutsceneVisualMode,
+  } from '../lib/cutscene-pregen';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
 
   // Unified Pictures & Game Asset Generator: Places, People, Items & Gear, Web Banners, and Moments.
@@ -75,6 +90,17 @@
   let generatingKey = $state<string | null>(null);
   let batchBusy = $state(false);
   let showSetup = $state(false);
+  let csPrefs = $state(loadCutscenePrefs());
+  let csStats = $state({ totalBeats: 0, baseCached: 0, charCached: 0 });
+  let pregenTick = $state(0);
+
+  async function refreshCutsceneStats() {
+    csStats = await cutsceneCacheStats(game);
+  }
+  const offPregen = onCutscenePregenChange(() => {
+    pregenTick++;
+    if (!cutscenePregenState.running) void refreshCutsceneStats();
+  });
 
   let pending = false;
   const bump = () => {
@@ -86,12 +112,16 @@
     });
   };
   const offs = [...defs.map((d) => d.onChange?.(bump) ?? (() => {})), assetStore.onChange(bump)];
-  onDestroy(() => offs.forEach((off) => off()));
+  onDestroy(() => {
+    offs.forEach((off) => off());
+    offPregen();
+  });
 
   // Load any stored scenes, portraits, and item/web raster assets from save storage.
   void (async () => {
     for (const item of artOf(game)) await game.content.art.get(item.by)?.find?.(item);
     await loadStoredAssets(game);
+    await refreshCutsceneStats();
     looking = false;
     tick++;
   })();
@@ -537,6 +567,115 @@
           Save Video Settings
         </button>
       </div>
+
+      <div class="cs-pregen-box">
+        <h4>Cutscene Playback, Pre-generation &amp; Cache</h4>
+        <div class="buttons" style="align-items: end;">
+          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
+            <span>Default View</span>
+            <select
+              value={csPrefs.visualMode}
+              onchange={(e) => (csPrefs = saveCutscenePrefs({ visualMode: e.currentTarget.value as CutsceneVisualMode }))}
+            >
+              <option value="rig-2d">2D Rig (Steady)</option>
+              <option value="skeleton-ref">2D Skeleton (OpenPose)</option>
+              <option value="ai-auto">AI Cutscene (Auto-Fallback)</option>
+            </select>
+          </label>
+          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
+            <span>Camera Motion</span>
+            <select value={csPrefs.motion} onchange={(e) => (csPrefs = saveCutscenePrefs({ motion: e.currentTarget.value as CutsceneMotionMode }))}>
+              <option value="steady">Steady (Recommended)</option>
+              <option value="gentle">Gentle Drift (AI Images)</option>
+            </select>
+          </label>
+          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
+            <span>Preferred AI Source</span>
+            <select
+              value={csPrefs.aiSourceMode}
+              onchange={(e) => (csPrefs = saveCutscenePrefs({ aiSourceMode: e.currentTarget.value as CutsceneAiSourceMode }))}
+            >
+              <option value="character-model">Character Model (Pose-Guided)</option>
+              <option value="base-model">Base Model (Backup Pack)</option>
+            </select>
+          </label>
+          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
+            <span>Auto-render AI</span>
+            <select
+              value={csPrefs.autoRenderAi}
+              onchange={(e) => (csPrefs = saveCutscenePrefs({ autoRenderAi: e.currentTarget.value as CutsceneAutoRenderMode }))}
+            >
+              <option value="auto">Auto when connected</option>
+              <option value="on">Always</option>
+              <option value="off">Manual only</option>
+            </select>
+          </label>
+          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
+            <span>Background Pre-generation</span>
+            <select
+              value={csPrefs.bgPregen}
+              onchange={(e) => {
+                csPrefs = saveCutscenePrefs({ bgPregen: e.currentTarget.value as CutsceneBgPregenMode });
+                note = `Background cutscene pre-generation: ${csPrefs.bgPregen}.`;
+              }}
+            >
+              <option value="off">Off (On-Demand Only)</option>
+              <option value="base-model">Base-Model Backup Pack</option>
+              <option value="character-model">Character-Specific Cutscenes</option>
+              <option value="both">Both (Base first, then Character)</option>
+            </select>
+          </label>
+        </div>
+
+        <p class="muted" style="margin: 0.5rem 0 0;">
+          Cached: <strong>{csStats.baseCached} / {csStats.totalBeats}</strong> Base-Model beats ·
+          <strong>{csStats.charCached} / {csStats.totalBeats}</strong> Character-Specific beats. Background pre-generation yields automatically to live
+          AI chat.
+        </p>
+
+        {#if pregenTick >= 0 && cutscenePregenState.running}
+          <div class="progress" style="margin-top: 0.45rem;" aria-label="Cutscene pre-generation progress">
+            <span style="width: {cutscenePregenState.total ? Math.round((cutscenePregenState.done / cutscenePregenState.total) * 100) : 0}%"></span>
+          </div>
+          <p class="muted" role="status" style="margin: 0.25rem 0 0;">
+            {cutscenePregenState.label} ({cutscenePregenState.done}/{cutscenePregenState.total})
+          </p>
+        {:else if cutscenePregenState.label}
+          <p class="muted" role="status" style="margin: 0.3rem 0 0;">{cutscenePregenState.label}</p>
+        {/if}
+
+        <div class="buttons">
+          <button
+            type="button"
+            disabled={!v.hasAssetSource || cutscenePregenState.running}
+            onclick={() => void runCutscenePregen(game, 'base-model')}
+          >
+            Pre-generate Base-Model Pack
+          </button>
+          <button
+            type="button"
+            class="primary"
+            disabled={!v.hasAssetSource || cutscenePregenState.running}
+            onclick={() => void runCutscenePregen(game, 'character-model')}
+          >
+            Pre-generate Character Cutscenes
+          </button>
+          {#if cutscenePregenState.running}
+            <button type="button" onclick={stopCutscenePregen}>Stop</button>
+          {/if}
+          <button
+            type="button"
+            disabled={cutscenePregenState.running}
+            onclick={() =>
+              void clearCutsceneCache().then(async () => {
+                await refreshCutsceneStats();
+                note = 'Cleared cached cutscene artwork.';
+              })}
+          >
+            Clear Cutscene Cache
+          </button>
+        </div>
+      </div>
     </section>
   {/if}
 </div>
@@ -734,5 +873,15 @@
   }
   h3 {
     margin: 0.4rem 0 0;
+  }
+  .cs-pregen-box {
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--k-line, var(--line));
+  }
+  .cs-pregen-box h4 {
+    margin: 0 0 0.45rem;
+    font-size: var(--t-sm);
+    color: var(--k-accent, var(--sodium));
   }
 </style>

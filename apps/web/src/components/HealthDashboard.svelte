@@ -81,6 +81,7 @@
     type VoicePitchTrait,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
+  import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import MedicalRulesPanel from './MedicalRulesPanel.svelte';
   import HealthNutritionTab from './HealthNutritionTab.svelte';
 
@@ -1436,52 +1437,16 @@
           />
           <span>Track natural menstrual cycle (syncs with Cycle / HRT)</span>
         </label>
-        {#each anatomyExts as ext (ext.id)}
-          {#each ext.fields as fld (fld.key)}
-            {@const key = `${ext.id}:${fld.key}`}
-            {#if fld.kind === 'select'}
-              <label class="id-field">
-                <span>{fld.label}</span>
-                <select
-                  value={String(data.identity.customAnatomy?.[key] ?? fld.defaultValue ?? fld.options?.[0]?.id ?? '')}
-                  onchange={(e) =>
-                    patchIdentity({
-                      customAnatomy: { ...(data.identity.customAnatomy ?? {}), [key]: (e.currentTarget as HTMLSelectElement).value },
-                    })}
-                >
-                  {#each fld.options ?? [] as opt (opt.id)}
-                    <option value={opt.id}>{opt.label}</option>
-                  {/each}
-                </select>
-              </label>
-            {:else if fld.kind === 'text'}
-              <label class="id-field">
-                <span>{fld.label}</span>
-                <input
-                  type="text"
-                  value={String(data.identity.customAnatomy?.[key] ?? fld.defaultValue ?? '')}
-                  onchange={(e) =>
-                    patchIdentity({
-                      customAnatomy: { ...(data.identity.customAnatomy ?? {}), [key]: (e.currentTarget as HTMLInputElement).value },
-                    })}
-                />
-              </label>
-            {:else}
-              <label class="id-check">
-                <input
-                  type="checkbox"
-                  checked={Boolean(data.identity.customAnatomy?.[key] ?? fld.defaultValue ?? false)}
-                  onchange={(e) =>
-                    patchIdentity({
-                      customAnatomy: { ...(data.identity.customAnatomy ?? {}), [key]: (e.currentTarget as HTMLInputElement).checked },
-                    })}
-                />
-                <span>{fld.label}</span>
-              </label>
-            {/if}
-          {/each}
-        {/each}
       </div>
+      {#if anatomyExts.length > 0}
+        <div style="margin-top: 0.75rem;">
+          <AnatomyExtensionsPanel
+            extensions={anatomyExts}
+            values={data.identity.customAnatomy ?? {}}
+            onChange={(next) => patchIdentity({ customAnatomy: next })}
+          />
+        </div>
+      {/if}
       <div class="hd-actions">
         <button type="button" class="hd-btn primary" onclick={() => (tab = 'cycle')}>
           Open Cycle &amp; HRT Regimen ({data.report.cycle.phase}) →

@@ -7,7 +7,7 @@
 //   Special-Interest / Hyperfocus Flow strengths, Stimming/Decompression, Therapy/CBT & Low-Spoon Care.
 // 100% deterministic, event-sourced, replay-safe, and modular.
 
-import { type Game, type Id, type Json, type ModApi, type PlayerSpec } from '@lifesim/engine';
+import { ADULT_AGE, type Game, type Id, type Json, type ModApi, type PlayerSpec } from '@lifesim/engine';
 import { setCycleMode, setDiabetesMode, vitalsOf, type CycleMode, type DiabetesMode } from './food-health';
 import { chronicHealthOf, toggleChronicCondition } from './health-conditions';
 import { pay } from './ledger';
@@ -50,7 +50,10 @@ export interface IdentityAnatomyProfile {
 export interface AnatomyModField {
   key: string;
   label: string;
-  kind: 'select' | 'toggle' | 'text';
+  kind: 'select' | 'chips' | 'toggle' | 'text';
+  section?: string;
+  placeholder?: string;
+  promptChannel?: 'visual' | 'dialogue' | 'both' | 'none';
   options?: { id: string; label: string }[];
   defaultValue?: string | boolean;
   hint?: string;
@@ -66,6 +69,84 @@ export interface AnatomyModExtension {
 
 const ANATOMY_EXTENSIONS = new Map<string, AnatomyModExtension>();
 
+let adultHooksGate: (age?: number) => boolean = () => false;
+
+/** Connect the edition add-on gate from `@lifesim/bundled` without introducing circular dependencies. */
+export function setAdultHooksGate(fn: (age?: number) => boolean): void {
+  adultHooksGate = fn;
+}
+
+export function adultHooksGateAllowed(age?: number): boolean {
+  if (age !== undefined && age < ADULT_AGE) return false;
+  try {
+    return adultHooksGate(age);
+  } catch {
+    return false;
+  }
+}
+
+export interface DialogueContextResult {
+  toneRule?: string;
+  sceneNotes?: string[];
+}
+
+export interface DialogueContextHook {
+  id: string;
+  adultOnly?: boolean;
+  resolve(ctx: {
+    game: Game;
+    speakerId: Id;
+    listenerId: Id;
+    customAnatomy?: Record<string, string | boolean>;
+    romanceAllowed: boolean;
+  }): DialogueContextResult | null;
+}
+
+const DIALOGUE_CONTEXT_HOOKS = new Map<string, DialogueContextHook>();
+
+export function registerDialogueContextHook(hook: DialogueContextHook): void {
+  if (!hook?.id) return;
+  DIALOGUE_CONTEXT_HOOKS.set(hook.id, hook);
+}
+
+export function unregisterDialogueContextHook(id: string): boolean {
+  return DIALOGUE_CONTEXT_HOOKS.delete(id);
+}
+
+export function dialogueContextHooksOf(opts?: { includeAdult?: boolean }): DialogueContextHook[] {
+  const allowAdult = !!opts?.includeAdult;
+  return [...DIALOGUE_CONTEXT_HOOKS.values()].filter((h) => allowAdult || !h.adultOnly);
+}
+
+export function resolveDialogueContext(game: Game, speakerId: Id, listenerId: Id): DialogueContextResult {
+  const speaker = game.world.characters[speakerId];
+  const listener = game.world.characters[listenerId];
+  if (!speaker || !listener) return {};
+  const adults = speaker.age >= ADULT_AGE && listener.age >= ADULT_AGE;
+  const romanceAllowed = adults && game.romanceAllowed(speakerId, listenerId);
+  const allowAdult = adults && adultHooksGateAllowed(listener.age) && adultHooksGateAllowed(speaker.age);
+  const customAnatomy = identityAnatomyOf(game, listenerId).customAnatomy;
+  let toneRule: string | undefined;
+  const sceneNotes: string[] = [];
+
+  for (const hook of DIALOGUE_CONTEXT_HOOKS.values()) {
+    if (hook.adultOnly && (!allowAdult || !romanceAllowed)) continue;
+    try {
+      const res = hook.resolve({ game, speakerId, listenerId, customAnatomy, romanceAllowed });
+      if (!res) continue;
+      if (res.toneRule?.trim()) toneRule = res.toneRule.trim();
+      if (Array.isArray(res.sceneNotes)) {
+        for (const n of res.sceneNotes) {
+          if (typeof n === 'string' && n.trim()) sceneNotes.push(n.trim());
+        }
+      }
+    } catch {
+      // Never break dialogue prompt assembly on an external hook error.
+    }
+  }
+  return { ...(toneRule ? { toneRule } : {}), ...(sceneNotes.length ? { sceneNotes } : {}) };
+}
+
 /** Register an optional third-party anatomy / body-sim extension (core ships none; external or adult mods can plug in cleanly). */
 export function registerAnatomyExtension(ext: AnatomyModExtension): void {
   if (!ext?.id) return;
@@ -79,6 +160,39 @@ export function unregisterAnatomyExtension(id: string): boolean {
 export function anatomyExtensionsOf(opts?: { includeAdult?: boolean }): AnatomyModExtension[] {
   const allowAdult = !!opts?.includeAdult;
   return [...ANATOMY_EXTENSIONS.values()].filter((ext) => allowAdult || !ext.adultOnly);
+}
+
+/** Summarize non-default custom anatomy/extension selections formatted for visual or dialogue prompts. */
+export function summarizeCustomAnatomyContext(game: Game, who: Id, opts?: { includeAdult?: boolean; channel?: 'visual' | 'dialogue' }): string {
+  const char = game.world.characters[who];
+  if (!char) return '';
+  const allowAdult = !!opts?.includeAdult && char.age >= ADULT_AGE;
+  const custom = identityAnatomyOf(game, who).customAnatomy;
+  if (!custom) return '';
+  const wantChannel = opts?.channel;
+  const parts: string[] = [];
+
+  for (const ext of anatomyExtensionsOf({ includeAdult: allowAdult })) {
+    for (const fld of ext.fields) {
+      const ch = fld.promptChannel ?? 'none';
+      if (ch === 'none') continue;
+      if (wantChannel && ch !== 'both' && ch !== wantChannel) continue;
+      const namespacedKey = `${ext.id}:${fld.key}`;
+      const raw = custom[namespacedKey] ?? custom[fld.key];
+      if (raw === undefined || raw === false || raw === '' || raw === 'none' || raw === 'default-profile' || raw === 'unspecified') continue;
+      if (raw === fld.defaultValue && fld.kind !== 'text') continue;
+      if (fld.kind === 'toggle') {
+        if (raw === true) parts.push(fld.label);
+      } else if (fld.kind === 'text') {
+        const clean = String(raw).trim();
+        if (clean) parts.push(`${fld.label}: ${clean}`);
+      } else {
+        const opt = fld.options?.find((o) => o.id === String(raw));
+        if (opt) parts.push(`${fld.label}: ${opt.label}`);
+      }
+    }
+  }
+  return parts.join(', ');
 }
 
 export const GENDER_IDENTITY_OPTIONS: readonly { id: GenderIdentityId; label: string; short: string }[] = [
@@ -212,6 +326,7 @@ export function setIdentityAnatomy(
   const next: IdentityAnatomyProfile = {
     ...cur,
     ...patch,
+    ...((patch.customAnatomy ?? cur.customAnatomy) ? { customAnatomy: { ...(patch.customAnatomy ?? cur.customAnatomy) } } : {}),
     dysphoriaLevel: clamp(patch.dysphoriaLevel ?? cur.dysphoriaLevel),
   };
   game.emit('identity.anatomy.update', { who, profile: next as unknown as Json });

@@ -4,7 +4,18 @@
   import { observer } from '../lib/observer.svelte';
   import PlayObserver from './PlayObserver.svelte';
   import { coverFor } from '../lib/hosted-art';
-  import { activeEditionAddon, activeSetting, modsForSetting, onEditionChange, settingScenarios, settingsIn, settingTags } from '@lifesim/bundled';
+  import {
+    activeEditionAddon,
+    activeSetting,
+    editionAddonsOf,
+    isEditionAddonEnabled,
+    modsForSetting,
+    onEditionChange,
+    setEditionAddonEnabled,
+    settingScenarios,
+    settingsIn,
+    settingTags,
+  } from '@lifesim/bundled';
   import { fmtClock, type Pronouns, type SettingValue } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
   import { skyAt } from '../lib/sky';
@@ -21,12 +32,20 @@
   let showModelSetup = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
   let editionTick = $state(0);
+  let pendingAddonId = $state<string | null>(null);
   const offEdition = onEditionChange(() => editionTick++);
   onDestroy(() => offEdition());
   const isFileProtocol = typeof window !== 'undefined' && window.location?.protocol === 'file:';
   const activeAddon = $derived.by(() => {
     editionTick;
     return activeEditionAddon();
+  });
+  const installedAddons = $derived.by(() => {
+    editionTick;
+    return editionAddonsOf().map((addon) => ({
+      addon,
+      enabled: isEditionAddonEnabled(addon.id),
+    }));
   });
 
   // The world picker (T-701): a setting (a mod tagged 'setting'), its scenarios, and the world options.
@@ -140,6 +159,62 @@
         <span class="or">or pick a save, or start over below</span>
       </section>
     {/if}
+    {#if installedAddons.length > 0}
+      <section class="addon-dock" aria-label="Installed edition add-ons">
+        {#each installedAddons as entry (entry.addon.id)}
+          <div class="addon-card" class:enabled={entry.enabled}>
+            <div class="addon-top">
+              <div class="addon-meta">
+                <strong>{entry.addon.label}</strong>
+                <span class="addon-pill" class:on={entry.enabled}>
+                  {entry.enabled ? `Active · ${entry.addon.ageGate ?? 18}+` : `Off · ${entry.addon.ageGate ?? 18}+ Opt-In`}
+                </span>
+              </div>
+              <p class="addon-desc">{entry.addon.description}</p>
+            </div>
+            <div class="addon-actions">
+              {#if entry.enabled}
+                <button type="button" class="secondary" disabled={!scenarios[0] || cannotStart} onclick={() => (showWizard = true)}>
+                  Customize Character &amp; Add-On
+                </button>
+                <button
+                  type="button"
+                  class="link"
+                  onclick={() => {
+                    setEditionAddonEnabled(entry.addon.id, false);
+                    pendingAddonId = null;
+                  }}
+                >
+                  Disable
+                </button>
+              {:else if pendingAddonId !== entry.addon.id}
+                <button type="button" class="primary" onclick={() => (pendingAddonId = entry.addon.id)}>
+                  Enable {entry.addon.label} ({entry.addon.ageGate ?? 18}+)…
+                </button>
+              {:else}
+                <div class="addon-confirm">
+                  <span>Confirm you are {entry.addon.ageGate ?? 18}+ (characters &lt;18 remain strictly locked):</span>
+                  <div class="addon-confirm-btns">
+                    <button
+                      type="button"
+                      class="primary"
+                      onclick={() => {
+                        setEditionAddonEnabled(entry.addon.id, true);
+                        pendingAddonId = null;
+                      }}
+                    >
+                      I confirm I am {entry.addon.ageGate ?? 18}+ — Enable
+                    </button>
+                    <button type="button" class="secondary" onclick={() => (pendingAddonId = null)}>Cancel</button>
+                  </div>
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </section>
+    {/if}
+
     <div class="quick">
       <h2>What world would you like to live in?</h2>
       {#if tags.length > 1}
@@ -572,6 +647,82 @@
     color: var(--sodium);
     font-size: 0.72rem;
     letter-spacing: 0.03em;
+  }
+  .addon-dock {
+    display: grid;
+    gap: 0.75rem;
+    margin-bottom: 1.45rem;
+  }
+  .addon-card {
+    display: grid;
+    gap: 0.7rem;
+    padding: 0.9rem 1rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+  }
+  .addon-card.enabled {
+    border-color: var(--sodium);
+    background: color-mix(in srgb, var(--sodium-dim) 45%, var(--sunken));
+  }
+  .addon-top {
+    display: grid;
+    gap: 0.3rem;
+  }
+  .addon-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .addon-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.12rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    background: var(--raised);
+  }
+  .addon-pill.on {
+    border-color: var(--sodium);
+    background: var(--sodium-dim);
+    color: var(--sodium);
+  }
+  .addon-desc {
+    margin: 0;
+    font-size: var(--t-xs);
+    color: var(--muted);
+    line-height: 1.42;
+  }
+  .addon-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  .addon-actions button {
+    min-height: 2.5rem;
+  }
+  .addon-confirm {
+    display: grid;
+    gap: 0.5rem;
+    font-size: var(--t-xs);
+    color: var(--paper);
+  }
+  .addon-confirm-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .secondary {
+    background: var(--raised);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    padding: 0.55rem 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
   }
   .file-save-tip {
     margin: -0.65rem 0 1.15rem;

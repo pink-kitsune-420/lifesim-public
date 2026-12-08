@@ -6,7 +6,9 @@
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     activeEditionAddon,
+    anatomyExtensionsOf,
     identityAnatomyOf,
+    isAdultHooksAllowed,
     onEditionChange,
     rigPaletteFromVisualSpec,
     setIdentityAnatomy,
@@ -18,6 +20,7 @@
     type FacialHairTrait,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
+  import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import PoseRigCanvas from './PoseRigCanvas.svelte';
 
   let { onClose }: { onClose: () => void } = $props();
@@ -42,6 +45,7 @@
   let bodyFrame = $state<BodyFrameTrait>(snapshot.bodyFrame);
   let chestTrait = $state<ChestTrait>(snapshot.chestTrait);
   let facialHair = $state<FacialHairTrait>(snapshot.facialHair);
+  let customAnatomy = $state<Record<string, string | boolean>>({ ...(snapshot.customAnatomy ?? {}) });
   let appearanceNote = $state<string>(snapshot.note);
   let previewView = $state<'full' | 'upper' | 'portrait'>('full');
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
@@ -53,6 +57,10 @@
     addonTick;
     return activeEditionAddon(session.game?.player.age);
   });
+  const anatomyExts = $derived.by(() => {
+    addonTick;
+    return anatomyExtensionsOf({ includeAdult: isAdultHooksAllowed(session.game?.player.age) });
+  });
   const extraModes = $derived(activeAddon?.extraWearModes ?? []);
 
   const liveRigPalette = $derived.by(() => {
@@ -62,7 +70,7 @@
       chestTrait,
       facialHair,
       age: snapshot.age,
-      customAnatomy: snapshot.customAnatomy,
+      customAnatomy,
       context: previewWear === 'athletic' ? 'workout' : 'casual',
       dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
       displayName: snapshot.name,
@@ -117,6 +125,7 @@
     bodyFrame = snapshot.bodyFrame;
     chestTrait = snapshot.chestTrait;
     facialHair = snapshot.facialHair;
+    customAnatomy = { ...(snapshot.customAnatomy ?? {}) };
     appearanceNote = snapshot.note;
   }
 
@@ -124,7 +133,7 @@
     session.mutate((g) => {
       const cleanNote = appearanceNote.trim().slice(0, 180);
       setPlayerVisualLook(g, { ...visualLook }, { appearanceNote: cleanNote });
-      setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair });
+      setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
     });
     onClose();
   }
@@ -345,6 +354,13 @@
             <input type="text" bind:value={appearanceNote} maxlength="180" placeholder="Optional detail for AI scenes & cutscenes…" />
           </label>
         </section>
+
+        {#if anatomyExts.length > 0}
+          <section class="block" aria-label="Installed body and roleplay extensions">
+            <h3>Installed Body &amp; Roleplay Extensions</h3>
+            <AnatomyExtensionsPanel extensions={anatomyExts} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
+          </section>
+        {/if}
       </div>
     </div>
 

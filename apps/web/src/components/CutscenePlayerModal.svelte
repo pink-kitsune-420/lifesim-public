@@ -1,27 +1,45 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import {
     BUILTIN_POSES,
+    activeEditionAddon,
     activeImageSource,
     characterRigPaletteOf,
+    hydrateCutsceneFromCache,
+    isAdultHooksAllowed,
     renderCutsceneMedia,
+    renderOpenPosePng,
     videoSourceFromConfig,
+    type CutsceneAiSourceMode,
     type CutsceneBeat,
     type CutscenePlan,
     type CutsceneVibeChoice,
     type RigContext,
   } from '@lifesim/bundled';
+  import {
+    loadCutscenePrefs,
+    saveCutscenePrefs,
+    shouldAutoRenderCutsceneAi,
+    type CutsceneMotionMode,
+    type CutsceneVisualMode,
+  } from '../lib/cutscene-pregen';
   import { session } from '../lib/session.svelte';
   import PoseRigCanvas, { type RigPropKind } from './PoseRigCanvas.svelte';
 
   let { initialPlan, onClose, onSwitchInstant }: { initialPlan: CutscenePlan; onClose: () => void; onSwitchInstant?: () => void } = $props();
 
+  const initPrefs = loadCutscenePrefs();
   let plan = $state<CutscenePlan>(untrack(() => initialPlan));
   let beatIndex = $state(0);
   let paused = $state(false);
   let rendering = $state<'' | 'storyboard' | 'video'>('');
   let statusMsg = $state('');
   let chosenVibeId = $state<string | null>(null);
+  let visualMode = $state<CutsceneVisualMode>(initPrefs.visualMode);
+  let motion = $state<CutsceneMotionMode>(initPrefs.motion);
+  let aiSourceMode = $state<CutsceneAiSourceMode>(initPrefs.aiSourceMode);
+  let autoRenderAi = $state(initPrefs.autoRenderAi !== 'off');
+  let renderCtl: AbortController | null = null;
 
   const g = $derived(session.game!);
   const beat = $derived<CutsceneBeat | undefined>(plan.beats[beatIndex] ?? plan.beats[0]);
@@ -31,6 +49,65 @@
     }),
     ...(beat?.expression ? { expression: beat.expression } : {}),
   });
+  const canToggleDress = $derived.by(() => {
+    if (plan.canToggleUncensored) return true;
+    const addon = activeEditionAddon(g.player.age);
+    return (
+      plan.sceneProp === 'shower-booth' && isAdultHooksAllowed(g.player.age) && !!addon?.extraWearModes?.some((m) => m.dressState === 'uncensored')
+    );
+  });
+
+  function setVisualMode(next: CutsceneVisualMode) {
+    visualMode = next;
+    saveCutscenePrefs({ visualMode: next });
+  }
+
+  function toggleMotion() {
+    const next: CutsceneMotionMode = motion === 'steady' ? 'gentle' : 'steady';
+    motion = next;
+    saveCutscenePrefs({ motion: next });
+  }
+
+  async function setAiSource(next: CutsceneAiSourceMode) {
+    aiSourceMode = next;
+    saveCutscenePrefs({ aiSourceMode: next });
+    plan = await hydrateCutsceneFromCache(plan, next);
+  }
+
+  function toggleAutoRender(checked: boolean) {
+    autoRenderAi = checked;
+    saveCutscenePrefs({ autoRenderAi: checked ? 'on' : 'off' });
+    if (checked && hasImageAi && !rendering) {
+      void runStoryboard('background');
+    }
+  }
+
+  async function toggleDressState() {
+    if (!canToggleDress) return;
+    const nextDress = plan.dressState === 'uncensored' ? 'basewear' : 'uncensored';
+    plan = await hydrateCutsceneFromCache(
+      {
+        ...plan,
+        dressState: nextDress,
+        uncensored: nextDress === 'uncensored',
+        beats: plan.beats.map((b) => ({ ...b, imageUrl: undefined, renderSource: undefined })),
+      },
+      aiSourceMode,
+    );
+  }
+
+  function beatSourceBadge(b: CutsceneBeat | undefined): string {
+    if (visualMode === 'skeleton-ref') return 'OpenPose 18-Point Reference';
+    if (visualMode === 'ai-auto' || rendering === 'storyboard') {
+      if (b?.videoUrl) return 'Tier 3 AI Video';
+      if (b?.renderSource === 'cached-character') return 'Cached Character AI';
+      if (b?.renderSource === 'cached-base') return 'Cached Base-Model';
+      if (b?.renderSource === 'character-model') return 'Character AI (Pose-Guided)';
+      if (b?.renderSource === 'base-model') return 'Base-Model AI';
+      if (b?.renderSource === 'base-model-fallback') return 'Base-Model Backup';
+    }
+    return 'Instant Steady 2D Rig';
+  }
 
   function pickVibe(choice: CutsceneVibeChoice) {
     if (chosenVibeId) return;
@@ -69,8 +146,20 @@
       if (timer) clearTimeout(timer);
     };
   });
+  onMount(() => {
+    void (async () => {
+      const hydrated = await hydrateCutsceneFromCache(plan, aiSourceMode);
+      plan = hydrated;
+      const missingFrames = hydrated.beats.some((b) => !b.imageUrl);
+      if (missingFrames && shouldAutoRenderCutsceneAi({ ...initPrefs, autoRenderAi: autoRenderAi ? 'on' : 'off' }, hasImageAi)) {
+        void runStoryboard('background');
+      }
+    })();
+  });
+
   onDestroy(() => {
     if (timer) clearTimeout(timer);
+    renderCtl?.abort();
   });
 
   function prevBeat() {
@@ -110,29 +199,68 @@
     }
   }
 
-  async function generateTier2Storyboard() {
+  async function runStoryboard(trigger: 'manual' | 'background' = 'manual') {
     const imgSrc = activeImageSource(g);
     if (!imgSrc) {
-      statusMsg = 'Connect an Image AI server in Model Setup to render Tier 2 AI storyboards.';
+      if (trigger === 'manual') statusMsg = 'Connect an Image AI server in Model Setup to render Tier 2 AI storyboards.';
       return;
     }
+    renderCtl?.abort();
+    renderCtl = new AbortController();
     rendering = 'storyboard';
-    statusMsg = 'Generating character-consistent storyboard frames…';
+    if (trigger === 'manual') visualMode = 'ai-auto';
+    statusMsg =
+      aiSourceMode === 'base-model'
+        ? 'Generating Base-Model backup frames…'
+        : 'Generating character-consistent storyboard frames (OpenPose → Base-Model fallback)…';
     try {
       const updated = await renderCutsceneMedia(plan, {
         imageSource: imgSrc,
+        sourceMode: aiSourceMode,
+        allowBaseFallback: true,
+        signal: renderCtl.signal,
         onBeatUpdate: (idx, b, tier) => {
           const next = [...plan.beats];
           next[idx] = b;
           plan = { ...plan, tier, beats: next };
         },
       });
-      plan = updated;
-      statusMsg = 'Tier 2 AI storyboard ready!';
+      if (!renderCtl.signal.aborted) {
+        plan = updated;
+        statusMsg = 'AI storyboard cached and ready.';
+      }
     } catch (err) {
-      statusMsg = err instanceof Error ? err.message : 'Storyboard generation failed.';
+      if (!renderCtl.signal.aborted && trigger === 'manual') {
+        statusMsg = err instanceof Error ? err.message : 'Storyboard generation failed.';
+      }
     } finally {
       rendering = '';
+    }
+  }
+
+  async function generateTier2Storyboard() {
+    await runStoryboard('manual');
+  }
+
+  async function downloadOpenPoseRef() {
+    if (!beat) return;
+    const dataUrl = await renderOpenPosePng(BUILTIN_POSES[beat.pose], 512, 512);
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `lifesim-pose-${beat.pose}.png`;
+    a.click();
+    statusMsg = `Downloaded OpenPose 512×512 PNG (${beat.pose}).`;
+  }
+
+  async function copyBeatPrompt() {
+    if (!beat) return;
+    const neg = plan.uncensored ? 'minor, child, teen, underage, juvenile, text, watermark, blurry' : 'text, watermark, blurry, nudity, nsfw';
+    const text = `Prompt: ${aiSourceMode === 'base-model' ? beat.basePrompt || beat.prompt : beat.prompt}\nNegative: ${neg}`;
+    try {
+      await navigator.clipboard?.writeText(text);
+      statusMsg = 'Copied AI scene prompt + negative guard to clipboard.';
+    } catch {
+      statusMsg = text.slice(0, 140);
     }
   }
 
@@ -142,11 +270,15 @@
       statusMsg = 'Configure ComfyUI (Wan 2.1 / LTX / AnimateDiff) or Video API in Model Setup first.';
       return;
     }
+    renderCtl?.abort();
+    renderCtl = new AbortController();
     rendering = 'video';
+    visualMode = 'ai-auto';
     statusMsg = 'Rendering AI video clip (I2V when storyboard art exists)…';
     try {
       const updated = await renderCutsceneMedia(plan, {
         videoSource: vidSrc,
+        signal: renderCtl.signal,
         onBeatUpdate: (idx, b, tier) => {
           const next = [...plan.beats];
           next[idx] = b;
@@ -154,10 +286,14 @@
           beatIndex = idx;
         },
       });
-      plan = updated;
-      statusMsg = 'Tier 3 AI video clip rendered!';
+      if (!renderCtl.signal.aborted) {
+        plan = updated;
+        statusMsg = 'Tier 3 AI video clip rendered!';
+      }
     } catch (err) {
-      statusMsg = err instanceof Error ? err.message : 'Video rendering failed.';
+      if (!renderCtl.signal.aborted) {
+        statusMsg = err instanceof Error ? err.message : 'Video rendering failed.';
+      }
     } finally {
       rendering = '';
     }
@@ -173,16 +309,35 @@
         <div class="cs-kicker">
           <span class="cs-tier">{plan.vignette ? 'Routine Cutscene' : `Tier ${plan.tier} Cutscene`}</span>
           <span>{plan.locationName}</span>
+          <span class="cs-source-pill">{beatSourceBadge(beat)}</span>
         </div>
         <h2>{plan.title}</h2>
         <p class="cs-sub">{plan.subtitle}</p>
       </div>
-      <button type="button" class="cs-close" aria-label="Close" onclick={onClose}>{plan.vignette ? 'Done' : 'Close'}</button>
+      <button type="button" class="cs-close" aria-label={plan.vignette ? 'Done' : 'Close'} onclick={onClose}>
+        {plan.vignette ? 'Done' : 'Close'}
+      </button>
     </header>
+
+    <div class="cs-toolbar" role="toolbar" aria-label="Cutscene visual controls">
+      <div class="cs-seg" role="group" aria-label="Cutscene display mode">
+        <button type="button" class:on={visualMode === 'rig-2d'} onclick={() => setVisualMode('rig-2d')}>2D Rig</button>
+        <button type="button" class:on={visualMode === 'skeleton-ref'} onclick={() => setVisualMode('skeleton-ref')}>2D Skeleton</button>
+        <button type="button" class:on={visualMode === 'ai-auto'} onclick={() => setVisualMode('ai-auto')}>AI Cutscene</button>
+      </div>
+      <button type="button" class="cs-pill-btn" onclick={toggleMotion} title="Switch between rock-steady framing and subtle drift on AI images">
+        Motion: {motion === 'steady' ? 'Steady' : 'Gentle'}
+      </button>
+      {#if canToggleDress}
+        <button type="button" class="cs-pill-btn" onclick={() => void toggleDressState()}>
+          {plan.dressState === 'uncensored' ? 'Show Basewear' : 'Show Figure (18+)'}
+        </button>
+      {/if}
+    </div>
 
     {#if beat}
       <div class="cs-stage">
-        {#if beat.videoUrl}
+        {#if visualMode === 'ai-auto' && beat.videoUrl}
           <video class="cs-video" src={beat.videoUrl} autoplay loop playsinline controls>
             <track
               kind="captions"
@@ -191,26 +346,29 @@
               src={'data:text/vtt;charset=utf-8,' + encodeURIComponent(`WEBVTT\n\n00:00:00.000 --> 00:02:00.000\n${beat.caption}`)}
             />
           </video>
-        {:else if beat.imageUrl}
-          <img class={`cs-art cam-${beat.camera}`} src={beat.imageUrl} alt={beat.caption} />
+        {:else if visualMode === 'ai-auto' && beat.imageUrl}
+          <img class="cs-art" class:cam-gentle={motion === 'gentle'} src={beat.imageUrl} alt={beat.caption} />
         {:else}
-          <div class={`cs-rig-layer cam-${beat.camera}`} class:cs-mood-backdrop={!plan.backdropUrl}>
-            <PoseRigCanvas
-              pose={BUILTIN_POSES[beat.pose]}
-              palette={playerPalette}
-              companionPose={beat.companionPose && companionPalette ? BUILTIN_POSES[beat.companionPose] : null}
-              {companionPalette}
-              playerLabel={g.player.name}
-              companionLabel={plan.companionName ?? ''}
-              stationBackdrop={plan.backdropUrl ?? null}
-              prop={(plan.sceneProp as RigPropKind) ?? 'none'}
-              theater={true}
-              accent="#f5b942"
-            />
-            {#if plan.sceneProp === 'shower-booth'}
-              <div class="cs-steam-veil" aria-hidden="true"></div>
-            {/if}
-          </div>
+          {#key `${beatIndex}:${visualMode}:${plan.dressState}`}
+            <div class="cs-rig-layer" class:cs-mood-backdrop={!plan.backdropUrl}>
+              <PoseRigCanvas
+                pose={BUILTIN_POSES[beat.pose]}
+                palette={playerPalette}
+                companionPose={beat.companionPose && companionPalette ? BUILTIN_POSES[beat.companionPose] : null}
+                {companionPalette}
+                playerLabel={g.player.name}
+                companionLabel={plan.companionName ?? ''}
+                stationBackdrop={plan.backdropUrl ?? null}
+                prop={(plan.sceneProp as RigPropKind) ?? 'none'}
+                showSkeleton={visualMode === 'skeleton-ref'}
+                theater={true}
+                accent="#f5b942"
+              />
+              {#if plan.sceneProp === 'shower-booth'}
+                <div class="cs-steam-veil" aria-hidden="true"></div>
+              {/if}
+            </div>
+          {/key}
         {/if}
         {#key beatIndex}
           <div class="cs-captions">
@@ -287,11 +445,32 @@
           {/if}
         </div>
       </footer>
+      <details class="cs-ref-panel">
+        <summary>AI Reference, Source &amp; Cache</summary>
+        <div class="cs-ref-body">
+          <label class="cs-ref-field">
+            <span>AI Cutscene Source</span>
+            <select value={aiSourceMode} onchange={(e) => void setAiSource(e.currentTarget.value as CutsceneAiSourceMode)}>
+              <option value="character-model">Character Model (Pose-Guided + Fallback)</option>
+              <option value="base-model">Base Model (Backup Pack)</option>
+            </select>
+          </label>
+          <label class="cs-ref-check">
+            <input type="checkbox" checked={autoRenderAi} onchange={(e) => toggleAutoRender(e.currentTarget.checked)} />
+            <span>Auto-render AI frames when server is connected</span>
+          </label>
+          <div class="cs-ref-btns">
+            <button type="button" class="cs-btn" onclick={() => void downloadOpenPoseRef()}>Download OpenPose PNG</button>
+            <button type="button" class="cs-btn" onclick={() => void copyBeatPrompt()}>Copy Prompt</button>
+          </div>
+        </div>
+      </details>
+
       <p class="cs-status" role="status">
         {statusMsg ||
           (hasImageAi || hasVideoAi
-            ? 'Ready — upgrade this live cutscene with AI frames or video anytime.'
-            : 'Offline Tier 1 2D Rig + Ken-Burns active (connect Image/Video AI in Model Setup for Tier 2/3 renders).')}
+            ? 'Steady 2D Rig ready — cached AI frames & Base-Model backups load automatically.'
+            : 'Steady Offline 2D Rig & 18-point OpenPose reference active (connect Image/Video AI in Model Setup for AI renders).')}
       </p>
     {/if}
   </div>
@@ -308,16 +487,20 @@
     z-index: 90;
   }
   .cs-modal {
-    width: min(58rem, 96vw);
+    width: min(56rem, 96vw);
     max-height: 94dvh;
     background: var(--asphalt);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
     box-shadow: var(--modal-shadow, 0 28px 72px #000c);
-    display: grid;
-    gap: 0.75rem;
-    padding: 1rem 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 0.95rem 1.15rem;
     overflow-y: auto;
+  }
+  .cs-modal > * {
+    flex: none;
   }
   .cs-head {
     display: flex;
@@ -339,6 +522,54 @@
     color: var(--sodium);
     font-weight: 700;
   }
+  .cs-source-pill {
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-weight: 600;
+  }
+  .cs-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .cs-seg {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    background: var(--sunken);
+  }
+  .cs-seg button {
+    min-height: 2.2rem;
+    padding: 0.25rem 0.65rem;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cs-seg button.on {
+    background: var(--sodium-dim);
+    color: var(--sodium);
+  }
+  .cs-pill-btn {
+    min-height: 2.2rem;
+    padding: 0.25rem 0.65rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
   .cs-head h2 {
     margin: 0.2rem 0 0;
     font-size: var(--t-lg);
@@ -350,7 +581,9 @@
   }
   .cs-stage {
     position: relative;
-    aspect-ratio: 16 / 9;
+    width: 100%;
+    height: min(46dvh, 22rem);
+    min-height: 14rem;
     border-radius: var(--r-md);
     overflow: hidden;
     border: 1px solid var(--line);
@@ -368,59 +601,33 @@
   .cs-rig-layer {
     display: grid;
     place-items: center;
+    animation: cs-beat-fade 180ms ease-out;
   }
   .cs-mood-backdrop {
     background: radial-gradient(circle at 50% 34%, rgb(240 164 58 / 0.16), rgb(15 23 42 / 0.92) 70%);
   }
-  .cam-pan-left {
-    animation: cs-pan-left 8s ease-in-out infinite alternate;
+  .cam-gentle {
+    animation: cs-gentle-drift 9s ease-out 1 forwards;
   }
-  .cam-pan-right {
-    animation: cs-pan-right 8s ease-in-out infinite alternate;
-  }
-  .cam-zoom-in {
-    animation: cs-zoom-in 8s ease-in-out infinite alternate;
-  }
-  .cam-wide {
-    animation: cs-wide 8s ease-in-out infinite alternate;
-  }
-  @keyframes cs-pan-left {
+  @keyframes cs-beat-fade {
     from {
-      transform: scale(1.04) translateX(1.5%);
+      opacity: 0.6;
     }
     to {
-      transform: scale(1.06) translateX(-1.5%);
+      opacity: 1;
     }
   }
-  @keyframes cs-pan-right {
-    from {
-      transform: scale(1.04) translateX(-1.5%);
-    }
-    to {
-      transform: scale(1.06) translateX(1.5%);
-    }
-  }
-  @keyframes cs-zoom-in {
+  @keyframes cs-gentle-drift {
     from {
       transform: scale(1);
     }
     to {
-      transform: scale(1.07);
-    }
-  }
-  @keyframes cs-wide {
-    from {
-      transform: scale(1.04);
-    }
-    to {
-      transform: scale(1);
+      transform: scale(1.03);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .cam-pan-left,
-    .cam-pan-right,
-    .cam-zoom-in,
-    .cam-wide,
+    .cam-gentle,
+    .cs-rig-layer,
     .cs-captions {
       animation: none;
     }
@@ -478,6 +685,8 @@
   }
   @media (max-width: 640px) {
     .cs-stage {
+      height: auto;
+      min-height: 0;
       aspect-ratio: auto;
       display: grid;
       grid-template-rows: minmax(11rem, auto) auto;
@@ -533,6 +742,52 @@
     margin: 0;
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  .cs-ref-panel {
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--sunken);
+    padding: 0.45rem 0.7rem;
+    font-size: var(--t-xs);
+  }
+  .cs-ref-panel summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .cs-ref-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.65rem;
+    margin-top: 0.55rem;
+  }
+  .cs-ref-field {
+    display: grid;
+    gap: 0.2rem;
+    color: var(--muted);
+  }
+  .cs-ref-field select {
+    min-height: 2.2rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+  }
+  .cs-ref-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--paper);
+    cursor: pointer;
+  }
+  .cs-ref-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
   }
   .cs-steam-veil {
     position: absolute;

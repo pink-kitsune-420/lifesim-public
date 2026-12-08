@@ -57,7 +57,7 @@ import { canRecallSketch, isSketchCallback, sketchExchange, sketchOpening } from
 import { registerTalkLines } from './talk-lines';
 import { renderTalkPanel } from './talk-panel';
 export { speakerLabel } from './talk-panel';
-import { budgetFor, buildSceneCard, DIRECTOR_PREFIX } from './card';
+import { budgetFor, buildSceneCard, directorPrefixFor } from './card';
 import { introSuggestionsForVoice, playerVoiceProfileOf, reactiveSuggestionsFor, voicedQuickReplyFor } from './player-voice';
 
 // ---- state --------------------------------------------------------------------------------------
@@ -291,7 +291,8 @@ const HISTORY_LINES = 12;
 export function buildMessages(game: Game, npc: Id, player: Id, playerLine: string | null, situation: string): ChatMessage[] {
   const size = String(game.content.isLoaded('ai') ? (game.content.settings('ai').size ?? 'medium') : 'medium');
   const card = buildSceneCard(game, npc, player, budgetFor(size));
-  const messages: ChatMessage[] = [{ role: 'system', content: `${DIRECTOR_PREFIX}\n\n${REPLY_FORMAT}\n\n${card.text}` }];
+  const prefix = directorPrefixFor(game, npc, player);
+  const messages: ChatMessage[] = [{ role: 'system', content: `${prefix}\n\n${REPLY_FORMAT}\n\n${card.text}` }];
   for (const line of activeTalk(game)?.lines.slice(-HISTORY_LINES) ?? []) {
     messages.push(line.by === player ? { role: 'user', content: line.text } : { role: 'assistant', content: line.text });
   }

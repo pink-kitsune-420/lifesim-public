@@ -8,6 +8,7 @@
   import { ui } from '../lib/ui.svelte';
   import KeysPop from './KeysPop.svelte';
   import { artTick } from '../lib/art-queue';
+  import { cutscenePregenTick } from '../lib/cutscene-pregen';
   import { session } from '../lib/session.svelte';
   import ActivityPop from './ActivityPop.svelte';
   import ActivityStageModal from './ActivityStageModal.svelte';
@@ -53,7 +54,10 @@
   // Pictures in the background (T-1506): queued when the game starts and whenever you move.
   $effect(() => {
     session.version;
-    if (!session.hidePictures) artTick(session.game);
+    if (!session.hidePictures) {
+      artTick(session.game);
+      cutscenePregenTick(session.game);
+    }
   });
 
   // Keyboard play (T-1801): the same things the buttons do, never while typing.

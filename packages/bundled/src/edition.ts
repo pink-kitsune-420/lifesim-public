@@ -2,6 +2,7 @@
 // Base Edition ships with zero registered adult extensions; external add-on bundles can register via
 // registerEditionAddon() or window.__LIFESIM_MOD_API__, gated by an explicit local opt-in + hard ADULT_AGE = 18 safety floor.
 import { ADULT_AGE } from '@lifesim/engine';
+import { setAdultHooksGate } from '@lifesim/mod-core-life';
 
 export interface EditionAnatomyOption {
   id: string;
@@ -138,3 +139,5 @@ export function onEditionChange(fn: () => void): () => void {
   EDITION_LISTENERS.add(fn);
   return () => EDITION_LISTENERS.delete(fn);
 }
+
+setAdultHooksGate((age) => isAdultHooksAllowed(age));
