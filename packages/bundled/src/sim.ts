@@ -12,6 +12,7 @@ import {
   type Game,
   type ModDefinition,
 } from '@lifesim/engine';
+import { CANONICAL_MENU_ORDER } from '@lifesim/mod-core-life';
 
 /** Narration tags that count as an NPC moment on screen (T-901..T-903). */
 export const MOMENT_TAGS = new Set(['moment', 'arrival', 'departure', 'overheard', 'approach']);
@@ -96,6 +97,15 @@ export function metricsMod(m: SimMetrics, after: string[]): ModDefinition {
 
 /** Places where people spend their free time. */
 const LIVELY = ['cafe', 'bar', 'park', 'library', 'gym'];
+/** Ambient/trait/gear actions re-categorized into Leisure/Skills that the headless sim bot should not spam over paid venue life. */
+const BOT_SKIP_LEISURE = new Set([
+  'core-life.unwind',
+  'core-life.people-watch',
+  'core-life.trait-sketch',
+  'core-life.trait-deep-study',
+  'core-life.photograph',
+  'core-life.busk',
+]);
 
 /** A plausible-ish person: handle low needs, work if employed, otherwise look for work and meet people. */
 export function makeBot(g: Game, seed: number): (opts: ActionOption[]) => ActionOption {
@@ -134,7 +144,9 @@ export function makeBot(g: Game, seed: number): (opts: ActionOption[]) => Action
     if (!g.player.flags.job && by('work.apply').length) return by('work.apply')[0]!;
     const social = ok.filter((o) => o.category === 'Social');
     if (social.length && bot.chance(0.45)) return bot.pick(social);
-    const leisure = ok.filter((o) => ['Leisure', 'Order', 'Skills'].includes(o.category));
+    const leisure = ok.filter(
+      (o) => (['Leisure', 'Order', 'Skills'].includes(o.category) || o.actionId === 'core-life.workout') && !BOT_SKIP_LEISURE.has(o.actionId),
+    );
     if (leisure.length && bot.chance(0.3)) return bot.pick(leisure);
     // Somewhere with company: stay a while and watch the world.
     const place = g.world.places[g.player.location];
@@ -191,7 +203,7 @@ export function repetition(g: Game, window = RECENT_LINE_MINUTES): Repetition {
 }
 
 /** The order of the action groups in a menu (the web app's column and the sim's measure). */
-export const MENU_ORDER = ['Work', 'Learning', 'Order', 'Needs', 'Shop', 'Leisure', 'Skills', 'Phone', 'Time'];
+export const MENU_ORDER: string[] = [...CANONICAL_MENU_ORDER];
 
 /** Upkeep rather than living (T-1203): eating, sleeping, washing, shopping, tidying, laundry. */
 export const CHORE_CATEGORIES = ['Needs', 'Home', 'Clothes', 'Shop'];

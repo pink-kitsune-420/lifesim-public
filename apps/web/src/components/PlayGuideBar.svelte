@@ -1,0 +1,207 @@
+<script lang="ts">
+  import { dayOf } from '@lifesim/engine';
+  import { dirtyDishesAt, placeVenueKind, todaysScheduledRoutines } from '@lifesim/bundled';
+  import { session } from '../lib/session.svelte';
+  import { ui } from '../lib/ui.svelte';
+
+  interface Suggestion {
+    id: string;
+    label: string;
+    hint: string;
+    run: (el: HTMLElement) => void;
+  }
+
+  const info = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    if (!g) return null;
+    const me = g.player;
+    const place = g.place(me.location);
+    const atHome = place.owner === me.id && place.tags.includes('home');
+    const venue = placeVenueKind(place, me.id);
+    const food = Math.round(g.stat(me.id, 'need.food'));
+    const energy = Math.round(g.stat(me.id, 'need.energy'));
+    const hygiene = Math.round(g.stat(me.id, 'need.hygiene'));
+    const weather = g.world.flags.weather as { id?: string; label?: string } | undefined;
+    const raining = /rain|storm|drizzle/i.test(String(weather?.id ?? weather?.label ?? ''));
+    const hasUmbrella = g.has(me.id, 'umbrella');
+    const dishes = atHome && place.tags.includes('kitchen') ? dirtyDishesAt(g, place.id) : 0;
+    const todayRoutines = todaysScheduledRoutines(g, me.id);
+    const dayNum = dayOf(g.world.time) + 1;
+
+    const suggestions: Suggestion[] = [];
+
+    if (atHome && food < 58 && place.tags.includes('kitchen')) {
+      suggestions.push({
+        id: 'cook',
+        label: 'Cook a meal',
+        hint: `Food ${food}%`,
+        run: (el) => ui.open('kitchen', el),
+      });
+    }
+    if (raining && !hasUmbrella && suggestions.length < 2) {
+      suggestions.push({
+        id: 'rain',
+        label: 'Raining outside',
+        hint: 'Pack gear or check weather',
+        run: (el) => ui.open('act', el),
+      });
+    }
+    if (hygiene < 34 && atHome && suggestions.length < 2) {
+      suggestions.push({
+        id: 'wash',
+        label: 'Freshen up',
+        hint: `Hygiene ${hygiene}%`,
+        run: (el) => ui.open('act', el),
+      });
+    }
+    if (dishes >= 3) {
+      suggestions.push({
+        id: 'dishes',
+        label: `Wash dishes (${dishes})`,
+        hint: 'Clear sink',
+        run: (el) => ui.open('kitchen', el),
+      });
+    }
+    if (venue && energy >= 22 && (todayRoutines.length > 0 || venue === 'gym' || venue === 'dojo') && suggestions.length < 2) {
+      suggestions.push({
+        id: 'train',
+        label: venue === 'dojo' ? 'Dojo & Classes' : todayRoutines.length ? "Today's Workout" : 'Workout & Routines',
+        hint: 'Interactive or Quick',
+        run: (el) => ui.open('train', el),
+      });
+    }
+    if (suggestions.length < 2) {
+      suggestions.push({
+        id: 'go',
+        label: 'Explore Town (Go)',
+        hint: 'Districts & venues',
+        run: (el) => ui.open('act', el, { path: ['Go'] }),
+      });
+    }
+    if (suggestions.length < 2) {
+      suggestions.push({
+        id: 'me',
+        label: 'Skills & Profile',
+        hint: 'Trees & stats',
+        run: (el) => ui.openPause('me', el),
+      });
+    }
+
+    return {
+      dayNum,
+      placeName: place.name,
+      suggestions: suggestions.slice(0, 2),
+    };
+  });
+</script>
+
+{#if info && !ui.guideDismissed}
+  <section class="guide-bar" aria-label="Quick guide and suggested next steps">
+    <div class="gb-top">
+      <div class="gb-chips">
+        <span class="gb-kicker">Next</span>
+        {#each info.suggestions as s (s.id)}
+          <button type="button" class="gb-chip" onclick={(e) => s.run(e.currentTarget)}>
+            <strong>{s.label}</strong>
+            <span>{s.hint}</span>
+          </button>
+        {/each}
+      </div>
+      <button type="button" class="gb-dismiss" onclick={() => (ui.guideDismissed = true)} aria-label="Hide quick guide"> Hide </button>
+    </div>
+  </section>
+{/if}
+
+<style>
+  .guide-bar {
+    margin: 0 0 0.5rem;
+    padding: 0.34rem 0.55rem;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--sodium) 24%, var(--line));
+    background: color-mix(in srgb, var(--raised) 82%, var(--sunken));
+  }
+  .gb-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  .gb-chips {
+    display: flex;
+    align-items: center;
+    gap: 0.38rem;
+    flex-wrap: wrap;
+  }
+  .gb-kicker {
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--sodium);
+    margin-right: 0.15rem;
+  }
+  .gb-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 30px;
+    padding: 0.22rem 0.6rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: 0.76rem;
+    cursor: pointer;
+  }
+  .gb-chip:hover {
+    border-color: var(--sodium);
+  }
+  .gb-chip strong {
+    font-weight: 700;
+  }
+  .gb-chip span {
+    font-size: 0.7rem;
+    color: var(--muted);
+  }
+  .gb-dismiss {
+    min-height: 28px;
+    padding: 0.16rem 0.52rem;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.72rem;
+    cursor: pointer;
+  }
+  .gb-dismiss:hover {
+    color: var(--paper);
+    border-color: var(--paper);
+  }
+  @media (max-width: 860px) {
+    .guide-bar {
+      padding: 0.25rem 0.45rem;
+      margin-bottom: 0.38rem;
+    }
+    .gb-top {
+      flex-wrap: nowrap;
+    }
+    .gb-chips {
+      flex: 1;
+      min-width: 0;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .gb-chips::-webkit-scrollbar {
+      display: none;
+    }
+    .gb-chip,
+    .gb-dismiss {
+      flex: none;
+      white-space: nowrap;
+      min-height: 36px;
+    }
+  }
+</style>

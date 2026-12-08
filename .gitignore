@@ -38,11 +38,18 @@ saves/
 # docs/ holds local material of any format, including datasets and screenshots.
 /docs/*
 !/docs/MODDING.md
+!/docs/MODDING-BODY-ANATOMY.md
 !/docs/ALPHA.md
 !/docs/CAFE-PLAYTEST.md
+!/docs/DESIGN.md
+!/docs/AI-SETUP.md
+!/docs/RELEASE.md
 !/docs/img/
 /docs/img/*
 !/docs/img/screenshot.png
+!/docs/img/character-creator.png
+!/docs/img/mobile-play.png
+!/docs/img/phone-overlay.png
 
 # Loose planning data can also be exported alongside the source.
 *[Rr][Oo][Aa][Dd][Mm][Aa][Pp]*.[Jj][Ss][Oo][Nn]
@@ -78,6 +85,7 @@ tracker/
 scripts/overnight.sh
 test-results/
 playwright-report/
+release-out/
 
 # TypeScript incremental build info
 *.tsbuildinfo

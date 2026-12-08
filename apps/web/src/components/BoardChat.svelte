@@ -138,17 +138,17 @@
   input {
     flex: 1;
     min-width: 0;
-    min-height: 2.75rem;
-    padding: 0.45rem 0.65rem;
+    min-height: var(--btn-min-h, 2.2rem);
+    padding: 0.34rem 0.58rem;
     border: 1px solid var(--line);
     border-radius: var(--r-sm);
     color: var(--paper);
     background: var(--sunken);
-    font-size: max(16px, 1em);
+    font-size: max(15px, 0.95em);
   }
   button {
-    min-height: 2.75rem;
-    padding: 0.35rem 0.9rem;
+    min-height: var(--btn-min-h, 2.2rem);
+    padding: 0.28rem 0.72rem;
     border: 0;
     border-radius: var(--r-sm);
     font-weight: 650;

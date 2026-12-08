@@ -108,6 +108,98 @@ export const storylets = (game: Game) => game.content.customRegistry<StoryletDef
 export const activeStory = (game: Game): ActiveStory | undefined => game.world.flags.story as unknown as ActiveStory | undefined;
 export const storyQueue = (game: Game): QueuedStory[] => (game.world.flags.storyQueue as unknown as QueuedStory[] | undefined) ?? [];
 
+interface RuntimeCustomChoiceSpec {
+  id: string;
+  label: string;
+  outcomeText: string;
+  tone?: StoryTone;
+  minutes?: number;
+  nextStepId?: string;
+  effects?: {
+    moneyDelta?: number;
+    energyDelta?: number;
+    funDelta?: number;
+    socialDelta?: number;
+    affectionDelta?: number;
+    familiarityDelta?: number;
+    memoryText?: string;
+    conditionId?: Id;
+    conditionMinutes?: number;
+  };
+}
+
+interface RuntimeCustomStepSpec {
+  id: string;
+  text: string;
+  tone?: StoryTone;
+  choices: RuntimeCustomChoiceSpec[];
+}
+
+interface RuntimeCustomStoryletSpec {
+  id: Id;
+  title: string;
+  startStepId?: string;
+  steps: RuntimeCustomStepSpec[];
+}
+
+function compileCustomStorylet(spec: RuntimeCustomStoryletSpec): StoryletDef {
+  const steps: Record<string, StoryStep> = {};
+  for (const st of spec.steps) {
+    steps[st.id] = {
+      text: st.text,
+      tone: st.tone ?? 'scene',
+      choices: st.choices.map((ch) => ({
+        id: ch.id,
+        label: ch.label,
+        minutes: ch.minutes ?? 10,
+        choose(c) {
+          const eff = ch.effects;
+          if (eff) {
+            const statDelta: Record<string, number> = {};
+            if (eff.energyDelta) statDelta['need.energy'] = eff.energyDelta;
+            if (eff.funDelta) statDelta['need.fun'] = eff.funDelta;
+            if (eff.socialDelta) statDelta['need.social'] = eff.socialDelta;
+            if (eff.moneyDelta) statDelta['money'] = eff.moneyDelta;
+            if (Object.keys(statDelta).length) c.game.addStats(c.actor.id, statDelta);
+            if (c.with && (eff.affectionDelta || eff.familiarityDelta)) {
+              c.game.relate(c.actor.id, c.with, {
+                ...(eff.affectionDelta ? { affection: eff.affectionDelta } : {}),
+                ...(eff.familiarityDelta ? { familiarity: eff.familiarityDelta } : {}),
+              });
+            }
+            if (eff.conditionId && c.game.content.conditions.has(eff.conditionId)) {
+              c.game.addCondition(c.actor.id, eff.conditionId, eff.conditionMinutes ?? 180);
+            }
+            if (eff.memoryText) {
+              c.game.remember(c.actor.id, c.with ? [c.with] : [c.actor.id], eff.memoryText, { kind: 'story', salience: 6 });
+            }
+          }
+          return {
+            text: ch.outcomeText,
+            tone: ch.tone ?? 'scene',
+            ...(ch.nextStepId && spec.steps.some((x) => x.id === ch.nextStepId) ? { next: ch.nextStepId } : {}),
+          };
+        },
+      })),
+    };
+  }
+  return {
+    id: spec.id,
+    title: spec.title,
+    start: spec.startStepId ?? spec.steps[0]?.id ?? 'start',
+    steps,
+  };
+}
+
+/** Resolve a registered storylet OR a runtime user/AI-authored custom storylet from `world.flags.customStorylets`. */
+export function resolveStorylet(game: Game, id: string): StoryletDef | undefined {
+  const builtIn = storylets(game)?.get(id);
+  if (builtIn) return builtIn;
+  const custom = (game.world.flags.customStorylets as unknown as RuntimeCustomStoryletSpec[] | undefined) ?? [];
+  const found = custom.find((s) => s.id === id);
+  return found ? compileCustomStorylet(found) : undefined;
+}
+
 const fill = (s: string, vars: Record<string, string>) => s.replace(/\{([A-Za-z_.]+)\}/g, (w, k: string) => vars[k] ?? w);
 
 function storyCtx(game: Game, s: { with?: Id; vars: Record<string, string> }): StoryCtx {
@@ -127,7 +219,7 @@ function otherDialogOpen(game: Game): boolean {
  * text; `with` is who it is with (their name and pronouns are placeholders too). Returns false if `id` is unknown.
  */
 export function startStory(game: Game, id: string, opts: { with?: Id; vars?: Record<string, string>; step?: string } = {}): boolean {
-  const story = storylets(game)?.get(id);
+  const story = resolveStorylet(game, id);
   if (!story || (opts.step && !story.steps[opts.step])) return false;
   const q: QueuedStory = {
     id,
@@ -146,7 +238,7 @@ function next(game: Game): void {
   if (activeStory(game) || otherDialogOpen(game)) return;
   const q = storyQueue(game)[0];
   if (!q) return;
-  const def = storylets(game)?.get(q.id);
+  const def = resolveStorylet(game, q.id);
   if (!def) {
     game.emit('story.unqueue', {});
     return;
@@ -185,7 +277,7 @@ function next(game: Game): void {
 
 function choicesNow(game: Game): { def: StoryletDef; step: StoryStep; c: StoryCtx } | null {
   const s = activeStory(game);
-  let def = s && storylets(game)?.get(s.id);
+  let def = s && resolveStorylet(game, s.id);
   if (s && (!def?.steps[s.step] || (def.version && s.vars.sceneVersion !== def.version))) {
     def = {
       id: s.id,

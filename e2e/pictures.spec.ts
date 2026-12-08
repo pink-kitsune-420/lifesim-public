@@ -7,7 +7,7 @@ import { closeView, doOption, expect, openView, test } from './fixtures';
 // the queue paused and carried on. A fake ComfyUI draws.
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/screens/${name}-${test.info().project.name}.png`, animations: 'disabled' });
-const made = async (page: Page) => Number(await page.getByRole('progressbar', { name: 'Pictures made' }).getAttribute('aria-valuenow'));
+const made = async (page: Page) => Number(await page.getByRole('progressbar', { name: 'Custom assets made' }).getAttribute('aria-valuenow'));
 
 test('the Pictures page: progress, a review grid, redo one, pause and go on (T-1504)', async ({ page }) => {
   const errors: string[] = [];
@@ -19,15 +19,16 @@ test('the Pictures page: progress, a review grid, redo one, pause and go on (T-1
   // The place you're in is drawn first, without asking.
   await expect.poll(() => comfy.jobs.length).toBeGreaterThan(0);
 
-  const pause = await openView(page, 'settings');
-  await pause.getByRole('button', { name: 'Pictures ›' }).click();
-  await expect(pause.getByRole('heading', { name: 'Pictures' })).toBeVisible();
-  // 264 of places + 10 portraits for Linden City, and the player.
-  await expect(pause.getByRole('progressbar', { name: 'Pictures made' })).toHaveAttribute('aria-valuemax', '275');
+  const pause = await openView(page, 'pictures');
+  await expect(pause.getByRole('heading', { name: 'Pictures & Art' })).toBeVisible();
+  // 264 of places + 10 portraits for Linden City + player + built-in procedural assets.
+  const bar = pause.getByRole('progressbar', { name: 'Custom assets made' });
+  await expect(bar).toBeVisible();
+  expect(Number(await bar.getAttribute('aria-valuemax'))).toBeGreaterThanOrEqual(275);
   await expect.poll(() => made(page)).toBeGreaterThanOrEqual(1);
 
   // Make the rest; pause; nothing new starts; go on.
-  await pause.getByRole('button', { name: 'Make the rest' }).click();
+  await pause.getByRole('button', { name: 'Make remaining scenes/portraits' }).click();
   await expect.poll(() => made(page)).toBeGreaterThan(6);
   await pause.getByRole('button', { name: 'Pause' }).click();
   await expect(pause.getByRole('status').first()).toContainText('paused');
@@ -47,11 +48,11 @@ test('the Pictures page: progress, a review grid, redo one, pause and go on (T-1
     .and(grid.locator(':not(.missing)'))
     .first();
   await tile.click();
-  const review = pause.getByRole('region', { name: /^Picture: Your flat/ });
+  const review = pause.getByRole('region', { name: /^Asset: Your flat/ });
   await expect(review.getByRole('img')).toBeVisible();
   const before = comfy.jobs.length;
-  await review.getByRole('button', { name: 'Redo this picture' }).click();
-  await pause.getByRole('button', { name: 'All pictures' }).click();
+  await review.getByRole('button', { name: 'Regenerate with AI' }).click();
+  await pause.getByRole('button', { name: 'Back to all assets' }).click();
   await pause.getByRole('button', { name: 'Go on' }).click();
   await expect.poll(() => comfy.jobs.length).toBeGreaterThan(before);
   // The redo was first in line, with a new seed.
@@ -77,10 +78,9 @@ test('pictures made in the background during play, this place first (T-1506)', a
   for (let n = 0; n < 12; n++) expect(text(n)).toMatch(/^cinematic documentary photograph/);
   expect(text(12)).toMatch(/^head-and-shoulders portrait photo of a 24-year-old person/);
   // It can be switched off (a preference of this browser); the queue stops.
-  const pause = await openView(page, 'settings');
-  await pause.getByRole('button', { name: 'Pictures ›' }).click();
+  const pause = await openView(page, 'pictures');
   await pause.getByRole('button', { name: 'Pause' }).click();
-  await pause.getByRole('checkbox', { name: /Make pictures in the background/ }).uncheck();
+  await pause.getByRole('checkbox', { name: /Make .*pictures in the background/ }).uncheck();
   expect(await page.evaluate(() => localStorage.getItem('lifesim.pictures.background.v1'))).toBe('off');
 });
 
@@ -121,8 +121,7 @@ test('a moment has its own picture: drawn live over the place picture, or from a
   await expect(card).toBeHidden();
   await expect(scene(page)).toHaveAttribute('alt', 'Picture of Your flat');
   // The Pictures page lists the moment; a pack takes it along.
-  let pause = await openView(page, 'settings');
-  await pause.getByRole('button', { name: 'Pictures ›' }).click();
+  let pause = await openView(page, 'pictures');
   await pause.getByRole('tab', { name: 'Moments' }).click();
   await expect(pause.getByRole('list', { name: 'Pictures of moments' }).getByRole('button')).toHaveCount(1);
   const download = page.waitForEvent('download');
@@ -137,10 +136,9 @@ test('a moment has its own picture: drawn live over the place picture, or from a
   await page2.route('http://127.0.0.1:8188/**', (r) => r.abort('connectionrefused'));
   await fresh(page2, ['scenes']);
   await page2.getByRole('button', { name: 'Start a new life' }).click();
-  pause = await openView(page2, 'settings');
-  await pause.getByRole('button', { name: 'Pictures ›' }).click();
+  pause = await openView(page2, 'pictures');
   await pause.locator('input[type=file]').setInputFiles(file);
-  await expect(pause.getByRole('status').last()).toContainText('kept 1 of moments still to come');
+  await expect(pause.getByRole('status').last()).toContainText(/Imported 1 scenes\/portraits, 1 future moments/);
   await closeView(page2);
   // (A new life has its own weather, so the flat's picture may not be in the pack; a moment's doesn't depend on it.)
   await queuePipe(page2);

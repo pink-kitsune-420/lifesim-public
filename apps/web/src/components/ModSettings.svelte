@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { SettingDef } from '@lifesim/engine';
+  import { AI_PROVIDER_PRESETS, fetchAvailableModels, type AIProviderPreset } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
 
   // Settings of the mods in the running game (or the title-screen preview), grouped by mod.
@@ -13,12 +14,41 @@
 
   let errors = $state<Record<string, string>>({});
   let saved = $state<string | null>(null);
+  let presetNote = $state('');
+  let fetchingModels = $state(false);
+  let discoveredModels = $state<string[]>([]);
+  let modelStatus = $state('');
 
   function commit(modId: string, def: SettingDef, raw: string | boolean) {
     const key = `${modId}.${def.id}`;
     const reason = session.setSetting(modId, def.id, raw);
     errors = { ...errors, [key]: reason ?? '' };
     saved = reason ? null : key;
+  }
+
+  function applyPreset(p: AIProviderPreset) {
+    session.setSetting('ai', 'enabled', true);
+    session.setSetting('ai', 'endpoint', p.endpoint);
+    session.setSetting('ai', 'size', p.size);
+    session.setSetting('ai', 'structured', p.structured);
+    if (p.defaultModel) session.setSetting('ai', 'model', p.defaultModel);
+    else if (p.kind === 'local') session.setSetting('ai', 'model', '');
+    presetNote = `${p.label}: ${p.note}${p.needsKey ? ' Enter your API key below (stays in this browser only).' : ''}`;
+    discoveredModels = [];
+    modelStatus = '';
+  }
+
+  async function discoverModels(endpoint: string, apiKey: string) {
+    if (fetchingModels) return;
+    fetchingModels = true;
+    modelStatus = 'Querying /models…';
+    try {
+      const res = await fetchAvailableModels(endpoint, apiKey);
+      discoveredModels = res.models;
+      modelStatus = res.message;
+    } finally {
+      fetchingModels = false;
+    }
   }
 </script>
 
@@ -27,6 +57,49 @@
     {#each groups as g (g.id)}
       <fieldset>
         <legend>{g.name}</legend>
+        {#if g.id === 'ai'}
+          <div class="ai-presets">
+            <span class="preset-label">Quick provider presets (local &amp; optional cloud)</span>
+            <div class="preset-chips">
+              {#each AI_PROVIDER_PRESETS as p (p.id)}
+                <button
+                  type="button"
+                  class="preset-chip"
+                  class:active={String(g.values.endpoint ?? '').replace(/\/+$/, '') === p.endpoint}
+                  title={p.note}
+                  onclick={() => applyPreset(p)}
+                >
+                  {p.label}
+                  <small>{p.kind === 'local' ? 'local' : 'cloud'}</small>
+                </button>
+              {/each}
+            </div>
+            {#if presetNote}<p class="help ok">{presetNote}</p>{/if}
+            <div class="fetch-row">
+              <button
+                type="button"
+                class="fetch-btn"
+                disabled={fetchingModels}
+                onclick={() => void discoverModels(String(g.values.endpoint ?? ''), String(g.values.apiKey ?? ''))}
+              >
+                {fetchingModels ? 'Fetching models…' : 'Fetch available models'}
+              </button>
+              {#if discoveredModels.length}
+                <select
+                  aria-label="Pick a discovered model"
+                  value={String(g.values.model ?? '')}
+                  onchange={(e) => session.setSetting('ai', 'model', e.currentTarget.value)}
+                >
+                  <option value="">Choose a model ({discoveredModels.length})…</option>
+                  {#each discoveredModels as m (m)}
+                    <option value={m}>{m}</option>
+                  {/each}
+                </select>
+              {/if}
+            </div>
+            {#if modelStatus}<p class="help">{modelStatus}</p>{/if}
+          </div>
+        {/if}
         {#each g.defs as d (d.id)}
           {@const key = `${g.id}.${d.id}`}
           <div class="row">
@@ -128,5 +201,78 @@
   .muted {
     color: var(--muted);
     font-size: var(--t-sm);
+  }
+  .ai-presets {
+    display: grid;
+    gap: 0.45rem;
+    margin-bottom: 0.85rem;
+    padding: 0.6rem 0.7rem;
+    border-radius: var(--r-sm);
+    background: var(--sunken);
+    border: 1px solid var(--line);
+  }
+  .preset-label {
+    font-size: var(--t-xs);
+    color: var(--muted);
+    font-weight: 650;
+  }
+  .preset-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .preset-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.22rem 0.55rem;
+    border-radius: 999px;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .preset-chip small {
+    color: var(--muted);
+    font-size: 0.66rem;
+  }
+  .preset-chip:hover,
+  .preset-chip.active {
+    border-color: var(--sodium);
+  }
+  .preset-chip.active {
+    background: var(--sodium);
+    color: #1c2029;
+    font-weight: 700;
+  }
+  .preset-chip.active small {
+    color: #1c2029;
+  }
+  .fetch-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+  }
+  .fetch-btn {
+    min-height: 2.1rem;
+    padding: 0.25rem 0.7rem;
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .fetch-btn:hover:enabled {
+    border-color: var(--sodium);
+  }
+  .fetch-row select {
+    flex: 1 1 12rem;
+    width: auto;
   }
 </style>

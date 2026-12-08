@@ -44,7 +44,7 @@
 
 {#if !session.hidePictures && (frame.image || frame.video)}
   <div class="frame-art">
-    {#if frame.image}<img src={frame.image} alt="" />{/if}
+    {#if frame.image}<img class="kb-pan" src={frame.image} alt="" />{/if}
     {#if frame.video}<video bind:this={videoNode} src={frame.video} muted={!sound} playsinline controls>
         <track
           kind="captions"
@@ -84,6 +84,24 @@
     width: 100%;
     max-width: 32rem;
     margin: auto;
+    overflow: hidden;
+    border-radius: var(--r-md, 0.5rem);
+  }
+  .kb-pan {
+    animation: scene-kb-pan 12s ease-in-out infinite alternate;
+  }
+  @keyframes scene-kb-pan {
+    from {
+      transform: scale(1) translateY(0);
+    }
+    to {
+      transform: scale(1.05) translateY(-1.2%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .kb-pan {
+      animation: none;
+    }
   }
   img,
   video {

@@ -1,5 +1,5 @@
 import { buildActionIndex, MENU_URGENT, type ActionIndex, type ActionOption, type Game, type SharedActivity } from '@lifesim/engine';
-import { MENU_ORDER } from '@lifesim/bundled';
+import { currentRoomOf, currentSpotOf, resolveActionCategoryOrder, roomIdForOption, roomsOfPlace, spotIdForOption } from '@lifesim/bundled';
 import { resolvePins } from './pins';
 
 export type Shortcut = { activity: SharedActivity } | { option: ActionOption } | { category: string; label: string };
@@ -24,7 +24,8 @@ export interface ActionView extends ActionIndex {
 }
 
 export function actionView(g: Game, pins: string[], placement: 'dock' | 'scene'): ActionView {
-  const order = ['Order', 'Needs', ...MENU_ORDER.filter((c) => c !== 'Order' && c !== 'Needs')];
+  const canonical = resolveActionCategoryOrder(g);
+  const order = ['Order', 'Needs', ...canonical.filter((c) => c !== 'Order' && c !== 'Needs')];
   const index = buildActionIndex(g, order);
   const regular = pins.length ? resolvePins(index.catalog, pins) : [];
 
@@ -60,6 +61,29 @@ export function actionView(g: Game, pins: string[], placement: 'dock' | 'scene')
     addOption(option);
   }
 
+  // 2.5 Spatial room & spot prioritization inside multi-room interiors (prefer current spot -> current room first).
+  const place = g.world.places[g.player.location];
+  const rooms = roomsOfPlace(place);
+  if (place && rooms.length > 1) {
+    const activeRoom = currentRoomOf(g, place.id);
+    const activeSpot = currentSpotOf(g, place.id);
+    if (activeRoom) {
+      const inRoom = index.directNow.filter((o) => roomIdForOption(place, o) === activeRoom.id);
+      const atSpot = activeSpot ? inRoom.filter((o) => spotIdForOption(place, activeRoom.id, o) === activeSpot.id) : [];
+      // First pass: diverse categories right at the active spot, then active room
+      for (const option of atSpot) {
+        if (!usedCategories.has(option.category)) addOption(option);
+      }
+      for (const option of inRoom) {
+        if (!usedCategories.has(option.category)) addOption(option);
+      }
+      // Second pass: remaining actions at this exact spot (e.g. Shower + Freshen up in Bathroom)
+      for (const option of atSpot) {
+        addOption(option);
+      }
+    }
+  }
+
   // 3. Direct, immediately executable venue actions (preferring diverse categories first).
   for (const option of index.directNow) {
     if (!usedCategories.has(option.category)) addOption(option);
@@ -72,6 +96,9 @@ export function actionView(g: Game, pins: string[], placement: 'dock' | 'scene')
   if (placement === 'dock') {
     for (const a of index.activities) {
       if (a.companions.some((c) => c.enabled) && !usedCategories.has(a.menuCategory ?? 'Together')) addActivity(a);
+    }
+    for (const a of index.activities) {
+      if (a.companions.some((c) => c.enabled)) addActivity(a);
     }
   }
   for (const panel of index.categoryPanels) {

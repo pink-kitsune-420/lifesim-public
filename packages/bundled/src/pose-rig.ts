@@ -1,0 +1,1193 @@
+// Modular 2D Articulated Skeleton & OpenPose Pose-Template Engine.
+// Defines canonical 18-keypoint OpenPose/COCO skeletons for every interactive activity,
+// smooth keyframe interpolation, character palette syncing, and exact OpenPose PNG/SVG
+// pose-template export for ComfyUI ControlNet OpenPose / DWpose & external AI pipelines.
+
+import { ADULT_AGE, type Game, type Id } from '@lifesim/engine';
+import { isAdultHooksAllowed } from './edition';
+import { chronicHealthReport, identityAnatomyOf, mindStateOf, placeVenueKind } from '@lifesim/mod-core-life';
+import { clampPct, resolveVisualPalette, visualSpecFromCharacter, type CharacterVisualSpec } from './procedural-art';
+
+export interface Vec2 {
+  x: number; // normalized 0..1
+  y: number; // normalized 0..1
+}
+
+export type OpenPoseJointName =
+  | 'nose'
+  | 'neck'
+  | 'rShoulder'
+  | 'rElbow'
+  | 'rWrist'
+  | 'lShoulder'
+  | 'lElbow'
+  | 'lWrist'
+  | 'rHip'
+  | 'rKnee'
+  | 'rAnkle'
+  | 'lHip'
+  | 'lKnee'
+  | 'lAnkle'
+  | 'rEye'
+  | 'lEye'
+  | 'rEar'
+  | 'lEar';
+
+export type SkeletonPose = Record<OpenPoseJointName, Vec2>;
+
+export interface PoseCatalogEntry {
+  id: string;
+  label: string;
+  category: 'workout' | 'combat' | 'cardio' | 'mobility' | 'kitchen';
+  poseKey: PoseId;
+  promptSubject: string;
+  backdropHint: string;
+}
+
+export type RigContext = 'workout' | 'kitchen' | 'dojo' | 'barista' | 'work' | 'study' | 'selfcare' | 'chore' | 'social' | 'casual';
+export type HairStyleKind = 'short' | 'side-part' | 'bob' | 'wavy' | 'long' | 'curly' | 'bun' | 'braids' | 'buzz';
+export type ActorExpression = 'happy' | 'focused' | 'tired' | 'strained' | 'calm' | 'blush';
+export type RigLayerSlot = 'under-clothes' | 'over-skin' | 'over-clothes' | 'accessory';
+
+export interface RigBodyLayer {
+  id: string;
+  slot: RigLayerSlot;
+  /** Raw SVG shapes/paths using Normalized Rig Coordinates (neck/shoulders/hips computed by mods). */
+  svgMarkup?: string;
+  /** Optional simple shape descriptors for safe declarative rendering. */
+  shape?: 'path' | 'circle' | 'ellipse' | 'rect';
+  attrs?: Record<string, string | number>;
+}
+
+export type RigLayerHook = {
+  id: string;
+  adultOnly?: boolean;
+  resolveLayers(ctx: { game?: Game | null; who?: Id; spec: CharacterVisualSpec; dressState: string; context?: RigContext }): RigBodyLayer[];
+};
+
+const RIG_LAYER_HOOKS = new Map<string, RigLayerHook>();
+
+/** Register a custom SVG layer hook for external fantasy, gear, or optional adult/anatomy mods (core ships none). */
+export function registerRigBodyLayerHook(hook: RigLayerHook): void {
+  if (!hook?.id) return;
+  RIG_LAYER_HOOKS.set(hook.id, hook);
+}
+
+export function unregisterRigBodyLayerHook(id: string): boolean {
+  return RIG_LAYER_HOOKS.delete(id);
+}
+
+export function rigBodyLayerHooksOf(opts?: { includeAdult?: boolean }): RigLayerHook[] {
+  const allowAdult = !!opts?.includeAdult;
+  return [...RIG_LAYER_HOOKS.values()].filter((h) => allowAdult || !h.adultOnly);
+}
+
+export interface RigPalette {
+  skin: string;
+  skinShade: string;
+  hair: string;
+  hairHighlight?: string;
+  top: string;
+  topAccent: string;
+  bottom: string;
+  bottomShade?: string;
+  shoes: string;
+  aura: string;
+  outfitKind: 'athletic' | 'dojo' | 'kitchen' | 'barista' | 'work' | 'casual';
+  /** Unified Character Actor metadata (populated for both Player & NPCs). */
+  actorId?: Id;
+  displayName?: string;
+  pronouns?: string;
+  hairStyle?: HairStyleKind;
+  eyeColor?: string;
+  heightScale?: number;
+  buildScale?: number;
+  shoulderScale?: number;
+  hipScale?: number;
+  chestStyle?: string;
+  facialHair?: string;
+  glassesStyle?: string;
+  earrings?: string;
+  freckles?: boolean;
+  topStyle?: string;
+  bottomStyle?: string;
+  shoeStyle?: string;
+  dressState?: 'clothed' | 'basewear' | string;
+  customBodyLayers?: RigBodyLayer[];
+  expression?: ActorExpression;
+  headphones?: boolean;
+  glasses?: boolean;
+  bandage?: boolean;
+  sweat?: boolean;
+  flowAura?: boolean;
+}
+
+/** Standard OpenPose 18-keypoint limb connections with canonical ControlNet RGB colors. */
+export const OPENPOSE_BONES: readonly { from: OpenPoseJointName; to: OpenPoseJointName; color: string }[] = [
+  { from: 'neck', to: 'rShoulder', color: '#ff5500' },
+  { from: 'rShoulder', to: 'rElbow', color: '#ffaa00' },
+  { from: 'rElbow', to: 'rWrist', color: '#ffff00' },
+  { from: 'neck', to: 'lShoulder', color: '#aaff00' },
+  { from: 'lShoulder', to: 'lElbow', color: '#55ff00' },
+  { from: 'lElbow', to: 'lWrist', color: '#00ff00' },
+  { from: 'neck', to: 'rHip', color: '#00ff55' },
+  { from: 'rHip', to: 'rKnee', color: '#00ffaa' },
+  { from: 'rKnee', to: 'rAnkle', color: '#00ffff' },
+  { from: 'neck', to: 'lHip', color: '#00aaff' },
+  { from: 'lHip', to: 'lKnee', color: '#0055ff' },
+  { from: 'lKnee', to: 'lAnkle', color: '#0000ff' },
+  { from: 'neck', to: 'nose', color: '#ff0000' },
+  { from: 'nose', to: 'rEye', color: '#aa00ff' },
+  { from: 'rEye', to: 'rEar', color: '#ff00ff' },
+  { from: 'nose', to: 'lEye', color: '#ff00aa' },
+  { from: 'lEye', to: 'lEar', color: '#ff0055' },
+];
+
+export const OPENPOSE_JOINT_COLORS: Record<OpenPoseJointName, string> = {
+  nose: '#ff0000',
+  neck: '#ff5500',
+  rShoulder: '#ffaa00',
+  rElbow: '#ffff00',
+  rWrist: '#aaff00',
+  lShoulder: '#55ff00',
+  lElbow: '#00ff00',
+  lWrist: '#00ff55',
+  rHip: '#00ffaa',
+  rKnee: '#00ffff',
+  rAnkle: '#00aaff',
+  lHip: '#0055ff',
+  lKnee: '#0000ff',
+  lAnkle: '#5500ff',
+  rEye: '#aa00ff',
+  lEye: '#ff00ff',
+  rEar: '#ff00aa',
+  lEar: '#ff0055',
+};
+
+/** Helper to construct a complete 18-keypoint pose from core body landmarks with automatic face alignment. */
+function makePose(
+  p: Omit<SkeletonPose, 'rEye' | 'lEye' | 'rEar' | 'lEar'> & {
+    facing?: 'front' | 'right' | 'left';
+  },
+): SkeletonPose {
+  const f = p.facing ?? 'front';
+  const nx = p.nose.x;
+  const ny = p.nose.y;
+  const dx = f === 'right' ? 0.012 : f === 'left' ? -0.012 : 0;
+  return {
+    nose: p.nose,
+    neck: p.neck,
+    rShoulder: p.rShoulder,
+    rElbow: p.rElbow,
+    rWrist: p.rWrist,
+    lShoulder: p.lShoulder,
+    lElbow: p.lElbow,
+    lWrist: p.lWrist,
+    rHip: p.rHip,
+    rKnee: p.rKnee,
+    rAnkle: p.rAnkle,
+    lHip: p.lHip,
+    lKnee: p.lKnee,
+    lAnkle: p.lAnkle,
+    rEye: { x: nx - 0.014 + dx * 0.5, y: ny - 0.016 },
+    lEye: { x: nx + 0.014 + dx * 0.5, y: ny - 0.016 },
+    rEar: { x: nx - 0.028 + dx * 0.2, y: ny - 0.01 },
+    lEar: { x: nx + 0.028 + dx * 0.2, y: ny - 0.01 },
+  };
+}
+
+export const BUILTIN_POSES = {
+  // ---- 1. Lift Drive & Lockout ----
+  'lift-rack': makePose({
+    nose: { x: 0.5, y: 0.29 },
+    neck: { x: 0.5, y: 0.37 },
+    rShoulder: { x: 0.42, y: 0.39 },
+    rElbow: { x: 0.37, y: 0.53 },
+    rWrist: { x: 0.39, y: 0.42 },
+    lShoulder: { x: 0.58, y: 0.39 },
+    lElbow: { x: 0.63, y: 0.53 },
+    lWrist: { x: 0.61, y: 0.42 },
+    rHip: { x: 0.45, y: 0.62 },
+    rKnee: { x: 0.41, y: 0.76 },
+    rAnkle: { x: 0.43, y: 0.91 },
+    lHip: { x: 0.55, y: 0.62 },
+    lKnee: { x: 0.59, y: 0.76 },
+    lAnkle: { x: 0.57, y: 0.91 },
+  }),
+  'lift-lockout': makePose({
+    nose: { x: 0.5, y: 0.26 },
+    neck: { x: 0.5, y: 0.34 },
+    rShoulder: { x: 0.42, y: 0.35 },
+    rElbow: { x: 0.38, y: 0.23 },
+    rWrist: { x: 0.36, y: 0.13 },
+    lShoulder: { x: 0.58, y: 0.35 },
+    lElbow: { x: 0.62, y: 0.23 },
+    lWrist: { x: 0.64, y: 0.13 },
+    rHip: { x: 0.46, y: 0.58 },
+    rKnee: { x: 0.44, y: 0.74 },
+    rAnkle: { x: 0.44, y: 0.91 },
+    lHip: { x: 0.54, y: 0.58 },
+    lKnee: { x: 0.56, y: 0.74 },
+    lAnkle: { x: 0.56, y: 0.91 },
+  }),
+
+  // ---- 2. Bodyweight Tempo Pump (Push-ups, Pull-ups, Squats) ----
+  'pushup-high': makePose({
+    facing: 'right',
+    nose: { x: 0.72, y: 0.49 },
+    neck: { x: 0.65, y: 0.52 },
+    rShoulder: { x: 0.64, y: 0.54 },
+    rElbow: { x: 0.65, y: 0.7 },
+    rWrist: { x: 0.67, y: 0.86 },
+    lShoulder: { x: 0.66, y: 0.56 },
+    lElbow: { x: 0.68, y: 0.71 },
+    lWrist: { x: 0.7, y: 0.86 },
+    rHip: { x: 0.44, y: 0.63 },
+    rKnee: { x: 0.31, y: 0.74 },
+    rAnkle: { x: 0.19, y: 0.85 },
+    lHip: { x: 0.45, y: 0.65 },
+    lKnee: { x: 0.32, y: 0.76 },
+    lAnkle: { x: 0.21, y: 0.86 },
+  }),
+  'pushup-low': makePose({
+    facing: 'right',
+    nose: { x: 0.75, y: 0.71 },
+    neck: { x: 0.68, y: 0.73 },
+    rShoulder: { x: 0.66, y: 0.74 },
+    rElbow: { x: 0.6, y: 0.69 },
+    rWrist: { x: 0.67, y: 0.86 },
+    lShoulder: { x: 0.68, y: 0.76 },
+    lElbow: { x: 0.62, y: 0.72 },
+    lWrist: { x: 0.7, y: 0.86 },
+    rHip: { x: 0.45, y: 0.77 },
+    rKnee: { x: 0.31, y: 0.81 },
+    rAnkle: { x: 0.19, y: 0.86 },
+    lHip: { x: 0.46, y: 0.79 },
+    lKnee: { x: 0.32, y: 0.83 },
+    lAnkle: { x: 0.21, y: 0.87 },
+  }),
+  'pullup-hang': makePose({
+    nose: { x: 0.5, y: 0.36 },
+    neck: { x: 0.5, y: 0.43 },
+    rShoulder: { x: 0.43, y: 0.43 },
+    rElbow: { x: 0.41, y: 0.28 },
+    rWrist: { x: 0.4, y: 0.14 },
+    lShoulder: { x: 0.57, y: 0.43 },
+    lElbow: { x: 0.59, y: 0.28 },
+    lWrist: { x: 0.6, y: 0.14 },
+    rHip: { x: 0.46, y: 0.66 },
+    rKnee: { x: 0.45, y: 0.8 },
+    rAnkle: { x: 0.47, y: 0.93 },
+    lHip: { x: 0.54, y: 0.66 },
+    lKnee: { x: 0.55, y: 0.8 },
+    lAnkle: { x: 0.53, y: 0.93 },
+  }),
+  'pullup-top': makePose({
+    nose: { x: 0.5, y: 0.13 },
+    neck: { x: 0.5, y: 0.21 },
+    rShoulder: { x: 0.42, y: 0.23 },
+    rElbow: { x: 0.35, y: 0.32 },
+    rWrist: { x: 0.4, y: 0.14 },
+    lShoulder: { x: 0.58, y: 0.23 },
+    lElbow: { x: 0.65, y: 0.32 },
+    lWrist: { x: 0.6, y: 0.14 },
+    rHip: { x: 0.46, y: 0.45 },
+    rKnee: { x: 0.44, y: 0.61 },
+    rAnkle: { x: 0.47, y: 0.76 },
+    lHip: { x: 0.54, y: 0.45 },
+    lKnee: { x: 0.56, y: 0.61 },
+    lAnkle: { x: 0.53, y: 0.76 },
+  }),
+  'squat-stand': makePose({
+    nose: { x: 0.5, y: 0.19 },
+    neck: { x: 0.5, y: 0.27 },
+    rShoulder: { x: 0.42, y: 0.29 },
+    rElbow: { x: 0.38, y: 0.44 },
+    rWrist: { x: 0.42, y: 0.55 },
+    lShoulder: { x: 0.58, y: 0.29 },
+    lElbow: { x: 0.62, y: 0.44 },
+    lWrist: { x: 0.58, y: 0.55 },
+    rHip: { x: 0.45, y: 0.53 },
+    rKnee: { x: 0.43, y: 0.72 },
+    rAnkle: { x: 0.43, y: 0.91 },
+    lHip: { x: 0.55, y: 0.53 },
+    lKnee: { x: 0.57, y: 0.72 },
+    lAnkle: { x: 0.57, y: 0.91 },
+  }),
+  'squat-deep': makePose({
+    nose: { x: 0.5, y: 0.38 },
+    neck: { x: 0.5, y: 0.46 },
+    rShoulder: { x: 0.42, y: 0.48 },
+    rElbow: { x: 0.45, y: 0.57 },
+    rWrist: { x: 0.49, y: 0.5 },
+    lShoulder: { x: 0.58, y: 0.48 },
+    lElbow: { x: 0.55, y: 0.57 },
+    lWrist: { x: 0.51, y: 0.5 },
+    rHip: { x: 0.45, y: 0.71 },
+    rKnee: { x: 0.36, y: 0.73 },
+    rAnkle: { x: 0.41, y: 0.91 },
+    lHip: { x: 0.55, y: 0.71 },
+    lKnee: { x: 0.64, y: 0.73 },
+    lAnkle: { x: 0.59, y: 0.91 },
+  }),
+
+  // ---- 3. Cadence Sprint ----
+  'sprint-left': makePose({
+    facing: 'right',
+    nose: { x: 0.55, y: 0.22 },
+    neck: { x: 0.51, y: 0.3 },
+    rShoulder: { x: 0.49, y: 0.32 },
+    rElbow: { x: 0.4, y: 0.44 },
+    rWrist: { x: 0.45, y: 0.52 },
+    lShoulder: { x: 0.54, y: 0.33 },
+    lElbow: { x: 0.63, y: 0.43 },
+    lWrist: { x: 0.67, y: 0.34 },
+    rHip: { x: 0.47, y: 0.54 },
+    rKnee: { x: 0.61, y: 0.65 },
+    rAnkle: { x: 0.55, y: 0.85 },
+    lHip: { x: 0.45, y: 0.55 },
+    lKnee: { x: 0.37, y: 0.73 },
+    lAnkle: { x: 0.27, y: 0.85 },
+  }),
+  'sprint-right': makePose({
+    facing: 'right',
+    nose: { x: 0.55, y: 0.2 },
+    neck: { x: 0.51, y: 0.28 },
+    rShoulder: { x: 0.53, y: 0.31 },
+    rElbow: { x: 0.63, y: 0.42 },
+    rWrist: { x: 0.68, y: 0.33 },
+    lShoulder: { x: 0.48, y: 0.31 },
+    lElbow: { x: 0.39, y: 0.43 },
+    lWrist: { x: 0.44, y: 0.51 },
+    rHip: { x: 0.45, y: 0.53 },
+    rKnee: { x: 0.36, y: 0.72 },
+    rAnkle: { x: 0.26, y: 0.84 },
+    lHip: { x: 0.48, y: 0.53 },
+    lKnee: { x: 0.62, y: 0.64 },
+    lAnkle: { x: 0.57, y: 0.84 },
+  }),
+
+  // ---- 4. Combat Target Pad Combos ----
+  'combat-guard': makePose({
+    facing: 'right',
+    nose: { x: 0.38, y: 0.23 },
+    neck: { x: 0.36, y: 0.31 },
+    rShoulder: { x: 0.32, y: 0.34 },
+    rElbow: { x: 0.37, y: 0.48 },
+    rWrist: { x: 0.44, y: 0.36 },
+    lShoulder: { x: 0.4, y: 0.34 },
+    lElbow: { x: 0.46, y: 0.46 },
+    lWrist: { x: 0.49, y: 0.33 },
+    rHip: { x: 0.33, y: 0.56 },
+    rKnee: { x: 0.29, y: 0.74 },
+    rAnkle: { x: 0.27, y: 0.91 },
+    lHip: { x: 0.4, y: 0.56 },
+    lKnee: { x: 0.45, y: 0.73 },
+    lAnkle: { x: 0.44, y: 0.91 },
+  }),
+  'combat-jab': makePose({
+    facing: 'right',
+    nose: { x: 0.42, y: 0.23 },
+    neck: { x: 0.39, y: 0.31 },
+    rShoulder: { x: 0.34, y: 0.34 },
+    rElbow: { x: 0.38, y: 0.47 },
+    rWrist: { x: 0.44, y: 0.35 },
+    lShoulder: { x: 0.44, y: 0.33 },
+    lElbow: { x: 0.56, y: 0.33 },
+    lWrist: { x: 0.68, y: 0.32 },
+    rHip: { x: 0.35, y: 0.56 },
+    rKnee: { x: 0.3, y: 0.74 },
+    rAnkle: { x: 0.27, y: 0.91 },
+    lHip: { x: 0.43, y: 0.56 },
+    lKnee: { x: 0.49, y: 0.73 },
+    lAnkle: { x: 0.47, y: 0.91 },
+  }),
+  'combat-cross': makePose({
+    facing: 'right',
+    nose: { x: 0.44, y: 0.24 },
+    neck: { x: 0.4, y: 0.32 },
+    rShoulder: { x: 0.43, y: 0.34 },
+    rElbow: { x: 0.57, y: 0.34 },
+    rWrist: { x: 0.71, y: 0.33 },
+    lShoulder: { x: 0.35, y: 0.35 },
+    lElbow: { x: 0.39, y: 0.47 },
+    lWrist: { x: 0.45, y: 0.36 },
+    rHip: { x: 0.36, y: 0.56 },
+    rKnee: { x: 0.32, y: 0.74 },
+    rAnkle: { x: 0.28, y: 0.91 },
+    lHip: { x: 0.44, y: 0.56 },
+    lKnee: { x: 0.5, y: 0.73 },
+    lAnkle: { x: 0.49, y: 0.91 },
+  }),
+  'combat-kick': makePose({
+    facing: 'right',
+    nose: { x: 0.34, y: 0.26 },
+    neck: { x: 0.33, y: 0.34 },
+    rShoulder: { x: 0.29, y: 0.37 },
+    rElbow: { x: 0.26, y: 0.49 },
+    rWrist: { x: 0.33, y: 0.41 },
+    lShoulder: { x: 0.38, y: 0.36 },
+    lElbow: { x: 0.43, y: 0.48 },
+    lWrist: { x: 0.46, y: 0.37 },
+    rHip: { x: 0.34, y: 0.57 },
+    rKnee: { x: 0.33, y: 0.74 },
+    rAnkle: { x: 0.33, y: 0.91 },
+    lHip: { x: 0.4, y: 0.56 },
+    lKnee: { x: 0.55, y: 0.56 },
+    lAnkle: { x: 0.7, y: 0.54 },
+  }),
+
+  // ---- 5. Breath & Centering Flow (Yoga / Mobility) ----
+  'flow-inhale': makePose({
+    nose: { x: 0.5, y: 0.25 },
+    neck: { x: 0.5, y: 0.33 },
+    rShoulder: { x: 0.42, y: 0.35 },
+    rElbow: { x: 0.34, y: 0.26 },
+    rWrist: { x: 0.42, y: 0.14 },
+    lShoulder: { x: 0.58, y: 0.35 },
+    lElbow: { x: 0.66, y: 0.26 },
+    lWrist: { x: 0.58, y: 0.14 },
+    rHip: { x: 0.45, y: 0.62 },
+    rKnee: { x: 0.34, y: 0.77 },
+    rAnkle: { x: 0.46, y: 0.85 },
+    lHip: { x: 0.55, y: 0.62 },
+    lKnee: { x: 0.66, y: 0.77 },
+    lAnkle: { x: 0.54, y: 0.85 },
+  }),
+  'flow-exhale': makePose({
+    nose: { x: 0.5, y: 0.28 },
+    neck: { x: 0.5, y: 0.36 },
+    rShoulder: { x: 0.42, y: 0.38 },
+    rElbow: { x: 0.35, y: 0.52 },
+    rWrist: { x: 0.46, y: 0.48 },
+    lShoulder: { x: 0.58, y: 0.38 },
+    lElbow: { x: 0.65, y: 0.52 },
+    lWrist: { x: 0.54, y: 0.48 },
+    rHip: { x: 0.45, y: 0.63 },
+    rKnee: { x: 0.35, y: 0.78 },
+    rAnkle: { x: 0.46, y: 0.86 },
+    lHip: { x: 0.55, y: 0.63 },
+    lKnee: { x: 0.65, y: 0.78 },
+    lAnkle: { x: 0.54, y: 0.86 },
+  }),
+
+  // ---- 6. Kitchen & Home Activities ----
+  'cook-prep': makePose({
+    facing: 'right',
+    nose: { x: 0.46, y: 0.24 },
+    neck: { x: 0.45, y: 0.33 },
+    rShoulder: { x: 0.38, y: 0.36 },
+    rElbow: { x: 0.37, y: 0.52 },
+    rWrist: { x: 0.47, y: 0.57 },
+    lShoulder: { x: 0.52, y: 0.36 },
+    lElbow: { x: 0.57, y: 0.5 },
+    lWrist: { x: 0.54, y: 0.58 },
+    rHip: { x: 0.42, y: 0.61 },
+    rKnee: { x: 0.41, y: 0.77 },
+    rAnkle: { x: 0.41, y: 0.92 },
+    lHip: { x: 0.51, y: 0.61 },
+    lKnee: { x: 0.52, y: 0.77 },
+    lAnkle: { x: 0.52, y: 0.92 },
+  }),
+  'cook-sear': makePose({
+    facing: 'right',
+    nose: { x: 0.47, y: 0.23 },
+    neck: { x: 0.45, y: 0.32 },
+    rShoulder: { x: 0.38, y: 0.35 },
+    rElbow: { x: 0.36, y: 0.51 },
+    rWrist: { x: 0.46, y: 0.47 },
+    lShoulder: { x: 0.52, y: 0.35 },
+    lElbow: { x: 0.59, y: 0.47 },
+    lWrist: { x: 0.64, y: 0.52 },
+    rHip: { x: 0.42, y: 0.6 },
+    rKnee: { x: 0.41, y: 0.77 },
+    rAnkle: { x: 0.41, y: 0.92 },
+    lHip: { x: 0.51, y: 0.6 },
+    lKnee: { x: 0.53, y: 0.77 },
+    lAnkle: { x: 0.53, y: 0.92 },
+  }),
+  'sink-scrub': makePose({
+    facing: 'right',
+    nose: { x: 0.48, y: 0.26 },
+    neck: { x: 0.46, y: 0.34 },
+    rShoulder: { x: 0.39, y: 0.37 },
+    rElbow: { x: 0.4, y: 0.53 },
+    rWrist: { x: 0.5, y: 0.61 },
+    lShoulder: { x: 0.53, y: 0.37 },
+    lElbow: { x: 0.58, y: 0.52 },
+    lWrist: { x: 0.55, y: 0.62 },
+    rHip: { x: 0.42, y: 0.62 },
+    rKnee: { x: 0.41, y: 0.78 },
+    rAnkle: { x: 0.41, y: 0.92 },
+    lHip: { x: 0.51, y: 0.62 },
+    lKnee: { x: 0.52, y: 0.78 },
+    lAnkle: { x: 0.52, y: 0.92 },
+  }),
+
+  // ---- 7. Everyday Life, Study, Café, Self-Care & Creative Poses ----
+  'sit-cafe-idle': makePose({
+    facing: 'right',
+    nose: { x: 0.43, y: 0.27 },
+    neck: { x: 0.42, y: 0.36 },
+    rShoulder: { x: 0.36, y: 0.39 },
+    rElbow: { x: 0.42, y: 0.53 },
+    rWrist: { x: 0.54, y: 0.56 },
+    lShoulder: { x: 0.48, y: 0.39 },
+    lElbow: { x: 0.54, y: 0.52 },
+    lWrist: { x: 0.61, y: 0.56 },
+    rHip: { x: 0.39, y: 0.63 },
+    rKnee: { x: 0.53, y: 0.65 },
+    rAnkle: { x: 0.53, y: 0.87 },
+    lHip: { x: 0.46, y: 0.63 },
+    lKnee: { x: 0.58, y: 0.65 },
+    lAnkle: { x: 0.58, y: 0.87 },
+  }),
+  'sit-cafe-sip': makePose({
+    facing: 'right',
+    nose: { x: 0.44, y: 0.27 },
+    neck: { x: 0.42, y: 0.36 },
+    rShoulder: { x: 0.36, y: 0.39 },
+    rElbow: { x: 0.44, y: 0.52 },
+    rWrist: { x: 0.56, y: 0.55 },
+    lShoulder: { x: 0.48, y: 0.39 },
+    lElbow: { x: 0.56, y: 0.48 },
+    lWrist: { x: 0.51, y: 0.34 },
+    rHip: { x: 0.39, y: 0.63 },
+    rKnee: { x: 0.53, y: 0.65 },
+    rAnkle: { x: 0.53, y: 0.87 },
+    lHip: { x: 0.46, y: 0.63 },
+    lKnee: { x: 0.58, y: 0.65 },
+    lAnkle: { x: 0.58, y: 0.87 },
+  }),
+  'sit-desk-type': makePose({
+    facing: 'right',
+    nose: { x: 0.45, y: 0.28 },
+    neck: { x: 0.43, y: 0.37 },
+    rShoulder: { x: 0.36, y: 0.39 },
+    rElbow: { x: 0.43, y: 0.53 },
+    rWrist: { x: 0.57, y: 0.54 },
+    lShoulder: { x: 0.49, y: 0.39 },
+    lElbow: { x: 0.55, y: 0.52 },
+    lWrist: { x: 0.64, y: 0.53 },
+    rHip: { x: 0.39, y: 0.63 },
+    rKnee: { x: 0.53, y: 0.65 },
+    rAnkle: { x: 0.52, y: 0.87 },
+    lHip: { x: 0.46, y: 0.63 },
+    lKnee: { x: 0.58, y: 0.65 },
+    lAnkle: { x: 0.57, y: 0.87 },
+  }),
+  'sit-desk-write': makePose({
+    facing: 'right',
+    nose: { x: 0.47, y: 0.3 },
+    neck: { x: 0.44, y: 0.38 },
+    rShoulder: { x: 0.37, y: 0.4 },
+    rElbow: { x: 0.46, y: 0.53 },
+    rWrist: { x: 0.58, y: 0.56 },
+    lShoulder: { x: 0.5, y: 0.4 },
+    lElbow: { x: 0.57, y: 0.51 },
+    lWrist: { x: 0.63, y: 0.56 },
+    rHip: { x: 0.39, y: 0.63 },
+    rKnee: { x: 0.53, y: 0.65 },
+    rAnkle: { x: 0.52, y: 0.87 },
+    lHip: { x: 0.46, y: 0.63 },
+    lKnee: { x: 0.58, y: 0.65 },
+    lAnkle: { x: 0.57, y: 0.87 },
+  }),
+  'sit-couch-relax': makePose({
+    facing: 'right',
+    nose: { x: 0.43, y: 0.32 },
+    neck: { x: 0.41, y: 0.4 },
+    rShoulder: { x: 0.35, y: 0.43 },
+    rElbow: { x: 0.38, y: 0.57 },
+    rWrist: { x: 0.49, y: 0.6 },
+    lShoulder: { x: 0.47, y: 0.43 },
+    lElbow: { x: 0.53, y: 0.56 },
+    lWrist: { x: 0.6, y: 0.58 },
+    rHip: { x: 0.4, y: 0.65 },
+    rKnee: { x: 0.55, y: 0.66 },
+    rAnkle: { x: 0.58, y: 0.87 },
+    lHip: { x: 0.47, y: 0.65 },
+    lKnee: { x: 0.6, y: 0.66 },
+    lAnkle: { x: 0.64, y: 0.87 },
+  }),
+  'sit-couch-lean': makePose({
+    facing: 'right',
+    nose: { x: 0.45, y: 0.31 },
+    neck: { x: 0.42, y: 0.39 },
+    rShoulder: { x: 0.36, y: 0.42 },
+    rElbow: { x: 0.41, y: 0.55 },
+    rWrist: { x: 0.53, y: 0.56 },
+    lShoulder: { x: 0.48, y: 0.42 },
+    lElbow: { x: 0.54, y: 0.52 },
+    lWrist: { x: 0.59, y: 0.45 },
+    rHip: { x: 0.4, y: 0.65 },
+    rKnee: { x: 0.55, y: 0.66 },
+    rAnkle: { x: 0.58, y: 0.87 },
+    lHip: { x: 0.47, y: 0.65 },
+    lKnee: { x: 0.6, y: 0.66 },
+    lAnkle: { x: 0.64, y: 0.87 },
+  }),
+  'sit-meditate-out': makePose({
+    nose: { x: 0.5, y: 0.34 },
+    neck: { x: 0.5, y: 0.42 },
+    rShoulder: { x: 0.42, y: 0.44 },
+    rElbow: { x: 0.37, y: 0.58 },
+    rWrist: { x: 0.38, y: 0.68 },
+    lShoulder: { x: 0.58, y: 0.44 },
+    lElbow: { x: 0.63, y: 0.58 },
+    lWrist: { x: 0.62, y: 0.68 },
+    rHip: { x: 0.45, y: 0.68 },
+    rKnee: { x: 0.33, y: 0.76 },
+    rAnkle: { x: 0.48, y: 0.8 },
+    lHip: { x: 0.55, y: 0.68 },
+    lKnee: { x: 0.67, y: 0.76 },
+    lAnkle: { x: 0.52, y: 0.8 },
+  }),
+  'sit-meditate-in': makePose({
+    nose: { x: 0.5, y: 0.32 },
+    neck: { x: 0.5, y: 0.4 },
+    rShoulder: { x: 0.42, y: 0.42 },
+    rElbow: { x: 0.36, y: 0.55 },
+    rWrist: { x: 0.45, y: 0.53 },
+    lShoulder: { x: 0.58, y: 0.42 },
+    lElbow: { x: 0.64, y: 0.55 },
+    lWrist: { x: 0.55, y: 0.53 },
+    rHip: { x: 0.45, y: 0.68 },
+    rKnee: { x: 0.33, y: 0.76 },
+    rAnkle: { x: 0.48, y: 0.8 },
+    lHip: { x: 0.55, y: 0.68 },
+    lKnee: { x: 0.67, y: 0.76 },
+    lAnkle: { x: 0.52, y: 0.8 },
+  }),
+  'stand-shower-wash': makePose({
+    nose: { x: 0.5, y: 0.25 },
+    neck: { x: 0.5, y: 0.33 },
+    rShoulder: { x: 0.42, y: 0.36 },
+    rElbow: { x: 0.36, y: 0.42 },
+    rWrist: { x: 0.44, y: 0.25 },
+    lShoulder: { x: 0.58, y: 0.36 },
+    lElbow: { x: 0.64, y: 0.42 },
+    lWrist: { x: 0.56, y: 0.25 },
+    rHip: { x: 0.46, y: 0.61 },
+    rKnee: { x: 0.45, y: 0.76 },
+    rAnkle: { x: 0.45, y: 0.91 },
+    lHip: { x: 0.54, y: 0.61 },
+    lKnee: { x: 0.55, y: 0.76 },
+    lAnkle: { x: 0.55, y: 0.91 },
+  }),
+  'stand-shower-rinse': makePose({
+    nose: { x: 0.5, y: 0.24 },
+    neck: { x: 0.5, y: 0.32 },
+    rShoulder: { x: 0.42, y: 0.35 },
+    rElbow: { x: 0.38, y: 0.49 },
+    rWrist: { x: 0.44, y: 0.44 },
+    lShoulder: { x: 0.58, y: 0.35 },
+    lElbow: { x: 0.62, y: 0.49 },
+    lWrist: { x: 0.56, y: 0.44 },
+    rHip: { x: 0.46, y: 0.61 },
+    rKnee: { x: 0.45, y: 0.76 },
+    rAnkle: { x: 0.45, y: 0.91 },
+    lHip: { x: 0.54, y: 0.61 },
+    lKnee: { x: 0.55, y: 0.76 },
+    lAnkle: { x: 0.55, y: 0.91 },
+  }),
+  'stand-barista-pour': makePose({
+    facing: 'right',
+    nose: { x: 0.46, y: 0.24 },
+    neck: { x: 0.45, y: 0.33 },
+    rShoulder: { x: 0.38, y: 0.36 },
+    rElbow: { x: 0.42, y: 0.49 },
+    rWrist: { x: 0.56, y: 0.44 },
+    lShoulder: { x: 0.52, y: 0.36 },
+    lElbow: { x: 0.58, y: 0.49 },
+    lWrist: { x: 0.64, y: 0.52 },
+    rHip: { x: 0.42, y: 0.61 },
+    rKnee: { x: 0.42, y: 0.77 },
+    rAnkle: { x: 0.42, y: 0.92 },
+    lHip: { x: 0.51, y: 0.61 },
+    lKnee: { x: 0.52, y: 0.77 },
+    lAnkle: { x: 0.52, y: 0.92 },
+  }),
+  'stand-fold-laundry': makePose({
+    facing: 'right',
+    nose: { x: 0.47, y: 0.25 },
+    neck: { x: 0.46, y: 0.34 },
+    rShoulder: { x: 0.39, y: 0.37 },
+    rElbow: { x: 0.44, y: 0.5 },
+    rWrist: { x: 0.55, y: 0.53 },
+    lShoulder: { x: 0.53, y: 0.37 },
+    lElbow: { x: 0.59, y: 0.49 },
+    lWrist: { x: 0.63, y: 0.54 },
+    rHip: { x: 0.42, y: 0.61 },
+    rKnee: { x: 0.42, y: 0.77 },
+    rAnkle: { x: 0.42, y: 0.92 },
+    lHip: { x: 0.51, y: 0.61 },
+    lKnee: { x: 0.52, y: 0.77 },
+    lAnkle: { x: 0.52, y: 0.92 },
+  }),
+  'stand-paint-stroke': makePose({
+    facing: 'right',
+    nose: { x: 0.46, y: 0.24 },
+    neck: { x: 0.45, y: 0.33 },
+    rShoulder: { x: 0.38, y: 0.36 },
+    rElbow: { x: 0.4, y: 0.5 },
+    rWrist: { x: 0.48, y: 0.49 },
+    lShoulder: { x: 0.52, y: 0.36 },
+    lElbow: { x: 0.61, y: 0.42 },
+    lWrist: { x: 0.68, y: 0.33 },
+    rHip: { x: 0.42, y: 0.61 },
+    rKnee: { x: 0.41, y: 0.77 },
+    rAnkle: { x: 0.41, y: 0.92 },
+    lHip: { x: 0.51, y: 0.61 },
+    lKnee: { x: 0.53, y: 0.77 },
+    lAnkle: { x: 0.54, y: 0.92 },
+  }),
+} as const satisfies Record<string, SkeletonPose>;
+
+export type PoseId = keyof typeof BUILTIN_POSES;
+
+export const POSE_CATALOG: readonly PoseCatalogEntry[] = [
+  {
+    id: 'pose.lift-lockout',
+    label: 'Barbell Press & Lockout',
+    category: 'workout',
+    poseKey: 'lift-lockout',
+    promptSubject: 'athletic character locking out a barbell overhead in a gym squat rack, full body action pose',
+    backdropHint: 'warm gym lighting',
+  },
+  {
+    id: 'pose.pushup-drive',
+    label: 'Push-Up Drive',
+    category: 'workout',
+    poseKey: 'pushup-high',
+    promptSubject: 'character performing a crisp push-up on an exercise mat, athletic side profile full body pose',
+    backdropHint: 'clean workout mat',
+  },
+  {
+    id: 'pose.pullup-top',
+    label: 'Pull-Up Peak',
+    category: 'workout',
+    poseKey: 'pullup-top',
+    promptSubject: 'character pulling chin above a pull-up bar with strong back and arm form, full body action pose',
+    backdropHint: 'gym rig bar',
+  },
+  {
+    id: 'pose.squat-deep',
+    label: 'Deep Squat Form',
+    category: 'workout',
+    poseKey: 'squat-deep',
+    promptSubject: 'character in a balanced deep athletic squat with steady core and knees aligned, full body pose',
+    backdropHint: 'studio floor',
+  },
+  {
+    id: 'pose.sprint-stride',
+    label: 'Cadence Sprint Stride',
+    category: 'cardio',
+    poseKey: 'sprint-left',
+    promptSubject: 'character mid-sprint stride in athletic running gear with dynamic forward momentum, full body pose',
+    backdropHint: 'running lane motion',
+  },
+  {
+    id: 'pose.combat-cross',
+    label: 'Boxing Cross Strike',
+    category: 'combat',
+    poseKey: 'combat-cross',
+    promptSubject: 'martial artist throwing a crisp straight cross punch toward a heavy bag with gloves, full body pose',
+    backdropHint: 'warm wooden dojo',
+  },
+  {
+    id: 'pose.combat-kick',
+    label: 'High Martial Kick',
+    category: 'combat',
+    poseKey: 'combat-kick',
+    promptSubject: 'martial artist executing a clean roundhouse kick in training attire, full body action pose',
+    backdropHint: 'dojo tatami mat',
+  },
+  {
+    id: 'pose.flow-yoga',
+    label: 'Yoga Breath & Centering',
+    category: 'mobility',
+    poseKey: 'flow-inhale',
+    promptSubject: 'character seated cross-legged in a serene yoga inhale pose raising arms overhead, full body pose',
+    backdropHint: 'calm sunlit studio',
+  },
+  {
+    id: 'pose.cook-sear',
+    label: 'Home Chef Skillet Toss',
+    category: 'kitchen',
+    poseKey: 'cook-sear',
+    promptSubject: 'home cook wearing an apron tossing sizzling ingredients in a skillet over a warm stove, three-quarter pose',
+    backdropHint: 'cozy kitchen counter',
+  },
+  {
+    id: 'pose.sink-scrub',
+    label: 'Kitchen Dishwashing',
+    category: 'kitchen',
+    poseKey: 'sink-scrub',
+    promptSubject: 'character with rolled sleeves washing ceramic dishes in a warm soapy kitchen sink, three-quarter pose',
+    backdropHint: 'bright kitchen sink',
+  },
+];
+
+/** Smoothly interpolate between two 18-keypoint skeletons (`t` clamped to 0..1). */
+export function interpolatePose(a: SkeletonPose, b: SkeletonPose, t: number, ease: 'linear' | 'smooth' = 'smooth'): SkeletonPose {
+  const raw = Math.max(0, Math.min(1, t));
+  const k = ease === 'smooth' ? raw * raw * (3 - 2 * raw) : raw;
+  const out = {} as SkeletonPose;
+  for (const joint of Object.keys(a) as OpenPoseJointName[]) {
+    out[joint] = {
+      x: a[joint].x + (b[joint].x - a[joint].x) * k,
+      y: a[joint].y + (b[joint].y - a[joint].y) * k,
+    };
+  }
+  return out;
+}
+
+/** Build an exact OpenPose color-coded 18-keypoint skeleton SVG string on pure black (#000) background. */
+export function openPoseSvgString(pose: SkeletonPose, width = 512, height = 512): string {
+  const strokeW = Math.max(4, Math.round(Math.min(width, height) * 0.018));
+  const dotR = Math.max(4, Math.round(Math.min(width, height) * 0.014));
+  const bones = OPENPOSE_BONES.map(({ from, to, color }) => {
+    const a = pose[from];
+    const b = pose[to];
+    return `<line x1="${(a.x * width).toFixed(1)}" y1="${(a.y * height).toFixed(1)}" x2="${(b.x * width).toFixed(1)}" y2="${(b.y * height).toFixed(1)}" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round" opacity="0.92"/>`;
+  }).join('');
+  const joints = (Object.keys(pose) as OpenPoseJointName[])
+    .map((k) => {
+      const pt = pose[k];
+      return `<circle cx="${(pt.x * width).toFixed(1)}" cy="${(pt.y * height).toFixed(1)}" r="${dotR}" fill="${OPENPOSE_JOINT_COLORS[k]}"/>`;
+    })
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#000000"/>${bones}${joints}</svg>`;
+}
+
+/** Data URL of an OpenPose skeleton template SVG (works identically in Node, tests & browsers). */
+export function openPoseSvgDataUrl(pose: SkeletonPose, width = 512, height = 512): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(openPoseSvgString(pose, width, height))}`;
+}
+
+/** Browser helper: rasterize any 18-keypoint OpenPose skeleton into an exact ControlNet-ready PNG data URL. */
+export async function renderOpenPosePng(pose: SkeletonPose, width = 512, height = 512): Promise<string> {
+  if (typeof document === 'undefined') return openPoseSvgDataUrl(pose, width, height);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return openPoseSvgDataUrl(pose, width, height);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, width, height);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(4, Math.round(Math.min(width, height) * 0.018));
+  for (const { from, to, color } of OPENPOSE_BONES) {
+    const a = pose[from];
+    const b = pose[to];
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.92;
+    ctx.beginPath();
+    ctx.moveTo(a.x * width, a.y * height);
+    ctx.lineTo(b.x * width, b.y * height);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  const r = Math.max(4, Math.round(Math.min(width, height) * 0.014));
+  for (const k of Object.keys(pose) as OpenPoseJointName[]) {
+    const pt = pose[k];
+    ctx.fillStyle = OPENPOSE_JOINT_COLORS[k];
+    ctx.beginPath();
+    ctx.arc(pt.x * width, pt.y * height, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return canvas.toDataURL('image/png');
+}
+
+const VALID_HAIR_STYLES = new Set<HairStyleKind>(['short', 'side-part', 'bob', 'wavy', 'long', 'curly', 'bun', 'braids', 'buzz']);
+
+function toScale(pct: string | undefined, lo: number, hi: number, fallback = 1): number {
+  const n = Number(clampPct(pct, Math.round(lo * 100), Math.round(hi * 100), Math.round(fallback * 100))) / 100;
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function mapFacialHairToVisual(fh?: string): string {
+  if (fh === 'full') return 'beard';
+  if (fh === 'light') return 'stubble';
+  if (fh === 'none' || !fh) return 'none';
+  return fh;
+}
+
+function mapChestToVisual(chest?: string): string {
+  if (chest === 'bound-compressed') return 'bound';
+  if (chest === 'post-top-surgery') return 'post-top';
+  if (chest === 'flat' || chest === 'subtle' || chest === 'developed' || chest === 'bound' || chest === 'post-top') return chest;
+  return 'flat';
+}
+
+/** Build a full-body RigPalette directly from a CharacterVisualSpec (works standalone in Character Studio or live in-game). */
+export function rigPaletteFromVisualSpec(
+  specInput: Partial<CharacterVisualSpec>,
+  opts: {
+    actorId?: Id;
+    displayName?: string;
+    pronouns?: string;
+    bodyFrame?: string;
+    chestTrait?: string;
+    facialHair?: string;
+    dressState?: 'clothed' | 'basewear' | string;
+    context?: RigContext;
+    strengthSkill?: number;
+    expression?: ActorExpression;
+    headphones?: boolean;
+    bandage?: boolean;
+    sweat?: boolean;
+    flowAura?: boolean;
+    game?: Game | null;
+  } = {},
+): RigPalette {
+  const base = visualSpecFromCharacter({
+    id: String(opts.actorId ?? 'player'),
+    name: opts.displayName,
+    pronouns: opts.pronouns,
+    flags: { visualLook: specInput },
+  });
+  const spec: CharacterVisualSpec = { ...base, ...specInput };
+  const pal = resolveVisualPalette(spec);
+
+  let heightScale = toScale(spec.heightPct, 0.88, 1.12, 1);
+  let buildScale = toScale(spec.buildPct, 0.84, 1.18, 1);
+  let shoulderScale = toScale(spec.shoulderPct, 0.85, 1.18, 1);
+  let hipScale = toScale(spec.hipPct, 0.85, 1.2, 1);
+
+  if (opts.bodyFrame === 'feminine' && specInput.hipPct === undefined) {
+    hipScale = Math.max(hipScale, 1.08);
+  } else if (opts.bodyFrame === 'masculine' && specInput.shoulderPct === undefined) {
+    shoulderScale = Math.max(shoulderScale, 1.07);
+  }
+  if ((opts.strengthSkill ?? 0) >= 40) {
+    shoulderScale = Math.min(1.18, shoulderScale + 0.04);
+  }
+
+  const hairStyle: HairStyleKind = VALID_HAIR_STYLES.has(spec.hairStyle as HairStyleKind) ? (spec.hairStyle as HairStyleKind) : 'short';
+  const facialHair =
+    specInput.facialHair && specInput.facialHair !== 'none'
+      ? specInput.facialHair
+      : opts.facialHair && opts.facialHair !== 'none'
+        ? mapFacialHairToVisual(opts.facialHair)
+        : spec.facialHair;
+  const chestStyle = specInput.chestStyle
+    ? mapChestToVisual(specInput.chestStyle)
+    : opts.chestTrait
+      ? mapChestToVisual(opts.chestTrait)
+      : mapChestToVisual(spec.chestStyle);
+
+  const rawAge = opts.game && opts.actorId ? opts.game.world.characters[opts.actorId]?.age : undefined;
+  const isAdult = rawAge === undefined ? true : rawAge >= ADULT_AGE;
+  const allowAdult = isAdult && isAdultHooksAllowed(rawAge);
+  const requestedDress = opts.dressState || 'clothed';
+  const dressState = requestedDress === 'uncensored' && !allowAdult ? 'basewear' : requestedDress;
+  const glassesStyle = spec.glasses || 'none';
+  const context = opts.context ?? 'casual';
+
+  const actorBase = {
+    skin: pal.skin,
+    skinShade: pal.skinShade,
+    hair: pal.hair,
+    hairHighlight: pal.hairHighlight,
+    actorId: opts.actorId,
+    displayName: opts.displayName ?? 'You',
+    pronouns: opts.pronouns,
+    hairStyle,
+    eyeColor: pal.eyeColor,
+    heightScale,
+    buildScale,
+    shoulderScale,
+    hipScale,
+    chestStyle,
+    facialHair,
+    glassesStyle,
+    glasses: glassesStyle !== 'none',
+    earrings: spec.earrings || 'none',
+    freckles: spec.freckles === 'light',
+    topStyle: spec.topStyle || 'tee',
+    bottomStyle: spec.bottomStyle || 'jeans',
+    bottomShade: pal.bottomShade,
+    shoeStyle: spec.shoeStyle || 'sneakers',
+    dressState,
+    expression:
+      opts.expression ??
+      (spec.expression === 'smirk' ? 'happy' : spec.expression === 'warm' ? 'happy' : spec.expression === 'focused' ? 'focused' : 'calm'),
+    headphones: !!opts.headphones,
+    bandage: !!opts.bandage,
+    sweat: !!opts.sweat,
+    flowAura: !!opts.flowAura,
+  };
+
+  const activeHooks = rigBodyLayerHooksOf({ includeAdult: allowAdult });
+  const customBodyLayers = activeHooks.length
+    ? activeHooks.flatMap((h) => h.resolveLayers({ game: opts.game, who: opts.actorId, spec, dressState, context }))
+    : undefined;
+
+  if (dressState === 'basewear' || dressState === 'uncensored') {
+    return {
+      ...actorBase,
+      top: dressState === 'uncensored' ? pal.skinShade : '#334155',
+      topAccent: dressState === 'uncensored' ? pal.skinShade : '#475569',
+      topStyle: 'tank',
+      bottom: dressState === 'uncensored' ? pal.skinShade : '#1e293b',
+      bottomShade: dressState === 'uncensored' ? pal.skinShade : '#0f172a',
+      bottomStyle: 'shorts',
+      shoes: pal.skinShade,
+      shoeStyle: 'sandals',
+      aura: '#38bdf8',
+      outfitKind: 'athletic',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
+
+  if (context === 'dojo') {
+    return {
+      ...actorBase,
+      top: '#f1f5f9',
+      topAccent: '#ef4444',
+      topStyle: 'jacket',
+      bottom: '#e2e8f0',
+      bottomShade: '#cbd5e1',
+      bottomStyle: 'jeans',
+      shoes: '#cbd5e1',
+      aura: '#f87171',
+      outfitKind: 'dojo',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
+  if (context === 'kitchen') {
+    return {
+      ...actorBase,
+      top: pal.top,
+      topAccent: '#fef3c7',
+      bottom: pal.bottom,
+      shoes: pal.shoes,
+      aura: '#fbbf24',
+      outfitKind: 'kitchen',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
+  if (context === 'barista') {
+    return {
+      ...actorBase,
+      top: pal.top,
+      topAccent: '#f59e0b',
+      bottom: pal.bottom,
+      shoes: pal.shoes,
+      aura: '#f59e0b',
+      outfitKind: 'barista',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
+  if (context === 'work') {
+    return {
+      ...actorBase,
+      top: '#334155',
+      topAccent: '#38bdf8',
+      topStyle: 'button-up',
+      bottom: '#1e293b',
+      bottomShade: '#0f172a',
+      shoes: '#0f172a',
+      aura: '#38bdf8',
+      outfitKind: 'work',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
+  if (context === 'workout') {
+    return {
+      ...actorBase,
+      top: pal.top,
+      topAccent: pal.topAccent,
+      topStyle: spec.topStyle === 'dress' || spec.topStyle === 'jacket' || spec.topStyle === 'button-up' ? 'tank' : spec.topStyle || 'tank',
+      bottom: '#1e293b',
+      bottomShade: '#0f172a',
+      bottomStyle: spec.bottomStyle === 'skirt' || spec.bottomStyle === 'jeans' ? 'joggers' : spec.bottomStyle || 'shorts',
+      shoes: pal.shoes,
+      shoeStyle: 'sneakers',
+      aura: '#4ade80',
+      outfitKind: 'athletic',
+      ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+    };
+  }
+  return {
+    ...actorBase,
+    top: pal.top,
+    topAccent: pal.topAccent,
+    bottom: pal.bottom,
+    shoes: pal.shoes,
+    aura: context === 'selfcare' ? '#c084fc' : context === 'social' ? '#f472b6' : '#38bdf8',
+    outfitKind: 'casual',
+    ...(customBodyLayers?.length ? { customBodyLayers } : {}),
+  };
+}
+
+/** Derive a cohesive character skin/hair/body/outfit/expression actor model for the player OR any NPC. */
+export function characterRigPaletteOf(game: Game | null | undefined, who?: Id, context?: RigContext): RigPalette {
+  const targetId = who ?? game?.player.id;
+  const c = game && targetId ? game.world.characters[targetId] : game?.player;
+  const spec = visualSpecFromCharacter({
+    id: String(c?.id ?? targetId ?? 'player'),
+    name: c?.name,
+    pronouns: c?.pronouns,
+    traits: c?.traits,
+    flags: c?.flags,
+  });
+
+  const idAnat = game && c ? identityAnatomyOf(game, c.id) : null;
+  const strength = game && c ? (game.stat(c.id, 'skill.strength') ?? 0) : 0;
+
+  let expression: ActorExpression = 'calm';
+  let headphones = false;
+  let bandage = false;
+  let sweat = false;
+  let flowAura = false;
+
+  if (game && c) {
+    const energy = game.stat(c.id, 'need.energy') ?? 70;
+    const fun = game.stat(c.id, 'need.fun') ?? 65;
+    const conds = Object.entries(c.conditions ?? {})
+      .filter(([, until]) => until > game.world.time)
+      .map(([id]) => id);
+    const hasFlow = conds.some((id) => /flow|hyperfocus|euphoria|inspired|endorphin/.test(id));
+    const hasPain = conds.some((id) => /sore|injur|sprain|ache|pain|bruise/.test(id));
+    const hasStress = conds.some((id) => /stress|anxi|overstim|meltdown|burnout/.test(id));
+    const neuro = mindStateOf(game, c.id);
+    const chronic = chronicHealthReport(game, c.id).filter((x) => x.active);
+
+    flowAura = hasFlow || (neuro.flowUntil !== undefined && neuro.flowUntil > game.world.time);
+    bandage = hasPain;
+    sweat = energy < 28 || context === 'workout' || context === 'dojo';
+    headphones =
+      neuro.sensoryLoad >= 65 ||
+      (chronic.some((x) => x.def.id === 'autism') && (context === 'study' || context === 'work' || context === 'selfcare'));
+
+    if (energy < 25) expression = 'tired';
+    else if (hasStress) expression = 'strained';
+    else if (hasFlow || fun >= 72) expression = 'happy';
+    else if (context === 'study' || context === 'work' || context === 'barista' || context === 'workout') expression = 'focused';
+    else if (context === 'social') expression = 'blush';
+  }
+
+  const venue = game && c ? placeVenueKind(game.world.places[c.location], c.id) : null;
+  const effectiveCtx: RigContext = context === 'dojo' || venue === 'dojo' ? 'dojo' : (context ?? 'casual');
+
+  return rigPaletteFromVisualSpec(spec, {
+    actorId: c?.id,
+    displayName: game && c ? game.displayName(game.player.id, c.id) : 'You',
+    pronouns: idAnat?.pronounDisplay,
+    bodyFrame: idAnat?.bodyFrame,
+    chestTrait: idAnat?.chestTrait,
+    facialHair: idAnat?.facialHair,
+    dressState: (c?.flags?.dressState as string) || 'clothed',
+    context: effectiveCtx,
+    strengthSkill: strength,
+    expression,
+    headphones,
+    bandage,
+    sweat,
+    flowAura,
+    game,
+  });
+}

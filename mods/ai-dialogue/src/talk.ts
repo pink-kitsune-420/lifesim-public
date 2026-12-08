@@ -7,7 +7,6 @@ import {
   fill,
   fmtClock,
   money,
-  freshPick,
   SLOTS,
   type ActionCtx,
   type ActionDef,
@@ -59,6 +58,7 @@ import { registerTalkLines } from './talk-lines';
 import { renderTalkPanel } from './talk-panel';
 export { speakerLabel } from './talk-panel';
 import { budgetFor, buildSceneCard, DIRECTOR_PREFIX } from './card';
+import { introSuggestionsForVoice, playerVoiceProfileOf, reactiveSuggestionsFor, voicedQuickReplyFor } from './player-voice';
 
 // ---- state --------------------------------------------------------------------------------------
 
@@ -100,6 +100,8 @@ export interface Talk {
   with: Id;
   /** Who opened it: absent means the player; the other person when they came over (T-902). */
   by?: Id;
+  /** Approach reason when they came over ('stranger', 'friend', 'hello', 'want', 'visit'). */
+  reason?: string;
   place: Id;
   started: number;
   last: number;
@@ -240,7 +242,7 @@ export const REPLY_FORMAT = `Reply format (JSON):
 - "wish": if your line says your character would like to do something with the player that is not on that list, a few words for it (for example "see a film together"); otherwise "".
 
 When the last message asks for suggestions instead, don't reply in character. Write JSON with:
-- "suggest": three short things (at most eight words each) the player might say next, in the player's own voice (first person, to your character). Make them different from each other.
+- "suggest": three short things (at most eight words each) the player might say next, in the player's own speaking voice (first person, to your character; if you just introduced yourself to a stranger, suggest natural replies where the player introduces themselves by name). Make them different from each other.
 - "suggest_as": the intent of each of those three, in order (one of ${SUGGEST_INTENTS.join(', ')}).`;
 
 export const REPLY_SCHEMA: JsonSchema = {
@@ -485,11 +487,27 @@ async function suggestFor(ctx: ActionCtx): Promise<Json | undefined> {
   const g = ctx.game;
   const npc = ctx.target!.id;
   const player = ctx.actor.id;
+  const talk = activeTalk(g);
+  const pChar = g.char(player);
+  const voice = playerVoiceProfileOf(g, player);
+  const hasCustomVoice =
+    voice.selectedStyle !== 'auto' ||
+    Boolean(voice.customNote) ||
+    pChar.traits.length > 0 ||
+    (Array.isArray(pChar.flags.quirks) && (pChar.flags.quirks as unknown[]).length > 0);
+  const isFirstStrangerTurn = talk?.reason === 'stranger' && !talk.lines.some((l) => l.by === player);
+  const extra: string[] = [];
+  if (hasCustomVoice) extra.push(`Write suggestions in ${voice.speakerName}'s voice: ${voice.promptHint}.`);
+  if (isFirstStrangerTurn)
+    extra.push(
+      `${voice.speakerName} just heard your name and is replying for the first time — offer three varied first-person ways ${voice.speakerName} might introduce themselves.`,
+    );
+  const promptNote = extra.length ? `${SUGGEST_NOW} ${extra.join(' ')}` : SUGGEST_NOW;
   const turn = turnDeadline();
   const r = await turn
     .race(
       provider.complete({
-        messages: buildMessages(g, npc, player, null, SUGGEST_NOW),
+        messages: buildMessages(g, npc, player, null, promptNote),
         schema: SUGGEST_SCHEMA,
         schemaName: 'suggest',
         maxTokens: 160,
@@ -554,17 +572,27 @@ function greetingKey(game: Game, npc: Id, player: Id): string {
 }
 
 export function writtenSuggestions(game: Game, npc: Id, player: Id): Suggestion[] {
-  if (!activeTalk(game)?.lines.some((line) => line.by === player)) {
-    const visit = visitAt(game);
+  const talk = activeTalk(game);
+  if (!talk?.lines.some((line) => line.by === player)) {
+    if (talk?.reason === 'stranger') return introSuggestionsForVoice(game, npc, player, true);
+    const sketch = sketchOpening(game, npc, player);
+    if (sketch) return reactiveSuggestionsFor(game, npc, player, { sceneHook: sketch[0] });
     const memory = visitMemory(game, npc, player);
-    const opening = sketchOpening(game, npc, player) ?? (memory ? [memory.callback, dayQuestion] : visit ? [visit.question, dayQuestion] : undefined);
-    if (opening) return opening.map((text) => ({ text, intent: guessIntent(text) }));
+    if (memory) {
+      const rest = reactiveSuggestionsFor(game, npc, player)
+        .filter((s) => s.text !== memory.callback)
+        .slice(0, 2);
+      return [{ text: memory.callback, intent: guessIntent(memory.callback) }, ...rest];
+    }
+    const visit = visitAt(game);
+    if (visit) {
+      const rest = reactiveSuggestionsFor(game, npc, player)
+        .filter((s) => s.text !== visit.question)
+        .slice(0, 2);
+      return [{ text: visit.question, intent: guessIntent(visit.question) }, ...rest];
+    }
   }
-  const v = vars(game, npc);
-  const pool: Intent[] = ['ask', 'chat', 'joke'];
-  if (game.axis(npc, player, AXES.tension) > 0) pool[2] = 'apologize';
-  else if (game.derived(npc, 'mood') < 45) pool[2] = 'comfort';
-  return pool.map((intent) => ({ intent, text: game.text(`talk.suggest.${intent}`, v) }));
+  return reactiveSuggestionsFor(game, npc, player);
 }
 
 function writtenReply(game: Game, npc: Id, intent: Intent, outcome: Outcome): string {
@@ -804,12 +832,13 @@ export function registerSharedActivity(
 }
 
 export function registerTalk(api: ModApi): void {
-  api.event<{ with: Id; place: Id; by?: Id }>({
+  api.event<{ with: Id; place: Id; by?: Id; reason?: string }>({
     id: 'talk.start',
     reduce(world, d) {
       world.flags.talk = {
         with: d.with,
         ...(d.by ? { by: d.by } : {}),
+        ...(d.reason ? { reason: d.reason } : {}),
         place: d.place,
         started: world.time,
         last: world.time,
@@ -879,7 +908,7 @@ export function registerTalk(api: ModApi): void {
     description: 'Open a conversation: say what you like.',
     target: 'character',
     visible: (ctx) => npcHere(ctx) && ctx.actor.isPlayer === true && !activeTalk(ctx.game),
-    minutes: 1,
+    minutes: 0,
     prepare: async (ctx) =>
       newTableVisit(ctx.game, ctx.target!.id, ctx.actor.id)
         ? undefined
@@ -935,11 +964,17 @@ export function registerTalk(api: ModApi): void {
     },
   });
 
+  /** ~20s per spoken line: the clock advances 1 min on every 3rd player exchange. */
+  const talkTurnMinutes = (ctx: ActionCtx): number => {
+    const spoken = activeTalk(ctx.game)?.lines.filter((l) => l.by === ctx.actor.id).length ?? 0;
+    return (spoken + 1) % 3 === 0 ? 1 : 0;
+  };
+
   const replyAction = (def: Omit<ActionDef, 'category' | 'target' | 'listed' | 'minutes'> & { minutes?: ActionDef['minutes'] }): ActionDef => ({
     category: 'Talk',
     target: 'character',
     listed: false,
-    minutes: 2,
+    minutes: talkTurnMinutes,
     ...def,
   });
 
@@ -1156,7 +1191,7 @@ export function registerTalk(api: ModApi): void {
     replyAction({
       id: 'talk.leave',
       label: 'Leave',
-      minutes: 1,
+      minutes: 0,
       visible: inTalkWith,
       prepare: (ctx) => voice(ctx, lineFor(ctx, 'leave'), 'The player is leaving. Say goodbye in one short line.'),
       perform(ctx) {
@@ -1238,13 +1273,7 @@ function spokenOption(ctx: ActionCtx, key: string, intent: Intent, description: 
 function lineFor(ctx: ActionCtx, intent: Intent): string {
   const data = ctx.variant?.data as { text?: string } | undefined;
   if (typeof data?.text === 'string') return data.text;
-  return stableText(ctx.game, `talk.player.${intent}`, vars(ctx.game, ctx.target!.id), activeTalk(ctx.game)?.lines.length ?? 0);
-}
-
-/** The same line for the label and the turn (no dice), skipping lines said in the last two days while others remain. */
-function stableText(game: Game, id: string, v: Record<string, string>, salt: number): string {
-  const variants = game.content.texts.get(id)?.variants ?? [];
-  return variants.length ? freshPick(variants, v, game.recentLines(), (salt % variants.length) / variants.length) : `[missing text: ${id}]`;
+  return voicedQuickReplyFor(ctx.game, ctx.target!.id, intent, ctx.actor.id);
 }
 
 function intentFor(ctx: ActionCtx): Intent {

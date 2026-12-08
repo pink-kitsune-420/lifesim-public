@@ -3,7 +3,16 @@
 // `excusedUntil` flag, and the skateboard fall by transport's `scraped` condition.
 
 import { hm, minuteOfDay, MINUTES_PER_DAY, Rng, type Game, type Id, type Json, type ModDefinition } from '@lifesim/engine';
-import type { TravelMode } from '@lifesim/mod-core-life';
+import {
+  bodyConditioningPerks,
+  chronicHealthReport,
+  immuneRiskMultiplier,
+  performGpBloodwork,
+  performGpCheckup,
+  performSpecialistConsult,
+  summarizeChronicForClinic,
+  type TravelMode,
+} from '@lifesim/mod-core-life';
 import { getJob, jobsRegistry } from '@lifesim/mod-work';
 import { phoneCall, phonePost } from '@lifesim/mod-phone';
 
@@ -217,7 +226,8 @@ export const health: ModDefinition = {
     api.on('condition.add', (ev, game) => {
       if (ev.data.id !== 'scraped' || ailmentOf(game, ev.data.who as Id, 'sprain')) return;
       const who = ev.data.who as Id;
-      if (roll(game, `fall:${who}`) >= FALL_SPRAIN) return;
+      const sprainChance = FALL_SPRAIN * bodyConditioningPerks(game, who).sprainRiskMult;
+      if (roll(game, `fall:${who}`) >= sprainChance) return;
       const r = roll(game, `fall-sev:${who}`);
       infect(game, who, 'sprain', { sev: r < 0.6 ? 1 : r < 0.9 ? 2 : 3, cause: 'Fell and sprained my ankle' });
     });
@@ -278,7 +288,8 @@ export const health: ModDefinition = {
             if (!p) continue;
             for (const other of here) {
               if (other === src || ailmentOf(game, other, 'flu')) continue;
-              if (roll(game, `spread:${src}:${other}`) < p)
+              const adjP = p * (game.char(other).isPlayer ? immuneRiskMultiplier(game, other) : 1);
+              if (roll(game, `spread:${src}:${other}`) < adjP)
                 infect(game, other, 'flu', { sev: roll(game, `sev:${other}`) < 0.25 ? 2 : 1, from: src, at: place });
             }
           }
@@ -286,7 +297,8 @@ export const health: ModDefinition = {
         // It goes around: now and then someone catches it somewhere off-screen.
         if (minuteOfDay(now) === hm(4)) {
           for (const c of chars) {
-            if (roll(game, `outside:${c.id}`) < (c.isPlayer ? OUTSIDE_PLAYER : OUTSIDE_NPC)) infect(game, c.id, 'flu', { sev: 1 });
+            const base = c.isPlayer ? OUTSIDE_PLAYER * immuneRiskMultiplier(game, c.id) : OUTSIDE_NPC;
+            if (roll(game, `outside:${c.id}`) < base) infect(game, c.id, 'flu', { sev: 1 });
           }
         }
       },
@@ -295,7 +307,7 @@ export const health: ModDefinition = {
     api.action({
       id: 'health.take',
       label: 'Take',
-      category: 'Needs',
+      category: 'Health',
       variants: (ctx) =>
         Object.keys(ctx.actor.inventory)
           .filter((id) => ITEM_USE[id] && ctx.actor.inventory[id]! > 0)
@@ -344,6 +356,59 @@ export const health: ModDefinition = {
     });
 
     api.action({
+      id: 'health.checkup',
+      label: 'Get a GP physical & vitals checkup',
+      category: 'Health',
+      description: 'Check blood pressure, heart rate, temperature, lung peak flow, and talk through symptoms. Free at the GP.',
+      visible: (ctx) => ctx.place.tags.includes('clinic'),
+      available(ctx) {
+        if (!ctx.game.isOpen(ctx.place)) return 'The practice is closed.';
+        return true;
+      },
+      minutes: 30,
+      perform(ctx) {
+        performGpCheckup(ctx.game, ctx.actor.id);
+      },
+    });
+
+    api.action({
+      id: 'health.bloodwork',
+      label: 'Get bloodwork & hormone lab panel',
+      category: 'Health',
+      description:
+        'Lab blood draw unlocking exact Estradiol/Testosterone, Vitamin D, Ferritin/B12, Cortisol, Glucose & A1C for 14 days. Free at the GP.',
+      visible: (ctx) => ctx.place.tags.includes('clinic'),
+      available(ctx) {
+        if (!ctx.game.isOpen(ctx.place)) return 'The practice is closed.';
+        return true;
+      },
+      minutes: 35,
+      perform(ctx) {
+        performGpBloodwork(ctx.game, ctx.actor.id);
+        const chronicNotes = summarizeChronicForClinic(ctx.game, ctx.actor.id);
+        if (chronicNotes.length) {
+          ctx.game.narrate(`Chronic care review: ${chronicNotes.join('; ')}.`, 'info');
+        }
+      },
+    });
+
+    api.action({
+      id: 'health.specialist',
+      label: 'Endocrinology & specialist consult',
+      category: 'Health',
+      description: 'Fine-tune HRT routes & blockers, diabetes care, or chronic action plans with a specialist. Free.',
+      visible: (ctx) => ctx.place.tags.includes('clinic') || ctx.place.tags.includes('hospital'),
+      available(ctx) {
+        if (!ctx.game.isOpen(ctx.place)) return 'The clinic is closed.';
+        return true;
+      },
+      minutes: 45,
+      perform(ctx) {
+        performSpecialistConsult(ctx.game, ctx.actor.id);
+      },
+    });
+
+    api.action({
       id: 'health.ae',
       label: 'Go to A&E',
       category: 'Health',
@@ -370,20 +435,32 @@ export const health: ModDefinition = {
       visible: (ctx) => !!getJob(ctx.game, ctx.actor.id),
       available(ctx) {
         const g = ctx.game;
-        if (!isIll(g, ctx.actor.id)) return "You're not ill.";
+        const flare = chronicHealthReport(g, ctx.actor.id).find((c) => c.active && c.flare >= 65);
+        if (!isIll(g, ctx.actor.id) && !flare) return "You're not ill.";
         if (((g.char(ctx.actor.id).flags.excusedUntil as number | undefined) ?? -1) > g.world.time) return "You've already called in.";
         return true;
       },
       minutes: 5,
       perform(ctx) {
         const g = ctx.game;
-        const until = Math.max(...Object.values(healthOf(g, ctx.actor.id)).map((a) => a?.until ?? 0));
+        const acuteUntil = Math.max(0, ...Object.values(healthOf(g, ctx.actor.id)).map((a) => a?.until ?? 0));
+        const flare = chronicHealthReport(g, ctx.actor.id).find((c) => c.active && c.flare >= 65);
+        const until = Math.max(acuteUntil, flare ? g.world.time + DAY : 0);
         g.setFlag(ctx.actor.id, 'excusedUntil', until);
-        g.narrate(g.text('health.called-in'), 'info');
+        if (!isIll(g, ctx.actor.id) && flare) {
+          g.narrate(`You call in sick because of a ${flare.def.label.toLowerCase()} flare. Your manager excuses you for the day.`, 'info');
+        } else {
+          g.narrate(g.text('health.called-in'), 'info');
+        }
         const st = getJob(g, ctx.actor.id);
         const place = st ? jobsRegistry(g).get(st.id)?.placeId : undefined;
         const name = place ? g.place(place).name : 'Work';
-        phoneCall(g, { key: place ? `place:${place}` : 'work', name }, 'out', 'Called in sick.');
+        phoneCall(
+          g,
+          { key: place ? `place:${place}` : 'work', name },
+          'out',
+          flare && !isIll(g, ctx.actor.id) ? `Called in sick (${flare.def.label} flare).` : 'Called in sick.',
+        );
       },
     });
 

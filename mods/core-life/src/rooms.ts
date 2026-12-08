@@ -1,0 +1,1206 @@
+// Interior Rooms system: gives homes and indoor venues navigable sub-rooms (Living Room, Kitchen,
+// Bedroom, Bathroom, Espresso Counter, Study Alcoves, etc.) with instant switching, automatic room-stepping
+// on contextual actions, and full Pack v2 extensibility — without inflating travel maps or breaking schedules.
+
+import { routineAt, type Game, type Id, type ModApi, type Place, type RoomDef, type RoomSpotDef, type RoomSpotPosture } from '@lifesim/engine';
+
+const INDOOR_KINDS = new Set([
+  'home',
+  'cafe',
+  'pub',
+  'library',
+  'gym',
+  'dojo',
+  'shop',
+  'clothes-shop',
+  'furniture-shop',
+  'pharmacy',
+  'bank',
+  'office',
+  'clinic',
+  'hospital',
+  'hostel',
+  'college',
+  'laundrette',
+  'takeaway',
+  'warehouse',
+  'driving-school',
+]);
+
+/** Whether a place represents an indoor interior that can hold rooms. */
+export function isInteriorPlace(place: Place | undefined): boolean {
+  if (!place) return false;
+  if (place.rooms && place.rooms.length > 0) return true;
+  if (place.viewpoint === 'interior') return true;
+  if (place.viewpoint === 'exterior') return false;
+  return INDOOR_KINDS.has(place.kind);
+}
+
+/** Resolve explicit `place.rooms` or synthesize realistic default rooms from `place.kind` and `place.tags`. */
+export function roomsOfPlace(place: Place | undefined): RoomDef[] {
+  if (!place || !isInteriorPlace(place)) return [];
+  if (place.rooms && place.rooms.length > 0) return place.rooms;
+
+  const isCottage = place.tags.includes('cottage') || /cottage/i.test(place.name);
+  const isLargerHome = /two-bed|house|cottage|loft|attic/i.test(place.name);
+
+  if (place.kind === 'home' || place.tags.includes('home')) {
+    const rooms: RoomDef[] = [
+      {
+        id: 'living',
+        name: isCottage ? 'Front Parlour' : 'Living Room',
+        kind: isCottage ? 'cottage' : 'living',
+        description: isCottage
+          ? 'Low timber beams, a stone hearth, and a sunlit window looking toward the sea.'
+          : 'A quiet front room with soft daylight across the floor, seating, and a television corner.',
+        tags: ['tv', 'relax', 'social'],
+      },
+      {
+        id: 'kitchen',
+        name: 'Kitchen',
+        kind: 'kitchen',
+        description: 'Stovetop range, butcher-block counter, steel sink, and pantry shelves stocked with everyday staples.',
+        tags: ['kitchen', 'cook', 'food'],
+      },
+      {
+        id: 'bedroom',
+        name: 'Bedroom',
+        kind: 'bedroom',
+        description: 'Warm bedside lamp, neatly made bed, and wardrobe space tucked away from street noise.',
+        tags: ['bed', 'sleep', 'clothes'],
+      },
+      {
+        id: 'bathroom',
+        name: 'Bathroom',
+        kind: 'bathroom',
+        description: 'Clean ceramic tiles, porcelain sink, oval mirror, and a hot shower stall.',
+        tags: ['shower', 'hygiene'],
+      },
+    ];
+    if (isLargerHome) {
+      rooms.push({
+        id: 'study',
+        name: 'Study & Desk',
+        kind: 'study',
+        description: 'A calm writing desk by the window with bookshelves and space for focused projects.',
+        tags: ['desk', 'study', 'work'],
+      });
+    }
+    return rooms;
+  }
+
+  if (place.kind === 'cafe' || place.tags.includes('cafe')) {
+    return [
+      {
+        id: 'counter',
+        name: 'Espresso Counter',
+        kind: 'counter',
+        description: 'Warm steam from the brass espresso machine, chalkboard menus, and fresh pastries under glass.',
+        tags: ['order', 'coffee', 'work'],
+      },
+      {
+        id: 'lounge',
+        name: 'Window Seating',
+        kind: 'lounge',
+        description: 'Sun-dappled timber tables, trailing potted plants, and quiet corners for reading or catching up.',
+        tags: ['social', 'study', 'relax'],
+      },
+      {
+        id: 'patio',
+        name: 'Back Courtyard',
+        kind: 'patio',
+        description: 'Sheltered brick-walled courtyard with café chairs and overhead string lights.',
+        tags: ['social', 'relax'],
+      },
+    ];
+  }
+
+  if (place.kind === 'pub' || place.tags.includes('bar')) {
+    return [
+      {
+        id: 'bar',
+        name: 'Main Bar',
+        kind: 'bar',
+        description: 'Polished oak bar top, brass beer taps, amber pendant lights, and easy conversation.',
+        tags: ['bar', 'order', 'social'],
+      },
+      {
+        id: 'booths',
+        name: 'Corner Booths',
+        kind: 'lounge',
+        description: 'Deep leather-trimmed booths tucked beneath framed local prints.',
+        tags: ['social', 'relax'],
+      },
+      {
+        id: 'games',
+        name: 'Back Room & Boards',
+        kind: 'study',
+        description: 'Wood-paneled nook with board-game tables and warm brass wall sconces.',
+        tags: ['games', 'social'],
+      },
+    ];
+  }
+
+  if (place.kind === 'library' || place.tags.includes('library')) {
+    return [
+      {
+        id: 'stacks',
+        name: 'Main Reading Hall',
+        kind: 'stacks',
+        description: 'Tall timber bookcases, arched windows, and long oak tables lined with green reading lamps.',
+        tags: ['books', 'study'],
+      },
+      {
+        id: 'study',
+        name: 'Quiet Study Alcoves',
+        kind: 'study',
+        description: 'Hushed wooden carrels and reference desks for uninterrupted reading and writing.',
+        tags: ['study', 'desk', 'work'],
+      },
+    ];
+  }
+
+  if (place.kind === 'dojo' || place.tags.includes('dojo') || place.tags.includes('martial-arts')) {
+    return [
+      {
+        id: 'tatami',
+        name: 'Main Tatami & Sparring Mats',
+        kind: 'mats',
+        description: 'Spring-mounted tatami mats, bowing wall, and open floor for BJJ, Judo, Karate, and Taekwondo.',
+        tags: ['dojo', 'martial-arts', 'workout', 'fitness'],
+      },
+      {
+        id: 'bags',
+        name: 'Heavy Bag & Boxing Floor',
+        kind: 'ring',
+        description: 'Hanging leather heavy bags, raised boxing ring, focus mitts, and Thai pads.',
+        tags: ['dojo', 'martial-arts', 'workout', 'fitness'],
+      },
+      {
+        id: 'studio',
+        name: 'Forms & Mobility Hall',
+        kind: 'studio',
+        description: 'Polished timber floor, full-length mirrors, and cork yoga mats for kata, forms, and stretching.',
+        tags: ['studio', 'workout', 'fitness'],
+      },
+      {
+        id: 'locker',
+        name: 'Changing Room & Showers',
+        kind: 'locker',
+        description: 'Cedar benches, gear lockers, belt cubbies, and warm tiled shower stalls.',
+        tags: ['shower', 'hygiene'],
+      },
+    ];
+  }
+
+  if (place.kind === 'gym' || place.tags.includes('gym')) {
+    return [
+      {
+        id: 'weights',
+        name: 'Weights & Floor',
+        kind: 'weights',
+        description: 'Rubber gym matting, squat racks, dumbbell benches, and bright mirrored walls.',
+        tags: ['workout', 'fitness'],
+      },
+      {
+        id: 'cardio',
+        name: 'Cardio Deck',
+        kind: 'lounge',
+        description: 'Row of treadmills, rowing machines, and stretch mats overlooking the street.',
+        tags: ['workout', 'fitness'],
+      },
+      {
+        id: 'studio',
+        name: 'Group Studio',
+        kind: 'studio',
+        description: 'Sunlit hardwood studio with yoga mats, kettlebells, and space for HIIT & mobility classes.',
+        tags: ['studio', 'workout', 'fitness'],
+      },
+      {
+        id: 'locker',
+        name: 'Locker Room & Showers',
+        kind: 'locker',
+        description: 'Brushed-steel lockers, timber changing benches, and tiled shower stalls.',
+        tags: ['shower', 'hygiene'],
+      },
+    ];
+  }
+
+  if (place.tags.includes('shop:groceries')) {
+    return [
+      {
+        id: 'aisles',
+        name: 'Produce & Market Aisles',
+        kind: 'aisles',
+        description: 'Wooden produce crates, bakery shelves, chilled dairy cases, and neatly stocked pantry aisles.',
+        tags: ['shop', 'groceries'],
+      },
+      {
+        id: 'counter',
+        name: 'Checkout Counter',
+        kind: 'counter',
+        description: 'Friendly neighborhood checkout register, market bags, and daily specials board.',
+        tags: ['shop', 'work'],
+      },
+    ];
+  }
+
+  if (place.kind === 'clothes-shop' || place.tags.includes('shop:clothes')) {
+    return [
+      {
+        id: 'floor',
+        name: 'Clothing Racks',
+        kind: 'shop',
+        description: 'Curated rails of coats, knitwear, everyday denim, and footwear displayed in warm light.',
+        tags: ['shop', 'clothes'],
+      },
+      {
+        id: 'fitting',
+        name: 'Fitting & Mirror Nook',
+        kind: 'bedroom',
+        description: 'Curtained fitting alcove with full-length mirrors and soft overhead spotlights.',
+        tags: ['clothes'],
+      },
+    ];
+  }
+
+  if (place.kind === 'furniture-shop' || place.tags.includes('shop:furniture')) {
+    return [
+      {
+        id: 'showroom',
+        name: 'Room Showroom',
+        kind: 'living',
+        description: 'Staged living rooms, oak wardrobes, bookshelves, and home kitchen setups.',
+        tags: ['shop', 'furniture'],
+      },
+      {
+        id: 'appliances',
+        name: 'Kitchen & Appliances Bay',
+        kind: 'kitchen',
+        description: 'Display counters of cookware, stand mixers, air fryers, and countertop dishwashers.',
+        tags: ['shop', 'kitchen'],
+      },
+    ];
+  }
+
+  if (place.kind === 'shop' || place.kind === 'pharmacy' || place.kind === 'takeaway') {
+    return [
+      {
+        id: 'floor',
+        name: 'Main Shop Floor',
+        kind: place.kind === 'takeaway' ? 'counter' : 'shop',
+        description: place.description,
+        tags: ['shop'],
+      },
+      {
+        id: 'counter',
+        name: 'Service Counter',
+        kind: 'counter',
+        description: `Front service desk and display counter inside ${place.name}.`,
+        tags: ['shop', 'work'],
+      },
+    ];
+  }
+
+  if (place.kind === 'hostel') {
+    return [
+      {
+        id: 'common',
+        name: 'Common Lounge',
+        kind: 'lounge',
+        description: 'Shared sofas, travel noticeboard, and a kettle humming in the corner.',
+        tags: ['social', 'relax'],
+      },
+      {
+        id: 'bunks',
+        name: 'Sleeping Room',
+        kind: 'bedroom',
+        description: 'Simple hostel bunks with reading lights and lockable storage underneath.',
+        tags: ['bed', 'sleep'],
+      },
+      {
+        id: 'washroom',
+        name: 'Shared Washroom',
+        kind: 'bathroom',
+        description: 'Clean tiled sinks and hot shower cubicles down the hall.',
+        tags: ['shower', 'hygiene'],
+      },
+    ];
+  }
+
+  // Offices, banks, clinics, hospitals, colleges, laundrettes, warehouses, driving schools
+  return [
+    {
+      id: 'lobby',
+      name: place.kind === 'bank' ? 'Banking Hall' : 'Lobby & Reception',
+      kind: place.kind === 'bank' ? 'bank' : 'lounge',
+      description: place.description,
+      tags: ['social'],
+    },
+    {
+      id: 'inner',
+      name:
+        place.kind === 'college'
+          ? 'Classroom & Lab'
+          : place.kind === 'clinic' || place.kind === 'hospital'
+            ? 'Consultation Room'
+            : place.kind === 'laundrette'
+              ? 'Washer & Dryer Row'
+              : 'Main Workroom',
+      kind: place.kind === 'laundrette' ? 'bathroom' : 'study',
+      description: `Quiet interior workspace inside ${place.name}.`,
+      tags: ['work', 'study'],
+    },
+  ];
+}
+
+/** Human-readable posture verb for UI status pills (e.g. "Sitting", "Standing", "Lying down"). */
+export function postureLabel(posture: RoomSpotPosture): string {
+  return posture === 'sit' ? 'Sitting' : posture === 'lie' ? 'Lying down' : 'Standing';
+}
+
+/** Resolve explicit `room.spots` or synthesize curated named seats and standing positions for `room.kind`. */
+export function spotsOfRoom(room: RoomDef | undefined): RoomSpotDef[] {
+  if (!room) return [];
+  if (room.spots && room.spots.length > 0) return room.spots;
+
+  switch (room.kind) {
+    case 'kitchen':
+      return [
+        { id: 'stove', name: 'Stove & Counter', posture: 'stand', rx: 0.3, ry: 0.34, capacity: 2, tags: ['cook', 'kitchen'] },
+        { id: 'sink', name: 'Kitchen Sink', posture: 'stand', rx: 0.8, ry: 0.34, capacity: 1, tags: ['dishes', 'kitchen'] },
+        { id: 'fridge', name: 'Fridge & Freezer', posture: 'stand', rx: 0.16, ry: 0.68, capacity: 1, tags: ['fridge', 'pantry', 'kitchen'] },
+        { id: 'table', name: 'Kitchen Table', posture: 'sit', rx: 0.58, ry: 0.68, capacity: 2, tags: ['eat', 'social', 'table'] },
+      ];
+    case 'bedroom':
+      return [
+        { id: 'bed', name: 'Bed', posture: 'lie', rx: 0.74, ry: 0.44, capacity: 2, tags: ['bed', 'sleep'] },
+        { id: 'wardrobe', name: 'Wardrobe', posture: 'stand', rx: 0.22, ry: 0.4, capacity: 1, tags: ['clothes'] },
+        { id: 'desk', name: 'Desk Chair', posture: 'sit', rx: 0.46, ry: 0.68, capacity: 1, tags: ['study', 'desk'] },
+      ];
+    case 'bathroom':
+      return [
+        { id: 'vanity', name: 'Sink & Mirror', posture: 'stand', rx: 0.28, ry: 0.48, capacity: 1, tags: ['groom', 'hygiene'] },
+        { id: 'shower', name: 'Shower Stall', posture: 'stand', rx: 0.76, ry: 0.42, capacity: 1, tags: ['shower', 'hygiene'] },
+      ];
+    case 'locker':
+      return [
+        { id: 'bench', name: 'Locker Bench', posture: 'sit', rx: 0.3, ry: 0.58, capacity: 2, tags: ['hygiene', 'clothes'] },
+        { id: 'shower', name: 'Shower Stall', posture: 'stand', rx: 0.74, ry: 0.42, capacity: 1, tags: ['shower', 'hygiene'] },
+      ];
+    case 'counter':
+      return [
+        { id: 'front', name: 'Order Counter', posture: 'stand', rx: 0.3, ry: 0.6, capacity: 2, tags: ['order', 'shop', 'social'] },
+        { id: 'stool', name: 'Counter Stool', posture: 'sit', rx: 0.72, ry: 0.6, capacity: 2, tags: ['order', 'social', 'eat'] },
+        { id: 'behind', name: 'Behind Counter', posture: 'stand', rx: 0.5, ry: 0.28, capacity: 2, tags: ['work'] },
+      ];
+    case 'bar':
+      return [
+        { id: 'stools', name: 'Bar Stools', posture: 'sit', rx: 0.34, ry: 0.58, capacity: 3, tags: ['order', 'social'] },
+        { id: 'booth', name: 'Corner Booth', posture: 'sit', rx: 0.74, ry: 0.6, capacity: 3, tags: ['social', 'games'] },
+        { id: 'behind', name: 'Behind Bar', posture: 'stand', rx: 0.52, ry: 0.26, capacity: 2, tags: ['work'] },
+      ];
+    case 'lounge':
+      return [
+        { id: 'window', name: 'Window Booth', posture: 'sit', rx: 0.3, ry: 0.38, capacity: 2, tags: ['relax', 'social', 'study'] },
+        { id: 'armchair', name: 'Reading Chair', posture: 'sit', rx: 0.72, ry: 0.42, capacity: 2, tags: ['relax', 'books', 'games'] },
+        { id: 'floor', name: 'Standing Area', posture: 'stand', rx: 0.5, ry: 0.68, capacity: 3, tags: ['social'] },
+      ];
+    case 'patio':
+      return [
+        { id: 'bistro-1', name: 'Bistro Table 1', posture: 'sit', rx: 0.3, ry: 0.42, capacity: 2, tags: ['social', 'relax', 'eat'] },
+        { id: 'bistro-2', name: 'Bistro Table 2', posture: 'sit', rx: 0.72, ry: 0.44, capacity: 2, tags: ['social', 'relax'] },
+        { id: 'path', name: 'Garden Path', posture: 'stand', rx: 0.5, ry: 0.68, capacity: 3, tags: ['relax'] },
+      ];
+    case 'stacks':
+    case 'study':
+      return [
+        { id: 'table', name: 'Reading Table', posture: 'sit', rx: 0.34, ry: 0.54, capacity: 3, tags: ['study', 'books', 'work'] },
+        { id: 'carrel', name: 'Quiet Desk', posture: 'sit', rx: 0.74, ry: 0.54, capacity: 1, tags: ['study', 'desk', 'work'] },
+        { id: 'shelves', name: 'Bookstacks', posture: 'stand', rx: 0.52, ry: 0.26, capacity: 2, tags: ['books'] },
+      ];
+    case 'weights':
+      return [
+        { id: 'bench', name: 'Weight Bench', posture: 'sit', rx: 0.32, ry: 0.48, capacity: 2, tags: ['workout', 'fitness'] },
+        { id: 'rack', name: 'Squat Rack', posture: 'stand', rx: 0.72, ry: 0.46, capacity: 2, tags: ['workout', 'fitness'] },
+      ];
+    case 'mats':
+      return [
+        { id: 'sparring', name: 'Sparring Mat', posture: 'stand', rx: 0.36, ry: 0.5, capacity: 4, tags: ['dojo', 'martial-arts', 'workout'] },
+        { id: 'sensei', name: "Instructor's Corner", posture: 'stand', rx: 0.72, ry: 0.34, capacity: 2, tags: ['dojo', 'martial-arts', 'class'] },
+        { id: 'warmup', name: 'Warm-Up Circle', posture: 'sit', rx: 0.7, ry: 0.68, capacity: 3, tags: ['dojo', 'workout'] },
+      ];
+    case 'ring':
+      return [
+        { id: 'heavy-bags', name: 'Heavy Bags', posture: 'stand', rx: 0.3, ry: 0.48, capacity: 3, tags: ['dojo', 'martial-arts', 'workout'] },
+        { id: 'boxing-ring', name: 'Boxing Ring', posture: 'stand', rx: 0.72, ry: 0.5, capacity: 2, tags: ['dojo', 'martial-arts', 'workout'] },
+      ];
+    case 'studio':
+      return [
+        { id: 'yoga-mats', name: 'Yoga & Stretch Mats', posture: 'sit', rx: 0.34, ry: 0.52, capacity: 4, tags: ['studio', 'workout', 'fitness'] },
+        {
+          id: 'mirror',
+          name: 'Mirror & Forms Floor',
+          posture: 'stand',
+          rx: 0.72,
+          ry: 0.48,
+          capacity: 3,
+          tags: ['studio', 'martial-arts', 'workout'],
+        },
+      ];
+    case 'aisles':
+    case 'shop':
+      return [
+        { id: 'shelves', name: 'Market Aisles', posture: 'stand', rx: 0.34, ry: 0.46, capacity: 3, tags: ['shop', 'groceries'] },
+        { id: 'display', name: 'Fresh Display', posture: 'stand', rx: 0.72, ry: 0.54, capacity: 2, tags: ['shop'] },
+      ];
+    case 'bank':
+      return [
+        { id: 'teller', name: 'Teller Desk', posture: 'stand', rx: 0.5, ry: 0.34, capacity: 2, tags: ['bank', 'work'] },
+        { id: 'waiting', name: 'Waiting Bench', posture: 'sit', rx: 0.5, ry: 0.66, capacity: 3, tags: ['relax'] },
+      ];
+    default:
+      return [
+        { id: 'sofa', name: 'Sofa', posture: 'sit', rx: 0.34, ry: 0.38, capacity: 3, tags: ['tv', 'relax', 'games', 'social'] },
+        { id: 'armchair', name: 'Armchair', posture: 'sit', rx: 0.72, ry: 0.46, capacity: 1, tags: ['relax', 'study', 'books'] },
+        { id: 'floor', name: 'Center Floor', posture: 'stand', rx: 0.5, ry: 0.68, capacity: 3, tags: ['social'] },
+      ];
+  }
+}
+
+/** Default entry spot for a room (prefers the first non-staff/non-work spot). */
+export function defaultSpotOfRoom(room: RoomDef | undefined): RoomSpotDef | undefined {
+  const spots = spotsOfRoom(room);
+  if (!spots.length) return undefined;
+  return spots.find((s) => !s.tags?.includes('work')) ?? spots[0];
+}
+
+/** Return the active RoomDef for `placeId` (defaults to the first entry room if unset). */
+export function currentRoomOf(game: Game, placeId: Id = game.player.location): RoomDef | undefined {
+  const place = game.world.places[placeId];
+  const rooms = roomsOfPlace(place);
+  if (!rooms.length) return undefined;
+  const map = (game.world.flags.currentRoom as Record<string, string> | undefined) ?? {};
+  const id = map[placeId];
+  return (id ? rooms.find((r) => r.id === id) : undefined) ?? rooms[0];
+}
+
+/** Return the active RoomSpotDef for the player inside `placeId`. */
+export function currentSpotOf(game: Game, placeId: Id = game.player.location): RoomSpotDef | undefined {
+  const room = currentRoomOf(game, placeId);
+  if (!room) return undefined;
+  const spots = spotsOfRoom(room);
+  const map = (game.world.flags.currentSpot as Record<string, string> | undefined) ?? {};
+  const sid = map[placeId];
+  return (sid ? spots.find((s) => s.id === sid) : undefined) ?? defaultSpotOfRoom(room);
+}
+
+/** Instantly step into `roomId` (and optionally a specific `spotId`) inside `placeId` (0 minutes, event-sourced). */
+export function enterSpot(game: Game, placeId: Id, roomId: string, spotId?: string): boolean {
+  const rooms = roomsOfPlace(game.world.places[placeId]);
+  const room = rooms.find((r) => r.id === roomId);
+  if (!room) return false;
+  const spots = spotsOfRoom(room);
+  const targetSpot = (spotId ? spots.find((s) => s.id === spotId) : undefined) ?? defaultSpotOfRoom(room);
+  const curRoom = currentRoomOf(game, placeId);
+  const curSpot = currentSpotOf(game, placeId);
+  if (curRoom?.id === room.id && curSpot?.id === targetSpot?.id) return true;
+  game.emit('room.enter', { place: placeId, room: room.id, ...(targetSpot ? { spot: targetSpot.id } : {}) });
+  return true;
+}
+
+/** Instantly step into `roomId` inside `placeId` (0 minutes, event-sourced for deterministic replay). */
+export function enterRoom(game: Game, placeId: Id, roomId: string): boolean {
+  return enterSpot(game, placeId, roomId);
+}
+
+/** Map a contextual action id to its natural room inside `place`, if that room exists. */
+export function preferredRoomForAction(place: Place | undefined, actionId: string): RoomDef | undefined {
+  const rooms = roomsOfPlace(place);
+  if (!rooms.length) return undefined;
+  if (actionId === 'core-life.cook' || actionId === 'core-life.wash-dishes' || actionId === 'core-life.reheat-leftover') {
+    return rooms.find((r) => r.id === 'kitchen' || r.kind === 'kitchen' || r.tags?.includes('kitchen'));
+  }
+  if (actionId === 'core-life.sleep' || actionId === 'core-life.nap') {
+    return rooms.find((r) => r.id === 'bedroom' || r.kind === 'bedroom' || r.tags?.includes('bed'));
+  }
+  if (actionId === 'core-life.shower' || actionId === 'core-life.groom') {
+    return rooms.find((r) => r.id === 'bathroom' || r.kind === 'bathroom' || r.tags?.includes('shower'));
+  }
+  if (actionId === 'core-life.tv') {
+    return rooms.find((r) => r.id === 'living' || r.tags?.includes('tv'));
+  }
+  return undefined;
+}
+
+/** Map a contextual action id to both its natural room AND specific seat/standing spot inside `place`. */
+export function preferredSpotForAction(place: Place | undefined, actionId: string): { room: RoomDef; spot: RoomSpotDef } | undefined {
+  const room = preferredRoomForAction(place, actionId);
+  if (!room) return undefined;
+  const spots = spotsOfRoom(room);
+  const byTag = (...tags: string[]) => spots.find((s) => tags.some((t) => s.id === t || s.tags?.includes(t))) ?? defaultSpotOfRoom(room);
+  let spot: RoomSpotDef | undefined;
+  if (actionId === 'core-life.wash-dishes') spot = byTag('sink', 'dishes');
+  else if (actionId === 'core-life.cook' || actionId === 'core-life.reheat-leftover') spot = byTag('stove', 'cook');
+  else if (actionId === 'core-life.sleep' || actionId === 'core-life.nap') spot = byTag('bed', 'sleep');
+  else if (actionId === 'core-life.shower') spot = byTag('shower');
+  else if (actionId === 'core-life.groom') spot = byTag('vanity', 'groom');
+  else if (actionId === 'core-life.tv') spot = byTag('sofa', 'tv');
+  else spot = defaultSpotOfRoom(room);
+  return spot ? { room, spot } : undefined;
+}
+
+export interface FloorplanDoor {
+  /** First connected room id. */
+  a: string;
+  /** Second connected room id. */
+  b: string;
+  x: number;
+  y: number;
+  horizontal: boolean;
+}
+
+export interface FloorplanSpot {
+  spot: RoomSpotDef;
+  x: number;
+  y: number;
+}
+
+export interface FloorplanRoom {
+  room: RoomDef;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  doors: FloorplanDoor[];
+  spots: FloorplanSpot[];
+}
+
+export interface FloorplanLayout {
+  width: number;
+  height: number;
+  rooms: FloorplanRoom[];
+}
+
+export interface FloorplanPoint {
+  x: number;
+  y: number;
+}
+
+function buildFloorplanSpots(room: RoomDef, x: number, y: number, w: number, h: number): FloorplanSpot[] {
+  const padX = Math.min(18, Math.max(10, w * 0.1));
+  const padTop = 14;
+  const padBottom = 22;
+  const usableW = Math.max(12, w - padX * 2);
+  const usableH = Math.max(12, h - padTop - padBottom);
+  return spotsOfRoom(room).map((spot) => ({
+    spot,
+    x: Math.round((x + padX + usableW * spot.rx) * 10) / 10,
+    y: Math.round((y + padTop + usableH * spot.ry) * 10) / 10,
+  }));
+}
+
+/** Generate a clean, proportional 2D top-down architectural floorplan for any interior place's rooms and spots. */
+export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | null {
+  const rooms = roomsOfPlace(place);
+  if (rooms.length < 2) return null;
+
+  const W = 520;
+  const H = 184;
+  const pad = 10;
+  const gap = 5;
+
+  const makeRoom = (room: RoomDef, x: number, y: number, w: number, h: number, doors: FloorplanDoor[]): FloorplanRoom => ({
+    room,
+    x,
+    y,
+    w,
+    h,
+    doors,
+    spots: buildFloorplanSpots(room, x, y, w, h),
+  });
+
+  if (rooms.length === 2) {
+    const w1 = 296;
+    const w2 = W - pad * 2 - gap - w1;
+    const h = H - pad * 2;
+    return {
+      width: W,
+      height: H,
+      rooms: [
+        makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
+        makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, []),
+      ],
+    };
+  }
+
+  if (rooms.length === 3) {
+    const w1 = 166;
+    const w2 = 174;
+    const w3 = W - pad * 2 - gap * 2 - w1 - w2;
+    const h = H - pad * 2;
+    return {
+      width: W,
+      height: H,
+      rooms: [
+        makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
+        makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, [
+          { a: rooms[1]!.id, b: rooms[2]!.id, x: pad + w1 + gap + w2 + gap / 2, y: H / 2, horizontal: false },
+        ]),
+        makeRoom(rooms[2]!, pad + w1 + w2 + gap * 2, pad, w3, h, []),
+      ],
+    };
+  }
+
+  if (rooms.length === 4) {
+    // Classic flat/house layout: Living Room on left; Kitchen + Bathroom on top-right; Bedroom on bottom-right
+    const leftW = 190;
+    const rightX = pad + leftW + gap;
+    const topH = 78;
+    const botY = pad + topH + gap;
+    const botH = H - pad - botY;
+    const kW = 172;
+    const bX = rightX + kW + gap;
+    const bW = W - pad - bX;
+    return {
+      width: W,
+      height: H,
+      rooms: [
+        makeRoom(rooms[0]!, pad, pad, leftW, H - pad * 2, [
+          { a: rooms[0]!.id, b: rooms[1]!.id, x: pad + leftW + gap / 2, y: pad + topH / 2, horizontal: false },
+          { a: rooms[0]!.id, b: rooms[2]!.id, x: pad + leftW + gap / 2, y: botY + botH / 2, horizontal: false },
+        ]),
+        makeRoom(rooms[1]!, rightX, pad, kW, topH, []),
+        makeRoom(rooms[2]!, rightX, botY, W - pad - rightX, botH, [
+          { a: rooms[2]!.id, b: rooms[3]!.id, x: bX + bW / 2, y: pad + topH + gap / 2, horizontal: true },
+        ]),
+        makeRoom(rooms[3]!, bX, pad, bW, topH, []),
+      ],
+    };
+  }
+
+  // 5+ rooms (e.g. Two-bed flat / Cottage with Study): balanced 2-row architectural floorplan
+  const topCount = Math.ceil(rooms.length / 2);
+  const botCount = rooms.length - topCount;
+  const topH = 78;
+  const botY = pad + topH + gap;
+  const botH = H - pad - botY;
+  const out: FloorplanRoom[] = [];
+  const topW = Math.floor((W - pad * 2 - gap * (topCount - 1)) / topCount);
+  for (let i = 0; i < topCount; i++) {
+    const x = pad + i * (topW + gap);
+    const w = i === topCount - 1 ? W - pad - x : topW;
+    out.push(
+      makeRoom(
+        rooms[i]!,
+        x,
+        pad,
+        w,
+        topH,
+        i < topCount - 1 ? [{ a: rooms[i]!.id, b: rooms[i + 1]!.id, x: x + w + gap / 2, y: pad + topH / 2, horizontal: false }] : [],
+      ),
+    );
+  }
+  const botW = Math.floor((W - pad * 2 - gap * (botCount - 1)) / botCount);
+  for (let i = 0; i < botCount; i++) {
+    const x = pad + i * (botW + gap);
+    const w = i === botCount - 1 ? W - pad - x : botW;
+    const roomIdx = topCount + i;
+    const aboveIdx = Math.min(topCount - 1, i);
+    const doors: FloorplanDoor[] = [{ a: rooms[roomIdx]!.id, b: rooms[aboveIdx]!.id, x: x + w / 2, y: pad + topH + gap / 2, horizontal: true }];
+    if (i < botCount - 1) {
+      doors.push({ a: rooms[roomIdx]!.id, b: rooms[roomIdx + 1]!.id, x: x + w + gap / 2, y: botY + botH / 2, horizontal: false });
+    }
+    out.push(makeRoom(rooms[roomIdx]!, x, botY, w, botH, doors));
+  }
+  return { width: W, height: H, rooms: out };
+}
+
+/** Resolve the exact SVG coordinates of a room/spot on `layout` (falls back to room center). */
+export function floorplanCoords(layout: FloorplanLayout, roomId: string, spotId?: string): FloorplanPoint {
+  const r = layout.rooms.find((rm) => rm.room.id === roomId) ?? layout.rooms[0]!;
+  if (spotId) {
+    const sp = r.spots.find((s) => s.spot.id === spotId);
+    if (sp) return { x: sp.x, y: sp.y };
+  }
+  if (r.spots.length) return { x: r.spots[0]!.x, y: r.spots[0]!.y };
+  return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+}
+
+/** Compute the shortest doorway-to-doorway walking polyline between two room/spot positions on `layout`. */
+export function floorplanPath(
+  layout: FloorplanLayout,
+  fromRoomId: string,
+  fromSpotId: string | undefined,
+  toRoomId: string,
+  toSpotId: string | undefined,
+): FloorplanPoint[] {
+  const start = floorplanCoords(layout, fromRoomId, fromSpotId);
+  const end = floorplanCoords(layout, toRoomId, toSpotId);
+  if (fromRoomId === toRoomId) return [start, end];
+
+  const adj = new Map<string, { to: string; door: FloorplanPoint }[]>();
+  for (const r of layout.rooms) {
+    for (const d of r.doors) {
+      const pt = { x: d.x, y: d.y };
+      const la = adj.get(d.a) ?? [];
+      la.push({ to: d.b, door: pt });
+      adj.set(d.a, la);
+      const lb = adj.get(d.b) ?? [];
+      lb.push({ to: d.a, door: pt });
+      adj.set(d.b, lb);
+    }
+  }
+
+  const visited = new Set<string>([fromRoomId]);
+  const queue: { room: string; doors: FloorplanPoint[] }[] = [{ room: fromRoomId, doors: [] }];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    for (const edge of adj.get(cur.room) ?? []) {
+      if (visited.has(edge.to)) continue;
+      const nextDoors = [...cur.doors, edge.door];
+      if (edge.to === toRoomId) return [start, ...nextDoors, end];
+      visited.add(edge.to);
+      queue.push({ room: edge.to, doors: nextDoors });
+    }
+  }
+  return [start, end];
+}
+
+/**
+ * Classify which interior room an action option naturally belongs to (or `null` for building-wide / phone / time actions).
+ * Drives the room-focused Action Tree in ActionsRail while keeping all other rooms 1 click away.
+ */
+export function roomIdForOption(place: Place | undefined, opt: { actionId: string; category: string; label: string }): string | null {
+  const rooms = roomsOfPlace(place);
+  if (rooms.length < 2) return null;
+
+  const findTag = (...tags: string[]) => rooms.find((r) => tags.some((t) => r.id === t || r.kind === t || r.tags?.includes(t)))?.id ?? null;
+
+  const pref = preferredRoomForAction(place, opt.actionId);
+  if (pref) return pref.id;
+
+  const id = opt.actionId.toLowerCase();
+  const cat = opt.category.toLowerCase();
+  const lbl = opt.label.toLowerCase();
+
+  // Phone, Time, Money/Bank, and Travel are anywhere-actions
+  if (cat === 'phone' || cat === 'time' || cat === 'travel' || id.startsWith('bank.') || id.startsWith('phone.')) return null;
+
+  if (id === 'core-life.drink-water') {
+    return findTag('kitchen', 'bathroom', 'locker');
+  }
+  if (id === 'core-life.freshen-up') {
+    return findTag('bathroom', 'locker', 'hygiene');
+  }
+  if (id === 'core-life.people-watch') {
+    return findTag('lounge', 'patio', 'bar', 'counter');
+  }
+  if (id === 'core-life.unwind') {
+    return findTag('living', 'cottage', 'lounge');
+  }
+  if (id === 'core-life.desk-focus') {
+    return findTag('study', 'bedroom', 'living');
+  }
+  if (id.includes('cook') || id.includes('dish') || id.includes('leftover') || /cook|dish|leftover|reheat|kitchen/.test(lbl)) {
+    return findTag('kitchen', 'cook');
+  }
+  if (id === 'core-life.eat') {
+    return findTag('kitchen', 'counter', 'lounge');
+  }
+  if (id.includes('shower') || id.includes('groom') || /shower|groom|wash up|dry off|freshen|get ready/.test(lbl)) {
+    return findTag('bathroom', 'locker', 'shower', 'hygiene');
+  }
+  if (id.includes('sleep') || id.includes('nap') || cat === 'clothes' || /sleep|nap|outfit|wardrobe|dress|laundry/.test(lbl)) {
+    return findTag('bedroom', 'fitting', 'bed', 'clothes');
+  }
+  if (cat === 'games' || id.includes('board') || id.includes('solitaire') || id.includes('poker') || /chess|checkers|card|game/.test(lbl)) {
+    return findTag('games', 'living', 'lounge');
+  }
+  if (cat === 'shop' || id.includes('buy') || id.includes('sell') || /buy|sell|shop|browse/.test(lbl)) {
+    return findTag('aisles', 'floor', 'showroom', 'counter', 'shop');
+  }
+  if (cat === 'order' || /order|coffee|tea|drink|pint|pastry|meal/.test(lbl)) {
+    return findTag('counter', 'bar', 'order');
+  }
+  if (cat === 'work' || id.startsWith('work.')) {
+    return findTag('counter', 'bar', 'inner', 'study', 'work');
+  }
+  if (cat === 'fitness' || /work out|exercise|lift|cardio|run|gym|stretch|weights|routine|class|sparring|dojo|self-train/.test(lbl)) {
+    return findTag('mats', 'ring', 'studio', 'weights', 'workout', 'living');
+  }
+  if (cat === 'skills' || /study|read|book|write|class|practice|learn/.test(lbl)) {
+    return findTag('study', 'stacks', 'living', 'books');
+  }
+  if (cat === 'home' || cat === 'leisure' || /tv|relax|clean|rest/.test(lbl)) {
+    return findTag('living', 'lounge', 'relax');
+  }
+  return null;
+}
+
+/**
+ * Classify which specific seat or standing spot inside `roomId` an action belongs to (or `null` if general to the room).
+ */
+export function spotIdForOption(place: Place | undefined, roomId: string, opt: { actionId: string; category: string; label: string }): string | null {
+  const room = roomsOfPlace(place).find((r) => r.id === roomId);
+  if (!room) return null;
+  const spots = spotsOfRoom(room);
+  if (!spots.length) return null;
+
+  const findSpot = (...tags: string[]) => spots.find((s) => tags.some((t) => s.id === t || s.tags?.includes(t)))?.id ?? null;
+
+  const pref = preferredSpotForAction(place, opt.actionId);
+  if (pref && pref.room.id === roomId) return pref.spot.id;
+
+  const id = opt.actionId.toLowerCase();
+  const cat = opt.category.toLowerCase();
+  const lbl = opt.label.toLowerCase();
+
+  if (id === 'core-life.drink-water') return findSpot('sink', 'fridge', 'vanity');
+  if (id === 'core-life.freshen-up') return findSpot('vanity', 'groom', 'hygiene');
+  if (id === 'core-life.people-watch') return findSpot('window', 'bistro-1', 'bistro-2', 'stool', 'stools', 'booth');
+  if (id === 'core-life.unwind') return findSpot('sofa', 'armchair', 'window', 'relax');
+  if (id === 'core-life.desk-focus') return findSpot('desk', 'carrel', 'table', 'study');
+  if (id.includes('dish') || /wash dish|scrub|sink/.test(lbl)) return findSpot('sink', 'dishes');
+  if (id.includes('cook') || id.includes('leftover') || /cook|reheat|meal/.test(lbl)) return findSpot('stove', 'cook');
+  if (id === 'core-life.eat' || /eat /.test(lbl)) return findSpot('table', 'stool', 'bistro-1', 'eat');
+  if (id.includes('shower') || /shower/.test(lbl)) return findSpot('shower');
+  if (id.includes('groom') || /groom|get ready|mirror|freshen/.test(lbl)) return findSpot('vanity', 'groom', 'hygiene');
+  if (id.includes('sleep') || id.includes('nap') || /sleep|nap/.test(lbl)) return findSpot('bed', 'sleep');
+  if (cat === 'clothes' || /outfit|wardrobe|dress|change clothes/.test(lbl)) return findSpot('wardrobe', 'bench', 'clothes');
+  if (id === 'core-life.tv' || /watch tv|tv/.test(lbl)) return findSpot('sofa', 'tv');
+  if (cat === 'games' || /chess|checkers|card|game|poker|solitaire/.test(lbl)) return findSpot('sofa', 'booth', 'armchair', 'games');
+  if (cat === 'work' || id.startsWith('work.')) return findSpot('behind', 'work', 'teller', 'table');
+  if (cat === 'order' || /order|coffee|tea|drink|pint|pastry|sandwich/.test(lbl)) return findSpot('front', 'stools', 'order');
+  if (cat === 'shop' || /buy|shop|browse/.test(lbl)) return findSpot('shelves', 'front', 'shop');
+  if (/study|read|book|write|learn/.test(lbl)) return findSpot('desk', 'table', 'carrel', 'window', 'armchair', 'study', 'books');
+  if (/work out|exercise|lift|weights/.test(lbl)) return findSpot('bench', 'rack', 'workout');
+  return null;
+}
+
+/** Determine which room an NPC inside `place` is naturally hanging out in (stateless fallback). */
+export function npcRoomId(place: Place | undefined, npcId: string, busy = false): string | undefined {
+  const rooms = roomsOfPlace(place);
+  if (!rooms.length) return undefined;
+  if (busy) {
+    const workRoom = rooms.find((r) => r.id === 'counter' || r.id === 'bar' || r.tags?.includes('work'));
+    if (workRoom) return workRoom.id;
+  }
+  const socialRooms = rooms.filter((r) => r.id !== 'bathroom' && r.id !== 'bedroom' && r.id !== 'locker');
+  const pool = socialRooms.length ? socialRooms : rooms;
+  let h = 0;
+  for (let i = 0; i < npcId.length; i++) h = (h * 31 + npcId.charCodeAt(i)) >>> 0;
+  return pool[h % pool.length]!.id;
+}
+
+function hashStr(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+function defaultNpcSpot(place: Place, npcId: string, busy: boolean): { roomId: string; spotId: string } | undefined {
+  const rooms = roomsOfPlace(place);
+  if (!rooms.length) return undefined;
+  if (busy) {
+    for (const r of rooms) {
+      const workSpot = spotsOfRoom(r).find((s) => s.tags?.includes('work'));
+      if (workSpot) return { roomId: r.id, spotId: workSpot.id };
+    }
+  }
+  const candidates: { roomId: string; spotId: string }[] = [];
+  for (const r of rooms) {
+    if (r.id === 'bathroom' || r.id === 'bedroom' || r.id === 'locker') continue;
+    for (const s of spotsOfRoom(r)) {
+      if (s.tags?.includes('work')) continue;
+      candidates.push({ roomId: r.id, spotId: s.id });
+    }
+  }
+  if (!candidates.length) {
+    const fallbackRoom = rooms[0]!;
+    const fallbackSpot = defaultSpotOfRoom(fallbackRoom);
+    return fallbackSpot ? { roomId: fallbackRoom.id, spotId: fallbackSpot.id } : undefined;
+  }
+  return candidates[hashStr(npcId) % candidates.length]!;
+}
+
+/** Resolve an NPC's live `{ roomId, spotId }` inside `place` (using dynamic `npcSpots` state or role-aware default). */
+export function npcLocationOf(
+  game: Game,
+  place: Place | undefined,
+  npcId: string,
+): { roomId: string; spotId: string; spot: RoomSpotDef; room: RoomDef; busy: boolean } | undefined {
+  if (!place) return undefined;
+  const rooms = roomsOfPlace(place);
+  if (!rooms.length) return undefined;
+  const npc = game.world.characters[npcId];
+  const busy = !!npc && (!!routineAt(npc, game.world.time)?.busy || !!npc.activity);
+
+  const stored = (game.world.flags.npcSpots as Record<string, Record<string, { room: string; spot: string }>> | undefined)?.[place.id]?.[npcId];
+  let roomId = stored?.room;
+  let spotId = stored?.spot;
+
+  // Busy/working staff stay at their work station rather than wandering into guest seats
+  if (busy || !roomId || !spotId) {
+    const def = defaultNpcSpot(place, npcId, busy);
+    if (!def) return undefined;
+    roomId = def.roomId;
+    spotId = def.spotId;
+  }
+
+  const room = rooms.find((r) => r.id === roomId) ?? rooms[0]!;
+  const spots = spotsOfRoom(room);
+  const spot = spots.find((s) => s.id === spotId) ?? defaultSpotOfRoom(room);
+  if (!spot) return undefined;
+  return { roomId: room.id, spotId: spot.id, spot, room, busy };
+}
+
+/** Walk the player over to `npcId`'s room and right next to them (sharing their booth/sofa, or standing across the counter). */
+export function walkToNpc(game: Game, npcId: Id): boolean {
+  const place = game.world.places[game.player.location];
+  const loc = npcLocationOf(game, place, npcId);
+  if (!place || !loc) return false;
+
+  const spots = spotsOfRoom(loc.room);
+  let targetSpotId = loc.spotId;
+  // If the NPC is behind a work counter/bar, walk up to the customer side of that counter!
+  if (loc.spot.tags?.includes('work')) {
+    const customerSpot = spots.find((s) => !s.tags?.includes('work'));
+    if (customerSpot) targetSpotId = customerSpot.id;
+  } else if ((loc.spot.capacity ?? 1) < 2) {
+    const openSpot = spots.find((s) => s.id !== loc.spotId && !s.tags?.includes('work'));
+    if (openSpot) targetSpotId = openSpot.id;
+  }
+  return enterSpot(game, place.id, loc.roomId, targetSpotId);
+}
+
+export function registerRoomSystem(api: ModApi): void {
+  api.event<{ place: Id; room: string; spot?: string }>({
+    id: 'room.enter',
+    reduce(world, d) {
+      const allRooms = { ...((world.flags.currentRoom as Record<string, string> | undefined) ?? {}) };
+      allRooms[d.place] = d.room;
+      world.flags.currentRoom = allRooms;
+
+      const allSpots = { ...((world.flags.currentSpot as Record<string, string> | undefined) ?? {}) };
+      if (d.spot) allSpots[d.place] = d.spot;
+      else delete allSpots[d.place];
+      world.flags.currentSpot = allSpots;
+    },
+    describe: () => null,
+  });
+
+  api.event<{ place: Id; who: Id; room: string; spot: string }>({
+    id: 'room.npcSpot',
+    reduce(world, d) {
+      const all = { ...((world.flags.npcSpots as Record<string, Record<string, { room: string; spot: string }>> | undefined) ?? {}) };
+      const byPlace = { ...(all[d.place] ?? {}) };
+      byPlace[d.who] = { room: d.room, spot: d.spot };
+      all[d.place] = byPlace;
+      world.flags.npcSpots = all;
+    },
+    describe: () => null,
+  });
+
+  // Reset the destination's active room/spot cleanly to its entry room whenever the player arrives from elsewhere
+  api.on('move', (ev, game) => {
+    const who = ev.data.who as Id | undefined;
+    const to = ev.data.to as Id | undefined;
+    if (!who || !to) return;
+    if (who !== game.world.playerId) return;
+    const rooms = roomsOfPlace(game.world.places[to]);
+    if (!rooms.length) return;
+    const firstSpot = defaultSpotOfRoom(rooms[0]!);
+    const map = (game.world.flags.currentRoom as Record<string, string> | undefined) ?? {};
+    const smap = (game.world.flags.currentSpot as Record<string, string> | undefined) ?? {};
+    if (map[to] !== rooms[0]!.id || (firstSpot && smap[to] !== firstSpot.id)) {
+      game.emit('room.enter', { place: to, room: rooms[0]!.id, ...(firstSpot ? { spot: firstSpot.id } : {}) });
+    }
+  });
+
+  // Living NPC spot wandering: every 15 minutes, unbusy NPCs in the player's current multi-room venue occasionally stroll to a new seat/room
+  api.system({
+    id: 'core-life.room-npcs',
+    every: 15,
+    run(game) {
+      const place = game.world.places[game.player.location];
+      const rooms = roomsOfPlace(place);
+      if (!place || rooms.length < 2) return;
+
+      const socialSpots: { roomId: string; spotId: string }[] = [];
+      for (const r of rooms) {
+        if (r.id === 'bathroom' || r.id === 'bedroom' || r.id === 'locker') continue;
+        for (const s of spotsOfRoom(r)) {
+          if (s.tags?.includes('work')) continue;
+          socialSpots.push({ roomId: r.id, spotId: s.id });
+        }
+      }
+      if (socialSpots.length < 2) return;
+
+      const present = game.presentAt(place.id, game.player.id);
+      for (const npc of present) {
+        if (npc.activity || routineAt(npc, game.world.time)?.busy) continue;
+        if (game.rng.next() >= 0.35) continue;
+        const cur = npcLocationOf(game, place, npc.id);
+        const choices = socialSpots.filter((c) => !cur || c.roomId !== cur.roomId || c.spotId !== cur.spotId);
+        if (!choices.length) continue;
+        const pick = choices[Math.floor(game.rng.next() * choices.length)]!;
+        game.emit('room.npcSpot', { place: place.id, who: npc.id, room: pick.roomId, spot: pick.spotId });
+      }
+    },
+  });
+
+  // ---- Spot-native everyday life actions (with home furniture synergy) ----
+  const placedFurnitureDefs = (game: Game, placeId: Id) => {
+    const ids = ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[placeId] ?? [];
+    const reg = game.content.customRegistry<{
+      id: string;
+      slot: string;
+      tv?: number;
+      decor?: number;
+      skillBonus?: Record<string, number>;
+    }>('furniture');
+    return ids.map((id) => reg?.get(id)).filter((d): d is NonNullable<typeof d> => !!d);
+  };
+
+  api.text('core-life.unwind', [
+    'You put your feet up for twenty quiet minutes and let your shoulders drop.',
+    'Twenty unhurried minutes with nowhere you have to be. Your thoughts settle.',
+    'You lean back, listen to the hum of the building, and take a slow breath.',
+    'A quiet pause on the couch takes the edge off the day.',
+    'You stretch out for a bit and watch the light drift across the floor.',
+    'Nothing urgent, nobody knocking — just twenty calm minutes to yourself.',
+  ]);
+  api.text('core-life.unwind.cosy', [
+    'You sink into your cosy corner for twenty unhurried minutes. The room feels genuinely yours.',
+    'Soft light, familiar furniture, and twenty minutes to breathe. Home is working.',
+    'You curl up where you like best and let the day loosen its grip.',
+    'The flat feels warm and lived-in as you take twenty easy minutes for yourself.',
+    'You lean back into the cushions and enjoy how comfortable you have made this room.',
+    'A quiet twenty minutes in a room that actually feels like home.',
+  ]);
+  api.text('core-life.freshen-up', [
+    'Cold water on your face, tidy your hair in the mirror — quick reset.',
+    'A quick splash at the sink and a fresh towel. Much better.',
+    'You rinse your face, straighten your collar, and feel sharper at once.',
+    'Five minutes at the mirror and cool water wake you right back up.',
+    'You wash your hands and face with brisk cold water. Ready to carry on.',
+    'A quick freshen-up at the basin takes the staleness off the hour.',
+  ]);
+  api.text('core-life.people-watch', [
+    'You settle in, watch conversations drift past, and enjoy the hum of the room.',
+    'Cups clink, coats rustle, and snippets of other lives float by for a pleasant quarter-hour.',
+    'You sit back by the window and watch the street move at its own pace.',
+    'A quiet fifteen minutes taking in the regulars, the chatter, and the warm light.',
+    'You let your gaze wander across the room — laughter at one table, quiet focus at another.',
+    'Nobody needs anything from you for fifteen minutes; it is good just to be around people.',
+  ]);
+  api.text('core-life.desk-focus', [
+    'You clear a quiet stretch at your desk and sharpen your workflow with focused practice.',
+    'Forty-five clean minutes at your desk — notes tidy, mind clear, real progress made.',
+    'You work through a tricky problem at your own pace and leave smarter than you sat down.',
+    'A good home-desk session: no distractions, steady focus, and something finally clicks.',
+    'You open your notes, practice deliberately, and feel the skill settling into habit.',
+    'Having a proper workspace pays off — forty-five minutes fly by in crisp concentration.',
+  ]);
+
+  api.action({
+    id: 'core-life.unwind',
+    label: 'Unwind on the couch',
+    category: 'Leisure',
+    priority: 65,
+    note: (ctx) => {
+      const furn = placedFurnitureDefs(ctx.game, ctx.place.id);
+      const seatBoost = Math.max(1, ...furn.map((d) => d.tv ?? 1));
+      const decor = furn.reduce((s, d) => s + (d.decor ?? 0), 0);
+      if (seatBoost > 1 || decor >= 2) return `Boosted by your furniture (+${Math.round(8 * seatBoost + Math.min(4, decor))} fun)`;
+      return 'Put your feet up and breathe';
+    },
+    visible: (ctx) => ctx.place.owner === ctx.actor.id && ctx.place.tags.includes('home') && !ctx.place.tags.includes('dorm'),
+    minutes: 20,
+    benefits: (ctx) => {
+      const furn = placedFurnitureDefs(ctx.game, ctx.place.id);
+      const seatBoost = Math.max(1, ...furn.map((d) => d.tv ?? 1));
+      const decor = furn.reduce((s, d) => s + (d.decor ?? 0), 0);
+      return { 'need.fun': Math.round(8 * seatBoost + Math.min(4, decor)), 'need.energy': 4 };
+    },
+    perform(ctx) {
+      const living = roomsOfPlace(ctx.place).find((r) => r.id === 'living' || r.kind === 'living' || r.kind === 'cottage');
+      if (living) enterSpot(ctx.game, ctx.place.id, living.id, 'sofa');
+      const furn = placedFurnitureDefs(ctx.game, ctx.place.id);
+      const seatBoost = Math.max(1, ...furn.map((d) => d.tv ?? 1));
+      const decor = furn.reduce((s, d) => s + (d.decor ?? 0), 0);
+      const funGain = Math.round(8 * seatBoost + Math.min(4, decor));
+      ctx.game.addStats(ctx.actor.id, { 'need.fun': funGain, 'need.energy': 4 });
+      ctx.game.narrate(ctx.game.text(seatBoost > 1 || decor >= 3 ? 'core-life.unwind.cosy' : 'core-life.unwind'));
+    },
+  });
+
+  api.action({
+    id: 'core-life.freshen-up',
+    label: 'Freshen up at the sink',
+    category: 'Needs',
+    note: 'Quick splash of water',
+    visible: (ctx) => ctx.place.tags.includes('shower') && (ctx.place.owner === ctx.actor.id || ctx.place.tags.includes('public-shower')),
+    available: (ctx) => (ctx.game.stat(ctx.actor.id, 'need.hygiene') > 95 ? "You're already fresh." : true),
+    minutes: 5,
+    benefits: () => ({ 'need.hygiene': 18 }),
+    perform(ctx) {
+      const bath = roomsOfPlace(ctx.place).find((r) => r.id === 'bathroom' || r.kind === 'bathroom' || r.kind === 'locker');
+      if (bath) enterSpot(ctx.game, ctx.place.id, bath.id, 'vanity');
+      ctx.game.addStats(ctx.actor.id, { 'need.hygiene': 18 });
+      ctx.game.narrate(ctx.game.text('core-life.freshen-up'));
+    },
+  });
+
+  api.action({
+    id: 'core-life.people-watch',
+    label: 'People-watch & soak it in',
+    category: 'Leisure',
+    priority: 65,
+    note: 'Relax from a window seat or patio table',
+    visible: (ctx) =>
+      ctx.place.public &&
+      (ctx.place.kind === 'cafe' || ctx.place.kind === 'pub' || ctx.place.tags.includes('cafe') || ctx.place.tags.includes('bar')),
+    available: (ctx) => (ctx.game.isOpen(ctx.place) ? true : 'Closed.'),
+    minutes: 15,
+    benefits: () => ({ 'need.fun': 6, 'need.social': 4 }),
+    perform(ctx) {
+      const curRoom = currentRoomOf(ctx.game, ctx.place.id);
+      if (!curRoom || (curRoom.id !== 'lounge' && curRoom.id !== 'patio')) {
+        const lounge = roomsOfPlace(ctx.place).find((r) => r.id === 'lounge' || r.id === 'patio');
+        if (lounge) enterSpot(ctx.game, ctx.place.id, lounge.id);
+      }
+      ctx.game.addStats(ctx.actor.id, { 'need.fun': 6, 'need.social': 4 });
+      ctx.game.narrate(ctx.game.text('core-life.people-watch'));
+    },
+  });
+
+  api.action({
+    id: 'core-life.desk-focus',
+    label: 'Practice at your desk',
+    category: 'Skills',
+    note: (ctx) => {
+      const furn = placedFurnitureDefs(ctx.game, ctx.place.id);
+      const mult = furn.reduce((m, d) => m * (d.skillBonus?.['skill.computing'] ?? 1), 1);
+      return mult > 1 ? `Desk bonus +${Math.round((mult - 1) * 100)}% computing` : 'Focused home practice';
+    },
+    visible: (ctx) =>
+      ctx.place.owner === ctx.actor.id &&
+      placedFurnitureDefs(ctx.game, ctx.place.id).some((d) => d.slot === 'desk') &&
+      ctx.game.content.stats.has('skill.computing'),
+    available: (ctx) => (ctx.game.stat(ctx.actor.id, 'need.energy') < 18 ? 'Too tired to focus.' : true),
+    minutes: 45,
+    benefits: () => ({ 'skill.computing': 1.5 }),
+    perform(ctx) {
+      const furn = placedFurnitureDefs(ctx.game, ctx.place.id);
+      const mult = furn.reduce((m, d) => m * (d.skillBonus?.['skill.computing'] ?? 1), 1);
+      const deskRoom = roomsOfPlace(ctx.place).find((r) => r.id === 'study' || r.id === 'bedroom') ?? roomsOfPlace(ctx.place)[0];
+      if (deskRoom) enterSpot(ctx.game, ctx.place.id, deskRoom.id, 'desk');
+      const curSkill = ctx.game.stat(ctx.actor.id, 'skill.computing');
+      const gain = Math.max(0.5, (2.0 - curSkill / 45) * 0.75 * mult);
+      ctx.game.addStats(ctx.actor.id, { 'skill.computing': gain, 'need.energy': -4, 'need.fun': -1 });
+      ctx.game.narrate(ctx.game.text('core-life.desk-focus'));
+    },
+  });
+}

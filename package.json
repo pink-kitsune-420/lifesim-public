@@ -10,8 +10,11 @@
   "scripts": {
     "public:check": "node scripts/check-public-files.mjs",
     "release:package": "python3 scripts/package-release.py",
+    "release:base": "node scripts/release-base.mjs",
     "dev": "npm run dev -w @lifesim/web",
+    "play": "node scripts/play.mjs",
     "build": "npm run build -w @lifesim/web",
+    "build:html": "npm run build && node scripts/build-single-html.mjs",
     "test": "vitest run",
     "check:boards": "vitest run mods/activities/test mods/ai-dialogue/test/activity.test.ts && npm run build && playwright test e2e/checkers.spec.ts e2e/chess.spec.ts e2e/practice.spec.ts e2e/guest-seat.spec.ts e2e/resident-menu.spec.ts e2e/board-timing.spec.ts e2e/poker.spec.ts",
     "check:dialogue": "vitest run mods/ai-dialogue/test && npm run build && playwright test e2e/talk.spec.ts e2e/dialog.spec.ts e2e/table-voice.spec.ts e2e/cafe-review.spec.ts",

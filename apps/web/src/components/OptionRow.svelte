@@ -1,6 +1,14 @@
 <script lang="ts">
   import ActionButton from './ActionButton.svelte';
   import { fmtDuration, type ActionOption } from '@lifesim/engine';
+  import {
+    enterSpot,
+    resolveMinigameForOption,
+    roomIdForOption,
+    roomsOfPlace,
+    spotIdForOption,
+    startInteractiveActivityWorkout,
+  } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import { MAX_PINS, pinIdOf } from '../lib/pins';
@@ -28,8 +36,66 @@
   );
   const why = $derived(!option.enabled && option.reason ? option.reason : note || option.note || '');
 
+  function walkIfNeeded() {
+    const g = session.game;
+    if (!g) return;
+    const place = g.world.places[g.player.location];
+    if (!place || roomsOfPlace(place).length < 2) return;
+    const targetRoom = roomIdForOption(place, option);
+    if (!targetRoom) return;
+    const targetSpot = spotIdForOption(place, targetRoom, option);
+    session.mutate((game) => {
+      enterSpot(game, place.id, targetRoom, targetSpot ?? undefined);
+    });
+  }
+
   function run() {
     if (!option.enabled) return;
+    walkIfNeeded();
+    if (option.actionId === 'core-life.cook') {
+      ui.open('kitchen');
+      return;
+    }
+    // Respect global Activity Mode ('interactive' launches WorkoutStage; 'auto' runs base-skill sim; 'ask' opens Training hub)
+    const workoutMap: Record<string, 'workout' | 'routine' | 'class' | 'discipline'> = {
+      'core-life.workout': 'workout',
+      'core-life.run-today-routine': 'routine',
+      'core-life.join-live-class': 'class',
+      'core-life.self-train': 'discipline',
+    };
+    const wKind = workoutMap[option.actionId];
+    const fitnessMode = session.resolveCategoryActivityMode('fitness');
+    if (wKind && fitnessMode !== 'auto') {
+      if (fitnessMode === 'ask') {
+        ui.open('train');
+        return;
+      }
+      let started = false;
+      session.mutate((g) => {
+        const res = startInteractiveActivityWorkout(g, g.player.id, { kind: wKind, title: option.label });
+        started = res.ok;
+      });
+      if (started) {
+        ui.close();
+        ui.openStage({ kind: 'workout' });
+        return;
+      }
+    }
+    const mg = resolveMinigameForOption(session.game, option);
+    if (mg) {
+      const resolved = session.resolveEffectiveMinigame(mg);
+      if (resolved.mode === 'interactive') {
+        ui.close();
+        ui.openStage({
+          kind: 'minigame',
+          spec: resolved.spec,
+          optionKey: option.key,
+          optionLabel: label,
+          companionId: option.target,
+        });
+        return;
+      }
+    }
     ui.close();
     void session.perform(option.key);
   }
@@ -61,10 +127,10 @@
   }
   .star {
     flex: none;
-    width: 2.75rem;
-    min-height: 2.75rem;
-    font-size: 1.25rem;
-    border-radius: 10px;
+    width: var(--btn-min-h, 2.2rem);
+    min-height: var(--btn-min-h, 2.2rem);
+    font-size: 1.05rem;
+    border-radius: 9px;
     border: 1px solid var(--line);
     background: transparent;
     color: var(--muted);

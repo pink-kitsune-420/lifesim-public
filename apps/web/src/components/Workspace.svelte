@@ -248,7 +248,7 @@
   {/if}
 </div>
 
-{#if ui.pop?.kind === 'stats'}<Pop title="Needs"><Stats /></Pop>{/if}
+{#if ui.pop?.kind === 'stats'}<Pop title="Needs & Vitals"><Stats showStates showVitals /></Pop>{/if}
 
 {#if ui.pop?.kind === 'layout'}
   <Pop title="Layout" wide>
@@ -289,9 +289,9 @@
         <label>
           Action bar shortcuts
           <select value={String(ws.data.count ?? 'auto')} onchange={(e) => ws.setShortcutCount(e.currentTarget.value)}>
-            <option value="auto">Automatic ({ui.narrow ? 1 : 3})</option>
+            <option value="auto">Automatic ({ui.autoShortcutCount})</option>
             <option value="0">All actions only</option>
-            {#each [1, 2, 3] as count}<option value={String(count)}>{count}</option>{/each}
+            {#each [1, 2, 3, 4, 5, 6] as count}<option value={String(count)}>{count}</option>{/each}
           </select>
         </label>
         <label>
@@ -400,7 +400,9 @@
   }
   .workspace.split {
     display: grid;
-    grid-template-columns: minmax(0, 1.55fr) minmax(21rem, 1fr);
+    width: 100%;
+    max-width: 100%;
+    grid-template-columns: minmax(0, 1.55fr) minmax(min(21rem, 42vw), 1fr);
     gap: 1px;
   }
   .stage-pane {
@@ -424,7 +426,7 @@
   }
   .rail-section.rail-grow {
     flex: 1;
-    min-height: 10rem;
+    min-height: 0;
     display: flex;
     flex-direction: column;
   }
@@ -482,7 +484,7 @@
   }
   .context-rail .rail-section.rail-grow {
     flex: 1 1 0;
-    min-height: 12rem;
+    min-height: 0;
     display: flex;
     flex-direction: column;
   }

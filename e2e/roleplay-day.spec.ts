@@ -5,7 +5,7 @@ test('the visible end of a conversation survives reload during slow storage', as
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   await page.locator('[data-character="mara"]').click();
-  await page.getByRole('button', { name: /^Leave 1 min$/ }).waitFor();
+  await page.getByRole('button', { name: /^Leave(?: 1 min)?$/ }).waitFor();
   await page.evaluate(async () => {
     const s = (window as any).lifesim.session;
     await s.save();
@@ -15,7 +15,7 @@ test('the visible end of a conversation survives reload during slow storage', as
       return write(entries);
     };
   });
-  await page.getByRole('button', { name: /^Leave 1 min$/ }).click();
+  await page.getByRole('button', { name: /^Leave(?: 1 min)?$/ }).click();
   await page.locator('.dialog').waitFor({ state: 'hidden' });
   const snapshot = () =>
     page.evaluate(() => {
@@ -112,7 +112,7 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
   await talk.locator('summary').filter({ hasText: 'Shared activities' }).press('Enter');
   await talk.getByRole('button', { name: /^Share a picnic.*€2.*10 min/ }).press('Enter');
   await expect(page.locator('.story')).toContainText(/split a picnic basket/);
-  await expect.poll(async () => (await state()).time).toBe(after.time + 11);
+  await expect.poll(async () => (await state()).time).toBe(after.time + 10);
   expect((await state()).cash).toBe(after.cash - 2);
   expect(
     await page.evaluate(() => {
@@ -201,7 +201,7 @@ test('solo and shared café choices are peers and a local category opens directl
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const dock = page.getByRole('navigation', { name: 'What you do' });
   await expect(dock.getByRole('button', { name: /^Order coffee/ })).toBeVisible();
-  await expect(dock.locator('.now button')).toHaveCount(page.viewportSize()!.width <= 860 ? 1 : 3);
+  await expect(dock.locator('.now button')).toHaveCount(page.viewportSize()!.width <= 860 ? 1 : 4);
   await expect(page.locator('.scene summary').filter({ hasText: 'Table games' })).toHaveCount(0);
   await dock.getByRole('button', { name: 'All actions…' }).click();
   const menu = page.getByRole('dialog', { name: 'What do you do?' });

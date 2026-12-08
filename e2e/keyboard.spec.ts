@@ -110,7 +110,7 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
       continue;
     }
     if (await talk.isVisible()) {
-      await tabTo(talk.page(), /^Leave\s+1 min$/);
+      await tabTo(talk.page(), /^Leave(?:\s+1 min)?$/);
       await page.keyboard.press('Enter');
       await expect(talk).toBeHidden();
       continue;

@@ -559,7 +559,8 @@ export class Game {
   addStats(who: Id, deltas: Record<string, number>): void {
     const clean = Object.fromEntries(Object.entries(deltas).filter(([, v]) => v !== 0 && Number.isFinite(v)));
     // Traits scale gains and losses (T-702). Applied before the event, so the log holds the final numbers.
-    const traits = this.world.characters[who]?.traits;
+    const actor = this.world.characters[who];
+    const traits = actor?.traits;
     if (traits?.length) {
       for (const t of traits) {
         const def = this.content.traits.get(t);
@@ -567,6 +568,37 @@ export class Game {
         for (const [stat, v] of Object.entries(clean)) {
           const m = v > 0 ? def.gains?.[stat] : def.drains?.[stat];
           if (m !== undefined) clean[stat] = v * m;
+        }
+      }
+    }
+    // Active conditions scale gains and losses declaratively before emitting stats.add.
+    if (actor) {
+      for (const [cid, until] of Object.entries(actor.conditions)) {
+        if (until <= this.world.time) continue;
+        const def = this.content.conditions.get(cid);
+        if (!def || (!def.gains && !def.drains)) continue;
+        for (const [stat, v] of Object.entries(clean)) {
+          const m = v > 0 ? def.gains?.[stat] : def.drains?.[stat];
+          if (m !== undefined) clean[stat] = v * m;
+        }
+      }
+      // Attributes gently boost matching skill gains (neutral 50 = 1.0x, 0 = 0.8x, 100 = 1.2x).
+      const attrDefs = this.content.stats.all().filter((s) => s.kind === 'attribute' && s.attribute?.boostsSkills?.length);
+      if (attrDefs.length) {
+        for (const [stat, v] of Object.entries(clean)) {
+          if (v <= 0) continue;
+          const sdef = this.content.stats.get(stat);
+          if (sdef?.kind !== 'skill') continue;
+          let factor = 1;
+          for (const adef of attrDefs) {
+            const list = adef.attribute!.boostsSkills!;
+            if (!list.includes('*') && !list.includes(stat)) continue;
+            const val = this.stat(who, adef.id);
+            const mid = ((adef.min ?? 0) + (adef.max ?? 100)) / 2;
+            const half = Math.max(1, ((adef.max ?? 100) - (adef.min ?? 0)) / 2);
+            factor *= 1 + ((val - mid) / half) * 0.2;
+          }
+          if (factor !== 1) clean[stat] = v * factor;
         }
       }
     }
@@ -592,6 +624,22 @@ export class Game {
 
   addCondition(who: Id, id: string, hours: number): void {
     this.emit('condition.add', { who, id, until: this.world.time + Math.round(hours * 60) });
+  }
+
+  removeCondition(who: Id, id: string): void {
+    if (this.hasCondition(who, id)) this.emit('condition.remove', { who, id });
+  }
+
+  addTrait(who: Id, id: string): void {
+    const c = this.world.characters[who];
+    if (!c || c.traits.includes(id)) return;
+    this.emit('trait.add', { who, id });
+  }
+
+  removeTrait(who: Id, id: string): void {
+    const c = this.world.characters[who];
+    if (!c || !c.traits.includes(id)) return;
+    this.emit('trait.remove', { who, id });
   }
 
   relate(from: Id, to: Id, deltas: Record<string, number>): void {

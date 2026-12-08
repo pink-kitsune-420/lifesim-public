@@ -41,6 +41,7 @@ interface Trip {
   label?: string;
   minutes?: number;
   cost?: number;
+  energy?: number;
   closed?: boolean;
   opening?: string;
 }
@@ -89,6 +90,7 @@ export function buildTree(game: Game, options: ActionOption[] = game.options(), 
     const how = [
       main.t.label,
       main.t.cost ? money(main.t.cost) : '',
+      main.t.energy ? `−${main.t.energy} energy` : '',
       main.t.closed ? ['closed when you get there', main.t.opening && 'opens ' + main.t.opening].filter(Boolean).join(' · ') : '',
     ]
       .filter(Boolean)
@@ -101,9 +103,12 @@ export function buildTree(game: Game, options: ActionOption[] = game.options(), 
           label: w.o.label,
           note: !w.o.enabled
             ? w.o.reason
-            : w.t.closed
-              ? ['Closed when you get there', w.t.opening && 'opens ' + w.t.opening].filter(Boolean).join(' · ')
-              : undefined,
+            : [
+                w.t.energy ? `−${w.t.energy} energy` : '',
+                w.t.closed ? ['Closed when you get there', w.t.opening && 'opens ' + w.t.opening].filter(Boolean).join(' · ') : '',
+              ]
+                .filter(Boolean)
+                .join(' · ') || undefined,
           option: w.o,
         });
     areas.set(area, a);

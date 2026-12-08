@@ -8,6 +8,16 @@ export interface StyleReference {
   weight: number;
 }
 
+/** Optional OpenPose/DWpose skeleton conditioning reference for ComfyUI ControlNet pose-guided generation. */
+export interface PoseReference {
+  /** A data: URL (PNG) of the OpenPose 18-keypoint color-coded skeleton on black background. */
+  image: string;
+  /** 0..1. How strongly the generated character follows the 2D skeleton pose (default 0.85). */
+  strength?: number;
+  /** Optional explicit ControlNet model filename; falls back to ComfyOptions.controlNetPoseModel. */
+  controlNetModel?: string;
+}
+
 export interface ImageRequest {
   /** Cache key: changes whenever anything that affects the picture changes. */
   key: string;
@@ -17,6 +27,7 @@ export interface ImageRequest {
   width: number;
   height: number;
   style?: StyleReference;
+  pose?: PoseReference;
   /** Where it stands in the order pictures are wanted (T-1506): lower is drawn first. Not part of the picture. */
   rank?: number;
   /** Compatible earlier rendition to check in local storage. */
@@ -69,6 +80,8 @@ export interface ComfyOptions {
   cfg?: number;
   sampler?: string;
   scheduler?: string;
+  /** Optional ControlNet OpenPose model filename installed in ComfyUI (e.g. control_v11p_sd15_openpose.pth). */
+  controlNetPoseModel?: string;
   /** Shown in ComfyUI's queue. */
   client?: string;
   fetch?: typeof fetch;
@@ -98,8 +111,9 @@ export class ComfySource implements ImageSource {
   /**
    * The graph, in ComfyUI's API format. PreviewImage keeps results in ComfyUI's temp folder, not its outputs. With a
    * style reference (already uploaded as `styleFile`), IPAdapter's style transfer sits between the model and the sampler.
+   * With a pose reference (`poseFile`) and ControlNet model, ControlNetApplyAdvanced guides the character pose.
    */
-  workflow(req: ImageRequest, styleFile?: string): Graph {
+  workflow(req: ImageRequest, styleFile?: string, poseFile?: string): Graph {
     const g: Graph = {
       ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: this.o.checkpoint } },
       pos: { class_type: 'CLIPTextEncode', inputs: { text: req.prompt, clip: ['ckpt', 1] } },
@@ -142,12 +156,31 @@ export class ComfySource implements ImageSource {
       };
       g.sample!.inputs.model = ['ipa', 0];
     }
+    const cnModel = req.pose?.controlNetModel ?? this.o.controlNetPoseModel;
+    if (req.pose && poseFile && cnModel) {
+      g.poseImage = { class_type: 'LoadImage', inputs: { image: poseFile } };
+      g.poseControlNet = { class_type: 'ControlNetLoader', inputs: { control_net_name: cnModel } };
+      g.poseApply = {
+        class_type: 'ControlNetApplyAdvanced',
+        inputs: {
+          positive: ['pos', 0],
+          negative: ['neg', 0],
+          control_net: ['poseControlNet', 0],
+          image: ['poseImage', 0],
+          strength: req.pose.strength ?? 0.85,
+          start_percent: 0,
+          end_percent: 1,
+        },
+      };
+      g.sample!.inputs.positive = ['poseApply', 0];
+      g.sample!.inputs.negative = ['poseApply', 1];
+    }
     return g;
   }
 
-  /** Put the style picture in ComfyUI's input folder once (named by its content), and return its name there. */
-  private async upload(image: string, signal: AbortSignal): Promise<string> {
-    const name = `lifesim-style-${keyOf('', image)}.png`;
+  /** Put a style or pose image in ComfyUI's input folder once (named by its content), and return its name there. */
+  private async upload(image: string, signal: AbortSignal, prefix = 'lifesim-style'): Promise<string> {
+    const name = `${prefix}-${keyOf('', image)}.png`;
     const known = this.uploaded.get(name);
     if (known) return known;
     const blob = blobOf(image);
@@ -155,7 +188,7 @@ export class ComfySource implements ImageSource {
     form.append('image', blob, name);
     form.append('overwrite', 'true');
     const r = await this.f(`${this.base}/upload/image`, { method: 'POST', body: form, signal });
-    if (!r.ok) throw new Error(`ComfyUI didn't take the style picture (HTTP ${r.status}).`);
+    if (!r.ok) throw new Error(`ComfyUI didn't take the reference picture (HTTP ${r.status}).`);
     const got = ((await r.json()) as { name?: string }).name ?? name;
     this.uploaded.set(name, got);
     return got;
@@ -170,11 +203,13 @@ export class ComfySource implements ImageSource {
   }
 
   async draw(req: ImageRequest, signal: AbortSignal): Promise<string> {
-    const styleFile = req.style ? await this.upload(req.style.image, signal) : undefined;
+    const styleFile = req.style ? await this.upload(req.style.image, signal, 'lifesim-style') : undefined;
+    const hasCn = !!(req.pose?.controlNetModel ?? this.o.controlNetPoseModel);
+    const poseFile = req.pose && hasCn ? await this.upload(req.pose.image, signal, 'lifesim-pose') : undefined;
     const queued = await this.f(`${this.base}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: this.workflow(req, styleFile), client_id: this.o.client ?? 'lifesim' }),
+      body: JSON.stringify({ prompt: this.workflow(req, styleFile, poseFile), client_id: this.o.client ?? 'lifesim' }),
       signal,
     });
     if (!queued.ok) throw new Error(`ComfyUI refused the job (HTTP ${queued.status}).`);
@@ -250,6 +285,67 @@ export class SdApiSource implements ImageSource {
     const image = ((await r.json()) as { images?: string[] }).images?.[0];
     if (!image) throw new Error('The picture server sent no picture.');
     return image.startsWith('data:') ? image : `data:image/png;base64,${image}`;
+  }
+}
+
+export interface OpenAIImageOptions {
+  /** Base URL such as http://127.0.0.1:8080/v1 or https://api.openai.com/v1 */
+  endpoint: string;
+  /** Optional model id (e.g. flux-schnell, gpt-image-1, dall-e-3). */
+  model?: string;
+  /** Optional Bearer API key. */
+  apiKey?: string;
+  fetch?: typeof fetch;
+}
+
+/**
+ * OpenAI-compatible `/images/generations` image backend (LocalAI, LiteLLM, OpenAI, Together, Fireworks, etc.).
+ */
+export class OpenAIImageSource implements ImageSource {
+  readonly id: string;
+  private readonly f: typeof fetch;
+
+  constructor(private readonly o: OpenAIImageOptions) {
+    this.id = `openai:${o.endpoint}:${o.model ?? 'default'}`;
+    this.f = o.fetch ?? ((...a) => fetch(...a));
+  }
+
+  private get url(): string {
+    const clean = this.o.endpoint.replace(/\/+$/, '');
+    return /\/images\/generations$/i.test(clean) ? clean : `${clean}/images/generations`;
+  }
+
+  async draw(req: ImageRequest, signal: AbortSignal): Promise<string> {
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (this.o.apiKey?.trim()) headers.authorization = `Bearer ${this.o.apiKey.trim()}`;
+    const size = `${req.width}x${req.height}`;
+    const body: Record<string, unknown> = {
+      prompt: req.prompt,
+      size,
+      n: 1,
+      response_format: 'b64_json',
+    };
+    if (this.o.model?.trim()) body.model = this.o.model.trim();
+    const r = await this.f(this.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!r.ok) throw new Error(`The image API refused the job (HTTP ${r.status}).`);
+    const payload = (await r.json()) as { data?: { b64_json?: string; url?: string }[] };
+    const first = payload.data?.[0];
+    if (first?.b64_json) {
+      return first.b64_json.startsWith('data:') ? first.b64_json : `data:image/png;base64,${first.b64_json}`;
+    }
+    if (first?.url) {
+      if (first.url.startsWith('data:')) return first.url;
+      const imgRes = await this.f(first.url, { signal });
+      if (!imgRes.ok) throw new Error(`Could not fetch generated image URL (HTTP ${imgRes.status}).`);
+      const bytes = new Uint8Array(await imgRes.arrayBuffer());
+      return `data:${imgRes.headers.get('content-type') ?? 'image/png'};base64,${toBase64(bytes)}`;
+    }
+    throw new Error('The image API returned no image data.');
   }
 }
 

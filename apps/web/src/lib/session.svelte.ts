@@ -1,13 +1,28 @@
 import { actionView } from './shortcuts';
 import { observer } from './observer.svelte';
 import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
-import { BUNDLED_MODS, DEFAULT_MODS, migratePictures, packToMod, providerFor, readPackBytes } from '@lifesim/bundled';
 import {
+  BUNDLED_MODS,
+  DEFAULT_MODS,
+  applyMinigameOverride,
+  applyStartingIdentityAndHealth,
+  migratePictures,
+  packToMod,
+  providerFor,
+  readPackBytes,
+  type MinigameActivityOverride,
+  type MinigameSpec,
+} from '@lifesim/bundled';
+import {
+  BUILTIN_CURRENCIES,
   SLOTS,
   checkSetting,
   leavesOf,
   Game,
   loadMods,
+  resolveCurrency,
+  setActiveCurrency,
+  type CurrencyDef,
   type Json,
   type Sample,
   type PerformResult,
@@ -30,6 +45,7 @@ if (REMOTE) watchPairing();
 
 const MODS_KEY = 'lifesim.mods.v1';
 const NUMBERS_KEY = 'lifesim.numbers.v1';
+const DEBUG_KEY = 'lifesim.debug.v1';
 function readFlag(key: string): boolean {
   try {
     return localStorage.getItem(key) === '1';
@@ -94,6 +110,35 @@ class Session extends SessionSaves {
       /* session only */
     }
   }
+  currencyOverride = $state<string>(
+    (() => {
+      try {
+        return localStorage.getItem('lifesim.currency.v1') || 'world';
+      } catch {
+        return 'world';
+      }
+    })(),
+  );
+  syncCurrency() {
+    const content = this.game?.content ?? this.preview.content;
+    setActiveCurrency(resolveCurrency(content, this.currencyOverride));
+  }
+  setCurrencyOverride(id: string) {
+    this.currencyOverride = id || 'world';
+    try {
+      localStorage.setItem('lifesim.currency.v1', this.currencyOverride);
+    } catch {
+      /* session only */
+    }
+    this.syncCurrency();
+    this.version++;
+  }
+  availableCurrencies(): CurrencyDef[] {
+    const content = this.game?.content ?? this.preview.content;
+    const reg = (content.customRegistry<CurrencyDef>('currencies')?.all() ?? []) as CurrencyDef[];
+    const seen = new Set(reg.map((c) => c.id));
+    return [...reg, ...BUILTIN_CURRENCIES.filter((b) => !seen.has(b.id))];
+  }
   showNumbers = $state(readFlag(NUMBERS_KEY));
   setShowNumbers(on: boolean) {
     this.showNumbers = on;
@@ -102,6 +147,175 @@ class Session extends SessionSaves {
     } catch {
       /* private mode: just this session */
     }
+  }
+  /** Optional automatic rewrite of typed dialogue into the player character's speaking voice before sending. */
+  autoVoicePlayerLines = $state(readFlag('lifesim.autoVoicePlayerLines.v1'));
+  setAutoVoicePlayerLines(on: boolean) {
+    this.autoVoicePlayerLines = on;
+    try {
+      localStorage.setItem('lifesim.autoVoicePlayerLines.v1', on ? '1' : '0');
+    } catch {
+      /* session only */
+    }
+  }
+  /** Unified activity preference: interactive short minigames (+bonus), auto-complete at skill (1.0x), or always ask. */
+  activityMode = $state<'interactive' | 'auto' | 'ask'>(
+    (() => {
+      try {
+        const v = localStorage.getItem('lifesim.activityMode.v1');
+        return v === 'auto' || v === 'ask' ? v : 'interactive';
+      } catch {
+        return 'interactive';
+      }
+    })(),
+  );
+  setActivityMode(mode: 'interactive' | 'auto' | 'ask') {
+    this.activityMode = mode;
+    try {
+      localStorage.setItem('lifesim.activityMode.v1', mode);
+    } catch {
+      /* session only */
+    }
+  }
+  /** Per-category minigame overrides ('default' inherits global activityMode, or force 'interactive' / 'auto'). */
+  minigameCategoryModes = $state<Record<string, 'default' | 'interactive' | 'auto'>>(
+    (() => {
+      try {
+        const raw = localStorage.getItem('lifesim.minigameCats.v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, 'default' | 'interactive' | 'auto'>;
+        }
+      } catch {
+        /* defaults */
+      }
+      return {};
+    })(),
+  );
+  setMinigameCategoryMode(category: string, mode: 'default' | 'interactive' | 'auto') {
+    this.minigameCategoryModes = { ...this.minigameCategoryModes, [category]: mode };
+    try {
+      localStorage.setItem('lifesim.minigameCats.v1', JSON.stringify(this.minigameCategoryModes));
+    } catch {
+      /* session only */
+    }
+  }
+  resolveCategoryActivityMode(category: string): 'interactive' | 'auto' | 'ask' {
+    const ov = this.minigameCategoryModes[category];
+    if (ov === 'interactive' || ov === 'auto') return ov;
+    return this.activityMode;
+  }
+  /** Per-activity minigame customization (Play/Auto mode, mechanic type, pose/scene, round count). */
+  minigameActivityOverrides = $state<Record<string, MinigameActivityOverride>>(
+    (() => {
+      try {
+        const raw = localStorage.getItem('lifesim.minigameOverrides.v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, MinigameActivityOverride>;
+        }
+      } catch {
+        /* defaults */
+      }
+      return {};
+    })(),
+  );
+  setMinigameActivityOverride(specId: string, patch: MinigameActivityOverride) {
+    const prev = this.minigameActivityOverrides[specId] ?? {};
+    const next = { ...prev, ...patch };
+    this.minigameActivityOverrides = { ...this.minigameActivityOverrides, [specId]: next };
+    try {
+      localStorage.setItem('lifesim.minigameOverrides.v1', JSON.stringify(this.minigameActivityOverrides));
+    } catch {
+      /* session only */
+    }
+  }
+  resetMinigameActivityOverride(specId: string) {
+    const { [specId]: _, ...rest } = this.minigameActivityOverrides;
+    this.minigameActivityOverrides = rest;
+    try {
+      localStorage.setItem('lifesim.minigameOverrides.v1', JSON.stringify(this.minigameActivityOverrides));
+    } catch {
+      /* session only */
+    }
+  }
+  resolveEffectiveMinigame(spec: MinigameSpec): { mode: 'interactive' | 'auto' | 'ask'; spec: MinigameSpec } {
+    const ov = this.minigameActivityOverrides[spec.id];
+    const mode = ov?.mode === 'interactive' || ov?.mode === 'auto' ? ov.mode : this.resolveCategoryActivityMode(spec.category);
+    return { mode, spec: applyMinigameOverride(spec, ov) };
+  }
+  /** Accessibility assist for minigames: relaxed timing (1.5× wider sweet spots & slower pace). */
+  minigameRelaxed = $state(readFlag('lifesim.minigameRelaxed.v1'));
+  setMinigameRelaxed(on: boolean) {
+    this.minigameRelaxed = on;
+    try {
+      localStorage.setItem('lifesim.minigameRelaxed.v1', on ? '1' : '0');
+    } catch {
+      /* session only */
+    }
+  }
+  /** Cozy no-fail mode: misses never break streaks or penalize rewards. */
+  minigameCozy = $state(readFlag('lifesim.minigameCozy.v1'));
+  setMinigameCozy(on: boolean) {
+    this.minigameCozy = on;
+    try {
+      localStorage.setItem('lifesim.minigameCozy.v1', on ? '1' : '0');
+    } catch {
+      /* session only */
+    }
+  }
+  /** Progressive disclosure mode for Health, Training & Profile dashboards ('simple' overview vs 'detailed' full clinical). */
+  detailView = $state<'simple' | 'detailed'>(
+    (() => {
+      try {
+        return localStorage.getItem('lifesim.detailView.v1') === 'detailed' ? 'detailed' : 'simple';
+      } catch {
+        return 'simple';
+      }
+    })(),
+  );
+  setDetailView(mode: 'simple' | 'detailed') {
+    this.detailView = mode;
+    try {
+      localStorage.setItem('lifesim.detailView.v1', mode);
+    } catch {
+      /* session only */
+    }
+  }
+  /** Global UI button & card density ('compact' default for higher info density vs 'comfortable'). */
+  uiDensity = $state<'compact' | 'comfortable'>(
+    (() => {
+      try {
+        const v = localStorage.getItem('lifesim.uiDensity.v1') === 'comfortable' ? 'comfortable' : 'compact';
+        if (typeof document !== 'undefined') document.documentElement.dataset.density = v;
+        return v;
+      } catch {
+        return 'compact';
+      }
+    })(),
+  );
+  setUiDensity(mode: 'compact' | 'comfortable') {
+    this.uiDensity = mode;
+    if (typeof document !== 'undefined') document.documentElement.dataset.density = mode;
+    try {
+      localStorage.setItem('lifesim.uiDensity.v1', mode);
+    } catch {
+      /* session only */
+    }
+  }
+  /** Opt-in Debug & Cheats tools (off by default; auto-available on Sandbox saves). */
+  debugMode = $state(readFlag(DEBUG_KEY));
+  setDebugMode(on: boolean) {
+    this.debugMode = on;
+    try {
+      localStorage.setItem(DEBUG_KEY, on ? '1' : '0');
+    } catch {
+      /* private mode: just this session */
+    }
+  }
+  get canDebug(): boolean {
+    void this.version;
+    return this.debugMode || !!this.game?.player.flags.sandbox;
   }
   /** The player's needs as the clock moves (display only, for trends; not saved). */
   needSamples: Record<string, Sample[]> = {};
@@ -145,6 +359,16 @@ class Session extends SessionSaves {
   allMods = $derived([...BUNDLED_MODS, ...this.packMods, ...this.extensionMods]);
   /** Why the last pack import failed, one line per problem. */
   packErrors = $state<string[]>([]);
+  /** Optional deployment-injected same-origin AI proxy defaults (<meta name="lifesim-ai-endpoint">). */
+  private readonly metaAi = (() => {
+    if (typeof document === 'undefined' || typeof location === 'undefined') return null;
+    const rawEp = document.querySelector<HTMLMetaElement>('meta[name="lifesim-ai-endpoint"]')?.content?.trim();
+    if (!rawEp) return null;
+    const endpoint = rawEp.startsWith('/') ? `${location.origin}${rawEp}` : rawEp;
+    const model = document.querySelector<HTMLMetaElement>('meta[name="lifesim-ai-model"]')?.content?.trim() || undefined;
+    return { endpoint, ...(model ? { model } : {}) };
+  })();
+
   /** The settings the mods get: on a phone, AI requests go to the PC's relay instead of this device. */
   modSettings = $derived<SettingsStore>(
     REMOTE
@@ -155,7 +379,17 @@ class Session extends SessionSaves {
           scenes: { ...(this.settings.scenes ?? {}), endpoint: remotePictures(PAIRING) },
           portraits: { ...(this.settings.portraits ?? {}), endpoint: remotePictures(PAIRING) },
         }
-      : this.settings,
+      : this.metaAi
+        ? {
+            ...this.settings,
+            ai: {
+              endpoint: this.metaAi.endpoint,
+              ...(this.metaAi.model ? { model: this.metaAi.model } : {}),
+              enabled: true,
+              ...(this.settings.ai ?? {}),
+            },
+          }
+        : this.settings,
   );
   preview = $derived(loadMods(this.allMods, this.enabled, { settings: this.modSettings }));
   lastResult = $state<PerformResult | null>(null);
@@ -299,7 +533,11 @@ class Session extends SessionSaves {
 
   newGame(scenario: string, player: PlayerSpec, seed?: number, options?: Record<string, SettingValue>) {
     const { content } = loadMods(this.allMods, this.enabled, { settings: this.modSettings });
+    setActiveCurrency(resolveCurrency(content, this.currencyOverride));
     this.game = Game.create(content, scenario, { player, seed, options });
+    if (player.identityAnatomy || player.startingConditions?.length) {
+      applyStartingIdentityAndHealth(this.game, this.game.player.id, player);
+    }
     this.watchAi(this.game);
     void migratePictures(this.game, this.pictures);
     this.warnings = content.problems.map((p) => p.message);
@@ -328,6 +566,14 @@ class Session extends SessionSaves {
       if (b === this.background) break;
     }
     return this.run(key, input, invited);
+  }
+
+  /** Apply an immediate event-sourced mutation (e.g. Sandbox attribute/trait/state edits) and save. */
+  mutate(fn: (game: Game) => void) {
+    if (!this.game || this.takenOver) return;
+    fn(this.game);
+    this.version++;
+    void this.save();
   }
 
   /** A follow-up step (`auto` options) running by itself, or a resolved promise. */
@@ -402,6 +648,7 @@ class Session extends SessionSaves {
     const { content } = loadMods(installed, [...new Set([...ids.filter((id) => installed.some((m) => m.id === id)), ...cosmetics])], {
       settings: this.modSettings,
     });
+    setActiveCurrency(resolveCurrency(content, this.currencyOverride));
     const { game, warnings, migrated } = Game.load(content, save);
     this.game = game;
     this.watchAi(game);

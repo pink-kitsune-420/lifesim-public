@@ -19,7 +19,7 @@ test('a local playtest records roleplay inputs, world events and model replies o
       return [g.world.time, g.log.length, g.player.location];
     });
   const initial = await game();
-  await openView(page, 'settings');
+  await openView(page, 'ai');
   const secret = page.getByLabel('API key', { exact: true });
   await secret.fill('observer-test-private-setting');
   await secret.fill('');
@@ -34,11 +34,11 @@ test('a local playtest records roleplay inputs, world events and model replies o
   await expect(dialog.locator('.said').first()).toBeVisible();
   const line = 'Did you paint those chairs?';
   await dialog.locator('input[type=text]').fill(line);
-  await dialog.locator('form.say button').click();
+  await dialog.locator('form.say button[type="submit"]').click();
   await expect(dialog.locator('.said').filter({ hasText: line })).toBeVisible();
   await dialog.getByRole('button', { name: 'Leave' }).click();
   await page.getByRole('button', { name: 'Stop playtest recording' }).click();
-  await openView(page, 'settings');
+  await openView(page, 'debug');
   await recorder.locator('summary').first().click();
   await expect(enable).not.toBeChecked();
   await page.getByText('Recent dialogue', { exact: true }).click();

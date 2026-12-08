@@ -44,10 +44,10 @@ test('one scene and an action bar, the same at both widths (T-1403)', async ({ p
   expect(dock.y + dock.height).toBeCloseTo(screen.height, 0);
   expect(place.y).toBeGreaterThan(top.y + top.height - 1);
   expect(place.y + place.height).toBeLessThan(dock.y);
-  // Up to three suggestions and Act.
+  // Responsive suggestions (up to 6 on wide desktop, 1 on phone) and Act.
   const now = page.getByRole('list', { name: 'Now' }).getByRole('button');
   expect(await now.count()).toBeGreaterThan(0);
-  expect(await now.count()).toBeLessThanOrEqual(3);
+  expect(await now.count()).toBeLessThanOrEqual(6);
   await expect(page.getByRole('button', { name: 'All actions…', exact: true })).toBeInViewport();
   // The clock, the day, money and mood in the top bar.
   await expect(page.getByRole('banner')).toContainText(/\d\d:\d\d/);

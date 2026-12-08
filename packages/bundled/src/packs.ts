@@ -4,7 +4,9 @@
 import {
   placement,
   SLOTS,
+  type District,
   type LayoutPreset,
+  type LoreEntry,
   fill,
   hm,
   type Character,
@@ -16,7 +18,7 @@ import {
   type Pronouns,
   type RoutineBlock,
 } from '@lifesim/engine';
-import { MONEY, pay, routineSpot, type Budget } from '@lifesim/mod-core-life';
+import { applyPlayerCustomizations, MONEY, pay, routineSpot, startingMoney, type Budget } from '@lifesim/mod-core-life';
 import { registerSharedActivity, endTalk } from '@lifesim/mod-ai-dialogue';
 import { AXES, holdFor } from '@lifesim/mod-social';
 import type { JobDef } from '@lifesim/mod-work';
@@ -25,10 +27,22 @@ import { parseBoard } from '@lifesim/mod-activities';
 import { boardFromPack, startBoard, type ChessSet, type BoardPack, type BoardRules } from '@lifesim/mod-activities';
 
 import { readScene, registerScene, type ScenePack } from './pack-scenes';
+import { readPackCatalog, registerPackCatalog, type PackCatalog } from './pack-catalog';
 export const PACK_FORMAT = 'lifesim-pack';
 
 type Raw = Record<string, unknown>;
 export type PackResult = { ok: true; mod: ModDefinition; pack: Pack } | { ok: false; errors: string[] };
+
+export interface PackScenario {
+  id: string;
+  label: string;
+  description: string;
+  tags?: string[];
+  startPlace: string;
+  homePlace: string;
+  startingMoney: number;
+  intro: string;
+}
 
 /** A pack after checking: times in minutes, days as numbers. */
 export interface Pack {
@@ -52,10 +66,14 @@ export interface Pack {
   items: ItemDef[];
   texts: Record<string, string[]>;
   layout?: { panels: { id: string; label: string; text: string }[]; presets: LayoutPreset[] };
+  districts: District[];
+  lore: LoreEntry[];
+  scenarios: PackScenario[];
   places: Place[];
   people: PackPerson[];
   ties: { a: string; b: string; familiarity: number; affection: number }[];
   jobs: JobDef[];
+  catalog: PackCatalog;
 }
 
 export interface PackPerson {
@@ -220,6 +238,39 @@ export function packToMod(json: unknown): PackResult {
           err(`${where}.ambience[${j}]`, 'must be { "from": "HH:MM", "to": "HH:MM", "text": "..." }');
         return { from: from ?? 0, to: to ?? 0, text: str(a.text) ?? '' };
       });
+    if (raw.rooms !== undefined)
+      p.rooms = list(raw.rooms, `${where}.rooms`, err).map((r, j) => {
+        const rid = str(r.id) ?? '';
+        const rname = str(r.name) ?? '';
+        const rkind = str(r.kind) ?? 'living';
+        const rdesc = str(r.description) ?? '';
+        if (!rid || !rname) err(`${where}.rooms[${j}]`, 'must have non-empty "id" and "name"');
+        const spots = Array.isArray(r.spots)
+          ? r.spots.filter(isObj).map((sp, k) => {
+              const sid = str(sp.id) ?? `spot_${k}`;
+              const sname = str(sp.name) ?? `Spot ${k + 1}`;
+              const spPosture: 'sit' | 'stand' | 'lie' =
+                sp.posture === 'sit' || sp.posture === 'stand' || sp.posture === 'lie' ? sp.posture : 'stand';
+              return {
+                id: sid,
+                name: sname,
+                posture: spPosture,
+                rx: num(sp.rx, 0.1, 0.9) ?? 0.5,
+                ry: num(sp.ry, 0.15, 0.82) ?? 0.5,
+                ...(num(sp.capacity, 1, 6) !== undefined ? { capacity: Math.round(num(sp.capacity, 1, 6)!) } : {}),
+                ...(Array.isArray(sp.tags) ? { tags: sp.tags.filter((t): t is string => typeof t === 'string') } : {}),
+              };
+            })
+          : undefined;
+        return {
+          id: rid || `room_${j}`,
+          name: rname || `Room ${j + 1}`,
+          kind: rkind,
+          description: rdesc || `${rname} inside ${p.name}.`,
+          ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === 'string') } : {}),
+          ...(spots?.length ? { spots } : {}),
+        };
+      });
     return p;
   });
 
@@ -383,6 +434,50 @@ export function packToMod(json: unknown): PackResult {
     return [{ id: key, title: str(raw.title)!, marks: Object.fromEntries([...'KQRBNPkqrbnp'].map((p) => [p, String(marks[p])])) }];
   });
   if (chessSets.length) requires.activities ??= '^1.0.0';
+  const districts: District[] = list(json.districts, 'districts', err).map((raw, i) => {
+    const where = `districts[${i}]`;
+    const did = str(raw.id) ?? '';
+    const dname = str(raw.name) ?? '';
+    if (!did) err(`${where}.id`, 'needs a district id');
+    if (!dname) err(`${where}.name`, 'needs a district name');
+    const x = num(raw.x, -100, 100) ?? i * 2;
+    const y = num(raw.y, -100, 100) ?? 0;
+    return { id: did, name: dname, description: str(raw.description) ?? '', x, y };
+  });
+  const lore: LoreEntry[] = list(json.lore, 'lore', err).map((raw, i) => {
+    const where = `lore[${i}]`;
+    const lid = ownId(where, raw.id);
+    unique(where, lid);
+    const title = str(raw.title) ?? '';
+    const body = str(raw.body) ?? '';
+    if (!title) err(`${where}.title`, 'needs a lore title');
+    if (!body) err(`${where}.body`, 'needs lore body text');
+    return { id: lid, title, category: str(raw.category) ?? 'Lore', body };
+  });
+  const scenarios: PackScenario[] = list(json.scenarios, 'scenarios', err).map((raw, i) => {
+    const where = `scenarios[${i}]`;
+    const sid = ownId(where, raw.id);
+    unique(where, sid);
+    const label = str(raw.label) ?? '';
+    const description = str(raw.description) ?? '';
+    const startPlace = str(raw.startPlace) ?? places[0]?.id ?? '';
+    const homePlace = str(raw.homePlace) ?? startPlace;
+    if (!label) err(`${where}.label`, 'needs a scenario label');
+    if (!startPlace) err(`${where}.startPlace`, 'needs a starting place id');
+    const moneyVal = num(raw.startingMoney, 0, 1_000_000) ?? 500;
+    const tags = strings(raw.tags, `${where}.tags`, err);
+    return {
+      id: sid,
+      label,
+      description,
+      ...(tags.length ? { tags } : {}),
+      startPlace,
+      homePlace,
+      startingMoney: moneyVal,
+      intro: str(raw.intro) ?? description,
+    };
+  });
+  const catalog = readPackCatalog(json, ownId, unique, err, requires);
   if (errors.length || !id) return { ok: false, errors };
   const pack: Pack = {
     id,
@@ -398,10 +493,14 @@ export function packToMod(json: unknown): PackResult {
     ...(layout ? { layout } : {}),
     items,
     texts,
+    districts,
+    lore,
+    scenarios,
     places,
     people,
     ties,
     jobs,
+    catalog,
   };
   return { ok: true, pack, mod: modOf(pack) };
 }
@@ -475,10 +574,55 @@ function modOf(pack: Pack): ModDefinition {
         });
       }
       for (const item of pack.items) api.item(item);
+      registerPackCatalog(api, pack.catalog);
+      for (const entry of pack.lore) api.registry<LoreEntry>('lore').add(entry);
       for (const [id, lines] of Object.entries(pack.texts)) api.text(id, lines);
       if (pack.jobs.length) {
         const jobs = api.registry<JobDef>('jobs');
         for (const j of pack.jobs) jobs.add(j);
+      }
+      for (const sc of pack.scenarios) {
+        api.scenario({
+          id: sc.id,
+          label: sc.label,
+          description: sc.description,
+          tags: sc.tags ?? ['custom'],
+          setup({ game, player }) {
+            for (const d of pack.districts) {
+              if (!game.world.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });
+            }
+            for (const p of pack.places) {
+              if (game.world.places[p.id]) continue;
+              const clone = structuredClone(p);
+              if (clone.id === sc.homePlace) clone.owner = 'player';
+              game.emit('place.add', { place: clone });
+            }
+            const startAt = game.world.places[sc.startPlace] ? sc.startPlace : (Object.keys(game.world.places)[0] ?? sc.startPlace);
+            const homeAt = game.world.places[sc.homePlace] ? sc.homePlace : startAt;
+            const pc: Character = {
+              id: 'player',
+              name: player.name,
+              descriptor: 'you',
+              pronouns: player.pronouns,
+              age: player.age,
+              isPlayer: true,
+              lod: 'full',
+              location: startAt,
+              homeId: homeAt,
+              stats: { [MONEY]: startingMoney(game, sc.startingMoney) },
+              inventory: {},
+              conditions: {},
+              traits: (player.traits ?? []).filter((t) => game.content.traits.has(t)),
+              routine: [],
+              flags: {},
+              bio: player.bio ?? '',
+            };
+            game.emit('character.add', { character: pc });
+            game.emit('player.set', { id: 'player' });
+            applyPlayerCustomizations(game, 'player', player);
+            if (sc.intro) game.narrate(sc.intro, 'scene');
+          },
+        });
       }
       // A new game: once the scenario has made the player, the pack's places and people move in.
       api.on('player.set', (_ev, game) => addToWorld(game, pack));
@@ -486,10 +630,13 @@ function modOf(pack: Pack): ModDefinition {
   };
 }
 
-/** Put the pack's places and people into the world (through events). Skips anything already there. */
+/** Put the pack's districts, places, and people into the world (through events). Skips anything already there. */
 function addToWorld(game: Game, pack: Pack): void {
   const w = game.world;
   const skipped: string[] = [];
+  for (const d of pack.districts) {
+    if (!w.districts[d.id]) game.emit('district.add', { district: structuredClone(d) });
+  }
   for (const p of pack.places) {
     if (w.places[p.id]) continue;
     if (!w.districts[p.district]) {

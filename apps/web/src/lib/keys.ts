@@ -4,7 +4,8 @@
 //   A    Act (type to search; ↓ to the list)
 //   P, Esc  the pause screen            ?    this list
 
-export type KeyCommand = { kind: 'now'; n: number } | { kind: 'card'; n: number } | { kind: 'act' } | { kind: 'pause' } | { kind: 'help' };
+export type KeyCommand =
+  { kind: 'now'; n: number } | { kind: 'card'; n: number } | { kind: 'act' } | { kind: 'bag' } | { kind: 'pause' } | { kind: 'help' };
 
 export interface KeyState {
   /** A small panel is open (Act, a person, help): it has its own keys (Esc closes it). */
@@ -36,13 +37,14 @@ export function typingIn(t: EventTarget | null | undefined): boolean {
   return !['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'file', 'color'].includes(type);
 }
 
-export function commandFor(e: KeyLike, s: KeyState): KeyCommand | null {
+export function commandFor(e: KeyLike, s: KeyState, maxNow = 3): KeyCommand | null {
   if (e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target)) return null;
   if (s.pop || s.pause || s.talk) return null;
   const digit = /^[1-9]$/.test(e.key) ? Number(e.key) : 0;
   if (s.card) return digit ? { kind: 'card', n: digit } : e.key === '?' ? { kind: 'help' } : null;
-  if (digit && digit <= 3) return { kind: 'now', n: digit };
+  if (digit && digit <= maxNow) return { kind: 'now', n: digit };
   if (e.key === 'a' || e.key === 'A') return { kind: 'act' };
+  if (e.key === 'b' || e.key === 'B') return { kind: 'bag' };
   if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') return { kind: 'pause' };
   if (e.key === '?') return { kind: 'help' };
   return null;
@@ -50,10 +52,11 @@ export function commandFor(e: KeyLike, s: KeyState): KeyCommand | null {
 
 /** For the help list. */
 export const KEYS: [string, string][] = [
-  ['1 – 3', 'Do one of the things in Now'],
+  ['1 – 6', 'Do one of the things in Now'],
   ['1 – 9', 'In a scene, pick a choice'],
   ['A', 'Act: everything you can do (type to search, ↓ to the list)'],
-  ['P or Esc', 'Pause: you, people, money, settings…'],
+  ['B', 'Open Bag & Pockets'],
+  ['P or Esc', 'Menu: settings, save/load, Story Director…'],
   ['Esc', 'Close what is open'],
   ['Tab, Enter', 'Move between buttons and press one'],
   ['?', 'This list'],

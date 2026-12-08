@@ -14,7 +14,7 @@ import {
   type ModDefinition,
   type Place,
 } from '@lifesim/engine';
-import { ComfySource, hash32, keyOf, managedStore, SdApiSource, type ImageRequest, type ImageSource } from '@lifesim/images';
+import { ComfySource, hash32, keyOf, managedStore, OpenAIImageSource, SdApiSource, type ImageRequest, type ImageSource } from '@lifesim/images';
 import { bandAt, momentPrompt, PLAIN_BIBLE, scenePrompt, skyOf, type ArtBible, type Band, type Sky } from './bible';
 import { indoorPainting, painting } from './paint';
 
@@ -134,6 +134,29 @@ export function sceneRequest(
   return { previous, key, prompt, negative, seed, width: o.width, height: o.height, style };
 }
 
+function playerAppearanceSuffix(game: Game): string {
+  const me = game.player;
+  const look = (me.flags.visualLook ?? undefined) as Record<string, string | undefined> | undefined;
+  const note = typeof me.flags.appearanceNote === 'string' ? me.flags.appearanceNote.trim() : '';
+  if (!look && !note) return '';
+  const parts: string[] = [];
+  if (look) {
+    if (look.bodyPreset && look.bodyPreset !== 'average') parts.push(`${look.bodyPreset} build`);
+    if (look.hairColor || look.hairStyle) {
+      parts.push([look.hairColor, look.hairStyle, 'hair'].filter(Boolean).join(' '));
+    }
+    if (look.topStyle || look.outfitColor) {
+      parts.push(`wearing ${[look.outfitColor, look.topStyle ?? 'top'].filter(Boolean).join(' ')}`);
+    }
+    if (look.bottomStyle && look.topStyle !== 'dress') {
+      parts.push([look.bottomColor, look.bottomStyle].filter(Boolean).join(' '));
+    }
+    if (look.glasses && look.glasses !== 'none') parts.push(`${look.glasses} glasses`);
+  }
+  if (note) parts.push(note.slice(0, 120));
+  return parts.length ? `, featuring protagonist (${parts.join(', ')})` : '';
+}
+
 /** The picture of a story's moment (T-1605) at a time of day. */
 export function momentRequest(
   game: Game,
@@ -143,7 +166,10 @@ export function momentRequest(
   styleRef?: { key: string; image: string },
   identity = '',
 ): ImageRequest {
-  const { prompt, negative } = momentPrompt(bibleOf(game), what, band, o.style, o.avoid);
+  const base = momentPrompt(bibleOf(game), what, band, o.style, o.avoid);
+  const suffix = playerAppearanceSuffix(game);
+  const prompt = suffix ? `${base.prompt}${suffix}` : base.prompt;
+  const negative = base.negative;
   const seed = hash32(`moment|${what}` + (identity ? '|' + identity : ''));
   const style = styleRef ? { image: styleRef.image, weight: o.match } : undefined;
   const key = keyOf('s', [o.source?.id ?? '', prompt, negative, seed, o.width, o.height, styleRef?.key ?? '', style?.weight ?? 0]);
@@ -431,6 +457,7 @@ export const scenes: ModDefinition = {
       options: [
         { value: 'comfyui', label: 'ComfyUI (local server)' },
         { value: 'sdapi', label: 'KoboldCpp, Forge or A1111 (sdapi)' },
+        { value: 'openai', label: 'OpenAI-compatible Images API (/v1/images/generations)' },
         { value: 'painted', label: 'Painted placeholders (no server)' },
       ],
     },
@@ -443,12 +470,21 @@ export const scenes: ModDefinition = {
     },
     {
       id: 'checkpoint',
-      label: 'Checkpoint (ComfyUI)',
+      label: 'Checkpoint / Model',
       type: 'string',
       default: '',
-      placeholder: 'a file name from ComfyUI/models/checkpoints',
+      placeholder: 'a file name from ComfyUI/models/checkpoints or OpenAI model id',
       description:
-        'The image model ComfyUI should use (an SDXL one; for copying a picture’s style, IPAdapter must be installed). The other servers use the model they have loaded.',
+        'Image checkpoint for ComfyUI (e.g. an Apache-2.0 FLUX.1-schnell or Sana checkpoint) or model id for OpenAI-compatible image servers.',
+      maxLength: 200,
+    },
+    {
+      id: 'apiKey',
+      label: 'Image API key (optional)',
+      type: 'secret',
+      default: '',
+      placeholder: 'leave blank for local servers',
+      description: 'Only needed for cloud OpenAI-compatible image APIs. Stays in this browser.',
       maxLength: 200,
     },
     {
@@ -498,6 +534,7 @@ export const scenes: ModDefinition = {
     const kind = api.setting<string>('source');
     const checkpoint = api.setting<string>('checkpoint').trim();
     const endpoint = api.setting<string>('endpoint');
+    const apiKey = api.setting<string>('apiKey').trim();
     const q = QUALITY[api.setting<string>('quality') as keyof typeof QUALITY] ?? QUALITY.turbo;
     const [width, height] = SIZES[api.setting<string>('size') as keyof typeof SIZES] ?? SIZES.fast;
     let source: ImageSource | undefined;
@@ -505,6 +542,7 @@ export const scenes: ModDefinition = {
     if (kind === 'comfyui' && !checkpoint) why = 'No checkpoint set yet (Mods → Scene pictures → Checkpoint).';
     else if (kind === 'comfyui') source = new ComfySource({ endpoint, checkpoint, ...q, client: 'lifesim-scenes', timeoutMs: 15 * 60_000 });
     else if (kind === 'sdapi') source = new SdApiSource({ endpoint, steps: q.steps, cfg: q.cfg, sampler: q.sdapi });
+    else if (kind === 'openai') source = new OpenAIImageSource({ endpoint, model: checkpoint || undefined, apiKey: apiKey || undefined });
     const opts: SceneOptions = {
       source,
       width,

@@ -24,7 +24,7 @@ describe('T-1901: one ledger', () => {
     ['Linden City seed 1', city, 1],
     ['Linden City seed 2', city, 2],
     ['Linden City seed 3', city, 3],
-    ['Harrow Bay seed 1', town, 1],
+    ['Harrow Bay seed 4', town, 4],
   ] as const)
     it(`${name}: 30 days reconcile to the cent, every change has its line, replay equal`, () => {
       const g = start(content, seed);

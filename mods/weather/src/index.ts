@@ -1,5 +1,5 @@
 import { hm, type Game, type ModDefinition } from '@lifesim/engine';
-import { say, type ChatTopicDef, type LineContextDef, type TravelData, type TravelMode } from '@lifesim/mod-core-life';
+import { hasWeatherProtection, say, type ChatTopicDef, type LineContextDef, type TravelData, type TravelMode } from '@lifesim/mod-core-life';
 
 export interface Weather {
   id: 'sunny' | 'cloudy' | 'rain' | 'cold';
@@ -142,15 +142,23 @@ export const weather: ModDefinition = {
         const mode = d && modes.get(d.mode);
         if (!mode?.exposed || !w) return;
         if (w.id === 'rain') {
+          if (hasWeatherProtection(ctx.game, ctx.actor.id, 'rain')) {
+            const lastDry = ctx.actor.flags.dryArrivedAt as number | undefined;
+            if (lastDry === undefined || ctx.game.world.time - lastDry >= 240)
+              ctx.game.narrate('Rain patters off your gear, but you make it there dry.', 'scene');
+            ctx.game.setFlag(ctx.actor.id, 'dryArrivedAt', ctx.game.world.time);
+            return;
+          }
           const wet = mode.id === 'walk' ? 6 : 9;
           ctx.game.addStats(ctx.actor.id, { 'need.hygiene': -wet, 'need.fun': -3 });
+          if (ctx.game.content.conditions.has('rain-soaked')) ctx.game.addCondition(ctx.actor.id, 'rain-soaked', 2);
           // Said once per wet spell: three more soaked arrivals in an afternoon would be noise (T-1002).
           const last = ctx.actor.flags.soakedAt as number | undefined;
           if (last === undefined || ctx.game.world.time - last >= 180)
             ctx.game.narrate(say(ctx.game, mode.id === 'walk' ? 'weather.soaked.walk' : 'weather.soaked.ride', {}, { who: ctx.actor.id }), 'warn');
           ctx.game.setFlag(ctx.actor.id, 'soakedAt', ctx.game.world.time);
         } else if (w.id === 'cold') {
-          ctx.game.addStats(ctx.actor.id, { 'need.energy': -3 });
+          if (!hasWeatherProtection(ctx.game, ctx.actor.id, 'cold')) ctx.game.addStats(ctx.actor.id, { 'need.energy': -3 });
         }
       };
     });

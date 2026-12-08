@@ -45,7 +45,7 @@ test('a recorded board round separates rendering, the opponent pause and saving'
   await page.evaluate(() => (window as any).finishBoardWrite());
   await expect(board.getByRole('button', { name: /Why that move/ })).toBeVisible();
   await board.getByRole('button', { name: 'Resign and leave' }).click();
-  await openView(page, 'settings');
+  await openView(page, 'debug');
   await recorder.locator('summary').first().click();
   await recorder.getByText('Latest timings', { exact: true }).click({ timeout: 5000 });
   await expect(recorder).toContainText('Opponent reply');

@@ -1,23 +1,63 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import {
+    assetStore,
+    buildAdaptiveLiveCutscene,
+    currentRoomOf,
+    currentSpotOf,
+    dirtyDishesAt,
+    enterSpot,
+    floorplanOfPlace,
+    furnitureInPlace,
+    loadStoredAssets,
+    npcLocationOf,
+    roomIdForOption,
+    roomsOfPlace,
+    spotIdForOption,
+    vehicleCargoSummary,
+    walkToNpc,
+  } from '@lifesim/bundled';
   import { eventPicture, previewAvatar, previewBackdrop } from '../lib/hosted-art';
-  import { fmtClock, fmtHours, inWindow, minuteOfDay, WEEKDAYS } from '@lifesim/engine';
+  import { fmtClock, fmtDuration, fmtHours, inWindow, minuteOfDay, WEEKDAYS } from '@lifesim/engine';
+  import { launchersForView, openLauncher } from '../lib/navigation';
   import { session } from '../lib/session.svelte';
   import { feed, initials } from '../lib/view';
   import { pictureFile } from '../lib/pictures';
   import { skyAt } from '../lib/sky';
   import { ui } from '../lib/ui.svelte';
+  import { workspace } from '../lib/workspace.svelte';
   import { SLOTS, type SharedActivity, type BackdropMenuItem } from '@lifesim/engine';
   import type { ActionView } from '../lib/shortcuts';
   import ActionsRail from './ActionsRail.svelte';
+  import CutscenePlayerModal from './CutscenePlayerModal.svelte';
+  import PlayGuideBar from './PlayGuideBar.svelte';
   import ResidentRow from './ResidentRow.svelte';
   import ActivityChoices from './ActivityChoices.svelte';
   import Workspace from './Workspace.svelte';
   import SlotPanel from './SlotPanel.svelte';
+  import InteriorMap, { type SpotQuickAction } from './InteriorMap.svelte';
 
   // The scene: the place's picture with its name as a button, the faces of who is here, then the story so far.
 
   let { activities, view, modalOpen = false }: { activities: SharedActivity[]; view: ActionView; modalOpen?: boolean } = $props();
   let feedEl: HTMLElement | undefined = $state();
+  // Story-first default: keep narrative prose generous and unclipped; 2D floorplan toggles open cleanly in 1 click.
+  let showMap = $state(false);
+  let activeCutscene = $state<ReturnType<typeof buildAdaptiveLiveCutscene> | null>(null);
+  const railOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.actions')?.open);
+  let assetTick = $state(0);
+  const offAssets = assetStore.onChange(() => assetTick++);
+  onDestroy(() => offAssets());
+
+  let loadedAssetsFor: object | null = null;
+  $effect(() => {
+    const g = session.game;
+    if (!g || g === loadedAssetsFor) return;
+    loadedAssetsFor = g;
+    void loadStoredAssets(g).then((n) => {
+      if (n > 0) assetTick++;
+    });
+  });
 
   /** A portrait from an avatar mod, if one is ready (T-703); re-read when pictures arrive. */
   const pics = $derived.by(() => {
@@ -44,19 +84,143 @@
 
   const v = $derived.by(() => {
     session.version;
+    assetTick;
     const g = session.game!;
     const me = g.player;
     const place = g.place(me.location);
+    const rooms = roomsOfPlace(place);
+    const activeRoom = rooms.length ? currentRoomOf(g, place.id) : undefined;
+    const activeSpot = rooms.length ? currentSpotOf(g, place.id) : undefined;
     const mod = minuteOfDay(g.world.time);
     const weather = g.world.flags.weather as { id: string } | undefined;
     const primaryByWho = new Map(view.people.filter((p) => p.primary).map((p) => [p.who, p.primary!]));
     const people = g.presentAt(place.id, me.id).map((c) => {
       const name = g.displayName(me.id, c.id);
       const known = !!g.rel(me.id, c.id).flags.knowsName;
-      return { id: c.id, name, known, talk: primaryByWho.get(c.id), short: known ? name.split(' ')[0]! : shortStranger(name) };
+      const loc = rooms.length > 1 ? npcLocationOf(g, place, c.id) : undefined;
+      return {
+        id: c.id,
+        name,
+        known,
+        talk: primaryByWho.get(c.id),
+        short: known ? name.split(' ')[0]! : shortStranger(name),
+        roomId: loc?.roomId,
+        roomName: loc?.room.name,
+        spotId: loc?.spotId,
+        spotName: loc?.spot.name,
+        busy: !!loc?.busy,
+      };
     });
+    const floorplan = rooms.length > 1 ? floorplanOfPlace(place) : null;
+    const mapNpcs = floorplan
+      ? people
+          .filter((p): p is typeof p & { roomId: string; spotId: string; spotName: string } => !!p.roomId && !!p.spotId && !!p.spotName)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            short: p.short,
+            roomId: p.roomId,
+            spotId: p.spotId,
+            spotName: p.spotName,
+            busy: p.busy,
+          }))
+      : [];
+    const dirtyDishes = place.owner === me.id && place.tags.includes('kitchen') ? dirtyDishesAt(g, place.id) : 0;
+    const atHome = place.owner === me.id && place.tags.includes('home');
+    const canFurnish = atHome && !place.tags.includes('dorm');
+    const placedFurniture = canFurnish ? furnitureInPlace(g, place.id) : [];
+    const parkedHere = vehicleCargoSummary(g, me.id).filter((vc) => vc.here);
+
+    const peopleInRoom = activeRoom ? people.filter((p) => p.roomId === activeRoom.id) : people;
+    const peopleElsewhere = activeRoom ? people.filter((p) => p.roomId !== activeRoom.id) : [];
+
+    // Build crisp, object-first 1-click Spot Action Bar buttons from the unified launcher registry + spot options
+    const spotActions: SpotQuickAction[] = [];
+    if (floorplan && activeRoom) {
+      const sid = activeSpot?.id ?? '';
+      const rid = activeRoom.id;
+      const seenLabels = new Set<string>();
+      const pushAct = (a: SpotQuickAction) => {
+        if (spotActions.length >= 4 || seenLabels.has(a.label)) return;
+        seenLabels.add(a.label);
+        spotActions.push(a);
+      };
+
+      const spotLaunchers = launchersForView(g, view, 'spot', { room: activeRoom, spot: activeSpot ?? null });
+
+      // 1. Primary venue launchers relevant to this exact spot/room (Kitchen, Training, Health, Shop, Games)
+      for (const l of spotLaunchers.venue) {
+        const label = l.id === 'core.kitchen' && dirtyDishes > 0 && sid === 'sink' ? `Wash Dishes (${dirtyDishes})…` : (l.compactLabel ?? l.label);
+        pushAct({
+          id: l.id,
+          label,
+          primary: spotActions.length === 0,
+          onClick: (el) => openLauncher(l, el),
+        });
+      }
+
+      // 2. Direct enabled options for this exact spot, then room (skip on desktop when venue launchers already fill the spot bar)
+      const localEnabled = view.solo.filter((o) => o.enabled && o.category !== 'Phone' && o.category !== 'Time' && o.category !== 'Travel');
+      const spotMatched = localEnabled.filter((o) => {
+        const r = roomIdForOption(place, o);
+        if (r !== rid) return false;
+        const sp = spotIdForOption(place, rid, o);
+        return sp === sid || sp === null;
+      });
+      const maxSpotOpts = ui.narrow ? 3 : 2;
+      let addedOpts = 0;
+      for (const opt of spotMatched) {
+        if (addedOpts >= maxSpotOpts) break;
+        const isCookOpt = opt.actionId.endsWith('.cook');
+        if (isCookOpt && seenLabels.has('Open Kitchen…')) continue;
+        addedOpts++;
+        pushAct({
+          id: 'opt:' + opt.key,
+          label: opt.label,
+          detail: opt.minutes > 0 ? fmtDuration(opt.minutes) : undefined,
+          primary: spotActions.length === 0,
+          onClick: () => {
+            if (isCookOpt) {
+              ui.open('kitchen');
+            } else {
+              ui.close();
+              void session.perform(opt.key);
+            }
+          },
+        });
+      }
+
+      // 3. Place tools from the unified registry (Storage/Fridge/Wardrobe, Furnish…) + parked vehicle trunk
+      for (const tool of spotLaunchers.placeTools) {
+        pushAct({
+          id: tool.id,
+          label: tool.compactLabel ?? tool.label,
+          primary: spotActions.length === 0,
+          onClick: (el) => openLauncher(tool, el),
+        });
+      }
+      if (parkedHere.length > 0 && spotActions.length < 4) {
+        pushAct({
+          id: 'open-trunk',
+          label: `${parkedHere[0]!.label} Trunk…`,
+          onClick: (el) => ui.open('storage', el, { id: 'vehicle' }),
+        });
+      }
+    }
+
     return {
       place,
+      rooms,
+      activeRoom,
+      activeSpot,
+      floorplan,
+      mapNpcs,
+      placedFurniture,
+      spotActions,
+      canFurnish,
+      dirtyDishes,
+      peopleInRoom,
+      peopleElsewhere,
       sceneActions: g.panels(SLOTS.sceneActions, { viewer: me.id }),
       // A picture of the place (T-806), if a mod draws them, and what you can do with it.
       event: eventPicture(g),
@@ -64,12 +228,33 @@
       pictureMenu: session.hidePictures ? [] : g.backdropMenu(place.id),
       district: g.world.districts[place.district]?.name,
       open: g.isOpen(place),
-      ambience: place.ambience?.find((a) => inWindow(mod, a.from, a.to))?.text,
+      ambience: activeRoom && rooms.length > 1 ? activeRoom.description : place.ambience?.find((a) => inWindow(mod, a.from, a.to))?.text,
       sky: skyAt(mod, weather?.id),
       people,
       entries: feed(g),
     };
   });
+
+  function switchSpot(roomId: string, spotId?: string) {
+    session.mutate((g) => {
+      enterSpot(g, g.player.location, roomId, spotId);
+    });
+  }
+
+  function stepToNpc(npcId: string) {
+    session.mutate((g) => {
+      walkToNpc(g, npcId);
+    });
+  }
+
+  function walkAndInspectNpc(npcId: string, fromEl?: HTMLElement | null) {
+    stepToNpc(npcId);
+    ui.open('person', fromEl ?? null, { id: npcId });
+  }
+
+  function stepOutside(fromEl?: HTMLElement | null) {
+    ui.open('act', fromEl ?? null, { path: ['Go'] });
+  }
 
   /** "a barista with paint on her fingers" -> "barista": the noun, for a face's short tag. */
   function shortStranger(desc: string): string {
@@ -132,6 +317,67 @@
     <section class="people" aria-label="People here">
       {#if v.people.length === 0}
         <p class="nobody">Nobody else is here.</p>
+      {:else if v.rooms.length > 1 && v.peopleInRoom.length > 0 && v.peopleElsewhere.length > 0}
+        <div class="people-groups">
+          <div class="people-group">
+            <span class="people-kicker">In {v.activeRoom?.name}</span>
+            <ul>
+              {#each v.peopleInRoom as p (p.id)}
+                <li>
+                  <ResidentRow
+                    name={p.known ? p.name : p.name.charAt(0).toUpperCase() + p.name.slice(1)}
+                    label={p.short}
+                    sceneId={p.id}
+                    roomHint={p.spotName}
+                    beforeTalk={() => stepToNpc(p.id)}
+                    talk={p.talk}
+                    expanded={ui.pop?.kind === 'person' && ui.pop.id === p.id}
+                    inspect={(from) => walkAndInspectNpc(p.id, from)}
+                  >
+                    {#snippet portrait()}
+                      {#if pic(p.id)}<img class="avatar pic" src={pic(p.id)} alt="" />{:else}<span
+                          class="avatar"
+                          class:known={p.known}
+                          aria-hidden="true"
+                        >
+                          {p.known ? initials(p.name) : ''}
+                        </span>{/if}
+                    {/snippet}
+                  </ResidentRow>
+                </li>
+              {/each}
+            </ul>
+          </div>
+          <div class="people-group">
+            <span class="people-kicker elsewhere">Elsewhere in {v.place.name}</span>
+            <ul>
+              {#each v.peopleElsewhere as p (p.id)}
+                <li>
+                  <ResidentRow
+                    name={p.known ? p.name : p.name.charAt(0).toUpperCase() + p.name.slice(1)}
+                    label={p.short}
+                    sceneId={p.id}
+                    roomHint={p.roomName}
+                    beforeTalk={() => stepToNpc(p.id)}
+                    talk={p.talk}
+                    expanded={ui.pop?.kind === 'person' && ui.pop.id === p.id}
+                    inspect={(from) => walkAndInspectNpc(p.id, from)}
+                  >
+                    {#snippet portrait()}
+                      {#if pic(p.id)}<img class="avatar pic" src={pic(p.id)} alt="" />{:else}<span
+                          class="avatar"
+                          class:known={p.known}
+                          aria-hidden="true"
+                        >
+                          {p.known ? initials(p.name) : ''}
+                        </span>{/if}
+                    {/snippet}
+                  </ResidentRow>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        </div>
       {:else}
         <ul>
           {#each v.people as p (p.id)}
@@ -140,9 +386,11 @@
                 name={p.known ? p.name : p.name.charAt(0).toUpperCase() + p.name.slice(1)}
                 label={p.short}
                 sceneId={p.id}
+                roomHint={v.rooms.length > 1 ? (p.roomId === v.activeRoom?.id ? p.spotName : p.roomName) : undefined}
+                beforeTalk={v.rooms.length > 1 ? () => stepToNpc(p.id) : undefined}
                 talk={p.talk}
                 expanded={ui.pop?.kind === 'person' && ui.pop.id === p.id}
-                inspect={(from) => ui.open('person', from, { id: p.id })}
+                inspect={(from) => walkAndInspectNpc(p.id, from)}
               >
                 {#snippet portrait()}
                   {#if pic(p.id)}<img class="avatar pic" src={pic(p.id)} alt="" />{:else}<span
@@ -162,7 +410,13 @@
   {/snippet}
   {#snippet scene()}
     <div class="scene">
-      <figure class="backdrop" class:hasActivities={activities.length > 0} style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon}>
+      <figure
+        class="backdrop"
+        class:hasActivities={activities.length > 0}
+        class:withMap={!!v.floorplan && showMap}
+        style:--sky-top={v.sky.top}
+        style:--sky-horizon={v.sky.horizon}
+      >
         {#if v.event?.activity === 'leak' && v.event.asset && !v.backdrop?.supplied}
           <img src={v.event.asset} alt={v.event.label} />
         {:else if v.backdrop}
@@ -190,6 +444,9 @@
             <button class="place-name" aria-expanded={ui.pop?.kind === 'place'} onclick={(e) => ui.open('place', e.currentTarget)}>
               {v.place.name}
             </button>
+            {#if v.activeRoom}
+              <span class="room-tag">· {v.activeRoom.name}</span>
+            {/if}
           </h1>
           <p class="where">
             {v.district}{#if v.place.hours}<span class:closed={!v.open}>
@@ -197,15 +454,30 @@
               </span>{/if}
           </p>
         </div>
-        {#if v.pictureMenu.length}
-          <button class="pic-button" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>Picture ⋯</button>
-          {#if menuOpen}
-            <ul class="pic-menu" role="menu" aria-label="Picture">
-              {#each v.pictureMenu as m (m.by + m.id)}
-                <li role="none"><button role="menuitem" onclick={() => pick(m)}>{m.label}</button></li>
-              {/each}
-            </ul>
+        <div class="backdrop-tools">
+          <button
+            type="button"
+            class="art-shortcut"
+            title="Play live character-driven cutscene of this moment"
+            onclick={() =>
+              session.game &&
+              (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
+          >
+            🎬 Cutscene
+          </button>
+          <button type="button" class="art-shortcut" title="Generate or manage scene & room art" onclick={() => ui.openHub('settings', 'pictures')}>
+            🎨 Art
+          </button>
+          {#if v.pictureMenu.length}
+            <button class="pic-button" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>Picture ⋯</button>
           {/if}
+        </div>
+        {#if v.pictureMenu.length && menuOpen}
+          <ul class="pic-menu" role="menu" aria-label="Picture">
+            {#each v.pictureMenu as m (m.by + m.id)}
+              <li role="none"><button role="menuitem" onclick={() => pick(m)}>{m.label}</button></li>
+            {/each}
+          </ul>
         {/if}
         <input
           class="visually-hidden"
@@ -217,6 +489,52 @@
           onchange={picked}
         />
       </figure>
+      {#if v.rooms.length > 1}
+        <nav class="room-bar" aria-label="Interior rooms">
+          <div class="room-pills">
+            {#each v.rooms as room (room.id)}
+              <button
+                type="button"
+                class="room-pill"
+                class:active={v.activeRoom?.id === room.id}
+                aria-current={v.activeRoom?.id === room.id ? 'location' : undefined}
+                onclick={() => switchSpot(room.id)}
+              >
+                {room.name}
+              </button>
+            {/each}
+          </div>
+          {#if v.floorplan}
+            <button type="button" class="room-pill map-pill" class:active={showMap} aria-expanded={showMap} onclick={() => (showMap = !showMap)}>
+              {showMap ? 'Hide 2D Map' : '2D Map'}
+            </button>
+          {/if}
+        </nav>
+        {#if !showMap && v.activeRoom && v.spotActions.length > 0 && (ui.narrow || !railOpenOnDesktop)}
+          <div class="room-quick-strip" role="group" aria-label="Quick actions in {v.activeRoom.name}">
+            {#each v.spotActions.slice(0, 3) as act (act.id)}
+              <button type="button" class="rq-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
+                {act.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if showMap && v.floorplan && v.activeRoom}
+          <InteriorMap
+            place={v.place}
+            layout={v.floorplan}
+            activeRoomId={v.activeRoom.id}
+            activeSpot={v.activeSpot}
+            npcs={v.mapNpcs}
+            placedFurniture={v.placedFurniture}
+            spotActions={v.spotActions}
+            dirtyDishes={v.dirtyDishes}
+            onSelectSpot={switchSpot}
+            onSelectNpc={walkAndInspectNpc}
+            onFrontDoor={stepOutside}
+          />
+        {/if}
+      {/if}
       {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
 
       {#each v.sceneActions as panel (panel.id)}<details class="local-games">
@@ -226,6 +544,7 @@
         <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
       {/if}
       <div class="story" bind:this={feedEl}>
+        <PlayGuideBar />
         {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
         {#if previously.length}
           <section class="previously" aria-label="Previously">
@@ -251,6 +570,9 @@
         </ol>
       </div>
     </div>
+    {#if activeCutscene}
+      <CutscenePlayerModal initialPlan={activeCutscene} onClose={() => (activeCutscene = null)} />
+    {/if}
   {/snippet}
 </Workspace>
 
@@ -262,12 +584,19 @@
     flex-direction: column;
   }
   @media (min-width: 861px) {
+    .scene {
+      overflow-y: auto;
+    }
     .scene .backdrop {
-      height: clamp(12rem, 35vh, 25rem);
+      height: clamp(10.5rem, 28vh, 18rem);
+    }
+    .scene .backdrop.withMap {
+      height: clamp(7.5rem, 16vh, 11rem);
     }
     .story {
       width: 100%;
       max-width: 54rem;
+      min-height: 11rem;
     }
   }
   /* ---- the place's picture (T-806), with its name on it ---- */
@@ -380,16 +709,27 @@
     color: var(--paper);
     font-size: var(--t-xs);
   }
-  .pic-button {
+  .backdrop-tools {
     position: absolute;
     top: 0.6rem;
     right: 0.6rem;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .art-shortcut,
+  .pic-button {
     padding: 0.3rem 0.65rem;
     border: 1px solid rgb(255 255 255 / 0.25);
     border-radius: var(--r-sm);
-    background: rgb(15 17 22 / 0.7);
+    background: rgb(15 17 22 / 0.72);
     color: var(--paper);
     font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .art-shortcut:hover,
+  .pic-button:hover {
+    border-color: var(--sodium);
   }
   .pic-menu {
     position: absolute;
@@ -437,6 +777,24 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+  }
+  .people-groups {
+    display: grid;
+    gap: 0.45rem;
+  }
+  .people-group {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .people-kicker {
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--sodium);
+  }
+  .people-kicker.elsewhere {
+    color: var(--muted);
   }
   .nobody {
     margin: 0;
@@ -487,7 +845,7 @@
   }
   @media (max-width: 860px) and (orientation: portrait) {
     figure.backdrop.hasActivities {
-      height: 7rem;
+      height: 6.5rem;
     }
   }
   /* ---- the story ---- */
@@ -586,13 +944,16 @@
       min-height: 6rem;
     }
     .backdrop {
-      height: 9.5rem;
+      height: 7.25rem;
     }
     .overlay {
-      padding: 2rem 1rem 0.6rem;
+      padding: 1.4rem 1rem 0.55rem;
     }
     .place-name {
       font-size: 1.5rem;
+      min-height: 36px;
+      display: inline-flex;
+      align-items: center;
     }
     .people {
       padding: 0.6rem 1rem;
@@ -629,5 +990,109 @@
     .story {
       min-height: 7rem;
     }
+  }
+  .room-tag {
+    font-size: 0.62em;
+    font-weight: 600;
+    color: var(--sodium);
+    margin-left: 0.35rem;
+    vertical-align: middle;
+  }
+  .room-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.36rem 0.7rem;
+    background: var(--sunken);
+    border-bottom: 1px solid var(--line);
+  }
+  .room-pills {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    align-items: center;
+    gap: 0.32rem;
+    padding-right: 1rem;
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent);
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent);
+  }
+  .room-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .room-pill {
+    flex: none;
+    white-space: nowrap;
+    min-height: 36px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    border-radius: 999px;
+    padding: 0.2rem 0.66rem;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      border-color 0.12s ease,
+      background 0.12s ease;
+  }
+  .room-pill:hover {
+    border-color: var(--sodium);
+  }
+  .room-pill.active {
+    background: var(--sodium);
+    color: #171b24;
+    border-color: transparent;
+  }
+  .room-pill.map-pill {
+    flex: none;
+    border-color: color-mix(in srgb, var(--sodium) 40%, var(--line));
+  }
+  .room-quick-strip {
+    flex: none;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.28rem 0.7rem;
+    background: color-mix(in srgb, var(--raised) 70%, var(--sunken));
+    border-bottom: 1px solid var(--line);
+  }
+  .room-quick-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .rq-btn {
+    flex: none;
+    white-space: nowrap;
+    min-height: 36px;
+    padding: 0.2rem 0.66rem;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .rq-btn:hover {
+    border-color: var(--sodium);
+  }
+  .rq-btn.primary {
+    border-color: color-mix(in srgb, var(--sodium) 65%, var(--line));
+    background: color-mix(in srgb, var(--sodium) 16%, var(--raised));
+    color: var(--paper);
+  }
+  .room-pill.art-pill {
+    border-style: dashed;
+    color: var(--ink-dim);
+  }
+  .room-pill.art-pill:hover {
+    color: var(--paper);
+    border-style: solid;
   }
 </style>

@@ -5,6 +5,7 @@ export * from './provider';
 export * from './schema';
 export * from './repair';
 export * from './check';
+export * from './presets';
 
 const providers = new WeakMap<Content, Provider>();
 /** Swappable for tests and the eval harness (a fake model). */

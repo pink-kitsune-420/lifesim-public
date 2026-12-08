@@ -1,6 +1,16 @@
 <script lang="ts">
-  import { needRemedies } from '@lifesim/bundled';
+  import { currentRoomOf, enterSpot, needRemedies, roomIdForOption, roomsOfPlace } from '@lifesim/bundled';
   import ActivityChoices from './ActivityChoices.svelte';
+  import {
+    categoryIcon,
+    categoryReadyMeta,
+    launcherIcon,
+    launchersForCategory,
+    launchersForView,
+    openLauncher,
+    splitLocalCategories,
+    toolSubtitle,
+  } from '../lib/navigation';
   import { visibleNeeds } from '../lib/needs';
   import { pinnedActivity, type ActionView } from '../lib/shortcuts';
   import { tick, untrack } from 'svelte';
@@ -51,6 +61,8 @@
   let expanded = $state({ query: '', limit: pageSize });
   const limit = $derived(q === expanded.query ? expanded.limit : pageSize);
   let editingPins = $state(false);
+  let showToolsTab = $state(false);
+  let quickOpen = $state(ui.narrow);
 
   function clearSearch() {
     adviceFor = '';
@@ -67,9 +79,27 @@
     (firstNew?.querySelector<HTMLElement>('button.opt:enabled') ?? firstNew)?.focus();
   }
 
-  const place = $derived.by(() => {
+  const placeObj = $derived.by(() => {
     session.version;
-    return session.game!.place(session.game!.player.location).name;
+    return session.game!.place(session.game!.player.location);
+  });
+  const place = $derived(placeObj.name);
+  const rooms = $derived(roomsOfPlace(placeObj));
+  const activeRoom = $derived.by(() => {
+    session.version;
+    return rooms.length > 1 ? currentRoomOf(session.game!, placeObj.id) : undefined;
+  });
+  const actLaunchers = $derived.by(() => {
+    session.version;
+    return launchersForView(session.game!, view, 'act');
+  });
+  const catSplit = $derived.by(() => {
+    session.version;
+    return splitLocalCategories(session.game!, view);
+  });
+  const branchLaunchers = $derived.by(() => {
+    session.version;
+    return launchersForCategory(session.game!, view, path.at(-1));
   });
 
   const needsSorted = $derived.by(() => {
@@ -78,6 +108,25 @@
   });
   const urgentNeed = $derived(needsSorted.find((n) => n.priority < 0.35));
   const lowestNeed = $derived(needsSorted[0]);
+  const urgentRemedy = $derived.by(() => {
+    session.version;
+    if (!urgentNeed) return null;
+    return needRemedies(session.game!, urgentNeed.id, view.options).find((f) => f.leaf.option.enabled)?.leaf.option ?? null;
+  });
+
+  // Prioritize actions in the active room inside "Do right now" so the top quick actions feel immediately relevant!
+  const quickHere = $derived.by(() => {
+    if (!activeRoom || rooms.length < 2) return view.directNow.slice(0, 6);
+    const inRoom = view.directNow.filter((o) => roomIdForOption(placeObj, o) === activeRoom.id);
+    const rest = view.directNow.filter((o) => roomIdForOption(placeObj, o) !== activeRoom.id);
+    return [...inRoom, ...rest].slice(0, 6);
+  });
+
+  function switchRoomHere(roomId: string) {
+    session.mutate((g) => {
+      enterSpot(g, g.player.location, roomId);
+    });
+  }
 
   const at = $derived(branchAt(view.tree, enginePath));
   const shared = $derived(view.sharedByBranch.get(at.node) ?? []);
@@ -107,13 +156,15 @@
   });
 
   const activeMode = $derived(
-    enginePath[0] === TREE.go
-      ? 'go'
-      : enginePath[0] === TREE.people
-        ? 'people'
-        : enginePath[0] === TREE.do && path[0]?.startsWith(`${TREE.notYet} (`)
-          ? 'notYet'
-          : 'here',
+    showToolsTab && !path.length
+      ? 'tools'
+      : enginePath[0] === TREE.go
+        ? 'go'
+        : enginePath[0] === TREE.people
+          ? 'people'
+          : enginePath[0] === TREE.do && path[0]?.startsWith(`${TREE.notYet} (`)
+            ? 'notYet'
+            : 'here',
   );
 
   const notYetBranchLabel = $derived(
@@ -129,13 +180,15 @@
   };
 
   function open(n: ActNode) {
+    showToolsTab = false;
     if (n.kind === 'branch') ui.enterBranch(n.label);
   }
 
-  function switchTab(mode: 'here' | 'go' | 'people' | 'notYet') {
+  function switchTab(mode: 'here' | 'go' | 'people' | 'notYet' | 'tools') {
     q = '';
     adviceFor = '';
     if (path.length) ui.back(path.length);
+    showToolsTab = mode === 'tools';
     if (mode === 'go') ui.enterBranch(TREE.go);
     else if (mode === 'people') ui.enterBranch(TREE.people);
     else if (mode === 'notYet' && notYetBranchLabel) ui.enterBranch(TREE.do, notYetBranchLabel);
@@ -239,7 +292,46 @@
             {notYetBranchLabel}
           </button>
         {/if}
+        <button type="button" class="mode-tab" aria-current={activeMode === 'tools' ? 'page' : undefined} onclick={() => switchTab('tools')}>
+          Menus &amp; Tools
+        </button>
+        {#if !path.length}
+          <button
+            type="button"
+            class="mode-tab pins-toggle"
+            class:active={editingPins}
+            aria-pressed={editingPins}
+            onclick={() => (editingPins = !editingPins)}
+          >
+            {editingPins ? 'Done' : 'Edit pins'}
+          </button>
+        {/if}
       </nav>
+    {/if}
+
+    {#if !q.trim() && !path.length && editingPins}
+      <div class="groups pin-drawer">
+        {#if view.solo.length}
+          <div class="action-group" role="group" aria-label="On your own">
+            <h3>On your own</h3>
+            {#each view.solo as option (option.key)}<OptionRow {option} pinning />{/each}
+          </div>
+        {/if}
+        {#if view.activities.length}
+          <div class="action-group" role="group" aria-label="With someone">
+            <h3>With someone</h3>
+            <ActivityChoices choices={view.activities} {place} pinning />
+          </div>
+        {/if}
+      </div>
+      {#each session.pins as pin}
+        {@const a = pinnedActivity(pin)}
+        {#if a && !view.activities.some((item) => item.id === a.id)}
+          <p class="pin-note">
+            {a.label} is pinned. No eligible companions or activity here. <button onclick={() => session.togglePin(pin)}>Unpin {a.label}</button>
+          </p>
+        {/if}
+      {/each}
     {/if}
 
     {#each panels as p (p.id)}
@@ -287,87 +379,238 @@
       {#if asker}
         <button class="ask" onclick={ask} disabled={!!session.game?.pending}>{asker.label}: “{q.trim()}”</button>
       {/if}
-    {:else if !path.length}
-      {#if view.directNow.length}
-        <section class="section-block" aria-label="Quick actions here">
-          <h3>Do right now</h3>
-          <ul class="rows quick-grid">
-            {#each view.directNow.slice(0, 4) as opt (opt.key)}
-              <li><OptionRow option={opt} pinning={editingPins} /></li>
+    {:else if !path.length && showToolsTab}
+      <div class="tools-tree">
+        <section class="section-block" aria-label="Character and health">
+          <h3>Character &amp; Health</h3>
+          <div class="tool-grid">
+            <button type="button" class="tool-tile" onclick={(e) => ui.open('health', e.currentTarget)}>
+              <span class="tool-ico" aria-hidden="true">🩺</span>
+              <span class="tool-copy">
+                <strong>Health &amp; Mind</strong>
+                <small>Vitals, meds, neuro &amp; identity</small>
+              </span>
+            </button>
+            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('me', e.currentTarget)}>
+              <span class="tool-ico" aria-hidden="true">👤</span>
+              <span class="tool-copy">
+                <strong>Profile &amp; Skills</strong>
+                <small>Stats, skills &amp; habits</small>
+              </span>
+            </button>
+            {#if lowestNeed}
+              <button
+                type="button"
+                class="tool-tile"
+                onclick={() => {
+                  showToolsTab = false;
+                  adviceFor = lowestNeed!.id;
+                  q = lowestNeed!.label;
+                  searchBox.focus();
+                }}
+              >
+                <span class="tool-ico" aria-hidden="true">✨</span>
+                <span class="tool-copy">
+                  <strong>Care for {lowestNeed.label.toLowerCase()}</strong>
+                  <small>Find ways to restore it</small>
+                </span>
+              </button>
+            {/if}
+          </div>
+        </section>
+
+        <section class="section-block" aria-label="World and story">
+          <h3>World &amp; Story</h3>
+          <div class="tool-grid">
+            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('director', e.currentTarget)}>
+              <span class="tool-ico" aria-hidden="true">🎬</span>
+              <span class="tool-copy">
+                <strong>Story Director</strong>
+                <small>Tone, custom scenes &amp; calendar</small>
+              </span>
+            </button>
+            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('journal', e.currentTarget)}>
+              <span class="tool-ico" aria-hidden="true">📖</span>
+              <span class="tool-copy">
+                <strong>Journal &amp; Calendar</strong>
+                <small>Timeline, memories &amp; events</small>
+              </span>
+            </button>
+            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('settings', e.currentTarget)}>
+              <span class="tool-ico" aria-hidden="true">⚙️</span>
+              <span class="tool-copy">
+                <strong>Settings &amp; Mods</strong>
+                <small>Activity mode, density &amp; saves</small>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <section class="section-block" aria-label="Place and quick bar tools">
+          <h3>Place &amp; Quick Bar</h3>
+          <div class="tool-grid">
+            {#each actLaunchers.placeTools as tool (tool.id)}
+              <button type="button" class="tool-tile" aria-label={tool.label} onclick={(e) => openLauncher(tool, e.currentTarget)}>
+                <span class="tool-ico" aria-hidden="true">{launcherIcon(tool.id)}</span>
+                <span class="tool-copy">
+                  <strong>{tool.label.replace(/…$/, '')}</strong>
+                  <small>{toolSubtitle(tool)}</small>
+                </span>
+              </button>
             {/each}
-          </ul>
+            <button
+              type="button"
+              class="tool-tile"
+              class:active={editingPins}
+              aria-pressed={editingPins}
+              onclick={() => (editingPins = !editingPins)}
+            >
+              <span class="tool-ico" aria-hidden="true">📌</span>
+              <span class="tool-copy">
+                <strong>{editingPins ? 'Done pinning' : 'Pin shortcuts'}</strong>
+                <small>{editingPins ? 'Tap ★ to keep on bar' : 'Customize quick bar'}</small>
+              </span>
+            </button>
+          </div>
+        </section>
+      </div>
+    {:else if !path.length}
+      {#if urgentNeed}
+        <section class="urgent-card" aria-label="Needs attention">
+          <div class="urgent-head">
+            <span class="urgent-tag">Needs attention</span>
+            <strong>{urgentNeed.label}: {urgentNeed.word}</strong>
+          </div>
+          <div class="urgent-actions">
+            {#if urgentRemedy}
+              <button
+                type="button"
+                class="urgent-fix-btn"
+                onclick={() => {
+                  ui.close();
+                  void session.perform(urgentRemedy.key);
+                }}
+              >
+                {urgentRemedy.label}{#if urgentRemedy.note}
+                  <small>· {urgentRemedy.note}</small>{/if}
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="urgent-more-btn"
+              onclick={() => {
+                adviceFor = urgentNeed!.id;
+                q = urgentNeed!.label + ' ' + urgentNeed!.word;
+                searchBox.focus();
+              }}
+            >
+              Help with {urgentNeed.label.toLowerCase()}
+            </button>
+          </div>
         </section>
       {/if}
 
-      {#if view.localCategories.length}
-        <section class="section-block" aria-label="Browse by activity">
-          <h3>Browse by activity</h3>
-          <div class="categories">
-            {#each view.localCategories as cat (cat.label)}
-              <button class="branch cat-tile" data-branch-label={cat.label} onclick={() => ui.enterBranch(TREE.do, cat.label)}>
-                <span class="cat-label">{cat.label}</span>
-                <span class="cat-meta" aria-hidden="true">
-                  {cat.enabledCount > 0 ? cat.enabledCount : cat.blockedCount ? `${cat.blockedCount} locked` : 0}
-                  <span>›</span>
+      {#if rooms.length > 1}
+        <div class="act-room-bar" role="group" aria-label="Switch room in {place}">
+          {#each rooms as rm (rm.id)}
+            <button
+              type="button"
+              class="act-room-pill"
+              class:active={activeRoom?.id === rm.id}
+              aria-pressed={activeRoom?.id === rm.id}
+              onclick={() => switchRoomHere(rm.id)}
+            >
+              {rm.name}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if actLaunchers.venue.length}
+        <section class="section-block" aria-label="Activity hubs here">
+          <h3>Hubs at {place}</h3>
+          <div class="hub-grid">
+            {#each actLaunchers.venue as launcher (launcher.id)}
+              <button
+                type="button"
+                class="branch launch-games"
+                class:launch-warn={launcher.tone === 'warn'}
+                onclick={(e) => openLauncher(launcher, e.currentTarget)}
+              >
+                <span class="hub-ico" aria-hidden="true">{launcherIcon(launcher.id)}</span>
+                <span class="text">
+                  <span class="label">
+                    {launcher.label}{#if launcher.badge}
+                      <span class="launch-badge">{launcher.badge}</span>{/if}
+                  </span>
+                  {#if launcher.subtitle}<span class="note">{launcher.subtitle}</span>{/if}
                 </span>
+                <span class="chev" aria-hidden="true">›</span>
               </button>
             {/each}
           </div>
         </section>
       {/if}
 
-      <div class="menu-tools">
-        {#if urgentNeed}
-          <button
-            class="goal"
-            onclick={() => {
-              adviceFor = urgentNeed!.id;
-              q = urgentNeed!.label + ' ' + urgentNeed!.word;
-              searchBox.focus();
-            }}
-          >
-            Help with {urgentNeed.label.toLowerCase()}
-          </button>
-        {:else if lowestNeed}
-          <button
-            class="goal"
-            onclick={() => {
-              adviceFor = lowestNeed!.id;
-              q = lowestNeed!.label;
-              searchBox.focus();
-            }}
-          >
-            Care for {lowestNeed.label.toLowerCase()}
-          </button>
-        {/if}
-        <button aria-pressed={editingPins} onclick={() => (editingPins = !editingPins)}>{editingPins ? 'Done pinning' : 'Edit pins'}</button>
-      </div>
-
-      {#if editingPins}
-        <div class="groups">
-          {#if view.solo.length}
-            <div class="action-group" role="group" aria-label="On your own">
-              <h3>On your own</h3>
-              {#each view.solo as option (option.key)}<OptionRow {option} pinning />{/each}
+      {#if catSplit.main.length || catSplit.utility.length}
+        <section class="section-block" aria-label="Browse by activity">
+          <h3>Browse by activity</h3>
+          <div class="categories">
+            {#each catSplit.main as cat (cat.label)}
+              {@const meta = categoryReadyMeta(session.game!, view, cat)}
+              <button
+                class="branch cat-tile"
+                class:cat-locked={meta.allLocked}
+                data-branch-label={cat.label}
+                onclick={() => ui.enterBranch(TREE.do, cat.label)}
+              >
+                <span class="cat-left">
+                  <span class="cat-ico" aria-hidden="true">{categoryIcon(cat.label)}</span>
+                  <span class="cat-label">{cat.label}</span>
+                </span>
+                <span class="cat-meta" aria-hidden="true">
+                  {meta.text}
+                  <span>›</span>
+                </span>
+              </button>
+            {/each}
+          </div>
+          {#if catSplit.utility.length}
+            <div class="utility-divider" aria-hidden="true"><span>Phone &amp; time</span></div>
+            <div class="categories utility-grid">
+              {#each catSplit.utility as cat (cat.label)}
+                {@const meta = categoryReadyMeta(session.game!, view, cat)}
+                <button class="branch cat-tile utility-tile" data-branch-label={cat.label} onclick={() => ui.enterBranch(TREE.do, cat.label)}>
+                  <span class="cat-left">
+                    <span class="cat-ico" aria-hidden="true">{categoryIcon(cat.label)}</span>
+                    <span class="cat-label">{cat.label}</span>
+                  </span>
+                  <span class="cat-meta" aria-hidden="true">
+                    {meta.text}
+                    <span>›</span>
+                  </span>
+                </button>
+              {/each}
             </div>
           {/if}
-          {#if view.activities.length}
-            <div class="action-group" role="group" aria-label="With someone">
-              <h3>With someone</h3>
-              <ActivityChoices choices={view.activities} {place} pinning />
-            </div>
+        </section>
+      {/if}
+
+      {#if quickHere.length && !editingPins}
+        <div class="quick-fold" class:open={quickOpen}>
+          <button type="button" class="quick-fold-summary" aria-expanded={quickOpen} onclick={() => (quickOpen = !quickOpen)}>
+            <span>{activeRoom ? `Quick actions · ${activeRoom.name}` : 'Quick actions right here'}</span>
+            <span class="pill-count">{quickHere.length}</span>
+          </button>
+          {#if quickOpen}
+            <ul class="rows quick-grid">
+              {#each quickHere as opt (opt.key)}
+                <li><OptionRow option={opt} pinning={editingPins} /></li>
+              {/each}
+            </ul>
           {/if}
         </div>
       {/if}
-
-      {#each session.pins as pin}
-        {@const a = pinnedActivity(pin)}
-        {#if a && !view.activities.some((item) => item.id === a.id)}
-          <p class="pin-note">
-            {a.label} is pinned. No eligible companions or activity here. <button onclick={() => session.togglePin(pin)}>Unpin {a.label}</button>
-          </p>
-        {/if}
-      {/each}
     {:else}
       <nav class="crumbs" aria-label="Where you are in the menu">
         <button onclick={() => ui.back(path.length)}>All actions</button>
@@ -384,15 +627,20 @@
         {/if}
       {:else}
         <div class="branch-options">
-          {#if path.at(-1) === 'Games' && view.localCategories.some((c) => c.label === 'Games' && c.enabledCount > 0)}
-            <button type="button" class="branch launch-games" onclick={() => ui.open('games')}>
+          {#each branchLaunchers as launcher (launcher.id)}
+            <button
+              type="button"
+              class="branch launch-games"
+              class:launch-warn={launcher.tone === 'warn'}
+              onclick={(e) => openLauncher(launcher, e.currentTarget)}
+            >
               <span class="text">
-                <span class="label">Play a game…</span>
-                <span class="note">Choose game, opponent &amp; stakes in one place</span>
+                <span class="label">{launcher.label}</span>
+                {#if launcher.subtitle}<span class="note">{launcher.subtitle}</span>{/if}
               </span>
               <span class="chev" aria-hidden="true">›</span>
             </button>
-          {/if}
+          {/each}
           {#if activeMode === 'go' && path.length === 1 && view.nearbyPlaces.length}
             <section class="section-block" aria-label="Nearby places">
               <h3>Nearby</h3>
@@ -446,17 +694,17 @@
   .mode-tabs {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.35rem;
-    margin-bottom: 0.85rem;
+    gap: 0.3rem;
+    margin-bottom: 0.55rem;
   }
   .mode-tabs .mode-tab {
     flex: 0 0 auto;
     width: auto;
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    min-height: 2.35rem;
-    padding: 0.3rem 0.7rem;
+    gap: 0.3rem;
+    min-height: 2rem;
+    padding: 0.2rem 0.58rem;
     border: 1px solid var(--line);
     border-radius: 99px;
     background: var(--raised);
@@ -464,58 +712,286 @@
     font-size: var(--t-xs);
     font-weight: 700;
   }
-  .mode-tabs .mode-tab[aria-current='page'] {
+  .mode-tabs .mode-tab[aria-current='page'],
+  .mode-tabs .mode-tab.pins-toggle.active {
     border-color: var(--sodium);
     background: var(--sodium);
     color: #1c2029;
+  }
+  .mode-tabs .pins-toggle {
+    margin-left: auto;
+  }
+  .pin-drawer {
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.65rem;
+    border-bottom: 1px solid var(--line);
   }
   .mode-tabs .mode-tab[aria-current='page'] .pill-count {
     color: #1c2029;
   }
   .pill-count {
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
   .section-block {
-    margin-bottom: 0.8rem;
+    margin-bottom: 0.55rem;
   }
   .quick-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
   }
   .categories {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
-    gap: 0.4rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(10.5rem, 100%), 1fr));
+    gap: 0.35rem;
   }
-  .cat-tile {
-    padding: 0.45rem 0.75rem;
+  .utility-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
+  }
+  .branch.cat-tile {
+    width: 100%;
+    min-height: 2.2rem;
+    padding: 0.28rem 0.62rem;
+    gap: 0.45rem;
+  }
+  .quick-fold {
+    margin-top: 0.45rem;
+    border-top: 1px solid var(--line);
+    padding-top: 0.4rem;
+  }
+  .quick-fold-summary {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    cursor: pointer;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    padding: 0.25rem 0.1rem 0.4rem;
+  }
+  .quick-fold-summary::before {
+    content: '▸';
+    margin-right: 0.35rem;
+    display: inline-block;
+    transition: transform 0.14s ease;
+  }
+  .quick-fold.open > .quick-fold-summary::before {
+    transform: rotate(90deg);
+    color: var(--sodium);
+  }
+  .quick-fold-summary > span:first-child {
+    flex: 1;
+  }
+  .tools-tree {
+    display: grid;
+    gap: 0.55rem;
+  }
+  .cat-tile.cat-locked {
+    opacity: 0.72;
+  }
+  .cat-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    min-width: 0;
+  }
+  .cat-ico {
+    font-size: 0.92rem;
+    line-height: 1;
+    flex: none;
   }
   .cat-label {
     font-weight: 700;
     font-size: var(--t-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .cat-meta {
     color: var(--muted);
     font-size: var(--t-xs);
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
-  .menu-tools {
+  .urgent-card {
+    margin-bottom: 0.7rem;
+    padding: 0.62rem 0.75rem;
+    border-radius: 11px;
+    border: 1px solid color-mix(in srgb, var(--warn, #f5b942) 55%, var(--line));
+    background: color-mix(in srgb, var(--warn, #f5b942) 10%, var(--raised));
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .urgent-head {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    font-size: var(--t-sm);
+  }
+  .urgent-tag {
+    font-size: 0.68rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.12rem 0.46rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--warn, #f5b942) 24%, transparent);
+    color: var(--sodium);
+  }
+  .urgent-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem 0.9rem;
-    margin-top: 0.7rem;
-    padding-top: 0.45rem;
-    border-top: 1px solid var(--line);
+    gap: 0.4rem;
   }
-  .menu-tools button {
-    padding: 0.35rem 0.2rem;
-    min-height: 2.5rem;
-    color: var(--sodium);
+  .urgent-fix-btn {
+    flex: 1 1 auto;
+    min-height: 2.4rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 9px;
     border: 0;
-    background: transparent;
+    background: var(--sodium);
+    color: #171b24;
     font-size: var(--t-sm);
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
+  }
+  .urgent-fix-btn small {
     font-weight: 600;
+    opacity: 0.85;
+  }
+  .urgent-more-btn {
+    min-height: 2.4rem;
+    padding: 0.35rem 0.7rem;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .urgent-more-btn:hover {
+    border-color: var(--sodium);
+  }
+  .act-room-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 0.32rem;
+    margin-bottom: 0.65rem;
+    padding-bottom: 0.1rem;
+  }
+  .act-room-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .act-room-pill {
+    flex: none;
+    min-height: 2rem;
+    padding: 0.22rem 0.68rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .act-room-pill.active {
+    background: var(--sodium);
+    color: #171b24;
+    border-color: transparent;
+    font-weight: 700;
+  }
+  .hub-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .hub-grid .launch-games {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 11.5rem;
+    max-width: 100%;
+    min-height: 2.25rem;
+    justify-content: flex-start;
+    gap: 0.48rem;
+    padding: 0.3rem 0.62rem;
+  }
+  .hub-grid .launch-games .chev {
+    margin-left: auto;
+  }
+  .hub-ico {
+    font-size: 0.95rem;
+    line-height: 1;
+    flex: none;
+  }
+  .tool-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(13.5rem, 100%), 1fr));
+    gap: 0.35rem;
+  }
+  .tool-tile {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.48rem;
+    min-height: 2.4rem;
+    padding: 0.34rem 0.62rem;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 0.12s ease,
+      background 0.12s ease;
+  }
+  .tool-tile:hover {
+    border-color: var(--sodium);
+  }
+  .tool-tile.active {
+    border-color: var(--sodium);
+    background: color-mix(in srgb, var(--sodium) 14%, var(--raised));
+  }
+  .tool-ico {
+    font-size: 1.05rem;
+    line-height: 1;
+    flex: none;
+  }
+  .tool-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 0.08rem;
+  }
+  .tool-copy strong {
+    font-size: var(--t-xs);
+    font-weight: 700;
+    color: var(--paper);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tool-copy small {
+    font-size: 0.7rem;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .groups {
     display: grid;
@@ -530,14 +1006,14 @@
     gap: 0.4rem;
   }
   h3 {
-    margin: 0.5rem 0 0.35rem;
-    font-size: var(--t-xs);
+    margin: 0.35rem 0 0.25rem;
+    font-size: 0.68rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--muted);
   }
   .search {
-    margin-bottom: 0.65rem;
+    margin-bottom: 0.45rem;
   }
   .search-field {
     display: flex;
@@ -569,11 +1045,11 @@
   }
   .search input {
     width: 100%;
-    min-height: 2.65rem;
-    padding: 0 0.85rem;
+    min-height: 2.25rem;
+    padding: 0 0.72rem;
     background: var(--sunken);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 9px;
   }
   .search input::-webkit-search-cancel-button {
     display: none;
@@ -610,7 +1086,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 0.4rem;
+    gap: 0.5rem;
   }
   .branch-options {
     display: grid;
@@ -627,16 +1103,16 @@
     flex: 1;
     width: 100%;
     min-width: 0;
-    min-height: 2.75rem;
+    min-height: 2.3rem;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.55rem;
     text-align: left;
     background: var(--raised);
     border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 0.45rem 0.85rem;
+    border-radius: 9px;
+    padding: 0.32rem 0.65rem;
   }
   .branch:hover {
     border-color: var(--sodium);
@@ -679,5 +1155,44 @@
     border-radius: 10px;
     padding: 0.45rem 0.85rem;
     color: var(--muted);
+  }
+  .launch-warn {
+    border-color: color-mix(in srgb, var(--warn) 60%, var(--line));
+  }
+  .launch-badge {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: color-mix(in srgb, var(--sodium) 20%, transparent);
+    color: var(--sodium);
+    vertical-align: middle;
+  }
+  .launch-warn .launch-badge {
+    background: color-mix(in srgb, var(--warn) 22%, transparent);
+    color: var(--warn);
+  }
+  .utility-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.55rem 0 0.4rem;
+    color: var(--muted);
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .utility-divider::before,
+  .utility-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+  }
+  .utility-tile {
+    background: var(--sunken);
   }
 </style>

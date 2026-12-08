@@ -5,6 +5,7 @@ export * from './card';
 export * from './talk';
 export * from './check';
 export * from './approach';
+export * from './player-voice';
 import { registerTalk } from './talk';
 import { registerApproach } from './approach';
 

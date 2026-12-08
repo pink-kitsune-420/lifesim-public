@@ -10,11 +10,22 @@ import type { Character, GameEvent, Id, Json, Place, Pronouns, World } from './t
 export type StatKind = 'need' | 'skill' | 'resource' | 'attribute' | 'relation';
 export type StatFormat = 'percent' | 'money' | 'level' | 'number' | 'signed';
 
+/** Declarative gameplay profile for an attribute stat (`kind: 'attribute'`). */
+export interface AttributeProfile {
+  /** Grouping label in UIs (e.g. 'Core', 'Mental', 'Physical'). */
+  category?: string;
+  /** Skill stat ids whose positive gains scale slightly with this attribute (use '*' for all skills). */
+  boostsSkills?: string[];
+  /** Impression offset per +50 above neutral (50), keyed by impression context (e.g. 'social', 'interview', 'date'). */
+  impressions?: Record<string, number>;
+}
+
 export interface StatDef {
   id: string;
   label: string;
   kind: StatKind;
   skill?: SkillProfile;
+  attribute?: AttributeProfile;
   min?: number;
   max?: number;
   initial: number;
@@ -34,6 +45,8 @@ export interface ItemEffects {
   condition?: { id: string; hours: number };
 }
 
+export type ItemSize = 'tiny' | 'small' | 'medium' | 'large' | 'bulky';
+
 export interface ItemDef {
   id: string;
   label: string;
@@ -41,6 +54,10 @@ export interface ItemDef {
   price?: number;
   /** e.g. 'food', 'snack', 'served', 'sold:groceries'. Actions look at tags. */
   tags: string[];
+  /** Physical carry size tier for pockets, bags, trunks, and home storage. */
+  size?: ItemSize;
+  /** Approximate physical weight in kilograms (used for carry fatigue). */
+  weightKg?: number;
   /** Time to use or eat it. */
   minutes?: number;
   effects?: ItemEffects;
@@ -51,19 +68,39 @@ export interface ConditionDef {
   label: string;
   description: string;
   tone: 'good' | 'bad' | 'neutral';
+  /** Optional grouping tag for UIs and filters (e.g. 'mood', 'physical', 'social', 'weather'). */
+  category?: string;
   /** Added to the derived mood while active. */
   mood?: number;
+  /** Multiplies positive stat changes through `game.addStats` while active. */
+  gains?: Record<string, number>;
+  /** Multiplies negative stat changes through `game.addStats` while active. */
+  drains?: Record<string, number>;
+  /** Impression bonuses/penalties by context (e.g. 'general', 'interview', 'social', 'date'). */
+  impressions?: Record<string, number>;
+  /** Plain-English tip shown in the State Inspector explaining how to clear or sustain this state. */
+  remedyHint?: string;
+  /** Need ids or action keywords used to suggest 1-click remedies in the State Inspector. */
+  remedyTags?: string[];
 }
 
 export interface TraitDef {
   id: string;
   label: string;
   description: string;
+  /** 'personality' (chosen at creation) or 'habit' (earned/faded through play). Defaults to 'personality'. */
+  kind?: 'personality' | 'habit';
   opposes?: string[];
   /** Multiplies gains (positive changes through `game.addStats`) of these stats for anyone with the trait. */
   gains?: Record<string, number>;
   /** Multiplies losses (negative changes through `game.addStats`) of these stats for anyone with the trait. */
   drains?: Record<string, number>;
+  /** Impression bonuses/penalties by context (e.g. 'general', 'interview', 'social', 'date'). */
+  impressions?: Record<string, number>;
+  /** Plain-English labels for signature actions or perks unlocked by this trait. */
+  unlocks?: string[];
+  /** Short hint explaining how an earned Lifestyle Habit develops or fades. */
+  habitRule?: string;
 }
 
 export interface TextDef {
@@ -193,6 +230,7 @@ export interface ArtRequest {
   seed: number;
   width: number;
   height: number;
+  pose?: { image: string; strength?: number; controlNetModel?: string };
 }
 
 /** One picture a world or a save needs (T-1501). */
@@ -200,8 +238,8 @@ export interface ArtItem {
   /** Earlier rendering of this same place, for existing art packs. */
   previousRequest?: ArtItem['request'];
   key: string;
-  /** What it is of: a place (`subject` = place id), a person (`subject` = character id) or a moment in a story (T-1605). */
-  kind: 'place' | 'person' | 'moment';
+  /** What it is of: a place, interior room, person, moment, item/gear, web banner, dish, minigame station, body schema, or skill/exercise. */
+  kind: 'place' | 'room' | 'person' | 'moment' | 'item' | 'web' | 'recipe' | 'station' | 'body' | 'skill' | 'pose';
   subject: Id;
   /** "Bean & Bloom", "Mara Kovač". */
   label: string;
@@ -361,6 +399,34 @@ export interface PlayerSpec {
   background?: string;
   /** Looks, as keys a setting understands (e.g. { hair: 'long-red', look: 'glasses' }). */
   appearance?: Record<string, string>;
+  /** Free-text appearance detail (used for portraits and AI scene cards). */
+  appearanceNote?: string;
+  /** Structured visual creator choices for procedural SVG portraits (skin, hairStyle, hairColor, eyes, etc.). */
+  visualLook?: Record<string, string>;
+  /** Optional speaking voice archetype ('auto' | 'warm' | 'shy' | 'witty' | 'outgoing' | 'direct' | 'thoughtful'). */
+  voiceStyle?: string;
+  /** Optional free-text speaking style note for player dialogue suggestions and AI rewrites. */
+  voiceNote?: string;
+  /** Player-written backstory/bio surfaced in Me and AI dialogue. */
+  bio?: string;
+  /** Short personality tags/quirks (e.g. 'night owl', 'always sketching'). */
+  quirks?: string[];
+  /** Starting skill/stat overrides from the Character Wizard (point-buy or sandbox). */
+  startingStats?: Record<string, number>;
+  /** Optional starting cash override (sandbox mode). */
+  startingMoney?: number;
+  /** Optional starter items/gear/wardrobe pieces. */
+  startingItems?: Record<string, number>;
+  /** Optional starter slot-based wardrobe (slotId -> garmentId). */
+  worn?: Record<string, string>;
+  /** Optional custom or curated portrait URL / data URL. */
+  portrait?: string;
+  /** Optional decoupled gender identity, pronoun display, anatomy & endocrine starter profile. */
+  identityAnatomy?: Record<string, unknown>;
+  /** Optional list of starting chronic, mental, or neurodivergent condition IDs. */
+  startingConditions?: string[];
+  /** True when created with Sandbox mode unlocked. */
+  sandbox?: boolean;
 }
 
 export interface ScenarioCtx {

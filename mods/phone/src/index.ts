@@ -5,6 +5,7 @@
 
 import {
   fmtClock,
+  minuteOfDay,
   MINUTES_PER_DAY,
   SLOTS,
   WEEKDAYS_SHORT,
@@ -15,6 +16,7 @@ import {
   type ModDefinition,
   type PanelBlock,
 } from '@lifesim/engine';
+export { allWebsitesOf, DEFAULT_WEBSITES, internet, isInternetAvailable } from './internet';
 
 export interface Contact {
   /** A character id, or a stable key for a business ("place:oldtown.cafe"). */
@@ -76,6 +78,149 @@ export function phonePost(game: Game, by: Id | undefined, text: string, about: I
 }
 /** A character as a contact. */
 export const contactOf = (game: Game, id: Id): Contact => ({ key: id, name: game.char(id).name });
+
+const TEXT_REPLIES_WARM = [
+  'Hey! So good hearing from you — I was actually just thinking about catching up.',
+  "Doing well! How's your day treating you so far?",
+  'Hi!! Definitely free to grab a coffee or hang out soon if you want.',
+  'Good timing, just taking a breather. Everything alright on your end?',
+];
+const TEXT_REPLIES_CASUAL = [
+  'Hey! Pretty busy over here, how are you holding up?',
+  "Not bad at all — just getting through the day. What's new with you?",
+  "Oh hey! All good here. Let me know if you're around later.",
+  "Just finished up a bit of work. Hope your day's going smoothly!",
+];
+const TEXT_REPLIES_GUARDED = ['Busy right now — talk later.', 'Got my hands full today, sorry.', 'Hey. Pretty swamped at the moment.'];
+
+/** Send a message directly from the interactive pocket device overlay and get a grounded reply when awake. */
+export function sendInteractiveText(game: Game, targetId: Id, customText?: string): { ok: boolean; message: string; reply?: string } {
+  const me = game.player;
+  const target = game.world.characters[targetId];
+  if (!target || target.isPlayer) return { ok: false, message: 'Select a valid contact first.' };
+  const rel = game.rel(me.id, targetId);
+  const existingThread = phoneOf(game).threads[targetId];
+  if (!rel.flags.hasNumber && !existingThread) {
+    return { ok: false, message: `You don't have ${target.name}'s number yet.` };
+  }
+  const text = (customText ?? '').trim() || "Hey! How's your day going?";
+  phoneText(game, contactOf(game, targetId), true, text);
+  game.setRelFlag(me.id, targetId, 'lastTalk', game.world.time);
+  game.advance(2);
+
+  const m = minuteOfDay(game.world.time);
+  const asleep = m >= 23 * 60 || m < 7 * 60;
+  if (asleep) {
+    if (game.content.stats.has('need.social')) game.addStats(me.id, { 'need.social': 1 });
+    game.narrate(`You text ${target.name}: "${text}". No reply yet — they're likely asleep.`, 'info');
+    return { ok: true, message: `Sent to ${target.name}. Probably asleep right now.` };
+  }
+
+  const aff = game.content.stats.has('rel.affection') ? game.axis(targetId, me.id, 'rel.affection') : 0;
+  const fam = game.content.stats.has('rel.familiarity') ? game.axis(targetId, me.id, 'rel.familiarity') : 0;
+  const pool = aff >= 18 || fam >= 35 ? TEXT_REPLIES_WARM : aff < -10 ? TEXT_REPLIES_GUARDED : TEXT_REPLIES_CASUAL;
+  const seed = (game.world.time + target.name.length * 13 + text.length * 7) % pool.length;
+  const reply = pool[seed]!;
+  phoneText(game, contactOf(game, targetId), false, reply);
+  const relDeltas: Record<string, number> = {};
+  if (game.content.stats.has('rel.familiarity')) relDeltas['rel.familiarity'] = aff < -10 ? 0 : 1;
+  if (game.content.stats.has('rel.affection') && aff >= -10) relDeltas['rel.affection'] = 1;
+  if (Object.keys(relDeltas).length) game.relate(targetId, me.id, relDeltas);
+  if (game.content.stats.has('need.social')) game.addStats(me.id, { 'need.social': aff < -10 ? 1 : 4 });
+  game.narrate(`Texted ${target.name}: "${text}"`, 'scene');
+  return { ok: true, message: `${target.name} replied.`, reply };
+}
+
+/** Place a quick voice call directly from the interactive pocket device overlay. */
+export function placeQuickCall(game: Game, targetId: Id): { ok: boolean; message: string } {
+  const me = game.player;
+  const target = game.world.characters[targetId];
+  if (!target || target.isPlayer) return { ok: false, message: 'Select a valid contact first.' };
+  const rel = game.rel(me.id, targetId);
+  if (!rel.flags.hasNumber && !phoneOf(game).threads[targetId]) {
+    return { ok: false, message: `You don't have ${target.name}'s number yet.` };
+  }
+  game.advance(5);
+  const m = minuteOfDay(game.world.time);
+  const asleep = m >= 23 * 60 || m < 7 * 60;
+  if (asleep) {
+    phoneCall(game, contactOf(game, targetId), 'out', 'Went to voicemail.');
+    game.narrate(`You call ${target.name}, but it rings through to voicemail.`, 'info');
+    return { ok: true, message: `${target.name} didn't pick up (voicemail).` };
+  }
+  phoneCall(game, contactOf(game, targetId), 'out', 'Quick catch-up call.');
+  game.setRelFlag(me.id, targetId, 'lastTalk', game.world.time);
+  const relDeltas: Record<string, number> = {};
+  if (game.content.stats.has('rel.familiarity')) relDeltas['rel.familiarity'] = 2;
+  if (game.content.stats.has('rel.affection')) relDeltas['rel.affection'] = 1;
+  if (Object.keys(relDeltas).length) game.relate(targetId, me.id, relDeltas);
+  if (game.content.stats.has('need.social')) game.addStats(me.id, { 'need.social': 6 });
+  game.narrate(`Five minutes on the phone catching up with ${target.name}.`, 'good');
+  return { ok: true, message: `Spoke with ${target.name} for 5 minutes.` };
+}
+
+/** Invite an off-site contact to meet at your current venue directly from Messages. */
+export function inviteContactByPhone(game: Game, targetId: Id): { ok: boolean; accepted: boolean; message: string } {
+  const me = game.player;
+  const target = game.world.characters[targetId];
+  if (!target || target.isPlayer) return { ok: false, accepted: false, message: 'Select a valid contact first.' };
+  if (target.location === me.location) {
+    return { ok: true, accepted: true, message: `${target.name} is already right here with you!` };
+  }
+  const rel = game.rel(me.id, targetId);
+  if (!rel.flags.hasNumber && !phoneOf(game).threads[targetId]) {
+    return { ok: false, accepted: false, message: `You don't have ${target.name}'s number yet.` };
+  }
+
+  const place = game.place(me.location);
+  phoneText(game, contactOf(game, targetId), true, `Want to meet up at ${place.name}?`);
+  game.advance(3);
+
+  const m = minuteOfDay(game.world.time);
+  const asleep = m >= 23 * 60 || m < 7 * 60;
+  if (asleep) {
+    game.narrate(`You text ${target.name} an invite to ${place.name}, but it's late — no reply yet.`, 'info');
+    return { ok: true, accepted: false, message: `${target.name} is probably asleep right now.` };
+  }
+
+  const aff = game.content.stats.has('rel.affection') ? game.axis(targetId, me.id, 'rel.affection') : 0;
+  const fam = game.content.stats.has('rel.familiarity') ? game.axis(targetId, me.id, 'rel.familiarity') : 0;
+  const isPrivateHome = !place.public || place.tags.includes('home');
+
+  if (aff < -5) {
+    const reply = 'Not really up for hanging out right now, sorry.';
+    phoneText(game, contactOf(game, targetId), false, reply);
+    return { ok: true, accepted: false, message: `${target.name} passed on the invite.` };
+  }
+  if (isPrivateHome && aff < 10 && fam < 20) {
+    const reply = "Let's meet somewhere public like the café or park first — catch up more soon!";
+    phoneText(game, contactOf(game, targetId), false, reply);
+    return { ok: true, accepted: false, message: `${target.name} would rather meet at a public venue first.` };
+  }
+
+  phoneText(game, contactOf(game, targetId), false, `Sure! Heading over to ${place.name} now — see you in a few.`);
+  game.emit('move', { who: targetId, to: me.location });
+  game.setRelFlag(me.id, targetId, 'lastTalk', game.world.time);
+  if (game.content.stats.has('need.social')) game.addStats(me.id, { 'need.social': 3 });
+  game.narrate(`${target.name} texts back “On my way!” and arrives at ${place.name}.`, 'good');
+  return { ok: true, accepted: true, message: `${target.name} is heading to ${place.name} now!` };
+}
+
+/** Snap a quick candid photo at your current place using a camera-capable pocket device. */
+export function snapDevicePhoto(game: Game): { ok: boolean; message: string } {
+  const me = game.player;
+  const place = game.place(me.location);
+  const weather = (game.world.flags.weather as { label?: string } | undefined)?.label?.toLowerCase();
+  const weatherNote = weather ? ` in the ${weather}` : '';
+  game.advance(3);
+  const deltas: Record<string, number> = {};
+  if (game.content.stats.has('need.fun')) deltas['need.fun'] = 4;
+  if (game.content.stats.has('attribute.creativity')) deltas['attribute.creativity'] = 0.1;
+  if (Object.keys(deltas).length) game.addStats(me.id, deltas);
+  game.remember(me.id, [], `Snapped a photo at ${place.name}${weatherNote}.`, { kind: 'life', salience: 3 });
+  game.narrate(`You frame a quick shot of ${place.name}${weatherNote} and save it to your gallery.`, 'good');
+  return { ok: true, message: `Saved photo of ${place.name}.` };
+}
 
 /** "Mon 14:05", or "14:05" today. */
 export function stamp(now: number, t: number): string {

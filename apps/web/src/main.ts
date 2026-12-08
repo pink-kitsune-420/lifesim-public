@@ -1,4 +1,13 @@
 import { mount } from 'svelte';
+import {
+  REPRODUCTIVE_ANATOMY_OPTIONS,
+  registerAnatomyExtension,
+  registerEditionAddon,
+  registerRigBodyLayerHook,
+  unregisterAnatomyExtension,
+  unregisterEditionAddon,
+  unregisterRigBodyLayerHook,
+} from '@lifesim/bundled';
 import App from './App.svelte';
 import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
@@ -6,8 +15,28 @@ import '@fontsource-variable/literata/opsz.css';
 import '@fontsource-variable/literata/opsz-italic.css';
 import './app.css';
 import { applyDisplay, loadDisplay } from './lib/display';
-
 import { observeControls } from './lib/observer.svelte';
+
+const modApi = {
+  REPRODUCTIVE_ANATOMY_OPTIONS,
+  registerEditionAddon,
+  unregisterEditionAddon,
+  registerAnatomyExtension,
+  unregisterAnatomyExtension,
+  registerRigBodyLayerHook,
+  unregisterRigBodyLayerHook,
+};
+(globalThis as Record<string, unknown>).__LIFESIM_MOD_API__ = modApi;
+const preloaded = (globalThis as { __LIFESIM_PRELOADED_ADDONS__?: ((api: typeof modApi) => void)[] }).__LIFESIM_PRELOADED_ADDONS__;
+if (Array.isArray(preloaded)) {
+  for (const fn of preloaded) {
+    try {
+      if (typeof fn === 'function') fn(modApi);
+    } catch {
+      // Never block app boot on an external add-on init error.
+    }
+  }
+}
 
 const target = document.getElementById('app')!;
 const stopObserving = observeControls(target);

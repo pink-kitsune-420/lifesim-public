@@ -1,4 +1,4 @@
-import { MONEY, round5, type TravelMode, pay } from '@lifesim/mod-core-life';
+import { MONEY, round5, travelEnergyRate, type TravelMode, pay } from '@lifesim/mod-core-life';
 import { hm, minuteOfDay, money, SLOTS, type Game, type Id, type ModDefinition, type Panel, type Place } from '@lifesim/engine';
 
 /** A kind of vehicle you can own. */
@@ -14,6 +14,14 @@ export interface VehicleDef {
   parks: boolean;
   needsLicence?: boolean;
   description: string;
+  /** Display & mechanical metadata for universal storefronts & garage panels. */
+  speedKmh?: number;
+  rainProtected?: boolean;
+  costPerKm?: number;
+  impressionBonus?: number;
+  resaleRatio?: number;
+  /** Physical trunk, basket, or compartment storage carried by this vehicle. */
+  cargo?: { capacity: number; maxSize: 'medium' | 'large' | 'bulky' };
 }
 
 /** One vehicle someone owns, saved in their flags.vehicles. */
@@ -37,7 +45,7 @@ function setVehicles(game: Game, who: Id, list: OwnedVehicle[]): void {
   game.setFlag(who, 'vehicles', list as never);
 }
 
-function vehicleDefs(game: Game) {
+export function vehicleDefs(game: Game) {
   return game.content.customRegistry<VehicleDef>('vehicles')!;
 }
 
@@ -139,7 +147,23 @@ export const transport: ModDefinition = {
       price: 140,
       soldAt: 'bikes',
       parks: true,
-      description: 'A second-hand city bike with a lock and a squeaky bell.',
+      speedKmh: 16,
+      resaleRatio: 0.6,
+      cargo: { capacity: 4, maxSize: 'medium' },
+      description: 'A second-hand city bike with a rear rack basket, lock, and squeaky bell.',
+    });
+    vehicles.add({
+      id: 'ebike',
+      label: 'City E-Bike',
+      mode: 'ebike',
+      price: 540,
+      soldAt: 'bikes',
+      parks: true,
+      speedKmh: 25,
+      impressionBonus: 0.03,
+      resaleRatio: 0.65,
+      cargo: { capacity: 4, maxSize: 'medium' },
+      description: 'Pedal-assist electric bike with rear pannier rack — flattens hills and cuts commute fatigue.',
     });
     vehicles.add({
       id: 'skateboard',
@@ -148,7 +172,23 @@ export const transport: ModDefinition = {
       price: 60,
       soldAt: 'bikes',
       parks: false,
+      speedKmh: 12,
+      resaleRatio: 0.55,
       description: 'A cruiser board. Fits under a café table.',
+    });
+    vehicles.add({
+      id: 'moped',
+      label: 'City Moped',
+      mode: 'car',
+      price: 950,
+      soldAt: 'bikes',
+      parks: true,
+      needsLicence: true,
+      speedKmh: 42,
+      costPerKm: 0.07,
+      resaleRatio: 0.65,
+      cargo: { capacity: 3, maxSize: 'medium' },
+      description: 'Zippy 50cc scooter with under-seat storage. Cheap on fuel and easy to park anywhere.',
     });
     vehicles.add({
       id: 'car',
@@ -158,7 +198,28 @@ export const transport: ModDefinition = {
       soldAt: 'cars',
       parks: true,
       needsLicence: true,
-      description: 'A used hatchback, 140,000 km, one previous owner who smoked.',
+      speedKmh: 52,
+      rainProtected: true,
+      costPerKm: 0.15,
+      resaleRatio: 0.65,
+      cargo: { capacity: 14, maxSize: 'bulky' },
+      description: 'A used hatchback with a roomy boot, 140,000 km, one previous owner who smoked.',
+    });
+    vehicles.add({
+      id: 'hatchback',
+      label: 'Vintage Hatchback',
+      mode: 'car',
+      price: 4200,
+      soldAt: 'cars',
+      parks: true,
+      needsLicence: true,
+      speedKmh: 58,
+      rainProtected: true,
+      costPerKm: 0.14,
+      impressionBonus: 0.06,
+      resaleRatio: 0.7,
+      cargo: { capacity: 18, maxSize: 'bulky' },
+      description: 'Clean, well-kept hatchback with heated seats and fold-flat trunk for furniture & big hauls.',
     });
 
     modes.add({
@@ -168,9 +229,37 @@ export const transport: ModDefinition = {
       order: 10,
       exposed: true,
       minutes: (km) => round5(km * 4 + 3),
-      available: ownedMode('bike', (game, who) => (game.hasCondition(who, TIPSY) ? false : true)),
-      tick: (game, who, m) => game.addStats(who, { 'skill.fitness': (0.8 * m) / 60, 'need.energy': (-3 * m) / 60, 'need.fun': (2 * m) / 60 }),
+      available: ownedMode('bike', (game, who) =>
+        game.hasCondition(who, TIPSY) ? false : game.stat(who, 'need.energy') < 15 ? "You're too exhausted to pedal right now." : true,
+      ),
+      energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 12, true) * m) / 60),
+      tick: (game, who, m) =>
+        game.addStats(who, {
+          'skill.fitness': (1.2 * m) / 60,
+          'need.energy': (-travelEnergyRate(game, who, 12, true) * m) / 60,
+          'need.fun': (2 * m) / 60,
+        }),
       arrive: (game, who, from, to) => ride(game, who, 'bike', from, to),
+    });
+
+    modes.add({
+      id: 'ebike',
+      label: 'E-Bike',
+      verb: 'Ride e-bike',
+      order: 12,
+      exposed: true,
+      minutes: (km) => round5(km * 2.8 + 2),
+      available: ownedMode('ebike', (game, who) =>
+        game.hasCondition(who, TIPSY) ? false : game.stat(who, 'need.energy') < 8 ? "You're too exhausted to ride right now." : true,
+      ),
+      energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 3.5, true) * m) / 60),
+      tick: (game, who, m) =>
+        game.addStats(who, {
+          'skill.fitness': (0.3 * m) / 60,
+          'need.energy': (-travelEnergyRate(game, who, 3.5, true) * m) / 60,
+          'need.fun': (2.5 * m) / 60,
+        }),
+      arrive: (game, who, from, to) => ride(game, who, 'ebike', from, to),
     });
 
     modes.add({
@@ -179,12 +268,21 @@ export const transport: ModDefinition = {
       order: 20,
       exposed: true,
       minutes: (km) => round5(km * 5.5 + 2),
-      available: ownedMode('skate', (game, who, km) => (km > 4 ? false : game.hasCondition(who, TIPSY) ? 'Not after drinks.' : true)),
+      available: ownedMode('skate', (game, who, km) =>
+        km > 4
+          ? false
+          : game.hasCondition(who, TIPSY)
+            ? 'Not after drinks.'
+            : game.stat(who, 'need.energy') < 15
+              ? "You're too tired to balance on the board."
+              : true,
+      ),
+      energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 10, true) * m) / 60),
       tick: (game, who, m) =>
         game.addStats(who, {
           'need.fun': (8 * m) / 60,
           'skill.skating': (Math.max(0.6, 3 - game.stat(who, 'skill.skating') / 35) * m) / 60,
-          'need.energy': (-2 * m) / 60,
+          'need.energy': (-travelEnergyRate(game, who, 10, true) * m) / 60,
         }),
       arrive(game, who) {
         const skill = game.stat(who, 'skill.skating');
@@ -233,7 +331,8 @@ export const transport: ModDefinition = {
         if (game.hasCondition(who, TIPSY)) return "You've been drinking. Leave the car.";
         return true;
       }),
-      tick: (game, who, m) => game.addStats(who, { 'skill.driving': (0.8 * m) / 60 }),
+      energyCost: (_game, _who, m) => Math.round((1 * m) / 60),
+      tick: (game, who, m) => game.addStats(who, { 'skill.driving': (0.8 * m) / 60, 'need.energy': (-1 * m) / 60 }),
       arrive(game, who, from, to) {
         ride(game, who, 'car', from, to);
         const fee = parkingFee(to);
@@ -292,6 +391,46 @@ export const transport: ModDefinition = {
           kind: 'purchase',
           salience: def.price > 1000 ? 6 : 4,
         });
+      },
+    });
+
+    api.action({
+      id: 'transport.sell',
+      label: 'Sell a vehicle',
+      category: 'Shop',
+      listed: false,
+      visible: (ctx) => !!ctx.actor.isPlayer && vehiclesOf(ctx.game, ctx.actor.id).some((v) => !v.stolen),
+      variants(ctx) {
+        return vehiclesOf(ctx.game, ctx.actor.id)
+          .filter((v) => !v.stolen)
+          .map((v) => {
+            const def = vehicles.get(v.kind);
+            const refund = Math.round((def?.price ?? 0) * (def?.resaleRatio ?? 0.6));
+            return { key: v.uid, label: `Sell ${def?.label ?? v.kind} (+${money(refund)})` };
+          });
+      },
+      available(ctx) {
+        const v = vehiclesOf(ctx.game, ctx.actor.id).find((x) => x.uid === ctx.variant!.key && !x.stolen);
+        if (!v) return "You don't own that vehicle.";
+        if (v.at !== null && v.at !== ctx.place.id && !ctx.place.tags.some((t) => t.startsWith('vehicles:'))) {
+          return `Pick it up at ${ctx.game.world.places[v.at]?.name ?? 'where you parked it'} or visit a dealer.`;
+        }
+        return true;
+      },
+      minutes: 15,
+      perform(ctx) {
+        const list = vehiclesOf(ctx.game, ctx.actor.id);
+        const v = list.find((x) => x.uid === ctx.variant!.key);
+        if (!v) return;
+        const def = vehicles.get(v.kind);
+        const refund = Math.round((def?.price ?? 0) * (def?.resaleRatio ?? 0.6));
+        setVehicles(
+          ctx.game,
+          ctx.actor.id,
+          list.filter((x) => x.uid !== v.uid),
+        );
+        if (refund > 0) pay(ctx.game, ctx.actor.id, refund, { with: ctx.place.name, category: 'sales', note: `Sold ${def?.label ?? v.kind}` });
+        ctx.game.narrate(`You sell your ${(def?.label ?? v.kind).toLowerCase()} for ${money(refund)}.`, 'info');
       },
     });
 

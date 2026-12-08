@@ -1,6 +1,7 @@
 <script lang="ts">
   import ExtensionInstall from './ExtensionInstall.svelte';
   import PackEditor from './PackEditor.svelte';
+  import PackStudio from './PackStudio.svelte';
   import { session } from '../lib/session.svelte';
 
   const loaded = $derived(new Set(session.preview.content.mods.map((m) => m.id)));
@@ -8,6 +9,7 @@
   const byId = $derived(new Map(session.available.map((m) => [m.id, m])));
   let packInput: HTMLInputElement | undefined = $state();
   let imported = $state<string | null>(null);
+  let showStudio = $state(false);
   async function onPack(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const f = input.files?.[0];
@@ -24,6 +26,7 @@
   </p>
   <div class="import">
     <button type="button" class="link" onclick={() => packInput?.click()}>Import a mod pack (.json or .zip)</button>
+    <button type="button" class="link studio-btn" onclick={() => (showStudio = true)}>Open Pack &amp; Item Studio</button>
     <input
       bind:this={packInput}
       class="visually-hidden"
@@ -81,8 +84,14 @@
     {/each}
   </ul>
 </div>
+{#if showStudio}
+  <PackStudio onClose={() => (showStudio = false)} />
+{/if}
 
 <style>
+  .studio-btn {
+    margin-left: 0.9rem;
+  }
   h2 {
     font-size: var(--t-lg);
   }

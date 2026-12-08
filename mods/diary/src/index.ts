@@ -25,6 +25,11 @@ export interface DiaryEntry {
   /** One line for the feed: "Tuesday, in short: a burst pipe; talked with Greta Holm. €12 down." */
   recap: string;
 }
+export interface PlayerDiaryNote {
+  t: number;
+  day: number;
+  text: string;
+}
 interface DiaryState {
   entries: DiaryEntry[];
   /** Money at the start of the day being written. */
@@ -36,6 +41,14 @@ export const DIARY_KEEP = 120;
 
 const stateOf = (game: Game): DiaryState | undefined => game.world.flags.diary as unknown as DiaryState | undefined;
 export const diaryEntries = (game: Game): DiaryEntry[] => stateOf(game)?.entries ?? [];
+export const playerDiaryNotesOf = (game: Game): PlayerDiaryNote[] => (game.world.flags.diaryNotes as unknown as PlayerDiaryNote[] | undefined) ?? [];
+
+export function addPlayerDiaryNote(game: Game, rawText: string): { ok: boolean; message: string } {
+  const text = rawText.trim().slice(0, 400);
+  if (!text) return { ok: false, message: 'Write a short note first.' };
+  game.emit('diary.note.add', { text });
+  return { ok: true, message: 'Note saved to your journal.' };
+}
 
 const andList = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const sentence = (s: string) => (/[.!?…"”]$/.test(s) ? s : `${s}.`);
@@ -164,6 +177,15 @@ export function registerDiary(api: ModApi): void {
       const st = (world.flags.diary as unknown as DiaryState | undefined) ?? { entries: [], money: 0 };
       const entries = d.entry ? [...st.entries, d.entry].slice(-DIARY_KEEP) : st.entries;
       world.flags.diary = { entries, money: d.money } as unknown as Json;
+    },
+  });
+
+  api.event<{ text: string }>({
+    id: 'diary.note.add',
+    reduce(world, d) {
+      const prev = (world.flags.diaryNotes as unknown as PlayerDiaryNote[] | undefined) ?? [];
+      const next: PlayerDiaryNote[] = [...prev, { t: world.time, day: dayOf(world.time), text: d.text }].slice(-DIARY_KEEP);
+      world.flags.diaryNotes = next as unknown as Json;
     },
   });
 

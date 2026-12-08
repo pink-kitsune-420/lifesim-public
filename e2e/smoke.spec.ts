@@ -58,8 +58,8 @@ for (const pinned of [false, true])
       await came.getByRole('button', { name: 'Leave' }).click();
       await expect(came).toHaveCount(0);
     }
-    await openView(page, 'me');
-    await expect(page.getByText('Caffeinated')).toBeVisible();
+    const meStats = await openView(page, 'me');
+    await expect(meStats.getByText('Caffeinated')).toBeVisible();
     await closeView(page);
 
     // Talk: pick the barista and introduce yourself, unless she came over first and did it herself (T-902, B-013).
@@ -70,6 +70,17 @@ for (const pinned of [false, true])
     if (await stranger.count()) {
       const pop = await person(page, /barista with paint/i);
       await pop.getByRole('button', { name: /^Introduce yourself/ }).click();
+      const stage = page.getByRole('dialog', { name: 'Interactive activity stage' });
+      await stage.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
+      if (await stage.isVisible()) {
+        await stage.getByRole('button', { name: 'Auto-Complete', exact: true }).click();
+        await expect(stage).toHaveCount(0);
+      }
+      await page.waitForFunction(() => !(globalThis as any).lifesim.session.game.pending);
+      if (await came.count()) {
+        await came.getByRole('button', { name: 'Leave' }).click();
+        await expect(came).toHaveCount(0);
+      }
     }
     const pop = await person(page, /^Mara Kovač/);
     await pop.getByRole('button', { name: /^Make small talk/ }).click();
@@ -85,9 +96,10 @@ for (const pinned of [false, true])
     await openView(page, 'journal');
     await shot(page, '05-journal');
 
-    await openView(page, 'settings');
-    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    await expect(page.getByLabel('Climate')).toBeVisible();
+    const settings = await openView(page, 'settings');
+    await expect(settings.getByRole('heading', { name: 'General & Display' })).toBeVisible();
+    const aiMods = await openView(page, 'ai');
+    await expect(aiMods.getByLabel('Climate')).toBeVisible();
     await shot(page, '06-game');
 
     // Saved automatically: reload, continue, and we're still at the café with Mara known.

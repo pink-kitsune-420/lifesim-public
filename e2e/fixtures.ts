@@ -98,28 +98,104 @@ export function watchErrors(page: Page, allow: RegExp[] = []): string[] {
 // ---- the play screen (M14) ----------------------------------------------------------------------------------------
 // Specs reach things through these helpers, so a change of layout changes them here only.
 
-/** The pause screen (its name comes from the setting: "Phone, paused"). */
+/** The modal hub screen ("Me, paused" or "Settings, paused"). */
 export const pauseScreen = (page: Page) => page.getByRole('dialog', { name: /, paused$/ });
 
-/** The pause screen, opened at a section by its id (me, goals, people, journal, money, jobs, settings). */
+const hubForSection = (section: string): 'character' | 'settings' => {
+  if (section === 'settings' || section === 'ai' || section === 'director' || section === 'pictures' || section === 'debug' || section === 'menu') {
+    return 'settings';
+  }
+  return 'character';
+};
+
+const SECTION_TAB_LABELS: Record<string, string> = {
+  me: 'Profile & Stats',
+  health: 'Health & Identity',
+  train: 'Fitness & Skills',
+  bag: 'Bag & Gear',
+  people: 'People',
+  journal: 'Memories',
+  money: 'Finances',
+  jobs: 'Work',
+  goals: 'Goals',
+  settings: 'General & Display',
+  ai: 'AI & Mods',
+  director: 'Story Director',
+  pictures: 'Pictures & Art',
+  debug: 'Debug & Info',
+};
+
+const DEVICE_APP_FOR_SECTION: Record<string, string> = {
+  home: 'home',
+  web: 'web',
+  notes: 'notes',
+  journal: 'notes',
+  diary: 'notes',
+  markets: 'markets',
+  messages: 'messages',
+  feed: 'feed',
+  contacts: 'contacts',
+  bank: 'bank',
+  camera: 'camera',
+};
+
+/** Open Me, Settings, or Phone directly at a section/app id. */
 export async function openView(page: Page, section: string) {
+  const devApp = DEVICE_APP_FOR_SECTION[section];
+  if (devApp) {
+    await closeView(page);
+    const dev = page.locator('dialog.device-backdrop');
+    if (!(await dev.count())) {
+      await page.locator('[data-hub-btn="device"]').click();
+    }
+    if (devApp !== 'home') {
+      const tile = dev.locator(`[data-device-app="${devApp}"]`);
+      if (await tile.count()) await tile.first().click();
+      else {
+        const homeBtn = dev.locator('.dev-nav-btn');
+        if (await homeBtn.count()) await homeBtn.first().click();
+        await dev.locator(`[data-device-app="${devApp}"]`).click();
+      }
+    }
+    return dev;
+  }
+  const openDev = page.locator('dialog.device-backdrop');
+  if (await openDev.count()) {
+    await openDev.locator('.dev-close-btn').click();
+  }
+  const targetHub = hubForSection(section);
   const pause = pauseScreen(page);
-  if (!(await pause.count())) await page.getByRole('button', { name: /\(pause screen\)/ }).click();
+  if (!(await pause.count())) {
+    await page.locator(`[data-hub-btn="${targetHub}"]`).click();
+  } else {
+    const hubTab = pause.locator(`[data-hub-tab="${targetHub}"]:visible`).first();
+    if ((await hubTab.count()) && (await hubTab.getAttribute('aria-selected')) !== 'true') {
+      await hubTab.click();
+    }
+  }
   const railTarget = pause.locator(`.hub-rail [data-rail-section="${section}"]`);
   if (await railTarget.isVisible()) {
     await railTarget.click();
     return pause;
   }
-  const back = pause.locator('.head .back');
-  if (await back.count()) await back.click();
-  await pause.locator(`.apps [data-section="${section}"]`).click();
+  const mobileTab = pause.locator(`.mobile-tabs [data-section="${section}"]`);
+  if ((await mobileTab.count()) && (await mobileTab.first().isVisible())) {
+    await mobileTab.first().click();
+    return pause;
+  }
+  const labeled = pause.locator('.mobile-tabs button', { hasText: SECTION_TAB_LABELS[section] ?? section });
+  if ((await labeled.count()) && (await labeled.first().isVisible())) {
+    await labeled.first().click();
+  }
   return pause;
 }
 
-/** Back from the pause screen to the scene. */
+/** Back from the pause screen or handheld device to the scene. */
 export async function closeView(page: Page) {
   const back = page.getByRole('button', { name: 'Back to the world' });
   if (await back.count()) await back.click();
+  const putAway = page.locator('dialog.device-backdrop .dev-close-btn');
+  if (await putAway.count()) await putAway.click();
 }
 
 /** The Act panel, opened. */

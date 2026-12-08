@@ -37,9 +37,9 @@ test('previously on load, and a diary in the Journal (M11)', async ({ page }) =>
   await card.getByRole('button', { name: 'Carry on' }).click();
   await expect(card).toBeHidden();
 
-  await openView(page, 'journal');
-  await expect(page.getByRole('heading', { name: 'Diary' })).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Pause' }).getByText('Monday, day 1', { exact: true })).toBeVisible();
+  const journal = await openView(page, 'journal');
+  await expect(journal.getByRole('heading', { name: 'Diary' })).toBeVisible();
+  await expect(journal.getByText('Monday, day 1', { exact: true })).toBeVisible();
   await shot(page, 'm11-journal');
   expect(errors).toEqual([]);
 });

@@ -27,7 +27,17 @@
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
+  --btn-min-h: 2.2rem;
+  --btn-pad-y: 0.3rem;
+  --btn-pad-x: 0.62rem;
+  --card-pad: 0.52rem 0.68rem;
   color-scheme: dark;
+}
+html[data-density='comfortable'] {
+  --btn-min-h: 2.65rem;
+  --btn-pad-y: 0.44rem;
+  --btn-pad-x: 0.8rem;
+  --card-pad: 0.7rem 0.85rem;
 }
 
 * {
@@ -56,6 +66,8 @@ html[data-contrast='high'] {
 html,
 body {
   margin: 0;
+  max-width: 100vw;
+  overflow-x: hidden;
   background: var(--asphalt);
   color: var(--paper);
   font-family: var(--ui);

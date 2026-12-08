@@ -9,11 +9,15 @@
   import { skyAt } from '../lib/sky';
   import ModList from './ModList.svelte';
   import PhoneAccess from './PhoneAccess.svelte';
+  import CharacterWizard from './CharacterWizard.svelte';
+  import ModelSetupWizard from './ModelSetupWizard.svelte';
 
   let name = $state('Alex');
   let pronouns = $state<Pronouns>('they');
   let age = $state(24);
   let showMods = $state(false);
+  let showWizard = $state(false);
+  let showModelSetup = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
 
   // The world picker (T-701): a setting (a mod tagged 'setting'), its scenarios, and the world options.
@@ -163,7 +167,10 @@
         >
           Start with defaults
         </button>
-        <button type="button" class="link" onclick={() => nameInput?.focus()}> Customize character </button>
+        <button type="button" class="secondary" disabled={!scenarios[0] || cannotStart} onclick={() => (showWizard = true)}>
+          Character Wizard
+        </button>
+        <button type="button" class="link" onclick={() => nameInput?.focus()}> Quick edit </button>
       </div>
       {#if scenarios[0] && quickStarts.length}
         <p class="quick-note">“Start with defaults” begins at {scenarios[0].label}.</p>
@@ -173,6 +180,7 @@
       <button type="button" class="link" onclick={() => (showMods = !showMods)} aria-expanded={showMods} aria-controls="title-mods">
         {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} loaded)`}
       </button>
+      <button type="button" class="link" onclick={() => (showModelSetup = true)}>AI &amp; Art Setup</button>
       <button type="button" class="link" onclick={() => fileInput?.click()}>Load a save file</button>
       <input
         bind:this={fileInput}
@@ -248,6 +256,11 @@
             <span>Age</span>
             <input type="number" bind:value={age} min="18" max="90" />
           </label>
+        </div>
+
+        <div class="actions actions-top">
+          <button class="primary" type="submit" disabled={!chosen || cannotStart}> Start a new life </button>
+          <span class="hint-inline">Or tailor looks, traits, background &amp; world below first</span>
         </div>
 
         {#if looks.length}
@@ -358,9 +371,6 @@
           </div>
         {/if}
 
-        <div class="actions">
-          <button class="primary" type="submit" disabled={!chosen || cannotStart}> Start a new life </button>
-        </div>
         {#if blocking.length}
           <p class="problem">Fix the mod list first: {blocking[0]!.message}</p>
         {/if}
@@ -368,6 +378,31 @@
     </section>
     <PlayObserver />
   </div>
+  {#if showWizard && scenarios.length}
+    <CharacterWizard
+      content={session.preview.content}
+      {setting}
+      {scenarios}
+      initial={{
+        name,
+        pronouns,
+        age,
+        background: background?.id,
+        traits,
+        appearance,
+      }}
+      initialScenario={chosen?.id}
+      initialOptions={optionValues}
+      onClose={() => (showWizard = false)}
+      onStart={(scId, playerSpec, opts) => {
+        showWizard = false;
+        session.newGame(scId, playerSpec, undefined, opts);
+      }}
+    />
+  {/if}
+  {#if showModelSetup}
+    <ModelSetupWizard onClose={() => (showModelSetup = false)} />
+  {/if}
 </main>
 
 <style>
@@ -628,8 +663,11 @@
   .tag {
     border: 1px solid var(--line);
     border-radius: 999px;
-    padding: 0.2rem 0.75rem;
+    padding: 0.25rem 0.78rem;
+    min-height: 36px;
     font-size: var(--t-sm);
+    white-space: nowrap;
+    flex: none;
     background: none;
     color: var(--muted);
   }
@@ -697,6 +735,14 @@
     align-items: center;
     gap: 1.25rem;
     margin-top: 2rem;
+  }
+  .actions-top {
+    margin-top: 1rem;
+    gap: 0.75rem;
+  }
+  .hint-inline {
+    font-size: var(--t-xs);
+    color: var(--muted);
   }
   .primary {
     background: var(--sodium);

@@ -82,7 +82,7 @@ export const PLACES: Place[] = [
     district: 'hightown',
     kind: 'shop',
     viewpoint: 'interior' as const,
-    tags: ['atm', 'bank', 'shop:groceries', 'shop:pharmacy'],
+    tags: ['atm', 'bank', 'shop:groceries', 'shop:pharmacy', 'shop:gear', 'shop:clothes', 'shop:furniture'],
     hours: { open: hm(7), close: hm(19), days: MON_SAT },
     public: true,
     description: 'Groceries, paracetamol, fishing line and opinions, all from one counter.',
@@ -119,6 +119,17 @@ export const PLACES: Place[] = [
     hours: daily(hm(8), hm(20)),
     public: true,
     description: 'Four washers, two dryers, one of them broken since spring.',
+  },
+  {
+    id: 'harbour.dojo',
+    name: 'Harbourside Gym & Dojo',
+    district: 'harbour',
+    kind: 'dojo',
+    viewpoint: 'interior' as const,
+    tags: ['dojo', 'gym', 'martial-arts', 'shower', 'public-shower'],
+    hours: daily(hm(7), hm(21)),
+    public: true,
+    description: 'A converted brick boat-loft with weights, tatami mats, heavy bags, and sea air through the tall windows.',
   },
   {
     id: 'cliffs.path',
@@ -316,6 +327,7 @@ export const RESIDENTS: Resident[] = [
     sleep: { from: hm(20, 30), to: hm(3, 30) },
     routine: [
       block(MON_SAT, hm(4), hm(10, 30), 'harbour.fishmarket', 'landing the catch', true),
+      block([0, 2, 4], hm(11), hm(13), 'harbour.dojo', 'working the heavy bag and lifting'),
       block([0, 2, 4], hm(17), hm(19, 30), 'harbour.anchor', 'on his stool by the fire'),
       block([6], hm(10), hm(12), 'cliffs.path', 'walking with Gwen'),
     ],
@@ -375,7 +387,9 @@ export const RESIDENTS: Resident[] = [
     money: { income: 380, rent: 140, savings: 600 },
     routine: [
       block([1, 2, 3, 4, 5, 6], hm(7, 30), hm(17, 15), 'harbour.driftwood', 'running the café', true),
+      block([0], hm(8, 30), hm(10, 30), 'harbour.dojo', 'sparring and bag work'),
       block([0], hm(11), hm(14), 'cliffs.path', 'taking photos of the sea'),
+      block([1, 3], hm(18), hm(19, 30), 'harbour.dojo', 'training on the mats'),
       block([0, 4], hm(19), hm(22, 30), 'harbour.anchor', 'chatting at the bar'),
     ],
     facts: ['he came for one summer from Manchester and stayed', 'he takes a photo of the sea every day from the same spot'],
@@ -393,6 +407,8 @@ export const RESIDENTS: Resident[] = [
     routine: [
       block(WORKDAYS, hm(8, 15), hm(17, 15), 'hightown.surgery', 'seeing patients', true),
       block([0, 2, 5], hm(6, 30), hm(7, 30), 'cliffs.path', 'running the cliff path'),
+      block([1, 3], hm(17, 45), hm(19, 30), 'harbour.dojo', 'stretching and boxing drills'),
+      block([5], hm(9), hm(10, 30), 'harbour.dojo', 'leading a morning conditioning class'),
       block([5], hm(11), hm(13), 'hightown.library', 'reading in the local history corner'),
     ],
     facts: ['she is the only doctor for twenty miles', 'she moved here after burning out in a big city hospital'],

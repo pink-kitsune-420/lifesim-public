@@ -26,16 +26,18 @@
 
   let box: HTMLElement | undefined = $state();
 
-  /** Desktop placement: below what was clicked when it is in the upper half, else above it. */
+  /** Desktop placement: wide feature modals center cleanly so they never clip; compact popovers anchor next to their trigger. */
   const place = $derived.by(() => {
+    if (ui.narrow || typeof window === 'undefined') return '';
+    if (wide) return '';
     const a = ui.pop?.anchor;
-    if (ui.narrow || !a || typeof window === 'undefined') return '';
-    const width = wide ? 640 : 440;
+    if (!a) return '';
+    const width = 440;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const left = Math.max(16, Math.min(a.left, vw - width - 16));
     if (a.top < vh / 2) return `left:${left}px;top:${a.bottom + 8}px;width:${width}px;max-height:${vh - a.bottom - 24}px`;
-    return `left:${wide ? Math.max(16, (vw - width) / 2) : left}px;bottom:${vh - a.top + 8}px;width:${width}px;max-height:${a.top - 24}px`;
+    return `left:${left}px;bottom:${vh - a.top + 8}px;width:${width}px;max-height:${a.top - 24}px`;
   });
 
   let keyboardInset = $state(0);
@@ -137,12 +139,16 @@
     box-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
   }
   .pop.free {
-    /* No anchor (opened by a key): centred near the bottom. */
+    /* Centered comfortably on desktop so wide modals never get squished or clip buttons. */
     left: 50%;
-    bottom: 6rem;
-    transform: translateX(-50%);
-    width: min(40rem, calc(100vw - 2rem));
-    max-height: calc(100vh - 8rem);
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(44rem, calc(100vw - 2rem));
+    max-height: min(86vh, 780px);
+  }
+  .pop.free.wide {
+    width: min(48rem, calc(100vw - 2rem));
+    max-height: min(88vh, 800px);
   }
   .pop.sheet {
     left: 0;

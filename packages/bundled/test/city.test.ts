@@ -32,6 +32,7 @@ describe('bundled mods', () => {
       'drama',
       'health',
       'home',
+      'internet',
       'learning',
       'phone',
       'social',

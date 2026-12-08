@@ -9,6 +9,8 @@
     label = name,
     talk,
     sceneId,
+    roomHint,
+    beforeTalk,
     portrait,
     inspect,
     expanded,
@@ -17,6 +19,8 @@
     label?: string;
     talk?: ActionOption;
     sceneId?: string;
+    roomHint?: string;
+    beforeTalk?: () => void;
     portrait?: Snippet;
     inspect: (from: HTMLButtonElement) => void;
     expanded?: boolean;
@@ -24,10 +28,19 @@
 
   const timeId = $props.id();
   const who = $derived(name.replace(/^(A|An|The) /, (article) => article.toLowerCase()));
+  let starting = $state(false);
+  $effect(() => {
+    session.version;
+    if (!session.game?.pending) starting = false;
+  });
   function start() {
     if (!talk?.enabled || session.game?.pending) return;
+    starting = true;
+    beforeTalk?.();
     ui.close();
-    void session.perform(talk.key);
+    void session.perform(talk.key).finally(() => {
+      if (!session.game?.pending) starting = false;
+    });
   }
 </script>
 
@@ -45,8 +58,13 @@
     {@render portrait?.()}
     <span class="text">
       <strong>{label}</strong><span class="verb">
-        {talk ? 'Talk' : 'Inspect'}{#if talk?.minutes}
-          · <span id={timeId}>{fmtDuration(talk.minutes)}</span>{/if}
+        {#if starting && talk}
+          Walking over…
+        {:else}
+          {talk ? 'Talk' : 'Inspect'}{#if talk?.minutes}
+            {' '}· <span id={timeId}>{fmtDuration(talk.minutes)}</span>{/if}{#if roomHint}
+            {' '}· <span class="room-hint">{roomHint}</span>{/if}
+        {/if}
       </span>
       {#if talk && !talk.enabled && talk.reason}<small>{talk.reason}</small>{/if}
     </span>
@@ -113,6 +131,10 @@
   .face:disabled .verb,
   small {
     color: var(--muted);
+  }
+  .room-hint {
+    color: var(--muted);
+    font-weight: 500;
   }
   .compact .face {
     padding: 0.2rem 0.45rem 0.2rem 0.25rem;

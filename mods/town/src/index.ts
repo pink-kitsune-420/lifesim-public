@@ -1,9 +1,21 @@
 // Harrow Bay (T-704): a second setting, built only from mods. A fishing harbour with six residents, three jobs and
 // a cottage. It uses the same actions as Linden City through place tags; the engine knows nothing about either.
-import { hm, money, type Character, type Game, type Id, type ModApi, type ModDefinition } from '@lifesim/engine';
+import {
+  hm,
+  money,
+  type Character,
+  type CharacterPresetDef,
+  type Game,
+  type Id,
+  type ModApi,
+  type ModDefinition,
+  type ShopDef,
+  type WorldRulesDef,
+} from '@lifesim/engine';
 import {
   appearanceDescriptor,
   applyBackground,
+  applyPlayerCustomizations,
   MONEY,
   NEEDS,
   pickTraits,
@@ -90,6 +102,64 @@ function registerBackgrounds(api: ModApi): void {
     money: 1400,
     stats: { 'skill.computing': 40 },
     intro: 'One bar of signal by the window, none anywhere else.',
+  });
+
+  const presets = api.registry<CharacterPresetDef>('character-presets');
+  presets.add({
+    id: 'town.preset-coastal',
+    label: 'Harbour Newcomer',
+    tagline: 'Traded city noise for salt air and a crooked cottage.',
+    bio: 'Came to Harrow Bay for a quieter pace, long walks on the quay, and honest work by the tide.',
+    age: 26,
+    pronouns: 'they',
+    background: 'town.incomer',
+    traits: ['curious', 'easygoing'],
+    quirks: ['early riser', 'tea drinker'],
+    appearance: { hair: 'short-dark', look: 'coat' },
+    startingStats: { 'skill.cooking': 16, 'skill.fitness': 18 },
+  });
+  presets.add({
+    id: 'town.preset-harbour',
+    label: 'Harbour Born',
+    tagline: 'Knows the boats, the tides, and half the cottages by heart.',
+    bio: 'Grew up hauling creels and mending lines in Harrow Bay. Came back to see if the sea still fits.',
+    age: 30,
+    pronouns: 'he',
+    background: 'town.harbour-born',
+    traits: ['hardworking', 'warm'],
+    quirks: ['weather eye', 'knows every tide'],
+    appearance: { hair: 'shaved', look: 'tattoos' },
+    startingStats: { 'skill.fitness': 36, 'skill.seamanship': 28 },
+  });
+  presets.add({
+    id: 'town.preset-remote',
+    label: 'Coastal Freelancer',
+    tagline: 'Laptop by the harbour window, hunting for decent signal.',
+    bio: 'Moved to the coast with savings and remote clients, trying to balance deadlines with harbour life.',
+    age: 28,
+    pronouns: 'she',
+    background: 'town.remote',
+    traits: ['bookish', 'ambitious'],
+    quirks: ['signal hunter', 'coffee pot on all morning'],
+    appearance: { hair: 'blond-bun', look: 'glasses' },
+    startingStats: { 'skill.computing': 42, 'skill.charisma': 15 },
+  });
+
+  const shops = api.registry<ShopDef>('shops');
+  shops.add({
+    id: 'town.shop-store',
+    tag: 'shop:groceries',
+    title: 'Harbour Store',
+    subtitle: 'Groceries, oatcakes and daily supplies',
+    kind: 'items',
+  });
+  shops.add({ id: 'town.shop-gear', tag: 'shop:gear', title: 'Harbour Supply', subtitle: 'Waterproof gear and everyday tools', kind: 'equipment' });
+  shops.add({
+    id: 'town.shop-furniture',
+    tag: 'shop:furniture',
+    title: 'Harbour Home & Hardware',
+    subtitle: 'Home furnishings, appliances, and compact gym gear',
+    kind: 'furniture',
   });
 }
 
@@ -234,7 +304,7 @@ export const town: ModDefinition = {
           },
           inventory: { groceries: 2, oatcakes: 2 },
           conditions: {},
-          traits: pickTraits(game, player.traits),
+          traits: pickTraits(game, player.traits, 3, !!player.sandbox),
           flags: player.appearance ? { appearance: { ...player.appearance } } : {},
         };
         game.emit('character.add', { character: me });
@@ -258,6 +328,7 @@ export const town: ModDefinition = {
           }
         game.emit('agenda.init', { agendas: initialAgendas(WANTS) });
         const bg = applyBackground(game, me.id, player.background, START_MONEY);
+        applyPlayerCustomizations(game, me.id, player);
         const cash = money(game.stat(me.id, MONEY));
         game.remember(me.id, [], `Moved into a cottage on the harbour at Harrow Bay with ${cash}.`, { kind: 'life', salience: 7 });
         game.narrate(
@@ -267,6 +338,50 @@ export const town: ModDefinition = {
         );
         if (bg?.intro) game.narrate(bg.intro, 'scene');
       },
+    });
+    api.registry<WorldRulesDef>('world-rules').add({
+      id: 'town.rules',
+      worldName: 'Harrow Bay',
+      era: 'contemporary-coastal',
+      tone: 'salt-air fishing harbour, small-town warmth, coastal rhythms',
+      domainSuffix: '.bay',
+      loreSummary:
+        'Harrow Bay is a small contemporary coastal fishing harbour built around the quay, cliff cottages, local boats, tide schedules, and close-knit harbour neighbours.',
+      allowedTopics: [
+        'harbour',
+        'fishing',
+        'tides',
+        'boats',
+        'cafes',
+        'food',
+        'cottages',
+        'cliffs',
+        'weather',
+        'local news',
+        'jobs',
+        'markets',
+        'music',
+        'books',
+        'hiking',
+        'community',
+      ],
+      forbiddenConcepts: [
+        'magic',
+        'dragon',
+        'wizard',
+        'spaceship',
+        'laser',
+        'alien',
+        'teleport',
+        'vampire',
+        'zombie',
+        'dungeon',
+        'spell',
+        'cyberware',
+        'lightsaber',
+        'sorcerer',
+      ],
+      maxAutoSites: 24,
     });
   },
 };

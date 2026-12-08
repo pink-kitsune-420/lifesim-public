@@ -38,7 +38,8 @@ const COMMON = new Set(
   January February March April May June July August September October November December
   Christmas Easter Halloween New Year Year's Eve God
   English French Italian Spanish German Russian Polish Croatian Turkish Greek Chinese Japanese Thai Indian Mexican
-  American British European Irish Scottish Dutch Swedish Ukrainian`.split(/\s+/),
+  American British European Irish Scottish Dutch Swedish Ukrainian
+  ADHD Autism OCD PTSD HRT PCOS CBT CPAP Nonbinary Trans Yoga Muay Boxing Karate Judo Spoons`.split(/\s+/),
 );
 
 const TITLES = new Set(['Mr', 'Mrs', 'Ms', 'Dr', 'Miss', 'Mx']);

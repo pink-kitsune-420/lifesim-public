@@ -25,7 +25,7 @@
   } = $props();
   let failed = $state('');
   // Some ordinary action labels already include their exact price. Display it beside the duration.
-  const price = $derived(/ \((€[\d,.]+)\)$/.exec(label));
+  const price = $derived(/ \(((?:€|\$|£|¥|₡)[\d,.]+|[\d,.]+\s*gp)\)$/.exec(label));
   const metadata = $derived([price?.[1], detail].filter(Boolean).join(' · '));
 </script>
 
@@ -60,14 +60,20 @@
     flex: 1;
     min-width: 0;
     width: 100%;
-    min-height: 2.75rem;
-    gap: 0.48rem;
-    padding: 0.45rem 0.7rem;
+    min-height: 2.25rem;
+    gap: 0.38rem;
+    padding: 0.3rem 0.56rem;
     text-align: left;
     color: var(--paper);
     background: var(--raised);
     border: 1px solid var(--line);
     border-radius: var(--r-md);
+  }
+  @media (max-width: 860px) {
+    .opt {
+      min-height: 2.55rem;
+      padding: 0.38rem 0.62rem;
+    }
   }
   .opt:hover:enabled {
     border-color: var(--sodium);
@@ -96,8 +102,8 @@
   }
   img,
   .icon {
-    width: 1.65rem;
-    height: 1.65rem;
+    width: 1.35rem;
+    height: 1.35rem;
     object-fit: contain;
     flex: none;
   }
@@ -110,6 +116,23 @@
     border-radius: 4px;
     min-width: 1.25rem;
     text-align: center;
+  }
+  :global(.dock) .opt {
+    min-height: 2.2rem;
+    padding: 0.24rem 0.5rem;
+    overflow: hidden;
+  }
+  :global(.dock) .words {
+    overflow: hidden;
+  }
+  :global(.dock) strong,
+  :global(.dock) small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :global(.dock) .words small:not(:last-child) {
+    display: none;
   }
   @media (max-width: 440px) {
     :global(.dock) .opt {

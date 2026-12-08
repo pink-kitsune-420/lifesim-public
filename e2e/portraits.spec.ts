@@ -29,10 +29,12 @@ test('portraits on: people in the scene get pictures', async ({ page }) => {
   await page.screenshot({ path: `test-results/screens/portraits-${test.info().project.name}.png` });
 });
 
-test('portraits off: initials', async ({ page }) => {
+test('portraits off: procedural SVG fallback avatars', async ({ page }) => {
   await fresh(page);
   await expect(page.locator('.face .avatar').first()).toBeVisible();
   if (process.env.LIFESIM_HOSTED) {
     await expect(page.locator('[data-character="mara"] img.avatar')).toHaveAttribute('src', /world-art\/[^/]+\.webp$/);
-  } else await expect(page.locator('img.avatar')).toHaveCount(0);
+  } else {
+    await expect(page.locator('img.avatar').first()).toHaveAttribute('src', /^data:image\/svg/);
+  }
 });

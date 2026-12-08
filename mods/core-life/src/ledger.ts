@@ -26,6 +26,7 @@ export const MONEY_CATEGORIES = [
   'loans',
   'fees',
   'interest',
+  'investing',
   'transfer',
   'cash',
   'other',

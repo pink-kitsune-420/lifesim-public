@@ -44,6 +44,12 @@ test('importing a mod pack adds a tea room to the next new game', async ({ page 
     .getByRole('button', { name: /Ask .* to dance/i })
     .first()
     .click();
+  const danceStage = page.getByRole('dialog', { name: 'Interactive activity stage' });
+  await danceStage.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
+  if (await danceStage.isVisible()) {
+    await danceStage.getByRole('button', { name: 'Auto-Complete', exact: true }).click();
+    await expect(danceStage).toHaveCount(0);
+  }
   await expect(page.locator('.story')).toContainText('share a slow dance.');
   // It survives a reload (the pack is kept in the browser).
   await page.reload();

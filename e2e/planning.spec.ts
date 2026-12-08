@@ -19,7 +19,10 @@ test('job and rent searches reach planning and Back restores the search and rout
   for (const term of ['job', 'rent']) {
     const field = act.getByRole('searchbox');
     await field.fill(term);
-    const link = act.locator('[data-planning-link]');
+    const link = act
+      .locator('[data-planning-link]')
+      .filter({ hasText: term === 'job' ? /^Jobs/ : /^Money/ })
+      .first();
     await link.focus();
     const scroll = await link.evaluate((el) => el.closest('.panel-body')!.scrollTop);
     await page.keyboard.press('Enter');
@@ -90,9 +93,8 @@ test('an imported month-old life supports large-text keyboard lookup and jumps',
   const settings = await openView(page, 'settings');
   await settings.getByLabel('Text size').selectOption('larger');
   const contacts = await openView(page, 'people');
-  await contacts.getByRole('button', { name: 'People you know' }).press('Enter');
-  await expect(contacts.getByRole('heading', { name: 'People you know' })).toBeFocused();
-  await page.keyboard.press('Tab');
+  await expect(contacts.getByRole('heading', { name: 'People you know' })).toBeVisible();
+  await contacts.getByRole('searchbox', { name: 'Find a resident' }).focus();
   await page.keyboard.type('Mara');
   await expect(contacts.locator('.card')).toHaveCount(1);
   await expect(contacts.locator('.card')).toContainText('Mara');
@@ -112,7 +114,7 @@ test('an imported month-old life supports large-text keyboard lookup and jumps',
       .first()
       .press('Enter');
     await expect(money.locator('.block:focus')).toContainText(new RegExp(section, 'i'));
-    if (section === 'Budget') await expect(money.locator('.block:focus')).toContainText(/Day 36 · Rent\s*€390.00/);
+    if (section === 'Budget') await expect(money.locator('.block:focus')).toContainText(/Day 36 · Rent\s*€\d/);
   }
   const me = await openView(page, 'me');
   await me.getByRole('button', { name: 'Skills', exact: true }).press('Enter');

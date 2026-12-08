@@ -1,0 +1,39 @@
+name: Release (Base Edition)
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm run public:check
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run licenses
+      - run: npm run build
+      - run: npm run build:html
+      - run: node scripts/release-base.mjs --skip-checks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifesim-base-release
+          path: release-out/base/*
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: |
+            release-out/base/*.zip
+            release-out/base/*.html
+            release-out/base/SHA256SUMS.txt
+          generate_release_notes: true

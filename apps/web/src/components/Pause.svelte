@@ -2,51 +2,155 @@
   import { cycleDialogTab } from '../lib/dialog-tab';
   import { onMount, tick } from 'svelte';
   import { fmtClock, money, SLOTS, WEEKDAYS, weekdayOf, type PauseSection } from '@lifesim/engine';
+  import { pocketDeviceReport } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
-  import { ui } from '../lib/ui.svelte';
-  import { ICONS, LOOK_ICONS, pauseNotes } from '../lib/pause';
+  import { ui, type HubKind } from '../lib/ui.svelte';
+  import { ICONS, LOOK_ICONS } from '../lib/pause';
+  import BankingHub from './BankingHub.svelte';
   import GameMenu from './GameMenu.svelte';
+  import HealthDashboard from './HealthDashboard.svelte';
   import PageJumps from './PageJumps.svelte';
   import Pictures from './Pictures.svelte';
+  import StoragePop from './StoragePop.svelte';
+  import StoryDirectorPanel from './StoryDirectorPanel.svelte';
+  import TrainingDashboard from './TrainingDashboard.svelte';
   import Journal from './Journal.svelte';
   import People from './People.svelte';
   import SlotPanel from './SlotPanel.svelte';
   import You from './You.svelte';
 
-  // Adaptive Life Hub: responsive split-pane hub on desktop (keeping setting colors, font, and names)
-  // and full-screen Phone/Satchel/Menu with quick section switching on mobile.
+  // Two clean modal hubs:
+  //   1. 'character' (Me — always available across every setting):
+  //        Character (Profile & Stats, Health & Identity, Fitness & Skills, Bag & Gear)
+  //        + Life (People, Memories, Finances, Work, Goals + any custom world sections)
+  //   2. 'settings' (Settings Control Center — direct-open):
+  //        General & Display, AI & Mods, Story Director, Pictures & Art, Debug & Info
+  interface HubSectionItem {
+    id: string;
+    label: string;
+    summary?: string;
+    icon: string;
+    slot?: string;
+  }
+
+  interface HubGroup {
+    id: string;
+    label: string;
+    items: HubSectionItem[];
+  }
+
+  const HEART_PATH = 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z';
+  const FITNESS_PATH = 'M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12';
+  const DIRECTOR_PATH = 'M4 11v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8H4zM4 11V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4';
+  const SPARK_PATH = 'M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z';
+
   const v = $derived.by(() => {
     session.version;
     const g = session.game!;
-    const me = g.player.id;
+    const me = g.player;
     const { look } = g.look();
     const sections = g.hubSections();
-    const slot = (s: string) => g.panels(s, { viewer: me });
+    const slot = (s: string) => g.panels(s, { viewer: me.id });
+    const hasAccounts = (g.content.customRegistry('accounts')?.all().length ?? 0) > 0;
+    const device = pocketDeviceReport(g, me.id);
     return {
       look,
       sections,
-      notes: pauseNotes(g),
       clock: `${fmtClock(g.world.time)} · ${WEEKDAYS[weekdayOf(g.world.time)]}`,
-      money: money(g.stat(me, 'money')),
+      money: money(g.stat(me.id, 'money')),
       goals: slot(SLOTS.goals),
       moneyPanels: slot(SLOTS.money),
       jobs: slot(SLOTS.jobs),
-      messages: slot(SLOTS.phone),
+      hasAccounts,
+      device,
       slot,
     };
   });
 
-  const at = $derived(ui.pause ?? 'home');
-  const activeSection = $derived(v.sections.find((s) => s.id === at));
-  const here = $derived(at === 'pictures' ? { id: 'pictures', label: 'Pictures', summary: 'Generated art and backdrops' } : activeSection);
-  const up = $derived(at === 'pictures' ? 'settings' : 'home');
-  const style = $derived(
-    v.look.colors
-      ? `--k-bg:${v.look.colors.bg};--k-ink:${v.look.colors.ink};--k-muted:${v.look.colors.muted};--k-tile:${v.look.colors.tile};--k-line:${v.look.colors.line};--k-accent:${v.look.colors.accent}`
-      : '',
+  const hub = $derived(ui.pauseHub);
+  const at = $derived(ui.pause ?? (hub === 'settings' ? 'settings' : 'me'));
+
+  const characterGroups = $derived.by((): HubGroup[] => {
+    const byId = new Map(v.sections.map((s) => [s.id, s]));
+    const builtInIds = new Set(['me', 'goals', 'people', 'journal', 'money', 'jobs', 'web', 'settings']);
+    const meDef = byId.get('me');
+    const peopleDef = byId.get('people');
+    const journalDef = byId.get('journal');
+    const moneyDef = byId.get('money');
+    const jobsDef = byId.get('jobs');
+    const goalsDef = byId.get('goals');
+
+    const character: HubSectionItem[] = [
+      { id: 'me', label: 'Profile & Stats', summary: meDef?.summary || 'Needs, attributes, voice & traits', icon: 'me' },
+      { id: 'health', label: 'Health & Identity', summary: 'Vitals, hormones, mind & conditions', icon: 'health' },
+      { id: 'train', label: 'Fitness & Skills', summary: 'Workouts, physique & mastery trees', icon: 'train' },
+      { id: 'bag', label: 'Bag & Gear', summary: 'Pockets, carried gear, wardrobe & stash', icon: 'bag' },
+    ];
+
+    const life: HubSectionItem[] = [];
+    if (peopleDef) life.push({ id: 'people', label: 'People', summary: 'Relationships & everyone you know', icon: 'people' });
+    if (journalDef) life.push({ id: 'journal', label: 'Memories', summary: 'What you remember & town calendar', icon: 'journal' });
+    if (moneyDef) life.push({ id: 'money', label: 'Finances', summary: 'Balances, accounts & bills', icon: 'money' });
+    if (jobsDef) life.push({ id: 'jobs', label: 'Work', summary: jobsDef.summary || 'Current work & openings', icon: 'jobs' });
+    if (goalsDef) life.push({ id: 'goals', label: goalsDef.label, summary: goalsDef.summary, icon: goalsDef.icon });
+
+    const custom = v.sections
+      .filter((s) => !builtInIds.has(s.id))
+      .map((s): HubSectionItem => ({ id: s.id, label: s.label, summary: s.summary, icon: s.icon, slot: s.slot }));
+
+    const groups: HubGroup[] = [
+      { id: 'character', label: 'Character', items: character },
+      { id: 'life', label: 'Life & World', items: life },
+    ];
+    if (custom.length) groups.push({ id: 'mods', label: 'World & Mods', items: custom });
+    return groups.filter((g) => g.items.length > 0);
+  });
+
+  const settingsGroups = $derived.by((): HubGroup[] => [
+    {
+      id: 'controls',
+      label: 'Game Settings',
+      items: [
+        { id: 'settings', label: 'General & Display', summary: 'Saves, display, text & gameplay', icon: 'settings' },
+        { id: 'ai', label: 'AI & Mods', summary: 'Local LLM setup & mod options', icon: 'ai' },
+      ],
+    },
+    {
+      id: 'studio',
+      label: 'World Studio',
+      items: [
+        { id: 'director', label: 'Story Director', summary: 'Tone, scenes, calendar & world bundles', icon: 'director' },
+        { id: 'pictures', label: 'Pictures & Art', summary: 'AI art generator, backdrops & packs', icon: 'pictures' },
+      ],
+    },
+    {
+      id: 'tools',
+      label: 'Tools & Save Info',
+      items: [{ id: 'debug', label: 'Debug & Info', summary: 'World seed, playtest rec & cheats', icon: 'debug' }],
+    },
+  ]);
+
+  const activeGroups = $derived(hub === 'settings' ? settingsGroups : characterGroups);
+  const flatSections = $derived(activeGroups.flatMap((g) => g.items));
+  const activeSection = $derived(flatSections.find((s) => s.id === at));
+  const customEngineSection = $derived(v.sections.find((s) => s.id === at));
+
+  const hubTitle = $derived(hub === 'settings' ? 'Settings' : 'Me');
+  const isHubRoot = $derived((hub === 'character' && at === 'me') || (hub === 'settings' && at === 'settings'));
+  const upLabel = $derived(hub === 'settings' ? 'Settings' : 'Me');
+  const headingText = $derived(
+    hub === 'settings' ? (activeSection?.label ?? 'General & Display') : isHubRoot ? 'Me · Character Sheet' : (activeSection?.label ?? 'Me'),
   );
 
-  const iconFor = (icon: string) => ICONS[icon as PauseSection] ?? LOOK_ICONS[icon] ?? LOOK_ICONS.menu;
+  function iconFor(icon: string): string {
+    if (icon === 'health') return HEART_PATH;
+    if (icon === 'train') return FITNESS_PATH;
+    if (icon === 'director') return DIRECTOR_PATH;
+    if (icon === 'ai') return SPARK_PATH;
+    if (icon === 'pictures') return LOOK_ICONS.web;
+    if (icon === 'debug') return ICONS.goals;
+    return ICONS[icon as PauseSection] ?? LOOK_ICONS[icon] ?? LOOK_ICONS.menu;
+  }
 
   let modal: HTMLDialogElement;
   let screen: HTMLElement;
@@ -61,7 +165,7 @@
   });
 
   $effect.pre(() => {
-    const page = at;
+    const page = `${hub}:${at}`;
     const active = document.activeElement;
     if (previous && active instanceof HTMLElement && active.dataset.pauseEntry) {
       returns.set(previous, { entry: active.dataset.pauseEntry, scroll: screen?.scrollTop ?? 0 });
@@ -70,26 +174,27 @@
     const back = returns.get(page);
     returns.delete(page);
     tick().then(() => {
-      if (ui.pause !== page || !screen) return;
+      if (!ui.pause || ui.pauseHub !== hub || !screen) return;
       const target = back && screen.querySelector<HTMLElement>(`[data-pause-entry="${CSS.escape(back.entry)}"]`);
       screen.scrollTop = back?.scroll ?? 0;
       (target || heading)?.focus({ preventScroll: true });
     });
   });
 
-  $effect(() => {
-    if (at === 'home') session.seeNotes(v.notes.map((n) => n.key));
-  });
-
   function goSection(id: string, from?: HTMLElement) {
     if (id === at) return;
-    ui.openPause(id, from);
+    ui.openHub(hub, id, from);
+  }
+
+  function switchHub(nextHub: HubKind, from?: HTMLElement) {
+    if (nextHub === hub && isHubRoot) return;
+    ui.openHub(nextHub, undefined, from);
   }
 </script>
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key !== 'Escape' || !ui.pause || ui.pop) return;
+    if (e.key !== 'Escape' || !ui.pause || ui.pop || ui.deviceOpen) return;
     e.preventDefault();
     ui.back();
   }}
@@ -98,20 +203,39 @@
 <dialog
   use:cycleDialogTab
   bind:this={modal}
-  class="pause {v.look.frame ?? 'plain'}"
-  class:serif={v.look.font === 'serif'}
-  {style}
+  class="pause plain"
   oncancel={(e) => {
     e.preventDefault();
     ui.back();
   }}
   aria-modal="true"
-  aria-label="{v.look.title}, paused"
+  aria-label="{hubTitle}, paused"
 >
   <div class="hub">
     <!-- Persistent left sidebar on desktop -->
-    <aside class="hub-rail" aria-label="{v.look.title} navigation">
+    <aside class="hub-rail" aria-label="{hubTitle} navigation">
       <div class="rail-brand">
+        <div class="hub-switcher" role="tablist" aria-label="Switch hub">
+          <button
+            type="button"
+            role="tab"
+            data-hub-tab="character"
+            aria-selected={hub === 'character'}
+            onclick={(e) => switchHub('character', e.currentTarget)}
+          >
+            Me
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-hub-tab="settings"
+            aria-selected={hub === 'settings'}
+            onclick={(e) => switchHub('settings', e.currentTarget)}
+          >
+            Settings
+          </button>
+        </div>
+
         <div class="brand-row">
           <svg
             width="20"
@@ -124,137 +248,37 @@
             stroke-linejoin="round"
             aria-hidden="true"
           >
-            <path d={LOOK_ICONS[v.look.icon] ?? LOOK_ICONS.menu} />
+            <path d={iconFor(hub === 'settings' ? 'settings' : 'me')} />
           </svg>
-          <strong>{v.look.title}</strong>
+          <strong>{hubTitle}</strong>
         </div>
         <div class="brand-meta">
           <span>{v.clock}</span>
           <span class="money">{v.money}</span>
         </div>
-      </div>
-
-      <nav class="rail-nav" aria-label="{v.look.title} sections">
-        <button
-          type="button"
-          class="rail-item"
-          aria-current={at === 'home' ? 'page' : undefined}
-          data-rail-section="home"
-          data-pause-entry="rail-home"
-          onclick={(e) => goSection('home', e.currentTarget)}
-        >
-          <span class="rail-text">
-            <strong>Overview</strong>
-            {#if v.notes.length}<small>{v.notes.length} {v.notes.length === 1 ? 'update' : 'updates'}</small>{/if}
-          </span>
-        </button>
-        {#each v.sections as s (s.id)}
-          <button
-            type="button"
-            class="rail-item"
-            aria-current={at === s.id || (at === 'pictures' && s.id === 'settings') ? 'page' : undefined}
-            data-rail-section={s.id}
-            data-pause-entry={'rail-' + s.id}
-            onclick={(e) => goSection(s.id, e.currentTarget)}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d={iconFor(s.icon)} />
-            </svg>
-            <span class="rail-text">
-              <strong>{s.label}</strong>
-              {#if s.summary}<small>{s.summary}</small>{/if}
-            </span>
-          </button>
-        {/each}
-      </nav>
-    </aside>
-
-    <!-- Main content pane -->
-    <div class="screen" bind:this={screen}>
-      <div class="head">
-        {#if at !== 'home'}
-          <button
-            class="back"
-            aria-label="Back to {ui.planningFromAct
-              ? 'All actions'
-              : up === 'home'
-                ? v.look.title
-                : (v.sections.find((s) => s.id === up)?.label ?? up)}"
-            onclick={() => ui.back()}
-          >
-            ‹
+        {#if hub === 'character' && v.device.activeDevice}
+          {@const dev = v.device.activeDevice}
+          <button type="button" class="rail-device-btn" onclick={(e) => ui.openDevice('home', e.currentTarget)}>
+            Pull out {dev.shortLabel ?? dev.label} →
           </button>
         {/if}
-        <div class="page-title">
-          <h2 bind:this={heading} tabindex="-1">{at === 'home' ? v.look.title : (here?.label ?? '')}</h2>
-          {#if at === 'home'}<span class="time">{v.clock} · {v.money}</span>{/if}
-        </div>
-        <button class="world" aria-label="Back to the world" onclick={() => ui.closePause()}>
-          <span class="full-label">Back to the world</span><span class="short-label">World</span>
-        </button>
       </div>
 
-      <!-- Mobile quick section switcher inside sub-pages -->
-      {#if at !== 'home'}
-        <nav class="mobile-tabs" aria-label="Switch section">
-          {#each v.sections as s (s.id)}
+      <nav class="rail-nav" aria-label="{hubTitle} sections">
+        {#each activeGroups as group (group.id)}
+          <div class="rail-group-label">{group.label}</div>
+          {#each group.items as s (s.id)}
             <button
               type="button"
-              aria-current={at === s.id || (at === 'pictures' && s.id === 'settings') ? 'page' : undefined}
+              class="rail-item"
+              aria-current={at === s.id ? 'page' : undefined}
+              data-rail-section={s.id}
+              data-pause-entry={'rail-' + s.id}
               onclick={(e) => goSection(s.id, e.currentTarget)}
             >
-              {s.label}
-            </button>
-          {/each}
-        </nav>
-      {/if}
-
-      {#if at === 'home'}
-        {#if v.notes.length}
-          <section class="notes-box">
-            <h3 class="notes-title">What’s new</h3>
-            <ul class="notes" aria-label="What's new">
-              {#each v.notes as n (n.key)}
-                <li>
-                  {#if n.opens}
-                    <button class="note" data-pause-entry={'note-' + n.key} onclick={(e) => ui.openPause(n.opens!, e.currentTarget)}>
-                      <strong>{n.title}</strong>{#if n.text}<span>{n.text}</span>{/if}
-                    </button>
-                  {:else}
-                    <div class="note">
-                      <strong>{n.title}</strong>{#if n.text}<span>{n.text}</span>{/if}
-                    </div>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-          </section>
-        {/if}
-
-        <nav class="apps" aria-label="{v.look.title} sections">
-          {#each v.sections as s, idx (s.id)}
-            <button
-              class="app"
-              class:span-full={idx === v.sections.length - 1 && v.sections.length % 2 === 1}
-              aria-label={s.label}
-              aria-describedby={s.summary ? 'pause-detail-' + s.id : undefined}
-              data-section={s.id}
-              data-pause-entry={s.id}
-              onclick={(e) => ui.openPause(s.id, e.currentTarget)}
-            >
               <svg
-                width="22"
-                height="22"
+                width="17"
+                height="17"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -265,50 +289,108 @@
               >
                 <path d={iconFor(s.icon)} />
               </svg>
-              <span class="tile-label">
-                {s.label}{#if s.summary}<small id={'pause-detail-' + s.id}>{s.summary}</small>{/if}
+              <span class="rail-text">
+                <strong>{s.label}</strong>
+                {#if s.summary}<small>{s.summary}</small>{/if}
               </span>
             </button>
           {/each}
-        </nav>
-      {:else if at === 'me'}
+        {/each}
+      </nav>
+    </aside>
+
+    <!-- Main content pane -->
+    <div class="screen" bind:this={screen}>
+      <div class="head">
+        {#if !isHubRoot}
+          <button class="back" aria-label="Back to {ui.planningFromAct ? 'All actions' : upLabel}" onclick={() => ui.back()}> ‹ </button>
+        {/if}
+        <div class="page-title">
+          <h2 bind:this={heading} tabindex="-1">{headingText}</h2>
+          {#if isHubRoot}<span class="time">{v.clock} · {v.money}</span>{/if}
+        </div>
+        <button class="world" aria-label="Back to the world" onclick={() => ui.closePause()}>
+          <span class="full-label">Back to the world</span><span class="short-label">World</span>
+        </button>
+      </div>
+
+      <!-- Mobile hub & section switchers -->
+      <div class="mobile-hub-bar" role="tablist" aria-label="Switch hub">
+        <button
+          type="button"
+          role="tab"
+          data-hub-tab="character"
+          aria-selected={hub === 'character'}
+          onclick={(e) => switchHub('character', e.currentTarget)}
+        >
+          Me
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-hub-tab="settings"
+          aria-selected={hub === 'settings'}
+          onclick={(e) => switchHub('settings', e.currentTarget)}
+        >
+          Settings
+        </button>
+        {#if v.device.activeDevice}
+          {@const dev = v.device.activeDevice}
+          <button type="button" onclick={(e) => ui.openDevice('home', e.currentTarget)}>
+            {dev.shortLabel ?? 'Device'} ↗
+          </button>
+        {/if}
+      </div>
+
+      <nav class="mobile-tabs" aria-label="Switch section">
+        {#each flatSections as s (s.id)}
+          <button type="button" data-section={s.id} aria-current={at === s.id ? 'page' : undefined} onclick={(e) => goSection(s.id, e.currentTarget)}>
+            {s.label}
+          </button>
+        {/each}
+      </nav>
+
+      {#if at === 'me'}
         <section class="you" aria-label="You"><You /></section>
+      {:else if at === 'health'}
+        <section aria-label="Health, Nutrition and Hormones"><HealthDashboard /></section>
+      {:else if at === 'train'}
+        <section aria-label="Fitness, Martial Arts and Classes"><TrainingDashboard /></section>
+      {:else if at === 'bag'}
+        <section aria-label="Bag and Pockets"><StoragePop initialTab="bag" embedded /></section>
       {:else if at === 'goals'}
         {#each v.goals as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
         {#if !v.goals.length}<p class="empty">No goals to set in this world.</p>{/if}
       {:else if at === 'people'}
-        <PageJumps
-          label="Contacts sections"
-          items={[
-            ...(v.messages.length ? [{ id: 'phone-messages', label: 'Messages and feed' }] : []),
-            { id: 'phone-people', label: 'People you know' },
-          ]}
-        />
-        {#if v.messages.length}
-          <div id="phone-messages" tabindex="-1" aria-label="Messages and feed">
-            {#each v.messages as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
-          </div>
-        {/if}
         <People />
       {:else if at === 'journal'}
-        <Journal />
+        <Journal mode="memories" />
       {:else if at === 'money'}
         <PageJumps label="Money sections" items={v.moneyPanels.filter((p) => p.title).map((p) => ({ id: 'money-' + p.id, label: p.title! }))} />
+        {#if v.hasAccounts}
+          <div class="block"><BankingHub readonly /></div>
+        {/if}
         <div class="block total"><span>Balance</span><strong>{v.money}</strong></div>
         {#each v.moneyPanels as p (p.id)}<div class="block" id={'money-' + p.id} tabindex="-1"><SlotPanel panel={p} heading="h3" /></div>{/each}
       {:else if at === 'jobs'}
         {#each v.jobs as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
         {#if !v.jobs.length}<p class="empty">No work in this world.</p>{/if}
+      {:else if at === 'settings'}
+        <GameMenu tab="settings" />
+      {:else if at === 'ai'}
+        <GameMenu tab="ai" />
+      {:else if at === 'debug'}
+        <GameMenu tab="debug" />
       {:else if at === 'pictures'}
         <Pictures />
-      {:else if at === 'settings'}
-        <GameMenu />
-      {:else if activeSection?.slot}
-        {@const customPanels = v.slot(activeSection.slot)}
+      {:else if at === 'director'}
+        <StoryDirectorPanel />
+      {:else if customEngineSection?.slot}
+        {@const customPanels = v.slot(customEngineSection.slot)}
         {#each customPanels as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
         {#if !customPanels.length}<p class="empty">Nothing to show here yet.</p>{/if}
       {:else}
-        <GameMenu />
+        <GameMenu tab="settings" />
       {/if}
     </div>
   </div>
@@ -317,6 +399,58 @@
 <style>
   .screen :global([tabindex='-1']) {
     scroll-margin-block-start: 4.5rem;
+  }
+  .hub-switcher {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding: 0.22rem;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--k-bg) 70%, #000);
+    border: 1px solid var(--k-line);
+    margin-bottom: 0.4rem;
+  }
+  .hub-switcher button,
+  .mobile-hub-bar button {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--k-muted);
+    border-radius: 8px;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 700;
+    min-height: 2.15rem;
+    padding: 0.2rem 0.45rem;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hub-switcher button[aria-selected='true'],
+  .mobile-hub-bar button[aria-selected='true'] {
+    background: var(--k-tile);
+    border-color: var(--k-accent);
+    color: var(--k-ink);
+  }
+  .mobile-hub-bar {
+    display: none;
+  }
+  .rail-device-btn {
+    margin-top: 0.3rem;
+    min-height: 2.1rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--k-accent) 45%, var(--k-line));
+    background: color-mix(in srgb, var(--k-accent) 12%, var(--k-tile));
+    color: var(--k-ink);
+    font: inherit;
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+  }
+  .rail-device-btn:hover {
+    border-color: var(--k-accent);
   }
   .pause {
     --k-bg: var(--asphalt);
@@ -352,9 +486,6 @@
     overflow: hidden;
     box-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
   }
-  .satchel .hub {
-    border: 3px solid #7a5236;
-  }
   .hub-rail {
     display: flex;
     flex-direction: column;
@@ -364,7 +495,7 @@
     overflow-y: auto;
   }
   .rail-brand {
-    padding: 1rem 1rem 0.75rem;
+    padding: 0.9rem 0.9rem 0.75rem;
     border-bottom: 1px solid var(--k-line);
     display: grid;
     gap: 0.3rem;
@@ -395,10 +526,10 @@
   .rail-item {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.55rem;
     text-align: left;
-    padding: 0.5rem 0.65rem;
-    min-height: 2.6rem;
+    padding: 0.42rem 0.6rem;
+    min-height: 2.35rem;
     border: 1px solid transparent;
     border-radius: 10px;
     background: transparent;
@@ -441,11 +572,6 @@
     background: var(--k-bg);
     color: var(--k-ink);
   }
-  .serif .head h2,
-  .serif .app span,
-  .serif .brand-row strong {
-    font-family: var(--story);
-  }
   .head {
     position: sticky;
     top: 0;
@@ -456,7 +582,7 @@
     display: flex;
     align-items: center;
     gap: 0.6rem;
-    margin-bottom: 1rem;
+    margin-bottom: 0.85rem;
   }
   .mobile-tabs {
     display: none;
@@ -495,81 +621,14 @@
   .back:hover {
     border-color: var(--k-accent);
   }
-  .notes-box {
-    margin-bottom: 1rem;
-  }
-  .notes-title {
-    font-size: var(--t-xs);
+  .rail-group-label {
+    margin: 0.55rem 0 0.15rem;
+    padding: 0 0.45rem;
+    font-size: 0.65rem;
+    font-weight: 800;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     color: var(--k-muted);
-    margin: 0 0 0.45rem;
-  }
-  .notes {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.45rem;
-  }
-  .note {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    text-align: left;
-    padding: 0.65rem 0.85rem;
-    border-radius: 10px;
-    background: var(--k-tile);
-    border: 1px solid var(--k-line);
-    border-left: 3px solid var(--k-accent);
-    color: var(--k-ink);
-  }
-  button.note:hover {
-    border-color: var(--k-accent);
-  }
-  .note span {
-    font-size: var(--t-sm);
-    color: var(--k-muted);
-  }
-  .apps {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.6rem;
-  }
-  .app {
-    min-height: 3.6rem;
-    padding: 0.7rem 0.85rem;
-    text-align: left;
-    display: flex;
-    align-items: center;
-    gap: 0.7rem;
-    color: var(--k-ink);
-    background: var(--k-tile);
-    border: 1px solid var(--k-line);
-    border-radius: 12px;
-    font-weight: 700;
-    font-size: var(--t-sm);
-  }
-  .app.span-full {
-    grid-column: 1 / -1;
-  }
-  .tile-label {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .tile-label small {
-    display: block;
-    margin-top: 0.15rem;
-    color: var(--k-muted);
-    font: 400 var(--t-xs)/1.3 var(--ui, sans-serif);
-  }
-  .app svg {
-    flex: none;
-    color: var(--k-accent);
-  }
-  .app:hover {
-    border-color: var(--k-accent);
   }
   .block {
     margin-bottom: 1rem;
@@ -586,8 +645,7 @@
     color: var(--k-muted);
   }
   .screen :global(.people),
-  .screen :global(.journal),
-  .screen :global(.menu) {
+  .screen :global(.journal) {
     padding: 0;
     overflow: visible;
   }
@@ -610,6 +668,17 @@
     .screen {
       padding: calc(0.6rem + env(safe-area-inset-top)) 0.95rem calc(1.5rem + env(safe-area-inset-bottom));
     }
+    .mobile-hub-bar {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 0.3rem;
+      padding: 0.25rem;
+      margin-bottom: 0.55rem;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--k-bg) 70%, #000);
+      border: 1px solid var(--k-line);
+    }
     .mobile-tabs {
       display: flex;
       gap: 0.35rem;
@@ -620,8 +689,8 @@
     }
     .mobile-tabs button {
       flex: none;
-      min-height: 2.2rem;
-      padding: 0.25rem 0.7rem;
+      min-height: 2.25rem;
+      padding: 0.25rem 0.75rem;
       border: 1px solid var(--k-line);
       border-radius: 99px;
       background: var(--k-tile);
@@ -632,30 +701,6 @@
     .mobile-tabs button[aria-current='page'] {
       border-color: var(--k-accent);
       color: var(--k-accent);
-    }
-  }
-  @media (min-width: 600px) and (max-width: 860px) {
-    .apps {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-    .app.span-full {
-      grid-column: auto;
-    }
-  }
-  @media (max-height: 480px) {
-    .tile-label small {
-      display: none;
-    }
-    .head {
-      margin-bottom: 0.5rem;
-      padding-block: 0.2rem 0.4rem;
-    }
-    .notes-box {
-      margin-bottom: 0.5rem;
-    }
-    .app {
-      min-height: 2.75rem;
-      padding: 0.45rem 0.65rem;
     }
   }
   @media (max-width: 420px) {

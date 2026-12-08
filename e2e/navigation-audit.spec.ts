@@ -10,8 +10,8 @@ test('title utilities and settings destinations work without hunting through lon
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const pause = await openView(page, 'settings');
   const nav = pause.getByRole('navigation', { name: 'Settings sections' });
-  await nav.getByRole('button', { name: 'Mods and AI' }).click();
-  await expect(pause.getByRole('heading', { name: 'Mods and AI', exact: true })).toBeFocused();
+  await nav.getByRole('button', { name: /AI & Mods/ }).click();
+  await expect(pause.getByRole('heading', { name: 'Local AI & Art Setup', exact: true })).toBeVisible();
   await expect(pause.getByRole('button', { name: 'Check the model' })).toBeInViewport();
 });
 

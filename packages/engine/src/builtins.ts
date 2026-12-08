@@ -151,6 +151,22 @@ export const builtinMod: ModDefinition = {
         delete char(world, d.who).conditions[d.id];
       },
     });
+    api.event<{ who: Id; id: Id }>({
+      id: 'trait.add',
+      reduce(world, d) {
+        const c = char(world, d.who);
+        if (!c.traits.includes(d.id)) c.traits.push(d.id);
+      },
+      describe: (d, world) => (isPlayer(world, d.who) ? `Developed trait: ${d.id}` : null),
+    });
+    api.event<{ who: Id; id: Id }>({
+      id: 'trait.remove',
+      reduce(world, d) {
+        const c = char(world, d.who);
+        c.traits = c.traits.filter((t) => t !== d.id);
+      },
+      describe: (d, world) => (isPlayer(world, d.who) ? `Lost trait: ${d.id}` : null),
+    });
     api.event<{ from: Id; to: Id; deltas: Record<string, number> }>({
       id: 'relation.add',
       noise: true,

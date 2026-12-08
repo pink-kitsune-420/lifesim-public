@@ -73,7 +73,7 @@
       class="dialog scroll"
       class:card
       role="dialog"
-      aria-modal="true"
+      aria-modal={card ? undefined : 'true'}
       aria-label={panels[0]?.title ?? 'Dialog'}
       tabindex="-1"
       use:cycleDialogTab
@@ -146,17 +146,22 @@
     padding: 1.2rem 1.4rem 0.6rem;
     box-shadow: 0 20px 60px #0008;
   }
-  .dialog:has(:global(.match-layout)) {
-    width: min(56rem, 96vw);
+  .backdrop:has(:global(.match-layout)),
+  .backdrop:has(:global(.poker-layout)),
+  .backdrop:has(:global(.table[aria-label='Solitaire table'])) {
+    padding: 0;
   }
-  .dialog:has(:global(.poker-layout.with-side)) {
-    width: min(62rem, 96vw);
-  }
-  .dialog:has(:global(.poker-layout:not(.with-side))) {
-    width: min(46rem, 96vw);
-  }
+  .dialog:has(:global(.match-layout)),
+  .dialog:has(:global(.poker-layout)),
   .dialog:has(:global(.table[aria-label='Solitaire table'])) {
-    width: min(52rem, 96vw);
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+    padding: 1.15rem clamp(1rem, 3vw, 2.5rem) 1.25rem;
+    background: radial-gradient(circle at 50% 15%, rgba(28, 36, 52, 0.96), rgba(11, 15, 24, 0.99));
   }
   .dialog :global(.panel:has(.match-layout)) {
     margin-bottom: 0;
@@ -301,9 +306,13 @@
     cursor: pointer;
     padding: 0.45rem;
   }
+  .dialog :global(.panel:has(.replies) .say-wrap) {
+    flex: none;
+    margin: 0.25rem 0 0.55rem;
+  }
   .dialog :global(.panel:has(.replies) .say) {
     flex: none;
-    margin: 0.25rem 0 0.65rem;
+    margin: 0;
   }
   .dialog :global(.panel:has(.replies) .say input) {
     min-height: 2.75rem;

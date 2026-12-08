@@ -9,6 +9,7 @@
   let { shortcuts, view }: { shortcuts: Shortcut[]; view: ActionView } = $props();
 
   const hasTravel = $derived(view.districts.length > 0);
+  const shownShortcuts = $derived(shortcuts);
 </script>
 
 <nav class="dock" aria-label="What you do">
@@ -19,7 +20,7 @@
     <button class="go-btn" aria-haspopup="dialog" onclick={(e) => ui.open('act', e.currentTarget, { path: ['Go'] })}> Go </button>
   {/if}
   <ul class="now" aria-label="Now">
-    {#each shortcuts as s, i ('activity' in s ? s.activity.id : 'category' in s ? 'branch:' + s.category : s.option.key)}
+    {#each shownShortcuts as s, i ('activity' in s ? s.activity.id : 'category' in s ? 'branch:' + s.category : s.option.key)}
       {#if 'category' in s}
         <li>
           <ActionButton label={s.label} shortcut={i + 1} picker select={(from) => ui.openCategory(s.category, from)} />
@@ -38,10 +39,13 @@
 <style>
   .dock {
     flex: none;
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
     display: flex;
-    align-items: stretch;
-    gap: 0.5rem;
-    padding: 0.45rem 1.25rem;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.75rem;
     background: var(--sunken);
     border-top: 1px solid var(--line);
   }
@@ -49,41 +53,44 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 0.35rem;
     list-style: none;
     margin: 0;
     padding: 0;
+    overflow: hidden;
   }
   .now li {
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 10.5rem;
+    max-width: 15.5rem;
+    min-width: 7.5rem;
     display: flex;
   }
   .act {
     flex: 0 0 auto;
-    min-height: 2.75rem;
+    min-height: 2.2rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     white-space: nowrap;
     font-weight: 700;
-    font-size: var(--t-sm);
+    font-size: var(--t-xs);
     color: #1c2029;
     background: var(--sodium);
     border: 0;
-    border-radius: 10px;
-    padding: 0.3rem 1.05rem;
+    border-radius: 9px;
+    padding: 0.22rem 0.72rem;
   }
   .go-btn {
     flex: 0 0 auto;
-    min-height: 2.75rem;
-    padding: 0.3rem 0.9rem;
+    min-height: 2.2rem;
+    padding: 0.22rem 0.6rem;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 9px;
     background: var(--raised);
     color: var(--paper);
     font-weight: 700;
-    font-size: var(--t-sm);
+    font-size: var(--t-xs);
     white-space: nowrap;
   }
   .go-btn:hover {
@@ -94,6 +101,11 @@
     .dock {
       gap: 0.4rem;
       padding: 0.45rem 0.55rem calc(0.45rem + env(safe-area-inset-bottom));
+    }
+    .now li {
+      flex: 1 1 0;
+      max-width: none;
+      min-width: 0;
     }
     .act {
       padding-inline: 0.75rem;

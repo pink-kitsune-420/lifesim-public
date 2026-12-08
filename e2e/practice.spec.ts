@@ -13,6 +13,11 @@ for (const game of ['checkers', 'chess']) {
       await doOption(page, /Buy groceries/i);
       await doOption(page, /Walk to Your flat/);
       await doOption(page, /Cook a meal/);
+      const kitchen = page.getByRole('dialog', { name: 'Kitchen' });
+      if (await kitchen.count()) {
+        await kitchen.getByRole('button', { name: 'Quick cook' }).first().click();
+        await kitchen.getByRole('button', { name: 'Close' }).click();
+      }
     }
     await doOption(page, new RegExp('Practice ' + game + ' solo'));
     const dialog = page.locator('.dialog');

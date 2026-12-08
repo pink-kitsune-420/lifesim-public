@@ -3,7 +3,7 @@
 // gets trouble. Events have their own cooldowns and live in a registry, so other mods can add more.
 
 import { hm, minuteOfDay, MINUTES_PER_DAY, Rng, type Game, type GameEvent, type Json, type ModDefinition, type World } from '@lifesim/engine';
-import { computeMood, MONEY, type OutOfOrder, pay } from '@lifesim/mod-core-life';
+import { computeMood, customStoryletsOf, MONEY, pay, storyDirectorConfigOf, type OutOfOrder } from '@lifesim/mod-core-life';
 import { getJob, layOff } from '@lifesim/mod-work';
 import { phonePost } from '@lifesim/mod-phone';
 import { activeStory, startStory, storyQueue, type StoryletDef } from '@lifesim/mod-story';
@@ -181,23 +181,58 @@ export function fireThread(game: Game, t: Thread): void {
 export function candidates(game: Game): { weight: number; valence: Valence; personal: boolean; fire: () => void; situation?: string; cast?: Cast }[] {
   const now = game.world.time;
   const st = stateOf(game.world);
+  const cfg = storyDirectorConfigOf(game);
   const curve = CURVE[tension(game)];
   const ready = (id: string, days: number) => now - (st.cooldowns[id] ?? -Infinity) >= days * MINUTES_PER_DAY;
   const out: ReturnType<typeof candidates> = [];
-  for (const x of game.content.customRegistry<DramaDef>('drama')!.all())
+  const valenceMult = (v: Valence) => {
+    if (cfg.boundaries.cozyStakesOnly) return v === 'good' ? 1.8 : 0.15;
+    if (cfg.genre === 'cozy-slice') return v === 'good' ? 1.4 : 0.55;
+    return 1;
+  };
+  for (const x of game.content.customRegistry<DramaDef>('drama')!.all()) {
+    if (cfg.boundaries.avoidJobLoss && x.id === 'layoff') continue;
+    if (cfg.boundaries.avoidSevereConflict && x.valence === 'bad' && (x.id === 'layoff' || x.id === 'lost-wallet')) continue;
     if (ready(x.id, Math.max(x.cooldownDays, MIN_COOLDOWN_DAYS)) && x.eligible(game))
-      out.push({ weight: x.weight * curve[x.valence], valence: x.valence, personal: false, fire: () => fireDrama(game, x.id) });
+      out.push({
+        weight: x.weight * curve[x.valence] * valenceMult(x.valence),
+        valence: x.valence,
+        personal: false,
+        fire: () => fireDrama(game, x.id),
+      });
+  }
   for (const def of game.content.customRegistry<SituationDef>('drama-situations')?.all() ?? []) {
+    if (cfg.boundaries.avoidRomance && /date|crush|flirt|romance/i.test(def.id)) continue;
+    if (cfg.boundaries.avoidSevereConflict && def.valence === 'bad' && /argument|fight|confront|breakup/i.test(def.id)) continue;
     if (!ready(def.id, def.cooldownDays)) continue;
     for (const cast of def.casts(game))
       out.push({
-        weight: def.weight * curve[def.valence] * cast.score * PERSONAL,
+        weight: def.weight * curve[def.valence] * cast.score * PERSONAL * valenceMult(def.valence),
         valence: def.valence,
         personal: true,
         fire: () => fireSituation(game, def, cast),
         situation: def.id,
         cast,
       });
+  }
+  // Include user/AI-authored custom storylets marked autoEligible
+  for (const custom of customStoryletsOf(game)) {
+    if (!custom.autoEligible || !ready(custom.id, 3)) continue;
+    const friend =
+      custom.castMode === 'specific-npc' && custom.castNpcId && game.world.characters[custom.castNpcId]
+        ? custom.castNpcId
+        : custom.castMode === 'any-friend'
+          ? Object.values(game.world.characters).find((c) => !c.isPlayer && game.axis(game.player.id, c.id, 'familiarity') >= 12)?.id
+          : undefined;
+    out.push({
+      weight: 4 * PERSONAL,
+      valence: 'good',
+      personal: true,
+      fire: () => {
+        game.emit('drama.event', { id: custom.id, valence: 'good', personal: true, story: custom.id, ...(friend ? { who: friend } : {}) });
+        startStory(game, custom.id, { ...(friend ? { with: friend } : {}), vars: friend ? { first: first(game, friend) } : {} });
+      },
+    });
   }
   return out;
 }
@@ -429,6 +464,9 @@ export const drama: ModDefinition = {
         const now = game.world.time;
         const h = hour(game);
         if (h < 8 || h > 20) return;
+        const dirCfg = storyDirectorConfigOf(game);
+        if (dirCfg.pacing === 'manual-only') return;
+        const paceMult = dirCfg.pacing === 'quiet' ? 1.65 : dirCfg.pacing === 'eventful' ? 0.65 : 1;
         // A life event being written (T-1604) waits for its writer, but not for ever.
         if (writeJob(game)) {
           if (now - writeJob(game)!.at >= WRITE_WAIT) settleWrite(game, null, 'written', ['writer-timeout']);
@@ -440,20 +478,20 @@ export const drama: ModDefinition = {
           .filter((t) => t.due <= now)
           .sort((a, b) => a.due - b.due)[0];
         if (due && now - st.last >= FOLLOW_GAP) return fireThread(game, due);
-        if (now - st.last < DRAMA_GAP) return;
+        if (now - st.last < DRAMA_GAP * paceMult) return;
         // Anything notable in the last day and a half? (Story events survive compaction, so the log has them.)
         const log = game.log;
         let lastNotable = log[0]?.t ?? 0;
         for (let i = log.length - 1; i >= 0; i--) {
           const e = log[i]!;
-          if (e.t <= now - DRAMA_FLAT - DRAMA_PATIENCE) break;
+          if (e.t <= now - DRAMA_FLAT * paceMult - DRAMA_PATIENCE) break;
           if (isNotable(e, game.world)) {
             lastNotable = e.t;
             break;
           }
         }
         const quiet = now - lastNotable;
-        if (quiet < SITUATION_FLAT) return;
+        if (quiet < SITUATION_FLAT * paceMult) return;
         const d = dice(game, 'pick');
         // Not always on the dot: a third of the time, each hour.
         if (d.next() > 0.35) return;

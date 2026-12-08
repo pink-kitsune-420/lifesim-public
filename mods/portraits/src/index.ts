@@ -3,7 +3,7 @@
 // Nothing here touches the world: pictures live in a browser cache, keyed by everything that shapes them.
 import { SLOTS, type ArtDef, type ArtItem, type Game, type Id, type ModDefinition } from '@lifesim/engine';
 import { ComfySource, hash32, PlaceholderSource, type PortraitRequest, type PortraitSource } from './source';
-import { managedStore, SdApiSource } from '@lifesim/images';
+import { managedStore, OpenAIImageSource, SdApiSource } from '@lifesim/images';
 
 export * from './source';
 export * from './store';
@@ -127,31 +127,36 @@ export const portraits: ModDefinition = {
       options: [
         { value: 'comfyui', label: 'ComfyUI (local server)' },
         { value: 'sdapi', label: 'SD API (local server)' },
+        { value: 'openai', label: 'OpenAI-compatible Images API' },
         { value: 'placeholder', label: 'Placeholders (no server)' },
       ],
     },
     { id: 'endpoint', label: 'Picture server address', type: 'url', default: 'http://127.0.0.1:8188' },
     {
       id: 'checkpoint',
-      label: 'Checkpoint',
+      label: 'Checkpoint / Model',
       type: 'string',
       default: '',
-      placeholder: 'a file name from ComfyUI/models/checkpoints',
-      description: 'The image model ComfyUI should use. Portraits stay as initials until this is set.',
+      placeholder: 'a file name from ComfyUI/models/checkpoints or OpenAI model id',
+      description: 'The image model ComfyUI should use (or model id for OpenAI-compatible image servers).',
       maxLength: 200,
     },
+    { id: 'apiKey', label: 'Image API key (optional)', type: 'secret', default: '', maxLength: 200 },
     { id: 'steps', label: 'Steps', type: 'number', default: 20, min: 4, max: 60, integer: true },
   ],
   setup(api) {
     const kind = api.setting<string>('source');
     const checkpoint = api.setting<string>('checkpoint').trim();
     const endpoint = api.setting<string>('endpoint');
+    const apiKey = api.setting<string>('apiKey').trim();
     let source: PortraitSource | undefined;
     let why: string | undefined;
     if (kind === 'placeholder') source = new PlaceholderSource();
     else if (kind === 'sdapi') {
       const steps = api.setting<number>('steps');
       source = new SdApiSource({ endpoint, steps, cfg: steps <= 8 ? 2 : 6, sampler: steps <= 8 ? 'Euler a' : 'DPM++ 2M Karras' });
+    } else if (kind === 'openai') {
+      source = new OpenAIImageSource({ endpoint, model: checkpoint || undefined, apiKey: apiKey || undefined });
     } else if (!checkpoint) why = 'No checkpoint set yet (Mods → Portraits → Checkpoint). Showing initials.';
     else source = new ComfySource({ endpoint, checkpoint, steps: api.setting<number>('steps'), client: 'lifesim-portraits' });
 

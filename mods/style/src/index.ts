@@ -1,8 +1,30 @@
 // Clothes and grooming (T-502): what you wear and how put-together you are change first impressions, interviews and
 // dates, through core-life's `impressions` registry. Clothes wear out with use and need a laundrette.
 
-import { minuteOfDay, money, SLOTS, type Game, type Id, type Json, type ModDefinition } from '@lifesim/engine';
-import { APPEARANCE, MONEY, setAppearance, type ImpressionContext, type ImpressionDef, pay } from '@lifesim/mod-core-life';
+import {
+  minuteOfDay,
+  money,
+  SLOTS,
+  type Game,
+  type GarmentDef,
+  type Id,
+  type Json,
+  type ModApi,
+  type ModDefinition,
+  type SavedOutfit,
+  type WardrobeSlotDef,
+} from '@lifesim/engine';
+import {
+  APPEARANCE,
+  containerItemCount,
+  homeContainerId,
+  MONEY,
+  setAppearance,
+  syncEncumbrance,
+  type ImpressionContext,
+  type ImpressionDef,
+  pay,
+} from '@lifesim/mod-core-life';
 
 export interface OutfitDef {
   /** Also the item id (except the everyday clothes everyone has). */
@@ -33,7 +55,72 @@ const OUTFITS: OutfitDef[] = [
 ];
 
 const outfits = (game: Game) => game.content.customRegistry<OutfitDef>('outfits')!;
+export const wardrobeSlots = (game: Game) => game.content.customRegistry<WardrobeSlotDef>('wardrobe-slots');
+export const garmentDefs = (game: Game) => game.content.customRegistry<GarmentDef>('garments');
+
+export function registerGarment(api: ModApi, def: GarmentDef): void {
+  api.registry<GarmentDef>('garments').add(def);
+  if (def.price !== undefined) {
+    api.item({
+      id: def.id,
+      label: def.label,
+      price: def.price,
+      tags: [...new Set(['garment', `slot:${def.slot}`, `sold:${def.soldAt ?? 'clothes'}`, ...(def.tags ?? [])])],
+      description: def.description,
+    });
+  }
+}
+
 export const wearing = (game: Game, who: Id): string => (game.char(who).flags.wearing as string | undefined) ?? EVERYDAY;
+export const wornSlots = (game: Game, who: Id): Record<string, string> => (game.char(who).flags.worn as Record<string, string> | undefined) ?? {};
+export const savedOutfitsOf = (game: Game, who: Id): SavedOutfit[] =>
+  (game.char(who).flags.savedOutfits as unknown as SavedOutfit[] | undefined) ?? [];
+export const ownedGarments = (game: Game, who: Id): GarmentDef[] => {
+  const reg = garmentDefs(game);
+  if (!reg) return [];
+  const me = game.char(who);
+  const inv = me.inventory;
+  const worn = new Set(Object.values(wornSlots(game, who)));
+  const closetId = me.homeId && me.location === me.homeId ? homeContainerId(me.homeId, 'closet') : undefined;
+  return reg.all().filter((g) => (inv[g.id] ?? 0) > 0 || worn.has(g.id) || (closetId ? containerItemCount(game, closetId, g.id) > 0 : false));
+};
+
+export function wardrobeWeatherProtection(game: Game, who: Id): Set<'rain' | 'cold'> {
+  const out = new Set<'rain' | 'cold'>();
+  const reg = garmentDefs(game);
+  if (!reg) return out;
+  for (const id of Object.values(wornSlots(game, who))) {
+    const g = reg.get(id);
+    for (const w of g?.weatherProtection ?? []) out.add(w);
+  }
+  return out;
+}
+
+export function describeWorn(game: Game, who: Id): string {
+  const slots = wornSlots(game, who);
+  const reg = garmentDefs(game);
+  const slotDefs =
+    wardrobeSlots(game)
+      ?.all()
+      .slice()
+      .sort((a, b) => (a.order ?? 50) - (b.order ?? 50)) ?? [];
+  const phrases: string[] = [];
+  if (reg && Object.keys(slots).length) {
+    const orderedIds = [...slotDefs.map((s) => s.id), ...Object.keys(slots).filter((k) => !slotDefs.some((s) => s.id === k))];
+    for (const slotId of orderedIds) {
+      const gId = slots[slotId];
+      const g = gId ? reg.get(gId) : undefined;
+      if (g) phrases.push(g.wear);
+    }
+  }
+  if (phrases.length) {
+    const joined = phrases.length === 1 ? phrases[0]! : phrases.slice(0, -1).join(', ') + ' and ' + phrases.at(-1)!;
+    return joined.charAt(0).toUpperCase() + joined.slice(1);
+  }
+  const o = outfits(game).get(wearing(game, who));
+  return o ? o.wear.charAt(0).toUpperCase() + o.wear.slice(1) : 'Everyday clothes';
+}
+
 const wearOf = (game: Game, who: Id) => (game.char(who).flags.wear as Record<string, number> | undefined) ?? {};
 /** How clean an outfit is: hours worn since its last wash. */
 export function outfitState(game: Game, who: Id, outfit: string): 'clean' | 'worn' | 'dirty' {
@@ -52,6 +139,13 @@ const clothesImpression: ImpressionDef = {
     // Everyday clothes, clean, ungroomed: neutral. (Residents are never tracked, so they stay neutral.)
     const o = outfits(game).get(wearing(game, who));
     let d = o?.fits[context] ?? 0;
+    const reg = garmentDefs(game);
+    if (reg) {
+      for (const id of Object.values(wornSlots(game, who))) {
+        const g = reg.get(id);
+        if (g?.fits?.[context]) d += g.fits[context]!;
+      }
+    }
     const state = outfitState(game, who, wearing(game, who));
     if (state !== 'clean') d += STATE_PENALTY[state][context];
     if (game.hasCondition(who, 'groomed')) d += GROOMED[context];
@@ -72,6 +166,167 @@ export const style: ModDefinition = {
   setup(api) {
     const reg = api.defineRegistry<OutfitDef>('outfits');
     for (const o of OUTFITS) reg.add(o);
+    const slotReg = api.defineRegistry<WardrobeSlotDef>('wardrobe-slots');
+    for (const s of [
+      { id: 'top', label: 'Top', order: 10 },
+      { id: 'bottom', label: 'Bottom', order: 20 },
+      { id: 'outerwear', label: 'Outerwear', order: 30, optional: true },
+      { id: 'footwear', label: 'Footwear', order: 40 },
+      { id: 'accessory', label: 'Accessory', order: 50, optional: true },
+    ])
+      slotReg.add(s);
+    api.defineRegistry<GarmentDef>('garments');
+    // Expanded modular garments across all 5 slots (universal & overridable by packs).
+    const starterGarments: GarmentDef[] = [
+      {
+        id: 'crisp-shirt',
+        slot: 'top',
+        label: 'Crisp Button-Down',
+        wear: 'a crisp button-down shirt',
+        price: 35,
+        description: 'Sharp cotton shirt for interviews and meetings.',
+        fits: { interview: 0.08, social: 0.02 },
+        pockets: { count: 1, maxSize: 'tiny' },
+      },
+      {
+        id: 'knit-sweater',
+        slot: 'top',
+        label: 'Soft Knit Sweater',
+        wear: 'a soft knit sweater',
+        price: 32,
+        description: 'Warm ribbed wool jumper.',
+        fits: { social: 0.04, date: 0.04 },
+        weatherProtection: ['cold'],
+      },
+      {
+        id: 'vintage-tee',
+        slot: 'top',
+        label: 'Vintage Band Tee',
+        wear: 'a faded vintage tee',
+        price: 18,
+        description: 'Soft, lived-in cotton T-shirt.',
+        fits: { social: 0.03 },
+      },
+      {
+        id: 'silk-shirt',
+        slot: 'top',
+        label: 'Evening Silk Shirt',
+        wear: 'an evening silk shirt',
+        price: 55,
+        description: 'Draped dark shirt for nights out.',
+        fits: { date: 0.1, social: 0.03 },
+      },
+      {
+        id: 'tailored-chinos',
+        slot: 'bottom',
+        label: 'Tailored Chinos',
+        wear: 'dark tailored chinos',
+        price: 42,
+        description: 'Clean-cut trousers with neat hip pockets.',
+        fits: { interview: 0.07, date: 0.03 },
+        pockets: { count: 2, maxSize: 'small' },
+      },
+      {
+        id: 'indigo-jeans',
+        slot: 'bottom',
+        label: 'Indigo Denim Jeans',
+        wear: 'indigo denim jeans',
+        price: 36,
+        description: 'Sturdy selvedge denim with deep everyday pockets.',
+        fits: { social: 0.02 },
+        pockets: { count: 2, maxSize: 'small' },
+      },
+      {
+        id: 'cargo-pants',
+        slot: 'bottom',
+        label: 'Cargo Utility Pants',
+        wear: 'olive cargo utility pants',
+        price: 46,
+        description: 'Relaxed twill trousers with generous side pockets for daily errands.',
+        fits: { interview: -0.04, social: 0.01 },
+        pockets: { count: 4, maxSize: 'small' },
+      },
+      {
+        id: 'running-leggings',
+        slot: 'bottom',
+        label: 'Athletic Leggings',
+        wear: 'athletic leggings',
+        price: 24,
+        description: 'Stretchy, breathable gym trousers with a small key pocket.',
+        fits: { interview: -0.06 },
+        pockets: { count: 1, maxSize: 'tiny' },
+      },
+      {
+        id: 'waterproof-parka',
+        slot: 'outerwear',
+        label: 'Waterproof Parka',
+        wear: 'a waterproof parka',
+        price: 75,
+        description: 'Sealed seams, deep hood, and roomy storm pockets for wet commutes.',
+        fits: { social: 0.02 },
+        weatherProtection: ['rain', 'cold'],
+        pockets: { count: 3, maxSize: 'medium' },
+      },
+      {
+        id: 'denim-jacket',
+        slot: 'outerwear',
+        label: 'Vintage Denim Jacket',
+        wear: 'a vintage denim jacket',
+        price: 58,
+        description: 'Broken-in indigo jacket with brass buttons and chest pockets.',
+        fits: { social: 0.05, date: 0.05 },
+        pockets: { count: 2, maxSize: 'small' },
+      },
+      {
+        id: 'wool-coat',
+        slot: 'outerwear',
+        label: 'Tailored Wool Coat',
+        wear: 'a tailored wool coat',
+        price: 110,
+        description: 'Long charcoal overcoat with deep lined pockets.',
+        fits: { interview: 0.1, date: 0.08 },
+        weatherProtection: ['cold'],
+        pockets: { count: 2, maxSize: 'medium' },
+      },
+      {
+        id: 'chelsea-boots',
+        slot: 'footwear',
+        label: 'Leather Chelsea Boots',
+        wear: 'leather Chelsea boots',
+        price: 85,
+        description: 'Polished weather-resistant boots.',
+        fits: { interview: 0.06, date: 0.06 },
+        weatherProtection: ['rain'],
+      },
+      {
+        id: 'everyday-sneakers',
+        slot: 'footwear',
+        label: 'Clean White Sneakers',
+        wear: 'clean white sneakers',
+        price: 45,
+        description: 'Comfortable low-top trainers for city blocks.',
+        fits: { social: 0.03 },
+      },
+      {
+        id: 'silver-watch',
+        slot: 'accessory',
+        label: 'Silver Wristwatch',
+        wear: 'a silver wristwatch',
+        price: 65,
+        description: 'Minimalist analogue watch on a steel strap.',
+        fits: { interview: 0.05, date: 0.04 },
+      },
+      {
+        id: 'knit-beanie',
+        slot: 'accessory',
+        label: 'Warm Knit Beanie',
+        wear: 'a warm knit beanie',
+        price: 14,
+        description: 'Keeps the harbour wind off your ears.',
+        weatherProtection: ['cold'],
+      },
+    ];
+    for (const g of starterGarments) registerGarment(api, g);
     api.registry<ImpressionDef>('impressions').add(clothesImpression);
     api.condition({ id: 'groomed', label: 'Groomed', description: 'Hair done, looking sharp.', tone: 'good', mood: 3 });
 
@@ -101,6 +356,38 @@ export const style: ModDefinition = {
       id: 'style.wear',
       reduce(world, d) {
         world.characters[d.who]!.flags.wearing = d.outfit;
+      },
+    });
+    api.event<{ who: Id; slot: string; garment: string | null }>({
+      id: 'style.equip',
+      reduce(world, d) {
+        const c = world.characters[d.who]!;
+        const worn = { ...((c.flags.worn as Record<string, string> | undefined) ?? {}) };
+        if (d.garment) worn[d.slot] = d.garment;
+        else delete worn[d.slot];
+        c.flags.worn = worn as Json;
+      },
+    });
+    api.event<{ who: Id; outfit: SavedOutfit }>({
+      id: 'style.save-outfit',
+      reduce(world, d) {
+        const c = world.characters[d.who]!;
+        const list = ((c.flags.savedOutfits as unknown as SavedOutfit[] | undefined) ?? []).filter((o) => o.id !== d.outfit.id);
+        c.flags.savedOutfits = [...list, d.outfit] as unknown as Json;
+      },
+    });
+    api.event<{ who: Id; id: string }>({
+      id: 'style.delete-outfit',
+      reduce(world, d) {
+        const c = world.characters[d.who]!;
+        const list = ((c.flags.savedOutfits as unknown as SavedOutfit[] | undefined) ?? []).filter((o) => o.id !== d.id);
+        c.flags.savedOutfits = list as unknown as Json;
+      },
+    });
+    api.event<{ who: Id; slots: Record<string, string> }>({
+      id: 'style.wear-saved',
+      reduce(world, d) {
+        world.characters[d.who]!.flags.worn = { ...d.slots } as Json;
       },
     });
     api.event<{ who: Id; outfit: string; hours: number }>({
@@ -249,16 +536,74 @@ export const style: ModDefinition = {
       },
     });
 
+    api.action({
+      id: 'style.equip-garment',
+      label: 'Equip garment',
+      category: 'Clothes',
+      listed: false,
+      visible: (ctx) => !!ctx.actor.isPlayer && (garmentDefs(ctx.game)?.all().length ?? 0) > 0,
+      variants(ctx) {
+        const worn = wornSlots(ctx.game, ctx.actor.id);
+        const list: { key: string; label: string; data: Json }[] = [];
+        for (const g of ownedGarments(ctx.game, ctx.actor.id)) {
+          if (worn[g.slot] === g.id) {
+            list.push({ key: `unequip:${g.slot}`, label: `Take off ${g.wear}`, data: { slot: g.slot, garment: null } });
+          } else {
+            list.push({ key: `equip:${g.id}`, label: `Wear ${g.wear}`, data: { slot: g.slot, garment: g.id } });
+          }
+        }
+        return list;
+      },
+      available: (ctx) => (canChange(ctx) ? true : 'Change at home or in a changing room.'),
+      minutes: 2,
+      perform(ctx) {
+        const { slot, garment } = ctx.variant!.data as { slot: string; garment: string | null };
+        const me = ctx.actor;
+        const closetId = me.homeId && me.location === me.homeId ? homeContainerId(me.homeId, 'closet') : undefined;
+        const prev = wornSlots(ctx.game, me.id)[slot];
+        if (garment && ctx.game.has(me.id, garment) < 1 && closetId && containerItemCount(ctx.game, closetId, garment) > 0) {
+          ctx.game.emit('storage.transfer', { who: me.id, from: closetId, to: 'person', item: garment, qty: 1 });
+        }
+        ctx.game.emit('style.equip', { who: me.id, slot, garment });
+        if (prev && prev !== garment && closetId && ctx.game.has(me.id, prev) > 0) {
+          ctx.game.emit('storage.transfer', { who: me.id, from: 'person', to: closetId, item: prev, qty: 1 });
+        }
+        syncEncumbrance(ctx.game, me.id);
+        const def = garment ? garmentDefs(ctx.game)?.get(garment) : undefined;
+        ctx.game.narrate(def ? `You put on ${def.wear}.` : 'You take that off.', 'info');
+      },
+    });
+
+    api.action({
+      id: 'style.wear-saved',
+      label: 'Wear saved outfit',
+      category: 'Clothes',
+      visible: (ctx) => canChange(ctx) && savedOutfitsOf(ctx.game, ctx.actor.id).length > 0,
+      variants: (ctx) =>
+        savedOutfitsOf(ctx.game, ctx.actor.id).map((o) => ({
+          key: o.id,
+          label: `Wear outfit: ${o.name}`,
+          data: o.id,
+        })),
+      minutes: 3,
+      perform(ctx) {
+        const found = savedOutfitsOf(ctx.game, ctx.actor.id).find((o) => o.id === ctx.variant!.key);
+        if (!found) return;
+        ctx.game.emit('style.wear-saved', { who: ctx.actor.id, slots: found.slots });
+        syncEncumbrance(ctx.game, ctx.actor.id);
+        ctx.game.narrate(`You change into your “${found.name}” outfit.`, 'info');
+      },
+    });
+
     api.panel({
       id: 'style.wearing',
       slot: SLOTS.me,
       order: 45,
       render(game, ctx) {
         const id = wearing(game, ctx.viewer);
-        const o = outfits(game).get(id);
-        if (!o) return null;
         const state = outfitState(game, ctx.viewer, id);
-        const text = `${o.wear.charAt(0).toUpperCase()}${o.wear.slice(1)}${state === 'clean' ? '' : ` (${state})`}`;
+        const desc = describeWorn(game, ctx.viewer);
+        const text = `${desc}${state === 'clean' ? '' : ` (${state})`}`;
         return { title: 'Wearing', blocks: [{ type: 'text', text, tone: state === 'dirty' ? 'bad' : undefined }] };
       },
     });

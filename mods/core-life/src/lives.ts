@@ -137,12 +137,19 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 export function playerNeedTick(game: Game, c: Character): Record<string, number> {
   const d: Record<string, number> = {};
   const pace = DIFFICULTY[difficultyOf(game)].needs;
-  // Traits (T-702): the player's own needs wear down at their trait's pace (the tick is a life row, not addStats).
+  // Traits & active conditions scale need wear declaratively (the tick is a life row, not addStats).
   const drains = c.traits.map((t) => game.content.traits.get(t)?.drains).filter((x) => x !== undefined);
+  for (const [cid, until] of Object.entries(c.conditions)) {
+    if (until <= game.world.time) continue;
+    const condDrains = game.content.conditions.get(cid)?.drains;
+    if (condDrains) drains.push(condDrains);
+  }
+  const vitality = game.content.stats.has('attribute.vitality') ? game.stat(c.id, 'attribute.vitality') : 50;
+  const vitalityScale = 1 - ((vitality - 50) / 50) * 0.12;
   for (const n of NEEDS) {
     let rate = n.perHour * pace;
-    for (const d of drains) rate *= d[n.id] ?? 1;
-    if (n.id === 'need.energy' && game.hasCondition(c.id, 'caffeinated')) rate *= 0.5;
+    for (const dr of drains) rate *= dr[n.id] ?? 1;
+    if (n.id === 'need.energy' && vitalityScale !== 1) rate *= vitalityScale;
     d[n.id] = -rate / 4;
   }
   return d;

@@ -217,7 +217,7 @@ export function registerApproach(api: ModApi): void {
         });
         g.remember(npc, [me], `Introduced myself to ${ctx.actor.name} at ${ctx.place.name}.`, { kind: 'met', salience: 2 });
       }
-      g.emit('talk.start', { with: npc, place: ctx.place.id, by: npc });
+      g.emit('talk.start', { with: npc, place: ctx.place.id, by: npc, reason: a.reason });
       noteTalk(g, npc, me);
       const voiced = asVoiced(ctx.prepared);
       const offer = settleOffer(g, npc, me, voiced);

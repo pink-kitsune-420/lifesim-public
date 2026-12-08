@@ -11,6 +11,7 @@ import {
   MINUTES_PER_DAY,
   SLOTS,
   WEEKDAYS,
+  type AccountDef,
   type ActionCtx,
   type Game,
   type Json,
@@ -23,6 +24,8 @@ import { creditOffer, creditHistory, recordPayment } from './credit';
 export * from './credit';
 import { MONTH_DAYS, monthlyBudget, upcomingPayments, type PaymentSource } from './budget';
 export * from './budget';
+import { BROKERAGE, registerMarkets } from './markets';
+export * from './markets';
 
 export interface BillDef {
   id: string;
@@ -61,12 +64,103 @@ export interface BillState {
 
 export const OVERDRAFT = 'bank.overdraft';
 export const SAVINGS = 'bank.savings';
-const accountName = (game: Game, id: string) => (id === MONEY ? 'Current account' : (game.content.stats.get(id)?.label ?? id));
+export const CD = 'bank.cd';
+export const CASH = 'bank.cash';
+const accountName = (game: Game, id: string) => (id === MONEY ? 'Checking' : (game.content.stats.get(id)?.label ?? id));
 
 const OVERDRAFT_FEE = 5;
 const LATE_FEE = 10;
 const COLLECTION_FEE = 25;
-const SAVINGS_RATE = 0.001;
+const SAVINGS_RATE = 0.001; // ~5.2% APY compounded weekly
+const CD_APY = 0.09; // 9.0% APY on locked Term Deposits
+const CD_EARLY_PENALTY = 0.02;
+
+export interface TermDepositState {
+  principal: number;
+  apy: number;
+  days: number;
+  openedAt: number;
+  maturesAt: number;
+  projectedInterest: number;
+}
+
+export const termDepositOf = (game: Game): TermDepositState | null => (game.world.flags.bankTerm as unknown as TermDepositState | undefined) ?? null;
+
+export interface BankOpResult {
+  ok: boolean;
+  message: string;
+}
+
+/** Transfer a custom amount between any two eligible accounts with full ledger reconciliation. */
+export function transferFunds(game: Game, from: string, to: string, amount: number): BankOpResult {
+  const amt = Math.round(amount * 100) / 100;
+  if (!Number.isFinite(amt) || amt < 0.01) return { ok: false, message: 'Enter an amount above zero.' };
+  if (from === to) return { ok: false, message: 'Pick two different accounts.' };
+  if (from === CD || to === CD) return { ok: false, message: 'Use Term Deposit controls for CD accounts.' };
+  if (!game.content.stats.has(from) || !game.content.stats.has(to)) return { ok: false, message: 'Account not available.' };
+
+  const who = game.world.playerId;
+  const place = game.world.places[game.player.location];
+  const atAtm = !!place?.tags.some((t) => t === 'bank' || t === 'atm');
+  if ((from === CASH || to === CASH) && !atAtm && !game.player.flags.sandbox) {
+    return { ok: false, message: 'Visit a bank or ATM to deposit or withdraw physical cash.' };
+  }
+  const have = game.stat(who, from);
+  if (have + 0.001 < amt) return { ok: false, message: `Only ${money(have)} available in ${accountName(game, from)}.` };
+
+  moveMoney(
+    game,
+    who,
+    { [from]: -amt, [to]: amt },
+    { with: `${accountName(game, from)} → ${accountName(game, to)}`, category: 'transfer', note: 'Account transfer' },
+  );
+  return { ok: true, message: `Moved ${money(amt)} from ${accountName(game, from)} to ${accountName(game, to)}.` };
+}
+
+/** Open a fixed-term Certificate of Deposit (CD) funded from Checking. */
+export function openTermDeposit(game: Game, amount: number, days: 7 | 30 = 7): BankOpResult {
+  if (termDepositOf(game)) return { ok: false, message: 'You already have an active Term Deposit.' };
+  const amt = Math.round(amount * 100) / 100;
+  if (!Number.isFinite(amt) || amt < 25) return { ok: false, message: `Minimum Term Deposit is ${money(25)}.` };
+  const who = game.world.playerId;
+  const have = game.stat(who, MONEY);
+  if (have + 0.001 < amt) return { ok: false, message: `You only have ${money(have)} in Checking.` };
+
+  const projectedInterest = Math.max(0.01, Math.round(amt * CD_APY * (days / 365) * 100) / 100);
+  const state: TermDepositState = {
+    principal: amt,
+    apy: CD_APY,
+    days,
+    openedAt: game.world.time,
+    maturesAt: game.world.time + days * DAY,
+    projectedInterest,
+  };
+  moveMoney(
+    game,
+    who,
+    { [MONEY]: -amt, [CD]: amt },
+    { with: `${days}-day Term Deposit`, category: 'transfer', note: `${Math.round(CD_APY * 100)}% APY` },
+  );
+  game.emit('bank.cd.set', { state });
+  return { ok: true, message: `Opened ${days}-day Term Deposit of ${money(amt)} (est. +${money(projectedInterest)} at maturity).` };
+}
+
+/** Break an active Term Deposit early (2% penalty on principal, remainder returned to Checking). */
+export function breakTermDeposit(game: Game): BankOpResult {
+  const cd = termDepositOf(game);
+  if (!cd) return { ok: false, message: 'No active Term Deposit.' };
+  const who = game.world.playerId;
+  const bal = game.stat(who, CD);
+  const penalty = Math.round(bal * CD_EARLY_PENALTY * 100) / 100;
+  const returned = Math.max(0, Math.round((bal - penalty) * 100) / 100);
+  moveMoney(game, who, { [CD]: -bal, [MONEY]: bal }, { with: 'Term Deposit', category: 'transfer', note: 'Early withdrawal' });
+  if (penalty > 0) {
+    moveMoney(game, who, { [MONEY]: -penalty }, { with: 'Term Deposit', category: 'fees', note: 'Early CD withdrawal fee' });
+    game.narrate(`You broke your Term Deposit early (${money(penalty)} penalty); ${money(returned)} returned to Checking.`, 'warn');
+  }
+  game.emit('bank.cd.set', { state: null });
+  return { ok: true, message: `Closed Term Deposit early: ${money(returned)} returned to Checking (${money(penalty)} penalty).` };
+}
 
 const DAY = MINUTES_PER_DAY;
 const DUE_AT = hm(9);
@@ -174,6 +268,43 @@ export const bank: ModDefinition = {
   setup(api) {
     api.defineRegistry<BillDef>('bills');
     api.defineRegistry<PaymentSource>('payment-schedules');
+    const accounts = api.defineRegistry<AccountDef>('accounts');
+    accounts.add({
+      id: MONEY,
+      label: 'Checking',
+      kind: 'checking',
+      description: 'Everyday account for wages, bills, card purchases, and transfers.',
+    });
+    accounts.add({
+      id: SAVINGS,
+      label: 'High-Yield Savings',
+      kind: 'savings',
+      apy: SAVINGS_RATE * 52,
+      description: 'Liquid savings earning weekly compounded interest every Sunday.',
+    });
+    accounts.add({
+      id: CD,
+      label: 'Term Deposit (CD)',
+      kind: 'term',
+      apy: CD_APY,
+      lockDays: 7,
+      earlyPenalty: CD_EARLY_PENALTY,
+      description: 'Higher-rate locked deposit (7 or 30 days) paying out principal + interest at maturity.',
+    });
+    accounts.add({
+      id: BROKERAGE,
+      label: 'Brokerage Cash',
+      kind: 'brokerage',
+      description: 'Settlement cash for buying and selling stocks, ETFs, and bonds on the Exchange.',
+    });
+    accounts.add({
+      id: CASH,
+      label: 'Cash in hand',
+      kind: 'cash',
+      atmOnly: true,
+      description: 'Physical bills for cash-only venues. Deposit or withdraw at any bank or ATM.',
+    });
+    registerMarkets(api);
     api.panel({
       id: 'bank.next-payment',
       slot: SLOTS.commitments,
@@ -219,22 +350,30 @@ export const bank: ModDefinition = {
       },
     });
     api.stat({ id: OVERDRAFT, label: 'Overdraft', kind: 'resource', min: 0, initial: 0, format: 'money' });
-    api.stat({ id: 'bank.cash', label: 'Cash in hand', kind: 'resource', min: 0, initial: 0, format: 'money' });
+    api.stat({ id: CASH, label: 'Cash in hand', kind: 'resource', min: 0, initial: 0, format: 'money' });
+    api.stat({ id: CD, label: 'Term Deposit', kind: 'resource', min: 0, initial: 0, format: 'money' });
+    api.event<{ state: TermDepositState | null }>({
+      id: 'bank.cd.set',
+      reduce(world, d) {
+        if (d.state) world.flags.bankTerm = structuredClone(d.state) as unknown as Json;
+        else delete world.flags.bankTerm;
+      },
+    });
     api.action({
       id: 'bank.withdraw',
-      label: 'Withdraw €50 in cash',
+      label: () => `Withdraw ${money(50)} in cash`,
       category: 'Bank',
       visible: (ctx) => ctx.actor.isPlayer === true && ctx.place.tags.some((t) => t === 'bank' || t === 'atm'),
       available: (ctx) =>
         !ctx.place.tags.includes('atm') && !ctx.game.isOpen(ctx.place)
           ? 'The bank is closed.'
           : ctx.game.stat(ctx.actor.id, MONEY) < 50
-            ? 'You need €50 in your current account.'
+            ? `You need ${money(50)} in your checking account.`
             : true,
       minutes: 2,
       perform(ctx) {
-        moveMoney(ctx.game, ctx.actor.id, { [MONEY]: -50, 'bank.cash': 50 }, { with: ctx.place.name, category: 'transfer', note: 'Cash withdrawal' });
-        ctx.game.narrate('You withdraw €50 in cash.', 'info');
+        moveMoney(ctx.game, ctx.actor.id, { [MONEY]: -50, [CASH]: 50 }, { with: ctx.place.name, category: 'transfer', note: 'Cash withdrawal' });
+        ctx.game.narrate(`You withdraw ${money(50)} in cash.`, 'info');
       },
     });
     api.stat({ id: SAVINGS, label: 'Savings', kind: 'resource', min: 0, initial: 0, format: 'money' });
@@ -315,6 +454,22 @@ export const bank: ModDefinition = {
         }
         if (dayOf(game.world.time) % 7 === 6 && game.stat(who, SAVINGS) > 0)
           moveMoney(game, who, { [SAVINGS]: Math.round(game.stat(who, SAVINGS) * SAVINGS_RATE * 100) / 100 }, { with: 'Bank', category: 'interest' });
+        // Mature active Term Deposit (CD) and credit principal + interest back to Checking.
+        const cd = termDepositOf(game);
+        if (cd && game.world.time >= cd.maturesAt) {
+          const bal = game.stat(who, CD);
+          if (bal > 0) {
+            moveMoney(game, who, { [CD]: -bal, [MONEY]: bal }, { with: 'Term Deposit', category: 'transfer', note: 'Matured principal' });
+            moveMoney(
+              game,
+              who,
+              { [MONEY]: cd.projectedInterest },
+              { with: 'Term Deposit', category: 'interest', note: `${cd.days}-day CD interest` },
+            );
+            game.narrate(`Your ${cd.days}-day Term Deposit matured! ${money(bal + cd.projectedInterest)} landed in Checking.`, 'good');
+          }
+          game.emit('bank.cd.set', { state: null });
+        }
       },
     });
 
@@ -343,10 +498,10 @@ export const bank: ModDefinition = {
       },
     });
 
-    const SAVE_STEPS: [string, string][] = [
-      ['in:50', 'Put €50 into savings'],
-      ['in:200', 'Put €200 into savings'],
-      ['out:50', 'Take €50 out of savings'],
+    const saveSteps = (): [string, string][] => [
+      ['in:50', `Put ${money(50)} into savings`],
+      ['in:200', `Put ${money(200)} into savings`],
+      ['out:50', `Take ${money(50)} out of savings`],
       ['out:all', 'Take all your savings out'],
     ];
     api.action({
@@ -355,11 +510,13 @@ export const bank: ModDefinition = {
       category: 'Phone',
       visible: (ctx) => ctx.actor.isPlayer === true,
       variants: (ctx) =>
-        SAVE_STEPS.filter(([k]) => k.startsWith('in') || ctx.game.stat(ctx.actor.id, SAVINGS) > 0).map(([key, label]) => ({
-          key,
-          label,
-          category: where(ctx),
-        })),
+        saveSteps()
+          .filter(([k]) => k.startsWith('in') || ctx.game.stat(ctx.actor.id, SAVINGS) > 0)
+          .map(([key, label]) => ({
+            key,
+            label,
+            category: where(ctx),
+          })),
       available(ctx) {
         const [dir, amt] = ctx.variant!.key.split(':') as ['in' | 'out', string];
         const have = ctx.game.stat(ctx.actor.id, dir === 'in' ? MONEY : SAVINGS);

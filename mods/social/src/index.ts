@@ -274,7 +274,15 @@ export const social: ModDefinition = {
 
     // Personality. The modifiers (T-702) scale gains and losses through addStats and the player's need tick.
     const TRAITS: TraitDef[] = [
-      { id: 'friendly', label: 'Friendly', description: 'Warm with almost everyone.', opposes: ['grumpy'], gains: { 'skill.charisma': 1.15 } },
+      {
+        id: 'friendly',
+        label: 'Friendly',
+        description: 'Warm with almost everyone.',
+        opposes: ['grumpy'],
+        gains: { 'skill.charisma': 1.15 },
+        impressions: { social: 0.06, general: 0.02 },
+        unlocks: ['Break the ice'],
+      },
       {
         id: 'outgoing',
         label: 'Outgoing',
@@ -282,6 +290,7 @@ export const social: ModDefinition = {
         opposes: ['shy'],
         gains: { 'skill.charisma': 1.2 },
         drains: { 'need.social': 1.3 },
+        impressions: { social: 0.05 },
       },
       {
         id: 'shy',
@@ -290,6 +299,7 @@ export const social: ModDefinition = {
         opposes: ['outgoing', 'flirty'],
         gains: { 'skill.charisma': 0.85 },
         drains: { 'need.social': 0.75 },
+        impressions: { social: -0.03 },
       },
       {
         id: 'grumpy',
@@ -297,22 +307,33 @@ export const social: ModDefinition = {
         description: 'Not a morning person. Or an afternoon one.',
         opposes: ['friendly'],
         drains: { 'need.fun': 1.15 },
+        impressions: { social: -0.05 },
       },
-      { id: 'flirty', label: 'Flirty', description: 'Compliments come easily, both ways.', opposes: ['shy'] },
+      {
+        id: 'flirty',
+        label: 'Flirty',
+        description: 'Compliments come easily, both ways.',
+        opposes: ['shy'],
+        impressions: { date: 0.08, social: 0.03 },
+        unlocks: ['Break the ice'],
+      },
       {
         id: 'ambitious',
         label: 'Ambitious',
         description: 'Always thinking about the next step.',
         gains: { 'skill.service': 1.2, 'skill.computing': 1.2 },
         drains: { 'need.fun': 1.1 },
+        impressions: { interview: 0.06 },
+        unlocks: ['Deep study session'],
       },
-      { id: 'nosy', label: 'Nosy', description: 'Knows everyone’s business, and shares it.' },
+      { id: 'nosy', label: 'Nosy', description: 'Knows everyone’s business, and shares it.', gains: { 'need.social': 1.1 } },
       {
         id: 'bookish',
         label: 'Bookish',
         description: 'Happiest with a book.',
         opposes: ['sporty'],
         gains: { 'skill.computing': 1.25, 'skill.cooking': 1.1 },
+        unlocks: ['Deep study session'],
       },
       {
         id: 'sporty',
@@ -321,8 +342,16 @@ export const social: ModDefinition = {
         opposes: ['bookish'],
         gains: { 'skill.fitness': 1.3 },
         drains: { 'need.fun': 1.15 },
+        unlocks: ['Go for a brisk jog'],
       },
-      { id: 'creative', label: 'Creative', description: 'Draws, writes or plays something.', drains: { 'need.fun': 0.8 } },
+      {
+        id: 'creative',
+        label: 'Creative',
+        description: 'Draws, writes or plays something.',
+        drains: { 'need.fun': 0.8 },
+        gains: { 'attribute.creativity': 1.2 },
+        unlocks: ['Sketch the scene'],
+      },
     ];
     for (const t of TRAITS) api.trait(t);
 
@@ -369,12 +398,51 @@ export const social: ModDefinition = {
         noteBeat(g, a, t.id, 'met', { place: ctx.place.id });
         both(g, a, t.id, { [AXES.familiarity]: 4 });
         g.relate(t.id, a, { [AXES.affection]: { great: 4, good: 2, meh: 0, bad: -2 }[outcome] });
-        g.addStats(a, { 'need.social': 4, 'skill.charisma': 0.4 });
+        g.addStats(a, { 'need.social': 4, 'skill.charisma': 0.4, 'attribute.presence': 0.15 });
         noteTalk(g, t.id, a);
         g.narrate(g.text(`social.introduce.${outcome}`, vars(ctx, { real: t.name })), outcome === 'bad' ? 'warn' : 'scene');
         const spot = routineSpot(t, g.world.time);
         g.remember(a, [t.id], `Met ${t.name}${spot?.doing ? ` (${spot.doing})` : ''} at ${ctx.place.name}.`, { kind: 'met', salience: 3 });
         g.remember(t.id, [a], `Met ${ctx.actor.name} at ${ctx.place.name}.`, { kind: 'met', salience: 2 });
+      },
+    });
+
+    // ---- signature trait action: break the ice (friendly / flirty) ----
+    api.action({
+      id: 'social.break-ice',
+      benefits: () => ({ 'need.social': 10, 'need.fun': 6 }),
+      label: (ctx) => `Break the ice with ${ctx.game.displayName(ctx.actor.id, ctx.target!.id)}`,
+      note: 'Friendly / Flirty trait',
+      description: 'Open with an easy remark that puts the other person immediately at ease.',
+      category: 'Social',
+      priority: 19,
+      target: 'character',
+      visible: (ctx) =>
+        npcTarget(ctx) &&
+        !!ctx.actor.isPlayer &&
+        (ctx.actor.traits.includes('friendly') || ctx.actor.traits.includes('flirty')) &&
+        ctx.game.axis(ctx.actor.id, ctx.target!.id, AXES.familiarity) < 35,
+      minutes: 10,
+      perform(ctx) {
+        const g = ctx.game;
+        const a = ctx.actor.id;
+        const t = ctx.target!;
+        const outcome = rollOutcome(g, Math.min(0.95, receptiveness(g, t, ctx.actor) + 0.14));
+        if (!knows(g, a, t.id)) {
+          g.setRelFlag(a, t.id, 'knowsName', true);
+          g.setRelFlag(t.id, a, 'knowsName', true);
+          noteBeat(g, a, t.id, 'met', { place: ctx.place.id });
+        }
+        both(g, a, t.id, { [AXES.familiarity]: outcome === 'great' ? 7 : 5 });
+        g.relate(t.id, a, { [AXES.affection]: { great: 6, good: 4, meh: 1, bad: -1 }[outcome] });
+        g.addStats(a, { 'need.social': 10, 'need.fun': 6, 'skill.charisma': 0.8, 'attribute.presence': 0.3 });
+        noteTalk(g, t.id, a);
+        g.narrate(
+          outcome === 'bad'
+            ? `You try a warm opener on ${t.name}, though they seem too caught up in their own head right now.`
+            : `An effortless remark breaks the tension—${t.name} relaxes and laughs along with you.`,
+          outcome === 'bad' ? 'warn' : 'good',
+        );
       },
     });
     api.text('social.introduce.great', [

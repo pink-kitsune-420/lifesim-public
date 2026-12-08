@@ -3,6 +3,7 @@
   import { visibleNeeds } from '../lib/needs';
   import { workspace } from '../lib/workspace.svelte';
   import { fmtClock, money, WEEKDAYS, dayOf, weekdayOf, minuteOfDay } from '@lifesim/engine';
+  import { carrySummary, pocketDeviceReport } from '@lifesim/bundled';
   import { resolvePins } from '../lib/pins';
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
@@ -27,16 +28,22 @@
       .map((d) => ({ id: d.id, label: d.label, value: g.derived(me.id, d.id), word: d.describe!(g.derived(me.id, d.id)) }))[0];
     const needs = visibleNeeds(g, session.needSamples).sort((a, b) => a.priority - b.priority);
     const chips = needs.filter((n) => n.priority < CHIP_BELOW / 100).map((n) => ({ ...n, worse: n.trend === 'getting worse' }));
+    const carry = carrySummary(g, me.id);
+    const bagCount = carry.items.reduce((s, it) => s + it.qty, 0);
+    const device = pocketDeviceReport(g, me.id);
     return {
       clock: fmtClock(t),
       day: `${WEEKDAYS[weekdayOf(t)]}, day ${dayOf(t) + 1}`,
       weather,
       money: money(g.stat(me.id, 'money')),
+      bagCount,
+      overloaded: carry.loadLevel === 'overloaded' || carry.loadLevel === 'heavy',
       sky: skyAt(minuteOfDay(t), weather?.id),
       mood,
       chips,
       look: g.look().look,
-      unseen: pauseNotes(g).filter((n) => !session.seen.includes(n.key)).length,
+      device,
+      unseen: pauseNotes(g).filter((n) => n.opens !== 'goals' && !session.seen.includes(n.key)).length,
       pins: session.pins.length ? resolvePins(view.catalog, session.pins) : [],
     };
   });
@@ -97,13 +104,17 @@
     {/if}
     <span class="wallet"><span class="visually-hidden">Money: </span>{v.money}</span>
     <button
-      class="pause"
-      aria-label="{v.look.title} (pause screen){v.unseen ? `, ${v.unseen} new` : ''}"
-      onclick={(e) => ui.openPause('home', e.currentTarget)}
+      type="button"
+      class="top-pill hub-btn"
+      class:overloaded={v.overloaded}
+      data-hub-btn="character"
+      aria-label="Me (character sheet, stats, health, bag and life)"
+      title="Me — Stats, Health, Bag, People & Life"
+      onclick={(e) => ui.openHub('character', 'me', e.currentTarget)}
     >
       <svg
-        width="18"
-        height="18"
+        width="16"
+        height="16"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -112,10 +123,73 @@
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <path d={LOOK_ICONS[v.look.icon] ?? LOOK_ICONS.menu} />
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+        <circle cx="12" cy="7" r="4" />
       </svg>
-      <span class="pause-label">{v.look.title}</span>
-      {#if v.unseen}<span class="badge" aria-hidden="true">{v.unseen}</span>{/if}
+      <span class="pause-label">Me</span>
+    </button>
+    {#if v.device.activeDevice}
+      {@const dev = v.device.activeDevice}
+      {@const devLabel = dev.shortLabel ?? v.look.title}
+      <button
+        type="button"
+        class="top-pill hub-btn device-btn"
+        data-hub-btn="device"
+        aria-label="{devLabel} (interactive in-world device){v.unseen ? `, ${v.unseen} new` : ''}"
+        title="{dev.label} — Messages, Feed, Bank & Apps"
+        onclick={(e) => ui.openDevice('home', e.currentTarget)}
+      >
+        <svg
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d={dev.frame === 'ledger' || dev.frame === 'grimoire' ? LOOK_ICONS.bag : (LOOK_ICONS[v.look.icon] ?? LOOK_ICONS.phone)} />
+        </svg>
+        <span class="pause-label">{devLabel}</span>
+        {#if v.unseen}<span class="badge" aria-hidden="true">{v.unseen}</span>{/if}
+      </button>
+    {/if}
+    <button
+      type="button"
+      class="pause"
+      data-hub-btn="settings"
+      aria-label="Settings (pause screen)"
+      title="Settings — Save/Load, Display, AI & Mods, Story Director & Pictures"
+      onclick={(e) => ui.openHub('settings', 'settings', e.currentTarget)}
+    >
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4" />
+      </svg>
+      <span class="pause-label">Settings</span>
+    </button>
+    <button
+      type="button"
+      class="customize"
+      aria-label="Quick guide and shortcuts"
+      title={ui.guideDismissed ? 'Show quick guide & suggestions' : 'Keyboard shortcuts & help'}
+      onclick={(e) => {
+        if (ui.guideDismissed) ui.guideDismissed = false;
+        else ui.open('keys', e.currentTarget);
+      }}
+    >
+      <span aria-hidden="true" style="font-weight:800;font-size:0.9rem;line-height:1;">?</span>
     </button>
     <button
       class="customize"
@@ -238,7 +312,8 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
-  .pause {
+  .pause,
+  .top-pill {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -251,6 +326,10 @@
     border-radius: 10px;
     padding: 0 0.85rem;
     min-height: 2.45rem;
+  }
+  .hub-btn.overloaded {
+    outline: 2px solid var(--warn);
+    outline-offset: -2px;
   }
   .customize {
     display: inline-flex;
@@ -265,43 +344,65 @@
   }
   .badge {
     position: absolute;
-    top: -6px;
-    right: -6px;
-    min-width: 20px;
-    height: 20px;
-    border-radius: 10px;
+    top: -3px;
+    right: -3px;
+    min-width: 18px;
+    height: 18px;
+    border-radius: 9px;
     background: var(--sodium);
     color: #1c2029;
-    font-size: 12px;
+    font-size: 11px;
+    font-weight: 800;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0 5px;
+    padding: 0 4px;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
   }
   @media (max-width: 860px) {
     .top {
-      padding: 0.45rem 0.85rem;
-      padding-top: calc(0.45rem + env(safe-area-inset-top));
-      gap: 0.3rem 0.5rem;
+      padding: 0.28rem 0.55rem;
+      padding-top: calc(0.32rem + env(safe-area-inset-top));
+      gap: 0.22rem 0.38rem;
     }
     .clock {
-      font-size: 1.45rem;
+      font-size: 1.1rem;
     }
     .day {
-      font-size: var(--t-xs);
+      font-size: 0.72rem;
     }
     .end {
       order: 2;
-      gap: 0.35rem;
+      gap: 0.26rem;
+      margin-left: auto;
+      flex-wrap: nowrap;
+      justify-content: flex-end;
+    }
+    .wallet {
+      font-size: 0.84rem;
     }
     .state {
       order: 3;
       width: 100%;
-    }
-    .pause {
-      padding-inline: 0.65rem;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
       gap: 0.3rem;
+    }
+    .state::-webkit-scrollbar {
+      display: none;
+    }
+    .status-control,
+    .chip,
+    .pin {
       min-height: 2.25rem;
+    }
+    .pause,
+    .top-pill {
+      padding-inline: 0.5rem;
+      gap: 0.22rem;
+      min-height: 2.25rem;
+      font-size: 0.76rem;
     }
     .customize {
       width: 2.25rem;
@@ -315,6 +416,17 @@
     }
     .weather {
       display: none;
+    }
+    .pause,
+    .top-pill {
+      padding-inline: 0.42rem;
+      gap: 0.18rem;
+      font-size: 0.72rem;
+    }
+    .pause svg,
+    .top-pill svg {
+      width: 14px;
+      height: 14px;
     }
   }
 </style>

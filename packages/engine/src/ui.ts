@@ -340,6 +340,11 @@ export type PanelBlock =
       minutes?: number;
       enabled: boolean;
       reason?: string;
+      voice?: {
+        speakerName: string;
+        styleLabel: string;
+        npcId: string;
+      };
     };
 
 export interface Panel {

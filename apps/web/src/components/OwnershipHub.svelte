@@ -1,0 +1,769 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { money, type EquipmentDef, type GarmentDef, type SavedOutfit, type WardrobeSlotDef } from '@lifesim/engine';
+  import {
+    assetStore,
+    carrySummary,
+    containerContents,
+    homeContainerId,
+    homeStorageSummary,
+    resolveItemAsset,
+    setEquippedBag,
+    transferStorageItem,
+    vehicleCargoSummary,
+  } from '@lifesim/bundled';
+  import { session } from '../lib/session.svelte';
+  import LookStudioModal from './LookStudioModal.svelte';
+
+  interface FurnitureMeta {
+    id: string;
+    slot: string;
+    name: string;
+    sleep?: number;
+    tv?: number;
+    decor?: number;
+    mealBonus?: number;
+    skillBonus?: Record<string, number>;
+    storage?: { kind: 'closet' | 'pantry' | 'general'; capacity: number };
+  }
+  interface VehicleMeta {
+    id: string;
+    label: string;
+    price: number;
+    parks: boolean;
+    speedKmh?: number;
+    rainProtected?: boolean;
+    costPerKm?: number;
+    cargo?: { capacity: number; maxSize: 'medium' | 'large' | 'bulky' };
+  }
+
+  let tab = $state<'wardrobe' | 'carry' | 'equipment' | 'home' | 'rides'>('wardrobe');
+  let lookStudioOpen = $state(false);
+  let outfitName = $state('');
+  let busy = $state(false);
+  let note = $state('');
+  let assetTick = $state(0);
+  const offAssets = assetStore.onChange(() => assetTick++);
+  onDestroy(() => offAssets());
+
+  const data = $derived.by(() => {
+    session.version;
+    assetTick;
+    const g = session.game!;
+    const me = g.player;
+    const opts = g.options();
+    const slots = ((g.content.customRegistry<WardrobeSlotDef>('wardrobe-slots')?.all() ?? []) as WardrobeSlotDef[])
+      .slice()
+      .sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
+    const garments = g.content.customRegistry<GarmentDef>('garments');
+    const equipReg = g.content.customRegistry<EquipmentDef>('equipment');
+    const furnReg = g.content.customRegistry<FurnitureMeta>('furniture');
+    const vehReg = g.content.customRegistry<VehicleMeta>('vehicles');
+
+    const worn = (me.flags.worn as Record<string, string> | undefined) ?? {};
+    const savedOutfits = (me.flags.savedOutfits as unknown as SavedOutfit[] | undefined) ?? [];
+    const atHome = !!me.homeId && me.location === me.homeId;
+    const closetContents = me.homeId ? containerContents(g, homeContainerId(me.homeId, 'closet')) : {};
+    const ownedGarments = garments
+      ? garments
+          .all()
+          .filter((gar) => (me.inventory[gar.id] ?? 0) > 0 || Object.values(worn).includes(gar.id) || (atHome && (closetContents[gar.id] ?? 0) > 0))
+      : [];
+    const equipOpts = opts.filter((o) => !o.listed && o.category === 'Clothes' && o.variant?.startsWith('equip:'));
+    const unequipOpts = opts.filter((o) => !o.listed && o.category === 'Clothes' && o.variant?.startsWith('unequip:'));
+    const wearSavedOpts = opts.filter((o) => o.category === 'Clothes' && o.label.startsWith('Wear outfit:'));
+
+    const homeStashContents = me.homeId ? containerContents(g, homeContainerId(me.homeId, 'general')) : {};
+    const ownedEquip = equipReg ? equipReg.all().filter((e) => (me.inventory[e.id] ?? 0) > 0 || (atHome && (homeStashContents[e.id] ?? 0) > 0)) : [];
+    const sellEquipOpts = new Map(
+      opts.filter((o) => !o.listed && o.category === 'Shop' && /^Sell /i.test(o.label) && o.variant).map((o) => [o.variant!, o]),
+    );
+
+    const homeId = me.homeId ?? '';
+    const homePlace = g.world.places[homeId];
+    const placedIds = ((g.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[homeId] ?? [];
+    const placedFurn = placedIds.map((id) => furnReg?.get(id)).filter((d): d is FurnitureMeta => !!d);
+    const vehicleCargo = vehicleCargoSummary(g, me.id);
+    const parkedHereCargo = vehicleCargo.filter((v) => v.here);
+    const invFurn = furnReg
+      ? furnReg
+          .all()
+          .filter(
+            (f) =>
+              (me.inventory[f.id] ?? 0) > 0 ||
+              (homeStashContents[f.id] ?? 0) > 0 ||
+              parkedHereCargo.some((v) => v.items.some((it) => it.id === f.id)),
+          )
+      : [];
+    const carry = carrySummary(g, me.id);
+    const homeStorage = homeStorageSummary(g, me.id);
+    const setupFurnOpts = new Map(
+      opts.filter((o) => o.category === 'Home' && o.label.startsWith('Set up ') && o.variant).map((o) => [o.variant!, o]),
+    );
+    const sellFurnOpts = new Map(
+      opts.filter((o) => !o.listed && o.category === 'Home' && /^Sell /i.test(o.label) && o.variant).map((o) => [o.variant!, o]),
+    );
+
+    const ownedVehicles = ((me.flags.vehicles as unknown as { uid: string; kind: string; at: string | null; stolen?: boolean }[] | undefined) ?? [])
+      .filter((v) => !v.stolen)
+      .map((v) => ({
+        ...v,
+        def: vehReg?.get(v.kind),
+        where: v.at === null ? 'With you' : v.at === me.location ? 'Parked here' : `At ${g.world.places[v.at]?.name ?? 'another spot'}`,
+        sellOpt: opts.find((o) => !o.listed && o.category === 'Shop' && o.variant === v.uid),
+      }));
+
+    return {
+      slots,
+      garments,
+      worn,
+      savedOutfits,
+      ownedGarments,
+      equipOpts,
+      unequipOpts,
+      wearSavedOpts,
+      ownedEquip,
+      sellEquipOpts,
+      homePlace,
+      placedFurn,
+      invFurn,
+      setupFurnOpts,
+      sellFurnOpts,
+      ownedVehicles,
+      hasLicence: !!me.flags.drivingLicence,
+      atHome,
+      carry,
+      homeStorage,
+      vehicleCargo,
+      parkedHereCargo,
+    };
+  });
+
+  function moveItem(from: string, to: string, itemId: string, qty = 1) {
+    session.mutate((g) => {
+      const r = transferStorageItem(g, g.player.id, from, to, itemId, qty);
+      note = r.message;
+    });
+  }
+
+  function pickBag(bagId: string) {
+    session.mutate((g) => setEquippedBag(g, g.player.id, bagId));
+    note = 'Switched active carry bag.';
+  }
+
+  async function runKey(key: string | undefined) {
+    if (!key || busy) return;
+    busy = true;
+    note = '';
+    try {
+      const r = await session.perform(key);
+      if (!r.ok && r.reason) note = r.reason;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function saveCurrentOutfit() {
+    const clean = outfitName.trim().slice(0, 28);
+    if (!clean || !Object.keys(data.worn).length || !session.game) return;
+    const id = 'outfit-' + Date.now();
+    session.game.emit('style.save-outfit', { who: session.game.player.id, outfit: { id, name: clean, slots: { ...data.worn } } });
+    session.version++;
+    outfitName = '';
+    note = `Saved “${clean}” to your quick-change outfits.`;
+  }
+</script>
+
+<section class="ownership" aria-label="Possessions and lifestyle">
+  <div class="own-tabs" role="tablist" aria-label="Ownership categories">
+    <button type="button" role="tab" aria-selected={tab === 'wardrobe'} onclick={() => (tab = 'wardrobe')}>
+      Wardrobe{#if data.ownedGarments.length}
+        · {data.ownedGarments.length}{/if}
+    </button>
+    <button type="button" role="tab" aria-selected={tab === 'carry'} onclick={() => (tab = 'carry')}>
+      Carry &amp; Storage{#if data.carry.items.length}
+        · {data.carry.items.length}{/if}
+    </button>
+    <button type="button" role="tab" aria-selected={tab === 'equipment'} onclick={() => (tab = 'equipment')}>
+      Gear{#if data.ownedEquip.length}
+        · {data.ownedEquip.length}{/if}
+    </button>
+    <button type="button" role="tab" aria-selected={tab === 'home'} onclick={() => (tab = 'home')}>
+      Home{#if data.placedFurn.length}
+        · {data.placedFurn.length}{/if}
+    </button>
+    <button type="button" role="tab" aria-selected={tab === 'rides'} onclick={() => (tab = 'rides')}>
+      Rides{#if data.ownedVehicles.length}
+        · {data.ownedVehicles.length}{/if}
+    </button>
+  </div>
+
+  {#if note}<p class="note" role="status">{note}</p>{/if}
+
+  {#if tab === 'wardrobe'}
+    <div class="pane">
+      <div style="display:flex; justify-content:flex-end; margin-bottom:0.45rem;">
+        <button type="button" class="mini" onclick={() => (lookStudioOpen = true)}>Edit Look &amp; Outfit</button>
+      </div>
+      {#if data.slots.length}
+        <div class="slot-grid">
+          {#each data.slots as sl (sl.id)}
+            {@const wornId = data.worn[sl.id]}
+            {@const wornDef = wornId ? data.garments?.get(wornId) : undefined}
+            {@const choices = data.ownedGarments.filter((g) => g.slot === sl.id)}
+            {@const unequip = data.unequipOpts.find((o) => o.variant === `unequip:${sl.id}`)}
+            <div class="card">
+              <div class="card-head">
+                <div class="title-with-art">
+                  {#if wornDef}
+                    <img
+                      class="own-thumb"
+                      src={resolveItemAsset({ id: wornDef.id, label: wornDef.label, category: 'Clothes', slot: wornDef.slot }).url}
+                      alt=""
+                      loading="lazy"
+                    />
+                  {/if}
+                  <strong>{sl.label}</strong>
+                </div>
+                <span class="val">{wornDef?.label ?? 'Everyday / none'}</span>
+              </div>
+              {#if choices.length}
+                <div class="btn-wrap">
+                  {#each choices as gar (gar.id)}
+                    {@const isWorn = wornId === gar.id}
+                    {@const opt = data.equipOpts.find((o) => o.variant === `equip:${gar.id}`)}
+                    {#if isWorn}
+                      <button
+                        type="button"
+                        class="mini on"
+                        disabled={busy || !unequip?.enabled}
+                        title={unequip?.reason}
+                        onclick={() => runKey(unequip?.key)}
+                      >
+                        {gar.label} ×
+                      </button>
+                    {:else}
+                      <button type="button" class="mini" disabled={busy || !opt?.enabled} title={opt?.reason} onclick={() => runKey(opt?.key)}>
+                        Wear {gar.label}
+                      </button>
+                    {/if}
+                  {/each}
+                </div>
+              {:else}
+                <small class="muted">Visit a clothes shop to expand this slot.</small>
+              {/if}
+            </div>
+          {/each}
+        </div>
+
+        {#if Object.keys(data.worn).length}
+          <form
+            class="save-outfit"
+            onsubmit={(e) => {
+              e.preventDefault();
+              saveCurrentOutfit();
+            }}
+          >
+            <input type="text" bind:value={outfitName} maxlength="28" placeholder="Name current look (e.g. Rainy commute)…" />
+            <button type="submit" class="mini" disabled={!outfitName.trim()}>Save outfit</button>
+          </form>
+        {/if}
+        {#if data.wearSavedOpts.length}
+          <div class="btn-wrap">
+            {#each data.wearSavedOpts as opt (opt.key)}
+              <button type="button" class="mini" disabled={busy || !opt.enabled} onclick={() => runKey(opt.key)}>{opt.label}</button>
+            {/each}
+          </div>
+        {/if}
+      {:else}
+        <p class="muted">Wardrobe slots are not active in this world.</p>
+      {/if}
+    </div>
+  {:else if tab === 'carry'}
+    <div class="pane">
+      <div class="card carry-summary">
+        <div class="card-head">
+          <strong>On Your Person</strong>
+          <span class="load-pill {data.carry.loadLevel}">
+            {data.carry.loadLabel} · {data.carry.totalWeightKg} kg
+            {#if data.carry.energyMultiplier > 1}(+{Math.round((data.carry.energyMultiplier - 1) * 100)}% travel stamina){/if}
+          </span>
+        </div>
+        <div class="meter-grid">
+          <div class="meter-box">
+            <div class="card-head">
+              <strong>Pockets</strong>
+              <span class="val">{data.carry.pocketUsed} / {data.carry.pocketCapacity} (max {data.carry.pocketMaxSize})</span>
+            </div>
+            <progress max={Math.max(1, data.carry.pocketCapacity)} value={data.carry.pocketUsed}></progress>
+            <small class="muted">
+              {data.carry.pocketSources.map((s) => `${s.label} (${s.count} ${s.maxSize})`).join(' · ')}
+            </small>
+          </div>
+          <div class="meter-box">
+            <div class="card-head">
+              <strong>{data.carry.activeBag ? data.carry.activeBag.label : 'Carry Bag'}</strong>
+              <span class="val">
+                {data.carry.activeBag
+                  ? `${data.carry.activeBag.used} / ${data.carry.activeBag.capacity} (max ${data.carry.activeBag.maxSize})`
+                  : 'None equipped'}
+              </span>
+            </div>
+            {#if data.carry.activeBag}
+              <progress max={data.carry.activeBag.capacity} value={data.carry.activeBag.used}></progress>
+            {:else}
+              <small class="muted">Pick up a tote, daypack, messenger bag, or duffel at a gear shop to carry medium &amp; large items.</small>
+            {/if}
+            {#if data.carry.ownedBags.length > 1}
+              <div class="btn-wrap">
+                {#each data.carry.ownedBags as b (b.id)}
+                  <button type="button" class="mini" class:on={b.active} onclick={() => pickBag(b.id)}>{b.label}</button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        </div>
+      </div>
+
+      {#if data.carry.items.length}
+        <div class="list-grid">
+          {#each data.carry.items as it (it.id)}
+            <div class="card">
+              <div class="card-head">
+                <div class="title-with-art">
+                  <img class="own-thumb" src={resolveItemAsset({ id: it.id, label: it.label }).url} alt="" loading="lazy" />
+                  <strong>{it.label}{it.qty > 1 ? ` ×${it.qty}` : ''}</strong>
+                </div>
+                <span class="val">{it.sizeLabel} · {it.weightKg} kg</span>
+              </div>
+              <div class="btn-wrap">
+                <span class="tag" class:warn-tag={it.where === 'overflow'}>
+                  {it.where === 'pockets' ? 'In pockets' : it.where === 'bag' ? 'In bag' : it.where === 'hands' ? 'In hands' : 'Overloaded'}
+                </span>
+                {#if data.atHome}
+                  {@const targetHome = data.homeStorage.find((h) => h.kind === it.suggestedHomeKind) ?? data.homeStorage[2]}
+                  {#if targetHome}
+                    <button type="button" class="mini" onclick={() => moveItem('person', targetHome.containerId, it.id, 1)}>
+                      → {targetHome.label.replace(/^Home /, '')}
+                    </button>
+                  {/if}
+                  {#if it.suggestedHomeKind !== 'general' && data.homeStorage[2]}
+                    <button type="button" class="mini" onclick={() => moveItem('person', data.homeStorage[2]!.containerId, it.id, 1)}>
+                      → Stash
+                    </button>
+                  {/if}
+                {/if}
+                {#each data.parkedHereCargo as veh (veh.uid)}
+                  <button type="button" class="mini" onclick={() => moveItem('person', veh.containerId, it.id, 1)}>
+                    → {veh.label}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="muted">Pockets and hands are empty — light on your feet!</p>
+      {/if}
+
+      {#if data.homeStorage.length}
+        <h4 class="sub-section">
+          Home Storage {#if !data.atHome}<span class="muted">(go home to move items)</span>{/if}
+        </h4>
+        <div class="list-grid">
+          {#each data.homeStorage as box (box.containerId)}
+            <div class="card">
+              <div class="card-head">
+                <strong>{box.label}</strong>
+                <span class="val">{box.usedSlots} / {box.capacity} slots</span>
+              </div>
+              <progress max={Math.max(1, box.capacity)} value={box.usedSlots}></progress>
+              <small class="muted">{box.sources.map((s) => `${s.label} (+${s.bonus})`).join(' · ')}</small>
+              {#if box.items.length}
+                <div class="btn-wrap">
+                  {#each box.items as it (it.id)}
+                    <button
+                      type="button"
+                      class="mini"
+                      disabled={!data.atHome}
+                      title={data.atHome ? `Take ${it.label}` : 'Go home to retrieve'}
+                      onclick={() => moveItem(box.containerId, 'person', it.id, 1)}
+                    >
+                      ← {it.label}{it.qty > 1 ? ` ×${it.qty}` : ''}
+                    </button>
+                  {/each}
+                </div>
+              {:else}
+                <small class="muted">Empty. Buy storage furniture (wardrobe, dresser, pantry rack, bookshelf) to expand.</small>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+
+      {#if data.vehicleCargo.length}
+        <h4 class="sub-section">Vehicle Trunks &amp; Baskets</h4>
+        <div class="list-grid">
+          {#each data.vehicleCargo as veh (veh.uid)}
+            <div class="card">
+              <div class="card-head">
+                <strong>{veh.label}</strong>
+                <span class="val">{veh.usedSlots} / {veh.capacity} (max {veh.maxSize})</span>
+              </div>
+              <progress max={Math.max(1, veh.capacity)} value={veh.usedSlots}></progress>
+              <small class="muted">{veh.here ? 'Parked here — ready to load/unload.' : 'Parked elsewhere.'}</small>
+              {#if veh.items.length}
+                <div class="btn-wrap">
+                  {#each veh.items as it (it.id)}
+                    <button type="button" class="mini" disabled={!veh.here} onclick={() => moveItem(veh.containerId, 'person', it.id, 1)}>
+                      ← {it.label}{it.qty > 1 ? ` ×${it.qty}` : ''}
+                    </button>
+                  {/each}
+                </div>
+              {:else}
+                <small class="muted">Cargo space is empty.</small>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {:else if tab === 'equipment'}
+    <div class="pane">
+      {#if data.ownedEquip.length}
+        <div class="list-grid">
+          {#each data.ownedEquip as eq (eq.id)}
+            {@const sellOpt = data.sellEquipOpts.get(eq.id)}
+            <div class="card">
+              <div class="card-head">
+                <div class="title-with-art">
+                  <img
+                    class="own-thumb"
+                    src={resolveItemAsset({ id: eq.id, label: eq.label, category: 'Gear', slot: eq.slot }).url}
+                    alt=""
+                    loading="lazy"
+                  />
+                  <strong>{eq.label}</strong>
+                </div>
+                <span class="val">{eq.slot}</span>
+              </div>
+              <p class="desc">{eq.description}</p>
+              <div class="btn-wrap">
+                {#each eq.effects?.unlocksTags ?? [] as tag (tag)}
+                  <span class="tag">Unlocks {tag.replace(/^can:/, '').replace(/-/g, ' ')}</span>
+                {/each}
+                {#each eq.effects?.weatherProtection ?? [] as w (w)}
+                  <span class="tag">{w} shelter</span>
+                {/each}
+                {#if sellOpt}
+                  <button type="button" class="mini danger" disabled={busy || !sellOpt.enabled} onclick={() => runKey(sellOpt.key)}>
+                    {sellOpt.label}
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="muted">
+          No personal gear yet. Visit a gear &amp; electronics shop to pick up a laptop, camera, guitar, umbrella, or espresso maker.
+        </p>
+      {/if}
+    </div>
+  {:else if tab === 'home'}
+    <div class="pane">
+      {#if data.placedFurn.length}
+        <div class="list-grid">
+          {#each data.placedFurn as f, i (f.id + '-' + i)}
+            {@const sellOpt = data.sellFurnOpts.get(f.id)}
+            <div class="card">
+              <div class="card-head">
+                <div class="title-with-art">
+                  <img
+                    class="own-thumb"
+                    src={resolveItemAsset({ id: f.id, label: f.name, category: 'Furniture', slot: f.slot }).url}
+                    alt=""
+                    loading="lazy"
+                  />
+                  <strong>{f.name.replace(/^an? /, '').replace(/^./, (c) => c.toUpperCase())}</strong>
+                </div>
+                <span class="val">{f.slot === 'seat' ? 'seating' : f.slot}</span>
+              </div>
+              <div class="btn-wrap">
+                {#if f.sleep && f.sleep > 1}<span class="tag">+{Math.round((f.sleep - 1) * 100)}% sleep</span>{/if}
+                {#if f.tv && f.tv > 1}<span class="tag">+{Math.round((f.tv - 1) * 100)}% TV fun</span>{/if}
+                {#if f.mealBonus && f.mealBonus > 1}<span class="tag">+{Math.round((f.mealBonus - 1) * 100)}% meals</span>{/if}
+                {#if f.decor}<span class="tag">+{f.decor} cosy</span>{/if}
+                {#if f.storage}<span class="tag">+{f.storage.capacity} {f.storage.kind}</span>{/if}
+                {#if sellOpt}
+                  <button type="button" class="mini danger" disabled={busy || !sellOpt.enabled} onclick={() => runKey(sellOpt.key)}>
+                    {sellOpt.label}
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="muted">
+          Bare walls at {data.homePlace?.name ?? 'home'} for now. Visit a furniture shop to upgrade your bed, desk, kitchen, or decor.
+        </p>
+      {/if}
+      {#if data.invFurn.length}
+        <div class="card">
+          <div class="card-head"><strong>Waiting to set up</strong></div>
+          <div class="btn-wrap">
+            {#each data.invFurn as f (f.id)}
+              {@const setup = data.setupFurnOpts.get(f.id)}
+              <button
+                type="button"
+                class="mini"
+                disabled={busy || !setup?.enabled}
+                title={setup?.reason ?? 'Go home to set this up.'}
+                onclick={() => runKey(setup?.key)}
+              >
+                Set up {f.name}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {:else}
+    <div class="pane">
+      {#if data.ownedVehicles.length}
+        <div class="list-grid">
+          {#each data.ownedVehicles as v (v.uid)}
+            <div class="card">
+              <div class="card-head">
+                <div class="title-with-art">
+                  <img
+                    class="own-thumb"
+                    src={resolveItemAsset({ id: v.kind, label: v.def?.label ?? v.kind, category: 'Vehicles' }).url}
+                    alt=""
+                    loading="lazy"
+                  />
+                  <strong>{v.def?.label ?? v.kind}</strong>
+                </div>
+                <span class="val">{v.where}</span>
+              </div>
+              <div class="btn-wrap">
+                {#if v.def?.speedKmh}<span class="tag">{v.def.speedKmh} km/h</span>{/if}
+                {#if v.def?.cargo}<span class="tag">{v.def.cargo.capacity} {v.def.cargo.maxSize} cargo</span>{/if}
+                {#if v.def?.rainProtected}<span class="tag">Rain shelter</span>{/if}
+                {#if v.def?.price}<span class="tag">Value {money(v.def.price)}</span>{/if}
+                {#if v.sellOpt}
+                  <button
+                    type="button"
+                    class="mini danger"
+                    disabled={busy || !v.sellOpt.enabled}
+                    title={v.sellOpt.reason}
+                    onclick={() => runKey(v.sellOpt?.key)}
+                  >
+                    {v.sellOpt.label}
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="muted">On foot for now. Visit a bike shop or used car dealer to pick up wheels.</p>
+      {/if}
+      <p class="muted">{data.hasLicence ? 'Driving licence on file.' : 'No driving licence yet (Driving School unlocks cars & mopeds).'}</p>
+    </div>
+  {/if}
+</section>
+{#if lookStudioOpen}
+  <LookStudioModal onClose={() => (lookStudioOpen = false)} />
+{/if}
+
+<style>
+  .ownership {
+    margin: 0.9rem 0;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    padding: 0.7rem;
+    display: grid;
+    gap: 0.65rem;
+  }
+  .own-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.3rem;
+  }
+  .own-tabs button {
+    min-height: 2.2rem;
+    padding: 0.25rem 0.35rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .own-tabs button[aria-selected='true'] {
+    background: var(--sodium);
+    border-color: var(--sodium);
+    color: #1c2029;
+  }
+  .pane {
+    display: grid;
+    gap: 0.55rem;
+  }
+  .slot-grid,
+  .list-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.45rem;
+  }
+  .card {
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    padding: 0.55rem 0.65rem;
+    display: grid;
+    gap: 0.35rem;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .title-with-art {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .own-thumb {
+    width: 2.15rem;
+    height: 2.15rem;
+    border-radius: 6px;
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid var(--line);
+  }
+  .meter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 0.55rem;
+  }
+  .meter-box {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .carry-summary progress,
+  .card progress {
+    width: 100%;
+    height: 0.42rem;
+    accent-color: var(--sodium);
+  }
+  .load-pill {
+    font-size: var(--t-xs);
+    font-weight: 700;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    color: var(--good);
+  }
+  .load-pill.moderate {
+    color: var(--sodium);
+  }
+  .load-pill.heavy,
+  .load-pill.overloaded {
+    color: var(--bad, #e07a6a);
+    border-color: var(--bad, #e07a6a);
+  }
+  .warn-tag {
+    color: var(--bad, #e07a6a);
+    border-color: var(--bad, #e07a6a);
+  }
+  .sub-section {
+    margin: 0.35rem 0 0;
+    font-size: var(--t-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .card-head strong {
+    font-size: var(--t-sm);
+  }
+  .val {
+    font-size: var(--t-xs);
+    color: var(--sodium);
+    text-transform: capitalize;
+  }
+  .desc {
+    margin: 0;
+    font-size: var(--t-xs);
+    color: var(--muted);
+    line-height: 1.35;
+  }
+  .btn-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    align-items: center;
+  }
+  .mini {
+    min-height: 1.9rem;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .mini.on {
+    border-color: var(--sodium);
+    background: var(--sodium-dim);
+  }
+  .mini.danger {
+    color: #f3b5b0;
+  }
+  .mini:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tag {
+    font-size: 0.7rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .save-outfit {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .save-outfit input {
+    flex: 1;
+    min-height: 2.1rem;
+    padding: 0.2rem 0.55rem;
+    background: var(--asphalt);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    font: inherit;
+    font-size: var(--t-xs);
+  }
+  .note {
+    margin: 0;
+    font-size: var(--t-xs);
+    color: var(--sodium);
+  }
+  .muted {
+    margin: 0;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+</style>

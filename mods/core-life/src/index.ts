@@ -1,4 +1,62 @@
 import { registerLives } from './lives';
+import { registerCoreEquipment } from './equipment';
+import { ensureStarterPocketDevice, registerCorePocketDevices } from './pocket-device';
+export * from './pocket-device';
+import { registerCharacterStates } from './character-state';
+export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from './character-state';
+import { dirtyDishesAt, executeCookRecipe, MAX_SINK_DISHES, planSmartAutoCook, registerCookingSystem } from './cooking';
+export * from './cooking';
+import { enterSpot, preferredSpotForAction, registerRoomSystem } from './rooms';
+export * from './rooms';
+import {
+  absorbNutrients,
+  freshnessOf,
+  itemGlycemicLoad,
+  itemNutrients,
+  registerFoodHealthSystem,
+  triggerSpoiledFoodReaction,
+  vitalsOf,
+} from './food-health';
+export * from './food-health';
+import { chronicHealthOf, registerChronicHealthSystem } from './health-conditions';
+export * from './health-conditions';
+import { registerClinicalHealthSystem } from './clinical';
+export * from './clinical';
+import { recordSleepSession, registerMedicalSimSystem } from './medical-sim';
+export * from './medical-sim';
+import { registerMindBodyIdentitySystem } from './mind-body-identity';
+export * from './mind-body-identity';
+import { registerNpcPhysiologySystem } from './npc-physiology';
+export * from './npc-physiology';
+import { registerWorldCalendarSystem } from './world-calendar';
+export * from './world-calendar';
+import { registerStoryDirectorSystem } from './story-director';
+export * from './story-director';
+export * from './dialogue-presets';
+import { bodyConditioningPerks, recoverBodyZones, registerBodyConditioningSystem } from './body-conditioning';
+export * from './body-conditioning';
+import { registerBodySchemaSystem } from './body-schemas';
+export * from './body-schemas';
+import { registerSkillTreeSystem } from './skill-trees';
+export * from './skill-trees';
+import { registerTrainingSystem, hasActiveMembership, trainingStateOf } from './training';
+export * from './training';
+import { registerExerciseSystem } from './exercises';
+export * from './exercises';
+export * from './minigames';
+import { registerNavigationSystem } from './navigation';
+export * from './navigation';
+import {
+  BULKY_DELIVERY_FEE,
+  carrySummary,
+  containerItemCount,
+  homeContainerId,
+  itemPhysical,
+  parkedBulkyVehicle,
+  syncEncumbrance,
+  travelEnergyRate,
+} from './carry';
+export * from './carry';
 import { MONEY, moveMoney, pay, registerLedger } from './ledger';
 import { CORE_CONTEXTS, say, type LineContextDef, type VoiceSheet, type ChatTopicDef } from './lines';
 import {
@@ -12,12 +70,18 @@ import {
   money,
   type ActionCtx,
   type Character,
+  type CharacterPresetDef,
+  type EquipmentDef,
   type Game,
   type Id,
   type ItemDef,
   type Json,
+  type ModApi,
   type ModDefinition,
   type Place,
+  type PlayerSpec,
+  type ShopDef,
+  type ShoppingPresetDef,
 } from '@lifesim/engine';
 
 // ---- shared vocabulary other mods build on ----------------------------------------------------
@@ -104,16 +168,129 @@ export function applyBackground(game: Game, who: Id, id: string | undefined, bas
   return def;
 }
 
-/** At most two traits, known ones only, no opposites (the first one wins). */
-export function pickTraits(game: Game, wanted: string[] | undefined, max = 2): string[] {
+/** At most `max` traits, known ones only, no opposites (the first one wins). */
+export function pickTraits(game: Game, wanted: string[] | undefined, max = 3, sandbox = false): string[] {
   const out: string[] = [];
   for (const t of wanted ?? []) {
     const def = game.content.traits.get(t);
-    if (!def || out.includes(t) || out.length >= max) continue;
-    if (out.some((o) => def.opposes?.includes(o) || game.content.traits.get(o)?.opposes?.includes(t))) continue;
+    if (!def || out.includes(t) || (!sandbox && out.length >= max)) continue;
+    if (!sandbox && out.some((o) => def.opposes?.includes(o) || game.content.traits.get(o)?.opposes?.includes(t))) continue;
     out.push(t);
   }
   return out;
+}
+
+/** Declarative equipment, shop, and character-preset registries shared across settings and JSON packs. */
+export const equipmentDefs = (game: Game) => game.content.customRegistry<EquipmentDef>('equipment');
+export const shopsOf = (game: Game) => game.content.customRegistry<ShopDef>('shops');
+export const characterPresetsOf = (game: Game) => game.content.customRegistry<CharacterPresetDef>('character-presets');
+
+export function registerEquipment(api: ModApi, def: EquipmentDef): void {
+  api.registry<EquipmentDef>('equipment').add(def);
+  api.item({
+    id: def.id,
+    label: def.label,
+    price: def.price,
+    ...(def.size ? { size: def.size } : {}),
+    ...(def.weightKg !== undefined ? { weightKg: def.weightKg } : {}),
+    tags: [...new Set(['equipment', `sold:${def.soldAt}`, ...(def.tags ?? [])])],
+    description: def.description,
+  });
+}
+
+export function ownedEquipment(game: Game, who: Id): EquipmentDef[] {
+  const reg = equipmentDefs(game);
+  if (!reg) return [];
+  const me = game.char(who);
+  const inv = me.inventory;
+  const atHome = !!me.homeId && me.location === me.homeId;
+  const stashId = atHome ? homeContainerId(me.homeId!, 'general') : undefined;
+  return reg.all().filter((d) => (inv[d.id] ?? 0) > 0 || (stashId ? containerItemCount(game, stashId, d.id) > 0 : false));
+}
+
+export function hasEquipmentTag(game: Game, who: Id, tag: string): boolean {
+  return ownedEquipment(game, who).some((d) => d.effects?.unlocksTags?.includes(tag));
+}
+
+export function equipmentSkillMultiplier(game: Game, who: Id, skillId: string): number {
+  let mult = 1;
+  for (const d of ownedEquipment(game, who)) {
+    const bonus = d.effects?.skillMultipliers?.[skillId];
+    if (bonus && bonus > 0) mult *= bonus;
+  }
+  return mult;
+}
+
+export function equipmentWeatherProtection(game: Game, who: Id): Set<'rain' | 'cold'> {
+  const out = new Set<'rain' | 'cold'>();
+  for (const d of ownedEquipment(game, who)) {
+    for (const w of d.effects?.weatherProtection ?? []) out.add(w);
+  }
+  return out;
+}
+
+/**
+ * Apply optional Character Wizard customizations (bio, quirks, appearance note, skill allocations,
+ * sandbox overrides, starter gear/wardrobe, custom portrait) through engine events so replay stays exact.
+ */
+export function applyPlayerCustomizations(game: Game, who: Id, player: PlayerSpec): void {
+  if (player.bio?.trim()) game.emit('character.bio.set', { who, bio: player.bio.trim() });
+  if (player.quirks?.length)
+    game.setFlag(
+      who,
+      'quirks',
+      player.quirks
+        .map((q) => q.trim())
+        .filter(Boolean)
+        .slice(0, 6),
+    );
+  if (player.appearanceNote?.trim()) game.setFlag(who, 'appearanceNote', player.appearanceNote.trim().slice(0, 200));
+  if (player.visualLook && Object.keys(player.visualLook).length) game.setFlag(who, 'visualLook', player.visualLook);
+  if (player.voiceStyle?.trim() && player.voiceStyle.trim() !== 'auto') game.setFlag(who, 'voiceStyle', player.voiceStyle.trim().slice(0, 32));
+  if (player.voiceNote?.trim()) game.setFlag(who, 'voiceNote', player.voiceNote.trim().slice(0, 160));
+  if (player.portrait?.trim()) game.setFlag(who, 'customPortrait', player.portrait.trim());
+  if (player.sandbox) game.setFlag(who, 'sandbox', true);
+  if (player.startingStats && Object.keys(player.startingStats).length) {
+    const valid: Record<string, number> = {};
+    for (const [statId, value] of Object.entries(player.startingStats)) {
+      if (!game.content.stats.has(statId) || !Number.isFinite(value)) continue;
+      valid[statId] = Math.min(100, Math.max(0, Math.round(value)));
+    }
+    if (Object.keys(valid).length) game.emit('stats.set', { who, values: valid });
+  }
+  if (player.sandbox && typeof player.startingMoney === 'number' && Number.isFinite(player.startingMoney) && player.startingMoney >= 0) {
+    game.emit('stats.set', { who, values: { [MONEY]: Math.min(1_000_000, Math.round(player.startingMoney)) } });
+  }
+  if (player.startingItems) {
+    for (const [itemId, qty] of Object.entries(player.startingItems)) {
+      if (!game.content.items.has(itemId) || !Number.isFinite(qty) || qty <= 0) continue;
+      game.give(who, itemId, Math.min(20, Math.round(qty)));
+    }
+  }
+  if (player.worn && Object.keys(player.worn).length) {
+    const clean: Record<string, string> = {};
+    for (const [slot, garmentId] of Object.entries(player.worn)) {
+      if (slot && garmentId) {
+        clean[slot] = garmentId;
+        if (game.content.items.has(garmentId) && !game.has(who, garmentId)) game.give(who, garmentId, 1);
+      }
+    }
+    if (Object.keys(clean).length) game.setFlag(who, 'worn', clean);
+  }
+  ensureStarterPocketDevice(game, who);
+}
+
+/** Update the live player's structured visualLook and optional appearance note via replay-safe engine flags. */
+export function setPlayerVisualLook(game: Game, visualLook: object, opts: { appearanceNote?: string; who?: Id } = {}): void {
+  const who = opts.who ?? game.player.id;
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(visualLook)) {
+    if (typeof k === 'string' && typeof v === 'string' && v.trim()) clean[k] = v.trim().slice(0, 48);
+  }
+  game.setFlag(who, 'visualLook', clean);
+  if (opts.appearanceNote !== undefined) {
+    game.setFlag(who, 'appearanceNote', opts.appearanceNote.trim().slice(0, 200));
+  }
 }
 
 /** Looks a player can pick (T-702). Keys are stored; the text is how strangers see you. */
@@ -255,6 +432,16 @@ export function moodWord(mood: number): string {
 export function consume(game: Game, who: Id, item: ItemDef): void {
   if (item.effects?.stats) game.addStats(who, item.effects.stats);
   if (item.effects?.condition) game.addCondition(who, item.effects.condition.id, item.effects.condition.hours);
+  const id = item.id.toLowerCase();
+  const prof = itemNutrients(item.id, item);
+  const gi = itemGlycemicLoad(item.id, item);
+  if (Object.values(prof).some((v) => v !== 0) || gi.carbsGrams > 0) {
+    absorbNutrients(game, who, prof, {
+      sugary: /pastry|cake|donut|chocolate|honey|sugar/.test(id),
+      caffeinated: /coffee|espresso|latte/.test(id) || item.effects?.condition?.id === 'caffeinated',
+      carbsGrams: gi.carbsGrams,
+    });
+  }
 }
 
 export function canEnter(game: Game, who: Id, place: Place): boolean {
@@ -290,6 +477,8 @@ export interface TravelMode {
   available?(game: Game, who: Id, from: Place, to: Place, km: number): boolean | string;
   /** Charged when you set off. */
   cost?(game: Game, who: Id, km: number, minutes: number): number;
+  /** Optional estimated energy cost (positive number) for display in travel options. */
+  energyCost?(game: Game, who: Id, minutes: number): number;
   /** Effects while travelling, per step. */
   tick?(game: Game, who: Id, minutes: number): void;
   /** After arriving (move the vehicle along, roll for a fall...). */
@@ -304,6 +493,7 @@ export interface TravelData {
   km: number;
   minutes: number;
   cost: number;
+  energy?: number;
   reason: string | null;
   closed: boolean;
   opening?: string;
@@ -323,11 +513,18 @@ export const routineSpot = (c: Character, t: number) => routineAt(c, t);
 
 // ---- the mod ----------------------------------------------------------------------------------
 
-/** Cook a meal from a bag of groceries (the cook action and the usual evening); returns the roll for its text. */
+/** Cook a meal from a classic bag of groceries (fallback when no specific ingredients are stocked); returns the roll. */
+
 function cook(g: Game, who: Id): number {
   const skill = g.stat(who, 'skill.cooking');
   const roll = g.rng.next() * 40 + skill;
-  g.give(who, 'groceries', -1);
+  const me = g.char(who);
+  const pantryId = me.homeId && me.location === me.homeId ? homeContainerId(me.homeId, 'pantry') : undefined;
+  if (pantryId && containerItemCount(g, pantryId, 'groceries') > 0) {
+    g.emit('storage.adjust', { container: pantryId, item: 'groceries', delta: -1 });
+  } else {
+    g.give(who, 'groceries', -1);
+  }
   g.addStats(who, { 'need.food': 55, 'need.fun': roll > 50 ? 8 : 3, 'skill.cooking': Math.max(0.5, 3 - skill / 40) });
   if (roll > 45) g.addCondition(who, 'full', 4);
   return roll;
@@ -341,8 +538,13 @@ function evening(ctx: ActionCtx): void {
   const me = ctx.actor.id;
   const did: string[] = [];
   const kitchen = ctx.place.tags.includes('kitchen') && !broken(ctx, 'kitchen');
-  if (kitchen && g.stat(me, 'need.food') < 75 && g.has(me, 'groceries') > 0) {
-    cook(g, me);
+  const eveningPlan = kitchen && g.stat(me, 'need.food') < 75 ? planSmartAutoCook(g, me) : null;
+  if (eveningPlan) {
+    if (eveningPlan.recipe) {
+      executeCookRecipe(g, me, eveningPlan.recipe, undefined, eveningPlan.kind === 'freestyle' ? 'freestyle' : 'auto', { skipAdvance: true });
+    } else {
+      cook(g, me);
+    }
     did.push('cook');
   } else if (g.stat(me, 'need.food') < 60) {
     const food = Object.keys(ctx.actor.inventory)
@@ -420,7 +622,40 @@ export const coreLife: ModDefinition = {
       ],
     });
     api.defineRegistry<ImpressionDef>('impressions').add(HYGIENE_IMPRESSION);
+    api.registry<ImpressionDef>('impressions').add({
+      id: 'equipment',
+      apply(game, who, context) {
+        let sum = 0;
+        for (const d of ownedEquipment(game, who)) sum += d.effects?.impressionBonus?.[context] ?? 0;
+        return sum;
+      },
+    });
     api.defineRegistry<BackgroundDef>('backgrounds');
+    api.defineRegistry<EquipmentDef>('equipment');
+    api.defineRegistry<ShopDef>('shops');
+    api.defineRegistry<ShoppingPresetDef>('shopping-presets');
+    api.defineRegistry<CharacterPresetDef>('character-presets');
+    api.defineRegistry<import('@lifesim/engine').CurrencyDef>('currencies');
+    api.defineRegistry<import('@lifesim/engine').LoreEntry>('lore');
+    api.defineRegistry<import('@lifesim/engine').WorldRulesDef>('world-rules');
+    api.event<{ entry: import('@lifesim/engine').LoreEntry }>({
+      id: 'lore.add',
+      reduce(world, d) {
+        const prev = ((world.flags.lore as unknown as import('@lifesim/engine').LoreEntry[] | undefined) ?? []).filter((l) => l.id !== d.entry.id);
+        prev.unshift(structuredClone({ ...d.entry, t: d.entry.t ?? world.time }));
+        world.flags.lore = prev.slice(0, 80) as unknown as Json;
+      },
+      describe: (d) => `Lore recorded: ${d.entry.title}`,
+    });
+    registerCoreEquipment(api);
+    registerCorePocketDevices(api);
+
+    api.event<{ who: Id; bio: string }>({
+      id: 'character.bio.set',
+      reduce(world, d) {
+        world.characters[d.who]!.bio = d.bio;
+      },
+    });
     api.defineRegistry<import('@lifesim/engine').LayoutPreset>('layout-presets');
     api.event<{ who: Id; appearance: Record<string, string> }>({
       id: 'appearance.set',
@@ -448,7 +683,6 @@ export const coreLife: ModDefinition = {
         describe: (v) => needWord(n.id, v),
       });
     api.stat({ id: MONEY, label: 'Money', kind: 'resource', initial: 0, format: 'money' });
-    api.stat({ id: 'attribute.intelligence', label: 'Intelligence', kind: 'attribute', min: 0, max: 100, initial: 50, format: 'number' });
     api.stat({
       id: 'skill.cooking',
       label: 'Cooking',
@@ -471,11 +705,96 @@ export const coreLife: ModDefinition = {
     });
     api.derived({ id: MOOD, label: 'Mood', format: 'percent', compute: computeMood, describe: moodWord });
 
-    api.condition({ id: 'well-rested', label: 'Well rested', description: 'A full night of sleep.', tone: 'good', mood: 8 });
-    api.condition({ id: 'caffeinated', label: 'Caffeinated', description: 'Tiredness creeps up more slowly.', tone: 'good', mood: 3 });
-    api.condition({ id: 'tipsy', label: 'Tipsy', description: 'Warm, loose and a little louder than usual.', tone: 'neutral', mood: 6 });
-    api.condition({ id: 'full', label: 'Satisfied', description: 'A proper meal.', tone: 'good', mood: 4 });
-    api.condition({ id: 'endorphins', label: 'Endorphins', description: 'That post-workout glow.', tone: 'good', mood: 7 });
+    registerCharacterStates(api);
+    registerCookingSystem(api);
+    registerRoomSystem(api);
+    registerFoodHealthSystem(api);
+    registerChronicHealthSystem(api);
+    registerClinicalHealthSystem(api);
+    registerMedicalSimSystem(api);
+    registerMindBodyIdentitySystem(api);
+    registerNpcPhysiologySystem(api);
+    registerWorldCalendarSystem(api);
+    registerStoryDirectorSystem(api);
+    registerBodyConditioningSystem(api);
+    registerBodySchemaSystem(api);
+    registerSkillTreeSystem(api);
+    registerTrainingSystem(api);
+    registerExerciseSystem(api);
+    registerNavigationSystem(api);
+
+    // ---- Physical carry, pockets, and modular storage events ----
+    api.condition({
+      id: 'encumbered',
+      label: 'Weighed Down',
+      description: 'Your pockets and hands are overloaded — walking and biking drain extra energy.',
+      tone: 'bad',
+      category: 'physical',
+      mood: -3,
+      drains: { 'need.energy': 1.15 },
+      remedyHint: 'Stash spare items in your Home Closet, Pantry, Stash, or a parked vehicle trunk (Me → Carry & Storage).',
+      remedyTags: ['need.energy'],
+    });
+
+    api.event<{ container: string; item: Id; delta: number }>({
+      id: 'storage.adjust',
+      reduce(world, d) {
+        const all = { ...((world.flags.containers as Record<string, Record<string, number>> | undefined) ?? {}) };
+        const bucket = { ...(all[d.container] ?? {}) };
+        const next = (bucket[d.item] ?? 0) + d.delta;
+        if (next <= 0) delete bucket[d.item];
+        else bucket[d.item] = next;
+        if (Object.keys(bucket).length) all[d.container] = bucket;
+        else delete all[d.container];
+        world.flags.containers = all;
+      },
+      describe: () => null,
+    });
+
+    api.event<{ who: Id; from: string; to: string; item: Id; qty: number }>({
+      id: 'storage.transfer',
+      reduce(world, d) {
+        const take = (cid: string) => {
+          if (cid === 'person') {
+            const c = world.characters[d.who];
+            if (!c) return;
+            const n = (c.inventory[d.item] ?? 0) - d.qty;
+            if (n <= 0) delete c.inventory[d.item];
+            else c.inventory[d.item] = n;
+          } else {
+            const all = { ...((world.flags.containers as Record<string, Record<string, number>> | undefined) ?? {}) };
+            const bucket = { ...(all[cid] ?? {}) };
+            const n = (bucket[d.item] ?? 0) - d.qty;
+            if (n <= 0) delete bucket[d.item];
+            else bucket[d.item] = n;
+            if (Object.keys(bucket).length) all[cid] = bucket;
+            else delete all[cid];
+            world.flags.containers = all;
+          }
+        };
+        const put = (cid: string) => {
+          if (cid === 'person') {
+            const c = world.characters[d.who];
+            if (!c) return;
+            c.inventory[d.item] = (c.inventory[d.item] ?? 0) + d.qty;
+          } else {
+            const all = { ...((world.flags.containers as Record<string, Record<string, number>> | undefined) ?? {}) };
+            const bucket = { ...(all[cid] ?? {}) };
+            bucket[d.item] = (bucket[d.item] ?? 0) + d.qty;
+            all[cid] = bucket;
+            world.flags.containers = all;
+          }
+        };
+        take(d.from);
+        put(d.to);
+      },
+      describe: () => null,
+    });
+
+    api.on('item.add', (ev, game) => {
+      const who = (ev.data as { who?: Id } | undefined)?.who;
+      if (who && who === game.world.playerId) syncEncumbrance(game, who);
+    });
 
     // ---- systems ----
 
@@ -781,12 +1100,58 @@ export const coreLife: ModDefinition = {
           'need.fun': (3 * m) / 60,
           'need.social': (1.6 * m) / 60,
         });
+        const ins = chronicHealthOf(ctx.game, ctx.actor.id).insomnia;
+        if (!ctx.game.char(ctx.actor.id).flags.sleepDisrupted && ((ins?.flare ?? 0) >= 55 || ctx.game.hasCondition(ctx.actor.id, 'insomnia-wired'))) {
+          ctx.game.setFlag(ctx.actor.id, 'sleepDisrupted', true);
+        }
       },
       perform(ctx) {
+        const bedTarget = preferredSpotForAction(ctx.place, 'core-life.sleep');
+        if (bedTarget) enterSpot(ctx.game, ctx.place.id, bedTarget.room.id, bedTarget.spot.id);
         const slept = Number(ctx.variant?.data ?? 60);
-        if (slept >= 6 * 60) ctx.game.addCondition(ctx.actor.id, 'well-rested', 10);
-        // B-007: the waking line depends on when you wake ("Morning light" at 21:00 read wrong).
         const g = ctx.game;
+        const who = ctx.actor.id;
+        const vNow = vitalsOf(g, who);
+        const chronic = { ...chronicHealthOf(g, who) };
+        const insomniaFlaring = (chronic.insomnia?.flare ?? 0) >= 55 || g.hasCondition(who, 'insomnia-wired') || !!g.char(who).flags.sleepDisrupted;
+        if (g.char(who).flags.sleepDisrupted) g.setFlag(who, 'sleepDisrupted', false);
+
+        if (slept >= 6 * 60) {
+          recordSleepSession(g, who, slept / 60);
+          // Overnight recovery clears muscle soreness, resets cortisol, boosts immunity, and eases chronic flares
+          if (g.hasCondition(who, 'muscle-soreness')) g.removeCondition(who, 'muscle-soreness');
+          recoverBodyZones(g, who, insomniaFlaring ? 35 : 65);
+          const melBoost = vNow.hormones.melatonin >= 55 ? 6 : 0;
+          const cortisolDrop = insomniaFlaring ? 6 : 16 + melBoost;
+          g.emit('vitals.update', {
+            who,
+            vitals: {
+              ...vNow,
+              hormones: {
+                ...vNow.hormones,
+                cortisol: Math.max(0, Math.round(vNow.hormones.cortisol - cortisolDrop)),
+                immunity: Math.min(100, Math.round(vNow.hormones.immunity + (insomniaFlaring ? 2 : 6))),
+              },
+            } as unknown as Json,
+          });
+          let cChanged = false;
+          for (const [cid, st] of Object.entries(chronic)) {
+            if (st && st.flare > 0) {
+              const drop = cid === 'insomnia' ? 14 : 18;
+              chronic[cid] = { ...st, flare: Math.max(0, Math.round(st.flare - drop)) };
+              cChanged = true;
+            }
+          }
+          if (cChanged) g.emit('chronic.update', { who, map: chronic as unknown as Json });
+
+          if (insomniaFlaring) {
+            g.addStats(who, { 'need.energy': -12 });
+            g.narrate('Restless, broken sleep — insomnia kept your mind buzzing. Evening melatonin or a calm wind-down would help.', 'warn');
+            return;
+          }
+          g.addCondition(who, 'well-rested', 10);
+        }
+        // B-007: the waking line depends on when you wake ("Morning light" at 21:00 read wrong).
         const key = slept >= 6 * 60 ? 'core-life.slept' : 'core-life.napped';
         const timed = `${key}.${partOfDay(g.world.time)}`;
         g.narrate(g.text(g.content.texts.has(timed) ? timed : key));
@@ -845,6 +1210,8 @@ export const coreLife: ModDefinition = {
       urgency: (ctx) => pressing(ctx.game, ctx.actor.id, 'need.hygiene', 40),
       minutes: 20,
       perform(ctx) {
+        const bathTarget = preferredSpotForAction(ctx.place, 'core-life.shower');
+        if (bathTarget) enterSpot(ctx.game, ctx.place.id, bathTarget.room.id, bathTarget.spot.id);
         shower(ctx.game, ctx.actor.id);
         ctx.game.narrate(ctx.game.text('core-life.showered'));
       },
@@ -866,7 +1233,7 @@ export const coreLife: ModDefinition = {
       variants: (ctx) =>
         Object.keys(ctx.actor.inventory)
           .map((id) => ctx.game.content.items.get(id))
-          .filter((it): it is ItemDef => !!it && it.tags.includes('food'))
+          .filter((it): it is ItemDef => !!it && it.tags.includes('food') && (!it.tags.includes('ingredient') || it.tags.includes('snack')))
           .map((it) => ({ key: it.id, label: `Eat ${it.label.toLowerCase()} (${ctx.actor.inventory[it.id]})` })),
       available(ctx) {
         const item = ctx.game.content.items.require(ctx.variant!.key);
@@ -879,7 +1246,12 @@ export const coreLife: ModDefinition = {
       minutes: (ctx) => ctx.game.content.items.get(ctx.variant?.key ?? '')?.minutes ?? 10,
       perform(ctx) {
         const item = ctx.game.content.items.require(ctx.variant!.key);
+        const fresh = freshnessOf(ctx.game, 'person', item.id);
         ctx.game.give(ctx.actor.id, item.id, -1);
+        if (fresh.state === 'spoiled') {
+          triggerSpoiledFoodReaction(ctx.game, ctx.actor.id, item.label);
+          return;
+        }
         consume(ctx.game, ctx.actor.id, item);
         // Several ways to say it (T-1803): a week of the same snack doesn't read the same.
         ctx.game.narrate(say(ctx.game, 'core-life.eat.item', { item: item.label.toLowerCase() }, { who: ctx.actor.id, at: ctx.place.id }));
@@ -888,18 +1260,33 @@ export const coreLife: ModDefinition = {
 
     api.action({
       id: 'core-life.cook',
-      benefits: () => ({ 'need.food': 55 }),
-      label: 'Cook a meal',
+      benefits: (ctx) => ({ 'need.food': planSmartAutoCook(ctx.game, ctx.actor.id)?.foodGain ?? 55 }),
+      label: (ctx) => planSmartAutoCook(ctx.game, ctx.actor.id)?.label ?? 'Cook a meal',
       category: 'Needs',
       priority: 20,
-      note: 'Uses one bag of groceries',
-      description: 'Uses one bag of groceries. Better with practice.',
+      note: (ctx) => planSmartAutoCook(ctx.game, ctx.actor.id)?.note ?? 'Uses ingredients or groceries',
+      description: 'Automatically picks and cooks the best meal from your ingredients or groceries, based on time of day and Cooking skill.',
       visible: (ctx) => ctx.place.tags.includes('kitchen') && ctx.place.owner === ctx.actor.id,
-      available: (ctx) => broken(ctx, 'kitchen') ?? (ctx.game.has(ctx.actor.id, 'groceries') < 1 ? 'You need groceries.' : true),
+      available(ctx) {
+        const brk = broken(ctx, 'kitchen');
+        if (brk) return brk;
+        if (planSmartAutoCook(ctx.game, ctx.actor.id)) return true;
+        if (dirtyDishesAt(ctx.game, ctx.place.id) >= MAX_SINK_DISHES) return 'The kitchen sink is full — wash up first.';
+        return 'You need ingredients or groceries.';
+      },
       urgency: (ctx) => pressing(ctx.game, ctx.actor.id, 'need.food', 50),
-      minutes: 45,
+      minutes: (ctx) => planSmartAutoCook(ctx.game, ctx.actor.id)?.minutes ?? 45,
       perform(ctx) {
         const g = ctx.game;
+        const kTarget = preferredSpotForAction(ctx.place, 'core-life.cook');
+        if (kTarget) enterSpot(g, ctx.place.id, kTarget.room.id, kTarget.spot.id);
+        const plan = planSmartAutoCook(g, ctx.actor.id);
+        if (plan?.recipe) {
+          executeCookRecipe(g, ctx.actor.id, plan.recipe, undefined, plan.kind === 'freestyle' ? 'freestyle' : 'auto', {
+            skipAdvance: true,
+          });
+          return;
+        }
         const roll = cook(g, ctx.actor.id);
         g.narrate(g.text(roll > 70 ? 'core-life.cook.great' : roll > 35 ? 'core-life.cook.ok' : 'core-life.cook.bad'));
       },
@@ -1013,6 +1400,8 @@ export const coreLife: ModDefinition = {
       minutes: 60,
       tick: (ctx, m) => ctx.game.addStats(ctx.actor.id, { 'need.fun': (9 * m) / 60 }),
       perform(ctx) {
+        const tvTarget = preferredSpotForAction(ctx.place, 'core-life.tv');
+        if (tvTarget) enterSpot(ctx.game, ctx.place.id, tvTarget.room.id, tvTarget.spot.id);
         ctx.game.narrate(say(ctx.game, 'core-life.tv', {}, { who: ctx.actor.id, at: ctx.place.id }));
       },
     });
@@ -1078,12 +1467,14 @@ export const coreLife: ModDefinition = {
     api.action({
       id: 'core-life.workout',
       label: 'Work out',
-      category: 'Leisure',
-      description: 'Day pass €6. Builds fitness; makes you sweaty.',
+      category: 'Fitness',
+      note: (ctx) => (hasActiveMembership(ctx.game, ctx.actor.id, 'gym') ? 'Free (Member)' : '€6 day pass'),
+      description: 'Builds fitness & strength discipline XP; free with a Gym or All-Access membership.',
       visible: (ctx) => ctx.place.tags.includes('gym'),
       available(ctx) {
         if (!ctx.game.isOpen(ctx.place)) return 'Closed.';
-        if (ctx.game.stat(ctx.actor.id, MONEY) < 6) return "You can't afford a day pass.";
+        const member = hasActiveMembership(ctx.game, ctx.actor.id, 'gym');
+        if (!member && ctx.game.stat(ctx.actor.id, MONEY) < 6) return "You can't afford a day pass.";
         if (ctx.game.stat(ctx.actor.id, 'need.energy') < 20) return 'Too tired.';
         return true;
       },
@@ -1095,10 +1486,47 @@ export const coreLife: ModDefinition = {
           'need.fun': (6 * m) / 60,
           'skill.fitness': (Math.max(0.5, 2.5 - ctx.game.stat(ctx.actor.id, 'skill.fitness') / 50) * m) / 60,
         }),
-      start: (ctx) => pay(ctx.game, ctx.actor.id, -6, { with: ctx.place.name, category: 'going out', note: 'Gym' }),
+      start(ctx) {
+        if (!hasActiveMembership(ctx.game, ctx.actor.id, 'gym')) {
+          pay(ctx.game, ctx.actor.id, -6, { with: ctx.place.name, category: 'going out', note: 'Gym' });
+        }
+      },
       perform(ctx) {
-        ctx.game.addCondition(ctx.actor.id, 'endorphins', 3);
-        ctx.game.narrate(ctx.game.text('core-life.workout'));
+        const g = ctx.game;
+        const who = ctx.actor.id;
+        g.addCondition(who, 'endorphins', 3);
+        absorbNutrients(g, who, { hydration: -14, protein: -8 }, { carbsGrams: 0 });
+        const vNow = vitalsOf(g, who);
+        g.emit('vitals.update', {
+          who,
+          vitals: {
+            ...vNow,
+            hormones: {
+              ...vNow.hormones,
+              serotonin: Math.min(100, Math.round(vNow.hormones.serotonin + 6)),
+              cortisol: Math.max(0, Math.round(vNow.hormones.cortisol - 6)),
+            },
+            diabetes: {
+              ...vNow.diabetes,
+              prevGlucoseMgDl: vNow.diabetes.glucoseMgDl,
+              glucoseMgDl: Math.max(66, Math.round(vNow.diabetes.glucoseMgDl - 18)),
+            },
+          } as unknown as Json,
+        });
+        const tst = trainingStateOf(g, who);
+        const cur = tst.disciplines.strength ?? { xp: 0, rankIndex: 0, sessions: 0, sparringCount: 0 };
+        g.emit('training.update', {
+          who,
+          state: {
+            ...tst,
+            totalSessions: tst.totalSessions + 1,
+            disciplines: {
+              ...tst.disciplines,
+              strength: { ...cur, xp: Math.min(1200, cur.xp + 18), sessions: cur.sessions + 1, lastTrainedAt: g.world.time },
+            },
+          } as unknown as Json,
+        });
+        g.narrate(g.text('core-life.workout'));
       },
     });
     api.text('core-life.workout', [
@@ -1157,6 +1585,10 @@ export const coreLife: ModDefinition = {
       visible: (ctx) => ctx.place.tags.some((t) => t.startsWith('shop:')),
       variants(ctx) {
         const cats = ctx.place.tags.filter((t) => t.startsWith('shop:')).map((t) => `sold:${t.slice(5)}`);
+        const bulkyCar = parkedBulkyVehicle(ctx.game, ctx.actor.id, ctx.place.id);
+        const homePlace = ctx.actor.homeId ? ctx.game.world.places[ctx.actor.homeId] : undefined;
+        const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
+        const sandbox = !!ctx.actor.flags.sandbox;
         return ctx.game.content.items
           .all()
           .filter((it) => it.price !== undefined && it.tags.some((t) => cats.includes(t)))
@@ -1165,22 +1597,39 @@ export const coreLife: ModDefinition = {
               ctx.game.content.stats.has('bank.cash') && (ctx.game.stat(ctx.actor.id, 'bank.cash') > 0 || ctx.place.tags.includes('cash-only'))
                 ? ['card', 'cash']
                 : ['card'];
+            const isBulky = itemPhysical(it).size === 'bulky';
+            const logistics = isBulky
+              ? bulkyCar
+                ? ` · Loads into your ${bulkyCar.label} trunk (free)`
+                : canDeliver
+                  ? ` · Home delivery (${sandbox ? 'free' : `+${money(BULKY_DELIVERY_FEE)}`})`
+                  : ' · Requires a car trunk or home address'
+              : '';
             return tenders.map((tender) => ({
               key: tender === 'cash' ? 'cash:' + it.id : it.id,
               label: `${it.tags.includes('served') ? 'Order' : 'Buy'} ${it.label.toLowerCase()} (${money(it.price!)})${tenders.length > 1 ? ` · ${tender}` : ''}`,
               category: it.tags.includes('served') ? 'Order' : 'Shop',
-              description: it.description,
+              description: `${it.description ?? ''}${logistics}`.trim(),
             }));
           });
       },
       available(ctx) {
         const { item, account } = checkout(ctx);
         if (!ctx.game.isOpen(ctx.place)) return 'Closed.';
-        if (ctx.game.has(ctx.actor.id, item.id) >= carryLimit(item)) return "You can't carry any more.";
+        const isBulky = itemPhysical(item).size === 'bulky';
+        const bulkyCar = isBulky ? parkedBulkyVehicle(ctx.game, ctx.actor.id, ctx.place.id) : undefined;
+        const homePlace = ctx.actor.homeId ? ctx.game.world.places[ctx.actor.homeId] : undefined;
+        const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
+        const deliveryFee = isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox ? BULKY_DELIVERY_FEE : 0;
+        const totalCost = item.price! + deliveryFee;
+
+        const storedAtHome = isBulky && ctx.actor.homeId ? containerItemCount(ctx.game, homeContainerId(ctx.actor.homeId, 'general'), item.id) : 0;
+        if (ctx.game.has(ctx.actor.id, item.id) + storedAtHome >= carryLimit(item)) return "You can't carry any more.";
+        if (isBulky && !bulkyCar && !canDeliver) return 'Too bulky to carry — you need a parked car or a flat for delivery.';
         if (account === MONEY && ctx.game.content.stats.has('bank.cash') && ctx.place.tags.includes('cash-only'))
           return 'This place takes cash only.';
-        if (account !== MONEY && ctx.game.stat(ctx.actor.id, account) < item.price!) return 'You need more cash in hand.';
-        if (ctx.game.stat(ctx.actor.id, account) < item.price!) return "You can't afford it.";
+        if (account !== MONEY && ctx.game.stat(ctx.actor.id, account) < totalCost) return 'You need more cash in hand.';
+        if (ctx.game.stat(ctx.actor.id, account) < totalCost) return "You can't afford it.";
         return true;
       },
       minutes: (ctx) => {
@@ -1201,14 +1650,61 @@ export const coreLife: ModDefinition = {
       perform(ctx) {
         const g = ctx.game;
         const { item, account } = checkout(ctx);
-        moveMoney(g, ctx.actor.id, { [account]: -item.price! }, { with: ctx.place.name, category: spendCategory(item), note: item.label });
+        const isBulky = itemPhysical(item).size === 'bulky';
+        const bulkyCar = isBulky ? parkedBulkyVehicle(g, ctx.actor.id, ctx.place.id) : undefined;
+        const homePlace = ctx.actor.homeId ? g.world.places[ctx.actor.homeId] : undefined;
+        const canDeliver = !!homePlace && !homePlace.tags.includes('dorm');
+        const deliveryFee = isBulky && !bulkyCar && canDeliver && !ctx.actor.flags.sandbox ? BULKY_DELIVERY_FEE : 0;
+        moveMoney(
+          g,
+          ctx.actor.id,
+          { [account]: -(item.price! + deliveryFee) },
+          { with: ctx.place.name, category: spendCategory(item), note: deliveryFee ? `${item.label} + delivery` : item.label },
+        );
         if (item.tags.includes('served')) {
           consume(g, ctx.actor.id, item);
           g.narrate(g.content.texts.has(`served.${item.id}`) ? g.text(`served.${item.id}`) : `You have the ${item.label.toLowerCase()}.`);
+        } else if (isBulky && bulkyCar) {
+          g.emit('storage.adjust', { container: bulkyCar.containerId, item: item.id, delta: 1 });
+          g.narrate(`You buy ${item.label.toLowerCase()} and load it into your ${bulkyCar.label.toLowerCase()} trunk.`, 'info');
+        } else if (isBulky && canDeliver && ctx.actor.homeId) {
+          g.emit('storage.adjust', { container: homeContainerId(ctx.actor.homeId, 'general'), item: item.id, delta: 1 });
+          g.narrate(
+            `You buy ${item.label.toLowerCase()} with local delivery${deliveryFee ? ` (${money(deliveryFee)})` : ''} — it will be waiting at home.`,
+            'info',
+          );
         } else {
           g.give(ctx.actor.id, item.id, 1);
           g.narrate(`You buy ${item.label.toLowerCase()}.`, 'info');
         }
+      },
+    });
+
+    // Sell back owned equipment at a matching shop (or via the Equipment panel).
+    api.action({
+      id: 'core-life.sell-equipment',
+      label: 'Sell equipment',
+      category: 'Shop',
+      listed: false,
+      visible: (ctx) => !!ctx.actor.isPlayer && ownedEquipment(ctx.game, ctx.actor.id).length > 0,
+      variants(ctx) {
+        return ownedEquipment(ctx.game, ctx.actor.id).map((d) => {
+          const refund = Math.round(d.price * (d.resaleRatio ?? 0.5));
+          return { key: d.id, label: `Sell ${d.label.toLowerCase()} (+${money(refund)})`, description: d.description };
+        });
+      },
+      available(ctx) {
+        const d = equipmentDefs(ctx.game)?.get(ctx.variant!.key);
+        if (!d || !ctx.game.has(ctx.actor.id, d.id)) return "You don't own that.";
+        return true;
+      },
+      minutes: 5,
+      perform(ctx) {
+        const d = equipmentDefs(ctx.game)!.require(ctx.variant!.key);
+        const refund = Math.round(d.price * (d.resaleRatio ?? 0.5));
+        ctx.game.give(ctx.actor.id, d.id, -1);
+        pay(ctx.game, ctx.actor.id, refund, { with: ctx.place.name, category: 'sales', note: `Sold ${d.label}` });
+        ctx.game.narrate(`You sell your ${d.label.toLowerCase()} for ${money(refund)}.`, 'info');
       },
     });
 
@@ -1220,8 +1716,14 @@ export const coreLife: ModDefinition = {
       label: 'Walk',
       order: 0,
       exposed: true,
-      minutes: (km) => walkMinutes(km),
-      tick: (game, who, m) => game.addStats(who, { 'skill.fitness': (0.3 * m) / 60, 'need.energy': (-1 * m) / 60 }),
+      minutes: (km, game, who) =>
+        round5(walkMinutes(km) * carrySummary(game, who).speedMultiplier * bodyConditioningPerks(game, who).travelSpeedMult),
+      energyCost: (game, who, m) => Math.round((travelEnergyRate(game, who, 6, true) * bodyConditioningPerks(game, who).travelEnergyMult * m) / 60),
+      tick: (game, who, m) =>
+        game.addStats(who, {
+          'skill.fitness': (0.5 * m) / 60,
+          'need.energy': (-travelEnergyRate(game, who, 6, true) * bodyConditioningPerks(game, who).travelEnergyMult * m) / 60,
+        }),
     });
     modes.add({
       id: 'bus',
@@ -1229,6 +1731,8 @@ export const coreLife: ModDefinition = {
       order: 40,
       minutes: (km) => busMinutes(km),
       cost: () => BUS_FARE,
+      energyCost: (_game, _who, m) => Math.round((1 * m) / 60),
+      tick: (game, who, m) => game.addStats(who, { 'need.energy': (-1 * m) / 60 }),
       available(game, _who, _from, _to, km) {
         if (km <= 1.2) return false;
         const m = minuteOfDay(game.world.time);
@@ -1254,6 +1758,7 @@ export const coreLife: ModDefinition = {
             if (ok === false) continue;
             const minutes = mode.minutes(km, g, ctx.actor.id);
             const cost = Math.round((mode.cost?.(g, ctx.actor.id, km, minutes) ?? 0) * 100) / 100;
+            const energy = Math.max(0, Math.round(mode.energyCost?.(g, ctx.actor.id, minutes) ?? 0));
             const closed = p.hours && !g.isOpen(p, g.world.time + minutes);
             const opens = closed ? nextOpening(p.hours, g.world.time + minutes) : undefined;
             const data: TravelData = {
@@ -1264,6 +1769,7 @@ export const coreLife: ModDefinition = {
               km,
               minutes,
               cost,
+              ...(energy > 0 ? { energy } : {}),
               reason: typeof ok === 'string' ? ok : null,
               closed: !!closed,
             };
@@ -1271,7 +1777,7 @@ export const coreLife: ModDefinition = {
               key: `${mode.id}:${p.id}`,
               label: `${mode.verb ?? mode.label} to ${p.name}`,
               category: 'Travel',
-              description: `${mode.label}, ${fmtDuration(minutes)}${cost ? `, ${money(cost)}` : ''}${closed ? ', closed on arrival' : ''}`,
+              description: `${mode.label}, ${fmtDuration(minutes)}${cost ? `, ${money(cost)}` : ''}${energy > 0 ? `, −${energy} energy` : ''}${closed ? ', closed on arrival' : ''}`,
               data: data as unknown as Json,
             });
           }

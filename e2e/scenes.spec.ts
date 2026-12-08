@@ -50,8 +50,8 @@ test('a picture of each place in the art bible style, kept with the saves; draw 
   await expect(picture(page)).toHaveAttribute('src', shown!);
   expect(comfy.jobs).toHaveLength(2);
 
-  // The Game tab says where pictures come from and which art bible is used.
-  await openView(page, 'settings');
+  // The AI & Mods tab says where pictures come from and which art bible is used.
+  await openView(page, 'ai');
   await expect(page.getByText('Art bible: Linden City’s.')).toBeVisible();
   await expect(page.getByText(/From ComfyUI at http:\/\/127\.0\.0\.1:8188, with fake-xl\.safetensors\./)).toBeVisible();
 });

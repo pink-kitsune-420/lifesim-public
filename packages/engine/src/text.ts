@@ -1,3 +1,5 @@
+import { BUILTIN_CURRENCIES, DEFAULT_CURRENCY, type CurrencyDef } from './catalog';
+import type { Content } from './content';
 import type { Pronouns } from './types';
 
 /** Replace {key} placeholders; unknown keys stay as written so mistakes are visible. */
@@ -32,9 +34,41 @@ export function pronounVars(p: Pronouns): Record<string, string> {
   };
 }
 
+let activeCurrencyDef: CurrencyDef = DEFAULT_CURRENCY;
+
+export function setActiveCurrency(currency: CurrencyDef | undefined): void {
+  activeCurrencyDef = currency ?? DEFAULT_CURRENCY;
+}
+
+export function getActiveCurrency(): CurrencyDef {
+  return activeCurrencyDef;
+}
+
+/** Resolve the effective CurrencyDef from a Content registry + optional player override id. */
+export function resolveCurrency(content?: Pick<Content, 'customRegistry'>, overrideId?: string | null): CurrencyDef {
+  const registered = (content?.customRegistry<CurrencyDef>('currencies')?.all() ?? []) as CurrencyDef[];
+  const all = [...registered, ...BUILTIN_CURRENCIES.filter((b) => !registered.some((r) => r.id === b.id))];
+  if (overrideId && overrideId !== 'world') {
+    const pick = all.find((c) => c.id === overrideId);
+    if (pick) return pick;
+  }
+  return registered[0] ?? DEFAULT_CURRENCY;
+}
+
+/** Format a canonical monetary amount according to a CurrencyDef (or the active runtime currency). */
+export function formatMoney(amount: number, currency: CurrencyDef = activeCurrencyDef): string {
+  const scale = currency.exchangeScale ?? 1;
+  const decimals = currency.decimals ?? 2;
+  const scaled = amount * scale;
+  const sign = scaled < 0 ? '−' : '';
+  const abs = Math.abs(scaled);
+  const fixed = decimals > 0 ? abs.toFixed(decimals) : Math.round(abs).toString();
+  const sep = currency.space ? ' ' : '';
+  return currency.position === 'suffix' ? `${sign}${fixed}${sep}${currency.symbol}` : `${sign}${currency.symbol}${sep}${fixed}`;
+}
+
 export function money(amount: number): string {
-  const sign = amount < 0 ? '−' : '';
-  return `${sign}€${Math.abs(amount).toFixed(2)}`;
+  return formatMoney(amount, activeCurrencyDef);
 }
 
 /** How long a shown line counts as recent (minutes): written-line pickers avoid repeating it (T-1002). */

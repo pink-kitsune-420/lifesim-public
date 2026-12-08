@@ -32,11 +32,11 @@ test('travel restores its parent row and settings follows browser history', asyn
   expect(await sheet.locator('.panel-body').evaluate((e) => e.scrollTop)).toBeCloseTo(parentTop, 0);
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   await page.locator('button.pause').click();
-  await page.locator('[data-section=settings]').click();
+  await page.locator('.mobile-tabs [data-section="director"]').click();
   await page.locator('.screen').evaluate((e) => (e.scrollTop = e.scrollHeight));
   await expect(page.locator('.pause .head .back')).toBeInViewport({ ratio: 1 });
   await page.goBack();
-  await expect(page.locator('.apps')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'General & Display' })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('dialog', { name: /paused$/ })).toHaveCount(0);
   await expect(page.locator('.place-name')).toHaveText('Your flat');

@@ -1,4 +1,17 @@
-import { activeStory, storylets, indoorPainting, painting, sceneMoment, worldOf } from '@lifesim/bundled';
+import {
+  activeStory,
+  assetStore,
+  characterPortraitSvg,
+  currentRoomOf,
+  indoorPainting,
+  painting,
+  roomSubjectKey,
+  roomsOfPlace,
+  sceneMoment,
+  storylets,
+  visualSpecFromCharacter,
+  worldOf,
+} from '@lifesim/bundled';
 import type { Backdrop, Game } from '@lifesim/engine';
 import { eventFallback } from './event-art';
 import { session } from './session.svelte';
@@ -29,6 +42,16 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
   const indoor =
     place.viewpoint === 'interior' ||
     (!place.viewpoint && ['home', 'library', 'cafe', 'pub', 'shop', 'clinic', 'office', 'hostel', 'gym', 'bank'].includes(place.kind));
+  const rooms = roomsOfPlace(place);
+  const activeRoom = rooms.length ? currentRoomOf(game, id) : undefined;
+  if (activeRoom) {
+    const generatedRoom = assetStore.get(roomSubjectKey(id, activeRoom.id));
+    if (generatedRoom) return { url: generatedRoom, dim: band === 'night' || band === 'evening', supplied: true };
+    const isEntryRoom = rooms[0]?.id === activeRoom.id;
+    const hostedRoom = isEntryRoom ? image(gallery?.rooms?.[id]) : undefined;
+    if (hostedRoom) return { url: hostedRoom, dim: band === 'night' || band === 'evening' };
+    return { url: indoorPainting(activeRoom.kind, band, sky), note: custom?.note };
+  }
   const room = image(gallery?.rooms?.[id]);
   if (room) return { url: room, dim: band === 'night' || band === 'evening' };
   if (indoor) return { url: indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky), note: custom?.note };
@@ -41,9 +64,14 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
 export function previewAvatar(game: Game, id: string) {
   const person = game.world.characters[id];
   if (session.hidePictures || !person || person.age < 18) return;
+  if (typeof person.flags.customPortrait === 'string' && person.flags.customPortrait) return person.flags.customPortrait;
   const gallery = imagesFor(worldOf(game));
   const signature = JSON.stringify([person.descriptor, person.flags.appearance ?? null]);
-  return game.avatarOf(id) ?? (gallery?.appearances?.[id] && gallery.appearances[id] !== signature ? undefined : image(gallery?.people[id]));
+  return (
+    game.avatarOf(id) ??
+    (gallery?.appearances?.[id] && gallery.appearances[id] !== signature ? undefined : image(gallery?.people[id])) ??
+    characterPortraitSvg(visualSpecFromCharacter(person), person.id, person.name)
+  );
 }
 
 export function activityPicture(game: Game, key: string) {

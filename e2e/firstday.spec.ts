@@ -21,6 +21,12 @@ async function settle(page: Page) {
       const g = (globalThis as unknown as { lifesim: { session: { game: G } } }).lifesim.session.game;
       return !g.pending && !g.options().some((o) => o.auto && o.enabled);
     });
+    const stage = page.getByRole('dialog', { name: 'Interactive activity stage' });
+    if (await stage.isVisible()) {
+      await stage.getByRole('button', { name: 'Auto-Complete', exact: true }).click();
+      await expect(stage).toHaveCount(0);
+      continue;
+    }
     const talk = page.getByRole('dialog', { name: /^Talking with/ });
     if (await talk.count()) {
       await talk.getByRole('button', { name: 'Leave' }).click();
@@ -60,17 +66,15 @@ test('a first day, title to the next morning, through the new screen only (M14)'
   await doOption(page, /^Eat /);
   await settle(page);
 
-  // The pause screen's note says to set goals; it opens Goals.
-  await page.getByRole('button', { name: /\(pause screen\), 1 new/ }).click();
-  const pause = page.getByRole('dialog', { name: /, paused$/ });
-  await pause.getByRole('button', { name: /^Set yourself some goals/ }).click();
+  // Goals and Work in Me hub.
+  const pause = await openView(page, 'goals');
   await pause.getByRole('button', { name: /^Get a promotion/ }).click();
   await expect(pause.getByText(/Get a promotion/).first()).toBeVisible();
   await openView(page, 'jobs');
   await expect(pause.getByText('Work you could get')).toBeVisible();
   await expect(pause.getByText(/Barista · Bean & Bloom/)).toBeVisible();
   await closeView(page);
-  await expect(page.getByRole('button', { name: /\(pause screen\)$/ })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // Pin home before leaving it.
   const act = await openAct(page);

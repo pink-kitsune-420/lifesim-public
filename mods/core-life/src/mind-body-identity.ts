@@ -1,0 +1,654 @@
+// Modular Neurodivergence, Mental Wellbeing & Decoupled Gender Identity / Customizable Anatomy Engine.
+// - Decoupled Gender Identity (Cis, Trans, Nonbinary, Genderfluid, Agender, Intersex, Custom) + Pronoun Display
+// - Independently configurable Anatomy (Frame, Chest, Reproductive/Cycle, Voice, Facial Hair, Custom Note)
+// - Seamless sync with food-health.ts Natural Cycle & HRT (E2/T + anti-androgens + progesterone)
+// - Gender Euphoria (always available) & Comfort-Toggleable Dysphoria (`cfg.genderDysphoria`)
+// - Neurodivergent & Mental Wellbeing: Sensory Load, Social Battery, Executive Spoons,
+//   Special-Interest / Hyperfocus Flow strengths, Stimming/Decompression, Therapy/CBT & Low-Spoon Care.
+// 100% deterministic, event-sourced, replay-safe, and modular.
+
+import { type Game, type Id, type Json, type ModApi, type PlayerSpec } from '@lifesim/engine';
+import { setCycleMode, setDiabetesMode, vitalsOf, type CycleMode, type DiabetesMode } from './food-health';
+import { chronicHealthOf, toggleChronicCondition } from './health-conditions';
+import { pay } from './ledger';
+import { medicalConfigOf } from './medical-sim';
+
+// ============================================================================
+// 1. Decoupled Gender Identity & Customizable Anatomy
+// ============================================================================
+
+export type GenderIdentityId =
+  'cis-woman' | 'cis-man' | 'trans-woman' | 'trans-man' | 'nonbinary' | 'genderfluid' | 'agender' | 'intersex' | 'custom';
+
+export type BodyFrameTrait = 'feminine' | 'androgynous' | 'masculine' | 'custom';
+export type ChestTrait = 'flat' | 'subtle' | 'developed' | 'bound-compressed' | 'post-top-surgery';
+export type ReproductiveAnatomyTrait = 'ovarian-uterine' | 'testicular' | 'intersex-mixed' | 'none-custom';
+export type VoicePitchTrait = 'high' | 'mid-androgynous' | 'low';
+export type FacialHairTrait = 'none' | 'light' | 'full';
+
+export interface IdentityAnatomyProfile {
+  genderIdentity: GenderIdentityId;
+  customGenderLabel?: string;
+  /** Flexible pronoun display string (e.g. 'she/her', 'he/him', 'they/them', 'she/they', 'he/they', 'xe/xem'). */
+  pronounDisplay: string;
+  bodyFrame: BodyFrameTrait;
+  chestTrait: ChestTrait;
+  reproductiveAnatomy: ReproductiveAnatomyTrait;
+  /** Freely toggleable independently of gender identity or reproductive anatomy. */
+  menstruates: boolean;
+  voicePitch: VoicePitchTrait;
+  facialHair: FacialHairTrait;
+  anatomyNote?: string;
+  /** Optional dysphoria discomfort level (0..100); ignored completely when cfg.genderDysphoria is false. */
+  dysphoriaLevel: number;
+  euphoriaCount: number;
+  lastAffirmAt?: number;
+  /** Optional key/value extensions registered by external body/anatomy/fantasy/adult mods. */
+  customAnatomy?: Record<string, string | boolean>;
+}
+
+export interface AnatomyModField {
+  key: string;
+  label: string;
+  kind: 'select' | 'toggle' | 'text';
+  options?: { id: string; label: string }[];
+  defaultValue?: string | boolean;
+  hint?: string;
+}
+
+export interface AnatomyModExtension {
+  id: string;
+  label: string;
+  description?: string;
+  adultOnly?: boolean;
+  fields: AnatomyModField[];
+}
+
+const ANATOMY_EXTENSIONS = new Map<string, AnatomyModExtension>();
+
+/** Register an optional third-party anatomy / body-sim extension (core ships none; external or adult mods can plug in cleanly). */
+export function registerAnatomyExtension(ext: AnatomyModExtension): void {
+  if (!ext?.id) return;
+  ANATOMY_EXTENSIONS.set(ext.id, ext);
+}
+
+export function unregisterAnatomyExtension(id: string): boolean {
+  return ANATOMY_EXTENSIONS.delete(id);
+}
+
+export function anatomyExtensionsOf(opts?: { includeAdult?: boolean }): AnatomyModExtension[] {
+  const allowAdult = !!opts?.includeAdult;
+  return [...ANATOMY_EXTENSIONS.values()].filter((ext) => allowAdult || !ext.adultOnly);
+}
+
+export const GENDER_IDENTITY_OPTIONS: readonly { id: GenderIdentityId; label: string; short: string }[] = [
+  { id: 'cis-woman', label: 'Cisgender Woman', short: 'Cis Woman' },
+  { id: 'cis-man', label: 'Cisgender Man', short: 'Cis Man' },
+  { id: 'trans-woman', label: 'Transgender Woman', short: 'Trans Woman' },
+  { id: 'trans-man', label: 'Transgender Man', short: 'Trans Man' },
+  { id: 'nonbinary', label: 'Nonbinary', short: 'Nonbinary' },
+  { id: 'genderfluid', label: 'Genderfluid', short: 'Genderfluid' },
+  { id: 'agender', label: 'Agender', short: 'Agender' },
+  { id: 'intersex', label: 'Intersex', short: 'Intersex' },
+  { id: 'custom', label: 'Custom / Self-Described', short: 'Custom' },
+];
+
+export const PRONOUN_DISPLAY_PRESETS: readonly string[] = ['she/her', 'he/him', 'they/them', 'she/they', 'he/they', 'any pronouns'];
+
+export const BODY_FRAME_OPTIONS: readonly { id: BodyFrameTrait; label: string }[] = [
+  { id: 'feminine', label: 'Feminine frame' },
+  { id: 'androgynous', label: 'Androgynous frame' },
+  { id: 'masculine', label: 'Masculine frame' },
+  { id: 'custom', label: 'Custom frame' },
+];
+
+export const CHEST_TRAIT_OPTIONS: readonly { id: ChestTrait; label: string }[] = [
+  { id: 'flat', label: 'Flat chest' },
+  { id: 'subtle', label: 'Subtle chest' },
+  { id: 'developed', label: 'Developed chest' },
+  { id: 'bound-compressed', label: 'Wearing binder / compression' },
+  { id: 'post-top-surgery', label: 'Post top-surgery' },
+];
+
+export const REPRODUCTIVE_ANATOMY_OPTIONS: readonly { id: ReproductiveAnatomyTrait; label: string; hint: string }[] = [
+  { id: 'ovarian-uterine', label: 'Ovarian / Uterine', hint: 'Supports optional menstrual cycle & reproductive health tracking' },
+  { id: 'testicular', label: 'Testicular', hint: 'Standard androgen endocrine baseline' },
+  { id: 'intersex-mixed', label: 'Intersex / Varied', hint: 'Fully customizable cycle & hormone profile' },
+  { id: 'none-custom', label: 'Custom / Not Tracked', hint: 'Keep reproductive anatomy abstract or custom-noted' },
+];
+
+/** Default core UI options mapped onto `ReproductiveAnatomyTrait` for endocrine & cycle tracking. */
+export const ENDOCRINE_BASELINE_OPTIONS: readonly { id: ReproductiveAnatomyTrait; label: string; hint: string }[] = [
+  { id: 'ovarian-uterine', label: 'Estrogen / Cycle-capable baseline', hint: 'Supports optional 28-day cycle & basic endocrine tracking' },
+  { id: 'testicular', label: 'Androgen baseline', hint: 'Standard androgen endocrine baseline' },
+  { id: 'intersex-mixed', label: 'Varied / Intersex baseline', hint: 'Customizable cycle & hormone baseline' },
+  { id: 'none-custom', label: 'Abstract / Not tracked', hint: 'Keep endocrine baseline untracked in core simulation' },
+];
+
+export const VOICE_PITCH_OPTIONS: readonly { id: VoicePitchTrait; label: string }[] = [
+  { id: 'high', label: 'Higher pitch' },
+  { id: 'mid-androgynous', label: 'Mid / Androgynous' },
+  { id: 'low', label: 'Lower pitch' },
+];
+
+export const FACIAL_HAIR_OPTIONS: readonly { id: FacialHairTrait; label: string }[] = [
+  { id: 'none', label: 'Smooth / None' },
+  { id: 'light', label: 'Light / Stubble' },
+  { id: 'full', label: 'Full facial hair' },
+];
+
+const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v * 10) / 10));
+
+export function defaultIdentityAnatomyForPronouns(pronouns: 'she' | 'he' | 'they' = 'they'): IdentityAnatomyProfile {
+  if (pronouns === 'she') {
+    return {
+      genderIdentity: 'cis-woman',
+      pronounDisplay: 'she/her',
+      bodyFrame: 'feminine',
+      chestTrait: 'developed',
+      reproductiveAnatomy: 'ovarian-uterine',
+      menstruates: false,
+      voicePitch: 'high',
+      facialHair: 'none',
+      dysphoriaLevel: 0,
+      euphoriaCount: 0,
+    };
+  }
+  if (pronouns === 'he') {
+    return {
+      genderIdentity: 'cis-man',
+      pronounDisplay: 'he/him',
+      bodyFrame: 'masculine',
+      chestTrait: 'flat',
+      reproductiveAnatomy: 'testicular',
+      menstruates: false,
+      voicePitch: 'low',
+      facialHair: 'light',
+      dysphoriaLevel: 0,
+      euphoriaCount: 0,
+    };
+  }
+  return {
+    genderIdentity: 'nonbinary',
+    pronounDisplay: 'they/them',
+    bodyFrame: 'androgynous',
+    chestTrait: 'flat',
+    reproductiveAnatomy: 'none-custom',
+    menstruates: false,
+    voicePitch: 'mid-androgynous',
+    facialHair: 'none',
+    dysphoriaLevel: 0,
+    euphoriaCount: 0,
+  };
+}
+
+export function identityAnatomyOf(game: Game, who: Id): IdentityAnatomyProfile {
+  const c = game.world.characters[who];
+  const base = defaultIdentityAnatomyForPronouns(c?.pronouns ?? 'they');
+  const raw = c?.flags.identityAnatomy as unknown as Partial<IdentityAnatomyProfile> | undefined;
+  if (!raw) return base;
+  return {
+    ...base,
+    ...raw,
+    dysphoriaLevel: clamp(raw.dysphoriaLevel ?? 0),
+    euphoriaCount: raw.euphoriaCount ?? 0,
+  };
+}
+
+export function genderIdentityLabel(profile: IdentityAnatomyProfile): string {
+  if (profile.genderIdentity === 'custom' && profile.customGenderLabel?.trim()) {
+    return profile.customGenderLabel.trim();
+  }
+  return GENDER_IDENTITY_OPTIONS.find((o) => o.id === profile.genderIdentity)?.label ?? 'Nonbinary';
+}
+
+export function setIdentityAnatomy(
+  game: Game,
+  who: Id,
+  patch: Partial<IdentityAnatomyProfile>,
+  opts: { syncCycle?: boolean; silent?: boolean } = {},
+): IdentityAnatomyProfile {
+  const cur = identityAnatomyOf(game, who);
+  const next: IdentityAnatomyProfile = {
+    ...cur,
+    ...patch,
+    dysphoriaLevel: clamp(patch.dysphoriaLevel ?? cur.dysphoriaLevel),
+  };
+  game.emit('identity.anatomy.update', { who, profile: next as unknown as Json });
+
+  // Optionally keep food-health.ts natural menstrual cycle in sync when toggled
+  if (opts.syncCycle !== false && patch.menstruates !== undefined) {
+    const cfg = medicalConfigOf(game);
+    const curMode = vitalsOf(game, who).cycle.mode;
+    if (patch.menstruates && cfg.menstrualCycle && curMode === 'off') {
+      setCycleMode(game, who, 'natural');
+    } else if (!patch.menstruates && curMode === 'natural') {
+      setCycleMode(game, who, 'off');
+    }
+  }
+  return next;
+}
+
+export type AffirmationActionId = 'affirming-outfit' | 'voice-practice' | 'affirming-style' | 'peer-support' | 'binder-rest';
+
+export function practiceGenderAffirmation(game: Game, who: Id, kind: AffirmationActionId): { ok: boolean; message: string } {
+  const prof = identityAnatomyOf(game, who);
+  const minutes = kind === 'voice-practice' ? 15 : kind === 'peer-support' ? 20 : 10;
+  const labels: Record<AffirmationActionId, string> = {
+    'affirming-outfit': 'You put together an outfit that feels unmistakably like you — a warm wave of gender euphoria settles in.',
+    'voice-practice': 'You spend 15 quiet minutes on gentle voice resonance exercises — it feels natural and grounding.',
+    'affirming-style': 'You freshen up your hair and look in the mirror with a genuine smile — it really feels like you.',
+    'peer-support': 'You check in with supportive friends who see you clearly — feeling understood lifts a real weight.',
+    'binder-rest': 'You take a safe binder break, stretch your ribs and shoulders, and breathe deeply.',
+  };
+
+  setIdentityAnatomy(
+    game,
+    who,
+    {
+      dysphoriaLevel: clamp(prof.dysphoriaLevel - 38),
+      euphoriaCount: prof.euphoriaCount + 1,
+      lastAffirmAt: game.world.time,
+    },
+    { syncCycle: false },
+  );
+
+  // Gender Euphoria is ALWAYS available even if the user disables dysphoria triggers!
+  game.addCondition(who, 'gender-euphoria', 300);
+  game.addStats(who, { 'need.fun': 8, 'need.social': kind === 'peer-support' ? 12 : 4 });
+  if (kind === 'binder-rest') game.addStats(who, { 'need.energy': 6 });
+  game.advance(minutes);
+  const msg = labels[kind];
+  if (game.char(who).isPlayer) game.narrate(msg, 'good');
+  return { ok: true, message: msg };
+}
+
+// ============================================================================
+// 2. Neurodivergence & Mental Wellbeing (Sensory Load, Spoons, Flow & Therapy)
+// ============================================================================
+
+export interface MindWellbeingState {
+  /** Current sensory overload pressure (0 = calm, 100 = overwhelmed). */
+  sensoryLoad: number;
+  /** Social battery reserve (100 = fresh, 0 = socially drained). */
+  socialBattery: number;
+  /** Executive-function "spoons" reserve (100 = steady, 0 = tapped out). */
+  executiveSpoons: number;
+  /** Active special-interest or hyperfocus flow timestamp. */
+  flowKind?: 'special-interest' | 'hyperfocus';
+  flowUntil?: number;
+  therapySessions: number;
+  lastTherapyAt?: number;
+  lastDecompressAt?: number;
+}
+
+export const DEFAULT_MIND_STATE: MindWellbeingState = {
+  sensoryLoad: 18,
+  socialBattery: 78,
+  executiveSpoons: 76,
+  therapySessions: 0,
+};
+
+export function mindStateOf(game: Game, who: Id): MindWellbeingState {
+  const c = game.world.characters[who];
+  const raw = c?.flags.mindWellbeing as unknown as Partial<MindWellbeingState> | undefined;
+  if (!raw) return { ...DEFAULT_MIND_STATE };
+  return {
+    sensoryLoad: clamp(raw.sensoryLoad ?? DEFAULT_MIND_STATE.sensoryLoad),
+    socialBattery: clamp(raw.socialBattery ?? DEFAULT_MIND_STATE.socialBattery),
+    executiveSpoons: clamp(raw.executiveSpoons ?? DEFAULT_MIND_STATE.executiveSpoons),
+    flowKind: raw.flowKind,
+    flowUntil: raw.flowUntil,
+    therapySessions: raw.therapySessions ?? 0,
+    lastTherapyAt: raw.lastTherapyAt,
+    lastDecompressAt: raw.lastDecompressAt,
+  };
+}
+
+function saveMindState(game: Game, who: Id, next: MindWellbeingState): void {
+  game.emit('mind.wellbeing.update', { who, state: next as unknown as Json });
+}
+
+export interface MindWellbeingReport {
+  enabled: boolean;
+  sensoryEnabled: boolean;
+  state: MindWellbeingState;
+  /** Live venue sensory intensity estimate (0..100) based on venue noise & crowd size. */
+  venueSensoryScore: number;
+  venueSensoryLabel: string;
+  inFlow: boolean;
+  activeNeuroStrengths: string[];
+  activeMentalIds: string[];
+  dysphoriaVisible: boolean;
+  dysphoriaLevel: number;
+  hasEuphoria: boolean;
+}
+
+export function mindWellbeingReport(game: Game, who: Id): MindWellbeingReport {
+  const cfg = medicalConfigOf(game);
+  const st = mindStateOf(game, who);
+  const ch = chronicHealthOf(game, who);
+  const c = game.world.characters[who];
+  const place = c ? game.world.places[c.location] : undefined;
+  const crowd = c ? Object.values(game.world.characters).filter((o) => o.id !== who && o.location === c.location).length : 0;
+  const noisy = !!(place?.tags.includes('bar') || place?.tags.includes('club') || place?.tags.includes('shop') || place?.tags.includes('cafe'));
+  const calmHome = !!(place && (place.tags.includes('home') || place.tags.includes('park') || place.tags.includes('library')));
+  const venueSensoryScore = clamp((calmHome ? 12 : noisy ? 46 : 26) + crowd * 9 * cfg.sensoryLoadMult, 5, 100);
+  const venueSensoryLabel = venueSensoryScore >= 65 ? 'Loud & busy' : venueSensoryScore >= 38 ? 'Moderate buzz' : 'Calm & quiet';
+
+  const neuroIds = ['autism', 'adhd', 'anxiety', 'depression', 'social-anxiety', 'ocd', 'ptsd', 'bipolar'];
+  const activeMentalIds = neuroIds.filter((id) => !!ch[id]);
+
+  const activeNeuroStrengths: string[] = [];
+  if (ch.autism) activeNeuroStrengths.push('Autism: Special-Interest Deep Flow (+20% skill & creativity focus when sensory load is calm)');
+  if (ch.adhd) activeNeuroStrengths.push('ADHD: Creative Hyperfocus Bursts & rapid ideation when engaged');
+  if (ch.anxiety || ch['social-anxiety']) activeNeuroStrengths.push('High perceptiveness & thoughtful preparation when grounded');
+
+  const prof = identityAnatomyOf(game, who);
+  return {
+    enabled: cfg.mentalHealthAndNeuro,
+    sensoryEnabled: cfg.mentalHealthAndNeuro && cfg.sensoryAndExecutiveLoad,
+    state: st,
+    venueSensoryScore,
+    venueSensoryLabel,
+    inFlow: !!(st.flowUntil && st.flowUntil > game.world.time),
+    activeNeuroStrengths,
+    activeMentalIds,
+    dysphoriaVisible: cfg.genderDysphoria && prof.dysphoriaLevel >= 15,
+    dysphoriaLevel: cfg.genderDysphoria ? prof.dysphoriaLevel : 0,
+    hasEuphoria: game.hasCondition(who, 'gender-euphoria'),
+  };
+}
+
+export type DecompressionMethod = 'headphones' | 'stimming' | 'quiet-room' | 'weighted-rest';
+
+/** Authentic neurodivergent sensory decompression & stimming toolkit. */
+export function useSensoryDecompression(game: Game, who: Id, method: DecompressionMethod = 'stimming'): { ok: boolean; message: string } {
+  const st = mindStateOf(game, who);
+  const drops: Record<DecompressionMethod, { sensory: number; social: number; spoons: number; mins: number; line: string }> = {
+    headphones: {
+      sensory: 34,
+      social: 10,
+      spoons: 14,
+      mins: 10,
+      line: 'You slip on noise-cancelling headphones and let the background hum fade into soft silence.',
+    },
+    stimming: {
+      sensory: 30,
+      social: 12,
+      spoons: 16,
+      mins: 10,
+      line: 'You take a few unhurried minutes to stim freely and regulate your nervous system — everything feels sharper and steadier.',
+    },
+    'quiet-room': {
+      sensory: 44,
+      social: 24,
+      spoons: 22,
+      mins: 20,
+      line: 'You step into a dim, quiet space away from chatter — your sensory load drops and your social battery recharges.',
+    },
+    'weighted-rest': {
+      sensory: 42,
+      social: 18,
+      spoons: 24,
+      mins: 25,
+      line: 'Deep pressure under a weighted blanket settles your pulse and restores your executive spoons.',
+    },
+  };
+  const spec = drops[method];
+  saveMindState(game, who, {
+    ...st,
+    sensoryLoad: clamp(st.sensoryLoad - spec.sensory),
+    socialBattery: clamp(st.socialBattery + spec.social),
+    executiveSpoons: clamp(st.executiveSpoons + spec.spoons),
+    lastDecompressAt: game.world.time,
+  });
+
+  // Also ease active sensory/anxiety/autism/ptsd chronic flares gently
+  const ch = { ...chronicHealthOf(game, who) };
+  let chChanged = false;
+  for (const cid of ['autism', 'anxiety', 'social-anxiety', 'ptsd', 'ocd']) {
+    if (ch[cid]) {
+      ch[cid] = { ...ch[cid]!, flare: clamp(ch[cid]!.flare - 28) };
+      chChanged = true;
+    }
+  }
+  if (chChanged) game.emit('chronic.update', { who, map: ch as unknown as Json });
+
+  game.addStats(who, { 'need.energy': 6, 'need.fun': 6 });
+  game.advance(spec.mins);
+  if (game.char(who).isPlayer) game.narrate(spec.line, 'good');
+  return { ok: true, message: spec.line };
+}
+
+/** Authentic neurodivergent strength: enter Special-Interest Deep Flow (Autism) or Hyperfocus Burst (ADHD). */
+export function channelFocusFlow(
+  game: Game,
+  who: Id,
+  kind: 'special-interest' | 'hyperfocus' = 'special-interest',
+): { ok: boolean; message: string } {
+  const cfg = medicalConfigOf(game);
+  if (!cfg.mentalHealthAndNeuro || !cfg.sensoryAndExecutiveLoad) {
+    return { ok: false, message: 'Sensory & Executive Flow mechanics are currently toggled off in Rules & AI.' };
+  }
+  const st = mindStateOf(game, who);
+  if (st.sensoryLoad >= 82) {
+    return { ok: false, message: 'Sensory load is too high right now — decompress for a few minutes first.' };
+  }
+  const until = game.world.time + 180;
+  saveMindState(game, who, {
+    ...st,
+    flowKind: kind,
+    flowUntil: until,
+    executiveSpoons: clamp(st.executiveSpoons + 18),
+  });
+  game.addCondition(who, 'neuro-flow', 180);
+  game.addStats(who, { 'need.fun': 12 });
+  game.advance(10);
+  const msg =
+    kind === 'special-interest'
+      ? 'You lock into Special-Interest Deep Flow — time disappears in the best way (+20% learning & creativity focus for 3h).'
+      : 'An ADHD Hyperfocus Burst kicks in — ideas snap together fast (+20% learning & creativity focus for 3h).';
+  if (game.char(who).isPlayer) game.narrate(msg, 'good');
+  return { ok: true, message: msg };
+}
+
+/** Attend Counseling / CBT / Affirming Therapy (clinic €35 or community peer support €0). */
+export function attendTherapySession(
+  game: Game,
+  who: Id,
+  opts: { fee?: number; style?: 'cbt' | 'affirming' | 'community' } = {},
+): { ok: boolean; message: string } {
+  const style = opts.style ?? 'cbt';
+  const fee = opts.fee ?? (style === 'community' ? 0 : 35);
+  if (fee > 0 && game.stat(who, 'money') < fee) {
+    return { ok: false, message: `Need €${fee} for a therapy session (Community Peer Support is free).` };
+  }
+  if (fee > 0) {
+    pay(game, who, -fee, {
+      with: 'Mental Health & Counseling',
+      category: 'health',
+      note: style === 'affirming' ? 'Affirming therapy' : 'CBT session',
+    });
+  }
+  const st = mindStateOf(game, who);
+  saveMindState(game, who, {
+    ...st,
+    sensoryLoad: clamp(st.sensoryLoad - 22),
+    socialBattery: clamp(st.socialBattery + 14),
+    executiveSpoons: clamp(st.executiveSpoons + 28),
+    therapySessions: st.therapySessions + 1,
+    lastTherapyAt: game.world.time,
+  });
+
+  // Calm all active mental/neurodivergent chronic conditions cleanly
+  const ch = { ...chronicHealthOf(game, who) };
+  let changed = false;
+  for (const cid of ['autism', 'adhd', 'anxiety', 'depression', 'social-anxiety', 'ocd', 'ptsd', 'bipolar']) {
+    if (ch[cid]) {
+      ch[cid] = { ...ch[cid]!, flare: clamp(ch[cid]!.flare - 42), lastDailyAt: game.world.time };
+      changed = true;
+    }
+  }
+  if (changed) game.emit('chronic.update', { who, map: ch as unknown as Json });
+
+  if (style === 'affirming') {
+    const prof = identityAnatomyOf(game, who);
+    setIdentityAnatomy(game, who, { dysphoriaLevel: clamp(prof.dysphoriaLevel - 35) }, { syncCycle: false });
+    game.addCondition(who, 'gender-euphoria', 240);
+  }
+  game.addCondition(who, 'grounded-mind', 360);
+  game.addStats(who, { 'need.fun': 10, 'need.social': 10 });
+  game.advance(45);
+  const msg =
+    style === 'community'
+      ? 'You spend 45 minutes in a welcoming peer support group — feeling understood restores your spoons and eases mental pressure.'
+      : style === 'affirming'
+        ? `Your affirming counseling session (€${fee}) leaves you feeling grounded, seen, and steadier.`
+        : `Your CBT & counseling session (€${fee}) untangles the week's stress and leaves you with fresh coping tools.`;
+  if (game.char(who).isPlayer) game.narrate(msg, 'good');
+  return { ok: true, message: msg };
+}
+
+/** Zero-guilt low-spoon self-care reset designed for Depression, Burnout, and tough ADHD mornings. */
+export function gentleLowSpoonCare(game: Game, who: Id): { ok: boolean; message: string } {
+  const st = mindStateOf(game, who);
+  saveMindState(game, who, {
+    ...st,
+    sensoryLoad: clamp(st.sensoryLoad - 18),
+    executiveSpoons: clamp(st.executiveSpoons + 24),
+  });
+  const ch = { ...chronicHealthOf(game, who) };
+  if (ch.depression) {
+    ch.depression = { ...ch.depression, flare: clamp(ch.depression.flare - 30) };
+    game.emit('chronic.update', { who, map: ch as unknown as Json });
+  }
+  game.addStats(who, { 'need.energy': 10, 'need.fun': 10, 'need.hygiene': 8 });
+  game.advance(15);
+  const msg = 'You take one gentle, low-friction step — fresh water, a stretch by the window, zero pressure. Your spoons tick back up.';
+  if (game.char(who).isPlayer) game.narrate(msg, 'good');
+  return { ok: true, message: msg };
+}
+
+// ============================================================================
+// 3. Apply Starting Identity, Anatomy & Health Profile from Character Creation
+// ============================================================================
+
+export function applyStartingIdentityAndHealth(game: Game, who: Id, spec: PlayerSpec): void {
+  const raw = spec.identityAnatomy as
+    (Partial<IdentityAnatomyProfile> & { startingCycleMode?: CycleMode; startingDiabetesMode?: DiabetesMode }) | undefined;
+  if (raw) {
+    const { startingCycleMode, startingDiabetesMode, ...profilePatch } = raw;
+    setIdentityAnatomy(game, who, profilePatch, { syncCycle: !startingCycleMode });
+    if (startingCycleMode && startingCycleMode !== 'off') {
+      setCycleMode(game, who, startingCycleMode);
+    }
+    if (startingDiabetesMode && startingDiabetesMode !== 'none') {
+      setDiabetesMode(game, who, startingDiabetesMode);
+    }
+  }
+  if (Array.isArray(spec.startingConditions)) {
+    for (const condId of spec.startingConditions) {
+      if (typeof condId === 'string' && condId.trim()) {
+        toggleChronicCondition(game, who, condId, true);
+      }
+    }
+  }
+}
+
+export function registerMindBodyIdentitySystem(api: ModApi): void {
+  api.event<{ who: Id; profile: Json }>({
+    id: 'identity.anatomy.update',
+    reduce(world, d) {
+      const c = world.characters[d.who];
+      if (c) c.flags.identityAnatomy = structuredClone(d.profile);
+    },
+    describe: () => null,
+  });
+
+  api.event<{ who: Id; state: Json }>({
+    id: 'mind.wellbeing.update',
+    reduce(world, d) {
+      const c = world.characters[d.who];
+      if (c) c.flags.mindWellbeing = structuredClone(d.state);
+    },
+    describe: () => null,
+  });
+
+  // Positive, authentic conditions for neurodivergent flow, therapy grounding, and gender euphoria
+  api.condition({
+    id: 'neuro-flow',
+    label: 'Deep Flow',
+    description: 'Locked into special-interest or hyperfocus flow — learning and creativity click effortlessly.',
+    tone: 'good',
+    category: 'mood',
+    mood: 8,
+    gains: { 'attribute.intelligence': 1.2, 'attribute.creativity': 1.25, 'skill.computing': 1.2, 'skill.cooking': 1.15 },
+    remedyHint: 'Enjoy the momentum, and remember water and a quiet rest afterward.',
+  });
+
+  api.condition({
+    id: 'grounded-mind',
+    label: 'Grounded & Supported',
+    description: 'Steady perspective and fresh coping tools after counseling or peer support.',
+    tone: 'good',
+    category: 'mood',
+    mood: 7,
+    gains: { 'attribute.composure': 1.2 },
+    drains: { 'need.fun': 0.85 },
+    remedyHint: 'Sustained by therapy, journaling, and healthy boundaries.',
+  });
+
+  api.condition({
+    id: 'gender-euphoria',
+    label: 'Gender Euphoria',
+    description: 'Feeling deeply comfortable and affirmed in your own skin.',
+    tone: 'good',
+    category: 'mood',
+    mood: 10,
+    gains: { 'attribute.presence': 1.2, 'attribute.composure': 1.15 },
+    impressions: { social: 0.05, date: 0.05 },
+    remedyHint: 'Nurtured by affirming style, supportive people, and self-expression.',
+  });
+
+  // Gentle 3-hourly sensory & spoon drift ONLY when the player has an active neurodivergent/mental condition
+  // (zero-event fast path when none are enabled so 60-day saves stay ultra-fast!).
+  api.system({
+    id: 'core-life.mind-sensory-tick',
+    every: 180,
+    run(game) {
+      const cfg = medicalConfigOf(game);
+      if (!cfg.mentalHealthAndNeuro || !cfg.sensoryAndExecutiveLoad) return;
+      const me = game.player;
+      const ch = chronicHealthOf(game, me.id);
+      const hasNeuro = !!(ch.autism || ch.adhd || ch.anxiety || ch.depression || ch['social-anxiety'] || ch.ocd || ch.ptsd || ch.bipolar);
+      if (!hasNeuro) return;
+
+      const rep = mindWellbeingReport(game, me.id);
+      const st = rep.state;
+      const noisyVenue = rep.venueSensoryScore >= 55;
+      const calmVenue = rep.venueSensoryScore <= 22;
+
+      const sensoryDelta = noisyVenue ? (ch.autism ? 14 : 8) * cfg.sensoryLoadMult : calmVenue ? -14 * cfg.recoverySpeedMult : -3;
+      const socialDelta = noisyVenue ? -(ch.autism || ch['social-anxiety'] ? 12 : 6) : calmVenue ? 10 : 0;
+      const spoonDelta = game.stat(me.id, 'need.energy') < 30 ? -10 : calmVenue ? 8 : -2;
+
+      const nextSensory = clamp(st.sensoryLoad + sensoryDelta);
+      const nextSocial = clamp(st.socialBattery + socialDelta);
+      const nextSpoons = clamp(st.executiveSpoons + spoonDelta);
+
+      if (
+        Math.abs(nextSensory - st.sensoryLoad) >= 2 ||
+        Math.abs(nextSocial - st.socialBattery) >= 2 ||
+        Math.abs(nextSpoons - st.executiveSpoons) >= 2
+      ) {
+        saveMindState(game, me.id, {
+          ...st,
+          sensoryLoad: nextSensory,
+          socialBattery: nextSocial,
+          executiveSpoons: nextSpoons,
+        });
+      }
+    },
+  });
+}

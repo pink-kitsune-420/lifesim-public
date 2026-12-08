@@ -1,9 +1,38 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import {
+    MINIGAME_CATEGORIES,
+    editionAddonsOf,
+    isEditionAddonEnabled,
+    onEditionChange,
+    setEditionAddonEnabled,
+    type EditionAddon,
+  } from '@lifesim/bundled';
+  import { foley } from '../lib/foley';
   import { session } from '../lib/session.svelte';
   import { applyDisplay, loadDisplay, saveDisplay, type Display } from '../lib/display';
+  import MinigameCustomizer from './MinigameCustomizer.svelte';
 
   // T-1802: text size, contrast and motion, for every game in this browser; a change shows at once.
   let d = $state<Display>(loadDisplay());
+  let mgOpen = $state(false);
+  let addonTick = $state(0);
+  let pendingConfirmId = $state<string | null>(null);
+  const offEdition = onEditionChange(() => addonTick++);
+  const addons = $derived.by(() => {
+    addonTick;
+    return editionAddonsOf().map((addon: EditionAddon) => ({ addon, enabled: isEditionAddonEnabled(addon.id) }));
+  });
+  let soundMuted = $state(foley.muted);
+  const offFoley = foley.subscribe(() => (soundMuted = foley.muted));
+  onDestroy(() => {
+    offFoley();
+    offEdition();
+  });
+  const currencies = $derived.by(() => {
+    session.version;
+    return session.availableCurrencies();
+  });
   function set<K extends keyof Display>(k: K, v: Display[K]) {
     d = { ...d, [k]: v };
     saveDisplay(d);
@@ -12,6 +41,15 @@
 </script>
 
 <div class="display">
+  <label>
+    <span>Currency</span>
+    <select value={session.currencyOverride} onchange={(e) => session.setCurrencyOverride(e.currentTarget.value)}>
+      <option value="world">World default</option>
+      {#each currencies as c (c.id)}
+        <option value={c.id}>{c.name} ({c.symbol})</option>
+      {/each}
+    </select>
+  </label>
   <label>
     <span>Artwork</span><select
       value={session.hidePictures ? 'hidden' : 'show'}
@@ -36,13 +74,139 @@
     </select>
   </label>
   <label>
+    <span>Sound effects</span>
+    <select value={soundMuted ? 'muted' : 'on'} onchange={(e) => foley.setMuted(e.currentTarget.value === 'muted')}>
+      <option value="on">On (cooking, sink &amp; workout foley)</option>
+      <option value="muted">Muted</option>
+    </select>
+  </label>
+  <label>
     <span>Motion</span>
     <select value={d.motion} onchange={(e) => set('motion', e.currentTarget.value as Display['motion'])}>
       <option value="system">As the device says</option>
       <option value="reduce">Reduced: no sliding or fading</option>
     </select>
   </label>
+  <label>
+    <span>Activity mode</span>
+    <select value={session.activityMode} onchange={(e) => session.setActivityMode(e.currentTarget.value as 'interactive' | 'auto' | 'ask')}>
+      <option value="interactive">Play Interactive Minigames (+Bonus)</option>
+      <option value="auto">Auto-Complete at Character Skill (1.0×)</option>
+      <option value="ask">Always Ask Before Starting</option>
+    </select>
+  </label>
+  <label>
+    <span>Dashboard detail</span>
+    <select value={session.detailView} onchange={(e) => session.setDetailView(e.currentTarget.value as 'simple' | 'detailed')}>
+      <option value="simple">Simple Overview (expandable anytime)</option>
+      <option value="detailed">Full Clinical &amp; Deep Sim View</option>
+    </select>
+  </label>
+  <label>
+    <span>Button density</span>
+    <select value={session.uiDensity} onchange={(e) => session.setUiDensity(e.currentTarget.value as 'compact' | 'comfortable')}>
+      <option value="compact">Compact (more controls visible)</option>
+      <option value="comfortable">Comfortable (larger targets)</option>
+    </select>
+  </label>
 </div>
+
+<details class="mg-prefs" bind:open={mgOpen}>
+  <summary>Minigame Rules &amp; Accessibility Assist</summary>
+  {#if mgOpen}
+    <div class="mg-assist">
+      <label class="mg-check">
+        <input type="checkbox" checked={session.minigameRelaxed} onchange={(e) => session.setMinigameRelaxed(e.currentTarget.checked)} />
+        <span><strong>Relaxed timing</strong> — 1.5× wider sweet spots &amp; gentler pace</span>
+      </label>
+      <label class="mg-check">
+        <input type="checkbox" checked={session.minigameCozy} onchange={(e) => session.setMinigameCozy(e.currentTarget.checked)} />
+        <span><strong>Cozy no-fail mode</strong> — misses never break streaks or reduce rewards</span>
+      </label>
+    </div>
+    <div class="mg-cat-grid">
+      {#each MINIGAME_CATEGORIES as cat (cat.id)}
+        <label class="mg-cat-row">
+          <span class="mg-cat-copy">
+            <strong>{cat.label}</strong>
+            <small>{cat.description}</small>
+          </span>
+          <select
+            value={session.minigameCategoryModes[cat.id] ?? 'default'}
+            onchange={(e) => session.setMinigameCategoryMode(cat.id, e.currentTarget.value as 'default' | 'interactive' | 'auto')}
+          >
+            <option value="default">Use default</option>
+            <option value="interactive">Play Interactive</option>
+            <option value="auto">Auto-Complete</option>
+          </select>
+        </label>
+      {/each}
+    </div>
+    <MinigameCustomizer />
+  {/if}
+</details>
+
+<section class="edition-card" aria-label="Extensions and Alternate Editions">
+  <div class="edition-head">
+    <div>
+      <strong>Add-ons &amp; Alternate Editions</strong>
+      <small>
+        {#if addons.length === 0}
+          Base Edition active. Optional community extensions and alternate editions can be loaded via external add-on packages (see Modding
+          documentation).
+        {:else}
+          {addons.filter((a) => a.enabled).length} of {addons.length} installed edition add-on(s) active in this browser profile.
+        {/if}
+      </small>
+    </div>
+  </div>
+  {#each addons as item (item.addon.id)}
+    <div class="ed-confirm">
+      <div class="edition-head">
+        <div>
+          <strong>{item.addon.label}</strong>
+          <small>{item.addon.description}</small>
+        </div>
+        {#if item.enabled}
+          <button
+            type="button"
+            class="ed-btn"
+            onclick={() => {
+              setEditionAddonEnabled(item.addon.id, false);
+              pendingConfirmId = null;
+            }}
+          >
+            Disable Add-on
+          </button>
+        {:else if !item.addon.ageGate}
+          <button type="button" class="ed-btn accent" onclick={() => setEditionAddonEnabled(item.addon.id, true)}> Enable Add-on </button>
+        {:else if pendingConfirmId !== item.addon.id}
+          <button type="button" class="ed-btn accent" onclick={() => (pendingConfirmId = item.addon.id)}>
+            Enable ({item.addon.ageGate}+)…
+          </button>
+        {/if}
+      </div>
+      {#if !item.enabled && item.addon.ageGate && pendingConfirmId === item.addon.id}
+        <p>
+          <strong>Confirmation ({item.addon.ageGate}+):</strong> This external add-on requires confirmation that you are {item.addon.ageGate}+.
+        </p>
+        <div class="ed-confirm-btns">
+          <button
+            type="button"
+            class="ed-btn accent"
+            onclick={() => {
+              setEditionAddonEnabled(item.addon.id, true);
+              pendingConfirmId = null;
+            }}
+          >
+            I confirm I am {item.addon.ageGate}+ — Enable {item.addon.label}
+          </button>
+          <button type="button" class="ed-btn" onclick={() => (pendingConfirmId = null)}>Cancel</button>
+        </div>
+      {/if}
+    </div>
+  {/each}
+</section>
 
 <style>
   .display {
@@ -50,6 +214,7 @@
     flex-wrap: wrap;
     gap: 0.75rem 1.25rem;
     margin: 0.5rem 0 0.75rem;
+    min-width: 0;
   }
   label {
     display: flex;
@@ -57,13 +222,145 @@
     gap: 0.25rem;
     font-size: var(--t-sm);
     color: var(--muted);
+    min-width: 0;
+    max-width: 100%;
   }
   select {
     min-height: 2.25rem;
+    max-width: 100%;
+    min-width: 0;
     padding: 0 0.5rem;
     background: var(--sunken);
     border: 1px solid var(--line);
     border-radius: var(--r-sm);
     color: var(--paper);
+  }
+  .mg-prefs {
+    margin: 0.4rem 0 0.85rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--sunken);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .mg-prefs summary {
+    cursor: pointer;
+    font-size: var(--t-sm);
+    font-weight: 700;
+    color: var(--paper);
+  }
+  .mg-assist {
+    display: grid;
+    gap: 0.45rem;
+    margin: 0.65rem 0;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .mg-check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: var(--t-xs);
+    color: var(--paper);
+  }
+  .mg-check input {
+    flex: none;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+  }
+  .mg-cat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+    gap: 0.5rem;
+  }
+  .mg-cat-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.4rem 0.55rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--raised);
+  }
+  .mg-cat-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .mg-cat-copy strong {
+    font-size: var(--t-xs);
+    color: var(--paper);
+  }
+  .mg-cat-copy small {
+    font-size: 0.7rem;
+    color: var(--muted);
+  }
+  .mg-cat-row select {
+    flex: none;
+    min-height: 2rem;
+    font-size: var(--t-xs);
+  }
+  .edition-card {
+    margin-top: 0.75rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    display: grid;
+    gap: 0.6rem;
+  }
+  .edition-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .edition-head strong {
+    display: block;
+    font-size: var(--t-sm);
+  }
+  .edition-head small {
+    display: block;
+    color: var(--muted);
+    font-size: var(--t-xs);
+    max-width: 38rem;
+  }
+  .ed-btn {
+    min-height: 2.15rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .ed-btn.accent {
+    border-color: var(--sodium);
+    color: var(--sodium);
+  }
+  .ed-confirm {
+    padding: 0.6rem 0.75rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--sodium);
+    background: var(--raised);
+    display: grid;
+    gap: 0.5rem;
+  }
+  .ed-confirm p {
+    margin: 0;
+    font-size: var(--t-xs);
+    line-height: 1.4;
+  }
+  .ed-confirm-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
   }
 </style>

@@ -31,7 +31,15 @@ import {
   wantText,
   type Stage,
 } from '@lifesim/mod-social';
-import { voiceOf } from '@lifesim/mod-core-life';
+import {
+  chronicHealthOf,
+  genderIdentityLabel,
+  hasCustomStoryDirector,
+  identityAnatomyOf,
+  medicalOverviewReport,
+  storyDirectorConfigOf,
+  voiceOf,
+} from '@lifesim/mod-core-life';
 
 export const DIRECTOR_PREFIX = `You are the voice of one character in a text life simulation. The game engine decides what happens; you only decide what your character says and how they say it.
 
@@ -189,12 +197,27 @@ export function buildSceneCard(game: Game, speakerId: Id, listenerId: Id, budget
   ];
   if (ambience) scene.push(`Right now: ${ambience}`);
   if (place.hours && !game.isOpen(place)) scene.push('It is closed at the moment.');
+  if (hasCustomStoryDirector(game)) {
+    const dir = storyDirectorConfigOf(game);
+    const notes = [`Story tone: ${dir.genre}.`];
+    if (dir.directorPrompt.trim()) notes.push(dir.directorPrompt.trim());
+    if (dir.pinnedThreads.length) notes.push(`Active themes: ${dir.pinnedThreads.join('; ')}.`);
+    if (dir.boundaries.avoidRomance) notes.push('Keep interactions strictly platonic.');
+    scene.push(notes.join(' '));
+  }
 
   const spot = routineAt(me, now);
   const doing = spot && spot.at === me.location ? spot : null;
   const traits = me.traits.map((t) => game.content.traits.get(t)).filter((t) => !!t);
   const mood = game.content.derived.get('mood');
-  const you = [`## You are ${me.name}`, `${me.age}, ${PRONOUNS[me.pronouns] ?? me.pronouns}.${me.bio ? ` ${me.bio}` : ''}`];
+  const mePronouns = me.flags.identityAnatomy ? identityAnatomyOf(game, me.id).pronounDisplay : (PRONOUNS[me.pronouns] ?? me.pronouns);
+  const you = [`## You are ${me.name}`, `${me.age}, ${mePronouns}.${me.bio ? ` ${me.bio}` : ''}`];
+  const meMed = medicalOverviewReport(game, me.id);
+  const meBodyNotes: string[] = [];
+  for (const inj of meMed.activeInjuries) meBodyNotes.push(`dealing with ${inj.def.label.toLowerCase()}`);
+  for (const ail of meMed.activeAilments) meBodyNotes.push(`recovering from ${ail.def.label.toLowerCase()}`);
+  if (chronicHealthOf(game, me.id).autism) meBodyNotes.push('you prefer calm, direct conversation and pace your sensory battery');
+  if (meBodyNotes.length) you.push(`How you feel physically/mentally: ${meBodyNotes.join('; ')}.`);
   if (traits.length)
     you.push(`Personality: ${traits.map((t) => `${t.label.toLowerCase()} (${t.description.replace(/\.$/, '').toLowerCase()})`).join('; ')}.`);
   const appt = me.flags.appointment as { place: string } | undefined;
@@ -224,10 +247,57 @@ export function buildSceneCard(game: Game, speakerId: Id, listenerId: Id, budget
   if (facts.length) you.push('About yourself (true; share only when it fits):', ...facts.map((f) => `- ${f.charAt(0).toUpperCase()}${f.slice(1)}.`));
 
   const listener = game.char(listenerId);
+  const listenerIdProf = listener.flags.identityAnatomy ? identityAnatomyOf(game, listener.id) : null;
+  const listenerPronouns = listenerIdProf ? listenerIdProf.pronounDisplay : (PRONOUNS[listener.pronouns] ?? listener.pronouns);
+  const listenerIdHint = listenerIdProf && game.axis(me.id, listener.id, AXES.familiarity) >= 25 ? ` (${genderIdentityLabel(listenerIdProf)})` : '';
   const them = [
     `## Talking to you: ${seenAs(game, me.id, listener.id)}`,
-    `${PRONOUNS[listener.pronouns] ?? listener.pronouns}. How you feel about them: ${relationWords(game, me.id, listener.id)}.`,
+    `${listenerPronouns}${listenerIdHint}. How you feel about them: ${relationWords(game, me.id, listener.id)}.`,
   ];
+  const listenerCues: string[] = [];
+  const wardrobeWorn = ((listener.flags.wardrobe as { worn?: Record<string, string> } | undefined)?.worn ??
+    (listener.flags.worn as Record<string, string> | undefined) ??
+    {}) as Record<string, string>;
+  const garmentReg = game.content.customRegistry<{ id: string; wear: string }>('garments');
+  if (garmentReg && Object.keys(wardrobeWorn).length) {
+    const pieces = Object.values(wardrobeWorn)
+      .map((id) => garmentReg.get(id)?.wear)
+      .filter((w): w is string => !!w)
+      .slice(0, 3);
+    if (pieces.length) listenerCues.push(`wearing ${pieces.join(', ')}`);
+  }
+  const eqReg = game.content.customRegistry<{ id: string; label: string; slot: string }>('equipment');
+  if (eqReg) {
+    const carried = eqReg
+      .all()
+      .filter((e) => (listener.inventory[e.id] ?? 0) > 0 && e.slot !== 'appliance' && e.slot !== 'device')
+      .map((e) => e.label.toLowerCase())
+      .slice(0, 2);
+    if (carried.length) listenerCues.push(`carrying a ${carried.join(' and ')}`);
+  }
+  const activeStates = Object.entries(listener.conditions)
+    .filter(([, until]) => until > now)
+    .map(([id]) => game.content.conditions.get(id)?.label.toLowerCase())
+    .filter((l): l is string => !!l)
+    .slice(0, 3);
+  if (activeStates.length) listenerCues.push(`currently looking ${activeStates.join(', ')}`);
+  const strongAttrs = game.content.stats
+    .all()
+    .filter((s) => s.kind === 'attribute' && !s.hidden && game.stat(listener.id, s.id) >= 66)
+    .map((s) => `${(s.describe?.(game.stat(listener.id, s.id)) ?? 'notable').toLowerCase()} ${s.label.toLowerCase()}`)
+    .slice(0, 2);
+  if (strongAttrs.length) listenerCues.push(`comes across with ${strongAttrs.join(' and ')}`);
+  if (typeof listener.flags.appearanceNote === 'string' && listener.flags.appearanceNote.trim()) {
+    listenerCues.push(listener.flags.appearanceNote.trim());
+  }
+  if (typeof listener.flags.voiceNote === 'string' && listener.flags.voiceNote.trim()) {
+    listenerCues.push(`speaks in a ${listener.flags.voiceNote.trim().toLowerCase()} way`);
+  }
+  const listenerMed = medicalOverviewReport(game, listener.id);
+  for (const inj of listenerMed.activeInjuries.slice(0, 1)) listenerCues.push(inj.def.visibleClue);
+  for (const ail of listenerMed.activeAilments.slice(0, 1)) listenerCues.push(ail.def.visibleClue);
+  if (chronicHealthOf(game, listener.id).autism) listenerCues.push('wearing comfortable noise-cancelling headphones');
+  if (listenerCues.length) them.push(`You notice: ${listenerCues.join('; ')}.`);
   // Where you two are (T-603): from the records, so the model plays the relationship, never decides it.
   const stage = STAGE_LINE[stageOf(game, me.id, listener.id)];
   if (stage) them.push(stage);

@@ -7,55 +7,66 @@ const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/screens/${name}-${test.info().project.name}.png`, animations: 'disabled' });
 
 type Step = (page: Page) => Locator;
-const pauseButton: Step = (p) => p.getByRole('button', { name: /\(pause screen\)/ });
-const tile =
+const meButton: Step = (p) => p.locator('[data-hub-btn="character"]');
+const deviceButton: Step = (p) => p.locator('[data-hub-btn="device"]');
+const settingsButton: Step = (p) => p.locator('[data-hub-btn="settings"]');
+const sectionBtn =
   (id: string): Step =>
   (p) =>
-    p.locator(`[data-section="${id}"]`);
+    p.locator(`[data-rail-section="${id}"]:visible, .mobile-tabs [data-section="${id}"]:visible`).first();
+const deviceApp =
+  (id: string): Step =>
+  (p) =>
+    p.locator(`dialog.device-backdrop [data-device-app="${id}"]`);
 const act: Step = (p) => p.getByRole('button', { name: 'All actions…', exact: true });
 const branch =
   (label: string): Step =>
   (p) =>
     p.getByRole('dialog', { name: 'What do you do?' }).getByRole('button', { name: new RegExp(`^${label}(?: |$)`) });
 const pause: Step = (p) => p.getByRole('dialog', { name: /, paused$/ });
+const phone: Step = (p) => p.locator('dialog.device-backdrop');
 const actPop: Step = (p) => p.getByRole('dialog', { name: 'What do you do?' });
 
 const FEATURES: { name: string; clicks: Step[]; shows: (page: Page) => Locator }[] = [
   { name: 'what matters now', clicks: [], shows: (p) => p.getByRole('list', { name: 'Now' }).getByRole('button').first() },
   { name: 'time, weather, mood and money', clicks: [], shows: (p) => p.getByRole('banner').getByText('Feeling') },
-  { name: "what's new", clicks: [pauseButton], shows: (p) => pause(p).getByRole('list', { name: "What's new" }) },
+  {
+    name: "what's new",
+    clicks: [deviceButton],
+    shows: (p) => phone(p).getByRole('region', { name: 'Today at a glance' }),
+  },
   {
     name: 'needs, feelings, skills, things you carry',
-    clicks: [pauseButton, tile('me')],
+    clicks: [meButton],
     shows: (p) => pause(p).getByRole('region', { name: 'You', exact: true }),
   },
-  { name: 'goals', clicks: [pauseButton, tile('goals')], shows: (p) => pause(p).getByText(/Pick up to 3 long-term goals/) },
+  { name: 'goals', clicks: [meButton, sectionBtn('goals')], shows: (p) => pause(p).getByText(/Pick up to 3 long-term goals/) },
   {
     name: 'people you know and messages',
-    clicks: [pauseButton, tile('people')],
+    clicks: [deviceButton, deviceApp('messages')],
     shows: (p) =>
-      pause(p)
-        .getByText(/Messages|You don't know anyone yet/)
+      phone(p)
+        .getByText(/Messages|Conversations|You haven't messaged/)
         .first(),
   },
   {
     name: 'journal',
-    clicks: [pauseButton, tile('journal')],
+    clicks: [meButton, sectionBtn('journal')],
     shows: (p) =>
       pause(p)
-        .getByText(/What you'll remember|Diary/)
+        .getByText(/What you'll remember|Diary|Memories/)
         .first(),
   },
   {
     name: 'money and rent',
-    clicks: [pauseButton, tile('money')],
+    clicks: [meButton, sectionBtn('money')],
     shows: (p) =>
       pause(p)
         .getByText(/due Monday 09:00/)
         .first(),
   },
-  { name: 'your job and work you could get', clicks: [pauseButton, tile('jobs')], shows: (p) => pause(p).getByText('Work you could get') },
-  { name: 'saves, settings and mods', clicks: [pauseButton, tile('settings')], shows: (p) => pause(p).getByRole('button', { name: 'Save a copy' }) },
+  { name: 'your job and work you could get', clicks: [meButton, sectionBtn('jobs')], shows: (p) => pause(p).getByText('Work you could get') },
+  { name: 'saves, settings and mods', clicks: [settingsButton], shows: (p) => pause(p).getByRole('button', { name: 'Save a copy' }) },
   { name: 'everything you can do, searched', clicks: [act], shows: (p) => actPop(p).getByRole('searchbox', { name: 'What do you do?' }) },
   { name: 'places to go', clicks: [act, branch('Go')], shows: (p) => actPop(p).getByRole('button', { name: /^Old Town Where you are/ }) },
   { name: 'what this place offers, and not yet', clicks: [act], shows: (p) => actPop(p).getByRole('button', { name: /^Not yet/ }) },
@@ -118,6 +129,8 @@ test('every feature within two clicks of the main screen (T-1406)', async ({ pag
     if (f.name === "what's new") await shot(page, 'm14-pause');
     if (f.name === 'money and rent') await shot(page, 'm14-pause-money');
     // Back to the scene.
+    const devClose = phone(page).locator('.dev-close-btn');
+    if (await devClose.count()) await devClose.click();
     const talk = page.getByRole('dialog', { name: /Talking with/ });
     if (await talk.count()) await talk.getByRole('button', { name: 'Leave' }).click();
     for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');

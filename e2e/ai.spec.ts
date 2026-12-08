@@ -7,7 +7,7 @@ test('AI status: connected, then a dead endpoint explains itself', async ({ page
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await page.getByRole('button', { name: 'Start a new life' }).click();
-  await openView(page, 'settings');
+  await openView(page, 'ai');
   const panel = page.locator('[data-panel="ai.status"]');
   await expect(panel).toContainText('Connected to fake-9b.');
 

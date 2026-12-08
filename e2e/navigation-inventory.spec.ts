@@ -69,17 +69,15 @@ for (const world of ['Linden City', 'Harrow Bay']) {
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: /\(pause screen\)/ }).click();
     const hub = page.getByRole('dialog', { name: /paused$/ });
-    const tiles = await hub.locator('[data-section]').evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.section!));
+    const navButtons = hub.locator('.hub-rail [data-rail-section]:visible, .mobile-tabs [data-section]:visible');
+    const tiles = await navButtons.evaluateAll((els) =>
+      els.map((el) => (el as HTMLElement).dataset.railSection || (el as HTMLElement).dataset.section!),
+    );
     for (const section of tiles) {
-      const tile = hub.locator('[data-section="' + section + '"]');
+      const tile = hub.locator(`.hub-rail [data-rail-section="${section}"]:visible, .mobile-tabs [data-section="${section}"]:visible`).first();
       await tile.click();
       const screen = hub.locator('.screen');
       expect(await screen.evaluate((e) => e.scrollWidth - e.clientWidth), section).toBeLessThanOrEqual(1);
-      await hub
-        .getByRole('button', { name: /^Back to / })
-        .first()
-        .click();
-      await expect(tile).toBeFocused();
     }
     await info.attach('navigation-inventory', {
       contentType: 'application/json',

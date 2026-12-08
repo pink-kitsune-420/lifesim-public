@@ -104,7 +104,7 @@
       pokerCash = false;
     } else {
       opponentWho = comps[0]?.who ?? (cur.solo ? '__solo__' : '');
-      boardMode = 'live';
+      boardMode = session.activityMode === 'auto' ? 'quick' : 'live';
     }
   });
 
@@ -401,11 +401,11 @@
 <style>
   .launcher {
     display: grid;
-    gap: 0.9rem;
+    gap: 0.65rem;
   }
   .step {
     display: grid;
-    gap: 0.45rem;
+    gap: 0.32rem;
   }
   .step-head {
     display: flex;
@@ -414,7 +414,7 @@
   }
   h3 {
     margin: 0;
-    font-size: 0.74rem;
+    font-size: 0.7rem;
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--muted);
@@ -426,8 +426,8 @@
   }
   .game-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
-    gap: 0.45rem;
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    gap: 0.35rem;
   }
   .game-card,
   .opp-card,
@@ -436,8 +436,8 @@
     background: var(--raised);
     color: var(--paper);
     border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    padding: 0.6rem 0.75rem;
+    border-radius: 9px;
+    padding: 0.4rem 0.56rem;
     font: inherit;
     cursor: pointer;
     transition:
@@ -469,22 +469,23 @@
   }
   .opp-list {
     display: grid;
-    gap: 0.4rem;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.35rem;
   }
   .opp-card {
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.48rem;
     width: 100%;
-    min-height: 2.85rem;
+    min-height: var(--btn-min-h, 2.2rem);
   }
   .opp-card:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
   .avatar {
-    width: 2.1rem;
-    height: 2.1rem;
+    width: 1.75rem;
+    height: 1.75rem;
     border-radius: 50%;
     object-fit: cover;
     flex: none;
@@ -548,20 +549,25 @@
   }
   .mode-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
-    gap: 0.45rem;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 0.35rem;
   }
   .launch-footer {
-    padding-top: 0.2rem;
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 0.15rem;
   }
   .launch-btn {
-    width: 100%;
-    min-height: 2.85rem;
-    border-radius: var(--r-md);
+    width: auto;
+    min-width: 9.5rem;
+    min-height: var(--btn-min-h, 2.2rem);
+    padding: 0.36rem 1.05rem;
+    border-radius: 9px;
     border: 0;
     background: var(--sodium);
     color: #1c2029;
     font: inherit;
+    font-size: var(--t-sm);
     font-weight: 750;
     cursor: pointer;
   }

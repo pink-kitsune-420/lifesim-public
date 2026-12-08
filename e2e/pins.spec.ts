@@ -79,12 +79,12 @@ test('a face opens their panel, next to it or as a sheet (T-1405)', async ({ pag
     session.version++;
   });
   const face = page.getByRole('region', { name: 'People here' }).getByRole('button', { name: /^Inspect a barista with paint on her fingers$/ });
+  const at = (await face.boundingBox())!;
   await face.click();
   const pop = page.getByRole('dialog', { name: /^A barista with paint/ });
   await expect(pop).toBeVisible();
   await expect(pop).toContainText("You haven't met.");
   await expect(pop.getByRole('button', { name: /^Introduce yourself/ })).toBeVisible();
-  const at = (await face.boundingBox())!;
   // A sheet from the bottom on a phone (once it has slid up); next to the face on a desktop.
   if (test.info().project.name === 'mobile')
     await expect.poll(async () => Math.round((await pop.boundingBox())!.y + (await pop.boundingBox())!.height)).toBe(page.viewportSize()!.height);

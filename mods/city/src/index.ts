@@ -1,6 +1,7 @@
 import {
   appearanceDescriptor,
   applyBackground,
+  applyPlayerCustomizations,
   type BackgroundDef,
   MONEY,
   NEEDS,
@@ -23,11 +24,13 @@ import {
   SLOTS,
   weekdayOf,
   type Character,
+  type CharacterPresetDef,
   type Game,
   type Id,
   type Json,
   type ModApi,
   type ModDefinition,
+  type ShopDef,
   type Panel,
   type ScenarioDef,
 } from '@lifesim/engine';
@@ -646,7 +649,7 @@ export const city: ModDefinition = {
           },
           inventory: { groceries: 2, 'instant-noodles': 3 },
           conditions: {},
-          traits: pickTraits(game, player.traits),
+          traits: pickTraits(game, player.traits, 3, !!player.sandbox),
           // No licence: Ringroad Driving School is in Eastfield (T-602). A background can bring one.
           flags: player.appearance ? { appearance: { ...player.appearance } } : {},
         };
@@ -675,6 +678,7 @@ export const city: ModDefinition = {
         game.setFlag(undefined, 'rent', { amount: RENT, debt: 0, missed: 0 });
         // Who you were before (T-702): skills, money, papers, people you already know.
         const bg = applyBackground(game, me.id, player.background, 640);
+        applyPlayerCustomizations(game, me.id, player);
         const cash = money(game.stat(me.id, MONEY));
         game.remember(me.id, [], `Moved into Linden Street 12, flat 4B, with ${cash} and no job.`, { kind: 'life', salience: 7 });
         game.narrate(
@@ -762,4 +766,204 @@ function registerBackgrounds(api: ModApi): void {
     },
     intro: 'Elif texted to say welcome. Money will be tight.',
   });
+
+  // Curated starting archetypes for the Character Wizard.
+  const presets = api.registry<CharacterPresetDef>('character-presets');
+  presets.add({
+    id: 'city.preset-drifter',
+    label: 'Café Regular',
+    tagline: 'Fresh in town with a curious streak and good energy.',
+    bio: 'Just arrived in Linden City with two suitcases, a loose plan, and a habit of striking up conversations at coffee counters.',
+    age: 24,
+    pronouns: 'they',
+    background: 'city.fresh-start',
+    traits: ['friendly', 'creative'],
+    quirks: ['coffee person', 'people watcher'],
+    appearance: { hair: 'short-dark', look: 'denim' },
+    startingStats: {
+      'attribute.intelligence': 50,
+      'attribute.vitality': 45,
+      'attribute.presence': 62,
+      'attribute.creativity': 53,
+      'attribute.composure': 40,
+      'skill.charisma': 18,
+      'skill.cooking': 14,
+    },
+  });
+  presets.add({
+    id: 'city.preset-hometown',
+    label: 'Hometown Returnee',
+    tagline: 'Back on familiar streets with old friends and a licence.',
+    bio: 'Left Linden City after school and came back five years later to see what stuck—and who still remembers the old stories.',
+    age: 27,
+    pronouns: 'she',
+    background: 'city.back-home',
+    traits: ['outgoing', 'ambitious'],
+    quirks: ['knows shortcuts', 'nostalgic'],
+    appearance: { hair: 'long-red', look: 'coat' },
+    startingStats: {
+      'attribute.intelligence': 52,
+      'attribute.vitality': 54,
+      'attribute.presence': 58,
+      'attribute.creativity': 38,
+      'attribute.composure': 48,
+      'skill.charisma': 16,
+      'skill.fitness': 18,
+    },
+  });
+  presets.add({
+    id: 'city.preset-chef',
+    label: 'Night-Shift Cook',
+    tagline: 'Quick on your feet, sharp at the stove, handy with regulars.',
+    bio: 'Spent three winters working bustling cafés and bistros up north. Ready to build a quieter routine—or run the best counter in Old Town.',
+    age: 29,
+    pronouns: 'he',
+    background: 'city.hospitality',
+    traits: ['ambitious', 'sporty'],
+    quirks: ['night owl', 'taste-tests everything'],
+    appearance: { hair: 'curly-black', look: 'tattoos' },
+    startingStats: {
+      'attribute.intelligence': 42,
+      'attribute.vitality': 62,
+      'attribute.presence': 48,
+      'attribute.creativity': 50,
+      'attribute.composure': 48,
+      'skill.cooking': 28,
+      'skill.service': 32,
+    },
+  });
+  presets.add({
+    id: 'city.preset-student',
+    label: 'Broke Creative',
+    tagline: 'Tight budget, sharp mind, big plans for the semester.',
+    bio: 'Living on instant noodles, library Wi-Fi, and late-night ideas. Stretches every euro while trying to turn skills into something real.',
+    age: 21,
+    pronouns: 'they',
+    background: 'city.student',
+    traits: ['bookish', 'creative'],
+    quirks: ['sketchbook everywhere', 'over-caffeinated'],
+    appearance: { hair: 'dyed-blue', look: 'glasses' },
+    startingStats: {
+      'attribute.intelligence': 64,
+      'attribute.vitality': 38,
+      'attribute.presence': 42,
+      'attribute.creativity': 64,
+      'attribute.composure': 42,
+      'skill.computing': 28,
+      'skill.charisma': 14,
+    },
+  });
+
+  // Declarative storefront metadata for Linden City shops.
+  const shops = api.registry<ShopDef>('shops');
+  shops.add({
+    id: 'city.shop-clothes',
+    tag: 'shop:clothes',
+    title: 'Wardrobe & Outfits',
+    subtitle: 'Clothes, coats and everyday staples',
+    kind: 'clothes',
+  });
+  shops.add({
+    id: 'city.shop-furniture',
+    tag: 'shop:furniture',
+    title: 'Home & Furniture',
+    subtitle: 'Beds, seating, desks and decor',
+    kind: 'furniture',
+  });
+  shops.add({
+    id: 'city.shop-gear',
+    tag: 'shop:gear',
+    title: 'Gear & Electronics',
+    subtitle: 'Tools, hobbies, bags and everyday equipment',
+    kind: 'equipment',
+  });
+  shops.add({
+    id: 'city.shop-groceries',
+    tag: 'shop:groceries',
+    title: 'Groceries & Snacks',
+    subtitle: 'Fresh ingredients and quick bites',
+    kind: 'items',
+  });
+  shops.add({
+    id: 'city.shop-bikes',
+    tag: 'vehicles:bikes',
+    title: 'Bikes & Boards',
+    subtitle: 'City bikes, e-bikes, skateboards and mopeds',
+    kind: 'vehicles',
+  });
+  api.registry<import('@lifesim/engine').WorldRulesDef>('world-rules').add({
+    id: 'city.rules',
+    worldName: 'Linden City',
+    era: 'contemporary',
+    tone: 'grounded, realistic small-city everyday life',
+    domainSuffix: '.linden',
+    loreSummary:
+      'Linden City is a realistic, walkable small European-style city of four districts (Old Town, Riverside, Northgate, and Station Quarter) with local cafés, shops, commuter rail, and a regional stock exchange.',
+    allowedTopics: [
+      'cafe',
+      'coffee',
+      'food',
+      'recipes',
+      'cooking',
+      'jobs',
+      'work',
+      'housing',
+      'rent',
+      'flats',
+      'weather',
+      'rain',
+      'news',
+      'markets',
+      'stocks',
+      'banking',
+      'savings',
+      'parks',
+      'fitness',
+      'gym',
+      'books',
+      'library',
+      'music',
+      'guitar',
+      'photography',
+      'fashion',
+      'clothes',
+      'bikes',
+      'transit',
+      'nightlife',
+      'pubs',
+      'community',
+      'events',
+      'hobbies',
+      'vinyl',
+      'art',
+      'tech',
+      'study',
+    ],
+    forbiddenConcepts: [
+      'magic',
+      'spell',
+      'spells',
+      'wizard',
+      'dragon',
+      'dragons',
+      'dungeon',
+      'elf',
+      'elves',
+      'orc',
+      'spaceship',
+      'starship',
+      'laser',
+      'lightsaber',
+      'alien',
+      'aliens',
+      'teleport',
+      'vampire',
+      'zombie',
+      'werewolf',
+      'cyberware',
+      'mech',
+    ],
+    maxAutoSites: 24,
+  });
+  shops.add({ id: 'city.shop-cars', tag: 'vehicles:cars', title: 'Used Cars', subtitle: 'Reliable commuters and hatchbacks', kind: 'vehicles' });
 }

@@ -15,6 +15,7 @@ export * from './safety';
 export * from './menu';
 export * from './act';
 export * from './action-index';
+export * from './catalog';
 export { clampStat, initialStat, type NarrateData, type NarrateReviseData } from './builtins';
 
 export * from './layout';

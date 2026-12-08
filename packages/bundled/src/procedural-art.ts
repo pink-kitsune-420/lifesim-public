@@ -1,0 +1,1046 @@
+// 100% original MIT-licensed procedural SVG illustrations for items, gear, clothes, furniture, vehicles, and websites.
+// Zero external assets or model weight licensing ambiguity — instant offline rendering that upgrades seamlessly
+// when the player generates or imports raster art via their own connected image model.
+
+import { hash32 } from '@lifesim/images';
+
+export interface ItemArtInput {
+  id: string;
+  label: string;
+  category?: string;
+  slot?: string;
+  tags?: string[];
+}
+
+export interface WebBannerInput {
+  domain: string;
+  title: string;
+  category?: string;
+  builtin?: string;
+}
+
+export interface WorldArtHint {
+  worldName?: string;
+  era?: string;
+  tone?: string;
+}
+
+const PALETTES: [string, string, string, string][] = [
+  ['#222c3c', '#334863', '#f2a84b', '#f8ead4'], // sodium amber
+  ['#1e3133', '#2d4f52', '#52c7a4', '#daf5eb'], // seafoam teal
+  ['#2f2438', '#4c365c', '#e6869b', '#fbe4ea'], // twilight rose
+  ['#2a2b20', '#444830', '#c7be5e', '#f5f2d6'], // olive brass
+  ['#23293a', '#394666', '#74b3f0', '#e3f0fd'], // slate cobalt
+  ['#332420', '#543830', '#eb8d5a', '#fce6d9'], // terracotta
+];
+
+function paletteOf(seed: string): [string, string, string, string] {
+  return PALETTES[hash32(seed) % PALETTES.length]!;
+}
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function svgUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/\s+/g, ' ').trim())}`;
+}
+
+function pickItemMotif(item: ItemArtInput, accent: string, ink: string): string {
+  const hay = `${item.id} ${item.label} ${item.category ?? ''} ${item.slot ?? ''} ${(item.tags ?? []).join(' ')}`.toLowerCase();
+
+  // Vehicles
+  if (/bike|bicycle|cycle/i.test(hay)) {
+    return `<circle cx="74" cy="148" r="28" fill="none" stroke="${ink}" stroke-width="6"/>
+      <circle cx="166" cy="148" r="28" fill="none" stroke="${ink}" stroke-width="6"/>
+      <path d="M74 148 L112 96 L154 96 L166 148 M112 96 L124 148 L74 148 M102 88 L122 88 M150 82 L166 82" fill="none" stroke="${accent}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  if (/scooter|moped|vespa/i.test(hay)) {
+    return `<circle cx="78" cy="154" r="20" fill="none" stroke="${ink}" stroke-width="6"/>
+      <circle cx="162" cy="154" r="20" fill="none" stroke="${ink}" stroke-width="6"/>
+      <path d="M78 154 H132 L152 106 H166 M92 126 H126 C138 126 142 140 134 154" fill="none" stroke="${accent}" stroke-width="7" stroke-linecap="round"/>`;
+  }
+  if (/\bcar\b|\bsedan\b|\bhatchback\b|\btruck\b|\bvan\b|\bvehicle\b/i.test(hay)) {
+    return `<path d="M46 140 L58 106 C62 96 72 90 84 90 H152 C164 90 174 96 180 108 L194 140 V156 H46 Z" fill="${accent}" opacity="0.92"/>
+      <path d="M72 100 H148 L164 122 H62 Z" fill="${ink}" opacity="0.82"/>
+      <circle cx="78" cy="158" r="16" fill="#171b24" stroke="${ink}" stroke-width="5"/>
+      <circle cx="162" cy="158" r="16" fill="#171b24" stroke="${ink}" stroke-width="5"/>`;
+  }
+  if (/\bcards?\b|\bdeck\b/i.test(hay)) {
+    return `<rect x="64" y="68" width="84" height="114" rx="10" fill="${ink}" stroke="${accent}" stroke-width="4" transform="rotate(-8 106 125)"/>
+      <rect x="92" y="64" width="84" height="114" rx="10" fill="${accent}" stroke="${ink}" stroke-width="4" transform="rotate(6 134 121)"/>
+      <polygon points="134,98 148,120 134,142 120,120" fill="#171b24"/>`;
+  }
+  if (/\bchess\b|\bcheckers\b|\bboard game\b/i.test(hay)) {
+    return `<rect x="60" y="64" width="120" height="120" rx="10" fill="#171b24" stroke="${ink}" stroke-width="4"/>
+      <rect x="68" y="72" width="26" height="26" fill="${accent}"/><rect x="120" y="72" width="26" height="26" fill="${accent}"/>
+      <rect x="94" y="98" width="26" height="26" fill="${accent}"/><rect x="146" y="98" width="26" height="26" fill="${accent}"/>
+      <rect x="68" y="124" width="26" height="26" fill="${accent}"/><rect x="120" y="124" width="26" height="26" fill="${accent}"/>
+      <rect x="94" y="150" width="26" height="26" fill="${accent}"/><rect x="146" y="150" width="26" height="26" fill="${accent}"/>`;
+  }
+
+  // Tech & Gear (checked before generic clothing/top rules so "laptop" never matches "top")
+  if (/\blaptop\b|\bcomputer\b|\btablet\b|\bmac\b|\bpc\b/i.test(hay)) {
+    return `<rect x="58" y="72" width="124" height="82" rx="8" fill="#171b24" stroke="${ink}" stroke-width="4"/>
+      <rect x="68" y="82" width="104" height="62" rx="4" fill="${accent}" opacity="0.85"/>
+      <path d="M40 158 H200 L188 172 H52 Z" fill="${ink}"/>`;
+  }
+  if (/umbrella/i.test(hay)) {
+    return `<path d="M52 126 C56 72 184 72 188 126 Q165 114 142 126 Q120 114 98 126 Q75 114 52 126 Z" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M120 74 V166 C120 178 102 178 102 166" fill="none" stroke="${ink}" stroke-width="5" stroke-linecap="round"/>`;
+  }
+  if (/camera|lens|photo/i.test(hay)) {
+    return `<rect x="52" y="88" width="136" height="84" rx="12" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M84 88 L96 72 H144 L156 88 Z" fill="${ink}"/>
+      <circle cx="120" cy="130" r="24" fill="#171b24" stroke="${ink}" stroke-width="5"/>
+      <circle cx="120" cy="130" r="10" fill="${accent}"/>`;
+  }
+  if (/headphone|audio|music|guitar|synth|instrument/i.test(hay)) {
+    return `<path d="M68 134 V116 C68 78 172 78 172 116 V134" fill="none" stroke="${ink}" stroke-width="7" stroke-linecap="round"/>
+      <rect x="54" y="122" width="24" height="44" rx="10" fill="${accent}" stroke="${ink}" stroke-width="3.5"/>
+      <rect x="162" y="122" width="24" height="44" rx="10" fill="${accent}" stroke="${ink}" stroke-width="3.5"/>`;
+  }
+  if (/bag|pack|tote|duffel|duffle|satchel|briefcase|messenger/i.test(hay)) {
+    return `<rect x="66" y="80" width="108" height="96" rx="16" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M96 80 V66 C96 58 144 58 144 66 V80" fill="none" stroke="${ink}" stroke-width="5"/>
+      <rect x="84" y="126" width="72" height="34" rx="8" fill="#171b24" opacity="0.35" stroke="${ink}" stroke-width="3"/>`;
+  }
+  if (/book|journal|sketch|notebook|\bpen\b|tool|kit/i.test(hay)) {
+    return `<rect x="66" y="66" width="108" height="114" rx="8" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <line x1="86" y1="66" x2="86" y2="180" stroke="${ink}" stroke-width="4"/>
+      <line x1="102" y1="98" x2="154" y2="98" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+      <line x1="102" y1="118" x2="144" y2="118" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`;
+  }
+
+  // Outerwear & clothes
+  if (/coat|jacket|parka|trench|outerwear|raincoat|blazer/i.test(hay)) {
+    return `<path d="M88 64 L60 82 L48 154 L76 158 L84 114 V178 H156 V114 L164 158 L192 154 L180 82 L152 64 L120 82 Z" fill="${accent}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>
+      <line x1="120" y1="82" x2="120" y2="178" stroke="${ink}" stroke-width="3.5"/>
+      <circle cx="110" cy="112" r="3.5" fill="${ink}"/><circle cx="110" cy="134" r="3.5" fill="${ink}"/>`;
+  }
+  if (/shoe|boot|sneaker|footwear|loafer/i.test(hay)) {
+    return `<path d="M56 148 V110 L86 96 L112 124 L172 132 C184 134 190 144 190 156 H56 Z" fill="${accent}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>
+      <rect x="54" y="154" width="138" height="12" rx="5" fill="${ink}"/>`;
+  }
+  if (/pant|jean|trouser|chino|legging|short|skirt|bottom/i.test(hay)) {
+    return `<path d="M82 64 H158 L166 178 H134 L120 116 L106 178 H74 Z" fill="${accent}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>
+      <line x1="82" y1="80" x2="158" y2="80" stroke="${ink}" stroke-width="3.5"/>`;
+  }
+  if (/watch|timepiece/i.test(hay)) {
+    return `<rect x="102" y="52" width="36" height="136" rx="8" fill="${ink}" opacity="0.85"/>
+      <circle cx="120" cy="120" r="34" fill="${accent}" stroke="${ink}" stroke-width="5"/>
+      <circle cx="120" cy="120" r="24" fill="#171b24"/>
+      <path d="M120 120 V104 M120 120 L132 126" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`;
+  }
+  if (/hat|cap|beanie|glasses|scarf|accessory/i.test(hay)) {
+    return `<path d="M62 138 C62 96 178 96 178 138 Z" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <rect x="48" y="136" width="144" height="16" rx="8" fill="${ink}"/>`;
+  }
+  if (/shirt|\btee\b|sweater|dress|hoodie|\btop\b|outfit|cloth|\bsuit\b/i.test(hay)) {
+    return `<path d="M90 66 L54 88 L70 114 L84 106 V174 H156 V106 L170 114 L186 88 L150 66 C140 78 100 78 90 66 Z" fill="${accent}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>`;
+  }
+
+  // Furniture
+  if (/bed|mattress|pillow/i.test(hay)) {
+    return `<rect x="48" y="114" width="144" height="42" rx="8" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <rect x="56" y="84" width="128" height="32" rx="6" fill="#171b24" opacity="0.5" stroke="${ink}" stroke-width="4"/>
+      <rect x="68" y="96" width="42" height="18" rx="6" fill="${ink}"/>
+      <rect x="128" y="96" width="42" height="18" rx="6" fill="${ink}"/>
+      <line x1="56" y1="156" x2="56" y2="176" stroke="${ink}" stroke-width="6"/><line x1="184" y1="156" x2="184" y2="176" stroke="${ink}" stroke-width="6"/>`;
+  }
+  if (/lamp|light/i.test(hay)) {
+    return `<polygon points="86,66 154,66 172,118 68,118" fill="${accent}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>
+      <line x1="120" y1="118" x2="120" y2="168" stroke="${ink}" stroke-width="6"/>
+      <rect x="86" y="166" width="68" height="12" rx="6" fill="${ink}"/>`;
+  }
+  if (/wardrobe|closet|dresser|drawer|cabinet|pantry/i.test(hay)) {
+    return `<rect x="64" y="56" width="112" height="126" rx="8" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <line x1="120" y1="56" x2="120" y2="182" stroke="${ink}" stroke-width="3.5"/>
+      <line x1="64" y1="142" x2="176" y2="142" stroke="${ink}" stroke-width="3.5"/>
+      <circle cx="108" cy="108" r="4" fill="${ink}"/><circle cx="132" cy="108" r="4" fill="${ink}"/>
+      <line x1="106" y1="162" x2="134" y2="162" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`;
+  }
+  if (/desk|table|chair|sofa|couch|shelf|bookcase|bench|tv|monitor|rug|furniture|decor/i.test(hay)) {
+    return `<rect x="48" y="94" width="144" height="20" rx="5" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <rect x="58" y="114" width="14" height="60" rx="3" fill="${ink}"/>
+      <rect x="168" y="114" width="14" height="60" rx="3" fill="${ink}"/>
+      <rect x="116" y="114" width="46" height="32" rx="4" fill="#171b24" opacity="0.4" stroke="${ink}" stroke-width="3"/>`;
+  }
+
+  // Kitchen Appliances & Cooking Gear
+  if (/dishwasher|air-fryer|fryer|slow-cooker|cooker|mixer/i.test(hay)) {
+    return `<rect x="60" y="66" width="120" height="114" rx="14" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <rect x="74" y="80" width="92" height="22" rx="6" fill="#171b24" opacity="0.55"/>
+      <circle cx="94" cy="91" r="4" fill="${ink}"/><circle cx="112" cy="91" r="4" fill="${ink}"/>
+      <rect x="76" y="114" width="88" height="52" rx="8" fill="#171b24" opacity="0.35" stroke="${ink}" stroke-width="3"/>`;
+  }
+  if (/knife|board|skillet|cookware/i.test(hay)) {
+    return `<rect x="58" y="84" width="124" height="82" rx="12" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M74 146 L142 96 L162 114 L92 154 Z" fill="${ink}"/>
+      <circle cx="168" cy="124" r="6" fill="#171b24"/>`;
+  }
+
+  // Specific Ingredients & Food
+  if (/tomato|berr|lemon|apple|produce|fruit/i.test(hay)) {
+    return `<circle cx="120" cy="128" r="46" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M120 82 Q134 62 152 72 Q138 88 120 82 Z" fill="${ink}"/>
+      <ellipse cx="104" cy="112" rx="10" ry="6" fill="#fff" opacity="0.28" transform="rotate(-25 104 112)"/>`;
+  }
+  if (/spinach|basil|herb|greens/i.test(hay)) {
+    return `<path d="M120 174 C76 154 66 98 120 64 C174 98 164 154 120 174 Z" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <line x1="120" y1="74" x2="120" y2="174" stroke="${ink}" stroke-width="4"/>`;
+  }
+  if (/salmon|fish/i.test(hay)) {
+    return `<path d="M56 124 Q108 78 168 118 Q186 102 192 94 V152 Q186 144 168 128 Q108 168 56 124 Z" fill="${accent}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>
+      <circle cx="84" cy="118" r="4" fill="#171b24"/>`;
+  }
+  if (/egg|dairy|milk|cheese|cheddar|parmesan|butter/i.test(hay)) {
+    return `<ellipse cx="120" cy="126" rx="38" ry="48" fill="${ink}" stroke="${accent}" stroke-width="5"/>
+      <circle cx="120" cy="134" r="18" fill="${accent}"/>`;
+  }
+  if (/pasta|noodle|rice|oat|flour|sourdough|bread|tortilla|leftover/i.test(hay)) {
+    return `<path d="M56 126 H184 C180 164 154 178 120 178 C86 178 60 164 56 126 Z" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M74 122 C82 96 158 96 166 122 Z" fill="${ink}" opacity="0.88"/>`;
+  }
+  if (/coffee|espresso|tea|mug|cup|drink/i.test(hay)) {
+    return `<path d="M72 96 H154 V146 C154 166 138 176 113 176 C88 176 72 166 72 146 Z" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M154 108 H170 C182 108 182 140 170 140 H154" fill="none" stroke="${ink}" stroke-width="5"/>
+      <path d="M96 78 Q102 64 96 54 M120 78 Q126 64 120 54" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`;
+  }
+  if (/grocer|food|bread|meal|snack|cake|apple|kitchen/i.test(hay)) {
+    return `<polygon points="70,94 170,94 160,176 80,176" fill="${accent}" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>
+      <path d="M88 94 C88 68 112 64 114 94 M126 94 C132 62 154 66 152 94" fill="${ink}" opacity="0.85"/>`;
+  }
+
+  // Generic studio parcel/emblem fallback
+  const initials = item.label
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? '')
+    .join('');
+  return `<polygon points="120,62 178,94 178,154 120,186 62,154 62,94" fill="${accent}" opacity="0.9" stroke="${ink}" stroke-width="4" stroke-linejoin="round"/>
+    <text x="120" y="134" text-anchor="middle" fill="#171b24" font-family="system-ui,sans-serif" font-size="36" font-weight="800">${esc(initials || '★')}</text>`;
+}
+
+/** Deterministic MIT-licensed procedural SVG illustration for any item, garment, equipment, furniture, or vehicle. */
+export function itemArtSvg(item: ItemArtInput): string {
+  const [bg1, bg2, accent, ink] = paletteOf(`${item.id}|${item.category ?? ''}|${item.slot ?? ''}`);
+  const gid = `g${hash32(item.id).toString(36)}`;
+  const motif = pickItemMotif(item, accent, ink);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+    <defs>
+      <linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="${bg1}"/>
+        <stop offset="100%" stop-color="${bg2}"/>
+      </linearGradient>
+    </defs>
+    <rect width="240" height="240" rx="22" fill="url(#${gid})"/>
+    <circle cx="120" cy="118" r="78" fill="${accent}" opacity="0.14"/>
+    <ellipse cx="120" cy="188" rx="58" ry="10" fill="#000" opacity="0.25"/>
+    ${motif}
+  </svg>`;
+  return svgUrl(svg);
+}
+
+/** Deterministic MIT-licensed procedural SVG editorial hero banner for in-game websites. */
+export function websiteBannerSvg(site: WebBannerInput, rules?: WorldArtHint): string {
+  const [bg1, bg2, accent, ink] = paletteOf(`${site.domain}|${site.category ?? ''}|${rules?.era ?? ''}`);
+  const gid = `wb${hash32(site.domain).toString(36)}`;
+  const era = (rules?.era ?? '').toLowerCase();
+  const cat = `${site.builtin ?? ''} ${site.category ?? ''} ${site.domain} ${site.title}`.toLowerCase();
+
+  let scene = '';
+  if (/cyber|sci-?fi|neon/.test(era)) {
+    scene = `
+      <g opacity="0.32" stroke="${accent}" stroke-width="1.5">
+        <line x1="0" y1="220" x2="896" y2="220"/><line x1="0" y1="255" x2="896" y2="255"/><line x1="0" y1="292" x2="896" y2="292"/>
+        <line x1="160" y1="220" x2="40" y2="320"/><line x1="340" y1="220" x2="260" y2="320"/><line x1="560" y1="220" x2="640" y2="320"/><line x1="740" y1="220" x2="860" y2="320"/>
+      </g>
+      <rect x="520" y="74" width="64" height="146" fill="#101522" stroke="${accent}" stroke-width="2"/>
+      <rect x="606" y="42" width="84" height="178" fill="#101522" stroke="${ink}" stroke-width="2"/>
+      <rect x="712" y="96" width="76" height="124" fill="#101522" stroke="${accent}" stroke-width="2"/>
+      <circle cx="776" cy="64" r="24" fill="${accent}" opacity="0.75"/>`;
+  } else if (/coast|bay|harbour/.test(era) || /harbour|bay|sea|tide/.test(cat)) {
+    scene = `
+      <circle cx="740" cy="86" r="34" fill="${accent}" opacity="0.7"/>
+      <path d="M0 226 Q180 202 360 226 T720 226 T896 226 V320 H0 Z" fill="${bg1}" opacity="0.9"/>
+      <path d="M0 256 Q210 238 420 256 T896 256 V320 H0 Z" fill="${accent}" opacity="0.22"/>
+      <polygon points="656,118 678,118 688,216 646,216" fill="${ink}" opacity="0.82"/>
+      <rect x="652" y="100" width="30" height="18" rx="4" fill="${accent}"/>`;
+  } else if (/finance|exchange|bank|market|investor/.test(cat)) {
+    scene = `
+      <g opacity="0.2" stroke="${ink}" stroke-width="1">
+        <line x1="0" y1="90" x2="896" y2="90"/><line x1="0" y1="160" x2="896" y2="160"/><line x1="0" y1="230" x2="896" y2="230"/>
+      </g>
+      <polyline points="420,252 490,218 552,232 624,162 698,176 774,104 854,84" fill="none" stroke="${accent}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="854" cy="84" r="9" fill="${ink}"/>`;
+  } else if (/food|drink|cafe|coffee|bloom|bakery|ramen|tavern/.test(cat)) {
+    scene = `
+      <g opacity="0.35">
+        <path d="M510 0 H896 V76 Q864 96 832 76 Q800 96 768 76 Q736 96 704 76 Q672 96 640 76 Q608 96 576 76 Q544 96 510 76 Z" fill="${accent}"/>
+      </g>
+      <circle cx="728" cy="182" r="64" fill="${accent}" opacity="0.2"/>
+      <path d="M686 150 H766 V196 C766 218 748 228 726 228 C704 228 686 218 686 196 Z" fill="${accent}" stroke="${ink}" stroke-width="4"/>
+      <path d="M766 162 H784 C796 162 796 194 784 194 H766" fill="none" stroke="${ink}" stroke-width="5"/>`;
+  } else if (/park|outdoor|garden|hill|green/.test(cat)) {
+    scene = `
+      <circle cx="760" cy="86" r="32" fill="${accent}" opacity="0.72"/>
+      <path d="M0 248 Q220 162 460 228 T896 196 V320 H0 Z" fill="${bg1}" opacity="0.85"/>
+      <path d="M280 278 Q520 184 896 246 V320 H280 Z" fill="${accent}" opacity="0.25"/>
+      <polygon points="620,164 646,232 594,232" fill="${ink}" opacity="0.45"/>
+      <polygon points="668,144 698,228 638,228" fill="${ink}" opacity="0.58"/>`;
+  } else {
+    // Editorial cityscape silhouette (News, Community, Wiki, Shop)
+    scene = `
+      <circle cx="772" cy="86" r="38" fill="${accent}" opacity="0.65"/>
+      <g fill="#121722" opacity="0.72">
+        <rect x="470" y="148" width="54" height="172"/>
+        <rect x="536" y="106" width="68" height="214"/>
+        <rect x="616" y="132" width="62" height="188"/>
+        <rect x="690" y="88" width="74" height="232"/>
+        <rect x="776" y="136" width="84" height="184"/>
+      </g>
+      <g fill="${accent}" opacity="0.72">
+        <rect x="552" y="128" width="12" height="16"/><rect x="576" y="128" width="12" height="16"/>
+        <rect x="708" y="114" width="14" height="18"/><rect x="734" y="114" width="14" height="18"/>
+        <rect x="708" y="148" width="14" height="18"/><rect x="734" y="148" width="14" height="18"/>
+      </g>`;
+  }
+
+  const label = esc((rules?.worldName || 'Local Network').toUpperCase());
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 320" width="896" height="320">
+    <defs>
+      <linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="${bg1}"/>
+        <stop offset="100%" stop-color="${bg2}"/>
+      </linearGradient>
+    </defs>
+    <rect width="896" height="320" fill="url(#${gid})"/>
+    ${scene}
+    <text x="40" y="54" fill="${accent}" font-family="system-ui,sans-serif" font-size="14" font-weight="700" letter-spacing="3">${label}</text>
+  </svg>`;
+  return svgUrl(svg);
+}
+
+/** Deterministic MIT-licensed overhead plated dish SVG fallback for recipes & simple meals. */
+export function recipeDishSvg(recipe: { id: string; label: string; category?: string }): string {
+  const hay = `${recipe.id} ${recipe.label} ${recipe.category ?? ''}`.toLowerCase();
+  const [bg1, bg2, accent, ink] = paletteOf(`dish|${recipe.id}|${recipe.category ?? ''}`);
+  const gid = `rd${hash32(recipe.id).toString(36)}`;
+
+  let food = '';
+  if (/noodle|ramen|soup|stew|oats|porridge|bowl|rice|curry|compote/.test(hay)) {
+    const broth = /oats|porridge|milk/.test(hay) ? '#e8d3b5' : /curry|tomato/.test(hay) ? '#d96b38' : '#c9883a';
+    food = `
+      <circle cx="120" cy="126" r="68" fill="#e2e8f0" stroke="#94a3b8" stroke-width="5"/>
+      <circle cx="120" cy="126" r="54" fill="${broth}"/>
+      <path d="M84,122 Q105,104 126,122 T158,120" fill="none" stroke="#fef3c7" stroke-width="5" stroke-linecap="round"/>
+      <path d="M88,136 Q112,120 132,138 T154,134" fill="none" stroke="#fde68a" stroke-width="4.5" stroke-linecap="round"/>
+      <circle cx="102" cy="108" r="11" fill="#f8fafc"/><circle cx="102" cy="108" r="5" fill="#f59e0b"/>
+      <circle cx="142" cy="112" r="7" fill="#4ade80"/><circle cx="132" cy="146" r="6" fill="#f87171"/>`;
+  } else if (/coffee|espresso|latte|tea|milk|drink/.test(hay)) {
+    food = `
+      <circle cx="120" cy="134" r="62" fill="#e2e8f0" opacity="0.24"/>
+      <rect x="78" y="88" width="76" height="82" rx="18" fill="${ink}" stroke="#cbd5e1" stroke-width="4"/>
+      <ellipse cx="116" cy="96" rx="34" ry="12" fill="#5c3a21"/>
+      <path d="M154,106 H168 C180,106 180,144 168,144 H154" fill="none" stroke="${ink}" stroke-width="7"/>
+      <path d="M104,68 Q98,54 108,42 M126,68 Q120,54 130,42" fill="none" stroke="#e2e8f0" stroke-width="3" stroke-linecap="round" opacity="0.7"/>`;
+  } else if (/toast|sourdough|pancake|cake|muffin|quesadilla|tortilla|bake/.test(hay)) {
+    food = `
+      <circle cx="120" cy="124" r="70" fill="#f1f5f9" stroke="#94a3b8" stroke-width="4"/>
+      <rect x="74" y="82" width="92" height="84" rx="18" fill="#d99341" stroke="#92400e" stroke-width="4"/>
+      <rect x="84" y="92" width="72" height="64" rx="12" fill="#f6c667"/>
+      <circle cx="112" cy="118" r="14" fill="#fef08a"/><circle cx="136" cy="132" r="9" fill="#4ade80"/>`;
+  } else {
+    food = `
+      <circle cx="120" cy="124" r="72" fill="#f8fafc" stroke="#94a3b8" stroke-width="4"/>
+      <circle cx="120" cy="124" r="56" fill="#e2e8f0" opacity="0.5"/>
+      <ellipse cx="106" cy="118" rx="32" ry="22" fill="${accent}" stroke="#7c2d12" stroke-width="3"/>
+      <ellipse cx="144" cy="136" rx="22" ry="16" fill="#4ade80" opacity="0.88"/>
+      <circle cx="134" cy="100" r="10" fill="#f59e0b"/>
+      <circle cx="98" cy="148" r="8" fill="#f87171"/>`;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+    <rect width="240" height="240" rx="22" fill="url(#${gid})"/>
+    <ellipse cx="120" cy="196" rx="64" ry="10" fill="#000" opacity="0.28"/>
+    ${food}
+  </svg>`;
+  return svgUrl(svg);
+}
+
+/** Deterministic MIT-licensed atmospheric backdrop SVG for interactive minigame stations. */
+export function stationBackdropSvg(stationId: string): string {
+  const [bg1, bg2, accent] = paletteOf(`station|${stationId}`);
+  const gid = `st${hash32(stationId).toString(36)}`;
+  const isWorkout = stationId.startsWith('workout');
+  const decor = isWorkout
+    ? `<rect x="0" y="210" width="768" height="174" fill="#18202c"/>
+       <line x1="0" y1="210" x2="768" y2="210" stroke="${accent}" stroke-width="2" opacity="0.4"/>
+       <rect x="64" y="42" width="160" height="140" rx="10" fill="#0f172a" stroke="${accent}" stroke-width="2" opacity="0.45"/>
+       <rect x="544" y="42" width="160" height="140" rx="10" fill="#0f172a" stroke="${accent}" stroke-width="2" opacity="0.45"/>`
+    : `<rect x="0" y="196" width="768" height="188" fill="#232938"/>
+       <line x1="0" y1="196" x2="768" y2="196" stroke="#475569" stroke-width="3"/>
+       <g opacity="0.16" stroke="#94a3b8" stroke-width="1.5">
+         <line x1="0" y1="64" x2="768" y2="64"/><line x1="0" y1="128" x2="768" y2="128"/>
+         <line x1="128" y1="0" x2="128" y2="196"/><line x1="256" y1="0" x2="256" y2="196"/><line x1="384" y1="0" x2="384" y2="196"/><line x1="512" y1="0" x2="512" y2="196"/><line x1="640" y1="0" x2="640" y2="196"/>
+       </g>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 384" width="768" height="384">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+    <rect width="768" height="384" fill="url(#${gid})"/>
+    ${decor}
+  </svg>`;
+  return svgUrl(svg);
+}
+
+/** Deterministic MIT-licensed stylized anatomy plate fallback for BodyMap schemas. */
+export function bodyDiagramSvg(schemaId: string, side: 'front' | 'back'): string {
+  const [bg1, bg2, accent] = paletteOf(`body|${schemaId}|${side}`);
+  const gid = `bd${hash32(`${schemaId}|${side}`).toString(36)}`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 440" width="280" height="440">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+    <rect width="280" height="440" rx="18" fill="url(#${gid})"/>
+    <g opacity="0.16" stroke="${accent}" stroke-width="1">
+      <line x1="140" y1="16" x2="140" y2="424"/>
+      <line x1="24" y1="110" x2="256" y2="110"/>
+      <line x1="24" y1="220" x2="256" y2="220"/>
+      <line x1="24" y1="330" x2="256" y2="330"/>
+    </g>
+  </svg>`;
+  return svgUrl(svg);
+}
+
+/** Deterministic MIT-licensed emblem SVG fallback for skill trees and exercises. */
+export function skillEmblemSvg(id: string, label: string, accentOverride?: string): string {
+  const [bg1, bg2, palAccent, ink] = paletteOf(`skill|${id}`);
+  const accent = accentOverride || palAccent;
+  const gid = `sk${hash32(id).toString(36)}`;
+  const initial = esc((label.trim()[0] ?? 'S').toUpperCase());
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+    <rect width="240" height="240" rx="26" fill="url(#${gid})"/>
+    <polygon points="120,34 194,76 194,164 120,206 46,164 46,76" fill="${accent}" opacity="0.18" stroke="${accent}" stroke-width="5"/>
+    <text x="120" y="142" text-anchor="middle" fill="${ink}" font-family="system-ui, sans-serif" font-size="76" font-weight="800">${initial}</text>
+  </svg>`;
+  return svgUrl(svg);
+}
+
+// ============================================================================
+// Interactive Visual Character Creator & Procedural NPC SVG Portraits
+// ============================================================================
+
+export interface CharacterVisualSpec {
+  skin: string;
+  hairStyle: string;
+  hairColor: string;
+  eyeColor: string;
+  expression: string;
+  glasses: string;
+  facialHair: string;
+  earrings: string;
+  freckles?: string;
+  outfitColor: string;
+  backdrop: string;
+  // Whole-body proportions & layered outfit (backward compatible optional keys)
+  bodyPreset?: string;
+  heightPct?: string;
+  buildPct?: string;
+  shoulderPct?: string;
+  hipPct?: string;
+  chestStyle?: string;
+  topStyle?: string;
+  bottomStyle?: string;
+  bottomColor?: string;
+  shoeStyle?: string;
+  shoeColor?: string;
+}
+
+export interface VisualOptionItem {
+  id: string;
+  label: string;
+  swatch?: string;
+}
+
+export const BODY_PRESET_VALUES: Record<string, { heightPct: string; buildPct: string; shoulderPct: string; hipPct: string }> = {
+  slender: { heightPct: '100', buildPct: '88', shoulderPct: '92', hipPct: '92' },
+  average: { heightPct: '100', buildPct: '100', shoulderPct: '100', hipPct: '100' },
+  athletic: { heightPct: '102', buildPct: '103', shoulderPct: '110', hipPct: '96' },
+  curvy: { heightPct: '98', buildPct: '104', shoulderPct: '94', hipPct: '114' },
+  broad: { heightPct: '104', buildPct: '112', shoulderPct: '114', hipPct: '106' },
+};
+
+export const CHARACTER_BODY_OPTIONS: Record<
+  'bodyPreset' | 'chestStyle' | 'topStyle' | 'bottomStyle' | 'bottomColor' | 'shoeStyle' | 'shoeColor',
+  readonly VisualOptionItem[]
+> = {
+  bodyPreset: [
+    { id: 'slender', label: 'Slender' },
+    { id: 'average', label: 'Balanced' },
+    { id: 'athletic', label: 'Athletic' },
+    { id: 'curvy', label: 'Curvy' },
+    { id: 'broad', label: 'Broad / Strong' },
+  ],
+  chestStyle: [
+    { id: 'flat', label: 'Flat chest' },
+    { id: 'subtle', label: 'Subtle chest' },
+    { id: 'developed', label: 'Developed chest' },
+    { id: 'bound', label: 'Binder / Compressed' },
+    { id: 'post-top', label: 'Post top-surgery' },
+  ],
+  topStyle: [
+    { id: 'tee', label: 'Classic Tee' },
+    { id: 'hoodie', label: 'Pullover Hoodie' },
+    { id: 'jacket', label: 'Open Jacket + Tee' },
+    { id: 'sweater', label: 'Knit Sweater' },
+    { id: 'tank', label: 'Athletic Tank' },
+    { id: 'button-up', label: 'Button-Up Shirt' },
+    { id: 'dress', label: 'Midi Dress' },
+  ],
+  bottomStyle: [
+    { id: 'jeans', label: 'Straight Jeans' },
+    { id: 'joggers', label: 'Cuffed Joggers' },
+    { id: 'chinos', label: 'Relaxed Chinos' },
+    { id: 'shorts', label: 'Casual Shorts' },
+    { id: 'skirt', label: 'Pleated Skirt' },
+  ],
+  bottomColor: [
+    { id: 'denim', label: 'Indigo Denim', swatch: '#2e4463' },
+    { id: 'charcoal', label: 'Charcoal', swatch: '#2d3442' },
+    { id: 'black', label: 'Ink Black', swatch: '#181c24' },
+    { id: 'khaki', label: 'Warm Khaki', swatch: '#8b775a' },
+    { id: 'olive', label: 'Olive', swatch: '#475542' },
+    { id: 'navy', label: 'Midnight Navy', swatch: '#22314a' },
+    { id: 'plum', label: 'Dark Plum', swatch: '#50344b' },
+    { id: 'cream', label: 'Stone Cream', swatch: '#c9bfae' },
+  ],
+  shoeStyle: [
+    { id: 'sneakers', label: 'Low Sneakers' },
+    { id: 'boots', label: 'Ankle Boots' },
+    { id: 'loafers', label: 'Loafers' },
+    { id: 'sandals', label: 'Strappy Sandals' },
+  ],
+  shoeColor: [
+    { id: 'white', label: 'Off-White', swatch: '#e5e7eb' },
+    { id: 'charcoal', label: 'Slate Charcoal', swatch: '#374151' },
+    { id: 'tan', label: 'Leather Tan', swatch: '#9c6b43' },
+    { id: 'black', label: 'Black', swatch: '#111827' },
+    { id: 'navy', label: 'Navy', swatch: '#1e3a5f' },
+    { id: 'burgundy', label: 'Burgundy', swatch: '#6d2e3a' },
+  ],
+};
+
+export const CHARACTER_VISUAL_OPTIONS: Record<
+  'skin' | 'hairStyle' | 'hairColor' | 'eyeColor' | 'expression' | 'glasses' | 'facialHair' | 'earrings' | 'freckles' | 'outfitColor' | 'backdrop',
+  readonly VisualOptionItem[]
+> = {
+  skin: [
+    { id: 'porcelain', label: 'Fair Ivory', swatch: '#f6d5c1' },
+    { id: 'peach', label: 'Warm Fair', swatch: '#efc0a1' },
+    { id: 'olive', label: 'Olive Golden', swatch: '#d8a67f' },
+    { id: 'caramel', label: 'Rich Amber', swatch: '#b97e57' },
+    { id: 'chestnut', label: 'Deep Umber', swatch: '#8b573b' },
+    { id: 'espresso', label: 'Deep Espresso', swatch: '#5f3926' },
+  ],
+  hairStyle: [
+    { id: 'short', label: 'Classic Crop' },
+    { id: 'side-part', label: 'Side Swept' },
+    { id: 'wavy', label: 'Wavy Medium' },
+    { id: 'curly', label: 'Full Curls' },
+    { id: 'long', label: 'Long Flowing' },
+    { id: 'bob', label: 'Chin Bob' },
+    { id: 'bun', label: 'Top Bun' },
+    { id: 'braids', label: 'Twists / Braids' },
+    { id: 'buzz', label: 'Clean Buzz' },
+  ],
+  hairColor: [
+    { id: 'black', label: 'Ink Black', swatch: '#1d1e24' },
+    { id: 'espresso', label: 'Dark Brown', swatch: '#3d2820' },
+    { id: 'chestnut', label: 'Chestnut', swatch: '#6d412c' },
+    { id: 'auburn', label: 'Auburn Copper', swatch: '#923d28' },
+    { id: 'blonde', label: 'Honey Blonde', swatch: '#c99f58' },
+    { id: 'platinum', label: 'Platinum', swatch: '#dfd9cb' },
+    { id: 'silver', label: 'Silver', swatch: '#a7b0bd' },
+    { id: 'teal', label: 'Teal Dye', swatch: '#2c7e7c' },
+    { id: 'rose', label: 'Rose Dye', swatch: '#a94f74' },
+  ],
+  eyeColor: [
+    { id: 'brown', label: 'Warm Brown', swatch: '#4f3323' },
+    { id: 'amber', label: 'Amber', swatch: '#8e5926' },
+    { id: 'hazel', label: 'Hazel', swatch: '#6c6838' },
+    { id: 'green', label: 'Forest Green', swatch: '#3d6e52' },
+    { id: 'blue', label: 'Ocean Blue', swatch: '#386896' },
+    { id: 'slate', label: 'Steel Grey', swatch: '#596b7a' },
+  ],
+  expression: [
+    { id: 'warm', label: 'Warm Smile' },
+    { id: 'calm', label: 'Calm Half-Smile' },
+    { id: 'smirk', label: 'Knowing Smirk' },
+    { id: 'focused', label: 'Thoughtful' },
+  ],
+  glasses: [
+    { id: 'none', label: 'None' },
+    { id: 'round', label: 'Round Wire' },
+    { id: 'square', label: 'Classic Square' },
+    { id: 'sunglasses', label: 'Tinted Shades' },
+  ],
+  facialHair: [
+    { id: 'none', label: 'Clean' },
+    { id: 'stubble', label: 'Light Stubble' },
+    { id: 'beard', label: 'Trimmed Beard' },
+    { id: 'mustache', label: 'Mustache' },
+  ],
+  earrings: [
+    { id: 'none', label: 'None' },
+    { id: 'studs', label: 'Small Studs' },
+    { id: 'hoops', label: 'Gold Hoops' },
+  ],
+  freckles: [
+    { id: 'none', label: 'Clear Skin' },
+    { id: 'light', label: 'Freckles' },
+  ],
+  outfitColor: [
+    { id: 'slate', label: 'Charcoal', swatch: '#333d4b' },
+    { id: 'olive', label: 'Olive', swatch: '#4a5f4c' },
+    { id: 'rust', label: 'Terracotta', swatch: '#964c3a' },
+    { id: 'cobalt', label: 'Cobalt', swatch: '#375a87' },
+    { id: 'ochre', label: 'Mustard', swatch: '#a87d34' },
+    { id: 'plum', label: 'Plum', swatch: '#603b57' },
+  ],
+  backdrop: [
+    { id: 'twilight', label: 'Twilight Slate', swatch: '#283649' },
+    { id: 'warm-caf', label: 'Cafe Amber', swatch: '#463128' },
+    { id: 'sage', label: 'Park Sage', swatch: '#284038' },
+    { id: 'dusk', label: 'Dusk Indigo', swatch: '#322b44' },
+    { id: 'harbor', label: 'Harbor Blue', swatch: '#243c4d' },
+  ],
+};
+
+function swatchOf(group: keyof typeof CHARACTER_VISUAL_OPTIONS, id: string | undefined, fallback: string): string {
+  return CHARACTER_VISUAL_OPTIONS[group].find((o) => o.id === id)?.swatch ?? fallback;
+}
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function shadeHex(hex: string, factor: number): string {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const scale = (v: number) => clampByte(factor < 1 ? v * factor : v + (255 - v) * (factor - 1));
+  return `#${[scale(r), scale(g), scale(b)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function bodySwatchOf(group: keyof typeof CHARACTER_BODY_OPTIONS, id: string | undefined, fallback: string): string {
+  return CHARACTER_BODY_OPTIONS[group].find((o) => o.id === id)?.swatch ?? fallback;
+}
+
+export function clampPct(val: unknown, min: number, max: number, fallback = 100): string {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return String(fallback);
+  return String(Math.round(Math.max(min, Math.min(max, n))));
+}
+
+export interface ResolvedVisualPalette {
+  skin: string;
+  skinShade: string;
+  hair: string;
+  hairHighlight: string;
+  eyeColor: string;
+  top: string;
+  topAccent: string;
+  bottom: string;
+  bottomShade: string;
+  shoes: string;
+  backdrop: string;
+}
+
+export function resolveVisualPalette(spec: Partial<CharacterVisualSpec>): ResolvedVisualPalette {
+  const skin = swatchOf('skin', spec.skin, '#efc0a1');
+  const hair = swatchOf('hairColor', spec.hairColor, '#3d2820');
+  const top = swatchOf('outfitColor', spec.outfitColor, '#375a87');
+  const bottom = bodySwatchOf('bottomColor', spec.bottomColor, '#2e4463');
+  return {
+    skin,
+    skinShade: shadeHex(skin, 0.86),
+    hair,
+    hairHighlight: shadeHex(hair, 1.24),
+    eyeColor: swatchOf('eyeColor', spec.eyeColor, '#4f3323'),
+    top,
+    topAccent: shadeHex(top, 0.72),
+    bottom,
+    bottomShade: shadeHex(bottom, 0.78),
+    shoes: bodySwatchOf('shoeColor', spec.shoeColor, '#e5e7eb'),
+    backdrop: swatchOf('backdrop', spec.backdrop, '#283649'),
+  };
+}
+
+export function characterPromptFromVisualSpec(
+  specInput: Partial<CharacterVisualSpec>,
+  opts: { age?: number; pronouns?: string; identityLabel?: string; appearanceNote?: string; includeOutfit?: boolean } = {},
+): string {
+  const optLabel = (group: keyof typeof CHARACTER_VISUAL_OPTIONS, id?: string) =>
+    CHARACTER_VISUAL_OPTIONS[group].find((o) => o.id === id)?.label?.toLowerCase();
+  const bodyLabel = (group: keyof typeof CHARACTER_BODY_OPTIONS, id?: string) =>
+    CHARACTER_BODY_OPTIONS[group].find((o) => o.id === id)?.label?.toLowerCase();
+
+  const skin = optLabel('skin', specInput.skin) ?? 'warm fair';
+  const hStyle = optLabel('hairStyle', specInput.hairStyle) ?? 'wavy';
+  const hCol = optLabel('hairColor', specInput.hairColor) ?? 'dark brown';
+  const eyes = optLabel('eyeColor', specInput.eyeColor) ?? 'warm brown';
+  const preset = bodyLabel('bodyPreset', specInput.bodyPreset) ?? 'balanced';
+  const parts: string[] = [];
+
+  const personNoun = opts.pronouns === 'he' ? 'man' : opts.pronouns === 'she' ? 'woman' : 'person';
+  const ageStr = opts.age ? `${Math.round(opts.age)}-year-old ` : '';
+  const idHint = opts.identityLabel ? ` (${opts.identityLabel.toLowerCase()})` : '';
+  parts.push(`${ageStr}${preset}-build ${personNoun}${idHint}`);
+  parts.push(`${skin} skin, ${eyes} eyes, ${hCol} ${hStyle} hair`);
+
+  if (specInput.facialHair && specInput.facialHair !== 'none') {
+    parts.push(optLabel('facialHair', specInput.facialHair) ?? specInput.facialHair);
+  }
+  if (specInput.glasses && specInput.glasses !== 'none') {
+    parts.push(`wearing ${optLabel('glasses', specInput.glasses) ?? specInput.glasses} glasses`);
+  }
+  if (specInput.freckles && specInput.freckles !== 'none') parts.push('light freckles');
+  if (specInput.earrings && specInput.earrings !== 'none') {
+    parts.push(`${optLabel('earrings', specInput.earrings) ?? specInput.earrings}`);
+  }
+  if (specInput.chestStyle === 'bound') parts.push('athletic compressed chest silhouette');
+  if (opts.includeOutfit !== false) {
+    const topCol = optLabel('outfitColor', specInput.outfitColor) ?? 'cobalt';
+    const top = bodyLabel('topStyle', specInput.topStyle) ?? 'classic tee';
+    const botCol = bodyLabel('bottomColor', specInput.bottomColor) ?? 'indigo denim';
+    const bot = bodyLabel('bottomStyle', specInput.bottomStyle) ?? 'straight jeans';
+    const shoeCol = bodyLabel('shoeColor', specInput.shoeColor) ?? 'off-white';
+    const shoes = bodyLabel('shoeStyle', specInput.shoeStyle) ?? 'low sneakers';
+    if (specInput.topStyle === 'dress') {
+      parts.push(`wearing a ${topCol} ${top} and ${shoeCol} ${shoes}`);
+    } else {
+      parts.push(`wearing a ${topCol} ${top}, ${botCol} ${bot}, and ${shoeCol} ${shoes}`);
+    }
+  }
+  if (opts.appearanceNote?.trim()) parts.push(opts.appearanceNote.trim());
+  return parts.join(', ');
+}
+
+export function visualSpecFromCharacter(c: {
+  id: string;
+  name?: string;
+  pronouns?: string;
+  traits?: string[];
+  flags?: Record<string, unknown>;
+}): CharacterVisualSpec {
+  const saved = c.flags?.visualLook && typeof c.flags.visualLook === 'object' ? (c.flags.visualLook as Record<string, unknown>) : undefined;
+  const pickSaved = (k: keyof typeof CHARACTER_VISUAL_OPTIONS) => {
+    const v = saved?.[k];
+    return typeof v === 'string' && CHARACTER_VISUAL_OPTIONS[k].some((o) => o.id === v) ? v : undefined;
+  };
+  const pickBodySaved = (k: keyof typeof CHARACTER_BODY_OPTIONS) => {
+    const v = saved?.[k];
+    return typeof v === 'string' && CHARACTER_BODY_OPTIONS[k].some((o) => o.id === v) ? v : undefined;
+  };
+  const pickSeeded = (k: keyof typeof CHARACTER_VISUAL_OPTIONS, salt: string, subset?: string[]) => {
+    const list = subset ? CHARACTER_VISUAL_OPTIONS[k].filter((o) => subset.includes(o.id)) : CHARACTER_VISUAL_OPTIONS[k];
+    return list[hash32(`${c.id}|${salt}`) % list.length]!.id;
+  };
+  const pickBodySeeded = (k: keyof typeof CHARACTER_BODY_OPTIONS, salt: string, subset?: string[]) => {
+    const list = subset ? CHARACTER_BODY_OPTIONS[k].filter((o) => subset.includes(o.id)) : CHARACTER_BODY_OPTIONS[k];
+    return list[hash32(`${c.id}|${salt}`) % list.length]!.id;
+  };
+
+  const app = c.flags?.appearance && typeof c.flags.appearance === 'object' ? (c.flags.appearance as Record<string, unknown>) : {};
+  const idAnat =
+    c.flags?.identityAnatomy && typeof c.flags.identityAnatomy === 'object' ? (c.flags.identityAnatomy as Record<string, unknown>) : undefined;
+  const hint = `${String(app.hair ?? '')} ${String(app.look ?? '')} ${String(c.flags?.appearanceNote ?? '')}`.toLowerCase();
+
+  let hairStyle = pickSaved('hairStyle');
+  if (!hairStyle) {
+    if (/bun|updo/.test(hint)) hairStyle = 'bun';
+    else if (/braid|twist|locs/.test(hint)) hairStyle = 'braids';
+    else if (/curl|afro/.test(hint)) hairStyle = 'curly';
+    else if (/wave|wavy/.test(hint)) hairStyle = 'wavy';
+    else if (/bob/.test(hint)) hairStyle = 'bob';
+    else if (/buzz|shaved/.test(hint)) hairStyle = 'buzz';
+    else if (/long/.test(hint)) hairStyle = 'long';
+    else if (/short|crop/.test(hint)) hairStyle = 'short';
+    else {
+      const pool =
+        c.pronouns === 'he'
+          ? ['short', 'side-part', 'curly', 'wavy', 'buzz', 'braids']
+          : c.pronouns === 'she'
+            ? ['wavy', 'long', 'bob', 'bun', 'curly', 'braids', 'short']
+            : ['wavy', 'short', 'curly', 'side-part', 'bob', 'bun', 'long'];
+      hairStyle = pickSeeded('hairStyle', 'style', pool);
+    }
+  }
+
+  let hairColor = pickSaved('hairColor');
+  if (!hairColor) {
+    if (/red|ginger|auburn|copper/.test(hint)) hairColor = 'auburn';
+    else if (/blond|gold/.test(hint)) hairColor = 'blonde';
+    else if (/silver|grey|gray|white/.test(hint)) hairColor = 'silver';
+    else if (/chestnut|light brown/.test(hint)) hairColor = 'chestnut';
+    else if (/brown|dark/.test(hint)) hairColor = 'espresso';
+    else if (/black/.test(hint)) hairColor = 'black';
+    else if (/teal|blue|green/.test(hint)) hairColor = 'teal';
+    else hairColor = pickSeeded('hairColor', 'hcol', ['black', 'espresso', 'chestnut', 'auburn', 'blonde', 'silver']);
+  }
+
+  let glasses = pickSaved('glasses');
+  if (!glasses) {
+    if (/sunglass|shades/.test(hint)) glasses = 'sunglasses';
+    else if (/round.*glass|wire/.test(hint)) glasses = 'round';
+    else if (/glass|spectacle/.test(hint)) glasses = 'square';
+    else glasses = hash32(`${c.id}|gl`) % 5 === 0 ? 'round' : 'none';
+  }
+
+  let facialHair = pickSaved('facialHair');
+  if (!facialHair) {
+    if (/beard/.test(hint)) facialHair = 'beard';
+    else if (/mustache|stache/.test(hint)) facialHair = 'mustache';
+    else if (/stubble/.test(hint)) facialHair = 'stubble';
+    else facialHair = c.pronouns === 'he' && hash32(`${c.id}|fh`) % 3 === 0 ? 'stubble' : 'none';
+  }
+
+  const traits = c.traits ?? [];
+  let expression = pickSaved('expression');
+  if (!expression) {
+    if (traits.includes('outgoing') || traits.includes('warm')) expression = 'warm';
+    else if (traits.includes('witty') || traits.includes('ambitious')) expression = 'smirk';
+    else if (traits.includes('thoughtful') || traits.includes('shy')) expression = 'calm';
+    else expression = pickSeeded('expression', 'expr');
+  }
+
+  let bodyPreset = pickBodySaved('bodyPreset');
+  if (!bodyPreset) {
+    if (/athletic|muscular|fit/.test(hint)) bodyPreset = 'athletic';
+    else if (/slim|slender|petite|wiry/.test(hint)) bodyPreset = 'slender';
+    else if (/curvy|soft|fuller/.test(hint)) bodyPreset = 'curvy';
+    else if (/broad|stocky|tall|big/.test(hint)) bodyPreset = 'broad';
+    else if (idAnat?.bodyFrame === 'feminine') bodyPreset = hash32(`${c.id}|bp`) % 2 === 0 ? 'curvy' : 'average';
+    else if (idAnat?.bodyFrame === 'masculine') bodyPreset = hash32(`${c.id}|bp`) % 2 === 0 ? 'athletic' : 'broad';
+    else bodyPreset = 'average';
+  }
+  const presetDims = BODY_PRESET_VALUES[bodyPreset] ?? BODY_PRESET_VALUES.average!;
+  const heightPct = saved?.heightPct !== undefined ? clampPct(saved.heightPct, 88, 112, Number(presetDims.heightPct)) : presetDims.heightPct;
+  const buildPct = saved?.buildPct !== undefined ? clampPct(saved.buildPct, 84, 118, Number(presetDims.buildPct)) : presetDims.buildPct;
+  const shoulderPct =
+    saved?.shoulderPct !== undefined ? clampPct(saved.shoulderPct, 85, 118, Number(presetDims.shoulderPct)) : presetDims.shoulderPct;
+  const hipPct = saved?.hipPct !== undefined ? clampPct(saved.hipPct, 85, 120, Number(presetDims.hipPct)) : presetDims.hipPct;
+
+  let chestStyle = pickBodySaved('chestStyle');
+  if (!chestStyle) {
+    if (idAnat?.chestTrait === 'developed') chestStyle = 'developed';
+    else if (idAnat?.chestTrait === 'subtle') chestStyle = 'subtle';
+    else if (idAnat?.chestTrait === 'bound-compressed') chestStyle = 'bound';
+    else if (idAnat?.chestTrait === 'post-top-surgery') chestStyle = 'post-top';
+    else if (idAnat?.chestTrait === 'flat') chestStyle = 'flat';
+    else chestStyle = c.pronouns === 'she' ? 'developed' : 'flat';
+  }
+
+  let topStyle = pickBodySaved('topStyle');
+  if (!topStyle) {
+    if (/hoodie/.test(hint)) topStyle = 'hoodie';
+    else if (/jacket|coat|blazer/.test(hint)) topStyle = 'jacket';
+    else if (/sweater|knit|cardigan/.test(hint)) topStyle = 'sweater';
+    else if (/tank|sleeveless/.test(hint)) topStyle = 'tank';
+    else if (/button|shirt|collar/.test(hint)) topStyle = 'button-up';
+    else if (/dress/.test(hint)) topStyle = 'dress';
+    else topStyle = pickBodySeeded('topStyle', 'top', ['tee', 'hoodie', 'jacket', 'sweater', 'button-up']);
+  }
+
+  let bottomStyle = pickBodySaved('bottomStyle');
+  if (!bottomStyle) {
+    if (/skirt/.test(hint)) bottomStyle = 'skirt';
+    else if (/short/.test(hint)) bottomStyle = 'shorts';
+    else if (/jogger|sweatpant/.test(hint)) bottomStyle = 'joggers';
+    else if (/chino|trouser/.test(hint)) bottomStyle = 'chinos';
+    else bottomStyle = pickBodySeeded('bottomStyle', 'bot', ['jeans', 'joggers', 'chinos']);
+  }
+
+  const bottomColor = pickBodySaved('bottomColor') ?? pickBodySeeded('bottomColor', 'botc', ['denim', 'charcoal', 'black', 'khaki', 'olive']);
+  const shoeStyle = pickBodySaved('shoeStyle') ?? pickBodySeeded('shoeStyle', 'shoe', ['sneakers', 'boots', 'loafers']);
+  const shoeColor = pickBodySaved('shoeColor') ?? pickBodySeeded('shoeColor', 'shoec', ['white', 'charcoal', 'tan', 'black']);
+
+  return {
+    skin: pickSaved('skin') ?? pickSeeded('skin', 'skin'),
+    hairStyle,
+    hairColor,
+    eyeColor: pickSaved('eyeColor') ?? pickSeeded('eyeColor', 'eye'),
+    expression,
+    glasses,
+    facialHair,
+    earrings: pickSaved('earrings') ?? (hash32(`${c.id}|ear`) % 4 === 0 ? 'hoops' : 'none'),
+    freckles: pickSaved('freckles') ?? (/freckl/.test(hint) || hash32(`${c.id}|fr`) % 6 === 0 ? 'light' : 'none'),
+    outfitColor: pickSaved('outfitColor') ?? pickSeeded('outfitColor', 'out'),
+    backdrop: pickSaved('backdrop') ?? pickSeeded('backdrop', 'bg'),
+    bodyPreset,
+    heightPct,
+    buildPct,
+    shoulderPct,
+    hipPct,
+    chestStyle,
+    topStyle,
+    bottomStyle,
+    bottomColor,
+    shoeStyle,
+    shoeColor,
+  };
+}
+
+/** Deterministic MIT-licensed illustrated SVG bust portrait driven by structured traits & seed. */
+export function characterPortraitSvg(specInput: Partial<CharacterVisualSpec> = {}, seed = 'player', name?: string): string {
+  const base = visualSpecFromCharacter({ id: seed, name, flags: { visualLook: specInput } });
+  const spec = { ...base, ...specInput };
+  const pal = resolveVisualPalette(spec);
+  const skin = pal.skin;
+  const skinShadow = pal.skinShade;
+  const hair = pal.hair;
+  const hairHi = pal.hairHighlight;
+  const eyes = pal.eyeColor;
+  const shirt = pal.top;
+  const shirtShadow = pal.topAccent;
+  const bg = pal.backdrop;
+  const bg2 = shadeHex(bg, 1.28);
+  const gid = `pt${hash32(`${seed}|${JSON.stringify(spec)}`).toString(36)}`;
+
+  let hairBack = '';
+  let hairFront = '';
+  switch (spec.hairStyle) {
+    case 'long':
+      hairBack = `<path d="M54 95 C46 138 42 184 52 214 H188 C198 184 194 138 186 95 C176 48 64 48 54 95 Z" fill="${hair}"/>`;
+      hairFront = `<path d="M58 92 C60 44 180 44 182 92 C164 68 128 60 112 72 C96 62 72 72 58 92 Z" fill="${hair}"/><path d="M74 62 Q120 48 164 66" stroke="${hairHi}" stroke-width="4" stroke-linecap="round" fill="none" opacity="0.5"/>`;
+      break;
+    case 'wavy':
+      hairBack = `<path d="M56 96 C44 128 48 168 62 184 C74 176 76 150 72 130 H168 C164 150 166 176 178 184 C192 168 196 128 184 96 C176 46 64 46 56 96 Z" fill="${hair}"/>`;
+      hairFront = `<path d="M60 92 C62 46 178 46 180 92 C160 72 138 66 118 76 C94 64 76 76 60 92 Z" fill="${hair}"/><path d="M66 68 Q106 50 156 64" stroke="${hairHi}" stroke-width="3.5" fill="none" opacity="0.45"/>`;
+      break;
+    case 'curly':
+      hairBack = `<g fill="${hair}"><circle cx="64" cy="96" r="24"/><circle cx="176" cy="96" r="24"/><circle cx="58" cy="128" r="20"/><circle cx="182" cy="128" r="20"/><circle cx="76" cy="68" r="24"/><circle cx="164" cy="68" r="24"/><circle cx="120" cy="54" r="28"/></g>`;
+      hairFront = `<g fill="${hair}"><circle cx="88" cy="64" r="16"/><circle cx="120" cy="60" r="18"/><circle cx="152" cy="64" r="16"/><circle cx="72" cy="82" r="13"/><circle cx="168" cy="82" r="13"/></g>`;
+      break;
+    case 'bob':
+      hairBack = `<path d="M58 94 C50 130 56 164 74 174 L84 152 H156 L166 174 C184 164 190 130 182 94 C174 48 66 48 58 94 Z" fill="${hair}"/>`;
+      hairFront = `<path d="M62 88 C66 48 174 48 178 88 C154 74 132 72 104 76 C84 78 72 82 62 88 Z" fill="${hair}"/>`;
+      break;
+    case 'bun':
+      hairBack = `<circle cx="120" cy="36" r="23" fill="${hair}"/><circle cx="116" cy="30" r="10" fill="${hairHi}" opacity="0.28"/>`;
+      hairFront = `<path d="M64 96 C64 48 176 48 176 96 C158 68 82 68 64 96 Z" fill="${hair}"/>`;
+      break;
+    case 'braids':
+      hairBack = `<g fill="${hair}"><circle cx="68" cy="126" r="11"/><circle cx="66" cy="150" r="11"/><circle cx="66" cy="174" r="10"/><circle cx="68" cy="196" r="9"/><circle cx="172" cy="126" r="11"/><circle cx="174" cy="150" r="11"/><circle cx="174" cy="174" r="10"/><circle cx="172" cy="196" r="9"/></g>`;
+      hairFront = `<path d="M62 96 C62 46 178 46 178 96 C160 66 128 60 120 72 C112 60 80 66 62 96 Z" fill="${hair}"/>`;
+      break;
+    case 'buzz':
+      hairFront = `<path d="M68 96 C70 54 170 54 172 96 C156 76 84 76 68 96 Z" fill="${hair}" opacity="0.88"/>`;
+      break;
+    case 'side-part':
+      hairFront = `<path d="M64 96 C62 48 178 46 176 96 C160 68 122 58 84 76 C74 80 68 88 64 96 Z" fill="${hair}"/><path d="M84 58 Q128 46 164 66" stroke="${hairHi}" stroke-width="3.5" stroke-linecap="round" fill="none" opacity="0.45"/>`;
+      break;
+    default: // 'short'
+      hairFront = `<path d="M64 98 C62 46 178 46 176 98 C164 68 84 62 64 98 Z" fill="${hair}"/><path d="M84 58 Q120 48 156 60" stroke="${hairHi}" stroke-width="3" fill="none" opacity="0.4"/>`;
+      break;
+  }
+
+  let facialHairSvg = '';
+  if (spec.facialHair === 'stubble') {
+    facialHairSvg = `<path d="M82 138 C86 166 104 174 120 174 C136 174 154 166 158 138 C148 156 92 156 82 138 Z" fill="${hair}" opacity="0.22"/>`;
+  } else if (spec.facialHair === 'beard') {
+    facialHairSvg = `<path d="M76 126 C78 164 98 178 120 178 C142 178 162 164 164 126 C152 146 138 148 120 148 C102 148 88 146 76 126 Z" fill="${hair}"/>
+      <path d="M104 148 Q120 142 136 148" stroke="${skinShadow}" stroke-width="2" fill="none"/>`;
+  } else if (spec.facialHair === 'mustache') {
+    facialHairSvg = `<path d="M100 140 Q112 133 120 138 Q128 133 140 140 Q128 144 120 141 Q112 144 100 140 Z" fill="${hair}"/>`;
+  }
+
+  let mouthSvg = '';
+  if (spec.expression === 'warm') {
+    mouthSvg = `<path d="M106 147 Q120 158 134 147" fill="none" stroke="#6c2d2c" stroke-width="3.2" stroke-linecap="round"/><path d="M109 148 Q120 155 131 148 Z" fill="#fffaf6"/>`;
+  } else if (spec.expression === 'smirk') {
+    mouthSvg = `<path d="M108 149 Q124 152 135 144" fill="none" stroke="#6c2d2c" stroke-width="3" stroke-linecap="round"/>`;
+  } else if (spec.expression === 'focused') {
+    mouthSvg = `<line x1="110" y1="148" x2="130" y2="148" stroke="#6c2d2c" stroke-width="2.8" stroke-linecap="round"/>`;
+  } else {
+    mouthSvg = `<path d="M108 147 Q120 154 132 147" fill="none" stroke="#6c2d2c" stroke-width="2.8" stroke-linecap="round"/>`;
+  }
+
+  const browY = spec.expression === 'focused' ? '100' : '98';
+  const glassesSvg =
+    spec.glasses === 'round'
+      ? `<g fill="none" stroke="#e2c275" stroke-width="2.6"><circle cx="98" cy="112" r="14"/><circle cx="142" cy="112" r="14"/><line x1="112" y1="112" x2="128" y2="112"/></g>`
+      : spec.glasses === 'square'
+        ? `<g fill="none" stroke="#222834" stroke-width="3"><rect x="82" y="100" width="32" height="22" rx="4"/><rect x="126" y="100" width="32" height="22" rx="4"/><line x1="114" y1="110" x2="126" y2="110"/></g>`
+        : spec.glasses === 'sunglasses'
+          ? `<g stroke="#1b2028" stroke-width="2.5"><rect x="81" y="100" width="33" height="22" rx="5" fill="#18202c" opacity="0.88"/><rect x="126" y="100" width="33" height="22" rx="5" fill="#18202c" opacity="0.88"/><line x1="114" y1="108" x2="126" y2="108"/></g>`
+          : '';
+
+  const earringsSvg =
+    spec.earrings === 'studs'
+      ? `<circle cx="68" cy="126" r="3" fill="#f3d27a"/><circle cx="172" cy="126" r="3" fill="#f3d27a"/>`
+      : spec.earrings === 'hoops'
+        ? `<circle cx="67" cy="129" r="6.5" fill="none" stroke="#f0c46a" stroke-width="2.4"/><circle cx="173" cy="129" r="6.5" fill="none" stroke="#f0c46a" stroke-width="2.4"/>`
+        : '';
+
+  const frecklesSvg =
+    spec.freckles === 'light'
+      ? `<g fill="#8f533a" opacity="0.42"><circle cx="88" cy="126" r="1.4"/><circle cx="94" cy="129" r="1.3"/><circle cx="84" cy="131" r="1.2"/><circle cx="152" cy="126" r="1.4"/><circle cx="146" cy="129" r="1.3"/><circle cx="156" cy="131" r="1.2"/></g>`
+      : '';
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+    <defs>
+      <radialGradient id="${gid}" cx="50%" cy="38%" r="70%">
+        <stop offset="0%" stop-color="${bg2}"/>
+        <stop offset="100%" stop-color="${bg}"/>
+      </radialGradient>
+    </defs>
+    <rect width="240" height="240" rx="22" fill="url(#${gid})"/>
+    <circle cx="120" cy="108" r="76" fill="#ffffff" opacity="0.06"/>
+    ${hairBack}
+    <!-- Shoulders & collar matching topStyle -->
+    ${
+      spec.topStyle === 'tank'
+        ? `<path d="M58 240 L68 192 L92 188 L100 240 Z M182 240 L172 192 L148 188 L140 240 Z M86 196 L154 196 L160 240 H80 Z" fill="${shirt}"/>`
+        : spec.topStyle === 'hoodie'
+          ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><path d="M84 186 Q120 218 156 186" fill="none" stroke="${shirtShadow}" stroke-width="6" stroke-linecap="round"/><line x1="110" y1="202" x2="108" y2="228" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"/><line x1="130" y1="202" x2="132" y2="228" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"/>`
+          : spec.topStyle === 'jacket'
+            ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><path d="M96 186 L120 240 L144 186 Z" fill="#e5e7eb" opacity="0.92"/><path d="M88 186 L108 228 M152 186 L132 228" stroke="${shirtShadow}" stroke-width="4" stroke-linecap="round"/>`
+            : spec.topStyle === 'button-up'
+              ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><polygon points="94,185 118,206 104,210" fill="${shirtShadow}"/><polygon points="146,185 122,206 136,210" fill="${shirtShadow}"/><line x1="120" y1="204" x2="120" y2="240" stroke="${shirtShadow}" stroke-width="2.5"/>`
+              : `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><path d="M90 185 L120 208 L150 185" fill="none" stroke="${shirtShadow}" stroke-width="4" stroke-linejoin="round"/>`
+    }
+    <!-- Neck & jaw shadow -->
+    <rect x="103" y="156" width="34" height="36" rx="12" fill="${skin}"/>
+    <ellipse cx="120" cy="166" rx="18" ry="8" fill="${skinShadow}" opacity="0.55"/>
+    <!-- Ears -->
+    <ellipse cx="70" cy="116" rx="8" ry="13" fill="${skinShadow}"/>
+    <ellipse cx="170" cy="116" rx="8" ry="13" fill="${skinShadow}"/>
+    ${earringsSvg}
+    <!-- Head -->
+    <path d="M72 106 C72 68 168 68 168 106 C168 144 148 168 120 168 C92 168 72 144 72 106 Z" fill="${skin}"/>
+    <!-- Cheek warmth -->
+    <ellipse cx="90" cy="128" rx="11" ry="6" fill="#e07068" opacity="0.16"/>
+    <ellipse cx="150" cy="128" rx="11" ry="6" fill="#e07068" opacity="0.16"/>
+    ${frecklesSvg}
+    <!-- Eyes & Brows -->
+    <path d="M85 ${browY} Q98 92 110 ${browY}" fill="none" stroke="${hair}" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M130 ${browY} Q142 92 155 ${browY}" fill="none" stroke="${hair}" stroke-width="3.2" stroke-linecap="round"/>
+    <ellipse cx="98" cy="112" rx="9" ry="6.5" fill="#fffaf6"/>
+    <ellipse cx="142" cy="112" rx="9" ry="6.5" fill="#fffaf6"/>
+    <circle cx="98" cy="112" r="5" fill="${eyes}"/>
+    <circle cx="142" cy="112" r="5" fill="${eyes}"/>
+    <circle cx="98" cy="112" r="2.4" fill="#13161d"/>
+    <circle cx="142" cy="112" r="2.4" fill="#13161d"/>
+    <circle cx="100" cy="110" r="1.4" fill="#ffffff"/>
+    <circle cx="144" cy="110" r="1.4" fill="#ffffff"/>
+    <!-- Nose -->
+    <path d="M120 112 L117 130 Q120 133 125 130" fill="none" stroke="${skinShadow}" stroke-width="2.4" stroke-linecap="round"/>
+    ${facialHairSvg}
+    ${mouthSvg}
+    ${hairFront}
+    ${glassesSvg}
+  </svg>`;
+  return svgUrl(svg);
+}

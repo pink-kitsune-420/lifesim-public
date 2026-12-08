@@ -210,7 +210,7 @@ export interface PackPicture {
   key: string;
   /** What it shows (prompt, seed, style), whoever drew it: how an import finds which picture it is. */
   look: string;
-  kind: 'place' | 'person' | 'moment';
+  kind: ArtItem['kind'];
   subject: string;
   label: string;
   note?: string;

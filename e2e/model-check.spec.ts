@@ -14,7 +14,7 @@ test('the model check in Settings: quick, slow, and the server down (T-1703)', a
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await page.getByRole('button', { name: 'Start a new life' }).click();
-  let view = await openView(page, 'settings');
+  let view = await openView(page, 'ai');
   const check = view.getByRole('button', { name: 'Check the model' });
   const status = view.getByRole('status').filter({ hasText: /answered|reach|turned off/ });
   await check.scrollIntoViewIfNeeded();
@@ -32,7 +32,7 @@ test('the model check in Settings: quick, slow, and the server down (T-1703)', a
   fake.delay = 0;
   fake.down = true;
   await closeView(page);
-  view = await openView(page, 'settings');
+  view = await openView(page, 'ai');
   await view.getByRole('button', { name: 'Check the model' }).click();
   await expect(view.getByRole('status').filter({ hasText: /reach/ })).toContainText("Can't reach the AI server");
   await shot(page, 'm17-model-check-down');

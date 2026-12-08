@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { deliverTableSpeech } from '../lib/table-speech';
+  import { draftPresetReply, providerFor, resolveDialoguePresetsFor, rewriteInPlayerVoice, type ResolvedDialoguePreset } from '@lifesim/bundled';
   import { fmtDuration, type RenderedPanel } from '@lifesim/engine';
   import MatchRoom from './MatchRoom.svelte';
   import SceneFrame from './SceneFrame.svelte';
@@ -62,17 +63,107 @@
 
   // Typed lines, per input block.
   let drafts = $state<Record<string, string>>({});
+  let activePresetId = $state<Record<string, string | null>>({});
+  let voicingKey = $state<string | null>(null);
+  let voiceSeeds = $state<Record<string, string>>({});
+  let voiceVariants = $state<Record<string, number>>({});
+  let lastVoicedText = $state<Record<string, string>>({});
+  let voiceNotice = $state<{ key: string; text: string } | null>(null);
   const busy = $derived.by(() => {
     session.version;
     return !!session.game?.pending;
   });
+  const aiStatusState = $derived.by(() => {
+    session.version;
+    const p = session.game ? providerFor(session.game.content) : null;
+    if (!p || !p.settings.enabled) return 'off';
+    return p.status.state;
+  });
 
-  async function submit(e: SubmitEvent, key: string) {
+  function presetsFor(npcId: string): ResolvedDialoguePreset[] {
+    session.version;
+    return session.game ? resolveDialoguePresetsFor(session.game, npcId) : [];
+  }
+
+  function selectPreset(key: string, presetId: string) {
+    const next = activePresetId[key] === presetId ? null : presetId;
+    activePresetId[key] = next;
+    delete voiceSeeds[key];
+    delete voiceVariants[key];
+    delete lastVoicedText[key];
+    if (voiceNotice?.key === key) voiceNotice = null;
+  }
+
+  async function draftWithCue(
+    key: string,
+    npcId: string,
+    speakerName: string,
+    presetId: string | null | undefined,
+    cueOverride?: string,
+    inputEl?: HTMLInputElement | null,
+  ) {
+    const g = session.game;
+    if (!g || busy || voicingKey) return;
+    const raw = cueOverride !== undefined ? cueOverride.trim() : (drafts[key] ?? '').trim();
+    if (!presetId && !raw) return;
+    // Preserve original seed if re-clicking ✨ Voice / ✨ Draft on an already-voiced result
+    const seed = cueOverride === undefined && lastVoicedText[key] === raw && key in voiceSeeds ? voiceSeeds[key]! : raw;
+    if (cueOverride !== undefined || lastVoicedText[key] !== raw || !(key in voiceSeeds)) {
+      voiceSeeds[key] = raw;
+      voiceVariants[key] = 0;
+    }
+    const variant = voiceVariants[key] ?? 0;
+    voicingKey = key;
+    voiceNotice = null;
+    try {
+      const res = presetId ? await draftPresetReply(g, npcId, presetId, seed, { variant }) : await rewriteInPlayerVoice(g, npcId, seed, { variant });
+      if (res.text) {
+        drafts[key] = res.text;
+        lastVoicedText[key] = res.text;
+        voiceVariants[key] = variant + 1;
+        voiceNotice = {
+          key,
+          text:
+            res.mode === 'ai'
+              ? `Drafted via AI as ${speakerName} · click ✨ again for another take`
+              : `Drafted in ${speakerName}'s voice · click ✨ again for another take`,
+        };
+      }
+    } finally {
+      voicingKey = null;
+      inputEl?.focus();
+    }
+  }
+
+  async function submit(e: SubmitEvent, key: string, voice?: { speakerName: string; styleLabel: string; npcId: string }) {
     e.preventDefault();
-    const text = (drafts[key] ?? '').trim();
-    if (!text || busy) return;
+    let text = (drafts[key] ?? '').trim();
+    const presetId = activePresetId[key] ?? null;
+    if ((!text && !presetId) || busy || voicingKey) return;
+    if (voice && session.autoVoicePlayerLines && session.game && lastVoicedText[key] !== text) {
+      voicingKey = key;
+      try {
+        const res = presetId
+          ? await draftPresetReply(session.game, voice.npcId, presetId, text)
+          : await rewriteInPlayerVoice(session.game, voice.npcId, text);
+        if (res.text) {
+          text = res.text;
+          drafts[key] = res.text;
+        }
+      } finally {
+        voicingKey = null;
+      }
+    }
+    if (!text) return;
     const r = await session.perform(key, text);
-    if (r.ok && drafts[key]?.trim() === text) drafts[key] = '';
+    if (r.ok && drafts[key]?.trim() === text) {
+      drafts[key] = '';
+      activePresetId[key] = null;
+      delete lastVoicedText[key];
+      delete voiceSeeds[key];
+      delete voiceVariants[key];
+      voiceNotice = null;
+    }
   }
 </script>
 
@@ -212,7 +303,7 @@
         {#if b.exit}
           {@const exit = b.exit}
           <button class="leave" disabled={!exit.enabled || busy} title={exit.reason} onclick={() => session.perform(exit.key)}>
-            {exit.label}{#if exit.minutes}<small>{fmtDuration(exit.minutes)}</small>{/if}
+            {exit.label}{#if exit.minutes}{' '}<small>{fmtDuration(exit.minutes)}</small>{/if}
           </button>
         {/if}
       </div>
@@ -231,29 +322,144 @@
         {/if}
       </ol>
     {:else if b.type === 'input'}
-      <form class="say" onsubmit={(e) => submit(e, b.key)}>
-        <label for="in-{panel.id}-{i}" class="visually-hidden">{b.label}</label>
-        <input
-          data-observe-text={b.label}
-          id="in-{panel.id}-{i}"
-          type="text"
-          autocomplete="off"
-          maxlength={b.maxLength}
-          placeholder={b.placeholder}
-          disabled={!b.enabled}
-          title={b.reason}
-          bind:value={drafts[b.key]}
-        />
-        <button
-          type="submit"
-          aria-label={b.submit}
-          aria-describedby={b.minutes ? `time-${panel.id}-${i}` : undefined}
-          disabled={!b.enabled || busy || !(drafts[b.key] ?? '').trim()}
-        >
-          {b.submit}{#if b.minutes}
-            <span class="time" id="time-{panel.id}-{i}">{fmtDuration(b.minutes)}</span>{/if}
-        </button>
-      </form>
+      {@const presets = b.voice ? presetsFor(b.voice.npcId) : []}
+      {@const activePreset = b.voice ? (presets.find((p) => p.id === activePresetId[b.key]) ?? null) : null}
+      <div class="say-wrap">
+        {#if b.voice && presets.length}
+          <div class="intent-strip" role="toolbar" aria-label="Reply style presets">
+            {#each presets as p (p.id)}
+              <button
+                type="button"
+                class="intent-chip"
+                class:active={activePreset?.id === p.id}
+                aria-pressed={activePreset?.id === p.id}
+                title={p.promptHint}
+                onclick={() => selectPreset(b.key, p.id)}
+              >
+                <span aria-hidden="true">{p.icon}</span>
+                <span>{p.label}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <form class="say" onsubmit={(e) => submit(e, b.key, b.voice)}>
+          <label for="in-{panel.id}-{i}" class="visually-hidden">{b.label}</label>
+          <input
+            data-observe-text={b.label}
+            id="in-{panel.id}-{i}"
+            type="text"
+            autocomplete="off"
+            maxlength={b.maxLength}
+            placeholder={activePreset
+              ? activePreset.placeholder
+              : b.voice
+                ? `${b.placeholder ?? 'Type what you say…'} (or cue → ✨ Voice)`
+                : b.placeholder}
+            disabled={!b.enabled || voicingKey === b.key}
+            title={b.reason}
+            bind:value={drafts[b.key]}
+            oninput={() => {
+              delete voiceSeeds[b.key];
+              delete voiceVariants[b.key];
+              delete lastVoicedText[b.key];
+              if (voiceNotice?.key === b.key) voiceNotice = null;
+            }}
+          />
+          {#if b.voice}
+            <button
+              type="button"
+              class="voice-btn"
+              title={activePreset
+                ? `Generate a "${activePreset.label}" line in ${b.voice.speakerName}'s voice`
+                : `Convert draft into ${b.voice.speakerName}'s voice (${b.voice.styleLabel})`}
+              aria-label={activePreset
+                ? `Draft ${activePreset.label} in ${b.voice.speakerName}'s voice`
+                : `Convert to ${b.voice.speakerName}'s AI voice`}
+              disabled={!b.enabled || busy || voicingKey === b.key || (!activePreset && !(drafts[b.key] ?? '').trim())}
+              onclick={(e) => {
+                const inputEl = (e.currentTarget.form?.querySelector('input[type="text"]') as HTMLInputElement | null) ?? null;
+                void draftWithCue(b.key, b.voice!.npcId, b.voice!.speakerName, activePreset?.id, undefined, inputEl);
+              }}
+            >
+              {voicingKey === b.key ? (activePreset ? 'Drafting…' : 'Voicing…') : activePreset ? '✨ Draft' : '✨ Voice'}
+            </button>
+          {/if}
+          <button
+            type="submit"
+            class="say-submit"
+            aria-label={b.submit}
+            title={b.voice ? 'Speaks in ~20s (advances 1 min every 3 lines)' : undefined}
+            aria-describedby={b.minutes ? `time-${panel.id}-${i}` : undefined}
+            disabled={!b.enabled || busy || voicingKey === b.key || !(drafts[b.key] ?? '').trim()}
+          >
+            {b.submit}{#if b.minutes}<span class="time" id="time-{panel.id}-{i}">{fmtDuration(b.minutes)}</span>{/if}
+          </button>
+        </form>
+        {#if b.voice && activePreset}
+          <div class="topic-strip">
+            <span class="topic-mode-badge">
+              {activePreset.icon}
+              {activePreset.label}
+              <button type="button" class="topic-clear" aria-label="Clear selected reply preset" onclick={() => (activePresetId[b.key] = null)}>
+                ×
+              </button>
+            </span>
+            {#each activePreset.topics as topic (topic)}
+              <button
+                type="button"
+                class="topic-chip"
+                disabled={busy || voicingKey === b.key}
+                onclick={(e) => {
+                  const inputEl = (e.currentTarget.closest('.say-wrap')?.querySelector('input[type="text"]') as HTMLInputElement | null) ?? null;
+                  void draftWithCue(b.key, b.voice!.npcId, b.voice!.speakerName, activePreset.id, topic, inputEl);
+                }}
+              >
+                {topic}
+              </button>
+            {/each}
+            {#each activePreset.linkedActions as act (act.key)}
+              <button
+                type="button"
+                class="topic-action-btn"
+                disabled={busy}
+                title="Do this activity together now"
+                onclick={() => void session.perform(act.key)}
+              >
+                ⚡ {act.label}{#if act.minutes}
+                  · {fmtDuration(act.minutes)}{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if b.voice}
+          <div class="say-voice-bar">
+            <div class="voice-controls-left">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={session.autoVoicePlayerLines}
+                class="auto-voice-toggle"
+                class:on={session.autoVoicePlayerLines}
+                onclick={() => session.setAutoVoicePlayerLines(!session.autoVoicePlayerLines)}
+              >
+                Auto-voice: {session.autoVoicePlayerLines ? 'On' : 'Off'}
+              </button>
+              <span class="ai-status-pill" class:live={aiStatusState === 'ok'}>
+                {aiStatusState === 'ok' ? '● Live AI' : '○ Local voice'}
+              </span>
+            </div>
+            <span class="voice-meta">
+              {#if voiceNotice?.key === b.key}
+                <strong>{voiceNotice.text}</strong>
+              {:else if activePreset}
+                Pick a topic above or click <strong>✨ Draft</strong> (cue optional)
+              {:else}
+                {b.voice.speakerName}'s voice: {b.voice.styleLabel} · ~20s / line
+              {/if}
+            </span>
+          </div>
+        {/if}
+      </div>
     {/if}
   {/snippet}
   {#if panel.blocks[0]?.type === 'board' && panel.blocks[0].history}
@@ -608,10 +814,103 @@
     border-style: dashed;
     color: var(--muted);
   }
+  .say-wrap {
+    flex: none;
+    margin: 0.45rem 0 0.55rem;
+  }
+  .intent-strip {
+    display: flex;
+    gap: 0.3rem;
+    overflow-x: auto;
+    padding-bottom: 0.35rem;
+    scrollbar-width: thin;
+  }
+  .intent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: none;
+    min-height: 24px;
+    padding: 0.16rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .intent-chip:hover {
+    border-color: var(--sodium);
+    color: var(--paper);
+  }
+  .intent-chip.active {
+    border-color: rgba(56, 189, 248, 0.75);
+    background: rgba(56, 189, 248, 0.18);
+    color: #e0f2fe;
+  }
+  .topic-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.35rem;
+  }
+  .topic-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.12rem 0.45rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+    font-size: var(--t-xs);
+    font-weight: 700;
+  }
+  .topic-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 0.9rem;
+    padding: 0;
+  }
+  .topic-chip {
+    min-height: 24px;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .topic-chip:hover:not(:disabled) {
+    border-color: rgba(56, 189, 248, 0.65);
+    background: rgba(56, 189, 248, 0.14);
+  }
+  .topic-action-btn {
+    min-height: 24px;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fde68a;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
   .say {
     display: flex;
-    gap: 0.4rem;
-    margin: 0.6rem 0;
+    gap: 0.35rem;
+    margin: 0;
   }
   .say input {
     flex: 1;
@@ -623,7 +922,7 @@
     color: var(--paper);
     font-size: var(--t-md);
   }
-  .say button {
+  .say button.say-submit {
     display: inline-flex;
     gap: 0.35rem;
     align-items: center;
@@ -631,8 +930,26 @@
     color: var(--asphalt);
     border: 0;
     border-radius: var(--r-sm);
-    padding: 0.4rem 0.9rem;
+    padding: 0.4rem 0.85rem;
     font-weight: 600;
+    white-space: nowrap;
+  }
+  .say button.voice-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    background: rgba(56, 189, 248, 0.14);
+    color: #bae6fd;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: var(--r-sm);
+    padding: 0.4rem 0.65rem;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .say button.voice-btn:hover:not(:disabled) {
+    border-color: rgba(56, 189, 248, 0.7);
+    background: rgba(56, 189, 248, 0.22);
   }
   .say button .time {
     font-size: var(--t-xs);
@@ -640,6 +957,68 @@
   }
   .say button:disabled {
     opacity: 0.5;
+  }
+  .say-voice-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.3rem;
+  }
+  .voice-controls-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .ai-status-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--line);
+  }
+  .ai-status-pill.live {
+    color: #86efac;
+    border-color: rgba(74, 222, 128, 0.45);
+    background: rgba(22, 163, 74, 0.14);
+  }
+  .auto-voice-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 0.12rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .auto-voice-toggle.on {
+    border-color: rgba(56, 189, 248, 0.6);
+    background: rgba(56, 189, 248, 0.16);
+    color: #e0f2fe;
+  }
+  .voice-meta {
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  .voice-meta strong {
+    color: #7dd3fc;
+  }
+  @media (max-height: 360px) {
+    .intent-strip,
+    .topic-strip,
+    .say-voice-bar {
+      display: none;
+    }
   }
   .actions button.offer {
     border-color: var(--sodium);

@@ -1,4 +1,5 @@
 import { SLOTS, fmtClock, fmtDuration, type Game, type Id, type Panel, type PanelBlock, type SharedActivity } from '@lifesim/engine';
+import { playerVoiceProfileOf } from './player-voice';
 import type { Talk } from './talk';
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -15,6 +16,7 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
   const npc = talk.with;
   const name = game.displayName(ctx.viewer, npc);
   const opts = game.options(ctx.viewer).filter((o) => o.target === npc && o.actionId.startsWith('talk.'));
+  const voice = playerVoiceProfileOf(game, ctx.viewer);
   const btn = (o: (typeof opts)[number]) => ({
     label: o.label,
     key: o.key,
@@ -22,6 +24,12 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
     reason: o.reason,
     minutes: o.minutes,
     timeNote: o.timeNote,
+  });
+  const spokenBtn = (o: (typeof opts)[number]) => ({
+    label: o.label,
+    key: o.key,
+    enabled: o.enabled,
+    reason: o.reason,
   });
   // Who you're with, how they seem, and the time passing as you talk (T-1204).
   const mood = game.content.derived.get('mood');
@@ -69,9 +77,9 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
       placeholder: typed.input!.placeholder,
       maxLength: typed.input!.maxLength,
       submit: 'Say',
-      minutes: typed.minutes,
       enabled: typed.enabled,
       reason: typed.reason,
+      voice: { speakerName: voice.speakerName, styleLabel: voice.label, npcId: npc },
     });
   // Their latest suggestion, while it is still possible.
   const offer = [...talk.lines].reverse().find((l) => l.by === npc)?.offer;
@@ -79,14 +87,19 @@ export function renderTalkPanel(game: Game, ctx: { viewer: Id }, talk: Talk | un
   if (offered)
     blocks.push({ type: 'actions', label: `${capital(name)} suggests`, actions: [{ ...btn(offered), label: offer!.label, invited: true }] });
   const suggested = opts.filter((o) => o.actionId === 'talk.say' && o.variant?.startsWith('s'));
-  if (suggested.length) blocks.push({ type: 'actions', label: 'You could say', actions: suggested.slice(0, 2).map(btn) });
+  if (suggested.length)
+    blocks.push({
+      type: 'actions',
+      label: `You could say · ${voice.speakerName}'s voice (${voice.label})`,
+      actions: suggested.slice(0, 3).map(spokenBtn),
+    });
   else if (talk.suggesting) blocks.push({ type: 'text', text: 'Thinking of what you might say…', tone: 'muted' });
   const buttons = [
-    ...suggested.slice(2),
+    ...suggested.slice(3),
     ...opts.filter((o) => o.actionId === 'talk.say' && !o.variant?.startsWith('s')),
     ...opts.filter((o) => o.actionId === 'talk.flirt'),
   ];
-  if (buttons.length) blocks.push({ type: 'actions', disclosure: 'More replies', actions: buttons.map(btn) });
+  if (buttons.length) blocks.push({ type: 'actions', disclosure: 'More replies', actions: buttons.map(spokenBtn) });
   const sharedChoices: SharedActivity[] = [];
   for (const panel of game.panels(SLOTS.activities, { viewer: ctx.viewer, subject: npc })) {
     for (const block of panel.blocks)

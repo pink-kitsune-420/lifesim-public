@@ -5,7 +5,7 @@ type Placement = 'dock' | 'scene';
 type Mode = 'desktop' | 'phone';
 
 const activityPlacement = (v: unknown): Placement | undefined => (v === 'scene' || v === 'dock' ? v : undefined);
-const readCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3 ? v : undefined);
+const readCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 6 ? v : undefined);
 
 const ids = ['life.scene', 'life.stats', 'life.people', 'life.actions'];
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
@@ -88,7 +88,7 @@ class Workspace {
     return this.data.preference ?? this.data.suggestion ?? 'dock';
   }
   get shortcutCount() {
-    return this.data.count ?? (ui.narrow ? 1 : 3);
+    return this.data.count ?? ui.autoShortcutCount;
   }
   setShortcutCount(value: string) {
     this.data.count = value === 'auto' ? undefined : readCount(Number(value));

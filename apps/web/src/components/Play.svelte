@@ -10,6 +10,7 @@
   import { artTick } from '../lib/art-queue';
   import { session } from '../lib/session.svelte';
   import ActivityPop from './ActivityPop.svelte';
+  import ActivityStageModal from './ActivityStageModal.svelte';
   import ActPop from './ActPop.svelte';
   import Dialog from './Dialog.svelte';
   import Dock from './Dock.svelte';
@@ -19,6 +20,13 @@
   import PersonPop from './PersonPop.svelte';
   import PlacePop from './PlacePop.svelte';
   import Scene from './Scene.svelte';
+  import StatePop from './StatePop.svelte';
+  import StorefrontPop from './StorefrontPop.svelte';
+  import CookingPop from './CookingPop.svelte';
+  import StoragePop from './StoragePop.svelte';
+  import HealthPop from './HealthPop.svelte';
+  import PocketDeviceOverlay from './PocketDeviceOverlay.svelte';
+  import TrainPop from './TrainPop.svelte';
   import TopBar from './TopBar.svelte';
 
   // The play screen (M14, mockup version 2): one column at every width. A top bar, the scene, and an action bar;
@@ -32,12 +40,14 @@
   const sceneActivities = $derived(
     workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
   );
-  const dialogOpen = $derived.by(() => {
+  const dialogPanels = $derived.by(() => {
     session.version;
     const g = session.game!;
-    return g.panels(SLOTS.dialog, { viewer: g.world.playerId }).length > 0 || !!session.dialogWrites || !!session.dialogSaveFailed;
+    return g.panels(SLOTS.dialog, { viewer: g.world.playerId });
   });
-  const modalOpen = $derived(!!ui.pop || !!ui.pause || dialogOpen);
+  const dialogOpen = $derived(dialogPanels.length > 0 || !!session.dialogWrites || !!session.dialogSaveFailed);
+  const dialogCardOnly = $derived(dialogPanels.length > 0 && dialogPanels.every((p) => p.card) && !session.dialogWrites && !session.dialogSaveFailed);
+  const modalOpen = $derived(!!ui.pop || !!ui.pause || ui.deviceOpen || !!ui.stage || (dialogOpen && !dialogCardOnly));
   onMount(() => ui.bindHistory());
 
   // Pictures in the background (T-1506): queued when the game starts and whenever you move.
@@ -53,11 +63,16 @@
     const g = session.game;
     const dialog = g.panels(SLOTS.dialog, { viewer: g.world.playerId });
     const card = dialog.length > 0 && dialog.every((p) => p.card);
-    const cmd = commandFor(e, { pop: !!ui.pop, pause: !!ui.pause, card, talk: dialog.length > 0 && !card });
+    const cmd = commandFor(
+      e,
+      { pop: !!ui.pop || !!ui.stage, pause: !!ui.pause || ui.deviceOpen, card, talk: dialog.length > 0 && !card },
+      Math.max(3, dock.length),
+    );
     if (!cmd || ((session.dialogWrites || session.dialogSaveFailed) && cmd.kind !== 'help')) return;
     observer.record('shortcut', cmd);
     e.preventDefault();
     if (cmd.kind === 'act') ui.open('act', document.querySelector<HTMLElement>('.dock .act'));
+    else if (cmd.kind === 'bag') ui.open('bag', null);
     else if (cmd.kind === 'pause') ui.openPause();
     else if (cmd.kind === 'help') ui.open('keys', null);
     else if (g.pending) return;
@@ -88,34 +103,68 @@
     {#key ui.pop.id}<ActivityPop activity={view.activities.find((a) => a.id === ui.pop?.id)} />{/key}
   {:else if ui.pop?.kind === 'games'}
     <GameLauncherPop {view} />
+  {:else if ui.pop?.kind === 'shop'}
+    <StorefrontPop {view} />
+  {:else if ui.pop?.kind === 'kitchen'}
+    <CookingPop />
+  {:else if ui.pop?.kind === 'bag'}
+    <StoragePop initialTab="bag" />
+  {:else if ui.pop?.kind === 'furnish'}
+    <StoragePop initialTab="furnish" />
+  {:else if ui.pop?.kind === 'health'}
+    <HealthPop />
+  {:else if ui.pop?.kind === 'train'}
+    <TrainPop />
+  {:else if ui.pop?.kind === 'storage'}
+    <StoragePop
+      initialTab={ui.pop.id === 'closet' ||
+      ui.pop.id === 'fridge' ||
+      ui.pop.id === 'freezer' ||
+      ui.pop.id === 'pantry' ||
+      ui.pop.id === 'general' ||
+      ui.pop.id === 'vehicle'
+        ? ui.pop.id
+        : 'bag'}
+    />
   {:else if ui.pop?.kind === 'person' && ui.pop.id}
     {#key ui.pop.id}<PersonPop id={ui.pop.id} {view} />{/key}
   {:else if ui.pop?.kind === 'place'}
     <PlacePop {view} />
   {:else if ui.pop?.kind === 'need' && ui.pop.id}
     {#key ui.pop.id}<NeedPop id={ui.pop.id} />{/key}
+  {:else if ui.pop?.kind === 'state' && ui.pop.id}
+    {#key ui.pop.id}<StatePop id={ui.pop.id} />{/key}
   {:else if ui.pop?.kind === 'keys'}
     <KeysPop />
   {/if}
   {#if ui.pause}<Pause />{/if}
+  {#if ui.deviceOpen}<PocketDeviceOverlay />{/if}
+  {#if ui.stage}<ActivityStageModal />{/if}
   <Dialog />
 </div>
 
 <style>
   .play {
-    height: 100vh;
-    height: 100dvh;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
   }
   .chrome-wrap {
     flex: none;
+    min-width: 0;
+    max-width: 100%;
     display: flex;
     flex-direction: column;
   }
   .stage {
     flex: 1;
+    min-width: 0;
     min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
   }

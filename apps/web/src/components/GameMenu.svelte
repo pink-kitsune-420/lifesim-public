@@ -7,20 +7,21 @@
   import ModelCheck from './ModelCheck.svelte';
   import DisplaySettings from './DisplaySettings.svelte';
   import PhoneAccess from './PhoneAccess.svelte';
+  import DebugMenu from './DebugMenu.svelte';
+  import ModelSetupWizard from './ModelSetupWizard.svelte';
   import { ui } from '../lib/ui.svelte';
+
+  let { tab = 'settings' }: { tab?: 'settings' | 'ai' | 'debug' } = $props();
+
   const where = {
     desktop: 'on this PC',
     remote: 'on your PC (through phone access)',
     browser: 'in this browser',
   }[session.saveLocation];
 
-  function jump(id: string) {
-    const heading = document.getElementById('settings-' + id);
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView({ block: 'start' });
-  }
-
   let copied = $state<string | null>(null);
+  let showModelSetup = $state(false);
+  let modsOpen = $state(false);
 
   const v = $derived.by(() => {
     session.version;
@@ -31,69 +32,65 @@
       events: g.log.length,
       seed: g.world.seed,
       panels: g.panels(SLOTS.game, { viewer: g.world.playerId }),
-      pictures: g.content.art.all().length > 0,
+      sandbox: !!g.player.flags.sandbox,
     };
   });
+
+  const showDebug = $derived(session.debugMode || v.sandbox);
 </script>
 
-<div class="menu scroll">
-  <nav class="index" aria-label="Settings sections">
-    <button onclick={() => jump('save')}>Saved game</button>
-    <button onclick={() => jump('display')}>Display</button>
-    {#if v.pictures}<button onclick={(e) => ui.openPause('pictures', e.currentTarget)} data-pause-entry="pictures">Pictures ›</button>{/if}
-    {#if session.saveLocation === 'desktop'}<button onclick={() => jump('phone')}>Phone access</button>{/if}
-    <button onclick={() => jump('mods')}>Mods and AI</button>
-  </nav>
-  <div class="sections">
-    <section>
-      <h2 id="settings-save" tabindex="-1">Your game</h2>
+<div class="settings-stack">
+  {#if tab === 'settings'}
+    <section class="settings-card" aria-label="Your game and saves">
+      <h3 id="settings-save" tabindex="-1">Save &amp; Session</h3>
       <p class="muted">
-        Saved after every action {where} in “{session.slotName}”.
-        {#if session.saveLocation === 'browser'}This save belongs to this site and browser profile. Download it and choose “Load a save file” on the
-          other device’s title screen.{/if}
+        Saved automatically after every action {where} in “{session.slotName}”.
+        {#if session.saveLocation === 'browser'}Download a save file to move this life to another device.{/if}
       </p>
       <div class="buttons">
         <button
+          type="button"
+          class="primary-btn"
           onclick={async () => {
             copied = (await session.saveCopy()) ? 'Saved a copy. Find it on the title screen.' : null;
           }}
         >
           Save a copy
         </button>
-        <button onclick={() => session.exportSave()}>Download save file</button>
-        <button onclick={() => session.quit()}>Back to title</button>
+        <button type="button" onclick={() => session.exportSave()}>Download save file</button>
+        <button type="button" onclick={() => session.quit()}>Back to title</button>
       </div>
-      {#if copied}<p class="muted" role="status">{copied}</p>{/if}
+      {#if copied}<p class="status-note" role="status">{copied}</p>{/if}
+
+      {#if session.notes.length}
+        <div class="sub-box">
+          <h4>Save updated</h4>
+          <p class="muted">This save was made with older mods and was brought up to date:</p>
+          <ul class="notes">
+            {#each session.notes as n (n)}<li>{n}</li>{/each}
+          </ul>
+        </div>
+      {/if}
+
+      {#if session.warnings.length}
+        <div class="sub-box">
+          <h4>Load warnings</h4>
+          <ul class="warn">
+            {#each session.warnings as w (w)}<li>{w}</li>{/each}
+          </ul>
+        </div>
+      {/if}
     </section>
 
-    {#if session.notes.length}
-      <section>
-        <h2>Save updated</h2>
-        <p class="muted">This save was made with older mods and was brought up to date:</p>
-        <ul class="notes">
-          {#each session.notes as n (n)}<li>{n}</li>{/each}
-        </ul>
-      </section>
-    {/if}
-
-    {#if session.warnings.length}
-      <section>
-        <h2>Load warnings</h2>
-        <ul class="warn">
-          {#each session.warnings as w (w)}<li>{w}</li>{/each}
-        </ul>
-      </section>
-    {/if}
-
     {#if session.saveLocation === 'desktop'}
-      <section>
-        <h2 id="settings-phone" tabindex="-1">Play on your phone</h2>
+      <section class="settings-card" aria-label="Phone companion access">
+        <h3 id="settings-phone" tabindex="-1">Play on your phone</h3>
         <PhoneAccess />
       </section>
     {/if}
 
-    <section>
-      <h2 id="settings-display" tabindex="-1">Display</h2>
+    <section class="settings-card" aria-label="Display and gameplay options">
+      <h3 id="settings-display" tabindex="-1">Display &amp; Gameplay</h3>
       <DisplaySettings />
       <label class="check">
         <input type="checkbox" checked={session.showNumbers} onchange={(e) => session.setShowNumbers(e.currentTarget.checked)} />
@@ -103,20 +100,38 @@
         <button type="button" onclick={(e) => ui.open('layout', e.currentTarget)}>Customize workspace layout</button>
       </div>
     </section>
-    <section>
-      <h2 id="settings-mods" tabindex="-1">Mods and AI</h2>
+  {:else if tab === 'ai'}
+    <section class="settings-card" aria-label="AI and local model configuration">
+      <h3 id="settings-mods" tabindex="-1">Local AI &amp; Art Setup</h3>
       {#if session.saveLocation === 'remote'}
-        <p class="muted">On this phone the AI runs through your PC, with the PC's AI settings: the server address here isn't used.</p>
+        <p class="muted">On this phone the AI runs through your PC, with the PC's AI settings.</p>
       {/if}
-      <p class="muted">Changing a mod setting reloads this life from its save.</p>
-      <ModelCheck />
+      <div class="buttons">
+        <button type="button" class="primary-btn" onclick={() => (showModelSetup = true)}>Open AI &amp; Art Setup Wizard</button>
+        <button type="button" onclick={(e) => ui.openHub('settings', 'director', e.currentTarget)}>Open Story Director</button>
+        <button type="button" onclick={(e) => ui.openHub('settings', 'pictures', e.currentTarget)}>Open Pictures &amp; Art</button>
+      </div>
+      <div class="sub-box"><ModelCheck /></div>
+    </section>
+
+    <section class="settings-card" aria-label="Mod settings">
+      <h3>Mod Settings</h3>
+      <p class="muted">Changing a mod setting reloads this life cleanly from its save.</p>
       <ModSettings />
       {#each v.panels as p (p.id)}<SlotPanel panel={p} heading="h3" />{/each}
     </section>
 
-    <section>
-      <details>
-        <summary>Loaded mods ({v.mods.length})</summary>
+    <section class="settings-card" aria-label="Loaded mods">
+      <div class="card-head-row">
+        <div>
+          <h3>Installed &amp; Loaded Mods ({v.mods.length})</h3>
+          <p class="muted">Active gameplay, content, and setting modules.</p>
+        </div>
+        <button type="button" class="toggle-btn" aria-expanded={modsOpen} onclick={() => (modsOpen = !modsOpen)}>
+          {modsOpen ? 'Hide list' : 'Show mods'}
+        </button>
+      </div>
+      {#if modsOpen}
         <ul class="mods">
           {#each v.mods as m (m.id)}
             <li>
@@ -125,17 +140,32 @@
             </li>
           {/each}
         </ul>
-      </details>
-      <details>
-        <summary>Save details</summary>
-        <p class="muted">World seed {v.seed} · {v.events} events</p>
-      </details>
+      {/if}
+    </section>
+  {:else}
+    <section class="settings-card" aria-label="Save details and playtest tools">
+      <h3>Save &amp; Session Details</h3>
+      <p class="muted">World seed <strong>{v.seed}</strong> · <strong>{v.events}</strong> recorded events</p>
       <PlayObserver />
+      <label class="check debug-toggle">
+        <input type="checkbox" checked={session.debugMode} onchange={(e) => session.setDebugMode(e.currentTarget.checked)} />
+        <span>Enable Debug &amp; Cheats tools</span>
+      </label>
+      {#if v.sandbox && !session.debugMode}
+        <p class="muted">Debug &amp; Cheats tools are automatically enabled in Sandbox mode.</p>
+      {/if}
     </section>
 
+    {#if showDebug}
+      <section class="settings-card" aria-label="Debug and cheats">
+        <h3 id="settings-debug" tabindex="-1">Debug &amp; Cheats</h3>
+        <DebugMenu />
+      </section>
+    {/if}
+
     {#if v.runtime.length}
-      <section>
-        <h2>Mod errors</h2>
+      <section class="settings-card" aria-label="Mod runtime notices">
+        <h3>Mod errors ({v.runtime.length})</h3>
         <p class="muted">The game kept going; these came from mod code.</p>
         <ul class="warn">
           {#each v.runtime as p (p.t + p.where + p.message)}
@@ -144,89 +174,101 @@
         </ul>
       </section>
     {/if}
-  </div>
+  {/if}
 </div>
 
+{#if showModelSetup}
+  <ModelSetupWizard onClose={() => (showModelSetup = false)} />
+{/if}
+
 <style>
-  .sections details + details {
-    margin-top: 0.5rem;
-  }
-  .sections {
+  .settings-stack {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    max-width: 54rem;
     min-width: 0;
   }
-  .index {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    margin-bottom: 1.1rem;
-  }
-  .index button,
-  summary {
-    min-height: 2.75rem;
-    padding: 0.55rem 0.8rem;
-    background: var(--raised);
-    color: var(--paper);
-    border: 1px solid var(--line);
+  .settings-card {
+    padding: 1rem 1.15rem;
     border-radius: var(--r-md);
-    text-align: left;
-    cursor: pointer;
+    background: var(--k-tile, var(--raised));
+    border: 1px solid var(--k-line, var(--line));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+    min-width: 0;
   }
-  h2[id] {
-    scroll-margin-block-start: 4.5rem;
+  .settings-card h3 {
+    margin: 0;
+    font-size: var(--t-md);
   }
-  @media (min-width: 861px) {
-    .menu {
-      display: grid;
-      grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
-      gap: 1.5rem;
-    }
-    .index {
-      position: sticky;
-      top: 4rem;
-      align-self: start;
-      display: grid;
-    }
-  }
-  .check {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin: 0.5rem 0 0.75rem;
-  }
-  .menu {
-    flex: 1;
-    min-height: 0;
-    padding: 1.25rem 1.5rem 2rem;
-    max-width: 64rem;
-  }
-  section {
-    margin-bottom: 2rem;
-  }
-  h2 {
-    font-size: var(--t-lg);
-    margin-bottom: 0.5rem;
-  }
-  .muted {
-    color: var(--muted);
+  .settings-card h4 {
+    margin: 0.25rem 0;
     font-size: var(--t-sm);
   }
-  p {
-    margin: 0.2rem 0;
+  .card-head-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .sub-box {
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--k-line, var(--line));
+  }
+  .muted {
+    margin: 0;
+    color: var(--k-muted, var(--muted));
+    font-size: var(--t-sm);
+    line-height: 1.45;
+  }
+  .status-note {
+    margin: 0;
+    font-size: var(--t-xs);
+    color: var(--good);
+    font-weight: 700;
   }
   .buttons {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-top: 0.75rem;
+    gap: 0.5rem;
+    margin-top: 0.2rem;
   }
-  .buttons button {
-    background: var(--raised);
-    border: 1px solid var(--line);
+  .buttons button,
+  .toggle-btn {
+    min-height: 2.35rem;
+    background: var(--sunken);
+    color: var(--paper);
+    border: 1px solid var(--k-line, var(--line));
     border-radius: var(--r-sm);
-    padding: 0.5rem 0.9rem;
+    padding: 0.4rem 0.85rem;
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
   }
-  .buttons button:hover {
-    border-color: var(--sodium);
+  .buttons button:hover,
+  .toggle-btn:hover {
+    border-color: var(--k-accent, var(--sodium));
+  }
+  .buttons button.primary-btn {
+    background: var(--k-accent, var(--sodium));
+    color: #171b24;
+    border-color: transparent;
+  }
+  .check {
+    display: flex;
+    gap: 0.55rem;
+    align-items: center;
+    margin: 0.25rem 0;
+    font-size: var(--t-sm);
+  }
+  .debug-toggle {
+    margin-top: 0.35rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--k-line, var(--line));
   }
   ul {
     margin: 0;
@@ -235,7 +277,7 @@
   }
   .mods li {
     padding: 0.5rem 0;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--k-line, var(--line));
   }
   .notes li {
     font-size: var(--t-sm);

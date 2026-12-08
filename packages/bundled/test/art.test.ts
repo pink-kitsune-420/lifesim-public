@@ -5,8 +5,8 @@ import { artWorld } from './art-helpers';
 // T-1501: the art list for a world (places × 4 times × 3 skies, the people who live there) and for a save (the player).
 describe('T-1501: the art list', () => {
   for (const [setting, places, people] of [
-    ['city', 264, 10],
-    ['town', 132, 6],
+    ['city', 288, 10],
+    ['town', 144, 6],
   ] as const)
     it(`${setting}: ${places} place pictures + ${people} portraits for the world, and the player for the save`, () => {
       const g = artWorld(setting);
@@ -24,7 +24,7 @@ describe('T-1501: the art list', () => {
 
   it('time of day only: 4 a place; nobody under 18 is on the list', () => {
     const g = artWorld('city', 1, { scenes: { variety: 'time' } });
-    expect(artOf(g).filter((i) => i.kind === 'place')).toHaveLength(22 * 4);
+    expect(artOf(g).filter((i) => i.kind === 'place')).toHaveLength(24 * 4);
     g.emit('character.add', {
       character: { ...g.world.characters.mara!, id: 'kid', name: 'Kid', age: 12, isPlayer: false },
     });

@@ -1,0 +1,500 @@
+<script lang="ts">
+  import { onDestroy, untrack } from 'svelte';
+  import {
+    BODY_PRESET_VALUES,
+    BUILTIN_POSES,
+    CHARACTER_BODY_OPTIONS,
+    CHARACTER_VISUAL_OPTIONS,
+    activeEditionAddon,
+    identityAnatomyOf,
+    onEditionChange,
+    rigPaletteFromVisualSpec,
+    setIdentityAnatomy,
+    setPlayerVisualLook,
+    visualSpecFromCharacter,
+    type BodyFrameTrait,
+    type CharacterVisualSpec,
+    type ChestTrait,
+    type FacialHairTrait,
+  } from '@lifesim/bundled';
+  import { session } from '../lib/session.svelte';
+  import PoseRigCanvas from './PoseRigCanvas.svelte';
+
+  let { onClose }: { onClose: () => void } = $props();
+
+  const snapshot = untrack(() => {
+    const g = session.game!;
+    const spec = visualSpecFromCharacter(g.player);
+    const idProf = identityAnatomyOf(g, g.player.id);
+    return {
+      name: g.player.name,
+      spec,
+      bodyFrame: idProf.bodyFrame,
+      chestTrait: idProf.chestTrait,
+      facialHair: idProf.facialHair,
+      note: typeof g.player.flags.appearanceNote === 'string' ? g.player.flags.appearanceNote : '',
+    };
+  });
+
+  let visualLook = $state<CharacterVisualSpec>({ ...snapshot.spec });
+  let bodyFrame = $state<BodyFrameTrait>(snapshot.bodyFrame);
+  let chestTrait = $state<ChestTrait>(snapshot.chestTrait);
+  let facialHair = $state<FacialHairTrait>(snapshot.facialHair);
+  let appearanceNote = $state<string>(snapshot.note);
+  let previewView = $state<'full' | 'portrait'>('full');
+  let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
+  let previewWear = $state<string>('casual');
+  let addonTick = $state(0);
+  const offEdition = onEditionChange(() => addonTick++);
+  onDestroy(() => offEdition());
+  const activeAddon = $derived.by(() => {
+    addonTick;
+    return activeEditionAddon(session.game?.player.age);
+  });
+  const extraModes = $derived(activeAddon?.extraWearModes ?? []);
+
+  const liveRigPalette = $derived.by(() => {
+    const extra = extraModes.find((m) => m.id === previewWear);
+    return rigPaletteFromVisualSpec(visualLook, {
+      bodyFrame,
+      chestTrait,
+      facialHair,
+      context: previewWear === 'athletic' ? 'workout' : 'casual',
+      dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
+      displayName: snapshot.name,
+    });
+  });
+
+  function setPreset(presetId: string) {
+    const p = BODY_PRESET_VALUES[presetId];
+    if (!p) return;
+    visualLook = { ...visualLook, bodyPreset: presetId, ...p };
+    bodyFrame =
+      presetId === 'curvy' || presetId === 'petite' ? 'feminine' : presetId === 'broad' || presetId === 'athletic' ? 'masculine' : 'androgynous';
+  }
+
+  function setChest(style: string) {
+    const clean = style === 'developed' || style === 'subtle' || style === 'bound' || style === 'post-top' ? style : 'flat';
+    visualLook = { ...visualLook, chestStyle: clean };
+    chestTrait =
+      clean === 'developed'
+        ? 'developed'
+        : clean === 'subtle'
+          ? 'subtle'
+          : clean === 'bound'
+            ? 'bound-compressed'
+            : clean === 'post-top'
+              ? 'post-top-surgery'
+              : 'flat';
+  }
+
+  function save() {
+    session.mutate((g) => {
+      const cleanNote = appearanceNote.trim().slice(0, 180);
+      setPlayerVisualLook(g, { ...visualLook }, { appearanceNote: cleanNote });
+      setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair });
+    });
+    onClose();
+  }
+</script>
+
+<div class="look-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
+  <div class="look-modal" role="dialog" aria-modal="true" aria-label="Body & Outfit Studio">
+    <header class="look-head">
+      <div>
+        <h2>Body &amp; Outfit Studio</h2>
+        <p class="sub">Changes update your 2D rig across minigames, portraits, and AI cutscenes.</p>
+      </div>
+      <button type="button" class="close-btn" onclick={onClose}>Close</button>
+    </header>
+
+    <div class="look-shell">
+      <aside class="look-stage">
+        <PoseRigCanvas
+          palette={liveRigPalette}
+          pose={BUILTIN_POSES[previewPose]}
+          prop="none"
+          studioMode={true}
+          cameraMode={previewView === 'portrait' ? 'bust' : 'full'}
+          accent="#f5b942"
+          theater={true}
+          playerLabel={snapshot.name}
+        />
+        <div class="seg-row" role="group" aria-label="Studio camera">
+          <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
+          <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
+        </div>
+        <div class="seg-row" role="group" aria-label="Studio pose">
+          <button type="button" class="seg-btn" class:on={previewPose === 'squat-stand'} onclick={() => (previewPose = 'squat-stand')}>Stand</button>
+          <button type="button" class="seg-btn" class:on={previewPose === 'flow-inhale'} onclick={() => (previewPose = 'flow-inhale')}>Open</button>
+          <button type="button" class="seg-btn" class:on={previewPose === 'combat-guard'} onclick={() => (previewPose = 'combat-guard')}>
+            Active
+          </button>
+        </div>
+        <div class="seg-row" role="group" aria-label="Studio wear">
+          <button type="button" class="seg-btn" class:on={previewWear === 'casual'} onclick={() => (previewWear = 'casual')}>Outfit</button>
+          <button type="button" class="seg-btn" class:on={previewWear === 'athletic'} onclick={() => (previewWear = 'athletic')}>Athletic</button>
+          <button type="button" class="seg-btn" class:on={previewWear === 'basewear'} onclick={() => (previewWear = 'basewear')}>Basewear</button>
+          {#each extraModes as wm (wm.id)}
+            <button type="button" class="seg-btn" class:on={previewWear === wm.id} onclick={() => (previewWear = wm.id)}>{wm.label}</button>
+          {/each}
+        </div>
+      </aside>
+
+      <div class="look-controls">
+        <section class="block">
+          <h3>Body &amp; Proportions</h3>
+          <div class="chips">
+            {#each CHARACTER_BODY_OPTIONS.bodyPreset as p (p.id)}
+              <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => setPreset(p.id)}>
+                {p.label}
+              </button>
+            {/each}
+          </div>
+          <div class="slider-grid">
+            <label class="slider-field">
+              <span>Height <b>{visualLook.heightPct ?? 100}%</b></span>
+              <input
+                type="range"
+                min="88"
+                max="112"
+                value={Number(visualLook.heightPct ?? 100)}
+                oninput={(e) => (visualLook = { ...visualLook, heightPct: String(e.currentTarget.value) })}
+              />
+            </label>
+            <label class="slider-field">
+              <span>Build <b>{visualLook.buildPct ?? 100}%</b></span>
+              <input
+                type="range"
+                min="84"
+                max="118"
+                value={Number(visualLook.buildPct ?? 100)}
+                oninput={(e) => (visualLook = { ...visualLook, buildPct: String(e.currentTarget.value) })}
+              />
+            </label>
+            <label class="slider-field">
+              <span>Shoulders <b>{visualLook.shoulderPct ?? 100}%</b></span>
+              <input
+                type="range"
+                min="85"
+                max="118"
+                value={Number(visualLook.shoulderPct ?? 100)}
+                oninput={(e) => (visualLook = { ...visualLook, shoulderPct: String(e.currentTarget.value) })}
+              />
+            </label>
+            <label class="slider-field">
+              <span>Hips <b>{visualLook.hipPct ?? 100}%</b></span>
+              <input
+                type="range"
+                min="85"
+                max="120"
+                value={Number(visualLook.hipPct ?? 100)}
+                oninput={(e) => (visualLook = { ...visualLook, hipPct: String(e.currentTarget.value) })}
+              />
+            </label>
+          </div>
+          <div class="chips">
+            {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
+              <button type="button" class="chip" class:on={(visualLook.chestStyle ?? 'flat') === cs.id} onclick={() => setChest(cs.id)}>
+                {cs.label}
+              </button>
+            {/each}
+          </div>
+        </section>
+
+        <section class="block">
+          <h3>Face, Hair &amp; Style</h3>
+          <div class="row-grid">
+            <label>
+              <span>Skin tone</span>
+              <select value={visualLook.skin} onchange={(e) => (visualLook = { ...visualLook, skin: e.currentTarget.value })}>
+                {#each CHARACTER_VISUAL_OPTIONS.skin as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Hair style</span>
+              <select value={visualLook.hairStyle} onchange={(e) => (visualLook = { ...visualLook, hairStyle: e.currentTarget.value })}>
+                {#each CHARACTER_VISUAL_OPTIONS.hairStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Hair color</span>
+              <select value={visualLook.hairColor} onchange={(e) => (visualLook = { ...visualLook, hairColor: e.currentTarget.value })}>
+                {#each CHARACTER_VISUAL_OPTIONS.hairColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Facial hair</span>
+              <select
+                value={visualLook.facialHair}
+                onchange={(e) => {
+                  const v = e.currentTarget.value;
+                  facialHair = v === 'none' ? 'none' : v === 'full-beard' ? 'full' : 'light';
+                  visualLook = { ...visualLook, facialHair: v };
+                }}
+              >
+                {#each CHARACTER_VISUAL_OPTIONS.facialHair as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Glasses</span>
+              <select value={visualLook.glasses} onchange={(e) => (visualLook = { ...visualLook, glasses: e.currentTarget.value })}>
+                {#each CHARACTER_VISUAL_OPTIONS.glasses as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Earrings</span>
+              <select value={visualLook.earrings} onchange={(e) => (visualLook = { ...visualLook, earrings: e.currentTarget.value })}>
+                {#each CHARACTER_VISUAL_OPTIONS.earrings as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <section class="block">
+          <h3>Outfit</h3>
+          <div class="row-grid">
+            <label>
+              <span>Top style</span>
+              <select value={visualLook.topStyle ?? 'tee'} onchange={(e) => (visualLook = { ...visualLook, topStyle: e.currentTarget.value })}>
+                {#each CHARACTER_BODY_OPTIONS.topStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Top color</span>
+              <select value={visualLook.outfitColor} onchange={(e) => (visualLook = { ...visualLook, outfitColor: e.currentTarget.value })}>
+                {#each CHARACTER_VISUAL_OPTIONS.outfitColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Bottom style</span>
+              <select
+                value={visualLook.bottomStyle ?? 'jeans'}
+                onchange={(e) => (visualLook = { ...visualLook, bottomStyle: e.currentTarget.value })}
+              >
+                {#each CHARACTER_BODY_OPTIONS.bottomStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Bottom color</span>
+              <select
+                value={visualLook.bottomColor ?? 'denim'}
+                onchange={(e) => (visualLook = { ...visualLook, bottomColor: e.currentTarget.value })}
+              >
+                {#each CHARACTER_BODY_OPTIONS.bottomColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Shoes</span>
+              <select value={visualLook.shoeStyle ?? 'sneakers'} onchange={(e) => (visualLook = { ...visualLook, shoeStyle: e.currentTarget.value })}>
+                {#each CHARACTER_BODY_OPTIONS.shoeStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span>Shoe color</span>
+              <select value={visualLook.shoeColor ?? 'white'} onchange={(e) => (visualLook = { ...visualLook, shoeColor: e.currentTarget.value })}>
+                {#each CHARACTER_BODY_OPTIONS.shoeColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+          </div>
+          <label class="full">
+            <span>Appearance note</span>
+            <input type="text" bind:value={appearanceNote} maxlength="180" placeholder="Optional detail for AI scenes & cutscenes…" />
+          </label>
+        </section>
+      </div>
+    </div>
+
+    <footer class="look-foot">
+      <button type="button" class="close-btn" onclick={onClose}>Cancel</button>
+      <button type="button" class="primary" onclick={save}>Save Look</button>
+    </footer>
+  </div>
+</div>
+
+<style>
+  .look-backdrop {
+    position: fixed;
+    inset: 0;
+    background: #0c1018d9;
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    z-index: 80;
+  }
+  .look-modal {
+    width: min(64rem, 96vw);
+    max-height: 92dvh;
+    background: var(--asphalt);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    box-shadow: 0 24px 64px #000a;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .look-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.9rem 1.2rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .look-head h2 {
+    margin: 0;
+    font-size: var(--t-lg);
+  }
+  .sub {
+    margin: 0.15rem 0 0;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  .look-shell {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(16.5rem, 20rem) minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .look-stage {
+    padding: 0.85rem;
+    background: var(--sunken);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    min-width: 0;
+    overflow-y: auto;
+  }
+  .look-controls {
+    padding: 0.9rem 1.1rem;
+    display: grid;
+    gap: 1rem;
+    overflow-y: auto;
+    min-width: 0;
+    align-content: start;
+  }
+  .block {
+    display: grid;
+    gap: 0.5rem;
+  }
+  h3 {
+    margin: 0;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  .seg-row,
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .seg-btn,
+  .chip {
+    min-height: 1.95rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-xs);
+    cursor: pointer;
+  }
+  .seg-btn {
+    flex: 1;
+    border-radius: var(--r-sm);
+  }
+  .seg-btn.on,
+  .chip.on {
+    border-color: var(--sodium);
+    background: var(--sodium-dim);
+  }
+  .slider-grid,
+  .row-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    gap: 0.55rem;
+  }
+  label {
+    display: grid;
+    gap: 0.22rem;
+    min-width: 0;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  .slider-field {
+    padding: 0.45rem 0.6rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+  }
+  .slider-field > span {
+    display: flex;
+    justify-content: space-between;
+  }
+  .slider-field b {
+    color: var(--sodium);
+  }
+  .slider-field input[type='range'] {
+    width: 100%;
+    accent-color: var(--sodium);
+  }
+  label select,
+  label input[type='text'] {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.3rem;
+    padding: 0.35rem 0.55rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font: inherit;
+    font-size: var(--t-sm);
+  }
+  .look-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.8rem 1.2rem;
+    border-top: 1px solid var(--line);
+    background: var(--sunken);
+  }
+  .close-btn,
+  .primary {
+    min-height: 2.4rem;
+    padding: 0.4rem 0.95rem;
+    border-radius: var(--r-sm);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .close-btn {
+    background: var(--raised);
+    color: var(--paper);
+    border: 1px solid var(--line);
+  }
+  .primary {
+    background: var(--sodium);
+    color: #1c2029;
+    border: 1px solid var(--sodium);
+  }
+  @media (max-width: 780px) {
+    .look-shell {
+      grid-template-columns: minmax(0, 1fr);
+      overflow-y: auto;
+    }
+    .look-stage {
+      border-right: none;
+      border-bottom: 1px solid var(--line);
+      overflow: visible;
+    }
+    .look-controls {
+      overflow: visible;
+    }
+  }
+</style>

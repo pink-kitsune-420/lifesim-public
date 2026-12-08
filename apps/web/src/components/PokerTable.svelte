@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import type { PanelBlock } from '@lifesim/engine';
+  import { money, type PanelBlock } from '@lifesim/engine';
   import PokerWager from './PokerWager.svelte';
   import { previewAvatar } from '../lib/hosted-art';
   import { initials } from '../lib/view';
@@ -197,7 +197,7 @@
             </tbody>
           </table>
           {#if table.refund}<small>{table.refund}</small>{/if}
-          {#if table.cash}<small>10 chips = €1 in-game</small>{/if}
+          {#if table.cash}<small>10 chips = {money(1)} in-game</small>{/if}
         </details>
 
         <!-- Opponents row across the top of the felt -->
@@ -416,7 +416,14 @@
               <input
                 bind:this={messageField}
                 aria-label="Poker message"
-                placeholder={'Say something to ' + (recipient?.name ?? 'the table') + '…'}
+                placeholder={'Message ' +
+                  (recipient?.name
+                    ? recipient.name
+                        .replace(/^(a|an)\s+/i, 'the ')
+                        .replace(/\s+(with|in|wearing|carrying|holding)\b.*$/i, '')
+                        .slice(0, 22)
+                    : 'the table') +
+                  '…'}
                 bind:value={draft}
                 maxlength={200}
                 autocomplete="off"

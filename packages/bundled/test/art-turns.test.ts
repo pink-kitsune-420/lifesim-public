@@ -45,7 +45,7 @@ describe('T-1506: the background queue and GPU turn-taking', () => {
     keepPicturesIn(memoryCache());
     const g = artWorld('town', 1, SERVER);
     const ai = model();
-    expect(queueArt(g)).toBe(139);
+    expect(queueArt(g)).toBe(151);
     // A picture is being drawn (120 ms each).
     await vi.waitFor(() => expect(comfy.active).toBe(1));
     const t = Date.now();

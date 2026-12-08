@@ -231,6 +231,17 @@ export const PLACES: Place[] = [
     description: 'New and second-hand clothes on long rails, a curtained fitting room, a bell over the door.',
   },
   {
+    id: 'oldtown.gear',
+    name: 'Copper Wire & Goods',
+    district: 'oldtown',
+    kind: 'shop',
+    viewpoint: 'interior' as const,
+    tags: ['shop:gear', 'paid-parking'],
+    public: true,
+    hours: { open: hm(9), close: hm(19), days: [0, 1, 2, 3, 4, 5] },
+    description: 'Refurbished laptops, 35mm cameras, acoustic guitars, espresso makers, bags and everyday tools.',
+  },
+  {
     id: 'riverside.laundrette',
     name: 'Suds Laundrette',
     district: 'riverside',
@@ -318,6 +329,21 @@ export const PLACES: Place[] = [
     public: true,
     hours: { open: hm(9), close: hm(19), days: [0, 1, 2, 3, 4, 5] },
     description: 'A portacabin office, three small hatchbacks with L plates, and a test route everyone complains about.',
+  },
+  {
+    id: 'eastfield.dojo',
+    name: 'Iron & Lotus Dojo',
+    district: 'eastfield',
+    kind: 'dojo',
+    viewpoint: 'interior' as const,
+    tags: ['dojo', 'martial-arts', 'shower', 'public-shower'],
+    public: true,
+    hours: daily(hm(7), hm(22)),
+    description: 'Spring-mounted tatami mats, leather heavy bags, a clean boxing ring, and warm welcoming instructors.',
+    ambience: [
+      { from: hm(7), to: hm(11), text: 'Rhythmic heavy-bag thuds and crisp padwork echo from the boxing floor.' },
+      { from: hm(17), to: hm(21), text: 'Evening classes are humming — gis snapping on the tatami and gloves tapping in light sparring.' },
+    ],
   },
 ];
 
@@ -696,6 +722,7 @@ export const NPCS: NpcSpec[] = [
     routine: [
       block(WORKDAYS, hm(8, 30), hm(17, 30), 'northgate.office', 'typing fast and taking calls', true),
       block([0, 2, 4], hm(18), hm(19, 30), 'northgate.gym', 'on the rowing machine'),
+      block([1, 3], hm(18), hm(20), 'eastfield.dojo', 'practising Muay Thai and kata'),
       block([5], hm(11), hm(13), 'oldtown.cafe', 'working on a laptop'),
     ],
     facts: [
@@ -758,9 +785,11 @@ export const NPCS: NpcSpec[] = [
     money: { income: 640, rent: 220, savings: 1800 },
     routine: [
       block(WORKDAYS, hm(7), hm(8, 30), 'northgate.gym', 'lifting'),
+      block([0, 2, 4], hm(9, 30), hm(12), 'eastfield.dojo', 'working the heavy bag and sparring'),
       block(WORKDAYS, hm(13, 30), hm(22), 'eastfield.warehouse', 'running the loading bay', true),
       block([5], hm(10), hm(12), 'riverside.park', 'jogging laps'),
       block([5], hm(20), hm(23), 'oldtown.pub', 'watching the match'),
+      block([6], hm(13), hm(15), 'eastfield.dojo', 'rolling on the tatami mats'),
     ],
     facts: [
       'he coaches a kids’ football team on Sunday mornings',
@@ -801,6 +830,7 @@ export const NPCS: NpcSpec[] = [
     bio: 'Personal trainer at Northgate Fitness.',
     money: { income: 450, rent: 190, savings: 800 },
     routine: [
+      block([0, 1, 2, 3, 4, 5], hm(8), hm(11, 30), 'eastfield.dojo', 'coaching boxing & sparring drills'),
       block([1, 2, 3, 4, 5], hm(12), hm(21), 'northgate.gym', 'running a class', true),
       block([6], hm(13), hm(17), 'riverside.park', 'doing handstands on the grass'),
       block([4], hm(21, 30), hm(1), 'oldtown.pub', 'holding court at the dartboard'),

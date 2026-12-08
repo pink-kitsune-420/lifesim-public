@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, openView, test } from './fixtures';
 
 test('transfer savings and search the statement by day', async ({ page }) => {
   await page.goto('/');
@@ -10,10 +10,10 @@ test('transfer savings and search the statement by day', async ({ page }) => {
       1,
     );
   });
-  await page.getByRole('button', { name: /\(pause screen\)/ }).click();
-  await page.locator('[data-section="money"]').click();
+  await openView(page, 'bank');
   await expect(page.getByText('Current account', { exact: true }).first()).toBeVisible();
-  await page.getByRole('button', { name: 'Put €50 into savings' }).click();
+  await page.locator('.bank-hub').getByLabel('Amount', { exact: true }).fill('50');
+  await page.getByRole('button', { name: 'Transfer', exact: true }).click();
   const panel = page.locator('[data-panel="bank.statement"]');
   await expect(panel.getByText('Day 1', { exact: true })).toBeVisible();
   const search = panel.getByRole('searchbox', { name: 'Search statement' });
@@ -43,8 +43,7 @@ test('the monthly budget, payslip, statement and credit record are readable on t
     g.advance(10 * 1440 + 10 * 60 - g.world.time);
     session.version++;
   });
-  await page.getByRole('button', { name: /\(pause screen\)/ }).click();
-  await page.locator('[data-section="money"]').click();
+  await openView(page, 'bank');
   const panel = (id: string) => page.locator(`[data-panel="${id}"]`);
   for (const [id, match, name] of [
     ['bank.budget', /Upcoming payments/, 'budget'],

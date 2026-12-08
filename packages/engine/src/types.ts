@@ -27,6 +27,34 @@ export interface District {
   description: string;
 }
 
+export type RoomSpotPosture = 'sit' | 'stand' | 'lie';
+
+export interface RoomSpotDef {
+  id: string;
+  name: string;
+  posture: RoomSpotPosture;
+  /** Relative horizontal position inside the room (0.14..0.86). */
+  rx: number;
+  /** Relative vertical position inside the room (0.18..0.78). */
+  ry: number;
+  /** How many characters can comfortably share this spot (e.g. 2 on a sofa or booth). */
+  capacity?: number;
+  /** Optional semantic tags linking actions or NPC roles to this spot (e.g. ['cook'], ['order'], ['work'], ['bed']). */
+  tags?: string[];
+}
+
+export interface RoomDef {
+  id: string;
+  name: string;
+  /** Visual painting & AI prompt motif (e.g. 'living', 'kitchen', 'bedroom', 'bathroom', 'study', 'counter', 'bar', 'lounge', 'patio', 'stacks', 'weights', 'locker', 'aisles'). */
+  kind: string;
+  description: string;
+  /** Optional action/feature tags associated with this room (e.g. ['kitchen'], ['bed'], ['shower'], ['tv']). */
+  tags?: string[];
+  /** Optional interactive seats and standing positions inside this room; synthesized by kind if omitted. */
+  spots?: RoomSpotDef[];
+}
+
 export interface Place {
   id: Id;
   name: string;
@@ -43,6 +71,8 @@ export interface Place {
   hidden?: boolean;
   owner?: Id;
   ambience?: AmbienceLine[];
+  /** Optional explicit interior rooms; interior places without explicit rooms receive sensible defaults by kind/tags. */
+  rooms?: RoomDef[];
 }
 
 /** Where an NPC is during a weekly time window. `days`: 0 = Monday; `to <= from` wraps past midnight. */

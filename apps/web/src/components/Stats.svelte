@@ -1,13 +1,52 @@
 <script lang="ts">
+  import { fmtDuration } from '@lifesim/engine';
+  import { chronicHealthReport, clinicalVisibility, feltSymptomsOf, vitalsReport } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import { visibleNeeds } from '../lib/needs';
 
-  let { compact = false }: { compact?: boolean } = $props();
+  let { compact = false, showStates = compact, showVitals = compact }: { compact?: boolean; showStates?: boolean; showVitals?: boolean } = $props();
 
   const needs = $derived.by(() => {
     session.version;
     return visibleNeeds(session.game!, session.needSamples);
+  });
+
+  const states = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    return Object.entries(g.player.conditions)
+      .filter(([, until]) => until > g.world.time)
+      .map(([id, until]) => {
+        const def = g.content.conditions.get(id);
+        return {
+          id,
+          label: def?.label ?? id,
+          tone: def?.tone ?? 'neutral',
+          left: until - g.world.time,
+          description: def?.description ?? '',
+        };
+      })
+      .sort((a, b) => (a.tone === 'bad' ? -1 : b.tone === 'bad' ? 1 : a.label.localeCompare(b.label)));
+  });
+
+  const vitalsSummary = $derived.by(() => {
+    session.version;
+    const g = session.game!;
+    const v = vitalsReport(g, g.player.id);
+    const vis = clinicalVisibility(g, g.player.id);
+    const syms = feltSymptomsOf(g, g.player.id).filter((s) => s.severity !== 'positive');
+    const chronic = chronicHealthReport(g, g.player.id).filter((c) => c.active);
+    const flaring = chronic.find((c) => c.status === 'flaring');
+    if (v.diabetes.mode !== 'none' && vis.glucoseLive) {
+      return `${v.diabetes.formatted} ${v.diabetes.trend.arrow}${v.cycle.doseDue ? ' · HRT due' : flaring ? ` · ${flaring.def.label}` : syms.length ? ` · ${syms.length} symptom${syms.length === 1 ? '' : 's'}` : ' · Steady'}`;
+    }
+    if (flaring) return `${flaring.def.label} flare${syms.length > 1 ? ` · ${syms.length} symptoms` : ''}`;
+    if (v.cycle.doseDue) return `HRT dose due · ${syms.length ? `${syms.length} symptom${syms.length === 1 ? '' : 's'}` : 'Steady'}`;
+    if (vis.realisticLabs && !vis.labsKnown) {
+      return syms.length ? `${syms.length} symptom${syms.length === 1 ? '' : 's'} · See GP` : 'Feeling steady · Labs pending';
+    }
+    return `Nutrition ${v.avgNutrition}% · Immunity ${Math.round(v.vitals.hormones.immunity)}%`;
   });
 
   const tone = (priority: number) => (priority < 0.15 ? 'crit' : priority < 0.35 ? 'low' : 'ok');
@@ -32,6 +71,24 @@
     </li>
   {/each}
 </ul>
+{#if showVitals}
+  <button type="button" class="vitals-link" aria-expanded={ui.pop?.kind === 'health'} onclick={(e) => ui.open('health', e.currentTarget)}>
+    <span>Vitals &amp; Hormones</span>
+    <span class="vitals-nums">{vitalsSummary}</span>
+  </button>
+{/if}
+{#if showStates && states.length}
+  <ul class="state-chips" aria-label="Active character states">
+    {#each states as st (st.id)}
+      <li>
+        <button type="button" class="state-pill {st.tone}" title={st.description} onclick={(e) => ui.open('state', e.currentTarget, { id: st.id })}>
+          <span class="pill-name">{st.label}</span>
+          <span class="pill-time">{fmtDuration(st.left)}</span>
+        </button>
+      </li>
+    {/each}
+  </ul>
+{/if}
 
 <style>
   .stats-list {
@@ -125,5 +182,74 @@
   }
   .trend-note {
     font-size: 0.72rem;
+  }
+  .state-chips {
+    list-style: none;
+    padding: 0;
+    margin: 0.55rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .state-chips li {
+    display: block;
+  }
+  .state-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    padding: 0.18rem 0.52rem;
+    border-radius: 999px;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    color: var(--paper);
+    font-size: 0.72rem;
+    line-height: 1.25;
+    cursor: pointer;
+  }
+  .state-pill:hover {
+    border-color: var(--sodium);
+  }
+  .state-pill.good {
+    border-color: color-mix(in srgb, var(--good) 55%, var(--line));
+  }
+  .state-pill.good .pill-name {
+    color: var(--good);
+    font-weight: 650;
+  }
+  .state-pill.bad {
+    border-color: color-mix(in srgb, var(--bad) 65%, var(--line));
+  }
+  .state-pill.bad .pill-name {
+    color: var(--bad);
+    font-weight: 700;
+  }
+  .pill-time {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .vitals-link {
+    margin-top: 0.55rem;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    padding: 0.36rem 0.55rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .vitals-link:hover {
+    border-color: var(--sodium);
+  }
+  .vitals-nums {
+    color: var(--sodium);
+    font-weight: 600;
   }
 </style>
