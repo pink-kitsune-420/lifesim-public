@@ -1,9 +1,16 @@
 import { mount } from 'svelte';
 import {
+  MOD_API_VERSION,
   REPRODUCTIVE_ANATOMY_OPTIONS,
+  activeEditionAddon,
+  editionAddonsOf,
+  isAdultHooksAllowed,
+  isEditionAddonEnabled,
+  isModApiCompatible,
   registerAnatomyExtension,
   registerEditionAddon,
   registerRigBodyLayerHook,
+  setEditionAddonEnabled,
   unregisterAnatomyExtension,
   unregisterEditionAddon,
   unregisterRigBodyLayerHook,
@@ -18,9 +25,16 @@ import { applyDisplay, loadDisplay } from './lib/display';
 import { observeControls } from './lib/observer.svelte';
 
 const modApi = {
+  MOD_API_VERSION,
+  isModApiCompatible,
   REPRODUCTIVE_ANATOMY_OPTIONS,
   registerEditionAddon,
   unregisterEditionAddon,
+  editionAddonsOf,
+  isEditionAddonEnabled,
+  setEditionAddonEnabled,
+  activeEditionAddon,
+  isAdultHooksAllowed,
   registerAnatomyExtension,
   unregisterAnatomyExtension,
   registerRigBodyLayerHook,

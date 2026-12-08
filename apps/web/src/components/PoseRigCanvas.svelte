@@ -251,37 +251,74 @@
       prop === 'creative-stage' ||
       prop === 'creative-easel',
   );
+  function anchorPoint(
+    anchor: 'torso' | 'chest' | 'hips' | 'head' | undefined,
+    tg: ReturnType<typeof torsoGeometry>,
+    rig: ReturnType<typeof projectPose>,
+  ): { x: number; y: number } | null {
+    if (!anchor) return null;
+    if (anchor === 'chest') return tg.chestCenter;
+    if (anchor === 'hips') return tg.mh;
+    if (anchor === 'head') return rig.nose;
+    if (anchor === 'torso') return { x: (tg.ms.x + tg.mh.x) / 2, y: (tg.ms.y + tg.mh.y) / 2 };
+    return null;
+  }
 </script>
 
-{#snippet customLayersSlot(layers: RigPalette['customBodyLayers'], slot: 'under-clothes' | 'over-skin' | 'over-clothes' | 'accessory')}
+{#snippet customLayersSlot(
+  layers: RigPalette['customBodyLayers'],
+  slot: 'under-clothes' | 'over-skin' | 'over-clothes' | 'accessory',
+  tg: ReturnType<typeof torsoGeometry>,
+  rig: ReturnType<typeof projectPose>,
+)}
   {#if layers?.length}
     {#each layers.filter((l) => l.slot === slot) as layer (layer.id)}
-      {#if layer.shape === 'path' && layer.attrs}
-        <path
-          d={String(layer.attrs.d ?? '')}
-          fill={String(layer.attrs.fill ?? 'none')}
-          stroke={String(layer.attrs.stroke ?? 'none')}
-          stroke-width={Number(layer.attrs['stroke-width'] ?? 1.5)}
-          opacity={Number(layer.attrs.opacity ?? 1)}
-        />
-      {:else if layer.shape === 'circle' && layer.attrs}
-        <circle
-          cx={Number(layer.attrs.cx ?? 0)}
-          cy={Number(layer.attrs.cy ?? 0)}
-          r={Number(layer.attrs.r ?? 4)}
-          fill={String(layer.attrs.fill ?? 'currentColor')}
-          opacity={Number(layer.attrs.opacity ?? 1)}
-        />
-      {:else if layer.shape === 'ellipse' && layer.attrs}
-        <ellipse
-          cx={Number(layer.attrs.cx ?? 0)}
-          cy={Number(layer.attrs.cy ?? 0)}
-          rx={Number(layer.attrs.rx ?? 4)}
-          ry={Number(layer.attrs.ry ?? 4)}
-          fill={String(layer.attrs.fill ?? 'currentColor')}
-          opacity={Number(layer.attrs.opacity ?? 1)}
-        />
-      {/if}
+      {@const pt = anchorPoint(layer.anchor, tg, rig)}
+      <g data-rig-layer-id={layer.id} transform={pt ? `translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})` : undefined}>
+        {#if layer.shape === 'path' && layer.attrs}
+          <path
+            d={String(layer.attrs.d ?? '')}
+            fill={String(layer.attrs.fill ?? 'none')}
+            stroke={String(layer.attrs.stroke ?? 'none')}
+            stroke-width={Number(layer.attrs['stroke-width'] ?? 1.5)}
+            stroke-linecap={layer.attrs['stroke-linecap'] ? (String(layer.attrs['stroke-linecap']) as 'round' | 'butt' | 'square') : undefined}
+            opacity={Number(layer.attrs.opacity ?? 1)}
+          />
+        {:else if layer.shape === 'circle' && layer.attrs}
+          <circle
+            cx={Number(layer.attrs.cx ?? 0)}
+            cy={Number(layer.attrs.cy ?? 0)}
+            r={Number(layer.attrs.r ?? 4)}
+            fill={String(layer.attrs.fill ?? 'currentColor')}
+            stroke={layer.attrs.stroke ? String(layer.attrs.stroke) : undefined}
+            stroke-width={layer.attrs['stroke-width'] ? Number(layer.attrs['stroke-width']) : undefined}
+            opacity={Number(layer.attrs.opacity ?? 1)}
+          />
+        {:else if layer.shape === 'ellipse' && layer.attrs}
+          <ellipse
+            cx={Number(layer.attrs.cx ?? 0)}
+            cy={Number(layer.attrs.cy ?? 0)}
+            rx={Number(layer.attrs.rx ?? 4)}
+            ry={Number(layer.attrs.ry ?? 4)}
+            fill={String(layer.attrs.fill ?? 'currentColor')}
+            stroke={layer.attrs.stroke ? String(layer.attrs.stroke) : undefined}
+            stroke-width={layer.attrs['stroke-width'] ? Number(layer.attrs['stroke-width']) : undefined}
+            opacity={Number(layer.attrs.opacity ?? 1)}
+          />
+        {:else if layer.shape === 'rect' && layer.attrs}
+          <rect
+            x={Number(layer.attrs.x ?? 0)}
+            y={Number(layer.attrs.y ?? 0)}
+            width={Number(layer.attrs.width ?? 4)}
+            height={Number(layer.attrs.height ?? 4)}
+            rx={layer.attrs.rx ? Number(layer.attrs.rx) : undefined}
+            fill={String(layer.attrs.fill ?? 'currentColor')}
+            stroke={layer.attrs.stroke ? String(layer.attrs.stroke) : undefined}
+            stroke-width={layer.attrs['stroke-width'] ? Number(layer.attrs['stroke-width']) : undefined}
+            opacity={Number(layer.attrs.opacity ?? 1)}
+          />
+        {/if}
+      </g>
     {/each}
   {/if}
 {/snippet}
@@ -433,12 +470,12 @@
       {/if}
     </g>
 
-    {@render customLayersSlot(pal.customBodyLayers, 'under-clothes')}
+    {@render customLayersSlot(pal.customBodyLayers, 'under-clothes', tg, rig)}
 
     <!-- Contoured Anatomical Torso & Chest -->
     <path d={tg.torsoPath} fill={`url(#${skinGradId})`} stroke={isUnclothed ? 'rgba(15,23,42,0.38)' : 'none'} stroke-width="1.1" />
 
-    {@render customLayersSlot(pal.customBodyLayers, 'over-skin')}
+    {@render customLayersSlot(pal.customBodyLayers, 'over-skin', tg, rig)}
 
     {#if !isUnclothed}
       <!-- Clothing Layer: Top / Dress -->
@@ -576,7 +613,7 @@
       {/if}
     {/if}
 
-    {@render customLayersSlot(pal.customBodyLayers, 'over-clothes')}
+    {@render customLayersSlot(pal.customBodyLayers, 'over-clothes', tg, rig)}
 
     <!-- Neck, Ears & Sculpted Oval Head -->
     <line x1={rig.neck.x} y1={rig.neck.y} x2={rig.nose.x} y2={rig.nose.y + 4} stroke={pal.skinShade} stroke-width="7.2" stroke-linecap="round" />
@@ -897,7 +934,7 @@
       stroke-width="1.2"
     />
 
-    {@render customLayersSlot(pal.customBodyLayers, 'accessory')}
+    {@render customLayersSlot(pal.customBodyLayers, 'accessory', tg, rig)}
 
     <!-- Optional Subtle Name Badge above actor when multiple actors share the stage -->
     {#if tagLabel}

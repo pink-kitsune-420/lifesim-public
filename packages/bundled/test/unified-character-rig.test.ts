@@ -4,17 +4,20 @@ import type { ImageSource, VideoRequest, VideoSource } from '@lifesim/images';
 import {
   BUNDLED_MODS,
   DEFAULT_MODS,
+  MOD_API_VERSION,
   anatomyExtensionsOf,
   buildAdaptiveLiveCutscene,
   buildBaseMilestoneCutscene,
   characterPortraitSvg,
   characterRigPaletteOf,
   isAdultHooksAllowed,
+  isModApiCompatible,
   registerAnatomyExtension,
   registerEditionAddon,
   registerRigBodyLayerHook,
   renderCutsceneMedia,
   rigBodyLayerHooksOf,
+  rigPaletteFromVisualSpec,
   setEditionAddonEnabled,
   setIdentityAnatomy,
   setPlayerVisualLook,
@@ -192,6 +195,36 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
 
     const palAdult = characterRigPaletteOf(g, g.player.id);
     expect(palAdult.customBodyLayers?.some((l) => l.id === 'adult-marker')).toBe(true);
+
+    expect(MOD_API_VERSION).toBe(1);
+    expect(isModApiCompatible(1)).toBe(true);
+    expect(isModApiCompatible(2)).toBe(false);
+
+    registerRigBodyLayerHook({
+      id: 'test.anchored.layer',
+      adultOnly: true,
+      resolveLayers({ customAnatomy, dressState }) {
+        if (dressState !== 'uncensored') return [];
+        return [
+          {
+            id: `chest-${String(customAnatomy?.tone ?? 'warm')}`,
+            slot: 'over-skin',
+            anchor: 'chest',
+            shape: 'circle',
+            attrs: { cx: 0, cy: 0, r: 2, fill: 'none' },
+          },
+        ];
+      },
+    });
+
+    const palMinorDirect = rigPaletteFromVisualSpec({}, { age: 16, dressState: 'uncensored', customAnatomy: { tone: 'soft' } });
+    expect(palMinorDirect.dressState).toBe('basewear');
+    expect(palMinorDirect.customBodyLayers?.some((l) => l.id.startsWith('chest-'))).toBeFalsy();
+
+    const palAdultDirect = rigPaletteFromVisualSpec({}, { age: 24, dressState: 'uncensored', customAnatomy: { tone: 'soft' } });
+    expect(palAdultDirect.dressState).toBe('uncensored');
+    const anchored = palAdultDirect.customBodyLayers?.find((l) => l.id === 'chest-soft');
+    expect(anchored?.anchor).toBe('chest');
   });
 
   it('builds Tier 1 cutscenes offline and progressively upgrades to Tier 2 & Tier 3 I2V with character prompts', async () => {

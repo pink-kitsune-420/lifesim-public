@@ -32,6 +32,8 @@
       bodyFrame: idProf.bodyFrame,
       chestTrait: idProf.chestTrait,
       facialHair: idProf.facialHair,
+      age: g.player.age,
+      customAnatomy: idProf.customAnatomy,
       note: typeof g.player.flags.appearanceNote === 'string' ? g.player.flags.appearanceNote : '',
     };
   });
@@ -59,6 +61,8 @@
       bodyFrame,
       chestTrait,
       facialHair,
+      age: snapshot.age,
+      customAnatomy: snapshot.customAnatomy,
       context: previewWear === 'athletic' ? 'workout' : 'casual',
       dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
       displayName: snapshot.name,

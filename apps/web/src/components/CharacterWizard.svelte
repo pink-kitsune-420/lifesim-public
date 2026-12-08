@@ -218,6 +218,8 @@
       bodyFrame,
       chestTrait,
       facialHair,
+      age: Number(age) || 18,
+      customAnatomy,
       context: previewWear === 'athletic' ? 'workout' : 'casual',
       dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
       displayName: name.trim() || 'Alex',

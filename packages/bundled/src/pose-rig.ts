@@ -49,9 +49,13 @@ export type HairStyleKind = 'short' | 'side-part' | 'bob' | 'wavy' | 'long' | 'c
 export type ActorExpression = 'happy' | 'focused' | 'tired' | 'strained' | 'calm' | 'blush';
 export type RigLayerSlot = 'under-clothes' | 'over-skin' | 'over-clothes' | 'accessory';
 
+export type RigLayerAnchor = 'torso' | 'chest' | 'hips' | 'head';
+
 export interface RigBodyLayer {
   id: string;
   slot: RigLayerSlot;
+  /** Optional relative anchor on the actor's computed rig geometry (`'chest'`, `'hips'`, `'torso'`, `'head'`). */
+  anchor?: RigLayerAnchor;
   /** Raw SVG shapes/paths using Normalized Rig Coordinates (neck/shoulders/hips computed by mods). */
   svgMarkup?: string;
   /** Optional simple shape descriptors for safe declarative rendering. */
@@ -62,7 +66,15 @@ export interface RigBodyLayer {
 export type RigLayerHook = {
   id: string;
   adultOnly?: boolean;
-  resolveLayers(ctx: { game?: Game | null; who?: Id; spec: CharacterVisualSpec; dressState: string; context?: RigContext }): RigBodyLayer[];
+  resolveLayers(ctx: {
+    game?: Game | null;
+    who?: Id;
+    spec: CharacterVisualSpec;
+    dressState: string;
+    context?: RigContext;
+    actorAge?: number;
+    customAnatomy?: Record<string, string | boolean | number>;
+  }): RigBodyLayer[];
 };
 
 const RIG_LAYER_HOOKS = new Map<string, RigLayerHook>();
@@ -933,6 +945,8 @@ export function rigPaletteFromVisualSpec(
     facialHair?: string;
     dressState?: 'clothed' | 'basewear' | string;
     context?: RigContext;
+    age?: number;
+    customAnatomy?: Record<string, string | boolean | number>;
     strengthSkill?: number;
     expression?: ActorExpression;
     headphones?: boolean;
@@ -978,7 +992,7 @@ export function rigPaletteFromVisualSpec(
       ? mapChestToVisual(opts.chestTrait)
       : mapChestToVisual(spec.chestStyle);
 
-  const rawAge = opts.game && opts.actorId ? opts.game.world.characters[opts.actorId]?.age : undefined;
+  const rawAge = opts.game && opts.actorId ? opts.game.world.characters[opts.actorId]?.age : opts.age;
   const isAdult = rawAge === undefined ? true : rawAge >= ADULT_AGE;
   const allowAdult = isAdult && isAdultHooksAllowed(rawAge);
   const requestedDress = opts.dressState || 'clothed';
@@ -1022,7 +1036,17 @@ export function rigPaletteFromVisualSpec(
 
   const activeHooks = rigBodyLayerHooksOf({ includeAdult: allowAdult });
   const customBodyLayers = activeHooks.length
-    ? activeHooks.flatMap((h) => h.resolveLayers({ game: opts.game, who: opts.actorId, spec, dressState, context }))
+    ? activeHooks.flatMap((h) =>
+        h.resolveLayers({
+          game: opts.game,
+          who: opts.actorId,
+          spec,
+          dressState,
+          context,
+          actorAge: rawAge,
+          customAnatomy: opts.customAnatomy,
+        }),
+      )
     : undefined;
 
   if (dressState === 'basewear' || dressState === 'uncensored') {
@@ -1182,6 +1206,8 @@ export function characterRigPaletteOf(game: Game | null | undefined, who?: Id, c
     facialHair: idAnat?.facialHair,
     dressState: (c?.flags?.dressState as string) || 'clothed',
     context: effectiveCtx,
+    age: c?.age,
+    customAnatomy: idAnat?.customAnatomy,
     strengthSkill: strength,
     expression,
     headphones,

@@ -28,6 +28,11 @@ export interface EditionAddon {
 }
 
 export const ADDONS_ENABLED_KEY = 'lifesim.addons.enabled.v1';
+export const MOD_API_VERSION = 1;
+
+export function isModApiCompatible(minVersion: number, maxVersion = MOD_API_VERSION): boolean {
+  return MOD_API_VERSION >= minVersion && MOD_API_VERSION <= maxVersion;
+}
 
 const EDITION_ADDONS = new Map<string, EditionAddon>();
 const EDITION_LISTENERS = new Set<() => void>();

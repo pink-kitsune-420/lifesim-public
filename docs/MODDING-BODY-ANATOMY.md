@@ -87,4 +87,7 @@ registerRigBodyLayerHook({
 ```
 
 - `dressState` is `'clothed'` by default across Base gameplay or `'basewear'` in Studio preview; enabled edition add-ons can also provide alternate `dressState` modes such as `'uncensored'`.
+- `anchor` (optional) can be `'chest'`, `'hips'`, `'torso'`, or `'head'` to position declarative layer coordinates relative to the live character's computed skeleton geometry.
+- `ctx` also provides `actorAge` and `customAnatomy` so add-ons respect `ADULT_AGE = 18` and custom anatomy preferences cleanly.
 - Pre-load scripts running before `mount(App)` can push initializers into `globalThis.__LIFESIM_PRELOADED_ADDONS__`, or run after boot via `globalThis.__LIFESIM_MOD_API__`.
+- **Versioned Mod Bridge (`MOD_API_VERSION = 1`)**: `globalThis.__LIFESIM_MOD_API__` exposes `MOD_API_VERSION`, `isModApiCompatible(minVersion, maxVersion?)`, `editionAddonsOf()`, `isEditionAddonEnabled(id)`, `setEditionAddonEnabled(id, enabled)`, `activeEditionAddon(age?)`, and `isAdultHooksAllowed(age?)` alongside all registration hooks.
