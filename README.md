@@ -90,7 +90,9 @@ See **[docs/MODDING.md](docs/MODDING.md)**, **[docs/MODDING-BODY-ANATOMY.md](doc
 
 ### Community Extensions & Alternate Editions
 
-This GitHub repository ships the clean **Base Edition**. External community extensions and separately hosted alternate editions can plug in at runtime via `registerEditionAddon`, `registerAnatomyExtension`, and `registerRigBodyLayerHook` without modifying Base saves or game logic (see **[docs/MODDING-BODY-ANATOMY.md](docs/MODDING-BODY-ANATOMY.md)**). If you host an external add-on repo (e.g. on GitGud or itch.io), link it here for players to discover separately from Base releases.
+This GitHub repository ships the clean **Base Edition**. External community extensions and separately hosted alternate editions can plug in at runtime via `registerEditionAddon`, `registerAnatomyExtension`, and `registerRigBodyLayerHook` without modifying Base saves or game logic (see **[docs/MODDING-BODY-ANATOMY.md](docs/MODDING-BODY-ANATOMY.md)**).
+
+- **Uncensored Edition (18+, External Add-On Repo)**: **[gitgud.io/pinkkitsune420/lifesim-uncensored](https://gitgud.io/pinkkitsune420/lifesim-uncensored)** (hosted separately on GitGud.io).
 
 ---
 
