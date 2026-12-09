@@ -120,6 +120,7 @@ export function positionCameraForRig(
   yawRad: number,
   pitchRad = 0.06,
   zoomFactor = 1,
+  panY = 0,
 ): THREE.Vector3 {
   const m = rig.getBoundingMetrics();
   // Give the studio a common full-body frame so stature changes are visible.
@@ -140,6 +141,8 @@ export function positionCameraForRig(
     dist = (m.height * 1.18) / zoomFactor;
   }
 
+  // Optional vertical pan (metres), kept within the body so the camera never drifts off the character.
+  if (panY) targetY = Math.min(m.maxY, Math.max(m.minY + m.height * 0.04, targetY + panY));
   const target = new THREE.Vector3(0, targetY, 0);
   const cosP = Math.cos(pitchRad);
   const camX = Math.sin(yawRad) * cosP * dist;

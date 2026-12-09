@@ -65,6 +65,12 @@
   let pointerDownX = 0;
   let pointerDownY = 0;
   let lastTapMs = 0;
+  let lastMidY = 0;
+  let mousePanning = false;
+  let lastPointerType = $state('mouse');
+  let panY = $state(0);
+  let viewportEl = $state<HTMLDivElement | null>(null);
+  const coarsePointer = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
   // Non-reactive Three.js runtime state
   let renderer: THREE.WebGLRenderer | null = null;
@@ -223,7 +229,7 @@
       camera.updateProjectionMatrix();
     }
 
-    positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom);
+    positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY);
 
     if (passMode === 'openpose') {
       if (openPoseCanvasEl) {
@@ -385,6 +391,29 @@
     yawDeg = -28;
     pitchDeg = 4;
     zoom = 1;
+    panY = 0;
+  }
+
+  // Re-centre the vertical pan whenever the framing preset changes (Full / Upper / Portrait...)
+  $effect(() => {
+    cameraMode;
+    panY = 0;
+  });
+
+  /** Metres of camera travel per screen pixel, so a drag keeps the body under the finger. */
+  function panMetresPerPixel(): number {
+    const h = canvasEl?.getBoundingClientRect().height || 300;
+    const span = cameraMode === 'bust' ? 0.55 : cameraMode === 'full' ? 2.1 : 1.3;
+    return span / h / zoom;
+  }
+
+  function nudgePan(dir: 1 | -1) {
+    autoSpin = false;
+    panY = clampPan(panY + dir * (cameraMode === 'bust' ? 0.06 : 0.16));
+  }
+
+  function clampPan(v: number): number {
+    return Math.max(-1.1, Math.min(1.1, v));
   }
 
   function pointerDistance(): number {
@@ -395,14 +424,24 @@
     return Math.hypot(dx, dy);
   }
 
+  function pointerMidY(): number {
+    const pts = [...activePointers.values()];
+    return pts.reduce((s, p) => s + p.y, 0) / Math.max(1, pts.length);
+  }
+
   function onPointerDown(e: PointerEvent) {
+    if ((e.target as HTMLElement).closest('button')) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     autoSpin = false;
+    lastPointerType = e.pointerType;
+    // Mouse: right/middle button or Shift+drag pans instead of spinning
+    mousePanning = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || e.shiftKey);
     if (activePointers.size >= 2) {
       dragging = false;
       pinchStartDist = Math.max(12, pointerDistance());
       pinchStartZoom = zoom;
+      lastMidY = pointerMidY();
     } else {
       dragging = true;
       lastX = e.clientX;
@@ -416,10 +455,14 @@
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (activePointers.size >= 2 && pinchStartDist > 0) {
+      // Two fingers: pinch to zoom + drag together to pan up/down the body
       const dist = pointerDistance();
       if (dist > 0) {
         zoom = Math.max(0.55, Math.min(2.8, pinchStartZoom * (dist / pinchStartDist)));
       }
+      const midY = pointerMidY();
+      panY = clampPan(panY + (midY - lastMidY) * panMetresPerPixel());
+      lastMidY = midY;
       return;
     }
     if (!dragging) return;
@@ -427,13 +470,33 @@
     const dy = e.clientY - lastY;
     lastX = e.clientX;
     lastY = e.clientY;
+    if (mousePanning) {
+      panY = clampPan(panY + dy * panMetresPerPixel());
+      return;
+    }
     yawDeg = (yawDeg + dx * 0.65 + 360) % 360;
-    pitchDeg = Math.max(-24, Math.min(32, pitchDeg + dy * 0.35));
+    // On touch, vertical swipes belong to page scrolling (touch-action: pan-y), so only mouse tilts.
+    if (e.pointerType !== 'touch') {
+      pitchDeg = Math.max(-24, Math.min(32, pitchDeg + dy * 0.35));
+    }
   }
+
+  // Two-finger gestures must not scroll or zoom the page underneath the viewer.
+  function onTouchMove(e: TouchEvent) {
+    if (e.touches.length >= 2 && e.cancelable) e.preventDefault();
+  }
+
+  $effect(() => {
+    const el = viewportEl;
+    if (!el) return;
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => el.removeEventListener('touchmove', onTouchMove);
+  });
 
   function onPointerUp(e: PointerEvent) {
     const wasTap = dragging && activePointers.size === 1 && Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 10;
     activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) mousePanning = false;
     if (activePointers.size < 2) {
       pinchStartDist = 0;
     }
@@ -551,6 +614,7 @@
     data-rig-pass={passMode}
   >
     <div
+      bind:this={viewportEl}
       class="rig3d-viewport"
       role="region"
       aria-label="Interactive 360 degree 3D character viewer — drag to rotate"
@@ -559,6 +623,7 @@
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
       ondblclick={resetOrbit}
+      oncontextmenu={(e) => e.preventDefault()}
       onwheel={onWheel}
     >
       <canvas bind:this={canvasEl} class="rig3d-canvas" class:hidden={passMode === 'openpose'}></canvas>
@@ -568,7 +633,19 @@
         <button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>
       </div>
       {#if !compact}
-        <div class="rig3d-hud-hint">Drag to spin · Pinch/scroll zoom · Double-tap reset</div>
+        <div class="rig3d-pan" role="group" aria-label="Move camera up or down the body">
+          <button type="button" class="hud-btn pan-btn" aria-label="Move camera up" title="Move up (toward face)" onclick={() => nudgePan(1)}>
+            ▲
+          </button>
+          <button type="button" class="hud-btn pan-btn" aria-label="Move camera down" title="Move down (toward feet)" onclick={() => nudgePan(-1)}>
+            ▼
+          </button>
+        </div>
+        <div class="rig3d-hud-hint">
+          {coarsePointer || lastPointerType === 'touch'
+            ? 'Swipe sideways to spin · 2 fingers: pinch zoom, drag to pan'
+            : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom'}
+        </div>
       {/if}
     </div>
 
@@ -695,7 +772,8 @@
     overflow: hidden;
     background: #121521;
     cursor: grab;
-    touch-action: none;
+    /* Vertical one-finger swipes scroll the page; sideways swipes spin the character. */
+    touch-action: pan-y;
     -webkit-user-select: none;
     user-select: none;
   }
@@ -747,6 +825,25 @@
     padding: 0.15rem 0.45rem;
     cursor: pointer;
   }
+  .rig3d-pan {
+    position: absolute;
+    right: 0.45rem;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .pan-btn {
+    width: 2.1rem;
+    min-height: 2.1rem;
+    padding: 0;
+    font-size: 0.72rem;
+    border-radius: 999px;
+  }
+  .rig3d-stage.compact .rig3d-pan {
+    display: none;
+  }
   .rig3d-hud-hint {
     position: absolute;
     bottom: 0.32rem;
@@ -759,6 +856,9 @@
     border-radius: 999px;
     pointer-events: none;
     white-space: nowrap;
+    max-width: calc(100% - 1rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .rig3d-controls {
     display: flex;
