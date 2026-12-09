@@ -1243,3 +1243,40 @@ export function characterRigPaletteOf(
     game,
   });
 }
+
+export interface RigFeatureFlags {
+  earrings: 'none' | 'studs' | 'hoops';
+  facialHair: 'none' | 'stubble' | 'mustache' | 'goatee' | 'full-beard';
+  glasses: 'none' | 'round' | 'square' | 'cat-eye' | 'sunglasses';
+  /** Sunglasses draw tinted, shaded lenses rather than clear frames. */
+  tintedLenses: boolean;
+}
+
+/**
+ * Which accessories the rig draws. Saved looks use several spellings ('none', 'beard' vs 'full-beard', 'shades'), so the
+ * renderer asks here instead of testing raw strings: 'none' never draws earrings, 'beard' draws the full beard, and
+ * sunglasses get tinted lenses.
+ */
+export function rigFeatureFlags(pal: Pick<RigPalette, 'earrings' | 'facialHair' | 'glassesStyle' | 'glasses'>): RigFeatureFlags {
+  const ear = String(pal.earrings ?? 'none').toLowerCase();
+  const earrings: RigFeatureFlags['earrings'] = ear === 'hoops' ? 'hoops' : ear === 'none' || ear === '' || ear === 'false' ? 'none' : 'studs';
+  const fh = String(pal.facialHair ?? 'none').toLowerCase();
+  const facialHair: RigFeatureFlags['facialHair'] =
+    fh === 'beard' || fh === 'full-beard' || fh === 'full'
+      ? 'full-beard'
+      : fh === 'stubble' || fh === 'light'
+        ? 'stubble'
+        : fh === 'mustache' || fh === 'goatee'
+          ? fh
+          : 'none';
+  const gl = String(pal.glassesStyle ?? (pal.glasses ? 'square' : 'none')).toLowerCase();
+  const glasses: RigFeatureFlags['glasses'] =
+    gl === 'sunglasses' || gl === 'shades'
+      ? 'sunglasses'
+      : gl === 'round' || gl === 'cat-eye' || gl === 'square'
+        ? gl
+        : gl === 'none' || !gl
+          ? 'none'
+          : 'square';
+  return { earrings, facialHair, glasses, tintedLenses: glasses === 'sunglasses' };
+}

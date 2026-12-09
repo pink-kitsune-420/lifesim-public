@@ -14,7 +14,17 @@ import {
   type ModDefinition,
   type Place,
 } from '@lifesim/engine';
-import { ComfySource, hash32, keyOf, managedStore, OpenAIImageSource, SdApiSource, type ImageRequest, type ImageSource } from '@lifesim/images';
+import {
+  artStyleFromWorldFlag,
+  ComfySource,
+  hash32,
+  keyOf,
+  managedStore,
+  OpenAIImageSource,
+  SdApiSource,
+  type ImageRequest,
+  type ImageSource,
+} from '@lifesim/images';
 import { bandAt, momentPrompt, PLAIN_BIBLE, scenePrompt, skyOf, type ArtBible, type Band, type Sky } from './bible';
 import { indoorPainting, painting } from './paint';
 
@@ -223,8 +233,8 @@ export function sceneBackdrop(o: SceneOptions, why?: string) {
       shown: {
         url:
           place?.viewpoint === 'interior'
-            ? indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky)
-            : painting(placeId, band, sky, place?.kind),
+            ? indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky, artStyleFromWorldFlag(game.world.flags.artStyle))
+            : painting(placeId, band, sky, place?.kind, artStyleFromWorldFlag(game.world.flags.artStyle)),
         note,
       },
     });

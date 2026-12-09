@@ -62,6 +62,8 @@
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
+  import ArtStylePicker from './ArtStylePicker.svelte';
+  import { currentArtStyle } from '../lib/art-style.svelte';
 
   interface BackgroundChoice {
     id: string;
@@ -184,7 +186,7 @@
   let optionValues = $state<Record<string, SettingValue>>({ ...seed.initialOptions });
 
   const hasImageBackend = $derived(!!imageSourceFromContent(content));
-  const livePortraitUrl = $derived(portrait || characterPortraitSvg(visualLook, name.trim() || 'player', name));
+  const livePortraitUrl = $derived(portrait || characterPortraitSvg(visualLook, name.trim() || 'player', name, currentArtStyle()));
 
   // Decoupled Gender Identity, Customizable Anatomy & Starting Health/Neurodivergence
   const initId = defaultIdentityAnatomyForPronouns(seed.initial.pronouns || 'they');
@@ -447,7 +449,7 @@
     generatingPortrait = true;
     importError = '';
     try {
-      const prompt = `full-body character illustration of ${age}-year-old ${pronouns === 'she' ? 'woman' : pronouns === 'he' ? 'man' : 'person'}, ${characterPromptFromVisualSpec(visualLook)}${appearanceNote.trim() ? `, ${appearanceNote.trim()}` : ''}, natural warm lighting, painterly storybook style`;
+      const prompt = `full-body character illustration of ${age}-year-old ${pronouns === 'she' ? 'woman' : pronouns === 'he' ? 'man' : 'person'}, ${characterPromptFromVisualSpec(visualLook)}${appearanceNote.trim() ? `, ${appearanceNote.trim()}` : ''}, natural warm lighting, ${currentArtStyle().ai.positive}`;
       portrait = await src.draw(
         {
           key: 'wizard:portrait',
@@ -932,6 +934,9 @@
             </section>
           {:else if step === 2}
             <section class="block visual-builder" aria-label="Interactive visual portrait builder">
+              <div class="wiz-art-style">
+                <ArtStylePicker compact sample={visualLook} />
+              </div>
               <h3>Face, Hair &amp; Skin</h3>
               <div class="swatch-groups">
                 <div class="swatch-group">
@@ -2258,5 +2263,12 @@
   .wcc-pill.buff {
     border-color: color-mix(in srgb, var(--good) 50%, var(--line));
     color: var(--good);
+  }
+  .wiz-art-style {
+    padding: 0.5rem 0.6rem;
+    margin-bottom: 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel-elevated);
   }
 </style>

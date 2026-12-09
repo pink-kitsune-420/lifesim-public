@@ -5,3 +5,4 @@ export * from './store';
 export * from './turns';
 export * from './fake';
 export * from './video';
+export * from './art-style';

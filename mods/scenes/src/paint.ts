@@ -1,5 +1,5 @@
 // A painted stand-in (T-806): sky, a skyline and the weather, from the time of day and the place. No server needed.
-import { hash32 } from '@lifesim/images';
+import { activeArtStyle, gradeHex, hash32, type ArtStylePreset } from '@lifesim/images';
 import type { Band, Sky } from './bible';
 
 const SKIES: Record<Band, [string, string]> = {
@@ -9,9 +9,37 @@ const SKIES: Record<Band, [string, string]> = {
   night: ['#0f1424', '#2a3350'],
 };
 
-export function painting(placeId: string, band: Band, sky: Sky, kind?: string): string {
+/** Sun glow, light shafts and painterly grain shared by outdoor and indoor paintings (art-style aware). */
+function atmosphere(
+  style: ArtStylePreset,
+  band: Band,
+  sky: Sky,
+  w: number,
+  h: number,
+  sun: { x: number; y: number },
+): { defs: string; over: string } {
+  const R = style.render;
+  const lit = sky === 'clear' && band !== 'night';
+  const glow = band === 'evening' ? '#ffb46b' : band === 'morning' ? '#ffe2a8' : '#fff4d2';
+  let defs = `<radialGradient id="sun" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="${glow}" stop-opacity="${R.backdrop === 'sunlit' ? 0.7 : 0.45}"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient>`;
+  let over = '';
+  if (lit) {
+    over += `<circle cx="${sun.x}" cy="${sun.y}" r="${Math.round(h * 0.55)}" fill="url(#sun)"/>`;
+    if (R.backdrop === 'sunlit' || R.backdrop === 'painterly')
+      over += `<g fill="${glow}" opacity="${(0.05 + R.rimLight * 0.07).toFixed(2)}"><path d="M${sun.x} ${sun.y}L${sun.x - w * 0.5} ${h}h${w * 0.16}z"/><path d="M${sun.x} ${sun.y}L${sun.x - w * 0.18} ${h}h${w * 0.12}z"/></g>`;
+  }
+  if (band === 'evening') over += `<rect width="${w}" height="${h}" fill="#ff9a5a" opacity="${(0.06 + Math.max(0, R.warmth) * 0.2).toFixed(2)}"/>`;
+  if (R.texture > 0) {
+    defs += `<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2"/><feColorMatrix values="0 0 0 0 0.5  0 0 0 0 0.45  0 0 0 0 0.4  0 0 0 0.55 0"/></filter>`;
+    over += `<rect width="${w}" height="${h}" filter="url(#grain)" opacity="${(R.texture * 0.35).toFixed(2)}"/>`;
+  }
+  return { defs, over };
+}
+
+export function painting(placeId: string, band: Band, sky: Sky, kind?: string, style: ArtStylePreset = activeArtStyle()): string {
   let [top, low] = SKIES[band];
   if (sky !== 'clear') [top, low] = [mix(top, '#8a8f99', 0.6), mix(low, '#a3a7ae', 0.6)];
+  [top, low] = [gradeHex(top, style.render), gradeHex(low, style.render)];
   const h = hash32(placeId);
   const ground = band === 'night' ? '#141821' : '#2b303b';
   const near = band === 'night' ? '#0b0e15' : '#1f232c';
@@ -36,7 +64,15 @@ export function painting(placeId: string, band: Band, sky: Sky, kind?: string): 
         }).join('')
       : '';
   // The riverbank and the working quay keep the same landmarks through changes in light and weather.
-  let landscape = blocks + '<rect y="175" width="320" height="25" fill="' + near + '"/>';
+  // Atmospheric perspective: a hazy far skyline row sits behind the near blocks.
+  let haze = '';
+  for (let i = 0, hx = 0; hx < 320; i++) {
+    const w = 26 + ((h >> (i % 20)) & 23);
+    const t = 52 + ((h * (i + 11)) % 40);
+    haze += `<rect x="${hx}" y="${t}" width="${w}" height="${200 - t}" fill="${mix(low, top, 0.35)}" opacity="0.55"/>`;
+    hx += w + 3;
+  }
+  let landscape = haze + blocks + '<rect y="175" width="320" height="25" fill="' + near + '"/>';
   if (kind === 'park' || kind === 'quay') {
     const water = lit ? '#445765' : '#779fa1';
     const grass = lit ? '#445747' : '#849957';
@@ -65,15 +101,19 @@ export function painting(placeId: string, band: Band, sky: Sky, kind?: string): 
   if (kind === 'yard')
     landscape =
       '<path fill="#727e78" d="M0 108h320v92H0z"/><path fill="#774c39" d="M0 102V63l41-28 43 29v38z"/><path fill="#365459" d="M65 82q100 22 205-18l-24 45q-84 38-155 3z"/><path fill="#a6764c" d="M66 83q110 22 203-17l-3 7q-97 37-193 18z"/><path fill="#503e34" d="M110 145l14-28h7l10 28h-6l-9-17-9 17zm86 0 10-29h7l15 29h-7l-11-18-7 18z"/><path stroke="#c4975b" stroke-width="5" fill="none" d="M215 83V27h78v86m-14-86v32"/>';
+  const air = atmosphere(style, band, sky, 320, 200, {
+    x: band === 'evening' ? 250 : band === 'morning' ? 60 : 230,
+    y: band === 'evening' ? 96 : 38,
+  });
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">` +
-    `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${low}"/></linearGradient></defs>` +
-    `<rect width="320" height="200" fill="url(#s)"/>${landscape}${rain}</svg>`;
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice" data-art-style="${style.id}">` +
+    `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${low}"/></linearGradient>${air.defs}</defs>` +
+    `<rect width="320" height="200" fill="url(#s)"/>${landscape}${rain}${air.over}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
 /** Room silhouettes remain readable when no gallery or drawing service is present. */
-export function indoorPainting(kind: string, band: Band, sky: Sky): string {
+export function indoorPainting(kind: string, band: Band, sky: Sky, style: ArtStylePreset = activeArtStyle()): string {
   const night = band === 'night' || band === 'evening';
   const wall =
     kind === 'bathroom' || kind === 'locker'
@@ -293,14 +333,25 @@ export function indoorPainting(kind: string, band: Band, sky: Sky): string {
       light +
       '" stroke="#ecdbc0" stroke-width="5"/><path stroke="#ecdbc0" stroke-width="3" d="M125 15v55m-32-27h64"/>'
     : '';
+  const air = atmosphere(style, band, sky, 320, 145, { x: 125, y: 42 });
+  const shaft =
+    showWindow && sky === 'clear' && !night
+      ? '<path d="M93 70L157 70L214 145L120 145Z" fill="#fff3d0" opacity="' + (0.08 + style.render.rimLight * 0.1).toFixed(2) + '"/>'
+      : '';
   const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 145"><rect width="320" height="145" fill="' +
-    wall +
-    '"/><path fill="' +
-    floor +
-    '" d="M0 107h320v38H0z"/>' +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 145" data-art-style="' +
+    style.id +
+    '"><defs>' +
+    air.defs +
+    '</defs><rect width="320" height="145" fill="' +
+    gradeHex(wall, style.render) +
+    '"/><rect width="320" height="60" fill="#000" opacity="0.06"/><path fill="' +
+    gradeHex(floor, style.render) +
+    '" d="M0 107h320v38H0z"/><path d="M0 107h320v4H0z" fill="#000" opacity="0.14"/>' +
     win +
+    shaft +
     fixture +
+    air.over +
     '</svg>';
   return 'data:image/svg+xml,' + encodeURIComponent(svg);
 }

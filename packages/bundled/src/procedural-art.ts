@@ -2,7 +2,7 @@
 // Zero external assets or model weight licensing ambiguity — instant offline rendering that upgrades seamlessly
 // when the player generates or imports raster art via their own connected image model.
 
-import { hash32 } from '@lifesim/images';
+import { activeArtStyle, gradeHex, hash32, type ArtStylePreset } from '@lifesim/images';
 
 export interface ItemArtInput {
   id: string;
@@ -1043,96 +1043,219 @@ export function visualSpecFromCharacter(c: {
   };
 }
 
-/** Deterministic MIT-licensed illustrated SVG bust portrait driven by structured traits & seed. */
-export function characterPortraitSvg(specInput: Partial<CharacterVisualSpec> = {}, seed = 'player', name?: string): string {
+/** Deterministic MIT-licensed illustrated SVG bust portrait driven by structured traits, seed and the active art style. */
+export function characterPortraitSvg(
+  specInput: Partial<CharacterVisualSpec> = {},
+  seed = 'player',
+  name?: string,
+  style: ArtStylePreset = activeArtStyle(),
+): string {
   const base = visualSpecFromCharacter({ id: seed, name, flags: { visualLook: specInput } });
   const spec = { ...base, ...specInput };
   const pal = resolveVisualPalette(spec);
+  const R = style.render;
   const skin = pal.skin;
   const skinShadow = pal.skinShade;
+  const skinDeep = shadeHex(skinShadow, 0.8);
   const hair = pal.hair;
   const hairHi = pal.hairHighlight;
+  const hairDark = shadeHex(hair, 0.68);
   const eyes = pal.eyeColor;
   const shirt = pal.top;
   const shirtShadow = pal.topAccent;
-  const bg = pal.backdrop;
-  const bg2 = shadeHex(bg, 1.28);
-  const gid = `pt${hash32(`${seed}|${JSON.stringify(spec)}`).toString(36)}`;
+  const bg = gradeHex(pal.backdrop, R);
+  const bg2 = gradeHex(shadeHex(pal.backdrop, 1.36), R);
+  const line = R.lineColor;
+  const lw = (w: number) => Math.max(0.6, w * R.line).toFixed(2);
+  const gid = `pt${hash32(`${seed}|${style.id}|${JSON.stringify(spec)}`).toString(36)}`;
+
+  // Atmospheric backdrop: sunlit window glow, studio falloff, painterly wash or editorial seamless.
+  let backdrop = `<rect width="240" height="240" rx="22" fill="url(#${gid}-bg)"/>`;
+  if (R.backdrop === 'sunlit') {
+    backdrop += `<circle cx="188" cy="46" r="70" fill="url(#${gid}-sun)"/>
+    <g fill="#fff6dc" opacity="0.16"><circle cx="38" cy="58" r="9"/><circle cx="60" cy="30" r="5"/><circle cx="206" cy="132" r="7"/><circle cx="24" cy="150" r="5"/></g>
+    <path d="M150 0 L240 0 L240 120 Z" fill="#fff2cf" opacity="0.07"/>`;
+  } else if (R.backdrop === 'painterly') {
+    backdrop += `<g opacity="0.22"><path d="M0 70 Q60 40 120 66 T240 58 L240 0 L0 0 Z" fill="${shadeHex(bg, 1.5)}"/><path d="M0 170 Q70 150 130 172 T240 160 L240 240 L0 240 Z" fill="${shadeHex(bg, 0.7)}"/></g>`;
+  } else if (R.backdrop === 'editorial') {
+    backdrop += `<ellipse cx="120" cy="100" rx="120" ry="96" fill="#ffffff" opacity="0.07"/>`;
+  } else {
+    backdrop += `<circle cx="120" cy="108" r="78" fill="#ffffff" opacity="0.07"/>`;
+  }
+  const grain =
+    R.texture > 0 ? `<rect width="240" height="240" rx="22" filter="url(#${gid}-grain)" opacity="${(R.texture * 0.35).toFixed(2)}"/>` : '';
+
+  // Tapered lock (root width w, pointed tip).
+  const lock = (rx: number, ry: number, tx: number, ty: number, w: number, bend: number, fill = hair) =>
+    `<path d="M${rx - w / 2} ${ry} Q${(rx + tx) / 2 + bend - w * 0.3} ${(ry + ty) / 2} ${tx} ${ty} Q${(rx + tx) / 2 + bend + w * 0.35} ${(ry + ty) / 2} ${rx + w / 2} ${ry} Z" fill="${fill}"/>`;
+  const scallop = (cx: number, cy: number, rx: number, ry: number, lobes: number, fill: string, from = 0, to = Math.PI * 2, op = 1) => {
+    let d = '';
+    let prev: [number, number] | null = null;
+    for (let i = 0; i <= lobes; i++) {
+      const t = from + ((to - from) * i) / lobes;
+      const p: [number, number] = [cx + Math.cos(t) * rx, cy + Math.sin(t) * ry];
+      if (!prev) d = `M${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+      else {
+        const r = Math.hypot(p[0] - prev[0], p[1] - prev[1]) * 0.56;
+        d += ` A${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+      }
+      prev = p;
+    }
+    return `<path d="${d} Z" fill="${fill}" opacity="${op}"/>`;
+  };
+  const sheen =
+    R.hairSheen > 0
+      ? `<path d="M80 66 Q118 48 160 64" stroke="${hairHi}" stroke-width="5" stroke-linecap="round" fill="none" opacity="${(0.22 + R.hairSheen * 0.4).toFixed(2)}"/><path d="M98 58 Q120 52 140 57" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="${(R.hairSheen * 0.35).toFixed(2)}"/>`
+      : '';
+  let strands = '';
+  for (let i = 0; i < R.hairStrands; i++) {
+    const t = (i + 0.5) / Math.max(1, R.hairStrands) - 0.5;
+    strands += `<path d="M${(120 + t * 30).toFixed(1)} 50 Q${(120 + t * 96).toFixed(1)} 62 ${(120 + t * 120).toFixed(1)} 84" stroke="${hairDark}" stroke-width="1.1" fill="none" opacity="0.38" stroke-linecap="round"/>`;
+  }
+  const crown = (dip: number) => `<path d="M64 104 C60 44 180 44 176 104 C164 ${74 + dip} 76 ${74 + dip} 64 104 Z" fill="${hair}"/>`;
+  const bangs = (tip: number) =>
+    lock(88, 70, 84, tip, 18, -3) +
+    lock(110, 66, 106, tip + 4, 20, -1) +
+    lock(132, 66, 134, tip + 2, 20, 2) +
+    lock(154, 70, 160, tip - 2, 17, 3) +
+    `<path d="M108 70 L107 ${tip}" stroke="${hairDark}" stroke-width="1.2" opacity="0.4"/><path d="M144 70 L148 ${tip - 2}" stroke="${hairDark}" stroke-width="1.2" opacity="0.4"/>`;
 
   let hairBack = '';
   let hairFront = '';
   switch (spec.hairStyle) {
     case 'long':
-      hairBack = `<path d="M54 95 C46 138 42 184 52 214 H188 C198 184 194 138 186 95 C176 48 64 48 54 95 Z" fill="${hair}"/>`;
-      hairFront = `<path d="M58 92 C60 44 180 44 182 92 C164 68 128 60 112 72 C96 62 72 72 58 92 Z" fill="${hair}"/><path d="M74 62 Q120 48 164 66" stroke="${hairHi}" stroke-width="4" stroke-linecap="round" fill="none" opacity="0.5"/>`;
+      hairBack = `<path d="M54 95 C44 140 42 186 50 222 L74 210 L92 226 L120 212 L148 226 L166 210 L190 222 C198 186 196 140 186 95 C176 48 64 48 54 95 Z" fill="${hair}"/><path d="M84 150 Q120 170 156 150 L160 210 L80 210 Z" fill="${hairDark}" opacity="0.4"/>`;
+      hairFront = crown(-4) + strands + lock(70, 96, 68, 176, 13, -2) + lock(170, 96, 172, 176, 13, 2) + bangs(98) + sheen;
       break;
     case 'wavy':
-      hairBack = `<path d="M56 96 C44 128 48 168 62 184 C74 176 76 150 72 130 H168 C164 150 166 176 178 184 C192 168 196 128 184 96 C176 46 64 46 56 96 Z" fill="${hair}"/>`;
-      hairFront = `<path d="M60 92 C62 46 178 46 180 92 C160 72 138 66 118 76 C94 64 76 76 60 92 Z" fill="${hair}"/><path d="M66 68 Q106 50 156 64" stroke="${hairHi}" stroke-width="3.5" fill="none" opacity="0.45"/>`;
+      hairBack = `<path d="M56 96 C40 126 54 150 44 176 Q58 190 78 182 Q98 192 120 184 Q142 192 162 182 Q182 190 196 176 C186 150 200 126 184 96 C176 46 64 46 56 96 Z" fill="${hair}"/><path d="M80 150 Q120 168 160 150 L158 178 L82 178 Z" fill="${hairDark}" opacity="0.38"/>`;
+      hairFront = crown(-4) + strands + lock(70, 98, 64, 162, 13, -6) + lock(170, 98, 176, 162, 13, 6) + bangs(100) + sheen;
       break;
     case 'curly':
-      hairBack = `<g fill="${hair}"><circle cx="64" cy="96" r="24"/><circle cx="176" cy="96" r="24"/><circle cx="58" cy="128" r="20"/><circle cx="182" cy="128" r="20"/><circle cx="76" cy="68" r="24"/><circle cx="164" cy="68" r="24"/><circle cx="120" cy="54" r="28"/></g>`;
-      hairFront = `<g fill="${hair}"><circle cx="88" cy="64" r="16"/><circle cx="120" cy="60" r="18"/><circle cx="152" cy="64" r="16"/><circle cx="72" cy="82" r="13"/><circle cx="168" cy="82" r="13"/></g>`;
+      hairBack = scallop(120, 104, 72, 70, 16, hair) + scallop(120, 120, 58, 52, 10, hairDark, Math.PI * 0.05, Math.PI * 0.95, 0.4);
+      hairFront =
+        scallop(120, 74, 56, 24, 9, hair, Math.PI * 0.98, Math.PI * 2.02) +
+        scallop(118, 64, 36, 14, 6, shadeHex(hair, 1.2), 0, Math.PI * 2, 0.3 + R.hairSheen * 0.25);
       break;
     case 'bob':
-      hairBack = `<path d="M58 94 C50 130 56 164 74 174 L84 152 H156 L166 174 C184 164 190 130 182 94 C174 48 66 48 58 94 Z" fill="${hair}"/>`;
-      hairFront = `<path d="M62 88 C66 48 174 48 178 88 C154 74 132 72 104 76 C84 78 72 82 62 88 Z" fill="${hair}"/>`;
+      hairBack = `<path d="M58 94 C48 130 52 166 70 176 Q78 168 90 170 L150 170 Q162 168 170 176 C188 166 192 130 182 94 C174 48 66 48 58 94 Z" fill="${hair}"/>`;
+      hairFront = crown(-4) + strands + lock(70, 98, 74, 166, 14, -2) + lock(170, 98, 166, 166, 14, 2) + bangs(102) + sheen;
       break;
     case 'bun':
-      hairBack = `<circle cx="120" cy="36" r="23" fill="${hair}"/><circle cx="116" cy="30" r="10" fill="${hairHi}" opacity="0.28"/>`;
-      hairFront = `<path d="M64 96 C64 48 176 48 176 96 C158 68 82 68 64 96 Z" fill="${hair}"/>`;
+      hairBack = `<circle cx="120" cy="36" r="23" fill="${hair}"/><path d="M102 30 Q120 16 138 34" stroke="${hairDark}" stroke-width="2.2" fill="none" opacity="0.6"/><path d="M104 44 Q122 30 140 46" stroke="${hairDark}" stroke-width="2" fill="none" opacity="0.5"/><ellipse cx="114" cy="28" rx="8" ry="4" fill="${hairHi}" opacity="${(0.15 + R.hairSheen * 0.3).toFixed(2)}"/>`;
+      hairFront = crown(-8) + strands + sheen + lock(70, 96, 72, 128, 8, -1) + lock(170, 96, 168, 128, 8, 1);
       break;
-    case 'braids':
-      hairBack = `<g fill="${hair}"><circle cx="68" cy="126" r="11"/><circle cx="66" cy="150" r="11"/><circle cx="66" cy="174" r="10"/><circle cx="68" cy="196" r="9"/><circle cx="172" cy="126" r="11"/><circle cx="174" cy="150" r="11"/><circle cx="174" cy="174" r="10"/><circle cx="172" cy="196" r="9"/></g>`;
-      hairFront = `<path d="M62 96 C62 46 178 46 178 96 C160 66 128 60 120 72 C112 60 80 66 62 96 Z" fill="${hair}"/>`;
+    case 'braids': {
+      let plaits = '';
+      for (const x of [68, 172]) {
+        for (let i = 0; i < 8; i++) {
+          const k = 1 - i * 0.05;
+          const px = x + (i % 2 ? 3 : -3) * (x < 120 ? 1 : -1);
+          plaits += `<ellipse cx="${px}" cy="${118 + i * 13}" rx="${(9 * k).toFixed(1)}" ry="${(7 * k).toFixed(1)}" transform="rotate(${(i % 2 ? 28 : -28) * (x < 120 ? 1 : -1)} ${px} ${118 + i * 13})" fill="${hair}" stroke="${hairDark}" stroke-width="1.4"/>`;
+        }
+        plaits += `<rect x="${x - 6}" y="216" width="12" height="5" rx="2.5" fill="${hairHi}"/>`;
+      }
+      hairBack = plaits;
+      hairFront = crown(-6) + `<path d="M120 50 L120 76" stroke="${hairDark}" stroke-width="2" opacity="0.7"/>` + strands + sheen;
       break;
+    }
     case 'buzz':
-      hairFront = `<path d="M68 96 C70 54 170 54 172 96 C156 76 84 76 68 96 Z" fill="${hair}" opacity="0.88"/>`;
+      hairFront = `<path d="M68 98 C70 54 170 54 172 98 C156 78 84 78 68 98 Z" fill="${hair}" opacity="0.78"/><path d="M84 66 Q120 54 156 66" stroke="${hairHi}" stroke-width="3" fill="none" opacity="${(0.15 + R.hairSheen * 0.2).toFixed(2)}" stroke-linecap="round"/>`;
       break;
     case 'side-part':
-      hairFront = `<path d="M64 96 C62 48 178 46 176 96 C160 68 122 58 84 76 C74 80 68 88 64 96 Z" fill="${hair}"/><path d="M84 58 Q128 46 164 66" stroke="${hairHi}" stroke-width="3.5" stroke-linecap="round" fill="none" opacity="0.45"/>`;
+      hairFront =
+        crown(-2) +
+        `<path d="M96 52 C140 46 184 70 178 108 C164 84 136 78 98 80 Z" fill="${hair}"/>` +
+        lock(150, 76, 166, 118, 22, 5) +
+        `<path d="M96 52 L92 78" stroke="${hairDark}" stroke-width="1.6" opacity="0.7"/>` +
+        strands +
+        sheen;
       break;
     default: // 'short'
-      hairFront = `<path d="M64 98 C62 46 178 46 176 98 C164 68 84 62 64 98 Z" fill="${hair}"/><path d="M84 58 Q120 48 156 60" stroke="${hairHi}" stroke-width="3" fill="none" opacity="0.4"/>`;
+      hairFront = crown(-2) + strands + lock(70, 96, 72, 116, 8, -1) + lock(170, 96, 168, 116, 8, 1) + bangs(90) + sheen;
       break;
   }
 
+  // Jaw path shared by head fill, face-shading clip and beard.
+  const headD = 'M72 106 C72 66 168 66 168 106 C168 136 154 158 136 166 Q128 171 120 171 Q112 171 104 166 C86 158 72 136 72 106 Z';
+
   let facialHairSvg = '';
   if (spec.facialHair === 'stubble') {
-    facialHairSvg = `<path d="M82 138 C86 166 104 174 120 174 C136 174 154 166 158 138 C148 156 92 156 82 138 Z" fill="${hair}" opacity="0.22"/>`;
-  } else if (spec.facialHair === 'beard') {
-    facialHairSvg = `<path d="M76 126 C78 164 98 178 120 178 C142 178 162 164 164 126 C152 146 138 148 120 148 C102 148 88 146 76 126 Z" fill="${hair}"/>
-      <path d="M104 148 Q120 142 136 148" stroke="${skinShadow}" stroke-width="2" fill="none"/>`;
+    facialHairSvg = `<path d="M80 132 C84 166 104 174 120 174 C136 174 156 166 160 132 C150 156 90 156 80 132 Z" fill="${hair}" opacity="0.22"/>`;
+  } else if (spec.facialHair === 'beard' || spec.facialHair === 'full-beard') {
+    facialHairSvg = `<path d="M74 118 C76 162 98 180 120 180 C142 180 164 162 166 118 C156 140 140 144 120 144 C100 144 84 140 74 118 Z" fill="${hair}"/>
+      <path d="M100 176 Q120 182 140 176" stroke="${hairHi}" stroke-width="2" fill="none" opacity="0.3"/>
+      <path d="M104 146 Q120 140 136 146" stroke="${skinShadow}" stroke-width="2" fill="none"/>`;
   } else if (spec.facialHair === 'mustache') {
     facialHairSvg = `<path d="M100 140 Q112 133 120 138 Q128 133 140 140 Q128 144 120 141 Q112 144 100 140 Z" fill="${hair}"/>`;
   }
 
+  const lip = shadeHex(skinShadow, 0.6);
   let mouthSvg = '';
   if (spec.expression === 'warm') {
-    mouthSvg = `<path d="M106 147 Q120 158 134 147" fill="none" stroke="#6c2d2c" stroke-width="3.2" stroke-linecap="round"/><path d="M109 148 Q120 155 131 148 Z" fill="#fffaf6"/>`;
+    mouthSvg = `<path d="M106 146 Q120 158 134 146" fill="none" stroke="${lip}" stroke-width="3" stroke-linecap="round"/><path d="M109 147 Q120 154 131 147 Z" fill="#fffaf6"/><path d="M114 157 Q120 159 126 157" stroke="${skinDeep}" stroke-width="1.6" fill="none" opacity="0.4"/>`;
   } else if (spec.expression === 'smirk') {
-    mouthSvg = `<path d="M108 149 Q124 152 135 144" fill="none" stroke="#6c2d2c" stroke-width="3" stroke-linecap="round"/>`;
+    mouthSvg = `<path d="M108 149 Q124 152 135 144" fill="none" stroke="${lip}" stroke-width="2.8" stroke-linecap="round"/>`;
   } else if (spec.expression === 'focused') {
-    mouthSvg = `<line x1="110" y1="148" x2="130" y2="148" stroke="#6c2d2c" stroke-width="2.8" stroke-linecap="round"/>`;
+    mouthSvg = `<line x1="110" y1="148" x2="130" y2="148" stroke="${lip}" stroke-width="2.6" stroke-linecap="round"/>`;
   } else {
-    mouthSvg = `<path d="M108 147 Q120 154 132 147" fill="none" stroke="#6c2d2c" stroke-width="2.8" stroke-linecap="round"/>`;
+    mouthSvg = `<path d="M108 147 Q120 154 132 147" fill="none" stroke="${lip}" stroke-width="2.6" stroke-linecap="round"/><path d="M114 156 Q120 158 126 156" stroke="${skinDeep}" stroke-width="1.6" fill="none" opacity="0.4"/>`;
   }
 
-  const browY = spec.expression === 'focused' ? '100' : '98';
+  // Multi-layer eyes: almond sclera, dual-tone iris, pupil, catchlights, lash arch with outer flick, lid crease.
+  const es = R.eyeScale;
+  const eye = (ex: number, side: number) => {
+    const w = 10 * es;
+    const h = 7 * es;
+    const o = side;
+    const ox = ex + o * w;
+    const ix = ex - o * w;
+    const oy = 110;
+    const sclera = `M${ix} 113 C${ex - o * w * 0.45} ${113 - h * 1.25} ${ex + o * w * 0.55} ${113 - h * 1.22} ${ox} ${oy} C${ex + o * w * 0.5} ${113 + h * 0.9} ${ex - o * w * 0.5} ${113 + h * 0.92} ${ix} 113 Z`;
+    const irisR = h * 0.98;
+    const cid = `${gid}-e${side < 0 ? 'l' : 'r'}`;
+    const lashW = (1.6 + R.lashes * 2).toFixed(2);
+    const iris = R.irisGradient ? `url(#${gid}-iris)` : eyes;
+    return `<clipPath id="${cid}"><path d="${sclera}"/></clipPath>
+      <path d="${sclera}" fill="#fbf7f2"/>
+      <g clip-path="url(#${cid})">
+        <circle cx="${ex}" cy="113.5" r="${irisR.toFixed(2)}" fill="${iris}"/>
+        <circle cx="${ex}" cy="113.5" r="${irisR.toFixed(2)}" fill="none" stroke="${shadeHex(eyes, 0.4)}" stroke-width="0.9"/>
+        <circle cx="${ex}" cy="114" r="${(irisR * 0.45).toFixed(2)}" fill="#14111a"/>
+        <ellipse cx="${ex}" cy="${113 - h * 0.95}" rx="${w * 1.3}" ry="${h * 0.55}" fill="#3a2a35" opacity="0.22"/>
+        <circle cx="${(ex - irisR * 0.36).toFixed(1)}" cy="${(113.5 - irisR * 0.38).toFixed(1)}" r="${(irisR * 0.3).toFixed(2)}" fill="#ffffff" opacity="0.94"/>
+        ${R.catchlights === 2 ? `<circle cx="${(ex + irisR * 0.4).toFixed(1)}" cy="${(113.5 + irisR * 0.42).toFixed(1)}" r="${(irisR * 0.15).toFixed(2)}" fill="#ffffff" opacity="0.75"/>` : ''}
+      </g>
+      <path d="M${ix - o} 113.5 C${ex - o * w * 0.45} ${113 - h * 1.4} ${ex + o * w * 0.6} ${113 - h * 1.38} ${ox + o * 2} ${oy - 0.4} L${ox + o * (3 + R.lashes * 3)} ${oy - 2.6 - R.lashes * 2}" fill="none" stroke="${line}" stroke-width="${lashW}" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M${ex - o * w * 0.4} ${113 + h * 0.84} Q${ex + o * w * 0.3} ${113 + h * 0.96} ${ox - o} ${oy + 2.4}" fill="none" stroke="${line}" stroke-width="1" opacity="0.4" stroke-linecap="round"/>
+      <path d="M${ex - o * w * 0.6} ${113 - h * 1.5} Q${ex + o * w * 0.2} ${113 - h * 1.85} ${ex + o * w * 0.95} ${113 - h * 1.1}" fill="none" stroke="${skinDeep}" stroke-width="1.2" opacity="${(0.25 + R.shading * 0.3).toFixed(2)}" stroke-linecap="round"/>`;
+  };
+
+  const browY = spec.expression === 'focused' ? 100 : 97;
+  const brow = (ix: number, ox: number) =>
+    `<path d="M${ix} ${browY + 2} Q${(ix + ox) / 2} ${browY - 5} ${ox} ${browY} Q${(ix + ox) / 2} ${browY - 2} ${ix} ${browY + 5} Z" fill="${shadeHex(hair, 0.85)}"/>`;
+
+  const noseSvg =
+    R.nose === 'dot'
+      ? `<ellipse cx="121" cy="130" rx="2.6" ry="1.5" fill="${skinDeep}" opacity="0.5"/>`
+      : R.nose === 'shaded'
+        ? `<path d="M121 116 Q126 126 123 131 Q119 133 115 131" fill="none" stroke="${skinDeep}" stroke-width="2.2" stroke-linecap="round" opacity="0.75"/><circle cx="119" cy="127" r="1.6" fill="#ffffff" opacity="0.32"/>`
+        : `<path d="M120 112 L123 128 M114 131 Q120 135 127 131" fill="none" stroke="${skinDeep}" stroke-width="2.2" stroke-linecap="round" opacity="0.7"/>`;
+
   const glassesSvg =
     spec.glasses === 'round'
-      ? `<g fill="none" stroke="#e2c275" stroke-width="2.6"><circle cx="98" cy="112" r="14"/><circle cx="142" cy="112" r="14"/><line x1="112" y1="112" x2="128" y2="112"/></g>`
+      ? `<g fill="rgba(220,235,255,0.08)" stroke="#d9c28c" stroke-width="2.6"><circle cx="98" cy="112" r="${(14 * Math.max(1, es * 0.92)).toFixed(1)}"/><circle cx="142" cy="112" r="${(14 * Math.max(1, es * 0.92)).toFixed(1)}"/><line x1="112" y1="112" x2="128" y2="112"/></g>`
       : spec.glasses === 'square'
-        ? `<g fill="none" stroke="#222834" stroke-width="3"><rect x="82" y="100" width="32" height="22" rx="4"/><rect x="126" y="100" width="32" height="22" rx="4"/><line x1="114" y1="110" x2="126" y2="110"/></g>`
+        ? `<g fill="rgba(220,235,255,0.07)" stroke="#222834" stroke-width="3"><rect x="80" y="99" width="36" height="25" rx="5"/><rect x="124" y="99" width="36" height="25" rx="5"/><line x1="116" y1="110" x2="124" y2="110"/></g>`
         : spec.glasses === 'sunglasses'
-          ? `<g stroke="#1b2028" stroke-width="2.5"><rect x="81" y="100" width="33" height="22" rx="5" fill="#18202c" opacity="0.88"/><rect x="126" y="100" width="33" height="22" rx="5" fill="#18202c" opacity="0.88"/><line x1="114" y1="108" x2="126" y2="108"/></g>`
+          ? `<g stroke="#11151c" stroke-width="2.6"><path d="M79 100 H117 Q118 126 98 126 Q78 126 79 100 Z" fill="url(#${gid}-lens)"/><path d="M123 100 H161 Q162 126 142 126 Q122 126 123 100 Z" fill="url(#${gid}-lens)"/><line x1="117" y1="104" x2="123" y2="104"/></g><path d="M86 106 L98 106 M130 106 L142 106" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.5"/>`
           : '';
 
   const earringsSvg =
     spec.earrings === 'studs'
       ? `<circle cx="68" cy="126" r="3" fill="#f3d27a"/><circle cx="172" cy="126" r="3" fill="#f3d27a"/>`
       : spec.earrings === 'hoops'
-        ? `<circle cx="67" cy="129" r="6.5" fill="none" stroke="#f0c46a" stroke-width="2.4"/><circle cx="173" cy="129" r="6.5" fill="none" stroke="#f0c46a" stroke-width="2.4"/>`
+        ? `<circle cx="67" cy="131" r="6.5" fill="none" stroke="#f0c46a" stroke-width="2.4"/><circle cx="173" cy="131" r="6.5" fill="none" stroke="#f0c46a" stroke-width="2.4"/>`
         : '';
 
   const frecklesSvg =
@@ -1140,15 +1263,33 @@ export function characterPortraitSvg(specInput: Partial<CharacterVisualSpec> = {
       ? `<g fill="#8f533a" opacity="0.42"><circle cx="88" cy="126" r="1.4"/><circle cx="94" cy="129" r="1.3"/><circle cx="84" cy="131" r="1.2"/><circle cx="152" cy="126" r="1.4"/><circle cx="146" cy="129" r="1.3"/><circle cx="156" cy="131" r="1.2"/></g>`
       : '';
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" data-art-style="${style.id}">
     <defs>
-      <radialGradient id="${gid}" cx="50%" cy="38%" r="70%">
+      <radialGradient id="${gid}-bg" cx="50%" cy="38%" r="72%">
         <stop offset="0%" stop-color="${bg2}"/>
         <stop offset="100%" stop-color="${bg}"/>
       </radialGradient>
+      <radialGradient id="${gid}-sun" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#fff1c8" stop-opacity="0.55"/>
+        <stop offset="100%" stop-color="#fff1c8" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="${gid}-skin" x1="0.2" y1="0" x2="0.9" y2="1">
+        <stop offset="0%" stop-color="${skin}"/>
+        <stop offset="100%" stop-color="${skinShadow}"/>
+      </linearGradient>
+      <linearGradient id="${gid}-iris" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${shadeHex(eyes, 0.45)}"/>
+        <stop offset="55%" stop-color="${eyes}"/>
+        <stop offset="100%" stop-color="${shadeHex(eyes, 1.5)}"/>
+      </linearGradient>
+      <linearGradient id="${gid}-lens" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#10151e" stop-opacity="0.95"/>
+        <stop offset="100%" stop-color="#3d4c60" stop-opacity="0.85"/>
+      </linearGradient>
+      <clipPath id="${gid}-face"><path d="${headD}"/></clipPath>
+      ${R.texture > 0 ? `<filter id="${gid}-grain"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="${hash32(seed) % 97}"/><feColorMatrix values="0 0 0 0 0.5  0 0 0 0 0.45  0 0 0 0 0.4  0 0 0 0.6 0"/></filter>` : ''}
     </defs>
-    <rect width="240" height="240" rx="22" fill="url(#${gid})"/>
-    <circle cx="120" cy="108" r="76" fill="#ffffff" opacity="0.06"/>
+    ${backdrop}
     ${hairBack}
     <!-- Shoulders & collar matching topStyle -->
     ${
@@ -1157,41 +1298,43 @@ export function characterPortraitSvg(specInput: Partial<CharacterVisualSpec> = {
         : spec.topStyle === 'hoodie'
           ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><path d="M84 186 Q120 218 156 186" fill="none" stroke="${shirtShadow}" stroke-width="6" stroke-linecap="round"/><line x1="110" y1="202" x2="108" y2="228" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"/><line x1="130" y1="202" x2="132" y2="228" stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"/>`
           : spec.topStyle === 'jacket'
-            ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><path d="M96 186 L120 240 L144 186 Z" fill="#e5e7eb" opacity="0.92"/><path d="M88 186 L108 228 M152 186 L132 228" stroke="${shirtShadow}" stroke-width="4" stroke-linecap="round"/>`
+            ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><path d="M96 186 L120 240 L144 186 Z" fill="#ece8e1" opacity="0.92"/><path d="M88 186 L108 228 M152 186 L132 228" stroke="${shirtShadow}" stroke-width="4" stroke-linecap="round"/>`
             : spec.topStyle === 'button-up'
-              ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><polygon points="94,185 118,206 104,210" fill="${shirtShadow}"/><polygon points="146,185 122,206 136,210" fill="${shirtShadow}"/><line x1="120" y1="204" x2="120" y2="240" stroke="${shirtShadow}" stroke-width="2.5"/>`
+              ? `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><polygon points="94,185 118,206 104,210" fill="${shirtShadow}"/><polygon points="146,185 122,206 136,210" fill="${shirtShadow}"/><line x1="120" y1="204" x2="120" y2="240" stroke="${shirtShadow}" stroke-width="2.5"/><g fill="${shadeHex(shirt, 1.5)}"><circle cx="122.5" cy="216" r="1.8"/><circle cx="122.5" cy="230" r="1.8"/></g>`
               : `<path d="M40 240 C44 196 76 184 120 184 C164 184 196 196 200 240 Z" fill="${shirt}"/><path d="M90 185 L120 208 L150 185" fill="none" stroke="${shirtShadow}" stroke-width="4" stroke-linejoin="round"/>`
     }
-    <!-- Neck & jaw shadow -->
-    <rect x="103" y="156" width="34" height="36" rx="12" fill="${skin}"/>
-    <ellipse cx="120" cy="166" rx="18" ry="8" fill="${skinShadow}" opacity="0.55"/>
+    <path d="M150 190 C176 196 194 210 200 240 L170 240 C168 222 162 206 150 190 Z" fill="${shirtShadow}" opacity="${(R.shading * 0.45).toFixed(2)}"/>
+    <!-- Neck, collarbone shading & chin cast shadow -->
+    <path d="M103 152 L137 152 L139 190 Q120 198 101 190 Z" fill="${skin}"/>
+    <path d="M128 152 L137 152 L139 190 Q132 193 126 192 Z" fill="${skinShadow}" opacity="${(0.3 + R.shading * 0.4).toFixed(2)}"/>
+    <path d="M100 164 Q120 182 140 164 L140 160 L100 160 Z" fill="${skinDeep}" opacity="${(0.2 + R.shading * 0.35).toFixed(2)}"/>
     <!-- Ears -->
-    <ellipse cx="70" cy="116" rx="8" ry="13" fill="${skinShadow}"/>
-    <ellipse cx="170" cy="116" rx="8" ry="13" fill="${skinShadow}"/>
+    <ellipse cx="70" cy="116" rx="8" ry="13" fill="${skinShadow}" stroke="${line}" stroke-width="${lw(1)}" stroke-opacity="0.35"/>
+    <ellipse cx="170" cy="116" rx="8" ry="13" fill="${skinShadow}" stroke="${line}" stroke-width="${lw(1)}" stroke-opacity="0.35"/>
+    <path d="M68 108 Q64 116 69 124 M172 108 Q176 116 171 124" stroke="${skinDeep}" stroke-width="1.6" fill="none" opacity="0.6"/>
     ${earringsSvg}
-    <!-- Head -->
-    <path d="M72 106 C72 68 168 68 168 106 C168 144 148 168 120 168 C92 168 72 144 72 106 Z" fill="${skin}"/>
+    <!-- Head: contoured cranium, cheekbones, jaw & chin with form shading -->
+    <path d="${headD}" fill="url(#${gid}-skin)" stroke="${line}" stroke-width="${lw(1.6)}" stroke-opacity="0.45"/>
+    <g clip-path="url(#${gid}-face)">
+      <path d="M168 92 C170 126 158 156 124 174" stroke="${skinDeep}" stroke-width="${R.cel ? 12 : 16}" fill="none" opacity="${(R.shading * (R.cel ? 0.4 : 0.26)).toFixed(2)}"/>
+      <path d="M165 100 C166 128 156 152 130 168" stroke="${R.rimColor}" stroke-width="2.2" fill="none" opacity="${(R.rimLight * 0.55).toFixed(2)}"/>
+      <path d="M68 86 Q120 98 172 86" stroke="${skinDeep}" stroke-width="10" fill="none" opacity="${spec.hairStyle === 'buzz' ? 0 : (R.shading * 0.2).toFixed(2)}"/>
+    </g>
     <!-- Cheek warmth -->
-    <ellipse cx="90" cy="128" rx="11" ry="6" fill="#e07068" opacity="0.16"/>
-    <ellipse cx="150" cy="128" rx="11" ry="6" fill="#e07068" opacity="0.16"/>
+    <ellipse cx="90" cy="130" rx="11" ry="6" fill="#e07068" opacity="${(0.08 + R.blush * 0.22).toFixed(2)}"/>
+    <ellipse cx="150" cy="130" rx="11" ry="6" fill="#e07068" opacity="${(0.08 + R.blush * 0.22).toFixed(2)}"/>
     ${frecklesSvg}
-    <!-- Eyes & Brows -->
-    <path d="M85 ${browY} Q98 92 110 ${browY}" fill="none" stroke="${hair}" stroke-width="3.2" stroke-linecap="round"/>
-    <path d="M130 ${browY} Q142 92 155 ${browY}" fill="none" stroke="${hair}" stroke-width="3.2" stroke-linecap="round"/>
-    <ellipse cx="98" cy="112" rx="9" ry="6.5" fill="#fffaf6"/>
-    <ellipse cx="142" cy="112" rx="9" ry="6.5" fill="#fffaf6"/>
-    <circle cx="98" cy="112" r="5" fill="${eyes}"/>
-    <circle cx="142" cy="112" r="5" fill="${eyes}"/>
-    <circle cx="98" cy="112" r="2.4" fill="#13161d"/>
-    <circle cx="142" cy="112" r="2.4" fill="#13161d"/>
-    <circle cx="100" cy="110" r="1.4" fill="#ffffff"/>
-    <circle cx="144" cy="110" r="1.4" fill="#ffffff"/>
-    <!-- Nose -->
-    <path d="M120 112 L117 130 Q120 133 125 130" fill="none" stroke="${skinShadow}" stroke-width="2.4" stroke-linecap="round"/>
+    <!-- Brows & layered eyes -->
+    ${brow(84, 110)}
+    ${brow(156, 130)}
+    ${eye(98, -1)}
+    ${eye(142, 1)}
+    ${noseSvg}
     ${facialHairSvg}
     ${mouthSvg}
     ${hairFront}
     ${glassesSvg}
+    ${grain}
   </svg>`;
   return svgUrl(svg);
 }

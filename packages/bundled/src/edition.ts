@@ -26,6 +26,10 @@ export interface EditionAddon {
   extraWearModes?: readonly EditionWearMode[];
   promptPolicy?: 'standard' | 'relaxed';
   homepageUrl?: string;
+  /** Extra prompt tokens merged into image/video requests while this add-on's relaxed policy is active (adults only). */
+  promptPresets?: { recommendedPromptTags?: string; negativeSafetyGuard?: string; videoStyleNote?: string };
+  /** Maps the add-on's own art-direction choices to built-in art style preset ids (unknown ids are ignored). */
+  artStyleAliases?: Readonly<Record<string, string>>;
 }
 
 export const ADDONS_ENABLED_KEY = 'lifesim.addons.enabled.v1';

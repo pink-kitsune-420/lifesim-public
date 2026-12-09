@@ -3,6 +3,7 @@ import {
   assetStore,
   characterPortraitSvg,
   currentRoomOf,
+  artStyleOf,
   indoorPainting,
   painting,
   roomSubjectKey,
@@ -50,15 +51,16 @@ export function previewBackdrop(game: Game, id: string): (Backdrop & { dim?: boo
     const isEntryRoom = rooms[0]?.id === activeRoom.id;
     const hostedRoom = isEntryRoom ? image(gallery?.rooms?.[id]) : undefined;
     if (hostedRoom) return { url: hostedRoom, dim: band === 'night' || band === 'evening' };
-    return { url: indoorPainting(activeRoom.kind, band, sky), note: custom?.note };
+    return { url: indoorPainting(activeRoom.kind, band, sky, artStyleOf(game)), note: custom?.note };
   }
   const room = image(gallery?.rooms?.[id]);
   if (room) return { url: room, dim: band === 'night' || band === 'evening' };
-  if (indoor) return { url: indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky), note: custom?.note };
+  if (indoor)
+    return { url: indoorPainting(place.tags.includes('cottage') ? 'cottage' : place.kind, band, sky, artStyleOf(game)), note: custom?.note };
   const street = image(gallery?.places[id]?.[band + '|' + sky]);
   if (street) return { url: street };
   if (custom) return custom;
-  if (['quay', 'yard', 'park'].includes(place.kind)) return { url: painting(id, band, sky, place.kind) };
+  if (['quay', 'yard', 'park'].includes(place.kind)) return { url: painting(id, band, sky, place.kind, artStyleOf(game)) };
   return undefined;
 }
 export function previewAvatar(game: Game, id: string) {
@@ -70,7 +72,7 @@ export function previewAvatar(game: Game, id: string) {
   return (
     game.avatarOf(id) ??
     (gallery?.appearances?.[id] && gallery.appearances[id] !== signature ? undefined : image(gallery?.people[id])) ??
-    characterPortraitSvg(visualSpecFromCharacter(person), person.id, person.name)
+    characterPortraitSvg(visualSpecFromCharacter(person), person.id, person.name, artStyleOf(game))
   );
 }
 

@@ -470,6 +470,15 @@ export function registerStoryDirectorSystem(api: ModApi): void {
     describe: () => null,
   });
 
+  // Per-life art style (a preset id plus optional custom overrides); renderers fall back to the browser preference.
+  api.event<{ setting: Json }>({
+    id: 'world.art-style',
+    reduce(world, d) {
+      world.flags.artStyle = structuredClone(d.setting);
+    },
+    describe: () => null,
+  });
+
   api.event<{ storylets: Json }>({
     id: 'story.custom-storylets',
     reduce(world, d) {

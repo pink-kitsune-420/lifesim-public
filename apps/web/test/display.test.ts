@@ -10,12 +10,15 @@ describe('display preferences (T-1802)', () => {
       text: 'larger',
       contrast: 'high',
       motion: 'reduce',
+      artStyle: { id: 'semi-realistic-anime' },
     });
+    expect(readDisplay(JSON.stringify({ artStyle: { id: 'painterly-cozy' } })).artStyle).toEqual({ id: 'painterly-cozy' });
+    expect(readDisplay(JSON.stringify({ artStyle: { id: 'nope' } })).artStyle).toEqual({ id: 'semi-realistic-anime' });
     expect(readDisplay(JSON.stringify({ text: 'huge', contrast: 1, motion: 'reduce' }))).toEqual({ ...DISPLAY_DEFAULT, motion: 'reduce' });
   });
   it('applies to the page root', () => {
     const root = { dataset: {} as DOMStringMap };
-    applyDisplay({ text: 'large', contrast: 'high', motion: 'system' }, root);
-    expect(root.dataset).toEqual({ text: 'large', contrast: 'high', motion: 'system' });
+    applyDisplay({ text: 'large', contrast: 'high', motion: 'system', artStyle: { id: 'soft-anime-cel' } }, root);
+    expect(root.dataset).toEqual({ text: 'large', contrast: 'high', motion: 'system', artStyle: 'soft-anime-cel' });
   });
 });

@@ -13,6 +13,7 @@
   import { workspace } from '../lib/workspace.svelte';
   import { applyDisplay, loadDisplay, saveDisplay, type Display } from '../lib/display';
   import MinigameCustomizer from './MinigameCustomizer.svelte';
+  import ArtStylePicker from './ArtStylePicker.svelte';
 
   // T-1802: text size, contrast and motion, for every game in this browser; a change shows at once.
   let d = $state<Display>(loadDisplay());
@@ -59,6 +60,9 @@
       <option value="show">Show available pictures</option><option value="hidden">Hide pictures</option>
     </select>
   </label>
+  <div class="art-style-cell">
+    <ArtStylePicker />
+  </div>
   <label>
     <span>Text size</span>
     <select value={d.text} onchange={(e) => set('text', e.currentTarget.value as Display['text'])}>
@@ -385,5 +389,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.45rem;
+  }
+  .art-style-cell {
+    grid-column: 1 / -1;
+    min-width: 0;
   }
 </style>

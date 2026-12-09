@@ -7,9 +7,29 @@
     OPENPOSE_BONES,
     OPENPOSE_JOINT_COLORS,
     resolvePoseAsset,
+    rigFeatureFlags,
+    gradeHex,
     type OpenPoseJointName,
     type RigPalette,
     type SkeletonPose,
+    type ArtStylePreset,
+  } from '@lifesim/bundled';
+  import { currentArtStyle } from '../lib/art-style.svelte';
+  import {
+    contourLimb,
+    eyeGeometry,
+    f1,
+    footShapes,
+    hairBackShapes,
+    hairFrontShapes,
+    handShape,
+    headPath,
+    limbAt,
+    limbLight,
+    P,
+    rgba,
+    tone,
+    type Shape,
   } from '@lifesim/bundled';
 
   export type RigPropKind =
@@ -56,6 +76,7 @@
     theater = false,
     studioMode = false,
     cameraMode = 'full',
+    artStyle = null,
   }: {
     pose: SkeletonPose;
     poseAssetId?: string;
@@ -75,9 +96,13 @@
     theater?: boolean;
     studioMode?: boolean;
     cameraMode?: 'full' | 'upper' | 'lower' | 'bust';
+    /** Explicit style (e.g. the wizard's live preview); defaults to the life's / browser's active style. */
+    artStyle?: ArtStylePreset | null;
   } = $props();
 
   const uid = `pr${++rigUidSeq}`;
+  const style = $derived(artStyle ?? currentArtStyle());
+  const R = $derived(style.render);
 
   const W = 420;
   const H = 220;
@@ -131,27 +156,6 @@
       lAn: mapPt('lAnkle'),
       pt: mapPt,
     };
-  }
-
-  /** Tapered anatomical limb polygon path from joint A (radius r1) to joint B (radius r2). */
-  function limbPath(a: { x: number; y: number }, b: { x: number; y: number }, r1: number, r2: number): string {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 1) {
-      return `M ${a.x - r1} ${a.y} A ${r1} ${r1} 0 1 0 ${a.x + r1} ${a.y} A ${r1} ${r1} 0 1 0 ${a.x - r1} ${a.y} Z`;
-    }
-    const nx = -dy / len;
-    const ny = dx / len;
-    const a1x = (a.x + nx * r1).toFixed(2);
-    const a1y = (a.y + ny * r1).toFixed(2);
-    const b1x = (b.x + nx * r2).toFixed(2);
-    const b1y = (b.y + ny * r2).toFixed(2);
-    const b2x = (b.x - nx * r2).toFixed(2);
-    const b2y = (b.y - ny * r2).toFixed(2);
-    const a2x = (a.x - nx * r1).toFixed(2);
-    const a2y = (a.y - ny * r1).toFixed(2);
-    return `M ${a1x} ${a1y} L ${b1x} ${b1y} A ${r2} ${r2} 0 0 0 ${b2x} ${b2y} L ${a2x} ${a2y} A ${r1} ${r1} 0 0 0 ${a1x} ${a1y} Z`;
   }
 
   function lerpPt(a: { x: number; y: number }, b: { x: number; y: number }, t: number) {
@@ -357,6 +361,21 @@
   {/if}
 {/snippet}
 
+{#snippet shapes(list: Shape[])}
+  {#each list as s, i (i)}
+    <path
+      d={s.d}
+      fill={s.fill ?? 'none'}
+      stroke={s.stroke}
+      stroke-width={s.sw}
+      opacity={s.op}
+      stroke-linecap={s.cap}
+      stroke-linejoin={s.join}
+      transform={s.tf}
+    />
+  {/each}
+{/snippet}
+
 {#snippet actorFigure(
   rig: ReturnType<typeof projectPose>,
   pal: RigPalette,
@@ -378,7 +397,8 @@
   {@const bStyle = pal.bottomStyle ?? 'jeans'}
   {@const sStyle = pal.shoeStyle ?? 'sneakers'}
   {@const chest = pal.chestStyle ?? 'flat'}
-  {@const glStyle = pal.glassesStyle ?? (pal.glasses ? 'square' : 'none')}
+  {@const feat = rigFeatureFlags(pal)}
+  {@const glStyle = feat.glasses}
   {@const aScale = pal.armScale ?? 1}
   {@const tScale = pal.thighScale ?? 1}
   {@const armUpperR = 5.4 * bScale * aScale}
@@ -393,6 +413,35 @@
   {@const legColor = isUnclothed || isShorts || isSkirtOrDress ? pal.skinShade : pal.bottom}
   {@const sleeveRatio =
     isUnclothed || tStyle === 'tank' ? 0 : tStyle === 'hoodie' || tStyle === 'jacket' || tStyle === 'sweater' || tStyle === 'button-up' ? 0.9 : 0.44}
+  {@const dir = isMain ? 1 : -1}
+  {@const cx = rig.nose.x}
+  {@const cy = rig.nose.y}
+  {@const ink = rgba(R.lineColor, 0.5)}
+  {@const inkW = Math.max(0.35, 1.15 * R.line)}
+  {@const skinDark = tone(pal.skinShade, 0.8)}
+  {@const handSize = 3.05 * bScale * (0.82 + aScale * 0.18)}
+  {@const farThighFill = isUnclothed ? pal.skinShade : isShorts || isSkirtOrDress ? (pal.bottomShade ?? pal.bottom) : pal.bottom}
+  {@const nearThighFill = isUnclothed ? pal.skin : isShorts || isSkirtOrDress ? (pal.bottomShade ?? pal.bottom) : pal.bottom}
+  {@const nearShinFill = isUnclothed || isShorts || isSkirtOrDress ? pal.skin : pal.bottom}
+  {@const garment = tStyle === 'dress' ? tg.dressPath : tg.torsoPath}
+  {@const chin = { x: cx + faceDx * 0.2, y: cy + headR * 0.86 }}
+  {@const neckR = 3.7 * (0.9 + bScale * 0.1)}
+  {@const eyeOff = 4.1 + (R.eyeScale - 1) * 1.4}
+  {@const eyeY = cy + 0.6}
+  {@const eyeL = eyeGeometry(cx - eyeOff + faceDx, eyeY, -1, R)}
+  {@const eyeR = eyeGeometry(cx + eyeOff + faceDx, eyeY, 1, R)}
+  {@const lidHappy = expr === 'happy' || expr === 'blush'}
+  {@const browBase = eyeY - eyeL.h * 1.95 - 0.5}
+  {@const browInnerDy = expr === 'focused' ? 1.1 : expr === 'strained' ? -0.9 : 0.3}
+  {@const browOuterDy = expr === 'tired' ? 1 : 0.2}
+  {@const browArch = lidHappy ? 1.5 : 0.9}
+  {@const noseX = cx + faceDx * 1.15}
+  {@const noseY = cy + 3.7}
+  {@const mouthY = cy + headR * 0.44}
+  {@const lipCol = tone(pal.skinShade, 0.62)}
+  {@const glassR = 3.1 * Math.max(1, R.eyeScale * 0.92)}
+  {@const hasEarrings = feat.earrings !== 'none'}
+  {@const isBeard = feat.facialHair === 'full-beard'}
 
   <g
     class:studio-breathe={studioMode}
@@ -401,9 +450,27 @@
     data-rig-top={`${tStyle}:${pal.top}`}
     data-rig-bottom={`${bStyle}:${pal.bottom}`}
     data-rig-chest={chest}
+    data-rig-style={style.id}
   >
+    <defs>
+      <linearGradient id={`${skinGradId}-iris`} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color={tone(pal.eyeColor ?? '#4f3323', 0.45)} />
+        <stop offset="55%" stop-color={pal.eyeColor ?? '#4f3323'} />
+        <stop offset="100%" stop-color={tone(pal.eyeColor ?? '#4f3323', 1.5)} />
+      </linearGradient>
+      <linearGradient id={`${skinGradId}-lens`} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#10151e" stop-opacity="0.96" />
+        <stop offset="100%" stop-color="#3d4c60" stop-opacity="0.86" />
+      </linearGradient>
+      <clipPath id={`${skinGradId}-tclip`}><path d={tg.torsoPath} /></clipPath>
+      <clipPath id={`${topGradId}-gclip`}><path d={garment} /></clipPath>
+      <clipPath id={`${skinGradId}-hclip`}><path d={headPath(cx, cy, headR)} /></clipPath>
+      <clipPath id={`${skinGradId}-eyeL`}><path d={eyeL.sclera} /></clipPath>
+      <clipPath id={`${skinGradId}-eyeR`}><path d={eyeR.sclera} /></clipPath>
+    </defs>
+
     <!-- Ground Contact Shadow -->
-    <ellipse cx={shadowCx} cy={floorY} rx={36 * bScale} ry="6.5" fill="rgba(2, 6, 23, 0.52)" />
+    <ellipse cx={shadowCx} cy={floorY} rx={36 * bScale} ry="6.5" fill="rgba(8, 6, 14, 0.5)" />
     {#if studioMode && isMain}
       <ellipse cx={shadowCx} cy={floorY + 1} rx={54} ry="10" fill="none" stroke="rgba(245,185,66,0.28)" stroke-width="1.2" />
     {/if}
@@ -423,93 +490,86 @@
       />
     {/if}
 
-    <!-- Back Hair Layer -->
-    {#if hStyle === 'long'}
-      <path
-        d={`M ${rig.nose.x - headR * 1.04},${rig.nose.y - 3} Q ${rig.nose.x - headR * 1.24},${rig.neck.y + 24} ${rig.nose.x - headR * 0.65},${rig.neck.y + 34} L ${rig.nose.x + headR * 0.65},${rig.neck.y + 34} Q ${rig.nose.x + headR * 1.24},${rig.neck.y + 24} ${rig.nose.x + headR * 1.04},${rig.nose.y - 3} Z`}
-        fill={pal.hair}
-        opacity="0.96"
-      />
-    {:else if hStyle === 'wavy'}
-      <path
-        d={`M ${rig.nose.x - headR * 1.06},${rig.nose.y - 2} C ${rig.nose.x - headR * 1.25},${rig.neck.y + 8} ${rig.nose.x - headR * 1.15},${rig.neck.y + 20} ${rig.nose.x - headR * 0.6},${rig.neck.y + 24} L ${rig.nose.x + headR * 0.6},${rig.neck.y + 24} C ${rig.nose.x + headR * 1.15},${rig.neck.y + 20} ${rig.nose.x + headR * 1.25},${rig.neck.y + 8} ${rig.nose.x + headR * 1.06},${rig.nose.y - 2} Z`}
-        fill={pal.hair}
-        opacity="0.96"
-      />
-    {:else if hStyle === 'bob'}
-      <path
-        d={`M ${rig.nose.x - headR * 1.05},${rig.nose.y - 2} Q ${rig.nose.x - headR * 1.14},${rig.neck.y + 10} ${rig.nose.x - headR * 0.56},${rig.neck.y + 13} L ${rig.nose.x + headR * 0.56},${rig.neck.y + 13} Q ${rig.nose.x + headR * 1.14},${rig.neck.y + 10} ${rig.nose.x + headR * 1.05},${rig.nose.y - 2} Z`}
-        fill={pal.hair}
-        opacity="0.95"
-      />
-    {:else if hStyle === 'curly'}
-      <g fill={pal.hair} opacity="0.96">
-        <circle cx={rig.nose.x - headR * 0.88} cy={rig.nose.y - 2} r="7.5" />
-        <circle cx={rig.nose.x + headR * 0.88} cy={rig.nose.y - 2} r="7.5" />
-        <circle cx={rig.nose.x - headR * 0.94} cy={rig.nose.y + 6} r="6.2" />
-        <circle cx={rig.nose.x + headR * 0.94} cy={rig.nose.y + 6} r="6.2" />
-        <circle cx={rig.nose.x - headR * 0.45} cy={rig.nose.y - headR * 0.85} r="8" />
-        <circle cx={rig.nose.x + headR * 0.45} cy={rig.nose.y - headR * 0.85} r="8" />
-        <circle cx={rig.nose.x} cy={rig.nose.y - headR * 0.95} r="8.4" />
-      </g>
-    {:else if hStyle === 'bun'}
-      <circle cx={rig.nose.x - faceDx * 0.45} cy={rig.nose.y - headR * 1.18} r="7.4" fill={pal.hair} />
-      <circle cx={rig.nose.x - faceDx * 0.45 - 1.5} cy={rig.nose.y - headR * 1.24} r="3.4" fill={pal.hairHighlight ?? pal.hair} opacity="0.32" />
-    {:else if hStyle === 'braids'}
-      <g fill={pal.hair}>
-        <circle cx={rig.nose.x - headR * 0.9} cy={rig.neck.y + 2} r="3.2" />
-        <circle cx={rig.nose.x - headR * 0.92} cy={rig.neck.y + 9} r="3.2" />
-        <circle cx={rig.nose.x - headR * 0.9} cy={rig.neck.y + 16} r="3" />
-        <circle cx={rig.nose.x + headR * 0.9} cy={rig.neck.y + 2} r="3.2" />
-        <circle cx={rig.nose.x + headR * 0.92} cy={rig.neck.y + 9} r="3.2" />
-        <circle cx={rig.nose.x + headR * 0.9} cy={rig.neck.y + 16} r="3" />
-      </g>
+    <!-- Back Hair Mass (braids hang in front of the shoulders instead; see below) -->
+    {#if hStyle !== 'braids'}
+      {@render shapes(hairBackShapes(hStyle, cx, cy, headR, rig.neck.y, faceDx, pal.hair, R))}
     {/if}
 
-    <!-- Back Limbs (Far Arm & Far Leg, Tapered Anatomical Silhouettes) -->
-    <g opacity="0.94">
-      <path d={limbPath(rig.rSh, rig.rEl, armUpperR, armMidR)} fill={pal.skinShade} />
+    <!-- Back Limbs (far arm & far leg): contoured silhouettes with form shadow and rim light -->
+    <g opacity="0.95">
+      <path d={contourLimb(rig.rSh, rig.rEl, armUpperR, armMidR)} fill={pal.skinShade} />
+      {@render shapes(limbLight(rig.rSh, rig.rEl, armUpperR, armMidR, R, skinDark))}
       {#if sleeveRatio > 0}
         {@const rSlEnd = lerpPt(rig.rSh, rig.rEl, Math.min(1, sleeveRatio))}
-        <path d={limbPath(rig.rSh, rSlEnd, armUpperR + 1, armMidR + 0.8)} fill={pal.topAccent} />
+        <path d={contourLimb(rig.rSh, rSlEnd, armUpperR + 1, armMidR + 0.8, 0.08)} fill={pal.topAccent} stroke={ink} stroke-width={inkW * 0.6} />
         {#if sleeveRatio > 0.7}
           {@const rForeEnd = lerpPt(rig.rEl, rig.rWr, 0.72)}
-          <path d={limbPath(rig.rEl, rForeEnd, armMidR + 0.8, armWristR + 0.9)} fill={pal.topAccent} />
+          <path
+            d={contourLimb(rig.rEl, rForeEnd, armMidR + 0.8, armWristR + 0.9, 0.06)}
+            fill={pal.topAccent}
+            stroke={ink}
+            stroke-width={inkW * 0.6}
+          />
         {/if}
       {/if}
-      <path d={limbPath(rig.rEl, rig.rWr, armMidR, armWristR)} fill={pal.skinShade} />
-      <circle cx={rig.rWr.x} cy={rig.rWr.y} r={gloved ? 8.5 : 4.5 * bScale} fill={gloved ? '#dc2626' : pal.skinShade} />
+      <path d={contourLimb(rig.rEl, rig.rWr, armMidR, armWristR, 0.1)} fill={pal.skinShade} />
+      {#if sleeveRatio > 0.7}
+        {@const rCuff = lerpPt(rig.rEl, rig.rWr, 0.72)}
+        <path
+          d={`M ${P(limbAt(rig.rEl, rCuff, armMidR + 0.8, armWristR + 0.9, 1, 1))} L ${P(limbAt(rig.rEl, rCuff, armMidR + 0.8, armWristR + 0.9, 1, -1))}`}
+          stroke={tone(pal.topAccent, 0.7)}
+          stroke-width="1.6"
+          stroke-linecap="round"
+        />
+      {/if}
+      {#if gloved}
+        <circle cx={rig.rWr.x} cy={rig.rWr.y} r="8.5" fill="#b91c1c" stroke={ink} stroke-width={inkW} />
+        <ellipse cx={rig.rWr.x - 2.4} cy={rig.rWr.y - 3} rx="3" ry="1.8" fill="#ffffff" opacity="0.28" />
+      {:else}
+        {@render shapes(handShape(rig.rWr, rig.rEl, handSize, dir, pal.skinShade, ink))}
+      {/if}
 
-      <path
-        d={limbPath(rig.rHip, rig.rKn, thighR, kneeR)}
-        fill={isUnclothed ? pal.skinShade : isShorts || isSkirtOrDress ? (pal.bottomShade ?? pal.bottom) : pal.bottom}
-      />
+      <path d={contourLimb(rig.rHip, rig.rKn, thighR, kneeR, 0.12)} fill={farThighFill} />
       {#if isShorts}
         {@const rShortMid = lerpPt(rig.rHip, rig.rKn, 0.56)}
-        <path d={limbPath(rig.rHip, rShortMid, thighR + 0.5, kneeR + 0.4)} fill={pal.bottom} />
-        <path d={limbPath(rShortMid, rig.rKn, kneeR + 0.2, kneeR)} fill={pal.skinShade} />
+        <path d={contourLimb(rig.rHip, rShortMid, thighR + 0.5, kneeR + 0.4, 0.05)} fill={pal.bottom} stroke={ink} stroke-width={inkW * 0.5} />
+        <path d={contourLimb(rShortMid, rig.rKn, kneeR + 0.2, kneeR, 0.04)} fill={pal.skinShade} />
       {/if}
-      <path d={limbPath(rig.rKn, rig.rAn, kneeR, ankleR)} fill={legColor} />
-      {#if !isUnclothed}
-        {#if sStyle === 'boots'}
-          {@const rBootTop = lerpPt(rig.rKn, rig.rAn, 0.74)}
-          <path d={limbPath(rBootTop, rig.rAn, ankleR + 1.2, ankleR + 1.4)} fill={pal.shoes} />
-          <ellipse cx={rig.rAn.x + 3.2} cy={rig.rAn.y + 3} rx="8.8" ry="4.6" fill={pal.shoes} stroke="rgba(15,23,42,0.5)" stroke-width="1" />
-        {:else if sStyle === 'sandals'}
-          <ellipse cx={rig.rAn.x + 2.6} cy={rig.rAn.y + 3.5} rx="8.2" ry="3.2" fill={pal.shoes} stroke="rgba(15,23,42,0.4)" stroke-width="1" />
-          <ellipse cx={rig.rAn.x + 1} cy={rig.rAn.y + 1} rx="4" ry="2.2" fill={pal.skinShade} />
-        {:else}
-          <ellipse cx={rig.rAn.x + 3} cy={rig.rAn.y + 3} rx="8.6" ry="4.4" fill={pal.shoes} stroke="rgba(15,23,42,0.45)" stroke-width="1" />
-        {/if}
-      {:else}
-        <ellipse cx={rig.rAn.x + 2.2} cy={rig.rAn.y + 2.4} rx="7.2" ry="3.4" fill={pal.skinShade} />
+      <path d={contourLimb(rig.rKn, rig.rAn, kneeR, ankleR, 0.18)} fill={legColor} />
+      {@render shapes(limbLight(rig.rHip, rig.rKn, thighR, kneeR, R, tone(farThighFill, 0.72)))}
+      {@render shapes(limbLight(rig.rKn, rig.rAn, kneeR, ankleR, R, tone(legColor, 0.72)))}
+      {#if !isUnclothed && sStyle === 'boots'}
+        {@const rBootTop = lerpPt(rig.rKn, rig.rAn, 0.74)}
+        <path d={contourLimb(rBootTop, rig.rAn, ankleR + 1.2, ankleR + 1.4, 0.02)} fill={pal.shoes} stroke={ink} stroke-width={inkW * 0.6} />
       {/if}
+      {@render shapes(footShapes(rig.rAn, sStyle, dir, pal.shoes, pal.skinShade, isUnclothed, ink))}
     </g>
 
     {@render customLayersSlot(pal.customBodyLayers, 'under-clothes', tg, rig)}
 
     <!-- Contoured Anatomical Torso & Chest -->
-    <path d={tg.torsoPath} fill={`url(#${skinGradId})`} stroke={isUnclothed ? 'rgba(15,23,42,0.42)' : 'none'} stroke-width="1.15" />
+    <path d={tg.torsoPath} fill={`url(#${skinGradId})`} stroke={isUnclothed ? ink : 'none'} stroke-width={inkW} />
+    <g clip-path={`url(#${skinGradId}-tclip)`}>
+      <path
+        d={`M ${P(tg.shR)} Q ${P(tg.wR)} ${P(tg.hpR)}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width={R.cel ? 7 : 9}
+        opacity={R.shading * (R.cel ? 0.42 : 0.3)}
+      />
+      <path d={`M ${P(tg.shR)} Q ${P(tg.wR)} ${P(tg.hpR)}`} fill="none" stroke={R.rimColor} stroke-width="1.3" opacity={R.rimLight * 0.5} />
+    </g>
+    {#if isUnclothed || pal.dressState === 'basewear' || tStyle === 'tank'}
+      <!-- Collarbones & sternal notch -->
+      <path
+        d={`M ${f1(rig.neck.x - 2)} ${f1(rig.neck.y + 4.2)} Q ${f1(rig.neck.x - 7)} ${f1(rig.neck.y + 3)} ${f1(tg.shL.x + 4)} ${f1(tg.shL.y + 3.4)} M ${f1(rig.neck.x + 2)} ${f1(rig.neck.y + 4.2)} Q ${f1(rig.neck.x + 7)} ${f1(rig.neck.y + 3)} ${f1(tg.shR.x - 4)} ${f1(tg.shR.y + 3.4)}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width="0.9"
+        stroke-linecap="round"
+        opacity={0.25 + R.shading * 0.3}
+      />
+    {/if}
     {#if isUnclothed || pal.dressState === 'basewear'}
       <path
         d={`M ${rig.neck.x - 8} ${rig.neck.y + 4} Q ${rig.neck.x} ${rig.neck.y + 7.5} ${rig.neck.x + 8} ${rig.neck.y + 4}`}
@@ -532,45 +592,145 @@
     {@render customLayersSlot(pal.customBodyLayers, 'over-skin', tg, rig)}
 
     {#if !isUnclothed}
-      <!-- Clothing Layer: Top / Dress -->
-      {#if tStyle === 'dress'}
-        <path d={tg.dressPath} fill={`url(#${topGradId})`} stroke="rgba(15,23,42,0.52)" stroke-width="1.3" stroke-linejoin="round" />
-      {:else if tStyle === 'tank'}
-        <path d={tg.torsoPath} fill={`url(#${topGradId})`} stroke="rgba(15,23,42,0.48)" stroke-width="1.2" stroke-linejoin="round" />
+      <!-- Clothing Layer: Top / Dress with draped shading -->
+      <path d={garment} fill={`url(#${topGradId})`} stroke={ink} stroke-width={inkW} stroke-linejoin="round" />
+      {#if tStyle === 'tank'}
         <circle cx={rig.rSh.x} cy={rig.rSh.y + 0.5} r={armUpperR + 0.4} fill={pal.skinShade} />
         <circle cx={rig.lSh.x} cy={rig.lSh.y + 0.5} r={armUpperR + 0.4} fill={pal.skin} />
-      {:else}
-        <path d={tg.torsoPath} fill={`url(#${topGradId})`} stroke="rgba(15,23,42,0.52)" stroke-width="1.3" stroke-linejoin="round" />
+      {:else if tStyle !== 'dress'}
         <circle cx={rig.rSh.x} cy={rig.rSh.y} r={armUpperR + 0.6} fill={pal.top} />
         <circle cx={rig.lSh.x} cy={rig.lSh.y} r={armUpperR + 0.6} fill={pal.top} />
       {/if}
-
-      <!-- Top Style Detailing -->
-      {#if tStyle === 'jacket'}
-        <polygon
-          points={`${tg.ms.x - 5.5},${tg.ms.y - 1} ${tg.ms.x + 5.5},${tg.ms.y - 1} ${tg.mh.x + 4},${tg.mh.y + 2} ${tg.mh.x - 4},${tg.mh.y + 2}`}
-          fill="#f1f5f9"
-          opacity="0.9"
-        />
-        <line x1={tg.ms.x - 6} y1={tg.ms.y} x2={tg.mh.x - 4.5} y2={tg.mh.y} stroke={pal.topAccent} stroke-width="2" />
-        <line x1={tg.ms.x + 6} y1={tg.ms.y} x2={tg.mh.x + 4.5} y2={tg.mh.y} stroke={pal.topAccent} stroke-width="2" />
-      {:else if tStyle === 'hoodie'}
+      <g clip-path={`url(#${topGradId}-gclip)`}>
         <path
-          d={`M ${tg.ms.x - 9} ${tg.ms.y - 1} Q ${tg.ms.x} ${tg.ms.y + 10} ${tg.ms.x + 9} ${tg.ms.y - 1}`}
+          d={`M ${P(tg.shR)} Q ${P(tg.wR)} ${P(tg.hpR)}${tStyle === 'dress' ? ` L ${f1(tg.hpR.x + 9)} ${f1(tg.hpR.y + 30)}` : ''}`}
+          fill="none"
+          stroke={tone(pal.top, 0.55)}
+          stroke-width={R.cel ? 7 : 9}
+          opacity={R.shading * (R.cel ? 0.5 : 0.38)}
+        />
+        <path d={`M ${P(tg.shR)} Q ${P(tg.wR)} ${P(tg.hpR)}`} fill="none" stroke={R.rimColor} stroke-width="1.2" opacity={R.rimLight * 0.42} />
+        <!-- Drape folds from chest to waist -->
+        <path
+          d={`M ${f1(tg.chestCenter.x - tg.chestSpan * 0.4)} ${f1(tg.chestCenter.y + 6)} Q ${f1(tg.wL.x + 3)} ${f1((tg.chestCenter.y + tg.mh.y) / 2 + 3)} ${f1(tg.wL.x + 5)} ${f1(tg.mh.y - 3)} M ${f1(tg.chestCenter.x + tg.chestSpan * 0.5)} ${f1(tg.chestCenter.y + 7)} Q ${f1(tg.wR.x - 4)} ${f1((tg.chestCenter.y + tg.mh.y) / 2 + 4)} ${f1(tg.wR.x - 6)} ${f1(tg.mh.y - 2)}`}
+          fill="none"
+          stroke={tone(pal.top, 0.62)}
+          stroke-width="0.8"
+          stroke-linecap="round"
+          opacity={0.12 + R.shading * 0.4}
+        />
+        <!-- Shoulder seams -->
+        {#if tStyle !== 'tank' && tStyle !== 'dress'}
+          <path
+            d={`M ${P(lerpPt(tg.shL, tg.ms, 0.35))} L ${f1(tg.shL.x + 1)} ${f1(tg.shL.y + 6)} M ${P(lerpPt(tg.shR, tg.ms, 0.35))} L ${f1(tg.shR.x - 1)} ${f1(tg.shR.y + 6)}`}
+            fill="none"
+            stroke={tone(pal.top, 0.6)}
+            stroke-width="0.6"
+            opacity="0.55"
+          />
+        {/if}
+      </g>
+      <!-- Hem -->
+      {#if tStyle !== 'dress'}
+        <path
+          d={`M ${f1(tg.hpL.x + 1)} ${f1(tg.hpL.y - 3.2)} Q ${f1(tg.mh.x)} ${f1(tg.mh.y + 2.4)} ${f1(tg.hpR.x - 1)} ${f1(tg.hpR.y - 3.2)}`}
+          fill="none"
+          stroke={tone(pal.top, 0.6)}
+          stroke-width={tStyle === 'sweater' || tStyle === 'hoodie' ? 2.6 : 1}
+          stroke-dasharray={tStyle === 'sweater' || tStyle === 'hoodie' ? '0.8 1' : undefined}
+          opacity="0.75"
+        />
+      {/if}
+
+      <!-- Collars, plackets & style detailing -->
+      {#if tStyle === 'tee' || tStyle === 'sweater'}
+        <path
+          d={`M ${f1(tg.ms.x - 5.2)} ${f1(tg.ms.y - 1.8)} Q ${f1(tg.ms.x)} ${f1(tg.ms.y + 4.4)} ${f1(tg.ms.x + 5.2)} ${f1(tg.ms.y - 1.8)} Z`}
+          fill={pal.skin}
+        />
+        <path
+          d={`M ${f1(tg.ms.x - 5.8)} ${f1(tg.ms.y - 1.6)} Q ${f1(tg.ms.x)} ${f1(tg.ms.y + 5.2)} ${f1(tg.ms.x + 5.8)} ${f1(tg.ms.y - 1.6)}`}
           fill="none"
           stroke={pal.topAccent}
-          stroke-width="3.2"
+          stroke-width={tStyle === 'sweater' ? 2.4 : 1.6}
           stroke-linecap="round"
         />
-        <rect x={tg.mh.x - 8} y={tg.mh.y - 11} width="16" height="9" rx="3" fill={pal.topAccent} opacity="0.55" />
-      {:else if tStyle === 'button-up'}
-        <line x1={tg.ms.x} y1={tg.ms.y + 2} x2={tg.mh.x} y2={tg.mh.y} stroke={pal.topAccent} stroke-width="1.6" />
+      {:else if tStyle === 'tank'}
         <path
-          d={`M ${tg.ms.x - 6} ${tg.ms.y} L ${tg.ms.x} ${tg.ms.y + 7} L ${tg.ms.x + 6} ${tg.ms.y}`}
+          d={`M ${f1(tg.ms.x - 6.4)} ${f1(tg.ms.y - 1.8)} Q ${f1(tg.ms.x)} ${f1(tg.ms.y + 7.4)} ${f1(tg.ms.x + 6.4)} ${f1(tg.ms.y - 1.8)} Z`}
+          fill={pal.skin}
+        />
+        <path
+          d={`M ${f1(tg.ms.x - 6.8)} ${f1(tg.ms.y - 1.6)} Q ${f1(tg.ms.x)} ${f1(tg.ms.y + 8)} ${f1(tg.ms.x + 6.8)} ${f1(tg.ms.y - 1.6)}`}
           fill="none"
           stroke={pal.topAccent}
-          stroke-width="1.8"
+          stroke-width="1.2"
         />
+      {:else if tStyle === 'dress'}
+        <path
+          d={`M ${f1(tg.ms.x - 6)} ${f1(tg.ms.y - 1.8)} Q ${f1(tg.ms.x)} ${f1(tg.ms.y + 6.4)} ${f1(tg.ms.x + 6)} ${f1(tg.ms.y - 1.8)} Z`}
+          fill={pal.skin}
+        />
+        <path
+          d={`M ${P(tg.wL)} Q ${f1(tg.mh.x)} ${f1((tg.wL.y + tg.wR.y) / 2 + 2.4)} ${P(tg.wR)}`}
+          fill="none"
+          stroke={pal.topAccent}
+          stroke-width="1.4"
+        />
+        <path
+          d={`M ${f1(tg.mh.x - 7)} ${f1(tg.mh.y + 8)} L ${f1(tg.mh.x - 9)} ${f1(tg.mh.y + 22)} M ${f1(tg.mh.x + 1)} ${f1(tg.mh.y + 10)} L ${f1(tg.mh.x + 1)} ${f1(tg.mh.y + 24)} M ${f1(tg.mh.x + 8)} ${f1(tg.mh.y + 8)} L ${f1(tg.mh.x + 10)} ${f1(tg.mh.y + 22)}`}
+          stroke={tone(pal.top, 0.6)}
+          stroke-width="0.8"
+          stroke-linecap="round"
+          opacity={0.2 + R.shading * 0.4}
+        />
+      {:else if tStyle === 'jacket'}
+        <polygon
+          points={`${tg.ms.x - 5.5},${tg.ms.y - 1} ${tg.ms.x + 5.5},${tg.ms.y - 1} ${tg.mh.x + 4},${tg.mh.y + 2} ${tg.mh.x - 4},${tg.mh.y + 2}`}
+          fill="#ece8e1"
+          opacity="0.92"
+        />
+        <path
+          d={`M ${f1(tg.ms.x - 6)} ${f1(tg.ms.y - 1)} L ${f1(tg.ms.x - 9.5)} ${f1(tg.ms.y + 9)} L ${f1(tg.ms.x - 5)} ${f1(tg.ms.y + 13)} Z M ${f1(tg.ms.x + 6)} ${f1(tg.ms.y - 1)} L ${f1(tg.ms.x + 9.5)} ${f1(tg.ms.y + 9)} L ${f1(tg.ms.x + 5)} ${f1(tg.ms.y + 13)} Z`}
+          fill={pal.topAccent}
+          stroke={ink}
+          stroke-width={inkW * 0.6}
+        />
+        <line x1={tg.ms.x - 6} y1={tg.ms.y} x2={tg.mh.x - 4.5} y2={tg.mh.y} stroke={pal.topAccent} stroke-width="1.8" />
+        <line x1={tg.ms.x + 6} y1={tg.ms.y} x2={tg.mh.x + 4.5} y2={tg.mh.y} stroke={pal.topAccent} stroke-width="1.8" />
+      {:else if tStyle === 'hoodie'}
+        <path
+          d={`M ${tg.ms.x - 10} ${tg.ms.y - 1.5} Q ${tg.ms.x} ${tg.ms.y + 10.5} ${tg.ms.x + 10} ${tg.ms.y - 1.5}`}
+          fill="none"
+          stroke={pal.topAccent}
+          stroke-width="3.4"
+          stroke-linecap="round"
+        />
+        <path
+          d={`M ${f1(tg.ms.x - 2.4)} ${f1(tg.ms.y + 5)} L ${f1(tg.ms.x - 2.8)} ${f1(tg.ms.y + 14)} M ${f1(tg.ms.x + 2.4)} ${f1(tg.ms.y + 5)} L ${f1(tg.ms.x + 2.8)} ${f1(tg.ms.y + 14)}`}
+          stroke="#ece8e1"
+          stroke-width="0.9"
+          stroke-linecap="round"
+        />
+        <path
+          d={`M ${f1(tg.mh.x - 9)} ${f1(tg.mh.y - 2)} L ${f1(tg.mh.x - 6.5)} ${f1(tg.mh.y - 11)} L ${f1(tg.mh.x + 6.5)} ${f1(tg.mh.y - 11)} L ${f1(tg.mh.x + 9)} ${f1(tg.mh.y - 2)}`}
+          fill={pal.topAccent}
+          fill-opacity="0.45"
+          stroke={tone(pal.top, 0.6)}
+          stroke-width="0.7"
+        />
+      {:else if tStyle === 'button-up'}
+        <path
+          d={`M ${f1(tg.ms.x - 6.4)} ${f1(tg.ms.y - 1.4)} L ${f1(tg.ms.x - 1)} ${f1(tg.ms.y + 6)} L ${f1(tg.ms.x - 4)} ${f1(tg.ms.y + 7.4)} Z M ${f1(tg.ms.x + 6.4)} ${f1(tg.ms.y - 1.4)} L ${f1(tg.ms.x + 1)} ${f1(tg.ms.y + 6)} L ${f1(tg.ms.x + 4)} ${f1(tg.ms.y + 7.4)} Z`}
+          fill={tone(pal.top, 1.18)}
+          stroke={pal.topAccent}
+          stroke-width="0.8"
+        />
+        <line x1={tg.ms.x} y1={tg.ms.y + 5} x2={tg.mh.x} y2={tg.mh.y} stroke={pal.topAccent} stroke-width="1.2" />
+        {#each [0.3, 0.5, 0.7, 0.88] as t (t)}
+          {@const bp = lerpPt(tg.ms, tg.mh, t)}
+          <circle cx={bp.x + 1.4} cy={bp.y} r="0.75" fill={tone(pal.top, 1.5)} />
+        {/each}
       {/if}
     {/if}
 
@@ -579,22 +739,30 @@
       <path
         d={`M ${tg.chestCenter.x - tg.chestSpan} ${tg.chestCenter.y} Q ${tg.chestCenter.x - tg.chestSpan * 0.45} ${tg.chestCenter.y + 6.5} ${tg.chestCenter.x - 1.5} ${tg.chestCenter.y + 2}`}
         fill="none"
-        stroke="rgba(15,23,42,0.34)"
-        stroke-width="1.5"
+        stroke={rgba(R.lineColor, 0.3)}
+        stroke-width="1.4"
         stroke-linecap="round"
       />
       <path
         d={`M ${tg.chestCenter.x + 1.5} ${tg.chestCenter.y + 2} Q ${tg.chestCenter.x + tg.chestSpan * 0.45} ${tg.chestCenter.y + 6.5} ${tg.chestCenter.x + tg.chestSpan} ${tg.chestCenter.y}`}
         fill="none"
-        stroke="rgba(15,23,42,0.34)"
-        stroke-width="1.5"
+        stroke={rgba(R.lineColor, 0.3)}
+        stroke-width="1.4"
         stroke-linecap="round"
+      />
+      <path
+        d={`M ${tg.chestCenter.x + tg.chestSpan * 0.15} ${tg.chestCenter.y + 7.2} Q ${tg.chestCenter.x + tg.chestSpan * 0.6} ${tg.chestCenter.y + 8.4} ${tg.chestCenter.x + tg.chestSpan * 0.95} ${tg.chestCenter.y + 3.4}`}
+        fill="none"
+        stroke={isUnclothed ? skinDark : tone(pal.top, 0.55)}
+        stroke-width="2"
+        stroke-linecap="round"
+        opacity={R.shading * 0.35}
       />
     {:else if chest === 'subtle'}
       <path
         d={`M ${tg.chestCenter.x - tg.chestSpan * 0.8} ${tg.chestCenter.y + 1} Q ${tg.chestCenter.x - tg.chestSpan * 0.4} ${tg.chestCenter.y + 4.5} ${tg.chestCenter.x - 2} ${tg.chestCenter.y + 1.5} M ${tg.chestCenter.x + 2} ${tg.chestCenter.y + 1.5} Q ${tg.chestCenter.x + tg.chestSpan * 0.4} ${tg.chestCenter.y + 4.5} ${tg.chestCenter.x + tg.chestSpan * 0.8} ${tg.chestCenter.y + 1}`}
         fill="none"
-        stroke="rgba(15,23,42,0.24)"
+        stroke={rgba(R.lineColor, 0.22)}
         stroke-width="1.2"
         stroke-linecap="round"
       />
@@ -622,7 +790,13 @@
     {#if !isUnclothed}
       <!-- Skirt overlay when wearing a skirt -->
       {#if bStyle === 'skirt' && tStyle !== 'dress' && pal.dressState !== 'basewear'}
-        <path d={tg.skirtPath} fill={pal.bottom} stroke={pal.bottomShade ?? 'rgba(15,23,42,0.45)'} stroke-width="1.3" stroke-linejoin="round" />
+        <path d={tg.skirtPath} fill={pal.bottom} stroke={pal.bottomShade ?? ink} stroke-width="1.3" stroke-linejoin="round" />
+        <path
+          d={`M ${f1(tg.mh.x - 6)} ${f1(tg.mh.y + 6)} L ${f1(tg.mh.x - 8)} ${f1(tg.mh.y + 18)} M ${f1(tg.mh.x + 6)} ${f1(tg.mh.y + 6)} L ${f1(tg.mh.x + 8)} ${f1(tg.mh.y + 18)}`}
+          stroke={pal.bottomShade ?? ink}
+          stroke-width="0.8"
+          opacity="0.7"
+        />
       {/if}
 
       <!-- Context Work/Activity Apron / Gi Overlays -->
@@ -643,8 +817,8 @@
           opacity="0.94"
         />
       {:else if pal.outfitKind === 'dojo'}
-        <line x1={rig.rSh.x} y1={rig.rSh.y} x2={tg.mh.x} y2={tg.mh.y} stroke="#94a3b8" stroke-width="2" />
-        <line x1={rig.lSh.x} y1={rig.lSh.y} x2={tg.mh.x} y2={tg.mh.y} stroke="#94a3b8" stroke-width="2" />
+        <line x1={rig.rSh.x} y1={rig.rSh.y} x2={tg.mh.x} y2={tg.mh.y} stroke="#a39e93" stroke-width="2" />
+        <line x1={rig.lSh.x} y1={rig.lSh.y} x2={tg.mh.x} y2={tg.mh.y} stroke="#a39e93" stroke-width="2" />
       {:else if pal.outfitKind === 'work'}
         <polygon
           points={`${rig.neck.x - 4},${rig.neck.y + 1} ${rig.neck.x + 4},${rig.neck.y + 1} ${rig.neck.x},${rig.neck.y + 15}`}
@@ -669,304 +843,383 @@
 
     {@render customLayersSlot(pal.customBodyLayers, 'over-clothes', tg, rig)}
 
-    <!-- Neck, Ears & Sculpted Oval Head -->
-    <line x1={rig.neck.x} y1={rig.neck.y} x2={rig.nose.x} y2={rig.nose.y + 4} stroke={pal.skinShade} stroke-width="7.2" stroke-linecap="round" />
-    <ellipse cx={rig.nose.x - headR * 0.96} cy={rig.nose.y + 1} rx="2.4" ry="3.5" fill={pal.skinShade} />
-    <ellipse cx={rig.nose.x + headR * 0.96} cy={rig.nose.y + 1} rx="2.4" ry="3.5" fill={pal.skinShade} />
-    {#if pal.earrings}
-      <circle cx={rig.nose.x - headR * 0.96} cy={rig.nose.y + 4.4} r="1.4" fill="#fbbf24" />
-      <circle cx={rig.nose.x + headR * 0.96} cy={rig.nose.y + 4.4} r="1.4" fill="#fbbf24" />
+    {#if hStyle === 'braids'}
+      <!-- Plaited braids falling from behind the ears over the shoulders -->
+      {@render shapes(hairBackShapes('braids', cx, cy, headR, rig.neck.y, faceDx, pal.hair, R))}
     {/if}
-    <ellipse
-      cx={rig.nose.x}
-      cy={rig.nose.y}
-      rx={headR * 0.95}
-      ry={headR * 1.04}
-      fill={`url(#${skinGradId})`}
-      stroke="rgba(15,23,42,0.45)"
-      stroke-width="1.2"
+
+    <!-- Neck with chin cast shadow -->
+    <path d={contourLimb(rig.neck, chin, neckR * 1.08, neckR, 0.04)} fill={pal.skinShade} />
+    <path
+      d={`M ${f1(chin.x - headR * 0.42)} ${f1(chin.y + 0.6)} Q ${f1(chin.x)} ${f1(chin.y + 5.2)} ${f1(chin.x + headR * 0.42)} ${f1(chin.y + 0.6)} Z`}
+      fill={skinDark}
+      opacity={0.18 + R.shading * 0.32}
     />
 
-    <!-- Hair Crown & Front Fringes (All 9 Styles) -->
-    {#if hStyle === 'buzz'}
-      <path
-        d={`M ${rig.nose.x - headR * 0.88},${rig.nose.y - 4.2} A ${headR} ${headR} 0 0 1 ${rig.nose.x + headR * 0.88},${rig.nose.y - 4.2}`}
-        fill="none"
-        stroke={pal.hair}
-        stroke-width="2.8"
-        opacity="0.62"
-      />
-    {:else if hStyle === 'side-part'}
-      <path
-        d={`M ${rig.nose.x - headR * 0.98},${rig.nose.y - 1.5} A ${headR} ${headR} 0 0 1 ${rig.nose.x + headR * 0.98},${rig.nose.y - 1.5} Q ${rig.nose.x + headR * 0.35},${rig.nose.y - headR * 0.25} ${rig.nose.x - headR * 0.98},${rig.nose.y - 1.5} Z`}
-        fill={pal.hair}
-      />
-      <path
-        d={`M ${rig.nose.x - headR * 0.45},${rig.nose.y - headR * 0.78} Q ${rig.nose.x + headR * 0.25},${rig.nose.y - headR * 0.88} ${rig.nose.x + headR * 0.72},${rig.nose.y - headR * 0.35}`}
-        fill="none"
-        stroke={pal.hairHighlight ?? pal.hair}
-        stroke-width="1.6"
-        opacity="0.38"
-        stroke-linecap="round"
-      />
-    {:else if hStyle === 'curly'}
-      <g fill={pal.hair}>
-        <circle cx={rig.nose.x - headR * 0.55} cy={rig.nose.y - headR * 0.65} r="5.2" />
-        <circle cx={rig.nose.x} cy={rig.nose.y - headR * 0.72} r="5.6" />
-        <circle cx={rig.nose.x + headR * 0.55} cy={rig.nose.y - headR * 0.65} r="5.2" />
-      </g>
-    {:else}
-      <path
-        d={`M ${rig.nose.x - headR * 0.96},${rig.nose.y - 1.5} A ${headR} ${headR} 0 0 1 ${rig.nose.x + headR * 0.96},${rig.nose.y - 1.5} Q ${rig.nose.x + faceDx * 0.4},${rig.nose.y - headR * 0.56} ${rig.nose.x - headR * 0.96},${rig.nose.y - 1.5} Z`}
-        fill={pal.hair}
-      />
-      <path
-        d={`M ${rig.nose.x - headR * 0.55},${rig.nose.y - headR * 0.72} Q ${rig.nose.x},${rig.nose.y - headR * 0.96} ${rig.nose.x + headR * 0.55},${rig.nose.y - headR * 0.72}`}
-        fill="none"
-        stroke={pal.hairHighlight ?? pal.hair}
-        stroke-width="1.6"
-        opacity="0.34"
-        stroke-linecap="round"
-      />
+    <!-- Ears -->
+    <ellipse cx={cx - headR * 0.95} cy={cy + 1} rx="2.4" ry="3.6" fill={pal.skinShade} stroke={ink} stroke-width={inkW * 0.5} />
+    <ellipse cx={cx + headR * 0.95} cy={cy + 1} rx="2.4" ry="3.6" fill={pal.skinShade} stroke={ink} stroke-width={inkW * 0.5} />
+    <path
+      d={`M ${f1(cx - headR * 0.97)} ${f1(cy - 1)} Q ${f1(cx - headR * 1.02)} ${f1(cy + 1.4)} ${f1(cx - headR * 0.94)} ${f1(cy + 3)} M ${f1(cx + headR * 0.97)} ${f1(cy - 1)} Q ${f1(cx + headR * 1.02)} ${f1(cy + 1.4)} ${f1(cx + headR * 0.94)} ${f1(cy + 3)}`}
+      fill="none"
+      stroke={skinDark}
+      stroke-width="0.7"
+      opacity="0.7"
+    />
+    {#if hasEarrings}
+      {#if feat.earrings === 'hoops'}
+        <circle cx={cx - headR * 0.97} cy={cy + 6.2} r="2" fill="none" stroke="#e7b84f" stroke-width="0.9" data-rig-earrings="hoops" />
+        <circle cx={cx + headR * 0.97} cy={cy + 6.2} r="2" fill="none" stroke="#e7b84f" stroke-width="0.9" />
+      {:else}
+        <circle cx={cx - headR * 0.96} cy={cy + 4.4} r="1.2" fill="#f3d27a" stroke="#b7862d" stroke-width="0.3" data-rig-earrings={feat.earrings} />
+        <circle cx={cx + headR * 0.96} cy={cy + 4.4} r="1.2" fill="#f3d27a" stroke="#b7862d" stroke-width="0.3" />
+      {/if}
     {/if}
+
+    <!-- Sculpted head: cranium, cheekbones, jaw & chin -->
+    <path d={headPath(cx, cy, headR)} fill={`url(#${skinGradId})`} stroke={ink} stroke-width={inkW} stroke-linejoin="round" />
+    <g clip-path={`url(#${skinGradId}-hclip)`}>
+      <!-- Form shadow down the shadow-side cheek & jaw -->
+      <path
+        d={`M ${f1(cx + headR * 0.95)} ${f1(cy - headR * 0.5)} C ${f1(cx + headR * 0.98)} ${f1(cy + headR * 0.3)} ${f1(cx + headR * 0.62)} ${f1(cy + headR * 0.84)} ${f1(cx + headR * 0.1)} ${f1(cy + headR * 1.08)}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width={R.cel ? 3.6 : 4.6}
+        opacity={R.shading * (R.cel ? 0.45 : 0.3)}
+      />
+      <path
+        d={`M ${f1(cx + headR * 0.92)} ${f1(cy - headR * 0.3)} C ${f1(cx + headR * 0.92)} ${f1(cy + headR * 0.3)} ${f1(cx + headR * 0.6)} ${f1(cy + headR * 0.78)} ${f1(cx + headR * 0.2)} ${f1(cy + headR * 1.0)}`}
+        fill="none"
+        stroke={R.rimColor}
+        stroke-width="0.8"
+        opacity={R.rimLight * 0.6}
+      />
+      <!-- Hair cast shadow on the forehead -->
+      <path
+        d={`M ${f1(cx - headR)} ${f1(cy - headR * 0.3)} Q ${f1(cx)} ${f1(cy - headR * 0.12)} ${f1(cx + headR)} ${f1(cy - headR * 0.3)}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width="2.4"
+        opacity={hStyle === 'buzz' ? 0 : R.shading * 0.22}
+      />
+    </g>
+    <!-- Ambient cheek warmth -->
+    <ellipse cx={cx - 6.2 + faceDx} cy={cy + 3.8} rx="2.6" ry="1.3" fill="#e8766e" opacity={R.blush * 0.35} />
+    <ellipse cx={cx + 6.2 + faceDx} cy={cy + 3.8} rx="2.6" ry="1.3" fill="#e8766e" opacity={R.blush * 0.35} />
+
+    <!-- Hair Crown, Layered Bangs, Side Locks & Sheen (All 9 Styles) -->
+    {@render shapes(hairFrontShapes(hStyle, cx, cy, headR, faceDx, pal.hair, pal.hairHighlight ?? pal.hair, R))}
 
     <!-- Sensory-Protective Headphones -->
     {#if pal.headphones}
       <path
-        d={`M ${rig.nose.x - headR - 1},${rig.nose.y - 1} A ${headR + 2} ${headR + 2} 0 0 1 ${rig.nose.x + headR + 1},${rig.nose.y - 1}`}
+        d={`M ${cx - headR - 1},${cy - 1} A ${headR + 2} ${headR + 2} 0 0 1 ${cx + headR + 1},${cy - 1}`}
         fill="none"
         stroke="#38bdf8"
         stroke-width="2.8"
       />
-      <rect x={rig.nose.x - headR - 4} y={rig.nose.y - 4} width="4.5" height="9" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1" />
-      <rect x={rig.nose.x + headR - 0.5} y={rig.nose.y - 4} width="4.5" height="9" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1" />
+      <rect x={cx - headR - 4} y={cy - 4} width="4.5" height="9" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1" />
+      <rect x={cx + headR - 0.5} y={cy - 4} width="4.5" height="9" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1" />
     {/if}
 
     <!-- Blush & Freckles -->
     {#if expr === 'blush'}
-      <ellipse cx={rig.nose.x - 6 + faceDx} cy={rig.nose.y + 3.2} rx="2.6" ry="1.4" fill="#fb7185" opacity="0.52" />
-      <ellipse cx={rig.nose.x + 6 + faceDx} cy={rig.nose.y + 3.2} rx="2.6" ry="1.4" fill="#fb7185" opacity="0.52" />
+      <ellipse cx={cx - 6 + faceDx} cy={cy + 3.6} rx="2.8" ry="1.4" fill="#fb7185" opacity="0.5" />
+      <ellipse cx={cx + 6 + faceDx} cy={cy + 3.6} rx="2.8" ry="1.4" fill="#fb7185" opacity="0.5" />
     {/if}
     {#if pal.freckles}
       <g fill={pal.skinShade} opacity="0.72">
-        <circle cx={rig.nose.x - 6.2 + faceDx} cy={rig.nose.y + 2.8} r="0.7" />
-        <circle cx={rig.nose.x - 4.6 + faceDx} cy={rig.nose.y + 3.6} r="0.7" />
-        <circle cx={rig.nose.x + 6.2 + faceDx} cy={rig.nose.y + 2.8} r="0.7" />
-        <circle cx={rig.nose.x + 4.6 + faceDx} cy={rig.nose.y + 3.6} r="0.7" />
+        <circle cx={cx - 6.2 + faceDx} cy={cy + 3.2} r="0.6" />
+        <circle cx={cx - 4.6 + faceDx} cy={cy + 4} r="0.6" />
+        <circle cx={cx - 5.6 + faceDx} cy={cy + 4.6} r="0.5" />
+        <circle cx={cx + 6.2 + faceDx} cy={cy + 3.2} r="0.6" />
+        <circle cx={cx + 4.6 + faceDx} cy={cy + 4} r="0.6" />
+        <circle cx={cx + 5.6 + faceDx} cy={cy + 4.6} r="0.5" />
       </g>
     {/if}
 
-    <!-- Eyes & Eyebrows -->
-    {#if expr === 'tired'}
-      <line
-        x1={rig.nose.x - 5.5 + faceDx}
-        y1={rig.nose.y + 0.8}
-        x2={rig.nose.x - 2.3 + faceDx}
-        y2={rig.nose.y + 0.8}
-        stroke={pal.eyeColor ?? '#1e293b'}
-        stroke-width="1.6"
-        stroke-linecap="round"
-      />
-      <line
-        x1={rig.nose.x + 2.3 + faceDx}
-        y1={rig.nose.y + 0.8}
-        x2={rig.nose.x + 5.5 + faceDx}
-        y2={rig.nose.y + 0.8}
-        stroke={pal.eyeColor ?? '#1e293b'}
-        stroke-width="1.6"
-        stroke-linecap="round"
-      />
-    {:else}
-      <circle cx={rig.nose.x - 4 + faceDx} cy={rig.nose.y + 0.5} r="1.7" fill={pal.eyeColor ?? '#1e293b'} />
-      <circle cx={rig.nose.x + 4 + faceDx} cy={rig.nose.y + 0.5} r="1.7" fill={pal.eyeColor ?? '#1e293b'} />
-      <circle cx={rig.nose.x - 4.4 + faceDx} cy={rig.nose.y - 0.1} r="0.55" fill="#ffffff" opacity="0.75" />
-      <circle cx={rig.nose.x + 3.6 + faceDx} cy={rig.nose.y - 0.1} r="0.55" fill="#ffffff" opacity="0.75" />
-      {#if expr === 'focused' || expr === 'strained'}
-        <line
-          x1={rig.nose.x - 6 + faceDx}
-          y1={rig.nose.y - 2.8}
-          x2={rig.nose.x - 2 + faceDx}
-          y2={rig.nose.y - 1.8}
-          stroke={pal.hair}
-          stroke-width="1.2"
-          stroke-linecap="round"
+    <!-- Multi-layer soft-anime eyes: sclera, dual-tone iris, pupil, catchlights, lashes & lids -->
+    {#each [{ g: eyeL, side: -1, clip: `${skinGradId}-eyeL` }, { g: eyeR, side: 1, clip: `${skinGradId}-eyeR` }] as eye (eye.side)}
+      <path d={eye.g.sclera} fill="#fbf7f2" data-rig-eye={eye.side < 0 ? 'left' : 'right'} />
+      <g clip-path={`url(#${eye.clip})`}>
+        <circle
+          cx={eye.g.iris.x}
+          cy={eye.g.iris.y}
+          r={eye.g.irisR}
+          fill={R.irisGradient ? `url(#${skinGradId}-iris)` : (pal.eyeColor ?? '#4f3323')}
         />
-        <line
-          x1={rig.nose.x + 6 + faceDx}
-          y1={rig.nose.y - 2.8}
-          x2={rig.nose.x + 2 + faceDx}
-          y2={rig.nose.y - 1.8}
-          stroke={pal.hair}
-          stroke-width="1.2"
+        <circle cx={eye.g.iris.x} cy={eye.g.iris.y} r={eye.g.irisR} fill="none" stroke={tone(pal.eyeColor ?? '#4f3323', 0.4)} stroke-width="0.35" />
+        <circle cx={eye.g.iris.x} cy={eye.g.iris.y + 0.1} r={eye.g.irisR * 0.46} fill="#16121b" />
+        <ellipse cx={eye.g.iris.x} cy={eye.g.iris.y - eye.g.h * 0.95} rx={eye.g.w * 1.3} ry={eye.g.h * 0.55} fill="#3a2a35" opacity="0.2" />
+        <circle cx={eye.g.iris.x - eye.g.irisR * 0.36} cy={eye.g.iris.y - eye.g.irisR * 0.38} r={eye.g.irisR * 0.3} fill="#ffffff" opacity="0.92" />
+        {#if R.catchlights === 2}
+          <circle
+            cx={eye.g.iris.x + eye.g.irisR * 0.38}
+            cy={eye.g.iris.y + eye.g.irisR * 0.42}
+            r={eye.g.irisR * 0.15}
+            fill="#ffffff"
+            opacity="0.75"
+          />
+        {/if}
+        {#if expr === 'tired'}
+          <rect x={eye.g.iris.x - eye.g.w - 2} y={eyeY - eye.g.h * 2} width={eye.g.w * 2 + 4} height={eye.g.h * 2.05} fill={pal.skin} />
+        {:else if lidHappy}
+          <ellipse cx={eye.g.iris.x} cy={eyeY + eye.g.h * 1.35} rx={eye.g.w * 1.3} ry={eye.g.h * 0.78} fill={pal.skin} />
+        {/if}
+      </g>
+      {#if expr === 'tired'}
+        <path
+          d={`M ${f1(eye.g.iris.x - eye.g.w)} ${f1(eyeY + 0.1)} Q ${f1(eye.g.iris.x)} ${f1(eyeY + 0.7)} ${f1(eye.g.iris.x + eye.g.w)} ${f1(eyeY + 0.1)}`}
+          fill="none"
+          stroke={R.lineColor}
+          stroke-width={0.6 + R.lashes * 0.6}
           stroke-linecap="round"
         />
       {:else}
-        <line
-          x1={rig.nose.x - 5.8 + faceDx}
-          y1={rig.nose.y - 2.6}
-          x2={rig.nose.x - 2.2 + faceDx}
-          y2={rig.nose.y - 2.8}
-          stroke={pal.hair}
-          stroke-width="1"
-          opacity="0.85"
-          stroke-linecap="round"
-        />
-        <line
-          x1={rig.nose.x + 2.2 + faceDx}
-          y1={rig.nose.y - 2.8}
-          x2={rig.nose.x + 5.8 + faceDx}
-          y2={rig.nose.y - 2.6}
-          stroke={pal.hair}
-          stroke-width="1"
-          opacity="0.85"
-          stroke-linecap="round"
-        />
+        <path d={eye.g.lash} fill="none" stroke={R.lineColor} stroke-width={0.55 + R.lashes * 0.75} stroke-linecap="round" stroke-linejoin="round" />
       {/if}
+      <path d={eye.g.lower} fill="none" stroke={R.lineColor} stroke-width="0.4" opacity="0.4" stroke-linecap="round" />
+      <path d={eye.g.crease} fill="none" stroke={skinDark} stroke-width="0.45" opacity={0.25 + R.shading * 0.3} stroke-linecap="round" />
+      <!-- Tapered brow -->
+      {@const inner = { x: eye.g.iris.x - eye.side * eye.g.w * 0.95, y: browBase + browInnerDy }}
+      {@const outer = { x: eye.g.iris.x + eye.side * eye.g.w * 1.15, y: browBase + browOuterDy }}
+      {@const mid = { x: eye.g.iris.x + eye.side * eye.g.w * 0.2, y: browBase - browArch }}
+      <path
+        d={`M ${P(inner)} Q ${P(mid)} ${P(outer)} Q ${f1(mid.x)} ${f1(mid.y + 1.15)} ${f1(inner.x)} ${f1(inner.y + 1.05)} Z`}
+        fill={tone(pal.hair, 0.85)}
+        opacity="0.9"
+      />
+    {/each}
+
+    <!-- Delicate shaded nose -->
+    {#if R.nose === 'dot'}
+      <ellipse cx={noseX} cy={noseY} rx="0.8" ry="0.45" fill={skinDark} opacity="0.55" />
+    {:else if R.nose === 'shaded'}
+      <path
+        d={`M ${f1(noseX + 0.3)} ${f1(noseY - 2.6)} Q ${f1(noseX + 1.3)} ${f1(noseY - 0.2)} ${f1(noseX + 0.5)} ${f1(noseY + 0.6)} Q ${f1(noseX - 0.4)} ${f1(noseY + 0.9)} ${f1(noseX - 0.9)} ${f1(noseY + 0.5)}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width="0.7"
+        stroke-linecap="round"
+        opacity="0.75"
+      />
+      <circle cx={noseX - 0.4} cy={noseY - 0.5} r="0.45" fill="#ffffff" opacity="0.35" />
+    {:else}
+      <path
+        d={`M ${f1(noseX - 0.2)} ${f1(noseY - 4.2)} L ${f1(noseX + 0.6)} ${f1(noseY - 0.2)} M ${f1(noseX - 1.6)} ${f1(noseY + 0.6)} Q ${f1(noseX)} ${f1(noseY + 1.5)} ${f1(noseX + 1.7)} ${f1(noseY + 0.5)}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width="0.65"
+        stroke-linecap="round"
+        opacity="0.7"
+      />
     {/if}
 
-    <!-- Glasses (Round, Square, Cat-Eye) -->
+    <!-- Glasses (Round, Square, Cat-Eye, Tinted Sunglasses) -->
     {#if glStyle === 'round'}
-      <circle cx={rig.nose.x - 4.2 + faceDx} cy={rig.nose.y + 0.5} r="3.1" fill="none" stroke="#e2e8f0" stroke-width="1" />
-      <circle cx={rig.nose.x + 4.2 + faceDx} cy={rig.nose.y + 0.5} r="3.1" fill="none" stroke="#e2e8f0" stroke-width="1" />
-      <line
-        x1={rig.nose.x - 1.1 + faceDx}
-        y1={rig.nose.y + 0.5}
-        x2={rig.nose.x + 1.1 + faceDx}
-        y2={rig.nose.y + 0.5}
-        stroke="#e2e8f0"
-        stroke-width="1"
-      />
+      <circle cx={cx - eyeOff + faceDx} cy={eyeY} r={glassR} fill="rgba(220,235,255,0.08)" stroke="#d9c28c" stroke-width="0.9" />
+      <circle cx={cx + eyeOff + faceDx} cy={eyeY} r={glassR} fill="rgba(220,235,255,0.08)" stroke="#d9c28c" stroke-width="0.9" />
+      <line x1={cx - eyeOff + glassR + faceDx} y1={eyeY} x2={cx + eyeOff - glassR + faceDx} y2={eyeY} stroke="#d9c28c" stroke-width="0.9" />
     {:else if glStyle === 'cat-eye'}
       <path
-        d={`M ${rig.nose.x - 7.8 + faceDx} ${rig.nose.y - 2.2} L ${rig.nose.x - 1.4 + faceDx} ${rig.nose.y - 1.2} L ${rig.nose.x - 2.2 + faceDx} ${rig.nose.y + 2.4} Q ${rig.nose.x - 5.2 + faceDx} ${rig.nose.y + 2.8} ${rig.nose.x - 7.8 + faceDx} ${rig.nose.y - 2.2} Z`}
+        d={`M ${cx - 7.8 + faceDx} ${cy - 2.2} L ${cx - 1.4 + faceDx} ${cy - 1.2} L ${cx - 2.2 + faceDx} ${cy + 2.4} Q ${cx - 5.2 + faceDx} ${cy + 2.8} ${cx - 7.8 + faceDx} ${cy - 2.2} Z`}
         fill="none"
         stroke="#f5b942"
         stroke-width="1"
       />
       <path
-        d={`M ${rig.nose.x + 7.8 + faceDx} ${rig.nose.y - 2.2} L ${rig.nose.x + 1.4 + faceDx} ${rig.nose.y - 1.2} L ${rig.nose.x + 2.2 + faceDx} ${rig.nose.y + 2.4} Q ${rig.nose.x + 5.2 + faceDx} ${rig.nose.y + 2.8} ${rig.nose.x + 7.8 + faceDx} ${rig.nose.y - 2.2} Z`}
+        d={`M ${cx + 7.8 + faceDx} ${cy - 2.2} L ${cx + 1.4 + faceDx} ${cy - 1.2} L ${cx + 2.2 + faceDx} ${cy + 2.4} Q ${cx + 5.2 + faceDx} ${cy + 2.8} ${cx + 7.8 + faceDx} ${cy - 2.2} Z`}
         fill="none"
         stroke="#f5b942"
         stroke-width="1"
       />
-      <line x1={rig.nose.x - 1.4 + faceDx} y1={rig.nose.y - 1} x2={rig.nose.x + 1.4 + faceDx} y2={rig.nose.y - 1} stroke="#f5b942" stroke-width="1" />
+      <line x1={cx - 1.4 + faceDx} y1={cy - 1} x2={cx + 1.4 + faceDx} y2={cy - 1} stroke="#f5b942" stroke-width="1" />
+    {:else if glStyle === 'sunglasses'}
+      <g data-rig-glasses="sunglasses">
+        {#each [-1, 1] as side (side)}
+          {@const gx = cx + side * eyeOff + faceDx}
+          <path
+            d={`M ${f1(gx - glassR * 1.15)} ${f1(eyeY - glassR * 0.75)} L ${f1(gx + glassR * 1.15)} ${f1(eyeY - glassR * 0.75)} Q ${f1(gx + glassR * 1.2)} ${f1(eyeY + glassR * 0.95)} ${f1(gx)} ${f1(eyeY + glassR * 0.95)} Q ${f1(gx - glassR * 1.2)} ${f1(eyeY + glassR * 0.95)} ${f1(gx - glassR * 1.15)} ${f1(eyeY - glassR * 0.75)} Z`}
+            fill={`url(#${skinGradId}-lens)`}
+            stroke="#11151c"
+            stroke-width="0.9"
+          />
+          <path
+            d={`M ${f1(gx - glassR * 0.7)} ${f1(eyeY - glassR * 0.4)} L ${f1(gx - glassR * 0.1)} ${f1(eyeY - glassR * 0.4)}`}
+            stroke="#ffffff"
+            stroke-width="0.7"
+            stroke-linecap="round"
+            opacity="0.55"
+          />
+        {/each}
+        <line
+          x1={cx - eyeOff + glassR + faceDx}
+          y1={eyeY - glassR * 0.6}
+          x2={cx + eyeOff - glassR + faceDx}
+          y2={eyeY - glassR * 0.6}
+          stroke="#11151c"
+          stroke-width="1"
+        />
+      </g>
     {:else if glStyle !== 'none'}
-      <rect x={rig.nose.x - 7.5 + faceDx} y={rig.nose.y - 2.2} width="6.2" height="5" rx="1.4" fill="none" stroke="#e2e8f0" stroke-width="1" />
-      <rect x={rig.nose.x + 1.3 + faceDx} y={rig.nose.y - 2.2} width="6.2" height="5" rx="1.4" fill="none" stroke="#e2e8f0" stroke-width="1" />
+      <rect
+        x={cx - eyeOff - glassR * 1.1 + faceDx}
+        y={eyeY - glassR * 0.8}
+        width={glassR * 2.2}
+        height={glassR * 1.65}
+        rx="1.4"
+        fill="rgba(220,235,255,0.07)"
+        stroke="#2a2d36"
+        stroke-width="0.95"
+      />
+      <rect
+        x={cx + eyeOff - glassR * 1.1 + faceDx}
+        y={eyeY - glassR * 0.8}
+        width={glassR * 2.2}
+        height={glassR * 1.65}
+        rx="1.4"
+        fill="rgba(220,235,255,0.07)"
+        stroke="#2a2d36"
+        stroke-width="0.95"
+      />
       <line
-        x1={rig.nose.x - 1.3 + faceDx}
-        y1={rig.nose.y + 0.2}
-        x2={rig.nose.x + 1.3 + faceDx}
-        y2={rig.nose.y + 0.2}
-        stroke="#e2e8f0"
-        stroke-width="1"
+        x1={cx - eyeOff + glassR * 1.1 + faceDx}
+        y1={eyeY - 0.2}
+        x2={cx + eyeOff - glassR * 1.1 + faceDx}
+        y2={eyeY - 0.2}
+        stroke="#2a2d36"
+        stroke-width="0.95"
       />
     {/if}
 
     <!-- Facial Hair Overlay -->
-    {#if pal.facialHair === 'stubble'}
+    {#if feat.facialHair === 'stubble'}
       <path
-        d={`M ${rig.nose.x - 6.8 + faceDx} ${rig.nose.y + 6.5} Q ${rig.nose.x + faceDx} ${rig.nose.y + 13} ${rig.nose.x + 6.8 + faceDx} ${rig.nose.y + 6.5}`}
-        fill="none"
-        stroke={pal.hair}
-        stroke-width="2"
-        stroke-dasharray="1.2 1.4"
-        opacity="0.58"
+        d={`M ${f1(cx - headR * 0.82 + faceDx * 0.5)} ${f1(cy + headR * 0.3)} C ${f1(cx - headR * 0.7)} ${f1(cy + headR * 0.86)} ${f1(cx + headR * 0.7)} ${f1(cy + headR * 0.86)} ${f1(cx + headR * 0.82 + faceDx * 0.5)} ${f1(cy + headR * 0.3)} C ${f1(cx + headR * 0.5)} ${f1(cy + headR * 0.62)} ${f1(cx - headR * 0.5)} ${f1(cy + headR * 0.62)} ${f1(cx - headR * 0.82 + faceDx * 0.5)} ${f1(cy + headR * 0.3)} Z`}
+        fill={pal.hair}
+        opacity="0.22"
       />
-    {:else if pal.facialHair === 'mustache'}
+    {:else if feat.facialHair === 'mustache'}
       <path
-        d={`M ${rig.nose.x - 4.8 + faceDx} ${rig.nose.y + 4.4} Q ${rig.nose.x + faceDx} ${rig.nose.y + 2.8} ${rig.nose.x + 4.8 + faceDx} ${rig.nose.y + 4.4}`}
-        fill="none"
-        stroke={pal.hair}
-        stroke-width="2"
-        stroke-linecap="round"
+        d={`M ${cx - 4.8 + faceDx} ${mouthY - 1} Q ${cx - 2 + faceDx} ${mouthY - 2.8} ${cx + faceDx} ${mouthY - 1.8} Q ${cx + 2 + faceDx} ${mouthY - 2.8} ${cx + 4.8 + faceDx} ${mouthY - 1} Q ${cx + faceDx} ${mouthY - 0.6} ${cx - 4.8 + faceDx} ${mouthY - 1} Z`}
+        fill={pal.hair}
       />
-    {:else if pal.facialHair === 'goatee'}
+    {:else if feat.facialHair === 'goatee'}
       <path
-        d={`M ${rig.nose.x - 4.2 + faceDx} ${rig.nose.y + 7.2} Q ${rig.nose.x + faceDx} ${rig.nose.y + 13.8} ${rig.nose.x + 4.2 + faceDx} ${rig.nose.y + 7.2} Z`}
+        d={`M ${cx - 4.2 + faceDx} ${cy + 7.2} Q ${cx + faceDx} ${cy + 13.8} ${cx + 4.2 + faceDx} ${cy + 7.2} Z`}
         fill={pal.hair}
         opacity="0.88"
       />
-    {:else if pal.facialHair === 'full-beard'}
+    {:else if isBeard}
       <path
-        d={`M ${rig.nose.x - headR * 0.78 + faceDx} ${rig.nose.y + 3.8} Q ${rig.nose.x + faceDx} ${rig.nose.y + headR * 1.28} ${rig.nose.x + headR * 0.78 + faceDx} ${rig.nose.y + 3.8} Q ${rig.nose.x + faceDx} ${rig.nose.y + 8.6} ${rig.nose.x - headR * 0.78 + faceDx} ${rig.nose.y + 3.8} Z`}
+        data-rig-beard={pal.facialHair}
+        d={`M ${f1(cx - headR * 0.92)} ${f1(cy + headR * 0.22)} C ${f1(cx - headR * 0.86)} ${f1(cy + headR * 0.82)} ${f1(cx - headR * 0.42)} ${f1(cy + headR * 1.2)} ${f1(cx + faceDx * 0.3)} ${f1(cy + headR * 1.22)} C ${f1(cx + headR * 0.42)} ${f1(cy + headR * 1.2)} ${f1(cx + headR * 0.86)} ${f1(cy + headR * 0.82)} ${f1(cx + headR * 0.92)} ${f1(cy + headR * 0.22)} C ${f1(cx + headR * 0.7)} ${f1(cy + headR * 0.5)} ${f1(cx + headR * 0.4)} ${f1(cy + headR * 0.6)} ${f1(cx + faceDx)} ${f1(mouthY - 1.2)} C ${f1(cx - headR * 0.4)} ${f1(cy + headR * 0.6)} ${f1(cx - headR * 0.7)} ${f1(cy + headR * 0.5)} ${f1(cx - headR * 0.92)} ${f1(cy + headR * 0.22)} Z`}
         fill={pal.hair}
-        opacity="0.92"
+        opacity="0.93"
+      />
+      <path
+        d={`M ${f1(cx - headR * 0.3)} ${f1(cy + headR * 0.95)} Q ${f1(cx)} ${f1(cy + headR * 1.1)} ${f1(cx + headR * 0.3)} ${f1(cy + headR * 0.95)}`}
+        fill="none"
+        stroke={pal.hairHighlight ?? pal.hair}
+        stroke-width="0.7"
+        opacity={0.2 + R.hairSheen * 0.3}
       />
     {/if}
 
     <!-- Mouth Expression -->
     {#if expr === 'happy' || expr === 'blush'}
       <path
-        d={`M ${rig.nose.x - 3.6 + faceDx} ${rig.nose.y + 4.8} Q ${rig.nose.x + faceDx} ${rig.nose.y + 8.2} ${rig.nose.x + 3.6 + faceDx} ${rig.nose.y + 4.8}`}
+        d={`M ${cx - 3.6 + faceDx} ${mouthY - 0.4} Q ${cx + faceDx} ${mouthY + 3} ${cx + 3.6 + faceDx} ${mouthY - 0.4}`}
         fill="none"
-        stroke="#475569"
-        stroke-width="1.35"
+        stroke={lipCol}
+        stroke-width="1.15"
         stroke-linecap="round"
+      />
+      <path
+        d={`M ${cx - 1.6 + faceDx} ${mouthY + 2.6} Q ${cx + faceDx} ${mouthY + 3.4} ${cx + 1.6 + faceDx} ${mouthY + 2.6}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width="0.6"
+        opacity="0.5"
       />
     {:else if expr === 'strained' || expr === 'tired'}
       <path
-        d={`M ${rig.nose.x - 2.8 + faceDx} ${rig.nose.y + 6} Q ${rig.nose.x + faceDx} ${rig.nose.y + 5.2} ${rig.nose.x + 2.8 + faceDx} ${rig.nose.y + 6}`}
+        d={`M ${cx - 2.8 + faceDx} ${mouthY + 0.8} Q ${cx + faceDx} ${mouthY} ${cx + 2.8 + faceDx} ${mouthY + 0.8}`}
         fill="none"
-        stroke="#475569"
-        stroke-width="1.2"
+        stroke={lipCol}
+        stroke-width="1.05"
         stroke-linecap="round"
       />
     {:else}
       <path
-        d={`M ${rig.nose.x - 3 + faceDx} ${rig.nose.y + 5.2} Q ${rig.nose.x + faceDx} ${rig.nose.y + 7.2} ${rig.nose.x + 3 + faceDx} ${rig.nose.y + 5.2}`}
+        d={`M ${cx - 3 + faceDx} ${mouthY} Q ${cx + faceDx} ${mouthY + 2} ${cx + 3 + faceDx} ${mouthY}`}
         fill="none"
-        stroke="#475569"
-        stroke-width="1.2"
+        stroke={lipCol}
+        stroke-width="1.05"
         stroke-linecap="round"
+      />
+      <path
+        d={`M ${cx - 1.4 + faceDx} ${mouthY + 2.4} Q ${cx + faceDx} ${mouthY + 3.1} ${cx + 1.4 + faceDx} ${mouthY + 2.4}`}
+        fill="none"
+        stroke={skinDark}
+        stroke-width="0.55"
+        opacity="0.4"
       />
     {/if}
 
     <!-- Effort Sweat Droplet -->
     {#if pal.sweat}
       <path
-        d={`M ${rig.nose.x + headR - 2} ${rig.nose.y - 7} Q ${rig.nose.x + headR + 1} ${rig.nose.y - 2} ${rig.nose.x + headR - 2} ${rig.nose.y - 1} Q ${rig.nose.x + headR - 5} ${rig.nose.y - 2} ${rig.nose.x + headR - 2} ${rig.nose.y - 7} Z`}
+        d={`M ${cx + headR - 2} ${cy - 7} Q ${cx + headR + 1} ${cy - 2} ${cx + headR - 2} ${cy - 1} Q ${cx + headR - 5} ${cy - 2} ${cx + headR - 2} ${cy - 7} Z`}
         fill="#7dd3fc"
         opacity="0.85"
       />
     {/if}
 
-    <!-- Front Limbs (Near Leg & Near Arm, Tapered Anatomical Silhouettes) -->
-    <path
-      d={limbPath(rig.lHip, rig.lKn, thighR, kneeR)}
-      fill={isUnclothed ? pal.skin : isShorts || isSkirtOrDress ? (pal.bottomShade ?? pal.bottom) : pal.bottom}
-    />
+    <!-- Front Limbs (near leg & near arm) -->
+    <path d={contourLimb(rig.lHip, rig.lKn, thighR, kneeR, 0.12)} fill={nearThighFill} stroke={ink} stroke-width={inkW * 0.55} />
     {#if isShorts}
       {@const lShortMid = lerpPt(rig.lHip, rig.lKn, 0.56)}
-      <path d={limbPath(rig.lHip, lShortMid, thighR + 0.5, kneeR + 0.4)} fill={pal.bottom} />
-      <path d={limbPath(lShortMid, rig.lKn, kneeR + 0.2, kneeR)} fill={pal.skin} />
+      <path d={contourLimb(rig.lHip, lShortMid, thighR + 0.5, kneeR + 0.4, 0.05)} fill={pal.bottom} stroke={ink} stroke-width={inkW * 0.55} />
+      <path d={contourLimb(lShortMid, rig.lKn, kneeR + 0.2, kneeR, 0.04)} fill={pal.skin} />
     {/if}
-    <path d={limbPath(rig.lKn, rig.lAn, kneeR, ankleR)} fill={isUnclothed || isShorts || isSkirtOrDress ? pal.skin : pal.bottom} />
-    {#if !isUnclothed}
-      {#if sStyle === 'boots'}
-        {@const lBootTop = lerpPt(rig.lKn, rig.lAn, 0.74)}
-        <path d={limbPath(lBootTop, rig.lAn, ankleR + 1.2, ankleR + 1.4)} fill={pal.shoes} />
-        <ellipse cx={rig.lAn.x + 3.6} cy={rig.lAn.y + 3} rx="9.2" ry="4.8" fill={pal.shoes} stroke="rgba(15,23,42,0.5)" stroke-width="1" />
-      {:else if sStyle === 'sandals'}
-        <ellipse cx={rig.lAn.x + 3} cy={rig.lAn.y + 3.5} rx="8.6" ry="3.3" fill={pal.shoes} stroke="rgba(15,23,42,0.4)" stroke-width="1" />
-        <ellipse cx={rig.lAn.x + 1.2} cy={rig.lAn.y + 1} rx="4.2" ry="2.3" fill={pal.skin} />
-      {:else}
-        <ellipse cx={rig.lAn.x + 3.5} cy={rig.lAn.y + 3} rx="9" ry="4.6" fill={pal.shoes} stroke="rgba(15,23,42,0.45)" stroke-width="1" />
-      {/if}
-    {:else}
-      <ellipse cx={rig.lAn.x + 2.4} cy={rig.lAn.y + 2.5} rx="7.6" ry="3.6" fill={pal.skin} />
+    <path d={contourLimb(rig.lKn, rig.lAn, kneeR, ankleR, 0.18)} fill={nearShinFill} stroke={ink} stroke-width={inkW * 0.55} />
+    {@render shapes(limbLight(rig.lHip, rig.lKn, thighR, kneeR, R, tone(nearThighFill, 0.68)))}
+    {@render shapes(limbLight(rig.lKn, rig.lAn, kneeR, ankleR, R, tone(nearShinFill, 0.68)))}
+    {#if !isUnclothed && sStyle === 'boots'}
+      {@const lBootTop = lerpPt(rig.lKn, rig.lAn, 0.74)}
+      <path d={contourLimb(lBootTop, rig.lAn, ankleR + 1.2, ankleR + 1.4, 0.02)} fill={pal.shoes} stroke={ink} stroke-width={inkW * 0.7} />
     {/if}
+    {@render shapes(footShapes(rig.lAn, sStyle, dir, pal.shoes, pal.skin, isUnclothed, ink))}
 
-    <path d={limbPath(rig.lSh, rig.lEl, armUpperR, armMidR)} fill={`url(#${skinGradId})`} />
+    <path d={contourLimb(rig.lSh, rig.lEl, armUpperR, armMidR)} fill={`url(#${skinGradId})`} stroke={ink} stroke-width={inkW * 0.5} />
+    {@render shapes(limbLight(rig.lSh, rig.lEl, armUpperR, armMidR, R, skinDark))}
     {#if sleeveRatio > 0}
       {@const lSlEnd = lerpPt(rig.lSh, rig.lEl, Math.min(1, sleeveRatio))}
-      <path d={limbPath(rig.lSh, lSlEnd, armUpperR + 1, armMidR + 0.8)} fill={pal.top} />
-      {#if sleeveRatio > 0.7}
-        {@const lForeEnd = lerpPt(rig.lEl, rig.lWr, 0.72)}
-        <path d={limbPath(rig.lEl, lForeEnd, armMidR + 0.8, armWristR + 0.9)} fill={pal.top} />
+      <path d={contourLimb(rig.lSh, lSlEnd, armUpperR + 1, armMidR + 0.8, 0.08)} fill={pal.top} stroke={ink} stroke-width={inkW * 0.6} />
+      {@render shapes(limbLight(rig.lSh, lSlEnd, armUpperR + 1, armMidR + 0.8, R, tone(pal.top, 0.6)))}
+      {#if sleeveRatio <= 0.7}
+        <path
+          d={`M ${P(limbAt(rig.lSh, lSlEnd, armUpperR + 1, armMidR + 0.8, 1, 1))} L ${P(limbAt(rig.lSh, lSlEnd, armUpperR + 1, armMidR + 0.8, 1, -1))}`}
+          stroke={tone(pal.top, 0.62)}
+          stroke-width="1.1"
+          stroke-linecap="round"
+        />
       {/if}
     {/if}
-    <path d={limbPath(rig.lEl, rig.lWr, armMidR, armWristR)} fill={`url(#${skinGradId})`} />
+    <path d={contourLimb(rig.lEl, rig.lWr, armMidR, armWristR, 0.1)} fill={`url(#${skinGradId})`} stroke={ink} stroke-width={inkW * 0.5} />
+    {@render shapes(limbLight(rig.lEl, rig.lWr, armMidR, armWristR, R, skinDark))}
+    {#if sleeveRatio > 0.7}
+      {@const lForeEnd = lerpPt(rig.lEl, rig.lWr, 0.72)}
+      <path d={contourLimb(rig.lEl, lForeEnd, armMidR + 0.8, armWristR + 0.9, 0.06)} fill={pal.top} stroke={ink} stroke-width={inkW * 0.6} />
+      {@render shapes(limbLight(rig.lEl, lForeEnd, armMidR + 0.8, armWristR + 0.9, R, tone(pal.top, 0.6)))}
+      <path
+        d={`M ${P(limbAt(rig.lEl, lForeEnd, armMidR + 0.8, armWristR + 0.9, 1, 1))} L ${P(limbAt(rig.lEl, lForeEnd, armMidR + 0.8, armWristR + 0.9, 1, -1))}`}
+        stroke={tone(pal.top, 0.62)}
+        stroke-width="1.6"
+        stroke-linecap="round"
+      />
+    {/if}
     {#if pal.bandage}
       <rect
         x={(rig.lSh.x + rig.lEl.x) / 2 - 4}
@@ -979,22 +1232,20 @@
         stroke-width="0.9"
       />
     {/if}
-    <circle
-      cx={rig.lWr.x}
-      cy={rig.lWr.y}
-      r={gloved ? 9 : 4.8 * bScale}
-      fill={gloved ? '#ef4444' : pal.skin}
-      stroke={gloved ? '#fef2f2' : 'rgba(15,23,42,0.35)'}
-      stroke-width="1.2"
-    />
+    {#if gloved}
+      <circle cx={rig.lWr.x} cy={rig.lWr.y} r="9" fill="#ef4444" stroke="#fef2f2" stroke-width="1.2" />
+      <ellipse cx={rig.lWr.x - 2.6} cy={rig.lWr.y - 3.2} rx="3.2" ry="1.9" fill="#ffffff" opacity="0.32" />
+    {:else}
+      {@render shapes(handShape(rig.lWr, rig.lEl, handSize * 1.04, dir, pal.skin, ink))}
+    {/if}
 
     {@render customLayersSlot(pal.customBodyLayers, 'accessory', tg, rig)}
 
     <!-- Optional Subtle Name Badge above actor when multiple actors share the stage -->
     {#if tagLabel}
-      <g transform={`translate(${rig.nose.x} ${Math.max(14, rig.nose.y - headR - 14)})`}>
-        <rect x="-34" y="-8" width="68" height="14" rx="7" fill="rgba(15,23,42,0.78)" stroke="rgba(255,255,255,0.16)" stroke-width="0.8" />
-        <text x="0" y="2" text-anchor="middle" fill="#e2e8f0" font-size="7.5" font-weight="700">{tagLabel.slice(0, 14)}</text>
+      <g transform={`translate(${cx} ${Math.max(14, cy - headR - 14)})`}>
+        <rect x="-34" y="-8" width="68" height="14" rx="7" fill="rgba(18,16,24,0.8)" stroke="rgba(255,255,255,0.16)" stroke-width="0.8" />
+        <text x="0" y="2" text-anchor="middle" fill="#ece6da" font-size="7.5" font-weight="700">{tagLabel.slice(0, 14)}</text>
       </g>
     {/if}
   </g>
@@ -1004,12 +1255,12 @@
   <defs>
     <radialGradient id="{uid}-spot" cx="50%" cy="18%" r="72%">
       <stop offset="0%" stop-color={accent} stop-opacity={propActive ? '0.3' : '0.18'} />
-      <stop offset="68%" stop-color="#131c2e" stop-opacity="0.45" />
-      <stop offset="100%" stop-color="#090e1a" stop-opacity="0.92" />
+      <stop offset="68%" stop-color={gradeHex('#1a1a26', R)} stop-opacity="0.45" />
+      <stop offset="100%" stop-color={gradeHex('#0c0c14', R)} stop-opacity="0.92" />
     </radialGradient>
     <linearGradient id="{uid}-floor" x1="0" y1="164" x2="0" y2={H} gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color={isWarmRoom ? '#3b3026' : isDojo ? '#3b2f24' : '#1e293b'} />
-      <stop offset="100%" stop-color={isWarmRoom ? '#1d1712' : isDojo ? '#1c1611' : '#0b1120'} />
+      <stop offset="0%" stop-color={isWarmRoom ? '#3b3026' : isDojo ? '#3b2f24' : gradeHex('#252735', R)} />
+      <stop offset="100%" stop-color={isWarmRoom ? '#1d1712' : isDojo ? '#1c1611' : gradeHex('#10121a', R)} />
     </linearGradient>
     <linearGradient id="{uid}-skin" x1="60" y1="20" x2="340" y2="200" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color={palette.skin} />

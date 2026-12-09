@@ -14,6 +14,7 @@ import {
   setEditionAddonEnabled,
   unregisterAnatomyExtension,
   unregisterDialogueContextHook,
+  artStylePresets,
   unregisterEditionAddon,
   unregisterRigBodyLayerHook,
 } from '@lifesim/bundled';
@@ -24,6 +25,7 @@ import '@fontsource-variable/literata/opsz.css';
 import '@fontsource-variable/literata/opsz-italic.css';
 import './app.css';
 import { applyDisplay, loadDisplay } from './lib/display';
+import { currentArtStyle, initArtStyle } from './lib/art-style.svelte';
 import { observeControls } from './lib/observer.svelte';
 
 const modApi = {
@@ -43,6 +45,9 @@ const modApi = {
   unregisterRigBodyLayerHook,
   registerDialogueContextHook,
   unregisterDialogueContextHook,
+  // Additive (still MOD_API_VERSION 1): add-ons read the active art style so their layers shade like the rig.
+  currentArtStyle,
+  artStylePresets,
 };
 (globalThis as Record<string, unknown>).__LIFESIM_MOD_API__ = modApi;
 const preloaded = (globalThis as { __LIFESIM_PRELOADED_ADDONS__?: ((api: typeof modApi) => void)[] }).__LIFESIM_PRELOADED_ADDONS__;
@@ -62,5 +67,6 @@ if (import.meta.hot) import.meta.hot.dispose(stopObserving);
 
 // Text size, contrast and motion before the first paint (T-1802).
 applyDisplay(loadDisplay());
+initArtStyle();
 
 export default mount(App, { target });
