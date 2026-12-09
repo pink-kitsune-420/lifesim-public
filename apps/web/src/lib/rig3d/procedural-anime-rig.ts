@@ -388,7 +388,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     facialGroup.add(earGroup);
   }
 
-  // Compute head-bone-local skull bounds & surface samples for collision-free hair fitting
+  // Compute head-bone-local CRANIUM bounds strictly above eyes/nose + nose-free skull samples for collision-free hair fitting
+  const craniumMinY = ev.eyeCenterL.y - headJoint.y + 0.016;
   let minHx = Infinity,
     maxHx = -Infinity;
   let minHz = Infinity,
@@ -403,16 +404,19 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const lz = headPosAttr.getZ(i) - headJoint.z;
     if (ly > maxHy) maxHy = ly;
     if (lz > 0.045 && ly < minChinHy) minChinHy = ly;
-    if (ly > -0.025) {
+    if (ly > craniumMinY) {
       if (lx < minHx) minHx = lx;
       if (lx > maxHx) maxHx = lx;
       if (lz < minHz) minHz = lz;
       if (lz > maxHz) maxHz = lz;
+    }
+    const isNoseCone = ly < craniumMinY && lz > 0.072 && Math.abs(lx) < 0.036;
+    if (ly > -0.015 && !isNoseCone) {
       skullPts.push(lx, ly, lz);
     }
   }
   const headRx = Math.max(0.068, (maxHx - minHx) * 0.5);
-  const headRz = Math.max(0.082, (maxHz - minHz) * 0.5);
+  const headRz = Math.max(0.088, (maxHz - minHz) * 0.5);
   const minBaseY = Number.isFinite(minChinHy) ? minChinHy : -0.055;
   const headH = Math.max(0.18, maxHy - minBaseY);
   const skullCenterZ = (minHz + maxHz) * 0.5;

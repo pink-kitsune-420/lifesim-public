@@ -354,9 +354,9 @@ function paintHairFiberCanvas(
 ) {
   if (withFeatheredTips) ctx.clearRect(0, 0, S, S);
 
-  // Rich vertical root-to-tip gradient
+  // Rich vertical root-to-tip gradient (softened root blends cleanly with hair_cap across crown & forehead)
   const g = ctx.createLinearGradient(0, 0, 0, S);
-  g.addColorStop(0, ramps.hair.deepShade);
+  g.addColorStop(0, mixHex(ramps.hair.midShade, ramps.hair.deepShade, 0.35));
   g.addColorStop(0.24, ramps.hair.midShade);
   g.addColorStop(0.55, ramps.hair.base);
   g.addColorStop(0.84, ramps.hair.sheen);
@@ -490,16 +490,16 @@ export function createFeatheredHairStrandMaterial(
 ): { material: THREE.MeshStandardMaterial; map: THREE.Texture } {
   const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.hair.base, (ctx, S) => {
-    paintHairFiberCanvas(ctx, S, ramps, render, profile, true);
+    paintHairFiberCanvas(ctx, S, ramps, render, profile, false);
   });
   const material = new THREE.MeshStandardMaterial({
     map,
-    alphaTest: 0.38,
+    alphaTest: 0,
     depthWrite: true,
     roughness: clamp(lerp(0.45, 0.24, render.hairSheen), 0.2, 0.62),
     metalness: 0.03,
     envMapIntensity: Math.max(0.16, lighting.envIntensity * 1.5),
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   attachHairHaloAndCelHook(material, ramps, profile, 'strand');
   return { material, map };
