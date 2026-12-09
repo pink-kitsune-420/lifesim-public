@@ -214,6 +214,31 @@
     .studio-stage.mobile-expanded .studio-ai-img {
       max-height: 13.5rem;
     }
+    .studio-stage:not(.mobile-expanded) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 5rem;
+      align-items: center;
+    }
+    .studio-stage:not(.mobile-expanded) .studio-mobile-bar {
+      flex-wrap: wrap;
+      justify-content: flex-start;
+    }
+    .studio-stage:not(.mobile-expanded) .studio-canvas-frame {
+      height: 4.5rem;
+    }
+    .studio-stage:not(.mobile-expanded) .studio-canvas-frame :global(svg) {
+      width: 100%;
+      height: 4.5rem;
+    }
+    .studio-stage.mobile-expanded {
+      max-height: 38dvh;
+      overflow-y: auto;
+    }
+    .studio-stage.mobile-expanded .studio-canvas-frame {
+      flex: none;
+      height: 7rem;
+    }
+    .studio-stage:not(.mobile-expanded) .studio-toolbar,
     .studio-stage:not(.mobile-expanded) .studio-foot-bar,
     .studio-stage:not(.mobile-expanded) .studio-caption {
       display: none;

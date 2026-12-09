@@ -36,6 +36,7 @@ test('World Architect generates packs, Browser is diegetic with world-rule 404s,
 
   // 3. Open Settings -> AI & Mods for Ollama presets; Debug & Cheats / World Forge are hidden by default.
   const aiHub = await openView(page, 'ai');
+  await page.locator('details.mods-fold > summary').click();
   await expect(aiHub).toContainText('Quick provider presets');
   await aiHub.getByRole('button', { name: /Ollama/ }).click();
   await expect(aiHub).toContainText('Local Ollama server');

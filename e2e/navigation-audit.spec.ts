@@ -8,9 +8,8 @@ test('title utilities and settings destinations work without hunting through lon
   await expect(page.getByLabel('Mod pack file')).toBeAttached();
   await tools.getByRole('button', { name: 'Hide mods' }).click();
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
-  const pause = await openView(page, 'settings');
-  const nav = pause.getByRole('navigation', { name: 'Settings sections' });
-  await nav.getByRole('button', { name: /AI & Mods/ }).click();
+  await openView(page, 'settings');
+  const pause = await openView(page, 'ai');
   await expect(pause.getByRole('heading', { name: 'Local AI & Art Setup', exact: true })).toBeVisible();
   await expect(pause.getByRole('button', { name: 'Check the model' })).toBeInViewport();
 });

@@ -52,7 +52,7 @@ test('Cook opens Kitchen with skill-based Fridge Ideas, Hearth & Pan (recipes.lo
   } else {
     await page.getByRole('button', { name: 'All actions…' }).click();
     const actPop = page.locator('[role="dialog"]').last();
-    await actPop.getByRole('button', { name: /Browse shop catalog/ }).click();
+    await actPop.getByRole('button', { name: /Browse shop/ }).click();
   }
 
   const shop = page.locator('[role="dialog"]').last();
@@ -96,6 +96,7 @@ test('Cook opens Kitchen with skill-based Fridge Ideas, Hearth & Pan (recipes.lo
 
   // Inline dirty sink strip appears in Kitchen -> scrub / quick wash clean!
   await expect(kitchen2).toContainText(/dirty dish/);
+  await page.evaluate(() => (window as any).lifesim.session.setMinigameActivityOverride('chores.dishwash', { mode: 'interactive' }));
   await kitchen2.getByRole('button', { name: 'Scrub hands-on' }).click();
   const sinkStage = page.getByRole('dialog', { name: 'Interactive activity stage' });
   await expect(sinkStage).toContainText('Washing 1 Dish');

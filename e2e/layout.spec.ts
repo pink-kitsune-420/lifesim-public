@@ -82,3 +82,67 @@ test('one scene and an action bar, the same at both widths (T-1403)', async ({ p
   await openAct(page);
   await shot(page, 'm14-act');
 });
+
+function clippedControls() {
+  const issues = new Set<string>();
+  const modal = Array.from(document.querySelectorAll('dialog[open], [role="dialog"]'))
+    .filter((e) => e.checkVisibility())
+    .at(-1);
+  for (const element of Array.from((modal ?? document).querySelectorAll('button,input:not([type=hidden]),select,textarea'))) {
+    if (!element.checkVisibility() || element.closest('[inert],[aria-hidden=true],.visually-hidden,.sr-only')) continue;
+    const r = element.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    for (const axis of ['x', 'y']) {
+      for (let ancestor = element.parentElement; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+        const style = getComputedStyle(ancestor),
+          overflow = axis === 'x' ? style.overflowX : style.overflowY;
+        if (overflow === 'auto' || overflow === 'scroll') break;
+        if (overflow !== 'hidden' && overflow !== 'clip') continue;
+        const bounds = ancestor.getBoundingClientRect();
+        const outside =
+          axis === 'x' ? r.left < bounds.left - 2 || r.right > bounds.right + 2 : r.top < bounds.top - 2 || r.bottom > bounds.bottom + 2;
+        if (outside) {
+          issues.add(
+            (element.textContent?.trim() || element.getAttribute('aria-label') || element.tagName).slice(0, 44) +
+              ' (' +
+              axis +
+              ', ' +
+              ancestor.className +
+              ')',
+          );
+          break;
+        }
+      }
+    }
+  }
+  return [...issues];
+}
+
+test('controls on the title, wizard and workspace fit their clipping containers', async ({ page }, info) => {
+  const sizes =
+    info.project.name === 'desktop'
+      ? [
+          [1680, 960],
+          [1280, 800],
+        ]
+      : [[390, 844]];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.goto('/');
+    const verify = async (name: string) => {
+      expect(await overflow(page), name).toBe(0);
+      expect(await page.evaluate(clippedControls), name).toEqual([]);
+    };
+    await page.getByRole('button', { name: 'Character Wizard', exact: true }).waitFor();
+    await verify('title');
+    await page.getByRole('button', { name: 'Character Wizard', exact: true }).click();
+    await page.getByRole('button', { name: '4. Background & Health' }).click();
+    await verify('wizard');
+    await page.getByRole('button', { name: '5. Review & Start' }).click();
+    await page.getByRole('button', { name: 'Start life', exact: true }).click();
+    await page.locator('[data-hub-btn="settings"]').waitFor();
+    await verify('play');
+    await page.locator('[data-hub-btn="settings"]').click();
+    await verify('settings');
+  }
+});

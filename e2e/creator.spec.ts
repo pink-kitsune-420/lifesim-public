@@ -11,6 +11,7 @@ test('the character creator: a bookkeeper with red hair', async ({ page }) => {
     });
   });
   await page.reload();
+  await page.getByRole('button', { name: 'Quick edit' }).click();
   await page.getByLabel('Name').fill('Robin');
   await page.getByLabel('Hair').selectOption('long-red');
   const traits = page.getByRole('group', { name: /Personality/ });

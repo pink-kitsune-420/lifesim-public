@@ -19,6 +19,7 @@ test('slots, copies, download and import', async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 
+  await page.getByRole('button', { name: 'Quick edit' }).click();
   await page.getByLabel('Name').fill('Kim');
   await page.getByRole('button', { name: 'Start a new life' }).click();
   await openView(page, 'settings');

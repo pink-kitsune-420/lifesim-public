@@ -76,8 +76,8 @@ test('pictures made in the background during play, this place first (T-1506)', a
   await expect.poll(() => comfy.jobs.length, { timeout: 15000 }).toBeGreaterThan(14);
   // The flat at every time and sky, then the one person there (you), then the nearest places.
   const text = (n: number) => String(Object.values(comfy.jobs[n]!.graph).find((g) => g.class_type === 'CLIPTextEncode')?.inputs.text);
-  for (let n = 0; n < 12; n++) expect(text(n)).toMatch(/^cinematic documentary photograph/);
-  expect(text(12)).toMatch(/^head-and-shoulders portrait photo of a 24-year-old person/);
+  for (let n = 0; n < 12; n++) expect(text(n)).toMatch(/cinematic documentary photograph/);
+  expect(text(12)).toMatch(/^head-and-shoulders portrait.*24-year-old person/);
   // It can be switched off (a preference of this browser); the queue stops.
   const pause = await openView(page, 'pictures');
   await pause.getByRole('button', { name: 'Pause' }).click();

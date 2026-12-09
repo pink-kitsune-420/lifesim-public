@@ -8,16 +8,16 @@ test('Character Wizard creates a customized sandbox character, Storefront buys e
 
   await wiz.getByRole('button', { name: /Café Regular/ }).click();
   await wiz.getByLabel('Name').fill('Rowan');
-  await wiz.getByRole('button', { name: 'Next', exact: true }).click();
+  await wiz.getByRole('button', { name: '4. Background & Health', exact: true }).click();
 
   await wiz.getByLabel(/Sandbox mode/).check();
   await wiz.getByLabel(/Starting cash/).fill('1500');
   await expect(wiz).toContainText('Core attributes');
   await wiz.getByRole('button', { name: 'Raise Creativity' }).click();
-  await wiz.getByRole('button', { name: 'Next', exact: true }).click();
+  await wiz.getByRole('button', { name: '3. Face, Hair & Outfit', exact: true }).click();
 
   await wiz.getByLabel(/Appearance note/).fill('Wears a faded olive canvas jacket');
-  await wiz.getByRole('button', { name: 'Next', exact: true }).click();
+  await wiz.getByRole('button', { name: '5. Review & Start', exact: true }).click();
 
   await expect(wiz).toContainText('Rowan');
   await expect(wiz).toContainText('Sandbox');
@@ -67,7 +67,7 @@ test('Character Wizard creates a customized sandbox character, Storefront buys e
   } else {
     await page.getByRole('button', { name: /All actions/ }).click();
     await page.locator('[role="dialog"] button[data-branch-label="Shop"]').click();
-    await page.getByRole('button', { name: /Browse shop catalog/i }).click();
+    await page.getByRole('button', { name: /Browse shop/i }).click();
   }
   const shop = page.getByRole('dialog', { name: /Gear & Electronics/i });
   await expect(shop).toBeVisible();

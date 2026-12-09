@@ -28,6 +28,7 @@ for (const pinned of [false, true])
     await expect(page.getByRole('heading', { name: 'Linden City' })).toBeVisible();
     await shot(page, '01-title');
 
+    await page.getByRole('button', { name: 'Quick edit' }).click();
     await page.getByLabel('Name').fill('Robin');
     await page.getByRole('button', { name: 'Start a new life' }).click();
     await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
@@ -99,6 +100,7 @@ for (const pinned of [false, true])
     const settings = await openView(page, 'settings');
     await expect(settings.getByRole('heading', { name: 'General & Display' })).toBeVisible();
     const aiMods = await openView(page, 'ai');
+    await aiMods.locator('details.mods-fold > summary').click();
     await expect(aiMods.getByLabel('Climate')).toBeVisible();
     await shot(page, '06-game');
 

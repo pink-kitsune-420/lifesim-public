@@ -2183,6 +2183,21 @@
       overflow-y: visible;
     }
   }
+  @media (max-width: 820px) and (min-height: 660px) {
+    .wiz-studio-shell {
+      overflow: hidden;
+    }
+    .studio-controls {
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .wiz-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+    }
+  }
   @media (max-width: 640px) {
     .wizard-backdrop {
       padding: 0;

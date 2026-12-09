@@ -58,7 +58,8 @@ test('Talk opens the chosen resident directly from the scene and the People menu
   const state = () =>
     page.evaluate(() => {
       const g = (window as any).lifesim.session.game;
-      return [g.world.time, g.stat('player', 'money'), g.log.length];
+      // Approaching the resident can reposition the player inside the same room.
+      return [g.world.time, g.stat('player', 'money'), g.player.location, g.log.filter((e: { type: string }) => e.type !== 'room.enter').length];
     });
   const before = await state();
   await inspect.click();
@@ -75,7 +76,7 @@ test('Talk opens the chosen resident directly from the scene and the People menu
   await expect(talk).toBeFocused();
   await page.getByRole('button', { name: 'All actions…', exact: true }).click();
   const menu = page.locator('.pop');
-  await menu.getByRole('button', { name: /^People/ }).click();
+  await menu.locator('button[data-branch-label=People]').click();
   const inspectOther = menu.getByRole('button', { name: /^Inspect .*flour-dusted apron/i });
   const beforeMenu = await state();
   await inspectOther.click();

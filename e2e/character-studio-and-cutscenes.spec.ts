@@ -23,6 +23,8 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await expect(wiz).toContainText(/\d+ cm/);
   await wiz.getByRole('button', { name: /Fine-tune all 11 proportions/ }).click();
   await expect(wiz.getByText('Shoulder Width')).toBeVisible();
+  const expand = wiz.getByRole('button', { name: /Expand Preview/ });
+  if (await expand.isVisible()) await expand.click();
   await wiz.getByRole('button', { name: 'Lower' }).click();
 
   // Registering an external 18+ EditionAddon surfaces an explicit 18+ confirmation gate and cleanly toggles Figure mode & labels

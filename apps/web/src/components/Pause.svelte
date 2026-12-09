@@ -381,7 +381,14 @@
         {/if}
 
         {#if at === 'me'}
-          <section class="you" aria-label="You"><You /></section>
+          <section class="you" aria-label="You">
+            <nav class="life-sub-tabs" aria-label="Your life">
+              {#each lifeSubItems as sub (sub.id)}
+                <button type="button" data-profile-section={sub.id} onclick={(e) => goSection(sub.id, e.currentTarget)}>{sub.label}</button>
+              {/each}
+            </nav>
+            <You />
+          </section>
         {:else if at === 'health'}
           <section aria-label="Health, Nutrition and Hormones"><HealthDashboard /></section>
         {:else if at === 'train'}

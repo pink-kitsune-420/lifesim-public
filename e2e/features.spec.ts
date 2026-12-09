@@ -13,7 +13,7 @@ const settingsButton: Step = (p) => p.locator('[data-hub-btn="settings"]');
 const sectionBtn =
   (id: string): Step =>
   (p) =>
-    p.locator(`[data-rail-section="${id}"]:visible, .mobile-tabs [data-section="${id}"]:visible`).first();
+    p.locator(`[data-profile-section="${id}"]:visible, [data-rail-section="${id}"]:visible, .mobile-tabs [data-section="${id}"]:visible`).first();
 const deviceApp =
   (id: string): Step =>
   (p) =>
@@ -22,7 +22,7 @@ const act: Step = (p) => p.getByRole('button', { name: 'All actions…', exact: 
 const branch =
   (label: string): Step =>
   (p) =>
-    p.getByRole('dialog', { name: 'What do you do?' }).getByRole('button', { name: new RegExp(`^${label}(?: |$)`) });
+    p.getByRole('dialog', { name: 'What do you do?' }).locator(`button[data-branch-label="${label}"]`);
 const pause: Step = (p) => p.getByRole('dialog', { name: /, paused$/ });
 const phone: Step = (p) => p.locator('dialog.device-backdrop');
 const actPop: Step = (p) => p.getByRole('dialog', { name: 'What do you do?' });

@@ -173,6 +173,11 @@ export async function openView(page: Page, section: string) {
       await hubTab.click();
     }
   }
+  if (['goals', 'jobs', 'money', 'people'].includes(section)) {
+    await pause.locator('[data-rail-section="life"]:visible, [data-section="life"]:visible').first().click();
+    await pause.locator(`[data-life-tab="${section}"]:visible`).click();
+    return pause;
+  }
   const railTarget = pause.locator(`.hub-rail [data-rail-section="${section}"]`);
   if (await railTarget.isVisible()) {
     await railTarget.click();
@@ -232,7 +237,7 @@ export async function actPath(page: Page, ...labels: string[]) {
         .click();
     } else {
       await pop
-        .locator('button.branch')
+        .locator('button.branch,button[data-branch-label]')
         .and(pop.getByRole('button', { name: new RegExp(`^${esc(label)}(?: \\(\\d+\\))?(?: |$)`) }))
         .first()
         .click();

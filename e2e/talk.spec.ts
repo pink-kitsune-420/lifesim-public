@@ -158,7 +158,10 @@ test('no silent waits: with a 10 s model, a line within 4 s, never swapped after
       suggest_as: ['chat', 'ask', 'chat'],
     });
   await page.goto('/');
-  await page.evaluate(() => localStorage.clear());
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('lifesim.settings.v1', JSON.stringify({ ai: { timeout: 3 } }));
+  });
   await page.reload();
   await page.getByRole('button', { name: 'Start a new life' }).click();
   await page.evaluate(() => {

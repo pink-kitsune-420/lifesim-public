@@ -21,6 +21,12 @@ async function settle(page: Page) {
       const g = (globalThis as unknown as { lifesim: { session: { game: G } } }).lifesim.session.game;
       return !g.pending && !g.options().some((o) => o.auto && o.enabled);
     });
+    const cutscene = page.getByRole('dialog', { name: 'Cutscene Player' });
+    if (await cutscene.isVisible()) {
+      await cutscene.press('Escape');
+      await expect(cutscene).toHaveCount(0);
+      continue;
+    }
     const stage = page.getByRole('dialog', { name: 'Interactive activity stage' });
     if (await stage.isVisible()) {
       await stage.getByRole('button', { name: 'Auto-Complete', exact: true }).click();
@@ -53,6 +59,7 @@ test('a first day, title to the next morning, through the new screen only (M14)'
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await page.getByRole('button', { name: 'Quick edit' }).click();
   await page.getByLabel('Name').fill('Robin');
   await page.getByRole('button', { name: 'Start a new life' }).click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();

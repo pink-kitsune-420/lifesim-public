@@ -33,7 +33,7 @@ test('AI & Art Setup Wizard, visual websites with hero banners/thumbnails, and P
 
   // 3. Open Settings -> Pictures & Assets generator -> browse Items & Gear and Web Banners.
   const pause = await openView(page, 'pictures');
-  await expect(pause.getByRole('tab', { name: /Items & Gear/ })).toBeVisible();
+  await pause.getByRole('tab', { name: 'Items & Life' }).click();
   await pause.getByRole('tab', { name: /Items & Gear/ }).click();
   await expect(pause.locator('.grid .tile img').first()).toBeVisible();
 

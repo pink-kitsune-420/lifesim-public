@@ -10,6 +10,7 @@ import {
 } from '@lifesim/engine';
 import {
   currentRoomOf,
+  microNeedsOf,
   currentSpotOf,
   resolveActionCategoryOrder,
   resolveActionLaunchers,
@@ -119,11 +120,10 @@ export function actionView(g: Game, pins: string[], placement: 'dock' | 'scene',
   const funLow = fun < 38;
   const socialLow = social < 35;
 
-  const micro = (g.player.flags.microNeeds as Record<string, number> | undefined) ?? {};
-  const mind = (g.player.flags.mindWellbeing as Record<string, number> | undefined) ?? {};
-  const sensoryHigh = (micro['sensory-load'] ?? mind.sensoryLoad ?? 0) >= 65;
-  const spoonsLow = (micro['executive-spoons'] ?? mind.executiveSpoons ?? 100) <= 35;
-  const batteryLow = (micro['social-battery'] ?? mind.socialBattery ?? 100) <= 35;
+  const micro = microNeedsOf(g, g.player.id);
+  const sensoryHigh = (micro['sensory-load'] ?? 100) <= 35;
+  const spoonsLow = (micro['executive-spoons'] ?? 100) <= 35;
+  const batteryLow = (micro['social-battery'] ?? 100) <= 35;
 
   // Venue closing-soon urgency (within 90 min of closing)
   let venueClosingSoon = false;
@@ -167,12 +167,12 @@ export function actionView(g: Game, pins: string[], placement: 'dock' | 'scene',
       score += 38;
       if (activeSpot && spotIdForOption(place, activeRoom.id, option) === activeSpot.id) score += 45;
     }
-    if (option.category === 'Order' && foodUrgent) score += 42;
+    if (option.category === 'Order') score += (place?.tags.includes('cafe') ? 46 : 0) + (foodUrgent ? 42 : 0);
     if (option.category === 'Needs') {
       if (foodUrgent || energyUrgent || hygieneUrgent) score += 36;
     }
     if (option.category === 'Shop' && venueClosingSoon) score += 40;
-    if (option.category === 'Work' && (option.urgency ?? 0) > 0) score += 48;
+    if (option.category === 'Work' && (option.urgency ?? 0) >= MENU_URGENT) score += 48;
     if ((option.category === 'Health' || option.category === 'Leisure') && (sensoryHigh || spoonsLow)) score += 28;
     if (option.category === 'Leisure' && funLow) score += 24;
     if (option.category === 'Social' && socialLow && !batteryLow) score += 20;

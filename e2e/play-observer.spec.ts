@@ -20,6 +20,7 @@ test('a local playtest records roleplay inputs, world events and model replies o
     });
   const initial = await game();
   await openView(page, 'ai');
+  await page.locator('details.mods-fold > summary').click();
   const secret = page.getByLabel('API key', { exact: true });
   await secret.fill('observer-test-private-setting');
   await secret.fill('');

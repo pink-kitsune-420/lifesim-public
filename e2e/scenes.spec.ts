@@ -5,7 +5,7 @@ import { expect, goTo, openView, test } from './fixtures';
 // T-806: scene pictures from a (fake) ComfyUI in the world's art style, kept with the saves, and the picture menu.
 const picture = (page: Page) => page.getByRole('img', { name: /^Picture of / });
 const menu = async (page: Page, item: string | RegExp) => {
-  await page.getByRole('button', { name: 'Picture ⋯' }).click();
+  await page.getByRole('button', { name: /^(Picture ⋯|Scene art & picture menu)$/ }).click();
   await page.getByRole('menuitem', { name: item }).click();
 };
 
@@ -36,7 +36,7 @@ test('a picture of each place in the art bible style, kept with the saves; draw 
   expect(comfy.jobs).toHaveLength(2);
 
   // Your own picture, for every time of day, until you go back.
-  await page.getByRole('button', { name: 'Picture ⋯' }).click();
+  await page.getByRole('button', { name: /^(Picture ⋯|Scene art & picture menu)$/ }).click();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('menuitem', { name: 'Use my own picture…' }).click();
   await (await chooser).setFiles({ name: 'my-flat.png', mimeType: 'image/png', buffer: PNG });
@@ -52,6 +52,7 @@ test('a picture of each place in the art bible style, kept with the saves; draw 
 
   // The AI & Mods tab says where pictures come from and which art bible is used.
   await openView(page, 'ai');
+  await page.locator('details.mods-fold > summary').click();
   await expect(page.getByText('Art bible: Linden City’s.')).toBeVisible();
   await expect(page.getByText(/From ComfyUI at http:\/\/127\.0\.0\.1:8188, with fake-xl\.safetensors\./)).toBeVisible();
 });
@@ -77,7 +78,7 @@ test("copying a picture's style, and preparing every place in the background", a
   const before = comfy.jobs.length;
   await menu(page, 'Prepare pictures of every place');
   await expect.poll(() => comfy.jobs.length).toBeGreaterThan(before + 5);
-  await page.getByRole('button', { name: 'Picture ⋯' }).click();
+  await page.getByRole('button', { name: /^(Picture ⋯|Scene art & picture menu)$/ }).click();
   const stop = page.getByRole('menuitem', { name: /Stop preparing/ });
   if (await stop.isVisible()) await stop.click();
   else await page.keyboard.press('Escape');
