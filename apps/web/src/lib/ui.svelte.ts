@@ -51,7 +51,7 @@ export interface Anchor {
   right: number;
 }
 
-export type PicturesTabKind = 'place' | 'room' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose';
+export type PicturesTabKind = 'place' | 'room' | 'map' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose';
 
 export type ActivityStage =
   | { kind: 'workout'; returnToPop?: PopKind }

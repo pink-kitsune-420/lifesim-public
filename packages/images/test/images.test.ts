@@ -61,6 +61,27 @@ describe('ComfyUI with a style reference (the art bible)', () => {
     expect(g.sample!.inputs.model).toEqual(['ckpt', 0]);
   });
 
+  it('uses VAEEncode img2img and optional ControlNet when an init layout image is supplied', async () => {
+    const server = fakeComfy();
+    const src = new ComfySource({
+      endpoint: 'http://pc:8188',
+      checkpoint: 'm.safetensors',
+      steps: 8,
+      controlNetMapModel: 'control_canny.safetensors',
+      fetch: server.f,
+      pollMs: 1,
+    });
+    await src.draw(req('map', { width: 896, height: 512, init: { image: PNG, denoise: 0.52 } }), new AbortController().signal);
+    const graph = JSON.parse(server.calls.find((c) => c.url.endsWith('/prompt'))!.body as string).prompt;
+    expect(graph.initImage.class_type).toBe('LoadImage');
+    expect(graph.initEncode.class_type).toBe('VAEEncode');
+    expect(graph.size).toBeUndefined();
+    expect(graph.sample.inputs.latent_image).toEqual(['initEncode', 0]);
+    expect(graph.sample.inputs.denoise).toBe(0.52);
+    expect(graph.mapControlNet.inputs.control_net_name).toBe('control_canny.safetensors');
+    expect(graph.mapApply.inputs.strength).toBe(0.75);
+  });
+
   it('a job ComfyUI reports as failed is an error, not a wait until the timeout', async () => {
     const f = (async (url: string) =>
       url.endsWith('/prompt') ? Response.json({ prompt_id: 'j' }) : Response.json({ j: { status: { status_str: 'error' } } })) as typeof fetch;
@@ -142,6 +163,20 @@ describe('the sdapi picture API (KoboldCpp, Forge, A1111)', () => {
       height: 576,
     });
     expect((src as ImageSource).styles).toBeFalsy();
+  });
+
+  it('dispatches /sdapi/v1/img2img with init_images and denoising_strength when req.init is set', async () => {
+    const sent: { url: string; body: Record<string, unknown> }[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      sent.push({ url, body: JSON.parse(String(init!.body)) });
+      return Response.json({ images: [btoa('map!')] });
+    }) as typeof fetch;
+    const src = new SdApiSource({ endpoint: 'http://127.0.0.1:5001/', steps: 8, cfg: 5, sampler: 'Euler a', fetch: f });
+    await src.draw(req('m', { init: { image: PNG, denoise: 0.5 } }), new AbortController().signal);
+    expect(sent[0]!.url).toBe('http://127.0.0.1:5001/sdapi/v1/img2img');
+    expect(sent[0]!.body.denoising_strength).toBe(0.5);
+    expect(Array.isArray(sent[0]!.body.init_images)).toBe(true);
+    expect((sent[0]!.body.init_images as string[])[0]).toBe(PNG.replace(/^data:[^,]+,/, ''));
   });
 
   it('a refusal or an empty answer is an error', async () => {

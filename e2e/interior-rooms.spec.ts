@@ -23,12 +23,15 @@ test('Interior Room Switcher updates room backdrops live and Pictures & Assets l
   }
   const cafeFloorplan = page.getByRole('group', { name: 'Interior 2D floorplan' });
   await expect(cafeFloorplan).toBeVisible();
-  // On desktop sidebar (or when Town Map toggle is shown), switching between Floorplan & Town Map previews town pins
+  await expect(page.locator('.fp-posture')).toContainText('Standing');
+  await expect(page.locator('.fp-posture')).toContainText('Café Entrance');
+  // On desktop sidebar (or when Town Map toggle is shown), switching between Floorplan & Town Map previews town pins without hidden ghost entries
   const townToggle = page.getByRole('button', { name: 'Town Map', exact: true });
   if (await townToggle.isVisible()) {
     await townToggle.click();
     const townMap = page.getByRole('group', { name: 'Town exterior map' });
     await expect(townMap).toBeVisible();
+    await expect(townMap).not.toContainText('Homes in');
     await townMap.getByRole('button', { name: /Corner Market/ }).click();
     await expect(page.locator('.ext-footer')).toContainText('Corner Market');
     await page.getByRole('button', { name: 'Floorplan', exact: true }).click();
@@ -116,4 +119,7 @@ test('Interior Room Switcher updates room backdrops live and Pictures & Assets l
   await expect(pause.getByRole('tab', { name: /Interior Rooms/ })).toHaveAttribute('aria-selected', 'true');
   await expect(pause).toContainText('Your flat — Kitchen');
   await expect(pause).toContainText('Bean & Bloom — Back Courtyard');
+  await pause.getByRole('tab', { name: /^Maps/ }).click();
+  await expect(pause).toContainText('Linden City — Town Map');
+  await expect(pause).toContainText('Your flat — Floorplan Map');
 });

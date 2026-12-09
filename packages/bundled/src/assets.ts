@@ -2,7 +2,7 @@
 // Works offline immediately with 100% MIT procedural SVGs and upgrades seamlessly when the player connects a
 // local/cloud image model or imports an .art-pack.json.
 
-import type { Content, EquipmentDef, Game, GarmentDef, Id, RoomDef, WebSiteDef } from '@lifesim/engine';
+import type { Content, EquipmentDef, Game, GarmentDef, Id, Place, RoomDef, WebSiteDef } from '@lifesim/engine';
 import {
   ComfySource,
   hash32,
@@ -14,12 +14,21 @@ import {
   type ImageRequest,
   type ImageSource,
 } from '@lifesim/images';
-import { bodySchemasRegistry, exerciseTreesRegistry, recipesOf, roomsOfPlace, skillTreesRegistry } from '@lifesim/mod-core-life';
-import type { FurnitureDef } from '@lifesim/mod-home';
+import {
+  bodySchemasRegistry,
+  exerciseTreesRegistry,
+  floorplanOfPlace,
+  recipesOf,
+  roomsOfPlace,
+  skillTreesRegistry,
+  type FloorplanLayout,
+} from '@lifesim/mod-core-life';
+import type { FurnitureDef, PlacedFurnitureView } from '@lifesim/mod-home';
 import { allWebsitesOf } from '@lifesim/mod-phone';
 import { indoorPainting, type Band, type Sky } from '@lifesim/mod-scenes';
 import type { VehicleDef } from '@lifesim/mod-transport';
 import { exportPack, importPack, readPack, type ArtEntry, type ArtPack } from './art';
+import { buildTownMapLayout, rasterizeSvgToPng, renderExteriorTownSvg, renderInteriorFloorplanSvg, svgMarkupToDataUrl } from './map-svg';
 import { BUILTIN_POSES, openPoseSvgDataUrl, POSE_CATALOG, renderOpenPosePng, type PoseId } from './pose-rig';
 import { bodyDiagramSvg, itemArtSvg, recipeDishSvg, skillEmblemSvg, stationBackdropSvg, websiteBannerSvg, type ItemArtInput } from './procedural-art';
 import { worldRulesOf } from './world-web';
@@ -39,6 +48,9 @@ export const stationSubjectKey = (stationId: string) => `asset:station:${station
 export const bodySubjectKey = (schemaId: string, side: 'front' | 'back') => `asset:body:${schemaId}:${side}`;
 export const skillSubjectKey = (skillTreeId: string) => `asset:skill:${skillTreeId}`;
 export const poseSubjectKey = (poseId: string) => `asset:pose:${poseId}`;
+export const interiorMapSubjectKey = (placeId: string) => `asset:map:interior:${placeId}`;
+export const townMapSubjectKey = (worldId: string) => `asset:map:town:${worldId}`;
+const NEGATIVE_MAP = 'text, labels, words, letters, watermark, signature, blurry, 3d perspective, isometric, characters, people';
 
 export const MINIGAME_STATIONS: readonly { id: string; label: string; promptDesc: string }[] = [
   {
@@ -338,6 +350,50 @@ export function buildAssetCatalog(game: Game, styleOverride = ''): ArtEntry[] {
     });
   }
 
+  // Illustrated Maps (World Town Map + Interior Floorplan Maps for SVG -> AI img2img painting)
+  const townLayout = buildTownMapLayout(game.world, game.player.location);
+  const townMapKey = townMapSubjectKey(townLayout.worldId);
+  const districtNames = townLayout.districts.map((d) => d.name).join(', ');
+  out.push({
+    key: townMapKey,
+    by: 'bundled.assets',
+    kind: 'map',
+    subject: `town:${townLayout.worldId}`,
+    label: `${rules.worldName} — Town Map`,
+    note: townLayout.biome === 'harbour-town' ? 'Coastal Town Cartography' : 'City Cartography',
+    request: {
+      key: townMapKey,
+      prompt: `top-down overhead 2D illustrated town cartography map of ${rules.worldName} featuring ${districtNames}, hand-painted cozy RPG town map matching layout geometry, clean rooftops, roads, and water, ${styleLine}, no text, no labels`,
+      negative: NEGATIVE_MAP,
+      seed: hash32(`map|town|${townLayout.worldId}`),
+      width: 896,
+      height: 512,
+    },
+  });
+
+  for (const place of visiblePlaces) {
+    const fp = floorplanOfPlace(place);
+    if (!fp) continue;
+    const key = interiorMapSubjectKey(place.id);
+    const roomNames = fp.rooms.map((r) => r.room.name).join(', ');
+    out.push({
+      key,
+      by: 'bundled.assets',
+      kind: 'map',
+      subject: `interior:${place.id}`,
+      label: `${place.name} — Floorplan Map`,
+      note: `${fp.rooms.length} rooms`,
+      request: {
+        key,
+        prompt: `strictly orthogonal top-down 2D architectural floorplan map of ${place.name} (${place.kind}) showing ${roomNames}, cozy hand-painted game interior blueprint matching wall and furniture layout, warm lighting, ${styleLine}, no text, no people`,
+        negative: NEGATIVE_MAP,
+        seed: hash32(`map|interior|${place.id}`),
+        width: 1024,
+        height: 384,
+      },
+    });
+  }
+
   return out;
 }
 
@@ -401,6 +457,34 @@ export function resolveSkillAsset(id: string, label: string, accent?: string): {
   return { url: skillEmblemSvg(id, label, accent), generated: false, key };
 }
 
+/** Resolve an AI-generated or procedural SVG architectural interior floorplan map. */
+export function resolveInteriorMapAsset(
+  place: Place,
+  layout: FloorplanLayout,
+  opts: { activeRoomId?: string; placedFurniture?: PlacedFurnitureView[] } = {},
+): { url: string; generated: boolean; key: string; svgUrl: string } {
+  const key = interiorMapSubjectKey(place.id);
+  const svgUrl = svgMarkupToDataUrl(
+    renderInteriorFloorplanSvg(place, layout, {
+      activeRoomId: opts.activeRoomId,
+      placedFurniture: opts.placedFurniture,
+    }),
+  );
+  const stored = assetStore.get(key);
+  if (stored) return { url: stored, generated: true, key, svgUrl };
+  return { url: svgUrl, generated: false, key, svgUrl };
+}
+
+/** Resolve an AI-generated or procedural SVG cartographic Town Map. */
+export function resolveTownMapAsset(game: Game): { url: string; generated: boolean; key: string; svgUrl: string } {
+  const layout = buildTownMapLayout(game.world, game.player.location);
+  const key = townMapSubjectKey(layout.worldId);
+  const svgUrl = svgMarkupToDataUrl(renderExteriorTownSvg(layout));
+  const stored = assetStore.get(key);
+  if (stored) return { url: stored, generated: true, key, svgUrl };
+  return { url: svgUrl, generated: false, key, svgUrl };
+}
+
 /** Resolve an AI-generated character pose keyframe; falls back to its OpenPose skeleton template URL. */
 export function resolvePoseAsset(poseId: string, poseKey?: PoseId): { url: string; generated: boolean; key: string; templateUrl: string } {
   const catalogEntry = POSE_CATALOG.find((p) => p.id === poseId || p.poseKey === poseId);
@@ -457,16 +541,33 @@ export async function generateSingleAsset(
     );
   const baseReq = entry.request as ImageRequest;
   let poseRef = baseReq.pose;
+  let initRef = baseReq.init;
   if (entry.kind === 'pose') {
     const poseEntry = POSE_CATALOG.find((p) => p.id === entry.subject);
     if (poseEntry) {
       const png = await renderOpenPosePng(BUILTIN_POSES[poseEntry.poseKey], baseReq.width, baseReq.height);
       poseRef = { ...(baseReq.pose ?? {}), image: png };
     }
+  } else if (entry.kind === 'map') {
+    let svg: string | null = null;
+    if (entry.subject.startsWith('town:')) {
+      const townLayout = buildTownMapLayout(game.world, game.player.location);
+      svg = renderExteriorTownSvg(townLayout, { structureOnly: true });
+    } else if (entry.subject.startsWith('interior:')) {
+      const placeId = entry.subject.slice('interior:'.length);
+      const place = game.world.places[placeId];
+      const fp = floorplanOfPlace(place);
+      if (place && fp) svg = renderInteriorFloorplanSvg(place, fp, { structureOnly: true });
+    }
+    if (svg) {
+      const png = await rasterizeSvgToPng(svg, baseReq.width, baseReq.height);
+      initRef = { ...(baseReq.init ?? {}), image: png, denoise: baseReq.init?.denoise ?? 0.52 };
+    }
   }
   const req: ImageRequest = {
     ...baseReq,
     ...(poseRef ? { pose: poseRef } : {}),
+    ...(initRef ? { init: initRef } : {}),
     prompt: options.styleOverride?.trim() ? `${baseReq.prompt}, ${options.styleOverride.trim()}` : baseReq.prompt,
     seed: options.redoSeed ?? baseReq.seed,
   };
@@ -518,7 +619,8 @@ export async function importUnifiedArtPack(game: Game, raw: unknown): Promise<{ 
           key.startsWith('asset:station:') ||
           key.startsWith('asset:body:') ||
           key.startsWith('asset:skill:') ||
-          key.startsWith('asset:pose:')) &&
+          key.startsWith('asset:pose:') ||
+          key.startsWith('asset:map:')) &&
         typeof val === 'string' &&
         val.startsWith('data:image/')
       ) {

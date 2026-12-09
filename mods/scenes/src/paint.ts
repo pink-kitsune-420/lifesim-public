@@ -230,6 +230,53 @@ export function indoorPainting(kind: string, band: Band, sky: Sky): string {
       '<rect x="24" y="22" width="148" height="46" rx="2" fill="#2d3430" stroke="#7a5b3e" stroke-width="2.5"/><path d="M38 36h84M38 48h64" stroke="#e4dcc8" stroke-width="2"/>' +
       '<rect x="20" y="84" width="280" height="44" fill="#5b3d29"/><rect x="16" y="80" width="288" height="7" rx="2" fill="#a8764c"/>' +
       '<path d="M138 80V60M156 80V58M174 80V60" stroke="#e4b75d" stroke-width="4" stroke-linecap="round"/><rect x="220" y="64" width="11" height="16" rx="2" fill="#e5b85c"/><rect x="238" y="64" width="11" height="16" rx="2" fill="#d99b43"/>',
+    laundry:
+      '<g fill="#d9e4ea" stroke="#708491" stroke-width="2"><rect x="22" y="54" width="52" height="66" rx="4"/><rect x="80" y="54" width="52" height="66" rx="4"/><rect x="138" y="54" width="52" height="66" rx="4"/></g>' +
+      '<g fill="#354957" stroke="#99b4c4" stroke-width="2.5"><circle cx="48" cy="88" r="14"/><circle cx="106" cy="88" r="14"/><circle cx="164" cy="88" r="14"/></g>' +
+      '<rect x="210" y="76" width="90" height="10" rx="2" fill="#9c754d"/><rect x="218" y="86" width="8" height="34" fill="#684e34"/><rect x="284" y="86" width="8" height="34" fill="#684e34"/>',
+    fitting:
+      '<rect x="190" y="24" width="92" height="96" rx="4" fill="#d7e6ed" stroke="#f0d9b5" stroke-width="3"/>' +
+      '<path d="M24 22h82v98H24z" fill="#7c4f58"/><path stroke="#57343b" stroke-width="2" d="M40 22v98M58 22v98M78 22v98M94 22v98"/>' +
+      '<rect x="122" y="92" width="54" height="14" rx="4" fill="#6a526e"/>',
+    showroom:
+      '<rect x="28" y="74" width="110" height="40" rx="6" fill="#4f6b78"/><rect x="164" y="86" width="56" height="9" rx="2" fill="#8f6b47"/>' +
+      '<rect x="234" y="42" width="60" height="72" rx="3" fill="#6e523a" stroke="#4f3927" stroke-width="2"/>',
+    appliances:
+      '<rect x="26" y="82" width="268" height="40" rx="3" fill="#5e4736"/><rect x="22" y="76" width="276" height="8" rx="2" fill="#d6c5ad"/>' +
+      '<rect x="52" y="50" width="38" height="26" rx="3" fill="#3a4554"/><rect x="138" y="46" width="44" height="30" rx="4" fill="#c95b42"/><rect x="224" y="48" width="42" height="28" rx="3" fill="#cfd8df"/>',
+    'clinic-waiting':
+      '<rect x="24" y="64" width="118" height="56" rx="3" fill="#d7e4ea" stroke="#7d95a3" stroke-width="2"/>' +
+      '<rect x="172" y="84" width="122" height="34" rx="4" fill="#6d8694"/><path d="M254 36h18v18h-18z" fill="#d35555"/>',
+    'clinic-exam':
+      '<rect x="34" y="82" width="144" height="16" rx="4" fill="#e2ecef" stroke="#7d96a4" stroke-width="2"/><rect x="44" y="98" width="8" height="26" fill="#526570"/><rect x="158" y="98" width="8" height="26" fill="#526570"/>' +
+      '<rect x="202" y="24" width="88" height="82" rx="4" fill="#dce7ec" stroke="#8aa3b0" stroke-width="2"/><path d="M240 48h12v12h-12z" fill="#c94c4c"/>',
+    warehouse:
+      '<g fill="#5b6572" stroke="#363e47" stroke-width="2"><rect x="20" y="26" width="90" height="94"/><rect x="210" y="26" width="90" height="94"/></g>' +
+      '<g fill="#a47548"><rect x="30" y="42" width="32" height="20"/><rect x="68" y="42" width="32" height="20"/><rect x="220" y="76" width="36" height="24"/></g>' +
+      '<rect x="128" y="34" width="64" height="84" rx="2" fill="#3b434d" stroke="#d8a24a" stroke-width="2"/>',
+    games:
+      '<circle cx="242" cy="54" r="24" fill="#232930" stroke="#a6764c" stroke-width="4"/><circle cx="242" cy="54" r="14" fill="#3a6b4c"/><circle cx="242" cy="54" r="5" fill="#c94f44"/>' +
+      '<rect x="42" y="84" width="132" height="10" rx="3" fill="#704d34"/><rect x="74" y="74" width="64" height="10" rx="2" fill="#31543d"/>',
+    cardio:
+      '<g fill="#3a4552" stroke="#9fb3c4" stroke-width="2"><rect x="26" y="74" width="66" height="44" rx="4"/><rect x="108" y="74" width="66" height="44" rx="4"/></g>' +
+      '<line x1="80" y1="48" x2="92" y2="74" stroke="#9fb3c4" stroke-width="4"/><line x1="162" y1="48" x2="174" y2="74" stroke="#9fb3c4" stroke-width="4"/>' +
+      '<rect x="204" y="100" width="84" height="12" rx="3" fill="#5e87a8"/>',
+    workshop:
+      '<circle cx="74" cy="96" r="22" fill="none" stroke="#c8d2dc" stroke-width="3"/><circle cx="138" cy="96" r="22" fill="none" stroke="#c8d2dc" stroke-width="3"/>' +
+      '<path d="M74 96 L104 62 L138 96 M104 62 L116 96 H74" fill="none" stroke="#e28c46" stroke-width="3"/>' +
+      '<rect x="192" y="36" width="102" height="80" rx="3" fill="#5a4536"/><path stroke="#b6bec6" stroke-width="2" d="M206 54h72M206 72h54"/>',
+    classroom:
+      '<rect x="44" y="20" width="232" height="58" rx="3" fill="#e6ecef" stroke="#7d8f9b" stroke-width="4"/><path stroke="#355d75" stroke-width="2.5" d="M68 42h94M68 56h140"/>' +
+      '<rect x="38" y="92" width="106" height="9" rx="2" fill="#825f41"/><rect x="176" y="92" width="106" height="9" rx="2" fill="#825f41"/>',
+    forecourt:
+      '<rect x="0" y="96" width="320" height="49" fill="#3a404a"/><path d="M24 28 L96 18 L168 28 L240 18 L308 28" fill="none" stroke="#d96b4e" stroke-width="2.5"/>' +
+      '<path d="M48 94 L62 66 H134 L150 94 Z" fill="#597d9e"/><path d="M180 94 L196 66 H266 L280 94 Z" fill="#b3654e"/>',
+    mats: '<rect x="20" y="102" width="280" height="32" rx="2" fill="#5b7a59" stroke="#9bc298" stroke-width="2"/><rect x="128" y="24" width="64" height="38" rx="2" fill="#e6ddc8" stroke="#634832" stroke-width="3"/>',
+    ring:
+      '<rect x="48" y="22" width="24" height="58" rx="8" fill="#8f3d33" stroke="#d9a166" stroke-width="2"/>' +
+      '<rect x="132" y="54" width="154" height="62" rx="3" fill="#3d4652" stroke="#e0b25b" stroke-width="3"/>',
+    studio:
+      '<rect x="28" y="18" width="264" height="84" rx="3" fill="#9fb5c2" fill-opacity="0.28" stroke="#d6e2ea" stroke-width="2.5"/><rect x="52" y="108" width="96" height="10" rx="3" fill="#7e68a6"/>',
   };
   const fixture =
     landmarks[kind] ??

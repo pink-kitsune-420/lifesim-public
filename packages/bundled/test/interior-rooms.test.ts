@@ -5,27 +5,38 @@ import {
   DEFAULT_MODS,
   assetStore,
   buildAssetCatalog,
+  buildTownMapLayout,
   currentRoomOf,
   currentSpotOf,
   enterRoom,
   enterSpot,
+  entrySpotOfRoom,
+  exportUnifiedArtPack,
   floorplanOfPlace,
   floorplanPath,
   furnitureInPlace,
+  importUnifiedArtPack,
   indoorPainting,
+  interiorMapSubjectKey,
+  modsForSetting,
   moveFurnitureToRoom,
   npcLocationOf,
   npcRoomId,
   packToMod,
   packUpFurniture,
   placeFurnitureInRoom,
+  renderExteriorTownSvg,
+  renderInteriorFloorplanSvg,
+  resolveInteriorMapAsset,
   resolveRoomAsset,
+  resolveTownMapAsset,
   roomIdForOption,
   roomSubjectKey,
   roomsOfPlace,
   saveCustomAsset,
   spotIdForOption,
   spotsOfRoom,
+  townMapSubjectKey,
   walkToNpc,
 } from '../src';
 
@@ -286,5 +297,82 @@ describe('Interior Rooms & Generated Room Assets', () => {
     expect(furnitureInPlace(g, homeId).some((p) => p.id === 'houseplant')).toBe(false);
 
     expect(Game.replay(content, g.log).world).toEqual(g.world);
+  });
+
+  it('passes full location audit across Linden City & Harrow Bay: natural standing arrival, matching room fixtures, illustrated SVG maps, and AI map packs', async () => {
+    const townContent = loadMods(BUNDLED_MODS, modsForSetting(BUNDLED_MODS, 'town', OFFLINE_MODS)).content;
+    for (const [settingContent, scenarioId, expectedBiome] of [
+      [content, 'city.new-in-town', 'river-city'],
+      [townContent, 'town.cottage', 'harbour-town'],
+    ] as const) {
+      const g = Game.create(settingContent, scenarioId, { seed: 309, player: { name: 'Avery', pronouns: 'they', age: 25 } });
+      const townLay = buildTownMapLayout(g.world, g.player.location);
+      expect(townLay.biome).toBe(expectedBiome);
+      // Zero hidden ghost places (e.g. "Homes in riverside") appear on the interactive town map
+      expect(townLay.pins.some((p) => p.place.hidden && p.place.id !== g.player.homeId)).toBe(false);
+      expect(townLay.pins.some((p) => /Homes in /i.test(p.place.name))).toBe(false);
+
+      const townSvg = renderExteriorTownSvg(townLay);
+      const townStructureSvg = renderExteriorTownSvg(townLay, { structureOnly: true });
+      expect(townSvg.startsWith('<svg ')).toBe(true);
+      expect(townStructureSvg).not.toContain('>N<');
+      expect(resolveTownMapAsset(g).generated).toBe(false);
+
+      // Every visitable indoor place starts standing at a non-work entry spot and has accurate room kinds + non-overlapping floorplan
+      const visitable = Object.values(g.world.places).filter((p) => !p.hidden || p.id === g.player.homeId);
+      for (const pl of visitable) {
+        const rooms = roomsOfPlace(pl);
+        if (pl.kind === 'park' || pl.kind === 'quay' || pl.kind === 'yard') {
+          expect(rooms).toEqual([]);
+          continue;
+        }
+        expect(rooms.length).toBeGreaterThanOrEqual(2);
+
+        // Audit specific room-kind consistency fixes
+        if (pl.kind === 'laundrette') expect(rooms.every((r) => r.kind === 'laundry')).toBe(true);
+        if (pl.kind === 'clothes-shop') expect(rooms.some((r) => r.kind === 'bedroom')).toBe(false);
+        if (pl.kind === 'furniture-shop') expect(rooms.some((r) => r.kind === 'kitchen')).toBe(false);
+        if (pl.kind === 'clinic' || pl.kind === 'hospital') {
+          expect(rooms.some((r) => r.kind === 'study')).toBe(false);
+          expect(rooms.some((r) => r.kind === 'clinic-exam')).toBe(true);
+        }
+        if (pl.kind === 'warehouse') expect(rooms.every((r) => r.kind === 'warehouse')).toBe(true);
+        if (pl.kind === 'pub') expect(rooms.some((r) => r.kind === 'study')).toBe(false);
+        if (pl.kind === 'gym') expect(rooms.find((r) => r.id === 'cardio')?.kind).toBe('cardio');
+        if (pl.kind === 'market') expect(rooms[0]?.kind).toBe('market');
+
+        // Arrival check: moving from elsewhere lands at a standing entrance spot, never a work counter or seated spot
+        g.emit('move', { who: 'player', to: pl.id });
+        const arrivedRoom = currentRoomOf(g, pl.id);
+        const arrivedSpot = currentSpotOf(g, pl.id);
+        expect(arrivedRoom?.id).toBe(rooms[0]!.id);
+        expect(arrivedSpot?.id).toBe(entrySpotOfRoom(rooms[0]!)?.id);
+        expect(arrivedSpot?.posture).toBe('stand');
+        expect(arrivedSpot?.tags?.includes('work')).toBeFalsy();
+
+        const fp = floorplanOfPlace(pl)!;
+        expect(fp.entrance.roomId).toBe(rooms[0]!.id);
+        expect(renderInteriorFloorplanSvg(pl, fp).startsWith('<svg ')).toBe(true);
+        expect(resolveInteriorMapAsset(pl, fp).generated).toBe(false);
+      }
+
+      // Catalog registers Town Map & Interior Floorplan assets and art-pack export/import preserves them
+      const catalog = buildAssetCatalog(g);
+      const mapEntries = catalog.filter((e) => e.kind === 'map');
+      expect(mapEntries.some((e) => e.key === townMapSubjectKey(townLay.worldId))).toBe(true);
+      const homeKey = interiorMapSubjectKey(g.player.homeId!);
+      expect(mapEntries.some((e) => e.key === homeKey)).toBe(true);
+
+      const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X3kAAAAASUVORK5CYII=';
+      await saveCustomAsset(homeKey, fakePng);
+      expect(resolveInteriorMapAsset(g.place(g.player.homeId!), floorplanOfPlace(g.place(g.player.homeId!))!).generated).toBe(true);
+      const pack = await exportUnifiedArtPack(g);
+      expect(pack.assets?.[homeKey]).toBe(fakePng);
+      assetStore.forget([homeKey]);
+      const imp = await importUnifiedArtPack(g, pack);
+      expect(imp.assetsAdded).toBeGreaterThanOrEqual(1);
+      expect(assetStore.get(homeKey)).toBe(fakePng);
+      assetStore.forget([homeKey]);
+    }
   });
 });

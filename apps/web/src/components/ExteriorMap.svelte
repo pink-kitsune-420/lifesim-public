@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { fmtDuration, fmtHours, type ActionOption, type Place } from '@lifesim/engine';
+  import { onDestroy } from 'svelte';
+  import { fmtDuration, fmtHours, type ActionOption } from '@lifesim/engine';
+  import { activeImageSource, assetStore, buildAssetCatalog, buildTownMapLayout, generateSingleAsset, resolveTownMapAsset } from '@lifesim/bundled';
   import type { ActionView } from '../lib/shortcuts';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -16,6 +18,12 @@
 
   let selectedPlaceId = $state<string | null>(null);
   let lastLocation = '';
+  let mapTick = $state(0);
+  let preferAi = $state(true);
+  let mapBusy = $state(false);
+  let mapError = $state<string | null>(null);
+  const offAsset = assetStore.onChange(() => mapTick++);
+  onDestroy(() => offAsset());
 
   const travelByTarget = $derived.by(() => {
     const byPlaceKey = new Map<string, ActionOption[]>();
@@ -38,51 +46,22 @@
 
   const mapData = $derived.by(() => {
     session.version;
+    mapTick;
     const g = session.game!;
     const me = g.player;
     const currentPlace = g.place(me.location);
-    const districtsList = Object.values(g.world.districts);
-    const allPlaces = Object.values(g.world.places).filter((p) => !p.tags.includes('private-npc') || p.owner === me.id || p.id === me.location);
+    const layout = buildTownMapLayout(g.world, currentPlace.id);
+    const mapArt = resolveTownMapAsset(g);
 
-    const cols = districtsList.length <= 1 ? 1 : districtsList.length === 2 || districtsList.length === 4 ? 2 : 3;
-    const rows = Math.max(1, Math.ceil(districtsList.length / cols));
-    const W = 420;
-    const H = rows <= 1 ? 195 : rows === 2 ? 256 : 300;
-    const padX = 10;
-    const padY = 10;
-    const gapX = 10;
-    const gapY = 10;
-    const cellW = (W - padX * 2 - gapX * (cols - 1)) / cols;
-    const cellH = (H - padY * 2 - gapY * (rows - 1)) / rows;
-
-    const districtBoxes = districtsList.map((d, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      const x = padX + col * (cellW + gapX);
-      const y = padY + row * (cellH + gapY);
-      const placesHere = allPlaces.filter((p) => p.district === d.id);
-      const pCols = placesHere.length <= 2 ? Math.max(1, placesHere.length) : placesHere.length <= 4 ? 2 : 3;
-      const pRows = Math.max(1, Math.ceil(placesHere.length / pCols));
-      const innerPadX = 8;
-      const topHeader = 22;
-      const slotW = (cellW - innerPadX * 2) / pCols;
-      const slotH = Math.max(22, (cellH - topHeader - 6) / pRows);
-
-      const pins = placesHere.map((pl: Place, pIdx: number) => {
-        const pc = pIdx % pCols;
-        const pr = Math.floor(pIdx / pCols);
-        const px = x + innerPadX + (pc + 0.5) * slotW;
-        const py = y + topHeader + (pr + 0.48) * slotH;
+    const districtBoxes = layout.districts.map((d) => {
+      const pins = d.pins.map((p) => {
+        const pl = p.place;
         const open = pl.hours ? g.isOpen(pl) : true;
         const present = g.presentAt(pl.id, me.id);
         const knownPeople = present.filter((c) => g.rel(me.id, c.id).flags.knowsName).map((c) => g.displayName(me.id, c.id).split(' ')[0]!);
         const options = travelByTarget.get(pl.id) ?? travelByTarget.get(pl.name.toLowerCase()) ?? [];
-        const shortName = pl.name.length > 14 ? pl.name.slice(0, 12).trimEnd() + '…' : pl.name;
         return {
-          place: pl,
-          shortName,
-          x: px,
-          y: py,
+          ...p,
           open,
           presentCount: present.length,
           knownPeople,
@@ -90,19 +69,7 @@
           options,
         };
       });
-
-      return {
-        id: d.id,
-        name: d.name,
-        x,
-        y,
-        w: cellW,
-        h: cellH,
-        cx: x + cellW / 2,
-        cy: y + cellH / 2,
-        isCurrentDistrict: d.id === currentPlace.district,
-        pins,
-      };
+      return { ...d, pins };
     });
 
     const allPins = districtBoxes.flatMap((d) => d.pins);
@@ -110,13 +77,43 @@
     const selectedPin = allPins.find((p) => p.place.id === activeTargetId) ?? allPins[0];
 
     return {
-      W,
-      H,
+      layout,
+      mapArt,
+      W: layout.width,
+      H: layout.height,
       currentPlace,
       districtBoxes,
       selectedPin,
     };
   });
+
+  const showAiMap = $derived(mapData.mapArt.generated && preferAi);
+
+  async function paintAiTownMap(redo = false) {
+    const g = session.game;
+    if (!g || mapBusy) return;
+    const src = activeImageSource(g);
+    if (!src) {
+      ui.openPictures('map');
+      return;
+    }
+    const entry = buildAssetCatalog(g).find((e) => e.key === mapData.mapArt.key);
+    if (!entry) return;
+    mapBusy = true;
+    mapError = null;
+    try {
+      await generateSingleAsset(g, entry, {
+        source: src,
+        ...(redo ? { redoSeed: Math.floor(Math.random() * 1_000_000) } : {}),
+      });
+      preferAi = true;
+      mapTick++;
+    } catch (err) {
+      mapError = err instanceof Error ? err.message : String(err);
+    } finally {
+      mapBusy = false;
+    }
+  }
 
   $effect(() => {
     const loc = mapData.currentPlace.id;
@@ -141,22 +138,56 @@
 </script>
 
 <div class="ext-map-wrap" class:compact>
-  <svg class="ext-svg" viewBox="0 0 {mapData.W} {mapData.H}" role="group" aria-label="Town exterior map">
-    <rect x="0" y="0" width={mapData.W} height={mapData.H} rx="10" class="map-bg" />
-
-    <!-- Subtle avenues linking district hubs -->
-    {#each mapData.districtBoxes as d, i (d.id)}
-      {#if i + 1 < mapData.districtBoxes.length}
-        {@const next = mapData.districtBoxes[i + 1]!}
-        <line x1={d.cx} y1={d.cy} x2={next.cx} y2={next.cy} class="avenue" />
+  <div class="ext-head">
+    <span class="ext-world-tag">{mapData.currentPlace.name} · {session.game?.world.districts[mapData.currentPlace.district]?.name ?? ''}</span>
+    <span class="ext-art-ctrl">
+      {#if mapData.mapArt.generated}
+        <button
+          type="button"
+          class="map-chip"
+          class:active={showAiMap}
+          aria-pressed={showAiMap}
+          onclick={() => (preferAi = !preferAi)}
+          title={showAiMap ? 'Switch to illustrated SVG cartography' : 'Show painted AI town map'}
+        >
+          {showAiMap ? 'AI' : 'SVG'}
+        </button>
+        <button type="button" class="map-chip" disabled={mapBusy} onclick={() => paintAiTownMap(true)} title="Re-paint AI Town Map">
+          {mapBusy ? '…' : '↻'}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="map-chip"
+          disabled={mapBusy}
+          onclick={() => paintAiTownMap(false)}
+          title="Paint an AI Town Map matching this SVG layout"
+        >
+          {mapBusy ? 'Painting…' : 'AI Map'}
+        </button>
       {/if}
-    {/each}
+    </span>
+  </div>
+  {#if mapError}
+    <p class="ext-err" role="alert">{mapError}</p>
+  {/if}
 
-    <!-- District zones and venue pins -->
+  <svg class="ext-svg" viewBox="0 0 {mapData.W} {mapData.H}" role="group" aria-label="Town exterior map">
+    <!-- Illustrated pure-SVG town cartography OR img2img AI-painted map -->
+    <image
+      href={showAiMap ? mapData.mapArt.url : mapData.mapArt.svgUrl}
+      x="0"
+      y="0"
+      width={mapData.W}
+      height={mapData.H}
+      preserveAspectRatio="none"
+    />
+
+    <!-- Interactive District Labels + Building Pins & Hotspots -->
     {#each mapData.districtBoxes as d (d.id)}
       <g class="district-zone" class:current={d.isCurrentDistrict}>
-        <rect x={d.x} y={d.y} width={d.w} height={d.h} rx="8" class="dist-box" />
-        <text x={d.x + 8} y={d.y + 14} class="dist-label">
+        <rect x={d.x} y={d.y} width={d.w} height={d.h} rx="10" class="dist-box" />
+        <text x={d.x + 9} y={d.y + 15} class="dist-label">
           {d.name}{d.isCurrentDistrict ? ' · Now' : ''}
         </text>
 
@@ -175,14 +206,17 @@
             onkeydown={(e) => handlePinKey(e, pin.place.id)}
           >
             <title>{pin.place.name} · {pin.place.hours ? fmtHours(pin.place.hours) : 'Always open'}</title>
+            <circle cx={pin.x} cy={pin.y - 3} r="13" fill="transparent" />
             {#if pin.isHere}
-              <circle cx={pin.x} cy={pin.y - 3} r="10.5" class="here-halo" />
+              <circle cx={pin.x} cy={pin.y - 3} r="12.5" class="here-halo" />
+            {:else if isSelected}
+              <circle cx={pin.x} cy={pin.y - 3} r="11" class="sel-halo" />
             {/if}
-            <circle cx={pin.x} cy={pin.y - 3} r={pin.isHere ? 6 : 4.8} class="pin-dot" />
+            <circle cx={pin.x} cy={pin.y - 3} r={pin.isHere ? 5.2 : 4} class="pin-dot" />
             {#if pin.knownPeople.length > 0 && !pin.isHere}
-              <circle cx={pin.x + 5} cy={pin.y - 7} r="2.2" class="known-dot" />
+              <circle cx={pin.x + 6} cy={pin.y - 8} r="2.6" class="known-dot" />
             {/if}
-            <text x={pin.x} y={pin.y + 9} text-anchor="middle" class="pin-name">{pin.shortName}</text>
+            <text x={pin.x} y={pin.y + 12} text-anchor="middle" class="pin-name">{pin.shortName}</text>
           </g>
         {/each}
       </g>
@@ -241,40 +275,92 @@
   .ext-map-wrap {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 0.35rem;
     min-width: 0;
+    height: 100%;
+    min-height: 0;
+  }
+  .ext-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: var(--t-xs);
+    flex: none;
+  }
+  .ext-world-tag {
+    color: var(--paper);
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ext-art-ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.22rem;
+    flex: none;
+  }
+  .map-chip {
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 0.1rem 0.46rem;
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .map-chip:hover:enabled {
+    color: var(--paper);
+    border-color: var(--sodium);
+  }
+  .map-chip.active {
+    background: var(--sodium-dim);
+    border-color: var(--sodium);
+    color: var(--sodium);
+  }
+  .map-chip:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+  .ext-err {
+    margin: 0;
+    font-size: 0.72rem;
+    color: var(--bad, #e5837d);
   }
   .ext-svg {
     width: 100%;
     height: auto;
+    max-height: 236px;
+    flex: 1 1 auto;
+    min-height: 0;
     display: block;
     border-radius: 10px;
     border: 1px solid var(--line);
-    background: var(--sunken);
-  }
-  .map-bg {
-    fill: #131822;
-  }
-  .avenue {
-    stroke: rgba(152, 174, 210, 0.16);
-    stroke-width: 2;
-    stroke-dasharray: 4 4;
+    background: #131822;
   }
   .dist-box {
-    fill: rgba(255, 255, 255, 0.025);
-    stroke: rgba(164, 186, 220, 0.2);
-    stroke-width: 1;
+    fill: transparent;
+    stroke: rgba(164, 186, 220, 0.12);
+    stroke-width: 0.9;
   }
   .district-zone.current .dist-box {
-    fill: rgba(240, 192, 100, 0.05);
-    stroke: rgba(240, 192, 100, 0.45);
+    fill: rgba(240, 192, 100, 0.04);
+    stroke: rgba(240, 192, 100, 0.55);
+    stroke-width: 1.3;
   }
   .dist-label {
-    fill: #98a8c0;
-    font-size: 8.5px;
-    font-weight: 700;
-    letter-spacing: 0.03em;
+    fill: #c6d4e8;
+    font-size: 8.8px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
+    paint-order: stroke;
+    stroke: rgba(12, 16, 24, 0.9);
+    stroke-width: 2.5px;
   }
   .district-zone.current .dist-label {
     fill: #f0c46a;
@@ -303,28 +389,39 @@
     stroke-width: 1.8;
   }
   .here-halo {
-    fill: rgba(240, 196, 106, 0.22);
-    stroke: rgba(240, 196, 106, 0.72);
+    fill: rgba(240, 196, 106, 0.2);
+    stroke: rgba(240, 196, 106, 0.85);
+    stroke-width: 1.2;
+  }
+  .sel-halo {
+    fill: rgba(141, 179, 226, 0.16);
+    stroke: rgba(220, 232, 248, 0.72);
     stroke-width: 1;
   }
   .known-dot {
     fill: #7ed99b;
+    stroke: #121722;
+    stroke-width: 0.8;
   }
   .pin-name {
-    fill: #dce4f0;
+    fill: #eaf0f8;
     font-size: 7.4px;
-    font-weight: 600;
+    font-weight: 700;
+    paint-order: stroke;
+    stroke: rgba(12, 16, 24, 0.94);
+    stroke-width: 2.6px;
     pointer-events: none;
   }
   .place-pin.closed .pin-name {
-    fill: #8b97ab;
+    fill: #98a4b8;
   }
   .place-pin.selected .pin-name,
   .place-pin.here .pin-name {
     fill: #f0c46a;
-    font-weight: 700;
+    font-weight: 800;
   }
   .ext-footer {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: center;

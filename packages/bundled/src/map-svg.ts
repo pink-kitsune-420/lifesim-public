@@ -1,0 +1,683 @@
+// 100% original MIT-licensed procedural SVG cartography for interior floorplans and exterior town maps.
+// Renders crisp vector architecture & terrain immediately offline AND generates clean structure-only PNGs
+// for img2img / ControlNet AI map painting while keeping clickable rooms, spots, and pins pixel-aligned.
+
+import type { Place, World } from '@lifesim/engine';
+import type { FloorplanLayout, FloorplanRoom } from '@lifesim/mod-core-life';
+import type { PlacedFurnitureView } from '@lifesim/mod-home';
+
+export type TownMapBiome = 'river-city' | 'harbour-town' | 'generic';
+
+export interface TownPlacePin {
+  place: Place;
+  shortName: string;
+  x: number;
+  y: number;
+  districtId: string;
+}
+
+export interface TownDistrictZone {
+  id: string;
+  name: string;
+  description: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  isCurrentDistrict: boolean;
+  tint: string;
+  pins: TownPlacePin[];
+}
+
+export interface TownMapLayout {
+  width: number;
+  height: number;
+  biome: TownMapBiome;
+  worldId: string;
+  districts: TownDistrictZone[];
+  pins: TownPlacePin[];
+}
+
+const DIST_PALETTE: Record<string, string> = {
+  oldtown: '#2b2620',
+  riverside: '#1d2b30',
+  northgate: '#202636',
+  eastfield: '#2a2420',
+  harbour: '#1b2b34',
+  hightown: '#2a2622',
+  cliffs: '#202c24',
+};
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export function svgMarkupToDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/\s+/g, ' ').trim())}`;
+}
+
+/** Browser helper: rasterize any SVG markup string into a crisp PNG data URL for img2img / ControlNet APIs. */
+export async function rasterizeSvgToPng(svg: string, width: number, height: number): Promise<string> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return svgMarkupToDataUrl(svg);
+  }
+  const url = svgMarkupToDataUrl(svg);
+  try {
+    const img = new Image();
+    img.width = width;
+    img.height = height;
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Could not rasterize SVG map.'));
+      img.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return url;
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return url;
+  }
+}
+
+/** Determine visible town places (excludes off-screen hidden ghost entries) and build a geographic district layout. */
+export function buildTownMapLayout(world: World, currentPlaceId?: string): TownMapLayout {
+  const me = world.characters[world.playerId];
+  const curId = currentPlaceId ?? me?.location;
+  const curPlace = curId ? world.places[curId] : undefined;
+  const rawDistricts = Object.values(world.districts);
+
+  // Exclude hidden off-screen places (e.g. "Homes in riverside", unowned NPC residences) unless owned/occupied by player
+  const visiblePlaces = Object.values(world.places).filter((p) => {
+    const isPlayerOwned = p.id === me?.homeId || p.owner === world.playerId || p.id === curId;
+    if (p.hidden && !isPlayerOwned) return false;
+    if (p.tags.includes('private-npc') && !isPlayerOwned) return false;
+    return true;
+  });
+
+  const hay = `${world.scenario} ${rawDistricts.map((d) => `${d.id} ${d.name}`).join(' ')}`.toLowerCase();
+  const biome: TownMapBiome =
+    hay.includes('harbour') || hay.includes('cliffs') || visiblePlaces.some((p) => p.kind === 'quay' || p.kind === 'market')
+      ? 'harbour-town'
+      : hay.includes('riverside') || hay.includes('oldtown') || hay.includes('northgate')
+        ? 'river-city'
+        : 'generic';
+
+  const W = 500;
+  const H = rawDistricts.length <= 1 ? 220 : 284;
+  const padX = 14;
+  const padY = 14;
+  const gapX = 16;
+  const gapY = 14;
+
+  // Order districts north-to-south (-y ascending), west-to-east (+x ascending) so geometry matches travel directions
+  const sorted = [...rawDistricts].sort((a, b) => {
+    const dy = b.y - a.y;
+    if (Math.abs(dy) > 0.65) return dy;
+    return a.x - b.x;
+  });
+
+  // Group places by district upfront so asymmetric 3-district layouts can give the hub district a full tall bay
+  const placesByDist = new Map<string, Place[]>();
+  for (const d of sorted) {
+    const placesHere = visiblePlaces
+      .filter((p) => p.district === d.id)
+      .sort((a, b) => {
+        if (a.id === me?.homeId) return -1;
+        if (b.id === me?.homeId) return 1;
+        if (a.viewpoint === 'exterior' && b.viewpoint !== 'exterior') return 1;
+        if (b.viewpoint === 'exterior' && a.viewpoint !== 'exterior') return -1;
+        return a.name.localeCompare(b.name);
+      });
+    placesByDist.set(d.id, placesHere);
+  }
+
+  // Compute non-overlapping bounding boxes for each district
+  interface Box {
+    d: (typeof sorted)[number];
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }
+  const boxes: Box[] = [];
+  if (sorted.length === 3) {
+    // 3-district coastal/town layout: busiest hub district on full left half, other two stacked on the right
+    const hub = [...sorted].sort((a, b) => (placesByDist.get(b.id)?.length ?? 0) - (placesByDist.get(a.id)?.length ?? 0))[0]!;
+    const side = sorted.filter((d) => d.id !== hub.id);
+    const leftW = 248;
+    const rightX = padX + leftW + gapX;
+    const rightW = W - padX - rightX;
+    const halfH = (H - padY * 2 - gapY) / 2;
+    boxes.push({ d: hub, x: padX, y: padY, w: leftW, h: H - padY * 2 });
+    boxes.push({ d: side[0]!, x: rightX, y: padY, w: rightW, h: halfH });
+    boxes.push({ d: side[1]!, x: rightX, y: padY + halfH + gapY, w: rightW, h: halfH });
+  } else {
+    const cols = sorted.length <= 1 ? 1 : sorted.length === 2 || sorted.length === 4 ? 2 : 3;
+    const rows = Math.max(1, Math.ceil(sorted.length / cols));
+    const cellW = (W - padX * 2 - gapX * (cols - 1)) / cols;
+    const cellH = (H - padY * 2 - gapY * (rows - 1)) / rows;
+    sorted.forEach((d, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      boxes.push({
+        d,
+        x: Math.round((padX + col * (cellW + gapX)) * 10) / 10,
+        y: Math.round((padY + row * (cellH + gapY)) * 10) / 10,
+        w: Math.round(cellW * 10) / 10,
+        h: Math.round(cellH * 10) / 10,
+      });
+    });
+  }
+
+  const districts: TownDistrictZone[] = boxes.map(({ d, x, y, w: cellW, h: cellH }) => {
+    const placesHere = placesByDist.get(d.id) ?? [];
+    const n = placesHere.length;
+    const pCols = n <= 1 ? 1 : n <= 4 ? 2 : cellH >= cellW * 0.9 && n <= 8 ? 2 : cellW >= 190 ? 3 : 2;
+    const pRows = Math.max(1, Math.ceil(n / pCols));
+    const innerPadX = 12;
+    const headerH = 24;
+    const footerPad = 8;
+    const slotW = (cellW - innerPadX * 2) / pCols;
+    const slotH = (cellH - headerH - footerPad) / pRows;
+
+    const pins: TownPlacePin[] = placesHere.map((pl, pIdx) => {
+      const pc = pIdx % pCols;
+      const pr = Math.floor(pIdx / pCols);
+      const px = Math.round((x + innerPadX + (pc + 0.5) * slotW) * 10) / 10;
+      const py = Math.round((y + headerH + (pr + 0.44) * slotH) * 10) / 10;
+      const maxLen = pCols >= 3 ? 13 : cellW >= 210 ? 17 : 15;
+      const shortName = pl.name.length > maxLen ? pl.name.slice(0, maxLen - 2).trimEnd() + '…' : pl.name;
+      return {
+        place: pl,
+        shortName,
+        x: px,
+        y: py,
+        districtId: d.id,
+      };
+    });
+
+    return {
+      id: d.id,
+      name: d.name,
+      description: d.description,
+      x,
+      y,
+      w: cellW,
+      h: cellH,
+      cx: Math.round((x + cellW / 2) * 10) / 10,
+      cy: Math.round((y + cellH / 2) * 10) / 10,
+      isCurrentDistrict: d.id === curPlace?.district,
+      tint: DIST_PALETTE[d.id] ?? '#222a36',
+      pins,
+    };
+  });
+
+  return {
+    width: W,
+    height: H,
+    biome,
+    worldId: world.scenario || biome,
+    districts,
+    pins: districts.flatMap((d) => d.pins),
+  };
+}
+
+function drawTreeCluster(cx: number, cy: number, r = 7, accent = '#3c6848'): string {
+  return (
+    `<g opacity="0.88">` +
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#2b4d36"/>` +
+    `<circle cx="${cx - r * 0.45}" cy="${cy + r * 0.2}" r="${r * 0.68}" fill="${accent}"/>` +
+    `<circle cx="${cx + r * 0.4}" cy="${cy - r * 0.25}" r="${r * 0.62}" fill="#4d7e58"/>` +
+    `</g>`
+  );
+}
+
+function drawRoofFootprint(pin: TownPlacePin): string {
+  const { place, x, y } = pin;
+  const k = place.kind;
+  const w = k === 'warehouse' || k === 'hospital' || k === 'furniture-shop' ? 28 : 22;
+  const h = k === 'warehouse' || k === 'hospital' ? 16 : 14;
+  const left = +(x - w / 2).toFixed(1);
+  const top = +(y - h / 2 - 3).toFixed(1);
+
+  if (k === 'park') {
+    return (
+      `<ellipse cx="${x}" cy="${y - 3}" rx="17" ry="11" fill="#2c4f37" stroke="#53855d" stroke-width="0.9"/>` +
+      drawTreeCluster(x - 6, y - 5, 4.5) +
+      drawTreeCluster(x + 6, y - 2, 4)
+    );
+  }
+  if (k === 'quay') {
+    return (
+      `<rect x="${left - 4}" y="${top + 2}" width="${w + 8}" height="10" rx="1.5" fill="#70543a" stroke="#a6815b" stroke-width="0.8"/>` +
+      `<path d="M${x - 10} ${top + 2}v10M${x} ${top + 2}v10M${x + 10} ${top + 2}v10" stroke="#4d3724" stroke-width="0.8"/>`
+    );
+  }
+  if (k === 'yard' || k === 'car-lot') {
+    return (
+      `<rect x="${left - 2}" y="${top}" width="${w + 4}" height="${h}" rx="2" fill="#3a424d" stroke="#7d8c9e" stroke-width="0.9" stroke-dasharray="2.2 1.4"/>` +
+      `<rect x="${left + 1}" y="${top + 3}" width="7" height="5" rx="1" fill="#6b8aad"/>` +
+      `<rect x="${left + 10}" y="${top + 3}" width="7" height="5" rx="1" fill="#c77758"/>`
+    );
+  }
+  if (k === 'home' || k === 'hostel') {
+    const roof = k === 'hostel' ? '#4f6d82' : '#9c5a42';
+    const ridge = k === 'hostel' ? '#7ea3bd' : '#c97e61';
+    return (
+      `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2" fill="rgba(7,10,16,0.45)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2" fill="${roof}" stroke="#d8c3a5" stroke-width="0.9"/>` +
+      `<line x1="${left + 2}" y1="${top + h / 2}" x2="${left + w - 2}" y2="${top + h / 2}" stroke="${ridge}" stroke-width="1.4"/>` +
+      `<rect x="${left + w - 6}" y="${top + 2}" width="3.5" height="3.5" fill="#d9cfc1"/>`
+    );
+  }
+  if (k === 'cafe' || k === 'takeaway') {
+    const roof = k === 'cafe' ? '#7d533c' : '#8e453b';
+    return (
+      `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2" fill="rgba(7,10,16,0.45)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2" fill="${roof}" stroke="#e3c79e" stroke-width="0.9"/>` +
+      `<rect x="${left}" y="${top + h - 3.5}" width="${w}" height="3.5" rx="1" fill="#f0c064"/>` +
+      `<path d="M${left + 5} ${top + h - 3.5}v3.5M${left + 11} ${top + h - 3.5}v3.5M${left + 17} ${top + h - 3.5}v3.5" stroke="#85452e" stroke-width="1.2"/>`
+    );
+  }
+  if (k === 'hospital' || k === 'clinic') {
+    return (
+      `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2" fill="rgba(7,10,16,0.45)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2" fill="#4f6573" stroke="#b9d1de" stroke-width="0.9"/>` +
+      `<path d="M${x - 1.5} ${top + 3.5}h3v3h3v3h-3v3h-3v-3h-3v-3h3z" fill="#e06560"/>`
+    );
+  }
+  if (k === 'library' || k === 'college' || k === 'bank') {
+    return (
+      `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2" fill="rgba(7,10,16,0.45)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2" fill="#515c6e" stroke="#cad6e6" stroke-width="0.9"/>` +
+      `<rect x="${left + 5}" y="${top + 3.5}" width="${w - 10}" height="${h - 7}" rx="1.2" fill="#7c9eb8" opacity="0.65"/>`
+    );
+  }
+  if (k === 'warehouse' || k === 'furniture-shop' || k === 'market') {
+    return (
+      `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2" fill="rgba(7,10,16,0.45)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2" fill="#46515e" stroke="#8ea0b5" stroke-width="0.9"/>` +
+      `<path d="M${left + 5} ${top + 1}v${h - 2}M${left + 11} ${top + 1}v${h - 2}M${left + 17} ${top + 1}v${h - 2}M${left + 23} ${top + 1}v${h - 2}" stroke="#6c7d91" stroke-width="0.8"/>`
+    );
+  }
+  if (k === 'gym' || k === 'dojo') {
+    const fill = k === 'dojo' ? '#425e49' : '#3d5366';
+    return (
+      `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2.5" fill="rgba(7,10,16,0.45)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2.5" fill="${fill}" stroke="#b6d1bf" stroke-width="0.9"/>` +
+      `<rect x="${left + 4}" y="${top + 4}" width="${w - 8}" height="${h - 8}" rx="1" fill="none" stroke="#9cc4a7" stroke-width="0.7" stroke-dasharray="2 1.5"/>`
+    );
+  }
+  if (k === 'pub') {
+    return (
+      `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2" fill="rgba(7,10,16,0.45)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2" fill="#594335" stroke="#d8a866" stroke-width="0.9"/>` +
+      `<circle cx="${x}" cy="${top + h / 2}" r="2.2" fill="#f5c96b"/>`
+    );
+  }
+  // Shops, pharmacy, office, laundrette, driving-school
+  return (
+    `<rect x="${left + 1.5}" y="${top + 2}" width="${w}" height="${h}" rx="2" fill="rgba(7,10,16,0.45)"/>` +
+    `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2" fill="#4c5566" stroke="#9eb0c9" stroke-width="0.9"/>` +
+    `<rect x="${left + 2}" y="${top + h - 3}" width="${w - 4}" height="2" fill="#82a8cf" opacity="0.85"/>`
+  );
+}
+
+/**
+ * Render an illustrated pure-SVG exterior town cartography layer.
+ * Pass `structureOnly: true` for clean img2img / ControlNet conditioning without labels or UI framing.
+ */
+export function renderExteriorTownSvg(layout: TownMapLayout, opts: { structureOnly?: boolean } = {}): string {
+  const { width: W, height: H, biome, districts, pins } = layout;
+  const structureOnly = !!opts.structureOnly;
+
+  // Cartographic ground & subtle terrain contours
+  const bg =
+    `<defs>` +
+    `<linearGradient id="ext-land" x1="0" y1="0" x2="1" y2="1">` +
+    `<stop offset="0%" stop-color="#141c27"/><stop offset="55%" stop-color="#182230"/><stop offset="100%" stop-color="#121923"/>` +
+    `</linearGradient>` +
+    `<linearGradient id="ext-water" x1="0" y1="0" x2="1" y2="1">` +
+    `<stop offset="0%" stop-color="#163547"/><stop offset="50%" stop-color="#1e4b62"/><stop offset="100%" stop-color="#153242"/>` +
+    `</linearGradient>` +
+    `<pattern id="ext-grid" width="24" height="24" patternUnits="userSpaceOnUse">` +
+    `<path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(164,188,214,0.05)" stroke-width="0.7"/>` +
+    `</pattern>` +
+    `</defs>` +
+    `<rect width="${W}" height="${H}" fill="url(#ext-land)"/>` +
+    `<rect width="${W}" height="${H}" fill="url(#ext-grid)"/>`;
+
+  // District organic blocks + park/hilltop contours
+  const zonesSvg = districts
+    .map((d) => {
+      const trees =
+        d.id === 'riverside' || d.id === 'cliffs'
+          ? drawTreeCluster(d.x + d.w - 18, d.y + 18, 6.5) + drawTreeCluster(d.x + 18, d.y + d.h - 16, 5.5)
+          : d.id === 'oldtown' || d.id === 'harbour'
+            ? drawTreeCluster(d.x + d.w - 16, d.y + d.h - 14, 5)
+            : '';
+      return (
+        `<rect x="${d.x - 4}" y="${d.y - 4}" width="${d.w + 8}" height="${d.h + 8}" rx="14" fill="${d.tint}" opacity="0.72" stroke="rgba(202,216,232,0.14)" stroke-width="1"/>` +
+        trees
+      );
+    })
+    .join('');
+
+  // Biome waterway / harbour coast
+  let waterSvg = '';
+  if (biome === 'river-city') {
+    const ry = H * 0.52;
+    waterSvg =
+      `<path d="M -10 ${ry + 26} C ${W * 0.25} ${ry - 24}, ${W * 0.48} ${ry + 36}, ${W * 0.72} ${ry - 14} S ${W + 10} ${ry + 18}, ${W + 14} ${ry + 8}" ` +
+      `fill="none" stroke="#2c5f78" stroke-width="24" stroke-linecap="round" opacity="0.55"/>` +
+      `<path d="M -10 ${ry + 26} C ${W * 0.25} ${ry - 24}, ${W * 0.48} ${ry + 36}, ${W * 0.72} ${ry - 14} S ${W + 10} ${ry + 18}, ${W + 14} ${ry + 8}" ` +
+      `fill="none" stroke="url(#ext-water)" stroke-width="17" stroke-linecap="round"/>` +
+      `<path d="M 30 ${ry + 19} C ${W * 0.26} ${ry - 22}, ${W * 0.48} ${ry + 33}, ${W * 0.71} ${ry - 14}" ` +
+      `fill="none" stroke="rgba(164, 218, 240, 0.25)" stroke-width="1.2" stroke-dasharray="8 7"/>`;
+  } else if (biome === 'harbour-town') {
+    waterSvg =
+      `<path d="M 0 ${H * 0.78} Q ${W * 0.28} ${H * 0.68}, ${W * 0.62} ${H * 0.79} T ${W} ${H * 0.72} V ${H} H 0 Z" fill="url(#ext-water)" opacity="0.88"/>` +
+      `<path d="M 0 ${H * 0.78} Q ${W * 0.28} ${H * 0.68}, ${W * 0.62} ${H * 0.79} T ${W} ${H * 0.72}" fill="none" stroke="#9ec4d8" stroke-width="2" opacity="0.45"/>` +
+      `<rect x="44" y="${H * 0.72}" width="36" height="9" rx="1.5" fill="#70543a"/>` +
+      `<path d="M126 ${H * 0.87} L134 ${H * 0.79} L140 ${H * 0.87} Z" fill="#e5d7be" opacity="0.72"/>` +
+      `<ellipse cx="133" cy="${H * 0.89}" rx="12" ry="3.5" fill="#7c563c"/>` +
+      `<circle cx="${W - 36}" cy="34" r="6" fill="#d97b54" stroke="#f6e7cb" stroke-width="1.2"/>` +
+      `<circle cx="${W - 36}" cy="34" r="13" fill="rgba(248, 214, 128, 0.16)"/>`;
+  }
+
+  // Arterial roads & bridges connecting districts and outer venues
+  const roads: string[] = [];
+  for (let i = 0; i + 1 < districts.length; i++) {
+    const a = districts[i]!;
+    const b = districts[i + 1]!;
+    roads.push(`<line x1="${a.cx}" y1="${a.cy}" x2="${b.cx}" y2="${b.cy}" stroke="#2b3342" stroke-width="9" stroke-linecap="round"/>`);
+    roads.push(
+      `<line x1="${a.cx}" y1="${a.cy}" x2="${b.cx}" y2="${b.cy}" stroke="rgba(226, 200, 146, 0.34)" stroke-width="1.1" stroke-dasharray="5 5"/>`,
+    );
+  }
+  if (districts.length >= 3) {
+    const first = districts[0]!;
+    const last = districts[districts.length - 1]!;
+    roads.push(
+      `<line x1="${first.cx}" y1="${first.cy}" x2="${last.cx}" y2="${last.cy}" stroke="#272f3d" stroke-width="6.5" stroke-linecap="round"/>`,
+    );
+  }
+  // Local street spurs inside each district connecting building pads smoothly
+  for (const d of districts) {
+    if (d.pins.length >= 2) {
+      const yTop = Math.min(...d.pins.map((p) => p.y));
+      const yBot = Math.max(...d.pins.map((p) => p.y));
+      roads.push(
+        `<rect x="${d.x + 14}" y="${yTop + 4}" width="${Math.max(20, d.w - 28)}" height="${Math.max(12, yBot - yTop + 4)}" rx="8" fill="none" stroke="rgba(46, 56, 72, 0.78)" stroke-width="4.5"/>`,
+      );
+    }
+  }
+
+  const footprintsSvg = pins.map((pin) => drawRoofFootprint(pin)).join('');
+
+  const compassSvg = structureOnly
+    ? ''
+    : `<g transform="translate(${W - 24}, ${H - 24})" opacity="0.58">` +
+      `<circle cx="0" cy="0" r="12" fill="rgba(16,22,32,0.75)" stroke="rgba(218,224,238,0.4)" stroke-width="0.9"/>` +
+      `<polygon points="0,-9 2.6,0 0,3 -2.6,0" fill="#f0c064"/>` +
+      `<polygon points="0,9 2.6,0 0,-1 -2.6,0" fill="rgba(196,208,228,0.55)"/>` +
+      `<text x="0" y="-13.5" text-anchor="middle" font-size="6" font-weight="700" fill="#dce5f2" font-family="sans-serif">N</text>` +
+      `</g>`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}">${bg}${waterSvg}${zonesSvg}${roads.join('')}${footprintsSvg}${compassSvg}</svg>`;
+}
+
+function roomFillPattern(kind: string): string {
+  if (kind === 'kitchen' || kind === 'bathroom' || kind === 'locker' || kind === 'laundry' || kind === 'clinic-waiting' || kind === 'clinic-exam') {
+    return 'url(#ip-tile)';
+  }
+  if (kind === 'mats') return 'url(#ip-tatami)';
+  if (kind === 'weights' || kind === 'cardio' || kind === 'ring') return 'url(#ip-rubber)';
+  if (kind === 'patio') return 'url(#ip-brick)';
+  if (kind === 'warehouse' || kind === 'forecourt' || kind === 'workshop' || kind === 'market') return 'url(#ip-concrete)';
+  return 'url(#ip-wood)';
+}
+
+function drawRoomArchitecture(r: FloorplanRoom, placedFurniture: PlacedFurnitureView[] = []): string {
+  const { x, y, w, h, room } = r;
+  const k = room.kind;
+  const parts: string[] = [];
+
+  if (k === 'living' || k === 'cottage') {
+    // Cozy rug + Sofa along upper-left + Coffee table + Armchair + Side console
+    parts.push(
+      `<rect x="${x + w * 0.14}" y="${y + h * 0.24}" width="${w * 0.54}" height="${h * 0.42}" rx="4" fill="rgba(176,120,86,0.22)" stroke="rgba(222,174,132,0.34)" stroke-width="0.8"/>`,
+    );
+    parts.push(
+      `<rect x="${x + w * 0.16}" y="${y + 14}" width="${w * 0.42}" height="15" rx="3.5" fill="#4f6b78" stroke="#9ec0cf" stroke-width="0.8"/>`,
+    );
+    parts.push(`<rect x="${x + w * 0.22}" y="${y + 34}" width="${w * 0.28}" height="8" rx="2" fill="#8b6647" stroke="#cfa982" stroke-width="0.7"/>`);
+    parts.push(`<rect x="${x + w * 0.66}" y="${y + h * 0.36}" width="16" height="16" rx="3" fill="#5e766b" stroke="#a6c4b6" stroke-width="0.8"/>`);
+    parts.push(`<rect x="${x + w - 22}" y="${y + 10}" width="14" height="7" rx="1" fill="#29323f" stroke="#9db2c8" stroke-width="0.6"/>`);
+    if (k === 'cottage') {
+      parts.push(`<rect x="${x + 8}" y="${y + 8}" width="18" height="9" rx="1.5" fill="#6b5245" stroke="#d4935d" stroke-width="0.8"/>`);
+    }
+  } else if (k === 'kitchen') {
+    parts.push(
+      `<path d="M ${x + 5} ${y + 5} H ${x + w - 5} V ${y + 16} H ${x + 19} V ${y + Math.min(h - 18, 44)} H ${x + 5} Z" fill="#614c3b" stroke="#c9b497" stroke-width="0.8"/>`,
+    );
+    parts.push(
+      `<circle cx="${x + 30}" cy="${y + 8.5}" r="2" fill="none" stroke="#f0b65c" stroke-width="0.9"/><circle cx="${x + 37}" cy="${y + 8.5}" r="2" fill="none" stroke="#f0b65c" stroke-width="0.9"/>`,
+    );
+    parts.push(`<rect x="${x + w - 30}" y="${y + 7}" width="16" height="7" rx="1.2" fill="#4f7c8f" stroke="#bdd8e4" stroke-width="0.7"/>`);
+    parts.push(`<rect x="${x + 5}" y="${y + h - 30}" width="14" height="15" rx="2" fill="#7c9eb0" stroke="#cde4f0" stroke-width="0.8"/>`);
+    parts.push(`<rect x="${x + w * 0.45}" y="${y + h * 0.56}" width="26" height="16" rx="3" fill="#7c5b40" stroke="#c9a47e" stroke-width="0.8"/>`);
+  } else if (k === 'bedroom') {
+    parts.push(`<rect x="${x + w - 56}" y="${y + 8}" width="46" height="30" rx="3" fill="#465e6d" stroke="#b9cbd6" stroke-width="0.9"/>`);
+    parts.push(
+      `<rect x="${x + w - 24}" y="${y + 11}" width="10" height="10" rx="1.6" fill="#dce5ec"/><rect x="${x + w - 24}" y="${y + 24}" width="10" height="10" rx="1.6" fill="#dce5ec"/>`,
+    );
+    parts.push(`<rect x="${x + w - 54}" y="${y + 9}" width="24" height="28" rx="2" fill="#5e7f91" opacity="0.65"/>`);
+    parts.push(`<rect x="${x + 8}" y="${y + 8}" width="14" height="26" rx="1.5" fill="#6c513b" stroke="#bca085" stroke-width="0.8"/>`);
+    parts.push(`<rect x="${x + w * 0.36}" y="${y + h - 22}" width="24" height="10" rx="1.5" fill="#785a42" stroke="#bfa284" stroke-width="0.7"/>`);
+  } else if (k === 'bathroom' || k === 'locker') {
+    parts.push(
+      `<rect x="${x + w - 32}" y="${y + 7}" width="24" height="24" rx="2" fill="rgba(128,200,228,0.28)" stroke="#9cd0e6" stroke-width="0.9"/>`,
+    );
+    parts.push(`<circle cx="${x + w - 20}" cy="${y + 19}" r="2.2" fill="#b4e0f2"/>`);
+    parts.push(`<ellipse cx="${x + 20}" cy="${y + 17}" rx="8.5" ry="5.5" fill="#c7d8e0" opacity="0.45" stroke="#e2eef4" stroke-width="0.8"/>`);
+    if (k === 'locker') {
+      parts.push(`<rect x="${x + 8}" y="${y + h - 22}" width="${w * 0.42}" height="8" rx="1.5" fill="#8b6747" stroke="#c9a582" stroke-width="0.7"/>`);
+    }
+  } else if (k === 'counter' || k === 'bar') {
+    parts.push(
+      `<rect x="${x + 16}" y="${y + 18}" width="${Math.max(36, w - 32)}" height="12" rx="3" fill="#6e4e38" stroke="#d8b588" stroke-width="0.9"/>`,
+    );
+    parts.push(`<rect x="${x + 24}" y="${y + 20}" width="14" height="7" rx="1.5" fill="#8999a8" stroke="#dbe5ed" stroke-width="0.6"/>`);
+    if (k === 'counter') {
+      parts.push(`<circle cx="${x + w * 0.72}" cy="${y + h * 0.54}" r="5.5" fill="#856347" stroke="#d4b38b" stroke-width="0.8"/>`);
+    } else {
+      parts.push(`<rect x="${x + w * 0.62}" y="${y + h * 0.5}" width="26" height="14" rx="3" fill="#634538" stroke="#c79e72" stroke-width="0.8"/>`);
+    }
+  } else if (k === 'lounge') {
+    parts.push(`<rect x="${x + 12}" y="${y + 16}" width="32" height="14" rx="2.5" fill="#684c3d" stroke="#bf987a" stroke-width="0.8"/>`);
+    parts.push(`<circle cx="${x + w * 0.72}" cy="${y + h * 0.42}" r="8" fill="#5e4c44" stroke="#b69f8f" stroke-width="0.8"/>`);
+    parts.push(`<circle cx="${x + w - 14}" cy="${y + 14}" r="4.5" fill="#467550" stroke="#76ab7e" stroke-width="0.7"/>`);
+  } else if (k === 'patio') {
+    parts.push(`<circle cx="${x + w * 0.3}" cy="${y + h * 0.42}" r="9" fill="#6e5442" stroke="#c9ab88" stroke-width="0.8"/>`);
+    parts.push(`<circle cx="${x + w * 0.72}" cy="${y + h * 0.44}" r="9" fill="#6e5442" stroke="#c9ab88" stroke-width="0.8"/>`);
+    parts.push(`<circle cx="${x + 12}" cy="${y + 12}" r="4.5" fill="#487c52"/><circle cx="${x + w - 12}" cy="${y + 12}" r="4.5" fill="#487c52"/>`);
+  } else if (k === 'stacks' || k === 'study' || k === 'classroom') {
+    parts.push(`<rect x="${x + 10}" y="${y + 10}" width="${w - 20}" height="10" rx="1.5" fill="#694b34" stroke="#bd9876" stroke-width="0.8"/>`);
+    parts.push(`<rect x="${x + 14}" y="${y + h * 0.44}" width="${w * 0.36}" height="15" rx="2" fill="#73553b" stroke="#c9a582" stroke-width="0.8"/>`);
+    parts.push(
+      `<rect x="${x + w * 0.62}" y="${y + h * 0.44}" width="${w * 0.24}" height="15" rx="2" fill="#5c4738" stroke="#bfa084" stroke-width="0.8"/>`,
+    );
+  } else if (k === 'weights' || k === 'cardio') {
+    parts.push(`<rect x="${x + 14}" y="${y + h * 0.34}" width="24" height="12" rx="2" fill="#3a4757" stroke="#99b0c7" stroke-width="0.8"/>`);
+    parts.push(`<rect x="${x + w * 0.6}" y="${y + h * 0.34}" width="24" height="12" rx="2" fill="#3a4757" stroke="#99b0c7" stroke-width="0.8"/>`);
+    if (k === 'weights') {
+      parts.push(`<line x1="${x + w * 0.6}" y1="${y + h * 0.4}" x2="${x + w * 0.6 + 24}" y2="${y + h * 0.4}" stroke="#d6e2ed" stroke-width="1.5"/>`);
+    }
+  } else if (k === 'mats') {
+    parts.push(
+      `<rect x="${x + 10}" y="${y + 10}" width="${w - 20}" height="${h - 24}" rx="2" fill="rgba(128,176,126,0.22)" stroke="#8ec28a" stroke-width="0.9"/>`,
+    );
+    parts.push(`<line x1="${x + w / 2}" y1="${y + 10}" x2="${x + w / 2}" y2="${y + h - 14}" stroke="rgba(168,214,164,0.38)" stroke-width="0.8"/>`);
+  } else if (k === 'ring') {
+    parts.push(`<circle cx="${x + w * 0.24}" cy="${y + h * 0.36}" r="4.5" fill="#9c483d" stroke="#e39d7b" stroke-width="0.8"/>`);
+    parts.push(`<circle cx="${x + w * 0.24}" cy="${y + h * 0.62}" r="4.5" fill="#9c483d" stroke="#e39d7b" stroke-width="0.8"/>`);
+    parts.push(
+      `<rect x="${x + w * 0.52}" y="${y + 14}" width="${w * 0.38}" height="${h - 32}" rx="2" fill="rgba(222,176,98,0.16)" stroke="#e0b468" stroke-width="1.1"/>`,
+    );
+  } else if (k === 'studio') {
+    parts.push(`<line x1="${x + 10}" y1="${y + 6}" x2="${x + w - 10}" y2="${y + 6}" stroke="#a6def5" stroke-width="1.8"/>`);
+    parts.push(`<rect x="${x + 14}" y="${y + 22}" width="22" height="10" rx="1.5" fill="#6b5694" opacity="0.65"/>`);
+    parts.push(`<rect x="${x + 14}" y="${y + 38}" width="22" height="10" rx="1.5" fill="#6b5694" opacity="0.65"/>`);
+  } else if (k === 'laundry') {
+    for (let i = 0; i < 4; i++) {
+      parts.push(
+        `<rect x="${x + 12 + i * 20}" y="${y + 12}" width="16" height="15" rx="2" fill="#89a2b3" stroke="#d9e8f0" stroke-width="0.8"/><circle cx="${x + 20 + i * 20}" cy="${y + 19.5}" r="4.2" fill="#2e3f4d"/>`,
+      );
+    }
+    parts.push(
+      `<rect x="${x + w * 0.58}" y="${y + h * 0.42}" width="${w * 0.3}" height="14" rx="2" fill="#7c5d41" stroke="#cbb092" stroke-width="0.8"/>`,
+    );
+  } else if (k === 'fitting') {
+    parts.push(`<rect x="${x + w * 0.62}" y="${y + 12}" width="24" height="28" rx="2" fill="#5e3e49" stroke="#d49aa8" stroke-width="0.9"/>`);
+    parts.push(`<line x1="${x + 14}" y1="${y + 14}" x2="${x + 14}" y2="${y + h - 22}" stroke="#cde2ed" stroke-width="1.8"/>`);
+    parts.push(`<rect x="${x + w * 0.36}" y="${y + h - 24}" width="28" height="9" rx="2" fill="#6d5673"/>`);
+  } else if (k === 'clinic-waiting' || k === 'clinic-exam') {
+    if (k === 'clinic-waiting') {
+      parts.push(`<rect x="${x + 18}" y="${y + 14}" width="44" height="12" rx="2" fill="#5f7987" stroke="#bad0dc" stroke-width="0.8"/>`);
+      parts.push(`<rect x="${x + w * 0.64}" y="${y + h * 0.46}" width="32" height="11" rx="2" fill="#465e6b" stroke="#9eb8c7" stroke-width="0.8"/>`);
+    } else {
+      parts.push(`<rect x="${x + 16}" y="${y + h * 0.36}" width="36" height="16" rx="2.5" fill="#7695a6" stroke="#dceaf2" stroke-width="0.9"/>`);
+      parts.push(`<rect x="${x + w * 0.62}" y="${y + h * 0.36}" width="28" height="14" rx="2" fill="#5f7582" stroke="#bad0dc" stroke-width="0.8"/>`);
+    }
+  } else if (k === 'warehouse') {
+    parts.push(`<rect x="${x + 12}" y="${y + 12}" width="${w * 0.35}" height="14" rx="1.5" fill="#4c5866" stroke="#d49b4a" stroke-width="0.8"/>`);
+    parts.push(
+      `<rect x="${x + w * 0.56}" y="${y + 12}" width="${w * 0.34}" height="14" rx="1.5" fill="#4c5866" stroke="#d49b4a" stroke-width="0.8"/>`,
+    );
+    parts.push(
+      `<rect x="${x + w * 0.56}" y="${y + h * 0.54}" width="${w * 0.34}" height="14" rx="1.5" fill="#4c5866" stroke="#9eb0c2" stroke-width="0.8"/>`,
+    );
+  } else if (k === 'games') {
+    parts.push(`<circle cx="${x + w * 0.34}" cy="${y + h * 0.48}" r="14" fill="#2e543a" stroke="#9e744e" stroke-width="1.2"/>`);
+    parts.push(`<circle cx="${x + w * 0.76}" cy="${y + 14}" r="7" fill="#2b313a" stroke="#c96552" stroke-width="1"/>`);
+  } else if (
+    k === 'market' ||
+    k === 'aisles' ||
+    k === 'shop' ||
+    k === 'showroom' ||
+    k === 'appliances' ||
+    k === 'workshop' ||
+    k === 'office' ||
+    k === 'bank' ||
+    k === 'forecourt'
+  ) {
+    parts.push(`<rect x="${x + 14}" y="${y + 14}" width="${w * 0.34}" height="14" rx="2" fill="#556170" stroke="#9eb1c4" stroke-width="0.8"/>`);
+    parts.push(`<rect x="${x + w * 0.56}" y="${y + 16}" width="${w * 0.32}" height="14" rx="2" fill="#635141" stroke="#c7a47e" stroke-width="0.8"/>`);
+  }
+
+  // Highlight custom bought furniture icons subtly in interior rooms
+  if (placedFurniture.length > 0) {
+    placedFurniture.slice(0, 4).forEach((f, idx) => {
+      const fx = x + 16 + idx * 14;
+      const fy = y + h - 13;
+      parts.push(`<rect x="${fx}" y="${fy}" width="9" height="6" rx="1.2" fill="#d9a557" opacity="0.7" title="${esc(f.label)}"/>`);
+    });
+  }
+  return parts.join('');
+}
+
+/**
+ * Render an illustrated pure-SVG top-down architectural interior floorplan.
+ * Pass `structureOnly: true` for clean img2img / ControlNet conditioning without selection glow or text labels.
+ */
+export function renderInteriorFloorplanSvg(
+  place: Place,
+  layout: FloorplanLayout,
+  opts: { structureOnly?: boolean; activeRoomId?: string; placedFurniture?: PlacedFurnitureView[] } = {},
+): string {
+  const { width: W, height: H, rooms, entrance } = layout;
+  const structureOnly = !!opts.structureOnly;
+  const furnByRoom = new Map<string, PlacedFurnitureView[]>();
+  for (const f of opts.placedFurniture ?? []) {
+    const list = furnByRoom.get(f.roomId) ?? [];
+    list.push(f);
+    furnByRoom.set(f.roomId, list);
+  }
+
+  const defs =
+    `<defs>` +
+    `<pattern id="ip-wood" width="22" height="8" patternUnits="userSpaceOnUse">` +
+    `<rect width="22" height="8" fill="#1e1b18"/><path d="M0 4h22M11 0v4M22 4v4" stroke="#2d2620" stroke-width="0.7"/>` +
+    `</pattern>` +
+    `<pattern id="ip-tile" width="10" height="10" patternUnits="userSpaceOnUse">` +
+    `<rect width="10" height="10" fill="#1a242b"/><path d="M10 0H0v10" fill="none" stroke="rgba(166,204,224,0.16)" stroke-width="0.6"/>` +
+    `</pattern>` +
+    `<pattern id="ip-tatami" width="24" height="12" patternUnits="userSpaceOnUse">` +
+    `<rect width="24" height="12" fill="#1c271d"/><path d="M0 6h24M12 0v12" stroke="rgba(148,196,144,0.22)" stroke-width="0.7"/>` +
+    `</pattern>` +
+    `<pattern id="ip-rubber" width="12" height="12" patternUnits="userSpaceOnUse">` +
+    `<rect width="12" height="12" fill="#171b22"/><circle cx="3" cy="4" r="0.6" fill="rgba(182,198,216,0.16)"/><circle cx="9" cy="9" r="0.6" fill="rgba(182,198,216,0.14)"/>` +
+    `</pattern>` +
+    `<pattern id="ip-brick" width="16" height="8" patternUnits="userSpaceOnUse">` +
+    `<rect width="16" height="8" fill="#231c19"/><path d="M0 4h16M8 0v4M16 4v4" stroke="#3b2c26" stroke-width="0.8"/>` +
+    `</pattern>` +
+    `<pattern id="ip-concrete" width="20" height="20" patternUnits="userSpaceOnUse">` +
+    `<rect width="20" height="20" fill="#1a1f26"/><path d="M20 0H0v20" fill="none" stroke="rgba(176,192,210,0.1)" stroke-width="0.7"/>` +
+    `</pattern>` +
+    `</defs>`;
+
+  const bg = `<rect width="${W}" height="${H}" rx="7" fill="#10151f"/><rect x="8" y="8" width="${W - 16}" height="${H - 16}" rx="4" fill="#151b26" stroke="#3c485c" stroke-width="2.6"/>`;
+
+  const roomsSvg = rooms
+    .map((r) => {
+      const isActive = !structureOnly && r.room.id === opts.activeRoomId;
+      const fill = roomFillPattern(r.room.kind);
+      const stroke = isActive ? '#f0c064' : 'rgba(188,202,222,0.34)';
+      const sw = isActive ? 1.8 : 1.1;
+      const winLine =
+        r.y <= 14 && r.room.kind !== 'bathroom' && r.room.kind !== 'locker'
+          ? `<line x1="${r.x + r.w * 0.3}" y1="8" x2="${r.x + r.w * 0.65}" y2="8" stroke="#8fd0eb" stroke-width="2.2" opacity="0.75"/>`
+          : '';
+      return (
+        `<g>` +
+        `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="3" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>` +
+        winLine +
+        `<g opacity="${structureOnly ? 0.92 : isActive ? 0.9 : 0.62}">${drawRoomArchitecture(r, furnByRoom.get(r.room.id))}</g>` +
+        `</g>`
+      );
+    })
+    .join('');
+
+  // Interior partition doors with clean quarter-circle swing arc
+  const doorsSvg = rooms
+    .flatMap((r) => r.doors)
+    .map((d) =>
+      d.horizontal
+        ? `<line x1="${d.x - 10}" y1="${d.y}" x2="${d.x + 10}" y2="${d.y}" stroke="#121824" stroke-width="4.5"/>` +
+          `<path d="M ${d.x - 9} ${d.y} A 9 9 0 0 1 ${d.x} ${d.y - 9} L ${d.x - 9} ${d.y}" fill="rgba(240,192,100,0.12)" stroke="#e6c47e" stroke-width="0.9"/>`
+        : `<line x1="${d.x}" y1="${d.y - 10}" x2="${d.x}" y2="${d.y + 10}" stroke="#121824" stroke-width="4.5"/>` +
+          `<path d="M ${d.x} ${d.y - 9} A 9 9 0 0 1 ${d.x + 9} ${d.y} L ${d.x} ${d.y - 9}" fill="rgba(240,192,100,0.12)" stroke="#e6c47e" stroke-width="0.9"/>`,
+    )
+    .join('');
+
+  // Front entrance doorway threshold & swing arc
+  const entSvg =
+    entrance.side === 'bottom'
+      ? `<line x1="${entrance.x - 12}" y1="${entrance.y}" x2="${entrance.x + 12}" y2="${entrance.y}" stroke="#10151f" stroke-width="5"/>` +
+        `<path d="M ${entrance.x - 11} ${entrance.y} A 11 11 0 0 1 ${entrance.x} ${entrance.y - 11}" fill="none" stroke="#f0c064" stroke-width="1" stroke-dasharray="2 1.5"/>`
+      : `<line x1="${entrance.x}" y1="${entrance.y - 12}" x2="${entrance.x}" y2="${entrance.y + 12}" stroke="#10151f" stroke-width="5"/>` +
+        `<path d="M ${entrance.x} ${entrance.y - 11} A 11 11 0 0 1 ${entrance.x + 11} ${entrance.y}" fill="none" stroke="#f0c064" stroke-width="1" stroke-dasharray="2 1.5"/>`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" data-place="${esc(place.id)}">${defs}${bg}${roomsSvg}${doorsSvg}${entSvg}</svg>`;
+}

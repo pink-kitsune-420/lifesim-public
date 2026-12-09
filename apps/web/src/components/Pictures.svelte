@@ -9,6 +9,7 @@
     bodyDiagramSvg,
     buildAssetCatalog,
     exportUnifiedArtPack,
+    floorplanOfPlace,
     generateSingleAsset,
     importUnifiedArtPack,
     indoorPainting,
@@ -18,7 +19,9 @@
     loadVideoConfig,
     recipeDishSvg,
     renderOpenPosePng,
+    resolveInteriorMapAsset,
     resolvePoseAsset,
+    resolveTownMapAsset,
     saveCustomAsset,
     saveCutsceneMode,
     saveVideoConfig,
@@ -56,7 +59,7 @@
   let tick = $state(0);
   const game = session.game!;
   const defs = game.content.art.all();
-  let kind = $state<'place' | 'room' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose'>(
+  let kind = $state<'place' | 'room' | 'map' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose'>(
     ui.picturesTab ?? (defs.length ? 'place' : 'room'),
   );
   const vidInit = loadVideoConfig();
@@ -64,9 +67,10 @@
   let vidEndpoint = $state(vidInit.endpoint);
   let vidModel = $state(vidInit.model ?? '');
   let cutsceneMode = $state<CutsceneMode>(loadCutsceneMode());
-  const isAssetTab = (k: string) => ['room', 'item', 'web', 'recipe', 'station', 'body', 'skill', 'pose'].includes(k);
+  const isAssetTab = (k: string) => ['room', 'map', 'item', 'web', 'recipe', 'station', 'body', 'skill', 'pose'].includes(k);
   const TAB_BATCH_LABELS: Record<string, string> = {
     room: 'Interior Rooms',
+    map: 'Illustrated Maps',
     item: 'Items',
     web: 'Web Banners',
     recipe: 'Cooked Dishes',
@@ -142,6 +146,14 @@
       const r = rasterUrl(i);
       if (r) return r;
       if (i.kind === 'room') return indoorPainting(i.note ?? 'living', 'day', 'clear');
+      if (i.kind === 'map') {
+        if (i.subject.startsWith('town:')) return resolveTownMapAsset(game).svgUrl;
+        if (i.subject.startsWith('interior:')) {
+          const pl = game.world.places[i.subject.slice('interior:'.length)];
+          const fp = floorplanOfPlace(pl);
+          if (pl && fp) return resolveInteriorMapAsset(pl, fp).svgUrl;
+        }
+      }
       if (i.kind === 'item') return itemArtSvg({ id: i.subject, label: i.label, category: i.note });
       if (i.kind === 'web') return websiteBannerSvg({ domain: i.subject, title: i.label, category: i.note }, rules);
       if (i.kind === 'recipe') return recipeDishSvg({ id: i.subject, label: i.label, category: i.note });
@@ -436,6 +448,9 @@
       <button type="button" role="tab" aria-selected={kind === 'room'} onclick={() => (kind = 'room')}>
         Interior Rooms ({v.items.filter((i) => i.kind === 'room').length})
       </button>
+      <button type="button" role="tab" aria-selected={kind === 'map'} onclick={() => (kind = 'map')}>
+        Maps ({v.items.filter((i) => i.kind === 'map').length})
+      </button>
       {#if v.hasPeople}
         <button type="button" role="tab" aria-selected={kind === 'person'} onclick={() => (kind = 'person')}>People</button>
       {/if}
@@ -472,23 +487,25 @@
         ? 'Pictures of places'
         : kind === 'room'
           ? 'Interior room assets'
-          : kind === 'person'
-            ? 'Portraits'
-            : kind === 'item'
-              ? 'Item and gear assets'
-              : kind === 'recipe'
-                ? 'Plated dish assets'
-                : kind === 'station'
-                  ? 'Minigame station backdrops'
-                  : kind === 'pose'
-                    ? 'Character pose templates'
-                    : kind === 'body'
-                      ? 'Body schema diagrams'
-                      : kind === 'skill'
-                        ? 'Skill tree emblems'
-                        : kind === 'web'
-                          ? 'Website hero banners'
-                          : 'Pictures of moments'}
+          : kind === 'map'
+            ? 'Illustrated SVG & AI map assets'
+            : kind === 'person'
+              ? 'Portraits'
+              : kind === 'item'
+                ? 'Item and gear assets'
+                : kind === 'recipe'
+                  ? 'Plated dish assets'
+                  : kind === 'station'
+                    ? 'Minigame station backdrops'
+                    : kind === 'pose'
+                      ? 'Character pose templates'
+                      : kind === 'body'
+                        ? 'Body schema diagrams'
+                        : kind === 'skill'
+                          ? 'Skill tree emblems'
+                          : kind === 'web'
+                            ? 'Website hero banners'
+                            : 'Pictures of moments'}
     >
       {#each v.shown as item (item.key)}
         {@const url = v.previewUrl(item)}

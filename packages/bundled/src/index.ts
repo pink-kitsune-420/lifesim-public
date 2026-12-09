@@ -410,6 +410,7 @@ export {
   eatKitchenItem,
   enterRoom,
   enterSpot,
+  entrySpotOfRoom,
   estimateRoutine,
   executeCookRecipe,
   expiringSoonItems,
@@ -563,6 +564,7 @@ export {
   type FitnessRoutine,
   type FitnessRoutineState,
   type FloorplanDoor,
+  type FloorplanEntrance,
   type FloorplanLayout,
   type FloorplanPoint,
   type FloorplanRoom,
@@ -690,6 +692,7 @@ export * from './internet-helpers';
 export * from './world-forge';
 export * from './world-web';
 export * from './procedural-art';
+export * from './map-svg';
 export * from './assets';
 export * from './pose-rig';
 export * from './shopping';

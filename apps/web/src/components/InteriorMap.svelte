@@ -2,14 +2,21 @@
   import { onDestroy, untrack } from 'svelte';
   import type { Place, RoomSpotDef } from '@lifesim/engine';
   import {
+    activeImageSource,
+    assetStore,
+    buildAssetCatalog,
     floorplanCoords,
     floorplanPath,
+    generateSingleAsset,
     postureLabel,
+    resolveInteriorMapAsset,
     type FloorplanLayout,
     type FloorplanPoint,
     type FloorplanRoom,
     type PlacedFurnitureView,
   } from '@lifesim/bundled';
+  import { session } from '../lib/session.svelte';
+  import { ui } from '../lib/ui.svelte';
 
   export interface MapNpc {
     id: string;
@@ -67,6 +74,42 @@
   });
 
   let hoverLabel = $state<string | null>(null);
+  let mapTick = $state(0);
+  let preferAi = $state(true);
+  let mapBusy = $state(false);
+  let mapError = $state<string | null>(null);
+  const offMapAsset = assetStore.onChange(() => mapTick++);
+  const mapArt = $derived.by(() => {
+    mapTick;
+    return resolveInteriorMapAsset(place, layout, { activeRoomId, placedFurniture });
+  });
+  const showAiMap = $derived(mapArt.generated && preferAi);
+
+  async function paintAiMap(redo = false) {
+    const g = session.game;
+    if (!g || mapBusy) return;
+    const src = activeImageSource(g);
+    if (!src) {
+      ui.openPictures('map');
+      return;
+    }
+    const entry = buildAssetCatalog(g).find((e) => e.key === mapArt.key);
+    if (!entry) return;
+    mapBusy = true;
+    mapError = null;
+    try {
+      await generateSingleAsset(g, entry, {
+        source: src,
+        ...(redo ? { redoSeed: Math.floor(Math.random() * 1_000_000) } : {}),
+      });
+      preferAi = true;
+      mapTick++;
+    } catch (err) {
+      mapError = err instanceof Error ? err.message : String(err);
+    } finally {
+      mapBusy = false;
+    }
+  }
 
   const activeRoom = $derived(layout.rooms.find((r) => r.room.id === activeRoomId)?.room ?? layout.rooms[0]?.room);
 
@@ -256,31 +299,8 @@
     if (playerRaf) cancelAnimationFrame(playerRaf);
     for (const h of npcRafs.values()) cancelAnimationFrame(h);
     npcRafs.clear();
+    offMapAsset();
   });
-
-  function floorTint(kind: string | undefined, active: boolean): string {
-    if (active) return 'rgba(240, 192, 100, 0.14)';
-    switch (kind) {
-      case 'kitchen':
-        return 'rgba(130, 168, 184, 0.10)';
-      case 'bathroom':
-      case 'locker':
-        return 'rgba(102, 168, 192, 0.12)';
-      case 'bedroom':
-        return 'rgba(164, 138, 178, 0.10)';
-      case 'patio':
-        return 'rgba(116, 176, 128, 0.12)';
-      case 'counter':
-      case 'bar':
-        return 'rgba(196, 152, 106, 0.11)';
-      case 'study':
-      case 'stacks':
-      case 'bank':
-        return 'rgba(128, 146, 186, 0.11)';
-      default:
-        return 'rgba(182, 162, 132, 0.08)';
-    }
-  }
 
   function compactLabel(name: string, width: number): string {
     const maxChars = Math.max(9, Math.floor((width - 12) / 5.4));
@@ -312,6 +332,8 @@
   }
 
   const trailPointsStr = $derived(walkTrail.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
+  const ent = $derived(layout.entrance);
+  const entAtBottom = $derived(layout.entrance.side === 'bottom');
 </script>
 
 <div class="floorplan-wrap">
@@ -333,45 +355,44 @@
       {#if npcs.length > 0}
         <span class="leg-item"><i class="dot npc"></i>{npcs.length === 1 ? '1 person' : `${npcs.length} people`}</span>
       {/if}
+      <span class="map-art-ctrl">
+        {#if mapArt.generated}
+          <button
+            type="button"
+            class="map-chip"
+            class:active={showAiMap}
+            aria-pressed={showAiMap}
+            onclick={() => (preferAi = !preferAi)}
+            title={showAiMap ? 'Switch to crisp illustrated SVG layer' : 'Show painted AI map layer'}
+          >
+            {showAiMap ? 'AI' : 'SVG'}
+          </button>
+          <button type="button" class="map-chip" disabled={mapBusy} onclick={() => paintAiMap(true)} title="Re-paint AI map from SVG layout">
+            {mapBusy ? '…' : '↻'}
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="map-chip"
+            disabled={mapBusy}
+            onclick={() => paintAiMap(false)}
+            title="Generate an AI map painted cleanly from this SVG floorplan"
+          >
+            {mapBusy ? 'Painting…' : 'AI Map'}
+          </button>
+        {/if}
+      </span>
     </span>
   </div>
+  {#if mapError}
+    <p class="fp-err" role="alert">{mapError}</p>
+  {/if}
 
   <svg class="floorplan-svg" viewBox="0 0 {layout.width} {layout.height}" role="group" aria-label="Interior 2D floorplan">
-    <defs>
-      <pattern id="fp-grid" width="18" height="18" patternUnits="userSpaceOnUse">
-        <path d="M 18 0 L 0 0 0 18" fill="none" stroke="rgba(164, 184, 214, 0.08)" stroke-width="0.6" />
-      </pattern>
-    </defs>
+    <!-- Illustrated pure-SVG floorplan OR img2img AI-painted map locked pixel-for-pixel to layout -->
+    <image href={showAiMap ? mapArt.url : mapArt.svgUrl} x="0" y="0" width={layout.width} height={layout.height} preserveAspectRatio="none" />
 
-    <!-- Blueprint canvas -->
-    <rect x="0" y="0" width={layout.width} height={layout.height} rx="7" fill="#121722" />
-    <rect x="0" y="0" width={layout.width} height={layout.height} rx="7" fill="url(#fp-grid)" />
-
-    <!-- Outer building shell -->
-    <rect x="8" y="8" width={layout.width - 16} height={layout.height - 16} rx="4" fill="none" stroke="rgba(218, 224, 238, 0.34)" stroke-width="2" />
-    <!-- Clickable Front Entrance Door (step outside / travel) -->
-    <g
-      class="fp-door-exit"
-      role="button"
-      tabindex="0"
-      aria-label="Front door: step outside or travel"
-      onclick={(e) => {
-        e.stopPropagation();
-        onFrontDoor?.(e.currentTarget as unknown as HTMLElement);
-      }}
-      onkeydown={(e) => handleKey(e, () => onFrontDoor?.(null))}
-      onmouseenter={() => (hoverLabel = 'Front Door · Click to step outside or travel')}
-      onmouseleave={() => (hoverLabel = null)}
-    >
-      <title>Front Door — Step outside / Travel</title>
-      <rect x="26" y={layout.height - 16} width="40" height="16" fill="transparent" />
-      <line x1="34" y1={layout.height - 8} x2="58" y2={layout.height - 8} stroke="#121722" stroke-width="4" />
-      <line x1="34" y1={layout.height - 8} x2="58" y2={layout.height - 8} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
-      <rect class="exit-pill" x="34" y={layout.height - 14.5} width="24" height="10.5" rx="5.25" fill="#1c2333" stroke="#f0c064" stroke-width="0.9" />
-      <text x="46" y={layout.height - 7} text-anchor="middle" font-size="6.2" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
-    </g>
-
-    <!-- Rooms + Architectural Fixtures + Interactive Spots -->
+    <!-- Interactive Room Hitboxes + Placed Furniture Overlays + Named Interactive Spots -->
     {#each layout.rooms as r (r.room.id)}
       {@const isActive = r.room.id === activeRoomId}
       {@const npcCount = isNpcInRoom(r)}
@@ -387,9 +408,9 @@
           width={r.w}
           height={r.h}
           rx="3.5"
-          fill={floorTint(r.room.kind, isActive)}
-          stroke={isActive ? '#f0c064' : 'rgba(196, 206, 224, 0.32)'}
-          stroke-width={isActive ? 1.8 : 1.1}
+          fill={isActive ? 'rgba(240, 192, 100, 0.08)' : 'transparent'}
+          stroke={isActive ? '#f0c064' : 'rgba(196, 206, 224, 0.22)'}
+          stroke-width={isActive ? 1.7 : 0.8}
           role="button"
           tabindex="0"
           aria-label="Go to {r.room.name}{isActive ? ' (current room)' : ''}{npcCount ? `, ${npcCount} here` : ''}"
@@ -399,208 +420,6 @@
           onmouseenter={() => (hoverLabel = `Walk to ${r.room.name}`)}
           onmouseleave={() => (hoverLabel = null)}
         />
-
-        <!-- Architectural mini-fixtures by room kind -->
-        <g class="fixtures" pointer-events="none" opacity={isActive ? 0.68 : 0.42}>
-          {#if r.room.kind === 'kitchen'}
-            <path
-              d="M {r.x + 5} {r.y + 5} H {r.x + r.w - 5} V {r.y + 16} H {r.x + 18} V {r.y + Math.min(r.h - 22, 42)} H {r.x + 5} Z"
-              fill="rgba(210, 222, 236, 0.14)"
-              stroke="rgba(210, 222, 236, 0.42)"
-              stroke-width="0.8"
-            />
-            <circle cx={r.x + 30} cy={r.y + 8.5} r="1.9" fill="none" stroke="rgba(240, 192, 100, 0.85)" stroke-width="0.8" />
-            <circle cx={r.x + 37} cy={r.y + 8.5} r="1.9" fill="none" stroke="rgba(240, 192, 100, 0.85)" stroke-width="0.8" />
-            <circle cx={r.x + 30} cy={r.y + 13} r="1.5" fill="none" stroke="rgba(240, 192, 100, 0.7)" stroke-width="0.8" />
-            <circle cx={r.x + 37} cy={r.y + 13} r="1.5" fill="none" stroke="rgba(240, 192, 100, 0.7)" stroke-width="0.8" />
-            <rect
-              x={r.x + r.w - 28}
-              y={r.y + 7}
-              width="16"
-              height="7"
-              rx="1.2"
-              fill="rgba(110, 180, 210, 0.2)"
-              stroke="rgba(210, 222, 236, 0.55)"
-              stroke-width="0.7"
-            />
-            <!-- Built-in Refrigerator silhouette on left wall -->
-            <rect
-              x={r.x + 5}
-              y={r.y + r.h - 32}
-              width="14"
-              height="16"
-              rx="2"
-              fill="rgba(128, 198, 228, 0.24)"
-              stroke="rgba(168, 224, 246, 0.65)"
-              stroke-width="0.85"
-            />
-          {:else if r.room.kind === 'bedroom'}
-            <rect
-              x={r.x + r.w - 56}
-              y={r.y + 8}
-              width="46"
-              height="30"
-              rx="2.5"
-              fill="rgba(206, 186, 224, 0.15)"
-              stroke="rgba(210, 222, 236, 0.46)"
-              stroke-width="0.8"
-            />
-            <rect x={r.x + r.w - 22} y={r.y + 11} width="9" height="10" rx="1.4" fill="rgba(235, 240, 248, 0.3)" />
-            <rect x={r.x + r.w - 22} y={r.y + 24} width="9" height="10" rx="1.4" fill="rgba(235, 240, 248, 0.3)" />
-            <rect x={r.x + 8} y={r.y + 8} width="14" height="24" rx="1.5" fill="none" stroke="rgba(210, 222, 236, 0.38)" stroke-width="0.8" />
-          {:else if r.room.kind === 'bathroom' || r.room.kind === 'locker'}
-            <rect
-              x={r.x + r.w - 32}
-              y={r.y + 7}
-              width="24"
-              height="24"
-              rx="2"
-              fill="rgba(110, 190, 220, 0.14)"
-              stroke="rgba(170, 220, 240, 0.5)"
-              stroke-width="0.8"
-            />
-            <circle cx={r.x + r.w - 20} cy={r.y + 19} r="1.8" fill="rgba(170, 220, 240, 0.6)" />
-            <ellipse
-              cx={r.x + 20}
-              cy={r.y + 17}
-              rx="8.5"
-              ry="5.2"
-              fill="rgba(210, 232, 244, 0.14)"
-              stroke="rgba(210, 222, 236, 0.46)"
-              stroke-width="0.8"
-            />
-          {:else if r.room.kind === 'mats'}
-            <!-- Tatami mat grid & bowing wall -->
-            <rect
-              x={r.x + 10}
-              y={r.y + 10}
-              width={r.w - 20}
-              height={r.h - 24}
-              rx="2"
-              fill="rgba(130, 178, 128, 0.14)"
-              stroke="rgba(168, 214, 164, 0.48)"
-              stroke-width="0.9"
-            />
-            <line x1={r.x + r.w / 2} y1={r.y + 10} x2={r.x + r.w / 2} y2={r.y + r.h - 14} stroke="rgba(168, 214, 164, 0.28)" stroke-width="0.7" />
-            <line
-              x1={r.x + 10}
-              y1={r.y + (r.h - 4) / 2}
-              x2={r.x + r.w - 10}
-              y2={r.y + (r.h - 4) / 2}
-              stroke="rgba(168, 214, 164, 0.28)"
-              stroke-width="0.7"
-            />
-          {:else if r.room.kind === 'ring'}
-            <!-- Hanging heavy bags + raised boxing ring -->
-            <circle
-              cx={r.x + r.w * 0.24}
-              cy={r.y + r.h * 0.36}
-              r="4.5"
-              fill="rgba(220, 118, 96, 0.35)"
-              stroke="rgba(240, 166, 138, 0.65)"
-              stroke-width="0.8"
-            />
-            <circle
-              cx={r.x + r.w * 0.24}
-              cy={r.y + r.h * 0.62}
-              r="4.5"
-              fill="rgba(220, 118, 96, 0.35)"
-              stroke="rgba(240, 166, 138, 0.65)"
-              stroke-width="0.8"
-            />
-            <rect
-              x={r.x + r.w * 0.52}
-              y={r.y + 14}
-              width={r.w * 0.38}
-              height={r.h - 32}
-              rx="2"
-              fill="rgba(232, 184, 108, 0.12)"
-              stroke="rgba(232, 184, 108, 0.62)"
-              stroke-width="1.1"
-            />
-          {:else if r.room.kind === 'studio'}
-            <!-- Yoga & stretch mats + mirror wall -->
-            <line x1={r.x + 10} y1={r.y + 6} x2={r.x + r.w - 10} y2={r.y + 6} stroke="rgba(168, 224, 246, 0.65)" stroke-width="1.5" />
-            <rect
-              x={r.x + 14}
-              y={r.y + 20}
-              width="22"
-              height="10"
-              rx="1.5"
-              fill="rgba(182, 152, 224, 0.2)"
-              stroke="rgba(202, 182, 240, 0.52)"
-              stroke-width="0.7"
-            />
-            <rect
-              x={r.x + 14}
-              y={r.y + 36}
-              width="22"
-              height="10"
-              rx="1.5"
-              fill="rgba(182, 152, 224, 0.2)"
-              stroke="rgba(202, 182, 240, 0.52)"
-              stroke-width="0.7"
-            />
-          {:else if r.room.kind === 'counter' || r.room.kind === 'bar'}
-            <rect
-              x={r.x + 12}
-              y={r.y + 16}
-              width={Math.max(30, r.w - 24)}
-              height="14"
-              rx="2.5"
-              fill="rgba(218, 176, 126, 0.18)"
-              stroke="rgba(218, 176, 126, 0.52)"
-              stroke-width="0.8"
-            />
-          {:else if r.room.kind === 'patio'}
-            <circle cx={r.x + 12} cy={r.y + 12} r="4.2" fill="rgba(120, 198, 134, 0.4)" />
-            <circle cx={r.x + r.w - 12} cy={r.y + 12} r="4.2" fill="rgba(120, 198, 134, 0.4)" />
-          {:else if r.room.kind === 'study' || r.room.kind === 'stacks' || r.room.kind === 'bank'}
-            <rect
-              x={r.x + 8}
-              y={r.y + 8}
-              width={Math.max(24, r.w - 16)}
-              height="7"
-              rx="1.2"
-              fill="rgba(168, 186, 220, 0.2)"
-              stroke="rgba(196, 210, 236, 0.42)"
-              stroke-width="0.7"
-            />
-          {:else if r.room.kind === 'aisles' || r.room.kind === 'shop'}
-            <rect
-              x={r.x + 14}
-              y={r.y + 16}
-              width={Math.max(24, r.w - 28)}
-              height="9"
-              rx="1.5"
-              fill="rgba(210, 222, 236, 0.14)"
-              stroke="rgba(210, 222, 236, 0.4)"
-              stroke-width="0.7"
-            />
-            <rect
-              x={r.x + 14}
-              y={r.y + 38}
-              width={Math.max(24, r.w - 28)}
-              height="9"
-              rx="1.5"
-              fill="rgba(210, 222, 236, 0.14)"
-              stroke="rgba(210, 222, 236, 0.4)"
-              stroke-width="0.7"
-            />
-          {:else}
-            <rect
-              x={r.x + 12}
-              y={r.y + 14}
-              width={Math.min(72, r.w - 24)}
-              height={Math.min(48, r.h - 38)}
-              rx="3"
-              fill="rgba(216, 196, 162, 0.07)"
-              stroke="rgba(216, 196, 162, 0.24)"
-              stroke-width="0.7"
-              stroke-dasharray="2.5 2.5"
-            />
-          {/if}
-        </g>
 
         <!-- Named Interactive Seats & Standing Spots -->
         {#each r.spots as sp (sp.spot.id)}
@@ -955,6 +774,54 @@
         </text>
       </g>
     {/if}
+
+    <!-- Clickable Front Entrance Door aligned to layout.entrance (rendered on top so room hitboxes never intercept clicks) -->
+    <g
+      class="fp-door-exit"
+      role="button"
+      tabindex="0"
+      aria-label="Front door: step outside or travel"
+      onclick={(e) => {
+        e.stopPropagation();
+        onFrontDoor?.(e.currentTarget as unknown as HTMLElement);
+      }}
+      onkeydown={(e) => handleKey(e, () => onFrontDoor?.(null))}
+      onmouseenter={() => (hoverLabel = 'Front Door · Click to step outside or travel')}
+      onmouseleave={() => (hoverLabel = null)}
+    >
+      <title>Front Door — Step outside / Travel</title>
+      {#if entAtBottom}
+        <rect x={ent.x - 18} y={ent.y - 7} width="36" height="16" fill="transparent" />
+        <line x1={ent.x - 12} y1={ent.y} x2={ent.x + 12} y2={ent.y} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
+        <rect
+          class="exit-pill"
+          x={ent.x - 12}
+          y={ent.y - 4.5}
+          width="24"
+          height="10.5"
+          rx="5.25"
+          fill="#1c2333"
+          stroke="#f0c064"
+          stroke-width="0.9"
+        />
+        <text x={ent.x} y={ent.y + 3} text-anchor="middle" font-size="6.2" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
+      {:else}
+        <rect x={ent.x - 8} y={ent.y - 16} width="28" height="32" fill="transparent" />
+        <line x1={ent.x} y1={ent.y - 12} x2={ent.x} y2={ent.y + 12} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
+        <rect
+          class="exit-pill"
+          x={ent.x - 6}
+          y={ent.y - 5.25}
+          width="22"
+          height="10.5"
+          rx="5.25"
+          fill="#1c2333"
+          stroke="#f0c064"
+          stroke-width="0.9"
+        />
+        <text x={ent.x + 5} y={ent.y + 2.2} text-anchor="middle" font-size="6" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
+      {/if}
+    </g>
   </svg>
   {#if spotActions.length > 0}
     <div class="spot-action-bar" role="toolbar" aria-label="Quick actions at {activeSpot?.name ?? activeRoom?.name ?? 'current spot'}">
@@ -1032,6 +899,41 @@
   }
   .dot.npc {
     background: #4cb5ab;
+  }
+  .map-art-ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.22rem;
+  }
+  .map-chip {
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 0.1rem 0.44rem;
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .map-chip:hover:enabled {
+    color: var(--paper);
+    border-color: var(--sodium);
+  }
+  .map-chip.active {
+    background: var(--sodium-dim);
+    border-color: var(--sodium);
+    color: var(--sodium);
+  }
+  .map-chip:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+  .fp-err {
+    margin: 0;
+    font-size: 0.72rem;
+    color: var(--bad, #e5837d);
   }
   .fp-caption {
     margin: 0;

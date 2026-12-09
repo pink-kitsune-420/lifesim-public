@@ -18,6 +18,18 @@ export interface PoseReference {
   controlNetModel?: string;
 }
 
+/** Optional SVG/raster layout init-image reference for img2img / map overpainting so coordinates stay locked. */
+export interface InitImageReference {
+  /** A data: URL (PNG) of the rasterized SVG layout to paint over. */
+  image: string;
+  /** 0.2..0.85 denoising strength (default 0.52 preserves exact rooms, doors, and roads). */
+  denoise?: number;
+  /** Optional ControlNet model filename (e.g. Canny/Lineart) for extra structural lock. */
+  controlNetModel?: string;
+  /** 0..1 ControlNet strength when controlNetModel is set (default 0.75). */
+  controlStrength?: number;
+}
+
 export interface ImageRequest {
   /** Cache key: changes whenever anything that affects the picture changes. */
   key: string;
@@ -28,6 +40,7 @@ export interface ImageRequest {
   height: number;
   style?: StyleReference;
   pose?: PoseReference;
+  init?: InitImageReference;
   /** Where it stands in the order pictures are wanted (T-1506): lower is drawn first. Not part of the picture. */
   rank?: number;
   /** Compatible earlier rendition to check in local storage. */
@@ -50,13 +63,19 @@ export interface ImageSource {
  * Pictures are also kept under this, so a new save, an art pack or another server finds a picture already made.
  */
 let lastStyle: { image: string; hash: number } | undefined;
+let lastInit: { image: string; hash: number } | undefined;
 export function lookOf(req: ImageRequest): string {
   let style = '';
   if (req.style) {
     if (lastStyle?.image !== req.style.image) lastStyle = { image: req.style.image, hash: hash32(req.style.image) };
     style = `${lastStyle.hash}:${req.style.weight}`;
   }
-  return keyOf('l', [req.prompt, req.negative, req.seed, style]);
+  let initKey = '';
+  if (req.init) {
+    if (lastInit?.image !== req.init.image) lastInit = { image: req.init.image, hash: hash32(req.init.image) };
+    initKey = `${lastInit.hash}:${req.init.denoise ?? 0.52}`;
+  }
+  return keyOf('l', [req.prompt, req.negative, req.seed, style, initKey]);
 }
 
 /** FNV-1a, 32 bit. */
@@ -82,6 +101,8 @@ export interface ComfyOptions {
   scheduler?: string;
   /** Optional ControlNet OpenPose model filename installed in ComfyUI (e.g. control_v11p_sd15_openpose.pth). */
   controlNetPoseModel?: string;
+  /** Optional ControlNet map/edge model filename for structural layout lock during img2img map generation. */
+  controlNetMapModel?: string;
   /** Shown in ComfyUI's queue. */
   client?: string;
   fetch?: typeof fetch;
@@ -113,7 +134,8 @@ export class ComfySource implements ImageSource {
    * style reference (already uploaded as `styleFile`), IPAdapter's style transfer sits between the model and the sampler.
    * With a pose reference (`poseFile`) and ControlNet model, ControlNetApplyAdvanced guides the character pose.
    */
-  workflow(req: ImageRequest, styleFile?: string, poseFile?: string): Graph {
+  workflow(req: ImageRequest, styleFile?: string, poseFile?: string, initFile?: string): Graph {
+    const denoise = req.init && initFile ? (req.init.denoise ?? 0.52) : 1;
     const g: Graph = {
       ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: this.o.checkpoint } },
       pos: { class_type: 'CLIPTextEncode', inputs: { text: req.prompt, clip: ['ckpt', 1] } },
@@ -131,12 +153,18 @@ export class ComfySource implements ImageSource {
           cfg: this.o.cfg ?? 6,
           sampler_name: this.o.sampler ?? 'euler',
           scheduler: this.o.scheduler ?? 'normal',
-          denoise: 1,
+          denoise,
         },
       },
       decode: { class_type: 'VAEDecode', inputs: { samples: ['sample', 0], vae: ['ckpt', 2] } },
       out: { class_type: 'PreviewImage', inputs: { images: ['decode', 0] } },
     };
+    if (req.init && initFile) {
+      g.initImage = { class_type: 'LoadImage', inputs: { image: initFile } };
+      g.initEncode = { class_type: 'VAEEncode', inputs: { pixels: ['initImage', 0], vae: ['ckpt', 2] } };
+      g.sample!.inputs.latent_image = ['initEncode', 0];
+      delete g.size;
+    }
     if (req.style && styleFile) {
       g.styleImage = { class_type: 'LoadImage', inputs: { image: styleFile } };
       g.ipaLoader = { class_type: 'IPAdapterUnifiedLoader', inputs: { model: ['ckpt', 0], preset: 'PLUS (high strength)' } };
@@ -174,6 +202,25 @@ export class ComfySource implements ImageSource {
       };
       g.sample!.inputs.positive = ['poseApply', 0];
       g.sample!.inputs.negative = ['poseApply', 1];
+    } else {
+      const mapCnModel = req.init?.controlNetModel ?? this.o.controlNetMapModel;
+      if (req.init && initFile && mapCnModel) {
+        g.mapControlNet = { class_type: 'ControlNetLoader', inputs: { control_net_name: mapCnModel } };
+        g.mapApply = {
+          class_type: 'ControlNetApplyAdvanced',
+          inputs: {
+            positive: ['pos', 0],
+            negative: ['neg', 0],
+            control_net: ['mapControlNet', 0],
+            image: ['initImage', 0],
+            strength: req.init.controlStrength ?? 0.75,
+            start_percent: 0,
+            end_percent: 1,
+          },
+        };
+        g.sample!.inputs.positive = ['mapApply', 0];
+        g.sample!.inputs.negative = ['mapApply', 1];
+      }
     }
     return g;
   }
@@ -206,10 +253,11 @@ export class ComfySource implements ImageSource {
     const styleFile = req.style ? await this.upload(req.style.image, signal, 'lifesim-style') : undefined;
     const hasCn = !!(req.pose?.controlNetModel ?? this.o.controlNetPoseModel);
     const poseFile = req.pose && hasCn ? await this.upload(req.pose.image, signal, 'lifesim-pose') : undefined;
+    const initFile = req.init ? await this.upload(req.init.image, signal, 'lifesim-init') : undefined;
     const queued = await this.f(`${this.base}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: this.workflow(req, styleFile, poseFile), client_id: this.o.client ?? 'lifesim' }),
+      body: JSON.stringify({ prompt: this.workflow(req, styleFile, poseFile, initFile), client_id: this.o.client ?? 'lifesim' }),
       signal,
     });
     if (!queued.ok) throw new Error(`ComfyUI refused the job (HTTP ${queued.status}).`);
@@ -264,21 +312,27 @@ export class SdApiSource implements ImageSource {
   }
 
   async draw(req: ImageRequest, signal: AbortSignal): Promise<string> {
-    const r = await this.f(`${this.o.endpoint.replace(/\/+$/, '')}/sdapi/v1/txt2img`, {
+    const useImg2Img = !!req.init?.image;
+    const payload: Record<string, unknown> = {
+      prompt: req.prompt,
+      negative_prompt: req.negative,
+      seed: req.seed,
+      steps: this.o.steps,
+      cfg_scale: this.o.cfg,
+      sampler_name: this.o.sampler,
+      width: req.width,
+      height: req.height,
+      batch_size: 1,
+      n_iter: 1,
+    };
+    if (useImg2Img && req.init) {
+      payload.init_images = [req.init.image.replace(/^data:[^,]+,/, '')];
+      payload.denoising_strength = req.init.denoise ?? 0.52;
+    }
+    const r = await this.f(`${this.o.endpoint.replace(/\/+$/, '')}/sdapi/v1/${useImg2Img ? 'img2img' : 'txt2img'}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        prompt: req.prompt,
-        negative_prompt: req.negative,
-        seed: req.seed,
-        steps: this.o.steps,
-        cfg_scale: this.o.cfg,
-        sampler_name: this.o.sampler,
-        width: req.width,
-        height: req.height,
-        batch_size: 1,
-        n_iter: 1,
-      }),
+      body: JSON.stringify(payload),
       signal,
     });
     if (!r.ok) throw new Error(`The picture server refused the job (HTTP ${r.status}).`);

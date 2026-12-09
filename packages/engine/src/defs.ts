@@ -238,8 +238,8 @@ export interface ArtItem {
   /** Earlier rendering of this same place, for existing art packs. */
   previousRequest?: ArtItem['request'];
   key: string;
-  /** What it is of: a place, interior room, person, moment, item/gear, web banner, dish, minigame station, body schema, or skill/exercise. */
-  kind: 'place' | 'room' | 'person' | 'moment' | 'item' | 'web' | 'recipe' | 'station' | 'body' | 'skill' | 'pose';
+  /** What it is of: a place, interior room, person, moment, item/gear, web banner, dish, minigame station, body schema, skill, pose, or map. */
+  kind: 'place' | 'room' | 'person' | 'moment' | 'item' | 'web' | 'recipe' | 'station' | 'body' | 'skill' | 'pose' | 'map';
   subject: Id;
   /** "Bean & Bloom", "Mara Kovač". */
   label: string;

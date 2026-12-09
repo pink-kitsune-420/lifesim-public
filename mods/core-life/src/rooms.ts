@@ -25,6 +25,8 @@ const INDOOR_KINDS = new Set([
   'takeaway',
   'warehouse',
   'driving-school',
+  'market',
+  'car-lot',
 ]);
 
 /** Whether a place represents an indoor interior that can hold rooms. */
@@ -134,8 +136,8 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       {
         id: 'games',
         name: 'Back Room & Boards',
-        kind: 'study',
-        description: 'Wood-paneled nook with board-game tables and warm brass wall sconces.',
+        kind: 'games',
+        description: 'Wood-paneled nook with a brass-lit dartboard oche, board-game tables, and worn corner benches.',
         tags: ['games', 'social'],
       },
     ];
@@ -205,7 +207,7 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       {
         id: 'cardio',
         name: 'Cardio Deck',
-        kind: 'lounge',
+        kind: 'cardio',
         description: 'Row of treadmills, rowing machines, and stretch mats overlooking the street.',
         tags: ['workout', 'fitness'],
       },
@@ -222,6 +224,25 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
         kind: 'locker',
         description: 'Brushed-steel lockers, timber changing benches, and tiled shower stalls.',
         tags: ['shower', 'hygiene'],
+      },
+    ];
+  }
+
+  if (place.kind === 'market' || place.tags.includes('fish-market')) {
+    return [
+      {
+        id: 'stalls',
+        name: 'Ice & Catch Stalls',
+        kind: 'market',
+        description: 'Shaved-ice trays, salt-wet flagstones, and wooden fish crates stacked along the hall.',
+        tags: ['shop', 'groceries', 'fish-market'],
+      },
+      {
+        id: 'counter',
+        name: 'Weighing & Auction Desk',
+        kind: 'counter',
+        description: 'Hanging brass scales, tally clipboards, and the harbour buyer counter.',
+        tags: ['work', 'shop'],
       },
     ];
   }
@@ -245,6 +266,25 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
     ];
   }
 
+  if (place.tags.includes('vehicles:bikes')) {
+    return [
+      {
+        id: 'workshop',
+        name: 'Bike Floor & Repair Stand',
+        kind: 'workshop',
+        description: 'Hanging frames under brick arches, truing stands, tyre racks, and vintage punk on the radio.',
+        tags: ['shop', 'work'],
+      },
+      {
+        id: 'counter',
+        name: 'Parts & Till Counter',
+        kind: 'counter',
+        description: 'Chains, inner tubes, grease tins, and the cluttered service till.',
+        tags: ['shop', 'work'],
+      },
+    ];
+  }
+
   if (place.kind === 'clothes-shop' || place.tags.includes('shop:clothes')) {
     return [
       {
@@ -257,8 +297,8 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       {
         id: 'fitting',
         name: 'Fitting & Mirror Nook',
-        kind: 'bedroom',
-        description: 'Curtained fitting alcove with full-length mirrors and soft overhead spotlights.',
+        kind: 'fitting',
+        description: 'Curtained fitting alcove with full-length mirrors, coat hooks, and a low velvet bench.',
         tags: ['clothes'],
       },
     ];
@@ -269,16 +309,111 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
       {
         id: 'showroom',
         name: 'Room Showroom',
-        kind: 'living',
-        description: 'Staged living rooms, oak wardrobes, bookshelves, and home kitchen setups.',
+        kind: 'showroom',
+        description: 'Staged living rooms, oak wardrobes, bookshelves, and flat-pack beds arranged in walk-through bays.',
         tags: ['shop', 'furniture'],
       },
       {
         id: 'appliances',
         name: 'Kitchen & Appliances Bay',
-        kind: 'kitchen',
-        description: 'Display counters of cookware, stand mixers, air fryers, and countertop dishwashers.',
-        tags: ['shop', 'kitchen'],
+        kind: 'appliances',
+        description: 'Showroom plinths displaying cookware, stand mixers, air fryers, and countertop dishwashers.',
+        tags: ['shop', 'furniture'],
+      },
+    ];
+  }
+
+  if (place.tags.includes('shop:gear')) {
+    return [
+      {
+        id: 'floor',
+        name: 'Tech & Gear Showroom',
+        kind: 'showroom',
+        description: 'Refurbished laptops, 35mm cameras, acoustic guitars, espresso makers, and racks of everyday tools.',
+        tags: ['shop'],
+      },
+      {
+        id: 'counter',
+        name: 'Testing & Service Counter',
+        kind: 'counter',
+        description: `Soldering station, demo bench, and checkout till inside ${place.name}.`,
+        tags: ['shop', 'work'],
+      },
+    ];
+  }
+
+  if (place.kind === 'laundrette' || place.tags.includes('laundry')) {
+    return [
+      {
+        id: 'lobby',
+        name: 'Washer Row & Waiting',
+        kind: 'laundry',
+        description: 'Chrome porthole washers, soap dispensers, a warm waiting bench, and a radio hum.',
+        tags: ['laundry', 'clothes'],
+      },
+      {
+        id: 'inner',
+        name: 'Dryers & Folding Table',
+        kind: 'laundry',
+        description: 'Stacked tumble dryers, wide timber folding tables, and wire laundry baskets.',
+        tags: ['laundry', 'clothes'],
+      },
+    ];
+  }
+
+  if (place.kind === 'clinic' || place.kind === 'hospital') {
+    return [
+      {
+        id: 'lobby',
+        name: place.kind === 'hospital' ? 'Reception & Waiting Area' : 'Waiting Room & Check-In',
+        kind: 'clinic-waiting',
+        description: place.description,
+        tags: ['social', 'clinic'],
+      },
+      {
+        id: 'inner',
+        name: place.kind === 'hospital' ? 'Examination & Triage Bay' : 'Consultation & Exam Room',
+        kind: 'clinic-exam',
+        description: `Quiet medical consultation room with exam couch, vitals cart, and clinician desk inside ${place.name}.`,
+        tags: ['work', 'clinic'],
+      },
+    ];
+  }
+
+  if (place.kind === 'warehouse') {
+    return [
+      {
+        id: 'bay',
+        name: 'Loading Bay & Dispatch',
+        kind: 'warehouse',
+        description: 'Shutter doors open to delivery vans, pallet jacks, clipboard racks, and hi-vis jackets.',
+        tags: ['work', 'warehouse'],
+      },
+      {
+        id: 'racks',
+        name: 'Shelving & Pallet Aisles',
+        kind: 'warehouse',
+        description: 'Towering steel racking, barcode scanners, and yellow safety walkways.',
+        tags: ['work', 'warehouse'],
+      },
+    ];
+  }
+
+  if (place.kind === 'car-lot') {
+    return [
+      {
+        id: 'forecourt',
+        name: 'Used Car Forecourt',
+        kind: 'forecourt',
+        description: 'Tarmac forecourt lined with parked hatchbacks and estate cars under fluttering pennants.',
+        tags: ['shop', 'vehicles:cars'],
+      },
+      {
+        id: 'office',
+        name: 'Sales Portacabin',
+        kind: 'office',
+        description: 'Pinboard of vehicle logbooks, kettle on the desk, and key hooks behind the glass.',
+        tags: ['work'],
       },
     ];
   }
@@ -328,26 +463,38 @@ export function roomsOfPlace(place: Place | undefined): RoomDef[] {
     ];
   }
 
-  // Offices, banks, clinics, hospitals, colleges, laundrettes, warehouses, driving schools
+  if (place.kind === 'college' || place.kind === 'driving-school') {
+    return [
+      {
+        id: 'lobby',
+        name: place.kind === 'driving-school' ? 'Portacabin Reception' : 'Hallway & Noticeboard',
+        kind: place.kind === 'driving-school' ? 'office' : 'lounge',
+        description: place.description,
+        tags: ['social'],
+      },
+      {
+        id: 'inner',
+        name: place.kind === 'driving-school' ? 'Theory & Route Briefing' : 'Classroom & Lab',
+        kind: 'classroom',
+        description: `Whiteboard walls, rows of desks, and training equipment inside ${place.name}.`,
+        tags: ['work', 'study'],
+      },
+    ];
+  }
+
+  // Offices, banks, and custom modded interiors
   return [
     {
       id: 'lobby',
-      name: place.kind === 'bank' ? 'Banking Hall' : 'Lobby & Reception',
-      kind: place.kind === 'bank' ? 'bank' : 'lounge',
+      name: place.kind === 'bank' ? 'Banking Hall' : place.kind === 'office' ? 'Reception & Lobby' : 'Lobby & Reception',
+      kind: place.kind === 'bank' ? 'bank' : place.kind === 'office' ? 'office' : 'lounge',
       description: place.description,
       tags: ['social'],
     },
     {
       id: 'inner',
-      name:
-        place.kind === 'college'
-          ? 'Classroom & Lab'
-          : place.kind === 'clinic' || place.kind === 'hospital'
-            ? 'Consultation Room'
-            : place.kind === 'laundrette'
-              ? 'Washer & Dryer Row'
-              : 'Main Workroom',
-      kind: place.kind === 'laundrette' ? 'bathroom' : 'study',
+      name: place.kind === 'bank' ? 'Advisory Counters' : place.kind === 'office' ? 'Broker Floor & Desks' : 'Main Workroom',
+      kind: 'office',
       description: `Quiet interior workspace inside ${place.name}.`,
       tags: ['work', 'study'],
     },
@@ -390,21 +537,24 @@ export function spotsOfRoom(room: RoomDef | undefined): RoomSpotDef[] {
       ];
     case 'counter':
       return [
-        { id: 'front', name: 'Order Counter', posture: 'stand', rx: 0.3, ry: 0.6, capacity: 2, tags: ['order', 'shop', 'social'] },
-        { id: 'stool', name: 'Counter Stool', posture: 'sit', rx: 0.72, ry: 0.6, capacity: 2, tags: ['order', 'social', 'eat'] },
-        { id: 'behind', name: 'Behind Counter', posture: 'stand', rx: 0.5, ry: 0.28, capacity: 2, tags: ['work'] },
+        { id: 'entry', name: 'Café Entrance', posture: 'stand', rx: 0.24, ry: 0.8, capacity: 3, tags: ['entry'] },
+        { id: 'front', name: 'Order Counter', posture: 'stand', rx: 0.34, ry: 0.56, capacity: 2, tags: ['order', 'shop', 'social'] },
+        { id: 'stool', name: 'Counter Stool', posture: 'sit', rx: 0.72, ry: 0.56, capacity: 2, tags: ['order', 'social', 'eat'] },
+        { id: 'behind', name: 'Behind Counter', posture: 'stand', rx: 0.5, ry: 0.24, capacity: 2, tags: ['work'] },
       ];
     case 'bar':
       return [
-        { id: 'stools', name: 'Bar Stools', posture: 'sit', rx: 0.34, ry: 0.58, capacity: 3, tags: ['order', 'social'] },
-        { id: 'booth', name: 'Corner Booth', posture: 'sit', rx: 0.74, ry: 0.6, capacity: 3, tags: ['social', 'games'] },
-        { id: 'behind', name: 'Behind Bar', posture: 'stand', rx: 0.52, ry: 0.26, capacity: 2, tags: ['work'] },
+        { id: 'entry', name: 'Pub Entrance', posture: 'stand', rx: 0.24, ry: 0.8, capacity: 3, tags: ['entry'] },
+        { id: 'stools', name: 'Bar Stools', posture: 'sit', rx: 0.34, ry: 0.54, capacity: 3, tags: ['order', 'social'] },
+        { id: 'booth', name: 'Corner Booth', posture: 'sit', rx: 0.74, ry: 0.56, capacity: 3, tags: ['social', 'games'] },
+        { id: 'behind', name: 'Behind Bar', posture: 'stand', rx: 0.52, ry: 0.24, capacity: 2, tags: ['work'] },
       ];
     case 'lounge':
       return [
-        { id: 'window', name: 'Window Booth', posture: 'sit', rx: 0.3, ry: 0.38, capacity: 2, tags: ['relax', 'social', 'study'] },
+        { id: 'entry', name: 'Front Entrance', posture: 'stand', rx: 0.26, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'window', name: 'Window Booth', posture: 'sit', rx: 0.3, ry: 0.36, capacity: 2, tags: ['relax', 'social', 'study'] },
         { id: 'armchair', name: 'Reading Chair', posture: 'sit', rx: 0.72, ry: 0.42, capacity: 2, tags: ['relax', 'books', 'games'] },
-        { id: 'floor', name: 'Standing Area', posture: 'stand', rx: 0.5, ry: 0.68, capacity: 3, tags: ['social'] },
+        { id: 'floor', name: 'Standing Area', posture: 'stand', rx: 0.56, ry: 0.72, capacity: 3, tags: ['social'] },
       ];
     case 'patio':
       return [
@@ -413,6 +563,12 @@ export function spotsOfRoom(room: RoomDef | undefined): RoomSpotDef[] {
         { id: 'path', name: 'Garden Path', posture: 'stand', rx: 0.5, ry: 0.68, capacity: 3, tags: ['relax'] },
       ];
     case 'stacks':
+      return [
+        { id: 'entry', name: 'Library Entry', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'table', name: 'Reading Table', posture: 'sit', rx: 0.36, ry: 0.52, capacity: 3, tags: ['study', 'books', 'work'] },
+        { id: 'carrel', name: 'Quiet Desk', posture: 'sit', rx: 0.74, ry: 0.52, capacity: 1, tags: ['study', 'desk', 'work'] },
+        { id: 'shelves', name: 'Bookstacks', posture: 'stand', rx: 0.52, ry: 0.24, capacity: 2, tags: ['books'] },
+      ];
     case 'study':
       return [
         { id: 'table', name: 'Reading Table', posture: 'sit', rx: 0.34, ry: 0.54, capacity: 3, tags: ['study', 'books', 'work'] },
@@ -421,12 +577,20 @@ export function spotsOfRoom(room: RoomDef | undefined): RoomSpotDef[] {
       ];
     case 'weights':
       return [
-        { id: 'bench', name: 'Weight Bench', posture: 'sit', rx: 0.32, ry: 0.48, capacity: 2, tags: ['workout', 'fitness'] },
+        { id: 'entry', name: 'Gym Entry', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'bench', name: 'Weight Bench', posture: 'sit', rx: 0.34, ry: 0.46, capacity: 2, tags: ['workout', 'fitness'] },
         { id: 'rack', name: 'Squat Rack', posture: 'stand', rx: 0.72, ry: 0.46, capacity: 2, tags: ['workout', 'fitness'] },
+      ];
+    case 'cardio':
+      return [
+        { id: 'treadmill', name: 'Treadmill Row', posture: 'stand', rx: 0.32, ry: 0.44, capacity: 3, tags: ['workout', 'fitness'] },
+        { id: 'rower', name: 'Rowing Ergs', posture: 'sit', rx: 0.72, ry: 0.46, capacity: 2, tags: ['workout', 'fitness'] },
+        { id: 'stretch', name: 'Stretch Mat', posture: 'sit', rx: 0.5, ry: 0.72, capacity: 2, tags: ['workout', 'relax'] },
       ];
     case 'mats':
       return [
-        { id: 'sparring', name: 'Sparring Mat', posture: 'stand', rx: 0.36, ry: 0.5, capacity: 4, tags: ['dojo', 'martial-arts', 'workout'] },
+        { id: 'entry', name: 'Dojo Entry', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'sparring', name: 'Sparring Mat', posture: 'stand', rx: 0.38, ry: 0.48, capacity: 4, tags: ['dojo', 'martial-arts', 'workout'] },
         { id: 'sensei', name: "Instructor's Corner", posture: 'stand', rx: 0.72, ry: 0.34, capacity: 2, tags: ['dojo', 'martial-arts', 'class'] },
         { id: 'warmup', name: 'Warm-Up Circle', posture: 'sit', rx: 0.7, ry: 0.68, capacity: 3, tags: ['dojo', 'workout'] },
       ];
@@ -451,28 +615,116 @@ export function spotsOfRoom(room: RoomDef | undefined): RoomSpotDef[] {
     case 'aisles':
     case 'shop':
       return [
-        { id: 'shelves', name: 'Market Aisles', posture: 'stand', rx: 0.34, ry: 0.46, capacity: 3, tags: ['shop', 'groceries'] },
-        { id: 'display', name: 'Fresh Display', posture: 'stand', rx: 0.72, ry: 0.54, capacity: 2, tags: ['shop'] },
+        { id: 'entry', name: 'Shop Entrance', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'shelves', name: 'Market Aisles', posture: 'stand', rx: 0.36, ry: 0.44, capacity: 3, tags: ['shop', 'groceries'] },
+        { id: 'display', name: 'Fresh Display', posture: 'stand', rx: 0.72, ry: 0.52, capacity: 2, tags: ['shop'] },
+      ];
+    case 'fitting':
+      return [
+        { id: 'mirror', name: 'Full-Length Mirror', posture: 'stand', rx: 0.32, ry: 0.48, capacity: 2, tags: ['clothes'] },
+        { id: 'booth', name: 'Curtained Booth', posture: 'stand', rx: 0.72, ry: 0.44, capacity: 1, tags: ['clothes'] },
+        { id: 'bench', name: 'Velvet Bench', posture: 'sit', rx: 0.5, ry: 0.72, capacity: 2, tags: ['clothes', 'relax'] },
+      ];
+    case 'showroom':
+      return [
+        { id: 'entry', name: 'Showroom Entry', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'bay', name: 'Display Floor', posture: 'stand', rx: 0.38, ry: 0.44, capacity: 3, tags: ['shop', 'furniture'] },
+        { id: 'browse', name: 'Sample Bay', posture: 'sit', rx: 0.74, ry: 0.52, capacity: 2, tags: ['shop', 'relax'] },
+      ];
+    case 'appliances':
+      return [
+        { id: 'plinths', name: 'Appliance Plinths', posture: 'stand', rx: 0.34, ry: 0.46, capacity: 2, tags: ['shop', 'furniture'] },
+        { id: 'demo', name: 'Cookware Display', posture: 'stand', rx: 0.7, ry: 0.52, capacity: 2, tags: ['shop'] },
+      ];
+    case 'laundry':
+      return [
+        { id: 'entry', name: 'Laundrette Entry', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'machines', name: 'Washers & Dryers', posture: 'stand', rx: 0.36, ry: 0.42, capacity: 3, tags: ['laundry', 'clothes'] },
+        { id: 'table', name: 'Folding Table', posture: 'stand', rx: 0.72, ry: 0.44, capacity: 2, tags: ['laundry', 'clothes'] },
+        { id: 'bench', name: 'Waiting Bench', posture: 'sit', rx: 0.64, ry: 0.72, capacity: 2, tags: ['relax'] },
+      ];
+    case 'clinic-waiting':
+      return [
+        { id: 'entry', name: 'Clinic Entrance', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'reception', name: 'Reception Desk', posture: 'stand', rx: 0.42, ry: 0.36, capacity: 2, tags: ['clinic', 'social'] },
+        { id: 'chairs', name: 'Waiting Chairs', posture: 'sit', rx: 0.74, ry: 0.56, capacity: 3, tags: ['relax', 'clinic'] },
+      ];
+    case 'clinic-exam':
+      return [
+        { id: 'exam', name: 'Exam Couch', posture: 'sit', rx: 0.34, ry: 0.46, capacity: 2, tags: ['clinic'] },
+        { id: 'desk', name: "Clinician's Desk", posture: 'sit', rx: 0.72, ry: 0.48, capacity: 2, tags: ['work', 'clinic'] },
+      ];
+    case 'warehouse':
+      return [
+        { id: 'entry', name: 'Bay Entrance', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'bay', name: 'Loading Bay', posture: 'stand', rx: 0.36, ry: 0.44, capacity: 3, tags: ['work', 'warehouse'] },
+        { id: 'racks', name: 'Pallet Racks', posture: 'stand', rx: 0.74, ry: 0.48, capacity: 3, tags: ['work', 'warehouse'] },
+      ];
+    case 'games':
+      return [
+        { id: 'table', name: 'Board-Game Table', posture: 'sit', rx: 0.34, ry: 0.5, capacity: 4, tags: ['games', 'social'] },
+        { id: 'darts', name: 'Dartboard Oche', posture: 'stand', rx: 0.74, ry: 0.46, capacity: 2, tags: ['games', 'social'] },
+      ];
+    case 'market':
+      return [
+        { id: 'entry', name: 'Market Entrance', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'stalls', name: 'Ice & Catch Stalls', posture: 'stand', rx: 0.4, ry: 0.44, capacity: 3, tags: ['shop', 'groceries'] },
+        { id: 'crates', name: 'Crate Walkway', posture: 'stand', rx: 0.72, ry: 0.56, capacity: 3, tags: ['shop'] },
+      ];
+    case 'workshop':
+      return [
+        { id: 'entry', name: 'Workshop Door', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'stand', name: 'Repair Stand', posture: 'stand', rx: 0.44, ry: 0.42, capacity: 2, tags: ['work', 'shop'] },
+        { id: 'racks', name: 'Frame Racks', posture: 'stand', rx: 0.74, ry: 0.52, capacity: 2, tags: ['shop'] },
+      ];
+    case 'classroom':
+      return [
+        { id: 'desk', name: 'Student Desk', posture: 'sit', rx: 0.34, ry: 0.54, capacity: 4, tags: ['study', 'desk'] },
+        { id: 'board', name: 'Whiteboard & Bench', posture: 'stand', rx: 0.72, ry: 0.38, capacity: 2, tags: ['work', 'study'] },
+      ];
+    case 'office':
+      return [
+        { id: 'entry', name: 'Front Door', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'desk', name: 'Workstation Desk', posture: 'sit', rx: 0.52, ry: 0.42, capacity: 2, tags: ['work', 'desk'] },
+        { id: 'chairs', name: 'Visitor Chairs', posture: 'sit', rx: 0.74, ry: 0.62, capacity: 2, tags: ['social', 'relax'] },
+      ];
+    case 'forecourt':
+      return [
+        { id: 'entry', name: 'Lot Entrance', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'cars', name: 'Display Row', posture: 'stand', rx: 0.44, ry: 0.44, capacity: 3, tags: ['shop', 'vehicles:cars'] },
+        { id: 'hatch', name: 'Test Hatchbacks', posture: 'stand', rx: 0.74, ry: 0.52, capacity: 2, tags: ['shop'] },
       ];
     case 'bank':
       return [
-        { id: 'teller', name: 'Teller Desk', posture: 'stand', rx: 0.5, ry: 0.34, capacity: 2, tags: ['bank', 'work'] },
-        { id: 'waiting', name: 'Waiting Bench', posture: 'sit', rx: 0.5, ry: 0.66, capacity: 3, tags: ['relax'] },
+        { id: 'entry', name: 'Bank Entrance', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'teller', name: 'Teller Desk', posture: 'stand', rx: 0.52, ry: 0.32, capacity: 2, tags: ['bank', 'work'] },
+        { id: 'waiting', name: 'Waiting Bench', posture: 'sit', rx: 0.66, ry: 0.66, capacity: 3, tags: ['relax'] },
       ];
     default:
       return [
-        { id: 'sofa', name: 'Sofa', posture: 'sit', rx: 0.34, ry: 0.38, capacity: 3, tags: ['tv', 'relax', 'games', 'social'] },
-        { id: 'armchair', name: 'Armchair', posture: 'sit', rx: 0.72, ry: 0.46, capacity: 1, tags: ['relax', 'study', 'books'] },
-        { id: 'floor', name: 'Center Floor', posture: 'stand', rx: 0.5, ry: 0.68, capacity: 3, tags: ['social'] },
+        { id: 'entry', name: 'Front Doorway', posture: 'stand', rx: 0.24, ry: 0.78, capacity: 3, tags: ['entry'] },
+        { id: 'sofa', name: 'Sofa', posture: 'sit', rx: 0.36, ry: 0.38, capacity: 3, tags: ['tv', 'relax', 'games', 'social'] },
+        { id: 'armchair', name: 'Armchair', posture: 'sit', rx: 0.74, ry: 0.44, capacity: 1, tags: ['relax', 'study', 'books'] },
+        { id: 'floor', name: 'Center Floor', posture: 'stand', rx: 0.56, ry: 0.68, capacity: 3, tags: ['social'] },
       ];
   }
 }
 
-/** Default entry spot for a room (prefers the first non-staff/non-work spot). */
-export function defaultSpotOfRoom(room: RoomDef | undefined): RoomSpotDef | undefined {
+/** Natural standing entrance spot for arriving at a building/room without teleporting onto a counter or seat. */
+export function entrySpotOfRoom(room: RoomDef | undefined): RoomSpotDef | undefined {
   const spots = spotsOfRoom(room);
   if (!spots.length) return undefined;
-  return spots.find((s) => !s.tags?.includes('work')) ?? spots[0];
+  return (
+    spots.find((s) => s.id === 'entry' || s.tags?.includes('entry')) ??
+    spots.find((s) => s.posture === 'stand' && !s.tags?.includes('work')) ??
+    spots.find((s) => !s.tags?.includes('work')) ??
+    spots[0]
+  );
+}
+
+/** Default entry spot for a room (prefers the standing entrance spot, then first non-work spot). */
+export function defaultSpotOfRoom(room: RoomDef | undefined): RoomSpotDef | undefined {
+  return entrySpotOfRoom(room);
 }
 
 /** Return the active RoomDef for `placeId` (defaults to the first entry room if unset). */
@@ -576,10 +828,18 @@ export interface FloorplanRoom {
   spots: FloorplanSpot[];
 }
 
+export interface FloorplanEntrance {
+  roomId: string;
+  x: number;
+  y: number;
+  side: 'bottom' | 'top' | 'left' | 'right';
+}
+
 export interface FloorplanLayout {
   width: number;
   height: number;
   rooms: FloorplanRoom[];
+  entrance: FloorplanEntrance;
 }
 
 export interface FloorplanPoint {
@@ -620,18 +880,38 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     spots: buildFloorplanSpots(room, x, y, w, h),
   });
 
+  const makeLayout = (builtRooms: FloorplanRoom[]): FloorplanLayout => {
+    const r0 = builtRooms[0]!;
+    const entrySpot = entrySpotOfRoom(r0.room);
+    const entryPt = r0.spots.find((s) => s.spot.id === entrySpot?.id) ?? {
+      x: r0.x + Math.min(38, r0.w * 0.28),
+      y: r0.y + r0.h - 14,
+    };
+    const atBottom = r0.y + r0.h >= H - pad - 4;
+    const entrance: FloorplanEntrance = atBottom
+      ? {
+          roomId: r0.room.id,
+          x: Math.round(Math.max(r0.x + 24, Math.min(r0.x + r0.w - 24, entryPt.x)) * 10) / 10,
+          y: H - pad,
+          side: 'bottom',
+        }
+      : {
+          roomId: r0.room.id,
+          x: pad,
+          y: Math.round(Math.max(r0.y + 18, Math.min(r0.y + r0.h - 18, entryPt.y)) * 10) / 10,
+          side: 'left',
+        };
+    return { width: W, height: H, rooms: builtRooms, entrance };
+  };
+
   if (rooms.length === 2) {
     const w1 = 296;
     const w2 = W - pad * 2 - gap - w1;
     const h = H - pad * 2;
-    return {
-      width: W,
-      height: H,
-      rooms: [
-        makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
-        makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, []),
-      ],
-    };
+    return makeLayout([
+      makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
+      makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, []),
+    ]);
   }
 
   if (rooms.length === 3) {
@@ -639,17 +919,13 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     const w2 = 174;
     const w3 = W - pad * 2 - gap * 2 - w1 - w2;
     const h = H - pad * 2;
-    return {
-      width: W,
-      height: H,
-      rooms: [
-        makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
-        makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, [
-          { a: rooms[1]!.id, b: rooms[2]!.id, x: pad + w1 + gap + w2 + gap / 2, y: H / 2, horizontal: false },
-        ]),
-        makeRoom(rooms[2]!, pad + w1 + w2 + gap * 2, pad, w3, h, []),
-      ],
-    };
+    return makeLayout([
+      makeRoom(rooms[0]!, pad, pad, w1, h, [{ a: rooms[0]!.id, b: rooms[1]!.id, x: pad + w1 + gap / 2, y: H / 2, horizontal: false }]),
+      makeRoom(rooms[1]!, pad + w1 + gap, pad, w2, h, [
+        { a: rooms[1]!.id, b: rooms[2]!.id, x: pad + w1 + gap + w2 + gap / 2, y: H / 2, horizontal: false },
+      ]),
+      makeRoom(rooms[2]!, pad + w1 + w2 + gap * 2, pad, w3, h, []),
+    ]);
   }
 
   if (rooms.length === 4) {
@@ -662,21 +938,17 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     const kW = 172;
     const bX = rightX + kW + gap;
     const bW = W - pad - bX;
-    return {
-      width: W,
-      height: H,
-      rooms: [
-        makeRoom(rooms[0]!, pad, pad, leftW, H - pad * 2, [
-          { a: rooms[0]!.id, b: rooms[1]!.id, x: pad + leftW + gap / 2, y: pad + topH / 2, horizontal: false },
-          { a: rooms[0]!.id, b: rooms[2]!.id, x: pad + leftW + gap / 2, y: botY + botH / 2, horizontal: false },
-        ]),
-        makeRoom(rooms[1]!, rightX, pad, kW, topH, []),
-        makeRoom(rooms[2]!, rightX, botY, W - pad - rightX, botH, [
-          { a: rooms[2]!.id, b: rooms[3]!.id, x: bX + bW / 2, y: pad + topH + gap / 2, horizontal: true },
-        ]),
-        makeRoom(rooms[3]!, bX, pad, bW, topH, []),
-      ],
-    };
+    return makeLayout([
+      makeRoom(rooms[0]!, pad, pad, leftW, H - pad * 2, [
+        { a: rooms[0]!.id, b: rooms[1]!.id, x: pad + leftW + gap / 2, y: pad + topH / 2, horizontal: false },
+        { a: rooms[0]!.id, b: rooms[2]!.id, x: pad + leftW + gap / 2, y: botY + botH / 2, horizontal: false },
+      ]),
+      makeRoom(rooms[1]!, rightX, pad, kW, topH, []),
+      makeRoom(rooms[2]!, rightX, botY, W - pad - rightX, botH, [
+        { a: rooms[2]!.id, b: rooms[3]!.id, x: bX + bW / 2, y: pad + topH + gap / 2, horizontal: true },
+      ]),
+      makeRoom(rooms[3]!, bX, pad, bW, topH, []),
+    ]);
   }
 
   // 5+ rooms (e.g. Two-bed flat / Cottage with Study): balanced 2-row architectural floorplan
@@ -713,7 +985,7 @@ export function floorplanOfPlace(place: Place | undefined): FloorplanLayout | nu
     }
     out.push(makeRoom(rooms[roomIdx]!, x, botY, w, botH, doors));
   }
-  return { width: W, height: H, rooms: out };
+  return makeLayout(out);
 }
 
 /** Resolve the exact SVG coordinates of a room/spot on `layout` (falls back to room center). */
@@ -800,7 +1072,10 @@ export function roomIdForOption(place: Place | undefined, opt: { actionId: strin
     return findTag('living', 'cottage', 'lounge');
   }
   if (id === 'core-life.desk-focus') {
-    return findTag('study', 'bedroom', 'living');
+    return findSpotRoomId('study', 'office', 'classroom', 'bedroom', 'living');
+  }
+  function findSpotRoomId(...tags: string[]): string | null {
+    return rooms.find((r) => tags.some((t) => r.id === t || r.kind === t || r.tags?.includes(t)))?.id ?? null;
   }
   if (id.includes('cook') || id.includes('dish') || id.includes('leftover') || /cook|dish|leftover|reheat|kitchen/.test(lbl)) {
     return findTag('kitchen', 'cook');
@@ -811,26 +1086,29 @@ export function roomIdForOption(place: Place | undefined, opt: { actionId: strin
   if (id.includes('shower') || id.includes('groom') || /shower|groom|wash up|dry off|freshen|get ready/.test(lbl)) {
     return findTag('bathroom', 'locker', 'shower', 'hygiene');
   }
-  if (id.includes('sleep') || id.includes('nap') || cat === 'clothes' || /sleep|nap|outfit|wardrobe|dress|laundry/.test(lbl)) {
+  if (id.includes('laundry') || /wash clothes|laundry|tumble|fold/.test(lbl)) {
+    return findTag('laundry', 'clothes');
+  }
+  if (id.includes('sleep') || id.includes('nap') || cat === 'clothes' || /sleep|nap|outfit|wardrobe|dress|fitting/.test(lbl)) {
     return findTag('bedroom', 'fitting', 'bed', 'clothes');
   }
-  if (cat === 'games' || id.includes('board') || id.includes('solitaire') || id.includes('poker') || /chess|checkers|card|game/.test(lbl)) {
+  if (cat === 'games' || id.includes('board') || id.includes('solitaire') || id.includes('poker') || /chess|checkers|card|game|dart/.test(lbl)) {
     return findTag('games', 'living', 'lounge');
   }
   if (cat === 'shop' || id.includes('buy') || id.includes('sell') || /buy|sell|shop|browse/.test(lbl)) {
-    return findTag('aisles', 'floor', 'showroom', 'counter', 'shop');
+    return findTag('aisles', 'stalls', 'market', 'floor', 'workshop', 'forecourt', 'showroom', 'appliances', 'counter', 'shop');
   }
   if (cat === 'order' || /order|coffee|tea|drink|pint|pastry|meal/.test(lbl)) {
     return findTag('counter', 'bar', 'order');
   }
   if (cat === 'work' || id.startsWith('work.')) {
-    return findTag('counter', 'bar', 'inner', 'study', 'work');
+    return findTag('counter', 'bar', 'inner', 'racks', 'bay', 'office', 'workshop', 'clinic-exam', 'study', 'work');
   }
   if (cat === 'fitness' || /work out|exercise|lift|cardio|run|gym|stretch|weights|routine|class|sparring|dojo|self-train/.test(lbl)) {
-    return findTag('mats', 'ring', 'studio', 'weights', 'workout', 'living');
+    return findTag('mats', 'ring', 'studio', 'weights', 'cardio', 'workout', 'living');
   }
-  if (cat === 'skills' || /study|read|book|write|class|practice|learn/.test(lbl)) {
-    return findTag('study', 'stacks', 'living', 'books');
+  if (cat === 'skills' || /study|read|book|write|class|practice|learn|theory/.test(lbl)) {
+    return findTag('classroom', 'study', 'stacks', 'office', 'living', 'books');
   }
   if (cat === 'home' || cat === 'leisure' || /tv|relax|clean|rest/.test(lbl)) {
     return findTag('living', 'lounge', 'relax');
@@ -870,11 +1148,11 @@ export function spotIdForOption(place: Place | undefined, roomId: string, opt: {
   if (cat === 'clothes' || /outfit|wardrobe|dress|change clothes/.test(lbl)) return findSpot('wardrobe', 'bench', 'clothes');
   if (id === 'core-life.tv' || /watch tv|tv/.test(lbl)) return findSpot('sofa', 'tv');
   if (cat === 'games' || /chess|checkers|card|game|poker|solitaire/.test(lbl)) return findSpot('sofa', 'booth', 'armchair', 'games');
-  if (cat === 'work' || id.startsWith('work.')) return findSpot('behind', 'work', 'teller', 'table');
+  if (cat === 'work' || id.startsWith('work.')) return findSpot('behind', 'work', 'teller', 'desk', 'bay', 'stand', 'table');
   if (cat === 'order' || /order|coffee|tea|drink|pint|pastry|sandwich/.test(lbl)) return findSpot('front', 'stools', 'order');
-  if (cat === 'shop' || /buy|shop|browse/.test(lbl)) return findSpot('shelves', 'front', 'shop');
-  if (/study|read|book|write|learn/.test(lbl)) return findSpot('desk', 'table', 'carrel', 'window', 'armchair', 'study', 'books');
-  if (/work out|exercise|lift|weights/.test(lbl)) return findSpot('bench', 'rack', 'workout');
+  if (cat === 'shop' || /buy|shop|browse/.test(lbl)) return findSpot('shelves', 'stalls', 'bay', 'plinths', 'cars', 'stand', 'front', 'shop');
+  if (/study|read|book|write|learn|theory/.test(lbl)) return findSpot('desk', 'table', 'carrel', 'window', 'armchair', 'study', 'books');
+  if (/work out|exercise|lift|weights|cardio|treadmill|row/.test(lbl)) return findSpot('bench', 'rack', 'treadmill', 'rower', 'workout');
   return null;
 }
 
@@ -965,7 +1243,7 @@ export function walkToNpc(game: Game, npcId: Id): boolean {
   let targetSpotId = loc.spotId;
   // If the NPC is behind a work counter/bar, walk up to the customer side of that counter!
   if (loc.spot.tags?.includes('work')) {
-    const customerSpot = spots.find((s) => !s.tags?.includes('work'));
+    const customerSpot = spots.find((s) => !s.tags?.includes('work') && !s.tags?.includes('entry')) ?? spots.find((s) => !s.tags?.includes('work'));
     if (customerSpot) targetSpotId = customerSpot.id;
   } else if ((loc.spot.capacity ?? 1) < 2) {
     const openSpot = spots.find((s) => s.id !== loc.spotId && !s.tags?.includes('work'));
@@ -1002,7 +1280,7 @@ export function registerRoomSystem(api: ModApi): void {
     describe: () => null,
   });
 
-  // Reset the destination's active room/spot cleanly to its entry room whenever the player arrives from elsewhere
+  // Reset the destination's active room/spot cleanly to its standing entrance whenever the player arrives from elsewhere
   api.on('move', (ev, game) => {
     const who = ev.data.who as Id | undefined;
     const to = ev.data.to as Id | undefined;
@@ -1010,7 +1288,7 @@ export function registerRoomSystem(api: ModApi): void {
     if (who !== game.world.playerId) return;
     const rooms = roomsOfPlace(game.world.places[to]);
     if (!rooms.length) return;
-    const firstSpot = defaultSpotOfRoom(rooms[0]!);
+    const firstSpot = entrySpotOfRoom(rooms[0]!);
     const map = (game.world.flags.currentRoom as Record<string, string> | undefined) ?? {};
     const smap = (game.world.flags.currentSpot as Record<string, string> | undefined) ?? {};
     if (map[to] !== rooms[0]!.id || (firstSpot && smap[to] !== firstSpot.id)) {
