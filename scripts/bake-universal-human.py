@@ -232,7 +232,7 @@ def torso_uv(pos, is_front: bool):
     return (u, v)
 
 
-def split_submesh_with_seam_dups(tris, verts, uv_fn, is_head: bool):
+def split_submesh_with_seam_dups(tris, verts, uv_fn, is_head: bool, mouth_bag_set=None):
     """Build local submesh vertex table & triangles, duplicating triangles/vertices cleanly at UV seams."""
     local_src = []
     local_uvs = []
@@ -253,11 +253,14 @@ def split_submesh_with_seam_dups(tris, verts, uv_fn, is_head: bool):
 
     for a, b, c in tris:
         if is_head:
-            uvs_raw = [uv_fn(verts[a], True), uv_fn(verts[b], True), uv_fn(verts[c], True)]
-            # Handle wrap-around across back-of-head +/-pi seam (u near 0 and u near 1)
-            us = [p[0] for p in uvs_raw]
-            if max(us) - min(us) > 0.5:
-                uvs_raw = [(1.0 - 1e-4 if u < 0.5 else u, v) for (u, v) in uvs_raw]
+            if mouth_bag_set and a in mouth_bag_set and b in mouth_bag_set and c in mouth_bag_set:
+                uvs_raw = [(0.08, 0.518), (0.08, 0.518), (0.08, 0.518)]
+            else:
+                uvs_raw = [uv_fn(verts[a], True), uv_fn(verts[b], True), uv_fn(verts[c], True)]
+                # Handle wrap-around across back-of-head +/-pi seam (u near 0 and u near 1)
+                us = [p[0] for p in uvs_raw]
+                if max(us) - min(us) > 0.5:
+                    uvs_raw = [(1.0 - 1e-4 if u < 0.5 else u, v) for (u, v) in uvs_raw]
         else:
             tri_front = ((verts[a][2] + verts[b][2] + verts[c][2]) / 3.0) >= 0.015
             uvs_raw = [uv_fn(verts[a], tri_front), uv_fn(verts[b], tri_front), uv_fn(verts[c], tri_front)]
@@ -455,8 +458,9 @@ def main():
         angle = math.atan2(dx, dz)
         u = 0.5 + 0.5 * (angle / math.pi)
         max_head_y = max(neutral_verts[i][1] for i in range(BODY_VERT_COUNT))
-        v = 0.505 + 0.485 * max(0.0, min(1.0, (y - neck_split_y) / max(0.05, max_head_y - neck_split_y)))
-        return (max(0.0, min(1.0, u)), max(0.50, min(1.0, v)))
+        # Start at v=0.542 so [0.502..0.534] below stays isolated for oral-cavity paint without touching neck
+        v = 0.542 + 0.445 * max(0.0, min(1.0, (y - neck_split_y) / max(0.05, max_head_y - neck_split_y)))
+        return (max(0.0, min(1.0, u)), max(0.54, min(1.0, v)))
 
     def torso_uv_grounded(pos, is_front=True):
         x, y, _z = pos
@@ -548,7 +552,11 @@ def main():
             for k in range(1, pn - 1):
                 head_tris_src.append((poly[0], poly[k], poly[k + 1]))
 
-    h_src, h_uv, h_tris = split_submesh_with_seam_dups(head_tris_src, neutral_verts, head_uv_grounded, True)
+    mouth_bag_set = {
+        i for i in range(BODY_VERT_COUNT)
+        if abs(verts[i][0]) < 0.032 and 0.630 <= verts[i][1] <= 0.686 and 0.062 <= verts[i][2] <= 0.140
+    }
+    h_src, h_uv, h_tris = split_submesh_with_seam_dups(head_tris_src, neutral_verts, head_uv_grounded, True, mouth_bag_set)
     t_src, t_uv, t_tris = split_submesh_with_seam_dups(torso_tris_src, neutral_verts, torso_uv_grounded, False)
     garment_masks = torso_poly_mask_map
 
@@ -683,7 +691,7 @@ def main():
     lash_tris = [lash_remap[x] for tri in lash_tris_orig for x in tri]
     lash_skin_idx, lash_skin_w = pack_skin_for(lash_src)
 
-    # 3. Teeth (helper-upper-teeth + helper-lower-teeth)
+    # 3. Teeth (helper-upper-teeth + helper-lower-teeth with clean dental arch UVs)
     upper_teeth_set = group_verts["helper-upper-teeth"]
     lower_teeth_set = group_verts["helper-lower-teeth"]
     teeth_tris_orig = triangulate(groups["helper-upper-teeth"] + groups["helper-lower-teeth"])
@@ -692,12 +700,40 @@ def main():
     teeth_pos = []
     teeth_is_lower = []
     teeth_uv = []
+    arch_cz = (min(neutral_verts[i][2] for i in teeth_src) + max(neutral_verts[i][2] for i in teeth_src)) * 0.5 - 0.01
+    up_min_y = min(neutral_verts[i][1] for i in upper_teeth_set)
+    up_max_y = max(neutral_verts[i][1] for i in upper_teeth_set)
+    lo_min_y = min(neutral_verts[i][1] for i in lower_teeth_set)
+    lo_max_y = max(neutral_verts[i][1] for i in lower_teeth_set)
     for vi in teeth_src:
         p = neutral_verts[vi]
+        is_lo = 1 if vi in lower_teeth_set else 0
         teeth_pos.extend((int(round(p[0] * POS_QUANT)), int(round(p[1] * POS_QUANT)), int(round(p[2] * POS_QUANT))))
-        teeth_is_lower.append(1 if vi in lower_teeth_set else 0)
-        teeth_uv.extend((0.5 + max(-0.4, min(0.4, p[0] * 12.0)), 0.5 + max(-0.4, min(0.4, (p[1] - 0.665) * 18.0))))
+        teeth_is_lower.append(is_lo)
+        ang = math.atan2(p[0], p[2] - arch_cz)
+        u = max(0.03, min(0.97, 0.5 + ang / (0.88 * math.pi)))
+        if is_lo == 0:
+            v = 0.54 + 0.42 * (p[1] - up_min_y) / max(0.008, up_max_y - up_min_y)
+        else:
+            v = 0.04 + 0.42 * (p[1] - lo_min_y) / max(0.008, lo_max_y - lo_min_y)
+        teeth_uv.extend((u, v))
     teeth_tris = [teeth_remap[x] for tri in teeth_tris_orig for x in tri]
+
+    # 3b. Tongue (helper-tongue)
+    tongue_tris_orig = triangulate(groups["helper-tongue"])
+    tongue_src = sorted(group_verts["helper-tongue"])
+    tongue_remap = {vi: k for k, vi in enumerate(tongue_src)}
+    tongue_pos = []
+    tongue_uv = []
+    tg_min_z = min(neutral_verts[i][2] for i in tongue_src)
+    tg_max_z = max(neutral_verts[i][2] for i in tongue_src)
+    for vi in tongue_src:
+        p = neutral_verts[vi]
+        tongue_pos.extend((int(round(p[0] * POS_QUANT)), int(round(p[1] * POS_QUANT)), int(round(p[2] * POS_QUANT))))
+        u = max(0.05, min(0.95, 0.5 + p[0] / 0.055))
+        v = max(0.02, min(0.98, (p[2] - tg_min_z) / max(0.02, tg_max_z - tg_min_z)))
+        tongue_uv.extend((u, v))
+    tongue_tris = [tongue_remap[x] for tri in tongue_tris_orig for x in tri]
 
     # 4. Skirt (helper-skirt)
     skirt_tris_orig = triangulate(groups["helper-skirt"])
@@ -865,6 +901,7 @@ def main():
         b_idx, b_d = [], []
         l_idx, l_d = [], []
         t_idx, t_d = [], []
+        tg_idx, tg_d = [], []
         s_idx, s_d = [], []
 
         for vi, vec in sorted(d.items()):
@@ -885,6 +922,9 @@ def main():
             elif vi in teeth_remap:
                 t_idx.append(teeth_remap[vi])
                 t_d.extend((qx, qy, qz))
+            elif vi in tongue_remap:
+                tg_idx.append(tongue_remap[vi])
+                tg_d.extend((qx, qy, qz))
             elif vi in skirt_remap:
                 s_idx.append(skirt_remap[vi])
                 s_d.extend((qx, qy, qz))
@@ -933,6 +973,9 @@ def main():
         if t_idx:
             entry["teethIdx"] = b64_pack("H", t_idx)
             entry["teethD"] = b64_pack("h", t_d)
+        if tg_idx:
+            entry["tongueIdx"] = b64_pack("H", tg_idx)
+            entry["tongueD"] = b64_pack("h", tg_d)
         if s_idx:
             entry["skirtIdx"] = b64_pack("H", s_idx)
             entry["skirtD"] = b64_pack("h", s_d)
@@ -1009,6 +1052,11 @@ def main():
                 "uv": b64_pack("f", teeth_uv),
                 "tris": b64_pack("H", teeth_tris),
                 "isLower": b64_pack("B", teeth_is_lower),
+            },
+            "tongue": {
+                "pos": b64_pack("h", tongue_pos),
+                "uv": b64_pack("f", tongue_uv),
+                "tris": b64_pack("H", tongue_tris),
             },
             "skirt": {
                 "pos": b64_pack("h", skirt_pos),

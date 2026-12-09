@@ -314,25 +314,26 @@
   }
   @media (max-width: 860px) {
     .top {
-      padding: 0.28rem 0.55rem;
-      padding-top: calc(0.32rem + env(safe-area-inset-top));
-      gap: 0.22rem 0.38rem;
+      padding: 0.34rem 0.6rem;
+      padding-top: calc(0.36rem + env(safe-area-inset-top));
+      gap: 0.25rem 0.42rem;
+      box-shadow: 0 2px 10px rgb(0 0 0 / 0.16);
     }
     .clock {
-      font-size: 1.1rem;
+      font-size: 1.15rem;
     }
     .day {
-      font-size: 0.72rem;
+      font-size: 0.74rem;
     }
     .end {
       order: 2;
-      gap: 0.26rem;
+      gap: 0.3rem;
       margin-left: auto;
       flex-wrap: nowrap;
       justify-content: flex-end;
     }
     .wallet {
-      font-size: 0.84rem;
+      font-size: 0.88rem;
     }
     .state {
       order: 3;
@@ -340,8 +341,8 @@
       flex-wrap: nowrap;
       overflow-x: auto;
       scrollbar-width: none;
-      gap: 0.3rem;
-      padding-inline: 0.15rem 0.75rem;
+      gap: 0.34rem;
+      padding-inline: 0.1rem 0.85rem;
       -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
       mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
     }
@@ -351,15 +352,15 @@
     .status-control,
     .chip,
     .pin {
-      min-height: 2.25rem;
+      min-height: 2.3rem;
       flex: 0 0 auto;
     }
     .pause,
     .top-pill {
-      padding-inline: 0.5rem;
-      gap: 0.22rem;
-      min-height: 2.15rem;
-      font-size: 0.76rem;
+      padding-inline: 0.55rem;
+      gap: 0.24rem;
+      min-height: 2.25rem;
+      font-size: 0.78rem;
     }
   }
   @media (max-width: 520px) {

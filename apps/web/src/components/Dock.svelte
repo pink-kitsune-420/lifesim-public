@@ -153,20 +153,30 @@
 
   @media (max-width: 860px) {
     .dock {
-      gap: 0.4rem;
-      padding: 0.45rem 0.55rem calc(0.45rem + env(safe-area-inset-bottom));
+      gap: 0.42rem;
+      padding: 0.45rem 0.6rem max(0.5rem, env(safe-area-inset-bottom, 0px));
+      background: color-mix(in srgb, var(--sunken) 90%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-top-color: color-mix(in srgb, var(--line) 85%, var(--paper) 15%);
     }
     .now li {
       flex: 1 1 0;
       max-width: none;
       min-width: 0;
     }
+    .act,
+    .go-btn,
+    .now :global(button) {
+      min-height: 2.7rem;
+    }
     .act {
-      padding-inline: 0.75rem;
+      padding-inline: 0.85rem;
       font-size: var(--t-sm);
     }
     .go-btn {
-      padding-inline: 0.7rem;
+      padding-inline: 0.78rem;
+      font-size: var(--t-sm);
     }
   }
 </style>

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
-import type { RigStyleProfile } from './style-profile';
+import { resolveStudioLighting, type RigStyleProfile } from './style-profile';
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
@@ -17,11 +17,12 @@ function makeProceduralTexture(
   fallbackHex: string,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
   repeat = 1,
+  linear = false,
 ): THREE.Texture {
   if (typeof document === 'undefined') {
     const rgb = hexToRgb(fallbackHex);
     const dt = new THREE.DataTexture(new Uint8Array([rgb.r, rgb.g, rgb.b, 255]), 1, 1, THREE.RGBAFormat);
-    dt.colorSpace = THREE.SRGBColorSpace;
+    dt.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
     dt.needsUpdate = true;
     return dt;
   }
@@ -31,7 +32,7 @@ function makeProceduralTexture(
   const ctx = canvas.getContext('2d');
   if (ctx) draw(ctx, w, h);
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   if (repeat !== 1) {
     tex.wrapS = THREE.RepeatWrapping;
@@ -43,30 +44,34 @@ function makeProceduralTexture(
 }
 
 /**
- * Create a PBR-first style-adaptive skin material (MeshStandardMaterial + custom subsurface/rim/cel hook).
- * Native MeshStandardMaterial ensures clean ACESFilmic IBL lighting and direct baseColorTexture GLB export.
+ * Create a bold style-adaptive skin material using both painted albedo & per-zone roughness maps.
+ * Distinct shader pipelines transform lighting between Editorial Realism, Painterly Cozy, Illustrated,
+ * Semi-Realistic Anime, and Soft Anime Cel while keeping anatomical lighting cohesive.
  */
 export function createUniversalSkinMaterial(
   skinMap: THREE.Texture,
+  roughnessMap: THREE.Texture,
   ramps: CharacterRamps,
   render: ArtStyleRender,
   profile: RigStyleProfile,
 ): THREE.MeshStandardMaterial {
-  const roughness = clamp(lerp(0.58, 0.42, profile.stylization), 0.34, 0.72);
+  const lighting = resolveStudioLighting(render);
   const mat = new THREE.MeshStandardMaterial({
     map: skinMap,
-    roughness,
+    roughnessMap,
+    roughness: 1.0,
     metalness: 0.0,
-    envMapIntensity: lerp(0.28, 0.16, profile.celMix),
+    envMapIntensity: lighting.envIntensity,
     side: THREE.FrontSide,
   });
 
   const subColor = new THREE.Color(ramps.skin.subsurface);
   const shadowColor = new THREE.Color(ramps.skin.shadowCore);
-  const rimColor = new THREE.Color(render.rimColor || '#fff2e4');
-  const sssStrength = lerp(0.28, 0.14, profile.celMix);
-  const celMix = render.cel ? 0.58 : profile.celMix * 0.36;
-  const rimStrength = clamp(render.rimLight * 0.22, 0.04, 0.28);
+  const rimColor = new THREE.Color(lighting.rimColor);
+  const sssStrength = lerp(0.32, 0.14, profile.celMix);
+  const celMix = profile.celMix;
+  const painterly = profile.painterlyStrength;
+  const rimStrength = clamp(render.rimLight * 0.24, 0.05, 0.34);
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSubsurfaceColor = { value: subColor };
@@ -74,6 +79,7 @@ export function createUniversalSkinMaterial(
     shader.uniforms.uRimColor = { value: rimColor };
     shader.uniforms.uSssStrength = { value: sssStrength };
     shader.uniforms.uCelMix = { value: celMix };
+    shader.uniforms.uPainterly = { value: painterly };
     shader.uniforms.uRimStrength = { value: rimStrength };
 
     shader.fragmentShader = shader.fragmentShader
@@ -85,6 +91,7 @@ export function createUniversalSkinMaterial(
         uniform vec3 uRimColor;
         uniform float uSssStrength;
         uniform float uCelMix;
+        uniform float uPainterly;
         uniform float uRimStrength;`,
       )
       .replace(
@@ -93,27 +100,39 @@ export function createUniversalSkinMaterial(
         vec3 nView = normalize(vNormal);
         vec3 vDir = normalize(vViewPosition);
         float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
-        // Subtle warm subsurface bounce along grazing terminator
+        // Warm subsurface bounce along terminator & silhouette
         float wrapRim = pow(1.0 - ndv, 2.2);
-        gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.32);
-        // Distinct art-style shadow response (crisp cel step for anime cel vs smooth sculptural gradient for realism)
-        if (uCelMix > 0.01) {
-          float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-          float celBand = smoothstep(0.26, 0.34, lum);
-          vec3 cooled = mix(gl_FragColor.rgb * 0.84, uShadowColor * 1.15, 0.22);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(cooled, gl_FragColor.rgb * 1.05, celBand), uCelMix);
+        gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.34);
+
+        // Bold theme divergence across presets:
+        float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+        if (uPainterly > 0.05) {
+          // Warm gouache bounce in mid-shadows + subtle painterly color temperature split
+          float shadowMask = 1.0 - smoothstep(0.18, 0.54, lum);
+          vec3 gouacheWarm = mix(gl_FragColor.rgb, uSubsurfaceColor * 1.18, 0.32 * shadowMask);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, gouacheWarm, uPainterly);
         }
-        // Soft directional rim accent
-        float rimBand = smoothstep(0.58, 0.94, 1.0 - ndv);
+        if (uCelMix > 0.02) {
+          // Crisp two-tone cel ramp for anime/cel vs softer 2.5D illustrated blend
+          float sharpness = mix(0.14, 0.025, uCelMix);
+          float celStep = smoothstep(0.32 - sharpness, 0.32 + sharpness, lum);
+          vec3 coolShadow = mix(gl_FragColor.rgb * 0.80, uShadowColor * 1.18, 0.38);
+          vec3 litBand = gl_FragColor.rgb * mix(1.04, 1.10, uCelMix);
+          vec3 celCol = mix(coolShadow, litBand, celStep);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, uCelMix * 0.86);
+        }
+
+        // Crisp rim accent
+        float rimBand = smoothstep(mix(0.62, 0.48, uCelMix), 0.94, 1.0 - ndv);
         gl_FragColor.rgb += uRimColor * (rimBand * uRimStrength);
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v2-${celMix.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-skin-v3-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
   return mat;
 }
 
-/** Paint a 512x512 realistic layered eyeball texture centered at (0.5, 0.5). */
+/** Paint a 512x512 style-adapted realistic eyeball texture centered at (0.5, 0.5). */
 export function paintUniversalEyeCanvas(
   canvas: HTMLCanvasElement,
   ramps: CharacterRamps,
@@ -129,115 +148,121 @@ export function paintUniversalEyeCanvas(
   const cx = S * 0.5;
   const cy = S * 0.5;
   const maxR = S * 0.5;
+  const isCel = profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime';
+  const isPainterly = profile.theme === 'painterly-cozy';
 
-  // 1. Creamy off-white sclera (never sterile pure #ffffff) + subtle outer warmth
+  // 1. Creamy off-white sclera + peripheral rose warmth
   const scleraGrad = ctx.createRadialGradient(cx, cy, maxR * 0.25, cx, cy, maxR);
-  scleraGrad.addColorStop(0, '#f4efea');
-  scleraGrad.addColorStop(0.68, '#ebe3dc');
-  scleraGrad.addColorStop(1, '#d3bab4');
+  scleraGrad.addColorStop(0, isCel ? '#fbf8f4' : '#f3ede7');
+  scleraGrad.addColorStop(0.68, isCel ? '#f2ece6' : '#e9e0d8');
+  scleraGrad.addColorStop(1, '#d1b5ae');
   ctx.fillStyle = scleraGrad;
   ctx.fillRect(0, 0, S, S);
 
-  // Subtle sclera micro-capillary warmth around periphery
-  ctx.save();
-  ctx.globalAlpha = 0.09;
-  ctx.strokeStyle = '#c88080';
-  ctx.lineWidth = 1.2;
-  for (let i = 0; i < 14; i++) {
-    const ang = (i / 14) * Math.PI * 2 + 0.18;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(ang) * maxR * 0.96, cy + Math.sin(ang) * maxR * 0.96);
-    ctx.quadraticCurveTo(
-      cx + Math.cos(ang + 0.08) * maxR * 0.78,
-      cy + Math.sin(ang + 0.08) * maxR * 0.78,
-      cx + Math.cos(ang - 0.05) * maxR * 0.62,
-      cy + Math.sin(ang - 0.05) * maxR * 0.62,
-    );
-    ctx.stroke();
+  if (profile.theme === 'editorial-realism') {
+    ctx.save();
+    ctx.globalAlpha = 0.08;
+    ctx.strokeStyle = '#c87e7e';
+    ctx.lineWidth = 1.1;
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + 0.18;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * maxR * 0.96, cy + Math.sin(ang) * maxR * 0.96);
+      ctx.quadraticCurveTo(
+        cx + Math.cos(ang + 0.08) * maxR * 0.78,
+        cy + Math.sin(ang + 0.08) * maxR * 0.78,
+        cx + Math.cos(ang - 0.05) * maxR * 0.62,
+        cy + Math.sin(ang - 0.05) * maxR * 0.62,
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
-  const irisR = maxR * clamp(profile.irisRadiusRatio, 0.34, 0.62);
-  const pupilR = irisR * lerp(0.36, 0.42, profile.stylization);
+  const irisR = maxR * clamp(profile.irisRadiusRatio, 0.36, 0.58);
+  const pupilR = irisR * lerp(0.35, 0.42, profile.stylization);
 
-  // 2. Soft limbal ring + layered iris fill
+  // 2. Layered Iris
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, irisR * 1.03, 0, Math.PI * 2);
   ctx.clip();
 
   const irisGrad = ctx.createRadialGradient(cx, cy + irisR * 0.14, pupilR * 0.85, cx, cy, irisR);
-  irisGrad.addColorStop(0, mixHex(ramps.iris.mid, '#a8844c', 0.22)); // warm collarette ring
-  irisGrad.addColorStop(0.38, ramps.iris.mid);
+  irisGrad.addColorStop(0, isCel ? ramps.iris.darkTop : mixHex(ramps.iris.mid, '#a8844c', 0.2));
+  irisGrad.addColorStop(0.36, ramps.iris.mid);
   irisGrad.addColorStop(0.76, ramps.iris.bounceBottom);
-  irisGrad.addColorStop(0.92, mixHex(ramps.iris.darkTop, ramps.iris.limbal, profile.limbalStrength * 0.55));
+  irisGrad.addColorStop(0.92, mixHex(ramps.iris.darkTop, ramps.iris.limbal, profile.limbalStrength * 0.65));
   irisGrad.addColorStop(1, ramps.iris.limbal);
   ctx.fillStyle = irisGrad;
   ctx.fillRect(cx - irisR * 1.05, cy - irisR * 1.05, irisR * 2.1, irisR * 2.1);
 
-  // Radial iris crypt fibers
-  const strandCount = 64;
-  for (let i = 0; i < strandCount; i++) {
-    const a = (i / strandCount) * Math.PI * 2;
-    const jitter = ((i * 73) % 19) / 19;
-    ctx.strokeStyle = i % 2 === 0 ? ramps.iris.bounceBottom : ramps.iris.darkTop;
-    ctx.globalAlpha = 0.14 + jitter * 0.22;
-    ctx.lineWidth = 1.2 + jitter * 1.6;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * (pupilR * 1.05), cy + Math.sin(a) * (pupilR * 1.05));
-    ctx.lineTo(cx + Math.cos(a + 0.02) * (irisR * 0.92), cy + Math.sin(a + 0.02) * (irisR * 0.92));
-    ctx.stroke();
+  if (!isPainterly) {
+    const strandCount = isCel ? 48 : 72;
+    for (let i = 0; i < strandCount; i++) {
+      const a = (i / strandCount) * Math.PI * 2;
+      const jitter = ((i * 73) % 19) / 19;
+      ctx.strokeStyle = i % 2 === 0 ? ramps.iris.bounceBottom : ramps.iris.darkTop;
+      ctx.globalAlpha = (isCel ? 0.1 : 0.18) + jitter * 0.22;
+      ctx.lineWidth = 1.1 + jitter * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * (pupilR * 1.05), cy + Math.sin(a) * (pupilR * 1.05));
+      ctx.lineTo(cx + Math.cos(a + 0.02) * (irisR * 0.92), cy + Math.sin(a + 0.02) * (irisR * 0.92));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
 
-  // Crisp limbal ring soften
-  const limbal = ctx.createRadialGradient(cx, cy, irisR * 0.84, cx, cy, irisR * 1.02);
+  // Soft/crisp limbal ring
+  const limbal = ctx.createRadialGradient(cx, cy, irisR * 0.82, cx, cy, irisR * 1.02);
   limbal.addColorStop(0, 'rgba(10, 12, 20, 0)');
-  limbal.addColorStop(0.65, `rgba(12, 14, 22, ${0.42 * profile.limbalStrength})`);
-  limbal.addColorStop(1, 'rgba(12, 14, 22, 0.72)');
+  limbal.addColorStop(0.6, `rgba(12, 14, 22, ${0.46 * profile.limbalStrength})`);
+  limbal.addColorStop(1, 'rgba(12, 14, 22, 0.82)');
   ctx.fillStyle = limbal;
   ctx.fillRect(cx - irisR * 1.05, cy - irisR * 1.05, irisR * 2.1, irisR * 2.1);
 
-  // 3. Deep pupil
+  // Pupil
   const pupilGrad = ctx.createRadialGradient(cx, cy, pupilR * 0.65, cx, cy, pupilR);
   pupilGrad.addColorStop(0, ramps.iris.pupil);
-  pupilGrad.addColorStop(0.85, '#0c0e16');
+  pupilGrad.addColorStop(0.86, '#0b0d14');
   pupilGrad.addColorStop(1, 'rgba(12,14,22,0)');
   ctx.fillStyle = pupilGrad;
   ctx.beginPath();
   ctx.arc(cx, cy, pupilR * 1.04, 0, Math.PI * 2);
   ctx.fill();
 
-  // Soft lower-iris caustic glow (luminous depth without flat sticker look)
-  const lowerBounce = ctx.createRadialGradient(cx, cy + irisR * 0.36, 0, cx, cy + irisR * 0.36, irisR * 0.56);
+  // Luminous lower caustic arc (muted in realism, vivid crescent in anime presets)
+  const lowerBounce = ctx.createRadialGradient(cx, cy + irisR * 0.38, 0, cx, cy + irisR * 0.38, irisR * 0.56);
   lowerBounce.addColorStop(0, ramps.iris.bounceBottom);
   lowerBounce.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.globalAlpha = lerp(0.18, 0.42, profile.stylization);
+  ctx.globalAlpha = isCel ? 0.54 : isPainterly ? 0.32 : 0.14;
   ctx.fillStyle = lowerBounce;
   ctx.beginPath();
-  ctx.arc(cx, cy + irisR * 0.32, irisR * 0.56, 0, Math.PI * 2);
+  ctx.arc(cx, cy + irisR * 0.34, irisR * 0.56, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
   ctx.restore();
 
-  // 4. Subtle upper-eyelid ambient occlusion across upper eyeball
-  const lidAO = ctx.createLinearGradient(0, cy - maxR * 0.55, 0, cy + maxR * 0.12);
-  lidAO.addColorStop(0, 'rgba(22, 15, 20, 0.42)');
-  lidAO.addColorStop(0.45, 'rgba(26, 18, 22, 0.16)');
-  lidAO.addColorStop(1, 'rgba(26, 18, 22, 0)');
+  // Upper eyelid shadow arc
+  const lidAO = ctx.createLinearGradient(0, cy - maxR * 0.55, 0, cy + maxR * 0.1);
+  lidAO.addColorStop(0, isCel ? 'rgba(22, 16, 28, 0.50)' : 'rgba(22, 15, 20, 0.36)');
+  lidAO.addColorStop(0.45, 'rgba(24, 18, 24, 0.14)');
+  lidAO.addColorStop(1, 'rgba(24, 18, 24, 0)');
   ctx.fillStyle = lidAO;
   ctx.fillRect(0, 0, S, S);
 
-  // 5. Crisp studio catchlight accent (complements live 3D PBR corneal clearcoat highlight)
-  const catchAlpha = clamp(render.catchlights * 0.55 * profile.catchlightStrength, 0.16, 0.72);
-  ctx.fillStyle = `rgba(255, 252, 248, ${catchAlpha})`;
+  // Catchlights (subtle realistic speck vs vibrant anime double catchlight)
+  const catchAlpha = isCel ? 0.82 : isPainterly ? 0.52 : 0.34;
+  ctx.fillStyle = `rgba(255, 253, 250, ${catchAlpha})`;
   ctx.beginPath();
-  ctx.ellipse(cx - irisR * 0.34, cy - irisR * 0.34, irisR * 0.15, irisR * 0.11, -0.35, 0, Math.PI * 2);
+  ctx.ellipse(cx - irisR * 0.34, cy - irisR * 0.34, irisR * (isCel ? 0.19 : 0.11), irisR * (isCel ? 0.15 : 0.08), -0.35, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = `rgba(255, 252, 248, ${catchAlpha * 0.55})`;
-  ctx.beginPath();
-  ctx.arc(cx + irisR * 0.28, cy + irisR * 0.26, irisR * 0.055, 0, Math.PI * 2);
-  ctx.fill();
+  if (render.catchlights >= 2 || isCel) {
+    ctx.fillStyle = `rgba(255, 253, 250, ${catchAlpha * 0.72})`;
+    ctx.beginPath();
+    ctx.arc(cx + irisR * 0.28, cy + irisR * 0.26, irisR * 0.07, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   return canvas;
 }
@@ -247,19 +272,18 @@ export function createPbrEyeMaterial(
   render: ArtStyleRender,
   profile: RigStyleProfile,
 ): { material: THREE.MeshPhysicalMaterial; map: THREE.Texture } {
-  const map = makeProceduralTexture(512, 512, ramps.iris.mid, (ctx, w) => {
-    const tmp = ctx.canvas;
-    paintUniversalEyeCanvas(tmp, ramps, render, profile);
-    void w;
+  const lighting = resolveStudioLighting(render);
+  const map = makeProceduralTexture(512, 512, ramps.iris.mid, (ctx) => {
+    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile);
   });
   const material = new THREE.MeshPhysicalMaterial({
     map,
-    roughness: 0.06,
+    roughness: profile.theme === 'editorial-realism' ? 0.05 : 0.08,
     metalness: 0.0,
     clearcoat: 1.0,
     clearcoatRoughness: 0.04,
     reflectivity: 0.9,
-    envMapIntensity: 1.05,
+    envMapIntensity: Math.max(0.45, lighting.envIntensity * 1.8),
   });
   return { material, map };
 }
@@ -307,64 +331,178 @@ export function createEyelashMaterial(lashHex: string, render: ArtStyleRender): 
   return { material, map };
 }
 
-/** Procedural anisotropic fiber hair material (MeshStandardMaterial + vertical strand canvas map + specular sheen). */
+function paintHairFiberCanvas(
+  ctx: CanvasRenderingContext2D,
+  S: number,
+  ramps: CharacterRamps,
+  render: ArtStyleRender,
+  profile: RigStyleProfile,
+  withFeatheredTips: boolean,
+) {
+  if (withFeatheredTips) ctx.clearRect(0, 0, S, S);
+
+  // Rich vertical root-to-tip gradient
+  const g = ctx.createLinearGradient(0, 0, 0, S);
+  g.addColorStop(0, ramps.hair.deepShade);
+  g.addColorStop(0.24, ramps.hair.midShade);
+  g.addColorStop(0.55, ramps.hair.base);
+  g.addColorStop(0.84, ramps.hair.sheen);
+  g.addColorStop(1, ramps.hair.midShade);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+
+  // Fine longitudinal fiber strands
+  const strandAlpha = clamp(0.18 + render.hairStrands * 0.22, 0.12, 0.46);
+  for (let i = 0; i < 480; i++) {
+    const x = (i / 480) * S;
+    const hash = ((i * 197 + 31) % 37) / 37;
+    ctx.strokeStyle = i % 3 === 0 ? ramps.hair.specular : ramps.hair.deepShade;
+    ctx.globalAlpha = strandAlpha * (0.4 + hash * 0.6);
+    ctx.lineWidth = 1.0 + hash * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.bezierCurveTo(x + (hash - 0.5) * 7, S * 0.33, x - (hash - 0.5) * 7, S * 0.66, x, S);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  if (profile.painterlyStrength > 0.25) {
+    for (let i = 0; i < 60; i++) {
+      const bx = (((i * 113) % 997) / 997) * S;
+      const by = (((i * 251) % 991) / 991) * S;
+      ctx.fillStyle = i % 2 === 0 ? ramps.hair.sheen : ramps.hair.deepShade;
+      ctx.globalAlpha = 0.08 * profile.painterlyStrength;
+      ctx.fillRect(bx, by, 10, 32);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  if (withFeatheredTips) {
+    // Carve individual feathered strand tips along the bottom border (v near 0 because flipY=true)
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    const blades = 76;
+    for (let i = 0; i < blades; i++) {
+      const u = i / blades;
+      const x = (u + 0.5 / blades) * S;
+      const hash = ((i * 79 + 13) % 29) / 29;
+      const notchH = S * (0.14 + hash * 0.24);
+      const notchW = (S / blades) * (0.58 + hash * 0.45);
+      const tipY = S - notchH;
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.moveTo(x - notchW * 0.5, S + 2);
+      ctx.lineTo(x, tipY);
+      ctx.lineTo(x + notchW * 0.5, S + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: CharacterRamps, profile: RigStyleProfile, suffix: string) {
+  const specularCol = new THREE.Color(ramps.hair.specular);
+  const deepCol = new THREE.Color(ramps.hair.deepShade);
+  const haloStrength = profile.hairHaloStrength;
+  const celMix = profile.celMix;
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uHaloColor = { value: specularCol };
+    shader.uniforms.uHairShadow = { value: deepCol };
+    shader.uniforms.uHaloStrength = { value: haloStrength };
+    shader.uniforms.uHairCel = { value: celMix };
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uHaloColor;
+        uniform vec3 uHairShadow;
+        uniform float uHaloStrength;
+        uniform float uHairCel;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 hNorm = normalize(vNormal);
+        vec3 hView = normalize(vViewPosition);
+        float hNdv = clamp(dot(hNorm, hView), 0.0, 1.0);
+        // Stylistic horizontal anime angel-ring specular halo across crown/mid-locks
+        if (uHaloStrength > 0.05) {
+          float bandV = smoothstep(0.42, 0.58, abs(hNorm.y + 0.18));
+          float ring = (1.0 - bandV) * pow(clamp(dot(hNorm, normalize(vec3(-0.2, 0.55, 0.8))), 0.0, 1.0), 6.0);
+          gl_FragColor.rgb += uHaloColor * (ring * uHaloStrength * 0.48);
+        }
+        if (uHairCel > 0.05) {
+          float hLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+          float hStep = smoothstep(0.18, 0.30, hLum);
+          vec3 hCooled = mix(gl_FragColor.rgb * 0.78, uHairShadow, 0.35);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(hCooled, gl_FragColor.rgb * 1.08, hStep), uHairCel * 0.75);
+        }
+        float rimHair = smoothstep(0.65, 0.96, 1.0 - hNdv);
+        gl_FragColor.rgb += uHaloColor * (rimHair * 0.12);
+        #include <dithering_fragment>`,
+      );
+  };
+  mat.customProgramCacheKey = () => `universal-hair-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
+}
+
+/** Opaque sculpted hair volume material (scalp dome & under-layers). */
 export function createUniversalHairMaterial(
   ramps: CharacterRamps,
   render: ArtStyleRender,
   profile: RigStyleProfile,
 ): { material: THREE.MeshStandardMaterial; map: THREE.Texture } {
+  const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.hair.base, (ctx, S) => {
-    const g = ctx.createLinearGradient(0, 0, 0, S);
-    g.addColorStop(0, ramps.hair.deepShade);
-    g.addColorStop(0.22, ramps.hair.midShade);
-    g.addColorStop(0.55, ramps.hair.base);
-    g.addColorStop(0.84, ramps.hair.sheen);
-    g.addColorStop(1, ramps.hair.midShade);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, S, S);
-
-    const strandAlpha = clamp(0.16 + render.hairStrands * 0.24, 0.1, 0.45);
-    for (let i = 0; i < 420; i++) {
-      const x = (i / 420) * S;
-      const hash = ((i * 197 + 31) % 37) / 37;
-      ctx.strokeStyle = i % 3 === 0 ? ramps.hair.specular : ramps.hair.deepShade;
-      ctx.globalAlpha = strandAlpha * (0.4 + hash * 0.6);
-      ctx.lineWidth = 1.0 + hash * 1.4;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.bezierCurveTo(x + (hash - 0.5) * 8, S * 0.33, x - (hash - 0.5) * 8, S * 0.66, x, S);
-      ctx.stroke();
-    }
-
-    if (render.hairSheen > 0.25) {
-      const sg = ctx.createLinearGradient(0, S * 0.28, 0, S * 0.46);
-      sg.addColorStop(0, 'rgba(255,255,255,0)');
-      sg.addColorStop(0.5, ramps.hair.specular);
-      sg.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.globalAlpha = clamp(render.hairSheen * 0.22, 0.05, 0.25);
-      ctx.fillStyle = sg;
-      ctx.fillRect(0, S * 0.28, S, S * 0.18);
-    }
-    ctx.globalAlpha = 1;
+    paintHairFiberCanvas(ctx, S, ramps, render, profile, false);
   });
   const material = new THREE.MeshStandardMaterial({
     map,
-    roughness: clamp(lerp(0.46, 0.28, render.hairSheen) + (1 - profile.stylization) * 0.05, 0.22, 0.62),
-    metalness: 0.04,
-    envMapIntensity: 0.72,
+    roughness: clamp(lerp(0.48, 0.26, render.hairSheen), 0.2, 0.65),
+    metalness: 0.03,
+    envMapIntensity: Math.max(0.16, lighting.envIntensity * 1.5),
     side: THREE.DoubleSide,
   });
+  attachHairHaloAndCelHook(material, ramps, profile, 'cap');
+  return { material, map };
+}
+
+/** Hybrid alpha-feathered hair strand card material (bangs, face-framing wisps, outer back curtain tips). */
+export function createFeatheredHairStrandMaterial(
+  ramps: CharacterRamps,
+  render: ArtStyleRender,
+  profile: RigStyleProfile,
+): { material: THREE.MeshStandardMaterial; map: THREE.Texture } {
+  const lighting = resolveStudioLighting(render);
+  const map = makeProceduralTexture(512, 512, ramps.hair.base, (ctx, S) => {
+    paintHairFiberCanvas(ctx, S, ramps, render, profile, true);
+  });
+  const material = new THREE.MeshStandardMaterial({
+    map,
+    alphaTest: 0.24,
+    roughness: clamp(lerp(0.45, 0.24, render.hairSheen), 0.2, 0.62),
+    metalness: 0.03,
+    envMapIntensity: Math.max(0.16, lighting.envIntensity * 1.5),
+    side: THREE.DoubleSide,
+  });
+  attachHairHaloAndCelHook(material, ramps, profile, 'strand');
   return { material, map };
 }
 
 export type ClothingFabricKind = 'cotton' | 'fleece' | 'knit' | 'denim' | 'leather' | 'silk';
 
-/** Procedural woven/knit fabric material with native CanvasTexture map for realistic cloth response & GLB export. */
+/** Procedural woven/knit fabric material with native CanvasTexture map + matching style cel/painterly shading. */
 export function createClothingMaterial(
   hex: string,
   fabricKind: ClothingFabricKind,
   render: ArtStyleRender,
+  profile?: RigStyleProfile,
 ): { material: THREE.MeshStandardMaterial; map: THREE.Texture } {
+  const lighting = resolveStudioLighting(render);
+  const painterly = profile?.painterlyStrength ?? 0;
+  const celMix = profile?.celMix ?? (render.cel ? 0.85 : 0);
   const repeat = fabricKind === 'leather' ? 1 : 3;
   const map = makeProceduralTexture(
     256,
@@ -414,27 +552,201 @@ export function createClothingMaterial(
           ctx.fillRect(px, py, 3, 2);
         }
       }
+      if (painterly > 0.25) {
+        for (let i = 0; i < 90; i++) {
+          ctx.fillStyle = i % 2 === 0 ? light : dark;
+          ctx.globalAlpha = 0.07 * painterly;
+          ctx.fillRect((i * 83) % S, (i * 47) % S, 16, 5);
+        }
+      }
       ctx.globalAlpha = 1;
     },
     repeat,
   );
-  const roughness = fabricKind === 'leather' ? 0.42 : fabricKind === 'silk' ? 0.36 : fabricKind === 'denim' ? 0.86 : 0.82 - (render.cel ? 0.08 : 0);
+  const roughness = fabricKind === 'leather' ? 0.42 : fabricKind === 'silk' ? 0.36 : fabricKind === 'denim' ? 0.86 : 0.82 - (render.cel ? 0.1 : 0);
 
   const material = new THREE.MeshStandardMaterial({
     map,
     roughness,
     metalness: fabricKind === 'leather' ? 0.05 : 0.0,
-    envMapIntensity: fabricKind === 'leather' ? 0.68 : 0.36,
+    envMapIntensity: Math.max(0.12, lighting.envIntensity * (fabricKind === 'leather' ? 1.5 : 1.0)),
+    side: THREE.DoubleSide,
+  });
+
+  if (celMix > 0.05) {
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uClothCel = { value: celMix };
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uClothCel;`).replace(
+        '#include <dithering_fragment>',
+        `
+          float cLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+          float cStep = smoothstep(0.22, 0.34, cLum);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(gl_FragColor.rgb * 0.78, gl_FragColor.rgb * 1.07, cStep), uClothCel * 0.72);
+          #include <dithering_fragment>`,
+      );
+    };
+    material.customProgramCacheKey = () => `universal-cloth-${celMix.toFixed(2)}`;
+  }
+
+  return { material, map };
+}
+
+/** Realistic painted dental arch texture (scalloped gums + 12 individually contoured teeth per arch). */
+export function createDentalArchMaterial(): { material: THREE.MeshPhysicalMaterial; map: THREE.Texture } {
+  const map = makeProceduralTexture(512, 256, '#e7dfd1', (ctx, W, H) => {
+    // Base warm gum rose (v in [0.54..0.96] -> canvas y in [0..H*0.48]; lower v in [0.04..0.46] -> canvas y in [H*0.52..H])
+    ctx.fillStyle = '#b9696b';
+    ctx.fillRect(0, 0, W, H);
+
+    const drawArch = (isUpper: boolean) => {
+      const yGumEdge = isUpper ? H * 0.06 : H * 0.94;
+      const yScallop = isUpper ? H * 0.22 : H * 0.78;
+      const yBite = isUpper ? H * 0.45 : H * 0.55;
+
+      // Deep gum fade at rear
+      const gumG = ctx.createLinearGradient(0, yGumEdge, 0, yBite);
+      gumG.addColorStop(0, '#7c393c');
+      gumG.addColorStop(0.5, '#b8676b');
+      gumG.addColorStop(1, '#cf7d80');
+      ctx.fillStyle = gumG;
+      ctx.fillRect(0, isUpper ? 0 : H * 0.5, W, H * 0.5);
+
+      // 12 anatomically proportioned teeth (wider central incisors, narrower laterals, pointed canines, flat molars)
+      const weights = [0.7, 0.8, 0.95, 0.95, 1.05, 1.35, 1.35, 1.05, 0.95, 0.95, 0.8, 0.7];
+      const totalW = weights.reduce((a, b) => a + b, 0);
+      let curX = 16;
+      const usableW = W - 32;
+
+      for (let t = 0; t < weights.length; t++) {
+        const wPx = (weights[t]! / totalW) * usableW;
+        const cx = curX + wPx * 0.5;
+        const centerDist = Math.abs(t - 5.5) / 5.5;
+        const sideShade = 1 - centerDist * 0.26;
+        const ivoryTop = mixHex('#f0e8da', '#b9ad99', centerDist * 0.42);
+        const ivoryTip = mixHex('#f7f2ea', '#cbc1b0', centerDist * 0.42);
+
+        const tg = ctx.createLinearGradient(0, yScallop, 0, yBite);
+        tg.addColorStop(0, mixHex(ivoryTop, '#d9b5ae', 0.25));
+        tg.addColorStop(0.28, ivoryTop);
+        tg.addColorStop(1, ivoryTip);
+
+        ctx.save();
+        ctx.fillStyle = tg;
+        ctx.globalAlpha = 0.98 * sideShade + 0.02;
+        const pad = 1.6;
+        const x0 = curX + pad;
+        const x1 = curX + wPx - pad;
+        const crownR = 4;
+        ctx.beginPath();
+        if (isUpper) {
+          ctx.moveTo(x0, yScallop);
+          ctx.quadraticCurveTo(cx, yScallop - 9, x1, yScallop);
+          ctx.lineTo(x1 - 0.5, yBite - crownR);
+          ctx.quadraticCurveTo(x1 - 0.5, yBite, x1 - crownR, yBite);
+          ctx.lineTo(x0 + crownR, yBite);
+          ctx.quadraticCurveTo(x0 + 0.5, yBite, x0 + 0.5, yBite - crownR);
+        } else {
+          ctx.moveTo(x0, yScallop);
+          ctx.quadraticCurveTo(cx, yScallop + 9, x1, yScallop);
+          ctx.lineTo(x1 - 0.5, yBite + crownR);
+          ctx.quadraticCurveTo(x1 - 0.5, yBite, x1 - crownR, yBite);
+          ctx.lineTo(x0 + crownR, yBite);
+          ctx.quadraticCurveTo(x0 + 0.5, yBite, x0 + 0.5, yBite + crownR);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle dark interdental shadow gap
+        ctx.strokeStyle = 'rgba(42, 18, 22, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+
+        curX += wPx;
+      }
+    };
+
+    drawArch(true);
+    drawArch(false);
+  });
+
+  const material = new THREE.MeshPhysicalMaterial({
+    map,
+    roughness: 0.22,
+    metalness: 0.0,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 0.45,
     side: THREE.DoubleSide,
   });
   return { material, map };
 }
 
+/** Realistic soft moist tongue material. */
+export function createTongueMaterial(): { material: THREE.MeshStandardMaterial; map: THREE.Texture } {
+  const map = makeProceduralTexture(128, 128, '#aa5d63', (ctx, S) => {
+    const g = ctx.createLinearGradient(0, S, 0, 0); // v=0 rear -> v=1 tip
+    g.addColorStop(0, '#5a2329');
+    g.addColorStop(0.55, '#9d4c54');
+    g.addColorStop(1, '#bd6a70');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    // Subtle center median sulcus groove
+    ctx.strokeStyle = 'rgba(65, 22, 28, 0.35)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(S * 0.5, S * 0.9);
+    ctx.lineTo(S * 0.5, S * 0.18);
+    ctx.stroke();
+  });
+  const material = new THREE.MeshStandardMaterial({
+    map,
+    roughness: 0.34,
+    metalness: 0.0,
+    envMapIntensity: 0.35,
+    side: THREE.DoubleSide,
+  });
+  return { material, map };
+}
+
+/** Backwards-compatible solid ivory teeth helper if imported externally. */
 export function createTeethMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color: new THREE.Color('#ebe4d6'),
     roughness: 0.28,
     metalness: 0.0,
-    envMapIntensity: 0.55,
+    envMapIntensity: 0.45,
+  });
+}
+
+/** Skinned inverted-hull ink outline shader for SkinnedMesh anime cel & illustrated modes. */
+export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.0022): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uThickness: { value: thickness },
+      uOutlineColor: { value: new THREE.Color(lineColor) },
+    },
+    vertexShader: `
+      uniform float uThickness;
+      #include <common>
+      #include <skinning_pars_vertex>
+      void main() {
+        #include <beginnormal_vertex>
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <begin_vertex>
+        transformed += normalize(objectNormal) * uThickness;
+        #include <skinning_vertex>
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uOutlineColor;
+      void main() {
+        gl_FragColor = vec4(uOutlineColor, 1.0);
+      }
+    `,
+    side: THREE.BackSide,
+    depthWrite: true,
   });
 }

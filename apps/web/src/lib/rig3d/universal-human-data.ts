@@ -12,6 +12,8 @@ interface BakedTarget {
   lashD?: string;
   teethIdx?: string;
   teethD?: string;
+  tongueIdx?: string;
+  tongueD?: string;
   skirtIdx?: string;
   skirtD?: string;
   joints?: number[];
@@ -49,6 +51,7 @@ interface RawHumanJson {
     eyeR: { pos: string; norm: string; uv: string; tris: string; radius: number };
     eyelashes: { pos: string; uv: string; tris: string; skinIdx: string; skinW: string };
     teeth: { pos: string; uv: string; tris: string; isLower: string };
+    tongue: { pos: string; uv: string; tris: string };
     skirt: { pos: string; uv: string; tris: string; skinIdx: string; skinW: string };
   };
   targets: Record<string, BakedTarget>;
@@ -61,6 +64,8 @@ export interface DecodedTarget {
   lashD?: Int16Array;
   teethIdx?: Uint16Array;
   teethD?: Int16Array;
+  tongueIdx?: Uint16Array;
+  tongueD?: Int16Array;
   skirtIdx?: Uint16Array;
   skirtD?: Int16Array;
   joints?: Float32Array;
@@ -92,6 +97,7 @@ export interface DecodedHumanAsset {
   eyeR: { pos: Float32Array; norm: Float32Array; uv: Float32Array; tris: Uint16Array; radius: number };
   eyelashes: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; skinIdx: Uint8Array; skinW: Uint8Array };
   teeth: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; isLower: Uint8Array };
+  tongue: { pos: Int16Array; uv: Float32Array; tris: Uint16Array };
   skirt: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; skinIdx: Uint8Array; skinW: Uint8Array };
   targets: Record<string, DecodedTarget>;
 }
@@ -140,6 +146,8 @@ export function getUniversalHumanAsset(): DecodedHumanAsset {
       lashD: t.lashD ? toInt16(t.lashD) : undefined,
       teethIdx: t.teethIdx ? toUint16(t.teethIdx) : undefined,
       teethD: t.teethD ? toInt16(t.teethD) : undefined,
+      tongueIdx: t.tongueIdx ? toUint16(t.tongueIdx) : undefined,
+      tongueD: t.tongueD ? toInt16(t.tongueD) : undefined,
       skirtIdx: t.skirtIdx ? toUint16(t.skirtIdx) : undefined,
       skirtD: t.skirtD ? toInt16(t.skirtD) : undefined,
       joints: t.joints ? new Float32Array(t.joints) : undefined,
@@ -195,6 +203,11 @@ export function getUniversalHumanAsset(): DecodedHumanAsset {
       tris: toUint16(raw.extras.teeth.tris),
       isLower: decodeBytes(raw.extras.teeth.isLower),
     },
+    tongue: {
+      pos: toInt16(raw.extras.tongue.pos),
+      uv: toFloat32(raw.extras.tongue.uv),
+      tris: toUint16(raw.extras.tongue.tris),
+    },
     skirt: {
       pos: toInt16(raw.extras.skirt.pos),
       uv: toNormUv(raw.extras.skirt.uv),
@@ -218,6 +231,7 @@ export interface EvaluatedUniversalHuman {
   lashPos: Float32Array;
   skirtPos: Float32Array;
   teethPos: Float32Array;
+  tonguePos: Float32Array;
   joints: Float32Array;
   eyeCenterL: THREE.Vector3;
   eyeCenterR: THREE.Vector3;
@@ -348,7 +362,10 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   const teethPos = new Float32Array(asset.teeth.pos.length);
   for (let i = 0; i < teethPos.length; i++) teethPos[i] = asset.teeth.pos[i]! * invQ;
 
-  const joints = new Float32Array(asset.joints);
+  const tonguePos = new Float32Array(asset.tongue.pos.length);
+  for (let i = 0; i < tonguePos.length; i++) tonguePos[i] = asset.tongue.pos[i]! * invQ;
+
+  const joints = new THREE.Vector3() ? new Float32Array(asset.joints) : new Float32Array(asset.joints);
   const eyeCenterL = new THREE.Vector3(...asset.eyeCenterL);
   const eyeCenterR = new THREE.Vector3(...asset.eyeCenterR);
   let eyeScale = 1.0;
@@ -384,6 +401,15 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
         teethPos[dst] = teethPos[dst]! + t.teethD[src]! * s;
         teethPos[dst + 1] = teethPos[dst + 1]! + t.teethD[src + 1]! * s;
         teethPos[dst + 2] = teethPos[dst + 2]! + t.teethD[src + 2]! * s;
+      }
+    }
+    if (t.tongueIdx && t.tongueD) {
+      for (let i = 0; i < t.tongueIdx.length; i++) {
+        const dst = t.tongueIdx[i]! * 3;
+        const src = i * 3;
+        tonguePos[dst] = tonguePos[dst]! + t.tongueD[src]! * s;
+        tonguePos[dst + 1] = tonguePos[dst + 1]! + t.tongueD[src + 1]! * s;
+        tonguePos[dst + 2] = tonguePos[dst + 2]! + t.tongueD[src + 2]! * s;
       }
     }
     if (t.skirtIdx && t.skirtD) {
@@ -432,6 +458,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   scaleArr(lashPos, true);
   scaleArr(skirtPos, false);
   scaleArr(teethPos, true);
+  scaleArr(tonguePos, true);
   scaleArr(joints, true);
 
   eyeCenterL.y *= scaleY;
@@ -455,6 +482,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   shiftArr(lashPos);
   shiftArr(skirtPos);
   shiftArr(teethPos);
+  shiftArr(tonguePos);
   shiftArr(joints);
   eyeCenterL.y += yShift;
   eyeCenterR.y += yShift;
@@ -469,6 +497,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     lashPos,
     skirtPos,
     teethPos,
+    tonguePos,
     joints,
     eyeCenterL,
     eyeCenterR,
@@ -518,18 +547,20 @@ export function buildSubmeshGeometry(src: Uint16Array, uv: Float32Array, tris: U
   return geo;
 }
 
-/** Sync live expression + blink deltas onto head_skin and eyelashes without rebuilding geometry. */
+/** Sync live expression + blink deltas onto head_skin, eyelashes, teeth (lower arch jaw tracking), and tongue. */
 export function applyLiveFaceExpressions(
   ev: EvaluatedUniversalHuman,
   headGeo: THREE.BufferGeometry,
   lashGeo: THREE.BufferGeometry,
   exprWeights: Record<string, number>,
+  teethGeo?: THREE.BufferGeometry,
+  tongueGeo?: THREE.BufferGeometry,
+  headJoint?: THREE.Vector3,
 ): void {
-  const { asset, bodyPos, bodyNormals, lashPos, scaleY, scaleXZ } = ev;
+  const { asset, bodyPos, bodyNormals, lashPos, teethPos, tonguePos, scaleY, scaleXZ } = ev;
   const invQ = 1 / asset.meta.posQuant;
   const headXz = 1 + (scaleXZ - 1) * 0.35;
 
-  // Apply expression deltas onto a scratch view of body vertices used by head
   const hPos = headGeo.getAttribute('position') as THREE.BufferAttribute;
   const hNorm = headGeo.getAttribute('normal') as THREE.BufferAttribute;
   const hPosArr = hPos.array as Float32Array;
@@ -538,7 +569,15 @@ export function applyLiveFaceExpressions(
   const lPos = lashGeo.getAttribute('position') as THREE.BufferAttribute;
   const lPosArr = lPos.array as Float32Array;
 
-  // Start from neutral morphed base
+  const tPos = teethGeo ? (teethGeo.getAttribute('position') as THREE.BufferAttribute) : null;
+  const tPosArr = tPos ? (tPos.array as Float32Array) : null;
+  const tgPos = tongueGeo ? (tongueGeo.getAttribute('position') as THREE.BufferAttribute) : null;
+  const tgPosArr = tgPos ? (tgPos.array as Float32Array) : null;
+
+  const hjx = headJoint?.x ?? 0;
+  const hjy = headJoint?.y ?? 0;
+  const hjz = headJoint?.z ?? 0;
+
   const src = asset.headSrc;
   for (let i = 0; i < src.length; i++) {
     const sv = src[i]!;
@@ -550,8 +589,21 @@ export function applyLiveFaceExpressions(
     hNormArr[i * 3 + 2] = bodyNormals[sv * 3 + 2]!;
   }
   lPosArr.set(lashPos);
+  if (tPosArr) {
+    for (let i = 0; i < teethPos.length; i += 3) {
+      tPosArr[i] = teethPos[i]! - hjx;
+      tPosArr[i + 1] = teethPos[i + 1]! - hjy;
+      tPosArr[i + 2] = teethPos[i + 2]! - hjz;
+    }
+  }
+  if (tgPosArr) {
+    for (let i = 0; i < tonguePos.length; i += 3) {
+      tgPosArr[i] = tonguePos[i]! - hjx;
+      tgPosArr[i + 1] = tonguePos[i + 1]! - hjy;
+      tgPosArr[i + 2] = tonguePos[i + 2]! - hjz;
+    }
+  }
 
-  // Lazy lookup bodyVert -> local indices in head_skin (only computed when at least one expression is non-zero)
   let hasExpr = false;
   for (const w of Object.values(exprWeights)) {
     if (Math.abs(w) > 0.004) {
@@ -563,6 +615,8 @@ export function applyLiveFaceExpressions(
     hPos.needsUpdate = true;
     hNorm.needsUpdate = true;
     lPos.needsUpdate = true;
+    if (tPos) tPos.needsUpdate = true;
+    if (tgPos) tgPos.needsUpdate = true;
     return;
   }
 
@@ -596,12 +650,35 @@ export function applyLiveFaceExpressions(
         lPosArr[li * 3 + 2]! += t.lashD[i * 3 + 2]! * sz;
       }
     }
+    if (tPosArr && t.teethIdx && t.teethD) {
+      for (let i = 0; i < t.teethIdx.length; i++) {
+        const ti = t.teethIdx[i]!;
+        tPosArr[ti * 3]! += t.teethD[i * 3]! * sx;
+        tPosArr[ti * 3 + 1]! += t.teethD[i * 3 + 1]! * sy;
+        tPosArr[ti * 3 + 2]! += t.teethD[i * 3 + 2]! * sz;
+      }
+    }
+    if (tgPosArr && t.tongueIdx && t.tongueD) {
+      for (let i = 0; i < t.tongueIdx.length; i++) {
+        const ti = t.tongueIdx[i]!;
+        tgPosArr[ti * 3]! += t.tongueD[i * 3]! * sx;
+        tgPosArr[ti * 3 + 1]! += t.tongueD[i * 3 + 1]! * sy;
+        tgPosArr[ti * 3 + 2]! += t.tongueD[i * 3 + 2]! * sz;
+      }
+    }
   }
 
-  // Recompute smooth vertex normals on head_skin cleanly while keeping neck seam ring intact
   headGeo.computeVertexNormals();
   hPos.needsUpdate = true;
   lPos.needsUpdate = true;
+  if (tPos) {
+    teethGeo!.computeVertexNormals();
+    tPos.needsUpdate = true;
+  }
+  if (tgPos) {
+    tongueGeo!.computeVertexNormals();
+    tgPos.needsUpdate = true;
+  }
 }
 
 const cachedHeadLookupMap = new WeakMap<Uint16Array, Map<number, number[]>>();

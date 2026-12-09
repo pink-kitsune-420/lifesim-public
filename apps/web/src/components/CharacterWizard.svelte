@@ -2034,13 +2034,14 @@
     gap: 0.35rem;
   }
   .swatch-dot {
-    width: 1.55rem;
-    height: 1.55rem;
+    width: 1.65rem;
+    height: 1.65rem;
     border-radius: 50%;
     border: 2px solid rgb(255 255 255 / 0.2);
     background: var(--swatch, var(--muted));
     cursor: pointer;
     padding: 0;
+    transition: transform 0.12s ease;
   }
   .swatch-dot.on {
     border-color: var(--sodium);
@@ -2196,6 +2197,31 @@
     .wiz-body {
       flex: none;
       overflow-y: visible;
+      padding: 0.8rem 0.9rem;
+      gap: 0.9rem;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+    }
+    .step-tabs {
+      scroll-snap-type: x proximity;
+    }
+    .step-tab {
+      scroll-snap-align: start;
+      min-height: 2.35rem;
+    }
+    .chip,
+    .fine-toggle,
+    .ghost,
+    .close-btn,
+    .primary {
+      min-height: 2.5rem;
+    }
+    .swatch-dot {
+      width: 2.1rem;
+      height: 2.1rem;
+    }
+    .wiz-foot {
+      padding: 0.65rem 0.9rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
     }
   }
   @media (max-width: 820px) and (min-height: 660px) {

@@ -199,7 +199,7 @@ h3 {
 }
 
 /* Touch targets of at least 24 × 24 px on a phone (WCAG 2.5.8; T-1802),
-   with comfortable >= 40 px primary/modal buttons. */
+   with comfortable >= 40 px primary/modal buttons and 22px slider thumbs. */
 @media (max-width: 860px) {
   input[type='checkbox'],
   input[type='radio'] {
@@ -211,6 +211,30 @@ h3 {
   }
   button:is(.primary, .primary-btn, .secondary, .cs-btn, .cs-close, .close-btn) {
     min-height: 2.5rem;
+  }
+}
+
+@media (pointer: coarse) {
+  button,
+  a,
+  summary,
+  input,
+  select {
+    -webkit-tap-highlight-color: transparent;
+  }
+  input[type='range'] {
+    min-height: 2.15rem;
+    cursor: pointer;
+  }
+  input[type='range']::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+  }
+  input[type='range']::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
   }
 }
 

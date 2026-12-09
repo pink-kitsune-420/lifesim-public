@@ -9,6 +9,7 @@ import {
   createZipBytes,
   positionCameraForRig,
   projectJointsToScreen2D,
+  resolveStudioLighting,
 } from '../src/lib/rig3d';
 
 describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
@@ -94,8 +95,8 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
         const delta = Math.abs(a.getZ(i) - b.getZ(i)) + Math.abs(a.getY(i) - b.getY(i));
         const u = Math.abs(uv.getX(i) - 0.5),
           v = uv.getY(i);
-        if (u > 0.035 && u < 0.14 && v > 0.77 && v < 0.85) socketChange = Math.max(socketChange, delta);
-        if (v < 0.56 || v > 0.96) distantChange = Math.max(distantChange, delta);
+        if (u > 0.035 && u < 0.14 && v > 0.78 && v < 0.86) socketChange = Math.max(socketChange, delta);
+        if ((v > 0.542 && v < 0.59) || v > 0.96) distantChange = Math.max(distantChange, delta);
       }
       expect(socketChange).toBeGreaterThan(0.001);
       expect(distantChange).toBeLessThan(0.0005);
@@ -121,8 +122,8 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
         const delta = Math.abs(b.getX(i) - a.getX(i));
         const u = Math.abs(uv.getX(i) - 0.5),
           v = uv.getY(i);
-        if (v > 0.685 && v < 0.725 && u < 0.04) lipDelta = Math.max(lipDelta, delta);
-        if (v > 0.57 && v < 0.67 && u > 0.12) jawDelta = Math.max(jawDelta, delta);
+        if (v > 0.705 && v < 0.745 && u < 0.04) lipDelta = Math.max(lipDelta, delta);
+        if (v > 0.59 && v < 0.69 && u > 0.12) jawDelta = Math.max(jawDelta, delta);
       }
       expect(jawDelta).toBeGreaterThan(0.004);
       expect(lipDelta).toBeLessThan(0.001);
@@ -152,8 +153,8 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
             const u = Math.abs(uv.getX(i) - 0.5),
               v = uv.getY(i);
             if (u < 0.04 && z > 0.08) {
-              if (v > 0.58 && v < 0.66) minChinY = Math.min(minChinY, y);
-              if (v > 0.68 && v < 0.72) maxLipLowerY = Math.max(maxLipLowerY, y);
+              if (v > 0.59 && v < 0.68) minChinY = Math.min(minChinY, y);
+              if (v > 0.7 && v < 0.745) maxLipLowerY = Math.max(maxLipLowerY, y);
             }
           }
           expect(minChinY).toBeLessThan(maxLipLowerY);
@@ -190,6 +191,7 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
           'lEyeBall',
           'eyelashes',
           'teeth',
+          'tongue',
           'hair_group',
           'hair_cap',
           'hair_bangs',
@@ -199,26 +201,38 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
           expect(rig.root.getObjectByName(nodeName)).toBeDefined();
         }
         const headAttr = (rig.root.getObjectByName('head_skin') as THREE.Mesh).geometry.getAttribute('position');
+        const teethAttr = (rig.root.getObjectByName('teeth') as THREE.Mesh).geometry.getAttribute('position');
         const calmSnapshot = Float32Array.from(headAttr.array as Float32Array);
+        const calmTeeth = Float32Array.from(teethAttr.array as Float32Array);
 
-        rig.setExpression?.('happy');
-        rig.update(0.016, 4.02); // mid-blink + smile
+        rig.setExpression?.('surprised');
+        rig.update(0.016, 4.02); // mid-blink + articulated jaw open
         let maxExprDelta = 0;
+        let maxTeethDelta = 0;
         const nextArr = headAttr.array as Float32Array;
+        const nextTeeth = teethAttr.array as Float32Array;
         for (let i = 0; i < nextArr.length; i++) {
           const d = Math.abs(nextArr[i]! - calmSnapshot[i]!);
           if (d > maxExprDelta) maxExprDelta = d;
         }
+        for (let i = 0; i < nextTeeth.length; i++) {
+          const d = Math.abs(nextTeeth[i]! - calmTeeth[i]!);
+          if (d > maxTeethDelta) maxTeethDelta = d;
+        }
         expect(maxExprDelta).toBeGreaterThan(0.002);
+        expect(maxTeethDelta).toBeGreaterThan(0.003);
 
         rig.setExpression?.('smirk');
         rig.update(0.016, 0.2);
         const m = rig.getBoundingMetrics();
-        expect(Number.isFinite(m.height) && m.height > 1.4).toBe(true);
+        expect(m.height).toBeGreaterThan(1.4);
       } finally {
         rig.dispose();
       }
     }
+    expect(resolveStudioLighting(resolveArtStyle('editorial-realism').render).backdrop).not.toBe(
+      resolveStudioLighting(resolveArtStyle('painterly-cozy').render).backdrop,
+    );
   });
 
   it('supports anatomical basewear mode cleanly alongside clothed mode', () => {

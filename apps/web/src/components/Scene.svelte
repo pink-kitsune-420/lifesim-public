@@ -1166,16 +1166,18 @@
       min-height: 6rem;
     }
     .backdrop {
-      height: 7.25rem;
+      height: 7.5rem;
     }
     .overlay {
-      padding: 1.4rem 1rem 0.55rem;
+      padding: 1.55rem 1rem 0.65rem;
+      background: linear-gradient(180deg, transparent 0%, rgb(15 17 22 / 0.58) 55%, rgb(15 17 22 / 0.86) 100%);
     }
     .place-name {
       font-size: 1.5rem;
       min-height: 36px;
       display: inline-flex;
       align-items: center;
+      text-shadow: 0 2px 10px rgb(0 0 0 / 0.55);
     }
     .people {
       padding: 0.6rem 1rem;
@@ -1186,9 +1188,15 @@
     .people ul {
       flex-wrap: nowrap;
       overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .people ul::-webkit-scrollbar {
+      display: none;
     }
     .story {
-      padding: 0.75rem 1rem 1rem;
+      padding: 0.85rem 1rem 1.25rem;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
     }
   }
   @media (max-width: 420px) {

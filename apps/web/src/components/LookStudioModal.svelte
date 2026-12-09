@@ -29,6 +29,8 @@
 
   let { onClose }: { onClose: () => void } = $props();
 
+  let stageExpanded = $state(false);
+
   const snapshot = untrack(() => {
     const g = session.game!;
     const spec = visualSpecFromCharacter(g.player);
@@ -165,7 +167,13 @@
     </header>
 
     <div class="look-shell">
-      <aside class="look-stage">
+      <aside class="look-stage" class:stage-expanded={stageExpanded}>
+        <div class="look-mobile-bar">
+          <span class="look-mobile-title">{snapshot.name} · 3D Preview</span>
+          <button type="button" class="seg-btn look-expand-btn" aria-expanded={stageExpanded} onclick={() => (stageExpanded = !stageExpanded)}>
+            {stageExpanded ? 'Compact ▴' : 'Expand ▾'}
+          </button>
+        </div>
         <StudioStage3D
           palette={liveRigPalette}
           pose={BUILTIN_POSES[previewPose]}
@@ -434,6 +442,9 @@
     min-width: 0;
     overflow-y: auto;
   }
+  .look-mobile-bar {
+    display: none;
+  }
   .look-controls {
     padding: 0.9rem 1.1rem;
     display: grid;
@@ -597,17 +608,93 @@
     color: var(--sodium);
   }
   @media (max-width: 780px) {
+    .look-backdrop {
+      padding: 0;
+    }
+    .look-modal {
+      width: 100vw;
+      max-height: 100dvh;
+      height: 100dvh;
+      border-radius: 0;
+      border-inline: 0;
+    }
+    .look-head {
+      padding: 0.65rem 0.9rem;
+    }
     .look-shell {
       grid-template-columns: minmax(0, 1fr);
-      overflow-y: auto;
+      grid-template-rows: auto minmax(0, 1fr);
+      overflow: hidden;
     }
     .look-stage {
       border-right: none;
       border-bottom: 1px solid var(--line);
-      overflow: visible;
+      padding: 0.45rem 0.65rem;
+      gap: 0.3rem;
+      max-height: 41dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .look-stage.stage-expanded {
+      max-height: 58dvh;
+    }
+    .look-stage > :global(*) {
+      flex-shrink: 0;
+    }
+    .look-mobile-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .look-mobile-title {
+      font-size: var(--t-xs);
+      font-weight: 700;
+      color: var(--paper);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .look-expand-btn {
+      flex: 0 0 auto !important;
+      padding: 0.2rem 0.65rem;
+    }
+    .look-stage :global(.rig3d-viewport) {
+      height: 10.75rem;
+    }
+    .look-stage.stage-expanded :global(.rig3d-viewport) {
+      height: 16.5rem;
+    }
+    .look-stage .seg-row {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: 0.28rem;
+      padding-bottom: 1px;
+    }
+    .look-stage .seg-row::-webkit-scrollbar {
+      display: none;
+    }
+    .look-stage .seg-btn {
+      flex: 0 0 auto;
+      min-height: 2.15rem;
+      padding-inline: 0.62rem;
     }
     .look-controls {
-      overflow: visible;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      padding: 0.75rem 0.9rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+    }
+    .look-foot {
+      padding: 0.65rem 0.9rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
+    }
+    .chip,
+    .close-btn,
+    .primary {
+      min-height: 2.55rem;
     }
   }
 </style>

@@ -14,6 +14,7 @@
     loadVrmOrGlbFromBuffer,
     positionCameraForRig,
     projectJointsToScreen2D,
+    resolveStudioLighting,
     type RenderPassMode,
     type Rig3DCameraPreset,
     type Rig3DInstance,
@@ -53,14 +54,51 @@
   let importedBuffer = $state<ArrayBuffer | null>(null);
   let exportBusy = $state<string | null>(null);
   let exportStatus = $state<string | null>(null);
+  let mobileToolsOpen = $state(false);
 
+  const activePointers = new Map<number, { x: number; y: number }>();
   let dragging = false;
   let lastX = 0;
   let lastY = 0;
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+  let pointerDownX = 0;
+  let pointerDownY = 0;
+  let lastTapMs = 0;
 
   // Non-reactive Three.js runtime state
   let renderer: THREE.WebGLRenderer | null = null;
   let envRT: THREE.WebGLRenderTarget | null = null;
+  let hemiLight: THREE.HemisphereLight | null = null;
+  let keyLight: THREE.DirectionalLight | null = null;
+  let rimLight: THREE.DirectionalLight | null = null;
+  let fillLight: THREE.DirectionalLight | null = null;
+
+  function applyStudioLighting(render: typeof art.render) {
+    if (!renderer || !scene) return;
+    const preset = resolveStudioLighting(render);
+    renderer.toneMappingExposure = preset.exposure;
+    if (hemiLight) {
+      hemiLight.color.set(preset.hemiSky);
+      hemiLight.groundColor.set(preset.hemiGround);
+      hemiLight.intensity = preset.hemiIntensity;
+    }
+    if (keyLight) {
+      keyLight.color.set(preset.keyColor);
+      keyLight.intensity = preset.keyIntensity;
+      keyLight.position.set(...preset.keyPos);
+    }
+    if (rimLight) {
+      rimLight.color.set(preset.rimColor);
+      rimLight.intensity = preset.rimIntensity;
+      rimLight.position.set(...preset.rimPos);
+    }
+    if (fillLight) {
+      fillLight.color.set(preset.fillColor);
+      fillLight.intensity = preset.fillIntensity;
+      fillLight.position.set(...preset.fillPos);
+    }
+  }
   let scene: THREE.Scene | null = null;
   let camera: THREE.PerspectiveCamera | null = null;
   let rig: Rig3DInstance | null = null;
@@ -114,6 +152,7 @@
     }
 
     const currentArt = art;
+    applyStudioLighting(currentArt.render);
     const pal = palette;
     const p = pose;
 
@@ -250,7 +289,7 @@
         });
       }
     } else {
-      scene.background = new THREE.Color(gradeHex('#121521', art.render));
+      scene.background = new THREE.Color(resolveStudioLighting(art.render).backdrop);
     }
 
     renderer.render(scene, camera);
@@ -285,15 +324,12 @@
       pmrem.dispose();
       camera = new THREE.PerspectiveCamera(34, 1, 0.05, 30);
 
-      // Balanced 3-point studio lighting + IBL for unified PBR-first human rig & imported VRMs
-      const hemi = new THREE.HemisphereLight('#dce6ff', '#4f3a30', 0.4);
-      const key = new THREE.DirectionalLight('#fff0de', 1.15);
-      key.position.set(-1.6, 2.2, 2.4);
-      const rim = new THREE.DirectionalLight('#b4d0ff', 0.52);
-      rim.position.set(1.9, 1.5, -2.1);
-      const fill = new THREE.DirectionalLight('#ffecda', 0.16);
-      fill.position.set(0.8, 1.1, 2.0);
-      scene.add(hemi, key, rim, fill);
+      hemiLight = new THREE.HemisphereLight('#dce6ff', '#4f3a30', 0.4);
+      keyLight = new THREE.DirectionalLight('#fff0de', 1.25);
+      rimLight = new THREE.DirectionalLight('#b4d0ff', 0.56);
+      fillLight = new THREE.DirectionalLight('#ffecda', 0.18);
+      scene.add(hemiLight, keyLight, rimLight, fillLight);
+      applyStudioLighting(art.render);
 
       startMs = performance.now();
       prevMs = startMs;
@@ -344,15 +380,48 @@
     }
   });
 
-  function onPointerDown(e: PointerEvent) {
-    dragging = true;
+  function resetOrbit() {
     autoSpin = false;
-    lastX = e.clientX;
-    lastY = e.clientY;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    yawDeg = -28;
+    pitchDeg = 4;
+    zoom = 1;
+  }
+
+  function pointerDistance(): number {
+    const pts = [...activePointers.values()];
+    if (pts.length < 2) return 0;
+    const dx = pts[0]!.x - pts[1]!.x;
+    const dy = pts[0]!.y - pts[1]!.y;
+    return Math.hypot(dx, dy);
+  }
+
+  function onPointerDown(e: PointerEvent) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    autoSpin = false;
+    if (activePointers.size >= 2) {
+      dragging = false;
+      pinchStartDist = Math.max(12, pointerDistance());
+      pinchStartZoom = zoom;
+    } else {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      pointerDownX = e.clientX;
+      pointerDownY = e.clientY;
+    }
   }
 
   function onPointerMove(e: PointerEvent) {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size >= 2 && pinchStartDist > 0) {
+      const dist = pointerDistance();
+      if (dist > 0) {
+        zoom = Math.max(0.55, Math.min(2.8, pinchStartZoom * (dist / pinchStartDist)));
+      }
+      return;
+    }
     if (!dragging) return;
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
@@ -362,13 +431,34 @@
     pitchDeg = Math.max(-24, Math.min(32, pitchDeg + dy * 0.35));
   }
 
-  function onPointerUp() {
-    dragging = false;
+  function onPointerUp(e: PointerEvent) {
+    const wasTap = dragging && activePointers.size === 1 && Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 10;
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) {
+      pinchStartDist = 0;
+    }
+    if (activePointers.size === 1) {
+      const remaining = [...activePointers.values()][0]!;
+      dragging = true;
+      lastX = remaining.x;
+      lastY = remaining.y;
+    } else {
+      dragging = false;
+    }
+    if (wasTap) {
+      const now = performance.now();
+      if (now - lastTapMs < 300) {
+        resetOrbit();
+        lastTapMs = 0;
+      } else {
+        lastTapMs = now;
+      }
+    }
   }
 
   function onWheel(e: WheelEvent) {
     e.preventDefault();
-    zoom = Math.max(0.65, Math.min(2.2, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+    zoom = Math.max(0.55, Math.min(2.8, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
   }
 
   async function handleImportVrm(e: Event) {
@@ -468,6 +558,7 @@
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
+      ondblclick={resetOrbit}
       onwheel={onWheel}
     >
       <canvas bind:this={canvasEl} class="rig3d-canvas" class:hidden={passMode === 'openpose'}></canvas>
@@ -477,13 +568,13 @@
         <button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>
       </div>
       {#if !compact}
-        <div class="rig3d-hud-hint">Drag to spin 360° · Scroll to zoom</div>
+        <div class="rig3d-hud-hint">Drag to spin · Pinch/scroll zoom · Double-tap reset</div>
       {/if}
     </div>
 
     {#if !compact}
-      <div class="rig3d-controls">
-        <div class="rig3d-bar" role="group" aria-label="3D orbit angle">
+      <div class="rig3d-controls" class:tools-open={mobileToolsOpen}>
+        <div class="rig3d-bar orbit-bar" role="group" aria-label="3D orbit angle">
           <button
             type="button"
             class="mini-pill"
@@ -535,7 +626,7 @@
           <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
         </div>
 
-        <div class="rig3d-bar" role="group" aria-label="Multi-pass AI view">
+        <div class="rig3d-bar pass-bar" role="group" aria-label="Multi-pass AI view">
           <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
           <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
           <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
@@ -543,9 +634,9 @@
           <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
         </div>
 
-        <div class="rig3d-bar" role="group" aria-label="Universal VRM and AI export tools">
+        <div class="rig3d-bar export-bar" role="group" aria-label="Universal VRM and AI export tools">
           <input bind:this={fileInputEl} type="file" accept=".vrm,.glb" class="sr-file" onchange={handleImportVrm} />
-          <button type="button" class="mini-pill" onclick={() => fileInputEl?.click()}>Import .VRM</button>
+          <button type="button" class="mini-pill mobile-secondary-tool" onclick={() => fileInputEl?.click()}>Import .VRM</button>
           {#if importedBuffer}
             <button
               type="button"
@@ -559,11 +650,20 @@
             </button>
           {/if}
           <button type="button" class="mini-pill" disabled={exportBusy !== null} onclick={doExportGlb}>Export .GLB</button>
-          <button type="button" class="mini-pill accent" disabled={exportBusy !== null} onclick={doExportAiKit}>
+          <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportAiKit}>
             {exportBusy === 'kit' ? 'Packing…' : 'AI Kit ZIP'}
           </button>
-          <button type="button" class="mini-pill accent" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
+          <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
             {exportBusy === 'seq' ? 'Capturing…' : 'Video Seq'}
+          </button>
+          <button
+            type="button"
+            class="mini-pill mobile-tools-btn"
+            class:on={mobileToolsOpen}
+            aria-expanded={mobileToolsOpen}
+            onclick={() => (mobileToolsOpen = !mobileToolsOpen)}
+          >
+            {mobileToolsOpen ? 'Less ▴' : 'Tools ▾'}
           </button>
         </div>
         {#if exportStatus}
@@ -596,6 +696,7 @@
     background: #121521;
     cursor: grab;
     touch-action: none;
+    -webkit-user-select: none;
     user-select: none;
   }
   .rig3d-stage.compact .rig3d-viewport {
@@ -701,26 +802,41 @@
     color: var(--muted, #9aa4b8);
     text-align: center;
   }
-  .sr-file {
+  .sr-file,
+  .mobile-tools-btn {
     display: none;
   }
   @media (max-width: 820px) {
     .rig3d-viewport {
-      height: 11.5rem;
+      height: clamp(11.5rem, 29dvh, 17.5rem);
     }
     .rig3d-stage.compact .rig3d-viewport {
-      height: 4.5rem;
+      height: 5rem;
     }
     .rig3d-bar {
       flex-wrap: nowrap;
       overflow-x: auto;
       scrollbar-width: none;
+      gap: 0.3rem;
+      padding-bottom: 1px;
     }
     .rig3d-bar::-webkit-scrollbar {
       display: none;
     }
     .mini-pill {
-      flex: 0 0 auto;
+      flex: 1 0 auto;
+      min-height: 2.15rem;
+      padding: 0.22rem 0.58rem;
+      font-size: 0.74rem;
+    }
+    .mobile-tools-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .rig3d-controls:not(.tools-open) .pass-bar,
+    .rig3d-controls:not(.tools-open) .mobile-secondary-tool {
+      display: none;
     }
   }
 </style>

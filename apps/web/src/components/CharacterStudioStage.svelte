@@ -1,6 +1,7 @@
 <script lang="ts">
   import { BUILTIN_POSES, type CharacterVisualSpec, type EditionWearMode, type RigPalette } from '@lifesim/bundled';
   import StudioStage3D from './StudioStage3D.svelte';
+  import { ui } from '../lib/ui.svelte';
 
   export type StudioViewMode = 'full' | 'upper' | 'lower' | 'portrait' | 'ai';
   export type StudioPoseId = 'squat-stand' | 'flow-inhale' | 'combat-guard' | 'sit-couch-relax';
@@ -39,7 +40,8 @@
     onJumpToStyle: () => void;
   } = $props();
 
-  let mobileExpanded = $state(false);
+  let mobileExpanded = $state(typeof window !== 'undefined' ? window.innerWidth <= 820 && window.innerHeight >= 720 : false);
+  const compactPreview = $derived(ui.viewportWidth <= 820 && !mobileExpanded);
 </script>
 
 <aside class="studio-stage" class:mobile-expanded={mobileExpanded} aria-label="Live character studio preview">
@@ -59,6 +61,7 @@
         cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
         playerLabel={name.trim() || 'Alex'}
         {visualSpec}
+        compact={compactPreview}
       />
     {/if}
   </div>
@@ -111,6 +114,7 @@
     display: none;
   }
   .studio-canvas-frame {
+    flex: none;
     width: 100%;
     border-radius: var(--r-md);
     border: 1px solid var(--line);
@@ -125,6 +129,7 @@
     display: block;
   }
   .studio-toolbar {
+    flex: none;
     display: grid;
     gap: 0.42rem;
   }
@@ -230,8 +235,14 @@
       height: 4.5rem;
     }
     .studio-stage.mobile-expanded {
-      max-height: 46dvh;
+      max-height: 41dvh;
       overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 0.5rem 0.7rem;
+      gap: 0.35rem;
+    }
+    .studio-stage.mobile-expanded :global(.rig3d-viewport) {
+      height: 11.25rem;
     }
     .studio-stage.mobile-expanded .studio-canvas-frame {
       flex: none;
@@ -246,6 +257,7 @@
       flex-wrap: nowrap;
       overflow-x: auto;
       scrollbar-width: none;
+      padding-bottom: 1px;
     }
     .seg-row::-webkit-scrollbar {
       display: none;
@@ -253,6 +265,7 @@
     .seg-btn {
       flex: 0 0 auto;
       min-height: 2.25rem;
+      padding-inline: 0.65rem;
     }
   }
 </style>
