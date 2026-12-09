@@ -15,6 +15,7 @@
   import {
     categoryIcon,
     categoryReadyMeta,
+    hubToolsFor,
     launcherIcon,
     launchersForView,
     openLauncher,
@@ -89,6 +90,10 @@
   const railLaunchers = $derived.by(() => {
     session.version;
     return launchersForView(session.game!, view, 'rail', { room: activeRoom ?? null, spot: activeSpot ?? null });
+  });
+  const dynamicTools = $derived.by(() => {
+    session.version;
+    return hubToolsFor(session.game!);
   });
 
   const autoOpenCategories = $derived.by(() => {
@@ -781,34 +786,17 @@
         <section class="rail-tools-box top-tools" aria-label="Life menus">
           <div class="rail-tools-kicker">Life menus</div>
           <div class="rail-tools-grid">
-            <button type="button" class="rail-tool-card" onclick={(e) => ui.open('health', e.currentTarget)}>
-              <span class="rt-ico" aria-hidden="true">🩺</span>
-              <span class="rt-copy">
-                <strong>Health &amp; Mind</strong>
-                <small>Vitals, meds &amp; identity</small>
-              </span>
-            </button>
-            <button type="button" class="rail-tool-card" onclick={(e) => ui.openPause('director', e.currentTarget)}>
-              <span class="rt-ico" aria-hidden="true">🎬</span>
-              <span class="rt-copy">
-                <strong>Story Director</strong>
-                <small>Tone, scenes &amp; calendar</small>
-              </span>
-            </button>
-            <button type="button" class="rail-tool-card" onclick={(e) => ui.openPause('me', e.currentTarget)}>
-              <span class="rt-ico" aria-hidden="true">👤</span>
-              <span class="rt-copy">
-                <strong>Profile &amp; Skills</strong>
-                <small>Stats, skills &amp; habits</small>
-              </span>
-            </button>
-            <button type="button" class="rail-tool-card" onclick={(e) => ui.openPause('journal', e.currentTarget)}>
-              <span class="rt-ico" aria-hidden="true">📖</span>
-              <span class="rt-copy">
-                <strong>Journal</strong>
-                <small>Timeline &amp; events</small>
-              </span>
-            </button>
+            {#each dynamicTools as tool (tool.id)}
+              <button type="button" class="rail-tool-card" onclick={(e) => tool.open(e.currentTarget)}>
+                <span class="rt-ico" aria-hidden="true">{tool.icon}</span>
+                <span class="rt-copy">
+                  <strong>{tool.label}</strong>
+                  {#if session.detailView === 'detailed' || tool.summary}
+                    <small>{tool.summary}</small>
+                  {/if}
+                </span>
+              </button>
+            {/each}
           </div>
         </section>
 
@@ -1319,7 +1307,7 @@
   .spot-chip.active {
     background: var(--sodium);
     border-color: transparent;
-    color: #171b24;
+    color: var(--ink-on-accent);
     font-weight: 700;
   }
   .spot-group-label {
@@ -1499,7 +1487,7 @@
   }
   .rail-tools-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
     gap: 0.35rem;
   }
   .rail-tool-card {

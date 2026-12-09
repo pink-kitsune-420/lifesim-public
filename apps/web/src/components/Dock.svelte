@@ -1,29 +1,83 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
   import ActionButton from './ActionButton.svelte';
   import ActivityChoices from './ActivityChoices.svelte';
   import type { ActionView, Shortcut } from '../lib/shortcuts';
   import OptionRow from './OptionRow.svelte';
+  import { openLauncher } from '../lib/navigation';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
 
   let { shortcuts, view }: { shortcuts: Shortcut[]; view: ActionView } = $props();
 
+  let dockEl: HTMLElement | undefined = $state();
+  let actEl: HTMLElement | undefined = $state();
+  let goEl: HTMLElement | undefined = $state();
+  let fittingCount = $state(6);
+
+  function recomputeFit() {
+    if (!dockEl) return;
+    const dockWidth = dockEl.clientWidth;
+    if (!dockWidth) return;
+    const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const actW = actEl?.offsetWidth ?? rootPx * 6.5;
+    const goW = goEl?.offsetWidth ?? 0;
+    const padAndGaps = rootPx * 2.2;
+    const avail = Math.max(0, dockWidth - actW - goW - padAndGaps);
+    // Account for root font size (e.g. data-text="larger" = 20px) so trailing shortcuts never clip
+    const minSlotWidth = ui.narrow ? rootPx * 7 : rootPx * 10.6;
+    const fit = Math.max(1, Math.floor((avail + rootPx * 0.35) / minSlotWidth));
+    if (fit !== fittingCount) fittingCount = fit;
+  }
+
+  let ro: ResizeObserver | undefined;
+  onMount(() => {
+    recomputeFit();
+    if (typeof ResizeObserver !== 'undefined' && dockEl) {
+      ro = new ResizeObserver(() => recomputeFit());
+      ro.observe(dockEl);
+      if (actEl) ro.observe(actEl);
+    }
+    window.addEventListener('resize', recomputeFit);
+  });
+  onDestroy(() => {
+    ro?.disconnect();
+    window.removeEventListener('resize', recomputeFit);
+  });
+
+  $effect(() => {
+    hasTravel;
+    shortcuts.length;
+    requestAnimationFrame(recomputeFit);
+  });
+
   const hasTravel = $derived(view.districts.length > 0);
-  const shownShortcuts = $derived(shortcuts);
+  const shownShortcuts = $derived(shortcuts.slice(0, fittingCount));
+  const shortcutKey = (s: Shortcut) =>
+    'activity' in s ? s.activity.id : 'category' in s ? 'branch:' + s.category : 'launcher' in s ? 'launcher:' + s.launcher.id : s.option.key;
 </script>
 
-<nav class="dock" aria-label="What you do">
-  <button class="act" aria-expanded={ui.pop?.kind === 'act'} aria-keyshortcuts="A" onclick={(e) => ui.open('act', e.currentTarget)}>
+<nav class="dock" aria-label="What you do" bind:this={dockEl}>
+  <button class="act" bind:this={actEl} aria-expanded={ui.pop?.kind === 'act'} aria-keyshortcuts="A" onclick={(e) => ui.open('act', e.currentTarget)}>
     All actions…
   </button>
   {#if hasTravel}
-    <button class="go-btn" aria-haspopup="dialog" onclick={(e) => ui.open('act', e.currentTarget, { path: ['Go'] })}> Go </button>
+    <button class="go-btn" bind:this={goEl} aria-haspopup="dialog" onclick={(e) => ui.open('act', e.currentTarget, { path: ['Go'] })}> Go </button>
   {/if}
   <ul class="now" aria-label="Now">
-    {#each shownShortcuts as s, i ('activity' in s ? s.activity.id : 'category' in s ? 'branch:' + s.category : s.option.key)}
+    {#each shownShortcuts as s, i (shortcutKey(s))}
       {#if 'category' in s}
         <li>
           <ActionButton label={s.label} shortcut={i + 1} picker select={(from) => ui.openCategory(s.category, from)} />
+        </li>
+      {:else if 'launcher' in s}
+        <li>
+          <ActionButton
+            label={s.launcher.compactLabel ?? s.launcher.label}
+            shortcut={i + 1}
+            picker
+            select={(from) => openLauncher(s.launcher, from)}
+          />
         </li>
       {:else if 'activity' in s}
         <li>
@@ -75,7 +129,7 @@
     white-space: nowrap;
     font-weight: 700;
     font-size: var(--t-xs);
-    color: #1c2029;
+    color: var(--ink-on-accent);
     background: var(--sodium);
     border: 0;
     border-radius: 9px;

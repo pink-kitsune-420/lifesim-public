@@ -4,6 +4,7 @@
   import {
     categoryIcon,
     categoryReadyMeta,
+    hubToolsFor,
     launcherIcon,
     launchersForCategory,
     launchersForView,
@@ -93,6 +94,12 @@
     session.version;
     return launchersForView(session.game!, view, 'act');
   });
+  const dynamicTools = $derived.by(() => {
+    session.version;
+    return hubToolsFor(session.game!);
+  });
+  const charTools = $derived(dynamicTools.filter((t) => t.group === 'character'));
+  const worldTools = $derived(dynamicTools.filter((t) => t.group === 'world'));
   const catSplit = $derived.by(() => {
     session.version;
     return splitLocalCategories(session.game!, view);
@@ -388,20 +395,15 @@
         <section class="section-block" aria-label="Character and health">
           <h3>Character &amp; Health</h3>
           <div class="tool-grid">
-            <button type="button" class="tool-tile" onclick={(e) => ui.open('health', e.currentTarget)}>
-              <span class="tool-ico" aria-hidden="true">🩺</span>
-              <span class="tool-copy">
-                <strong>Health &amp; Mind</strong>
-                <small>Vitals, meds, neuro &amp; identity</small>
-              </span>
-            </button>
-            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('me', e.currentTarget)}>
-              <span class="tool-ico" aria-hidden="true">👤</span>
-              <span class="tool-copy">
-                <strong>Profile &amp; Skills</strong>
-                <small>Stats, skills &amp; habits</small>
-              </span>
-            </button>
+            {#each charTools as tool (tool.id)}
+              <button type="button" class="tool-tile" onclick={(e) => tool.open(e.currentTarget)}>
+                <span class="tool-ico" aria-hidden="true">{tool.icon}</span>
+                <span class="tool-copy">
+                  <strong>{tool.label}</strong>
+                  <small>{tool.summary}</small>
+                </span>
+              </button>
+            {/each}
             {#if lowestNeed}
               <button
                 type="button"
@@ -426,27 +428,15 @@
         <section class="section-block" aria-label="World and story">
           <h3>World &amp; Story</h3>
           <div class="tool-grid">
-            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('director', e.currentTarget)}>
-              <span class="tool-ico" aria-hidden="true">🎬</span>
-              <span class="tool-copy">
-                <strong>Story Director</strong>
-                <small>Tone, custom scenes &amp; calendar</small>
-              </span>
-            </button>
-            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('journal', e.currentTarget)}>
-              <span class="tool-ico" aria-hidden="true">📖</span>
-              <span class="tool-copy">
-                <strong>Journal &amp; Calendar</strong>
-                <small>Timeline, memories &amp; events</small>
-              </span>
-            </button>
-            <button type="button" class="tool-tile" onclick={(e) => ui.openPause('settings', e.currentTarget)}>
-              <span class="tool-ico" aria-hidden="true">⚙️</span>
-              <span class="tool-copy">
-                <strong>Settings &amp; Mods</strong>
-                <small>Activity mode, density &amp; saves</small>
-              </span>
-            </button>
+            {#each worldTools as tool (tool.id)}
+              <button type="button" class="tool-tile" onclick={(e) => tool.open(e.currentTarget)}>
+                <span class="tool-ico" aria-hidden="true">{tool.icon}</span>
+                <span class="tool-copy">
+                  <strong>{tool.label}</strong>
+                  <small>{tool.summary}</small>
+                </span>
+              </button>
+            {/each}
           </div>
         </section>
 
@@ -722,7 +712,7 @@
   .mode-tabs .mode-tab[aria-current='page'] {
     border-color: var(--sodium);
     background: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
   }
   .mode-utils {
     display: flex;
@@ -759,7 +749,7 @@
     border-bottom: 1px solid var(--line);
   }
   .mode-tabs .mode-tab[aria-current='page'] .pill-count {
-    color: #1c2029;
+    color: var(--ink-on-accent);
   }
   .pill-count {
     font-size: 0.72rem;
@@ -857,8 +847,8 @@
     margin-bottom: 0.7rem;
     padding: 0.62rem 0.75rem;
     border-radius: 11px;
-    border: 1px solid color-mix(in srgb, var(--warn, #f5b942) 55%, var(--line));
-    background: color-mix(in srgb, var(--warn, #f5b942) 10%, var(--raised));
+    border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--line));
+    background: color-mix(in srgb, var(--warn) 10%, var(--raised));
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
@@ -877,7 +867,7 @@
     letter-spacing: 0.05em;
     padding: 0.12rem 0.46rem;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--warn, #f5b942) 24%, transparent);
+    background: color-mix(in srgb, var(--warn) 24%, transparent);
     color: var(--sodium);
   }
   .urgent-actions {
@@ -892,7 +882,7 @@
     border-radius: 9px;
     border: 0;
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     font-size: var(--t-sm);
     font-weight: 700;
     cursor: pointer;
@@ -943,7 +933,7 @@
   }
   .act-room-pill.active {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
     font-weight: 700;
   }

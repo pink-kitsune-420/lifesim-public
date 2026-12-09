@@ -527,8 +527,8 @@
         {@const npcCount = isNpcInRoom(r)}
         {@const showDishes = dirtyDishes > 0 && (r.room.id === 'kitchen' || r.room.kind === 'kitchen')}
         {@const roomFurn = furnitureByRoom.get(r.room.id) ?? []}
-        {@const rLbl = compactLabel(r.room.name, r.w - 6)}
-        {@const rPillW = Math.min(r.w - 10, Math.max(28, rLbl.length * 4.5 + 10))}
+        {@const rLbl = compactLabel(r.room.name, r.w - 14)}
+        {@const rPillW = Math.min(r.w - 10, Math.max(32, rLbl.length * 5.2 + 12))}
 
         <g class="fp-room" class:active={isActive}>
           <!-- Clickable room floor -->
@@ -802,10 +802,12 @@
 
           <!-- Dirty dishes sink indicator -->
           {#if showDishes}
+            {@const sinkTxt = `Sink ${dirtyDishes}`}
+            {@const sinkW = Math.min(r.w - 10, Math.max(38, sinkTxt.length * 4.6 + 10))}
             <g pointer-events="none">
-              <rect x={r.x + r.w - 42} y={r.y + r.h - 19} width="37" height="12" rx="6" fill="rgba(232, 120, 92, 0.92)" />
-              <text x={r.x + r.w - 23.5} y={r.y + r.h - 10.7} text-anchor="middle" font-size="6.8" font-weight="800" fill="#141820">
-                Sink {dirtyDishes}
+              <rect x={r.x + r.w - sinkW - 5} y={r.y + r.h - 19} width={sinkW} height="12" rx="6" fill="rgba(232, 120, 92, 0.92)" />
+              <text x={r.x + r.w - sinkW / 2 - 5} y={r.y + r.h - 10.7} text-anchor="middle" font-size="6.8" font-weight="800" fill="#141820">
+                {sinkTxt}
               </text>
             </g>
           {/if}
@@ -912,20 +914,12 @@
       <!-- Animated Player Token ("You") -->
       {#if activeRoom}
         {@const tagLeft = playerPos.x > layout.width - 48}
+        {@const tagX = Math.max(4, Math.min(layout.width - 30, tagLeft ? playerPos.x - 34 : playerPos.x + 8))}
         <g class="player-pin" pointer-events="none">
           <circle cx={playerPos.x} cy={playerPos.y} r="10.2" fill="rgba(240, 192, 100, 0.16)" stroke="#f0c064" stroke-width="0.9" opacity="0.72" />
           <circle cx={playerPos.x} cy={playerPos.y} r="5.6" fill="#f0c064" stroke="#121722" stroke-width="1.5" />
-          <rect x={tagLeft ? playerPos.x - 31 : playerPos.x + 8} y={playerPos.y - 5.8} width="23" height="11.5" rx="5.75" fill="#f0c064" />
-          <text
-            x={tagLeft ? playerPos.x - 19.5 : playerPos.x + 19.5}
-            y={playerPos.y + 2.3}
-            text-anchor="middle"
-            font-size="6.8"
-            font-weight="800"
-            fill="#141822"
-          >
-            You
-          </text>
+          <rect x={tagX} y={playerPos.y - 5.8} width="26" height="11.5" rx="5.75" fill="#f0c064" />
+          <text x={tagX + 13} y={playerPos.y + 2.3} text-anchor="middle" font-size="6.8" font-weight="800" fill="#141822"> You </text>
         </g>
       {/if}
 
@@ -949,9 +943,9 @@
           <line x1={ent.x - 12} y1={ent.y} x2={ent.x + 12} y2={ent.y} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
           <rect
             class="exit-pill"
-            x={ent.x - 12}
+            x={ent.x - 13}
             y={ent.y - 4.5}
-            width="24"
+            width="26"
             height="10.5"
             rx="5.25"
             fill="#1c2333"
@@ -960,20 +954,20 @@
           />
           <text x={ent.x} y={ent.y + 3} text-anchor="middle" font-size="6.2" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
         {:else}
-          <rect x={ent.x - 8} y={ent.y - 16} width="28" height="32" fill="transparent" />
+          <rect x={ent.x - 8} y={ent.y - 16} width="30" height="32" fill="transparent" />
           <line x1={ent.x} y1={ent.y - 12} x2={ent.x} y2={ent.y + 12} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
           <rect
             class="exit-pill"
             x={ent.x - 6}
             y={ent.y - 5.25}
-            width="22"
+            width="24"
             height="10.5"
             rx="5.25"
             fill="#1c2333"
             stroke="#f0c064"
             stroke-width="0.9"
           />
-          <text x={ent.x + 5} y={ent.y + 2.2} text-anchor="middle" font-size="6" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
+          <text x={ent.x + 6} y={ent.y + 2.2} text-anchor="middle" font-size="6" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
         {/if}
       </g>
     </svg>
@@ -1011,8 +1005,8 @@
   .fp-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 64;
-    background: rgba(8, 11, 18, 0.72);
+    z-index: calc(var(--z-wizard) - 1);
+    background: var(--scrim);
     border: none;
     cursor: pointer;
   }
@@ -1029,12 +1023,12 @@
   .floorplan-wrap.expanded {
     position: fixed;
     inset: 1rem;
-    z-index: 65;
+    z-index: var(--z-wizard);
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: var(--r-lg);
     padding: 0.75rem;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+    box-shadow: var(--shadow-modal);
   }
   .floorplan-head {
     display: flex;
@@ -1123,11 +1117,11 @@
   .fp-err {
     margin: 0;
     font-size: 0.72rem;
-    color: var(--bad, #e5837d);
+    color: var(--bad);
   }
   .close-exp {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .fp-viewport {
@@ -1138,7 +1132,7 @@
     border-radius: var(--r-md);
     overflow: hidden;
     border: 1px solid var(--line);
-    background: #111722;
+    background: var(--stage-bg);
   }
   .fp-viewport.can-pan {
     cursor: grab;
@@ -1155,16 +1149,16 @@
     gap: 0.2rem;
   }
   .fp-cam-btn {
-    width: 1.45rem;
-    height: 1.45rem;
+    width: 1.75rem;
+    height: 1.75rem;
     display: grid;
     place-items: center;
     border-radius: 6px;
-    border: 1px solid rgba(176, 198, 228, 0.28);
-    background: rgba(16, 22, 34, 0.88);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--stage-bg) 88%, transparent);
     color: var(--paper);
     font: inherit;
-    font-size: 0.76rem;
+    font-size: 0.8rem;
     font-weight: 800;
     cursor: pointer;
     line-height: 1;
@@ -1187,7 +1181,7 @@
     width: 100%;
     height: auto;
     display: block;
-    background: #111722;
+    background: var(--stage-bg);
   }
   .floorplan-wrap.expanded .floorplan-svg {
     height: 100%;
@@ -1267,7 +1261,7 @@
   }
   .sab-btn.primary {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .sab-btn small {
@@ -1279,6 +1273,11 @@
     cursor: not-allowed;
   }
   @media (max-width: 860px) {
+    .fp-cam-btn {
+      width: 2.5rem;
+      height: 2.5rem;
+      font-size: 1rem;
+    }
     .fp-caption {
       font-size: 0.7rem;
     }

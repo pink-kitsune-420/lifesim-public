@@ -50,6 +50,40 @@
   const splitRail = $derived(!ui.narrow && opened.length >= 2 && opened[0]?.id === 'life.scene' && opened.every((p) => !p.floating));
   const railPanels = $derived(splitRail ? opened.slice(1) : []);
 
+  const wideThreeCol = $derived(
+    splitRail && ((ws.railMode === 'adaptive' && ui.viewportWidth >= 1440) || (ws.railMode === 'wide' && ui.viewportWidth >= 1120)),
+  );
+  const useDeckTabs = $derived(splitRail && !wideThreeCol && (ws.railMode === 'adaptive' || ws.railMode === 'tabbed'));
+  let activeDeckTab = $state<string>('life.map');
+
+  const deckPanelIds = $derived.by(() => {
+    if (!useDeckTabs) return new Set<string>();
+    const idsInDeck = new Set<string>();
+    for (const p of railPanels) {
+      if (ws.railMode === 'tabbed') {
+        if (p.id !== 'life.stats') idsInDeck.add(p.id);
+      } else {
+        if (p.id === 'life.map' || p.id === 'life.actions' || !['life.stats', 'life.people'].includes(p.id)) {
+          idsInDeck.add(p.id);
+        }
+      }
+    }
+    return idsInDeck;
+  });
+
+  const deckPanels = $derived(railPanels.filter((p) => deckPanelIds.has(p.id)));
+  const pinnedRailPanels = $derived(railPanels.filter((p) => !deckPanelIds.has(p.id)));
+  const leftWidePanels = $derived(
+    wideThreeCol ? railPanels.filter((p) => p.id === 'life.stats' || p.id === 'life.people' || !['life.map', 'life.actions'].includes(p.id)) : [],
+  );
+  const rightWidePanels = $derived(wideThreeCol ? railPanels.filter((p) => p.id === 'life.map' || p.id === 'life.actions') : []);
+
+  $effect(() => {
+    if (deckPanels.length > 0 && !deckPanels.some((p) => p.id === activeDeckTab)) {
+      activeDeckTab = deckPanels[0]!.id;
+    }
+  });
+
   let name = $state('');
   let selected = $state('life.scene');
   let area: HTMLElement;
@@ -125,7 +159,8 @@
 <div
   class="workspace"
   class:compact
-  class:split={splitRail}
+  class:split={splitRail && !wideThreeCol}
+  class:wide3={wideThreeCol}
   class:narrow={ui.narrow}
   inert={modalOpen}
   aria-hidden={modalOpen ? 'true' : undefined}
@@ -135,46 +170,184 @@
     <section class="window room stage-pane" data-window="life.scene" aria-label="Scene panel">
       {@render scene()}
     </section>
-    <aside class="context-rail" aria-label="Context panels">
-      {#each railPanels as p (p.id)}
-        <section
-          class="window rail-section"
-          class:rail-grow={p.id === 'life.actions' || p.id === 'life.map'}
-          class:residents={p.id === 'life.people'}
-          class:stats-pane={p.id === 'life.stats'}
-          class:map-pane={p.id === 'life.map'}
-          data-window={p.id}
-          aria-label={titles.get(p.id) + ' panel'}
-        >
-          <header class="rail-head">
-            <h2>{titles.get(p.id)}</h2>
-            <button
-              class="rail-close"
-              aria-label={'Collapse ' + titles.get(p.id)}
-              onclick={() => {
-                ws.update(p.id, { open: false });
-                if (p.id === 'life.stats') restoreFocus();
-                else document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
-              }}
-            >
-              −
-            </button>
-          </header>
-          {#if p.id === 'life.people'}
-            {@render people()}
-          {:else if p.id === 'life.stats'}
-            <div class="body compact-body"><Stats compact /></div>
-          {:else if p.id === 'life.map'}
-            <div class="map-body">{@render map?.()}</div>
-          {:else if p.id === 'life.actions'}
-            {@render actions()}
-          {:else}
-            {@const mod = mods.find((m) => m.id === p.id)}
-            {#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}
-          {/if}
-        </section>
-      {/each}
-    </aside>
+    {#if wideThreeCol}
+      <aside class="left-rail" aria-label="Character & People panels">
+        {#each leftWidePanels as p (p.id)}
+          <section
+            class="window rail-section"
+            class:rail-grow={p.id === 'life.people'}
+            class:residents={p.id === 'life.people'}
+            class:stats-pane={p.id === 'life.stats'}
+            data-window={p.id}
+            aria-label={titles.get(p.id) + ' panel'}
+          >
+            <header class="rail-head">
+              <h2>{titles.get(p.id)}</h2>
+              <button
+                class="rail-close"
+                aria-label={'Collapse ' + titles.get(p.id)}
+                onclick={() => {
+                  ws.update(p.id, { open: false });
+                  if (p.id === 'life.stats') restoreFocus();
+                  else document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
+                }}
+              >
+                −
+              </button>
+            </header>
+            {#if p.id === 'life.people'}
+              {@render people()}
+            {:else if p.id === 'life.stats'}
+              <div class="body compact-body"><Stats compact /></div>
+            {:else}
+              {@const mod = mods.find((m) => m.id === p.id)}
+              {#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}
+            {/if}
+          </section>
+        {/each}
+      </aside>
+      <aside class="context-rail right-rail" aria-label="Map & Actions panels">
+        {#each rightWidePanels as p (p.id)}
+          <section
+            class="window rail-section rail-grow"
+            class:map-pane={p.id === 'life.map'}
+            data-window={p.id}
+            aria-label={titles.get(p.id) + ' panel'}
+          >
+            <header class="rail-head">
+              <h2>{titles.get(p.id)}</h2>
+              <button
+                class="rail-close"
+                aria-label={'Collapse ' + titles.get(p.id)}
+                onclick={() => {
+                  ws.update(p.id, { open: false });
+                  document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
+                }}
+              >
+                −
+              </button>
+            </header>
+            {#if p.id === 'life.map'}
+              <div class="map-body">{@render map?.()}</div>
+            {:else if p.id === 'life.actions'}
+              {@render actions()}
+            {/if}
+          </section>
+        {/each}
+        {#if rightWidePanels.length === 0}
+          <div class="empty-rail-hint">
+            <button type="button" class="deck-open-btn" onclick={() => ws.update('life.map', { open: true })}>Open Map</button>
+            <button type="button" class="deck-open-btn" onclick={() => ws.update('life.actions', { open: true })}>Open Actions</button>
+          </div>
+        {/if}
+      </aside>
+    {:else}
+      <aside class="context-rail" aria-label="Context panels">
+        {#each pinnedRailPanels as p (p.id)}
+          <section
+            class="window rail-section"
+            class:rail-grow={p.id === 'life.actions' || p.id === 'life.map'}
+            class:residents={p.id === 'life.people'}
+            class:stats-pane={p.id === 'life.stats'}
+            class:map-pane={p.id === 'life.map'}
+            data-window={p.id}
+            aria-label={titles.get(p.id) + ' panel'}
+          >
+            <header class="rail-head">
+              <h2>{titles.get(p.id)}</h2>
+              <button
+                class="rail-close"
+                aria-label={'Collapse ' + titles.get(p.id)}
+                onclick={() => {
+                  ws.update(p.id, { open: false });
+                  if (p.id === 'life.stats') restoreFocus();
+                  else document.querySelector<HTMLElement>('[data-layout-opener]')?.focus();
+                }}
+              >
+                −
+              </button>
+            </header>
+            {#if p.id === 'life.people'}
+              {@render people()}
+            {:else if p.id === 'life.stats'}
+              <div class="body compact-body"><Stats compact /></div>
+            {:else if p.id === 'life.map'}
+              <div class="map-body">{@render map?.()}</div>
+            {:else if p.id === 'life.actions'}
+              {@render actions()}
+            {:else}
+              {@const mod = mods.find((m) => m.id === p.id)}
+              {#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}
+            {/if}
+          </section>
+        {/each}
+        {#if useDeckTabs && deckPanels.length > 0}
+          {@const activeDeck = deckPanels.find((p) => p.id === activeDeckTab) ?? deckPanels[0]}
+          <div class="rail-deck">
+            <div class="rail-deck-tabs" role="tablist" aria-label="Right rail panels">
+              {#each deckPanels as dp (dp.id)}
+                <button
+                  type="button"
+                  role="tab"
+                  class="deck-tab"
+                  class:active={activeDeck?.id === dp.id}
+                  aria-selected={activeDeck?.id === dp.id}
+                  onclick={() => (activeDeckTab = dp.id)}
+                >
+                  {titles.get(dp.id)}
+                </button>
+              {/each}
+              {#if !deckPanels.some((d) => d.id === 'life.actions') && panels.some((p) => p.id === 'life.actions')}
+                <button
+                  type="button"
+                  class="deck-tab deck-add"
+                  title="Open Actions panel in right deck"
+                  onclick={() => {
+                    ws.update('life.actions', { open: true });
+                    activeDeckTab = 'life.actions';
+                  }}
+                >
+                  + Actions
+                </button>
+              {/if}
+              {#if !deckPanels.some((d) => d.id === 'life.map') && panels.some((p) => p.id === 'life.map')}
+                <button
+                  type="button"
+                  class="deck-tab deck-add"
+                  title="Open Map panel in right deck"
+                  onclick={() => {
+                    ws.update('life.map', { open: true });
+                    activeDeckTab = 'life.map';
+                  }}
+                >
+                  + Map
+                </button>
+              {/if}
+            </div>
+            {#if activeDeck}
+              <section
+                class="window rail-section rail-grow"
+                class:residents={activeDeck.id === 'life.people'}
+                class:map-pane={activeDeck.id === 'life.map'}
+                data-window={activeDeck.id}
+                aria-label={titles.get(activeDeck.id) + ' panel'}
+              >
+                {#if activeDeck.id === 'life.people'}
+                  {@render people()}
+                {:else if activeDeck.id === 'life.map'}
+                  <div class="map-body">{@render map?.()}</div>
+                {:else if activeDeck.id === 'life.actions'}
+                  {@render actions()}
+                {:else}
+                  {@const mod = mods.find((m) => m.id === activeDeck.id)}
+                  {#if mod}<div class="body"><SlotPanel panel={mod} showTitle={false} /></div>{/if}
+                {/if}
+              </section>
+            {/if}
+          </div>
+        {/if}
+      </aside>
+    {/if}
   {:else}
     {#each opened as p (p.id)}
       <section
@@ -314,6 +487,17 @@
             <option value="scene">Scene</option>
           </select>
         </label>
+        {#if !ui.narrow}
+          <label>
+            Desktop rail mode
+            <select value={ws.railMode} onchange={(e) => ws.setRailMode(e.currentTarget.value)}>
+              <option value="adaptive">Adaptive (Tabbed on laptop, 3-Column on wide)</option>
+              <option value="tabbed">Tabbed right deck (Map | Actions | People)</option>
+              <option value="stacked">Stacked right column</option>
+              <option value="wide">Wide 3-column workspace</option>
+            </select>
+          </label>
+        {/if}
       {:else}
         <div>
           <label>
@@ -416,6 +600,85 @@
     max-width: 100%;
     grid-template-columns: minmax(0, 1.55fr) minmax(min(21rem, 42vw), 1fr);
     gap: 1px;
+  }
+  .workspace.wide3 {
+    display: grid;
+    width: 100%;
+    max-width: 100%;
+    grid-template-columns: minmax(15.5rem, 19.5rem) minmax(0, 1.6fr) minmax(19rem, 24.5rem);
+    grid-template-areas: 'left center right';
+    gap: 1px;
+  }
+  .workspace.wide3 > .stage-pane {
+    grid-area: center;
+  }
+  .workspace.wide3 > .left-rail {
+    grid-area: left;
+    background: var(--asphalt);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workspace.wide3 > .right-rail {
+    grid-area: right;
+  }
+  .rail-deck {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .rail-deck-tabs {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.28rem 0.55rem;
+    background: var(--sunken);
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .deck-tab {
+    flex: 0 0 auto;
+    min-height: 1.85rem;
+    padding: 0.15rem 0.6rem;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--muted);
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .deck-tab.active {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
+  }
+  .deck-tab.deck-add {
+    border-style: dashed;
+    background: transparent;
+  }
+  .empty-rail-hint {
+    display: flex;
+    gap: 0.5rem;
+    padding: 1rem;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .deck-open-btn {
+    min-height: 2.2rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 700;
   }
   .stage-pane {
     overflow: hidden;
@@ -549,13 +812,13 @@
     top: var(--y);
     width: var(--w);
     height: var(--h);
-    z-index: 2;
+    z-index: var(--z-float);
     border: 1px solid var(--muted);
     border-radius: 0.5rem;
-    box-shadow: 0 6px 20px #0006;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
   }
   .floating:focus-within {
-    z-index: 3;
+    z-index: calc(var(--z-float) + 1);
   }
   .handle {
     touch-action: none;
@@ -591,6 +854,7 @@
   .compact :global(.scene) {
     display: contents;
   }
+  .compact :global(.backdrop-shell),
   .compact :global(figure.backdrop) {
     order: 0;
   }
@@ -634,7 +898,7 @@
   }
   .decisions button.primary {
     background: var(--sodium);
-    color: var(--asphalt);
+    color: var(--ink-on-accent);
   }
   .editor {
     display: grid;

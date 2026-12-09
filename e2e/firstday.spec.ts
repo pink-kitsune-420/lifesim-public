@@ -103,7 +103,7 @@ test('a first day, title to the next morning, through the new screen only (M14)'
   await goTo(page, 'Your flat');
   await settle(page);
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
-  const pin = page.getByRole('banner').getByRole('button', { name: /Sleep until rested/ });
+  const pin = page.getByRole('navigation', { name: 'What you do' }).getByRole('button', { name: /Sleep until rested/ });
   for (let i = 0; i < 60 && (await game(page)).time % 1440 < 21 * 60; i++) {
     const hungry = await page
       .getByRole('banner')

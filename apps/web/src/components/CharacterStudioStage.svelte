@@ -36,9 +36,17 @@
     onRandomizeLook: () => void;
     onJumpToStyle: () => void;
   } = $props();
+
+  let mobileExpanded = $state(false);
 </script>
 
-<aside class="studio-stage" aria-label="Live character studio preview">
+<aside class="studio-stage" class:mobile-expanded={mobileExpanded} aria-label="Live character studio preview">
+  <div class="studio-mobile-bar">
+    <span class="studio-mobile-title">{name.trim() || 'Alex'} · Live Preview</span>
+    <button type="button" class="ghost mini-btn" aria-expanded={mobileExpanded} onclick={() => (mobileExpanded = !mobileExpanded)}>
+      {mobileExpanded ? 'Compact Preview ▴' : 'Expand Preview ▾'}
+    </button>
+  </div>
   <div class="studio-canvas-frame">
     {#if previewView === 'ai' && portrait}
       <img class="studio-ai-img" src={portrait} alt="Uploaded or AI portrait" />
@@ -49,7 +57,7 @@
         prop="none"
         studioMode={true}
         cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
-        accent="#f5b942"
+        accent="var(--warn)"
         theater={true}
         playerLabel={`${name.trim() || 'Alex'} · ${previewView === 'portrait' ? 'Portrait' : previewView === 'upper' ? 'Upper' : previewView === 'lower' ? 'Lower' : 'Full Body'}`}
       />
@@ -95,15 +103,18 @@
     flex-direction: column;
     gap: 0.55rem;
     padding: 0.85rem;
-    background: linear-gradient(180deg, rgba(15, 23, 42, 0.72), var(--sunken));
+    background: linear-gradient(180deg, var(--panel), var(--sunken));
     border-right: 1px solid var(--line);
     min-width: 0;
     overflow-y: auto;
   }
+  .studio-mobile-bar {
+    display: none;
+  }
   .studio-canvas-frame {
     border-radius: var(--r-md);
     border: 1px solid var(--line);
-    background: #0b1120;
+    background: var(--stage-bg);
     overflow: hidden;
     display: grid;
     place-items: center;
@@ -126,8 +137,8 @@
   .seg-btn {
     flex: 1;
     min-width: 3.4rem;
-    min-height: 1.85rem;
-    padding: 0.18rem 0.45rem;
+    min-height: 2rem;
+    padding: 0.2rem 0.45rem;
     border-radius: var(--r-sm);
     border: 1px solid var(--line);
     background: var(--raised);
@@ -136,6 +147,7 @@
     font-size: 0.72rem;
     font-weight: 650;
     cursor: pointer;
+    white-space: nowrap;
   }
   .seg-btn.on {
     border-color: var(--sodium);
@@ -173,13 +185,50 @@
   @media (max-width: 820px) {
     .studio-stage {
       flex: none;
+      padding: 0.55rem 0.75rem;
+      gap: 0.4rem;
       border-right: none;
       border-bottom: 1px solid var(--line);
       overflow: visible;
     }
+    .studio-mobile-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .studio-mobile-title {
+      font-size: var(--t-xs);
+      font-weight: 700;
+      color: var(--paper);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .studio-canvas-frame :global(svg),
     .studio-ai-img {
-      max-height: 11.5rem;
+      max-height: 7.5rem;
+    }
+    .studio-stage.mobile-expanded .studio-canvas-frame :global(svg),
+    .studio-stage.mobile-expanded .studio-ai-img {
+      max-height: 13.5rem;
+    }
+    .studio-stage:not(.mobile-expanded) .studio-foot-bar,
+    .studio-stage:not(.mobile-expanded) .studio-caption {
+      display: none;
+    }
+    .seg-row {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .seg-row::-webkit-scrollbar {
+      display: none;
+    }
+    .seg-btn {
+      flex: 0 0 auto;
+      min-height: 2.25rem;
     }
   }
 </style>

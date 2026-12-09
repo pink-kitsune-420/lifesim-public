@@ -456,7 +456,7 @@
               <rect
                 x="0"
                 y="0"
-                width={item.chunk.title.length * 6.8 + (isCur ? 46 : 16)}
+                width={Math.min(WORLD_CHUNK_SIZE - 28, Math.max(84, item.chunk.title.length * 8.4 + (isCur ? 54 : 22)))}
                 height="20"
                 rx="10"
                 fill="rgba(13, 18, 28, 0.88)"
@@ -475,7 +475,7 @@
           {#each item.pins as pin (pin.placeId)}
             {#if pin.place}
               {@const isSelected = viewportData.selectedPin?.placeId === pin.placeId}
-              {@const pillW = Math.max(66, pin.shortName.length * 6.2 + 14)}
+              {@const pillW = Math.min(180, Math.max(72, pin.shortName.length * 7.2 + 18))}
               <g
                 class="place-pin"
                 class:here={pin.isHere}
@@ -589,8 +589,8 @@
   .atlas-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 64;
-    background: rgba(8, 11, 18, 0.72);
+    z-index: calc(var(--z-wizard) - 1);
+    background: var(--scrim);
     border: none;
     cursor: pointer;
   }
@@ -605,12 +605,12 @@
   .ext-atlas-frame.expanded {
     position: fixed;
     inset: 1.4rem;
-    z-index: 65;
-    background: var(--sunken, #161b26);
+    z-index: var(--z-wizard);
+    background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: var(--r-lg);
     padding: 0.75rem;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.84);
+    box-shadow: var(--shadow-modal);
   }
   .ext-head {
     display: flex;
@@ -690,13 +690,13 @@
   }
   .close-exp {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .ext-err {
     margin: 0;
     font-size: 0.72rem;
-    color: var(--bad, #e5837d);
+    color: var(--bad);
   }
   .ext-viewport {
     position: relative;
@@ -706,7 +706,7 @@
     overflow: hidden;
     border-radius: 10px;
     border: 1px solid var(--line);
-    background: #131b26;
+    background: var(--stage-bg);
     touch-action: none;
     cursor: grab;
     user-select: none;
@@ -743,16 +743,16 @@
     gap: 0.2rem;
   }
   .cam-btn {
-    width: 1.55rem;
-    height: 1.55rem;
+    width: 1.75rem;
+    height: 1.75rem;
     display: grid;
     place-items: center;
     border-radius: 7px;
-    border: 1px solid rgba(176, 198, 228, 0.28);
-    background: rgba(16, 22, 34, 0.88);
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--stage-bg) 88%, transparent);
     color: var(--paper);
     font: inherit;
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     font-weight: 800;
     cursor: pointer;
     line-height: 1;
@@ -785,7 +785,7 @@
   }
   .place-pin.here .pin-dot {
     fill: #f0c46a;
-    stroke: #171b24;
+    stroke: var(--stage-bg);
   }
   .place-pin.selected .pin-dot {
     stroke: #ffffff;
@@ -817,13 +817,13 @@
     fill: rgba(18, 22, 32, 0.95);
   }
   .pin-name {
-    fill: #eef3fa;
+    fill: var(--paper);
     font-size: 9.8px;
     font-weight: 700;
     pointer-events: none;
   }
   .place-pin.closed .pin-name {
-    fill: #98a4b8;
+    fill: var(--muted);
   }
   .place-pin.selected .pin-name,
   .place-pin.here .pin-name {
@@ -900,7 +900,7 @@
   }
   .travel-btn.primary {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .travel-btn:disabled {
@@ -911,6 +911,11 @@
     color: var(--muted);
   }
   @media (max-width: 860px) {
+    .cam-btn {
+      width: 2.5rem;
+      height: 2.5rem;
+      font-size: 1rem;
+    }
     .ext-viewport {
       min-height: 16rem;
     }

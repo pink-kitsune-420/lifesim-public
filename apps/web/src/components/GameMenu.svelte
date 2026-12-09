@@ -317,7 +317,7 @@
   }
   .buttons button.primary-btn {
     background: var(--k-accent, var(--sodium));
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .check {

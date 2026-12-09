@@ -24,17 +24,13 @@
   import BodyMap from './BodyMap.svelte';
   import LookStudioModal from './LookStudioModal.svelte';
   import OwnershipHub from './OwnershipHub.svelte';
-  import HealthDashboard from './HealthDashboard.svelte';
   import SkillTreeExplorer from './SkillTreeExplorer.svelte';
-  import TrainingDashboard from './TrainingDashboard.svelte';
   import PageJumps from './PageJumps.svelte';
   import SlotPanel from './SlotPanel.svelte';
   import Stats from './Stats.svelte';
 
   let lookStudioOpen = $state(false);
   let sandboxTraitsOpen = $state(false);
-  let healthExpanded = $state(false);
-  let trainingExpanded = $state(false);
   let skillTreesExpanded = $state(false);
 
   const v = $derived.by(() => {
@@ -283,15 +279,9 @@
       </div>
     </div>
     <div class="hub-card-actions">
-      <button type="button" class="hub-primary-btn" onclick={(e) => ui.openHub('character', 'health', e.currentTarget)}> Open full view → </button>
-      <button type="button" class="hub-ghost-btn" aria-expanded={healthExpanded} onclick={() => (healthExpanded = !healthExpanded)}>
-        {healthExpanded ? 'Collapse' : 'Expand here'}
-      </button>
+      <button type="button" class="hub-primary-btn" onclick={(e) => ui.openHub('character', 'health', e.currentTarget)}> Open Health → </button>
     </div>
   </div>
-  {#if healthExpanded}
-    <div class="hub-inline-body"><HealthDashboard /></div>
-  {/if}
 </section>
 
 <section id="me-training" class="summary-hub-card" aria-label="Fitness, martial arts and classes">
@@ -303,21 +293,15 @@
       </div>
     </div>
     <div class="hub-card-actions">
-      <button type="button" class="hub-primary-btn" onclick={(e) => ui.openHub('character', 'train', e.currentTarget)}> Open full view → </button>
-      <button type="button" class="hub-ghost-btn" aria-expanded={trainingExpanded} onclick={() => (trainingExpanded = !trainingExpanded)}>
-        {trainingExpanded ? 'Collapse' : 'Expand here'}
+      <button type="button" class="hub-primary-btn" onclick={(e) => ui.openHub('character', 'train', e.currentTarget)}>
+        Open Fitness &amp; Classes →
       </button>
     </div>
   </div>
-  {#if v.bodyDescriptors.length > 0 && !trainingExpanded}
+  {#if v.bodyDescriptors.length > 0}
     <p class="body-flavor">Physique: {v.bodyDescriptors.join(' · ')}</p>
   {/if}
-  {#if !trainingExpanded}
-    <BodyMap compact allowSchemaSwitch />
-  {/if}
-  {#if trainingExpanded}
-    <div class="hub-inline-body"><TrainingDashboard /></div>
-  {/if}
+  <BodyMap compact allowSchemaSwitch />
 </section>
 
 <section id="me-skill-trees" class="summary-hub-card" aria-label="Skill mastery trees">
@@ -568,7 +552,7 @@
   }
   .voice-fields {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.5rem;
   }
   .voice-fields label {
@@ -680,7 +664,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(12.5rem, 100%), 1fr));
     gap: 0.55rem;
   }
   .attr-card {
@@ -750,7 +734,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
     gap: 0.5rem;
   }
   .trait-item {

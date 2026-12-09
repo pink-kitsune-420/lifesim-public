@@ -59,6 +59,7 @@ test('the Pictures page: progress, a review grid, redo one, pause and go on (T-1
   const seeds = comfy.jobs.slice(0, before).map((j) => (j.graph as Record<string, { inputs: Record<string, unknown> }>).sample?.inputs.seed);
   expect(seeds).not.toContain((comfy.jobs[before]!.graph as Record<string, { inputs: Record<string, unknown> }>).sample?.inputs.seed);
   await pause.getByRole('button', { name: 'Pause' }).click();
+  await pause.getByRole('tab', { name: 'Characters & Poses' }).click();
   await pause.getByRole('tab', { name: 'People' }).click();
   await expect(pause.getByRole('list', { name: 'Portraits' }).getByRole('button')).toHaveCount(11);
   await shot(page, 'm15-pictures-people');

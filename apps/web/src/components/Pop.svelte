@@ -25,6 +25,8 @@
   } = $props();
 
   let box: HTMLElement | undefined = $state();
+  let winWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280);
+  let winHeight = $state(typeof window !== 'undefined' ? window.innerHeight : 800);
 
   /** Desktop placement: wide feature modals center cleanly so they never clip; compact popovers anchor next to their trigger. */
   const place = $derived.by(() => {
@@ -32,29 +34,46 @@
     if (wide) return '';
     const a = ui.pop?.anchor;
     if (!a) return '';
-    const width = 440;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = winWidth;
+    const vh = visibleHeight ?? winHeight;
+    const width = Math.min(440, Math.max(280, vw - 32));
     const left = Math.max(16, Math.min(a.left, vw - width - 16));
-    if (a.top < vh / 2) return `left:${left}px;top:${a.bottom + 8}px;width:${width}px;max-height:${vh - a.bottom - 24}px`;
-    return `left:${left}px;bottom:${vh - a.top + 8}px;width:${width}px;max-height:${a.top - 24}px`;
+    const spaceBelow = vh - a.bottom - 24;
+    const spaceAbove = a.top - 24;
+    // Choose the taller side (preferring below when ample room exists) so centered triggers never collapse into tiny boxes
+    if (spaceBelow >= 280 || spaceBelow >= spaceAbove) {
+      const maxH = Math.min(Math.round(vh * 0.82), Math.max(220, spaceBelow));
+      const top = Math.max(12, Math.min(a.bottom + 8, vh - maxH - 12));
+      return `left:${left}px;top:${top}px;width:${width}px;max-height:${maxH}px`;
+    }
+    const maxH = Math.min(Math.round(vh * 0.82), Math.max(220, spaceAbove));
+    const bottom = Math.max(12, Math.min(vh - a.top + 8, vh - maxH - 12));
+    return `left:${left}px;bottom:${bottom}px;width:${width}px;max-height:${maxH}px`;
   });
 
   let keyboardInset = $state(0);
   let visibleHeight = $state<number>();
   onMount(() => {
     const viewport = window.visualViewport;
-    if (!viewport) return;
     function measure() {
-      visibleHeight = viewport!.height;
-      keyboardInset = Math.max(0, window.innerHeight - viewport!.height - viewport!.offsetTop);
+      winWidth = window.innerWidth;
+      winHeight = window.innerHeight;
+      if (viewport) {
+        visibleHeight = viewport.height;
+        keyboardInset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      } else {
+        visibleHeight = window.innerHeight;
+        keyboardInset = 0;
+      }
     }
     measure();
-    viewport.addEventListener('resize', measure);
-    viewport.addEventListener('scroll', measure);
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    viewport?.addEventListener('scroll', measure);
     return () => {
-      viewport.removeEventListener('resize', measure);
-      viewport.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+      viewport?.removeEventListener('scroll', measure);
     };
   });
 
@@ -112,31 +131,31 @@
 
 <style>
   .shade.above {
-    z-index: 49;
+    z-index: calc(var(--z-pop-above) - 1);
   }
   .pop.above {
-    z-index: 50;
+    z-index: var(--z-pop-above);
   }
   .shade {
     position: fixed;
     inset: 0;
-    z-index: 20;
-    background: rgb(12 14 18 / 0.25);
+    z-index: calc(var(--z-pop) - 1);
+    background: rgb(12 14 18 / 0.28);
   }
   .shade.sheet {
-    background: rgb(12 14 18 / 0.55);
+    background: var(--scrim);
   }
   .pop {
     position: fixed;
-    z-index: 21;
+    z-index: var(--z-pop);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     background: var(--asphalt);
-    border: 1px solid #4a5263;
-    border-radius: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
     padding: 1rem;
-    box-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
+    box-shadow: var(--shadow-modal);
   }
   .pop.free {
     /* Centered comfortably on desktop so wide modals never get squished or clip buttons. */
@@ -144,11 +163,11 @@
     top: 50%;
     transform: translate(-50%, -50%);
     width: min(44rem, calc(100vw - 2rem));
-    max-height: min(86vh, 780px);
+    max-height: min(86dvh, 780px);
   }
   .pop.free.wide {
     width: min(48rem, calc(100vw - 2rem));
-    max-height: min(88vh, 800px);
+    max-height: min(88dvh, 800px);
   }
   .pop.sheet {
     left: 0;
@@ -157,7 +176,7 @@
     max-height: var(--sheet-height, 88dvh);
     border-radius: 16px 16px 0 0;
     border-width: 1px 0 0;
-    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
     box-shadow: 0 -8px 30px rgb(0 0 0 / 0.4);
     animation: up 0.18s ease-out;
   }
@@ -173,9 +192,11 @@
     }
   }
   .panel-body {
+    flex: 1 1 auto;
     overflow-y: auto;
     overscroll-behavior: contain;
     min-height: 0;
+    -webkit-overflow-scrolling: touch;
   }
   .head {
     flex: none;

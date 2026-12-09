@@ -49,7 +49,7 @@ export const CANONICAL_ACTION_CATEGORIES: readonly ActionCategoryDef[] = [
 export const CANONICAL_MENU_ORDER: readonly string[] = CANONICAL_ACTION_CATEGORIES.map((c) => c.id);
 
 export type LauncherGroup = 'venue' | 'place-tool';
-export type LauncherSurface = 'rail' | 'act' | 'spot';
+export type LauncherSurface = 'rail' | 'act' | 'spot' | 'dock';
 
 export type LauncherTargetKind = 'kitchen' | 'train' | 'health' | 'shop' | 'games' | 'storage' | 'furnish' | 'room-art';
 
@@ -121,7 +121,7 @@ export const BUILTIN_ACTION_LAUNCHERS: readonly ActionLauncherDef[] = [
     id: 'core.kitchen',
     group: 'venue',
     priority: 10,
-    surfaces: ['rail', 'act', 'spot'],
+    surfaces: ['rail', 'act', 'spot', 'dock'],
     resolve(ctx) {
       if (!hasKitchenHere(ctx.game, ctx.place)) return null;
       if (ctx.surface === 'spot') {
@@ -141,7 +141,7 @@ export const BUILTIN_ACTION_LAUNCHERS: readonly ActionLauncherDef[] = [
     id: 'core.train',
     group: 'venue',
     priority: 20,
-    surfaces: ['rail', 'act', 'spot'],
+    surfaces: ['rail', 'act', 'spot', 'dock'],
     resolve(ctx) {
       const venue = placeVenueKind(ctx.place, ctx.game.player.id);
       if (!venue) return null;
@@ -174,7 +174,7 @@ export const BUILTIN_ACTION_LAUNCHERS: readonly ActionLauncherDef[] = [
     id: 'core.health',
     group: 'venue',
     priority: 25,
-    surfaces: ['rail', 'act', 'spot'],
+    surfaces: ['rail', 'act', 'spot', 'dock'],
     resolve(ctx) {
       const atMedicalVenue = ctx.place.tags.some((t) => CLINIC_TAGS.has(t));
       const v = vitalsReport(ctx.game, ctx.game.player.id);
@@ -217,7 +217,7 @@ export const BUILTIN_ACTION_LAUNCHERS: readonly ActionLauncherDef[] = [
     id: 'core.shop',
     group: 'venue',
     priority: 30,
-    surfaces: ['rail', 'act', 'spot'],
+    surfaces: ['rail', 'act', 'spot', 'dock'],
     resolve(ctx) {
       if (!ctx.hasShop) return null;
       if (ctx.surface === 'spot' && !spotMatches(ctx.spot, SHOP_SPOTS)) return null;
@@ -233,7 +233,7 @@ export const BUILTIN_ACTION_LAUNCHERS: readonly ActionLauncherDef[] = [
     id: 'core.games',
     group: 'venue',
     priority: 40,
-    surfaces: ['rail', 'act', 'spot'],
+    surfaces: ['rail', 'act', 'spot', 'dock'],
     resolve(ctx) {
       if (!ctx.hasGames) return null;
       if (ctx.surface === 'spot' && !spotMatches(ctx.spot, GAME_SPOTS)) return null;

@@ -17,6 +17,7 @@ test('pinned shortcuts: up to three, kept with the save, shown when they can be 
   await page.getByRole('button', { name: 'Start a new life' }).click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
   const bar = page.getByRole('banner');
+  const dock = page.getByRole('navigation', { name: 'What you do' });
 
   // Pin a shower from a search, and the café from Go: nothing happens in the world.
   const before = await logLength(page);
@@ -33,14 +34,22 @@ test('pinned shortcuts: up to three, kept with the save, shown when they can be 
   await expect(act.getByRole('button', { name: 'Three shortcuts are pinned already' }).first()).toBeDisabled();
   await page.keyboard.press('Escape');
   expect(await logLength(page)).toBe(before);
-  await expect(bar.getByRole('button', { name: /Take a shower/ })).toBeVisible();
-  await expect(bar.getByRole('button', { name: /Bean & Bloom/ })).toBeVisible();
+  // Default pin placement is Dock (single non-duplicated surface)
+  await expect(dock.getByRole('button', { name: /Take a shower/ })).toBeVisible();
+  await expect(bar.getByRole('button', { name: /Take a shower/ })).toHaveCount(0);
   await shot(page, 'm14-pins');
 
   // Kept with the save.
   await page.reload();
   await page.getByRole('button', { name: 'Continue your life' }).click();
+  await expect(dock.getByRole('button', { name: /Take a shower/ })).toBeVisible();
+
+  // Configurable pin placement: switch to Top bar in Settings and verify pins move cleanly to TopBar only
+  await page.locator('[data-hub-btn="settings"]').click();
+  await page.getByLabel('Pinned shortcuts').selectOption('topbar');
+  await page.getByRole('button', { name: 'Back to the world' }).click();
   await expect(bar.getByRole('button', { name: /Take a shower/ })).toBeVisible();
+  await expect(bar.getByRole('button', { name: /Bean & Bloom/ })).toBeVisible();
 
   // A pin does what it says; one that can't be done here is hidden.
   await bar.getByRole('button', { name: /Bean & Bloom/ }).click();

@@ -58,11 +58,11 @@
         {n.label}
       </button>
       <span class="state">
-        {n.word}{#if !compact && n.trend}, {n.trend}{/if}{#if session.showNumbers}
+        {n.word}{#if (!compact || session.detailView === 'detailed') && n.trend}, {n.trend}{/if}{#if session.showNumbers || session.detailView === 'detailed'}
           <span class="num"> ({n.value})</span>{/if}
       </span>
       <meter aria-label={n.label} min={n.min} max={n.max} low={n.min + (n.max - n.min) * 0.35} optimum={n.max} value={n.value}></meter>
-      {#if !compact && n.description}
+      {#if (!compact || session.detailView === 'detailed') && n.description}
         <small>{n.description}</small>
       {:else if compact && n.trend}
         <small class="trend-note">{n.trend}</small>

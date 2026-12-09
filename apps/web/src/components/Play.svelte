@@ -35,9 +35,13 @@
 
   const view = $derived.by(() => {
     session.version;
-    return actionView(session.game!, session.pins, workspace.activities);
+    return actionView(session.game!, session.pins, workspace.activities, {
+      includePins: session.pinPlacement === 'dock',
+      needSamples: session.needSamples,
+    });
   });
   const dock = $derived(view.shortcuts.slice(0, workspace.shortcutCount));
+  const dockOptionKeys = $derived(dock.flatMap((s) => ('option' in s ? [s.option.key] : [])));
   const sceneActivities = $derived(
     workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
   );
@@ -94,7 +98,7 @@
 <div class="play">
   <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}><TopBar {view} /></div>
   <main class="stage">
-    <Scene {view} activities={sceneActivities} {modalOpen} />
+    <Scene {view} activities={sceneActivities} {dockOptionKeys} {modalOpen} />
   </main>
   <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}><Dock shortcuts={dock} {view} /></div>
 

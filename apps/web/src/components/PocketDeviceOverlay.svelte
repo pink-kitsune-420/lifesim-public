@@ -624,12 +624,12 @@
 
 <style>
   .device-backdrop {
-    --d-bezel: #181c24;
-    --d-surface: #202530;
-    --d-card: #29303e;
-    --d-line: #394254;
-    --d-ink: #eef0f5;
-    --d-muted: #9aa3b2;
+    --d-bezel: var(--sunken);
+    --d-surface: var(--asphalt);
+    --d-card: var(--panel);
+    --d-line: var(--line);
+    --d-ink: var(--paper);
+    --d-muted: var(--muted);
     --d-accent: var(--sodium);
     border: 0;
     padding: 1rem;
@@ -640,11 +640,11 @@
     max-height: none;
     position: fixed;
     inset: 0;
-    z-index: 45;
+    z-index: var(--z-modal);
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgb(10 12 18 / 0.58);
+    background: var(--scrim);
   }
   .device-backdrop[data-pocket-device='ledger'] {
     --d-bezel: #4d3221;
@@ -868,7 +868,7 @@
   }
   .app-launcher {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr));
     gap: 0.6rem;
   }
   .app-icon-btn {
@@ -909,7 +909,7 @@
     padding: 0 0.25rem;
     border-radius: 999px;
     background: var(--d-accent);
-    color: #151922;
+    color: var(--ink-on-accent);
     font-size: 0.65rem;
     font-weight: 800;
     display: grid;
@@ -944,7 +944,7 @@
   }
   .contact-pill[aria-selected='true'] {
     background: var(--d-accent);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .pill-n {
@@ -954,13 +954,19 @@
   .thread-head,
   .contact-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
+    gap: 0.45rem 0.5rem;
     padding: 0.55rem 0.75rem;
     border-radius: 12px;
     background: var(--d-card);
     border: 1px solid var(--d-line);
+  }
+  .thread-head > :first-child,
+  .contact-row > :first-child {
+    min-width: 0;
+    flex: 1 1 8rem;
   }
   .thread-head small,
   .contact-row small {
@@ -970,6 +976,7 @@
   }
   .contact-acts {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.35rem;
   }
   .chat-log {
@@ -1045,7 +1052,7 @@
   .dev-primary-btn {
     border: 0;
     background: var(--d-accent);
-    color: #171b24;
+    color: var(--ink-on-accent);
   }
   .dev-secondary-btn,
   .dev-link-btn {
@@ -1103,6 +1110,8 @@
       height: 100%;
       border-radius: 0;
       border-width: 0;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
     }
     .expand-btn {
       display: none;

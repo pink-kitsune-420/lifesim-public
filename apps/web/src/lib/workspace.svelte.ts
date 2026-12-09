@@ -3,8 +3,10 @@ import { ui } from './ui.svelte';
 
 type Placement = 'dock' | 'scene';
 type Mode = 'desktop' | 'phone';
+export type RailMode = 'adaptive' | 'tabbed' | 'stacked' | 'wide';
 
 const activityPlacement = (v: unknown): Placement | undefined => (v === 'scene' || v === 'dock' ? v : undefined);
+const readRailMode = (v: unknown): RailMode => (v === 'tabbed' || v === 'stacked' || v === 'wide' ? v : 'adaptive');
 const readCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 6 ? v : undefined);
 
 const ids = ['life.scene', 'life.stats', 'life.people', 'life.map', 'life.actions'];
@@ -62,6 +64,7 @@ function read(mode: Mode) {
     counts,
     preference: activityPlacement(data?.preference ?? legacy?.preference),
     suggestion: activityPlacement(data?.suggestion ?? legacy?.suggestion),
+    railMode: readRailMode(data?.railMode),
     panels: data ? normalize(data.panels, mode) : defaults(mode),
     saved,
     placements,
@@ -93,6 +96,13 @@ class Workspace {
   get activities(): Placement {
     return this.data.preference ?? this.data.suggestion ?? 'dock';
   }
+  get railMode(): RailMode {
+    return this.data.railMode ?? 'adaptive';
+  }
+  setRailMode(value: string) {
+    this.data.railMode = readRailMode(value);
+    this.persist();
+  }
   get shortcutCount() {
     return this.data.count ?? ui.autoShortcutCount;
   }
@@ -113,6 +123,7 @@ class Workspace {
           count: this.data.count,
           preference: this.data.preference,
           suggestion: this.data.suggestion,
+          railMode: this.data.railMode,
           panels: this.data.panels,
           saved: Object.entries(this.data.saved).map(([name, panels]) => [name, panels, this.data.placements[name], this.data.counts[name]]),
         }),
@@ -150,6 +161,7 @@ class Workspace {
   restore() {
     this.data.count = undefined;
     this.data.preference = undefined;
+    this.data.railMode = 'adaptive';
     this.apply(defaults(this.mode));
   }
   reading() {

@@ -2,23 +2,33 @@
   --asphalt: #232833;
   --raised: #2c323f;
   --sunken: #1d212a;
+  --panel: var(--raised);
+  --panel-elevated: #333a49;
+  --stage-bg: #161a22;
   --line: #3a4152;
   --paper: #ebe6dc;
   --muted: #9aa3b2;
   /* Quiet, but readable: 4.6:1 or more on every surface (T-1802). */
   --faint: #939cac;
+  --ink-dim: var(--muted);
+  --ink-on-accent: #181c24;
   --sodium: #f0a43a;
+  --accent: var(--sodium);
   --sodium-dim: #f0a43a26;
   --good: #7cc596;
   --warn: #e8b04a;
   --bad: #e8806e;
+  --info: #78b7e8;
+  --violet: #b69cf0;
 
   --ui: 'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif;
+  --sans: var(--ui);
   --story: 'Literata Variable', 'Literata', Georgia, 'Times New Roman', serif;
 
   /* Scale: 13 / 15 / 17 / 21 / 28 / 56 */
   --t-xs: 0.8125rem;
   --t-sm: 0.9375rem;
+  --t-base: var(--t-sm);
   --t-md: 1.0625rem;
   --t-lg: 1.3125rem;
   --t-xl: 1.75rem;
@@ -29,7 +39,22 @@
   --r-lg: 14px;
   --r-pill: 999px;
   --modal-backdrop: rgb(8 11 19 / 0.86);
+  --scrim: var(--modal-backdrop);
   --modal-shadow: 0 26px 68px rgb(0 0 0 / 0.72);
+  --shadow-modal: var(--modal-shadow);
+
+  /* Consistent z-index scale */
+  --z-sticky: 4;
+  --z-float: 10;
+  --z-pop: 25;
+  --z-modal: 45;
+  --z-pop-above: 55;
+  --z-wizard: 65;
+  --z-studio: 80;
+  --z-cutscene: 90;
+  --z-stage: 95;
+  --z-toast: 110;
+
   --touch-min: 2.75rem;
   --btn-min-h: 2.2rem;
   --btn-pad-y: 0.3rem;
@@ -60,11 +85,26 @@ html[data-text='larger'] {
 }
 /* High contrast (T-1802): quiet text and lines brighter, text white. */
 html[data-contrast='high'] {
+  --asphalt: #161922;
+  --raised: #222734;
+  --sunken: #12151d;
+  --panel: var(--raised);
+  --panel-elevated: #2c3344;
+  --stage-bg: #0f1219;
   --paper: #ffffff;
-  --muted: #d0d5de;
-  --faint: #bcc3cf;
-  --line: #7a849a;
-  --sodium-dim: #f0a43a40;
+  --muted: #d6dbe4;
+  --faint: #c4cbd6;
+  --ink-dim: var(--muted);
+  --ink-on-accent: #10131a;
+  --line: #838ea6;
+  --sodium: #f6b34d;
+  --accent: var(--sodium);
+  --sodium-dim: #f6b34d44;
+  --good: #8ce0aa;
+  --warn: #f4c15e;
+  --bad: #f49585;
+  --info: #8ec9f5;
+  --violet: #c7b2f8;
 }
 
 html,
@@ -149,6 +189,13 @@ h3 {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
+}
+.scroll-fade-x {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 0.75rem, #000 calc(100% - 0.75rem), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 0.75rem, #000 calc(100% - 0.75rem), transparent 100%);
 }
 
 /* Touch targets of at least 24 × 24 px on a phone (WCAG 2.5.8; T-1802),

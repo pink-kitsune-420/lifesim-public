@@ -286,6 +286,24 @@ class Session extends SessionSaves {
       /* session only */
     }
   }
+  /** Single configurable Pin placement ('dock' default or 'topbar') so pinned shortcuts never duplicate across both bars. */
+  pinPlacement = $state<'dock' | 'topbar'>(
+    (() => {
+      try {
+        return localStorage.getItem('lifesim.pinPlacement.v1') === 'topbar' ? 'topbar' : 'dock';
+      } catch {
+        return 'dock';
+      }
+    })(),
+  );
+  setPinPlacement(place: 'dock' | 'topbar') {
+    this.pinPlacement = place;
+    try {
+      localStorage.setItem('lifesim.pinPlacement.v1', place);
+    } catch {
+      /* session only */
+    }
+  }
   /** Global UI button & card density ('compact' default for higher info density vs 'comfortable'). */
   uiDensity = $state<'compact' | 'comfortable'>(
     (() => {

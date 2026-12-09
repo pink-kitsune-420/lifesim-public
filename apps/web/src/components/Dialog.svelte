@@ -103,12 +103,12 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    background: #10131acc;
+    background: var(--scrim);
     display: grid;
     place-items: center;
     padding: 1rem;
     /* Above the pause screen too: something done from it can open a conversation. */
-    z-index: 45;
+    z-index: var(--z-modal);
   }
   .backdrop:not(.card) {
     top: var(--visible-top, 0px);
@@ -138,13 +138,13 @@
   }
   .dialog {
     width: min(42rem, 100%);
-    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
     overflow-y: auto;
     background: var(--asphalt);
     border: 1px solid var(--line);
     border-radius: var(--r-md);
     padding: 1.2rem 1.4rem 0.6rem;
-    box-shadow: 0 20px 60px #0008;
+    box-shadow: var(--shadow-modal);
   }
   .backdrop:has(:global(.match-layout)),
   .backdrop:has(:global(.poker-layout)),
@@ -161,7 +161,7 @@
     border-radius: 0;
     border: 0;
     padding: 1.15rem clamp(1rem, 3vw, 2.5rem) 1.25rem;
-    background: radial-gradient(circle at 50% 15%, rgba(28, 36, 52, 0.96), rgba(11, 15, 24, 0.99));
+    background: radial-gradient(circle at 50% 15%, var(--panel), var(--stage-bg));
   }
   .dialog :global(.panel:has(.match-layout)) {
     margin-bottom: 0;
@@ -203,13 +203,13 @@
   /* ---- a scene card (T-1407): at the bottom, over the feed; the lines scroll, the choices don't ---- */
   .backdrop.card {
     place-items: end center;
-    background: linear-gradient(to bottom, #10131a00 0%, #10131a00 30%, #10131add 65%);
+    background: linear-gradient(to bottom, transparent 0%, transparent 30%, var(--scrim) 65%);
     padding: 0 1rem 1rem;
   }
   .dialog.card {
     display: flex;
     flex-direction: column;
-    max-height: 64vh;
+    max-height: 64dvh;
     overflow: hidden;
     padding: 1.15rem 1.35rem 1rem;
     border-color: var(--sodium);
@@ -247,7 +247,7 @@
     }
     .dialog.card {
       height: auto;
-      max-height: 68vh;
+      max-height: 68dvh;
       border-radius: var(--r-md) var(--r-md) 0 0;
       padding: 0.9rem 1rem calc(0.8rem + env(safe-area-inset-bottom));
     }
@@ -260,7 +260,7 @@
       padding: 0;
     }
     .dialog {
-      max-height: 100vh;
+      max-height: 100dvh;
       height: 100%;
       border-radius: 0;
       padding: 1rem;
@@ -289,10 +289,10 @@
     padding: 0 0 0.6rem;
   }
   .dialog :global(.panel:has(.replies) .lines) {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     overflow: auto;
-    min-height: min(4.5rem, 17dvh);
-    max-height: min(21rem, 37dvh);
+    min-height: min(6.5rem, 24dvh);
+    max-height: min(26rem, 48dvh);
     margin: 0.75rem 0 0.4rem;
   }
   .dialog :global(.replies) {

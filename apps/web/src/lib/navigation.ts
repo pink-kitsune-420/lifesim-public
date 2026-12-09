@@ -153,3 +153,65 @@ export function openLauncher(launcher: ResolvedLauncher, fromEl?: HTMLElement | 
   }
   ui.open(launcher.target.kind as PopKind, fromEl ?? null, launcher.target.id ? { id: launcher.target.id } : {});
 }
+
+export interface DynamicHubTool {
+  id: string;
+  label: string;
+  summary: string;
+  icon: string;
+  group: 'character' | 'world';
+  open: (fromEl?: HTMLElement | null) => void;
+}
+
+const HUB_ICON_MAP: Record<string, string> = {
+  me: '👤',
+  health: '🩺',
+  director: '🎬',
+  journal: '📖',
+  people: '👥',
+  money: '💳',
+  jobs: '💼',
+  goals: '🎯',
+  web: '🌐',
+  settings: '⚙️',
+};
+
+/** Derive dynamic Life & World tool tiles from `game.hubSections()` plus core modal hubs. */
+export function hubToolsFor(game: Game): DynamicHubTool[] {
+  const sections = game.hubSections();
+  const out: DynamicHubTool[] = [
+    {
+      id: 'health',
+      label: 'Health & Mind',
+      summary: 'Vitals, meds, traits & identity',
+      icon: '🩺',
+      group: 'character',
+      open: (el) => ui.open('health', el ?? null),
+    },
+    {
+      id: 'director',
+      label: 'Story Director',
+      summary: 'Tone, custom scenes & calendar',
+      icon: '🎬',
+      group: 'world',
+      open: (el) => ui.openPause('director', el ?? undefined),
+    },
+  ];
+  const seen = new Set<string>(['health', 'director']);
+  for (const s of sections) {
+    if (seen.has(s.id)) continue;
+    seen.add(s.id);
+    const label = s.id === 'me' ? 'Profile & Skills' : s.id === 'settings' ? 'Settings & Mods' : s.id === 'journal' ? 'Journal & Calendar' : s.label;
+    const summary = s.summary || (s.id === 'me' ? 'Stats, skills & habits' : s.id === 'settings' ? 'Activity mode, density & saves' : 'Open section');
+    const group: 'character' | 'world' = s.id === 'me' || s.id === 'goals' ? 'character' : 'world';
+    out.push({
+      id: s.id,
+      label,
+      summary,
+      icon: HUB_ICON_MAP[s.id] ?? '✦',
+      group,
+      open: (el) => ui.openPause(s.id, el ?? undefined),
+    });
+  }
+  return out;
+}

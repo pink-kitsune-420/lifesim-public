@@ -10,6 +10,7 @@
   } from '@lifesim/bundled';
   import { foley } from '../lib/foley';
   import { session } from '../lib/session.svelte';
+  import { workspace } from '../lib/workspace.svelte';
   import { applyDisplay, loadDisplay, saveDisplay, type Display } from '../lib/display';
   import MinigameCustomizer from './MinigameCustomizer.svelte';
 
@@ -107,6 +108,22 @@
     <select value={session.uiDensity} onchange={(e) => session.setUiDensity(e.currentTarget.value as 'compact' | 'comfortable')}>
       <option value="compact">Compact (more controls visible)</option>
       <option value="comfortable">Comfortable (larger targets)</option>
+    </select>
+  </label>
+  <label>
+    <span>Pinned shortcuts</span>
+    <select value={session.pinPlacement} onchange={(e) => session.setPinPlacement(e.currentTarget.value as 'dock' | 'topbar')}>
+      <option value="dock">Action dock (default)</option>
+      <option value="topbar">Top status bar</option>
+    </select>
+  </label>
+  <label>
+    <span>Desktop rail mode</span>
+    <select value={workspace.railMode} onchange={(e) => workspace.setRailMode(e.currentTarget.value)}>
+      <option value="adaptive">Adaptive (Tabbed / 3-column wide)</option>
+      <option value="tabbed">Tabbed deck</option>
+      <option value="stacked">Stacked column</option>
+      <option value="wide">Wide 3-column</option>
     </select>
   </label>
 </div>
@@ -211,8 +228,8 @@
 
 <style>
   .display {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
     gap: 0.75rem 1.25rem;
     margin: 0.5rem 0 0.75rem;
     min-width: 0;
@@ -278,17 +295,20 @@
   .mg-cat-row {
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.4rem 0.55rem;
+    gap: 0.45rem 0.65rem;
+    padding: 0.45rem 0.6rem;
     border: 1px solid var(--line);
     border-radius: var(--r-sm);
     background: var(--raised);
+    min-width: 0;
   }
   .mg-cat-copy {
     display: flex;
     flex-direction: column;
+    flex: 1 1 9.5rem;
     min-width: 0;
   }
   .mg-cat-copy strong {
@@ -300,8 +320,10 @@
     color: var(--muted);
   }
   .mg-cat-row select {
-    flex: none;
-    min-height: 2rem;
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 2.15rem;
     font-size: var(--t-xs);
   }
   .edition-card {

@@ -87,13 +87,13 @@ test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and page-based Health menu
   await healthDialog.getByRole('button', { name: /Preventer Inhaler/ }).click();
   await page.keyboard.press('Escape');
 
-  // 4. Verify Me hub shows clean live summary cards (not stacked full dashboards) with inline expand
+  // 4. Verify Me hub shows clean live summary cards with 1-click tab switch to Health
   await page.locator('[data-hub-btn="character"]').click();
   const pause = page.locator('dialog.pause');
   await expect(pause).toContainText('Estrogen HRT');
   await expect(pause).toContainText('Health');
   await expect(pause).toContainText('Fitness, Martial Arts & Classes');
-  await pause.getByRole('button', { name: 'Expand here' }).first().click();
+  await pause.getByRole('button', { name: /Open Health/ }).click();
   await expect(pause).toContainText('How You Feel Right Now');
   await pause.getByRole('button', { name: /Clinic, Meds & Labs/ }).click();
   await expect(pause).toContainText('Cortisol (Stress)');

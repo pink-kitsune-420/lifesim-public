@@ -39,7 +39,17 @@
 
   // The scene: the place's picture with its name as a button, the faces of who is here, then the story so far.
 
-  let { activities, view, modalOpen = false }: { activities: SharedActivity[]; view: ActionView; modalOpen?: boolean } = $props();
+  let {
+    activities,
+    view,
+    dockOptionKeys = [],
+    modalOpen = false,
+  }: {
+    activities: SharedActivity[];
+    view: ActionView;
+    dockOptionKeys?: string[];
+    modalOpen?: boolean;
+  } = $props();
   let feedEl: HTMLElement | undefined = $state();
   // Story-first default: keep narrative prose generous and unclipped; 2D floorplan & Town Map live in sidebar or 1-click toggle.
   let showMap = $state(false);
@@ -211,11 +221,22 @@
     }
 
     const dockShown = view.shortcuts.slice(0, workspace.shortcutCount);
-    const dockOptionKeys = new Set(dockShown.flatMap((s) => ('option' in s ? [s.option.key] : [])));
+    const activeDockOptionKeys = new Set([...dockOptionKeys, ...dockShown.flatMap((s) => ('option' in s ? [s.option.key] : []))]);
+    const activeDockLauncherIds = new Set(dockShown.flatMap((s) => ('launcher' in s ? [s.launcher.id] : [])));
     const dockOptionLabels = new Set(dockShown.flatMap((s) => ('option' in s ? [s.option.label.toLowerCase()] : [])));
     const quickStripActions = spotActions.filter((act) => {
-      if (act.id.startsWith('opt:') && dockOptionKeys.has(act.id.slice(4))) return false;
+      if (act.id.startsWith('opt:') && activeDockOptionKeys.has(act.id.slice(4))) return false;
+      if (activeDockLauncherIds.has(act.id)) return false;
       if (dockOptionLabels.has(act.label.toLowerCase())) return false;
+      return true;
+    });
+    // Hide duplicate spot actions on InteriorMap if already visible in Dock or an open ActionsRail
+    const mapSpotActions = spotActions.filter((act) => {
+      if (act.id.startsWith('opt:')) {
+        const key = act.id.slice(4);
+        if (activeDockOptionKeys.has(key) || railOpenOnDesktop) return false;
+      }
+      if (activeDockLauncherIds.has(act.id)) return false;
       return true;
     });
 
@@ -228,6 +249,7 @@
       mapNpcs,
       placedFurniture,
       spotActions,
+      mapSpotActions,
       quickStripActions,
       canFurnish,
       dirtyDishes,
@@ -297,8 +319,9 @@
     feedEl?.scrollTo({ top: feedEl.scrollHeight });
   });
 
-  // The picture's menu (T-806).
+  // The picture's menu (T-806) and mobile scene menu.
   let menuOpen = $state(false);
+  let mobileToolsOpen = $state(false);
   let picMsg = $state<string | null>(null);
   let fileEl: HTMLInputElement | undefined = $state();
   let fileFor: (BackdropMenuItem & { by: string }) | null = null;
@@ -330,9 +353,10 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape' && menuOpen) {
+    if (e.key === 'Escape' && (menuOpen || mobileToolsOpen)) {
       e.preventDefault();
       menuOpen = false;
+      mobileToolsOpen = false;
     }
   }}
 />
@@ -376,7 +400,7 @@
         activeSpot={v.activeSpot}
         npcs={v.mapNpcs}
         placedFurniture={v.placedFurniture}
-        spotActions={v.spotActions}
+        spotActions={v.mapSpotActions}
         dirtyDishes={v.dirtyDishes}
         onSelectSpot={switchSpot}
         onSelectNpc={walkAndInspectNpc}
@@ -483,68 +507,135 @@
   {/snippet}
   {#snippet scene()}
     <div class="scene">
-      <figure
-        class="backdrop"
-        class:hasActivities={activities.length > 0}
-        class:withMap={!!v.floorplan && showMap}
-        style:--sky-top={v.sky.top}
-        style:--sky-horizon={v.sky.horizon}
-      >
-        {#if v.event?.activity === 'leak' && v.event.asset && !v.backdrop?.supplied}
-          <img src={v.event.asset} alt={v.event.label} />
-        {:else if v.backdrop}
-          <img class:dim={v.backdrop.dim} src={v.backdrop.url} alt={v.backdrop.alt ?? `Picture of ${v.place.name}`} />
-          {#if v.backdrop.note}<figcaption>{v.backdrop.note}</figcaption>{/if}
-        {:else if !session.hidePictures}
-          <!-- No picture (M15 draws them): the sky at this hour over a plain street. -->
-          <svg class="placeholder" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-            <rect width="800" height="220" fill="var(--sky-top)" />
-            <rect y="90" width="800" height="130" fill="var(--sky-horizon)" opacity="0.55" />
-            <path d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z" fill="#1d212a" opacity="0.55" />
-          </svg>
-        {/if}
-        {#if v.event && !modalOpen}{#key v.event.key}
-            <div class="moment-art" role="img" aria-label={v.event.label}>
-              {#if v.event.portrait}<img class="cast" src={v.event.portrait} alt="" />{:else if v.event.who}<span class="cast-word">
-                  {v.event.who}
-                </span>{/if}
-              {#if v.event.asset && v.event.activity !== 'leak'}<img class="prop" src={v.event.asset} alt="" />
-              {/if}
-            </div>
-          {/key}{/if}
-        <div class="overlay">
-          <h1>
-            <button class="place-name" aria-expanded={ui.pop?.kind === 'place'} onclick={(e) => ui.open('place', e.currentTarget)}>
-              {v.place.name}
-            </button>
-            {#if v.activeRoom}
-              <span class="room-tag">· {v.activeRoom.name}</span>
-            {/if}
-          </h1>
-          <p class="where">
-            {v.district}{#if v.place.hours}<span class:closed={!v.open}>
-                {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
-              </span>{/if}
-          </p>
-        </div>
-        <div class="backdrop-tools">
-          <button
-            type="button"
-            class="art-shortcut"
-            title="Play live character-driven cutscene of this moment"
-            onclick={() =>
-              session.game &&
-              (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
-          >
-            🎬 Cutscene
-          </button>
-          <button type="button" class="art-shortcut" title="Generate or manage scene & room art" onclick={() => ui.openHub('settings', 'pictures')}>
-            🎨 Art
-          </button>
-          {#if v.pictureMenu.length}
-            <button class="pic-button" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>Picture ⋯</button>
+      <div class="backdrop-shell">
+        <figure
+          class="backdrop"
+          class:hasActivities={activities.length > 0}
+          class:withMap={!!v.floorplan && showMap}
+          style:--sky-top={v.sky.top}
+          style:--sky-horizon={v.sky.horizon}
+        >
+          {#if v.event?.activity === 'leak' && v.event.asset && !v.backdrop?.supplied}
+            <img src={v.event.asset} alt={v.event.label} />
+          {:else if v.backdrop}
+            <img class:dim={v.backdrop.dim} src={v.backdrop.url} alt={v.backdrop.alt ?? `Picture of ${v.place.name}`} />
+            {#if v.backdrop.note}<figcaption>{v.backdrop.note}</figcaption>{/if}
+          {:else if !session.hidePictures}
+            <!-- No picture (M15 draws them): the sky at this hour over a plain street. -->
+            <svg class="placeholder" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <rect width="800" height="220" fill="var(--sky-top)" />
+              <rect y="90" width="800" height="130" fill="var(--sky-horizon)" opacity="0.55" />
+              <path d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z" fill="var(--sunken)" opacity="0.55" />
+            </svg>
           {/if}
-        </div>
+          {#if v.event && !modalOpen}{#key v.event.key}
+              <div class="moment-art" role="img" aria-label={v.event.label}>
+                {#if v.event.portrait}<img class="cast" src={v.event.portrait} alt="" />{:else if v.event.who}<span class="cast-word">
+                    {v.event.who}
+                  </span>{/if}
+                {#if v.event.asset && v.event.activity !== 'leak'}<img class="prop" src={v.event.asset} alt="" />
+                {/if}
+              </div>
+            {/key}{/if}
+          <div class="overlay">
+            <h1>
+              <button class="place-name" aria-expanded={ui.pop?.kind === 'place'} onclick={(e) => ui.open('place', e.currentTarget)}>
+                {v.place.name}
+              </button>
+              {#if v.activeRoom}
+                <span class="room-tag">· {v.activeRoom.name}</span>
+              {/if}
+            </h1>
+            <p class="where">
+              {v.district}{#if v.place.hours}<span class:closed={!v.open}>
+                  {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
+                </span>{/if}
+            </p>
+          </div>
+          <div class="backdrop-tools">
+            <button
+              type="button"
+              class="art-shortcut"
+              title="Play live character-driven cutscene of this moment"
+              onclick={() =>
+                session.game &&
+                (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
+            >
+              🎬 <span class="tool-label">Cutscene</span>
+            </button>
+            <button
+              type="button"
+              class="art-shortcut desktop-tool"
+              title="Generate or manage scene & room art"
+              onclick={() => ui.openHub('settings', 'pictures')}
+            >
+              🎨 Art
+            </button>
+            {#if v.pictureMenu.length}
+              <button
+                class="pic-button desktop-tool"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onclick={() => {
+                  menuOpen = !menuOpen;
+                  mobileToolsOpen = false;
+                }}
+              >
+                Picture ⋯
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="pic-button mobile-scene-trigger"
+              aria-label="Scene art & picture menu"
+              aria-haspopup="menu"
+              aria-expanded={mobileToolsOpen}
+              onclick={() => {
+                mobileToolsOpen = !mobileToolsOpen;
+                menuOpen = false;
+              }}
+            >
+              ⋯
+            </button>
+          </div>
+          <input
+            class="visually-hidden"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            tabindex="-1"
+            aria-hidden="true"
+            bind:this={fileEl}
+            onchange={picked}
+          />
+        </figure>
+        {#if mobileToolsOpen}
+          <ul class="pic-menu mobile-tools-menu" role="menu" aria-label="Scene tools">
+            <li role="none">
+              <button
+                role="menuitem"
+                onclick={() => {
+                  mobileToolsOpen = false;
+                  ui.openHub('settings', 'pictures');
+                }}
+              >
+                🎨 Pictures &amp; Art
+              </button>
+            </li>
+            {#each v.pictureMenu as m (m.by + m.id)}
+              <li role="none">
+                <button
+                  role="menuitem"
+                  onclick={() => {
+                    mobileToolsOpen = false;
+                    void pick(m);
+                  }}
+                >
+                  {m.label}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
         {#if v.pictureMenu.length && menuOpen}
           <ul class="pic-menu" role="menu" aria-label="Picture">
             {#each v.pictureMenu as m (m.by + m.id)}
@@ -552,16 +643,7 @@
             {/each}
           </ul>
         {/if}
-        <input
-          class="visually-hidden"
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          tabindex="-1"
-          aria-hidden="true"
-          bind:this={fileEl}
-          onchange={picked}
-        />
-      </figure>
+      </div>
       {#if v.rooms.length > 1}
         <nav class="room-bar" aria-label="Interior rooms">
           <div class="room-pills">
@@ -624,7 +706,7 @@
                 activeSpot={v.activeSpot}
                 npcs={v.mapNpcs}
                 placedFurniture={v.placedFurniture}
-                spotActions={v.spotActions}
+                spotActions={v.mapSpotActions}
                 dirtyDishes={v.dirtyDishes}
                 onSelectSpot={switchSpot}
                 onSelectNpc={walkAndInspectNpc}
@@ -712,6 +794,11 @@
     }
   }
   /* ---- the place's picture (T-806), with its name on it ---- */
+  .backdrop-shell {
+    position: relative;
+    flex: none;
+    z-index: var(--z-sticky);
+  }
   .backdrop {
     position: relative;
     margin: 0;
@@ -753,8 +840,8 @@
     aspect-ratio: 1;
     object-fit: cover;
     border-radius: 50%;
-    border: 3px solid #efd9af;
-    box-shadow: 0 3px 10px #28242099;
+    border: 3px solid var(--paper);
+    box-shadow: 0 3px 10px rgb(0 0 0 / 0.5);
   }
   .cast-word {
     background: var(--asphalt);
@@ -781,20 +868,20 @@
     font-size: 1.9rem;
     line-height: 1.1;
     letter-spacing: -0.01em;
-    color: #fff;
+    color: var(--paper);
     background: none;
     border: 0;
     padding: 0;
     text-align: left;
     text-decoration: underline;
-    text-decoration-color: rgb(255 255 255 / 0.35);
+    text-decoration-color: color-mix(in srgb, var(--paper) 38%, transparent);
     text-underline-offset: 6px;
     text-decoration-thickness: 2px;
   }
   .scene-link {
     border: 0;
     background: transparent;
-    color: white;
+    color: var(--paper);
     text-decoration: underline;
     text-underline-offset: 0.2em;
     padding: 0.25rem 0.4rem;
@@ -805,7 +892,7 @@
   }
   .where {
     margin: 0.2rem 0 0;
-    color: #d8d3c8;
+    color: var(--muted);
     font-size: var(--t-sm);
   }
   .closed {
@@ -828,11 +915,16 @@
     display: flex;
     align-items: center;
     gap: 0.35rem;
+    z-index: 2;
+  }
+  .mobile-scene-trigger {
+    display: none;
   }
   .art-shortcut,
   .pic-button {
     padding: 0.3rem 0.65rem;
-    border: 1px solid rgb(255 255 255 / 0.25);
+    min-height: 2rem;
+    border: 1px solid color-mix(in srgb, var(--paper) 25%, transparent);
     border-radius: var(--r-sm);
     background: rgb(15 17 22 / 0.72);
     color: var(--paper);
@@ -845,18 +937,20 @@
   }
   .pic-menu {
     position: absolute;
-    top: 2.6rem;
+    top: 2.8rem;
     right: 0.6rem;
-    z-index: 5;
+    z-index: var(--z-pop);
     min-width: 15rem;
     max-width: calc(100% - 1.2rem);
+    max-height: min(65dvh, 22rem);
+    overflow-y: auto;
     margin: 0;
     padding: 0.3rem;
     list-style: none;
-    background: var(--raised);
+    background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--r-md);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+    box-shadow: var(--shadow-modal);
   }
   .pic-menu button {
     width: 100%;
@@ -923,9 +1017,10 @@
     place-items: center;
     font-size: var(--t-xs);
     font-weight: 700;
-    background-color: #4a5263;
+    background-color: var(--line);
     background-image:
-      radial-gradient(circle at 50% 38%, #9aa3b2 0 22%, transparent 23%), radial-gradient(ellipse at 50% 100%, #9aa3b2 0 42%, transparent 43%);
+      radial-gradient(circle at 50% 38%, var(--muted) 0 22%, transparent 23%),
+      radial-gradient(ellipse at 50% 100%, var(--muted) 0 42%, transparent 43%);
     color: var(--asphalt);
   }
   img.avatar {
@@ -1015,7 +1110,7 @@
     font-family: var(--story);
     font-size: var(--t-md);
     line-height: 1.6;
-    color: #c8c2b6;
+    color: color-mix(in srgb, var(--paper) 86%, var(--muted));
   }
   .entry.choice {
     font-family: var(--ui);
@@ -1051,6 +1146,21 @@
   @media (max-width: 860px) {
     .scene {
       overflow-y: auto;
+    }
+    .desktop-tool {
+      display: none;
+    }
+    .mobile-scene-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 2.25rem;
+      min-height: 2.25rem;
+      padding: 0.2rem 0.5rem;
+    }
+    .backdrop-tools .art-shortcut {
+      min-height: 2.25rem;
+      padding: 0.2rem 0.5rem;
     }
     .story {
       min-height: 6rem;
@@ -1140,7 +1250,7 @@
   }
   .map-mode-btn.active {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .inline-map-wrap {
@@ -1196,7 +1306,7 @@
   }
   .room-pill.active {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .room-pill.map-pill {

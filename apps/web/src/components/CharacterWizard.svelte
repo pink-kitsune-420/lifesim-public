@@ -57,6 +57,7 @@
     type VoicePitchTrait,
   } from '@lifesim/bundled';
   import { traitEffects } from '../lib/character-effects';
+  import { session } from '../lib/session.svelte';
   import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import CharacterReviewStep from './CharacterReviewStep.svelte';
@@ -200,7 +201,7 @@
   let startingDiabetesMode = $state<DiabetesMode>('none');
   let startingConditions = $state<string[]>([...(seed.initial.startingConditions ?? [])]);
   let customAnatomy = $state<Record<string, string | boolean | number>>({});
-  let showFineProportions = $state(false);
+  let showFineProportions = $state(session.detailView === 'detailed');
   const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
 
   const anatomyMods = $derived(anatomyExtensionsOf({ includeAdult: allowAdultHooks }));
@@ -1502,11 +1503,11 @@
   .wizard-backdrop {
     position: fixed;
     inset: 0;
-    background: #10131ad9;
+    background: var(--scrim);
     display: grid;
     place-items: center;
     padding: 1rem;
-    z-index: 60;
+    z-index: var(--z-wizard);
   }
   .wizard-modal {
     width: min(72rem, 96vw);
@@ -1514,7 +1515,7 @@
     background: var(--asphalt);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
-    box-shadow: 0 24px 64px #000a;
+    box-shadow: var(--shadow-modal);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -1534,6 +1535,7 @@
     overflow: hidden;
   }
   .wiz-head {
+    flex: none;
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
@@ -1557,6 +1559,7 @@
     flex-wrap: wrap;
   }
   .ai-bar {
+    flex: none;
     display: flex;
     gap: 0.5rem;
     padding: 0.65rem 1.25rem;
@@ -1580,7 +1583,7 @@
     border-radius: var(--r-sm);
     border: 1px solid var(--sodium);
     background: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
     font: inherit;
     font-weight: 700;
     cursor: pointer;
@@ -1598,16 +1601,24 @@
     margin: 0;
     padding: 0.4rem 1.25rem;
     font-size: var(--t-xs);
-    color: #f3a4a0;
+    color: var(--bad);
     background: var(--sunken);
   }
   .step-tabs {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr));
-    gap: 0.35rem;
-    padding: 0.65rem 1.25rem;
+    flex: none;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 0.38rem;
+    padding: 0.58rem 1.25rem;
     border-bottom: 1px solid var(--line);
     background: var(--asphalt);
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
+  }
+  .step-tabs::-webkit-scrollbar {
+    display: none;
   }
   .unit-toggle {
     display: inline-flex;
@@ -1648,9 +1659,11 @@
     gap: 0.35rem;
   }
   .step-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
     min-height: 2.25rem;
-    padding: 0.3rem 0.5rem;
-    border-radius: var(--r-sm);
+    padding: 0.3rem 0.78rem;
+    border-radius: var(--r-pill);
     border: 1px solid var(--line);
     background: var(--raised);
     color: var(--muted);
@@ -1662,7 +1675,7 @@
   .step-tab.active {
     background: var(--sodium);
     border-color: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
   }
   .wiz-body {
     flex: 1;
@@ -1702,7 +1715,7 @@
   .preset-grid,
   .card-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(11.5rem, 100%), 1fr));
     gap: 0.5rem;
   }
   .preset-card,
@@ -1739,19 +1752,19 @@
   }
   .row-identity {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
     gap: 0.6rem;
     min-width: 0;
   }
   .row-3 {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
     gap: 0.6rem;
     min-width: 0;
   }
   .row-2 {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.6rem;
     min-width: 0;
   }
@@ -1783,7 +1796,7 @@
   }
   .slider-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.65rem;
   }
   .slider-field {
@@ -1895,7 +1908,7 @@
   }
   .skill-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
     gap: 0.55rem;
   }
   .skill-row {
@@ -1961,7 +1974,7 @@
   }
   .swatch-groups {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.65rem;
   }
   .swatch-group {
@@ -1983,7 +1996,7 @@
     height: 1.55rem;
     border-radius: 50%;
     border: 2px solid rgb(255 255 255 / 0.2);
-    background: var(--swatch, #888);
+    background: var(--swatch, var(--muted));
     cursor: pointer;
     padding: 0;
   }
@@ -2010,10 +2023,11 @@
     color: var(--muted);
   }
   .wiz-foot {
+    flex: none;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0.8rem 1.25rem;
+    padding: 0.8rem 1.25rem calc(0.8rem + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--line);
     background: var(--sunken);
   }
@@ -2039,7 +2053,7 @@
   }
   .primary {
     background: var(--sodium);
-    color: #1c2029;
+    color: var(--ink-on-accent);
     border: 1px solid var(--sodium);
     font-weight: 750;
   }
@@ -2055,7 +2069,7 @@
   }
   .trait-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(12.5rem, 100%), 1fr));
     gap: 0.5rem;
   }
   .trait-card {
@@ -2153,7 +2167,7 @@
       border-radius: 0;
     }
     .step-tabs {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      padding: 0.5rem 0.85rem;
     }
     .row-3,
     .row-identity {
@@ -2238,8 +2252,8 @@
   }
   .wcc-pill.mood,
   .wcc-pill.drain {
-    border-color: color-mix(in srgb, var(--bad, #e57373) 50%, var(--line));
-    color: #ffb3a7;
+    border-color: color-mix(in srgb, var(--bad) 50%, var(--line));
+    color: var(--bad);
   }
   .wcc-pill.buff {
     border-color: color-mix(in srgb, var(--good) 50%, var(--line));

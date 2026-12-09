@@ -1754,11 +1754,6 @@
   .rules-fold-body {
     margin-top: 0.55rem;
   }
-  @media (max-width: 560px) {
-    .hd-tabs {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
   .hd-note {
     margin: 0;
     padding: 0.42rem 0.65rem;
@@ -1819,7 +1814,7 @@
     padding: 0.08rem 0.42rem;
     border-radius: 999px;
     background: var(--warn);
-    color: #171b24;
+    color: var(--ink-on-accent);
     font-size: 0.66rem;
     font-weight: 700;
   }
@@ -1848,7 +1843,7 @@
   .vitals-grid,
   .lab-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.45rem;
   }
   .lab-card {
@@ -1876,7 +1871,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr));
     gap: 0.5rem;
   }
   .meter-card {
@@ -1937,7 +1932,7 @@
   }
   .hd-btn.primary {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .cycle-box {
@@ -1967,7 +1962,7 @@
   .cycle-picker,
   .pill-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
     gap: 0.4rem;
   }
   .cycle-btn,
@@ -1995,12 +1990,12 @@
   .cycle-btn.active,
   .pill-btn.active {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .cycle-btn.active small,
   .pill-btn.active small {
-    color: #242a38;
+    color: color-mix(in srgb, var(--ink-on-accent) 82%, transparent);
   }
   .sub-section {
     display: grid;
@@ -2113,7 +2108,7 @@
   }
   .unit-switch button.active {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
   }
   .gh-mini {
     display: flex;
@@ -2157,7 +2152,7 @@
   }
   .cat-chips button.active {
     background: var(--sodium);
-    color: #171b24;
+    color: var(--ink-on-accent);
     border-color: transparent;
   }
   .cond-list {
@@ -2205,7 +2200,7 @@
   }
   .cond-badge.warn {
     background: var(--warn);
-    color: #171b24;
+    color: var(--ink-on-accent);
   }
   .cond-badge.good {
     color: var(--good);
@@ -2268,8 +2263,8 @@
   }
   .fx-pill.mood,
   .fx-pill.drain {
-    border-color: color-mix(in srgb, var(--bad, #e57373) 50%, var(--line));
-    color: #ffb3a7;
+    border-color: color-mix(in srgb, var(--bad) 50%, var(--line));
+    color: var(--bad);
   }
   .fx-pill.buff {
     border-color: color-mix(in srgb, var(--good) 50%, var(--line));
@@ -2355,7 +2350,7 @@
   }
   .id-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
     gap: 0.55rem;
     align-items: end;
   }
@@ -2406,7 +2401,7 @@
   }
   .health-home-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
     gap: 0.5rem;
   }
   .health-page-card {
@@ -2451,7 +2446,7 @@
   .page-nav-head {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: var(--z-sticky);
     display: flex;
     align-items: center;
     gap: 0.65rem;
@@ -2459,6 +2454,9 @@
     border-radius: var(--r-md);
     border: 1px solid var(--line);
     background: var(--panel);
+  }
+  :global(.pause) .page-nav-head {
+    position: static;
   }
   .hd-back-btn {
     border: 1px solid var(--line);

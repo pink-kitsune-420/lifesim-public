@@ -61,9 +61,22 @@
   let tick = $state(0);
   const game = session.game!;
   const defs = game.content.art.all();
-  let kind = $state<'place' | 'room' | 'map' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose'>(
-    ui.picturesTab ?? (defs.length ? 'place' : 'room'),
-  );
+  type PictureSubKind = 'place' | 'room' | 'map' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose';
+  type MacroGroup = 'worlds' | 'characters' | 'items' | 'cutscenes';
+  const initialKind: PictureSubKind = ui.picturesTab ?? (defs.length ? 'place' : 'room');
+  function macroForKind(k: PictureSubKind): MacroGroup {
+    if (k === 'person' || k === 'pose' || k === 'body') return 'characters';
+    if (k === 'item' || k === 'recipe' || k === 'skill' || k === 'web') return 'items';
+    return 'worlds';
+  }
+  let macro = $state<MacroGroup>(macroForKind(initialKind));
+  let kind = $state<PictureSubKind>(initialKind);
+  function selectMacro(next: MacroGroup) {
+    macro = next;
+    if (next === 'worlds' && macroForKind(kind) !== 'worlds') kind = defs.length ? 'place' : 'room';
+    else if (next === 'characters' && macroForKind(kind) !== 'characters') kind = defs.length ? 'person' : 'pose';
+    else if (next === 'items' && macroForKind(kind) !== 'items') kind = 'item';
+  }
   const vidInit = loadVideoConfig();
   let vidBackend = $state<VideoBackendKind>(vidInit.backend);
   let vidEndpoint = $state(vidInit.endpoint);
@@ -451,91 +464,108 @@
       {/if}
     </section>
 
-    <div class="tabs" role="tablist" aria-label="Asset categories">
-      {#if v.hasPlaces}
-        <button type="button" role="tab" aria-selected={kind === 'place'} onclick={() => (kind = 'place')}>Places</button>
-      {/if}
-      <button type="button" role="tab" aria-selected={kind === 'room'} onclick={() => (kind = 'room')}>
-        Interior Rooms ({v.items.filter((i) => i.kind === 'room').length})
+    <div class="macro-tabs" role="tablist" aria-label="Pictures & Art groups">
+      <button type="button" role="tab" aria-selected={macro === 'worlds'} onclick={() => selectMacro('worlds')}>Worlds &amp; Maps</button>
+      <button type="button" role="tab" aria-selected={macro === 'characters'} onclick={() => selectMacro('characters')}>
+        Characters &amp; Poses
       </button>
-      <button type="button" role="tab" aria-selected={kind === 'map'} onclick={() => (kind = 'map')}>
-        Maps ({v.items.filter((i) => i.kind === 'map').length})
-      </button>
-      {#if v.hasPeople}
-        <button type="button" role="tab" aria-selected={kind === 'person'} onclick={() => (kind = 'person')}>People</button>
-      {/if}
-      <button type="button" role="tab" aria-selected={kind === 'item'} onclick={() => (kind = 'item')}>
-        Items &amp; Gear ({v.items.filter((i) => i.kind === 'item').length})
-      </button>
-      <button type="button" role="tab" aria-selected={kind === 'recipe'} onclick={() => (kind = 'recipe')}>
-        Dishes ({v.items.filter((i) => i.kind === 'recipe').length})
-      </button>
-      <button type="button" role="tab" aria-selected={kind === 'station'} onclick={() => (kind = 'station')}>
-        Stations ({v.items.filter((i) => i.kind === 'station').length})
-      </button>
-      <button type="button" role="tab" aria-selected={kind === 'pose'} onclick={() => (kind = 'pose')}>
-        Poses ({v.items.filter((i) => i.kind === 'pose').length})
-      </button>
-      <button type="button" role="tab" aria-selected={kind === 'body'} onclick={() => (kind = 'body')}>
-        Bodies ({v.items.filter((i) => i.kind === 'body').length})
-      </button>
-      <button type="button" role="tab" aria-selected={kind === 'skill'} onclick={() => (kind = 'skill')}>
-        Skills ({v.items.filter((i) => i.kind === 'skill').length})
-      </button>
-      <button type="button" role="tab" aria-selected={kind === 'web'} onclick={() => (kind = 'web')}>
-        Web Banners ({v.items.filter((i) => i.kind === 'web').length})
-      </button>
-      {#if v.hasMoments}
-        <button type="button" role="tab" aria-selected={kind === 'moment'} onclick={() => (kind = 'moment')}>Moments</button>
-      {/if}
+      <button type="button" role="tab" aria-selected={macro === 'items'} onclick={() => selectMacro('items')}>Items &amp; Life</button>
+      <button type="button" role="tab" aria-selected={macro === 'cutscenes'} onclick={() => selectMacro('cutscenes')}>Cutscenes &amp; Video</button>
     </div>
 
-    <ul
-      class="grid"
-      class:items-grid={kind === 'item' || kind === 'recipe' || kind === 'skill' || kind === 'pose'}
-      aria-label={kind === 'place'
-        ? 'Pictures of places'
-        : kind === 'room'
-          ? 'Interior room assets'
-          : kind === 'map'
-            ? 'Illustrated SVG & AI map assets'
-            : kind === 'person'
-              ? 'Portraits'
-              : kind === 'item'
-                ? 'Item and gear assets'
-                : kind === 'recipe'
-                  ? 'Plated dish assets'
-                  : kind === 'station'
-                    ? 'Minigame station backdrops'
-                    : kind === 'pose'
-                      ? 'Character pose templates'
-                      : kind === 'body'
-                        ? 'Body schema diagrams'
-                        : kind === 'skill'
-                          ? 'Skill tree emblems'
-                          : kind === 'web'
-                            ? 'Website hero banners'
-                            : 'Pictures of moments'}
-    >
-      {#each v.shown as item (item.key)}
-        {@const url = v.previewUrl(item)}
-        {@const isRaster = !!v.rasterUrl(item)}
-        <li>
-          <button
-            type="button"
-            class="tile"
-            class:missing={!url}
-            class:portrait={item.kind === 'person' || item.kind === 'item'}
-            aria-label="{item.label}{item.note ? `, ${item.note}` : ''}{isRaster ? ' (custom art)' : ''}"
-            onclick={() => (open = item.key)}
-          >
-            {#if url}<img src={url} alt="" loading="lazy" />{/if}
-            <span class="badge-tag">{isRaster ? 'Custom' : item.by === 'bundled.assets' ? 'SVG' : ''}</span>
-            <span class="cap">{item.label}{item.note && item.kind !== 'person' ? ` · ${item.note}` : ''}</span>
+    {#if macro !== 'cutscenes'}
+      <div class="tabs sub-tabs" role="tablist" aria-label="Asset categories">
+        {#if macro === 'worlds'}
+          {#if v.hasPlaces}
+            <button type="button" role="tab" aria-selected={kind === 'place'} onclick={() => (kind = 'place')}>Places</button>
+          {/if}
+          <button type="button" role="tab" aria-selected={kind === 'room'} onclick={() => (kind = 'room')}>
+            Interior Rooms ({v.items.filter((i) => i.kind === 'room').length})
           </button>
-        </li>
-      {/each}
-    </ul>
+          <button type="button" role="tab" aria-selected={kind === 'map'} onclick={() => (kind = 'map')}>
+            Maps ({v.items.filter((i) => i.kind === 'map').length})
+          </button>
+          <button type="button" role="tab" aria-selected={kind === 'station'} onclick={() => (kind = 'station')}>
+            Stations ({v.items.filter((i) => i.kind === 'station').length})
+          </button>
+          {#if v.hasMoments}
+            <button type="button" role="tab" aria-selected={kind === 'moment'} onclick={() => (kind = 'moment')}>Moments</button>
+          {/if}
+        {:else if macro === 'characters'}
+          {#if v.hasPeople}
+            <button type="button" role="tab" aria-selected={kind === 'person'} onclick={() => (kind = 'person')}>People</button>
+          {/if}
+          <button type="button" role="tab" aria-selected={kind === 'pose'} onclick={() => (kind = 'pose')}>
+            Poses ({v.items.filter((i) => i.kind === 'pose').length})
+          </button>
+          <button type="button" role="tab" aria-selected={kind === 'body'} onclick={() => (kind = 'body')}>
+            Bodies ({v.items.filter((i) => i.kind === 'body').length})
+          </button>
+        {:else if macro === 'items'}
+          <button type="button" role="tab" aria-selected={kind === 'item'} onclick={() => (kind = 'item')}>
+            Items &amp; Gear ({v.items.filter((i) => i.kind === 'item').length})
+          </button>
+          <button type="button" role="tab" aria-selected={kind === 'recipe'} onclick={() => (kind = 'recipe')}>
+            Dishes ({v.items.filter((i) => i.kind === 'recipe').length})
+          </button>
+          <button type="button" role="tab" aria-selected={kind === 'skill'} onclick={() => (kind = 'skill')}>
+            Skills ({v.items.filter((i) => i.kind === 'skill').length})
+          </button>
+          <button type="button" role="tab" aria-selected={kind === 'web'} onclick={() => (kind = 'web')}>
+            Web Banners ({v.items.filter((i) => i.kind === 'web').length})
+          </button>
+        {/if}
+      </div>
+
+      <ul
+        class="grid"
+        class:items-grid={kind === 'item' || kind === 'recipe' || kind === 'skill' || kind === 'pose'}
+        aria-label={kind === 'place'
+          ? 'Pictures of places'
+          : kind === 'room'
+            ? 'Interior room assets'
+            : kind === 'map'
+              ? 'Illustrated SVG & AI map assets'
+              : kind === 'person'
+                ? 'Portraits'
+                : kind === 'item'
+                  ? 'Item and gear assets'
+                  : kind === 'recipe'
+                    ? 'Plated dish assets'
+                    : kind === 'station'
+                      ? 'Minigame station backdrops'
+                      : kind === 'pose'
+                        ? 'Character pose templates'
+                        : kind === 'body'
+                          ? 'Body schema diagrams'
+                          : kind === 'skill'
+                            ? 'Skill tree emblems'
+                            : kind === 'web'
+                              ? 'Website hero banners'
+                              : 'Pictures of moments'}
+      >
+        {#each v.shown as item (item.key)}
+          {@const url = v.previewUrl(item)}
+          {@const isRaster = !!v.rasterUrl(item)}
+          <li>
+            <button
+              type="button"
+              class="tile"
+              class:missing={!url}
+              class:portrait={item.kind === 'person' || item.kind === 'item'}
+              aria-label="{item.label}{item.note ? `, ${item.note}` : ''}{isRaster ? ' (custom art)' : ''}"
+              onclick={() => (open = item.key)}
+            >
+              {#if url}<img src={url} alt="" loading="lazy" />{/if}
+              <span class="badge-tag">{isRaster ? 'Custom' : item.by === 'bundled.assets' ? 'SVG' : ''}</span>
+              <span class="cap">
+                {item.label}{item.note && (session.detailView === 'detailed' || item.kind !== 'person') ? ` · ${item.note}` : ''}
+              </span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
 
     <section class="packs" aria-label="Art packs">
       <h3>Art packs</h3>
@@ -551,159 +581,163 @@
       {#if note}<p class="muted" role="status">{note}</p>{/if}
     </section>
 
-    <section class="packs" aria-label="Video AI and Cutscene Settings">
-      <h3>Video AI &amp; Cutscenes</h3>
-      <p class="muted">Configure optional Wan 2.1 / LTX-Video / AnimateDiff (ComfyUI) or OpenAI video endpoints for Tier 3 motion cutscenes.</p>
-      <div class="buttons" style="align-items: end;">
-        <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-          <span>Video Backend</span>
-          <select bind:value={vidBackend}>
-            <option value="none">Offline Tier 1/2 Only</option>
-            <option value="comfy-wan">ComfyUI · Wan 2.1</option>
-            <option value="comfy-ltx">ComfyUI · LTX-Video</option>
-            <option value="comfy-animatediff">ComfyUI · AnimateDiff</option>
-            <option value="openai-video">OpenAI Video API</option>
-          </select>
-        </label>
-        <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-          <span>Cutscene Trigger Mode</span>
-          <select bind:value={cutsceneMode}>
-            <option value="milestones">Milestones</option>
-            <option value="adaptive">Adaptive Live</option>
-            <option value="off">Manual Only</option>
-          </select>
-        </label>
-        {#if vidBackend !== 'none'}
-          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-            <span>Endpoint URL</span>
-            <input type="text" bind:value={vidEndpoint} placeholder="http://127.0.0.1:8188" />
-          </label>
-          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-            <span>Model</span>
-            <input type="text" bind:value={vidModel} placeholder="wan2.1_i2v_480p_14B_fp8_e4m3fn.safetensors" />
-          </label>
-        {/if}
-        <button
-          type="button"
-          onclick={() => {
-            saveVideoConfig({ backend: vidBackend, endpoint: vidEndpoint.trim(), model: vidModel.trim() });
-            saveCutsceneMode(cutsceneMode);
-            note = `Saved Video AI (${vidBackend}) & cutscene mode (${cutsceneMode}).`;
-          }}
-        >
-          Save Video Settings
-        </button>
-      </div>
-
-      <div class="cs-pregen-box">
-        <h4>Cutscene Playback, Pre-generation &amp; Cache</h4>
-        <div class="buttons" style="align-items: end;">
-          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-            <span>Default View</span>
-            <select
-              value={csPrefs.visualMode}
-              onchange={(e) => (csPrefs = saveCutscenePrefs({ visualMode: e.currentTarget.value as CutsceneVisualMode }))}
-            >
-              <option value="rig-2d">2D Rig (Steady)</option>
-              <option value="skeleton-ref">2D Skeleton (OpenPose)</option>
-              <option value="ai-auto">AI Cutscene (Auto-Fallback)</option>
+    {#if macro === 'cutscenes' || session.detailView === 'detailed'}
+      <section class="packs" aria-label="Video AI and Cutscene Settings">
+        <h3>Video AI &amp; Cutscenes</h3>
+        <p class="muted">Configure optional Wan 2.1 / LTX-Video / AnimateDiff (ComfyUI) or OpenAI video endpoints for Tier 3 motion cutscenes.</p>
+        <div class="form-grid">
+          <label class="pic-field">
+            <span>Video Backend</span>
+            <select bind:value={vidBackend}>
+              <option value="none">Offline Tier 1/2 Only</option>
+              <option value="comfy-wan">ComfyUI · Wan 2.1</option>
+              <option value="comfy-ltx">ComfyUI · LTX-Video</option>
+              <option value="comfy-animatediff">ComfyUI · AnimateDiff</option>
+              <option value="openai-video">OpenAI Video API</option>
             </select>
           </label>
-          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-            <span>Camera Motion</span>
-            <select value={csPrefs.motion} onchange={(e) => (csPrefs = saveCutscenePrefs({ motion: e.currentTarget.value as CutsceneMotionMode }))}>
-              <option value="steady">Steady (Recommended)</option>
-              <option value="gentle">Gentle Drift (AI Images)</option>
+          <label class="pic-field">
+            <span>Cutscene Trigger Mode</span>
+            <select bind:value={cutsceneMode}>
+              <option value="milestones">Milestones</option>
+              <option value="adaptive">Adaptive Live</option>
+              <option value="off">Manual Only</option>
             </select>
           </label>
-          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-            <span>Preferred AI Source</span>
-            <select
-              value={csPrefs.aiSourceMode}
-              onchange={(e) => (csPrefs = saveCutscenePrefs({ aiSourceMode: e.currentTarget.value as CutsceneAiSourceMode }))}
-            >
-              <option value="character-model">Character Model (Pose-Guided)</option>
-              <option value="base-model">Base Model (Backup Pack)</option>
-            </select>
-          </label>
-          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-            <span>Auto-render AI</span>
-            <select
-              value={csPrefs.autoRenderAi}
-              onchange={(e) => (csPrefs = saveCutscenePrefs({ autoRenderAi: e.currentTarget.value as CutsceneAutoRenderMode }))}
-            >
-              <option value="auto">Auto when connected</option>
-              <option value="on">Always</option>
-              <option value="off">Manual only</option>
-            </select>
-          </label>
-          <label style="display:grid; gap:0.2rem; font-size:var(--t-xs);">
-            <span>Background Pre-generation</span>
-            <select
-              value={csPrefs.bgPregen}
-              onchange={(e) => {
-                csPrefs = saveCutscenePrefs({ bgPregen: e.currentTarget.value as CutsceneBgPregenMode });
-                note = `Background cutscene pre-generation: ${csPrefs.bgPregen}.`;
+          {#if vidBackend !== 'none'}
+            <label class="pic-field">
+              <span>Endpoint URL</span>
+              <input type="text" bind:value={vidEndpoint} placeholder="http://127.0.0.1:8188" />
+            </label>
+            <label class="pic-field">
+              <span>Model</span>
+              <input type="text" bind:value={vidModel} placeholder="wan2.1_i2v_480p_14B_fp8_e4m3fn.safetensors" />
+            </label>
+          {/if}
+          <div class="field-action">
+            <button
+              type="button"
+              onclick={() => {
+                saveVideoConfig({ backend: vidBackend, endpoint: vidEndpoint.trim(), model: vidModel.trim() });
+                saveCutsceneMode(cutsceneMode);
+                note = `Saved Video AI (${vidBackend}) & cutscene mode (${cutsceneMode}).`;
               }}
             >
-              <option value="off">Off (On-Demand Only)</option>
-              <option value="base-model">Base-Model Backup Pack</option>
-              <option value="character-model">Character-Specific Cutscenes</option>
-              <option value="both">Both (Base first, then Character)</option>
-            </select>
-          </label>
-        </div>
-
-        <p class="muted" style="margin: 0.5rem 0 0;">
-          Cached: <strong>{csStats.baseCached} / {csStats.totalBeats}</strong> Base-Model beats ·
-          <strong>{csStats.charCached} / {csStats.totalBeats}</strong> Character-Specific beats. Background pre-generation yields automatically to live
-          AI chat.
-        </p>
-
-        {#if pregenTick >= 0 && cutscenePregenState.running}
-          <div class="progress" style="margin-top: 0.45rem;" aria-label="Cutscene pre-generation progress">
-            <span style="width: {cutscenePregenState.total ? Math.round((cutscenePregenState.done / cutscenePregenState.total) * 100) : 0}%"></span>
+              Save Video Settings
+            </button>
           </div>
-          <p class="muted" role="status" style="margin: 0.25rem 0 0;">
-            {cutscenePregenState.label} ({cutscenePregenState.done}/{cutscenePregenState.total})
-          </p>
-        {:else if cutscenePregenState.label}
-          <p class="muted" role="status" style="margin: 0.3rem 0 0;">{cutscenePregenState.label}</p>
-        {/if}
-
-        <div class="buttons">
-          <button
-            type="button"
-            disabled={!v.hasAssetSource || cutscenePregenState.running}
-            onclick={() => void runCutscenePregen(game, 'base-model')}
-          >
-            Pre-generate Base-Model Pack
-          </button>
-          <button
-            type="button"
-            class="primary"
-            disabled={!v.hasAssetSource || cutscenePregenState.running}
-            onclick={() => void runCutscenePregen(game, 'character-model')}
-          >
-            Pre-generate Character Cutscenes
-          </button>
-          {#if cutscenePregenState.running}
-            <button type="button" onclick={stopCutscenePregen}>Stop</button>
-          {/if}
-          <button
-            type="button"
-            disabled={cutscenePregenState.running}
-            onclick={() =>
-              void clearCutsceneCache().then(async () => {
-                await refreshCutsceneStats();
-                note = 'Cleared cached cutscene artwork.';
-              })}
-          >
-            Clear Cutscene Cache
-          </button>
         </div>
-      </div>
-    </section>
+
+        <div class="cs-pregen-box">
+          <h4>Cutscene Playback, Pre-generation &amp; Cache</h4>
+          <div class="form-grid">
+            <label class="pic-field">
+              <span>Default View</span>
+              <select
+                value={csPrefs.visualMode}
+                onchange={(e) => (csPrefs = saveCutscenePrefs({ visualMode: e.currentTarget.value as CutsceneVisualMode }))}
+              >
+                <option value="rig-2d">2D Rig (Steady)</option>
+                <option value="skeleton-ref">2D Skeleton (OpenPose)</option>
+                <option value="ai-auto">AI Cutscene (Auto-Fallback)</option>
+              </select>
+            </label>
+            <label class="pic-field">
+              <span>Camera Motion</span>
+              <select value={csPrefs.motion} onchange={(e) => (csPrefs = saveCutscenePrefs({ motion: e.currentTarget.value as CutsceneMotionMode }))}>
+                <option value="steady">Steady (Recommended)</option>
+                <option value="gentle">Gentle Drift (AI Images)</option>
+              </select>
+            </label>
+            <label class="pic-field">
+              <span>Preferred AI Source</span>
+              <select
+                value={csPrefs.aiSourceMode}
+                onchange={(e) => (csPrefs = saveCutscenePrefs({ aiSourceMode: e.currentTarget.value as CutsceneAiSourceMode }))}
+              >
+                <option value="character-model">Character Model (Pose-Guided)</option>
+                <option value="base-model">Base Model (Backup Pack)</option>
+              </select>
+            </label>
+            <label class="pic-field">
+              <span>Auto-render AI</span>
+              <select
+                value={csPrefs.autoRenderAi}
+                onchange={(e) => (csPrefs = saveCutscenePrefs({ autoRenderAi: e.currentTarget.value as CutsceneAutoRenderMode }))}
+              >
+                <option value="auto">Auto when connected</option>
+                <option value="on">Always</option>
+                <option value="off">Manual only</option>
+              </select>
+            </label>
+            <label class="pic-field">
+              <span>Background Pre-generation</span>
+              <select
+                value={csPrefs.bgPregen}
+                onchange={(e) => {
+                  csPrefs = saveCutscenePrefs({ bgPregen: e.currentTarget.value as CutsceneBgPregenMode });
+                  note = `Background cutscene pre-generation: ${csPrefs.bgPregen}.`;
+                }}
+              >
+                <option value="off">Off (On-Demand Only)</option>
+                <option value="base-model">Base-Model Backup Pack</option>
+                <option value="character-model">Character-Specific Cutscenes</option>
+                <option value="both">Both (Base first, then Character)</option>
+              </select>
+            </label>
+          </div>
+
+          <p class="muted" style="margin: 0.5rem 0 0;">
+            Cached: <strong>{csStats.baseCached} / {csStats.totalBeats}</strong> Base-Model beats ·
+            <strong>{csStats.charCached} / {csStats.totalBeats}</strong> Character-Specific beats. Background pre-generation yields automatically to live
+            AI chat.
+          </p>
+
+          {#if pregenTick >= 0 && cutscenePregenState.running}
+            <div class="progress" style="margin-top: 0.45rem;" aria-label="Cutscene pre-generation progress">
+              <span style="width: {cutscenePregenState.total ? Math.round((cutscenePregenState.done / cutscenePregenState.total) * 100) : 0}%"></span>
+            </div>
+            <p class="muted" role="status" style="margin: 0.25rem 0 0;">
+              {cutscenePregenState.label} ({cutscenePregenState.done}/{cutscenePregenState.total})
+            </p>
+          {:else if cutscenePregenState.label}
+            <p class="muted" role="status" style="margin: 0.3rem 0 0;">{cutscenePregenState.label}</p>
+          {/if}
+
+          <div class="buttons">
+            <button
+              type="button"
+              disabled={!v.hasAssetSource || cutscenePregenState.running}
+              onclick={() => void runCutscenePregen(game, 'base-model')}
+            >
+              Pre-generate Base-Model Pack
+            </button>
+            <button
+              type="button"
+              class="primary"
+              disabled={!v.hasAssetSource || cutscenePregenState.running}
+              onclick={() => void runCutscenePregen(game, 'character-model')}
+            >
+              Pre-generate Character Cutscenes
+            </button>
+            {#if cutscenePregenState.running}
+              <button type="button" onclick={stopCutscenePregen}>Stop</button>
+            {/if}
+            <button
+              type="button"
+              disabled={cutscenePregenState.running}
+              onclick={() =>
+                void clearCutsceneCache().then(async () => {
+                  await refreshCutsceneStats();
+                  note = 'Cleared cached cutscene artwork.';
+                })}
+            >
+              Clear Cutscene Cache
+            </button>
+          </div>
+        </div>
+      </section>
+    {/if}
   {/if}
 </div>
 
@@ -753,11 +787,75 @@
   .buttons button.primary {
     background: var(--k-accent, var(--sodium));
     border-color: var(--k-accent, var(--sodium));
-    color: #1c2029;
+    color: var(--ink-on-accent);
   }
   .buttons button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+  .macro-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .macro-tabs button {
+    min-height: 2.35rem;
+    padding: 0 0.9rem;
+    border-radius: var(--r-md);
+    background: var(--k-tile, var(--raised));
+    border: 1px solid var(--k-line, var(--line));
+    color: var(--k-ink, var(--paper));
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .macro-tabs button[aria-selected='true'] {
+    border-color: var(--k-accent, var(--sodium));
+    background: var(--k-accent, var(--sodium));
+    color: var(--ink-on-accent);
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+    gap: 0.55rem 0.75rem;
+    margin-top: 0.55rem;
+    align-items: end;
+  }
+  .pic-field {
+    display: grid;
+    gap: 0.2rem;
+    font-size: var(--t-xs);
+    color: var(--k-muted, var(--muted));
+    min-width: 0;
+  }
+  .field-action {
+    display: flex;
+    align-items: end;
+  }
+  .field-action button {
+    min-height: 2.25rem;
+    padding: 0 0.85rem;
+    border-radius: var(--r-md);
+    background: var(--k-tile, var(--raised));
+    border: 1px solid var(--k-line, var(--line));
+    color: var(--k-ink, var(--paper));
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+  }
+  .pictures :is(input[type='text'], select) {
+    max-width: 100%;
+    min-width: 0;
+    width: 100%;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: var(--r-sm);
+    background: var(--sunken);
+    border: 1px solid var(--k-line, var(--line));
+    color: var(--k-ink, var(--paper));
+    font: inherit;
+    font-size: var(--t-sm);
   }
   .style-field {
     display: grid;
@@ -800,10 +898,15 @@
     flex-wrap: wrap;
     gap: 0.35rem;
   }
+  .tabs.sub-tabs button {
+    min-height: 2rem;
+    padding: 0 0.7rem;
+    border-radius: var(--r-pill);
+  }
   .tabs button[aria-selected='true'] {
     border-color: var(--k-accent, var(--sodium));
     background: var(--k-accent, var(--sodium));
-    color: #1c2029;
+    color: var(--ink-on-accent);
   }
   .grid {
     list-style: none;
@@ -847,7 +950,7 @@
     font-weight: 700;
     padding: 1px 5px;
     border-radius: 999px;
-    background: rgba(16, 20, 29, 0.72);
+    background: var(--scrim);
     color: var(--sodium);
   }
   .badge-tag:empty {
@@ -860,8 +963,8 @@
     bottom: 0;
     font-size: 11px;
     padding: 2px 5px;
-    background: rgb(0 0 0 / 0.65);
-    color: #fff;
+    background: rgb(0 0 0 / 0.68);
+    color: var(--paper);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -892,7 +995,7 @@
     gap: 0.5rem;
   }
   .bad {
-    color: var(--bad, #e07a6a);
+    color: var(--bad);
   }
   .muted {
     color: var(--k-muted, var(--muted));
