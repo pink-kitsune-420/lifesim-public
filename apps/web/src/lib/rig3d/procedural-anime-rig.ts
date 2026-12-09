@@ -4,6 +4,7 @@ import {
   mixHex,
   resolveArtStyle,
   resolvePhysique,
+  rigFeatureFlags,
   type HairBackId,
   type HairBangsId,
   type HairTextureId,
@@ -15,23 +16,24 @@ import type { ArtStyleRender } from '@lifesim/images';
 import { createOutlineMesh } from './anime-toon-material';
 import { buildUniversalSkinTextures } from './face-texture-painter';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
+import { createOralAnatomyRig, type OralAnimationInput, type OralFrameResult } from './oral-anatomy';
 import type { HumanoidJointKey, JointWorldMap, Rig3DInstance } from './rig3d-types';
 import { resolveStyleProfile } from './style-profile';
 import {
   applyLiveFaceExpressions,
   buildFittedGarmentGeometry,
+  buildHeadGeometry,
   buildSubmeshGeometry,
   evaluateUniversalHuman,
+  type EvaluatedUniversalHuman,
   GARMENT_BITS,
 } from './universal-human-data';
 import {
   createClothingMaterial,
-  createDentalArchMaterial,
   createEyelashMaterial,
   createFeatheredHairStrandMaterial,
   createPbrEyeMaterial,
   createSkinnedOutlineMaterial,
-  createTongueMaterial,
   createUniversalHairMaterial,
   createUniversalSkinMaterial,
   type ClothingFabricKind,
@@ -41,28 +43,36 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-function resolveExpressionWeights(expr: string, blinkAmt: number): Record<string, number> {
+function resolveExpressionWeights(expr: string, blinkAmt: number, baselineFatigue = 0): Record<string, number> {
   const w: Record<string, number> = {
-    expr_blink_l: blinkAmt,
-    expr_blink_r: blinkAmt,
+    expr_blink_l: clamp(blinkAmt + baselineFatigue, 0, 1),
+    expr_blink_r: clamp(blinkAmt + baselineFatigue, 0, 1),
     expr_wide_eyes: 0,
+    expr_eye_squint: 0,
     expr_smile: 0,
     expr_mouth_open: 0,
+    expr_mouth_wide: 0,
+    expr_mouth_stretch: 0,
     expr_frown: 0,
     expr_pout: 0,
     expr_brows_up: 0,
     expr_brows_furrow: 0,
+    expr_nostril_flare: 0,
+    expr_neck_strain: 0,
   };
   switch (expr) {
     case 'happy':
     case 'excited':
       w.expr_smile = 0.68;
+      w.expr_eye_squint = expr === 'excited' ? 0.42 : 0.3;
       w.expr_mouth_open = expr === 'excited' ? 0.34 : 0.18;
+      w.expr_mouth_stretch = expr === 'excited' ? 0.24 : 0.1;
       w.expr_brows_up = 0.26;
       break;
     case 'warm':
-      w.expr_smile = 0.38;
-      w.expr_mouth_open = 0.0; // warm natural closed-lip smile (never exposes floating teeth)
+      w.expr_smile = 0.22;
+      w.expr_eye_squint = 0.18;
+      w.expr_mouth_open = 0.0;
       w.expr_brows_up = 0.1;
       break;
     case 'smirk':
@@ -73,23 +83,28 @@ function resolveExpressionWeights(expr: string, blinkAmt: number): Record<string
     case 'surprised':
       w.expr_wide_eyes = 0.72;
       w.expr_brows_up = 0.78;
-      w.expr_mouth_open = 0.46;
+      w.expr_mouth_open = 0.48;
+      w.expr_mouth_wide = 0.46;
+      w.expr_nostril_flare = 0.32;
       break;
     case 'angry':
     case 'strained':
       w.expr_brows_furrow = expr === 'angry' ? 0.8 : 0.5;
-      w.expr_frown = 0.42;
+      w.expr_frown = expr === 'angry' ? 0.38 : 0.24;
+      w.expr_eye_squint = 0.25;
+      w.expr_nostril_flare = 0.25;
       break;
     case 'sad':
     case 'tired':
       w.expr_frown = 0.52;
       w.expr_brows_up = 0.18;
-      w.expr_blink_l = Math.max(blinkAmt, expr === 'tired' ? 0.34 : 0.14);
-      w.expr_blink_r = w.expr_blink_l;
+      w.expr_blink_l = Math.max(w.expr_blink_l!, expr === 'tired' ? 0.34 : 0.14);
+      w.expr_blink_r = w.expr_blink_l!;
       break;
     case 'wink':
       w.expr_blink_r = 0.92;
       w.expr_smile = 0.52;
+      w.expr_eye_squint = 0.22;
       break;
     case 'blush':
     case 'shy':
@@ -101,6 +116,7 @@ function resolveExpressionWeights(expr: string, blinkAmt: number): Record<string
       break;
     case 'focused':
       w.expr_brows_furrow = 0.26;
+      w.expr_eye_squint = 0.14;
       break;
     default:
       w.expr_smile = 0.08;
@@ -122,21 +138,6 @@ function buildSmoothEyeballGeometry(radius: number): THREE.BufferGeometry {
     uv.setXY(i, 0.5 + x / (2 * r), 0.5 + y / (2 * r));
   }
   uv.needsUpdate = true;
-  return geo;
-}
-
-function buildHeadLocalGeometry(pos: Float32Array, uv: Float32Array, tris: Uint16Array, headJoint: THREE.Vector3): THREE.BufferGeometry {
-  const localPos = new Float32Array(pos.length);
-  for (let i = 0; i < pos.length; i += 3) {
-    localPos[i] = pos[i]! - headJoint.x;
-    localPos[i + 1] = pos[i + 1]! - headJoint.y;
-    localPos[i + 2] = pos[i + 2]! - headJoint.z;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(localPos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
-  geo.setIndex(new THREE.BufferAttribute(new Uint16Array(tris), 1));
-  geo.computeVertexNormals();
   return geo;
 }
 
@@ -178,7 +179,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // Optional crisp ink outline for soft-anime-cel / anime / illustrated themes (never muddy in realism/painterly)
   const outlineWeight = profile.outlineWeight;
   const outlineColor = render.lineColor || '#231928';
-  const skinnedOutlineMat = outlineWeight > 0.2 ? trackMat(createSkinnedOutlineMaterial(outlineColor, 0.0012 + outlineWeight * 0.0014)) : null;
+  const outlineThick = 0.0012 + outlineWeight * 0.0014;
+  const skinnedOutlineMat = outlineWeight > 0.2 ? trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, false)) : null;
+  const headOutlineMat = outlineWeight > 0.2 ? trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, true)) : null;
 
   const addTrackedMesh = (mesh: THREE.Mesh, withOutline = false): THREE.Mesh => {
     if (withOutline && outlineWeight > 0.2 && !(mesh instanceof THREE.SkinnedMesh)) {
@@ -243,9 +246,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const skinTexPack = buildUniversalSkinTextures({ pal, ramps, render, exprOverride: pal.expression ?? 'calm' }, asset.landmarks, profile);
   trackTex(skinTexPack.albedoMap);
   trackTex(skinTexPack.roughnessMap);
-  const skinMat = trackMat(createUniversalSkinMaterial(skinTexPack.albedoMap, skinTexPack.roughnessMap, ramps, render, profile));
+  trackTex(skinTexPack.bumpMap);
+  const skinMat = trackMat(createUniversalSkinMaterial(skinTexPack.albedoMap, skinTexPack.roughnessMap, ramps, render, profile, skinTexPack.bumpMap));
 
-  const eyePack = createPbrEyeMaterial(ramps, render, profile);
+  const pupilScale = 0.92 + clamp(pal.arousalDilate ?? 0.25, 0, 1) * 0.24;
+  const eyePack = createPbrEyeMaterial(ramps, render, profile, pupilScale);
   trackMat(eyePack.material);
   trackTex(eyePack.map);
 
@@ -265,17 +270,28 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   trackMat(hairAccentPack.material);
   trackTex(hairAccentPack.map);
 
-  const dentalPack = createDentalArchMaterial();
-  trackMat(dentalPack.material);
-  trackTex(dentalPack.map);
-
-  const tonguePack = createTongueMaterial();
-  trackMat(tonguePack.material);
-  trackTex(tonguePack.map);
+  const mouthCavityMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#ffffff'),
+      emissive: new THREE.Color('#22060c'),
+      emissiveIntensity: 0.26,
+      roughness: 0.34,
+      metalness: 0.0,
+      envMapIntensity: 0.2,
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    }),
+  );
 
   const attachSkinnedOutline = (name: string, geo: THREE.BufferGeometry) => {
     if (!skinnedOutlineMat) return;
-    const ol = new THREE.SkinnedMesh(geo, skinnedOutlineMat);
+    let material: THREE.Material | THREE.Material[] = skinnedOutlineMat;
+    if (name === 'head_skin' && headOutlineMat) {
+      const cavityOutlineMat = trackMat(headOutlineMat.clone());
+      cavityOutlineMat.visible = false;
+      material = [headOutlineMat, cavityOutlineMat];
+    }
+    const ol = new THREE.SkinnedMesh(geo, material);
     ol.name = `${name}_outline`;
     ol.userData.isOutline = true;
     ol.frustumCulled = false;
@@ -284,8 +300,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
 
   // 3. Core Skinned Body Meshes (head_skin + torso_skin + eyelashes)
-  const headGeo = trackGeo(buildSubmeshGeometry(asset.headSrc, asset.headUv, asset.headTris, ev));
-  const headMesh = new THREE.SkinnedMesh(headGeo, skinMat);
+  const headGeo = trackGeo(buildHeadGeometry(ev));
+  const headMesh = new THREE.SkinnedMesh(headGeo, [skinMat, mouthCavityMat]);
   headMesh.name = 'head_skin';
   headMesh.frustumCulled = false;
   headMesh.bind(skeleton);
@@ -336,17 +352,41 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   rEyeMesh.scale.setScalar(ev.eyeScale);
   facialGroup.add(lEyeMesh, rEyeMesh);
 
-  const teethGeo = trackGeo(buildHeadLocalGeometry(ev.teethPos, asset.teeth.uv, asset.teeth.tris, headJoint));
-  const teethMesh = new THREE.Mesh(teethGeo, dentalPack.material);
-  teethMesh.name = 'teeth';
-  teethMesh.position.z = -0.002;
-  facialGroup.add(teethMesh);
+  const oralRig = createOralAnatomyRig({ ev, headJoint, pal, ramps, render, profile });
+  facialGroup.add(oralRig.group);
 
-  const tongueGeo = trackGeo(buildHeadLocalGeometry(ev.tonguePos, asset.tongue.uv, asset.tongue.tris, headJoint));
-  const tongueMesh = new THREE.Mesh(tongueGeo, tonguePack.material);
-  tongueMesh.name = 'tongue';
-  tongueMesh.position.z = -0.0015;
-  facialGroup.add(tongueMesh);
+  // 4a. Optional 3D Earrings anchored directly to MakeHuman earlobe landmarks
+  const earringKind = rigFeatureFlags(pal).earrings;
+  if (earringKind !== 'none') {
+    const earGroup = new THREE.Group();
+    earGroup.name = 'earrings_group';
+    const goldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#ebc366'),
+        metalness: 0.88,
+        roughness: 0.22,
+        envMapIntensity: 0.8,
+      }),
+    );
+    const lobes = [ev.oralLandmarks.earLobeL.clone().sub(headJoint), ev.oralLandmarks.earLobeR.clone().sub(headJoint)];
+    for (let sIdx = 0; sIdx < lobes.length; sIdx++) {
+      const lp = lobes[sIdx]!;
+      const side = sIdx === 0 ? 1 : -1;
+      if (earringKind === 'hoops') {
+        const hoopGeo = trackGeo(new THREE.TorusGeometry(0.0072, 0.0011, 10, 22));
+        const hoop = new THREE.Mesh(hoopGeo, goldMat);
+        hoop.rotation.y = Math.PI * 0.5;
+        hoop.position.set(lp.x + side * 0.0012, lp.y - 0.0055, lp.z);
+        earGroup.add(hoop);
+      } else {
+        const studGeo = trackGeo(new THREE.SphereGeometry(0.0022, 12, 10));
+        const stud = new THREE.Mesh(studGeo, goldMat);
+        stud.position.set(lp.x + side * 0.0015, lp.y + 0.001, lp.z + 0.001);
+        earGroup.add(stud);
+      }
+    }
+    facialGroup.add(earGroup);
+  }
 
   // Compute head-bone-local skull bounds & surface samples for collision-free hair fitting
   let minHx = Infinity,
@@ -619,23 +659,36 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   }
 
-  // 6. Live Facial Expression, Oral Jaw Tracking & Blink Controller
+  // 6. Live Facial Expression, Oral/Throat/Tongue Animation & Blink Controller
   let activeExpr: string = pal.expression ?? 'calm';
-  let lastBlinkQuant = -1;
-  let lastExprKey = '';
+  const baselineFatigue = pal.energyPct !== undefined && pal.energyPct < 35 ? clamp((35 - pal.energyPct) / 140, 0, 0.2) : 0;
+  let lastStateSig = '';
 
-  const syncExpressions = (blinkAmt: number) => {
+  const syncExpressions = (blinkAmt: number, dtSeconds = 0, elapsedSeconds = 0) => {
     const qBlink = Math.round(blinkAmt * 20) / 20;
-    if (qBlink === lastBlinkQuant && activeExpr === lastExprKey) return;
-    lastBlinkQuant = qBlink;
-    lastExprKey = activeExpr;
-    const weights = resolveExpressionWeights(activeExpr, qBlink);
-    applyLiveFaceExpressions(ev, headGeo, lashGeo, weights, teethGeo, tongueGeo, headJoint);
-    const mouthOpened = (weights.expr_mouth_open ?? 0) > 0.08;
-    teethMesh.visible = mouthOpened;
-    tongueMesh.visible = (weights.expr_mouth_open ?? 0) > 0.2;
+    const baseWeights = resolveExpressionWeights(activeExpr, qBlink, baselineFatigue);
+    const oralRes: OralFrameResult = oralRig.update(dtSeconds, elapsedSeconds, {
+      baseJawOpen: baseWeights.expr_mouth_open ?? 0,
+      expression: activeExpr,
+      exertionPct: pal.exertionPct ?? 15,
+      hydrationPct: pal.hydrationPct ?? 78,
+      speaking: !!pal.speaking,
+    });
+
+    baseWeights.expr_mouth_open = clamp(oralRes.effectiveJawOpen, 0, 1);
+    baseWeights.expr_mouth_wide = Math.max(baseWeights.expr_mouth_wide ?? 0, clamp((oralRes.effectiveJawOpen - 0.32) / 0.68, 0, 0.85));
+    baseWeights.expr_nostril_flare = Math.max(baseWeights.expr_nostril_flare ?? 0, oralRes.nostrilFlare);
+    baseWeights.expr_neck_strain = Math.max(baseWeights.expr_neck_strain ?? 0, oralRes.neckStrain);
+
+    const qJaw = Math.round(baseWeights.expr_mouth_open * 40);
+    const qHyoid = Math.round(oralRes.hyoidLift * 20);
+    const qFlare = Math.round((baseWeights.expr_nostril_flare ?? 0) * 20);
+    const sig = `${activeExpr}|${qBlink}|${qJaw}|${qHyoid}|${qFlare}`;
+    if (sig === lastStateSig) return;
+    lastStateSig = sig;
+    applyLiveFaceExpressions(ev, headGeo, lashGeo, baseWeights, undefined, undefined, headJoint, oralRes.hyoidLift);
   };
-  syncExpressions(0);
+  syncExpressions(0, 0, 0);
 
   // 7. A-Pose-Aware Skeleton Pose Retargeting
   const tmpParentQ = new THREE.Quaternion();
@@ -698,15 +751,17 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
 
   const baseChestScaleY = 1.0;
-  const update = (_dtSeconds: number, elapsedSeconds: number) => {
-    const breath = Math.sin(elapsedSeconds * 1.75) * 0.012;
+  const update = (dtSeconds: number, elapsedSeconds: number) => {
+    const breath = Math.sin(elapsedSeconds * 1.75) * (0.012 + clamp((pal.exertionPct ?? 15) / 100, 0, 1) * 0.008);
     bones[2]!.scale.set(1 + breath * 0.4, baseChestScaleY, 1 + breath * 0.5);
     bones[5]!.position.y = restWorldPositions[5]!.y - restWorldPositions[2]!.y + breath * 0.25;
     bones[9]!.position.y = restWorldPositions[9]!.y - restWorldPositions[2]!.y + breath * 0.25;
 
-    const blinkCycle = elapsedSeconds % 4.1;
-    const blinkAmt = blinkCycle > 3.94 ? Math.sin(((blinkCycle - 3.94) / 0.16) * Math.PI) : 0;
-    syncExpressions(blinkAmt);
+    const blinkPeriod = baselineFatigue > 0.08 ? 3.2 : 4.1;
+    const blinkDur = baselineFatigue > 0.08 ? 0.22 : 0.16;
+    const blinkCycle = elapsedSeconds % blinkPeriod;
+    const blinkAmt = blinkCycle > blinkPeriod - blinkDur ? Math.sin(((blinkCycle - (blinkPeriod - blinkDur)) / blinkDur) * Math.PI) : 0;
+    syncExpressions(blinkAmt, dtSeconds, elapsedSeconds);
 
     const saccadeX = Math.sin(elapsedSeconds * 0.7) * 0.012 + Math.sin(elapsedSeconds * 2.1) * 0.005;
     const saccadeY = Math.cos(elapsedSeconds * 0.55) * 0.008;
@@ -764,11 +819,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const setExpression = (expr: string) => {
     activeExpr = expr;
-    syncExpressions(0);
+    lastStateSig = '';
+    syncExpressions(0, 0, 0);
     if (lastPose) applyPose(lastPose);
   };
 
+  const setOralState = (state: Partial<OralAnimationInput>) => {
+    oralRig.setOralState(state);
+    lastStateSig = '';
+    syncExpressions(0, 0.05, 0);
+  };
+
+  const getOralDebugMetrics = () => oralRig.getDebugMetrics();
+
   const dispose = () => {
+    oralRig.dispose();
     for (const g of geometries) g.dispose();
     for (const m of materials) m.dispose();
     for (const t of textures) t.dispose();
@@ -779,6 +844,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     root,
     applyPose,
     setExpression,
+    setOralState,
+    getOralDebugMetrics,
     update,
     getJointWorldPositions,
     getBoundingMetrics,

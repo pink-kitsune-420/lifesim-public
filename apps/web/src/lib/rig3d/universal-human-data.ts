@@ -37,6 +37,14 @@ interface RawHumanJson {
     radius: number;
   };
   landmarks: UniversalSkinLandmarks;
+  oralLandmarks?: {
+    oralRear: { center: [number, number, number]; rx: number; ry: number };
+    tmjPivot: [number, number, number];
+    palateApex: [number, number, number];
+    neckLumen: { yTop: number; yBot: number; zCenter: number; maxSafeRx: number; maxSafeRz: number };
+    earLobeL: [number, number, number];
+    earLobeR: [number, number, number];
+  };
   body: {
     pos: string;
     skinIdx: string;
@@ -49,7 +57,7 @@ interface RawHumanJson {
   extras: {
     eyeL: { pos: string; norm: string; uv: string; tris: string; radius: number };
     eyeR: { pos: string; norm: string; uv: string; tris: string; radius: number };
-    eyelashes: { pos: string; uv: string; tris: string; skinIdx: string; skinW: string };
+    eyelashes: { pos: string; uv: string; tris: string; skinIdx: string; skinW: string; isUpper?: string };
     teeth: { pos: string; uv: string; tris: string; isLower: string };
     tongue: { pos: string; uv: string; tris: string };
     skirt: { pos: string; uv: string; tris: string; skinIdx: string; skinW: string };
@@ -81,6 +89,14 @@ export interface DecodedHumanAsset {
   eyeCenterR: [number, number, number];
   eyeRadius: number;
   landmarks: UniversalSkinLandmarks;
+  oralLandmarks: {
+    oralRear: { center: [number, number, number]; rx: number; ry: number };
+    tmjPivot: [number, number, number];
+    palateApex: [number, number, number];
+    neckLumen: { yTop: number; yBot: number; zCenter: number; maxSafeRx: number; maxSafeRz: number };
+    earLobeL: [number, number, number];
+    earLobeR: [number, number, number];
+  };
   bodyPos: Int16Array;
   bodySkinIdx: Uint8Array;
   bodySkinW: Uint8Array;
@@ -95,7 +111,7 @@ export interface DecodedHumanAsset {
   garmentMask: Uint8Array;
   eyeL: { pos: Float32Array; norm: Float32Array; uv: Float32Array; tris: Uint16Array; radius: number };
   eyeR: { pos: Float32Array; norm: Float32Array; uv: Float32Array; tris: Uint16Array; radius: number };
-  eyelashes: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; skinIdx: Uint8Array; skinW: Uint8Array };
+  eyelashes: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; skinIdx: Uint8Array; skinW: Uint8Array; isUpper: Uint8Array };
   teeth: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; isLower: Uint8Array };
   tongue: { pos: Int16Array; uv: Float32Array; tris: Uint16Array };
   skirt: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; skinIdx: Uint8Array; skinW: Uint8Array };
@@ -164,6 +180,14 @@ export function getUniversalHumanAsset(): DecodedHumanAsset {
     eyeCenterR: raw.eyeCenters.r,
     eyeRadius: raw.eyeCenters.radius,
     landmarks: raw.landmarks,
+    oralLandmarks: raw.oralLandmarks ?? {
+      oralRear: { center: [0, 1.501, 0.054], rx: 0.023, ry: 0.031 },
+      tmjPivot: [0, 1.522, 0.076],
+      palateApex: [0, 1.511, 0.115],
+      neckLumen: { yTop: 1.466, yBot: 1.386, zCenter: 0.072, maxSafeRx: 0.042, maxSafeRz: 0.038 },
+      earLobeL: [0.071, 1.506, 0.049],
+      earLobeR: [-0.071, 1.506, 0.049],
+    },
     bodyPos: toInt16(raw.body.pos),
     bodySkinIdx: decodeBytes(raw.body.skinIdx),
     bodySkinW: decodeBytes(raw.body.skinW),
@@ -196,6 +220,7 @@ export function getUniversalHumanAsset(): DecodedHumanAsset {
       tris: toUint16(raw.extras.eyelashes.tris),
       skinIdx: decodeBytes(raw.extras.eyelashes.skinIdx),
       skinW: decodeBytes(raw.extras.eyelashes.skinW),
+      isUpper: raw.extras.eyelashes.isUpper ? decodeBytes(raw.extras.eyelashes.isUpper) : new Uint8Array(raw.extras.eyelashes.uv.length).fill(1),
     },
     teeth: {
       pos: toInt16(raw.extras.teeth.pos),
@@ -235,6 +260,16 @@ export interface EvaluatedUniversalHuman {
   joints: Float32Array;
   eyeCenterL: THREE.Vector3;
   eyeCenterR: THREE.Vector3;
+  oralLandmarks: {
+    oralRearCenter: THREE.Vector3;
+    oralRearRx: number;
+    oralRearRy: number;
+    tmjPivot: THREE.Vector3;
+    palateApex: THREE.Vector3;
+    neckLumen: { yTop: number; yBot: number; zCenter: number; maxSafeRx: number; maxSafeRz: number };
+    earLobeL: THREE.Vector3;
+    earLobeR: THREE.Vector3;
+  };
   eyeScale: number;
   scaleXZ: number;
   scaleY: number;
@@ -487,6 +522,25 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   eyeCenterL.y += yShift;
   eyeCenterR.y += yShift;
 
+  const xformOralPt = (pt: [number, number, number]) => new THREE.Vector3(pt[0] * eyeHeadXz, pt[1] * scaleY + yShift, pt[2] * eyeHeadXz);
+  const ol = asset.oralLandmarks;
+  const oralLandmarks = {
+    oralRearCenter: xformOralPt(ol.oralRear.center),
+    oralRearRx: ol.oralRear.rx * eyeHeadXz,
+    oralRearRy: ol.oralRear.ry * scaleY,
+    tmjPivot: xformOralPt(ol.tmjPivot),
+    palateApex: xformOralPt(ol.palateApex),
+    neckLumen: {
+      yTop: ol.neckLumen.yTop * scaleY + yShift,
+      yBot: ol.neckLumen.yBot * scaleY + yShift,
+      zCenter: ol.neckLumen.zCenter * eyeHeadXz,
+      maxSafeRx: ol.neckLumen.maxSafeRx * eyeHeadXz,
+      maxSafeRz: ol.neckLumen.maxSafeRz * eyeHeadXz,
+    },
+    earLobeL: xformOralPt(ol.earLobeL),
+    earLobeR: xformOralPt(ol.earLobeR),
+  };
+
   const bodyNormals = new Float32Array(bodyPos.length);
   computeSmoothNormals(bodyPos, asset.allTris, bodyNormals);
 
@@ -501,6 +555,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     joints,
     eyeCenterL,
     eyeCenterR,
+    oralLandmarks,
     eyeScale: clamp(eyeScale * scaleY * 0.3 + eyeScale * 0.7, 0.78, 1.35),
     scaleXZ,
     scaleY,
@@ -547,6 +602,75 @@ export function buildSubmeshGeometry(src: Uint16Array, uv: Float32Array, tris: U
   return geo;
 }
 
+export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeometry {
+  const { asset } = ev;
+  const geo = buildSubmeshGeometry(asset.headSrc, asset.headUv, asset.headTris, ev);
+  const skinTris: number[] = [];
+  const oralTris: number[] = [];
+  for (let ti = 0; ti < asset.headTris.length; ti += 3) {
+    const a = asset.headTris[ti]!;
+    const b = asset.headTris[ti + 1]!;
+    const c = asset.headTris[ti + 2]!;
+    const isOral = Math.abs(asset.headUv[a * 2]! - 0.08) < 0.001 && Math.abs(asset.headUv[a * 2 + 1]! - 0.518) < 0.001;
+    (isOral ? oralTris : skinTris).push(a, b, c);
+  }
+  const orderedTris = new Uint16Array(asset.headTris.length);
+  orderedTris.set(skinTris);
+  orderedTris.set(oralTris, skinTris.length);
+  geo.setIndex(new THREE.BufferAttribute(orderedTris, 1));
+
+  const positions = geo.getAttribute('position');
+  let minOralZ = Infinity;
+  let maxOralZ = -Infinity;
+  for (const i of new Set(oralTris)) {
+    const z = positions.getZ(i);
+    minOralZ = Math.min(minOralZ, z);
+    maxOralZ = Math.max(maxOralZ, z);
+  }
+  const colors = new Uint8Array(asset.headSrc.length * 3).fill(255);
+  const front = new THREE.Color('#b7676d');
+  const middle = new THREE.Color('#7e3541');
+  const back = new THREE.Color('#3d111c');
+  const tissue = new THREE.Color();
+  for (const i of new Set(oralTris)) {
+    const depth = THREE.MathUtils.clamp((maxOralZ - positions.getZ(i)) / Math.max(0.001, maxOralZ - minOralZ), 0, 1);
+    if (depth < 0.55) tissue.copy(front).lerp(middle, depth / 0.55);
+    else tissue.copy(middle).lerp(back, (depth - 0.55) / 0.45);
+    colors[i * 3] = Math.round(tissue.r * 255);
+    colors[i * 3 + 1] = Math.round(tissue.g * 255);
+    colors[i * 3 + 2] = Math.round(tissue.b * 255);
+  }
+  geo.setAttribute('color', new THREE.Uint8BufferAttribute(colors, 3, true));
+
+  // Mask out inverted-hull ink outlines on oral interior & anterior inner-face features (lips, nostrils, lids)
+  const oralSet = new Set(oralTris);
+  const outlineMask = new Float32Array(asset.headSrc.length);
+  const headXz = 1 + (ev.scaleXZ - 1) * 0.35;
+  const frontZ = ev.eyeCenterL.z - 0.022 * headXz;
+  const lowY = ev.oralLandmarks.palateApex.y - 0.036 * ev.scaleY;
+  const highY = ev.eyeCenterL.y + 0.026 * ev.scaleY;
+  const maxInnerX = 0.048 * headXz;
+  for (let i = 0; i < asset.headSrc.length; i++) {
+    if (oralSet.has(i)) {
+      outlineMask[i] = 0;
+      continue;
+    }
+    const lx = positions.getX(i);
+    const ly = positions.getY(i);
+    const lz = positions.getZ(i);
+    const inFront = THREE.MathUtils.smoothstep(lz, frontZ - 0.008, frontZ + 0.006);
+    const inX = 1 - THREE.MathUtils.smoothstep(Math.abs(lx), maxInnerX * 0.72, maxInnerX * 1.15);
+    const inYLo = THREE.MathUtils.smoothstep(ly, lowY - 0.01, lowY + 0.004);
+    const inYHi = 1 - THREE.MathUtils.smoothstep(ly, highY - 0.004, highY + 0.012);
+    outlineMask[i] = 1 - clamp(inFront * inX * inYLo * inYHi, 0, 1);
+  }
+  geo.setAttribute('aOutlineMask', new THREE.BufferAttribute(outlineMask, 1));
+
+  geo.addGroup(0, skinTris.length, 0);
+  geo.addGroup(skinTris.length, oralTris.length, 1);
+  return geo;
+}
+
 /** Sync live expression + blink deltas onto head_skin, eyelashes, teeth (lower arch jaw tracking), and tongue. */
 export function applyLiveFaceExpressions(
   ev: EvaluatedUniversalHuman,
@@ -556,6 +680,7 @@ export function applyLiveFaceExpressions(
   teethGeo?: THREE.BufferGeometry,
   tongueGeo?: THREE.BufferGeometry,
   headJoint?: THREE.Vector3,
+  hyoidLift = 0,
 ): void {
   const { asset, bodyPos, bodyNormals, lashPos, teethPos, tonguePos, scaleY, scaleXZ } = ev;
   const invQ = 1 / asset.meta.posQuant;
@@ -611,7 +736,7 @@ export function applyLiveFaceExpressions(
       break;
     }
   }
-  if (!hasExpr) {
+  if (!hasExpr && hyoidLift <= 0.005) {
     hPos.needsUpdate = true;
     hNorm.needsUpdate = true;
     lPos.needsUpdate = true;
@@ -664,6 +789,23 @@ export function applyLiveFaceExpressions(
         tgPosArr[ti * 3]! += t.tongueD[i * 3]! * sx;
         tgPosArr[ti * 3 + 1]! += t.tongueD[i * 3 + 1]! * sy;
         tgPosArr[ti * 3 + 2]! += t.tongueD[i * 3 + 2]! * sz;
+      }
+    }
+  }
+
+  if (hyoidLift > 0.005) {
+    const nl = ev.oralLandmarks.neckLumen;
+    const hLift = clamp(hyoidLift, 0, 1);
+    for (let i = 0; i < src.length; i++) {
+      const py = hPosArr[i * 3 + 1]!;
+      const px = hPosArr[i * 3]!;
+      const pz = hPosArr[i * 3 + 2]!;
+      if (py >= nl.yBot + 0.01 && py <= nl.yTop + 0.012 && Math.abs(px) < 0.032 * headXz && pz > nl.zCenter) {
+        const wy = Math.sin(((py - nl.yBot) / Math.max(0.02, nl.yTop - nl.yBot + 0.012)) * Math.PI);
+        const wx = 1 - THREE.MathUtils.smoothstep(Math.abs(px), 0.012 * headXz, 0.032 * headXz);
+        const w = clamp(wy * wx, 0, 1) * hLift;
+        hPosArr[i * 3 + 1] = py + w * 0.0018 * scaleY;
+        hPosArr[i * 3 + 2] = pz + w * 0.0014 * headXz;
       }
     }
   }

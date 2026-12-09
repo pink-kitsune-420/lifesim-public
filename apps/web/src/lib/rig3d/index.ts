@@ -12,3 +12,5 @@ export * from './hair-builder';
 export * from './procedural-anime-rig';
 export * from './vrm-loader';
 export * from './multipass-ai-renderer';
+
+export type { OralAnimationInput, OralAnimationMode, OralDebugMetrics } from './oral-anatomy';

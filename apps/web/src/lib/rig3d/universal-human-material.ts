@@ -54,11 +54,21 @@ export function createUniversalSkinMaterial(
   ramps: CharacterRamps,
   render: ArtStyleRender,
   profile: RigStyleProfile,
+  bumpMap?: THREE.Texture,
 ): THREE.MeshStandardMaterial {
   const lighting = resolveStudioLighting(render);
+  const bumpScale =
+    profile.theme === 'editorial-realism'
+      ? 0.0014
+      : profile.theme === 'semi-realistic-illustrated'
+        ? 0.0008
+        : profile.theme === 'painterly-cozy'
+          ? 0.0006
+          : 0.00025;
   const mat = new THREE.MeshStandardMaterial({
     map: skinMap,
     roughnessMap,
+    ...(bumpMap ? { bumpMap, bumpScale } : {}),
     roughness: 1.0,
     metalness: 0.0,
     envMapIntensity: lighting.envIntensity,
@@ -115,9 +125,9 @@ export function createUniversalSkinMaterial(
         if (uCelMix > 0.02) {
           // Crisp two-tone cel ramp for anime/cel vs softer 2.5D illustrated blend
           float sharpness = mix(0.14, 0.025, uCelMix);
-          float celStep = smoothstep(0.32 - sharpness, 0.32 + sharpness, lum);
-          vec3 coolShadow = mix(gl_FragColor.rgb * 0.80, uShadowColor * 1.18, 0.38);
-          vec3 litBand = gl_FragColor.rgb * mix(1.04, 1.10, uCelMix);
+          float celStep = smoothstep(0.28 - sharpness, 0.28 + sharpness, lum);
+          vec3 coolShadow = mix(gl_FragColor.rgb * 0.74, uShadowColor * 1.05, 0.42);
+          vec3 litBand = gl_FragColor.rgb * mix(0.98, 1.02, uCelMix);
           vec3 celCol = mix(coolShadow, litBand, celStep);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, uCelMix * 0.86);
         }
@@ -138,6 +148,7 @@ export function paintUniversalEyeCanvas(
   ramps: CharacterRamps,
   render: ArtStyleRender,
   profile: RigStyleProfile,
+  pupilScale = 1.0,
 ): HTMLCanvasElement {
   const S = 512;
   canvas.width = S;
@@ -180,7 +191,7 @@ export function paintUniversalEyeCanvas(
   }
 
   const irisR = maxR * clamp(profile.irisRadiusRatio, 0.36, 0.58);
-  const pupilR = irisR * lerp(0.35, 0.42, profile.stylization);
+  const pupilR = irisR * lerp(0.34, 0.42, profile.stylization) * clamp(pupilScale, 0.85, 1.24);
 
   // 2. Layered Iris
   ctx.save();
@@ -271,10 +282,11 @@ export function createPbrEyeMaterial(
   ramps: CharacterRamps,
   render: ArtStyleRender,
   profile: RigStyleProfile,
+  pupilScale = 1.0,
 ): { material: THREE.MeshPhysicalMaterial; map: THREE.Texture } {
   const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.iris.mid, (ctx) => {
-    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile);
+    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile, pupilScale);
   });
   const material = new THREE.MeshPhysicalMaterial({
     map,
@@ -299,23 +311,24 @@ export function createEyelashMaterial(lashHex: string, render: ArtStyleRender): 
     ctx.fillStyle = band;
     ctx.fillRect(0, H * 0.65, W, H * 0.35);
 
-    const wisps = 44;
+    const wisps = 76;
     for (let i = 0; i < wisps; i++) {
       const t = i / (wisps - 1);
       const x0 = 6 + t * (W - 12);
-      const hFrac = 0.45 + 0.42 * Math.sin(t * Math.PI) + (t > 0.55 ? 0.12 : 0);
-      const yTip = H * (1 - clamp(hFrac * (0.68 + render.lashes * 0.36), 0.25, 0.95));
-      const curveX = x0 + (t - 0.35) * 14;
+      const env = Math.sin(t * Math.PI);
+      const hFrac = 0.24 + 0.54 * env + (t > 0.52 && t < 0.9 ? 0.1 * env : 0);
+      const yTip = H * (1 - clamp(hFrac * (0.58 + render.lashes * 0.34), 0.2, 0.9));
+      const curveX = x0 + (t - 0.42) * 10;
       const g = ctx.createLinearGradient(x0, H, curveX, yTip);
       g.addColorStop(0, rootCol);
-      g.addColorStop(0.7, rootCol);
+      g.addColorStop(0.5, rootCol);
       g.addColorStop(1, 'rgba(20, 15, 18, 0)');
       ctx.strokeStyle = g;
-      ctx.lineWidth = lerp(2.6, 1.4, render.lashes < 0.4 ? 0.5 : 0);
+      ctx.lineWidth = lerp(1.7, 1.05, render.lashes < 0.4 ? 0.5 : 0);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(x0, H);
-      ctx.quadraticCurveTo(x0 + (t - 0.4) * 5, (H + yTip) * 0.55, curveX, yTip);
+      ctx.quadraticCurveTo(x0 + (t - 0.45) * 4, (H + yTip) * 0.55, curveX, yTip);
       ctx.stroke();
     }
   });
@@ -351,17 +364,17 @@ function paintHairFiberCanvas(
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, S, S);
 
-  // Fine longitudinal fiber strands
-  const strandAlpha = clamp(0.18 + render.hairStrands * 0.22, 0.12, 0.46);
-  for (let i = 0; i < 480; i++) {
-    const x = (i / 480) * S;
+  // Silky low-contrast longitudinal hair sheen (eliminates high-frequency wood-grain striping)
+  const strandAlpha = clamp(0.055 + render.hairStrands * 0.085, 0.04, 0.14);
+  for (let i = 0; i < 180; i++) {
+    const x = (i / 180) * S;
     const hash = ((i * 197 + 31) % 37) / 37;
-    ctx.strokeStyle = i % 3 === 0 ? ramps.hair.specular : ramps.hair.deepShade;
-    ctx.globalAlpha = strandAlpha * (0.4 + hash * 0.6);
-    ctx.lineWidth = 1.0 + hash * 1.4;
+    ctx.strokeStyle = i % 3 === 0 ? ramps.hair.sheen : ramps.hair.midShade;
+    ctx.globalAlpha = strandAlpha * (0.45 + hash * 0.55);
+    ctx.lineWidth = 2.4 + hash * 2.4;
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.bezierCurveTo(x + (hash - 0.5) * 7, S * 0.33, x - (hash - 0.5) * 7, S * 0.66, x, S);
+    ctx.bezierCurveTo(x + (hash - 0.5) * 5, S * 0.33, x - (hash - 0.5) * 5, S * 0.66, x, S);
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -381,13 +394,13 @@ function paintHairFiberCanvas(
     // Carve individual feathered strand tips along the bottom border (v near 0 because flipY=true)
     ctx.save();
     ctx.globalCompositeOperation = 'destination-out';
-    const blades = 76;
+    const blades = 52;
     for (let i = 0; i < blades; i++) {
       const u = i / blades;
       const x = (u + 0.5 / blades) * S;
       const hash = ((i * 79 + 13) % 29) / 29;
-      const notchH = S * (0.14 + hash * 0.24);
-      const notchW = (S / blades) * (0.58 + hash * 0.45);
+      const notchH = S * (0.04 + hash * 0.075);
+      const notchW = (S / blades) * (0.42 + hash * 0.34);
       const tipY = S - notchH;
       ctx.fillStyle = '#000000';
       ctx.beginPath();
@@ -481,7 +494,8 @@ export function createFeatheredHairStrandMaterial(
   });
   const material = new THREE.MeshStandardMaterial({
     map,
-    alphaTest: 0.24,
+    alphaTest: 0.38,
+    depthWrite: true,
     roughness: clamp(lerp(0.45, 0.24, render.hairSheen), 0.2, 0.62),
     metalness: 0.03,
     envMapIntensity: Math.max(0.16, lighting.envIntensity * 1.5),
@@ -589,6 +603,19 @@ export function createClothingMaterial(
   }
 
   return { material, map };
+}
+
+export function createMouthCavityMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#ffffff'),
+    emissive: new THREE.Color('#24070d'),
+    emissiveIntensity: 0.28,
+    roughness: 0.36,
+    metalness: 0.0,
+    envMapIntensity: 0.22,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
 }
 
 /** Realistic painted dental arch texture (scalloped gums + 12 individually contoured teeth per arch). */
@@ -720,7 +747,7 @@ export function createTeethMaterial(): THREE.MeshStandardMaterial {
 }
 
 /** Skinned inverted-hull ink outline shader for SkinnedMesh anime cel & illustrated modes. */
-export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.0022): THREE.ShaderMaterial {
+export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.0022, useOutlineMask = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uThickness: { value: thickness },
@@ -728,6 +755,7 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
     },
     vertexShader: `
       uniform float uThickness;
+      ${useOutlineMask ? 'attribute float aOutlineMask;' : ''}
       #include <common>
       #include <skinning_pars_vertex>
       void main() {
@@ -735,7 +763,8 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
         #include <skinbase_vertex>
         #include <skinnormal_vertex>
         #include <begin_vertex>
-        transformed += normalize(objectNormal) * uThickness;
+        float mask = ${useOutlineMask ? 'aOutlineMask' : '1.0'};
+        transformed += normalize(objectNormal) * (uThickness * mask);
         #include <skinning_vertex>
         gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
       }

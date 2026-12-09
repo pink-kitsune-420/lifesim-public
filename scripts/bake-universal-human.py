@@ -251,9 +251,27 @@ def split_submesh_with_seam_dups(tris, verts, uv_fn, is_head: bool, mouth_bag_se
             local_uvs.append((uq, vq))
         return idx
 
+    def is_oral_cavity_triangle(a, b, c):
+        if not mouth_bag_set or not all(v in mouth_bag_set for v in (a, b, c)):
+            return False
+        pa, pb, pc = verts[a], verts[b], verts[c]
+        cy = (pa[1] + pb[1] + pc[1]) / 3.0
+        cz = (pa[2] + pb[2] + pc[2]) / 3.0
+        ux, uy, uz = (pb[i] - pa[i] for i in range(3))
+        vx, vy, vz = (pc[i] - pa[i] for i in range(3))
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        length = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        # Keep outward-facing chin skin below lower lip on skin, while keeping inner mouth roof & walls oral
+        if ny < 0.0 and nz / length > 0.25 and cy < 1.474 and cz > 0.100:
+            return False
+        return True
+
     for a, b, c in tris:
         if is_head:
-            if mouth_bag_set and a in mouth_bag_set and b in mouth_bag_set and c in mouth_bag_set:
+            if is_oral_cavity_triangle(a, b, c):
+                # Open the deep posterior mouth-bag wall so our procedural palate, uvula & pharynx are unobstructed
+                if max(verts[a][2], verts[b][2], verts[c][2]) < 0.092 and max(abs(verts[a][0]), abs(verts[b][0]), abs(verts[c][0])) < 0.026:
+                    continue
                 uvs_raw = [(0.08, 0.518), (0.08, 0.518), (0.08, 0.518)]
             else:
                 uvs_raw = [uv_fn(verts[a], True), uv_fn(verts[b], True), uv_fn(verts[c], True)]
@@ -273,6 +291,7 @@ def split_submesh_with_seam_dups(tris, verts, uv_fn, is_head: bool, mouth_bag_se
     for uq, vq in local_uvs:
         uv_flat.extend((uq, vq))
     return local_src, uv_flat, local_tris
+
 
 
 def compute_smooth_normals(verts, tris):
@@ -554,7 +573,8 @@ def main():
 
     mouth_bag_set = {
         i for i in range(BODY_VERT_COUNT)
-        if abs(verts[i][0]) < 0.032 and 0.630 <= verts[i][1] <= 0.686 and 0.062 <= verts[i][2] <= 0.140
+        if (abs(verts[i][0]) < 0.032 and 0.630 <= verts[i][1] <= 0.686 and 0.058 <= verts[i][2] <= 0.140)
+        or (abs(verts[i][0]) < 0.030 and 0.686 < verts[i][1] <= 0.704 and 0.058 <= verts[i][2] <= 0.124)
     }
     h_src, h_uv, h_tris = split_submesh_with_seam_dups(head_tris_src, neutral_verts, head_uv_grounded, True, mouth_bag_set)
     t_src, t_uv, t_tris = split_submesh_with_seam_dups(torso_tris_src, neutral_verts, torso_uv_grounded, False)
@@ -681,7 +701,9 @@ def main():
     lash_remap = {vi: k for k, vi in enumerate(lash_src)}
     lash_pos = []
     lash_uv = []
+    lash_is_upper = []
     for vi in lash_src:
+        lash_is_upper.append(1 if neutral_verts[vi][1] >= l_eye_center[1] - 0.0055 else 0)
         p = neutral_verts[vi]
         lash_pos.extend((int(round(p[0] * POS_QUANT)), int(round(p[1] * POS_QUANT)), int(round(p[2] * POS_QUANT))))
         # Estimate root (near eyelid z ~ l_eye_center[2] + 0.008) vs tip (forward z)
@@ -734,6 +756,64 @@ def main():
         v = max(0.02, min(0.98, (p[2] - tg_min_z) / max(0.02, tg_max_z - tg_min_z)))
         tongue_uv.extend((u, v))
     tongue_tris = [tongue_remap[x] for tri in tongue_tris_orig for x in tri]
+
+
+    # 3c. Compute exact anatomical oral, TMJ, neck-lumen, and earlobe landmarks
+    rear_mouth_verts = [
+        neutral_verts[i] for i in mouth_bag_set
+        if neutral_verts[i][2] < 0.084
+    ]
+    if rear_mouth_verts:
+        rear_y = sum(p[1] for p in rear_mouth_verts) / len(rear_mouth_verts)
+        rear_z = min(p[2] for p in rear_mouth_verts)
+        rear_rx = max(0.016, max(abs(p[0]) for p in rear_mouth_verts) * 0.72)
+        rear_ry = max(0.014, (max(p[1] for p in rear_mouth_verts) - min(p[1] for p in rear_mouth_verts)) * 0.44)
+    else:
+        rear_y, rear_z, rear_rx, rear_ry = (up_min_y + lo_max_y) * 0.5, 0.064, 0.019, 0.018
+
+    oral_bag_max_y = max((neutral_verts[i][1] for i in mouth_bag_set), default=up_max_y + 0.006)
+    teeth_mid_z = (min(neutral_verts[i][2] for i in upper_teeth_set) + max(neutral_verts[i][2] for i in upper_teeth_set)) * 0.5
+    tmj_pivot = [
+        0.0,
+        round(up_max_y + 0.016, 5),
+        round(base_joints[4 * 3 + 2] + 0.032, 5),
+    ]
+    palate_apex = [
+        0.0,
+        round(min(oral_bag_max_y - 0.002, up_max_y + 0.005), 5),
+        round(teeth_mid_z, 5),
+    ]
+
+    neck_band = [
+        neutral_verts[i] for i in range(BODY_VERT_COUNT)
+        if max(neck_split_y + 0.045, 1.42) <= neutral_verts[i][1] <= lo_min_y - 0.012 and abs(neutral_verts[i][0]) < 0.068
+    ]
+    if neck_band:
+        neck_rx = max(abs(p[0]) for p in neck_band)
+        neck_z_min = min(p[2] for p in neck_band)
+        neck_z_max = max(p[2] for p in neck_band)
+        neck_lumen = {
+            "yTop": round(lo_min_y - 0.006, 5),
+            "yBot": round(neck_split_y + 0.016, 5),
+            "zCenter": round((neck_z_min + neck_z_max) * 0.5 + 0.012, 5),
+            "maxSafeRx": round(min(0.042, max(0.022, neck_rx - 0.010)), 5),
+            "maxSafeRz": round(min(0.038, max(0.020, (neck_z_max - neck_z_min) * 0.42 - 0.008)), 5),
+        }
+    else:
+        neck_lumen = {"yTop": 1.465, "yBot": 1.385, "zCenter": 0.042, "maxSafeRx": 0.036, "maxSafeRz": 0.032}
+
+    ear_l_cands = [neutral_verts[i] for i in range(BODY_VERT_COUNT) if neutral_verts[i][0] > 0.068 and 1.48 <= neutral_verts[i][1] <= 1.56 and 0.01 <= neutral_verts[i][2] <= 0.068]
+    ear_r_cands = [neutral_verts[i] for i in range(BODY_VERT_COUNT) if neutral_verts[i][0] < -0.068 and 1.48 <= neutral_verts[i][1] <= 1.56 and 0.01 <= neutral_verts[i][2] <= 0.068]
+    ear_lobe_l = min(ear_l_cands, key=lambda p: p[1]) if ear_l_cands else [0.071, 1.506, 0.049]
+    ear_lobe_r = min(ear_r_cands, key=lambda p: p[1]) if ear_r_cands else [-0.071, 1.506, 0.049]
+    oral_landmarks = {
+        "oralRear": {"center": [0.0, round(rear_y, 5), round(rear_z, 5)], "rx": round(rear_rx, 5), "ry": round(rear_ry, 5)},
+        "tmjPivot": tmj_pivot,
+        "palateApex": palate_apex,
+        "neckLumen": neck_lumen,
+        "earLobeL": [round(x, 5) for x in ear_lobe_l],
+        "earLobeR": [round(x, 5) for x in ear_lobe_r],
+    }
 
     # 4. Skirt (helper-skirt)
     skirt_tris_orig = triangulate(groups["helper-skirt"])
@@ -874,8 +954,8 @@ def main():
             ("expression/units/caucasian/mouth-upward-retraction.target", 0.45),
         ],
         "expr_mouth_open": [
-            ("expression/units/caucasian/mouth-open.target", 0.85),
-            ("expression/units/caucasian/mouth-parling.target", 0.35),
+            ("expression/units/caucasian/mouth-open.target", 0.92),
+            ("expression/units/caucasian/mouth-parling.target", 0.18),
         ],
         "expr_frown": [
             ("expression/units/caucasian/mouth-depression.target", 0.8),
@@ -892,6 +972,25 @@ def main():
         "expr_brows_furrow": [
             ("expression/units/caucasian/eyebrows-left-down.target", 0.85),
             ("expression/units/caucasian/eyebrows-right-down.target", 0.85),
+        ],
+        "expr_mouth_wide": [
+            ("expression/units/caucasian/mouth-parling.target", 0.35),
+            ("expression/units/caucasian/mouth-eversion.target", 0.25),
+        ],
+        "expr_mouth_stretch": [
+            ("expression/units/caucasian/mouth-retraction.target", 0.7),
+            ("expression/units/caucasian/mouth-part-later.target", 0.5),
+        ],
+        "expr_eye_squint": [
+            ("expression/units/caucasian/eye-left-slit.target", 0.65),
+            ("expression/units/caucasian/eye-right-slit.target", 0.65),
+        ],
+        "expr_nostril_flare": [
+            ("expression/units/caucasian/nose-left-dilatation.target", 0.8),
+            ("expression/units/caucasian/nose-right-dilatation.target", 0.8),
+        ],
+        "expr_neck_strain": [
+            ("expression/units/caucasian/neck-platysma.target", 0.75),
         ],
     }
 
@@ -1019,6 +1118,7 @@ def main():
             "radius": eye_l["radius"],
         },
         "landmarks": {k: [round(v[0], 4), round(v[1], 4)] for k, v in landmarks.items()},
+        "oralLandmarks": oral_landmarks,
         "body": {
             "pos": b64_pack("h", body_pos_q),
             "skinIdx": body_skin_idx_b64,
@@ -1046,6 +1146,7 @@ def main():
                 "tris": b64_pack("H", lash_tris),
                 "skinIdx": lash_skin_idx,
                 "skinW": lash_skin_w,
+                "isUpper": b64_pack("B", lash_is_upper),
             },
             "teeth": {
                 "pos": b64_pack("h", teeth_pos),

@@ -92,10 +92,10 @@ function drawSoftOval(ctx: CanvasRenderingContext2D, ox: number, oy: number, rx:
 }
 
 /**
- * Paint a unified 1024x1024 sRGB skin atlas using exact landmark UV coordinates:
- * - Top half (v in [0.54, 1.0]): 3-zone facial warmth, sculpted eyes/brows/lips/pores
- * - Dedicated isolated patch (u in [0.01..0.22], v in [0.502..0.534]): dark oral cavity interior
- * - Bottom half (v in [0.0, 0.5]): seamless neck/clavicle/torso tone
+ * Paint a unified 1024x1024 sRGB skin atlas using exact landmark UV coordinates and full character context:
+ * - Subtle anatomical planes (orbital recess, brow ridge, alar crease, nostril depth, philtrum, chin shadow)
+ * - Context-driven realism (fatigue under-eye tone, hydration lip luster, exertion/blush warmth, age folds, follicle facial hair)
+ * - Dedicated isolated oral-cavity patch strictly inside u=[0.01..0.22], v=[0.502..0.534]
  */
 export function paintUniversalHumanSkinCanvas(
   canvas: HTMLCanvasElement,
@@ -116,10 +116,20 @@ export function paintUniversalHumanSkinCanvas(
   const makeupStyle = pal.makeupStyle ?? 'natural';
   const lipFullness = pal.lipFullness ?? 'medium';
   const browShape = pal.browShape ?? 'soft-arch';
+  const eyeShape = pal.eyeShape ?? 'almond';
   const beautyMark = pal.beautyMark ?? 'none';
   const scarStyle = pal.scarStyle ?? 'none';
   const poreStrength = profile?.poreStrength ?? (R.cel ? 0 : 0.35);
   const painterly = profile?.painterlyStrength ?? (R.texture > 0.25 ? 0.8 : 0);
+
+  const age = pal.age ?? 26;
+  const energyPct = pal.energyPct ?? 75;
+  const hydrationPct = pal.hydrationPct ?? 78;
+  const exertionPct = pal.exertionPct ?? 15;
+  const flushPct = clamp01(pal.flushPct ?? phys.pumpFlush);
+  const tiredness = clamp01((50 - energyPct) / 42);
+  const dryNorm = clamp01((68 - hydrationPct) / 55);
+  const browSilver = clamp01((age - 50) / 28);
 
   const px = (uv: [number, number]): [number, number] => [uv[0] * W, (1 - uv[1]) * H];
 
@@ -128,7 +138,6 @@ export function paintUniversalHumanSkinCanvas(
   ctx.fillRect(0, 0, W, H);
 
   // Isolated dark oral-cavity patch strictly inside u=[0.01..0.22], v=[0.502..0.534]
-  // Never overlaps neck seam (neck maps u=[0..1], v>=0.542 and torso v<=0.49)
   ctx.fillStyle = '#240c11';
   ctx.fillRect(W * 0.01, H * 0.466, W * 0.21, H * 0.032);
 
@@ -143,7 +152,7 @@ export function paintUniversalHumanSkinCanvas(
   ctx.beginPath();
   ctx.rect(0, 0, W, H * 0.455);
   ctx.clip();
-  ctx.globalAlpha = 0.22;
+  ctx.globalAlpha = 0.24;
   ctx.fillStyle = headSideGrad;
   ctx.fillRect(0, 0, W, H * 0.455);
   ctx.restore();
@@ -172,20 +181,20 @@ export function paintUniversalHumanSkinCanvas(
   }
   ctx.restore();
 
-  // 2. Body zone subtle anatomical tonal gradients (y in [512, 1024], front u=0.25, back u=0.75)
+  // 2. Body zone anatomical tonal gradients
   const frontCx = W * 0.25;
   const backCx = W * 0.75;
-  drawSoftOval(ctx, frontCx, H * 0.575, W * 0.09, H * 0.032, ramps.skin.subsurface, 0.14);
-  drawSoftOval(ctx, frontCx, H * 0.558, W * 0.055, H * 0.018, ramps.skin.highlight, 0.1);
+  drawSoftOval(ctx, frontCx, H * 0.575, W * 0.09, H * 0.032, ramps.skin.subsurface, 0.16);
+  drawSoftOval(ctx, frontCx, H * 0.558, W * 0.055, H * 0.018, ramps.skin.highlight, 0.12);
   const tone = clamp01(phys.definitionVisibility * 0.85);
   if (tone > 0.05) {
-    drawSoftOval(ctx, frontCx, H * 0.65, W * 0.045, H * 0.055, ramps.skin.midShade, tone * 0.09);
-    drawSoftOval(ctx, backCx, H * 0.59, W * 0.075, H * 0.045, ramps.skin.midShade, tone * 0.09);
+    drawSoftOval(ctx, frontCx, H * 0.65, W * 0.045, H * 0.055, ramps.skin.midShade, tone * 0.1);
+    drawSoftOval(ctx, backCx, H * 0.59, W * 0.075, H * 0.045, ramps.skin.midShade, tone * 0.1);
   }
-  drawSoftOval(ctx, frontCx - W * 0.055, H * 0.81, W * 0.028, H * 0.032, ramps.skin.blush, 0.08);
-  drawSoftOval(ctx, frontCx + W * 0.055, H * 0.81, W * 0.028, H * 0.032, ramps.skin.blush, 0.08);
+  drawSoftOval(ctx, frontCx - W * 0.055, H * 0.81, W * 0.028, H * 0.032, ramps.skin.blush, 0.09);
+  drawSoftOval(ctx, frontCx + W * 0.055, H * 0.81, W * 0.028, H * 0.032, ramps.skin.blush, 0.09);
 
-  // 3. Facial 3-Color Zones (warm golden forehead, rosy cheek/nose/ear mid-face, cooler subtle jaw)
+  // 3. Facial 3-Color Zones & Sculptural Plane Depth
   const lEye = px(landmarks.lEyeCenter);
   const rEye = px(landmarks.rEyeCenter);
   const noseTip = px(landmarks.noseTip);
@@ -200,64 +209,118 @@ export function paintUniversalHumanSkinCanvas(
   const chinTip = px(landmarks.chinTip);
   const forehead = px(landmarks.foreheadCenter);
 
-  // Forehead warm golden glow
-  drawSoftOval(ctx, forehead[0], forehead[1] + 6, 125, 36, mixHex(ramps.skin.highlight, '#f2c98d', 0.25), 0.16);
+  // Forehead warm golden glow + subtle temple contour
+  drawSoftOval(ctx, forehead[0], forehead[1] + 6, 125, 36, mixHex(ramps.skin.highlight, '#f2c98d', 0.25), 0.18);
+  drawSoftOval(ctx, W * 0.31, forehead[1] + 10, 40, 28, ramps.skin.subsurface, 0.14);
+  drawSoftOval(ctx, W * 0.69, forehead[1] + 10, 40, 28, ramps.skin.subsurface, 0.14);
 
-  // Cheekbone, ear & nose blush
-  const blushAlpha = expr === 'blush' ? 0.44 : 0.16 + R.blush * 0.2 + phys.pumpFlush * 0.08;
+  // Orbital socket depth & soft zygomatic cheekbone lift
+  drawSoftOval(ctx, lEye[0], lEye[1] - 4, 34, 22, ramps.skin.subsurface, 0.18);
+  drawSoftOval(ctx, rEye[0], rEye[1] - 4, 34, 22, ramps.skin.subsurface, 0.18);
+  drawSoftOval(ctx, lCheek[0] - 10, lCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
+  drawSoftOval(ctx, rCheek[0] + 10, rCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
+
+  // Cheekbone, ear & nose blush (modulated tastefully by flushPct, exertion, blush expression)
+  const blushAlpha = clamp01((expr === 'blush' || expr === 'shy' ? 0.36 : 0.15) + R.blush * 0.18 + flushPct * 0.16 + (exertionPct / 100) * 0.08);
   drawSoftOval(ctx, lCheek[0], lCheek[1] + 4, 52, 34, ramps.skin.blush, blushAlpha);
   drawSoftOval(ctx, rCheek[0], rCheek[1] + 4, 52, 34, ramps.skin.blush, blushAlpha);
-  drawSoftOval(ctx, noseTip[0], noseTip[1], 24, 15, ramps.skin.blush, blushAlpha * 0.65);
-  drawSoftOval(ctx, noseTip[0] - 11, noseTip[1] + 7, 7, 5, ramps.skin.midShade, 0.3);
-  drawSoftOval(ctx, noseTip[0] + 11, noseTip[1] + 7, 7, 5, ramps.skin.midShade, 0.3);
-  drawSoftOval(ctx, noseBridge[0], noseBridge[1], 9, 24, ramps.skin.highlight, 0.16);
+  drawSoftOval(ctx, noseTip[0], noseTip[1], 24, 15, ramps.skin.blush, blushAlpha * 0.62);
+  // Alar nose-wing shadow + soft dark nostril depth + subtle nose bridge highlight
+  drawSoftOval(ctx, noseTip[0] - 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28);
+  drawSoftOval(ctx, noseTip[0] + 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28);
+  drawSoftOval(ctx, noseTip[0] - 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38);
+  drawSoftOval(ctx, noseTip[0] + 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38);
+  drawSoftOval(ctx, noseBridge[0], noseBridge[1], 8, 26, ramps.skin.highlight, 0.2);
+  drawSoftOval(ctx, noseTip[0], noseTip[1] - 2, 10, 7, ramps.skin.highlight, 0.18);
+
+  // Philtrum columns & subtle mentolabial chin crease
+  drawSoftOval(ctx, mouthC[0], (noseTip[1] + upperLipTop[1]) * 0.5, 5, 11, ramps.skin.subsurface, 0.2);
+  drawSoftOval(ctx, mouthC[0], lowerLipBot[1] + 7, 26, 7, ramps.skin.midShade, 0.22);
+
   // Ears warm rose subsurface
-  drawSoftOval(ctx, W * 0.21, lEye[1] + 14, 24, 30, ramps.skin.blush, 0.18);
-  drawSoftOval(ctx, W * 0.79, rEye[1] + 14, 24, 30, ramps.skin.blush, 0.18);
+  drawSoftOval(ctx, W * 0.21, lEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
+  drawSoftOval(ctx, W * 0.79, rEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
+
   // Subtle cooler jaw & under-chin contour
-  drawSoftOval(ctx, chinTip[0], chinTip[1] + 20, 62, 18, ramps.skin.midShade, 0.24);
-  if (phys.ageMaturity > 0.35) {
-    const foldA = (phys.ageMaturity - 0.35) * 0.18;
-    drawSoftOval(ctx, (mouthL[0] + noseTip[0]) * 0.52, (mouthL[1] + noseTip[1]) * 0.52, 14, 22, ramps.skin.midShade, foldA);
-    drawSoftOval(ctx, (mouthR[0] + noseTip[0]) * 0.48, (mouthR[1] + noseTip[1]) * 0.52, 14, 22, ramps.skin.midShade, foldA);
+  drawSoftOval(ctx, chinTip[0], chinTip[1] + 20, 62, 18, ramps.skin.midShade, 0.26);
+
+  // Tasteful under-eye tiredness tint when energy is low
+  if (tiredness > 0.06) {
+    const tiredCol = mixHex(ramps.skin.shadowCore, '#5d5370', 0.38);
+    drawSoftOval(ctx, lEye[0], lEye[1] + 14, 24, 9, tiredCol, tiredness * 0.24);
+    drawSoftOval(ctx, rEye[0], rEye[1] + 14, 24, 9, tiredCol, tiredness * 0.24);
   }
 
-  // Eyelid ambient tint & soft lashline tightlining around both eyes
-  const drawEyeAccent = (innerUv: [number, number], topUv: [number, number], outerUv: [number, number], botUv: [number, number]) => {
+  // Age-appropriate soft nasolabial contours & fine crow's feet
+  if (phys.ageMaturity > 0.25) {
+    const foldA = (phys.ageMaturity - 0.25) * 0.2;
+    drawSoftOval(ctx, (mouthL[0] + noseTip[0]) * 0.52, (mouthL[1] + noseTip[1]) * 0.52, 13, 22, ramps.skin.midShade, foldA);
+    drawSoftOval(ctx, (mouthR[0] + noseTip[0]) * 0.48, (mouthR[1] + noseTip[1]) * 0.52, 13, 22, ramps.skin.midShade, foldA);
+    if (age >= 45) {
+      drawSoftOval(ctx, lEye[0] + 28, lEye[1] + 3, 12, 7, ramps.skin.midShade, foldA * 0.65);
+      drawSoftOval(ctx, rEye[0] - 28, rEye[1] + 3, 12, 7, ramps.skin.midShade, foldA * 0.65);
+    }
+  }
+
+  // Eyelid ambient tint, anatomical lid crease, caruncle & lashline tightlining
+  const drawEyeAccent = (innerUv: [number, number], topUv: [number, number], outerUv: [number, number], botUv: [number, number], side: 1 | -1) => {
     const pIn = px(innerUv);
     const pTop = px(topUv);
     const pOut = px(outerUv);
     const pBot = px(botUv);
 
     const eyeSpan = Math.abs(pOut[0] - pIn[0]);
-    const lidCol = makeupStyle === 'soft-glam' ? mixHex(ramps.skin.blush, '#965c64', 0.42) : ramps.skin.subsurface;
-    drawSoftOval(ctx, pTop[0], pTop[1] - 4, eyeSpan * 0.58, eyeSpan * 0.24, lidCol, makeupStyle === 'soft-glam' ? 0.3 : 0.16);
+    const lidCol =
+      makeupStyle === 'soft-glam'
+        ? mixHex(ramps.skin.blush, '#8d505c', 0.48)
+        : makeupStyle === 'liner'
+          ? mixHex(ramps.skin.subsurface, '#7a5258', 0.22)
+          : ramps.skin.subsurface;
+    drawSoftOval(ctx, pTop[0], pTop[1] - 5, eyeSpan * 0.62, eyeSpan * 0.26, lidCol, makeupStyle === 'soft-glam' ? 0.34 : 0.18);
+
+    // Subtle upper eyelid crease fold (softer for monolid/hooded)
+    if (eyeShape !== 'monolid') {
+      ctx.save();
+      ctx.strokeStyle = mixHex(ramps.skin.midShade, ramps.skin.shadowCore, 0.35);
+      ctx.lineWidth = eyeShape === 'hooded' ? 1.3 : 1.7;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = eyeShape === 'hooded' ? 0.24 : 0.36;
+      ctx.beginPath();
+      ctx.moveTo(pIn[0] + side * 4, pTop[1] - 7);
+      ctx.quadraticCurveTo(pTop[0], pTop[1] - 12, pOut[0] - side * 2, pTop[1] - 6);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     ctx.save();
-    ctx.strokeStyle = mixHex(ramps.hair.deepShade, '#181114', 0.75);
+    ctx.strokeStyle = mixHex(ramps.hair.deepShade, '#160f12', 0.78);
     ctx.lineCap = 'round';
-    ctx.lineWidth = makeupStyle === 'soft-glam' ? 3.2 : 2.2;
-    ctx.globalAlpha = makeupStyle === 'bare' ? 0.48 : 0.72;
+    ctx.lineWidth = makeupStyle === 'soft-glam' || makeupStyle === 'liner' ? 3.0 : 2.1;
+    ctx.globalAlpha = makeupStyle === 'none' ? 0.48 : 0.76;
     ctx.beginPath();
     ctx.moveTo(pIn[0], pIn[1]);
-    ctx.quadraticCurveTo(pTop[0], pTop[1] - 1, pOut[0], pOut[1]);
+    ctx.quadraticCurveTo(pTop[0], pTop[1] - 1.5, pOut[0], pOut[1]);
+    if (makeupStyle === 'liner' || makeupStyle === 'soft-glam') {
+      ctx.lineTo(pOut[0] + side * 6, pOut[1] - 3);
+    }
     ctx.stroke();
 
-    ctx.lineWidth = 1.4;
-    ctx.globalAlpha = 0.25;
+    ctx.lineWidth = 1.3;
+    ctx.globalAlpha = 0.24;
     ctx.beginPath();
     ctx.moveTo(pIn[0] + (pOut[0] - pIn[0]) * 0.15, pBot[1]);
     ctx.quadraticCurveTo(pBot[0], pBot[1] + 1, pOut[0], pOut[1] + 1);
     ctx.stroke();
 
-    drawSoftOval(ctx, pIn[0], pIn[1], 5, 4, '#c46c6a', 0.28);
+    // Inner lacrimal caruncle
+    drawSoftOval(ctx, pIn[0], pIn[1], 5, 4, '#c46c6a', 0.32);
     ctx.restore();
   };
 
-  drawEyeAccent(landmarks.lEyeInner, landmarks.lEyeTop, landmarks.lEyeOuter, landmarks.lEyeBot);
-  drawEyeAccent(landmarks.rEyeInner, landmarks.rEyeTop, landmarks.rEyeOuter, landmarks.rEyeBot);
+  drawEyeAccent(landmarks.lEyeInner, landmarks.lEyeTop, landmarks.lEyeOuter, landmarks.lEyeBot, 1);
+  drawEyeAccent(landmarks.rEyeInner, landmarks.rEyeTop, landmarks.rEyeOuter, landmarks.rEyeBot, -1);
 
-  // Feathered individual hair-stroke Eyebrows along actual brow ridge UV points
+  // Feathered individual hair-stroke Eyebrows (with subtle silvering at mature ages)
   const drawBrow = (innerUv: [number, number], archUv: [number, number], outerUv: [number, number], side: 1 | -1) => {
     const pIn = px(innerUv);
     const pArch = px(archUv);
@@ -269,20 +332,21 @@ export function paintUniversalHumanSkinCanvas(
     pArch[1] += archLift;
     if (browShape === 'straight') pOut[1] = (pIn[1] + pArch[1]) * 0.5;
 
-    const browBase = mixHex(ramps.hair.deepShade, ramps.skin.midShade, 0.16);
+    let browBase = mixHex(ramps.hair.deepShade, ramps.skin.midShade, 0.16);
+    if (browSilver > 0.05) browBase = mixHex(browBase, '#b9bcc2', browSilver * 0.6);
     const browDark = mixHex(browBase, '#161012', 0.45);
 
     ctx.save();
     ctx.strokeStyle = browBase;
     ctx.lineCap = 'round';
-    ctx.globalAlpha = 0.44;
-    ctx.lineWidth = 8.5 * thick;
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = 8.2 * thick;
     ctx.beginPath();
     ctx.moveTo(pIn[0], pIn[1]);
     ctx.quadraticCurveTo(pArch[0], pArch[1], pOut[0], pOut[1]);
     ctx.stroke();
 
-    const strokes = 32;
+    const strokes = 34;
     for (let i = 0; i < strokes; i++) {
       const t = i / (strokes - 1);
       const mt = 1 - t;
@@ -292,7 +356,7 @@ export function paintUniversalHumanSkinCanvas(
       const dx = side * (3.5 + t * 5.0);
       const dy = -halfH * (1 - t * 0.35);
       ctx.strokeStyle = i % 3 === 0 ? browDark : browBase;
-      ctx.globalAlpha = (0.68 + 0.26 * Math.sin(t * Math.PI)) * (R.cel ? 0.96 : 0.88);
+      ctx.globalAlpha = (0.7 + 0.24 * Math.sin(t * Math.PI)) * (R.cel ? 0.96 : 0.88);
       ctx.lineWidth = 1.2 + (1 - t) * 0.8 * thick;
       ctx.beginPath();
       ctx.moveTo(bx - dx * 0.25, by + halfH * 0.45);
@@ -305,13 +369,14 @@ export function paintUniversalHumanSkinCanvas(
   drawBrow(landmarks.lBrowInner, landmarks.lBrowArch, landmarks.lBrowOuter, 1);
   drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
 
-  // Soft Multi-Plane Lips plotted directly around landmarks.mouth* (clamped to true vermilion bounds)
-  const lipColor =
+  // Soft Multi-Plane Lips plotted around landmarks.mouth* (hydrated richness vs subtle dryness)
+  const rawLip =
     makeupStyle === 'soft-glam'
-      ? mixHex(ramps.skin.blush, '#a23b4e', 0.55)
-      : makeupStyle === 'bare'
-        ? mixHex(ramps.skin.blush, ramps.skin.base, 0.3)
-        : mixHex(ramps.skin.blush, '#b3575c', 0.4);
+      ? mixHex(ramps.skin.blush, '#9e3548', 0.58)
+      : makeupStyle === 'none'
+        ? mixHex(ramps.skin.blush, ramps.skin.subsurface, 0.38)
+        : mixHex(ramps.skin.blush, '#b05259', 0.44);
+  const lipColor = dryNorm > 0.1 ? mixHex(rawLip, ramps.skin.midShade, dryNorm * 0.22) : rawLip;
 
   const lipW = Math.min(Math.abs(mouthL[0] - mouthR[0]), W * 0.112) * (lipFullness === 'heart' ? 0.92 : 1.0);
   const fullMul = lipFullness === 'full' ? 1.24 : lipFullness === 'thin' ? 0.76 : 1.0;
@@ -323,8 +388,8 @@ export function paintUniversalHumanSkinCanvas(
   const lipRightX = mouthC[0] - lipW * 0.5;
 
   ctx.save();
-  drawSoftOval(ctx, mouthC[0], mouthLineY, lipW * 0.54, lipH * 0.72, lipColor, makeupStyle === 'soft-glam' ? 0.7 : 0.58);
-  ctx.globalAlpha = makeupStyle === 'soft-glam' ? 0.8 : 0.66;
+  drawSoftOval(ctx, mouthC[0], mouthLineY, lipW * 0.54, lipH * 0.74, lipColor, makeupStyle === 'soft-glam' ? 0.76 : 0.64);
+  ctx.globalAlpha = makeupStyle === 'soft-glam' ? 0.84 : 0.72;
   ctx.fillStyle = mixHex(lipColor, ramps.skin.subsurface, 0.22);
   ctx.beginPath();
   ctx.moveTo(lipRightX + 2, mouthLineY);
@@ -333,21 +398,21 @@ export function paintUniversalHumanSkinCanvas(
   ctx.quadraticCurveTo(mouthC[0], mouthLineY + lipH * 0.66, lipRightX + 2, mouthLineY);
   ctx.fill();
 
-  ctx.strokeStyle = mixHex(lipColor, '#3b1c20', 0.7);
-  ctx.lineWidth = 2.1;
+  ctx.strokeStyle = mixHex(lipColor, '#3b1c20', 0.74);
+  ctx.lineWidth = 2.0;
   ctx.lineCap = 'round';
-  ctx.globalAlpha = 0.74;
+  ctx.globalAlpha = 0.78;
   ctx.beginPath();
   ctx.moveTo(lipRightX + 5, mouthLineY + 1);
   ctx.quadraticCurveTo(mouthC[0], mouthLineY + 2.5, lipLeftX - 5, mouthLineY + 1);
   ctx.stroke();
 
-  drawSoftOval(ctx, mouthC[0], mouthLineY + lipH * 0.28, lipW * 0.2, lipH * 0.15, '#fff4f0', 0.22);
-  drawSoftOval(ctx, mouthC[0], mouthLineY - lipH * 0.38, lipW * 0.13, 3.5, ramps.skin.highlight, 0.24);
+  drawSoftOval(ctx, mouthC[0], mouthLineY + lipH * 0.28, lipW * 0.2, lipH * 0.14, '#fff4f0', 0.24 - dryNorm * 0.14);
+  drawSoftOval(ctx, mouthC[0], mouthLineY - lipH * 0.38, lipW * 0.13, 3.5, ramps.skin.highlight, 0.26);
   ctx.restore();
 
   // Freckles / Beauty Mark / Scars
-  if (beautyMark === 'freckles') {
+  if (beautyMark === 'freckles' || pal.freckles) {
     ctx.save();
     ctx.fillStyle = mixHex(ramps.skin.subsurface, '#5e3726', 0.58);
     for (let i = 0; i < 34; i++) {
@@ -362,14 +427,15 @@ export function paintUniversalHumanSkinCanvas(
       ctx.fill();
     }
     ctx.restore();
-  } else if (beautyMark !== 'none') {
+  }
+  if (beautyMark !== 'none' && beautyMark !== 'freckles') {
     ctx.save();
-    ctx.fillStyle = mixHex(ramps.skin.midShade, '#231614', 0.72);
-    ctx.globalAlpha = 0.78;
-    const mx = beautyMark === 'chin' ? chinTip[0] + 18 : rCheek[0] + 14;
-    const my = beautyMark === 'chin' ? chinTip[1] - 8 : rEye[1] + 22;
+    ctx.fillStyle = mixHex(ramps.skin.midShade, '#231614', 0.74);
+    ctx.globalAlpha = 0.8;
+    const mx = beautyMark === 'lip' ? mouthL[0] + 8 : beautyMark === 'cheek' ? lCheek[0] - 16 : rEye[0] + 12;
+    const my = beautyMark === 'lip' ? mouthL[1] + 5 : beautyMark === 'cheek' ? lCheek[1] + 8 : rEye[1] + 18;
     ctx.beginPath();
-    ctx.arc(mx, my, 2.4, 0, Math.PI * 2);
+    ctx.arc(mx, my, 2.3, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -384,6 +450,9 @@ export function paintUniversalHumanSkinCanvas(
     if (scarStyle === 'brow') {
       ctx.moveTo(rEye[0] - 8, rEye[1] - 42);
       ctx.lineTo(rEye[0] + 5, rEye[1] - 14);
+    } else if (scarStyle === 'chin') {
+      ctx.moveTo(chinTip[0] - 8, chinTip[1] - 6);
+      ctx.lineTo(chinTip[0] + 6, chinTip[1] + 10);
     } else {
       ctx.moveTo(lCheek[0] - 10, lCheek[1] - 16);
       ctx.lineTo(lCheek[0] + 18, lCheek[1] + 14);
@@ -392,14 +461,50 @@ export function paintUniversalHumanSkinCanvas(
     ctx.restore();
   }
 
-  // Facial hair subtle sculpted shading
-  if (pal.facialHair && pal.facialHair !== 'none') {
+  // Facial hair: directional follicle hair strokes instead of flat ovals
+  const fh = pal.facialHair;
+  if (fh && fh !== 'none') {
     ctx.save();
-    const fhCol = mixHex(ramps.hair.deepShade, ramps.skin.midShade, 0.35);
-    drawSoftOval(ctx, chinTip[0], chinTip[1] - 4, 52, 32, fhCol, pal.facialHair === 'stubble' ? 0.26 : 0.48);
-    if (pal.facialHair === 'full-beard') {
-      drawSoftOval(ctx, lCheek[0] - 14, chinTip[1] - 14, 42, 34, fhCol, 0.36);
-      drawSoftOval(ctx, rCheek[0] + 14, chinTip[1] - 14, 42, 34, fhCol, 0.36);
+    let fhCol = mixHex(ramps.hair.deepShade, ramps.skin.midShade, 0.25);
+    if (browSilver > 0.05) fhCol = mixHex(fhCol, '#b8bcc4', browSilver * 0.52);
+    const isFull = fh === 'full-beard' || fh === 'beard';
+    const isStubble = fh === 'stubble';
+    const isMustache = fh === 'mustache';
+    const isGoatee = fh === 'goatee';
+
+    drawSoftOval(ctx, chinTip[0], chinTip[1] - 4, 48, 28, fhCol, isStubble ? 0.16 : isMustache ? 0.04 : 0.34);
+    if (isFull) {
+      drawSoftOval(ctx, lCheek[0] - 16, chinTip[1] - 16, 42, 32, fhCol, 0.28);
+      drawSoftOval(ctx, rCheek[0] + 16, chinTip[1] - 16, 42, 32, fhCol, 0.28);
+    }
+
+    const strokeFollicles = (cx: number, cy: number, rx: number, ry: number, count: number, len: number) => {
+      ctx.strokeStyle = fhCol;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < count; i++) {
+        const h1 = Math.abs(Math.sin(i * 12.9898 + 78.233) * 43758.5453) % 1;
+        const h2 = Math.abs(Math.sin(i * 93.9898 + 19.133) * 24634.6345) % 1;
+        const fx = cx + (h1 * 2 - 1) * rx * 0.88;
+        const fy = cy + (h2 * 2 - 1) * ry * 0.82;
+        if (((fx - cx) / rx) ** 2 + ((fy - cy) / ry) ** 2 > 0.92) continue;
+        ctx.globalAlpha = isStubble ? 0.35 : 0.62;
+        ctx.lineWidth = isStubble ? 1.0 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(fx + (h1 - 0.5) * 1.4, fy + len);
+        ctx.stroke();
+      }
+    };
+
+    if (isMustache || isFull || isGoatee || isStubble) {
+      strokeFollicles(mouthC[0], upperLipTop[1] - 4, lipW * 0.56, 6, isMustache ? 140 : 90, isStubble ? 2.2 : 4.5);
+    }
+    if (!isMustache) {
+      strokeFollicles(chinTip[0], chinTip[1] - 4, 44, 24, isStubble ? 240 : 320, isStubble ? 2.4 : 6.0);
+    }
+    if (isFull) {
+      strokeFollicles(lCheek[0] - 16, chinTip[1] - 18, 36, 26, 180, 5.5);
+      strokeFollicles(rCheek[0] + 16, chinTip[1] - 18, 36, 26, 180, 5.5);
     }
     ctx.restore();
   }
@@ -407,11 +512,12 @@ export function paintUniversalHumanSkinCanvas(
   return canvas;
 }
 
-/** Paint a 512x512 linear roughness map (glossier T-zone/eyelids/dewy lips, matte cheeks, subtle pores). */
+/** Paint a 512x512 linear roughness map (glossier T-zone/eyelids/hydration-aware lips, exertion sheen, matte cheeks). */
 export function paintUniversalRoughnessCanvas(
   canvas: HTMLCanvasElement,
   landmarks: UniversalSkinLandmarks = DEFAULT_LANDMARKS,
   profile?: RigStyleProfile,
+  opts?: { hydrationPct?: number; exertionPct?: number; sweat?: boolean },
 ): HTMLCanvasElement {
   const S = 512;
   canvas.width = S;
@@ -420,7 +526,7 @@ export function paintUniversalRoughnessCanvas(
   if (!ctx) return canvas;
 
   const isCel = profile?.theme === 'soft-anime-cel';
-  const baseVal = profile?.theme === 'painterly-cozy' ? 202 : isCel ? 178 : 162; // 0.63..0.79
+  const baseVal = profile?.theme === 'painterly-cozy' ? 202 : isCel ? 178 : 164;
   ctx.fillStyle = `rgb(${baseVal},${baseVal},${baseVal})`;
   ctx.fillRect(0, 0, S, S);
 
@@ -431,22 +537,29 @@ export function paintUniversalRoughnessCanvas(
   const mouthC = px(landmarks.mouthCenter);
   const lEyeTop = px(landmarks.lEyeTop);
   const rEyeTop = px(landmarks.rEyeTop);
+  const lCheek = px(landmarks.lCheek);
+  const rCheek = px(landmarks.rCheek);
   const chin = px(landmarks.chinTip);
 
+  const hydration = clamp01((opts?.hydrationPct ?? 78) / 100);
+  const sweatBoost = clamp01((opts?.exertionPct ?? 15) / 100) * 0.45 + (opts?.sweat ? 0.35 : 0);
+
   if (!isCel) {
-    // Natural T-zone oil sheen (forehead center + nose bridge/tip + chin)
-    drawSoftOval(ctx, forehead[0], forehead[1], 44, 16, '#767676', 0.45);
+    drawSoftOval(ctx, forehead[0], forehead[1], 44, 16, '#767676', 0.45 + sweatBoost * 0.35);
     drawSoftOval(ctx, noseBridge[0], noseBridge[1], 8, 18, '#6c6c6c', 0.52);
     drawSoftOval(ctx, noseTip[0], noseTip[1], 12, 9, '#626262', 0.62);
     drawSoftOval(ctx, chin[0], chin[1], 18, 9, '#7a7a7a', 0.38);
-    // Slightly glossy eyelids
     drawSoftOval(ctx, lEyeTop[0], lEyeTop[1], 14, 7, '#646464', 0.5);
     drawSoftOval(ctx, rEyeTop[0], rEyeTop[1], 14, 7, '#646464', 0.5);
-    // Dewy lips (~0.24 roughness)
-    drawSoftOval(ctx, mouthC[0], mouthC[1] + 2, 26, 9, '#3e3e3e', 0.85);
+    if (sweatBoost > 0.1) {
+      drawSoftOval(ctx, lCheek[0], lCheek[1] - 6, 18, 10, '#6a6a6a', sweatBoost * 0.5);
+      drawSoftOval(ctx, rCheek[0], rCheek[1] - 6, 18, 10, '#6a6a6a', sweatBoost * 0.5);
+    }
+    const lipGrey = Math.round(145 - hydration * 88); // ~57 dewy when hydrated -> ~145 matte when dehydrated
+    const lipHex = `rgb(${lipGrey},${lipGrey},${lipGrey})`;
+    drawSoftOval(ctx, mouthC[0], mouthC[1] + 2, 26, 9, lipHex, 0.85);
   }
 
-  // Fine pore variation in realistic presets
   const pore = profile?.poreStrength ?? 0.3;
   if (pore > 0.1) {
     for (let i = 0; i < Math.round(pore * 1800); i++) {
@@ -462,17 +575,67 @@ export function paintUniversalRoughnessCanvas(
   return canvas;
 }
 
+/** Paint a 512x512 linear facial micro-bump map (pores, lip creases, brow texture, lid fold). */
+export function paintUniversalBumpCanvas(
+  canvas: HTMLCanvasElement,
+  landmarks: UniversalSkinLandmarks = DEFAULT_LANDMARKS,
+  profile?: RigStyleProfile,
+  opts?: { hydrationPct?: number; age?: number },
+): HTMLCanvasElement {
+  const S = 512;
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, S, S);
+
+  const px = (uv: [number, number]): [number, number] => [uv[0] * S, (1 - uv[1]) * S];
+  const mouthC = px(landmarks.mouthCenter);
+  const dry = clamp01((70 - (opts?.hydrationPct ?? 78)) / 55);
+  const pore = profile?.poreStrength ?? 0.3;
+
+  // Fine pore micro-relief
+  if (pore > 0.08) {
+    for (let i = 0; i < Math.round(pore * 1600); i++) {
+      const x = (((i * 193 + 23) % 509) / 509) * S;
+      const y = (((i * 367 + 47) % 503) / 503) * S;
+      ctx.fillStyle = i % 2 === 0 ? '#8c8c8c' : '#707070';
+      ctx.globalAlpha = 0.16 * pore;
+      ctx.fillRect(x, y, 1.5, 1.5);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Subtle vertical lip creases (more noticeable when dehydrated)
+  ctx.save();
+  ctx.strokeStyle = '#606060';
+  ctx.lineWidth = 1.0;
+  ctx.globalAlpha = 0.22 + dry * 0.34;
+  for (let i = -7; i <= 7; i++) {
+    const lx = mouthC[0] + i * 3.1;
+    ctx.beginPath();
+    ctx.moveTo(lx, mouthC[1] - 4);
+    ctx.lineTo(lx + (i % 2 === 0 ? 0.5 : -0.5), mouthC[1] + 6);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  return canvas;
+}
+
 /** Backwards-compatible export alias using the unified landmark-driven skin canvas. */
 export function paintAnimeFaceCanvas(canvas: HTMLCanvasElement, opts: FacePaintOptions): HTMLCanvasElement {
   return paintUniversalHumanSkinCanvas(canvas, opts, DEFAULT_LANDMARKS);
 }
 
-/** Paint both 1024x1024 skin albedo and 512x512 linear roughness maps (Node/Vitest safe). */
+/** Paint 1024x1024 albedo, 512x512 linear roughness, and 512x512 linear bump maps (Node/Vitest safe). */
 export function buildUniversalSkinTextures(
   opts: FacePaintOptions,
   landmarks: UniversalSkinLandmarks,
   profile?: RigStyleProfile,
-): { albedoMap: THREE.Texture; roughnessMap: THREE.Texture } {
+): { albedoMap: THREE.Texture; roughnessMap: THREE.Texture; bumpMap: THREE.Texture } {
   if (typeof document === 'undefined') {
     const rgb = hexToRgb(opts.ramps.skin.base);
     const albedoMap = new THREE.DataTexture(new Uint8Array([rgb.r, rgb.g, rgb.b, 255]), 1, 1, THREE.RGBAFormat);
@@ -483,7 +646,12 @@ export function buildUniversalSkinTextures(
     const roughnessMap = new THREE.DataTexture(new Uint8Array([rVal, rVal, rVal, 255]), 1, 1, THREE.RGBAFormat);
     roughnessMap.colorSpace = THREE.NoColorSpace;
     roughnessMap.needsUpdate = true;
-    return { albedoMap, roughnessMap };
+
+    const bVal = 128;
+    const bumpMap = new THREE.DataTexture(new Uint8Array([bVal, bVal, bVal, 255]), 1, 1, THREE.RGBAFormat);
+    bumpMap.colorSpace = THREE.NoColorSpace;
+    bumpMap.needsUpdate = true;
+    return { albedoMap, roughnessMap, bumpMap };
   }
 
   const aCanvas = document.createElement('canvas');
@@ -494,13 +662,27 @@ export function buildUniversalSkinTextures(
   albedoMap.needsUpdate = true;
 
   const rCanvas = document.createElement('canvas');
-  paintUniversalRoughnessCanvas(rCanvas, landmarks, profile);
+  paintUniversalRoughnessCanvas(rCanvas, landmarks, profile, {
+    hydrationPct: opts.pal.hydrationPct,
+    exertionPct: opts.pal.exertionPct,
+    sweat: opts.pal.sweat,
+  });
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.colorSpace = THREE.NoColorSpace;
   roughnessMap.anisotropy = 4;
   roughnessMap.needsUpdate = true;
 
-  return { albedoMap, roughnessMap };
+  const bCanvas = document.createElement('canvas');
+  paintUniversalBumpCanvas(bCanvas, landmarks, profile, {
+    hydrationPct: opts.pal.hydrationPct,
+    age: opts.pal.age,
+  });
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.anisotropy = 4;
+  bumpMap.needsUpdate = true;
+
+  return { albedoMap, roughnessMap, bumpMap };
 }
 
 export function buildUniversalSkinTexture(opts: FacePaintOptions, landmarks: UniversalSkinLandmarks): THREE.Texture {

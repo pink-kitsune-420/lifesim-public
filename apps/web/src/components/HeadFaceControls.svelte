@@ -1,7 +1,34 @@
 <script lang="ts">
-  import { CHARACTER_FACE_OPTIONS, headOutlinePath, type CharacterVisualSpec, type FaceShapeId } from '@lifesim/bundled';
+  import {
+    CHARACTER_DENTAL_OPTIONS,
+    CHARACTER_FACE_OPTIONS,
+    CHARACTER_VISUAL_OPTIONS,
+    headOutlinePath,
+    parseDentalTeethMap,
+    serializeDentalTeethMap,
+    toothLabel,
+    VISIBLE_LOWER_TEETH,
+    VISIBLE_UPPER_TEETH,
+    type CharacterVisualSpec,
+    type DentalAlignment,
+    type EnamelCareId,
+    type FaceShapeId,
+    type OrthodonticStyle,
+    type ToothCondition,
+  } from '@lifesim/bundled';
+  import type { OralAnimationInput, OralAnimationMode } from '../lib/rig3d';
 
-  let { look, onChange }: { look: CharacterVisualSpec; onChange: (next: CharacterVisualSpec) => void } = $props();
+  let {
+    look,
+    onChange,
+    oralState = undefined,
+    onOralStateChange = undefined,
+  }: {
+    look: CharacterVisualSpec;
+    onChange: (next: CharacterVisualSpec) => void;
+    oralState?: OralAnimationInput;
+    onOralStateChange?: (next: OralAnimationInput) => void;
+  } = $props();
 
   const sliders = [
     { key: 'headPct', label: 'Head size', min: 86, max: 114 },
@@ -15,6 +42,34 @@
     { key: 'noseStyle', label: 'Nose profile' },
     { key: 'lipFullness', label: 'Lip shape' },
   ] as const;
+
+  const oralModes: { id: OralAnimationMode; label: string }[] = [
+    { id: 'auto', label: 'Auto' },
+    { id: 'speaking', label: 'Speaking' },
+    { id: 'yawn', label: 'Yawn' },
+    { id: 'wide-open', label: 'Wide Open' },
+  ];
+
+  const toothCycle: ToothCondition[] = ['healthy', 'chipped', 'gold-crown', 'missing'];
+  const teethMap = $derived(parseDentalTeethMap(look.dentalTeeth));
+
+  function cycleTooth(num: number) {
+    const cur = teethMap[num] ?? 'healthy';
+    const nextCond = toothCycle[(toothCycle.indexOf(cur) + 1) % toothCycle.length]!;
+    const nextMap = { ...teethMap };
+    if (nextCond === 'healthy') delete nextMap[num];
+    else nextMap[num] = nextCond;
+    onChange({ ...look, dentalTeeth: serializeDentalTeethMap(nextMap) });
+  }
+
+  function toothBadge(cond: ToothCondition | undefined): string {
+    if (cond === 'chipped' || cond === 'cracked') return 'chp';
+    if (cond === 'gold-crown') return 'au';
+    if (cond === 'missing') return '×';
+    if (cond === 'crowned' || cond === 'implant') return 'crn';
+    if (cond === 'filled') return 'fil';
+    return '';
+  }
 </script>
 
 <section class="head-editor" aria-label="Head and face">
@@ -60,6 +115,158 @@
       </label>
     {/each}
   </div>
+
+  <details class="oral-dental-details">
+    <summary>Expression, Mouth, Throat &amp; Teeth</summary>
+    <div class="oral-dental-body">
+      <div class="features">
+        <label>
+          <span>Expression</span>
+          <select value={look.expression ?? 'calm'} onchange={(e) => onChange({ ...look, expression: e.currentTarget.value })}>
+            {#each CHARACTER_VISUAL_OPTIONS.expression as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+          </select>
+        </label>
+        <label>
+          <span>Dental alignment</span>
+          <select
+            value={look.dentalAlignment ?? 'natural'}
+            onchange={(e) => onChange({ ...look, dentalAlignment: e.currentTarget.value as DentalAlignment })}
+          >
+            {#each CHARACTER_DENTAL_OPTIONS.alignment as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+          </select>
+        </label>
+        <label>
+          <span>Enamel shade</span>
+          <select value={look.enamelCare ?? 'natural'} onchange={(e) => onChange({ ...look, enamelCare: e.currentTarget.value as EnamelCareId })}>
+            {#each CHARACTER_DENTAL_OPTIONS.enamelCare as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+          </select>
+        </label>
+        <label>
+          <span>Braces / Aligner</span>
+          <select
+            value={look.orthodontics ?? 'none'}
+            onchange={(e) => onChange({ ...look, orthodontics: e.currentTarget.value as OrthodonticStyle })}
+          >
+            {#each CHARACTER_DENTAL_OPTIONS.orthodontics as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+          </select>
+        </label>
+      </div>
+
+      {#if onOralStateChange}
+        <div class="oral-controls">
+          <div class="oral-modes" role="group" aria-label="Oral animation mode">
+            {#each oralModes as mode (mode.id)}
+              <button
+                type="button"
+                aria-pressed={(oralState?.mode ?? 'auto') === mode.id}
+                onclick={() => onOralStateChange({ ...oralState, mode: mode.id })}
+              >
+                {mode.label}
+              </button>
+            {/each}
+            <button type="button" onclick={() => onOralStateChange({ ...oralState, swallowTrigger: (oralState?.swallowTrigger ?? 0) + 1 })}>
+              Swallow
+            </button>
+          </div>
+          <div class="features">
+            <label>
+              <span>
+                Jaw open
+                <output>{oralState?.jawOpen !== undefined && oralState.jawOpen >= 0 ? Math.round(oralState.jawOpen * 100) + '%' : 'Auto'}</output>
+              </span>
+              <input
+                type="range"
+                aria-label="Jaw open"
+                min="-5"
+                max="100"
+                value={oralState?.jawOpen !== undefined && oralState.jawOpen >= 0 ? Math.round(oralState.jawOpen * 100) : -5}
+                oninput={(e) => {
+                  const v = Number(e.currentTarget.value);
+                  onOralStateChange({ ...oralState, jawOpen: v < 0 ? -1 : v / 100 });
+                }}
+              />
+            </label>
+            <label>
+              <span>
+                Throat expansion
+                <output>
+                  {oralState?.throatExpansion !== undefined && oralState.throatExpansion >= 0
+                    ? Math.round(oralState.throatExpansion * 100) + '%'
+                    : 'Auto'}
+                </output>
+              </span>
+              <input
+                type="range"
+                aria-label="Throat expansion"
+                min="-5"
+                max="100"
+                value={oralState?.throatExpansion !== undefined && oralState.throatExpansion >= 0 ? Math.round(oralState.throatExpansion * 100) : -5}
+                oninput={(e) => {
+                  const v = Number(e.currentTarget.value);
+                  onOralStateChange({ ...oralState, throatExpansion: v < 0 ? -1 : v / 100 });
+                }}
+              />
+            </label>
+            <label>
+              <span>
+                Tongue extend
+                <output>{oralState?.tongueOut !== undefined && oralState.tongueOut >= 0 ? Math.round(oralState.tongueOut * 100) + '%' : '0%'}</output>
+              </span>
+              <input
+                type="range"
+                aria-label="Tongue extend"
+                min="0"
+                max="100"
+                value={oralState?.tongueOut !== undefined && oralState.tongueOut >= 0 ? Math.round(oralState.tongueOut * 100) : 0}
+                oninput={(e) => onOralStateChange({ ...oralState, tongueOut: Number(e.currentTarget.value) / 100 })}
+              />
+            </label>
+            <label>
+              <span>
+                Tongue curl
+                <output>{Math.round((oralState?.tongueLift ?? 0) * 100)}%</output>
+              </span>
+              <input
+                type="range"
+                aria-label="Tongue curl"
+                min="-100"
+                max="100"
+                value={Math.round((oralState?.tongueLift ?? 0) * 100)}
+                oninput={(e) => onOralStateChange({ ...oralState, tongueLift: Number(e.currentTarget.value) / 100 })}
+              />
+            </label>
+          </div>
+        </div>
+      {/if}
+
+      <div class="dental-chart">
+        <div class="dental-chart-head">
+          <span>Tooth chart (tap a tooth to cycle Healthy → Chipped → Gold → Missing)</span>
+          {#if look.dentalTeeth}
+            <button type="button" class="reset-teeth" onclick={() => onChange({ ...look, dentalTeeth: undefined })}>Reset teeth</button>
+          {/if}
+        </div>
+        <div class="tooth-row" aria-label="Upper teeth #2 to #15">
+          {#each VISIBLE_UPPER_TEETH as num (num)}
+            {@const cond = teethMap[num]}
+            <button type="button" class="tooth-chip" data-cond={cond ?? 'healthy'} title={toothLabel(num)} onclick={() => cycleTooth(num)}>
+              <span>{num}</span>
+              {#if cond}<small>{toothBadge(cond)}</small>{/if}
+            </button>
+          {/each}
+        </div>
+        <div class="tooth-row" aria-label="Lower teeth #31 to #18">
+          {#each VISIBLE_LOWER_TEETH as num (num)}
+            {@const cond = teethMap[num]}
+            <button type="button" class="tooth-chip" data-cond={cond ?? 'healthy'} title={toothLabel(num)} onclick={() => cycleTooth(num)}>
+              <span>{num}</span>
+              {#if cond}<small>{toothBadge(cond)}</small>{/if}
+            </button>
+          {/each}
+        </div>
+      </div>
+    </div>
+  </details>
 </section>
 
 <style>
@@ -147,5 +354,80 @@
   input {
     margin: 0;
     accent-color: var(--accent);
+  }
+  .oral-dental-details {
+    border: 1px solid var(--line);
+    border-radius: 0.55rem;
+    background: var(--sunken);
+    padding: 0.45rem 0.65rem;
+  }
+  .oral-dental-details summary {
+    cursor: pointer;
+    font-weight: 650;
+    font-size: 0.84rem;
+    user-select: none;
+  }
+  .oral-dental-body {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 0.65rem;
+  }
+  .oral-modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0.55rem;
+  }
+  .oral-modes button {
+    flex: none;
+    padding: 0.32rem 0.65rem;
+    font-size: 0.76rem;
+    cursor: pointer;
+  }
+  .dental-chart {
+    display: grid;
+    gap: 0.35rem;
+  }
+  .dental-chart-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+  .reset-teeth {
+    flex: none;
+    padding: 0.15rem 0.45rem;
+    font-size: 0.72rem;
+    cursor: pointer;
+  }
+  .tooth-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.22rem;
+  }
+  .tooth-chip {
+    flex: none;
+    min-width: 1.9rem;
+    padding: 0.22rem 0.25rem;
+    font-size: 0.7rem;
+    line-height: 1.1;
+    cursor: pointer;
+    border-radius: 0.38rem;
+  }
+  .tooth-chip small {
+    font-size: 0.6rem;
+    color: var(--accent);
+  }
+  .tooth-chip[data-cond='missing'] {
+    opacity: 0.48;
+    border-style: dashed;
+  }
+  .tooth-chip[data-cond='gold-crown'] {
+    border-color: #eab308;
+  }
+  .tooth-chip[data-cond='chipped'] {
+    border-color: #fb923c;
   }
 </style>

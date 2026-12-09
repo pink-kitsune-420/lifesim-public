@@ -4,6 +4,7 @@
 
 import { activeArtStyle, hash32, type ArtStylePreset } from '@lifesim/images';
 import { renderUnifiedPortraitSvg, type RigViewAngle } from './character-model';
+import { describeDentalSummary, resolveDentalChart, type DentalAlignment, type EnamelCareId, type OrthodonticStyle } from './dental-state';
 
 export interface ItemArtInput {
   id: string;
@@ -497,6 +498,11 @@ export interface CharacterVisualSpec {
   // v2 Trainable Body Composition Baselines
   bodyFatPct?: string;
   muscleTonePct?: string;
+  // v3 Dental Tracking & Alignment
+  dentalAlignment?: DentalAlignment;
+  enamelCare?: EnamelCareId;
+  orthodontics?: OrthodonticStyle;
+  dentalTeeth?: string;
 }
 
 export type MeasurementUnit = 'metric' | 'imperial';
@@ -743,6 +749,8 @@ export const CHARACTER_VISUAL_OPTIONS: Record<
     { id: 'calm', label: 'Calm Half-Smile' },
     { id: 'smirk', label: 'Knowing Smirk' },
     { id: 'focused', label: 'Thoughtful' },
+    { id: 'excited', label: 'Excited Smile' },
+    { id: 'surprised', label: 'Surprised' },
   ],
   glasses: [
     { id: 'none', label: 'None' },
@@ -847,6 +855,38 @@ export const CHARACTER_FACE_OPTIONS: Record<
     { id: 'soft-glam', label: 'Soft Glam' },
   ],
 };
+
+export const CHARACTER_DENTAL_OPTIONS = {
+  alignment: [
+    { id: 'natural', label: 'Natural' },
+    { id: 'straight', label: 'Even / Straight' },
+    { id: 'slight-gap', label: 'Slight Front Gap' },
+    { id: 'subtle-crowding', label: 'Subtle Crowding' },
+    { id: 'prominent-canines', label: 'Prominent Canines' },
+  ],
+  enamelCare: [
+    { id: 'bright', label: 'Bright Ivory' },
+    { id: 'natural', label: 'Natural Enamel' },
+    { id: 'warm-ivory', label: 'Warm Ivory' },
+    { id: 'stained', label: 'Coffee / Tea Stained' },
+  ],
+  orthodontics: [
+    { id: 'none', label: 'None' },
+    { id: 'metal-braces', label: 'Metal Braces' },
+    { id: 'ceramic-braces', label: 'Ceramic Braces' },
+    { id: 'clear-aligner', label: 'Clear Aligner' },
+  ],
+  toothCondition: [
+    { id: 'healthy', label: 'Healthy' },
+    { id: 'chipped', label: 'Chipped' },
+    { id: 'cracked', label: 'Cracked' },
+    { id: 'filled', label: 'Filled' },
+    { id: 'crowned', label: 'Porcelain Crown' },
+    { id: 'gold-crown', label: 'Gold Crown' },
+    { id: 'missing', label: 'Missing' },
+    { id: 'implant', label: 'Implant' },
+  ],
+} as const;
 
 export const CHARACTER_HAIR_MODULAR_OPTIONS: Record<'hairBangs' | 'hairBack' | 'hairTexture', readonly VisualOptionItem[]> = {
   hairBangs: [
@@ -1044,6 +1084,8 @@ export function characterPromptFromVisualSpec(
       parts.push(`wearing a ${topCol} ${top}, ${botCol} ${bot}, and ${shoeCol} ${shoes}`);
     }
   }
+  const dentalNote = describeDentalSummary(resolveDentalChart(specInput, { age: opts.age }));
+  if (dentalNote) parts.push(dentalNote);
   if (opts.appearanceNote?.trim()) parts.push(opts.appearanceNote.trim());
   return parts.join(', ');
 }
@@ -1133,7 +1175,7 @@ export function visualSpecFromCharacter(c: {
     if (traits.includes('outgoing') || traits.includes('warm')) expression = 'warm';
     else if (traits.includes('witty') || traits.includes('ambitious')) expression = 'smirk';
     else if (traits.includes('thoughtful') || traits.includes('shy')) expression = 'calm';
-    else expression = pickSeeded('expression', 'expr');
+    else expression = pickSeeded('expression', 'expr', ['warm', 'calm', 'smirk', 'focused']);
   }
 
   let bodyPreset = pickBodySaved('bodyPreset');
@@ -1316,6 +1358,10 @@ export function visualSpecFromCharacter(c: {
     makeupStyle,
     bodyFatPct,
     muscleTonePct,
+    ...(typeof saved?.dentalAlignment === 'string' ? { dentalAlignment: saved.dentalAlignment as DentalAlignment } : {}),
+    ...(typeof saved?.enamelCare === 'string' ? { enamelCare: saved.enamelCare as EnamelCareId } : {}),
+    ...(typeof saved?.orthodontics === 'string' ? { orthodontics: saved.orthodontics as OrthodonticStyle } : {}),
+    ...(typeof saved?.dentalTeeth === 'string' && saved.dentalTeeth ? { dentalTeeth: saved.dentalTeeth } : {}),
   };
 }
 

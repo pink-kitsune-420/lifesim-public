@@ -9,13 +9,16 @@ import {
   bodyConditioningOf,
   chronicHealthReport,
   identityAnatomyOf,
+  medicalStateOf,
   mindStateOf,
   physiqueStateOf,
   placeVenueKind,
+  vitalsOf,
   type BodyConditioningMap,
   type PhysiqueState,
 } from '@lifesim/mod-core-life';
 import { clampPct, resolveVisualPalette, visualSpecFromCharacter, type CharacterVisualSpec } from './procedural-art';
+import { resolveDentalChart, type ResolvedDentalChart } from './dental-state';
 import { resolvePhysique, type ResolvedPhysique, type RigViewAngle, type TrainingPreviewFocus } from './character-model/physique-engine';
 
 export interface Vec2 {
@@ -144,7 +147,7 @@ export interface RigPalette {
   shoeStyle?: string;
   dressState?: 'clothed' | 'basewear' | string;
   customBodyLayers?: RigBodyLayer[];
-  expression?: ActorExpression;
+  expression?: ActorExpression | string;
   headphones?: boolean;
   glasses?: boolean;
   bandage?: boolean;
@@ -171,6 +174,24 @@ export interface RigPalette {
   makeupStyle?: string;
   bodyFatPct?: number;
   muscleTonePct?: number;
+  /** v3 32-tooth dental tracking + live simulation facial/oral context */
+  dental?: ResolvedDentalChart;
+  hydrationPct?: number;
+  hygienePct?: number;
+  energyPct?: number;
+  stressPct?: number;
+  exertionPct?: number;
+  flushPct?: number;
+  arousalDilate?: number;
+  speaking?: boolean;
+  oralState?: {
+    mode?: 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow';
+    jawOpen?: number;
+    throatExpansion?: number;
+    tongueOut?: number;
+    tongueLift?: number;
+    swallowTrigger?: number;
+  };
 }
 
 /** Standard OpenPose 18-keypoint limb connections with canonical ControlNet RGB colors. */
@@ -1003,8 +1024,20 @@ export function rigPaletteFromVisualSpec(
     age?: number;
     customAnatomy?: Record<string, string | boolean | number>;
     strengthSkill?: number;
-    expression?: ActorExpression;
+    expression?: ActorExpression | string;
     headphones?: boolean;
+    hydrationPct?: number;
+    hygienePct?: number;
+    energyPct?: number;
+    stressPct?: number;
+    exertionPct?: number;
+    flushPct?: number;
+    arousalDilate?: number;
+    caffeinated?: boolean;
+    vitCPct?: number;
+    hasToothache?: boolean;
+    speaking?: boolean;
+    oralState?: RigPalette['oralState'];
     bandage?: boolean;
     sweat?: boolean;
     flowAura?: boolean;
@@ -1113,9 +1146,7 @@ export function rigPaletteFromVisualSpec(
     bottomShade: pal.bottomShade,
     shoeStyle: spec.shoeStyle || 'sneakers',
     dressState,
-    expression:
-      opts.expression ??
-      (spec.expression === 'smirk' ? 'happy' : spec.expression === 'warm' ? 'happy' : spec.expression === 'focused' ? 'focused' : 'calm'),
+    expression: opts.expression ?? spec.expression ?? 'calm',
     headphones: !!opts.headphones,
     bandage: !!opts.bandage,
     sweat: !!opts.sweat,
@@ -1140,6 +1171,24 @@ export function rigPaletteFromVisualSpec(
     makeupStyle: spec.makeupStyle,
     bodyFatPct: physique.bodyFatPct,
     muscleTonePct: Number(spec.muscleTonePct ?? 32),
+    dental: resolveDentalChart(spec, {
+      actorId: opts.actorId ? String(opts.actorId) : undefined,
+      age: rawAge ?? 26,
+      hygienePct: opts.hygienePct,
+      hydrationPct: opts.hydrationPct,
+      vitCPct: opts.vitCPct,
+      caffeinated: opts.caffeinated,
+      hasToothache: opts.hasToothache,
+    }),
+    hydrationPct: opts.hydrationPct ?? 78,
+    hygienePct: opts.hygienePct ?? 80,
+    energyPct: opts.energyPct ?? 75,
+    stressPct: opts.stressPct ?? 15,
+    exertionPct: opts.exertionPct ?? (context === 'workout' || context === 'dojo' ? 72 : 14),
+    flushPct: opts.flushPct ?? physique.pumpFlush,
+    arousalDilate: opts.arousalDilate ?? (spec.expression === 'excited' || spec.expression === 'surprised' ? 0.55 : 0.25),
+    speaking: opts.speaking,
+    oralState: opts.oralState,
   };
 
   const activeHooks = rigBodyLayerHooksOf({ includeAdult: allowAdult });
@@ -1281,10 +1330,27 @@ export function characterRigPaletteOf(
   let bandage = false;
   let sweat = false;
   let flowAura = false;
+  let hygienePct = 80;
+  let hydrationPct = 78;
+  let energyPct = 75;
+  let stressPct = 15;
+  let exertionPct = context === 'workout' || context === 'dojo' ? 72 : 14;
+  let flushPct = 0.1;
+  let arousalDilate = 0.22;
+  let caffeinated = false;
+  let vitCPct = 70;
+  let hasToothache = false;
 
   if (game && c) {
     const energy = game.stat(c.id, 'need.energy') ?? 70;
     const fun = game.stat(c.id, 'need.fun') ?? 65;
+    hygienePct = game.stat(c.id, 'need.hygiene') ?? 80;
+    energyPct = energy;
+    const vitals = vitalsOf(game, c.id);
+    hydrationPct = vitals.nutrients.hydration ?? 78;
+    vitCPct = vitals.nutrients.vitC ?? 70;
+    const med = medicalStateOf(game, c.id);
+    hasToothache = Object.values(med.ailments ?? {}).some((a) => a.defId === 'ail.dental-toothache' && a.hoursLeft > 0);
     const conds = Object.entries(c.conditions ?? {})
       .filter(([, until]) => until > game.world.time)
       .map(([id]) => id);
@@ -1300,6 +1366,13 @@ export function characterRigPaletteOf(
     headphones =
       neuro.sensoryLoad >= 65 ||
       (chronic.some((x) => x.def.id === 'autism') && (context === 'study' || context === 'work' || context === 'selfcare'));
+
+    caffeinated = conds.includes('caffeinated');
+    const isTipsy = conds.includes('tipsy');
+    stressPct = hasStress ? 75 : Math.max(10, Math.round(neuro.sensoryLoad * 0.8));
+    exertionPct = context === 'workout' || context === 'dojo' ? 82 : energy < 28 ? 48 : 16;
+    flushPct = Math.min(1, (isTipsy ? 0.45 : 0) + (context === 'social' ? 0.35 : 0) + (exertionPct > 60 ? 0.4 : 0));
+    arousalDilate = hasFlow || fun >= 75 || context === 'social' ? 0.65 : caffeinated ? 0.45 : energy < 25 ? 0.12 : 0.25;
 
     if (energy < 25) expression = 'tired';
     else if (hasStress) expression = 'strained';
@@ -1328,6 +1401,16 @@ export function characterRigPaletteOf(
     bandage,
     sweat,
     flowAura,
+    hydrationPct,
+    hygienePct,
+    energyPct,
+    stressPct,
+    exertionPct,
+    flushPct,
+    arousalDilate,
+    caffeinated,
+    vitCPct,
+    hasToothache,
     game,
     conditioning: game && c ? bodyConditioningOf(game, c.id) : null,
     physiqueState: game && c ? physiqueStateOf(game, c.id, Number(spec.bodyFatPct ?? 22)) : null,

@@ -165,6 +165,128 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
     }
   });
 
+  it('keeps exposed chin triangles on skin, masks face-interior outlines, and maps anatomical palate/uvula/throat/tongue/3D teeth', () => {
+    const rig = buildProceduralAnimeRig(
+      rigPaletteFromVisualSpec(
+        {
+          faceShape: 'heart',
+          dentalAlignment: 'prominent-canines',
+          orthodontics: 'metal-braces',
+          dentalTeeth: '8:chipped,14:gold-crown,20:missing',
+        },
+        { actorId: 'test-actor', hygienePct: 88, hydrationPct: 82 },
+      ),
+      resolveArtStyle('semi-realistic-anime').render,
+    );
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const materials = head.material as THREE.Material[];
+      expect(materials).toHaveLength(2);
+      expect(materials[1]!.side).toBe(THREE.DoubleSide);
+      expect((materials[1] as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(0);
+      expect((materials[1] as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+
+      const headOutline = rig.root.getObjectByName('head_skin_outline') as THREE.SkinnedMesh | undefined;
+      if (headOutline) expect((headOutline.material as THREE.Material[])[1]!.visible).toBe(false);
+
+      const outlineMask = head.geometry.getAttribute('aOutlineMask');
+      expect(outlineMask).toBeDefined();
+      let zeroMasked = 0;
+      let fullMasked = 0;
+      for (let i = 0; i < outlineMask.count; i++) {
+        const v = outlineMask.getX(i);
+        if (v < 0.05) zeroMasked++;
+        if (v > 0.95) fullMasked++;
+      }
+      expect(zeroMasked).toBeGreaterThan(200);
+      expect(fullMasked).toBeGreaterThan(1000);
+
+      for (const name of [
+        'oral_anatomy',
+        'palate_and_fauces',
+        'uvula',
+        'pharynx_throat',
+        'tongue',
+        'teeth_upper',
+        'teeth_lower',
+        'gums_upper',
+        'gums_lower',
+        'gold_teeth_upper',
+        'braces_upper',
+        'braces_lower',
+      ]) {
+        expect(rig.root.getObjectByName(name)).toBeDefined();
+      }
+
+      const oralGroup = rig.root.getObjectByName('oral_anatomy')!;
+      rig.setExpression?.('happy');
+      rig.update(0.016, 0.1);
+      expect(oralGroup.visible).toBe(true);
+      rig.setExpression?.('calm');
+      rig.update(0.2, 0.3);
+      expect(oralGroup.visible).toBe(false);
+
+      // Verify throat expansion dilates lumen cleanly while uvula remains strictly posterior to mid-tongue
+      rig.setOralState?.({ mode: 'wide-open', jawOpen: 0.9, throatExpansion: 0.0 });
+      for (let f = 0; f < 10; f++) rig.update(0.05, 0.5 + f * 0.05);
+      const baseMetrics = rig.getOralDebugMetrics?.();
+      expect(baseMetrics).toBeTruthy();
+      expect(baseMetrics!.visibleTeethCount).toBe(27); // 28 - 1 missing (#20)
+      expect(baseMetrics!.uvulaZ).toBeLessThan(baseMetrics!.tongueMidZ);
+
+      rig.setOralState?.({ mode: 'wide-open', jawOpen: 0.92, throatExpansion: 1.0 });
+      for (let f = 0; f < 12; f++) rig.update(0.05, 1.2 + f * 0.05);
+      const expandedMetrics = rig.getOralDebugMetrics?.();
+      expect(expandedMetrics!.throatRadiusMm).toBeGreaterThan(baseMetrics!.throatRadiusMm * 1.25);
+      expect(expandedMetrics!.uvulaZ).toBeLessThan(expandedMetrics!.tongueMidZ);
+
+      // Verify pharyngeal vertices stay strictly bounded inside neck skin
+      const throatMesh = rig.root.getObjectByName('pharynx_throat') as THREE.Mesh;
+      const thPos = throatMesh.geometry.getAttribute('position');
+      for (let i = 0; i < thPos.count; i++) {
+        const x = thPos.getX(i);
+        const y = thPos.getY(i);
+        const z = thPos.getZ(i);
+        expect(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)).toBe(true);
+        expect(Math.abs(x)).toBeLessThan(0.042);
+      }
+
+      // Trigger swallow wave and confirm clean progression
+      rig.setOralState?.({ mode: 'auto', jawOpen: -1, throatExpansion: -1, swallowTrigger: 1 });
+      for (let f = 0; f < 10; f++) rig.update(0.06, 2.0 + f * 0.06);
+
+      const geometry = head.geometry;
+      const tissueColors = geometry.getAttribute('color');
+      expect(tissueColors.array).toBeInstanceOf(Uint8Array);
+      expect(tissueColors.normalized).toBe(true);
+      const index = geometry.index!;
+      const position = geometry.getAttribute('position');
+      const triangleMaterials = new Int32Array(index.count / 3);
+      for (const group of geometry.groups) {
+        for (let i = group.start; i < group.start + group.count; i += 3) triangleMaterials[i / 3] = group.materialIndex ?? 0;
+      }
+
+      let oralTriangles = 0;
+      let exposedChinTriangles = 0;
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      const c = new THREE.Vector3();
+      for (let ti = 0; ti < triangleMaterials.length; ti++) {
+        if (triangleMaterials[ti] !== 1) continue;
+        oralTriangles++;
+        a.fromBufferAttribute(position, index.getX(ti * 3));
+        b.fromBufferAttribute(position, index.getX(ti * 3 + 1)).sub(a);
+        c.fromBufferAttribute(position, index.getX(ti * 3 + 2)).sub(a);
+        const normal = b.cross(c).normalize();
+        if (normal.y < -0.05 && normal.z > 0.5) exposedChinTriangles++;
+      }
+      expect(oralTriangles).toBeGreaterThan(150);
+      expect(exposedChinTriangles).toBe(0);
+    } finally {
+      rig.dispose();
+    }
+  });
+
   it('builds layered 3D sculpted facial rig, 4-slot modular hair, and supports all 5 art styles & live FACS expressions', () => {
     const styles = ['semi-realistic-anime', 'soft-anime-cel', 'semi-realistic-illustrated', 'painterly-cozy', 'editorial-realism'] as const;
 
@@ -190,7 +312,9 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
           'rEyeBall',
           'lEyeBall',
           'eyelashes',
-          'teeth',
+          'oral_anatomy',
+          'teeth_upper',
+          'teeth_lower',
           'tongue',
           'hair_group',
           'hair_cap',
@@ -201,26 +325,20 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
           expect(rig.root.getObjectByName(nodeName)).toBeDefined();
         }
         const headAttr = (rig.root.getObjectByName('head_skin') as THREE.Mesh).geometry.getAttribute('position');
-        const teethAttr = (rig.root.getObjectByName('teeth') as THREE.Mesh).geometry.getAttribute('position');
+        const jawPivot = rig.root.getObjectByName('lower_oral_pivot')!;
         const calmSnapshot = Float32Array.from(headAttr.array as Float32Array);
-        const calmTeeth = Float32Array.from(teethAttr.array as Float32Array);
+        const calmJawRot = jawPivot.rotation.x;
 
         rig.setExpression?.('surprised');
-        rig.update(0.016, 4.02); // mid-blink + articulated jaw open
+        for (let f = 0; f < 8; f++) rig.update(0.05, 4.02 + f * 0.01);
         let maxExprDelta = 0;
-        let maxTeethDelta = 0;
         const nextArr = headAttr.array as Float32Array;
-        const nextTeeth = teethAttr.array as Float32Array;
         for (let i = 0; i < nextArr.length; i++) {
           const d = Math.abs(nextArr[i]! - calmSnapshot[i]!);
           if (d > maxExprDelta) maxExprDelta = d;
         }
-        for (let i = 0; i < nextTeeth.length; i++) {
-          const d = Math.abs(nextTeeth[i]! - calmTeeth[i]!);
-          if (d > maxTeethDelta) maxTeethDelta = d;
-        }
         expect(maxExprDelta).toBeGreaterThan(0.002);
-        expect(maxTeethDelta).toBeGreaterThan(0.003);
+        expect(jawPivot.rotation.x - calmJawRot).toBeGreaterThan(0.12);
 
         rig.setExpression?.('smirk');
         rig.update(0.016, 0.2);

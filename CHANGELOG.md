@@ -40,6 +40,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- 3D character: mapped realistic sculpted palate and faucial arches, an animated teardrop uvula, an expandable animated pharyngeal throat (breathing, swallowing peristalsis, and dilation clamped inside neck skin), a jaw-tracked articulated papillae tongue, and 28 sculpted 3D teeth backed by a full 32-tooth chart (`dental-state.ts`: alignment, enamel care, orthodontics, per-tooth conditions, and live hygiene/hydration/age/caffeine/toothache context), plus interactive `Face` close-up and oral/dental controls in Look Studio.
+- 3D character whole-face polish: outward-facing chin triangles remain opaque skin without inner mouth roof spikes, facial-interior outlines are masked cleanly, skin adds a procedural micro-bump map and tasteful context shading (under-eye fatigue, hydration lip luster, exertion sheen, follicle-stroked facial hair, pupil dilation, and 3D earrings), and bangs frame the forehead cleanly without blocking the eyes.
 - Story Director mounted the cutscene player once per section (about two dozen copies), so one cutscene opened stacked players.
 - Therapy, affirmation and focus-flow states (`grounded-mind`, `gender-euphoria`, `neuro-flow`, `flow-state`) lasted days instead of hours: durations were passed in minutes to the hours-based `addCondition`.
 - Custom (pack/AI-authored) chronic conditions never applied their flare mood and drains, and were left out of therapy calming and the mental-health report (a fixed list of eight ids). Flares now apply as live modifiers and every registered mental/neurodivergent condition counts.

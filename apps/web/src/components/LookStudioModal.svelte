@@ -25,6 +25,7 @@
   import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import HeadFaceControls from './HeadFaceControls.svelte';
+  import type { OralAnimationInput } from '../lib/rig3d';
   import StudioStage3D from './StudioStage3D.svelte';
 
   let { onClose }: { onClose: () => void } = $props();
@@ -56,7 +57,8 @@
   let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
   let showFineProportions = $state(false);
   const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
-  let previewView = $state<'full' | 'upper' | 'lower' | 'portrait'>('full');
+  let previewView = $state<'full' | 'upper' | 'lower' | 'portrait' | 'face'>('full');
+  let oralState = $state<OralAnimationInput>({ mode: 'auto' });
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
@@ -177,15 +179,25 @@
         <StudioStage3D
           palette={liveRigPalette}
           pose={BUILTIN_POSES[previewPose]}
-          cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
+          cameraMode={previewView === 'face'
+            ? 'face'
+            : previewView === 'portrait'
+              ? 'bust'
+              : previewView === 'upper'
+                ? 'upper'
+                : previewView === 'lower'
+                  ? 'lower'
+                  : 'full'}
           playerLabel={snapshot.name}
           visualSpec={visualLook}
+          {oralState}
         />
         <div class="seg-row" role="group" aria-label="Studio camera">
           <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
           <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
           <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => (previewView = 'lower')}>Lower</button>
           <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
+          <button type="button" class="seg-btn" class:on={previewView === 'face'} onclick={() => (previewView = 'face')}>Face</button>
         </div>
         <div class="seg-row" role="group" aria-label="Studio pose">
           <button type="button" class="seg-btn" class:on={previewPose === 'squat-stand'} onclick={() => (previewPose = 'squat-stand')}>Stand</button>
@@ -260,9 +272,14 @@
         <section class="block">
           <HeadFaceControls
             look={visualLook}
+            {oralState}
+            onOralStateChange={(next) => {
+              oralState = next;
+              previewView = 'face';
+            }}
             onChange={(look) => {
               visualLook = look;
-              previewView = 'portrait';
+              if (previewView !== 'face') previewView = 'portrait';
             }}
           />
         </section>

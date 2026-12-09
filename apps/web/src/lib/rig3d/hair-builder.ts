@@ -57,7 +57,7 @@ export function buildSculptedHairLockGeometry(
     const pos = curve.getPoint(t);
     const tangent = curve.getTangent(t).normalize();
 
-    const radial = new THREE.Vector3(pos.x, 0.04 * pos.y, pos.z);
+    const radial = new THREE.Vector3(pos.x, 0.35 * pos.y, pos.z);
     if (radial.lengthSq() < 0.0001) radial.set(0, 0, 1);
     radial.normalize();
     const across = new THREE.Vector3().crossVectors(radial, tangent);
@@ -65,7 +65,7 @@ export function buildSculptedHairLockGeometry(
     across.normalize();
     const outward = new THREE.Vector3().crossVectors(tangent, across).normalize();
 
-    const rootEase = t < 0.1 ? 0.72 + (t / 0.1) * 0.28 : 1;
+    const rootEase = t < 0.18 ? 0.36 + (t / 0.18) * 0.64 : 1;
     const tipTaper = 1 - Math.pow(t, 2.2);
     const w = (baseWidth * (1 - t) + tipWidth * t) * rootEase * (0.28 + 0.72 * tipTaper);
     const th = thickness * (0.32 + 0.68 * (1 - t * 0.76));
@@ -299,7 +299,7 @@ function buildDrapedBackCurtain(anchors: UniversalHeadHairAnchors, back: HairBac
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  conformGeometryToSkull(geo, anchors, 0.0085);
+  conformGeometryToSkull(geo, anchors, 0.0115);
   return geo;
 }
 
@@ -351,7 +351,7 @@ export function buildUniversalHairSlots(opts: {
 
   const addLock = (target: THREE.Group, pts: THREE.Vector3[], baseW: number, tipW: number, thick: number, segs = 18) => {
     // Broad silky ribbon geometry paired with feathered alpha hair-tip map (never pointy cones!)
-    const geo = buildSculptedHairLockGeometry(pts, baseW * 1.32, Math.max(tipW * 1.65, baseW * 0.72), thick * 0.78, segs, 0.08);
+    const geo = buildSculptedHairLockGeometry(pts, baseW * 1.08, Math.max(tipW * 1.45, baseW * 0.62), thick * 0.72, segs, 0.1);
     conformGeometryToSkull(geo, anchors, 0.0085);
     geometries.push(geo);
     const m = new THREE.Mesh(geo, activeStrandMat);
@@ -370,13 +370,13 @@ export function buildUniversalHairSlots(opts: {
     if (bangs === 'pushed-back') {
       for (const side of [-1, 1]) {
         for (let k = 0; k < 2; k++) {
-          const sx = side * (0.18 + k * 0.26);
+          const sx = side * (0.24 + k * 0.24);
           addLock(
             bangsGroup,
-            [p(sx * 0.68, 0.72, 0.9), p(sx * 0.88, 0.86, 0.72), p(sx * 0.96, 0.92, 0.24), p(sx * 0.92, 0.84, -0.32)],
-            headR * 0.28,
+            [p(sx * 0.72, 0.74, 0.82), p(sx * 0.88, 0.86, 0.64), p(sx * 0.94, 0.92, 0.22), p(sx * 0.9, 0.84, -0.32)],
             headR * 0.22,
-            headR * 0.022,
+            headR * 0.18,
+            headR * 0.028,
           );
         }
       }
@@ -385,36 +385,37 @@ export function buildUniversalHairSlots(opts: {
       for (const side of [-1, 1]) {
         const counts = isCurtain ? 3 : 2;
         for (let k = 0; k < counts; k++) {
-          const spread = 0.15 + k * 0.21;
-          const tipRefY = isCurtain ? 0.34 + k * 0.04 : 0.48 + k * 0.04;
-          const tipNz = isCurtain ? 0.84 - k * 0.15 : 0.78 - k * 0.14;
+          const spread = 0.26 + k * 0.22;
+          const midRefY = isCurtain ? 0.67 + k * 0.025 : 0.71 + k * 0.025;
+          const tipRefY = isCurtain ? 0.44 + k * 0.04 : 0.52 + k * 0.04;
+          const tipNz = isCurtain ? 0.76 - k * 0.16 : 0.72 - k * 0.14;
           addLock(
             bangsGroup,
             [
               p(side * 0.04, 0.91, 0.44),
-              p(side * spread, 0.77, 1.02),
-              p(side * (spread + 0.36), (0.72 + tipRefY) * 0.5, 0.96 - k * 0.08),
-              p(side * (spread + 0.54), tipRefY, tipNz),
+              p(side * spread, 0.8, 1.01),
+              p(side * (spread + 0.42), midRefY, 0.92 - k * 0.1),
+              p(side * (spread + 0.58), tipRefY, tipNz),
             ],
-            headR * (0.26 - k * 0.02),
-            headR * 0.18,
-            headR * 0.028,
+            headR * (0.23 - k * 0.02),
+            headR * 0.16,
+            headR * 0.025,
           );
         }
       }
     } else if (bangs === 'side-swept') {
       for (let k = 0; k < 4; k++) {
         const f = k / 3;
-        const startX = THREE.MathUtils.lerp(-0.34, 0.16, f);
-        const midX = THREE.MathUtils.lerp(-0.06, 0.54, f);
-        const endX = THREE.MathUtils.lerp(0.22, 0.84, f);
-        const endY = THREE.MathUtils.lerp(0.57, 0.44, f);
+        const startX = THREE.MathUtils.lerp(-0.34, 0.18, f);
+        const midX = THREE.MathUtils.lerp(0.06, 0.62, f);
+        const endX = THREE.MathUtils.lerp(0.42, 0.92, f);
+        const endY = THREE.MathUtils.lerp(0.66, 0.55, f);
         addLock(
           bangsGroup,
-          [p(-0.28, 0.9, 0.48), p(startX, 0.76, 1.03), p(midX, (0.7 + endY) * 0.5, 1.0 - f * 0.08), p(endX, endY, 0.86 - f * 0.22)],
-          headR * 0.25,
-          headR * 0.18,
-          headR * 0.028,
+          [p(-0.28, 0.9, 0.48), p(startX, 0.8, 1.02), p(midX, (0.75 + endY) * 0.5, 0.97 - f * 0.08), p(endX, endY, 0.8 - f * 0.2)],
+          headR * 0.22,
+          headR * 0.15,
+          headR * 0.024,
         );
       }
     } else if (bangs === 'wispy' || bangs === 'blunt') {
@@ -425,13 +426,13 @@ export function buildUniversalHairSlots(opts: {
         const nx = u * 0.62;
         const nzArch = Math.cos(u * 0.65) * 1.04;
         const lenJitter = isBlunt ? 0.008 * Math.cos(k * 2.1) : 0.025 * Math.sin(k * 2.7) + 0.01;
-        const tipY = (isBlunt ? 0.59 : 0.57) + lenJitter + Math.abs(u) * (isBlunt ? 0.01 : -0.02);
+        const tipY = (isBlunt ? 0.655 : 0.635) + lenJitter + Math.abs(u) * (isBlunt ? 0.008 : -0.028);
         const sweepX = nx * (isBlunt ? 1.02 : 1.08) + (isBlunt ? 0 : Math.sin(k * 1.9) * 0.03);
         addLock(
           bangsGroup,
-          [p(nx * 0.55, 0.91, 0.48), p(nx * 0.9, 0.78, nzArch), p(nx, 0.67, nzArch * 1.01), p(sweepX, tipY, nzArch * 0.96)],
-          headR * (isBlunt ? 0.25 : 0.2),
-          headR * (isBlunt ? 0.21 : 0.15),
+          [p(nx * 0.55, 0.91, 0.48), p(nx * 0.9, 0.81, nzArch), p(nx, 0.72, nzArch * 1.01), p(sweepX, tipY, nzArch * 0.96)],
+          headR * (isBlunt ? 0.23 : 0.17),
+          headR * (isBlunt ? 0.19 : 0.085),
           headR * (isBlunt ? 0.032 : 0.024),
         );
       }

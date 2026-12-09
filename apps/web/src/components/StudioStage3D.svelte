@@ -15,6 +15,7 @@
     positionCameraForRig,
     projectJointsToScreen2D,
     resolveStudioLighting,
+    type OralAnimationInput,
     type RenderPassMode,
     type Rig3DCameraPreset,
     type Rig3DInstance,
@@ -28,6 +29,7 @@
     playerLabel = 'Character',
     visualSpec = {},
     compact = false,
+    oralState = undefined,
   }: {
     palette: RigPalette;
     pose: SkeletonPose;
@@ -35,6 +37,7 @@
     playerLabel?: string;
     visualSpec?: Partial<CharacterVisualSpec>;
     compact?: boolean;
+    oralState?: OralAnimationInput;
   } = $props();
 
   const art = $derived(currentArtStyle());
@@ -183,6 +186,7 @@
     rig = nextRig;
     scene.add(nextRig.root);
     nextRig.applyPose(p);
+    if (oralState) nextRig.setOralState?.(oralState);
 
     if (floorGroup) {
       scene.remove(floorGroup);
@@ -219,13 +223,18 @@
     const cw = Math.max(240, Math.round(rect?.width ?? 360));
     const ch = Math.max(220, Math.round(rect?.height ?? 340));
     const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+    const desiredNear = cameraMode === 'face' || zoom > 1.7 ? 0.012 : 0.04;
     if (
       canvasEl &&
-      (renderer.getPixelRatio() !== pixelRatio || canvasEl.width !== Math.floor(cw * pixelRatio) || canvasEl.height !== Math.floor(ch * pixelRatio))
+      (renderer.getPixelRatio() !== pixelRatio ||
+        canvasEl.width !== Math.floor(cw * pixelRatio) ||
+        canvasEl.height !== Math.floor(ch * pixelRatio) ||
+        Math.abs(camera.near - desiredNear) > 0.001)
     ) {
       if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
       renderer.setSize(cw, ch, false);
       camera.aspect = cw / ch;
+      camera.near = desiredNear;
       camera.updateProjectionMatrix();
     }
 
@@ -386,6 +395,14 @@
     }
   });
 
+  // Forward live oral/throat/tongue controls without rebuilding meshes
+  $effect(() => {
+    const o = oralState;
+    if (rig && o && !is2DActive) {
+      rig.setOralState?.(o);
+    }
+  });
+
   function resetOrbit() {
     autoSpin = false;
     yawDeg = -28;
@@ -403,13 +420,13 @@
   /** Metres of camera travel per screen pixel, so a drag keeps the body under the finger. */
   function panMetresPerPixel(): number {
     const h = canvasEl?.getBoundingClientRect().height || 300;
-    const span = cameraMode === 'bust' ? 0.55 : cameraMode === 'full' ? 2.1 : 1.3;
+    const span = cameraMode === 'face' ? 0.28 : cameraMode === 'bust' ? 0.55 : cameraMode === 'full' ? 2.1 : 1.3;
     return span / h / zoom;
   }
 
   function nudgePan(dir: 1 | -1) {
     autoSpin = false;
-    panY = clampPan(panY + dir * (cameraMode === 'bust' ? 0.06 : 0.16));
+    panY = clampPan(panY + dir * (cameraMode === 'face' ? 0.03 : cameraMode === 'bust' ? 0.06 : 0.16));
   }
 
   function clampPan(v: number): number {
@@ -593,7 +610,16 @@
 
 {#if is2DActive}
   <div class="rig3d-fallback-wrap">
-    <PoseRigCanvas {palette} {pose} prop="none" studioMode={true} {cameraMode} accent="var(--warn)" theater={true} {playerLabel} />
+    <PoseRigCanvas
+      {palette}
+      {pose}
+      prop="none"
+      studioMode={true}
+      cameraMode={cameraMode === 'face' ? 'bust' : cameraMode}
+      accent="var(--warn)"
+      theater={true}
+      {playerLabel}
+    />
     {#if !webglFailed}
       <div class="rig3d-bar">
         <button type="button" class="mini-pill on" onclick={() => (rendererKind = '3d')}>Switch to Interactive 3D</button>

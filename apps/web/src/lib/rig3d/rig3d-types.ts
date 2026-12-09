@@ -1,8 +1,9 @@
 import type * as THREE from 'three';
 import type { SkeletonPose } from '@lifesim/bundled';
+import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
-export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust';
+export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'face';
 
 export type HumanoidJointKey =
   | 'nose'
@@ -32,6 +33,8 @@ export interface Rig3DInstance {
   root: THREE.Group;
   applyPose: (pose: SkeletonPose) => void;
   setExpression?: (expr: string) => void;
+  setOralState?: (state: Partial<OralAnimationInput>) => void;
+  getOralDebugMetrics?: () => OralDebugMetrics | null;
   update: (dtSeconds: number, elapsedSeconds: number) => void;
   getJointWorldPositions: () => JointWorldMap;
   getBoundingMetrics: () => { minY: number; maxY: number; centerY: number; height: number };

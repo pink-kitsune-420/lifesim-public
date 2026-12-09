@@ -129,7 +129,11 @@ export function positionCameraForRig(
   let targetY = m.minY + frameHeight * (rig.kind === 'procedural' ? 0.56 : 0.51);
   let dist = (frameHeight * (rig.kind === 'procedural' ? 2.32 : 2.18)) / zoomFactor;
 
-  if (preset === 'bust') {
+  if (preset === 'face') {
+    const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
+    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.72 : m.height * 0.135);
+    dist = (rig.kind === 'procedural' ? headSpan * 2.1 : m.height * 0.38) / zoomFactor;
+  } else if (preset === 'bust') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
     targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.15);
     dist = (rig.kind === 'procedural' ? headSpan * 3.4 : m.height * 0.62) / zoomFactor;
