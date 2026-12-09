@@ -31,6 +31,7 @@ export interface Rig3DInstance {
   kind: 'procedural' | 'vrm';
   root: THREE.Group;
   applyPose: (pose: SkeletonPose) => void;
+  setExpression?: (expr: string) => void;
   update: (dtSeconds: number, elapsedSeconds: number) => void;
   getJointWorldPositions: () => JointWorldMap;
   getBoundingMetrics: () => { minY: number; maxY: number; centerY: number; height: number };

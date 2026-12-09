@@ -123,13 +123,15 @@ export function positionCameraForRig(
 ): THREE.Vector3 {
   const m = rig.getBoundingMetrics();
   // Give the studio a common full-body frame so stature changes are visible.
-  const frameHeight = rig.kind === 'procedural' ? m.height / rig.root.scale.y : m.height;
+  const baseH = typeof rig.root.userData.baseHeight === 'number' ? rig.root.userData.baseHeight : m.height / rig.root.scale.y;
+  const frameHeight = rig.kind === 'procedural' ? baseH : m.height;
   let targetY = m.minY + frameHeight * (rig.kind === 'procedural' ? 0.56 : 0.51);
   let dist = (frameHeight * (rig.kind === 'procedural' ? 2.32 : 2.18)) / zoomFactor;
 
   if (preset === 'bust') {
-    targetY = m.maxY - m.height * (rig.kind === 'procedural' ? 0.108 : 0.15);
-    dist = (m.height * (rig.kind === 'procedural' ? 0.47 : 0.62)) / zoomFactor;
+    const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
+    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.15);
+    dist = (rig.kind === 'procedural' ? headSpan * 3.4 : m.height * 0.62) / zoomFactor;
   } else if (preset === 'upper') {
     targetY = m.minY + m.height * 0.68;
     dist = (m.height * 1.18) / zoomFactor;

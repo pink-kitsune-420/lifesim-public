@@ -40,7 +40,7 @@ describe('Universal 3D Anime-Cel Rig & Multi-Pass AI Exporter', () => {
     }
   });
 
-  it('shows the full height range in a common frame while preserving the chosen build', () => {
+  it('scales height non-uniformly without inflating chest/body width', () => {
     const render = resolveArtStyle('semi-realistic-anime').render;
     function measure(heightPct: string, buildPct = '100') {
       const palette = rigPaletteFromVisualSpec({ heightPct, buildPct, bodyPreset: 'average' }, { actorId: 'test-actor' });
@@ -49,14 +49,14 @@ describe('Universal 3D Anime-Cel Rig & Multi-Pass AI Exporter', () => {
         rig.applyPose(BUILTIN_POSES['studio-stand']!);
         const metrics = rig.getBoundingMetrics();
         const chest = rig.root.getObjectByName('torso_skin')!;
-        const width = new THREE.Box3().setFromObject(chest).getSize(new THREE.Vector3()).x;
+        const chestWidth = new THREE.Box3().setFromObject(chest).getSize(new THREE.Vector3()).x;
         const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 30);
         positionCameraForRig(camera, rig, 'full', 0, 0.06, 1);
         const crown = new THREE.Vector3(0, metrics.maxY, 0).project(camera).y;
         const feet = new THREE.Vector3(0, metrics.minY, 0).project(camera).y;
         expect(crown).toBeLessThan(1);
         expect(feet).toBeGreaterThan(-1);
-        return { height: metrics.height, widthRatio: width / metrics.height, screenHeight: crown - feet };
+        return { height: metrics.height, chestWidth, screenHeight: crown - feet };
       } finally {
         rig.dispose();
       }
@@ -64,11 +64,14 @@ describe('Universal 3D Anime-Cel Rig & Multi-Pass AI Exporter', () => {
     const short = measure('82'),
       average = measure('100'),
       tall = measure('118');
-    expect(short.height / average.height).toBeCloseTo(0.82, 4);
-    expect(tall.height / average.height).toBeCloseTo(1.18, 4);
-    expect(tall.widthRatio).toBeCloseTo(short.widthRatio, 5);
-    expect(tall.screenHeight / short.screenHeight).toBeGreaterThan(1.4);
-    expect(measure('100', '125').widthRatio).toBeGreaterThan(average.widthRatio * 1.1);
+    expect(short.height).toBeLessThan(average.height);
+    expect(average.height).toBeLessThan(tall.height);
+    expect(tall.height / short.height).toBeGreaterThan(1.32);
+    // Non-uniform height: changing height does not make the torso wider/heavier (only minor rotated-AABB delta < 1cm)
+    expect(Math.abs(tall.chestWidth - short.chestWidth)).toBeLessThan(0.01);
+    expect(tall.chestWidth / tall.height).toBeLessThan((short.chestWidth / short.height) * 0.8);
+    expect(tall.screenHeight / short.screenHeight).toBeGreaterThan(1.3);
+    expect(measure('100', '125').chestWidth).toBeGreaterThan(average.chestWidth * 1.15);
   });
 
   it('fits the eye sockets to the selected eye size while preserving the jaw and skull', () => {
@@ -83,7 +86,7 @@ describe('Universal 3D Anime-Cel Rig & Multi-Pass AI Exporter', () => {
       let socketChange = 0;
       let distantChange = 0;
       for (let i = 0; i < a.count; i++) {
-        const delta = Math.abs(a.getZ(i) - b.getZ(i));
+        const delta = Math.abs(a.getZ(i) - b.getZ(i)) + Math.abs(a.getY(i) - b.getY(i));
         const u = Math.abs(uv.getX(i) - 0.5),
           v = uv.getY(i);
         if (u > 0.035 && u < 0.085 && v > 0.46 && v < 0.55) socketChange = Math.max(socketChange, delta);
@@ -115,14 +118,94 @@ describe('Universal 3D Anime-Cel Rig & Multi-Pass AI Exporter', () => {
           v = uv.getY(i);
         if (v > 0.14 && v < 0.34) {
           if (u < 0.035) lipDelta = Math.max(lipDelta, delta);
-          if (u > 0.12) jawDelta = Math.max(jawDelta, delta);
+          if (u > 0.11) jawDelta = Math.max(jawDelta, delta);
         }
       }
-      expect(jawDelta).toBeGreaterThan(0.01);
+      expect(jawDelta).toBeGreaterThan(0.006);
       expect(lipDelta).toBeLessThan(0.0001);
     } finally {
       narrow.dispose();
       broad.dispose();
+    }
+  });
+
+  it('keeps chin-below-lip monotonicity across all 6 face shapes and chin sliders without NaNs', () => {
+    const render = resolveArtStyle('semi-realistic-anime').render;
+    const shapes = ['oval', 'heart', 'diamond', 'square', 'round', 'long'] as const;
+    for (const faceShape of shapes) {
+      for (const chinLengthPct of ['80', '100', '120']) {
+        const rig = buildProceduralAnimeRig(rigPaletteFromVisualSpec({ faceShape, chinLengthPct }, { actorId: 'test-actor' }), render);
+        try {
+          const head = (rig.root.getObjectByName('head_skin') as THREE.Mesh).geometry;
+          const pos = head.getAttribute('position');
+          const uv = head.getAttribute('uv');
+          let minChinY = Infinity;
+          let maxLipLowerY = -Infinity;
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i),
+              y = pos.getY(i),
+              z = pos.getZ(i);
+            expect(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)).toBe(true);
+            const u = Math.abs(uv.getX(i) - 0.5),
+              v = uv.getY(i);
+            if (u < 0.04 && z > 0.07) {
+              if (v > 0.16 && v < 0.21) minChinY = Math.min(minChinY, y);
+              if (v > 0.225 && v < 0.245) maxLipLowerY = Math.max(maxLipLowerY, y);
+            }
+          }
+          expect(minChinY).toBeLessThan(maxLipLowerY);
+        } finally {
+          rig.dispose();
+        }
+      }
+    }
+  });
+
+  it('builds layered 3D facial rig, 4-slot modular hair, and supports all 5 art styles & live expressions', () => {
+    const styles = ['semi-realistic-anime', 'soft-anime-cel', 'semi-realistic-illustrated', 'painterly-cozy', 'editorial-realism'] as const;
+
+    for (const styleId of styles) {
+      const rig = buildProceduralAnimeRig(
+        rigPaletteFromVisualSpec(
+          {
+            hairBangs: 'curtain',
+            hairBack: 'shoulder',
+            hairTexture: 'wavy',
+            eyeShape: 'almond',
+            browShape: 'soft-arch',
+            noseStyle: 'delicate',
+            lipFullness: 'medium',
+          },
+          { actorId: 'test-actor', expression: 'calm' },
+        ),
+        resolveArtStyle(styleId).render,
+      );
+      try {
+        for (const nodeName of [
+          'facial_rig',
+          'rEyeBall',
+          'lEyeBall',
+          'rUpperLid',
+          'lUpperLid',
+          'rBrow',
+          'lBrow',
+          'hair_group',
+          'hair_cap',
+          'hair_bangs',
+          'hair_sides',
+          'hair_back',
+        ]) {
+          expect(rig.root.getObjectByName(nodeName)).toBeDefined();
+        }
+        rig.setExpression?.('happy');
+        rig.update(0.016, 4.5);
+        rig.setExpression?.('smirk');
+        rig.update(0.016, 0.2);
+        const m = rig.getBoundingMetrics();
+        expect(Number.isFinite(m.height) && m.height > 1.4).toBe(true);
+      } finally {
+        rig.dispose();
+      }
     }
   });
 

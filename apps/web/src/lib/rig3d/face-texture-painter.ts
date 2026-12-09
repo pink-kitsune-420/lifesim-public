@@ -24,14 +24,12 @@ export function paintAnimeFaceCanvas(canvas: HTMLCanvasElement, opts: FacePaintO
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  const { pal, ramps, render: R, blinking = false, exprOverride } = opts;
+  const { pal, ramps, render: R, exprOverride } = opts;
   const feat = rigFeatureFlags(pal);
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const expr = exprOverride ?? pal.expression ?? 'calm';
 
-  const eyeShape = pal.eyeShape ?? 'almond';
   const orbit = eyeLandmarks(pal, R.eyeScale);
-  const browShape = pal.browShape ?? 'soft-arch';
   const noseStyle = pal.noseStyle ?? 'delicate';
   const lipFullness = pal.lipFullness ?? 'medium';
   const makeupStyle = pal.makeupStyle ?? 'natural';
@@ -57,15 +55,14 @@ export function paintAnimeFaceCanvas(canvas: HTMLCanvasElement, opts: FacePaintO
   ctx.fillRect(0, 0, W, H);
   ctx.globalAlpha = 1;
 
-  // Forehead soft hair ambient shadow band
+  // Forehead soft hair ambient shadow band (subtle so it never creates a dark hairline stripe)
   if (pal.hairBack !== 'buzz') {
-    const fg = ctx.createLinearGradient(0, H * 0.14, 0, H * 0.45);
-    fg.addColorStop(0, ramps.skin.midShade);
-    fg.addColorStop(0.55, ramps.skin.subsurface);
+    const fg = ctx.createLinearGradient(0, H * 0.16, 0, H * 0.36);
+    fg.addColorStop(0, ramps.skin.subsurface);
     fg.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.globalAlpha = 0.24 * R.shading;
+    ctx.globalAlpha = 0.11 * R.shading;
     ctx.fillStyle = fg;
-    ctx.fillRect(W * 0.28, H * 0.14, W * 0.44, H * 0.31);
+    ctx.fillRect(W * 0.3, H * 0.16, W * 0.4, H * 0.2);
     ctx.globalAlpha = 1;
   }
 
@@ -182,223 +179,37 @@ export function paintAnimeFaceCanvas(canvas: HTMLCanvasElement, opts: FacePaintO
     ctx.globalAlpha = 1;
   }
 
-  // 4. Studio-Grade Semi-Realistic 2D Anime Eyes & Tapered Brows
-  const tilt = eyeShape === 'upturned' ? -6 : eyeShape === 'downturned' ? 5.5 : 0;
-  // Keep eyes open & expressive on Warm / Happy / Blush expressions; close only during active blink
-  const happyClose = Boolean(blinking);
-  const tiredDroop = expr === 'tired' && !blinking;
-
-  const paintEye = (ex: number, o: -1 | 1) => {
-    const w = W * orbit.width;
-    const h = H * orbit.height;
-    const inner = { x: ex - o * w, y: eyeY + 3 - tilt * 0.3 };
-    const outer = { x: ex + o * w, y: eyeY - 2 + tilt };
-
-    const upperH = h * (tiredDroop ? 0.6 : 1.12);
-    const edge = (reverse: boolean) => {
-      const nearX = ex - o * w * 0.55,
-        farX = ex + o * w * 0.44;
-      const nearY = eyeY - upperH * 1.25,
-        farY = eyeY - upperH * 1.05;
-      if (reverse) ctx.bezierCurveTo(farX, farY, nearX, nearY, inner.x, inner.y);
-      else ctx.bezierCurveTo(nearX, nearY, farX, farY, outer.x, outer.y);
-    };
-    if (happyClose) {
-      // Closed serene smile eye / blink curve with delicate lashes
-      ctx.strokeStyle = R.lineColor;
-      ctx.lineWidth = 4.5 + R.lashes * 1.4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(inner.x, inner.y + 3);
-      ctx.quadraticCurveTo(ex + o * 2, eyeY - h * (blinking ? -0.15 : 0.75), outer.x + o * 5, outer.y + 2);
-      ctx.stroke();
-      // Feather lash flick
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(outer.x, outer.y + 1);
-      ctx.lineTo(outer.x + o * 9, outer.y - 3);
-      ctx.stroke();
-    } else {
-      // Sclera contour (clean almond shape, lower lid slightly flatter & softer)
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(inner.x, inner.y);
-      edge(false);
-      ctx.bezierCurveTo(ex + o * w * 0.5, eyeY + h * 0.68, ex - o * w * 0.42, eyeY + h * 0.86, inner.x, inner.y);
-      ctx.closePath();
-      ctx.fillStyle = mixHex(ramps.skin.sclera, ramps.skin.scleraShadow, 0.52);
-      ctx.fill();
-      ctx.clip();
-
-      // Upper-eyelid sclera ambient shadow
-      const sclGrad = ctx.createLinearGradient(0, eyeY - h, 0, eyeY + h * 0.3);
-      sclGrad.addColorStop(0, ramps.skin.scleraShadow);
-      sclGrad.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.globalAlpha = 0.78;
-      ctx.fillStyle = sclGrad;
-      ctx.fillRect(ex - w * 1.3, eyeY - h * 1.5, w * 2.6, h * 1.5);
-
-      // Tear duct warmth
-      drawSoftOval(inner.x, inner.y, 6, 4.5, ramps.skin.blush, 0.52);
-
-      // Vertical-oval iris tucked slightly high under the upper lid shadow (zero harsh black outline!)
-      const irisRx = w * 0.48;
-      const irisRy = W * orbit.width * 1.03;
-      const ix = ex + o * 1.0;
-      const iy = eyeY - h * 0.15;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(ix, iy, irisRx, irisRy, 0, 0, Math.PI * 2);
-      const ig = ctx.createLinearGradient(ix, iy - irisRy, ix, iy + irisRy);
-      ig.addColorStop(0, ramps.iris.limbal);
-      ig.addColorStop(0.28, ramps.iris.darkTop);
-      ig.addColorStop(0.56, ramps.iris.mid);
-      ig.addColorStop(0.95, ramps.iris.bounceBottom);
-      ig.addColorStop(1, ramps.iris.darkTop);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = ig;
-      ctx.fill();
-
-      // Subtle soft limbal feather ring (tinted, never stark black)
-      ctx.strokeStyle = ramps.iris.limbal;
-      ctx.lineWidth = 2.0;
-      ctx.globalAlpha = 0.48;
-      ctx.stroke();
-
-      // Broken radial fibres follow the iris under the upper lid.
-      ctx.lineWidth = 0.8;
-      for (let k = 0; k < 32; k++) {
-        const a = (k * Math.PI) / 16;
-        const start = 0.48 + 0.07 * Math.sin(k * 2.3);
-        ctx.strokeStyle = k % 3 ? ramps.iris.darkTop : ramps.iris.bounceBottom;
-        ctx.globalAlpha = 0.23;
-        ctx.beginPath();
-        ctx.moveTo(ix + Math.cos(a) * irisRx * start, iy + Math.sin(a) * irisRy * start);
-        ctx.lineTo(ix + Math.cos(a + 0.026) * irisRx * 0.89, iy + Math.sin(a + 0.026) * irisRy * 0.89);
-        ctx.stroke();
-      }
-
-      // Soft depth pupil
-      ctx.beginPath();
-      ctx.ellipse(ix, iy + 1, irisRx * 0.42, irisRy * 0.42, 0, 0, Math.PI * 2);
-      ctx.fillStyle = ramps.iris.pupil;
-      ctx.globalAlpha = 0.9;
-      ctx.fill();
-
-      // Upper lid cast shadow across top of iris & sclera
-      const cast = ctx.createLinearGradient(0, eyeY - upperH, 0, eyeY + h * 0.26);
-      cast.addColorStop(0, ramps.iris.limbal);
-      cast.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = cast;
-      ctx.globalAlpha = 0.46;
-      ctx.fillRect(ex - w * 1.2, eyeY - h * 1.6, w * 2.4, h * 2.15);
-
-      // Crisp specular catchlights (primary + tiny lower diamond)
-      ctx.fillStyle = '#ffffff';
-      ctx.globalAlpha = 0.96;
-      ctx.beginPath();
-      ctx.ellipse(ix - irisRx * 0.36, iy - irisRy * 0.32, irisRx * 0.18, irisRy * 0.15, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      if (R.catchlights === 2) {
-        ctx.globalAlpha = 0.62;
-        ctx.beginPath();
-        ctx.arc(ix + irisRx * 0.36, iy + irisRy * 0.34, irisRx * 0.12, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      ctx.restore(); // end sclera clip
-
-      // Soft glam eyeshadow bloom just above upper lash
-      if (makeupStyle === 'soft-glam' || makeupStyle === 'natural') {
-        drawSoftOval(ex + o * 2, eyeY - h * 0.9, w * 0.95, h * 0.48, ramps.skin.blush, makeupStyle === 'soft-glam' ? 0.34 : 0.16);
-      }
-
-      // Tapered calligraphic upper lash ribbon + feathered corner flicks
-      const liner = makeupStyle === 'liner' || makeupStyle === 'soft-glam';
-      const wing = 1.8 + R.lashes * 2.2 + (liner ? 5 : 0);
-      const lash = 2 + R.lashes * 2 + (liner ? 2 : 0);
-      ctx.fillStyle = mixHex(R.lineColor, ramps.skin.lipLine, 0.25);
-      ctx.globalAlpha = 0.94;
-      ctx.beginPath();
-      ctx.moveTo(inner.x, inner.y);
-      ctx.bezierCurveTo(
-        ex - o * w * 0.47,
-        eyeY - upperH * 1.25 - lash,
-        ex + o * w * 0.39,
-        eyeY - upperH * 1.05 - lash,
-        outer.x + o * wing,
-        outer.y - wing * 0.68,
+  // 4. Orbital Socket Ambient Occlusion & Subtle Eyelid Makeup Wash (3D eyeballs, lids, lashes & brows are real 3D meshes)
+  const socketRx = W * orbit.width * 1.15;
+  const socketRy = H * orbit.height * 0.92;
+  for (const [ex, side] of [
+    [eyeLx, -1],
+    [eyeRx, 1],
+  ] as const) {
+    // Deep recessed socket shadow behind 3D eyeball
+    drawSoftOval(ex, eyeY, socketRx, socketRy, ramps.skin.ao, 0.58);
+    drawSoftOval(ex, eyeY - H * 0.01, socketRx * 0.85, socketRy * 0.72, ramps.skin.shadowCore, 0.52);
+    // Subtle upper-lid crease & makeup bloom along the upper orbital rim
+    if (makeupStyle === 'soft-glam' || makeupStyle === 'natural') {
+      drawSoftOval(
+        ex + side * 2,
+        eyeY - H * orbit.height * 0.82,
+        W * orbit.width * 1.02,
+        H * orbit.height * 0.52,
+        ramps.skin.blush,
+        makeupStyle === 'soft-glam' ? 0.34 : 0.16,
       );
-      ctx.quadraticCurveTo(outer.x + o, outer.y + 0.6, outer.x, outer.y);
-      edge(true);
-      ctx.fill();
-
-      // Taper the fold into the corners and keep the wet rim on the eyelid.
-      const fold = eyeShape === 'hooded' ? 4 : 8;
-      ctx.strokeStyle = ramps.skin.ao;
-      ctx.lineWidth = 2.1;
-      ctx.globalAlpha = 0.42;
-      ctx.beginPath();
-      ctx.moveTo(inner.x + o * w * 0.13, inner.y - 9);
-      ctx.bezierCurveTo(
-        ex - o * w * 0.4,
-        eyeY - upperH * 1.36 - fold,
-        ex + o * w * 0.5,
-        eyeY - upperH * 1.19 - fold,
-        outer.x - o * w * 0.02,
-        outer.y - 7,
-      );
-      ctx.stroke();
-      ctx.strokeStyle = mixHex(ramps.skin.blush, ramps.skin.lipLine, 0.48);
-      ctx.lineWidth = 2.8;
-      ctx.globalAlpha = 0.64;
-      ctx.beginPath();
-      ctx.moveTo(outer.x, outer.y);
-      ctx.bezierCurveTo(ex + o * w * 0.5, eyeY + h * 0.68 + 1.2, ex - o * w * 0.42, eyeY + h * 0.86 + 1.2, inner.x, inner.y);
-      ctx.stroke();
-      drawSoftOval(inner.x + o * 1.7, inner.y - 0.3, 3.2, 2.8, ramps.skin.lipTop, 0.78);
-      ctx.globalAlpha = 1;
     }
+  }
 
-    // Tapered sculpted brow
-    const browY = eyeY - H * 0.062;
-    const bInDy = expr === 'focused' || expr === 'strained' ? 7 : browShape === 'angled' ? 4 : 1;
-    const bOutDy = expr === 'tired' ? 6 : browShape === 'straight' ? 1 : 2.5;
-    const bArch = browShape === 'high-arch' ? 10 : browShape === 'straight' ? 2.5 : happyClose ? 7 : 5.5;
-    const bThick = browShape === 'thick' ? 19 : 14;
-    const bi = { x: ex - o * w * 0.94, y: browY + bInDy };
-    const bo = { x: ex + o * w * 1.23, y: browY + bOutDy };
-    const bm = { x: ex + o * w * 0.2, y: browY - bArch };
-    const browPigment = ctx.createLinearGradient(bi.x, 0, bo.x, 0);
-    const browInk = mixHex(ramps.hair.deepShade, ramps.skin.base, 0.17);
-    browPigment.addColorStop(0, mixHex(browInk, ramps.skin.base, 0.47));
-    browPigment.addColorStop(0.26, browInk);
-    browPigment.addColorStop(0.73, browInk);
-    browPigment.addColorStop(1, mixHex(browInk, ramps.skin.base, 0.32));
-    ctx.fillStyle = browPigment;
-    ctx.globalAlpha = 0.94;
-    ctx.beginPath();
-    ctx.moveTo(bi.x, bi.y + bThick * 0.65);
-    ctx.bezierCurveTo(bi.x - o, bi.y + 2, bi.x + o * 3, bi.y, bi.x + o * 6, bi.y - 1);
-    ctx.quadraticCurveTo(bm.x, bm.y - bThick * 0.3, bo.x, bo.y);
-    ctx.bezierCurveTo(bm.x + o * w * 0.24, bm.y + bThick * 0.47, bi.x + o * w * 0.24, bi.y + bThick, bi.x, bi.y + bThick * 0.65);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  };
-
-  paintEye(eyeLx, -1);
-  paintEye(eyeRx, 1);
-
-  // 5. Shadow-Sculpted Anime Nose (cast shadow wedge + tip highlight + tiny nostrils — zero wire-hook line)
+  // 5. Soft Nose Bridge Highlight & Subtle Nostril Shading (geometry supplies the 3D bridge/tip)
   const noseY = H * 0.62;
-  const noseW = noseStyle === 'broad' ? 7.5 : noseStyle === 'button' ? 4.5 : 5.8;
-  // The sculpt supplies the bridge and the wings of the nose. Keep only soft
-  // local colour here so turning the head does not reveal a painted shadow.
-  drawSoftOval(cx, noseY - 4, noseW * 1.9, H * 0.015, ramps.skin.blush, 0.16);
+  const noseW = noseStyle === 'broad' ? 7.2 : noseStyle === 'button' ? 4.4 : 5.5;
+  const noseShadowAlpha = R.nose === 'dot' ? 0.28 : R.nose === 'shaded' ? 0.42 : 0.55;
+  drawSoftOval(cx, noseY - 5, noseW * 1.6, H * 0.013, ramps.skin.blush, 0.14);
+  drawSoftOval(cx, noseY - 12, noseW * 0.75, H * 0.022, ramps.skin.highlight, 0.18);
   for (const sign of [-1, 1]) {
-    drawSoftOval(cx + sign * noseW * 2.9, noseY + 2.0, noseW * 1.05, 4.3, ramps.skin.ao, 0.7);
+    drawSoftOval(cx + sign * noseW * 2.55, noseY + 2.0, noseW * 0.85, 3.6, ramps.skin.ao, noseShadowAlpha);
   }
 
   // 6. Clipped Facial Hair
@@ -435,14 +246,13 @@ export function paintAnimeFaceCanvas(canvas: HTMLCanvasElement, opts: FacePaintO
     ctx.globalAlpha = 1;
   }
 
-  // 7. Sculpted Soft Multi-Plane Anime Lips & Expressions
+  // 7. Neutral Sculpted Multi-Plane Lips (3D vertex morphs handle smile/smirk/frown cleanly without double-bending)
   const lipY = H * 0.749;
-  const lipScale = lipFullness === 'full' ? 1.35 : lipFullness === 'thin' ? 0.78 : lipFullness === 'heart' ? 1.15 : 1.05;
-  const lipW = W * (lipFullness === 'full' ? 0.059 : lipFullness === 'thin' ? 0.046 : 0.053);
-  const smile = expr === 'happy' || expr === 'warm' || expr === 'blush';
-  const left = smile ? -4 : 1;
-  const right = expr === 'smirk' ? -6 : left;
-  const seam = smile ? 4 : expr === 'strained' || expr === 'focused' || expr === 'tired' ? -1 : 1.5;
+  const lipScale = lipFullness === 'full' ? 1.32 : lipFullness === 'thin' ? 0.78 : lipFullness === 'heart' ? 1.15 : 1.04;
+  const lipW = W * (lipFullness === 'full' ? 0.056 : lipFullness === 'thin' ? 0.045 : 0.051);
+  const left = 0.5;
+  const right = 0.5;
+  const seam = 1.4;
 
   // Draw both lip planes to the same curved contact line in mouth-local UV units.
   ctx.save();
@@ -482,8 +292,9 @@ export function paintAnimeFaceCanvas(canvas: HTMLCanvasElement, opts: FacePaintO
   ctx.bezierCurveTo(-0.29, seam + 1.4, -0.7, left + 1.5, -1, left);
   ctx.filter = 'none';
   ctx.fillStyle = ramps.skin.lipLine;
-  ctx.globalAlpha = 0.81;
+  ctx.globalAlpha = 0.54;
   ctx.fill();
+  drawSoftOval(0, 10.5 + seam, 0.36, 4.2, ramps.skin.highlight, 0.22);
   ctx.restore();
 
   return canvas;

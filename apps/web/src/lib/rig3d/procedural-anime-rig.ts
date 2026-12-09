@@ -1,4 +1,3 @@
-import { sculptedHand, sculptedHead } from './sculpted-anatomy';
 import * as THREE from 'three';
 import {
   buildCharacterRamps,
@@ -14,7 +13,11 @@ import {
 import type { ArtStyleRender } from '@lifesim/images';
 import { createAnimeToonMaterial, createOutlineMesh } from './anime-toon-material';
 import { createAnimeBodyTexture, createAnimeFaceTexture, createHairStrandTexture, createJacketTexture } from './face-texture-painter';
+import { buildFacialRig } from './facial-rig';
+import { buildModularHairRig } from './hair-builder';
 import type { JointWorldMap, Rig3DInstance } from './rig3d-types';
+import { buildSculptedHeadData, sculptedHand } from './sculpted-anatomy';
+import { resolveStyleProfile } from './style-profile';
 
 interface LoftRing {
   y: number;
@@ -90,58 +93,11 @@ function buildSculptedLoftGeometry(rings: LoftRing[], radialSegs = 28): THREE.Bu
   return geo;
 }
 
-/** Build a tapered curved 3D hair ribbon strip following a CatmullRom path. */
-function buildHairRibbonGeometry(pts: THREE.Vector3[], baseW: number, tipW: number, thickness = 0.008): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3(pts);
-  const segs = Math.max(14, pts.length * 2);
-  const radial = 6;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const pos = curve.getPoint(t);
-    const tangent = curve.getTangent(t).normalize();
-    const upGuess = Math.abs(tangent.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
-    const axis1 = new THREE.Vector3().crossVectors(upGuess, tangent).normalize();
-    const axis2 = new THREE.Vector3().crossVectors(tangent, axis1).normalize();
-
-    const w = baseW * (1 - t) + tipW * t;
-    const th = thickness * (1 - t * 0.72);
-    for (let j = 0; j <= radial; j++) {
-      const a = (j / radial) * Math.PI * 2;
-      const vx = pos.x + axis1.x * Math.cos(a) * w + axis2.x * Math.sin(a) * th;
-      const vy = pos.y + axis1.y * Math.cos(a) * w + axis2.y * Math.sin(a) * th;
-      const vz = pos.z + axis1.z * Math.cos(a) * w + axis2.z * Math.sin(a) * th;
-      positions.push(vx, vy, vz);
-      uvs.push(j / radial, 1 - t);
-    }
-  }
-
-  const cols = radial + 1;
-  for (let i = 0; i < segs; i++) {
-    for (let j = 0; j < radial; j++) {
-      const a = i * cols + j;
-      const b = i * cols + j + 1;
-      const c = (i + 1) * cols + j;
-      const d = (i + 1) * cols + j + 1;
-      indices.push(a, b, c);
-      indices.push(b, d, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender): Rig3DInstance {
   const root = new THREE.Group();
   root.name = 'lifesim_procedural_anime_rig';
+
+  const profile = resolveStyleProfile(render);
 
   const phys =
     pal.physique ??
@@ -169,9 +125,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     phys.pumpFlush,
   );
 
-  // Dimensions (~7.2-head Modern Manhwa / Visual-Novel proportions)
+  // Non-uniform height scaling: vertical lengths scale with hScale while horizontal girth & head scale stay natural
   const hScale = clamp(pal.heightScale ?? 1, 0.82, 1.18);
-  root.scale.setScalar(hScale);
   const bScale = clamp(pal.buildScale ?? 1, 0.78, 1.28);
   const shScale = clamp(pal.shoulderScale ?? 1, 0.84, 1.24);
   const hpScale = clamp(pal.hipScale ?? 1, 0.84, 1.24);
@@ -191,35 +146,37 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
   const bottomStyle = isUnclothed ? 'none' : isBasewear ? 'shorts' : (pal.bottomStyle ?? 'jeans');
   const shoeStyle = isUnclothed ? 'barefoot' : (pal.shoeStyle ?? 'sneakers');
 
-  const totalHeight = 1.68;
+  const baseHeight = 1.68;
+  const totalHeight = baseHeight * hScale;
   const hipY = totalHeight * 0.515 * lLen;
   const torsoH = totalHeight * 0.305 * tLen;
-  const neckLen = totalHeight * 0.036;
-  const headH = (totalHeight / 7.2) * headScale;
+  const neckLen = baseHeight * 0.036 * Math.pow(hScale, 0.65);
+  const headH = (baseHeight / 7.2) * Math.pow(hScale, 0.35) * headScale;
   const headR = headH * 0.415;
+  root.userData.baseHeight = 1.7;
+  root.userData.headH = headH;
 
   const thighLen = hipY * 0.485;
   const shinLen = hipY * 0.465;
   const upperArmLen = torsoH * 0.52;
   const forearmLen = torsoH * 0.46;
 
-  // Anatomical radii modulated by presets + 14-zone hypertrophy
-  const shoulderHalf = (0.145 * shScale * bScale + reg.delts * 0.022) * (1 + reg.trapsLats * 0.06);
-  const waistRx = (0.095 * wScale * bScale + soft * 0.018) * (1 - reg.waistTaper * 0.06);
-  const waistRz = 0.072 * wScale * bScale + soft * 0.015;
-  const hipRx = 0.132 * hpScale * bScale + soft * 0.02 + reg.glutes * 0.014;
-  const hipRz = 0.088 * hpScale * bScale + soft * 0.016 + reg.glutes * 0.018;
-  const armTopR = 0.038 * bScale * aScale * (1 + reg.biceps * 0.32 + reg.triceps * 0.24 + reg.delts * 0.16 + soft * 0.1);
-  const elbowR = 0.028 * bScale * aScale * (1 + reg.forearms * 0.22);
+  // Anatomical radii modulated independently of height (zero heavy bloat when tall)
+  const shoulderHalf = (0.144 * shScale * bScale + reg.delts * 0.021) * (1 + reg.trapsLats * 0.06);
+  const waistRx = (0.094 * wScale * bScale + soft * 0.018) * (1 - reg.waistTaper * 0.06);
+  const waistRz = 0.071 * wScale * bScale + soft * 0.015;
+  const hipRx = 0.131 * hpScale * bScale + soft * 0.02 + reg.glutes * 0.014;
+  const hipRz = 0.087 * hpScale * bScale + soft * 0.016 + reg.glutes * 0.018;
+  const armTopR = 0.037 * bScale * aScale * (1 + reg.biceps * 0.32 + reg.triceps * 0.24 + reg.delts * 0.16 + soft * 0.1);
+  const elbowR = 0.0275 * bScale * aScale * (1 + reg.forearms * 0.22);
   const wristR = 0.021 * bScale;
-  const thighTopR = 0.066 * bScale * tScale * ((hpScale - 1) * 0.3 + 1) * (1 + reg.quads * 0.28 + reg.hamstrings * 0.16 + soft * 0.12);
+  const thighTopR = 0.065 * bScale * tScale * ((hpScale - 1) * 0.3 + 1) * (1 + reg.quads * 0.28 + reg.hamstrings * 0.16 + soft * 0.12);
   const kneeR = 0.043 * bScale * (0.75 + tScale * 0.25);
   const calfR = 0.046 * bScale * (0.75 + tScale * 0.25) * (1 + reg.calves * 0.3 + soft * 0.08);
   const ankleR = 0.028 * bScale;
 
-  // Textures & Materials
-  const faceTexOpen = createAnimeFaceTexture({ pal: palWithPhys, ramps, render, blinking: false });
-  const faceTexBlink = createAnimeFaceTexture({ pal: palWithPhys, ramps, render, blinking: true });
+  // Textures & Materials (single face atlas; blinks & expressions animate in 3D!)
+  const faceTex = createAnimeFaceTexture({ pal: palWithPhys, ramps, render, blinking: false });
   const bodyTex = createAnimeBodyTexture(palWithPhys, ramps, render);
   const hairTex = createHairStrandTexture(palWithPhys, render);
 
@@ -227,7 +184,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
 
-  for (const t of [faceTexOpen, faceTexBlink, bodyTex, hairTex]) {
+  for (const t of [faceTex, bodyTex, hairTex]) {
     if (t) disposableTextures.push(t);
   }
 
@@ -236,7 +193,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     disposableGeos.push(mesh.geometry);
     if (Array.isArray(mesh.material)) disposableMats.push(...mesh.material);
     else disposableMats.push(mesh.material);
-    if (addOutline && render.line > 0.1) {
+    if (addOutline && render.line > 0.35) {
       const ol = createOutlineMesh(mesh, lineColor, thick);
       disposableMats.push(ol.material as THREE.Material);
       mesh.add(ol);
@@ -250,9 +207,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     subsurfaceColor: ramps.skin.subsurface,
     shadowColor: ramps.skin.shadowCore,
     rimColor: ramps.skin.rim,
-    map: faceTexOpen,
+    map: faceTex,
     render,
-    faceNormalBlend: 0.17,
+    faceNormalBlend: profile.faceNormalBlend,
     headCenterLocal: new THREE.Vector3(0, headH * 0.42, 0),
   });
 
@@ -283,6 +240,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     rimColor: ramps.hair.sheen,
     map: hairTex,
     render,
+    isHair: true,
+    hairSheen: profile.hairSheen,
+    headCenterLocal: new THREE.Vector3(0, headH * 0.48, 0),
     side: THREE.DoubleSide,
   });
 
@@ -351,10 +311,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
   head.position.set(0, neckLen, 0);
   neck.add(head);
 
-  // Anatomical Torso Mesh anchored in hips space (smooth continuous hourglass/V-taper/bust)
+  // Anatomical Torso Mesh anchored in hips space
   const chestBustFront =
     pal.chestStyle === 'developed' ? 0.044 * chScale : pal.chestStyle === 'subtle' ? 0.026 * chScale : 0.012 * (1 + reg.pecMass * 0.8);
   const chestLatW = shoulderHalf * 0.9 + reg.trapsLats * 0.025;
+  const neckR = 0.039 * bScale * (1 + reg.trapsLats * 0.18);
+
   const torsoMesh = new THREE.Mesh(
     buildSculptedLoftGeometry([
       { y: -0.055, rx: hipRx * 0.65, rz: hipRz * 0.72 },
@@ -362,36 +324,46 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
       { y: torsoH * 0.14, rx: hipRx * 0.98, rz: hipRz * 0.95, backBoost: 0.01 + reg.glutes * 0.016 },
       { y: torsoH * 0.38, rx: waistRx, rz: waistRz, cz: 0.005 },
       { y: torsoH * 0.62, rx: chestLatW * 0.84, rz: 0.088 * bScale + soft * 0.012, frontBoost: chestBustFront * 0.65 },
-      { y: torsoH * 0.78, rx: chestLatW * 0.98, rz: 0.092 * bScale, frontBoost: chestBustFront, backBoost: 0.012 + reg.trapsLats * 0.01 },
-      { y: torsoH * 0.96, rx: shoulderHalf * 0.92, rz: 0.072 * bScale },
-      { y: torsoH * 1.03, rx: 0.042 * bScale * (1 + reg.trapsLats * 0.16), rz: 0.042 * bScale },
+      { y: torsoH * 0.78, rx: chestLatW * 0.96, rz: 0.091 * bScale, frontBoost: chestBustFront, backBoost: 0.012 + reg.trapsLats * 0.01 },
+      { y: torsoH * 0.94, rx: shoulderHalf * 0.86, rz: 0.068 * bScale },
+      { y: torsoH * 1.03, rx: neckR * 1.12, rz: neckR * 1.06 },
     ]),
     skinBodyMat,
   );
   torsoMesh.name = 'torso_skin';
   hips.add(track(torsoMesh, true, ramps.skin.line));
 
-  // Tapered Neck + Collarbone Shelf
-  const neckR = 0.039 * bScale * (1 + reg.trapsLats * 0.18);
-  // Sculpted Anime Head Mesh + Ears + Earrings + Glasses
-  const headMesh = new THREE.Mesh(sculptedHead(palWithPhys, headH, headR, neckLen, neckR, soft, render.eyeScale), skinHeadMat);
+  // Sculpted Universal Head + 3D Layered Eyes, Lids, Lashes, Brows & Morphable Mouth
+  const headData = buildSculptedHeadData(palWithPhys, headH, headR, neckLen, neckR, soft, profile);
+  const headMesh = new THREE.Mesh(headData.geometry, skinHeadMat);
   headMesh.name = 'head_skin';
   head.add(track(headMesh, false));
+
+  const facialRig = buildFacialRig({
+    pal: palWithPhys,
+    ramps,
+    render,
+    profile,
+    anchors: headData.anchors,
+    headGeometry: headData.geometry,
+    headMorphs: headData.morphs,
+  });
+  head.add(facialRig.group);
 
   const feat = rigFeatureFlags(pal);
   if (feat.earrings !== 'none') {
     const ringMat = createAnimeToonMaterial({ baseColor: '#ecc358', highlightColor: '#fff0a8', shadowColor: '#b38221', render });
-    const gE = feat.earrings === 'hoops' ? new THREE.TorusGeometry(headR * 0.095, 0.0028, 8, 18) : new THREE.SphereGeometry(headR * 0.042, 8, 8);
+    const gE = feat.earrings === 'hoops' ? new THREE.TorusGeometry(headR * 0.092, 0.0026, 8, 18) : new THREE.SphereGeometry(headR * 0.04, 8, 8);
     for (const side of [-1, 1]) {
       const m = new THREE.Mesh(gE.clone(), ringMat);
-      m.position.set(side * headR * 0.96, headH * (feat.earrings === 'hoops' ? 0.23 : 0.28), -headR * 0.04);
+      m.position.set(side * headR * 0.96, headH * (feat.earrings === 'hoops' ? 0.21 : 0.26), -headR * 0.04);
       m.rotation.y = Math.PI * 0.5;
       head.add(track(m, false));
     }
     gE.dispose();
   }
 
-  // Modular Glasses
+  // Modular Glasses anchored accurately to 3D eye coordinates
   if (feat.glasses !== 'none') {
     const isSunglass = feat.glasses === 'sunglasses';
     const frameMat = createAnimeToonMaterial({
@@ -408,15 +380,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
       depthWrite: false,
     });
     const lensW = headR * 0.31;
-    const gY = headH * 0.418;
+    const gY = headData.anchors.leftEyeCenter.y;
     const gZ = headR * 1.1;
     const curve = (pts: THREE.Vector3[], radius: number) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, radius, 8, false);
     for (const side of [-1, 1]) {
-      const gx = side * headR * 0.38;
+      const gx = side * headData.anchors.leftEyeCenter.x;
       const round = feat.glasses === 'round' || feat.glasses === 'cat-eye';
       const lensH = lensW * (round ? 0.94 : 0.72);
       const outline: THREE.Vector2[] = [];
-      // Superellipses yield a rounded rectangle or oval with the same optical centre.
       for (let j = 0; j < 64; j++) {
         const a = (j / 64) * 2 * Math.PI;
         const extent = (v: number) => Math.sign(v) * Math.abs(v) ** (round ? 1 : 0.5);
@@ -427,7 +398,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
       const fm = new THREE.Mesh(new THREE.ShapeGeometry(rim), frameMat);
       const lm = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(outline)), lensMat);
       fm.position.set(gx, gY, gZ);
-      fm.rotation.y = side * 0.28;
+      fm.rotation.y = side * 0.24;
       lm.position.copy(fm.position);
       lm.position.z -= 0.00045;
       lm.rotation.copy(fm.rotation);
@@ -435,9 +406,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
       const arm = new THREE.Mesh(
         curve(
           [
-            new THREE.Vector3(gx + side * lensW * 0.96, gY, gZ - lensW * 0.27),
+            new THREE.Vector3(gx + side * lensW * 0.96, gY, gZ - lensW * 0.25),
             new THREE.Vector3(side * headR * 0.93, gY + 0.001, headR * 0.55),
-            new THREE.Vector3(side * headR, gY - 0.002, -headR * 0.06),
+            new THREE.Vector3(side * headR * 0.98, gY - 0.002, -headR * 0.05),
           ],
           0.0014,
         ),
@@ -459,164 +430,32 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     head.add(track(bridge, false));
   }
 
-  // Modular 3D Anime Hair (hairBangs x hairBack x hairTexture) — covers crown + sides + back cleanly at 360°
+  // Modular 4-Slot 3D Hair System (scalp + bangs + sides + back)
   const modHair = resolveModularHair({
     hairStyle: pal.hairStyle,
     hairBangs: pal.hairBangs as HairBangsId | undefined,
     hairBack: pal.hairBack as HairBackId | undefined,
     hairTexture: pal.hairTexture as HairTextureId | undefined,
   });
-  const buildHairSystem = (bangs: HairBangsId, back: HairBackId) => {
-    const hairGroup = new THREE.Group();
-    hairGroup.name = 'hair_group';
-    const crownR = headR * 1.06;
-
-    // Continuous section from the part over the crown to the tips. Each meridian
-    // follows the skull before falling away at the temples and nape.
-    const fall: Record<HairBackId, number> = {
-      buzz: 0.02,
-      cropped: 0.16,
-      'chin-bob': 0.44,
-      shoulder: 0.83,
-      'mid-back': 1.5,
-      'waist-long': 2.28,
-      'half-up': 1.24,
-      'top-bun': 0.12,
-      'low-ponytail': 0.15,
-      'twin-braids': 0.14,
-    };
-    const fringe: Record<HairBangsId, number> = {
-      none: 0.69,
-      'pushed-back': 0.72,
-      parted: 0.55,
-      curtain: 0.52,
-      'side-swept': 0.53,
-      wispy: 0.56,
-      blunt: 0.54,
-    };
-    if (back === 'buzz') {
-      const scalp = new THREE.Mesh(sculptedHead(palWithPhys, headH, headR, neckLen, neckR, soft, render.eyeScale, true), hairMat);
-      scalp.name = 'hair_cap';
-      hairGroup.add(track(scalp, true, ramps.hair.line, outlineThick * 0.55));
-      head.add(hairGroup);
-      return;
-    }
-    const rows = 32,
-      sectors = 160;
-    const positions: number[] = [],
-      uvs: number[] = [],
-      indices: number[] = [];
-    const texture = modHair.hairTexture;
-    const wave = { straight: 0.012, wavy: 0.048, curly: 0.1, coily: 0.15 }[texture];
-    for (let r = 0; r <= rows; r++) {
-      const t = r / rows; // crown to tip
-      for (let j = 0; j <= sectors; j++) {
-        const u = j / sectors,
-          phi = (u - 0.5) * 2 * Math.PI;
-        const angle = Math.abs(phi);
-        const temple = THREE.MathUtils.smoothstep(angle, 0.7, 1.45);
-        const part = bangs === 'side-swept' ? -0.56 : 0.1;
-        const parted = ['parted', 'curtain', 'side-swept'].includes(bangs);
-        const hairline = fringe[bangs] + (parted ? 0.16 * Math.exp(-((phi - part) ** 2) / 0.1) : 0);
-        const strand = phi * 14 + 1.8 * Math.sin(3 * phi);
-        const tips = 0.018 * Math.cos(strand) + 0.026 * Math.sin(6 * phi + 0.7) + 0.035 * Math.sin(3 * phi);
-        const sideLift = 0.12 * Math.exp(-((angle - 1.5) ** 2) / 0.22);
-        // A cropped cut follows the ear and leaves a short sideburn in front.
-        const earArch = back === 'cropped' ? 0.245 * Math.exp(-((angle - 1.72) ** 2) / 0.13) : 0;
-        const wisp = (0.5 + 0.5 * Math.cos(17 * phi + 2.5 * Math.sin(3 * phi))) ** 3;
-        const sweptFringe = bangs === 'wispy' ? 0.047 * Math.sin(phi * 2.6 - 0.45) - 0.036 * wisp + 0.022 : 0;
-        const hem =
-          THREE.MathUtils.lerp(hairline + sweptFringe, 0.29 - fall[back] + sideLift + earArch, temple) + tips * (back === 'cropped' ? 0.55 : 1);
-        const equator = 0.44,
-          rise = 0.52;
-        const arc = Math.acos(clamp((hem - equator) / rise, 0, 1));
-        const drape = Math.max(0, equator - hem);
-        const path = (arc + drape / rise) * t;
-        const theta = Math.min(arc, path);
-        const below = Math.max(0, path - arc) * rise;
-        const dropT = drape > 0 ? below / drape : 0;
-        const sweep = (bangs === 'blunt' ? 0.18 : 0.88) * Math.sin(theta) * (1 - t) + wave * Math.sin(phi * 3 + below * 7) * dropT;
-        const comb = bangs === 'wispy' ? -0.18 * t ** 3 * (1 - temple) : 0;
-        const a = phi + sweep + comb;
-        const lock = Math.cos(strand + sweep * 7 + below * (texture === 'coily' ? 26 : 9));
-        const corrugation = (0.022 + wave * 0.48) * lock;
-        const radius = Math.sin(theta) * (1 + corrugation + 0.065 * Math.sin(dropT * Math.PI) - 0.12 * dropT ** 3);
-        const fullness = 1.12 + wave * 0.42 - (back === 'cropped' ? 0.055 * temple * Math.sin(theta) : 0);
-        const x = headR * (Math.sin(a) * radius * fullness + part * 0.2 * Math.cos(theta) ** 3);
-        // The occiput curves back toward the neck below the equator.
-        const napeTuck = back === 'cropped' ? THREE.MathUtils.smoothstep(-Math.cos(a), 0.02, 0.92) * (0.11 * Math.sin(theta) ** 2 + 1.36 * below) : 0;
-        const z = headR * (Math.cos(a) * radius * (fullness + 0.07) - 0.055 - 0.72 * Math.min(below, 0.86) * temple + napeTuck);
-        positions.push(x, headH * (equator + rise * Math.cos(theta) - below), z);
-        uvs.push(u, 1 - t);
-      }
-    }
-    for (let r = 0; r < rows; r++) {
-      for (let j = 0; j < sectors; j++) {
-        const a = r * (sectors + 1) + j,
-          b = a + sectors + 1;
-        if (r > 0) indices.push(a, b, a + 1);
-        indices.push(a + 1, b, b + 1);
-      }
-    }
-    const capGeo = new THREE.BufferGeometry();
-    capGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    capGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    capGeo.setIndex(indices);
-    capGeo.computeVertexNormals();
-    const scalp = new THREE.Mesh(capGeo, hairMat);
-    scalp.name = 'hair_cap';
-    hairGroup.add(track(scalp, true, ramps.hair.line, outlineThick * 0.65));
-
-    // Back / Length Volume
-    if (back === 'top-bun') {
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(headR * 0.42, 18, 14), hairMat);
-      bun.position.set(0, headH * 0.96, -headR * 0.25);
-      hairGroup.add(track(bun, true, ramps.hair.line, outlineThick * 0.85));
-    } else if (back === 'low-ponytail') {
-      const tie = new THREE.Mesh(new THREE.TorusGeometry(headR * 0.16, 0.006, 8, 14), topAccentMat);
-      tie.position.set(0, headH * 0.2, -crownR * 0.98);
-      hairGroup.add(track(tie, false));
-      const tail = new THREE.Mesh(
-        buildHairRibbonGeometry(
-          [
-            new THREE.Vector3(0, headH * 0.2, -crownR * 0.98),
-            new THREE.Vector3(0, headH * 0.02, -crownR * 1.38),
-            new THREE.Vector3(0, -headH * 0.85, -crownR * 1.48),
-            new THREE.Vector3(0, -headH * 1.55, -crownR * 1.25),
-          ],
-          headR * 0.44,
-          headR * 0.14,
-          0.024,
-        ),
-        hairMat,
-      );
-      hairGroup.add(track(tail, true, ramps.hair.line, outlineThick * 0.8));
-    } else if (back === 'twin-braids') {
-      for (const side of [-1, 1]) {
-        for (let cord = 0; cord < 3; cord++) {
-          const points = Array.from({ length: 37 }, (_, step) => {
-            const t = step / 36;
-            const angle = (cord * Math.PI * 2) / 3 + t * Math.PI * 7;
-            const taper = 1 - t * 0.52;
-            return new THREE.Vector3(
-              headR * (side * (0.86 + 0.2 * Math.sin(t * Math.PI)) + 0.12 * taper * Math.cos(angle)),
-              headH * (0.29 - 1.22 * t),
-              headR * (-0.54 + 1.45 * t + 0.11 * taper * Math.sin(angle)),
-            );
-          });
-          const braid = new THREE.Mesh(buildHairRibbonGeometry(points, headR * 0.12, headR * 0.058, headR * 0.11), hairMat);
-          hairGroup.add(track(braid, false));
-        }
-      }
-    }
-
-    head.add(hairGroup);
-  };
-  buildHairSystem(modHair.hairBangs, modHair.hairBack);
+  const hairSlots = buildModularHairRig({
+    pal: palWithPhys,
+    anchors: headData.anchors,
+    profile,
+    neckLen,
+    neckR,
+    softness: soft,
+    bangs: modHair.hairBangs,
+    back: modHair.hairBack,
+    texture: modHair.hairTexture,
+    hairMat,
+    accentMat: topAccentMat,
+    addTrackedMesh: (mesh, outline = true, scale = 0.6) => track(mesh, outline, ramps.hair.line, outlineThick * scale),
+  });
+  head.add(hairSlots.root);
 
   // Layered Silhouette-Breaking Torso Clothing
   if (topStyle !== 'none') {
-    const ease = topStyle === 'hoodie' || topStyle === 'sweater' || topStyle === 'jacket' ? 0.013 : 0.0065;
+    const ease = topStyle === 'hoodie' || topStyle === 'sweater' || topStyle === 'jacket' ? 0.012 : 0.0065;
     const isDress = topStyle === 'dress';
     const topRings: LoftRing[] = [
       ...(isDress
@@ -638,33 +477,35 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
       },
       {
         y: torsoH * 0.94,
-        rx: shoulderHalf * 0.94 + ease,
+        rx: shoulderHalf * 0.93 + ease,
         rz: 0.074 * bScale + ease,
       },
     ];
     topRings.push(
-      { y: torsoH * 0.967, rx: shoulderHalf * 0.94 + ease * 0.6, rz: 0.073 * bScale + ease },
-      { y: torsoH * 1.025, rx: neckR * 1.55 + ease * 0.4, rz: neckR * 1.37 + ease },
-      { y: torsoH * 1.04, rx: neckR * 1.23, rz: neckR * 1.22 },
+      { y: torsoH * 0.967, rx: shoulderHalf * 0.92 + ease * 0.55, rz: 0.072 * bScale + ease },
+      { y: torsoH * 1.025, rx: neckR * 1.48 + ease * 0.35, rz: neckR * 1.33 + ease },
+      { y: torsoH * 1.04, rx: neckR * 1.2, rz: neckR * 1.19 },
     );
     const sectors = 48;
     const garment = buildSculptedLoftGeometry(topRings, sectors);
     if (topStyle === 'tank') {
-      // Trim the upper shell down the side of the rib cage and scoop the
-      // neckline at the front. Keep the straps on the shoulder slope.
       const pos = garment.getAttribute('position');
       const upperRow = topRings.findIndex((r) => r.y >= torsoH * 0.78);
-      const profile = topRings.slice(upperRow);
+      const profileRings = topRings.slice(upperRow);
       for (let col = 0; col <= sectors; col++) {
         const a = (col / sectors - 0.5) * Math.PI * 2;
         const shoulder = Math.abs(Math.sin(a));
         const top =
-          torsoH * (0.944 + 0.085 * Math.exp(-(((shoulder - 0.75) / 0.17) ** 2)) - 0.12 * shoulder ** 12 - 0.045 * Math.max(0, Math.cos(a)) ** 8);
-        for (let row = profile.length - 1; row > 0; row--) {
-          const y = THREE.MathUtils.lerp(profile[0]!.y, top, row / (profile.length - 1));
-          const hi = profile.findIndex((r) => r.y >= y);
+          torsoH *
+          (0.944 +
+            0.085 * Math.exp(-Math.pow((shoulder - 0.75) / 0.17, 2)) -
+            0.12 * Math.pow(shoulder, 12) -
+            0.045 * Math.pow(Math.max(0, Math.cos(a)), 8));
+        for (let row = profileRings.length - 1; row > 0; row--) {
+          const y = THREE.MathUtils.lerp(profileRings[0]!.y, top, row / (profileRings.length - 1));
+          const hi = profileRings.findIndex((r) => r.y >= y);
           const lo = Math.max(0, hi - 1);
-          const f = THREE.MathUtils.inverseLerp(profile[lo]!.y, profile[hi]!.y, y);
+          const f = THREE.MathUtils.inverseLerp(profileRings[lo]!.y, profileRings[hi]!.y, y);
           const i = (upperRow + lo) * (sectors + 1) + col,
             j = (upperRow + hi) * (sectors + 1) + col;
           pos.setXYZ(
@@ -691,9 +532,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     garmentMesh.name = 'torso_clothing';
     hips.add(track(garmentMesh, true, ramps.top.line, outlineThick * 0.95));
 
+    // Crisp 3D collar trim for button-up and sweater (jacket already has open shirt & painted lapels)
+    if (topStyle === 'button-up' || topStyle === 'sweater') {
+      const collar = new THREE.Mesh(
+        buildSculptedLoftGeometry([
+          { y: torsoH * 1.005, rx: neckR * 1.44 + ease * 0.35, rz: neckR * 1.32 + ease },
+          { y: torsoH * 1.045, rx: neckR * 1.26, rz: neckR * 1.24 },
+        ]),
+        topAccentMat,
+      );
+      collar.name = 'torso_collar';
+      hips.add(track(collar, true, ramps.top.line, outlineThick * 0.55));
+    }
+
     if (topStyle === 'hoodie') {
-      const hood = new THREE.Mesh(new THREE.SphereGeometry(headR * 0.72, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), topAccentMat);
-      hood.scale.set(1.02, 0.58, 0.88);
+      const hood = new THREE.Mesh(new THREE.SphereGeometry(headR * 0.7, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), topAccentMat);
+      hood.scale.set(1.0, 0.56, 0.86);
       hood.position.set(0, torsoH * 0.92, -0.068 * bScale);
       hood.rotation.x = -0.62;
       hips.add(track(hood, true, ramps.top.line, outlineThick * 0.75));
@@ -735,7 +589,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
   const fullPants = ['jeans', 'joggers', 'chinos', 'trousers', 'leggings'].includes(bottomStyle);
   const shorts = bottomStyle === 'shorts';
 
-  // Limbs Builder (Symmetric Left + Right Hierarchical Bones)
+  // Limbs Builder (Symmetric Left + Right Hierarchical Bones with smooth deltoid & wrist transitions)
   const buildArm = (side: -1 | 1) => {
     const shName = side < 0 ? 'rShoulder' : 'lShoulder';
     const elName = side < 0 ? 'rElbow' : 'lElbow';
@@ -743,23 +597,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
 
     const upperArm = new THREE.Group();
     upperArm.name = shName;
-    upperArm.position.set(side * (shoulderHalf * 0.92), torsoH * 0.12, 0);
+    upperArm.position.set(side * (shoulderHalf * 0.88), torsoH * 0.11, 0);
     chest.add(upperArm);
 
-    const shoulderCap = new THREE.Mesh(
-      new THREE.SphereGeometry(sleeveLenRatio > 0 ? armTopR + 0.009 : armTopR * 0.95, 14, 12),
-      sleeveLenRatio > 0 ? topMat : skinLimbMat,
-    );
-    shoulderCap.scale.set(1, 0.76, 1);
-    shoulderCap.position.set(0, 0.002, 0);
-    upperArm.add(track(shoulderCap, true, sleeveLenRatio > 0 ? ramps.top.line : ramps.skin.line, outlineThick * 0.72));
+    const hasSleeves = sleeveLenRatio > 0;
+    const capR = hasSleeves ? armTopR + 0.0095 : armTopR * 0.9;
+    const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(capR, 14, 12), hasSleeves ? topMat : skinLimbMat);
+    shoulderCap.scale.set(0.86, 0.76, 0.88);
+    shoulderCap.position.set(-side * 0.003, -0.002, 0);
+    upperArm.add(track(shoulderCap, true, hasSleeves ? ramps.top.line : ramps.skin.line, outlineThick * 0.52));
 
     const upperMesh = new THREE.Mesh(
       buildSculptedLoftGeometry([
         { y: -upperArmLen - 0.008, rx: elbowR, rz: elbowR },
         { y: -upperArmLen * 0.42, rx: armTopR * 0.96, rz: armTopR * 0.94 },
-        { y: -0.015, rx: armTopR, rz: armTopR },
-        { y: 0.015, rx: armTopR * 0.78, rz: armTopR * 0.78 },
+        { y: -0.012, rx: armTopR * 0.96, rz: armTopR * 0.96 },
+        { y: 0.016, rx: armTopR * 0.74, rz: armTopR * 0.74 },
       ]),
       skinLimbMat,
     );
@@ -772,7 +625,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
 
     const lowerMesh = new THREE.Mesh(
       buildSculptedLoftGeometry([
-        { y: -forearmLen, rx: wristR, rz: wristR * 0.88 },
+        { y: -forearmLen - 0.002, rx: wristR, rz: wristR * 0.89 },
         { y: -forearmLen * 0.35, rx: elbowR * 1.04, rz: elbowR * 0.96 },
         { y: 0.012, rx: elbowR * 0.95, rz: elbowR * 0.95 },
       ]),
@@ -780,30 +633,39 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     );
     lowerArm.add(track(lowerMesh, true, ramps.skin.line, outlineThick * 0.82));
 
-    if (sleeveLenRatio > 0) {
+    if (hasSleeves) {
       const upDrop = upperArmLen * Math.min(1, sleeveLenRatio * 1.1);
       const slUpper = new THREE.Mesh(
         buildSculptedLoftGeometry([
-          { y: -upDrop, rx: elbowR + 0.012, rz: elbowR + 0.012 },
-          { y: -upDrop * 0.4, rx: armTopR + 0.011, rz: armTopR + 0.011 },
-          { y: 0.016, rx: armTopR + 0.008, rz: armTopR + 0.008 },
+          { y: -upDrop, rx: elbowR + 0.01, rz: elbowR + 0.01 },
+          { y: -upDrop * 0.4, rx: armTopR + 0.0095, rz: armTopR + 0.0095 },
+          { y: 0.015, rx: armTopR + 0.0095, rz: armTopR + 0.0095 },
         ]),
         topMat,
       );
-      upperArm.add(track(slUpper, true, ramps.top.line, outlineThick * 0.85));
+      upperArm.add(track(slUpper, true, ramps.top.line, outlineThick * 0.8));
 
       if (sleeveLenRatio > 0.7) {
-        const elbow = new THREE.Mesh(new THREE.SphereGeometry(elbowR + 0.011, 16, 12), topMat);
+        const elbow = new THREE.Mesh(new THREE.SphereGeometry(elbowR + 0.0095, 16, 12), topMat);
         lowerArm.add(track(elbow, false));
         const foreDrop = forearmLen * 0.82;
         const slLower = new THREE.Mesh(
           buildSculptedLoftGeometry([
-            { y: -foreDrop, rx: wristR + 0.011, rz: wristR + 0.011 },
-            { y: 0.012, rx: elbowR + 0.011, rz: elbowR + 0.011 },
+            { y: -foreDrop, rx: wristR + 0.0095, rz: wristR + 0.0095 },
+            { y: 0.012, rx: elbowR + 0.0095, rz: elbowR + 0.0095 },
           ]),
           topMat,
         );
-        lowerArm.add(track(slLower, true, ramps.top.line, outlineThick * 0.85));
+        lowerArm.add(track(slLower, true, ramps.top.line, outlineThick * 0.8));
+
+        const cuff = new THREE.Mesh(
+          buildSculptedLoftGeometry([
+            { y: -foreDrop - 0.008, rx: wristR + 0.0075, rz: wristR + 0.0075 },
+            { y: -foreDrop + 0.012, rx: wristR + 0.0105, rz: wristR + 0.0105 },
+          ]),
+          topAccentMat,
+        );
+        lowerArm.add(track(cuff, true, ramps.top.seam, outlineThick * 0.45));
       }
     }
 
@@ -812,10 +674,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     hand.position.set(0, -forearmLen, 0);
     lowerArm.add(hand);
 
-    const handMesh = new THREE.Mesh(sculptedHand(bScale), skinLimbMat);
+    const handMesh = new THREE.Mesh(sculptedHand(bScale, wristR), skinLimbMat);
     handMesh.name = 'hand_skin';
     handMesh.scale.x = side;
-    hand.add(track(handMesh, true, ramps.skin.line, outlineThick * 0.45));
+    hand.add(track(handMesh, true, ramps.skin.line, outlineThick * 0.42));
     return { upperArm, lowerArm, hand };
   };
 
@@ -938,12 +800,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     lAnkle: lLeg.foot,
   };
 
-  // Pose retargeting: derives natural 3D joint rotations from 2D SkeletonPose normalized coords + contrapposto poise
   let currentPose: SkeletonPose | null = null;
   const baseHipY = hipY;
   const applyPose = (pose: SkeletonPose) => {
     currentPose = pose;
-    // Reset rotations before solving
     hips.rotation.set(0, 0, 0);
     spine.rotation.set(0, 0, 0);
     chest.rotation.set(0, 0, 0);
@@ -954,7 +814,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     const isSquatOrSit = avgHipY > 0.58;
     const pitchFlex = clamp((avgHipY - 0.5) * 1.8, 0, 0.65);
 
-    // Contrapposto stance for standing poses
     hips.position.y = baseHipY * (isSquatOrSit ? clamp(1 - pitchFlex * 0.28, 0.7, 1) : 1);
     hips.rotation.z = isSquatOrSit ? 0 : 0.035;
     hips.rotation.y = isSquatOrSit ? 0 : -0.05;
@@ -969,7 +828,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
       grp: typeof rArm,
     ) => {
       const dx1 = (elPt.x - shPt.x) * side;
-      const dy1 = elPt.y - shPt.y; // +down in OpenPose 2D
+      const dy1 = elPt.y - shPt.y;
       const targetOut = clamp(Math.atan2(dx1, Math.max(0.05, dy1)), -0.35, 1.85);
       const isRaise = dy1 < 0;
       grp.upperArm.rotation.set(isRaise ? -0.9 : 0.08, side * 0.06, side * Math.max(0.14, targetOut));
@@ -983,7 +842,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     armSolve(-1, pose.rShoulder, pose.rElbow, pose.rWrist, rArm);
     armSolve(1, pose.lShoulder, pose.lElbow, pose.lWrist, lArm);
 
-    // Legs
     if (isSquatOrSit) {
       const hipBend = clamp(pitchFlex * 1.4, 0.35, 1.3);
       rLeg.upperLeg.rotation.set(-hipBend, 0, -0.08);
@@ -1001,27 +859,20 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     head.rotation.x = phys.postureLift > 0.5 ? -0.03 : 0.01;
   };
 
-  let lastBlinkState = false;
-  const update = (_dt: number, elapsed: number) => {
-    // Subtle organic breathing & weight settle
+  const setExpression = (expr: string) => {
+    facialRig.setExpression(expr);
+  };
+
+  const update = (dt: number, elapsed: number) => {
     const breath = Math.sin(elapsed * 1.7);
     chest.rotation.x = breath * 0.012;
     head.rotation.y = Math.sin(elapsed * 0.6) * 0.025;
     if (currentPose) {
       const armBreath = breath * 0.014;
-      rArm.upperArm.position.y = torsoH * 0.12 + armBreath * 0.06;
-      lArm.upperArm.position.y = torsoH * 0.12 + armBreath * 0.06;
+      rArm.upperArm.position.y = torsoH * 0.11 + armBreath * 0.06;
+      lArm.upperArm.position.y = torsoH * 0.11 + armBreath * 0.06;
     }
-
-    // Natural eye blink every ~4.5s for 140ms (avoiding initial settle frame)
-    if (faceTexOpen && faceTexBlink) {
-      const cycle = elapsed > 5.0 ? elapsed % 4.5 : 0;
-      const shouldBlink = cycle > 4.35;
-      if (shouldBlink !== lastBlinkState) {
-        lastBlinkState = shouldBlink;
-        skinHeadMat.uniforms.uMap!.value = shouldBlink ? faceTexBlink : faceTexOpen;
-      }
-    }
+    facialRig.update(dt, elapsed);
   };
 
   const getJointWorldPositions = (): JointWorldMap => {
@@ -1049,10 +900,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     const hv = new THREE.Vector3(
       0,
       headH * 0.27,
-      headR * (pal.noseStyle === 'aquiline' ? 1.28 : pal.noseStyle === 'button' ? 1.15 : 1.2),
+      headR * (pal.noseStyle === 'aquiline' ? 1.25 : pal.noseStyle === 'button' ? 1.13 : 1.18),
     ).applyMatrix4(head.matrixWorld);
-    const rEv = new THREE.Vector3(-headR * 0.38, headH * 0.416, headR * 0.92).applyMatrix4(head.matrixWorld);
-    const lEv = new THREE.Vector3(headR * 0.38, headH * 0.416, headR * 0.92).applyMatrix4(head.matrixWorld);
+    const rEv = headData.anchors.rightEyeCenter
+      .clone()
+      .add(new THREE.Vector3(0, 0, headData.anchors.eyeRadius * 0.85))
+      .applyMatrix4(head.matrixWorld);
+    const lEv = headData.anchors.leftEyeCenter
+      .clone()
+      .add(new THREE.Vector3(0, 0, headData.anchors.eyeRadius * 0.85))
+      .applyMatrix4(head.matrixWorld);
     const rEarV = new THREE.Vector3(-headR * 0.92, headH * 0.38, -headR * 0.05).applyMatrix4(head.matrixWorld);
     const lEarV = new THREE.Vector3(headR * 0.92, headH * 0.38, -headR * 0.05).applyMatrix4(head.matrixWorld);
     out.nose = hv;
@@ -1076,6 +933,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
   };
 
   const dispose = () => {
+    facialRig.dispose();
     for (const g of disposableGeos) g.dispose();
     for (const m of disposableMats) m.dispose();
     for (const t of disposableTextures) t.dispose();
@@ -1085,6 +943,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, render: ArtStyleRender)
     kind: 'procedural',
     root,
     applyPose,
+    setExpression,
     update,
     getJointWorldPositions,
     getBoundingMetrics,

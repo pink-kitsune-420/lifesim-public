@@ -177,7 +177,19 @@ export async function exportRigToGlbBlob(root: THREE.Object3D): Promise<Blob> {
   // painted albedo into a standard material, sharing the live rig's textures.
   const portable = new Map<THREE.Material, THREE.MeshStandardMaterial>();
   const materialForExport = (material: THREE.Material): THREE.Material => {
-    if (!(material instanceof THREE.ShaderMaterial) || !material.uniforms.uColorBase || !material.uniforms.uUseMap) return material;
+    if (!(material instanceof THREE.ShaderMaterial)) return material;
+    if (material.uniforms.uSclera) {
+      let result = portable.get(material);
+      if (!result) {
+        result = new THREE.MeshStandardMaterial({
+          color: (material.uniforms.uIrisMid?.value as THREE.Color | undefined) ?? new THREE.Color('#4f6d9a'),
+          roughness: 0.22,
+        });
+        portable.set(material, result);
+      }
+      return result;
+    }
+    if (!material.uniforms.uColorBase || !material.uniforms.uUseMap) return material;
     let result = portable.get(material);
     if (!result) {
       const map = material.uniforms.uUseMap.value ? (material.uniforms.uMap?.value as THREE.Texture | null) : null;

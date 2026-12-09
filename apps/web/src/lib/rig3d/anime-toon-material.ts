@@ -11,6 +11,8 @@ export interface AnimeToonOptions {
   render?: ArtStyleRender;
   faceNormalBlend?: number;
   headCenterLocal?: THREE.Vector3;
+  isHair?: boolean;
+  hairSheen?: number;
   side?: THREE.Side;
   transparent?: boolean;
   alphaTest?: number;
@@ -54,6 +56,8 @@ uniform float uShadingStrength;
 uniform float uCelMix;
 uniform float uRimStrength;
 uniform float uFaceNormalBlend;
+uniform float uIsHair;
+uniform float uHairSheen;
 uniform float uAlphaTest;
 
 void main() {
@@ -62,46 +66,59 @@ void main() {
 
   vec3 nGeo = normalize(vWorldNormal);
   if (!gl_FrontFacing) nGeo = -nGeo;
-  vec3 nFace = normalize(mix(nGeo, normalize(vHeadSphereDir), clamp(uFaceNormalBlend, 0.0, 1.0)));
+  vec3 nSphere = normalize(vHeadSphereDir);
+  vec3 nFace = normalize(mix(nGeo, nSphere, clamp(uFaceNormalBlend, 0.0, 1.0)));
   vec3 lDir = normalize(uKeyLightDir);
   vec3 vDir = normalize(cameraPosition - vWorldPos);
 
   float ndl = dot(nFace, lDir);
 
   // Soft painterly vs crisp cel shadow transition
-  float shadowSoft = mix(0.24, 0.055, clamp(uCelMix, 0.0, 1.0));
-  float litMask = smoothstep(-0.08 - shadowSoft, 0.14 + shadowSoft, ndl);
-  float hiMask = smoothstep(0.46, 0.68, ndl);
+  float shadowSoft = mix(0.26, 0.045, clamp(uCelMix, 0.0, 1.0));
+  float litMask = smoothstep(-0.08 - shadowSoft, 0.16 + shadowSoft, ndl);
+  float hiMask = smoothstep(0.46, 0.7, ndl);
 
-  // Warm subsurface scatter band right along the light terminator
-  float termBand = exp(-pow(abs(ndl - 0.04) / 0.16, 2.0)) * (1.0 - hiMask * 0.5);
+  // Warm subsurface scatter band along the light terminator (prevents grey/muddy skin shadows)
+  float termBand = exp(-pow(abs(ndl - 0.04) / 0.18, 2.0)) * (1.0 - hiMask * 0.5);
 
   vec3 albedo = uUseMap > 0.5 ? tex.rgb : uColorBase;
-  vec3 litCol = albedo * mix(vec3(1.0), clamp(uColorHigh / max(uColorBase, vec3(0.012)), vec3(1.0), vec3(1.65)), hiMask * 0.32);
+  vec3 litCol = albedo * mix(vec3(1.0), clamp(uColorHigh / max(uColorBase, vec3(0.015)), vec3(1.0), vec3(1.55)), hiMask * 0.36);
 
-  // Preserve texture detail in shadow by tinting toward cool shadow core + warm subsurface
-  vec3 shadowRatio = clamp(uColorCore / max(uColorBase, vec3(0.08)), vec3(0.42), vec3(0.92));
-  vec3 coreShadowed = albedo * mix(vec3(1.0), shadowRatio, 0.86);
-  vec3 subTint = mix(coreShadowed, albedo * clamp(uColorSub / max(uColorBase, vec3(0.08)), vec3(0.55), vec3(1.08)), 0.72);
-  vec3 shadowedCol = mix(coreShadowed, subTint, clamp(termBand * 1.1, 0.0, 1.0));
+  vec3 shadowRatio = clamp(uColorCore / max(uColorBase, vec3(0.08)), vec3(0.48), vec3(0.94));
+  vec3 coreShadowed = albedo * mix(vec3(1.0), shadowRatio, 0.82);
+  vec3 subTint = mix(coreShadowed, albedo * clamp(uColorSub / max(uColorBase, vec3(0.08)), vec3(0.62), vec3(1.12)), 0.78);
+  vec3 shadowedCol = mix(coreShadowed, subTint, clamp(termBand * 1.15, 0.0, 1.0));
 
-  vec3 shaded = mix(shadowedCol, litCol, mix(1.0, litMask, clamp(uShadingStrength, 0.0, 1.0)));
-  shaded = mix(shaded, subTint, termBand * 0.25 * clamp(uShadingStrength, 0.0, 1.0));
+  float sh = clamp(uShadingStrength, 0.0, 1.0);
+  vec3 shaded = mix(shadowedCol, litCol, mix(1.0, litMask, sh));
+  shaded = mix(shaded, subTint, termBand * 0.28 * sh);
 
-  // A broad key rolls across the facial planes between the cel bands.
+  // Subtle wrap-diffuse continuity on facial planes (never overrides toon warmth with grey)
   if (uFaceNormalBlend > 0.0) {
-    float diffuse = smoothstep(-0.52, 0.96, ndl);
-    vec3 planeColor = albedo * mix(vec3(0.60, 0.54, 0.52), vec3(1.09, 1.075, 1.06), diffuse);
-    shaded = mix(shaded, planeColor, 0.78 * uShadingStrength);
+    float wrapNdl = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+    float microNdl = clamp(dot(nGeo, lDir) * 0.5 + 0.5, 0.0, 1.0);
+    float gentlePlane = mix(wrapNdl, microNdl, 0.25 * (1.0 - clamp(uCelMix, 0.0, 1.0)));
+    vec3 planeTint = mix(subTint, litCol, smoothstep(0.28, 0.78, gentlePlane));
+    shaded = mix(shaded, planeTint, 0.22 * sh * (1.0 - uCelMix * 0.6));
+  }
+
+  // Anisotropic anime hair halo sheen band across the upper crown/strands
+  if (uIsHair > 0.5 && uHairSheen > 0.01) {
+    vec3 hVec = normalize(lDir + vDir);
+    float specBase = max(0.0, dot(nGeo, hVec));
+    float bandY = smoothstep(0.18, 0.36, vUv.y) * (1.0 - smoothstep(0.55, 0.76, vUv.y));
+    float strandBreak = 0.65 + 0.35 * sin(vUv.x * 95.0);
+    float halo = pow(specBase, 14.0) * (0.45 + 0.55 * bandY) * strandBreak;
+    shaded = mix(shaded, max(shaded, uColorHigh), clamp(halo * uHairSheen * 0.85, 0.0, 0.85));
   }
 
   // Key-side anime rim light
-  float fresnel = pow(1.0 - max(0.0, dot(nGeo, vDir)), 3.0);
-  float rimDir = smoothstep(-0.25, 0.65, dot(nGeo, lDir));
-  float rimMask = smoothstep(0.32, 0.78, fresnel * (0.45 + 0.55 * rimDir));
-  shaded += min(uColorRim, albedo + vec3(0.035)) * (rimMask * clamp(uRimStrength, 0.0, 1.0) * 0.28);
+  float fresnel = pow(1.0 - max(0.0, dot(nGeo, vDir)), 3.2);
+  float rimDir = smoothstep(-0.22, 0.65, dot(nGeo, lDir));
+  float rimMask = fresnel * rimDir * clamp(uRimStrength, 0.0, 1.0) * 0.5;
+  vec3 finalColor = mix(shaded, uColorRim, clamp(rimMask, 0.0, 0.45));
 
-  gl_FragColor = vec4(shaded, tex.a);
+  gl_FragColor = vec4(finalColor, tex.a);
   #include <colorspace_fragment>
 }
 `;
@@ -143,8 +160,8 @@ void main() {
 
 export function createAnimeToonMaterial(opts: AnimeToonOptions): THREE.ShaderMaterial {
   const R = opts.render;
-  const shading = R ? Math.min(1, 0.45 + R.shading * 0.55) : 0.85;
-  const celMix = R?.cel ? 0.88 : 0.35;
+  const shading = R ? Math.min(1, 0.42 + R.shading * 0.58) : 0.85;
+  const celMix = R?.cel ? 0.9 : 0.3;
   const rimStrength = R ? R.rimLight : 0.55;
 
   return new THREE.ShaderMaterial({
@@ -160,12 +177,14 @@ export function createAnimeToonMaterial(opts: AnimeToonOptions): THREE.ShaderMat
       uColorSub: { value: new THREE.Color(opts.subsurfaceColor ?? opts.baseColor) },
       uColorCore: { value: new THREE.Color(opts.shadowColor ?? opts.baseColor) },
       uColorRim: { value: new THREE.Color(opts.rimColor ?? '#fff4dc') },
-      uKeyLightDir: { value: new THREE.Vector3(-0.52, 0.62, 0.72).normalize() },
+      uKeyLightDir: { value: new THREE.Vector3(-0.58, 0.44, 0.68).normalize() },
       uShadingStrength: { value: shading },
       uCelMix: { value: celMix },
       uRimStrength: { value: rimStrength },
       uFaceNormalBlend: { value: opts.faceNormalBlend ?? 0 },
       uHeadCenterLocal: { value: opts.headCenterLocal?.clone() ?? new THREE.Vector3(0, 0.1, 0) },
+      uIsHair: { value: opts.isHair ? 1 : 0 },
+      uHairSheen: { value: opts.hairSheen ?? R?.hairSheen ?? 0.65 },
       uAlphaTest: { value: opts.alphaTest ?? 0.05 },
     },
   });
