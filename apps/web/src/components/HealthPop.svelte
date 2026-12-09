@@ -3,6 +3,6 @@
   import Pop from './Pop.svelte';
 </script>
 
-<Pop title="Health, Nutrition & Hormones" wide>
+<Pop title="Health" wide>
   <HealthDashboard />
 </Pop>

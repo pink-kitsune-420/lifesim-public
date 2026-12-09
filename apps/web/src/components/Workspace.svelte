@@ -8,7 +8,13 @@
   import Stats from './Stats.svelte';
   import Pop from './Pop.svelte';
 
-  let { scene, people, actions, modalOpen = false }: { scene: Snippet; people: Snippet; actions: Snippet; modalOpen?: boolean } = $props();
+  let {
+    scene,
+    people,
+    map,
+    actions,
+    modalOpen = false,
+  }: { scene: Snippet; people: Snippet; map?: Snippet; actions: Snippet; modalOpen?: boolean } = $props();
 
   const mods = $derived.by(() => {
     session.version;
@@ -21,6 +27,7 @@
       ['life.scene', 'Scene'],
       ['life.stats', 'Needs'],
       ['life.people', 'People here'],
+      ['life.map', 'Map'],
       ['life.actions', 'Actions'],
       ...mods.map((p) => [p.id, p.title ?? p.id] as [string, string]),
     ]),
@@ -132,9 +139,10 @@
       {#each railPanels as p (p.id)}
         <section
           class="window rail-section"
-          class:rail-grow={p.id === 'life.actions'}
+          class:rail-grow={p.id === 'life.actions' || p.id === 'life.map'}
           class:residents={p.id === 'life.people'}
           class:stats-pane={p.id === 'life.stats'}
+          class:map-pane={p.id === 'life.map'}
           data-window={p.id}
           aria-label={titles.get(p.id) + ' panel'}
         >
@@ -156,6 +164,8 @@
             {@render people()}
           {:else if p.id === 'life.stats'}
             <div class="body compact-body"><Stats compact /></div>
+          {:else if p.id === 'life.map'}
+            <div class="map-body">{@render map?.()}</div>
           {:else if p.id === 'life.actions'}
             {@render actions()}
           {:else}
@@ -220,6 +230,8 @@
           {@render people()}
         {:else if p.id === 'life.stats'}
           <div class="body"><Stats compact={!ui.narrow} /></div>
+        {:else if p.id === 'life.map'}
+          <div class="map-body">{@render map?.()}</div>
         {:else if p.id === 'life.actions'}
           {@render actions()}
         {:else}
@@ -491,6 +503,15 @@
   .context-rail .rail-section.residents {
     max-height: 11rem;
     overflow-y: auto;
+  }
+  .map-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.45rem 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
   }
   .window.room {
     flex: 2.2;

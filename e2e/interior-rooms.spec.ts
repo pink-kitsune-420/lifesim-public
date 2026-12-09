@@ -18,11 +18,22 @@ test('Interior Room Switcher updates room backdrops live and Pictures & Assets l
   await expect(roomNav.getByRole('button', { name: 'Espresso Counter' })).toBeVisible();
 
   const mapToggle0 = roomNav.getByRole('button', { name: /2D Map/ });
-  if ((await mapToggle0.textContent())?.trim() === '2D Map') {
+  if ((await mapToggle0.count()) > 0 && (await mapToggle0.textContent())?.trim() === '2D Map') {
     await mapToggle0.click();
   }
   const cafeFloorplan = page.getByRole('group', { name: 'Interior 2D floorplan' });
   await expect(cafeFloorplan).toBeVisible();
+  // On desktop sidebar (or when Town Map toggle is shown), switching between Floorplan & Town Map previews town pins
+  const townToggle = page.getByRole('button', { name: 'Town Map', exact: true });
+  if (await townToggle.isVisible()) {
+    await townToggle.click();
+    const townMap = page.getByRole('group', { name: 'Town exterior map' });
+    await expect(townMap).toBeVisible();
+    await townMap.getByRole('button', { name: /Corner Market/ }).click();
+    await expect(page.locator('.ext-footer')).toContainText('Corner Market');
+    await page.getByRole('button', { name: 'Floorplan', exact: true }).click();
+    await expect(cafeFloorplan).toBeVisible();
+  }
   // Clicking an NPC token directly on the 2D floorplan walks over and opens their inspect dialog
   const npcPin = cafeFloorplan.locator('g.npc-pin').first();
   if (await npcPin.isVisible()) {
@@ -45,7 +56,7 @@ test('Interior Room Switcher updates room backdrops live and Pictures & Assets l
 
   // 2a. Interactive 2D Floorplan: click named spots (Kitchen Table, Shower Stall, Bed) directly on the SVG blueprint!
   const mapToggle = roomNav.getByRole('button', { name: /2D Map/ });
-  if ((await mapToggle.textContent())?.trim() === '2D Map') {
+  if ((await mapToggle.count()) > 0 && (await mapToggle.textContent())?.trim() === '2D Map') {
     await mapToggle.click();
   }
   const floorplan = page.getByRole('group', { name: 'Interior 2D floorplan' });

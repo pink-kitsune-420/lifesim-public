@@ -39,7 +39,7 @@ test('Evening and phone arrangements survive canceled previews and a reload', as
       return [s.slotId, s.game.world.time, s.game.log.length, ...s.pins];
     });
   const originalLife = await life();
-  const saved = () => page.evaluate(() => [localStorage.getItem('lifesim.layout.v3.desktop'), localStorage.getItem('lifesim.layout.v3.phone')]);
+  const saved = () => page.evaluate(() => [localStorage.getItem('lifesim.layout.v4.desktop'), localStorage.getItem('lifesim.layout.v4.phone')]);
   await open();
   await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('reading');
   await button('Arrange panels').click();
@@ -172,7 +172,7 @@ test('an interrupted desktop drag keeps the last applied position', async ({ pag
     box = (await handle.boundingBox())!;
   const x = box.x + box.width / 2,
     y = box.y + box.height / 2;
-  const saved = () => page.evaluate(() => localStorage.getItem('lifesim.layout.v3.desktop'));
+  const saved = () => page.evaluate(() => localStorage.getItem('lifesim.layout.v4.desktop'));
   const old = await saved();
   await page.mouse.move(x, y);
   await page.mouse.down();

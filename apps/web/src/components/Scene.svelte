@@ -35,15 +35,18 @@
   import Workspace from './Workspace.svelte';
   import SlotPanel from './SlotPanel.svelte';
   import InteriorMap, { type SpotQuickAction } from './InteriorMap.svelte';
+  import ExteriorMap from './ExteriorMap.svelte';
 
   // The scene: the place's picture with its name as a button, the faces of who is here, then the story so far.
 
   let { activities, view, modalOpen = false }: { activities: SharedActivity[]; view: ActionView; modalOpen?: boolean } = $props();
   let feedEl: HTMLElement | undefined = $state();
-  // Story-first default: keep narrative prose generous and unclipped; 2D floorplan toggles open cleanly in 1 click.
+  // Story-first default: keep narrative prose generous and unclipped; 2D floorplan & Town Map live in sidebar or 1-click toggle.
   let showMap = $state(false);
+  let mapMode = $state<'auto' | 'interior' | 'town'>('auto');
   let activeCutscene = $state<ReturnType<typeof buildAdaptiveLiveCutscene> | null>(null);
   const railOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.actions')?.open);
+  const mapOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.map')?.open);
   let assetTick = $state(0);
   const offAssets = assetStore.onChange(() => assetTick++);
   onDestroy(() => offAssets());
@@ -244,6 +247,22 @@
     };
   });
 
+  let lastMapPlaceId = '';
+  $effect(() => {
+    const pid = v.place.id;
+    if (pid !== lastMapPlaceId) {
+      lastMapPlaceId = pid;
+      mapMode = 'auto';
+    }
+  });
+
+  const canShowFloorplan = $derived(!!v.floorplan && !!v.activeRoom);
+  const preferInterior = $derived(canShowFloorplan && v.place.viewpoint !== 'exterior');
+  const activeMapView = $derived<'interior' | 'town'>(
+    mapMode === 'auto' ? (preferInterior ? 'interior' : 'town') : mapMode === 'interior' && canShowFloorplan ? 'interior' : 'town',
+  );
+  const showInlineMapToggle = $derived(!mapOpenOnDesktop);
+
   function switchSpot(roomId: string, spotId?: string) {
     session.mutate((g) => {
       enterSpot(g, g.player.location, roomId, spotId);
@@ -321,6 +340,51 @@
 <Workspace {modalOpen}>
   {#snippet actions()}
     <ActionsRail {view} />
+  {/snippet}
+  {#snippet map()}
+    <div class="side-map-bar">
+      {#if canShowFloorplan}
+        <div class="map-mode-switch" role="group" aria-label="Map view mode">
+          <button
+            type="button"
+            class="map-mode-btn"
+            class:active={activeMapView === 'interior'}
+            aria-pressed={activeMapView === 'interior'}
+            onclick={() => (mapMode = 'interior')}
+          >
+            Floorplan
+          </button>
+          <button
+            type="button"
+            class="map-mode-btn"
+            class:active={activeMapView === 'town'}
+            aria-pressed={activeMapView === 'town'}
+            onclick={() => (mapMode = 'town')}
+          >
+            Town Map
+          </button>
+        </div>
+      {:else}
+        <span class="map-mode-title">Town Map{v.district ? ` · ${v.district}` : ''}</span>
+      {/if}
+    </div>
+    {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
+      <InteriorMap
+        place={v.place}
+        layout={v.floorplan}
+        activeRoomId={v.activeRoom.id}
+        activeSpot={v.activeSpot}
+        npcs={v.mapNpcs}
+        placedFurniture={v.placedFurniture}
+        spotActions={v.spotActions}
+        dirtyDishes={v.dirtyDishes}
+        onSelectSpot={switchSpot}
+        onSelectNpc={walkAndInspectNpc}
+        onFrontDoor={stepOutside}
+      />
+    {:else}
+      <ExteriorMap {view} compact onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
+    {/if}
   {/snippet}
   {#snippet people()}
     <section class="people" aria-label="People here">
@@ -513,7 +577,7 @@
               </button>
             {/each}
           </div>
-          {#if v.floorplan}
+          {#if v.floorplan && showInlineMapToggle}
             <button type="button" class="room-pill map-pill" class:active={showMap} aria-expanded={showMap} onclick={() => (showMap = !showMap)}>
               {showMap ? 'Hide 2D Map' : '2D Map'}
             </button>
@@ -528,20 +592,60 @@
             {/each}
           </div>
         {/if}
-        {#if showMap && v.floorplan && v.activeRoom}
-          <InteriorMap
-            place={v.place}
-            layout={v.floorplan}
-            activeRoomId={v.activeRoom.id}
-            activeSpot={v.activeSpot}
-            npcs={v.mapNpcs}
-            placedFurniture={v.placedFurniture}
-            spotActions={v.spotActions}
-            dirtyDishes={v.dirtyDishes}
-            onSelectSpot={switchSpot}
-            onSelectNpc={walkAndInspectNpc}
-            onFrontDoor={stepOutside}
-          />
+        {#if showMap && showInlineMapToggle}
+          <div class="inline-map-wrap">
+            {#if canShowFloorplan}
+              <div class="map-mode-switch" role="group" aria-label="Map view mode">
+                <button
+                  type="button"
+                  class="map-mode-btn"
+                  class:active={activeMapView === 'interior'}
+                  aria-pressed={activeMapView === 'interior'}
+                  onclick={() => (mapMode = 'interior')}
+                >
+                  Floorplan
+                </button>
+                <button
+                  type="button"
+                  class="map-mode-btn"
+                  class:active={activeMapView === 'town'}
+                  aria-pressed={activeMapView === 'town'}
+                  onclick={() => (mapMode = 'town')}
+                >
+                  Town Map
+                </button>
+              </div>
+            {/if}
+            {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
+              <InteriorMap
+                place={v.place}
+                layout={v.floorplan}
+                activeRoomId={v.activeRoom.id}
+                activeSpot={v.activeSpot}
+                npcs={v.mapNpcs}
+                placedFurniture={v.placedFurniture}
+                spotActions={v.spotActions}
+                dirtyDishes={v.dirtyDishes}
+                onSelectSpot={switchSpot}
+                onSelectNpc={walkAndInspectNpc}
+                onFrontDoor={stepOutside}
+              />
+            {:else}
+              <ExteriorMap {view} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
+            {/if}
+          </div>
+        {/if}
+      {:else if showInlineMapToggle}
+        <nav class="room-bar" aria-label="Area map">
+          <span class="map-mode-title">Outdoors · {v.district ?? v.place.name}</span>
+          <button type="button" class="room-pill map-pill" class:active={showMap} aria-expanded={showMap} onclick={() => (showMap = !showMap)}>
+            {showMap ? 'Hide Map' : 'Town Map'}
+          </button>
+        </nav>
+        {#if showMap}
+          <div class="inline-map-wrap">
+            <ExteriorMap {view} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
+          </div>
         {/if}
       {/if}
       {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
@@ -1005,6 +1109,46 @@
     color: var(--sodium);
     margin-left: 0.35rem;
     vertical-align: middle;
+  }
+  .side-map-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+  .map-mode-title {
+    font-size: var(--t-xs);
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .map-mode-switch {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
+  .map-mode-btn {
+    min-height: 1.85rem;
+    padding: 0.14rem 0.62rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .map-mode-btn.active {
+    background: var(--sodium);
+    color: #171b24;
+    border-color: transparent;
+  }
+  .inline-map-wrap {
+    padding: 0.45rem 0.7rem;
+    background: var(--sunken);
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    gap: 0.4rem;
   }
   .room-bar {
     flex: none;

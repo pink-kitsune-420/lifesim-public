@@ -7,7 +7,7 @@ type Mode = 'desktop' | 'phone';
 const activityPlacement = (v: unknown): Placement | undefined => (v === 'scene' || v === 'dock' ? v : undefined);
 const readCount = (v: unknown): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 6 ? v : undefined);
 
-const ids = ['life.scene', 'life.stats', 'life.people', 'life.actions'];
+const ids = ['life.scene', 'life.stats', 'life.people', 'life.map', 'life.actions'];
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
 
 const defaults = (mode: Mode = 'phone') =>
@@ -44,8 +44,14 @@ function read(mode: Mode) {
   let data: any = null;
   let legacy: any = null;
   try {
-    data = JSON.parse(localStorage.getItem('lifesim.layout.v3.' + mode) ?? 'null');
-    if (!data) legacy = JSON.parse(localStorage.getItem('lifesim.layout.v2.' + mode) ?? localStorage.getItem('lifesim.layout.v1.' + mode) ?? 'null');
+    data = JSON.parse(localStorage.getItem('lifesim.layout.v4.' + mode) ?? 'null');
+    if (!data)
+      legacy = JSON.parse(
+        localStorage.getItem('lifesim.layout.v3.' + mode) ??
+          localStorage.getItem('lifesim.layout.v2.' + mode) ??
+          localStorage.getItem('lifesim.layout.v1.' + mode) ??
+          'null',
+      );
   } catch {
     /* use defaults */
   }
@@ -102,7 +108,7 @@ class Workspace {
     if (this.draft?.mode === this.mode) return;
     try {
       localStorage.setItem(
-        'lifesim.layout.v3.' + this.mode,
+        'lifesim.layout.v4.' + this.mode,
         JSON.stringify({
           count: this.data.count,
           preference: this.data.preference,
@@ -150,7 +156,7 @@ class Workspace {
     this.apply(ids.map((id) => placement(id, { open: id === 'life.scene' || id === 'life.people' })));
   }
   statsFirst() {
-    this.apply(['life.stats', 'life.scene', 'life.people', 'life.actions'].map((id) => placement(id, { open: true })));
+    this.apply(['life.stats', 'life.scene', 'life.people', 'life.map', 'life.actions'].map((id) => placement(id, { open: true })));
   }
   save(name: string) {
     name = name.trim().slice(0, 60);

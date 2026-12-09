@@ -126,11 +126,7 @@
     else if (activeChronic.length) healthChips.push(`${activeChronic.length} condition${activeChronic.length === 1 ? '' : 's'}`);
     if (symptoms.length) healthChips.push(`${symptoms.length} symptom${symptoms.length === 1 ? '' : 's'}`);
     if (!healthChips.length) {
-      healthChips.push(
-        vis.realisticLabs && !vis.labsKnown
-          ? 'Feeling steady · Labs pending'
-          : `Nutrition ${vitals.avgNutrition}% · Immunity ${Math.round(vitals.vitals.hormones.immunity)}%`,
-      );
+      healthChips.push('Feeling well');
     }
 
     const train = trainingReport(g, me.id);
@@ -266,7 +262,7 @@
 <PageJumps
   label="Me sections"
   items={[
-    { id: 'me-health', label: 'Health & Hormones' },
+    { id: 'me-health', label: 'Health' },
     { id: 'me-training', label: 'Fitness & Martial Arts' },
     ...(v.attributes.length ? [{ id: 'me-attributes', label: 'Attributes' }] : []),
     ...(v.personalityTraits.length || v.lifestyleHabits.length || v.canEdit ? [{ id: 'me-traits', label: 'Traits' }] : []),
@@ -278,10 +274,10 @@
   <Stats />
 </section>
 
-<section id="me-health" class="summary-hub-card" aria-label="Health, nutrition and hormones">
+<section id="me-health" class="summary-hub-card" aria-label="Health overview">
   <div class="hub-card-head">
     <div>
-      <h3 class="col-heading">Health, Nutrition &amp; Hormones</h3>
+      <h3 class="col-heading">Health</h3>
       <div class="hub-chips">
         {#each v.healthChips as chip (chip)}<span class="hub-chip">{chip}</span>{/each}
       </div>

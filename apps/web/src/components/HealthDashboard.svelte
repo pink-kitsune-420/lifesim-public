@@ -87,9 +87,19 @@
   import MedicalRulesPanel from './MedicalRulesPanel.svelte';
   import HealthNutritionTab from './HealthNutritionTab.svelte';
 
-  let tab = $state<'overview' | 'body' | 'care' | 'nutrition'>('overview');
+  type HealthPage = 'home' | 'feel' | 'conditions' | 'mindBody' | 'nutrition' | 'clinic' | 'settings';
+  const HEALTH_PAGE_META: Record<Exclude<HealthPage, 'home'>, { title: string; sub: string }> = {
+    feel: { title: 'How You Feel & Care', sub: 'Felt symptoms, sleep recovery, electrolytes & first aid' },
+    conditions: { title: 'Health Conditions', sub: 'Universal mental, neurodivergent & physical conditions' },
+    mindBody: { title: 'Mind, Identity & Cycle', sub: 'Sensory load, affirming care, cycle & hormone rhythm' },
+    nutrition: { title: 'Nutrition & Hydration', sub: 'Daily hydration, macros, vitamins & minerals' },
+    clinic: { title: 'Clinic, Meds & Labs', sub: 'GP visits, prescriptions, bloodwork & glucose tracking' },
+    settings: { title: 'Health Settings', sub: 'Simulation rules, lab visibility & custom preferences' },
+  };
+
+  let page = $state<HealthPage>('home');
   let bodySubTab = $state<'mind' | 'identity' | 'cycle'>('mind');
-  let careSubTab = $state<'conditions' | 'meds' | 'diabetes'>('conditions');
+  let clinicSubTab = $state<'labs' | 'meds' | 'diabetes'>('labs');
   let condFilter = $state<'all' | 'active' | ChronicCategory>('all');
   let condSearch = $state('');
   let note = $state('');
@@ -420,7 +430,7 @@
       }
       note = r.message;
     });
-    if (mode === 'none' && careSubTab === 'diabetes') careSubTab = 'conditions';
+    if (mode === 'none' && clinicSubTab === 'diabetes') clinicSubTab = 'labs';
   }
 
   function chooseUnit(unit: GlucoseUnit) {
@@ -521,117 +531,174 @@
 </script>
 
 <div class="health-dash">
-  <div class="hd-top-bar">
-    <div class="hd-summary">
-      <div class="hd-stat">
-        <span>Body Feeling</span>
-        <strong class:warn-txt={data.suggestDoctor}>
-          {data.nonPosSymptoms.length === 0 ? 'Steady & well' : `${data.nonPosSymptoms.length} symptom${data.nonPosSymptoms.length === 1 ? '' : 's'}`}
-        </strong>
-      </div>
-      <div class="hd-stat">
-        <span>GP Bloodwork</span>
-        <strong>
-          {!data.vis.realisticLabs ? 'Sandbox live' : data.vis.labsKnown ? fmtAge(data.vis.labsAgeHours) : 'Lab needed'}
-        </strong>
-      </div>
-      <div class="hd-stat">
-        <span>{data.report.diabetes.mode !== 'none' ? 'Glucose' : 'Blood Pressure'}</span>
-        <strong class:warn-txt={data.report.diabetes.mode !== 'none' && data.vis.glucoseKnown && data.report.diabetes.tone === 'warn'}>
-          {#if data.report.diabetes.mode !== 'none'}
-            {data.vis.glucoseLive
-              ? `${data.report.diabetes.formatted} ${data.report.diabetes.trend.arrow}`
-              : data.vis.glucoseKnown && data.clinical.lastFingerstick
-                ? `${formatGlucose(data.clinical.lastFingerstick.glucoseMgDl, data.report.diabetes.unit)} (${fmtAge(data.vis.fingerstickAgeHours)})`
-                : 'Meter / CGM needed'}
-          {:else}
-            {data.shownBp ?? 'Checkup needed'}
-          {/if}
-        </strong>
-      </div>
-      <div class="hd-stat">
-        <span>Cycle / HRT</span>
-        <strong>{data.report.cycle.phase}</strong>
-      </div>
-    </div>
-
-    <div class="mode-strip">
-      <div class="seg-toggle" role="group" aria-label="Health detail level">
-        <button
-          type="button"
-          class="mode-pill"
-          class:active={session.detailView === 'simple'}
-          aria-pressed={session.detailView === 'simple'}
-          onclick={() => session.setDetailView('simple')}
-        >
-          Everyday
-        </button>
-        <button
-          type="button"
-          class="mode-pill"
-          class:active={session.detailView === 'detailed'}
-          aria-pressed={session.detailView === 'detailed'}
-          onclick={() => session.setDetailView('detailed')}
-        >
-          Full Clinical
-        </button>
-      </div>
-      <button type="button" class="mode-pill" class:active={data.vis.realisticLabs} onclick={toggleRealistic}>
-        {data.vis.realisticLabs ? 'Labs: Doctor-Gated' : 'Labs: Sandbox Open'}
-      </button>
-      {#if data.vis.hasCarePlan}
-        <span class="care-badge">GP Care Plan active</span>
-      {/if}
-    </div>
-  </div>
-
-  <div class="hd-tabs" role="tablist" aria-label="Health and vitals sections">
-    <button type="button" role="tab" aria-selected={tab === 'overview'} onclick={() => (tab = 'overview')}>Overview</button>
-    <button type="button" role="tab" aria-selected={tab === 'body'} onclick={() => (tab = 'body')}>
-      Body &amp; Mind{#if data.mind.activeMentalIds.length}{' '}({data.mind.activeMentalIds.length}){/if}
-    </button>
-    <button type="button" role="tab" aria-selected={tab === 'care'} onclick={() => (tab = 'care')}>
-      Conditions &amp; Care{#if data.activeChronic.length + data.medOverview.activeInjuries.length + data.medOverview.activeAilments.length > 0}{' '}({data
-          .activeChronic.length +
-          data.medOverview.activeInjuries.length +
-          data.medOverview.activeAilments.length}){/if}
-    </button>
-    <button type="button" role="tab" aria-selected={tab === 'nutrition'} onclick={() => (tab = 'nutrition')}>Nutrition</button>
-  </div>
-
-  {#if tab === 'body'}
-    <div class="sub-tabs" role="tablist" aria-label="Body and mind sections">
-      <button type="button" role="tab" aria-selected={bodySubTab === 'mind'} onclick={() => (bodySubTab = 'mind')}>Mind &amp; Neuro</button>
-      <button type="button" role="tab" aria-selected={bodySubTab === 'identity'} onclick={() => (bodySubTab = 'identity')}>
-        Identity &amp; Body
-      </button>
-      <button type="button" role="tab" aria-selected={bodySubTab === 'cycle'} onclick={() => (bodySubTab = 'cycle')}>Cycle / HRT</button>
-    </div>
-  {:else if tab === 'care'}
-    <div class="sub-tabs" role="tablist" aria-label="Conditions and care sections">
-      <button type="button" role="tab" aria-selected={careSubTab === 'conditions'} onclick={() => (careSubTab = 'conditions')}>
-        Health Conditions ({data.chronic.length})
-      </button>
-      <button type="button" role="tab" aria-selected={careSubTab === 'meds'} onclick={() => (careSubTab = 'meds')}>
-        Care &amp; Meds{#if data.medOverview.activeInjuries.length + data.medOverview.activeAilments.length + data.medOverview.pendingPrescriptions.length > 0}{' '}({data
-            .medOverview.activeInjuries.length +
-            data.medOverview.activeAilments.length +
-            data.medOverview.pendingPrescriptions.length}){/if}
-      </button>
-      {#if data.report.diabetes.mode !== 'none'}
-        <button type="button" role="tab" aria-selected={careSubTab === 'diabetes'} onclick={() => (careSubTab = 'diabetes')}>
-          Glucose &amp; CGM
-        </button>
-      {/if}
-    </div>
-  {/if}
-
   {#if note}
     <p class="hd-note" role="status">{note}</p>
   {/if}
 
-  {#if tab === 'overview'}
-    <!-- 1. Felt Bodily Symptoms (always visible!) -->
+  {#if page === 'home'}
+    <section class="sub-section">
+      <h3 class="sub-h">How You Feel Right Now</h3>
+      {#if data.symptoms.length === 0}
+        <p class="feel-good-card">Your body feels calm, hydrated, and steady — no unusual aches, fatigue, or warning symptoms.</p>
+      {:else}
+        <ul class="sym-list" aria-label="Felt bodily symptoms">
+          {#each data.symptoms as sym (sym.id)}
+            <li class="sym-card {sym.severity}">
+              <div class="mc-top">
+                <strong>{sym.title}</strong>
+                {#if sym.suggestDoctor}
+                  <span class="doc-tag">Doctor visit helpful</span>
+                {:else if sym.severity === 'positive'}
+                  <span class="good-tag">Balanced</span>
+                {/if}
+              </div>
+              <p class="sym-body">{sym.sensation}</p>
+              <small>{sym.hint}</small>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if data.activeChronic.length > 0 || data.report.diabetes.mode !== 'none'}
+        <div class="hd-actions" style="margin-top:0.2rem;">
+          {#each data.activeChronic.slice(0, 4) as ac (ac.def.id)}
+            <button type="button" class="hd-btn" onclick={() => (page = 'conditions')}>
+              {ac.def.label} · {ac.statusWord}
+            </button>
+          {/each}
+          {#if data.report.diabetes.mode !== 'none'}
+            <button type="button" class="hd-btn primary" onclick={() => ((page = 'clinic'), (clinicSubTab = 'diabetes'))}>
+              Open Glucose &amp; CGM Tracker →
+            </button>
+          {/if}
+        </div>
+      {/if}
+    </section>
+
+    <section class="sub-section" aria-label="Health pages">
+      <h3 class="sub-h">Health Pages</h3>
+      <div class="health-home-grid" role="navigation" aria-label="Health menu pages">
+        <button type="button" class="health-page-card" onclick={() => (page = 'feel')}>
+          <div class="hpc-top">
+            <strong>How You Feel &amp; Care</strong>
+            <span class="hpc-badge" class:warn-txt={data.suggestDoctor}>
+              {data.nonPosSymptoms.length === 0
+                ? 'Feeling well'
+                : `${data.nonPosSymptoms.length} symptom${data.nonPosSymptoms.length === 1 ? '' : 's'}`}
+            </span>
+          </div>
+          <small class="hpc-sub">Symptoms, sleep recovery, electrolytes &amp; injuries</small>
+        </button>
+
+        <button type="button" class="health-page-card" onclick={() => (page = 'conditions')}>
+          <div class="hpc-top">
+            <strong>Health Conditions</strong>
+            <span class="hpc-badge">{data.activeChronic.length > 0 ? `${data.activeChronic.length} active` : `Browse ${data.chronic.length}`}</span>
+          </div>
+          <small class="hpc-sub">Mental, neurodivergent &amp; physical conditions with effect clarity</small>
+        </button>
+
+        <button type="button" class="health-page-card" onclick={() => (page = 'mindBody')}>
+          <div class="hpc-top">
+            <strong>Mind, Identity &amp; Cycle</strong>
+            <span class="hpc-badge">{data.report.cycle.phase}</span>
+          </div>
+          <small class="hpc-sub">Sensory spoons, euphoria &amp; cycle / HRT rhythm</small>
+        </button>
+
+        <button type="button" class="health-page-card" onclick={() => (page = 'nutrition')}>
+          <div class="hpc-top">
+            <strong>Nutrition &amp; Hydration</strong>
+            <span class="hpc-badge">
+              {Math.round(data.report.nutrients.find((n) => n.key === 'hydration')?.value ?? 100)}% water
+            </span>
+          </div>
+          <small class="hpc-sub">Hydration, protein, fiber, vitamins &amp; minerals</small>
+        </button>
+
+        <button type="button" class="health-page-card" onclick={() => ((page = 'clinic'), (clinicSubTab = 'labs'))}>
+          <div class="hpc-top">
+            <strong>Clinic, Meds &amp; Labs</strong>
+            <span class="hpc-badge">
+              {data.medOverview.pendingPrescriptions.length > 0 ? `${data.medOverview.pendingPrescriptions.length} Rx` : 'GP & Rx'}
+            </span>
+          </div>
+          <small class="hpc-sub">Doctor visits, prescriptions, bloodwork &amp; glucose</small>
+        </button>
+
+        <button type="button" class="health-page-card" onclick={() => (page = 'settings')}>
+          <div class="hpc-top">
+            <strong>Health Settings</strong>
+            <span class="hpc-badge">Rules</span>
+          </div>
+          <small class="hpc-sub">Lab visibility, cycle &amp; medical sim preferences</small>
+        </button>
+      </div>
+    </section>
+  {:else}
+    <div class="page-nav-head">
+      <button type="button" class="hd-back-btn" onclick={() => (page = 'home')}>← Health</button>
+      <div class="page-nav-title">
+        <strong>{HEALTH_PAGE_META[page].title}</strong>
+        <small>{HEALTH_PAGE_META[page].sub}</small>
+      </div>
+    </div>
+
+    {#if page === 'mindBody'}
+      <div class="sub-tabs" role="tablist" aria-label="Mind, identity and cycle sections">
+        <button type="button" role="tab" aria-selected={bodySubTab === 'mind'} onclick={() => (bodySubTab = 'mind')}>Mind &amp; Neuro</button>
+        <button type="button" role="tab" aria-selected={bodySubTab === 'identity'} onclick={() => (bodySubTab = 'identity')}>
+          Identity &amp; Body
+        </button>
+        <button type="button" role="tab" aria-selected={bodySubTab === 'cycle'} onclick={() => (bodySubTab = 'cycle')}>Cycle / HRT</button>
+      </div>
+    {:else if page === 'clinic'}
+      <div class="mode-strip">
+        <div class="seg-toggle" role="group" aria-label="Health detail level">
+          <button
+            type="button"
+            class="mode-pill"
+            class:active={session.detailView === 'simple'}
+            aria-pressed={session.detailView === 'simple'}
+            onclick={() => session.setDetailView('simple')}
+          >
+            Everyday
+          </button>
+          <button
+            type="button"
+            class="mode-pill"
+            class:active={session.detailView === 'detailed'}
+            aria-pressed={session.detailView === 'detailed'}
+            onclick={() => session.setDetailView('detailed')}
+          >
+            Full Clinical
+          </button>
+        </div>
+        <button type="button" class="mode-pill" class:active={data.vis.realisticLabs} onclick={toggleRealistic}>
+          {data.vis.realisticLabs ? 'Labs: Doctor-Gated' : 'Labs: Sandbox Open'}
+        </button>
+        {#if data.vis.hasCarePlan}
+          <span class="care-badge">GP Care Plan active</span>
+        {/if}
+      </div>
+
+      <div class="sub-tabs" role="tablist" aria-label="Clinic, medications and labs sections">
+        <button type="button" role="tab" aria-selected={clinicSubTab === 'labs'} onclick={() => (clinicSubTab = 'labs')}>Doctor &amp; Labs</button>
+        <button type="button" role="tab" aria-selected={clinicSubTab === 'meds'} onclick={() => (clinicSubTab = 'meds')}>
+          Prescriptions &amp; Meds{#if data.medOverview.activeInjuries.length + data.medOverview.activeAilments.length + data.medOverview.pendingPrescriptions.length > 0}{' '}({data
+              .medOverview.activeInjuries.length +
+              data.medOverview.activeAilments.length +
+              data.medOverview.pendingPrescriptions.length}){/if}
+        </button>
+        {#if data.report.diabetes.mode !== 'none'}
+          <button type="button" role="tab" aria-selected={clinicSubTab === 'diabetes'} onclick={() => (clinicSubTab = 'diabetes')}>
+            Glucose &amp; CGM
+          </button>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+
+  {#if page === 'feel'}
     <section class="sub-section">
       <h3 class="sub-h">How Your Body Feels Right Now</h3>
       {#if data.symptoms.length === 0}
@@ -657,12 +724,12 @@
       {#if data.activeChronic.length > 0 || data.report.diabetes.mode !== 'none'}
         <div class="hd-actions" style="margin-top:0.2rem;">
           {#each data.activeChronic.slice(0, 4) as ac (ac.def.id)}
-            <button type="button" class="hd-btn" onclick={() => ((tab = 'care'), (careSubTab = 'conditions'))}>
+            <button type="button" class="hd-btn" onclick={() => (page = 'conditions')}>
               {ac.def.label} · {ac.statusWord}
             </button>
           {/each}
           {#if data.report.diabetes.mode !== 'none'}
-            <button type="button" class="hd-btn primary" onclick={() => ((tab = 'care'), (careSubTab = 'diabetes'))}>
+            <button type="button" class="hd-btn primary" onclick={() => ((page = 'clinic'), (clinicSubTab = 'diabetes'))}>
               Open Glucose &amp; CGM Tracker →
             </button>
           {/if}
@@ -670,6 +737,99 @@
       {/if}
     </section>
 
+    <section class="sub-section">
+      <h3 class="sub-h">Active Health &amp; Wellness States</h3>
+      {#if data.ailments.length === 0}
+        <p class="empty">Feeling well — no active illnesses, flares, or deficiencies.</p>
+      {:else}
+        <ul class="ail-list">
+          {#each data.ailments as a (a.id)}
+            <li class="ail-row {a.tone}">
+              <div>
+                <strong>{a.label}</strong> · <span>{fmtDuration(a.left)}</span>
+                <small>{a.remedy || a.desc}</small>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section class="sub-section">
+      <h3 class="sub-h">Sleep, Core Temp &amp; Electrolytes</h3>
+      <div class="vitals-grid">
+        <div class="lab-card">
+          <div class="mc-top">
+            <strong>Sleep Recovery</strong>
+            <span class="mc-word">{data.medOverview.sleepLabel}</span>
+          </div>
+          <small>Last quality {data.medOverview.state.lastSleepQuality}% · Sleep debt {data.medOverview.state.sleepDebtHours.toFixed(1)}h</small>
+        </div>
+        <div class="lab-card">
+          <div class="mc-top">
+            <strong>Core Temperature</strong>
+            <span class="mc-word">{data.medOverview.state.coreTempC.toFixed(1)}°C ({data.medOverview.tempLabel})</span>
+          </div>
+          <small>Responds to fever, weather exposure &amp; fever reducers</small>
+        </div>
+        <div class="lab-card">
+          <div class="mc-top">
+            <strong>Electrolytes</strong>
+            <span class="mc-word">{Math.round(data.medOverview.state.electrolytes)}%</span>
+          </div>
+          <small>Drains in heat &amp; intense cardio; restored by Electrolyte Mix &amp; balanced meals</small>
+        </div>
+        <div class="lab-card">
+          <div class="mc-top">
+            <strong>Flu Vaccination</strong>
+            <span class="mc-word">{data.medOverview.fluVaccinated ? 'Protected (60d)' : 'Not vaccinated'}</span>
+          </div>
+          <small>
+            {data.medOverview.fluVaccinated ? 'Strong seasonal flu immunity active' : `Available at ${data.clinicName} or ${data.pharmacyName}`}
+          </small>
+        </div>
+      </div>
+    </section>
+
+    <section class="sub-section">
+      <h3 class="sub-h">Localized Injuries &amp; First-Aid Rehab</h3>
+      {#if data.medOverview.activeInjuries.length === 0}
+        <p class="feel-good-card">No localized strains or sprains — all body areas clear for training.</p>
+      {:else}
+        <ul class="sym-list">
+          {#each data.medOverview.activeInjuries as item (item.injury.zoneId)}
+            <li class="sym-card moderate">
+              <div class="mc-top">
+                <strong>{item.def.label} ({item.injury.zoneId})</strong>
+                <span class="doc-tag">{Math.round(item.injury.healProgress)}% healed</span>
+              </div>
+              <p class="sym-body">{item.def.summary}</p>
+              <small>{item.def.careHint}</small>
+              <div class="hd-actions">
+                <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'ice')}>Ice (10m)</button>
+                <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'wrap')}>Wrap (5m)</button>
+                <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId, 'physio-rehab')}>
+                  Gentle Physio Rehab (25m)
+                </button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section class="sub-section">
+      <h3 class="sub-h">Quick Comfort &amp; Over-the-Counter Care</h3>
+      <div class="hd-actions">
+        {#each data.quickSubs.slice(0, 6) as sub (sub.id)}
+          <button type="button" class="hd-btn" onclick={() => doTakeSub(sub.id)}>Take {sub.label}</button>
+        {/each}
+        <button type="button" class="hd-btn primary" onclick={() => ((page = 'clinic'), (clinicSubTab = 'meds'))}>
+          Open Clinic, Meds &amp; Labs →
+        </button>
+      </div>
+    </section>
+  {:else if page === 'clinic' && clinicSubTab === 'labs'}
     <!-- 2. GP Clinic Care & Home Monitoring Devices -->
     <section class="clinic-box">
       <div class="clinic-head">
@@ -808,31 +968,13 @@
         </ul>
       </details>
     {/if}
-
-    <div class="ailments-box">
-      <h3 class="sub-h">Active Health &amp; Wellness States</h3>
-      {#if data.ailments.length === 0}
-        <p class="empty">Feeling well — no active illnesses, flares, or deficiencies.</p>
-      {:else}
-        <ul class="ail-list">
-          {#each data.ailments as a (a.id)}
-            <li class="ail-row {a.tone}">
-              <div>
-                <strong>{a.label}</strong> · <span>{fmtDuration(a.left)}</span>
-                <small>{a.remedy || a.desc}</small>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-    <details class="sub-details">
-      <summary class="sub-h-summary">Medical Simulation Rules &amp; Preferences</summary>
+  {:else if page === 'settings'}
+    <section class="sub-section">
       <div class="rules-fold-body">
         <MedicalRulesPanel />
       </div>
-    </details>
-  {:else if tab === 'body' && bodySubTab === 'cycle'}
+    </section>
+  {:else if page === 'mindBody' && bodySubTab === 'cycle'}
     <section class="cycle-box">
       <div class="cycle-head">
         <div>
@@ -962,7 +1104,7 @@
         {/if}
       {/if}
     </section>
-  {:else if tab === 'care' && careSubTab === 'diabetes'}
+  {:else if page === 'clinic' && clinicSubTab === 'diabetes'}
     <section class="cycle-box">
       <div class="cycle-picker" role="group" aria-label="Diabetes profile">
         {#each DIABETES_OPTIONS as opt (opt.mode)}
@@ -1057,7 +1199,7 @@
         </p>
       {/if}
     </section>
-  {:else if tab === 'care' && careSubTab === 'conditions'}
+  {:else if page === 'conditions'}
     <section class="cycle-box">
       <div class="cond-toolbar">
         <input
@@ -1174,7 +1316,9 @@
                   <button type="button" class="hd-btn" onclick={() => unpackChronicRefills(c.def.id)}>Refill from bag</button>
                 {/if}
                 {#if c.def.id === 'diabetes-type1' || c.def.id === 'diabetes-type2'}
-                  <button type="button" class="hd-btn primary" onclick={() => (careSubTab = 'diabetes')}>Open Glucose &amp; CGM Tracker →</button>
+                  <button type="button" class="hd-btn primary" onclick={() => ((page = 'clinic'), (clinicSubTab = 'diabetes'))}>
+                    Open Glucose &amp; CGM Tracker →
+                  </button>
                 {/if}
               </div>
               <small class="care-tip">{c.def.careTips}</small>
@@ -1183,7 +1327,7 @@
         {/each}
       </ul>
     </section>
-  {:else if tab === 'nutrition'}
+  {:else if page === 'nutrition'}
     <HealthNutritionTab
       atHome={data.atHome}
       ownedSupps={data.ownedSupps}
@@ -1196,43 +1340,7 @@
       onSipWater={sipWater}
       onUseSupp={useSupp}
     />
-  {:else if tab === 'care' && careSubTab === 'meds'}
-    <section class="sub-section">
-      <h3 class="sub-h">Sleep, Core Temp &amp; Electrolytes</h3>
-      <div class="vitals-grid">
-        <div class="lab-card">
-          <div class="mc-top">
-            <strong>Sleep Recovery</strong>
-            <span class="mc-word">{data.medOverview.sleepLabel}</span>
-          </div>
-          <small>Last quality {data.medOverview.state.lastSleepQuality}% · Sleep debt {data.medOverview.state.sleepDebtHours.toFixed(1)}h</small>
-        </div>
-        <div class="lab-card">
-          <div class="mc-top">
-            <strong>Core Temperature</strong>
-            <span class="mc-word">{data.medOverview.state.coreTempC.toFixed(1)}°C ({data.medOverview.tempLabel})</span>
-          </div>
-          <small>Responds to fever, weather exposure &amp; fever reducers</small>
-        </div>
-        <div class="lab-card">
-          <div class="mc-top">
-            <strong>Electrolytes</strong>
-            <span class="mc-word">{Math.round(data.medOverview.state.electrolytes)}%</span>
-          </div>
-          <small>Drains in heat &amp; intense cardio; restored by Electrolyte Mix &amp; balanced meals</small>
-        </div>
-        <div class="lab-card">
-          <div class="mc-top">
-            <strong>Flu Vaccination</strong>
-            <span class="mc-word">{data.medOverview.fluVaccinated ? 'Protected (60d)' : 'Not vaccinated'}</span>
-          </div>
-          <small>
-            {data.medOverview.fluVaccinated ? 'Strong seasonal flu immunity active' : `Available at ${data.clinicName} or ${data.pharmacyName}`}
-          </small>
-        </div>
-      </div>
-    </section>
-
+  {:else if page === 'clinic' && clinicSubTab === 'meds'}
     <section class="sub-section">
       <h3 class="sub-h">Active Substances &amp; Pharmacokinetics</h3>
       {#if data.medOverview.activeSubstances.length === 0}
@@ -1256,33 +1364,6 @@
           <button type="button" class="hd-btn" onclick={() => doTakeSub(sub.id)}>Take {sub.label}</button>
         {/each}
       </div>
-    </section>
-
-    <section class="sub-section">
-      <h3 class="sub-h">Localized Injuries &amp; First-Aid Rehab</h3>
-      {#if data.medOverview.activeInjuries.length === 0}
-        <p class="feel-good-card">No localized strains or sprains — all body areas clear for training.</p>
-      {:else}
-        <ul class="sym-list">
-          {#each data.medOverview.activeInjuries as item (item.injury.zoneId)}
-            <li class="sym-card moderate">
-              <div class="mc-top">
-                <strong>{item.def.label} ({item.injury.zoneId})</strong>
-                <span class="doc-tag">{Math.round(item.injury.healProgress)}% healed</span>
-              </div>
-              <p class="sym-body">{item.def.summary}</p>
-              <small>{item.def.careHint}</small>
-              <div class="hd-actions">
-                <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'ice')}>Ice (10m)</button>
-                <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'wrap')}>Wrap (5m)</button>
-                <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId, 'physio-rehab')}>
-                  Gentle Physio Rehab (25m)
-                </button>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {/if}
     </section>
 
     <section class="sub-section">
@@ -1325,12 +1406,10 @@
         {/if}
       </div>
     </section>
-  {:else if tab === 'body' && bodySubTab === 'mind'}
+  {:else if page === 'mindBody' && bodySubTab === 'mind'}
     {#if !data.mind.enabled}
       <p class="empty">
-        Mental Health &amp; Neurodivergence simulation is toggled off. Re-enable it anytime under <strong>
-          Overview &rarr; Medical Simulation Rules
-        </strong>.
+        Mental Health &amp; Neurodivergence simulation is toggled off. Re-enable it anytime under <strong>Health Settings</strong>.
       </p>
     {:else}
       <section class="sub-section">
@@ -1420,7 +1499,7 @@
         </div>
       </section>
     {/if}
-  {:else if tab === 'body' && bodySubTab === 'identity'}
+  {:else if page === 'mindBody' && bodySubTab === 'identity'}
     <section class="sub-section">
       <h3 class="sub-h">Gender Identity &amp; Pronouns (Completely Decoupled from Anatomy)</h3>
       <p class="cond-summary">
@@ -1545,7 +1624,7 @@
         </div>
       {/if}
       <div class="hd-actions">
-        <button type="button" class="hd-btn primary" onclick={() => ((tab = 'body'), (bodySubTab = 'cycle'))}>
+        <button type="button" class="hd-btn primary" onclick={() => ((page = 'mindBody'), (bodySubTab = 'cycle'))}>
           Open Cycle &amp; HRT Regimen ({data.report.cycle.phase}) →
         </button>
       </div>
@@ -1559,7 +1638,7 @@
         {:else if data.mind.dysphoriaVisible}
           Mild dysphoria pressure ({Math.round(data.mind.dysphoriaLevel)}%) — affirming steps or peer support ease it warmly.
         {:else}
-          Affirming moments logged: {data.identity.euphoriaCount}. (Dysphoria triggers can be toggled anytime in Rules &amp; AI; Euphoria is always
+          Affirming moments logged: {data.identity.euphoriaCount}. (Dysphoria triggers can be toggled anytime in Health Settings; Euphoria is always
           available!)
         {/if}
       </p>
@@ -1651,32 +1730,6 @@
     color: var(--good);
     font-size: 0.7rem;
     font-weight: 700;
-  }
-  .hd-tabs {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.35rem;
-    padding-bottom: 0.45rem;
-    border-bottom: 1px solid var(--line);
-  }
-  .hd-tabs button {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    border: 1px solid var(--line);
-    background: var(--sunken);
-    color: var(--paper);
-    border-radius: 999px;
-    padding: 0.34rem 0.55rem;
-    font-size: var(--t-xs);
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .hd-tabs button[aria-selected='true'] {
-    background: var(--sodium);
-    color: #171b24;
-    border-color: transparent;
   }
   .sub-tabs {
     display: flex;
@@ -2350,5 +2403,88 @@
   .sub-details[open] .sub-h-summary {
     margin-bottom: 0.45rem;
     color: var(--paper);
+  }
+  .health-home-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.5rem;
+  }
+  .health-page-card {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.65rem 0.78rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+    transition:
+      border-color 140ms ease,
+      background 140ms ease;
+  }
+  .health-page-card:hover {
+    border-color: var(--accent);
+    background: var(--panel);
+  }
+  .hpc-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .hpc-top strong {
+    font-size: var(--t-sm);
+    color: var(--paper);
+  }
+  .hpc-badge {
+    font-size: var(--t-xs);
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .hpc-sub {
+    font-size: var(--t-xs);
+    color: var(--muted);
+    line-height: 1.3;
+  }
+  .page-nav-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .hd-back-btn {
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    border-radius: var(--r-sm);
+    padding: 0.34rem 0.65rem;
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .hd-back-btn:hover {
+    border-color: var(--accent);
+  }
+  .page-nav-title {
+    display: grid;
+    gap: 0.05rem;
+  }
+  .page-nav-title strong {
+    font-size: var(--t-sm);
+    color: var(--paper);
+  }
+  .page-nav-title small {
+    font-size: var(--t-xs);
+    color: var(--muted);
   }
 </style>

@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 
-test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and Vitals & Hormones dashboard work end-to-end', async ({ page }) => {
+test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and page-based Health menu work end-to-end', async ({ page }) => {
   await page.goto('/');
   await page.locator('button.primary').first().click();
 
@@ -32,24 +32,34 @@ test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and Vitals & Hormones dash
   await expect(fridgeDialog.locator('.fresh-tag').first()).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // 3. Open Vitals & Hormones (via Stats panel on desktop, or TopBar Stats -> Vitals & Hormones on mobile!)
-  const vitalsBtn = page.getByRole('button', { name: /Vitals & Hormones/ });
-  if (!(await vitalsBtn.isVisible())) {
+  // 3. Open Health (via calm Stats shortcut on desktop, or TopBar Stats -> Health on mobile!)
+  const healthBtn = page.getByRole('button', { name: /^Health\b/ });
+  if (!(await healthBtn.isVisible())) {
     await page.getByRole('button', { name: 'Stats', exact: true }).click();
-    await expect(vitalsBtn).toBeVisible();
+    await expect(healthBtn).toBeVisible();
   }
-  await vitalsBtn.click();
+  await expect(healthBtn).toContainText('Feeling well');
+  await expect(healthBtn).not.toContainText('Labs pending');
+  await healthBtn.click();
   const healthDialog = page.locator('[role="dialog"]').last();
-  await expect(healthDialog).toContainText('How Your Body Feels Right Now');
+  await expect(healthDialog).toContainText('How You Feel Right Now');
+  await expect(healthDialog).toContainText('Health Pages');
+  await expect(healthDialog).not.toContainText('GP Bloodwork');
+
+  // 3a. Clinic, Meds & Labs page holds Bloodwork / Full Clinical / Glucose & CGM (hidden until Diabetes enabled)
+  await healthDialog.getByRole('button', { name: /Clinic, Meds & Labs/ }).click();
+  await expect(healthDialog.getByRole('tab', { name: /Glucose & CGM/ })).toHaveCount(0);
   await healthDialog.getByRole('button', { name: 'Full Clinical' }).click();
   await expect(healthDialog).toContainText('Cortisol (Stress)');
   await expect(healthDialog).toContainText('Immune Resilience');
   await expect(healthDialog).toContainText('Labs: Doctor-Gated');
+  await healthDialog.getByRole('button', { name: /← Health/ }).click();
 
-  await healthDialog.getByRole('tab', { name: /^Nutrition$/ }).click();
+  await healthDialog.getByRole('button', { name: /Nutrition & Hydration/ }).click();
   await expect(healthDialog).toContainText('Vitamin D');
+  await healthDialog.getByRole('button', { name: /← Health/ }).click();
 
-  await healthDialog.getByRole('tab', { name: /Body & Mind/ }).click();
+  await healthDialog.getByRole('button', { name: /Mind, Identity & Cycle/ }).click();
   await healthDialog.getByRole('tab', { name: /Cycle \/ HRT/ }).click();
   await healthDialog.getByRole('button', { name: /Estrogen HRT/ }).click();
   await expect(healthDialog).toContainText('Estradiol (E2)');
@@ -57,22 +67,20 @@ test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and Vitals & Hormones dash
   await healthDialog.getByRole('button', { name: /Transdermal Patches/ }).click();
   await healthDialog.getByRole('button', { name: /Take scheduled dose/ }).click();
   await expect(healthDialog).toContainText('First logged dose');
+  await healthDialog.getByRole('button', { name: /← Health/ }).click();
 
-  // Glucose & CGM sub-tab inside Conditions & Care stays hidden until Diabetes is enabled
-  await healthDialog.getByRole('tab', { name: /Conditions & Care/ }).click();
-  await expect(healthDialog.getByRole('tab', { name: /Glucose & CGM/ })).toHaveCount(0);
-
-  // Verify universal modular condition impact chips are shown cleanly before & after enabling
+  // Verify universal modular condition impact chips & Diabetes -> Clinic Glucose tracker shortcut
+  await healthDialog.getByRole('button', { name: /Health Conditions/ }).click();
   await expect(healthDialog).toContainText(/Mood -?\d/);
   await healthDialog.getByPlaceholder(/Search asthma/i).fill('type 1');
   await healthDialog.getByRole('button', { name: 'Enable' }).first().click();
-  await expect(healthDialog.getByRole('tab', { name: /Glucose & CGM/ })).toBeVisible();
-  await healthDialog.getByRole('tab', { name: /Glucose & CGM/ }).click();
+  await healthDialog.getByRole('button', { name: /Open Glucose & CGM Tracker/ }).click();
   await expect(healthDialog).toContainText('mg/dL');
   await healthDialog.getByRole('button', { name: 'mmol/L' }).click();
   await expect(healthDialog).toContainText('mmol/L');
+  await healthDialog.getByRole('button', { name: /← Health/ }).click();
 
-  await healthDialog.getByRole('tab', { name: /Health Conditions/ }).click();
+  await healthDialog.getByRole('button', { name: /Health Conditions/ }).click();
   await healthDialog.getByPlaceholder(/Search asthma/i).fill('asthma');
   await healthDialog.getByRole('button', { name: 'Enable' }).first().click();
   await expect(healthDialog).toContainText('Preventer Inhaler');
@@ -83,9 +91,11 @@ test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and Vitals & Hormones dash
   await page.locator('[data-hub-btn="character"]').click();
   const pause = page.locator('dialog.pause');
   await expect(pause).toContainText('Estrogen HRT');
-  await expect(pause).toContainText('Health, Nutrition & Hormones');
+  await expect(pause).toContainText('Health');
   await expect(pause).toContainText('Fitness, Martial Arts & Classes');
   await pause.getByRole('button', { name: 'Expand here' }).first().click();
+  await expect(pause).toContainText('How You Feel Right Now');
+  await pause.getByRole('button', { name: /Clinic, Meds & Labs/ }).click();
   await expect(pause).toContainText('Cortisol (Stress)');
   await pause.getByRole('button', { name: 'Back to the world' }).click();
 });

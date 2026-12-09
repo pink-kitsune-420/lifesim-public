@@ -42,11 +42,10 @@
       return `${v.diabetes.formatted} ${v.diabetes.trend.arrow}${v.cycle.doseDue ? ' · HRT due' : flaring ? ` · ${flaring.def.label}` : syms.length ? ` · ${syms.length} symptom${syms.length === 1 ? '' : 's'}` : ' · Steady'}`;
     }
     if (flaring) return `${flaring.def.label} flare${syms.length > 1 ? ` · ${syms.length} symptoms` : ''}`;
-    if (v.cycle.doseDue) return `HRT dose due · ${syms.length ? `${syms.length} symptom${syms.length === 1 ? '' : 's'}` : 'Steady'}`;
-    if (vis.realisticLabs && !vis.labsKnown) {
-      return syms.length ? `${syms.length} symptom${syms.length === 1 ? '' : 's'} · See GP` : 'Feeling steady · Labs pending';
-    }
-    return `Nutrition ${v.avgNutrition}% · Immunity ${Math.round(v.vitals.hormones.immunity)}%`;
+    if (v.cycle.doseDue) return `HRT dose due${syms.length ? ` · ${syms.length} symptom${syms.length === 1 ? '' : 's'}` : ''}`;
+    if (syms.length > 0) return `${syms.length} active symptom${syms.length === 1 ? '' : 's'}`;
+    if (chronic.length > 0) return `${chronic.length} managed condition${chronic.length === 1 ? '' : 's'}`;
+    return 'Feeling well';
   });
 
   const tone = (priority: number) => (priority < 0.15 ? 'crit' : priority < 0.35 ? 'low' : 'ok');
@@ -73,7 +72,7 @@
 </ul>
 {#if showVitals}
   <button type="button" class="vitals-link" aria-expanded={ui.pop?.kind === 'health'} onclick={(e) => ui.open('health', e.currentTarget)}>
-    <span>Vitals &amp; Hormones</span>
+    <span>Health</span>
     <span class="vitals-nums">{vitalsSummary}</span>
   </button>
 {/if}
