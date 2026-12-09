@@ -7,6 +7,7 @@ import {
   ComfySource,
   hash32,
   keyOf,
+  lookOf,
   managedStore,
   OpenAIImageSource,
   SdApiSource,
@@ -27,6 +28,7 @@ import type { FurnitureDef, PlacedFurnitureView } from '@lifesim/mod-home';
 import { allWebsitesOf } from '@lifesim/mod-phone';
 import { indoorPainting, type Band, type Sky } from '@lifesim/mod-scenes';
 import type { VehicleDef } from '@lifesim/mod-transport';
+import { visualBibleOf } from './visual-bible';
 import { exportPack, importPack, readPack, type ArtEntry, type ArtPack } from './art';
 import {
   buildTownMapLayout,
@@ -105,6 +107,8 @@ export interface AssetSourceConfig {
   checkpoint?: string;
   apiKey?: string;
   quality?: 'turbo' | 'standard';
+  controlNetPoseModel?: string;
+  controlNetMapModel?: string;
 }
 
 /** Resolve the configured ImageSource directly from loaded Content (usable before a game starts). */
@@ -127,6 +131,8 @@ export function imageSourceFromContent(content: Content, override?: AssetSourceC
       cfg,
       sampler: quality === 'standard' ? 'dpmpp_2m' : 'dpmpp_sde',
       scheduler: 'karras',
+      controlNetPoseModel: override?.controlNetPoseModel ?? String(s.controlNetPoseModel ?? ''),
+      controlNetMapModel: override?.controlNetMapModel ?? String(s.controlNetMapModel ?? ''),
       client: 'lifesim-assets',
       timeoutMs: 15 * 60_000,
     });
@@ -159,7 +165,9 @@ export function activeImageSource(game: Game, override?: AssetSourceConfig): Ima
 /** Enumerate all visual catalog items & website banners for the active world as standard ArtEntry records. */
 export function buildAssetCatalog(game: Game, styleOverride = ''): ArtEntry[] {
   const rules = worldRulesOf(game);
-  const styleLine = styleOverride.trim() || `clean modern illustrated studio style, ${rules.tone}, era ${rules.era}`;
+  const styleLine = [styleOverride.trim() || visualBibleOf(game, [], false).style.positive, rules.tone, 'era ' + rules.era]
+    .filter(Boolean)
+    .join(', ');
   const out: ArtEntry[] = [];
   const seenItems = new Set<string>();
 
@@ -616,14 +624,17 @@ export async function generateSingleAsset(
       initRef = { ...(baseReq.init ?? {}), image: png, denoise: baseReq.init?.denoise ?? 0.52 };
     }
   }
+  const bible = visualBibleOf(game, entry.kind === 'pose' ? [game.player.id] : [], false);
   const req: ImageRequest = {
     ...baseReq,
+    ...(bible.loras.length ? { loras: bible.loras } : {}),
+    ...(entry.kind === 'pose' && bible.characters[game.player.id]?.reference ? { characterRef: bible.characters[game.player.id]!.reference } : {}),
     ...(poseRef ? { pose: poseRef } : {}),
     ...(initRef ? { init: initRef } : {}),
     prompt: options.styleOverride?.trim() ? `${baseReq.prompt}, ${options.styleOverride.trim()}` : baseReq.prompt,
     seed: options.redoSeed ?? baseReq.seed,
   };
-  const drawKey = options.redoSeed ? `${entry.key}:r${options.redoSeed}` : keyOf('gen', [source.id, req.prompt, req.seed]);
+  const drawKey = keyOf('gen', [source.id, lookOf(req), req.width, req.height]);
   const drawReq: ImageRequest = { ...req, key: drawKey };
   assetStore.request(drawReq, source, true);
   await assetStore.idle();

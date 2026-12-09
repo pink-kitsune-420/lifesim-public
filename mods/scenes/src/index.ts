@@ -23,6 +23,7 @@ import {
   OpenAIImageSource,
   SdApiSource,
   type ImageRequest,
+  type VisualRequestDirector,
   type ImageSource,
 } from '@lifesim/images';
 import { bandAt, momentPrompt, PLAIN_BIBLE, scenePrompt, skyOf, type ArtBible, type Band, type Sky } from './bible';
@@ -110,6 +111,21 @@ export interface SceneOptions {
 }
 
 /** The world's art bible: the setting's own, or a plain one. */
+/**
+ * A life that chose its own art style (world.flags.artStyle) draws its scenes in it, so places match the characters
+ * and cutscenes. Without one, the world's art bible (or the player's style setting) decides, as before, so art packs
+ * and pictures already made still fit.
+ */
+function lifeStyleWords(game: Game, setting: string): string {
+  if (setting.trim() || game.world.flags.artStyle === undefined) return setting;
+  return artStyleFromWorldFlag(game.world.flags.artStyle).ai.positive;
+}
+
+function lifeAvoidWords(game: Game, setting: string): string {
+  if (game.world.flags.artStyle === undefined) return setting;
+  return [setting.trim(), artStyleFromWorldFlag(game.world.flags.artStyle).ai.negative].filter(Boolean).join(', ');
+}
+
 export function bibleOf(game: Game): ArtBible {
   return game.content.customRegistry<ArtBible>('art-bibles')?.all()[0] ?? PLAIN_BIBLE;
 }
@@ -133,7 +149,7 @@ export function sceneRequest(
 ): ImageRequest {
   const bible = bibleOf(game);
   const view = { viewpoint: place.viewpoint, kind: place.kind, description: place.description, district: game.world.districts[place.district]?.name };
-  const { prompt, negative } = scenePrompt(bible, view, band, sky, o.style, o.avoid);
+  const { prompt, negative } = scenePrompt(bible, view, band, sky, lifeStyleWords(game, o.style), lifeAvoidWords(game, o.avoid));
   const seed = hash32(`scene|${place.id}|${variant}${redo ? `|redo${redo}` : ''}`);
   const style = styleRef ? { image: styleRef.image, weight: o.match } : undefined;
   const key = keyOf('s', [o.source?.id ?? '', prompt, negative, seed, o.width, o.height, styleRef?.key ?? '', style?.weight ?? 0]);
@@ -141,7 +157,11 @@ export function sceneRequest(
     place.viewpoint && place.viewpoint !== 'exterior'
       ? sceneRequest(game, { ...place, viewpoint: undefined }, band, sky, variant, o, styleRef, redo)
       : undefined;
-  return { previous, key, prompt, negative, seed, width: o.width, height: o.height, style };
+  const req = { previous, key, prompt, negative, seed, width: o.width, height: o.height, style };
+  const director = game.content.customRegistry<VisualRequestDirector<Game>>('visual-requests')?.get('bible');
+  return (
+    director?.compile(game, req, o.source?.id ?? '', { kind: 'scene', cast: [], place: place.name, placeId: place.id, sequence: String(seed) }) ?? req
+  );
 }
 
 function playerAppearanceSuffix(game: Game): string {
@@ -176,14 +196,16 @@ export function momentRequest(
   styleRef?: { key: string; image: string },
   identity = '',
 ): ImageRequest {
-  const base = momentPrompt(bibleOf(game), what, band, o.style, o.avoid);
   const suffix = playerAppearanceSuffix(game);
+  const base = momentPrompt(bibleOf(game), what, band, lifeStyleWords(game, o.style), lifeAvoidWords(game, o.avoid), !!suffix);
   const prompt = suffix ? `${base.prompt}${suffix}` : base.prompt;
   const negative = base.negative;
   const seed = hash32(`moment|${what}` + (identity ? '|' + identity : ''));
   const style = styleRef ? { image: styleRef.image, weight: o.match } : undefined;
   const key = keyOf('s', [o.source?.id ?? '', prompt, negative, seed, o.width, o.height, styleRef?.key ?? '', style?.weight ?? 0]);
-  return { key, prompt, negative, seed, width: o.width, height: o.height, style };
+  const req = { key, prompt, negative, seed, width: o.width, height: o.height, style };
+  const director = game.content.customRegistry<VisualRequestDirector<Game>>('visual-requests')?.get('bible');
+  return director?.compile(game, req, o.source?.id ?? '', { kind: 'scene', cast: suffix ? [game.player.id] : [], sequence: String(seed) }) ?? req;
 }
 /** The story open now, if it has a picture to show (the story mod keeps it in world.flags.story). */
 const storyMoment = (game: Game) => {
@@ -478,6 +500,9 @@ export const scenes: ModDefinition = {
       default: 'http://127.0.0.1:8188',
       description: 'ComfyUI usually runs at http://127.0.0.1:8188, KoboldCpp at http://127.0.0.1:5001, Forge and A1111 at http://127.0.0.1:7860.',
     },
+    { id: 'controlNetPoseModel', label: 'Pose ControlNet model', type: 'string', default: '', maxLength: 200 },
+    { id: 'controlNetMapModel', label: 'Map ControlNet model', type: 'string', default: '', maxLength: 200 },
+    { id: 'loras', label: 'LoRA model filenames (one per line)', type: 'string', default: '', maxLength: 2000 },
     {
       id: 'checkpoint',
       label: 'Checkpoint / Model',
@@ -550,7 +575,16 @@ export const scenes: ModDefinition = {
     let source: ImageSource | undefined;
     let why: string | undefined;
     if (kind === 'comfyui' && !checkpoint) why = 'No checkpoint set yet (Mods → Scene pictures → Checkpoint).';
-    else if (kind === 'comfyui') source = new ComfySource({ endpoint, checkpoint, ...q, client: 'lifesim-scenes', timeoutMs: 15 * 60_000 });
+    else if (kind === 'comfyui')
+      source = new ComfySource({
+        endpoint,
+        checkpoint,
+        ...q,
+        controlNetPoseModel: api.setting<string>('controlNetPoseModel'),
+        controlNetMapModel: api.setting<string>('controlNetMapModel'),
+        client: 'lifesim-scenes',
+        timeoutMs: 15 * 60_000,
+      });
     else if (kind === 'sdapi') source = new SdApiSource({ endpoint, steps: q.steps, cfg: q.cfg, sampler: q.sdapi });
     else if (kind === 'openai') source = new OpenAIImageSource({ endpoint, model: checkpoint || undefined, apiKey: apiKey || undefined });
     const opts: SceneOptions = {

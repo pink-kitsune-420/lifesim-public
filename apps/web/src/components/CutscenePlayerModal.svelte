@@ -4,6 +4,7 @@
     BUILTIN_POSES,
     activeEditionAddon,
     activeImageSource,
+    buildActivityRoutineCutscene,
     characterRigPaletteOf,
     hydrateCutsceneFromCache,
     isAdultHooksAllowed,
@@ -83,17 +84,22 @@
   }
 
   async function toggleDressState() {
-    if (!canToggleDress) return;
+    if (!canToggleDress || rendering) return;
     const nextDress = plan.dressState === 'uncensored' ? 'basewear' : 'uncensored';
-    plan = await hydrateCutsceneFromCache(
+    renderCtl?.abort();
+    const rebuilt = buildActivityRoutineCutscene(
+      g,
       {
-        ...plan,
-        dressState: nextDress,
-        uncensored: nextDress === 'uncensored',
-        beats: plan.beats.map((b) => ({ ...b, imageUrl: undefined, renderSource: undefined })),
+        id: plan.activityId ?? plan.id,
+        title: plan.title,
+        category: 'Self-care',
+        sceneProp: plan.sceneProp,
+        outfitContext: plan.outfitContext,
+        posePair: [plan.beats[0]?.pose ?? 'stand-idle', plan.beats[1]?.pose ?? 'stand-idle'],
       },
-      aiSourceMode,
+      { dressState: nextDress },
     );
+    plan = await hydrateCutsceneFromCache({ ...rebuilt, id: plan.id, vibeChoices: plan.vibeChoices }, aiSourceMode);
   }
 
   function beatSourceBadge(b: CutsceneBeat | undefined): string {
@@ -329,7 +335,7 @@
         Motion: {motion === 'steady' ? 'Steady' : 'Gentle'}
       </button>
       {#if canToggleDress}
-        <button type="button" class="cs-pill-btn" onclick={() => void toggleDressState()}>
+        <button type="button" class="cs-pill-btn" disabled={!!rendering} onclick={() => void toggleDressState()}>
           {plan.dressState === 'uncensored' ? 'Show Basewear' : 'Show Figure (18+)'}
         </button>
       {/if}

@@ -1,7 +1,7 @@
 // World-grounded In-Game Browser helpers (online delivery orders, search, and optional AI answers).
 
 import { money, type EquipmentDef, type Game, type GarmentDef } from '@lifesim/engine';
-import { MONEY, pay } from '@lifesim/mod-core-life';
+import { buildAiContinuityContext, MONEY, pay } from '@lifesim/mod-core-life';
 import { providerFor } from '@lifesim/mod-ai';
 import { allWebsitesOf, phoneOf } from '@lifesim/mod-phone';
 import { portfolioSummary } from '@lifesim/mod-bank';
@@ -205,6 +205,7 @@ export async function askLocalWebAI(game: Game, query: string): Promise<{ text: 
   ].join('\n');
 
   const res = await provider.complete({
+    context: buildAiContinuityContext(game, { purpose: 'web' }).text,
     schemaName: 'web_search_answer',
     schema: {
       type: 'object',

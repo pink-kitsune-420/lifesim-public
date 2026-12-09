@@ -10,6 +10,7 @@
     "@lifesim/engine": "*",
     "@lifesim/mod-ai": "*",
     "@lifesim/mod-ai-dialogue": "*",
+    "@lifesim/mod-core-life": "*",
     "@lifesim/mod-drama": "*",
     "@lifesim/mod-story": "*"
   },

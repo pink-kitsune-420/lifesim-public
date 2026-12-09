@@ -4,11 +4,20 @@
 //   Tier 3 (Video AI): Pluggable Wan 2.1 / LTX-Video / AnimateDiff / OpenAI video generation (with I2V from Tier 2)
 
 import { ADULT_AGE, type Game } from '@lifesim/engine';
-import { gpu, managedStore, type ImageRequest, type ImageSource, type VideoSource } from '@lifesim/images';
+import {
+  gpu,
+  managedStore,
+  type CharacterReference,
+  type ImageRequest,
+  type ImageSource,
+  type LoraReference,
+  type VideoSource,
+} from '@lifesim/images';
 import { BUILTIN_MINIGAMES, identityAnatomyOf, summarizeCustomAnatomyContext } from '@lifesim/mod-core-life';
 import { activeEditionAddon, activeRelaxedPromptPolicy, isAdultHooksAllowed } from './edition';
 import { characterPromptFromVisualSpec, visualSpecFromCharacter } from './procedural-art';
 import { BUILTIN_POSES, renderOpenPosePng, type ActorExpression, type SkeletonPose } from './pose-rig';
+import { stableSeed, visualBibleOf } from './visual-bible';
 
 export const cutsceneStore = managedStore();
 
@@ -82,6 +91,35 @@ export interface CutscenePlan {
   dressState?: 'clothed' | 'basewear' | 'uncensored';
   activityId?: string;
   vibeChoices?: CutsceneVibeChoice[];
+  /** The visual identity bible's part for this plan (style tokens, seed, likeness, LoRAs): see visual-bible.ts. */
+  visual?: CutsceneVisual;
+}
+
+export interface CutsceneVisual {
+  styleId: string;
+  positive: string;
+  negative: string;
+  motion: string;
+  /** Base seed of this life and cast: frames derive theirs from it with the template and beat. */
+  seed: number;
+  characterRef?: CharacterReference;
+  loras?: LoraReference[];
+}
+
+/** The bible's part for a cutscene with `cast` (player first). */
+export function cutsceneVisualOf(game: Game, cast: readonly (string | undefined)[] = []): CutsceneVisual {
+  const ids = [game.player.id, ...cast.filter((c): c is string => !!c)];
+  const bible = visualBibleOf(game, ids);
+  const ref = bible.characters[game.player.id]?.reference;
+  return {
+    styleId: bible.style.id,
+    positive: [bible.style.positive, bible.addon?.positive].filter(Boolean).join(', '),
+    negative: [bible.style.negative, bible.addon?.negative].filter(Boolean).join(', '),
+    motion: [bible.style.motion, bible.addon?.motion].filter(Boolean).join(', '),
+    seed: stableSeed(bible.seed, bible.scene.placeId, ...ids.map((id) => bible.characters[id]?.seed ?? id)),
+    ...(ref ? { characterRef: ref } : {}),
+    ...(bible.loras.length ? { loras: bible.loras } : {}),
+  };
 }
 
 function placeOf(game: Game) {
@@ -92,19 +130,19 @@ function placeOf(game: Game) {
 function companionInPlace(game: Game): { id: string; name: string; desc: string } | undefined {
   const here = game.player.location;
   if (!here) return undefined;
-  const npc = Object.values(game.world.characters).find((c) => !c.isPlayer && c.location === here);
+  const talk = game.world.flags.talk as { with?: string; place?: string } | undefined;
+  const match = game.world.flags['activities.match'] as { resident?: string; outcome?: unknown } | undefined;
+  const present = Object.values(game.world.characters).filter((c) => !c.isPlayer && c.location === here);
+  const npc =
+    present.find((c) => talk?.place === here && c.id === talk.with) ?? present.find((c) => !match?.outcome && c.id === match?.resident) ?? present[0];
   if (!npc) return undefined;
-  const spec = visualSpecFromCharacter(npc);
-  const desc = `${npc.name} (${characterPromptFromVisualSpec(spec)})`;
+  const desc = visualBibleOf(game, [npc.id], false).characters[npc.id]!.descriptor;
   return { id: npc.id, name: npc.name, desc };
 }
 
 /** Build a concise character + companion prompt descriptor directly from saved character data. */
 export function characterPromptDescriptor(game: Game): string {
-  const spec = visualSpecFromCharacter(game.player);
-  const note = typeof game.player.flags.appearanceNote === 'string' ? game.player.flags.appearanceNote.trim() : '';
-  const pronouns = game.player.pronouns === 'she' ? 'woman' : game.player.pronouns === 'he' ? 'man' : 'person';
-  const base = `${game.player.name}, ${game.player.age}-year-old ${pronouns}, ${characterPromptFromVisualSpec(spec)}${note ? `, ${note}` : ''}`;
+  const base = visualBibleOf(game, [game.player.id], false).characters[game.player.id]!.descriptor;
   const comp = companionInPlace(game);
   return comp ? `${base}; accompanied by ${comp.desc}` : base;
 }
@@ -122,12 +160,7 @@ export function buildBaseMilestoneCutscene(game: Game, milestoneId: MilestoneCut
   const me = game.player;
   const place = placeOf(game);
   const placeName = place?.name ?? 'Linden';
-  const charDesc = characterPromptDescriptor(game);
-  const customVisual = summarizeCustomAnatomyContext(game, me.id, {
-    includeAdult: isAdultHooksAllowed(me.age),
-    channel: 'visual',
-  });
-  const fullCharDesc = customVisual ? `${charDesc}, ${customVisual}` : charDesc;
+  const fullCharDesc = characterPromptDescriptor(game);
   const comp = companionInPlace(game);
   const band = timeBandLabel(game);
 
@@ -308,6 +341,7 @@ export function buildBaseMilestoneCutscene(game: Game, milestoneId: MilestoneCut
     title: chosen.title,
     subtitle: chosen.subtitle,
     kind: 'milestone',
+    visual: cutsceneVisualOf(game, [comp?.id]),
     locationName: placeName,
     mood: 'cinematic',
     tier: 1,
@@ -316,8 +350,8 @@ export function buildBaseMilestoneCutscene(game: Game, milestoneId: MilestoneCut
     uncensored: activeRelaxedPromptPolicy(me.age) && me.age >= ADULT_AGE,
     beats: chosen.beats.map((b) => ({
       ...b,
-      prompt: `cinematic storybook scene at ${placeName} in ${band}, ${fullCharDesc}, pose ${b.pose}, ${b.caption}, expressive lighting, painterly detail`,
-      basePrompt: `cinematic storybook scene at ${placeName} in ${band}, ${b.caption}, atmospheric environment, expressive lighting, painterly detail`,
+      prompt: `cinematic scene at ${placeName} in ${band}, ${fullCharDesc}, pose ${b.pose}, ${b.caption}, expressive lighting`,
+      basePrompt: `cinematic scene at ${placeName} in ${band}, ${b.caption}, atmospheric environment, expressive lighting`,
     })),
   };
 }
@@ -331,12 +365,7 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
   const moodVal = game.derived(me.id, 'mood') ?? 60;
   const energyVal = game.stat(me.id, 'energy') ?? 60;
   const comp = companionInPlace(game);
-  const charDesc = characterPromptDescriptor(game);
-  const customVisual = summarizeCustomAnatomyContext(game, me.id, {
-    includeAdult: isAdultHooksAllowed(me.age),
-    channel: 'visual',
-  });
-  const fullCharDesc = customVisual ? `${charDesc}, ${customVisual}` : charDesc;
+  const fullCharDesc = characterPromptDescriptor(game);
   const hint = promptHint?.trim();
 
   const expr: ActorExpression = energyVal < 25 ? 'tired' : moodVal >= 75 ? 'happy' : moodVal <= 35 ? 'strained' : 'calm';
@@ -404,6 +433,7 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
     title: hint ? hint.slice(0, 48) : `${placeName} · Live Cutscene`,
     subtitle: `${me.name}${comp ? ` & ${comp.name}` : ''} · ${band}`,
     kind: 'adaptive',
+    visual: cutsceneVisualOf(game, [comp?.id]),
     locationName: placeName,
     mood: expr,
     tier: 1,
@@ -412,8 +442,8 @@ export function buildAdaptiveLiveCutscene(game: Game, promptHint?: string): Cuts
     uncensored: activeRelaxedPromptPolicy(me.age) && me.age >= ADULT_AGE,
     beats: beatsRaw.map((b) => ({
       ...b,
-      prompt: `cinematic life-sim frame in ${placeName} (${band}), ${fullCharDesc}${hint ? `, action: ${hint}` : ''}, pose ${b.pose}, expressive lighting, painterly realism`,
-      basePrompt: `cinematic life-sim frame in ${placeName} (${band})${hint ? `, ${hint}` : ''}, pose ${b.pose}, expressive lighting, painterly realism`,
+      prompt: `cinematic life-sim frame in ${placeName} (${band}), ${fullCharDesc}${hint ? `, action: ${hint}` : ''}, pose ${b.pose}, expressive lighting`,
+      basePrompt: `cinematic life-sim frame in ${placeName} (${band})${hint ? `, ${hint}` : ''}, pose ${b.pose}, expressive lighting`,
     })),
   };
 }
@@ -434,7 +464,7 @@ export function buildActivityRoutineCutscene(
     posePair?: readonly [string, string];
     outfitContext?: string;
   },
-  opts: { optionLabel?: string } = {},
+  opts: { optionLabel?: string; dressState?: CutscenePlan['dressState'] } = {},
 ): CutscenePlan {
   const me = game.player;
   const place = placeOf(game);
@@ -450,11 +480,13 @@ export function buildActivityRoutineCutscene(
     isShower && me.age >= ADULT_AGE && isAdultHooksAllowed(me.age) && !!adultAddon?.extraWearModes?.some((m) => m.dressState === 'uncensored');
   const dressState: 'clothed' | 'basewear' | 'uncensored' = !isShower
     ? 'clothed'
-    : allowUncensored && privateSceneMode === 'auto-figure'
+    : allowUncensored &&
+        privateSceneMode !== 'studio-only' &&
+        (opts.dressState ? opts.dressState === 'uncensored' : privateSceneMode === 'auto-figure')
       ? 'uncensored'
       : 'basewear';
   const canToggleUncensored = allowUncensored && privateSceneMode !== 'studio-only';
-  const relaxedPrompts = allowUncensored && activeRelaxedPromptPolicy(me.age);
+  const relaxedPrompts = dressState === 'uncensored' && activeRelaxedPromptPolicy(me.age);
 
   const pose1 = resolvePoseKey(spec.posePair?.[0], isShower ? 'stand-shower-wash' : 'squat-stand');
   const pose2 = resolvePoseKey(spec.posePair?.[1], isShower ? 'stand-shower-rinse' : 'flow-inhale');
@@ -587,6 +619,7 @@ export function buildActivityRoutineCutscene(
     title,
     subtitle: `${placeName} · Quick Routine`,
     kind: 'routine',
+    visual: cutsceneVisualOf(game),
     vignette: true,
     locationName: placeName,
     mood: 'calm',
@@ -606,8 +639,8 @@ export function buildActivityRoutineCutscene(
         narratorLine: beat1Line,
         camera: 'zoom-in',
         durationMs: 2100,
-        prompt: `painterly life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat1Caption}, atmospheric lighting`,
-        basePrompt: `painterly life-sim scene in ${placeName} (${band}), ${wearPrompt}, ${beat1Caption}, atmospheric lighting`,
+        prompt: `life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat1Caption}, atmospheric lighting`,
+        basePrompt: `life-sim scene in ${placeName} (${band}), ${wearPrompt}, ${beat1Caption}, atmospheric lighting`,
       },
       {
         id: 'routine-2',
@@ -617,8 +650,8 @@ export function buildActivityRoutineCutscene(
         narratorLine: beat2Line,
         camera: 'wide',
         durationMs: 2100,
-        prompt: `painterly life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat2Caption}, warm relaxed finish`,
-        basePrompt: `painterly life-sim scene in ${placeName} (${band}), ${wearPrompt}, ${beat2Caption}, warm relaxed finish`,
+        prompt: `life-sim scene in ${placeName} (${band}), ${charDesc}, ${beat2Caption}, warm relaxed finish`,
+        basePrompt: `life-sim scene in ${placeName} (${band}), ${wearPrompt}, ${beat2Caption}, warm relaxed finish`,
       },
     ],
   };
@@ -627,10 +660,27 @@ export function buildActivityRoutineCutscene(
 export function cutsceneBeatCacheKey(plan: CutscenePlan, beat: CutsceneBeat, mode: CutsceneAiSourceMode): string {
   const tpl = plan.templateKey ?? plan.id;
   const dress = plan.dressState ?? 'clothed';
+  // A different art style is a different picture.
+  const style = plan.visual
+    ? ':' +
+      hashShort(
+        JSON.stringify([
+          plan.visual.styleId,
+          plan.visual.positive,
+          plan.visual.negative,
+          plan.visual.seed,
+          plan.visual.loras,
+          mode === 'character-model' ? plan.visual.characterRef : undefined,
+          mode === 'base-model' ? (beat.basePrompt ?? beat.prompt) : beat.prompt,
+          beat.pose,
+          beat.companionPose,
+        ]),
+      )
+    : '';
   if (mode === 'base-model') {
-    return `cutscene:base:${tpl}:${beat.id}:${dress}`;
+    return `cutscene:base:${tpl}:${beat.id}:${dress}${style}`;
   }
-  return `cutscene:char:${tpl}:${beat.id}:${plan.charLookHash ?? 'default'}:${dress}`;
+  return `cutscene:char:${tpl}:${beat.id}:${plan.charLookHash ?? 'default'}:${dress}${style}`;
 }
 
 export async function hydrateCutsceneFromCache(plan: CutscenePlan, preferredMode: CutsceneAiSourceMode = 'character-model'): Promise<CutscenePlan> {
@@ -694,7 +744,9 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
   const gpuRank = opts.gpuRank ?? 10;
 
   if (opts.imageSource) {
-    const neg = negativePromptFor(allowUncensored);
+    const vis = out.visual;
+    const neg = [negativePromptFor(allowUncensored), vis?.negative].filter(Boolean).join(', ');
+    const styled = (p: string) => [p, vis?.positive].filter(Boolean).join(', ');
     for (let i = 0; i < out.beats.length; i++) {
       if (opts.signal?.aborted) break;
       const beat = out.beats[i]!;
@@ -713,7 +765,10 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
         }
       }
 
-      const seed = Math.abs(beat.id.split('').reduce((s, ch) => s * 31 + ch.charCodeAt(0), 7));
+      // Deterministic: the life and cast (via the bible), the template and the beat; never chance.
+      const seed = vis
+        ? stableSeed(vis.seed, out.templateKey ?? out.id, beat.id)
+        : Math.abs(beat.id.split('').reduce((s, ch) => s * 31 + ch.charCodeAt(0), 7));
       const runDraw = async (req: ImageRequest): Promise<string> => {
         const exec = () => opts.imageSource!.draw(req, opts.signal ?? new AbortController().signal);
         return useGpuQueue ? gpu.picture(exec, gpuRank) : exec();
@@ -727,12 +782,14 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
             : undefined;
         const charReq: ImageRequest = {
           key: `cutscene:${out.id}:${beat.id}`,
-          prompt: beat.prompt,
+          prompt: styled(beat.prompt),
           negative: neg,
           width: 768,
           height: 448,
           seed,
           ...(poseData ? { pose: { image: poseData, strength: 0.72 } } : {}),
+          ...(vis?.characterRef ? { characterRef: vis.characterRef } : {}),
+          ...(vis?.loras?.length ? { loras: vis.loras } : {}),
         };
         try {
           const url = await runDraw(charReq);
@@ -749,7 +806,7 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
           } else {
             const baseReq: ImageRequest = {
               key: `cutscene:base:${out.id}:${beat.id}`,
-              prompt: beat.basePrompt || beat.prompt,
+              prompt: styled(beat.basePrompt || beat.prompt),
               negative: neg,
               width: 768,
               height: 448,
@@ -764,7 +821,7 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
       } else {
         const baseReq: ImageRequest = {
           key: `cutscene:base:${out.id}:${beat.id}`,
-          prompt: beat.basePrompt || beat.prompt,
+          prompt: styled(beat.basePrompt || beat.prompt),
           negative: neg,
           width: 768,
           height: 448,
@@ -788,9 +845,10 @@ export async function renderCutsceneMedia(plan: CutscenePlan, opts: RenderCutsce
     const res = await opts.videoSource.generate(
       {
         key: `cutscene-video:${out.id}:${hero.id}`,
-        prompt: hero.prompt,
-        negativePrompt: negativePromptFor(allowUncensored),
+        prompt: [hero.prompt, out.visual?.positive, out.visual?.motion].filter(Boolean).join(', '),
+        negativePrompt: [negativePromptFor(allowUncensored), out.visual?.negative].filter(Boolean).join(', '),
         startImage: hero.imageUrl,
+        ...(out.visual ? { seed: stableSeed(out.visual.seed, out.templateKey ?? out.id, hero.id, 'video') } : {}),
         seconds: 4,
         width: 640,
         height: 368,

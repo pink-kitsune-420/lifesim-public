@@ -21,7 +21,7 @@ import {
   type PanelBlock,
 } from '@lifesim/engine';
 import { providerFor, type ChatMessage, type JsonSchema } from '@lifesim/mod-ai';
-import { checkLine, narrationContext } from '@lifesim/mod-ai-dialogue';
+import { checkLine, continuityFor, narrationContext } from '@lifesim/mod-ai-dialogue';
 import { candidates, matchWords, pickMessages, type Proposal } from './act';
 import { settleWrite, writeJob, type DramaWriterDef, type Written } from '@lifesim/mod-drama';
 import { checkWritten, EVENT_SCHEMA, eventMessages } from './events';
@@ -169,6 +169,7 @@ export const narrator: ModDefinition = {
           const provider = providerFor(ctx.game.content);
           if (!provider) return { at: job.at, written: null, issues: ['no-model'], ms: 0 };
           const r = await provider.complete({
+            context: continuityFor(ctx.game, 'story'),
             messages: eventMessages(ctx.game, job),
             schema: EVENT_SCHEMA(job.options.length),
             schemaName: 'event',
@@ -218,6 +219,7 @@ export const narrator: ModDefinition = {
         if (!provider?.settings.enabled || provider.status.state === 'down' || provider.status.state === 'disabled') return null;
         const options = candidates(ctx.game, ctx.actor.id);
         const r = await provider.complete({
+          context: continuityFor(ctx.game, 'narration'),
           messages: pickMessages(ctx.input ?? '', options),
           schema: {
             type: 'object',
@@ -274,6 +276,7 @@ export const narrator: ModDefinition = {
         const provider = providerFor(ctx.game.content);
         if (!provider) return { seq: job.seq, text: null, issues: ['no-model'], ms: 0 } satisfies Told;
         const r = await provider.complete({
+          context: continuityFor(ctx.game, 'narration'),
           messages: narrationMessages(ctx.game, ctx.actor.id, job),
           schema: NARRATE_SCHEMA,
           schemaName: 'narrate',

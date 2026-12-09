@@ -6,6 +6,7 @@
 
 import { fmtClock, fmtDay, type Game, type Id } from '@lifesim/engine';
 import type { ChatMessage, JsonSchema } from '@lifesim/mod-ai';
+import { storyDirectorConfigOf } from '@lifesim/mod-core-life';
 import { checkLine, narrationContext } from '@lifesim/mod-ai-dialogue';
 import { EFFECT_MENU, effectIssues, MAX_EFFECTS, type Effect, type SituationDef, type WriteJob, type Written } from '@lifesim/mod-drama';
 import type { StoryCtx, StoryletDef } from '@lifesim/mod-story';
@@ -58,14 +59,14 @@ const STYLE = [
   'You write one small life event in a quiet, grounded slice-of-life story told in the second person ("you"), present tense.',
   "You are given numbered options: situations from the reader's own life, each with the people in it and a written opening.",
   'Pick the option that fits the reader best right now and write it in your own words.',
-  'Use only the people, places and facts given. No new names, people, places or objects. Keep it platonic and suitable for a general audience.',
+  'Use only the people, places and facts given. No new names, people, places or objects. Keep it suitable for a general audience.',
   'Never mention choices, options, the game, the reader, or yourself in the text.',
   'Write: a short title in sentence case ("A spare ticket", not "A Spare Ticket"); an opening of one to three sentences (under 60 words); exactly two choices, each with a short label',
   '(under 8 words, no times or durations) and an outcome of one or two sentences. The second choice is the passive one:',
   'what happens if you let it pass.',
   'Each choice has up to three effects from this menu, nothing else:',
   `need (target one of ${EFFECT_MENU.need.targets!.join(', ')}; amount ${EFFECT_MENU.need.min} to ${EFFECT_MENU.need.max}),`,
-  `money (amount ${EFFECT_MENU.money.min} to ${EFFECT_MENU.money.max} euros),`,
+  `money (amount ${EFFECT_MENU.money.min} to ${EFFECT_MENU.money.max} in local currency),`,
   `opinion (how the person in the option feels about you; target is the word "affection" or "trust", never a name; amount ${EFFECT_MENU.opinion.min} to ${EFFECT_MENU.opinion.max}; only when the option has a person),`,
   'remember (you remember what happened; no target or amount).',
   'The two choices must have different effects. Reply with JSON only.',
@@ -90,6 +91,8 @@ export function eventFacts(game: Game, job: WriteJob): { facts: string; options:
     const step = story?.steps[story.start ?? 'start'];
     const opening = step ? (typeof step.text === 'function' ? step.text(c) : step.text) : '';
     const person = who ? `With ${game.char(who).name}.` : 'Just you.';
+    const romance = who && !storyDirectorConfigOf(game).boundaries.avoidRomance && game.romanceAllowed(viewer, who);
+    const relationship = romance ? 'A gentle romantic moment is allowed if it fits.' : 'Keep this option platonic.';
     const history = who
       ? game
           .memoriesOf(viewer, who)
@@ -98,7 +101,7 @@ export function eventFacts(game: Game, job: WriteJob): { facts: string; options:
           .map((m) => m.text)
       : [];
     return [
-      `${i + 1}. ${person} A ${o.valence} thing.`,
+      `${i + 1}. ${person} ${relationship} A ${o.valence} thing.`,
       `   Written opening: ${opening}`,
       ...(history.length ? [`   Recently: ${history.join(' ')}`] : []),
     ].join('\n');

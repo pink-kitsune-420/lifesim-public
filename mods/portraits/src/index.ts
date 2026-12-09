@@ -3,7 +3,7 @@
 // Nothing here touches the world: pictures live in a browser cache, keyed by everything that shapes them.
 import { SLOTS, type ArtDef, type ArtItem, type Game, type Id, type ModDefinition } from '@lifesim/engine';
 import { ComfySource, hash32, PlaceholderSource, type PortraitRequest, type PortraitSource } from './source';
-import { managedStore, OpenAIImageSource, SdApiSource } from '@lifesim/images';
+import { type VisualRequestDirector, artStyleFromWorldFlag, managedStore, OpenAIImageSource, SdApiSource } from '@lifesim/images';
 
 export * from './source';
 export * from './store';
@@ -23,10 +23,35 @@ export function portraitRequest(game: Game, who: Id, sourceId: string, redo = 0)
   if (!c || c.age < 18) return undefined;
   const noun = c.pronouns === 'she' ? 'woman' : c.pronouns === 'he' ? 'man' : 'person';
   const look = c.descriptor && c.descriptor !== 'you' ? `, ${c.descriptor}` : '';
-  const prompt = `head-and-shoulders portrait photo of a ${c.age}-year-old ${noun}${look}, everyday clothes, natural expression, soft window light, plain background`;
+  // A life with its own art style draws its people in it (matching the rig and cutscenes); otherwise photos, as before.
+  const lifeStyle = game.world.flags.artStyle === undefined ? null : artStyleFromWorldFlag(game.world.flags.artStyle);
+  const prompt = lifeStyle
+    ? `head-and-shoulders portrait of a ${c.age}-year-old ${noun}${look}, everyday clothes, natural expression, soft window light, plain background, ${lifeStyle.ai.positive}`
+    : `head-and-shoulders portrait photo of a ${c.age}-year-old ${noun}${look}, everyday clothes, natural expression, soft window light, plain background`;
   const seed = hash32(`portrait|${who}${redo ? `|redo${redo}` : ''}`);
-  const key = `p${hash32(JSON.stringify([sourceId, prompt, NEGATIVE, seed, SIZE])).toString(36)}${hash32(`${prompt}|${seed}`).toString(36)}`;
-  return { key, prompt, negative: NEGATIVE, seed, width: SIZE, height: SIZE };
+  const negative = lifeStyle ? `${NEGATIVE.replace(', cartoon', '')}, ${lifeStyle.ai.negative}` : NEGATIVE;
+  const key = `p${hash32(JSON.stringify([sourceId, prompt, negative, seed, SIZE])).toString(36)}${hash32(`${prompt}|${seed}`).toString(36)}`;
+  const request = {
+    key,
+    prompt,
+    negative,
+    seed,
+    width: SIZE,
+    height: SIZE,
+  };
+  const director = game.content.customRegistry<VisualRequestDirector<Game>>('visual-requests')?.get('bible');
+  return (
+    director?.compile(
+      game,
+      {
+        ...request,
+        prompt: [look.slice(2), 'everyday clothes, natural expression, soft window light, plain background'].filter(Boolean).join(', '),
+        negative: NEGATIVE.replace(', cartoon', ''),
+      },
+      sourceId,
+      { kind: 'portrait', cast: [who], sequence: String(redo) },
+    ) ?? request
+  );
 }
 
 /** The world a game is in: the mod that owns its scenario ('city', 'town'). Pictures are shared by its saves. */
@@ -117,6 +142,7 @@ export const portraits: ModDefinition = {
   version: '0.1.0',
   description: 'Pictures of people instead of initials, drawn by a local ComfyUI or SD API server (or simple placeholders).',
   requires: { 'core-life': '^0.3.0' },
+  optional: { scenes: '^0.1.0' },
   tags: ['images', 'optional'],
   settings: [
     {
@@ -145,20 +171,31 @@ export const portraits: ModDefinition = {
     { id: 'steps', label: 'Steps', type: 'number', default: 20, min: 4, max: 60, integer: true },
   ],
   setup(api) {
-    const kind = api.setting<string>('source');
-    const checkpoint = api.setting<string>('checkpoint').trim();
-    const endpoint = api.setting<string>('endpoint');
-    const apiKey = api.setting<string>('apiKey').trim();
+    const shared = api.content.settings('scenes');
+    const unified =
+      !!shared.source && (shared.source === 'painted' || shared.source === 'openai' || shared.source === 'sdapi' || !!shared.checkpoint);
+    const kind = unified ? (shared.source === 'painted' ? 'placeholder' : shared.source) : api.setting<string>('source');
+    const checkpoint = String(unified ? (shared.checkpoint ?? '') : api.setting<string>('checkpoint')).trim();
+    const endpoint = String(unified ? (shared.endpoint ?? '') : api.setting<string>('endpoint'));
+    const apiKey = String(unified ? (shared.apiKey ?? '') : api.setting<string>('apiKey')).trim();
+    const steps = unified ? (shared.quality === 'standard' ? 24 : 8) : api.setting<number>('steps');
     let source: PortraitSource | undefined;
     let why: string | undefined;
     if (kind === 'placeholder') source = new PlaceholderSource();
     else if (kind === 'sdapi') {
-      const steps = api.setting<number>('steps');
       source = new SdApiSource({ endpoint, steps, cfg: steps <= 8 ? 2 : 6, sampler: steps <= 8 ? 'Euler a' : 'DPM++ 2M Karras' });
     } else if (kind === 'openai') {
       source = new OpenAIImageSource({ endpoint, model: checkpoint || undefined, apiKey: apiKey || undefined });
     } else if (!checkpoint) why = 'No checkpoint set yet (Mods → Portraits → Checkpoint). Showing initials.';
-    else source = new ComfySource({ endpoint, checkpoint, steps: api.setting<number>('steps'), client: 'lifesim-portraits' });
+    else
+      source = new ComfySource({
+        endpoint,
+        checkpoint,
+        steps,
+        controlNetPoseModel: String(shared.controlNetPoseModel ?? ''),
+        controlNetMapModel: String(shared.controlNetMapModel ?? ''),
+        client: 'lifesim-portraits',
+      });
 
     api.avatar({
       id: 'portraits.picture',

@@ -35,6 +35,23 @@ export interface CompleteRequest {
   /** Called with each piece of text as it streams in. */
   onToken?(text: string): void;
   signal?: AbortSignal;
+  /** Volatile world facts accompanying this turn. */
+  context?: string;
+}
+
+/** Keep stable system instructions cacheable and supply game state with the latest user turn. */
+export function messagesWithContext(req: Pick<CompleteRequest, 'messages' | 'context'>): ChatMessage[] {
+  const ctx = req.context?.trim();
+  const messages = [...req.messages];
+  if (!ctx) return messages;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role === 'user') {
+      messages[i] = { ...message, content: ctx + '\n\n' + message.content };
+      return messages;
+    }
+  }
+  return [...messages, { role: 'user', content: ctx }];
 }
 
 export type ProviderErrorKind = 'disabled' | 'unreachable' | 'timeout' | 'http' | 'bad-json' | 'schema' | 'aborted';
@@ -294,7 +311,7 @@ export class OpenAIProvider implements Provider {
       if (!h.ok) return { ok: false, error: this.lastFailure ?? { kind: 'unreachable', message: h.message }, ms: ms() };
     }
 
-    const messages = [...req.messages];
+    const messages = messagesWithContext(req);
     const body: Record<string, unknown> = {
       model: this.resolvedModel,
       messages,

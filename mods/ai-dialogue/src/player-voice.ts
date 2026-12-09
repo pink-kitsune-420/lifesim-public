@@ -2,6 +2,7 @@ import { dayOf, fmtClock, partOfDay, WEEKDAYS, weekdayOf, type Game, type Id } f
 import { providerFor, type ChatMessage, type JsonSchema } from '@lifesim/mod-ai';
 import { chronicHealthOf, listDialoguePresets, storyDirectorConfigOf, type DialoguePromptPreset } from '@lifesim/mod-core-life';
 import { AXES, knows } from '@lifesim/mod-social';
+import { continuityFor } from './card';
 import { checkLine, lineContext } from './check';
 import type { Intent, Suggestion } from './talk';
 
@@ -1023,6 +1024,7 @@ async function requestPlayerVoiceAI(
 
   const askOnce = async (msgs: ChatMessage[]) => {
     const res = await provider.complete({
+      context: continuityFor(game, 'dialogue'),
       messages: msgs,
       schema: REWRITE_SCHEMA,
       schemaName: 'player_voice',

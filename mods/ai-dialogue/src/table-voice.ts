@@ -1,7 +1,7 @@
 import type { Game, PanelBlock } from '@lifesim/engine';
 import { providerFor } from '@lifesim/mod-ai';
 import { matchOf, chessRules, checkersRules } from '@lifesim/mod-activities';
-import { buildSceneCard, DIRECTOR_PREFIX } from './card';
+import { buildSceneCard, continuityFor, DIRECTOR_PREFIX } from './card';
 import { checkLine, lineContext } from './check';
 
 type Beat = NonNullable<Extract<PanelBlock, { type: 'lines' }>['beat']>;
@@ -65,6 +65,7 @@ export async function voiceTableBeat(g: Game, beat: Beat, fallback: string, sign
     .filter(Boolean)
     .join('\n');
   const reply = await provider.complete({
+    context: continuityFor(g, 'dialogue', [m.resident]),
     messages: [
       { role: 'system', content: DIRECTOR_PREFIX + '\n' + card.text },
       { role: 'user', content: situation },

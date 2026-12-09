@@ -23,6 +23,7 @@ import { chronicHealthOf, registerChronicHealthSystem } from './health-condition
 export * from './health-conditions';
 export * from './environment';
 export * from './micro-needs';
+export * from './ai-continuity';
 import { registerClinicalHealthSystem } from './clinical';
 export * from './clinical';
 import { recordSleepSession, registerMedicalSimSystem } from './medical-sim';
@@ -1821,3 +1822,5 @@ function partKey(t: number): 'day' | 'night' {
 }
 
 export { needRemedies } from './advice';
+
+export { worldRulesOf } from './world-rules';

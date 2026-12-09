@@ -1,3 +1,4 @@
+import { buildAiContinuityContext, type AiContinuityPurpose } from '@lifesim/mod-core-life';
 // The director's prefix and the scene card: what a model is told before it speaks for a character.
 //
 // The prefix is the same text in every request, so a llama.cpp server reuses its cached tokens. The card is built
@@ -377,4 +378,20 @@ export function buildSceneCard(game: Game, speakerId: Id, listenerId: Id, budget
     text = render(built, now);
   }
   return { text, tokens: estimateTokens(text), memories: built.memories, dropped };
+}
+
+/**
+ * The shared continuity block (core-life's buildAiContinuityContext) for a model request, sized for dialogue when
+ * `purpose` is 'dialogue' (the scene card already holds the conversation, so no recent lines). Pass as `context`.
+ */
+export function continuityFor(game: Game, purpose: AiContinuityPurpose, about: readonly Id[] = []): string {
+  try {
+    return buildAiContinuityContext(game, {
+      purpose,
+      about,
+      ...(purpose === 'dialogue' ? { recent: 0, maxChars: 700 } : {}),
+    }).text;
+  } catch {
+    return '';
+  }
 }

@@ -4,6 +4,7 @@
 import { money, type Game, type Id, type ItemDef, type RecipeDef, type ShoppingPresetDef } from '@lifesim/engine';
 import { providerFor } from '@lifesim/mod-ai';
 import {
+  buildAiContinuityContext,
   BULKY_DELIVERY_FEE,
   MONEY,
   SINGLE_ITEM_COOK_SPECS,
@@ -485,6 +486,7 @@ export async function suggestCartForGoal(game: Game, placeId: Id, goal: string, 
   try {
     res = await Promise.race([
       provider.complete({
+        context: buildAiContinuityContext(game, { purpose: 'shopping' }).text,
         schemaName: 'shopping_cart_suggestion',
         schema: {
           type: 'object',
@@ -583,6 +585,7 @@ export async function askChefFridgeIdeas(game: Game, who: Id, craving = ''): Pro
   try {
     res = await Promise.race([
       provider.complete({
+        context: buildAiContinuityContext(game, { purpose: 'shopping' }).text,
         schemaName: 'chef_fridge_idea',
         schema: {
           type: 'object',

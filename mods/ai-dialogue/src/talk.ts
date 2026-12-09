@@ -57,7 +57,7 @@ import { canRecallSketch, isSketchCallback, sketchExchange, sketchOpening } from
 import { registerTalkLines } from './talk-lines';
 import { renderTalkPanel } from './talk-panel';
 export { speakerLabel } from './talk-panel';
-import { budgetFor, buildSceneCard, directorPrefixFor } from './card';
+import { budgetFor, buildSceneCard, continuityFor, directorPrefixFor } from './card';
 import { introSuggestionsForVoice, playerVoiceProfileOf, reactiveSuggestionsFor, voicedQuickReplyFor } from './player-voice';
 
 // ---- state --------------------------------------------------------------------------------------
@@ -428,8 +428,9 @@ async function voiceWithin(
   const clock = `It is ${fmtClock(ctx.game.world.time)}.`;
   const messages = buildMessages(ctx.game, npc, ctx.actor.id, playerLine, `${clock} ${situation ? `${situation} ` : ''}${mood}\n${things}`);
   const schema = replySchema(menu);
+  const continuity = continuityFor(ctx.game, 'dialogue', [npc]);
   const ask = (msgs: ChatMessage[]) =>
-    turn.race(provider.complete({ messages: msgs, schema, schemaName: 'reply', maxTokens: 200, signal: turn.signal }));
+    turn.race(provider.complete({ messages: msgs, schema, schemaName: 'reply', maxTokens: 200, signal: turn.signal, context: continuity }));
   const r = await ask(messages);
   if (turn.passed) return undefined;
   const first = checkReply(ctx.game, npc, ctx.actor.id, r, playerLine, menu);
@@ -515,6 +516,7 @@ async function suggestFor(ctx: ActionCtx): Promise<Json | undefined> {
   const r = await turn
     .race(
       provider.complete({
+        context: continuityFor(g, 'dialogue', [npc]),
         messages: buildMessages(g, npc, player, null, promptNote),
         schema: SUGGEST_SCHEMA,
         schemaName: 'suggest',

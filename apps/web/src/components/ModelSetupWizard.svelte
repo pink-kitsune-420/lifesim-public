@@ -57,6 +57,9 @@
   );
   let imgEndpoint = $state(String(initScenes().endpoint ?? 'http://127.0.0.1:8188'));
   let imgCheckpoint = $state(String(initScenes().checkpoint ?? ''));
+  let poseModel = $state(String(initScenes().controlNetPoseModel ?? ''));
+  let mapModel = $state(String(initScenes().controlNetMapModel ?? ''));
+  let loras = $state(String(initScenes().loras ?? ''));
   let imgApiKey = $state(String(initScenes().apiKey ?? ''));
   let imgQuality = $state<'turbo' | 'standard'>(String(initScenes().quality ?? 'turbo') === 'standard' ? 'standard' : 'turbo');
   let vramFilter = $state<'all' | VramTier>('all');
@@ -203,6 +206,9 @@
         session.setSetting('scenes', 'checkpoint', imgCheckpoint.trim());
         session.setSetting('scenes', 'apiKey', imgApiKey.trim());
         session.setSetting('scenes', 'quality', imgQuality);
+        session.setSetting('scenes', 'controlNetPoseModel', poseModel.trim());
+        session.setSetting('scenes', 'controlNetMapModel', mapModel.trim());
+        session.setSetting('scenes', 'loras', loras.trim());
 
         session.setSetting('portraits', 'source', imgKind);
         session.setSetting('portraits', 'endpoint', imgEndpoint.trim());
@@ -390,6 +396,13 @@
               <span>{imgKind === 'comfyui' ? 'Checkpoint file' : 'Model ID (optional)'}</span>
               <input type="text" bind:value={imgCheckpoint} placeholder="e.g. flux1-schnell-fp8.safetensors" />
             </label>
+            {#if imgKind === 'comfyui'}
+              <label><span>Pose ControlNet model (optional)</span><input bind:value={poseModel} /></label>
+              <label><span>Map ControlNet model (optional)</span><input bind:value={mapModel} /></label>
+            {/if}
+            {#if imgKind === 'comfyui' || imgKind === 'sdapi'}
+              <label><span>LoRA filenames (one per line)</span><textarea bind:value={loras}></textarea></label>
+            {/if}
             <label>
               <span>Speed / Quality</span>
               <select bind:value={imgQuality}>

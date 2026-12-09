@@ -1,4 +1,5 @@
 // The mods that ship with the game. A future loader adds user mods from disk next to these.
+import { visualRequestDirector } from './visual-bible';
 import type { ModDefinition } from '@lifesim/engine';
 import { coreLife } from '@lifesim/mod-core-life';
 import { activities } from '@lifesim/mod-activities';
@@ -26,7 +27,13 @@ import { town } from '@lifesim/mod-town';
 
 export const BUNDLED_MODS: ModDefinition[] = [
   activities,
-  coreLife,
+  {
+    ...coreLife,
+    setup(api) {
+      coreLife.setup(api);
+      api.defineRegistry<typeof visualRequestDirector>('visual-requests').add(visualRequestDirector);
+    },
+  },
   story,
   diary,
   phone,
@@ -752,3 +759,6 @@ export {
   type VideoSource,
   type VramTier,
 } from '@lifesim/images';
+export * from './visual-bible';
+
+export * from './ai-continuity';

@@ -245,7 +245,7 @@
     try {
       const pid = slugify(pack.id, 'my-catalog');
       pack.id = pid;
-      const res = await draftPackEntryWithAI(aiPrompt, aiKind, pid, session.preview.content);
+      const res = await draftPackEntryWithAI(aiPrompt, aiKind, pid, session.game?.content ?? session.preview.content, session.game);
       if (res.kind === 'garment') {
         pack.garments = [...pack.garments, res.entry];
         tab = 'garments';

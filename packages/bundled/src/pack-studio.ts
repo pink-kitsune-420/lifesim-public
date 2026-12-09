@@ -1,6 +1,7 @@
 // Visual Pack Studio templates & optional AI-assisted item/pack drafting (with full offline fallback).
 
-import type { Content } from '@lifesim/engine';
+import { buildAiContinuityContext } from '@lifesim/mod-core-life';
+import type { Content, Game } from '@lifesim/engine';
 import { providerFor, type JsonSchema } from '@lifesim/mod-ai';
 
 export type StudioKind =
@@ -292,7 +293,13 @@ export function draftPackEntryOffline(prompt: string, kind: StudioKind, packId: 
   };
 }
 
-export async function draftPackEntryWithAI(prompt: string, kind: StudioKind, packId: string, content: Content): Promise<StudioDraftResult> {
+export async function draftPackEntryWithAI(
+  prompt: string,
+  kind: StudioKind,
+  packId: string,
+  content: Content,
+  game?: Game | null,
+): Promise<StudioDraftResult> {
   const fallback = draftPackEntryOffline(prompt, kind, packId);
   const provider = providerFor(content);
   if (!prompt.trim() || !provider) return fallback;
@@ -326,6 +333,7 @@ export async function draftPackEntryWithAI(prompt: string, kind: StudioKind, pac
       };
 
   const res = await provider.complete({
+    context: game ? buildAiContinuityContext(game, { purpose: 'creation' }).text : undefined,
     schemaName: 'pack_entry_draft',
     schema,
     maxTokens: 220,
@@ -335,7 +343,7 @@ export async function draftPackEntryWithAI(prompt: string, kind: StudioKind, pac
         role: 'system',
         content: isCharSystem
           ? `You draft modular life-sim ${kind} definitions as concise JSON. Return a crisp label (1-3 words) and a clear 1-sentence description.${kind === 'condition' ? ' Also set tone (good/bad/neutral), mood (-15 to +15), and remedyHint.' : ''}`
-          : `You draft grounded, realistic life-sim ${kind} items as concise JSON. Return a short label (2-4 words), realistic price in euros, 1-sentence description, and appropriate slot.`,
+          : `You draft grounded, realistic life-sim ${kind} items as concise JSON. Return a short label (2-4 words), realistic price in the setting’s currency, 1-sentence description, and appropriate slot.`,
       },
       { role: 'user', content: `Idea: "${prompt.trim()}"` },
     ],

@@ -31,6 +31,7 @@
     activeRelaxedPromptPolicy,
     anatomyExtensionsOf,
     characterPortraitSvg,
+    stableSeed,
     characterPromptFromVisualSpec,
     defaultIdentityAnatomyForPronouns,
     describeConditionEffects,
@@ -463,7 +464,8 @@
             : 'text, watermark, blurry, deformed, nudity, nsfw',
           width: 512,
           height: 768,
-          seed: Math.floor(Math.random() * 1e7),
+          seed: stableSeed('wizard', name, Number(age), JSON.stringify(visualLook)),
+          ...(portrait.startsWith('data:image/') ? { characterRef: { image: portrait, weight: 0.6 } } : {}),
         },
         AbortSignal.timeout(90_000),
       );

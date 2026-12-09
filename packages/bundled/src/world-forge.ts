@@ -16,6 +16,7 @@ import {
   type WebSiteDef,
 } from '@lifesim/engine';
 import {
+  buildAiContinuityContext,
   MONEY,
   customStoryletsOf,
   routineSpot,
@@ -136,6 +137,7 @@ export async function draftWebsite(game: Game, topicOrDomain: string): Promise<{
     .join(', ');
 
   const res = await provider.complete({
+    context: buildAiContinuityContext(game, { purpose: 'web' }).text,
     schemaName: 'generated_website',
     schema: {
       type: 'object',
@@ -220,6 +222,7 @@ export async function draftSiteArticle(
   if (!provider) return { article: fallback, source: 'offline', note: 'Drafted fresh article offline.' };
 
   const res = await provider.complete({
+    context: buildAiContinuityContext(game, { purpose: 'web' }).text,
     schemaName: 'generated_article',
     schema: {
       type: 'object',
@@ -750,6 +753,7 @@ export async function draftLiveExpansion(
   if (!provider) return { draft: fallback, source: 'offline', note: 'Drafted offline — review or edit below before spawning.' };
 
   const res = await provider.complete({
+    context: buildAiContinuityContext(game, { purpose: 'world' }).text,
     schemaName: `live_expansion_${kind}`,
     schema:
       kind === 'place'
@@ -1066,6 +1070,7 @@ export async function draftMedicalRuleWithAiOrOffline(
             : '{ "label": string, "summary": string, "baseDurationHours": number, "contagious": boolean, "feverC": number, "fatiguePerHour": number, "moodPenalty": number, "visibleClue": string, "careHint": string }';
     const raw = await Promise.race([
       ai.complete({
+        context: buildAiContinuityContext(game, { purpose: 'creation' }).text,
         messages: [
           {
             role: 'system',
@@ -1286,6 +1291,7 @@ export async function draftStoryletWithAiOrOffline(
     const castHint = fallback.spec.castNpcId ? `Cast resident: ${game.char(fallback.spec.castNpcId).name}.` : 'Solo or open scene.';
     const raw = await Promise.race([
       ai.complete({
+        context: buildAiContinuityContext(game, { purpose: 'story', about: opts.castNpcId ? [opts.castNpcId] : [] }).text,
         messages: [
           {
             role: 'system',
@@ -1379,6 +1385,7 @@ export async function draftCalendarEventWithAiOrOffline(game: Game, prompt: stri
   try {
     const raw = await Promise.race([
       ai.complete({
+        context: buildAiContinuityContext(game, { purpose: 'story' }).text,
         messages: [
           {
             role: 'system',
@@ -1486,6 +1493,7 @@ export async function draftCustomPlaceWithAiOrOffline(game: Game, prompt: string
   try {
     const raw = await Promise.race([
       ai.complete({
+        context: buildAiContinuityContext(game, { purpose: 'world' }).text,
         messages: [
           {
             role: 'system',

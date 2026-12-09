@@ -303,9 +303,6 @@
         </button>
       {/each}
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
 
     <div class="sd-row">
       <label class="sd-field">
@@ -326,9 +323,6 @@
         <span>Living Town Calendar &amp; Holidays</span>
       </label>
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
 
     <label class="sd-field">
       <span>Custom AI Director Prompt (Tone, World Rules &amp; Vibe)</span>
@@ -375,9 +369,6 @@
         <span>Avoid harsh conflicts</span>
       </label>
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
 
     <div class="sd-threads">
       <span class="sd-label">Pinned Narrative Threads ({view.cfg.pinnedThreads.length}/5)</span>
@@ -392,23 +383,14 @@
         />
         <button type="button" class="sd-btn" disabled={!threadInput.trim() || view.cfg.pinnedThreads.length >= 5} onclick={addThread}> Pin </button>
       </div>
-      {#if liveCutscene}
-        <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-      {/if}
       {#if view.cfg.pinnedThreads.length}
         <div class="sd-pills">
           {#each view.cfg.pinnedThreads as t, idx (t + idx)}
             <button type="button" class="sd-pill" onclick={() => removeThread(idx)}>{t} ×</button>
           {/each}
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
       {/if}
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
   </section>
 
   <!-- 2. AI "Director Whisper" — Author & Play Custom Interactive Storylets -->
@@ -436,9 +418,6 @@
         {draftingStory ? 'Writing…' : 'Draft Scene'}
       </button>
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
     <label class="sd-check">
       <input type="checkbox" bind:checked={storyAutoEligible} />
       <span>Also allow this scene to appear organically in the world's life-event rotation</span>
@@ -450,22 +429,13 @@
           <strong>{draftedStory.spec.title}</strong>
           <span class="sd-badge">{draftedStory.source === 'ai' ? 'AI Director' : 'Offline Composer'} · {draftedStory.spec.steps.length} steps</span>
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
         <p>{draftedStory.spec.steps[0]?.text}</p>
         <div class="sd-btn-row">
           <button type="button" class="sd-btn primary" onclick={() => saveDraftedStory(true)}>Save &amp; Play Scene Now</button>
           <button type="button" class="sd-btn" onclick={() => saveDraftedStory(false)}>Save to Library</button>
           <button type="button" class="sd-btn" onclick={() => (draftedStory = null)}>Discard</button>
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
       </div>
-      {#if liveCutscene}
-        <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-      {/if}
     {/if}
 
     {#if view.storylets.length}
@@ -480,9 +450,6 @@
               <button type="button" class="sd-btn primary" onclick={() => launchSavedStory(s.id)}>Play Now</button>
               <button type="button" class="sd-rm" onclick={() => deleteStory(s.id)}>Remove</button>
             </div>
-            {#if liveCutscene}
-              <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-            {/if}
           </li>
         {/each}
       </ul>
@@ -507,9 +474,6 @@
         {draftingPlace ? 'Designing…' : 'Draft Place'}
       </button>
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
 
     {#if draftedPlace}
       <div class="sd-preview">
@@ -517,9 +481,6 @@
           <strong>{draftedPlace.spec.name}</strong>
           <span class="sd-badge">{draftedPlace.spec.kind} · {draftedPlace.spec.rooms?.length ?? 1} rooms</span>
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
         <div class="sd-row">
           <label class="sd-field">
             <span>Name</span>
@@ -539,9 +500,6 @@
             </select>
           </label>
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
         <p>{draftedPlace.spec.description}</p>
         {#if draftedPlace.spec.rooms?.length}
           <small class="sd-desc">Rooms: {draftedPlace.spec.rooms.join(' · ')}</small>
@@ -551,13 +509,7 @@
           <button type="button" class="sd-btn" onclick={() => installPlace(false)}>Add to Town</button>
           <button type="button" class="sd-btn" onclick={() => (draftedPlace = null)}>Discard</button>
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
       </div>
-      {#if liveCutscene}
-        <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-      {/if}
     {/if}
 
     {#if view.customPlaces.length}
@@ -608,9 +560,6 @@
         {draftingCal ? 'Drafting…' : 'Draft Event'}
       </button>
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
 
     {#if draftedCal}
       <div class="sd-preview">
@@ -618,21 +567,12 @@
           <strong>{draftedCal.spec.title}</strong>
           <span class="sd-badge">{WEEKDAYS[(draftedCal.spec.weekday ?? 0) % 7]} · {draftedCal.spec.venueTag}</span>
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
         <p>{draftedCal.spec.summary}</p>
         <div class="sd-btn-row">
           <button type="button" class="sd-btn primary" onclick={installCal}>Add to Calendar</button>
           <button type="button" class="sd-btn" onclick={() => (draftedCal = null)}>Discard</button>
         </div>
-        {#if liveCutscene}
-          <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-        {/if}
       </div>
-      {#if liveCutscene}
-        <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-      {/if}
     {/if}
 
     {#if view.allEvents.some((e) => e.custom)}
@@ -696,9 +636,6 @@
           </datalist>
         </label>
       </div>
-      {#if liveCutscene}
-        <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-      {/if}
       <div class="sd-inline">
         <input
           type="text"
@@ -709,9 +646,6 @@
         />
         <button type="button" class="sd-btn" onclick={saveNpcBio}>Save Bio</button>
       </div>
-      {#if liveCutscene}
-        <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-      {/if}
     </section>
   {/if}
 
@@ -769,11 +703,10 @@
         <input type="file" accept=".json,application/json" onchange={(e) => void importBundle(e)} />
       </label>
     </div>
-    {#if liveCutscene}
-      <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
-    {/if}
   </section>
 </div>
+
+<!-- One player for every cutscene this panel starts (it overlays the page, so where it mounts doesn't matter). -->
 {#if liveCutscene}
   <CutscenePlayerModal initialPlan={liveCutscene} onClose={() => (liveCutscene = null)} />
 {/if}

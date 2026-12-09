@@ -36,6 +36,7 @@ export const PLAIN_BIBLE: ArtBible = {
 /** Never in a picture, whatever the bible or the player's settings say. People are portraits' job. */
 export const ALWAYS_AVOID =
   'child, children, kid, teenager, people in focus, face, portrait, crowd, text, letters, signage text, watermark, signature, logo, deformed, blurry';
+const CHARACTER_AVOID = 'child, children, kid, teenager, text, letters, signage text, watermark, signature, logo, deformed, blurry';
 
 export function bandAt(minuteOfDay: number): Band {
   const h = minuteOfDay / 60;
@@ -65,9 +66,22 @@ export interface PlaceView {
  * landing"), in the world's style and the light of the hour. Not tied to a place or the weather, so the same moment
  * is the same picture wherever it happens, and one from an art pack fits any game of this world.
  */
-export function momentPrompt(bible: ArtBible, what: string, band: Band, style = '', avoid = ''): { prompt: string; negative: string } {
-  const parts = [style.trim() || bible.style, bible.palette, what.trim(), bible.light[band], 'no faces, no people in the foreground'];
-  const negative = [ALWAYS_AVOID, bible.avoid, avoid.trim()].filter(Boolean).join(', ');
+export function momentPrompt(
+  bible: ArtBible,
+  what: string,
+  band: Band,
+  style = '',
+  avoid = '',
+  withCharacter = false,
+): { prompt: string; negative: string } {
+  const parts = [
+    style.trim() || bible.style,
+    bible.palette,
+    what.trim(),
+    bible.light[band],
+    withCharacter ? '' : 'no faces, no people in the foreground',
+  ];
+  const negative = [withCharacter ? CHARACTER_AVOID : ALWAYS_AVOID, bible.avoid, avoid.trim()].filter(Boolean).join(', ');
   return {
     prompt: parts
       .filter(Boolean)

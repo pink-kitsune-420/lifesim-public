@@ -8,6 +8,24 @@ export interface StyleReference {
   weight: number;
 }
 
+/** A picture of a particular person whose identity new pictures keep (ComfyUI IPAdapter, linear weight). */
+export interface CharacterReference {
+  /** A data: URL of the person (an AI portrait). */
+  image: string;
+  /** 0..1. How strongly new pictures keep their likeness (default 0.6). */
+  weight?: number;
+}
+
+/** A LoRA to load for this picture (a style or character LoRA installed on the server). */
+export interface LoraReference {
+  /** File name as the server knows it (e.g. "soft-anime-style.safetensors"). */
+  name: string;
+  /** -2..2, model strength (default 0.8). */
+  strength?: number;
+  /** -2..2, text-encoder strength (defaults to `strength`). */
+  clipStrength?: number;
+}
+
 /** Optional OpenPose/DWpose skeleton conditioning reference for ComfyUI ControlNet pose-guided generation. */
 export interface PoseReference {
   /** A data: URL (PNG) of the OpenPose 18-keypoint color-coded skeleton on black background. */
@@ -30,6 +48,17 @@ export interface InitImageReference {
   controlStrength?: number;
 }
 
+// Optional game integration installed by the bundled edition. Isolated image mods can use their own requests.
+export interface VisualRequestDirector<G> {
+  id: string;
+  compile(
+    game: G,
+    req: ImageRequest,
+    source: string,
+    subject: { kind: 'portrait' | 'scene'; cast: string[]; place?: string; placeId?: string; sequence: string },
+  ): ImageRequest;
+}
+
 export interface ImageRequest {
   /** Cache key: changes whenever anything that affects the picture changes. */
   key: string;
@@ -41,6 +70,10 @@ export interface ImageRequest {
   style?: StyleReference;
   pose?: PoseReference;
   init?: InitImageReference;
+  /** Keep this person's likeness (IPAdapter after the style reference). */
+  characterRef?: CharacterReference;
+  /** LoRAs applied in order after the checkpoint. */
+  loras?: readonly LoraReference[];
   /** Where it stands in the order pictures are wanted (T-1506): lower is drawn first. Not part of the picture. */
   rank?: number;
   /** Compatible earlier rendition to check in local storage. */
@@ -64,6 +97,7 @@ export interface ImageSource {
  */
 let lastStyle: { image: string; hash: number } | undefined;
 let lastInit: { image: string; hash: number } | undefined;
+let lastRef: { image: string; hash: number } | undefined;
 export function lookOf(req: ImageRequest): string {
   let style = '';
   if (req.style) {
@@ -75,7 +109,21 @@ export function lookOf(req: ImageRequest): string {
     if (lastInit?.image !== req.init.image) lastInit = { image: req.init.image, hash: hash32(req.init.image) };
     initKey = `${lastInit.hash}:${req.init.denoise ?? 0.52}`;
   }
-  return keyOf('l', [req.prompt, req.negative, req.seed, style, initKey]);
+  // Character references and LoRAs change the picture, so they are part of its look; requests without them keep the
+  // keys they always had (pictures already made are still found).
+  const extra: unknown[] = [];
+  if (req.pose) extra.push(['pose', hash32(req.pose.image), req.pose.strength ?? 0.85, req.pose.controlNetModel ?? '']);
+  if (req.init?.controlNetModel || req.init?.controlStrength !== undefined)
+    extra.push(['map', req.init.controlNetModel ?? '', req.init.controlStrength ?? 0.75]);
+  if (req.characterRef) {
+    if (lastRef?.image !== req.characterRef.image) lastRef = { image: req.characterRef.image, hash: hash32(req.characterRef.image) };
+    extra.push(`ref:${lastRef.hash}:${req.characterRef.weight ?? 0.6}`);
+  }
+  if (req.loras?.length) extra.push(req.loras.map((l) => `${l.name}:${l.strength ?? 0.8}:${l.clipStrength ?? l.strength ?? 0.8}`));
+  return keyOf(
+    'l',
+    extra.length ? [req.prompt, req.negative, req.seed, style, initKey, ...extra] : [req.prompt, req.negative, req.seed, style, initKey],
+  );
 }
 
 /** FNV-1a, 32 bit. */
@@ -134,21 +182,38 @@ export class ComfySource implements ImageSource {
    * style reference (already uploaded as `styleFile`), IPAdapter's style transfer sits between the model and the sampler.
    * With a pose reference (`poseFile`) and ControlNet model, ControlNetApplyAdvanced guides the character pose.
    */
-  workflow(req: ImageRequest, styleFile?: string, poseFile?: string, initFile?: string): Graph {
+  workflow(req: ImageRequest, styleFile?: string, poseFile?: string, initFile?: string, refFile?: string): Graph {
     const denoise = req.init && initFile ? (req.init.denoise ?? 0.52) : 1;
+    // LoRAs chain after the checkpoint: each takes the previous model and text encoder.
+    let model: [string, number] = ['ckpt', 0];
+    let clip: [string, number] = ['ckpt', 1];
+    const loraNodes: Graph = {};
+    (req.loras ?? []).forEach((l, i) => {
+      if (!l?.name) return;
+      const id = `lora${i}`;
+      const strength = Math.max(-2, Math.min(2, l.strength ?? 0.8));
+      loraNodes[id] = {
+        class_type: 'LoraLoader',
+        inputs: { model, clip, lora_name: l.name, strength_model: strength, strength_clip: Math.max(-2, Math.min(2, l.clipStrength ?? strength)) },
+      };
+      model = [id, 0];
+      clip = [id, 1];
+    });
     const g: Graph = {
       ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: this.o.checkpoint } },
-      pos: { class_type: 'CLIPTextEncode', inputs: { text: req.prompt, clip: ['ckpt', 1] } },
-      neg: { class_type: 'CLIPTextEncode', inputs: { text: req.negative, clip: ['ckpt', 1] } },
+      ...loraNodes,
+      pos: { class_type: 'CLIPTextEncode', inputs: { text: req.prompt, clip } },
+      neg: { class_type: 'CLIPTextEncode', inputs: { text: req.negative, clip } },
       size: { class_type: 'EmptyLatentImage', inputs: { width: req.width, height: req.height, batch_size: 1 } },
       sample: {
         class_type: 'KSampler',
         inputs: {
-          model: ['ckpt', 0],
+          model,
           positive: ['pos', 0],
           negative: ['neg', 0],
           latent_image: ['size', 0],
-          seed: req.seed,
+          // ComfyUI wants a non-negative integer; the same request always samples the same noise.
+          seed: Math.floor(Math.abs(req.seed)) % 2 ** 32,
           steps: this.o.steps,
           cfg: this.o.cfg ?? 6,
           sampler_name: this.o.sampler ?? 'euler',
@@ -167,7 +232,7 @@ export class ComfySource implements ImageSource {
     }
     if (req.style && styleFile) {
       g.styleImage = { class_type: 'LoadImage', inputs: { image: styleFile } };
-      g.ipaLoader = { class_type: 'IPAdapterUnifiedLoader', inputs: { model: ['ckpt', 0], preset: 'PLUS (high strength)' } };
+      g.ipaLoader = { class_type: 'IPAdapterUnifiedLoader', inputs: { model, preset: 'PLUS (high strength)' } };
       g.ipa = {
         class_type: 'IPAdapterAdvanced',
         inputs: {
@@ -183,6 +248,26 @@ export class ComfySource implements ImageSource {
         },
       };
       g.sample!.inputs.model = ['ipa', 0];
+    }
+    if (req.characterRef && refFile) {
+      // Likeness after style: a second IPAdapter on the (styled) model, linear so it keeps the face and palette.
+      g.refImage = { class_type: 'LoadImage', inputs: { image: refFile } };
+      g.refLoader = { class_type: 'IPAdapterUnifiedLoader', inputs: { model: g.sample!.inputs.model, preset: 'PLUS (high strength)' } };
+      g.refIpa = {
+        class_type: 'IPAdapterAdvanced',
+        inputs: {
+          model: ['refLoader', 0],
+          ipadapter: ['refLoader', 1],
+          image: ['refImage', 0],
+          weight: Math.max(0, Math.min(1, req.characterRef.weight ?? 0.6)),
+          weight_type: 'linear',
+          combine_embeds: 'concat',
+          start_at: 0,
+          end_at: 1,
+          embeds_scaling: 'V only',
+        },
+      };
+      g.sample!.inputs.model = ['refIpa', 0];
     }
     const cnModel = req.pose?.controlNetModel ?? this.o.controlNetPoseModel;
     if (req.pose && poseFile && cnModel) {
@@ -202,25 +287,25 @@ export class ComfySource implements ImageSource {
       };
       g.sample!.inputs.positive = ['poseApply', 0];
       g.sample!.inputs.negative = ['poseApply', 1];
-    } else {
-      const mapCnModel = req.init?.controlNetModel ?? this.o.controlNetMapModel;
-      if (req.init && initFile && mapCnModel) {
-        g.mapControlNet = { class_type: 'ControlNetLoader', inputs: { control_net_name: mapCnModel } };
-        g.mapApply = {
-          class_type: 'ControlNetApplyAdvanced',
-          inputs: {
-            positive: ['pos', 0],
-            negative: ['neg', 0],
-            control_net: ['mapControlNet', 0],
-            image: ['initImage', 0],
-            strength: req.init.controlStrength ?? 0.75,
-            start_percent: 0,
-            end_percent: 1,
-          },
-        };
-        g.sample!.inputs.positive = ['mapApply', 0];
-        g.sample!.inputs.negative = ['mapApply', 1];
-      }
+    }
+    // A layout map locks rooms and roads; with a pose too, both ControlNets chain (the map after the pose).
+    const mapCnModel = req.init?.controlNetModel ?? this.o.controlNetMapModel;
+    if (req.init && initFile && mapCnModel) {
+      g.mapControlNet = { class_type: 'ControlNetLoader', inputs: { control_net_name: mapCnModel } };
+      g.mapApply = {
+        class_type: 'ControlNetApplyAdvanced',
+        inputs: {
+          positive: g.sample!.inputs.positive,
+          negative: g.sample!.inputs.negative,
+          control_net: ['mapControlNet', 0],
+          image: ['initImage', 0],
+          strength: req.init.controlStrength ?? 0.75,
+          start_percent: 0,
+          end_percent: 1,
+        },
+      };
+      g.sample!.inputs.positive = ['mapApply', 0];
+      g.sample!.inputs.negative = ['mapApply', 1];
     }
     return g;
   }
@@ -254,10 +339,11 @@ export class ComfySource implements ImageSource {
     const hasCn = !!(req.pose?.controlNetModel ?? this.o.controlNetPoseModel);
     const poseFile = req.pose && hasCn ? await this.upload(req.pose.image, signal, 'lifesim-pose') : undefined;
     const initFile = req.init ? await this.upload(req.init.image, signal, 'lifesim-init') : undefined;
+    const refFile = req.characterRef ? await this.upload(req.characterRef.image, signal, 'lifesim-character') : undefined;
     const queued = await this.f(`${this.base}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: this.workflow(req, styleFile, poseFile, initFile), client_id: this.o.client ?? 'lifesim' }),
+      body: JSON.stringify({ prompt: this.workflow(req, styleFile, poseFile, initFile, refFile), client_id: this.o.client ?? 'lifesim' }),
       signal,
     });
     if (!queued.ok) throw new Error(`ComfyUI refused the job (HTTP ${queued.status}).`);
@@ -314,7 +400,13 @@ export class SdApiSource implements ImageSource {
   async draw(req: ImageRequest, signal: AbortSignal): Promise<string> {
     const useImg2Img = !!req.init?.image;
     const payload: Record<string, unknown> = {
-      prompt: req.prompt,
+      // The sdapi servers read LoRAs from the prompt: <lora:name:weight>.
+      prompt: [
+        req.prompt,
+        ...(req.loras ?? [])
+          .filter((l) => l?.name)
+          .map((l) => `<lora:${l.name.replace(/\.(safetensors|ckpt|pt)$/i, '')}:${Math.max(-2, Math.min(2, l.strength ?? 0.8))}>`),
+      ].join(' '),
       negative_prompt: req.negative,
       seed: req.seed,
       steps: this.o.steps,

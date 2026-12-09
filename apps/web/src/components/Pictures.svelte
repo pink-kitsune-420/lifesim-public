@@ -105,7 +105,11 @@
   let errorNote = $state<string | null>(null);
   let looking = $state(true);
   let background = $state(backgroundOn());
-  let styleOverride = $state('');
+  let styleOverride = $state(typeof game.world.flags.styleOverride === 'string' ? game.world.flags.styleOverride : '');
+  function saveStyleOverride() {
+    const next = styleOverride.trim();
+    if (next !== (game.world.flags.styleOverride ?? '')) session.mutate((g) => g.setFlag(undefined, 'styleOverride', next));
+  }
   let generatingKey = $state<string | null>(null);
   let batchBusy = $state(false);
   let showSetup = $state(false);
@@ -375,7 +379,13 @@
       {#if review.by === 'bundled.assets'}
         <label class="style-field">
           <span>Optional style prompt override</span>
-          <input type="text" bind:value={styleOverride} placeholder="e.g. cozy watercolor, retro ink print, studio clay…" maxlength="160" />
+          <input
+            type="text"
+            bind:value={styleOverride}
+            onchange={saveStyleOverride}
+            placeholder="e.g. cozy watercolor, retro ink print, studio clay…"
+            maxlength="160"
+          />
         </label>
       {/if}
 
@@ -442,6 +452,7 @@
           <input
             type="text"
             bind:value={styleOverride}
+            onchange={saveStyleOverride}
             placeholder="e.g. warm hand-painted gouache, crisp isometric vector, editorial photography…"
             maxlength="160"
           />
