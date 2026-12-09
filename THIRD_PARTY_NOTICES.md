@@ -6,7 +6,7 @@ LifeSim bundles or builds with:
 
 | Component | License | Notes |
 |---|---|---|
-| [MakeHuman base mesh](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/3dobjs/base.obj) | [CC0 1.0 Universal](licenses/makehuman/LICENSE.txt) | Adapted head and hand surfaces. Data Collection AB, Joel Palmius and Jonas Hauquier. |
+| [MakeHuman base mesh](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/3dobjs/base.obj) | [CC0 1.0 Universal](licenses/makehuman/LICENSE.txt) | Full-body base mesh, low-poly eyes, default skeleton/weights, and macro/facial/expression morph targets. Data Collection AB, Joel Palmius and Jonas Hauquier. |
 | Atkinson Hyperlegible (via `@fontsource/atkinson-hyperlegible`) | SIL Open Font License 1.1 | UI typeface, bundled in the web build. Font by the Braille Institute. |
 | Literata (via `@fontsource-variable/literata`) | SIL Open Font License 1.1 | Story typeface, bundled in the web build. Font by TypeTogether for Google. |
 | Svelte, Vite, Vitest, TypeScript, Prettier, tsx | MIT / Apache-2.0 | Build and test tooling. |

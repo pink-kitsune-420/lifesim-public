@@ -4,6 +4,8 @@ export * from './style-profile';
 export * from './face-landmarks';
 export * from './face-texture-painter';
 export * from './anime-toon-material';
+export * from './universal-human-material';
+export * from './universal-human-data';
 export * from './sculpted-anatomy';
 export * from './facial-rig';
 export * from './hair-builder';

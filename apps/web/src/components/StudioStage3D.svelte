@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import * as THREE from 'three';
+  import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
   import { gradeHex, type CharacterVisualSpec, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import {
@@ -59,6 +60,7 @@
 
   // Non-reactive Three.js runtime state
   let renderer: THREE.WebGLRenderer | null = null;
+  let envRT: THREE.WebGLRenderTarget | null = null;
   let scene: THREE.Scene | null = null;
   let camera: THREE.PerspectiveCamera | null = null;
   let rig: Rig3DInstance | null = null;
@@ -271,15 +273,27 @@
         preserveDrawingBuffer: true,
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.78;
       scene = new THREE.Scene();
       scene.background = new THREE.Color('#121521');
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envRT.texture;
+      roomEnv.dispose();
+      pmrem.dispose();
       camera = new THREE.PerspectiveCamera(34, 1, 0.05, 30);
 
-      // Subtle fill lighting for imported standard/MToon VRM files
-      const hemi = new THREE.HemisphereLight('#fff8ed', '#3a4258', 1.15);
-      const key = new THREE.DirectionalLight('#fff5e6', 1.35);
-      key.position.set(-1.5, 2.2, 2.5);
-      scene.add(hemi, key);
+      // Balanced 3-point studio lighting + IBL for unified PBR-first human rig & imported VRMs
+      const hemi = new THREE.HemisphereLight('#dce6ff', '#4f3a30', 0.4);
+      const key = new THREE.DirectionalLight('#fff0de', 1.15);
+      key.position.set(-1.6, 2.2, 2.4);
+      const rim = new THREE.DirectionalLight('#b4d0ff', 0.52);
+      rim.position.set(1.9, 1.5, -2.1);
+      const fill = new THREE.DirectionalLight('#ffecda', 0.16);
+      fill.position.set(0.8, 1.1, 2.0);
+      scene.add(hemi, key, rim, fill);
 
       startMs = performance.now();
       prevMs = startMs;
@@ -301,6 +315,8 @@
       rig.dispose();
       rig = null;
     }
+    envRT?.dispose();
+    envRT = null;
     renderer?.dispose();
     renderer = null;
     scene = null;
