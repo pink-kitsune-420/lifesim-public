@@ -20,6 +20,19 @@
   let draftPrompt = $state('');
   let drafting = $state(false);
   let draftPreview = $state<DraftedMedicalRule | null>(null);
+  let customFlareDrains = $state<string[]>(['need.energy']);
+
+  const FLARE_NEED_OPTIONS: { id: string; label: string }[] = [
+    { id: 'need.energy', label: 'Energy -15%' },
+    { id: 'need.fun', label: 'Fun -15%' },
+    { id: 'need.social', label: 'Social -15%' },
+    { id: 'need.food', label: 'Food -15%' },
+    { id: 'need.hygiene', label: 'Hygiene -15%' },
+  ];
+
+  function toggleFlareDrain(needId: string) {
+    customFlareDrains = customFlareDrains.includes(needId) ? customFlareDrains.filter((id) => id !== needId) : [...customFlareDrains, needId];
+  }
 
   const view = $derived.by(() => {
     session.version;
@@ -60,13 +73,17 @@
     if (!draftPreview) return;
     const d = draftPreview;
     session.mutate((g) => {
+      const flareDrains = Object.fromEntries(customFlareDrains.map((id) => [id, 1.15]));
       const res =
         d.kind === 'substance'
           ? addCustomMedicalDef(g, { kind: 'substance', def: d.def })
           : d.kind === 'injury'
             ? addCustomMedicalDef(g, { kind: 'injury', def: d.def })
             : d.kind === 'condition'
-              ? addCustomMedicalDef(g, { kind: 'condition', def: d.def })
+              ? addCustomMedicalDef(g, {
+                  kind: 'condition',
+                  def: { ...d.def, ...(Object.keys(flareDrains).length ? { flareDrains } : {}) },
+                })
               : addCustomMedicalDef(g, { kind: 'ailment', def: d.def });
       note = res.message;
       if (res.ok) {
@@ -312,6 +329,22 @@
           <span class="mr-badge">{draftPreview.source === 'ai' ? 'AI Draft' : 'Offline Schema'} · {draftPreview.kind}</span>
         </div>
         <p>{draftPreview.def.summary}</p>
+        {#if draftPreview.kind === 'condition'}
+          <div class="mr-drain-row" role="group" aria-label="Needs drained during flare">
+            <span class="mr-drain-label">Needs drained during flare:</span>
+            {#each FLARE_NEED_OPTIONS as opt (opt.id)}
+              <button
+                type="button"
+                class="mr-drain-pill"
+                class:active={customFlareDrains.includes(opt.id)}
+                aria-pressed={customFlareDrains.includes(opt.id)}
+                onclick={() => toggleFlareDrain(opt.id)}
+              >
+                {opt.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
         <div class="mr-btn-row">
           <button type="button" class="mr-btn primary" onclick={installDraft}>Install Rule Live</button>
           <button type="button" class="mr-btn" onclick={() => (draftPreview = null)}>Discard</button>
@@ -574,5 +607,31 @@
   .mr-rm:hover {
     color: var(--paper);
     border-color: var(--bad);
+  }
+  .mr-drain-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .mr-drain-label {
+    font-size: 0.7rem;
+    color: var(--muted);
+    font-weight: 700;
+  }
+  .mr-drain-pill {
+    padding: 0.14rem 0.48rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    font-size: 0.68rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .mr-drain-pill.active {
+    border-color: var(--sodium);
+    color: var(--sodium);
+    background: var(--sodium-dim);
   }
 </style>

@@ -58,7 +58,11 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
     });
   const before = await state();
   const layout = page.getByRole('dialog', { name: 'Layout', exact: true });
-  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  const openLayout = async () => {
+    await page.locator('[data-hub-btn="settings"]').click();
+    await page.locator('[data-layout-opener]').click();
+  };
+  await openLayout();
   await layout.getByLabel('Preset').selectOption('picnic.outdoors');
   await layout.getByRole('button', { name: 'Apply' }).click();
   const scenePicnic = page.locator('.activity-strip').getByRole('button', { name: /Share a picnic…/ });
@@ -68,12 +72,12 @@ test('a picnic pack uses shared controls, layout presets, per-life pins and exac
   await expect(scenePicnic).toHaveCount(0);
   await page.setViewportSize(originalSize);
   await expect(scenePicnic).toBeVisible();
-  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await openLayout();
   await layout.getByLabel('Shared activities').selectOption('dock');
   await layout.getByLabel('Preset').selectOption('picnic.outdoors');
   await layout.getByRole('button', { name: 'Apply' }).click();
   await expect(page.locator('.activity-strip')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await openLayout();
   await layout.getByRole('button', { name: 'Restore defaults' }).click();
   await expect(layout.getByLabel('Shared activities')).toHaveValue('preset');
   await layout.getByRole('button', { name: 'Apply' }).click();

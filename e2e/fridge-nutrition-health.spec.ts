@@ -41,11 +41,15 @@ test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and Vitals & Hormones dash
   await vitalsBtn.click();
   const healthDialog = page.locator('[role="dialog"]').last();
   await expect(healthDialog).toContainText('How Your Body Feels Right Now');
+  await healthDialog.getByRole('button', { name: 'Full Clinical' }).click();
   await expect(healthDialog).toContainText('Cortisol (Stress)');
   await expect(healthDialog).toContainText('Immune Resilience');
-  await expect(healthDialog).toContainText('Realistic Labs: ON');
-  await healthDialog.getByRole('tab', { name: /Vitamins & Nutrition/ }).click();
+  await expect(healthDialog).toContainText('Labs: Doctor-Gated');
+
+  await healthDialog.getByRole('tab', { name: /^Nutrition$/ }).click();
   await expect(healthDialog).toContainText('Vitamin D');
+
+  await healthDialog.getByRole('tab', { name: /Body & Mind/ }).click();
   await healthDialog.getByRole('tab', { name: /Cycle \/ HRT/ }).click();
   await healthDialog.getByRole('button', { name: /Estrogen HRT/ }).click();
   await expect(healthDialog).toContainText('Estradiol (E2)');
@@ -54,10 +58,12 @@ test('Fridge/Freezer 2D spot, Kitchen nutrient chips, and Vitals & Hormones dash
   await healthDialog.getByRole('button', { name: /Take scheduled dose/ }).click();
   await expect(healthDialog).toContainText('First logged dose');
 
-  // Glucose & CGM tab stays hidden until Diabetes is enabled via Health Conditions
+  // Glucose & CGM sub-tab inside Conditions & Care stays hidden until Diabetes is enabled
+  await healthDialog.getByRole('tab', { name: /Conditions & Care/ }).click();
   await expect(healthDialog.getByRole('tab', { name: /Glucose & CGM/ })).toHaveCount(0);
 
-  await healthDialog.getByRole('tab', { name: /Health Conditions/ }).click();
+  // Verify universal modular condition impact chips are shown cleanly before & after enabling
+  await expect(healthDialog).toContainText(/Mood -?\d/);
   await healthDialog.getByPlaceholder(/Search asthma/i).fill('type 1');
   await healthDialog.getByRole('button', { name: 'Enable' }).first().click();
   await expect(healthDialog.getByRole('tab', { name: /Glucose & CGM/ })).toBeVisible();

@@ -13,7 +13,8 @@ test('layout choices persist independently of the life and screen size', async (
   await button(page, 'Start with defaults').click();
   const before = await snapshot(page),
     small = page.viewportSize()!.width <= 860;
-  await button(page, 'Layout').click();
+  await page.locator('[data-hub-btn="settings"]').click();
+  await page.locator('[data-layout-opener]').click();
   const editor = page.getByRole('dialog', { name: 'Layout' });
   await editor.getByLabel('Preset').selectOption('stats');
   await editor.getByRole('button', { name: 'Arrange panels' }).click();
@@ -70,7 +71,8 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   await button(page, 'Start with defaults').click();
   const panel = page.locator('[data-window="reading-desk.notebook"]');
   await expect(panel).toHaveCount(0);
-  await button(page, 'Layout').click();
+  await page.locator('[data-hub-btn="settings"]').click();
+  await page.locator('[data-layout-opener]').click();
   let editor = page.getByRole('dialog', { name: 'Layout' });
   await editor.getByLabel('Preset').selectOption('reading-desk.study');
   await editor.getByRole('button', { name: 'Arrange panels' }).click();
@@ -90,7 +92,8 @@ test('a layout pack contributes a panel only on selection and stale panels are r
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await button(page, 'Start with defaults').click();
   await expect(panel).toHaveCount(0);
-  await button(page, 'Layout').click();
+  await page.locator('[data-hub-btn="settings"]').click();
+  await page.locator('[data-layout-opener]').click();
   editor = page.getByRole('dialog', { name: 'Layout' });
   await editor.getByRole('button', { name: 'Restore defaults' }).click();
   await editor.getByRole('button', { name: 'Apply', exact: true }).click();

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { version } from '../../../../package.json';
   import { observer } from '../lib/observer.svelte';
   import PlayObserver from './PlayObserver.svelte';
@@ -29,6 +29,7 @@
   let age = $state(24);
   let showMods = $state(false);
   let showWizard = $state(false);
+  let showQuickEdit = $state(false);
   let showModelSetup = $state(false);
   let fileInput: HTMLInputElement | undefined = $state();
   let editionTick = $state(0);
@@ -110,8 +111,8 @@
       appearance: looks.length ? Object.fromEntries(looks.map((l) => [l.id, l.options[0]?.value ?? ''])) : undefined,
     });
   }
-  function start(e: SubmitEvent) {
-    e.preventDefault();
+  function start(e?: Event) {
+    e?.preventDefault();
     if (!chosen || !name.trim()) return;
     const options = Object.fromEntries(Object.entries(optionValues).filter(([id]) => worldOptions.some((o) => o.id === id)));
     const look = Object.fromEntries(looks.map((l) => [l.id, appearance[l.id] ?? l.options[0]?.value ?? '']));
@@ -217,7 +218,7 @@
 
     <div class="quick">
       <h2>What world would you like to live in?</h2>
-      {#if tags.length > 1}
+      {#if tags.length > 1 && (settings.length > 3 || tagFilter.length > 0)}
         <div class="tags" role="group" aria-label="Filter worlds">
           {#each tags as t (t)}
             <button type="button" class="tag" aria-pressed={tagFilter.includes(t)} onclick={() => toggleTag(t)}>{t}</button>
@@ -251,15 +252,26 @@
           type="button"
           class={quickStarts.length ? 'secondary' : 'primary'}
           disabled={!scenarios[0] || cannotStart}
-          title={scenarios[0]?.label}
-          onclick={() => startDefaults()}
+          onclick={() => (showWizard = true)}
         >
-          Start with defaults
-        </button>
-        <button type="button" class="secondary" disabled={!scenarios[0] || cannotStart} onclick={() => (showWizard = true)}>
           Character Wizard
         </button>
-        <button type="button" class="link" onclick={() => nameInput?.focus()}> Quick edit </button>
+      </div>
+      <div class="quick-links">
+        <button type="button" class="link" disabled={!chosen || cannotStart} onclick={() => start()}>Start a new life</button>
+        <button type="button" class="link" disabled={!scenarios[0] || cannotStart} title={scenarios[0]?.label} onclick={() => startDefaults()}>
+          Start with defaults
+        </button>
+        <button
+          type="button"
+          class="link"
+          onclick={() => {
+            showQuickEdit = true;
+            void tick().then(() => nameInput?.focus());
+          }}
+        >
+          Quick edit
+        </button>
       </div>
       {#if scenarios[0] && quickStarts.length}
         <p class="quick-note">“Start with defaults” begins at {scenarios[0].label}.</p>
@@ -330,146 +342,152 @@
       </details>
     {/if}
 
-    <section class="customize-box" aria-label="Customize character and world">
-      <form onsubmit={start}>
-        <h2>Who are you?</h2>
-        <div class="fields">
-          <label>
-            <span>Name</span>
-            <input data-observe-text="Character name" bind:this={nameInput} bind:value={name} maxlength="40" required autocomplete="off" />
-          </label>
-          <label>
-            <span>Pronouns</span>
-            <select bind:value={pronouns}>
-              <option value="she">she / her</option>
-              <option value="he">he / him</option>
-              <option value="they">they / them</option>
-            </select>
-          </label>
-          <label class="age">
-            <span>Age</span>
-            <input type="number" bind:value={age} min="18" max="90" />
-          </label>
-        </div>
-
-        <div class="actions actions-top">
-          <button class="primary" type="submit" disabled={!chosen || cannotStart}> Start a new life </button>
-          <span class="hint-inline">Or tailor looks, traits, background &amp; world below first</span>
-        </div>
-
-        {#if looks.length}
-          <div class="fields looks">
-            {#each looks as l (l.id)}
-              <label>
-                <span>{l.label}</span>
-                <select
-                  value={appearance[l.id] ?? l.options[0]?.value}
-                  onchange={(e) => (appearance[l.id] = (e.currentTarget as HTMLSelectElement).value)}
-                >
-                  {#each l.options as o (o.value)}
-                    <option value={o.value}>{o.label}</option>
-                  {/each}
-                </select>
-              </label>
-            {/each}
+    <details class="quick-edit-wrap" bind:open={showQuickEdit}>
+      <summary>Quick customize without wizard</summary>
+      <section class="customize-box" aria-label="Customize character and world">
+        <form onsubmit={start}>
+          <h2>Who are you?</h2>
+          <div class="fields">
+            <label>
+              <span>Name</span>
+              <input data-observe-text="Character name" bind:this={nameInput} bind:value={name} maxlength="40" required autocomplete="off" />
+            </label>
+            <label>
+              <span>Pronouns</span>
+              <select bind:value={pronouns}>
+                <option value="she">she / her</option>
+                <option value="he">he / him</option>
+                <option value="they">they / them</option>
+              </select>
+            </label>
+            <label class="age">
+              <span>Age</span>
+              <input type="number" bind:value={age} min="18" max="90" />
+            </label>
           </div>
-        {/if}
 
-        {#if traitDefs.length}
-          <h3 id="traits-label">Personality <small>(up to two)</small></h3>
-          <div class="tags" role="group" aria-labelledby="traits-label">
-            {#each traitDefs as t (t.id)}
-              {@const why = traitBlock(t.id)}
-              <button
-                type="button"
-                class="tag"
-                aria-pressed={traits.includes(t.id)}
-                disabled={!!why}
-                title={why ?? t.description}
-                onclick={() => toggleTrait(t.id)}
-              >
-                {t.label}
-              </button>
-            {/each}
+          <div class="actions actions-top">
+            <button class="primary" type="submit" disabled={!chosen || cannotStart}> Start with custom settings </button>
+            <span class="hint-inline">Or tailor looks, traits, background &amp; world below first</span>
           </div>
-          {#if traitHint}<p class="hint">{traitHint}</p>{/if}
-        {/if}
 
-        {#if backgrounds.length}
-          <h2>Before you came here</h2>
-          <div class="scenarios" role="radiogroup" aria-label="Background">
-            {#each backgrounds as b (b.id)}
-              <label class="scenario" class:on={background?.id === b.id}>
-                <input type="radio" name="background" value={b.id} checked={background?.id === b.id} onchange={() => (backgroundId = b.id)} />
-                <strong>{b.label}</strong>
-                <span>{b.description ?? ''}</span>
-              </label>
-            {/each}
-          </div>
-        {/if}
-
-        <h2>Where does it start?</h2>
-        {#if scenarios.length === 0}
-          <p class="empty">No scenario is available with these mods. Turn on a setting mod such as Linden City below.</p>
-        {:else}
-          <div class="scenarios" role="radiogroup" aria-label="Scenario">
-            {#each scenarios as s (s.id)}
-              <label class="scenario" class:on={chosen?.id === s.id}>
-                <input type="radio" name="scenario" value={s.id} checked={chosen?.id === s.id} onchange={() => (scenarioId = s.id)} />
-                <strong>{s.label}</strong>
-                <span>{s.description}</span>
-              </label>
-            {/each}
-          </div>
-        {/if}
-
-        {#if worldOptions.length}
-          <h2>World options</h2>
-          <div class="options">
-            {#each worldOptions as o (o.id)}
-              {#if o.type === 'boolean'}
-                <label class="check">
-                  <input
-                    type="checkbox"
-                    checked={optionValue(o.id, o.default) === true}
-                    onchange={(e) => (optionValues[o.id] = (e.currentTarget as HTMLInputElement).checked)}
-                  />
-                  <span>
-                    <strong>{o.label}</strong>{#if o.description}<small>{o.description}</small>{/if}
-                  </span>
-                </label>
-              {:else if o.type === 'select'}
+          {#if looks.length}
+            <div class="fields looks">
+              {#each looks as l (l.id)}
                 <label>
-                  <span>{o.label}</span>
-                  <select value={optionValue(o.id, o.default)} onchange={(e) => (optionValues[o.id] = (e.currentTarget as HTMLSelectElement).value)}>
-                    {#each o.options ?? [] as opt (opt.value)}
-                      <option value={opt.value}>{opt.label}</option>
+                  <span>{l.label}</span>
+                  <select
+                    value={appearance[l.id] ?? l.options[0]?.value}
+                    onchange={(e) => (appearance[l.id] = (e.currentTarget as HTMLSelectElement).value)}
+                  >
+                    {#each l.options as o (o.value)}
+                      <option value={o.value}>{o.label}</option>
                     {/each}
                   </select>
-                  {#if o.description}<small>{o.description}</small>{/if}
                 </label>
-              {:else if o.type === 'number'}
-                <label>
-                  <span>{o.label}</span>
-                  <input
-                    type="number"
-                    min={o.min}
-                    max={o.max}
-                    value={optionValue(o.id, o.default)}
-                    onchange={(e) => (optionValues[o.id] = Number((e.currentTarget as HTMLInputElement).value))}
-                  />
-                  {#if o.description}<small>{o.description}</small>{/if}
-                </label>
-              {/if}
-            {/each}
-          </div>
-        {/if}
+              {/each}
+            </div>
+          {/if}
 
-        {#if blocking.length}
-          <p class="problem">Fix the mod list first: {blocking[0]!.message}</p>
-        {/if}
-      </form>
-    </section>
+          {#if traitDefs.length}
+            <h3 id="traits-label">Personality <small>(up to two)</small></h3>
+            <div class="tags" role="group" aria-labelledby="traits-label">
+              {#each traitDefs as t (t.id)}
+                {@const why = traitBlock(t.id)}
+                <button
+                  type="button"
+                  class="tag"
+                  aria-pressed={traits.includes(t.id)}
+                  disabled={!!why}
+                  title={why ?? t.description}
+                  onclick={() => toggleTrait(t.id)}
+                >
+                  {t.label}
+                </button>
+              {/each}
+            </div>
+            {#if traitHint}<p class="hint">{traitHint}</p>{/if}
+          {/if}
+
+          {#if backgrounds.length}
+            <h2>Before you came here</h2>
+            <div class="scenarios" role="radiogroup" aria-label="Background">
+              {#each backgrounds as b (b.id)}
+                <label class="scenario" class:on={background?.id === b.id}>
+                  <input type="radio" name="background" value={b.id} checked={background?.id === b.id} onchange={() => (backgroundId = b.id)} />
+                  <strong>{b.label}</strong>
+                  <span>{b.description ?? ''}</span>
+                </label>
+              {/each}
+            </div>
+          {/if}
+
+          <h2>Where does it start?</h2>
+          {#if scenarios.length === 0}
+            <p class="empty">No scenario is available with these mods. Turn on a setting mod such as Linden City below.</p>
+          {:else}
+            <div class="scenarios" role="radiogroup" aria-label="Scenario">
+              {#each scenarios as s (s.id)}
+                <label class="scenario" class:on={chosen?.id === s.id}>
+                  <input type="radio" name="scenario" value={s.id} checked={chosen?.id === s.id} onchange={() => (scenarioId = s.id)} />
+                  <strong>{s.label}</strong>
+                  <span>{s.description}</span>
+                </label>
+              {/each}
+            </div>
+          {/if}
+
+          {#if worldOptions.length}
+            <h2>World options</h2>
+            <div class="options">
+              {#each worldOptions as o (o.id)}
+                {#if o.type === 'boolean'}
+                  <label class="check">
+                    <input
+                      type="checkbox"
+                      checked={optionValue(o.id, o.default) === true}
+                      onchange={(e) => (optionValues[o.id] = (e.currentTarget as HTMLInputElement).checked)}
+                    />
+                    <span>
+                      <strong>{o.label}</strong>{#if o.description}<small>{o.description}</small>{/if}
+                    </span>
+                  </label>
+                {:else if o.type === 'select'}
+                  <label>
+                    <span>{o.label}</span>
+                    <select
+                      value={optionValue(o.id, o.default)}
+                      onchange={(e) => (optionValues[o.id] = (e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      {#each o.options ?? [] as opt (opt.value)}
+                        <option value={opt.value}>{opt.label}</option>
+                      {/each}
+                    </select>
+                    {#if o.description}<small>{o.description}</small>{/if}
+                  </label>
+                {:else if o.type === 'number'}
+                  <label>
+                    <span>{o.label}</span>
+                    <input
+                      type="number"
+                      min={o.min}
+                      max={o.max}
+                      value={optionValue(o.id, o.default)}
+                      onchange={(e) => (optionValues[o.id] = Number((e.currentTarget as HTMLInputElement).value))}
+                    />
+                    {#if o.description}<small>{o.description}</small>{/if}
+                  </label>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+
+          {#if blocking.length}
+            <p class="problem">Fix the mod list first: {blocking[0]!.message}</p>
+          {/if}
+        </form>
+      </section>
+    </details>
     <PlayObserver />
   </div>
   {#if showWizard && scenarios.length}
@@ -520,6 +538,46 @@
   .quick .actions {
     margin-top: 0.75rem;
     gap: 0.65rem 1rem;
+  }
+  .quick-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin-top: 0.45rem;
+  }
+  .quick-links button {
+    min-height: 2.2rem;
+    font-size: var(--t-sm);
+  }
+  .quick-edit-wrap {
+    margin-top: 1.4rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--sunken);
+    padding: 0.65rem 0.9rem;
+  }
+  .quick-edit-wrap summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: var(--t-sm);
+    color: var(--muted);
+    list-style: none;
+  }
+  .quick-edit-wrap summary::-webkit-details-marker {
+    display: none;
+  }
+  .quick-edit-wrap summary::before {
+    content: '▸ ';
+  }
+  .quick-edit-wrap[open] summary {
+    color: var(--paper);
+    margin-bottom: 0.85rem;
+    padding-bottom: 0.65rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .quick-edit-wrap[open] summary::before {
+    content: '▾ ';
+    color: var(--sodium);
   }
   .world-strip {
     display: grid;

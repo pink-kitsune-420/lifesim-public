@@ -70,38 +70,40 @@
   const hub = $derived(ui.pauseHub);
   const at = $derived(ui.pause ?? (hub === 'settings' ? 'settings' : 'me'));
 
+  const LIFE_IDS = new Set(['life', 'people', 'journal', 'money', 'jobs', 'goals']);
+
+  const lifeSubItems = $derived.by((): HubSectionItem[] => {
+    const byId = new Map(v.sections.map((s) => [s.id, s]));
+    const items: HubSectionItem[] = [];
+    if (byId.get('people')) items.push({ id: 'people', label: 'People', icon: 'people' });
+    if (byId.get('journal')) items.push({ id: 'journal', label: 'Memories', icon: 'journal' });
+    if (byId.get('money')) items.push({ id: 'money', label: 'Finances', icon: 'money' });
+    if (byId.get('jobs')) items.push({ id: 'jobs', label: 'Work', icon: 'jobs' });
+    const goalsDef = byId.get('goals');
+    if (goalsDef) items.push({ id: 'goals', label: goalsDef.label, icon: goalsDef.icon });
+    return items;
+  });
+
   const characterGroups = $derived.by((): HubGroup[] => {
     const byId = new Map(v.sections.map((s) => [s.id, s]));
     const builtInIds = new Set(['me', 'goals', 'people', 'journal', 'money', 'jobs', 'web', 'settings']);
     const meDef = byId.get('me');
-    const peopleDef = byId.get('people');
-    const journalDef = byId.get('journal');
-    const moneyDef = byId.get('money');
-    const jobsDef = byId.get('jobs');
-    const goalsDef = byId.get('goals');
 
     const character: HubSectionItem[] = [
-      { id: 'me', label: 'Profile & Stats', summary: meDef?.summary || 'Needs, attributes, voice & traits', icon: 'me' },
-      { id: 'health', label: 'Health & Identity', summary: 'Vitals, hormones, mind & conditions', icon: 'health' },
-      { id: 'train', label: 'Fitness & Skills', summary: 'Workouts, physique & mastery trees', icon: 'train' },
-      { id: 'bag', label: 'Bag & Gear', summary: 'Pockets, carried gear, wardrobe & stash', icon: 'bag' },
+      { id: 'me', label: 'Profile', summary: meDef?.summary || 'Needs, attributes, voice & look', icon: 'me' },
+      { id: 'health', label: 'Health', summary: 'Vitals, mind, body & conditions', icon: 'health' },
+      { id: 'train', label: 'Skills & Fitness', summary: 'Workouts, physique & mastery', icon: 'train' },
+      { id: 'bag', label: 'Bag & Gear', summary: 'Pockets, wardrobe & stash', icon: 'bag' },
     ];
-
-    const life: HubSectionItem[] = [];
-    if (peopleDef) life.push({ id: 'people', label: 'People', summary: 'Relationships & everyone you know', icon: 'people' });
-    if (journalDef) life.push({ id: 'journal', label: 'Memories', summary: 'What you remember & town calendar', icon: 'journal' });
-    if (moneyDef) life.push({ id: 'money', label: 'Finances', summary: 'Balances, accounts & bills', icon: 'money' });
-    if (jobsDef) life.push({ id: 'jobs', label: 'Work', summary: jobsDef.summary || 'Current work & openings', icon: 'jobs' });
-    if (goalsDef) life.push({ id: 'goals', label: goalsDef.label, summary: goalsDef.summary, icon: goalsDef.icon });
+    if (lifeSubItems.length) {
+      character.push({ id: 'life', label: 'Life', summary: 'People, memories, money, work & goals', icon: 'people' });
+    }
 
     const custom = v.sections
       .filter((s) => !builtInIds.has(s.id))
       .map((s): HubSectionItem => ({ id: s.id, label: s.label, summary: s.summary, icon: s.icon, slot: s.slot }));
 
-    const groups: HubGroup[] = [
-      { id: 'character', label: 'Character', items: character },
-      { id: 'life', label: 'Life & World', items: life },
-    ];
+    const groups: HubGroup[] = [{ id: 'character', label: 'Me', items: character }];
     if (custom.length) groups.push({ id: 'mods', label: 'World & Mods', items: custom });
     return groups.filter((g) => g.items.length > 0);
   });
@@ -109,37 +111,43 @@
   const settingsGroups = $derived.by((): HubGroup[] => [
     {
       id: 'controls',
-      label: 'Game Settings',
+      label: 'Essentials',
       items: [
-        { id: 'settings', label: 'General & Display', summary: 'Saves, display, text & gameplay', icon: 'settings' },
+        { id: 'settings', label: 'General & Display', summary: 'Saves, display, layout & keys', icon: 'settings' },
         { id: 'ai', label: 'AI & Mods', summary: 'Local LLM setup & mod options', icon: 'ai' },
       ],
     },
     {
       id: 'studio',
-      label: 'World Studio',
+      label: 'Studio & Advanced',
       items: [
-        { id: 'director', label: 'Story Director', summary: 'Tone, scenes, calendar & world bundles', icon: 'director' },
+        { id: 'director', label: 'Story Director', summary: 'Tone, scenes, calendar & world', icon: 'director' },
         { id: 'pictures', label: 'Pictures & Art', summary: 'AI art generator, backdrops & packs', icon: 'pictures' },
+        { id: 'debug', label: 'Debug & Info', summary: 'World seed, playtest rec & cheats', icon: 'debug' },
       ],
-    },
-    {
-      id: 'tools',
-      label: 'Tools & Save Info',
-      items: [{ id: 'debug', label: 'Debug & Info', summary: 'World seed, playtest rec & cheats', icon: 'debug' }],
     },
   ]);
 
   const activeGroups = $derived(hub === 'settings' ? settingsGroups : characterGroups);
   const flatSections = $derived(activeGroups.flatMap((g) => g.items));
-  const activeSection = $derived(flatSections.find((s) => s.id === at));
+  const isLifeSection = $derived(hub === 'character' && LIFE_IDS.has(at));
+  const activeLifeSub = $derived(isLifeSection ? (at === 'life' ? (lifeSubItems[0]?.id ?? 'people') : at) : '');
+  const navActiveId = $derived(isLifeSection ? 'life' : at);
+  const activeSection = $derived(flatSections.find((s) => s.id === navActiveId));
+  const activeLifeItem = $derived(lifeSubItems.find((s) => s.id === activeLifeSub));
   const customEngineSection = $derived(v.sections.find((s) => s.id === at));
 
   const hubTitle = $derived(hub === 'settings' ? 'Settings' : 'Me');
   const isHubRoot = $derived((hub === 'character' && at === 'me') || (hub === 'settings' && at === 'settings'));
   const upLabel = $derived(hub === 'settings' ? 'Settings' : 'Me');
   const headingText = $derived(
-    hub === 'settings' ? (activeSection?.label ?? 'General & Display') : isHubRoot ? 'Me · Character Sheet' : (activeSection?.label ?? 'Me'),
+    hub === 'settings'
+      ? (activeSection?.label ?? 'General & Display')
+      : isLifeSection
+        ? `Life · ${activeLifeItem?.label ?? 'People'}`
+        : isHubRoot
+          ? 'Me · Profile'
+          : (activeSection?.label ?? 'Me'),
   );
 
   function iconFor(icon: string): string {
@@ -182,8 +190,9 @@
   });
 
   function goSection(id: string, from?: HTMLElement) {
-    if (id === at) return;
-    ui.openHub(hub, id, from);
+    const resolved = id === 'life' ? (lifeSubItems[0]?.id ?? 'people') : id;
+    if (resolved === at) return;
+    ui.openHub(hub, resolved, from);
   }
 
   function switchHub(nextHub: HubKind, from?: HTMLElement) {
@@ -271,7 +280,7 @@
             <button
               type="button"
               class="rail-item"
-              aria-current={at === s.id ? 'page' : undefined}
+              aria-current={navActiveId === s.id ? 'page' : undefined}
               data-rail-section={s.id}
               data-pause-entry={'rail-' + s.id}
               onclick={(e) => goSection(s.id, e.currentTarget)}
@@ -344,11 +353,31 @@
 
       <nav class="mobile-tabs" aria-label="Switch section">
         {#each flatSections as s (s.id)}
-          <button type="button" data-section={s.id} aria-current={at === s.id ? 'page' : undefined} onclick={(e) => goSection(s.id, e.currentTarget)}>
+          <button
+            type="button"
+            data-section={s.id}
+            aria-current={navActiveId === s.id ? 'page' : undefined}
+            onclick={(e) => goSection(s.id, e.currentTarget)}
+          >
             {s.label}
           </button>
         {/each}
       </nav>
+
+      {#if isLifeSection && lifeSubItems.length > 0}
+        <nav class="life-sub-tabs" aria-label="Life sub-sections">
+          {#each lifeSubItems as sub (sub.id)}
+            <button
+              type="button"
+              data-life-tab={sub.id}
+              aria-current={activeLifeSub === sub.id ? 'page' : undefined}
+              onclick={(e) => goSection(sub.id, e.currentTarget)}
+            >
+              {sub.label}
+            </button>
+          {/each}
+        </nav>
+      {/if}
 
       {#if at === 'me'}
         <section class="you" aria-label="You"><You /></section>
@@ -358,21 +387,21 @@
         <section aria-label="Fitness, Martial Arts and Classes"><TrainingDashboard /></section>
       {:else if at === 'bag'}
         <section aria-label="Bag and Pockets"><StoragePop initialTab="bag" embedded /></section>
-      {:else if at === 'goals'}
+      {:else if activeLifeSub === 'goals' || at === 'goals'}
         {#each v.goals as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
         {#if !v.goals.length}<p class="empty">No goals to set in this world.</p>{/if}
-      {:else if at === 'people'}
+      {:else if activeLifeSub === 'people' || at === 'people'}
         <People />
-      {:else if at === 'journal'}
+      {:else if activeLifeSub === 'journal' || at === 'journal'}
         <Journal mode="memories" />
-      {:else if at === 'money'}
+      {:else if activeLifeSub === 'money' || at === 'money'}
         <PageJumps label="Money sections" items={v.moneyPanels.filter((p) => p.title).map((p) => ({ id: 'money-' + p.id, label: p.title! }))} />
         {#if v.hasAccounts}
           <div class="block"><BankingHub readonly /></div>
         {/if}
         <div class="block total"><span>Balance</span><strong>{v.money}</strong></div>
         {#each v.moneyPanels as p (p.id)}<div class="block" id={'money-' + p.id} tabindex="-1"><SlotPanel panel={p} heading="h3" /></div>{/each}
-      {:else if at === 'jobs'}
+      {:else if activeLifeSub === 'jobs' || at === 'jobs'}
         {#each v.jobs as p (p.id)}<div class="block"><SlotPanel panel={p} heading="h3" /></div>{/each}
         {#if !v.jobs.length}<p class="empty">No work in this world.</p>{/if}
       {:else if at === 'settings'}
@@ -399,6 +428,31 @@
 <style>
   .screen :global([tabindex='-1']) {
     scroll-margin-block-start: 4.5rem;
+  }
+  .life-sub-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding-bottom: 0.65rem;
+    margin-bottom: 0.85rem;
+    border-bottom: 1px solid var(--k-line);
+  }
+  .life-sub-tabs button {
+    min-height: 2.15rem;
+    padding: 0.25rem 0.72rem;
+    border-radius: 99px;
+    border: 1px solid var(--k-line);
+    background: var(--k-tile);
+    color: var(--k-muted);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .life-sub-tabs button[aria-current='page'] {
+    border-color: var(--k-accent);
+    background: color-mix(in srgb, var(--k-accent) 16%, var(--k-tile));
+    color: var(--k-ink);
   }
   .hub-switcher {
     display: grid;

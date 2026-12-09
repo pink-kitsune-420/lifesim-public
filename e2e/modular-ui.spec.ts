@@ -23,7 +23,10 @@ test('Evening and phone arrangements survive canceled previews and a reload', as
   await page.goto('/');
   await page.getByRole('button', { name: 'Start at Bean & Bloom' }).click();
   const editor = page.getByRole('dialog', { name: 'Layout', exact: true });
-  const open = () => page.getByRole('button', { name: 'Layout', exact: true }).click();
+  const open = async () => {
+    await page.locator('[data-hub-btn="settings"]').click();
+    await page.locator('[data-layout-opener]').click();
+  };
   const button = (name: string) => editor.getByRole('button', { name, exact: true });
   const windows = page.locator('[data-window]');
   await page.getByRole('button', { name: 'All actions…' }).click();
@@ -36,7 +39,7 @@ test('Evening and phone arrangements survive canceled previews and a reload', as
       return [s.slotId, s.game.world.time, s.game.log.length, ...s.pins];
     });
   const originalLife = await life();
-  const saved = () => page.evaluate(() => [localStorage.getItem('lifesim.layout.v2.desktop'), localStorage.getItem('lifesim.layout.v2.phone')]);
+  const saved = () => page.evaluate(() => [localStorage.getItem('lifesim.layout.v3.desktop'), localStorage.getItem('lifesim.layout.v3.phone')]);
   await open();
   await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('reading');
   await button('Arrange panels').click();
@@ -95,7 +98,8 @@ test('a notebook pack can be arranged, disabled and restored using the standard 
   await expect(page.getByRole('status')).toContainText('Imported');
   await start();
   await expect(panel).toHaveCount(0);
-  await page.getByRole('button', { name: 'Layout', exact: true }).press('Enter');
+  await page.locator('[data-hub-btn="settings"]').press('Enter');
+  await page.locator('[data-layout-opener]').press('Enter');
   const ed = page.getByRole('dialog', { name: 'Layout' });
   await ed.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('travel-notes.reading');
   await ed.getByRole('button', { name: 'Arrange panels' }).press('Enter');
@@ -155,7 +159,8 @@ test('an interrupted desktop drag keeps the last applied position', async ({ pag
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
   await page.getByRole('button', { name: 'Start with defaults' }).click();
-  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await page.locator('[data-hub-btn="settings"]').click();
+  await page.locator('[data-layout-opener]').click();
   const ed = page.getByRole('dialog', { name: 'Layout' });
   await ed.getByRole('button', { name: 'Arrange panels' }).click();
   await ed.getByRole('combobox', { name: 'Panel', exact: true }).selectOption('life.people');
@@ -167,7 +172,7 @@ test('an interrupted desktop drag keeps the last applied position', async ({ pag
     box = (await handle.boundingBox())!;
   const x = box.x + box.width / 2,
     y = box.y + box.height / 2;
-  const saved = () => page.evaluate(() => localStorage.getItem('lifesim.layout.v2.desktop'));
+  const saved = () => page.evaluate(() => localStorage.getItem('lifesim.layout.v3.desktop'));
   const old = await saved();
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -222,7 +227,10 @@ test('category shortcuts preserve play state and the bar size belongs to the cho
   expect(await page.locator('.clock').innerText()).toBe(clock);
 
   const layout = page.getByRole('dialog', { name: 'Layout', exact: true });
-  const open = () => page.getByRole('button', { name: 'Layout', exact: true }).click();
+  const open = async () => {
+    await page.locator('[data-hub-btn="settings"]').click();
+    await page.locator('[data-layout-opener]').click();
+  };
   await open();
   await layout.getByLabel('Action bar shortcuts').selectOption('0');
   await layout.getByLabel('Personal layout name').fill('Quiet');

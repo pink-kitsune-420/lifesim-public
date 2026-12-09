@@ -179,42 +179,6 @@
       </svg>
       <span class="pause-label">Settings</span>
     </button>
-    <button
-      type="button"
-      class="customize"
-      aria-label="Quick guide and shortcuts"
-      title={ui.guideDismissed ? 'Show quick guide & suggestions' : 'Keyboard shortcuts & help'}
-      onclick={(e) => {
-        if (ui.guideDismissed) ui.guideDismissed = false;
-        else ui.open('keys', e.currentTarget);
-      }}
-    >
-      <span aria-hidden="true" style="font-weight:800;font-size:0.9rem;line-height:1;">?</span>
-    </button>
-    <button
-      class="customize"
-      data-layout-opener
-      aria-label="Layout"
-      title="Customize layout"
-      aria-expanded={ui.pop?.kind === 'layout'}
-      onclick={(e) => ui.open('layout', e.currentTarget)}
-    >
-      <svg
-        width="17"
-        height="17"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="3" y="3" width="7" height="18" rx="1.5" />
-        <rect x="14" y="3" width="7" height="8" rx="1.5" />
-        <rect x="14" y="14" width="7" height="7" rx="1.5" />
-      </svg>
-    </button>
   </div>
 </header>
 
@@ -324,23 +288,12 @@
     background: #1c2029;
     border: 0;
     border-radius: 10px;
-    padding: 0 0.85rem;
-    min-height: 2.45rem;
+    padding-inline: 0.72rem;
+    min-height: 2.35rem;
   }
   .hub-btn.overloaded {
     outline: 2px solid var(--warn);
     outline-offset: -2px;
-  }
-  .customize {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2.35rem;
-    height: 2.35rem;
-    border-radius: 10px;
-    border: 1px solid rgb(28 32 41 / 0.3);
-    background: rgb(255 255 255 / 0.25);
-    color: inherit;
   }
   .badge {
     position: absolute;
@@ -401,27 +354,24 @@
     .top-pill {
       padding-inline: 0.5rem;
       gap: 0.22rem;
-      min-height: 2.25rem;
+      min-height: 2.15rem;
       font-size: 0.76rem;
-    }
-    .customize {
-      width: 2.25rem;
-      height: 2.25rem;
     }
   }
   @media (max-width: 520px) {
     .when {
-      flex-direction: column;
-      gap: 0;
+      flex-direction: row;
+      align-items: baseline;
+      gap: 0.4rem;
     }
     .weather {
       display: none;
     }
     .pause,
     .top-pill {
-      padding-inline: 0.42rem;
-      gap: 0.18rem;
-      font-size: 0.72rem;
+      padding-inline: 0.45rem;
+      gap: 0.2rem;
+      font-size: 0.74rem;
     }
     .pause svg,
     .top-pill svg {

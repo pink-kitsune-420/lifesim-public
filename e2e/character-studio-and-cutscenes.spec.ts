@@ -16,11 +16,13 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   expect(endoBox).toBeTruthy();
   expect(endoBox!.x + endoBox!.width).toBeLessThanOrEqual(wizBox!.x + wizBox!.width + 2);
 
-  // Metric / Imperial unit toggle & Lower camera view
+  // Metric / Imperial unit toggle, progressive fine proportions toggle & Lower camera view
   await wiz.getByRole('button', { name: 'ft/in' }).click();
   await expect(wiz).toContainText(/\d+'\d+"/);
   await wiz.getByRole('button', { name: 'cm' }).click();
   await expect(wiz).toContainText(/\d+ cm/);
+  await wiz.getByRole('button', { name: /Fine-tune all 11 proportions/ }).click();
+  await expect(wiz.getByText('Shoulder Width')).toBeVisible();
   await wiz.getByRole('button', { name: 'Lower' }).click();
 
   // Registering an external 18+ EditionAddon surfaces an explicit 18+ confirmation gate and cleanly toggles Figure mode & labels

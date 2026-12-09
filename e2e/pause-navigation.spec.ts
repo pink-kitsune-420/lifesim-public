@@ -28,7 +28,7 @@ test('pause keeps keyboard focus and returns to the selected destination', async
   const visibleButtons = hub.locator('button:visible');
   await page.keyboard.press('Shift+Tab');
   await expect(visibleButtons.first()).toBeVisible();
-  const aiNav = hub.locator('[data-rail-section=ai]');
+  const aiNav = hub.locator('.hub-rail [data-rail-section="ai"]:visible, .mobile-tabs [data-section="ai"]:visible').first();
   await aiNav.press('Enter');
   await expect(hub.getByRole('heading', { name: 'AI & Mods', exact: true })).toBeFocused();
   await page.goBack();

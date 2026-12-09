@@ -32,6 +32,7 @@
     characterPortraitSvg,
     characterPromptFromVisualSpec,
     defaultIdentityAnatomyForPronouns,
+    describeConditionEffects,
     draftCharacterOffline,
     draftCharacterWithAI,
     editionAddonsOf,
@@ -199,6 +200,8 @@
   let startingDiabetesMode = $state<DiabetesMode>('none');
   let startingConditions = $state<string[]>([...(seed.initial.startingConditions ?? [])]);
   let customAnatomy = $state<Record<string, string | boolean | number>>({});
+  let showFineProportions = $state(false);
+  const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
 
   const anatomyMods = $derived(anatomyExtensionsOf({ includeAdult: allowAdultHooks }));
   const filteredConditions = $derived.by(() => {
@@ -836,7 +839,7 @@
                 {/each}
               </div>
               <div class="slider-grid">
-                {#each BODY_PROPORTION_SLIDERS as sl (sl.key)}
+                {#each shownBodySliders as sl (sl.key)}
                   <label class="slider-field">
                     <span>{sl.label} <b>{formatSliderMeasure(visualLook, sl, measureUnit)}</b></span>
                     <input
@@ -848,6 +851,16 @@
                     />
                   </label>
                 {/each}
+              </div>
+              <div>
+                <button
+                  type="button"
+                  class="fine-toggle"
+                  aria-expanded={showFineProportions}
+                  onclick={() => (showFineProportions = !showFineProportions)}
+                >
+                  {showFineProportions ? 'Hide fine proportions ▴' : 'Fine-tune all 11 proportions (+6) ▾'}
+                </button>
               </div>
               <div class="quirk-editor">
                 <span>Chest profile <small>(live preview on rig)</small></span>
@@ -1291,18 +1304,33 @@
                   </button>
                 {/each}
               </div>
-              <div class="chips" role="group" aria-label="Starting health conditions">
+              <div class="wiz-cond-grid" role="group" aria-label="Starting health conditions">
                 {#each filteredConditions as cond (cond.id)}
                   {@const picked = startingConditions.includes(cond.id)}
+                  {@const fx = describeConditionEffects(cond)}
                   <button
                     type="button"
-                    class="chip"
+                    class="wiz-cond-card"
                     class:on={picked}
                     aria-pressed={picked}
-                    title={cond.summary}
                     onclick={() => toggleStartingCondition(cond.id)}
                   >
-                    {picked ? '✓ ' : ''}{cond.label}
+                    <div class="wcc-top">
+                      <strong>{picked ? '✓ ' : ''}{cond.label}</strong>
+                      {#if fx.triggerLabels.length}
+                        <small>Triggers: {fx.triggerLabels.slice(0, 2).join(', ')}</small>
+                      {/if}
+                    </div>
+                    <p class="wcc-sum">{cond.summary}</p>
+                    <div class="wcc-fx">
+                      <span class="wcc-pill sym">{fx.symptomName}</span>
+                      {#each fx.flareChips as ch (ch.label)}
+                        <span class="wcc-pill {ch.kind}">{ch.label}</span>
+                      {/each}
+                      {#each fx.buffChips as ch (ch.label)}
+                        <span class="wcc-pill buff">{ch.label}</span>
+                      {/each}
+                    </div>
                   </button>
                 {/each}
                 {#if filteredConditions.length === 0}
@@ -1781,6 +1809,24 @@
     flex-wrap: wrap;
     gap: 0.35rem;
   }
+  .fine-toggle {
+    min-height: 2rem;
+    padding: 0.24rem 0.68rem;
+    border-radius: 999px;
+    border: 1px dashed var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .fine-toggle:hover,
+  .fine-toggle[aria-expanded='true'] {
+    border-style: solid;
+    border-color: var(--sodium);
+    color: var(--sodium);
+  }
   .quirk-editor {
     display: grid;
     gap: 0.35rem;
@@ -2128,5 +2174,75 @@
   .ed-info {
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  .wiz-cond-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(17.5rem, 100%), 1fr));
+    gap: 0.45rem;
+    max-height: 20rem;
+    overflow-y: auto;
+    padding-right: 0.15rem;
+  }
+  .wiz-cond-card {
+    text-align: left;
+    padding: 0.52rem 0.68rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    display: grid;
+    gap: 0.28rem;
+    align-content: start;
+    cursor: pointer;
+    font: inherit;
+  }
+  .wiz-cond-card:hover {
+    border-color: var(--sodium);
+  }
+  .wiz-cond-card.on {
+    border-color: var(--sodium);
+    background: var(--sodium-dim);
+  }
+  .wcc-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.35rem;
+  }
+  .wcc-top strong {
+    font-size: var(--t-sm);
+  }
+  .wcc-top small {
+    font-size: 0.68rem;
+    color: var(--muted);
+  }
+  .wcc-sum {
+    margin: 0;
+    font-size: 0.72rem;
+    color: var(--muted);
+    line-height: 1.32;
+  }
+  .wcc-fx {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.24rem;
+  }
+  .wcc-pill {
+    padding: 0.08rem 0.38rem;
+    border-radius: 999px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    background: var(--raised);
+    border: 1px solid var(--line);
+  }
+  .wcc-pill.mood,
+  .wcc-pill.drain {
+    border-color: color-mix(in srgb, var(--bad, #e57373) 50%, var(--line));
+    color: #ffb3a7;
+  }
+  .wcc-pill.buff {
+    border-color: color-mix(in srgb, var(--good) 50%, var(--line));
+    color: var(--good);
   }
 </style>

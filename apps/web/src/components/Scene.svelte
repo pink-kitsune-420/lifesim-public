@@ -30,7 +30,6 @@
   import type { ActionView } from '../lib/shortcuts';
   import ActionsRail from './ActionsRail.svelte';
   import CutscenePlayerModal from './CutscenePlayerModal.svelte';
-  import PlayGuideBar from './PlayGuideBar.svelte';
   import ResidentRow from './ResidentRow.svelte';
   import ActivityChoices from './ActivityChoices.svelte';
   import Workspace from './Workspace.svelte';
@@ -208,6 +207,15 @@
       }
     }
 
+    const dockShown = view.shortcuts.slice(0, workspace.shortcutCount);
+    const dockOptionKeys = new Set(dockShown.flatMap((s) => ('option' in s ? [s.option.key] : [])));
+    const dockOptionLabels = new Set(dockShown.flatMap((s) => ('option' in s ? [s.option.label.toLowerCase()] : [])));
+    const quickStripActions = spotActions.filter((act) => {
+      if (act.id.startsWith('opt:') && dockOptionKeys.has(act.id.slice(4))) return false;
+      if (dockOptionLabels.has(act.label.toLowerCase())) return false;
+      return true;
+    });
+
     return {
       place,
       rooms,
@@ -217,6 +225,7 @@
       mapNpcs,
       placedFurniture,
       spotActions,
+      quickStripActions,
       canFurnish,
       dirtyDishes,
       peopleInRoom,
@@ -510,9 +519,9 @@
             </button>
           {/if}
         </nav>
-        {#if !showMap && v.activeRoom && v.spotActions.length > 0 && (ui.narrow || !railOpenOnDesktop)}
+        {#if !showMap && v.activeRoom && v.quickStripActions.length > 0 && !railOpenOnDesktop}
           <div class="room-quick-strip" role="group" aria-label="Quick actions in {v.activeRoom.name}">
-            {#each v.spotActions.slice(0, 3) as act (act.id)}
+            {#each v.quickStripActions.slice(0, 3) as act (act.id)}
               <button type="button" class="rq-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
                 {act.label}
               </button>
@@ -544,7 +553,6 @@
         <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
       {/if}
       <div class="story" bind:this={feedEl}>
-        <PlayGuideBar />
         {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
         {#if previously.length}
           <section class="previously" aria-label="Previously">

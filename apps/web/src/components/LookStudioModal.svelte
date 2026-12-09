@@ -50,6 +50,8 @@
   let customAnatomy = $state<Record<string, string | boolean | number>>({ ...(snapshot.customAnatomy ?? {}) });
   let appearanceNote = $state<string>(snapshot.note);
   let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
+  let showFineProportions = $state(false);
+  const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
   let previewView = $state<'full' | 'upper' | 'lower' | 'portrait'>('full');
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
@@ -214,7 +216,7 @@
             {/each}
           </div>
           <div class="slider-grid">
-            {#each BODY_PROPORTION_SLIDERS as sl (sl.key)}
+            {#each shownBodySliders as sl (sl.key)}
               <label class="slider-field">
                 <span>{sl.label} <b>{formatSliderMeasure(visualLook, sl, measureUnit)}</b></span>
                 <input
@@ -226,6 +228,16 @@
                 />
               </label>
             {/each}
+          </div>
+          <div>
+            <button
+              type="button"
+              class="fine-toggle"
+              aria-expanded={showFineProportions}
+              onclick={() => (showFineProportions = !showFineProportions)}
+            >
+              {showFineProportions ? 'Hide fine proportions ▴' : 'Fine-tune all 11 proportions (+6) ▾'}
+            </button>
           </div>
           <div class="chips">
             {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
@@ -551,6 +563,24 @@
     background: var(--sodium);
     color: #1c2029;
     border: 1px solid var(--sodium);
+  }
+  .fine-toggle {
+    min-height: 2rem;
+    padding: 0.24rem 0.68rem;
+    border-radius: 999px;
+    border: 1px dashed var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .fine-toggle:hover,
+  .fine-toggle[aria-expanded='true'] {
+    border-style: solid;
+    border-color: var(--sodium);
+    color: var(--sodium);
   }
   @media (max-width: 780px) {
     .look-shell {

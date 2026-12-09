@@ -26,6 +26,7 @@ export interface BodyProportionSlider {
   key:
     'heightPct' | 'buildPct' | 'shoulderPct' | 'chestPct' | 'waistPct' | 'hipPct' | 'torsoLenPct' | 'legLenPct' | 'armPct' | 'thighPct' | 'headPct';
   label: string;
+  tier: 'core' | 'fine';
   min: number;
   max: number;
   baseCm?: number;
@@ -33,17 +34,17 @@ export interface BodyProportionSlider {
 }
 
 export const BODY_PROPORTION_SLIDERS: readonly BodyProportionSlider[] = [
-  { key: 'heightPct', label: 'Height', min: 82, max: 118, isHeight: true },
-  { key: 'buildPct', label: 'Build / Weight', min: 76, max: 132 },
-  { key: 'shoulderPct', label: 'Shoulder Width', min: 78, max: 126, baseCm: 44 },
-  { key: 'chestPct', label: 'Chest / Bust Size', min: 75, max: 135, baseCm: 92 },
-  { key: 'waistPct', label: 'Waist Width', min: 72, max: 135, baseCm: 76 },
-  { key: 'hipPct', label: 'Hip Width', min: 78, max: 132, baseCm: 96 },
-  { key: 'torsoLenPct', label: 'Torso Length', min: 84, max: 116, baseCm: 52 },
-  { key: 'legLenPct', label: 'Leg Length / Inseam', min: 84, max: 116, baseCm: 80 },
-  { key: 'armPct', label: 'Arm Thickness', min: 76, max: 132 },
-  { key: 'thighPct', label: 'Thigh Thickness', min: 76, max: 134, baseCm: 56 },
-  { key: 'headPct', label: 'Head Scale', min: 86, max: 114 },
+  { key: 'heightPct', label: 'Height', tier: 'core', min: 82, max: 118, isHeight: true },
+  { key: 'buildPct', label: 'Build / Weight', tier: 'core', min: 76, max: 132 },
+  { key: 'chestPct', label: 'Chest / Bust Size', tier: 'core', min: 75, max: 135, baseCm: 92 },
+  { key: 'waistPct', label: 'Waist Width', tier: 'core', min: 72, max: 135, baseCm: 76 },
+  { key: 'hipPct', label: 'Hip Width', tier: 'core', min: 78, max: 132, baseCm: 96 },
+  { key: 'shoulderPct', label: 'Shoulder Width', tier: 'fine', min: 78, max: 126, baseCm: 44 },
+  { key: 'torsoLenPct', label: 'Torso Length', tier: 'fine', min: 84, max: 116, baseCm: 52 },
+  { key: 'legLenPct', label: 'Leg Length / Inseam', tier: 'fine', min: 84, max: 116, baseCm: 80 },
+  { key: 'armPct', label: 'Arm Thickness', tier: 'fine', min: 76, max: 132 },
+  { key: 'thighPct', label: 'Thigh Thickness', tier: 'fine', min: 76, max: 134, baseCm: 56 },
+  { key: 'headPct', label: 'Head Scale', tier: 'fine', min: 86, max: 114 },
 ];
 
 export function formatSliderMeasure(spec: CharacterVisualSpec, slider: BodyProportionSlider, unit: MeasurementUnit): string {

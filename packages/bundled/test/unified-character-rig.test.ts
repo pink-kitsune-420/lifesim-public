@@ -7,16 +7,19 @@ import {
   BUILTIN_CHRONIC_CONDITIONS,
   DEFAULT_MODS,
   MOD_API_VERSION,
+  addCustomMedicalDef,
   anatomyExtensionsOf,
   buildActivityRoutineCutscene,
   buildAdaptiveLiveCutscene,
   buildBaseMilestoneCutscene,
   characterPortraitSvg,
   characterRigPaletteOf,
+  chronicConditionsRegistry,
   clearCutsceneCache,
   cutsceneBeatCacheKey,
   cutsceneCacheStats,
   cutsceneStore,
+  describeConditionEffects,
   formatBodyMeasure,
   formatHeight,
   formatLengthCm,
@@ -517,5 +520,36 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
     expect(vitalsOf(g, g.player.id).diabetes.mode).toBe('type1');
     toggleChronicCondition(g, g.player.id, 'diabetes-type1', false);
     expect(vitalsOf(g, g.player.id).diabetes.mode).toBe('none');
+
+    // Universal modular condition effects descriptor works across all 42 built-in and custom conditions
+    for (const def of BUILTIN_CHRONIC_CONDITIONS) {
+      const fx = describeConditionEffects(def);
+      expect(fx.symptomName.length).toBeGreaterThan(0);
+      expect(fx.symptomDesc.length).toBeGreaterThan(0);
+      expect(fx.flareChips.length).toBeGreaterThan(0);
+      expect(fx.triggerLabels.length).toBeGreaterThan(0);
+      expect(fx.recoveryLabel).toContain('%/hr');
+    }
+    const adhdFx = describeConditionEffects(BUILTIN_CHRONIC_CONDITIONS.find((c) => c.id === 'adhd')!);
+    expect(adhdFx.buffChips.some((b) => b.label.includes('Fun'))).toBe(true);
+    expect(adhdFx.flareChips.some((f) => f.label.includes('Fun -20%'))).toBe(true);
+
+    addCustomMedicalDef(g, {
+      kind: 'condition',
+      def: {
+        id: 'custom.sensory-hum',
+        label: 'Fluorescent Hum Sensitivity',
+        category: 'neurodivergent',
+        summary: 'Buzzing tubes drain energy fast unless dampened.',
+        careTips: 'Wear acoustic earbuds.',
+        triggerKind: 'crowds',
+        flareMoodPenalty: 5,
+        flareDrains: { 'need.energy': 1.15 },
+      },
+    });
+    const customDef = chronicConditionsRegistry(g).find((c) => c.id === 'custom.sensory-hum');
+    expect(customDef).toBeTruthy();
+    const customFx = describeConditionEffects(customDef!);
+    expect(customFx.flareChips.some((c) => c.label.includes('Energy -15%'))).toBe(true);
   });
 });

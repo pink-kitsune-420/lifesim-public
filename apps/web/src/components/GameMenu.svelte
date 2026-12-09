@@ -122,7 +122,8 @@
         <span>Show numbers (needs, mood, feelings)</span>
       </label>
       <div class="buttons">
-        <button type="button" onclick={(e) => ui.open('layout', e.currentTarget)}>Customize workspace layout</button>
+        <button type="button" data-layout-opener onclick={() => ui.open('layout', null)}>Customize workspace layout</button>
+        <button type="button" onclick={() => ui.open('keys', null)}>Keyboard shortcuts &amp; help</button>
       </div>
     </section>
   {:else if tab === 'ai'}
@@ -139,33 +140,39 @@
       <div class="sub-box"><ModelCheck /></div>
     </section>
 
-    <section class="settings-card" aria-label="Mod settings">
-      <h3>Mod Settings</h3>
-      <p class="muted">Changing a mod setting reloads this life cleanly from its save.</p>
-      <ModSettings />
-      {#each v.panels as p (p.id)}<SlotPanel panel={p} heading="h3" />{/each}
-    </section>
-
-    <section class="settings-card" aria-label="Loaded mods">
-      <div class="card-head-row">
-        <div>
-          <h3>Installed &amp; Loaded Mods ({v.mods.length})</h3>
-          <p class="muted">Active gameplay, content, and setting modules.</p>
+    <section class="settings-card" aria-label="Mod settings and installed mods">
+      <details class="mods-fold">
+        <summary>
+          <span>Mod Settings &amp; Installed Mods ({v.mods.length})</span>
+          <span class="muted">Configure active modules</span>
+        </summary>
+        <div class="mods-fold-body">
+          <p class="muted">Changing a mod setting reloads this life cleanly from its save.</p>
+          <ModSettings />
+          {#each v.panels as p (p.id)}<SlotPanel panel={p} heading="h3" />{/each}
+          <div class="sub-box">
+            <div class="card-head-row">
+              <div>
+                <h4>Loaded Mods ({v.mods.length})</h4>
+                <p class="muted">Active gameplay, content, and setting modules.</p>
+              </div>
+              <button type="button" class="toggle-btn" aria-expanded={modsOpen} onclick={() => (modsOpen = !modsOpen)}>
+                {modsOpen ? 'Hide list' : 'Show mods'}
+              </button>
+            </div>
+            {#if modsOpen}
+              <ul class="mods">
+                {#each v.mods as m (m.id)}
+                  <li>
+                    <strong>{m.name}</strong> <span class="muted">{m.version}</span>
+                    {#if m.description}<p class="muted">{m.description}</p>{/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
         </div>
-        <button type="button" class="toggle-btn" aria-expanded={modsOpen} onclick={() => (modsOpen = !modsOpen)}>
-          {modsOpen ? 'Hide list' : 'Show mods'}
-        </button>
-      </div>
-      {#if modsOpen}
-        <ul class="mods">
-          {#each v.mods as m (m.id)}
-            <li>
-              <strong>{m.name}</strong> <span class="muted">{m.version}</span>
-              {#if m.description}<p class="muted">{m.description}</p>{/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
+      </details>
     </section>
   {:else}
     <section class="settings-card" aria-label="Save details and playtest tools">
@@ -322,6 +329,27 @@
   }
   .debug-toggle {
     margin-top: 0.35rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--k-line, var(--line));
+  }
+  .mods-fold summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: var(--t-md);
+    list-style: none;
+  }
+  .mods-fold summary::-webkit-details-marker {
+    display: none;
+  }
+  .mods-fold-body {
+    display: grid;
+    gap: 0.65rem;
+    margin-top: 0.75rem;
     padding-top: 0.65rem;
     border-top: 1px solid var(--k-line, var(--line));
   }

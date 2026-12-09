@@ -13,7 +13,7 @@ const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0
 const defaults = (mode: Mode = 'phone') =>
   ids.map((id) =>
     placement(id, {
-      open: mode === 'desktop' ? true : id === 'life.scene' || id === 'life.people',
+      open: mode === 'desktop' ? id !== 'life.actions' : id === 'life.scene' || id === 'life.people',
     }),
   );
 
@@ -44,8 +44,8 @@ function read(mode: Mode) {
   let data: any = null;
   let legacy: any = null;
   try {
-    data = JSON.parse(localStorage.getItem('lifesim.layout.v2.' + mode) ?? 'null');
-    if (!data) legacy = JSON.parse(localStorage.getItem('lifesim.layout.v1.' + mode) ?? 'null');
+    data = JSON.parse(localStorage.getItem('lifesim.layout.v3.' + mode) ?? 'null');
+    if (!data) legacy = JSON.parse(localStorage.getItem('lifesim.layout.v2.' + mode) ?? localStorage.getItem('lifesim.layout.v1.' + mode) ?? 'null');
   } catch {
     /* use defaults */
   }
@@ -102,7 +102,7 @@ class Workspace {
     if (this.draft?.mode === this.mode) return;
     try {
       localStorage.setItem(
-        'lifesim.layout.v2.' + this.mode,
+        'lifesim.layout.v3.' + this.mode,
         JSON.stringify({
           count: this.data.count,
           preference: this.data.preference,

@@ -81,6 +81,14 @@ export interface ChronicConditionDef {
     drains?: Record<string, number>;
     remedyHint: string;
   };
+  /** Optional positive engine condition granted automatically when well-managed (flare <= 25). */
+  managedBonus?: {
+    id: Id;
+    label: string;
+    description: string;
+    mood?: number;
+    drains?: Record<string, number>;
+  };
   triggers: ChronicTriggerDef[];
   /** Hourly flare reduction when triggers are quiet (default 9). */
   baseRecoveryPerHour?: number;
@@ -158,9 +166,112 @@ function customSpecToChronicDef(spec: CustomConditionSpec): ChronicConditionDef 
       label: `${spec.label} flare`,
       description: `Heightened ${spec.label.toLowerCase()} symptoms — rest or coping tools help.`,
       mood: -Math.abs(spec.flareMoodPenalty || 6),
+      ...(spec.flareDrains && Object.keys(spec.flareDrains).length ? { drains: spec.flareDrains } : {}),
       remedyHint: spec.careTips,
     },
     triggers: [triggerPressure],
+  };
+}
+
+export interface ConditionEffectChip {
+  kind: 'mood' | 'drain' | 'buff';
+  label: string;
+  detail: string;
+}
+
+export interface ConditionEffectsSummary {
+  symptomName: string;
+  symptomDesc: string;
+  flareChips: ConditionEffectChip[];
+  buffChips: ConditionEffectChip[];
+  triggerLabels: string[];
+  dailyEffect: string | null;
+  rescueEffect: string | null;
+  recoveryLabel: string;
+}
+
+const STAT_LABEL_MAP: Record<string, string> = {
+  'need.energy': 'Energy',
+  'need.food': 'Food',
+  'need.fun': 'Fun',
+  'need.social': 'Social',
+  'need.hygiene': 'Hygiene',
+};
+
+function humanizeStatKey(key: string): string {
+  if (STAT_LABEL_MAP[key]) return STAT_LABEL_MAP[key]!;
+  const tail = key.split('.').pop() ?? key;
+  return tail.charAt(0).toUpperCase() + tail.slice(1).replace(/[-_]/g, ' ');
+}
+
+/** Universal data-driven summary of any built-in or custom/modded ChronicConditionDef. */
+export function describeConditionEffects(def: ChronicConditionDef): ConditionEffectsSummary {
+  const flareChips: ConditionEffectChip[] = [];
+  if (def.flareCondition.mood !== 0) {
+    flareChips.push({
+      kind: 'mood',
+      label: `Mood ${def.flareCondition.mood}`,
+      detail: `${def.flareCondition.label}: ${def.flareCondition.mood} Mood while flaring`,
+    });
+  }
+  for (const [stat, mult] of Object.entries(def.flareCondition.drains ?? {})) {
+    if (typeof mult !== 'number' || Math.abs(mult - 1) < 0.01) continue;
+    const name = humanizeStatKey(stat);
+    if (mult > 1) {
+      const pct = Math.round((mult - 1) * 100);
+      flareChips.push({
+        kind: 'drain',
+        label: `${name} -${pct}%`,
+        detail: `${name} drains ${pct}% faster during a flare`,
+      });
+    } else {
+      const pct = Math.round((1 - mult) * 100);
+      flareChips.push({
+        kind: 'buff',
+        label: `${name} +${pct}% steady`,
+        detail: `${name} drains ${pct}% slower`,
+      });
+    }
+  }
+
+  const buffChips: ConditionEffectChip[] = [];
+  if (def.managedBonus) {
+    if ((def.managedBonus.mood ?? 0) > 0) {
+      buffChips.push({
+        kind: 'buff',
+        label: `Steady Mood +${def.managedBonus.mood}`,
+        detail: `${def.managedBonus.label}: +${def.managedBonus.mood} Mood when well-managed`,
+      });
+    }
+    for (const [stat, mult] of Object.entries(def.managedBonus.drains ?? {})) {
+      if (typeof mult !== 'number' || mult >= 1) continue;
+      const name = humanizeStatKey(stat);
+      const pct = Math.round((1 - mult) * 100);
+      buffChips.push({
+        kind: 'buff',
+        label: `${name} +${pct}% steady`,
+        detail: `${name} drains ${pct}% slower when well-managed`,
+      });
+    }
+  }
+
+  const protPct = Math.round((1 - (def.dailyProtectionMult ?? 0.35)) * 100);
+  const intervalH = def.dailyMed?.intervalHours ?? 24;
+  const dailyEffect = def.dailyMed ? `${def.dailyMed.label}: cuts trigger buildup by ${protPct}% for ${intervalH}h` : null;
+  const rescueRelief = def.rescueAction?.reliefAmount ?? 70;
+  const rescueEffect = def.rescueAction ? `${def.rescueAction.label}: eases flare pressure by -${rescueRelief}%` : null;
+  const recRate = def.baseRecoveryPerHour ?? 9;
+  const recoveryLabel = `Recovers -${recRate}%/hr when triggers are quiet`;
+
+  return {
+    symptomName: def.flareCondition.label,
+    symptomDesc: def.flareCondition.description,
+    flareChips,
+    buffChips,
+    triggerLabels: def.triggers.map((t) => t.label),
+    dailyEffect,
+    rescueEffect,
+    recoveryLabel,
   };
 }
 
@@ -253,6 +364,7 @@ export function toggleChronicCondition(game: Game, who: Id, condId: Id, enabled:
     delete cur[condId];
     game.emit('chronic.update', { who, map: cur as unknown as Json });
     game.removeCondition(who, def.flareCondition.id);
+    if (def.managedBonus) game.removeCondition(who, def.managedBonus.id);
     if ((condId === 'diabetes-type1' && !cur['diabetes-type2']) || (condId === 'diabetes-type2' && !cur['diabetes-type1'])) {
       setDiabetesMode(game, who, 'none');
     }
@@ -412,6 +524,21 @@ export function registerChronicCondition(api: ModApi, def: ChronicConditionDef):
     { override: true },
   );
 
+  if (def.managedBonus) {
+    api.condition(
+      {
+        id: def.managedBonus.id,
+        label: def.managedBonus.label,
+        description: def.managedBonus.description,
+        tone: 'good',
+        category: 'mental',
+        mood: def.managedBonus.mood ?? 0,
+        drains: def.managedBonus.drains,
+      },
+      { override: true },
+    );
+  }
+
   for (const med of [def.dailyMed, def.rescueAction]) {
     if (med?.itemId && med.itemDef) {
       api.item(
@@ -531,6 +658,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Hay fever flare',
       description: 'Sneezing, watery eyes, and a stuffy head from pollen.',
       mood: -4,
+      drains: { 'need.energy': 1.08, 'need.hygiene': 1.08 },
       remedyHint: 'Take your Antihistamine or use Allergy Spray in Health → Conditions.',
     },
     triggers: [
@@ -627,7 +755,15 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Executive fog',
       description: 'Scatterbrained and struggling to start tasks — a reset, movement, or routine helps.',
       mood: -4,
+      drains: { 'need.fun': 1.2 },
       remedyHint: 'Do a 5-Minute Reset or take your daily routine in Health → Conditions.',
+    },
+    managedBonus: {
+      id: 'adhd-flow',
+      label: 'Stimulated ADHD flow',
+      description: 'Engaged and energized — Fun stays steady longer when channeling curiosity.',
+      mood: 1,
+      drains: { 'need.fun': 0.88 },
     },
     triggers: [
       { label: 'Low sleep', pressure: (g, who) => (g.stat(who, 'need.energy') < 30 ? 18 : 0) },
@@ -760,6 +896,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Heartburn',
       description: 'Uncomfortable acid reflux after coffee, stress, or a late meal.',
       mood: -5,
+      drains: { 'need.food': 1.12 },
       remedyHint: 'Chew an Antacid in Health → Conditions and sip cool water.',
     },
     triggers: [
@@ -803,6 +940,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'IBS cramps',
       description: 'Sensitive stomach and mild cramping from stress or low fiber.',
       mood: -5,
+      drains: { 'need.food': 1.15, 'need.energy': 1.08 },
       remedyHint: 'Take a Peppermint Cap in Health → Conditions and eat gentle fiber-rich foods.',
     },
     triggers: [
@@ -993,6 +1131,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Anxious spiral',
       description: 'Restless, tense, and caught in a loop of what-ifs.',
       mood: -7,
+      drains: { 'need.energy': 1.12, 'need.fun': 1.12 },
       remedyHint: 'Do 5-4-3-2-1 Grounding in Health → Conditions or chat with someone you trust.',
     },
     triggers: [
@@ -1071,8 +1210,15 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Sensory overload',
       description: 'Lights feel harsh and chatter blurs together — a quiet space, headphones, or stimming helps immediately.',
       mood: -7,
-      drains: { 'need.energy': 1.15 },
+      drains: { 'need.energy': 1.15, 'need.social': 1.2 },
       remedyHint: 'Use Quiet Sensory Decompression in Health → Mind & Neuro or head somewhere calm.',
+    },
+    managedBonus: {
+      id: 'autism-calm',
+      label: 'Grounded pattern flow',
+      description: 'Predictable routine and calm sensory space conserve focus and energy.',
+      mood: 1,
+      drains: { 'need.energy': 0.9 },
     },
     triggers: [
       { label: 'Loud or crowded venue', pressure: (g, who) => (isNoisyVenue(g, who) || crowdCount(g, who) >= 3 ? 20 : 0) },
@@ -1122,7 +1268,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Low-spoon depressive dip',
       description: 'Everything feels heavier than usual today — small, kind steps count.',
       mood: -9,
-      drains: { 'need.energy': 1.12 },
+      drains: { 'need.energy': 1.12, 'need.fun': 1.25 },
       remedyHint: 'Use Gentle Low-Spoon Care, therapy, or spend time with a supportive friend.',
     },
     triggers: [
@@ -1158,6 +1304,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Social tension',
       description: 'Self-conscious and keyed up in a busy crowd — stepping aside for a minute helps.',
       mood: -6,
+      drains: { 'need.social': 1.25, 'need.energy': 1.1 },
       remedyHint: 'Use Box-Breathe or decompress in a calmer room.',
     },
     triggers: [
@@ -1192,6 +1339,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Intrusive thought loop',
       description: 'Mind stuck re-checking a worry — ERP defusion or grounding breaks the cycle.',
       mood: -6,
+      drains: { 'need.energy': 1.1, 'need.fun': 1.15 },
       remedyHint: 'Use ERP Mindful Defusion in Health → Conditions or attend CBT therapy.',
     },
     triggers: [
@@ -1265,6 +1413,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Mood / energy wave',
       description: 'Restless high-wired buzz or sudden crash — steady sleep and quiet routine smooth it out.',
       mood: -7,
+      drains: { 'need.energy': 1.15, 'need.fun': 1.15 },
       remedyHint: 'Use Circadian Wind-Down, take daily mood stabilizer, and prioritize regular sleep.',
     },
     triggers: [
@@ -1426,6 +1575,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Skin eczema flare',
       description: 'Dry, irritated skin itching for attention — soothing balm calms it fast.',
       mood: -4,
+      drains: { 'need.hygiene': 1.12 },
       remedyHint: 'Use Soothing Balm or Daily Barrier Moisturizer.',
     },
     triggers: [
@@ -1619,6 +1769,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Emotional storm',
       description: 'Feelings feel raw and loud right now — TIPP Cool Water & Grounding helps steady you.',
       mood: -7,
+      drains: { 'need.social': 1.15, 'need.fun': 1.15 },
       remedyHint: 'Use TIPP Cool Water & Grounding in Health → Conditions.',
     },
     triggers: [
@@ -1684,6 +1835,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Mealtime overwhelm',
       description: 'Appetite feels tangled right now — low-pressure hydration and safe snacks help.',
       mood: -5,
+      drains: { 'need.food': 1.15 },
       remedyHint: 'Use Warm Tea & Safe Snack in Health → Conditions.',
     },
     triggers: [
@@ -1716,7 +1868,15 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Visual text fatigue',
       description: 'Letters are swimming slightly after long study — take a brief eye reset.',
       mood: -3,
+      drains: { 'need.energy': 1.1 },
       remedyHint: 'Use 20-20-20 Eye & Visual Reset in Health → Conditions.',
+    },
+    managedBonus: {
+      id: 'dyslexia-creative',
+      label: 'Big-picture visual flow',
+      description: 'Relaxed pacing highlights creative synthesis and lower frustration.',
+      mood: 1,
+      drains: { 'need.fun': 0.9 },
     },
     triggers: [{ label: 'Low energy during study', pressure: (g, who) => (g.stat(who, 'need.energy') < 38 ? 14 : 0) }],
   },
@@ -1746,7 +1906,15 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Sensory irritation',
       description: 'Every clink and hum feels grating — earplugs or quiet calm help immediately.',
       mood: -5,
+      drains: { 'need.fun': 1.12, 'need.energy': 1.1 },
       remedyHint: 'Use Deep Calm & White Noise Reset in Health → Conditions.',
+    },
+    managedBonus: {
+      id: 'sensory-tuned',
+      label: 'Attuned sensory calm',
+      description: 'Quiet acoustics make music, textures, and details feel deeply rewarding.',
+      mood: 1,
+      drains: { 'need.fun': 0.92 },
     },
     triggers: [{ label: 'Loud venue / crowd', pressure: (g, who) => (isNoisyVenue(g, who) || crowdCount(g, who) >= 3 ? 18 : 0) }],
   },
@@ -1835,6 +2003,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Loud ear ringing',
       description: 'Persistent ear hum is distracting — ambient sound masking helps immediately.',
       mood: -4,
+      drains: { 'need.fun': 1.12 },
       remedyHint: 'Use Soft Rain Ambient Masking in Health → Conditions.',
     },
     triggers: [
@@ -1956,6 +2125,7 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
       label: 'Psoriasis skin flare',
       description: 'Dry scaly patches feel tight and itchy — topical skin care helps.',
       mood: -4,
+      drains: { 'need.hygiene': 1.12 },
       remedyHint: 'Use Daily Topical Skin Therapy or Oatmeal Balm.',
     },
     triggers: [
@@ -2094,11 +2264,15 @@ export function registerChronicHealthSystem(api: ModApi): void {
         if (nextFlare >= 60 && game.content.conditions.has(def.flareCondition.id)) {
           const already = game.hasCondition(me.id, def.flareCondition.id);
           game.addCondition(me.id, def.flareCondition.id, 3);
+          if (def.managedBonus) game.removeCondition(me.id, def.managedBonus.id);
           if (!already) {
             game.narrate(`${def.label} flare-up: ${def.flareCondition.description}`, 'bad');
           }
         } else if (nextFlare <= 35) {
           game.removeCondition(me.id, def.flareCondition.id);
+          if (nextFlare <= 25 && def.managedBonus && game.content.conditions.has(def.managedBonus.id)) {
+            game.addCondition(me.id, def.managedBonus.id, 3);
+          }
         }
       }
 

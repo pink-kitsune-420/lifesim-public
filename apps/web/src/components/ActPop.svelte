@@ -261,7 +261,7 @@
           aria-current={activeMode === 'here' && !path.length ? 'page' : undefined}
           onclick={() => switchTab('here')}
         >
-          Here
+          Right Here
         </button>
         <button
           type="button"
@@ -281,32 +281,36 @@
         >
           People here {#if view.people.length}<span class="pill-count" aria-hidden="true">{view.people.length}</span>{/if}
         </button>
-        {#if notYetBranchLabel}
-          <button
-            type="button"
-            class="branch mode-tab"
-            data-branch-label={notYetBranchLabel}
-            aria-current={activeMode === 'notYet' ? 'page' : undefined}
-            onclick={() => switchTab('notYet')}
-          >
-            {notYetBranchLabel}
-          </button>
-        {/if}
         <button type="button" class="mode-tab" aria-current={activeMode === 'tools' ? 'page' : undefined} onclick={() => switchTab('tools')}>
           Menus &amp; Tools
         </button>
-        {#if !path.length}
-          <button
-            type="button"
-            class="mode-tab pins-toggle"
-            class:active={editingPins}
-            aria-pressed={editingPins}
-            onclick={() => (editingPins = !editingPins)}
-          >
-            {editingPins ? 'Done' : 'Edit pins'}
-          </button>
-        {/if}
       </nav>
+      {#if !path.length || notYetBranchLabel}
+        <div class="mode-utils" aria-label="Action utilities">
+          {#if notYetBranchLabel}
+            <button
+              type="button"
+              class="util-link"
+              class:active={activeMode === 'notYet'}
+              data-branch-label={notYetBranchLabel}
+              onclick={() => switchTab('notYet')}
+            >
+              {notYetBranchLabel}
+            </button>
+          {/if}
+          {#if !path.length}
+            <button
+              type="button"
+              class="util-link pins-toggle"
+              class:active={editingPins}
+              aria-pressed={editingPins}
+              onclick={() => (editingPins = !editingPins)}
+            >
+              {editingPins ? 'Done editing pins' : 'Edit pins'}
+            </button>
+          {/if}
+        </div>
+      {/if}
     {/if}
 
     {#if !q.trim() && !path.length && editingPins}
@@ -692,34 +696,62 @@
 
 <style>
   .mode-tabs {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.3rem;
-    margin-bottom: 0.55rem;
+    margin-bottom: 0.35rem;
   }
   .mode-tabs .mode-tab {
-    flex: 0 0 auto;
-    width: auto;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    min-height: 2rem;
-    padding: 0.2rem 0.58rem;
+    justify-content: center;
+    gap: 0.25rem;
+    min-height: 2.1rem;
+    padding: 0.2rem 0.45rem;
     border: 1px solid var(--line);
     border-radius: 99px;
     background: var(--raised);
     color: var(--paper);
     font-size: var(--t-xs);
     font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .mode-tabs .mode-tab[aria-current='page'],
-  .mode-tabs .mode-tab.pins-toggle.active {
+  .mode-tabs .mode-tab[aria-current='page'] {
     border-color: var(--sodium);
     background: var(--sodium);
     color: #1c2029;
   }
-  .mode-tabs .pins-toggle {
+  .mode-utils {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+    padding: 0 0.1rem;
+  }
+  .util-link {
+    background: transparent;
+    border: 0;
+    padding: 0.15rem 0.25rem;
+    color: var(--muted);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .util-link:hover,
+  .util-link.active {
+    color: var(--sodium);
+  }
+  .util-link.pins-toggle {
     margin-left: auto;
+  }
+  @media (max-width: 520px) {
+    .mode-tabs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   .pin-drawer {
     margin-bottom: 0.75rem;

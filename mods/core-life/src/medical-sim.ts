@@ -253,6 +253,7 @@ export interface CustomConditionSpec {
   rescueLabel?: string;
   triggerKind: CustomConditionTriggerKind;
   flareMoodPenalty: number;
+  flareDrains?: Record<string, number>;
   custom?: boolean;
 }
 

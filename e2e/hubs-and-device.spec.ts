@@ -12,17 +12,14 @@ test('Me hub, centered interactive Phone (Bank, Markets, Journal), and direct-op
   await expect(phoneBtn).toBeVisible();
   await expect(settingsBtn).toBeVisible();
 
-  // 1. Me hub shows Character AND Life sections (Memories instead of Journal, plus Finances snapshot)
+  // 1. Me hub shows consolidated 5 sections (Profile, Health, Skills & Fitness, Bag & Gear, Life)
   await meBtn.click();
   const meHub = page.getByRole('dialog', { name: 'Me, paused' });
-  await expect(meHub).toContainText('Profile & Stats');
-  await expect(meHub).toContainText('Health & Identity');
-  await expect(meHub).toContainText('Fitness & Skills');
+  await expect(meHub).toContainText('Profile');
+  await expect(meHub).toContainText('Health');
+  await expect(meHub).toContainText('Skills & Fitness');
   await expect(meHub).toContainText('Bag & Gear');
-  await expect(meHub).toContainText('People');
-  await expect(meHub).toContainText('Memories');
-  await expect(meHub).toContainText('Finances');
-  await expect(meHub).toContainText('Work');
+  await expect(meHub).toContainText('Life');
 
   // Switch inside Me to Bag & Gear and confirm Budget Smartphone is carried
   const navBag = meHub.locator('.hub-rail [data-rail-section="bag"]:visible, .mobile-tabs [data-section="bag"]:visible').first();
@@ -30,15 +27,18 @@ test('Me hub, centered interactive Phone (Bank, Markets, Journal), and direct-op
   await expect(meHub).toContainText('Budget Smartphone');
   await expect(meHub).toContainText('Device · Tier 1');
 
-  // Me -> Memories keeps mental memories always available + links to Phone Journal
-  const navMem = meHub.locator('.hub-rail [data-rail-section="journal"]:visible, .mobile-tabs [data-section="journal"]:visible').first();
-  await navMem.click();
+  // Switch inside Me to Life -> Memories sub-tab keeps mental memories always available + links to Phone Journal
+  const navLife = meHub.locator('.hub-rail [data-rail-section="life"]:visible, .mobile-tabs [data-section="life"]:visible').first();
+  await navLife.click();
+  await expect(meHub.locator('[data-life-tab="people"]')).toBeVisible();
+  await expect(meHub.locator('[data-life-tab="journal"]')).toBeVisible();
+  await expect(meHub.locator('[data-life-tab="money"]')).toBeVisible();
+  await meHub.locator('[data-life-tab="journal"]').click();
   await expect(meHub).toContainText('Written Diary & Notes');
   await expect(meHub.getByRole('button', { name: /Open Journal in Phone/ })).toBeVisible();
 
-  // Me -> Finances shows financial snapshot + Open Phone Bank button (no active transfer form away from ATM/Bank)
-  const navFin = meHub.locator('.hub-rail [data-rail-section="money"]:visible, .mobile-tabs [data-section="money"]:visible').first();
-  await navFin.click();
+  // Life -> Finances sub-tab shows financial snapshot + Open Phone Bank button (no active transfer form away from ATM/Bank)
+  await meHub.locator('[data-life-tab="money"]').click();
   await expect(meHub).toContainText('Financial snapshot');
   await expect(meHub).toContainText('Total cash & deposits');
   await expect(meHub.getByRole('button', { name: 'Transfer', exact: true })).toHaveCount(0);
@@ -74,7 +74,8 @@ test('Me hub, centered interactive Phone (Bank, Markets, Journal), and direct-op
   await expect(phoneBtn).toHaveCount(0);
   await expect(meBtn).toBeVisible();
   await meBtn.click();
-  await meHub.locator('.hub-rail [data-rail-section="journal"]:visible, .mobile-tabs [data-section="journal"]:visible').first().click();
+  await meHub.locator('.hub-rail [data-rail-section="life"]:visible, .mobile-tabs [data-section="life"]:visible').first().click();
+  await meHub.locator('[data-life-tab="journal"]').click();
   await expect(meHub).toContainText('Pocket Diary (€8)');
   await meHub.getByRole('button', { name: 'Back to the world' }).click();
 

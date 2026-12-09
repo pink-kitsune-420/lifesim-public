@@ -27,6 +27,7 @@
     clinicalVisibility,
     computedClinicalVitals,
     configureHrt,
+    describeConditionEffects,
     drinkWater,
     feltSymptomsOf,
     fillPrescription,
@@ -86,7 +87,9 @@
   import MedicalRulesPanel from './MedicalRulesPanel.svelte';
   import HealthNutritionTab from './HealthNutritionTab.svelte';
 
-  let tab = $state<'hormones' | 'mind' | 'identity' | 'care' | 'cycle' | 'diabetes' | 'conditions' | 'nutrition' | 'rules'>('hormones');
+  let tab = $state<'overview' | 'body' | 'care' | 'nutrition'>('overview');
+  let bodySubTab = $state<'mind' | 'identity' | 'cycle'>('mind');
+  let careSubTab = $state<'conditions' | 'meds' | 'diabetes'>('conditions');
   let condFilter = $state<'all' | 'active' | ChronicCategory>('all');
   let condSearch = $state('');
   let note = $state('');
@@ -417,7 +420,7 @@
       }
       note = r.message;
     });
-    if (mode === 'none' && tab === 'diabetes') tab = 'conditions';
+    if (mode === 'none' && careSubTab === 'diabetes') careSubTab = 'conditions';
   }
 
   function chooseUnit(unit: GlucoseUnit) {
@@ -553,16 +556,28 @@
     </div>
 
     <div class="mode-strip">
-      <button
-        type="button"
-        class="mode-pill"
-        class:active={session.detailView === 'detailed'}
-        onclick={() => session.setDetailView(session.detailView === 'simple' ? 'detailed' : 'simple')}
-      >
-        {session.detailView === 'simple' ? 'Simple Overview · Full Clinical' : 'Full Clinical · Simple Overview'}
-      </button>
+      <div class="seg-toggle" role="group" aria-label="Health detail level">
+        <button
+          type="button"
+          class="mode-pill"
+          class:active={session.detailView === 'simple'}
+          aria-pressed={session.detailView === 'simple'}
+          onclick={() => session.setDetailView('simple')}
+        >
+          Everyday
+        </button>
+        <button
+          type="button"
+          class="mode-pill"
+          class:active={session.detailView === 'detailed'}
+          aria-pressed={session.detailView === 'detailed'}
+          onclick={() => session.setDetailView('detailed')}
+        >
+          Full Clinical
+        </button>
+      </div>
       <button type="button" class="mode-pill" class:active={data.vis.realisticLabs} onclick={toggleRealistic}>
-        {data.vis.realisticLabs ? 'Realistic Labs: ON (Doctor-Gated)' : 'Sandbox Numbers: Showing All Stats'}
+        {data.vis.realisticLabs ? 'Labs: Doctor-Gated' : 'Labs: Sandbox Open'}
       </button>
       {#if data.vis.hasCarePlan}
         <span class="care-badge">GP Care Plan active</span>
@@ -571,33 +586,51 @@
   </div>
 
   <div class="hd-tabs" role="tablist" aria-label="Health and vitals sections">
-    <button type="button" role="tab" aria-selected={tab === 'hormones'} onclick={() => (tab = 'hormones')}> Symptoms &amp; Labs </button>
-    <button type="button" role="tab" aria-selected={tab === 'mind'} onclick={() => (tab = 'mind')}>
-      Mind &amp; Neuro{#if data.mind.activeMentalIds.length}{' '}({data.mind.activeMentalIds.length}){/if}
+    <button type="button" role="tab" aria-selected={tab === 'overview'} onclick={() => (tab = 'overview')}>Overview</button>
+    <button type="button" role="tab" aria-selected={tab === 'body'} onclick={() => (tab = 'body')}>
+      Body &amp; Mind{#if data.mind.activeMentalIds.length}{' '}({data.mind.activeMentalIds.length}){/if}
     </button>
-    <button type="button" role="tab" aria-selected={tab === 'identity'} onclick={() => (tab = 'identity')}> Identity &amp; Body </button>
     <button type="button" role="tab" aria-selected={tab === 'care'} onclick={() => (tab = 'care')}>
-      Care &amp; Meds{#if data.medOverview.activeInjuries.length + data.medOverview.activeAilments.length + data.medOverview.pendingPrescriptions.length > 0}{' '}({data
-          .medOverview.activeInjuries.length +
-          data.medOverview.activeAilments.length +
-          data.medOverview.pendingPrescriptions.length}){/if}
+      Conditions &amp; Care{#if data.activeChronic.length + data.medOverview.activeInjuries.length + data.medOverview.activeAilments.length > 0}{' '}({data
+          .activeChronic.length +
+          data.medOverview.activeInjuries.length +
+          data.medOverview.activeAilments.length}){/if}
     </button>
-    <button type="button" role="tab" aria-selected={tab === 'cycle'} onclick={() => (tab = 'cycle')}> Cycle / HRT </button>
-    {#if data.report.diabetes.mode !== 'none'}
-      <button type="button" role="tab" aria-selected={tab === 'diabetes'} onclick={() => (tab = 'diabetes')}> Glucose &amp; CGM </button>
-    {/if}
-    <button type="button" role="tab" aria-selected={tab === 'conditions'} onclick={() => (tab = 'conditions')}>
-      Health Conditions{#if data.activeChronic.length}{' '}({data.activeChronic.length}){/if}
-    </button>
-    <button type="button" role="tab" aria-selected={tab === 'nutrition'} onclick={() => (tab = 'nutrition')}> Vitamins &amp; Nutrition </button>
-    <button type="button" role="tab" aria-selected={tab === 'rules'} onclick={() => (tab = 'rules')}> Rules &amp; AI </button>
+    <button type="button" role="tab" aria-selected={tab === 'nutrition'} onclick={() => (tab = 'nutrition')}>Nutrition</button>
   </div>
+
+  {#if tab === 'body'}
+    <div class="sub-tabs" role="tablist" aria-label="Body and mind sections">
+      <button type="button" role="tab" aria-selected={bodySubTab === 'mind'} onclick={() => (bodySubTab = 'mind')}>Mind &amp; Neuro</button>
+      <button type="button" role="tab" aria-selected={bodySubTab === 'identity'} onclick={() => (bodySubTab = 'identity')}>
+        Identity &amp; Body
+      </button>
+      <button type="button" role="tab" aria-selected={bodySubTab === 'cycle'} onclick={() => (bodySubTab = 'cycle')}>Cycle / HRT</button>
+    </div>
+  {:else if tab === 'care'}
+    <div class="sub-tabs" role="tablist" aria-label="Conditions and care sections">
+      <button type="button" role="tab" aria-selected={careSubTab === 'conditions'} onclick={() => (careSubTab = 'conditions')}>
+        Health Conditions ({data.chronic.length})
+      </button>
+      <button type="button" role="tab" aria-selected={careSubTab === 'meds'} onclick={() => (careSubTab = 'meds')}>
+        Care &amp; Meds{#if data.medOverview.activeInjuries.length + data.medOverview.activeAilments.length + data.medOverview.pendingPrescriptions.length > 0}{' '}({data
+            .medOverview.activeInjuries.length +
+            data.medOverview.activeAilments.length +
+            data.medOverview.pendingPrescriptions.length}){/if}
+      </button>
+      {#if data.report.diabetes.mode !== 'none'}
+        <button type="button" role="tab" aria-selected={careSubTab === 'diabetes'} onclick={() => (careSubTab = 'diabetes')}>
+          Glucose &amp; CGM
+        </button>
+      {/if}
+    </div>
+  {/if}
 
   {#if note}
     <p class="hd-note" role="status">{note}</p>
   {/if}
 
-  {#if tab === 'hormones'}
+  {#if tab === 'overview'}
     <!-- 1. Felt Bodily Symptoms (always visible!) -->
     <section class="sub-section">
       <h3 class="sub-h">How Your Body Feels Right Now</h3>
@@ -620,6 +653,20 @@
             </li>
           {/each}
         </ul>
+      {/if}
+      {#if data.activeChronic.length > 0 || data.report.diabetes.mode !== 'none'}
+        <div class="hd-actions" style="margin-top:0.2rem;">
+          {#each data.activeChronic.slice(0, 4) as ac (ac.def.id)}
+            <button type="button" class="hd-btn" onclick={() => ((tab = 'care'), (careSubTab = 'conditions'))}>
+              {ac.def.label} · {ac.statusWord}
+            </button>
+          {/each}
+          {#if data.report.diabetes.mode !== 'none'}
+            <button type="button" class="hd-btn primary" onclick={() => ((tab = 'care'), (careSubTab = 'diabetes'))}>
+              Open Glucose &amp; CGM Tracker →
+            </button>
+          {/if}
+        </div>
       {/if}
     </section>
 
@@ -701,13 +748,13 @@
       </div>
     </details>
 
-    <!-- 4. Hormone & Physiology Lab Panel -->
-    <section class="sub-section">
-      <h3 class="sub-h">
+    <!-- 4. Hormone & Physiology Panel (Everyday summary folded; expanded in Full Clinical) -->
+    <details class="sub-details" open={session.detailView === 'detailed'}>
+      <summary class="sub-h-summary">
         Hormone &amp; Physiology Panel {#if data.vis.realisticLabs}· {data.vis.labsKnown
             ? `Lab panel ${fmtAge(data.vis.labsAgeHours)}`
             : 'Requires GP bloodwork for exact values'}{/if}
-      </h3>
+      </summary>
 
       {#if data.report.cycle.mode !== 'off'}
         <div class="lab-strip" aria-label="Sex hormone lab levels">
@@ -743,7 +790,7 @@
           </li>
         {/each}
       </ul>
-    </section>
+    </details>
 
     <!-- 5. Lab & Visit History -->
     {#if data.history.length > 0}
@@ -779,7 +826,13 @@
         </ul>
       {/if}
     </div>
-  {:else if tab === 'cycle'}
+    <details class="sub-details">
+      <summary class="sub-h-summary">Medical Simulation Rules &amp; Preferences</summary>
+      <div class="rules-fold-body">
+        <MedicalRulesPanel />
+      </div>
+    </details>
+  {:else if tab === 'body' && bodySubTab === 'cycle'}
     <section class="cycle-box">
       <div class="cycle-head">
         <div>
@@ -909,7 +962,7 @@
         {/if}
       {/if}
     </section>
-  {:else if tab === 'diabetes'}
+  {:else if tab === 'care' && careSubTab === 'diabetes'}
     <section class="cycle-box">
       <div class="cycle-picker" role="group" aria-label="Diabetes profile">
         {#each DIABETES_OPTIONS as opt (opt.mode)}
@@ -1004,7 +1057,7 @@
         </p>
       {/if}
     </section>
-  {:else if tab === 'conditions'}
+  {:else if tab === 'care' && careSubTab === 'conditions'}
     <section class="cycle-box">
       <div class="cond-toolbar">
         <input
@@ -1033,6 +1086,7 @@
 
       <ul class="cond-list" aria-label="Modular health conditions">
         {#each filteredConditions as c (c.def.id)}
+          {@const fx = describeConditionEffects(c.def)}
           <li class="cond-card {c.active ? c.tone : 'inactive'}">
             <div class="cond-head">
               <div>
@@ -1055,6 +1109,33 @@
                 {c.active ? 'Turn off' : 'Enable'}
               </button>
             </div>
+
+            <div class="cond-fx-row" aria-label="Symptoms and need effects for {c.def.label}">
+              <span class="fx-pill sym" title={fx.symptomDesc}>Flare symptom: {fx.symptomName}</span>
+              {#each fx.flareChips as ch (ch.label)}
+                <span class="fx-pill {ch.kind}" title={ch.detail}>{ch.label}</span>
+              {/each}
+              {#each fx.buffChips as ch (ch.label)}
+                <span class="fx-pill buff" title={ch.detail}>{ch.label}</span>
+              {/each}
+            </div>
+
+            <details class="cond-mech">
+              <summary>Symptoms, triggers &amp; how care helps</summary>
+              <div class="cond-mech-body">
+                <p><strong>Flare effect (&ge;60%):</strong> {fx.symptomName} — {fx.symptomDesc}</p>
+                {#if fx.triggerLabels.length}
+                  <p>
+                    <strong>Built up by:</strong>
+                    {fx.triggerLabels.join(' · ')}
+                  </p>
+                {/if}
+                <p>
+                  <strong>How care helps:</strong>
+                  {[fx.dailyEffect, fx.rescueEffect, fx.recoveryLabel].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+            </details>
 
             {#if c.active && c.state}
               <div class="cond-meter-row">
@@ -1093,7 +1174,7 @@
                   <button type="button" class="hd-btn" onclick={() => unpackChronicRefills(c.def.id)}>Refill from bag</button>
                 {/if}
                 {#if c.def.id === 'diabetes-type1' || c.def.id === 'diabetes-type2'}
-                  <button type="button" class="hd-btn primary" onclick={() => (tab = 'diabetes')}>Open Glucose &amp; CGM Tracker →</button>
+                  <button type="button" class="hd-btn primary" onclick={() => (careSubTab = 'diabetes')}>Open Glucose &amp; CGM Tracker →</button>
                 {/if}
               </div>
               <small class="care-tip">{c.def.careTips}</small>
@@ -1115,7 +1196,7 @@
       onSipWater={sipWater}
       onUseSupp={useSupp}
     />
-  {:else if tab === 'care'}
+  {:else if tab === 'care' && careSubTab === 'meds'}
     <section class="sub-section">
       <h3 class="sub-h">Sleep, Core Temp &amp; Electrolytes</h3>
       <div class="vitals-grid">
@@ -1244,10 +1325,12 @@
         {/if}
       </div>
     </section>
-  {:else if tab === 'mind'}
+  {:else if tab === 'body' && bodySubTab === 'mind'}
     {#if !data.mind.enabled}
       <p class="empty">
-        Mental Health &amp; Neurodivergence simulation is toggled off. Re-enable it anytime in <strong>Rules &amp; AI</strong>.
+        Mental Health &amp; Neurodivergence simulation is toggled off. Re-enable it anytime under <strong>
+          Overview &rarr; Medical Simulation Rules
+        </strong>.
       </p>
     {:else}
       <section class="sub-section">
@@ -1337,7 +1420,7 @@
         </div>
       </section>
     {/if}
-  {:else if tab === 'identity'}
+  {:else if tab === 'body' && bodySubTab === 'identity'}
     <section class="sub-section">
       <h3 class="sub-h">Gender Identity &amp; Pronouns (Completely Decoupled from Anatomy)</h3>
       <p class="cond-summary">
@@ -1462,7 +1545,7 @@
         </div>
       {/if}
       <div class="hd-actions">
-        <button type="button" class="hd-btn primary" onclick={() => (tab = 'cycle')}>
+        <button type="button" class="hd-btn primary" onclick={() => ((tab = 'body'), (bodySubTab = 'cycle'))}>
           Open Cycle &amp; HRT Regimen ({data.report.cycle.phase}) →
         </button>
       </div>
@@ -1490,8 +1573,6 @@
         {/if}
       </div>
     </section>
-  {:else if tab === 'rules'}
-    <MedicalRulesPanel />
   {/if}
 </div>
 
@@ -1544,6 +1625,10 @@
     justify-content: space-between;
     gap: 0.4rem;
   }
+  .seg-toggle {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
   .mode-pill {
     border: 1px solid var(--line);
     background: var(--sunken);
@@ -1568,25 +1653,22 @@
     font-weight: 700;
   }
   .hd-tabs {
-    display: flex;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 0.3rem;
-    padding-bottom: 0.4rem;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.35rem;
+    padding-bottom: 0.45rem;
     border-bottom: 1px solid var(--line);
   }
-  .hd-tabs::-webkit-scrollbar {
-    display: none;
-  }
   .hd-tabs button {
-    flex: none;
+    min-width: 0;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     border: 1px solid var(--line);
     background: var(--sunken);
     color: var(--paper);
     border-radius: 999px;
-    padding: 0.28rem 0.65rem;
+    padding: 0.34rem 0.55rem;
     font-size: var(--t-xs);
     font-weight: 700;
     cursor: pointer;
@@ -1595,6 +1677,34 @@
     background: var(--sodium);
     color: #171b24;
     border-color: transparent;
+  }
+  .sub-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .sub-tabs button {
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    border-radius: 9px;
+    padding: 0.28rem 0.65rem;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .sub-tabs button[aria-selected='true'] {
+    border-color: var(--sodium);
+    color: var(--sodium);
+    background: color-mix(in srgb, var(--sodium) 12%, var(--sunken));
+  }
+  .rules-fold-body {
+    margin-top: 0.55rem;
+  }
+  @media (max-width: 560px) {
+    .hd-tabs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   .hd-note {
     margin: 0;
@@ -2084,6 +2194,69 @@
   .care-tip {
     font-size: 0.7rem;
     color: var(--muted);
+  }
+  .cond-fx-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.28rem;
+  }
+  .fx-pill {
+    padding: 0.12rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+  }
+  .fx-pill.sym {
+    border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+    color: var(--paper);
+  }
+  .fx-pill.mood,
+  .fx-pill.drain {
+    border-color: color-mix(in srgb, var(--bad, #e57373) 50%, var(--line));
+    color: #ffb3a7;
+  }
+  .fx-pill.buff {
+    border-color: color-mix(in srgb, var(--good) 50%, var(--line));
+    color: var(--good);
+  }
+  .cond-mech {
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .cond-mech summary {
+    cursor: pointer;
+    font-weight: 700;
+    color: var(--muted);
+    list-style: none;
+  }
+  .cond-mech summary::-webkit-details-marker {
+    display: none;
+  }
+  .cond-mech summary::before {
+    content: '▸ ';
+  }
+  .cond-mech[open] summary::before {
+    content: '▾ ';
+    color: var(--sodium);
+  }
+  .cond-mech-body {
+    margin-top: 0.35rem;
+    padding: 0.42rem 0.55rem;
+    border-radius: var(--r-sm);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    display: grid;
+    gap: 0.25rem;
+    line-height: 1.4;
+  }
+  .cond-mech-body p {
+    margin: 0;
+  }
+  .cond-mech-body strong {
+    color: var(--paper);
   }
   .sub-h {
     margin: 0 0 0.3rem;
