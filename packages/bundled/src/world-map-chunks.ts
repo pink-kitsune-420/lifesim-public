@@ -1,0 +1,529 @@
+// Chunked Infinite-World Map Database (`(cx, cy)` tiles of 512×512 world units).
+// Curated cities & towns occupy contiguous chunks around `(0, 0)`, while panning outward
+// seamlessly generates & caches deterministic highway, countryside, river, and coastal frontier chunks.
+
+import type { Place, World } from '@lifesim/engine';
+import { hash32 } from '@lifesim/images';
+
+export const WORLD_CHUNK_SIZE = 512;
+const CHUNK_STORAGE_PREFIX = 'lifesim.mapchunks.v1.';
+
+export type TownMapBiome = 'river-city' | 'harbour-town' | 'generic';
+export type MapChunkKind = 'city-district' | 'suburb' | 'highway' | 'water' | 'countryside' | 'coast';
+
+export interface ChunkRoadSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+  kind: 'arterial' | 'street' | 'trail';
+  name?: string;
+}
+
+export interface ChunkLandmark {
+  id: string;
+  kind: 'park' | 'water-body' | 'bridge' | 'grove' | 'pier' | 'lighthouse' | 'field' | 'hill' | 'signpost';
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  r?: number;
+  label?: string;
+  path?: string;
+}
+
+export interface ChunkBuildingPlot {
+  placeId: string;
+  name: string;
+  shortName: string;
+  kind: string;
+  districtId: string;
+  /** Chunk-local center X (0..512). */
+  x: number;
+  /** Chunk-local center Y (0..512). */
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface WorldMapChunk {
+  key: string;
+  worldId: string;
+  cx: number;
+  cy: number;
+  kind: MapChunkKind;
+  biome: TownMapBiome;
+  districtId?: string;
+  title: string;
+  seed: number;
+  roads: ChunkRoadSegment[];
+  landmarks: ChunkLandmark[];
+  plots: ChunkBuildingPlot[];
+  /** Curated city/town chunks vs. procedurally generated outer frontier chunks. */
+  curated: boolean;
+}
+
+export function visibleMapPlaces(world: World, currentPlaceId?: string): Place[] {
+  const me = world.characters[world.playerId];
+  const curId = currentPlaceId ?? me?.location;
+  return Object.values(world.places).filter((p) => {
+    const isPlayerOwned = p.id === me?.homeId || p.owner === world.playerId || p.id === curId;
+    if (p.hidden && !isPlayerOwned) return false;
+    if (p.tags.includes('private-npc') && !isPlayerOwned) return false;
+    return true;
+  });
+}
+
+export function detectWorldBiome(world: World): TownMapBiome {
+  const districts = Object.values(world.districts);
+  const places = Object.values(world.places);
+  const hay = `${world.scenario} ${districts.map((d) => `${d.id} ${d.name}`).join(' ')}`.toLowerCase();
+  if (hay.includes('harbour') || hay.includes('cliffs') || places.some((p) => p.kind === 'quay' || p.kind === 'market')) {
+    return 'harbour-town';
+  }
+  if (hay.includes('riverside') || hay.includes('oldtown') || hay.includes('northgate')) {
+    return 'river-city';
+  }
+  return 'generic';
+}
+
+const KNOWN_CITY_CHUNKS: Record<string, { cx: number; cy: number }> = {
+  // Linden City 2×2 core metro chunks
+  oldtown: { cx: 0, cy: 0 },
+  riverside: { cx: 1, cy: 0 },
+  northgate: { cx: 0, cy: -1 },
+  eastfield: { cx: 1, cy: -1 },
+  // Harrow Bay 3-chunk coastal strip
+  harbour: { cx: 0, cy: 0 },
+  hightown: { cx: 1, cy: 0 },
+  cliffs: { cx: 2, cy: 0 },
+};
+
+function chunkKey(worldId: string, cx: number, cy: number): string {
+  return `${worldId}:${cx}:${cy}`;
+}
+
+function prng(seed: number): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
+}
+
+function mapDistrictChunks(world: World): Map<string, { districtId: string; cx: number; cy: number }> {
+  const out = new Map<string, { districtId: string; cx: number; cy: number }>();
+  const used = new Set<string>();
+  const raw = Object.values(world.districts);
+
+  // First honor canonical city/town coordinates
+  for (const d of raw) {
+    const known = KNOWN_CITY_CHUNKS[d.id];
+    if (known) {
+      const coord = `${known.cx}:${known.cy}`;
+      if (!used.has(coord)) {
+        used.add(coord);
+        out.set(d.id, { districtId: d.id, ...known });
+      }
+    }
+  }
+
+  // Fallback for any custom / World Forge / Pack v2 districts: normalize (d.x, -d.y) into collision-free grid
+  const unplaced = raw.filter((d) => !out.has(d.id));
+  if (unplaced.length) {
+    unplaced.sort((a, b) => (Math.abs(b.y - a.y) > 0.5 ? b.y - a.y : a.x - b.x));
+    const cols = Math.max(1, Math.min(3, Math.ceil(Math.sqrt(unplaced.length))));
+    unplaced.forEach((d, i) => {
+      let cx = i % cols;
+      let cy = -Math.floor(i / cols);
+      while (used.has(`${cx}:${cy}`)) {
+        cx++;
+        if (cx >= cols + 2) {
+          cx = 0;
+          cy--;
+        }
+      }
+      used.add(`${cx}:${cy}`);
+      out.set(d.id, { districtId: d.id, cx, cy });
+    });
+  }
+  return out;
+}
+
+function buildCityDistrictChunk(
+  world: World,
+  worldId: string,
+  biome: TownMapBiome,
+  districtId: string,
+  cx: number,
+  cy: number,
+  places: Place[],
+): WorldMapChunk {
+  const dist = world.districts[districtId];
+  const me = world.characters[world.playerId];
+  const sortedPlaces = [...places].sort((a, b) => {
+    if (a.id === me?.homeId) return -1;
+    if (b.id === me?.homeId) return 1;
+    if (a.viewpoint === 'exterior' && b.viewpoint !== 'exterior') return 1;
+    if (b.viewpoint === 'exterior' && a.viewpoint !== 'exterior') return -1;
+    return a.name.localeCompare(b.name);
+  });
+
+  // Clean street grid connecting across all 4 edges at x=256 and y=256 so adjacent chunks stitch seamlessly
+  const roads: ChunkRoadSegment[] = [
+    { x1: 0, y1: 256, x2: 512, y2: 256, width: 18, kind: 'arterial', name: dist?.name ? `${dist.name} Ave` : 'Main Avenue' },
+    { x1: 256, y1: 0, x2: 256, y2: 512, width: 18, kind: 'arterial' },
+    { x1: 48, y1: 120, x2: 464, y2: 120, width: 10, kind: 'street' },
+    { x1: 48, y1: 382, x2: 464, y2: 382, width: 10, kind: 'street' },
+    { x1: 112, y1: 48, x2: 112, y2: 464, width: 9, kind: 'street' },
+    { x1: 400, y1: 48, x2: 400, y2: 464, width: 9, kind: 'street' },
+  ];
+
+  const landmarks: ChunkLandmark[] = [];
+  if (biome === 'river-city' && cy === 0) {
+    // Winding river across the lower band of Old Town (0,0) and Riverside (1,0), bridged cleanly at x=256
+    const yLeft = cx === 0 ? 446 : 430;
+    const yRight = cx === 0 ? 430 : 444;
+    landmarks.push({
+      id: `river-${cx}-${cy}`,
+      kind: 'water-body',
+      x: 0,
+      y: yLeft,
+      path: `M -8 ${yLeft} C 150 ${yLeft - 26}, 340 ${yRight + 24}, 520 ${yRight}`,
+    });
+    landmarks.push({ id: `bridge-${cx}-${cy}`, kind: 'bridge', x: 256, y: (yLeft + yRight) / 2, w: 28, h: 36 });
+  } else if (biome === 'harbour-town' && cy === 0) {
+    // Southern sea coast across (0,0), (1,0), (2,0)
+    landmarks.push({
+      id: `coast-${cx}-${cy}`,
+      kind: 'water-body',
+      x: 0,
+      y: 416,
+      path: `M -6 418 Q 160 398, 320 422 T 518 414 L 518 520 L -6 520 Z`,
+    });
+    if (districtId === 'harbour') {
+      landmarks.push({ id: 'harbour-pier', kind: 'pier', x: 210, y: 404, w: 86, h: 16 });
+    }
+    if (districtId === 'cliffs') {
+      landmarks.push({ id: 'cliffs-light', kind: 'lighthouse', x: 434, y: 120, r: 14, label: 'Lighthouse' });
+    }
+  }
+
+  // Spacious non-overlapping plots framed within city blocks (kept clear of river/coast south strip when present)
+  const hasSouthWater = (biome === 'river-city' && cy === 0) || (biome === 'harbour-town' && cy === 0);
+  const n = sortedPlaces.length;
+  const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3;
+  const rows = Math.max(1, Math.ceil(n / cols));
+  const minX = 46;
+  const maxX = 466;
+  const minY = 64;
+  const maxY = hasSouthWater ? 378 : 458;
+  const cellW = (maxX - minX) / cols;
+  const cellH = (maxY - minY) / rows;
+
+  const plots: ChunkBuildingPlot[] = sortedPlaces.map((pl, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const px = Math.round(minX + (col + 0.5) * cellW);
+    const py = Math.round(minY + (row + 0.5) * cellH);
+    const pw = cols >= 3 ? 52 : 62;
+    const ph = rows >= 3 ? 34 : 40;
+    const maxLen = cols >= 3 ? 18 : 22;
+    const shortName = pl.name.length > maxLen ? pl.name.slice(0, maxLen - 2).trimEnd() + '…' : pl.name;
+
+    if (pl.kind === 'park') {
+      landmarks.push({ id: `park-${pl.id}`, kind: 'park', x: px, y: py, w: pw + 24, h: ph + 16 });
+    }
+
+    return {
+      placeId: pl.id,
+      name: pl.name,
+      shortName,
+      kind: pl.kind,
+      districtId,
+      x: px,
+      y: py,
+      w: pw,
+      h: ph,
+    };
+  });
+
+  return {
+    key: chunkKey(worldId, cx, cy),
+    worldId,
+    cx,
+    cy,
+    kind: 'city-district',
+    biome,
+    districtId,
+    title: dist?.name ?? districtId,
+    seed: hash32(`${worldId}|chunk|${cx}|${cy}|${world.seed}`),
+    roads,
+    landmarks,
+    plots,
+    curated: true,
+  };
+}
+
+function buildOuterFrontierChunk(world: World, worldId: string, biome: TownMapBiome, cx: number, cy: number): WorldMapChunk {
+  const seed = hash32(`${worldId}|outer|${cx}|${cy}|${world.seed}`);
+  const rnd = prng(seed);
+
+  // Harbour Town: chunks south of coast row (`cy >= 1`) are open sea chunks
+  if (biome === 'harbour-town' && cy >= 1) {
+    const boatX = Math.round(120 + rnd() * 270);
+    const boatY = Math.round(120 + rnd() * 260);
+    return {
+      key: chunkKey(worldId, cx, cy),
+      worldId,
+      cx,
+      cy,
+      kind: 'water',
+      biome,
+      title: `Open Sea (${cx}, ${cy})`,
+      seed,
+      roads: [],
+      landmarks: [
+        { id: `sea-${cx}-${cy}`, kind: 'water-body', x: 0, y: 0, w: 512, h: 512 },
+        ...(rnd() > 0.45 ? [{ id: `sail-${cx}-${cy}`, kind: 'pier' as const, x: boatX, y: boatY, w: 28, h: 10, label: 'Fishing boat' }] : []),
+      ],
+      plots: [],
+      curated: false,
+    };
+  }
+
+  const distKm = Math.round(Math.hypot(cx, cy) * 1.4);
+  const roads: ChunkRoadSegment[] = [];
+  const landmarks: ChunkLandmark[] = [];
+
+  // Continue major NS/EW highways cleanly through bordering columns/rows
+  const onNsAxis = cx === 0 || cx === 1;
+  const onEwAxis = cy === 0 || cy === -1;
+  if (onNsAxis) {
+    roads.push({
+      x1: 256,
+      y1: 0,
+      x2: 256,
+      y2: 512,
+      width: 16,
+      kind: 'highway' === 'highway' ? 'arterial' : 'street',
+      name: cy < 0 ? `North Hwy · ${distKm}km` : `South Rd · ${distKm}km`,
+    });
+  }
+  if (onEwAxis) {
+    roads.push({
+      x1: 0,
+      y1: 256,
+      x2: 512,
+      y2: 256,
+      width: 16,
+      kind: 'arterial',
+      name: cx < 0 ? `West Rd · ${distKm}km` : `Ring Rd · ${distKm}km`,
+    });
+  }
+
+  // Continue winding river east/west across cy === 0 in river-city
+  if (biome === 'river-city' && cy === 0) {
+    landmarks.push({
+      id: `river-ext-${cx}-${cy}`,
+      kind: 'water-body',
+      x: 0,
+      y: 438,
+      path: `M -8 438 C 160 ${415 + Math.round(rnd() * 25)}, 350 ${425 + Math.round(rnd() * 25)}, 520 438`,
+    });
+    if (onNsAxis) landmarks.push({ id: `br-ext-${cx}-${cy}`, kind: 'bridge', x: 256, y: 438, w: 24, h: 32 });
+  } else if (biome === 'harbour-town' && cy === 0) {
+    landmarks.push({
+      id: `coast-ext-${cx}-${cy}`,
+      kind: 'water-body',
+      x: 0,
+      y: 416,
+      path: `M -6 416 Q 240 402, 518 416 L 518 520 L -6 520 Z`,
+    });
+  }
+
+  // Procedural hills, fields, woodland groves & scenic rural lane
+  const isHighway = roads.length > 0;
+  const kind: MapChunkKind =
+    biome === 'harbour-town' && cy === 0 ? 'coast' : isHighway ? 'highway' : Math.abs(cx) + Math.abs(cy) <= 2 ? 'suburb' : 'countryside';
+
+  const treeCount = 2 + Math.floor(rnd() * 3);
+  for (let i = 0; i < treeCount; i++) {
+    landmarks.push({
+      id: `grove-${cx}-${cy}-${i}`,
+      kind: 'grove',
+      x: Math.round(64 + rnd() * 384),
+      y: Math.round(64 + rnd() * 310),
+      r: Math.round(18 + rnd() * 22),
+    });
+  }
+  if (!isHighway) {
+    landmarks.push({
+      id: `field-${cx}-${cy}`,
+      kind: rnd() > 0.45 ? 'field' : 'hill',
+      x: Math.round(110 + rnd() * 260),
+      y: Math.round(100 + rnd() * 220),
+      w: Math.round(110 + rnd() * 70),
+      h: Math.round(74 + rnd() * 44),
+    });
+    roads.push({
+      x1: Math.round(rnd() * 140),
+      y1: Math.round(180 + rnd() * 160),
+      x2: Math.round(360 + rnd() * 150),
+      y2: Math.round(140 + rnd() * 180),
+      width: 7,
+      kind: 'trail',
+    });
+  }
+
+  const labelDir = cy < -1 ? 'Northern Uplands' : cx < 0 ? 'Western Meadows' : cx > 1 ? 'Eastern Flats' : 'Outer Valley';
+  const title = isHighway ? `${labelDir} · Hwy (${cx}, ${cy})` : `${labelDir} (${cx}, ${cy})`;
+  landmarks.push({ id: `sign-${cx}-${cy}`, kind: 'signpost', x: 256, y: 242, label: `${labelDir} · ${distKm} km` });
+
+  return {
+    key: chunkKey(worldId, cx, cy),
+    worldId,
+    cx,
+    cy,
+    kind,
+    biome,
+    title,
+    seed,
+    roads,
+    landmarks,
+    plots: [],
+    curated: false,
+  };
+}
+
+/** In-memory + optional localStorage-backed spatial chunk database for an infinite pannable world map. */
+export class WorldMapChunkDb {
+  private readonly chunks = new Map<string, WorldMapChunk>();
+  private readonly cityCoordsByWorld = new Map<string, Map<string, { cx: number; cy: number }>>();
+  private readonly placeCoordsByWorld = new Map<string, Map<string, { x: number; y: number; cx: number; cy: number }>>();
+
+  private worldIdOf(world: World): string {
+    return `${world.scenario || 'world'}:${world.seed || 0}`;
+  }
+
+  private persistOuterChunk(chunk: WorldMapChunk): void {
+    if (chunk.curated || typeof localStorage === 'undefined') return;
+    try {
+      const storageKey = `${CHUNK_STORAGE_PREFIX}${chunk.worldId}`;
+      const raw = localStorage.getItem(storageKey);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, { seed: number }>) : {};
+      const keys = Object.keys(parsed);
+      if (keys.length >= 64) {
+        delete parsed[keys[0]!];
+      }
+      parsed[chunk.key] = { seed: chunk.seed };
+      localStorage.setItem(storageKey, JSON.stringify(parsed));
+    } catch {
+      // Ignore storage quota / private mode failures cleanly
+    }
+  }
+
+  /** Synchronize curated city/town districts & visible places into their `(cx, cy)` world chunks. */
+  syncWorld(world: World): { worldId: string; biome: TownMapBiome } {
+    const worldId = this.worldIdOf(world);
+    const biome = detectWorldBiome(world);
+    const districtMap = mapDistrictChunks(world);
+    const places = visibleMapPlaces(world);
+
+    const cityCoords = new Map<string, { cx: number; cy: number }>();
+    const placeCoords = new Map<string, { x: number; y: number; cx: number; cy: number }>();
+
+    for (const [distId, coord] of districtMap) {
+      cityCoords.set(distId, { cx: coord.cx, cy: coord.cy });
+      const distPlaces = places.filter((p) => p.district === distId);
+      const chunk = buildCityDistrictChunk(world, worldId, biome, distId, coord.cx, coord.cy, distPlaces);
+      this.chunks.set(chunk.key, chunk);
+      for (const plot of chunk.plots) {
+        placeCoords.set(plot.placeId, {
+          cx: chunk.cx,
+          cy: chunk.cy,
+          x: chunk.cx * WORLD_CHUNK_SIZE + plot.x,
+          y: chunk.cy * WORLD_CHUNK_SIZE + plot.y,
+        });
+      }
+    }
+
+    this.cityCoordsByWorld.set(worldId, cityCoords);
+    this.placeCoordsByWorld.set(worldId, placeCoords);
+    return { worldId, biome };
+  }
+
+  /** Return a curated or deterministic outer frontier chunk at `(cx, cy)`. */
+  getChunk(world: World, cx: number, cy: number): WorldMapChunk {
+    const { worldId, biome } = this.syncWorldIfNeeded(world);
+    const key = chunkKey(worldId, cx, cy);
+    const hit = this.chunks.get(key);
+    if (hit) return hit;
+
+    const generated = buildOuterFrontierChunk(world, worldId, biome, cx, cy);
+    this.chunks.set(key, generated);
+    this.persistOuterChunk(generated);
+    return generated;
+  }
+
+  private syncWorldIfNeeded(world: World): { worldId: string; biome: TownMapBiome } {
+    const worldId = this.worldIdOf(world);
+    if (!this.cityCoordsByWorld.has(worldId)) {
+      return this.syncWorld(world);
+    }
+    return { worldId, biome: detectWorldBiome(world) };
+  }
+
+  /** Return all curated city/town chunks for `world` cleanly sorted. */
+  curatedChunks(world: World): WorldMapChunk[] {
+    const { worldId } = this.syncWorld(world);
+    const coords = this.cityCoordsByWorld.get(worldId);
+    if (!coords) return [];
+    const list: WorldMapChunk[] = [];
+    for (const { cx, cy } of coords.values()) {
+      const ch = this.chunks.get(chunkKey(worldId, cx, cy));
+      if (ch) list.push(ch);
+    }
+    return list.sort((a, b) => (a.cy !== b.cy ? a.cy - b.cy : a.cx - b.cx));
+  }
+
+  /** Query all chunks overlapping `[minX, minY, maxX, maxY]` in world space (always capped cleanly). */
+  queryViewport(world: World, minX: number, minY: number, maxX: number, maxY: number): WorldMapChunk[] {
+    this.syncWorld(world);
+    const minCx = Math.floor(minX / WORLD_CHUNK_SIZE);
+    const maxCx = Math.floor(maxX / WORLD_CHUNK_SIZE);
+    const minCy = Math.floor(minY / WORLD_CHUNK_SIZE);
+    const maxCy = Math.floor(maxY / WORLD_CHUNK_SIZE);
+
+    const out: WorldMapChunk[] = [];
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        out.push(this.getChunk(world, cx, cy));
+        if (out.length >= 36) return out;
+      }
+    }
+    return out;
+  }
+
+  /** Lookup world `(x, y)` center of any visible place. */
+  placeWorldCoords(world: World, placeId: string): { x: number; y: number; cx: number; cy: number } | undefined {
+    const { worldId } = this.syncWorld(world);
+    return this.placeCoordsByWorld.get(worldId)?.get(placeId);
+  }
+
+  /** Lookup world `(x, y)` center of a curated district chunk. */
+  districtWorldCoords(world: World, districtId: string): { x: number; y: number; cx: number; cy: number } | undefined {
+    const { worldId } = this.syncWorld(world);
+    const c = this.cityCoordsByWorld.get(worldId)?.get(districtId);
+    if (!c) return undefined;
+    return {
+      cx: c.cx,
+      cy: c.cy,
+      x: c.cx * WORLD_CHUNK_SIZE + WORLD_CHUNK_SIZE / 2,
+      y: c.cy * WORLD_CHUNK_SIZE + WORLD_CHUNK_SIZE / 2,
+    };
+  }
+}
+
+export const worldMapChunkDb = new WorldMapChunkDb();

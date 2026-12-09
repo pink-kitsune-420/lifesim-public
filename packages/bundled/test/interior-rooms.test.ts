@@ -6,6 +6,7 @@ import {
   assetStore,
   buildAssetCatalog,
   buildTownMapLayout,
+  chunkMapSubjectKey,
   currentRoomOf,
   currentSpotOf,
   enterRoom,
@@ -27,6 +28,8 @@ import {
   placeFurnitureInRoom,
   renderExteriorTownSvg,
   renderInteriorFloorplanSvg,
+  renderWorldChunkSvg,
+  resolveChunkMapAsset,
   resolveInteriorMapAsset,
   resolveRoomAsset,
   resolveTownMapAsset,
@@ -38,6 +41,7 @@ import {
   spotsOfRoom,
   townMapSubjectKey,
   walkToNpc,
+  worldMapChunkDb,
 } from '../src';
 
 const OFFLINE_MODS = DEFAULT_MODS.filter((id) => id !== 'ai' && id !== 'ai-dialogue');
@@ -373,6 +377,25 @@ describe('Interior Rooms & Generated Room Assets', () => {
       expect(imp.assetsAdded).toBeGreaterThanOrEqual(1);
       expect(assetStore.get(homeKey)).toBe(fakePng);
       assetStore.forget([homeKey]);
+
+      // Chunked infinite-world map DB: curated city chunks + deterministic outer frontier chunks + per-chunk AI catalog
+      const curated = worldMapChunkDb.curatedChunks(g.world);
+      expect(curated.length).toBe(scenarioId === 'city.new-in-town' ? 4 : 3);
+      for (const ch of curated) {
+        expect(ch.plots.some((p) => /Homes in /i.test(p.name))).toBe(false);
+        expect(renderWorldChunkSvg(ch).startsWith('<svg ')).toBe(true);
+        expect(renderWorldChunkSvg(ch, { structureOnly: true })).not.toContain('font-size');
+        expect(resolveChunkMapAsset(ch).generated).toBe(false);
+        const cKey = chunkMapSubjectKey(ch.worldId, ch.cx, ch.cy);
+        expect(mapEntries.some((e) => e.key === cKey)).toBe(true);
+      }
+      const frontierA = worldMapChunkDb.getChunk(g.world, -3, 4);
+      const frontierB = worldMapChunkDb.getChunk(g.world, -3, 4);
+      expect(frontierA).toEqual(frontierB);
+      expect(frontierA.curated).toBe(false);
+      expect(renderWorldChunkSvg(frontierA).startsWith('<svg ')).toBe(true);
+      const queried = worldMapChunkDb.queryViewport(g.world, -600, -600, 1100, 700);
+      expect(queried.length).toBeGreaterThanOrEqual(curated.length);
     }
   });
 });

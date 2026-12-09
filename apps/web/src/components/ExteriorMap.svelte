@@ -1,7 +1,16 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { fmtDuration, fmtHours, type ActionOption } from '@lifesim/engine';
-  import { activeImageSource, assetStore, buildAssetCatalog, buildTownMapLayout, generateSingleAsset, resolveTownMapAsset } from '@lifesim/bundled';
+  import {
+    WORLD_CHUNK_SIZE,
+    activeImageSource,
+    assetStore,
+    buildAssetCatalog,
+    generateSingleAsset,
+    resolveChunkMapAsset,
+    worldMapChunkDb,
+    type WorldMapChunk,
+  } from '@lifesim/bundled';
   import type { ActionView } from '../lib/shortcuts';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -22,8 +31,55 @@
   let preferAi = $state(true);
   let mapBusy = $state(false);
   let mapError = $state<string | null>(null);
+  let expanded = $state(false);
+
+  // Pannable / zoomable infinite-world camera state (in world units, where each chunk is 512×512)
+  let vpEl = $state<HTMLDivElement | null>(null);
+  let vpW = $state(420);
+  let vpH = $state(240);
+  let camX = $state(256);
+  let camY = $state(220);
+  let zoom = $state(untrack(() => (compact ? 0.8 : 0.94)));
+
+  let dragState: {
+    id: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+    captured: boolean;
+    targetEl: SVGSVGElement | null;
+  } | null = null;
+  let dragging = $state(false);
+  let suppressClickUntil = 0;
+
   const offAsset = assetStore.onChange(() => mapTick++);
   onDestroy(() => offAsset());
+
+  $effect(() => {
+    const el = vpEl;
+    if (!el) return;
+    const syncSize = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width >= 80 && r.height >= 80) {
+        vpW = r.width;
+        vpH = r.height;
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  const MIN_ZOOM = 0.42;
+  const MAX_ZOOM = 2.25;
+  const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+
+  const viewW = $derived(Math.max(160, vpW / zoom));
+  const viewH = $derived(Math.max(110, vpH / zoom));
 
   const travelByTarget = $derived.by(() => {
     const byPlaceKey = new Map<string, ActionOption[]>();
@@ -44,52 +100,201 @@
     return byPlaceKey;
   });
 
-  const mapData = $derived.by(() => {
+  const worldMeta = $derived.by(() => {
     session.version;
-    mapTick;
     const g = session.game!;
     const me = g.player;
     const currentPlace = g.place(me.location);
-    const layout = buildTownMapLayout(g.world, currentPlace.id);
-    const mapArt = resolveTownMapAsset(g);
+    const curated = worldMapChunkDb.curatedChunks(g.world);
+    const allDistricts = curated.map((ch) => ({
+      id: ch.districtId ?? ch.key,
+      name: ch.title,
+      cx: ch.cx * WORLD_CHUNK_SIZE + WORLD_CHUNK_SIZE / 2,
+      cy: ch.cy * WORLD_CHUNK_SIZE + WORLD_CHUNK_SIZE / 2,
+      isCurrent: ch.districtId === currentPlace.district,
+    }));
+    return { g, me, currentPlace, curated, allDistricts };
+  });
 
-    const districtBoxes = layout.districts.map((d) => {
-      const pins = d.pins.map((p) => {
-        const pl = p.place;
-        const open = pl.hours ? g.isOpen(pl) : true;
-        const present = g.presentAt(pl.id, me.id);
+  // Recenter smoothly onto current venue when traveling between locations
+  $effect(() => {
+    const { g, currentPlace } = worldMeta;
+    const loc = currentPlace.id;
+    if (loc !== lastLocation) {
+      lastLocation = loc;
+      selectedPlaceId = loc;
+      const coords = worldMapChunkDb.placeWorldCoords(g.world, loc) ?? worldMapChunkDb.districtWorldCoords(g.world, currentPlace.district);
+      if (coords) {
+        camX = coords.x;
+        camY = Math.min(coords.y + 18, Math.floor(coords.y / WORLD_CHUNK_SIZE) * WORLD_CHUNK_SIZE + 270);
+      }
+    }
+  });
+
+  const viewportData = $derived.by(() => {
+    mapTick;
+    const { g, me, currentPlace, curated } = worldMeta;
+    const minX = camX - viewW / 2;
+    const maxX = camX + viewW / 2;
+    const minY = camY - viewH / 2;
+    const maxY = camY + viewH / 2;
+
+    const streamed = worldMapChunkDb.queryViewport(g.world, minX - 128, minY - 128, maxX + 128, maxY + 128);
+    // Keep all curated city chunks in DOM so all local venues stay keyboard/screen-reader/test reachable at any zoom
+    const byKey = new Map<string, WorldMapChunk>();
+    for (const ch of streamed) byKey.set(ch.key, ch);
+    for (const ch of curated) byKey.set(ch.key, ch);
+
+    const renderedChunks = [...byKey.values()].map((ch) => {
+      const art = resolveChunkMapAsset(ch);
+      const wx = ch.cx * WORLD_CHUNK_SIZE;
+      const wy = ch.cy * WORLD_CHUNK_SIZE;
+      const pins = ch.plots.map((pl) => {
+        const placeObj = g.world.places[pl.placeId]!;
+        const open = placeObj?.hours ? g.isOpen(placeObj) : true;
+        const present = g.presentAt(pl.placeId, me.id);
         const knownPeople = present.filter((c) => g.rel(me.id, c.id).flags.knowsName).map((c) => g.displayName(me.id, c.id).split(' ')[0]!);
-        const options = travelByTarget.get(pl.id) ?? travelByTarget.get(pl.name.toLowerCase()) ?? [];
+        const options = travelByTarget.get(pl.placeId) ?? travelByTarget.get(pl.name.toLowerCase()) ?? [];
         return {
-          ...p,
+          ...pl,
+          place: placeObj,
+          wx: wx + pl.x,
+          wy: wy + pl.y,
           open,
           presentCount: present.length,
           knownPeople,
-          isHere: pl.id === currentPlace.id,
+          isHere: pl.placeId === currentPlace.id,
           options,
         };
       });
-      return { ...d, pins };
+      return { chunk: ch, wx, wy, art, pins };
     });
 
-    const allPins = districtBoxes.flatMap((d) => d.pins);
-    const activeTargetId = selectedPlaceId && allPins.some((p) => p.place.id === selectedPlaceId) ? selectedPlaceId : currentPlace.id;
-    const selectedPin = allPins.find((p) => p.place.id === activeTargetId) ?? allPins[0];
+    const allPins = renderedChunks.flatMap((c) => c.pins).filter((p) => !!p.place);
+    const activeTargetId = selectedPlaceId && allPins.some((p) => p.placeId === selectedPlaceId) ? selectedPlaceId : currentPlace.id;
+    const selectedPin = allPins.find((p) => p.placeId === activeTargetId) ?? allPins[0];
+
+    const centerCx = Math.floor(camX / WORLD_CHUNK_SIZE);
+    const centerCy = Math.floor(camY / WORLD_CHUNK_SIZE);
+    const centerChunk = worldMapChunkDb.getChunk(g.world, centerCx, centerCy);
+    const centerArt = resolveChunkMapAsset(centerChunk);
 
     return {
-      layout,
-      mapArt,
-      W: layout.width,
-      H: layout.height,
-      currentPlace,
-      districtBoxes,
+      renderedChunks,
       selectedPin,
+      centerChunk,
+      centerArt,
     };
   });
 
-  const showAiMap = $derived(mapData.mapArt.generated && preferAi);
+  const showAiMap = $derived(viewportData.centerArt.generated && preferAi);
+  const invScale = $derived(Math.max(0.56, Math.min(1.85, 1 / zoom)));
 
-  async function paintAiTownMap(redo = false) {
+  function zoomBy(factor: number, focalX = camX, focalY = camY) {
+    const next = clampZoom(zoom * factor);
+    if (next === zoom) return;
+    const scaleRatio = zoom / next;
+    camX = focalX - (focalX - camX) * scaleRatio;
+    camY = focalY - (focalY - camY) * scaleRatio;
+    zoom = next;
+  }
+
+  function recenter() {
+    const { g, currentPlace } = worldMeta;
+    const coords = worldMapChunkDb.placeWorldCoords(g.world, currentPlace.id) ?? worldMapChunkDb.districtWorldCoords(g.world, currentPlace.district);
+    if (coords) {
+      camX = coords.x;
+      camY = coords.y;
+    }
+    zoom = compact ? 0.8 : expanded ? 1.05 : 0.94;
+  }
+
+  function jumpToDistrict(districtId: string) {
+    const pt = worldMapChunkDb.districtWorldCoords(worldMeta.g.world, districtId);
+    if (!pt) return;
+    camX = pt.x;
+    camY = pt.y;
+    if (zoom < 0.72) zoom = 0.88;
+  }
+
+  function selectPlot(placeId: string) {
+    if (performance.now() < suppressClickUntil) return;
+    selectedPlaceId = placeId;
+  }
+
+  function handlePointerDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const targetSvg = e.currentTarget as SVGSVGElement;
+    dragState = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: camX,
+      origY: camY,
+      moved: false,
+      captured: false,
+      targetEl: targetSvg,
+    };
+  }
+
+  function handlePointerMove(e: PointerEvent) {
+    if (!dragState || e.pointerId !== dragState.id) return;
+    const dx = e.clientX - dragState.startX;
+    const dy = e.clientY - dragState.startY;
+    if (!dragState.moved && Math.hypot(dx, dy) > 5) {
+      dragState.moved = true;
+      dragging = true;
+      try {
+        dragState.targetEl?.setPointerCapture(e.pointerId);
+        dragState.captured = true;
+      } catch {
+        // Ignore capture failure on synthetic pointers
+      }
+    }
+    if (dragState.moved) {
+      camX = dragState.origX - dx / zoom;
+      camY = dragState.origY - dy / zoom;
+    }
+  }
+
+  function handlePointerUp(e: PointerEvent) {
+    if (!dragState || e.pointerId !== dragState.id) return;
+    if (dragState.moved) {
+      suppressClickUntil = performance.now() + 80;
+    }
+    if (dragState.captured) {
+      try {
+        dragState.targetEl?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
+    }
+    dragState = null;
+    dragging = false;
+  }
+
+  function handleWheel(e: WheelEvent) {
+    e.preventDefault();
+    const el = vpEl;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const normX = r.width > 0 ? (e.clientX - r.left) / r.width : 0.5;
+    const normY = r.height > 0 ? (e.clientY - r.top) / r.height : 0.5;
+    const worldFx = camX - viewW / 2 + normX * viewW;
+    const worldFy = camY - viewH / 2 + normY * viewH;
+    const factor = e.deltaY < 0 ? 1.14 : 0.88;
+    zoomBy(factor, worldFx, worldFy);
+  }
+
+  function handleWindowKey(e: KeyboardEvent) {
+    if (expanded && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      expanded = false;
+    }
+  }
+
+  async function paintAiChunk(redo = false) {
     const g = session.game;
     if (!g || mapBusy) return;
     const src = activeImageSource(g);
@@ -97,8 +302,24 @@
       ui.openPictures('map');
       return;
     }
-    const entry = buildAssetCatalog(g).find((e) => e.key === mapData.mapArt.key);
-    if (!entry) return;
+    const ch = viewportData.centerChunk;
+    const subject = `chunk:${ch.worldId}:${ch.cx}:${ch.cy}`;
+    const entry = buildAssetCatalog(g).find((e) => e.subject === subject) ?? {
+      key: viewportData.centerArt.key,
+      by: 'bundled.assets',
+      kind: 'map' as const,
+      subject,
+      label: `${ch.title} — Map Chunk (${ch.cx}, ${ch.cy})`,
+      note: 'Frontier tile',
+      request: {
+        key: viewportData.centerArt.key,
+        prompt: `strictly orthogonal top-down 2D illustrated regional cartography map tile for ${ch.title}, cozy hand-painted game map matching roads, hills, woods, and water, no text, no labels`,
+        negative: 'text, labels, words, watermark, blurry, 3d perspective, isometric, people',
+        seed: ch.seed,
+        width: 768,
+        height: 768,
+      },
+    };
     mapBusy = true;
     mapError = null;
     try {
@@ -115,14 +336,6 @@
     }
   }
 
-  $effect(() => {
-    const loc = mapData.currentPlace.id;
-    if (loc !== lastLocation) {
-      lastLocation = loc;
-      selectedPlaceId = loc;
-    }
-  });
-
   function handlePinKey(e: KeyboardEvent, placeId: string) {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -132,147 +345,256 @@
 
   function travel(opt: ActionOption) {
     if (!opt.enabled) return;
+    expanded = false;
     ui.close();
     void session.perform(opt.key);
   }
 </script>
 
+<svelte:window onkeydowncapture={handleWindowKey} />
+
 <div class="ext-map-wrap" class:compact>
-  <div class="ext-head">
-    <span class="ext-world-tag">{mapData.currentPlace.name} · {session.game?.world.districts[mapData.currentPlace.district]?.name ?? ''}</span>
-    <span class="ext-art-ctrl">
-      {#if mapData.mapArt.generated}
-        <button
-          type="button"
-          class="map-chip"
-          class:active={showAiMap}
-          aria-pressed={showAiMap}
-          onclick={() => (preferAi = !preferAi)}
-          title={showAiMap ? 'Switch to illustrated SVG cartography' : 'Show painted AI town map'}
-        >
-          {showAiMap ? 'AI' : 'SVG'}
-        </button>
-        <button type="button" class="map-chip" disabled={mapBusy} onclick={() => paintAiTownMap(true)} title="Re-paint AI Town Map">
-          {mapBusy ? '…' : '↻'}
-        </button>
-      {:else}
-        <button
-          type="button"
-          class="map-chip"
-          disabled={mapBusy}
-          onclick={() => paintAiTownMap(false)}
-          title="Paint an AI Town Map matching this SVG layout"
-        >
-          {mapBusy ? 'Painting…' : 'AI Map'}
-        </button>
-      {/if}
-    </span>
-  </div>
-  {#if mapError}
-    <p class="ext-err" role="alert">{mapError}</p>
+  {#if expanded}
+    <button type="button" class="atlas-backdrop" aria-label="Close expanded map" onclick={() => (expanded = false)}></button>
   {/if}
 
-  <svg class="ext-svg" viewBox="0 0 {mapData.W} {mapData.H}" role="group" aria-label="Town exterior map">
-    <!-- Illustrated pure-SVG town cartography OR img2img AI-painted map -->
-    <image
-      href={showAiMap ? mapData.mapArt.url : mapData.mapArt.svgUrl}
-      x="0"
-      y="0"
-      width={mapData.W}
-      height={mapData.H}
-      preserveAspectRatio="none"
-    />
-
-    <!-- Interactive District Labels + Building Pins & Hotspots -->
-    {#each mapData.districtBoxes as d (d.id)}
-      <g class="district-zone" class:current={d.isCurrentDistrict}>
-        <rect x={d.x} y={d.y} width={d.w} height={d.h} rx="10" class="dist-box" />
-        <text x={d.x + 9} y={d.y + 15} class="dist-label">
-          {d.name}{d.isCurrentDistrict ? ' · Now' : ''}
-        </text>
-
-        {#each d.pins as pin (pin.place.id)}
-          {@const isSelected = mapData.selectedPin?.place.id === pin.place.id}
-          <g
-            class="place-pin"
-            class:here={pin.isHere}
-            class:selected={isSelected}
-            class:closed={!pin.open}
-            role="button"
-            tabindex="0"
-            aria-label="{pin.place.name} in {d.name}{pin.isHere ? ' (you are here)' : pin.open ? '' : ' (closed)'}"
-            aria-pressed={isSelected}
-            onclick={() => (selectedPlaceId = pin.place.id)}
-            onkeydown={(e) => handlePinKey(e, pin.place.id)}
+  <div
+    class="ext-atlas-frame"
+    class:expanded
+    role={expanded ? 'dialog' : undefined}
+    aria-modal={expanded ? 'true' : undefined}
+    aria-label={expanded ? 'Expanded Town Atlas' : undefined}
+  >
+    <div class="ext-head">
+      <div class="dist-pills" role="navigation" aria-label="District jump">
+        {#each worldMeta.allDistricts as d (d.id)}
+          <button
+            type="button"
+            class="dist-pill"
+            class:here={d.isCurrent}
+            class:focused={viewportData.centerChunk.districtId === d.id}
+            onclick={() => jumpToDistrict(d.id)}
           >
-            <title>{pin.place.name} · {pin.place.hours ? fmtHours(pin.place.hours) : 'Always open'}</title>
-            <circle cx={pin.x} cy={pin.y - 3} r="13" fill="transparent" />
-            {#if pin.isHere}
-              <circle cx={pin.x} cy={pin.y - 3} r="12.5" class="here-halo" />
-            {:else if isSelected}
-              <circle cx={pin.x} cy={pin.y - 3} r="11" class="sel-halo" />
-            {/if}
-            <circle cx={pin.x} cy={pin.y - 3} r={pin.isHere ? 5.2 : 4} class="pin-dot" />
-            {#if pin.knownPeople.length > 0 && !pin.isHere}
-              <circle cx={pin.x + 6} cy={pin.y - 8} r="2.6" class="known-dot" />
-            {/if}
-            <text x={pin.x} y={pin.y + 12} text-anchor="middle" class="pin-name">{pin.shortName}</text>
-          </g>
+            {d.name}
+          </button>
         {/each}
-      </g>
-    {/each}
-  </svg>
-
-  {#if mapData.selectedPin}
-    {@const sel = mapData.selectedPin}
-    <div class="ext-footer">
-      <div class="ext-meta">
-        <div class="ext-title-row">
-          <strong>{sel.place.name}</strong>
-          <span class="ext-hours" class:closed={!sel.open}>
-            {sel.place.hours ? (sel.open ? `Open ${fmtHours(sel.place.hours)}` : `Closed (${fmtHours(sel.place.hours)})`) : 'Open'}
-          </span>
-        </div>
-        <div class="ext-sub-row">
-          <span>{session.game?.world.districts[sel.place.district]?.name ?? ''}</span>
-          {#if sel.knownPeople.length > 0}
-            <span>· Here: {sel.knownPeople.join(', ')}</span>
-          {:else if sel.presentCount > 0}
-            <span>· {sel.presentCount} {sel.presentCount === 1 ? 'person' : 'people'}</span>
-          {/if}
-        </div>
       </div>
-
-      <div class="ext-actions">
-        {#if sel.isHere}
-          <span class="here-badge">You are here</span>
+      <span class="ext-art-ctrl">
+        {#if viewportData.centerArt.generated}
+          <button
+            type="button"
+            class="map-chip"
+            class:active={showAiMap}
+            aria-pressed={showAiMap}
+            onclick={() => (preferAi = !preferAi)}
+            title={showAiMap ? 'Switch to crisp illustrated SVG map' : 'Show painted AI map tile'}
+          >
+            {showAiMap ? 'AI' : 'SVG'}
+          </button>
+          <button type="button" class="map-chip" disabled={mapBusy} onclick={() => paintAiChunk(true)} title="Re-paint AI map for current chunk">
+            {mapBusy ? '…' : '↻'}
+          </button>
         {:else}
-          {#each sel.options.slice(0, 2) as opt (opt.key)}
-            <button
-              type="button"
-              class="travel-btn"
-              class:primary={opt.enabled}
-              disabled={!opt.enabled}
-              title={opt.reason ?? opt.label}
-              onclick={() => travel(opt)}
-            >
-              {opt.note || 'Go'}{opt.minutes > 0 ? ` · ${fmtDuration(opt.minutes)}` : ''}
-            </button>
-          {/each}
-          {#if sel.options.length === 0 && onOpenGo}
-            <button type="button" class="travel-btn" onclick={(e) => onOpenGo?.(e.currentTarget)}>Travel…</button>
+          <button
+            type="button"
+            class="map-chip"
+            disabled={mapBusy}
+            onclick={() => paintAiChunk(false)}
+            title="Paint an AI map tile from the current chunk SVG"
+          >
+            {mapBusy ? 'Painting…' : 'AI Map'}
+          </button>
+        {/if}
+        {#if expanded}
+          <button type="button" class="map-chip close-exp" onclick={() => (expanded = false)}>Done</button>
+        {/if}
+      </span>
+    </div>
+
+    {#if mapError}
+      <p class="ext-err" role="alert">{mapError}</p>
+    {/if}
+
+    <div class="ext-viewport" class:dragging bind:this={vpEl}>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <svg
+        class="ext-svg"
+        viewBox="{camX - viewW / 2} {camY - viewH / 2} {viewW} {viewH}"
+        preserveAspectRatio="xMidYMid meet"
+        role="group"
+        aria-label="Town exterior map"
+        onpointerdown={handlePointerDown}
+        onpointermove={handlePointerMove}
+        onpointerup={handlePointerUp}
+        onpointercancel={handlePointerUp}
+        onwheel={handleWheel}
+      >
+        <!-- Streamed Infinite-World Chunks + Per-Chunk AI Texture or Illustrated SVG Tile -->
+        {#each viewportData.renderedChunks as item (item.chunk.key)}
+          <image
+            href={preferAi && item.art.generated ? item.art.url : item.art.svgUrl}
+            x={item.wx}
+            y={item.wy}
+            width={WORLD_CHUNK_SIZE}
+            height={WORLD_CHUNK_SIZE}
+            preserveAspectRatio="none"
+          />
+          {#if item.chunk.curated}
+            {@const isCur = item.chunk.districtId === worldMeta.currentPlace.district}
+            <rect
+              x={item.wx + 3}
+              y={item.wy + 3}
+              width={WORLD_CHUNK_SIZE - 6}
+              height={WORLD_CHUNK_SIZE - 6}
+              rx="14"
+              fill="none"
+              stroke={isCur ? 'rgba(240, 196, 106, 0.34)' : 'rgba(174, 194, 224, 0.14)'}
+              stroke-width={isCur ? 2 : 1}
+              pointer-events="none"
+            />
+            <g transform="translate({item.wx + 18}, {item.wy + 20}) scale({invScale})" pointer-events="none">
+              <rect
+                x="0"
+                y="0"
+                width={item.chunk.title.length * 6.8 + (isCur ? 46 : 16)}
+                height="20"
+                rx="10"
+                fill="rgba(13, 18, 28, 0.88)"
+                stroke={isCur ? '#f0c46a' : 'rgba(176, 198, 228, 0.36)'}
+                stroke-width="1"
+              />
+              <text x="9" y="13.5" class="dist-pill-svg" class:current={isCur}>
+                {item.chunk.title}{isCur ? ' · Now' : ''}
+              </text>
+            </g>
           {/if}
-        {/if}
-        {#if onOpenGo}
-          <button type="button" class="all-dest-btn" onclick={(e) => onOpenGo?.(e.currentTarget)}>All…</button>
-        {/if}
+        {/each}
+
+        <!-- Interactive Curated Venue Pins & Readable Scale-Adaptive Badges -->
+        {#each viewportData.renderedChunks as item (item.chunk.key + ':pins')}
+          {#each item.pins as pin (pin.placeId)}
+            {#if pin.place}
+              {@const isSelected = viewportData.selectedPin?.placeId === pin.placeId}
+              {@const pillW = Math.max(66, pin.shortName.length * 6.2 + 14)}
+              <g
+                class="place-pin"
+                class:here={pin.isHere}
+                class:selected={isSelected}
+                class:closed={!pin.open}
+                role="button"
+                tabindex="0"
+                aria-label="{pin.name} in {item.chunk.title}{pin.isHere ? ' (you are here)' : pin.open ? '' : ' (closed)'}"
+                aria-pressed={isSelected}
+                onclick={() => selectPlot(pin.placeId)}
+                onkeydown={(e) => handlePinKey(e, pin.placeId)}
+              >
+                <title>{pin.name} · {pin.place.hours ? fmtHours(pin.place.hours) : 'Always open'}</title>
+                <rect x={pin.wx - 34} y={pin.wy - 22} width="68" height="44" fill="transparent" />
+                {#if pin.isHere}
+                  <circle cx={pin.wx} cy={pin.wy} r={16 * invScale} class="here-halo" />
+                {:else if isSelected}
+                  <circle cx={pin.wx} cy={pin.wy} r={13 * invScale} class="sel-halo" />
+                {/if}
+                <g transform="translate({pin.wx}, {pin.wy}) scale({invScale})">
+                  <circle cx="0" cy="0" r={pin.isHere ? 6.5 : 5} class="pin-dot" />
+                  {#if pin.knownPeople.length > 0 && !pin.isHere}
+                    <circle cx="7" cy="-6" r="3.2" class="known-dot" />
+                  {/if}
+                  <rect x={-pillW / 2} y="9" width={pillW} height="17" rx="5" class="pin-pill-bg" />
+                  <text x="0" y="20.5" text-anchor="middle" class="pin-name">{pin.shortName}</text>
+                </g>
+              </g>
+            {/if}
+          {/each}
+        {/each}
+      </svg>
+
+      <!-- Chunk Coordinate HUD & Camera Controls -->
+      <div class="chunk-hud" title="Active world chunk in infinite atlas">
+        {viewportData.centerChunk.title} · ({viewportData.centerChunk.cx}, {viewportData.centerChunk.cy})
+      </div>
+      <div class="cam-controls" role="toolbar" aria-label="Map camera controls">
+        <button type="button" class="cam-btn" aria-label="Zoom in" onclick={() => zoomBy(1.22)}>+</button>
+        <button type="button" class="cam-btn" aria-label="Zoom out" onclick={() => zoomBy(0.82)}>−</button>
+        <button type="button" class="cam-btn" aria-label="Recenter map" title="Center on your location" onclick={recenter}>⌖</button>
+        <button
+          type="button"
+          class="cam-btn"
+          aria-label={expanded ? 'Close expanded map' : 'Expand map'}
+          title={expanded ? 'Exit full atlas view' : 'Expand interactive world atlas'}
+          onclick={() => (expanded = !expanded)}
+        >
+          {expanded ? '✕' : '⛶'}
+        </button>
       </div>
     </div>
-  {/if}
+
+    {#if viewportData.selectedPin}
+      {@const sel = viewportData.selectedPin}
+      <div class="ext-footer">
+        <div class="ext-meta">
+          <div class="ext-title-row">
+            <strong>{sel.place.name}</strong>
+            <span class="ext-hours" class:closed={!sel.open}>
+              {sel.place.hours ? (sel.open ? `Open ${fmtHours(sel.place.hours)}` : `Closed (${fmtHours(sel.place.hours)})`) : 'Open'}
+            </span>
+          </div>
+          <div class="ext-sub-row">
+            <span>{session.game?.world.districts[sel.place.district]?.name ?? ''}</span>
+            {#if sel.knownPeople.length > 0}
+              <span>· Here: {sel.knownPeople.join(', ')}</span>
+            {:else if sel.presentCount > 0}
+              <span>· {sel.presentCount} {sel.presentCount === 1 ? 'person' : 'people'}</span>
+            {/if}
+          </div>
+        </div>
+
+        <div class="ext-actions">
+          {#if sel.isHere}
+            <span class="here-badge">You are here</span>
+          {:else}
+            {#each sel.options.slice(0, 2) as opt (opt.key)}
+              <button
+                type="button"
+                class="travel-btn"
+                class:primary={opt.enabled}
+                disabled={!opt.enabled}
+                title={opt.reason ?? opt.label}
+                onclick={() => travel(opt)}
+              >
+                {opt.note || 'Go'}{opt.minutes > 0 ? ` · ${fmtDuration(opt.minutes)}` : ''}
+              </button>
+            {/each}
+            {#if sel.options.length === 0 && onOpenGo}
+              <button type="button" class="travel-btn" onclick={(e) => onOpenGo?.(e.currentTarget)}>Travel…</button>
+            {/if}
+          {/if}
+          {#if onOpenGo}
+            <button type="button" class="all-dest-btn" onclick={(e) => onOpenGo?.(e.currentTarget)}>All…</button>
+          {/if}
+        </div>
+      </div>
+    {/if}
+  </div>
 </div>
 
 <style>
   .ext-map-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+  }
+  .atlas-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 64;
+    background: rgba(8, 11, 18, 0.72);
+    border: none;
+    cursor: pointer;
+  }
+  .ext-atlas-frame {
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
@@ -280,20 +602,60 @@
     height: 100%;
     min-height: 0;
   }
+  .ext-atlas-frame.expanded {
+    position: fixed;
+    inset: 1.4rem;
+    z-index: 65;
+    background: var(--sunken, #161b26);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 0.75rem;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.84);
+  }
   .ext-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.4rem;
+    gap: 0.35rem;
     font-size: var(--t-xs);
     flex: none;
   }
-  .ext-world-tag {
-    color: var(--paper);
+  .dist-pills {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .dist-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .dist-pill {
+    flex: 0 0 auto;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 0.14rem 0.5rem;
+    font: inherit;
+    font-size: 0.68rem;
     font-weight: 700;
+    cursor: pointer;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+  .dist-pill:hover {
+    color: var(--paper);
+    border-color: var(--sodium);
+  }
+  .dist-pill.here {
+    color: var(--sodium);
+    border-color: rgba(240, 192, 100, 0.5);
+  }
+  .dist-pill.focused {
+    background: var(--sodium-dim);
+    color: var(--paper);
   }
   .ext-art-ctrl {
     display: inline-flex;
@@ -326,43 +688,87 @@
     opacity: 0.55;
     cursor: wait;
   }
+  .close-exp {
+    background: var(--sodium);
+    color: #171b24;
+    border-color: transparent;
+  }
   .ext-err {
     margin: 0;
     font-size: 0.72rem;
     color: var(--bad, #e5837d);
   }
-  .ext-svg {
-    width: 100%;
-    height: auto;
-    max-height: 236px;
+  .ext-viewport {
+    position: relative;
     flex: 1 1 auto;
-    min-height: 0;
-    display: block;
+    min-height: 12.5rem;
+    width: 100%;
+    overflow: hidden;
     border-radius: 10px;
     border: 1px solid var(--line);
-    background: #131822;
+    background: #131b26;
+    touch-action: none;
+    cursor: grab;
+    user-select: none;
   }
-  .dist-box {
-    fill: transparent;
-    stroke: rgba(164, 186, 220, 0.12);
-    stroke-width: 0.9;
+  .ext-atlas-frame.expanded .ext-viewport {
+    min-height: 24rem;
   }
-  .district-zone.current .dist-box {
-    fill: rgba(240, 192, 100, 0.04);
-    stroke: rgba(240, 192, 100, 0.55);
-    stroke-width: 1.3;
+  .ext-viewport.dragging {
+    cursor: grabbing;
   }
-  .dist-label {
+  .ext-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .chunk-hud {
+    position: absolute;
+    left: 0.45rem;
+    bottom: 0.45rem;
+    padding: 0.14rem 0.48rem;
+    border-radius: 999px;
+    background: rgba(13, 18, 28, 0.86);
+    border: 1px solid rgba(176, 198, 228, 0.25);
+    color: var(--muted);
+    font-size: 0.66rem;
+    font-weight: 700;
+    pointer-events: none;
+  }
+  .cam-controls {
+    position: absolute;
+    top: 0.42rem;
+    right: 0.42rem;
+    display: inline-flex;
+    gap: 0.2rem;
+  }
+  .cam-btn {
+    width: 1.55rem;
+    height: 1.55rem;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    border: 1px solid rgba(176, 198, 228, 0.28);
+    background: rgba(16, 22, 34, 0.88);
+    color: var(--paper);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 800;
+    cursor: pointer;
+    line-height: 1;
+  }
+  .cam-btn:hover {
+    border-color: var(--sodium);
+    color: var(--sodium);
+  }
+  .dist-pill-svg {
     fill: #c6d4e8;
-    font-size: 8.8px;
+    font-size: 10px;
     font-weight: 800;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    paint-order: stroke;
-    stroke: rgba(12, 16, 24, 0.9);
-    stroke-width: 2.5px;
   }
-  .district-zone.current .dist-label {
+  .dist-pill-svg.current {
     fill: #f0c46a;
   }
   .place-pin {
@@ -372,13 +778,10 @@
   .pin-dot {
     fill: #8db3e2;
     stroke: #131822;
-    stroke-width: 1.3;
-    transition:
-      transform 0.12s ease,
-      fill 0.12s ease;
+    stroke-width: 1.4;
   }
   .place-pin.closed .pin-dot {
-    fill: #667387;
+    fill: #6c798f;
   }
   .place-pin.here .pin-dot {
     fill: #f0c46a;
@@ -386,30 +789,37 @@
   }
   .place-pin.selected .pin-dot {
     stroke: #ffffff;
-    stroke-width: 1.8;
+    stroke-width: 2;
   }
   .here-halo {
-    fill: rgba(240, 196, 106, 0.2);
-    stroke: rgba(240, 196, 106, 0.85);
-    stroke-width: 1.2;
+    fill: rgba(240, 196, 106, 0.22);
+    stroke: rgba(240, 196, 106, 0.88);
+    stroke-width: 1.4;
   }
   .sel-halo {
-    fill: rgba(141, 179, 226, 0.16);
-    stroke: rgba(220, 232, 248, 0.72);
-    stroke-width: 1;
+    fill: rgba(141, 179, 226, 0.18);
+    stroke: rgba(220, 232, 248, 0.76);
+    stroke-width: 1.2;
   }
   .known-dot {
     fill: #7ed99b;
     stroke: #121722;
-    stroke-width: 0.8;
+    stroke-width: 0.9;
+  }
+  .pin-pill-bg {
+    fill: rgba(13, 18, 28, 0.88);
+    stroke: rgba(166, 188, 218, 0.28);
+    stroke-width: 0.9;
+  }
+  .place-pin.selected .pin-pill-bg,
+  .place-pin.here .pin-pill-bg {
+    stroke: rgba(240, 196, 106, 0.72);
+    fill: rgba(18, 22, 32, 0.95);
   }
   .pin-name {
-    fill: #eaf0f8;
-    font-size: 7.4px;
+    fill: #eef3fa;
+    font-size: 9.8px;
     font-weight: 700;
-    paint-order: stroke;
-    stroke: rgba(12, 16, 24, 0.94);
-    stroke-width: 2.6px;
     pointer-events: none;
   }
   .place-pin.closed .pin-name {
@@ -499,5 +909,10 @@
   }
   .all-dest-btn {
     color: var(--muted);
+  }
+  @media (max-width: 860px) {
+    .ext-viewport {
+      min-height: 16rem;
+    }
   }
 </style>

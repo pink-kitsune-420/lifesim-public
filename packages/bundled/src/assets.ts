@@ -28,7 +28,15 @@ import { allWebsitesOf } from '@lifesim/mod-phone';
 import { indoorPainting, type Band, type Sky } from '@lifesim/mod-scenes';
 import type { VehicleDef } from '@lifesim/mod-transport';
 import { exportPack, importPack, readPack, type ArtEntry, type ArtPack } from './art';
-import { buildTownMapLayout, rasterizeSvgToPng, renderExteriorTownSvg, renderInteriorFloorplanSvg, svgMarkupToDataUrl } from './map-svg';
+import {
+  buildTownMapLayout,
+  rasterizeSvgToPng,
+  renderExteriorTownSvg,
+  renderInteriorFloorplanSvg,
+  renderWorldChunkSvg,
+  svgMarkupToDataUrl,
+} from './map-svg';
+import { worldMapChunkDb, type WorldMapChunk } from './world-map-chunks';
 import { BUILTIN_POSES, openPoseSvgDataUrl, POSE_CATALOG, renderOpenPosePng, type PoseId } from './pose-rig';
 import { bodyDiagramSvg, itemArtSvg, recipeDishSvg, skillEmblemSvg, stationBackdropSvg, websiteBannerSvg, type ItemArtInput } from './procedural-art';
 import { worldRulesOf } from './world-web';
@@ -50,6 +58,7 @@ export const skillSubjectKey = (skillTreeId: string) => `asset:skill:${skillTree
 export const poseSubjectKey = (poseId: string) => `asset:pose:${poseId}`;
 export const interiorMapSubjectKey = (placeId: string) => `asset:map:interior:${placeId}`;
 export const townMapSubjectKey = (worldId: string) => `asset:map:town:${worldId}`;
+export const chunkMapSubjectKey = (worldId: string, cx: number, cy: number) => `asset:map:chunk:${worldId}:${cx}:${cy}`;
 const NEGATIVE_MAP = 'text, labels, words, letters, watermark, signature, blurry, 3d perspective, isometric, characters, people';
 
 export const MINIGAME_STATIONS: readonly { id: string; label: string; promptDesc: string }[] = [
@@ -227,6 +236,7 @@ export function buildAssetCatalog(game: Game, styleOverride = ''): ArtEntry[] {
   const visiblePlaces = Object.values(game.world.places).filter(
     (p) => (!p.hidden && p.public) || p.id === game.player.homeId || p.id === game.player.location,
   );
+
   for (const place of visiblePlaces) {
     const rooms = roomsOfPlace(place);
     if (!rooms.length) continue;
@@ -371,6 +381,31 @@ export function buildAssetCatalog(game: Game, styleOverride = ''): ArtEntry[] {
     },
   });
 
+  // Per-chunk City Atlas tiles (seamless 512x512 world chunks for infinite-world dragging & AI painting)
+  for (const chunk of worldMapChunkDb.curatedChunks(game.world)) {
+    const key = chunkMapSubjectKey(chunk.worldId, chunk.cx, chunk.cy);
+    const placeNames = chunk.plots
+      .map((p) => p.name)
+      .slice(0, 6)
+      .join(', ');
+    out.push({
+      key,
+      by: 'bundled.assets',
+      kind: 'map',
+      subject: `chunk:${chunk.worldId}:${chunk.cx}:${chunk.cy}`,
+      label: `${chunk.title} — Map Chunk (${chunk.cx}, ${chunk.cy})`,
+      note: `${chunk.plots.length} venues · Tile`,
+      request: {
+        key,
+        prompt: `strictly orthogonal top-down 2D illustrated city atlas map tile for ${chunk.title} in ${rules.worldName}${placeNames ? ` containing ${placeNames}` : ''}, hand-painted cozy game cartography matching exact streets, city blocks, waterfront, and building footprints, ${styleLine}, no text, no labels`,
+        negative: NEGATIVE_MAP,
+        seed: chunk.seed,
+        width: 768,
+        height: 768,
+      },
+    });
+  }
+
   for (const place of visiblePlaces) {
     const fp = floorplanOfPlace(place);
     if (!fp) continue;
@@ -485,6 +520,15 @@ export function resolveTownMapAsset(game: Game): { url: string; generated: boole
   return { url: svgUrl, generated: false, key, svgUrl };
 }
 
+/** Resolve an AI-generated or procedural SVG City-Atlas tile for one `(cx, cy)` world map chunk. */
+export function resolveChunkMapAsset(chunk: WorldMapChunk): { url: string; generated: boolean; key: string; svgUrl: string } {
+  const key = chunkMapSubjectKey(chunk.worldId, chunk.cx, chunk.cy);
+  const svgUrl = svgMarkupToDataUrl(renderWorldChunkSvg(chunk));
+  const stored = assetStore.get(key);
+  if (stored) return { url: stored, generated: true, key, svgUrl };
+  return { url: svgUrl, generated: false, key, svgUrl };
+}
+
 /** Resolve an AI-generated character pose keyframe; falls back to its OpenPose skeleton template URL. */
 export function resolvePoseAsset(poseId: string, poseKey?: PoseId): { url: string; generated: boolean; key: string; templateUrl: string } {
   const catalogEntry = POSE_CATALOG.find((p) => p.id === poseId || p.poseKey === poseId);
@@ -553,6 +597,14 @@ export async function generateSingleAsset(
     if (entry.subject.startsWith('town:')) {
       const townLayout = buildTownMapLayout(game.world, game.player.location);
       svg = renderExteriorTownSvg(townLayout, { structureOnly: true });
+    } else if (entry.subject.startsWith('chunk:')) {
+      const parts = entry.subject.slice('chunk:'.length).split(':');
+      const cy = Number(parts.pop());
+      const cx = Number(parts.pop());
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        const ch = worldMapChunkDb.getChunk(game.world, cx, cy);
+        svg = renderWorldChunkSvg(ch, { structureOnly: true });
+      }
     } else if (entry.subject.startsWith('interior:')) {
       const placeId = entry.subject.slice('interior:'.length);
       const place = game.world.places[placeId];

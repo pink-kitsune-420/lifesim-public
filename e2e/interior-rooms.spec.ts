@@ -25,15 +25,34 @@ test('Interior Room Switcher updates room backdrops live and Pictures & Assets l
   await expect(cafeFloorplan).toBeVisible();
   await expect(page.locator('.fp-posture')).toContainText('Standing');
   await expect(page.locator('.fp-posture')).toContainText('Café Entrance');
-  // On desktop sidebar (or when Town Map toggle is shown), switching between Floorplan & Town Map previews town pins without hidden ghost entries
+  // On desktop sidebar (or when Town Map toggle is shown), switching between Floorplan & Town Map previews chunked city atlas, dragging, zoom & expand
   const townToggle = page.getByRole('button', { name: 'Town Map', exact: true });
   if (await townToggle.isVisible()) {
     await townToggle.click();
     const townMap = page.getByRole('group', { name: 'Town exterior map' });
     await expect(townMap).toBeVisible();
     await expect(townMap).not.toContainText('Homes in');
+
+    // Jump to Riverside chunk via quick-jump pill and select Corner Market
+    await page.getByRole('navigation', { name: 'District jump' }).getByRole('button', { name: 'Riverside' }).click();
+    await expect(page.locator('.chunk-hud')).toContainText('Riverside');
     await townMap.getByRole('button', { name: /Corner Market/ }).click();
     await expect(page.locator('.ext-footer')).toContainText('Corner Market');
+
+    // Drag camera across chunks -> updates active chunk coordinates in HUD, Recenter brings it back
+    const box = (await townMap.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5 + 180, box.y + box.height * 0.5 + 140, { steps: 6 });
+    await page.mouse.up();
+    await page.getByRole('button', { name: 'Recenter map' }).click();
+
+    // Expand interactive world atlas & close via Escape
+    await page.getByRole('button', { name: 'Expand map' }).click();
+    await expect(page.getByRole('dialog', { name: 'Expanded Town Atlas' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Expanded Town Atlas' })).toHaveCount(0);
+
     await page.getByRole('button', { name: 'Floorplan', exact: true }).click();
     await expect(cafeFloorplan).toBeVisible();
   }

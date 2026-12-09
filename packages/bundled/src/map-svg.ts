@@ -5,8 +5,9 @@
 import type { Place, World } from '@lifesim/engine';
 import type { FloorplanLayout, FloorplanRoom } from '@lifesim/mod-core-life';
 import type { PlacedFurnitureView } from '@lifesim/mod-home';
+import { WORLD_CHUNK_SIZE, type TownMapBiome, type WorldMapChunk } from './world-map-chunks';
 
-export type TownMapBiome = 'river-city' | 'harbour-town' | 'generic';
+export type { TownMapBiome };
 
 export interface TownPlacePin {
   place: Place;
@@ -617,43 +618,47 @@ export function renderInteriorFloorplanSvg(
 
   const defs =
     `<defs>` +
-    `<pattern id="ip-wood" width="22" height="8" patternUnits="userSpaceOnUse">` +
-    `<rect width="22" height="8" fill="#1e1b18"/><path d="M0 4h22M11 0v4M22 4v4" stroke="#2d2620" stroke-width="0.7"/>` +
+    `<pattern id="ip-wood" width="24" height="8" patternUnits="userSpaceOnUse">` +
+    `<rect width="24" height="8" fill="#27201a"/><path d="M0 4h24M12 0v4M24 4v4" stroke="#362c23" stroke-width="0.75"/>` +
     `</pattern>` +
-    `<pattern id="ip-tile" width="10" height="10" patternUnits="userSpaceOnUse">` +
-    `<rect width="10" height="10" fill="#1a242b"/><path d="M10 0H0v10" fill="none" stroke="rgba(166,204,224,0.16)" stroke-width="0.6"/>` +
+    `<pattern id="ip-tile" width="11" height="11" patternUnits="userSpaceOnUse">` +
+    `<rect width="11" height="11" fill="#1e2b33"/><path d="M11 0H0v11" fill="none" stroke="rgba(182,216,236,0.2)" stroke-width="0.65"/>` +
     `</pattern>` +
     `<pattern id="ip-tatami" width="24" height="12" patternUnits="userSpaceOnUse">` +
-    `<rect width="24" height="12" fill="#1c271d"/><path d="M0 6h24M12 0v12" stroke="rgba(148,196,144,0.22)" stroke-width="0.7"/>` +
+    `<rect width="24" height="12" fill="#1f2e20"/><path d="M0 6h24M12 0v12" stroke="rgba(164,214,158,0.28)" stroke-width="0.75"/>` +
     `</pattern>` +
     `<pattern id="ip-rubber" width="12" height="12" patternUnits="userSpaceOnUse">` +
-    `<rect width="12" height="12" fill="#171b22"/><circle cx="3" cy="4" r="0.6" fill="rgba(182,198,216,0.16)"/><circle cx="9" cy="9" r="0.6" fill="rgba(182,198,216,0.14)"/>` +
+    `<rect width="12" height="12" fill="#1c222c"/><circle cx="3" cy="4" r="0.7" fill="rgba(196,212,232,0.2)"/><circle cx="9" cy="9" r="0.7" fill="rgba(196,212,232,0.18)"/>` +
     `</pattern>` +
     `<pattern id="ip-brick" width="16" height="8" patternUnits="userSpaceOnUse">` +
-    `<rect width="16" height="8" fill="#231c19"/><path d="M0 4h16M8 0v4M16 4v4" stroke="#3b2c26" stroke-width="0.8"/>` +
+    `<rect width="16" height="8" fill="#2b211c"/><path d="M0 4h16M8 0v4M16 4v4" stroke="#45332b" stroke-width="0.8"/>` +
     `</pattern>` +
     `<pattern id="ip-concrete" width="20" height="20" patternUnits="userSpaceOnUse">` +
-    `<rect width="20" height="20" fill="#1a1f26"/><path d="M20 0H0v20" fill="none" stroke="rgba(176,192,210,0.1)" stroke-width="0.7"/>` +
+    `<rect width="20" height="20" fill="#1e242d"/><path d="M20 0H0v20" fill="none" stroke="rgba(186,204,224,0.14)" stroke-width="0.75"/>` +
     `</pattern>` +
+    `<linearGradient id="ip-sun" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0%" stop-color="rgba(156,216,246,0.22)"/><stop offset="100%" stop-color="rgba(156,216,246,0)"/>` +
+    `</linearGradient>` +
     `</defs>`;
 
-  const bg = `<rect width="${W}" height="${H}" rx="7" fill="#10151f"/><rect x="8" y="8" width="${W - 16}" height="${H - 16}" rx="4" fill="#151b26" stroke="#3c485c" stroke-width="2.6"/>`;
+  const bg = `<rect width="${W}" height="${H}" rx="7" fill="#111722"/><rect x="7" y="7" width="${W - 14}" height="${H - 14}" rx="4.5" fill="#171f2c" stroke="#53637d" stroke-width="3"/>`;
 
   const roomsSvg = rooms
     .map((r) => {
       const isActive = !structureOnly && r.room.id === opts.activeRoomId;
       const fill = roomFillPattern(r.room.kind);
-      const stroke = isActive ? '#f0c064' : 'rgba(188,202,222,0.34)';
-      const sw = isActive ? 1.8 : 1.1;
+      const stroke = isActive ? '#f0c064' : 'rgba(206,218,236,0.44)';
+      const sw = isActive ? 1.9 : 1.15;
       const winLine =
         r.y <= 14 && r.room.kind !== 'bathroom' && r.room.kind !== 'locker'
-          ? `<line x1="${r.x + r.w * 0.3}" y1="8" x2="${r.x + r.w * 0.65}" y2="8" stroke="#8fd0eb" stroke-width="2.2" opacity="0.75"/>`
+          ? `<rect x="${r.x + r.w * 0.28}" y="${r.y}" width="${r.w * 0.4}" height="${Math.min(26, r.h * 0.4)}" fill="url(#ip-sun)"/>` +
+            `<line x1="${r.x + r.w * 0.28}" y1="8" x2="${r.x + r.w * 0.68}" y2="8" stroke="#a6def7" stroke-width="2.6" opacity="0.85"/>`
           : '';
       return (
         `<g>` +
         `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="3" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>` +
         winLine +
-        `<g opacity="${structureOnly ? 0.92 : isActive ? 0.9 : 0.62}">${drawRoomArchitecture(r, furnByRoom.get(r.room.id))}</g>` +
+        `<g opacity="${structureOnly ? 0.96 : isActive ? 0.96 : 0.72}">${drawRoomArchitecture(r, furnByRoom.get(r.room.id))}</g>` +
         `</g>`
       );
     })
@@ -680,4 +685,201 @@ export function renderInteriorFloorplanSvg(
         `<path d="M ${entrance.x} ${entrance.y - 11} A 11 11 0 0 1 ${entrance.x + 11} ${entrance.y}" fill="none" stroke="#f0c064" stroke-width="1" stroke-dasharray="2 1.5"/>`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" data-place="${esc(place.id)}">${defs}${bg}${roomsSvg}${doorsSvg}${entSvg}</svg>`;
+}
+
+function drawPlotFootprint(x: number, y: number, w: number, h: number, kind: string): string {
+  const left = +(x - w / 2).toFixed(1);
+  const top = +(y - h / 2).toFixed(1);
+  if (kind === 'park') {
+    return (
+      `<rect x="${left - 6}" y="${top - 4}" width="${w + 12}" height="${h + 8}" rx="8" fill="#23412d" stroke="#4f825b" stroke-width="1.2"/>` +
+      drawTreeCluster(x - w * 0.25, y - h * 0.16, 7) +
+      drawTreeCluster(x + w * 0.24, y + h * 0.14, 6.5) +
+      `<rect x="${x - 8}" y="${y + h * 0.24}" width="16" height="3.5" rx="1.5" fill="#9c754d"/>`
+    );
+  }
+  if (kind === 'quay') {
+    return (
+      `<rect x="${left - 6}" y="${top + h * 0.2}" width="${w + 12}" height="14" rx="2" fill="#70543a" stroke="#b08b63" stroke-width="1"/>` +
+      `<path d="M${x - 16} ${top + h * 0.2}v14M${x} ${top + h * 0.2}v14M${x + 16} ${top + h * 0.2}v14" stroke="#45301f" stroke-width="1"/>`
+    );
+  }
+  if (kind === 'yard' || kind === 'car-lot') {
+    return (
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="#323b47" stroke="#7c8da3" stroke-width="1.2" stroke-dasharray="3 2"/>` +
+      `<rect x="${left + 6}" y="${top + 6}" width="12" height="7" rx="1.5" fill="#6b8aad"/><rect x="${left + 22}" y="${top + 6}" width="12" height="7" rx="1.5" fill="#c77758"/>`
+    );
+  }
+  if (kind === 'home' || kind === 'hostel') {
+    const roof = kind === 'hostel' ? '#496880' : '#965640';
+    const ridge = kind === 'hostel' ? '#86acc7' : '#cc8264';
+    return (
+      `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="3" fill="rgba(6,10,16,0.48)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="${roof}" stroke="#dfd0b8" stroke-width="1.2"/>` +
+      `<line x1="${left + 3}" y1="${y}" x2="${left + w - 3}" y2="${y}" stroke="${ridge}" stroke-width="2"/>` +
+      `<rect x="${left + w - 9}" y="${top + 4}" width="5" height="5" rx="1" fill="#e5d9c8"/>`
+    );
+  }
+  if (kind === 'cafe' || kind === 'takeaway') {
+    const roof = kind === 'cafe' ? '#7b523b' : '#8d4339';
+    return (
+      `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="3" fill="rgba(6,10,16,0.48)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="${roof}" stroke="#e8cea5" stroke-width="1.2"/>` +
+      `<rect x="${left}" y="${top + h - 6}" width="${w}" height="6" rx="1.5" fill="#f0c064"/>` +
+      `<path d="M${left + 8} ${top + h - 6}v6M${left + 18} ${top + h - 6}v6M${left + 28} ${top + h - 6}v6M${left + 38} ${top + h - 6}v6" stroke="#85452e" stroke-width="1.6"/>`
+    );
+  }
+  if (kind === 'hospital' || kind === 'clinic') {
+    return (
+      `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="3" fill="rgba(6,10,16,0.48)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="#496170" stroke="#c3d9e6" stroke-width="1.2"/>` +
+      `<path d="M${x - 2.5} ${y - 7.5}h5v5h5v5h-5v5h-5v-5h-5v-5h5z" fill="#e36661"/>`
+    );
+  }
+  if (kind === 'library' || kind === 'college' || kind === 'bank') {
+    return (
+      `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="3" fill="rgba(6,10,16,0.48)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="#4b5769" stroke="#d0dceb" stroke-width="1.2"/>` +
+      `<rect x="${left + 8}" y="${top + 6}" width="${w - 16}" height="${h - 12}" rx="2" fill="#82a6c2" opacity="0.65"/>`
+    );
+  }
+  if (kind === 'warehouse' || kind === 'furniture-shop' || kind === 'market') {
+    return (
+      `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="2.5" fill="rgba(6,10,16,0.48)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="2.5" fill="#424e5c" stroke="#99abc0" stroke-width="1.2"/>` +
+      `<path d="M${left + 10} ${top + 2}v${h - 4}M${left + 20} ${top + 2}v${h - 4}M${left + 30} ${top + 2}v${h - 4}M${left + 40} ${top + 2}v${h - 4}" stroke="#6c7d91" stroke-width="1"/>`
+    );
+  }
+  if (kind === 'gym' || kind === 'dojo') {
+    const fill = kind === 'dojo' ? '#405d47' : '#3a5064';
+    return (
+      `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="3.5" fill="rgba(6,10,16,0.48)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3.5" fill="${fill}" stroke="#bdd9c6" stroke-width="1.2"/>` +
+      `<rect x="${left + 7}" y="${top + 6}" width="${w - 14}" height="${h - 12}" rx="1.5" fill="none" stroke="#9fc9aa" stroke-width="1" stroke-dasharray="3 2"/>`
+    );
+  }
+  if (kind === 'pub') {
+    return (
+      `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="3" fill="rgba(6,10,16,0.48)"/>` +
+      `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="#594335" stroke="#deb06b" stroke-width="1.2"/>` +
+      `<circle cx="${x}" cy="${y}" r="3.8" fill="#f5c96b"/>`
+    );
+  }
+  return (
+    `<rect x="${left + 2}" y="${top + 3}" width="${w}" height="${h}" rx="3" fill="rgba(6,10,16,0.48)"/>` +
+    `<rect x="${left}" y="${top}" width="${w}" height="${h}" rx="3" fill="#495365" stroke="#a6b9d1" stroke-width="1.2"/>` +
+    `<rect x="${left + 3}" y="${top + h - 4}" width="${w - 6}" height="3" fill="#82a8cf" opacity="0.85"/>`
+  );
+}
+
+/**
+ * Render one 512×512 seamless City-Atlas SVG map tile for a `(cx, cy)` chunk in the infinite world DB.
+ * Pass `structureOnly: true` for clean img2img / ControlNet AI painting without street text labels.
+ */
+export function renderWorldChunkSvg(chunk: WorldMapChunk, opts: { structureOnly?: boolean } = {}): string {
+  const S = WORLD_CHUNK_SIZE;
+  const structureOnly = !!opts.structureOnly;
+  const uid = `ch_${chunk.cx}_${chunk.cy}`.replace(/-/g, 'm');
+
+  const isWater = chunk.kind === 'water';
+  const baseFill = isWater ? '#143345' : chunk.curated ? '#161f2b' : chunk.kind === 'highway' ? '#151d27' : '#141e22';
+
+  const defs =
+    `<defs>` +
+    `<pattern id="g_${uid}" width="32" height="32" patternUnits="userSpaceOnUse">` +
+    `<path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(166,192,220,0.045)" stroke-width="0.8"/>` +
+    `</pattern>` +
+    `<linearGradient id="w_${uid}" x1="0" y1="0" x2="1" y2="1">` +
+    `<stop offset="0%" stop-color="#173a4e"/><stop offset="100%" stop-color="#1d516b"/>` +
+    `</linearGradient>` +
+    `</defs>`;
+
+  const bg = `<rect width="${S}" height="${S}" fill="${baseFill}"/><rect width="${S}" height="${S}" fill="url(#g_${uid})"/>`;
+
+  // City-block sidewalk pads for curated district chunks
+  const cityBlocks = chunk.curated
+    ? `<g opacity="0.72" fill="#1d2836" stroke="rgba(182,202,224,0.1)" stroke-width="1">` +
+      `<rect x="18" y="18" width="84" height="92" rx="8"/><rect x="122" y="18" width="124" height="92" rx="8"/><rect x="266" y="18" width="124" height="92" rx="8"/><rect x="410" y="18" width="84" height="92" rx="8"/>` +
+      `<rect x="18" y="130" width="84" height="116" rx="8"/><rect x="122" y="130" width="124" height="116" rx="8"/><rect x="266" y="130" width="124" height="116" rx="8"/><rect x="410" y="130" width="84" height="116" rx="8"/>` +
+      `<rect x="18" y="266" width="84" height="106" rx="8"/><rect x="122" y="266" width="124" height="106" rx="8"/><rect x="266" y="266" width="124" height="106" rx="8"/><rect x="410" y="266" width="84" height="106" rx="8"/>` +
+      `</g>`
+    : '';
+
+  // Landmarks (waterways, parks, bridges, countryside groves, hills, lighthouses, coast piers)
+  const landmarksSvg = chunk.landmarks
+    .map((lm) => {
+      if (lm.kind === 'water-body') {
+        if (lm.path) {
+          if (chunk.biome === 'harbour-town') {
+            return `<path d="${lm.path}" fill="url(#w_${uid})"/><path d="M -6 416 Q 160 398, 320 422 T 518 414" fill="none" stroke="#9ac2d6" stroke-width="2" opacity="0.45"/>`;
+          }
+          return (
+            `<path d="${lm.path}" fill="none" stroke="#2c607a" stroke-width="34" stroke-linecap="round" opacity="0.55"/>` +
+            `<path d="${lm.path}" fill="none" stroke="url(#w_${uid})" stroke-width="24" stroke-linecap="round"/>` +
+            `<path d="${lm.path}" fill="none" stroke="rgba(168,220,242,0.28)" stroke-width="1.4" stroke-dasharray="10 9"/>`
+          );
+        }
+        return `<path d="M 40 120 q 40 -8 80 0 t 80 0 M 240 310 q 40 -8 80 0 t 80 0" fill="none" stroke="rgba(164,218,240,0.2)" stroke-width="1.5"/>`;
+      }
+      if (lm.kind === 'park') {
+        const w = lm.w ?? 80;
+        const h = lm.h ?? 52;
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="10" fill="#213d2a" stroke="#4b7c57" stroke-width="1"/>`;
+      }
+      if (lm.kind === 'grove') {
+        return drawTreeCluster(lm.x, lm.y, Math.min(18, (lm.r ?? 22) * 0.55));
+      }
+      if (lm.kind === 'field' || lm.kind === 'hill') {
+        const w = lm.w ?? 120;
+        const h = lm.h ?? 80;
+        const fill = lm.kind === 'field' ? 'rgba(62, 92, 58, 0.25)' : 'rgba(92, 108, 84, 0.2)';
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="${lm.kind === 'hill' ? 28 : 8}" fill="${fill}" stroke="rgba(136,168,128,0.24)" stroke-width="1"/>`;
+      }
+      if (lm.kind === 'bridge') {
+        const w = lm.w ?? 26;
+        const h = lm.h ?? 36;
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="2" fill="#4b5563" stroke="#d8b989" stroke-width="1.2"/>`;
+      }
+      if (lm.kind === 'pier') {
+        const w = lm.w ?? 80;
+        const h = lm.h ?? 14;
+        return `<rect x="${lm.x - w / 2}" y="${lm.y - h / 2}" width="${w}" height="${h}" rx="2" fill="#70543a" stroke="#b08b63" stroke-width="1"/>`;
+      }
+      if (lm.kind === 'lighthouse') {
+        return (
+          `<circle cx="${lm.x}" cy="${lm.y}" r="22" fill="rgba(248, 214, 128, 0.16)"/>` +
+          `<circle cx="${lm.x}" cy="${lm.y}" r="8" fill="#d97b54" stroke="#f6e7cb" stroke-width="1.5"/>`
+        );
+      }
+      if (lm.kind === 'signpost' && !structureOnly && lm.label) {
+        return `<text x="${lm.x}" y="${lm.y - 26}" text-anchor="middle" font-size="10.5" font-weight="700" fill="rgba(164,184,210,0.58)" font-family="sans-serif">${esc(lm.label)}</text>`;
+      }
+      return '';
+    })
+    .join('');
+
+  // Roads: sidewalk casing + asphalt surface + subtle center stripe
+  const roadsSvg = chunk.roads
+    .map((rd) => {
+      const casing =
+        rd.kind === 'trail'
+          ? ''
+          : `<line x1="${rd.x1}" y1="${rd.y1}" x2="${rd.x2}" y2="${rd.y2}" stroke="#394659" stroke-width="${rd.width + 3}" stroke-linecap="round"/>`;
+      const coreColor = rd.kind === 'trail' ? '#3f3831' : '#26303f';
+      const core = `<line x1="${rd.x1}" y1="${rd.y1}" x2="${rd.x2}" y2="${rd.y2}" stroke="${coreColor}" stroke-width="${rd.width}" stroke-linecap="round"/>`;
+      const dash =
+        rd.kind === 'arterial'
+          ? `<line x1="${rd.x1}" y1="${rd.y1}" x2="${rd.x2}" y2="${rd.y2}" stroke="rgba(232,202,140,0.34)" stroke-width="1.3" stroke-dasharray="8 8"/>`
+          : '';
+      const nameTxt =
+        !structureOnly && rd.name
+          ? `<text x="${Math.round((rd.x1 + rd.x2) / 2)}" y="${Math.round((rd.y1 + rd.y2) / 2) - 11}" text-anchor="middle" font-size="9.5" font-weight="700" fill="rgba(182,198,220,0.48)" font-family="sans-serif">${esc(rd.name)}</text>`
+          : '';
+      return casing + core + dash + nameTxt;
+    })
+    .join('');
+
+  const plotsSvg = chunk.plots.map((pl) => drawPlotFootprint(pl.x, pl.y, pl.w, pl.h, pl.kind)).join('');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">${defs}${bg}${cityBlocks}${landmarksSvg}${roadsSvg}${plotsSvg}</svg>`;
 }

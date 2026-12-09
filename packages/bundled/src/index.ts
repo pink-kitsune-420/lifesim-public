@@ -692,6 +692,7 @@ export * from './internet-helpers';
 export * from './world-forge';
 export * from './world-web';
 export * from './procedural-art';
+export * from './world-map-chunks';
 export * from './map-svg';
 export * from './assets';
 export * from './pose-rig';

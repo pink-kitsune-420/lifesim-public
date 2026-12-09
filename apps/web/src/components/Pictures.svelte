@@ -19,6 +19,7 @@
     loadVideoConfig,
     recipeDishSvg,
     renderOpenPosePng,
+    resolveChunkMapAsset,
     resolveInteriorMapAsset,
     resolvePoseAsset,
     resolveTownMapAsset,
@@ -28,6 +29,7 @@
     skillEmblemSvg,
     stationBackdropSvg,
     websiteBannerSvg,
+    worldMapChunkDb,
     worldOf,
     worldRulesOf,
     type ArtEntry,
@@ -148,6 +150,14 @@
       if (i.kind === 'room') return indoorPainting(i.note ?? 'living', 'day', 'clear');
       if (i.kind === 'map') {
         if (i.subject.startsWith('town:')) return resolveTownMapAsset(game).svgUrl;
+        if (i.subject.startsWith('chunk:')) {
+          const parts = i.subject.slice('chunk:'.length).split(':');
+          const cy = Number(parts.pop());
+          const cx = Number(parts.pop());
+          if (Number.isFinite(cx) && Number.isFinite(cy)) {
+            return resolveChunkMapAsset(worldMapChunkDb.getChunk(game.world, cx, cy)).svgUrl;
+          }
+        }
         if (i.subject.startsWith('interior:')) {
           const pl = game.world.places[i.subject.slice('interior:'.length)];
           const fp = floorplanOfPlace(pl);

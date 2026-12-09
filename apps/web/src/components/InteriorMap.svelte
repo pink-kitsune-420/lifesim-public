@@ -78,6 +78,108 @@
   let preferAi = $state(true);
   let mapBusy = $state(false);
   let mapError = $state<string | null>(null);
+  let fpExpanded = $state(false);
+  let fpZoom = $state(1);
+  let fpCamX = $state(untrack(() => layout.width / 2));
+  let fpCamY = $state(untrack(() => layout.height / 2));
+  let fpLastPlaceId = untrack(() => place.id);
+  let fpDrag: { id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean; captured: boolean; el: SVGSVGElement | null } | null =
+    null;
+  let fpDragging = $state(false);
+  let fpSuppressClickUntil = 0;
+
+  $effect(() => {
+    if (place.id !== fpLastPlaceId) {
+      fpLastPlaceId = place.id;
+      fpZoom = 1;
+      fpCamX = layout.width / 2;
+      fpCamY = layout.height / 2;
+    }
+  });
+
+  const fpViewW = $derived(layout.width / fpZoom);
+  const fpViewH = $derived(layout.height / fpZoom);
+
+  function zoomFp(factor: number) {
+    const next = Math.max(1, Math.min(2.4, fpZoom * factor));
+    fpZoom = next;
+    const hw = layout.width / (2 * next);
+    const hh = layout.height / (2 * next);
+    fpCamX = Math.max(hw, Math.min(layout.width - hw, fpCamX));
+    fpCamY = Math.max(hh, Math.min(layout.height - hh, fpCamY));
+  }
+
+  function resetFpCam() {
+    fpZoom = 1;
+    fpCamX = layout.width / 2;
+    fpCamY = layout.height / 2;
+  }
+
+  function onFpDown(e: PointerEvent) {
+    if (e.button !== 0 || fpZoom <= 1.01) return;
+    fpDrag = {
+      id: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      ox: fpCamX,
+      oy: fpCamY,
+      moved: false,
+      captured: false,
+      el: e.currentTarget as SVGSVGElement,
+    };
+  }
+  function onFpMove(e: PointerEvent) {
+    if (!fpDrag || e.pointerId !== fpDrag.id) return;
+    const dx = e.clientX - fpDrag.sx;
+    const dy = e.clientY - fpDrag.sy;
+    if (!fpDrag.moved && Math.hypot(dx, dy) > 5) {
+      fpDrag.moved = true;
+      fpDragging = true;
+      try {
+        fpDrag.el?.setPointerCapture(e.pointerId);
+        fpDrag.captured = true;
+      } catch {
+        // Ignore synthetic event capture failure
+      }
+    }
+    if (fpDrag.moved) {
+      const r = fpDrag.el?.getBoundingClientRect();
+      const scale = r && r.width > 0 ? fpViewW / r.width : 1;
+      const hw = fpViewW / 2;
+      const hh = fpViewH / 2;
+      fpCamX = Math.max(hw, Math.min(layout.width - hw, fpDrag.ox - dx * scale));
+      fpCamY = Math.max(hh, Math.min(layout.height - hh, fpDrag.oy - dy * scale));
+    }
+  }
+  function onFpUp(e: PointerEvent) {
+    if (!fpDrag || e.pointerId !== fpDrag.id) return;
+    if (fpDrag.moved) fpSuppressClickUntil = performance.now() + 80;
+    if (fpDrag.captured) {
+      try {
+        fpDrag.el?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
+    }
+    fpDrag = null;
+    fpDragging = false;
+  }
+  function onFpWheel(e: WheelEvent) {
+    if (!fpExpanded && e.ctrlKey === false && fpZoom <= 1.01 && e.deltaY > 0) return;
+    e.preventDefault();
+    zoomFp(e.deltaY < 0 ? 1.15 : 0.86);
+  }
+  function pickSpot(rId: string, sId?: string) {
+    if (performance.now() < fpSuppressClickUntil) return;
+    onSelectSpot(rId, sId);
+  }
+  function onFpWinKey(e: KeyboardEvent) {
+    if (fpExpanded && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      fpExpanded = false;
+    }
+  }
   const offMapAsset = assetStore.onChange(() => mapTick++);
   const mapArt = $derived.by(() => {
     mapTick;
@@ -336,7 +438,19 @@
   const entAtBottom = $derived(layout.entrance.side === 'bottom');
 </script>
 
-<div class="floorplan-wrap">
+<svelte:window onkeydowncapture={onFpWinKey} />
+
+{#if fpExpanded}
+  <button type="button" class="fp-backdrop" aria-label="Close expanded floorplan" onclick={() => (fpExpanded = false)}></button>
+{/if}
+
+<div
+  class="floorplan-wrap"
+  class:expanded={fpExpanded}
+  role={fpExpanded ? 'dialog' : undefined}
+  aria-modal={fpExpanded ? 'true' : undefined}
+  aria-label={fpExpanded ? `Expanded floorplan of ${place.name}` : undefined}
+>
   <div class="floorplan-head">
     <div class="fp-status">
       <span class="fp-title">Floorplan · {place.name}</span>
@@ -381,6 +495,9 @@
             {mapBusy ? 'Painting…' : 'AI Map'}
           </button>
         {/if}
+        {#if fpExpanded}
+          <button type="button" class="map-chip close-exp" onclick={() => (fpExpanded = false)}>Done</button>
+        {/if}
       </span>
     </span>
   </div>
@@ -388,441 +505,494 @@
     <p class="fp-err" role="alert">{mapError}</p>
   {/if}
 
-  <svg class="floorplan-svg" viewBox="0 0 {layout.width} {layout.height}" role="group" aria-label="Interior 2D floorplan">
-    <!-- Illustrated pure-SVG floorplan OR img2img AI-painted map locked pixel-for-pixel to layout -->
-    <image href={showAiMap ? mapArt.url : mapArt.svgUrl} x="0" y="0" width={layout.width} height={layout.height} preserveAspectRatio="none" />
+  <div class="fp-viewport" class:dragging={fpDragging} class:can-pan={fpZoom > 1.01}>
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <svg
+      class="floorplan-svg"
+      viewBox="{fpCamX - fpViewW / 2} {fpCamY - fpViewH / 2} {fpViewW} {fpViewH}"
+      role="group"
+      aria-label="Interior 2D floorplan"
+      onpointerdown={onFpDown}
+      onpointermove={onFpMove}
+      onpointerup={onFpUp}
+      onpointercancel={onFpUp}
+      onwheel={onFpWheel}
+    >
+      <!-- Illustrated pure-SVG floorplan OR img2img AI-painted map locked pixel-for-pixel to layout -->
+      <image href={showAiMap ? mapArt.url : mapArt.svgUrl} x="0" y="0" width={layout.width} height={layout.height} preserveAspectRatio="none" />
 
-    <!-- Interactive Room Hitboxes + Placed Furniture Overlays + Named Interactive Spots -->
-    {#each layout.rooms as r (r.room.id)}
-      {@const isActive = r.room.id === activeRoomId}
-      {@const npcCount = isNpcInRoom(r)}
-      {@const showDishes = dirtyDishes > 0 && (r.room.id === 'kitchen' || r.room.kind === 'kitchen')}
-      {@const roomFurn = furnitureByRoom.get(r.room.id) ?? []}
+      <!-- Interactive Room Hitboxes + Placed Furniture Overlays + Named Interactive Spots -->
+      {#each layout.rooms as r (r.room.id)}
+        {@const isActive = r.room.id === activeRoomId}
+        {@const npcCount = isNpcInRoom(r)}
+        {@const showDishes = dirtyDishes > 0 && (r.room.id === 'kitchen' || r.room.kind === 'kitchen')}
+        {@const roomFurn = furnitureByRoom.get(r.room.id) ?? []}
+        {@const rLbl = compactLabel(r.room.name, r.w - 6)}
+        {@const rPillW = Math.min(r.w - 10, Math.max(28, rLbl.length * 4.5 + 10))}
 
-      <g class="fp-room" class:active={isActive}>
-        <!-- Clickable room floor -->
-        <rect
-          class="room-box"
-          x={r.x}
-          y={r.y}
-          width={r.w}
-          height={r.h}
-          rx="3.5"
-          fill={isActive ? 'rgba(240, 192, 100, 0.08)' : 'transparent'}
-          stroke={isActive ? '#f0c064' : 'rgba(196, 206, 224, 0.22)'}
-          stroke-width={isActive ? 1.7 : 0.8}
-          role="button"
-          tabindex="0"
-          aria-label="Go to {r.room.name}{isActive ? ' (current room)' : ''}{npcCount ? `, ${npcCount} here` : ''}"
-          aria-pressed={isActive}
-          onclick={() => onSelectSpot(r.room.id)}
-          onkeydown={(e) => handleKey(e, () => onSelectSpot(r.room.id))}
-          onmouseenter={() => (hoverLabel = `Walk to ${r.room.name}`)}
-          onmouseleave={() => (hoverLabel = null)}
-        />
-
-        <!-- Named Interactive Seats & Standing Spots -->
-        {#each r.spots as sp (sp.spot.id)}
-          {@const isHere = isActive && activeSpot?.id === sp.spot.id}
-          <g
-            class="fp-spot"
-            class:spot-active={isHere}
+        <g class="fp-room" class:active={isActive}>
+          <!-- Clickable room floor -->
+          <rect
+            class="room-box"
+            x={r.x}
+            y={r.y}
+            width={r.w}
+            height={r.h}
+            rx="3.5"
+            fill={isActive ? 'rgba(240, 192, 100, 0.08)' : 'transparent'}
+            stroke={isActive ? '#f0c064' : 'rgba(196, 206, 224, 0.22)'}
+            stroke-width={isActive ? 1.7 : 0.8}
             role="button"
             tabindex="0"
-            aria-label="{spotActionVerb(sp.spot.posture)} {sp.spot.name} in {r.room.name}{isHere ? ' (you are here)' : ''}"
-            aria-pressed={isHere}
-            onclick={(e) => {
-              e.stopPropagation();
-              onSelectSpot(r.room.id, sp.spot.id);
-            }}
-            onkeydown={(e) => handleKey(e, () => onSelectSpot(r.room.id, sp.spot.id))}
-            onmouseenter={() => (hoverLabel = `${spotActionVerb(sp.spot.posture)} ${sp.spot.name} · ${r.room.name}`)}
+            aria-label="Go to {r.room.name}{isActive ? ' (current room)' : ''}{npcCount ? `, ${npcCount} here` : ''}"
+            aria-pressed={isActive}
+            onclick={() => pickSpot(r.room.id)}
+            onkeydown={(e) => handleKey(e, () => pickSpot(r.room.id))}
+            onmouseenter={() => (hoverLabel = `Walk to ${r.room.name}`)}
             onmouseleave={() => (hoverLabel = null)}
-          >
-            <title>{spotActionVerb(sp.spot.posture)} {sp.spot.name} ({r.room.name})</title>
-            <!-- Invisible forgiving hit target -->
-            <circle cx={sp.x} cy={sp.y} r="12" fill="transparent" />
+          />
 
-            {#if sp.spot.posture === 'sit'}
-              <!-- Seat / chair / booth glyph -->
-              <rect
-                class="spot-glyph"
-                x={sp.x - 8}
-                y={sp.y - 5.5}
-                width="16"
-                height="11"
-                rx="3"
-                fill={isHere ? 'rgba(240, 192, 100, 0.28)' : 'rgba(148, 172, 206, 0.16)'}
-                stroke={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.55)'}
-                stroke-width={isHere ? 1.4 : 0.9}
-              />
-              <line
-                x1={sp.x - 5.5}
-                y1={sp.y - 7}
-                x2={sp.x + 5.5}
-                y2={sp.y - 7}
-                stroke={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.55)'}
-                stroke-width="1.3"
-                stroke-linecap="round"
-              />
-            {:else if sp.spot.posture === 'lie'}
-              <!-- Bed / lounge glyph -->
-              <rect
-                class="spot-glyph"
-                x={sp.x - 10}
-                y={sp.y - 6}
-                width="20"
-                height="12"
-                rx="2.5"
-                fill={isHere ? 'rgba(240, 192, 100, 0.28)' : 'rgba(192, 168, 218, 0.18)'}
-                stroke={isHere ? '#f0c064' : 'rgba(204, 186, 230, 0.58)'}
-                stroke-width={isHere ? 1.4 : 0.9}
-              />
-              <rect x={sp.x + 3.5} y={sp.y - 3.8} width="4.5" height="7.6" rx="1" fill={isHere ? '#f0c064' : 'rgba(225, 232, 244, 0.45)'} />
-            {:else}
-              <!-- Standing station glyph -->
-              <circle
-                class="spot-glyph"
-                cx={sp.x}
-                cy={sp.y}
-                r="6.5"
-                fill={isHere ? 'rgba(240, 192, 100, 0.22)' : 'rgba(148, 172, 206, 0.10)'}
-                stroke={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.5)'}
-                stroke-width={isHere ? 1.3 : 0.85}
-                stroke-dasharray={isHere ? undefined : '2.2 1.8'}
-              />
-              <circle cx={sp.x} cy={sp.y} r="1.6" fill={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.55)'} />
-            {/if}
+          <!-- Named Interactive Seats & Standing Spots -->
+          {#each r.spots as sp (sp.spot.id)}
+            {@const isHere = isActive && activeSpot?.id === sp.spot.id}
+            <g
+              class="fp-spot"
+              class:spot-active={isHere}
+              role="button"
+              tabindex="0"
+              aria-label="{spotActionVerb(sp.spot.posture)} {sp.spot.name} in {r.room.name}{isHere ? ' (you are here)' : ''}"
+              aria-pressed={isHere}
+              onclick={(e) => {
+                e.stopPropagation();
+                pickSpot(r.room.id, sp.spot.id);
+              }}
+              onkeydown={(e) => handleKey(e, () => pickSpot(r.room.id, sp.spot.id))}
+              onmouseenter={() => (hoverLabel = `${spotActionVerb(sp.spot.posture)} ${sp.spot.name} · ${r.room.name}`)}
+              onmouseleave={() => (hoverLabel = null)}
+            >
+              <title>{spotActionVerb(sp.spot.posture)} {sp.spot.name} ({r.room.name})</title>
+              <!-- Invisible forgiving hit target -->
+              <circle cx={sp.x} cy={sp.y} r="12" fill="transparent" />
 
-            {#if isActive}
-              <text
-                class="spot-tag"
-                x={sp.x}
-                y={sp.y + 13.5}
-                text-anchor="middle"
-                font-size="6.4"
-                font-weight={isHere ? '700' : '600'}
-                fill={isHere ? '#f7d88b' : 'rgba(208, 218, 234, 0.78)'}
-                pointer-events="none"
-              >
-                {sp.spot.name}
-              </text>
-            {/if}
-          </g>
-        {/each}
-
-        <!-- Live Owned Home Furniture Upgrades placed in this room -->
-        {#if roomFurn.length > 0}
-          <g class="owned-furn" pointer-events="none">
-            {#each roomFurn as f, fi (f.id + ':' + fi)}
-              {#if f.id === 'rug'}
+              {#if sp.spot.posture === 'sit'}
+                <!-- Seat / chair / booth glyph -->
                 <rect
-                  x={r.x + r.w * 0.22}
-                  y={r.y + r.h * 0.28}
-                  width={r.w * 0.52}
-                  height={r.h * 0.36}
-                  rx="3"
-                  fill="rgba(218, 154, 88, 0.16)"
-                  stroke="rgba(240, 192, 100, 0.45)"
-                  stroke-width="0.9"
-                />
-              {:else if f.id === 'houseplant'}
-                <circle cx={r.x + r.w - 11 - fi * 8} cy={r.y + 11} r="4.8" fill="rgba(96, 196, 128, 0.72)" stroke="#121722" stroke-width="0.9" />
-                <circle cx={r.x + r.w - 11 - fi * 8} cy={r.y + 11} r="1.8" fill="#d8f5df" />
-              {:else if f.id === 'floor-lamp'}
-                <circle cx={r.x + 12} cy={r.y + 12} r="7.5" fill="rgba(248, 212, 120, 0.22)" />
-                <circle cx={r.x + 12} cy={r.y + 12} r="2.6" fill="#f7d88b" />
-              {:else if f.id === 'dishwasher'}
-                <rect
-                  x={r.x + r.w - 48}
-                  y={r.y + 6}
-                  width="14"
-                  height="10"
-                  rx="1.5"
-                  fill="rgba(182, 206, 224, 0.36)"
-                  stroke="#9ed2f0"
-                  stroke-width="0.9"
-                />
-                <circle cx={r.x + r.w - 37} cy={r.y + 9} r="1.1" fill="#6ae09c" />
-              {:else if f.id === 'fridge-freezer'}
-                <rect
-                  x={r.x + 5}
-                  y={r.y + r.h - 34}
+                  class="spot-glyph"
+                  x={sp.x - 8}
+                  y={sp.y - 5.5}
                   width="16"
-                  height="18"
-                  rx="2"
-                  fill="rgba(146, 214, 244, 0.36)"
-                  stroke="#f0c064"
-                  stroke-width="0.95"
+                  height="11"
+                  rx="3"
+                  fill={isHere ? 'rgba(240, 192, 100, 0.28)' : 'rgba(148, 172, 206, 0.16)'}
+                  stroke={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.55)'}
+                  stroke-width={isHere ? 1.4 : 0.9}
                 />
-              {:else if f.id === 'stand-mixer'}
-                <circle cx={r.x + 14} cy={r.y + 10} r="3.6" fill="#e88a6b" stroke="#121722" stroke-width="0.8" />
-              {:else if f.id === 'bookshelf' || f.id === 'pantry-rack' || f.id === 'oak-wardrobe' || f.id === 'chest-of-drawers'}
-                <rect
-                  x={r.x + 6}
-                  y={r.y + 5}
-                  width="26"
-                  height="6.5"
-                  rx="1.2"
-                  fill="rgba(218, 170, 110, 0.42)"
-                  stroke="#f0c064"
-                  stroke-width="0.85"
-                />
-              {:else if f.id === 'study-desk' || f.id === 'standing-desk'}
-                <rect
-                  x={r.x + r.w * 0.38}
-                  y={r.y + r.h * 0.56}
-                  width="22"
-                  height="10"
-                  rx="1.5"
-                  fill="rgba(208, 166, 114, 0.34)"
-                  stroke="#f0c064"
-                  stroke-width="0.85"
-                />
-                <rect x={r.x + r.w * 0.43} y={r.y + r.h * 0.59} width="8" height="4.5" rx="0.8" fill="rgba(130, 210, 250, 0.72)" />
-              {:else if f.id === 'home-yoga-mat'}
-                <rect
-                  x={r.x + 12}
-                  y={r.y + r.h - 22}
-                  width="24"
-                  height="10"
-                  rx="2"
-                  fill="rgba(182, 152, 224, 0.34)"
-                  stroke="#c8b2f2"
-                  stroke-width="0.9"
-                />
-              {:else if f.id === 'home-dumbbells' || f.id === 'home-bench'}
-                <rect
-                  x={r.x + r.w - 34}
-                  y={r.y + r.h - 22}
-                  width="22"
-                  height="9"
-                  rx="1.8"
-                  fill="rgba(160, 178, 204, 0.34)"
-                  stroke="#f0c064"
-                  stroke-width="0.9"
-                />
-              {:else if f.id === 'home-heavy-bag'}
-                <circle cx={r.x + r.w - 14} cy={r.y + 16} r="5.2" fill="rgba(220, 108, 92, 0.45)" stroke="#f0a890" stroke-width="1" />
-              {:else if f.id === 'home-rower'}
-                <rect
-                  x={r.x + r.w * 0.42}
-                  y={r.y + r.h - 20}
-                  width="28"
-                  height="8"
-                  rx="2"
-                  fill="rgba(118, 198, 220, 0.3)"
-                  stroke="#9ed2f0"
-                  stroke-width="0.9"
-                />
-              {:else if f.id === 'home-pullup-bar' || f.id === 'home-rings'}
                 <line
-                  x1={r.x + r.w * 0.42}
-                  y1={r.y + 6}
-                  x2={r.x + r.w * 0.62}
-                  y2={r.y + 6}
-                  stroke="#f0c064"
-                  stroke-width="2"
+                  x1={sp.x - 5.5}
+                  y1={sp.y - 7}
+                  x2={sp.x + 5.5}
+                  y2={sp.y - 7}
+                  stroke={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.55)'}
+                  stroke-width="1.3"
                   stroke-linecap="round"
                 />
-              {:else if f.id === 'storage-bench'}
+              {:else if sp.spot.posture === 'lie'}
+                <!-- Bed / lounge glyph -->
                 <rect
-                  x={r.x + 10}
-                  y={r.y + r.h - 21}
-                  width="22"
-                  height="6"
-                  rx="1.5"
-                  fill="rgba(196, 168, 134, 0.36)"
-                  stroke="#f0c064"
-                  stroke-width="0.8"
+                  class="spot-glyph"
+                  x={sp.x - 10}
+                  y={sp.y - 6}
+                  width="20"
+                  height="12"
+                  rx="2.5"
+                  fill={isHere ? 'rgba(240, 192, 100, 0.28)' : 'rgba(192, 168, 218, 0.18)'}
+                  stroke={isHere ? '#f0c064' : 'rgba(204, 186, 230, 0.58)'}
+                  stroke-width={isHere ? 1.4 : 0.9}
                 />
-              {:else if f.id === 'poster'}
-                <rect x={r.x + r.w * 0.45} y={r.y + 2} width="16" height="3.2" rx="0.8" fill="#f0c064" opacity="0.85" />
+                <rect x={sp.x + 3.5} y={sp.y - 3.8} width="4.5" height="7.6" rx="1" fill={isHere ? '#f0c064' : 'rgba(225, 232, 244, 0.45)'} />
+              {:else}
+                <!-- Standing station glyph -->
+                <circle
+                  class="spot-glyph"
+                  cx={sp.x}
+                  cy={sp.y}
+                  r="6.5"
+                  fill={isHere ? 'rgba(240, 192, 100, 0.22)' : 'rgba(148, 172, 206, 0.10)'}
+                  stroke={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.5)'}
+                  stroke-width={isHere ? 1.3 : 0.85}
+                  stroke-dasharray={isHere ? undefined : '2.2 1.8'}
+                />
+                <circle cx={sp.x} cy={sp.y} r="1.6" fill={isHere ? '#f0c064' : 'rgba(182, 200, 228, 0.55)'} />
               {/if}
-            {/each}
-            <!-- Subtle room upgrade indicator -->
-            <rect
-              x={r.x + r.w - 25}
-              y={r.y + 4}
-              width="21"
-              height="10.5"
-              rx="5.25"
-              fill="rgba(240, 192, 100, 0.22)"
-              stroke="rgba(240, 192, 100, 0.6)"
-              stroke-width="0.7"
-            />
-            <text x={r.x + r.w - 14.5} y={r.y + 11.4} text-anchor="middle" font-size="6" font-weight="800" fill="#f7d88b">
-              ✦{roomFurn.length}
-            </text>
-          </g>
-        {/if}
 
-        <!-- Dirty dishes sink indicator -->
-        {#if showDishes}
+              {#if isActive}
+                {@const spotPillW = Math.max(26, sp.spot.name.length * 3.8 + 8)}
+                <rect
+                  x={sp.x - spotPillW / 2}
+                  y={sp.y + 7.5}
+                  width={spotPillW}
+                  height="9.5"
+                  rx="4.75"
+                  fill={isHere ? 'rgba(20, 24, 34, 0.94)' : 'rgba(14, 18, 28, 0.84)'}
+                  stroke={isHere ? 'rgba(240, 192, 100, 0.72)' : 'rgba(166, 188, 218, 0.25)'}
+                  stroke-width="0.6"
+                  pointer-events="none"
+                />
+                <text
+                  class="spot-tag"
+                  x={sp.x}
+                  y={sp.y + 14.3}
+                  text-anchor="middle"
+                  font-size="6.1"
+                  font-weight={isHere ? '700' : '600'}
+                  fill={isHere ? '#f7d88b' : '#dbe3f0'}
+                  pointer-events="none"
+                >
+                  {sp.spot.name}
+                </text>
+              {/if}
+            </g>
+          {/each}
+
+          <!-- Live Owned Home Furniture Upgrades placed in this room -->
+          {#if roomFurn.length > 0}
+            <g class="owned-furn" pointer-events="none">
+              {#each roomFurn as f, fi (f.id + ':' + fi)}
+                {#if f.id === 'rug'}
+                  <rect
+                    x={r.x + r.w * 0.22}
+                    y={r.y + r.h * 0.28}
+                    width={r.w * 0.52}
+                    height={r.h * 0.36}
+                    rx="3"
+                    fill="rgba(218, 154, 88, 0.16)"
+                    stroke="rgba(240, 192, 100, 0.45)"
+                    stroke-width="0.9"
+                  />
+                {:else if f.id === 'houseplant'}
+                  <circle cx={r.x + r.w - 11 - fi * 8} cy={r.y + 11} r="4.8" fill="rgba(96, 196, 128, 0.72)" stroke="#121722" stroke-width="0.9" />
+                  <circle cx={r.x + r.w - 11 - fi * 8} cy={r.y + 11} r="1.8" fill="#d8f5df" />
+                {:else if f.id === 'floor-lamp'}
+                  <circle cx={r.x + 12} cy={r.y + 12} r="7.5" fill="rgba(248, 212, 120, 0.22)" />
+                  <circle cx={r.x + 12} cy={r.y + 12} r="2.6" fill="#f7d88b" />
+                {:else if f.id === 'dishwasher'}
+                  <rect
+                    x={r.x + r.w - 48}
+                    y={r.y + 6}
+                    width="14"
+                    height="10"
+                    rx="1.5"
+                    fill="rgba(182, 206, 224, 0.36)"
+                    stroke="#9ed2f0"
+                    stroke-width="0.9"
+                  />
+                  <circle cx={r.x + r.w - 37} cy={r.y + 9} r="1.1" fill="#6ae09c" />
+                {:else if f.id === 'fridge-freezer'}
+                  <rect
+                    x={r.x + 5}
+                    y={r.y + r.h - 34}
+                    width="16"
+                    height="18"
+                    rx="2"
+                    fill="rgba(146, 214, 244, 0.36)"
+                    stroke="#f0c064"
+                    stroke-width="0.95"
+                  />
+                {:else if f.id === 'stand-mixer'}
+                  <circle cx={r.x + 14} cy={r.y + 10} r="3.6" fill="#e88a6b" stroke="#121722" stroke-width="0.8" />
+                {:else if f.id === 'bookshelf' || f.id === 'pantry-rack' || f.id === 'oak-wardrobe' || f.id === 'chest-of-drawers'}
+                  <rect
+                    x={r.x + 6}
+                    y={r.y + 5}
+                    width="26"
+                    height="6.5"
+                    rx="1.2"
+                    fill="rgba(218, 170, 110, 0.42)"
+                    stroke="#f0c064"
+                    stroke-width="0.85"
+                  />
+                {:else if f.id === 'study-desk' || f.id === 'standing-desk'}
+                  <rect
+                    x={r.x + r.w * 0.38}
+                    y={r.y + r.h * 0.56}
+                    width="22"
+                    height="10"
+                    rx="1.5"
+                    fill="rgba(208, 166, 114, 0.34)"
+                    stroke="#f0c064"
+                    stroke-width="0.85"
+                  />
+                  <rect x={r.x + r.w * 0.43} y={r.y + r.h * 0.59} width="8" height="4.5" rx="0.8" fill="rgba(130, 210, 250, 0.72)" />
+                {:else if f.id === 'home-yoga-mat'}
+                  <rect
+                    x={r.x + 12}
+                    y={r.y + r.h - 22}
+                    width="24"
+                    height="10"
+                    rx="2"
+                    fill="rgba(182, 152, 224, 0.34)"
+                    stroke="#c8b2f2"
+                    stroke-width="0.9"
+                  />
+                {:else if f.id === 'home-dumbbells' || f.id === 'home-bench'}
+                  <rect
+                    x={r.x + r.w - 34}
+                    y={r.y + r.h - 22}
+                    width="22"
+                    height="9"
+                    rx="1.8"
+                    fill="rgba(160, 178, 204, 0.34)"
+                    stroke="#f0c064"
+                    stroke-width="0.9"
+                  />
+                {:else if f.id === 'home-heavy-bag'}
+                  <circle cx={r.x + r.w - 14} cy={r.y + 16} r="5.2" fill="rgba(220, 108, 92, 0.45)" stroke="#f0a890" stroke-width="1" />
+                {:else if f.id === 'home-rower'}
+                  <rect
+                    x={r.x + r.w * 0.42}
+                    y={r.y + r.h - 20}
+                    width="28"
+                    height="8"
+                    rx="2"
+                    fill="rgba(118, 198, 220, 0.3)"
+                    stroke="#9ed2f0"
+                    stroke-width="0.9"
+                  />
+                {:else if f.id === 'home-pullup-bar' || f.id === 'home-rings'}
+                  <line
+                    x1={r.x + r.w * 0.42}
+                    y1={r.y + 6}
+                    x2={r.x + r.w * 0.62}
+                    y2={r.y + 6}
+                    stroke="#f0c064"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                {:else if f.id === 'storage-bench'}
+                  <rect
+                    x={r.x + 10}
+                    y={r.y + r.h - 21}
+                    width="22"
+                    height="6"
+                    rx="1.5"
+                    fill="rgba(196, 168, 134, 0.36)"
+                    stroke="#f0c064"
+                    stroke-width="0.8"
+                  />
+                {:else if f.id === 'poster'}
+                  <rect x={r.x + r.w * 0.45} y={r.y + 2} width="16" height="3.2" rx="0.8" fill="#f0c064" opacity="0.85" />
+                {/if}
+              {/each}
+              <!-- Subtle room upgrade indicator -->
+              <rect
+                x={r.x + r.w - 25}
+                y={r.y + 4}
+                width="21"
+                height="10.5"
+                rx="5.25"
+                fill="rgba(240, 192, 100, 0.22)"
+                stroke="rgba(240, 192, 100, 0.6)"
+                stroke-width="0.7"
+              />
+              <text x={r.x + r.w - 14.5} y={r.y + 11.4} text-anchor="middle" font-size="6" font-weight="800" fill="#f7d88b">
+                ✦{roomFurn.length}
+              </text>
+            </g>
+          {/if}
+
+          <!-- Dirty dishes sink indicator -->
+          {#if showDishes}
+            <g pointer-events="none">
+              <rect x={r.x + r.w - 42} y={r.y + r.h - 19} width="37" height="12" rx="6" fill="rgba(232, 120, 92, 0.92)" />
+              <text x={r.x + r.w - 23.5} y={r.y + r.h - 10.7} text-anchor="middle" font-size="6.8" font-weight="800" fill="#141820">
+                Sink {dirtyDishes}
+              </text>
+            </g>
+          {/if}
+
+          <!-- Crisp non-overlapping room label pill at top-left -->
           <g pointer-events="none">
-            <rect x={r.x + r.w - 42} y={r.y + r.h - 19} width="37" height="12" rx="6" fill="rgba(232, 120, 92, 0.92)" />
-            <text x={r.x + r.w - 23.5} y={r.y + r.h - 10.7} text-anchor="middle" font-size="6.8" font-weight="800" fill="#141820">
-              Sink {dirtyDishes}
+            <rect
+              x={r.x + 5}
+              y={r.y + 4.5}
+              width={rPillW}
+              height="12"
+              rx="4"
+              fill={isActive ? 'rgba(22, 26, 36, 0.94)' : 'rgba(14, 18, 28, 0.84)'}
+              stroke={isActive ? 'rgba(240, 192, 100, 0.75)' : 'rgba(168, 190, 220, 0.28)'}
+              stroke-width="0.65"
+            />
+            <text
+              class="room-label"
+              x={r.x + 10}
+              y={r.y + 12.8}
+              font-size="7.6"
+              font-weight={isActive ? '800' : '700'}
+              fill={isActive ? '#f7d88b' : '#d6dfed'}
+            >
+              {rLbl}
             </text>
           </g>
-        {/if}
-
-        <!-- Room label -->
-        <text
-          class="room-label"
-          x={r.x + 7}
-          y={r.y + r.h - 6.5}
-          font-size="8.6"
-          font-weight={isActive ? '800' : '600'}
-          fill={isActive ? '#f7d88b' : '#cbd4e4'}
-          pointer-events="none"
-        >
-          {compactLabel(r.room.name, r.w)}
-        </text>
-      </g>
-    {/each}
-
-    <!-- Connecting doorways drawn over shared room walls -->
-    {#each layout.rooms as r (r.room.id + ':doors')}
-      {#each r.doors as d, di (di)}
-        {#if d.horizontal}
-          <rect x={d.x - 11} y={d.y - 3.6} width="22" height="7.2" fill="#121722" pointer-events="none" />
-          <line
-            x1={d.x - 10}
-            y1={d.y}
-            x2={d.x + 10}
-            y2={d.y}
-            stroke="#f0c064"
-            stroke-width="1.2"
-            stroke-dasharray="2.5 2"
-            opacity="0.85"
-            pointer-events="none"
-          />
-        {:else}
-          <rect x={d.x - 3.6} y={d.y - 11} width="7.2" height="22" fill="#121722" pointer-events="none" />
-          <line
-            x1={d.x}
-            y1={d.y - 10}
-            x2={d.x}
-            y2={d.y + 10}
-            stroke="#f0c064"
-            stroke-width="1.2"
-            stroke-dasharray="2.5 2"
-            opacity="0.85"
-            pointer-events="none"
-          />
-        {/if}
+        </g>
       {/each}
-    {/each}
 
-    <!-- Active walking footstep path through doorways -->
-    {#if walkTrail.length >= 2}
-      <polyline
-        points={trailPointsStr}
-        fill="none"
-        stroke="#f0c064"
-        stroke-width="1.5"
-        stroke-dasharray="3.5 3"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        opacity="0.75"
-        pointer-events="none"
-      />
-    {/if}
+      <!-- Connecting doorways drawn over shared room walls -->
+      {#each layout.rooms as r (r.room.id + ':doors')}
+        {#each r.doors as d, di (di)}
+          {#if d.horizontal}
+            <rect x={d.x - 11} y={d.y - 3.6} width="22" height="7.2" fill="#121722" pointer-events="none" />
+            <line
+              x1={d.x - 10}
+              y1={d.y}
+              x2={d.x + 10}
+              y2={d.y}
+              stroke="#f0c064"
+              stroke-width="1.2"
+              stroke-dasharray="2.5 2"
+              opacity="0.85"
+              pointer-events="none"
+            />
+          {:else}
+            <rect x={d.x - 3.6} y={d.y - 11} width="7.2" height="22" fill="#121722" pointer-events="none" />
+            <line
+              x1={d.x}
+              y1={d.y - 10}
+              x2={d.x}
+              y2={d.y + 10}
+              stroke="#f0c064"
+              stroke-width="1.2"
+              stroke-dasharray="2.5 2"
+              opacity="0.85"
+              pointer-events="none"
+            />
+          {/if}
+        {/each}
+      {/each}
 
-    <!-- Animated Clickable NPC Tokens -->
-    {#each npcs as npc (npc.id)}
-      {@const pt = npcPos[npc.id] ?? targetNpcPoint(layout, npc)}
+      <!-- Active walking footstep path through doorways -->
+      {#if walkTrail.length >= 2}
+        <polyline
+          points={trailPointsStr}
+          fill="none"
+          stroke="#f0c064"
+          stroke-width="1.5"
+          stroke-dasharray="3.5 3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          opacity="0.75"
+          pointer-events="none"
+        />
+      {/if}
+
+      <!-- Animated Clickable NPC Tokens -->
+      {#each npcs as npc (npc.id)}
+        {@const pt = npcPos[npc.id] ?? targetNpcPoint(layout, npc)}
+        <g
+          class="npc-pin"
+          role="button"
+          tabindex="0"
+          aria-label="Walk to {npc.name} at {npc.spotName}"
+          onclick={(e) => {
+            e.stopPropagation();
+            onSelectNpc?.(npc.id, e.currentTarget as unknown as HTMLElement);
+          }}
+          onkeydown={(e) => handleKey(e, () => onSelectNpc?.(npc.id, null))}
+          onmouseenter={() => (hoverLabel = `Walk to ${npc.name} (${npc.spotName})`)}
+          onmouseleave={() => (hoverLabel = null)}
+        >
+          <title>{npc.name} · {npc.spotName} (click to walk over & talk)</title>
+          <circle cx={pt.x} cy={pt.y} r="10" fill="transparent" />
+          <circle class="npc-dot" cx={pt.x} cy={pt.y} r="6.8" fill={npc.busy ? '#d89b5c' : '#4cb5ab'} stroke="#121722" stroke-width="1.4" />
+          <text x={pt.x} y={pt.y + 2.4} text-anchor="middle" font-size="6.3" font-weight="800" fill="#101820" pointer-events="none">
+            {npcInitials(npc.short)}
+          </text>
+        </g>
+      {/each}
+
+      <!-- Animated Player Token ("You") -->
+      {#if activeRoom}
+        {@const tagLeft = playerPos.x > layout.width - 48}
+        <g class="player-pin" pointer-events="none">
+          <circle cx={playerPos.x} cy={playerPos.y} r="10.2" fill="rgba(240, 192, 100, 0.16)" stroke="#f0c064" stroke-width="0.9" opacity="0.72" />
+          <circle cx={playerPos.x} cy={playerPos.y} r="5.6" fill="#f0c064" stroke="#121722" stroke-width="1.5" />
+          <rect x={tagLeft ? playerPos.x - 31 : playerPos.x + 8} y={playerPos.y - 5.8} width="23" height="11.5" rx="5.75" fill="#f0c064" />
+          <text
+            x={tagLeft ? playerPos.x - 19.5 : playerPos.x + 19.5}
+            y={playerPos.y + 2.3}
+            text-anchor="middle"
+            font-size="6.8"
+            font-weight="800"
+            fill="#141822"
+          >
+            You
+          </text>
+        </g>
+      {/if}
+
+      <!-- Clickable Front Entrance Door aligned to layout.entrance (rendered on top so room hitboxes never intercept clicks) -->
       <g
-        class="npc-pin"
+        class="fp-door-exit"
         role="button"
         tabindex="0"
-        aria-label="Walk to {npc.name} at {npc.spotName}"
+        aria-label="Front door: step outside or travel"
         onclick={(e) => {
           e.stopPropagation();
-          onSelectNpc?.(npc.id, e.currentTarget as unknown as HTMLElement);
+          onFrontDoor?.(e.currentTarget as unknown as HTMLElement);
         }}
-        onkeydown={(e) => handleKey(e, () => onSelectNpc?.(npc.id, null))}
-        onmouseenter={() => (hoverLabel = `Walk to ${npc.name} (${npc.spotName})`)}
+        onkeydown={(e) => handleKey(e, () => onFrontDoor?.(null))}
+        onmouseenter={() => (hoverLabel = 'Front Door · Click to step outside or travel')}
         onmouseleave={() => (hoverLabel = null)}
       >
-        <title>{npc.name} · {npc.spotName} (click to walk over & talk)</title>
-        <circle cx={pt.x} cy={pt.y} r="10" fill="transparent" />
-        <circle class="npc-dot" cx={pt.x} cy={pt.y} r="6.8" fill={npc.busy ? '#d89b5c' : '#4cb5ab'} stroke="#121722" stroke-width="1.4" />
-        <text x={pt.x} y={pt.y + 2.4} text-anchor="middle" font-size="6.3" font-weight="800" fill="#101820" pointer-events="none">
-          {npcInitials(npc.short)}
-        </text>
+        <title>Front Door — Step outside / Travel</title>
+        {#if entAtBottom}
+          <rect x={ent.x - 18} y={ent.y - 7} width="36" height="16" fill="transparent" />
+          <line x1={ent.x - 12} y1={ent.y} x2={ent.x + 12} y2={ent.y} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
+          <rect
+            class="exit-pill"
+            x={ent.x - 12}
+            y={ent.y - 4.5}
+            width="24"
+            height="10.5"
+            rx="5.25"
+            fill="#1c2333"
+            stroke="#f0c064"
+            stroke-width="0.9"
+          />
+          <text x={ent.x} y={ent.y + 3} text-anchor="middle" font-size="6.2" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
+        {:else}
+          <rect x={ent.x - 8} y={ent.y - 16} width="28" height="32" fill="transparent" />
+          <line x1={ent.x} y1={ent.y - 12} x2={ent.x} y2={ent.y + 12} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
+          <rect
+            class="exit-pill"
+            x={ent.x - 6}
+            y={ent.y - 5.25}
+            width="22"
+            height="10.5"
+            rx="5.25"
+            fill="#1c2333"
+            stroke="#f0c064"
+            stroke-width="0.9"
+          />
+          <text x={ent.x + 5} y={ent.y + 2.2} text-anchor="middle" font-size="6" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
+        {/if}
       </g>
-    {/each}
-
-    <!-- Animated Player Token ("You") -->
-    {#if activeRoom}
-      {@const tagLeft = playerPos.x > layout.width - 48}
-      <g class="player-pin" pointer-events="none">
-        <circle cx={playerPos.x} cy={playerPos.y} r="10.2" fill="rgba(240, 192, 100, 0.16)" stroke="#f0c064" stroke-width="0.9" opacity="0.72" />
-        <circle cx={playerPos.x} cy={playerPos.y} r="5.6" fill="#f0c064" stroke="#121722" stroke-width="1.5" />
-        <rect x={tagLeft ? playerPos.x - 31 : playerPos.x + 8} y={playerPos.y - 5.8} width="23" height="11.5" rx="5.75" fill="#f0c064" />
-        <text
-          x={tagLeft ? playerPos.x - 19.5 : playerPos.x + 19.5}
-          y={playerPos.y + 2.3}
-          text-anchor="middle"
-          font-size="6.8"
-          font-weight="800"
-          fill="#141822"
-        >
-          You
-        </text>
-      </g>
-    {/if}
-
-    <!-- Clickable Front Entrance Door aligned to layout.entrance (rendered on top so room hitboxes never intercept clicks) -->
-    <g
-      class="fp-door-exit"
-      role="button"
-      tabindex="0"
-      aria-label="Front door: step outside or travel"
-      onclick={(e) => {
-        e.stopPropagation();
-        onFrontDoor?.(e.currentTarget as unknown as HTMLElement);
-      }}
-      onkeydown={(e) => handleKey(e, () => onFrontDoor?.(null))}
-      onmouseenter={() => (hoverLabel = 'Front Door · Click to step outside or travel')}
-      onmouseleave={() => (hoverLabel = null)}
-    >
-      <title>Front Door — Step outside / Travel</title>
-      {#if entAtBottom}
-        <rect x={ent.x - 18} y={ent.y - 7} width="36" height="16" fill="transparent" />
-        <line x1={ent.x - 12} y1={ent.y} x2={ent.x + 12} y2={ent.y} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
-        <rect
-          class="exit-pill"
-          x={ent.x - 12}
-          y={ent.y - 4.5}
-          width="24"
-          height="10.5"
-          rx="5.25"
-          fill="#1c2333"
-          stroke="#f0c064"
-          stroke-width="0.9"
-        />
-        <text x={ent.x} y={ent.y + 3} text-anchor="middle" font-size="6.2" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
-      {:else}
-        <rect x={ent.x - 8} y={ent.y - 16} width="28" height="32" fill="transparent" />
-        <line x1={ent.x} y1={ent.y - 12} x2={ent.x} y2={ent.y + 12} stroke="#f0c064" stroke-width="1.5" stroke-dasharray="2.5 2" />
-        <rect
-          class="exit-pill"
-          x={ent.x - 6}
-          y={ent.y - 5.25}
-          width="22"
-          height="10.5"
-          rx="5.25"
-          fill="#1c2333"
-          stroke="#f0c064"
-          stroke-width="0.9"
-        />
-        <text x={ent.x + 5} y={ent.y + 2.2} text-anchor="middle" font-size="6" font-weight="800" fill="#f7d88b" pointer-events="none">Exit</text>
+    </svg>
+    <div class="fp-cam-controls" role="toolbar" aria-label="Floorplan camera controls">
+      <button type="button" class="fp-cam-btn" aria-label="Zoom floorplan in" onclick={() => zoomFp(1.25)}>+</button>
+      <button type="button" class="fp-cam-btn" aria-label="Zoom floorplan out" onclick={() => zoomFp(0.8)}>−</button>
+      {#if fpZoom > 1.01}
+        <button type="button" class="fp-cam-btn" aria-label="Reset floorplan zoom" onclick={resetFpCam}>⌖</button>
       {/if}
-    </g>
-  </svg>
+      <button
+        type="button"
+        class="fp-cam-btn"
+        aria-label={fpExpanded ? 'Close expanded floorplan' : 'Expand floorplan'}
+        onclick={() => (fpExpanded = !fpExpanded)}
+      >
+        {fpExpanded ? '✕' : '⛶'}
+      </button>
+    </div>
+  </div>
   {#if spotActions.length > 0}
     <div class="spot-action-bar" role="toolbar" aria-label="Quick actions at {activeSpot?.name ?? activeRoom?.name ?? 'current spot'}">
       <span class="sab-label">{activeSpot?.name ?? activeRoom?.name ?? 'Here'}:</span>
@@ -838,13 +1008,33 @@
 </div>
 
 <style>
+  .fp-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 64;
+    background: rgba(8, 11, 18, 0.72);
+    border: none;
+    cursor: pointer;
+  }
   .floorplan-wrap {
     flex: none;
-    padding: 0.45rem 0.9rem 0.55rem;
+    padding: 0.4rem 0.55rem 0.5rem;
     background: var(--sunken);
     border-bottom: 1px solid var(--line);
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 0.35rem;
+    min-width: 0;
+  }
+  .floorplan-wrap.expanded {
+    position: fixed;
+    inset: 1rem;
+    z-index: 65;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 0.75rem;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
   }
   .floorplan-head {
     display: flex;
@@ -935,6 +1125,54 @@
     font-size: 0.72rem;
     color: var(--bad, #e5837d);
   }
+  .close-exp {
+    background: var(--sodium);
+    color: #171b24;
+    border-color: transparent;
+  }
+  .fp-viewport {
+    position: relative;
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    border-radius: var(--r-md);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    background: #111722;
+  }
+  .fp-viewport.can-pan {
+    cursor: grab;
+    touch-action: none;
+  }
+  .fp-viewport.dragging {
+    cursor: grabbing;
+  }
+  .fp-cam-controls {
+    position: absolute;
+    top: 0.36rem;
+    right: 0.36rem;
+    display: inline-flex;
+    gap: 0.2rem;
+  }
+  .fp-cam-btn {
+    width: 1.45rem;
+    height: 1.45rem;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    border: 1px solid rgba(176, 198, 228, 0.28);
+    background: rgba(16, 22, 34, 0.88);
+    color: var(--paper);
+    font: inherit;
+    font-size: 0.76rem;
+    font-weight: 800;
+    cursor: pointer;
+    line-height: 1;
+  }
+  .fp-cam-btn:hover {
+    border-color: var(--sodium);
+    color: var(--sodium);
+  }
   .fp-caption {
     margin: 0;
     font-size: var(--t-xs);
@@ -947,12 +1185,13 @@
   }
   .floorplan-svg {
     width: 100%;
-    max-width: 44rem;
     height: auto;
     display: block;
-    border-radius: var(--r-md);
-    border: 1px solid var(--line);
-    background: #121722;
+    background: #111722;
+  }
+  .floorplan-wrap.expanded .floorplan-svg {
+    height: 100%;
+    max-height: calc(100vh - 10rem);
   }
   .room-box {
     cursor: pointer;
