@@ -302,11 +302,15 @@ export {
   addToGroceryList,
   administerVaccine,
   applyBodyZoneTraining,
+  applyDailyPhysiqueDrift,
   applyExercisePhysiologyGuards,
   applyFirstAid,
   bodyConditioningOf,
   bodyConditioningPerks,
   bodyConditioningReport,
+  physiqueStateOf,
+  setPhysiqueState,
+  type PhysiqueState,
   bodySchemaDef,
   bodySchemasRegistry,
   bodyZoneDef,
@@ -729,6 +733,7 @@ export * from './map-svg';
 export * from './assets';
 export * from './pose-rig';
 export * from './rig-art';
+export * from './character-model';
 export * from './shopping';
 export * from './edition';
 export * from './cutscene-director';

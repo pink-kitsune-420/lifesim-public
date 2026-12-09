@@ -3,7 +3,18 @@
 import type { CharacterPresetDef, Content, PlayerSpec, Pronouns } from '@lifesim/engine';
 import { providerFor } from '@lifesim/mod-ai';
 import type { BackgroundDef, AppearanceDef } from '@lifesim/mod-core-life';
-import { BODY_PRESET_VALUES, CHARACTER_BODY_OPTIONS, CHARACTER_VISUAL_OPTIONS, clampPct, visualSpecFromCharacter } from './procedural-art';
+import {
+  BODY_PRESET_VALUES,
+  CHARACTER_BODY_OPTIONS,
+  CHARACTER_FACE_OPTIONS,
+  CHARACTER_HAIR_MODULAR_OPTIONS,
+  CHARACTER_VISUAL_OPTIONS,
+  DEFAULT_BODY_FAT_BY_PRESET,
+  DEFAULT_MUSCLE_TONE_BY_PRESET,
+  LEGACY_HAIR_PRESET_MAP,
+  clampPct,
+  visualSpecFromCharacter,
+} from './procedural-art';
 
 export interface DraftResult {
   player: PlayerSpec;
@@ -229,16 +240,32 @@ export function draftCharacterOffline(prompt: string, content: Content, seed = D
   if (/(slender|slim|petite|wiry)\b/.test(text)) {
     visualLook.bodyPreset = 'slender';
     Object.assign(visualLook, BODY_PRESET_VALUES.slender);
+    visualLook.bodyFatPct = DEFAULT_BODY_FAT_BY_PRESET.slender!;
+    visualLook.muscleTonePct = DEFAULT_MUSCLE_TONE_BY_PRESET.slender!;
   } else if (/(athletic|muscular|fit|runner|gym)\b/.test(text)) {
     visualLook.bodyPreset = 'athletic';
     Object.assign(visualLook, BODY_PRESET_VALUES.athletic);
+    visualLook.bodyFatPct = DEFAULT_BODY_FAT_BY_PRESET.athletic!;
+    visualLook.muscleTonePct = DEFAULT_MUSCLE_TONE_BY_PRESET.athletic!;
   } else if (/(curvy|hourglass|plus|fuller)\b/.test(text)) {
     visualLook.bodyPreset = 'curvy';
     Object.assign(visualLook, BODY_PRESET_VALUES.curvy);
+    visualLook.bodyFatPct = DEFAULT_BODY_FAT_BY_PRESET.curvy!;
+    visualLook.muscleTonePct = DEFAULT_MUSCLE_TONE_BY_PRESET.curvy!;
   } else if (/(broad|stocky|tall|burly)\b/.test(text)) {
     visualLook.bodyPreset = 'broad';
     Object.assign(visualLook, BODY_PRESET_VALUES.broad);
+    visualLook.bodyFatPct = DEFAULT_BODY_FAT_BY_PRESET.broad!;
+    visualLook.muscleTonePct = DEFAULT_MUSCLE_TONE_BY_PRESET.broad!;
   }
+  if (/curtain bangs/.test(text)) visualLook.hairBangs = 'curtain';
+  else if (/side[- ]swept/.test(text)) visualLook.hairBangs = 'side-swept';
+  else if (/ponytail/.test(text)) visualLook.hairBack = 'low-ponytail';
+  else if (/half[- ]up/.test(text)) visualLook.hairBack = 'half-up';
+  if (/beauty mark|mole/.test(text)) visualLook.beautyMark = 'under-eye';
+  if (/brow scar/.test(text)) visualLook.scarStyle = 'brow';
+  else if (/cheek scar|scar/.test(text)) visualLook.scarStyle = 'cheek';
+  if (/winged liner|eyeliner/.test(text)) visualLook.makeupStyle = 'liner';
   if (/hoodie/.test(text)) visualLook.topStyle = 'hoodie';
   else if (/jacket|blazer|coat/.test(text)) visualLook.topStyle = 'jacket';
   else if (/sweater|cardigan|knit/.test(text)) visualLook.topStyle = 'sweater';
@@ -400,13 +427,32 @@ export async function draftCharacterWithAI(prompt: string, content: Content): Pr
     const val = rawVisual[k];
     if (typeof val === 'string' && opts.some((o) => o.id === val)) visualLook[k] = val;
   }
+  if (typeof rawVisual.hairStyle === 'string' && LEGACY_HAIR_PRESET_MAP[rawVisual.hairStyle]) {
+    Object.assign(visualLook, LEGACY_HAIR_PRESET_MAP[rawVisual.hairStyle]);
+  }
+  for (const [k, opts] of Object.entries(CHARACTER_FACE_OPTIONS)) {
+    const val = rawVisual[k];
+    if (typeof val === 'string' && opts.some((o) => o.id === val)) visualLook[k] = val;
+  }
+  for (const [k, opts] of Object.entries(CHARACTER_HAIR_MODULAR_OPTIONS)) {
+    const val = rawVisual[k];
+    if (typeof val === 'string' && opts.some((o) => o.id === val)) visualLook[k] = val;
+  }
   if (typeof rawVisual.bodyPreset === 'string' && BODY_PRESET_VALUES[rawVisual.bodyPreset]) {
     Object.assign(visualLook, BODY_PRESET_VALUES[rawVisual.bodyPreset]);
+    if (DEFAULT_BODY_FAT_BY_PRESET[rawVisual.bodyPreset]) visualLook.bodyFatPct = DEFAULT_BODY_FAT_BY_PRESET[rawVisual.bodyPreset]!;
+    if (DEFAULT_MUSCLE_TONE_BY_PRESET[rawVisual.bodyPreset]) visualLook.muscleTonePct = DEFAULT_MUSCLE_TONE_BY_PRESET[rawVisual.bodyPreset]!;
   }
   if (rawVisual.heightPct !== undefined) visualLook.heightPct = clampPct(rawVisual.heightPct, 88, 112);
   if (rawVisual.buildPct !== undefined) visualLook.buildPct = clampPct(rawVisual.buildPct, 84, 118);
   if (rawVisual.shoulderPct !== undefined) visualLook.shoulderPct = clampPct(rawVisual.shoulderPct, 85, 118);
   if (rawVisual.hipPct !== undefined) visualLook.hipPct = clampPct(rawVisual.hipPct, 85, 120);
+  if (rawVisual.headPct !== undefined) visualLook.headPct = clampPct(rawVisual.headPct, 86, 114);
+  if (rawVisual.jawWidthPct !== undefined) visualLook.jawWidthPct = clampPct(rawVisual.jawWidthPct, 80, 120);
+  if (rawVisual.chinLengthPct !== undefined) visualLook.chinLengthPct = clampPct(rawVisual.chinLengthPct, 80, 120);
+  if (rawVisual.eyeSizePct !== undefined) visualLook.eyeSizePct = clampPct(rawVisual.eyeSizePct, 85, 118);
+  if (rawVisual.bodyFatPct !== undefined) visualLook.bodyFatPct = clampPct(rawVisual.bodyFatPct, 10, 40);
+  if (rawVisual.muscleTonePct !== undefined) visualLook.muscleTonePct = clampPct(rawVisual.muscleTonePct, 0, 100);
 
   const look: Record<string, string> = {};
   const rawLook = raw.appearance && typeof raw.appearance === 'object' ? (raw.appearance as Record<string, unknown>) : {};

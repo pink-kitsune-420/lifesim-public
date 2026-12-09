@@ -32,6 +32,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Changed
 
+- The built-in 3D character has a sculpted head and five-finger hands. Height now changes stature in the full-body preview while preserving the selected build. Portraits have fitted eyelids, fuller lip contours and softer light across the brow, cheeks and jaw. The cropped hairstyle follows the ears. The wizard and Look Studio now share live head and face controls for proportions, jaw, chin, eyes, brows, nose and lips.
+- The 3D character studio updates the haircut when you choose a preset, renders joggers and chinos to the ankle, and preserves face, hair and jacket textures in GLB exports.
 - Streamlined the TopBar, Dock, All Actions drawer (`Do right now` 2-column grid, high-contrast mode tabs, `Nearby` places), Resident/Place inspection sheets, and Title screen (single World picker).
 - Polished Solitaire (wider felt, larger ivory cards, matching card backs, double-click auto-move to foundations), Chess/Checkers opponent portraits & chat bubbles, and Scene Dialog cards (integrated speaker portrait, larger choices, removed stray `Layout` link).
 - Suppressed noisy internal unlisted game ticks from the main narrative feed without changing the event log or replay determinism.

@@ -1,0 +1,710 @@
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import * as THREE from 'three';
+  import { gradeHex, type CharacterVisualSpec, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
+  import { currentArtStyle } from '../lib/art-style.svelte';
+  import {
+    buildProceduralAnimeRig,
+    createLinearDepthMaterial,
+    drawOpenPose2D,
+    exportAiTrainingKitZip,
+    exportAiVideoSequenceZip,
+    exportRigToGlbBlob,
+    loadVrmOrGlbFromBuffer,
+    positionCameraForRig,
+    projectJointsToScreen2D,
+    type RenderPassMode,
+    type Rig3DCameraPreset,
+    type Rig3DInstance,
+  } from '../lib/rig3d';
+  import PoseRigCanvas from './PoseRigCanvas.svelte';
+
+  let {
+    palette,
+    pose,
+    cameraMode = 'full',
+    playerLabel = 'Character',
+    visualSpec = {},
+    compact = false,
+  }: {
+    palette: RigPalette;
+    pose: SkeletonPose;
+    cameraMode?: Rig3DCameraPreset;
+    playerLabel?: string;
+    visualSpec?: Partial<CharacterVisualSpec>;
+    compact?: boolean;
+  } = $props();
+
+  const art = $derived(currentArtStyle());
+
+  let canvasEl = $state<HTMLCanvasElement | null>(null);
+  let openPoseCanvasEl = $state<HTMLCanvasElement | null>(null);
+  let fileInputEl = $state<HTMLInputElement | null>(null);
+
+  let rendererKind = $state<'3d' | '2d'>('3d');
+  let webglFailed = $state(false);
+  let passMode = $state<RenderPassMode>('color');
+  let yawDeg = $state(-28); // Natural 3/4 starting angle
+  let pitchDeg = $state(4);
+  let zoom = $state(1);
+  let autoSpin = $state(false);
+  let importedName = $state<string | null>(null);
+  let importedBuffer = $state<ArrayBuffer | null>(null);
+  let exportBusy = $state<string | null>(null);
+  let exportStatus = $state<string | null>(null);
+
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+
+  // Non-reactive Three.js runtime state
+  let renderer: THREE.WebGLRenderer | null = null;
+  let scene: THREE.Scene | null = null;
+  let camera: THREE.PerspectiveCamera | null = null;
+  let rig: Rig3DInstance | null = null;
+  let floorGroup: THREE.Group | null = null;
+  let rafId = 0;
+  let startMs = 0;
+  let prevMs = 0;
+  let disposed = false;
+
+  const is2DActive = $derived(rendererKind === '2d' || webglFailed);
+
+  function triggerDownload(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  function buildFloorStage(accentHex: string): THREE.Group {
+    const g = new THREE.Group();
+    g.userData.isStageHelper = true;
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.55, 40),
+      new THREE.MeshBasicMaterial({ color: '#090b12', transparent: true, opacity: 0.55 }),
+    );
+    disc.rotation.x = -Math.PI * 0.5;
+    disc.position.y = 0.002;
+    disc.userData.isStageHelper = true;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.51, 0.535, 48),
+      new THREE.MeshBasicMaterial({ color: accentHex, side: THREE.DoubleSide, transparent: true, opacity: 0.42 }),
+    );
+    ring.rotation.x = -Math.PI * 0.5;
+    ring.position.y = 0.004;
+    ring.userData.isStageHelper = true;
+    g.add(disc, ring);
+    return g;
+  }
+
+  async function rebuildRig() {
+    if (!scene || is2DActive || disposed) return;
+    const oldRig = rig;
+    rig = null;
+    if (oldRig) {
+      scene.remove(oldRig.root);
+      oldRig.dispose();
+    }
+
+    const currentArt = art;
+    const pal = palette;
+    const p = pose;
+
+    let nextRig: Rig3DInstance;
+    if (importedBuffer) {
+      try {
+        nextRig = await loadVrmOrGlbFromBuffer(importedBuffer.slice(0));
+      } catch {
+        importedBuffer = null;
+        importedName = null;
+        nextRig = buildProceduralAnimeRig(pal, currentArt.render);
+      }
+    } else {
+      nextRig = buildProceduralAnimeRig(pal, currentArt.render);
+    }
+
+    if (disposed || !scene) {
+      nextRig.dispose();
+      return;
+    }
+
+    rig = nextRig;
+    scene.add(nextRig.root);
+    nextRig.applyPose(p);
+
+    if (floorGroup) {
+      scene.remove(floorGroup);
+      floorGroup.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry.dispose();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+    floorGroup = buildFloorStage('#f5b942');
+    scene.add(floorGroup);
+  }
+
+  function renderFrame(nowMs: number) {
+    if (disposed) return;
+    rafId = requestAnimationFrame(renderFrame);
+    if (!renderer || !scene || !camera || !rig || is2DActive) return;
+
+    const dt = prevMs ? Math.min(0.05, (nowMs - prevMs) / 1000) : 1 / 60;
+    prevMs = nowMs;
+    const elapsed = (nowMs - startMs) / 1000;
+
+    if (autoSpin && !dragging) {
+      yawDeg = (yawDeg + dt * 36) % 360;
+    }
+
+    rig.update(dt, elapsed);
+    const yawRad = (yawDeg * Math.PI) / 180;
+    const pitchRad = (pitchDeg * Math.PI) / 180;
+
+    const rect = canvasEl?.getBoundingClientRect();
+    const cw = Math.max(240, Math.round(rect?.width ?? 360));
+    const ch = Math.max(220, Math.round(rect?.height ?? 340));
+    const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+    if (
+      canvasEl &&
+      (renderer.getPixelRatio() !== pixelRatio || canvasEl.width !== Math.floor(cw * pixelRatio) || canvasEl.height !== Math.floor(ch * pixelRatio))
+    ) {
+      if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
+      renderer.setSize(cw, ch, false);
+      camera.aspect = cw / ch;
+      camera.updateProjectionMatrix();
+    }
+
+    positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom);
+
+    if (passMode === 'openpose') {
+      if (openPoseCanvasEl) {
+        if (openPoseCanvasEl.width !== cw || openPoseCanvasEl.height !== ch) {
+          openPoseCanvasEl.width = cw;
+          openPoseCanvasEl.height = ch;
+        }
+        const ctx = openPoseCanvasEl.getContext('2d');
+        if (ctx) {
+          const joints = projectJointsToScreen2D(rig.getJointWorldPositions(), camera, cw, ch);
+          drawOpenPose2D(ctx, joints, cw, ch, true);
+        }
+      }
+      return;
+    }
+
+    const prevBg = scene.background;
+    const prevOverride = scene.overrideMaterial;
+    const hidden: { obj: THREE.Object3D; vis: boolean }[] = [];
+    const savedMats: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
+    const outlineSaves: { mat: THREE.ShaderMaterial; col: THREE.Color }[] = [];
+    let tempMat: THREE.Material | null = null;
+
+    if (passMode === 'depth' || passMode === 'normal' || passMode === 'lineart') {
+      scene.traverse((obj) => {
+        if (obj.userData.isStageHelper) {
+          hidden.push({ obj, vis: obj.visible });
+          obj.visible = false;
+        } else if (obj.userData.isOutline) {
+          if (passMode === 'depth' || passMode === 'normal') {
+            hidden.push({ obj, vis: obj.visible });
+            obj.visible = false;
+          } else if (
+            passMode === 'lineart' &&
+            obj instanceof THREE.Mesh &&
+            obj.material instanceof THREE.ShaderMaterial &&
+            obj.material.uniforms.uOutlineColor
+          ) {
+            outlineSaves.push({ mat: obj.material, col: (obj.material.uniforms.uOutlineColor.value as THREE.Color).clone() });
+            (obj.material.uniforms.uOutlineColor.value as THREE.Color).set('#111111');
+          }
+        }
+      });
+
+      if (passMode === 'depth') {
+        const m = rig.getBoundingMetrics();
+        const camDist = camera.position.distanceTo(new THREE.Vector3(0, m.centerY, 0));
+        tempMat = createLinearDepthMaterial(Math.max(0.1, camDist - 0.55), camDist + 0.55);
+        scene.background = new THREE.Color('#000000');
+        scene.overrideMaterial = tempMat;
+      } else if (passMode === 'normal') {
+        tempMat = new THREE.MeshNormalMaterial();
+        scene.background = new THREE.Color('#8080ff');
+        scene.overrideMaterial = tempMat;
+      } else if (passMode === 'lineart') {
+        tempMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+        scene.background = new THREE.Color('#ffffff');
+        scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && !obj.userData.isOutline && !obj.userData.isStageHelper) {
+            savedMats.push({ mesh: obj, mat: obj.material });
+            obj.material = tempMat!;
+          }
+        });
+      }
+    } else {
+      scene.background = new THREE.Color(gradeHex('#121521', art.render));
+    }
+
+    renderer.render(scene, camera);
+
+    if (tempMat) tempMat.dispose();
+    scene.overrideMaterial = prevOverride;
+    scene.background = prevBg;
+    for (const s of savedMats) s.mesh.material = s.mat;
+    for (const h of hidden) h.obj.visible = h.vis;
+    for (const o of outlineSaves) (o.mat.uniforms.uOutlineColor!.value as THREE.Color).copy(o.col);
+  }
+
+  function initWebGL() {
+    if (!canvasEl || renderer) return;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas: canvasEl,
+        antialias: true,
+        alpha: false,
+        preserveDrawingBuffer: true,
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color('#121521');
+      camera = new THREE.PerspectiveCamera(34, 1, 0.05, 30);
+
+      // Subtle fill lighting for imported standard/MToon VRM files
+      const hemi = new THREE.HemisphereLight('#fff8ed', '#3a4258', 1.15);
+      const key = new THREE.DirectionalLight('#fff5e6', 1.35);
+      key.position.set(-1.5, 2.2, 2.5);
+      scene.add(hemi, key);
+
+      startMs = performance.now();
+      prevMs = startMs;
+      void rebuildRig();
+      rafId = requestAnimationFrame(renderFrame);
+    } catch {
+      webglFailed = true;
+    }
+  }
+
+  onMount(() => {
+    initWebGL();
+  });
+
+  onDestroy(() => {
+    disposed = true;
+    cancelAnimationFrame(rafId);
+    if (rig) {
+      rig.dispose();
+      rig = null;
+    }
+    renderer?.dispose();
+    renderer = null;
+    scene = null;
+    camera = null;
+  });
+
+  // Rebuild geometry/textures smoothly whenever palette, style, or imported VRM changes
+  $effect(() => {
+    palette;
+    art.id;
+    importedBuffer;
+    rendererKind;
+    if (!is2DActive) {
+      untrack(() => {
+        void rebuildRig();
+      });
+    }
+  });
+
+  // Update skeleton pose without rebuilding meshes
+  $effect(() => {
+    const p = pose;
+    if (rig && !is2DActive) {
+      rig.applyPose(p);
+    }
+  });
+
+  function onPointerDown(e: PointerEvent) {
+    dragging = true;
+    autoSpin = false;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    yawDeg = (yawDeg + dx * 0.65 + 360) % 360;
+    pitchDeg = Math.max(-24, Math.min(32, pitchDeg + dy * 0.35));
+  }
+
+  function onPointerUp() {
+    dragging = false;
+  }
+
+  function onWheel(e: WheelEvent) {
+    e.preventDefault();
+    zoom = Math.max(0.65, Math.min(2.2, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+  }
+
+  async function handleImportVrm(e: Event) {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      importedBuffer = await file.arrayBuffer();
+      importedName = file.name;
+      exportStatus = `Loaded ${file.name}`;
+    } catch {
+      exportStatus = 'Could not read VRM/GLB file';
+    }
+  }
+
+  async function doExportGlb() {
+    if (!rig || exportBusy) return;
+    exportBusy = 'glb';
+    try {
+      const blob = await exportRigToGlbBlob(rig.root);
+      const slug = (playerLabel || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      triggerDownload(blob, `${slug}-lifesim.glb`);
+      exportStatus = 'Exported .glb mesh';
+    } finally {
+      exportBusy = null;
+    }
+  }
+
+  async function doExportAiKit() {
+    if (!renderer || !scene || !camera || !rig || exportBusy) return;
+    exportBusy = 'kit';
+    try {
+      const blob = await exportAiTrainingKitZip({
+        renderer,
+        scene,
+        camera,
+        rig,
+        name: playerLabel,
+        spec: visualSpec,
+        pal: palette,
+      });
+      const slug = (playerLabel || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      triggerDownload(blob, `${slug}-ai-training-kit.zip`);
+      exportStatus = 'Downloaded 8-angle + multi-pass LoRA kit ZIP';
+    } finally {
+      exportBusy = null;
+    }
+  }
+
+  async function doExportVideoSeq() {
+    if (!renderer || !scene || !camera || !rig || exportBusy) return;
+    exportBusy = 'seq';
+    try {
+      const blob = await exportAiVideoSequenceZip({
+        renderer,
+        scene,
+        camera,
+        rig,
+        name: playerLabel,
+        frames: 24,
+      });
+      const slug = (playerLabel || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      triggerDownload(blob, `${slug}-ai-video-sequence.zip`);
+      exportStatus = 'Downloaded 24-frame Color/Depth/OpenPose ZIP';
+    } finally {
+      exportBusy = null;
+    }
+  }
+</script>
+
+{#if is2DActive}
+  <div class="rig3d-fallback-wrap">
+    <PoseRigCanvas {palette} {pose} prop="none" studioMode={true} {cameraMode} accent="var(--warn)" theater={true} {playerLabel} />
+    {#if !webglFailed}
+      <div class="rig3d-bar">
+        <button type="button" class="mini-pill on" onclick={() => (rendererKind = '3d')}>Switch to Interactive 3D</button>
+      </div>
+    {/if}
+  </div>
+{:else}
+  <div
+    class="rig3d-stage"
+    class:compact
+    data-rig-actor="player"
+    data-rig-hair={`${palette.hairStyle ?? 'short'}:${palette.hair}`}
+    data-rig-top={`${palette.topStyle ?? 'tee'}:${palette.top}`}
+    data-rig-bottom={`${palette.bottomStyle ?? 'jeans'}:${palette.bottom}`}
+    data-rig-chest={palette.chestStyle ?? 'flat'}
+    data-rig-style={art.id}
+    data-rig-renderer={importedName ? '3d-vrm' : '3d-procedural'}
+    data-rig-pass={passMode}
+  >
+    <div
+      class="rig3d-viewport"
+      role="region"
+      aria-label="Interactive 360 degree 3D character viewer — drag to rotate"
+      onpointerdown={onPointerDown}
+      onpointermove={onPointerMove}
+      onpointerup={onPointerUp}
+      onpointercancel={onPointerUp}
+      onwheel={onWheel}
+    >
+      <canvas bind:this={canvasEl} class="rig3d-canvas" class:hidden={passMode === 'openpose'}></canvas>
+      <canvas bind:this={openPoseCanvasEl} class="rig3d-canvas" class:hidden={passMode !== 'openpose'}></canvas>
+      <div class="rig3d-hud-top">
+        <span class="hud-badge">{importedName ? `VRM: ${importedName}` : art.label} · {Math.round((yawDeg + 360) % 360)}°</span>
+        <button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>
+      </div>
+      {#if !compact}
+        <div class="rig3d-hud-hint">Drag to spin 360° · Scroll to zoom</div>
+      {/if}
+    </div>
+
+    {#if !compact}
+      <div class="rig3d-controls">
+        <div class="rig3d-bar" role="group" aria-label="3D orbit angle">
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={Math.abs(((yawDeg + 540) % 360) - 180) < 12 && !autoSpin}
+            onclick={() => {
+              autoSpin = false;
+              yawDeg = 0;
+              pitchDeg = 4;
+            }}
+          >
+            Front
+          </button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={Math.abs(((yawDeg + 568) % 360) - 180) < 15 && !autoSpin}
+            onclick={() => {
+              autoSpin = false;
+              yawDeg = -28;
+              pitchDeg = 4;
+            }}
+          >
+            3/4
+          </button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={Math.abs(yawDeg - 90) < 12 && !autoSpin}
+            onclick={() => {
+              autoSpin = false;
+              yawDeg = 90;
+              pitchDeg = 4;
+            }}
+          >
+            Side
+          </button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={Math.abs(yawDeg - 180) < 12 && !autoSpin}
+            onclick={() => {
+              autoSpin = false;
+              yawDeg = 180;
+              pitchDeg = 4;
+            }}
+          >
+            Back
+          </button>
+          <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
+        </div>
+
+        <div class="rig3d-bar" role="group" aria-label="Multi-pass AI view">
+          <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
+          <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
+          <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
+          <button type="button" class="mini-pill" class:on={passMode === 'openpose'} onclick={() => (passMode = 'openpose')}>OpenPose</button>
+          <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
+        </div>
+
+        <div class="rig3d-bar" role="group" aria-label="Universal VRM and AI export tools">
+          <input bind:this={fileInputEl} type="file" accept=".vrm,.glb" class="sr-file" onchange={handleImportVrm} />
+          <button type="button" class="mini-pill" onclick={() => fileInputEl?.click()}>Import .VRM</button>
+          {#if importedBuffer}
+            <button
+              type="button"
+              class="mini-pill"
+              onclick={() => {
+                importedBuffer = null;
+                importedName = null;
+              }}
+            >
+              Built-in 3D
+            </button>
+          {/if}
+          <button type="button" class="mini-pill" disabled={exportBusy !== null} onclick={doExportGlb}>Export .GLB</button>
+          <button type="button" class="mini-pill accent" disabled={exportBusy !== null} onclick={doExportAiKit}>
+            {exportBusy === 'kit' ? 'Packing…' : 'AI Kit ZIP'}
+          </button>
+          <button type="button" class="mini-pill accent" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
+            {exportBusy === 'seq' ? 'Capturing…' : 'Video Seq'}
+          </button>
+        </div>
+        {#if exportStatus}
+          <div class="rig3d-status">{exportStatus}</div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .rig3d-fallback-wrap {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .rig3d-stage {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.38rem;
+  }
+  .rig3d-viewport {
+    position: relative;
+    width: 100%;
+    height: 17.5rem;
+    border-radius: var(--r-md, 10px);
+    overflow: hidden;
+    background: #121521;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+  .rig3d-stage.compact .rig3d-viewport {
+    height: 4.5rem;
+  }
+  .rig3d-viewport:active {
+    cursor: grabbing;
+  }
+  .rig3d-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .rig3d-canvas.hidden {
+    display: none;
+  }
+  .rig3d-hud-top {
+    position: absolute;
+    top: 0.4rem;
+    left: 0.45rem;
+    right: 0.45rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    pointer-events: none;
+  }
+  .hud-badge {
+    background: rgba(11, 13, 20, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    padding: 0.14rem 0.5rem;
+    font-size: 0.68rem;
+    color: #e5e7eb;
+    max-width: 75%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hud-btn {
+    pointer-events: auto;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(15, 19, 30, 0.86);
+    color: #f3efe6;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 0.66rem;
+    font-weight: 700;
+    padding: 0.15rem 0.45rem;
+    cursor: pointer;
+  }
+  .rig3d-hud-hint {
+    position: absolute;
+    bottom: 0.32rem;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.64rem;
+    color: rgba(226, 232, 240, 0.68);
+    background: rgba(11, 13, 20, 0.52);
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .rig3d-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .rig3d-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.22rem;
+  }
+  .mini-pill {
+    flex: 1 1 auto;
+    min-height: 1.7rem;
+    padding: 0.14rem 0.36rem;
+    border-radius: var(--r-sm, 6px);
+    border: 1px solid var(--line, #2a3144);
+    background: var(--raised, #191e2b);
+    color: var(--muted, #9aa4b8);
+    font: inherit;
+    font-size: 0.67rem;
+    font-weight: 650;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .mini-pill.on {
+    border-color: var(--sodium, #f5b942);
+    background: var(--sodium-dim, rgba(245, 185, 66, 0.15));
+    color: var(--paper, #f3efe6);
+  }
+  .mini-pill.accent {
+    border-color: rgba(245, 185, 66, 0.45);
+    color: #fbbf24;
+  }
+  .mini-pill:disabled {
+    opacity: 0.55;
+    cursor: progress;
+  }
+  .rig3d-status {
+    font-size: 0.66rem;
+    color: var(--muted, #9aa4b8);
+    text-align: center;
+  }
+  .sr-file {
+    display: none;
+  }
+  @media (max-width: 820px) {
+    .rig3d-viewport {
+      height: 11.5rem;
+    }
+    .rig3d-stage.compact .rig3d-viewport {
+      height: 4.5rem;
+    }
+    .rig3d-bar {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .rig3d-bar::-webkit-scrollbar {
+      display: none;
+    }
+    .mini-pill {
+      flex: 0 0 auto;
+    }
+  }
+</style>

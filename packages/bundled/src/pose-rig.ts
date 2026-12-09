@@ -5,8 +5,18 @@
 
 import { ADULT_AGE, type Game, type Id } from '@lifesim/engine';
 import { isAdultHooksAllowed } from './edition';
-import { chronicHealthReport, identityAnatomyOf, mindStateOf, placeVenueKind } from '@lifesim/mod-core-life';
+import {
+  bodyConditioningOf,
+  chronicHealthReport,
+  identityAnatomyOf,
+  mindStateOf,
+  physiqueStateOf,
+  placeVenueKind,
+  type BodyConditioningMap,
+  type PhysiqueState,
+} from '@lifesim/mod-core-life';
 import { clampPct, resolveVisualPalette, visualSpecFromCharacter, type CharacterVisualSpec } from './procedural-art';
+import { resolvePhysique, type ResolvedPhysique, type RigViewAngle, type TrainingPreviewFocus } from './character-model/physique-engine';
 
 export interface Vec2 {
   x: number; // normalized 0..1
@@ -74,6 +84,7 @@ export type RigLayerHook = {
     context?: RigContext;
     actorAge?: number;
     customAnatomy?: Record<string, string | boolean | number>;
+    viewAngle?: RigViewAngle;
   }): RigBodyLayer[];
 };
 
@@ -139,6 +150,27 @@ export interface RigPalette {
   bandage?: boolean;
   sweat?: boolean;
   flowAura?: boolean;
+  /** v2 Modular Face / Hair / Body Composition / 14-Zone Physiology */
+  age?: number;
+  viewAngle?: RigViewAngle;
+  physique?: ResolvedPhysique;
+  faceShape?: string;
+  eyeShape?: string;
+  eyeSizePct?: number;
+  jawWidthScale?: number;
+  chinLengthScale?: number;
+  browShape?: string;
+  noseStyle?: string;
+  lipFullness?: string;
+  hairBangs?: string;
+  hairBack?: string;
+  hairTexture?: string;
+  skinUndertone?: string;
+  beautyMark?: string;
+  scarStyle?: string;
+  makeupStyle?: string;
+  bodyFatPct?: number;
+  muscleTonePct?: number;
 }
 
 /** Standard OpenPose 18-keypoint limb connections with canonical ControlNet RGB colors. */
@@ -316,6 +348,22 @@ export const BUILTIN_POSES = {
     lHip: { x: 0.54, y: 0.45 },
     lKnee: { x: 0.56, y: 0.61 },
     lAnkle: { x: 0.53, y: 0.76 },
+  }),
+  'studio-stand': makePose({
+    nose: { x: 0.504, y: 0.148 },
+    neck: { x: 0.5, y: 0.22 },
+    rShoulder: { x: 0.428, y: 0.246 },
+    rElbow: { x: 0.378, y: 0.398 },
+    rWrist: { x: 0.365, y: 0.535 },
+    lShoulder: { x: 0.572, y: 0.252 },
+    lElbow: { x: 0.622, y: 0.402 },
+    lWrist: { x: 0.635, y: 0.538 },
+    rHip: { x: 0.458, y: 0.505 },
+    rKnee: { x: 0.445, y: 0.715 },
+    rAnkle: { x: 0.442, y: 0.92 },
+    lHip: { x: 0.542, y: 0.512 },
+    lKnee: { x: 0.558, y: 0.72 },
+    lAnkle: { x: 0.564, y: 0.92 },
   }),
   'squat-stand': makePose({
     nose: { x: 0.5, y: 0.19 },
@@ -961,6 +1009,11 @@ export function rigPaletteFromVisualSpec(
     sweat?: boolean;
     flowAura?: boolean;
     game?: Game | null;
+    conditioning?: BodyConditioningMap | null;
+    physiqueState?: Pick<PhysiqueState, 'bodyFatPct' | 'locked'> | null;
+    viewAngle?: RigViewAngle;
+    trainingPreviewLevel?: number;
+    trainingPreviewFocus?: TrainingPreviewFocus;
   } = {},
 ): RigPalette {
   const base = visualSpecFromCharacter({
@@ -1013,6 +1066,20 @@ export function rigPaletteFromVisualSpec(
   const dressState = requestedDress === 'uncensored' && !allowAdult ? 'basewear' : requestedDress;
   const glassesStyle = spec.glasses || 'none';
   const context = opts.context ?? 'casual';
+  const viewAngle: RigViewAngle = opts.viewAngle ?? 'three-quarter';
+  const conditioning = opts.conditioning ?? (opts.game && opts.actorId ? bodyConditioningOf(opts.game, opts.actorId) : null);
+  const physState =
+    opts.physiqueState ?? (opts.game && opts.actorId ? physiqueStateOf(opts.game, opts.actorId, Number(spec.bodyFatPct ?? 22)) : null);
+  const physique = resolvePhysique({
+    spec,
+    conditioning,
+    physiqueState: physState,
+    bodyFrame: opts.bodyFrame,
+    strengthSkill: opts.strengthSkill,
+    age: rawAge ?? 26,
+    trainingPreviewLevel: opts.trainingPreviewLevel,
+    trainingPreviewFocus: opts.trainingPreviewFocus,
+  });
 
   const actorBase = {
     skin: pal.skin,
@@ -1053,6 +1120,26 @@ export function rigPaletteFromVisualSpec(
     bandage: !!opts.bandage,
     sweat: !!opts.sweat,
     flowAura: !!opts.flowAura,
+    age: rawAge ?? 26,
+    viewAngle,
+    physique,
+    faceShape: spec.faceShape,
+    eyeShape: spec.eyeShape,
+    eyeSizePct: Number(clampPct(spec.eyeSizePct, 85, 118)),
+    jawWidthScale: toScale(spec.jawWidthPct, 0.8, 1.2, 1),
+    chinLengthScale: toScale(spec.chinLengthPct, 0.8, 1.2, 1),
+    browShape: spec.browShape,
+    noseStyle: spec.noseStyle,
+    lipFullness: spec.lipFullness,
+    hairBangs: spec.hairBangs,
+    hairBack: spec.hairBack,
+    hairTexture: spec.hairTexture,
+    skinUndertone: spec.skinUndertone,
+    beautyMark: spec.beautyMark,
+    scarStyle: spec.scarStyle,
+    makeupStyle: spec.makeupStyle,
+    bodyFatPct: physique.bodyFatPct,
+    muscleTonePct: Number(spec.muscleTonePct ?? 32),
   };
 
   const activeHooks = rigBodyLayerHooksOf({ includeAdult: allowAdult });
@@ -1066,6 +1153,7 @@ export function rigPaletteFromVisualSpec(
           context,
           actorAge: rawAge,
           customAnatomy: opts.customAnatomy,
+          viewAngle,
         }),
       )
     : undefined;
@@ -1241,6 +1329,8 @@ export function characterRigPaletteOf(
     sweat,
     flowAura,
     game,
+    conditioning: game && c ? bodyConditioningOf(game, c.id) : null,
+    physiqueState: game && c ? physiqueStateOf(game, c.id, Number(spec.bodyFatPct ?? 22)) : null,
   });
 }
 

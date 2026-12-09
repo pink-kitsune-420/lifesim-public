@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, openView, test } from './fixtures';
 
 test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-tier Cutscene Player work on desktop & mobile', async ({ page }) => {
@@ -65,6 +66,12 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   // Step 3: Face, Hair & Outfit studio updates persistent PoseRigCanvas live
   await wiz.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
   await wiz.getByRole('button', { name: 'Full Body' }).click();
+  const face = wiz.getByRole('region', { name: 'Head and face' });
+  await face.getByRole('button', { name: 'Square Jaw' }).click();
+  await face.getByRole('slider', { name: 'Jaw width' }).fill('112');
+  await face.getByRole('slider', { name: 'Chin length' }).fill('90');
+  await face.getByRole('slider', { name: 'Eye size' }).fill('91');
+  await face.getByLabel('Nose profile').selectOption('aquiline');
   await wiz.getByLabel('Hair style').selectOption('long');
   await wiz.getByLabel('Top style').selectOption('hoodie');
   await wiz.getByLabel('Bottom style').selectOption('shorts');
@@ -128,9 +135,21 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await meHub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
   const lookModal = page.getByRole('dialog', { name: 'Body & Outfit Studio' });
   await expect(lookModal).toBeVisible();
+  const savedFace = lookModal.getByRole('region', { name: 'Head and face' });
+  await expect(savedFace.getByRole('button', { name: 'Square Jaw' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(savedFace.getByRole('slider', { name: 'Jaw width' })).toHaveValue('112');
+  await expect(savedFace.getByRole('slider', { name: 'Chin length' })).toHaveValue('90');
+  await expect(savedFace.getByRole('slider', { name: 'Eye size' })).toHaveValue('91');
+  await expect(savedFace.getByLabel('Nose profile')).toHaveValue('aquiline');
+  await savedFace.getByRole('button', { name: 'Heart', exact: true }).click();
   await lookModal.getByLabel('Top style').selectOption('jacket');
   await expect(lookModal.locator('[data-rig-actor="player"]')).toHaveAttribute('data-rig-top', /^jacket:/);
   await lookModal.getByRole('button', { name: 'Save Look' }).click();
+  await expect(lookModal).toHaveCount(0);
+  await meHub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
+  await expect(savedFace.getByRole('button', { name: 'Heart', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(savedFace.getByRole('slider', { name: 'Chin length' })).toHaveValue('90');
+  await lookModal.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(lookModal).toHaveCount(0);
   await meHub
     .locator('button', { hasText: /Back to the world|World/ })
@@ -148,4 +167,35 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await expect(cs).toContainText('Beat 2 /');
   await cs.getByRole('button', { name: 'Close' }).click();
   await expect(cs).toHaveCount(0);
+});
+
+test('3D hairstyle presets change the exported silhouette and keep the face and jacket textures', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Character Wizard' }).click();
+  const wizard = page.getByRole('dialog', { name: 'Character Wizard' });
+  await wizard.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
+  await wizard.getByLabel('Top style').selectOption('jacket');
+  const exportButton = wizard.getByRole('button', { name: 'Export .GLB' });
+  test.skip(!(await exportButton.isVisible()), 'The character studio is using the 2D fallback.');
+  async function exportCut(hair: string) {
+    await wizard.getByLabel('Hair style').selectOption(hair);
+    const downloadEvent = page.waitForEvent('download');
+    await exportButton.click();
+    const download = await downloadEvent;
+    const bytes = await readFile((await download.path())!);
+    expect(bytes.toString('ascii', 0, 4)).toBe('glTF');
+    const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+    function surface(name: string) {
+      const node = gltf.nodes.find((n: { name?: string }) => n.name === name);
+      return gltf.meshes[node.mesh].primitives[0];
+    }
+    for (const name of ['hair_cap', 'head_skin', 'torso_clothing']) {
+      const material = gltf.materials[surface(name).material];
+      const texture = gltf.textures[material.pbrMetallicRoughness.baseColorTexture.index];
+      expect(gltf.images[texture.source].bufferView).toEqual(expect.any(Number));
+    }
+    return gltf.accessors[surface('hair_cap').attributes.POSITION].min[1] as number;
+  }
+  const cropped = await exportCut('short');
+  expect(await exportCut('long')).toBeLessThan(cropped - 0.25);
 });

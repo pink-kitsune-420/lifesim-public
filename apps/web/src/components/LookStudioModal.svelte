@@ -11,6 +11,7 @@
     isAdultHooksAllowed,
     onEditionChange,
     rigPaletteFromVisualSpec,
+    resolveModularHair,
     setIdentityAnatomy,
     setPlayerVisualLook,
     visualSpecFromCharacter,
@@ -23,7 +24,8 @@
   import { session } from '../lib/session.svelte';
   import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import HeadFaceControls from './HeadFaceControls.svelte';
+  import StudioStage3D from './StudioStage3D.svelte';
 
   let { onClose }: { onClose: () => void } = $props();
 
@@ -111,10 +113,12 @@
     const chest = pick(CHARACTER_BODY_OPTIONS.chestStyle);
     setPreset(preset.id);
     setChest(chest.id);
+    const hairStyle = pick(CHARACTER_VISUAL_OPTIONS.hairStyle).id;
     visualLook = {
       ...visualLook,
       skin: pick(CHARACTER_VISUAL_OPTIONS.skin).id,
-      hairStyle: pick(CHARACTER_VISUAL_OPTIONS.hairStyle).id,
+      hairStyle,
+      ...resolveModularHair({ hairStyle }),
       hairColor: pick(CHARACTER_VISUAL_OPTIONS.hairColor).id,
       outfitColor: pick(CHARACTER_VISUAL_OPTIONS.outfitColor).id,
       topStyle: pick(CHARACTER_BODY_OPTIONS.topStyle).id,
@@ -162,15 +166,12 @@
 
     <div class="look-shell">
       <aside class="look-stage">
-        <PoseRigCanvas
+        <StudioStage3D
           palette={liveRigPalette}
           pose={BUILTIN_POSES[previewPose]}
-          prop="none"
-          studioMode={true}
           cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
-          accent="#f5b942"
-          theater={true}
           playerLabel={snapshot.name}
+          visualSpec={visualLook}
         />
         <div class="seg-row" role="group" aria-label="Studio camera">
           <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
@@ -249,7 +250,16 @@
         </section>
 
         <section class="block">
-          <h3>Face, Hair &amp; Style</h3>
+          <HeadFaceControls
+            look={visualLook}
+            onChange={(look) => {
+              visualLook = look;
+              previewView = 'portrait';
+            }}
+          />
+        </section>
+        <section class="block">
+          <h3>Hair, skin &amp; accessories</h3>
           <div class="row-grid">
             <label>
               <span>Skin tone</span>
@@ -259,7 +269,11 @@
             </label>
             <label>
               <span>Hair style</span>
-              <select value={visualLook.hairStyle} onchange={(e) => (visualLook = { ...visualLook, hairStyle: e.currentTarget.value })}>
+              <select
+                value={visualLook.hairStyle}
+                onchange={(e) =>
+                  (visualLook = { ...visualLook, hairStyle: e.currentTarget.value, ...resolveModularHair({ hairStyle: e.currentTarget.value }) })}
+              >
                 {#each CHARACTER_VISUAL_OPTIONS.hairStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
               </select>
             </label>

@@ -89,6 +89,7 @@ release-out/
 
 # TypeScript incremental build info
 *.tsbuildinfo
+.cache/
 
 # Secrets and machine-local settings, never committed
 .env

@@ -1,0 +1,391 @@
+import * as THREE from 'three';
+import type { CharacterVisualSpec, RigPalette } from '@lifesim/bundled';
+import { createLinearDepthMaterial } from './anime-toon-material';
+import type { HumanoidJointKey, JointWorldMap, RenderPassMode, Rig3DCameraPreset, Rig3DInstance } from './rig3d-types';
+import { createZipBlob, type ZipInputFile } from './zip-store';
+
+export interface ScreenJoint2D {
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+const COCO_CONNECTIONS: [HumanoidJointKey, HumanoidJointKey, string][] = [
+  ['neck', 'rShoulder', '#ff5500'],
+  ['neck', 'lShoulder', '#ffaa00'],
+  ['rShoulder', 'rElbow', '#aaff00'],
+  ['rElbow', 'rWrist', '#55ff00'],
+  ['lShoulder', 'lElbow', '#00ff55'],
+  ['lElbow', 'lWrist', '#00ffaa'],
+  ['neck', 'rHip', '#00aaff'],
+  ['rHip', 'rKnee', '#0055ff'],
+  ['rKnee', 'rAnkle', '#0000ff'],
+  ['neck', 'lHip', '#5500ff'],
+  ['lHip', 'lKnee', '#aa00ff'],
+  ['lKnee', 'lAnkle', '#ff00aa'],
+  ['neck', 'nose', '#ff0055'],
+  ['nose', 'rEye', '#ff00ff'],
+  ['nose', 'lEye', '#aa00ff'],
+  ['rEye', 'rEar', '#ff55ff'],
+  ['lEye', 'lEar', '#aa55ff'],
+];
+
+const JOINT_COLORS: Partial<Record<HumanoidJointKey, string>> = {
+  nose: '#ff0000',
+  neck: '#ff5500',
+  rShoulder: '#ffaa00',
+  rElbow: '#ffff00',
+  rWrist: '#aaff00',
+  lShoulder: '#55ff00',
+  lElbow: '#00ff00',
+  lWrist: '#00ff55',
+  rHip: '#00ffaa',
+  rKnee: '#00ffff',
+  rAnkle: '#00aaff',
+  lHip: '#0055ff',
+  lKnee: '#0000ff',
+  lAnkle: '#5500ff',
+  rEye: '#aa00ff',
+  lEye: '#ff00ff',
+  rEar: '#ff00aa',
+  lEar: '#ff0055',
+};
+
+/** Project 3D world-space joint positions onto 2D image coordinates through the active camera. */
+export function projectJointsToScreen2D(
+  joints: JointWorldMap,
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+): Partial<Record<HumanoidJointKey, ScreenJoint2D>> {
+  camera.updateMatrixWorld();
+  const out: Partial<Record<HumanoidJointKey, ScreenJoint2D>> = {};
+  const v = new THREE.Vector3();
+
+  for (const [k, worldPt] of Object.entries(joints) as [HumanoidJointKey, THREE.Vector3 | undefined][]) {
+    if (!worldPt) continue;
+    v.copy(worldPt).project(camera);
+    const sx = (v.x * 0.5 + 0.5) * width;
+    const sy = (-v.y * 0.5 + 0.5) * height;
+    const visible = v.z >= -1 && v.z <= 1 && sx >= -20 && sx <= width + 20 && sy >= -20 && sy <= height + 20;
+    out[k] = { x: sx, y: sy, visible };
+  }
+  return out;
+}
+
+/** Paint standard ControlNet OpenPose skeleton onto any 2D canvas from projected screen joints. */
+export function drawOpenPose2D(
+  ctx: CanvasRenderingContext2D,
+  joints2D: Partial<Record<HumanoidJointKey, ScreenJoint2D>>,
+  width: number,
+  height: number,
+  clearBlack = true,
+): void {
+  if (clearBlack) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, width, height);
+  }
+  const scale = Math.max(1, Math.min(width, height) / 512);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(2.5, 4.2 * scale);
+
+  for (const [a, b, col] of COCO_CONNECTIONS) {
+    const pa = joints2D[a];
+    const pb = joints2D[b];
+    if (!pa?.visible || !pb?.visible) continue;
+    ctx.strokeStyle = col;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(pa.x, pa.y);
+    ctx.lineTo(pb.x, pb.y);
+    ctx.stroke();
+  }
+
+  for (const [k, pt] of Object.entries(joints2D) as [HumanoidJointKey, ScreenJoint2D | undefined][]) {
+    if (!pt?.visible) continue;
+    ctx.fillStyle = JOINT_COLORS[k] ?? '#ffffff';
+    ctx.globalAlpha = 0.96;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, Math.max(2.8, 4.5 * scale), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Position camera for one of the standard framing presets at a given azimuth/elevation orbit angle. */
+export function positionCameraForRig(
+  camera: THREE.PerspectiveCamera,
+  rig: Rig3DInstance,
+  preset: Rig3DCameraPreset,
+  yawRad: number,
+  pitchRad = 0.06,
+  zoomFactor = 1,
+): THREE.Vector3 {
+  const m = rig.getBoundingMetrics();
+  // Give the studio a common full-body frame so stature changes are visible.
+  const frameHeight = rig.kind === 'procedural' ? m.height / rig.root.scale.y : m.height;
+  let targetY = m.minY + frameHeight * (rig.kind === 'procedural' ? 0.56 : 0.51);
+  let dist = (frameHeight * (rig.kind === 'procedural' ? 2.32 : 2.18)) / zoomFactor;
+
+  if (preset === 'bust') {
+    targetY = m.maxY - m.height * (rig.kind === 'procedural' ? 0.108 : 0.15);
+    dist = (m.height * (rig.kind === 'procedural' ? 0.47 : 0.62)) / zoomFactor;
+  } else if (preset === 'upper') {
+    targetY = m.minY + m.height * 0.68;
+    dist = (m.height * 1.18) / zoomFactor;
+  } else if (preset === 'lower') {
+    targetY = m.minY + m.height * 0.28;
+    dist = (m.height * 1.18) / zoomFactor;
+  }
+
+  const target = new THREE.Vector3(0, targetY, 0);
+  const cosP = Math.cos(pitchRad);
+  const camX = Math.sin(yawRad) * cosP * dist;
+  const camY = targetY + Math.sin(pitchRad) * dist;
+  const camZ = Math.cos(yawRad) * cosP * dist;
+  camera.position.set(camX, camY, camZ);
+  camera.lookAt(target);
+  camera.updateMatrixWorld();
+  return target;
+}
+
+/** Render one requested AI pass (`color | depth | normal | openpose | lineart`) onto an offscreen canvas and return PNG bytes. */
+export async function renderPassToPngBytes(opts: {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  rig: Rig3DInstance;
+  pass: RenderPassMode;
+  width: number;
+  height: number;
+}): Promise<Uint8Array> {
+  const { renderer, scene, camera, rig, pass, width, height } = opts;
+
+  const prevSize = new THREE.Vector2();
+  renderer.getSize(prevSize);
+  const prevRatio = renderer.getPixelRatio();
+  const prevAspect = camera.aspect;
+  const prevBg = scene.background;
+  const prevOverride = scene.overrideMaterial;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = width;
+  outCanvas.height = height;
+  const outCtx = outCanvas.getContext('2d')!;
+
+  if (pass === 'openpose') {
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    const joints = projectJointsToScreen2D(rig.getJointWorldPositions(), camera, width, height);
+    drawOpenPose2D(outCtx, joints, width, height, true);
+    camera.aspect = prevAspect;
+    camera.updateProjectionMatrix();
+    return canvasToPngBytes(outCanvas);
+  }
+
+  const hiddenHelpers: { obj: THREE.Object3D; vis: boolean }[] = [];
+  const outlineRestores: { mat: THREE.ShaderMaterial; color: THREE.Color }[] = [];
+
+  scene.traverse((obj) => {
+    if (obj.userData.isStageHelper) {
+      hiddenHelpers.push({ obj, vis: obj.visible });
+      obj.visible = false;
+    } else if (obj.userData.isOutline) {
+      if (pass === 'depth' || pass === 'normal') {
+        hiddenHelpers.push({ obj, vis: obj.visible });
+        obj.visible = false;
+      } else if (
+        pass === 'lineart' &&
+        obj instanceof THREE.Mesh &&
+        obj.material instanceof THREE.ShaderMaterial &&
+        obj.material.uniforms.uOutlineColor
+      ) {
+        outlineRestores.push({ mat: obj.material, color: (obj.material.uniforms.uOutlineColor.value as THREE.Color).clone() });
+        (obj.material.uniforms.uOutlineColor.value as THREE.Color).set('#111111');
+      }
+    }
+  });
+
+  let tempMat: THREE.Material | null = null;
+  try {
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+
+    if (pass === 'depth') {
+      const m = rig.getBoundingMetrics();
+      const camDist = camera.position.distanceTo(new THREE.Vector3(0, m.centerY, 0));
+      tempMat = createLinearDepthMaterial(Math.max(0.1, camDist - 0.55), camDist + 0.55);
+      scene.background = new THREE.Color('#000000');
+      scene.overrideMaterial = tempMat;
+    } else if (pass === 'normal') {
+      tempMat = new THREE.MeshNormalMaterial();
+      scene.background = new THREE.Color('#8080ff');
+      scene.overrideMaterial = tempMat;
+    } else if (pass === 'lineart') {
+      // Matte white interiors + black outlines
+      tempMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+      scene.background = new THREE.Color('#ffffff');
+      // Only override non-outline meshes
+      const meshMatSaves: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && !obj.userData.isOutline && !obj.userData.isStageHelper) {
+          meshMatSaves.push({ mesh: obj, mat: obj.material });
+          obj.material = tempMat!;
+        }
+      });
+      renderer.render(scene, camera);
+      for (const s of meshMatSaves) s.mesh.material = s.mat;
+      outCtx.drawImage(renderer.domElement, 0, 0, width, height);
+      return await canvasToPngBytes(outCanvas);
+    }
+
+    renderer.render(scene, camera);
+    outCtx.drawImage(renderer.domElement, 0, 0, width, height);
+    return await canvasToPngBytes(outCanvas);
+  } finally {
+    tempMat?.dispose();
+    scene.overrideMaterial = prevOverride;
+    scene.background = prevBg;
+    for (const h of hiddenHelpers) h.obj.visible = h.vis;
+    for (const r of outlineRestores) (r.mat.uniforms.uOutlineColor!.value as THREE.Color).copy(r.color);
+    renderer.setPixelRatio(prevRatio);
+    renderer.setSize(prevSize.x, prevSize.y, false);
+    camera.aspect = prevAspect;
+    camera.updateProjectionMatrix();
+  }
+}
+
+async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('Failed to encode canvas PNG.');
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+/**
+ * 1-click LoRA / IP-Adapter AI Training Kit ZIP exporter:
+ * Renders 8-angle turnaround (color + depth + openpose + lineart) + bust close-up + captions & visual-spec.json.
+ */
+export async function exportAiTrainingKitZip(opts: {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  rig: Rig3DInstance;
+  name: string;
+  spec: Partial<CharacterVisualSpec>;
+  pal: RigPalette;
+  width?: number;
+  height?: number;
+}): Promise<Blob> {
+  const { renderer, scene, camera, rig, name, spec, pal, width = 512, height = 768 } = opts;
+  const files: ZipInputFile[] = [];
+  const angles = [0, 45, 90, 135, 180, 225, 270, 315];
+  const captionBase = `${name || 'character'}, semi-realistic 2d anime style, ${pal.hairStyle ?? 'short'} hair (${spec.hairColor ?? pal.hair}), eye color ${spec.eyeColor ?? pal.eyeColor ?? 'brown'}, ${spec.bodyPreset ?? 'balanced'} build, ${spec.topStyle ?? 'tee'}, ${spec.bottomStyle ?? 'jeans'}`;
+
+  for (const deg of angles) {
+    const yaw = (deg * Math.PI) / 180;
+    positionCameraForRig(camera, rig, 'full', yaw, 0.08, 1);
+    const label = String(deg).padStart(3, '0');
+    const viewDesc = deg === 0 ? 'front view' : deg === 180 ? 'back view' : deg === 90 || deg === 270 ? 'side profile view' : 'three-quarter view';
+
+    files.push({
+      name: `turnaround/color_${label}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'color', width, height }),
+    });
+    files.push({
+      name: `turnaround/depth_${label}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'depth', width, height }),
+    });
+    files.push({
+      name: `turnaround/openpose_${label}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'openpose', width, height }),
+    });
+    files.push({
+      name: `turnaround/lineart_${label}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'lineart', width, height }),
+    });
+    files.push({
+      name: `turnaround/color_${label}.txt`,
+      data: `${captionBase}, full body, ${viewDesc}, clean neutral studio backdrop`,
+    });
+  }
+
+  // Bust close-ups (front & 3/4)
+  for (const deg of [0, 35, 325]) {
+    positionCameraForRig(camera, rig, 'bust', (deg * Math.PI) / 180, 0.05, 1);
+    const tag = String(deg).padStart(3, '0');
+    files.push({
+      name: `bust/bust_${tag}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'color', width: 512, height: 512 }),
+    });
+    files.push({
+      name: `bust/bust_${tag}.txt`,
+      data: `${captionBase}, upper body portrait, close-up face, detailed eyes`,
+    });
+  }
+
+  files.push({
+    name: 'character-spec.json',
+    data: JSON.stringify({ name, visualSpec: spec, physique: pal.physique ?? null, generatedAt: new Date().toISOString() }, null, 2),
+  });
+
+  return createZipBlob(files);
+}
+
+/**
+ * 1-click AI Video Control Conditioning Sequence ZIP exporter (Wan 2.1/2.2 Depth / VACE / AnimateDiff):
+ * Exports pixel-aligned Color + Z-Depth + OpenPose PNG frames across a smooth 24-frame turntable + motion loop.
+ */
+export async function exportAiVideoSequenceZip(opts: {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  rig: Rig3DInstance;
+  name: string;
+  frames?: number;
+  width?: number;
+  height?: number;
+}): Promise<Blob> {
+  const { renderer, scene, camera, rig, name, frames = 24, width = 512, height = 768 } = opts;
+  const files: ZipInputFile[] = [];
+
+  for (let i = 0; i < frames; i++) {
+    const t = i / frames;
+    rig.update(1 / 24, t * 2.4);
+    const yaw = t * Math.PI * 2;
+    positionCameraForRig(camera, rig, 'full', yaw, 0.08, 1);
+    const idx = String(i + 1).padStart(4, '0');
+    files.push({
+      name: `color/${idx}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'color', width, height }),
+    });
+    files.push({
+      name: `depth/${idx}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'depth', width, height }),
+    });
+    files.push({
+      name: `openpose/${idx}.png`,
+      data: await renderPassToPngBytes({ renderer, scene, camera, rig, pass: 'openpose', width, height }),
+    });
+  }
+
+  files.push({
+    name: 'manifest.json',
+    data: JSON.stringify(
+      {
+        name,
+        fps: 24,
+        frames,
+        width,
+        height,
+        passes: ['color', 'depth', 'openpose'],
+        compatibleWith: ['Wan2.1-VACE', 'Flux-Depth', 'ControlNet-Depth', 'ControlNet-OpenPose', 'AnimateDiff'],
+      },
+      null,
+      2,
+    ),
+  });
+
+  return createZipBlob(files);
+}

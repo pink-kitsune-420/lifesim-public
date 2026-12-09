@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { BUILTIN_POSES, type EditionWearMode, type RigPalette } from '@lifesim/bundled';
-  import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import { BUILTIN_POSES, type CharacterVisualSpec, type EditionWearMode, type RigPalette } from '@lifesim/bundled';
+  import StudioStage3D from './StudioStage3D.svelte';
 
   export type StudioViewMode = 'full' | 'upper' | 'lower' | 'portrait' | 'ai';
   export type StudioPoseId = 'squat-stand' | 'flow-inhale' | 'combat-guard' | 'sit-couch-relax';
@@ -15,6 +15,7 @@
     extraWearModes,
     activeAddonLabel,
     bodySummary,
+    visualSpec = {},
     onViewChange,
     onPoseChange,
     onWearChange,
@@ -30,6 +31,7 @@
     extraWearModes: readonly EditionWearMode[];
     activeAddonLabel?: string | null;
     bodySummary: string;
+    visualSpec?: Partial<CharacterVisualSpec>;
     onViewChange: (v: StudioViewMode) => void;
     onPoseChange: (p: StudioPoseId) => void;
     onWearChange: (w: string) => void;
@@ -51,15 +53,12 @@
     {#if previewView === 'ai' && portrait}
       <img class="studio-ai-img" src={portrait} alt="Uploaded or AI portrait" />
     {:else}
-      <PoseRigCanvas
+      <StudioStage3D
         palette={liveRigPalette}
         pose={BUILTIN_POSES[previewPose]}
-        prop="none"
-        studioMode={true}
         cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
-        accent="var(--warn)"
-        theater={true}
-        playerLabel={`${name.trim() || 'Alex'} · ${previewView === 'portrait' ? 'Portrait' : previewView === 'upper' ? 'Upper' : previewView === 'lower' ? 'Lower' : 'Full Body'}`}
+        playerLabel={name.trim() || 'Alex'}
+        {visualSpec}
       />
     {/if}
   </div>
@@ -112,12 +111,12 @@
     display: none;
   }
   .studio-canvas-frame {
+    width: 100%;
     border-radius: var(--r-md);
     border: 1px solid var(--line);
     background: var(--stage-bg);
     overflow: hidden;
-    display: grid;
-    place-items: center;
+    display: block;
   }
   .studio-ai-img {
     width: 100%;
@@ -231,12 +230,12 @@
       height: 4.5rem;
     }
     .studio-stage.mobile-expanded {
-      max-height: 38dvh;
+      max-height: 46dvh;
       overflow-y: auto;
     }
     .studio-stage.mobile-expanded .studio-canvas-frame {
       flex: none;
-      height: 7rem;
+      height: auto;
     }
     .studio-stage:not(.mobile-expanded) .studio-toolbar,
     .studio-stage:not(.mobile-expanded) .studio-foot-bar,

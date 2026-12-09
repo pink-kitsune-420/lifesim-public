@@ -507,6 +507,89 @@ export function recoverBodyZones(game: Game, who: Id, baseRelief: number): void 
   game.emit('body.conditioning.update', { who, map: next as unknown as Json });
 }
 
+export interface PhysiqueState {
+  baselineBodyFatPct: number;
+  bodyFatPct: number;
+  locked: boolean;
+  lastDriftDay?: number;
+}
+
+const clampBf = (v: unknown, fallback = 22) => {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(10, Math.min(40, Math.round(n * 10) / 10));
+};
+
+export function physiqueStateOf(game: Game, who: Id, fallbackBaseline?: number): PhysiqueState {
+  const c = game.char(who);
+  const vl = c?.flags.visualLook as { bodyFatPct?: unknown } | undefined;
+  const fallback = clampBf(fallbackBaseline ?? vl?.bodyFatPct, 22);
+  const raw = c?.flags.physiqueState as Partial<PhysiqueState> | undefined;
+  if (!raw || typeof raw !== 'object') {
+    return { baselineBodyFatPct: fallback, bodyFatPct: fallback, locked: false };
+  }
+  const baseline = clampBf(raw.baselineBodyFatPct, fallback);
+  const lo = Math.max(10, baseline - 6);
+  const hi = Math.min(40, baseline + 6);
+  const bf = Math.max(lo, Math.min(hi, clampBf(raw.bodyFatPct, baseline)));
+  return {
+    baselineBodyFatPct: baseline,
+    bodyFatPct: bf,
+    locked: !!raw.locked,
+    ...(typeof raw.lastDriftDay === 'number' ? { lastDriftDay: raw.lastDriftDay } : {}),
+  };
+}
+
+export function setPhysiqueState(
+  game: Game,
+  who: Id,
+  patch: Partial<Pick<PhysiqueState, 'baselineBodyFatPct' | 'bodyFatPct' | 'locked'>>,
+): PhysiqueState {
+  const cur = physiqueStateOf(game, who);
+  const baseline = patch.baselineBodyFatPct !== undefined ? clampBf(patch.baselineBodyFatPct, cur.baselineBodyFatPct) : cur.baselineBodyFatPct;
+  const lo = Math.max(10, baseline - 6);
+  const hi = Math.min(40, baseline + 6);
+  const rawBf = patch.bodyFatPct !== undefined ? clampBf(patch.bodyFatPct, baseline) : cur.bodyFatPct;
+  const next: PhysiqueState = {
+    baselineBodyFatPct: baseline,
+    bodyFatPct: Math.max(lo, Math.min(hi, rawBf)),
+    locked: patch.locked !== undefined ? !!patch.locked : cur.locked,
+    ...(cur.lastDriftDay !== undefined ? { lastDriftDay: cur.lastDriftDay } : {}),
+  };
+  game.emit('body.physique.update', { who, state: next as unknown as Json });
+  return next;
+}
+
+export function applyDailyPhysiqueDrift(game: Game, who: Id): PhysiqueState {
+  const cur = physiqueStateOf(game, who);
+  if (cur.locked) return cur;
+  const day = Math.floor(game.world.time / MINUTES_PER_DAY);
+  if (day <= (cur.lastDriftDay ?? 0)) return cur;
+
+  const cond = bodyConditioningOf(game, who);
+  const cardioSets = cond.cardio?.weeklySets ?? 0;
+  let totalSets = 0;
+  for (const st of Object.values(cond)) totalSets += st.weeklySets ?? 0;
+  const nutrients = (game.char(who)?.flags.nutrients as Record<string, number> | undefined) ?? {};
+  const protein = typeof nutrients.protein === 'number' ? nutrients.protein : 65;
+  const hydration = typeof nutrients.hydration === 'number' ? nutrients.hydration : 70;
+
+  let delta = 0;
+  if (cardioSets >= 12) delta = -0.25;
+  else if ((cardioSets >= 6 || totalSets >= 18) && protein >= 55 && hydration >= 55) delta = -0.2;
+  else if (totalSets === 0 && day >= 3) delta = 0.15;
+
+  if (delta === 0) return cur;
+  const lo = Math.max(10, cur.baselineBodyFatPct - 6);
+  const hi = Math.min(40, cur.baselineBodyFatPct + 6);
+  const nextBf = Math.max(lo, Math.min(hi, Math.round((cur.bodyFatPct + delta) * 10) / 10));
+  if (nextBf === cur.bodyFatPct) return cur;
+
+  const next: PhysiqueState = { ...cur, bodyFatPct: nextBf, lastDriftDay: day };
+  game.emit('body.physique.update', { who, state: next as unknown as Json });
+  return next;
+}
+
 export function registerBodyConditioningSystem(api: ModApi): void {
   api.defineRegistry<BodyZoneDef>(REGISTRY_ID);
   for (const def of BODY_ZONE_LIST) {
@@ -522,13 +605,23 @@ export function registerBodyConditioningSystem(api: ModApi): void {
     describe: () => null,
   });
 
-  // Gentle hourly localized soreness recovery + Cardio endurance buffer
+  api.event<{ who: Id; state: Json }>({
+    id: 'body.physique.update',
+    reduce(world, d) {
+      const c = world.characters[d.who];
+      if (c) c.flags.physiqueState = structuredClone(d.state);
+    },
+    describe: () => null,
+  });
+
+  // Gentle hourly localized soreness recovery, Cardio endurance buffer & daily body-fat drift
   api.system({
     id: 'core-life.body-conditioning-tick',
     every: 60,
     run(game) {
       const who = game.player.id;
       recoverBodyZones(game, who, 4);
+      applyDailyPhysiqueDrift(game, who);
       const perks = bodyConditioningPerks(game, who);
       if (perks.energyBufferPerHour >= 0.15) {
         game.addStats(who, { 'need.energy': perks.energyBufferPerHour });

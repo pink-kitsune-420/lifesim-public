@@ -45,6 +45,7 @@
     onEditionChange,
     providerFor,
     rigPaletteFromVisualSpec,
+    resolveModularHair,
     setEditionAddonEnabled,
     visualSpecFromCharacter,
     type BodyFrameTrait,
@@ -64,6 +65,7 @@
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
+  import HeadFaceControls from './HeadFaceControls.svelte';
   import ArtStylePicker from './ArtStylePicker.svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
 
@@ -235,6 +237,11 @@
       displayName: name.trim() || 'Alex',
     });
   });
+
+  function goToStep(next: number) {
+    step = next;
+    if (next === 2) previewView = 'portrait';
+  }
 
   function setBodyPreset(presetId: string) {
     const p = BODY_PRESET_VALUES[presetId];
@@ -631,6 +638,7 @@
       <CharacterStudioStage
         {name}
         {liveRigPalette}
+        visualSpec={visualLook}
         {previewView}
         {previewPose}
         {previewWear}
@@ -658,7 +666,7 @@
               class="step-tab"
               class:active={step === s.id}
               aria-current={step === s.id ? 'step' : undefined}
-              onclick={() => (step = s.id)}
+              onclick={() => goToStep(s.id)}
             >
               {s.label}
             </button>
@@ -943,7 +951,14 @@
               <div class="wiz-art-style">
                 <ArtStylePicker compact sample={visualLook} />
               </div>
-              <h3>Face, Hair &amp; Skin</h3>
+              <HeadFaceControls
+                look={visualLook}
+                onChange={(look) => {
+                  portrait = '';
+                  visualLook = look;
+                }}
+              />
+              <h3>Hair, skin &amp; accessories</h3>
               <div class="swatch-groups">
                 <div class="swatch-group">
                   <span>Skin tone</span>
@@ -1014,7 +1029,7 @@
                     value={visualLook.hairStyle}
                     onchange={(e) => {
                       portrait = '';
-                      visualLook = { ...visualLook, hairStyle: e.currentTarget.value };
+                      visualLook = { ...visualLook, hairStyle: e.currentTarget.value, ...resolveModularHair({ hairStyle: e.currentTarget.value }) };
                     }}
                   >
                     {#each CHARACTER_VISUAL_OPTIONS.hairStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
@@ -1514,10 +1529,10 @@
     </div>
 
     <footer class="wiz-foot">
-      <button type="button" class="ghost" disabled={step === 0} onclick={() => (step = Math.max(0, step - 1))}>Back</button>
+      <button type="button" class="ghost" disabled={step === 0} onclick={() => goToStep(Math.max(0, step - 1))}>Back</button>
       <div class="foot-right">
         {#if step < STEPS.length - 1}
-          <button type="button" class="primary" onclick={() => (step = Math.min(STEPS.length - 1, step + 1))}>Next</button>
+          <button type="button" class="primary" onclick={() => goToStep(Math.min(STEPS.length - 1, step + 1))}>Next</button>
         {:else}
           <button type="button" class="primary" disabled={!selectedScenario || !name.trim()} onclick={finish}>Start life</button>
         {/if}
