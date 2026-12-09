@@ -82,6 +82,48 @@ export interface ConditionDef {
   remedyHint?: string;
   /** Need ids or action keywords used to suggest 1-click remedies in the State Inspector. */
   remedyTags?: string[];
+  /** Multiplies option time by action category ('Work', 'Exercise'...) or '*' while active (clamped 0.5..2). */
+  minutes?: Record<string, number>;
+}
+
+/**
+ * A live effect on someone computed from the world (a micro-need running low, the weather, a custom condition's
+ * flare). Unlike a condition it is never stored: `resolve` reads state, so saves and replay stay unchanged.
+ */
+export interface SimModifier {
+  /** What causes it, shown to the player ("Thirsty", "Cold, wet weather"). */
+  label: string;
+  tone?: 'good' | 'bad' | 'neutral';
+  /** Added to the derived mood. */
+  mood?: number;
+  /** Multiplies positive stat changes through `game.addStats`. */
+  gains?: Record<string, number>;
+  /** Multiplies negative stat changes through `game.addStats`. */
+  drains?: Record<string, number>;
+  /**
+   * Multiplies option time by action category or '*' (all), clamped 0.5..2 overall. Leave out categories whose time
+   * is fixed or paid by the hour (a work shift): slower there should mean less done, not a longer shift.
+   */
+  minutes?: Record<string, number>;
+  actionMinutes?: Record<string, number>;
+  actionCosts?: Record<string, number>;
+  actionOutcomes?: Record<string, number>;
+  /** Impression bonuses/penalties by context (e.g. 'general', 'interview', 'social', 'date'). */
+  impressions?: Record<string, number>;
+}
+
+export interface SimModifierDef extends Partial<SimModifier> {
+  id: string;
+  /** A static definition can be scoped to the owner of a trait or active condition. */
+  trait?: Id;
+  condition?: Id;
+  /** Pure and cheap: reads the world, never changes it. Return nothing when there is no effect. */
+  resolve?(game: Game, who: Id): readonly SimModifier[] | undefined;
+}
+
+/** A resolved modifier with the def that produced it. */
+export interface ActiveSimModifier extends SimModifier {
+  source: string;
 }
 
 export interface TraitDef {
@@ -379,6 +421,8 @@ export interface ActionDef {
   available?(ctx: ActionCtx): boolean | string;
   minutes: number | ((ctx: ActionCtx) => number);
   /** Total for a staged activity, including time charged by its later choices. */
+  costs?: Record<string, number>;
+  outcomes?: Record<string, number>;
   totalMinutes?: number;
   /** Qualifies the initial time quote for open-ended activities. */
   timeNote?: string;

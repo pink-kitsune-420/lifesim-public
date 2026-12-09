@@ -15,7 +15,8 @@
   import {
     BODY_FRAME_OPTIONS,
     BODY_PRESET_VALUES,
-    BUILTIN_CHRONIC_CONDITIONS,
+    chronicConditionsRegistry,
+    type ChronicConditionDef,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     CHEST_TRAIT_OPTIONS,
@@ -207,9 +208,12 @@
   const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
 
   const anatomyMods = $derived(anatomyExtensionsOf({ includeAdult: allowAdultHooks }));
+  const conditions = $derived(
+    session.game ? chronicConditionsRegistry(session.game) : (content.customRegistry<ChronicConditionDef>('chronic-conditions')?.all() ?? []),
+  );
   const filteredConditions = $derived.by(() => {
     const q = condSearch.trim().toLowerCase();
-    return BUILTIN_CHRONIC_CONDITIONS.filter((c) => {
+    return conditions.filter((c) => {
       if (condCategory === 'selected' && !startingConditions.includes(c.id)) return false;
       if (condCategory !== 'all' && condCategory !== 'selected' && c.category !== condCategory) return false;
       if (!q) return true;
@@ -1299,7 +1303,7 @@
               />
               <div class="cat-chips" role="group" aria-label="Condition categories">
                 <button type="button" class="chip" class:on={condCategory === 'all'} onclick={() => (condCategory = 'all')}>
-                  All ({BUILTIN_CHRONIC_CONDITIONS.length})
+                  All ({conditions.length})
                 </button>
                 <button type="button" class="chip" class:on={condCategory === 'selected'} onclick={() => (condCategory = 'selected')}>
                   Selected ({startingConditions.length})
@@ -1328,15 +1332,31 @@
                       {/if}
                     </div>
                     <p class="wcc-sum">{cond.summary}</p>
+                    <small>Always-on traits · {fx.baselineLabel}</small>
+                    <small>Linked needs · {fx.linkedNeeds.join(', ')}</small>
+                    <small>When well-managed · {fx.buffChips.map((ch) => ch.label).join(', ')}</small>
+                    <small>During flare · {fx.symptomName}</small>
                     <div class="wcc-fx">
                       <span class="wcc-pill sym">{fx.symptomName}</span>
-                      {#each fx.flareChips as ch (ch.label)}
-                        <span class="wcc-pill {ch.kind}">{ch.label}</span>
+                      {#each fx.flareChips.slice(0, 5) as ch (ch.label)}
+                        <span class="wcc-pill {ch.kind}" title={ch.detail}>{ch.label}</span>
                       {/each}
+                      {#if fx.flareChips.length > 5}
+                        <span
+                          class="wcc-pill"
+                          title={fx.flareChips
+                            .slice(5)
+                            .map((c) => c.detail)
+                            .join('\n')}
+                        >
+                          +{fx.flareChips.length - 5} more
+                        </span>
+                      {/if}
                       {#each fx.buffChips as ch (ch.label)}
-                        <span class="wcc-pill buff">{ch.label}</span>
+                        <span class="wcc-pill buff" title={ch.detail}>{ch.label}</span>
                       {/each}
                     </div>
+                    {#if fx.dayNote}<small class="wcc-day">{fx.dayNote}</small>{/if}
                   </button>
                 {/each}
                 {#if filteredConditions.length === 0}
@@ -1474,7 +1494,7 @@
               selectedBgLabel={selectedBg?.label ?? 'Fresh start'}
               selectedScenarioLabel={selectedScenario?.label ?? ''}
               traitLabels={traits.map((tid) => traitDefs.find((t) => t.id === tid)?.label ?? tid)}
-              healthLabels={startingConditions.map((cid) => BUILTIN_CHRONIC_CONDITIONS.find((c) => c.id === cid)?.label ?? cid)}
+              healthLabels={startingConditions.map((cid) => conditions.find((c) => c.id === cid)?.label ?? cid)}
               bodySummary={`${visualLook.bodyPreset ?? 'average'} build · ${formatHeight(Number(visualLook.heightPct ?? 100), measureUnit)}`}
               {quirks}
               topSkills={skillDefs
@@ -2270,5 +2290,11 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--panel-elevated);
+  }
+  .wcc-day {
+    display: block;
+    margin-top: 0.3rem;
+    color: var(--ink-dim);
+    font-size: 0.78rem;
   }
 </style>

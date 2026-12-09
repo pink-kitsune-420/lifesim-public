@@ -655,10 +655,10 @@ export function applyMinigameOutcome(
         ? { flowKind: neuro.flowKind ?? ('special-interest' as const), flowUntil: Math.max(neuro.flowUntil ?? 0, game.world.time + 90) }
         : {}),
     };
-    game.setFlag(actorId, 'mindWellbeing', next as unknown as Json);
+    game.emit('mind.wellbeing.update', { who: actorId, state: next as unknown as Json });
   }
   if (earnedFlow) {
-    game.addCondition(actorId, 'flow-state', 120);
+    game.addCondition(actorId, 'flow-state', 2);
   }
 
   const grade: MinigameOutcome['grade'] = autoCompleted

@@ -33,6 +33,8 @@ export interface MedicalSimConfig {
   genderDysphoria: boolean;
   /** Allow NPCs to organically reflect neurodivergence, mental health & diverse gender identities. */
   npcNeuroAndIdentityDiversity: boolean;
+  /** Seven everyday micro-needs (hydration, restroom, warmth, movement, fresh air, eye rest, quiet time). */
+  microNeeds: boolean;
   /** Fine-tuning multipliers (0.25 .. 2.5). */
   injuryRiskMult: number;
   illnessRiskMult: number;
@@ -59,6 +61,7 @@ export const MEDICAL_PRESETS: Record<Exclude<MedicalPresetId, 'custom'>, Medical
     hrtAndEndocrine: true,
     genderDysphoria: false,
     npcNeuroAndIdentityDiversity: true,
+    microNeeds: true,
     injuryRiskMult: 0.35,
     illnessRiskMult: 0.4,
     recoverySpeedMult: 1.65,
@@ -82,6 +85,7 @@ export const MEDICAL_PRESETS: Record<Exclude<MedicalPresetId, 'custom'>, Medical
     hrtAndEndocrine: true,
     genderDysphoria: true,
     npcNeuroAndIdentityDiversity: true,
+    microNeeds: true,
     injuryRiskMult: 1.0,
     illnessRiskMult: 1.0,
     recoverySpeedMult: 1.0,
@@ -105,6 +109,7 @@ export const MEDICAL_PRESETS: Record<Exclude<MedicalPresetId, 'custom'>, Medical
     hrtAndEndocrine: true,
     genderDysphoria: true,
     npcNeuroAndIdentityDiversity: true,
+    microNeeds: true,
     injuryRiskMult: 1.45,
     illnessRiskMult: 1.35,
     recoverySpeedMult: 0.85,
@@ -254,16 +259,59 @@ export interface CustomConditionSpec {
   triggerKind: CustomConditionTriggerKind;
   flareMoodPenalty: number;
   flareDrains?: Record<string, number>;
+  /** Pack v2: action time multipliers by category while flaring (clamped 0.5..2). */
+  flareMinutes?: Record<string, number>;
+  baseline?: { minutes?: Record<string, number>; gains?: Record<string, number>; drains?: Record<string, number> };
+  /** Pack v2: linked reserve drain multipliers while flaring. Older pack identifiers are preserved on import. */
+  flareMicroNeeds?: Record<string, number>;
   custom?: boolean;
 }
 
+/**
+ * A shareable medical rules pack. v2 adds `microNeeds` (on/off) and `chronicConditions` (custom chronic conditions
+ * with flare time and micro-need effects). v1 packs still import: `customConditions` is read as before.
+ */
 export interface MedicalRulesPack {
-  format: 'lifesim-medical-pack-v1';
+  format: 'lifesim-medical-pack-v1' | 'lifesim-medical-pack-v2';
   config: MedicalSimConfig;
   customInjuries: LocalizedInjuryDef[];
   customSubstances: SubstanceDef[];
   customAilments: AcuteAilmentDef[];
+  /** v1 name for custom chronic conditions (still read; v2 exports write both for older games). */
   customConditions?: CustomConditionSpec[];
+  /** v2: everyday micro-needs on or off for lives using this pack. */
+  microNeeds?: { enabled: boolean };
+  /** v2: custom chronic conditions, including `flareMinutes` and `flareMicroNeeds`. */
+  chronicConditions?: CustomConditionSpec[];
+}
+
+export const MEDICAL_PACK_FORMATS = ['lifesim-medical-pack-v1', 'lifesim-medical-pack-v2'] as const;
+const MICRO_NEED_KEYS = new Set([
+  'sensory-load',
+  'dopamine-drive',
+  'executive-spoons',
+  'social-battery',
+  'glycemic-stability',
+  'pain-mobility',
+  'airway-comfort',
+  'hydration',
+  'bladder',
+  'warmth',
+  'movement',
+  'fresh-air',
+  'eye-rest',
+  'quiet',
+]);
+
+/** Keep only finite multipliers within 0.5..2 (and, for micro-needs, known ids). */
+function cleanMultipliers(raw: unknown, allowed?: Set<string>): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || (allowed && !allowed.has(k)) || !k || k.length > 40) continue;
+    out[k] = Math.max(0.5, Math.min(2, Math.round(v * 100) / 100));
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 const INJURY_REG = 'medical-injuries';
@@ -598,6 +646,7 @@ export function medicalConfigOf(game: Game): MedicalSimConfig {
     hrtAndEndocrine: raw.hrtAndEndocrine ?? base.hrtAndEndocrine,
     genderDysphoria: raw.genderDysphoria ?? base.genderDysphoria,
     npcNeuroAndIdentityDiversity: raw.npcNeuroAndIdentityDiversity ?? base.npcNeuroAndIdentityDiversity,
+    microNeeds: raw.microNeeds ?? base.microNeeds,
     injuryRiskMult: clamp(raw.injuryRiskMult ?? base.injuryRiskMult, 0.25, 2.5),
     illnessRiskMult: clamp(raw.illnessRiskMult ?? base.illnessRiskMult, 0.25, 2.5),
     recoverySpeedMult: clamp(raw.recoverySpeedMult ?? base.recoverySpeedMult, 0.35, 2.5),
@@ -709,10 +758,26 @@ export function addCustomMedicalDef(
     return { ok: true, message: `Added custom substance "${clean.label}".` };
   }
   if (entry.kind === 'condition') {
+    const { flareMinutes, flareMicroNeeds, baseline, ...rest } = entry.def;
+    const minutes = cleanMultipliers(flareMinutes);
+    const registered = game.content.customRegistry<{ id: string }>('micro-needs')?.all() ?? [];
+    const micro = cleanMultipliers(flareMicroNeeds, new Set([...MICRO_NEED_KEYS, ...registered.map((n) => n.id)]));
     const clean: CustomConditionSpec = {
-      ...entry.def,
+      ...rest,
       custom: true,
       flareMoodPenalty: Math.max(2, Math.min(20, Math.abs(entry.def.flareMoodPenalty || 6))),
+      ...(baseline && typeof baseline === 'object'
+        ? {
+            baseline: Object.fromEntries(
+              ['minutes', 'gains', 'drains'].flatMap((k) => {
+                const values = cleanMultipliers(baseline[k as keyof typeof baseline]);
+                return values ? [[k, values]] : [];
+              }),
+            ),
+          }
+        : {}),
+      ...(minutes ? { flareMinutes: minutes } : {}),
+      ...(micro ? { flareMicroNeeds: micro } : {}),
     };
     cur.conditions = [...cur.conditions.filter((x) => x.id !== clean.id), clean];
     game.emit('medical.custom-defs', { defs: cur as unknown as Json });
@@ -739,20 +804,30 @@ export function removeCustomMedicalDef(game: Game, kind: 'injury' | 'substance' 
 
 export function exportMedicalRulesPack(game: Game): MedicalRulesPack {
   const custom = customMedicalDefsOf(game);
+  const config = medicalConfigOf(game);
   return {
-    format: 'lifesim-medical-pack-v1',
-    config: medicalConfigOf(game),
+    format: 'lifesim-medical-pack-v2',
+    config,
     customInjuries: custom.injuries,
     customSubstances: custom.substances,
     customAilments: custom.ailments,
     customConditions: custom.conditions,
+    microNeeds: { enabled: config.microNeeds },
+    chronicConditions: custom.conditions,
   };
 }
 
 export function importMedicalRulesPack(game: Game, raw: unknown): { ok: boolean; message: string } {
   if (!raw || typeof raw !== 'object') return { ok: false, message: 'Invalid medical rules pack JSON.' };
   const obj = raw as Partial<MedicalRulesPack>;
-  if (obj.config && typeof obj.config === 'object') setMedicalConfig(game, obj.config);
+  if (obj.format !== undefined && !(MEDICAL_PACK_FORMATS as readonly unknown[]).includes(obj.format)) {
+    return { ok: false, message: `Unsupported medical rules pack format "${String(obj.format)}".` };
+  }
+  const microOn =
+    obj.microNeeds && typeof obj.microNeeds === 'object' && typeof obj.microNeeds.enabled === 'boolean' ? obj.microNeeds.enabled : undefined;
+  if (obj.config && typeof obj.config === 'object')
+    setMedicalConfig(game, { ...obj.config, ...(microOn === undefined ? {} : { microNeeds: microOn }) });
+  else if (microOn !== undefined) setMedicalConfig(game, { microNeeds: microOn, preset: 'custom' });
   let added = 0;
   for (const inj of obj.customInjuries ?? []) {
     if (inj?.id && inj?.label && inj?.zoneId) {
@@ -772,7 +847,14 @@ export function importMedicalRulesPack(game: Game, raw: unknown): { ok: boolean;
       added++;
     }
   }
-  for (const cond of obj.customConditions ?? []) {
+  const conditions = new Map<string, CustomConditionSpec>();
+  for (const cond of [
+    ...(Array.isArray(obj.customConditions) ? obj.customConditions : []),
+    ...(Array.isArray(obj.chronicConditions) ? obj.chronicConditions : []),
+  ]) {
+    if (cond?.id) conditions.set(cond.id, cond);
+  }
+  for (const cond of conditions.values()) {
     if (cond?.id && cond?.label) {
       addCustomMedicalDef(game, { kind: 'condition', def: cond });
       added++;

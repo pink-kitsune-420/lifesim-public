@@ -28,6 +28,9 @@
     computedClinicalVitals,
     configureHrt,
     describeConditionEffects,
+    environmentOf,
+    microNeedsEnabled,
+    microNeedsReport,
     drinkWater,
     feltSymptomsOf,
     fillPrescription,
@@ -224,6 +227,15 @@
         : null;
     const nonPosSymptoms = symptoms.filter((s) => s.severity !== 'positive');
     const suggestDoctor = nonPosSymptoms.some((s) => s.suggestDoctor);
+    const micro = microNeedsEnabled(g) ? microNeedsReport(g, me.id) : [];
+    const liveEffects = g.modifiersOf(me.id);
+    const env = environmentOf(g, me.id);
+    const careKeys = new Map(
+      g
+        .options(me.id, { action: 'core-life.micro-care' })
+        .filter((o) => o.enabled)
+        .map((o) => [o.variant ?? '', o.key]),
+    );
 
     return {
       report,
@@ -234,6 +246,10 @@
       symptoms,
       nonPosSymptoms,
       suggestDoctor,
+      micro,
+      liveEffects,
+      env,
+      careKeys,
       atClinic,
       atSpecialist,
       clinicName,
@@ -285,6 +301,11 @@
     session.mutate((g) => {
       note = administerVaccine(g, g.player.id, 'vac.seasonal-flu', 15).message;
     });
+  }
+
+  async function doTend(key: string) {
+    const res = await session.perform(key);
+    note = res.ok ? '' : (res.reason ?? '');
   }
 
   function doTakeSub(id: string) {
@@ -736,6 +757,43 @@
         </div>
       {/if}
     </section>
+
+    {#if data.micro.length}
+      <section class="sub-section" data-testid="micro-needs">
+        <h3 class="sub-h">Condition-linked needs and surroundings</h3>
+        <p class="env-line">
+          {data.env.notes.length ? data.env.notes.join(' · ') : 'Comfortable surroundings'} · feels {data.env.temperature}
+        </p>
+        <ul class="meter-grid" aria-label="Condition-linked needs">
+          {#each data.micro as m (m.def.id)}
+            <li class="meter-card {m.status === 'fine' ? '' : m.status === 'low' ? 'warn' : 'bad'}">
+              <div class="mc-top">
+                <strong>{m.def.label}</strong>
+                <span class="mc-word">{m.statusWord}</span>
+              </div>
+              <meter min="0" max="100" low="30" high="60" optimum="100" value={m.value} aria-label={m.def.label}></meter>
+              <small>{m.def.description}</small>
+              {#if data.careKeys.has(m.def.id)}
+                <button type="button" class="hd-btn" onclick={() => doTend(data.careKeys.get(m.def.id)!)}>{m.def.care.label}</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if data.liveEffects.length}
+          <ul class="live-fx" aria-label="What is affecting you right now">
+            {#each data.liveEffects as fx, i (fx.source + i)}
+              <li class="fx {fx.tone ?? 'neutral'}">
+                <strong>{fx.label}</strong>
+                {#if fx.mood}<span>Mood {fx.mood > 0 ? '+' : ''}{fx.mood}</span>{/if}
+                {#each Object.entries(fx.minutes ?? {}) as [cat, mult] (cat)}
+                  <span>{cat === '*' ? 'Everything' : cat} {mult > 1 ? '+' : '-'}{Math.round(Math.abs(mult - 1) * 100)}% time</span>
+                {/each}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
 
     <section class="sub-section">
       <h3 class="sub-h">Active Health &amp; Wellness States</h3>
@@ -2484,5 +2542,35 @@
   .page-nav-title small {
     font-size: var(--t-xs);
     color: var(--muted);
+  }
+  .env-line {
+    margin: 0 0 0.4rem;
+    color: var(--ink-dim);
+    font-size: 0.85rem;
+  }
+  .live-fx {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .live-fx .fx {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: baseline;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 0.8rem;
+    background: var(--panel-elevated);
+  }
+  .live-fx .fx.bad {
+    border-color: color-mix(in srgb, var(--warn, #c77) 60%, var(--line));
+  }
+  .live-fx .fx.good {
+    border-color: color-mix(in srgb, var(--good, #7a7) 60%, var(--line));
   }
 </style>

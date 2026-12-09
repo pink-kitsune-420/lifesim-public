@@ -8,6 +8,7 @@ import type {
   EquipmentDef,
   GarmentDef,
   ModApi,
+  SimModifier,
   Pronouns,
   RecipeCategory,
   RecipeDef,
@@ -20,7 +21,18 @@ import type {
   WebSiteDef,
   WorldRulesDef,
 } from '@lifesim/engine';
-import { attributeWord, registerEquipment, type BackgroundDef } from '@lifesim/mod-core-life';
+import {
+  CHRONIC_CATEGORIES,
+  customSpecToChronicDef,
+  registerChronicCondition,
+  type CustomConditionSpec,
+  type MicroNeedDef,
+  type EnvironmentMetric,
+  type TriggerRule,
+  attributeWord,
+  registerEquipment,
+  type BackgroundDef,
+} from '@lifesim/mod-core-life';
 import { registerFurniture, type FurnitureDef } from '@lifesim/mod-home';
 import { registerGarment, type OutfitDef } from '@lifesim/mod-style';
 import type { VehicleDef } from '@lifesim/mod-transport';
@@ -31,6 +43,8 @@ type OwnIdFn = (where: string, v: unknown) => string;
 type UniqueFn = (where: string, v: string) => void;
 
 export interface PackCatalog {
+  microNeeds: MicroNeedDef[];
+  chronicConditions: (CustomConditionSpec & { linkedNeeds?: string[]; environmentTriggers?: TriggerRule[]; baseline?: Omit<SimModifier, 'label'> })[];
   wardrobeSlots: WardrobeSlotDef[];
   garments: GarmentDef[];
   outfits: (OutfitDef & { label: string; price?: number; description?: string })[];
@@ -104,6 +118,90 @@ function weatherList(v: unknown, where: string, err: ErrFn): ('rain' | 'cold')[]
 }
 
 export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err: ErrFn, requires: Record<string, string>): PackCatalog {
+  const readTriggers = (raw: unknown, where: string): TriggerRule[] =>
+    list(raw, where, err).flatMap((r, i) => {
+      const metrics: EnvironmentMetric[] = ['noise', 'crowd', 'brightness', 'exertion', 'airQuality', 'calm'];
+      const metric = metrics.find((m) => m === r.metric);
+      const min = num(r.min ?? 0, 0, 100),
+        max = num(r.max ?? 100, 0, 100),
+        pressure = num(r.pressure, 0, 100);
+      if (!metric || min === undefined || max === undefined || min > max || pressure === undefined) {
+        err(where + '[' + i + ']', 'needs a known environmental metric, ordered 0–100 bounds, and pressure');
+        return [];
+      }
+      return [{ metric, min, max, pressure }];
+    });
+  const readEffect = (value: unknown, where: string): Omit<SimModifier, 'label'> => {
+    if (value === undefined) return {};
+    if (!isObj(value)) {
+      err(where, 'must be an effect object');
+      return {};
+    }
+    const effect: Omit<SimModifier, 'label'> = {};
+    if (value.mood !== undefined) {
+      const mood = num(value.mood, -30, 30);
+      if (mood === undefined) err(where + '.mood', 'must be between -30 and 30');
+      else effect.mood = mood;
+    }
+    for (const key of ['minutes', 'actionMinutes', 'actionCosts', 'actionOutcomes', 'drains', 'gains', 'impressions'] as const) {
+      const table = numMap(value[key], where + '.' + key, key === 'impressions' ? -1 : 0, key === 'impressions' ? 1 : 5, err);
+      if (table) effect[key] = table;
+    }
+    return effect;
+  };
+  const microNeeds: MicroNeedDef[] = list(json.microNeeds, 'microNeeds', err).map((raw, i) => {
+    const where = 'microNeeds[' + i + ']',
+      id = ownId(where, raw.id);
+    unique(where, id);
+    const label = str(raw.label),
+      care = isObj(raw.care) ? raw.care : {};
+    if (!label || !str(care.label)) err(where, 'needs a label and care.label');
+
+    return {
+      id,
+      label: label ?? id,
+      description: str(raw.description) ?? '',
+      lowLabel: str(raw.lowLabel) ?? label ?? id,
+      traits: strings(raw.traits, where + '.traits', err),
+      triggers: readTriggers(raw.triggers, where + '.triggers'),
+      care: {
+        label: str(care.label) ?? '',
+        minutes: num(care.minutes, 0, 120) ?? 10,
+        restore: num(care.restore, 0, 100) ?? 35,
+        narration: str(care.narration) ?? 'You take a break.',
+      },
+      low: { mood: -2, ...readEffect(raw.low, where + '.low') },
+      veryLow: { mood: -5, ...readEffect(raw.veryLow, where + '.veryLow') },
+      high: readEffect(raw.high, where + '.high'),
+    };
+  });
+  const chronicConditions = list(json.chronicConditions, 'chronicConditions', err).map((raw, i) => {
+    const where = 'chronicConditions[' + i + ']',
+      id = ownId(where, raw.id);
+    unique(where, id);
+    const category = CHRONIC_CATEGORIES.find((c) => c.id === raw.category)?.id;
+    if (!category || !str(raw.label)) err(where, 'needs a known chronic category and label');
+    const linkedNeeds = strings(raw.linkedNeeds, where + '.linkedNeeds', err);
+    return {
+      id,
+      label: str(raw.label) ?? id,
+      category: category ?? 'mental',
+      summary: str(raw.summary) ?? '',
+      careTips: str(raw.careTips) ?? '',
+      strengthNote: str(raw.strengthNote),
+      triggerKind: 'stress' as const,
+      flareMoodPenalty: num(raw.flareMoodPenalty, 0, 30) ?? 5,
+      dailyMedLabel: str(raw.dailyMedLabel),
+      rescueLabel: str(raw.rescueLabel),
+      flareMinutes: numMap(raw.flareMinutes, where + '.flareMinutes', 0.5, 2, err),
+      flareDrains: numMap(raw.flareDrains, where + '.flareDrains', 0, 5, err),
+      flareMicroNeeds: numMap(raw.flareMicroNeeds, where + '.flareMicroNeeds', 0.5, 2, err),
+      ...(linkedNeeds.length ? { linkedNeeds } : {}),
+      environmentTriggers: readTriggers(raw.triggers, where + '.triggers'),
+      ...(raw.baseline ? { baseline: readEffect(raw.baseline, where + '.baseline') } : {}),
+    };
+  });
+  if (microNeeds.length || chronicConditions.length) requires['core-life'] ??= '^0.3.0';
   const wardrobeSlots: WardrobeSlotDef[] = list(json.wardrobeSlots, 'wardrobeSlots', err).map((raw, i) => {
     const where = `wardrobeSlots[${i}]`;
     const id = str(raw.id) ?? '';
@@ -642,6 +740,8 @@ export function readPackCatalog(json: Raw, ownId: OwnIdFn, unique: UniqueFn, err
   });
 
   return {
+    microNeeds,
+    chronicConditions,
     wardrobeSlots,
     garments,
     outfits,
@@ -679,6 +779,17 @@ export function registerPackCatalog(api: ModApi, catalog: PackCatalog): void {
   }
   for (const v of catalog.vehicles) api.registry<VehicleDef>('vehicles').add(v);
   for (const a of catalog.attributes) api.stat(a);
+  for (const n of catalog.microNeeds ?? []) api.registry<MicroNeedDef>('micro-needs').add(n);
+  for (const spec of catalog.chronicConditions ?? []) {
+    const def = customSpecToChronicDef(spec);
+    if (spec.environmentTriggers?.length) {
+      def.triggers = [];
+      def.environmentTriggers = spec.environmentTriggers;
+    }
+    def.linkedNeeds = spec.linkedNeeds;
+    def.baseline = spec.baseline;
+    registerChronicCondition(api, def);
+  }
   for (const c of catalog.conditions) api.condition(c);
   for (const t of catalog.traits) api.trait(t);
   for (const cur of catalog.currencies) api.registry<CurrencyDef>('currencies').add(cur);

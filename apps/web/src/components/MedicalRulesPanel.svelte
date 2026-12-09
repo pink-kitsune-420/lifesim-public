@@ -126,7 +126,7 @@
         note = res.message;
       });
     } catch {
-      note = 'Could not read that JSON file — check that it is a valid lifesim-medical-pack-v1 file.';
+      note = 'Could not read that JSON file — check that it is a valid LifeSim medical rules pack (v1 or v2).';
     }
   }
 

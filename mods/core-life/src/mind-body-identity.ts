@@ -9,7 +9,7 @@
 
 import { ADULT_AGE, type Game, type Id, type Json, type ModApi, type PlayerSpec } from '@lifesim/engine';
 import { setCycleMode, setDiabetesMode, vitalsOf, type CycleMode, type DiabetesMode } from './food-health';
-import { chronicHealthOf, toggleChronicCondition } from './health-conditions';
+import { chronicHealthOf, mentalAndNeuroConditionIds, toggleChronicCondition } from './health-conditions';
 import { pay } from './ledger';
 import { medicalConfigOf } from './medical-sim';
 
@@ -378,7 +378,7 @@ export function practiceGenderAffirmation(game: Game, who: Id, kind: Affirmation
   );
 
   // Gender Euphoria is ALWAYS available even if the user disables dysphoria triggers!
-  game.addCondition(who, 'gender-euphoria', 300);
+  game.addCondition(who, 'gender-euphoria', 5);
   game.addStats(who, { 'need.fun': 8, 'need.social': kind === 'peer-support' ? 12 : 4 });
   if (kind === 'binder-rest') game.addStats(who, { 'need.energy': 6 });
   game.advance(minutes);
@@ -460,8 +460,7 @@ export function mindWellbeingReport(game: Game, who: Id): MindWellbeingReport {
   const venueSensoryScore = clamp((calmHome ? 12 : noisy ? 46 : 26) + crowd * 9 * cfg.sensoryLoadMult, 5, 100);
   const venueSensoryLabel = venueSensoryScore >= 65 ? 'Loud & busy' : venueSensoryScore >= 38 ? 'Moderate buzz' : 'Calm & quiet';
 
-  const neuroIds = ['autism', 'adhd', 'anxiety', 'depression', 'social-anxiety', 'ocd', 'ptsd', 'bipolar'];
-  const activeMentalIds = neuroIds.filter((id) => !!ch[id]);
+  const activeMentalIds = mentalAndNeuroConditionIds(game).filter((id) => !!ch[id]);
 
   const activeNeuroStrengths: string[] = [];
   if (ch.autism) activeNeuroStrengths.push('Autism: Special-Interest Deep Flow (+20% skill & creativity focus when sensory load is calm)');
@@ -566,7 +565,7 @@ export function channelFocusFlow(
     flowUntil: until,
     executiveSpoons: clamp(st.executiveSpoons + 18),
   });
-  game.addCondition(who, 'neuro-flow', 180);
+  game.addCondition(who, 'neuro-flow', 3);
   game.addStats(who, { 'need.fun': 12 });
   game.advance(10);
   const msg =
@@ -608,7 +607,7 @@ export function attendTherapySession(
   // Calm all active mental/neurodivergent chronic conditions cleanly
   const ch = { ...chronicHealthOf(game, who) };
   let changed = false;
-  for (const cid of ['autism', 'adhd', 'anxiety', 'depression', 'social-anxiety', 'ocd', 'ptsd', 'bipolar']) {
+  for (const cid of mentalAndNeuroConditionIds(game)) {
     if (ch[cid]) {
       ch[cid] = { ...ch[cid]!, flare: clamp(ch[cid]!.flare - 42), lastDailyAt: game.world.time };
       changed = true;
@@ -619,9 +618,9 @@ export function attendTherapySession(
   if (style === 'affirming') {
     const prof = identityAnatomyOf(game, who);
     setIdentityAnatomy(game, who, { dysphoriaLevel: clamp(prof.dysphoriaLevel - 35) }, { syncCycle: false });
-    game.addCondition(who, 'gender-euphoria', 240);
+    game.addCondition(who, 'gender-euphoria', 4);
   }
-  game.addCondition(who, 'grounded-mind', 360);
+  game.addCondition(who, 'grounded-mind', 6);
   game.addStats(who, { 'need.fun': 10, 'need.social': 10 });
   game.advance(45);
   const msg =
@@ -694,7 +693,14 @@ export function registerMindBodyIdentitySystem(api: ModApi): void {
     id: 'mind.wellbeing.update',
     reduce(world, d) {
       const c = world.characters[d.who];
-      if (c) c.flags.mindWellbeing = structuredClone(d.state);
+      if (!c) return;
+      c.flags.mindWellbeing = structuredClone(d.state);
+      const needs = c.flags.microNeeds;
+      if (!needs || typeof needs !== 'object' || Array.isArray(needs)) return;
+      const state = d.state as unknown as MindWellbeingState;
+      if ('sensory-load' in needs) needs['sensory-load'] = 100 - state.sensoryLoad;
+      if ('executive-spoons' in needs) needs['executive-spoons'] = state.executiveSpoons;
+      if ('social-battery' in needs) needs['social-battery'] = state.socialBattery;
     },
     describe: () => null,
   });
@@ -745,7 +751,7 @@ export function registerMindBodyIdentitySystem(api: ModApi): void {
       if (!cfg.mentalHealthAndNeuro || !cfg.sensoryAndExecutiveLoad) return;
       const me = game.player;
       const ch = chronicHealthOf(game, me.id);
-      const hasNeuro = !!(ch.autism || ch.adhd || ch.anxiety || ch.depression || ch['social-anxiety'] || ch.ocd || ch.ptsd || ch.bipolar);
+      const hasNeuro = mentalAndNeuroConditionIds(game).some((id) => !!ch[id]);
       if (!hasNeuro) return;
 
       const rep = mindWellbeingReport(game, me.id);

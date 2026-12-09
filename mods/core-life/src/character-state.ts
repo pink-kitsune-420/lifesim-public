@@ -365,6 +365,15 @@ export function registerCharacterStates(api: ModApi): void {
     },
   });
 
+  impressions.add({
+    id: 'core-life.modifiers',
+    apply(game, who, context) {
+      let sum = 0;
+      for (const m of game.modifiersOf(who)) sum += m.impressions?.[context] ?? m.impressions?.general ?? 0;
+      return sum;
+    },
+  });
+
   // ---- Conditions & Lifestyle Habits ----
   for (const cond of CORE_CONDITIONS) api.condition(cond);
   for (const habit of LIFESTYLE_HABITS) api.trait(habit);

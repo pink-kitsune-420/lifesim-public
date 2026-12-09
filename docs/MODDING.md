@@ -154,6 +154,7 @@ export const myMod: ModDefinition = {
 | `api.look` | The pause screen's look in this setting (T-1406): `title` ("Phone"), `icon`, `frame` (`phone`, `satchel`, `plain`), `colors`, `font`, and `names` to rename sections (`{ people: 'Contacts' }`). One per setting. |
 | `api.panel` | UI in a slot: `SLOTS.act` (under the Act panel's search box), the pause screen's sections `SLOTS.me`, `goals`, `money`, `jobs`, `settings` (`you` and `game` are old names for `me` and `settings`), `notes` (what's new: a panel with `opens: 'money'` leads to that section), `person`, `personLine`, `dialog`, `phone`, `journal`, `previously` (a card above the scene after a save is loaded, until the player carries on or acts), built from blocks (text, rows, list, meter, actions (each with an optional `minutes`, shown next to its label), lines, input, person: a face or initials, how someone seems and the time; a panel that opens with one shows its title in it, and in the dialog it stays in view) |
 | `api.gate` | Disable options from every mod, with a reason (a cut-off phone, romance turned off) |
+| `api.modifier` | A live effect computed from the world (`SimModifierDef.resolve(game, who)`): mood, stat gain/drain multipliers, option time by category (never fixed-hour work) and impressions. Never stored, so saves and replay are unchanged; read them with `game.modifiersOf(who)` |
 | `api.worldOption` | A choice made when a world is created, read with `game.option(id)` |
 | `api.avatar` | Pictures for characters (`game.avatarOf`) |
 | `api.scenario` | A starting situation (settings) |
@@ -431,3 +432,29 @@ The file declares `format: "lifesim-extension"`, `apiVersion: 1`, permissions `m
 Each file may use 64 KiB, 16 registers, 32 stack entries, 256 program instructions, eight outcomes, 512 instructions per input and 512 accepted inputs per session. Each outcome can add 0–5 fun once. LifeSim also grants 0.04 Intelligence for completing an activity after three or more inputs when that stat is installed. Programs get their own registers and the current input only. They have no host calls, storage handles, clocks, network, file access or arbitrary script execution. On a fault or budget overrun LifeSim discards changes from the failing input, closes the activity and records the reason.
 
 A save records the program id and version, instance, participants, register values, accepted input sequence and outcome. While the outcome is open the player can choose any declared input, whose labels come from that exact program version. World events record accepted changes and rewards for replay. Browsing, thinking and leaving this custom activity spend zero world minutes. Leaving an unfinished session discards its progress.
+
+
+### Condition-linked reserves in a content pack
+
+A pack can add a reserve and link it to a chronic condition. Only characters with that condition see the reserve. A reserve may also list trait IDs in `traits`. Values range from 0 to 100. Higher values mean greater comfort.
+
+```json
+{
+  "format": "lifesim-pack",
+  "id": "care-kit",
+  "name": "Care Kit",
+  "version": "1.0.0",
+  "microNeeds": [{
+    "id": "care-kit.focus", "label": "Focus", "lowLabel": "Focus is low",
+    "care": { "label": "Take a quiet break", "minutes": 5, "restore": 20 },
+    "triggers": [{ "metric": "noise", "min": 70, "pressure": 8 }],
+    "low": { "gains": { "skill.*": 0.95 } }, "high": { "mood": 1 }
+  }],
+  "chronicConditions": [{
+    "id": "care-kit.rhythm", "label": "Attention rhythm", "category": "mental",
+    "linkedNeeds": ["care-kit.focus"],
+    "baseline": { "actionMinutes": { "Learning": 1.05 } },
+    "triggers": [{ "metric": "crowd", "min": 75, "pressure": 3 }]
+  }]
+}
+```

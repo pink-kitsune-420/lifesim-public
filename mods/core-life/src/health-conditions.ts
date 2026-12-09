@@ -6,9 +6,11 @@
 //   - Daily preventive & fast-acting rescue medications with pharmacy refills
 //   - Automatic HUD/dashboard rendering & GP clinic checkup integration.
 
-import { minuteOfDay, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
+import { minuteOfDay, type Game, type Id, type Json, type ModApi, type SimModifier } from '@lifesim/engine';
+import { environmentOf, triggerPressure, type TriggerRule } from './environment';
 import { absorbNutrients, setDiabetesMode, vitalsOf } from './food-health';
 import { customMedicalDefsOf, medicalConfigOf, takeSubstance, type CustomConditionSpec } from './medical-sim';
+import { microNeedsOf, microNeedsEnabled, type MicroNeedId } from './micro-needs';
 
 export type ChronicCategory =
   'neurodivergent' | 'mental' | 'reproductive' | 'respiratory' | 'neurological' | 'digestive' | 'endocrine' | 'cardio' | 'musculoskeletal';
@@ -20,7 +22,8 @@ export const CHRONIC_CATEGORIES: readonly { id: ChronicCategory; label: string }
   { id: 'respiratory', label: 'Airway, Allergy & Skin' },
   { id: 'neurological', label: 'Neurological & Sleep' },
   { id: 'digestive', label: 'Digestive & Blood' },
-  { id: 'endocrine', label: 'Endocrine & Cardio' },
+  { id: 'endocrine', label: 'Endocrine' },
+  { id: 'cardio', label: 'Cardiovascular' },
   { id: 'musculoskeletal', label: 'Pain & Mobility' },
 ];
 
@@ -35,6 +38,11 @@ export interface ActiveChronicState {
   dailyDosesLeft: number;
   /** Remaining uses of rescue med on hand. */
   rescueDosesLeft: number;
+  /**
+   * Flaring right now, for conditions whose flare has no registered engine condition (custom ones from a medical
+   * pack): set at flare >= 60, cleared at <= 35. Their effects apply as live modifiers instead.
+   */
+  flaring?: boolean;
 }
 
 export interface ChronicTriggerDef {
@@ -71,6 +79,8 @@ export interface ChronicConditionDef {
   careTips: string;
   /** Optional authentic strength or positive trait paired with this condition. */
   strengthNote?: string;
+  baseline?: Omit<SimModifier, 'label'>;
+  linkedNeeds?: string[];
   dailyMed?: ChronicMedSpec;
   rescueAction?: ChronicMedSpec & { reliefAmount?: number };
   flareCondition: {
@@ -80,6 +90,10 @@ export interface ChronicConditionDef {
     mood: number;
     drains?: Record<string, number>;
     remedyHint: string;
+    /** Action time multipliers by category while flaring (defaults from the category profile). */
+    minutes?: Record<string, number>;
+    /** Micro-need drain multipliers while flaring (defaults from the category profile). */
+    microNeeds?: Partial<Record<MicroNeedId, number>>;
   };
   /** Optional positive engine condition granted automatically when well-managed (flare <= 25). */
   managedBonus?: {
@@ -90,6 +104,7 @@ export interface ChronicConditionDef {
     drains?: Record<string, number>;
   };
   triggers: ChronicTriggerDef[];
+  environmentTriggers?: TriggerRule[];
   /** Hourly flare reduction when triggers are quiet (default 9). */
   baseRecoveryPerHour?: number;
   /** Multiplier on trigger pressure when daily preventive med is active (default 0.35). */
@@ -101,9 +116,77 @@ export interface ChronicConditionDef {
 export type ChronicHealthMap = Record<Id, ActiveChronicState>;
 
 const REGISTRY_ID = 'chronic-conditions';
+
+/**
+ * How each kind of condition shapes an ordinary day during a flare (never Work: shifts are fixed hours, paid by time), so every built-in, modded and custom condition
+ * affects action time and micro-needs consistently. A def's own `flareCondition.minutes` / `microNeeds` win.
+ */
+export const CHRONIC_CATEGORY_PROFILES: Readonly<
+  Record<ChronicCategory, { minutes: Record<string, number>; microNeeds: Partial<Record<MicroNeedId, number>>; note: string }>
+> = {
+  neurodivergent: {
+    minutes: { Social: 1.15, Talk: 1.1 },
+    microNeeds: { 'sensory-load': 1.6, 'executive-spoons': 1.3, 'social-battery': 1.25 },
+    note: 'Busy places tire faster; quiet time matters more.',
+  },
+  mental: {
+    minutes: { Learning: 1.15, Social: 1.1 },
+    microNeeds: { 'executive-spoons': 1.3, 'social-battery': 1.2 },
+    note: 'Focus takes longer; fresh air and quiet help.',
+  },
+  reproductive: {
+    minutes: { Fitness: 1.25 },
+    microNeeds: { 'pain-mobility': 1.4 },
+    note: 'Warmth, water and gentler exercise help.',
+  },
+  respiratory: {
+    minutes: { Fitness: 1.3, Travel: 1.1, Movement: 1.1 },
+    microNeeds: { 'airway-comfort': 1.4 },
+    note: 'Exertion and travel take longer.',
+  },
+  neurological: {
+    minutes: { Learning: 1.2, Phone: 1.15 },
+    microNeeds: { 'sensory-load': 1.5, 'executive-spoons': 1.2 },
+    note: 'Screens, light and noise weigh more.',
+  },
+  digestive: { minutes: { Travel: 1.05 }, microNeeds: { 'pain-mobility': 1.3 }, note: 'More restroom breaks and water.' },
+  endocrine: { minutes: { Fitness: 1.15 }, microNeeds: { 'executive-spoons': 1.3 }, note: 'Thirst and restroom breaks come sooner.' },
+  cardio: {
+    minutes: { Fitness: 1.3, Travel: 1.15, Movement: 1.15 },
+    microNeeds: { 'pain-mobility': 1.3 },
+    note: 'Pace yourself: exertion takes longer.',
+  },
+  musculoskeletal: {
+    minutes: { Fitness: 1.35, Travel: 1.2, Movement: 1.2 },
+    microNeeds: { 'pain-mobility': 1.6 },
+    note: 'Stiffness builds: gentle movement and warmth help.',
+  },
+};
+
+/** Action time multipliers during a flare of `def` (its own, else its category's). */
+export function flareTimeMultipliers(def: ChronicConditionDef): Record<string, number> {
+  return def.flareCondition.minutes ?? CHRONIC_CATEGORY_PROFILES[def.category]?.minutes ?? {};
+}
+
+/** Micro-need drain multipliers during a flare of `def` (its own, else its category's). */
+export function flareMicroNeedMultipliers(def: ChronicConditionDef): Partial<Record<MicroNeedId, number>> {
+  if (def.linkedNeeds) return Object.fromEntries(def.linkedNeeds.map((id) => [id, def.flareCondition.microNeeds?.[id] ?? 1.3]));
+  if (def.flareCondition.microNeeds) return def.flareCondition.microNeeds;
+  if (def.id === 'adhd') return { 'dopamine-drive': 1.5, 'executive-spoons': 1.3 };
+  if (def.id.startsWith('diabetes-type')) return { 'glycemic-stability': 1.5 };
+  if (['atopic-eczema', 'psoriasis'].includes(def.id)) return { 'sensory-load': 1.3 };
+  return CHRONIC_CATEGORY_PROFILES[def.category]?.microNeeds ?? {};
+}
+
+/** Every registered (built-in, modded or custom) mental-health or neurodivergent condition id. */
+export function mentalAndNeuroConditionIds(game: Game): Id[] {
+  return chronicConditionsRegistry(game)
+    .filter((d) => d.category === 'mental' || d.category === 'neurodivergent')
+    .map((d) => d.id);
+}
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v * 10) / 10));
 
-function customSpecToChronicDef(spec: CustomConditionSpec): ChronicConditionDef {
+export function customSpecToChronicDef(spec: CustomConditionSpec): ChronicConditionDef {
   const triggerPressure: ChronicTriggerDef =
     spec.triggerKind === 'crowds'
       ? {
@@ -142,6 +225,7 @@ function customSpecToChronicDef(spec: CustomConditionSpec): ChronicConditionDef 
     summary: spec.summary,
     careTips: spec.careTips,
     strengthNote: spec.strengthNote,
+    baseline: spec.baseline,
     ...(spec.dailyMedLabel
       ? {
           dailyMed: {
@@ -165,8 +249,12 @@ function customSpecToChronicDef(spec: CustomConditionSpec): ChronicConditionDef 
       id: `flare.${spec.id}`,
       label: `${spec.label} flare`,
       description: `Heightened ${spec.label.toLowerCase()} symptoms — rest or coping tools help.`,
-      mood: -Math.abs(spec.flareMoodPenalty || 6),
+      mood: -Math.abs(spec.flareMoodPenalty ?? 6),
       ...(spec.flareDrains && Object.keys(spec.flareDrains).length ? { drains: spec.flareDrains } : {}),
+      ...(spec.flareMinutes && Object.keys(spec.flareMinutes).length ? { minutes: spec.flareMinutes } : {}),
+      ...(spec.flareMicroNeeds && Object.keys(spec.flareMicroNeeds).length
+        ? { microNeeds: spec.flareMicroNeeds as Partial<Record<MicroNeedId, number>> }
+        : {}),
       remedyHint: spec.careTips,
     },
     triggers: [triggerPressure],
@@ -180,6 +268,8 @@ export interface ConditionEffectChip {
 }
 
 export interface ConditionEffectsSummary {
+  linkedNeeds: string[];
+  baselineLabel: string;
   symptomName: string;
   symptomDesc: string;
   flareChips: ConditionEffectChip[];
@@ -188,6 +278,8 @@ export interface ConditionEffectsSummary {
   dailyEffect: string | null;
   rescueEffect: string | null;
   recoveryLabel: string;
+  /** How a flare shapes an ordinary day (from the category profile), e.g. "Exertion and travel take longer." */
+  dayNote: string;
 }
 
 const STAT_LABEL_MAP: Record<string, string> = {
@@ -196,6 +288,10 @@ const STAT_LABEL_MAP: Record<string, string> = {
   'need.fun': 'Fun',
   'need.social': 'Social',
   'need.hygiene': 'Hygiene',
+  'fresh-air': 'Fresh air',
+  'eye-rest': 'Eye rest',
+  quiet: 'Quiet time',
+  bladder: 'Bathroom',
 };
 
 function humanizeStatKey(key: string): string {
@@ -234,6 +330,27 @@ export function describeConditionEffects(def: ChronicConditionDef): ConditionEff
     }
   }
 
+  for (const [cat, mult] of Object.entries(flareTimeMultipliers(def))) {
+    if (typeof mult !== 'number' || Math.abs(mult - 1) < 0.01) continue;
+    const pct = Math.round(Math.abs(mult - 1) * 100);
+    const what = cat === '*' ? 'Everything' : cat;
+    flareChips.push({
+      kind: mult > 1 ? 'drain' : 'buff',
+      label: `${what} ${mult > 1 ? '+' : '-'}${pct}% time`,
+      detail: `${what === 'Everything' ? 'Every activity' : `${cat} activities`} take ${pct}% ${mult > 1 ? 'longer' : 'less time'} during a flare`,
+    });
+  }
+  for (const [need, mult] of Object.entries(flareMicroNeedMultipliers(def))) {
+    if (typeof mult !== 'number' || Math.abs(mult - 1) < 0.01) continue;
+    const name = humanizeStatKey(need);
+    const pct = Math.round(Math.abs(mult - 1) * 100);
+    flareChips.push({
+      kind: mult > 1 ? 'drain' : 'buff',
+      label: `${name} need ${mult > 1 ? '+' : '-'}${pct}%`,
+      detail: `${name} runs down ${pct}% ${mult > 1 ? 'faster' : 'slower'} during a flare`,
+    });
+  }
+
   const buffChips: ConditionEffectChip[] = [];
   if (def.managedBonus) {
     if ((def.managedBonus.mood ?? 0) > 0) {
@@ -255,6 +372,9 @@ export function describeConditionEffects(def: ChronicConditionDef): ConditionEff
     }
   }
 
+  if (!def.managedBonus) buffChips.push({ kind: 'buff', label: 'Steady energy', detail: 'Energy drains 3% more slowly when well-managed.' });
+  if (careStrengths[def.id])
+    buffChips.push({ kind: 'buff', label: effectLabel(careStrengths[def.id]!), detail: def.strengthNote ?? 'Well-managed bonus' });
   const protPct = Math.round((1 - (def.dailyProtectionMult ?? 0.35)) * 100);
   const intervalH = def.dailyMed?.intervalHours ?? 24;
   const dailyEffect = def.dailyMed ? `${def.dailyMed.label}: cuts trigger buildup by ${protPct}% for ${intervalH}h` : null;
@@ -264,14 +384,20 @@ export function describeConditionEffects(def: ChronicConditionDef): ConditionEff
   const recoveryLabel = `Recovers -${recRate}%/hr when triggers are quiet`;
 
   return {
+    linkedNeeds: Object.keys(flareMicroNeedMultipliers(def)).map(humanizeStatKey),
+    baselineLabel: effectLabel(baselineFor(def)),
     symptomName: def.flareCondition.label,
     symptomDesc: def.flareCondition.description,
     flareChips,
     buffChips,
-    triggerLabels: def.triggers.map((t) => t.label),
+    triggerLabels: [
+      ...def.triggers.map((t) => t.label),
+      ...environmentalRules(def).map((r) => r.metric + (r.min !== undefined ? ' ≥ ' + r.min : ' ≤ ' + r.max)),
+    ],
     dailyEffect,
     rescueEffect,
     recoveryLabel,
+    dayNote: CHRONIC_CATEGORY_PROFILES[def.category]?.note ?? '',
   };
 }
 
@@ -332,7 +458,7 @@ export function chronicHealthReport(game: Game, who: Id): ChronicConditionReport
       };
     }
     const flare = Math.round(st.flare);
-    const flaring = flare >= 60 || game.hasCondition(who, def.flareCondition.id);
+    const flaring = flare >= 60 || !!st.flaring || game.hasCondition(who, def.flareCondition.id);
     const status: ChronicConditionReport['status'] = flaring ? 'flaring' : flare >= 30 ? 'mild' : 'calm';
     const statusWord = status === 'flaring' ? 'Flaring' : status === 'mild' ? 'Mild symptoms' : 'Well managed';
     const tone: 'good' | 'ok' | 'warn' = status === 'flaring' ? 'warn' : status === 'mild' ? 'ok' : 'good';
@@ -519,6 +645,7 @@ export function registerChronicCondition(api: ModApi, def: ChronicConditionDef):
       category: 'physical',
       mood: def.flareCondition.mood,
       drains: def.flareCondition.drains,
+      minutes: flareTimeMultipliers(def),
       remedyHint: def.flareCondition.remedyHint,
     },
     { override: true },
@@ -2204,8 +2331,66 @@ export const BUILTIN_CHRONIC_CONDITIONS: readonly ChronicConditionDef[] = [
   },
 ];
 
+const careStrengths: Record<string, Omit<SimModifier, 'label'>> = {
+  adhd: { gains: { 'attribute.creativity': 1.12 } },
+  autism: { gains: { 'skill.*': 1.2, 'attribute.creativity': 1.2 } },
+  anxiety: { gains: { 'skill.computing': 1.05 } },
+  bpd: { impressions: { social: 0.05 }, gains: { 'attribute.creativity': 1.08 } },
+  dyslexia: { gains: { 'attribute.creativity': 1.12 } },
+  'sensory-processing': { gains: { 'attribute.creativity': 1.12 } },
+};
+function effectLabel(effect: Omit<SimModifier, 'label'>): string {
+  return Object.entries(effect)
+    .flatMap(([kind, values]) =>
+      typeof values === 'number'
+        ? [kind + ' ' + values]
+        : typeof values === 'object' && values
+          ? Object.entries(values).map(([key, amount]) => humanizeStatKey(key) + ' ' + kind + ' ' + (kind === 'impressions' ? '+' : '×') + amount)
+          : [],
+    )
+    .join(', ');
+}
+function environmentalRules(def: ChronicConditionDef): TriggerRule[] {
+  if (def.environmentTriggers) return def.environmentTriggers;
+  const linked = flareMicroNeedMultipliers(def);
+  if (linked['airway-comfort']) return [{ metric: 'airQuality', max: 45, pressure: 5 }];
+  if (linked['sensory-load']) return [{ metric: 'noise', min: 75, pressure: 4 }];
+  if (linked['pain-mobility']) return [{ metric: 'exertion', min: 75, pressure: 4 }];
+  if (linked['social-battery']) return [{ metric: 'crowd', min: 75, pressure: 3 }];
+  return [];
+}
+function baselineFor(def: ChronicConditionDef): Omit<SimModifier, 'label'> {
+  if (def.baseline) return def.baseline;
+  const minutes = Object.fromEntries(
+    Object.entries(flareTimeMultipliers(def)).map(([category, mult]) => [category, Math.round((1 + (mult - 1) * 0.2) * 100) / 100]),
+  );
+  return { minutes: { ...minutes, Needs: 0.98 } };
+}
+
+/** Live effects of flaring custom conditions (built-in and modded flares are engine conditions instead). */
+export function customFlareModifiers(game: Game, who: Id): SimModifier[] {
+  const out: SimModifier[] = [];
+  for (const [cid, st] of Object.entries(chronicHealthOf(game, who))) {
+    const def = chronicConditionDef(game, cid);
+    if (!def) continue;
+    out.push({ label: def.label, tone: 'neutral', ...baselineFor(def) });
+    if (st.flare <= 25 && careStrengths[cid]) out.push({ label: def.strengthNote ?? def.label, tone: 'good', ...careStrengths[cid] });
+    if (st.flare <= 25 && !def.managedBonus) out.push({ label: def.label + ' · well managed', tone: 'good', drains: { 'need.energy': 0.97 } });
+    if (!st.flaring || game.content.conditions.has(def.flareCondition.id)) continue;
+    out.push({
+      label: def.flareCondition.label,
+      tone: 'bad',
+      mood: def.flareCondition.mood,
+      ...(def.flareCondition.drains ? { drains: def.flareCondition.drains } : {}),
+      minutes: flareTimeMultipliers(def),
+    });
+  }
+  return out;
+}
+
 export function registerChronicHealthSystem(api: ModApi): void {
   api.defineRegistry<ChronicConditionDef>(REGISTRY_ID);
+  api.modifier({ id: 'core-life.custom-flares', resolve: customFlareModifiers });
   for (const def of BUILTIN_CHRONIC_CONDITIONS) {
     registerChronicCondition(api, def);
   }
@@ -2243,9 +2428,15 @@ export function registerChronicHealthSystem(api: ModApi): void {
           continue;
         }
 
-        let pressure = 0;
+        const needs = microNeedsEnabled(game) ? microNeedsOf(game, me.id) : {};
+        let pressure = Object.keys(flareMicroNeedMultipliers(def)).reduce((sum, id) => sum + Math.max(0, 30 - (needs[id] ?? 100)) * 0.4, 0);
         for (const trig of def.triggers) {
           pressure += Math.max(0, trig.pressure(game, me.id, st));
+        }
+        const rules = environmentalRules(def);
+        if (rules.length) {
+          const env = environmentOf(game, me.id);
+          for (const rule of rules) pressure += triggerPressure(env, rule);
         }
         if (isMentalOrNeuro) pressure *= cfg.mentalSensitivityMult;
 
@@ -2260,6 +2451,22 @@ export function registerChronicHealthSystem(api: ModApi): void {
 
         next[condId] = { ...st, flare: nextFlare };
         if (nextFlare !== st.flare) changed = true;
+
+        // Custom (pack) conditions have no engine condition: track the flare in state, applied as a live modifier.
+        if (!game.content.conditions.has(def.flareCondition.id)) {
+          const wasFlaring = !!st.flaring;
+          const flaring = nextFlare >= 60 ? true : nextFlare <= 35 ? false : wasFlaring;
+          if (flaring !== wasFlaring) {
+            changed = true;
+            if (flaring) next[condId] = { ...next[condId]!, flaring: true };
+            else {
+              const { flaring: _off, ...rest } = next[condId]!;
+              next[condId] = rest;
+            }
+            if (flaring) game.narrate(`${def.label} flare-up: ${def.flareCondition.description}`, 'bad');
+          }
+          continue;
+        }
 
         if (nextFlare >= 60 && game.content.conditions.has(def.flareCondition.id)) {
           const already = game.hasCondition(me.id, def.flareCondition.id);

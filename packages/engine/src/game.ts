@@ -1,6 +1,6 @@
 import { relationOf, type NarrateData } from './builtins';
 import type { Content } from './content';
-import type { ActionCtx, ActionDef, ActionInput, ActionVariant, Backdrop, BackdropMenuItem, PlayerSpec } from './defs';
+import type { ActionCtx, ActionDef, ActionInput, ActionVariant, ActiveSimModifier, Backdrop, BackdropMenuItem, PlayerSpec } from './defs';
 import { Rng, type RngState } from './rng';
 import { checkSetting, type SettingValue } from './settings';
 import { compareVersions } from './semver';
@@ -18,6 +18,8 @@ export interface ActionOption {
   category: string;
   description?: string;
   minutes: number;
+  costs?: Record<string, number>;
+  outcomes?: Record<string, number>;
   totalMinutes?: number;
   timeNote?: string;
   enabled: boolean;
@@ -556,6 +558,21 @@ export class Game {
     this.emit<NarrateData>('narrate', { text, kind, at: at ?? this.player.location, ...extra });
   }
 
+  private multiplier(table: Record<string, number> | undefined, key: string): number {
+    const prefix = key.indexOf('.');
+    const value = table?.[key] ?? (prefix >= 0 ? table?.[key.slice(0, prefix) + '.*'] : undefined) ?? table?.['*'] ?? 1;
+    return Number.isFinite(value) && value >= 0 ? value : 1;
+  }
+
+  modifierFor(who: Id, kind: 'mood' | 'gains' | 'drains' | 'impressions' | 'actionMinutes' | 'actionCosts' | 'actionOutcomes', key = '*'): number {
+    if (kind === 'actionMinutes') return this.timeFactor(who, key);
+    const modifiers = this.modifiersOf(who);
+    if (kind === 'mood') return modifiers.reduce((sum, m) => sum + (m.mood ?? 0), 0);
+    if (kind === 'impressions') return modifiers.reduce((sum, m) => sum + (m.impressions?.[key] ?? 0), 0);
+    const factor = modifiers.reduce((v, m) => v * this.multiplier(m[kind], key), 1);
+    return kind === 'actionCosts' ? Math.min(2, Math.max(0.5, factor)) : factor;
+  }
+
   addStats(who: Id, deltas: Record<string, number>): void {
     const clean = Object.fromEntries(Object.entries(deltas).filter(([, v]) => v !== 0 && Number.isFinite(v)));
     // Traits scale gains and losses (T-702). Applied before the event, so the log holds the final numbers.
@@ -580,6 +597,14 @@ export class Game {
         for (const [stat, v] of Object.entries(clean)) {
           const m = v > 0 ? def.gains?.[stat] : def.drains?.[stat];
           if (m !== undefined) clean[stat] = v * m;
+        }
+      }
+      // Live modifiers (micro-needs, weather, custom condition flares) scale the same way.
+      for (const mod of this.modifiersOf(who)) {
+        if (!mod.gains && !mod.drains) continue;
+        for (const [stat, v] of Object.entries(clean)) {
+          const m = this.multiplier(v > 0 ? mod.gains : mod.drains, stat);
+          if (m !== undefined && Number.isFinite(m)) clean[stat] = v * Math.max(0, m);
         }
       }
       // Attributes gently boost matching skill gains (neutral 50 = 1.0x, 0 = 0.8x, 100 = 1.2x).
@@ -620,6 +645,47 @@ export class Game {
 
   give(who: Id, item: Id, qty = 1): void {
     if (qty !== 0) this.emit('item.add', { who, item, qty });
+  }
+
+  /**
+   * Live effects on `who` from every registered SimModifierDef. Computed on demand from the world, never stored, so
+   * they need no events and replay is unaffected. A def that throws is reported and skipped.
+   */
+  modifiersOf(who: Id): ActiveSimModifier[] {
+    const out: ActiveSimModifier[] = [];
+    if (!this.world.characters[who]) return out;
+    for (const def of this.content.modifiers.all()) {
+      try {
+        if (def.trait && !this.char(who).traits.includes(def.trait)) continue;
+        if (def.condition && !this.hasCondition(who, def.condition)) continue;
+        if (def.resolve) {
+          for (const m of def.resolve(this, who) ?? []) out.push({ ...m, source: def.id });
+        } else {
+          const { id, trait, condition, resolve, ...effect } = def;
+          out.push({ ...effect, label: def.label ?? id, source: id });
+        }
+      } catch (err) {
+        this.problem(`modifier ${def.id}`, (err as Error).message);
+      }
+    }
+    return out;
+  }
+
+  /** How much longer (>1) or shorter (<1) an option in `category` takes for `who` right now (0.5..2). */
+  timeFactor(who: Id, category: string): number {
+    const c = this.world.characters[who];
+    if (!c) return 1;
+    let f = 1;
+    const apply = (m?: Record<string, number>) => {
+      if (!m) return;
+      const v = m[category] ?? m['*'];
+      if (v !== undefined && Number.isFinite(v) && v > 0) f *= v;
+    };
+    for (const [cid, until] of Object.entries(c.conditions)) {
+      if (until > this.world.time) apply(this.content.conditions.get(cid)?.minutes);
+    }
+    for (const m of this.modifiersOf(who)) apply(m.actionMinutes ?? m.minutes);
+    return Math.max(0.5, Math.min(2, f));
   }
 
   addCondition(who: Id, id: string, hours: number): void {
@@ -698,6 +764,12 @@ export class Game {
     const out: { def: ActionDef; ctx: ActionCtx; option: ActionOption }[] = [];
 
     const actorMinor = isMinor(this.world, actorId);
+    const timeFactors = new Map<string, number>();
+    const timeFactor = (category: string) => {
+      let f = timeFactors.get(category);
+      if (f === undefined) timeFactors.set(category, (f = this.timeFactor(actorId, category)));
+      return f;
+    };
     for (const def of only ? [this.content.actions.get(only)].filter((d): d is ActionDef => !!d) : this.content.actions.all()) {
       const romantic = isRomanticAction(def);
       if (romantic && actorMinor) continue;
@@ -722,7 +794,26 @@ export class Game {
                   break;
                 }
               }
-            const minutes = Math.max(0, Math.round(typeof def.minutes === 'function' ? def.minutes(ctx) : def.minutes));
+            const baseMinutes = typeof def.minutes === 'function' ? def.minutes(ctx) : def.minutes;
+            const minutes = Math.max(0, Math.round(baseMinutes > 0 ? baseMinutes * timeFactor(category) : baseMinutes));
+            const costs =
+              def.costs &&
+              Object.fromEntries(
+                Object.entries(def.costs)
+                  .filter(([, amount]) => Number.isFinite(amount) && amount > 0)
+                  .map(([stat, n]) => [stat, Math.max(0, n) * this.modifierFor(actorId, 'actionCosts', category)]),
+              );
+            if (available === true && costs) {
+              const short = Object.entries(costs).find(([stat, n]) => this.stat(actorId, stat) < n);
+              if (short) available = `Needs ${short[1]} ${this.content.stats.get(short[0])?.label ?? short[0]}.`;
+            }
+            const outcomes =
+              def.outcomes &&
+              Object.fromEntries(
+                Object.entries(def.outcomes)
+                  .filter(([, amount]) => Number.isFinite(amount))
+                  .map(([stat, n]) => [stat, n * this.modifierFor(actorId, 'actionOutcomes', category)]),
+              );
             const label = variant?.label ?? (typeof def.label === 'function' ? def.label(ctx) : def.label);
             const note = typeof def.note === 'function' ? def.note(ctx) : def.note;
             out.push({
@@ -733,6 +824,8 @@ export class Game {
                 actionId: def.id,
                 label,
                 category,
+                ...(costs ? { costs } : {}),
+                ...(outcomes ? { outcomes } : {}),
                 description: variant?.description ?? def.description,
                 minutes,
                 ...(def.timeNote ? { timeNote: def.timeNote } : {}),
@@ -832,6 +925,8 @@ export class Game {
         this.problem(`action ${def.id}.${stage}`, (err as Error).message);
       }
     };
+    if (option.costs)
+      this.emit('stats.add', { who: actorId, deltas: Object.fromEntries(Object.entries(option.costs).map(([stat, n]) => [stat, -n])) });
     guard('start', () => def.start?.(ctx));
     let interrupted: string | undefined;
     const start = this.world.time;
@@ -850,6 +945,7 @@ export class Game {
       this.emit('activity.set', { who: actorId, activity: null, ...(interrupted ? { stopped: interrupted } : {}) });
     }
     guard('perform', () => def.perform(ctx));
+    if (!interrupted && option.outcomes) this.addStats(actorId, option.outcomes);
     const minutes = this.world.time - start;
     return { ok: true, minutes: interrupted ? minutes : option.minutes, events: this.log.slice(from), ...(interrupted ? { interrupted } : {}) };
   }

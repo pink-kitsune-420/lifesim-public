@@ -3,6 +3,7 @@ import type {
   ActionDef,
   ConditionDef,
   GateDef,
+  SimModifierDef,
   WorldOptionDef,
   ArtDef,
   AvatarDef,
@@ -55,6 +56,8 @@ export class Content {
   readonly scenarios = new Registry<ScenarioDef>('scenario');
   readonly panels = new Registry<PanelDef>('panel');
   readonly gates = new Registry<GateDef>('gate');
+  /** Live, computed effects on people (see SimModifierDef). */
+  readonly modifiers = new Registry<SimModifierDef>('modifier');
   readonly worldOptions = new Registry<WorldOptionDef>('world option');
   readonly avatars = new Registry<AvatarDef>('avatar');
   readonly backdrops = new Registry<BackdropDef>('backdrop');
@@ -132,6 +135,8 @@ export interface ModApi {
   panel(def: PanelDef, options?: RegisterOptions): void;
   /** Disable options from any mod, with a reason (see GateDef). */
   gate(def: GateDef, options?: RegisterOptions): void;
+  /** A live effect computed from the world: mood, stat gain/drain multipliers, action time, impressions. */
+  modifier(def: SimModifierDef, options?: RegisterOptions): void;
   /** A choice made when a world is created (T-701); read it with `game.option(id)`. */
   worldOption(def: WorldOptionDef, options?: RegisterOptions): void;
   /** A picture source for characters (T-703); the UI falls back to initials. */
@@ -211,6 +216,7 @@ function makeApi(content: Content, modId: string): ModApi {
     scenario: (def, o) => void content.scenarios.add(def, modId, o),
     panel: (def, o) => void content.panels.add(def, modId, o),
     gate: (def, o) => void content.gates.add(def, modId, o),
+    modifier: (def, o) => void content.modifiers.add(def, modId, o),
     worldOption: (def, o) => void content.worldOptions.add(def, modId, o),
     avatar: (def, o) => void content.avatars.add(def, modId, o),
     backdrop: (def, o) => void content.backdrops.add(def, modId, o),

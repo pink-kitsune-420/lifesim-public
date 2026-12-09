@@ -3,6 +3,7 @@ import { registerCoreEquipment } from './equipment';
 import { ensureStarterPocketDevice, registerCorePocketDevices } from './pocket-device';
 export * from './pocket-device';
 import { registerCharacterStates } from './character-state';
+import { microNeedsOnConsume, registerMicroNeeds } from './micro-needs';
 export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from './character-state';
 import { dirtyDishesAt, executeCookRecipe, MAX_SINK_DISHES, planSmartAutoCook, registerCookingSystem } from './cooking';
 export * from './cooking';
@@ -20,6 +21,8 @@ import {
 export * from './food-health';
 import { chronicHealthOf, registerChronicHealthSystem } from './health-conditions';
 export * from './health-conditions';
+export * from './environment';
+export * from './micro-needs';
 import { registerClinicalHealthSystem } from './clinical';
 export * from './clinical';
 import { recordSleepSession, registerMedicalSimSystem } from './medical-sim';
@@ -417,6 +420,7 @@ export function computeMood(game: Game, who: Id): number {
   for (const id of Object.keys(game.char(who).conditions)) {
     if (game.hasCondition(who, id)) mood += game.content.conditions.get(id)?.mood ?? 0;
   }
+  for (const m of game.modifiersOf(who)) if (m.mood && Number.isFinite(m.mood)) mood += m.mood;
   return Math.max(0, Math.min(100, Math.round(mood)));
 }
 
@@ -432,6 +436,7 @@ export function moodWord(mood: number): string {
 export function consume(game: Game, who: Id, item: ItemDef): void {
   if (item.effects?.stats) game.addStats(who, item.effects.stats);
   if (item.effects?.condition) game.addCondition(who, item.effects.condition.id, item.effects.condition.hours);
+  microNeedsOnConsume(game, who, item.id, item.tags);
   const id = item.id.toLowerCase();
   const prof = itemNutrients(item.id, item);
   const gi = itemGlycemicLoad(item.id, item);
@@ -710,6 +715,7 @@ export const coreLife: ModDefinition = {
     registerRoomSystem(api);
     registerFoodHealthSystem(api);
     registerChronicHealthSystem(api);
+    registerMicroNeeds(api);
     registerClinicalHealthSystem(api);
     registerMedicalSimSystem(api);
     registerMindBodyIdentitySystem(api);
