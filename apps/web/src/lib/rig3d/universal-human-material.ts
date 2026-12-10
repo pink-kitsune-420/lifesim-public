@@ -46,10 +46,31 @@ function attachUniversalSkinShader(
     shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
     shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
 
-    shader.fragmentShader = shader.fragmentShader
+    // Surface-region pigment (T-2518): rgb + (1 - coverage), so meshes without the attribute stay untinted.
+    shader.vertexShader = (shader.vertexShader ?? '')
       .replace(
         '#include <common>',
         `#include <common>
+        attribute vec4 regionTint;
+        varying vec4 vRegionTint;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vRegionTint = regionTint;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float regionTintW = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vRegionTint.rgb, regionTintW);`,
+      )
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec4 vRegionTint;
         uniform vec3 uSubsurfaceColor;
         uniform vec3 uShadowColor;
         uniform vec3 uRimColor;
@@ -90,7 +111,7 @@ function attachUniversalSkinShader(
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v3-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-skin-v4-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(
@@ -831,12 +852,16 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
       uniform float uThickness;
       ${useOutlineMask ? 'attribute float aOutlineMask;' : ''}
       #include <common>
+      #include <morphtarget_pars_vertex>
       #include <skinning_pars_vertex>
       void main() {
+        #include <morphinstance_vertex>
         #include <beginnormal_vertex>
+        #include <morphnormal_vertex>
         #include <skinbase_vertex>
         #include <skinnormal_vertex>
         #include <begin_vertex>
+        #include <morphtarget_vertex>
         float mask = ${useOutlineMask ? 'aOutlineMask' : '1.0'};
         transformed += normalize(objectNormal) * (uThickness * mask);
         #include <skinning_vertex>

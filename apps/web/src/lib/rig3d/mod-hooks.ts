@@ -11,6 +11,7 @@ import type {
 } from './orifice-system';
 import type { MatchingSkinMaterialOptions } from './universal-human-material';
 import type { Rig3DCameraPreset } from './rig3d-types';
+import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
 
 export interface Rig3DModFrameContext {
   dtSeconds: number;
@@ -66,6 +67,16 @@ export interface Rig3DAttachmentContext {
   ) => THREE.MeshPhysicalMaterial;
   deformTorsoVertices: (id: string, fn: (pos: Float32Array, basePos: Float32Array, count: number) => void) => void;
   removeTorsoDeformation: (id: string) => void;
+  /**
+   * Sculpt part of torso_skin itself (T-2518): local subdivision, signed height, pigment tint and pose correctives.
+   * Returns null when refused, e.g. an `adultOnly` region on a character under 18. Dispose the handle on unmount.
+   * Optional so hand-built contexts stay valid; rigs always provide it.
+   */
+  registerSurfaceRegion?: (spec: Rig3DSurfaceRegionSpec) => Rig3DSurfaceRegionHandle | null;
+  /** Hip flexion/abduction, pelvic tilt and derived cleft spread for the current frame. */
+  getPoseSignals?: () => Rig3DPoseSignals;
+  /** Original torso vertex index → current index. Refinement only appends, so this is the identity today. */
+  torsoVertexRemap?: () => Uint32Array;
   orificeUtils: {
     createParametricOrificeProp: () => Rig3DOrificeProp;
     evaluateOrificeActionWave: (input: Rig3DOrificeInput, timeSec: number) => Rig3DOrificeActionWave;

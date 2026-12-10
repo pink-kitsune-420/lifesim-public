@@ -40,6 +40,12 @@
     saveDisplay(d);
     applyDisplay(d);
   }
+  function setAdvanced(k: keyof Display['anatomyDetailAdvanced'], raw: string) {
+    const next = { ...d.anatomyDetailAdvanced };
+    if (raw === 'preset') delete next[k];
+    else (next as Record<string, number>)[k] = Number(raw);
+    set('anatomyDetailAdvanced', next);
+  }
 </script>
 
 <div class="display">
@@ -92,6 +98,57 @@
       <option value="reduce">Reduced: no sliding or fading</option>
     </select>
   </label>
+  <label>
+    <span>Anatomy detail (3D)</span>
+    <select
+      value={d.anatomyDetail}
+      onchange={(e) => set('anatomyDetail', e.currentTarget.value as Display['anatomyDetail'])}
+      data-testid="anatomy-detail"
+    >
+      <option value="auto">Auto (matches this device; eases off if slow)</option>
+      <option value="low">Low: fastest</option>
+      <option value="medium">Medium: phones and laptops</option>
+      <option value="high">High: desktop</option>
+      <option value="ultra">Ultra: finest close-ups</option>
+    </select>
+  </label>
+  <details class="anatomy-advanced">
+    <summary>Anatomy detail: advanced</summary>
+    <label>
+      <span>Skin refinement</span>
+      <select
+        value={String(d.anatomyDetailAdvanced.regionSubdivision ?? 'preset')}
+        onchange={(e) => setAdvanced('regionSubdivision', e.currentTarget.value)}
+      >
+        <option value="preset">From preset</option>
+        <option value="0">Off (about 20 mm)</option>
+        <option value="1">1 level (about 10 mm)</option>
+        <option value="2">2 levels (about 5 mm)</option>
+      </select>
+    </label>
+    <label>
+      <span>Soft-tissue rate</span>
+      <select value={String(d.anatomyDetailAdvanced.softTissueHz ?? 'preset')} onchange={(e) => setAdvanced('softTissueHz', e.currentTarget.value)}>
+        <option value="preset">From preset</option>
+        <option value="30">30 Hz</option>
+        <option value="60">60 Hz</option>
+        <option value="120">120 Hz</option>
+      </select>
+    </label>
+    <label>
+      <span>Skin contacts</span>
+      <select
+        value={String(d.anatomyDetailAdvanced.maxSkinContacts ?? 'preset')}
+        onchange={(e) => setAdvanced('maxSkinContacts', e.currentTarget.value)}
+      >
+        <option value="preset">From preset</option>
+        <option value="0">Off</option>
+        <option value="2">2</option>
+        <option value="6">6</option>
+        <option value="10">10</option>
+      </select>
+    </label>
+  </details>
   <label>
     <span>Activity mode</span>
     <select value={session.activityMode} onchange={(e) => session.setActivityMode(e.currentTarget.value as 'interactive' | 'auto' | 'ask')}>
@@ -256,6 +313,19 @@
     border: 1px solid var(--line);
     border-radius: var(--r-sm);
     color: var(--paper);
+  }
+  .anatomy-advanced {
+    display: grid;
+    gap: 0.5rem;
+    font-size: var(--t-sm);
+    color: var(--muted);
+    min-width: 0;
+  }
+  .anatomy-advanced summary {
+    cursor: pointer;
+    min-height: 2.25rem;
+    display: flex;
+    align-items: center;
   }
   .mg-prefs {
     margin: 0.4rem 0 0.85rem;

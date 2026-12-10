@@ -34,6 +34,18 @@ import {
   type Rig3DOrificeMetrics,
 } from './orifice-system';
 import { computeInteractionSockets } from './scene-interaction';
+import {
+  computePoseSignals,
+  createTorsoSurfaceRegions,
+  glutealCleftRegionSpec,
+  REST_POSE_SIGNALS,
+  type Rig3DPoseSignals,
+  type Rig3DSurfaceAnchorName,
+  type Rig3DSurfaceRegionHandle,
+  type Rig3DSurfaceRegionSpec,
+  type TorsoSurfaceRegionSystem,
+} from './surface-regions';
+import { getActiveAnatomyDetail, reportAnatomyFrameTime, subscribeAnatomyDetail } from './anatomy-detail';
 import type {
   FullAnimationInput,
   HandPoseId,
@@ -314,8 +326,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }),
   );
 
-  const attachSkinnedOutline = (name: string, geo: THREE.BufferGeometry) => {
-    if (!skinnedOutlineMat) return;
+  const attachSkinnedOutline = (name: string, geo: THREE.BufferGeometry): THREE.SkinnedMesh | null => {
+    if (!skinnedOutlineMat) return null;
     let material: THREE.Material | THREE.Material[] = skinnedOutlineMat;
     if (name === 'head_skin' && headOutlineMat) {
       const cavityOutlineMat = trackMat(headOutlineMat.clone());
@@ -328,6 +340,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     ol.frustumCulled = false;
     ol.bind(skeleton);
     root.add(ol);
+    return ol;
   };
 
   // 3. Core Skinned Body Meshes (head_skin + torso_skin + eyelashes)
@@ -364,15 +377,25 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   torsoMesh.frustumCulled = false;
   torsoMesh.bind(skeleton);
   root.add(torsoMesh);
-  const torsoPosition = torsoGeo.getAttribute('position') as THREE.BufferAttribute;
-  const torsoBasePos = new Float32Array(torsoPosition.array as Float32Array);
+  // Surface regions (T-2518) rewrite torso_skin in place: refinement appends vertices (original indices never move),
+  // heights are baked into the rest shape and pose correctives become GPU morph targets. Deformers always start from
+  // the latest rest shape and only the vertices they move (plus a one-ring) get new normals.
+  let surfaceRegions: TorsoSurfaceRegionSystem | null = null;
+  let torsoPosition = torsoGeo.getAttribute('position') as THREE.BufferAttribute;
+  let torsoBasePos = new Float32Array(torsoPosition.array as Float32Array);
+  let torsoBaseNrm = new Float32Array(torsoGeo.getAttribute('normal').array as Float32Array);
   const torsoDeformers = new Map<string, (pos: Float32Array, basePos: Float32Array, count: number) => void>();
   const applyTorsoDeformers = () => {
     const pos = torsoPosition.array as Float32Array;
+    const nrmAttr = torsoGeo.getAttribute('normal') as THREE.BufferAttribute;
+    const nrm = nrmAttr.array as Float32Array;
     pos.set(torsoBasePos);
+    nrm.set(torsoBaseNrm);
     for (const deform of torsoDeformers.values()) deform(pos, torsoBasePos, torsoPosition.count);
     torsoPosition.needsUpdate = true;
-    torsoGeo.computeVertexNormals();
+    if (surfaceRegions) surfaceRegions.recomputeMovedNormals(pos, nrm);
+    else if (torsoDeformers.size) torsoGeo.computeVertexNormals();
+    nrmAttr.needsUpdate = true;
     torsoGeo.computeBoundingBox();
     torsoGeo.computeBoundingSphere();
   };
@@ -383,7 +406,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const removeTorsoDeformation = (id: string) => {
     if (torsoDeformers.delete(id)) applyTorsoDeformers();
   };
-  if (outlineWeight >= 0.7) attachSkinnedOutline('torso_skin', torsoGeo);
+  const torsoOutline = outlineWeight >= 0.7 ? attachSkinnedOutline('torso_skin', torsoGeo) : null;
 
   const lashGeo = trackGeo(new THREE.BufferGeometry());
   lashGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ev.lashPos), 3));
@@ -871,6 +894,49 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     rHand: restWorldPositions[12]!.clone(),
   };
 
+  // Surface regions: anchors resolve to rest-pose skin points with outward normals.
+  const surfaceAnchorFrames: Record<Rig3DSurfaceAnchorName, { origin: THREE.Vector3; normal: THREE.Vector3 }> = {
+    pelvisAnterior: { origin: anatomicalAnchors.pelvisAnterior, normal: anatomicalAnchors.pelvisNormal },
+    pelvisInferior: { origin: anatomicalAnchors.pelvisInferior, normal: new THREE.Vector3(0, -1, 0) },
+    pelvisPosterior: { origin: anatomicalAnchors.pelvisPosterior, normal: anatomicalAnchors.pelvisPosteriorNormal },
+    perinealBridge: { origin: anatomicalAnchors.perinealBridge, normal: new THREE.Vector3(0, -1, 0) },
+    chestL: { origin: anatomicalAnchors.chestL, normal: anatomicalAnchors.chestNormalL },
+    chestR: { origin: anatomicalAnchors.chestR, normal: anatomicalAnchors.chestNormalR },
+  };
+  const gluteFullnessRaw = pal.customAnatomy?.gluteFullness;
+  const gluteFullness01 = typeof gluteFullnessRaw === 'number' ? Math.min(1, Math.max(0, gluteFullnessRaw / 100)) : 0.5;
+  surfaceRegions = createTorsoSurfaceRegions({
+    geometry: torsoGeo,
+    resolveAnchor: (name) => surfaceAnchorFrames[name] ?? null,
+    maxSubdivision: getActiveAnatomyDetail().regionSubdivision,
+  });
+  const onTorsoRebuilt = () => {
+    if (!surfaceRegions) return;
+    torsoPosition = torsoGeo.getAttribute('position') as THREE.BufferAttribute;
+    torsoBasePos = new Float32Array(surfaceRegions.basePositions());
+    torsoBaseNrm = new Float32Array(surfaceRegions.baseNormals());
+    // Vertex count and morph targets changed: drop GPU buffers and morph textures; they re-upload on the next render.
+    torsoGeo.dispose();
+    torsoMesh.updateMorphTargets();
+    torsoOutline?.updateMorphTargets();
+    if (torsoDeformers.size) applyTorsoDeformers();
+  };
+  const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);
+  // Ordinary body shape every character needs: the gluteal cleft opens with hip flexion and abduction.
+  surfaceRegions.register(glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 }));
+  surfaceRegions.flush();
+  let poseSignals: Rig3DPoseSignals = { ...REST_POSE_SIGNALS };
+  const registerSurfaceRegion = (spec: Rig3DSurfaceRegionSpec): Rig3DSurfaceRegionHandle | null => {
+    if (!surfaceRegions || !spec?.id) return null;
+    if (spec.adultOnly && !isAdultHooksAllowed(pal.age)) return null;
+    try {
+      return surfaceRegions.register(spec);
+    } catch {
+      return null;
+    }
+  };
+  const offAnatomyDetail = subscribeAnatomyDetail((preset) => surfaceRegions?.setMaxSubdivision(preset.regionSubdivision));
+
   const orificeRegistry = createOrificeRegistry();
   let lastOrificeCoupling: Rig3DOrificeCouplingOutput = {};
   let mouthPropOverrideActive = false;
@@ -976,6 +1042,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           }),
         deformTorsoVertices,
         removeTorsoDeformation,
+        registerSurfaceRegion,
+        getPoseSignals: () => poseSignals,
+        torsoVertexRemap: () => surfaceRegions?.remap() ?? new Uint32Array(0),
         orificeUtils: {
           createParametricOrificeProp: () => createParametricOrificeProp(THREE),
           evaluateOrificeActionWave,
@@ -988,6 +1057,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       // Never fail rig creation because of an external attachment hook.
     }
   }
+  // Rebuild once for every region the attachments registered.
+  surfaceRegions.flush();
 
   // Toggleable Anatomy Debug Overlay (41 bones + 12 muscle groups + wireframe)
   const debugOverlayGroup = new THREE.Group();
@@ -1452,6 +1523,19 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       perfUniforms.uPulseMod.value = telemetry.circulatory.pulseWave;
     }
 
+    // Surface regions: apply pending rebuilds (new regions, Anatomy Detail changes), then drive pose correctives.
+    if (surfaceRegions) {
+      if (surfaceRegions.dirty) surfaceRegions.flush();
+      poseSignals = computePoseSignals(bonesByName, { gluteFullness01 });
+      const infl = torsoMesh.morphTargetInfluences;
+      if (infl && infl.length) {
+        surfaceRegions.influencesFor(poseSignals, infl);
+        const olInfl = torsoOutline?.morphTargetInfluences;
+        if (olInfl) for (let i = 0; i < olInfl.length; i++) olInfl[i] = infl[i] ?? 0;
+      }
+    }
+    reportAnatomyFrameTime(dtSeconds, elapsedSeconds);
+
     // Run attachments and every registered orifice independently on the same frame context.
     const modCtx = {
       dtSeconds: stepDt,
@@ -1688,8 +1772,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
     orificeRegistry.dispose();
+    offAnatomyDetail();
+    offTorsoRebuilt();
     torsoDeformers.clear();
     applyTorsoDeformers();
+    surfaceRegions?.dispose();
+    surfaceRegions = null;
     oralRig.dispose();
     for (const g of geometries) g.dispose();
     for (const m of materials) m.dispose();
@@ -1718,6 +1806,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     resetAllOrifices,
     getOrificeState,
     getOrificeMetrics,
+    getPoseSignals: () => ({ ...poseSignals }),
+    registerSurfaceRegion,
+    getSurfaceCorrectives: () => {
+      const ids = surfaceRegions?.correctiveIds() ?? [];
+      const infl = torsoMesh.morphTargetInfluences ?? [];
+      return ids.map((id, i) => ({ id, influence: infl[i] ?? 0 }));
+    },
     update,
     updateVisibility,
     getJointWorldPositions,

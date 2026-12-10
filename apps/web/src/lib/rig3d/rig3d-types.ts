@@ -3,6 +3,7 @@ import type { MakeupConfig, SkeletonPose } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
 import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
 import type { Rig3DOrificeDefinition, Rig3DOrificeInput, Rig3DOrificeMetrics } from './orifice-system';
+import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
 export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile' | 'perineal' | 'rear';
@@ -204,5 +205,11 @@ export interface Rig3DInstance {
   updateVisibility?: (camera?: THREE.Camera) => void;
   getJointWorldPositions: () => JointWorldMap;
   getBoundingMetrics: () => { minY: number; maxY: number; centerY: number; height: number };
+  /** Pose signals (hip flexion/abduction, cleft spread) from the last update (T-2518). */
+  getPoseSignals?: () => Rig3DPoseSignals;
+  /** Register a torso surface region; null when refused (e.g. adult-only on a character under 18). */
+  registerSurfaceRegion?: (spec: Rig3DSurfaceRegionSpec) => Rig3DSurfaceRegionHandle | null;
+  /** Pose correctives on torso_skin and their current influences. */
+  getSurfaceCorrectives?: () => Array<{ id: string; influence: number }>;
   dispose: () => void;
 }

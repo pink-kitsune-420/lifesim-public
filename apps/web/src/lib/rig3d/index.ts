@@ -14,6 +14,8 @@ export * from './viseme-engine';
 export * from './anatomy-physiology';
 export * from './mod-hooks';
 export * from './orifice-system';
+export * from './surface-regions';
+export * from './anatomy-detail';
 export * from './body-animation';
 export * from './animation-catalog';
 export * from './scene-interaction';

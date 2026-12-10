@@ -1,6 +1,7 @@
 // Display preferences (T-1802): text size, contrast and motion. Kept in this browser for every game, applied to the
 // page as data attributes the stylesheet reads, so a change shows at once and nothing in a save changes.
 import { normalizeArtStyleSetting, type ArtStyleSetting } from '@lifesim/bundled';
+import { isAnatomyDetailSetting, setAnatomyDetailSetting, type AnatomyDetailOverrides, type AnatomyDetailSetting } from './rig3d/anatomy-detail';
 
 export interface Display {
   text: 'normal' | 'large' | 'larger';
@@ -9,10 +10,33 @@ export interface Display {
   motion: 'system' | 'reduce';
   /** Preferred art style for SVG characters, portraits, painted scenes and AI prompts (a life can override it). */
   artStyle: ArtStyleSetting;
+  /** 3D body detail (T-2518): surface refinement, soft tissue, canals and skin contacts. Per device. */
+  anatomyDetail: AnatomyDetailSetting;
+  /** Advanced per-feature overrides on top of the preset. */
+  anatomyDetailAdvanced: AnatomyDetailOverrides;
 }
 
 export const DISPLAY_KEY = 'lifesim.display.v1';
-export const DISPLAY_DEFAULT: Display = { text: 'normal', contrast: 'normal', motion: 'system', artStyle: { id: 'semi-realistic-anime' } };
+export const DISPLAY_DEFAULT: Display = {
+  text: 'normal',
+  contrast: 'normal',
+  motion: 'system',
+  artStyle: { id: 'semi-realistic-anime' },
+  anatomyDetail: 'auto',
+  anatomyDetailAdvanced: {},
+};
+
+function readAnatomyOverrides(raw: unknown): AnatomyDetailOverrides {
+  if (!raw || typeof raw !== 'object') return {};
+  const v = raw as Record<string, unknown>;
+  const out: AnatomyDetailOverrides = {};
+  if (v.regionSubdivision === 0 || v.regionSubdivision === 1 || v.regionSubdivision === 2) out.regionSubdivision = v.regionSubdivision;
+  if (v.softTissueHz === 30 || v.softTissueHz === 60 || v.softTissueHz === 120) out.softTissueHz = v.softTissueHz;
+  if (typeof v.maxSkinContacts === 'number' && Number.isInteger(v.maxSkinContacts) && v.maxSkinContacts >= 0 && v.maxSkinContacts <= 10) {
+    out.maxSkinContacts = v.maxSkinContacts;
+  }
+  return out;
+}
 
 /** Only known values survive (a hand-edited or old entry falls back to the default). */
 export function readDisplay(raw: string | null): Display {
@@ -29,6 +53,8 @@ export function readDisplay(raw: string | null): Display {
     contrast: pick('contrast', ['normal', 'high']),
     motion: pick('motion', ['system', 'reduce']),
     artStyle: normalizeArtStyleSetting(v.artStyle),
+    anatomyDetail: isAnatomyDetailSetting(v.anatomyDetail) ? v.anatomyDetail : DISPLAY_DEFAULT.anatomyDetail,
+    anatomyDetailAdvanced: readAnatomyOverrides(v.anatomyDetailAdvanced),
   };
 }
 
@@ -36,7 +62,7 @@ export function loadDisplay(): Display {
   try {
     return readDisplay(localStorage.getItem(DISPLAY_KEY));
   } catch {
-    return { ...DISPLAY_DEFAULT, artStyle: { ...DISPLAY_DEFAULT.artStyle } };
+    return { ...DISPLAY_DEFAULT, artStyle: { ...DISPLAY_DEFAULT.artStyle }, anatomyDetailAdvanced: {} };
   }
 }
 
@@ -53,4 +79,6 @@ export function applyDisplay(d: Display, root: { dataset: DOMStringMap } = docum
   root.dataset.contrast = d.contrast;
   root.dataset.motion = d.motion;
   root.dataset.artStyle = d.artStyle.id;
+  // Live 3D rigs rebuild their body regions when this changes; no reload.
+  setAnatomyDetailSetting(d.anatomyDetail ?? 'auto', d.anatomyDetailAdvanced ?? {});
 }

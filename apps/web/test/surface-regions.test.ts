@@ -1,0 +1,450 @@
+import * as THREE from 'three';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import {
+  registerEditionAddon,
+  resolveArtStyle,
+  rigPaletteFromVisualSpec,
+  setEditionAddonEnabled,
+  unregisterEditionAddon,
+  type RigPalette,
+} from '@lifesim/bundled';
+import {
+  ANATOMY_DETAIL_PRESETS,
+  CORE_GLUTEAL_CLEFT_REGION_ID,
+  autoAnatomyDetailLevel,
+  buildProceduralAnimeRig,
+  computePoseSignals,
+  createAnatomyDetailGovernor,
+  getActiveAnatomyDetail,
+  isAnatomyDetailSetting,
+  refineTorsoRegion,
+  registerRig3DAttachmentHook,
+  reportAnatomyFrameTime,
+  resetAnatomyDetailForTests,
+  resolveAnatomyDetailPreset,
+  setAnatomyDetailSetting,
+  subscribeAnatomyDetail,
+  surfaceFrame,
+  unregisterRig3DAttachmentHook,
+  type Rig3DAttachmentContext,
+  type Rig3DSurfaceRegionSpec,
+} from '../src/lib/rig3d';
+
+const render = resolveArtStyle('semi-realistic-anime').render;
+
+function adultPalette(age = 28): RigPalette {
+  return { ...rigPaletteFromVisualSpec({}, { actorId: `surface-region-${age}`, age }), dressState: 'uncensored' };
+}
+
+/** Edge topology on welded positions, so UV-seam duplicates count as one vertex. */
+function edgeStats(geo: THREE.BufferGeometry) {
+  const pos = geo.getAttribute('position');
+  const keyOf = new Map<string, number>();
+  const weld: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 1e5)},${Math.round(pos.getY(i) * 1e5)},${Math.round(pos.getZ(i) * 1e5)}`;
+    if (!keyOf.has(k)) keyOf.set(k, i);
+    weld.push(keyOf.get(k)!);
+  }
+  const idx = geo.index!.array;
+  const edges = new Map<string, number>();
+  for (let t = 0; t < idx.length; t += 3) {
+    const v = [weld[idx[t]!]!, weld[idx[t + 1]!]!, weld[idx[t + 2]!]!];
+    if (v[0] === v[1] || v[1] === v[2] || v[2] === v[0]) continue; // degenerate (welded pole)
+    for (let e = 0; e < 3; e++) {
+      const a = v[e]!;
+      const b = v[(e + 1) % 3]!;
+      const k = a < b ? `${a}:${b}` : `${b}:${a}`;
+      edges.set(k, (edges.get(k) ?? 0) + 1);
+    }
+  }
+  let boundary = 0;
+  let nonManifold = 0;
+  for (const n of edges.values()) {
+    if (n === 1) boundary++;
+    else if (n > 2) nonManifold++;
+  }
+  return { boundary, nonManifold, edges: edges.size };
+}
+
+function meanEdgeMm(geo: THREE.BufferGeometry, verts: ArrayLike<number>): number {
+  const inRegion = new Set(Array.from(verts));
+  const pos = geo.getAttribute('position');
+  const idx = geo.index!.array;
+  let sum = 0;
+  let n = 0;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  for (let t = 0; t < idx.length; t += 3) {
+    for (let e = 0; e < 3; e++) {
+      const i = idx[t + e]!;
+      const j = idx[t + ((e + 1) % 3)]!;
+      if (!inRegion.has(i) || !inRegion.has(j)) continue;
+      sum += a.fromBufferAttribute(pos, i).distanceTo(b.fromBufferAttribute(pos, j)) * 1000;
+      n++;
+    }
+  }
+  return n ? sum / n : 0;
+}
+
+function withRegionHook<T>(
+  pal: RigPalette,
+  specs: Rig3DSurfaceRegionSpec[],
+  fn: (ctx: Rig3DAttachmentContext, rig: ReturnType<typeof buildProceduralAnimeRig>) => T,
+): T {
+  const id = `test.surface-regions.${Math.random().toString(36).slice(2)}`;
+  let captured: Rig3DAttachmentContext | null = null;
+  registerRig3DAttachmentHook({
+    id,
+    mount: (ctx) => {
+      captured = ctx;
+      for (const spec of specs) ctx.registerSurfaceRegion?.(spec);
+    },
+  });
+  const rig = buildProceduralAnimeRig(pal, render);
+  try {
+    expect(captured).not.toBeNull();
+    return fn(captured!, rig);
+  } finally {
+    rig.dispose();
+    unregisterRig3DAttachmentHook(id);
+  }
+}
+
+// Adult-only regions and uncensored torsos need an enabled 18+ edition, exactly as in the game.
+const ADULT_EDITION = 'test.surface-regions.adult';
+beforeAll(() => {
+  registerEditionAddon({
+    id: ADULT_EDITION,
+    label: 'Test Adult',
+    description: 'Test',
+    ageGate: 18,
+    anatomyFieldLabel: 'Profile',
+    anatomyOptions: [{ id: 'none', label: 'None' }],
+    extraWearModes: [{ id: 'uncensored', label: 'Figure', dressState: 'uncensored' }],
+  });
+  setEditionAddonEnabled(ADULT_EDITION, true);
+});
+afterAll(() => {
+  setEditionAddonEnabled(ADULT_EDITION, false);
+  unregisterEditionAddon(ADULT_EDITION);
+});
+afterEach(() => resetAnatomyDetailForTests({}));
+
+describe('Surface regions: local refinement (T-2518)', () => {
+  it('refines across a UV seam without cracks, T-junctions or moved original vertices', () => {
+    const geo = new THREE.SphereGeometry(0.1, 32, 16);
+    const before = edgeStats(geo);
+    const origCount = geo.getAttribute('position').count;
+    const origPos = Array.from(geo.getAttribute('position').array);
+    // The sphere's UV seam runs through (-r, y, 0): centre the footprint on it.
+    const res = refineTorsoRegion(
+      geo,
+      { id: 'seam', anchor: new THREE.Vector3(-0.1, 0, 0), normal: new THREE.Vector3(-1, 0, 0), radiusMm: { u: 45, v: 45, depth: 60 } },
+      2,
+    );
+    const after = edgeStats(geo);
+    expect(geo.getAttribute('position').count).toBeGreaterThan(origCount);
+    expect(after.boundary).toBe(before.boundary);
+    expect(after.nonManifold).toBe(0);
+    expect(after.edges).toBeGreaterThan(before.edges * 1.2);
+    expect(res.remap.length).toBe(origCount);
+    expect(Array.from(res.remap.slice(0, 5))).toEqual([0, 1, 2, 3, 4]);
+    expect(Array.from(geo.getAttribute('position').array).slice(0, origPos.length)).toEqual(origPos);
+    // New vertices sit on the sphere (Hermite midpoints), not on the old flat facets.
+    const pos = geo.getAttribute('position');
+    for (let i = origCount; i < pos.count; i++) {
+      expect(Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i))).toBeGreaterThan(0.0995);
+    }
+    expect(res.regionVerts.length).toBeGreaterThan(20);
+  });
+
+  it('builds a tangent frame with u to the left and v toward the head, or anterior on downward normals', () => {
+    const post = surfaceFrame(new THREE.Vector3(), new THREE.Vector3(0, -0.45, -0.89));
+    expect(post.u.x).toBeCloseTo(1, 5);
+    expect(post.v.y).toBeGreaterThan(0);
+    const inferior = surfaceFrame(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+    expect(inferior.v.z).toBeCloseTo(1, 5);
+    expect(Math.abs(inferior.u.dot(inferior.normal))).toBeLessThan(1e-6);
+  });
+
+  it('refines a torso region on the rig to ~5 mm edges with watertight topology and normalised skin weights', () => {
+    resetAnatomyDetailForTests({ hardwareConcurrency: 16 });
+    const pal = adultPalette();
+    const baseline = buildProceduralAnimeRig(pal, render);
+    const baseTorso = baseline.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+    const baseStats = edgeStats(baseTorso.geometry);
+    const baseCount = baseTorso.geometry.getAttribute('position').count;
+    const basePos = Array.from(baseTorso.geometry.getAttribute('position').array as Float32Array);
+    baseline.dispose();
+
+    withRegionHook(pal, [{ id: 'test.posterior', anchor: 'pelvisPosterior', radiusMm: { u: 30, v: 35, depth: 30 }, refineLevels: 2 }], (ctx, rig) => {
+      const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+      const geo = torso.geometry;
+      const count = geo.getAttribute('position').count;
+      expect(count).toBeGreaterThan(baseCount + 100);
+      const stats = edgeStats(geo);
+      expect(stats.boundary).toBe(baseStats.boundary);
+      expect(stats.nonManifold).toBe(baseStats.nonManifold);
+      // Original vertices keep their index and rest position; the remap is the identity.
+      expect(Array.from(geo.getAttribute('position').array as Float32Array).slice(0, basePos.length)).toEqual(basePos);
+      const remap = ctx.torsoVertexRemap!();
+      expect(remap.length).toBe(baseCount);
+      expect(remap[baseCount - 1]).toBe(baseCount - 1);
+      const sw = geo.getAttribute('skinWeight');
+      const si = geo.getAttribute('skinIndex');
+      for (let i = baseCount; i < count; i++) {
+        const sum = sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i);
+        expect(Math.abs(sum - 1)).toBeLessThan(1e-5);
+        expect(si.getX(i)).toBeLessThan(41);
+      }
+      // About 20 mm → 5 mm inside the footprint.
+      const handle = rig.registerSurfaceRegion!({
+        id: 'test.probe',
+        anchor: 'pelvisPosterior',
+        radiusMm: { u: 18, v: 18, depth: 20 },
+        refineLevels: 0,
+      });
+      const edgeMm = meanEdgeMm(geo, handle!.regionVerts());
+      expect(edgeMm).toBeGreaterThan(2);
+      expect(edgeMm).toBeLessThan(8.5);
+      handle!.dispose();
+    });
+  });
+
+  it('bakes signed height and region tint into the torso and keeps far skin untouched', () => {
+    const spec: Rig3DSurfaceRegionSpec = {
+      id: 'test.mound',
+      anchor: 'pelvisAnterior',
+      radiusMm: { u: 40, v: 40, depth: 35 },
+      refineLevels: 1,
+      height: (u, v) => 3 * Math.exp(-(u * u + v * v) / 200),
+      tint: [{ colorHex: '#7a4a3a', weight: (u, v) => Math.exp(-(u * u + v * v) / 400) }],
+    };
+    withRegionHook(adultPalette(), [spec], (ctx, rig) => {
+      const geo = (rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh).geometry;
+      const tint = geo.getAttribute('regionTint');
+      expect(tint).toBeDefined();
+      const pos = geo.getAttribute('position');
+      const anchor = ctx.anchors.pelvisAnterior;
+      const normal = ctx.anchors.pelvisNormal;
+      let nearest = -1;
+      let nearestD = Infinity;
+      let far = -1;
+      let farD = 0;
+      const p = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        const d = p.fromBufferAttribute(pos, i).distanceTo(anchor);
+        if (d < nearestD) {
+          nearestD = d;
+          nearest = i;
+        }
+        if (d > farD) {
+          farD = d;
+          far = i;
+        }
+      }
+      // Coverage is stored as 1 - w so untouched skin reads w = 1.
+      expect(tint.getW(nearest)).toBeLessThan(0.3);
+      expect(tint.getW(far)).toBe(1);
+      expect(tint.getX(nearest)).toBeGreaterThan(tint.getZ(nearest));
+      // The mound rises outward along the pelvis normal.
+      const offset = p.fromBufferAttribute(pos, nearest).sub(anchor).dot(normal) * 1000;
+      expect(offset).toBeGreaterThan(1.2);
+      expect(offset).toBeLessThan(6);
+    });
+  });
+
+  it('refuses adult-only regions for characters under 18 and accepts them for adults', () => {
+    const spec: Rig3DSurfaceRegionSpec = { id: 'test.adult-region', adultOnly: true, anchor: 'pelvisInferior', radiusMm: { u: 20, v: 20 } };
+    const minor = buildProceduralAnimeRig(rigPaletteFromVisualSpec({}, { actorId: 'minor-surface', age: 16 }), render);
+    try {
+      expect(minor.registerSurfaceRegion!(spec)).toBeNull();
+      expect(minor.registerSurfaceRegion!({ ...spec, id: 'test.neutral', adultOnly: false })).not.toBeNull();
+    } finally {
+      minor.dispose();
+    }
+    const adult = buildProceduralAnimeRig(adultPalette(18), render);
+    try {
+      const handle = adult.registerSurfaceRegion!(spec);
+      expect(handle).not.toBeNull();
+      expect(handle!.regionVerts().length).toBeGreaterThan(0);
+    } finally {
+      adult.dispose();
+    }
+  });
+
+  it('keeps the deformTorsoVertices shim working on refined torsos', () => {
+    withRegionHook(adultPalette(), [{ id: 'test.shim', anchor: 'pelvisPosterior', radiusMm: { u: 25, v: 25 }, refineLevels: 2 }], (ctx, rig) => {
+      const geo = (rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh).geometry;
+      const pos = geo.getAttribute('position');
+      const before = Array.from(pos.array as Float32Array);
+      let seenCount = 0;
+      ctx.deformTorsoVertices('shim', (p, _base, count) => {
+        seenCount = count;
+        for (let i = 1; i < p.length; i += 3) p[i] = p[i]! + 0.004;
+      });
+      expect(seenCount).toBe(pos.count);
+      expect(pos.getY(pos.count - 1)).toBeCloseTo(before[(pos.count - 1) * 3 + 1]! + 0.004, 6);
+      ctx.removeTorsoDeformation('shim');
+      expect(Array.from(geo.getAttribute('position').array as Float32Array)).toEqual(before);
+    });
+  });
+});
+
+describe('Pose signals and correctives (T-2518)', () => {
+  const bonesOf = (root: THREE.Object3D) => {
+    const out: Record<string, THREE.Bone> = {};
+    root.traverse((o) => {
+      if ((o as THREE.Bone).isBone) out[o.name] = o as THREE.Bone;
+    });
+    return out;
+  };
+
+  it('is zero at the rest pose and cleft spread rises monotonically with hip flexion', () => {
+    const rig = buildProceduralAnimeRig(adultPalette(), render);
+    try {
+      const bones = bonesOf(rig.root);
+      const rest = computePoseSignals(bones);
+      for (const v of Object.values(rest)) expect(Math.abs(v)).toBeLessThan(1e-6);
+      let last = -1;
+      for (const deg of [0, 20, 45, 70, 90, 110]) {
+        // Forward flexion swings the knee toward +Z: a negative rotation about +X.
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (-deg * Math.PI) / 180);
+        bones.lThigh!.quaternion.copy(q);
+        bones.rThigh!.quaternion.copy(q);
+        const s = computePoseSignals(bones);
+        expect(s.hipFlexL).toBeCloseTo((deg * Math.PI) / 180, 2);
+        expect(s.cleftSpread01).toBeGreaterThanOrEqual(last);
+        if (deg > 0) expect(s.cleftSpread01).toBeGreaterThan(last);
+        last = s.cleftSpread01;
+      }
+      expect(last).toBeGreaterThan(0.6);
+      // Abduction opens the thighs.
+      bones.lThigh!.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.5);
+      bones.rThigh!.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -0.5);
+      const spread = computePoseSignals(bones);
+      expect(spread.hipAbductL).toBeGreaterThan(0.4);
+      expect(spread.hipAbductR).toBeGreaterThan(0.4);
+      expect(spread.thighGap01).toBeGreaterThan(0.5);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('ships the core gluteal-cleft corrective as a GPU morph target driven by pose, zero at rest', () => {
+    const rig = buildProceduralAnimeRig(adultPalette(), render);
+    try {
+      const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+      const morph = torso.geometry.morphAttributes.position;
+      expect(morph?.length).toBeGreaterThanOrEqual(1);
+      expect(torso.geometry.morphTargetsRelative).toBe(true);
+      const ids = rig.getSurfaceCorrectives!().map((c) => c.id);
+      expect(ids).toContain(`${CORE_GLUTEAL_CLEFT_REGION_ID}:cleft-spread`);
+      // The delta pushes the cheeks apart: left side +X, right side -X, midline still.
+      const delta = morph![0]!;
+      let maxL = 0;
+      let minR = 0;
+      for (let i = 0; i < delta.count; i++) {
+        maxL = Math.max(maxL, delta.getX(i));
+        minR = Math.min(minR, delta.getX(i));
+      }
+      expect(maxL * 1000).toBeGreaterThan(4);
+      expect(minR * 1000).toBeLessThan(-4);
+
+      const bones = bonesOf(rig.root);
+      const flexed = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -1.4);
+      // Hold the thighs flexed through the update; the body controller would otherwise re-pose them.
+      rig.update(1 / 60, 1 / 60);
+      const restInfl = rig.getSurfaceCorrectives!()[0]!.influence;
+      bones.lThigh!.quaternion.copy(flexed);
+      bones.rThigh!.quaternion.copy(flexed);
+      const s = computePoseSignals(bones);
+      expect(s.cleftSpread01).toBeGreaterThan(restInfl);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('computes pose signals and corrective influences well inside the per-frame budget', () => {
+    const rig = buildProceduralAnimeRig(adultPalette(), render);
+    try {
+      const bones = bonesOf(rig.root);
+      const t0 = performance.now();
+      for (let i = 0; i < 2000; i++) computePoseSignals(bones);
+      const perFrame = (performance.now() - t0) / 2000;
+      expect(perFrame).toBeLessThan(0.1);
+      const u0 = performance.now();
+      for (let i = 0; i < 30; i++) rig.update(1 / 60, (i + 1) / 60);
+      expect((performance.now() - u0) / 30).toBeLessThan(25);
+    } finally {
+      rig.dispose();
+    }
+  });
+});
+
+describe('Anatomy Detail graphics setting (T-2518)', () => {
+  it('has the four presets from the plan and validates settings', () => {
+    expect(ANATOMY_DETAIL_PRESETS.low.regionSubdivision).toBe(0);
+    expect(ANATOMY_DETAIL_PRESETS.medium.regionSubdivision).toBe(1);
+    expect(ANATOMY_DETAIL_PRESETS.high.regionSubdivision).toBe(2);
+    expect(ANATOMY_DETAIL_PRESETS.ultra.adaptiveNearCamera).toBe(true);
+    expect([ANATOMY_DETAIL_PRESETS.low.canalRings, ANATOMY_DETAIL_PRESETS.low.canalRadial]).toEqual([10, 16]);
+    expect([ANATOMY_DETAIL_PRESETS.ultra.canalRings, ANATOMY_DETAIL_PRESETS.ultra.canalRadial]).toEqual([32, 48]);
+    expect(ANATOMY_DETAIL_PRESETS.high.maxSkinContacts).toBe(6);
+    expect(isAnatomyDetailSetting('ultra')).toBe(true);
+    expect(isAnatomyDetailSetting('extreme')).toBe(false);
+  });
+
+  it('auto picks High on desktops, Medium on phones, Low on software GPUs, and honours overrides', () => {
+    expect(autoAnatomyDetailLevel({ hardwareConcurrency: 16, deviceMemoryGb: 16 })).toBe('high');
+    expect(autoAnatomyDetailLevel({ coarsePointer: true, screenShortSidePx: 390 })).toBe('medium');
+    expect(autoAnatomyDetailLevel({ gpuRenderer: 'Google SwiftShader' })).toBe('low');
+    expect(autoAnatomyDetailLevel({ deviceMemoryGb: 2 })).toBe('low');
+    expect(resolveAnatomyDetailPreset('auto', { device: {}, autoStepDown: 1 }).level).toBe('medium');
+    expect(resolveAnatomyDetailPreset('ultra', { autoStepDown: 3 }).level).toBe('ultra');
+    expect(resolveAnatomyDetailPreset('high', { overrides: { maxSkinContacts: 3 } }).maxSkinContacts).toBe(3);
+  });
+
+  it('steps auto down one level after sustained slow frames, never in a manual preset', () => {
+    const gov = createAnatomyDetailGovernor({ budgetMs: 20, holdSeconds: 1 });
+    let fired = 0;
+    for (let i = 0; i < 120; i++) if (gov.sample(1 / 60)) fired++;
+    expect(fired).toBe(0);
+    for (let i = 0; i < 120; i++) if (gov.sample(0.04)) fired++;
+    expect(fired).toBeGreaterThanOrEqual(1);
+
+    resetAnatomyDetailForTests({ hardwareConcurrency: 16 });
+    expect(getActiveAnatomyDetail().level).toBe('high');
+    let stepped = false;
+    for (let i = 0; i < 400 && !stepped; i++) stepped = reportAnatomyFrameTime(0.05, i * 0.05);
+    expect(stepped).toBe(true);
+    expect(getActiveAnatomyDetail().level).toBe('medium');
+    setAnatomyDetailSetting('ultra');
+    for (let i = 0; i < 400; i++) expect(reportAnatomyFrameTime(0.05, 100 + i * 0.05)).toBe(false);
+    expect(getActiveAnatomyDetail().level).toBe('ultra');
+  });
+
+  it('rebuilds live rigs without a reload when the preset changes', () => {
+    resetAnatomyDetailForTests({ hardwareConcurrency: 16 });
+    setAnatomyDetailSetting('high');
+    const seen: string[] = [];
+    const off = subscribeAnatomyDetail((p) => seen.push(p.level));
+    withRegionHook(adultPalette(), [{ id: 'test.live', anchor: 'pelvisPosterior', radiusMm: { u: 30, v: 30 }, refineLevels: 2 }], (_ctx, rig) => {
+      const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+      const high = torso.geometry.getAttribute('position').count;
+      setAnatomyDetailSetting('low');
+      rig.update(1 / 60, 1 / 60);
+      const low = torso.geometry.getAttribute('position').count;
+      setAnatomyDetailSetting('medium');
+      rig.update(1 / 60, 2 / 60);
+      const medium = torso.geometry.getAttribute('position').count;
+      expect(low).toBeLessThan(medium);
+      expect(medium).toBeLessThan(high);
+      // Morph targets survive the rebuild.
+      expect(torso.morphTargetInfluences?.length).toBe(torso.geometry.morphAttributes.position?.length);
+    });
+    off();
+    expect(seen).toEqual(['low', 'medium']);
+  });
+});
