@@ -9,6 +9,11 @@ export interface Rig3DModFrameContext {
   telemetry: AnatomyTelemetry;
   bonesByName: Record<string, THREE.Bone>;
   palette: RigPalette;
+  exertionPct: number;
+  breathWave: number;
+  flushStrength: number;
+  hipsVelocity: THREE.Vector3;
+  customAnatomy?: Record<string, string | boolean | number>;
 }
 
 export interface Rig3DAttachmentInstance {
@@ -19,8 +24,12 @@ export interface Rig3DAttachmentInstance {
 export interface Rig3DAnatomicalAnchors {
   chestL: THREE.Vector3;
   chestR: THREE.Vector3;
+  chestNormalL: THREE.Vector3;
+  chestNormalR: THREE.Vector3;
   sternum: THREE.Vector3;
   pelvisAnterior: THREE.Vector3;
+  pelvisInferior: THREE.Vector3;
+  pelvisNormal: THREE.Vector3;
   hipsCenter: THREE.Vector3;
   mouthCenter: THREE.Vector3;
   lHand: THREE.Vector3;
@@ -36,6 +45,9 @@ export interface Rig3DAttachmentContext {
   ev: EvaluatedUniversalHuman;
   palette: RigPalette;
   skinMaterial: THREE.MeshStandardMaterial;
+  skinHex: string;
+  hairColorId?: string;
+  bodyScaleXZ: number;
   customAnatomy?: Record<string, string | boolean | number>;
 }
 

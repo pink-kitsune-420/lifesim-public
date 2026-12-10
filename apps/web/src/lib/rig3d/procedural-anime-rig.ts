@@ -774,15 +774,50 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let leftHandIkPose: HandPoseId | undefined;
   let rightHandIkPose: HandPoseId | undefined;
 
-  // Anatomical anchor sockets for external 3D mods across all adult builds/genders
-  const chestY = restWorldPositions[2]!.y + 0.035;
-  const chestSpread = 0.088 * (ev.scaleXZ ?? 1);
+  // Exact surface-fitted anatomical anchor sockets sampled from evaluated bodyPos
+  const chestRefY = restWorldPositions[2]!.y;
   const hipBase = restWorldPositions[0]!;
+  const bpArr = ev.bodyPos;
+  let bestChestLZ = -Infinity;
+  const chestLSurf = new THREE.Vector3(0.078 * (ev.scaleXZ ?? 1), chestRefY - 0.03, 0.14 * (ev.scaleXZ ?? 1));
+  let bestChestRZ = -Infinity;
+  const chestRSurf = new THREE.Vector3(-0.078 * (ev.scaleXZ ?? 1), chestRefY - 0.03, 0.14 * (ev.scaleXZ ?? 1));
+  let bestPelvisZ = -Infinity;
+  const pelvisAntSurf = new THREE.Vector3(0, hipBase.y - 0.072, 0.088 * (ev.scaleXZ ?? 1));
+  let minPelvisY = Infinity;
+  const pelvisInfSurf = new THREE.Vector3(0, hipBase.y - 0.112, 0.018 * (ev.scaleXZ ?? 1));
+  for (let vi = 0; vi < bpArr.length; vi += 3) {
+    const bx = bpArr[vi]!;
+    const by = bpArr[vi + 1]!;
+    const bz = bpArr[vi + 2]!;
+    if (bx > 0.045 && bx < 0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > bestChestLZ) {
+      bestChestLZ = bz;
+      chestLSurf.set(bx, by, bz);
+    }
+    if (bx < -0.045 && bx > -0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > bestChestRZ) {
+      bestChestRZ = bz;
+      chestRSurf.set(bx, by, bz);
+    }
+    if (Math.abs(bx) < 0.018) {
+      if (by > hipBase.y - 0.098 && by < hipBase.y - 0.052 && bz > 0.04 && bz > bestPelvisZ) {
+        bestPelvisZ = bz;
+        pelvisAntSurf.set(0, by, bz);
+      }
+      if (by > hipBase.y - 0.175 && by < hipBase.y - 0.055 && bz > -0.025 && bz < 0.065 && by < minPelvisY) {
+        minPelvisY = by;
+        pelvisInfSurf.set(0, by, bz);
+      }
+    }
+  }
   const anatomicalAnchors: Rig3DAnatomicalAnchors = {
-    chestL: new THREE.Vector3(chestSpread, chestY, 0.115 * (ev.scaleXZ ?? 1)),
-    chestR: new THREE.Vector3(-chestSpread, chestY, 0.115 * (ev.scaleXZ ?? 1)),
-    sternum: new THREE.Vector3(0, chestY + 0.015, 0.11 * (ev.scaleXZ ?? 1)),
-    pelvisAnterior: new THREE.Vector3(0, hipBase.y - 0.08, 0.095 * (ev.scaleXZ ?? 1)),
+    chestL: chestLSurf,
+    chestR: chestRSurf,
+    chestNormalL: new THREE.Vector3(0.22, -0.06, 0.97).normalize(),
+    chestNormalR: new THREE.Vector3(-0.22, -0.06, 0.97).normalize(),
+    sternum: new THREE.Vector3(0, (chestLSurf.y + chestRSurf.y) * 0.5 + 0.01, Math.min(chestLSurf.z, chestRSurf.z) - 0.018),
+    pelvisAnterior: pelvisAntSurf,
+    pelvisInferior: pelvisInfSurf,
+    pelvisNormal: new THREE.Vector3(0, -0.32, 0.94).normalize(),
     hipsCenter: hipBase.clone(),
     mouthCenter: new THREE.Vector3(0, ev.eyeCenterL.y - 0.056, 0.105),
     lHand: restWorldPositions[8]!.clone(),
@@ -801,6 +836,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         ev,
         palette: pal,
         skinMaterial: skinMat,
+        skinHex: ramps.skin.base ?? pal.skin ?? '#f4cab5',
+        hairColorId: pal.hair,
+        bodyScaleXZ: ev.scaleXZ ?? 1,
         customAnatomy: pal.customAnatomy,
       });
       if (inst) mountedAttachments.push(inst);
@@ -979,21 +1017,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         contactCenter,
       });
 
+      const strokeZ = oralRes.propStrokeOffsetM ?? 0;
       if (isStraw) {
         straw.scale.set(rx / 0.01, 1, rx / 0.01);
         straw.position.copy(contactCenter).sub(headJoint);
-        straw.position.z += strawLength / 2 - 0.005;
+        straw.position.z += strawLength / 2 - 0.005 + strokeZ;
         propHandleAnchorLocal.copy(straw.position).add(new THREE.Vector3(0, 0, strawLength * 0.35));
       } else if (isPopsicle) {
         popsicle.position.copy(contactCenter).sub(headJoint);
         popsicle.rotation.set(0, 0, oralRes.popsicleMode === 'lick' ? Math.PI / 2 - 0.16 : 0.04);
         if (oralRes.popsicleMode === 'lick') {
-          popsicle.position.x += 0.024;
-          popsicle.position.y += 0.001;
-          popsicle.position.z += 0.012;
+          popsicle.position.x += 0.012;
+          popsicle.position.y -= 0.008;
+          popsicle.position.z += 0.022 + strokeZ;
         } else {
           popsicle.position.y -= 0.003;
-          popsicle.position.z += 0.002;
+          popsicle.position.z += 0.002 + strokeZ;
         }
         propHandleAnchorLocal.copy(popsicle.position).add(new THREE.Vector3(0, -0.032, 0.005));
       } else if (isParametric) {
@@ -1007,7 +1046,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         parametricProp.position.copy(contactCenter).sub(headJoint);
         parametricProp.rotation.set(pRad, yRad, 0);
 
-        const bodyZ = lenM * 0.5 - insertM;
+        const bodyZ = lenM * 0.5 - insertM + strokeZ;
         paramBodyMesh.position.set(0, 0, bodyZ);
         paramBodyMesh.scale.set(bodyRx / 0.01, lenM / 0.01, bodyRy / 0.01);
         paramTipMesh.position.set(0, 0, bodyZ - lenM * 0.5);
@@ -1135,6 +1174,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const _wTmpB = new THREE.Vector3();
   const _wTmpC = new THREE.Vector3();
   const _wTmpD = new THREE.Vector3();
+  const prevHipWorld = restWorldPositions[0]!.clone();
+  const hipsVelocity = new THREE.Vector3();
+  const propAxisWorld = new THREE.Vector3(0, 0, 1);
 
   const update = (dtSeconds: number, elapsedSeconds: number) => {
     const stepDt = playbackPaused ? 0 : (dtSeconds > 0 ? dtSeconds : 1 / 60) * playbackSpeed;
@@ -1151,6 +1193,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     headBone.updateWorldMatrix(true, false);
     if (lastPropActive) {
       propHandleTargetWorld.copy(propHandleAnchorLocal).applyMatrix4(headBone.matrixWorld);
+      propAxisWorld.set(0, 0, 1).transformDirection(headBone.matrixWorld);
     }
 
     const bodyFrame = bodyController.update(stepDt, simTime, {
@@ -1159,17 +1202,28 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       hasStaticPose: lastPose !== null,
       expression: activeExpr,
       oralAction: lastOralRes?.visemeId.toLowerCase() ?? 'auto',
+      oralFrame: lastOralRes,
       speaking: !!pal.speaking,
       propActive: lastPropActive,
       propHandHeld: lastPropHandHeld,
       propDiameterMm: lastPropDiameterMm,
       propHandTargetWorld: lastPropActive ? propHandleTargetWorld : undefined,
+      propAxisWorld: lastPropActive ? propAxisWorld : undefined,
       leftHandIkTargetWorld,
       rightHandIkTargetWorld,
       leftHandIkPose,
       rightHandIkPose,
       lookAtTargetWorld,
     });
+
+    // Measure live pelvis linear velocity for soft-tissue attachment dynamics
+    bones[0]!.getWorldPosition(_wTmpD);
+    if (stepDt > 0.0005) {
+      hipsVelocity.copy(_wTmpD).sub(prevHipWorld).divideScalar(stepDt);
+    } else {
+      hipsVelocity.set(0, 0, 0);
+    }
+    prevHipWorld.copy(_wTmpD);
     lastBodyFrame = bodyFrame;
 
     // Anatomical ribcage & clavicle breathing synced to bodyController
@@ -1240,15 +1294,27 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     lastTelemetry = telemetry;
 
     // Live GPU blood perfusion & arterial pulse shader modulation
+    const flushLevel = Math.min(1, telemetry.circulatory.cheekFlush + (bodyFrame.flushBoost ?? 0));
     const perfUniforms = skinMat.userData.perfusionUniforms as { uFlushStrength: { value: number }; uPulseMod: { value: number } } | undefined;
     if (perfUniforms) {
-      perfUniforms.uFlushStrength.value = telemetry.circulatory.cheekFlush;
+      perfUniforms.uFlushStrength.value = flushLevel;
       perfUniforms.uPulseMod.value = telemetry.circulatory.pulseWave;
     }
 
     // Run registered external 3D mod attachments & animation hooks
     if (mountedAttachments.length > 0 || activeModAnimId) {
-      const modCtx = { dtSeconds: stepDt, elapsedSeconds: simTime, telemetry, bonesByName, palette: pal };
+      const modCtx = {
+        dtSeconds: stepDt,
+        elapsedSeconds: simTime,
+        telemetry,
+        bonesByName,
+        palette: pal,
+        exertionPct: stateBreathExertion,
+        breathWave: bodyFrame.breathWave,
+        flushStrength: flushLevel,
+        hipsVelocity,
+        customAnatomy: pal.customAnatomy,
+      };
       for (const att of mountedAttachments) {
         try {
           att.update?.(modCtx);
@@ -1308,7 +1374,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const crownWorld = new THREE.Vector3(0, maxHy + 0.02, 0).applyMatrix4(headBone.matrixWorld);
     let maxY = Math.max(crownWorld.y, 0.5);
     headBone.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.visible && obj.geometry) {
+      if (obj instanceof THREE.Mesh && obj.visible && obj.geometry && !obj.userData.isNonStructural) {
         obj.geometry.computeBoundingBox();
         if (obj.geometry.boundingBox) {
           const b = obj.geometry.boundingBox.clone().applyMatrix4(obj.matrixWorld);

@@ -145,8 +145,8 @@ export function positionCameraForRig(
     targetY = m.minY + m.height * 0.68;
     dist = (m.height * 1.18) / zoomFactor;
   } else if (preset === 'lower') {
-    targetY = m.minY + m.height * 0.28;
-    dist = (m.height * 1.18) / zoomFactor;
+    targetY = m.minY + m.height * 0.45;
+    dist = (m.height * 0.68) / zoomFactor;
   } else if (preset === 'hands') {
     targetY = m.minY + m.height * 0.62;
     dist = (m.height * 0.72) / zoomFactor;

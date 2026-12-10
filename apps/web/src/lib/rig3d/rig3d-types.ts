@@ -6,8 +6,23 @@ import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
 export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile';
 
+export type LickStyleId = 'upward-sweep' | 'tip-flicks' | 'side-swirl' | 'lip-lick';
+export type OralMotionDriver = 'both' | 'head' | 'hand';
+
 export type BodyAnimationId =
-  'idle' | 'seated' | 'leaning' | 'lying' | 'kneeling' | 'talking' | 'eating-drinking' | 'reaching' | 'stretching' | 'exercise' | 'pose-static';
+  | 'idle'
+  | 'walk'
+  | 'dance'
+  | 'seated'
+  | 'leaning'
+  | 'lying'
+  | 'kneeling'
+  | 'talking'
+  | 'eating-drinking'
+  | 'reaching'
+  | 'stretching'
+  | 'exercise'
+  | 'pose-static';
 
 export type HandPoseId = 'relaxed' | 'open' | 'fist' | 'point' | 'pinch' | 'cylinder-grip' | 'popsicle-hold' | 'cup-hold' | 'wave' | 'peace';
 
@@ -118,6 +133,8 @@ export interface FullAnimationInput {
     heartRateBpm?: number;
     flushOverride?: number;
   };
+  reactiveExpressions?: boolean;
+  naturalRhythm?: boolean;
   oral?: Partial<OralAnimationInput>;
   activeModAnimationId?: string | null;
 }

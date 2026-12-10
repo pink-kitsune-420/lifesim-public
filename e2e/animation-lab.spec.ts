@@ -24,6 +24,12 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   const second = await canvas.screenshot();
   expect(first.equals(second)).toBe(false);
 
+  await controls.getByRole('button', { name: 'Lick', exact: true }).click();
+  await controls.getByRole('button', { name: 'Tip Flicks' }).click();
+  await expect(controls.getByRole('button', { name: 'Tip Flicks' })).toHaveAttribute('aria-pressed', 'true');
+  await controls.getByRole('button', { name: 'Both' }).click();
+  await expect(controls.getByRole('button', { name: 'Both' })).toHaveAttribute('aria-pressed', 'true');
+
   await controls.getByLabel('Speech viseme phrase').fill('Oh look, hello!');
   await controls.getByRole('button', { name: 'Speak', exact: true }).click();
   await controls.getByRole('button', { name: 'Release lips' }).click();
@@ -35,7 +41,11 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   await controls.getByRole('button', { name: 'Unobstructed Close-up' }).click();
   await expect(controls.getByRole('button', { name: 'Unobstructed Close-up' })).toHaveAttribute('aria-pressed', 'true');
 
+  await page.getByRole('button', { name: 'Lower', exact: true }).click();
   await controls.getByRole('tab', { name: 'Body & Poses' }).click();
+  await controls.getByRole('button', { name: 'Walk', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await controls.getByRole('button', { name: 'Dance', exact: true }).click();
   await controls.getByRole('button', { name: 'Exercise' }).click();
   await expect(controls.getByRole('button', { name: 'Exercise' })).toHaveAttribute('aria-pressed', 'true');
   await controls.getByRole('button', { name: 'Trigger Deep Sigh' }).click();

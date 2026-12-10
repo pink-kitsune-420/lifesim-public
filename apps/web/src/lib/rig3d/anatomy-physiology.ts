@@ -265,8 +265,32 @@ export function createAnatomyPhysiologyEngine() {
       bicepsR: clamp(0.06 + input.gripLoadR * 0.35 + (input.armIkActiveR ? 0.62 : 0) + (input.bodyAction === 'exercise' ? 0.45 : 0), 0, 1),
       forearmFlexorsL: clamp(0.06 + input.gripLoadL * 0.85, 0, 1),
       forearmFlexorsR: clamp(0.06 + input.gripLoadR * 0.85 + (input.armIkActiveR ? 0.35 : 0), 0, 1),
-      quadricepsL: clamp(input.bodyAction === 'seated' ? 0.14 : input.bodyAction === 'exercise' ? 0.82 : 0.24, 0, 1),
-      quadricepsR: clamp(input.bodyAction === 'seated' ? 0.14 : input.bodyAction === 'exercise' ? 0.82 : 0.24, 0, 1),
+      quadricepsL: clamp(
+        input.bodyAction === 'seated'
+          ? 0.14
+          : input.bodyAction === 'exercise'
+            ? 0.82
+            : input.bodyAction === 'walk'
+              ? 0.56
+              : input.bodyAction === 'dance'
+                ? 0.48
+                : 0.24,
+        0,
+        1,
+      ),
+      quadricepsR: clamp(
+        input.bodyAction === 'seated'
+          ? 0.14
+          : input.bodyAction === 'exercise'
+            ? 0.82
+            : input.bodyAction === 'walk'
+              ? 0.56
+              : input.bodyAction === 'dance'
+                ? 0.48
+                : 0.24,
+        0,
+        1,
+      ),
     };
 
     const alpha = Math.min(1, dt * 10 + 0.15);

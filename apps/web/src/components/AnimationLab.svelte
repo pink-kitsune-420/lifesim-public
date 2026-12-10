@@ -6,7 +6,13 @@
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     activeEditionAddon,
+    anatomyExtensionsOf,
+    editionAddonsOf,
+    isAdultHooksAllowed,
+    isEditionAddonEnabled,
+    onEditionChange,
     rigPaletteFromVisualSpec,
+    setEditionAddonEnabled,
     type CharacterVisualSpec,
     type MakeupConfig,
     type PoseId,
@@ -33,6 +39,7 @@
     type SceneAnimationTrack,
     type SceneKeyframe,
   } from '../lib/rig3d';
+  import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import AnatomyTelemetryPanel from './AnatomyTelemetryPanel.svelte';
   import MakeupControls from './MakeupControls.svelte';
   import OralAnimationControls from './OralAnimationControls.svelte';
@@ -73,6 +80,7 @@
   let poseId = $state<PoseId>('squat-stand');
   let furnitureId = $state<FurnitureId>('floor');
   let makeupConfig = $state<MakeupConfig>({ style: 'natural' });
+  let customAnatomy = $state<Record<string, string | boolean | number>>({});
 
   let oralState = $state<OralAnimationInput>({
     mode: 'auto',
@@ -118,13 +126,25 @@
   const unsubModHooks = subscribeRig3DModHooks(() => {
     modHookVersion++;
   });
+  const unsubEdition = onEditionChange(() => {
+    modHookVersion++;
+  });
   onDestroy(() => {
     unsubModHooks();
+    unsubEdition();
   });
 
+  const installedAddons = $derived.by(() => {
+    void modHookVersion;
+    return editionAddonsOf();
+  });
   const adultAddon = $derived.by(() => {
     void modHookVersion;
     return activeEditionAddon(age);
+  });
+  const adultExtensions = $derived.by(() => {
+    void modHookVersion;
+    return anatomyExtensionsOf({ includeAdult: isAdultHooksAllowed(age) });
   });
   const modAnimations = $derived.by(() => {
     void modHookVersion;
@@ -146,6 +166,7 @@
       expression: expressionOverride,
       exertionPct: animState.breathing?.exertionPct ?? 15,
       makeupConfig,
+      customAnatomy,
     }),
   );
   const pose = $derived(BUILTIN_POSES[poseId] ?? BUILTIN_POSES['squat-stand']);
@@ -270,6 +291,7 @@
   const cameraButtons: { id: Rig3DCameraPreset; label: string }[] = [
     { id: 'full', label: 'Full' },
     { id: 'upper', label: 'Upper' },
+    { id: 'lower', label: 'Lower' },
     { id: 'bust', label: 'Bust' },
     { id: 'hands', label: 'Hands' },
     { id: 'face', label: 'Face' },
@@ -279,6 +301,8 @@
 
   const bodyLoops: { id: BodyAnimationId; label: string }[] = [
     { id: 'idle', label: 'Idle' },
+    { id: 'walk', label: 'Walk' },
+    { id: 'dance', label: 'Dance' },
     { id: 'seated', label: 'Seated' },
     { id: 'leaning', label: 'Leaning' },
     { id: 'lying', label: 'Lying' },
@@ -480,7 +504,7 @@
           onclick={() => {
             cameraMode = cam.id;
             if (cam.id === 'profile') initialYawDeg = 72;
-            else if (cam.id === 'mouth' || cam.id === 'face') initialYawDeg = 0;
+            else if (cam.id === 'mouth' || cam.id === 'face' || cam.id === 'lower') initialYawDeg = 0;
             else initialYawDeg = -22;
           }}
         >
@@ -872,6 +896,27 @@
               {/each}
             </div>
 
+            <div class="btn-strip">
+              <label class="inline-check">
+                <input
+                  type="checkbox"
+                  aria-label="Reactive face & eyes"
+                  checked={animState.reactiveExpressions !== false}
+                  onchange={(e) => (animState = { ...animState, reactiveExpressions: e.currentTarget.checked })}
+                />
+                <span>Reactive gaze, brows &amp; eyelids</span>
+              </label>
+              <label class="inline-check">
+                <input
+                  type="checkbox"
+                  aria-label="Natural body rhythm"
+                  checked={!!animState.naturalRhythm}
+                  onchange={(e) => (animState = { ...animState, naturalRhythm: e.currentTarget.checked })}
+                />
+                <span>Natural tempo drift</span>
+              </label>
+            </div>
+
             <div class="btn-strip" role="group" aria-label="Eye gaze mode">
               {#each [['auto', 'Auto Gaze'], ['prop', 'Look at Prop'], ['camera', 'Camera'], ['wander', 'Wander'], ['manual', 'Manual Gaze']] as [gid, glabel] (gid)}
                 <button
@@ -1248,6 +1293,33 @@
               </label>
             </div>
 
+            {#if installedAddons.length > 0}
+              <div class="panel-box">
+                <strong>Installed Edition Add-ons</strong>
+                <div class="btn-strip">
+                  {#each installedAddons as ea (ea.id)}
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      aria-pressed={isEditionAddonEnabled(ea.id)}
+                      onclick={() => {
+                        const nextEnabled = !isEditionAddonEnabled(ea.id);
+                        setEditionAddonEnabled(ea.id, nextEnabled);
+                        if (nextEnabled && age >= 18) dressState = 'uncensored';
+                        else if (!nextEnabled && dressState === 'uncensored') dressState = 'basewear';
+                      }}
+                    >
+                      {ea.label} ({isEditionAddonEnabled(ea.id) ? 'Enabled' : 'Disabled'})
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+
+            {#if adultExtensions.length > 0}
+              <AnatomyExtensionsPanel extensions={adultExtensions} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
+            {/if}
+
             {#if modAttachments.length > 0 || modAnimations.length > 0}
               <div class="panel-box">
                 <strong>External 3D Mod Hooks ({modAttachments.length} meshes · {modAnimations.length} animations)</strong>
@@ -1386,6 +1458,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
+  }
+  .inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    cursor: pointer;
   }
   .pill-btn {
     flex: none;

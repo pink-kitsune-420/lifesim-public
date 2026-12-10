@@ -17,6 +17,8 @@ import { sampleVisemeTimeline, textToVisemeTimeline, type VisemeTimeline } from 
 
 export type OralAnimationMode = 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow';
 export type OralActionId = NonNullable<NonNullable<RigPalette['oralState']>['action']>;
+export type LickStyleId = 'upward-sweep' | 'tip-flicks' | 'side-swirl' | 'lip-lick';
+export type OralMotionDriver = 'both' | 'head' | 'hand';
 
 export type OralAnimationInput = NonNullable<RigPalette['oralState']>;
 
@@ -60,6 +62,22 @@ export interface OralFrameResult {
   neckStrain: number;
   visemeId: string;
   effectiveProp: ResolvedOralProp;
+  headPitchOffset: number;
+  headYawOffset: number;
+  headRollOffset: number;
+  headForwardOffset: number;
+  propStrokeOffsetM: number;
+  wetnessLevel: number;
+  salivaBridgeActive: boolean;
+  motionDriver: OralMotionDriver;
+  lickStyle: LickStyleId;
+  reactiveEyeDroop: number;
+  reactiveEyeClose: number;
+  reactiveGazeBiasY: number;
+  reactiveBrowLift: number;
+  reactiveBrowFurrow: number;
+  reactiveNostrilFlare: number;
+  reactiveFlushBoost: number;
 }
 
 export interface OralDebugMetrics {
@@ -1194,6 +1212,27 @@ export function createOralAnatomyRig(opts: {
   tongueMesh.name = 'tongue';
   lowerOralPivot.add(tongueMesh);
 
+  // Subtle translucent wet contact bridge between lower lip/tongue tip and prop surface
+  const salivaGeo = new THREE.CylinderGeometry(0.0011, 0.0016, 0.01, 10, 4);
+  salivaGeo.rotateX(Math.PI * 0.5);
+  const salivaMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#fff5f7'),
+    roughness: 0.06,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+  geometries.push(salivaGeo);
+  materials.push(salivaMat);
+  const salivaBridgeMesh = new THREE.Mesh(salivaGeo, salivaMat);
+  salivaBridgeMesh.name = 'saliva_bridge';
+  salivaBridgeMesh.userData.isNonStructural = true;
+  salivaBridgeMesh.visible = false;
+  group.add(salivaBridgeMesh);
+
   // -------------------------------------------------------------------------
   // 5. Animation State & Live Deformation Controller
   // -------------------------------------------------------------------------
@@ -1202,6 +1241,11 @@ export function createOralAnatomyRig(opts: {
     action: (pal.oralState?.action ?? pal.oralState?.mode ?? (pal.speaking ? 'speaking' : 'auto')) as OralActionId,
     actionSpeed: pal.oralState?.actionSpeed ?? 1,
     actionIntensity: pal.oralState?.actionIntensity ?? 0.85,
+    lickStyle: (pal.oralState?.lickStyle ?? 'upward-sweep') as LickStyleId,
+    motionDriver: (pal.oralState?.motionDriver ?? 'both') as OralMotionDriver,
+    wetness: pal.oralState?.wetness ?? -1,
+    salivaBridge: pal.oralState?.salivaBridge ?? false,
+    naturalRhythm: pal.oralState?.naturalRhythm ?? false,
     jawOpen: pal.oralState?.jawOpen ?? -1,
     lipOpen: pal.oralState?.lipOpen ?? -1,
     lipPurse: pal.oralState?.lipPurse ?? 0,
@@ -1242,6 +1286,9 @@ export function createOralAnatomyRig(opts: {
   let curLipRoll = 0;
   let curCheekPuff = 0;
   let lastSwallowTrigger = state.swallowTrigger;
+  let curContactFlatten = 0;
+  let curWetness = 0.35;
+  let actionStartElapsed = -1;
   let swallowTimer = -1;
   let nextIdleSwallowAt = 11.5;
   let curThroatRadiusMm = thBaseRadii[3]![0] * 1000;
@@ -1268,6 +1315,12 @@ export function createOralAnatomyRig(opts: {
     }
     if (next.actionSpeed !== undefined) state.actionSpeed = clamp(next.actionSpeed, 0.25, 2.5);
     if (next.actionIntensity !== undefined) state.actionIntensity = clamp(next.actionIntensity, 0, 1);
+    if (next.action !== undefined || next.lickStyle !== undefined || next.popsicleMode !== undefined) actionStartElapsed = -1;
+    if (next.lickStyle !== undefined) state.lickStyle = next.lickStyle;
+    if (next.motionDriver !== undefined) state.motionDriver = next.motionDriver;
+    if (next.wetness !== undefined) state.wetness = next.wetness;
+    if (next.salivaBridge !== undefined) state.salivaBridge = next.salivaBridge;
+    if (next.naturalRhythm !== undefined) state.naturalRhythm = next.naturalRhythm;
     if (next.jawOpen !== undefined) state.jawOpen = next.jawOpen;
     if (next.lipOpen !== undefined) state.lipOpen = next.lipOpen;
     if (next.lipPurse !== undefined) state.lipPurse = next.lipPurse;
@@ -1337,9 +1390,16 @@ export function createOralAnatomyRig(opts: {
       }
     }
 
+    if (actionStartElapsed < 0) actionStartElapsed = elapsedSeconds;
     const tScaled = elapsedSeconds * speed;
+    const tAction = Math.max(0, elapsedSeconds - actionStartElapsed) * speed;
+    const rhythmDrift = state.naturalRhythm ? Math.sin(tAction * 0.43) * 0.25 + Math.cos(tAction * 0.19) * 0.14 : 0;
+    const tMod = tAction + 0.22 + rhythmDrift;
+    const buildUp = state.naturalRhythm ? clamp(0.76 + Math.min(0.38, elapsedSeconds * 0.016), 0.76, 1.14) : 1;
+    const effIntensity = clamp(intensity * buildUp, 0.1, 1.35);
+
     const viseme = effectiveAction === 'speaking' ? sampleVisemeTimeline(visemeTimeline, tScaled, true) : null;
-    const yawnCurve = effectiveAction === 'yawn' ? 0.5 + 0.5 * Math.sin(tScaled * 1.4 - Math.PI * 0.5) : 0;
+    const yawnCurve = effectiveAction === 'yawn' ? Math.pow(0.5 + 0.5 * Math.sin(tScaled * 1.25 - Math.PI * 0.5), 1.35) : 0;
 
     // Resolve effective prop (unified parametric cylinder/oval, straw, or popsicle)
     const strawDiameterMm = clamp(state.strawDiameterMm, 0, 16);
@@ -1392,10 +1452,26 @@ export function createOralAnatomyRig(opts: {
               handHeld: false,
             };
 
-    if (effectiveProp.kind !== 'none' && effectiveProp.animateMotion) {
-      const stroke = 0.5 + 0.5 * Math.sin(tScaled * 2.8);
+    const driverScaleHead = state.motionDriver === 'head' ? 1.25 : state.motionDriver === 'hand' ? 0.25 : 0.72;
+    const driverScaleHand = state.motionDriver === 'hand' ? 1.2 : state.motionDriver === 'head' ? 0.0 : 0.72;
+
+    let propStrokeOffsetM = 0;
+    if (effectiveProp.kind !== 'none' && (effectiveProp.animateMotion || effectiveAction === 'insert-cylinder' || effectiveAction === 'suck')) {
+      const pCycle = (((tMod * 0.44) % 1) + 1) % 1;
+      const strokeShape =
+        pCycle < 0.44
+          ? 0.5 - 0.5 * Math.cos((pCycle / 0.44) * Math.PI)
+          : pCycle < 0.52
+            ? 1
+            : pCycle < 0.94
+              ? 0.5 + 0.5 * Math.cos(((pCycle - 0.52) / 0.42) * Math.PI)
+              : 0;
       const baseDepth = effectiveProp.insertionDepthMm > 0 ? effectiveProp.insertionDepthMm : 14;
-      effectiveProp.insertionDepthMm = clamp(baseDepth * (0.55 + 0.65 * stroke), 0, 55);
+      const travelMm = Math.min(24, baseDepth * 0.62) * driverScaleHand;
+      propStrokeOffsetM = (strokeShape - 0.45) * travelMm * 0.001;
+      if (effectiveProp.animateMotion) {
+        effectiveProp.insertionDepthMm = clamp(baseDepth * (0.48 + 0.65 * strokeShape), 0, 55);
+      }
     }
 
     const propContactHeightMm =
@@ -1415,86 +1491,239 @@ export function createOralAnatomyRig(opts: {
     let targetTongueLateral = 0;
     let targetTongueGroove = 0;
     let targetTongueTipCurl = 0;
+    let targetContactFlatten = 0;
+
+    let headPitchOffset = 0;
+    let headYawOffset = 0;
+    let headRollOffset = 0;
+    let headForwardOffset = 0;
+    let reactiveEyeDroop = 0;
+    let reactiveEyeClose = 0;
+    let reactiveGazeBiasY = 0;
+    let reactiveBrowLift = 0;
+    let reactiveBrowFurrow = 0;
+    let reactiveNostrilFlare = 0;
+    let reactiveFlushBoost = 0;
 
     if (effectiveAction === 'wide-open') {
       targetJaw = Math.max(targetJaw, 0.88);
       targetThroat = 0.65;
+      reactiveBrowLift = 0.25;
+      reactiveEyeDroop = 0.08;
     } else if (effectiveAction === 'yawn') {
-      targetJaw = Math.max(targetJaw, 0.18 + yawnCurve * 0.78);
-      targetThroat = 0.2 + yawnCurve * 0.72;
-      actionMouthWide = 0.35 * yawnCurve;
+      targetJaw = Math.max(targetJaw, 0.16 + yawnCurve * 0.8);
+      targetThroat = 0.2 + yawnCurve * 0.74;
+      actionMouthWide = 0.34 * yawnCurve;
+      headPitchOffset = -0.14 * yawnCurve * driverScaleHead;
+      reactiveEyeClose = clamp(yawnCurve * 0.82, 0, 1);
+      reactiveNostrilFlare = yawnCurve * 0.35;
     } else if (effectiveAction === 'speaking' && viseme) {
-      targetJaw = Math.max(targetJaw, viseme.jawOpen * intensity);
+      targetJaw = Math.max(targetJaw, viseme.jawOpen * effIntensity);
       actionLipOpen = viseme.lipOpen;
-      actionLipPurse = viseme.lipPurse * intensity;
-      actionLipRoll = viseme.lipRoll * intensity;
-      actionMouthWide = viseme.lipWide * intensity;
+      actionLipPurse = viseme.lipPurse * effIntensity;
+      actionLipRoll = viseme.lipRoll * effIntensity;
+      actionMouthWide = viseme.lipWide * effIntensity;
       targetThroat = 0.18 + viseme.palateLift * 0.45;
-      targetTongueOut = viseme.tongueOut * intensity;
-      targetTongueLift = viseme.tongueLift * intensity;
-      targetTongueLateral = viseme.tongueLateral * intensity;
+      targetTongueOut = viseme.tongueOut * effIntensity;
+      targetTongueLift = viseme.tongueLift * effIntensity;
+      targetTongueLateral = viseme.tongueLateral * effIntensity;
+      reactiveBrowLift = 0.12 + 0.08 * Math.sin(tScaled * 1.9);
     } else if (effectiveAction === 'rest') {
       targetJaw = 0;
     } else if (effectiveAction === 'lick' || state.popsicleMode === 'lick') {
-      // Multi-phase taste/lick cycle: extend-low -> contact press -> upward-lateral sweep -> curl -> retract
-      const phase = (((tScaled * 0.72) % 1) + 1) % 1;
-      const extend = Math.sin(Math.min(1, phase / 0.75) * Math.PI);
-      const sweep = Math.sin(phase * Math.PI * 2) * 0.55;
-      const lickWave = 0.5 + 0.5 * Math.sin(tScaled * 4.2);
-      targetJaw = Math.max(targetJaw, 0.44 * intensity);
-      actionLipOpen = 0.32 * intensity;
-      actionLipPurse = 0.16;
-      targetTongueOut = clamp((0.52 + 0.45 * Math.max(extend, lickWave)) * intensity, 0, 1);
-      targetTongueLift = clamp((0.12 + 0.82 * lickWave) * intensity, -1, 1);
-      targetTongueLateral = sweep * 0.45 * intensity;
-      targetTongueTipCurl = extend * 0.55 * intensity;
+      const hasPropTarget = effectiveProp.kind !== 'none';
+      if (state.lickStyle === 'tip-flicks') {
+        const p = (((tMod * 0.88) % 1) + 1) % 1;
+        const burst = p < 0.76 ? Math.sin((p / 0.76) * 2 * Math.PI) : 0;
+        const flickEnv = p < 0.76 ? Math.pow(Math.max(0, Math.abs(burst)), 0.7) : 0;
+        const altSign = p < 0.38 ? -1 : 1;
+        targetJaw = Math.max(targetJaw, 0.36 * clamp(effIntensity, 0.5, 1.15));
+        actionLipOpen = 0.28 * effIntensity;
+        actionLipPurse = 0.18;
+        targetTongueOut = clamp((0.36 + 0.64 * flickEnv) * Math.max(0.75, effIntensity), 0, 1);
+        targetTongueLift = clamp((-0.12 + 0.88 * flickEnv) * effIntensity, -1, 1);
+        targetTongueLateral = altSign * 0.38 * flickEnv * effIntensity;
+        targetTongueTipCurl = 0.82 * flickEnv * effIntensity;
+        targetTongueGroove = 0.16;
+        targetContactFlatten = hasPropTarget ? 0.35 * flickEnv : 0;
+        headPitchOffset = -0.045 * flickEnv * driverScaleHead;
+        headYawOffset = altSign * 0.025 * flickEnv * driverScaleHead;
+        reactiveEyeDroop = 0.18;
+        reactiveGazeBiasY = 0.08;
+        reactiveFlushBoost = 0.08 * effIntensity;
+      } else if (state.lickStyle === 'side-swirl') {
+        const p = (((tMod * 0.52) % 1) + 1) % 1;
+        const lat = Math.sin(p * Math.PI * 2);
+        const arc = 0.5 - 0.5 * Math.cos(p * Math.PI * 2);
+        const retract = p > 0.86 ? 1 - (p - 0.86) / 0.14 : 1;
+        targetJaw = Math.max(targetJaw, 0.42 * effIntensity);
+        actionLipOpen = 0.34 * effIntensity;
+        actionLipPurse = 0.14;
+        targetTongueOut = clamp((0.46 + 0.54 * arc) * retract * Math.max(0.75, effIntensity), 0, 1);
+        targetTongueLift = clamp((-0.15 + 0.82 * Math.pow(arc, 0.85)) * effIntensity, -1, 1);
+        targetTongueLateral = lat * 0.78 * effIntensity;
+        targetTongueTipCurl = 0.45 * arc * effIntensity;
+        targetContactFlatten = hasPropTarget ? 0.65 * arc * retract : 0;
+        headRollOffset = lat * 0.06 * driverScaleHead;
+        headYawOffset = -lat * 0.045 * driverScaleHead;
+        headPitchOffset = (0.04 - 0.08 * arc) * driverScaleHead;
+        reactiveEyeDroop = 0.24;
+        reactiveGazeBiasY = 0.1;
+        reactiveFlushBoost = 0.12 * effIntensity;
+      } else if (state.lickStyle === 'lip-lick') {
+        const p = (((tMod * 0.48) % 1) + 1) % 1;
+        const traceW = p < 0.76 ? Math.sin((p / 0.76) * Math.PI) : 0;
+        const cornerPos = p < 0.76 ? Math.cos((p / 0.76) * Math.PI) : 0;
+        targetJaw = Math.max(targetJaw, (0.32 + 0.16 * traceW) * effIntensity);
+        actionLipOpen = 0.48 + 0.18 * traceW;
+        actionLipPurse = 0.18 * (1 - traceW * 0.4);
+        actionLipRoll = -0.22 * traceW;
+        targetTongueOut = clamp((0.38 + 0.62 * traceW) * Math.max(0.75, effIntensity), 0, 1);
+        targetTongueLift = clamp((0.12 + 0.56 * traceW) * effIntensity, -1, 1);
+        targetTongueLateral = cornerPos * 0.84 * effIntensity;
+        targetTongueTipCurl = 0.58 * traceW * effIntensity;
+        headRollOffset = cornerPos * 0.035 * driverScaleHead;
+        headPitchOffset = -0.025 * traceW * driverScaleHead;
+        reactiveEyeDroop = 0.22;
+        reactiveGazeBiasY = 0.12;
+        reactiveBrowLift = 0.14 * traceW;
+        reactiveFlushBoost = 0.09 * effIntensity;
+      } else {
+        const p = (((tMod * 0.6) % 1) + 1) % 1;
+        let out = 0;
+        let lift = -0.25;
+        let curl = 0;
+        let flat = 0;
+        let jawArc = 0.42;
+        if (p < 0.14) {
+          const u = p / 0.14;
+          const ease = u * u * (3 - 2 * u);
+          out = 0.78 * ease;
+          lift = -0.45 * ease;
+          jawArc = 0.34 + 0.16 * ease;
+        } else if (p < 0.54) {
+          const u = (p - 0.14) / 0.4;
+          const ease = u * u * (3 - 2 * u);
+          out = 0.78 + 0.18 * Math.sin(u * Math.PI);
+          lift = -0.45 + 1.32 * ease;
+          curl = 0.22 + 0.56 * ease;
+          flat = hasPropTarget ? Math.sin(u * Math.PI) * 0.88 : 0.22 * Math.sin(u * Math.PI);
+          jawArc = 0.5 - 0.1 * ease;
+        } else if (p < 0.72) {
+          const u = (p - 0.54) / 0.18;
+          out = 0.78 * (1 - u * 0.45);
+          lift = 0.87 - u * 0.52;
+          curl = 0.78 - u * 0.2;
+          flat = hasPropTarget ? 0.35 * (1 - u) : 0;
+          jawArc = 0.4 - u * 0.12;
+        } else if (p < 0.88) {
+          const u = (p - 0.72) / 0.16;
+          const ease = u * u * (3 - 2 * u);
+          out = 0.43 * (1 - ease);
+          lift = 0.35 * (1 - ease);
+          curl = 0.58 * (1 - ease);
+          jawArc = 0.28 - 0.1 * ease;
+        } else {
+          out = 0.03;
+          lift = 0;
+          jawArc = 0.18;
+        }
+        targetJaw = Math.max(targetJaw, clamp(0.32 + jawArc * 0.35, 0.32, 0.52) * effIntensity);
+        actionLipOpen = clamp((0.46 + jawArc * 0.42) * effIntensity, 0, 1);
+        actionLipPurse = 0.18;
+        targetTongueOut = clamp(out * Math.max(0.8, effIntensity), 0, 1);
+        targetTongueLift = clamp(lift * effIntensity, -1, 1);
+        targetTongueLateral = Math.sin(p * Math.PI * 2) * 0.14 * effIntensity;
+        targetTongueTipCurl = clamp(curl * effIntensity, -1, 1);
+        targetTongueGroove = 0.18;
+        targetContactFlatten = flat;
+        headPitchOffset = (p < 0.18 ? 0.045 : p < 0.6 ? -0.075 * clamp((lift + 0.45) / 1.3, 0, 1) : 0.01) * driverScaleHead;
+        headForwardOffset = (p < 0.65 ? 0.009 * out : 0) * driverScaleHead;
+        reactiveEyeDroop = 0.26;
+        reactiveGazeBiasY = p < 0.5 ? -0.05 : 0.12;
+        reactiveBrowLift = p > 0.35 && p < 0.7 ? 0.14 : 0.04;
+        reactiveNostrilFlare = 0.18 * effIntensity;
+        reactiveFlushBoost = 0.14 * effIntensity;
+      }
     } else if (effectiveAction === 'suck' || state.popsicleMode === 'suck') {
-      const pulse = 0.5 + 0.5 * Math.sin(tScaled * 3.1);
-      targetJaw = Math.max(targetJaw, 0.28);
-      actionLipPurse = clamp((0.72 + pulse * 0.22) * intensity, 0, 1);
-      actionLipRoll = -0.25 * intensity;
-      actionCheekPuff = -clamp((0.52 + pulse * 0.36) * intensity, 0, 1);
-      targetTongueOut = 0.08;
-      targetTongueGroove = 0.55 * intensity;
-      targetThroat = 0.18 + pulse * 0.16;
+      const p = (((tMod * 0.48) % 1) + 1) % 1;
+      const drawPhase = p < 0.55 ? Math.sin((p / 0.55) * Math.PI) : 0;
+      const vel = Math.cos(p * Math.PI * 2);
+      targetJaw = Math.max(targetJaw, 0.26 + 0.08 * drawPhase);
+      actionLipPurse = clamp((0.76 + drawPhase * 0.22) * effIntensity, 0, 1);
+      actionLipRoll = clamp((-0.24 - vel * 0.18) * effIntensity, -1, 1);
+      actionCheekPuff = -clamp((0.55 + drawPhase * 0.4) * effIntensity, 0, 1);
+      targetTongueOut = 0.14;
+      targetTongueGroove = 0.68 * effIntensity;
+      targetThroat = 0.22 + drawPhase * 0.24;
+      headPitchOffset = (0.045 * Math.sin(p * Math.PI * 2) + 0.025) * driverScaleHead;
+      headForwardOffset = 0.012 * drawPhase * driverScaleHead;
+      reactiveEyeDroop = 0.36;
+      reactiveGazeBiasY = 0.15;
+      reactiveBrowFurrow = 0.12 * drawPhase;
+      reactiveNostrilFlare = 0.28 * drawPhase * effIntensity;
+      reactiveFlushBoost = 0.22 * effIntensity;
     } else if (effectiveAction === 'sip') {
-      const sipPhase = (((tScaled * 0.55) % 1) + 1) % 1;
+      const sipPhase = (((tMod * 0.55) % 1) + 1) % 1;
       const draw = sipPhase < 0.65 ? Math.sin((sipPhase / 0.65) * Math.PI) : 0;
       if (sipPhase >= 0.68 && sipPhase < 0.73 && swallowTimer < 0) swallowTimer = 0;
       targetJaw = Math.max(targetJaw, 0.16);
-      actionLipPurse = 0.84 * intensity;
-      actionCheekPuff = -0.68 * draw * intensity;
-      actionLipRoll = -0.2;
+      actionLipPurse = 0.84 * effIntensity;
+      actionCheekPuff = -0.68 * draw * effIntensity;
+      actionLipRoll = -0.22;
+      headPitchOffset = (sipPhase > 0.68 ? -0.04 : 0.02 * draw) * driverScaleHead;
+      reactiveEyeDroop = 0.16;
     } else if (effectiveAction === 'chew') {
-      const chewWave = 0.5 - 0.5 * Math.cos(tScaled * 4.8);
-      const grind = Math.sin(tScaled * 2.4);
-      targetJaw = Math.max(targetJaw, (0.04 + chewWave * 0.34) * intensity);
-      actionLipOpen = 0.02 + chewWave * 0.08;
-      actionCheekPuff = 0.24 * (0.5 + 0.5 * Math.sin(tScaled * 2.4)) * intensity;
-      targetTongueLateral = grind * 0.65 * intensity;
-      targetTongueLift = chewWave * 0.35;
+      const chewWave = 0.5 - 0.5 * Math.cos(tScaled * 4.6);
+      const grind = Math.sin(tScaled * 2.3);
+      targetJaw = Math.max(targetJaw, (0.04 + chewWave * 0.34) * effIntensity);
+      actionLipOpen = 0.02 + chewWave * 0.06;
+      actionCheekPuff = 0.26 * (0.5 + 0.5 * Math.sin(tScaled * 2.3)) * effIntensity;
+      targetTongueLateral = grind * 0.68 * effIntensity;
+      targetTongueLift = chewWave * 0.38;
+      headPitchOffset = 0.02 * chewWave * driverScaleHead;
+      headYawOffset = grind * 0.015 * driverScaleHead;
     } else if (effectiveAction === 'kiss') {
-      const kissPulse = 0.65 + 0.35 * Math.sin(tScaled * 2.4);
-      targetJaw = 0.05;
-      actionLipOpen = 0.04;
-      actionLipPurse = 0.94 * kissPulse * intensity;
-      actionLipRoll = 0.58 * kissPulse * intensity;
-      actionCheekPuff = -0.32 * kissPulse * intensity;
+      const p = (((tMod * 0.42) % 1) + 1) % 1;
+      const kissPulse = p < 0.55 ? Math.pow(Math.sin((p / 0.55) * Math.PI * 0.5), 0.8) : 0.55 + 0.45 * Math.cos(((p - 0.55) / 0.45) * Math.PI * 0.5);
+      targetJaw = 0.04;
+      actionLipOpen = 0.02;
+      actionLipPurse = clamp(0.95 * kissPulse * effIntensity, 0, 1);
+      actionLipRoll = clamp(0.64 * kissPulse * effIntensity, -1, 1);
+      actionCheekPuff = -0.34 * kissPulse * effIntensity;
+      headPitchOffset = -0.055 * kissPulse * driverScaleHead;
+      headRollOffset = 0.05 * kissPulse * driverScaleHead;
+      headForwardOffset = 0.016 * kissPulse * driverScaleHead;
+      reactiveEyeClose = clamp(kissPulse * 0.85, 0, 1);
+      reactiveEyeDroop = 0.4;
+      reactiveFlushBoost = 0.16 * effIntensity;
     } else if (effectiveAction === 'blow') {
       const exhale = 0.6 + 0.4 * Math.sin(tScaled * 1.9);
       targetJaw = 0.14;
       actionLipOpen = 0.1;
-      actionLipPurse = 0.78 * intensity;
-      actionLipRoll = 0.28 * intensity;
-      actionCheekPuff = 0.88 * exhale * intensity;
+      actionLipPurse = 0.8 * effIntensity;
+      actionLipRoll = 0.3 * effIntensity;
+      actionCheekPuff = 0.9 * exhale * effIntensity;
       targetThroat = 0.32 * exhale;
+      reactiveNostrilFlare = 0.15 * exhale;
     } else if (effectiveAction === 'insert-cylinder') {
-      const cycle = 0.5 + 0.5 * Math.sin(tScaled * 2.6);
-      actionLipPurse = 0.56 * intensity;
-      actionLipRoll = 0.18 - cycle * 0.35;
-      actionCheekPuff = -0.28 * cycle * intensity;
-      targetTongueGroove = 0.65 * intensity;
-      targetThroat = 0.35 + clamp(effectiveProp.insertionDepthMm / 65, 0, 0.55);
+      const p = (((tMod * 0.44) % 1) + 1) % 1;
+      const cycle =
+        p < 0.44 ? 0.5 - 0.5 * Math.cos((p / 0.44) * Math.PI) : p < 0.52 ? 1 : p < 0.94 ? 0.5 + 0.5 * Math.cos(((p - 0.52) / 0.42) * Math.PI) : 0;
+      const dirVel = p < 0.44 ? 1 : p < 0.52 ? 0.2 : p < 0.94 ? -1 : 0;
+      actionLipPurse = clamp((0.56 + cycle * 0.18) * effIntensity, 0, 1);
+      actionLipRoll = clamp((-0.28 * dirVel + 0.08 * (1 - cycle)) * effIntensity, -1, 1);
+      actionCheekPuff = -clamp((0.26 + 0.48 * cycle) * effIntensity, 0, 1);
+      targetTongueGroove = 0.72 * effIntensity;
+      targetContactFlatten = 0.45 * cycle;
+      targetThroat = 0.38 + clamp(effectiveProp.insertionDepthMm / 65, 0, 0.58);
+      headPitchOffset = (0.065 * cycle - 0.015) * driverScaleHead;
+      headForwardOffset = 0.014 * cycle * driverScaleHead;
+      reactiveEyeDroop = 0.42;
+      reactiveGazeBiasY = 0.16;
+      reactiveBrowLift = 0.14 * cycle;
+      reactiveNostrilFlare = (0.22 + 0.28 * cycle) * effIntensity;
+      reactiveFlushBoost = (0.18 + 0.16 * cycle) * effIntensity;
     }
 
     // Automatic anatomical clearance for any inserted cylinder/oval prop
@@ -1530,6 +1759,14 @@ export function createOralAnatomyRig(opts: {
       1,
     );
 
+    const autoWetness =
+      effectiveAction === 'lick' || effectiveAction === 'suck' || effectiveAction === 'insert-cylinder' || state.popsicleMode !== 'none'
+        ? 0.85
+        : effectiveAction === 'kiss' || effectiveAction === 'sip'
+          ? 0.62
+          : clamp(ctx.hydrationPct / 100, 0.15, 0.65) * 0.55;
+    const targetWetness = state.wetness >= 0 ? clamp(state.wetness, 0, 1) : autoWetness;
+
     const lerpRate = dt > 0 ? clamp(dt * 10.5, 0.15, 1) : 1;
     curJaw = THREE.MathUtils.lerp(curJaw, targetJaw, lerpRate);
     curThroatExp = THREE.MathUtils.lerp(curThroatExp, targetThroat, lerpRate);
@@ -1539,8 +1776,15 @@ export function createOralAnatomyRig(opts: {
     curTongueGroove = THREE.MathUtils.lerp(curTongueGroove, targetTongueGroove, lerpRate);
     curTongueTipCurl = THREE.MathUtils.lerp(curTongueTipCurl, targetTongueTipCurl, lerpRate);
     curLipPurse = THREE.MathUtils.lerp(curLipPurse, targetLipPurse, lerpRate);
+    curContactFlatten = THREE.MathUtils.lerp(curContactFlatten, targetContactFlatten, lerpRate);
     curLipRoll = THREE.MathUtils.lerp(curLipRoll, targetLipRoll, lerpRate);
     curCheekPuff = THREE.MathUtils.lerp(curCheekPuff, targetCheekPuff, lerpRate);
+    curWetness = THREE.MathUtils.lerp(curWetness, targetWetness, lerpRate * 0.65);
+
+    tonguePack.material.roughness = clamp(0.36 - curWetness * 0.24, 0.1, 0.45);
+    tonguePack.material.clearcoat = clamp(0.35 + curWetness * 0.62, 0.2, 1.0);
+    tonguePack.material.clearcoatRoughness = clamp(0.28 - curWetness * 0.22, 0.04, 0.35);
+    tonguePack.material.envMapIntensity = 0.28 + curWetness * 0.42;
 
     // Visibility & progressive occlusion culling
     const relaxed = ctx.expression === 'neutral' || ctx.expression === 'calm' || mode === 'rest';
@@ -1570,6 +1814,13 @@ export function createOralAnatomyRig(opts: {
       1,
     );
     const neckStrain = clamp(hyoidLift * 0.55 + curThroatExp * 0.28 + (curCheekPuff > 0.3 ? curCheekPuff * 0.2 : 0), 0, 0.85);
+    const hasPropForBridge = effectiveProp.kind !== 'none';
+    const salivaBand =
+      state.salivaBridge &&
+      hasPropForBridge &&
+      isVisible &&
+      (curTongueOut > 0.28 || effectiveAction === 'lick' || effectiveAction === 'suck' || effectiveAction === 'insert-cylinder');
+
     const frame: OralFrameResult = {
       effectiveJawOpen: curJaw,
       lipOpen,
@@ -1586,7 +1837,24 @@ export function createOralAnatomyRig(opts: {
       neckStrain,
       visemeId: viseme?.id ?? (swallowPhase >= 0 ? 'SWALLOW' : effectiveAction.toUpperCase()),
       effectiveProp,
+      headPitchOffset,
+      headYawOffset,
+      headRollOffset,
+      headForwardOffset,
+      propStrokeOffsetM,
+      wetnessLevel: curWetness,
+      salivaBridgeActive: salivaBand,
+      motionDriver: state.motionDriver,
+      lickStyle: state.lickStyle,
+      reactiveEyeDroop,
+      reactiveEyeClose,
+      reactiveGazeBiasY,
+      reactiveBrowLift,
+      reactiveBrowFurrow,
+      reactiveNostrilFlare,
+      reactiveFlushBoost,
     };
+    salivaBridgeMesh.visible = salivaBand;
     if (!isVisible) return frame;
 
     const showDeepThroat = aperture > 0.22;
@@ -1711,7 +1979,7 @@ export function createOralAnatomyRig(opts: {
       buccalGeo.computeBoundingBox();
     }
 
-    // 5. Articulated Watertight Tongue Deformation (posterior depression, protrusion, lateral sweep, groove, tip curl, prop clearance)
+    // 5. Spine-Curved Watertight Tongue Deformation (posterior depression, deep protrusion, lateral sweep, contact pad, curl, prop clearance)
     const tgAttr = tongueGeo.getAttribute('position') as THREE.BufferAttribute;
     const tgArr = tgAttr.array as Float32Array;
     const propInsertClearance =
@@ -1721,6 +1989,8 @@ export function createOralAnatomyRig(opts: {
     const swallowPress = swallowPhase >= 0 ? Math.sin(Math.min(1, swallowPhase * 1.4) * Math.PI) * 0.0042 : 0;
     let midZSum = 0;
     let midZCount = 0;
+    let tipWorldY = 0;
+    let tipWorldZ = 0;
 
     for (let i = 0; i < tgVt.length; i++) {
       const vt = tgVt[i]!;
@@ -1731,28 +2001,41 @@ export function createOralAnatomyRig(opts: {
       let ly = tgBase[i * 3 + 1]!;
       let lz = tgBase[i * 3 + 2]!;
 
-      // Posterior root depression clears view of uvula & expanded throat without inverting cross-section
       const postW = THREE.MathUtils.smoothstep(vt, 0.02, 0.16) * (1 - THREE.MathUtils.smoothstep(vt, 0.28, 0.8));
       const rootSink = (1 - THREE.MathUtils.smoothstep(vt, 0.02, 0.8)) * postDepress * 0.78;
       ly -= rootSink + postDepress * 0.22 * postW * isTopW;
 
-      // Protrusion forward along Z with clean upward clearance arc over lower incisors
-      const protW = THREE.MathUtils.smoothstep(vt, 0.15, 0.98);
-      const liftOverIncisors = curTongueOut * Math.sin(Math.min(1, Math.max(0, (vt - 0.15) / 0.85)) * Math.PI * 0.85) * 0.0105;
-      lz += curTongueOut * 0.019 * protW;
-      ly += liftOverIncisors;
-      lx *= 1 - curTongueOut * 0.14 * protW;
+      const protW = THREE.MathUtils.smoothstep(vt, 0.12, 0.98);
+      const outerTipW = THREE.MathUtils.smoothstep(vt, 0.62, 1.0);
+      const curveArch = Math.sin(Math.pow(clamp((vt - 0.12) / 0.88, 0, 1), 0.82) * Math.PI * 0.85);
+      const deepProtM = curTongueOut * 0.092;
+      // Elevate tongue blade cleanly above lower tooth biting edges (biteY) & lower lip rim before emerging
+      const liftOverIncisors = curTongueOut * (curveArch * 0.0095 + Math.pow(protW, 0.65) * 0.011);
 
-      // Lateral sweep, dorsal groove (median sulcus), and tip curl
-      lx += curTongueLateral * 0.0095 * protW;
-      ly -= (curTongueGroove + propInsertClearance * 0.45) * 0.0028 * Math.max(0, Math.sin(ang)) * centerW * protW;
-      if (propInsertClearance > 0) {
-        ly -= propInsertClearance * 0.0038 * protW * (0.4 + 0.6 * isTopW);
+      const padZone = THREE.MathUtils.smoothstep(vt, 0.48, 0.95);
+      const flatAmt = curContactFlatten * padZone;
+      const taper = 1 - curTongueOut * (0.04 - flatAmt * 0.16) * protW;
+      lx *= taper;
+      ly += Math.sin(ang) * 0.0014 * protW * curTongueOut;
+      if (flatAmt > 0.001 && Math.sin(ang) > 0) {
+        ly -= flatAmt * 0.002 * Math.sin(ang);
       }
 
-      const tipW = THREE.MathUtils.smoothstep(vt, 0.48, 1.0);
-      ly += (curTongueLift + curTongueTipCurl * 0.65) * 0.0062 * tipW;
-      lz -= Math.max(0, curTongueLift + curTongueTipCurl * 0.8) * 0.0032 * tipW;
+      const pitchBend = (curTongueLift * 0.48 + curTongueTipCurl * 0.32) * outerTipW;
+      const tipFold = curTongueTipCurl * 0.35 * Math.pow(THREE.MathUtils.smoothstep(vt, 0.68, 1.0), 1.3);
+      const forwardStep = deepProtM * protW * Math.cos(pitchBend * 0.35);
+      const vertStep = Math.sin(pitchBend * 0.85) * (0.005 + curTongueOut * 0.0065) * outerTipW;
+
+      // Compensate mandible rotation on protruding anterior tongue so it threads level through open teeth & lips
+      const jawAimLift = jawAngle * Math.max(0, lz + forwardStep) * 1.08 * protW * curTongueOut;
+      lz += forwardStep - Math.max(0, tipFold) * 0.003;
+      ly += liftOverIncisors + jawAimLift + vertStep + tipFold * 0.0035;
+      lx += curTongueLateral * (0.0125 + curTongueOut * 0.004) * Math.pow(protW, 1.15);
+
+      ly -= (curTongueGroove + propInsertClearance * 0.45) * 0.0028 * Math.max(0, Math.sin(ang)) * centerW * protW;
+      if (propInsertClearance > 0) {
+        ly -= propInsertClearance * 0.0042 * protW * (0.4 + 0.6 * isTopW);
+      }
       ly += speakRipple * Math.sin(vt * Math.PI * 1.4);
 
       if (swallowPress > 0) {
@@ -1764,6 +2047,10 @@ export function createOralAnatomyRig(opts: {
       tgArr[i * 3 + 1] = ly;
       tgArr[i * 3 + 2] = lz;
 
+      if (vt >= 0.95) {
+        tipWorldY = ly + lowerOralPivot.position.y;
+        tipWorldZ = lz + lowerOralPivot.position.z;
+      }
       if (Math.sin(ang) > 0.35 && vt >= 0.42 && vt <= 0.58) {
         midZSum += lz + lowerOralPivot.position.z;
         midZCount++;
@@ -1773,6 +2060,13 @@ export function createOralAnatomyRig(opts: {
     tgAttr.needsUpdate = true;
     tongueGeo.computeVertexNormals();
     tongueGeo.computeBoundingBox();
+
+    if (salivaBand) {
+      const spanM = Math.max(0.008, 0.016 + curTongueOut * 0.01);
+      salivaBridgeMesh.position.set(curTongueLateral * 0.004, (loMetrics.gumY + tipWorldY) * 0.5 - curJaw * 0.006, tipWorldZ + 0.008);
+      salivaBridgeMesh.scale.set(0.75 + curWetness * 0.35, 0.75 + curWetness * 0.35, spanM / 0.01);
+      salivaMat.opacity = clamp(0.18 + curWetness * 0.28, 0.14, 0.45);
+    }
 
     return frame;
   };

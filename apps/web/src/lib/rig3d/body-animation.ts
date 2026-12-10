@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clampBoneRotation } from './anatomy-physiology';
+import type { OralFrameResult } from './oral-anatomy';
 import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, GazeMode, HandPoseId } from './rig3d-types';
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -131,6 +132,7 @@ export interface BodyFrameResult {
   gripLoadL: number;
   gripLoadR: number;
   eyes: EyeFrameState;
+  flushBoost: number;
   faceOverrides: {
     smile: number;
     frown: number;
@@ -184,6 +186,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
   setupFingerAxes('r');
 
   const state: FullAnimationInput = {
+    reactiveExpressions: true,
+    naturalRhythm: false,
     bodyLoop: 'idle',
     leftHandPose: 'relaxed',
     rightHandPose: 'relaxed',
@@ -227,10 +231,19 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     if (next.eyes !== undefined) state.eyes = { ...state.eyes, ...next.eyes };
     if (next.face !== undefined) state.face = { ...state.face, ...next.face };
     if (next.physiology !== undefined) state.physiology = { ...state.physiology, ...next.physiology };
+    if (next.reactiveExpressions !== undefined) state.reactiveExpressions = next.reactiveExpressions;
+    if (next.naturalRhythm !== undefined) state.naturalRhythm = next.naturalRhythm;
     if (next.activeModAnimationId !== undefined) state.activeModAnimationId = next.activeModAnimationId;
   };
 
   const smoothBoneQuats = bones.map(() => new THREE.Quaternion());
+  const smoothHipPos = restWorldPositions[0]!.clone();
+  const minRestFootY = Math.min(
+    restWorldPositions[boneByName.get('lToe') ?? 0]?.y ?? 0,
+    restWorldPositions[boneByName.get('rToe') ?? 0]?.y ?? 0,
+    restWorldPositions[boneByName.get('lFoot') ?? 0]?.y ?? 0,
+    restWorldPositions[boneByName.get('rFoot') ?? 0]?.y ?? 0,
+  );
   const tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
   const tmpQ = new THREE.Quaternion();
   const tmpParentQ = new THREE.Quaternion();
@@ -296,11 +309,13 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       hasStaticPose: boolean;
       expression: string;
       oralAction: string;
+      oralFrame?: OralFrameResult | null;
       speaking: boolean;
       propActive: boolean;
       propHandHeld: boolean;
       propDiameterMm: number;
       propHandTargetWorld?: THREE.Vector3;
+      propAxisWorld?: THREE.Vector3;
       leftHandIkTargetWorld?: THREE.Vector3 | null;
       rightHandIkTargetWorld?: THREE.Vector3 | null;
       leftHandIkPose?: HandPoseId;
@@ -311,6 +326,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     const dt = clamp(dtSeconds, 0, 0.1);
     const loop: BodyAnimationId = state.bodyLoop ?? 'idle';
     const bp: BodyPartRotationOffsets = state.bodyParts ?? {};
+    const oral = ctx.oralFrame ?? null;
+    const useReactive = state.reactiveExpressions !== false;
 
     let sighWave = 0;
     if (sighTimer >= 0) {
@@ -318,7 +335,7 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       if (sighTimer <= 2.4) sighWave = Math.sin((sighTimer / 2.4) * Math.PI);
       else sighTimer = -1;
     }
-    const baseRate = state.breathing?.rateBpm ?? (loop === 'exercise' ? 28 : 14);
+    const baseRate = state.breathing?.rateBpm ?? (loop === 'exercise' || loop === 'dance' ? 26 : loop === 'walk' ? 18 : 14);
     const rateHz = clamp(baseRate, 6, 45) / 60;
     const ex = clamp((state.breathing?.exertionPct ?? 15) / 100, 0, 1);
     const breathDepth = clamp((state.breathing?.depth ?? 1) * (1 + ex * 0.65) + sighWave * 0.85, 0.1, 2.2);
@@ -334,6 +351,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     let targetGazeYaw = 0;
     let targetGazePitch = 0;
     let autoConv = 0;
+    const gazeBiasY = useReactive && oral ? oral.reactiveGazeBiasY : 0;
+
     if (ctx.lookAtTargetWorld) {
       const headIdx = boneByName.get('head') ?? 4;
       const headWorld = bones[headIdx]!.getWorldPosition(new THREE.Vector3());
@@ -348,14 +367,14 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       autoConv = state.eyes?.convergence ?? 0;
     } else if (gMode === 'prop' || (gMode === 'auto' && ctx.propActive)) {
       targetGazeYaw = saccadeTargetYaw * 0.4;
-      targetGazePitch = -0.14 + saccadeTargetPitch * 0.4;
+      targetGazePitch = clamp(-0.14 + gazeBiasY * 0.8 + saccadeTargetPitch * 0.4, -0.35, 0.3);
       autoConv = 0.45;
     } else if (gMode === 'wander') {
       targetGazeYaw = Math.sin(elapsedSeconds * 0.85) * 0.24 + saccadeTargetYaw;
-      targetGazePitch = Math.cos(elapsedSeconds * 0.65) * 0.12 + saccadeTargetPitch;
+      targetGazePitch = Math.cos(elapsedSeconds * 0.65) * 0.12 + gazeBiasY * 0.4 + saccadeTargetPitch;
     } else {
       targetGazeYaw = saccadeTargetYaw;
-      targetGazePitch = saccadeTargetPitch;
+      targetGazePitch = clamp(saccadeTargetPitch + gazeBiasY * 0.75, -0.35, 0.3);
     }
     const gAlpha = dt > 0 ? clamp(dt * 12, 0.18, 1) : 1;
     smoothGazeYaw = THREE.MathUtils.lerp(smoothGazeYaw, targetGazeYaw, gAlpha);
@@ -363,7 +382,7 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
 
     blinkTimer -= dt;
     if (blinkTimer <= 0) {
-      blinkTimer = 3.2 + (Math.sin(elapsedSeconds * 1.9) * 0.5 + 0.5) * 2.5;
+      blinkTimer = 3.1 + (Math.sin(elapsedSeconds * 1.9) * 0.5 + 0.5) * 2.4;
       blinkDur = 0.16;
     }
     let autoBlink = 0;
@@ -371,13 +390,20 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       blinkDur = Math.max(0, blinkDur - dt);
       autoBlink = Math.sin((1 - blinkDur / 0.16) * Math.PI);
     }
+    const sighEyeClose = sighWave > 0.25 ? Math.sin(((sighWave - 0.25) / 0.75) * Math.PI) * 0.55 : 0;
+    const reactiveClose = useReactive ? Math.max(oral?.reactiveEyeClose ?? 0, sighEyeClose) : 0;
+    const autoOrReactiveBlink = clamp(Math.max(autoBlink, reactiveClose), 0, 1);
+
     const yawnSquint = ctx.oralAction === 'yawn' ? 0.42 : 0;
-    const blinkL = state.eyes?.blinkL !== undefined && state.eyes.blinkL >= 0 ? clamp(state.eyes.blinkL, 0, 1) : autoBlink;
-    const blinkR = state.eyes?.blinkR !== undefined && state.eyes.blinkR >= 0 ? clamp(state.eyes.blinkR, 0, 1) : autoBlink;
+    const blinkL = state.eyes?.blinkL !== undefined && state.eyes.blinkL >= 0 ? clamp(state.eyes.blinkL, 0, 1) : autoOrReactiveBlink;
+    const blinkR = state.eyes?.blinkR !== undefined && state.eyes.blinkR >= 0 ? clamp(state.eyes.blinkR, 0, 1) : autoOrReactiveBlink;
     const wideEyes = clamp(state.eyes?.wideEyes ?? 0, 0, 1);
-    const eyeSquint = clamp(Math.max(state.eyes?.eyeSquint ?? 0, yawnSquint), 0, 1);
+    const reactiveDroop = useReactive ? (oral?.reactiveEyeDroop ?? 0) : 0;
+    const eyeSquint = clamp(Math.max(state.eyes?.eyeSquint ?? 0, yawnSquint, reactiveDroop * 0.65), 0, 1);
     const pupilDilation = clamp(
-      state.eyes?.pupilDilation !== undefined && state.eyes.pupilDilation >= 0 ? state.eyes.pupilDilation : 0.25 + ex * 0.3,
+      state.eyes?.pupilDilation !== undefined && state.eyes.pupilDilation >= 0
+        ? state.eyes.pupilDilation
+        : 0.25 + ex * 0.3 + (useReactive && oral ? oral.wetnessLevel * 0.15 : 0),
       0,
       1,
     );
@@ -390,93 +416,154 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       bones[0]!.position.copy(restWorldPositions[0]!);
     };
 
+    const rhythmMul = state.naturalRhythm ? 1 + 0.08 * Math.sin(elapsedSeconds * 0.55) : 1;
+    const t = elapsedSeconds * rhythmMul;
+    let isLying = false;
+
     if (!ctx.hasStaticPose || loop !== 'pose-static') {
       resetBodyBonesForLoop();
-      const t = elapsedSeconds;
       if (loop === 'idle' || loop === 'talking') {
-        const sway = Math.sin(t * 0.9) * 0.025;
-        const shift = Math.sin(t * 0.45) * 0.03;
+        // Balanced upright contrapposto stance: subtle yaw/roll shift without forward pitch offset
+        const shift = Math.sin(t * 0.42) * 0.035;
+        const sway = Math.sin(t * 0.84 - 0.35) * 0.024;
         addLocalEuler('hips', 0, shift, sway * 0.6);
-        addLocalEuler('spine', breathWave * 0.014, -shift * 0.4, -sway * 0.5);
-        addLocalEuler('chest', -breathWave * 0.022, 0, 0);
-        addLocalEuler('neck', breathWave * 0.01 + (ctx.speaking ? Math.sin(t * 2.6) * 0.04 : 0), Math.sin(t * 0.7) * 0.04, 0);
-        addLocalEuler('head', -breathWave * 0.008 + (ctx.speaking ? Math.cos(t * 3.1) * 0.05 : 0), Math.sin(t * 0.55) * 0.05, sway * 0.8);
+        addLocalEuler('spine', breathWave * 0.015, -shift * 0.45, -sway * 0.65);
+        addLocalEuler('chest', -breathWave * 0.024, Math.sin(t * 0.42 - 0.4) * 0.02, -sway * 0.35);
+        addLocalEuler('neck', breathWave * 0.012 + (ctx.speaking ? Math.sin(t * 2.6) * 0.04 : 0), Math.sin(t * 0.65) * 0.045, 0);
+        addLocalEuler('head', -breathWave * 0.01 + (ctx.speaking ? Math.cos(t * 3.1) * 0.05 : 0), Math.sin(t * 0.52 - 0.3) * 0.055, sway * 0.75);
         if (loop === 'talking') {
-          addLocalEuler('rUpperArm', -0.22 + Math.sin(t * 2.3) * 0.08, 0, -0.32);
-          addLocalEuler('rForearm', -0.58 + Math.cos(t * 2.7) * 0.14, 0.25, 0.15);
-          addLocalEuler('lUpperArm', -0.15 + Math.cos(t * 1.9) * 0.06, 0, 0.34);
-          addLocalEuler('lForearm', -0.45 + Math.sin(t * 2.1) * 0.1, -0.2, -0.15);
+          addLocalEuler('rUpperArm', -0.24 + Math.sin(t * 2.3) * 0.09, -0.08, 0.34);
+          addLocalEuler('rForearm', -0.62 + Math.cos(t * 2.7) * 0.14, 0.25, 0.08);
+          addLocalEuler('lUpperArm', -0.16 + Math.cos(t * 1.9) * 0.07, 0.06, -0.34);
+          addLocalEuler('lForearm', -0.48 + Math.sin(t * 2.1) * 0.11, -0.2, -0.08);
         } else {
-          addLocalEuler('lUpperArm', 0.04, 0, 0.52 + breathWave * 0.015);
-          addLocalEuler('rUpperArm', 0.04, 0, -0.52 - breathWave * 0.015);
-          addLocalEuler('lForearm', -0.12, 0, -0.06);
-          addLocalEuler('rForearm', -0.12, 0, 0.06);
+          addLocalEuler('lUpperArm', 0.04 + sway * 0.18, 0.04, -0.52 - breathWave * 0.014);
+          addLocalEuler('rUpperArm', 0.04 - sway * 0.18, -0.04, 0.52 + breathWave * 0.014);
+          addLocalEuler('lForearm', -0.16 - breathWave * 0.015, -0.08, -0.05);
+          addLocalEuler('rForearm', -0.16 - breathWave * 0.015, 0.08, 0.05);
         }
+      } else if (loop === 'walk') {
+        // Multi-harmonic bipedal gait cycle with contrapposto counter-rotation, knee swing, ankle toe-off & natural arm swing
+        const g = t * 3.4;
+        const stepSin = Math.sin(g);
+        const stepCos = Math.cos(g);
+        const doubleBounce = Math.abs(Math.cos(g));
+        bones[0]!.position.y = restWorldPositions[0]!.y - 0.032 + doubleBounce * 0.028;
+        addLocalEuler('hips', 0.04, -stepSin * 0.1, stepCos * 0.055);
+        addLocalEuler('spine', 0.04 + breathWave * 0.015, stepSin * 0.09, -stepCos * 0.04);
+        addLocalEuler('chest', -0.02 - breathWave * 0.02, stepSin * 0.12, -stepCos * 0.03);
+        addLocalEuler('neck', 0.02, -stepSin * 0.08, 0);
+        addLocalEuler('head', -0.02, -stepSin * 0.07, stepCos * 0.02);
+
+        const lSwing = stepSin;
+        const rSwing = -stepSin;
+        addLocalEuler('lThigh', -lSwing * 0.42 - 0.04, 0, 0.03);
+        addLocalEuler('rThigh', -rSwing * 0.42 - 0.04, 0, -0.03);
+        addLocalEuler('lShin', clamp(0.18 + (stepCos > 0 ? stepCos : 0) * 0.68, 0.05, 0.95), 0, 0);
+        addLocalEuler('rShin', clamp(0.18 + (stepCos < 0 ? -stepCos : 0) * 0.68, 0.05, 0.95), 0, 0);
+        addLocalEuler('lFoot', -lSwing * 0.16 + 0.06, 0, 0);
+        addLocalEuler('rFoot', -rSwing * 0.16 + 0.06, 0, 0);
+        addLocalEuler('lToe', clamp(-lSwing * 0.35, -0.1, 0.45), 0, 0);
+        addLocalEuler('rToe', clamp(-rSwing * 0.35, -0.1, 0.45), 0, 0);
+
+        addLocalEuler('lUpperArm', lSwing * 0.38 + 0.03, 0.05, -0.48);
+        addLocalEuler('rUpperArm', rSwing * 0.38 + 0.03, -0.05, 0.48);
+        addLocalEuler('lForearm', -0.26 - Math.max(0, -lSwing) * 0.25, -0.08, 0);
+        addLocalEuler('rForearm', -0.26 - Math.max(0, -rSwing) * 0.25, 0.08, 0);
+      } else if (loop === 'dance') {
+        // Fluid figure-8 hip sway, torso groove, expressive shoulder roll, gentle knee bounce & alternating arms
+        const b1 = t * 2.2;
+        const swayX = Math.sin(b1);
+        const bounce = 0.5 - 0.5 * Math.cos(b1 * 2);
+        bones[0]!.position.y = restWorldPositions[0]!.y - 0.035 - bounce * 0.045;
+        addLocalEuler('hips', -0.04 + bounce * 0.06, swayX * 0.16, swayX * 0.11);
+        addLocalEuler('spine', 0.05 + breathWave * 0.015, -swayX * 0.1, -swayX * 0.08);
+        addLocalEuler('chest', -0.06 * bounce - breathWave * 0.02, swayX * 0.14, Math.cos(b1) * 0.07);
+        addLocalEuler('neck', 0.03, -swayX * 0.08, -Math.cos(b1) * 0.05);
+        addLocalEuler('head', -0.04 + bounce * 0.05, Math.sin(b1 * 0.5) * 0.1, Math.cos(b1) * 0.08);
+        addLocalEuler('lThigh', -0.16 - bounce * 0.18, 0.06, 0.08 + swayX * 0.04);
+        addLocalEuler('rThigh', -0.16 - bounce * 0.18, -0.06, -0.08 + swayX * 0.04);
+        addLocalEuler('lShin', 0.26 + bounce * 0.28, 0, 0);
+        addLocalEuler('rShin', 0.26 + bounce * 0.28, 0, 0);
+        addLocalEuler('lShoulder', 0, 0, Math.sin(b1) * 0.09);
+        addLocalEuler('rShoulder', 0, 0, Math.sin(b1) * 0.09);
+        addLocalEuler('lUpperArm', -0.32 - Math.sin(b1) * 0.26, 0.14, -0.24 + Math.cos(b1) * 0.14);
+        addLocalEuler('rUpperArm', -0.32 + Math.sin(b1) * 0.26, -0.14, 0.24 + Math.cos(b1) * 0.14);
+        addLocalEuler('lForearm', -0.78 - Math.cos(b1) * 0.26, -0.25, 0);
+        addLocalEuler('rForearm', -0.78 + Math.cos(b1) * 0.26, 0.25, 0);
       } else if (loop === 'seated') {
+        const settle = Math.sin(t * 0.65) * 0.025;
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.36;
-        addLocalEuler('hips', -0.08, 0, 0);
-        addLocalEuler('spine', 0.06 + breathWave * 0.015, 0, 0);
-        addLocalEuler('chest', -0.04 - breathWave * 0.02, 0, 0);
-        addLocalEuler('lThigh', -1.42, 0.06, 0.08);
-        addLocalEuler('rThigh', -1.42, -0.06, -0.08);
+        addLocalEuler('hips', -0.08, 0, settle * 0.4);
+        addLocalEuler('spine', 0.06 + breathWave * 0.016, 0, -settle * 0.4);
+        addLocalEuler('chest', -0.04 - breathWave * 0.022, Math.sin(t * 0.45) * 0.025, 0);
+        addLocalEuler('head', -breathWave * 0.01, Math.sin(t * 0.5) * 0.05, settle);
+        addLocalEuler('lThigh', -1.42, 0.08, 0.08);
+        addLocalEuler('rThigh', -1.42, -0.08, -0.08);
         addLocalEuler('lShin', 1.46, 0, 0);
         addLocalEuler('rShin', 1.46, 0, 0);
-        addLocalEuler('lUpperArm', -0.18, 0, 0.42);
-        addLocalEuler('rUpperArm', -0.18, 0, -0.42);
-        addLocalEuler('lForearm', -0.68, -0.2, 0);
-        addLocalEuler('rForearm', -0.68, 0.2, 0);
+        addLocalEuler('lUpperArm', -0.18, 0.06, -0.44);
+        addLocalEuler('rUpperArm', -0.18, -0.06, 0.44);
+        addLocalEuler('lForearm', -0.72, -0.24, 0);
+        addLocalEuler('rForearm', -0.72, 0.24, 0);
       } else if (loop === 'lying') {
+        isLying = true;
         bones[0]!.position.y = 0.16;
         addLocalEuler('hips', -1.46, 0, 0);
-        addLocalEuler('spine', -0.06 + breathWave * 0.014, 0, 0);
-        addLocalEuler('chest', -0.06 - breathWave * 0.02, 0, 0);
+        addLocalEuler('spine', -0.06 + breathWave * 0.016, 0, 0);
+        addLocalEuler('chest', -0.06 - breathWave * 0.024, 0, 0);
         addLocalEuler('neck', 0.18, 0, 0);
-        addLocalEuler('head', 0.16, Math.sin(t * 0.5) * 0.06, 0);
-        addLocalEuler('lUpperArm', 0.08, 0, 0.35);
-        addLocalEuler('rUpperArm', 0.08, 0, -0.35);
-        addLocalEuler('lForearm', -0.22, 0, 0);
-        addLocalEuler('rForearm', -0.22, 0, 0);
+        addLocalEuler('head', 0.16, Math.sin(t * 0.5) * 0.07, 0);
+        addLocalEuler('lUpperArm', 0.06, 0, -0.46);
+        addLocalEuler('rUpperArm', 0.06, 0, 0.46);
+        addLocalEuler('lForearm', -0.24, 0, 0);
+        addLocalEuler('rForearm', -0.24, 0, 0);
       } else if (loop === 'kneeling') {
+        const sway = Math.sin(t * 0.72) * 0.03;
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.38;
-        addLocalEuler('hips', 0.08, 0, 0);
-        addLocalEuler('spine', 0.04 + breathWave * 0.014, 0, 0);
+        addLocalEuler('hips', 0.08, 0, sway * 0.5);
+        addLocalEuler('spine', 0.04 + breathWave * 0.016, 0, -sway * 0.4);
+        addLocalEuler('chest', -breathWave * 0.02, sway * 0.3, 0);
+        addLocalEuler('head', 0.03 - breathWave * 0.01, Math.sin(t * 0.55) * 0.04, sway * 0.6);
         addLocalEuler('lThigh', -0.28, 0.08, 0.08);
         addLocalEuler('rThigh', -0.28, -0.08, -0.08);
         addLocalEuler('lShin', 2.05, 0, 0);
         addLocalEuler('rShin', 2.05, 0, 0);
         addLocalEuler('lFoot', 0.45, 0, 0);
         addLocalEuler('rFoot', 0.45, 0, 0);
-        addLocalEuler('lUpperArm', 0.06, 0, 0.46);
-        addLocalEuler('rUpperArm', 0.06, 0, -0.46);
+        addLocalEuler('lUpperArm', 0.04, 0, -0.48);
+        addLocalEuler('rUpperArm', 0.04, 0, 0.48);
+        addLocalEuler('lForearm', -0.22, -0.12, 0);
+        addLocalEuler('rForearm', -0.22, 0.12, 0);
       } else if (loop === 'leaning') {
-        const lean = 0.22 + Math.sin(t * 0.8) * 0.03;
-        addLocalEuler('hips', 0.05, 0.08, 0);
+        const lean = 0.24 + Math.sin(t * 0.8) * 0.035;
+        addLocalEuler('hips', 0.06, 0.08, 0);
         addLocalEuler('spine', lean * 0.55, 0, 0);
-        addLocalEuler('chest', lean * 0.45 - breathWave * 0.02, 0, 0);
-        addLocalEuler('neck', -lean * 0.4, 0, 0);
-        addLocalEuler('head', -lean * 0.35, -0.06, 0.04);
-        addLocalEuler('lUpperArm', -0.24, 0, 0.45);
-        addLocalEuler('rUpperArm', -0.24, 0, -0.45);
-        addLocalEuler('lForearm', -0.42, 0, 0);
-        addLocalEuler('rForearm', -0.42, 0, 0);
+        addLocalEuler('chest', lean * 0.45 - breathWave * 0.022, 0, 0);
+        addLocalEuler('neck', -lean * 0.42, 0, 0);
+        addLocalEuler('head', -lean * 0.36, -0.06, 0.04);
+        addLocalEuler('lUpperArm', -0.2, 0, -0.38);
+        addLocalEuler('rUpperArm', -0.2, 0, 0.38);
+        addLocalEuler('lForearm', -0.44, -0.1, 0);
+        addLocalEuler('rForearm', -0.44, 0.1, 0);
       } else if (loop === 'eating-drinking') {
         addLocalEuler('spine', 0.04 + breathWave * 0.015, 0, 0);
         addLocalEuler('head', 0.06, 0, 0);
-        addLocalEuler('lUpperArm', 0.04, 0, 0.52);
-        addLocalEuler('lForearm', -0.22, 0, 0);
+        addLocalEuler('lUpperArm', 0.04, 0, -0.48);
+        addLocalEuler('lForearm', -0.24, 0, 0);
         if (!ctx.propActive || !ctx.propHandHeld) {
           const sipLift = 0.5 + 0.5 * Math.sin(t * 1.8);
-          addLocalEuler('rUpperArm', -0.55 - sipLift * 0.35, -0.25, -0.2);
-          addLocalEuler('rForearm', -1.15 - sipLift * 0.4, 0.45, 0.15);
+          addLocalEuler('rUpperArm', -0.55 - sipLift * 0.35, -0.25, -0.18);
+          addLocalEuler('rForearm', -1.15 - sipLift * 0.4, 0.45, 0.12);
         }
       } else if (loop === 'reaching') {
         const reach = 0.5 + 0.5 * Math.sin(t * 1.4);
         addLocalEuler('spine', 0.08 * reach, -0.18 * reach, 0);
         addLocalEuler('chest', 0.06 * reach, -0.15 * reach, 0);
         addLocalEuler('rShoulder', 0, 0, -0.16 * reach);
-        addLocalEuler('rUpperArm', -1.25 * reach - 0.25, -0.25, -0.2);
+        addLocalEuler('rUpperArm', -1.25 * reach - 0.25, -0.25, -0.18);
         addLocalEuler('rForearm', -0.25 - 0.15 * (1 - reach), 0, 0);
-        addLocalEuler('lUpperArm', 0.08, 0, 0.55);
+        addLocalEuler('lUpperArm', 0.06, 0, -0.48);
       } else if (loop === 'stretching') {
         const st = 0.5 + 0.5 * Math.sin(t * 1.1);
         addLocalEuler('spine', -0.1 * st, 0, Math.sin(t * 0.55) * 0.08);
@@ -484,12 +571,12 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         addLocalEuler('head', -0.12 * st, 0, 0);
         addLocalEuler('lShoulder', 0, 0, 0.22 * st);
         addLocalEuler('rShoulder', 0, 0, -0.22 * st);
-        addLocalEuler('lUpperArm', -1.55 * st - 0.1, 0, 0.35 * (1 - st) + 0.18);
-        addLocalEuler('rUpperArm', -1.55 * st - 0.1, 0, -0.35 * (1 - st) - 0.18);
+        addLocalEuler('lUpperArm', -1.55 * st - 0.1, 0, 0.26 * (1 - st) + 0.16);
+        addLocalEuler('rUpperArm', -1.55 * st - 0.1, 0, -0.26 * (1 - st) - 0.16);
         addLocalEuler('lForearm', -0.35 * st, 0, 0);
         addLocalEuler('rForearm', -0.35 * st, 0, 0);
       } else if (loop === 'exercise') {
-        const sq = 0.5 - 0.5 * Math.cos(t * 2.6);
+        const sq = 0.5 - 0.5 * Math.cos(t * 2.5);
         bones[0]!.position.y = restWorldPositions[0]!.y - sq * 0.28;
         addLocalEuler('hips', 0.18 * sq, 0, 0);
         addLocalEuler('spine', 0.22 * sq + breathWave * 0.02, 0, 0);
@@ -502,8 +589,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         addLocalEuler('rFoot', -0.5 * sq, 0, 0);
         addLocalEuler('lToe', 0.25 * sq, 0, 0);
         addLocalEuler('rToe', 0.25 * sq, 0, 0);
-        addLocalEuler('lUpperArm', -0.75 * sq - 0.1, 0, 0.45 * (1 - sq) + 0.15);
-        addLocalEuler('rUpperArm', -0.75 * sq - 0.1, 0, -0.45 * (1 - sq) - 0.15);
+        addLocalEuler('lUpperArm', -0.75 * sq - 0.1, 0, -0.34 * (1 - sq) - 0.12);
+        addLocalEuler('rUpperArm', -0.75 * sq - 0.1, 0, 0.34 * (1 - sq) + 0.12);
         addLocalEuler('lForearm', -0.95 * sq - 0.15, 0, 0);
         addLocalEuler('rForearm', -0.95 * sq - 0.15, 0, 0);
       }
@@ -512,12 +599,17 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       bones[0]!.position.y = savedHipY;
     }
 
-    const lickNod = ctx.oralAction === 'lick' ? Math.sin(elapsedSeconds * 4.2) * 0.035 : 0;
-    const chewNod = ctx.oralAction === 'chew' ? Math.sin(elapsedSeconds * 4.8) * 0.022 : 0;
-    addLocalEuler('chest', -breathWave * 0.018, 0, 0);
+    // Breathing + oral-to-head/neck coupling
+    const oralPitch = oral?.headPitchOffset ?? (ctx.oralAction === 'lick' ? Math.sin(elapsedSeconds * 4.2) * 0.035 : 0);
+    const oralYaw = oral?.headYawOffset ?? 0;
+    const oralRoll = oral?.headRollOffset ?? 0;
+    const chewNod = ctx.oralAction === 'chew' ? Math.sin(elapsedSeconds * 4.6) * 0.022 : 0;
+
+    addLocalEuler('chest', -breathWave * 0.018 + sighWave * 0.03, 0, 0);
     addLocalEuler('lShoulder', 0, 0, breathWave * 0.024);
     addLocalEuler('rShoulder', 0, 0, -breathWave * 0.024);
-    addLocalEuler('head', lickNod + chewNod, 0, 0);
+    addLocalEuler('neck', (oralPitch + chewNod) * 0.35, oralYaw * 0.35, oralRoll * 0.35);
+    addLocalEuler('head', (oralPitch + chewNod) * 0.65, oralYaw * 0.65, oralRoll * 0.65);
 
     const d = Math.PI / 180;
     addLocalEuler('hips', (bp.hipsPitch ?? 0) * d, (bp.hipsYaw ?? 0) * d, 0);
@@ -542,12 +634,30 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     addLocalEuler('lToe', (bp.lToeCurl ?? 0) * d, 0, 0);
     addLocalEuler('rToe', (bp.rToeCurl ?? 0) * d, 0, 0);
 
+    // Floor grounding clamp so feet/toes stay grounded in dynamic upright/squatting loops
     ctx.root.updateMatrixWorld(true);
+    if (!isLying && (!ctx.hasStaticPose || loop !== 'pose-static')) {
+      const checkNames = ['lFoot', 'rFoot', 'lToe', 'rToe'];
+      let lowY = Infinity;
+      const wp = new THREE.Vector3();
+      for (const n of checkNames) {
+        const idx = boneByName.get(n);
+        if (idx !== undefined) {
+          bones[idx]!.getWorldPosition(wp);
+          if (wp.y < lowY) lowY = wp.y;
+        }
+      }
+      if (lowY < minRestFootY - 0.008) {
+        bones[0]!.position.y += minRestFootY - lowY;
+        ctx.root.updateMatrixWorld(true);
+      }
+    }
 
-    const solveArmSide = (side: 'l' | 'r', targetWorld: THREE.Vector3): boolean => {
+    const solveArmSide = (side: 'l' | 'r', targetWorld: THREE.Vector3, alignPropAxis?: THREE.Vector3): boolean => {
       const shIdx = boneByName.get(`${side}UpperArm`);
       const elIdx = boneByName.get(`${side}Forearm`);
       const hdIdx = boneByName.get(`${side}Hand`);
+      const midIdx = boneByName.get(`${side}Middle1`);
       if (shIdx === undefined || elIdx === undefined || hdIdx === undefined) return false;
       const shWorld = bones[shIdx]!.getWorldPosition(new THREE.Vector3());
       const elWorld = bones[elIdx]!.getWorldPosition(new THREE.Vector3());
@@ -559,11 +669,27 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       aimBoneWorld(shIdx, ctx.restWorldDirs[shIdx] ?? null, tmpElbow.clone().sub(shWorld), 1);
       bones[elIdx]!.getWorldPosition(elWorld);
       aimBoneWorld(elIdx, ctx.restWorldDirs[elIdx] ?? null, targetWorld.clone().sub(elWorld), 1);
+      if (alignPropAxis && midIdx !== undefined) {
+        // Gently align wrist forward toward prop/mouth approach axis for clean grip wrap
+        const wristTarget = new THREE.Vector3().crossVectors(alignPropAxis, new THREE.Vector3(0, 1, 0));
+        if (wristTarget.lengthSq() > 0.001) {
+          aimBoneWorld(
+            hdIdx,
+            ctx.restWorldDirs[hdIdx] ?? null,
+            wristTarget
+              .normalize()
+              .multiplyScalar(side === 'r' ? 1 : -1)
+              .add(new THREE.Vector3(0, -0.35, 0.4))
+              .normalize(),
+            0.55,
+          );
+        }
+      }
       return true;
     };
 
     const rightTarget = ctx.rightHandIkTargetWorld ?? (ctx.propActive && ctx.propHandHeld ? ctx.propHandTargetWorld : undefined);
-    const armIkActiveR = rightTarget ? solveArmSide('r', rightTarget) : false;
+    const armIkActiveR = rightTarget ? solveArmSide('r', rightTarget, ctx.propAxisWorld) : false;
     const armIkActiveL = ctx.leftHandIkTargetWorld ? solveArmSide('l', ctx.leftHandIkTargetWorld) : false;
 
     const leftPose: HandPoseId = ctx.leftHandIkPose ?? state.leftHandPose ?? 'relaxed';
@@ -574,6 +700,12 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     applyFingerChain('r', rightPose, state.rightFingerCurl ?? 0, state.rightFingerSpread ?? 0, ctx.propDiameterMm);
 
     const blendAlpha = !initialized || dt <= 0 ? 1 : clamp(dt * 12, 0.15, 1);
+    if (!initialized || dt <= 0) {
+      smoothHipPos.copy(bones[0]!.position);
+    } else {
+      smoothHipPos.lerp(bones[0]!.position, clamp(dt * 10, 0.12, 1));
+      bones[0]!.position.copy(smoothHipPos);
+    }
     initialized = true;
     for (let i = 0; i < bones.length; i++) {
       smoothBoneQuats[i]!.slerp(bones[i]!.quaternion, blendAlpha);
@@ -588,6 +720,10 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
           ? 0.45
           : clamp(0.1 + curl * 0.5, 0, 1);
 
+    const manualBrowsUp = state.face?.browsUp ?? 0;
+    const manualBrowsFurrow = state.face?.browsFurrow ?? 0;
+    const manualNostrilFlare = state.face?.nostrilFlare ?? 0;
+
     return {
       bodyLoop: loop,
       breathWave,
@@ -598,6 +734,7 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       armIkActiveL,
       gripLoadL: gripLoadOf(leftPose, state.leftFingerCurl ?? 0),
       gripLoadR: gripLoadOf(rightPose, state.rightFingerCurl ?? 0),
+      flushBoost: useReactive ? (oral?.reactiveFlushBoost ?? 0) : 0,
       eyes: {
         gazeYaw: smoothGazeYaw,
         gazePitch: smoothGazePitch,
@@ -612,9 +749,9 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         smile: clamp(state.face?.smile ?? 0, 0, 1),
         frown: clamp(state.face?.frown ?? 0, 0, 1),
         pout: clamp(state.face?.pout ?? 0, 0, 1),
-        browsUp: clamp(state.face?.browsUp ?? 0, 0, 1),
-        browsFurrow: clamp(state.face?.browsFurrow ?? 0, 0, 1),
-        nostrilFlare: clamp(state.face?.nostrilFlare ?? 0, 0, 1),
+        browsUp: clamp(Math.abs(manualBrowsUp) > 0.001 ? manualBrowsUp : useReactive ? (oral?.reactiveBrowLift ?? 0) : 0, 0, 1),
+        browsFurrow: clamp(Math.abs(manualBrowsFurrow) > 0.001 ? manualBrowsFurrow : useReactive ? (oral?.reactiveBrowFurrow ?? 0) : 0, 0, 1),
+        nostrilFlare: clamp(Math.abs(manualNostrilFlare) > 0.001 ? manualNostrilFlare : useReactive ? (oral?.reactiveNostrilFlare ?? 0) : 0, 0, 1),
         cheekPuff: clamp(state.face?.cheekPuff ?? 0, -1, 1),
         neckStrain: clamp(state.face?.neckStrain ?? 0, 0, 1),
       },

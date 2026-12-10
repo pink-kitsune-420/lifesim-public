@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { OralActionId, OralAnimationInput, OralAnimationMode } from '../lib/rig3d';
+  import type { LickStyleId, OralActionId, OralAnimationInput, OralAnimationMode, OralMotionDriver } from '../lib/rig3d';
 
   let {
     oralState = {},
@@ -16,6 +16,19 @@
     { id: 'speaking', label: 'Speaking' },
     { id: 'yawn', label: 'Yawn' },
     { id: 'wide-open', label: 'Wide Open' },
+  ];
+
+  const lickStyles: { id: LickStyleId; label: string }[] = [
+    { id: 'upward-sweep', label: 'Upward Sweep' },
+    { id: 'tip-flicks', label: 'Tip Flicks' },
+    { id: 'side-swirl', label: 'Side Swirl' },
+    { id: 'lip-lick', label: 'Lip Lick' },
+  ];
+
+  const motionDrivers: { id: OralMotionDriver; label: string }[] = [
+    { id: 'both', label: 'Both' },
+    { id: 'head', label: 'Head Moves' },
+    { id: 'hand', label: 'Hand Moves' },
   ];
 
   const extendedActions: { id: OralActionId; label: string }[] = [
@@ -50,8 +63,8 @@
       ...oralState,
       mode: 'rest',
       action: 'auto',
-      jawOpen: mode === 'lick' ? 0.48 : 0.28,
-      lipOpen: mode === 'lick' ? 0.32 : 0,
+      jawOpen: mode === 'lick' ? -1 : 0.28,
+      lipOpen: mode === 'lick' ? -1 : 0,
       lipPurse: mode === 'lick' ? 0.2 : 0.9,
       strawDiameterMm: 0,
       popsicleMode: mode,
@@ -120,6 +133,32 @@
     {/each}
   </div>
 
+  {#if activeAction === 'lick' || oralState.popsicleMode === 'lick'}
+    <div class="oral-modes" role="group" aria-label="Lick style">
+      {#each lickStyles as ls (ls.id)}
+        <button
+          type="button"
+          aria-pressed={(oralState.lickStyle ?? 'upward-sweep') === ls.id}
+          onclick={() => onOralStateChange({ ...oralState, lickStyle: ls.id })}
+        >
+          {ls.label}
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  <div class="oral-modes" role="group" aria-label="Oral motion driver">
+    {#each motionDrivers as md (md.id)}
+      <button
+        type="button"
+        aria-pressed={(oralState.motionDriver ?? 'both') === md.id}
+        onclick={() => onOralStateChange({ ...oralState, motionDriver: md.id })}
+      >
+        {md.label}
+      </button>
+    {/each}
+  </div>
+
   <div class="speech-row">
     <input type="text" aria-label="Speech viseme phrase" placeholder="Type phrase for lip-sync..." bind:value={speechDraft} />
     <button
@@ -160,6 +199,38 @@
           value={Math.round((oralState.actionIntensity ?? 0.85) * 100)}
           oninput={(e) => onOralStateChange({ ...oralState, actionIntensity: e.currentTarget.valueAsNumber / 100 })}
         />
+      </label>
+      <label>
+        <span>Wet gloss <output>{(oralState.wetness ?? -1) < 0 ? 'Auto' : Math.round(oralState.wetness! * 100) + '%'}</output></span>
+        <input
+          type="range"
+          aria-label="Wet gloss"
+          min="-5"
+          max="100"
+          value={(oralState.wetness ?? -1) < 0 ? -5 : Math.round(oralState.wetness! * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, wetness: e.currentTarget.valueAsNumber < 0 ? -1 : e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+    </div>
+
+    <div class="oral-modes">
+      <label class="inline-check">
+        <input
+          type="checkbox"
+          aria-label="Natural rhythm"
+          checked={!!oralState.naturalRhythm}
+          onchange={(e) => onOralStateChange({ ...oralState, naturalRhythm: e.currentTarget.checked })}
+        />
+        <span>Natural rhythm &amp; build-up</span>
+      </label>
+      <label class="inline-check">
+        <input
+          type="checkbox"
+          aria-label="Saliva bridge"
+          checked={!!oralState.salivaBridge}
+          onchange={(e) => onOralStateChange({ ...oralState, salivaBridge: e.currentTarget.checked })}
+        />
+        <span>Wet contact bridge</span>
       </label>
     </div>
 
@@ -249,6 +320,7 @@
             ...oralState,
             mode: 'auto',
             action: 'auto',
+            jawOpen: -1,
             lipOpen: -1,
             lipPurse: 0,
             lipRoll: 0,
@@ -381,6 +453,13 @@
   }
   .speech-row input {
     min-width: 0;
+  }
+  .inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    cursor: pointer;
   }
   .two-col {
     display: grid;

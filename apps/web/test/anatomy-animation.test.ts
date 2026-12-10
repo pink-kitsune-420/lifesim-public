@@ -313,4 +313,83 @@ describe('Full-Anatomy 41-Bone Rig, Physiology, Visemes, Makeup, Mod Hooks & Sce
       unregisterEditionAddon(addonId);
     }
   });
+
+  it('drives multi-style lick kinematics, motion drivers, wetness, and saliva bridge', () => {
+    const pal = rigPaletteFromVisualSpec({}, { actorId: 'lick-test', hydrationPct: 75 });
+    const render = resolveArtStyle('semi-realistic-anime').render;
+    const rig = buildProceduralAnimeRig(pal, render);
+    try {
+      rig.setOralState?.({
+        action: 'lick',
+        lickStyle: 'upward-sweep',
+        motionDriver: 'both',
+        salivaBridge: true,
+        prop: { kind: 'cylinder', diameterMm: 16, lengthMm: 110, insertionDepthMm: 0, handHeld: false },
+      });
+      rig.update(0.05, 0.35);
+      const tongue = rig.root.getObjectByName('tongue') as THREE.Mesh | undefined;
+      expect(tongue).toBeDefined();
+      tongue!.geometry.computeBoundingBox();
+      const zSpreadSweep = (tongue!.geometry.boundingBox?.max.z ?? 0) - (tongue!.geometry.boundingBox?.min.z ?? 0);
+      expect(zSpreadSweep).toBeGreaterThan(0.032);
+
+      for (const style of ['tip-flicks', 'side-swirl', 'lip-lick'] as const) {
+        rig.setOralState?.({ action: 'lick', lickStyle: style, naturalRhythm: true });
+        rig.update(0.05, 0.45);
+        expect(Number.isFinite(rig.getBoundingMetrics().height)).toBe(true);
+      }
+
+      rig.setOralState?.({
+        action: 'insert-cylinder',
+        motionDriver: 'hand',
+        wetness: 0.92,
+        salivaBridge: true,
+        prop: { kind: 'cylinder', diameterMm: 16, lengthMm: 110, insertionDepthMm: 18, animateMotion: true, handHeld: true },
+      });
+      rig.update(0.05, 0.3);
+      const bridge = rig.root.getObjectByName('saliva_bridge');
+      expect(bridge?.visible).toBe(true);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('supports walk and dance loops, smooth hip transitions, reactive expressions, and surface-fitted anchors', () => {
+    let anchorsOk = false;
+    const hookId = 'test.surface.anchor.verify';
+    registerRig3DAttachmentHook({
+      id: hookId,
+      adultOnly: false,
+      mount(ctx) {
+        anchorsOk =
+          ctx.anchors.chestL.z > 0.12 &&
+          ctx.anchors.chestR.z > 0.12 &&
+          ctx.anchors.pelvisInferior.y < ctx.anchors.pelvisAnterior.y &&
+          ctx.skinHex.startsWith('#');
+        return { update: () => {}, dispose: () => {} };
+      },
+    });
+    const pal = rigPaletteFromVisualSpec({}, { actorId: 'body-polish', age: 24 });
+    const render = resolveArtStyle('semi-realistic-anime').render;
+    const rig = buildProceduralAnimeRig(pal, render);
+    try {
+      expect(anchorsOk).toBe(true);
+      rig.setAnimationState?.({ bodyLoop: 'walk', reactiveExpressions: true });
+      rig.update(0.04, 0.3);
+      expect(rig.getAnatomyTelemetry?.()?.muscles.quadricepsL).toBeGreaterThan(0.15);
+
+      rig.setAnimationState?.({ bodyLoop: 'dance', naturalRhythm: true });
+      rig.update(0.04, 0.7);
+      const hipBefore = rig.getJointWorldPositions().lHip!.y;
+      rig.setAnimationState?.({ bodyLoop: 'seated' });
+      rig.update(0.016, 0.72);
+      const hipMid = rig.getJointWorldPositions().lHip!.y;
+      // Smooth hip interpolation should not snap all the way (-0.36m) in a single 16ms frame
+      expect(Math.abs(hipBefore - hipMid)).toBeLessThan(0.18);
+      expect(rig.getBoundingMetrics().minY).toBeGreaterThanOrEqual(-0.01);
+    } finally {
+      rig.dispose();
+      unregisterRig3DAttachmentHook(hookId);
+    }
+  });
 });

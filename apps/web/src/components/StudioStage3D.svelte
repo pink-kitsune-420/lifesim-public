@@ -264,7 +264,7 @@
     const cw = Math.max(240, Math.round(rect?.width ?? 360));
     const ch = Math.max(220, Math.round(rect?.height ?? 340));
     const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
-    const desiredNear = cameraMode === 'face' || cameraMode === 'mouth' || zoom > 1.7 ? 0.012 : 0.04;
+    const desiredNear = cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'lower' || zoom > 1.7 ? 0.012 : 0.04;
     if (
       canvasEl &&
       (renderer.getPixelRatio() !== pixelRatio ||
@@ -506,7 +506,18 @@
   /** Metres of camera travel per screen pixel, so a drag keeps the body under the finger. */
   function panMetresPerPixel(): number {
     const h = canvasEl?.getBoundingClientRect().height || 300;
-    const span = cameraMode === 'mouth' ? 0.14 : cameraMode === 'face' ? 0.28 : cameraMode === 'bust' ? 0.55 : cameraMode === 'full' ? 2.1 : 1.3;
+    const span =
+      cameraMode === 'mouth'
+        ? 0.14
+        : cameraMode === 'face'
+          ? 0.28
+          : cameraMode === 'bust'
+            ? 0.55
+            : cameraMode === 'lower'
+              ? 0.72
+              : cameraMode === 'full'
+                ? 2.1
+                : 1.3;
     return span / h / zoom;
   }
 

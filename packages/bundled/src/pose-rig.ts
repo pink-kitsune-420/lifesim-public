@@ -206,6 +206,11 @@ export interface RigPalette {
     action?: 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow' | 'lick' | 'suck' | 'sip' | 'chew' | 'kiss' | 'blow' | 'insert-cylinder';
     actionSpeed?: number;
     actionIntensity?: number;
+    lickStyle?: 'upward-sweep' | 'tip-flicks' | 'side-swirl' | 'lip-lick';
+    motionDriver?: 'both' | 'head' | 'hand';
+    wetness?: number;
+    salivaBridge?: boolean;
+    naturalRhythm?: boolean;
     jawOpen?: number;
     /** Lip aperture independent of the jaw, or -1 to follow the expression. */
     lipOpen?: number;
