@@ -1,5 +1,14 @@
 import type * as THREE from 'three';
+import type { Rig3DPortBinding } from './body-ports';
+import type { Rig3DPortContact, Rig3DPortContactMetric } from './contact-solver';
 import type { Rig3DModFrameContext } from './mod-hooks';
+import {
+  buildObjectProfileGeometry,
+  getRig3DObjectProfile,
+  objectProfileFromPropSpec,
+  sectionDiameterMm,
+  type Rig3DObjectProfile,
+} from './object-profiles';
 import type { BodyAnimationId, Rig3DCameraPreset } from './rig3d-types';
 
 export type Rig3DOrificeCategory = 'oral' | 'pelvic' | 'custom';
@@ -19,6 +28,8 @@ export interface Rig3DOrificePropSpec {
   animateMotion: boolean;
   handHeld: 'none' | 'left' | 'right';
   colorHex?: string;
+  /** Use a registered object profile (object-profiles.ts) for the shape instead of `kind`'s parametric outline. */
+  objectProfileId?: string;
 }
 
 export interface Rig3DOrificeInput {
@@ -31,6 +42,44 @@ export interface Rig3DOrificeInput {
   actionIntensity?: number;
   phaseOffsetDeg?: number;
   prop?: Partial<Rig3DOrificePropSpec>;
+  /** Finger and object contacts for the port's contact solver (used when the controller is bound to a port). */
+  contacts?: Rig3DOrificeContactInput[];
+}
+
+/** Simple per-contact motion, so a scene can animate any object or finger without code. */
+export interface Rig3DContactMotion {
+  kind: 'hold' | 'stroke' | 'pulse' | 'twist' | 'circle';
+  /** Stroke: travel (mm) out from the set depth. Pulse/circle: radial pull swing (mm). */
+  amplitudeMm?: number;
+  /** Twist: roll swing (deg). */
+  amplitudeDeg?: number;
+  hz?: number;
+  phaseDeg?: number;
+}
+
+/** A contact as saved in orifice state: plain data, objects referenced by registered profile id. */
+export type Rig3DOrificeContactInput = Omit<Rig3DPortContact, 'profile'> & { profileId?: string; motion?: Rig3DContactMotion };
+
+/** Evaluate a contact's motion at time t (s). Depth never goes below the outside of the rim (−5 mm). */
+export function applyContactMotion<T extends Rig3DOrificeContactInput | Rig3DPortContact>(
+  c: T,
+  motion: Rig3DContactMotion | undefined,
+  timeSec: number,
+): T {
+  if (!motion || motion.kind === 'hold') return c;
+  const hz = clamp(motion.hz ?? 0.5, 0, 20);
+  const ph = ((motion.phaseDeg ?? 0) * Math.PI) / 180;
+  const w = Math.sin(Math.max(0, timeSec) * hz * Math.PI * 2 + ph);
+  const out = { ...c };
+  const amp = clamp(motion.amplitudeMm ?? 20, 0, 200);
+  if (motion.kind === 'stroke') out.depthMm = Math.max(-5, c.depthMm - amp * (0.5 - 0.5 * w));
+  else if (motion.kind === 'pulse') out.pullMm = Math.max(0, (c.pullMm ?? 0) + amp * (0.5 + 0.5 * w));
+  else if (motion.kind === 'twist') out.rollDeg = (c.rollDeg ?? 0) + clamp(motion.amplitudeDeg ?? 30, 0, 360) * w;
+  else if (motion.kind === 'circle') {
+    out.angle = (c.angle ?? 0) + Math.max(0, timeSec) * hz * Math.PI * 2 + ph;
+    out.pullMm = Math.max(c.pullMm ?? 0, Math.min(amp, 12));
+  }
+  return out;
 }
 
 export interface Rig3DOrificeBiomechanics {
@@ -90,6 +139,12 @@ export interface Rig3DOrificeMetrics {
   rimDragMm: number;
   strokeVelocityMmPerSec: number;
   activePropKind: Rig3DOrificePropKind;
+  /** Port-bound controllers only (T-2519): opening width × height, contacts and canal-end contact. */
+  apertureMm?: { w: number; h: number };
+  contacts?: Rig3DPortContactMetric[];
+  endContact?: boolean;
+  endForce01?: number;
+  canalLengthMm?: number;
 }
 
 export interface Rig3DOrificeController {
@@ -150,6 +205,10 @@ export interface StandardOrificeControllerConfig {
   getSocketLocal: () => Rig3DOrificeSocket;
   onEvaluate?: (evaluated: Rig3DOrificeEvaluatedState, frame: Rig3DModFrameContext) => void;
   onDispose?: () => void;
+  /** Bind a port (ctx.registerPort or the mouth adapter): the controller then drives its contact solver. */
+  port?: Rig3DPortBinding | null;
+  /** False for characters under 18: adult-only contacts and object profiles are ignored. Rigs set this. */
+  allowAdult?: boolean;
 }
 
 export interface Rig3DOrificeRegistry {
@@ -204,17 +263,19 @@ export function cloneOrificeInput(state?: Partial<Rig3DOrificeInput>): Rig3DOrif
       ...DEFAULT_ORIFICE_PROP_SPEC,
       ...(state?.prop ?? {}),
     },
+    contacts: state?.contacts ? state.contacts.map((c) => ({ ...c })) : undefined,
   };
 }
 
 export function mergeOrificeInput(target: Rig3DOrificeInput, next?: Partial<Rig3DOrificeInput>): Rig3DOrificeInput {
   if (!next) return target;
   const previousProp = target.prop;
-  const { prop, ...values } = next;
+  const { prop, contacts, ...values } = next;
   Object.assign(target, values);
   if (prop) {
     target.prop = { ...(previousProp ?? DEFAULT_ORIFICE_PROP_SPEC), ...prop };
   }
+  if (contacts !== undefined) target.contacts = contacts ? contacts.map((c) => ({ ...c })) : undefined;
   return target;
 }
 
@@ -294,33 +355,14 @@ export function evaluateOrificeActionWave(input: Rig3DOrificeInput, timeSec: num
   };
 }
 
-function samplePropProfileRadius(t: number, spec: Rig3DOrificePropSpec): number {
-  if (t <= 0.002 || t >= 0.998) return 0;
-  let radiusScale = 1;
-  if (t < 0.03) {
-    radiusScale *= Math.sin((t / 0.03) * Math.PI * 0.5);
-  }
-  if (spec.flareBase || spec.kind === 'dilator') {
-    const baseT = clamp((0.18 - t) / 0.16, 0, 1);
-    radiusScale *= 1 + baseT * baseT * 0.65;
-  }
-  if (spec.kind === 'dilator' || spec.taperTip) {
-    const taperT = clamp((t - 0.56) / 0.3, 0, 1);
-    radiusScale *= 1 - 0.42 * taperT * taperT;
-  }
-  if (spec.kind === 'anatomical-probe') {
-    const swell = Math.sin(t * Math.PI) * 0.08;
-    const ridge = Math.exp(-Math.pow((t - 0.78) * 14, 2)) * 0.14;
-    radiusScale *= 0.92 + swell + ridge;
-  }
-  if (t > 0.84) {
-    const capT = (t - 0.84) / 0.16;
-    radiusScale *= Math.sqrt(Math.max(0, 1 - capT * capT));
-  }
-  return radiusScale;
+/** The object profile a prop spec resolves to: a registered profile by id, else the legacy parametric outline. */
+export function resolveOrificePropProfile(spec: Partial<Rig3DOrificePropSpec>, opts: { allowAdult?: boolean } = {}): Rig3DObjectProfile {
+  const n = normalizeOrificePropSpec(spec);
+  const registered = getRig3DObjectProfile(n.objectProfileId, { includeAdult: opts.allowAdult ?? false });
+  return registered ?? objectProfileFromPropSpec(n);
 }
 
-export function createParametricOrificeProp(THREE_NS: typeof THREE): Rig3DOrificeProp {
+export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allowAdult?: boolean } = {}): Rig3DOrificeProp {
   const group = new THREE_NS.Group();
   group.name = 'universal_orifice_prop';
   const material = new THREE_NS.MeshPhysicalMaterial({
@@ -331,13 +373,14 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE): Rig3DOrific
     clearcoatRoughness: 0.18,
   });
   const radialSegs = 32;
-  const heightSegs = 28;
-  let geometry = new THREE_NS.CylinderGeometry(0.5, 0.5, 1, radialSegs, heightSegs, false);
+  let geometry: THREE.BufferGeometry = new THREE_NS.BufferGeometry();
   const mesh = new THREE_NS.Mesh(geometry, material);
-  mesh.scale.set(0.001, 0.001, 0.001);
+  // Profile geometry runs tip → base along +Z in metres; the group's +Y points into the body (see basis below).
+  mesh.rotation.x = Math.PI / 2;
   group.userData.isOrificeProp = true;
   group.visible = false;
   let shapeKey = '';
+  let profile: Rig3DObjectProfile | null = null;
   let previousDepthMm = 0;
   let previousKind: Rig3DOrificePropKind = 'none';
   const basisX = new THREE_NS.Vector3();
@@ -347,25 +390,14 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE): Rig3DOrific
   const tmpEuler = new THREE_NS.Euler();
 
   const rebuild = (spec: Rig3DOrificePropSpec) => {
-    const nextKey = `${spec.kind}:${spec.taperTip}:${spec.flareBase}`;
-    if (nextKey === shapeKey) return;
+    const p = resolveOrificePropProfile(spec, opts);
+    const nextKey = p.id;
+    if (nextKey === shapeKey && profile) return;
     shapeKey = nextKey;
+    profile = p;
     geometry.dispose();
-    geometry = new THREE_NS.CylinderGeometry(0.5, 0.5, 1, radialSegs, heightSegs, false);
-    const position = geometry.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < position.count; i++) {
-      const y = position.getY(i);
-      const t = clamp(y + 0.5, 0, 1);
-      const radiusScale = samplePropProfileRadius(t, spec);
-      let x = position.getX(i) * radiusScale;
-      const z = position.getZ(i) * radiusScale;
-      if (spec.kind === 'anatomical-probe') {
-        x += Math.sin(t * Math.PI) * 0.065;
-      }
-      position.setX(i, x);
-      position.setZ(i, z);
-    }
-    geometry.computeVertexNormals();
+    // Lofted from the same section() the contact solver reads, so the visible prop always matches the physics.
+    geometry = buildObjectProfileGeometry(p, { radial: radialSegs });
     mesh.geometry = geometry;
   };
 
@@ -387,9 +419,11 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE): Rig3DOrific
         };
       }
       rebuild(spec);
-      material.color.set(spec.colorHex ?? '#b8c4d4');
-      const depthMm = clamp(spec.insertionDepthMm + strokeOffsetM * 1000, 0, Math.min(150, spec.lengthMm));
-      const lengthM = spec.lengthMm / 1000;
+      const p = profile!;
+      material.color.set(spec.colorHex ?? p.colorHex ?? '#b8c4d4');
+      const lengthMm = p.lengthMm;
+      const depthMm = clamp(spec.insertionDepthMm + strokeOffsetM * 1000, 0, Math.min(150, lengthMm));
+      const lengthM = lengthMm / 1000;
       const depthM = depthMm / 1000;
       const axis = socketLocal.axis.clone().normalize();
       tmpEuler.set((spec.pitchDeg * Math.PI) / 180, (spec.yawDeg * Math.PI) / 180, 0);
@@ -407,7 +441,8 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE): Rig3DOrific
       group.quaternion.setFromRotationMatrix(basisMat);
 
       group.position.copy(socketLocal.position).addScaledVector(axis, lengthM * 0.5 - depthM);
-      mesh.scale.set(spec.diameterMm / 1000, lengthM, (spec.diameterMm * spec.aspectRatio) / 1000);
+      // Tip at the inner end of the group (+Y), body running back out along the axis.
+      mesh.position.set(0, lengthM * 0.5, 0);
 
       const gripLocalPos = socketLocal.position.clone().addScaledVector(axis, Math.max(0.015, lengthM - depthM - 0.018));
       const dt = Math.max(1 / 240, dtSeconds);
@@ -415,11 +450,14 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE): Rig3DOrific
       previousDepthMm = depthMm;
       previousKind = spec.kind;
 
-      const rimProfileT = clamp(1 - depthMm / Math.max(1, spec.lengthMm), 0.18, 0.96);
-      const profileScale = spec.kind === 'none' || depthMm <= 0 ? 0 : Math.min(1.15, samplePropProfileRadius(rimProfileT, spec));
-      const effectiveDiam = spec.diameterMm * Math.sqrt(spec.aspectRatio);
+      // The section at the rim: depthMm from the tip, never at the very tip or base cap.
+      const rimS = clamp(depthMm, lengthMm * 0.04, lengthMm * 0.82);
+      const rimDiam = sectionDiameterMm(p.section(rimS));
+      // Legacy outlines keep their old 1.15× swell cap; registered profiles report their true section.
+      const legacyCap = p.id.startsWith('prop:') ? spec.diameterMm * Math.sqrt(spec.aspectRatio) * 1.15 : Infinity;
+      const activeContactDiameterMm = depthMm > 0 ? Math.min(rimDiam, legacyCap) : 0;
       return {
-        activeContactDiameterMm: depthMm > 0 ? effectiveDiam * profileScale : 0,
+        activeContactDiameterMm,
         tipDepthMm: depthMm,
         rimVelocityMmS,
         gripLocalPos,
@@ -431,6 +469,47 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE): Rig3DOrific
       group.removeFromParent();
     },
   };
+}
+
+/** Turn saved contacts into solver contacts: object profile ids resolve through the registry (age-gated). */
+export function resolveOrificeContacts(
+  contacts: readonly Rig3DOrificeContactInput[] | undefined,
+  allowAdult: boolean,
+  timeSec = 0,
+): Rig3DPortContact[] {
+  const out: Rig3DPortContact[] = [];
+  for (const raw of contacts ?? []) {
+    if (!raw || (raw.adultOnly && !allowAdult)) continue;
+    const { profileId, motion, ...rest0 } = raw;
+    const rest = applyContactMotion(rest0, motion, timeSec);
+    if (raw.kind === 'object') {
+      const profile = getRig3DObjectProfile(profileId, { includeAdult: allowAdult });
+      if (!profile) continue;
+      out.push({ ...rest, profile });
+    } else out.push(rest);
+  }
+  return out;
+}
+
+/** Existing actions drive port contacts: strokes move contact depth, dilate-hold widens finger pulls. */
+export function applyOrificeActionToContacts(
+  contacts: readonly Rig3DPortContact[],
+  input: Rig3DOrificeInput,
+  wave: Rig3DOrificeActionWave,
+): Rig3DPortContact[] {
+  const action = input.action ?? 'rest';
+  const intensity = clamp(input.actionIntensity ?? 0.75, 0, 1);
+  const stroking = action === 'stroke-slow' || action === 'stroke-fast' || action === 'deep-insert';
+  return contacts.map((c) => {
+    const out: Rig3DPortContact = { ...c };
+    if (stroking && c.depthMm > 0) out.depthMm = c.depthMm * wave.insertionDepthScale;
+    if (c.kind === 'finger') {
+      if (action === 'dilate-hold') out.pullMm = (c.pullMm ?? 0) * (1 + 0.5 * intensity) + 2 * intensity;
+      else if (action === 'wave-ripple') out.pullMm = Math.max(0, (c.pullMm ?? 0) * (1 + (wave.dilationPct - (input.openPct ?? 0)) / 100));
+      else if (action === 'clench-pulse') out.pullMm = (c.pullMm ?? 0) * (1 - (wave.clenchPct / 100) * 0.3);
+    }
+    return out;
+  });
 }
 
 export function createStandardOrificeController(THREE_NS: typeof THREE, config: StandardOrificeControllerConfig): Rig3DOrificeController {
@@ -446,8 +525,10 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
     strokeVelocityMmPerSec: 0,
     activePropKind: state.prop?.kind ?? 'none',
   };
-  const prop = config.withProp !== false ? createParametricOrificeProp(THREE_NS) : null;
+  const allowAdult = config.allowAdult ?? false;
+  const prop = config.withProp !== false ? createParametricOrificeProp(THREE_NS, { allowAdult }) : null;
   if (prop && config.parentGroup) config.parentGroup.add(prop.group);
+  const port = config.port ?? null;
   let disposed = false;
 
   const getSocketWorld = (): Rig3DOrificeSocket => {
@@ -500,19 +581,60 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
       const restingTonePct = clamp(bio.restingTone * 100, 0, 100);
       const effectiveClenchPct = enabled ? Math.max(wave.clenchPct, restingTonePct) : restingTonePct;
       const elasticity = clamp(bio.elasticity ?? 0.85, 0.2, 1);
-      const targetWaveDiam = bio.restDiameterMm + (bio.maxDiameterMm - bio.restDiameterMm) * (wave.dilationPct / 100);
-      const requestedDiam = enabled ? Math.max(targetWaveDiam, propUpdate.activeContactDiameterMm) : bio.restDiameterMm;
-      const toneResistance = 1 - (effectiveClenchPct / 100) * (1 - elasticity * 0.72) * 0.32;
-      const diameterMm = enabled ? clamp(requestedDiam * toneResistance, bio.restDiameterMm, bio.maxDiameterMm) : bio.restDiameterMm;
-
       const strokeVel = propUpdate.rimVelocityMmS || wave.strokeVelocityMmPerSec;
-      const rimDragMm = enabled ? clamp(-strokeVel * bio.rimDragFactor * 0.042, -3.5, 3.5) : 0;
-      const stretch01 =
-        bio.maxDiameterMm > bio.restDiameterMm ? clamp((diameterMm - bio.restDiameterMm) / (bio.maxDiameterMm - bio.restDiameterMm), 0, 1) : 0;
+      let diameterMm: number;
+      let rimDragMm: number;
+      let stretch01: number;
+      let depthMm = propUpdate.tipDepthMm;
+
+      if (port) {
+        // Bound to a port: contacts (state + the prop as an object) go through the contact solver.
+        const contacts: Rig3DPortContact[] = enabled
+          ? applyOrificeActionToContacts(resolveOrificeContacts(state.contacts, allowAdult, frame?.elapsedSeconds ?? 0), state, wave)
+          : [];
+        if (enabled && propSpec.kind !== 'none' && propUpdate.tipDepthMm > 0) {
+          const profile = resolveOrificePropProfile(propSpec, { allowAdult });
+          contacts.push({
+            id: 'prop',
+            kind: 'object',
+            source: 'prop',
+            depthMm: propUpdate.tipDepthMm,
+            profile,
+            adultOnly: profile.adultOnly,
+            axisOffset: { pitchDeg: propSpec.pitchDeg ?? 0, yawDeg: propSpec.yawDeg ?? 0 },
+          });
+        }
+        port.setContacts(contacts, 'controller');
+        port.setTone({
+          open01: enabled ? wave.dilationPct / 100 : 0,
+          clench01: enabled ? wave.clenchPct / 100 : 0,
+          wetness01: clamp((state.wetness ?? 40) / 100, 0, 1),
+          strokeVelocityMmS: propUpdate.tipDepthMm > 0 ? propUpdate.rimVelocityMmS : undefined,
+        });
+        const pm = port.solve(frame?.dtSeconds ?? 1 / 60);
+        diameterMm = pm.diameterMm;
+        rimDragMm = enabled ? pm.rimDragMm : 0;
+        stretch01 = pm.stretch01;
+        depthMm = pm.depthMm;
+        metrics.tensionPct = pm.tensionPct;
+        metrics.apertureMm = { ...pm.apertureMm };
+        metrics.contacts = pm.contacts.map((c) => ({ ...c }));
+        metrics.endContact = pm.endContact;
+        metrics.endForce01 = pm.endForce01;
+        metrics.canalLengthMm = pm.lengthMm;
+      } else {
+        const targetWaveDiam = bio.restDiameterMm + (bio.maxDiameterMm - bio.restDiameterMm) * (wave.dilationPct / 100);
+        const requestedDiam = enabled ? Math.max(targetWaveDiam, propUpdate.activeContactDiameterMm) : bio.restDiameterMm;
+        const toneResistance = 1 - (effectiveClenchPct / 100) * (1 - elasticity * 0.72) * 0.32;
+        diameterMm = enabled ? clamp(requestedDiam * toneResistance, bio.restDiameterMm, bio.maxDiameterMm) : bio.restDiameterMm;
+        rimDragMm = enabled ? clamp(-strokeVel * bio.rimDragFactor * 0.042, -3.5, 3.5) : 0;
+        stretch01 =
+          bio.maxDiameterMm > bio.restDiameterMm ? clamp((diameterMm - bio.restDiameterMm) / (bio.maxDiameterMm - bio.restDiameterMm), 0, 1) : 0;
+        metrics.tensionPct = enabled ? clamp(effectiveClenchPct + propUpdate.activeContactDiameterMm * 0.68, 0, 100) : restingTonePct;
+      }
 
       metrics.diameterMm = diameterMm;
-      metrics.depthMm = propUpdate.tipDepthMm;
-      metrics.tensionPct = enabled ? clamp(effectiveClenchPct + propUpdate.activeContactDiameterMm * 0.68, 0, 100) : restingTonePct;
+      metrics.depthMm = depthMm;
       metrics.rimDragMm = rimDragMm;
       metrics.strokeVelocityMmPerSec = strokeVel;
       metrics.activePropKind = enabled ? (state.prop?.kind ?? 'none') : 'none';
@@ -525,7 +647,7 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
           clench01: effectiveClenchPct / 100,
           wetness01: clamp((state.wetness ?? 40) / 100, 0, 1),
           rimDragMm,
-          depthMm: propUpdate.tipDepthMm,
+          depthMm,
           strokeVelocityMmPerSec: strokeVel,
           activePropKind: metrics.activePropKind,
           wave,
@@ -535,8 +657,10 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
 
       if (!enabled) return;
 
-      const hasProp = metrics.activePropKind !== 'none';
-      const activeFactor = Math.max(stretch01, hasProp ? 0.35 : 0);
+      const hasProp = metrics.activePropKind !== 'none' || (port !== null && (metrics.contacts?.length ?? 0) > 0);
+      // Past 85 % stretch the solver's tension climbs steeply; let it drive breath, flush and brows too.
+      const tensionFactor = port ? clamp((metrics.tensionPct - 60) / 40, 0, 1) : 0;
+      const activeFactor = Math.max(stretch01, hasProp ? 0.35 : 0, tensionFactor);
       const coupling: Rig3DOrificeCouplingOutput = {
         pelvisPitchOffset: (couplingProfile.pelvisPitchScale ?? 0) * stretch01,
         pelvisThrustZ: (couplingProfile.pelvisThrustScale ?? 0) * (strokeVel / 1000),

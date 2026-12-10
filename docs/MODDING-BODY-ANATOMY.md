@@ -143,3 +143,80 @@ globalThis.__LIFESIM_MOD_API__.registerRig3DAttachmentHook({
   },
 });
 ```
+
+## 5. Body Ports, Contacts, Objects & Hands (`registerPort`)
+
+A **port** is an opening in the torso skin with a canal behind it: any opening a mod defines, from a piercing channel to a medical stoma. Base ships no anatomy, only the machinery and an anatomy-neutral test port. Register a port from an attachment hook, inside a surface region you registered first:
+
+```ts
+globalThis.__LIFESIM_MOD_API__.registerRig3DAttachmentHook({
+  id: "my-mod.port",
+  mount(ctx) {
+    const region = ctx.registerSurfaceRegion?.({ id: "my-mod.region", anchor: "pelvisAnterior", radiusMm: { u: 30, v: 35, depth: 40 }, refineLevels: 2 });
+    const port = ctx.registerPort?.({
+      id: "my-mod.port",
+      regionId: "my-mod.region",
+      rim: { restWidthMm: 10, restHeightMm: 6, shape: "ellipse" }, // or 'slit' / 'puckered' (pleats, pleatDepthMm)
+      canal: {
+        lengthMm: 50,
+        maxLengthMm: 65, // how far the end can tent
+        restRadiusMm: (s) => ({ a: 4, b: 3 }), // s = 0 at the rim … 1 at the end
+        maxRadiusMm: (s) => 22,
+        closedEnd: false, // true caps the canal with an apex; centerline?(s) bends it
+      },
+      tissue: { elasticity: 0.8, restingTone: 0.5, damping: 0.3, recoverySec: 1.5, friction: 0.5 },
+      materials: { canalHex: "#c98a8a", deepHex: "#a86a6a", wetness: 0.5 },
+    });
+    return { dispose: () => { port?.dispose(); region?.dispose(); } };
+  },
+});
+```
+
+- **Geometry.** The rim is cut into the region's skin and welded watertight: the canal's ring 0 is the rim ring itself, and up to three skirt rings resample the removed skin between the rim and the cut, so curvature and texture carry on unbroken. The only open edge is the canal end, unless `closedEnd` is set. Canal triangles form a second material group on `torso_skin`, the character's own skin shader coloured by the port's tints. The canal is skinned to the hips and blends toward the rim skin (thighs) near the opening. Rings × radial samples come from **Anatomy Detail** (`canalRings` × `canalRadial`: 10×16 on Low up to 32×48 on Ultra) and rebuild live. `handle.status` is `'ready'`, `'missing-region'` or `'cut-failed'`; a failed cut leaves the skin untouched.
+- **Contacts.** `handle.setContacts(contacts, channel)` replaces one channel's contacts, and the solver sees the union of all channels. Finger hands use `fingers:<source>`, the orifice controller `controller` and scenes `scene`, which is how two hands, a hand plus an object, or several mods share one port. A contact is `{ id, kind: 'finger' | 'object', depthMm, angle?, pullMm?, hook?, radiusMm?, profile?, rollDeg?, axisOffset? }`. Angles are in radians around the rim, with 0 = +u and π/2 = +v. A negative depth rests a fingertip on the skin beside the opening.
+- **Solver.** Every canal ring is a polar radial field (`contact-solver.ts`):
+  - a rest-tone spring, with clench and voluntary opening;
+  - exclusion by finger capsules (8 mm by default) and object cross-sections, with taut tissue spanned between them (convex fill), so spread fingers stretch toward their angles;
+  - hook pulls, strongest at the rim;
+  - axial smoothing between rings;
+  - viscoelastic recovery that returns fully to rest within `recoverySec`;
+  - rim drag along the stroke from friction × (1 − wetness);
+  - the `maxRadiusMm` cap, with tension rising steeply past 85 % stretch;
+  - tenting of the canal end up to `maxLengthMm`.
+
+  `handle.getMetrics()` reports `apertureMm { w, h }`, `depthMm`, `lengthMm`, `tensionPct`, `stretch01`, `contacts` (with `stopped` when a flange or oversize section holds an object back) and `endContact` / `endForce01`. The solver and vertex write for a port take well under 1.5 ms a frame.
+- **The mouth** joins as an adapter (`id 'mouth'`) with the same contact API over the existing oral rig: contacts open the jaw and lips through the oral pose, and no mesh is rebuilt.
+
+### Object profiles: any shape
+
+An object is a profile: `section(sMm) → { a, b }` (the half-axes of an elliptical cross-section at distance `sMm` from the tip), plus optional `centerOffset(s)`, `rollAt(s)`, `rigidity` (0..1: how much tissue tone squeezes it), `vibration { hz, amplitudeMm }`, `flaredBase` and `tipStyle`. The solver wraps the canal around the section at every depth, within 0.5 mm. The built-ins are neutral: `finger-capsule`, `cylinder`, `tapered`, `oval`, `bead-chain`, `ribbed`, `speculum-dilator`, `bulb-stop`, `curved` and `flat-blade`. Register more as code or as JSON:
+
+```ts
+api.registerRig3DObjectProfile({
+  id: "my-mod.knotted-rope",
+  label: "Knotted rope",
+  lengthMm: 160,
+  stations: [{ sMm: 0, radiusMm: 5 }, { sMm: 30, radiusMm: 9 }, { sMm: 45, radiusMm: 5 }, { sMm: 160, radiusMm: 5 }],
+  // optional: a/b per station for ovals, curveDeg + curvePlaneDeg, twistDeg, ribs { pitchMm, depthMm, fromMm, toMm },
+  // rigidity, vibration, flaredBase, tipStyle: 'round' | 'taper' | 'blunt', colorHex, category, tags, adultOnly
+});
+```
+
+Stations are joined by a monotone cubic, so the shape never overshoots between them, and untrusted JSON is clamped (`normalizeObjectShapeSpec`). Built-in ids can't be replaced. `ctx.registerObjectProfile(profileOrShape)` does the same from an attachment hook and returns an unregister function. Orifice props pick a profile with `objectProfileId`; the older `kind` / `diameterMm` props map onto an equivalent profile, so existing props keep their shape.
+
+### Hands: self and examiner, one or two at a time
+
+`rig.setPortFingers(source, spec)` puts a hand on a port. The sources are:
+
+- `self-left` / `self-right`: the character's own arm reaches with 2-bone IK and the distal finger bones curl or extend. A port out of reach gets a shallower depth, and `reachable: false` in `rig.getPortFingers()`.
+- `examiner-1` / `examiner-2`: a lightweight hand that rides the pelvis and wears the character's skin shader, or a nitrile glove with `gloved: true`.
+
+A spec has `fingerCount` 1–4, an optional `thumb` on the rim, `spread` (`together`, `scissor`, `V-spread`, `ring` or `hook-pull`), `depthMm`, `pullMm`, `rollDeg` and `hook`. `twoHandStretch(portId, opts)` returns a mirrored pair (rolls r and r + 180°) for two hands stretching one port from opposite sides. Pass `sources: ['self-left', 'self-right']` for the character's own hands. Without the rig, `fingerContactsFor(spec)` gives the same contacts to pass to `handle.setContacts(…, 'fingers:my-mod')`.
+
+### Scenes: any situation as data
+
+`applyPortScene(rig, json, { actorAge })` applies a versioned JSON scene: per port, `openPct` / `clenchPct` / `wetness` / `action`, `hands`, `objects` (a `profileId`, or an inline `shape` registered as `scene:<sceneId>:<shapeId>`, plus `depthMm`, `rollDeg`, `pitchDeg` / `yawDeg` and `motion { kind: hold | stroke | pulse | twist | circle }`) and raw finger `contacts`. The scene replaces the contacts of the ports and hands it names and takes off hands it doesn't use. Its result lists what it applied and what it refused, with reasons. `normalizePortScene` validates untrusted JSON (AI output, saves, mods) without applying it. The same scene format covers a clinical inspection, a piercing aftercare check or any add-on situation.
+
+### Age gate and the Base / add-on split
+
+Ports, contacts, object profiles, shapes, hands and whole scenes accept `adultOnly: true`. For a character under 18, or with no enabled 18+ edition, `registerPort` returns `null`, adult contacts are dropped on every channel, adult profiles are invisible even when a caller asks for them, `setPortFingers` refuses and scenes report each refusal. The rig enforces the gate itself, so a misbehaving caller can't bypass it. Base stays anatomy-neutral. Explicit ports (pelvic anatomy) and explicit object presets belong in an add-on and are registered there as `adultOnly`.

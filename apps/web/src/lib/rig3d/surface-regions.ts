@@ -222,13 +222,19 @@ function cloneMeshData(m: MeshData): MeshData {
   };
 }
 
-function writeMeshData(geo: THREE.BufferGeometry, m: MeshData): void {
+function writeMeshData(geo: THREE.BufferGeometry, m: MeshData, extra: number[] = []): void {
   for (const a of m.attrs) {
     geo.setAttribute(a.name, new THREE.BufferAttribute(new a.ctor(a.data), a.itemSize, a.normalized));
   }
   const IndexCtor = m.count > 65535 ? Uint32Array : Uint16Array;
-  geo.setIndex(new THREE.BufferAttribute(new IndexCtor(m.index), 1));
+  const all = extra.length ? m.index.concat(extra) : m.index;
+  geo.setIndex(new THREE.BufferAttribute(new IndexCtor(all), 1));
   geo.clearGroups();
+  // Stage triangles (port canals) draw with a second material; without them the mesh keeps one material, no groups.
+  if (extra.length) {
+    geo.addGroup(0, m.index.length, 0);
+    geo.addGroup(m.index.length, extra.length, 1);
+  }
 }
 
 const EDGE_K = 2 ** 22;
@@ -622,6 +628,12 @@ export interface TorsoSurfaceRegionSystem {
   /** Recompute normals for vertices whose position differs from the base, plus their one-ring. */
   recomputeMovedNormals(pos: Float32Array, normals: Float32Array): number;
   onRebuild(fn: () => void): () => void;
+  /** Run a geometry stage (e.g. body ports) on every rebuild, after refinement and heights. */
+  addStage(stage: Rig3DTorsoGeometryStage): () => void;
+  /** Force a rebuild on the next flush (a stage's inputs changed). */
+  invalidate(): void;
+  /** Number of skin triangles (material 0) after the latest rebuild; stage triangles follow them. */
+  readonly skinTriangleCount: number;
   dispose(): void;
 }
 
@@ -639,6 +651,139 @@ interface RegionEntry {
   local: Float32Array;
 }
 
+/** A region as a geometry stage sees it on the refined mesh. */
+export interface Rig3DTorsoEditRegion {
+  id: string;
+  spec: Rig3DSurfaceRegionSpec;
+  footprint: Rig3DSurfaceFootprint;
+  /** Vertices inside the footprint (pre-stage indices; stages only append, so they stay valid). */
+  verts: Uint32Array;
+  /** [u, v, w, r] per entry of `verts`, in mm. */
+  local: Float32Array;
+}
+
+/**
+ * Editable view of the torso during a rebuild, after refinement and heights. Stages may remove skin triangles, append
+ * vertices (copying every attribute from a source vertex) and add triangles drawn with the second material.
+ */
+export interface Rig3DTorsoMeshEdit {
+  readonly vertexCount: number;
+  /** Skin triangles (material 0), editable in place. */
+  triangles: number[];
+  position(i: number, out?: THREE.Vector3): THREE.Vector3;
+  normal(i: number, out?: THREE.Vector3): THREE.Vector3;
+  uv(i: number): [number, number];
+  skin(i: number): { indices: number[]; weights: number[] };
+  weldId(i: number): number;
+  region(id: string): Rig3DTorsoEditRegion | null;
+  appendVertex(
+    copyFrom: number,
+    o: { position: THREE.Vector3; normal: THREE.Vector3; uv?: [number, number]; skin?: { indices: number[]; weights: number[] } },
+  ): number;
+  /** Triangles drawn with material 1 (mucosa). */
+  addTriangles(tris: number[]): void;
+  /** Region tint for an appended vertex; coverage 0..1. */
+  setTint(i: number, r: number, g: number, b: number, coverage: number): void;
+}
+
+export interface Rig3DTorsoGeometryStage {
+  id: string;
+  apply(edit: Rig3DTorsoMeshEdit): void;
+}
+
+/** Keep the top four influences and renormalise. */
+export function normalizeSkinInfluences(indices: number[], weights: number[]): { indices: number[]; weights: number[] } {
+  const acc = new Map<number, number>();
+  for (let k = 0; k < indices.length; k++) {
+    const w = weights[k] ?? 0;
+    if (w > 0) acc.set(indices[k]!, (acc.get(indices[k]!) ?? 0) + w);
+  }
+  const top = [...acc.entries()].sort((x, y) => y[1] - x[1]).slice(0, 4);
+  const sum = top.reduce((t, [, w]) => t + w, 0) || 1;
+  const outI = [0, 0, 0, 0];
+  const outW = [0, 0, 0, 0];
+  top.forEach(([bone, w], k) => {
+    outI[k] = bone;
+    outW[k] = w / sum;
+  });
+  if (!top.length) outW[0] = 1;
+  return { indices: outI, weights: outW };
+}
+
+function createMeshEdit(
+  m: MeshData,
+  entries: RegionEntry[],
+  tints: Map<number, [number, number, number, number]>,
+  extra: number[],
+): Rig3DTorsoMeshEdit {
+  const attr = (name: string) => m.attrs.find((x) => x.name === name);
+  const P = attr('position')!.data;
+  const N = attr('normal')!.data;
+  const UV = attr('uv');
+  const SW = attr('skinWeight');
+  const SI = attr('skinIndex');
+  return {
+    get vertexCount() {
+      return m.count;
+    },
+    get triangles() {
+      return m.index;
+    },
+    set triangles(t: number[]) {
+      m.index = t;
+    },
+    position: (i, out = new THREE.Vector3()) => out.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!),
+    normal: (i, out = new THREE.Vector3()) => out.set(N[i * 3]!, N[i * 3 + 1]!, N[i * 3 + 2]!),
+    uv: (i) => (UV ? [UV.data[i * 2]!, UV.data[i * 2 + 1]!] : [0, 0]),
+    skin: (i) => ({
+      indices: SI ? [0, 1, 2, 3].map((k) => SI.data[i * 4 + k]!) : [0, 0, 0, 0],
+      weights: SW ? [0, 1, 2, 3].map((k) => SW.data[i * 4 + k]!) : [1, 0, 0, 0],
+    }),
+    weldId: (i) => m.canon[i] ?? i,
+    region: (id) => {
+      const e = entries.find((x) => x.spec.id === id);
+      return e ? { id, spec: e.spec, footprint: e.fp, verts: e.verts, local: e.local } : null;
+    },
+    appendVertex(src, o) {
+      const i = m.count++;
+      for (const at of m.attrs) {
+        const sz = at.itemSize;
+        for (let k = 0; k < sz; k++) at.data[i * sz + k] = at.data[src * sz + k]!;
+      }
+      P[i * 3] = o.position.x;
+      P[i * 3 + 1] = o.position.y;
+      P[i * 3 + 2] = o.position.z;
+      N[i * 3] = o.normal.x;
+      N[i * 3 + 1] = o.normal.y;
+      N[i * 3 + 2] = o.normal.z;
+      if (UV && o.uv) {
+        UV.data[i * 2] = o.uv[0];
+        UV.data[i * 2 + 1] = o.uv[1];
+      }
+      if (SW && SI && o.skin) {
+        const n = normalizeSkinInfluences(o.skin.indices, o.skin.weights);
+        for (let k = 0; k < 4; k++) {
+          SI.data[i * 4 + k] = n.indices[k]!;
+          SW.data[i * 4 + k] = n.weights[k]!;
+        }
+      }
+      const key = weldKey(o.position.x, o.position.y, o.position.z);
+      const c = m.weldKeys.get(key);
+      if (c === undefined) {
+        m.weldKeys.set(key, i);
+        m.canon[i] = i;
+      } else m.canon[i] = c;
+      return i;
+    },
+    addTriangles(tris) {
+      for (const t of tris) extra.push(t);
+    },
+    setTint(i, r, g, b, coverage) {
+      tints.set(i, [r, g, b, Math.min(1, Math.max(0, coverage))]);
+    },
+  };
+}
+
 export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): TorsoSurfaceRegionSystem {
   const geo = opts.geometry;
   const pristine = meshDataFromGeometry(geo);
@@ -653,6 +798,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
   let weld = Uint32Array.from(pristine.canon);
   let correctives: Array<{ id: string; driver: (s: Rig3DPoseSignals) => number }> = [];
   const listeners = new Set<() => void>();
+  const stages: Rig3DTorsoGeometryStage[] = [];
+  let skinTriangleCount = pristine.index.length / 3;
 
   const resolveFrame = (spec: Rig3DSurfaceRegionSpec): Rig3DSurfaceFrame => {
     if (spec.anchor instanceof THREE.Vector3) {
@@ -672,7 +819,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     }
     const P = m.attrs.find((x) => x.name === 'position')!.data;
     const N = m.attrs.find((x) => x.name === 'normal')!.data;
-    const count = m.count;
+    let count = m.count;
 
     // Region membership and tangent coordinates on the refined mesh.
     for (const e of entries) {
@@ -711,11 +858,28 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         moved[i] = 1;
       }
     }
-    const nrm = Float32Array.from(N);
+    let nrm = Float32Array.from(N);
     if (moved.some((x) => x)) recomputeWeldedNormals(P, m.index, m.canon, nrm, moved);
     for (let i = 0; i < nrm.length; i++) N[i] = nrm[i]!;
 
-    writeMeshData(geo, m);
+    // Geometry stages (ports): cut skin, append vertices, add second-material triangles.
+    const stageTints = new Map<number, [number, number, number, number]>();
+    const extra: number[] = [];
+    if (stages.length) {
+      const edit = createMeshEdit(m, entries, stageTints, extra);
+      for (const st of stages) {
+        try {
+          st.apply(edit);
+        } catch {
+          // A failing stage leaves the skin as it was for the remaining stages.
+        }
+      }
+      count = m.count;
+      nrm = Float32Array.from(N);
+    }
+    skinTriangleCount = m.index.length / 3;
+
+    writeMeshData(geo, m, extra);
 
     // Region tint: premultiplied "over" compositing. The w channel stores 1 - coverage, so a mesh that shares the
     // skin material without this attribute (GL default 0,0,0,1) reads as untinted.
@@ -754,6 +918,13 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         tint[i * 4 + 2] = acc[i * 4 + 2]! / a;
         tint[i * 4 + 3] = 1 - a;
       }
+    }
+    for (const [i, [r, g, b, cov]] of stageTints) {
+      if (i >= count) continue;
+      tint[i * 4] = r;
+      tint[i * 4 + 1] = g;
+      tint[i * 4 + 2] = b;
+      tint[i * 4 + 3] = 1 - cov;
     }
     geo.setAttribute('regionTint', new THREE.BufferAttribute(tint, 4));
 
@@ -894,9 +1065,27 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         listeners.delete(fn);
       };
     },
+    addStage(stage) {
+      stages.push(stage);
+      dirty = true;
+      return () => {
+        const i = stages.indexOf(stage);
+        if (i >= 0) {
+          stages.splice(i, 1);
+          dirty = true;
+        }
+      };
+    },
+    invalidate() {
+      dirty = true;
+    },
+    get skinTriangleCount() {
+      return skinTriangleCount;
+    },
     dispose() {
       regions.clear();
       listeners.clear();
+      stages.length = 0;
       if (built) {
         writeMeshData(geo, pristine);
         geo.deleteAttribute('regionTint');

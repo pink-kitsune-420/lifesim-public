@@ -4,6 +4,10 @@ import type { AnatomyTelemetry } from './anatomy-physiology';
 import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
 import type { Rig3DOrificeDefinition, Rig3DOrificeInput, Rig3DOrificeMetrics } from './orifice-system';
 import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
+import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
+import type { Rig3DPortMetrics } from './contact-solver';
+import type { Rig3DFingerEffectorSpec, Rig3DFingerEffectorStatus, Rig3DHandSource } from './finger-effectors';
+import type { Rig3DObjectProfile } from './object-profiles';
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
 export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile' | 'perineal' | 'rear';
@@ -211,5 +215,15 @@ export interface Rig3DInstance {
   registerSurfaceRegion?: (spec: Rig3DSurfaceRegionSpec) => Rig3DSurfaceRegionHandle | null;
   /** Pose correctives on torso_skin and their current influences. */
   getSurfaceCorrectives?: () => Array<{ id: string; influence: number }>;
+  /** Register a body port (T-2519); null when refused (adult-only on a character under 18, bad spec). */
+  registerPort?: (spec: Rig3DPortSpec) => Rig3DPortHandle | null;
+  /** Ports on this rig (the mouth adapter is not listed; it is the 'mouth' orifice). */
+  getPorts?: () => Rig3DPortHandle[];
+  getPortMetrics?: (id: string) => Rig3DPortMetrics | null;
+  /** Put a hand on a port, or take it away with null. Several hands may work one port at once. False when refused. */
+  setPortFingers?: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null) => boolean;
+  getPortFingers?: () => Rig3DFingerEffectorStatus[];
+  /** Object profiles this character may use (adult-only ones only for adults with an enabled 18+ edition). */
+  getObjectProfiles?: () => Rig3DObjectProfile[];
   dispose: () => void;
 }

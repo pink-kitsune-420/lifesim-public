@@ -1,0 +1,288 @@
+// T-2519: the polar radial contact solver on a neutral example port (no anatomy).
+import { describe, expect, it } from 'vitest';
+import {
+  BUILTIN_OBJECT_PROFILES,
+  createPortSolverState,
+  fingerContactsFor,
+  objectProfileFromShape,
+  sectionRayRadius,
+  solvePortRings,
+  tensionCurve,
+  twoHandStretch,
+  type Rig3DPortContact,
+  type Rig3DPortSolverInput,
+  type Rig3DPortSolverSpec,
+} from '../src/lib/rig3d';
+import { examplePortSpec } from './port-test-utils';
+
+const RINGS = 24;
+const RADIAL = 48;
+const DT = 1 / 60;
+
+function run(
+  spec: Rig3DPortSolverSpec,
+  contacts: Rig3DPortContact[],
+  seconds = 0.5,
+  input: Rig3DPortSolverInput = {},
+  state = createPortSolverState(spec, RINGS, RADIAL),
+) {
+  const frames = Math.max(1, Math.round(seconds / DT));
+  for (let i = 0; i < frames; i++) solvePortRings(spec, contacts, state, DT, input);
+  return state;
+}
+
+const finger = (over: Partial<Rig3DPortContact> = {}): Rig3DPortContact => ({ id: 'f', kind: 'finger', depthMm: 25, angle: 0, pullMm: 0, ...over });
+
+/** Angle (rad) of the sample with the largest radius within ±window of `around`. */
+function peakNear(radius: Float32Array, around: number, window = Math.PI / 4): number {
+  const n = radius.length;
+  let best = -1;
+  let bestR = -Infinity;
+  for (let j = 0; j < n; j++) {
+    const th = (j / n) * Math.PI * 2;
+    const d = Math.atan2(Math.sin(th - around), Math.cos(th - around));
+    if (Math.abs(d) > window) continue;
+    if (radius[j]! > bestR) {
+      bestR = radius[j]!;
+      best = th;
+    }
+  }
+  return best;
+}
+
+const angDist = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+describe('contact solver', () => {
+  it('rests at the rim ellipse and canal rest radius with no contacts', () => {
+    const spec = examplePortSpec();
+    const st = run(spec, [], 2);
+    expect(st.metrics.apertureMm.w).toBeGreaterThan(0);
+    expect(st.metrics.apertureMm.w).toBeLessThanOrEqual(spec.rim.restWidthMm + 0.01);
+    expect(st.metrics.apertureMm.h).toBeLessThanOrEqual(spec.rim.restHeightMm + 0.01);
+    expect(st.metrics.contacts).toEqual([]);
+    expect(st.metrics.endContact).toBe(false);
+    expect(st.metrics.depthMm).toBe(0);
+  });
+
+  it('one centred finger gives a round opening of at least the capsule diameter', () => {
+    const spec = examplePortSpec();
+    const st = run(spec, [finger()]);
+    const { w, h } = st.metrics.apertureMm;
+    expect(Math.min(w, h)).toBeGreaterThanOrEqual(16 - 0.05);
+    expect(Math.abs(w - h) / Math.max(w, h)).toBeLessThan(0.02);
+    // Every held ring is round too.
+    for (const ring of st.rings) {
+      if (!ring.contact || ring.depthMm > 25 - 8) continue;
+      const lo = Math.min(...ring.radius);
+      const hi = Math.max(...ring.radius);
+      expect(hi - lo).toBeLessThan(0.3);
+    }
+    expect(st.metrics.depthMm).toBeCloseTo(25, 5);
+  });
+
+  for (const n of [2, 3, 4] as const) {
+    it(`${n} spread fingers stretch the opening toward the finger angles`, () => {
+      const spec = examplePortSpec();
+      const contacts = fingerContactsFor({ source: 'examiner-1', portId: 'example.port', fingerCount: n, spread: 'ring', depthMm: 25, pullMm: 10 });
+      expect(contacts).toHaveLength(n);
+      const st = run(spec, contacts);
+      const rim = st.rings[0]!.radius;
+      for (const c of contacts) {
+        // The rim reaches out to the finger: centre distance + capsule radius.
+        const j = Math.round(((((c.angle! % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI)) * RADIAL) % RADIAL;
+        expect(rim[j]!).toBeGreaterThanOrEqual(10 + 8 - 0.2);
+        // And the local maximum sits at the finger's angle.
+        expect(angDist(peakNear(rim, c.angle!), c.angle!)).toBeLessThanOrEqual((2 * Math.PI) / RADIAL + 1e-6);
+      }
+      // Between fingers the tissue spans tautly: less than at the fingers but never below rest.
+      const between = (contacts[0]!.angle! + contacts[1]!.angle!) / 2;
+      const jb = Math.round(((((between % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI)) * RADIAL) % RADIAL;
+      expect(rim[jb]!).toBeLessThan(18);
+      expect(rim[jb]!).toBeGreaterThanOrEqual(st.rings[0]!.rest[jb]! - 1e-6);
+      expect(st.metrics.contacts.map((c) => c.angle)).toEqual(contacts.map((c) => c.angle));
+    });
+  }
+
+  it('V-spread and scissor presets aim along their spread axes', () => {
+    const spec = examplePortSpec();
+    const scissor = run(spec, fingerContactsFor({ source: 'self-right', portId: 'p', fingerCount: 2, spread: 'scissor', depthMm: 20, pullMm: 9 }));
+    expect(scissor.metrics.apertureMm.w).toBeGreaterThan(scissor.metrics.apertureMm.h + 10);
+    // A 3-finger V fans across 150° centred on +v.
+    const vSpread = run(
+      spec,
+      fingerContactsFor({ source: 'self-right', portId: 'p', fingerCount: 3, spread: 'V-spread', depthMm: 20, pullMm: 9, rollDeg: 0 }),
+    );
+    expect(vSpread.metrics.apertureMm.h).toBeGreaterThan(18);
+    expect(angDist(peakNear(vSpread.rings[0]!.radius, Math.PI / 2), Math.PI / 2)).toBeLessThan(0.2);
+  });
+
+  it('a hook pulls hardest at the rim', () => {
+    const spec = examplePortSpec();
+    const st = run(spec, [finger({ pullMm: 8, hook: true, depthMm: 30 })]);
+    const rimR = st.rings[0]!.radius[0]!;
+    const deepRing = st.rings.find((r) => r.depthMm > 20)!;
+    expect(rimR).toBeGreaterThan(deepRing.radius[0]! + 2);
+  });
+
+  it('two hands stretching from opposite sides open the port wider than one', () => {
+    const spec = examplePortSpec();
+    const [left, right] = twoHandStretch('example.port', { pullMm: 10 });
+    const one = run(spec, fingerContactsFor(right));
+    const both = run(spec, [...fingerContactsFor(left), ...fingerContactsFor(right)]);
+    expect(both.metrics.apertureMm.w).toBeGreaterThan(one.metrics.apertureMm.w + 8);
+    // Stretched along u (roll 0 / 180), toward both hands.
+    expect(both.metrics.apertureMm.w).toBeGreaterThan(both.metrics.apertureMm.h);
+    const rim = both.rings[0]!.radius;
+    expect(rim[0]!).toBeGreaterThan(15);
+    expect(rim[RADIAL / 2]!).toBeGreaterThan(15);
+    expect(new Set(both.metrics.contacts.map((c) => c.source))).toEqual(new Set(['examiner-1', 'examiner-2']));
+  });
+
+  it('matches every object section within 0.5 mm at every depth it occupies', () => {
+    // No tone: a rigid fit, so the walls should sit exactly on the section.
+    const spec = examplePortSpec({
+      tissue: { elasticity: 0.8, restingTone: 0, damping: 0.3, recoverySec: 1.5, friction: 0.5 },
+      canal: { ...examplePortSpec().canal, maxRadiusMm: () => 40 },
+    });
+    const profiles = [
+      ...BUILTIN_OBJECT_PROFILES.filter((p) => p.id !== 'bulb-stop'),
+      objectProfileFromShape({
+        id: 'test.twisted-oval',
+        lengthMm: 120,
+        stations: [
+          { sMm: 0, a: 6, b: 4 },
+          { sMm: 60, a: 13, b: 8 },
+          { sMm: 120, a: 11, b: 7 },
+        ],
+        twistDeg: 90,
+      })!,
+    ];
+    for (const profile of profiles) {
+      for (const depth of [15, 35, 50]) {
+        const contact: Rig3DPortContact = { id: 'o', kind: 'object', depthMm: depth, profile, rollDeg: 20 };
+        const st = run(spec, [contact], 0.1);
+        let checked = 0;
+        for (const ring of st.rings) {
+          const sMm = depth - ring.depthMm;
+          if (sMm < 0 || sMm > profile.lengthMm) continue;
+          const sec = profile.section(sMm);
+          if (!(sec.a > 0.4 && sec.b > 0.4)) continue;
+          const off = profile.centerOffset?.(sMm) ?? { x: 0, y: 0 };
+          const roll = (20 * Math.PI) / 180 + (profile.rollAt?.(sMm) ?? 0);
+          for (let j = 0; j < RADIAL; j++) {
+            const want = Math.min(ring.maxMm, sectionRayRadius(sec, (j / RADIAL) * Math.PI * 2, off.x, off.y, roll));
+            if (want < 0.4) continue;
+            expect(Math.abs(ring.radius[j]! - want), `${profile.id} depth ${depth} s ${sMm.toFixed(1)} j ${j}`).toBeLessThanOrEqual(
+              0.5 + (profile.vibration?.amplitudeMm ?? 0),
+            );
+            checked++;
+          }
+        }
+        expect(checked, profile.id).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('never exceeds maxRadius, with tension rising steeply past 85 %', () => {
+    const spec = examplePortSpec();
+    const huge = objectProfileFromShape({ id: 'test.huge', lengthMm: 100, stations: [{ sMm: 0, radiusMm: 35 }] })!;
+    const contactsSets: Rig3DPortContact[][] = [
+      [{ id: 'o', kind: 'object', depthMm: 40, profile: huge }],
+      fingerContactsFor({ source: 'examiner-1', portId: 'p', fingerCount: 4, spread: 'ring', depthMm: 30, pullMm: 40 }),
+      [...fingerContactsFor(twoHandStretch('p', { pullMm: 60 })[0]), ...fingerContactsFor(twoHandStretch('p', { pullMm: 60 })[1])],
+    ];
+    for (const contacts of contactsSets) {
+      const st = run(spec, contacts, 0.5, { open01: 1 });
+      for (const ring of st.rings) for (const r of ring.radius) expect(r).toBeLessThanOrEqual(ring.maxMm + 1e-5);
+      expect(st.metrics.tensionPct).toBeGreaterThan(85);
+    }
+    expect(tensionCurve(0.5)).toBeLessThan(0.4);
+    expect(tensionCurve(0.95) - tensionCurve(0.85)).toBeGreaterThan(2 * (tensionCurve(0.85) - tensionCurve(0.75)));
+    expect(tensionCurve(1)).toBeCloseTo(1, 5);
+  });
+
+  it('stops a flanged or oversized object at the rim', () => {
+    const spec = examplePortSpec({ canal: { ...examplePortSpec().canal, lengthMm: 120, maxLengthMm: 150 } });
+    const bulb = BUILTIN_OBJECT_PROFILES.find((p) => p.id === 'bulb-stop')!;
+    const st = run(spec, [{ id: 'o', kind: 'object', depthMm: 120, profile: bulb }]);
+    const m = st.metrics.contacts[0]!;
+    expect(m.stopped).toBe(true);
+    // The 30 mm stop can't pass the 22 mm max radius: the tip stays short of the stop's start (80 mm from the tip).
+    expect(m.depthMm).toBeLessThan(80);
+    for (const ring of st.rings) for (const r of ring.radius) expect(r).toBeLessThanOrEqual(ring.maxMm + 1e-5);
+  });
+
+  it('recovers to rest within recoverySec once contacts leave', () => {
+    for (const recoverySec of [0.6, 1.5, 3]) {
+      const spec = examplePortSpec({ tissue: { elasticity: 0.3, restingTone: 0.2, damping: 0.9, recoverySec, friction: 0.5 } });
+      const st = run(spec, fingerContactsFor({ source: 'examiner-1', portId: 'p', fingerCount: 3, spread: 'ring', depthMm: 40, pullMm: 12 }), 2);
+      expect(st.metrics.stretch01).toBeGreaterThan(0.3);
+      // Half way, a visible gape remains (it is a recovery, not a snap).
+      const half = run(spec, [], recoverySec / 2, {}, st);
+      expect(half.metrics.diameterMm).toBeGreaterThan(Math.sqrt(spec.rim.restWidthMm * spec.rim.restHeightMm) + 0.3);
+      run(spec, [], recoverySec / 2, {}, st);
+      for (const ring of st.rings) for (let j = 0; j < RADIAL; j++) expect(Math.abs(ring.radius[j]! - ring.rest[j]!)).toBeLessThan(0.25);
+    }
+  });
+
+  it('drags the rim along the stroke, less when wet', () => {
+    const spec = examplePortSpec();
+    const stroke = (wetness01: number) => {
+      const st = createPortSolverState(spec, RINGS, RADIAL);
+      let maxDrag = 0;
+      for (let i = 0; i < 30; i++) {
+        solvePortRings(spec, [finger({ depthMm: 10 + i })], st, DT, { wetness01 });
+        maxDrag = Math.max(maxDrag, st.rimDragMm);
+      }
+      return maxDrag;
+    };
+    const dry = stroke(0);
+    const wet = stroke(1);
+    expect(dry).toBeGreaterThan(0.5);
+    expect(wet).toBeLessThan(dry * 0.1);
+  });
+
+  it('reports the end contact and tents the canal up to maxLengthMm', () => {
+    const spec = examplePortSpec();
+    const short = run(spec, [finger({ depthMm: 30 })]);
+    expect(short.metrics.endContact).toBe(false);
+    expect(short.metrics.lengthMm).toBe(50);
+    const deep = run(spec, [finger({ depthMm: 58 })]);
+    expect(deep.metrics.endContact).toBe(true);
+    expect(deep.metrics.lengthMm).toBeCloseTo(58, 5);
+    expect(deep.metrics.endForce01).toBeGreaterThan(0.4);
+    const tooDeep = run(spec, [finger({ depthMm: 200 })]);
+    expect(tooDeep.metrics.lengthMm).toBe(65);
+    expect(tooDeep.metrics.depthMm).toBe(65);
+  });
+
+  it('voluntary opening and clench move the rest without contacts', () => {
+    const spec = examplePortSpec();
+    const rest = run(spec, [], 1).metrics.diameterMm;
+    expect(run(spec, [], 1, { open01: 1 }).metrics.diameterMm).toBeGreaterThan(rest + 5);
+    expect(run(spec, [], 1, { clench01: 1 }).metrics.diameterMm).toBeLessThan(rest);
+  });
+
+  it('ignores malformed contacts and stays finite', () => {
+    const spec = examplePortSpec();
+    const bad = [
+      { id: 'nan', kind: 'finger', depthMm: Number.NaN },
+      {
+        id: 'throws',
+        kind: 'object',
+        depthMm: 20,
+        profile: {
+          id: 'x',
+          label: 'x',
+          lengthMm: 50,
+          section: () => {
+            throw new Error('boom');
+          },
+        },
+      },
+      null,
+    ] as unknown as Rig3DPortContact[];
+    const st = run(spec, bad);
+    for (const ring of st.rings) for (const r of ring.radius) expect(Number.isFinite(r)).toBe(true);
+  });
+});

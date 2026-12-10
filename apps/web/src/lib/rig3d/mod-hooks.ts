@@ -12,6 +12,8 @@ import type {
 import type { MatchingSkinMaterialOptions } from './universal-human-material';
 import type { Rig3DCameraPreset } from './rig3d-types';
 import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
+import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
+import type { Rig3DObjectProfile, Rig3DObjectShapeSpec } from './object-profiles';
 
 export interface Rig3DModFrameContext {
   dtSeconds: number;
@@ -77,6 +79,17 @@ export interface Rig3DAttachmentContext {
   getPoseSignals?: () => Rig3DPoseSignals;
   /** Original torso vertex index → current index. Refinement only appends, so this is the identity today. */
   torsoVertexRemap?: () => Uint32Array;
+  /**
+   * Cut an opening into a registered surface region and weld a canal to it inside torso_skin (T-2519). Returns null
+   * when refused, e.g. an `adultOnly` port on a character under 18. Bind the handle to an orifice controller with
+   * `orificeUtils.createStandardOrificeController({ port, ... })`, and dispose it on unmount.
+   */
+  registerPort?: (spec: Rig3DPortSpec) => Rig3DPortHandle | null;
+  /**
+   * Register an object profile for this add-on (global, like registerRig3DObjectProfile). Returns an unregister
+   * function, or null when refused (invalid, a built-in id, or adult-only on a character under 18).
+   */
+  registerObjectProfile?: (profile: Rig3DObjectProfile | Rig3DObjectShapeSpec) => (() => void) | null;
   orificeUtils: {
     createParametricOrificeProp: () => Rig3DOrificeProp;
     evaluateOrificeActionWave: (input: Rig3DOrificeInput, timeSec: number) => Rig3DOrificeActionWave;

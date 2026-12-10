@@ -46,6 +46,16 @@ import {
   type TorsoSurfaceRegionSystem,
 } from './surface-regions';
 import { getActiveAnatomyDetail, reportAnatomyFrameTime, subscribeAnatomyDetail } from './anatomy-detail';
+import {
+  createOralPortAdapter,
+  createTorsoPortSystem,
+  type Rig3DPortBinding,
+  type Rig3DPortHandle,
+  type Rig3DPortSpec,
+  type TorsoPortSystem,
+} from './body-ports';
+import { createFingerEffectorSystem } from './finger-effectors';
+import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './object-profiles';
 import type {
   FullAnimationInput,
   HandPoseId,
@@ -392,6 +402,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     pos.set(torsoBasePos);
     nrm.set(torsoBaseNrm);
     for (const deform of torsoDeformers.values()) deform(pos, torsoBasePos, torsoPosition.count);
+    // A full rewrite: drop any partial (port) upload ranges so the whole buffer goes up.
+    torsoPosition.clearUpdateRanges();
+    nrmAttr.clearUpdateRanges();
     torsoPosition.needsUpdate = true;
     if (surfaceRegions) surfaceRegions.recomputeMovedNormals(pos, nrm);
     else if (torsoDeformers.size) torsoGeo.computeVertexNormals();
@@ -870,7 +883,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         pelvisPostSurf.set(0, by, bz);
       }
       const perinealScore = Math.abs(by - (hipBase.y - 0.125)) + Math.abs(bz - 0.004) * 0.6;
-      if (by > hipBase.y - 0.17 && by < hipBase.y - 0.07 && bz > -0.04 && bz < 0.05 && perinealScore < bestPerinealScore) {
+      // True midline only: inner-thigh skin can come within ~6 mm of x = 0 and sits lower than the crotch.
+      if (Math.abs(bx) < 0.004 && by > hipBase.y - 0.17 && by < hipBase.y - 0.07 && bz > -0.04 && bz < 0.05 && perinealScore < bestPerinealScore) {
         bestPerinealScore = perinealScore;
         perinealSurf.set(0, by, bz);
       }
@@ -919,9 +933,28 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     torsoGeo.dispose();
     torsoMesh.updateMorphTargets();
     torsoOutline?.updateMorphTargets();
+    // Ports add a second geometry group (canal mucosa); without ports the skin keeps its single material.
+    (torsoMesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>).material = torsoGeo.groups.length
+      ? [skinMat, portCanalMat]
+      : skinMat;
     if (torsoDeformers.size) applyTorsoDeformers();
   };
+  // Canal mucosa: the character's own skin shader (same art-style lighting), coloured by the port's per-vertex tint.
+  const portCanalMat = trackMat(
+    createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms: skinMat.userData.perfusionUniforms, roughness: 0.38, clearcoat: 0.25 }),
+  );
+  portCanalMat.name = 'port_canal_mucosa';
+  const allowAdultContent = isAdultHooksAllowed(pal.age);
   const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);
+  // Body ports (T-2519): openings + canals welded into torso_skin, solved per frame.
+  const initialDetail = getActiveAnatomyDetail();
+  let portSystem: TorsoPortSystem | null = createTorsoPortSystem({
+    regions: surfaceRegions,
+    geometry: torsoGeo,
+    hipsBoneIndex: Math.max(0, bones.indexOf(bonesByName.hips!)),
+    tessellation: { rings: initialDetail.canalRings, radial: initialDetail.canalRadial },
+    allowAdult: allowAdultContent,
+  });
   // Ordinary body shape every character needs: the gluteal cleft opens with hip flexion and abduction.
   surfaceRegions.register(glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 }));
   surfaceRegions.flush();
@@ -935,7 +968,28 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       return null;
     }
   };
-  const offAnatomyDetail = subscribeAnatomyDetail((preset) => surfaceRegions?.setMaxSubdivision(preset.regionSubdivision));
+  const offAnatomyDetail = subscribeAnatomyDetail((preset) => {
+    surfaceRegions?.setMaxSubdivision(preset.regionSubdivision);
+    portSystem?.setTessellation(preset.canalRings, preset.canalRadial);
+  });
+  const registerPort = (spec: Rig3DPortSpec): Rig3DPortHandle | null => {
+    if (!portSystem || !spec?.id || !spec.regionId) return null;
+    if (spec.adultOnly && !allowAdultContent) return null;
+    try {
+      return portSystem.register(spec);
+    } catch {
+      return null;
+    }
+  };
+  const ownedObjectProfiles = new Set<string>();
+  const registerObjectProfile = (profile: Parameters<typeof registerRig3DObjectProfile>[0]): (() => void) | null => {
+    if (!profile || (profile.adultOnly && !allowAdultContent)) return null;
+    if (!registerRig3DObjectProfile(profile)) return null;
+    ownedObjectProfiles.add(profile.id);
+    return () => {
+      if (ownedObjectProfiles.delete(profile.id)) unregisterRig3DObjectProfile(profile.id);
+    };
+  };
 
   const orificeRegistry = createOrificeRegistry();
   let lastOrificeCoupling: Rig3DOrificeCouplingOutput = {};
@@ -953,6 +1007,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const mouthLocalPos = anatomicalAnchors.mouthCenter.clone().sub(headJoint);
   const mouthLocalAxis = new THREE.Vector3(0, 0, 1);
   const mouthLocalUp = new THREE.Vector3(0, 1, 0);
+  // The mouth joins the port API as an adapter over the continuous oral cavity: same contacts, no mesh rebuild.
+  const oralPort = createOralPortAdapter({
+    id: 'mouth',
+    socket: () => ({ position: anatomicalAnchors.mouthCenter.clone(), axis: mouthLocalAxis.clone(), up: mouthLocalUp.clone() }),
+    allowAdult: allowAdultContent,
+  });
   const mouthController = createStandardOrificeController(THREE, {
     definition: {
       id: 'mouth',
@@ -978,11 +1038,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     parentGroup: headBone,
     mountBone: headBone,
     getSocketLocal: () => ({ position: mouthLocalPos, axis: mouthLocalAxis, up: mouthLocalUp }),
+    port: oralPort,
+    allowAdult: allowAdultContent,
     onEvaluate: (evalState) => {
       const st = mouthController.getState();
       const prop = st.prop;
       const wasActive = mouthPropOverrideActive;
-      mouthPropOverrideActive = evalState.enabled && (prop?.kind ?? 'none') !== 'none';
+      const oralPose = oralPort.oralPose();
+      mouthPropOverrideActive = evalState.enabled && ((prop?.kind ?? 'none') !== 'none' || oralPose.engaged);
       const isControllerEngaged =
         evalState.enabled && ((st.openPct ?? 0) > 0 || (st.clenchPct ?? 0) > 0 || (st.action ?? 'rest') !== 'rest' || mouthPropOverrideActive);
       if (!isControllerEngaged) {
@@ -994,7 +1057,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
       oralRig.setOralState({
         action: mouthActionMap[st.action ?? 'rest'] ?? 'auto',
-        jawOpen: evalState.stretch01,
+        jawOpen: oralPose.engaged ? Math.max(evalState.stretch01, oralPose.jawOpen) : evalState.stretch01,
+        ...(oralPose.engaged ? { lipOpen: oralPose.lipOpen } : {}),
         lipPurse: evalState.clench01,
         wetness: evalState.wetness01,
         actionSpeed: st.actionSpeed,
@@ -1045,10 +1109,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         registerSurfaceRegion,
         getPoseSignals: () => poseSignals,
         torsoVertexRemap: () => surfaceRegions?.remap() ?? new Uint32Array(0),
+        registerPort,
+        registerObjectProfile,
         orificeUtils: {
-          createParametricOrificeProp: () => createParametricOrificeProp(THREE),
+          createParametricOrificeProp: () => createParametricOrificeProp(THREE, { allowAdult: allowAdultContent }),
           evaluateOrificeActionWave,
-          createStandardOrificeController: (config) => createStandardOrificeController(THREE, config),
+          // The rig's age gate always wins over whatever the add-on passes.
+          createStandardOrificeController: (config) =>
+            createStandardOrificeController(THREE, { ...config, allowAdult: allowAdultContent && config.allowAdult !== false }),
         },
         registerOrifice: (controller) => orificeRegistry.register(controller),
       });
@@ -1057,8 +1125,23 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       // Never fail rig creation because of an external attachment hook.
     }
   }
-  // Rebuild once for every region the attachments registered.
+  // Rebuild once for every region and port the attachments registered.
   surfaceRegions.flush();
+
+  // Hands on ports (T-2519): self hands via arm IK + finger bones, examiner hands as light meshes on the hips.
+  const hipsBone = bonesByName.hips!;
+  const hipsInverseBind = skeleton.boneInverses[Math.max(0, bones.indexOf(hipsBone))]!.clone();
+  const getPortBinding = (id: string): Rig3DPortBinding | undefined => (id === 'mouth' ? oralPort : portSystem?.get(id));
+  const fingerEffectors = createFingerEffectorSystem({
+    bonesByName,
+    examinerParent: hipsBone,
+    examinerParentInverseBind: hipsInverseBind,
+    getPort: getPortBinding,
+    setHandIkTarget: (side, worldPos, handPose) => setHandIkTarget(side, worldPos, handPose),
+    createSkinMaterial: () => createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms: skinMat.userData.perfusionUniforms }),
+    root,
+    allowAdult: allowAdultContent,
+  });
 
   // Toggleable Anatomy Debug Overlay (41 bones + 12 muscle groups + wireframe)
   const debugOverlayGroup = new THREE.Group();
@@ -1565,6 +1648,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
     lastOrificeCoupling = orificeRegistry.update(modCtx);
+    // Hands push this frame's finger contacts; then every port nobody solved yet is solved and written.
+    fingerEffectors.update(stepDt);
+    portSystem?.update(stepDt);
 
     if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
     void _wTmpD;
@@ -1772,6 +1858,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
     orificeRegistry.dispose();
+    fingerEffectors.dispose();
+    portSystem?.dispose();
+    portSystem = null;
+    for (const id of ownedObjectProfiles) unregisterRig3DObjectProfile(id);
+    ownedObjectProfiles.clear();
     offAnatomyDetail();
     offTorsoRebuilt();
     torsoDeformers.clear();
@@ -1808,6 +1899,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     getOrificeMetrics,
     getPoseSignals: () => ({ ...poseSignals }),
     registerSurfaceRegion,
+    registerPort,
+    getPorts: () => portSystem?.list() ?? [],
+    getPortMetrics: (id: string) => {
+      const p = getPortBinding(id);
+      return p ? { ...p.getMetrics() } : null;
+    },
+    setPortFingers: (source, spec) => fingerEffectors.set(source, spec),
+    getPortFingers: () => fingerEffectors.status(),
+    getObjectProfiles: () => rig3DObjectProfilesOf({ includeAdult: allowAdultContent }),
     getSurfaceCorrectives: () => {
       const ids = surfaceRegions?.correctiveIds() ?? [];
       const infl = torsoMesh.morphTargetInfluences ?? [];

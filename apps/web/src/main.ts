@@ -34,6 +34,9 @@ import {
   unregisterRig3DAnimationHook,
   unregisterRig3DAttachmentHook,
 } from './lib/rig3d/mod-hooks';
+import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './lib/rig3d/object-profiles';
+import { fingerContactsFor, twoHandStretch } from './lib/rig3d/finger-effectors';
+import { normalizePortScene } from './lib/rig3d/port-scenes';
 import { FURNITURE_PRESETS, alignRigToFurniture, createSceneTimelinePlayer, solveCharacterPairInteraction } from './lib/rig3d/scene-interaction';
 import { observeControls } from './lib/observer.svelte';
 
@@ -63,6 +66,13 @@ const modApi = {
   registerRig3DAnimationHook,
   unregisterRig3DAnimationHook,
   rig3DAnimationHooksOf,
+  // Additive (T-2519): object shapes, hand contacts and scene validation for body ports.
+  registerRig3DObjectProfile,
+  unregisterRig3DObjectProfile,
+  rig3DObjectProfilesOf,
+  fingerContactsFor,
+  twoHandStretch,
+  normalizePortScene,
   FURNITURE_PRESETS,
   alignRigToFurniture,
   solveCharacterPairInteraction,

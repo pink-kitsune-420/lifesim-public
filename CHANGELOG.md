@@ -8,6 +8,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Body Ports, Contact Solver, Object Profiles, Hands & Scenes (T-2519)**: add-ons can cut a port (an opening plus a canal) into a torso surface region with `ctx.registerPort`. The rim is welded watertight into `torso_skin`, skirt rings resample the removed skin, and the canal is skinned to the hips with its own material group, rebuilding live with Anatomy Detail `canalRings` × `canalRadial`. `solvePortRings` turns finger capsules and object cross-sections into a per-ring polar radial field, with:
+  - rest tone and convex-fill stretch toward finger angles;
+  - hooks, axial smoothing and viscoelastic recovery within `recoverySec`;
+  - rim drag from friction × (1 − wetness);
+  - a hard `maxRadiusMm` cap with steep tension past 85 %, plus flange stops and tenting.
+
+  Metrics report aperture, depth, tension, contacts and end contact. Object shapes are universal: neutral presets, `registerRig3DObjectProfile` from code or JSON stations (monotone cubic, ovals, curves, twist, ribs, rigidity, vibration), and legacy props mapped onto profiles. Finger effectors cover self-left/right hands (IK plus finger bones) and examiner-1/2 hands in the character's skin shader or a glove, with 1–4 fingers plus thumb and five spread presets. Contact channels let two hands stretch one port together (`twoHandStretch`). JSON port scenes (`applyPortScene`) describe any situation. The mouth joins as a port adapter over the oral rig. Adult-only ports, contacts, profiles, hands and scenes are refused under 18.
+
 - **Oral Cavity Realism & Collision-Free Tongue**: upgraded `oral-anatomy.ts` dental arches with sculpted 16x6 domed crowns, full-volume 10-ring scalloped gingiva and vestibular apron, and a 28x22 tongue with analytical lower-dental-arch clearance and rigid-ring lift so ventral vertices never clip teeth or gums across any lick style, manual slider, or speech viseme.
 - **Universal Multi-Orifice Engine, Matching Skin Material & Composable Torso Deform (`orifice-system.ts`)**: added a data-driven orifice registry supporting simultaneous independent control, `createStandardOrificeController`, parametric prop geometries (`cylinder`, `dilator`, `oval`, `anatomical-probe`) with local grip targets for dual-arm IK, shared wave evaluation (`evaluateOrificeActionWave`), `createMatchingSkinMaterial` for vertex-colored shader/perfusion parity, composable `deformTorsoVertices` hooks on bind-pose snapshots with clean `dispose()` restoration, surface-sampled posterior/perineal pelvic anchors, `standing-wide`/`kneeling-spread`/`lying-reclined`/`all-fours` poses, `Perineal`/`Rear` cameras, and `MultiOrificeControls.svelte` in Animation Lab.
 
@@ -51,6 +59,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Fixed
 
+- **`perinealBridge` anchor on the skin**: the surface anchor now samples only true midline torso vertices, so it sits on the skin between the legs instead of on inner-thigh skin a few millimetres off the midline.
 - 3D character: mapped realistic sculpted palate and faucial arches, an animated teardrop uvula, an expandable animated pharyngeal throat (breathing, swallowing peristalsis, and dilation clamped inside neck skin), a jaw-tracked articulated papillae tongue, and 28 sculpted 3D teeth backed by a full 32-tooth chart (`dental-state.ts`: alignment, enamel care, orthodontics, per-tooth conditions, and live hygiene/hydration/age/caffeine/toothache context), plus interactive `Face` close-up and oral/dental controls in Look Studio.
 - 3D character whole-face polish: outward-facing chin triangles remain opaque skin without inner mouth roof spikes, facial-interior outlines are masked cleanly, skin adds a procedural micro-bump map and tasteful context shading (under-eye fatigue, hydration lip luster, exertion sheen, follicle-stroked facial hair, pupil dilation, and 3D earrings), and bangs frame the forehead cleanly without blocking the eyes.
 - Story Director mounted the cutscene player once per section (about two dozen copies), so one cutscene opened stacked players.
