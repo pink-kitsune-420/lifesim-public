@@ -19,13 +19,15 @@
   } from '@lifesim/bundled';
   import { chooseArtStyle, currentArtStyle } from '../lib/art-style.svelte';
   import {
+    BODY_ANIMATION_CATALOG,
     FURNITURE_PRESETS,
+    animationCatalogOf,
     createSceneTimelinePlayer,
     rig3DAnimationHooksOf,
     rig3DAttachmentHooksOf,
     subscribeRig3DModHooks,
     type AnatomyTelemetry,
-    type BodyAnimationId,
+    type AnimationCatalogEntry,
     type BodyPartRotationOffsets,
     type FullAnimationInput,
     type FurnitureId,
@@ -44,16 +46,17 @@
   } from '../lib/rig3d';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import AnatomyTelemetryPanel from './AnatomyTelemetryPanel.svelte';
+  import AnimationLibrary from './AnimationLibrary.svelte';
   import MakeupControls from './MakeupControls.svelte';
   import MultiOrificeControls, { type OrificeChoreographyPresetId } from './MultiOrificeControls.svelte';
   import OralAnimationControls from './OralAnimationControls.svelte';
   import StudioStage3D from './StudioStage3D.svelte';
 
-  type LabTab = 'body' | 'hands' | 'eyes' | 'oral' | 'makeup' | 'character';
+  type LabTab = 'library' | 'body' | 'hands' | 'eyes' | 'oral' | 'orifices' | 'makeup' | 'character' | 'sequence' | 'debug';
 
-  let activeTab = $state<LabTab>('oral');
-  let cameraMode = $state<Rig3DCameraPreset>('mouth');
-  let initialYawDeg = $state(0);
+  let activeTab = $state<LabTab>('library');
+  let cameraMode = $state<Rig3DCameraPreset>('full');
+  let initialYawDeg = $state(-22);
 
   let visualSpec = $state<Partial<CharacterVisualSpec>>({
     skin: 'peach',
@@ -122,14 +125,15 @@
 
   let playback = $state<RigPlaybackOptions>({ paused: false, speed: 1 });
   let debugOverlay = $state<RigDebugOverlayOptions>({ showBones: false, showMuscles: false, wireframe: false });
-  let showTelemetry = $state(true);
   let telemetry = $state<AnatomyTelemetry | null>(null);
   let orificeDefinitions = $state<Rig3DOrificeDefinition[]>([]);
   let orificeInputs = $state<Record<string, Rig3DOrificeInput>>({});
   let orificeMetrics = $state<Record<string, Rig3DOrificeMetrics>>({});
   let selectedOrificeId = $state('mouth');
-  let simultaneousOrifices = $state(true);
+  let simultaneousOrifices = $state(false);
   let phaseOffsetChoreography = $state(false);
+  let debugJsonDraft = $state('');
+  let debugStatus = $state('Capture a snapshot to inspect, share, or restore the current lab state.');
   let labRig: Rig3DInstance | null = null;
   let lastAppliedRig: Rig3DInstance | null = null;
   let lastOrificeRefreshMs = 0;
@@ -198,6 +202,163 @@
   let seqJsonDraft = $state('');
   let seqActiveIndex = $state(0);
   const timelinePlayer = createSceneTimelinePlayer({ id: 'lab-sequence', title: 'Animation Sequence', loop: true, keyframes: [] });
+
+  const animationCatalog = $derived(animationCatalogOf(modAnimations));
+  const activeAnimationIds = $derived.by(() => {
+    const ids = [`body:${animState.bodyLoop ?? 'idle'}`, `oral:${oralState.action ?? oralState.mode ?? 'auto'}`];
+    if (animState.activeModAnimationId) ids.push(`mod:${animState.activeModAnimationId}`);
+    return ids;
+  });
+  const activeBodyLabel = $derived(animationCatalog.find((entry) => entry.id === `body:${animState.bodyLoop ?? 'idle'}`)?.label ?? 'Idle');
+  const activeActionLabel = $derived(
+    animationCatalog.find((entry) => entry.id === `oral:${oralState.action ?? oralState.mode ?? 'auto'}`)?.label ?? 'Auto',
+  );
+
+  function focusCamera(preset: Rig3DCameraPreset) {
+    cameraMode = preset;
+    if (preset === 'profile') initialYawDeg = 72;
+    else if (preset === 'mouth' || preset === 'face' || preset === 'lower') initialYawDeg = 0;
+    else initialYawDeg = -22;
+  }
+
+  function selectAnimation(entry: AnimationCatalogEntry) {
+    focusCamera(entry.cameraPreset);
+    if (entry.bodyLoop) {
+      animState = { ...animState, bodyLoop: entry.bodyLoop };
+      return;
+    }
+    if (entry.modAnimationId) {
+      animState = {
+        ...animState,
+        activeModAnimationId: animState.activeModAnimationId === entry.modAnimationId ? null : entry.modAnimationId,
+      };
+      return;
+    }
+    if (!entry.oralAction) return;
+    const action = entry.oralAction;
+    if (action === 'insert-cylinder') {
+      handleOralStateChange({
+        ...oralState,
+        mode: 'rest',
+        action,
+        popsicleMode: 'none',
+        strawDiameterMm: 0,
+        prop: {
+          kind: 'cylinder',
+          diameterMm: oralState.prop?.diameterMm ?? 16,
+          aspectRatio: oralState.prop?.aspectRatio ?? 1,
+          lengthMm: oralState.prop?.lengthMm ?? 110,
+          insertionDepthMm: oralState.prop?.insertionDepthMm ?? 18,
+          pitchDeg: oralState.prop?.pitchDeg ?? 0,
+          yawDeg: oralState.prop?.yawDeg ?? 0,
+          animateMotion: true,
+          handHeld: oralState.prop?.handHeld ?? true,
+        },
+      });
+      return;
+    }
+    handleOralStateChange({
+      ...oralState,
+      mode: action === 'auto' || action === 'rest' || action === 'speaking' || action === 'yawn' || action === 'wide-open' ? action : 'rest',
+      action,
+      popsicleMode: 'none',
+    });
+  }
+
+  function captureLabSnapshot() {
+    return {
+      version: 1 as const,
+      state: structuredClone(
+        $state.snapshot({
+          cameraMode,
+          poseId,
+          furnitureId,
+          expressionOverride,
+          playback,
+          oralState,
+          animState,
+          orificeInputs,
+          visualSpec,
+          bodyFrame,
+          pronouns,
+          age,
+          dressState,
+          makeupConfig,
+          customAnatomy,
+          seqTrack,
+        }),
+      ),
+    };
+  }
+
+  function captureDebugSnapshot(status = 'Snapshot captured from the current lab state.') {
+    debugJsonDraft = JSON.stringify(captureLabSnapshot(), null, 2);
+    debugStatus = status;
+  }
+
+  function selectTab(tab: LabTab) {
+    activeTab = tab;
+    if (tab === 'debug' && !debugJsonDraft) captureDebugSnapshot('Snapshot captured. Edit the JSON or load it to reproduce this state.');
+  }
+
+  async function copyDebugSnapshot() {
+    captureDebugSnapshot();
+    try {
+      await navigator.clipboard.writeText(debugJsonDraft);
+      debugStatus = 'Snapshot copied to the clipboard.';
+    } catch {
+      debugStatus = 'Clipboard access is unavailable. Select the JSON or use Download JSON instead.';
+    }
+  }
+
+  function downloadDebugSnapshot() {
+    captureDebugSnapshot();
+    const url = URL.createObjectURL(new Blob([debugJsonDraft], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `lifesim-animation-${new Date().toISOString().replaceAll(':', '-')}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    debugStatus = 'Snapshot downloaded.';
+  }
+
+  function loadDebugSnapshot() {
+    try {
+      const parsed = JSON.parse(debugJsonDraft) as Partial<ReturnType<typeof captureLabSnapshot>>;
+      const next = parsed.state;
+      if (parsed.version !== 1 || !next?.animState || !next.oralState) throw new Error('Invalid snapshot');
+      cameraMode = next.cameraMode ?? cameraMode;
+      poseId = next.poseId ?? poseId;
+      furnitureId = next.furnitureId ?? furnitureId;
+      expressionOverride = next.expressionOverride ?? expressionOverride;
+      playback = next.playback ?? playback;
+      oralState = next.oralState;
+      animState = next.animState;
+      visualSpec = next.visualSpec ?? visualSpec;
+      bodyFrame = next.bodyFrame ?? bodyFrame;
+      pronouns = next.pronouns ?? pronouns;
+      age = next.age ?? age;
+      dressState = next.dressState ?? dressState;
+      makeupConfig = next.makeupConfig ?? makeupConfig;
+      customAnatomy = next.customAnatomy ?? customAnatomy;
+      if (next.seqTrack && Array.isArray(next.seqTrack.keyframes)) {
+        seqPlaying = false;
+        timelinePlayer.pause();
+        seqTrack = next.seqTrack;
+        timelinePlayer.setTrack($state.snapshot(seqTrack));
+      }
+      orificeInputs = next.orificeInputs ?? {};
+      touchedOrificeIds.clear();
+      for (const id of Object.keys(orificeInputs)) touchedOrificeIds.add(id);
+      orificeSignature = '';
+      labRig?.resetAllOrifices?.();
+      lastAppliedRig = null;
+      if (labRig) refreshOrificeTelemetry(labRig);
+      debugStatus = 'Snapshot loaded. The lab now matches the imported state.';
+    } catch {
+      debugStatus = 'Could not load this JSON. Use a valid version 1 Animation Lab snapshot.';
+    }
+  }
 
   function updateProp(patch: Partial<NonNullable<OralAnimationInput['prop']>>) {
     const nextProp = { ...(oralState.prop ?? {}), ...patch };
@@ -467,26 +628,6 @@
     { id: 'rear', label: 'Rear' },
   ];
 
-  const bodyLoops: { id: BodyAnimationId; label: string }[] = [
-    { id: 'idle', label: 'Idle' },
-    { id: 'walk', label: 'Walk' },
-    { id: 'dance', label: 'Dance' },
-    { id: 'seated', label: 'Seated' },
-    { id: 'leaning', label: 'Leaning' },
-    { id: 'lying', label: 'Lying' },
-    { id: 'kneeling', label: 'Kneeling' },
-    { id: 'standing-wide', label: 'Wide Stance' },
-    { id: 'kneeling-spread', label: 'Kneel Spread' },
-    { id: 'lying-reclined', label: 'Reclined' },
-    { id: 'all-fours', label: 'All Fours' },
-    { id: 'talking', label: 'Talking' },
-    { id: 'eating-drinking', label: 'Eat/Drink' },
-    { id: 'reaching', label: 'Reach' },
-    { id: 'stretching', label: 'Stretch' },
-    { id: 'exercise', label: 'Exercise' },
-    { id: 'pose-static', label: 'Static Pose' },
-  ];
-
   const handPoses: { id: HandPoseId; label: string }[] = [
     { id: 'relaxed', label: 'Relaxed' },
     { id: 'open', label: 'Open' },
@@ -650,8 +791,8 @@
 </script>
 
 <main class="animation-lab">
-  <header>
-    <div>
+  <header class="lab-header">
+    <div class="title-block">
       <a
         href="./"
         onclick={(event) => {
@@ -661,77 +802,55 @@
       >
         ← Back to LifeSim
       </a>
-      <h1>Animation Lab</h1>
-      <p>Full-anatomy 41-bone musculoskeletal, circulatory/perfusion, facial, eye, makeup, orifice, prop &amp; scene sandbox.</p>
+      <div class="title-row">
+        <h1>Animation Lab</h1>
+        <span class="lab-badge">Workbench</span>
+      </div>
+      <p>Pose, animate, inspect, and share reproducible states.</p>
     </div>
-    <div class="header-actions">
-      <button type="button" class="pill-btn" aria-pressed={!playback.paused} onclick={() => (playback = { ...playback, paused: !playback.paused })}>
-        {playback.paused ? '▶ Play' : '⏸ Pause'}
-      </button>
-      <select
-        aria-label="Playback speed"
-        value={String(playback.speed ?? 1)}
-        onchange={(e) => (playback = { ...playback, speed: Number(e.currentTarget.value) })}
+    <div class="header-actions transport" role="group" aria-label="Animation playback">
+      <button
+        type="button"
+        class="pill-btn transport-play"
+        aria-pressed={!playback.paused}
+        onclick={() => (playback = { ...playback, paused: !playback.paused })}
       >
-        <option value="0.25">0.25×</option>
-        <option value="0.5">0.5×</option>
-        <option value="1">1×</option>
-        <option value="1.5">1.5×</option>
-        <option value="2">2×</option>
-      </select>
-      <button type="button" class="pill-btn" onclick={resetAll}>Reset</button>
+        {playback.paused ? 'Play' : 'Pause'}
+      </button>
+      <label class="speed-control">
+        <span>Speed</span>
+        <select
+          aria-label="Playback speed"
+          value={String(playback.speed ?? 1)}
+          onchange={(e) => (playback = { ...playback, speed: Number(e.currentTarget.value) })}
+        >
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1">1×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+      </label>
+      <button type="button" class="pill-btn" onclick={resetAll}>Reset all</button>
     </div>
   </header>
 
-  <div class="toolbar-bar">
-    <div class="btn-strip" role="group" aria-label="Lab camera preset">
-      {#each cameraButtons as cam (cam.id)}
-        <button
-          type="button"
-          class="pill-btn"
-          aria-pressed={cameraMode === cam.id}
-          onclick={() => {
-            cameraMode = cam.id;
-            if (cam.id === 'profile') initialYawDeg = 72;
-            else if (cam.id === 'mouth' || cam.id === 'face' || cam.id === 'lower') initialYawDeg = 0;
-            else initialYawDeg = -22;
-          }}
-        >
-          {cam.label}
-        </button>
-      {/each}
-    </div>
-    <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
-      <button
-        type="button"
-        class="pill-btn"
-        aria-pressed={!!debugOverlay.showBones}
-        onclick={() => (debugOverlay = { ...debugOverlay, showBones: !debugOverlay.showBones })}
-      >
-        Bones (41)
-      </button>
-      <button
-        type="button"
-        class="pill-btn"
-        aria-pressed={!!debugOverlay.showMuscles}
-        onclick={() => (debugOverlay = { ...debugOverlay, showMuscles: !debugOverlay.showMuscles })}
-      >
-        Muscles
-      </button>
-      <button
-        type="button"
-        class="pill-btn"
-        aria-pressed={!!debugOverlay.wireframe}
-        onclick={() => (debugOverlay = { ...debugOverlay, wireframe: !debugOverlay.wireframe })}
-      >
-        Wireframe
-      </button>
-      <button type="button" class="pill-btn" aria-pressed={showTelemetry} onclick={() => (showTelemetry = !showTelemetry)}> Anatomy HUD </button>
-    </div>
-  </div>
-
   <div class="lab-layout">
     <section class="preview" aria-label="Animation preview">
+      <div class="preview-heading">
+        <div>
+          <span class="eyebrow">Live viewport</span>
+          <strong>{activeBodyLabel} · {activeActionLabel}</strong>
+        </div>
+        <span class="live-state" class:paused={playback.paused}>{playback.paused ? 'Paused' : 'Live'}</span>
+      </div>
+      <div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
+        {#each cameraButtons as cam (cam.id)}
+          <button type="button" class="pill-btn" aria-pressed={cameraMode === cam.id} onclick={() => focusCamera(cam.id)}>
+            {cam.label}
+          </button>
+        {/each}
+      </div>
       <StudioStage3D
         {palette}
         {pose}
@@ -748,36 +867,62 @@
         {initialYawDeg}
         initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
       />
-      {#if showTelemetry}
-        <AnatomyTelemetryPanel {telemetry} />
-      {/if}
+      <details class="inspection-tools">
+        <summary>Overlays &amp; inspection</summary>
+        <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
+          <button
+            type="button"
+            class="pill-btn"
+            aria-pressed={!!debugOverlay.showBones}
+            onclick={() => (debugOverlay = { ...debugOverlay, showBones: !debugOverlay.showBones })}
+          >
+            Bones (41)
+          </button>
+          <button
+            type="button"
+            class="pill-btn"
+            aria-pressed={!!debugOverlay.showMuscles}
+            onclick={() => (debugOverlay = { ...debugOverlay, showMuscles: !debugOverlay.showMuscles })}
+          >
+            Muscles
+          </button>
+          <button
+            type="button"
+            class="pill-btn"
+            aria-pressed={!!debugOverlay.wireframe}
+            onclick={() => (debugOverlay = { ...debugOverlay, wireframe: !debugOverlay.wireframe })}
+          >
+            Wireframe
+          </button>
+          <button type="button" class="pill-btn" onclick={() => selectTab('debug')}>Open live telemetry</button>
+        </div>
+      </details>
     </section>
 
     <section class="controls" aria-label="Animation controls">
       <div class="tabs-bar" role="tablist" aria-label="Animation control sections">
-        <button type="button" role="tab" aria-selected={activeTab === 'body'} onclick={() => (activeTab = 'body')}>Body &amp; Poses</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'hands'} onclick={() => (activeTab = 'hands')}>Hands &amp; Props</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'eyes'} onclick={() => (activeTab = 'eyes')}>Eyes &amp; Face</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'oral'} onclick={() => (activeTab = 'oral')}>Oral &amp; Orifices</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'makeup'} onclick={() => (activeTab = 'makeup')}>Makeup</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'character'} onclick={() => (activeTab = 'character')}>
-          Character &amp; Scene
-        </button>
+        <button type="button" role="tab" aria-selected={activeTab === 'library'} onclick={() => selectTab('library')}>Library</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'body'} onclick={() => selectTab('body')}>Body &amp; Poses</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'hands'} onclick={() => selectTab('hands')}>Hands &amp; Props</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'eyes'} onclick={() => selectTab('eyes')}>Eyes &amp; Face</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'oral'} onclick={() => selectTab('oral')}>Oral</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'orifices'} onclick={() => selectTab('orifices')}>Orifices</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'makeup'} onclick={() => selectTab('makeup')}>Makeup</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'character'} onclick={() => selectTab('character')}>Character</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'sequence'} onclick={() => selectTab('sequence')}>Sequence</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'debug'} onclick={() => selectTab('debug')}>Debug</button>
       </div>
 
       <div class="tab-panel" role="tabpanel">
-        {#if activeTab === 'body'}
+        {#if activeTab === 'library'}
+          <AnimationLibrary entries={animationCatalog} activeIds={activeAnimationIds} onSelect={selectAnimation} />
+        {:else if activeTab === 'body'}
           <div class="panel-stack">
             <h3>Body Activity Loops</h3>
             <div class="btn-strip" role="group" aria-label="Body loop">
-              {#each bodyLoops as b (b.id)}
-                <button
-                  type="button"
-                  class="pill-btn"
-                  aria-pressed={(animState.bodyLoop ?? 'idle') === b.id}
-                  onclick={() => (animState = { ...animState, bodyLoop: b.id })}
-                >
-                  {b.label}
+              {#each BODY_ANIMATION_CATALOG as entry (entry.id)}
+                <button type="button" class="pill-btn" aria-pressed={activeAnimationIds.includes(entry.id)} onclick={() => selectAnimation(entry)}>
+                  {entry.label}
                 </button>
               {/each}
             </div>
@@ -1297,7 +1442,16 @@
             </div>
           </div>
         {:else if activeTab === 'oral'}
+          <div class="workspace-intro">
+            <h3>Oral performance</h3>
+            <p>Choose an action, then open manual overrides only when you need precise control.</p>
+          </div>
           <OralAnimationControls {oralState} onOralStateChange={handleOralStateChange} />
+        {:else if activeTab === 'orifices'}
+          <div class="workspace-intro">
+            <h3>Orifice controllers</h3>
+            <p>Focus one controller or compare all registered rigs with live measurements.</p>
+          </div>
           <MultiOrificeControls
             definitions={orificeDefinitions}
             inputs={orificeInputs}
@@ -1528,26 +1682,17 @@
             {#if modAttachments.length > 0 || modAnimations.length > 0}
               <div class="panel-box">
                 <strong>External 3D Mod Hooks ({modAttachments.length} meshes · {modAnimations.length} animations)</strong>
-                <div class="btn-strip">
-                  {#each modAnimations as ma (ma.id)}
-                    <button
-                      type="button"
-                      class="pill-btn"
-                      aria-pressed={animState.activeModAnimationId === ma.id}
-                      onclick={() =>
-                        (animState = {
-                          ...animState,
-                          activeModAnimationId: animState.activeModAnimationId === ma.id ? null : ma.id,
-                        })}
-                    >
-                      {ma.label}
-                    </button>
-                  {/each}
-                </div>
+                <p>Animation clips are available in the Library alongside the built-in layers.</p>
+                <button type="button" class="pill-btn" onclick={() => selectTab('library')}>Open animation library</button>
               </div>
             {/if}
-
-            <h3>Scene Animation Sequence</h3>
+          </div>
+        {:else if activeTab === 'sequence'}
+          <div class="panel-stack">
+            <div class="workspace-intro">
+              <h3>Scene animation sequence</h3>
+              <p>Capture poses as steps, play them back, and exchange the sequence as JSON.</p>
+            </div>
             <div class="btn-strip">
               <label class="inline-num">
                 <span>Step sec</span>
@@ -1581,7 +1726,7 @@
               </ol>
             {/if}
             {#if seqJsonDraft}
-              <textarea rows="4" aria-label="Sequence JSON" bind:value={seqJsonDraft}></textarea>
+              <textarea rows="8" aria-label="Sequence JSON" bind:value={seqJsonDraft}></textarea>
               <button
                 type="button"
                 class="pill-btn"
@@ -1601,6 +1746,33 @@
               </button>
             {/if}
           </div>
+        {:else if activeTab === 'debug'}
+          <div class="panel-stack">
+            <div class="workspace-intro">
+              <h3>Debug &amp; reproduce</h3>
+              <p>Inspect live anatomy, then capture the complete lab state to share or restore a visual issue.</p>
+            </div>
+            <AnatomyTelemetryPanel {telemetry} />
+            <section class="snapshot-panel" aria-label="Animation state snapshot">
+              <div class="snapshot-heading">
+                <div>
+                  <h3>State snapshot</h3>
+                  <p>Character, animation, camera, orifices, playback, and sequence · version 1</p>
+                </div>
+                <button type="button" class="pill-btn" onclick={() => captureDebugSnapshot()}>Capture current state</button>
+              </div>
+              <div class="btn-strip">
+                <button type="button" class="pill-btn" onclick={copyDebugSnapshot}>Copy JSON</button>
+                <button type="button" class="pill-btn" onclick={downloadDebugSnapshot}>Download JSON</button>
+                <button type="button" class="pill-btn" disabled={!debugJsonDraft.trim()} onclick={loadDebugSnapshot}>Load JSON</button>
+              </div>
+              <label>
+                <span>Animation state JSON</span>
+                <textarea rows="14" aria-label="Animation state JSON" spellcheck="false" bind:value={debugJsonDraft}></textarea>
+              </label>
+              <p class="snapshot-status" role="status">{debugStatus}</p>
+            </section>
+          </div>
         {/if}
       </div>
     </section>
@@ -1609,54 +1781,93 @@
 
 <style>
   .animation-lab {
-    width: min(1280px, 100%);
+    width: min(1560px, 100%);
     min-height: 100dvh;
     margin: 0 auto;
-    padding: clamp(0.85rem, 2.5vw, 1.75rem);
+    padding: clamp(0.75rem, 2vw, 1.5rem);
     box-sizing: border-box;
     display: grid;
-    gap: 0.9rem;
+    gap: 0.85rem;
     align-content: start;
   }
-  header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.85rem;
-  }
-  .header-actions {
-    display: flex;
-    flex-wrap: wrap;
+  .lab-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 0.45rem;
+    gap: 1rem;
+  }
+  .title-block {
+    display: grid;
+    gap: 0.12rem;
+    min-width: 0;
+  }
+  .title-row,
+  .header-actions,
+  .preview-heading,
+  .snapshot-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+  .title-row {
+    flex-wrap: wrap;
+  }
+  .lab-badge,
+  .eyebrow,
+  .live-state {
+    font-size: 0.65rem;
+    font-weight: 750;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+  .lab-badge {
+    padding: 0.15rem 0.45rem;
+    border: 1px solid color-mix(in srgb, var(--sodium) 40%, var(--line));
+    border-radius: 999px;
+    color: var(--sodium);
+  }
+  .transport {
+    justify-content: flex-end;
+    padding: 0.35rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--raised);
+  }
+  .transport-play {
+    min-width: 4.6rem;
+  }
+  .speed-control {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    width: auto;
+  }
+  .speed-control > span {
+    color: var(--muted);
+    font-size: 0.7rem;
+  }
+  .speed-control select {
+    width: 5rem;
   }
   h1,
   h3,
   p {
-    margin-top: 0;
+    margin: 0;
   }
   h1 {
-    margin: 0.3rem 0;
-    font-size: clamp(1.6rem, 3.6vw, 2.2rem);
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    line-height: 1.15;
   }
   h3 {
-    margin-bottom: 0.2rem;
     font-size: 0.95rem;
   }
   p {
     color: var(--muted);
     line-height: 1.45;
-    margin-bottom: 0;
   }
   a {
     color: var(--sodium);
-  }
-  .toolbar-bar {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0.5rem;
+    font-size: 0.78rem;
   }
   .btn-strip {
     display: flex;
@@ -1673,8 +1884,9 @@
   }
   .pill-btn {
     flex: none;
-    padding: 0.36rem 0.68rem;
-    font-size: 0.78rem;
+    min-height: 2rem;
+    padding: 0.34rem 0.65rem;
+    font-size: 0.76rem;
     cursor: pointer;
     border-radius: 0.45rem;
     border: 1px solid var(--line);
@@ -1683,38 +1895,99 @@
   }
   .pill-btn[aria-pressed='true'] {
     border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--sunken));
     box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .pill-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
   .lab-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1.28fr) minmax(20rem, 0.95fr);
+    grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 0.9fr);
     gap: 1rem;
     align-items: start;
   }
   .preview,
   .controls {
-    padding: 0.9rem;
+    padding: 0.8rem;
     border: 1px solid var(--line);
     border-radius: var(--r-md);
     background: var(--raised);
     display: grid;
-    gap: 0.75rem;
+    gap: 0.7rem;
     min-width: 0;
   }
+  .preview {
+    position: sticky;
+    top: 0.75rem;
+  }
+  .preview-heading,
+  .snapshot-heading {
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .preview-heading > div {
+    display: grid;
+    gap: 0.12rem;
+  }
+  .preview-heading strong {
+    font-size: 0.8rem;
+    text-transform: capitalize;
+  }
+  .eyebrow {
+    color: var(--muted);
+  }
+  .live-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: #6ee7b7;
+  }
+  .live-state::before {
+    content: '';
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent);
+  }
+  .live-state.paused {
+    color: var(--sodium);
+  }
+  .camera-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 0.15rem;
+    scrollbar-width: thin;
+  }
   .preview :global(.rig3d-viewport) {
-    height: min(60dvh, 36rem);
+    height: min(56dvh, 35rem);
+  }
+  .inspection-tools {
+    padding: 0.4rem 0.55rem;
+  }
+  .inspection-tools[open] {
+    display: grid;
+    gap: 0.55rem;
+  }
+  .inspection-tools summary {
+    color: var(--muted);
   }
   .tabs-bar {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
+    flex-wrap: nowrap;
+    gap: 0.3rem;
+    overflow-x: auto;
     border-bottom: 1px solid var(--line);
     padding-bottom: 0.55rem;
+    scrollbar-width: thin;
   }
   .tabs-bar button {
     flex: none;
-    padding: 0.38rem 0.7rem;
-    font-size: 0.8rem;
+    min-height: 2.1rem;
+    padding: 0.36rem 0.65rem;
+    font-size: 0.76rem;
     cursor: pointer;
     border-radius: 0.45rem;
     border: 1px solid var(--line);
@@ -1727,17 +2000,44 @@
     color: #0b101b;
     font-weight: 700;
   }
-  .panel-stack {
+  .tab-panel,
+  .panel-stack,
+  .panel-box,
+  .workspace-intro {
     display: grid;
+  }
+  .tab-panel {
+    min-width: 0;
+  }
+  .panel-stack {
     gap: 0.75rem;
   }
-  .panel-box {
-    display: grid;
-    gap: 0.45rem;
-    padding: 0.55rem;
+  .workspace-intro {
+    gap: 0.18rem;
+  }
+  .workspace-intro p,
+  .snapshot-heading p {
+    font-size: 0.75rem;
+  }
+  .panel-box,
+  .snapshot-panel {
+    gap: 0.55rem;
+    padding: 0.65rem;
     border: 1px solid var(--line);
     border-radius: 0.45rem;
     background: var(--sunken);
+  }
+  .snapshot-panel {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .snapshot-heading > div {
+    display: grid;
+    gap: 0.2rem;
+  }
+  .snapshot-status {
+    min-height: 1.2rem;
+    font-size: 0.75rem;
   }
   .two-col {
     display: grid;
@@ -1769,6 +2069,12 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
+  }
+  textarea {
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.72rem;
+    line-height: 1.45;
   }
   .inline-check {
     display: inline-flex;
@@ -1820,12 +2126,56 @@
     color: var(--sodium);
     font-weight: 700;
   }
-  @media (max-width: 860px) {
+  @media (max-width: 960px) {
     .lab-layout {
       grid-template-columns: 1fr;
     }
+    .preview {
+      position: static;
+    }
     .preview :global(.rig3d-viewport) {
-      height: min(48dvh, 28rem);
+      height: clamp(12rem, 29dvh, 15rem);
+    }
+  }
+  @media (max-width: 600px) {
+    .animation-lab {
+      padding: 0.65rem;
+      gap: 0.65rem;
+    }
+    .lab-header {
+      grid-template-columns: 1fr;
+      gap: 0.55rem;
+    }
+    .title-block p {
+      display: none;
+    }
+    .transport {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      justify-content: stretch;
+    }
+    .speed-control {
+      justify-content: center;
+    }
+    .speed-control select {
+      width: 4.6rem;
+    }
+    .preview,
+    .controls {
+      padding: 0.55rem;
+      gap: 0.55rem;
+    }
+    .preview-heading strong {
+      font-size: 0.74rem;
+    }
+    .snapshot-heading {
+      display: grid;
+    }
+  }
+  @media (max-width: 390px) {
+    .lab-badge,
+    .speed-control > span {
+      display: none;
     }
   }
 </style>

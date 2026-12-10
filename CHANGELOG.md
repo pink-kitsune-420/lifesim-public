@@ -37,6 +37,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Adaptive Life Hub (`Pause`) with a persistent desktop navigation sidebar alongside a wide content pane, plus a balanced mobile overview grid and 1-tap horizontal section-switcher bar on subpages.
 - Unified **Play a game…** launcher modal (`Game`, `Opponents / Solo / Pass-and-play`, and `Mode / Stakes`) that starts live boards or deals multi-seat poker hands in one step.
 - Redesigned 2-column Poker table with opponent portraits, visual card backs, live hand-strength badge, 1-click wager presets (`Min`, `½ Pot`, `Pot`, `Max`), and a unified Table Talk sidebar with natural banter lines, `Introduce yourself`, and quick-reply chips.
+- Add focused Animation Lab workspaces, collapsible advanced controls, and versioned debug snapshots (T-2516)
+- Add a universal Animation Library for built-in and registered add-on clips, with search, filters, composable active layers, and camera previews (T-2517)
 
 ### Changed
 

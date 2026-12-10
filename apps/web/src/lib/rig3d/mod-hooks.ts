@@ -10,6 +10,7 @@ import type {
   StandardOrificeControllerConfig,
 } from './orifice-system';
 import type { MatchingSkinMaterialOptions } from './universal-human-material';
+import type { Rig3DCameraPreset } from './rig3d-types';
 
 export interface Rig3DModFrameContext {
   dtSeconds: number;
@@ -84,6 +85,10 @@ export interface Rig3DAnimationHook {
   id: string;
   label: string;
   category?: 'body' | 'oral' | 'prop' | 'contact';
+  description?: string;
+  source?: string;
+  tags?: readonly string[];
+  cameraPreset?: Rig3DCameraPreset;
   adultOnly?: boolean;
   propSpec?: {
     kind: string;

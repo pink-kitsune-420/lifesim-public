@@ -75,12 +75,12 @@
 <div class="orifice-studio" data-testid="multi-orifice-studio">
   <div class="studio-heading">
     <div>
-      <h3>Universal Multi-Orifice &amp; Dilator/Cylinder Studio</h3>
-      <p>Controls appear automatically for every orifice registered by the active rig.</p>
+      <h3>Controller overview</h3>
+      <p>Every orifice registered by the active rig appears here automatically.</p>
     </div>
     <label class="mode-toggle">
       <input type="checkbox" checked={simultaneous} onchange={(e) => onModeChange((e.currentTarget as HTMLInputElement).checked)} />
-      <span>Simultaneous Multi-Orifice Mode</span>
+      <span>Show all controllers</span>
     </label>
   </div>
 
@@ -255,56 +255,62 @@
               </label>
             </div>
 
-            <div class="slider-grid compact-grid">
-              {#each [{ key: 'diameterMm', label: 'Diameter', unit: 'mm', min: 6, max: 58, step: 1, value: state.prop?.diameterMm ?? 18 }, { key: 'aspectRatio', label: 'Aspect Ratio', unit: '', min: 0.55, max: 1.35, step: 0.05, value: state.prop?.aspectRatio ?? 1 }, { key: 'lengthMm', label: 'Length', unit: 'mm', min: 40, max: 240, step: 5, value: state.prop?.lengthMm ?? 120 }, { key: 'insertionDepthMm', label: 'Insertion Depth', unit: 'mm', min: 0, max: 150, step: 1, value: state.prop?.insertionDepthMm ?? 0 }, { key: 'pitchDeg', label: 'Pitch', unit: '°', min: -90, max: 90, step: 1, value: state.prop?.pitchDeg ?? 0 }, { key: 'yawDeg', label: 'Yaw', unit: '°', min: -90, max: 90, step: 1, value: state.prop?.yawDeg ?? 0 }] as control (control.key)}
-                <label>
-                  <span>
-                    {control.label}
-                    <output>
-                      {control.key === 'aspectRatio' ? Number(control.value).toFixed(2) : `${control.value}${control.unit ? ` ${control.unit}` : ''}`}
-                    </output>
-                  </span>
+            <details class="prop-advanced" open={!!state.prop?.kind && state.prop.kind !== 'none'}>
+              <summary>Prop shape, orientation &amp; stroke</summary>
+              <div class="slider-grid compact-grid">
+                {#each [{ key: 'diameterMm', label: 'Diameter', unit: 'mm', min: 6, max: 58, step: 1, value: state.prop?.diameterMm ?? 18 }, { key: 'aspectRatio', label: 'Aspect Ratio', unit: '', min: 0.55, max: 1.35, step: 0.05, value: state.prop?.aspectRatio ?? 1 }, { key: 'lengthMm', label: 'Length', unit: 'mm', min: 40, max: 240, step: 5, value: state.prop?.lengthMm ?? 120 }, { key: 'insertionDepthMm', label: 'Insertion Depth', unit: 'mm', min: 0, max: 150, step: 1, value: state.prop?.insertionDepthMm ?? 0 }, { key: 'pitchDeg', label: 'Pitch', unit: '°', min: -90, max: 90, step: 1, value: state.prop?.pitchDeg ?? 0 }, { key: 'yawDeg', label: 'Yaw', unit: '°', min: -90, max: 90, step: 1, value: state.prop?.yawDeg ?? 0 }] as control (control.key)}
+                  <label>
+                    <span>
+                      {control.label}
+                      <output>
+                        {control.key === 'aspectRatio'
+                          ? Number(control.value).toFixed(2)
+                          : `${control.value}${control.unit ? ` ${control.unit}` : ''}`}
+                      </output>
+                    </span>
+                    <input
+                      type="range"
+                      aria-label={`${definition.label} ${control.label}`}
+                      min={control.min}
+                      max={control.max}
+                      step={control.step}
+                      value={control.value}
+                      oninput={(e) => onChange(definition.id, { enabled: true, prop: { [control.key]: numberValue(e) } })}
+                    />
+                  </label>
+                {/each}
+              </div>
+              <div class="prop-toggles">
+                <label class="mode-toggle animate-toggle">
                   <input
-                    type="range"
-                    aria-label={`${definition.label} ${control.label}`}
-                    min={control.min}
-                    max={control.max}
-                    step={control.step}
-                    value={control.value}
-                    oninput={(e) => onChange(definition.id, { enabled: true, prop: { [control.key]: numberValue(e) } })}
+                    type="checkbox"
+                    aria-label={`${definition.label} Animate Stroke`}
+                    checked={state.prop?.animateMotion ?? false}
+                    onchange={(e) =>
+                      onChange(definition.id, { enabled: true, prop: { animateMotion: (e.currentTarget as HTMLInputElement).checked } })}
                   />
+                  <span>Animate Stroke</span>
                 </label>
-              {/each}
-            </div>
-            <div class="prop-toggles">
-              <label class="mode-toggle animate-toggle">
-                <input
-                  type="checkbox"
-                  aria-label={`${definition.label} Animate Stroke`}
-                  checked={state.prop?.animateMotion ?? false}
-                  onchange={(e) => onChange(definition.id, { enabled: true, prop: { animateMotion: (e.currentTarget as HTMLInputElement).checked } })}
-                />
-                <span>Animate Stroke</span>
-              </label>
-              <label class="mode-toggle animate-toggle">
-                <input
-                  type="checkbox"
-                  aria-label={`${definition.label} Tapered Tip`}
-                  checked={state.prop?.taperTip ?? true}
-                  onchange={(e) => onChange(definition.id, { enabled: true, prop: { taperTip: (e.currentTarget as HTMLInputElement).checked } })}
-                />
-                <span>Tapered Tip</span>
-              </label>
-              <label class="mode-toggle animate-toggle">
-                <input
-                  type="checkbox"
-                  aria-label={`${definition.label} Flared Base`}
-                  checked={state.prop?.flareBase ?? true}
-                  onchange={(e) => onChange(definition.id, { enabled: true, prop: { flareBase: (e.currentTarget as HTMLInputElement).checked } })}
-                />
-                <span>Flared Base</span>
-              </label>
-            </div>
+                <label class="mode-toggle animate-toggle">
+                  <input
+                    type="checkbox"
+                    aria-label={`${definition.label} Tapered Tip`}
+                    checked={state.prop?.taperTip ?? true}
+                    onchange={(e) => onChange(definition.id, { enabled: true, prop: { taperTip: (e.currentTarget as HTMLInputElement).checked } })}
+                  />
+                  <span>Tapered Tip</span>
+                </label>
+                <label class="mode-toggle animate-toggle">
+                  <input
+                    type="checkbox"
+                    aria-label={`${definition.label} Flared Base`}
+                    checked={state.prop?.flareBase ?? true}
+                    onchange={(e) => onChange(definition.id, { enabled: true, prop: { flareBase: (e.currentTarget as HTMLInputElement).checked } })}
+                  />
+                  <span>Flared Base</span>
+                </label>
+              </div>
+            </details>
           </section>
         {/if}
       {/each}
@@ -320,9 +326,22 @@
     gap: 0.65rem;
   }
   .orifice-studio {
-    margin-top: 0.8rem;
-    padding-top: 0.8rem;
+    min-width: 0;
+  }
+  .prop-advanced {
+    display: grid;
+    gap: 0.55rem;
+    padding-top: 0.55rem;
     border-top: 1px solid var(--line);
+  }
+  .prop-advanced summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 650;
+  }
+  .prop-advanced[open] summary {
+    margin-bottom: 0.55rem;
   }
   .studio-heading,
   .orifice-card header,

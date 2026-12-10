@@ -91,3 +91,24 @@ registerRigBodyLayerHook({
 - `ctx` also provides `actorAge` and `customAnatomy` so add-ons respect `ADULT_AGE = 18` and custom anatomy preferences cleanly.
 - Pre-load scripts running before `mount(App)` can push initializers into `globalThis.__LIFESIM_PRELOADED_ADDONS__`, or run after boot via `globalThis.__LIFESIM_MOD_API__`.
 - **Versioned Mod Bridge (`MOD_API_VERSION = 1`)**: `globalThis.__LIFESIM_MOD_API__` exposes `MOD_API_VERSION`, `isModApiCompatible(minVersion, maxVersion?)`, `editionAddonsOf()`, `isEditionAddonEnabled(id)`, `setEditionAddonEnabled(id, enabled)`, `activeEditionAddon(age?)`, and `isAdultHooksAllowed(age?)` alongside all registration hooks.
+
+### Animation Library clips
+
+`registerRig3DAnimationHook` clips appear automatically in **Animation Lab → Library**, alongside built-in body and oral layers. Use a stable, namespaced `id`. Optional `category` (`body`, `oral`, `prop`, or `contact`), `description`, `source`, `tags`, and `cameraPreset` metadata improves discovery and preview framing; existing clips that only provide `id` and `label` continue to work. Selecting a clip toggles only the add-on animation layer, leaving the selected body and oral layers intact.
+
+```ts
+globalThis.__LIFESIM_MOD_API__.registerRig3DAnimationHook({
+  id: "my-mod.wave",
+  label: "Friendly wave",
+  category: "body",
+  description: "A short greeting gesture.",
+  source: "My Animation Pack",
+  tags: ["greeting", "gesture"],
+  cameraPreset: "upper",
+  apply(frame) {
+    // Apply additive motion using frame.bonesByName and frame.elapsedSeconds.
+  },
+});
+```
+
+Unregister with `unregisterRig3DAnimationHook(id)` when the add-on is removed. Add-ons provide their own registration and clip implementation; the base UI discovers them only through the mod bridge.
