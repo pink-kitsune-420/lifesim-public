@@ -34,6 +34,9 @@
     type OralAnimationInput,
     type Rig3DCameraPreset,
     type Rig3DInstance,
+    type Rig3DOrificeDefinition,
+    type Rig3DOrificeInput,
+    type Rig3DOrificeMetrics,
     type RigDebugOverlayOptions,
     type RigPlaybackOptions,
     type SceneAnimationTrack,
@@ -42,6 +45,7 @@
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import AnatomyTelemetryPanel from './AnatomyTelemetryPanel.svelte';
   import MakeupControls from './MakeupControls.svelte';
+  import MultiOrificeControls, { type OrificeChoreographyPresetId } from './MultiOrificeControls.svelte';
   import OralAnimationControls from './OralAnimationControls.svelte';
   import StudioStage3D from './StudioStage3D.svelte';
 
@@ -120,6 +124,17 @@
   let debugOverlay = $state<RigDebugOverlayOptions>({ showBones: false, showMuscles: false, wireframe: false });
   let showTelemetry = $state(true);
   let telemetry = $state<AnatomyTelemetry | null>(null);
+  let orificeDefinitions = $state<Rig3DOrificeDefinition[]>([]);
+  let orificeInputs = $state<Record<string, Rig3DOrificeInput>>({});
+  let orificeMetrics = $state<Record<string, Rig3DOrificeMetrics>>({});
+  let selectedOrificeId = $state('mouth');
+  let simultaneousOrifices = $state(true);
+  let phaseOffsetChoreography = $state(false);
+  let labRig: Rig3DInstance | null = null;
+  let lastAppliedRig: Rig3DInstance | null = null;
+  let lastOrificeRefreshMs = 0;
+  let orificeSignature = '';
+  const touchedOrificeIds = new Set<string>();
 
   const art = $derived(currentArtStyle());
   let modHookVersion = $state(0);
@@ -252,6 +267,7 @@
     furnitureId = 'floor';
     expressionOverride = 'calm';
     playback = { paused: false, speed: 1 };
+    resetAllOrifices();
   }
 
   function addCurrentKeyframe() {
@@ -281,7 +297,157 @@
     }
   }
 
+  function refreshOrificeTelemetry(rig: Rig3DInstance) {
+    const definitions = rig.getOrifices?.() ?? [];
+    const signature = definitions.map((definition) => definition.id).join('|');
+    if (signature !== orificeSignature) {
+      orificeSignature = signature;
+      orificeDefinitions = definitions;
+      const nextInputs = { ...orificeInputs };
+      for (const definition of definitions) {
+        nextInputs[definition.id] ??= rig.getOrificeState?.(definition.id) ?? {
+          enabled: true,
+          openPct: 0,
+          clenchPct: 0,
+          wetness: 40,
+          action: 'rest',
+          actionSpeed: 1,
+          actionIntensity: 0.75,
+          phaseOffsetDeg: 0,
+          prop: { kind: 'none', handHeld: 'none' },
+        };
+      }
+      orificeInputs = nextInputs;
+      if (!definitions.some((definition) => definition.id === selectedOrificeId)) selectedOrificeId = definitions[0]?.id ?? '';
+      for (const id of [...touchedOrificeIds]) if (!definitions.some((definition) => definition.id === id)) touchedOrificeIds.delete(id);
+    }
+    orificeMetrics = rig.getOrificeMetrics?.() ?? {};
+  }
+
+  function updateOrifice(id: string, next: Partial<Rig3DOrificeInput>) {
+    const previous = orificeInputs[id] ?? {};
+    const merged: Rig3DOrificeInput = {
+      ...previous,
+      ...next,
+      enabled: next.enabled ?? previous.enabled ?? true,
+      prop: next.prop ? { ...(previous.prop ?? {}), ...next.prop } : previous.prop,
+    };
+    orificeInputs = { ...orificeInputs, [id]: merged };
+    touchedOrificeIds.add(id);
+    labRig?.setOrificeState?.(id, merged);
+    if (labRig) orificeMetrics = labRig.getOrificeMetrics?.() ?? orificeMetrics;
+  }
+
+  function syncAllOrifices() {
+    const activeDefs = orificeDefinitions.filter((definition) => (orificeInputs[definition.id]?.enabled ?? true) !== false);
+    const definitions = activeDefs.length > 0 ? activeDefs : orificeDefinitions;
+    const source = orificeInputs[selectedOrificeId] ?? orificeInputs[definitions[0]?.id] ?? {};
+    definitions.forEach((definition, index) => {
+      updateOrifice(definition.id, {
+        ...source,
+        enabled: true,
+        phaseOffsetDeg: phaseOffsetChoreography ? Math.round((index * 360) / Math.max(1, definitions.length)) : source.phaseOffsetDeg,
+        prop: source.prop ? { ...source.prop } : undefined,
+      });
+    });
+  }
+
+  function resetAllOrifices() {
+    touchedOrificeIds.clear();
+    orificeInputs = {};
+    orificeSignature = '';
+    labRig?.resetAllOrifices?.();
+    if (labRig) refreshOrificeTelemetry(labRig);
+  }
+
+  function applyOrificePreset(preset: OrificeChoreographyPresetId) {
+    if (preset === 'rest-all') {
+      resetAllOrifices();
+      return;
+    }
+    const defs = orificeDefinitions;
+    defs.forEach((definition, index) => {
+      if (preset === 'breathe-all') {
+        updateOrifice(definition.id, {
+          enabled: true,
+          openPct: 20,
+          clenchPct: 10,
+          action: 'breathe',
+          actionSpeed: 1,
+          actionIntensity: 0.75,
+          phaseOffsetDeg: 0,
+          prop: { kind: 'none', insertionDepthMm: 0 },
+        });
+      } else if (preset === 'sync-stroke') {
+        updateOrifice(definition.id, {
+          enabled: true,
+          openPct: 45,
+          clenchPct: 20,
+          wetness: 75,
+          action: 'stroke-slow',
+          actionSpeed: 1,
+          actionIntensity: 0.85,
+          phaseOffsetDeg: phaseOffsetChoreography ? Math.round((index * 360) / Math.max(1, defs.length)) : 0,
+          prop: { kind: 'dilator', diameterMm: definition.id === 'mouth' ? 18 : 22, lengthMm: 130, insertionDepthMm: 38, animateMotion: true },
+        });
+      } else if (preset === 'phase-wave') {
+        phaseOffsetChoreography = true;
+        updateOrifice(definition.id, {
+          enabled: true,
+          openPct: 38,
+          clenchPct: 30,
+          wetness: 70,
+          action: 'wave-ripple',
+          actionSpeed: 1.15,
+          actionIntensity: 0.85,
+          phaseOffsetDeg: Math.round((index * 360) / Math.max(1, defs.length)),
+        });
+      }
+    });
+  }
+
+  function handleOralStateChange(next: OralAnimationInput) {
+    oralState = next;
+    const specialized =
+      next.action === 'lick' ||
+      next.action === 'speaking' ||
+      next.action === 'chew' ||
+      next.action === 'swallow' ||
+      next.action === 'yawn' ||
+      next.action === 'kiss' ||
+      next.action === 'sip' ||
+      next.action === 'blow' ||
+      next.mode === 'speaking' ||
+      next.mode === 'yawn' ||
+      next.mode === 'swallow';
+    if (specialized && orificeInputs.mouth && orificeInputs.mouth.enabled !== false) {
+      orificeInputs = { ...orificeInputs, mouth: { ...orificeInputs.mouth, enabled: false } };
+      touchedOrificeIds.add('mouth');
+      labRig?.setOrificeState?.('mouth', { enabled: false });
+    }
+  }
+
+  function focusOrifice(definition: Rig3DOrificeDefinition) {
+    selectedOrificeId = definition.id;
+    if (definition.defaultCameraPreset) cameraMode = definition.defaultCameraPreset;
+    if (definition.defaultPoseId) animState = { ...animState, bodyLoop: definition.defaultPoseId };
+    initialYawDeg = 0;
+  }
+
   function handleFrameStep(dtSeconds: number, rig: Rig3DInstance) {
+    labRig = rig;
+    if (rig !== lastAppliedRig) {
+      lastAppliedRig = rig;
+      for (const id of touchedOrificeIds) {
+        const input = orificeInputs[id];
+        if (input) rig.setOrificeState?.(id, input);
+      }
+    }
+    const now = performance.now();
+    if (now - lastOrificeRefreshMs > 150) {
+      lastOrificeRefreshMs = now;
+      refreshOrificeTelemetry(rig);
+    }
     if (!seqPlaying) return;
     const st = timelinePlayer.step(dtSeconds, rig);
     seqActiveIndex = st.activeIndex;
@@ -297,6 +463,8 @@
     { id: 'face', label: 'Face' },
     { id: 'mouth', label: 'Mouth' },
     { id: 'profile', label: 'Profile' },
+    { id: 'perineal', label: 'Perineal' },
+    { id: 'rear', label: 'Rear' },
   ];
 
   const bodyLoops: { id: BodyAnimationId; label: string }[] = [
@@ -307,6 +475,10 @@
     { id: 'leaning', label: 'Leaning' },
     { id: 'lying', label: 'Lying' },
     { id: 'kneeling', label: 'Kneeling' },
+    { id: 'standing-wide', label: 'Wide Stance' },
+    { id: 'kneeling-spread', label: 'Kneel Spread' },
+    { id: 'lying-reclined', label: 'Reclined' },
+    { id: 'all-fours', label: 'All Fours' },
     { id: 'talking', label: 'Talking' },
     { id: 'eating-drinking', label: 'Eat/Drink' },
     { id: 'reaching', label: 'Reach' },
@@ -354,6 +526,23 @@
         hipPct: '100',
         bodyFatPct: '24',
         muscleTonePct: '42',
+        facialHair: 'none',
+      },
+    },
+    {
+      label: 'Intersex Varied',
+      frame: 'neutral' as const,
+      pronouns: 'they/them',
+      spec: {
+        chestStyle: 'balanced',
+        heightPct: '101',
+        buildPct: '103',
+        chestPct: '100',
+        shoulderPct: '104',
+        waistPct: '96',
+        hipPct: '106',
+        bodyFatPct: '23',
+        muscleTonePct: '48',
         facialHair: 'none',
       },
     },
@@ -1108,7 +1297,23 @@
             </div>
           </div>
         {:else if activeTab === 'oral'}
-          <OralAnimationControls {oralState} onOralStateChange={(next) => (oralState = next)} />
+          <OralAnimationControls {oralState} onOralStateChange={handleOralStateChange} />
+          <MultiOrificeControls
+            definitions={orificeDefinitions}
+            inputs={orificeInputs}
+            metrics={orificeMetrics}
+            selectedId={selectedOrificeId}
+            simultaneous={simultaneousOrifices}
+            phaseOffsets={phaseOffsetChoreography}
+            onSelect={(id) => (selectedOrificeId = id)}
+            onChange={updateOrifice}
+            onSyncAll={syncAllOrifices}
+            onResetAll={resetAllOrifices}
+            onApplyPreset={applyOrificePreset}
+            onModeChange={(enabled) => (simultaneousOrifices = enabled)}
+            onPhaseOffsetsChange={(enabled) => (phaseOffsetChoreography = enabled)}
+            onFocus={focusOrifice}
+          />
         {:else if activeTab === 'makeup'}
           <MakeupControls makeup={makeupConfig} onChange={(next) => (makeupConfig = next)} />
         {:else if activeTab === 'character'}

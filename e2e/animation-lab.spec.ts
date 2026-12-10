@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('Animation Lab runs live oral, parametric cylinder, body, and eye controls', async ({ page }) => {
+  test.slow();
   await page.goto('/');
   await page.getByRole('button', { name: 'Animation Lab' }).click();
   await expect(page.getByRole('heading', { name: 'Animation Lab' })).toBeVisible();
@@ -72,4 +73,47 @@ test('Animation Lab runs makeup, modular adult character presets, and sequence p
 
   await page.getByRole('link', { name: 'Back to LifeSim' }).click();
   await expect(page.getByRole('button', { name: 'Character Wizard' })).toBeVisible();
+});
+
+test('Animation Lab discovers orifices and runs synchronized parametric controls and inspection poses', async ({ page }) => {
+  test.slow();
+  await page.goto('/#animation-lab');
+  const controls = page.getByRole('region', { name: 'Animation controls' });
+  const studio = page.getByTestId('multi-orifice-studio');
+  await expect(studio).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Select Mouth orifice' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Mouth orifice controls' })).toBeVisible();
+
+  await controls.getByLabel('Mouth Opening / Dilation').fill('55');
+  await controls.getByLabel('Mouth Muscle Clench').fill('15');
+  await controls.getByLabel('Mouth Wetness').fill('70');
+  await controls.getByLabel('Mouth Parametric Prop').selectOption('dilator');
+  await controls.getByLabel('Mouth Diameter').fill('24');
+  await controls.getByLabel('Mouth Length').fill('140');
+  await controls.getByLabel('Mouth Insertion Depth').fill('35');
+  await controls.getByLabel('Mouth Pitch').fill('8');
+  await controls.getByLabel('Mouth Yaw').fill('-5');
+  await controls.getByLabel('Mouth Hand Hold').selectOption('left');
+  await controls.getByRole('button', { name: 'Slow Stroke', exact: true }).click();
+  await controls.getByLabel('Mouth Aspect Ratio').fill('0.85');
+  await controls.getByLabel('Mouth Phase Offset').fill('45');
+  await controls.getByLabel('Phase Offset Choreography').check();
+  await controls.getByRole('button', { name: 'Sync All Active Orifices' }).click();
+  await expect(controls.getByLabel('Mouth live telemetry')).toContainText('mm');
+  await expect(controls.getByLabel('Mouth Opening / Dilation')).toHaveValue('55');
+  await controls.getByRole('button', { name: 'Reset All Orifices' }).click();
+  await expect(controls.getByLabel('Mouth Opening / Dilation')).toHaveValue('0');
+  await controls.getByRole('button', { name: 'Lick', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'Lip Lick', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Perineal', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Perineal', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Rear', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Rear', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await controls.getByRole('tab', { name: 'Body & Poses' }).click();
+  for (const pose of ['Wide Stance', 'Kneel Spread', 'Reclined', 'All Fours']) {
+    const button = controls.getByRole('button', { name: pose, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+  }
 });

@@ -87,6 +87,8 @@ export interface OralDebugMetrics {
   uvulaZ: number;
   tongueMidZ: number;
   visibleTeethCount: number;
+  tongueMinLateralClearanceMm: number;
+  tongueMinIncisalClearanceMm: number;
 }
 
 export interface OralAnatomyRig {
@@ -258,11 +260,41 @@ function createSculptedEnamelMaterial(chart: ResolvedDentalChart, profile: RigSt
   });
 }
 
-function createGumMaterial(chart: ResolvedDentalChart, ramps: CharacterRamps): THREE.MeshPhysicalMaterial {
+function createGumMaterial(
+  chart: ResolvedDentalChart,
+  ramps: CharacterRamps,
+  profile: RigStyleProfile,
+): { material: THREE.MeshPhysicalMaterial; map: THREE.Texture } {
   const baseGum = mixHex('#b8686e', ramps.skin.subsurface, 0.34);
   const vitGum = mixHex('#a55c63', baseGum, chart.gumVitality);
-  return new THREE.MeshPhysicalMaterial({
+  const map = makeOralTexture(256, 256, '#ffffff', (ctx, W, H) => {
+    ctx.fillStyle = '#fff8f6';
+    ctx.fillRect(0, 0, W, H);
+    for (let i = 0; i < 900; i++) {
+      const x = (((i * 73 + 19) % 251) / 251) * W;
+      const y = (((i * 151 + 37) % 257) / 257) * H;
+      const radius = 0.35 + (i % 4) * 0.22;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 232, 229, 0.24)' : 'rgba(112, 38, 51, 0.10)';
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(123, 45, 57, 0.07)';
+    ctx.lineWidth = 0.65;
+    for (let i = 0; i < 24; i++) {
+      const x = (((i * 97 + 11) % 239) / 239) * W;
+      const y = (((i * 59 + 23) % 241) / 241) * H;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.bezierCurveTo(x + 5, y - 4, x + 9, y + 6, x + 15, y + 2);
+      ctx.stroke();
+    }
+  });
+  const material = new THREE.MeshPhysicalMaterial({
+    map,
     color: new THREE.Color(vitGum),
+    emissive: new THREE.Color('#280810'),
+    emissiveIntensity: profile.celMix > 0.5 ? 0.3 : 0.18,
     roughness: 0.28 + (1 - chart.gumVitality) * 0.16,
     metalness: 0.0,
     clearcoat: 0.58 * chart.gumVitality,
@@ -271,6 +303,7 @@ function createGumMaterial(chart: ResolvedDentalChart, ramps: CharacterRamps): T
     vertexColors: true,
     side: THREE.DoubleSide,
   });
+  return { material, map };
 }
 
 interface ArchMetrics {
@@ -417,36 +450,46 @@ function buildDentalArchMeshes(
     const cosY = Math.cos(rotYaw);
     const sinY = Math.sin(rotYaw);
 
-    const radialSegs = 10;
-    const vRings = 4; // 0=gum cervix, 1=mid-body, 2=near-edge, 3=biting edge
+    const radialSegs = 16;
+    const vRings = 6;
     const isChipped = tooth.condition === 'chipped' || tooth.condition === 'cracked';
+    const naturalHeight = 1 + Math.sin(slot * 2.17 + (isLower ? 0.8 : 0)) * 0.022;
+    const naturalEmbrasure = Math.sin(slot * 1.73) * halfW * 0.035;
+    const sculptedCrownH = crownH * naturalHeight;
 
     for (let r = 0; r <= vRings; r++) {
       const vt = r / vRings;
-      const y = metrics.gumY + dirSign * crownH * vt;
-      // Labiolingual chisel taper for incisors/canines vs broad occlusal table for molars
-      const depthScale = isMolar || tooth.kind === 'premolar' ? 0.94 - vt * 0.14 : 1.0 - Math.pow(vt, 1.5) * 0.68;
-      const widthScale = r === 0 ? 0.88 : r === vRings ? 0.9 : r === vRings - 1 ? 1.02 : 1.05;
+      const edgeBevel = THREE.MathUtils.smoothstep(vt, 0.68, 1);
+      const bodyBulge = Math.sin(vt * Math.PI) * 0.075;
+      const depthScale = (isMolar || tooth.kind === 'premolar' ? 0.94 - vt * 0.1 : 1.0 - Math.pow(vt, 1.65) * 0.58) * (1 - edgeBevel * 0.16);
+      const widthScale = (0.88 + bodyBulge + vt * 0.1) * (1 - edgeBevel * 0.2);
+      const y = metrics.gumY + dirSign * sculptedCrownH * vt;
 
       for (let a = 0; a < radialSegs; a++) {
         const ang = (a / radialSegs) * Math.PI * 2;
         const cs = Math.cos(ang);
         const sn = Math.sin(ang);
-        // Rounded squircle tooth cross-section
-        const sq = (val: number) => Math.sign(val) * Math.pow(Math.abs(val), 0.82);
-        let lx = sq(cs) * halfW * widthScale;
+        const sq = (val: number) => Math.sign(val) * Math.pow(Math.abs(val), 0.76);
+        const lx = sq(cs) * halfW * widthScale + naturalEmbrasure * Math.sin(vt * Math.PI * 0.5);
         let lz = sq(sn) * halfD * depthScale;
         let ly = y;
 
-        // Canine pointed cusp & subtle incisor corner rounding
+        const labialConvexity = Math.max(0, sn) * Math.sin(vt * Math.PI) * halfD * 0.13;
+        lz += labialConvexity;
+        if (!isMolar && tooth.kind !== 'premolar') {
+          ly -= dirSign * sculptedCrownH * 0.065 * edgeBevel * Math.pow(Math.abs(cs), 2.4);
+        } else if (vt > 0.5) {
+          const cusp = Math.cos(ang * 2 + slot * 0.37) * 0.00055 * THREE.MathUtils.smoothstep(vt, 0.5, 1);
+          ly += dirSign * cusp;
+        }
+
         if (vt > 0.7 && isCanine) {
           const centerFactor = Math.max(0, 1 - Math.abs(cs) * 1.15);
-          ly += (dirSign * crownH * (chart.profile.alignment === 'prominent-canines' ? 0.2 : 0.11) * centerFactor * (vt - 0.7)) / 0.3;
+          ly += (dirSign * sculptedCrownH * (chart.profile.alignment === 'prominent-canines' ? 0.2 : 0.11) * centerFactor * (vt - 0.7)) / 0.3;
         }
-        // Chipped mesial/distal corner bevel
         let chippedCorner = false;
         if (isChipped && vt > 0.72 && cs > 0.22) {
-          ly -= dirSign * crownH * 0.28 * ((vt - 0.72) / 0.28) * Math.min(1, (cs - 0.22) / 0.55);
+          ly -= dirSign * sculptedCrownH * 0.28 * ((vt - 0.72) / 0.28) * Math.min(1, (cs - 0.22) / 0.55);
           lz *= 0.85;
           chippedCorner = true;
         }
@@ -458,6 +501,8 @@ function buildDentalArchMeshes(
         if (!isGold) {
           if (vt < 0.35) cTmp.copy(cCervix).lerp(cBase, vt / 0.35);
           else cTmp.copy(cBase).lerp(cTip, (vt - 0.35) / 0.65);
+          const interdentalAO = 1 - Math.pow(Math.abs(cs), 7) * (0.055 + 0.045 * (1 - vt));
+          cTmp.multiplyScalar(interdentalAO);
           if (chippedCorner) cTmp.multiplyScalar(0.84);
           enamelCol.push(Math.round(cTmp.r * 255), Math.round(cTmp.g * 255), Math.round(cTmp.b * 255));
         }
@@ -476,9 +521,9 @@ function buildDentalArchMeshes(
         else dstIdx.push(i0, i1, i2, i1, i3, i2);
       }
     }
-    // Closed cervical root cap (r = 0) so each crown is a closed watertight solid
+    // The cervical pole is tucked into the gingiva rather than exposed as a flat cap.
     const rootCapIdx = dstPos.length / 3;
-    dstPos.push(pt.x, metrics.gumY, pt.z);
+    dstPos.push(pt.x, metrics.gumY - dirSign * 0.0008, pt.z);
     if (!isGold) {
       enamelCol.push(Math.round(cCervix.r * 255), Math.round(cCervix.g * 255), Math.round(cCervix.b * 255));
     }
@@ -488,9 +533,9 @@ function buildDentalArchMeshes(
       else dstIdx.push(rootCapIdx, baseVert + next, baseVert + a);
     }
 
-    // Occlusal / biting cap
+    // Rounded incisal/occlusal dome avoids a flat fan at the visible crown tip.
     const capCenterIdx = dstPos.length / 3;
-    const capY = metrics.gumY + dirSign * crownH * (isCanine ? 1.08 : 0.98);
+    const capY = metrics.gumY + dirSign * sculptedCrownH * (isCanine ? 1.08 : isMolar ? 0.94 : 1.025);
     dstPos.push(pt.x, capY, pt.z);
     if (!isGold) {
       enamelCol.push(Math.round(cTip.r * 255), Math.round(cTip.g * 255), Math.round(cTip.b * 255));
@@ -541,14 +586,15 @@ function buildDentalArchMeshes(
     archGroup.add(gMesh);
   }
 
-  // Scalloped alveolar gingiva (gums_upper / gums_lower)
-  const gumSegs = 42;
-  const gumRings = 4; // outer deep sulcus -> outer cervical scallop -> inner cervical scallop -> inner palatal/lingual sulcus
+  // Closed full-volume gingiva with rolled papillae, a labial vestibule, and a lingual apron.
+  const gumSegs = 64;
+  const gumRings = 10;
   const gPos: number[] = [];
+  const gUv: number[] = [];
   const gCol: number[] = [];
   const gIdx: number[] = [];
-  const gDeep = new THREE.Color('#7b343e');
-  const gRim = new THREE.Color('#cf888f');
+  const gDeep = new THREE.Color('#9c4e56');
+  const gRim = new THREE.Color('#d28990');
   const gC = new THREE.Color();
 
   for (let i = 0; i <= gumSegs; i++) {
@@ -556,36 +602,65 @@ function buildDentalArchMeshes(
     const sRaw = u * 2 - 1;
     const s = sRaw * 0.89;
     const pt = sampleArchPoint(s, metrics);
-    const nx = -Math.sin(pt.yaw);
-    const nz = -Math.cos(pt.yaw);
-    const scallop = Math.abs(Math.sin(u * Math.PI * 14)) * 0.0016;
-    const deepY = metrics.gumY - dirSign * (isLower ? 0.0042 : 0.0054);
-    const rimY = metrics.gumY + dirSign * scallop;
-    const endTaper = Math.abs(sRaw) > 0.88 ? THREE.MathUtils.lerp(1, 0.25, (Math.abs(sRaw) - 0.88) / 0.12) : 1;
-    const thick = (isLower ? 0.0026 : 0.0032) * endTaper;
+    const outX = Math.sin(pt.yaw);
+    const outZ = Math.cos(pt.yaw);
+    const papilla = Math.pow(0.5 + 0.5 * Math.cos(u * Math.PI * 28), 1.3);
+    const endTaper = Math.abs(sRaw) > 0.88 ? THREE.MathUtils.lerp(1, 0.55, (Math.abs(sRaw) - 0.88) / 0.12) : 1;
+    const thick = (isLower ? 0.0033 : 0.0038) * endTaper;
+    const centerY = metrics.gumY - dirSign * (isLower ? 0.0024 : 0.003);
 
-    const ringPts: [number, number, number, THREE.Color][] = [
-      [pt.x - nx * thick * 1.15, deepY, pt.z - nz * thick * 1.15, gDeep],
-      [pt.x - nx * thick * 0.72, rimY, pt.z - nz * thick * 0.72, gRim],
-      [pt.x + nx * thick * 0.72, rimY, pt.z + nz * thick * 0.72, gRim],
-      [pt.x + nx * thick * 1.15, deepY, pt.z + nz * thick * 1.15, gDeep],
-    ];
-    for (const [vx, vy, vz, col] of ringPts) {
+    for (let r = 0; r < gumRings; r++) {
+      const ang = (r / gumRings) * Math.PI * 2;
+      const cs = Math.cos(ang);
+      const sn = Math.sin(ang);
+      const outer = Math.max(0, cs);
+      const inner = Math.max(0, -cs);
+      const vestibule = Math.pow(outer, 2.5) * (isLower ? 0.0036 : 0.005);
+      const apron = Math.pow(inner, 2.5) * (isLower ? 0.007 : 0.0045);
+      const radial = cs * thick * 1.12 + vestibule - apron;
+      const papillaLift = papilla * (isLower ? 0.00032 : 0.00048) * Math.pow(Math.max(0, -sn), 1.9) * (0.65 + outer * 0.35);
+      const vertical = sn * (isLower ? 0.003 : 0.004) - outer * outer * (isLower ? 0.001 : 0.0015) - inner * inner * (isLower ? 0.0006 : 0.0002);
+      const vx = pt.x + outX * radial;
+      const vy = centerY + dirSign * (vertical + papillaLift);
+      const vz = pt.z + outZ * radial;
       gPos.push(vx, vy, vz);
-      gC.copy(col).multiplyScalar(1 - Math.abs(s) * 0.18);
+      gUv.push(u, r / gumRings);
+      gC.copy(gDeep)
+        .lerp(gRim, 0.38 + (sn + 1) * 0.28)
+        .multiplyScalar(1 - Math.abs(s) * 0.09);
       gCol.push(Math.round(gC.r * 255), Math.round(gC.g * 255), Math.round(gC.b * 255));
     }
   }
   for (let i = 0; i < gumSegs; i++) {
-    for (let r = 0; r < gumRings - 1; r++) {
+    for (let r = 0; r < gumRings; r++) {
+      const next = (r + 1) % gumRings;
       const a = i * gumRings + r;
       const b = a + gumRings;
-      if (isLower) gIdx.push(a, b, a + 1, a + 1, b, b + 1);
-      else gIdx.push(a, a + 1, b, a + 1, b + 1, b);
+      const aNext = i * gumRings + next;
+      const bNext = b + next;
+      if (isLower) gIdx.push(a, b, aNext, aNext, b, bNext);
+      else gIdx.push(a, aNext, b, aNext, bNext, b);
+    }
+  }
+  for (const end of [0, gumSegs]) {
+    const u = end / gumSegs;
+    const s = (u * 2 - 1) * 0.89;
+    const pt = sampleArchPoint(s, metrics);
+    const cap = gPos.length / 3;
+    gPos.push(pt.x, metrics.gumY - dirSign * 0.0025, pt.z);
+    gUv.push(u, 0.5);
+    gCol.push(Math.round(gDeep.r * 255), Math.round(gDeep.g * 255), Math.round(gDeep.b * 255));
+    for (let r = 0; r < gumRings; r++) {
+      const next = (r + 1) % gumRings;
+      const a = end * gumRings + r;
+      const b = end * gumRings + next;
+      if ((end === 0) === isLower) gIdx.push(cap, a, b);
+      else gIdx.push(cap, b, a);
     }
   }
   const gumGeo = new THREE.BufferGeometry();
   gumGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPos, 3));
+  gumGeo.setAttribute('uv', new THREE.Float32BufferAttribute(gUv, 2));
   gumGeo.setAttribute('color', new THREE.Uint8BufferAttribute(gCol, 3, true));
   gumGeo.setIndex(gIdx);
   gumGeo.computeVertexNormals();
@@ -681,9 +756,10 @@ export function createOralAnatomyRig(opts: {
   const palatePack = createPalateMucosalMaterial(profile, hydrationPct);
   const tonguePack = createDetailedTongueMaterial(profile, hydrationPct);
   const enamelMat = createSculptedEnamelMaterial(chart, profile);
-  const gumMat = createGumMaterial(chart, ramps);
+  const gumPack = createGumMaterial(chart, ramps, profile);
+  const gumMat = gumPack.material;
   materials.push(palatePack.material, tonguePack.material, enamelMat, gumMat);
-  textures.push(palatePack.map, tonguePack.map);
+  textures.push(palatePack.map, tonguePack.map, gumPack.map);
 
   const upMetrics = measureArchMetrics(ev, headJoint, false);
   const loMetrics = measureArchMetrics(ev, headJoint, true);
@@ -1097,9 +1173,9 @@ export function createOralAnatomyRig(opts: {
   lowerArchGroup.position.copy(tmjLocal).negate();
   lowerOralPivot.add(lowerArchGroup);
 
-  // Watertight Closed Radial-Loft Tongue Mesh (24 radial x 16 rings + closed base & tip poles -> 0 boundary edges)
-  const tgRadial = 24;
-  const tgRings = 16;
+  // Watertight Closed Radial-Loft Tongue Mesh (22 radial x 28 rings + closed base & tip poles).
+  const tgRadial = 22;
+  const tgRings = 28;
   const tgPos: number[] = [];
   const tgBase: number[] = [];
   const tgUv: number[] = [];
@@ -1114,6 +1190,35 @@ export function createOralAnatomyRig(opts: {
   const tgTopCol = new THREE.Color('#df999f');
   const tgSideCol = new THREE.Color('#b8606a');
   const tgUnderCol = new THREE.Color('#8e3d49');
+  const archFrontZ = loMetrics.frontZ - 0.008;
+
+  const sampleLowerArchInnerProfile = (z: number): number => {
+    if (z <= loMetrics.backZ) return loMetrics.halfWidth * 0.42;
+    if (z >= loMetrics.frontZ) return loMetrics.halfWidth * 0.52;
+    let lo = 0;
+    let hi = 0.89;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (sampleArchPoint(mid, loMetrics).z > z) lo = mid;
+      else hi = mid;
+    }
+    const pt = sampleArchPoint((lo + hi) * 0.5, loMetrics);
+    return Math.max(0.005, Math.abs(pt.x) - loMetrics.halfWidth * 0.16);
+  };
+  const incisalFloorLocalY = loMetrics.biteY - tmjLocal.y + 0.0016;
+  const enforceLowerArchClearance = (lx: number, ly: number, lz: number): [number, number, number] => {
+    const headZ = lz + tmjLocal.z;
+    let x = lx;
+    let y = ly;
+    if (headZ > loMetrics.backZ - 0.002 && headZ < archFrontZ) {
+      const halfWidth = sampleLowerArchInnerProfile(headZ) - 0.0018;
+      x = clamp(lx + tmjLocal.x, -halfWidth, halfWidth) - tmjLocal.x;
+    }
+    if (headZ >= archFrontZ) {
+      y = Math.max(y, incisalFloorLocalY);
+    }
+    return [x, y, lz];
+  };
 
   const evalTongueRingVertex = (vt: number, ang: number): [number, number, number] => {
     const z = THREE.MathUtils.lerp(tgBackZ + 0.002, tgFrontZ, vt);
@@ -1132,7 +1237,11 @@ export function createOralAnatomyRig(opts: {
     const y =
       midY +
       (sn >= 0 ? sn * (tgHeight * 0.58 * Math.max(0.18, hEnv) + archCrown) - sulcus : sn * (tgHeight * 0.32 * Math.max(0.18, hEnv)) - frenulum);
-    return [x - tmjLocal.x, y - tmjLocal.y, z - tmjLocal.z];
+    const ringMinOffset = -tgHeight * 0.32 * Math.max(0.18, hEnv);
+    const ringVentralY = midY - tmjLocal.y + ringMinOffset;
+    const zBlend = THREE.MathUtils.smoothstep(z, archFrontZ - 0.004, archFrontZ + 0.002);
+    const ringLift = Math.max(0, incisalFloorLocalY - ringVentralY) * zBlend;
+    return enforceLowerArchClearance(x - tmjLocal.x, y - tmjLocal.y + ringLift, z - tmjLocal.z);
   };
 
   for (let r = 0; r < tgRings; r++) {
@@ -1294,6 +1403,8 @@ export function createOralAnatomyRig(opts: {
   let curThroatRadiusMm = thBaseRadii[3]![0] * 1000;
   let curUvulaZ = uvulaBaseZ;
   let curTongueMidZ = (tgBackZ + tgFrontZ) * 0.5;
+  let curTongueMinLateralClearanceMm = 0;
+  let curTongueMinIncisalClearanceMm = 0;
 
   const setOralState = (next: Partial<OralAnimationInput>) => {
     if (next.mode !== undefined) {
@@ -1991,6 +2102,8 @@ export function createOralAnatomyRig(opts: {
     let midZCount = 0;
     let tipWorldY = 0;
     let tipWorldZ = 0;
+    let minLateralClearance = Infinity;
+    let minIncisalClearance = Infinity;
 
     for (let i = 0; i < tgVt.length; i++) {
       const vt = tgVt[i]!;
@@ -2032,7 +2145,7 @@ export function createOralAnatomyRig(opts: {
       ly += liftOverIncisors + jawAimLift + vertStep + tipFold * 0.0035;
       lx += curTongueLateral * (0.0125 + curTongueOut * 0.004) * Math.pow(protW, 1.15);
 
-      ly -= (curTongueGroove + propInsertClearance * 0.45) * 0.0028 * Math.max(0, Math.sin(ang)) * centerW * protW;
+      ly -= (curTongueGroove + propInsertClearance * 0.45) * 0.0028 * Math.max(0, Math.sin(ang)) * centerW * protW * (1 - outerTipW * 0.65);
       if (propInsertClearance > 0) {
         ly -= propInsertClearance * 0.0042 * protW * (0.4 + 0.6 * isTopW);
       }
@@ -2046,6 +2159,52 @@ export function createOralAnatomyRig(opts: {
       tgArr[i * 3] = lx;
       tgArr[i * 3 + 1] = ly;
       tgArr[i * 3 + 2] = lz;
+    }
+
+    // Lift each ring uniformly above the lower incisal arch before enforcing the hard floor so
+    // ventral vertices never get pushed above dorsal vertices (preserving natural tongue thickness).
+    for (let r = 0; r < tgRings; r++) {
+      const start = r * tgRadial;
+      let ringMinY = Infinity;
+      let ringMaxHeadZ = -Infinity;
+      for (let s = 0; s < tgRadial; s++) {
+        const idx = (start + s) * 3;
+        ringMinY = Math.min(ringMinY, tgArr[idx + 1]!);
+        ringMaxHeadZ = Math.max(ringMaxHeadZ, tgArr[idx + 2]! + tmjLocal.z);
+      }
+      if (ringMaxHeadZ >= archFrontZ - 0.006 && ringMinY < incisalFloorLocalY) {
+        const zBlend = ringMaxHeadZ >= archFrontZ ? 1 : THREE.MathUtils.smoothstep(ringMaxHeadZ, archFrontZ - 0.006, archFrontZ);
+        const lift = (incisalFloorLocalY - ringMinY) * zBlend;
+        for (let s = 0; s < tgRadial; s++) {
+          const idx = (start + s) * 3;
+          tgArr[idx + 1] = tgArr[idx + 1]! + lift;
+        }
+        if (r === tgRings - 1) {
+          tgArr[tgTipPole * 3 + 1] = Math.max(tgArr[tgTipPole * 3 + 1]! + lift, incisalFloorLocalY + 0.0007);
+        }
+      }
+    }
+
+    for (let i = 0; i < tgVt.length; i++) {
+      const vt = tgVt[i]!;
+      const ang = tgAng[i]!;
+      let lx = tgArr[i * 3]!;
+      let ly = tgArr[i * 3 + 1]!;
+      let lz = tgArr[i * 3 + 2]!;
+      [lx, ly, lz] = enforceLowerArchClearance(lx, ly, lz);
+      tgArr[i * 3] = lx;
+      tgArr[i * 3 + 1] = ly;
+      tgArr[i * 3 + 2] = lz;
+
+      const headX = lx + tmjLocal.x;
+      const headY = ly + tmjLocal.y;
+      const headZ = lz + tmjLocal.z;
+      if (headZ > loMetrics.backZ - 0.002 && headZ < archFrontZ) {
+        minLateralClearance = Math.min(minLateralClearance, sampleLowerArchInnerProfile(headZ) - 0.0018 - Math.abs(headX));
+      }
+      if (headZ >= archFrontZ) {
+        minIncisalClearance = Math.min(minIncisalClearance, headY - (loMetrics.biteY + 0.0016));
+      }
 
       if (vt >= 0.95) {
         tipWorldY = ly + lowerOralPivot.position.y;
@@ -2056,6 +2215,8 @@ export function createOralAnatomyRig(opts: {
         midZCount++;
       }
     }
+    curTongueMinLateralClearanceMm = Number.isFinite(minLateralClearance) ? minLateralClearance * 1000 : 0;
+    curTongueMinIncisalClearanceMm = Number.isFinite(minIncisalClearance) ? minIncisalClearance * 1000 : 0;
     if (midZCount > 0) curTongueMidZ = midZSum / midZCount;
     tgAttr.needsUpdate = true;
     tongueGeo.computeVertexNormals();
@@ -2078,6 +2239,8 @@ export function createOralAnatomyRig(opts: {
     uvulaZ: curUvulaZ,
     tongueMidZ: curTongueMidZ,
     visibleTeethCount: chart.teeth.filter((t) => t.slotIndex >= 0 && t.condition !== 'missing').length,
+    tongueMinLateralClearanceMm: curTongueMinLateralClearanceMm,
+    tongueMinIncisalClearanceMm: curTongueMinIncisalClearanceMm,
   });
 
   const dispose = () => {

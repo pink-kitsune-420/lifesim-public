@@ -2,9 +2,10 @@ import type * as THREE from 'three';
 import type { MakeupConfig, SkeletonPose } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
 import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
+import type { Rig3DOrificeDefinition, Rig3DOrificeInput, Rig3DOrificeMetrics } from './orifice-system';
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
-export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile';
+export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile' | 'perineal' | 'rear';
 
 export type LickStyleId = 'upward-sweep' | 'tip-flicks' | 'side-swirl' | 'lip-lick';
 export type OralMotionDriver = 'both' | 'head' | 'hand';
@@ -17,6 +18,10 @@ export type BodyAnimationId =
   | 'leaning'
   | 'lying'
   | 'kneeling'
+  | 'standing-wide'
+  | 'kneeling-spread'
+  | 'lying-reclined'
+  | 'all-fours'
   | 'talking'
   | 'eating-drinking'
   | 'reaching'
@@ -189,6 +194,12 @@ export interface Rig3DInstance {
   getInteractionSockets?: () => Record<InteractionSocketId, SocketTransform>;
   getOralDebugMetrics?: () => OralDebugMetrics | null;
   getAnatomyTelemetry?: () => AnatomyTelemetry | null;
+  getOrifices?: () => Rig3DOrificeDefinition[];
+  setOrificeState?: (id: string, state: Partial<Rig3DOrificeInput>) => void;
+  setAllOrifices?: (map: Record<string, Partial<Rig3DOrificeInput>>) => void;
+  resetAllOrifices?: () => void;
+  getOrificeState?: (id: string) => Rig3DOrificeInput | null;
+  getOrificeMetrics?: (id?: string) => Record<string, Rig3DOrificeMetrics>;
   update: (dtSeconds: number, elapsedSeconds: number) => void;
   updateVisibility?: (camera?: THREE.Camera) => void;
   getJointWorldPositions: () => JointWorldMap;

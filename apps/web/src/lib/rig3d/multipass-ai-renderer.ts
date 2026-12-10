@@ -126,43 +126,103 @@ export function positionCameraForRig(
   // Give the studio a common full-body frame so stature changes are visible.
   const baseH = typeof rig.root.userData.baseHeight === 'number' ? rig.root.userData.baseHeight : m.height / rig.root.scale.y;
   const frameHeight = rig.kind === 'procedural' ? baseH : m.height;
+  const joints = rig.getJointWorldPositions?.();
+  const sockets = rig.getInteractionSockets?.();
+  const hipsPos = sockets?.hipsRoot?.position;
+  const pelvisPos = sockets?.pelvisAnterior?.position ?? hipsPos;
+  const mouthPos = sockets?.mouthContact?.position;
+  let targetX = 0;
   let targetY = m.minY + frameHeight * (rig.kind === 'procedural' ? 0.56 : 0.51);
+  let targetZ = 0;
   let dist = (frameHeight * (rig.kind === 'procedural' ? 2.32 : 2.18)) / zoomFactor;
+  let effectiveYaw = yawRad;
 
   if (preset === 'mouth') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
-    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.88 : m.height * 0.165);
-    dist = (rig.kind === 'procedural' ? headSpan * 1.25 : m.height * 0.2) / zoomFactor;
+    if (mouthPos) {
+      targetX = mouthPos.x;
+      targetY = mouthPos.y;
+      targetZ = mouthPos.z;
+    } else {
+      targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.88 : m.height * 0.165);
+    }
+    dist = (rig.kind === 'procedural' ? headSpan * 1.15 : m.height * 0.2) / zoomFactor;
   } else if (preset === 'face') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
-    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.72 : m.height * 0.135);
+    const headPos = joints?.head;
+    if (headPos) {
+      targetX = headPos.x;
+      targetY = headPos.y + headSpan * 0.12;
+      targetZ = headPos.z + 0.04;
+    } else {
+      targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.72 : m.height * 0.135);
+    }
     dist = (rig.kind === 'procedural' ? headSpan * 2.1 : m.height * 0.38) / zoomFactor;
   } else if (preset === 'bust') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
-    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.15);
-    dist = (rig.kind === 'procedural' ? headSpan * 3.4 : m.height * 0.62) / zoomFactor;
+    const chestPos = sockets?.chestCenter?.position;
+    if (chestPos) {
+      targetX = chestPos.x;
+      targetY = chestPos.y;
+      targetZ = chestPos.z;
+    } else {
+      targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.15);
+    }
+    dist = (rig.kind === 'procedural' ? headSpan * 3.1 : m.height * 0.62) / zoomFactor;
   } else if (preset === 'upper') {
     targetY = m.minY + m.height * 0.68;
     dist = (m.height * 1.18) / zoomFactor;
   } else if (preset === 'lower') {
-    targetY = m.minY + m.height * 0.45;
-    dist = (m.height * 0.68) / zoomFactor;
+    if (pelvisPos) {
+      targetX = pelvisPos.x;
+      targetY = pelvisPos.y - 0.015;
+      targetZ = pelvisPos.z - 0.02;
+    } else {
+      targetY = m.minY + m.height * 0.45;
+    }
+    dist = (frameHeight * 0.4) / zoomFactor;
   } else if (preset === 'hands') {
     targetY = m.minY + m.height * 0.62;
     dist = (m.height * 0.72) / zoomFactor;
   } else if (preset === 'profile') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
-    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.14);
-    dist = (rig.kind === 'procedural' ? headSpan * 2.25 : m.height * 0.4) / zoomFactor;
+    if (mouthPos) {
+      targetX = mouthPos.x;
+      targetY = mouthPos.y + 0.012;
+      targetZ = mouthPos.z - 0.01;
+    } else {
+      targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.14);
+    }
+    dist = (rig.kind === 'procedural' ? headSpan * 1.55 : m.height * 0.34) / zoomFactor;
+  } else if (preset === 'perineal') {
+    if (sockets?.seatContact?.position || hipsPos) {
+      const targetPos = sockets?.seatContact?.position ?? hipsPos!;
+      targetX = targetPos.x;
+      targetY = targetPos.y + 0.015;
+      targetZ = targetPos.z;
+    } else {
+      targetY = m.minY + m.height * 0.43;
+    }
+    dist = (frameHeight * 0.25) / zoomFactor;
+  } else if (preset === 'rear') {
+    if (hipsPos) {
+      targetX = hipsPos.x;
+      targetY = hipsPos.y - 0.06;
+      targetZ = hipsPos.z - 0.04;
+    } else {
+      targetY = m.minY + m.height * 0.5;
+    }
+    dist = (frameHeight * 0.42) / zoomFactor;
+    effectiveYaw = yawRad + Math.PI;
   }
 
   // Optional vertical pan (metres), kept within the body so the camera never drifts off the character.
-  if (panY) targetY = Math.min(m.maxY, Math.max(m.minY + m.height * 0.04, targetY + panY));
-  const target = new THREE.Vector3(0, targetY, 0);
+  if (panY) targetY = Math.min(m.maxY + 0.1, Math.max(m.minY + 0.04, targetY + panY));
+  const target = new THREE.Vector3(targetX, targetY, targetZ);
   const cosP = Math.cos(pitchRad);
-  const camX = Math.sin(yawRad) * cosP * dist;
+  const camX = targetX + Math.sin(effectiveYaw) * cosP * dist;
   const camY = targetY + Math.sin(pitchRad) * dist;
-  const camZ = Math.cos(yawRad) * cosP * dist;
+  const camZ = targetZ + Math.cos(effectiveYaw) * cosP * dist;
   camera.position.set(camX, camY, camZ);
   camera.lookAt(target);
   camera.updateMatrixWorld();

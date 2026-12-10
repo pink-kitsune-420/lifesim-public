@@ -23,6 +23,16 @@ import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-b
 import { createLipPose } from './lip-pose';
 import { rig3DAnimationHooksOf, rig3DAttachmentHooksOf, type Rig3DAnatomicalAnchors, type Rig3DAttachmentInstance } from './mod-hooks';
 import { createOralAnatomyRig, type OralAnimationInput, type OralFrameResult } from './oral-anatomy';
+import {
+  createOrificeRegistry,
+  createParametricOrificeProp,
+  createStandardOrificeController,
+  evaluateOrificeActionWave,
+  type Rig3DOrificeCouplingOutput,
+  type Rig3DOrificeController,
+  type Rig3DOrificeInput,
+  type Rig3DOrificeMetrics,
+} from './orifice-system';
 import { computeInteractionSockets } from './scene-interaction';
 import type {
   FullAnimationInput,
@@ -49,6 +59,7 @@ import {
   createClothingMaterial,
   createEyelashMaterial,
   createFeatheredHairStrandMaterial,
+  createMatchingSkinMaterial,
   createPbrEyeMaterial,
   paintUniversalEyeCanvas,
   createSkinnedOutlineMaterial,
@@ -353,6 +364,25 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   torsoMesh.frustumCulled = false;
   torsoMesh.bind(skeleton);
   root.add(torsoMesh);
+  const torsoPosition = torsoGeo.getAttribute('position') as THREE.BufferAttribute;
+  const torsoBasePos = new Float32Array(torsoPosition.array as Float32Array);
+  const torsoDeformers = new Map<string, (pos: Float32Array, basePos: Float32Array, count: number) => void>();
+  const applyTorsoDeformers = () => {
+    const pos = torsoPosition.array as Float32Array;
+    pos.set(torsoBasePos);
+    for (const deform of torsoDeformers.values()) deform(pos, torsoBasePos, torsoPosition.count);
+    torsoPosition.needsUpdate = true;
+    torsoGeo.computeVertexNormals();
+    torsoGeo.computeBoundingBox();
+    torsoGeo.computeBoundingSphere();
+  };
+  const deformTorsoVertices = (id: string, fn: (pos: Float32Array, basePos: Float32Array, count: number) => void) => {
+    torsoDeformers.set(id, fn);
+    applyTorsoDeformers();
+  };
+  const removeTorsoDeformation = (id: string) => {
+    if (torsoDeformers.delete(id)) applyTorsoDeformers();
+  };
   if (outlineWeight >= 0.7) attachSkinnedOutline('torso_skin', torsoGeo);
 
   const lashGeo = trackGeo(new THREE.BufferGeometry());
@@ -786,6 +816,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const pelvisAntSurf = new THREE.Vector3(0, hipBase.y - 0.072, 0.088 * (ev.scaleXZ ?? 1));
   let minPelvisY = Infinity;
   const pelvisInfSurf = new THREE.Vector3(0, hipBase.y - 0.112, 0.018 * (ev.scaleXZ ?? 1));
+  let bestPosteriorScore = Infinity;
+  const pelvisPostSurf = new THREE.Vector3(0, hipBase.y - 0.084, -0.032 * (ev.scaleXZ ?? 1));
+  let bestPerinealScore = Infinity;
+  const perinealSurf = pelvisInfSurf.clone();
   for (let vi = 0; vi < bpArr.length; vi += 3) {
     const bx = bpArr[vi]!;
     const by = bpArr[vi + 1]!;
@@ -807,6 +841,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         minPelvisY = by;
         pelvisInfSurf.set(0, by, bz);
       }
+      const postScore = Math.abs(by - (hipBase.y - 0.084)) + Math.abs(bz + 0.032) * 0.85;
+      if (by > hipBase.y - 0.135 && by < hipBase.y - 0.062 && bz < -0.016 && bz > -0.058 && postScore < bestPosteriorScore) {
+        bestPosteriorScore = postScore;
+        pelvisPostSurf.set(0, by, bz);
+      }
+      const perinealScore = Math.abs(by - (hipBase.y - 0.125)) + Math.abs(bz - 0.004) * 0.6;
+      if (by > hipBase.y - 0.17 && by < hipBase.y - 0.07 && bz > -0.04 && bz < 0.05 && perinealScore < bestPerinealScore) {
+        bestPerinealScore = perinealScore;
+        perinealSurf.set(0, by, bz);
+      }
     }
   }
   const anatomicalAnchors: Rig3DAnatomicalAnchors = {
@@ -818,11 +862,93 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     pelvisAnterior: pelvisAntSurf,
     pelvisInferior: pelvisInfSurf,
     pelvisNormal: new THREE.Vector3(0, -0.32, 0.94).normalize(),
+    pelvisPosterior: pelvisPostSurf,
+    pelvisPosteriorNormal: new THREE.Vector3(0, -0.45, -0.89).normalize(),
+    perinealBridge: perinealSurf,
     hipsCenter: hipBase.clone(),
     mouthCenter: new THREE.Vector3(0, ev.eyeCenterL.y - 0.056, 0.105),
     lHand: restWorldPositions[8]!.clone(),
     rHand: restWorldPositions[12]!.clone(),
   };
+
+  const orificeRegistry = createOrificeRegistry();
+  let lastOrificeCoupling: Rig3DOrificeCouplingOutput = {};
+  let mouthPropOverrideActive = false;
+  const mouthActionMap: Record<string, OralAnimationInput['action']> = {
+    rest: 'rest',
+    breathe: 'auto',
+    'dilate-hold': 'wide-open',
+    'clench-pulse': 'kiss',
+    'stroke-slow': 'insert-cylinder',
+    'stroke-fast': 'insert-cylinder',
+    'deep-insert': 'insert-cylinder',
+    'wave-ripple': 'auto',
+  };
+  const mouthLocalPos = anatomicalAnchors.mouthCenter.clone().sub(headJoint);
+  const mouthLocalAxis = new THREE.Vector3(0, 0, 1);
+  const mouthLocalUp = new THREE.Vector3(0, 1, 0);
+  const mouthController = createStandardOrificeController(THREE, {
+    definition: {
+      id: 'mouth',
+      label: 'Mouth',
+      category: 'oral',
+      defaultCameraPreset: 'mouth',
+      defaultPoseId: 'idle',
+      biomechanics: {
+        restDiameterMm: 6,
+        maxDiameterMm: 58,
+        canalDepthMm: 120,
+        elasticity: 0.82,
+        restingTone: 0.2,
+        rimDragFactor: 0.35,
+      },
+      couplingProfile: {
+        jawPartScale: 0.2,
+        flushScale: 0.08,
+        breathExertionScale: 0.1,
+      },
+    },
+    initialState: { openPct: 0, clenchPct: 0, wetness: 45, action: 'rest' },
+    parentGroup: headBone,
+    mountBone: headBone,
+    getSocketLocal: () => ({ position: mouthLocalPos, axis: mouthLocalAxis, up: mouthLocalUp }),
+    onEvaluate: (evalState) => {
+      const st = mouthController.getState();
+      const prop = st.prop;
+      const wasActive = mouthPropOverrideActive;
+      mouthPropOverrideActive = evalState.enabled && (prop?.kind ?? 'none') !== 'none';
+      const isControllerEngaged =
+        evalState.enabled && ((st.openPct ?? 0) > 0 || (st.clenchPct ?? 0) > 0 || (st.action ?? 'rest') !== 'rest' || mouthPropOverrideActive);
+      if (!isControllerEngaged) {
+        if (wasActive) {
+          oralRig.setOralState({ action: 'auto', jawOpen: -1, lipPurse: 0, prop: { kind: 'none' } });
+          lastStateSig = '';
+        }
+        return;
+      }
+      oralRig.setOralState({
+        action: mouthActionMap[st.action ?? 'rest'] ?? 'auto',
+        jawOpen: evalState.stretch01,
+        lipPurse: evalState.clench01,
+        wetness: evalState.wetness01,
+        actionSpeed: st.actionSpeed,
+        actionIntensity: st.actionIntensity,
+        prop: {
+          kind: prop?.kind ?? 'none',
+          diameterMm: prop?.diameterMm,
+          aspectRatio: prop?.aspectRatio,
+          lengthMm: prop?.lengthMm,
+          insertionDepthMm: evalState.depthMm,
+          pitchDeg: prop?.pitchDeg,
+          yawDeg: prop?.yawDeg,
+          animateMotion: false,
+          handHeld: false,
+        },
+      });
+      lastStateSig = '';
+    },
+  });
+  orificeRegistry.register(mouthController);
 
   const mountedAttachments: Rig3DAttachmentInstance[] = [];
   for (const hook of rig3DAttachmentHooksOf({ actorAge: pal.age })) {
@@ -840,6 +966,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         hairColorId: pal.hair,
         bodyScaleXZ: ev.scaleXZ ?? 1,
         customAnatomy: pal.customAnatomy,
+        createMatchingSkinMaterial: (options = {}) =>
+          createMatchingSkinMaterial({
+            ramps,
+            render,
+            profile,
+            perfusionUniforms: skinMat.userData.perfusionUniforms,
+            ...options,
+          }),
+        deformTorsoVertices,
+        removeTorsoDeformation,
+        orificeUtils: {
+          createParametricOrificeProp: () => createParametricOrificeProp(THREE),
+          evaluateOrificeActionWave,
+          createStandardOrificeController: (config) => createStandardOrificeController(THREE, config),
+        },
+        registerOrifice: (controller) => orificeRegistry.register(controller),
       });
       if (inst) mountedAttachments.push(inst);
     } catch {
@@ -995,7 +1137,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const isParametric = propActive && !isStraw && !isPopsicle;
     straw.visible = isStraw;
     popsicle.visible = isPopsicle;
-    parametricProp.visible = isParametric;
+    parametricProp.visible = isParametric && !mouthPropOverrideActive;
 
     const hasSealingContact = propActive && (ep.insertionDepthMm > 0 || isStraw || oralRes.popsicleMode === 'suck');
     const rx = hasSealingContact ? ep.diameterMm * 0.0005 : 0;
@@ -1203,18 +1345,27 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       expression: activeExpr,
       oralAction: lastOralRes?.visemeId.toLowerCase() ?? 'auto',
       oralFrame: lastOralRes,
+      pelvisPitchOffset: lastOrificeCoupling.pelvisPitchOffset,
+      pelvisThrustZ: lastOrificeCoupling.pelvisThrustZ,
       speaking: !!pal.speaking,
       propActive: lastPropActive,
       propHandHeld: lastPropHandHeld,
       propDiameterMm: lastPropDiameterMm,
       propHandTargetWorld: lastPropActive ? propHandleTargetWorld : undefined,
       propAxisWorld: lastPropActive ? propAxisWorld : undefined,
-      leftHandIkTargetWorld,
-      rightHandIkTargetWorld,
+      leftHandIkTargetWorld: lastOrificeCoupling.leftHandIkTargetWorld ?? leftHandIkTargetWorld,
+      rightHandIkTargetWorld: lastOrificeCoupling.rightHandIkTargetWorld ?? rightHandIkTargetWorld,
       leftHandIkPose,
       rightHandIkPose,
       lookAtTargetWorld,
     });
+    bodyFrame.breathWave += lastOrificeCoupling.breathExertionBoost ?? 0;
+    bodyFrame.flushBoost = clamp(bodyFrame.flushBoost + (lastOrificeCoupling.flushBoost ?? 0), 0, 1);
+    bodyFrame.eyes.eyeSquint = Math.max(bodyFrame.eyes.eyeSquint, lastOrificeCoupling.reactiveEyeDroop ?? 0);
+    bodyFrame.faceOverrides.browsUp = Math.max(bodyFrame.faceOverrides.browsUp, lastOrificeCoupling.reactiveBrowLift ?? 0);
+    if (lastOralRes && lastOrificeCoupling.jawPartBoost) {
+      lastOralRes.effectiveJawOpen = clamp(lastOralRes.effectiveJawOpen + lastOrificeCoupling.jawPartBoost, 0, 1);
+    }
 
     // Measure live pelvis linear velocity for soft-tissue attachment dynamics
     bones[0]!.getWorldPosition(_wTmpD);
@@ -1301,36 +1452,35 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       perfUniforms.uPulseMod.value = telemetry.circulatory.pulseWave;
     }
 
-    // Run registered external 3D mod attachments & animation hooks
-    if (mountedAttachments.length > 0 || activeModAnimId) {
-      const modCtx = {
-        dtSeconds: stepDt,
-        elapsedSeconds: simTime,
-        telemetry,
-        bonesByName,
-        palette: pal,
-        exertionPct: stateBreathExertion,
-        breathWave: bodyFrame.breathWave,
-        flushStrength: flushLevel,
-        hipsVelocity,
-        customAnatomy: pal.customAnatomy,
-      };
-      for (const att of mountedAttachments) {
-        try {
-          att.update?.(modCtx);
-        } catch {
-          // Isolate external mod runtime errors
-        }
-      }
-      if (activeModAnimId) {
-        const animHook = rig3DAnimationHooksOf({ actorAge: pal.age }).find((h) => h.id === activeModAnimId);
-        try {
-          animHook?.apply?.(modCtx);
-        } catch {
-          // Isolate external mod animation errors
-        }
+    // Run attachments and every registered orifice independently on the same frame context.
+    const modCtx = {
+      dtSeconds: stepDt,
+      elapsedSeconds: simTime,
+      telemetry,
+      bonesByName,
+      palette: pal,
+      exertionPct: stateBreathExertion,
+      breathWave: bodyFrame.breathWave,
+      flushStrength: flushLevel,
+      hipsVelocity,
+      customAnatomy: pal.customAnatomy,
+    };
+    for (const att of mountedAttachments) {
+      try {
+        att.update?.(modCtx);
+      } catch {
+        // Isolate external mod runtime errors
       }
     }
+    if (activeModAnimId) {
+      const animHook = rig3DAnimationHooksOf({ actorAge: pal.age }).find((h) => h.id === activeModAnimId);
+      try {
+        animHook?.apply?.(modCtx);
+      } catch {
+        // Isolate external mod animation errors
+      }
+    }
+    lastOrificeCoupling = orificeRegistry.update(modCtx);
 
     if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
     void _wTmpD;
@@ -1399,6 +1549,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
 
   const setOralState = (state: Partial<OralAnimationInput>) => {
+    if (state.action && state.action !== 'rest' && state.action !== 'auto' && state.action !== 'insert-cylinder') {
+      mouthController.setState({ enabled: false });
+      mouthPropOverrideActive = false;
+    }
     oralRig.setOralState(state);
     lastStateSig = '';
     syncExpressions(0.05, simTime, lastBodyFrame);
@@ -1443,6 +1597,17 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const getOralDebugMetrics = () => oralRig.getDebugMetrics();
   const getAnatomyTelemetry = () => lastTelemetry;
+  const getOrifices = () => orificeRegistry.getDefinitions();
+  const setOrificeState = (id: string, state: Partial<Rig3DOrificeInput>) => orificeRegistry.setState(id, state);
+  const setAllOrifices = (map: Record<string, Partial<Rig3DOrificeInput>>) => orificeRegistry.setAll(map);
+  const resetAllOrifices = () => {
+    orificeRegistry.resetAll();
+    mouthPropOverrideActive = false;
+    oralRig.setOralState({ action: 'auto', jawOpen: -1, lipPurse: 0, prop: { kind: 'none' } });
+    lastStateSig = '';
+  };
+  const getOrificeState = (id: string) => orificeRegistry.getState(id);
+  const getOrificeMetrics = (id?: string) => orificeRegistry.getMetrics(id);
   const getInteractionSockets = () => computeInteractionSockets(bonesByName, anatomicalAnchors, root);
   const setLookAtTarget = (worldPos: THREE.Vector3 | null) => {
     lookAtTargetWorld = worldPos ? worldPos.clone() : null;
@@ -1522,6 +1687,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         // Ignore mod cleanup errors
       }
     }
+    orificeRegistry.dispose();
+    torsoDeformers.clear();
+    applyTorsoDeformers();
     oralRig.dispose();
     for (const g of geometries) g.dispose();
     for (const m of materials) m.dispose();
@@ -1544,6 +1712,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     getInteractionSockets,
     getOralDebugMetrics,
     getAnatomyTelemetry,
+    getOrifices,
+    setOrificeState,
+    setAllOrifices,
+    resetAllOrifices,
+    getOrificeState,
+    getOrificeMetrics,
     update,
     updateVisibility,
     getJointWorldPositions,

@@ -310,6 +310,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       expression: string;
       oralAction: string;
       oralFrame?: OralFrameResult | null;
+      pelvisPitchOffset?: number;
+      pelvisThrustZ?: number;
       speaking: boolean;
       propActive: boolean;
       propHandHeld: boolean;
@@ -535,6 +537,64 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         addLocalEuler('rUpperArm', 0.04, 0, 0.48);
         addLocalEuler('lForearm', -0.22, -0.12, 0);
         addLocalEuler('rForearm', -0.22, 0.12, 0);
+      } else if (loop === 'standing-wide') {
+        const sway = Math.sin(t * 0.55) * 0.018;
+        addLocalEuler('hips', 0.02, sway, 0);
+        addLocalEuler('spine', breathWave * 0.015, -sway * 0.5, 0);
+        addLocalEuler('lThigh', -0.08, 0.04, 0.34);
+        addLocalEuler('rThigh', -0.08, -0.04, -0.34);
+        addLocalEuler('lShin', 0.12, 0, 0);
+        addLocalEuler('rShin', 0.12, 0, 0);
+        addLocalEuler('lFoot', -0.04, 0.12, -0.16);
+        addLocalEuler('rFoot', -0.04, -0.12, 0.16);
+        addLocalEuler('lUpperArm', 0.02, 0, -0.42);
+        addLocalEuler('rUpperArm', 0.02, 0, 0.42);
+      } else if (loop === 'kneeling-spread') {
+        bones[0]!.position.y = restWorldPositions[0]!.y - 0.38;
+        addLocalEuler('hips', 0.12, 0, 0);
+        addLocalEuler('spine', -0.04 + breathWave * 0.015, 0, 0);
+        addLocalEuler('lThigh', -0.42, 0.12, 0.46);
+        addLocalEuler('rThigh', -0.42, -0.12, -0.46);
+        addLocalEuler('lShin', 2.0, 0, 0);
+        addLocalEuler('rShin', 2.0, 0, 0);
+        addLocalEuler('lFoot', 0.42, 0, 0);
+        addLocalEuler('rFoot', 0.42, 0, 0);
+        addLocalEuler('lUpperArm', 0.04, 0, -0.48);
+        addLocalEuler('rUpperArm', 0.04, 0, 0.48);
+      } else if (loop === 'lying-reclined') {
+        isLying = true;
+        bones[0]!.position.y = 0.22;
+        addLocalEuler('hips', -1.18, 0, 0);
+        addLocalEuler('spine', 0.26 + breathWave * 0.014, 0, 0);
+        addLocalEuler('chest', 0.22 - breathWave * 0.02, 0, 0);
+        addLocalEuler('neck', -0.14, 0, 0);
+        addLocalEuler('head', -0.12, Math.sin(t * 0.45) * 0.04, 0);
+        addLocalEuler('lThigh', -0.82, 0.2, 0.42);
+        addLocalEuler('rThigh', -0.82, -0.2, -0.42);
+        addLocalEuler('lShin', 1.32, 0, 0);
+        addLocalEuler('rShin', 1.32, 0, 0);
+        addLocalEuler('lUpperArm', -0.22, 0.08, -0.56);
+        addLocalEuler('rUpperArm', -0.22, -0.08, 0.56);
+        addLocalEuler('lForearm', -0.62, 0, 0);
+        addLocalEuler('rForearm', -0.62, 0, 0);
+      } else if (loop === 'all-fours') {
+        isLying = true;
+        bones[0]!.position.y = 0.56;
+        addLocalEuler('hips', 1.32, 0, 0);
+        addLocalEuler('spine', -0.18 + breathWave * 0.014, 0, 0);
+        addLocalEuler('chest', -0.12 - breathWave * 0.016, 0, 0);
+        addLocalEuler('neck', -0.54, 0, 0);
+        addLocalEuler('head', -0.44, 0, 0);
+        addLocalEuler('lThigh', -1.42, 0.08, 0.22);
+        addLocalEuler('rThigh', -1.42, -0.08, -0.22);
+        addLocalEuler('lShin', 1.48, 0, 0);
+        addLocalEuler('rShin', 1.48, 0, 0);
+        addLocalEuler('lFoot', 0.45, 0, 0);
+        addLocalEuler('rFoot', 0.45, 0, 0);
+        addLocalEuler('lUpperArm', -1.25, 0.06, -0.14);
+        addLocalEuler('rUpperArm', -1.25, -0.06, 0.14);
+        addLocalEuler('lForearm', -0.08, 0, 0);
+        addLocalEuler('rForearm', -0.08, 0, 0);
       } else if (loop === 'leaning') {
         const lean = 0.24 + Math.sin(t * 0.8) * 0.035;
         addLocalEuler('hips', 0.06, 0.08, 0);
@@ -612,7 +672,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     addLocalEuler('head', (oralPitch + chewNod) * 0.65, oralYaw * 0.65, oralRoll * 0.65);
 
     const d = Math.PI / 180;
-    addLocalEuler('hips', (bp.hipsPitch ?? 0) * d, (bp.hipsYaw ?? 0) * d, 0);
+    addLocalEuler('hips', (bp.hipsPitch ?? 0) * d + (ctx.pelvisPitchOffset ?? 0), (bp.hipsYaw ?? 0) * d, 0);
+    bones[0]!.position.z += ctx.pelvisThrustZ ?? 0;
     addLocalEuler('spine', (bp.spinePitch ?? 0) * d, (bp.spineYaw ?? 0) * d, (bp.spineRoll ?? 0) * d);
     addLocalEuler('chest', (bp.chestPitch ?? 0) * d, (bp.chestYaw ?? 0) * d, 0);
     addLocalEuler('neck', (bp.neckPitch ?? 0) * d, (bp.neckYaw ?? 0) * d, 0);

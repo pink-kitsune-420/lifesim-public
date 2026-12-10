@@ -34,6 +34,8 @@
     const num = Number(raw ?? fld.defaultValue ?? fld.min ?? 100);
     if (fld.unit === 'cm') return formatLengthCm(num, unit);
     if (fld.unit === 'pct') return `${Math.round(num)}%`;
+    if (fld.unit === 'deg') return `${Math.round(num)}°`;
+    if (fld.unit === 'mm') return `${Math.round(num)} mm`;
     return String(num);
   }
 </script>
@@ -77,7 +79,11 @@
                 {:else if fld.kind === 'select'}
                   <label class="ext-field">
                     <span class="ext-lbl">{fld.label}</span>
-                    <select value={String(curVal ?? fld.options?.[0]?.id ?? '')} onchange={(e) => setField(ext.id, fld.key, e.currentTarget.value)}>
+                    <select
+                      aria-label={fld.label}
+                      value={String(curVal ?? fld.options?.[0]?.id ?? '')}
+                      onchange={(e) => setField(ext.id, fld.key, e.currentTarget.value)}
+                    >
                       {#each fld.options ?? [] as opt (opt.id)}
                         <option value={opt.id}>{opt.label}</option>
                       {/each}
@@ -92,6 +98,7 @@
                     </span>
                     <input
                       type="range"
+                      aria-label={fld.label}
                       min={fld.min ?? 60}
                       max={fld.max ?? 150}
                       step={fld.step ?? 5}
@@ -105,6 +112,7 @@
                     <span class="ext-lbl">{fld.label}</span>
                     <input
                       type="text"
+                      aria-label={fld.label}
                       maxlength="180"
                       placeholder={fld.placeholder ?? ''}
                       value={String(curVal ?? '')}
@@ -114,7 +122,12 @@
                   </label>
                 {:else}
                   <label class="ext-toggle ext-full">
-                    <input type="checkbox" checked={Boolean(curVal ?? false)} onchange={(e) => setField(ext.id, fld.key, e.currentTarget.checked)} />
+                    <input
+                      type="checkbox"
+                      aria-label={fld.label}
+                      checked={Boolean(curVal ?? false)}
+                      onchange={(e) => setField(ext.id, fld.key, e.currentTarget.checked)}
+                    />
                     <span>
                       <strong>{fld.label}</strong>
                       {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}

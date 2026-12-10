@@ -13,11 +13,17 @@ import {
   buildProceduralAnimeRig,
   clampBoneRotation,
   createAnatomyPhysiologyEngine,
+  createMatchingSkinMaterial,
+  createOrificeRegistry,
+  createParametricOrificeProp,
+  createStandardOrificeController,
   createSceneTimelinePlayer,
   evaluateArterialPulse,
+  evaluateOrificeActionWave,
   evaluateUniversalHuman,
   registerRig3DAnimationHook,
   registerRig3DAttachmentHook,
+  positionCameraForRig,
   resolveHandFingerSpec,
   resolveMakeupConfig,
   resolveStyleProfile,
@@ -30,6 +36,7 @@ import {
   unregisterRig3DAnimationHook,
   unregisterRig3DAttachmentHook,
 } from '../src/lib/rig3d';
+import type { Rig3DAttachmentContext, Rig3DModFrameContext, Rig3DOrificeController, Rig3DOrificeInput } from '../src/lib/rig3d';
 
 describe('Full-Anatomy 41-Bone Rig, Physiology, Visemes, Makeup, Mod Hooks & Scene Interaction', () => {
   it('promotes 20 distal finger bones and 2 toe bones with valid skin weights and preserves 0..18', () => {
@@ -349,6 +356,273 @@ describe('Full-Anatomy 41-Bone Rig, Physiology, Visemes, Makeup, Mod Hooks & Sce
       rig.update(0.05, 0.3);
       const bridge = rig.root.getObjectByName('saliva_bridge');
       expect(bridge?.visible).toBe(true);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('keeps the high-resolution tongue clear of the lower dental arch across licks, sliders, and visemes', () => {
+    const pal = rigPaletteFromVisualSpec({}, { actorId: 'tongue-clearance-test', hydrationPct: 80 });
+    const render = resolveArtStyle('editorial-realism').render;
+    const rig = buildProceduralAnimeRig(pal, render);
+    const expectClearance = () => {
+      const metrics = rig.getOralDebugMetrics?.();
+      expect(metrics?.tongueMinLateralClearanceMm).toBeGreaterThanOrEqual(-0.0001);
+      expect(metrics?.tongueMinIncisalClearanceMm).toBeGreaterThanOrEqual(-0.0001);
+      const pos = (rig.root.getObjectByName('tongue') as THREE.Mesh).geometry.getAttribute('position') as THREE.BufferAttribute;
+      // Verify dorsal tongue surface stays above ventral underside (zero cross-section inversion)
+      for (let r = 0; r < 28; r++) {
+        const dorsalY = pos.getY(r * 22 + 5);
+        const ventralY = pos.getY(r * 22 + 16);
+        expect(dorsalY).toBeGreaterThan(ventralY);
+      }
+    };
+
+    try {
+      const tongue = rig.root.getObjectByName('tongue') as THREE.Mesh;
+      const gums = rig.root.getObjectByName('gums_lower') as THREE.Mesh;
+      expect(tongue.geometry.getAttribute('position').count).toBe(28 * 22 + 2);
+      expect(gums.geometry.getAttribute('position').count).toBe(65 * 10 + 2);
+      expect(gums.geometry.getAttribute('uv')).toBeDefined();
+      expect((gums.material as THREE.MeshPhysicalMaterial).map).toBeDefined();
+
+      let elapsed = 0.1;
+      for (const lickStyle of ['upward-sweep', 'tip-flicks', 'side-swirl', 'lip-lick'] as const) {
+        rig.setOralState?.({ action: 'lick', lickStyle, jawOpen: -1, tongueOut: -1, tongueLift: 0, tongueLateral: 0 });
+        for (let frame = 0; frame < 24; frame++) {
+          elapsed += 0.065;
+          rig.update(0.065, elapsed);
+          expectClearance();
+        }
+      }
+
+      rig.setOralState?.({ action: 'wide-open', jawOpen: 0.9, lipOpen: 0.8 });
+      for (const tongueOut of [0, 0.5, 1]) {
+        for (const tongueLift of [-1, 0, 1]) {
+          for (const tongueLateral of [-1, 0, 1]) {
+            rig.setOralState?.({ tongueOut, tongueLift, tongueLateral });
+            elapsed += 0.1;
+            rig.update(0.1, elapsed);
+            expectClearance();
+          }
+        }
+      }
+
+      const timeline = textToVisemeTimeline('Mamma oh look at the shoe!');
+      rig.setOralState?.({
+        action: 'speaking',
+        speechText: timeline.keyframes.map((key) => key.viseme).join(' '),
+        jawOpen: -1,
+        tongueOut: -1,
+        tongueLift: 0,
+        tongueLateral: 0,
+      });
+      for (let frame = 0; frame < 32; frame++) {
+        elapsed += 0.05;
+        rig.update(0.05, elapsed);
+        expectClearance();
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('shares the exact skin perfusion shader and composes reversible torso deformation passes', () => {
+    const pal = rigPaletteFromVisualSpec({}, { actorId: 'matching-skin-test', age: 28 });
+    const render = resolveArtStyle('editorial-realism').render;
+    const profile = resolveStyleProfile(render);
+    const ramps = buildCharacterRamps({ ...pal, eyeColor: '#4f6d9a' }, 'neutral', render, 0.1);
+    const perfusionUniforms = {
+      uFlushStrength: { value: 0.2 },
+      uFlushColor: { value: new THREE.Color('#d64550') },
+      uPulseMod: { value: 0.3 },
+    };
+    const material = createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms, tintHex: '#b8686e', tintMix: 0.2, clearcoat: 0.4 });
+    const shader: { uniforms: Record<string, unknown>; fragmentShader: string } = {
+      uniforms: {},
+      fragmentShader: '#include <common>\n#include <dithering_fragment>',
+    };
+    material.onBeforeCompile(shader as never, undefined as never);
+    expect(shader.uniforms.uFlushStrength).toBe(perfusionUniforms.uFlushStrength);
+    expect(shader.uniforms.uPulseMod).toBe(perfusionUniforms.uPulseMod);
+    expect(shader.fragmentShader).toContain('uSubsurfaceColor');
+    expect(shader.fragmentShader).toContain('uShadowColor');
+    expect(material.userData.perfusionUniforms).toBe(perfusionUniforms);
+    material.dispose();
+
+    const vcMat = createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms, vertexColors: true });
+    expect(vcMat.color.getHexString()).toBe('ffffff');
+    vcMat.dispose();
+
+    const hookId = 'test.torso.deform';
+    let attachmentCtx: Rig3DAttachmentContext | null = null;
+    registerRig3DAttachmentHook({ id: hookId, mount: (ctx) => void (attachmentCtx = ctx) });
+    const rig = buildProceduralAnimeRig(pal, render);
+    const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+    const position = torso.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const original = Array.from(position.array as Float32Array);
+    try {
+      const ctx = attachmentCtx as Rig3DAttachmentContext | null;
+      expect(ctx).not.toBeNull();
+      expect(ctx!.anchors.pelvisPosterior.z).toBeLessThan(ctx!.anchors.pelvisAnterior.z);
+      expect(Number.isFinite(ctx!.anchors.perinealBridge.y)).toBe(true);
+      ctx!.deformTorsoVertices('pass-a', (pos) => {
+        for (let i = 1; i < pos.length; i += 3) pos[i] = pos[i]! + 0.005;
+      });
+      ctx!.deformTorsoVertices('pass-b', (pos) => {
+        for (let i = 0; i < pos.length; i += 3) pos[i] = pos[i]! + 0.002;
+      });
+      expect(position.getY(0)).toBeCloseTo(original[1]! + 0.005, 6);
+      expect(position.getX(0)).toBeCloseTo(original[0]! + 0.002, 6);
+      ctx!.removeTorsoDeformation('pass-a');
+      expect(position.getY(0)).toBeCloseTo(original[1]!, 6);
+      expect(position.getX(0)).toBeCloseTo(original[0]! + 0.002, 6);
+      ctx!.removeTorsoDeformation('pass-b');
+      expect(Array.from(position.array as Float32Array)).toEqual(original);
+      ctx!.deformTorsoVertices('dispose-check', (pos) => {
+        for (let i = 1; i < pos.length; i += 3) pos[i] = pos[i]! - 0.003;
+      });
+    } finally {
+      rig.dispose();
+      unregisterRig3DAttachmentHook(hookId);
+    }
+    expect(Array.from(position.array as Float32Array)).toEqual(original);
+  });
+
+  it('runs three independent controllers with shared prop physics, dual-hand coupling, and serialization', () => {
+    const makeController = (id: string, hand: 'none' | 'left' | 'right'): Rig3DOrificeController => {
+      let state: Rig3DOrificeInput = { openPct: 0, clenchPct: 0, action: 'rest', prop: { kind: 'none' } };
+      return {
+        definition: {
+          id,
+          label: id,
+          category: id === 'mouth' ? 'oral' : 'custom',
+          biomechanics: { restDiameterMm: 4, maxDiameterMm: 52, canalDepthMm: 120, elasticity: 0.8, restingTone: 0.2, rimDragFactor: 0.4 },
+        },
+        getSocketWorld: () => ({ position: new THREE.Vector3(), axis: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0) }),
+        setState: (next) => {
+          state = { ...state, ...next, prop: { ...state.prop, ...next.prop } };
+        },
+        getState: () => ({ ...state, prop: { ...state.prop } }),
+        getMetrics: () => ({
+          id,
+          diameterMm: state.openPct ?? 0,
+          depthMm: 12,
+          tensionPct: 20,
+          rimDragMm: 0,
+          strokeVelocityMmPerSec: 0,
+          activePropKind: state.prop?.kind ?? 'none',
+        }),
+        update: (frame) => {
+          evaluateOrificeActionWave(state, frame.elapsedSeconds);
+          const target = new THREE.Vector3(0.1, 1, 0.2);
+          return {
+            pelvisPitchOffset: 0.02,
+            leftHandIkTargetWorld: hand === 'left' ? target : null,
+            rightHandIkTargetWorld: hand === 'right' ? target : null,
+          };
+        },
+      };
+    };
+    const registry = createOrificeRegistry();
+    registry.register(makeController('mouth', 'none'));
+    registry.register(makeController('custom-a', 'left'));
+    registry.register(makeController('custom-b', 'right'));
+    registry.setAll({
+      mouth: { openPct: 25 },
+      'custom-a': { openPct: 50, action: 'stroke-slow', prop: { kind: 'dilator', diameterMm: 24 } },
+      'custom-b': { openPct: 75, phaseOffsetDeg: 120, prop: { kind: 'oval', diameterMm: 22 } },
+    });
+    const coupling = registry.update({ dtSeconds: 0.016, elapsedSeconds: 1.25 } as Rig3DModFrameContext);
+    expect(registry.getDefinitions()).toHaveLength(3);
+    expect(registry.getState('mouth')?.openPct).toBe(25);
+    expect(registry.getState('custom-a')?.openPct).toBe(50);
+    expect(registry.getState('custom-b')?.openPct).toBe(75);
+    expect(Object.keys(registry.getMetrics())).toHaveLength(3);
+    expect(coupling.leftHandIkTargetWorld).not.toBeNull();
+    expect(coupling.rightHandIkTargetWorld).not.toBeNull();
+    const saved = registry.serialize();
+    registry.setState('custom-a', { openPct: 5 });
+    registry.deserialize(saved);
+    expect(registry.getState('custom-a')?.openPct).toBe(50);
+
+    const prop = createParametricOrificeProp(THREE);
+    const socket = { position: new THREE.Vector3(), axis: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0) };
+    prop.update({ kind: 'dilator', diameterMm: 24, insertionDepthMm: 20, handHeld: 'left' }, socket, 0, 0.1);
+    const moved = prop.update({ kind: 'dilator', diameterMm: 24, insertionDepthMm: 30, handHeld: 'left' }, socket, 0, 0.1);
+    expect(moved.rimVelocityMmS).toBeCloseTo(100, 5);
+    expect(moved.tipDepthMm).toBe(30);
+    expect(moved.gripLocalPos.length()).toBeGreaterThan(0);
+    for (const kind of ['cylinder', 'oval', 'anatomical-probe'] as const) {
+      const result = prop.update({ kind, diameterMm: 22, insertionDepthMm: 18 }, socket, 0.004, 1 / 60);
+      expect(Number.isFinite(result.activeContactDiameterMm)).toBe(true);
+      expect(prop.group.visible).toBe(true);
+    }
+    prop.update({ kind: 'none' }, socket);
+    expect(prop.group.visible).toBe(false);
+    prop.dispose();
+    registry.dispose();
+
+    const stdRegistry = createOrificeRegistry();
+    const mountBone = new THREE.Bone();
+    const parentGroup = new THREE.Group();
+    const stdCtrl = createStandardOrificeController(THREE, {
+      definition: {
+        id: 'std-test',
+        label: 'Standard',
+        category: 'custom',
+        biomechanics: { restDiameterMm: 0, maxDiameterMm: 50, canalDepthMm: 120, elasticity: 0.9, restingTone: 0.25, rimDragFactor: 0.4 },
+      },
+      initialState: {
+        openPct: 30,
+        clenchPct: 10,
+        action: 'clench-pulse',
+        prop: { kind: 'dilator', diameterMm: 22, insertionDepthMm: 40, animateMotion: true },
+      },
+      parentGroup,
+      mountBone,
+      getSocketLocal: () => ({ position: new THREE.Vector3(), axis: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0) }),
+    });
+    stdRegistry.register(stdCtrl);
+    stdCtrl.update({ elapsedSeconds: 0.6, dtSeconds: 1 / 60 } as Rig3DModFrameContext);
+    // Input clenchPct must remain immutable after wave evaluation.
+    expect(stdCtrl.getState().clenchPct).toBe(10);
+    expect(stdCtrl.getMetrics().depthMm).toBeGreaterThan(0);
+    stdCtrl.setState({ enabled: false });
+    stdCtrl.update({ elapsedSeconds: 0.8, dtSeconds: 1 / 60 } as Rig3DModFrameContext);
+    expect(stdCtrl.getMetrics().diameterMm).toBe(0);
+    stdRegistry.resetAll();
+    expect(stdCtrl.getState().enabled).toBe(true);
+    expect(stdCtrl.getState().prop?.kind).toBe('none');
+    stdRegistry.dispose();
+  });
+
+  it('supports inspection poses and close-up rear camera presets with finite transforms', () => {
+    const pal = rigPaletteFromVisualSpec({}, { actorId: 'inspection-pose-test' });
+    const render = resolveArtStyle('semi-realistic-anime').render;
+    const rig = buildProceduralAnimeRig(pal, render);
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 100);
+    try {
+      for (const bodyLoop of ['standing-wide', 'kneeling-spread', 'lying-reclined', 'all-fours'] as const) {
+        rig.setAnimationState?.({ bodyLoop });
+        rig.update(0.05, 0.5);
+        expect(Number.isFinite(rig.root.position.y)).toBe(true);
+        expect(rig.getBoundingMetrics().height).toBeGreaterThan(0.2);
+      }
+      for (const preset of ['perineal', 'rear'] as const) {
+        positionCameraForRig(camera, rig, preset, 0.2, 0.08, 1);
+        expect(Number.isFinite(camera.position.length())).toBe(true);
+        expect(camera.position.length()).toBeGreaterThan(0.1);
+      }
+      rig.setAnimationState?.({ bodyLoop: 'all-fours' });
+      rig.update(0.05, 0.5);
+      const allFoursHipRotX = rig.root.getObjectByName('hips')?.rotation.x ?? 0;
+      expect(allFoursHipRotX).toBeGreaterThan(0.5);
+      positionCameraForRig(camera, rig, 'rear', 0, 0.08, 1);
+      expect(camera.position.z).toBeLessThan(0);
+      const rearZeroX = camera.position.x;
+      positionCameraForRig(camera, rig, 'rear', 0.4, 0.08, 1);
+      expect(Math.abs(camera.position.x - rearZeroX)).toBeGreaterThan(0.05);
     } finally {
       rig.dispose();
     }

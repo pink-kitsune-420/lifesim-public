@@ -479,8 +479,8 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
         const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
         const idx = mesh.geometry.getIndex()!;
         expect(countBoundaryEdges(idx)).toBe(0);
-        const vertsPerCrown = 52;
-        const trisPerCrown = 100;
+        const vertsPerCrown = 114;
+        const trisPerCrown = 224;
         const crowns = Math.floor(idx.count / 3 / trisPerCrown);
         let ok = 0;
         let total = 0;
@@ -516,17 +516,19 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       const tgPos = tongue.geometry.getAttribute('position') as THREE.BufferAttribute;
       const tgIdx = tongue.geometry.getIndex()!;
       expect(countBoundaryEdges(tgIdx)).toBe(0);
-      const tgSideTris = 15 * 24 * 2;
+      const tgRings = 28;
+      const tgRadial = 22;
+      const tgSideTris = (tgRings - 1) * tgRadial * 2;
       let tgOk = 0;
       const ringMid = (r: number) => {
         const v = new THREE.Vector3();
-        for (let s = 0; s < 24; s++) {
-          const vi = r * 24 + s;
+        for (let s = 0; s < tgRadial; s++) {
+          const vi = r * tgRadial + s;
           v.x += tgPos.getX(vi);
           v.y += tgPos.getY(vi);
           v.z += tgPos.getZ(vi);
         }
-        return v.divideScalar(24);
+        return v.divideScalar(tgRadial);
       };
       for (let t = 0; t < tgIdx.count / 3; t++) {
         a.fromBufferAttribute(tgPos, tgIdx.getX(t * 3));
@@ -534,7 +536,7 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
         c.fromBufferAttribute(tgPos, tgIdx.getX(t * 3 + 2));
         n.crossVectors(b.clone().sub(a), c.clone().sub(a));
         if (t < tgSideTris) {
-          const r = Math.floor(t / 48);
+          const r = Math.floor(t / (tgRadial * 2));
           const axisPt = ringMid(r).lerp(ringMid(r + 1), 0.5);
           tc.copy(a)
             .add(b)
@@ -542,7 +544,7 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
             .multiplyScalar(1 / 3)
             .sub(axisPt);
           if (n.dot(tc) > 0) tgOk++;
-        } else if (t < tgSideTris + 24) {
+        } else if (t < tgSideTris + tgRadial) {
           if (n.z < 0) tgOk++;
         } else if (n.z > 0) {
           tgOk++;

@@ -13,6 +13,7 @@ export * from './lip-pose';
 export * from './viseme-engine';
 export * from './anatomy-physiology';
 export * from './mod-hooks';
+export * from './orifice-system';
 export * from './body-animation';
 export * from './scene-interaction';
 export * from './procedural-anime-rig';

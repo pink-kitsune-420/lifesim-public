@@ -2,6 +2,14 @@ import type * as THREE from 'three';
 import { isAdultHooksAllowed, type RigPalette } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
+import type {
+  Rig3DOrificeController,
+  Rig3DOrificeInput,
+  Rig3DOrificeProp,
+  Rig3DOrificeActionWave,
+  StandardOrificeControllerConfig,
+} from './orifice-system';
+import type { MatchingSkinMaterialOptions } from './universal-human-material';
 
 export interface Rig3DModFrameContext {
   dtSeconds: number;
@@ -30,6 +38,9 @@ export interface Rig3DAnatomicalAnchors {
   pelvisAnterior: THREE.Vector3;
   pelvisInferior: THREE.Vector3;
   pelvisNormal: THREE.Vector3;
+  pelvisPosterior: THREE.Vector3;
+  pelvisPosteriorNormal: THREE.Vector3;
+  perinealBridge: THREE.Vector3;
   hipsCenter: THREE.Vector3;
   mouthCenter: THREE.Vector3;
   lHand: THREE.Vector3;
@@ -49,6 +60,17 @@ export interface Rig3DAttachmentContext {
   hairColorId?: string;
   bodyScaleXZ: number;
   customAnatomy?: Record<string, string | boolean | number>;
+  createMatchingSkinMaterial: (
+    opts?: Partial<Omit<MatchingSkinMaterialOptions, 'ramps' | 'render' | 'profile' | 'perfusionUniforms'>>,
+  ) => THREE.MeshPhysicalMaterial;
+  deformTorsoVertices: (id: string, fn: (pos: Float32Array, basePos: Float32Array, count: number) => void) => void;
+  removeTorsoDeformation: (id: string) => void;
+  orificeUtils: {
+    createParametricOrificeProp: () => Rig3DOrificeProp;
+    evaluateOrificeActionWave: (input: Rig3DOrificeInput, timeSec: number) => Rig3DOrificeActionWave;
+    createStandardOrificeController: (config: StandardOrificeControllerConfig) => Rig3DOrificeController;
+  };
+  registerOrifice: (controller: Rig3DOrificeController) => () => void;
 }
 
 export interface Rig3DAttachmentHook {

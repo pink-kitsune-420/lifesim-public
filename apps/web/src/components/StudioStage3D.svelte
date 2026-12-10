@@ -264,7 +264,8 @@
     const cw = Math.max(240, Math.round(rect?.width ?? 360));
     const ch = Math.max(220, Math.round(rect?.height ?? 340));
     const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
-    const desiredNear = cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'lower' || zoom > 1.7 ? 0.012 : 0.04;
+    const desiredNear =
+      cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'lower' || cameraMode === 'perineal' || zoom > 1.7 ? 0.012 : 0.04;
     if (
       canvasEl &&
       (renderer.getPixelRatio() !== pixelRatio ||
@@ -489,16 +490,23 @@
     panY = 0;
   }
 
-  // Re-centre the vertical pan whenever the framing preset changes (Full / Upper / Portrait...)
-  $effect(() => {
-    yawDeg = initialYawDeg;
-    pitchDeg = initialPitchDeg;
-    panY = 0;
-  });
+  // Re-centre orbit and vertical pan whenever the framing preset or initial orbit changes.
   $effect(() => {
     if (cameraMode === 'profile') {
-      yawDeg = 72;
-      pitchDeg = 4;
+      yawDeg = 76;
+      pitchDeg = 2;
+    } else if (cameraMode === 'rear') {
+      yawDeg = 0;
+      pitchDeg = -6;
+    } else if (cameraMode === 'perineal') {
+      yawDeg = 0;
+      pitchDeg = -20;
+    } else if (cameraMode === 'lower') {
+      yawDeg = initialYawDeg;
+      pitchDeg = -4;
+    } else {
+      yawDeg = initialYawDeg;
+      pitchDeg = initialPitchDeg;
     }
     panY = 0;
   });
@@ -513,7 +521,7 @@
           ? 0.28
           : cameraMode === 'bust'
             ? 0.55
-            : cameraMode === 'lower'
+            : cameraMode === 'lower' || cameraMode === 'perineal' || cameraMode === 'rear'
               ? 0.72
               : cameraMode === 'full'
                 ? 2.1
@@ -719,7 +727,9 @@
         ? 'bust'
         : cameraMode === 'hands'
           ? 'upper'
-          : cameraMode}
+          : cameraMode === 'perineal' || cameraMode === 'rear'
+            ? 'lower'
+            : cameraMode}
       accent="var(--warn)"
       theater={true}
       {playerLabel}

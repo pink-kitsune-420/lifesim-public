@@ -11,6 +11,88 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * clamp(t, 0, 1);
 }
 
+export interface SkinPerfusionUniforms {
+  uFlushStrength: { value: number };
+  uFlushColor: { value: THREE.Color };
+  uPulseMod: { value: number };
+}
+
+function attachUniversalSkinShader(
+  mat: THREE.MeshStandardMaterial,
+  ramps: CharacterRamps,
+  render: ArtStyleRender,
+  profile: RigStyleProfile,
+  perfusionUniforms: SkinPerfusionUniforms,
+): void {
+  const lighting = resolveStudioLighting(render);
+  const subColor = new THREE.Color(ramps.skin.subsurface);
+  const shadowColor = new THREE.Color(ramps.skin.shadowCore);
+  const rimColor = new THREE.Color(lighting.rimColor);
+  const sssStrength = lerp(0.32, 0.14, profile.celMix);
+  const celMix = profile.celMix;
+  const painterly = profile.painterlyStrength;
+  const rimStrength = clamp(render.rimLight * 0.24, 0.05, 0.34);
+  mat.userData.perfusionUniforms = perfusionUniforms;
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSubsurfaceColor = { value: subColor };
+    shader.uniforms.uShadowColor = { value: shadowColor };
+    shader.uniforms.uRimColor = { value: rimColor };
+    shader.uniforms.uSssStrength = { value: sssStrength };
+    shader.uniforms.uCelMix = { value: celMix };
+    shader.uniforms.uPainterly = { value: painterly };
+    shader.uniforms.uRimStrength = { value: rimStrength };
+    shader.uniforms.uFlushStrength = perfusionUniforms.uFlushStrength;
+    shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
+    shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uSubsurfaceColor;
+        uniform vec3 uShadowColor;
+        uniform vec3 uRimColor;
+        uniform float uSssStrength;
+        uniform float uCelMix;
+        uniform float uPainterly;
+        uniform float uRimStrength;
+        uniform float uFlushStrength;
+        uniform vec3 uFlushColor;
+        uniform float uPulseMod;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 nView = normalize(vNormal);
+        vec3 vDir = normalize(vViewPosition);
+        float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
+        float wrapRim = pow(1.0 - ndv, 2.2);
+        float perfBoost = 1.0 + uFlushStrength * 0.65 + uPulseMod * 0.12;
+        gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.34 * perfBoost);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.24, clamp(uFlushStrength * (0.28 + 0.36 * wrapRim) + uPulseMod * 0.04, 0.0, 0.42));
+        float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+        if (uPainterly > 0.05) {
+          float shadowMask = 1.0 - smoothstep(0.18, 0.54, lum);
+          vec3 gouacheWarm = mix(gl_FragColor.rgb, uSubsurfaceColor * 1.18, 0.32 * shadowMask);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, gouacheWarm, uPainterly);
+        }
+        if (uCelMix > 0.02) {
+          float sharpness = mix(0.14, 0.025, uCelMix);
+          float celStep = smoothstep(0.28 - sharpness, 0.28 + sharpness, lum);
+          vec3 coolShadow = mix(gl_FragColor.rgb * 0.74, uShadowColor * 1.05, 0.42);
+          vec3 litBand = gl_FragColor.rgb * mix(0.98, 1.02, uCelMix);
+          vec3 celCol = mix(coolShadow, litBand, celStep);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, uCelMix * 0.86);
+        }
+        float rimBand = smoothstep(mix(0.62, 0.48, uCelMix), 0.94, 1.0 - ndv);
+        gl_FragColor.rgb += uRimColor * (rimBand * uRimStrength);
+        #include <dithering_fragment>`,
+      );
+  };
+  mat.customProgramCacheKey = () => `universal-skin-v3-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+}
+
 function makeProceduralTexture(
   w: number,
   h: number,
@@ -75,84 +157,62 @@ export function createUniversalSkinMaterial(
     side: THREE.FrontSide,
   });
 
-  const subColor = new THREE.Color(ramps.skin.subsurface);
-  const shadowColor = new THREE.Color(ramps.skin.shadowCore);
-  const rimColor = new THREE.Color(lighting.rimColor);
-  const sssStrength = lerp(0.32, 0.14, profile.celMix);
-  const celMix = profile.celMix;
-  const painterly = profile.painterlyStrength;
-  const rimStrength = clamp(render.rimLight * 0.24, 0.05, 0.34);
-  const perfusionUniforms = {
+  attachUniversalSkinShader(mat, ramps, render, profile, {
     uFlushStrength: { value: 0.15 },
     uFlushColor: { value: new THREE.Color('#d64550') },
     uPulseMod: { value: 0.35 },
-  };
-  mat.userData.perfusionUniforms = perfusionUniforms;
+  });
+  return mat;
+}
 
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uSubsurfaceColor = { value: subColor };
-    shader.uniforms.uShadowColor = { value: shadowColor };
-    shader.uniforms.uRimColor = { value: rimColor };
-    shader.uniforms.uSssStrength = { value: sssStrength };
-    shader.uniforms.uCelMix = { value: celMix };
-    shader.uniforms.uPainterly = { value: painterly };
-    shader.uniforms.uRimStrength = { value: rimStrength };
-    shader.uniforms.uFlushStrength = perfusionUniforms.uFlushStrength;
-    shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
-    shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
+export interface MatchingSkinMaterialOptions {
+  ramps: CharacterRamps;
+  render: ArtStyleRender;
+  profile: RigStyleProfile;
+  perfusionUniforms?: SkinPerfusionUniforms;
+  baseColorOverride?: string;
+  tintHex?: string;
+  tintMix?: number;
+  roughness?: number;
+  clearcoat?: number;
+  side?: THREE.Side;
+  vertexColors?: boolean;
+  featherAlpha?: number;
+}
 
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform vec3 uSubsurfaceColor;
-        uniform vec3 uShadowColor;
-        uniform vec3 uRimColor;
-        uniform float uSssStrength;
-        uniform float uCelMix;
-        uniform float uPainterly;
-        uniform float uRimStrength;
-        uniform float uFlushStrength;
-        uniform vec3 uFlushColor;
-        uniform float uPulseMod;`,
-      )
-      .replace(
-        '#include <dithering_fragment>',
-        `
-        vec3 nView = normalize(vNormal);
-        vec3 vDir = normalize(vViewPosition);
-        float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
-        // Warm subsurface & capillary blood perfusion bounce along terminator & silhouette
-        float wrapRim = pow(1.0 - ndv, 2.2);
-        float perfBoost = 1.0 + uFlushStrength * 0.65 + uPulseMod * 0.12;
-        gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.34 * perfBoost);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.24, clamp(uFlushStrength * (0.28 + 0.36 * wrapRim) + uPulseMod * 0.04, 0.0, 0.42));
-
-        // Bold theme divergence across presets:
-        float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-        if (uPainterly > 0.05) {
-          // Warm gouache bounce in mid-shadows + subtle painterly color temperature split
-          float shadowMask = 1.0 - smoothstep(0.18, 0.54, lum);
-          vec3 gouacheWarm = mix(gl_FragColor.rgb, uSubsurfaceColor * 1.18, 0.32 * shadowMask);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, gouacheWarm, uPainterly);
-        }
-        if (uCelMix > 0.02) {
-          // Crisp two-tone cel ramp for anime/cel vs softer 2.5D illustrated blend
-          float sharpness = mix(0.14, 0.025, uCelMix);
-          float celStep = smoothstep(0.28 - sharpness, 0.28 + sharpness, lum);
-          vec3 coolShadow = mix(gl_FragColor.rgb * 0.74, uShadowColor * 1.05, 0.42);
-          vec3 litBand = gl_FragColor.rgb * mix(0.98, 1.02, uCelMix);
-          vec3 celCol = mix(coolShadow, litBand, celStep);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, uCelMix * 0.86);
-        }
-
-        // Crisp rim accent
-        float rimBand = smoothstep(mix(0.62, 0.48, uCelMix), 0.94, 1.0 - ndv);
-        gl_FragColor.rgb += uRimColor * (rimBand * uRimStrength);
-        #include <dithering_fragment>`,
-      );
-  };
-  mat.customProgramCacheKey = () => `universal-skin-v3-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+export function createMatchingSkinMaterial(opts: MatchingSkinMaterialOptions): THREE.MeshPhysicalMaterial {
+  const lighting = resolveStudioLighting(opts.render);
+  const useVertexColors = opts.vertexColors ?? false;
+  const tintMix = clamp(opts.tintMix ?? 0, 0, 1);
+  // Avoid Three.js multiplying material.color * vertexColor when vertex colors encode direct skin hues.
+  const baseHex = opts.baseColorOverride ?? (useVertexColors && opts.tintMix === undefined ? '#ffffff' : opts.ramps.skin.base);
+  const color = new THREE.Color(baseHex);
+  if (opts.tintHex && tintMix > 0) color.lerp(new THREE.Color(opts.tintHex), tintMix);
+  const featherAlpha = clamp(opts.featherAlpha ?? 1, 0, 1);
+  const mat = new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: opts.roughness ?? 0.6,
+    metalness: 0,
+    clearcoat: opts.clearcoat ?? 0,
+    clearcoatRoughness: 0.32,
+    envMapIntensity: lighting.envIntensity,
+    side: opts.side ?? THREE.FrontSide,
+    vertexColors: useVertexColors,
+    transparent: featherAlpha < 1,
+    opacity: featherAlpha,
+    depthWrite: featherAlpha >= 0.98,
+  });
+  attachUniversalSkinShader(
+    mat,
+    opts.ramps,
+    opts.render,
+    opts.profile,
+    opts.perfusionUniforms ?? {
+      uFlushStrength: { value: 0.15 },
+      uFlushColor: { value: new THREE.Color('#d64550') },
+      uPulseMod: { value: 0.35 },
+    },
+  );
   return mat;
 }
 
