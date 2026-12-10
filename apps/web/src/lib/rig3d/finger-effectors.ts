@@ -8,6 +8,7 @@ import type { Rig3DPortBinding } from './body-ports';
 import { FINGER_CAPSULE_RADIUS_MM } from './object-profiles';
 import type { Rig3DPortContact } from './contact-solver';
 import type { HandPoseId } from './rig3d-types';
+import type { Rig3DSkinContact } from './skin-contacts';
 
 export type Rig3DHandSource = 'self-left' | 'self-right' | 'examiner-1' | 'examiner-2';
 export type Rig3DFingerSpreadPreset = 'together' | 'scissor' | 'V-spread' | 'ring' | 'hook-pull';
@@ -175,6 +176,46 @@ export interface FingerEffectorSystemOptions {
   /** Root of the rig, for world/model conversion of self-hand targets. */
   root: THREE.Object3D;
   allowAdult?: boolean;
+  /**
+   * Skin contacts (T-2520): fingers resting outside the opening (depth < 0, and the thumb) press the skin there.
+   * Called every update with this hand's contacts in torso model space; an empty list when the hand leaves.
+   */
+  setSkinContacts?: (source: Rig3DHandSource, contacts: Rig3DSkinContact[]) => void;
+}
+
+/** Skin presses for the fingers of a layout that rest beside the opening, in the port's model frame. */
+export function fingerSkinContactsFor(
+  spec: Rig3DFingerEffectorSpec,
+  layout: readonly Rig3DFingerLayout[],
+  socket: { position: THREE.Vector3; axis: THREE.Vector3; up: THREE.Vector3 },
+  rimRadiusMm: number,
+): Rig3DSkinContact[] {
+  const rf = Math.max(2, spec.fingerRadiusMm ?? FINGER_CAPSULE_RADIUS_MM);
+  const out = socket.axis.clone().normalize();
+  const up = socket.up.clone().addScaledVector(out, -socket.up.dot(out)).normalize();
+  const right = new THREE.Vector3().crossVectors(up, out).normalize();
+  const contacts: Rig3DSkinContact[] = [];
+  for (const f of layout) {
+    if (f.depthMm >= 0) continue;
+    const r = f.finger === 'thumb' ? rf * 1.1 : rf;
+    // Pads sit at the layout's polar radius, never inside the rim.
+    const rho = Math.max(rimRadiusMm + r, f.hook ? f.pullMm * 1.2 : f.pullMm);
+    const dir = right.clone().multiplyScalar(Math.cos(f.angle)).addScaledVector(up, Math.sin(f.angle));
+    const point = socket.position.clone().addScaledVector(dir, rho * 0.001);
+    contacts.push({
+      id: f.finger,
+      mode: 'press',
+      worldPoint: point,
+      normal: out.clone(),
+      radiusMm: r,
+      depthMm: clamp(r * 0.35 + Math.min(4, -f.depthMm * 0.1), 1, 8),
+      // A spreading hand drags the skin outward with it.
+      pullVector: f.pullMm > 0 ? dir.clone().multiplyScalar(Math.min(12, f.pullMm * 0.35)) : undefined,
+      space: 'model',
+      adultOnly: spec.adultOnly,
+    });
+  }
+  return contacts;
 }
 
 export interface FingerEffectorSystem {
@@ -276,6 +317,7 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
   const clearPort = (source: Rig3DHandSource) => {
     const id = touchedPorts.get(source);
     if (id) opts.getPort(id)?.setContacts([], `fingers:${source}`);
+    if (id) opts.setSkinContacts?.(source, []);
     touchedPorts.delete(source);
   };
 
@@ -431,6 +473,10 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
           adultOnly: spec.adultOnly,
         }));
         port.setContacts(contacts, `fingers:${source}`);
+        if (opts.setSkinContacts) {
+          const rimR = Math.max(1, Math.sqrt(port.getMetrics().apertureMm.w * port.getMetrics().apertureMm.h) / 2);
+          opts.setSkinContacts(source, fingerSkinContactsFor(spec, layout, port.socketLocal(), rimR));
+        }
         touchedPorts.set(source, spec.portId);
         statuses.set(source, {
           source,

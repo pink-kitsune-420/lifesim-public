@@ -20,6 +20,8 @@ export * from './object-profiles';
 export * from './body-ports';
 export * from './finger-effectors';
 export * from './port-scenes';
+export * from './soft-tissue';
+export * from './skin-contacts';
 export * from './anatomy-detail';
 export * from './body-animation';
 export * from './animation-catalog';

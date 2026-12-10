@@ -39,6 +39,10 @@
     type Rig3DOrificeDefinition,
     type Rig3DOrificeInput,
     type Rig3DOrificeMetrics,
+    type Rig3DSkinContactMode,
+    type Rig3DSoftRegionGroup,
+    type Rig3DSoftTissueSettings,
+    defaultSoftTissueSettings,
     type RigDebugOverlayOptions,
     type RigPlaybackOptions,
     type SceneAnimationTrack,
@@ -136,6 +140,57 @@
   let debugStatus = $state('Capture a snapshot to inspect, share, or restore the current lab state.');
   let labRig: Rig3DInstance | null = null;
   let lastAppliedRig: Rig3DInstance | null = null;
+  // T-2520: soft tissue (per-region jiggle and firmness, secondary motion) and skin contact tryouts.
+  let softTissue = $state<Rig3DSoftTissueSettings>(defaultSoftTissueSettings());
+  let skinContactStatus = $state('');
+  const softRegions: { id: Rig3DSoftRegionGroup; label: string }[] = [
+    { id: 'chest', label: 'Chest' },
+    { id: 'glutes', label: 'Glutes' },
+    { id: 'belly', label: 'Belly' },
+    { id: 'thighs', label: 'Thighs' },
+  ];
+  const skinTryouts: { id: string; label: string; site: string; mode: Rig3DSkinContactMode; radiusMm: number; pull?: number }[] = [
+    { id: 'press-belly', label: 'Press belly', site: 'belly', mode: 'press', radiusMm: 16 },
+    { id: 'press-chest', label: 'Press chest', site: 'chestL', mode: 'press', radiusMm: 16 },
+    { id: 'press-glute', label: 'Press glute', site: 'gluteR', mode: 'press', radiusMm: 16 },
+    { id: 'press-thigh', label: 'Press thigh', site: 'innerThighL', mode: 'press', radiusMm: 14 },
+    { id: 'grab-glute', label: 'Grab glute', site: 'gluteL', mode: 'grab', radiusMm: 45 },
+    { id: 'pinch-belly', label: 'Pinch belly', site: 'belly', mode: 'pinch', radiusMm: 24 },
+    { id: 'pull-belly', label: 'Pull belly', site: 'belly', mode: 'pull', radiusMm: 18, pull: 12 },
+  ];
+  function setSoftTissue(next: Rig3DSoftTissueSettings) {
+    softTissue = next;
+    labRig?.setSoftTissueSettings?.(next);
+  }
+  function tryoutSkinContact(t: (typeof skinTryouts)[number]) {
+    const rig = labRig;
+    if (!rig?.resolveSkinSite || !rig.addSkinContact) {
+      skinContactStatus = 'This character has no skin contacts.';
+      return;
+    }
+    const site = rig.resolveSkinSite(t.site);
+    if (!site) {
+      skinContactStatus = `No ${t.site} site on this character.`;
+      return;
+    }
+    const ok = rig.addSkinContact({
+      id: `lab:${t.id}`,
+      mode: t.mode,
+      worldPoint: site.modelPoint,
+      normal: site.modelNormal,
+      radiusMm: t.radiusMm,
+      depthMm: t.mode === 'pull' ? 0 : 7,
+      // Sideways across the site (n × up).
+      pullVector: t.pull ? site.modelNormal.clone().set(-site.modelNormal.z, 0, site.modelNormal.x).normalize().multiplyScalar(t.pull) : undefined,
+      space: 'model',
+      source: 'lab',
+    });
+    skinContactStatus = ok ? `${t.label}: on.` : `${t.label}: refused for this character or turned off in Anatomy detail.`;
+  }
+  function clearSkinTryouts() {
+    labRig?.clearSkinContacts?.('lab');
+    skinContactStatus = 'Contacts released.';
+  }
   let lastOrificeRefreshMs = 0;
   let orificeSignature = '';
   const touchedOrificeIds = new Set<string>();
@@ -599,6 +654,7 @@
     labRig = rig;
     if (rig !== lastAppliedRig) {
       lastAppliedRig = rig;
+      rig.setSoftTissueSettings?.(softTissue);
       for (const id of touchedOrificeIds) {
         const input = orificeInputs[id];
         if (input) rig.setOrificeState?.(id, input);
@@ -1029,6 +1085,56 @@
                 {/each}
               </div>
               <button type="button" class="pill-btn" onclick={() => (animState = { ...animState, bodyParts: {} })}> Reset Joint Offsets </button>
+            </details>
+
+            <details class="soft-tissue-lab" data-testid="soft-tissue-lab">
+              <summary>Soft tissue &amp; skin contacts</summary>
+              <label class="inline-check">
+                <input
+                  type="checkbox"
+                  aria-label="Secondary motion"
+                  checked={softTissue.secondaryMotion}
+                  onchange={(e) => setSoftTissue({ ...softTissue, secondaryMotion: e.currentTarget.checked })}
+                />
+                <span>Secondary motion (off when Display motion is reduced)</span>
+              </label>
+              <div class="two-col">
+                {#each softRegions as region (region.id)}
+                  <label>
+                    <span>{region.label} jiggle <output>{softTissue.jigglePct[region.id]}%</output></span>
+                    <input
+                      type="range"
+                      aria-label={`${region.label} jiggle`}
+                      min="0"
+                      max="150"
+                      value={softTissue.jigglePct[region.id]}
+                      oninput={(e) =>
+                        setSoftTissue({ ...softTissue, jigglePct: { ...softTissue.jigglePct, [region.id]: e.currentTarget.valueAsNumber } })}
+                    />
+                  </label>
+                  <label>
+                    <span>{region.label} firmness <output>{softTissue.firmness[region.id].toFixed(2)}×</output></span>
+                    <input
+                      type="range"
+                      aria-label={`${region.label} firmness`}
+                      min="25"
+                      max="400"
+                      value={Math.round(softTissue.firmness[region.id] * 100)}
+                      oninput={(e) =>
+                        setSoftTissue({ ...softTissue, firmness: { ...softTissue.firmness, [region.id]: e.currentTarget.valueAsNumber / 100 } })}
+                    />
+                  </label>
+                {/each}
+              </div>
+              <button type="button" class="pill-btn" onclick={() => setSoftTissue(defaultSoftTissueSettings())}>Natural</button>
+              <h3>Skin contacts</h3>
+              <div class="btn-strip" role="group" aria-label="Skin contacts">
+                {#each skinTryouts as t (t.id)}
+                  <button type="button" class="pill-btn" onclick={() => tryoutSkinContact(t)}>{t.label}</button>
+                {/each}
+                <button type="button" class="pill-btn" onclick={clearSkinTryouts}>Release all</button>
+              </div>
+              {#if skinContactStatus}<p class="hint" role="status">{skinContactStatus}</p>{/if}
             </details>
           </div>
         {:else if activeTab === 'hands'}
@@ -2177,5 +2283,10 @@
     .speed-control > span {
       display: none;
     }
+  }
+  .soft-tissue-lab .hint {
+    margin: 0.35rem 0 0;
+    font-size: 0.85em;
+    opacity: 0.85;
   }
 </style>

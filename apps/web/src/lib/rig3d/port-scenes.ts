@@ -8,6 +8,8 @@ import { RIG3D_FINGER_SPREAD_PRESETS, RIG3D_HAND_SOURCES, type Rig3DFingerEffect
 import { getRig3DObjectProfile, normalizeObjectShapeSpec, registerRig3DObjectProfile, type Rig3DObjectShapeSpec } from './object-profiles';
 import { resolveOrificeContacts, type Rig3DContactMotion, type Rig3DOrificeAction, type Rig3DOrificeContactInput } from './orifice-system';
 import type { Rig3DInstance } from './rig3d-types';
+import { RIG3D_SKIN_CONTACT_MODES, type Rig3DSkinContactMode } from './skin-contacts';
+import * as THREE from 'three';
 
 export interface Rig3DPortSceneObject {
   id?: string;
@@ -39,12 +41,31 @@ export interface Rig3DPortScenePort {
   contacts?: Rig3DOrificeContactInput[];
 }
 
+/** A press, grab, pinch or pull on the skin at a named site (T-2520). */
+export interface Rig3DPortSceneSkinContact {
+  id: string;
+  mode: Rig3DSkinContactMode;
+  /** A named site on the character: 'belly', 'gluteL', 'chestR', 'innerThighL', 'pelvisPosterior', 'sternum', ... */
+  site: string;
+  /** Shift from the site in its tangent frame (mm): u across, v up. */
+  offsetMm?: { u?: number; v?: number };
+  radiusMm: number;
+  depthMm?: number;
+  /** Drag in the site's frame (mm): u across, v up, n outward. Required for 'pull'. */
+  pullMm?: { u?: number; v?: number; n?: number };
+  recoverySec?: number;
+  adultOnly?: boolean;
+}
+
 export interface Rig3DPortSceneSpec {
   version: 1;
   id?: string;
   label?: string;
   adultOnly?: boolean;
+  /** May be empty when the scene only touches the skin. */
   ports: Rig3DPortScenePort[];
+  /** Optional skin contacts (T-2520); they replace the previous scene's skin contacts. */
+  skinContacts?: Rig3DPortSceneSkinContact[];
 }
 
 export interface Rig3DPortSceneResult {
@@ -151,8 +172,35 @@ export function normalizePortScene(raw: unknown): Rig3DPortSceneSpec | null {
       contacts,
     });
   }
-  if (!ports.length) return null;
-  return { version: 1, id: str(x.id, 60), label: str(x.label), adultOnly: x.adultOnly === true, ports };
+  const skinContacts: Rig3DPortSceneSkinContact[] = [];
+  for (const c of Array.isArray(x.skinContacts) ? x.skinContacts.slice(0, 10) : []) {
+    const id = str(c?.id, 40);
+    const site = str(c?.site, 40);
+    const radiusMm = num(c?.radiusMm, 1, 150);
+    if (!id || !site || radiusMm === undefined || !RIG3D_SKIN_CONTACT_MODES.includes(c.mode)) continue;
+    const pull = c.pullMm ? { u: num(c.pullMm.u, -60, 60) ?? 0, v: num(c.pullMm.v, -60, 60) ?? 0, n: num(c.pullMm.n, -30, 30) ?? 0 } : undefined;
+    if (c.mode === 'pull' && (!pull || Math.hypot(pull.u, pull.v, pull.n) < 0.1)) continue;
+    skinContacts.push({
+      id,
+      mode: c.mode,
+      site,
+      offsetMm: c.offsetMm ? { u: num(c.offsetMm.u, -120, 120) ?? 0, v: num(c.offsetMm.v, -120, 120) ?? 0 } : undefined,
+      radiusMm,
+      depthMm: num(c.depthMm, 0, 30),
+      pullMm: pull,
+      recoverySec: num(c.recoverySec, 0.05, 5),
+      adultOnly: c.adultOnly === true,
+    });
+  }
+  if (!ports.length && !skinContacts.length) return null;
+  return {
+    version: 1,
+    id: str(x.id, 60),
+    label: str(x.label),
+    adultOnly: x.adultOnly === true,
+    ports,
+    ...(skinContacts.length ? { skinContacts } : {}),
+  };
 }
 
 /**
@@ -251,5 +299,44 @@ export function applyPortScene(rig: Rig3DInstance, raw: unknown, opts: { actorAg
   }
   // Hands the scene doesn't use are taken off.
   for (const source of RIG3D_HAND_SOURCES) if (!usedHands.has(source)) rig.setPortFingers?.(source, null);
+  // Skin contacts replace the previous scene's; the rig refuses restricted or adult-only ones again.
+  rig.clearSkinContacts?.('scene');
+  for (const c of scene.skinContacts ?? []) {
+    if (c.adultOnly && !allowAdult) {
+      result.refused.push({ what: `skin:${c.id}`, reason: 'adult-only' });
+      continue;
+    }
+    const site = rig.resolveSkinSite?.(c.site, c.offsetMm);
+    if (!site) {
+      result.refused.push({ what: `skin:${c.id}`, reason: 'unknown site' });
+      continue;
+    }
+    const n = site.modelNormal.clone().normalize();
+    const up = Math.abs(n.y) > 0.92 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    const u = new THREE.Vector3().crossVectors(up, n).normalize();
+    const v = new THREE.Vector3().crossVectors(n, u).normalize();
+    const pull = c.pullMm
+      ? u
+          .clone()
+          .multiplyScalar(c.pullMm.u ?? 0)
+          .addScaledVector(v, c.pullMm.v ?? 0)
+          .addScaledVector(n, c.pullMm.n ?? 0)
+      : undefined;
+    const ok = rig.addSkinContact?.({
+      id: `scene:${c.id}`,
+      mode: c.mode,
+      worldPoint: site.modelPoint,
+      normal: n,
+      radiusMm: c.radiusMm,
+      depthMm: c.depthMm,
+      pullVector: pull,
+      space: 'model',
+      source: 'scene',
+      recoverySec: c.recoverySec,
+      adultOnly: c.adultOnly,
+    });
+    if (ok) result.applied.push(`skin:${c.id}@${c.site}`);
+    else result.refused.push({ what: `skin:${c.id}`, reason: 'refused by rig' });
+  }
   return result;
 }

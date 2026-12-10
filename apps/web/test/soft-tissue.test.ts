@@ -1,0 +1,418 @@
+// T-2520: soft-tissue spring bones. The solver on a minimal skeleton (settling, frame-rate stability, the offset
+// limit, gravity in the parent frame, reduced motion), weight painting, and the core presets on a real rig.
+import * as THREE from 'three';
+import { afterEach, describe, expect, it } from 'vitest';
+import { rigPaletteFromVisualSpec } from '@lifesim/bundled';
+import {
+  buildProceduralAnimeRig,
+  chestMassKg,
+  createSoftTissueSystem,
+  registerRig3DAttachmentHook,
+  resetAnatomyDetailForTests,
+  setAnatomyDetailSetting,
+  setSoftTissueMotionPreference,
+  stepSoftSpring,
+  createSoftSpringState,
+  unregisterRig3DAttachmentHook,
+  type Rig3DAttachmentContext,
+  type Rig3DSoftBodySpec,
+  type SoftTissueSystem,
+} from '../src/lib/rig3d';
+import { adultPalette, render, useAdultEdition } from './port-test-utils';
+
+useAdultEdition('test.soft-tissue.adult');
+
+afterEach(() => {
+  setSoftTissueMotionPreference({ secondaryMotion: true, reducedMotion: false });
+});
+
+function miniRig(slotCount = 4) {
+  const root = new THREE.Group();
+  const hips = new THREE.Bone();
+  hips.name = 'hips';
+  hips.position.set(0, 1, 0);
+  const chest = new THREE.Bone();
+  chest.name = 'chest';
+  chest.position.set(0, 0.3, 0);
+  hips.add(chest);
+  root.add(hips);
+  const slots = Array.from({ length: slotCount }, () => {
+    const b = new THREE.Bone();
+    hips.add(b);
+    return b;
+  });
+  root.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton([hips, chest, ...slots]);
+  skeleton.calculateInverses();
+  return { root, hips, chest, slots, skeleton, bonesByName: { hips, chest } as Record<string, THREE.Bone> };
+}
+
+const chestBody = (over: Partial<Rig3DSoftBodySpec> = {}): Rig3DSoftBodySpec => ({
+  id: 'chestL',
+  parentBone: 'chest',
+  anchor: new THREE.Vector3(0.08, 1.27, 0.1),
+  normal: new THREE.Vector3(0, 0, 1),
+  radiusMm: { u: 60, v: 60, depth: 55 },
+  massKg: 0.4,
+  stiffness: { x: 95, y: 112, z: 140 },
+  damping: { x: 3.4, y: 3.7, z: 4.2 },
+  maxOffsetMm: 22,
+  rotational: true,
+  ...over,
+});
+
+const bellyBody = (over: Partial<Rig3DSoftBodySpec> = {}): Rig3DSoftBodySpec => ({
+  id: 'belly',
+  parentBone: 'hips',
+  anchor: new THREE.Vector3(0, 1.05, 0.06),
+  normal: new THREE.Vector3(0, 0, 1),
+  radiusMm: { u: 90, v: 80, depth: 70 },
+  massKg: 0.8,
+  stiffness: 240,
+  damping: 7,
+  maxOffsetMm: 14,
+  ...over,
+});
+
+function system(r: ReturnType<typeof miniRig>, extra: Partial<Parameters<typeof createSoftTissueSystem>[0]> = {}): SoftTissueSystem {
+  return createSoftTissueSystem({
+    bonesByName: r.bonesByName,
+    skeleton: r.skeleton,
+    slots: r.slots,
+    root: r.root,
+    allowAdult: true,
+    followGlobalPreference: false,
+    ...extra,
+  });
+}
+
+const offsetMm = (s: SoftTissueSystem, id: string) => {
+  const st = s.list().find((b) => b.id === id)!;
+  return Math.hypot(...st.offsetMm);
+};
+
+/** Drive the hips with a vertical bob (walk-like) for `seconds` at `fps`, recording the peak offset. */
+function bob(r: ReturnType<typeof miniRig>, s: SoftTissueSystem, id: string, fps: number, seconds: number, ampM = 0.04, hz = 1.6) {
+  let peak = 0;
+  const dt = 1 / fps;
+  const frames = Math.round(seconds * fps);
+  for (let f = 1; f <= frames; f++) {
+    const t = f * dt;
+    r.hips.position.y = 1 + ampM * Math.sin(2 * Math.PI * hz * t);
+    r.root.updateMatrixWorld(true);
+    s.update(dt);
+    peak = Math.max(peak, offsetMm(s, id));
+  }
+  return peak;
+}
+
+function rest(r: ReturnType<typeof miniRig>, s: SoftTissueSystem, fps: number, seconds: number) {
+  for (let f = 0; f < Math.round(seconds * fps); f++) {
+    r.root.updateMatrixWorld(true);
+    s.update(1 / fps);
+  }
+}
+
+describe('soft-tissue solver', () => {
+  it('settles within 1.5 s after motion stops, with no drift afterwards', () => {
+    for (const spec of [chestBody(), bellyBody()]) {
+      const r = miniRig();
+      const s = system(r);
+      expect(s.register(spec)).not.toBeNull();
+      // Bob, then stop dead mid-stroke: an abrupt stop is the worst case for follow-through.
+      const peak = bob(r, s, spec.id, 60, 0.9);
+      expect(peak).toBeGreaterThan(1);
+      r.hips.position.y = 1;
+      rest(r, s, 60, 1.5);
+      expect(offsetMm(s, spec.id)).toBeLessThan(0.5);
+      rest(r, s, 60, 10);
+      expect(offsetMm(s, spec.id)).toBeLessThan(0.02);
+      s.dispose();
+    }
+  });
+
+  it('is stable and consistent at 20, 60 and 144 fps', () => {
+    const peaks: number[] = [];
+    for (const fps of [20, 60, 144]) {
+      const r = miniRig();
+      const s = system(r);
+      s.register(chestBody());
+      const peak = bob(r, s, 'chestL', fps, 3);
+      const st = s.list()[0]!;
+      expect(st.offsetMm.every(Number.isFinite)).toBe(true);
+      expect(peak).toBeLessThanOrEqual(22);
+      peaks.push(peak);
+      r.hips.position.y = 1;
+      rest(r, s, fps, 1.5);
+      expect(offsetMm(s, 'chestL')).toBeLessThan(0.5);
+      s.dispose();
+    }
+    const ref = peaks[2]!;
+    for (const p of peaks) expect(Math.abs(p - ref) / ref).toBeLessThan(0.35);
+  });
+
+  it('never lets the offset exceed maxOffsetMm, even under teleports and violent shaking', () => {
+    const r = miniRig();
+    const s = system(r);
+    s.register(chestBody({ maxOffsetMm: 12 }));
+    s.register(bellyBody({ maxOffsetMm: 6 }));
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    let worst = 0;
+    for (const fps of [20, 60, 144]) {
+      for (let f = 0; f < fps * 2; f++) {
+        r.hips.position.set(rnd() * 0.2, 1 + rnd() * 0.2, rnd() * 0.2);
+        r.hips.rotation.set(rnd(), rnd(), rnd());
+        r.root.updateMatrixWorld(true);
+        s.update(1 / fps);
+        for (const b of s.list()) {
+          const lim = b.id === 'chestL' ? 12 : 6;
+          const o = Math.hypot(...b.offsetMm);
+          worst = Math.max(worst, o / lim);
+          expect(o).toBeLessThanOrEqual(lim);
+        }
+      }
+    }
+    expect(worst).toBeGreaterThan(0.5);
+    // The stepper alone clamps too.
+    const st = createSoftSpringState();
+    const p = { massKg: 0.5, k: new THREE.Vector3(10, 10, 10), c: new THREE.Vector3(1, 1, 1), maxOffsetM: 0.01 };
+    for (let i = 0; i < 200; i++) stepSoftSpring(st, p, new THREE.Vector3(0, -500, 0), new THREE.Vector3(), 1 / 120);
+    expect(st.x.length()).toBeLessThan(0.01);
+  });
+
+  it('sags with gravity in the parent frame: none standing, toward the back lying, toward the floor on all fours, toward the head upside down', () => {
+    const settle = (rot: THREE.Euler) => {
+      const r = miniRig();
+      const s = system(r);
+      s.register(bellyBody({ maxOffsetMm: 40 }));
+      r.hips.rotation.copy(rot);
+      r.root.updateMatrixWorld(true);
+      rest(r, s, 60, 3);
+      const st = s.list()[0]!;
+      s.dispose();
+      return new THREE.Vector3(...st.offsetMm);
+    };
+    const standing = settle(new THREE.Euler(0, 0, 0));
+    expect(standing.length()).toBeLessThan(0.1);
+    const supine = settle(new THREE.Euler(-Math.PI / 2, 0, 0)); // front faces up
+    const prone = settle(new THREE.Euler(Math.PI / 2, 0, 0)); // front faces the floor (all fours)
+    const inverted = settle(new THREE.Euler(0, 0, Math.PI));
+    expect(supine.z).toBeLessThan(-5);
+    expect(prone.z).toBeGreaterThan(5);
+    expect(Math.sign(supine.z)).toBe(-Math.sign(prone.z));
+    // Lying releases the standing sag, so the tissue also moves toward the head; upside down doubles that.
+    expect(supine.y).toBeGreaterThan(2);
+    expect(inverted.y).toBeGreaterThan(supine.y);
+  });
+
+  it('paints weights that sum to 1 and reach the spring bone only inside the ellipsoid', () => {
+    const r = miniRig();
+    const s = system(r);
+    const geo = new THREE.PlaneGeometry(0.4, 0.4, 40, 40);
+    geo.translate(0.08, 1.27, 0.13);
+    const n = geo.getAttribute('position').count;
+    geo.setAttribute(
+      'skinIndex',
+      new THREE.Uint8BufferAttribute(
+        new Uint8Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)),
+        4,
+      ),
+    );
+    geo.setAttribute(
+      'skinWeight',
+      new THREE.BufferAttribute(
+        new Float32Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)),
+        4,
+      ),
+    );
+    s.addPaintTarget(geo);
+    const h = s.register(chestBody())!;
+    const slot = s.list()[0]!.boneIndex;
+    const I = geo.getAttribute('skinIndex').array as Uint8Array;
+    const W = geo.getAttribute('skinWeight').array as Float32Array;
+    const P = geo.getAttribute('position').array as Float32Array;
+    let onSlot = 0;
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      let w = 0;
+      for (let k = 0; k < 4; k++) {
+        sum += W[i * 4 + k]!;
+        if (I[i * 4 + k] === slot) w += W[i * 4 + k]!;
+      }
+      expect(sum).toBeCloseTo(1, 5);
+      const d = Math.hypot(P[i * 3]! - 0.08, P[i * 3 + 1]! - 1.27);
+      if (d > 0.065) expect(w).toBe(0);
+      if (w > 0) onSlot++;
+    }
+    expect(onSlot).toBeGreaterThan(20);
+    // A live reshape repaints; disposing gives the original weights back.
+    h.update({ radiusMm: { u: 30, v: 30, depth: 55 } });
+    let after = 0;
+    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) if (I[i * 4 + k] === slot && W[i * 4 + k]! > 0) after++;
+    expect(after).toBeLessThan(onSlot);
+    s.dispose();
+    for (let i = 0; i < n; i++) expect(W[i * 4]).toBe(1);
+  });
+
+  it('turns jiggle off for reduced motion, the secondary-motion toggle and 0 % jiggle; 150 % moves more', () => {
+    const r = miniRig();
+    const s = system(r, { followGlobalPreference: true });
+    // A wide limit so the soft clamp doesn't flatten the comparison.
+    s.register(chestBody({ maxOffsetMm: 80 }));
+    const base = bob(r, s, 'chestL', 60, 1.5);
+    expect(base).toBeGreaterThan(1);
+    setSoftTissueMotionPreference({ reducedMotion: true });
+    expect(s.active).toBe(false);
+    const reduced = bob(r, s, 'chestL', 60, 1.5);
+    expect(reduced).toBe(0);
+    expect(s.list()[0]!.enabled).toBe(false);
+    const slot = r.skeleton.bones[s.list()[0]!.boneIndex]!;
+    expect(slot.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-9);
+    setSoftTissueMotionPreference({ reducedMotion: false, secondaryMotion: false });
+    expect(bob(r, s, 'chestL', 60, 1)).toBe(0);
+    setSoftTissueMotionPreference({ secondaryMotion: true });
+    s.setSettings({ secondaryMotion: false });
+    expect(bob(r, s, 'chestL', 60, 1)).toBe(0);
+    s.setSettings({ secondaryMotion: true, jigglePct: { chest: 0 } });
+    expect(bob(r, s, 'chestL', 60, 1)).toBe(0);
+    s.setSettings({ jigglePct: { chest: 150 } });
+    rest(r, s, 60, 2);
+    expect(bob(r, s, 'chestL', 60, 1.5)).toBeGreaterThan(base * 1.2);
+    // Firmness stiffens the spring: less motion.
+    s.setSettings({ jigglePct: { chest: 100 }, firmness: { chest: 3 } });
+    r.hips.position.y = 1;
+    rest(r, s, 60, 3);
+    expect(bob(r, s, 'chestL', 60, 1.5)).toBeLessThan(base);
+    s.dispose();
+  });
+
+  it('follows the Anatomy Detail body set and refuses adult-only bodies when adult content is off', () => {
+    const r = miniRig();
+    const s = system(r, { allowAdult: false });
+    s.register(chestBody());
+    s.register(bellyBody());
+    expect(s.register(bellyBody({ id: 'addon.body', adultOnly: true }))).toBeNull();
+    s.setDetail({ softTissueHz: 30, softTissueBodies: 'breasts-glutes', softTissueColliders: false });
+    bob(r, s, 'chestL', 60, 0.5);
+    const byId = Object.fromEntries(s.list().map((b) => [b.id, b]));
+    expect(byId.chestL!.enabled).toBe(true);
+    expect(byId.belly!.enabled).toBe(false);
+    s.setDetail({ softTissueHz: 120, softTissueBodies: 'all', softTissueColliders: true });
+    bob(r, s, 'chestL', 60, 0.5);
+    expect(s.list().find((b) => b.id === 'belly')!.enabled).toBe(true);
+    s.dispose();
+  });
+});
+
+describe('soft tissue on the rig', () => {
+  it('registers the neutral presets, paints the torso with weights summing to 1, and scales chest mass with chest size', () => {
+    resetAnatomyDetailForTests();
+    expect(chestMassKg(0)).toBeLessThan(0.05);
+    const flat = buildProceduralAnimeRig({ ...adultPalette(30), chestStyle: 'flat' }, render);
+    const developed = buildProceduralAnimeRig({ ...adultPalette(30), chestStyle: 'developed', chestScale: 1.3 }, render);
+    try {
+      const ids = (developed.getSoftBodies?.() ?? []).map((b) => b.id).sort();
+      expect(ids).toEqual(['belly', 'chestL', 'chestR', 'gluteL', 'gluteR', 'innerThighL', 'innerThighR']);
+      const massOf = (rig: typeof flat) => rig.getSoftBodies!().find((b) => b.id === 'chestL')!.massKg;
+      expect(massOf(flat)).toBeLessThan(0.05);
+      expect(massOf(developed)).toBeGreaterThan(massOf(flat) * 5);
+      const torso = developed.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+      const W = torso.geometry.getAttribute('skinWeight').array as Float32Array;
+      const I = torso.geometry.getAttribute('skinIndex').array as Uint8Array;
+      const slots = new Set(developed.getSoftBodies!().map((b) => b.boneIndex));
+      let painted = 0;
+      for (let i = 0; i < W.length / 4; i++) {
+        const sum = W[i * 4]! + W[i * 4 + 1]! + W[i * 4 + 2]! + W[i * 4 + 3]!;
+        expect(Math.abs(sum - 1)).toBeLessThan(1e-4);
+        for (let k = 0; k < 4; k++) if (slots.has(I[i * 4 + k]!) && W[i * 4 + k]! > 0.05) painted++;
+      }
+      expect(painted).toBeGreaterThan(100);
+      // The flat chest barely moves when the body bounces; the developed one follows through.
+      const peak = (rig: typeof flat) => {
+        rig.setAnimationState?.({ bodyLoop: 'dance' });
+        let p = 0;
+        for (let f = 0; f < 120; f++) {
+          rig.update(1 / 60, f / 60);
+          p = Math.max(p, Math.hypot(...rig.getSoftBodies!().find((b) => b.id === 'chestL')!.offsetMm));
+        }
+        return p;
+      };
+      expect(peak(developed)).toBeGreaterThan(peak(flat));
+    } finally {
+      flat.dispose();
+      developed.dispose();
+    }
+  });
+
+  it('lets add-ons register and replace soft bodies, refusing adult-only ones under 18', () => {
+    const run = (age: number) => {
+      const id = `test.soft.${age}`;
+      let ctx: Rig3DAttachmentContext | null = null;
+      registerRig3DAttachmentHook({ id, mount: (c) => void (ctx = c) });
+      const rig = buildProceduralAnimeRig(age >= 18 ? adultPalette(age) : rigPaletteFromVisualSpec({}, { actorId: `minor-${age}`, age }), render);
+      try {
+        const c = ctx as Rig3DAttachmentContext | null;
+        expect(c?.registerSoftBody).toBeTypeOf('function');
+        const spec: Rig3DSoftBodySpec = {
+          id: 'addon.tissue',
+          parentBone: 'hips',
+          anchor: c!.anchors.pelvisAnterior.clone(),
+          radiusMm: { u: 30, v: 30, depth: 30 },
+          massKg: 0.1,
+          stiffness: 200,
+          damping: 4,
+          maxOffsetMm: 6,
+          adultOnly: true,
+        };
+        const adultHandle = c!.registerSoftBody!(spec);
+        const replaced = c!.registerSoftBody!({
+          ...spec,
+          id: 'chestL',
+          adultOnly: false,
+          parentBone: 'chest',
+          anchor: c!.anchors.chestL.clone(),
+          massKg: 0.5,
+        });
+        return { adultHandle, replaced, bodies: rig.getSoftBodies!() };
+      } finally {
+        rig.dispose();
+        unregisterRig3DAttachmentHook(id);
+      }
+    };
+    const adult = run(30);
+    expect(adult.adultHandle).not.toBeNull();
+    expect(adult.bodies.some((b) => b.id === 'addon.tissue' && b.adultOnly)).toBe(true);
+    expect(adult.replaced).not.toBeNull();
+    expect(adult.bodies.filter((b) => b.id === 'chestL')).toHaveLength(1);
+    expect(adult.bodies.find((b) => b.id === 'chestL')!.massKg).toBeCloseTo(0.5, 5);
+    const minor = run(16);
+    expect(minor.adultHandle).toBeNull();
+    expect(minor.bodies.some((b) => b.id === 'addon.tissue')).toBe(false);
+    // Under 18 the core chest keeps the flat-chest mass.
+    const teen = buildProceduralAnimeRig({ ...rigPaletteFromVisualSpec({}, { actorId: 'teen', age: 16 }), chestStyle: 'developed' }, render);
+    try {
+      expect(teen.getSoftBodies!().find((b) => b.id === 'chestL')!.massKg).toBeLessThan(0.05);
+    } finally {
+      teen.dispose();
+    }
+  });
+
+  it('changes rate and body set live with Anatomy Detail', () => {
+    resetAnatomyDetailForTests();
+    const rig = buildProceduralAnimeRig(adultPalette(30), render);
+    try {
+      setAnatomyDetailSetting('low');
+      for (let f = 0; f < 10; f++) rig.update(1 / 60, f / 60);
+      const byId = Object.fromEntries(rig.getSoftBodies!().map((b) => [b.id, b]));
+      expect(byId.belly!.enabled).toBe(false);
+      expect(byId.gluteL!.enabled).toBe(true);
+      setAnatomyDetailSetting('high');
+      for (let f = 0; f < 10; f++) rig.update(1 / 60, f / 60);
+      expect(rig.getSoftBodies!().find((b) => b.id === 'belly')!.enabled).toBe(true);
+    } finally {
+      rig.dispose();
+      resetAnatomyDetailForTests();
+    }
+  });
+});

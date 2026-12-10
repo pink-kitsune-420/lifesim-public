@@ -112,6 +112,17 @@
       <option value="ultra">Ultra: finest close-ups</option>
     </select>
   </label>
+  <label>
+    <span>Secondary motion (3D)</span>
+    <select
+      value={d.secondaryMotion}
+      onchange={(e) => set('secondaryMotion', e.currentTarget.value as Display['secondaryMotion'])}
+      data-testid="secondary-motion"
+    >
+      <option value="on">On: soft tissue moves with the body (off when motion is reduced)</option>
+      <option value="off">Off</option>
+    </select>
+  </label>
   <details class="anatomy-advanced">
     <summary>Anatomy detail: advanced</summary>
     <label>

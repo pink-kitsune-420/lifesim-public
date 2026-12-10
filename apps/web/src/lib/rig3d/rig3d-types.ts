@@ -8,6 +8,25 @@ import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DPortMetrics } from './contact-solver';
 import type { Rig3DFingerEffectorSpec, Rig3DFingerEffectorStatus, Rig3DHandSource } from './finger-effectors';
 import type { Rig3DObjectProfile } from './object-profiles';
+import type { Rig3DSoftBodyStatus, Rig3DSoftTissueSettings, Rig3DSoftTissueSettingsPatch } from './soft-tissue';
+import type { Rig3DSkinContact, Rig3DSkinContactStatus } from './skin-contacts';
+
+/** A named skin site resolved on a rig (soft-body ids, chest/pelvis anchors, 'belly' ...). */
+export interface Rig3DSkinSite {
+  /** Torso bind (model) space. */
+  modelPoint: THREE.Vector3;
+  modelNormal: THREE.Vector3;
+  /** World space, at the current pose. */
+  worldPoint: THREE.Vector3;
+  worldNormal: THREE.Vector3;
+}
+
+/** Per-frame cost of the body systems (ms, last frame). */
+export interface Rig3DAnatomyFrameStats {
+  softTissueMs: number;
+  skinContactsMs: number;
+  portsMs: number;
+}
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
 export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile' | 'perineal' | 'rear';
@@ -225,5 +244,20 @@ export interface Rig3DInstance {
   getPortFingers?: () => Rig3DFingerEffectorStatus[];
   /** Object profiles this character may use (adult-only ones only for adults with an enabled 18+ edition). */
   getObjectProfiles?: () => Rig3DObjectProfile[];
+  /** Soft-tissue spring bones on this rig (T-2520). */
+  getSoftBodies?: () => Rig3DSoftBodyStatus[];
+  /** Per-character jiggle (0–150 % per region), firmness and the secondary-motion toggle; partial updates merge. */
+  setSoftTissueSettings?: (settings: Rig3DSoftTissueSettingsPatch) => void;
+  getSoftTissueSettings?: () => Rig3DSoftTissueSettings;
+  /** Press, grab, pinch or pull the skin. Replaces a contact with the same id. False when refused. */
+  addSkinContact?: (contact: Rig3DSkinContact) => boolean;
+  /** Release one contact; it relaxes back over its recoverySec. */
+  removeSkinContact?: (id: string) => boolean;
+  /** Release every contact, or only those from one source. */
+  clearSkinContacts?: (source?: string) => void;
+  getSkinContacts?: () => Rig3DSkinContactStatus[];
+  /** Resolve a named site ('belly', 'gluteL', 'chestR', 'pelvisPosterior', ...) plus a tangent offset (mm). */
+  resolveSkinSite?: (site: string, offsetMm?: { u?: number; v?: number }) => Rig3DSkinSite | null;
+  getAnatomyFrameStats?: () => Rig3DAnatomyFrameStats;
   dispose: () => void;
 }

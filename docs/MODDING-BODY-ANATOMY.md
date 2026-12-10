@@ -220,3 +220,44 @@ A spec has `fingerCount` 1–4, an optional `thumb` on the rim, `spread` (`toget
 ### Age gate and the Base / add-on split
 
 Ports, contacts, object profiles, shapes, hands and whole scenes accept `adultOnly: true`. For a character under 18, or with no enabled 18+ edition, `registerPort` returns `null`, adult contacts are dropped on every channel, adult profiles are invisible even when a caller asks for them, `setPortFingers` refuses and scenes report each refusal. The rig enforces the gate itself, so a misbehaving caller can't bypass it. Base stays anatomy-neutral. Explicit ports (pelvic anatomy) and explicit object presets belong in an add-on and are registered there as `adultOnly`.
+
+## 6. Soft Tissue & Skin Contacts (`registerSoftBody`, `addSkinContact`)
+
+Skin bounces with motion, dents under fingers, stretches when pulled and passes tension into the tissue around it. Everything is GPU-skinned: no per-frame CPU pass over the torso.
+
+### Soft bodies: spring bones
+
+`ctx.registerSoftBody(spec)` adds one spring bone under `spec.parentBone` and paints an ellipsoid of skin weights onto it. The new weights blend into the existing four influences and are renormalised. A spec (`Rig3DSoftBodySpec`) has:
+
+- `id` and `parentBone`: registering an existing id (`chestL`, `gluteR`, ...) replaces that body;
+- `anchor`, the rest centre of mass in torso bind space (metres), with an optional outward `normal`;
+- `radiusMm { u, v, depth }`, the size of the painted ellipsoid;
+- `massKg`, plus `stiffness` and `damping`, each a number or a per-axis `{ x, y, z }`; `dampingForRatio(k, m, ζ)` gives c from a damping ratio;
+- `maxOffsetMm`, a soft clamp that eases in from 75 % of the limit;
+- optional `rotational`, which swings the tissue about its root instead of only sliding it;
+- optional sphere `colliders` on other bones (upper arms against the chest, thighs against the glutes), `region` (`chest`, `glutes`, `belly`, `thighs` or `other`), `paintBones` and `adultOnly`.
+
+The solver is a semi-implicit spring/damper at a fixed `softTissueHz` with interpolation. It is driven by the parent bone's world acceleration and by gravity in the parent's frame, so tissue sags correctly lying down, on all fours or upside down. It settles in under 1.5 s and stays stable from 20 to 144 fps. The handle's `sampleLocal(restLocal, outPos, outQuat)` lets a mesh parented to the parent bone (a nipple, a piercing) follow the skin exactly; `update(patch)` changes parameters live and `dispose()` restores the original weights.
+
+Base ships neutral presets: `chestL` / `chestR` (mass scales with chest size, flat for a flat chest), `gluteL` / `gluteR`, `belly` and `innerThighL` / `innerThighR`. Anatomy Detail `softTissueHz`, `softTissueBodies` (`breasts-glutes` or `all`) and `softTissueColliders` change live. `rig.setSoftTissueSettings({ secondaryMotion, jigglePct, firmness })` sets jiggle 0–150 % (100 % natural) and firmness per region. `Settings → Display → Secondary motion` turns it off, and so does reduced motion (the Display setting, or the device's under `system`). `rig.getSoftBodies()` reports each body's offset and state.
+
+### Skin contacts
+
+`rig.addSkinContact(contact)` presses, grabs, pinches or pulls the skin. A `Rig3DSkinContact` has an `id`, a `mode` (`press`, `grab`, `pinch` or `pull`), a `worldPoint` and `normal` (or `space: 'model'` for bind space), `radiusMm`, `depthMm`, `pullVector` (mm, for `pull`), `recoverySec`, `source` and `adultOnly`.
+
+- A press is a Gaussian dent with a bulge ring that preserves volume within 10 %.
+- A grab dents under each finger and the thumb and bulges between them.
+- A pull drags the skin tangentially with an exponential falloff.
+- Released contacts ease back to rest over `recoverySec`.
+
+Spring bones take the low-frequency push, and the surface takes the local dent. Finger effectors outside a port and palms add contacts automatically; `rig.clearSkinContacts(source?)` releases them. Anatomy Detail `maxSkinContacts` caps how many act at once (0 turns them off). `rig.resolveSkinSite(name, offsetMm?)` returns a named site's point and normal: `belly`, `sternum`, `chestL`/`R`, `gluteL`/`R`, `innerThighL`/`R` and the pelvic anchors.
+
+A stretched port rim spreads tension into its surface region, drawing the skin toward the opening and flattening folds, and relaxes over the port's `recoverySec`. Port scenes may carry `skinContacts` (`{ id, mode, site, offsetMm, radiusMm, depthMm, pullMm, recoverySec, adultOnly }`), and a scene may contain only skin contacts.
+
+### Stretch-aware skin
+
+Each touched or port vertex writes a `skinStretch` attribute: edge length against rest, signed, plus contact intensity. The skin shader (every art style, and `createMatchingSkinMaterial` for canals) reads it. Stretched skin blanches, turns slightly more translucent and less rough; compressed skin wrinkles; and flush concentrates where tension and contact are.
+
+### Age gate
+
+Soft bodies and skin contacts accept `adultOnly: true` and are refused under 18 or without an enabled 18+ edition. For a character under 18, Base also keeps chest presets flat, lightens the glutes and refuses skin contacts on the chest, glutes, inner thighs and pelvis. Base stays anatomy-neutral. Genital soft bodies (scrotum, labia fullness) belong in an add-on and are registered as `adultOnly`.

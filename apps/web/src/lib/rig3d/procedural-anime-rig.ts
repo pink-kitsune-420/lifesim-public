@@ -39,6 +39,7 @@ import {
   createTorsoSurfaceRegions,
   glutealCleftRegionSpec,
   REST_POSE_SIGNALS,
+  rimFade,
   type Rig3DPoseSignals,
   type Rig3DSurfaceAnchorName,
   type Rig3DSurfaceRegionHandle,
@@ -55,6 +56,8 @@ import {
   type TorsoPortSystem,
 } from './body-ports';
 import { createFingerEffectorSystem } from './finger-effectors';
+import { coreSoftBodyPresets, createSoftTissueSystem, type Rig3DSoftBodyHandle, type Rig3DSoftBodySpec, type SoftTissueSystem } from './soft-tissue';
+import { createSkinContactSystem, type SkinContactSystem, type SkinTensionPort } from './skin-contacts';
 import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './object-profiles';
 import type {
   FullAnimationInput,
@@ -62,7 +65,9 @@ import type {
   HumanoidJointKey,
   InteractionSocketId,
   JointWorldMap,
+  Rig3DAnatomyFrameStats,
   Rig3DInstance,
+  Rig3DSkinSite,
   RigDebugOverlayOptions,
   RigPlaybackOptions,
 } from './rig3d-types';
@@ -267,8 +272,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       bones[p]!.add(bones[i]!);
     }
   }
+  // Spare bones for soft-tissue spring bones (T-2520): soft bodies claim them and reparent them under their parent
+  // bone. Unclaimed slots carry no skin weight, so they cost nothing but a bone matrix.
+  const SOFT_BODY_SLOTS = 12;
+  const softSlots: THREE.Bone[] = [];
+  for (let i = 0; i < SOFT_BODY_SLOTS; i++) {
+    const b = new THREE.Bone();
+    b.name = 'soft_slot';
+    bones[0]!.add(b);
+    softSlots.push(b);
+  }
   root.updateMatrixWorld(true);
-  const skeleton = new THREE.Skeleton(bones);
+  const skeleton = new THREE.Skeleton([...bones, ...softSlots]);
   skeleton.calculateInverses();
 
   const childTargetMap: Record<number, number> = {
@@ -394,6 +409,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let torsoPosition = torsoGeo.getAttribute('position') as THREE.BufferAttribute;
   let torsoBasePos = new Float32Array(torsoPosition.array as Float32Array);
   let torsoBaseNrm = new Float32Array(torsoGeo.getAttribute('normal').array as Float32Array);
+  // Rest shape after static deformers: what skin contacts displace and restore to (T-2520).
+  let torsoStaticPos = torsoBasePos;
+  let torsoStaticNrm = torsoBaseNrm;
+  let skinContacts: SkinContactSystem | null = null;
+  let softTissue: SoftTissueSystem | null = null;
   const torsoDeformers = new Map<string, (pos: Float32Array, basePos: Float32Array, count: number) => void>();
   const applyTorsoDeformers = () => {
     const pos = torsoPosition.array as Float32Array;
@@ -411,6 +431,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     nrmAttr.needsUpdate = true;
     torsoGeo.computeBoundingBox();
     torsoGeo.computeBoundingSphere();
+    torsoStaticPos = new Float32Array(pos);
+    torsoStaticNrm = new Float32Array(nrm);
+    skinContacts?.staticChanged();
   };
   const deformTorsoVertices = (id: string, fn: (pos: Float32Array, basePos: Float32Array, count: number) => void) => {
     torsoDeformers.set(id, fn);
@@ -682,9 +705,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const kneeY = restWorldPositions[14]!.y;
   const ankleY = restWorldPositions[15]!.y;
 
+  const garmentGeometries: THREE.BufferGeometry[] = [];
   const bindGarment = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, addOutline = false) => {
     geo.computeBoundingBox();
     trackGeo(geo);
+    garmentGeometries.push(geo);
     const mesh = new THREE.SkinnedMesh(geo, mat);
     mesh.name = name;
     mesh.frustumCulled = false;
@@ -938,6 +963,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       ? [skinMat, portCanalMat]
       : skinMat;
     if (torsoDeformers.size) applyTorsoDeformers();
+    else {
+      torsoStaticPos = torsoBasePos;
+      torsoStaticNrm = torsoBaseNrm;
+    }
+    // Soft-body weights are painted on top of the fresh weights; contacts re-index the new mesh.
+    softTissue?.repaint(torsoGeo);
+    regionHeights.clear();
+    skinContacts?.rebuild();
   };
   // Canal mucosa: the character's own skin shader (same art-style lighting), coloured by the port's per-vertex tint.
   const portCanalMat = trackMat(
@@ -956,21 +989,226 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     allowAdult: allowAdultContent,
   });
   // Ordinary body shape every character needs: the gluteal cleft opens with hip flexion and abduction.
-  surfaceRegions.register(glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 }));
+  // Regions by id, for port tension (T-2520): which skin a stretched rim pulls taut, and its folds to flatten.
+  const regionsById = new Map<string, { spec: Rig3DSurfaceRegionSpec; handle: Rig3DSurfaceRegionHandle }>();
+  const regionHeights = new Map<string, Float32Array>();
+  const trackRegion = (spec: Rig3DSurfaceRegionSpec, handle: Rig3DSurfaceRegionHandle) => {
+    regionsById.set(spec.id, { spec, handle });
+    const dispose = handle.dispose;
+    return {
+      ...handle,
+      frame: handle.frame,
+      regionVerts: () => handle.regionVerts(),
+      regionLocal: () => handle.regionLocal(),
+      dispose: () => {
+        if (regionsById.get(spec.id)?.handle === handle) regionsById.delete(spec.id);
+        dispose();
+      },
+    } satisfies Rig3DSurfaceRegionHandle;
+  };
+  const cleftSpec = glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 });
+  trackRegion(cleftSpec, surfaceRegions.register(cleftSpec));
   surfaceRegions.flush();
   let poseSignals: Rig3DPoseSignals = { ...REST_POSE_SIGNALS };
   const registerSurfaceRegion = (spec: Rig3DSurfaceRegionSpec): Rig3DSurfaceRegionHandle | null => {
     if (!surfaceRegions || !spec?.id) return null;
     if (spec.adultOnly && !isAdultHooksAllowed(pal.age)) return null;
     try {
-      return surfaceRegions.register(spec);
+      return trackRegion(spec, surfaceRegions.register(spec));
     } catch {
       return null;
     }
   };
+
+  // Soft tissue (T-2520): spring bones painted into the torso and every garment, GPU-skinned.
+  const isMinor = (pal.age ?? 26) < 18;
+  softTissue = createSoftTissueSystem({
+    bonesByName,
+    skeleton,
+    slots: softSlots,
+    allowAdult: allowAdultContent,
+    detail: initialDetail,
+    root,
+  });
+  softTissue.addPaintTarget(torsoGeo);
+  for (const g of garmentGeometries) softTissue.addPaintTarget(g);
+  // Rest skin sites for the core presets, sampled from the torso like the anatomical anchors.
+  const skinSites = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
+  {
+    const P = torsoGeo.getAttribute('position').array as Float32Array;
+    const Nrm = torsoGeo.getAttribute('normal').array as Float32Array;
+    const pick = (score: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number) => {
+      let best = -1;
+      let bs = Infinity;
+      for (let i = 0; i < P.length / 3; i++) {
+        const sc = score(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!, Nrm[i * 3]!, Nrm[i * 3 + 1]!, Nrm[i * 3 + 2]!);
+        if (sc < bs) {
+          bs = sc;
+          best = i;
+        }
+      }
+      return best < 0 || !Number.isFinite(bs)
+        ? null
+        : {
+            point: new THREE.Vector3(P[best * 3]!, P[best * 3 + 1]!, P[best * 3 + 2]!),
+            normal: new THREE.Vector3(Nrm[best * 3]!, Nrm[best * 3 + 1]!, Nrm[best * 3 + 2]!).normalize(),
+          };
+    };
+    for (const [side, ti] of [
+      ['L', 13],
+      ['R', 16],
+    ] as const) {
+      const T = restWorldPositions[ti]!;
+      const sgn = Math.sign(T.x) || (side === 'L' ? 1 : -1);
+      const glute = pick((x, y, z, nx, _ny, nz) =>
+        Math.abs(x - T.x * 0.85) < 0.045 && y > T.y - 0.11 && y < T.y + 0.05 && z < 0 && nz < -0.3 && nx * sgn > -0.4 ? z : Infinity,
+      );
+      if (glute) skinSites.set(`glute${side}`, glute);
+      const target = T.y - 0.18;
+      const thigh = pick((x, y, _z, nx) =>
+        x * sgn > 0.008 && Math.abs(y - target) < 0.05 && nx * sgn < -0.35 ? Math.abs(x) + Math.abs(y - target) * 0.5 : Infinity,
+      );
+      if (thigh) skinSites.set(`innerThigh${side}`, thigh);
+    }
+    const belly = pick((x, y, z, _nx, _ny, nz) => (Math.abs(x) < 0.02 && y > hipBase.y - 0.03 && y < hipBase.y + 0.08 && nz > 0.5 ? -z : Infinity));
+    if (belly) skinSites.set('belly', belly);
+    skinSites.set('chestL', { point: anatomicalAnchors.chestL.clone(), normal: anatomicalAnchors.chestNormalL.clone() });
+    skinSites.set('chestR', { point: anatomicalAnchors.chestR.clone(), normal: anatomicalAnchors.chestNormalR.clone() });
+    for (const name of ['pelvisAnterior', 'pelvisInferior', 'pelvisPosterior', 'perinealBridge'] as const) {
+      const f = surfaceAnchorFrames[name];
+      skinSites.set(name, { point: f.origin.clone(), normal: f.normal.clone().normalize() });
+    }
+    skinSites.set('sternum', { point: anatomicalAnchors.sternum.clone(), normal: new THREE.Vector3(0, 0, 1) });
+  }
+  {
+    // Chest mass follows chest size (the same breast morph the body uses). Characters under 18 get the flat-chest
+    // mass and lighter glutes: Base keeps their secondary motion minimal.
+    const breastMorph = clamp(
+      ((pal.chestScale ?? 1.0) - 1.0) * 2.1 + (pal.chestStyle === 'developed' ? 0.28 : pal.chestStyle === 'flat' ? -0.65 : 0),
+      -0.9,
+      1.15,
+    );
+    const presets = coreSoftBodyPresets({
+      chestL: skinSites.get('chestL'),
+      chestR: skinSites.get('chestR'),
+      gluteL: skinSites.get('gluteL'),
+      gluteR: skinSites.get('gluteR'),
+      belly: skinSites.get('belly'),
+      innerThighL: skinSites.get('innerThighL'),
+      innerThighR: skinSites.get('innerThighR'),
+      chestSize01: isMinor || pal.chestStyle === 'bound' ? 0 : clamp((breastMorph + 0.15) / 1.3, 0, 1),
+      bodyFat01: clamp(((pal.bodyFatPct ?? 24) - 8) / 40, 0, 1),
+      gluteFullness01,
+      scale: ev.scaleXZ ?? 1,
+    });
+    for (const spec of presets) {
+      if (isMinor && spec.region === 'glutes') spec.massKg *= 0.35;
+      softTissue.register(spec);
+    }
+  }
+  const ownedSoftBodies = new Set<Rig3DSoftBodyHandle>();
+  const registerSoftBody = (spec: Rig3DSoftBodySpec): Rig3DSoftBodyHandle | null => {
+    if (!softTissue || !spec?.id) return null;
+    if (spec.adultOnly && !allowAdultContent) return null;
+    try {
+      const h = softTissue.register(spec);
+      if (h) ownedSoftBodies.add(h);
+      return h;
+    } catch {
+      return null;
+    }
+  };
+
+  // Skin contacts (T-2520): press/grab/pinch/pull fields and port rim tension on torso_skin.
+  const restrictedForMinor = (point: THREE.Vector3): boolean => {
+    if (!isMinor) return false;
+    for (const [name, r] of [
+      ['chestL', 0.09],
+      ['chestR', 0.09],
+      ['gluteL', 0.1],
+      ['gluteR', 0.1],
+      ['innerThighL', 0.09],
+      ['innerThighR', 0.09],
+      ['pelvisAnterior', 0.1],
+      ['pelvisInferior', 0.1],
+      ['pelvisPosterior', 0.1],
+      ['perinealBridge', 0.1],
+    ] as const) {
+      const site = skinSites.get(name);
+      if (site && site.point.distanceTo(point) < r * (ev.scaleXZ ?? 1)) return true;
+    }
+    return false;
+  };
+  const coreSearchBones = [0, 1, 2, 3, 5, 6, 9, 10, 13, 14, 16, 17].filter((i) => i < bones.length);
+  const tensionPorts = (): SkinTensionPort[] => {
+    const out: SkinTensionPort[] = [];
+    for (const h of portSystem?.list() ?? []) {
+      if (h.status !== 'ready') continue;
+      const range = h.vertexRange();
+      const rim = h.getRings()[0];
+      if (!range.count || !rim) continue;
+      const sock = h.socketLocal();
+      const N = sock.axis.clone().normalize();
+      const V = sock.up.clone().addScaledVector(N, -sock.up.dot(N)).normalize();
+      const U = new THREE.Vector3().crossVectors(V, N).normalize();
+      const reg = regionsById.get(h.spec.regionId);
+      let heights = regionHeights.get(h.spec.regionId);
+      const verts = reg?.handle.regionVerts() ?? new Uint32Array(0);
+      if (reg?.spec.height && !heights) {
+        const local = reg.handle.regionLocal();
+        heights = new Float32Array(verts.length);
+        for (let k = 0; k < verts.length; k++) {
+          let hv = 0;
+          try {
+            hv = reg.spec.height(local[k * 4]!, local[k * 4 + 1]!, REST_POSE_SIGNALS) * rimFade(local[k * 4 + 3]!);
+          } catch {
+            hv = 0;
+          }
+          heights[k] = Number.isFinite(hv) ? clamp(hv, -40, 40) : 0;
+        }
+        regionHeights.set(h.spec.regionId, heights);
+      }
+      const metrics = h.getMetrics();
+      out.push({
+        id: h.id,
+        origin: sock.position,
+        U,
+        V,
+        N,
+        range,
+        rim: { radius: rim.radius, rest: rim.rest, base: rim.base, stretch: rim.stretch },
+        recoverySec: h.spec.tissue?.recoverySec ?? 1,
+        regionVerts: verts,
+        regionHeightMm: heights,
+        atRest: h.getContacts().length === 0 && metrics.stretch01 < 0.01 && metrics.contacts.length === 0,
+      });
+    }
+    return out;
+  };
+  skinContacts = createSkinContactSystem({
+    geometry: torsoGeo,
+    staticPositions: () => torsoStaticPos,
+    staticNormals: () => torsoStaticNrm,
+    weldIds: () => surfaceRegions?.weldIds() ?? new Uint32Array(0),
+    skinning: { mesh: torsoMesh, bones: () => skeleton.bones, boneInverses: () => skeleton.boneInverses, searchBones: coreSearchBones },
+    ports: tensionPorts,
+    softWeightAt: (point) => {
+      let w = 0;
+      for (const b of softTissue?.list() ?? []) w = Math.max(w, softTissue?.weightAt(b.id, point) ?? 0);
+      return w;
+    },
+    pushSoftBodies: (pushes) => softTissue?.setContactPushes(pushes),
+    refuse: (_c, point) => (restrictedForMinor(point) ? 'restricted area' : null),
+    allowAdult: allowAdultContent,
+    maxContacts: initialDetail.maxSkinContacts,
+  });
+  skinContacts.rebuild();
+
   const offAnatomyDetail = subscribeAnatomyDetail((preset) => {
     surfaceRegions?.setMaxSubdivision(preset.regionSubdivision);
     portSystem?.setTessellation(preset.canalRings, preset.canalRadial);
+    softTissue?.setDetail(preset);
+    skinContacts?.setMaxContacts(preset.maxSkinContacts);
   });
   const registerPort = (spec: Rig3DPortSpec): Rig3DPortHandle | null => {
     if (!portSystem || !spec?.id || !spec.regionId) return null;
@@ -1111,6 +1349,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         torsoVertexRemap: () => surfaceRegions?.remap() ?? new Uint32Array(0),
         registerPort,
         registerObjectProfile,
+        registerSoftBody,
         orificeUtils: {
           createParametricOrificeProp: () => createParametricOrificeProp(THREE, { allowAdult: allowAdultContent }),
           evaluateOrificeActionWave,
@@ -1141,6 +1380,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     createSkinMaterial: () => createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms: skinMat.userData.perfusionUniforms }),
     root,
     allowAdult: allowAdultContent,
+    // Fingers resting beside an opening dent the skin there (model space, like the port frame).
+    setSkinContacts: (source, list) => skinContacts?.setSourceContacts(`fingers:${source}`, list),
   });
 
   // Toggleable Anatomy Debug Overlay (41 bones + 12 muscle groups + wireframe)
@@ -1470,6 +1711,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const _wTmpB = new THREE.Vector3();
   const _wTmpC = new THREE.Vector3();
   const _wTmpD = new THREE.Vector3();
+  const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const frameStats: Rig3DAnatomyFrameStats = { softTissueMs: 0, skinContactsMs: 0, portsMs: 0 };
   const prevHipWorld = restWorldPositions[0]!.clone();
   const hipsVelocity = new THREE.Vector3();
   const propAxisWorld = new THREE.Vector3(0, 0, 1);
@@ -1650,10 +1893,58 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     lastOrificeCoupling = orificeRegistry.update(modCtx);
     // Hands push this frame's finger contacts; then every port nobody solved yet is solved and written.
     fingerEffectors.update(stepDt);
+    const tPorts = nowMs();
     portSystem?.update(stepDt);
+    // Soft tissue after the body is posed; skin contacts and rim tension after the ports wrote this frame.
+    const tSoft = nowMs();
+    softTissue?.update(stepDt);
+    const tContacts = nowMs();
+    skinContacts?.update(stepDt);
+    const tEnd = nowMs();
+    frameStats.portsMs = tSoft - tPorts;
+    frameStats.softTissueMs = tContacts - tSoft;
+    frameStats.skinContactsMs = tEnd - tContacts;
 
     if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
     void _wTmpD;
+  };
+
+  // Named skin sites (soft-body ids, chest/pelvis anchors, belly, sternum) plus a tangent offset, snapped to the skin.
+  const resolveSkinSite = (site: string, offsetMm: { u?: number; v?: number } = {}): Rig3DSkinSite | null => {
+    const base = skinSites.get(site);
+    if (!base || !skinContacts) return null;
+    const n = base.normal.clone().normalize();
+    const up = Math.abs(n.y) > 0.92 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    const u = new THREE.Vector3().crossVectors(up, n).normalize();
+    const v = new THREE.Vector3().crossVectors(n, u).normalize();
+    const target = base.point
+      .clone()
+      .addScaledVector(u, clamp(offsetMm.u ?? 0, -120, 120) * 0.001)
+      .addScaledVector(v, clamp(offsetMm.v ?? 0, -120, 120) * 0.001);
+    const snap = skinContacts.snapToSkin(target, 0.05);
+    if (!snap) return null;
+    // World position through the vertex's own skinning at the current pose.
+    root.updateMatrixWorld(true);
+    const worldPoint = snap.point.clone();
+    torsoMesh.applyBoneTransform(snap.index, worldPoint);
+    worldPoint.applyMatrix4(torsoMesh.matrixWorld);
+    const tip = snap.point.clone().addScaledVector(snap.normal, 0.01).applyMatrix4(torsoMesh.bindMatrix);
+    const si = torsoGeo.getAttribute('skinIndex') as THREE.BufferAttribute;
+    const sw = torsoGeo.getAttribute('skinWeight') as THREE.BufferAttribute;
+    const m = new THREE.Matrix4();
+    const acc = new THREE.Vector3();
+    const tmp = new THREE.Vector3();
+    for (let k = 0; k < 4; k++) {
+      const w = sw.getComponent(snap.index, k);
+      if (w <= 0) continue;
+      const bi = si.getComponent(snap.index, k);
+      const bone = skeleton.bones[bi];
+      if (!bone) continue;
+      m.multiplyMatrices(bone.matrixWorld, skeleton.boneInverses[bi]!);
+      acc.addScaledVector(tmp.copy(tip).applyMatrix4(m), w);
+    }
+    const worldNormal = acc.sub(worldPoint).normalize();
+    return { modelPoint: snap.point, modelNormal: snap.normal, worldPoint, worldNormal };
   };
 
   const getJointWorldPositions = (): JointWorldMap => {
@@ -1859,6 +2150,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     orificeRegistry.dispose();
     fingerEffectors.dispose();
+    skinContacts?.dispose();
+    skinContacts = null;
+    for (const h of ownedSoftBodies) h.dispose();
+    ownedSoftBodies.clear();
+    softTissue?.dispose();
+    softTissue = null;
     portSystem?.dispose();
     portSystem = null;
     for (const id of ownedObjectProfiles) unregisterRig3DObjectProfile(id);
@@ -1908,6 +2205,20 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     setPortFingers: (source, spec) => fingerEffectors.set(source, spec),
     getPortFingers: () => fingerEffectors.status(),
     getObjectProfiles: () => rig3DObjectProfilesOf({ includeAdult: allowAdultContent }),
+    getSoftBodies: () => softTissue?.list() ?? [],
+    setSoftTissueSettings: (patch) => softTissue?.setSettings(patch),
+    getSoftTissueSettings: () =>
+      softTissue?.getSettings() ?? {
+        secondaryMotion: false,
+        jigglePct: { chest: 0, glutes: 0, belly: 0, thighs: 0, other: 0 },
+        firmness: { chest: 1, glutes: 1, belly: 1, thighs: 1, other: 1 },
+      },
+    addSkinContact: (contact) => skinContacts?.add(contact) ?? false,
+    removeSkinContact: (id) => skinContacts?.remove(id) ?? false,
+    clearSkinContacts: (source) => skinContacts?.clear(source),
+    getSkinContacts: () => skinContacts?.list() ?? [],
+    resolveSkinSite,
+    getAnatomyFrameStats: () => ({ ...frameStats }),
     getSurfaceCorrectives: () => {
       const ids = surfaceRegions?.correctiveIds() ?? [];
       const infl = torsoMesh.morphTargetInfluences ?? [];

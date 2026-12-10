@@ -14,6 +14,7 @@ import type { Rig3DCameraPreset } from './rig3d-types';
 import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
 import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DObjectProfile, Rig3DObjectShapeSpec } from './object-profiles';
+import type { Rig3DSoftBodyHandle, Rig3DSoftBodySpec } from './soft-tissue';
 
 export interface Rig3DModFrameContext {
   dtSeconds: number;
@@ -90,6 +91,12 @@ export interface Rig3DAttachmentContext {
    * function, or null when refused (invalid, a built-in id, or adult-only on a character under 18).
    */
   registerObjectProfile?: (profile: Rig3DObjectProfile | Rig3DObjectShapeSpec) => (() => void) | null;
+  /**
+   * Add a soft-tissue spring bone (T-2520): procedurally painted skin weights, GPU-skinned jiggle. Registering an
+   * existing id (e.g. the core 'chestL') replaces it. Returns null when refused (an `adultOnly` body on a character
+   * under 18, an unknown parent bone, or no free slot). Dispose the handle on unmount.
+   */
+  registerSoftBody?: (spec: Rig3DSoftBodySpec) => Rig3DSoftBodyHandle | null;
   orificeUtils: {
     createParametricOrificeProp: () => Rig3DOrificeProp;
     evaluateOrificeActionWave: (input: Rig3DOrificeInput, timeSec: number) => Rig3DOrificeActionWave;

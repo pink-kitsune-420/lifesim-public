@@ -2,6 +2,7 @@
 // page as data attributes the stylesheet reads, so a change shows at once and nothing in a save changes.
 import { normalizeArtStyleSetting, type ArtStyleSetting } from '@lifesim/bundled';
 import { isAnatomyDetailSetting, setAnatomyDetailSetting, type AnatomyDetailOverrides, type AnatomyDetailSetting } from './rig3d/anatomy-detail';
+import { setSoftTissueMotionPreference } from './rig3d/soft-tissue';
 
 export interface Display {
   text: 'normal' | 'large' | 'larger';
@@ -14,6 +15,8 @@ export interface Display {
   anatomyDetail: AnatomyDetailSetting;
   /** Advanced per-feature overrides on top of the preset. */
   anatomyDetailAdvanced: AnatomyDetailOverrides;
+  /** 3D secondary motion (T-2520): soft-tissue jiggle. Reduced motion turns it off regardless. */
+  secondaryMotion: 'on' | 'off';
 }
 
 export const DISPLAY_KEY = 'lifesim.display.v1';
@@ -24,6 +27,7 @@ export const DISPLAY_DEFAULT: Display = {
   artStyle: { id: 'semi-realistic-anime' },
   anatomyDetail: 'auto',
   anatomyDetailAdvanced: {},
+  secondaryMotion: 'on',
 };
 
 function readAnatomyOverrides(raw: unknown): AnatomyDetailOverrides {
@@ -55,6 +59,7 @@ export function readDisplay(raw: string | null): Display {
     artStyle: normalizeArtStyleSetting(v.artStyle),
     anatomyDetail: isAnatomyDetailSetting(v.anatomyDetail) ? v.anatomyDetail : DISPLAY_DEFAULT.anatomyDetail,
     anatomyDetailAdvanced: readAnatomyOverrides(v.anatomyDetailAdvanced),
+    secondaryMotion: pick('secondaryMotion', ['on', 'off']),
   };
 }
 
@@ -81,4 +86,18 @@ export function applyDisplay(d: Display, root: { dataset: DOMStringMap } = docum
   root.dataset.artStyle = d.artStyle.id;
   // Live 3D rigs rebuild their body regions when this changes; no reload.
   setAnatomyDetailSetting(d.anatomyDetail ?? 'auto', d.anatomyDetailAdvanced ?? {});
+  // Soft-tissue jiggle follows the toggle and reduced motion (the setting, or the device's when 'system').
+  setSoftTissueMotionPreference({
+    secondaryMotion: d.secondaryMotion !== 'off',
+    reducedMotion: d.motion === 'reduce' || (d.motion === 'system' && devicePrefersReducedMotion()),
+  });
+}
+
+function devicePrefersReducedMotion(): boolean {
+  try {
+    const mm = (globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia;
+    return !!mm && mm('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
 }

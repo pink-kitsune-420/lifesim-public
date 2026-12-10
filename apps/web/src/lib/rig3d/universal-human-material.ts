@@ -47,17 +47,25 @@ function attachUniversalSkinShader(
     shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
 
     // Surface-region pigment (T-2518): rgb + (1 - coverage), so meshes without the attribute stay untinted.
+    // Skin stretch (T-2520): x = signed edge stretch vs rest (−1 compressed .. 1 taut), y = contact/tension intensity.
+    // Meshes without the attribute read the GL default (0, 0), i.e. relaxed skin. vSkinRest is the bind-space
+    // position, a stable coordinate for the wrinkle pattern.
     shader.vertexShader = (shader.vertexShader ?? '')
       .replace(
         '#include <common>',
         `#include <common>
         attribute vec4 regionTint;
-        varying vec4 vRegionTint;`,
+        varying vec4 vRegionTint;
+        attribute vec2 skinStretch;
+        varying vec2 vSkinStretch;
+        varying vec3 vSkinRest;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vRegionTint = regionTint;`,
+        vRegionTint = regionTint;
+        vSkinStretch = skinStretch;
+        vSkinRest = position;`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -65,7 +73,36 @@ function attachUniversalSkinShader(
         '#include <map_fragment>',
         `#include <map_fragment>
         float regionTintW = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vRegionTint.rgb, regionTintW);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, vRegionTint.rgb, regionTintW);
+        float skinTaut = clamp(vSkinStretch.x, 0.0, 1.0);
+        float skinBunch = clamp(-vSkinStretch.x, 0.0, 1.0);
+        // Taut skin blanches: lighter and less saturated where it is stretched over the tissue below.
+        float skinLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(skinLum) * 1.12 + uSubsurfaceColor * 0.06, skinTaut * 0.34);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor *= 1.0 - 0.38 * skinTaut;`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (skinBunch > 0.01) {
+          // Fine wrinkles where skin bunches: a bind-space ridge pattern, bump-mapped through screen derivatives.
+          vec3 wp = vSkinRest * 1000.0;
+          float wr = sin(wp.y * 0.92 + sin(wp.x * 0.37) * 1.7 + wp.z * 0.21) * 0.6 + sin(wp.x * 0.61 - wp.z * 0.53) * 0.4;
+          float wh = wr * skinBunch * 0.00028;
+          vec3 dpdx = dFdx(-vViewPosition);
+          vec3 dpdy = dFdy(-vViewPosition);
+          float dhx = dFdx(wh);
+          float dhy = dFdy(wh);
+          vec3 r1 = cross(dpdy, normal);
+          vec3 r2 = cross(normal, dpdx);
+          float det = dot(dpdx, r1);
+          vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+          normal = normalize(abs(det) * normal - grad);
+        }`,
       )
       .replace(
         '#include <common>',
@@ -80,7 +117,9 @@ function attachUniversalSkinShader(
         uniform float uRimStrength;
         uniform float uFlushStrength;
         uniform vec3 uFlushColor;
-        uniform float uPulseMod;`,
+        uniform float uPulseMod;
+        varying vec2 vSkinStretch;
+        varying vec3 vSkinRest;`,
       )
       .replace(
         '#include <dithering_fragment>',
@@ -90,8 +129,14 @@ function attachUniversalSkinShader(
         float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
         float wrapRim = pow(1.0 - ndv, 2.2);
         float perfBoost = 1.0 + uFlushStrength * 0.65 + uPulseMod * 0.12;
+        float stTaut = clamp(vSkinStretch.x, 0.0, 1.0);
+        float stPress = clamp(vSkinStretch.y, 0.0, 1.0);
         gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.34 * perfBoost);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.24, clamp(uFlushStrength * (0.28 + 0.36 * wrapRim) + uPulseMod * 0.04, 0.0, 0.42));
+        // Thin, taut skin lets more subsurface light through.
+        gl_FragColor.rgb += uSubsurfaceColor * (stTaut * uSssStrength * 0.22);
+        // Flush concentrates where tension and contact are high (blood pushed to the edges of a press or a stretch).
+        float flushFocus = 1.0 + 1.6 * stPress + 0.8 * stTaut;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.24, clamp(uFlushStrength * (0.28 + 0.36 * wrapRim) * flushFocus + uPulseMod * 0.04 + stPress * 0.1, 0.0, 0.5));
         float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
         if (uPainterly > 0.05) {
           float shadowMask = 1.0 - smoothstep(0.18, 0.54, lum);
@@ -111,7 +156,7 @@ function attachUniversalSkinShader(
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v4-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-skin-v5-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(

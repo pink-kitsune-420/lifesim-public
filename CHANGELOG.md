@@ -8,6 +8,15 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Soft Tissue, Skin Contacts & Stretchy Skin (T-2520)**: skin now bounces with motion, dents under fingers, stretches when pulled and passes tension into the tissue around it.
+  - `ctx.registerSoftBody` adds GPU-skinned spring bones: ellipsoid weight painting, a fixed-rate spring/damper driven by bone acceleration and gravity in any pose, soft limits and arm/thigh colliders.
+  - Base presets: chest, glutes, belly and inner thighs.
+  - Per-region jiggle (0–150 %) and firmness, and a Display secondary-motion toggle; reduced motion turns jiggle off.
+  - `rig.addSkinContact` presses, grabs, pinches and pulls the skin with volume-preserving dents. Finger effectors and port scenes add contacts, and stretched port rims spread tension into the skin around them.
+  - The skin shader blanches and smooths taut skin, wrinkles compressed skin and concentrates flush, in every art style and in port canals.
+  - Anatomy Detail drives the rate, body set, colliders and contact cap. Adult-only bodies and contacts are refused under 18, and minors keep flat chest presets and restricted contact zones.
+  - The Animation Lab has soft-tissue sliders and skin-contact tryouts.
+
 - **Body Ports, Contact Solver, Object Profiles, Hands & Scenes (T-2519)**: add-ons can cut a port (an opening plus a canal) into a torso surface region with `ctx.registerPort`. The rim is welded watertight into `torso_skin`, skirt rings resample the removed skin, and the canal is skinned to the hips with its own material group, rebuilding live with Anatomy Detail `canalRings` × `canalRadial`. `solvePortRings` turns finger capsules and object cross-sections into a per-ring polar radial field, with:
   - rest tone and convex-fill stretch toward finger angles;
   - hooks, axial smoothing and viscoelastic recovery within `recoverySec`;
