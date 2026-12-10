@@ -51,7 +51,7 @@ interface RawHumanJson {
     skinW: string;
     allTris: string;
     sternumDrape: string;
-    head: { src: string; uv: string; tris: string };
+    head: { lipRings: number[][]; src: string; uv: string; tris: string };
     torso: { src: string; uv: string; tris: string; garmentMask: string };
   };
   extras: {
@@ -102,6 +102,7 @@ export interface DecodedHumanAsset {
   bodySkinW: Uint8Array;
   allTris: Uint16Array;
   sternumDrape: Uint8Array;
+  lipRings: number[][];
   headSrc: Uint16Array;
   headUv: Float32Array;
   headTris: Uint16Array;
@@ -193,6 +194,7 @@ export function getUniversalHumanAsset(): DecodedHumanAsset {
     bodySkinW: decodeBytes(raw.body.skinW),
     allTris: toUint16(raw.body.allTris),
     sternumDrape: decodeBytes(raw.body.sternumDrape),
+    lipRings: raw.body.head.lipRings,
     headSrc: toUint16(raw.body.head.src),
     headUv: toNormUv(raw.body.head.uv),
     headTris: toUint16(raw.body.head.tris),
@@ -609,27 +611,69 @@ export function buildSubmeshGeometry(src: Uint16Array, uv: Float32Array, tris: U
   return geo;
 }
 
+/** Build torso skin geometry, culling occluded triangles strictly covered by active garments (preserving a 2-ring border around hems). */
+export function buildTorsoSkinGeometry(ev: EvaluatedUniversalHuman, occludedGarmentMask = 0): THREE.BufferGeometry {
+  const { asset } = ev;
+  if (occludedGarmentMask === 0) {
+    return buildSubmeshGeometry(asset.torsoSrc, asset.torsoUv, asset.torsoTris, ev);
+  }
+  const { torsoSrc, torsoTris, garmentMask } = asset;
+  const numTris = garmentMask.length;
+  const exposedVert = new Uint8Array(torsoSrc.length);
+  for (let ti = 0; ti < numTris; ti++) {
+    if ((garmentMask[ti]! & occludedGarmentMask) === 0) {
+      const ia = torsoTris[ti * 3]!;
+      const ib = torsoTris[ti * 3 + 1]!;
+      const ic = torsoTris[ti * 3 + 2]!;
+      exposedVert[ia] = 1;
+      exposedVert[ib] = 1;
+      exposedVert[ic] = 1;
+    }
+  }
+  const borderVert = new Uint8Array(exposedVert);
+  for (let ti = 0; ti < numTris; ti++) {
+    const ia = torsoTris[ti * 3]!;
+    const ib = torsoTris[ti * 3 + 1]!;
+    const ic = torsoTris[ti * 3 + 2]!;
+    if (exposedVert[ia] || exposedVert[ib] || exposedVert[ic]) {
+      borderVert[ia] = 1;
+      borderVert[ib] = 1;
+      borderVert[ic] = 1;
+    }
+  }
+  const keptTris: number[] = [];
+  for (let ti = 0; ti < numTris; ti++) {
+    const ia = torsoTris[ti * 3]!;
+    const ib = torsoTris[ti * 3 + 1]!;
+    const ic = torsoTris[ti * 3 + 2]!;
+    if ((garmentMask[ti]! & occludedGarmentMask) === 0 || borderVert[ia] || borderVert[ib] || borderVert[ic]) {
+      keptTris.push(ia, ib, ic);
+    }
+  }
+  return buildSubmeshGeometry(torsoSrc, asset.torsoUv, new Uint16Array(keptTris), ev);
+}
+
 export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeometry {
   const { asset } = ev;
   const geo = buildSubmeshGeometry(asset.headSrc, asset.headUv, asset.headTris, ev);
+  const positions = geo.getAttribute('position');
+  // The bake splits the UVs at the contact edge. Every lining triangle shares
+  // its source vertices with the adjacent lip or lining across that seam.
   const skinTris: number[] = [];
   const oralTris: number[] = [];
-  for (let ti = 0; ti < asset.headTris.length; ti += 3) {
-    const a = asset.headTris[ti]!;
-    const b = asset.headTris[ti + 1]!;
-    const c = asset.headTris[ti + 2]!;
-    const isOral = Math.abs(asset.headUv[a * 2]! - 0.08) < 0.001 && Math.abs(asset.headUv[a * 2 + 1]! - 0.518) < 0.001;
-    (isOral ? oralTris : skinTris).push(a, b, c);
+  for (let i = 0; i < asset.headTris.length; i += 3) {
+    const a = asset.headTris[i]!;
+    const isLining = Math.abs(asset.headUv[a * 2 + 1]! - 0.518) < 0.001;
+    (isLining ? oralTris : skinTris).push(a, asset.headTris[i + 1]!, asset.headTris[i + 2]!);
   }
-  const orderedTris = new Uint16Array(asset.headTris.length);
+  const orderedTris = new Uint16Array(skinTris.length + oralTris.length);
   orderedTris.set(skinTris);
   orderedTris.set(oralTris, skinTris.length);
   geo.setIndex(new THREE.BufferAttribute(orderedTris, 1));
-
-  const positions = geo.getAttribute('position');
+  const oralSet = new Set(oralTris);
   let minOralZ = Infinity;
   let maxOralZ = -Infinity;
-  for (const i of new Set(oralTris)) {
+  for (const i of oralSet) {
     const z = positions.getZ(i);
     minOralZ = Math.min(minOralZ, z);
     maxOralZ = Math.max(maxOralZ, z);
@@ -639,7 +683,7 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
   const middle = new THREE.Color('#7e3541');
   const back = new THREE.Color('#3d111c');
   const tissue = new THREE.Color();
-  for (const i of new Set(oralTris)) {
+  for (const i of oralSet) {
     const depth = THREE.MathUtils.clamp((maxOralZ - positions.getZ(i)) / Math.max(0.001, maxOralZ - minOralZ), 0, 1);
     if (depth < 0.55) tissue.copy(front).lerp(middle, depth / 0.55);
     else tissue.copy(middle).lerp(back, (depth - 0.55) / 0.45);
@@ -650,7 +694,6 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
   geo.setAttribute('color', new THREE.Uint8BufferAttribute(colors, 3, true));
 
   // Mask out inverted-hull ink outlines on oral interior & anterior inner-face features (lips, nostrils, lids)
-  const oralSet = new Set(oralTris);
   const outlineMask = new Float32Array(asset.headSrc.length);
   const headXz = 1 + (ev.scaleXZ - 1) * 0.35;
   const frontZ = ev.eyeCenterL.z - 0.024 * headXz;
@@ -688,6 +731,7 @@ export function applyLiveFaceExpressions(
   tongueGeo?: THREE.BufferGeometry,
   headJoint?: THREE.Vector3,
   hyoidLift = 0,
+  lipOpen = -1,
 ): void {
   const { asset, bodyPos, bodyNormals, lashPos, teethPos, tonguePos, scaleY, scaleXZ } = ev;
   const invQ = 1 / asset.meta.posQuant;
@@ -764,9 +808,21 @@ export function applyLiveFaceExpressions(
       for (let i = 0; i < t.idx.length; i++) {
         const list = headLookup.get(t.idx[i]!);
         if (!list) continue;
-        const dx = t.d[i * 3]! * sx;
-        const dy = t.d[i * 3 + 1]! * sy;
-        const dz = t.d[i * 3 + 2]! * sz;
+        // Preserve jaw movement at the chin while freeing the nearby lips to
+        // close. Use bind-space distances so the transition follows each head.
+        let mobility = 1;
+        if (lipOpen >= 0 && (k === 'expr_mouth_open' || k === 'expr_mouth_wide')) {
+          const v = t.idx[i]! * 3;
+          const mid = asset.lipRings[0]![0]! * 3;
+          const dy = (bodyPos[v + 1]! - bodyPos[mid + 1]!) / scaleY;
+          const dz = (bodyPos[v + 2]! - bodyPos[mid + 2]!) / headXz;
+          const dx = (bodyPos[v]! - bodyPos[mid]!) / headXz;
+          const distance = Math.sqrt(dx * dx * 0.25 + dy * dy + dz * dz * 0.6);
+          mobility -= (1 - lipOpen) * (1 - THREE.MathUtils.smoothstep(distance, 0.012, 0.05));
+        }
+        const dx = t.d[i * 3]! * sx * mobility;
+        const dy = t.d[i * 3 + 1]! * sy * mobility;
+        const dz = t.d[i * 3 + 2]! * sz * mobility;
         for (const li of list) {
           hPosArr[li * 3]! += dx;
           hPosArr[li * 3 + 1]! += dy;

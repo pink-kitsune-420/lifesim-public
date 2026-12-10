@@ -16,6 +16,7 @@ import type { ArtStyleRender } from '@lifesim/images';
 import { createOutlineMesh } from './anime-toon-material';
 import { buildUniversalSkinTextures } from './face-texture-painter';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
+import { createLipPose } from './lip-pose';
 import { createOralAnatomyRig, type OralAnimationInput, type OralFrameResult } from './oral-anatomy';
 import type { HumanoidJointKey, JointWorldMap, Rig3DInstance } from './rig3d-types';
 import { resolveStyleProfile } from './style-profile';
@@ -24,6 +25,7 @@ import {
   buildFittedGarmentGeometry,
   buildHeadGeometry,
   buildSubmeshGeometry,
+  buildTorsoSkinGeometry,
   evaluateUniversalHuman,
   type EvaluatedUniversalHuman,
   GARMENT_BITS,
@@ -308,7 +310,23 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   root.add(headMesh);
   attachSkinnedOutline('head_skin', headGeo);
 
-  const torsoGeo = trackGeo(buildSubmeshGeometry(asset.torsoSrc, asset.torsoUv, asset.torsoTris, ev));
+  const dressState = pal.dressState ?? 'clothed';
+  const isBasewear = dressState === 'basewear' || pal.topStyle === 'none';
+  const topStyle = pal.topStyle ?? 'tee';
+  const isHoodieOrBlazer = topStyle === 'hoodie' || topStyle === 'blazer' || topStyle === 'jacket';
+  const isTank = topStyle === 'tank' || topStyle === 'sleeveless';
+  const isLongSleeve = topStyle === 'longsleeve' || topStyle === 'sweater' || isHoodieOrBlazer;
+  const topBit = isTank ? GARMENT_BITS.TANK : isLongSleeve ? GARMENT_BITS.LONGSLEEVE : GARMENT_BITS.TEE;
+  const bottomStyle = pal.bottomStyle ?? 'trousers';
+  const isSkirt = bottomStyle === 'skirt' || bottomStyle === 'pleated-skirt';
+  const isShorts = bottomStyle === 'shorts';
+  const occludedGarmentMask = isBasewear
+    ? (pal.chestStyle === 'developed' ? GARMENT_BITS.UNDERWEAR_TOP : 0) | GARMENT_BITS.UNDERWEAR_BOTTOM
+    : topBit |
+      (isSkirt ? GARMENT_BITS.UNDERWEAR_BOTTOM : isShorts ? GARMENT_BITS.SHORTS : GARMENT_BITS.TROUSERS) |
+      (pal.shoeStyle !== 'barefoot' ? GARMENT_BITS.SHOES : 0);
+
+  const torsoGeo = trackGeo(buildTorsoSkinGeometry(ev, occludedGarmentMask));
   const torsoMesh = new THREE.SkinnedMesh(torsoGeo, skinMat);
   torsoMesh.name = 'torso_skin';
   torsoMesh.frustumCulled = false;
@@ -354,6 +372,36 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const oralRig = createOralAnatomyRig({ ev, headJoint, pal, ramps, render, profile });
   facialGroup.add(oralRig.group);
+  const poseLips = createLipPose(ev, headGeo);
+  const contactCenter = new THREE.Vector3();
+  const strawLength = 0.058;
+  const straw = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(1, 1, strawLength, 32, 1, true)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#4a9b98', roughness: 0.48, side: THREE.DoubleSide })),
+  );
+  straw.name = 'drinking_straw';
+  straw.rotation.x = Math.PI / 2;
+  straw.scale.set(0.003, 1, 0.003);
+  straw.visible = false;
+  facialGroup.add(straw);
+
+  const popsicle = new THREE.Group();
+  popsicle.name = 'popsicle';
+  const popsicleBar = new THREE.Mesh(
+    trackGeo(new THREE.CapsuleGeometry(0.0075, 0.027, 6, 16)),
+    trackMat(new THREE.MeshPhysicalMaterial({ color: '#ef7c8e', roughness: 0.38, clearcoat: 0.25 })),
+  );
+  popsicleBar.name = 'popsicle_bar';
+  popsicleBar.scale.z = 0.48;
+  const popsicleStick = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.006, 0.024, 0.002)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#d9ae76', roughness: 0.82 })),
+  );
+  popsicleStick.name = 'popsicle_stick';
+  popsicleStick.position.y = -0.033;
+  popsicle.add(popsicleBar, popsicleStick);
+  popsicle.visible = false;
+  facialGroup.add(popsicle);
 
   // 4a. Optional 3D Earrings anchored directly to MakeHuman earlobe landmarks
   const earringKind = rigFeatureFlags(pal).earrings;
@@ -522,9 +570,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   root.userData.headH = headH;
 
   // 5. Fitted Skinned Wardrobe (or clean anatomical basewear when dressState === 'basewear' / 'none')
-  const dressState = pal.dressState ?? 'clothed';
-  const isBasewear = dressState === 'basewear' || pal.topStyle === 'none';
-
   const hipY = restWorldPositions[13]!.y;
   const kneeY = restWorldPositions[14]!.y;
   const ankleY = restWorldPositions[15]!.y;
@@ -557,11 +602,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     bindGarment('underwear_bottom', buildFittedGarmentGeometry(ev, { bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), bwPack.material);
   } else {
-    const topStyle = pal.topStyle ?? 'tee';
-    const isHoodieOrBlazer = topStyle === 'hoodie' || topStyle === 'blazer' || topStyle === 'jacket';
-    const isTank = topStyle === 'tank' || topStyle === 'sleeveless';
-    const isLongSleeve = topStyle === 'longsleeve' || topStyle === 'sweater' || isHoodieOrBlazer;
-    const topBit = isTank ? GARMENT_BITS.TANK : isLongSleeve ? GARMENT_BITS.LONGSLEEVE : GARMENT_BITS.TEE;
     const topFabric: ClothingFabricKind = isHoodieOrBlazer ? 'fleece' : 'cotton';
     const topPack = createClothingMaterial(ramps.top.base, topFabric, render, profile);
     trackMat(topPack.material);
@@ -578,9 +618,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       true,
     );
 
-    const bottomStyle = pal.bottomStyle ?? 'trousers';
-    const isSkirt = bottomStyle === 'skirt' || bottomStyle === 'pleated-skirt';
-    const isShorts = bottomStyle === 'shorts';
     const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';
     const botPack = createClothingMaterial(ramps.bottom.base, botFabric, render, profile);
     trackMat(botPack.material);
@@ -667,30 +704,60 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let activeExpr: string = pal.expression ?? 'calm';
   const baselineFatigue = pal.energyPct !== undefined && pal.energyPct < 35 ? clamp((35 - pal.energyPct) / 140, 0, 0.2) : 0;
   let lastStateSig = '';
+  let lastOralVisible = false;
+  let lastBlinkAmt = 0;
 
   const syncExpressions = (blinkAmt: number, dtSeconds = 0, elapsedSeconds = 0) => {
+    lastBlinkAmt = blinkAmt;
     const qBlink = Math.round(blinkAmt * 20) / 20;
     const baseWeights = resolveExpressionWeights(activeExpr, qBlink, baselineFatigue);
     const oralRes: OralFrameResult = oralRig.update(dtSeconds, elapsedSeconds, {
+      skinnedLiningVisible: headMesh.visible,
       baseJawOpen: baseWeights.expr_mouth_open ?? 0,
       expression: activeExpr,
       exertionPct: pal.exertionPct ?? 15,
       hydrationPct: pal.hydrationPct ?? 78,
       speaking: !!pal.speaking,
     });
+    lastOralVisible = oralRig.group.visible;
 
     baseWeights.expr_mouth_open = clamp(oralRes.effectiveJawOpen, 0, 1);
     baseWeights.expr_mouth_wide = Math.max(baseWeights.expr_mouth_wide ?? 0, clamp((oralRes.effectiveJawOpen - 0.32) / 0.68, 0, 0.85));
     baseWeights.expr_nostril_flare = Math.max(baseWeights.expr_nostril_flare ?? 0, oralRes.nostrilFlare);
     baseWeights.expr_neck_strain = Math.max(baseWeights.expr_neck_strain ?? 0, oralRes.neckStrain);
 
+    baseWeights.expr_pout = Math.max(baseWeights.expr_pout ?? 0, oralRes.lipPurse * 0.72);
     const qJaw = Math.round(baseWeights.expr_mouth_open * 40);
     const qHyoid = Math.round(oralRes.hyoidLift * 20);
     const qFlare = Math.round((baseWeights.expr_nostril_flare ?? 0) * 20);
-    const sig = `${activeExpr}|${qBlink}|${qJaw}|${qHyoid}|${qFlare}`;
+    const sig = `${activeExpr}|${qBlink}|${qJaw}|${qHyoid}|${qFlare}|${oralRes.lipOpen}|${oralRes.lipPurse}|${oralRes.strawDiameterMm}|${oralRes.popsicleMode}`;
     if (sig === lastStateSig) return;
     lastStateSig = sig;
-    applyLiveFaceExpressions(ev, headGeo, lashGeo, baseWeights, undefined, undefined, headJoint, oralRes.hyoidLift);
+    applyLiveFaceExpressions(ev, headGeo, lashGeo, baseWeights, undefined, undefined, headJoint, oralRes.hyoidLift, oralRes.lipOpen);
+    straw.visible = oralRes.strawDiameterMm > 0;
+    popsicle.visible = oralRes.popsicleMode !== 'none';
+    if (oralRes.lipOpen >= 0 || popsicle.visible) {
+      const lipOpen = oralRes.lipOpen >= 0 ? oralRes.lipOpen : oralRes.popsicleMode === 'lick' ? 0.2 : 0;
+      const radius = oralRes.strawDiameterMm > 0 ? oralRes.strawDiameterMm * 0.0005 : oralRes.popsicleMode === 'suck' ? 0.006 : 0;
+      poseLips(lipOpen, oralRes.effectiveJawOpen, oralRes.lipPurse, radius, contactCenter);
+      if (straw.visible) {
+        straw.scale.set(radius, 1, radius);
+        straw.position.copy(contactCenter).sub(headJoint);
+        straw.position.z += strawLength / 2 - 0.005;
+      }
+      if (popsicle.visible) {
+        popsicle.position.copy(contactCenter).sub(headJoint);
+        popsicle.rotation.set(0, 0, oralRes.popsicleMode === 'lick' ? Math.PI / 2 - 0.16 : 0.04);
+        if (oralRes.popsicleMode === 'lick') {
+          popsicle.position.x += 0.024;
+          popsicle.position.y += 0.001;
+          popsicle.position.z += 0.012;
+        } else {
+          popsicle.position.y -= 0.003;
+          popsicle.position.z += 0.002;
+        }
+      }
+    }
   };
   syncExpressions(0, 0, 0);
 
@@ -836,6 +903,32 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const getOralDebugMetrics = () => oralRig.getDebugMetrics();
 
+  const _visHeadPos = new THREE.Vector3();
+  const _visCamPos = new THREE.Vector3();
+  const _visHeadQuat = new THREE.Quaternion();
+  const _visHeadFwd = new THREE.Vector3();
+  const _visToCam = new THREE.Vector3();
+
+  const updateVisibility = (camera?: THREE.Camera) => {
+    if (!camera || !headMesh.visible) {
+      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = true;
+      oralRig.group.visible = lastOralVisible;
+      return;
+    }
+    headBone.updateWorldMatrix(true, false);
+    headBone.getWorldPosition(_visHeadPos);
+    headBone.getWorldQuaternion(_visHeadQuat);
+    camera.getWorldPosition(_visCamPos);
+    _visHeadFwd.set(0, 0, 1).applyQuaternion(_visHeadQuat).normalize();
+    _visToCam.subVectors(_visCamPos, _visHeadPos).normalize();
+    const isBackFacing = _visHeadFwd.dot(_visToCam) < -0.65;
+    oralRig.group.visible = !isBackFacing && lastOralVisible;
+    const eyesVisible = !isBackFacing && lastBlinkAmt < 0.94;
+    lEyeMesh.visible = eyesVisible;
+    rEyeMesh.visible = eyesVisible;
+    lashMesh.visible = !isBackFacing;
+  };
+
   const dispose = () => {
     oralRig.dispose();
     for (const g of geometries) g.dispose();
@@ -851,6 +944,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     setOralState,
     getOralDebugMetrics,
     update,
+    updateVisibility,
     getJointWorldPositions,
     getBoundingMetrics,
     dispose,

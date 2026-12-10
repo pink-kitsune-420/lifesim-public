@@ -16,21 +16,10 @@ import type { EvaluatedUniversalHuman } from './universal-human-data';
 
 export type OralAnimationMode = 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow';
 
-export interface OralAnimationInput {
-  mode?: OralAnimationMode;
-  /** Manual jaw opening override 0..1 (undefined = driven by expression/mode). */
-  jawOpen?: number;
-  /** Pharyngeal & faucial throat expansion 0..1. */
-  throatExpansion?: number;
-  /** Tongue protrusion 0..1. */
-  tongueOut?: number;
-  /** Tongue tip elevation -1 (depressed) .. +1 (curled toward palate). */
-  tongueLift?: number;
-  /** Monotonic counter/timestamp to trigger a swallow peristalsis cycle. */
-  swallowTrigger?: number;
-}
+export type OralAnimationInput = NonNullable<RigPalette['oralState']>;
 
 export interface OralUpdateContext {
+  skinnedLiningVisible?: boolean;
   baseJawOpen: number;
   expression: string;
   exertionPct: number;
@@ -40,6 +29,10 @@ export interface OralUpdateContext {
 
 export interface OralFrameResult {
   effectiveJawOpen: number;
+  lipOpen: number;
+  lipPurse: number;
+  strawDiameterMm: number;
+  popsicleMode: 'none' | 'lick' | 'suck';
   throatExpansion: number;
   hyoidLift: number;
   nostrilFlare: number;
@@ -930,9 +923,9 @@ export function createOralAnatomyRig(opts: {
   throatGeo.computeVertexNormals();
   geometries.push(throatGeo);
   const throatMat = palatePack.material.clone();
-  throatMat.clearcoat = 0.08;
+  throatMat.clearcoat = 0;
   throatMat.roughness = 0.72;
-  throatMat.specularIntensity = 0.22;
+  throatMat.specularIntensity = 0.035;
   throatMat.emissiveIntensity = 0.14;
   materials.push(throatMat);
   const throatMesh = new THREE.Mesh(throatGeo, throatMat);
@@ -995,7 +988,7 @@ export function createOralAnatomyRig(opts: {
   const bcCol: number[] = [];
   const bcIdx: number[] = [];
 
-  const bcFrontZ = upMetrics.frontZ - 0.0015;
+  const bcFrontZ = upMetrics.frontZ + 0.0005;
   const bcBackZ = palBackZ - 0.003;
   const bcTopY = palRoofY + 0.001;
   const bcRestBotY = loMetrics.gumY - 0.0035;
@@ -1184,6 +1177,10 @@ export function createOralAnatomyRig(opts: {
   const state: Required<OralAnimationInput> = {
     mode: pal.oralState?.mode ?? (pal.speaking ? 'speaking' : 'auto'),
     jawOpen: pal.oralState?.jawOpen ?? -1, // < 0 means driven automatically
+    lipOpen: pal.oralState?.lipOpen ?? -1,
+    lipPurse: pal.oralState?.lipPurse ?? 0,
+    strawDiameterMm: pal.oralState?.strawDiameterMm ?? 0,
+    popsicleMode: pal.oralState?.popsicleMode ?? 'none',
     throatExpansion: pal.oralState?.throatExpansion ?? -1,
     tongueOut: pal.oralState?.tongueOut ?? -1,
     tongueLift: pal.oralState?.tongueLift ?? 0,
@@ -1204,6 +1201,10 @@ export function createOralAnatomyRig(opts: {
   const setOralState = (next: Partial<OralAnimationInput>) => {
     if (next.mode !== undefined) state.mode = next.mode;
     if (next.jawOpen !== undefined) state.jawOpen = next.jawOpen;
+    if (next.lipOpen !== undefined) state.lipOpen = next.lipOpen;
+    if (next.lipPurse !== undefined) state.lipPurse = next.lipPurse;
+    if (next.strawDiameterMm !== undefined) state.strawDiameterMm = next.strawDiameterMm;
+    if (next.popsicleMode !== undefined) state.popsicleMode = next.popsicleMode;
     if (next.throatExpansion !== undefined) state.throatExpansion = next.throatExpansion;
     if (next.tongueOut !== undefined) state.tongueOut = next.tongueOut;
     if (next.tongueLift !== undefined) state.tongueLift = next.tongueLift;
@@ -1256,7 +1257,15 @@ export function createOralAnatomyRig(opts: {
     if (state.throatExpansion >= 0) targetThroat = clamp(state.throatExpansion, 0, 1);
 
     let targetTongueOut = state.tongueOut >= 0 ? clamp(state.tongueOut, 0, 1) : 0;
-    const targetTongueLift = clamp(state.tongueLift, -1, 1);
+    let targetTongueLift = clamp(state.tongueLift, -1, 1);
+    if (state.popsicleMode === 'lick') {
+      const lickWave = 0.5 + 0.5 * Math.sin(elapsedSeconds * 4.2);
+      targetTongueOut = 0.58 + lickWave * 0.42;
+      targetTongueLift = 0.05 + lickWave * 0.85;
+    } else if (state.popsicleMode === 'suck') {
+      targetTongueOut = Math.min(targetTongueOut, 0.18);
+      targetTongueLift = Math.min(targetTongueLift, 0.08);
+    }
 
     if (swallowPhase >= 0) {
       targetJaw = Math.min(targetJaw, 0.08);
@@ -1269,9 +1278,40 @@ export function createOralAnatomyRig(opts: {
     curTongueOut = THREE.MathUtils.lerp(curTongueOut, targetTongueOut, lerpRate);
     curTongueLift = THREE.MathUtils.lerp(curTongueLift, targetTongueLift, lerpRate);
 
-    // Visibility: show oral cavity seamlessly once lips part even slightly (or when tongue/throat manually posed)
-    const isVisible = curJaw > 0.035 || curTongueOut > 0.04 || curThroatExp > 0.08 || mode === 'wide-open' || mode === 'yawn' || mode === 'speaking';
+    // Visibility & progressive occlusion culling: skip hidden oral sub-meshes & CPU deformation when closed/shallow
+    const strawDiameterMm = clamp(state.strawDiameterMm, 0, 12);
+    const relaxed = ctx.expression === 'neutral' || ctx.expression === 'calm' || mode === 'rest';
+    const atRest = curJaw < 0.001 && curTongueOut < 0.001 && relaxed;
+    const lipOpen = strawDiameterMm > 0 ? 0 : state.lipOpen < 0 ? (atRest ? 0 : -1) : clamp(state.lipOpen, 0, 1);
+    const aperture = lipOpen < 0 ? curJaw : lipOpen;
+    const isVisible = lipOpen < 0 || aperture > 0;
     group.visible = isVisible;
+
+    const hyoidLift = swallowPhase >= 0 ? Math.sin(swallowPhase * Math.PI) * 0.85 : curThroatExp * 0.25;
+    const nostrilFlare = clamp(curThroatExp * 0.55 + yawnCurve * 0.4 + clamp(ctx.exertionPct / 100, 0, 1) * 0.35, 0, 0.85);
+    const neckStrain = clamp(hyoidLift * 0.55 + curThroatExp * 0.28, 0, 0.75);
+    const frame = {
+      effectiveJawOpen: curJaw,
+      lipOpen,
+      lipPurse: clamp(state.lipPurse, 0, 1),
+      strawDiameterMm,
+      popsicleMode: state.popsicleMode,
+      throatExpansion: curThroatExp,
+      hyoidLift,
+      nostrilFlare,
+      neckStrain,
+    };
+    if (!isVisible) return frame;
+
+    const showDeepThroat = aperture > 0.22;
+    const showPalate = aperture > 0.14;
+    // The head already supplies a continuous, animated cheek wall. Only
+    // render the procedural chamber in an isolated anatomy view.
+    const showBuccal = !ctx.skinnedLiningVisible && aperture > 0.08;
+    throatMesh.visible = showDeepThroat;
+    uvulaMesh.visible = showDeepThroat;
+    palateMesh.visible = showPalate;
+    buccalMesh.visible = showBuccal;
 
     // 1. TMJ Jaw rotation on lower teeth + gums + tongue (calibrated against MakeHuman open inner lower lip)
     const jawAngle = curJaw * 0.44;
@@ -1284,100 +1324,106 @@ export function createOralAnatomyRig(opts: {
     const swallowVelumLift = swallowPhase >= 0 ? Math.sin(Math.min(1, swallowPhase * 2) * Math.PI) * 0.65 : 0;
     const palateLift = clamp(curThroatExp * 0.72 + yawnCurve * 0.35 + swallowVelumLift, 0, 1.15);
 
-    const pAttr = palateGeo.getAttribute('position') as THREE.BufferAttribute;
-    const pArr = pAttr.array as Float32Array;
-    for (let i = 0; i < palLiftWeights.length; i++) {
-      const lw = palLiftWeights[i]!;
-      const fw = palFaucialWeights[i]!;
-      pArr[i * 3] = palBasePos[i * 3]! + fw * curThroatExp * 0.0046;
-      pArr[i * 3 + 1] = palBasePos[i * 3 + 1]! + lw * (palateLift * 0.0045 + breathPhase * 0.0004);
-      pArr[i * 3 + 2] = palBasePos[i * 3 + 2]! - lw * swallowVelumLift * 0.0018;
-    }
-    pAttr.needsUpdate = true;
-    palateGeo.computeVertexNormals();
-    palateGeo.computeBoundingBox();
-
-    // 3. Uvula animation (tracks soft palate lift + gentle breathing flutter + vocal shimmer)
-    const uvulaY = uvulaBaseY + palateLift * 0.002 + swallowVelumLift * 0.002;
-    const uvulaZ = uvulaBaseZ - swallowVelumLift * 0.0018;
-    uvulaMesh.position.set(0, uvulaY, uvulaZ);
-    const speakJitter = mode === 'speaking' ? Math.sin(elapsedSeconds * 24) * 0.08 : 0;
-    uvulaMesh.rotation.x = 0.14 + breathPhase * 0.07 + curThroatExp * 0.18 + speakJitter;
-    uvulaMesh.rotation.z = Math.sin(elapsedSeconds * 1.35) * 0.045;
-    curUvulaZ = uvulaZ;
-
-    // 4. Expandable Animated Pharyngeal Throat (clamped strictly inside neckLumen)
-    const tAttr = throatGeo.getAttribute('position') as THREE.BufferAttribute;
-    const tArr = tAttr.array as Float32Array;
-    const dilationAmt = clamp(curThroatExp * 0.48 + breathPhase * exertionScale, -0.05, 0.56);
-    const wavePos = swallowPhase >= 0 ? swallowPhase * (thRings - 0.5) : -10;
-
-    for (let r = 0; r < thRings; r++) {
-      const t = r / (thRings - 1);
-      const [cx, cy, cz] = thBaseCenters[r]!;
-      const [baseRx, baseRy] = thBaseRadii[r]!;
-      const bell = r === 0 ? 0.35 : Math.sin(((r - 0.3) / (thRings - 1)) * Math.PI);
-      const swallowConstrict = swallowPhase >= 0 ? Math.exp(-Math.pow(r - wavePos, 2) / 1.7) * 0.44 : 0;
-      const mul = Math.max(0.45, 1 + dilationAmt * bell - swallowConstrict);
-
-      const rx = Math.min(safeRx, baseRx * mul);
-      const ry = Math.min(safeRz, baseRy * (1 + (mul - 1) * 0.9));
-      if (r === 3) curThroatRadiusMm = rx * 1000;
-
-      const N2 = thFrameN2[r]!;
-      for (let s = 0; s < thRadial; s++) {
-        const idx = r * thRadial + s;
-        const ang = (s / thRadial) * Math.PI * 2;
-        const cs = Math.cos(ang);
-        const sn = Math.sin(ang);
-        const vx = clamp(cx + cs * rx, -safeRx, safeRx);
-        const vy = cy + N2.y * sn * ry + palateLift * (1 - t) * 0.0022;
-        const vz = Math.max(minSafeThroatZ, clamp(cz + N2.z * sn * ry, neckCenterZ - safeRz, neckCenterZ + safeRz));
-        tArr[idx * 3] = vx;
-        tArr[idx * 3 + 1] = vy;
-        tArr[idx * 3 + 2] = vz;
+    if (showPalate) {
+      const pAttr = palateGeo.getAttribute('position') as THREE.BufferAttribute;
+      const pArr = pAttr.array as Float32Array;
+      for (let i = 0; i < palLiftWeights.length; i++) {
+        const lw = palLiftWeights[i]!;
+        const fw = palFaucialWeights[i]!;
+        pArr[i * 3] = palBasePos[i * 3]! + fw * curThroatExp * 0.0046;
+        pArr[i * 3 + 1] = palBasePos[i * 3 + 1]! + lw * (palateLift * 0.0045 + breathPhase * 0.0004);
+        pArr[i * 3 + 2] = palBasePos[i * 3 + 2]! - lw * swallowVelumLift * 0.0018;
       }
+      pAttr.needsUpdate = true;
+      palateGeo.computeVertexNormals();
+      palateGeo.computeBoundingBox();
     }
-    tAttr.needsUpdate = true;
-    throatGeo.computeVertexNormals();
-    throatGeo.computeBoundingBox();
 
-    // 4b. Dynamic Buccal Cheek & Floor-of-Mouth Tracking (tracks jaw opening & throat expansion seamlessly)
-    const bAttr = buccalGeo.getAttribute('position') as THREE.BufferAttribute;
-    const bArr = bAttr.array as Float32Array;
-    const [th0BaseRx, th0BaseRy] = thBaseRadii[0]!;
+    const dilationAmt = clamp(curThroatExp * 0.48 + breathPhase * exertionScale, -0.05, 0.56);
+    const [th0BaseRx] = thBaseRadii[0]!;
     const th0Mul = Math.max(0.45, 1 + dilationAmt * 0.35);
     const th0Rx = Math.min(safeRx, th0BaseRx * th0Mul);
-    const th0Ry = Math.min(safeRz, th0BaseRy * (1 + (th0Mul - 1) * 0.9));
-    for (let r = 0; r < bcRings; r++) {
-      const t = r / (bcRings - 1);
-      const zBase = THREE.MathUtils.lerp(bcFrontZ, bcBackZ, t);
-      const rx = THREE.MathUtils.lerp(
-        upMetrics.halfWidth * 0.96 + Math.sin(t * Math.PI) * 0.0042,
-        Math.min(safeRx * 0.94, Math.max(th0Rx + 0.001, ol.oralRearRx + 0.002)),
-        Math.pow(t, 0.9),
-      );
-      const topY = THREE.MathUtils.lerp(bcTopY + palateLift * 0.002 * THREE.MathUtils.smoothstep(t, 0.5, 1), palRoofY + 0.001, Math.pow(t, 1.2));
-      const botY = THREE.MathUtils.lerp(bcRestBotY - curJaw * 0.024, loMetrics.gumY - 0.004 - curJaw * 0.018, Math.pow(t, 1.15));
-      const midY = (topY + botY) * 0.5;
-      for (let s = 0; s < bcRadial; s++) {
-        const idx = r * bcRadial + s;
-        const ang = (s / bcRadial) * Math.PI * 2;
-        const cs = Math.cos(ang);
-        const sn = Math.sin(ang);
-        const vx = cs * rx;
-        const vy = sn < 0 ? THREE.MathUtils.lerp(midY, topY, -sn) : THREE.MathUtils.lerp(midY, botY, sn);
-        const zPull = sn > 0 ? (1 - t) * curJaw * 0.011 * sn : 0;
-        const cornerCurve = cs * cs * (1 - t) * 0.015;
-        const vz = Math.min(zBase - cornerCurve - zPull, safeCheekZ(Math.abs(vx)));
-        bArr[idx * 3] = vx;
-        bArr[idx * 3 + 1] = vy;
-        bArr[idx * 3 + 2] = vz;
+
+    if (showDeepThroat) {
+      // 3. Uvula animation (tracks soft palate lift + gentle breathing flutter + vocal shimmer)
+      const uvulaY = uvulaBaseY + palateLift * 0.002 + swallowVelumLift * 0.002;
+      const uvulaZ = uvulaBaseZ - swallowVelumLift * 0.0018;
+      uvulaMesh.position.set(0, uvulaY, uvulaZ);
+      const speakJitter = mode === 'speaking' ? Math.sin(elapsedSeconds * 24) * 0.08 : 0;
+      uvulaMesh.rotation.x = 0.14 + breathPhase * 0.07 + curThroatExp * 0.18 + speakJitter;
+      uvulaMesh.rotation.z = Math.sin(elapsedSeconds * 1.35) * 0.045;
+      curUvulaZ = uvulaZ;
+
+      // 4. Expandable Animated Pharyngeal Throat (clamped strictly inside neckLumen)
+      const tAttr = throatGeo.getAttribute('position') as THREE.BufferAttribute;
+      const tArr = tAttr.array as Float32Array;
+      const wavePos = swallowPhase >= 0 ? swallowPhase * (thRings - 0.5) : -10;
+
+      for (let r = 0; r < thRings; r++) {
+        const t = r / (thRings - 1);
+        const [cx, cy, cz] = thBaseCenters[r]!;
+        const [baseRx, baseRy] = thBaseRadii[r]!;
+        const bell = r === 0 ? 0.35 : Math.sin(((r - 0.3) / (thRings - 1)) * Math.PI);
+        const swallowConstrict = swallowPhase >= 0 ? Math.exp(-Math.pow(r - wavePos, 2) / 1.7) * 0.44 : 0;
+        const mul = Math.max(0.45, 1 + dilationAmt * bell - swallowConstrict);
+
+        const rx = Math.min(safeRx, baseRx * mul);
+        const ry = Math.min(safeRz, baseRy * (1 + (mul - 1) * 0.9));
+        if (r === 3) curThroatRadiusMm = rx * 1000;
+
+        const N2 = thFrameN2[r]!;
+        for (let s = 0; s < thRadial; s++) {
+          const idx = r * thRadial + s;
+          const ang = (s / thRadial) * Math.PI * 2;
+          const cs = Math.cos(ang);
+          const sn = Math.sin(ang);
+          const vx = clamp(cx + cs * rx, -safeRx, safeRx);
+          const vy = cy + N2.y * sn * ry + palateLift * (1 - t) * 0.0022;
+          const vz = Math.max(minSafeThroatZ, clamp(cz + N2.z * sn * ry, neckCenterZ - safeRz, neckCenterZ + safeRz));
+          tArr[idx * 3] = vx;
+          tArr[idx * 3 + 1] = vy;
+          tArr[idx * 3 + 2] = vz;
+        }
       }
+      tAttr.needsUpdate = true;
+      throatGeo.computeVertexNormals();
+      throatGeo.computeBoundingBox();
     }
-    bAttr.needsUpdate = true;
-    buccalGeo.computeVertexNormals();
-    buccalGeo.computeBoundingBox();
+
+    if (showBuccal) {
+      // 4b. Dynamic Buccal Cheek & Floor-of-Mouth Tracking (tracks jaw opening & throat expansion seamlessly)
+      const bAttr = buccalGeo.getAttribute('position') as THREE.BufferAttribute;
+      const bArr = bAttr.array as Float32Array;
+      for (let r = 0; r < bcRings; r++) {
+        const t = r / (bcRings - 1);
+        const zBase = THREE.MathUtils.lerp(bcFrontZ, bcBackZ, t);
+        const rx = THREE.MathUtils.lerp(
+          upMetrics.halfWidth * 0.96 + Math.sin(t * Math.PI) * 0.0042,
+          Math.min(safeRx * 0.94, Math.max(th0Rx + 0.001, ol.oralRearRx + 0.002)),
+          Math.pow(t, 0.9),
+        );
+        const topY = THREE.MathUtils.lerp(bcTopY + palateLift * 0.002 * THREE.MathUtils.smoothstep(t, 0.5, 1), palRoofY + 0.001, Math.pow(t, 1.2));
+        const botY = THREE.MathUtils.lerp(bcRestBotY - curJaw * 0.024, loMetrics.gumY - 0.004 - curJaw * 0.018, Math.pow(t, 1.15));
+        const midY = (topY + botY) * 0.5;
+        for (let s = 0; s < bcRadial; s++) {
+          const idx = r * bcRadial + s;
+          const ang = (s / bcRadial) * Math.PI * 2;
+          const cs = Math.cos(ang);
+          const sn = Math.sin(ang);
+          const vx = cs * rx;
+          const vy = sn < 0 ? THREE.MathUtils.lerp(midY, topY, -sn) : THREE.MathUtils.lerp(midY, botY, sn);
+          const zPull = sn > 0 ? (1 - t) * curJaw * 0.011 * sn : 0;
+          const cornerCurve = cs * cs * (1 - t) * 0.015;
+          const vz = Math.min(zBase - cornerCurve - zPull, safeCheekZ(Math.abs(vx)));
+          bArr[idx * 3] = vx;
+          bArr[idx * 3 + 1] = vy;
+          bArr[idx * 3 + 2] = vz;
+        }
+      }
+      bAttr.needsUpdate = true;
+      buccalGeo.computeVertexNormals();
+      buccalGeo.computeBoundingBox();
+    }
 
     // 5. Articulated Watertight Tongue Deformation (posterior depression, protrusion over incisors, curl, swallow)
     const tgAttr = tongueGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -1433,17 +1479,7 @@ export function createOralAnatomyRig(opts: {
     tongueGeo.computeVertexNormals();
     tongueGeo.computeBoundingBox();
 
-    const hyoidLift = swallowPhase >= 0 ? Math.sin(swallowPhase * Math.PI) * 0.85 : curThroatExp * 0.25;
-    const nostrilFlare = clamp(curThroatExp * 0.55 + yawnCurve * 0.4 + clamp(ctx.exertionPct / 100, 0, 1) * 0.35, 0, 0.85);
-    const neckStrain = clamp(hyoidLift * 0.55 + curThroatExp * 0.28, 0, 0.75);
-
-    return {
-      effectiveJawOpen: curJaw,
-      throatExpansion: curThroatExp,
-      hyoidLift,
-      nostrilFlare,
-      neckStrain,
-    };
+    return frame;
   };
 
   const getDebugMetrics = (): OralDebugMetrics => ({

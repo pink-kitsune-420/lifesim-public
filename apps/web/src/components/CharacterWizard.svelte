@@ -65,6 +65,7 @@
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
+  import type { OralAnimationInput } from '../lib/rig3d';
   import HeadFaceControls from './HeadFaceControls.svelte';
   import ArtStylePicker from './ArtStylePicker.svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -114,6 +115,7 @@
   let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
   let condSearch = $state('');
   let condCategory = $state<'all' | 'selected' | string>('all');
+  let oralState = $state<OralAnimationInput>({ mode: 'auto' });
   let previewView = $state<StudioViewMode>('full');
   let previewPose = $state<StudioPoseId>('squat-stand');
   let previewWear = $state<string>('casual');
@@ -640,6 +642,7 @@
         {liveRigPalette}
         visualSpec={visualLook}
         {previewView}
+        {oralState}
         {previewPose}
         {previewWear}
         {portrait}
@@ -952,6 +955,11 @@
                 <ArtStylePicker compact sample={visualLook} />
               </div>
               <HeadFaceControls
+                {oralState}
+                onOralStateChange={(next) => {
+                  oralState = next;
+                  previewView = 'face';
+                }}
                 look={visualLook}
                 onChange={(look) => {
                   portrait = '';

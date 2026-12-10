@@ -272,6 +272,7 @@
         >
           Quick edit
         </button>
+        <button type="button" class="link" onclick={() => (window.location.hash = 'animation-lab')}>Animation Lab</button>
       </div>
       {#if scenarios[0] && quickStarts.length}
         <p class="quick-note">“Start with defaults” begins at {scenarios[0].label}.</p>

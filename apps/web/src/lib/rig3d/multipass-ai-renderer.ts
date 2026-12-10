@@ -129,7 +129,11 @@ export function positionCameraForRig(
   let targetY = m.minY + frameHeight * (rig.kind === 'procedural' ? 0.56 : 0.51);
   let dist = (frameHeight * (rig.kind === 'procedural' ? 2.32 : 2.18)) / zoomFactor;
 
-  if (preset === 'face') {
+  if (preset === 'mouth') {
+    const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
+    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.88 : m.height * 0.165);
+    dist = (rig.kind === 'procedural' ? headSpan * 1.25 : m.height * 0.2) / zoomFactor;
+  } else if (preset === 'face') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
     targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.72 : m.height * 0.135);
     dist = (rig.kind === 'procedural' ? headSpan * 2.1 : m.height * 0.38) / zoomFactor;
@@ -217,6 +221,7 @@ export async function renderPassToPngBytes(opts: {
 
   let tempMat: THREE.Material | null = null;
   try {
+    rig.updateVisibility?.(camera);
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;

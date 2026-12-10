@@ -8,6 +8,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Animation Lab**: a dedicated live 3D page for mouth, jaw, lip, tongue, throat, straw, and popsicle test animations, with a front-facing mouth close-up and desktop/mobile controls.
 - **AI Continuity & Visual Identity Bible**: every text model request (conversations, narration, life events, the web, shopping, world and story drafting) now carries one shared continuity block from `buildAiContinuityContext` (who, where, when, how the player feels, the story's direction and what just happened) through the new `CompleteRequest.context`. Pictures and clips compile from `visualBibleOf` / `compileVisualRequest`: one art style, stable per-character descriptors and seeds, the player's AI portrait as a likeness reference, add-on art direction and prompt presets. ComfyUI requests chain pose and map ControlNets, accept a character reference (IPAdapter) and LoRAs, and cutscene frames use deterministic seeds; a life with its own art style draws its scenes and portraits in it.
 - **Configurable Art Styles & Semi-Realistic Characters**: Five art style presets (semi-realistic anime by default, semi-realistic illustrated, soft anime cel, painterly cozy, editorial realism) plus a custom style, chosen in `Settings → Display` or the Character Wizard and optionally saved per life. One style drives the 2D rig (sculpted limbs, layered eyes, shaded hair, clothing folds), procedural portraits, painted scenes and AI image/video prompt tokens.
 - **Live Modifiers, Micro-Needs & Environment**: `api.modifier()` (`SimModifierDef`) lets mods add computed, never-stored effects on mood, stat gains/drains, option time by category and impressions. Seven condition-linked reserves cover sensory comfort, motivation, executive function, social energy, glycemic stability, mobility and airway comfort. The Health page and self-care actions show the reserves active for each character. Environmental pressure, care and chronic flares change them through replayable events. Older saves retain their existing wellbeing values. Medical rules packs move to `lifesim-medical-pack-v2` (`microNeeds`, `chronicConditions` with `flareMinutes` / `flareMicroNeeds`); v1 packs still import.
@@ -47,6 +48,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Custom (pack/AI-authored) chronic conditions never applied their flare mood and drains, and were left out of therapy calming and the mental-health report (a fixed list of eight ids). Flares now apply as live modifiers and every registered mental/neurodivergent condition counts.
 - Rig: earrings set to `none` no longer draw studs, `beard` draws the full beard, and sunglasses get tinted lenses.
 - Keyboard play: a contextual launcher (Health) could take Dock slot 1 ahead of every direct action.
+- Restored the continuous mouth lining and removed overlapping cheek surfaces in the built-in 3D character. (B-032)
+- Added independent 3D lip opening, pursing, snap-closed, straw-seal, and popsicle licking/sucking controls, plus camera- and clothing-aware anatomy culling.
 
 ## [0.10.0-alpha.3] - 2026-12-06
 

@@ -53,6 +53,34 @@
   const toothCycle: ToothCondition[] = ['healthy', 'chipped', 'gold-crown', 'missing'];
   const teethMap = $derived(parseDentalTeethMap(look.dentalTeeth));
 
+  function setPopsicleMode(mode: 'lick' | 'suck') {
+    if (oralState?.popsicleMode === mode) {
+      onOralStateChange?.({
+        ...oralState,
+        mode: 'auto',
+        jawOpen: -1,
+        lipOpen: -1,
+        lipPurse: 0,
+        strawDiameterMm: 0,
+        popsicleMode: 'none',
+        tongueOut: -1,
+        tongueLift: 0,
+      });
+      return;
+    }
+    onOralStateChange?.({
+      ...oralState,
+      mode: 'rest',
+      jawOpen: mode === 'lick' ? 0.48 : 0.28,
+      lipOpen: mode === 'lick' ? 0.32 : 0,
+      lipPurse: mode === 'lick' ? 0.2 : 0.9,
+      strawDiameterMm: 0,
+      popsicleMode: mode,
+      tongueOut: mode === 'lick' ? -1 : 0.1,
+      tongueLift: 0,
+    });
+  }
+
   function cycleTooth(num: number) {
     const cur = teethMap[num] ?? 'healthy';
     const nextCond = toothCycle[(toothCycle.indexOf(cur) + 1) % toothCycle.length]!;
@@ -159,12 +187,15 @@
               <button
                 type="button"
                 aria-pressed={(oralState?.mode ?? 'auto') === mode.id}
-                onclick={() => onOralStateChange({ ...oralState, mode: mode.id })}
+                onclick={() => onOralStateChange({ ...oralState, mode: mode.id, popsicleMode: 'none' })}
               >
                 {mode.label}
               </button>
             {/each}
-            <button type="button" onclick={() => onOralStateChange({ ...oralState, swallowTrigger: (oralState?.swallowTrigger ?? 0) + 1 })}>
+            <button
+              type="button"
+              onclick={() => onOralStateChange({ ...oralState, popsicleMode: 'none', swallowTrigger: (oralState?.swallowTrigger ?? 0) + 1 })}
+            >
               Swallow
             </button>
           </div>
@@ -186,6 +217,70 @@
                 }}
               />
             </label>
+            <label>
+              <span>Lip opening <output>{(oralState?.lipOpen ?? -1) < 0 ? 'Auto' : Math.round(oralState!.lipOpen! * 100) + '%'}</output></span>
+              <input
+                type="range"
+                aria-label="Lip opening"
+                min="-1"
+                max="100"
+                value={Math.max(-1, Math.round((oralState?.lipOpen ?? -1) * 100))}
+                oninput={(e) =>
+                  onOralStateChange({
+                    ...oralState,
+                    lipOpen: e.currentTarget.valueAsNumber < 0 ? -1 : e.currentTarget.valueAsNumber / 100,
+                    strawDiameterMm: 0,
+                    popsicleMode: 'none',
+                  })}
+              />
+            </label>
+            <label>
+              <span>Lip purse <output>{Math.round((oralState?.lipPurse ?? 0) * 100)}%</output></span>
+              <input
+                type="range"
+                aria-label="Lip purse"
+                min="0"
+                max="100"
+                value={Math.round((oralState?.lipPurse ?? 0) * 100)}
+                oninput={(e) => onOralStateChange({ ...oralState, lipPurse: e.currentTarget.valueAsNumber / 100 })}
+              />
+            </label>
+            <div class="oral-modes" role="group" aria-label="Lip contact">
+              <button type="button" onclick={() => onOralStateChange({ ...oralState, lipOpen: 0, strawDiameterMm: 0, popsicleMode: 'none' })}>
+                Snap lips closed
+              </button>
+              <button
+                type="button"
+                aria-pressed={(oralState?.strawDiameterMm ?? 0) > 0}
+                onclick={() =>
+                  onOralStateChange({ ...oralState, lipOpen: 0, strawDiameterMm: oralState?.strawDiameterMm ? 0 : 6, popsicleMode: 'none' })}
+              >
+                Seal around straw
+              </button>
+              <button
+                type="button"
+                onclick={() => onOralStateChange({ ...oralState, lipOpen: -1, lipPurse: 0, strawDiameterMm: 0, popsicleMode: 'none', tongueOut: -1 })}
+              >
+                Release lips
+              </button>
+            </div>
+            <div class="oral-modes" role="group" aria-label="Popsicle interaction">
+              <button type="button" aria-pressed={oralState?.popsicleMode === 'lick'} onclick={() => setPopsicleMode('lick')}>Lick popsicle</button>
+              <button type="button" aria-pressed={oralState?.popsicleMode === 'suck'} onclick={() => setPopsicleMode('suck')}>Suck popsicle</button>
+            </div>
+            {#if oralState?.strawDiameterMm}
+              <label>
+                <span>Straw diameter <output>{oralState.strawDiameterMm} mm</output></span>
+                <input
+                  type="range"
+                  aria-label="Straw diameter"
+                  min="4"
+                  max="12"
+                  value={oralState.strawDiameterMm}
+                  oninput={(e) => onOralStateChange({ ...oralState, strawDiameterMm: e.currentTarget.valueAsNumber })}
+                />
+              </label>
+            {/if}
             <label>
               <span>
                 Throat expansion
@@ -218,7 +313,7 @@
                 min="0"
                 max="100"
                 value={oralState?.tongueOut !== undefined && oralState.tongueOut >= 0 ? Math.round(oralState.tongueOut * 100) : 0}
-                oninput={(e) => onOralStateChange({ ...oralState, tongueOut: Number(e.currentTarget.value) / 100 })}
+                oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueOut: Number(e.currentTarget.value) / 100 })}
               />
             </label>
             <label>
@@ -232,7 +327,7 @@
                 min="-100"
                 max="100"
                 value={Math.round((oralState?.tongueLift ?? 0) * 100)}
-                oninput={(e) => onOralStateChange({ ...oralState, tongueLift: Number(e.currentTarget.value) / 100 })}
+                oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueLift: Number(e.currentTarget.value) / 100 })}
               />
             </label>
           </div>

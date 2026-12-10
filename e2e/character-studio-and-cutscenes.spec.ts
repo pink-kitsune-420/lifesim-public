@@ -199,3 +199,34 @@ test('3D hairstyle presets change the exported silhouette and keep the face and 
   const cropped = await exportCut('short');
   expect(await exportCut('long')).toBeLessThan(cropped - 0.25);
 });
+
+for (const studio of ['Character Wizard', 'Body & Outfit Studio']) {
+  test(`lip articulation controls in the ${studio}`, async ({ page }) => {
+    await page.goto('/');
+    if (studio === 'Character Wizard') {
+      await page.getByRole('button', { name: studio }).click();
+      await page.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
+    } else {
+      await page.getByRole('button', { name: 'Start with defaults' }).click();
+      const hub = await openView(page, 'me');
+      await hub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
+    }
+    const face = page.getByRole('dialog', { name: studio }).getByRole('region', { name: 'Head and face' });
+    await face.getByText('Expression, Mouth, Throat & Teeth', { exact: true }).click();
+    await face.getByRole('slider', { name: 'Lip opening' }).fill('65');
+    await face.getByRole('slider', { name: 'Lip purse' }).fill('75');
+    await face.getByRole('button', { name: 'Snap lips closed' }).click();
+    await expect(face.getByRole('slider', { name: 'Lip opening' })).toHaveValue('0');
+    await face.getByRole('button', { name: 'Seal around straw' }).click();
+    await face.getByRole('slider', { name: 'Straw diameter' }).fill('10');
+    await face.getByRole('button', { name: 'Lick popsicle' }).click();
+    await expect(face.getByRole('button', { name: 'Lick popsicle' })).toHaveAttribute('aria-pressed', 'true');
+    await face.getByRole('button', { name: 'Suck popsicle' }).click();
+    await expect(face.getByRole('button', { name: 'Lick popsicle' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(face.getByRole('button', { name: 'Suck popsicle' })).toHaveAttribute('aria-pressed', 'true');
+    await face.getByRole('button', { name: 'Release lips' }).click();
+    await expect(face.getByRole('button', { name: 'Suck popsicle' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(face.getByRole('slider', { name: 'Straw diameter' })).toHaveCount(0);
+    await expect(face.getByRole('slider', { name: 'Lip opening' })).toHaveValue('-1');
+  });
+}

@@ -187,6 +187,12 @@ export interface RigPalette {
   oralState?: {
     mode?: 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow';
     jawOpen?: number;
+    /** Lip aperture independent of the jaw, or -1 to follow the expression. */
+    lipOpen?: number;
+    lipPurse?: number;
+    /** Diameter of the centered drinking straw in millimeters, or zero to remove it. */
+    strawDiameterMm?: number;
+    popsicleMode?: 'none' | 'lick' | 'suck';
     throatExpansion?: number;
     tongueOut?: number;
     tongueLift?: number;

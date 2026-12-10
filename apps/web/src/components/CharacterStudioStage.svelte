@@ -1,9 +1,10 @@
 <script lang="ts">
   import { BUILTIN_POSES, type CharacterVisualSpec, type EditionWearMode, type RigPalette } from '@lifesim/bundled';
+  import type { OralAnimationInput } from '../lib/rig3d';
   import StudioStage3D from './StudioStage3D.svelte';
   import { ui } from '../lib/ui.svelte';
 
-  export type StudioViewMode = 'full' | 'upper' | 'lower' | 'portrait' | 'ai';
+  export type StudioViewMode = 'full' | 'upper' | 'lower' | 'portrait' | 'face' | 'ai';
   export type StudioPoseId = 'squat-stand' | 'flow-inhale' | 'combat-guard' | 'sit-couch-relax';
 
   let {
@@ -17,6 +18,7 @@
     activeAddonLabel,
     bodySummary,
     visualSpec = {},
+    oralState,
     onViewChange,
     onPoseChange,
     onWearChange,
@@ -32,6 +34,7 @@
     extraWearModes: readonly EditionWearMode[];
     activeAddonLabel?: string | null;
     bodySummary: string;
+    oralState?: OralAnimationInput;
     visualSpec?: Partial<CharacterVisualSpec>;
     onViewChange: (v: StudioViewMode) => void;
     onPoseChange: (p: StudioPoseId) => void;
@@ -58,7 +61,16 @@
       <StudioStage3D
         palette={liveRigPalette}
         pose={BUILTIN_POSES[previewPose]}
-        cameraMode={previewView === 'portrait' ? 'bust' : previewView === 'upper' ? 'upper' : previewView === 'lower' ? 'lower' : 'full'}
+        {oralState}
+        cameraMode={previewView === 'face'
+          ? 'face'
+          : previewView === 'portrait'
+            ? 'bust'
+            : previewView === 'upper'
+              ? 'upper'
+              : previewView === 'lower'
+                ? 'lower'
+                : 'full'}
         playerLabel={name.trim() || 'Alex'}
         {visualSpec}
         compact={compactPreview}
@@ -71,6 +83,7 @@
       <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => onViewChange('upper')}>Upper</button>
       <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => onViewChange('lower')}>Lower</button>
       <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => onViewChange('portrait')}>Portrait</button>
+      <button type="button" class="seg-btn" class:on={previewView === 'face'} onclick={() => onViewChange('face')}>Face</button>
       {#if portrait}
         <button type="button" class="seg-btn" class:on={previewView === 'ai'} onclick={() => onViewChange('ai')}>AI / Photo</button>
       {/if}

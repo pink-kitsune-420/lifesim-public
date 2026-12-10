@@ -1,9 +1,16 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { session } from './lib/session.svelte';
   import { observer } from './lib/observer.svelte';
   import { ui } from './lib/ui.svelte';
+  let animationLab = $state(window.location.hash === '#animation-lab');
+  onMount(() => {
+    const syncPage = () => (animationLab = window.location.hash === '#animation-lab');
+    window.addEventListener('hashchange', syncPage);
+    return () => window.removeEventListener('hashchange', syncPage);
+  });
   $effect(() => {
-    if (!observer.enabled) return;
+    if (!observer.enabled || animationLab) return;
     observer.record('view', {
       screen: session.game ? 'play' : 'title',
       panel: ui.pop?.kind,
@@ -15,9 +22,12 @@
   });
   import Play from './components/Play.svelte';
   import Title from './components/Title.svelte';
+  import AnimationLab from './components/AnimationLab.svelte';
 </script>
 
-{#if session.importingSave}
+{#if animationLab}
+  <AnimationLab />
+{:else if session.importingSave}
   <main><p role="status" aria-label="Save import">Opening saved life…</p></main>
 {:else if session.game}
   <Play />
@@ -25,7 +35,7 @@
   <Title />
 {/if}
 
-{#if session.takenOver}
+{#if !animationLab && session.takenOver}
   <div class="taken" role="alertdialog" aria-modal="true" aria-labelledby="taken-title" aria-describedby="taken-text">
     <div class="box">
       <h2 id="taken-title">Playing on another device</h2>

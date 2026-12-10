@@ -232,6 +232,45 @@ def torso_uv(pos, is_front: bool):
     return (u, v)
 
 
+def mouth_topology(quads):
+    """Trace concentric lip loops on the pinned MakeHuman quad mesh, from the midline toward +X."""
+    adjacent = defaultdict(set)
+    corners = defaultdict(set)
+    for face in quads:
+        for i, vertex in enumerate(face):
+            a, b = face[i - 1], face[(i + 1) % len(face)]
+            adjacent[vertex].update((a, b))
+            corners[vertex, a].add(b)
+            corners[vertex, b].add(a)
+
+    def trace(center, first):
+        ring = [center]
+        vertex = first
+        while vertex != center:
+            if vertex in ring:
+                raise ValueError("Invalid lip loop on source mesh")
+            prev = ring[-1]
+            ring.append(vertex)
+            vertex, = adjacent[vertex] - {prev} - corners[vertex, prev]
+        return ring
+
+    # Contact edge first, followed by concentric loops on the outer and inner surfaces.
+    seeds = [(520, 7267), (474, 7229), (468, 7224), (509, 7257), (467, 7223),
+             (466, 7222), (455, 7214), (362, 7118), (5342, 11945),
+             (537, 7282), (554, 7297), (571, 7312), (588, 7327)]
+    rings = [trace(*seed) for seed in seeds]
+    if any(len(row) != 38 for row in rings):
+        raise ValueError("Unexpected lip topology")
+    lining = set(rings[0])
+    pending = [537]  # immediately inside the contact edge
+    while pending:
+        vertex = pending.pop()
+        if vertex not in lining:
+            lining.add(vertex)
+            pending.extend(adjacent[vertex] - lining)
+    return rings, lining
+
+
 def split_submesh_with_seam_dups(tris, verts, uv_fn, is_head: bool, mouth_bag_set=None):
     """Build local submesh vertex table & triangles, duplicating triangles/vertices cleanly at UV seams."""
     local_src = []
@@ -251,27 +290,9 @@ def split_submesh_with_seam_dups(tris, verts, uv_fn, is_head: bool, mouth_bag_se
             local_uvs.append((uq, vq))
         return idx
 
-    def is_oral_cavity_triangle(a, b, c):
-        if not mouth_bag_set or not all(v in mouth_bag_set for v in (a, b, c)):
-            return False
-        pa, pb, pc = verts[a], verts[b], verts[c]
-        cy = (pa[1] + pb[1] + pc[1]) / 3.0
-        cz = (pa[2] + pb[2] + pc[2]) / 3.0
-        ux, uy, uz = (pb[i] - pa[i] for i in range(3))
-        vx, vy, vz = (pc[i] - pa[i] for i in range(3))
-        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
-        length = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-        # Keep outward-facing chin skin below lower lip on skin, while keeping inner mouth roof & walls oral
-        if ny < 0.0 and nz / length > 0.25 and cy < 1.474 and cz > 0.100:
-            return False
-        return True
-
     for a, b, c in tris:
         if is_head:
-            if is_oral_cavity_triangle(a, b, c):
-                # Open the deep posterior mouth-bag wall so our procedural palate, uvula & pharynx are unobstructed
-                if max(verts[a][2], verts[b][2], verts[c][2]) < 0.092 and max(abs(verts[a][0]), abs(verts[b][0]), abs(verts[c][0])) < 0.026:
-                    continue
+            if all(v in mouth_bag_set for v in (a, b, c)):
                 uvs_raw = [(0.08, 0.518), (0.08, 0.518), (0.08, 0.518)]
             else:
                 uvs_raw = [uv_fn(verts[a], True), uv_fn(verts[b], True), uv_fn(verts[c], True)]
@@ -470,13 +491,14 @@ def main():
         else:
             torso_tris_src.append((a, b, c))
 
+    max_head_y = max(neutral_verts[i][1] for i in range(BODY_VERT_COUNT))
+
     def head_uv_grounded(pos, _is_front=True):
         x, y, z = pos
         dx = x
         dz = z - 0.072
         angle = math.atan2(dx, dz)
         u = 0.5 + 0.5 * (angle / math.pi)
-        max_head_y = max(neutral_verts[i][1] for i in range(BODY_VERT_COUNT))
         # Start at v=0.542 so [0.502..0.534] below stays isolated for oral-cavity paint without touching neck
         v = 0.542 + 0.445 * max(0.0, min(1.0, (y - neck_split_y) / max(0.05, max_head_y - neck_split_y)))
         return (max(0.0, min(1.0, u)), max(0.54, min(1.0, v)))
@@ -576,7 +598,8 @@ def main():
         if (abs(verts[i][0]) < 0.032 and 0.630 <= verts[i][1] <= 0.686 and 0.058 <= verts[i][2] <= 0.140)
         or (abs(verts[i][0]) < 0.030 and 0.686 < verts[i][1] <= 0.704 and 0.058 <= verts[i][2] <= 0.124)
     }
-    h_src, h_uv, h_tris = split_submesh_with_seam_dups(head_tris_src, neutral_verts, head_uv_grounded, True, mouth_bag_set)
+    lip_rings, lining = mouth_topology(groups["body"])
+    h_src, h_uv, h_tris = split_submesh_with_seam_dups(head_tris_src, neutral_verts, head_uv_grounded, True, lining)
     t_src, t_uv, t_tris = split_submesh_with_seam_dups(torso_tris_src, neutral_verts, torso_uv_grounded, False)
     garment_masks = torso_poly_mask_map
 
@@ -1117,7 +1140,10 @@ def main():
             "r": [round(x, 5) for x in r_eye_center],
             "radius": eye_l["radius"],
         },
-        "landmarks": {k: [round(v[0], 4), round(v[1], 4)] for k, v in landmarks.items()},
+        "landmarks": {
+            **{k: [round(v[0], 4), round(v[1], 4)] for k, v in landmarks.items()},
+            "lipBorder": [[round(c, 5) for c in head_uv_grounded(neutral_verts[i])] for i in lip_rings[5]],
+        },
         "oralLandmarks": oral_landmarks,
         "body": {
             "pos": b64_pack("h", body_pos_q),
@@ -1126,6 +1152,7 @@ def main():
             "allTris": b64_pack("H", all_tris_flat),
             "sternumDrape": b64_pack("B", sternum_drape),
             "head": {
+                "lipRings": lip_rings,
                 "src": b64_pack("H", h_src),
                 "uv": b64_pack("H", h_uv),
                 "tris": b64_pack("H", h_tris),

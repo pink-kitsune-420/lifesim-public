@@ -261,29 +261,18 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       const tissueColors = geometry.getAttribute('color');
       expect(tissueColors.array).toBeInstanceOf(Uint8Array);
       expect(tissueColors.normalized).toBe(true);
-      const index = geometry.index!;
-      const position = geometry.getAttribute('position');
-      const triangleMaterials = new Int32Array(index.count / 3);
-      for (const group of geometry.groups) {
-        for (let i = group.start; i < group.start + group.count; i += 3) triangleMaterials[i / 3] = group.materialIndex ?? 0;
+      // Only the first hit on each viewing ray is exposed. The back of the
+      // restored lining legitimately has forward-facing, downward normals.
+      rig.setOralState?.({ mode: 'rest', jawOpen: 0, lipOpen: 0 });
+      rig.update(0.1, 3);
+      rig.root.updateMatrixWorld(true);
+      const chin = new THREE.Box3().setFromObject(rig.root.getObjectByName('teeth_lower')!).min;
+      for (const x of [-0.012, 0, 0.012]) {
+        for (const below of [0.012, 0.018]) {
+          const ray = new THREE.Raycaster(new THREE.Vector3(x, chin.y - below, chin.z + 0.3), new THREE.Vector3(0, 0, -1));
+          expect(ray.intersectObject(head, false)[0]?.face?.materialIndex).toBe(0);
+        }
       }
-
-      let oralTriangles = 0;
-      let exposedChinTriangles = 0;
-      const a = new THREE.Vector3();
-      const b = new THREE.Vector3();
-      const c = new THREE.Vector3();
-      for (let ti = 0; ti < triangleMaterials.length; ti++) {
-        if (triangleMaterials[ti] !== 1) continue;
-        oralTriangles++;
-        a.fromBufferAttribute(position, index.getX(ti * 3));
-        b.fromBufferAttribute(position, index.getX(ti * 3 + 1)).sub(a);
-        c.fromBufferAttribute(position, index.getX(ti * 3 + 2)).sub(a);
-        const normal = b.cross(c).normalize();
-        if (normal.y < -0.05 && normal.z > 0.5) exposedChinTriangles++;
-      }
-      expect(oralTriangles).toBeGreaterThan(150);
-      expect(exposedChinTriangles).toBe(0);
     } finally {
       rig.dispose();
     }
@@ -459,6 +448,9 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
     );
     const rig = buildProceduralAnimeRig(pal, resolveArtStyle('editorial-realism').render);
     try {
+      // The cutaway chamber animates only when the outer head is hidden.
+      const outerHead = rig.root.getObjectByName('head_skin')!;
+      outerHead.visible = false;
       rig.setOralState?.({ mode: 'rest', jawOpen: 0.05, throatExpansion: 0 });
       rig.update?.(0.2, 0.5);
       rig.root.updateMatrixWorld(true);
@@ -472,6 +464,7 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       rig.root.updateMatrixWorld(true);
       const wideBuccalBox = new THREE.Box3().setFromObject(buccalMesh);
       expect(wideBuccalBox.min.y).toBeLessThan(restBuccalBox.min.y - 0.008);
+      outerHead.visible = true;
 
       const a = new THREE.Vector3();
       const b = new THREE.Vector3();
@@ -690,6 +683,8 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
         const thPos = new THREE.Vector3();
         testRig.root.getObjectByName('head')!.getWorldPosition(thPos);
         const hMesh = testRig.root.getObjectByName('head_skin') as THREE.Mesh;
+        hMesh.visible = false;
+        testRig.update(0.1, 2);
         const hPos = hMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
         const BINS = 30;
         const BIN_W = 0.002;
@@ -742,6 +737,210 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       expect(Math.abs(flatPalRel - devPalRel)).toBeLessThan(0.005);
     } finally {
       rig.dispose();
+    }
+  });
+
+  it('keeps a continuous lining and an independent lip seal throughout jaw motion', () => {
+    const pal = rigPaletteFromVisualSpec({ expression: 'surprised', lipFullness: 'full' }, { actorId: 'contact' });
+    const render = resolveArtStyle('editorial-realism').render;
+    const { asset } = evaluateUniversalHuman(pal, render, resolveStyleProfile(render));
+    const rig = buildProceduralAnimeRig(pal, render);
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const geo = head.geometry;
+      const p = geo.getAttribute('position');
+      const rim = asset.lipRings[0]!;
+      const point = (column: number) => new THREE.Vector3().fromBufferAttribute(p, asset.headSrc.indexOf(rim[column]!));
+      const panel = geo.groups[1]!;
+      const edges = new Map<string, number>();
+      const key = (a: number, b: number) => [Math.min(a, b), Math.max(a, b)].join(',');
+      for (let i = panel.start; i < panel.start + panel.count; i += 3) {
+        for (let j = 0; j < 3; j++) {
+          const edge = key(asset.headSrc[geo.index!.getX(i + j)]!, asset.headSrc[geo.index!.getX(i + ((j + 1) % 3))]!);
+          edges.set(edge, (edges.get(edge) ?? 0) + 1);
+        }
+      }
+      const opening = rim.map((v, i) => key(v, rim[(i + 1) % rim.length]!));
+      expect(
+        [...edges]
+          .filter(([, n]) => n === 1)
+          .map(([e]) => e)
+          .sort(),
+      ).toEqual(opening.sort());
+      expect(Math.max(...edges.values())).toBe(2);
+
+      const oral = rig.root.getObjectByName('oral_anatomy')!;
+      rig.setOralState?.({ jawOpen: 0.9, lipOpen: 1, throatExpansion: 1 });
+      rig.update(0.1, 1);
+      expect(point(0).y - point(19).y).toBeGreaterThan(0.02);
+      expect(oral.visible).toBe(true);
+      // With only the skinned head in the ray test, an open mouth must hit its
+      // lining even where no teeth, tongue or procedural cheeks cover the view.
+      rig.root.updateMatrixWorld(true);
+      const mid = point(0).lerp(point(19), 0.5);
+      for (const angle of [-0.48, 0, 0.48]) {
+        const towardCamera = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+        const ray = new THREE.Raycaster(mid.clone().addScaledVector(towardCamera, 0.3), towardCamera.negate());
+        expect(ray.intersectObject(head, false)[0]?.face?.materialIndex).toBe(1);
+      }
+      rig.setOralState?.({ lipOpen: 0 });
+      expect(point(0).distanceTo(point(19))).toBeLessThan(0.00001);
+      expect(rig.getOralDebugMetrics?.()?.jawOpen).toBeCloseTo(0.9);
+      expect(oral.visible).toBe(false);
+      const unpursed = point(12).distanceTo(point(26));
+      const unpursedDepth = (point(0).z + point(19).z) / 2;
+      rig.setOralState?.({ lipPurse: 1 });
+      expect(point(12).distanceTo(point(26))).toBeLessThan(unpursed - 0.001);
+      expect((point(0).z + point(19).z) / 2).toBeGreaterThan(unpursedDepth + 0.002);
+      rig.setOralState?.({ lipPurse: 0 });
+      const relaxedDepth = (point(0).z + point(19).z) / 2;
+      for (const diameter of [4, 8, 12]) {
+        rig.setOralState?.({ strawDiameterMm: diameter });
+        const straw = rig.root.getObjectByName('drinking_straw')!;
+        expect(straw.visible).toBe(true);
+        expect(point(0).y - point(19).y).toBeCloseTo(diameter / 1000, 5);
+        const center = point(0).lerp(point(19), 0.5);
+        expect(center.z).toBeGreaterThan(relaxedDepth + 0.003);
+        for (const column of [1, 2, 3, 16, 17, 18]) {
+          const offset = point(column).sub(center);
+          expect(Math.hypot(offset.x, offset.y)).toBeCloseTo(diameter / 2000, 5);
+        }
+      }
+      rig.setOralState?.({ strawDiameterMm: 0, lipOpen: -1, lipPurse: 0 });
+      expect(rig.root.getObjectByName('drinking_straw')!.visible).toBe(false);
+      expect(oral.visible).toBe(true);
+      expect(point(0).y - point(19).y).toBeGreaterThan(0.02);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('animates popsicle licking and forms a pursed sucking seal', () => {
+    const pal = rigPaletteFromVisualSpec({ expression: 'calm' }, { actorId: 'popsicle' });
+    const render = resolveArtStyle('editorial-realism').render;
+    const { asset } = evaluateUniversalHuman(pal, render, resolveStyleProfile(render));
+    const rig = buildProceduralAnimeRig(pal, render);
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const positions = head.geometry.getAttribute('position');
+      const rim = asset.lipRings[0]!;
+      const point = (column: number) => new THREE.Vector3().fromBufferAttribute(positions, asset.headSrc.indexOf(rim[column]!));
+      const popsicle = rig.root.getObjectByName('popsicle')!;
+      expect(popsicle.visible).toBe(false);
+      const restDepth = (point(0).z + point(19).z) / 2;
+
+      rig.setOralState?.({ mode: 'rest', popsicleMode: 'lick', jawOpen: 0.48, lipOpen: 0.32, lipPurse: 0.2, tongueOut: -1 });
+      expect(popsicle.visible).toBe(true);
+      expect(popsicle.rotation.z).toBeGreaterThan(1);
+      expect(rig.root.getObjectByName('drinking_straw')!.visible).toBe(false);
+      rig.update(0.1, 0.5);
+      const firstLickZ = rig.getOralDebugMetrics?.()?.tongueMidZ ?? 0;
+      rig.update(0.1, 1.5);
+      const secondLickZ = rig.getOralDebugMetrics?.()?.tongueMidZ ?? 0;
+      expect(Math.abs(secondLickZ - firstLickZ)).toBeGreaterThan(0.0005);
+
+      rig.setOralState?.({ popsicleMode: 'suck', jawOpen: 0.28, lipOpen: 0, lipPurse: 0.9, tongueOut: 0.1 });
+      expect(popsicle.visible).toBe(true);
+      expect(popsicle.rotation.z).toBeLessThan(0.1);
+      expect(rig.root.getObjectByName('popsicle_stick')!.position.y).toBeLessThan(0);
+      expect(point(0).y - point(19).y).toBeCloseTo(0.012, 5);
+      expect((point(0).z + point(19).z) / 2).toBeGreaterThan(restDepth + 0.005);
+
+      rig.setOralState?.({ popsicleMode: 'none', jawOpen: 0, lipOpen: 0, lipPurse: 0 });
+      expect(popsicle.visible).toBe(false);
+      expect(point(0).distanceTo(point(19))).toBeLessThan(0.00001);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('culls clothed body skin, closed/shallow oral sub-meshes, deep oral skin triangles, and back-facing anatomy cleanly', () => {
+    const styleRender = resolveArtStyle('editorial-realism').render;
+    const clothed = buildProceduralAnimeRig(
+      rigPaletteFromVisualSpec({ topStyle: 'tee', bottomStyle: 'trousers', shoeStyle: 'boots', expression: 'neutral' }, { actorId: 'cull-clothed' }),
+      styleRender,
+    );
+    const basewear = buildProceduralAnimeRig(
+      { ...rigPaletteFromVisualSpec({ chestStyle: 'developed', expression: 'neutral' }, { actorId: 'cull-base' }), dressState: 'basewear' },
+      styleRender,
+    );
+    try {
+      const clothedTris = (clothed.root.getObjectByName('torso_skin') as THREE.Mesh).geometry.getIndex()!.count / 3;
+      const basewearTris = (basewear.root.getObjectByName('torso_skin') as THREE.Mesh).geometry.getIndex()!.count / 3;
+      expect(clothedTris).toBeLessThan(basewearTris * 0.65);
+
+      // Closed mouth hides oral_anatomy completely
+      clothed.setOralState?.({ mode: 'rest', jawOpen: 0, throatExpansion: 0, tongueOut: 0 });
+      clothed.update?.(0.5, 1.0);
+      const oralGroup = clothed.root.getObjectByName('oral_anatomy')!;
+      expect(oralGroup.visible).toBe(false);
+
+      // Shallow smile hides deep throat & uvula while keeping teeth/tongue visible
+      clothed.setOralState?.({ mode: 'auto', jawOpen: 0.1, throatExpansion: 0 });
+      clothed.update?.(0.5, 1.5);
+      expect(oralGroup.visible).toBe(true);
+      expect(clothed.root.getObjectByName('pharynx_throat')!.visible).toBe(false);
+      expect(clothed.root.getObjectByName('uvula')!.visible).toBe(false);
+
+      // Wide-open reveals all internal oral parts
+      clothed.setOralState?.({ mode: 'wide-open', jawOpen: 0.92, throatExpansion: 0.9 });
+      clothed.update?.(0.5, 2.0);
+      expect(clothed.root.getObjectByName('pharynx_throat')!.visible).toBe(true);
+      expect(clothed.root.getObjectByName('uvula')!.visible).toBe(true);
+      expect(clothed.root.getObjectByName('palate_and_fauces')!.visible).toBe(true);
+      const fullHead = clothed.root.getObjectByName('head_skin')!;
+      const chamber = clothed.root.getObjectByName('buccal_chamber')!;
+      expect(chamber.visible).toBe(false);
+      fullHead.visible = false;
+      clothed.update(0.1, 2.1);
+      expect(chamber.visible).toBe(true);
+      fullHead.visible = true;
+      clothed.update(0.1, 2.2);
+      expect(chamber.visible).toBe(false);
+
+      // Camera-facing occlusion culling hides interior oral & eye meshes from behind and restores them from the front
+      clothed.root.updateMatrixWorld(true);
+      const hb = new THREE.Vector3();
+      clothed.root.getObjectByName('head')!.getWorldPosition(hb);
+      const cam = new THREE.PerspectiveCamera(34, 1, 0.02, 20);
+
+      cam.position.set(hb.x, hb.y, hb.z - 0.8);
+      cam.lookAt(hb);
+      cam.updateMatrixWorld();
+      clothed.updateVisibility?.(cam);
+      expect(oralGroup.visible).toBe(false);
+      expect(clothed.root.getObjectByName('lEyeBall')!.visible).toBe(false);
+      expect(clothed.root.getObjectByName('rEyeBall')!.visible).toBe(false);
+      expect(clothed.root.getObjectByName('eyelashes')!.visible).toBe(false);
+
+      cam.position.set(hb.x, hb.y, hb.z + 0.8);
+      cam.lookAt(hb);
+      cam.updateMatrixWorld();
+      clothed.updateVisibility?.(cam);
+      expect(oralGroup.visible).toBe(true);
+      expect(clothed.root.getObjectByName('lEyeBall')!.visible).toBe(true);
+      expect(clothed.root.getObjectByName('rEyeBall')!.visible).toBe(true);
+      expect(clothed.root.getObjectByName('eyelashes')!.visible).toBe(true);
+
+      // Zero skin-material (g0) triangles inside deep oral cavity
+      const hs = clothed.root.getObjectByName('head_skin') as THREE.Mesh;
+      const hp = hs.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const hIdx = hs.geometry.getIndex()!;
+      const skinCount = hs.geometry.groups[0]!.count;
+      let deepSkinCount = 0;
+      for (let ti = 0; ti < skinCount; ti += 3) {
+        const ia = hIdx.getX(ti);
+        const ib = hIdx.getX(ti + 1);
+        const ic = hIdx.getX(ti + 2);
+        const cx = (hp.getX(ia) + hp.getX(ib) + hp.getX(ic)) / 3 - hb.x;
+        const cy = (hp.getY(ia) + hp.getY(ib) + hp.getY(ic)) / 3 - hb.y;
+        const cz = (hp.getZ(ia) + hp.getZ(ib) + hp.getZ(ic)) / 3 - hb.z;
+        if (Math.abs(cx) < 0.022 && cy > -0.048 && cy < -0.022 && cz > 0.035 && cz < 0.072) deepSkinCount++;
+      }
+      expect(deepSkinCount).toBe(0);
+    } finally {
+      clothed.dispose();
+      basewear.dispose();
     }
   });
 });

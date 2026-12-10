@@ -30,6 +30,7 @@ export interface UniversalSkinLandmarks {
   rBrowOuter: [number, number];
   noseTip: [number, number];
   noseBridge: [number, number];
+  lipBorder?: [number, number][];
   mouthLeft: [number, number];
   mouthRight: [number, number];
   upperLipTop: [number, number];
@@ -114,7 +115,6 @@ export function paintUniversalHumanSkinCanvas(
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const expr = exprOverride ?? pal.expression ?? 'calm';
   const makeupStyle = pal.makeupStyle ?? 'natural';
-  const lipFullness = pal.lipFullness ?? 'medium';
   const browShape = pal.browShape ?? 'soft-arch';
   const eyeShape = pal.eyeShape ?? 'almond';
   const beautyMark = pal.beautyMark ?? 'none';
@@ -369,46 +369,48 @@ export function paintUniversalHumanSkinCanvas(
   drawBrow(landmarks.lBrowInner, landmarks.lBrowArch, landmarks.lBrowOuter, 1);
   drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
 
-  // Soft Multi-Plane Lips plotted around landmarks.mouth* (hydrated richness vs subtle dryness)
+  // Soft Multi-Plane Sculpted Upper & Lower Lips aligned to MakeHuman's exact mouth-slit UV
   const rawLip =
     makeupStyle === 'soft-glam'
-      ? mixHex(ramps.skin.blush, '#9e3548', 0.58)
+      ? mixHex(ramps.skin.blush, '#9e3548', 0.62)
       : makeupStyle === 'none'
-        ? mixHex(ramps.skin.blush, ramps.skin.subsurface, 0.38)
-        : mixHex(ramps.skin.blush, '#b05259', 0.44);
+        ? mixHex(ramps.skin.blush, '#a64d54', 0.46)
+        : mixHex(ramps.skin.blush, '#ae4f57', 0.54);
   const lipColor = dryNorm > 0.1 ? mixHex(rawLip, ramps.skin.midShade, dryNorm * 0.22) : rawLip;
 
-  const lipW = Math.min(Math.abs(mouthL[0] - mouthR[0]), W * 0.112) * (lipFullness === 'heart' ? 0.92 : 1.0);
-  const fullMul = lipFullness === 'full' ? 1.24 : lipFullness === 'thin' ? 0.76 : 1.0;
-  const mouthLineY = mouthC[1] + 2;
-  const upperY = Math.max(upperLipTop[1], mouthLineY - H * 0.015);
-  const lowerY = Math.min(lowerLipBot[1], mouthLineY + H * 0.018);
-  const lipH = Math.max(12, Math.min(32, (lowerY - upperY) * fullMul));
-  const lipLeftX = mouthC[0] + lipW * 0.5;
-  const lipRightX = mouthC[0] - lipW * 0.5;
-
+  const lipW = Math.abs(mouthL[0] - mouthR[0]) * 0.78;
+  const slitY = upperLipTop[1] * 0.645 + lowerLipBot[1] * 0.355;
   ctx.save();
-  drawSoftOval(ctx, mouthC[0], mouthLineY, lipW * 0.54, lipH * 0.74, lipColor, makeupStyle === 'soft-glam' ? 0.76 : 0.64);
-  ctx.globalAlpha = makeupStyle === 'soft-glam' ? 0.84 : 0.72;
-  ctx.fillStyle = mixHex(lipColor, ramps.skin.subsurface, 0.22);
-  ctx.beginPath();
-  ctx.moveTo(lipRightX + 2, mouthLineY);
-  ctx.quadraticCurveTo(mouthC[0] - lipW * 0.18, mouthLineY - lipH * 0.48, mouthC[0], mouthLineY - lipH * 0.3);
-  ctx.quadraticCurveTo(mouthC[0] + lipW * 0.18, mouthLineY - lipH * 0.48, lipLeftX - 2, mouthLineY);
-  ctx.quadraticCurveTo(mouthC[0], mouthLineY + lipH * 0.66, lipRightX + 2, mouthLineY);
-  ctx.fill();
-
-  ctx.strokeStyle = mixHex(lipColor, '#3b1c20', 0.74);
-  ctx.lineWidth = 2.0;
-  ctx.lineCap = 'round';
-  ctx.globalAlpha = 0.78;
-  ctx.beginPath();
-  ctx.moveTo(lipRightX + 5, mouthLineY + 1);
-  ctx.quadraticCurveTo(mouthC[0], mouthLineY + 2.5, lipLeftX - 5, mouthLineY + 1);
-  ctx.stroke();
-
-  drawSoftOval(ctx, mouthC[0], mouthLineY + lipH * 0.28, lipW * 0.2, lipH * 0.14, '#fff4f0', 0.24 - dryNorm * 0.14);
-  drawSoftOval(ctx, mouthC[0], mouthLineY - lipH * 0.38, lipW * 0.13, 3.5, ramps.skin.highlight, 0.26);
+  const pigment = ctx.createLinearGradient(0, upperLipTop[1], 0, lowerLipBot[1]);
+  pigment.addColorStop(0, ramps.skin.base);
+  pigment.addColorStop(0.27, mixHex(lipColor, ramps.skin.midShade, 0.15));
+  pigment.addColorStop(0.38, mixHex(lipColor, '#572d33', 0.32));
+  pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
+  pigment.addColorStop(1, ramps.skin.base);
+  const opacity = makeupStyle === 'soft-glam' ? 0.92 : 0.78;
+  ctx.fillStyle = pigment;
+  if (landmarks.lipBorder) {
+    const border = landmarks.lipBorder.map(px);
+    // Feather pigment inward from the vermilion border on the same UVs
+    // used by the deformed lips.
+    ctx.globalAlpha = 1 - Math.pow(1 - opacity, 1 / 7);
+    for (let band = 0; band < 7; band++) {
+      ctx.beginPath();
+      for (const [i, [x, y]] of border.entries()) {
+        const bx = mouthC[0] + (x - mouthC[0]) * (1 - band * 0.006);
+        const by = slitY + (y - slitY) * (1 - band * 0.045);
+        if (i === 0) ctx.moveTo(bx, by);
+        else ctx.lineTo(bx, by);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else {
+    ctx.globalAlpha = opacity;
+    ctx.beginPath();
+    ctx.ellipse(mouthC[0], slitY, lipW / 2, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 
   // Freckles / Beauty Mark / Scars
@@ -535,6 +537,9 @@ export function paintUniversalRoughnessCanvas(
   const noseBridge = px(landmarks.noseBridge);
   const forehead = px(landmarks.foreheadCenter);
   const mouthC = px(landmarks.mouthCenter);
+  const rUpperLip = px(landmarks.upperLipTop);
+  const rLowerLip = px(landmarks.lowerLipBottom);
+  const rSlitY = rUpperLip[1] * 0.645 + rLowerLip[1] * 0.355;
   const lEyeTop = px(landmarks.lEyeTop);
   const rEyeTop = px(landmarks.rEyeTop);
   const lCheek = px(landmarks.lCheek);
@@ -557,7 +562,7 @@ export function paintUniversalRoughnessCanvas(
     }
     const lipGrey = Math.round(145 - hydration * 88); // ~57 dewy when hydrated -> ~145 matte when dehydrated
     const lipHex = `rgb(${lipGrey},${lipGrey},${lipGrey})`;
-    drawSoftOval(ctx, mouthC[0], mouthC[1] + 2, 26, 9, lipHex, 0.85);
+    drawSoftOval(ctx, mouthC[0], rSlitY + 1, 27, 14, lipHex, 0.86);
   }
 
   const pore = profile?.poreStrength ?? 0.3;
@@ -593,6 +598,9 @@ export function paintUniversalBumpCanvas(
 
   const px = (uv: [number, number]): [number, number] => [uv[0] * S, (1 - uv[1]) * S];
   const mouthC = px(landmarks.mouthCenter);
+  const bUpperLip = px(landmarks.upperLipTop);
+  const bLowerLip = px(landmarks.lowerLipBottom);
+  const bSlitY = bUpperLip[1] * 0.645 + bLowerLip[1] * 0.355;
   const dry = clamp01((70 - (opts?.hydrationPct ?? 78)) / 55);
   const pore = profile?.poreStrength ?? 0.3;
 
@@ -616,8 +624,8 @@ export function paintUniversalBumpCanvas(
   for (let i = -7; i <= 7; i++) {
     const lx = mouthC[0] + i * 3.1;
     ctx.beginPath();
-    ctx.moveTo(lx, mouthC[1] - 4);
-    ctx.lineTo(lx + (i % 2 === 0 ? 0.5 : -0.5), mouthC[1] + 6);
+    ctx.moveTo(lx, bSlitY - 5);
+    ctx.lineTo(lx + (i % 2 === 0 ? 0.5 : -0.5), bSlitY + 8);
     ctx.stroke();
   }
   ctx.restore();

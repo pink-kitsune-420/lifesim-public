@@ -30,6 +30,9 @@
     visualSpec = {},
     compact = false,
     oralState = undefined,
+    initialYawDeg = -28,
+    initialPitchDeg = 4,
+    initialZoom = 1,
   }: {
     palette: RigPalette;
     pose: SkeletonPose;
@@ -38,6 +41,9 @@
     visualSpec?: Partial<CharacterVisualSpec>;
     compact?: boolean;
     oralState?: OralAnimationInput;
+    initialYawDeg?: number;
+    initialPitchDeg?: number;
+    initialZoom?: number;
   } = $props();
 
   const art = $derived(currentArtStyle());
@@ -49,9 +55,9 @@
   let rendererKind = $state<'3d' | '2d'>('3d');
   let webglFailed = $state(false);
   let passMode = $state<RenderPassMode>('color');
-  let yawDeg = $state(-28); // Natural 3/4 starting angle
-  let pitchDeg = $state(4);
-  let zoom = $state(1);
+  let yawDeg = $state(untrack(() => initialYawDeg));
+  let pitchDeg = $state(untrack(() => initialPitchDeg));
+  let zoom = $state(untrack(() => initialZoom));
   let autoSpin = $state(false);
   let importedName = $state<string | null>(null);
   let importedBuffer = $state<ArrayBuffer | null>(null);
@@ -223,7 +229,7 @@
     const cw = Math.max(240, Math.round(rect?.width ?? 360));
     const ch = Math.max(220, Math.round(rect?.height ?? 340));
     const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
-    const desiredNear = cameraMode === 'face' || zoom > 1.7 ? 0.012 : 0.04;
+    const desiredNear = cameraMode === 'face' || cameraMode === 'mouth' || zoom > 1.7 ? 0.012 : 0.04;
     if (
       canvasEl &&
       (renderer.getPixelRatio() !== pixelRatio ||
@@ -239,6 +245,7 @@
     }
 
     positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY);
+    rig.updateVisibility?.(camera);
 
     if (passMode === 'openpose') {
       if (openPoseCanvasEl) {
@@ -405,9 +412,9 @@
 
   function resetOrbit() {
     autoSpin = false;
-    yawDeg = -28;
-    pitchDeg = 4;
-    zoom = 1;
+    yawDeg = initialYawDeg;
+    pitchDeg = initialPitchDeg;
+    zoom = initialZoom;
     panY = 0;
   }
 
@@ -420,13 +427,13 @@
   /** Metres of camera travel per screen pixel, so a drag keeps the body under the finger. */
   function panMetresPerPixel(): number {
     const h = canvasEl?.getBoundingClientRect().height || 300;
-    const span = cameraMode === 'face' ? 0.28 : cameraMode === 'bust' ? 0.55 : cameraMode === 'full' ? 2.1 : 1.3;
+    const span = cameraMode === 'mouth' ? 0.14 : cameraMode === 'face' ? 0.28 : cameraMode === 'bust' ? 0.55 : cameraMode === 'full' ? 2.1 : 1.3;
     return span / h / zoom;
   }
 
   function nudgePan(dir: 1 | -1) {
     autoSpin = false;
-    panY = clampPan(panY + dir * (cameraMode === 'face' ? 0.03 : cameraMode === 'bust' ? 0.06 : 0.16));
+    panY = clampPan(panY + dir * (cameraMode === 'mouth' ? 0.015 : cameraMode === 'face' ? 0.03 : cameraMode === 'bust' ? 0.06 : 0.16));
   }
 
   function clampPan(v: number): number {
@@ -557,11 +564,14 @@
     if (!rig || exportBusy) return;
     exportBusy = 'glb';
     try {
+      // The portable mesh can be viewed from any angle after export.
+      rig.updateVisibility?.();
       const blob = await exportRigToGlbBlob(rig.root);
       const slug = (playerLabel || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
       triggerDownload(blob, `${slug}-lifesim.glb`);
       exportStatus = 'Exported .glb mesh';
     } finally {
+      if (camera) rig?.updateVisibility?.(camera);
       exportBusy = null;
     }
   }
@@ -615,7 +625,7 @@
       {pose}
       prop="none"
       studioMode={true}
-      cameraMode={cameraMode === 'face' ? 'bust' : cameraMode}
+      cameraMode={cameraMode === 'face' || cameraMode === 'mouth' ? 'bust' : cameraMode}
       accent="var(--warn)"
       theater={true}
       {playerLabel}
