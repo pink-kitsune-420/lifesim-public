@@ -1,5 +1,122 @@
 import * as THREE from 'three';
-import { hexToRgb, mixHex, resolvePhysique, type CharacterRamps, type RigPalette } from '@lifesim/bundled';
+import { hexToRgb, mixHex, resolvePhysique, type CharacterRamps, type MakeupConfig, type RigPalette } from '@lifesim/bundled';
+
+export function resolveMakeupConfig(pal: Pick<RigPalette, 'makeupStyle' | 'makeupConfig'>, ramps: CharacterRamps): Required<MakeupConfig> {
+  const style = (pal.makeupConfig?.style ?? pal.makeupStyle ?? 'natural') as NonNullable<MakeupConfig['style']>;
+  const presets: Record<NonNullable<MakeupConfig['style']>, Required<MakeupConfig>> = {
+    none: {
+      style: 'none',
+      lipColor: mixHex(ramps.skin.blush, '#a64d54', 0.46),
+      lipIntensity: 0.12,
+      lipGloss: 0.15,
+      eyeshadowColor: ramps.skin.subsurface,
+      eyeshadowIntensity: 0,
+      eyelinerStyle: 'none',
+      blushColor: ramps.skin.blush,
+      blushIntensity: 0.08,
+      highlighterIntensity: 0,
+    },
+    natural: {
+      style: 'natural',
+      lipColor: mixHex(ramps.skin.blush, '#ae4f57', 0.54),
+      lipIntensity: 0.48,
+      lipGloss: 0.35,
+      eyeshadowColor: ramps.skin.subsurface,
+      eyeshadowIntensity: 0.18,
+      eyelinerStyle: 'tightline',
+      blushColor: ramps.skin.blush,
+      blushIntensity: 0.24,
+      highlighterIntensity: 0.15,
+    },
+    'soft-glam': {
+      style: 'soft-glam',
+      lipColor: mixHex(ramps.skin.blush, '#9e3548', 0.62),
+      lipIntensity: 0.78,
+      lipGloss: 0.62,
+      eyeshadowColor: mixHex(ramps.skin.blush, '#8d505c', 0.48),
+      eyeshadowIntensity: 0.48,
+      eyelinerStyle: 'winged',
+      blushColor: mixHex(ramps.skin.blush, '#d66a78', 0.4),
+      blushIntensity: 0.42,
+      highlighterIntensity: 0.45,
+    },
+    liner: {
+      style: 'liner',
+      lipColor: mixHex(ramps.skin.blush, '#ae4f57', 0.54),
+      lipIntensity: 0.52,
+      lipGloss: 0.4,
+      eyeshadowColor: mixHex(ramps.skin.subsurface, '#7a5258', 0.25),
+      eyeshadowIntensity: 0.26,
+      eyelinerStyle: 'winged',
+      blushColor: ramps.skin.blush,
+      blushIntensity: 0.28,
+      highlighterIntensity: 0.22,
+    },
+    'bold-liner': {
+      style: 'bold-liner',
+      lipColor: '#a83244',
+      lipIntensity: 0.72,
+      lipGloss: 0.45,
+      eyeshadowColor: '#5e4252',
+      eyeshadowIntensity: 0.52,
+      eyelinerStyle: 'dramatic',
+      blushColor: '#d46874',
+      blushIntensity: 0.38,
+      highlighterIntensity: 0.48,
+    },
+    'berry-glam': {
+      style: 'berry-glam',
+      lipColor: '#7d2241',
+      lipIntensity: 0.88,
+      lipGloss: 0.72,
+      eyeshadowColor: '#7a3a58',
+      eyeshadowIntensity: 0.58,
+      eyelinerStyle: 'winged',
+      blushColor: '#b9536e',
+      blushIntensity: 0.44,
+      highlighterIntensity: 0.52,
+    },
+    'peach-glow': {
+      style: 'peach-glow',
+      lipColor: '#cc6458',
+      lipIntensity: 0.68,
+      lipGloss: 0.76,
+      eyeshadowColor: '#c97a63',
+      eyeshadowIntensity: 0.42,
+      eyelinerStyle: 'tightline',
+      blushColor: '#df7c68',
+      blushIntensity: 0.46,
+      highlighterIntensity: 0.68,
+    },
+    editorial: {
+      style: 'editorial',
+      lipColor: '#631c2e',
+      lipIntensity: 0.92,
+      lipGloss: 0.82,
+      eyeshadowColor: '#4a3b5e',
+      eyeshadowIntensity: 0.72,
+      eyelinerStyle: 'dramatic',
+      blushColor: '#c2586c',
+      blushIntensity: 0.5,
+      highlighterIntensity: 0.78,
+    },
+  };
+  const base = presets[style] ?? presets.natural;
+  const ov = pal.makeupConfig;
+  if (!ov) return base;
+  return {
+    style,
+    lipColor: ov.lipColor ?? base.lipColor,
+    lipIntensity: clamp01(ov.lipIntensity ?? base.lipIntensity),
+    lipGloss: clamp01(ov.lipGloss ?? base.lipGloss),
+    eyeshadowColor: ov.eyeshadowColor ?? base.eyeshadowColor,
+    eyeshadowIntensity: clamp01(ov.eyeshadowIntensity ?? base.eyeshadowIntensity),
+    eyelinerStyle: ov.eyelinerStyle ?? base.eyelinerStyle,
+    blushColor: ov.blushColor ?? base.blushColor,
+    blushIntensity: clamp01(ov.blushIntensity ?? base.blushIntensity),
+    highlighterIntensity: clamp01(ov.highlighterIntensity ?? base.highlighterIntensity),
+  };
+}
 import type { ArtStyleRender } from '@lifesim/images';
 import type { RigStyleProfile } from './style-profile';
 
@@ -114,7 +231,7 @@ export function paintUniversalHumanSkinCanvas(
   const { pal, ramps, render: R, exprOverride } = opts;
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const expr = exprOverride ?? pal.expression ?? 'calm';
-  const makeupStyle = pal.makeupStyle ?? 'natural';
+  const makeup = resolveMakeupConfig(pal, ramps);
   const browShape = pal.browShape ?? 'soft-arch';
   const eyeShape = pal.eyeShape ?? 'almond';
   const beautyMark = pal.beautyMark ?? 'none';
@@ -220,11 +337,22 @@ export function paintUniversalHumanSkinCanvas(
   drawSoftOval(ctx, lCheek[0] - 10, lCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
   drawSoftOval(ctx, rCheek[0] + 10, rCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
 
-  // Cheekbone, ear & nose blush (modulated tastefully by flushPct, exertion, blush expression)
-  const blushAlpha = clamp01((expr === 'blush' || expr === 'shy' ? 0.36 : 0.15) + R.blush * 0.18 + flushPct * 0.16 + (exertionPct / 100) * 0.08);
-  drawSoftOval(ctx, lCheek[0], lCheek[1] + 4, 52, 34, ramps.skin.blush, blushAlpha);
-  drawSoftOval(ctx, rCheek[0], rCheek[1] + 4, 52, 34, ramps.skin.blush, blushAlpha);
-  drawSoftOval(ctx, noseTip[0], noseTip[1], 24, 15, ramps.skin.blush, blushAlpha * 0.62);
+  // Cheekbone, ear & nose blush (modulated tastefully by flushPct, exertion, blush expression, and makeup)
+  const blushAlpha = clamp01(
+    (expr === 'blush' || expr === 'shy' ? 0.34 : 0.1) + R.blush * 0.15 + flushPct * 0.14 + (exertionPct / 100) * 0.08 + makeup.blushIntensity * 0.42,
+  );
+  const blushCol = mixHex(ramps.skin.blush, makeup.blushColor, clamp01(makeup.blushIntensity * 1.1));
+  drawSoftOval(ctx, lCheek[0], lCheek[1] + 4, 52, 34, blushCol, blushAlpha);
+  drawSoftOval(ctx, rCheek[0], rCheek[1] + 4, 52, 34, blushCol, blushAlpha);
+  drawSoftOval(ctx, noseTip[0], noseTip[1], 24, 15, blushCol, blushAlpha * 0.56);
+  if (makeup.highlighterIntensity > 0.04) {
+    const hiA = makeup.highlighterIntensity * 0.34;
+    const hiCol = mixHex(ramps.skin.highlight, '#fff6eb', 0.45);
+    drawSoftOval(ctx, lCheek[0] - 8, lCheek[1] - 12, 32, 12, hiCol, hiA);
+    drawSoftOval(ctx, rCheek[0] + 8, rCheek[1] - 12, 32, 12, hiCol, hiA);
+    drawSoftOval(ctx, noseBridge[0], noseBridge[1], 6, 22, hiCol, hiA * 0.85);
+    drawSoftOval(ctx, noseTip[0], noseTip[1] - 3, 8, 6, hiCol, hiA * 0.9);
+  }
   // Alar nose-wing shadow + soft dark nostril depth + subtle nose bridge highlight
   drawSoftOval(ctx, noseTip[0] - 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28);
   drawSoftOval(ctx, noseTip[0] + 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28);
@@ -270,13 +398,19 @@ export function paintUniversalHumanSkinCanvas(
     const pBot = px(botUv);
 
     const eyeSpan = Math.abs(pOut[0] - pIn[0]);
-    const lidCol =
-      makeupStyle === 'soft-glam'
-        ? mixHex(ramps.skin.blush, '#8d505c', 0.48)
-        : makeupStyle === 'liner'
-          ? mixHex(ramps.skin.subsurface, '#7a5258', 0.22)
-          : ramps.skin.subsurface;
-    drawSoftOval(ctx, pTop[0], pTop[1] - 5, eyeSpan * 0.62, eyeSpan * 0.26, lidCol, makeupStyle === 'soft-glam' ? 0.34 : 0.18);
+    const lidAlpha = 0.14 + makeup.eyeshadowIntensity * 0.56;
+    drawSoftOval(ctx, pTop[0], pTop[1] - 6, eyeSpan * 0.68, eyeSpan * 0.3, makeup.eyeshadowColor, lidAlpha);
+    if (makeup.eyeshadowIntensity > 0.2) {
+      drawSoftOval(
+        ctx,
+        pOut[0] - side * eyeSpan * 0.18,
+        pTop[1] - 5,
+        eyeSpan * 0.34,
+        eyeSpan * 0.22,
+        mixHex(makeup.eyeshadowColor, '#1d1218', 0.35),
+        makeup.eyeshadowIntensity * 0.36,
+      );
+    }
 
     // Subtle upper eyelid crease fold (softer for monolid/hooded)
     if (eyeShape !== 'monolid') {
@@ -293,15 +427,18 @@ export function paintUniversalHumanSkinCanvas(
     }
 
     ctx.save();
-    ctx.strokeStyle = mixHex(ramps.hair.deepShade, '#160f12', 0.78);
+    ctx.strokeStyle = mixHex(ramps.hair.deepShade, '#120c10', makeup.eyelinerStyle === 'dramatic' ? 0.92 : 0.78);
     ctx.lineCap = 'round';
-    ctx.lineWidth = makeupStyle === 'soft-glam' || makeupStyle === 'liner' ? 3.0 : 2.1;
-    ctx.globalAlpha = makeupStyle === 'none' ? 0.48 : 0.76;
+    ctx.lineWidth =
+      makeup.eyelinerStyle === 'dramatic' ? 4.0 : makeup.eyelinerStyle === 'winged' ? 3.1 : makeup.eyelinerStyle === 'tightline' ? 2.2 : 1.5;
+    ctx.globalAlpha = makeup.eyelinerStyle === 'none' ? 0.38 : makeup.eyelinerStyle === 'dramatic' ? 0.92 : 0.78;
     ctx.beginPath();
     ctx.moveTo(pIn[0], pIn[1]);
     ctx.quadraticCurveTo(pTop[0], pTop[1] - 1.5, pOut[0], pOut[1]);
-    if (makeupStyle === 'liner' || makeupStyle === 'soft-glam') {
-      ctx.lineTo(pOut[0] + side * 6, pOut[1] - 3);
+    if (makeup.eyelinerStyle === 'winged' || makeup.eyelinerStyle === 'dramatic') {
+      const wingLen = makeup.eyelinerStyle === 'dramatic' ? 11 : 6.5;
+      const wingLift = makeup.eyelinerStyle === 'dramatic' ? 5.5 : 3.2;
+      ctx.lineTo(pOut[0] + side * wingLen, pOut[1] - wingLift);
     }
     ctx.stroke();
 
@@ -370,13 +507,9 @@ export function paintUniversalHumanSkinCanvas(
   drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
 
   // Soft Multi-Plane Sculpted Upper & Lower Lips aligned to MakeHuman's exact mouth-slit UV
-  const rawLip =
-    makeupStyle === 'soft-glam'
-      ? mixHex(ramps.skin.blush, '#9e3548', 0.62)
-      : makeupStyle === 'none'
-        ? mixHex(ramps.skin.blush, '#a64d54', 0.46)
-        : mixHex(ramps.skin.blush, '#ae4f57', 0.54);
-  const lipColor = dryNorm > 0.1 ? mixHex(rawLip, ramps.skin.midShade, dryNorm * 0.22) : rawLip;
+  const baseNaturalLip = mixHex(ramps.skin.blush, '#a64d54', 0.46);
+  const rawLip = mixHex(baseNaturalLip, makeup.lipColor, clamp01(0.2 + makeup.lipIntensity * 0.8));
+  const lipColor = dryNorm > 0.1 ? mixHex(rawLip, ramps.skin.midShade, dryNorm * 0.18 * (1 - makeup.lipIntensity * 0.6)) : rawLip;
 
   const lipW = Math.abs(mouthL[0] - mouthR[0]) * 0.78;
   const slitY = upperLipTop[1] * 0.645 + lowerLipBot[1] * 0.355;
@@ -387,7 +520,7 @@ export function paintUniversalHumanSkinCanvas(
   pigment.addColorStop(0.38, mixHex(lipColor, '#572d33', 0.32));
   pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
   pigment.addColorStop(1, ramps.skin.base);
-  const opacity = makeupStyle === 'soft-glam' ? 0.92 : 0.78;
+  const opacity = clamp01(0.68 + makeup.lipIntensity * 0.28);
   ctx.fillStyle = pigment;
   if (landmarks.lipBorder) {
     const border = landmarks.lipBorder.map(px);
@@ -519,7 +652,7 @@ export function paintUniversalRoughnessCanvas(
   canvas: HTMLCanvasElement,
   landmarks: UniversalSkinLandmarks = DEFAULT_LANDMARKS,
   profile?: RigStyleProfile,
-  opts?: { hydrationPct?: number; exertionPct?: number; sweat?: boolean },
+  opts?: { hydrationPct?: number; exertionPct?: number; sweat?: boolean; lipGloss?: number; highlighterIntensity?: number },
 ): HTMLCanvasElement {
   const S = 512;
   canvas.width = S;
@@ -560,9 +693,16 @@ export function paintUniversalRoughnessCanvas(
       drawSoftOval(ctx, lCheek[0], lCheek[1] - 6, 18, 10, '#6a6a6a', sweatBoost * 0.5);
       drawSoftOval(ctx, rCheek[0], rCheek[1] - 6, 18, 10, '#6a6a6a', sweatBoost * 0.5);
     }
-    const lipGrey = Math.round(145 - hydration * 88); // ~57 dewy when hydrated -> ~145 matte when dehydrated
+    const gloss = clamp01(opts?.lipGloss ?? 0.35);
+    const lipGrey = Math.round(clamp01(1 - hydration * 0.52 - gloss * 0.38) * 165 + 24);
     const lipHex = `rgb(${lipGrey},${lipGrey},${lipGrey})`;
-    drawSoftOval(ctx, mouthC[0], rSlitY + 1, 27, 14, lipHex, 0.86);
+    drawSoftOval(ctx, mouthC[0], rSlitY + 1, 27, 14, lipHex, 0.88);
+    if ((opts?.highlighterIntensity ?? 0) > 0.08) {
+      const hiG = Math.round(132 - (opts?.highlighterIntensity ?? 0) * 76);
+      const hiHex = `rgb(${hiG},${hiG},${hiG})`;
+      drawSoftOval(ctx, lCheek[0] - 4, lCheek[1] - 6, 16, 6, hiHex, 0.55);
+      drawSoftOval(ctx, rCheek[0] + 4, rCheek[1] - 6, 16, 6, hiHex, 0.55);
+    }
   }
 
   const pore = profile?.poreStrength ?? 0.3;
@@ -669,11 +809,14 @@ export function buildUniversalSkinTextures(
   albedoMap.anisotropy = 4;
   albedoMap.needsUpdate = true;
 
+  const mk = resolveMakeupConfig(opts.pal, opts.ramps);
   const rCanvas = document.createElement('canvas');
   paintUniversalRoughnessCanvas(rCanvas, landmarks, profile, {
     hydrationPct: opts.pal.hydrationPct,
     exertionPct: opts.pal.exertionPct,
     sweat: opts.pal.sweat,
+    lipGloss: mk.lipGloss,
+    highlighterIntensity: mk.highlighterIntensity,
   });
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.colorSpace = THREE.NoColorSpace;
@@ -695,4 +838,31 @@ export function buildUniversalSkinTextures(
 
 export function buildUniversalSkinTexture(opts: FacePaintOptions, landmarks: UniversalSkinLandmarks): THREE.Texture {
   return buildUniversalSkinTextures(opts, landmarks).albedoMap;
+}
+
+/** Repaint skin albedo & roughness textures in-place for live makeup / perfusion updates. */
+export function repaintUniversalSkinTextures(
+  maps: { albedoMap: THREE.Texture; roughnessMap: THREE.Texture },
+  opts: FacePaintOptions,
+  landmarks: UniversalSkinLandmarks,
+  profile?: RigStyleProfile,
+): void {
+  if (typeof document === 'undefined') return;
+  const aImg = (maps.albedoMap as THREE.CanvasTexture).image as HTMLCanvasElement | undefined;
+  const rImg = (maps.roughnessMap as THREE.CanvasTexture).image as HTMLCanvasElement | undefined;
+  if (aImg && typeof aImg.getContext === 'function') {
+    paintUniversalHumanSkinCanvas(aImg, opts, landmarks, profile);
+    maps.albedoMap.needsUpdate = true;
+  }
+  if (rImg && typeof rImg.getContext === 'function') {
+    const mk = resolveMakeupConfig(opts.pal, opts.ramps);
+    paintUniversalRoughnessCanvas(rImg, landmarks, profile, {
+      hydrationPct: opts.pal.hydrationPct,
+      exertionPct: opts.pal.exertionPct,
+      sweat: opts.pal.sweat,
+      lipGloss: mk.lipGloss,
+      highlighterIntensity: mk.highlighterIntensity,
+    });
+    maps.roughnessMap.needsUpdate = true;
+  }
 }

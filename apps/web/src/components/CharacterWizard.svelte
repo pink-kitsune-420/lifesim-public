@@ -13,6 +13,7 @@
     type WardrobeSlotDef,
   } from '@lifesim/engine';
   import {
+    type MakeupConfig,
     BODY_FRAME_OPTIONS,
     BODY_PRESET_VALUES,
     chronicConditionsRegistry,
@@ -116,6 +117,7 @@
   let condSearch = $state('');
   let condCategory = $state<'all' | 'selected' | string>('all');
   let oralState = $state<OralAnimationInput>({ mode: 'auto' });
+  let makeupConfig = $state<MakeupConfig | undefined>(undefined);
   let previewView = $state<StudioViewMode>('full');
   let previewPose = $state<StudioPoseId>('squat-stand');
   let previewWear = $state<string>('casual');
@@ -643,6 +645,7 @@
         visualSpec={visualLook}
         {previewView}
         {oralState}
+        {makeupConfig}
         {previewPose}
         {previewWear}
         {portrait}
@@ -956,6 +959,8 @@
               </div>
               <HeadFaceControls
                 {oralState}
+                {makeupConfig}
+                onMakeupChange={(next) => (makeupConfig = next)}
                 onOralStateChange={(next) => {
                   oralState = next;
                   previewView = 'face';

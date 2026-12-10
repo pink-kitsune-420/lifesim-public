@@ -82,6 +82,12 @@ export function createUniversalSkinMaterial(
   const celMix = profile.celMix;
   const painterly = profile.painterlyStrength;
   const rimStrength = clamp(render.rimLight * 0.24, 0.05, 0.34);
+  const perfusionUniforms = {
+    uFlushStrength: { value: 0.15 },
+    uFlushColor: { value: new THREE.Color('#d64550') },
+    uPulseMod: { value: 0.35 },
+  };
+  mat.userData.perfusionUniforms = perfusionUniforms;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSubsurfaceColor = { value: subColor };
@@ -91,6 +97,9 @@ export function createUniversalSkinMaterial(
     shader.uniforms.uCelMix = { value: celMix };
     shader.uniforms.uPainterly = { value: painterly };
     shader.uniforms.uRimStrength = { value: rimStrength };
+    shader.uniforms.uFlushStrength = perfusionUniforms.uFlushStrength;
+    shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
+    shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -102,7 +111,10 @@ export function createUniversalSkinMaterial(
         uniform float uSssStrength;
         uniform float uCelMix;
         uniform float uPainterly;
-        uniform float uRimStrength;`,
+        uniform float uRimStrength;
+        uniform float uFlushStrength;
+        uniform vec3 uFlushColor;
+        uniform float uPulseMod;`,
       )
       .replace(
         '#include <dithering_fragment>',
@@ -110,9 +122,11 @@ export function createUniversalSkinMaterial(
         vec3 nView = normalize(vNormal);
         vec3 vDir = normalize(vViewPosition);
         float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
-        // Warm subsurface bounce along terminator & silhouette
+        // Warm subsurface & capillary blood perfusion bounce along terminator & silhouette
         float wrapRim = pow(1.0 - ndv, 2.2);
-        gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.34);
+        float perfBoost = 1.0 + uFlushStrength * 0.65 + uPulseMod * 0.12;
+        gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.34 * perfBoost);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.24, clamp(uFlushStrength * (0.28 + 0.36 * wrapRim) + uPulseMod * 0.04, 0.0, 0.42));
 
         // Bold theme divergence across presets:
         float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));

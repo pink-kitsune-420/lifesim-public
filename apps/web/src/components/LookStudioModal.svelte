@@ -19,6 +19,7 @@
     type CharacterVisualSpec,
     type ChestTrait,
     type FacialHairTrait,
+    type MakeupConfig,
     type MeasurementUnit,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
@@ -59,6 +60,7 @@
   const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
   let previewView = $state<'full' | 'upper' | 'lower' | 'portrait' | 'face'>('full');
   let oralState = $state<OralAnimationInput>({ mode: 'auto' });
+  let makeupConfig = $state<MakeupConfig | undefined>(undefined);
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
@@ -191,6 +193,7 @@
           playerLabel={snapshot.name}
           visualSpec={visualLook}
           {oralState}
+          {makeupConfig}
         />
         <div class="seg-row" role="group" aria-label="Studio camera">
           <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
@@ -273,6 +276,8 @@
           <HeadFaceControls
             look={visualLook}
             {oralState}
+            {makeupConfig}
+            onMakeupChange={(next) => (makeupConfig = next)}
             onOralStateChange={(next) => {
               oralState = next;
               previewView = 'face';

@@ -1,0 +1,384 @@
+import * as THREE from 'three';
+import type { MakeupConfig, PoseId } from '@lifesim/bundled';
+import { BUILTIN_POSES } from '@lifesim/bundled';
+import type { Rig3DAnatomicalAnchors } from './mod-hooks';
+import type {
+  BodyAnimationId,
+  FullAnimationInput,
+  HandPoseId,
+  InteractionSocketId,
+  Rig3DInstance,
+  Rig3DCameraPreset,
+  SocketTransform,
+} from './rig3d-types';
+
+function makeSocket(pos: THREE.Vector3, quat: THREE.Quaternion, localForward = new THREE.Vector3(0, 0, 1)): SocketTransform {
+  return {
+    position: pos.clone(),
+    quaternion: quat.clone(),
+    forward: localForward.clone().applyQuaternion(quat).normalize(),
+  };
+}
+
+export function computeInteractionSockets(
+  bonesByName: Record<string, THREE.Bone>,
+  anchors: Rig3DAnatomicalAnchors,
+  root: THREE.Group,
+): Record<InteractionSocketId, SocketTransform> {
+  root.updateMatrixWorld(true);
+  const wPos = (name: string, fb = new THREE.Vector3()): THREE.Vector3 =>
+    bonesByName[name] ? bonesByName[name]!.getWorldPosition(new THREE.Vector3()) : fb.clone();
+  const wQuat = (name: string): THREE.Quaternion =>
+    bonesByName[name] ? bonesByName[name]!.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
+  const localAnchorToWorld = (parentBoneName: string, restWorldOffset: THREE.Vector3, parentRestWorld: THREE.Vector3): THREE.Vector3 => {
+    const b = bonesByName[parentBoneName];
+    if (!b) return restWorldOffset.clone();
+    return restWorldOffset.clone().sub(parentRestWorld).applyMatrix4(b.matrixWorld);
+  };
+
+  const rootQ = root.getWorldQuaternion(new THREE.Quaternion());
+  const headQ = wQuat('head');
+  const chestQ = wQuat('chest');
+  const hipsQ = wQuat('hips');
+  const lHandQ = wQuat('lHand');
+  const rHandQ = wQuat('rHand');
+
+  const hipsW = wPos('hips');
+  const headW = wPos('head');
+  const chestW = wPos('chest');
+  const lHandW = wPos('lHand');
+  const rHandW = wPos('rHand');
+  const lIdxTip = wPos('lIndex2', lHandW);
+  const rIdxTip = wPos('rIndex2', rHandW);
+  const lFootW = wPos('lFoot');
+  const rFootW = wPos('rFoot');
+
+  const headRest = bonesByName.head ? anchors.hipsCenter : new THREE.Vector3();
+  void headRest;
+  const eyesPos = headW.clone().add(new THREE.Vector3(0, 0.068, 0.088).applyQuaternion(headQ));
+  const mouthPos = headW.clone().add(new THREE.Vector3(0, 0.014, 0.095).applyQuaternion(headQ));
+  const foreheadPos = headW.clone().add(new THREE.Vector3(0, 0.115, 0.085).applyQuaternion(headQ));
+  const cheekLPos = headW.clone().add(new THREE.Vector3(0.042, 0.032, 0.082).applyQuaternion(headQ));
+  const cheekRPos = headW.clone().add(new THREE.Vector3(-0.042, 0.032, 0.082).applyQuaternion(headQ));
+  const sternumPos = chestW.clone().add(new THREE.Vector3(0, 0.035, 0.105).applyQuaternion(chestQ));
+  const backPos = chestW.clone().add(new THREE.Vector3(0, 0.04, -0.105).applyQuaternion(chestQ));
+  const pelvisPos = hipsW.clone().add(new THREE.Vector3(0, -0.055, 0.092).applyQuaternion(hipsQ));
+  const seatPos = hipsW.clone().add(new THREE.Vector3(0, -0.095, -0.01).applyQuaternion(hipsQ));
+  const groundPos = new THREE.Vector3((lFootW.x + rFootW.x) * 0.5, Math.min(lFootW.y, rFootW.y) - 0.045, (lFootW.z + rFootW.z) * 0.5);
+  void localAnchorToWorld;
+
+  return {
+    lHandGrip: makeSocket(lHandW, lHandQ),
+    rHandGrip: makeSocket(rHandW, rHandQ),
+    lFingerTipIndex: makeSocket(lIdxTip, lHandQ),
+    rFingerTipIndex: makeSocket(rIdxTip, rHandQ),
+    headCenter: makeSocket(headW, headQ),
+    eyesCenter: makeSocket(eyesPos, headQ),
+    mouthContact: makeSocket(mouthPos, headQ),
+    forehead: makeSocket(foreheadPos, headQ),
+    cheekL: makeSocket(cheekLPos, headQ),
+    cheekR: makeSocket(cheekRPos, headQ),
+    neck: makeSocket(wPos('neck'), wQuat('neck')),
+    chestCenter: makeSocket(chestW, chestQ),
+    sternum: makeSocket(sternumPos, chestQ),
+    shoulderL: makeSocket(wPos('lUpperArm'), wQuat('lShoulder')),
+    shoulderR: makeSocket(wPos('rUpperArm'), wQuat('rShoulder')),
+    backCenter: makeSocket(backPos, chestQ, new THREE.Vector3(0, 0, -1)),
+    hipsRoot: makeSocket(hipsW, hipsQ),
+    seatContact: makeSocket(seatPos, hipsQ, new THREE.Vector3(0, -1, 0)),
+    pelvisAnterior: makeSocket(pelvisPos, hipsQ),
+    lFootSole: makeSocket(lFootW.clone().add(new THREE.Vector3(0, -0.04, 0.03)), wQuat('lFoot'), new THREE.Vector3(0, -1, 0)),
+    rFootSole: makeSocket(rFootW.clone().add(new THREE.Vector3(0, -0.04, 0.03)), wQuat('rFoot'), new THREE.Vector3(0, -1, 0)),
+    groundCenter: makeSocket(groundPos, rootQ),
+  };
+}
+
+export type FurnitureId = 'floor' | 'chair' | 'couch' | 'desk-chair' | 'bed' | 'counter' | 'wall-lean';
+
+export interface FurnitureAnchor {
+  id: FurnitureId;
+  label: string;
+  bodyLoop: BodyAnimationId;
+  seatHeightM: number;
+  surfaceHeightM?: number;
+  positionOffset: [number, number, number];
+  facingYawRad: number;
+  handRestTargetOffset?: [number, number, number];
+}
+
+export const FURNITURE_PRESETS: Record<FurnitureId, FurnitureAnchor> = {
+  floor: {
+    id: 'floor',
+    label: 'Standing Floor',
+    bodyLoop: 'idle',
+    seatHeightM: 0,
+    positionOffset: [0, 0, 0],
+    facingYawRad: 0,
+  },
+  chair: {
+    id: 'chair',
+    label: 'Chair Seated',
+    bodyLoop: 'seated',
+    seatHeightM: 0.45,
+    positionOffset: [0, -0.06, -0.04],
+    facingYawRad: 0,
+  },
+  couch: {
+    id: 'couch',
+    label: 'Couch Lounge',
+    bodyLoop: 'seated',
+    seatHeightM: 0.42,
+    positionOffset: [0, -0.09, -0.06],
+    facingYawRad: 0.14,
+  },
+  'desk-chair': {
+    id: 'desk-chair',
+    label: 'Desk & Chair',
+    bodyLoop: 'seated',
+    seatHeightM: 0.46,
+    surfaceHeightM: 0.74,
+    positionOffset: [0, -0.05, 0],
+    facingYawRad: 0,
+    handRestTargetOffset: [-0.22, 0.76, 0.36],
+  },
+  bed: {
+    id: 'bed',
+    label: 'Bed / Lounger',
+    bodyLoop: 'lying',
+    seatHeightM: 0.52,
+    positionOffset: [0, 0.36, 0],
+    facingYawRad: 0,
+  },
+  counter: {
+    id: 'counter',
+    label: 'Bar / Counter',
+    bodyLoop: 'leaning',
+    seatHeightM: 0,
+    surfaceHeightM: 0.96,
+    positionOffset: [0, 0, 0],
+    facingYawRad: 0,
+    handRestTargetOffset: [-0.2, 0.98, 0.32],
+  },
+  'wall-lean': {
+    id: 'wall-lean',
+    label: 'Wall Lean',
+    bodyLoop: 'leaning',
+    seatHeightM: 0,
+    positionOffset: [0, 0, -0.08],
+    facingYawRad: -0.25,
+  },
+};
+
+export function alignRigToFurniture(rig: Rig3DInstance, furnitureOrId: FurnitureId | FurnitureAnchor): FurnitureAnchor {
+  const f = typeof furnitureOrId === 'string' ? (FURNITURE_PRESETS[furnitureOrId] ?? FURNITURE_PRESETS.floor) : furnitureOrId;
+  rig.root.position.set(f.positionOffset[0], f.positionOffset[1], f.positionOffset[2]);
+  rig.root.rotation.y = f.facingYawRad;
+  rig.setAnimationState?.({ bodyLoop: f.bodyLoop });
+  if (f.handRestTargetOffset) {
+    const tgt = new THREE.Vector3(...f.handRestTargetOffset).applyEuler(rig.root.rotation).add(rig.root.position);
+    rig.setHandIkTarget?.('right', tgt, 'relaxed');
+  } else {
+    rig.setHandIkTarget?.('right', null);
+    rig.setHandIkTarget?.('left', null);
+  }
+  return f;
+}
+
+export type CharacterInteractionKind =
+  'conversation' | 'handshake' | 'high-five' | 'hug' | 'pass-item' | 'seated-chat' | 'side-by-side' | 'dance' | 'custom';
+
+export interface CharacterPairInteractionSpec {
+  kind: CharacterInteractionKind;
+  distanceM?: number;
+  centerWorld?: [number, number, number];
+  axisYawRad?: number;
+  expressionA?: string;
+  expressionB?: string;
+}
+
+export interface CharacterPairResult {
+  distanceM: number;
+  handContactWorld: THREE.Vector3 | null;
+  lookTargetForA: THREE.Vector3;
+  lookTargetForB: THREE.Vector3;
+}
+
+export function solveCharacterPairInteraction(actorA: Rig3DInstance, actorB: Rig3DInstance, spec: CharacterPairInteractionSpec): CharacterPairResult {
+  const kind = spec.kind;
+  const dist =
+    spec.distanceM ??
+    (kind === 'hug' ? 0.34 : kind === 'dance' ? 0.48 : kind === 'handshake' || kind === 'high-five' || kind === 'pass-item' ? 0.72 : 1.05);
+  const cx = spec.centerWorld?.[0] ?? 0;
+  const cy = spec.centerWorld?.[1] ?? 0;
+  const cz = spec.centerWorld?.[2] ?? 0;
+  const axis = spec.axisYawRad ?? 0;
+  const dx = Math.sin(axis) * (dist * 0.5);
+  const dz = Math.cos(axis) * (dist * 0.5);
+
+  if (kind === 'side-by-side') {
+    actorA.root.position.set(cx - dist * 0.5, cy, cz);
+    actorB.root.position.set(cx + dist * 0.5, cy, cz);
+    actorA.root.rotation.y = axis + 0.12;
+    actorB.root.rotation.y = axis - 0.12;
+  } else {
+    actorA.root.position.set(cx - dx, cy, cz - dz);
+    actorB.root.position.set(cx + dx, cy, cz + dz);
+    actorA.root.rotation.y = axis;
+    actorB.root.rotation.y = axis + Math.PI;
+  }
+
+  const loopA: BodyAnimationId = kind === 'seated-chat' ? 'seated' : kind === 'conversation' ? 'talking' : 'idle';
+  const loopB: BodyAnimationId = kind === 'seated-chat' ? 'seated' : 'idle';
+  actorA.setAnimationState?.({ bodyLoop: loopA });
+  actorB.setAnimationState?.({ bodyLoop: loopB });
+  if (spec.expressionA) actorA.setExpression?.(spec.expressionA);
+  if (spec.expressionB) actorB.setExpression?.(spec.expressionB);
+
+  const sA = actorA.getInteractionSockets?.();
+  const sB = actorB.getInteractionSockets?.();
+  const eyesA = sA?.eyesCenter.position ?? actorA.root.position.clone().add(new THREE.Vector3(0, 1.56, 0));
+  const eyesB = sB?.eyesCenter.position ?? actorB.root.position.clone().add(new THREE.Vector3(0, 1.56, 0));
+
+  actorA.setLookAtTarget?.(eyesB);
+  actorB.setLookAtTarget?.(eyesA);
+
+  let handContact: THREE.Vector3 | null = null;
+  if (kind === 'handshake' || kind === 'high-five' || kind === 'pass-item') {
+    const midY = kind === 'high-five' ? Math.max(eyesA.y - 0.12, 1.38) : 1.04;
+    handContact = new THREE.Vector3(cx, cy + midY, cz);
+    const handPose: HandPoseId = kind === 'high-five' ? 'open' : kind === 'pass-item' ? 'pinch' : 'cylinder-grip';
+    actorA.setHandIkTarget?.('right', handContact, handPose);
+    actorB.setHandIkTarget?.('right', handContact, handPose);
+  } else if (kind === 'hug') {
+    const torsoB = sB?.backCenter.position ?? new THREE.Vector3(cx + dx * 0.4, cy + 1.24, cz + dz * 0.4);
+    const torsoA = sA?.backCenter.position ?? new THREE.Vector3(cx - dx * 0.4, cy + 1.24, cz - dz * 0.4);
+    actorA.setHandIkTarget?.('right', torsoB, 'open');
+    actorA.setHandIkTarget?.('left', torsoB, 'open');
+    actorB.setHandIkTarget?.('right', torsoA, 'open');
+    actorB.setHandIkTarget?.('left', torsoA, 'open');
+    handContact = torsoA.clone().lerp(torsoB, 0.5);
+  } else {
+    actorA.setHandIkTarget?.('right', null);
+    actorA.setHandIkTarget?.('left', null);
+    actorB.setHandIkTarget?.('right', null);
+    actorB.setHandIkTarget?.('left', null);
+  }
+
+  return {
+    distanceM: dist,
+    handContactWorld: handContact,
+    lookTargetForA: eyesB,
+    lookTargetForB: eyesA,
+  };
+}
+
+export interface SceneKeyframe {
+  id: string;
+  label: string;
+  durationSec: number;
+  expression?: string;
+  poseId?: PoseId;
+  furnitureId?: FurnitureId;
+  animation?: Partial<FullAnimationInput>;
+  makeup?: MakeupConfig;
+  speechLine?: string;
+  cameraPreset?: Rig3DCameraPreset;
+  cameraYawDeg?: number;
+}
+
+export interface SceneAnimationTrack {
+  id: string;
+  title: string;
+  loop: boolean;
+  keyframes: SceneKeyframe[];
+}
+
+export interface SceneTrackState {
+  playing: boolean;
+  activeIndex: number;
+  elapsedInStep: number;
+  currentStep: SceneKeyframe | null;
+}
+
+export function createSceneTimelinePlayer(initialTrack: SceneAnimationTrack) {
+  let track = initialTrack;
+  let playing = false;
+  let activeIndex = 0;
+  let elapsedInStep = 0;
+  let appliedIndex = -1;
+
+  const applyStepToRig = (step: SceneKeyframe, rig: Rig3DInstance) => {
+    if (step.poseId && BUILTIN_POSES[step.poseId]) rig.applyPose(BUILTIN_POSES[step.poseId]!);
+    if (step.furnitureId) alignRigToFurniture(rig, step.furnitureId);
+    if (step.expression) rig.setExpression?.(step.expression);
+    if (step.makeup) rig.setMakeup?.(step.makeup);
+    if (step.animation) {
+      const anim = { ...step.animation };
+      if (step.speechLine) {
+        anim.oral = { ...anim.oral, mode: 'speaking', action: 'speaking', speechText: step.speechLine };
+      }
+      rig.setAnimationState?.(anim);
+    } else if (step.speechLine) {
+      rig.setOralState?.({ mode: 'speaking', action: 'speaking', speechText: step.speechLine });
+    }
+  };
+
+  return {
+    setTrack(next: SceneAnimationTrack) {
+      track = next;
+      activeIndex = 0;
+      elapsedInStep = 0;
+      appliedIndex = -1;
+    },
+    play(startIndex = 0) {
+      activeIndex = Math.max(0, Math.min(Math.max(0, track.keyframes.length - 1), startIndex));
+      elapsedInStep = 0;
+      appliedIndex = -1;
+      playing = track.keyframes.length > 0;
+    },
+    pause() {
+      playing = false;
+    },
+    stop() {
+      playing = false;
+      activeIndex = 0;
+      elapsedInStep = 0;
+      appliedIndex = -1;
+    },
+    step(dtSeconds: number, rig: Rig3DInstance): SceneTrackState {
+      if (!playing || track.keyframes.length === 0) {
+        return { playing: false, activeIndex, elapsedInStep, currentStep: track.keyframes[activeIndex] ?? null };
+      }
+      const cur = track.keyframes[activeIndex]!;
+      if (appliedIndex !== activeIndex) {
+        appliedIndex = activeIndex;
+        applyStepToRig(cur, rig);
+      }
+      elapsedInStep += Math.max(0, dtSeconds);
+      if (elapsedInStep >= Math.max(0.2, cur.durationSec)) {
+        elapsedInStep = 0;
+        if (activeIndex + 1 < track.keyframes.length) {
+          activeIndex++;
+        } else if (track.loop) {
+          activeIndex = 0;
+        } else {
+          playing = false;
+        }
+      }
+      return {
+        playing,
+        activeIndex,
+        elapsedInStep,
+        currentStep: track.keyframes[activeIndex] ?? null,
+      };
+    },
+    getState(): SceneTrackState {
+      return {
+        playing,
+        activeIndex,
+        elapsedInStep,
+        currentStep: track.keyframes[activeIndex] ?? null,
+      };
+    },
+  };
+}

@@ -13,8 +13,10 @@ import {
 import type { ArtStyleRender } from '@lifesim/images';
 import type { RigStyleProfile } from './style-profile';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
+import { sampleVisemeTimeline, textToVisemeTimeline, type VisemeTimeline } from './viseme-engine';
 
 export type OralAnimationMode = 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow';
+export type OralActionId = NonNullable<NonNullable<RigPalette['oralState']>['action']>;
 
 export type OralAnimationInput = NonNullable<RigPalette['oralState']>;
 
@@ -25,18 +27,39 @@ export interface OralUpdateContext {
   exertionPct: number;
   hydrationPct: number;
   speaking: boolean;
+  breathPhase?: number;
+  nostrilFlareOverride?: number;
+  cheekPuffOverride?: number;
+}
+
+export interface ResolvedOralProp {
+  kind: string;
+  diameterMm: number;
+  aspectRatio: number;
+  lengthMm: number;
+  insertionDepthMm: number;
+  pitchDeg: number;
+  yawDeg: number;
+  animateMotion: boolean;
+  handHeld: boolean;
 }
 
 export interface OralFrameResult {
   effectiveJawOpen: number;
   lipOpen: number;
   lipPurse: number;
+  lipRoll: number;
+  cheekPuff: number;
+  mouthWide: number;
+  buccalPressure: number;
   strawDiameterMm: number;
   popsicleMode: 'none' | 'lick' | 'suck';
   throatExpansion: number;
   hyoidLift: number;
   nostrilFlare: number;
   neckStrain: number;
+  visemeId: string;
+  effectiveProp: ResolvedOralProp;
 }
 
 export interface OralDebugMetrics {
@@ -1174,132 +1197,395 @@ export function createOralAnatomyRig(opts: {
   // -------------------------------------------------------------------------
   // 5. Animation State & Live Deformation Controller
   // -------------------------------------------------------------------------
-  const state: Required<OralAnimationInput> = {
-    mode: pal.oralState?.mode ?? (pal.speaking ? 'speaking' : 'auto'),
-    jawOpen: pal.oralState?.jawOpen ?? -1, // < 0 means driven automatically
+  const state = {
+    mode: (pal.oralState?.mode ?? (pal.speaking ? 'speaking' : 'auto')) as OralAnimationMode,
+    action: (pal.oralState?.action ?? pal.oralState?.mode ?? (pal.speaking ? 'speaking' : 'auto')) as OralActionId,
+    actionSpeed: pal.oralState?.actionSpeed ?? 1,
+    actionIntensity: pal.oralState?.actionIntensity ?? 0.85,
+    jawOpen: pal.oralState?.jawOpen ?? -1,
     lipOpen: pal.oralState?.lipOpen ?? -1,
     lipPurse: pal.oralState?.lipPurse ?? 0,
+    lipRoll: pal.oralState?.lipRoll ?? 0,
+    cheekPuff: pal.oralState?.cheekPuff ?? 0,
     strawDiameterMm: pal.oralState?.strawDiameterMm ?? 0,
-    popsicleMode: pal.oralState?.popsicleMode ?? 'none',
+    popsicleMode: pal.oralState?.popsicleMode ?? ('none' as 'none' | 'lick' | 'suck'),
     throatExpansion: pal.oralState?.throatExpansion ?? -1,
     tongueOut: pal.oralState?.tongueOut ?? -1,
     tongueLift: pal.oralState?.tongueLift ?? 0,
+    tongueLateral: pal.oralState?.tongueLateral ?? 0,
+    tongueGroove: pal.oralState?.tongueGroove ?? 0,
+    tongueTipCurl: pal.oralState?.tongueTipCurl ?? 0,
+    speechText: pal.oralState?.speechText ?? '',
     swallowTrigger: pal.oralState?.swallowTrigger ?? 0,
+    prop: {
+      kind: pal.oralState?.prop?.kind ?? 'none',
+      diameterMm: pal.oralState?.prop?.diameterMm ?? 14,
+      aspectRatio: pal.oralState?.prop?.aspectRatio ?? 1,
+      lengthMm: pal.oralState?.prop?.lengthMm ?? 110,
+      insertionDepthMm: pal.oralState?.prop?.insertionDepthMm ?? 14,
+      pitchDeg: pal.oralState?.prop?.pitchDeg ?? 0,
+      yawDeg: pal.oralState?.prop?.yawDeg ?? 0,
+      animateMotion: pal.oralState?.prop?.animateMotion ?? false,
+      handHeld: pal.oralState?.prop?.handHeld ?? true,
+    } as ResolvedOralProp,
   };
 
+  let visemeTimeline: VisemeTimeline = textToVisemeTimeline(state.speechText);
   let curJaw = 0;
   let curThroatExp = 0;
   let curTongueOut = 0;
   let curTongueLift = 0;
+  let curTongueLateral = 0;
+  let curTongueGroove = 0;
+  let curTongueTipCurl = 0;
+  let curLipPurse = 0;
+  let curLipRoll = 0;
+  let curCheekPuff = 0;
   let lastSwallowTrigger = state.swallowTrigger;
-  let swallowTimer = -1; // >= 0 during 1.15s swallow wave
+  let swallowTimer = -1;
   let nextIdleSwallowAt = 11.5;
   let curThroatRadiusMm = thBaseRadii[3]![0] * 1000;
   let curUvulaZ = uvulaBaseZ;
   let curTongueMidZ = (tgBackZ + tgFrontZ) * 0.5;
 
   const setOralState = (next: Partial<OralAnimationInput>) => {
-    if (next.mode !== undefined) state.mode = next.mode;
+    if (next.mode !== undefined) {
+      state.mode = next.mode;
+      if (next.action === undefined) state.action = next.mode;
+    }
+    if (next.action !== undefined) {
+      state.action = next.action;
+      if (
+        next.action === 'auto' ||
+        next.action === 'rest' ||
+        next.action === 'speaking' ||
+        next.action === 'yawn' ||
+        next.action === 'wide-open' ||
+        next.action === 'swallow'
+      ) {
+        state.mode = next.action;
+      }
+    }
+    if (next.actionSpeed !== undefined) state.actionSpeed = clamp(next.actionSpeed, 0.25, 2.5);
+    if (next.actionIntensity !== undefined) state.actionIntensity = clamp(next.actionIntensity, 0, 1);
     if (next.jawOpen !== undefined) state.jawOpen = next.jawOpen;
     if (next.lipOpen !== undefined) state.lipOpen = next.lipOpen;
     if (next.lipPurse !== undefined) state.lipPurse = next.lipPurse;
+    if (next.lipRoll !== undefined) state.lipRoll = next.lipRoll;
+    if (next.cheekPuff !== undefined) state.cheekPuff = next.cheekPuff;
     if (next.strawDiameterMm !== undefined) state.strawDiameterMm = next.strawDiameterMm;
     if (next.popsicleMode !== undefined) state.popsicleMode = next.popsicleMode;
     if (next.throatExpansion !== undefined) state.throatExpansion = next.throatExpansion;
     if (next.tongueOut !== undefined) state.tongueOut = next.tongueOut;
     if (next.tongueLift !== undefined) state.tongueLift = next.tongueLift;
+    if (next.tongueLateral !== undefined) state.tongueLateral = next.tongueLateral;
+    if (next.tongueGroove !== undefined) state.tongueGroove = next.tongueGroove;
+    if (next.tongueTipCurl !== undefined) state.tongueTipCurl = next.tongueTipCurl;
+    if (next.speechText !== undefined && next.speechText !== state.speechText) {
+      state.speechText = next.speechText;
+      visemeTimeline = textToVisemeTimeline(state.speechText);
+    }
+    if (next.prop !== undefined) {
+      state.prop = {
+        ...state.prop,
+        ...next.prop,
+      };
+    }
     if (next.swallowTrigger !== undefined && next.swallowTrigger !== lastSwallowTrigger) {
       lastSwallowTrigger = next.swallowTrigger;
       swallowTimer = 0;
     }
-    if (next.mode === 'swallow') swallowTimer = 0;
+    if (next.mode === 'swallow' || next.action === 'swallow') swallowTimer = 0;
   };
 
   const update = (dtSeconds: number, elapsedSeconds: number, ctx: OralUpdateContext): OralFrameResult => {
     const dt = clamp(dtSeconds, 0, 0.1);
-    const mode = state.mode === 'auto' && ctx.speaking ? 'speaking' : state.mode;
+    const speed = clamp(state.actionSpeed, 0.25, 2.5);
+    const intensity = clamp(state.actionIntensity, 0, 1);
+    const effectiveAction: OralActionId =
+      state.popsicleMode === 'lick'
+        ? 'lick'
+        : state.popsicleMode === 'suck'
+          ? 'suck'
+          : state.action === 'auto' && ctx.speaking
+            ? 'speaking'
+            : state.action === 'auto' && state.mode !== 'auto'
+              ? state.mode
+              : state.action;
+    const mode =
+      effectiveAction === 'speaking' ||
+      effectiveAction === 'yawn' ||
+      effectiveAction === 'wide-open' ||
+      effectiveAction === 'rest' ||
+      effectiveAction === 'swallow'
+        ? effectiveAction
+        : state.mode;
 
-    // Periodic idle swallow every ~14s when not explicitly locked open
-    if (mode === 'auto' && swallowTimer < 0 && elapsedSeconds >= nextIdleSwallowAt && ctx.baseJawOpen < 0.25) {
+    if (effectiveAction === 'auto' && swallowTimer < 0 && elapsedSeconds >= nextIdleSwallowAt && ctx.baseJawOpen < 0.25) {
       swallowTimer = 0;
       nextIdleSwallowAt = elapsedSeconds + 13.5;
     }
 
     let swallowPhase = -1;
     if (swallowTimer >= 0) {
-      swallowTimer += dt;
+      swallowTimer += dt * speed;
       if (swallowTimer <= 1.15) swallowPhase = swallowTimer / 1.15;
       else {
         swallowTimer = -1;
         if (state.mode === 'swallow') state.mode = 'auto';
+        if (state.action === 'swallow') state.action = 'auto';
       }
     }
 
-    // Target jaw, throat expansion, tongue posture from mode / manual sliders / character context
-    const speechWave = mode === 'speaking' ? 0.24 + 0.16 * Math.abs(Math.sin(elapsedSeconds * 6.8) * Math.cos(elapsedSeconds * 2.9 + 0.5)) : 0;
-    const yawnCurve = mode === 'yawn' ? 0.5 + 0.5 * Math.sin(elapsedSeconds * 1.4 - Math.PI * 0.5) : 0;
+    const tScaled = elapsedSeconds * speed;
+    const viseme = effectiveAction === 'speaking' ? sampleVisemeTimeline(visemeTimeline, tScaled, true) : null;
+    const yawnCurve = effectiveAction === 'yawn' ? 0.5 + 0.5 * Math.sin(tScaled * 1.4 - Math.PI * 0.5) : 0;
+
+    // Resolve effective prop (unified parametric cylinder/oval, straw, or popsicle)
+    const strawDiameterMm = clamp(state.strawDiameterMm, 0, 16);
+    const explicitPropActive = state.prop.kind && state.prop.kind !== 'none';
+    const effectiveProp: ResolvedOralProp = explicitPropActive
+      ? {
+          kind: state.prop.kind,
+          diameterMm: clamp(state.prop.diameterMm, 3, 38),
+          aspectRatio: clamp(state.prop.aspectRatio, 0.3, 1.35),
+          lengthMm: clamp(state.prop.lengthMm, 35, 220),
+          insertionDepthMm: clamp(state.prop.insertionDepthMm, 0, 55),
+          pitchDeg: clamp(state.prop.pitchDeg, -35, 35),
+          yawDeg: clamp(state.prop.yawDeg, -35, 35),
+          animateMotion: !!state.prop.animateMotion,
+          handHeld: state.prop.handHeld !== false,
+        }
+      : strawDiameterMm > 0
+        ? {
+            kind: 'straw',
+            diameterMm: strawDiameterMm,
+            aspectRatio: 1,
+            lengthMm: 95,
+            insertionDepthMm: 10,
+            pitchDeg: 0,
+            yawDeg: 0,
+            animateMotion: false,
+            handHeld: false,
+          }
+        : state.popsicleMode !== 'none'
+          ? {
+              kind: 'popsicle',
+              diameterMm: state.popsicleMode === 'suck' ? 12 : 16,
+              aspectRatio: state.popsicleMode === 'suck' ? 1 : 0.48,
+              lengthMm: 85,
+              insertionDepthMm: state.popsicleMode === 'suck' ? 12 : 0,
+              pitchDeg: 0,
+              yawDeg: 0,
+              animateMotion: state.popsicleMode === 'suck',
+              handHeld: false,
+            }
+          : {
+              kind: 'none',
+              diameterMm: 0,
+              aspectRatio: 1,
+              lengthMm: 0,
+              insertionDepthMm: 0,
+              pitchDeg: 0,
+              yawDeg: 0,
+              animateMotion: false,
+              handHeld: false,
+            };
+
+    if (effectiveProp.kind !== 'none' && effectiveProp.animateMotion) {
+      const stroke = 0.5 + 0.5 * Math.sin(tScaled * 2.8);
+      const baseDepth = effectiveProp.insertionDepthMm > 0 ? effectiveProp.insertionDepthMm : 14;
+      effectiveProp.insertionDepthMm = clamp(baseDepth * (0.55 + 0.65 * stroke), 0, 55);
+    }
+
+    const propContactHeightMm =
+      effectiveProp.kind !== 'none' && (effectiveProp.insertionDepthMm > 0 || effectiveProp.kind === 'straw' || state.popsicleMode === 'suck')
+        ? effectiveProp.diameterMm * effectiveProp.aspectRatio
+        : 0;
 
     let targetJaw = ctx.baseJawOpen;
-    if (mode === 'wide-open') targetJaw = Math.max(targetJaw, 0.88);
-    else if (mode === 'yawn') targetJaw = Math.max(targetJaw, 0.18 + yawnCurve * 0.78);
-    else if (mode === 'speaking') targetJaw = Math.max(targetJaw, speechWave);
-    else if (mode === 'rest') targetJaw = 0;
-    if (state.jawOpen >= 0) targetJaw = clamp(state.jawOpen, 0, 1);
+    let actionLipOpen = -1;
+    let actionLipPurse = 0;
+    let actionLipRoll = 0;
+    let actionCheekPuff = 0;
+    let actionMouthWide = 0;
+    let targetThroat = clamp(ctx.baseJawOpen * 0.55, 0, 0.5);
+    let targetTongueOut = 0;
+    let targetTongueLift = 0;
+    let targetTongueLateral = 0;
+    let targetTongueGroove = 0;
+    let targetTongueTipCurl = 0;
 
-    let targetThroat =
-      mode === 'wide-open'
-        ? 0.65
-        : mode === 'yawn'
-          ? 0.2 + yawnCurve * 0.72
-          : mode === 'speaking'
-            ? 0.22 + speechWave * 0.4
-            : clamp(ctx.baseJawOpen * 0.55, 0, 0.5);
-    if (state.throatExpansion >= 0) targetThroat = clamp(state.throatExpansion, 0, 1);
-
-    let targetTongueOut = state.tongueOut >= 0 ? clamp(state.tongueOut, 0, 1) : 0;
-    let targetTongueLift = clamp(state.tongueLift, -1, 1);
-    if (state.popsicleMode === 'lick') {
-      const lickWave = 0.5 + 0.5 * Math.sin(elapsedSeconds * 4.2);
-      targetTongueOut = 0.58 + lickWave * 0.42;
-      targetTongueLift = 0.05 + lickWave * 0.85;
-    } else if (state.popsicleMode === 'suck') {
-      targetTongueOut = Math.min(targetTongueOut, 0.18);
-      targetTongueLift = Math.min(targetTongueLift, 0.08);
+    if (effectiveAction === 'wide-open') {
+      targetJaw = Math.max(targetJaw, 0.88);
+      targetThroat = 0.65;
+    } else if (effectiveAction === 'yawn') {
+      targetJaw = Math.max(targetJaw, 0.18 + yawnCurve * 0.78);
+      targetThroat = 0.2 + yawnCurve * 0.72;
+      actionMouthWide = 0.35 * yawnCurve;
+    } else if (effectiveAction === 'speaking' && viseme) {
+      targetJaw = Math.max(targetJaw, viseme.jawOpen * intensity);
+      actionLipOpen = viseme.lipOpen;
+      actionLipPurse = viseme.lipPurse * intensity;
+      actionLipRoll = viseme.lipRoll * intensity;
+      actionMouthWide = viseme.lipWide * intensity;
+      targetThroat = 0.18 + viseme.palateLift * 0.45;
+      targetTongueOut = viseme.tongueOut * intensity;
+      targetTongueLift = viseme.tongueLift * intensity;
+      targetTongueLateral = viseme.tongueLateral * intensity;
+    } else if (effectiveAction === 'rest') {
+      targetJaw = 0;
+    } else if (effectiveAction === 'lick' || state.popsicleMode === 'lick') {
+      // Multi-phase taste/lick cycle: extend-low -> contact press -> upward-lateral sweep -> curl -> retract
+      const phase = (((tScaled * 0.72) % 1) + 1) % 1;
+      const extend = Math.sin(Math.min(1, phase / 0.75) * Math.PI);
+      const sweep = Math.sin(phase * Math.PI * 2) * 0.55;
+      const lickWave = 0.5 + 0.5 * Math.sin(tScaled * 4.2);
+      targetJaw = Math.max(targetJaw, 0.44 * intensity);
+      actionLipOpen = 0.32 * intensity;
+      actionLipPurse = 0.16;
+      targetTongueOut = clamp((0.52 + 0.45 * Math.max(extend, lickWave)) * intensity, 0, 1);
+      targetTongueLift = clamp((0.12 + 0.82 * lickWave) * intensity, -1, 1);
+      targetTongueLateral = sweep * 0.45 * intensity;
+      targetTongueTipCurl = extend * 0.55 * intensity;
+    } else if (effectiveAction === 'suck' || state.popsicleMode === 'suck') {
+      const pulse = 0.5 + 0.5 * Math.sin(tScaled * 3.1);
+      targetJaw = Math.max(targetJaw, 0.28);
+      actionLipPurse = clamp((0.72 + pulse * 0.22) * intensity, 0, 1);
+      actionLipRoll = -0.25 * intensity;
+      actionCheekPuff = -clamp((0.52 + pulse * 0.36) * intensity, 0, 1);
+      targetTongueOut = 0.08;
+      targetTongueGroove = 0.55 * intensity;
+      targetThroat = 0.18 + pulse * 0.16;
+    } else if (effectiveAction === 'sip') {
+      const sipPhase = (((tScaled * 0.55) % 1) + 1) % 1;
+      const draw = sipPhase < 0.65 ? Math.sin((sipPhase / 0.65) * Math.PI) : 0;
+      if (sipPhase >= 0.68 && sipPhase < 0.73 && swallowTimer < 0) swallowTimer = 0;
+      targetJaw = Math.max(targetJaw, 0.16);
+      actionLipPurse = 0.84 * intensity;
+      actionCheekPuff = -0.68 * draw * intensity;
+      actionLipRoll = -0.2;
+    } else if (effectiveAction === 'chew') {
+      const chewWave = 0.5 - 0.5 * Math.cos(tScaled * 4.8);
+      const grind = Math.sin(tScaled * 2.4);
+      targetJaw = Math.max(targetJaw, (0.04 + chewWave * 0.34) * intensity);
+      actionLipOpen = 0.02 + chewWave * 0.08;
+      actionCheekPuff = 0.24 * (0.5 + 0.5 * Math.sin(tScaled * 2.4)) * intensity;
+      targetTongueLateral = grind * 0.65 * intensity;
+      targetTongueLift = chewWave * 0.35;
+    } else if (effectiveAction === 'kiss') {
+      const kissPulse = 0.65 + 0.35 * Math.sin(tScaled * 2.4);
+      targetJaw = 0.05;
+      actionLipOpen = 0.04;
+      actionLipPurse = 0.94 * kissPulse * intensity;
+      actionLipRoll = 0.58 * kissPulse * intensity;
+      actionCheekPuff = -0.32 * kissPulse * intensity;
+    } else if (effectiveAction === 'blow') {
+      const exhale = 0.6 + 0.4 * Math.sin(tScaled * 1.9);
+      targetJaw = 0.14;
+      actionLipOpen = 0.1;
+      actionLipPurse = 0.78 * intensity;
+      actionLipRoll = 0.28 * intensity;
+      actionCheekPuff = 0.88 * exhale * intensity;
+      targetThroat = 0.32 * exhale;
+    } else if (effectiveAction === 'insert-cylinder') {
+      const cycle = 0.5 + 0.5 * Math.sin(tScaled * 2.6);
+      actionLipPurse = 0.56 * intensity;
+      actionLipRoll = 0.18 - cycle * 0.35;
+      actionCheekPuff = -0.28 * cycle * intensity;
+      targetTongueGroove = 0.65 * intensity;
+      targetThroat = 0.35 + clamp(effectiveProp.insertionDepthMm / 65, 0, 0.55);
     }
+
+    // Automatic anatomical clearance for any inserted cylinder/oval prop
+    if (propContactHeightMm > 0) {
+      const neededJaw = clamp(propContactHeightMm / 36, 0.14, 0.92);
+      targetJaw = Math.max(targetJaw, neededJaw);
+      const deepRatio = clamp((effectiveProp.insertionDepthMm - 18) / 34, 0, 1);
+      targetThroat = Math.max(targetThroat, deepRatio * 0.65);
+    }
+
+    if (state.jawOpen >= 0) targetJaw = clamp(state.jawOpen, 0, 1);
+    if (state.throatExpansion >= 0) targetThroat = clamp(state.throatExpansion, 0, 1);
+    if (state.tongueOut >= 0) targetTongueOut = clamp(state.tongueOut, 0, 1);
+    if (Math.abs(state.tongueLift) > 0.001) targetTongueLift = clamp(state.tongueLift, -1, 1);
+    if (Math.abs(state.tongueLateral) > 0.001) targetTongueLateral = clamp(state.tongueLateral, -1, 1);
+    if (state.tongueGroove > 0.001) targetTongueGroove = clamp(state.tongueGroove, 0, 1);
+    if (Math.abs(state.tongueTipCurl) > 0.001) targetTongueTipCurl = clamp(state.tongueTipCurl, -1, 1);
 
     if (swallowPhase >= 0) {
       targetJaw = Math.min(targetJaw, 0.08);
       targetTongueOut = 0;
     }
 
+    const targetLipPurse = clamp(state.lipPurse > 0 ? state.lipPurse : actionLipPurse, 0, 1);
+    const targetLipRoll = clamp(Math.abs(state.lipRoll) > 0.001 ? state.lipRoll : actionLipRoll, -1, 1);
+    const targetCheekPuff = clamp(
+      ctx.cheekPuffOverride !== undefined && Math.abs(ctx.cheekPuffOverride) > 0.001
+        ? ctx.cheekPuffOverride
+        : Math.abs(state.cheekPuff) > 0.001
+          ? state.cheekPuff
+          : actionCheekPuff,
+      -1,
+      1,
+    );
+
     const lerpRate = dt > 0 ? clamp(dt * 10.5, 0.15, 1) : 1;
     curJaw = THREE.MathUtils.lerp(curJaw, targetJaw, lerpRate);
     curThroatExp = THREE.MathUtils.lerp(curThroatExp, targetThroat, lerpRate);
     curTongueOut = THREE.MathUtils.lerp(curTongueOut, targetTongueOut, lerpRate);
     curTongueLift = THREE.MathUtils.lerp(curTongueLift, targetTongueLift, lerpRate);
+    curTongueLateral = THREE.MathUtils.lerp(curTongueLateral, targetTongueLateral, lerpRate);
+    curTongueGroove = THREE.MathUtils.lerp(curTongueGroove, targetTongueGroove, lerpRate);
+    curTongueTipCurl = THREE.MathUtils.lerp(curTongueTipCurl, targetTongueTipCurl, lerpRate);
+    curLipPurse = THREE.MathUtils.lerp(curLipPurse, targetLipPurse, lerpRate);
+    curLipRoll = THREE.MathUtils.lerp(curLipRoll, targetLipRoll, lerpRate);
+    curCheekPuff = THREE.MathUtils.lerp(curCheekPuff, targetCheekPuff, lerpRate);
 
-    // Visibility & progressive occlusion culling: skip hidden oral sub-meshes & CPU deformation when closed/shallow
-    const strawDiameterMm = clamp(state.strawDiameterMm, 0, 12);
+    // Visibility & progressive occlusion culling
     const relaxed = ctx.expression === 'neutral' || ctx.expression === 'calm' || mode === 'rest';
-    const atRest = curJaw < 0.001 && curTongueOut < 0.001 && relaxed;
-    const lipOpen = strawDiameterMm > 0 ? 0 : state.lipOpen < 0 ? (atRest ? 0 : -1) : clamp(state.lipOpen, 0, 1);
-    const aperture = lipOpen < 0 ? curJaw : lipOpen;
+    const atRest = curJaw < 0.001 && curTongueOut < 0.001 && propContactHeightMm === 0 && relaxed;
+    const lipOpen =
+      propContactHeightMm > 0
+        ? 0
+        : state.lipOpen >= 0
+          ? clamp(state.lipOpen, 0, 1)
+          : actionLipOpen >= 0
+            ? clamp(actionLipOpen, 0, 1)
+            : atRest
+              ? 0
+              : -1;
+    const aperture = lipOpen < 0 ? curJaw : Math.max(lipOpen, propContactHeightMm > 0 ? clamp(propContactHeightMm / 30, 0.08, 1) : 0);
     const isVisible = lipOpen < 0 || aperture > 0;
     group.visible = isVisible;
 
+    const breathPhase = ctx.breathPhase ?? Math.sin(elapsedSeconds * 1.75);
     const hyoidLift = swallowPhase >= 0 ? Math.sin(swallowPhase * Math.PI) * 0.85 : curThroatExp * 0.25;
-    const nostrilFlare = clamp(curThroatExp * 0.55 + yawnCurve * 0.4 + clamp(ctx.exertionPct / 100, 0, 1) * 0.35, 0, 0.85);
-    const neckStrain = clamp(hyoidLift * 0.55 + curThroatExp * 0.28, 0, 0.75);
-    const frame = {
+    const nostrilFlare = clamp(
+      Math.max(
+        curThroatExp * 0.55 + yawnCurve * 0.4 + clamp(ctx.exertionPct / 100, 0, 1) * 0.35 + Math.max(0, breathPhase) * 0.14,
+        ctx.nostrilFlareOverride ?? 0,
+      ),
+      0,
+      1,
+    );
+    const neckStrain = clamp(hyoidLift * 0.55 + curThroatExp * 0.28 + (curCheekPuff > 0.3 ? curCheekPuff * 0.2 : 0), 0, 0.85);
+    const frame: OralFrameResult = {
       effectiveJawOpen: curJaw,
       lipOpen,
-      lipPurse: clamp(state.lipPurse, 0, 1),
+      lipPurse: curLipPurse,
+      lipRoll: curLipRoll,
+      cheekPuff: curCheekPuff,
+      mouthWide: actionMouthWide,
+      buccalPressure: curCheekPuff,
       strawDiameterMm,
       popsicleMode: state.popsicleMode,
       throatExpansion: curThroatExp,
       hyoidLift,
       nostrilFlare,
       neckStrain,
+      visemeId: viseme?.id ?? (swallowPhase >= 0 ? 'SWALLOW' : effectiveAction.toUpperCase()),
+      effectiveProp,
     };
     if (!isVisible) return frame;
 
@@ -1319,7 +1605,7 @@ export function createOralAnatomyRig(opts: {
     lowerOralPivot.position.set(tmjLocal.x, tmjLocal.y - curJaw * 0.0048, tmjLocal.z - curJaw * 0.0072);
 
     // 2. Soft palate lift & faucial pillar dilation
-    const breathPhase = Math.sin(elapsedSeconds * 1.75);
+    // breathPhase already computed above from ctx.breathPhase
     const exertionScale = 0.04 + clamp(ctx.exertionPct / 100, 0, 1) * 0.07;
     const swallowVelumLift = swallowPhase >= 0 ? Math.sin(Math.min(1, swallowPhase * 2) * Math.PI) * 0.65 : 0;
     const palateLift = clamp(curThroatExp * 0.72 + yawnCurve * 0.35 + swallowVelumLift, 0, 1.15);
@@ -1425,10 +1711,12 @@ export function createOralAnatomyRig(opts: {
       buccalGeo.computeBoundingBox();
     }
 
-    // 5. Articulated Watertight Tongue Deformation (posterior depression, protrusion over incisors, curl, swallow)
+    // 5. Articulated Watertight Tongue Deformation (posterior depression, protrusion, lateral sweep, groove, tip curl, prop clearance)
     const tgAttr = tongueGeo.getAttribute('position') as THREE.BufferAttribute;
     const tgArr = tgAttr.array as Float32Array;
-    const postDepress = curThroatExp * 0.0082 + curJaw * 0.003 + yawnCurve * 0.0024;
+    const propInsertClearance =
+      propContactHeightMm > 0 ? clamp(effectiveProp.insertionDepthMm / 26, 0.2, 1.1) * clamp(propContactHeightMm / 16, 0.35, 1.35) : 0;
+    const postDepress = curThroatExp * 0.0082 + curJaw * 0.003 + yawnCurve * 0.0024 + propInsertClearance * 0.0048;
     const speakRipple = mode === 'speaking' ? Math.sin(elapsedSeconds * 8.2) * 0.002 : 0;
     const swallowPress = swallowPhase >= 0 ? Math.sin(Math.min(1, swallowPhase * 1.4) * Math.PI) * 0.0042 : 0;
     let midZSum = 0;
@@ -1438,6 +1726,7 @@ export function createOralAnatomyRig(opts: {
       const vt = tgVt[i]!;
       const ang = tgAng[i]!;
       const isTopW = 0.5 + 0.5 * Math.sin(ang);
+      const centerW = Math.exp(-Math.pow(Math.cos(ang), 2) * 3.2);
       let lx = tgBase[i * 3]!;
       let ly = tgBase[i * 3 + 1]!;
       let lz = tgBase[i * 3 + 2]!;
@@ -1454,10 +1743,16 @@ export function createOralAnatomyRig(opts: {
       ly += liftOverIncisors;
       lx *= 1 - curTongueOut * 0.14 * protW;
 
-      // Tip lift/curl + speaking ripple + swallow bolus wave
+      // Lateral sweep, dorsal groove (median sulcus), and tip curl
+      lx += curTongueLateral * 0.0095 * protW;
+      ly -= (curTongueGroove + propInsertClearance * 0.45) * 0.0028 * Math.max(0, Math.sin(ang)) * centerW * protW;
+      if (propInsertClearance > 0) {
+        ly -= propInsertClearance * 0.0038 * protW * (0.4 + 0.6 * isTopW);
+      }
+
       const tipW = THREE.MathUtils.smoothstep(vt, 0.48, 1.0);
-      ly += curTongueLift * 0.0062 * tipW;
-      lz -= Math.max(0, curTongueLift) * 0.003 * tipW;
+      ly += (curTongueLift + curTongueTipCurl * 0.65) * 0.0062 * tipW;
+      lz -= Math.max(0, curTongueLift + curTongueTipCurl * 0.8) * 0.0032 * tipW;
       ly += speakRipple * Math.sin(vt * Math.PI * 1.4);
 
       if (swallowPress > 0) {

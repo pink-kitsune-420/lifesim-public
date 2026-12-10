@@ -1,0 +1,121 @@
+import type * as THREE from 'three';
+import { isAdultHooksAllowed, type RigPalette } from '@lifesim/bundled';
+import type { AnatomyTelemetry } from './anatomy-physiology';
+import type { EvaluatedUniversalHuman } from './universal-human-data';
+
+export interface Rig3DModFrameContext {
+  dtSeconds: number;
+  elapsedSeconds: number;
+  telemetry: AnatomyTelemetry;
+  bonesByName: Record<string, THREE.Bone>;
+  palette: RigPalette;
+}
+
+export interface Rig3DAttachmentInstance {
+  update?: (frame: Rig3DModFrameContext) => void;
+  dispose?: () => void;
+}
+
+export interface Rig3DAnatomicalAnchors {
+  chestL: THREE.Vector3;
+  chestR: THREE.Vector3;
+  sternum: THREE.Vector3;
+  pelvisAnterior: THREE.Vector3;
+  hipsCenter: THREE.Vector3;
+  mouthCenter: THREE.Vector3;
+  lHand: THREE.Vector3;
+  rHand: THREE.Vector3;
+}
+
+export interface Rig3DAttachmentContext {
+  THREE: typeof THREE;
+  root: THREE.Group;
+  skeleton: THREE.Skeleton;
+  bonesByName: Record<string, THREE.Bone>;
+  anchors: Rig3DAnatomicalAnchors;
+  ev: EvaluatedUniversalHuman;
+  palette: RigPalette;
+  skinMaterial: THREE.MeshStandardMaterial;
+  customAnatomy?: Record<string, string | boolean | number>;
+}
+
+export interface Rig3DAttachmentHook {
+  id: string;
+  label?: string;
+  adultOnly?: boolean;
+  mount: (ctx: Rig3DAttachmentContext) => Rig3DAttachmentInstance | void;
+}
+
+export interface Rig3DAnimationHook {
+  id: string;
+  label: string;
+  category?: 'body' | 'oral' | 'prop' | 'contact';
+  adultOnly?: boolean;
+  propSpec?: {
+    kind: string;
+    diameterMm?: number;
+    aspectRatio?: number;
+    lengthMm?: number;
+    insertionDepthMm?: number;
+    pitchDeg?: number;
+    yawDeg?: number;
+    handHeld?: boolean;
+  };
+  contactSite?: string;
+  apply?: (frame: Rig3DModFrameContext) => void;
+}
+
+const ATTACHMENT_HOOKS = new Map<string, Rig3DAttachmentHook>();
+const ANIMATION_HOOKS = new Map<string, Rig3DAnimationHook>();
+const LISTENERS = new Set<() => void>();
+
+function notifyListeners(): void {
+  for (const fn of LISTENERS) {
+    try {
+      fn();
+    } catch {
+      // Ignore subscriber errors so mod registration never throws.
+    }
+  }
+}
+
+export function subscribeRig3DModHooks(listener: () => void): () => void {
+  LISTENERS.add(listener);
+  return () => {
+    LISTENERS.delete(listener);
+  };
+}
+
+export function registerRig3DAttachmentHook(hook: Rig3DAttachmentHook): void {
+  if (!hook?.id) return;
+  ATTACHMENT_HOOKS.set(hook.id, hook);
+  notifyListeners();
+}
+
+export function unregisterRig3DAttachmentHook(id: string): boolean {
+  const removed = ATTACHMENT_HOOKS.delete(id);
+  if (removed) notifyListeners();
+  return removed;
+}
+
+export function rig3DAttachmentHooksOf(opts?: { includeAdult?: boolean; actorAge?: number }): Rig3DAttachmentHook[] {
+  const allowAdult = opts?.includeAdult ?? isAdultHooksAllowed(opts?.actorAge);
+  return [...ATTACHMENT_HOOKS.values()].filter((h) => allowAdult || !h.adultOnly);
+}
+
+export function registerRig3DAnimationHook(hook: Rig3DAnimationHook): void {
+  if (!hook?.id) return;
+  ANIMATION_HOOKS.set(hook.id, hook);
+  notifyListeners();
+}
+
+export function unregisterRig3DAnimationHook(id: string): boolean {
+  const removed = ANIMATION_HOOKS.delete(id);
+  if (removed) notifyListeners();
+  return removed;
+}
+
+export function rig3DAnimationHooksOf(opts?: { includeAdult?: boolean; actorAge?: number }): Rig3DAnimationHook[] {
+  const allowAdult = opts?.includeAdult ?? isAdultHooksAllowed(opts?.actorAge);
+  return [...ANIMATION_HOOKS.values()].filter((h) => allowAdult || !h.adultOnly);
+}

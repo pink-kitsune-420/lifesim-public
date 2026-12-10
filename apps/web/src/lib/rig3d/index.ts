@@ -9,8 +9,14 @@ export * from './universal-human-data';
 export * from './sculpted-anatomy';
 export * from './facial-rig';
 export * from './hair-builder';
+export * from './lip-pose';
+export * from './viseme-engine';
+export * from './anatomy-physiology';
+export * from './mod-hooks';
+export * from './body-animation';
+export * from './scene-interaction';
 export * from './procedural-anime-rig';
 export * from './vrm-loader';
 export * from './multipass-ai-renderer';
 
-export type { OralAnimationInput, OralAnimationMode, OralDebugMetrics } from './oral-anatomy';
+export type { OralActionId, OralAnimationInput, OralAnimationMode, OralDebugMetrics } from './oral-anatomy';

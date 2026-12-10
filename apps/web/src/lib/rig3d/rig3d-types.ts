@@ -1,9 +1,137 @@
 import type * as THREE from 'three';
-import type { SkeletonPose } from '@lifesim/bundled';
+import type { MakeupConfig, SkeletonPose } from '@lifesim/bundled';
+import type { AnatomyTelemetry } from './anatomy-physiology';
 import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
-export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'face' | 'mouth';
+export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile';
+
+export type BodyAnimationId =
+  'idle' | 'seated' | 'leaning' | 'lying' | 'kneeling' | 'talking' | 'eating-drinking' | 'reaching' | 'stretching' | 'exercise' | 'pose-static';
+
+export type HandPoseId = 'relaxed' | 'open' | 'fist' | 'point' | 'pinch' | 'cylinder-grip' | 'popsicle-hold' | 'cup-hold' | 'wave' | 'peace';
+
+export type GazeMode = 'auto' | 'camera' | 'prop' | 'manual' | 'wander';
+
+export type InteractionSocketId =
+  | 'lHandGrip'
+  | 'rHandGrip'
+  | 'lFingerTipIndex'
+  | 'rFingerTipIndex'
+  | 'headCenter'
+  | 'eyesCenter'
+  | 'mouthContact'
+  | 'forehead'
+  | 'cheekL'
+  | 'cheekR'
+  | 'neck'
+  | 'chestCenter'
+  | 'sternum'
+  | 'shoulderL'
+  | 'shoulderR'
+  | 'backCenter'
+  | 'hipsRoot'
+  | 'seatContact'
+  | 'pelvisAnterior'
+  | 'lFootSole'
+  | 'rFootSole'
+  | 'groundCenter';
+
+export interface SocketTransform {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  forward: THREE.Vector3;
+}
+
+export interface BodyPartRotationOffsets {
+  hipsYaw?: number;
+  hipsPitch?: number;
+  spinePitch?: number;
+  spineYaw?: number;
+  spineRoll?: number;
+  chestPitch?: number;
+  chestYaw?: number;
+  neckPitch?: number;
+  neckYaw?: number;
+  headPitch?: number;
+  headYaw?: number;
+  headRoll?: number;
+  lShoulderLift?: number;
+  rShoulderLift?: number;
+  lArmPitch?: number;
+  lArmSpread?: number;
+  lElbowBend?: number;
+  rArmPitch?: number;
+  rArmSpread?: number;
+  rElbowBend?: number;
+  lWristPitch?: number;
+  rWristPitch?: number;
+  lHipPitch?: number;
+  lHipSpread?: number;
+  lKneeBend?: number;
+  lAnklePitch?: number;
+  lToeCurl?: number;
+  rHipPitch?: number;
+  rHipSpread?: number;
+  rKneeBend?: number;
+  rAnklePitch?: number;
+  rToeCurl?: number;
+}
+
+export interface FullAnimationInput {
+  bodyLoop?: BodyAnimationId;
+  leftHandPose?: HandPoseId;
+  rightHandPose?: HandPoseId;
+  leftFingerCurl?: number;
+  leftFingerSpread?: number;
+  rightFingerCurl?: number;
+  rightFingerSpread?: number;
+  bodyParts?: BodyPartRotationOffsets;
+  breathing?: {
+    rateBpm?: number;
+    depth?: number;
+    exertionPct?: number;
+    sighTrigger?: number;
+  };
+  eyes?: {
+    gazeMode?: GazeMode;
+    gazeYaw?: number;
+    gazePitch?: number;
+    convergence?: number;
+    blinkL?: number;
+    blinkR?: number;
+    wideEyes?: number;
+    eyeSquint?: number;
+    pupilDilation?: number;
+  };
+  face?: {
+    smile?: number;
+    frown?: number;
+    pout?: number;
+    browsUp?: number;
+    browsFurrow?: number;
+    nostrilFlare?: number;
+    cheekPuff?: number;
+    neckStrain?: number;
+  };
+  physiology?: {
+    heartRateBpm?: number;
+    flushOverride?: number;
+  };
+  oral?: Partial<OralAnimationInput>;
+  activeModAnimationId?: string | null;
+}
+
+export interface RigPlaybackOptions {
+  paused?: boolean;
+  speed?: number;
+}
+
+export interface RigDebugOverlayOptions {
+  showBones?: boolean;
+  showMuscles?: boolean;
+  wireframe?: boolean;
+}
 
 export type HumanoidJointKey =
   | 'nose'
@@ -34,7 +162,16 @@ export interface Rig3DInstance {
   applyPose: (pose: SkeletonPose) => void;
   setExpression?: (expr: string) => void;
   setOralState?: (state: Partial<OralAnimationInput>) => void;
+  setAnimationState?: (state: Partial<FullAnimationInput>) => void;
+  setMakeup?: (config: MakeupConfig) => void;
+  setPlayback?: (opts: RigPlaybackOptions) => void;
+  setDebugOverlay?: (opts: RigDebugOverlayOptions) => void;
+  setLookAtTarget?: (worldPos: THREE.Vector3 | null) => void;
+  setHandIkTarget?: (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => void;
+  attachPropToSocket?: (socket: InteractionSocketId, object: THREE.Object3D) => () => void;
+  getInteractionSockets?: () => Record<InteractionSocketId, SocketTransform>;
   getOralDebugMetrics?: () => OralDebugMetrics | null;
+  getAnatomyTelemetry?: () => AnatomyTelemetry | null;
   update: (dtSeconds: number, elapsedSeconds: number) => void;
   updateVisibility?: (camera?: THREE.Camera) => void;
   getJointWorldPositions: () => JointWorldMap;

@@ -2,9 +2,10 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import * as THREE from 'three';
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-  import { gradeHex, type CharacterVisualSpec, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
+  import { gradeHex, type CharacterVisualSpec, type MakeupConfig, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import {
+    alignRigToFurniture,
     buildProceduralAnimeRig,
     createLinearDepthMaterial,
     drawOpenPose2D,
@@ -15,10 +16,15 @@
     positionCameraForRig,
     projectJointsToScreen2D,
     resolveStudioLighting,
+    type AnatomyTelemetry,
+    type FullAnimationInput,
+    type FurnitureId,
     type OralAnimationInput,
     type RenderPassMode,
     type Rig3DCameraPreset,
     type Rig3DInstance,
+    type RigDebugOverlayOptions,
+    type RigPlaybackOptions,
   } from '../lib/rig3d';
   import PoseRigCanvas from './PoseRigCanvas.svelte';
 
@@ -30,6 +36,14 @@
     visualSpec = {},
     compact = false,
     oralState = undefined,
+    animationState = undefined,
+    makeupConfig = undefined,
+    playback = undefined,
+    debugOverlay = undefined,
+    furnitureId = undefined,
+    expressionOverride = undefined,
+    onTelemetry = undefined,
+    onFrameStep = undefined,
     initialYawDeg = -28,
     initialPitchDeg = 4,
     initialZoom = 1,
@@ -41,6 +55,14 @@
     visualSpec?: Partial<CharacterVisualSpec>;
     compact?: boolean;
     oralState?: OralAnimationInput;
+    animationState?: Partial<FullAnimationInput>;
+    makeupConfig?: MakeupConfig;
+    playback?: RigPlaybackOptions;
+    debugOverlay?: RigDebugOverlayOptions;
+    furnitureId?: FurnitureId;
+    expressionOverride?: string;
+    onTelemetry?: (t: AnatomyTelemetry) => void;
+    onFrameStep?: (dtSeconds: number, rig: Rig3DInstance) => void;
     initialYawDeg?: number;
     initialPitchDeg?: number;
     initialZoom?: number;
@@ -121,6 +143,7 @@
   let rafId = 0;
   let startMs = 0;
   let prevMs = 0;
+  let lastTelemetryMs = 0;
   let disposed = false;
 
   const is2DActive = $derived(rendererKind === '2d' || webglFailed);
@@ -192,7 +215,13 @@
     rig = nextRig;
     scene.add(nextRig.root);
     nextRig.applyPose(p);
+    if (expressionOverride) nextRig.setExpression?.(expressionOverride);
     if (oralState) nextRig.setOralState?.(oralState);
+    if (animationState) nextRig.setAnimationState?.(animationState);
+    if (makeupConfig) nextRig.setMakeup?.(makeupConfig);
+    if (playback) nextRig.setPlayback?.(playback);
+    if (debugOverlay) nextRig.setDebugOverlay?.(debugOverlay);
+    if (furnitureId) alignRigToFurniture(nextRig, furnitureId);
 
     if (floorGroup) {
       scene.remove(floorGroup);
@@ -221,7 +250,13 @@
       yawDeg = (yawDeg + dt * 36) % 360;
     }
 
+    onFrameStep?.(dt, rig);
     rig.update(dt, elapsed);
+    if (onTelemetry && nowMs - lastTelemetryMs > 150) {
+      lastTelemetryMs = nowMs;
+      const t = rig.getAnatomyTelemetry?.();
+      if (t) onTelemetry(t);
+    }
     const yawRad = (yawDeg * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
 
@@ -402,11 +437,47 @@
     }
   });
 
-  // Forward live oral/throat/tongue controls without rebuilding meshes
+  // Forward live oral/throat/tongue, animation, makeup, playback, and debug controls without rebuilding meshes
   $effect(() => {
     const o = oralState;
     if (rig && o && !is2DActive) {
       rig.setOralState?.(o);
+    }
+  });
+  $effect(() => {
+    const a = animationState;
+    if (rig && a && !is2DActive) {
+      rig.setAnimationState?.(a);
+    }
+  });
+  $effect(() => {
+    const mk = makeupConfig;
+    if (rig && mk && !is2DActive) {
+      rig.setMakeup?.(mk);
+    }
+  });
+  $effect(() => {
+    const pb = playback;
+    if (rig && pb && !is2DActive) {
+      rig.setPlayback?.(pb);
+    }
+  });
+  $effect(() => {
+    const dbg = debugOverlay;
+    if (rig && dbg && !is2DActive) {
+      rig.setDebugOverlay?.(dbg);
+    }
+  });
+  $effect(() => {
+    const f = furnitureId;
+    if (rig && f && !is2DActive) {
+      alignRigToFurniture(rig, f);
+    }
+  });
+  $effect(() => {
+    const ex = expressionOverride;
+    if (rig && ex && !is2DActive) {
+      rig.setExpression?.(ex);
     }
   });
 
@@ -420,7 +491,15 @@
 
   // Re-centre the vertical pan whenever the framing preset changes (Full / Upper / Portrait...)
   $effect(() => {
-    cameraMode;
+    yawDeg = initialYawDeg;
+    pitchDeg = initialPitchDeg;
+    panY = 0;
+  });
+  $effect(() => {
+    if (cameraMode === 'profile') {
+      yawDeg = 72;
+      pitchDeg = 4;
+    }
     panY = 0;
   });
 
@@ -625,7 +704,11 @@
       {pose}
       prop="none"
       studioMode={true}
-      cameraMode={cameraMode === 'face' || cameraMode === 'mouth' ? 'bust' : cameraMode}
+      cameraMode={cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'profile'
+        ? 'bust'
+        : cameraMode === 'hands'
+          ? 'upper'
+          : cameraMode}
       accent="var(--warn)"
       theater={true}
       {playerLabel}

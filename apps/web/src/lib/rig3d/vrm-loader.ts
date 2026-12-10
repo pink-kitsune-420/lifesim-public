@@ -169,7 +169,7 @@ export async function exportRigToGlbBlob(root: THREE.Object3D): Promise<Blob> {
   const clone = root.clone(true);
   const toRemove: THREE.Object3D[] = [];
   clone.traverse((obj) => {
-    if (obj.userData.isOutline || obj.userData.isStageHelper) toRemove.push(obj);
+    if (obj.userData.isOutline || obj.userData.isStageHelper || obj.userData.isDebugOverlay) toRemove.push(obj);
   });
   for (const r of toRemove) r.parent?.remove(r);
 

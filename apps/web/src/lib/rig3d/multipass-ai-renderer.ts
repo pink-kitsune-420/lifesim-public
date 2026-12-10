@@ -147,6 +147,13 @@ export function positionCameraForRig(
   } else if (preset === 'lower') {
     targetY = m.minY + m.height * 0.28;
     dist = (m.height * 1.18) / zoomFactor;
+  } else if (preset === 'hands') {
+    targetY = m.minY + m.height * 0.62;
+    dist = (m.height * 0.72) / zoomFactor;
+  } else if (preset === 'profile') {
+    const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
+    targetY = m.maxY - (rig.kind === 'procedural' ? headSpan * 0.78 : m.height * 0.14);
+    dist = (rig.kind === 'procedural' ? headSpan * 2.25 : m.height * 0.4) / zoomFactor;
   }
 
   // Optional vertical pan (metres), kept within the body so the camera never drifts off the character.
@@ -200,7 +207,7 @@ export async function renderPassToPngBytes(opts: {
   const outlineRestores: { mat: THREE.ShaderMaterial; color: THREE.Color }[] = [];
 
   scene.traverse((obj) => {
-    if (obj.userData.isStageHelper) {
+    if (obj.userData.isStageHelper || obj.userData.isDebugOverlay) {
       hiddenHelpers.push({ obj, vis: obj.visible });
       obj.visible = false;
     } else if (obj.userData.isOutline) {

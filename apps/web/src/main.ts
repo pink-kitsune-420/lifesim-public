@@ -26,6 +26,15 @@ import '@fontsource-variable/literata/opsz-italic.css';
 import './app.css';
 import { applyDisplay, loadDisplay } from './lib/display';
 import { currentArtStyle, initArtStyle } from './lib/art-style.svelte';
+import {
+  registerRig3DAnimationHook,
+  registerRig3DAttachmentHook,
+  rig3DAnimationHooksOf,
+  rig3DAttachmentHooksOf,
+  unregisterRig3DAnimationHook,
+  unregisterRig3DAttachmentHook,
+} from './lib/rig3d/mod-hooks';
+import { FURNITURE_PRESETS, alignRigToFurniture, createSceneTimelinePlayer, solveCharacterPairInteraction } from './lib/rig3d/scene-interaction';
 import { observeControls } from './lib/observer.svelte';
 
 const modApi = {
@@ -48,6 +57,16 @@ const modApi = {
   // Additive (still MOD_API_VERSION 1): add-ons read the active art style so their layers shade like the rig.
   currentArtStyle,
   artStylePresets,
+  registerRig3DAttachmentHook,
+  unregisterRig3DAttachmentHook,
+  rig3DAttachmentHooksOf,
+  registerRig3DAnimationHook,
+  unregisterRig3DAnimationHook,
+  rig3DAnimationHooksOf,
+  FURNITURE_PRESETS,
+  alignRigToFurniture,
+  solveCharacterPairInteraction,
+  createSceneTimelinePlayer,
 };
 (globalThis as Record<string, unknown>).__LIFESIM_MOD_API__ = modApi;
 const preloaded = (globalThis as { __LIFESIM_PRELOADED_ADDONS__?: ((api: typeof modApi) => void)[] }).__LIFESIM_PRELOADED_ADDONS__;

@@ -108,6 +108,21 @@ export function rigBodyLayerHooksOf(opts?: { includeAdult?: boolean }): RigLayer
   return [...RIG_LAYER_HOOKS.values()].filter((h) => allowAdult || !h.adultOnly);
 }
 
+export type MakeupPresetId = 'none' | 'natural' | 'soft-glam' | 'liner' | 'bold-liner' | 'berry-glam' | 'peach-glow' | 'editorial';
+
+export interface MakeupConfig {
+  style?: MakeupPresetId;
+  lipColor?: string;
+  lipIntensity?: number;
+  lipGloss?: number;
+  eyeshadowColor?: string;
+  eyeshadowIntensity?: number;
+  eyelinerStyle?: 'none' | 'tightline' | 'winged' | 'dramatic';
+  blushColor?: string;
+  blushIntensity?: number;
+  highlighterIntensity?: number;
+}
+
 export interface RigPalette {
   skin: string;
   skinShade: string;
@@ -184,19 +199,41 @@ export interface RigPalette {
   flushPct?: number;
   arousalDilate?: number;
   speaking?: boolean;
+  customAnatomy?: Record<string, string | boolean | number>;
+  makeupConfig?: MakeupConfig;
   oralState?: {
     mode?: 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow';
+    action?: 'auto' | 'rest' | 'speaking' | 'yawn' | 'wide-open' | 'swallow' | 'lick' | 'suck' | 'sip' | 'chew' | 'kiss' | 'blow' | 'insert-cylinder';
+    actionSpeed?: number;
+    actionIntensity?: number;
     jawOpen?: number;
     /** Lip aperture independent of the jaw, or -1 to follow the expression. */
     lipOpen?: number;
     lipPurse?: number;
+    lipRoll?: number;
+    cheekPuff?: number;
     /** Diameter of the centered drinking straw in millimeters, or zero to remove it. */
     strawDiameterMm?: number;
     popsicleMode?: 'none' | 'lick' | 'suck';
     throatExpansion?: number;
     tongueOut?: number;
     tongueLift?: number;
+    tongueLateral?: number;
+    tongueGroove?: number;
+    tongueTipCurl?: number;
+    speechText?: string;
     swallowTrigger?: number;
+    prop?: {
+      kind?: 'none' | 'cylinder' | 'oval' | 'straw' | 'popsicle' | 'lollipop' | 'spoon' | 'cup' | string;
+      diameterMm?: number;
+      aspectRatio?: number;
+      lengthMm?: number;
+      insertionDepthMm?: number;
+      pitchDeg?: number;
+      yawDeg?: number;
+      animateMotion?: boolean;
+      handHeld?: boolean;
+    };
   };
 }
 
@@ -1044,6 +1081,7 @@ export function rigPaletteFromVisualSpec(
     hasToothache?: boolean;
     speaking?: boolean;
     oralState?: RigPalette['oralState'];
+    makeupConfig?: MakeupConfig;
     bandage?: boolean;
     sweat?: boolean;
     flowAura?: boolean;
@@ -1195,6 +1233,8 @@ export function rigPaletteFromVisualSpec(
     arousalDilate: opts.arousalDilate ?? (spec.expression === 'excited' || spec.expression === 'surprised' ? 0.55 : 0.25),
     speaking: opts.speaking,
     oralState: opts.oralState,
+    ...(opts.makeupConfig ? { makeupConfig: opts.makeupConfig } : {}),
+    ...(opts.customAnatomy ? { customAnatomy: opts.customAnatomy } : {}),
   };
 
   const activeHooks = rigBodyLayerHooksOf({ includeAdult: allowAdult });

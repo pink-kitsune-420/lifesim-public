@@ -43,6 +43,28 @@ BONE_NAMES = [
     "rThigh",     # 16
     "rShin",      # 17
     "rFoot",      # 18
+    "lThumb1",    # 19
+    "lThumb2",    # 20
+    "lIndex1",    # 21
+    "lIndex2",    # 22
+    "lMiddle1",   # 23
+    "lMiddle2",   # 24
+    "lRing1",     # 25
+    "lRing2",     # 26
+    "lPinky1",    # 27
+    "lPinky2",    # 28
+    "rThumb1",    # 29
+    "rThumb2",    # 30
+    "rIndex1",    # 31
+    "rIndex2",    # 32
+    "rMiddle1",   # 33
+    "rMiddle2",   # 34
+    "rRing1",     # 35
+    "rRing2",     # 36
+    "rPinky1",    # 37
+    "rPinky2",    # 38
+    "lToe",       # 39
+    "rToe",       # 40
 ]
 
 BONE_PARENTS = [
@@ -65,6 +87,28 @@ BONE_PARENTS = [
     0,   # 16 rThigh
     16,  # 17 rShin
     17,  # 18 rFoot
+    8,   # 19 lThumb1
+    19,  # 20 lThumb2
+    8,   # 21 lIndex1
+    21,  # 22 lIndex2
+    8,   # 23 lMiddle1
+    23,  # 24 lMiddle2
+    8,   # 25 lRing1
+    25,  # 26 lRing2
+    8,   # 27 lPinky1
+    27,  # 28 lPinky2
+    12,  # 29 rThumb1
+    29,  # 30 rThumb2
+    12,  # 31 rIndex1
+    31,  # 32 rIndex2
+    12,  # 33 rMiddle1
+    33,  # 34 rMiddle2
+    12,  # 35 rRing1
+    35,  # 36 rRing2
+    12,  # 37 rPinky1
+    37,  # 38 rPinky2
+    15,  # 39 lToe
+    18,  # 40 rToe
 ]
 
 BONE_INDEX = {name: i for i, name in enumerate(BONE_NAMES)}
@@ -110,28 +154,42 @@ def map_mhw_bone(mhw_name: str) -> int:
         return BONE_INDEX["lUpperArm"]
     if mhw_name in ("lowerarm01.L", "lowerarm02.L"):
         return BONE_INDEX["lForearm"]
-    if mhw_name == "wrist.L" or mhw_name.startswith("metacarpal") and mhw_name.endswith(".L") or mhw_name.startswith("finger") and mhw_name.endswith(".L"):
+    if mhw_name == "wrist.L" or (mhw_name.startswith("metacarpal") and mhw_name.endswith(".L")):
         return BONE_INDEX["lHand"]
+    for fidx, fname in ((1, "Thumb"), (2, "Index"), (3, "Middle"), (4, "Ring"), (5, "Pinky")):
+        if mhw_name == f"finger{fidx}-1.L":
+            return BONE_INDEX[f"l{fname}1"]
+        if mhw_name in (f"finger{fidx}-2.L", f"finger{fidx}-3.L"):
+            return BONE_INDEX[f"l{fname}2"]
     if mhw_name in ("clavicle.R", "shoulder01.R"):
         return BONE_INDEX["rShoulder"]
     if mhw_name in ("upperarm01.R", "upperarm02.R"):
         return BONE_INDEX["rUpperArm"]
     if mhw_name in ("lowerarm01.R", "lowerarm02.R"):
         return BONE_INDEX["rForearm"]
-    if mhw_name == "wrist.R" or mhw_name.startswith("metacarpal") and mhw_name.endswith(".R") or mhw_name.startswith("finger") and mhw_name.endswith(".R"):
+    if mhw_name == "wrist.R" or (mhw_name.startswith("metacarpal") and mhw_name.endswith(".R")):
         return BONE_INDEX["rHand"]
+    for fidx, fname in ((1, "Thumb"), (2, "Index"), (3, "Middle"), (4, "Ring"), (5, "Pinky")):
+        if mhw_name == f"finger{fidx}-1.R":
+            return BONE_INDEX[f"r{fname}1"]
+        if mhw_name in (f"finger{fidx}-2.R", f"finger{fidx}-3.R"):
+            return BONE_INDEX[f"r{fname}2"]
     if mhw_name in ("upperleg01.L", "upperleg02.L"):
         return BONE_INDEX["lThigh"]
     if mhw_name in ("lowerleg01.L", "lowerleg02.L"):
         return BONE_INDEX["lShin"]
-    if mhw_name == "foot.L" or mhw_name.startswith("toe") and mhw_name.endswith(".L"):
+    if mhw_name == "foot.L":
         return BONE_INDEX["lFoot"]
+    if mhw_name.startswith("toe") and mhw_name.endswith(".L"):
+        return BONE_INDEX["lToe"]
     if mhw_name in ("upperleg01.R", "upperleg02.R"):
         return BONE_INDEX["rThigh"]
     if mhw_name in ("lowerleg01.R", "lowerleg02.R"):
         return BONE_INDEX["rShin"]
-    if mhw_name == "foot.R" or mhw_name.startswith("toe") and mhw_name.endswith(".R"):
+    if mhw_name == "foot.R":
         return BONE_INDEX["rFoot"]
+    if mhw_name.startswith("toe") and mhw_name.endswith(".R"):
+        return BONE_INDEX["rToe"]
     # head, jaw, facial muscles, tongue, eyes, special* -> head
     return BONE_INDEX["head"]
 
@@ -417,6 +475,28 @@ def main():
         skel_joints["upperleg01.R____head"],    # 16 rThigh
         skel_joints["lowerleg01.R____head"],    # 17 rShin
         skel_joints["foot.R____head"],          # 18 rFoot
+        skel_joints["finger1-1.L____head"],     # 19 lThumb1
+        skel_joints["finger1-2.L____head"],     # 20 lThumb2
+        skel_joints["finger2-1.L____head"],     # 21 lIndex1
+        skel_joints["finger2-2.L____head"],     # 22 lIndex2
+        skel_joints["finger3-1.L____head"],     # 23 lMiddle1
+        skel_joints["finger3-2.L____head"],     # 24 lMiddle2
+        skel_joints["finger4-1.L____head"],     # 25 lRing1
+        skel_joints["finger4-2.L____head"],     # 26 lRing2
+        skel_joints["finger5-1.L____head"],     # 27 lPinky1
+        skel_joints["finger5-2.L____head"],     # 28 lPinky2
+        skel_joints["finger1-1.R____head"],     # 29 rThumb1
+        skel_joints["finger1-2.R____head"],     # 30 rThumb2
+        skel_joints["finger2-1.R____head"],     # 31 rIndex1
+        skel_joints["finger2-2.R____head"],     # 32 rIndex2
+        skel_joints["finger3-1.R____head"],     # 33 rMiddle1
+        skel_joints["finger3-2.R____head"],     # 34 rMiddle2
+        skel_joints["finger4-1.R____head"],     # 35 rRing1
+        skel_joints["finger4-2.R____head"],     # 36 rRing2
+        skel_joints["finger5-1.R____head"],     # 37 rPinky1
+        skel_joints["finger5-2.R____head"],     # 38 rPinky2
+        skel_joints["toe1-1.L____head"] + skel_joints["toe2-1.L____head"],  # 39 lToe
+        skel_joints["toe1-1.R____head"] + skel_joints["toe2-1.R____head"],  # 40 rToe
     ]
 
     def avg_vert_pos(v_list, verts_arr):
@@ -512,8 +592,13 @@ def main():
 
     # Classify garment masks PER ORIGINAL QUAD in groups["body"] so triangles stay cleanly paired (zero sawtooth diagonals)
     arm_bone_set = {
-        BONE_INDEX["lShoulder"], BONE_INDEX["lUpperArm"], BONE_INDEX["lForearm"], BONE_INDEX["lHand"],
-        BONE_INDEX["rShoulder"], BONE_INDEX["rUpperArm"], BONE_INDEX["rForearm"], BONE_INDEX["rHand"],
+        BONE_INDEX[n]
+        for n in (
+            "lShoulder", "lUpperArm", "lForearm", "lHand",
+            "lThumb1", "lThumb2", "lIndex1", "lIndex2", "lMiddle1", "lMiddle2", "lRing1", "lRing2", "lPinky1", "lPinky2",
+            "rShoulder", "rUpperArm", "rForearm", "rHand",
+            "rThumb1", "rThumb2", "rIndex1", "rIndex2", "rMiddle1", "rMiddle2", "rRing1", "rRing2", "rPinky1", "rPinky2",
+        )
     }
     def poly_arm_weight(poly):
         w = 0.0
@@ -1014,6 +1099,16 @@ def main():
         ],
         "expr_neck_strain": [
             ("expression/units/caucasian/neck-platysma.target", 0.75),
+        ],
+        "expr_cheek_puff": [
+            ("cheek/l-cheek-volume-incr.target", 1.0),
+            ("cheek/r-cheek-volume-incr.target", 1.0),
+        ],
+        "expr_cheek_suck": [
+            ("cheek/l-cheek-volume-decr.target", 1.0),
+            ("cheek/r-cheek-volume-decr.target", 1.0),
+            ("cheek/l-cheek-inner-decr.target", 0.45),
+            ("cheek/r-cheek-inner-decr.target", 0.45),
         ],
     }
 

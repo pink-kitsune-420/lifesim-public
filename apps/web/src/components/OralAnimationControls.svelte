@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { OralAnimationInput, OralAnimationMode } from '../lib/rig3d';
+  import { untrack } from 'svelte';
+  import type { OralActionId, OralAnimationInput, OralAnimationMode } from '../lib/rig3d';
 
   let {
     oralState = {},
@@ -17,11 +18,24 @@
     { id: 'wide-open', label: 'Wide Open' },
   ];
 
+  const extendedActions: { id: OralActionId; label: string }[] = [
+    { id: 'lick', label: 'Lick' },
+    { id: 'suck', label: 'Suck' },
+    { id: 'sip', label: 'Sip' },
+    { id: 'chew', label: 'Chew' },
+    { id: 'kiss', label: 'Kiss' },
+    { id: 'blow', label: 'Blow' },
+    { id: 'insert-cylinder', label: 'Cylinder' },
+  ];
+
+  let speechDraft = $state(untrack(() => oralState.speechText ?? 'Hello! Look how naturally my lips, tongue, and eyes move while speaking.'));
+
   function setPopsicleMode(mode: 'lick' | 'suck') {
     if (oralState.popsicleMode === mode) {
       onOralStateChange({
         ...oralState,
         mode: 'auto',
+        action: 'auto',
         jawOpen: -1,
         lipOpen: -1,
         lipPurse: 0,
@@ -35,6 +49,7 @@
     onOralStateChange({
       ...oralState,
       mode: 'rest',
+      action: 'auto',
       jawOpen: mode === 'lick' ? 0.48 : 0.28,
       lipOpen: mode === 'lick' ? 0.32 : 0,
       lipPurse: mode === 'lick' ? 0.2 : 0.9,
@@ -44,6 +59,38 @@
       tongueLift: 0,
     });
   }
+
+  function triggerAction(actionId: OralActionId) {
+    if (actionId === 'insert-cylinder') {
+      onOralStateChange({
+        ...oralState,
+        mode: 'rest',
+        action: 'insert-cylinder',
+        popsicleMode: 'none',
+        strawDiameterMm: 0,
+        prop: {
+          kind: 'cylinder',
+          diameterMm: oralState.prop?.diameterMm ?? 16,
+          aspectRatio: oralState.prop?.aspectRatio ?? 1,
+          lengthMm: oralState.prop?.lengthMm ?? 110,
+          insertionDepthMm: oralState.prop?.insertionDepthMm ?? 18,
+          pitchDeg: oralState.prop?.pitchDeg ?? 0,
+          yawDeg: oralState.prop?.yawDeg ?? 0,
+          animateMotion: true,
+          handHeld: oralState.prop?.handHeld ?? true,
+        },
+      });
+      return;
+    }
+    onOralStateChange({
+      ...oralState,
+      mode: actionId === 'speaking' || actionId === 'yawn' || actionId === 'wide-open' || actionId === 'rest' ? actionId : 'rest',
+      action: actionId,
+      popsicleMode: 'none',
+    });
+  }
+
+  const activeAction = $derived(oralState.action ?? oralState.mode ?? 'auto');
 </script>
 
 <div class="oral-controls">
@@ -51,8 +98,8 @@
     {#each oralModes as mode (mode.id)}
       <button
         type="button"
-        aria-pressed={(oralState.mode ?? 'auto') === mode.id}
-        onclick={() => onOralStateChange({ ...oralState, mode: mode.id, popsicleMode: 'none' })}
+        aria-pressed={(oralState.mode ?? 'auto') === mode.id && activeAction === (oralState.mode ?? 'auto')}
+        onclick={() => onOralStateChange({ ...oralState, mode: mode.id, action: mode.id, popsicleMode: 'none' })}
       >
         {mode.label}
       </button>
@@ -65,7 +112,57 @@
     </button>
   </div>
 
+  <div class="oral-modes" role="group" aria-label="Oral action cycles">
+    {#each extendedActions as act (act.id)}
+      <button type="button" aria-pressed={activeAction === act.id} onclick={() => triggerAction(act.id)}>
+        {act.label}
+      </button>
+    {/each}
+  </div>
+
+  <div class="speech-row">
+    <input type="text" aria-label="Speech viseme phrase" placeholder="Type phrase for lip-sync..." bind:value={speechDraft} />
+    <button
+      type="button"
+      onclick={() =>
+        onOralStateChange({
+          ...oralState,
+          mode: 'speaking',
+          action: 'speaking',
+          popsicleMode: 'none',
+          speechText: speechDraft,
+        })}
+    >
+      Speak
+    </button>
+  </div>
+
   <div class="features">
+    <div class="two-col">
+      <label>
+        <span>Action speed <output>{(oralState.actionSpeed ?? 1).toFixed(2)}×</output></span>
+        <input
+          type="range"
+          aria-label="Action speed"
+          min="25"
+          max="250"
+          value={Math.round((oralState.actionSpeed ?? 1) * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, actionSpeed: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+      <label>
+        <span>Action intensity <output>{Math.round((oralState.actionIntensity ?? 0.85) * 100)}%</output></span>
+        <input
+          type="range"
+          aria-label="Action intensity"
+          min="10"
+          max="100"
+          value={Math.round((oralState.actionIntensity ?? 0.85) * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, actionIntensity: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+    </div>
+
     <label>
       <span>Jaw open <output>{(oralState.jawOpen ?? -1) >= 0 ? Math.round(oralState.jawOpen! * 100) + '%' : 'Auto'}</output></span>
       <input
@@ -97,15 +194,40 @@
           })}
       />
     </label>
+    <div class="two-col">
+      <label>
+        <span>Lip purse <output>{Math.round((oralState.lipPurse ?? 0) * 100)}%</output></span>
+        <input
+          type="range"
+          aria-label="Lip purse"
+          min="0"
+          max="100"
+          value={Math.round((oralState.lipPurse ?? 0) * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, lipPurse: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+      <label>
+        <span>Lip roll / evert <output>{Math.round((oralState.lipRoll ?? 0) * 100)}%</output></span>
+        <input
+          type="range"
+          aria-label="Lip roll"
+          min="-100"
+          max="100"
+          value={Math.round((oralState.lipRoll ?? 0) * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, lipRoll: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+    </div>
+
     <label>
-      <span>Lip purse <output>{Math.round((oralState.lipPurse ?? 0) * 100)}%</output></span>
+      <span>Cheek suction / puff <output>{Math.round((oralState.cheekPuff ?? 0) * 100)}%</output></span>
       <input
         type="range"
-        aria-label="Lip purse"
-        min="0"
+        aria-label="Cheek suction and puff"
+        min="-100"
         max="100"
-        value={Math.round((oralState.lipPurse ?? 0) * 100)}
-        oninput={(e) => onOralStateChange({ ...oralState, lipPurse: e.currentTarget.valueAsNumber / 100 })}
+        value={Math.round((oralState.cheekPuff ?? 0) * 100)}
+        oninput={(e) => onOralStateChange({ ...oralState, cheekPuff: e.currentTarget.valueAsNumber / 100 })}
       />
     </label>
 
@@ -122,7 +244,20 @@
       </button>
       <button
         type="button"
-        onclick={() => onOralStateChange({ ...oralState, lipOpen: -1, lipPurse: 0, strawDiameterMm: 0, popsicleMode: 'none', tongueOut: -1 })}
+        onclick={() =>
+          onOralStateChange({
+            ...oralState,
+            mode: 'auto',
+            action: 'auto',
+            lipOpen: -1,
+            lipPurse: 0,
+            lipRoll: 0,
+            cheekPuff: 0,
+            strawDiameterMm: 0,
+            popsicleMode: 'none',
+            tongueOut: -1,
+            prop: { ...oralState.prop, kind: 'none' },
+          })}
       >
         Release lips
       </button>
@@ -164,28 +299,53 @@
         }}
       />
     </label>
-    <label>
-      <span>Tongue extend <output>{Math.max(0, Math.round((oralState.tongueOut ?? 0) * 100))}%</output></span>
-      <input
-        type="range"
-        aria-label="Tongue extend"
-        min="0"
-        max="100"
-        value={Math.max(0, Math.round((oralState.tongueOut ?? 0) * 100))}
-        oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueOut: e.currentTarget.valueAsNumber / 100 })}
-      />
-    </label>
-    <label>
-      <span>Tongue curl <output>{Math.round((oralState.tongueLift ?? 0) * 100)}%</output></span>
-      <input
-        type="range"
-        aria-label="Tongue curl"
-        min="-100"
-        max="100"
-        value={Math.round((oralState.tongueLift ?? 0) * 100)}
-        oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueLift: e.currentTarget.valueAsNumber / 100 })}
-      />
-    </label>
+
+    <div class="two-col">
+      <label>
+        <span>Tongue extend <output>{Math.max(0, Math.round((oralState.tongueOut ?? 0) * 100))}%</output></span>
+        <input
+          type="range"
+          aria-label="Tongue extend"
+          min="0"
+          max="100"
+          value={Math.max(0, Math.round((oralState.tongueOut ?? 0) * 100))}
+          oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueOut: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+      <label>
+        <span>Tongue curl <output>{Math.round((oralState.tongueLift ?? 0) * 100)}%</output></span>
+        <input
+          type="range"
+          aria-label="Tongue curl"
+          min="-100"
+          max="100"
+          value={Math.round((oralState.tongueLift ?? 0) * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueLift: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+      <label>
+        <span>Tongue sweep <output>{Math.round((oralState.tongueLateral ?? 0) * 100)}%</output></span>
+        <input
+          type="range"
+          aria-label="Tongue sweep"
+          min="-100"
+          max="100"
+          value={Math.round((oralState.tongueLateral ?? 0) * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueLateral: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+      <label>
+        <span>Tongue groove <output>{Math.round((oralState.tongueGroove ?? 0) * 100)}%</output></span>
+        <input
+          type="range"
+          aria-label="Tongue groove"
+          min="0"
+          max="100"
+          value={Math.round((oralState.tongueGroove ?? 0) * 100)}
+          oninput={(e) => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueGroove: e.currentTarget.valueAsNumber / 100 })}
+        />
+      </label>
+    </div>
   </div>
 </div>
 
@@ -202,20 +362,43 @@
   }
   .oral-modes button {
     flex: none;
-    padding: 0.38rem 0.7rem;
-    font-size: 0.8rem;
+    padding: 0.36rem 0.68rem;
+    font-size: 0.78rem;
     cursor: pointer;
+    border: 1px solid var(--line);
+    border-radius: 0.45rem;
+    background: var(--sunken);
+    color: inherit;
+  }
+  .oral-modes button[aria-pressed='true'] {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .speech-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0.4rem;
+  }
+  .speech-row input {
+    min-width: 0;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    gap: 0.55rem 0.75rem;
   }
   .features label {
     display: grid;
     gap: 0.25rem;
+    font-size: 0.8rem;
   }
   .features label > span {
     display: flex;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.5rem;
   }
   output {
     color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
 </style>

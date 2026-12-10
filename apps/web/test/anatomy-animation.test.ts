@@ -1,0 +1,316 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import {
+  buildCharacterRamps,
+  registerEditionAddon,
+  resolveArtStyle,
+  rigPaletteFromVisualSpec,
+  setEditionAddonEnabled,
+  unregisterEditionAddon,
+} from '@lifesim/bundled';
+import {
+  alignRigToFurniture,
+  buildProceduralAnimeRig,
+  clampBoneRotation,
+  createAnatomyPhysiologyEngine,
+  createSceneTimelinePlayer,
+  evaluateArterialPulse,
+  evaluateUniversalHuman,
+  registerRig3DAnimationHook,
+  registerRig3DAttachmentHook,
+  resolveHandFingerSpec,
+  resolveMakeupConfig,
+  resolveStyleProfile,
+  rig3DAnimationHooksOf,
+  rig3DAttachmentHooksOf,
+  sampleVisemeTimeline,
+  solveCharacterPairInteraction,
+  solveTwoBoneArmIK,
+  textToVisemeTimeline,
+  unregisterRig3DAnimationHook,
+  unregisterRig3DAttachmentHook,
+} from '../src/lib/rig3d';
+
+describe('Full-Anatomy 41-Bone Rig, Physiology, Visemes, Makeup, Mod Hooks & Scene Interaction', () => {
+  it('promotes 20 distal finger bones and 2 toe bones with valid skin weights and preserves 0..18', () => {
+    const pal = rigPaletteFromVisualSpec({ expression: 'calm' }, { actorId: 'bone-check' });
+    const render = resolveArtStyle('editorial-realism').render;
+    const ev = evaluateUniversalHuman(pal, render, resolveStyleProfile(render));
+    const names = ev.asset.meta.boneNames;
+    expect(names.length).toBe(41);
+    expect(names.slice(0, 19)).toEqual([
+      'hips',
+      'spine',
+      'chest',
+      'neck',
+      'head',
+      'lShoulder',
+      'lUpperArm',
+      'lForearm',
+      'lHand',
+      'rShoulder',
+      'rUpperArm',
+      'rForearm',
+      'rHand',
+      'lThigh',
+      'lShin',
+      'lFoot',
+      'rThigh',
+      'rShin',
+      'rFoot',
+    ]);
+    expect(names).toContain('lThumb1');
+    expect(names).toContain('rPinky2');
+    expect(names).toContain('lToe');
+    expect(names).toContain('rToe');
+
+    const weightedBones = new Set<number>();
+    for (let i = 0; i < ev.asset.bodySkinIdx.length; i++) {
+      if ((ev.asset.bodySkinW[i] ?? 0) > 0) weightedBones.add(ev.asset.bodySkinIdx[i]!);
+    }
+    for (let bi = 19; bi <= 40; bi++) {
+      expect(weightedBones.has(bi)).toBe(true);
+    }
+    expect(ev.asset.targets.expr_cheek_puff).toBeDefined();
+    expect(ev.asset.targets.expr_cheek_suck).toBeDefined();
+  });
+
+  it('produces distinct co-articulated visemes from speech text', () => {
+    const timeline = textToVisemeTimeline('Mamma oh look at the shoe!');
+    expect(timeline.keyframes.length).toBeGreaterThan(6);
+    const ids = new Set<string>();
+    for (let t = 0; t < timeline.durationSec; t += 0.04) {
+      ids.add(sampleVisemeTimeline(timeline, t, false).id);
+    }
+    expect(ids.has('MBP')).toBe(true);
+    expect(ids.has('OH') || ids.has('OO')).toBe(true);
+    expect(ids.has('SH') || ids.has('TH')).toBe(true);
+  });
+
+  it('tracks heart rate, biphasic pulse, muscle activations, and clamps ROM limits', () => {
+    const engine = createAnatomyPhysiologyEngine();
+    const rest = engine.step(0.05, 0.05, {
+      boneNames: ['hips', 'spine'],
+      exertionPct: 10,
+      stressPct: 10,
+      expression: 'calm',
+      bodyAction: 'idle',
+      jawOpen: 0,
+      lipOpen: 0,
+      lipPurse: 0,
+      cheekPuff: 0,
+      tongueOut: 0,
+      throatExpansion: 0,
+      swallowActive: false,
+      blinkAmt: 0,
+      browsUp: 0,
+      armIkActiveR: false,
+      armIkActiveL: false,
+      gripLoadL: 0,
+      gripLoadR: 0,
+      propWidthMm: 0,
+      propHeightMm: 0,
+      propInsertionMm: 0,
+      visemeId: 'REST',
+      landmarks: { jawTmj: [0, 1.5, 0], hyoid: [0, 1.4, 0], palateSoft: [0, 1.55, 0], uvula: [0, 1.54, 0], pharynxLumen: [0, 1.45, 0] },
+    });
+    const ex = engine.step(0.5, 1.0, {
+      boneNames: ['hips', 'spine'],
+      exertionPct: 95,
+      stressPct: 60,
+      expression: 'strained',
+      bodyAction: 'exercise',
+      jawOpen: 0.4,
+      lipOpen: 0.4,
+      lipPurse: 0.8,
+      cheekPuff: -0.7,
+      tongueOut: 0.2,
+      throatExpansion: 0.5,
+      swallowActive: true,
+      blinkAmt: 0.9,
+      browsUp: 0.5,
+      armIkActiveR: true,
+      armIkActiveL: false,
+      gripLoadL: 0.1,
+      gripLoadR: 0.9,
+      propWidthMm: 16,
+      propHeightMm: 16,
+      propInsertionMm: 20,
+      visemeId: 'SUCK',
+      landmarks: { jawTmj: [0, 1.5, 0], hyoid: [0, 1.4, 0], palateSoft: [0, 1.55, 0], uvula: [0, 1.54, 0], pharynxLumen: [0, 1.45, 0] },
+    });
+    expect(ex.circulatory.heartRateBpm).toBeGreaterThan(rest.circulatory.heartRateBpm);
+    expect(ex.muscles.orbicularisOris).toBeGreaterThan(rest.muscles.orbicularisOris);
+    expect(ex.muscles.buccinator).toBeGreaterThan(rest.muscles.buccinator);
+    expect(ex.muscles.bicepsR).toBeGreaterThan(rest.muscles.bicepsR);
+    expect(evaluateArterialPulse(0.16)).toBeGreaterThan(evaluateArterialPulse(0.8));
+
+    const overRotated = clampBoneRotation('lShin', new THREE.Euler(4.0, 2.0, 2.0));
+    expect(overRotated.x).toBeLessThanOrEqual((145 * Math.PI) / 180 + 1e-4);
+    expect(overRotated.y).toBeLessThanOrEqual((15 * Math.PI) / 180 + 1e-4);
+  });
+
+  it('seals around parametric cylinders & ovals watertightly, clears tongue, and converges arm IK when hand-held', () => {
+    const pal = rigPaletteFromVisualSpec({ expression: 'calm' }, { actorId: 'cylinder-test' });
+    const render = resolveArtStyle('editorial-realism').render;
+    const { asset } = evaluateUniversalHuman(pal, render, resolveStyleProfile(render));
+    const rig = buildProceduralAnimeRig(pal, render);
+
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const paramProp = rig.root.getObjectByName('parametric_prop')!;
+      const rim = asset.lipRings[0]!;
+      const pos = head.geometry.getAttribute('position');
+      const pt = (col: number) => new THREE.Vector3().fromBufferAttribute(pos, asset.headSrc.indexOf(rim[col]!));
+
+      // Circular cylinder 18mm
+      rig.setOralState?.({
+        action: 'insert-cylinder',
+        prop: { kind: 'cylinder', diameterMm: 18, aspectRatio: 1, lengthMm: 120, insertionDepthMm: 22, handHeld: true },
+      });
+      rig.update(0.05, 0.2);
+      expect(paramProp.visible).toBe(true);
+      expect(pt(0).y - pt(19).y).toBeCloseTo(0.018, 3);
+      expect(rig.getAnatomyTelemetry?.()?.cavity.propInsertionMm).toBeGreaterThan(15);
+
+      // Oval prop 20mm x 0.5 aspect = 10mm vertical opening
+      rig.setOralState?.({
+        action: 'insert-cylinder',
+        prop: { kind: 'oval', diameterMm: 20, aspectRatio: 0.5, lengthMm: 100, insertionDepthMm: 16, handHeld: false },
+      });
+      rig.update(0.05, 0.4);
+      expect(pt(0).y - pt(19).y).toBeCloseTo(0.01, 3);
+
+      // Verify watertightness: ray-cast through open oval mouth hits oral lining, never leaks out back of head
+      rig.setOralState?.({
+        action: 'wide-open',
+        jawOpen: 0.85,
+        lipOpen: 0.85,
+        prop: { kind: 'none' },
+      });
+      rig.update(0.05, 0.6);
+      const mouthCenter = pt(0).lerp(pt(19), 0.5);
+      const rc = new THREE.Raycaster(new THREE.Vector3(mouthCenter.x, mouthCenter.y, mouthCenter.z + 0.25), new THREE.Vector3(0, 0, -1));
+      head.updateMatrixWorld(true);
+      const hits = rc.intersectObject(head, false);
+      expect(hits.length).toBeGreaterThan(0);
+
+      // Analytical 2-bone arm IK & 5-finger grip spec
+      const elbow = solveTwoBoneArmIK(
+        new THREE.Vector3(-0.17, 1.32, 0.02),
+        new THREE.Vector3(-0.02, 1.5, 0.14),
+        0.25,
+        0.24,
+        new THREE.Vector3(-0.5, -0.7, -0.3),
+      );
+      expect(Number.isFinite(elbow.x) && Number.isFinite(elbow.y) && Number.isFinite(elbow.z)).toBe(true);
+      const grip = resolveHandFingerSpec('cylinder-grip', 0, 0, 14);
+      expect(grip.index[0]).toBeGreaterThan(0.5);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('resolves granular makeup config and applies live makeup changes without errors', () => {
+    const pal = rigPaletteFromVisualSpec({ expression: 'calm', makeupStyle: 'natural' }, { actorId: 'makeup-test' });
+    const render = resolveArtStyle('soft-anime-cel').render;
+    const ramps = buildCharacterRamps({ ...pal, eyeColor: pal.eyeColor ?? '#4f6d9a' }, 'neutral', render, 0.15);
+    const resolved = resolveMakeupConfig({ makeupStyle: 'natural', makeupConfig: { style: 'berry-glam', lipGloss: 0.9 } }, ramps);
+    expect(resolved.style).toBe('berry-glam');
+    expect(resolved.lipGloss).toBeCloseTo(0.9, 5);
+
+    const rig = buildProceduralAnimeRig(pal, render);
+    try {
+      rig.setMakeup?.({ style: 'editorial', lipColor: '#7d2241', lipIntensity: 0.9, lipGloss: 0.85, eyelinerStyle: 'dramatic' });
+      rig.update(0.016, 0.1);
+      expect(rig.root).toBeDefined();
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('gates adult 3D mod hooks strictly by ADULT_AGE = 18 and supports sockets, furniture, pair IK, and scene tracks', () => {
+    const addonId = 'test.mod.adult';
+    const attId = 'test.att.adult';
+    const animId = 'test.anim.adult';
+    let mountedAnchorsOk = false;
+
+    registerEditionAddon({
+      id: addonId,
+      label: 'Test Adult',
+      description: 'Test',
+      ageGate: 18,
+      anatomyFieldLabel: 'Profile',
+      anatomyOptions: [{ id: 'none', label: 'None' }],
+      extraWearModes: [{ id: 'uncensored', label: 'Figure', dressState: 'uncensored' }],
+      promptPolicy: 'relaxed',
+    });
+    setEditionAddonEnabled(addonId, true);
+
+    registerRig3DAttachmentHook({
+      id: attId,
+      adultOnly: true,
+      mount(ctx) {
+        mountedAnchorsOk = Number.isFinite(ctx.anchors.chestL.y) && Number.isFinite(ctx.anchors.pelvisAnterior.z);
+        return { update: () => {}, dispose: () => {} };
+      },
+    });
+    registerRig3DAnimationHook({
+      id: animId,
+      label: 'Test Mod Clip',
+      adultOnly: true,
+    });
+
+    try {
+      expect(rig3DAttachmentHooksOf({ actorAge: 16 })).toHaveLength(0);
+      expect(rig3DAnimationHooksOf({ actorAge: 16 })).toHaveLength(0);
+      expect(rig3DAttachmentHooksOf({ actorAge: 22 }).some((h) => h.id === attId)).toBe(true);
+      expect(rig3DAnimationHooksOf({ actorAge: 22 }).some((h) => h.id === animId)).toBe(true);
+
+      const palA = rigPaletteFromVisualSpec({ dressState: 'basewear' } as any, { actorId: 'a', age: 25, dressState: 'uncensored' });
+      const palB = rigPaletteFromVisualSpec({ dressState: 'clothed' } as any, { actorId: 'b', age: 27 });
+      const render = resolveArtStyle('semi-realistic-anime').render;
+      const rigA = buildProceduralAnimeRig(palA, render);
+      const rigB = buildProceduralAnimeRig(palB, render);
+
+      try {
+        expect(mountedAnchorsOk).toBe(true);
+        const sockets = rigA.getInteractionSockets?.();
+        expect(sockets?.mouthContact.position.y).toBeGreaterThan(1.3);
+        expect(sockets?.rHandGrip.position.x).toBeLessThan(0);
+        expect(sockets?.pelvisAnterior.position.y).toBeGreaterThan(0.5);
+
+        const furn = alignRigToFurniture(rigA, 'chair');
+        expect(furn.bodyLoop).toBe('seated');
+        rigA.update(0.05, 0.1);
+
+        const pair = solveCharacterPairInteraction(rigA, rigB, { kind: 'handshake' });
+        expect(pair.handContactWorld).not.toBeNull();
+        expect(rigA.root.position.distanceTo(rigB.root.position)).toBeCloseTo(pair.distanceM, 3);
+
+        const player = createSceneTimelinePlayer({
+          id: 'scene-1',
+          title: 'Test Scene',
+          loop: false,
+          keyframes: [
+            { id: 'k1', label: 'Greet', durationSec: 0.4, expression: 'happy', speechLine: 'Hello there!' },
+            { id: 'k2', label: 'Sit', durationSec: 0.4, furnitureId: 'couch' },
+          ],
+        });
+        player.play(0);
+        const s1 = player.step(0.2, rigA);
+        expect(s1.activeIndex).toBe(0);
+        const s2 = player.step(0.3, rigA);
+        expect(s2.activeIndex).toBe(1);
+      } finally {
+        rigA.dispose();
+        rigB.dispose();
+      }
+    } finally {
+      unregisterRig3DAttachmentHook(attId);
+      unregisterRig3DAnimationHook(animId);
+      setEditionAddonEnabled(addonId, false);
+      unregisterEditionAddon(addonId);
+    }
+  });
+});

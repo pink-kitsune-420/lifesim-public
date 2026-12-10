@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BUILTIN_POSES, type CharacterVisualSpec, type EditionWearMode, type RigPalette } from '@lifesim/bundled';
+  import { BUILTIN_POSES, type CharacterVisualSpec, type EditionWearMode, type MakeupConfig, type RigPalette } from '@lifesim/bundled';
   import type { OralAnimationInput } from '../lib/rig3d';
   import StudioStage3D from './StudioStage3D.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -19,6 +19,7 @@
     bodySummary,
     visualSpec = {},
     oralState,
+    makeupConfig = undefined,
     onViewChange,
     onPoseChange,
     onWearChange,
@@ -35,6 +36,7 @@
     activeAddonLabel?: string | null;
     bodySummary: string;
     oralState?: OralAnimationInput;
+    makeupConfig?: MakeupConfig;
     visualSpec?: Partial<CharacterVisualSpec>;
     onViewChange: (v: StudioViewMode) => void;
     onPoseChange: (p: StudioPoseId) => void;
@@ -62,6 +64,7 @@
         palette={liveRigPalette}
         pose={BUILTIN_POSES[previewPose]}
         {oralState}
+        {makeupConfig}
         cameraMode={previewView === 'face'
           ? 'face'
           : previewView === 'portrait'
