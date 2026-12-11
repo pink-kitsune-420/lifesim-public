@@ -26,6 +26,26 @@ afterEach(() => resetAnatomyDetailForTests());
 const torsoOf = (rig: { root: THREE.Object3D }) => rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
 
 /** An open 6 mm tube, 20 mm long, standing on the skin at `origin` along `normal`; its base ring sits 1 mm inside. */
+/**
+ * A front chest vertex 28 mm below the chest anchor: smooth skin for a bare tube. The anchor itself sits on the body's
+ * own small modelled knob, which only a relax region flattens.
+ */
+function smoothChestSite(ctx: { anchors: { chestL: THREE.Vector3 }; ev: { bodyPos: ArrayLike<number> } }) {
+  const a = ctx.anchors.chestL;
+  const B = ctx.ev.bodyPos;
+  let best = -1;
+  let bestD = Infinity;
+  for (let i = 0; i < B.length; i += 3) {
+    if (B[i + 2]! < a.z - 0.05) continue;
+    const d = Math.hypot(B[i]! - a.x, B[i + 1]! - (a.y - 0.028));
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return new THREE.Vector3(B[best]!, B[best + 1]!, B[best + 2]!);
+}
+
 function tube(origin: THREE.Vector3, normal: THREE.Vector3) {
   const radial = 16;
   const heightSegments = 6;
@@ -194,6 +214,54 @@ describe('skin-welded appendages (T-2525)', () => {
     });
   });
 
+  it('welds where it was authored when a static deformer already moved the skin far (T-2531)', () => {
+    const id = 'test.appendage.predeformed';
+    let handle: Rig3DSkinAppendageHandle | null = null;
+    let anchor = new THREE.Vector3();
+    const expected = new THREE.Vector3();
+    // A smooth sculpt that drops the chest skin 15 mm and pushes it 6 mm forward, registered before the appendage.
+    const shift = (d: number) => Math.max(0, 1 - d / 0.07) ** 2;
+    registerRig3DAttachmentHook({
+      id,
+      mount: (ctx) => {
+        anchor = smoothChestSite(ctx);
+        ctx.deformTorsoVertices('test.drop', (p, base, count) => {
+          for (let i = 0; i < count; i++) {
+            if (base[i * 3 + 2]! < anchor.z - 0.06) continue;
+            const k = shift(Math.hypot(base[i * 3]! - anchor.x, base[i * 3 + 1]! - anchor.y));
+            p[i * 3 + 1] = p[i * 3 + 1]! - 0.015 * k;
+            p[i * 3 + 2] = p[i * 3 + 2]! + 0.006 * k;
+          }
+        });
+        const { geo, rootRows } = tube(anchor, ctx.anchors.chestNormalL);
+        // Where the authored root ring's skin goes under the sculpt.
+        const src = geo.getAttribute('position') as THREE.BufferAttribute;
+        for (const i of rootRows[0]!) {
+          const p = new THREE.Vector3().fromBufferAttribute(src, i);
+          const k = shift(Math.hypot(p.x - anchor.x, p.y - anchor.y));
+          expected.add(p.add(new THREE.Vector3(0, -0.015 * k, 0.006 * k)));
+        }
+        expected.multiplyScalar(1 / rootRows[0]!.length);
+        handle = ctx.registerSkinAppendage?.({ id: 'test.tube', geometry: geo, rootRows, blendMm: 8 }) ?? null;
+      },
+    });
+    const rig = buildProceduralAnimeRig(adultPalette(), render);
+    try {
+      const h = handle as Rig3DSkinAppendageHandle | null;
+      expect(h?.status).toBe('ready');
+      const pos = h!.mesh!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const root = new THREE.Vector3();
+      for (let j = 0; j <= 16; j++) root.add(new THREE.Vector3().fromBufferAttribute(pos, 6 * 17 + j));
+      root.multiplyScalar(1 / 17);
+      // The root rides the skin it was authored on (the ring sits 1 mm under the skin before the snap).
+      expect(root.distanceTo(expected) * 1000).toBeLessThan(1.5);
+      expect(h!.seamGapMm()).toBeLessThan(0.05);
+    } finally {
+      rig.dispose();
+      unregisterRig3DAttachmentHook(id);
+    }
+  });
+
   it('rides torso morph correctives with the seam closed and the influences shared live', () => {
     const id = 'test.appendage.morph';
     let drive = 0;
@@ -257,7 +325,7 @@ describe('skin-welded appendages (T-2525)', () => {
     registerRig3DAttachmentHook({
       id,
       mount: (ctx) => {
-        const { geo, rootRows } = tube(ctx.anchors.chestL, ctx.anchors.chestNormalL);
+        const { geo, rootRows } = tube(smoothChestSite(ctx), ctx.anchors.chestNormalL);
         captured = ctx.registerSkinAppendage!({ id: 'test.nosnap', geometry: geo, rootRows, snap: false, driveBone: 'hips' });
       },
     });
@@ -311,6 +379,22 @@ describe('skin-welded appendages (T-2525)', () => {
     expect(seen['editorial-realism']!.outline).toBe(false);
   });
 
+  it('thins the ink outline to nothing where the appendage lies on the skin (T-2531)', () => {
+    withAppendage({ artStyle: 'soft-anime-cel' }, (_ctx, rig, h) => {
+      const outline = rig.root.getObjectByName('appendage_test.tube_outline') as THREE.SkinnedMesh;
+      expect(outline).toBeTruthy();
+      // The outline reads the per-vertex mask (an unmasked hull around a flat root shows as flecks on the torso).
+      expect((outline.material as THREE.ShaderMaterial).vertexShader).toContain('aOutlineMask');
+      const mask = h!.mesh!.geometry.getAttribute('aOutlineMask') as THREE.BufferAttribute;
+      expect(mask.count).toBe(h!.mesh!.geometry.getAttribute('position').count);
+      // Tube rows run top (row 0, 20 mm out) to root (row 6, on the skin); 17 vertices a row.
+      for (let j = 0; j <= 16; j++) {
+        expect(mask.getX(6 * 17 + j)).toBe(0);
+        expect(mask.getX(j)).toBeCloseTo(1, 5);
+      }
+    });
+  });
+
   it('gives attachments a torso skin material with the same texture pack and shared flush', () => {
     withAppendage({}, (ctx, rig) => {
       const mat = ctx.createTorsoSkinMaterial!();
@@ -344,6 +428,41 @@ describe('chest anchors (T-2525)', () => {
     chestApex(cand, bestZ, out);
     expect(Math.abs(out.x - 0.095)).toBeLessThan(0.005);
     expect(Math.abs(out.y - 1.19)).toBeLessThan(0.005);
+  });
+
+  it('prefers the mound over a ridge far back at the side of a small flat chest (T-2531)', () => {
+    // The chest falls away to the side; a sharp vertical ridge (an armpit fold) stands 7 mm proud about 25 mm behind
+    // the front, and a small mound sits near the front.
+    const cand: number[] = [];
+    for (let x = 0.046; x < 0.145; x += 0.003)
+      for (let y = 0.98; y < 1.12; y += 0.003) {
+        const ridge = 0.007 * Math.exp(-((x - 0.1) ** 2) / (2 * 0.004 ** 2));
+        const mound = 0.004 * Math.exp(-((x - 0.065) ** 2 + (y - 1.04) ** 2) / (2 * 0.006 ** 2));
+        cand.push(x, y, 0.125 - (x - 0.046) * 0.45 + ridge + mound);
+      }
+    let bestZ = -Infinity;
+    for (let i = 2; i < cand.length; i += 3) bestZ = Math.max(bestZ, cand[i]!);
+    const out = new THREE.Vector3();
+    chestApex(cand, bestZ, out);
+    expect(Math.abs(out.x - 0.065)).toBeLessThan(0.005);
+    expect(Math.abs(out.y - 1.04)).toBeLessThan(0.005);
+  });
+
+  it("lands on the body's own small modelled knob beside a flat chest's summit (T-2531)", () => {
+    // A flat chest falling to the side: a low mound (4 mm, σ 7 mm) and, 10 mm lateral of its summit, the body's
+    // own small modelled knob (2.5 mm, σ 2 mm). The plane-fit summit is the mound's; the anchor belongs on the knob.
+    const cand: number[] = [];
+    for (let x = 0.046; x < 0.145; x += 0.0025)
+      for (let y = 0.98; y < 1.12; y += 0.0025) {
+        const mound = 0.004 * Math.exp(-((x - 0.065) ** 2 + (y - 1.04) ** 2) / (2 * 0.007 ** 2));
+        const knob = 0.0025 * Math.exp(-((x - 0.075) ** 2 + (y - 1.04) ** 2) / (2 * 0.002 ** 2));
+        cand.push(x, y, 0.125 - (x - 0.046) * 0.45 + mound + knob);
+      }
+    let bestZ = -Infinity;
+    for (let i = 2; i < cand.length; i += 3) bestZ = Math.max(bestZ, cand[i]!);
+    const out = new THREE.Vector3();
+    chestApex(cand, bestZ, out);
+    expect(Math.hypot(out.x - 0.075, out.y - 1.04) * 1000).toBeLessThan(2);
   });
 
   it('keeps the most forward point when the chest has no mound', () => {

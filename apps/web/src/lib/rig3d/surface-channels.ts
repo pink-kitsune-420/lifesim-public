@@ -19,6 +19,10 @@ export const SURFACE_DETAIL_CODE_STRIDE = 8;
 export interface SurfaceChannelUniforms {
   uDetailChannels: { value: number[] };
   uTintChannels: { value: THREE.Vector4[] };
+  /** Relief slots the skin samples (T-2531): 1 = slot A only (Low), 2 = both. A uniform, so presets switch live. */
+  uReliefSlots: { value: number };
+  /** 1 = two-tap antialiased relief (Ultra). */
+  uReliefAA: { value: number };
 }
 
 export interface SurfaceChannels {
@@ -40,6 +44,8 @@ export function createSurfaceChannelUniforms(): SurfaceChannelUniforms {
   return {
     uDetailChannels: { value: detail },
     uTintChannels: { value: Array.from({ length: SURFACE_CHANNEL_COUNT }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    uReliefSlots: { value: 2 },
+    uReliefAA: { value: 0 },
   };
 }
 

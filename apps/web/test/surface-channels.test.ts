@@ -174,7 +174,8 @@ describe('surface channels (T-2527)', () => {
         expect(shader.fragmentShader).toContain('float skinDetailPattern(int pat, vec2 p)');
         expect(shader.fragmentShader).toContain(`uniform vec4 uTintChannels[${SURFACE_CHANNEL_COUNT}];`);
         expect(shader.fragmentShader).toContain('float regionRelief(vec4 d)');
-        expect(shader.fragmentShader).toContain('regionRelief(vRegionDetail) + regionRelief(vRegionDetail2)');
+        expect(shader.fragmentShader).toContain('float relief = regionRelief(vRegionDetail);');
+        expect(shader.fragmentShader).toContain('if (uReliefSlots > 1.5) relief += regionRelief(vRegionDetail2);');
         expect(shader.vertexShader).toContain('attribute vec4 regionDetail2;');
         expect(shader.uniforms.uDetailScale!.value).toBe(rigStyleInfo(profile).detailScale);
         expect((shader.uniforms.uDetailChannels!.value as number[]).length).toBe(SURFACE_CHANNEL_COUNT);

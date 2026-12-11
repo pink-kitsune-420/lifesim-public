@@ -117,10 +117,11 @@ Unregister with `unregisterRig3DAnimationHook(id)` when the add-on is removed. A
 
 3D attachment hooks can sculpt a small area of the skinned torso itself, so detail moves with skinning and never floats like an overlay mesh. Call `ctx.registerSurfaceRegion(spec)` from a `registerRig3DAttachmentHook` mount and dispose the returned handle on unmount. A region has an elliptical footprint on the skin, measured in millimetres in the anchor's tangent frame, and can add:
 
-- **Local refinement** (`refineLevels` 0–2): midpoint subdivision from about 20 mm edges down to about 5 mm, with a crack-free transition band. The **Anatomy Detail** display setting caps it (Low 0, Medium 1, High/Ultra 2) and live rigs rebuild when the setting changes.
+- **Local refinement** (`refineLevels` 0–3): midpoint subdivision from about 20 mm edges down to about 2.5 mm, with a crack-free transition band. The **Anatomy Detail** display setting caps it (Low 2, Medium/High/Ultra 3), and live rigs rebuild when the setting changes. Regions with `height` or `relax` default to curvature-adaptive refinement; use `refine: 'uniform'` for an explicit uniform density request or `refineCore` to force a dense centre.
 - **Height** (`height(u, v, signals)` → mm): a signed relief along the skin normal, baked into the rest shape and faded at the footprint rim.
+- **Relax** (`relax` 0–1): pulls the base skin toward a smooth surface fitted over the footprint before heights apply, so a small modelled feature under the region (a neutral body's own dome) does not stack with yours. The fit follows the skin around the feature (the footprint's outer part counts most), so the surrounding curve continues through the centre instead of flattening into a cap; it works best when the curve under the region is broad compared to the footprint. Skin that stands more than 0.8 mm proud of the fit counts less, so an off-centre feature does not lift the curve, and the blend fades over the outer 45 % of the footprint. Skin folded or creased over itself is unfolded in the tangent plane first; creased vertices facing away from the region still join it when most of their neighbours do, and in the inner half of a relax region every vertex joins and every triangle is unfolded whichever way it faces (a modelled knob's walls and pinched underside). Heights then apply along the relaxed skin's normals. Relax lowers skin by up to 12 mm but lifts it by at most about 8 mm, so surfaces under the skin are never pulled through.
 - **Tint** (`tint: [{ colorHex, weight(u, v) }]`): pigment layers that the skin shader blends in every art style.
-- **Correctives** (`correctives: [{ id, delta(p, u, v), driver(signals) }]`): pose-driven GPU morph targets. `delta` returns a model-space offset in mm, and `driver` returns the influence for the current pose, which must be 0 at rest.
+- **Correctives** (`correctives: [{ id, delta(p, u, v, frame), driver(signals), priority? }]`): pose-driven GPU morph targets. `delta` returns a model-space offset in mm, and `driver` returns the influence for the current pose, which must be 0 at rest. If a preset cannot keep every corrective, higher `priority` survives first and ties keep registration order.
 
 Anchors are `'pelvisAnterior'`, `'pelvisInferior'`, `'pelvisPosterior'`, `'perinealBridge'`, `'chestL'` and `'chestR'`, or any rest-pose `THREE.Vector3` (pass `normal` too, or the nearest torso normal is used). In the tangent frame, `u` points to the character's left and `v` toward the head, or anterior where the normal points straight down. `ctx.getPoseSignals()` reports hip flexion, abduction, pelvic tilt, `cleftSpread01` and `thighGap01` each frame. Core ships one anatomy-neutral corrective, `core.gluteal-cleft`, which opens the gluteal cleft with hip flexion and abduction.
 
@@ -143,6 +144,24 @@ globalThis.__LIFESIM_MOD_API__.registerRig3DAttachmentHook({
   },
 });
 ```
+
+### Anatomy Detail budgets and attachment sizing
+
+Each preset bounds the whole body's additional surface geometry and morph storage. Port openings/canals and visible skin appendages spend from the same triangle allowance as region refinement; hidden or unmounted attachments reserve nothing.
+
+| Per-preset limit | Low | Medium | High | Ultra |
+| --- | ---: | ---: | ---: | ---: |
+| Extra triangles | 3,000 | 8,000 | 20,000 | 45,000 |
+| Appendage rings × radial segments | 6 × 12 | 9 × 20 | 12 × 28 | 16 × 36 |
+| Morph correctives | 12 | 24 | 40 | 64 |
+| Morph texture memory | 8 MiB | 16 MiB | 32 MiB | 64 MiB |
+| Micro-relief slots | 1 | 2 | 2 | 2 + antialiasing |
+| Skin-mark atlas (reserved) | 512 px | 1024 px | 2048 px | 2048 px |
+| Body-hair tier (reserved) | `tint` | `shells3` | `cards-near` | `cards+shells` |
+
+Read `ctx.style.detail.appendageSegments`, `reliefSlots` and `level` when building attachment geometry. The sizing object is updated in place when the preset or distance LOD changes; rebuild only the affected attachment and dispose its old geometry. Region correctives over the cap produce one warning. Appendages alone exceeding the triangle budget produce a separate warning.
+
+Studio focus raises the smallest containing region by one level, within the whole-body budget. Focus and LOD rebuilds are throttled to one per 400 ms; distance LOD enters beyond 2.5 m and leaves under 2.0 m. Auto detail uses a 2 s median frame-time window, steps down above 20 ms and recovers after 10 s under 12 ms. `rig.getAnatomyFrameStats()` and `rig.getDetailState()` expose the same costs and state shown in **Animation Lab → Overlays & inspection**.
 
 ## 5. Body Ports, Contacts, Objects & Hands (`registerPort`)
 

@@ -75,12 +75,19 @@ export interface SkinAppendageSystemOptions {
   /** Torso rest shape after static deformers (what the skin looks like before contacts), and its normals. */
   staticPositions: () => Float32Array;
   staticNormals: () => Float32Array;
+  /**
+   * Torso rest shape before static deformers: the space appendages are authored in (region frames and anchors live
+   * there). Welds are found here and then follow the deformed skin, so a sculpt that moves the skin a long way (a chest
+   * mound dropping 15 mm) never welds the root to whatever deformed skin happens to lie nearest. Defaults to staticPositions.
+   */
+  basePositions?: () => Float32Array;
   regionVerts: (id: string) => Uint32Array | null;
   softTissue?: {
     repaint(geometry: THREE.BufferGeometry): void;
     removePaintTarget(geometry: THREE.BufferGeometry): void;
     baseSkinOf(geometry: THREE.BufferGeometry): { index: ArrayLike<number>; weight: ArrayLike<number> } | null;
   } | null;
+  /** Inverted-hull outline for an appendage; the geometry carries `aOutlineMask` (0..1 thickness per vertex). */
   attachOutline?: (name: string, geometry: THREE.BufferGeometry) => THREE.SkinnedMesh | null;
   allowAdult?: boolean;
 }
@@ -92,6 +99,10 @@ export interface SkinAppendageSystem {
   /** The torso's static shape changed (deformers): re-snap every root. */
   resnapAll(): void;
   list(): Rig3DSkinAppendageHandle[];
+  /** What the shown appendages cost (T-2531): hidden, failed and disposed ones cost nothing. */
+  cost(): { meshes: number; triangles: number; vertices: number; morphVertices: number };
+  /** Root centres (torso bind space) with a radius covering the root, so adaptive regions stay dense there. */
+  refineHints(): Array<{ point: THREE.Vector3; radiusMm: number }>;
   dispose(): void;
 }
 
@@ -225,7 +236,10 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     const index = adjacency();
     if (!index) return null;
     const I = index.array;
-    const P = opts.staticPositions();
+    const S = opts.staticPositions();
+    const B = opts.basePositions?.();
+    // Search in the authoring space (before deformers); fall back to the static shape when the base is stale.
+    const P = B && B.length === S.length ? B : S;
     const count = Math.min(P.length / 3, torsoGeo.getAttribute('position').count);
     const pos = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     const tri = new Uint32Array(e.row0.length * 3);
@@ -236,6 +250,8 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       let best = -1;
       let bestD = Infinity;
       const consider = (i: number) => {
+        // Port openings leave vertices with no triangles behind: a weld can only land on a vertex with a fan.
+        if (adjStart[i + 1] === adjStart[i]) return;
         const d = (P[i * 3]! - _p.x) ** 2 + (P[i * 3 + 1]! - _p.y) ** 2 + (P[i * 3 + 2]! - _p.z) ** 2;
         if (d < bestD) {
           bestD = d;
@@ -474,7 +490,52 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
   };
 
   /** Full bind: weld, nearest-root table, blended weights, soft-tissue paint, texture mapping. */
+  /**
+   * Ink-outline thickness per vertex (0..1): 0 where the appendage lies on the skin, full from 2.5 mm above it. Height
+   * is taken from the nearest welded root vertex along the skin normal under the root (the area-weighted mean of the
+   * weld triangles' normals, so a sliver triangle cannot tip it), in authoring space. An inverted hull around a root
+   * that lies flat on the skin turns back-facing at grazing views and shows as black flecks on the torso.
+   */
+  function outlineMask(e: Entry, pos: THREE.BufferAttribute): Float32Array {
+    const S = opts.staticPositions();
+    const B = opts.basePositions?.();
+    const P = B && B.length === S.length ? B : S;
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    for (let k = 0; k < e.row0.length; k++) {
+      a.fromArray(P, e.weld.tri[k * 3]! * 3);
+      b.fromArray(P, e.weld.tri[k * 3 + 1]! * 3).sub(a);
+      c.fromArray(P, e.weld.tri[k * 3 + 2]! * 3).sub(a);
+      normal.add(b.cross(c));
+    }
+    // Point it toward the appendage's bulk (it stands out of the skin), whatever the weld triangles' winding.
+    const centroid = new THREE.Vector3();
+    const root = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) centroid.add(a.fromBufferAttribute(pos, i));
+    centroid.multiplyScalar(1 / Math.max(1, pos.count));
+    for (let k = 0; k < e.row0.length; k++) root.add(a.fromBufferAttribute(pos, e.row0[k]!));
+    root.multiplyScalar(1 / Math.max(1, e.row0.length));
+    if (normal.lengthSq() < 1e-20) normal.copy(centroid).sub(root);
+    if (normal.lengthSq() < 1e-20) normal.set(0, 0, 1);
+    normal.normalize();
+    if (normal.dot(a.copy(centroid).sub(root)) < 0) normal.negate();
+    const mask = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      const k = e.nearestRoot[i]!;
+      if (k < 0) {
+        mask[i] = 1;
+        continue;
+      }
+      const h = a.fromBufferAttribute(pos, i).sub(b.fromBufferAttribute(pos, e.row0[k]!)).dot(normal) / MM;
+      mask[i] = smoothstep(0.4, 2.5, h);
+    }
+    return mask;
+  }
+
   const bind = (e: Entry) => {
+    const wasReady = e.status === 'ready';
     const srcPos = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     if (e.source.length === srcPos.array.length) (srcPos.array as Float32Array).set(e.source);
     else e.source = new Float32Array(srcPos.array as Float32Array);
@@ -487,7 +548,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     e.weld = weld;
     e.torsoCount = opts.staticPositions().length / 3;
     e.status = 'ready';
-    e.mesh.visible = true;
+    if (!wasReady) e.mesh.visible = true;
     const g = e.mesh.geometry;
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const n = pos.count;
@@ -513,6 +574,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       e.nearestRoot[e.row0[k]!] = k;
       e.rootDistMm[e.row0[k]!] = 0;
     }
+    g.setAttribute('aOutlineMask', new THREE.BufferAttribute(outlineMask(e, pos), 1));
     snapAndMap(e);
     transferMorphs(e);
 
@@ -669,6 +731,32 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       for (const e of entries.values()) if (e.status === 'ready') snapAndMap(e);
     },
     list: () => [...entries.values()].map((e) => e.handle),
+    cost() {
+      const out = { meshes: 0, triangles: 0, vertices: 0, morphVertices: 0 };
+      for (const e of entries.values()) {
+        if (e.status !== 'ready' || !e.mesh.visible) continue;
+        const g = e.mesh.geometry;
+        const n = g.getAttribute('position').count;
+        out.meshes++;
+        out.triangles += (g.index?.count ?? n) / 3;
+        out.vertices += n;
+        if (g.morphAttributes.position?.length) out.morphVertices += n;
+      }
+      return out;
+    },
+    refineHints() {
+      const out: Array<{ point: THREE.Vector3; radiusMm: number }> = [];
+      for (const e of entries.values()) {
+        if (e.status !== 'ready' || !e.mesh.visible || !e.row0.length || e.source.length < 3) continue;
+        const c = new THREE.Vector3();
+        for (const v of e.row0) c.add(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!));
+        c.divideScalar(e.row0.length);
+        let r = 0;
+        for (const v of e.row0) r = Math.max(r, c.distanceTo(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!)));
+        out.push({ point: c, radiusMm: r / MM + 3 });
+      }
+      return out;
+    },
     dispose() {
       for (const e of [...entries.values()]) unregister(e);
     },

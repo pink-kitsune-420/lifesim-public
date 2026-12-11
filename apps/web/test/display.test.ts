@@ -46,7 +46,7 @@ describe('display preferences (T-1802)', () => {
     );
     expect(root.dataset).toEqual({ text: 'large', contrast: 'high', motion: 'system', artStyle: 'soft-anime-cel' });
     expect(getAnatomyDetailSetting()).toBe('low');
-    expect(getActiveAnatomyDetail()).toMatchObject({ regionSubdivision: 2, regionTriangleBudget: 450 });
+    expect(getActiveAnatomyDetail()).toMatchObject({ regionSubdivision: 2, regionTriangleBudget: 600 });
     applyDisplay({ ...DISPLAY_DEFAULT, anatomyDetail: 'high', anatomyDetailAdvanced: { regionSubdivision: 1 } }, root);
     expect(getActiveAnatomyDetail()).toMatchObject({ level: 'high', regionSubdivision: 1 });
     // T-2520: reduced motion or the secondary-motion toggle turn soft-tissue jiggle off.

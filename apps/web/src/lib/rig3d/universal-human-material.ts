@@ -63,7 +63,10 @@ float regionRelief(vec4 d) {
   float chv = 1.0;
   for (int i = 1; i < SKIN_CHANNELS; i++) if (i == ch) chv = uDetailChannels[i];
   float aa = 1.0 - smoothstep(0.3, 0.85, max(fw.x, fw.y));
-  return skinDetailPattern(pat, d.xy) * d.w * chv * aa;
+  float h = skinDetailPattern(pat, d.xy);
+  // Ultra: a second tap half a pixel over, so fine patterns shimmer less in motion.
+  if (uReliefAA > 0.5) h = 0.5 * (h + skinDetailPattern(pat, d.xy + 0.5 * fw));
+  return h * d.w * chv * aa;
 }
 `;
 
@@ -85,6 +88,10 @@ function attachUniversalSkinShader(
   mat.userData.perfusionUniforms = perfusionUniforms;
   // Channels live on the shared perfusion object so every material made from it animates together.
   if (!perfusionUniforms.uDetailChannels || !perfusionUniforms.uTintChannels) Object.assign(perfusionUniforms, createSurfaceChannelUniforms());
+  if (!perfusionUniforms.uReliefSlots || !perfusionUniforms.uReliefAA) {
+    const fresh = createSurfaceChannelUniforms();
+    Object.assign(perfusionUniforms, { uReliefSlots: fresh.uReliefSlots, uReliefAA: fresh.uReliefAA });
+  }
   const channelUniforms = perfusionUniforms as SkinPerfusionUniforms & SurfaceChannelUniforms;
   const detailScale = rigStyleInfo(profile).detailScale;
 
@@ -102,6 +109,8 @@ function attachUniversalSkinShader(
     shader.uniforms.uDetailChannels = channelUniforms.uDetailChannels;
     shader.uniforms.uTintChannels = channelUniforms.uTintChannels;
     shader.uniforms.uDetailScale = { value: detailScale };
+    shader.uniforms.uReliefSlots = channelUniforms.uReliefSlots;
+    shader.uniforms.uReliefAA = channelUniforms.uReliefAA;
 
     // Surface-region pigment (T-2518): rgb + (1 - coverage), so meshes without the attribute stay untinted.
     // Skin stretch (T-2520): x = signed edge stretch vs rest (−1 compressed .. 1 taut), y = contact/tension intensity.
@@ -167,27 +176,12 @@ function attachUniversalSkinShader(
           float wr = sin(wp.y * 0.92 + sin(wp.x * 0.37) * 1.7 + wp.z * 0.21) * 0.6 + sin(wp.x * 0.61 - wp.z * 0.53) * 0.4;
           wh = wr * skinBunch * 0.00028;
         }
-        // Region micro-relief (T-2527), two slots: pattern + 8 × channel, amplitude in mm.
-        float relief = regionRelief(vRegionDetail) + regionRelief(vRegionDetail2);
+        // Region micro-relief (T-2527), two slots: pattern + 8 × channel, amplitude in mm. Low samples slot A only
+        // (uReliefSlots, T-2531); the branch is on a uniform, so control flow stays uniform for the derivatives.
+        float relief = regionRelief(vRegionDetail);
+        if (uReliefSlots > 1.5) relief += regionRelief(vRegionDetail2);
         if (relief != 0.0) {
           wh += relief * 0.001 * uDetailScale;
-          skinBump = true;
-        }
-        if (skinBump) {
-          // Fine wrinkles where skin bunches: a bind-space ridge pattern.
-          vec3 wp = vSkinRest * 1000.0;
-          float wr = sin(wp.y * 0.92 + sin(wp.x * 0.37) * 1.7 + wp.z * 0.21) * 0.6 + sin(wp.x * 0.61 - wp.z * 0.53) * 0.4;
-          wh = wr * skinBunch * 0.00028;
-        }
-        if (vRegionDetail.w > 0.001 && vRegionDetail.z > 0.5) {
-          // Region micro-relief (T-2527): pattern + 8 × channel, amplitude in mm, faded where it would alias.
-          float code = floor(vRegionDetail.z + 0.5);
-          int detailPat = int(mod(code, 8.0));
-          int detailCh = clamp(int(code / 8.0), 0, ${SURFACE_CHANNEL_COUNT - 1});
-          float chv = detailCh == 0 ? 1.0 : uDetailChannels[detailCh];
-          vec2 fw = fwidth(vRegionDetail.xy);
-          float aa = 1.0 - smoothstep(0.3, 0.85, max(fw.x, fw.y));
-          wh += skinDetailPattern(detailPat, vRegionDetail.xy) * vRegionDetail.w * 0.001 * chv * uDetailScale * aa;
           skinBump = true;
         }
         if (skinBump) {
@@ -225,6 +219,8 @@ function attachUniversalSkinShader(
         uniform float uDetailChannels[${SURFACE_CHANNEL_COUNT}];
         uniform vec4 uTintChannels[${SURFACE_CHANNEL_COUNT}];
         uniform float uDetailScale;
+        uniform float uReliefSlots;
+        uniform float uReliefAA;
         #define SKIN_CHANNELS ${SURFACE_CHANNEL_COUNT}
         ${SKIN_DETAIL_GLSL}`,
       )

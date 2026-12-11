@@ -34,7 +34,9 @@
     type GazeMode,
     type HandPoseId,
     type OralAnimationInput,
+    type Rig3DAnatomyFrameStats,
     type Rig3DCameraPreset,
+    type Rig3DDetailState,
     type Rig3DInstance,
     type Rig3DOrificeDefinition,
     type Rig3DOrificeInput,
@@ -130,6 +132,8 @@
   let playback = $state<RigPlaybackOptions>({ paused: false, speed: 1 });
   let debugOverlay = $state<RigDebugOverlayOptions>({ showBones: false, showMuscles: false, wireframe: false });
   let telemetry = $state<AnatomyTelemetry | null>(null);
+  let anatomyStats = $state<Rig3DAnatomyFrameStats | null>(null);
+  let detailState = $state<Rig3DDetailState | null>(null);
   let orificeDefinitions = $state<Rig3DOrificeDefinition[]>([]);
   let orificeInputs = $state<Record<string, Rig3DOrificeInput>>({});
   let orificeMetrics = $state<Record<string, Rig3DOrificeMetrics>>({});
@@ -919,6 +923,10 @@
         {furnitureId}
         {expressionOverride}
         onTelemetry={(t) => (telemetry = t)}
+        onAnatomyStats={(stats, detail) => {
+          anatomyStats = stats;
+          detailState = detail;
+        }}
         onFrameStep={handleFrameStep}
         {initialYawDeg}
         initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
@@ -952,6 +960,17 @@
           </button>
           <button type="button" class="pill-btn" onclick={() => selectTab('debug')}>Open live telemetry</button>
         </div>
+        {#if anatomyStats}
+          <div class="detail-readout" aria-label="Anatomy Detail performance" data-testid="anatomy-detail-readout">
+            <span>Level <strong data-stat="level">{detailState?.level ?? '—'}</strong></span>
+            <span>Far LOD <strong data-stat="far">{detailState?.far ? 'on' : 'off'}</strong></span>
+            <span>Focus <strong data-stat="focus">{detailState?.focusedRegion ?? 'none'}</strong></span>
+            <span>Extra triangles <strong data-stat="triangles">{anatomyStats.anatomyTriangles.toLocaleString()}</strong></span>
+            <span>Draw calls <strong data-stat="draw-calls">{anatomyStats.drawCalls}</strong></span>
+            <span>Morph targets <strong data-stat="morph-targets">{anatomyStats.morphTargets}</strong></span>
+            <span>Morph memory <strong data-stat="morph-mb">{(anatomyStats.morphBytes / 1048576).toFixed(2)} MB</strong></span>
+          </div>
+        {/if}
       </details>
     </section>
 
@@ -2079,6 +2098,24 @@
   }
   .inspection-tools summary {
     color: var(--muted);
+  }
+  .detail-readout {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.85rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 0.7rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .detail-readout span {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
+  .detail-readout strong {
+    color: var(--ink);
+    font-weight: 600;
   }
   .tabs-bar {
     display: flex;

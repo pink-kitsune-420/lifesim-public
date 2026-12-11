@@ -46,7 +46,16 @@ import {
   type Rig3DSurfaceRegionSpec,
   type TorsoSurfaceRegionSystem,
 } from './surface-regions';
-import { getActiveAnatomyDetail, reportAnatomyFrameTime, subscribeAnatomyDetail } from './anatomy-detail';
+import {
+  ANATOMY_DETAIL_LEVELS,
+  ANATOMY_DETAIL_PRESETS,
+  detailSizingOf,
+  getActiveAnatomyDetail,
+  morphTextureBytes,
+  reportAnatomyFrameTime,
+  subscribeAnatomyDetail,
+  type AnatomyDetailPreset,
+} from './anatomy-detail';
 import {
   createOralPortAdapter,
   createTorsoPortSystem,
@@ -200,7 +209,56 @@ function buildSmoothEyeballGeometry(radius: number): THREE.BufferGeometry {
   return geo;
 }
 
+/** Distance LOD (T-2531): appendages and refined regions step down a level beyond 2.5 m and come back under 2 m. */
+export const LOD_FAR_ENTER_M = 2.5;
+export const LOD_FAR_LEAVE_M = 2.0;
+/** Soft detail changes (focus boost, distance LOD) rebuild the torso at most this often. */
+const MIN_DETAIL_REBUILD_MS = 400;
+
 /** Build a unified skinned full-body CC0 human rig driven by universal MakeHuman morphs & style-themed materials. */
+/**
+ * How far candidate `i` stands above the least-squares plane z = a + b·dx + c·dy through the candidates `rMin`–`rMax`
+ * away from it, or null when that ring has too few points or does not surround it (all four quadrants).
+ */
+function ringProminence(cand: ArrayLike<number>, i: number, rMin: number, rMax: number): number | null {
+  const n = cand.length / 3;
+  const x = cand[i * 3]!;
+  const y = cand[i * 3 + 1]!;
+  const z = cand[i * 3 + 2]!;
+  let s0 = 0,
+    sx = 0,
+    sy = 0,
+    sxx = 0,
+    sxy = 0,
+    syy = 0,
+    sz = 0,
+    sxz = 0,
+    syz = 0;
+  let quadrants = 0;
+  for (let j = 0; j < n; j++) {
+    const dx = cand[j * 3]! - x;
+    const dy = cand[j * 3 + 1]! - y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < rMin * rMin || d2 > rMax * rMax) continue;
+    const dz = cand[j * 3 + 2]! - z;
+    s0++;
+    sx += dx;
+    sy += dy;
+    sxx += dx * dx;
+    sxy += dx * dy;
+    syy += dy * dy;
+    sz += dz;
+    sxz += dx * dz;
+    syz += dy * dz;
+    quadrants |= 1 << ((dx >= 0 ? 1 : 0) + (dy >= 0 ? 2 : 0));
+  }
+  if (s0 < 8 || quadrants !== 15) return null;
+  const m = new THREE.Matrix3().set(s0, sx, sy, sx, sxx, sxy, sy, sxy, syy);
+  if (Math.abs(m.determinant()) < 1e-18) return null;
+  // The plane's height at the point, relative to it.
+  return -new THREE.Vector3(sz, sxz, syz).applyMatrix3(m.invert()).x;
+}
+
 /**
  * Move `out` to the summit of the chest mound among candidate points (x, y, z triples, bind space): the point that
  * stands furthest in front of the skin 8–20 mm around it, preferring points near the front. Keeps `out` (the most
@@ -216,49 +274,57 @@ export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vec
     const y = cand[i * 3 + 1]!;
     const z = cand[i * 3 + 2]!;
     if (z < bestZ - 0.03) continue;
-    // Least-squares plane z = a + b·dx + c·dy through the ring; prominence is how far the point stands above it,
-    // so a sloping plateau scores zero. The ring must surround the point (all four quadrants).
-    let s0 = 0,
-      sx = 0,
-      sy = 0,
-      sxx = 0,
-      sxy = 0,
-      syy = 0,
-      sz = 0,
-      sxz = 0,
-      syz = 0;
-    let quadrants = 0;
-    for (let j = 0; j < n; j++) {
-      const dx = cand[j * 3]! - x;
-      const dy = cand[j * 3 + 1]! - y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < 0.008 * 0.008 || d2 > 0.02 * 0.02) continue;
-      const dz = cand[j * 3 + 2]! - z;
-      s0++;
-      sx += dx;
-      sy += dy;
-      sxx += dx * dx;
-      sxy += dx * dy;
-      syy += dy * dy;
-      sz += dz;
-      sxz += dx * dz;
-      syz += dy * dz;
-      quadrants |= 1 << ((dx >= 0 ? 1 : 0) + (dy >= 0 ? 2 : 0));
-    }
-    if (s0 < 8 || quadrants !== 15) continue;
-    const m = new THREE.Matrix3().set(s0, sx, sy, sx, sxx, sxy, sy, sxy, syy);
-    if (Math.abs(m.determinant()) < 1e-18) continue;
-    const coef = new THREE.Vector3(sz, sxz, syz).applyMatrix3(m.invert());
-    // coef.x is the plane's height at the point, relative to it.
-    const prominence = -coef.x;
+    // Least-squares plane through the 8–20 mm ring; prominence is how far the point stands above it,
+    // so a sloping plateau scores zero.
+    const prominence = ringProminence(cand, i, 0.008, 0.02);
+    if (prominence === null) continue;
     if (prominence < 0.0005) continue;
-    const score = prominence - (bestZ - z) * 0.1;
+    // Depth costs 0.3 mm of prominence per mm behind the most forward point: on a small flat chest a ridge at the
+    // side (the armpit fold, 25–30 mm back) otherwise outscores the mound itself.
+    const score = prominence - (bestZ - z) * 0.3;
     if (score > bestScore) {
       bestScore = score;
       at = i;
     }
   }
-  if (at >= 0) out.set(cand[at * 3]!, cand[at * 3 + 1]!, cand[at * 3 + 2]!);
+  if (at < 0) return;
+  // Then climb to the nearest local peak (steps to vertices within 12 mm, at most 35 mm): the plane-fit summit can sit on the slope of a
+  // large mound, while the body's own small mound (where it was modelled to carry detail) is the peak above it. Height
+  // is taken along a chest normal tilted slightly outward, so a flat chest does not slide medially toward the sternum.
+  const side = Math.sign(cand[at * 3]!) || 1;
+  const tilt = 0.2 / Math.hypot(0.2, 1);
+  const up = 1 / Math.hypot(0.2, 1);
+  const height = (i: number) => cand[i * 3]! * side * tilt + cand[i * 3 + 2]! * up;
+  const sx = cand[at * 3]!;
+  const sy = cand[at * 3 + 1]!;
+  for (let step = 0; step < 40; step++) {
+    let next = at;
+    for (let i = 0; i < n; i++) {
+      const dx = cand[i * 3]! - cand[at * 3]!;
+      const dy = cand[i * 3 + 1]! - cand[at * 3 + 1]!;
+      if (dx * dx + dy * dy > 0.012 * 0.012) continue;
+      if (Math.hypot(cand[i * 3]! - sx, cand[i * 3 + 1]! - sy) > 0.035) continue;
+      if (height(i) > height(next) + 1e-7) next = i;
+    }
+    if (next === at) break;
+    at = next;
+  }
+  // Last, the body's own modelled detail: a small knob (standing 2 mm or more above a 5–12 mm ring) within 18 mm of the
+  // summit. A flat chest's broad summit can sit 10 mm medial of it, leaving the knob and its fold beside whatever an add-on centres on the anchor.
+  let lumpAt = -1;
+  let lumpProm = 0.002;
+  const ax = cand[at * 3]!;
+  const ay = cand[at * 3 + 1]!;
+  for (let i = 0; i < n; i++) {
+    if (Math.hypot(cand[i * 3]! - ax, cand[i * 3 + 1]! - ay) > 0.018) continue;
+    const prom = ringProminence(cand, i, 0.005, 0.012);
+    if (prom !== null && prom > lumpProm) {
+      lumpProm = prom;
+      lumpAt = i;
+    }
+  }
+  if (lumpAt >= 0) at = lumpAt;
+  out.set(cand[at * 3]!, cand[at * 3 + 1]!, cand[at * 3 + 2]!);
 }
 
 export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender): Rig3DInstance {
@@ -416,9 +482,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }),
   );
 
-  const attachSkinnedOutline = (name: string, geo: THREE.BufferGeometry): THREE.SkinnedMesh | null => {
+  const attachSkinnedOutline = (name: string, geo: THREE.BufferGeometry, masked = false): THREE.SkinnedMesh | null => {
     if (!skinnedOutlineMat) return null;
-    let material: THREE.Material | THREE.Material[] = skinnedOutlineMat;
+    let material: THREE.Material | THREE.Material[] = masked && headOutlineMat ? headOutlineMat : skinnedOutlineMat;
     if (name === 'head_skin' && headOutlineMat) {
       const cavityOutlineMat = trackMat(headOutlineMat.clone());
       cavityOutlineMat.visible = false;
@@ -1028,6 +1094,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     resolveAnchor: (name) => surfaceAnchorFrames[name] ?? null,
     maxSubdivision: getActiveAnatomyDetail().regionSubdivision,
     triangleBudget: getActiveAnatomyDetail().regionTriangleBudget,
+    totalTriangleBudget: getActiveAnatomyDetail().anatomyTriangleBudget,
+    morphBudget: { maxTargets: getActiveAnatomyDetail().maxMorphCorrectives, maxBytes: getActiveAnatomyDetail().morphMemoryBytes },
+    // Every visible appendage vertex copies every torso morph target (positions only).
+    extraMorphVertices: () => skinAppendages?.cost().vertices ?? 0,
     channels: surfaceChannels,
   });
   const onTorsoRebuilt = () => {
@@ -1126,11 +1196,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     mucosaMaterial: portCanalMat,
     staticPositions: () => torsoStaticPos,
     staticNormals: () => torsoStaticNrm,
+    basePositions: () => torsoBasePos,
     regionVerts: (id) => regionsById.get(id)?.handle.regionVerts() ?? null,
     softTissue,
-    attachOutline: torsoOutline ? attachSkinnedOutline : undefined,
+    // Appendage outlines read the per-vertex aOutlineMask (thin where they lie on the skin).
+    attachOutline: torsoOutline ? (name, geo) => attachSkinnedOutline(name, geo, true) : undefined,
     allowAdult: allowAdultContent,
   });
+  // Appendages spend from the whole-body triangle budget first, and adaptive regions stay dense at their roots.
+  surfaceRegions.addTriangleReserve(() => skinAppendages?.cost().triangles ?? 0);
+  surfaceRegions.addRefineHint(() => skinAppendages?.refineHints() ?? []);
   const styleInfo = rigStyleInfo(profile);
   // Rest skin sites for the core presets, sampled from the torso like the anatomical anchors.
   const skinSites = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
@@ -1304,9 +1379,59 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   });
   skinContacts.rebuild();
 
+  // Detail sizing for attachments (T-2531): one live object shared through ctx.style.detail, updated in place when the
+  // preset or the distance LOD changes, so an add-on re-sizes its parts on its next update.
+  let detailPreset: AnatomyDetailPreset = initialDetail;
+  const detailSizing = detailSizingOf(initialDetail);
+  const reliefUniforms = skinMat.userData.perfusionUniforms as Partial<SurfaceChannelUniforms> | undefined;
+  /** Distance LOD with hysteresis: far beyond LOD_FAR_ENTER_M, near again under LOD_FAR_LEAVE_M. */
+  let lodFar = false;
+  let lodSwitchedAt = -Infinity;
+  let viewDistanceM = 0;
+  const applyDetailSizing = () => {
+    const idx = ANATOMY_DETAIL_LEVELS.indexOf(detailPreset.level);
+    const lower = ANATOMY_DETAIL_PRESETS[ANATOMY_DETAIL_LEVELS[Math.max(0, idx - 1)]!].appendageSegments;
+    const own = detailPreset.appendageSegments;
+    detailSizing.appendageSegments.rings = lodFar ? Math.min(own.rings, lower.rings) : own.rings;
+    detailSizing.appendageSegments.radial = lodFar ? Math.min(own.radial, lower.radial) : own.radial;
+    detailSizing.reliefSlots = detailPreset.reliefSlots;
+    detailSizing.level = detailPreset.level;
+    if (reliefUniforms?.uReliefSlots) reliefUniforms.uReliefSlots.value = detailPreset.reliefSlots;
+    if (reliefUniforms?.uReliefAA) reliefUniforms.uReliefAA.value = detailPreset.reliefAA ? 1 : 0;
+    surfaceRegions?.setLodBias(lodFar ? -1 : 0);
+  };
+  applyDetailSizing();
+  let warnedAppendageBudget = false;
+  const syncAppendageCosts = (immediate = false) => {
+    if (!surfaceRegions || !skinAppendages) return;
+    const cost = skinAppendages.cost();
+    if (!warnedAppendageBudget && cost.triangles > detailPreset.anatomyTriangleBudget) {
+      warnedAppendageBudget = true;
+      console.warn(
+        `Anatomy Detail: skin appendages alone exceed the whole-body triangle budget (${cost.triangles} > ${detailPreset.anatomyTriangleBudget}).`,
+      );
+    }
+    const stats = surfaceRegions.stats();
+    if (cost.triangles === stats.reservedTriangles && cost.vertices === stats.reservedMorphVertices) return;
+    // A lazy appendage bind may have rebuilt the torso before later appendages existed. Mount reconciliation is hard;
+    // visibility or readiness changes at runtime are soft so they share the 400 ms rebuild throttle.
+    surfaceRegions.invalidate(!immediate);
+    if (immediate) surfaceRegions.flush();
+  };
+  const updateDistanceLod = () => {
+    const far = lodFar ? viewDistanceM > LOD_FAR_LEAVE_M : viewDistanceM > LOD_FAR_ENTER_M;
+    if (far === lodFar || nowMs() - lodSwitchedAt < MIN_DETAIL_REBUILD_MS) return;
+    lodFar = far;
+    lodSwitchedAt = nowMs();
+    applyDetailSizing();
+  };
   const offAnatomyDetail = subscribeAnatomyDetail((preset) => {
+    detailPreset = preset;
+    applyDetailSizing();
     surfaceRegions?.setMaxSubdivision(preset.regionSubdivision);
     surfaceRegions?.setTriangleBudget(preset.regionTriangleBudget);
+    surfaceRegions?.setTotalTriangleBudget(preset.anatomyTriangleBudget);
+    surfaceRegions?.setMorphBudget({ maxTargets: preset.maxMorphCorrectives, maxBytes: preset.morphMemoryBytes });
     portSystem?.setTessellation(preset.canalRings, preset.canalRadial);
     softTissue?.setDetail(preset);
     skinContacts?.setMaxContacts(preset.maxSkinContacts);
@@ -1467,7 +1592,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
               skinMat.userData.perfusionUniforms,
             ),
           ),
-        style: { ...styleInfo },
+        style: { ...styleInfo, detail: detailSizing },
         orificeUtils: {
           createParametricOrificeProp: () => createParametricOrificeProp(THREE, { allowAdult: allowAdultContent }),
           evaluateOrificeActionWave,
@@ -1482,7 +1607,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       // Never fail rig creation because of an external attachment hook.
     }
   }
-  // Rebuild once for every region and port the attachments registered.
+  // Include every appendage in the final reserve and morph-memory plan, then rebuild all attachment regions and ports.
+  syncAppendageCosts(true);
   surfaceRegions.flush();
 
   // Hands on ports (T-2519): self hands via arm IK + finger bones, examiner hands as light meshes on the hips.
@@ -1878,7 +2004,26 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const _wTmpC = new THREE.Vector3();
   const _wTmpD = new THREE.Vector3();
   const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  const frameStats: Rig3DAnatomyFrameStats = { softTissueMs: 0, skinContactsMs: 0, portsMs: 0 };
+  const frameStats: Rig3DAnatomyFrameStats = {
+    softTissueMs: 0,
+    skinContactsMs: 0,
+    portsMs: 0,
+    anatomyTriangles: 0,
+    drawCalls: 0,
+    morphTargets: 0,
+    morphBytes: 0,
+  };
+  /** Cost of the body systems right now (T-2531): hidden appendages and unmounted anatomy count nothing. */
+  const anatomyCost = () => {
+    const rs = surfaceRegions?.stats();
+    const ac = skinAppendages?.cost() ?? { triangles: 0, morphVertices: 0 };
+    const targets = (torsoGeo.morphAttributes.position as THREE.BufferAttribute[] | undefined)?.length ?? 0;
+    return {
+      anatomyTriangles: Math.max(0, rs?.addedTriangles ?? 0) + ac.triangles,
+      morphTargets: targets,
+      morphBytes: (rs?.morphBytes ?? 0) + morphTextureBytes(ac.morphVertices, targets, false),
+    };
+  };
   const prevHipWorld = restWorldPositions[0]!.clone();
   const hipsVelocity = new THREE.Vector3();
   const propAxisWorld = new THREE.Vector3(0, 0, 1);
@@ -2015,6 +2160,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       perfUniforms.uPulseMod.value = telemetry.circulatory.pulseWave;
     }
 
+    // Distance LOD first, so its rebuild and any appendage re-sizing land in this frame's single flush.
+    updateDistanceLod();
+    syncAppendageCosts();
     // Surface regions: apply pending rebuilds (new regions, Anatomy Detail changes), then drive pose correctives.
     if (surfaceRegions) {
       if (surfaceRegions.dirty) surfaceRegions.flush();
@@ -2290,7 +2438,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const _visHeadFwd = new THREE.Vector3();
   const _visToCam = new THREE.Vector3();
 
+  const _lodChest = new THREE.Vector3();
+  const _lodCam = new THREE.Vector3();
   const updateVisibility = (camera?: THREE.Camera) => {
+    if (camera) {
+      // Distance LOD reads the camera's distance to the chest (applied at the start of the next update).
+      torsoMesh.updateWorldMatrix(true, false);
+      _lodChest.copy(anatomicalAnchors.chestL).add(anatomicalAnchors.chestR).multiplyScalar(0.5).applyMatrix4(torsoMesh.matrixWorld);
+      viewDistanceM = camera.getWorldPosition(_lodCam).distanceTo(_lodChest);
+    }
     if (!camera || !headMesh.visible) {
       lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = true;
       oralRig.group.visible = lastOralVisible;
@@ -2394,7 +2550,25 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     setTintChannel: (id: string, colorHex: string | null, strength: number) => surfaceChannels.setTint(id, colorHex, strength),
     getSurfaceChannel: (id: string) => ({ detail: surfaceChannels.detailValue(id), tint: surfaceChannels.tintValue(id) }),
     resolveSkinSite,
-    getAnatomyFrameStats: () => ({ ...frameStats }),
+    getAnatomyFrameStats: () => ({ ...frameStats, ...anatomyCost() }),
+    setDetailFocus: (point, radiusMm = 20) => {
+      if (!surfaceRegions) return null;
+      if (!point) return surfaceRegions.setFocus(null);
+      // The focus point is on the posed skin; bind space is close enough to pick the region under it.
+      torsoMesh.updateWorldMatrix(true, false);
+      return surfaceRegions.setFocus(torsoMesh.worldToLocal(point.clone()), radiusMm);
+    },
+    setDetailViewDistance: (metres) => {
+      viewDistanceM = Number.isFinite(metres) ? Math.max(0, metres) : 0;
+    },
+    getDetailState: () => ({
+      level: detailPreset.level,
+      far: lodFar,
+      focusedRegion: surfaceRegions?.focusedRegion ?? null,
+      appendageSegments: { ...detailSizing.appendageSegments },
+      rebuilds: surfaceRegions?.stats().rebuilds ?? 0,
+      droppedCorrectives: surfaceRegions?.stats().droppedCorrectives ?? [],
+    }),
     getSurfaceCorrectives: () => {
       const ids = surfaceRegions?.correctiveIds() ?? [];
       const infl = torsoMesh.morphTargetInfluences ?? [];

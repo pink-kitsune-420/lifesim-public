@@ -15,6 +15,7 @@ import {
   buildProceduralAnimeRig,
   computePoseSignals,
   createAnatomyDetailGovernor,
+  createTorsoSurfaceRegions,
   getActiveAnatomyDetail,
   isAnatomyDetailSetting,
   refineTorsoRegion,
@@ -529,7 +530,9 @@ describe('region relax (T-2525)', () => {
     const prominence = (relax: number) =>
       withRegionHook(
         adultPalette(),
-        [{ id: 'test.relax', anchor: 'chestL', radiusMm: { u: 30, v: 30, depth: 22 }, refineLevels: 2, relax }],
+        // Uniform refinement in both runs, so the ring average below samples the same vertex layout (T-2531 made
+        // relax regions adaptive by default, which would leave the relaxed quadric coarse and sample it sparsely).
+        [{ id: 'test.relax', anchor: 'chestL', radiusMm: { u: 30, v: 30, depth: 22 }, refineLevels: 2, relax, refine: 'uniform' }],
         (ctx, rig) => {
           const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
           const h = rig.registerSurfaceRegion!({ id: 'test.relax.probe', anchor: 'chestL', radiusMm: { u: 22, v: 22, depth: 22 }, refineLevels: 0 })!;
@@ -565,5 +568,230 @@ describe('region relax (T-2525)', () => {
     expect(after.bump).toBeLessThan(before.bump * 0.4);
     // The surrounding chest keeps its shape.
     expect(Math.abs(after.ringW - before.ringW)).toBeLessThan(1.5);
+  });
+});
+
+describe('relax on creased and folded skin (T-2531)', () => {
+  // A flat 100 mm sheet whose skin a test damages near the centre, then relaxes with one region.
+  const relaxedSheet = (damage: (pos: THREE.BufferAttribute, nrm: THREE.BufferAttribute, at: (x: number, y: number) => number) => void) => {
+    const geo = new THREE.PlaneGeometry(0.1, 0.1, 10, 10);
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const nrm = geo.getAttribute('normal') as THREE.BufferAttribute;
+    const at = (x: number, y: number) => {
+      for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i) - x) < 1e-6 && Math.abs(pos.getY(i) - y) < 1e-6) return i;
+      throw new Error('no vertex');
+    };
+    damage(pos, nrm, at);
+    const regions = createTorsoSurfaceRegions({
+      geometry: geo,
+      resolveAnchor: () => null,
+      maxSubdivision: 3,
+      triangleBudget: 1e5,
+      totalTriangleBudget: 1e5,
+    });
+    regions.register({
+      id: 'test.relax.sheet',
+      anchor: new THREE.Vector3(),
+      normal: new THREE.Vector3(0, 0, 1),
+      radiusMm: { u: 45, v: 45, depth: 20 },
+      refineLevels: 0,
+      relax: 1,
+    });
+    regions.flush();
+    return { geo, regions };
+  };
+
+  it('relaxes a crease vertex that faces away from the region', () => {
+    let pit = -1;
+    const { geo, regions } = relaxedSheet((pos, nrm, at) => {
+      // The inner wall of a crease: 4 mm deep, its normal turned away from the region.
+      pit = at(0.01, 0);
+      pos.setZ(pit, -0.004);
+      nrm.setXYZ(pit, 0, 0, -1);
+    });
+    try {
+      const pos = geo.getAttribute('position');
+      let z = Infinity;
+      for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i) - 0.01) < 1e-6 && Math.abs(pos.getY(i)) < 1e-6) z = pos.getZ(i);
+      expect(Math.abs(z)).toBeLessThan(0.0005);
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  });
+
+  it('unfolds skin folded over itself before flattening it', () => {
+    const { geo, regions } = relaxedSheet((pos, _nrm, at) => {
+      // Drag one vertex 15 mm across its neighbour (10 mm grid): the triangles around it invert.
+      const i = at(0, 0);
+      pos.setX(i, 0.015);
+      pos.setZ(i, -0.002);
+    });
+    try {
+      const pos = geo.getAttribute('position');
+      const index = geo.index!.array;
+      let inverted = 0;
+      for (let t = 0; t < index.length; t += 3) {
+        const [a, b, c] = [index[t]!, index[t + 1]!, index[t + 2]!];
+        const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
+        const cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+        if (Math.hypot(cx, cy) > 0.03) continue;
+        const area = (pos.getX(b) - pos.getX(a)) * (pos.getY(c) - pos.getY(a)) - (pos.getY(b) - pos.getY(a)) * (pos.getX(c) - pos.getX(a));
+        if (area <= 0) inverted++;
+      }
+      expect(inverted).toBe(0);
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  });
+});
+
+describe('relax spreads out a modelled knob instead of crushing it (T-2531)', () => {
+  // A 3 mm grid with an 8 mm knob pinched at its base: the base ring is pulled in under the top (an undercut).
+  // The walls face sideways, so the facing test alone never untangles them; flattened in place they would crumple
+  // into slivers and folded triangles whose normals point every way (the ink outline then sprays out sideways).
+  const relaxKnob = (normals?: (pos: THREE.BufferAttribute, nrm: THREE.BufferAttribute) => void) => {
+    const geo = new THREE.PlaneGeometry(0.12, 0.12, 40, 40);
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) * 1000;
+      const y = pos.getY(i) * 1000;
+      const r = Math.hypot(x, y);
+      if (r < 4.5) pos.setZ(i, 0.008);
+      else if (r < 7) {
+        pos.setX(i, (x * 3.6) / r / 1000);
+        pos.setY(i, (y * 3.6) / r / 1000);
+      }
+    }
+    geo.computeVertexNormals();
+    // The knob's rim and pinched base are its walls: their normals point sideways, as on a modelled knob.
+    const nrm = geo.getAttribute('normal') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getY(i));
+      if (r > 0.003 && r < 0.0045) nrm.setXYZ(i, pos.getX(i) / r, pos.getY(i) / r, 0);
+    }
+    normals?.(pos, nrm);
+    const regions = createTorsoSurfaceRegions({
+      geometry: geo,
+      resolveAnchor: () => null,
+      maxSubdivision: 3,
+      triangleBudget: 1e5,
+      totalTriangleBudget: 1e5,
+    });
+    regions.register({
+      id: 'test.relax.knob',
+      anchor: new THREE.Vector3(0, 0, 0),
+      normal: new THREE.Vector3(0, 0, 1),
+      radiusMm: { u: 30, v: 30, depth: 22 },
+      refineLevels: 0,
+      relax: 1,
+    });
+    regions.flush();
+    return { geo, regions };
+  };
+
+  it('flattens a knob whose walls and underside all face away', () => {
+    // Every vertex from 3 to 7.5 mm out faces down (a pinched underside): its neighbours face away too, so only the
+    // relax core takes it in. Left out, it would stand in the relaxed skin as a 1–2 mm sawtooth.
+    const { geo, regions } = relaxKnob((pos, nrm) => {
+      for (let i = 0; i < pos.count; i++) {
+        const r = Math.hypot(pos.getX(i), pos.getY(i));
+        if (r > 0.003 && r < 0.0075) nrm.setXYZ(i, 0, 0, -1);
+      }
+    });
+    try {
+      const p = geo.getAttribute('position');
+      let worst = 0;
+      for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getY(i)) < 0.012) worst = Math.max(worst, Math.abs(p.getZ(i)) * 1000);
+      expect(worst).toBeLessThan(0.5);
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  });
+
+  it('leaves no crushed or folded triangle and every normal facing out', () => {
+    const { geo, regions } = relaxKnob();
+    try {
+      const p = geo.getAttribute('position');
+      const n = geo.getAttribute('normal');
+      const index = geo.index!.array;
+      let worstQuality = 1;
+      for (let t = 0; t < index.length; t += 3) {
+        const [a, b, c] = [index[t]!, index[t + 1]!, index[t + 2]!];
+        const pa = new THREE.Vector3().fromBufferAttribute(p, a);
+        const pb = new THREE.Vector3().fromBufferAttribute(p, b);
+        const pc = new THREE.Vector3().fromBufferAttribute(p, c);
+        if (Math.hypot(pa.x, pa.y) > 0.012) continue;
+        const cross = new THREE.Vector3().subVectors(pb, pa).cross(new THREE.Vector3().subVectors(pc, pa));
+        const edges = pa.distanceToSquared(pb) + pb.distanceToSquared(pc) + pc.distanceToSquared(pa);
+        // Signed shape quality seen along the region normal: 1 equilateral, ≤ 0 folded.
+        worstQuality = Math.min(worstQuality, (2 * Math.sqrt(3) * cross.z) / edges);
+      }
+      let worstNormal = 1;
+      for (let i = 0; i < p.count; i++) if (Math.hypot(p.getX(i), p.getY(i)) < 0.012) worstNormal = Math.min(worstNormal, n.getZ(i));
+      expect(worstQuality).toBeGreaterThan(0.06);
+      expect(worstNormal).toBeGreaterThan(0.9);
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  });
+});
+
+describe('relax keeps the skin curvature around a removed feature (T-2531)', () => {
+  // A 4 mm modelled dome (σ 5 mm) on curved skin: relax should remove the dome and continue the surrounding curve
+  // through the centre, not leave a raised flat cap with a shoulder at the rim.
+  const residualMm = (shape: (rMm: number) => number, domeAtMm = 0) => {
+    const geo = new THREE.PlaneGeometry(0.12, 0.12, 40, 40);
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const dome = (x: number, y: number) => 4 * Math.exp(-((x - domeAtMm) ** 2 + y * y) / 50);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) * 1000;
+      const y = pos.getY(i) * 1000;
+      pos.setZ(i, (shape(Math.hypot(x, y)) + dome(x, y)) / 1000);
+    }
+    geo.computeVertexNormals();
+    const regions = createTorsoSurfaceRegions({
+      geometry: geo,
+      resolveAnchor: () => null,
+      maxSubdivision: 3,
+      triangleBudget: 1e5,
+      totalTriangleBudget: 1e5,
+    });
+    try {
+      regions.register({
+        id: 'test.relax.curve',
+        anchor: new THREE.Vector3(0, 0, shape(0) / 1000),
+        normal: new THREE.Vector3(0, 0, 1),
+        radiusMm: { u: 30, v: 30, depth: 22 },
+        refineLevels: 0,
+        relax: 1,
+      });
+      regions.flush();
+      const p = geo.getAttribute('position');
+      let worst = 0;
+      for (let i = 0; i < p.count; i++) {
+        const r = Math.hypot(p.getX(i), p.getY(i)) * 1000;
+        if (r <= 18) worst = Math.max(worst, Math.abs(p.getZ(i) * 1000 - shape(r)));
+      }
+      return worst;
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  };
+
+  it('on flat skin', () => {
+    expect(residualMm(() => 0)).toBeLessThan(0.35);
+  });
+
+  it('on a curved surface (60 mm sphere)', () => {
+    expect(residualMm((r) => -(r * r) / 120)).toBeLessThan(0.35);
+  });
+
+  it('when the feature is off the centre, halfway to the rim', () => {
+    expect(residualMm(() => 0, 15)).toBeLessThan(0.6);
   });
 });

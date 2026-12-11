@@ -1,4 +1,5 @@
 import type { ArtStyleRender } from '@lifesim/images';
+import type { Rig3DDetailSizing } from './anatomy-detail';
 
 export type StyleThemeId = 'editorial-realism' | 'painterly-cozy' | 'semi-realistic-illustrated' | 'semi-realistic-anime' | 'soft-anime-cel';
 
@@ -261,6 +262,11 @@ export interface Rig3DStyleInfo {
    * about 0.45 for soft anime cel. Forms stay the same; only fine relief and micro-contrast scale.
    */
   detailScale: number;
+  /**
+   * Anatomy Detail sizing (T-2531): appendage tessellation, relief slots and level. Live on an attachment's context:
+   * the rig updates it in place on preset and distance-LOD changes. Absent from older Bases.
+   */
+  detail?: Rig3DDetailSizing;
 }
 
 const DETAIL_SCALE: Record<StyleThemeId, number> = {

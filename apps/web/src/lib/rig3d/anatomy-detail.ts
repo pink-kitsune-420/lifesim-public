@@ -33,13 +33,51 @@ export interface AnatomyDetailPreset {
   interiorDetail: 'flat' | 'rugae' | 'vasculature' | 'subsurface';
   /** Concurrent skin contacts (press/grab/pull); 0 turns them off. */
   maxSkinContacts: number;
+  // Whole-body budgets (T-2531). Every anatomy feature must fit inside these; tests enforce them per preset.
+  /** Extra triangles for the whole body: region refinement + skin appendages + port openings and canals. */
+  anatomyTriangleBudget: number;
+  /** Tessellation a skin appendage should use (rings along it × radial samples around it). */
+  appendageSegments: Readonly<{ rings: number; radial: number }>;
+  /** Pose/physiology morph correctives per body; extra ones are dropped by priority, then registration order. */
+  maxMorphCorrectives: number;
+  /** GPU morph texture memory (torso + appendages), bytes. */
+  morphMemoryBytes: number;
+  /** Shader micro-relief slots the skin samples (1 = slot A only). */
+  reliefSlots: 1 | 2;
+  /** Two-tap antialiased micro-relief. */
+  reliefAA: boolean;
+  /** Reserved for skin marks (T-2540): atlas edge in pixels. */
+  skinMarksAtlasPx: number;
+  /** Reserved for body hair (T-2541). */
+  bodyHairTier: BodyHairTier;
+}
+
+export type BodyHairTier = 'tint' | 'shells3' | 'cards-near' | 'cards+shells';
+
+const MIB = 1024 * 1024;
+
+/** What an attachment sizes its parts from (`ctx.style.detail`). Live: updated in place on preset or distance LOD changes. */
+export interface Rig3DDetailSizing {
+  appendageSegments: { rings: number; radial: number };
+  reliefSlots: 1 | 2;
+  level: AnatomyDetailLevel;
+}
+
+export function detailSizingOf(preset: AnatomyDetailPreset): Rig3DDetailSizing {
+  return { appendageSegments: { ...preset.appendageSegments }, reliefSlots: preset.reliefSlots, level: preset.level };
+}
+
+/** Morph texture bytes: one RGBA float texel per vertex, target and attribute (positions, plus normals when present). */
+export function morphTextureBytes(vertices: number, targets: number, withNormals: boolean): number {
+  return vertices * targets * 4 * 4 * (withNormals ? 2 : 1);
 }
 
 export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonly<AnatomyDetailPreset>>> = {
   low: {
     level: 'low',
     regionSubdivision: 2,
-    regionTriangleBudget: 450,
+    // One refinement level of a small region (an areola, about 550 triangles) fits; large regions stay coarse.
+    regionTriangleBudget: 600,
     adaptiveNearCamera: false,
     softTissueHz: 30,
     softTissueBodies: 'breasts-glutes',
@@ -48,6 +86,14 @@ export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonl
     canalRadial: 16,
     interiorDetail: 'flat',
     maxSkinContacts: 0,
+    anatomyTriangleBudget: 3000,
+    appendageSegments: { rings: 6, radial: 12 },
+    maxMorphCorrectives: 12,
+    morphMemoryBytes: 8 * MIB,
+    reliefSlots: 1,
+    reliefAA: false,
+    skinMarksAtlasPx: 512,
+    bodyHairTier: 'tint',
   },
   medium: {
     level: 'medium',
@@ -61,6 +107,14 @@ export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonl
     canalRadial: 24,
     interiorDetail: 'rugae',
     maxSkinContacts: 2,
+    anatomyTriangleBudget: 8000,
+    appendageSegments: { rings: 9, radial: 20 },
+    maxMorphCorrectives: 24,
+    morphMemoryBytes: 16 * MIB,
+    reliefSlots: 2,
+    reliefAA: false,
+    skinMarksAtlasPx: 1024,
+    bodyHairTier: 'shells3',
   },
   high: {
     level: 'high',
@@ -74,6 +128,14 @@ export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonl
     canalRadial: 32,
     interiorDetail: 'vasculature',
     maxSkinContacts: 6,
+    anatomyTriangleBudget: 20000,
+    appendageSegments: { rings: 12, radial: 28 },
+    maxMorphCorrectives: 40,
+    morphMemoryBytes: 32 * MIB,
+    reliefSlots: 2,
+    reliefAA: false,
+    skinMarksAtlasPx: 2048,
+    bodyHairTier: 'cards-near',
   },
   ultra: {
     level: 'ultra',
@@ -87,6 +149,14 @@ export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonl
     canalRadial: 48,
     interiorDetail: 'subsurface',
     maxSkinContacts: 10,
+    anatomyTriangleBudget: 45000,
+    appendageSegments: { rings: 16, radial: 36 },
+    maxMorphCorrectives: 64,
+    morphMemoryBytes: 64 * MIB,
+    reliefSlots: 2,
+    reliefAA: true,
+    skinMarksAtlasPx: 2048,
+    bodyHairTier: 'cards+shells',
   },
 };
 
@@ -210,28 +280,60 @@ export function subscribeAnatomyDetail(fn: (preset: AnatomyDetailPreset) => void
   };
 }
 
-/** Frame-time governor for `auto`: steps down one level after `holdSeconds` of smoothed frame time above the budget. */
-export function createAnatomyDetailGovernor(opts: { budgetMs?: number; holdSeconds?: number } = {}) {
-  const budget = (opts.budgetMs ?? 20) / 1000;
-  const hold = opts.holdSeconds ?? 3;
-  let ema = 1 / 60;
-  let over = 0;
+export type AnatomyGovernorStep = 'down' | 'up' | null;
+
+/**
+ * Frame-time governor for `auto` (T-2531): the median frame time over a sliding `windowSeconds` window decides. It
+ * steps down when the median exceeds `budgetMs` (once the window has filled), and back up only after `upHoldSeconds`
+ * during which the median stays under `upMs`. After a step the window starts over, so one spike never steps twice.
+ */
+export function createAnatomyDetailGovernor(
+  opts: { budgetMs?: number; upMs?: number; windowSeconds?: number; upHoldSeconds?: number; holdSeconds?: number } = {},
+) {
+  const downAt = (opts.budgetMs ?? 20) / 1000;
+  const upAt = (opts.upMs ?? 12) / 1000;
+  const windowS = opts.windowSeconds ?? opts.holdSeconds ?? 2;
+  const upHold = opts.upHoldSeconds ?? 10;
+  const dts: number[] = [];
+  let windowSum = 0;
+  let sinceEval = 0;
+  let calm = 0;
+  let lastMedian = 0;
+  const clear = () => {
+    dts.length = 0;
+    windowSum = 0;
+    sinceEval = 0;
+    calm = 0;
+  };
   return {
-    /** Feed one frame's dt; returns true when this frame should trigger a step down. */
-    sample(dtSeconds: number): boolean {
-      if (!(dtSeconds > 0) || dtSeconds > 0.5) return false; // ignore pauses and tab switches
-      ema += (dtSeconds - ema) * 0.1;
-      over = ema > budget ? over + dtSeconds : 0;
-      if (over >= hold) {
-        over = 0;
-        ema = 1 / 60;
-        return true;
+    /** Feed one frame's dt; returns the step this frame triggers, if any. */
+    sample(dtSeconds: number): AnatomyGovernorStep {
+      if (!(dtSeconds > 0) || dtSeconds > 0.5) return null; // ignore pauses and tab switches
+      dts.push(dtSeconds);
+      windowSum += dtSeconds;
+      calm += dtSeconds;
+      while (dts.length > 1 && windowSum - dts[0]! >= windowS) windowSum -= dts.shift()!;
+      sinceEval += dtSeconds;
+      if (windowSum < windowS * 0.999 || sinceEval < 0.25) return null;
+      sinceEval = 0;
+      const sorted = dts.slice().sort((a, b) => a - b);
+      lastMedian = sorted[sorted.length >> 1]!;
+      if (lastMedian > downAt) {
+        clear();
+        return 'down';
       }
-      return false;
+      if (lastMedian >= upAt) calm = 0;
+      if (calm >= upHold) {
+        clear();
+        return 'up';
+      }
+      return null;
     },
+    /** Median frame time (s) at the last evaluation. */
+    median: () => lastMedian,
     reset(): void {
-      ema = 1 / 60;
-      over = 0;
+      clear();
+      lastMedian = 0;
     },
   };
 }
@@ -241,7 +343,7 @@ let lastSampleAt = -1;
 
 /**
  * Report a rendered frame. Only acts in `auto`, and at most once per distinct timestamp so several rigs on one page
- * don't count the same frame twice. Returns true when the level stepped down.
+ * don't count the same frame twice. Returns true when the level changed (down, or back up after a calm spell).
  */
 export function reportAnatomyFrameTime(dtSeconds: number, nowSeconds?: number): boolean {
   if (activeSetting !== 'auto') return false;
@@ -249,12 +351,22 @@ export function reportAnatomyFrameTime(dtSeconds: number, nowSeconds?: number): 
     if (nowSeconds === lastSampleAt) return false;
     lastSampleAt = nowSeconds;
   }
-  if (!governor.sample(dtSeconds)) return false;
-  const before = getActiveAnatomyDetail().level;
-  if (before === 'low') return false;
-  autoStepDown++;
+  const step = governor.sample(dtSeconds);
+  if (!step) return false;
+  if (step === 'down') {
+    if (getActiveAnatomyDetail().level === 'low') return false;
+    autoStepDown++;
+  } else {
+    if (autoStepDown <= 0) return false;
+    autoStepDown--;
+  }
   notify();
   return true;
+}
+
+/** How many levels `auto` currently sits below the device's level. */
+export function getAnatomyAutoStepDown(): number {
+  return autoStepDown;
 }
 
 /** Test helper: back to the defaults with no listeners. */

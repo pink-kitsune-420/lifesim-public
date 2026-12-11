@@ -19,7 +19,13 @@ import {
   type Rig3DPortTissue,
 } from './contact-solver';
 import type { Rig3DOrificeSocket } from './orifice-system';
-import { surfaceFrame, type Rig3DTorsoEditRegion, type Rig3DTorsoMeshEdit, type TorsoSurfaceRegionSystem } from './surface-regions';
+import {
+  surfaceFrame,
+  type Rig3DRefineHint,
+  type Rig3DTorsoEditRegion,
+  type Rig3DTorsoMeshEdit,
+  type TorsoSurfaceRegionSystem,
+} from './surface-regions';
 
 const MM = 0.001;
 
@@ -1194,6 +1200,23 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
   const ports = new Map<string, PortEntry>();
   let offStage: (() => void) | null = null;
 
+  // Adaptive regions (T-2531) keep the skin dense around every opening, so the rim cut has vertices to work with.
+  const offHints = regions.addRefineHint((regionId, f) => {
+    const out: Rig3DRefineHint[] = [];
+    for (const e of ports.values()) {
+      if (e.spec.regionId !== regionId || e.status === 'disposed') continue;
+      const r = Math.max(e.spec.rim.restWidthMm, e.spec.rim.restHeightMm) / 2;
+      out.push({
+        point: f.origin
+          .clone()
+          .addScaledVector(f.u, (e.spec.offsetMm?.u ?? 0) * MM)
+          .addScaledVector(f.v, (e.spec.offsetMm?.v ?? 0) * MM),
+        radiusMm: r * 1.5 + 4,
+      });
+    }
+    return out;
+  });
+
   const ensureStage = () => {
     if (offStage) return;
     offStage = regions.addStage({
@@ -1506,6 +1529,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       for (const id of [...ports.keys()]) system.unregister(id);
       offStage?.();
       offStage = null;
+      offHints();
       offRebuild();
     },
   };

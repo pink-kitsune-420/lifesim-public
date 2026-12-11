@@ -9,6 +9,7 @@
     buildProceduralAnimeRig,
     clampPitchDeg,
     clampZoom,
+    detailFocusPoint,
     metresPerPixel,
     nearPlaneFor,
     pickFocusPoint,
@@ -36,6 +37,8 @@
     type Rig3DInspectionSettings,
     type RenderPassMode,
     type Rig3DCameraPreset,
+    type Rig3DAnatomyFrameStats,
+    type Rig3DDetailState,
     type Rig3DInstance,
     type RigDebugOverlayOptions,
     type RigPlaybackOptions,
@@ -61,6 +64,7 @@
     expressionOverride = undefined,
     onTelemetry = undefined,
     onFrameStep = undefined,
+    onAnatomyStats = undefined,
     initialYawDeg = -28,
     initialPitchDeg = 4,
     initialZoom = 1,
@@ -83,6 +87,8 @@
     expressionOverride?: string;
     onTelemetry?: (t: AnatomyTelemetry) => void;
     onFrameStep?: (dtSeconds: number, rig: Rig3DInstance) => void;
+    /** Anatomy cost readout (T-2531), about twice a second: rig stats with the renderer's draw calls filled in. */
+    onAnatomyStats?: (stats: Rig3DAnatomyFrameStats, detail: Rig3DDetailState | null) => void;
     initialYawDeg?: number;
     initialPitchDeg?: number;
     initialZoom?: number;
@@ -172,6 +178,8 @@
   let startMs = 0;
   let prevMs = 0;
   let lastTelemetryMs = 0;
+  let lastDetailFocusMs = 0;
+  let lastAnatomyStatsMs = 0;
   let disposed = false;
 
   const is2DActive = $derived(rendererKind === '2d' || webglFailed);
@@ -341,6 +349,12 @@
     if (!interiorActive) {
       const target = positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId, { panX, focus: focusPoint });
       lastCamDist = Math.max(0.01, camera.position.distanceTo(target));
+      // Focus boost (T-2531): the double-click focus, or the orbit target when zoomed in close. The rig keeps
+      // hysteresis and throttles rebuilds; checking five times a second is plenty.
+      if (nowMs - lastDetailFocusMs > 200) {
+        lastDetailFocusMs = nowMs;
+        rig.setDetailFocus?.(detailFocusPoint(focusPoint, target, lastCamDist), 20);
+      }
     }
     rig.updateVisibility?.(camera);
 
@@ -412,6 +426,10 @@
     }
 
     renderer.render(scene, camera);
+    if (onAnatomyStats && rig.getAnatomyFrameStats && nowMs - lastAnatomyStatsMs > 500) {
+      lastAnatomyStatsMs = nowMs;
+      onAnatomyStats({ ...rig.getAnatomyFrameStats(), drawCalls: renderer.info.render.calls }, rig.getDetailState?.() ?? null);
+    }
 
     if (tempMat) tempMat.dispose();
     scene.overrideMaterial = prevOverride;

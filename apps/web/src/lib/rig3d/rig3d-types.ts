@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { MakeupConfig, SkeletonPose } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
+import type { AnatomyDetailLevel } from './anatomy-detail';
 import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
 import type { Rig3DOrificeDefinition, Rig3DOrificeInput, Rig3DOrificeMetrics } from './orifice-system';
 import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
@@ -27,6 +28,26 @@ export interface Rig3DAnatomyFrameStats {
   softTissueMs: number;
   skinContactsMs: number;
   portsMs: number;
+  /** Extra anatomy triangles now: region refinement + port openings and canals + shown skin appendages (T-2531). */
+  anatomyTriangles: number;
+  /** Renderer draw calls on the last frame; the rig cannot see the renderer, so the stage fills this in (0 here). */
+  drawCalls: number;
+  /** Morph targets on the torso (appendages share them). */
+  morphTargets: number;
+  /** Morph texture memory: torso positions + normals, plus appendage positions. */
+  morphBytes: number;
+}
+
+/** Anatomy Detail state of one rig (T-2531). */
+export interface Rig3DDetailState {
+  level: AnatomyDetailLevel;
+  /** Distance LOD stepped everything down a level. */
+  far: boolean;
+  /** Surface region refined one level deeper for the focus point. */
+  focusedRegion: string | null;
+  appendageSegments: { rings: number; radial: number };
+  rebuilds: number;
+  droppedCorrectives: string[];
 }
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
@@ -267,5 +288,13 @@ export interface Rig3DInstance {
   /** Resolve a named site ('belly', 'gluteL', 'chestR', 'pelvisPosterior', ...) plus a tangent offset (mm). */
   resolveSkinSite?: (site: string, offsetMm?: { u?: number; v?: number }) => Rig3DSkinSite | null;
   getAnatomyFrameStats?: () => Rig3DAnatomyFrameStats;
+  /**
+   * Focus boost (T-2531): refine the surface region under this world-space point one level above the preset, inside
+   * the triangle budget, with hysteresis and a 400 ms rebuild throttle. Null clears it. Returns the focused region id.
+   */
+  setDetailFocus?: (point: THREE.Vector3 | null, radiusMm?: number) => string | null;
+  /** Camera distance for the distance LOD when no camera reaches `updateVisibility`. */
+  setDetailViewDistance?: (metres: number) => void;
+  getDetailState?: () => Rig3DDetailState;
   dispose: () => void;
 }

@@ -71,3 +71,15 @@ export function pickFocusPoint(raycaster: THREE.Raycaster, root: THREE.Object3D)
   const hits = raycaster.intersectObjects(targets, false);
   return hits.length ? hits[0]!.point.clone() : null;
 }
+
+/** Closer than this (camera to orbit target, metres), the studio asks the rig for a focus boost at the target. */
+export const STUDIO_DETAIL_FOCUS_DIST_M = 0.6;
+
+/**
+ * Where the rig should refine one level deeper (T-2531): the double-click focus point when there is one, otherwise the
+ * orbit target once the camera is close; null when neither applies.
+ */
+export function detailFocusPoint(focus: THREE.Vector3 | null, target: THREE.Vector3, camDist: number): THREE.Vector3 | null {
+  if (focus) return focus;
+  return camDist < STUDIO_DETAIL_FOCUS_DIST_M ? target : null;
+}
