@@ -260,6 +260,10 @@ export interface Rig3DInstance {
   /** Release every contact, or only those from one source. */
   clearSkinContacts?: (source?: string) => void;
   getSkinContacts?: () => Rig3DSkinContactStatus[];
+  /** Animated surface channels (T-2527): see the attachment context's `setDetailChannel` / `setTintChannel`. */
+  setDetailChannel?: (id: string, value: number) => boolean;
+  setTintChannel?: (id: string, colorHex: string | null, strength: number) => boolean;
+  getSurfaceChannel?: (id: string) => { detail: number | null; tint: { color: string; strength: number } | null };
   /** Resolve a named site ('belly', 'gluteL', 'chestR', 'pelvisPosterior', ...) plus a tangent offset (mm). */
   resolveSkinSite?: (site: string, offsetMm?: { u?: number; v?: number }) => Rig3DSkinSite | null;
   getAnatomyFrameStats?: () => Rig3DAnatomyFrameStats;

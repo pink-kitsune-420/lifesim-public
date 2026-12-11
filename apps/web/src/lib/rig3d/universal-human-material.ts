@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
-import { resolveStudioLighting, type RigStyleProfile } from './style-profile';
+import { createSurfaceChannelUniforms, SURFACE_CHANNEL_COUNT, type SurfaceChannelUniforms } from './surface-channels';
+import { resolveStudioLighting, rigStyleInfo, type RigStyleProfile } from './style-profile';
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
@@ -11,11 +12,60 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * clamp(t, 0, 1);
 }
 
-export interface SkinPerfusionUniforms {
+export interface SkinPerfusionUniforms extends Partial<SurfaceChannelUniforms> {
   uFlushStrength: { value: number };
   uFlushColor: { value: THREE.Color };
   uPulseMod: { value: number };
 }
+
+/**
+ * Per-pixel skin micro-relief (T-2527). `p` is in pattern units; returns a height in about [-1, 1]. Patterns:
+ * 1 bumps (sparse papules), 2 radial folds around the region centre, 3 transverse ridges, 4 pores (dimples).
+ */
+const SKIN_DETAIL_GLSL = `
+float sdHash(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
+float sdCells(vec2 p, float density, float radius) {
+  vec2 c = floor(p);
+  float h = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = c + vec2(float(i), float(j));
+      if (sdHash(g) > density) continue;
+      vec2 o = vec2(sdHash(g + 7.13), sdHash(g + 3.71)) * 0.7 + 0.15;
+      float r = radius * (0.75 + 0.5 * sdHash(g + 1.37));
+      vec2 d = p - g - o;
+      h = max(h, exp(-dot(d, d) / (r * r)));
+    }
+  }
+  return h;
+}
+float skinDetailPattern(int pat, vec2 p) {
+  if (pat == 1) return sdCells(p, 0.42, 0.26);
+  if (pat == 2) {
+    float r = length(p);
+    float a = atan(p.y, p.x);
+    return sin(a * 22.0 + sin(r * 1.7) * 0.9 + sin(a * 5.0) * 0.6) * smoothstep(0.15, 1.0, r);
+  }
+  if (pat == 3) return sin(p.y * 6.2832 + sin(p.x * 1.3) * 0.8);
+  if (pat == 4) return -sdCells(p, 0.85, 0.13);
+  return 0.0;
+}
+// One relief slot: d = (u, v in pattern units, pattern + 8 × channel, amplitude mm). Codes that are not whole numbers
+// come from a triangle straddling two regions: skip them rather than draw a wrong pattern. Fades out where it would
+// alias (pattern cells smaller than a pixel or so).
+float regionRelief(vec4 d) {
+  vec2 fw = fwidth(d.xy); // before any branch: derivatives need uniform control flow
+  if (d.w < 0.001 || d.z < 0.5) return 0.0;
+  float code = floor(d.z + 0.5);
+  if (abs(d.z - code) > 0.02) return 0.0;
+  int pat = int(mod(code, 8.0));
+  int ch = int(code / 8.0);
+  float chv = 1.0;
+  for (int i = 1; i < SKIN_CHANNELS; i++) if (i == ch) chv = uDetailChannels[i];
+  float aa = 1.0 - smoothstep(0.3, 0.85, max(fw.x, fw.y));
+  return skinDetailPattern(pat, d.xy) * d.w * chv * aa;
+}
+`;
 
 function attachUniversalSkinShader(
   mat: THREE.MeshStandardMaterial,
@@ -33,6 +83,10 @@ function attachUniversalSkinShader(
   const painterly = profile.painterlyStrength;
   const rimStrength = clamp(render.rimLight * 0.24, 0.05, 0.34);
   mat.userData.perfusionUniforms = perfusionUniforms;
+  // Channels live on the shared perfusion object so every material made from it animates together.
+  if (!perfusionUniforms.uDetailChannels || !perfusionUniforms.uTintChannels) Object.assign(perfusionUniforms, createSurfaceChannelUniforms());
+  const channelUniforms = perfusionUniforms as SkinPerfusionUniforms & SurfaceChannelUniforms;
+  const detailScale = rigStyleInfo(profile).detailScale;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSubsurfaceColor = { value: subColor };
@@ -45,6 +99,9 @@ function attachUniversalSkinShader(
     shader.uniforms.uFlushStrength = perfusionUniforms.uFlushStrength;
     shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
     shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
+    shader.uniforms.uDetailChannels = channelUniforms.uDetailChannels;
+    shader.uniforms.uTintChannels = channelUniforms.uTintChannels;
+    shader.uniforms.uDetailScale = { value: detailScale };
 
     // Surface-region pigment (T-2518): rgb + (1 - coverage), so meshes without the attribute stay untinted.
     // Skin stretch (T-2520): x = signed edge stretch vs rest (−1 compressed .. 1 taut), y = contact/tension intensity.
@@ -58,14 +115,23 @@ function attachUniversalSkinShader(
         varying vec4 vRegionTint;
         attribute vec2 skinStretch;
         varying vec2 vSkinStretch;
-        varying vec3 vSkinRest;`,
+        varying vec3 vSkinRest;
+        attribute vec4 regionDetail;
+        varying vec4 vRegionDetail;
+        attribute vec4 regionDetail2;
+        varying vec4 vRegionDetail2;
+        attribute vec2 regionTintDyn;
+        varying vec2 vRegionTintDyn;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vRegionTint = regionTint;
         vSkinStretch = skinStretch;
-        vSkinRest = position;`,
+        vSkinRest = position;
+        vRegionDetail = regionDetail;
+        vRegionDetail2 = regionDetail2;
+        vRegionTintDyn = regionTintDyn;`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -74,6 +140,11 @@ function attachUniversalSkinShader(
         `#include <map_fragment>
         float regionTintW = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
         diffuseColor.rgb = mix(diffuseColor.rgb, vRegionTint.rgb, regionTintW);
+        // Animated tint channels (T-2527): flush, pigment darkening.
+        if (vRegionTintDyn.y > 0.001) {
+          vec4 tintCh = uTintChannels[clamp(int(vRegionTintDyn.x + 0.5), 0, ${SURFACE_CHANNEL_COUNT - 1})];
+          diffuseColor.rgb = mix(diffuseColor.rgb, tintCh.rgb, clamp(vRegionTintDyn.y * tintCh.w, 0.0, 1.0));
+        }
         float skinTaut = clamp(vSkinStretch.x, 0.0, 1.0);
         float skinBunch = clamp(-vSkinStretch.x, 0.0, 1.0);
         // Taut skin blanches: lighter and less saturated where it is stretched over the tissue below.
@@ -88,11 +159,39 @@ function attachUniversalSkinShader(
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        if (skinBunch > 0.01) {
-          // Fine wrinkles where skin bunches: a bind-space ridge pattern, bump-mapped through screen derivatives.
+        float wh = 0.0;
+        bool skinBump = skinBunch > 0.01;
+        if (skinBump) {
+          // Fine wrinkles where skin bunches: a bind-space ridge pattern.
           vec3 wp = vSkinRest * 1000.0;
           float wr = sin(wp.y * 0.92 + sin(wp.x * 0.37) * 1.7 + wp.z * 0.21) * 0.6 + sin(wp.x * 0.61 - wp.z * 0.53) * 0.4;
-          float wh = wr * skinBunch * 0.00028;
+          wh = wr * skinBunch * 0.00028;
+        }
+        // Region micro-relief (T-2527), two slots: pattern + 8 × channel, amplitude in mm.
+        float relief = regionRelief(vRegionDetail) + regionRelief(vRegionDetail2);
+        if (relief != 0.0) {
+          wh += relief * 0.001 * uDetailScale;
+          skinBump = true;
+        }
+        if (skinBump) {
+          // Fine wrinkles where skin bunches: a bind-space ridge pattern.
+          vec3 wp = vSkinRest * 1000.0;
+          float wr = sin(wp.y * 0.92 + sin(wp.x * 0.37) * 1.7 + wp.z * 0.21) * 0.6 + sin(wp.x * 0.61 - wp.z * 0.53) * 0.4;
+          wh = wr * skinBunch * 0.00028;
+        }
+        if (vRegionDetail.w > 0.001 && vRegionDetail.z > 0.5) {
+          // Region micro-relief (T-2527): pattern + 8 × channel, amplitude in mm, faded where it would alias.
+          float code = floor(vRegionDetail.z + 0.5);
+          int detailPat = int(mod(code, 8.0));
+          int detailCh = clamp(int(code / 8.0), 0, ${SURFACE_CHANNEL_COUNT - 1});
+          float chv = detailCh == 0 ? 1.0 : uDetailChannels[detailCh];
+          vec2 fw = fwidth(vRegionDetail.xy);
+          float aa = 1.0 - smoothstep(0.3, 0.85, max(fw.x, fw.y));
+          wh += skinDetailPattern(detailPat, vRegionDetail.xy) * vRegionDetail.w * 0.001 * chv * uDetailScale * aa;
+          skinBump = true;
+        }
+        if (skinBump) {
+          // Bump-mapped through screen derivatives.
           vec3 dpdx = dFdx(-vViewPosition);
           vec3 dpdy = dFdy(-vViewPosition);
           float dhx = dFdx(wh);
@@ -119,7 +218,15 @@ function attachUniversalSkinShader(
         uniform vec3 uFlushColor;
         uniform float uPulseMod;
         varying vec2 vSkinStretch;
-        varying vec3 vSkinRest;`,
+        varying vec3 vSkinRest;
+        varying vec4 vRegionDetail;
+        varying vec4 vRegionDetail2;
+        varying vec2 vRegionTintDyn;
+        uniform float uDetailChannels[${SURFACE_CHANNEL_COUNT}];
+        uniform vec4 uTintChannels[${SURFACE_CHANNEL_COUNT}];
+        uniform float uDetailScale;
+        #define SKIN_CHANNELS ${SURFACE_CHANNEL_COUNT}
+        ${SKIN_DETAIL_GLSL}`,
       )
       .replace(
         '#include <dithering_fragment>',
@@ -156,7 +263,7 @@ function attachUniversalSkinShader(
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v5-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-skin-v6-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(

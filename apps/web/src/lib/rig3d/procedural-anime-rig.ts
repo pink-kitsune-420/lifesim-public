@@ -74,6 +74,7 @@ import type {
 } from './rig3d-types';
 import { resolveStyleProfile, rigStyleInfo } from './style-profile';
 import { createSkinAppendageSystem, type SkinAppendageSystem } from './skin-appendages';
+import { createSurfaceChannels, type SurfaceChannelUniforms } from './surface-channels';
 import {
   applyLiveFaceExpressions,
   buildFittedGarmentGeometry,
@@ -378,6 +379,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   trackTex(skinTexPack.roughnessMap);
   trackTex(skinTexPack.bumpMap);
   const skinMat = trackMat(createUniversalSkinMaterial(skinTexPack.albedoMap, skinTexPack.roughnessMap, ramps, render, profile, skinTexPack.bumpMap));
+  // Animated detail/tint channels (T-2527), shared by the torso material and every material made from it.
+  const surfaceChannels = createSurfaceChannels(skinMat.userData.perfusionUniforms as SurfaceChannelUniforms);
 
   const pupilScale = 0.92 + clamp(pal.arousalDilate ?? 0.25, 0, 1) * 0.24;
   const eyePack = createPbrEyeMaterial(ramps, render, profile, pupilScale);
@@ -1025,6 +1028,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     resolveAnchor: (name) => surfaceAnchorFrames[name] ?? null,
     maxSubdivision: getActiveAnatomyDetail().regionSubdivision,
     triangleBudget: getActiveAnatomyDetail().regionTriangleBudget,
+    channels: surfaceChannels,
   });
   const onTorsoRebuilt = () => {
     if (!surfaceRegions) return;
@@ -1448,6 +1452,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         registerObjectProfile,
         registerSoftBody,
         registerSkinAppendage: (spec) => skinAppendages?.register(spec) ?? null,
+        setDetailChannel: (id, value) => surfaceChannels.setDetail(id, value),
+        setTintChannel: (id, colorHex, strength) => surfaceChannels.setTint(id, colorHex, strength),
+        getSkinContacts: () => skinContacts?.list() ?? [],
         createTorsoSkinMaterial: () =>
           trackMat(
             createUniversalSkinMaterial(
@@ -2383,6 +2390,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     removeSkinContact: (id) => skinContacts?.remove(id) ?? false,
     clearSkinContacts: (source) => skinContacts?.clear(source),
     getSkinContacts: () => skinContacts?.list() ?? [],
+    setDetailChannel: (id: string, value: number) => surfaceChannels.setDetail(id, value),
+    setTintChannel: (id: string, colorHex: string | null, strength: number) => surfaceChannels.setTint(id, colorHex, strength),
+    getSurfaceChannel: (id: string) => ({ detail: surfaceChannels.detailValue(id), tint: surfaceChannels.tintValue(id) }),
     resolveSkinSite,
     getAnatomyFrameStats: () => ({ ...frameStats }),
     getSurfaceCorrectives: () => {

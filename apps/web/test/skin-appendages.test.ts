@@ -194,6 +194,53 @@ describe('skin-welded appendages (T-2525)', () => {
     });
   });
 
+  it('rides torso morph correctives with the seam closed and the influences shared live', () => {
+    const id = 'test.appendage.morph';
+    let drive = 0;
+    let handle: Rig3DSkinAppendageHandle | null = null;
+    registerRig3DAttachmentHook({
+      id,
+      mount: (ctx) => {
+        const n = ctx.anchors.chestNormalL.clone().normalize();
+        ctx.registerSurfaceRegion?.({
+          id: 'test.morph.region',
+          anchor: 'chestL',
+          radiusMm: { u: 26, v: 26, depth: 20 },
+          refineLevels: 2,
+          // A 2 mm puff under the root that fades out by 20 mm.
+          correctives: [
+            { id: 'puff', delta: (_p, u, v) => n.clone().multiplyScalar(2 * Math.max(0, 1 - Math.hypot(u, v) / 20)), driver: () => drive },
+          ],
+        });
+        const { geo, rootRows } = tube(ctx.anchors.chestL, ctx.anchors.chestNormalL);
+        handle = ctx.registerSkinAppendage?.({ id: 'test.tube', geometry: geo, rootRows, blendMm: 8, regionId: 'test.morph.region' }) ?? null;
+      },
+    });
+    const rig = buildProceduralAnimeRig(adultPalette(), render);
+    try {
+      const h = handle as Rig3DSkinAppendageHandle | null;
+      expect(h?.status).toBe('ready');
+      markRoot(h!);
+      const torso = torsoOf(rig);
+      const mesh = h!.mesh!;
+      expect(mesh.geometry.morphAttributes.position?.length).toBe(torso.geometry.morphAttributes.position?.length);
+      rig.update(1 / 60, 0);
+      const tipRest = new THREE.Vector3();
+      mesh.getVertexPosition(0, tipRest);
+      drive = 1;
+      rig.update(1 / 60, 1 / 60);
+      expect(mesh.morphTargetInfluences).toBe(torso.morphTargetInfluences);
+      expect(Math.max(...torso.morphTargetInfluences!)).toBeGreaterThan(0.5);
+      expect(skinnedSeamMm(rig, h!)).toBeLessThan(0.5);
+      const tipUp = new THREE.Vector3();
+      mesh.getVertexPosition(0, tipUp);
+      expect(tipUp.distanceTo(tipRest) * 1000, 'the whole tube rides the puff').toBeGreaterThan(1);
+    } finally {
+      rig.dispose();
+      unregisterRig3DAttachmentHook(id);
+    }
+  });
+
   it('re-snaps the root after the attachment reshapes the mesh', () => {
     withAppendage({}, (_ctx, _rig, h) => {
       const pos = h!.mesh!.geometry.getAttribute('position') as THREE.BufferAttribute;

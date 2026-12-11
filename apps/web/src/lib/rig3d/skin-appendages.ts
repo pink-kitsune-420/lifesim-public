@@ -220,12 +220,13 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
 
   /** Weld row-0 vertices to their closest torso triangles (search via nearest candidate vertex and its fan). */
   const computeWeld = (e: Entry): Weld | null => {
+    // First: asking for the region's vertices may flush a pending torso rebuild, which changes positions and topology.
+    const candidates = e.spec.regionId ? opts.regionVerts(e.spec.regionId) : null;
     const index = adjacency();
     if (!index) return null;
     const I = index.array;
     const P = opts.staticPositions();
     const count = Math.min(P.length / 3, torsoGeo.getAttribute('position').count);
-    const candidates = e.spec.regionId ? opts.regionVerts(e.spec.regionId) : null;
     const pos = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     const tri = new Uint32Array(e.row0.length * 3);
     const bary = new Float32Array(e.row0.length * 3);
@@ -436,6 +437,42 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     }
   };
 
+  /**
+   * Carry the torso's GPU morph targets (pose and arousal correctives) onto the appendage: every vertex takes the
+   * delta of the skin at its welded root, so the appendage rides a corrective puff with the seam closed. Influences
+   * are read live from the torso mesh (see `shareMorphInfluences`), so no per-frame work is needed.
+   */
+  const transferMorphs = (e: Entry) => {
+    const g = e.mesh.geometry;
+    const src = torsoGeo.morphAttributes.position as THREE.BufferAttribute[] | undefined;
+    const n = g.getAttribute('position').count;
+    if (!src?.length || src[0]!.count !== e.torsoCount) {
+      if (g.morphAttributes.position) {
+        g.morphAttributes = {};
+        g.dispose();
+      }
+      return;
+    }
+    const tmp = [0, 0, 0];
+    g.morphAttributes = {
+      position: src.map((attr) => {
+        const out = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) {
+          const k = e.nearestRoot[i]!;
+          if (k < 0) continue;
+          interp(attr.array, 3, e.weld, k, tmp);
+          out[i * 3] = tmp[0]!;
+          out[i * 3 + 1] = tmp[1]!;
+          out[i * 3 + 2] = tmp[2]!;
+        }
+        return new THREE.BufferAttribute(out, 3);
+      }),
+    };
+    g.morphTargetsRelative = true;
+    // The renderer caches morph textures per geometry by target count only: drop it so new deltas upload.
+    g.dispose();
+  };
+
   /** Full bind: weld, nearest-root table, blended weights, soft-tissue paint, texture mapping. */
   const bind = (e: Entry) => {
     const srcPos = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -477,6 +514,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       e.rootDistMm[e.row0[k]!] = 0;
     }
     snapAndMap(e);
+    transferMorphs(e);
 
     // Weights: the skin's pre-spring weights at the weld, blending into the drive bone with distance from the root.
     const base = opts.softTissue?.baseSkinOf(torsoGeo) ?? {
@@ -542,6 +580,20 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     return worst;
   };
 
+  /** The appendage (and its outline) use the torso's live morph influences and dictionary. */
+  const shareMorphInfluences = (m: THREE.Mesh) => {
+    Object.defineProperty(m, 'morphTargetInfluences', {
+      configurable: true,
+      get: () => opts.torsoMesh.morphTargetInfluences,
+      set: () => {},
+    });
+    Object.defineProperty(m, 'morphTargetDictionary', {
+      configurable: true,
+      get: () => opts.torsoMesh.morphTargetDictionary,
+      set: () => {},
+    });
+  };
+
   const unregister = (e: Entry) => {
     if (entries.get(e.spec.id) === e) entries.delete(e.spec.id);
     if (e.status === 'disposed') return;
@@ -564,6 +616,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       mesh.userData.adultOnly = !!spec.adultOnly;
       opts.parent.add(mesh);
       mesh.bind(opts.skeleton, opts.torsoMesh.bindMatrix.clone());
+      shareMorphInfluences(mesh);
       const e = {
         spec,
         mesh,
@@ -600,6 +653,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         e.outline = opts.attachOutline(mesh.name, spec.geometry);
         if (e.outline) {
           e.outline.bind(opts.skeleton, opts.torsoMesh.bindMatrix.clone());
+          shareMorphInfluences(e.outline);
           e.outline.visible = mesh.visible;
         }
       }

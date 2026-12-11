@@ -337,6 +337,11 @@ export interface Rig3DSkinContactStatus {
   released: boolean;
   /** False when the point could not be placed on the skin this frame. */
   onSkin: boolean;
+  /** Contact centre in torso bind space as of the last update (null before the first update or when off the skin). */
+  modelPoint: THREE.Vector3 | null;
+  /** Indentation and drag (mm) as last applied, before the envelope. */
+  depthMm: number;
+  pullMm: number;
 }
 
 export interface SkinContactSystem {
@@ -373,6 +378,9 @@ interface ContactEntry {
   order: number;
   /** Nearest vertex last frame: world contacts start the skinning inversion there. */
   hint: number;
+  modelPoint: THREE.Vector3 | null;
+  depthMm: number;
+  pullMm: number;
 }
 
 const HASH_CELL = 0.016;
@@ -651,6 +659,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         onSkin: true,
         order: order++,
         hint: prev?.hint ?? -1,
+        modelPoint: prev?.modelPoint ?? null,
+        depthMm: prev?.depthMm ?? 0,
+        pullMm: prev?.pullMm ?? 0,
       });
       return true;
     },
@@ -679,6 +690,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         envelope: e.envelope,
         released: e.released,
         onSkin: e.onSkin,
+        modelPoint: e.modelPoint ? e.modelPoint.clone() : null,
+        depthMm: e.depthMm,
+        pullMm: e.pullMm,
       })),
     setMaxContacts(n) {
       maxContacts = Math.max(0, Math.floor(Number.isFinite(n) ? n : 0));
@@ -773,6 +787,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         }
         const rc = resolveSkinContactFrame(c, point, normal, pull);
         rc.envelope = clamp(e.envelope, 0, 1);
+        (e.modelPoint ??= new THREE.Vector3()).copy(rc.point);
+        e.depthMm = rc.depthM * 1000;
+        e.pullMm = rc.pullM.length() * 1000;
         const share = 0.4 * clamp(opts.softWeightAt?.(rc.point) ?? 0, 0, 1);
         rc.surfaceScale = 1 - share;
         resolved.push(rc);

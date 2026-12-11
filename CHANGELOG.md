@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Skin Micro-Relief & Animated Surface Channels (T-2527)**: fine skin detail is drawn per pixel by the skin shader, so it stays crisp at every Anatomy Detail level and costs no triangles.
+  - Surface regions take up to two `detail` layers (`bumps`, `radial-folds`, `ridges`, `pores`) with a feature size and a strength field. They are scaled by the art style's `detailScale` and fade out where they would alias. Appendages can carry the same `regionDetail` attribute.
+  - `dynamicTint` layers blend an animated colour per channel. `ctx.setDetailChannel(id, value)` and `ctx.setTintChannel(id, colour, strength)` (also on the rig API) animate relief and colour through uniforms, with no torso rebuild.
+  - Skin appendages now ride the torso's GPU morph correctives: deltas are sampled at the weld and the appendage reads the torso's influences live, so the seam stays closed under a corrective puff.
+  - Correctives receive the region frame as a fourth argument (for tangential offsets). `ctx.getSkinContacts()` lists live contacts with their bind-space centre, indentation and drag, so attachments can react to touch.
+  - **Fixed**: an appendage registered right after its region could weld against the torso as it was before that region's rebuild.
+
 - **Skin-Welded Appendages, Region Refine Budget & Studio Camera (T-2525)**: add-on anatomy can now grow out of the skin instead of floating on it, and the Studio viewer reaches macro detail.
   - `ctx.registerSkinAppendage` welds a mesh's root rows onto `torso_skin` in bind space. The appendage shares the torso material, texture, skin and spring-bone weights and ink outline, takes torso UVs around the weld, and re-welds after every torso rebuild. Options: `follow` (`rigid`/`translate`/`none`), `snap` and `skinNormals`. Adult-only appendages are refused under 18.
   - `ctx.createTorsoSkinMaterial()` returns a material identical to the torso skin, and `ctx.style` reports the art style's cel, outline, pore and painterly values plus a `detailScale` for fine anatomy.

@@ -16,6 +16,7 @@ import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DObjectProfile, Rig3DObjectShapeSpec } from './object-profiles';
 import type { Rig3DSoftBodyHandle, Rig3DSoftBodySpec } from './soft-tissue';
 import type { Rig3DSkinAppendageHandle, Rig3DSkinAppendageSpec } from './skin-appendages';
+import type { Rig3DSkinContactStatus } from './skin-contacts';
 import type { Rig3DStyleInfo } from './style-profile';
 
 export interface Rig3DModFrameContext {
@@ -107,6 +108,12 @@ export interface Rig3DAttachmentContext {
   registerSkinAppendage?: (spec: Rig3DSkinAppendageSpec) => Rig3DSkinAppendageHandle | null;
   /** A new material identical to the torso skin (texture pack, art-style shader, shared flush), for own meshes. */
   createTorsoSkinMaterial?: () => THREE.MeshStandardMaterial;
+  /** Scale a region detail channel (`detail[].channel`): 0 hides, 1 as authored, up to 3. No torso rebuild (T-2527). */
+  setDetailChannel?: (id: string, value: number) => boolean;
+  /** Colour (null keeps it) and 0..1 strength of a dynamic tint channel (`dynamicTint[].channel`). No rebuild. */
+  setTintChannel?: (id: string, colorHex: string | null, strength: number) => boolean;
+  /** Live skin contacts (any source), with their bind-space centres, e.g. to react to touch near a region. */
+  getSkinContacts?: () => Rig3DSkinContactStatus[];
   /** The active art style, for scaling fine detail (`detailScale`). */
   style?: Rig3DStyleInfo;
   orificeUtils: {

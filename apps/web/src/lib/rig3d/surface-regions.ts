@@ -7,6 +7,7 @@
 // Refinement only ever appends vertices: every original torso vertex keeps its index, so the remap table is the
 // identity and code that indexes torso vertices (deformers, outlines, garment masks) keeps working.
 import * as THREE from 'three';
+import { SURFACE_DETAIL_CODE_STRIDE, SURFACE_DETAIL_PATTERN_IDS, type Rig3DSurfaceDetailPattern, type SurfaceChannels } from './surface-channels';
 import type { RegionRefineLevel } from './anatomy-detail';
 
 const MM = 0.001;
@@ -44,13 +45,39 @@ export interface Rig3DSurfaceTintLayer {
   weight: (u: number, v: number) => number;
 }
 
+/**
+ * Per-pixel micro-relief drawn by the skin shader (T-2527): no triangles, crisp at every Anatomy Detail level, scaled
+ * by the art style's detail. The pattern runs in the region's tangent coordinates divided by `scaleMm`. A region has
+ * at most two layers (one per shader slot); further layers are ignored.
+ */
+export interface Rig3DSurfaceDetailLayer {
+  pattern: Rig3DSurfaceDetailPattern;
+  /** Feature spacing (mm): cell size for bumps/pores, wavelength for ridges, ring scale for radial folds. */
+  scaleMm: number;
+  /** Relief amplitude (mm) at tangent coordinates; 0 = none. */
+  strengthMm: (u: number, v: number) => number;
+  /** Animated strength channel (`ctx.setDetailChannel`); none = always as authored. */
+  channel?: string;
+  /** Shifts the pattern (mm) so mirrored regions differ. */
+  offsetMm?: { u?: number; v?: number };
+}
+
+/** Colour blended in by an animated channel (`ctx.setTintChannel`) with a per-vertex weight (T-2527). */
+export interface Rig3DSurfaceDynamicTint {
+  channel: string;
+  /** Initial channel colour (the channel strength starts at 0). */
+  colorHex: string;
+  weight: (u: number, v: number) => number;
+}
+
 export interface Rig3DSurfaceCorrective {
   id: string;
   /**
    * Offset in millimetres, in model space, for a vertex at rest position `p` (metres) with tangent coordinates u, v
-   * (mm). Evaluated once when the region is built; the GPU blends it by `driver(signals)` every frame.
+   * (mm). Evaluated once when the region is built; the GPU blends it by `driver(signals)` every frame. `frame` is the
+   * region's tangent frame (for offsets along u/v, e.g. a radial contraction).
    */
-  delta: (p: THREE.Vector3, u: number, v: number) => THREE.Vector3;
+  delta: (p: THREE.Vector3, u: number, v: number, frame: Rig3DSurfaceFrame) => THREE.Vector3;
   /** Influence for the current pose, usually 0..1. Must be 0 at the rest pose. */
   driver: (s: Rig3DPoseSignals) => number;
 }
@@ -80,6 +107,8 @@ export interface Rig3DSurfaceRegionSpec {
    * keeping the larger curvature. Faded to nothing at the rim. Default 0.
    */
   relax?: number;
+  detail?: Rig3DSurfaceDetailLayer[];
+  dynamicTint?: Rig3DSurfaceDynamicTint[];
 }
 
 /**
@@ -230,7 +259,7 @@ const weldKey = (x: number, y: number, z: number) => `${Math.round(x * 1e5)},${M
 function meshDataFromGeometry(geo: THREE.BufferGeometry): MeshData {
   const attrs: AttrData[] = [];
   for (const [name, attr] of Object.entries(geo.attributes)) {
-    if (name === 'regionTint') continue; // rebuilt from regions every time
+    if (name === 'regionTint' || name === 'regionDetail' || name === 'regionDetail2' || name === 'regionTintDyn') continue; // rebuilt from regions every time
     const a = attr as THREE.BufferAttribute;
     attrs.push({
       name,
@@ -731,6 +760,8 @@ export interface TorsoSurfaceRegionOptions {
   /** Extra triangles one region may add; unlimited by default. */
   triangleBudget?: number;
   restSignals?: Rig3DPoseSignals;
+  /** Animated detail/tint channels shared with the skin material (T-2527). Without it channels stay static. */
+  channels?: SurfaceChannels;
 }
 
 interface RegionEntry {
@@ -872,6 +903,85 @@ function createMeshEdit(
       tints.set(i, [r, g, b, Math.min(1, Math.max(0, coverage))]);
     },
   };
+}
+
+/**
+ * Bake `regionDetail` / `regionDetail2` (one per layer slot: u, v in pattern units, pattern + 8 × channel, amplitude
+ * mm) and `regionTintDyn` (channel, weight). Every footprint vertex carries its region's codes, even at zero
+ * amplitude, so a triangle never interpolates between two patterns; where regions overlap, the stronger layer wins.
+ */
+export function bakeDetailAndDynamicTint(
+  geo: THREE.BufferGeometry,
+  count: number,
+  entries: ReadonlyArray<{ spec: Rig3DSurfaceRegionSpec; verts: Uint32Array; local: Float32Array }>,
+  channels?: SurfaceChannels,
+): void {
+  const slots = [new Float32Array(count * 4), new Float32Array(count * 4)];
+  const best = [new Float32Array(count).fill(-1), new Float32Array(count).fill(-1)];
+  const used = [false, false];
+  const dyn = new Float32Array(count * 2);
+  const bestDyn = new Float32Array(count);
+  let anyDyn = false;
+  for (const e of entries) {
+    const layers = (e.spec.detail ?? []).slice(0, 2);
+    layers.forEach((layer, slot) => {
+      const pattern = SURFACE_DETAIL_PATTERN_IDS[layer.pattern];
+      if (!pattern) return;
+      const scale = Math.max(0.2, Number.isFinite(layer.scaleMm) ? layer.scaleMm : 1);
+      const ch = Math.max(0, channels?.detailIndex(layer.channel) ?? 0);
+      const code = pattern + SURFACE_DETAIL_CODE_STRIDE * ch;
+      const ou = layer.offsetMm?.u ?? 0;
+      const ov = layer.offsetMm?.v ?? 0;
+      const out = slots[slot]!;
+      const top = best[slot]!;
+      for (let k = 0; k < e.verts.length; k++) {
+        const i = e.verts[k]!;
+        if (i >= count) continue;
+        const u = e.local[k * 4]!;
+        const v = e.local[k * 4 + 1]!;
+        let a = 0;
+        try {
+          a = layer.strengthMm(u, v) * rimFade(e.local[k * 4 + 3]!);
+        } catch {
+          a = 0;
+        }
+        a = Number.isFinite(a) ? Math.max(0, Math.min(3, a)) : 0;
+        if (a <= top[i]!) continue;
+        top[i] = a;
+        out[i * 4] = (u + ou) / scale;
+        out[i * 4 + 1] = (v + ov) / scale;
+        out[i * 4 + 2] = code;
+        out[i * 4 + 3] = a;
+        used[slot] = true;
+      }
+    });
+    for (const layer of e.spec.dynamicTint ?? []) {
+      const ch = channels?.tintIndex(layer.channel, layer.colorHex) ?? 0;
+      if (ch <= 0) continue;
+      for (let k = 0; k < e.verts.length; k++) {
+        const i = e.verts[k]!;
+        if (i >= count) continue;
+        let w = 0;
+        try {
+          w = layer.weight(e.local[k * 4]!, e.local[k * 4 + 1]!) * rimFade(e.local[k * 4 + 3]!);
+        } catch {
+          w = 0;
+        }
+        w = Number.isFinite(w) ? Math.max(0, Math.min(1, w)) : 0;
+        if (!(w > bestDyn[i]!)) continue;
+        bestDyn[i] = w;
+        dyn[i * 2] = ch;
+        dyn[i * 2 + 1] = w;
+        anyDyn = true;
+      }
+    }
+  }
+  (['regionDetail', 'regionDetail2'] as const).forEach((name, slot) => {
+    if (used[slot]) geo.setAttribute(name, new THREE.BufferAttribute(slots[slot]!, 4));
+    else if (geo.getAttribute(name)) geo.deleteAttribute(name);
+  });
+  if (anyDyn) geo.setAttribute('regionTintDyn', new THREE.BufferAttribute(dyn, 2));
+  else if (geo.getAttribute('regionTintDyn')) geo.deleteAttribute('regionTintDyn');
 }
 
 export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): TorsoSurfaceRegionSystem {
@@ -1061,6 +1171,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       tint[i * 4 + 3] = 1 - cov;
     }
     geo.setAttribute('regionTint', new THREE.BufferAttribute(tint, 4));
+    bakeDetailAndDynamicTint(geo, count, entries, opts.channels);
 
     // Pose correctives as relative morph targets, with matching normal deltas.
     const morphPos: THREE.BufferAttribute[] = [];
@@ -1076,7 +1187,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
           pv.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
           let d: THREE.Vector3 | undefined;
           try {
-            d = c.delta(pv, e.local[k * 4]!, e.local[k * 4 + 1]!);
+            d = c.delta(pv, e.local[k * 4]!, e.local[k * 4 + 1]!, e.fp.frame);
           } catch {
             d = undefined;
           }
@@ -1233,6 +1344,9 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       if (built) {
         writeMeshData(geo, pristine);
         geo.deleteAttribute('regionTint');
+        geo.deleteAttribute('regionDetail');
+        geo.deleteAttribute('regionDetail2');
+        geo.deleteAttribute('regionTintDyn');
         geo.morphAttributes = {};
       }
     },

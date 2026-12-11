@@ -382,7 +382,7 @@ describe('stretch-aware skin shader', () => {
         expect(sh.fragmentShader).toMatch(/#include <normal_fragment_maps>[\s\S]*dFdx\(wh\)[\s\S]*normal = normalize/);
         expect(sh.fragmentShader).toContain('flushFocus');
         expect(sh.fragmentShader).toContain('regionTintW');
-        expect(mat.customProgramCacheKey()).toContain('universal-skin-v5');
+        expect(mat.customProgramCacheKey()).toContain('universal-skin-v6');
         mat.dispose();
         checked++;
       }
