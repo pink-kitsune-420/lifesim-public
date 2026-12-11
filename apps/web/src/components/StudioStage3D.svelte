@@ -7,6 +7,8 @@
   import {
     alignRigToFurniture,
     buildProceduralAnimeRig,
+    createInspectionController,
+    createInteriorCameraController,
     createLinearDepthMaterial,
     drawOpenPose2D,
     exportAiTrainingKitZip,
@@ -19,7 +21,11 @@
     type AnatomyTelemetry,
     type FullAnimationInput,
     type FurnitureId,
+    type InteriorCameraController,
+    type InteriorCameraState,
     type OralAnimationInput,
+    type Rig3DInspectionController,
+    type Rig3DInspectionSettings,
     type RenderPassMode,
     type Rig3DCameraPreset,
     type Rig3DInstance,
@@ -32,6 +38,9 @@
     palette,
     pose,
     cameraMode = 'full',
+    inspectionPortId = 'mouth',
+    inspection = undefined,
+    interiorCamera = undefined,
     playerLabel = 'Character',
     visualSpec = {},
     compact = false,
@@ -51,6 +60,9 @@
     palette: RigPalette;
     pose: SkeletonPose;
     cameraMode?: Rig3DCameraPreset;
+    inspectionPortId?: string;
+    inspection?: Rig3DInspectionSettings;
+    interiorCamera?: InteriorCameraState;
     playerLabel?: string;
     visualSpec?: Partial<CharacterVisualSpec>;
     compact?: boolean;
@@ -139,6 +151,9 @@
   let scene: THREE.Scene | null = null;
   let camera: THREE.PerspectiveCamera | null = null;
   let rig: Rig3DInstance | null = null;
+  let inspectionController: Rig3DInspectionController | null = null;
+  let interiorController: InteriorCameraController | null = null;
+  let inspectionSignature = '';
   let floorGroup: THREE.Group | null = null;
   let rafId = 0;
   let startMs = 0;
@@ -181,9 +196,14 @@
   }
 
   async function rebuildRig() {
-    if (!scene || is2DActive || disposed) return;
+    if (!scene || !camera || is2DActive || disposed) return;
     const oldRig = rig;
     rig = null;
+    interiorController?.dispose();
+    interiorController = null;
+    inspectionController?.dispose();
+    inspectionController = null;
+    inspectionSignature = '';
     if (oldRig) {
       scene.remove(oldRig.root);
       oldRig.dispose();
@@ -214,6 +234,12 @@
 
     rig = nextRig;
     scene.add(nextRig.root);
+    inspectionController = createInspectionController(nextRig.root);
+    interiorController = createInteriorCameraController({
+      camera,
+      scene,
+      getPort: (id) => nextRig.getInspectionPort?.(id),
+    });
     nextRig.applyPose(p);
     if (expressionOverride) nextRig.setExpression?.(expressionOverride);
     if (oralState) nextRig.setOralState?.(oralState);
@@ -257,6 +283,25 @@
       const t = rig.getAnatomyTelemetry?.();
       if (t) onTelemetry(t);
     }
+    const nextInspection: Rig3DInspectionSettings = {
+      cutaway: inspection?.cutaway ?? false,
+      cutawayAngleDeg: inspection?.cutawayAngleDeg ?? 0,
+      cutawayConstant: inspection?.cutawayConstant ?? 0,
+      xray: inspection?.xray ?? false,
+      xrayOpacity: inspection?.xrayOpacity ?? 0.16,
+      measurementOverlay: inspection?.measurementOverlay ?? false,
+    };
+    const nextInspectionSignature = JSON.stringify(nextInspection);
+    if (nextInspectionSignature !== inspectionSignature) {
+      inspectionSignature = nextInspectionSignature;
+      inspectionController?.setSettings(nextInspection);
+    }
+    inspectionController?.update(rig.getInspectionPort?.(inspectionPortId));
+    const wantsInterior = cameraMode === 'interior' && !!interiorCamera?.portId;
+    if (wantsInterior && interiorCamera) interiorController?.enter(interiorCamera);
+    else interiorController?.exit();
+    const interiorActive = wantsInterior && (interiorController?.update(dt) ?? false);
+
     const yawRad = (yawDeg * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
 
@@ -264,14 +309,20 @@
     const cw = Math.max(240, Math.round(rect?.width ?? 360));
     const ch = Math.max(220, Math.round(rect?.height ?? 340));
     const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
-    const desiredNear =
-      cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'lower' || cameraMode === 'perineal' || zoom > 1.7 ? 0.012 : 0.04;
+    const portMacro = cameraMode === 'port-front' || cameraMode === 'port-oblique' || cameraMode === 'port-macro';
+    const desiredNear = interiorActive
+      ? camera.near
+      : portMacro
+        ? 0.001
+        : cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'lower' || cameraMode === 'perineal' || zoom > 1.7
+          ? 0.012
+          : 0.04;
     if (
       canvasEl &&
       (renderer.getPixelRatio() !== pixelRatio ||
         canvasEl.width !== Math.floor(cw * pixelRatio) ||
         canvasEl.height !== Math.floor(ch * pixelRatio) ||
-        Math.abs(camera.near - desiredNear) > 0.001)
+        Math.abs(camera.near - desiredNear) > 0.00001)
     ) {
       if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
       renderer.setSize(cw, ch, false);
@@ -280,7 +331,7 @@
       camera.updateProjectionMatrix();
     }
 
-    positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY);
+    if (!interiorActive) positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId);
     rig.updateVisibility?.(camera);
 
     if (passMode === 'openpose') {
@@ -370,6 +421,7 @@
         preserveDrawingBuffer: true,
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.localClippingEnabled = true;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 0.78;
       scene = new THREE.Scene();
@@ -405,6 +457,10 @@
   onDestroy(() => {
     disposed = true;
     cancelAnimationFrame(rafId);
+    interiorController?.dispose();
+    interiorController = null;
+    inspectionController?.dispose();
+    inspectionController = null;
     if (rig) {
       rig.dispose();
       rig = null;
@@ -729,7 +785,9 @@
           ? 'upper'
           : cameraMode === 'perineal' || cameraMode === 'rear'
             ? 'lower'
-            : cameraMode}
+            : cameraMode === 'interior' || cameraMode === 'port-front' || cameraMode === 'port-oblique' || cameraMode === 'port-macro'
+              ? 'full'
+              : cameraMode}
       accent="var(--warn)"
       theater={true}
       {playerLabel}

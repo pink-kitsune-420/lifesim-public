@@ -22,6 +22,8 @@ export * from './finger-effectors';
 export * from './port-scenes';
 export * from './soft-tissue';
 export * from './skin-contacts';
+export * from './inspection';
+export * from './interior-camera';
 export * from './anatomy-detail';
 export * from './body-animation';
 export * from './animation-catalog';

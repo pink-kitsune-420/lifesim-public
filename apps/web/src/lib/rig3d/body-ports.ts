@@ -64,6 +64,14 @@ export interface Rig3DPortSpec extends Rig3DPortSolverSpec {
   materials?: { rimHex?: string; canalHex?: string; deepHex?: string; wetness?: number };
 }
 
+export interface Rig3DPortFrame {
+  position: THREE.Vector3;
+  /** Outward canal tangent. The viewing direction into the port is -axis. */
+  axis: THREE.Vector3;
+  up: THREE.Vector3;
+  right: THREE.Vector3;
+}
+
 /** The contact API every port exposes, including the mouth adapter. */
 export interface Rig3DPortBinding {
   readonly id: string;
@@ -89,6 +97,8 @@ export interface Rig3DPortHandle extends Rig3DPortBinding {
   vertexRange: () => { start: number; count: number; rings: number; radial: number; skirt: number };
   /** Live centre of the canal at normalised depth s (model space, metres). */
   centerAt: (s: number, out?: THREE.Vector3) => THREE.Vector3;
+  /** Live centre and rest cross-section frame at normalised depth (model space). */
+  frameAt: (s: number) => Rig3DPortFrame;
   dispose: () => void;
 }
 
@@ -1228,6 +1238,28 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     return out.add(b.origin);
   }
 
+  const frameAtS = (e: PortEntry, s: number): Rig3DPortFrame => {
+    const b = e.build;
+    if (!b) {
+      return {
+        position: new THREE.Vector3(),
+        axis: new THREE.Vector3(0, 0, 1),
+        up: new THREE.Vector3(0, 1, 0),
+        right: new THREE.Vector3(1, 0, 0),
+      };
+    }
+    const x = clamp(s, 0, 1) * (b.rings - 1);
+    const k = Math.min(b.rings - 2, Math.floor(x));
+    const t = x - k;
+    const sample = (array: Float32Array, axis: number) => array[k * 3 + axis]! * (1 - t) + array[(k + 1) * 3 + axis]! * t;
+    const inward = new THREE.Vector3(sample(b.tan, 0), sample(b.tan, 1), sample(b.tan, 2)).normalize();
+    const right = new THREE.Vector3(sample(b.e1, 0), sample(b.e1, 1), sample(b.e1, 2));
+    right.addScaledVector(inward, -right.dot(inward)).normalize();
+    const up = new THREE.Vector3(sample(b.e2, 0), sample(b.e2, 1), sample(b.e2, 2));
+    up.addScaledVector(inward, -up.dot(inward)).addScaledVector(right, -up.dot(right)).normalize();
+    return { position: centerAtS(e, s, new THREE.Vector3()), axis: inward.negate(), up, right };
+  };
+
   const writeVertices = (e: PortEntry) => {
     const b = e.build;
     if (!b) return;
@@ -1415,6 +1447,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
         ? { start: e.build.start, count: e.build.count, rings: e.build.rings, radial: e.build.radial, skirt: e.build.skirtRings }
         : { start: 0, count: 0, rings: 0, radial: 0, skirt: 0 },
     centerAt: (s, out = new THREE.Vector3()) => centerAtS(e, s, out),
+    frameAt: (s) => frameAtS(e, s),
     dispose: () => {
       if (ports.get(e.spec.id) === e) system.unregister(e.spec.id);
     },
@@ -1490,6 +1523,7 @@ export function createPortCanalMaterial(opts: { wetness?: number } = {}): THREE.
     clearcoatRoughness: 0.3 - wet * 0.12,
   });
   mat.name = 'port_canal_mucosa';
+  mat.userData.inspectionRole = 'canal';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 regionTint;\nvarying vec4 vPortTint;')

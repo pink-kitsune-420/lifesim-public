@@ -10,6 +10,7 @@ import type { Rig3DFingerEffectorSpec, Rig3DFingerEffectorStatus, Rig3DHandSourc
 import type { Rig3DObjectProfile } from './object-profiles';
 import type { Rig3DSoftBodyStatus, Rig3DSoftTissueSettings, Rig3DSoftTissueSettingsPatch } from './soft-tissue';
 import type { Rig3DSkinContact, Rig3DSkinContactStatus } from './skin-contacts';
+import type { Rig3DInspectionPort, Rig3DPortCameraPreset } from './inspection';
 
 /** A named skin site resolved on a rig (soft-body ids, chest/pelvis anchors, 'belly' ...). */
 export interface Rig3DSkinSite {
@@ -29,7 +30,8 @@ export interface Rig3DAnatomyFrameStats {
 }
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
-export type Rig3DCameraPreset = 'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile' | 'perineal' | 'rear';
+export type Rig3DCameraPreset =
+  'full' | 'upper' | 'lower' | 'bust' | 'hands' | 'face' | 'mouth' | 'profile' | 'perineal' | 'rear' | Rig3DPortCameraPreset | 'interior';
 
 export type LickStyleId = 'upward-sweep' | 'tip-flicks' | 'side-swirl' | 'lip-lick';
 export type OralMotionDriver = 'both' | 'head' | 'hand';
@@ -239,6 +241,8 @@ export interface Rig3DInstance {
   /** Ports on this rig (the mouth adapter is not listed; it is the 'mouth' orifice). */
   getPorts?: () => Rig3DPortHandle[];
   getPortMetrics?: (id: string) => Rig3DPortMetrics | null;
+  /** Live world-space inspection path for the mouth or a registered body port (T-2521). */
+  getInspectionPort?: (id: string) => Rig3DInspectionPort | null;
   /** Put a hand on a port, or take it away with null. Several hands may work one port at once. False when refused. */
   setPortFingers?: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null) => boolean;
   getPortFingers?: () => Rig3DFingerEffectorStatus[];

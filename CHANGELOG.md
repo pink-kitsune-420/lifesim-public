@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Port Inspection & Interior Camera (T-2521)**: every registered body port and the mouth now exposes a live world-space inspection path through `rig.getInspectionPort`.
+  - Front, oblique and macro cameras derive their framing from the current port socket.
+  - Cutaway clipping uses stencil section caps; x-ray fades skin while canals and internal structures remain opaque. Both restore their material state when disabled or disposed.
+  - The measurement overlay follows the live aperture, canal-depth ruler, tension and contact markers, including on transformed rigs.
+  - Interior view rides the deformed canal centreline, clamps lateral travel against solver rings with a 1.5 mm margin, and uses a virtual scope contact to part closed tissue. It supports free look, contact following and a smooth fly-in.
+  - The scope adds its own spot/fill lighting, 0.5 mm near plane, wet mucosal detail and inward rendering; occluding objects fade only while they block the camera. Exiting restores the previous camera and materials.
+
 - **Soft Tissue, Skin Contacts & Stretchy Skin (T-2520)**: skin now bounces with motion, dents under fingers, stretches when pulled and passes tension into the tissue around it.
   - `ctx.registerSoftBody` adds GPU-skinned spring bones: ellipsoid weight painting, a fixed-rate spring/damper driven by bone acceleration and gravity in any pose, soft limits and arm/thigh colliders.
   - Base presets: chest, glutes, belly and inner thighs.

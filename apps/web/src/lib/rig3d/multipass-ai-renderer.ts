@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CharacterVisualSpec, RigPalette } from '@lifesim/bundled';
 import { createLinearDepthMaterial } from './anime-toon-material';
+import { positionInspectionCamera } from './inspection';
 import type { HumanoidJointKey, JointWorldMap, RenderPassMode, Rig3DCameraPreset, Rig3DInstance } from './rig3d-types';
 import { createZipBlob, type ZipInputFile } from './zip-store';
 
@@ -121,7 +122,12 @@ export function positionCameraForRig(
   pitchRad = 0.06,
   zoomFactor = 1,
   panY = 0,
+  inspectionPortId = 'mouth',
 ): THREE.Vector3 {
+  if (preset === 'port-front' || preset === 'port-oblique' || preset === 'port-macro') {
+    const port = rig.getInspectionPort?.(inspectionPortId);
+    if (port) return positionInspectionCamera(camera, port, preset, zoomFactor);
+  }
   const m = rig.getBoundingMetrics();
   // Give the studio a common full-body frame so stature changes are visible.
   const baseH = typeof rig.root.userData.baseHeight === 'number' ? rig.root.userData.baseHeight : m.height / rig.root.scale.y;

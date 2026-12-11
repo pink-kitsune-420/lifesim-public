@@ -55,6 +55,7 @@ import {
   type Rig3DPortSpec,
   type TorsoPortSystem,
 } from './body-ports';
+import { samplePortLumenRadius, type Rig3DInspectionPort } from './inspection';
 import { createFingerEffectorSystem } from './finger-effectors';
 import { coreSoftBodyPresets, createSoftTissueSystem, type Rig3DSoftBodyHandle, type Rig3DSoftBodySpec, type SoftTissueSystem } from './soft-tissue';
 import { createSkinContactSystem, type SkinContactSystem, type SkinTensionPort } from './skin-contacts';
@@ -977,6 +978,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms: skinMat.userData.perfusionUniforms, roughness: 0.38, clearcoat: 0.25 }),
   );
   portCanalMat.name = 'port_canal_mucosa';
+  portCanalMat.userData.inspectionRole = 'canal';
   const allowAdultContent = isAdultHooksAllowed(pal.age);
   const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);
   // Body ports (T-2519): openings + canals welded into torso_skin, solved per frame.
@@ -1371,6 +1373,54 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const hipsBone = bonesByName.hips!;
   const hipsInverseBind = skeleton.boneInverses[Math.max(0, bones.indexOf(hipsBone))]!.clone();
   const getPortBinding = (id: string): Rig3DPortBinding | undefined => (id === 'mouth' ? oralPort : portSystem?.get(id));
+  const getInspectionPort = (id: string): Rig3DInspectionPort | null => {
+    const binding = getPortBinding(id);
+    const handle = id === 'mouth' ? null : portSystem?.get(id);
+    if (!binding || (handle && handle.status !== 'ready')) return null;
+    const worldObject = id === 'mouth' ? headBone : torsoMesh;
+    const frameAt = (s: number) => {
+      worldObject.updateWorldMatrix(true, false);
+      if (handle) {
+        const local = handle.frameAt(s);
+        return {
+          position: torsoMesh.localToWorld(local.position.clone()),
+          axis: local.axis.clone().transformDirection(torsoMesh.matrixWorld).normalize(),
+          up: local.up.clone().transformDirection(torsoMesh.matrixWorld).normalize(),
+          right: local.right.clone().transformDirection(torsoMesh.matrixWorld).normalize(),
+        };
+      }
+      const socket = mouthController.getSocketWorld();
+      const depth = THREE.MathUtils.clamp(s, 0, 1);
+      const throatBend = THREE.MathUtils.smoothstep(depth, 0.55, 1);
+      const axis = socket.axis
+        .clone()
+        .addScaledVector(socket.up, throatBend * 0.55)
+        .normalize();
+      const up = socket.up.clone().addScaledVector(axis, -socket.up.dot(axis)).normalize();
+      const right = new THREE.Vector3().crossVectors(up, axis).normalize();
+      const position = socket.position
+        .clone()
+        .addScaledVector(socket.axis, -binding.getMetrics().lengthMm * depth * 0.001)
+        .addScaledVector(socket.up, -18 * throatBend * 0.001);
+      return { position, axis, up, right };
+    };
+    return {
+      id,
+      adultOnly: binding.adultOnly,
+      frameAt,
+      centerAt: (s, out = new THREE.Vector3()) => out.copy(frameAt(s).position),
+      radiusAtMm: (s, angle) => {
+        const scale = worldObject.getWorldScale(new THREE.Vector3());
+        const worldScale = (Math.abs(scale.x) + Math.abs(scale.y) + Math.abs(scale.z)) / 3;
+        return samplePortLumenRadius(binding.getRings(), s, angle) * worldScale;
+      },
+      canalLengthMm: () => Math.max(1, binding.getMetrics().lengthMm),
+      getMetrics: () => binding.getMetrics(),
+      getContacts: () => binding.getContacts(),
+      setContacts: (contacts, channel) => binding.setContacts(contacts, channel),
+      solve: (dt) => binding.solve(dt),
+    };
+  };
   const fingerEffectors = createFingerEffectorSystem({
     bonesByName,
     examinerParent: hipsBone,
@@ -2198,6 +2248,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     registerSurfaceRegion,
     registerPort,
     getPorts: () => portSystem?.list() ?? [],
+    getInspectionPort,
     getPortMetrics: (id: string) => {
       const p = getPortBinding(id);
       return p ? { ...p.getMetrics() } : null;
