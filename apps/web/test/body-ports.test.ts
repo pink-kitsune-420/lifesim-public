@@ -5,9 +5,11 @@ import {
   BODY_ANIMATION_CATALOG,
   createOralPortAdapter,
   fingerContactsFor,
+  registerRig3DAttachmentHook,
   resetAnatomyDetailForTests,
   setAnatomyDetailSetting,
   twoHandStretch,
+  unregisterRig3DAttachmentHook,
   type Rig3DPortHandle,
 } from '../src/lib/rig3d';
 import { adultPalette, edgeStats, EXAMPLE_REGION, examplePortSpec, useAdultEdition, withPortRig } from './port-test-utils';
@@ -179,6 +181,38 @@ describe('body ports', () => {
       expect(seen[2]![0]).toBeGreaterThan(seen[0]![0]);
       expect(h!.getRings()[0]!.radius.length).toBe(seen[3]![1]);
     });
+  });
+
+  it('applies a mid-frame Anatomy Detail change before skin contacts read port ranges', () => {
+    // The auto step-down (reportAnatomyFrameTime) and attachments can change detail after the frame's first flush.
+    let pending: 'low' | 'medium' | 'ultra' | 'high' | null = null;
+    const hookId = 'test.body-ports.midframe-detail';
+    registerRig3DAttachmentHook({
+      id: hookId,
+      mount: () => ({
+        update() {
+          if (!pending) return;
+          setAnatomyDetailSetting(pending);
+          pending = null;
+        },
+        dispose() {},
+      }),
+    });
+    try {
+      withPortRig(adultPalette(), [examplePortSpec()], (_c, rig, [h]) => {
+        const torso = torsoOf(rig);
+        for (const level of ['low', 'ultra', 'medium', 'high'] as const) {
+          pending = level;
+          expect(() => rig.update(1 / 60, 0.1)).not.toThrow();
+          const r = h!.vertexRange();
+          expect(h!.status).toBe('ready');
+          expect(r.start + r.count).toBeLessThanOrEqual(torso.geometry.getAttribute('position').count);
+          expect(() => rig.update(1 / 60, 0.2)).not.toThrow();
+        }
+      });
+    } finally {
+      unregisterRig3DAttachmentHook(hookId);
+    }
   });
 
   it('writes the solver result into the canal vertices and reports metrics', () => {

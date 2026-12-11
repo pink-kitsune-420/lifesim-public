@@ -1941,6 +1941,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
     lastOrificeCoupling = orificeRegistry.update(modCtx);
+    // Attachments and the auto Anatomy Detail step-down can dirty the regions after the flush at the top of the frame.
+    // Rebuild now: otherwise a lazy regionVerts() would rebuild the torso in the middle of the skin contacts update,
+    // after it has read the vertex count and port ranges.
+    if (surfaceRegions?.dirty) surfaceRegions.flush();
     // Hands push this frame's finger contacts; then every port nobody solved yet is solved and written.
     fingerEffectors.update(stepDt);
     const tPorts = nowMs();
