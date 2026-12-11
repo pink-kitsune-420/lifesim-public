@@ -247,3 +247,38 @@ export function resolveStyleProfile(render: ArtStyleRender): RigStyleProfile {
     hairSheen: render.hairSheen,
   };
 }
+
+/** What attachments need to know about the active art style (T-2525). Read-only numbers, no renderer objects. */
+export interface Rig3DStyleInfo {
+  theme: StyleThemeId;
+  stylization: number;
+  celMix: number;
+  outlineWeight: number;
+  poreStrength: number;
+  painterlyStrength: number;
+  /**
+   * How much fine surface detail (pores, folds, small bumps, vessels) suits the style: 1 for editorial realism down to
+   * about 0.45 for soft anime cel. Forms stay the same; only fine relief and micro-contrast scale.
+   */
+  detailScale: number;
+}
+
+const DETAIL_SCALE: Record<StyleThemeId, number> = {
+  'editorial-realism': 1,
+  'semi-realistic-illustrated': 0.85,
+  'painterly-cozy': 0.72,
+  'semi-realistic-anime': 0.66,
+  'soft-anime-cel': 0.45,
+};
+
+export function rigStyleInfo(profile: RigStyleProfile): Rig3DStyleInfo {
+  return {
+    theme: profile.theme,
+    stylization: profile.stylization,
+    celMix: profile.celMix,
+    outlineWeight: profile.outlineWeight,
+    poreStrength: profile.poreStrength,
+    painterlyStrength: profile.painterlyStrength,
+    detailScale: DETAIL_SCALE[profile.theme] ?? 0.75,
+  };
+}

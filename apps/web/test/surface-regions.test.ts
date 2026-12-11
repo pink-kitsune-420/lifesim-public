@@ -25,6 +25,7 @@ import {
   setAnatomyDetailSetting,
   subscribeAnatomyDetail,
   surfaceFrame,
+  fitQuadraticSurface,
   unregisterRig3DAttachmentHook,
   type Rig3DAttachmentContext,
   type Rig3DSurfaceRegionSpec,
@@ -385,9 +386,13 @@ describe('Pose signals and correctives (T-2518)', () => {
 
 describe('Anatomy Detail graphics setting (T-2518)', () => {
   it('has the four presets from the plan and validates settings', () => {
-    expect(ANATOMY_DETAIL_PRESETS.low.regionSubdivision).toBe(0);
-    expect(ANATOMY_DETAIL_PRESETS.medium.regionSubdivision).toBe(1);
-    expect(ANATOMY_DETAIL_PRESETS.high.regionSubdivision).toBe(2);
+    // T-2525: levels are capped per preset, and a per-region triangle budget keeps small regions refined on Low.
+    expect(ANATOMY_DETAIL_PRESETS.low.regionSubdivision).toBe(2);
+    expect(ANATOMY_DETAIL_PRESETS.medium.regionSubdivision).toBe(3);
+    expect(ANATOMY_DETAIL_PRESETS.high.regionSubdivision).toBe(3);
+    const budgets = (['low', 'medium', 'high', 'ultra'] as const).map((l) => ANATOMY_DETAIL_PRESETS[l].regionTriangleBudget);
+    expect(budgets).toEqual([...budgets].sort((a, b) => a - b));
+    expect(budgets[0]).toBeGreaterThan(0);
     expect(ANATOMY_DETAIL_PRESETS.ultra.adaptiveNearCamera).toBe(true);
     expect([ANATOMY_DETAIL_PRESETS.low.canalRings, ANATOMY_DETAIL_PRESETS.low.canalRadial]).toEqual([10, 16]);
     expect([ANATOMY_DETAIL_PRESETS.ultra.canalRings, ANATOMY_DETAIL_PRESETS.ultra.canalRadial]).toEqual([32, 48]);
@@ -430,21 +435,135 @@ describe('Anatomy Detail graphics setting (T-2518)', () => {
     setAnatomyDetailSetting('high');
     const seen: string[] = [];
     const off = subscribeAnatomyDetail((p) => seen.push(p.level));
-    withRegionHook(adultPalette(), [{ id: 'test.live', anchor: 'pelvisPosterior', radiusMm: { u: 30, v: 30 }, refineLevels: 2 }], (_ctx, rig) => {
-      const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
-      const high = torso.geometry.getAttribute('position').count;
-      setAnatomyDetailSetting('low');
-      rig.update(1 / 60, 1 / 60);
-      const low = torso.geometry.getAttribute('position').count;
-      setAnatomyDetailSetting('medium');
-      rig.update(1 / 60, 2 / 60);
-      const medium = torso.geometry.getAttribute('position').count;
-      expect(low).toBeLessThan(medium);
-      expect(medium).toBeLessThan(high);
-      // Morph targets survive the rebuild.
-      expect(torso.morphTargetInfluences?.length).toBe(torso.geometry.morphAttributes.position?.length);
-    });
+    // A large region, so each preset's per-region triangle budget allows a different depth.
+    withRegionHook(
+      adultPalette(),
+      [{ id: 'test.live', anchor: 'pelvisPosterior', radiusMm: { u: 90, v: 90, depth: 60 }, refineLevels: 3 }],
+      (_ctx, rig) => {
+        const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+        const high = torso.geometry.getAttribute('position').count;
+        setAnatomyDetailSetting('low');
+        rig.update(1 / 60, 1 / 60);
+        const low = torso.geometry.getAttribute('position').count;
+        setAnatomyDetailSetting('medium');
+        rig.update(1 / 60, 2 / 60);
+        const medium = torso.geometry.getAttribute('position').count;
+        expect(low).toBeLessThan(medium);
+        expect(medium).toBeLessThan(high);
+        // Morph targets survive the rebuild.
+        expect(torso.morphTargetInfluences?.length).toBe(torso.geometry.morphAttributes.position?.length);
+      },
+    );
     off();
     expect(seen).toEqual(['low', 'medium']);
+  });
+
+  it('refines small regions fully on Low within the per-region triangle budget, symmetrically (T-2525)', () => {
+    resetAnatomyDetailForTests({ hardwareConcurrency: 16 });
+    const chest = (anchor: 'chestL' | 'chestR') => ({
+      id: `test.${anchor}`,
+      anchor,
+      radiusMm: { u: 26, v: 26, depth: 20 },
+      refineLevels: 3 as const,
+    });
+    const large = { id: 'test.large', anchor: 'pelvisPosterior' as const, radiusMm: { u: 90, v: 90, depth: 60 }, refineLevels: 3 as const };
+    const levelsAt = (level: 'low' | 'high') => {
+      setAnatomyDetailSetting(level);
+      return withRegionHook(adultPalette(), [chest('chestL'), chest('chestR'), large], (_ctx, rig) => {
+        const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+        const probe = rig.registerSurfaceRegion!({ id: 'test.probe', anchor: 'chestL', radiusMm: { u: 10, v: 10, depth: 15 }, refineLevels: 0 });
+        const edge = meanEdgeMm(torso.geometry, probe!.regionVerts());
+        const out = { edge, count: torso.geometry.getAttribute('position').count };
+        probe!.dispose();
+        return out;
+      });
+    };
+    const low = levelsAt('low');
+    const high = levelsAt('high');
+    // Small chest regions refine on Low (≈5 mm) and reach level 3 (≈2.5 mm) on High; the big region is held back on Low.
+    expect(low.edge).toBeLessThan(8);
+    expect(high.edge).toBeLessThan(3.6);
+    expect(high.count).toBeGreaterThan(low.count);
+    setAnatomyDetailSetting('high');
+  });
+
+  it('reports the applied level per region, equal for mirrored regions', () => {
+    resetAnatomyDetailForTests({ hardwareConcurrency: 16 });
+    setAnatomyDetailSetting('low');
+    withRegionHook(adultPalette(), [], (ctx) => {
+      const l = ctx.registerSurfaceRegion!({ id: 'test.l', anchor: 'chestL', radiusMm: { u: 26, v: 26, depth: 20 }, refineLevels: 3 });
+      const r = ctx.registerSurfaceRegion!({ id: 'test.r', anchor: 'chestR', radiusMm: { u: 26, v: 26, depth: 20 }, refineLevels: 3 });
+      const big = ctx.registerSurfaceRegion!({ id: 'test.big', anchor: 'pelvisPosterior', radiusMm: { u: 90, v: 90, depth: 60 }, refineLevels: 3 });
+      // The chest apex is already finely modelled (~4 mm edges), so Low may leave it as is; the budget is per region.
+      const lowL = l!.refineLevel();
+      expect(r!.refineLevel()).toBe(lowL);
+      expect(big!.refineLevel()).toBeLessThanOrEqual(lowL);
+      expect(big!.refineLevel()).toBe(0);
+      setAnatomyDetailSetting('high');
+      expect(r!.refineLevel()).toBe(l!.refineLevel());
+      expect(l!.refineLevel()).toBeGreaterThan(lowL);
+    });
+  });
+});
+
+describe('region relax (T-2525)', () => {
+  it('fits a quadratic surface exactly', () => {
+    const u: number[] = [];
+    const v: number[] = [];
+    const w: number[] = [];
+    for (let x = -20; x <= 20; x += 5)
+      for (let y = -20; y <= 20; y += 5) {
+        u.push(x);
+        v.push(y);
+        w.push(1 + 0.2 * x - 0.1 * y - 0.01 * x * x + 0.003 * x * y - 0.02 * y * y);
+      }
+    const c = fitQuadraticSurface(u, v, w, u.length)!;
+    [1, 0.2, -0.1, -0.01, 0.003, -0.02].forEach((want, i) => expect(c[i]).toBeCloseTo(want, 6));
+    expect(fitQuadraticSurface([0, 1], [0, 1], [0, 1], 2)).toBeNull();
+  });
+
+  it('flattens a small modelled feature under the region but keeps the larger curvature', () => {
+    resetAnatomyDetailForTests({ hardwareConcurrency: 16 });
+    setAnatomyDetailSetting('high');
+    // Height of the skin at the chest anchor above the plane through the 8–20 mm ring around it (mm).
+    const prominence = (relax: number) =>
+      withRegionHook(
+        adultPalette(),
+        [{ id: 'test.relax', anchor: 'chestL', radiusMm: { u: 30, v: 30, depth: 22 }, refineLevels: 2, relax }],
+        (ctx, rig) => {
+          const torso = rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+          const h = rig.registerSurfaceRegion!({ id: 'test.relax.probe', anchor: 'chestL', radiusMm: { u: 22, v: 22, depth: 22 }, refineLevels: 0 })!;
+          const local = h.regionLocal();
+          let centre = Infinity;
+          let centreW = 0;
+          const ring: [number, number, number][] = [];
+          for (let k = 0; k < local.length / 4; k++) {
+            const [u, v, w] = [local[k * 4]!, local[k * 4 + 1]!, local[k * 4 + 2]!];
+            const r = Math.hypot(u, v);
+            if (r < centre) {
+              centre = r;
+              centreW = w;
+            }
+            if (r > 8 && r < 20) ring.push([u, v, w]);
+          }
+          expect(torso.geometry.getAttribute('position').count).toBeGreaterThan(0);
+          // Plane fit through the ring.
+          const c = fitQuadraticSurface(
+            ring.map((p) => p[0]),
+            ring.map((p) => p[1]),
+            ring.map((p) => p[2]),
+            ring.length,
+          )!;
+          h.dispose();
+          void ctx;
+          return { bump: centreW - c[0]!, ringW: ring.reduce((a, p) => a + p[2], 0) / ring.length };
+        },
+      );
+    const before = prominence(0);
+    const after = prominence(1);
+    expect(before.bump).toBeGreaterThan(2);
+    expect(after.bump).toBeLessThan(before.bump * 0.4);
+    // The surrounding chest keeps its shape.
+    expect(Math.abs(after.ringW - before.ringW)).toBeLessThan(1.5);
   });
 });

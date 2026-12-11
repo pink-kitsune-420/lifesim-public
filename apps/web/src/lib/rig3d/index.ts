@@ -25,6 +25,8 @@ export * from './skin-contacts';
 export * from './inspection';
 export * from './interior-camera';
 export * from './anatomy-detail';
+export * from './skin-appendages';
+export * from './studio-camera';
 export * from './body-animation';
 export * from './animation-catalog';
 export * from './scene-interaction';

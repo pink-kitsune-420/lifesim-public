@@ -135,6 +135,7 @@
         <option value="0">Off (about 20 mm)</option>
         <option value="1">1 level (about 10 mm)</option>
         <option value="2">2 levels (about 5 mm)</option>
+        <option value="3">3 levels (about 2.5 mm)</option>
       </select>
     </label>
     <label>

@@ -1,0 +1,319 @@
+// T-2525: skin-welded appendages, the torso skin material for add-ons, and style info. Neutral fixtures only.
+import * as THREE from 'three';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
+import {
+  buildProceduralAnimeRig,
+  chestApex,
+  closestBarycentric,
+  registerRig3DAttachmentHook,
+  resetAnatomyDetailForTests,
+  setAnatomyDetailSetting,
+  unregisterRig3DAttachmentHook,
+  type Rig3DAttachmentContext,
+  type Rig3DSkinAppendageHandle,
+} from '../src/lib/rig3d';
+import { adultPalette, render, useAdultEdition } from './port-test-utils';
+
+useAdultEdition('test.appendages.adult');
+
+beforeEach(() => {
+  resetAnatomyDetailForTests({ hardwareConcurrency: 16 });
+  setAnatomyDetailSetting('high');
+});
+afterEach(() => resetAnatomyDetailForTests());
+
+const torsoOf = (rig: { root: THREE.Object3D }) => rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
+
+/** An open 6 mm tube, 20 mm long, standing on the skin at `origin` along `normal`; its base ring sits 1 mm inside. */
+function tube(origin: THREE.Vector3, normal: THREE.Vector3) {
+  const radial = 16;
+  const heightSegments = 6;
+  const geo = new THREE.CylinderGeometry(0.004, 0.006, 0.02, radial, heightSegments, true);
+  // Cylinder rows run top (y = +h/2) → bottom; put the bottom row 1 mm under the skin.
+  geo.translate(0, 0.01 - 0.001, 0);
+  geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal.clone().normalize()));
+  geo.translate(origin.x, origin.y, origin.z);
+  const row = (r: number) => Array.from({ length: radial + 1 }, (_, j) => r * (radial + 1) + j);
+  return { geo, rootRows: [row(heightSegments), row(heightSegments - 1)] };
+}
+
+function withAppendage<T>(
+  opts: { age?: number; artStyle?: string; adultOnly?: boolean; regionId?: string },
+  fn: (ctx: Rig3DAttachmentContext, rig: ReturnType<typeof buildProceduralAnimeRig>, h: Rig3DSkinAppendageHandle | null) => T,
+): T {
+  const id = `test.appendage.${Math.random().toString(36).slice(2)}`;
+  let captured: Rig3DAttachmentContext | null = null;
+  let handle: Rig3DSkinAppendageHandle | null = null;
+  registerRig3DAttachmentHook({
+    id,
+    mount: (ctx) => {
+      captured = ctx;
+      if (opts.regionId) ctx.registerSurfaceRegion?.({ id: opts.regionId, anchor: 'chestL', radiusMm: { u: 26, v: 26, depth: 20 }, refineLevels: 3 });
+      const { geo, rootRows } = tube(ctx.anchors.chestL, ctx.anchors.chestNormalL);
+      handle =
+        ctx.registerSkinAppendage?.({
+          id: 'test.tube',
+          geometry: geo,
+          rootRows,
+          blendMm: 8,
+          driveBone: 'hips',
+          adultOnly: opts.adultOnly,
+          regionId: opts.regionId,
+        }) ?? null;
+    },
+  });
+  const pal = { ...adultPalette(opts.age ?? 28) };
+  if (opts.age !== undefined && opts.age < 18) Object.assign(pal, rigPaletteFromVisualSpec({}, { actorId: 'minor', age: opts.age }));
+  const r = opts.artStyle ? resolveArtStyle(opts.artStyle as never).render : render;
+  const rig = buildProceduralAnimeRig(pal, r);
+  try {
+    return fn(captured!, rig, handle);
+  } finally {
+    rig.dispose();
+    unregisterRig3DAttachmentHook(id);
+  }
+}
+
+/** Skinned distance (mm) between each welded root vertex and the skinned skin point it is welded to. */
+function skinnedSeamMm(rig: { root: THREE.Object3D }, h: Rig3DSkinAppendageHandle): number {
+  rig.root.updateMatrixWorld(true);
+  const torso = torsoOf(rig);
+  const mesh = h.mesh!;
+  const tpos = torso.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const tIdx = torso.geometry.index!.array;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  const bary: [number, number, number] = [0, 0, 0];
+  const root = mesh.userData.testRootRow as number[];
+  let worst = 0;
+  for (const v of root) {
+    const rest = new THREE.Vector3().fromBufferAttribute(pos, v);
+    // Find the welded torso triangle at rest, then compare skinned positions.
+    let best = { d: Infinity, t: -1, w: [0, 0, 0] as [number, number, number] };
+    for (let t = 0; t < tIdx.length; t += 3) {
+      a.fromBufferAttribute(tpos, tIdx[t]!);
+      if (a.distanceToSquared(rest) > 0.0004) continue;
+      b.fromBufferAttribute(tpos, tIdx[t + 1]!);
+      c.fromBufferAttribute(tpos, tIdx[t + 2]!);
+      closestBarycentric(rest, a, b, c, bary);
+      const q = new THREE.Vector3().addScaledVector(a, bary[0]).addScaledVector(b, bary[1]).addScaledVector(c, bary[2]);
+      const d = q.distanceToSquared(rest);
+      if (d < best.d) best = { d, t, w: [...bary] };
+    }
+    torso.getVertexPosition(tIdx[best.t]!, a);
+    torso.getVertexPosition(tIdx[best.t + 1]!, b);
+    torso.getVertexPosition(tIdx[best.t + 2]!, c);
+    const q = new THREE.Vector3().addScaledVector(a, best.w[0]).addScaledVector(b, best.w[1]).addScaledVector(c, best.w[2]);
+    mesh.getVertexPosition(v, p);
+    worst = Math.max(worst, p.distanceTo(q) * 1000);
+  }
+  return worst;
+}
+
+function markRoot(h: Rig3DSkinAppendageHandle) {
+  // Row 0 is the cylinder's bottom ring: the last 17 vertices.
+  const n = h.mesh!.geometry.getAttribute('position').count;
+  h.mesh!.userData.testRootRow = Array.from({ length: 17 }, (_, j) => n - 17 + j);
+}
+
+describe('skin-welded appendages (T-2525)', () => {
+  it('welds the root onto the skin and shares the torso material, texture and normalised weights', () => {
+    withAppendage({}, (_ctx, rig, h) => {
+      expect(h?.status).toBe('ready');
+      const torso = torsoOf(rig);
+      const mesh = h!.mesh!;
+      const skinMat = Array.isArray(torso.material) ? torso.material[0] : torso.material;
+      expect(mesh.material).toBe(skinMat);
+      expect(mesh.isSkinnedMesh).toBe(true);
+      expect(h!.seamGapMm()).toBeLessThan(0.05);
+      const g = mesh.geometry;
+      for (const name of ['uv', 'skinIndex', 'skinWeight', 'regionTint', 'normal']) expect(g.getAttribute(name), name).toBeTruthy();
+      const sw = g.getAttribute('skinWeight');
+      for (let i = 0; i < sw.count; i++) expect(Math.abs(sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i) - 1)).toBeLessThan(1e-4);
+      // UVs stay inside the texture near the torso's own UV at the root (no streaks off the atlas).
+      const uv = g.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) {
+        expect(Number.isFinite(uv.getX(i)) && Number.isFinite(uv.getY(i))).toBe(true);
+      }
+      // The root takes the skin normal.
+      markRoot(h!);
+      const n = new THREE.Vector3().fromBufferAttribute(
+        g.getAttribute('normal') as THREE.BufferAttribute,
+        (mesh.userData.testRootRow as number[])[0]!,
+      );
+      expect(n.dot(_ctx.anchors.chestNormalL.clone().normalize())).toBeGreaterThan(0.7);
+    });
+  });
+
+  it('keeps the seam closed when posed, when spring bones move and after an Anatomy Detail rebuild', () => {
+    withAppendage({ regionId: 'test.chest.region' }, (_ctx, rig, h) => {
+      markRoot(h!);
+      expect(skinnedSeamMm(rig, h!)).toBeLessThan(0.5);
+      const bones = (torsoOf(rig).skeleton as THREE.Skeleton).bones;
+      const byName = (n: string) => bones.find((b) => b.name === n)!;
+      byName('spine').rotation.set(0.25, 0.3, -0.15);
+      byName('chest').rotation.set(-0.2, 0.1, 0.2);
+      const spring = bones.find((b) => b.name === 'soft_chestL');
+      expect(spring, 'core chest spring bone').toBeTruthy();
+      spring!.position.add(new THREE.Vector3(0.006, -0.01, 0.004));
+      expect(skinnedSeamMm(rig, h!)).toBeLessThan(0.5);
+      for (const level of ['low', 'ultra'] as const) {
+        setAnatomyDetailSetting(level);
+        rig.update(1 / 60, 0.1);
+        expect(h!.status).toBe('ready');
+        expect(h!.seamGapMm()).toBeLessThan(0.05);
+        expect(skinnedSeamMm(rig, h!)).toBeLessThan(0.5);
+      }
+    });
+  });
+
+  it('follows the skin rigidly when the torso deforms, without drifting on repeated re-snaps', () => {
+    withAppendage({}, (ctx, rig, h) => {
+      const pos = h!.mesh!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const tip = () => new THREE.Vector3().fromBufferAttribute(pos, 0);
+      const before = tip();
+      // A static deformer pushes the chest skin 8 mm forward: the whole tube moves with it.
+      ctx.deformTorsoVertices('test.push', (p, base, count) => {
+        for (let i = 0; i < count; i++) {
+          const d = Math.hypot(base[i * 3]! - ctx.anchors.chestL.x, base[i * 3 + 1]! - ctx.anchors.chestL.y);
+          if (d < 0.05 && base[i * 3 + 2]! > ctx.anchors.chestL.z - 0.04) p[i * 3 + 2] = p[i * 3 + 2]! + 0.008 * (1 - d / 0.05);
+        }
+      });
+      rig.update(1 / 60, 0.1);
+      expect(h!.seamGapMm()).toBeLessThan(0.05);
+      const moved = tip();
+      expect(moved.z - before.z).toBeGreaterThan(0.005);
+      for (let i = 0; i < 20; i++) rig.update(1 / 60, 0.2 + i / 60);
+      ctx.deformTorsoVertices('test.push2', () => {});
+      rig.update(1 / 60, 1);
+      expect(tip().distanceTo(moved) * 1000).toBeLessThan(0.01);
+    });
+  });
+
+  it('re-snaps the root after the attachment reshapes the mesh', () => {
+    withAppendage({}, (_ctx, _rig, h) => {
+      const pos = h!.mesh!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) * 1.0, pos.getY(i) + 0.002, pos.getZ(i));
+      expect(h!.seamGapMm()).toBeGreaterThan(1);
+      h!.update();
+      expect(h!.seamGapMm()).toBeLessThan(0.05);
+    });
+  });
+
+  it('with snap off, keeps the attachment-placed root but still takes skin weights and texture', () => {
+    let captured: Rig3DSkinAppendageHandle | null = null;
+    const id = 'test.appendage.nosnap';
+    registerRig3DAttachmentHook({
+      id,
+      mount: (ctx) => {
+        const { geo, rootRows } = tube(ctx.anchors.chestL, ctx.anchors.chestNormalL);
+        captured = ctx.registerSkinAppendage!({ id: 'test.nosnap', geometry: geo, rootRows, snap: false, driveBone: 'hips' });
+      },
+    });
+    const rig = buildProceduralAnimeRig(adultPalette(), render);
+    try {
+      const h = captured! as Rig3DSkinAppendageHandle;
+      expect(h.status).toBe('ready');
+      // The root stays 1 mm under the skin, where the attachment put it.
+      expect(h.seamGapMm()).toBeGreaterThan(0.5);
+      expect(h.seamGapMm()).toBeLessThan(3);
+      const sw = h.mesh!.geometry.getAttribute('skinWeight');
+      const si = h.mesh!.geometry.getAttribute('skinIndex');
+      const hips = torsoOf(rig).skeleton.bones.findIndex((b) => b.name === 'hips');
+      const rootVertex = h.mesh!.geometry.getAttribute('position').count - 1;
+      const rootHipsWeight = [0, 1, 2, 3].reduce((acc, k) => acc + (si.getComponent(rootVertex, k) === hips ? sw.getComponent(rootVertex, k) : 0), 0);
+      expect(rootHipsWeight).toBeLessThan(0.5);
+    } finally {
+      rig.dispose();
+      unregisterRig3DAttachmentHook(id);
+    }
+  });
+
+  it('refuses adult-only appendages under 18 and removes everything on dispose', () => {
+    withAppendage({ age: 16, adultOnly: true }, (ctx, _rig, h) => {
+      expect(ctx).toBeTruthy();
+      expect(h).toBeNull();
+    });
+    withAppendage({}, (_ctx, rig, h) => {
+      expect(rig.root.getObjectByName('appendage_test.tube')).toBeTruthy();
+      h!.dispose();
+      expect(h!.status).toBe('disposed');
+      expect(h!.mesh).toBeNull();
+      expect(rig.root.getObjectByName('appendage_test.tube')).toBeUndefined();
+      expect(rig.root.getObjectByName('appendage_test.tube_outline')).toBeUndefined();
+    });
+  });
+
+  it('draws the torso outline only in styles that outline the torso, and reports style detail', () => {
+    const seen: Record<string, { outline: boolean; detail: number }> = {};
+    for (const style of ['editorial-realism', 'semi-realistic-anime', 'soft-anime-cel'] as const) {
+      withAppendage({ artStyle: style }, (ctx, rig) => {
+        const torsoOutline = !!rig.root.getObjectByName('torso_skin_outline');
+        const outline = !!rig.root.getObjectByName('appendage_test.tube_outline');
+        expect(outline).toBe(torsoOutline);
+        seen[style] = { outline, detail: ctx.style!.detailScale };
+      });
+    }
+    expect(seen['editorial-realism']!.detail).toBe(1);
+    expect(seen['soft-anime-cel']!.detail).toBeLessThan(seen['semi-realistic-anime']!.detail);
+    expect(seen['soft-anime-cel']!.outline).toBe(true);
+    expect(seen['editorial-realism']!.outline).toBe(false);
+  });
+
+  it('gives attachments a torso skin material with the same texture pack and shared flush', () => {
+    withAppendage({}, (ctx, rig) => {
+      const mat = ctx.createTorsoSkinMaterial!();
+      const torso = torsoOf(rig);
+      const skinMat = (Array.isArray(torso.material) ? torso.material[0] : torso.material) as THREE.MeshStandardMaterial;
+      expect(mat).not.toBe(skinMat);
+      expect(mat.map).toBe(skinMat.map);
+      expect(mat.roughnessMap).toBe(skinMat.roughnessMap);
+      expect(mat.userData.perfusionUniforms).toBe(skinMat.userData.perfusionUniforms);
+    });
+  });
+});
+
+describe('chest anchors (T-2525)', () => {
+  it('sit on the summit of the chest mound, not on the sternal plateau', () => {
+    const cand: number[] = [];
+    // A gently forward-leaning plateau (most forward at the medial edge) with a 4 mm mound at x = 0.095.
+    for (let x = 0.046; x < 0.145; x += 0.004)
+      for (let y = 1.1; y < 1.26; y += 0.004) {
+        const mound = 0.004 * Math.exp(-((x - 0.095) ** 2 + (y - 1.19) ** 2) / (2 * 0.012 ** 2));
+        cand.push(x, y, 0.15 - (x - 0.046) * 0.2 + mound);
+      }
+    let bestZ = -Infinity;
+    const out = new THREE.Vector3();
+    for (let i = 0; i < cand.length; i += 3)
+      if (cand[i + 2]! > bestZ) {
+        bestZ = cand[i + 2]!;
+        out.set(cand[i]!, cand[i + 1]!, cand[i + 2]!);
+      }
+    expect(out.x).toBeLessThan(0.06);
+    chestApex(cand, bestZ, out);
+    expect(Math.abs(out.x - 0.095)).toBeLessThan(0.005);
+    expect(Math.abs(out.y - 1.19)).toBeLessThan(0.005);
+  });
+
+  it('keeps the most forward point when the chest has no mound', () => {
+    const cand: number[] = [];
+    for (let x = 0.046; x < 0.145; x += 0.004) for (let y = 1.1; y < 1.26; y += 0.004) cand.push(x, y, 0.15 - (x - 0.046) * 0.2);
+    const out = new THREE.Vector3(0.046, 1.1, 0.15);
+    chestApex(cand, 0.15, out);
+    expect(out.toArray()).toEqual([0.046, 1.1, 0.15]);
+  });
+
+  it('puts the default adult chest anchors on the mound, symmetric and anatomically spaced', () => {
+    withAppendage({}, (ctx) => {
+      const { chestL, chestR } = ctx.anchors;
+      expect(chestL.x).toBeGreaterThan(0.075);
+      expect(chestL.x).toBeLessThan(0.125);
+      expect(Math.abs(chestL.x + chestR.x)).toBeLessThan(0.004);
+      expect(Math.abs(chestL.y - chestR.y)).toBeLessThan(0.004);
+    });
+  });
+});

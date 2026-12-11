@@ -1,0 +1,623 @@
+// Skin-welded appendages (T-2525): skinned meshes that grow out of torso_skin without a visible seam.
+//
+// An attachment hands over a geometry in torso bind (model) space plus its root row(s). Base then:
+// - snaps the first root row onto the nearest torso triangles and keeps it there (barycentric weld);
+// - copies the torso's normal, UV and pre-spring skin weights at the weld, blending the weights to a drive bone with
+//   distance from the root, and registers the mesh with soft tissue so spring bones paint it exactly like the skin;
+// - maps the rest of the mesh into the torso texture around the root (mirrored, at the torso's texel density);
+// - renders it with the torso's own skin material (texture pack, art-style shader, perfusion) and the torso's outline.
+// Colour (mucosa, pigment) goes in the `regionTint` attribute the skin shader already reads. Anatomy-neutral.
+import * as THREE from 'three';
+
+const MM = 0.001;
+/** Half-width (mm) of the torso texture window mapped onto an appendage before it mirrors. */
+const UV_WINDOW_MM = 25;
+
+export interface Rig3DSkinAppendageSpec {
+  id: string;
+  adultOnly?: boolean;
+  /** Weld only to this surface region's vertices (faster, and never to the wrong side of the body). */
+  regionId?: string;
+  /**
+   * Indexed geometry in torso bind (model) space. Base adds skinIndex/skinWeight/uv/regionTint if missing. The caller
+   * keeps ownership: dispose it after the handle.
+   */
+  geometry: THREE.BufferGeometry;
+  /** Vertex indices of the root. Row 0 is welded onto the skin; later rows take a share of the skin normal. */
+  rootRows: ArrayLike<number>[];
+  /** Distance (mm) over which skin weights blend into the drive bone. Default 12. */
+  blendMm?: number;
+  /** Bone the free part follows. Default 'hips'. */
+  driveBone?: string;
+  /** 'skin' shares the torso material; 'mucosa' shares the port canal material. Default 'skin'. */
+  material?: 'skin' | 'mucosa';
+  /** Draw the torso's ink outline around it when the art style has one. Default true. */
+  outline?: boolean;
+  /**
+   * How the free part follows when the skin under the root moves (static deformers, sculpts, region rebuilds):
+   * 'rigid' (default) moves and turns the whole mesh with the welded root and the skin normal there; 'translate'
+   * only moves it; 'none' leaves everything but the root where the attachment put it (roots along a line, like a
+   * fold welded to a rim, usually want 'none').
+   */
+  follow?: 'rigid' | 'translate' | 'none';
+  /**
+   * Snap row 0 onto the static skin (default true). Set false when the attachment already places the root on live
+   * skin (e.g. a fold on a port rim the solver stretches): weights, texture and normals still come from the weld.
+   */
+  snap?: boolean;
+  /** Give the root rows the skin's normal (default true). Turn off for closed shapes whose root is not a flat ring. */
+  skinNormals?: boolean;
+}
+
+export type Rig3DSkinAppendageStatus = 'ready' | 'failed' | 'disposed';
+
+export interface Rig3DSkinAppendageHandle {
+  readonly id: string;
+  readonly status: Rig3DSkinAppendageStatus;
+  readonly mesh: THREE.SkinnedMesh | null;
+  /** Positions changed (same topology): re-snap the root, refresh normals and texture mapping. Weights are kept. */
+  update(): void;
+  /** Re-derive weld, weights and texture mapping from scratch (e.g. after a large shape change). */
+  rebind(): void;
+  /** Largest distance (mm) between a welded root vertex and the skin point it is welded to. */
+  seamGapMm(): number;
+  dispose(): void;
+}
+
+export interface SkinAppendageSystemOptions {
+  torsoMesh: THREE.SkinnedMesh;
+  skeleton: THREE.Skeleton;
+  bonesByName: Record<string, THREE.Bone>;
+  /** Parent for appendage meshes (the torso's parent). */
+  parent: THREE.Object3D;
+  skinMaterial: THREE.Material;
+  mucosaMaterial: THREE.Material;
+  /** Torso rest shape after static deformers (what the skin looks like before contacts), and its normals. */
+  staticPositions: () => Float32Array;
+  staticNormals: () => Float32Array;
+  regionVerts: (id: string) => Uint32Array | null;
+  softTissue?: {
+    repaint(geometry: THREE.BufferGeometry): void;
+    removePaintTarget(geometry: THREE.BufferGeometry): void;
+    baseSkinOf(geometry: THREE.BufferGeometry): { index: ArrayLike<number>; weight: ArrayLike<number> } | null;
+  } | null;
+  attachOutline?: (name: string, geometry: THREE.BufferGeometry) => THREE.SkinnedMesh | null;
+  allowAdult?: boolean;
+}
+
+export interface SkinAppendageSystem {
+  register(spec: Rig3DSkinAppendageSpec): Rig3DSkinAppendageHandle | null;
+  /** The torso was rebuilt (new topology or weights): weld everything again. */
+  rebindAll(): void;
+  /** The torso's static shape changed (deformers): re-snap every root. */
+  resnapAll(): void;
+  list(): Rig3DSkinAppendageHandle[];
+  dispose(): void;
+}
+
+interface Weld {
+  /** Torso triangle corners and barycentrics for each row-0 vertex. */
+  tri: Uint32Array;
+  bary: Float32Array;
+}
+
+interface Entry {
+  spec: Rig3DSkinAppendageSpec;
+  mesh: THREE.SkinnedMesh;
+  outline: THREE.SkinnedMesh | null;
+  status: Rig3DSkinAppendageStatus;
+  row0: Uint32Array;
+  weld: Weld;
+  /** Per vertex: index into row0 of the nearest welded root vertex, and its distance (mm) at bind time. */
+  nearestRoot: Int32Array;
+  rootDistMm: Float32Array;
+  /** Torso vertex count the weld was made against; a different count means the weld is stale until rebind. */
+  torsoCount: number;
+  /** Positions as the attachment last wrote them; every snap starts from these, so repeated snaps never drift. */
+  source: Float32Array;
+  handle: Rig3DSkinAppendageHandle;
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Mirror x into [-w, w] (triangle wave), so a texture window never runs off its patch. */
+function mirror(x: number, w: number): number {
+  const p = 4 * w;
+  const y = (((x + w) % p) + p) % p;
+  return (y < 2 * w ? y : p - y) - w;
+}
+
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _q = new THREE.Vector3();
+
+/** Closest point on triangle abc to p, as barycentrics (Ericson, Real-Time Collision Detection 5.1.5). */
+export function closestBarycentric(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, out: [number, number, number]) {
+  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z; // prettier-ignore
+  const acx = c.x - a.x, acy = c.y - a.y, acz = c.z - a.z; // prettier-ignore
+  const apx = p.x - a.x, apy = p.y - a.y, apz = p.z - a.z; // prettier-ignore
+  const d1 = abx * apx + aby * apy + abz * apz;
+  const d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) return void ((out[0] = 1), (out[1] = 0), (out[2] = 0));
+  const bpx = p.x - b.x, bpy = p.y - b.y, bpz = p.z - b.z; // prettier-ignore
+  const d3 = abx * bpx + aby * bpy + abz * bpz;
+  const d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) return void ((out[0] = 0), (out[1] = 1), (out[2] = 0));
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    return void ((out[0] = 1 - v), (out[1] = v), (out[2] = 0));
+  }
+  const cpx = p.x - c.x, cpy = p.y - c.y, cpz = p.z - c.z; // prettier-ignore
+  const d5 = abx * cpx + aby * cpy + abz * cpz;
+  const d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) return void ((out[0] = 0), (out[1] = 0), (out[2] = 1));
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    return void ((out[0] = 1 - w), (out[1] = 0), (out[2] = w));
+  }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    return void ((out[0] = 0), (out[1] = 1 - w), (out[2] = w));
+  }
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  out[0] = 1 - v - w;
+  out[1] = v;
+  out[2] = w;
+}
+
+/** Merge weighted influences into the four strongest, normalised. */
+function topFour(map: Map<number, number>, outIdx: number[], outW: number[]): void {
+  const sorted = [...map.entries()]
+    .filter(([, w]) => w > 1e-5)
+    .sort((x, y) => y[1] - x[1])
+    .slice(0, 4);
+  let sum = 0;
+  for (const [, w] of sorted) sum += w;
+  for (let k = 0; k < 4; k++) {
+    outIdx[k] = sorted[k]?.[0] ?? 0;
+    outW[k] = sorted[k] && sum > 0 ? sorted[k]![1] / sum : 0;
+  }
+  if (sum <= 0) outW[0] = 1;
+}
+
+export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): SkinAppendageSystem {
+  const torsoGeo = opts.torsoMesh.geometry;
+  const entries = new Map<string, Entry>();
+  // Vertex → triangles adjacency for the current torso topology (rebuilt lazily when the index changes).
+  let adjFor: THREE.BufferAttribute | null = null;
+  let adjStart = new Uint32Array(0);
+  let adjTris = new Uint32Array(0);
+
+  const adjacency = () => {
+    const index = torsoGeo.index;
+    if (!index) return null;
+    if (adjFor === index && adjStart.length === torsoGeo.getAttribute('position').count + 1) return index;
+    const n = torsoGeo.getAttribute('position').count;
+    const I = index.array;
+    const counts = new Uint32Array(n + 1);
+    for (let i = 0; i < I.length; i++) counts[I[i]! + 1]!++;
+    for (let i = 0; i < n; i++) counts[i + 1]! += counts[i]!;
+    const fill = counts.slice(0, n);
+    const tris = new Uint32Array(I.length);
+    for (let i = 0; i < I.length; i++) tris[fill[I[i]!]!++] = (i / 3) | 0;
+    adjStart = counts;
+    adjTris = tris;
+    adjFor = index;
+    return index;
+  };
+
+  const torsoPoint = (P: Float32Array, i: number, out: THREE.Vector3) => out.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
+
+  /** Weld row-0 vertices to their closest torso triangles (search via nearest candidate vertex and its fan). */
+  const computeWeld = (e: Entry): Weld | null => {
+    const index = adjacency();
+    if (!index) return null;
+    const I = index.array;
+    const P = opts.staticPositions();
+    const count = Math.min(P.length / 3, torsoGeo.getAttribute('position').count);
+    const candidates = e.spec.regionId ? opts.regionVerts(e.spec.regionId) : null;
+    const pos = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const tri = new Uint32Array(e.row0.length * 3);
+    const bary = new Float32Array(e.row0.length * 3);
+    const b: [number, number, number] = [0, 0, 0];
+    for (let k = 0; k < e.row0.length; k++) {
+      _p.fromBufferAttribute(pos, e.row0[k]!);
+      let best = -1;
+      let bestD = Infinity;
+      const consider = (i: number) => {
+        const d = (P[i * 3]! - _p.x) ** 2 + (P[i * 3 + 1]! - _p.y) ** 2 + (P[i * 3 + 2]! - _p.z) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      };
+      if (candidates?.length) for (const i of candidates) consider(i);
+      else for (let i = 0; i < count; i++) consider(i);
+      if (best < 0) return null;
+      // Closest point over the fans of the nearest vertex and its one-ring.
+      let bestTri = -1;
+      let bestTriD = Infinity;
+      const fan = new Set<number>();
+      for (let q = adjStart[best]!; q < adjStart[best + 1]!; q++) {
+        const t = adjTris[q]!;
+        for (let c = 0; c < 3; c++) {
+          const v = I[t * 3 + c]!;
+          for (let r = adjStart[v]!; r < adjStart[v + 1]!; r++) fan.add(adjTris[r]!);
+        }
+      }
+      for (const t of fan) {
+        torsoPoint(P, I[t * 3]!, _a);
+        torsoPoint(P, I[t * 3 + 1]!, _b);
+        torsoPoint(P, I[t * 3 + 2]!, _c);
+        closestBarycentric(_p, _a, _b, _c, b);
+        _q.set(0, 0, 0).addScaledVector(_a, b[0]).addScaledVector(_b, b[1]).addScaledVector(_c, b[2]);
+        const d = _q.distanceToSquared(_p);
+        if (d < bestTriD) {
+          bestTriD = d;
+          bestTri = t;
+          bary[k * 3] = b[0];
+          bary[k * 3 + 1] = b[1];
+          bary[k * 3 + 2] = b[2];
+        }
+      }
+      if (bestTri < 0) return null;
+      tri[k * 3] = I[bestTri * 3]!;
+      tri[k * 3 + 1] = I[bestTri * 3 + 1]!;
+      tri[k * 3 + 2] = I[bestTri * 3 + 2]!;
+    }
+    return { tri, bary };
+  };
+
+  const interp = (src: ArrayLike<number>, stride: number, w: Weld, k: number, out: number[]) => {
+    for (let c = 0; c < stride; c++) {
+      out[c] =
+        src[w.tri[k * 3]! * stride + c]! * w.bary[k * 3]! +
+        src[w.tri[k * 3 + 1]! * stride + c]! * w.bary[k * 3 + 1]! +
+        src[w.tri[k * 3 + 2]! * stride + c]! * w.bary[k * 3 + 2]!;
+    }
+  };
+
+  /** Snap row 0 onto the skin, refresh normals (skin normal at the root), and map the texture window. */
+  const weldValid = (e: Entry) => e.status === 'ready' && opts.staticPositions().length / 3 === e.torsoCount;
+
+  const snapAndMap = (e: Entry) => {
+    if (!weldValid(e)) return;
+    const g = e.mesh.geometry;
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    if (e.source.length === pos.array.length) (pos.array as Float32Array).set(e.source);
+    const P = opts.staticPositions();
+    const N = opts.staticNormals();
+    const tmp = [0, 0, 0];
+    const snap = e.spec.snap !== false;
+    const follow = snap ? (e.spec.follow ?? 'rigid') : 'none';
+    if (follow !== 'none' && e.row0.length) {
+      // Where the attachment put the root, and where the skin is now.
+      const c0 = new THREE.Vector3();
+      const c1 = new THREE.Vector3();
+      const n1 = new THREE.Vector3();
+      for (let k = 0; k < e.row0.length; k++) {
+        c0.add(_p.fromBufferAttribute(pos, e.row0[k]!));
+        interp(P, 3, e.weld, k, tmp);
+        c1.add(_p.set(tmp[0]!, tmp[1]!, tmp[2]!));
+        interp(N, 3, e.weld, k, tmp);
+        n1.add(_p.set(tmp[0]!, tmp[1]!, tmp[2]!));
+      }
+      c0.divideScalar(e.row0.length);
+      c1.divideScalar(e.row0.length);
+      const rot = new THREE.Quaternion();
+      if (follow === 'rigid' && n1.lengthSq() > 1e-12) {
+        // Root plane normal (Newell), turned toward the body of the appendage.
+        const n0 = new THREE.Vector3();
+        for (let k = 0; k < e.row0.length; k++) {
+          _a.fromBufferAttribute(pos, e.row0[k]!);
+          _b.fromBufferAttribute(pos, e.row0[(k + 1) % e.row0.length]!);
+          n0.x += (_a.y - _b.y) * (_a.z + _b.z);
+          n0.y += (_a.z - _b.z) * (_a.x + _b.x);
+          n0.z += (_a.x - _b.x) * (_a.y + _b.y);
+        }
+        if (n0.lengthSq() > 1e-14) {
+          const body = new THREE.Vector3();
+          for (let i = 0; i < pos.count; i++) body.add(_p.fromBufferAttribute(pos, i));
+          body.divideScalar(pos.count).sub(c0);
+          n0.normalize();
+          if (n0.dot(body) < 0) n0.negate();
+          rot.setFromUnitVectors(n0, n1.normalize());
+        }
+      }
+      if (c0.distanceToSquared(c1) > 1e-14 || Math.abs(rot.w) < 1 - 1e-9) {
+        for (let i = 0; i < pos.count; i++) {
+          _p.fromBufferAttribute(pos, i).sub(c0).applyQuaternion(rot).add(c1);
+          pos.setXYZ(i, _p.x, _p.y, _p.z);
+        }
+      }
+    }
+    if (snap) {
+      for (let k = 0; k < e.row0.length; k++) {
+        interp(P, 3, e.weld, k, tmp);
+        pos.setXYZ(e.row0[k]!, tmp[0]!, tmp[1]!, tmp[2]!);
+      }
+    }
+    pos.needsUpdate = true;
+    g.computeVertexNormals();
+    const nrm = g.getAttribute('normal') as THREE.BufferAttribute;
+    const rowNormal = (k: number) => {
+      interp(N, 3, e.weld, k, tmp);
+      return _q.set(tmp[0]!, tmp[1]!, tmp[2]!).normalize();
+    };
+    const skinNormals = e.spec.skinNormals !== false;
+    for (let k = 0; skinNormals && k < e.row0.length; k++) {
+      const rn = rowNormal(k);
+      nrm.setXYZ(e.row0[k]!, rn.x, rn.y, rn.z);
+    }
+    // Later root rows: half the skin normal, so shading turns smoothly from the skin into the appendage.
+    for (let r = 1; skinNormals && r < e.spec.rootRows.length; r++) {
+      const share = 0.5 / r;
+      for (const v of Array.from(e.spec.rootRows[r]!)) {
+        const k = e.nearestRoot[v]!;
+        if (k < 0) continue;
+        rowNormal(k);
+        _p.fromBufferAttribute(nrm, v).lerp(_q, share).normalize();
+        nrm.setXYZ(v, _p.x, _p.y, _p.z);
+      }
+    }
+    nrm.needsUpdate = true;
+
+    // Texture: exact torso UV on the weld; elsewhere the torso texture around the root at its own density.
+    const uvTorso = torsoGeo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    let uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    if (!uv || uv.count !== pos.count) {
+      uv = new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2);
+      g.setAttribute('uv', uv);
+    }
+    if (uvTorso) {
+      const UVt = uvTorso.array as Float32Array;
+      const tangents = e.row0.length ? new Float32Array(e.row0.length * 8) : new Float32Array(0);
+      const U = [0, 0];
+      for (let k = 0; k < e.row0.length; k++) {
+        interp(UVt, 2, e.weld, k, U);
+        tangents[k * 8] = U[0]!;
+        tangents[k * 8 + 1] = U[1]!;
+        // dP/du and dP/dv of the weld triangle (metres per UV unit), for offsets around the root.
+        const [a, b, c] = [e.weld.tri[k * 3]!, e.weld.tri[k * 3 + 1]!, e.weld.tri[k * 3 + 2]!];
+        torsoPoint(P, a, _a);
+        torsoPoint(P, b, _b).sub(_a);
+        torsoPoint(P, c, _c).sub(_a);
+        const du1 = UVt[b * 2]! - UVt[a * 2]!;
+        const dv1 = UVt[b * 2 + 1]! - UVt[a * 2 + 1]!;
+        const du2 = UVt[c * 2]! - UVt[a * 2]!;
+        const dv2 = UVt[c * 2 + 1]! - UVt[a * 2 + 1]!;
+        const det = du1 * dv2 - du2 * dv1;
+        if (Math.abs(det) > 1e-12) {
+          const r = 1 / det;
+          tangents[k * 8 + 2] = (_b.x * dv2 - _c.x * dv1) * r;
+          tangents[k * 8 + 3] = (_b.y * dv2 - _c.y * dv1) * r;
+          tangents[k * 8 + 4] = (_b.z * dv2 - _c.z * dv1) * r;
+          tangents[k * 8 + 5] = (_c.x * du1 - _b.x * du2) * r;
+          tangents[k * 8 + 6] = (_c.y * du1 - _b.y * du2) * r;
+          tangents[k * 8 + 7] = (_c.z * du1 - _b.z * du2) * r;
+        }
+      }
+      const T = new THREE.Vector3();
+      const B = new THREE.Vector3();
+      const root = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        const k = e.nearestRoot[i]!;
+        if (k < 0) continue;
+        const u0 = tangents[k * 8]!;
+        const v0 = tangents[k * 8 + 1]!;
+        T.set(tangents[k * 8 + 2]!, tangents[k * 8 + 3]!, tangents[k * 8 + 4]!);
+        B.set(tangents[k * 8 + 5]!, tangents[k * 8 + 6]!, tangents[k * 8 + 7]!);
+        const tl = T.length();
+        const bl = B.length();
+        if (tl < 1e-9 || bl < 1e-9) {
+          uv.setXY(i, u0, v0);
+          continue;
+        }
+        root.fromBufferAttribute(pos, e.row0[k]!);
+        _p.fromBufferAttribute(pos, i).sub(root);
+        n.crossVectors(T, B).normalize();
+        // Offsets in mm along the texture axes; the part along the skin normal continues along v.
+        const oT = mirror(_p.dot(T) / tl / MM, UV_WINDOW_MM);
+        const oB = mirror((_p.dot(B) / bl + Math.abs(_p.dot(n))) / MM, UV_WINDOW_MM);
+        uv.setXY(i, u0 + (oT * MM) / tl, v0 + (oB * MM) / bl);
+      }
+      uv.needsUpdate = true;
+    }
+  };
+
+  /** Full bind: weld, nearest-root table, blended weights, soft-tissue paint, texture mapping. */
+  const bind = (e: Entry) => {
+    const srcPos = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    if (e.source.length === srcPos.array.length) (srcPos.array as Float32Array).set(e.source);
+    else e.source = new Float32Array(srcPos.array as Float32Array);
+    const weld = computeWeld(e);
+    if (!weld) {
+      e.status = 'failed';
+      e.mesh.visible = false;
+      return;
+    }
+    e.weld = weld;
+    e.torsoCount = opts.staticPositions().length / 3;
+    e.status = 'ready';
+    e.mesh.visible = true;
+    const g = e.mesh.geometry;
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    const n = pos.count;
+    // Nearest welded root vertex per vertex, at bind time (before snapping, distances are what the attachment built).
+    e.nearestRoot = new Int32Array(n).fill(-1);
+    e.rootDistMm = new Float32Array(n);
+    const roots = Array.from(e.row0, (v) => new THREE.Vector3().fromBufferAttribute(pos, v));
+    for (let i = 0; i < n; i++) {
+      _p.fromBufferAttribute(pos, i);
+      let best = -1;
+      let bestD = Infinity;
+      for (let k = 0; k < roots.length; k++) {
+        const d = roots[k]!.distanceToSquared(_p);
+        if (d < bestD) {
+          bestD = d;
+          best = k;
+        }
+      }
+      e.nearestRoot[i] = best;
+      e.rootDistMm[i] = Math.sqrt(bestD) / MM;
+    }
+    for (let k = 0; k < e.row0.length; k++) {
+      e.nearestRoot[e.row0[k]!] = k;
+      e.rootDistMm[e.row0[k]!] = 0;
+    }
+    snapAndMap(e);
+
+    // Weights: the skin's pre-spring weights at the weld, blending into the drive bone with distance from the root.
+    const base = opts.softTissue?.baseSkinOf(torsoGeo) ?? {
+      index: (torsoGeo.getAttribute('skinIndex') as THREE.BufferAttribute).array,
+      weight: (torsoGeo.getAttribute('skinWeight') as THREE.BufferAttribute).array,
+    };
+    const drive = opts.skeleton.bones.indexOf(opts.bonesByName[e.spec.driveBone ?? 'hips'] ?? opts.bonesByName.hips!);
+    const blendMm = Math.max(0.5, e.spec.blendMm ?? 12);
+    const si = new Uint16Array(n * 4);
+    const sw = new Float32Array(n * 4);
+    const rootSkin = e.row0.length ? new Array<Map<number, number>>(e.row0.length) : [];
+    for (let k = 0; k < e.row0.length; k++) {
+      const m = new Map<number, number>();
+      for (let c = 0; c < 3; c++) {
+        const v = e.weld.tri[k * 3 + c]!;
+        const bw = e.weld.bary[k * 3 + c]!;
+        for (let j = 0; j < 4; j++) {
+          const w = base.weight[v * 4 + j]! * bw;
+          if (w <= 0) continue;
+          const bi = base.index[v * 4 + j]!;
+          m.set(bi, (m.get(bi) ?? 0) + w);
+        }
+      }
+      rootSkin[k] = m;
+    }
+    const idx = [0, 0, 0, 0];
+    const wts = [0, 0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const k = e.nearestRoot[i]!;
+      const a = drive >= 0 ? smoothstep(0, blendMm, e.rootDistMm[i]!) : 0;
+      const m = new Map<number, number>();
+      for (const [bi, w] of rootSkin[k] ?? []) m.set(bi, w * (1 - a));
+      if (drive >= 0 && a > 0) m.set(drive, (m.get(drive) ?? 0) + a);
+      topFour(m, idx, wts);
+      for (let j = 0; j < 4; j++) {
+        si[i * 4 + j] = idx[j]!;
+        sw[i * 4 + j] = wts[j]!;
+      }
+    }
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    if (!g.getAttribute('regionTint')) {
+      const tint = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) tint[i * 4 + 3] = 1;
+      g.setAttribute('regionTint', new THREE.BufferAttribute(tint, 4));
+    }
+    // Spring bones paint the appendage from the same field as the skin, so the weld jiggles with it.
+    opts.softTissue?.repaint(g);
+    g.computeBoundingSphere();
+  };
+
+  const seamGapMm = (e: Entry): number => {
+    if (!weldValid(e)) return Infinity;
+    const pos = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const P = opts.staticPositions();
+    const tmp = [0, 0, 0];
+    let worst = 0;
+    for (let k = 0; k < e.row0.length; k++) {
+      interp(P, 3, e.weld, k, tmp);
+      _p.fromBufferAttribute(pos, e.row0[k]!);
+      worst = Math.max(worst, _p.distanceTo(_q.set(tmp[0]!, tmp[1]!, tmp[2]!)) / MM);
+    }
+    return worst;
+  };
+
+  const unregister = (e: Entry) => {
+    if (entries.get(e.spec.id) === e) entries.delete(e.spec.id);
+    if (e.status === 'disposed') return;
+    e.status = 'disposed';
+    opts.softTissue?.removePaintTarget(e.mesh.geometry);
+    e.mesh.removeFromParent();
+    e.outline?.removeFromParent();
+  };
+
+  const system: SkinAppendageSystem = {
+    register(spec) {
+      if (!spec?.id || !spec.geometry?.getAttribute('position') || !spec.geometry.index || !spec.rootRows?.[0]?.length) return null;
+      if (spec.adultOnly && !opts.allowAdult) return null;
+      const prior = entries.get(spec.id);
+      if (prior) unregister(prior);
+      const mesh = new THREE.SkinnedMesh(spec.geometry, spec.material === 'mucosa' ? opts.mucosaMaterial : opts.skinMaterial);
+      mesh.name = `appendage_${spec.id}`;
+      mesh.frustumCulled = false;
+      mesh.userData.skinAppendage = spec.id;
+      mesh.userData.adultOnly = !!spec.adultOnly;
+      opts.parent.add(mesh);
+      mesh.bind(opts.skeleton, opts.torsoMesh.bindMatrix.clone());
+      const e = {
+        spec,
+        mesh,
+        outline: null,
+        status: 'failed',
+        row0: Uint32Array.from(spec.rootRows[0]),
+        weld: { tri: new Uint32Array(0), bary: new Float32Array(0) },
+        nearestRoot: new Int32Array(0),
+        rootDistMm: new Float32Array(0),
+        source: new Float32Array((spec.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array),
+      } as unknown as Entry;
+      e.handle = {
+        id: spec.id,
+        get status() {
+          return e.status;
+        },
+        get mesh() {
+          return e.status === 'disposed' ? null : e.mesh;
+        },
+        update: () => {
+          if (e.status === 'disposed') return;
+          e.source = new Float32Array((e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array);
+          if (e.status === 'ready') snapAndMap(e);
+        },
+        rebind: () => {
+          if (e.status !== 'disposed') bind(e);
+        },
+        seamGapMm: () => seamGapMm(e),
+        dispose: () => unregister(e),
+      };
+      entries.set(spec.id, e);
+      bind(e);
+      if (spec.outline !== false && opts.attachOutline) {
+        e.outline = opts.attachOutline(mesh.name, spec.geometry);
+        if (e.outline) {
+          e.outline.bind(opts.skeleton, opts.torsoMesh.bindMatrix.clone());
+          e.outline.visible = mesh.visible;
+        }
+      }
+      return e.handle;
+    },
+    rebindAll() {
+      for (const e of entries.values()) {
+        bind(e);
+        if (e.outline) e.outline.visible = e.mesh.visible;
+      }
+    },
+    resnapAll() {
+      for (const e of entries.values()) if (e.status === 'ready') snapAndMap(e);
+    },
+    list: () => [...entries.values()].map((e) => e.handle),
+    dispose() {
+      for (const e of [...entries.values()]) unregister(e);
+    },
+  };
+  return system;
+}

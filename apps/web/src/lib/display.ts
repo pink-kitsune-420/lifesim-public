@@ -1,7 +1,13 @@
 // Display preferences (T-1802): text size, contrast and motion. Kept in this browser for every game, applied to the
 // page as data attributes the stylesheet reads, so a change shows at once and nothing in a save changes.
 import { normalizeArtStyleSetting, type ArtStyleSetting } from '@lifesim/bundled';
-import { isAnatomyDetailSetting, setAnatomyDetailSetting, type AnatomyDetailOverrides, type AnatomyDetailSetting } from './rig3d/anatomy-detail';
+import {
+  isAnatomyDetailSetting,
+  isRegionRefineLevel,
+  setAnatomyDetailSetting,
+  type AnatomyDetailOverrides,
+  type AnatomyDetailSetting,
+} from './rig3d/anatomy-detail';
 import { setSoftTissueMotionPreference } from './rig3d/soft-tissue';
 
 export interface Display {
@@ -34,7 +40,7 @@ function readAnatomyOverrides(raw: unknown): AnatomyDetailOverrides {
   if (!raw || typeof raw !== 'object') return {};
   const v = raw as Record<string, unknown>;
   const out: AnatomyDetailOverrides = {};
-  if (v.regionSubdivision === 0 || v.regionSubdivision === 1 || v.regionSubdivision === 2) out.regionSubdivision = v.regionSubdivision;
+  if (isRegionRefineLevel(v.regionSubdivision)) out.regionSubdivision = v.regionSubdivision;
   if (v.softTissueHz === 30 || v.softTissueHz === 60 || v.softTissueHz === 120) out.softTissueHz = v.softTissueHz;
   if (typeof v.maxSkinContacts === 'number' && Number.isInteger(v.maxSkinContacts) && v.maxSkinContacts >= 0 && v.maxSkinContacts <= 10) {
     out.maxSkinContacts = v.maxSkinContacts;

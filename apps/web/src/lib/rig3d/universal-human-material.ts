@@ -203,6 +203,8 @@ export function createUniversalSkinMaterial(
   render: ArtStyleRender,
   profile: RigStyleProfile,
   bumpMap?: THREE.Texture,
+  /** Share another skin material's flush/pulse uniforms so both blush together. */
+  perfusionUniforms?: SkinPerfusionUniforms,
 ): THREE.MeshStandardMaterial {
   const lighting = resolveStudioLighting(render);
   const bumpScale =
@@ -223,11 +225,17 @@ export function createUniversalSkinMaterial(
     side: THREE.FrontSide,
   });
 
-  attachUniversalSkinShader(mat, ramps, render, profile, {
-    uFlushStrength: { value: 0.15 },
-    uFlushColor: { value: new THREE.Color('#d64550') },
-    uPulseMod: { value: 0.35 },
-  });
+  attachUniversalSkinShader(
+    mat,
+    ramps,
+    render,
+    profile,
+    perfusionUniforms ?? {
+      uFlushStrength: { value: 0.15 },
+      uFlushColor: { value: new THREE.Color('#d64550') },
+      uPulseMod: { value: 0.35 },
+    },
+  );
   return mat;
 }
 

@@ -5,10 +5,22 @@
 export type AnatomyDetailLevel = 'low' | 'medium' | 'high' | 'ultra';
 export type AnatomyDetailSetting = 'auto' | AnatomyDetailLevel;
 
+/** Midpoint-subdivision levels inside a surface region: 0 ≈ 20 mm edges, 1 ≈ 10 mm, 2 ≈ 5 mm, 3 ≈ 2.5 mm. */
+export type RegionRefineLevel = 0 | 1 | 2 | 3;
+
+export function isRegionRefineLevel(v: unknown): v is RegionRefineLevel {
+  return v === 0 || v === 1 || v === 2 || v === 3;
+}
+
 export interface AnatomyDetailPreset {
   level: AnatomyDetailLevel;
-  /** Maximum midpoint-subdivision levels inside a surface region (0 ≈ 20 mm edges, 1 ≈ 10 mm, 2 ≈ 5 mm). */
-  regionSubdivision: 0 | 1 | 2;
+  /** Maximum subdivision levels inside a surface region. */
+  regionSubdivision: RegionRefineLevel;
+  /**
+   * Extra triangles one region may add. Each region gets the deepest level (up to its request and the cap) that fits,
+   * so small regions refine fully even on Low while large ones stay coarser. Same-sized regions get the same level.
+   */
+  regionTriangleBudget: number;
   /** Refine further when the camera is close (Ultra). */
   adaptiveNearCamera: boolean;
   /** Soft-tissue simulation rate in Hz and which bodies run. */
@@ -26,7 +38,8 @@ export interface AnatomyDetailPreset {
 export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonly<AnatomyDetailPreset>>> = {
   low: {
     level: 'low',
-    regionSubdivision: 0,
+    regionSubdivision: 2,
+    regionTriangleBudget: 450,
     adaptiveNearCamera: false,
     softTissueHz: 30,
     softTissueBodies: 'breasts-glutes',
@@ -38,7 +51,8 @@ export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonl
   },
   medium: {
     level: 'medium',
-    regionSubdivision: 1,
+    regionSubdivision: 3,
+    regionTriangleBudget: 1800,
     adaptiveNearCamera: false,
     softTissueHz: 60,
     softTissueBodies: 'all',
@@ -50,7 +64,8 @@ export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonl
   },
   high: {
     level: 'high',
-    regionSubdivision: 2,
+    regionSubdivision: 3,
+    regionTriangleBudget: 5000,
     adaptiveNearCamera: false,
     softTissueHz: 120,
     softTissueBodies: 'all',
@@ -62,7 +77,8 @@ export const ANATOMY_DETAIL_PRESETS: Readonly<Record<AnatomyDetailLevel, Readonl
   },
   ultra: {
     level: 'ultra',
-    regionSubdivision: 2,
+    regionSubdivision: 3,
+    regionTriangleBudget: 10000,
     adaptiveNearCamera: true,
     softTissueHz: 120,
     softTissueBodies: 'all',
@@ -126,7 +142,7 @@ export function detectAnatomyDetailDevice(): AnatomyDetailDeviceInfo {
 }
 
 export interface AnatomyDetailOverrides {
-  regionSubdivision?: 0 | 1 | 2;
+  regionSubdivision?: RegionRefineLevel;
   softTissueHz?: number;
   maxSkinContacts?: number;
 }

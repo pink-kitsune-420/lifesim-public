@@ -72,7 +72,8 @@ import type {
   RigDebugOverlayOptions,
   RigPlaybackOptions,
 } from './rig3d-types';
-import { resolveStyleProfile } from './style-profile';
+import { resolveStyleProfile, rigStyleInfo } from './style-profile';
+import { createSkinAppendageSystem, type SkinAppendageSystem } from './skin-appendages';
 import {
   applyLiveFaceExpressions,
   buildFittedGarmentGeometry,
@@ -199,6 +200,66 @@ function buildSmoothEyeballGeometry(radius: number): THREE.BufferGeometry {
 }
 
 /** Build a unified skinned full-body CC0 human rig driven by universal MakeHuman morphs & style-themed materials. */
+/**
+ * Move `out` to the summit of the chest mound among candidate points (x, y, z triples, bind space): the point that
+ * stands furthest in front of the skin 8–20 mm around it, preferring points near the front. Keeps `out` (the most
+ * forward point) when nothing stands out by 0.5 mm.
+ */
+export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vector3): void {
+  const n = cand.length / 3;
+  if (n < 8 || !Number.isFinite(bestZ)) return;
+  let bestScore = -Infinity;
+  let at = -1;
+  for (let i = 0; i < n; i++) {
+    const x = cand[i * 3]!;
+    const y = cand[i * 3 + 1]!;
+    const z = cand[i * 3 + 2]!;
+    if (z < bestZ - 0.03) continue;
+    // Least-squares plane z = a + b·dx + c·dy through the ring; prominence is how far the point stands above it,
+    // so a sloping plateau scores zero. The ring must surround the point (all four quadrants).
+    let s0 = 0,
+      sx = 0,
+      sy = 0,
+      sxx = 0,
+      sxy = 0,
+      syy = 0,
+      sz = 0,
+      sxz = 0,
+      syz = 0;
+    let quadrants = 0;
+    for (let j = 0; j < n; j++) {
+      const dx = cand[j * 3]! - x;
+      const dy = cand[j * 3 + 1]! - y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < 0.008 * 0.008 || d2 > 0.02 * 0.02) continue;
+      const dz = cand[j * 3 + 2]! - z;
+      s0++;
+      sx += dx;
+      sy += dy;
+      sxx += dx * dx;
+      sxy += dx * dy;
+      syy += dy * dy;
+      sz += dz;
+      sxz += dx * dz;
+      syz += dy * dz;
+      quadrants |= 1 << ((dx >= 0 ? 1 : 0) + (dy >= 0 ? 2 : 0));
+    }
+    if (s0 < 8 || quadrants !== 15) continue;
+    const m = new THREE.Matrix3().set(s0, sx, sy, sx, sxx, sxy, sy, sxy, syy);
+    if (Math.abs(m.determinant()) < 1e-18) continue;
+    const coef = new THREE.Vector3(sz, sxz, syz).applyMatrix3(m.invert());
+    // coef.x is the plane's height at the point, relative to it.
+    const prominence = -coef.x;
+    if (prominence < 0.0005) continue;
+    const score = prominence - (bestZ - z) * 0.1;
+    if (score > bestScore) {
+      bestScore = score;
+      at = i;
+    }
+  }
+  if (at >= 0) out.set(cand[at * 3]!, cand[at * 3 + 1]!, cand[at * 3 + 2]!);
+}
+
 export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender): Rig3DInstance {
   const render = styleRender ?? resolveArtStyle().render;
   const profile = resolveStyleProfile(render);
@@ -415,6 +476,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let torsoStaticNrm = torsoBaseNrm;
   let skinContacts: SkinContactSystem | null = null;
   let softTissue: SoftTissueSystem | null = null;
+  let skinAppendages: SkinAppendageSystem | null = null;
   const torsoDeformers = new Map<string, (pos: Float32Array, basePos: Float32Array, count: number) => void>();
   const applyTorsoDeformers = () => {
     const pos = torsoPosition.array as Float32Array;
@@ -435,6 +497,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     torsoStaticPos = new Float32Array(pos);
     torsoStaticNrm = new Float32Array(nrm);
     skinContacts?.staticChanged();
+    skinAppendages?.resnapAll();
   };
   const deformTorsoVertices = (id: string, fn: (pos: Float32Array, basePos: Float32Array, count: number) => void) => {
     torsoDeformers.set(id, fn);
@@ -882,17 +945,25 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const pelvisPostSurf = new THREE.Vector3(0, hipBase.y - 0.084, -0.032 * (ev.scaleXZ ?? 1));
   let bestPerinealScore = Infinity;
   const perinealSurf = pelvisInfSurf.clone();
+  const chestCandL: number[] = [];
+  const chestCandR: number[] = [];
   for (let vi = 0; vi < bpArr.length; vi += 3) {
     const bx = bpArr[vi]!;
     const by = bpArr[vi + 1]!;
     const bz = bpArr[vi + 2]!;
-    if (bx > 0.045 && bx < 0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > bestChestLZ) {
-      bestChestLZ = bz;
-      chestLSurf.set(bx, by, bz);
+    if (bx > 0.045 && bx < 0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > 0) {
+      chestCandL.push(bx, by, bz);
+      if (bz > bestChestLZ) {
+        bestChestLZ = bz;
+        chestLSurf.set(bx, by, bz);
+      }
     }
-    if (bx < -0.045 && bx > -0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > bestChestRZ) {
-      bestChestRZ = bz;
-      chestRSurf.set(bx, by, bz);
+    if (bx < -0.045 && bx > -0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > 0) {
+      chestCandR.push(bx, by, bz);
+      if (bz > bestChestRZ) {
+        bestChestRZ = bz;
+        chestRSurf.set(bx, by, bz);
+      }
     }
     if (Math.abs(bx) < 0.018) {
       if (by > hipBase.y - 0.098 && by < hipBase.y - 0.052 && bz > 0.04 && bz > bestPelvisZ) {
@@ -916,6 +987,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
   }
+  // The chest apex is the local summit of the breast or pectoral mound, not the most forward vertex: on a flat or
+  // forward-leaning chest that sits on the sternal plateau, centimetres medial of the mound.
+  chestApex(chestCandL, bestChestLZ, chestLSurf);
+  chestApex(chestCandR, bestChestRZ, chestRSurf);
   const anatomicalAnchors: Rig3DAnatomicalAnchors = {
     chestL: chestLSurf,
     chestR: chestRSurf,
@@ -949,6 +1024,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     geometry: torsoGeo,
     resolveAnchor: (name) => surfaceAnchorFrames[name] ?? null,
     maxSubdivision: getActiveAnatomyDetail().regionSubdivision,
+    triangleBudget: getActiveAnatomyDetail().regionTriangleBudget,
   });
   const onTorsoRebuilt = () => {
     if (!surfaceRegions) return;
@@ -970,6 +1046,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     // Soft-body weights are painted on top of the fresh weights; contacts re-index the new mesh.
     softTissue?.repaint(torsoGeo);
+    // Appendages weld to the new topology and its fresh weights.
+    skinAppendages?.rebindAll();
     regionHeights.clear();
     skinContacts?.rebuild();
   };
@@ -1034,6 +1112,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   });
   softTissue.addPaintTarget(torsoGeo);
   for (const g of garmentGeometries) softTissue.addPaintTarget(g);
+  // Skin-welded appendages (T-2525): share the torso's material, texture, weights and outline.
+  skinAppendages = createSkinAppendageSystem({
+    torsoMesh,
+    skeleton,
+    bonesByName,
+    parent: torsoMesh.parent ?? root,
+    skinMaterial: skinMat,
+    mucosaMaterial: portCanalMat,
+    staticPositions: () => torsoStaticPos,
+    staticNormals: () => torsoStaticNrm,
+    regionVerts: (id) => regionsById.get(id)?.handle.regionVerts() ?? null,
+    softTissue,
+    attachOutline: torsoOutline ? attachSkinnedOutline : undefined,
+    allowAdult: allowAdultContent,
+  });
+  const styleInfo = rigStyleInfo(profile);
   // Rest skin sites for the core presets, sampled from the torso like the anatomical anchors.
   const skinSites = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
   {
@@ -1208,6 +1302,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const offAnatomyDetail = subscribeAnatomyDetail((preset) => {
     surfaceRegions?.setMaxSubdivision(preset.regionSubdivision);
+    surfaceRegions?.setTriangleBudget(preset.regionTriangleBudget);
     portSystem?.setTessellation(preset.canalRings, preset.canalRadial);
     softTissue?.setDetail(preset);
     skinContacts?.setMaxContacts(preset.maxSkinContacts);
@@ -1352,6 +1447,20 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         registerPort,
         registerObjectProfile,
         registerSoftBody,
+        registerSkinAppendage: (spec) => skinAppendages?.register(spec) ?? null,
+        createTorsoSkinMaterial: () =>
+          trackMat(
+            createUniversalSkinMaterial(
+              skinTexPack.albedoMap,
+              skinTexPack.roughnessMap,
+              ramps,
+              render,
+              profile,
+              skinTexPack.bumpMap,
+              skinMat.userData.perfusionUniforms,
+            ),
+          ),
+        style: { ...styleInfo },
         orificeUtils: {
           createParametricOrificeProp: () => createParametricOrificeProp(THREE, { allowAdult: allowAdultContent }),
           evaluateOrificeActionWave,
@@ -2208,6 +2317,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     skinContacts = null;
     for (const h of ownedSoftBodies) h.dispose();
     ownedSoftBodies.clear();
+    skinAppendages?.dispose();
+    skinAppendages = null;
     softTissue?.dispose();
     softTissue = null;
     portSystem?.dispose();

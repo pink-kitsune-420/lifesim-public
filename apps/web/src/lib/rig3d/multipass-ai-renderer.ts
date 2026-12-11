@@ -113,6 +113,14 @@ export function drawOpenPose2D(
   ctx.globalAlpha = 1;
 }
 
+/** Free-camera adjustments on top of a framing preset. */
+export interface Rig3DCameraView {
+  /** Pan along the camera's right (metres). */
+  panX?: number;
+  /** Orbit around this world point instead of the preset's target (double-click focus). */
+  focus?: THREE.Vector3 | null;
+}
+
 /** Position camera for one of the standard framing presets at a given azimuth/elevation orbit angle. */
 export function positionCameraForRig(
   camera: THREE.PerspectiveCamera,
@@ -123,6 +131,7 @@ export function positionCameraForRig(
   zoomFactor = 1,
   panY = 0,
   inspectionPortId = 'mouth',
+  view: Rig3DCameraView = {},
 ): THREE.Vector3 {
   if (preset === 'port-front' || preset === 'port-oblique' || preset === 'port-macro') {
     const port = rig.getInspectionPort?.(inspectionPortId);
@@ -222,8 +231,18 @@ export function positionCameraForRig(
     effectiveYaw = yawRad + Math.PI;
   }
 
+  if (view.focus) {
+    targetX = view.focus.x;
+    targetY = view.focus.y;
+    targetZ = view.focus.z;
+  }
   // Optional vertical pan (metres), kept within the body so the camera never drifts off the character.
   if (panY) targetY = Math.min(m.maxY + 0.1, Math.max(m.minY + 0.04, targetY + panY));
+  if (view.panX) {
+    // Camera right for this orbit: perpendicular to the view direction in the ground plane.
+    targetX += Math.cos(effectiveYaw) * view.panX;
+    targetZ -= Math.sin(effectiveYaw) * view.panX;
+  }
   const target = new THREE.Vector3(targetX, targetY, targetZ);
   const cosP = Math.cos(pitchRad);
   const camX = targetX + Math.sin(effectiveYaw) * cosP * dist;

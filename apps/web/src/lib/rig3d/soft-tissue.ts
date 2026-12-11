@@ -443,6 +443,10 @@ export interface SoftTissueSystem {
   addPaintTarget(geometry: THREE.BufferGeometry): void;
   /** The geometry was rebuilt: capture its fresh weights and paint them again. */
   repaint(geometry: THREE.BufferGeometry): void;
+  /** Stop painting a geometry (its current, painted weights stay as they are). */
+  removePaintTarget(geometry: THREE.BufferGeometry): void;
+  /** A target's weights before any soft body was painted, or null if it is not a target. */
+  baseSkinOf(geometry: THREE.BufferGeometry): { index: ArrayLike<number>; weight: ArrayLike<number> } | null;
   /** Painted soft-body weight of a body at a model-space point (field only). */
   weightAt(id: string, point: THREE.Vector3): number;
   setDetail(detail: Pick<AnatomyDetailPreset, 'softTissueHz' | 'softTissueBodies' | 'softTissueColliders'>): void;
@@ -819,6 +823,14 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       if (i >= 0) targets[i] = t;
       else targets.push(t);
       paintTarget(t);
+    },
+    removePaintTarget(geometry) {
+      const i = targets.findIndex((t) => t.geometry === geometry);
+      if (i >= 0) targets.splice(i, 1);
+    },
+    baseSkinOf(geometry) {
+      const t = targets.find((x) => x.geometry === geometry);
+      return t ? { index: t.baseIndex, weight: t.baseWeight } : null;
     },
     weightAt(id, point) {
       const e = bodies.get(id);

@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Skin-Welded Appendages, Region Refine Budget & Studio Camera (T-2525)**: add-on anatomy can now grow out of the skin instead of floating on it, and the Studio viewer reaches macro detail.
+  - `ctx.registerSkinAppendage` welds a mesh's root rows onto `torso_skin` in bind space. The appendage shares the torso material, texture, skin and spring-bone weights and ink outline, takes torso UVs around the weld, and re-welds after every torso rebuild. Options: `follow` (`rigid`/`translate`/`none`), `snap` and `skinNormals`. Adult-only appendages are refused under 18.
+  - `ctx.createTorsoSkinMaterial()` returns a material identical to the torso skin, and `ctx.style` reports the art style's cel, outline, pore and painterly values plus a `detailScale` for fine anatomy.
+  - Surface regions get a per-region triangle budget per Anatomy Detail preset (Low 450 … Ultra 10 000), refine level 3 (about 2.5 mm), `refineLevel()` on the handle, and `relax` (0–1), which blends the base skin toward a fitted smooth surface so a region replaces small modelled features instead of stacking on them.
+  - The `chestL`/`chestR` anchors now sit on the summit of the chest mound (fitted-plane prominence) instead of the most forward vertex, which on flat or forward-leaning chests landed on the sternal plateau.
+  - Studio camera: zoom 0.4–14× toward the cursor with an adaptive near plane; tilt −85°…+85° with Below/Above views; free pan (right/Shift-drag, ◀ ▶ buttons); double-click or double-tap focuses the orbit on the body surface under the pointer; keyboard orbit, pan, zoom and reset; on-screen zoom and reset buttons.
+
 - **Port Inspection & Interior Camera (T-2521)**: every registered body port and the mouth now exposes a live world-space inspection path through `rig.getInspectionPort`.
   - Front, oblique and macro cameras derive their framing from the current port socket.
   - Cutaway clipping uses stencil section caps; x-ray fades skin while canals and internal structures remain opaque. Both restore their material state when disabled or disposed.

@@ -7,6 +7,14 @@
   import {
     alignRigToFurniture,
     buildProceduralAnimeRig,
+    clampPitchDeg,
+    clampZoom,
+    metresPerPixel,
+    nearPlaneFor,
+    pickFocusPoint,
+    STUDIO_PAN_X_LIMIT,
+    wheelZoomFactor,
+    zoomTowardCursor,
     createInspectionController,
     createInteriorCameraController,
     createLinearDepthMaterial,
@@ -112,6 +120,11 @@
   let mousePanning = false;
   let lastPointerType = $state('mouse');
   let panY = $state(0);
+  let panX = $state(0);
+  /** Orbit centre picked by double-click (world space); null = the framing preset's own target. */
+  let focusPoint = $state<THREE.Vector3 | null>(null);
+  /** Camera distance to its target on the last frame, for pan/zoom scaling and the near plane. */
+  let lastCamDist = 1;
   let viewportEl = $state<HTMLDivElement | null>(null);
   const coarsePointer = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
@@ -310,19 +323,13 @@
     const ch = Math.max(220, Math.round(rect?.height ?? 340));
     const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
     const portMacro = cameraMode === 'port-front' || cameraMode === 'port-oblique' || cameraMode === 'port-macro';
-    const desiredNear = interiorActive
-      ? camera.near
-      : portMacro
-        ? 0.001
-        : cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'lower' || cameraMode === 'perineal' || zoom > 1.7
-          ? 0.012
-          : 0.04;
+    const desiredNear = interiorActive ? camera.near : portMacro ? 0.001 : nearPlaneFor(lastCamDist);
     if (
       canvasEl &&
       (renderer.getPixelRatio() !== pixelRatio ||
         canvasEl.width !== Math.floor(cw * pixelRatio) ||
         canvasEl.height !== Math.floor(ch * pixelRatio) ||
-        Math.abs(camera.near - desiredNear) > 0.00001)
+        Math.abs(camera.near - desiredNear) > desiredNear * 0.15)
     ) {
       if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
       renderer.setSize(cw, ch, false);
@@ -331,7 +338,10 @@
       camera.updateProjectionMatrix();
     }
 
-    if (!interiorActive) positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId);
+    if (!interiorActive) {
+      const target = positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId, { panX, focus: focusPoint });
+      lastCamDist = Math.max(0.01, camera.position.distanceTo(target));
+    }
     rig.updateVisibility?.(camera);
 
     if (passMode === 'openpose') {
@@ -544,6 +554,8 @@
     pitchDeg = initialPitchDeg;
     zoom = initialZoom;
     panY = 0;
+    panX = 0;
+    focusPoint = null;
   }
 
   // Re-centre orbit and vertical pan whenever the framing preset or initial orbit changes.
@@ -565,33 +577,80 @@
       pitchDeg = initialPitchDeg;
     }
     panY = 0;
+    panX = 0;
+    focusPoint = null;
   });
 
   /** Metres of camera travel per screen pixel, so a drag keeps the body under the finger. */
   function panMetresPerPixel(): number {
     const h = canvasEl?.getBoundingClientRect().height || 300;
-    const span =
-      cameraMode === 'mouth'
-        ? 0.14
-        : cameraMode === 'face'
-          ? 0.28
-          : cameraMode === 'bust'
-            ? 0.55
-            : cameraMode === 'lower' || cameraMode === 'perineal' || cameraMode === 'rear'
-              ? 0.72
-              : cameraMode === 'full'
-                ? 2.1
-                : 1.3;
-    return span / h / zoom;
+    return metresPerPixel(lastCamDist, camera?.fov ?? 34, h);
   }
 
+  /** Pan buttons move a fifth of the view. */
   function nudgePan(dir: 1 | -1) {
     autoSpin = false;
-    panY = clampPan(panY + dir * (cameraMode === 'mouth' ? 0.015 : cameraMode === 'face' ? 0.03 : cameraMode === 'bust' ? 0.06 : 0.16));
+    panY = clampPan(panY + dir * panMetresPerPixel() * (canvasEl?.getBoundingClientRect().height || 300) * 0.2);
+  }
+
+  function nudgePanX(dir: 1 | -1) {
+    autoSpin = false;
+    panX = clampPanX(panX + dir * panMetresPerPixel() * (canvasEl?.getBoundingClientRect().height || 300) * 0.2);
+  }
+
+  function nudgeZoom(factor: number) {
+    autoSpin = false;
+    zoom = clampZoom(zoom * factor);
   }
 
   function clampPan(v: number): number {
     return Math.max(-1.1, Math.min(1.1, v));
+  }
+
+  function clampPanX(v: number): number {
+    return Math.max(-STUDIO_PAN_X_LIMIT, Math.min(STUDIO_PAN_X_LIMIT, v));
+  }
+
+  /** Orbit around the body surface under a screen point; returns false when nothing is there. */
+  function focusAt(clientX: number, clientY: number): boolean {
+    if (!rig || !camera || !canvasEl) return false;
+    const rect = canvasEl.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, camera);
+    const hit = pickFocusPoint(raycaster, rig.root);
+    if (!hit) return false;
+    autoSpin = false;
+    focusPoint = hit;
+    panX = 0;
+    panY = 0;
+    zoom = clampZoom(zoom * 1.6);
+    return true;
+  }
+
+  function onDoubleClick(e: MouseEvent) {
+    if ((e.target as HTMLElement).closest('button')) return;
+    if (!focusAt(e.clientX, e.clientY)) resetOrbit();
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.target !== e.currentTarget) return;
+    let handled = true;
+    const pan = panMetresPerPixel() * 30;
+    const h = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    const v = e.key === 'ArrowDown' ? -1 : e.key === 'ArrowUp' ? 1 : 0;
+    if (h && e.shiftKey) panX = clampPanX(panX + h * pan);
+    else if (h) yawDeg = (yawDeg + h * 6 + 360) % 360;
+    else if (v && e.shiftKey) panY = clampPan(panY + v * pan);
+    else if (v) pitchDeg = clampPitchDeg(pitchDeg + v * 5);
+    else if (e.key === '+' || e.key === '=') nudgeZoom(1.2);
+    else if (e.key === '-' || e.key === '_') nudgeZoom(1 / 1.2);
+    else if (e.key === '0' || e.key === 'Home') resetOrbit();
+    else handled = false;
+    if (handled) {
+      autoSpin = false;
+      e.preventDefault();
+    }
   }
 
   function pointerDistance(): number {
@@ -636,7 +695,7 @@
       // Two fingers: pinch to zoom + drag together to pan up/down the body
       const dist = pointerDistance();
       if (dist > 0) {
-        zoom = Math.max(0.55, Math.min(2.8, pinchStartZoom * (dist / pinchStartDist)));
+        zoom = clampZoom(pinchStartZoom * (dist / pinchStartDist));
       }
       const midY = pointerMidY();
       panY = clampPan(panY + (midY - lastMidY) * panMetresPerPixel());
@@ -649,13 +708,15 @@
     lastX = e.clientX;
     lastY = e.clientY;
     if (mousePanning) {
-      panY = clampPan(panY + dy * panMetresPerPixel());
+      const mpp = panMetresPerPixel();
+      panY = clampPan(panY + dy * mpp);
+      panX = clampPanX(panX - dx * mpp);
       return;
     }
     yawDeg = (yawDeg + dx * 0.65 + 360) % 360;
     // On touch, vertical swipes belong to page scrolling (touch-action: pan-y), so only mouse tilts.
     if (e.pointerType !== 'touch') {
-      pitchDeg = Math.max(-24, Math.min(32, pitchDeg + dy * 0.35));
+      pitchDeg = clampPitchDeg(pitchDeg + dy * 0.35);
     }
   }
 
@@ -689,7 +750,8 @@
     if (wasTap) {
       const now = performance.now();
       if (now - lastTapMs < 300) {
-        resetOrbit();
+        // Mouse double-clicks are handled by ondblclick; a touch double-tap focuses (or resets on empty space).
+        if (e.pointerType !== 'mouse' && !focusAt(e.clientX, e.clientY)) resetOrbit();
         lastTapMs = 0;
       } else {
         lastTapMs = now;
@@ -699,7 +761,25 @@
 
   function onWheel(e: WheelEvent) {
     e.preventDefault();
-    zoom = Math.max(0.55, Math.min(2.8, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+    autoSpin = false;
+    const rect = canvasEl?.getBoundingClientRect();
+    if (!rect || !camera) {
+      zoom = clampZoom(zoom * wheelZoomFactor(e.deltaY, e.deltaMode));
+      return;
+    }
+    // Zoom toward the point under the cursor.
+    const next = zoomTowardCursor({
+      zoom,
+      factor: wheelZoomFactor(e.deltaY, e.deltaMode),
+      dist: lastCamDist,
+      fovDeg: camera.fov,
+      aspect: rect.width / Math.max(1, rect.height),
+      ndcX: ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      ndcY: -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    });
+    zoom = next.zoom;
+    panX = clampPanX(panX + next.dPanX);
+    panY = clampPan(panY + next.dPanY);
   }
 
   async function handleImportVrm(e: Event) {
@@ -811,16 +891,20 @@
     data-rig-renderer={importedName ? '3d-vrm' : '3d-procedural'}
     data-rig-pass={passMode}
   >
+    <!-- A custom 3D widget: focusable for its keyboard camera controls (arrows orbit, Shift+arrows pan, +/− zoom). -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={viewportEl}
       class="rig3d-viewport"
-      role="region"
-      aria-label="Interactive 360 degree 3D character viewer — drag to rotate"
+      role="application"
+      aria-label="Interactive 360 degree 3D character viewer — drag to rotate, arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset"
+      tabindex="0"
+      onkeydown={onKeyDown}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
-      ondblclick={resetOrbit}
+      ondblclick={onDoubleClick}
       oncontextmenu={(e) => e.preventDefault()}
       onwheel={onWheel}
     >
@@ -831,18 +915,32 @@
         <button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>
       </div>
       {#if !compact}
-        <div class="rig3d-pan" role="group" aria-label="Move camera up or down the body">
-          <button type="button" class="hud-btn pan-btn" aria-label="Move camera up" title="Move up (toward face)" onclick={() => nudgePan(1)}>
-            ▲
-          </button>
-          <button type="button" class="hud-btn pan-btn" aria-label="Move camera down" title="Move down (toward feet)" onclick={() => nudgePan(-1)}>
+        <div class="rig3d-pan" role="group" aria-label="Camera controls">
+          <button type="button" class="hud-btn pan-btn" aria-label="Zoom in" title="Zoom in (+)" onclick={() => nudgeZoom(1.25)}>+</button>
+          <button type="button" class="hud-btn pan-btn" aria-label="Zoom out" title="Zoom out (−)" onclick={() => nudgeZoom(1 / 1.25)}>−</button>
+          <button type="button" class="hud-btn pan-btn" aria-label="Move camera up" title="Move up (Shift+↑)" onclick={() => nudgePan(1)}> ▲ </button>
+          <div class="pan-row">
+            <button type="button" class="hud-btn pan-btn" aria-label="Move camera left" title="Move left (Shift+←)" onclick={() => nudgePanX(-1)}>
+              ◀
+            </button>
+            <button type="button" class="hud-btn pan-btn" aria-label="Move camera right" title="Move right (Shift+→)" onclick={() => nudgePanX(1)}>
+              ▶
+            </button>
+          </div>
+          <button type="button" class="hud-btn pan-btn" aria-label="Move camera down" title="Move down (Shift+↓)" onclick={() => nudgePan(-1)}>
             ▼
           </button>
+          <button type="button" class="hud-btn pan-btn" aria-label="Reset camera" title="Reset view (0)" onclick={resetOrbit}>⟲</button>
         </div>
+        {#if focusPoint}
+          <button type="button" class="hud-btn focus-chip" title="Orbit the framing preset again" onclick={() => (focusPoint = null)}>
+            Focused · clear
+          </button>
+        {/if}
         <div class="rig3d-hud-hint">
           {coarsePointer || lastPointerType === 'touch'
-            ? 'Swipe sideways to spin · 2 fingers: pinch zoom, drag to pan'
-            : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom'}
+            ? 'Swipe to spin · 2 fingers: pinch zoom, drag to pan · Double-tap to focus'
+            : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom at cursor · Double-click to focus'}
         </div>
       {/if}
     </div>
@@ -897,6 +995,30 @@
             }}
           >
             Back
+          </button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={pitchDeg < -55 && !autoSpin}
+            title="Look up from below"
+            onclick={() => {
+              autoSpin = false;
+              pitchDeg = -70;
+            }}
+          >
+            Below
+          </button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={pitchDeg > 50 && !autoSpin}
+            title="Look down from above"
+            onclick={() => {
+              autoSpin = false;
+              pitchDeg = 60;
+            }}
+          >
+            Above
           </button>
           <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
         </div>
@@ -1030,6 +1152,7 @@
     transform: translateY(-50%);
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 0.3rem;
   }
   .pan-btn {
@@ -1038,6 +1161,17 @@
     padding: 0;
     font-size: 0.72rem;
     border-radius: 999px;
+  }
+  .pan-row {
+    display: flex;
+    gap: 0.3rem;
+  }
+  .focus-chip {
+    position: absolute;
+    top: 2.4rem;
+    left: 0.5rem;
+    font-size: 0.68rem;
+    padding: 0.15rem 0.55rem;
   }
   .rig3d-stage.compact .rig3d-pan {
     display: none;

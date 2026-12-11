@@ -7,6 +7,7 @@
 // Refinement only ever appends vertices: every original torso vertex keeps its index, so the remap table is the
 // identity and code that indexes torso vertices (deformers, outlines, garment masks) keeps working.
 import * as THREE from 'three';
+import type { RegionRefineLevel } from './anatomy-detail';
 
 const MM = 0.001;
 
@@ -67,12 +68,18 @@ export interface Rig3DSurfaceRegionSpec {
    * a vertex may sit and still belong, so a footprint never reaches the far side of a limb or the body.
    */
   radiusMm: { u: number; v: number; depth?: number };
-  /** Requested subdivision levels; capped by the Anatomy Detail preset. */
-  refineLevels?: 0 | 1 | 2;
+  /** Requested subdivision levels; capped by the Anatomy Detail preset's level and per-region triangle budget. */
+  refineLevels?: RegionRefineLevel;
   /** Signed height (mm) along the normal; + = outward mound, - = recess. Baked at the rest signals, faded at the rim. */
   height?: (u: number, v: number, signals: Rig3DPoseSignals) => number;
   tint?: Rig3DSurfaceTintLayer[];
   correctives?: Rig3DSurfaceCorrective[];
+  /**
+   * 0..1: before `height`, blend the base skin toward a smooth quadratic surface fitted over the footprint. Removes
+   * modelled features smaller than the footprint (so a region replaces them rather than stacking on them) while
+   * keeping the larger curvature. Faded to nothing at the rim. Default 0.
+   */
+  relax?: number;
 }
 
 /**
@@ -138,6 +145,43 @@ export function toSurfaceLocal(fp: Rig3DSurfaceFootprint, x: number, y: number, 
   const w = (dx * normal.x + dy * normal.y + dz * normal.z) / MM;
   const r = Math.sqrt((u / fp.radiusMm.u) ** 2 + (v / fp.radiusMm.v) ** 2);
   return { u, v, w, r };
+}
+
+/**
+ * Weighted least-squares quadratic w ≈ c0 + c1·u + c2·v + c3·u² + c4·uv + c5·v² over (u, v, w) samples. Returns null
+ * when the system is degenerate (too few or collinear samples).
+ */
+export function fitQuadraticSurface(u: ArrayLike<number>, v: ArrayLike<number>, w: ArrayLike<number>, n: number): number[] | null {
+  if (n < 6) return null;
+  const A = Array.from({ length: 6 }, () => new Float64Array(7));
+  const row = new Float64Array(6);
+  for (let k = 0; k < n; k++) {
+    const x = u[k]!;
+    const y = v[k]!;
+    row[0] = 1;
+    row[1] = x;
+    row[2] = y;
+    row[3] = x * x;
+    row[4] = x * y;
+    row[5] = y * y;
+    for (let i = 0; i < 6; i++) {
+      for (let j = 0; j < 6; j++) A[i]![j]! += row[i]! * row[j]!;
+      A[i]![6]! += row[i]! * w[k]!;
+    }
+  }
+  // Gaussian elimination with partial pivoting.
+  for (let c = 0; c < 6; c++) {
+    let piv = c;
+    for (let r = c + 1; r < 6; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[piv]![c]!)) piv = r;
+    if (Math.abs(A[piv]![c]!) < 1e-9) return null;
+    [A[c], A[piv]] = [A[piv]!, A[c]!];
+    for (let r = 0; r < 6; r++) {
+      if (r === c) continue;
+      const f = A[r]![c]! / A[c]![c]!;
+      for (let j = c; j < 7; j++) A[r]![j]! -= f * A[c]![j]!;
+    }
+  }
+  return A.map((r, i) => r[6]! / r[i]!);
 }
 
 /** True when a point (and optionally its outward normal) belongs to the footprint. */
@@ -308,6 +352,45 @@ function makeMidpoint(m: MeshData, a: number, b: number): number {
  * bisected. Edges are matched by welded vertex ids, so both sides of a UV seam split together and no T-junction or
  * crack appears. Returns the number of red triangles.
  */
+/** Triangles whose centroid lies in the footprint (the ones refineOnce splits 1 → 4). */
+function footprintTriangleCount(m: MeshData, fp: Rig3DSurfaceFootprint): number {
+  const P = m.attrs.find((x) => x.name === 'position')!.data;
+  const tris = m.index;
+  let n = 0;
+  for (let t = 0; t < tris.length; t += 3) {
+    const a = tris[t]! * 3;
+    const b = tris[t + 1]! * 3;
+    const c = tris[t + 2]! * 3;
+    const e1x = P[b]! - P[a]!;
+    const e1y = P[b + 1]! - P[a + 1]!;
+    const e1z = P[b + 2]! - P[a + 2]!;
+    const e2x = P[c]! - P[a]!;
+    const e2y = P[c + 1]! - P[a + 1]!;
+    const e2z = P[c + 2]! - P[a + 2]!;
+    const l = toSurfaceLocal(fp, (P[a]! + P[b]! + P[c]!) / 3, (P[a + 1]! + P[b + 1]! + P[c + 1]!) / 3, (P[a + 2]! + P[b + 2]! + P[c + 2]!) / 3);
+    if (inFootprint(fp, l, e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x)) n++;
+  }
+  return n;
+}
+
+/**
+ * Deepest level up to `wanted` whose added triangles fit `budget`. Each level splits every footprint triangle into
+ * four (+3) and its closure adds about 10 % more, so the estimate needs only the current footprint count.
+ */
+function refineLevelsWithinBudget(m: MeshData, fp: Rig3DSurfaceFootprint, wanted: number, budget: number): number {
+  if (wanted <= 0) return 0;
+  if (!Number.isFinite(budget)) return wanted;
+  const base = footprintTriangleCount(m, fp);
+  let cost = 0;
+  let levels = 0;
+  for (let l = 0; l < wanted; l++) {
+    cost += base * 4 ** l * 3.3;
+    if (cost > budget) break;
+    levels++;
+  }
+  return levels;
+}
+
 function refineOnce(m: MeshData, fp: Rig3DSurfaceFootprint): number {
   const P = m.attrs.find((x) => x.name === 'position')!.data;
   const tris = m.index;
@@ -478,7 +561,7 @@ export interface Rig3DRefineResult {
  * Refine `geo` in place inside one footprint. Standalone form of what the region system does for every registered
  * region; `spec.anchor` must be a point here (named anchors need a rig).
  */
-export function refineTorsoRegion(geo: THREE.BufferGeometry, spec: Rig3DSurfaceRegionSpec, levels: 0 | 1 | 2): Rig3DRefineResult {
+export function refineTorsoRegion(geo: THREE.BufferGeometry, spec: Rig3DSurfaceRegionSpec, levels: RegionRefineLevel): Rig3DRefineResult {
   if (!(spec.anchor instanceof THREE.Vector3)) throw new Error('refineTorsoRegion: pass a point anchor, or register the region on a rig');
   const before = geo.getAttribute('position').count;
   const m = meshDataFromGeometry(geo);
@@ -606,6 +689,8 @@ export interface Rig3DSurfaceRegionHandle {
   regionVerts(): Uint32Array;
   /** Tangent coordinates (mm) for each entry of `regionVerts()`, as [u, v, w, r] quadruples. */
   regionLocal(): Float32Array;
+  /** Subdivision levels applied in the latest rebuild (after the detail cap and triangle budget). */
+  refineLevel(): number;
   dispose(): void;
 }
 
@@ -615,7 +700,9 @@ export interface TorsoSurfaceRegionSystem {
   readonly dirty: boolean;
   /** Rebuild the torso if regions or the subdivision cap changed. Returns true when geometry was rewritten. */
   flush(): boolean;
-  setMaxSubdivision(levels: 0 | 1 | 2): void;
+  setMaxSubdivision(levels: RegionRefineLevel): void;
+  /** Extra triangles one region may add (see `AnatomyDetailPreset.regionTriangleBudget`). */
+  setTriangleBudget(triangles: number): void;
   /** Morph influences for the current pose, in morph-target order. */
   influencesFor(signals: Rig3DPoseSignals, out?: number[]): number[];
   correctiveIds(): string[];
@@ -640,7 +727,9 @@ export interface TorsoSurfaceRegionSystem {
 export interface TorsoSurfaceRegionOptions {
   geometry: THREE.BufferGeometry;
   resolveAnchor: (name: Rig3DSurfaceAnchorName) => { origin: THREE.Vector3; normal: THREE.Vector3 } | null;
-  maxSubdivision?: 0 | 1 | 2;
+  maxSubdivision?: RegionRefineLevel;
+  /** Extra triangles one region may add; unlimited by default. */
+  triangleBudget?: number;
   restSignals?: Rig3DPoseSignals;
 }
 
@@ -649,6 +738,7 @@ interface RegionEntry {
   fp: Rig3DSurfaceFootprint;
   verts: Uint32Array;
   local: Float32Array;
+  levels: number;
 }
 
 /** A region as a geometry stage sees it on the refined mesh. */
@@ -789,7 +879,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
   const pristine = meshDataFromGeometry(geo);
   const originalVertexCount = pristine.count;
   const restSignals = opts.restSignals ?? REST_POSE_SIGNALS;
-  let maxSub: 0 | 1 | 2 = opts.maxSubdivision ?? 2;
+  let maxSub: RegionRefineLevel = opts.maxSubdivision ?? 3;
+  let triangleBudget = Math.max(0, opts.triangleBudget ?? Infinity);
   const regions = new Map<string, RegionEntry>();
   let dirty = false;
   let built = false;
@@ -814,8 +905,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     const m = cloneMeshData(pristine);
     const entries = [...regions.values()];
     for (const e of entries) {
-      const levels = Math.min(e.spec.refineLevels ?? 1, maxSub);
-      for (let l = 0; l < levels; l++) refineOnce(m, e.fp);
+      e.levels = refineLevelsWithinBudget(m, e.fp, Math.min(e.spec.refineLevels ?? 1, maxSub), triangleBudget);
+      for (let l = 0; l < e.levels; l++) refineOnce(m, e.fp);
     }
     const P = m.attrs.find((x) => x.name === 'position')!.data;
     const N = m.attrs.find((x) => x.name === 'normal')!.data;
@@ -837,8 +928,51 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       e.local = local;
     }
 
-    // Heights, baked along the rest normals.
     const moved = new Uint8Array(count);
+    // Relax: pull the base skin toward a smooth fitted surface, so small modelled features under the region go.
+    for (const e of entries) {
+      const relax = Math.max(0, Math.min(1, e.spec.relax ?? 0));
+      const n = e.verts.length;
+      if (!relax || n < 12) continue;
+      const us = new Float64Array(n);
+      const vs = new Float64Array(n);
+      const ws = new Float64Array(n);
+      for (let k = 0; k < n; k++) {
+        us[k] = e.local[k * 4]!;
+        vs[k] = e.local[k * 4 + 1]!;
+        ws[k] = e.local[k * 4 + 2]!;
+      }
+      const c = fitQuadraticSurface(us, vs, ws, n);
+      if (!c) continue;
+      const nrmF = e.fp.frame.normal;
+      for (let k = 0; k < n; k++) {
+        const x = us[k]!;
+        const y = vs[k]!;
+        const fit = c[0]! + c[1]! * x + c[2]! * y + c[3]! * x * x + c[4]! * x * y + c[5]! * y * y;
+        const dMm = (fit - ws[k]!) * relax * rimFade(e.local[k * 4 + 3]!);
+        if (Math.abs(dMm) < 1e-5) continue;
+        const i = e.verts[k]!;
+        P[i * 3] = P[i * 3]! + nrmF.x * dMm * MM;
+        P[i * 3 + 1] = P[i * 3 + 1]! + nrmF.y * dMm * MM;
+        P[i * 3 + 2] = P[i * 3 + 2]! + nrmF.z * dMm * MM;
+        moved[i] = 1;
+      }
+    }
+    // Relaxed skin moved along normals: refresh every region's tangent coordinates (other regions may overlap).
+    if (moved.some((x) => x)) {
+      for (const e of entries) {
+        for (let k = 0; k < e.verts.length; k++) {
+          const i = e.verts[k]!;
+          const l = toSurfaceLocal(e.fp, P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
+          e.local[k * 4] = l.u;
+          e.local[k * 4 + 1] = l.v;
+          e.local[k * 4 + 2] = l.w;
+          e.local[k * 4 + 3] = l.r;
+        }
+      }
+    }
+
+    // Heights, baked along the rest normals.
     const restN = N.slice();
     for (const e of entries) {
       if (!e.spec.height) continue;
@@ -989,7 +1123,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     register(spec) {
       if (!spec?.id) throw new Error('Surface region needs an id');
       const frame = resolveFrame(spec);
-      const entry: RegionEntry = { spec, fp: footprintOf(frame, spec), verts: new Uint32Array(0), local: new Float32Array(0) };
+      const entry: RegionEntry = { spec, fp: footprintOf(frame, spec), verts: new Uint32Array(0), local: new Float32Array(0), levels: 0 };
       regions.set(spec.id, entry);
       dirty = true;
       return {
@@ -1002,6 +1136,10 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         regionLocal: () => {
           if (dirty) rebuild();
           return entry.local;
+        },
+        refineLevel: () => {
+          if (dirty) rebuild();
+          return entry.levels;
         },
         dispose: () => {
           if (regions.get(spec.id) === entry) system.unregister(spec.id);
@@ -1024,6 +1162,12 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     setMaxSubdivision(levels) {
       if (levels === maxSub) return;
       maxSub = levels;
+      if (regions.size) dirty = true;
+    },
+    setTriangleBudget(triangles) {
+      const next = Math.max(0, Number.isFinite(triangles) ? triangles : Infinity);
+      if (next === triangleBudget) return;
+      triangleBudget = next;
       if (regions.size) dirty = true;
     },
     influencesFor(signals, out = []) {

@@ -15,6 +15,8 @@ import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec
 import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DObjectProfile, Rig3DObjectShapeSpec } from './object-profiles';
 import type { Rig3DSoftBodyHandle, Rig3DSoftBodySpec } from './soft-tissue';
+import type { Rig3DSkinAppendageHandle, Rig3DSkinAppendageSpec } from './skin-appendages';
+import type { Rig3DStyleInfo } from './style-profile';
 
 export interface Rig3DModFrameContext {
   dtSeconds: number;
@@ -97,6 +99,16 @@ export interface Rig3DAttachmentContext {
    * under 18, an unknown parent bone, or no free slot). Dispose the handle on unmount.
    */
   registerSoftBody?: (spec: Rig3DSoftBodySpec) => Rig3DSoftBodyHandle | null;
+  /**
+   * Weld a skinned mesh into torso_skin (T-2525): the root row snaps onto the skin; it shares the torso material,
+   * texture, skin weights (including spring bones) and outline. Colour goes in its `regionTint` attribute. Returns null
+   * when refused (an `adultOnly` appendage on a character under 18, or an invalid geometry). Dispose on unmount.
+   */
+  registerSkinAppendage?: (spec: Rig3DSkinAppendageSpec) => Rig3DSkinAppendageHandle | null;
+  /** A new material identical to the torso skin (texture pack, art-style shader, shared flush), for own meshes. */
+  createTorsoSkinMaterial?: () => THREE.MeshStandardMaterial;
+  /** The active art style, for scaling fine detail (`detailScale`). */
+  style?: Rig3DStyleInfo;
   orificeUtils: {
     createParametricOrificeProp: () => Rig3DOrificeProp;
     evaluateOrificeActionWave: (input: Rig3DOrificeInput, timeSec: number) => Rig3DOrificeActionWave;
