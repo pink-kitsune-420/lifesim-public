@@ -36,6 +36,8 @@
     type OralAnimationInput,
     type Rig3DAnatomyFrameStats,
     type MeshQualityReport,
+    type SurfaceBulgeReport,
+    bulgeVerdict,
     type Rig3DCameraPreset,
     type Rig3DDetailState,
     type Rig3DInstance,
@@ -139,6 +141,15 @@
   const worstQualityRegion = (q: MeshQualityReport) => {
     const worst = Object.entries(q.regions ?? {}).sort((x, y) => y[1].folded - x[1].folded)[0];
     return worst && worst[1].folded > 0 ? `${worst[0]} (${worst[1].folded})` : 'none';
+  };
+  // Regions with a fit audit (auditBulge): the one whose centre sits lowest against the skin round it (T-2547).
+  const lowestBulgeRegion = (q: MeshQualityReport) => {
+    const audited = Object.entries(q.regions ?? {}).filter((e): e is [string, MeshQualityReport & { bulge: SurfaceBulgeReport }] => !!e[1].bulge);
+    if (!audited.length) return 'none';
+    const [id, r] = audited.sort((x, y) => x[1].bulge.riseMm - y[1].bulge.riseMm)[0]!;
+    const v = bulgeVerdict(r.bulge);
+    const verdict = v.low ? 'sits low' : v.flat ? 'flat' : 'ok';
+    return `${id}: ${r.bulge.riseMm.toFixed(2)} mm${v.domePct === null ? '' : `, dome ${v.domePct} %`} (${verdict})`;
   };
   let detailState = $state<Rig3DDetailState | null>(null);
   let orificeDefinitions = $state<Rig3DOrificeDefinition[]>([]);
@@ -992,6 +1003,7 @@
             <span>Creases over 40° <strong data-stat="creases">{meshQuality.creases}</strong></span>
             <span>Sharpest edge <strong data-stat="max-dihedral">{meshQuality.maxDihedralDeg}°</strong></span>
             <span>Most folded region <strong data-stat="worst-region">{worstQualityRegion(meshQuality)}</strong></span>
+            <span>Lowest audited centre <strong data-stat="lowest-bulge">{lowestBulgeRegion(meshQuality)}</strong></span>
           </div>
         {/if}
       </details>

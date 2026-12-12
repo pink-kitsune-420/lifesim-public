@@ -21,7 +21,7 @@ import { createBodyAnimationController, type BodyFrameResult } from './body-anim
 import { buildUniversalSkinTextures, repaintUniversalSkinTextures } from './face-texture-painter';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
 import { createLipPose } from './lip-pose';
-import { inspectMeshQuality } from './mesh-quality';
+import { inspectMeshQuality, inspectSurfaceBulge, type SurfaceBulgeOptions } from './mesh-quality';
 import {
   rig3DAnimationHooksOf,
   rig3DAttachmentHooksOf,
@@ -2649,6 +2649,40 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     for (const t of textures) t.dispose();
   };
 
+  // Fit audit: whether a region's centre disc rises above, follows or caves below the skin round it, as drawn (T-2547).
+  const bulgeOf = (regionId: string, options: SurfaceBulgeOptions) => {
+    const frame = surfaceRegions?.regionFrame(regionId);
+    const verts = surfaceRegions?.regionVertices(regionId);
+    const posAttr = torsoGeo.getAttribute('position');
+    const nrmAttr = torsoGeo.getAttribute('normal');
+    if (!frame || !verts?.length || !posAttr) return null;
+    const pos = posAttr.array as ArrayLike<number>;
+    // The frame is on the rest shape: its centre is the region vertex nearest it there, wherever deformers moved it.
+    const rest = torsoBasePos.length === pos.length ? torsoBasePos : pos;
+    const o = frame.origin;
+    let best = -1;
+    let bestD = Infinity;
+    for (const k of verts) {
+      const d = (rest[k * 3]! - o.x) ** 2 + (rest[k * 3 + 1]! - o.y) ** 2 + (rest[k * 3 + 2]! - o.z) ** 2;
+      if (d < bestD) ((bestD = d), (best = k));
+    }
+    const center = { x: pos[best * 3]!, y: pos[best * 3 + 1]!, z: pos[best * 3 + 2]! };
+    // Normal: the mean skin normal within 6 mm of that centre (falls back to the frame's).
+    const normal = { x: 0, y: 0, z: 0 };
+    if (nrmAttr) {
+      const nrm = nrmAttr.array as ArrayLike<number>;
+      for (const k of verts) {
+        const d = (pos[k * 3]! - center.x) ** 2 + (pos[k * 3 + 1]! - center.y) ** 2 + (pos[k * 3 + 2]! - center.z) ** 2;
+        if (d > 0.006 ** 2) continue;
+        normal.x += nrm[k * 3]!;
+        normal.y += nrm[k * 3 + 1]!;
+        normal.z += nrm[k * 3 + 2]!;
+      }
+    }
+    if (Math.hypot(normal.x, normal.y, normal.z) < 1e-9) Object.assign(normal, { x: frame.normal.x, y: frame.normal.y, z: frame.normal.z });
+    return inspectSurfaceBulge(pos, nrmAttr ? (nrmAttr.array as ArrayLike<number>) : null, center, normal, options);
+  };
+
   return {
     kind: 'procedural',
     root,
@@ -2700,11 +2734,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         report.regions = {};
         for (const id of surfaceRegions.regionIds()) {
           const verts = surfaceRegions.regionVertices(id);
-          if (verts?.length) report.regions[id] = inspectMeshQuality(torsoGeo, { vertices: verts, triangleRange, covered, coverPositions });
+          if (!verts?.length) continue;
+          const r = inspectMeshQuality(torsoGeo, { vertices: verts, triangleRange, covered, coverPositions });
+          const audit = surfaceRegions.regionSpec(id)?.auditBulge;
+          if (audit) r.bulge = bulgeOf(id, { ...audit, profileStepMm: 1.5, profileToMm: 3 * audit.innerMm });
+          report.regions[id] = r;
         }
       }
       return report;
     },
+    inspectSurfaceBulge: (regionId: string, options: SurfaceBulgeOptions) => bulgeOf(regionId, options),
     setSoftTissueSettings: (patch) => softTissue?.setSettings(patch),
     getSoftTissueSettings: () =>
       softTissue?.getSettings() ?? {

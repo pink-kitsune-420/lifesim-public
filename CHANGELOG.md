@@ -8,6 +8,9 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- Surface-region fit audit (T-2547): `auditBulge` on a region adds `bulge` to its mesh-quality entry (does the disc round its centre rise above, follow or cave below the skin round it, with a radial profile); `inspectSurfaceBulge`, `bulgeVerdict` and `rig.inspectSurfaceBulge(regionId, options)` are exported, and the Lab readout names the lowest audited centre.
+- **Zebra** and **Curvature** inspection views in the stage's view bar (reflection stripes; domed, flat and dished skin by colour), exported as `createIsophoteMaterial` and `createCurvatureMaterial`.
+
 - **Mesh-quality audit, shaped-skin refinement and chained soft bodies (T-2546)**:
   - `ctx.deformTorsoVertices(id, fn, { pointwise: true })` marks a static sculpt as a pure per-point function. Adaptive region refinement samples it and splits where the sculpt bends the skin by more than 0.3 mm, so large sculpted shapes get smooth silhouettes and folds inside the existing per-preset budgets.
   - Surface regions take `retriangulate: true`: Delaunay edge flips judged on the sculpted skin, guarded against folds, creases and worse rest-shape quality, and kept out of other relax regions. Refinement never cuts edges under 0.8 mm (`MIN_REFINE_EDGE_MM`).
@@ -112,6 +115,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 - Suppressed noisy internal unlisted game ticks from the main narrative feed without changing the event log or replay determinism.
 
 ### Fixed
+
+- `relaxSurface: 'low-pass'` lowered the summit of a dome under it (by about 2 mm on a breast-sized one) and sank a flat chest's relaxed patch into a shallow saucer with a raised rim: it now fits a local quadratic over twice the width, keeping slopes and curvature while removing the same fine detail, hands back to the skin over a wide C² band from 35 % of the radius, and honours `relaxConvex` by never dipping below a convex fit of the rim (smooth maximum). `lowPassHeights` takes a `degree` (default 2).
 
 - **`perinealBridge` anchor on the skin**: the surface anchor now samples only true midline torso vertices, so it sits on the skin between the legs instead of on inner-thigh skin a few millimetres off the midline.
 - 3D character: mapped realistic sculpted palate and faucial arches, an animated teardrop uvula, an expandable animated pharyngeal throat (breathing, swallowing peristalsis, and dilation clamped inside neck skin), a jaw-tracked articulated papillae tongue, and 28 sculpted 3D teeth backed by a full 32-tooth chart (`dental-state.ts`: alignment, enamel care, orthodontics, per-tooth conditions, and live hygiene/hydration/age/caffeine/toothache context), plus interactive `Face` close-up and oral/dental controls in Look Studio.

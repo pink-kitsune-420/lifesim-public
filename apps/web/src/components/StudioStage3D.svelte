@@ -36,6 +36,9 @@
     type Rig3DInspectionController,
     type Rig3DInspectionSettings,
     type RenderPassMode,
+    type Rig3DInspectionPass,
+    createCurvatureMaterial,
+    createIsophoteMaterial,
     type Rig3DCameraPreset,
     type Rig3DAnatomyFrameStats,
     type Rig3DDetailState,
@@ -104,7 +107,8 @@
 
   let rendererKind = $state<'3d' | '2d'>('3d');
   let webglFailed = $state(false);
-  let passMode = $state<RenderPassMode>('color');
+  let passMode = $state<RenderPassMode | Rig3DInspectionPass>('color');
+  let inspectMat: Record<Rig3DInspectionPass, THREE.Material> | null = null;
   let yawDeg = $state(untrack(() => initialYawDeg));
   let pitchDeg = $state(untrack(() => initialPitchDeg));
   let zoom = $state(untrack(() => initialZoom));
@@ -385,13 +389,13 @@
     const outlineSaves: { mat: THREE.ShaderMaterial; col: THREE.Color }[] = [];
     let tempMat: THREE.Material | null = null;
 
-    if (passMode === 'depth' || passMode === 'normal' || passMode === 'lineart') {
+    if (passMode === 'depth' || passMode === 'normal' || passMode === 'lineart' || passMode === 'zebra' || passMode === 'curvature') {
       scene.traverse((obj) => {
         if (obj.userData.isStageHelper) {
           hidden.push({ obj, vis: obj.visible });
           obj.visible = false;
         } else if (obj.userData.isOutline) {
-          if (passMode === 'depth' || passMode === 'normal') {
+          if (passMode === 'depth' || passMode === 'normal' || passMode === 'zebra' || passMode === 'curvature') {
             hidden.push({ obj, vis: obj.visible });
             obj.visible = false;
           } else if (
@@ -416,6 +420,11 @@
         tempMat = new THREE.MeshNormalMaterial();
         scene.background = new THREE.Color('#8080ff');
         scene.overrideMaterial = tempMat;
+      } else if (passMode === 'zebra' || passMode === 'curvature') {
+        // Surface inspection (T-2547): kept between frames, the shader compiles once.
+        inspectMat ??= { zebra: createIsophoteMaterial(), curvature: createCurvatureMaterial() };
+        scene.background = new THREE.Color(passMode === 'zebra' ? '#3a3f52' : '#2a2e3d');
+        scene.overrideMaterial = inspectMat[passMode];
       } else if (passMode === 'lineart') {
         tempMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
         scene.background = new THREE.Color('#ffffff');
@@ -495,6 +504,8 @@
   });
 
   onDestroy(() => {
+    if (inspectMat) for (const m of Object.values(inspectMat)) m.dispose();
+    inspectMat = null;
     disposed = true;
     cancelAnimationFrame(rafId);
     interiorController?.dispose();
@@ -1059,6 +1070,24 @@
           <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
           <button type="button" class="mini-pill" class:on={passMode === 'openpose'} onclick={() => (passMode = 'openpose')}>OpenPose</button>
           <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={passMode === 'zebra'}
+            title="Reflection stripes: flat spots widen a stripe, dents pinch it, creases kink it"
+            onclick={() => (passMode = 'zebra')}
+          >
+            Zebra
+          </button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={passMode === 'curvature'}
+            title="Curvature: domed skin warm, dished skin blue, flat skin pale"
+            onclick={() => (passMode = 'curvature')}
+          >
+            Curvature
+          </button>
         </div>
 
         <div class="rig3d-bar export-bar" role="group" aria-label="Universal VRM and AI export tools">

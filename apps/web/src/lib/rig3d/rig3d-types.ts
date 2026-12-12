@@ -1,4 +1,4 @@
-import type { MeshQualityReport } from './mesh-quality';
+import type { MeshQualityReport, SurfaceBulgeOptions, SurfaceBulgeReport } from './mesh-quality';
 import type * as THREE from 'three';
 import type { MakeupConfig, SkeletonPose } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
@@ -302,5 +302,10 @@ export interface Rig3DInstance {
    * Pass a surface region id to inspect only its footprint. Null when the rig has no torso skin or the id is unknown.
    */
   inspectMeshQuality?: (regionId?: string) => MeshQualityReport | null;
+  /**
+   * Whether a region's centre disc rises above, follows or caves below the skin round it (T-2547), on the shape as drawn
+   * (after torso deformers). Null for an unknown region or too little skin.
+   */
+  inspectSurfaceBulge?: (regionId: string, options: SurfaceBulgeOptions) => SurfaceBulgeReport | null;
   dispose: () => void;
 }

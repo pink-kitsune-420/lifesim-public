@@ -31,6 +31,9 @@ import {
   straightenInwardCurvature,
   fitThinPlate,
   lowPassHeights,
+  relaxFadeLowPass,
+  RELAX_LOW_PASS_FADE_START,
+  smoothMax,
   unregisterRig3DAttachmentHook,
   type Rig3DAttachmentContext,
   type Rig3DSurfaceRegionSpec,
@@ -803,7 +806,7 @@ describe('relax keeps the skin curvature around a removed feature (T-2531)', () 
 describe('relaxConvex keeps a relaxed feature from sinking into a dish (T-2546)', () => {
   // A 140 mm sheet bulging outward across u, with a modelled knob at the centre and a hollow 14 mm above it (like a
   // crease under a muscle edge). The relax fit bends through the hollow; relaxConvex straightens that out.
-  const run = (relaxConvex: boolean, hollowMm = 6) => {
+  const run = (relaxConvex: boolean, hollowMm = 6, surface: Partial<Rig3DSurfaceRegionSpec> = {}) => {
     const geo = new THREE.PlaneGeometry(0.14, 0.14, 28, 28);
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;
     const shape = (x: number, y: number) =>
@@ -826,6 +829,7 @@ describe('relaxConvex keeps a relaxed feature from sinking into a dish (T-2546)'
         refineLevels: 0,
         relax: 1,
         relaxConvex,
+        ...surface,
       });
       regions.flush();
       const p = geo.getAttribute('position');
@@ -858,6 +862,35 @@ describe('relaxConvex keeps a relaxed feature from sinking into a dish (T-2546)'
     for (let k = 1; k + 1 < ys.length; k++) worst = Math.max(worst, Math.abs(col.get(ys[k - 1]!)! - 2 * col.get(ys[k]!)! + col.get(ys[k + 1]!)!));
     // Second difference over 5 mm steps: a smooth surface bends by well under 1 mm; a step shows as several.
     expect(worst).toBeLessThan(0.8);
+  });
+
+  it('lifts the low-pass out of the hollow too, smoothly, and leaves it dished without relaxConvex (T-2547)', () => {
+    const lowPass = { relaxSurface: 'low-pass', relaxScaleMm: 10 } as const;
+    const sag = (c: Map<number, number>) => (c.get(-30)! + c.get(30)!) / 2 - c.get(0)!;
+    const dished = run(false, 6, lowPass);
+    const lifted = run(true, 6, lowPass);
+    expect(sag(dished)).toBeGreaterThan(0.5);
+    expect(sag(lifted)).toBeLessThan(0.5 * sag(dished));
+    expect(lifted.get(0)!).toBeLessThan(1.5);
+    const ys = [...lifted.keys()].filter((y) => Math.abs(y) <= 35).sort((a, b) => a - b);
+    let worst = 0;
+    for (let k = 1; k + 1 < ys.length; k++)
+      worst = Math.max(worst, Math.abs(lifted.get(ys[k - 1]!)! - 2 * lifted.get(ys[k]!)! + lifted.get(ys[k + 1]!)!));
+    expect(worst).toBeLessThan(0.8);
+  });
+
+  it('hands the low-pass back over a wide C² band, and blends by a smooth maximum', () => {
+    expect(relaxFadeLowPass(0)).toBe(1);
+    expect(relaxFadeLowPass(RELAX_LOW_PASS_FADE_START)).toBe(1);
+    expect(relaxFadeLowPass(1)).toBe(0);
+    // Flat at both ends of the ramp (no slope step), and still near half way at its middle.
+    const h = 1e-4;
+    expect(Math.abs(relaxFadeLowPass(RELAX_LOW_PASS_FADE_START + h) - 1)).toBeLessThan(1e-9);
+    expect(relaxFadeLowPass(1 - h)).toBeLessThan(1e-9);
+    expect(relaxFadeLowPass((1 + RELAX_LOW_PASS_FADE_START) / 2)).toBeCloseTo(0.5, 6);
+    expect(smoothMax(5, 0, 1)).toBeCloseTo(5, 1);
+    expect(smoothMax(0, 0, 1)).toBeCloseTo(0.5, 9);
+    expect(smoothMax(2, 3, 0.1)).toBeGreaterThanOrEqual(3);
   });
 
   it('only clamps inward curvature in a fitted quadratic', () => {
@@ -916,7 +949,7 @@ describe("relaxSurface: 'thin-plate' continues the body's own changing curvature
       }
       // A ring shows as a bend in the error along a line out from the centre: its second difference, 26–50 mm out.
       let bend = 0;
-      for (const [x, y] of err.keys().map((k) => k.split(',').map(Number) as [number, number])) {
+      for (const [x, y] of [...err.keys()].map((k) => k.split(',').map(Number) as [number, number])) {
         const r = Math.hypot(x, y);
         if (r < 26 || r > 50) continue;
         for (const [dx, dy] of [
@@ -1247,6 +1280,21 @@ describe("relaxSurface: 'low-pass' removes only detail narrower than relaxScaleM
     const m = grid(mound);
     const hm = lowPassHeights(m.us, m.vs, m.ws, m.area);
     expect(mound(0, 0) - at(m, hm, 0, 0)).toBeLessThan(0.45);
+  });
+
+  it('keeps the summit of a breast-sized dome: curvature is kept, where a plane fit lowered it by 2 mm (T-2547)', () => {
+    const dome = (u: number, v: number) => 40 * Math.exp(-(u * u + v * v) / (2 * 30 * 30));
+    const g = grid((u, v) => dome(u, v) + knob(u, v));
+    const curved = lowPassHeights(g.us, g.vs, g.ws, g.area);
+    const plane = lowPassHeights(g.us, g.vs, g.ws, g.area, 7, 3, 1);
+    // Across the areola (within 12 mm of the summit) the curved fit neither sits low nor keeps the knob.
+    for (const [u, v] of [
+      [0, 0],
+      [6, 0],
+      [0, 12],
+    ] as const)
+      expect(Math.abs(at(g, curved, u, v) - dome(u, v))).toBeLessThan(0.5);
+    expect(dome(0, 0) - at(g, plane, 0, 0)).toBeGreaterThan(1.5);
   });
 
   it('keeps a sloping plane exactly, even at the footprint edge where all neighbours lie on one side', () => {

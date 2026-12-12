@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { inspectMeshQuality } from '../src/lib/rig3d';
+import { bulgeVerdict, inspectSurfaceBulge, inspectMeshQuality } from '../src/lib/rig3d';
 
 /** A flat 6×6 grid in the xy plane, normals +z. */
 const grid = () => {
@@ -60,5 +60,69 @@ describe('mesh-quality probe (T-2546)', () => {
     const split = geo.toNonIndexed();
     split.computeVertexNormals();
     expect(inspectMeshQuality(split).creases).toBe(inspectMeshQuality(geo).creases);
+  });
+});
+
+describe('inspectSurfaceBulge (T-2547)', () => {
+  // A breast-like dome seen from its outward normal (+z), positions in metres like the rig's.
+  const dome = (u: number, v: number) => 40 * Math.exp(-(u * u + v * v) / (2 * 30 * 30));
+  const sheet = (field: (u: number, v: number) => number) => {
+    const p: number[] = [];
+    for (let u = -50; u <= 50; u += 1.5) for (let v = -50; v <= 50; v += 1.5) p.push(u / 1000, v / 1000, field(u, v) / 1000);
+    return p;
+  };
+  const top = { x: 0, y: 0, z: dome(0, 0) / 1000 };
+  const up = { x: 0, y: 0, z: 1 };
+  const opts = { innerMm: 15, outerMm: 27, excludeMm: 4 };
+
+  it('reads skin that follows the curve round it as neither raised nor flat', () => {
+    const r = inspectSurfaceBulge(sheet(dome), null, top, up, opts)!;
+    expect(Math.abs(r.riseMm)).toBeLessThan(0.25);
+    expect(r.diskSagMm).toBeGreaterThan(0.7 * r.ringSagMm);
+  });
+
+  it('reads a cap shaved flat (a plane fit across a summit) as low and flat', () => {
+    const cap = dome(15, 0);
+    const r = inspectSurfaceBulge(
+      sheet((u, v) => Math.min(dome(u, v), cap)),
+      null,
+      top,
+      up,
+      opts,
+    )!;
+    expect(r.riseMm).toBeLessThan(-0.5);
+    expect(r.diskSagMm).toBeLessThan(0.3 * r.ringSagMm);
+  });
+
+  it('gives a verdict: the shaved cap is flat and low, the plain dome passes', () => {
+    const cap = dome(15, 0);
+    const shaved = bulgeVerdict(
+      inspectSurfaceBulge(
+        sheet((u, v) => Math.min(dome(u, v), cap)),
+        null,
+        top,
+        up,
+        opts,
+      )!,
+    );
+    expect(shaved).toMatchObject({ low: true, flat: true });
+    expect(bulgeVerdict(inspectSurfaceBulge(sheet(dome), null, top, up, opts)!)).toMatchObject({ low: false, flat: false });
+    // On a nearly flat ring, doming as a share means nothing.
+    expect(bulgeVerdict({ riseMm: 0, minRiseMm: 0, diskSagMm: 0.01, ringSagMm: 0.05, diskSamples: 9, ringSamples: 20 }).domePct).toBeNull();
+  });
+
+  it('reads a raised disc as a rise', () => {
+    const raised = (u: number, v: number) => dome(u, v) + 1.5 * (1 - Math.min(1, Math.hypot(u, v) / 15) ** 2);
+    const r = inspectSurfaceBulge(sheet(raised), null, top, up, opts)!;
+    expect(r.riseMm).toBeGreaterThan(0.6);
+  });
+
+  it('skips skin folded behind the front, and refuses too little skin', () => {
+    const p = sheet(dome);
+    // An underside sharing u/v with the front, 60 mm behind it.
+    for (let u = -30; u <= 30; u += 1.5) for (let v = -30; v <= 30; v += 1.5) p.push(u / 1000, v / 1000, (dome(u, v) - 60) / 1000);
+    const r = inspectSurfaceBulge(p, null, top, up, opts)!;
+    expect(Math.abs(r.riseMm)).toBeLessThan(0.25);
+    expect(inspectSurfaceBulge([0, 0, 0], null, top, up, opts)).toBeNull();
   });
 });

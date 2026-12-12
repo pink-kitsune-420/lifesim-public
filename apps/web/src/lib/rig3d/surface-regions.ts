@@ -133,8 +133,17 @@ export interface Rig3DSurfaceRegionSpec {
    * it is and there is no edge where the relaxed patch meets the rest of the body.
    */
   relaxSurface?: 'quadratic' | 'thin-plate' | 'low-pass';
-  /** Width (mm, Gaussian σ) below which `relaxSurface: 'low-pass'` removes features. Default 7. */
+  /**
+   * Width (mm) below which `relaxSurface: 'low-pass'` removes features. Default 7. The low-pass keeps slopes and
+   * curvature (a local quadratic fit, T-2547), so a dome's summit under the footprint is not lowered.
+   */
   relaxScaleMm?: number;
+  /**
+   * Fit audit (T-2547): the rig's mesh-quality report adds `bulge` for this region, which says whether a disc of
+   * `innerMm` round the centre (leaving out `excludeMm`, e.g. under an appendage) rises above, follows or caves below
+   * the skin round it (ring out to `outerMm`, default 1.8 × innerMm). Measuring only; changes nothing.
+   */
+  auditBulge?: { innerMm: number; outerMm?: number; excludeMm?: number };
   detail?: Rig3DSurfaceDetailLayer[];
   dynamicTint?: Rig3DSurfaceDynamicTint[];
   /**
@@ -840,9 +849,12 @@ export function lowPassHeights(
   area: ArrayLike<number>,
   scaleMm = RELAX_LOW_PASS_SCALE_MM,
   passes = 3,
+  degree: 1 | 2 = 2,
 ): Float64Array {
   const n = us.length;
-  const sigma = scaleMm / Math.sqrt(passes);
+  // A local quadratic passes more fine detail than a plane of the same width, so it fits over twice the width: then
+  // it removes the same knob and crease as the plane, and keeps a dome's summit, which the plane lowered (T-2547).
+  const sigma = ((degree === 2 ? 2 : 1) * scaleMm) / Math.sqrt(passes);
   const reach = 3 * sigma;
   const inv2s2 = 1 / (2 * sigma * sigma);
   // Spatial hash, cell = reach.
@@ -854,54 +866,111 @@ export function lowPassHeights(
     if (list) list.push(k);
     else cells.set(kk, [k]);
   }
+  // The fit's value at a point is linear in the heights: a fixed weighted sum of its neighbours' heights (the first
+  // row of the weighted least-squares solution). Those weights depend only on where the skin is, so they are found
+  // once and every pass is a sparse multiply-add.
+  const start = new Int32Array(n + 1);
+  const nbr: number[] = [];
+  const kernel: number[] = [];
+  const terms = degree === 2 ? 6 : 3;
+  const M = new Float64Array(terms * terms);
+  const row = new Float64Array(terms);
+  const sol = new Float64Array(terms);
+  const local: number[] = [];
+  for (let k = 0; k < n; k++) {
+    start[k] = nbr.length;
+    const u0 = us[k]!;
+    const v0 = vs[k]!;
+    const cu = Math.floor(u0 / reach);
+    const cv = Math.floor(v0 / reach);
+    M.fill(0);
+    local.length = 0;
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++) {
+        const list = cells.get(`${cu + a},${cv + b}`);
+        if (!list) continue;
+        for (const j of list) {
+          const du = (us[j]! - u0) / sigma;
+          const dv = (vs[j]! - v0) / sigma;
+          const d2 = du * du + dv * dv;
+          if (d2 > 9) continue;
+          const g = area[j]! * Math.exp(-d2 * sigma * sigma * inv2s2);
+          monomials(du, dv, row, terms);
+          for (let r = 0; r < terms; r++) for (let c = r; c < terms; c++) M[r * terms + c]! += g * row[r]! * row[c]!;
+          local.push(j, g, du, dv);
+        }
+      }
+    for (let r = 0; r < terms; r++) for (let c = 0; c < r; c++) M[r * terms + c] = M[c * terms + r]!;
+    // sol = M⁻¹·e0 (M is symmetric); weight of neighbour j = g_j · solᵀ·m_j. Falls back to the weighted mean.
+    const ok = solveSymmetricUnit(M, terms, sol);
+    let total = 0;
+    for (let q = 0; q < local.length; q += 4) total += local[q + 1]!;
+    for (let q = 0; q < local.length; q += 4) {
+      const g = local[q + 1]!;
+      let wgt = g / (total || 1);
+      if (ok) {
+        monomials(local[q + 2]!, local[q + 3]!, row, terms);
+        let dot = 0;
+        for (let r = 0; r < terms; r++) dot += sol[r]! * row[r]!;
+        wgt = g * dot;
+      }
+      nbr.push(local[q]!);
+      kernel.push(wgt);
+    }
+  }
+  start[n] = nbr.length;
   let cur = Float64Array.from(ws);
   for (let pass = 0; pass < passes; pass++) {
     const next = new Float64Array(n);
     for (let k = 0; k < n; k++) {
-      const u0 = us[k]!;
-      const v0 = vs[k]!;
-      const cu = Math.floor(u0 / reach);
-      const cv = Math.floor(v0 / reach);
-      let s0 = 0,
-        su = 0,
-        sv = 0,
-        suu = 0,
-        suv = 0,
-        svv = 0,
-        sw = 0,
-        suw = 0,
-        svw = 0;
-      for (let a = -1; a <= 1; a++)
-        for (let b = -1; b <= 1; b++) {
-          const list = cells.get(`${cu + a},${cv + b}`);
-          if (!list) continue;
-          for (const j of list) {
-            const du = us[j]! - u0;
-            const dv = vs[j]! - v0;
-            const d2 = du * du + dv * dv;
-            if (d2 > reach * reach) continue;
-            const g = area[j]! * Math.exp(-d2 * inv2s2);
-            const w = cur[j]!;
-            s0 += g;
-            su += g * du;
-            sv += g * dv;
-            suu += g * du * du;
-            suv += g * du * dv;
-            svv += g * dv * dv;
-            sw += g * w;
-            suw += g * du * w;
-            svw += g * dv * w;
-          }
-        }
-      // Solve the 3×3 normal equations for the plane's height at the point (Cramer's rule); fall back to the mean.
-      const det = s0 * (suu * svv - suv * suv) - su * (su * svv - suv * sv) + sv * (su * suv - suu * sv);
-      if (Math.abs(det) > 1e-9 * Math.max(1e-12, s0 * s0 * s0)) {
-        next[k] = (sw * (suu * svv - suv * suv) - su * (suw * svv - suv * svw) + sv * (suw * suv - suu * svw)) / det;
-      } else next[k] = s0 > 0 ? sw / s0 : cur[k]!;
+      let acc = 0;
+      for (let q = start[k]!; q < start[k + 1]!; q++) acc += kernel[q]! * cur[nbr[q]!]!;
+      next[k] = start[k + 1]! > start[k]! ? acc : cur[k]!;
     }
     cur = next;
   }
   return cur;
+}
+
+/** Monomials of a local fit: 1, u, v (plane) and u², uv, v² (quadratic). */
+function monomials(u: number, v: number, out: Float64Array, terms: number) {
+  out[0] = 1;
+  out[1] = u;
+  out[2] = v;
+  if (terms === 6) {
+    out[3] = u * u;
+    out[4] = u * v;
+    out[5] = v * v;
+  }
+}
+
+/** Solve M·x = e0 for a small dense matrix by Gaussian elimination with partial pivoting; false when singular. */
+function solveSymmetricUnit(M: Float64Array, m: number, out: Float64Array): boolean {
+  const A = new Float64Array(m * (m + 1));
+  for (let r = 0; r < m; r++) {
+    for (let c = 0; c < m; c++) A[r * (m + 1) + c] = M[r * m + c]!;
+    A[r * (m + 1) + m] = r === 0 ? 1 : 0;
+  }
+  const scale = Math.max(1e-300, Math.abs(M[0]!));
+  for (let c = 0; c < m; c++) {
+    let piv = c;
+    for (let r = c + 1; r < m; r++) if (Math.abs(A[r * (m + 1) + c]!) > Math.abs(A[piv * (m + 1) + c]!)) piv = r;
+    if (Math.abs(A[piv * (m + 1) + c]!) < 1e-10 * scale) return false;
+    if (piv !== c)
+      for (let k = 0; k <= m; k++) {
+        const t = A[c * (m + 1) + k]!;
+        A[c * (m + 1) + k] = A[piv * (m + 1) + k]!;
+        A[piv * (m + 1) + k] = t;
+      }
+    for (let r = 0; r < m; r++) {
+      if (r === c) continue;
+      const f = A[r * (m + 1) + c]! / A[c * (m + 1) + c]!;
+      if (f === 0) continue;
+      for (let k = c; k <= m; k++) A[r * (m + 1) + k]! -= f * A[c * (m + 1) + k]!;
+    }
+  }
+  for (let r = 0; r < m; r++) out[r] = A[r * (m + 1) + m]! / A[r * (m + 1) + r]!;
+  return out.every(Number.isFinite);
 }
 
 /** Skin area (mm²) each region vertex stands for: a third of every region triangle round it, in the tangent plane. */
@@ -992,6 +1061,21 @@ const RELAX_TPS_SMOOTHING = 2;
  * band. A wider fade (as the quadratic needs) would let half of a crease inside the footprint show through as a lump.
  */
 export const relaxFadeThinPlate = (r: number) => 1 - smoothstep(RELAX_TPS_BAND.inner, RELAX_TPS_BAND.outer, r);
+
+/**
+ * Fade of `relaxSurface: 'low-pass'` (T-2547): full to `RELAX_LOW_PASS_FADE_START` of the radius, then a C² ramp to the
+ * rim. The low-pass differs from the skin only in fine detail, so it can hand back over a wide band; the thin-plate
+ * band (the outer fifth) put a feature it removed inside back across a few millimetres, a crease-like arc at the rim.
+ */
+export const RELAX_LOW_PASS_FADE_START = 0.35;
+/** Width (mm) of the smooth maximum that lifts a low-pass valley to the convex rim fit (`relaxConvex`). */
+export const RELAX_CONVEX_BLEND_MM = 1;
+/** Smooth maximum of a and b: equal to the larger one more than `k` apart, C∞ in between. */
+export const smoothMax = (a: number, b: number, k: number) => (a + b + Math.sqrt((a - b) * (a - b) + k * k)) / 2;
+export const relaxFadeLowPass = (r: number) => {
+  const t = Math.min(1, Math.max(0, (r - RELAX_LOW_PASS_FADE_START) / (1 - RELAX_LOW_PASS_FADE_START)));
+  return 1 - t * t * t * (t * (t * 6 - 15) + 10);
+};
 
 /** Tangent-plane shape quality below which untangling treats a relax-region triangle as folded or crushed. */
 export const UNTANGLE_MIN_QUALITY = 0.06;
@@ -1885,6 +1969,10 @@ export interface TorsoSurfaceRegionSystem {
   regionVertices(id: string): Uint32Array | null;
   /** Ids of the registered regions, in registration order. */
   regionIds(): string[];
+  /** The footprint frame (rest shape, before torso deformers) of a registered region, or null. */
+  regionFrame(id: string): Rig3DSurfaceFrame | null;
+  /** The spec a region was registered with, or null. */
+  regionSpec(id: string): Rig3DSurfaceRegionSpec | null;
   dispose(): void;
 }
 
@@ -2354,12 +2442,17 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
           : null;
       const c = lowPass ? null : fitRelaxSurface(us, vs, ws, rs, !!e.spec.relaxConvex);
       if (!c && !lowPass) continue;
+      // relaxConvex with the low-pass (T-2547): where the smoothed skin dips below the convex fit of the rim (a valley
+      // under a muscle edge the knob sat in), it is lifted to that fit, blended by a smooth maximum so no kink shows.
+      const convexFloor = lowPass && e.spec.relaxConvex ? fitRelaxSurface(us, vs, ws, rs, true) : null;
+      if (lowPass && convexFloor)
+        for (let k = 0; k < n; k++) lowPass[k] = smoothMax(lowPass[k]!, evalQuadratic(convexFloor, us[k]!, vs[k]!), RELAX_CONVEX_BLEND_MM);
       const tps = c && e.spec.relaxSurface === 'thin-plate' ? thinPlateRelaxSurface(us, vs, ws, rs, c) : null;
       for (let k = 0; k < n; k++) {
         const d = (lowPass ? lowPass[k]! : tps ? tps(us[k]!, vs[k]!) : evalQuadratic(c!, us[k]!, vs[k]!)) - ws[k]!;
         const raw = Math.max(-RELAX_MAX_MM, Math.min(RELAX_MAX_MM, d));
-        // Low-pass changes only fine detail, so it can keep full strength out to the thin-plate band.
-        const fade = tps || lowPass ? relaxFadeThinPlate(e.local[k * 4 + 3]!) : relaxFade(e.local[k * 4 + 3]!);
+        // The low-pass hands back over a wide C² band (relaxFadeLowPass); the fits over their own bands.
+        const fade = lowPass ? relaxFadeLowPass(e.local[k * 4 + 3]!) : tps ? relaxFadeThinPlate(e.local[k * 4 + 3]!) : relaxFade(e.local[k * 4 + 3]!);
         const dMm = raw * relax * relaxDepthWeight(d, !!e.spec.relaxConvex) * fade;
         if (Math.abs(dMm) < 1e-5) continue;
         const i = e.verts[k]!;
@@ -2790,6 +2883,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       return e ? e.verts : null;
     },
     regionIds: () => [...regions.keys()],
+    regionFrame: (id: string) => regions.get(id)?.fp.frame ?? null,
+    regionSpec: (id: string) => regions.get(id)?.spec ?? null,
     dispose() {
       regions.clear();
       listeners.clear();

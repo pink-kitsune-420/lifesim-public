@@ -24,6 +24,8 @@ export interface MeshQualityReport {
   covered: number;
   /** Whole-skin reports from a rig also carry one report per surface region, by region id. */
   regions?: Record<string, MeshQualityReport>;
+  /** A region with `auditBulge` set: whether its centre disc rises above, follows or caves below the skin round it. */
+  bulge?: SurfaceBulgeReport | null;
 }
 
 export interface MeshQualityOptions {
@@ -162,4 +164,178 @@ export function inspectMeshQuality(geometry: THREE.BufferGeometry, options: Mesh
   report.maxDihedralDeg = Math.round(report.maxDihedralDeg * 10) / 10;
   report.worstQuality = Math.round(report.worstQuality * 1000) / 1000;
   return report;
+}
+
+/**
+ * Bulge probe (T-2547): does a disc of skin follow, rise above or cave below the surface around it? The ring of skin
+ * from `ringInnerMm` to `outerMm` round `center` is fitted with a quadratic in the tangent plane of `normal`, and that
+ * surface is carried on over the disc (`excludeMm` < r ≤ `innerMm`; the centre is left out, e.g. under an appendage).
+ *
+ * - riseMm / minRiseMm: mean and lowest height of the disc above the ring's continuation (negative: it sits low).
+ * - diskSagMm / ringSagMm: how far each fitted surface curves down from its centre at r = innerMm (positive: a dome;
+ *   negative: a dish). A disc noticeably less domed than the ring around it reads as a flat plate.
+ * Skin folded behind the front (a breast's underside, sharing u/v with the front) is skipped by facing and depth.
+ */
+export interface SurfaceBulgeReport {
+  riseMm: number;
+  minRiseMm: number;
+  diskSagMm: number;
+  ringSagMm: number;
+  diskSamples: number;
+  ringSamples: number;
+  /** With `profileStepMm`: mean height (mm along the normal) of the skin in rings of that width from the centre out. */
+  profile?: number[];
+}
+
+export interface SurfaceBulgeOptions {
+  innerMm: number;
+  /** Ring end (mm); default 1.8 × innerMm, where a quadratic plus r⁴ still follows a rounded mound closely. */
+  outerMm?: number;
+  /** Ring start (mm); default 1.25 × innerMm. */
+  ringInnerMm?: number;
+  /** Disc centre left out (mm); default 0. */
+  excludeMm?: number;
+  /** Also return the mean height in rings of this width (mm), from the centre out to outerMm. */
+  profileStepMm?: number;
+  /** How far the profile reaches (mm); default outerMm. */
+  profileToMm?: number;
+}
+
+export function inspectSurfaceBulge(
+  positions: ArrayLike<number>,
+  normals: ArrayLike<number> | null,
+  center: { x: number; y: number; z: number },
+  normal: { x: number; y: number; z: number },
+  options: SurfaceBulgeOptions,
+): SurfaceBulgeReport | null {
+  const nl = Math.hypot(normal.x, normal.y, normal.z) || 1;
+  const n = [normal.x / nl, normal.y / nl, normal.z / nl] as const;
+  // Tangent frame: t1 ⟂ n, t2 = n × t1.
+  const ref = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  let t1 = [ref[1]! * n[2] - ref[2]! * n[1], ref[2]! * n[0] - ref[0]! * n[2], ref[0]! * n[1] - ref[1]! * n[0]];
+  const t1l = Math.hypot(t1[0]!, t1[1]!, t1[2]!);
+  t1 = t1.map((x) => x / t1l);
+  const t2 = [n[1] * t1[2]! - n[2] * t1[1]!, n[2] * t1[0]! - n[0] * t1[2]!, n[0] * t1[1]! - n[1] * t1[0]!];
+  const inner = options.innerMm;
+  const outer = options.outerMm ?? 1.8 * inner;
+  const ringIn = options.ringInnerMm ?? 1.25 * inner;
+  const excl = options.excludeMm ?? 0;
+  const depthMax = 0.6 * Math.max(outer, options.profileToMm ?? 0) + 4;
+  const ring = { u: [] as number[], v: [] as number[], w: [] as number[] };
+  const disk = { u: [] as number[], v: [] as number[], w: [] as number[] };
+  const seen = new Set<string>();
+  const step = options.profileStepMm ?? 0;
+  const reach = Math.max(outer, step > 0 ? (options.profileToMm ?? outer) : 0);
+  const bins = step > 0 ? Array.from({ length: Math.ceil(reach / step) }, () => [0, 0]) : null;
+  for (let k = 0; k * 3 + 2 < positions.length; k++) {
+    const dx = (positions[k * 3]! - center.x) * 1000;
+    const dy = (positions[k * 3 + 1]! - center.y) * 1000;
+    const dz = (positions[k * 3 + 2]! - center.z) * 1000;
+    const u = dx * t1[0]! + dy * t1[1]! + dz * t1[2]!;
+    const v = dx * t2[0]! + dy * t2[1]! + dz * t2[2]!;
+    const w = dx * n[0] + dy * n[1] + dz * n[2];
+    const r = Math.hypot(u, v);
+    if (r > reach || Math.abs(w) > depthMax) continue;
+    if (normals && normals[k * 3]! * n[0] + normals[k * 3 + 1]! * n[1] + normals[k * 3 + 2]! * n[2] < 0.2) continue;
+    // Welded seams repeat a position: count it once.
+    const key = `${Math.round(u * 100)},${Math.round(v * 100)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (bins) {
+      const b = Math.floor(r / step);
+      if (b < bins.length) ((bins[b]![0]! += w), (bins[b]![1]! += 1));
+    }
+    const into = r > outer ? null : r >= ringIn ? ring : r <= inner && r > excl ? disk : null;
+    if (into) (into.u.push(u), into.v.push(v), into.w.push(w));
+  }
+  if (ring.u.length < 12 || disk.u.length < 6) return null;
+  // The ring is fitted with a quadratic plus an isotropic r⁴ term, the next term of a rounded mound's profile: a
+  // quadratic alone carried from the ring underestimated a breast's summit by several mm. The disc's own curvature
+  // comes from a plain quadratic.
+  const fit = (s: typeof ring, quartic: boolean) => {
+    const rows = s.u.map((u, k) => {
+      const x = u / outer;
+      const y = s.v[k]! / outer;
+      const row = [1, x, y, x * x, x * y, y * y];
+      if (quartic) row.push((x * x + y * y) ** 2);
+      return row;
+    });
+    const c = leastSquares(rows, s.w);
+    if (!c) return null;
+    return {
+      at: (u: number, v: number) => {
+        const x = u / outer;
+        const y = v / outer;
+        return c[0]! + c[1]! * x + c[2]! * y + c[3]! * x * x + c[4]! * x * y + c[5]! * y * y + (quartic ? c[6]! * (x * x + y * y) ** 2 : 0);
+      },
+      sag: -((c[3]! + c[5]!) / 2) * (inner / outer) ** 2,
+    };
+  };
+  const qr = fit(ring, true);
+  const qd = fit(disk, false);
+  if (!qr || !qd) return null;
+  // The ring's own curvature: its quadratic part where it meets the disc (r = innerMm), d²w/dr² averaged.
+  const ringSag = qr.at(0, 0) - (qr.at(inner, 0) + qr.at(-inner, 0) + qr.at(0, inner) + qr.at(0, -inner)) / 4;
+  let sum = 0;
+  let min = Infinity;
+  for (let k = 0; k < disk.u.length; k++) {
+    const d = disk.w[k]! - qr.at(disk.u[k]!, disk.v[k]!);
+    sum += d;
+    min = Math.min(min, d);
+  }
+  const report: SurfaceBulgeReport = {
+    riseMm: sum / disk.u.length,
+    minRiseMm: min,
+    diskSagMm: qd.sag,
+    ringSagMm: ringSag,
+    diskSamples: disk.u.length,
+    ringSamples: ring.u.length,
+  };
+  if (bins) report.profile = bins.map(([total, count]) => (count ? +(total! / count!).toFixed(2) : NaN));
+  return report;
+}
+
+const evalQ = (c: number[], u: number, v: number) => c[0]! + c[1]! * u + c[2]! * v + c[3]! * u * u + c[4]! * u * v + c[5]! * v * v;
+
+/** Least squares by the normal equations (small systems only), with partial pivoting; null when singular. */
+function leastSquares(rows: number[][], ws: number[]): number[] | null {
+  const m = rows[0]?.length ?? 0;
+  if (rows.length < m || !m) return null;
+  const A = Array.from({ length: m }, () => new Float64Array(m + 1));
+  rows.forEach((row, k) => {
+    for (let i = 0; i < m; i++) {
+      for (let j = 0; j < m; j++) A[i]![j]! += row[i]! * row[j]!;
+      A[i]![m]! += row[i]! * ws[k]!;
+    }
+  });
+  for (let c = 0; c < m; c++) {
+    let piv = c;
+    for (let r = c + 1; r < m; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[piv]![c]!)) piv = r;
+    if (Math.abs(A[piv]![c]!) < 1e-12) return null;
+    [A[c], A[piv]] = [A[piv]!, A[c]!];
+    for (let r = 0; r < m; r++) {
+      if (r === c) continue;
+      const f = A[r]![c]! / A[c]![c]!;
+      for (let j = c; j <= m; j++) A[r]![j]! -= f * A[c]![j]!;
+    }
+  }
+  return A.map((r, i) => r[m]! / r[i]!);
+}
+
+/** Thresholds the fit audit holds a disc to (T-2547). */
+export const SURFACE_BULGE_LIMITS = Object.freeze({ lowMm: -0.3, minDomeRatio: 0.5, curvedRingMm: 0.3 });
+
+/**
+ * Verdict on a bulge report: `low` when the disc sits below the skin round it, `flat` when the skin round it is
+ * curved but the disc is less than half as domed (a plate), and `domePct`, the disc's doming as a share of the ring's
+ * (null on a nearly flat ring, where the share means nothing).
+ */
+export function bulgeVerdict(b: SurfaceBulgeReport): { low: boolean; flat: boolean; domePct: number | null } {
+  const curved = b.ringSagMm > SURFACE_BULGE_LIMITS.curvedRingMm;
+  const ratio = curved ? b.diskSagMm / b.ringSagMm : null;
+  return {
+    low: b.riseMm < SURFACE_BULGE_LIMITS.lowMm,
+    flat: ratio !== null && ratio < SURFACE_BULGE_LIMITS.minDomeRatio,
+    domePct: ratio === null ? null : Math.round(ratio * 100),
+  };
 }
