@@ -8,6 +8,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- Smooth breast outline and fold (T-2550): surface regions take opt-in `refineBendDeg` (split triangles whose corner normals spread), and `fairBendDeg`, `fairIterations`, `fairRings`, `fairMaxEdgeMm` and `fairWeight` (round creases the rest skin models as a sharp line, moving vertices along their normals only, the region rim fixed). Exported `fairRegionCreases`.
+
 - Live sliders (T-2554):
   - Rig rebuilds are scheduled (`rebuild-scheduler.ts`): changes coalesce to one build per frame with the latest values, a build never re-enters, and the rig on screen stays until its replacement is ready. While a slider drags the rig is a quick draft (no region refinement, per-rig `anatomyDetail` preset); once changes stop (or the slider is let go) the draft is raised to full quality in place.
   - Chest size previews live: the torso takes Δweight × the chest-size morph (`bodyMorphDirection`) until the drag ends. Attachments list the `customAnatomy` keys they follow (`liveCustomAnatomyKeys`) and get new values without a rebuild.

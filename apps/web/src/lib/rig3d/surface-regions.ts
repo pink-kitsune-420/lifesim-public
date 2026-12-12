@@ -157,6 +157,33 @@ export interface Rig3DSurfaceRegionSpec {
   /** Always refine within this radius (mm) of a tangent point (default the footprint centre), adaptive or not. */
   refineCore?: { radiusMm: number; u?: number; v?: number };
   /**
+   * Adaptive regions also split a triangle whose rest skin bends across it: two of its corner normals differ by more
+   * than this angle (degrees). The base body's own curvature (a fold, a mound shaped by body morphs) is then drawn
+   * with small triangles, which no height, tint or deformer field would ask for (T-2550). Off by default.
+   */
+  refineBendDeg?: number;
+  /**
+   * Fair creases in the rest skin (T-2550): after refinement, vertices round edges whose two triangles meet at more
+   * than this angle (degrees), and two rings round them, are smoothed along their normals (Taubin steps, which do not
+   * shrink the shape), fading out before the footprint rim. A crease the base body models as a sharp line (where a
+   * mound meets the wall under it) is drawn as the soft roll it is. Off by default.
+   */
+  fairBendDeg?: number;
+  /** Taubin step pairs for `fairBendDeg` (default 6). */
+  fairIterations?: number;
+  /** Rings round a crease that `fairBendDeg` smooths too, fading out (default 2): a wider band for a broader roll. */
+  fairRings?: number;
+  /**
+   * Creases along edges longer than this (mm) are left as they are (default: no limit). Triangles that coarse cannot
+   * draw a round roll; moving their corners only moves the crease.
+   */
+  fairMaxEdgeMm?: number;
+  /**
+   * Where `fairBendDeg` and `refineBendDeg` apply, 0..1 by tangent coordinates (mm); default everywhere. Keeps them off
+   * creases another part owns (where the arm meets the torso).
+   */
+  fairWeight?: (u: number, v: number) => number;
+  /**
    * Flip edges inside the footprint, before and after refinement, toward well-shaped triangles on the final (deformed)
    * skin (T-2546). Long slivers fanned out by the base mesh shade as creases however finely they are split; flips
    * replace them without adding triangles. A flip never folds a triangle or sharpens the crease between the pair.
@@ -1545,6 +1572,154 @@ export function flipRegionEdges(
  * their neighbours until no fold is left (bounded iterations; the rim stays put). Real overhangs, whose skin faces away,
  * are left alone. Mutates P; returns the moved vertex ids and the fold count before and after.
  */
+/**
+ * Smooth creases sharper than `bendDeg` inside a footprint along the vertex normals (see `fairBendDeg`). Works on weld
+ * ids so UV seams move together; returns the vertices it moved.
+ */
+export function fairRegionCreases(
+  P: Float32Array | number[],
+  index: ArrayLike<number>,
+  canon: ArrayLike<number>,
+  fp: Rig3DSurfaceFootprint,
+  verts: ArrayLike<number>,
+  bendDeg: number,
+  iterations = 6,
+  weightAt?: (u: number, v: number) => number,
+  rings = 2,
+  maxEdgeMm = Infinity,
+): number[] {
+  const inRegion = new Map<number, number>(); // weld id -> rim fade x weightAt
+  for (let k = 0; k < verts.length; k++) {
+    const i = verts[k]!;
+    const l = toSurfaceLocal(fp, P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
+    const w = weightAt
+      ? Math.max(
+          0,
+          Math.min(
+            1,
+            finiteOr0(() => weightAt(l.u, l.v)),
+          ),
+        )
+      : 1;
+    const depthFade = 1 - smoothstep(0.8, 1, Math.abs(l.w) / Math.max(1e-6, fp.radiusMm.depth));
+    inRegion.set(canon[i]!, (1 - smoothstep(0.7, 0.95, l.r)) * depthFade * w);
+  }
+  // Triangles with all three weld ids in the region; edges between weld ids with their two faces.
+  const tris: number[] = [];
+  for (let t = 0; t < index.length; t += 3) {
+    const a = canon[index[t]!]!, b = canon[index[t + 1]!]!, c = canon[index[t + 2]!]!; // prettier-ignore
+    if (a === b || b === c || c === a || !inRegion.has(a) || !inRegion.has(b) || !inRegion.has(c)) continue;
+    tris.push(a, b, c);
+  }
+  if (!tris.length) return [];
+  const pos = new Map<number, [number, number, number]>();
+  for (const id of inRegion.keys()) pos.set(id, [P[id * 3]!, P[id * 3 + 1]!, P[id * 3 + 2]!]);
+  const nbrs = new Map<number, Set<number>>();
+  const link = (a: number, b: number) => {
+    let s = nbrs.get(a);
+    if (!s) nbrs.set(a, (s = new Set()));
+    s.add(b);
+  };
+  const edgeFaces = new Map<string, number[]>();
+  for (let t = 0; t < tris.length; t += 3)
+    for (let k = 0; k < 3; k++) {
+      const a = tris[t + k]!, b = tris[t + ((k + 1) % 3)]!; // prettier-ignore
+      link(a, b);
+      link(b, a);
+      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      const f = edgeFaces.get(key);
+      if (f) f.push(t / 3);
+      else edgeFaces.set(key, [t / 3]);
+    }
+  const faceNormal = (f: number): [number, number, number] => {
+    const pa = pos.get(tris[f * 3]!)!, pb = pos.get(tris[f * 3 + 1]!)!, pc = pos.get(tris[f * 3 + 2]!)!; // prettier-ignore
+    const e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+    const e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+    return [e1[1]! * e2[2]! - e1[2]! * e2[1]!, e1[2]! * e2[0]! - e1[0]! * e2[2]!, e1[0]! * e2[1]! - e1[1]! * e2[0]!];
+  };
+  // Seeds: both ends of every edge sharper than bendDeg; then two rings at 2/3 and 1/3.
+  const cosMax = Math.cos((bendDeg * Math.PI) / 180);
+  const weight = new Map<number, number>();
+  for (const [key, faces] of edgeFaces) {
+    if (faces.length !== 2) continue;
+    const n1 = faceNormal(faces[0]!);
+    const n2 = faceNormal(faces[1]!);
+    const l = Math.hypot(...n1) * Math.hypot(...n2);
+    if (l < 1e-30 || (n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]) / l >= cosMax) continue;
+    const ends = key.split(',').map(Number);
+    if (ends.some((id) => !(inRegion.get(id)! > 0))) continue;
+    const [p0, p1] = [pos.get(ends[0]!)!, pos.get(ends[1]!)!];
+    if (Math.hypot(p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2]) > maxEdgeMm * MM) continue;
+    for (const id of ends) weight.set(id, 1);
+  }
+  if (!weight.size) return [];
+  const r = Math.max(0, Math.min(8, Math.round(rings)));
+  for (const w of Array.from({ length: r }, (_, k) => (r - k) / (r + 1))) {
+    const add: number[] = [];
+    for (const id of weight.keys()) for (const n of nbrs.get(id) ?? []) if (!weight.has(n)) add.push(n);
+    for (const n of add) if (!weight.has(n)) weight.set(n, w);
+  }
+  // The footprint rim and its edge vertices (an edge with one face) stay put.
+  for (const [key, faces] of edgeFaces) if (faces.length === 1) for (const id of key.split(',').map(Number)) weight.delete(id);
+  const ids = [...weight.keys()].sort((a, b) => a - b);
+  const wOf = ids.map((id) => weight.get(id)! * inRegion.get(id)!);
+  if (!wOf.some((w) => w > 0)) return [];
+  const vertexNormals = () => {
+    const acc = new Map<number, [number, number, number]>();
+    for (let f = 0; f < tris.length / 3; f++) {
+      const n = faceNormal(f);
+      for (let k = 0; k < 3; k++) {
+        const id = tris[f * 3 + k]!;
+        const a = acc.get(id);
+        if (a) {
+          a[0] += n[0];
+          a[1] += n[1];
+          a[2] += n[2];
+        } else acc.set(id, [...n]);
+      }
+    }
+    return acc;
+  };
+  const step = (factor: number) => {
+    const nrm = vertexNormals();
+    const next = ids.map((id, k) => {
+      const p = pos.get(id)!;
+      const ns = nbrs.get(id)!;
+      let mx = 0, my = 0, mz = 0; // prettier-ignore
+      for (const n of ns) {
+        const q = pos.get(n)!;
+        mx += q[0];
+        my += q[1];
+        mz += q[2];
+      }
+      mx = mx / ns.size - p[0];
+      my = my / ns.size - p[1];
+      mz = mz / ns.size - p[2];
+      const nv = nrm.get(id)!;
+      const nl = Math.hypot(...nv) || 1;
+      const d = ((mx * nv[0] + my * nv[1] + mz * nv[2]) / nl) * factor * wOf[k]!;
+      return [p[0] + (nv[0] / nl) * d, p[1] + (nv[1] / nl) * d, p[2] + (nv[2] / nl) * d] as [number, number, number];
+    });
+    ids.forEach((id, k) => pos.set(id, next[k]!));
+  };
+  for (let it = 0; it < iterations; it++) {
+    step(0.5);
+    step(-0.53);
+  }
+  const moved: number[] = [];
+  for (let k = 0; k < verts.length; k++) {
+    const i = verts[k]!;
+    const id = canon[i]!;
+    if (!weight.has(id)) continue;
+    const p = pos.get(id)!;
+    P[i * 3] = p[0];
+    P[i * 3 + 1] = p[1];
+    P[i * 3 + 2] = p[2];
+    moved.push(i);
+  }
+  return moved;
+}
+
 export function untangleRegionFolds(
   P: { [i: number]: number },
   N: ArrayLike<number>,
@@ -1722,6 +1897,8 @@ export function regionRefineTest(
     relaxFit?: number[] | null;
     /** Pointwise static deformers (see Rig3DDisplacementSampler); their displacement is one more sampled field. */
     displacement?: Rig3DDisplacementSampler | null;
+    /** Rest vertex normals of the mesh being refined (read at each test), for `refineBendDeg`. */
+    normals?: () => ArrayLike<number>;
   } = {},
 ): TriangleRefineTest | undefined {
   if (!isAdaptiveRegion(spec)) return undefined;
@@ -1742,6 +1919,7 @@ export function regionRefineTest(
   const tints = spec.tint ?? [];
   const correctives = spec.correctives ?? [];
   const T = ADAPTIVE_REFINE_THRESHOLDS;
+  const bendCos = spec.refineBendDeg && spec.refineBendDeg > 0 && opts.normals ? Math.cos((spec.refineBendDeg * Math.PI) / 180) : null;
   const pv = new THREE.Vector3();
   const displacement = opts.displacement ?? null;
   // Scalar fields at one model-space point: [height + relax (mm), tint weights..., corrective x, y, z..., deform x, y, z].
@@ -1850,6 +2028,14 @@ export function regionRefineTest(
       const r2 = r * r;
       const near = (x: number, y: number, z: number) => (x - h.point.x) ** 2 + (y - h.point.y) ** 2 + (z - h.point.z) ** 2 <= r2;
       if (near(gx, gy, gz) || near(ax, ay, az) || near(bx, by, bz) || near(cx, cy, cz)) return true;
+    }
+    if (bendCos !== null) {
+      const N = opts.normals!();
+      const dot = (i: number, j: number) => N[i * 3]! * N[j * 3]! + N[i * 3 + 1]! * N[j * 3 + 1]! + N[i * 3 + 2]! * N[j * 3 + 2]!;
+      if (dot(a, b) < bendCos || dot(b, c) < bendCos || dot(c, a) < bendCos) {
+        const l = toSurfaceLocal(fp, gx, gy, gz);
+        if (!spec.fairWeight || finiteOr0(() => spec.fairWeight!(l.u, l.v)) > 0) return true;
+      }
     }
     const fa = at(P, a);
     const fb = at(P, b);
@@ -2557,6 +2743,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
           displacement,
           hints: hintsFor(e),
           relaxFit: (e.spec.relax ?? 0) > 0 && isAdaptiveRegion(e.spec) ? relaxFitOf(m, e.fp, !!e.spec.relaxConvex) : null,
+          normals: () => m.attrs.find((x) => x.name === 'normal')?.data ?? [],
         }),
       ),
     );
@@ -2725,6 +2912,24 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         P[i * 3 + 2] = P[i * 3 + 2]! + nrmF.z * dMm * MM;
         moved[i] = 1;
       }
+    }
+    // Creases the base skin models as a sharp line, faired along the normals (T-2550).
+    for (const e of entries) {
+      const bend = e.spec.fairBendDeg ?? 0;
+      if (!(bend > 0) || e.verts.length < 12) continue;
+      for (const i of fairRegionCreases(
+        P,
+        m.index,
+        m.canon,
+        e.fp,
+        e.verts,
+        bend,
+        e.spec.fairIterations ?? 6,
+        e.spec.fairWeight,
+        e.spec.fairRings ?? 2,
+        e.spec.fairMaxEdgeMm ?? Infinity,
+      ))
+        moved[i] = 1;
     }
     // Relaxed skin moved along normals: refresh every region's tangent coordinates (other regions may overlap).
     if (moved.some((x) => x)) {
