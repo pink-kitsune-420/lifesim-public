@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { normalizeSkinInfluences } from './surface-regions';
 import type { AnatomyDetailPreset } from './anatomy-detail';
+import { placeCollider, placedSignedDistanceMm, type PlacedCollider, type Rig3DColliderShape } from './collider-shapes';
 
 const MM = 0.001;
 const G = 9.81;
@@ -25,11 +26,44 @@ export const RIG3D_SOFT_REGION_GROUPS: readonly Rig3DSoftRegionGroup[] = ['chest
 export type Rig3DSoftAxisValue = number | { x: number; y: number; z: number };
 
 export interface Rig3DSoftBodyCollider {
-  /** Bone the sphere rides on. */
+  /** Bone the collider rides on. */
   bone: string;
+  /** Sphere radius, or the shape's radius when `shape` is set (mm). */
   radiusMm: number;
   /** Centre in the bone's local frame (mm). */
   offset: [number, number, number];
+  /** Any collider shape (T-2548); a sphere of `radiusMm` when missing. */
+  shape?: Rig3DColliderShape;
+  /** Shape rotation in the bone's frame (degrees, XYZ order). */
+  rotationDeg?: [number, number, number];
+}
+
+/** A collider placed in the world by the scene (a prop, furniture, another character's limb), set every frame. */
+export interface Rig3DWorldCollider {
+  id: string;
+  shape: Rig3DColliderShape;
+  /** Shape frame → world (metres), rigid. */
+  matrixWorld: THREE.Matrix4;
+  /** Only these soft-tissue groups meet it (default all). */
+  regions?: Rig3DSoftRegionGroup[];
+}
+
+/** A scene collider handed to the rig (T-2548): also shapes the skin it meets unless `skin` is false. */
+export interface Rig3DSceneCollider extends Rig3DWorldCollider {
+  skin?: boolean;
+  /** Refused on characters under 18. */
+  adultOnly?: boolean;
+}
+
+/** Two soft bodies pressing on each other this frame (T-2548), world space. */
+export interface Rig3DSoftBodyPairContact {
+  a: string;
+  b: string;
+  /** Midpoint between the two tissue centres, and the unit direction from a to b. */
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  /** Overlap beyond the rest overlap (mm) before it was resolved. */
+  penetrationMm: number;
 }
 
 export interface Rig3DSoftBodySpec {
@@ -60,6 +94,17 @@ export interface Rig3DSoftBodySpec {
   /** Swing + twist about a pivot behind the tissue (breasts) instead of translating (belly). */
   rotational?: boolean;
   colliders?: Rig3DSoftBodyCollider[];
+  /**
+   * Other soft bodies this one cannot pass through (T-2548), e.g. a pair of breasts: their tissue spheres push each
+   * other apart beyond the overlap they have at rest. Listing it on either body is enough.
+   */
+  collidesWith?: string[];
+  /**
+   * How far the skin lies in front of the anchor along `normal` (mm), when the anchor sits inside the tissue. Scene
+   * colliders then meet the tissue at the skin: they test a sphere of the tissue radius set back so its front touches
+   * the skin, rather than one round the anchor that reaches past it.
+   */
+  surfaceDepthMm?: number;
   /** Group for per-region jiggle/firmness and the Anatomy Detail body set; guessed from the id when missing. */
   region?: Rig3DSoftRegionGroup;
   /** Bones whose skin may be repainted (default: the parent bone and its parent). */
@@ -85,6 +130,9 @@ export interface Rig3DSoftBodyStatus {
   twistRad: number;
   /** Skeleton index of the spring bone. */
   boneIndex: number;
+  /** Radius (mm) of the sphere that stands for the tissue in collisions, and its world centre on the last update. */
+  tissueRadiusMm: number;
+  centerWorld: [number, number, number];
 }
 
 export interface Rig3DSoftBodyHandle {
@@ -343,6 +391,7 @@ export function coreSoftBodyPresets(input: CoreSoftBodyInput): Rig3DSoftBodySpec
         region: 'chest',
         parentBone: 'chest',
         anchor: inward(c, depth * 0.55),
+        surfaceDepthMm: depth * 0.55,
         normal: c.normal.clone(),
         radiusMm: { u: (62 + 18 * chest) * s, v: (60 + 20 * chest) * s, depth: (depth + 34) * s },
         massKg: m,
@@ -353,6 +402,8 @@ export function coreSoftBodyPresets(input: CoreSoftBodyInput): Rig3DSoftBodySpec
         rotational: true,
         paintBones: ['chest', 'spine'],
         colliders: [{ bone: side === 'L' ? 'lUpperArm' : 'rUpperArm', radiusMm: 42 * s, offset: [side === 'L' ? 20 : -20, -70, 0] }],
+        // A chest pair presses together instead of passing through (T-2548).
+        collidesWith: [side === 'L' ? 'chestR' : 'chestL'],
       });
     }
     const g = side === 'L' ? input.gluteL : input.gluteR;
@@ -363,6 +414,7 @@ export function coreSoftBodyPresets(input: CoreSoftBodyInput): Rig3DSoftBodySpec
         region: 'glutes',
         parentBone: 'hips',
         anchor: inward(g, 34),
+        surfaceDepthMm: 34,
         normal: g.normal.clone(),
         radiusMm: { u: 78 * s, v: 82 * s, depth: 72 * s },
         massKg: m,
@@ -380,6 +432,7 @@ export function coreSoftBodyPresets(input: CoreSoftBodyInput): Rig3DSoftBodySpec
         region: 'thighs',
         parentBone: side === 'L' ? 'lThigh' : 'rThigh',
         anchor: inward(t, 24),
+        surfaceDepthMm: 24,
         normal: t.normal.clone(),
         radiusMm: { u: 48 * s, v: 80 * s, depth: 46 * s },
         massKg: 0.25 + 0.55 * fat,
@@ -396,6 +449,7 @@ export function coreSoftBodyPresets(input: CoreSoftBodyInput): Rig3DSoftBodySpec
       region: 'belly',
       parentBone: 'spine',
       anchor: inward(input.belly, 40),
+      surfaceDepthMm: 40,
       normal: input.belly.normal.clone(),
       radiusMm: { u: (90 + 30 * fat) * s, v: (80 + 30 * fat) * s, depth: (70 + 20 * fat) * s },
       massKg: 0.35 + 1.4 * fat,
@@ -464,6 +518,10 @@ export interface SoftTissueSystem {
   readonly active: boolean;
   /** Contacts this frame push the bodies they land on. */
   setContactPushes(pushes: readonly SoftTissueContactPush[]): void;
+  /** Colliders the scene places in the world (T-2548), read on every update until replaced. */
+  setWorldColliders(colliders: readonly Rig3DWorldCollider[]): void;
+  /** Soft bodies that pressed on each other on the last update. */
+  pairContacts(): Rig3DSoftBodyPairContact[];
   /** Advance by dt after the body is posed; writes the spring bones. */
   update(dtSeconds: number): void;
   dispose(): void;
@@ -498,6 +556,9 @@ interface BodyEntry {
   prevOmega: THREE.Vector3 | null;
   colliderRestPen: number[];
   contactTarget: THREE.Vector3;
+  /** This frame's tissue centre in the world (for body-to-body contact). */
+  comW: THREE.Vector3;
+  parentQW: THREE.Quaternion;
   handle: Rig3DSoftBodyHandle;
   enabled: boolean;
 }
@@ -509,6 +570,27 @@ const tmpV = new THREE.Vector3();
 const tmpV2 = new THREE.Vector3();
 const tmpV3 = new THREE.Vector3();
 const tmpS = new THREE.Vector3();
+
+/** Radius (mm) of the sphere that stands for a body's tissue in collisions. */
+const tissueRadiusMm = (spec: Pick<Rig3DSoftBodySpec, 'radiusMm'>) => Math.min(spec.radiusMm.u, spec.radiusMm.v) * 0.6;
+
+/** A bone collider placed with the bone's world (or rest) matrix: offset (mm) and rotation in the bone's frame. */
+function placeBoneCollider(c: Rig3DSoftBodyCollider, boneMatrix: THREE.Matrix4): PlacedCollider {
+  const r = c.rotationDeg ?? [0, 0, 0];
+  const local = new THREE.Matrix4().compose(
+    new THREE.Vector3(c.offset[0] * MM, c.offset[1] * MM, c.offset[2] * MM),
+    new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(r[0] * THREE.MathUtils.DEG2RAD, r[1] * THREE.MathUtils.DEG2RAD, r[2] * THREE.MathUtils.DEG2RAD),
+    ),
+    new THREE.Vector3(1, 1, 1),
+  );
+  // Bones carry no scale in this rig; strip any so the signed distance stays in millimetres.
+  const pos = new THREE.Vector3();
+  const rot = new THREE.Quaternion();
+  boneMatrix.decompose(pos, rot, tmpS);
+  const rigid = new THREE.Matrix4().compose(pos, rot, new THREE.Vector3(1, 1, 1)).multiply(local);
+  return placeCollider(c.shape ?? { kind: 'sphere', radiusMm: c.radiusMm }, rigid);
+}
 
 export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissueSystem {
   const { bonesByName, skeleton } = opts;
@@ -579,10 +661,90 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     e.colliderRestPen = (spec.colliders ?? []).map((c) => {
       const b = bonesByName[c.bone];
       if (!b) return 0;
-      const cw = new THREE.Vector3(c.offset[0] * MM, c.offset[1] * MM, c.offset[2] * MM).applyMatrix4(restWorldOf(boneIndex(b), tmpM2));
-      const rBody = Math.min(spec.radiusMm.u, spec.radiusMm.v) * 0.6 * MM;
-      return Math.max(0, rBody + c.radiusMm * MM - cw.distanceTo(spec.anchor));
+      const placed = placeBoneCollider(c, restWorldOf(boneIndex(b), tmpM2));
+      return Math.max(0, tissueRadiusMm(spec) - placedSignedDistanceMm(placed, spec.anchor));
     });
+  };
+
+  // Push a body's tissue sphere out of a placed collider (T-2548): beyond `restPenMm`, along the collider's normal.
+  const com = new THREE.Vector3();
+  const pushN = new THREE.Vector3();
+  const probe = new THREE.Vector3();
+  // Bone colliders (the arms) are hard: the tissue is moved out of them. Scene colliders are a contact spring as stiff as
+  // the tissue's own along the push, so the spring takes about half the overlap and the skin shapes round the rest.
+  const pushOut = (e: BodyEntry, placed: PlacedCollider, restPenMm: number, atSkin = false, softDt = 0) => {
+    probe.copy(com);
+    const depth = e.spec.surfaceDepthMm;
+    if (atSkin && depth !== undefined) probe.addScaledVector(tmpV3.copy(e.nLocal).applyQuaternion(parentQ), (depth - tissueRadiusMm(e.spec)) * MM);
+    const sd = placedSignedDistanceMm(placed, probe, pushN);
+    const penM = (tissueRadiusMm(e.spec) - sd - restPenMm) * MM;
+    if (!(penM > 0)) return;
+    const dirL = pushN.applyQuaternion(parentQInv);
+    if (softDt > 0) {
+      const k = e.params.k;
+      const c = e.params.c;
+      const kd = dirL.x * dirL.x * k.x + dirL.y * dirL.y * k.y + dirL.z * dirL.z * k.z;
+      const cd = dirL.x * dirL.x * c.x + dirL.y * dirL.y * c.y + dirL.z * dirL.z * c.z;
+      const vn = e.state.v.dot(dirL);
+      // Damped only while closing, so the tissue does not stick to a solid moving away.
+      const f = kd * penM - (vn < 0 ? cd * vn : 0);
+      e.state.v.addScaledVector(dirL, (f / e.params.massKg) * softDt);
+      return;
+    }
+    e.state.x.addScaledVector(dirL, penM);
+    const vn = e.state.v.dot(dirL);
+    if (vn < 0) e.state.v.addScaledVector(dirL, -vn);
+    softClampOffset(e.state, e.params.maxOffsetM);
+    com.copy(e.state.x).applyQuaternion(parentQ).add(anchorW);
+  };
+  let worldColliders: readonly Rig3DWorldCollider[] = [];
+  let worldPlaced: Array<{ placed: PlacedCollider; regions?: Rig3DSoftRegionGroup[] }> = [];
+  let lastPairs: Rig3DSoftBodyPairContact[] = [];
+  const pairRestPen = new Map<string, number>();
+  // Body-to-body (T-2548): two tissue spheres overlapping beyond their rest overlap are pushed apart equally, and
+  // their closing speed along the line between them is taken out.
+  const resolvePairs = (alpha: number) => {
+    lastPairs = [];
+    const list = [...bodies.values()].filter((e) => e.enabled);
+    for (let i = 0; i < list.length; i++)
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i]!;
+        const b = list[j]!;
+        if (!a.spec.collidesWith?.includes(b.spec.id) && !b.spec.collidesWith?.includes(a.spec.id)) continue;
+        const key = `${a.spec.id}|${b.spec.id}`;
+        let rest = pairRestPen.get(key);
+        if (rest === undefined) {
+          rest = Math.max(0, tissueRadiusMm(a.spec) + tissueRadiusMm(b.spec) - a.spec.anchor.distanceTo(b.spec.anchor) / MM);
+          pairRestPen.set(key, rest);
+        }
+        const d = tmpV2.copy(b.comW).sub(a.comW);
+        const dist = d.length();
+        if (dist < 1e-6) continue;
+        const penMm = tissueRadiusMm(a.spec) + tissueRadiusMm(b.spec) - dist / MM - rest;
+        if (!(penMm > 0)) continue;
+        d.divideScalar(dist);
+        lastPairs.push({
+          a: a.spec.id,
+          b: b.spec.id,
+          point: a.comW.clone().add(b.comW).multiplyScalar(0.5),
+          normal: d.clone(),
+          penetrationMm: penMm,
+        });
+        for (const [e, sign] of [
+          [a, -1],
+          [b, 1],
+        ] as const) {
+          const dirL = tmpV3.copy(d).multiplyScalar(sign).applyQuaternion(tmpQ2.copy(e.parentQW).invert());
+          e.state.x.addScaledVector(dirL, (penMm / 2) * MM);
+          // The bone is written between the last two substeps: move both, so the push shows this frame.
+          e.prevX.addScaledVector(dirL, (penMm / 2) * MM);
+          const vn = e.state.v.dot(dirL);
+          if (vn < 0) e.state.v.addScaledVector(dirL, -vn);
+          softClampOffset(e.state, e.params.maxOffsetM);
+          e.comW.addScaledVector(d, (sign * penMm * MM) / 2);
+          writeBone(e, alpha);
+        }
+      }
   };
 
   const paintTarget = (t: SoftTissuePaintTarget) => {
@@ -680,6 +842,8 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     offsetMm: [e.state.x.x / MM, e.state.x.y / MM, e.state.x.z / MM],
     twistRad: e.state.twist,
     boneIndex: e.slotIndex,
+    tissueRadiusMm: tissueRadiusMm(e.spec),
+    centerWorld: [e.comW.x, e.comW.y, e.comW.z],
   });
 
   const resetState = (e: BodyEntry) => {
@@ -763,6 +927,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
 
   const system: SoftTissueSystem = {
     register(spec) {
+      pairRestPen.clear();
       const vec = (a: unknown) => {
         const o = a as { x?: unknown; y?: unknown; z?: unknown } | undefined;
         return o && Number.isFinite(o.x) && Number.isFinite(o.y) && Number.isFinite(o.z)
@@ -813,6 +978,8 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
         prevQ: null,
         prevOmega: null,
         contactTarget: new THREE.Vector3(),
+        comW: new THREE.Vector3(),
+        parentQW: new THREE.Quaternion(),
         enabled: true,
       } as unknown as BodyEntry;
       slot.name = `soft_${spec.id}`;
@@ -824,6 +991,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       return e.handle;
     },
     unregister(id) {
+      pairRestPen.clear();
       const e = bodies.get(id);
       if (!e) return false;
       // Chained bodies first: their slots hang from this one.
@@ -884,6 +1052,10 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     setContactPushes(p) {
       pushes = p ?? [];
     },
+    setWorldColliders(list) {
+      worldColliders = list ?? [];
+    },
+    pairContacts: () => lastPairs.map((c) => ({ ...c, point: c.point.clone(), normal: c.normal.clone() })),
     update(dtSeconds) {
       if (!bodies.size) return;
       const on = isActive();
@@ -900,6 +1072,9 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       acc -= steps * h;
       if (acc > h) acc = h * 0.999;
       const alpha = clamp(acc / h, 0, 1);
+      // Scene colliders are what the scene asks for, at every detail level; the preset's collider switch covers the
+      // bodies' own bone colliders (the arms), checked on every substep.
+      worldPlaced = worldColliders.map((w) => ({ placed: placeCollider(w.shape, w.matrixWorld), regions: w.regions }));
 
       for (const e of bodies.values()) {
         const enabled = on && regionAllowed(e.region) && (settings.jigglePct[e.region] ?? 100) > 0;
@@ -993,27 +1168,21 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
             e.state.twistV = (e.state.twistV + h * (-km * e.state.twist - clamp(alphaN, -400, 400))) / (1 + h * cm + h * h * km);
             e.state.twist = clamp(e.state.twist + h * e.state.twistV, -0.35, 0.35);
           }
-          if (colliders.length) {
-            colliders.forEach((c, ci) => {
-              const b = bonesByName[c.bone];
-              if (!b) return;
-              const cw = tmpV2.set(c.offset[0] * MM, c.offset[1] * MM, c.offset[2] * MM).applyMatrix4(b.matrixWorld);
-              const com = tmpV3.copy(e.state.x).applyQuaternion(parentQ).add(anchorW);
-              const rBody = Math.min(e.spec.radiusMm.u, e.spec.radiusMm.v) * 0.6 * MM;
-              const dist = com.distanceTo(cw);
-              const pen = rBody + c.radiusMm * MM - dist - (e.colliderRestPen[ci] ?? 0);
-              if (pen <= 0 || dist < 1e-6) return;
-              const dirW = com.sub(cw).divideScalar(dist);
-              const dirL = dirW.applyQuaternion(parentQInv);
-              e.state.x.addScaledVector(dirL, pen);
-              const vn = e.state.v.dot(dirL);
-              if (vn < 0) e.state.v.addScaledVector(dirL, -vn);
-              softClampOffset(e.state, e.params.maxOffsetM);
-            });
+          // Colliders on bones (rest overlap is the baseline) and in the world.
+          com.copy(e.state.x).applyQuaternion(parentQ).add(anchorW);
+          for (let ci = 0; ci < colliders.length; ci++) {
+            const c = colliders[ci]!;
+            const b = bonesByName[c.bone];
+            if (!b) continue;
+            pushOut(e, placeBoneCollider(c, b.matrixWorld), e.colliderRestPen[ci] ?? 0);
           }
+          for (const w of worldPlaced) if (!w.regions || w.regions.includes(e.region)) pushOut(e, w.placed, 0, true, h);
         }
+        e.comW.copy(e.state.x).applyQuaternion(parentQ).add(anchorW);
+        e.parentQW.copy(parentQ);
         writeBone(e, alpha);
       }
+      resolvePairs(alpha);
     },
     dispose() {
       offPref();

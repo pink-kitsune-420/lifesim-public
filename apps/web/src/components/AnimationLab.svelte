@@ -52,6 +52,13 @@
     type RigPlaybackOptions,
     type SceneAnimationTrack,
     type SceneKeyframe,
+    contactObjectAt,
+    contactObjectShape,
+    createColliderPreview,
+    sidePressColliders,
+    siteOnBone,
+    type Rig3DColliderShapeKind,
+    type Rig3DSceneCollider,
   } from '../lib/rig3d';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
   import AnatomyTelemetryPanel from './AnatomyTelemetryPanel.svelte';
@@ -211,7 +218,63 @@
   }
   function clearSkinTryouts() {
     labRig?.clearSkinContacts?.('lab');
+    contactObject = { ...contactObject, kind: 'none' };
+    sidePressMm = 0;
     skinContactStatus = 'Contacts released.';
+  }
+  // T-2548: a shaped solid pressed on a skin site, and two capsules squeezing the chest from the sides.
+  type ContactObjectKind = Exclude<Rig3DColliderShapeKind, 'plane'> | 'none';
+  let contactObject = $state<{ kind: ContactObjectKind; site: string; sizeMm: number; pushMm: number }>({
+    kind: 'none',
+    site: 'chestL',
+    sizeMm: 30,
+    pushMm: 8,
+  });
+  let sidePressMm = $state(0);
+  const contactObjectKinds: { id: ContactObjectKind; label: string }[] = [
+    { id: 'none', label: 'None' },
+    { id: 'sphere', label: 'Sphere' },
+    { id: 'capsule', label: 'Capsule' },
+    { id: 'cylinder', label: 'Cylinder' },
+    { id: 'box', label: 'Rounded box' },
+  ];
+  // Each site's solid rides one bone, so it stays put while the soft tissue under it gives way.
+  const contactObjectSites: { id: string; label: string; bone: string }[] = [
+    { id: 'chestL', label: 'Chest (left)', bone: 'chest' },
+    { id: 'chestR', label: 'Chest (right)', bone: 'chest' },
+    { id: 'belly', label: 'Belly', bone: 'spine' },
+    { id: 'gluteL', label: 'Glute', bone: 'hips' },
+    { id: 'innerThighL', label: 'Thigh', bone: 'hips' },
+  ];
+  const siteForObject = (rig: Rig3DInstance, id: string) => {
+    const site = rig.resolveSkinSite?.(id);
+    const bone = contactObjectSites.find((s) => s.id === id)?.bone ?? 'chest';
+    return site ? siteOnBone(rig.root, site, bone) : null;
+  };
+  const colliderPreview = createColliderPreview();
+  let collidersShown = false;
+  function updateLabColliders(rig: Rig3DInstance) {
+    const list: Rig3DSceneCollider[] = [];
+    const obj = contactObject;
+    if (obj.kind !== 'none') {
+      const site = siteForObject(rig, obj.site);
+      if (site) {
+        const shape = contactObjectShape(obj.kind, obj.sizeMm);
+        list.push({ id: 'object', shape, matrixWorld: contactObjectAt(site, shape, obj.pushMm) });
+      }
+    }
+    if (sidePressMm > 0) {
+      const l = siteForObject(rig, 'chestL');
+      const r = siteForObject(rig, 'chestR');
+      // Just outside the tissue's sideways reach (the spring's painted half-width), from the body's own size.
+      const chest = rig.getSoftBodies?.().find((b) => b.id === 'chestL');
+      const reachMm = chest ? Math.max(40, (chest.tissueRadiusMm / 0.6) * 0.9) : 70;
+      if (l && r) list.push(...sidePressColliders(l, r, sidePressMm, reachMm));
+    }
+    if (!list.length && !collidersShown) return;
+    collidersShown = list.length > 0;
+    rig.setSceneColliders?.('lab', list);
+    colliderPreview.update(list.length ? (rig.root.parent ?? null) : null, list);
   }
   let lastOrificeRefreshMs = 0;
   let orificeSignature = '';
@@ -228,6 +291,8 @@
   onDestroy(() => {
     unsubModHooks();
     unsubEdition();
+    labRig?.setSceneColliders?.('lab', []);
+    colliderPreview.dispose();
   });
 
   const installedAddons = $derived.by(() => {
@@ -675,6 +740,9 @@
   function handleFrameStep(dtSeconds: number, rig: Rig3DInstance) {
     labRig = rig;
     if (rig !== lastAppliedRig) {
+      lastAppliedRig?.setSceneColliders?.('lab', []);
+      colliderPreview.update(null, []);
+      collidersShown = false;
       lastAppliedRig = rig;
       rig.setSoftTissueSettings?.(softTissue);
       for (const id of touchedOrificeIds) {
@@ -682,6 +750,7 @@
         if (input) rig.setOrificeState?.(id, input);
       }
     }
+    updateLabColliders(rig);
     const now = performance.now();
     if (now - lastOrificeRefreshMs > 150) {
       lastOrificeRefreshMs = now;
@@ -1189,6 +1258,67 @@
                 <button type="button" class="pill-btn" onclick={clearSkinTryouts}>Release all</button>
               </div>
               {#if skinContactStatus}<p class="hint" role="status">{skinContactStatus}</p>{/if}
+              <h3>Contact objects</h3>
+              <p class="hint">A solid pressed into the skin: the skin takes its shape and the soft tissue gives way.</p>
+              <div class="btn-strip" role="group" aria-label="Contact object shape">
+                {#each contactObjectKinds as k (k.id)}
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    aria-pressed={contactObject.kind === k.id}
+                    onclick={() => (contactObject = { ...contactObject, kind: k.id })}
+                  >
+                    {k.label}
+                  </button>
+                {/each}
+              </div>
+              <div class="two-col">
+                <label>
+                  <span>Where</span>
+                  <select
+                    aria-label="Contact object site"
+                    value={contactObject.site}
+                    onchange={(e) => (contactObject = { ...contactObject, site: e.currentTarget.value })}
+                  >
+                    {#each contactObjectSites as site (site.id)}
+                      <option value={site.id}>{site.label}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>
+                  <span>Size <output>{contactObject.sizeMm} mm</output></span>
+                  <input
+                    type="range"
+                    aria-label="Contact object size"
+                    min="8"
+                    max="80"
+                    value={contactObject.sizeMm}
+                    oninput={(e) => (contactObject = { ...contactObject, sizeMm: e.currentTarget.valueAsNumber })}
+                  />
+                </label>
+                <label>
+                  <span>Press <output>{contactObject.pushMm} mm</output></span>
+                  <input
+                    type="range"
+                    aria-label="Contact object press depth"
+                    min="0"
+                    max="25"
+                    value={contactObject.pushMm}
+                    oninput={(e) => (contactObject = { ...contactObject, pushMm: e.currentTarget.valueAsNumber })}
+                  />
+                </label>
+                <label>
+                  <span>Squeeze chest from the sides <output>{sidePressMm} mm</output></span>
+                  <input
+                    type="range"
+                    aria-label="Side squeeze"
+                    min="0"
+                    max="60"
+                    value={sidePressMm}
+                    oninput={(e) => (sidePressMm = e.currentTarget.valueAsNumber)}
+                  />
+                </label>
+              </div>
             </details>
           </div>
         {:else if activeTab === 'hands'}

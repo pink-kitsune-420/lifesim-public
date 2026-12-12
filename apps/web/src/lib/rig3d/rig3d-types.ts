@@ -10,7 +10,7 @@ import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DPortMetrics } from './contact-solver';
 import type { Rig3DFingerEffectorSpec, Rig3DFingerEffectorStatus, Rig3DHandSource } from './finger-effectors';
 import type { Rig3DObjectProfile } from './object-profiles';
-import type { Rig3DSoftBodyStatus, Rig3DSoftTissueSettings, Rig3DSoftTissueSettingsPatch } from './soft-tissue';
+import type { Rig3DSceneCollider, Rig3DSoftBodyStatus, Rig3DSoftTissueSettings, Rig3DSoftTissueSettingsPatch } from './soft-tissue';
 import type { Rig3DSkinContact, Rig3DSkinContactStatus } from './skin-contacts';
 import type { Rig3DInspectionPort, Rig3DPortCameraPreset } from './inspection';
 
@@ -277,6 +277,13 @@ export interface Rig3DInstance {
   getSoftTissueSettings?: () => Rig3DSoftTissueSettings;
   /** Press, grab, pinch or pull the skin. Replaces a contact with the same id. False when refused. */
   addSkinContact?: (contact: Rig3DSkinContact) => boolean;
+  /**
+   * Solids the scene places in the world (T-2548), by source: each replaces that source's list and stays until
+   * replaced (pass [] to clear). They push soft tissue, and where they meet the torso skin they shape it; soft bodies
+   * listed in each other's `collidesWith` flatten against each other. Adult-only colliders are refused under 18.
+   */
+  setSceneColliders?: (source: string, colliders: readonly Rig3DSceneCollider[]) => void;
+  getSceneColliders?: () => Rig3DSceneCollider[];
   /** Release one contact; it relaxes back over its recoverySec. */
   removeSkinContact?: (id: string) => boolean;
   /** Release every contact, or only those from one source. */

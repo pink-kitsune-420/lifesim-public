@@ -9,6 +9,11 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ### Added
 
 - Surface-region fit audit (T-2547): `auditBulge` on a region adds `bulge` to its mesh-quality entry (does the disc round its centre rise above, follow or cave below the skin round it, with a radial profile); `inspectSurfaceBulge`, `bulgeVerdict` and `rig.inspectSurfaceBulge(regionId, options)` are exported, and the Lab readout names the lowest audited centre.
+- Soft-tissue contact with objects and other bodies (T-2548):
+  - `rig.setSceneColliders(source, colliders)` places spheres, capsules, cylinders, rounded boxes and planes against the body. They push the soft-tissue springs and shape the torso skin where they meet it (new skin contact mode `'shape'`).
+  - Soft bodies listed in each other's `collidesWith` (the chest pair) press together instead of passing through.
+  - The Lab's held prop is a collider.
+  - Animation Lab → Soft tissue → **Contact objects** presses a shape into a skin site, or squeezes the chest from the sides.
 - **Zebra** and **Curvature** inspection views in the stage's view bar (reflection stripes; domed, flat and dished skin by colour), exported as `createIsophoteMaterial` and `createCurvatureMaterial`.
 
 - **Mesh-quality audit, shaped-skin refinement and chained soft bodies (T-2546)**:

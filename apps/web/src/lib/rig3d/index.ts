@@ -17,6 +17,8 @@ export * from './orifice-system';
 export * from './surface-regions';
 export * from './mesh-quality';
 export * from './inspection-materials';
+export * from './collider-shapes';
+export * from './collider-preview';
 export * from './contact-solver';
 export * from './object-profiles';
 export * from './body-ports';

@@ -74,8 +74,24 @@ import {
 } from './body-ports';
 import { samplePortLumenRadius, type Rig3DInspectionPort } from './inspection';
 import { createFingerEffectorSystem } from './finger-effectors';
-import { coreSoftBodyPresets, createSoftTissueSystem, type Rig3DSoftBodyHandle, type Rig3DSoftBodySpec, type SoftTissueSystem } from './soft-tissue';
-import { createSkinContactSystem, type SkinContactSystem, type SkinTensionPort } from './skin-contacts';
+import { colliderBoundingRadiusMm, normalizeColliderShape, placeCollider, placedCorePoint, placedSignedDistanceMm } from './collider-shapes';
+import {
+  coreSoftBodyPresets,
+  createSoftTissueSystem,
+  type Rig3DSceneCollider,
+  type Rig3DSoftBodyHandle,
+  type Rig3DSoftBodySpec,
+  type Rig3DWorldCollider,
+  type SoftTissueSystem,
+} from './soft-tissue';
+import {
+  createSkinContactSystem,
+  SHAPE_CONTACT_SPRING_SHARE,
+  shapeBulgeWidthMm,
+  type Rig3DSkinContact,
+  type SkinContactSystem,
+  type SkinTensionPort,
+} from './skin-contacts';
 import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './object-profiles';
 import type {
   FullAnimationInput,
@@ -1517,6 +1533,144 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   });
   skinContacts.rebuild();
 
+  // Scene colliders (T-2548): solids the scene places in the world (props, furniture, another body's limb). They push
+  // the soft-tissue springs, and where they meet the skin they shape it ('shape' skin contacts); two soft bodies that
+  // press on each other flatten against the plane between them.
+  const sceneColliders = new Map<string, Rig3DSceneCollider[]>();
+  const _cm = new THREE.Matrix4();
+  const _cp = new THREE.Vector3();
+  const _cq = new THREE.Quaternion();
+  const _cs = new THREE.Vector3();
+  const _propScale = new THREE.Vector3();
+  /** The held prop (the Lab's cylinder / oval / food) is a capsule collider while it shows. */
+  const heldPropColliders = (): Rig3DSceneCollider[] => {
+    if (!parametricProp.visible || !paramBodyMesh.visible) return [];
+    paramBodyMesh.updateWorldMatrix(true, false);
+    // The body mesh is a unit cylinder scaled to the prop (0.01 m → scale·10 mm), its axis along local +Y.
+    const radiusMm = Math.max(paramBodyMesh.scale.x, paramBodyMesh.scale.z) * 10;
+    const halfLengthMm = paramBodyMesh.scale.y * 5;
+    const m = new THREE.Matrix4();
+    paramBodyMesh.matrixWorld.decompose(_cp, _cq, _propScale);
+    m.compose(_cp, _cq, new THREE.Vector3(1, 1, 1));
+    return [{ id: 'held-prop', shape: { kind: 'capsule', radiusMm, halfLengthMm }, matrixWorld: m }];
+  };
+  const activeSceneColliders = (): Rig3DSceneCollider[] => [...sceneColliders.values()].flat().concat(heldPropColliders());
+  const skinningMatrix = (bi: number, out: THREE.Matrix4) =>
+    out.multiplyMatrices(skeleton.bones[bi]!.matrixWorld, skeleton.boneInverses[bi]!).multiply(torsoMesh.bindMatrix);
+  /** A world matrix into torso bind space through one bone's skinning, kept rigid. */
+  const toBindSpace = (bi: number, world: THREE.Matrix4) => {
+    const m = skinningMatrix(bi, _cm).invert().multiply(world);
+    m.decompose(_cp, _cq, _cs);
+    return { position: _cp.clone(), rotation: _cq.clone() };
+  };
+  /** Core skeleton bones by distance from a world point. */
+  const coreBonesByDistance = (p: THREE.Vector3) =>
+    coreSearchBones
+      .filter((bi) => skeleton.bones[bi])
+      .map((bi) => ({ bi, d: p.distanceTo(skeleton.bones[bi]!.getWorldPosition(_cs)) }))
+      .sort((a, b) => a.d - b.d)
+      .map((e) => e.bi);
+  /** The skeleton bone (not a soft-tissue spring) that carries most of a torso vertex. */
+  const dominantCoreBone = (vertex: number, fallback: number) => {
+    const si = torsoGeo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+    const sw = torsoGeo.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+    if (!si || !sw || vertex < 0 || vertex >= si.count) return fallback;
+    let best = fallback;
+    let bestW = 0;
+    for (let k = 0; k < 4; k++) {
+      const bi = si.getComponent(vertex, k);
+      const w = sw.getComponent(vertex, k);
+      if (bi < bones.length && w > bestW) ((bestW = w), (best = bi));
+    }
+    return best;
+  };
+  const updateColliderSkinContacts = () => {
+    if (!skinContacts) return;
+    const list: Rig3DSkinContact[] = [];
+    for (const c of activeSceneColliders()) {
+      if (c.skin === false || c.shape.kind === 'plane') continue;
+      const center = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
+      const bound = colliderBoundingRadiusMm(c.shape);
+      // Into bind space through the skeleton bone that carries the skin under the solid (not a soft-tissue spring, so
+      // the press is measured against the skin at rest and the spring's share moves the tissue without feedback). A
+      // nearby limb posed far from its bind pose maps the solid nowhere useful, so a few near bones are tried.
+      let mapped: {
+        position: THREE.Vector3;
+        rotation: THREE.Quaternion;
+        snap: { point: THREE.Vector3; normal: THREE.Vector3; index: number };
+      } | null = null;
+      for (const cand of coreBonesByDistance(center).slice(0, 4)) {
+        let bi = cand;
+        for (let pass = 0; pass < 3; pass++) {
+          const m = toBindSpace(bi, c.matrixWorld);
+          const placedHere = placeCollider(c.shape, new THREE.Matrix4().compose(m.position, m.rotation, new THREE.Vector3(1, 1, 1)));
+          // Nearest skin to the solid's core, refined once from the first skin point found.
+          let snap = skinContacts.snapToSkin(m.position, (bound + 30) / 1000);
+          if (snap) snap = skinContacts.snapToSkin(placedCorePoint(placedHere, snap.point), (bound + 30) / 1000) ?? snap;
+          if (!snap) break;
+          const dom = dominantCoreBone(snap.index, bi);
+          if (dom === bi) {
+            mapped = { ...m, snap };
+            break;
+          }
+          bi = dom;
+        }
+        if (mapped) break;
+      }
+      if (!mapped) continue;
+      const { position, rotation, snap } = mapped;
+      const placed = placeCollider(c.shape, new THREE.Matrix4().compose(position, rotation, new THREE.Vector3(1, 1, 1)));
+      // Not touching yet: the solid is farther from the nearest skin than its bulge ring reaches.
+      if (placedSignedDistanceMm(placed, snap.point) > 3 * shapeBulgeWidthMm(c.shape)) continue;
+      list.push({
+        id: c.id,
+        mode: 'shape',
+        worldPoint: snap.point,
+        normal: snap.normal,
+        space: 'model',
+        radiusMm: Math.min(150, bound + 4 * shapeBulgeWidthMm(c.shape)),
+        shape: c.shape,
+        shapeCenter: position,
+        shapeRotation: rotation,
+        springShare: SHAPE_CONTACT_SPRING_SHARE,
+        recoverySec: 0.2,
+        adultOnly: c.adultOnly,
+      });
+    }
+    // Soft bodies pressing on each other: each one's skin flattens against the plane between them.
+    for (const p of softTissue?.pairContacts() ?? []) {
+      for (const [id, dir] of [
+        [p.a, -1],
+        [p.b, 1],
+      ] as const) {
+        const body = softTissue?.list().find((b) => b.id === id);
+        if (!body) continue;
+        // Plane through the meeting point facing this body (its local +Y towards the body).
+        const n = p.normal.clone().multiplyScalar(-dir);
+        const rot = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+        const world = new THREE.Matrix4().compose(p.point, rot, new THREE.Vector3(1, 1, 1));
+        const { position, rotation } = toBindSpace(body.boneIndex, world);
+        const snap = skinContacts.snapToSkin(position, 0.06);
+        if (!snap) continue;
+        list.push({
+          id: `pair:${p.a}:${p.b}:${id}`,
+          mode: 'shape',
+          worldPoint: snap.point,
+          normal: snap.normal,
+          space: 'model',
+          radiusMm: Math.min(150, body.tissueRadiusMm * 1.6),
+          shape: { kind: 'plane', radiusMm: 1 },
+          shapeCenter: position,
+          shapeRotation: rotation,
+          // The springs were already pushed apart; the skin flattens on what is left.
+          springShare: 0,
+          recoverySec: 0.2,
+        });
+      }
+    }
+    skinContacts.setSourceContacts('scene-colliders', list);
+  };
+
   // Detail sizing for attachments (T-2531): one live object shared through ctx.style.detail, updated in place when the
   // preset or the distance LOD changes, so an add-on re-sizes its parts on its next update.
   let detailPreset: AnatomyDetailPreset = initialDetail;
@@ -2364,8 +2518,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     portSystem?.update(stepDt);
     // Soft tissue after the body is posed; skin contacts and rim tension after the ports wrote this frame.
     const tSoft = nowMs();
+    // Solids that shape the skin push the springs through their skin contacts; the rest (and all of them when skin
+    // contacts are off at this detail level) push the springs directly.
+    const skinOn = !!skinContacts && detailPreset.maxSkinContacts > 0;
+    softTissue?.setWorldColliders(activeSceneColliders().filter((c) => !skinOn || c.skin === false || c.shape.kind === 'plane'));
     softTissue?.update(stepDt);
     const tContacts = nowMs();
+    updateColliderSkinContacts();
     skinContacts?.update(stepDt);
     const tEnd = nowMs();
     frameStats.portsMs = tSoft - tPorts;
@@ -2631,6 +2790,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     ownedSoftBodies.clear();
     skinAppendages?.dispose();
     skinAppendages = null;
+    sceneColliders.clear();
     softTissue?.dispose();
     softTissue = null;
     portSystem?.dispose();
@@ -2752,6 +2912,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         firmness: { chest: 1, glutes: 1, belly: 1, thighs: 1, other: 1 },
       },
     addSkinContact: (contact) => skinContacts?.add(contact) ?? false,
+    setSceneColliders: (source: string, colliders: readonly Rig3DSceneCollider[]) => {
+      const key = String(source).slice(0, 60);
+      const valid: Rig3DSceneCollider[] = [];
+      for (const c of colliders ?? []) {
+        const shape = normalizeColliderShape(c?.shape);
+        // Any 16-number matrix (an add-on may bundle its own three.js, so no instanceof).
+        const el = (c?.matrixWorld as { elements?: ArrayLike<number> } | undefined)?.elements;
+        if (!shape || !el || el.length !== 16 || !Array.from(el).every(Number.isFinite) || typeof c.id !== 'string') continue;
+        if (c.adultOnly && !allowAdultContent) continue;
+        valid.push({ ...c, id: `${key}:${c.id.slice(0, 60)}`, shape, matrixWorld: new THREE.Matrix4().fromArray(Array.from(el)) });
+      }
+      if (valid.length) sceneColliders.set(key, valid);
+      else sceneColliders.delete(key);
+    },
+    getSceneColliders: () => activeSceneColliders().map((c) => ({ ...c, matrixWorld: c.matrixWorld.clone() })),
     removeSkinContact: (id) => skinContacts?.remove(id) ?? false,
     clearSkinContacts: (source) => skinContacts?.clear(source),
     getSkinContacts: () => skinContacts?.list() ?? [],

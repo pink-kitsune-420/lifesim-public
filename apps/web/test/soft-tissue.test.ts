@@ -509,3 +509,121 @@ describe('soft tissue on the rig', () => {
     }
   });
 });
+
+describe('soft-tissue contact with shaped colliders and other bodies (T-2548)', () => {
+  const placed = (x: number, y: number, z: number, rotZ = 0) =>
+    new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rotZ),
+      new THREE.Vector3(1, 1, 1),
+    );
+  const offsets = (s: SoftTissueSystem, id: string) => s.list().find((b) => b.id === id)!.offsetMm;
+
+  it('a world capsule in front of the tissue pushes the spring back by about half its overlap (the skin takes the rest)', () => {
+    const r = miniRig();
+    const s = system(r);
+    s.register(chestBody({ rotational: false }));
+    // Tissue sphere 36 mm round the anchor; a 15 mm capsule across it (along x), overlapping by 10 mm.
+    s.setWorldColliders([
+      {
+        id: 'bar',
+        shape: { kind: 'capsule', radiusMm: 15, halfLengthMm: 60 },
+        matrixWorld: placed(0.08, 1.27, 0.1 + 0.036 + 0.015 - 0.01, Math.PI / 2),
+      },
+    ]);
+    rest(r, s, 60, 1);
+    expect(offsets(s, 'chestL')[2]).toBeLessThan(-3.5);
+    expect(offsets(s, 'chestL')[2]).toBeGreaterThan(-6.5);
+    // Taken away, the tissue springs back.
+    s.setWorldColliders([]);
+    rest(r, s, 60, 2);
+    expect(Math.abs(offsets(s, 'chestL')[2])).toBeLessThan(1);
+    s.dispose();
+  });
+
+  it('two bodies squeezed together press on each other instead of passing through (collidesWith)', () => {
+    const run = (collide: boolean) => {
+      const r = miniRig();
+      const s = system(r);
+      // 80 mm apart, 72 mm of tissue: an 8 mm gap at rest.
+      s.register(chestBody({ id: 'chestL', anchor: new THREE.Vector3(0.04, 1.27, 0.1), rotational: false, collidesWith: collide ? ['chestR'] : [] }));
+      s.register(chestBody({ id: 'chestR', anchor: new THREE.Vector3(-0.04, 1.27, 0.1), rotational: false }));
+      // Planes on the outer sides, each 40 mm into its body, pushing inward (local +Y outward → world ∓X); the springs take
+      // about half of that.
+      s.setWorldColliders([
+        { id: 'left', shape: { kind: 'plane', radiusMm: 1 }, matrixWorld: placed(0.04 + 0.036 - 0.04, 1.27, 0.1, Math.PI / 2) },
+        { id: 'right', shape: { kind: 'plane', radiusMm: 1 }, matrixWorld: placed(-0.04 - 0.036 + 0.04, 1.27, 0.1, -Math.PI / 2) },
+      ]);
+      rest(r, s, 60, 1);
+      const out = { L: offsets(s, 'chestL')[0], R: offsets(s, 'chestR')[0], pairs: s.pairContacts() };
+      s.dispose();
+      return out;
+    };
+    const free = run(false);
+    const pressed = run(true);
+    // Without contact each moves about 20 mm inward and they overlap; with it they stop about where they meet.
+    expect(free.L).toBeLessThan(-15);
+    expect(free.pairs).toHaveLength(0);
+    expect(pressed.L - pressed.R).toBeGreaterThan(-12);
+    expect(pressed.pairs.length).toBe(1);
+    expect(pressed.pairs[0]!.normal.x).toBeLessThan(-0.9);
+  });
+
+  it('counts overlap already there at rest as the baseline, not a push', () => {
+    const r = miniRig();
+    const s = system(r);
+    // 60 mm apart: 12 mm of tissue overlap at rest (cleavage), and nothing pushes them.
+    s.register(chestBody({ id: 'chestL', anchor: new THREE.Vector3(0.03, 1.27, 0.1), rotational: false, collidesWith: ['chestR'] }));
+    s.register(chestBody({ id: 'chestR', anchor: new THREE.Vector3(-0.03, 1.27, 0.1), rotational: false }));
+    rest(r, s, 60, 1);
+    expect(Math.abs(offsets(s, 'chestL')[0])).toBeLessThan(0.5);
+    expect(s.pairContacts()).toHaveLength(0);
+    s.dispose();
+  });
+});
+
+describe('scene colliders on the rig (T-2548)', () => {
+  it('a solid pressed on the chest pushes its spring and shapes the skin; cleared, both let go', () => {
+    resetAnatomyDetailForTests();
+    const rig = buildProceduralAnimeRig({ ...adultPalette(30), chestStyle: 'developed', chestScale: 1.3 }, render);
+    // The same body never touched, frame for frame: idle breathing moves the chest too.
+    const control = buildProceduralAnimeRig({ ...adultPalette(30), chestStyle: 'developed', chestScale: 1.3 }, render);
+    try {
+      for (let f = 0; f < 10; f++) rig.update(1 / 60, f / 60);
+      for (let f = 0; f < 140; f++) control.update(1 / 60, f / 60);
+      const chest = rig.getSoftBodies!().find((b) => b.id === 'chestL')!;
+      // A capsule lying across the front of the left chest, 8 mm into the skin.
+      const site = rig.resolveSkinSite!('chestL')!;
+      const front = site.worldNormal.clone().normalize();
+      const at = site.worldPoint.clone().addScaledVector(front, (15 - 8) / 1000);
+      const m = new THREE.Matrix4().compose(
+        at,
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2),
+        new THREE.Vector3(1, 1, 1),
+      );
+      rig.setSceneColliders!('test', [{ id: 'bar', shape: { kind: 'capsule', radiusMm: 15, halfLengthMm: 50 }, matrixWorld: m }]);
+      for (let f = 10; f < 50; f++) rig.update(1 / 60, f / 60);
+      const pushed = rig.getSoftBodies!().find((b) => b.id === 'chestL')!;
+      // The press is measured on the skin at rest; the spring takes part of it and the skin shapes round the rest.
+      const press = rig.getSkinContacts!().find((c) => c.source === 'scene-colliders')!;
+      expect(press.depthMm).toBeGreaterThan(5);
+      const give = Math.hypot(...pushed.offsetMm) - Math.hypot(...chest.offsetMm);
+      expect(give).toBeGreaterThan(0.2 * press.depthMm);
+      expect(give).toBeLessThan(0.7 * press.depthMm);
+      const contacts = rig.getSkinContacts!().filter((c) => c.source === 'scene-colliders' && !c.released);
+      expect(contacts.length).toBeGreaterThan(0);
+      expect(contacts[0]!.mode).toBe('shape');
+      expect(rig.getSceneColliders!()).toHaveLength(1);
+      rig.setSceneColliders!('test', []);
+      for (let f = 50; f < 140; f++) rig.update(1 / 60, f / 60);
+      expect(rig.getSceneColliders!()).toHaveLength(0);
+      expect(rig.getSkinContacts!().filter((c) => c.source === 'scene-colliders')).toHaveLength(0);
+      const back = rig.getSoftBodies!().find((b) => b.id === 'chestL')!;
+      const untouched = control.getSoftBodies!().find((b) => b.id === 'chestL')!;
+      expect(new THREE.Vector3(...back.centerWorld).distanceTo(new THREE.Vector3(...untouched.centerWorld))).toBeLessThan(0.001);
+    } finally {
+      rig.dispose();
+      control.dispose();
+    }
+  });
+});

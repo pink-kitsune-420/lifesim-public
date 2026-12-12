@@ -6,6 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import {
   buildProceduralAnimeRig,
+  normalizeSkinContact,
+  placeCollider,
+  type Rig3DColliderShape,
   dentProfile,
   DENT_CUTOFF,
   resetAnatomyDetailForTests,
@@ -455,5 +458,60 @@ describe('port scenes with skin contacts', () => {
       adult.dispose();
       minor.dispose();
     }
+  });
+});
+
+describe("skin contact mode 'shape' (T-2548)", () => {
+  // Flat skin at z = 0 facing +z, model space (metres); the solid sits on it, 5 mm into it.
+  const contact = (shape: Rig3DColliderShape, centerZmm: number) => {
+    const rc = resolveSkinContactFrame({ mode: 'shape', radiusMm: 150 }, new THREE.Vector3(), new THREE.Vector3(0, 0, 1));
+    // A capsule or cylinder along local +Y turned to lie along x.
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(0, 0, centerZmm / 1000),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2),
+      new THREE.Vector3(1, 1, 1),
+    );
+    rc.placed = placeCollider(shape, m);
+    rc.depthM = 0.005;
+    return rc;
+  };
+  const up = new THREE.Vector3(0, 0, 1);
+  const dz = (rc: ReturnType<typeof contact>, xMm: number, yMm: number, n = up) => {
+    const out = new THREE.Vector3();
+    skinContactDisplacement(rc, xMm / 1000, yMm / 1000, 0, n, out);
+    return out.z * 1000;
+  };
+
+  it('a capsule leaves a groove along its whole length, where a round press would fade out', () => {
+    const rc = contact({ kind: 'capsule', radiusMm: 10, halfLengthMm: 60 }, 5);
+    expect(dz(rc, 0, 0)).toBeCloseTo(-5, 0);
+    expect(dz(rc, 45, 0)).toBeCloseTo(-5, 0);
+    // Across the groove the skin follows the round section: shallower towards its edge.
+    expect(dz(rc, 0, 6)).toBeGreaterThan(dz(rc, 0, 0));
+    expect(dz(rc, 0, 6)).toBeLessThan(-1);
+    // Beside it, displaced tissue rises a little, and far off nothing moves.
+    expect(dz(rc, 0, 14)).toBeGreaterThan(0.1);
+    expect(Math.abs(dz(rc, 0, 60))).toBeLessThan(0.05);
+  });
+
+  it('a box leaves a flat bed', () => {
+    const rc = contact({ kind: 'box', radiusMm: 3, halfExtentsMm: [20, 30, 15] }, 15 - 5);
+    const centre = dz(rc, 0, 0);
+    expect(centre).toBeCloseTo(-5, 0);
+    expect(Math.abs(dz(rc, 0, 12) - centre)).toBeLessThan(0.2);
+    expect(Math.abs(dz(rc, 18, -8) - centre)).toBeLessThan(0.2);
+  });
+
+  it('leaves skin facing away from the solid alone', () => {
+    const rc = contact({ kind: 'capsule', radiusMm: 10, halfLengthMm: 60 }, 5);
+    expect(dz(rc, 0, 0, new THREE.Vector3(0, 0, -1))).toBe(0);
+  });
+
+  it('refuses a shape contact without a valid shape', () => {
+    const base = { id: 's', mode: 'shape', worldPoint: { x: 0, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 }, radiusMm: 40 };
+    expect(normalizeSkinContact(base)).toBeNull();
+    expect(normalizeSkinContact({ ...base, shape: { kind: 'capsule', radiusMm: 10 }, shapeCenter: { x: 0, y: 0, z: 0.01 } })?.shape?.kind).toBe(
+      'capsule',
+    );
   });
 });

@@ -12,12 +12,20 @@
 // keeps the rest (the local dent). A per-vertex `skinStretch` attribute (x: edge stretch vs rest, y: contact and
 // tension intensity) feeds the skin shader.
 import * as THREE from 'three';
+import {
+  colliderBoundingRadiusMm,
+  normalizeColliderShape,
+  placeCollider,
+  placedSignedDistanceMm,
+  type PlacedCollider,
+  type Rig3DColliderShape,
+} from './collider-shapes';
 
 const MM = 0.001;
 const TAU = Math.PI * 2;
 
-export type Rig3DSkinContactMode = 'press' | 'grab' | 'pull' | 'pinch';
-export const RIG3D_SKIN_CONTACT_MODES: readonly Rig3DSkinContactMode[] = ['press', 'grab', 'pull', 'pinch'];
+export type Rig3DSkinContactMode = 'press' | 'grab' | 'pull' | 'pinch' | 'shape';
+export const RIG3D_SKIN_CONTACT_MODES: readonly Rig3DSkinContactMode[] = ['press', 'grab', 'pull', 'pinch', 'shape'];
 
 export interface Rig3DSkinContact {
   id: string;
@@ -40,6 +48,20 @@ export interface Rig3DSkinContact {
   recoverySec?: number;
   /** Refused on characters under 18. */
   adultOnly?: boolean;
+  /**
+   * Mode 'shape' (T-2548): the solid pressing on the skin, placed in the contact's space by `shapeCenter` and
+   * `shapeRotation`. Skin inside it is moved out onto its surface (a cylinder leaves a groove along its length, a box a
+   * flat bed) and the skin just outside rises a little. `worldPoint` is where it meets the skin and `normal` the skin's
+   * outward normal there; `radiusMm` caps how far round the point skin is touched.
+   */
+  shape?: Rig3DColliderShape;
+  shapeCenter?: THREE.Vector3;
+  shapeRotation?: THREE.Quaternion;
+  /**
+   * Fraction (0–1) of the contact the soft-tissue springs take where the skin is fully on them (scaled by their painted
+   * weight); the skin takes the rest. Default 0.4, and SHAPE_CONTACT_SPRING_SHARE for 'shape'.
+   */
+  springShare?: number;
 }
 
 /** A contact resolved into torso model space. */
@@ -57,6 +79,59 @@ export interface ResolvedSkinContact {
   envelope: number;
   /** Uniform scale of the surface field (1 − the spring bones' share). */
   surfaceScale: number;
+  /** Mode 'shape': the solid placed in model space. */
+  placed?: PlacedCollider;
+}
+
+/** The springs' share of a solid's press: the tissue gives way about as much as the skin shapes round it. */
+export const SHAPE_CONTACT_SPRING_SHARE = 0.5;
+
+/** Soft edge (mm) where skin leaves a shape's surface: no crease where it stops following the solid. */
+export const SHAPE_CONTACT_SOFT_MM = 2;
+
+/** Width (mm) of the raised ring of displaced tissue round a shape contact. */
+export const shapeBulgeWidthMm = (shape: Rig3DColliderShape) => Math.max(4, 0.35 * Math.min(shape.radiusMm, 40));
+
+const _sn = new THREE.Vector3();
+const _sp = new THREE.Vector3();
+
+/**
+ * Mode 'shape': displacement (m) of a skin point against a placed solid. Skin facing the solid and inside it (or
+ * within the soft edge) moves out along the solid's normal onto its surface; skin facing it just outside rises by a
+ * ring that grows with the contact's depth. Returns a 0..1 intensity.
+ */
+export function shapeContactDisplacement(
+  c: ResolvedSkinContact,
+  px: number,
+  py: number,
+  pz: number,
+  vn: THREE.Vector3 | null,
+  out: THREE.Vector3,
+): number {
+  const placed = c.placed;
+  const e = c.envelope * c.surfaceScale;
+  if (!placed || e <= 0) return 0;
+  const sd = placedSignedDistanceMm(placed, _sp.set(px, py, pz), _sn);
+  // Only skin facing the solid (its normal against the solid's): not the far side, not skin facing past it.
+  const face = vn ? smoothstep(0.2, 0.5, -vn.dot(_sn)) : 1;
+  if (face <= 0) return 0;
+  const k = SHAPE_CONTACT_SOFT_MM;
+  let intensity = 0;
+  if (sd < 3 * k) {
+    const push = (Math.sqrt(sd * sd + k * k) - sd) / 2;
+    out.addScaledVector(_sn, push * MM * e * face);
+    intensity = clamp(push / Math.max(1, c.depthM / MM), 0, 1);
+  }
+  if (placed.shape.kind !== 'plane' && sd > 0 && vn) {
+    const w = shapeBulgeWidthMm(placed.shape);
+    const q = sd / w;
+    if (q < 4) {
+      const b = 0.3 * (c.depthM / MM) * q * Math.exp(1 - q);
+      out.addScaledVector(vn, b * MM * e * face);
+      intensity = Math.max(intensity, clamp(b / 3, 0, 0.5));
+    }
+  }
+  return clamp(intensity * e * face, 0, 1);
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
@@ -92,6 +167,7 @@ export function dentProfile(rho: number, sigma: number): number {
 
 /** Influence radius of a contact (m): vertices farther than this from the centre are untouched. */
 export function contactReachM(c: Pick<ResolvedSkinContact, 'mode' | 'radiusM' | 'pullM'>): number {
+  // A shape contact's reach is its radius: the caller sizes it to the solid plus its bulge ring.
   const r = c.radiusM;
   switch (c.mode) {
     case 'press':
@@ -102,6 +178,8 @@ export function contactReachM(c: Pick<ResolvedSkinContact, 'mode' | 'radiusM' | 
       return r * 2.2;
     case 'pull':
       return r * 6;
+    case 'shape':
+      return r;
   }
 }
 
@@ -146,6 +224,7 @@ export function skinContactDisplacement(
   vn: THREE.Vector3 | null,
   out: THREE.Vector3,
 ): number {
+  if (c.mode === 'shape') return shapeContactDisplacement(c, px, py, pz, vn, out);
   const e = c.envelope * c.surfaceScale;
   if (e <= 0) return 0;
   const n = c.normal;
@@ -267,6 +346,17 @@ export function normalizeSkinContact(raw: unknown): Rig3DSkinContact | null {
   if (!p || !n || n.lengthSq() < 1e-12 || !Number.isFinite(c.radiusMm) || c.radiusMm <= 0) return null;
   const pull = c.pullVector ? vec(c.pullVector) : null;
   if (c.mode === 'pull' && (!pull || pull.lengthSq() < 1e-12)) return null;
+  let shape: Rig3DColliderShape | null = null;
+  let shapeCenter: THREE.Vector3 | null = null;
+  let shapeRotation: THREE.Quaternion | undefined;
+  if (c.mode === 'shape') {
+    shape = normalizeColliderShape(c.shape);
+    shapeCenter = vec(c.shapeCenter);
+    if (!shape || !shapeCenter) return null;
+    const q = c.shapeRotation as { x?: unknown; y?: unknown; z?: unknown; w?: unknown } | undefined;
+    if (q && [q.x, q.y, q.z, q.w].every((v) => Number.isFinite(v)))
+      shapeRotation = new THREE.Quaternion(q.x as number, q.y as number, q.z as number, q.w as number).normalize();
+  }
   return {
     id: c.id.trim().slice(0, 60),
     mode: c.mode,
@@ -278,7 +368,9 @@ export function normalizeSkinContact(raw: unknown): Rig3DSkinContact | null {
     space: c.space === 'model' ? 'model' : 'world',
     source: typeof c.source === 'string' ? c.source.slice(0, 60) : undefined,
     recoverySec: c.recoverySec === undefined ? undefined : clamp(c.recoverySec, 0.05, 5),
+    springShare: c.springShare === undefined || !Number.isFinite(c.springShare) ? undefined : clamp(c.springShare, 0, 0.9),
     adultOnly: c.adultOnly === true,
+    ...(shape && shapeCenter ? { shape, shapeCenter, shapeRotation: shapeRotation ?? new THREE.Quaternion() } : {}),
   };
 }
 
@@ -776,6 +868,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         let point = c.worldPoint;
         let normal = c.normal;
         let pull = c.pullVector;
+        let modelFromWorld: THREE.Matrix4 | null = null;
         if (c.space !== 'model') {
           const r = toModelHinted(c.worldPoint, c.normal, e.hint);
           e.onSkin = !!r;
@@ -784,13 +877,32 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
           point = r.point;
           normal = r.normal;
           if (c.pullVector) pull = c.pullVector.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(r.inverse));
+          modelFromWorld = r.inverse;
         }
         const rc = resolveSkinContactFrame(c, point, normal, pull);
         rc.envelope = clamp(e.envelope, 0, 1);
+        if (c.mode === 'shape' && c.shape && c.shapeCenter) {
+          // The solid into model space through the same skinning inverse as its contact point.
+          const m = new THREE.Matrix4().compose(c.shapeCenter, c.shapeRotation ?? new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
+          if (c.space !== 'model' && modelFromWorld) {
+            m.premultiply(modelFromWorld);
+            // Drop any scale or shear the blended skinning matrix brings: the solid stays rigid.
+            const pos = new THREE.Vector3();
+            const rot = new THREE.Quaternion();
+            m.decompose(pos, rot, new THREE.Vector3());
+            m.compose(pos, rot, new THREE.Vector3(1, 1, 1));
+          }
+          rc.placed = placeCollider(c.shape, m);
+          // Depth: how far the skin at the contact point is inside the solid.
+          rc.depthM = Math.max(0, -placedSignedDistanceMm(rc.placed, rc.point)) * MM;
+          const reachMm = Math.min(c.radiusMm, colliderBoundingRadiusMm(c.shape) + 4 * shapeBulgeWidthMm(c.shape));
+          rc.radiusM = Math.max(reachMm, 1) * MM;
+        }
         (e.modelPoint ??= new THREE.Vector3()).copy(rc.point);
         e.depthMm = rc.depthM * 1000;
         e.pullMm = rc.pullM.length() * 1000;
-        const share = 0.4 * clamp(opts.softWeightAt?.(rc.point) ?? 0, 0, 1);
+        const springShare = c.springShare ?? (c.mode === 'shape' ? SHAPE_CONTACT_SPRING_SHARE : 0.4);
+        const share = springShare * clamp(opts.softWeightAt?.(rc.point) ?? 0, 0, 1);
         rc.surfaceScale = 1 - share;
         resolved.push(rc);
         if (share > 0) {

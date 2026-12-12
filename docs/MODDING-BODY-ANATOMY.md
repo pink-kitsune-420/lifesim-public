@@ -280,6 +280,24 @@ Base ships neutral presets: `chestL` / `chestR` (mass scales with chest size, fl
 
 Spring bones take the low-frequency push, and the surface takes the local dent. Finger effectors outside a port and palms add contacts automatically; `rig.clearSkinContacts(source?)` releases them. Anatomy Detail `maxSkinContacts` caps how many act at once (0 turns them off). `rig.resolveSkinSite(name, offsetMm?)` returns a named site's point and normal: `belly`, `sternum`, `chestL`/`R`, `gluteL`/`R`, `innerThighL`/`R` and the pelvic anchors.
 
+### Contact with objects and other bodies
+
+Scenes can place solids against the body (T-2548). `rig.setSceneColliders(source, colliders)` replaces that source's list; pass `[]` to clear it. Each `Rig3DSceneCollider` has:
+
+- an `id`;
+- a `shape`: `sphere`, `capsule`, `cylinder`, `box` (a rounded box when `radiusMm` > 0) or `plane`. Sizes are in mm; capsules and cylinders run along local +Y, and a plane faces +Y;
+- a `matrixWorld` (rigid, in metres);
+- optional `regions` (soft-tissue groups it meets), `skin: false` (push the springs only) and `adultOnly`.
+
+A solid does two things:
+
+- **Pushes the springs.** Soft-tissue springs are pushed out of it, measured from the skin when the body sets `surfaceDepthMm`; a body's own bone colliders can take a `shape` and `rotationDeg` too.
+- **Shapes the skin.** Where it meets the torso, it adds a `'shape'` skin contact. Skin inside the solid moves onto its surface with a 2 mm soft edge: a capsule leaves a groove along its length, and a box leaves a flat bed. Skin just outside it rises a little, so the push looks like soft tissue giving way rather than a dent punched in. Only skin facing the solid moves.
+
+Bodies that list each other in `collidesWith` press together instead of passing through; for example, the chest pair does this when squeezed from the sides. Overlap they already have at rest is the baseline. Past it, both are pushed apart equally, and each one's skin flattens against the plane between them. `softTissue.pairContacts()` reports these contacts.
+
+The Lab's held prop counts as a collider while it shows. `contactObjectShape`, `contactObjectAt`, `sidePressColliders` and `createColliderPreview` are the helpers behind Animation Lab → Soft tissue → **Contact objects**. The shapes' signed distances are exported as `colliderSignedDistanceMm` and `placedSignedDistanceMm`.
+
 A stretched port rim spreads tension into its surface region, drawing the skin toward the opening and flattening folds, and relaxes over the port's `recoverySec`. Port scenes may carry `skinContacts` (`{ id, mode, site, offsetMm, radiusMm, depthMm, pullMm, recoverySec, adultOnly }`), and a scene may contain only skin contacts.
 
 ### Stretch-aware skin
