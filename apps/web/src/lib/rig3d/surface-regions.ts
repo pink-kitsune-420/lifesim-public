@@ -112,6 +112,29 @@ export interface Rig3DSurfaceRegionSpec {
    * keeping the larger curvature. Faded to nothing at the rim. Default 0.
    */
   relax?: number;
+  /**
+   * Keep the relaxed surface from curving inward (T-2546): a crease or hollow around the feature can bend the fitted
+   * surface into a dish, so the skin sinks where the feature was. With this set, inward curvature in the fit is
+   * straightened out (a straight line in that direction), and outward curvature is kept. For features on skin that
+   * bulges outward. Default false.
+   */
+  relaxConvex?: boolean;
+  /**
+   * The surface relax pulls toward (T-2546). 'quadratic' (default) fits one quadratic over the footprint.
+   * 'thin-plate' samples the skin in a band just inside the rim (0.78–1 of the radius) and fills the inside with the
+   * surface of least bending that meets it (a thin-plate spline), so the relaxed patch carries on the body's own slope
+   * and curvature from every side instead of reading as a flatter disc with a ring at its edge. Use it for large
+   * footprints on skin whose curvature changes across the footprint. `relaxConvex` still sets the lift limit.
+   */
+  /**
+   * 'low-pass' (T-2546) keeps every shape broader than `relaxScaleMm` and removes only what is narrower: a small
+   * modelled knob, the crease beside it and other fine detail. The skin heights are smoothed with an area-weighted local
+   * plane fit (a Gaussian of width `relaxScaleMm`), so a broad mound, a slope or a curve under the footprint is kept as
+   * it is and there is no edge where the relaxed patch meets the rest of the body.
+   */
+  relaxSurface?: 'quadratic' | 'thin-plate' | 'low-pass';
+  /** Width (mm, Gaussian σ) below which `relaxSurface: 'low-pass'` removes features. Default 7. */
+  relaxScaleMm?: number;
   detail?: Rig3DSurfaceDetailLayer[];
   dynamicTint?: Rig3DSurfaceDynamicTint[];
   /**
@@ -123,12 +146,24 @@ export interface Rig3DSurfaceRegionSpec {
   refine?: 'adaptive' | 'uniform';
   /** Always refine within this radius (mm) of a tangent point (default the footprint centre), adaptive or not. */
   refineCore?: { radiusMm: number; u?: number; v?: number };
+  /**
+   * Flip edges inside the footprint, before and after refinement, toward well-shaped triangles on the final (deformed)
+   * skin (T-2546). Long slivers fanned out by the base mesh shade as creases however finely they are split; flips
+   * replace them without adding triangles. A flip never folds a triangle or sharpens the crease between the pair.
+   */
+  retriangulate?: boolean;
 }
 
 /** A point (torso bind space) that wants dense skin around it, e.g. a skin appendage root or a port rim. */
 export interface Rig3DRefineHint {
   point: THREE.Vector3;
   radiusMm: number;
+  /**
+   * Flatten the region's skin within this tangent-plane radius (mm) of `point` onto the plane of the ring just outside
+   * it (T-2546). For what covers the skin there, such as a skin appendage's root: any pit or knob left under it would
+   * only show as a fold or an ink fleck through the seam.
+   */
+  flattenMm?: number;
 }
 
 /**
@@ -340,6 +375,9 @@ function writeMeshData(geo: THREE.BufferGeometry, m: MeshData, extra: number[] =
 
 const EDGE_K = 2 ** 22;
 
+/** Refinement never splits a triangle into edges shorter than this (T-2546). */
+export const MIN_REFINE_EDGE_MM = 0.8;
+
 /** Create the midpoint of edge a-b, interpolating every attribute. Positions bulge along the normals (Hermite). */
 function makeMidpoint(m: MeshData, a: number, b: number): number {
   const i = m.count++;
@@ -471,6 +509,14 @@ function planRefine(m: MeshData, fp: Rig3DSurfaceFootprint, pays?: TriangleRefin
       }
     }
     if (!inside) continue;
+    // Splitting would make edges shorter than MIN_REFINE_EDGE_MM: sub-pixel even at macro zoom, and slivers whose face
+    // normals turn arbitrary (shading specks, ink flecks) (T-2546).
+    const shortest = Math.min(
+      Math.hypot(e1x, e1y, e1z),
+      Math.hypot(e2x, e2y, e2z),
+      Math.hypot(P[c]! - P[b]!, P[c + 1]! - P[b + 1]!, P[c + 2]! - P[b + 2]!),
+    );
+    if (shortest < 2 * MIN_REFINE_EDGE_MM * MM) continue;
     if (pays && !pays(P, tris[t * 3]!, tris[t * 3 + 1]!, tris[t * 3 + 2]!)) continue;
     markRed(t);
     redCount++;
@@ -558,7 +604,14 @@ function refineOnce(m: MeshData, fp: Rig3DSurfaceFootprint, pays?: TriangleRefin
 // Curvature-adaptive refinement (T-2531).
 
 /** A split pays off when a field deviates from the flat triangle by more than these, at an edge midpoint or centroid. */
-export const ADAPTIVE_REFINE_THRESHOLDS = Object.freeze({ heightMm: 0.1, tint: 0.12, correctiveMm: 0.25 });
+export const ADAPTIVE_REFINE_THRESHOLDS = Object.freeze({ heightMm: 0.1, tint: 0.12, correctiveMm: 0.25, deformMm: 0.3 });
+
+/**
+ * Displacement (metres, written to out[o..o+2]) that the torso's pointwise static deformers give a rest-shape point.
+ * Lets refinement see shape that deformers add after the rebuild (a sculpted mound), so adaptive regions densify where
+ * the deformed skin curves instead of tessellating it with the undeformed mesh's triangles.
+ */
+export type Rig3DDisplacementSampler = (x: number, y: number, z: number, out: Float64Array, o: number) => void;
 
 export function isAdaptiveRegion(spec: Pick<Rig3DSurfaceRegionSpec, 'refine' | 'height' | 'relax'>): boolean {
   return spec.refine ? spec.refine === 'adaptive' : !!(spec.height || (spec.relax ?? 0) > 0);
@@ -583,9 +636,18 @@ const finiteOr0 = (fn: () => number) => {
 export const RELAX_MAX_MM = 12;
 /** Upward moves fade out between these depths below the fitted surface (mm). */
 const RELAX_LIFT_MM = { full: 6, none: 10 } as const;
+/**
+ * `relaxConvex` regions sit on skin that bulges outward, where nothing lies just under the skin to poke through, and
+ * their straightened fit can sit well above a modelled hollow next to the feature: lifting that hollow only part of the
+ * way left a step (a streak in the shading). They lift further.
+ */
+const RELAX_LIFT_CONVEX_MM = { full: 11, none: 15 } as const;
 
 /** Relax weight from how far (mm) the fit would move a vertex: positive is up, along the region normal. */
-const relaxDepthWeight = (d: number) => (d > 0 ? 1 - smoothstep(RELAX_LIFT_MM.full, RELAX_LIFT_MM.none, d) : 1);
+const relaxDepthWeight = (d: number, convex = false) => {
+  const lift = convex ? RELAX_LIFT_CONVEX_MM : RELAX_LIFT_MM;
+  return d > 0 ? 1 - smoothstep(lift.full, lift.none, d) : 1;
+};
 
 const evalQuadratic = (c: number[], x: number, y: number) => c[0]! + c[1]! * x + c[2]! * y + c[3]! * x * x + c[4]! * x * y + c[5]! * y * y;
 
@@ -611,7 +673,7 @@ const RELAX_BUMP_MM = 0.8;
  * fold) and vertices standing above it (a bump, wherever it is in the footprint: a modelled feature off the centre
  * would otherwise pass for the surrounding skin and survive the relax).
  */
-function fitRelaxSurface(us: Float64Array, vs: Float64Array, ws: Float64Array, rs: Float64Array): number[] | null {
+function fitRelaxSurface(us: Float64Array, vs: Float64Array, ws: Float64Array, rs: Float64Array, convex = false): number[] | null {
   const n = us.length;
   const rim = new Float64Array(n);
   for (let k = 0; k < n; k++) rim[k] = relaxRimWeight(rs[k]!);
@@ -622,17 +684,534 @@ function fitRelaxSurface(us: Float64Array, vs: Float64Array, ws: Float64Array, r
     for (let k = 0; k < n; k++) {
       const d = evalQuadratic(fit, us[k]!, vs[k]!) - ws[k]!;
       const above = Math.max(0, -d - RELAX_BUMP_MM) / 1.5;
-      wt[k] = (rim[k]! * relaxDepthWeight(d)) / (1 + above * above);
+      wt[k] = (rim[k]! * relaxDepthWeight(d, convex)) / (1 + above * above);
     }
     fit = fitQuadraticSurface(us, vs, ws, n, wt) ?? fit;
   }
-  return fit;
+  return convex ? straightenInwardCurvature(fit, us, vs, ws, wt) : fit;
 }
+
+/**
+ * Clamp a quadratic's inward curvature to zero and refit its plane (`relaxConvex`). w is along the outward normal, so a
+ * positive eigenvalue of the Hessian [[2c3, c4], [c4, 2c5]] is a dish in that direction. Those eigenvalues become 0;
+ * the constant and linear terms are then refitted with the same weights so the surface still passes through the skin
+ * it was fitted to.
+ */
+export function straightenInwardCurvature(
+  c: number[],
+  us: ArrayLike<number>,
+  vs: ArrayLike<number>,
+  ws: ArrayLike<number>,
+  wt?: ArrayLike<number>,
+): number[] {
+  const a = 2 * c[3]!;
+  const b = c[4]!;
+  const d = 2 * c[5]!;
+  const mean = (a + d) / 2;
+  const diff = Math.hypot((a - d) / 2, b);
+  const l1 = mean + diff;
+  const l2 = mean - diff;
+  if (l1 <= 0) return c;
+  // Eigenvector of l1 (unit); l2's is perpendicular.
+  let ex = b;
+  let ey = l1 - a;
+  if (Math.hypot(ex, ey) < 1e-12) {
+    ex = l1 - d;
+    ey = b;
+  }
+  if (Math.hypot(ex, ey) < 1e-12) {
+    ex = 1;
+    ey = 0;
+  }
+  const el = Math.hypot(ex, ey);
+  ex /= el;
+  ey /= el;
+  const k1 = 0;
+  const k2 = Math.min(0, l2);
+  // H = k1·e eᵀ + k2·f fᵀ with f = (−ey, ex).
+  const h11 = k1 * ex * ex + k2 * ey * ey;
+  const h12 = k1 * ex * ey - k2 * ex * ey;
+  const h22 = k1 * ey * ey + k2 * ex * ex;
+  const q3 = h11 / 2;
+  const q4 = h12;
+  const q5 = h22 / 2;
+  // Weighted least squares for c0 + c1·u + c2·v on the residual.
+  const M = [new Float64Array(4), new Float64Array(4), new Float64Array(4)];
+  for (let k = 0; k < us.length; k++) {
+    const w0 = wt ? wt[k]! : 1;
+    if (!(w0 > 0)) continue;
+    const u = us[k]!;
+    const v = vs[k]!;
+    const r = ws[k]! - (q3 * u * u + q4 * u * v + q5 * v * v);
+    const row = [1, u, v];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) M[i]![j]! += w0 * row[i]! * row[j]!;
+      M[i]![3]! += w0 * row[i]! * r;
+    }
+  }
+  for (let col = 0; col < 3; col++) {
+    let piv = col;
+    for (let r = col + 1; r < 3; r++) if (Math.abs(M[r]![col]!) > Math.abs(M[piv]![col]!)) piv = r;
+    if (Math.abs(M[piv]![col]!) < 1e-12) return c;
+    [M[col], M[piv]] = [M[piv]!, M[col]!];
+    for (let r = 0; r < 3; r++) {
+      if (r === col) continue;
+      const f = M[r]![col]! / M[col]![col]!;
+      for (let j = col; j < 4; j++) M[r]![j]! -= f * M[col]![j]!;
+    }
+  }
+  return [M[0]![3]! / M[0]![0]!, M[1]![3]! / M[1]![1]!, M[2]![3]! / M[2]![2]!, q3, q4, q5];
+}
+
+/** Thin-plate spline kernel r²·log r (r in mm). */
+const tpsKernel = (r2: number) => (r2 > 1e-12 ? 0.5 * r2 * Math.log(r2) : 0);
+
+/**
+ * Thin-plate spline through (u, v, w) samples with light smoothing `lambda`: w(u, v) = a0 + a1·u + a2·v + Σ bᵢ·φ(|p − pᵢ|).
+ * Returns an evaluator, or null when the system is degenerate (fewer than 3 non-collinear samples).
+ */
+export function fitThinPlate(
+  us: ArrayLike<number>,
+  vs: ArrayLike<number>,
+  ws: ArrayLike<number>,
+  lambda = 0.05,
+): ((u: number, v: number) => number) | null {
+  const n = us.length;
+  if (n < 3) return null;
+  const m = n + 3;
+  const A: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m + 1));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) A[i]![j] = i === j ? lambda : tpsKernel((us[i]! - us[j]!) ** 2 + (vs[i]! - vs[j]!) ** 2);
+    A[i]![n] = 1;
+    A[i]![n + 1] = us[i]!;
+    A[i]![n + 2] = vs[i]!;
+    A[n]![i] = 1;
+    A[n + 1]![i] = us[i]!;
+    A[n + 2]![i] = vs[i]!;
+    A[i]![m] = ws[i]!;
+  }
+  for (let c = 0; c < m; c++) {
+    let piv = c;
+    for (let r = c + 1; r < m; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[piv]![c]!)) piv = r;
+    if (Math.abs(A[piv]![c]!) < 1e-10) return null;
+    [A[c], A[piv]] = [A[piv]!, A[c]!];
+    const row = A[c]!;
+    for (let r = 0; r < m; r++) {
+      if (r === c) continue;
+      const rr = A[r]!;
+      const f = rr[c]! / row[c]!;
+      if (f === 0) continue;
+      for (let j = c; j <= m; j++) rr[j]! -= f * row[j]!;
+    }
+  }
+  const x = A.map((r, i) => r[m]! / r[i]!);
+  const pu = Float64Array.from(us);
+  const pv = Float64Array.from(vs);
+  return (u, v) => {
+    let w = x[n]! + x[n + 1]! * u + x[n + 2]! * v;
+    for (let i = 0; i < n; i++) w += x[i]! * tpsKernel((u - pu[i]!) ** 2 + (v - pv[i]!) ** 2);
+    return w;
+  };
+}
+
+/** Rim band sampled for a 'thin-plate' relax surface (normalised radius). */
+export const RELAX_TPS_BAND = { inner: 0.78, outer: 1 } as const;
+
+/**
+ * The thin-plate relax surface of a footprint: the relax quadratic `base` plus a thin-plate spline of what it misses in
+ * the rim band, so the surface meets the skin there exactly while keeping the quadratic's overall curve. The skin in the
+ * rim band is averaged into 40 angular × 2 radial bins (so
+ * dense refinement does not dominate and the solve stays small), keeping in each bin only skin within 2 mm of its
+ * outermost point (not a surface lying under it).
+ */
+/** Default `relaxScaleMm`: a 2–3 mm knob keeps about a tenth of its height, a 20 mm mound loses under a tenth. */
+export const RELAX_LOW_PASS_SCALE_MM = 7;
+
+/**
+ * Low-pass skin heights (T-2546): `passes` rounds of an area-weighted, Gaussian-windowed local plane fit, each of width
+ * scaleMm / √passes so together they act as one Gaussian of width `scaleMm`. A plane fit (not a plain average) keeps
+ * slopes and stays unbiased at the footprint edge where neighbours lie on one side; area weights keep densely refined
+ * skin from outvoting coarse skin. Returns the smoothed heights; inputs are left unchanged.
+ */
+export function lowPassHeights(
+  us: ArrayLike<number>,
+  vs: ArrayLike<number>,
+  ws: ArrayLike<number>,
+  area: ArrayLike<number>,
+  scaleMm = RELAX_LOW_PASS_SCALE_MM,
+  passes = 3,
+): Float64Array {
+  const n = us.length;
+  const sigma = scaleMm / Math.sqrt(passes);
+  const reach = 3 * sigma;
+  const inv2s2 = 1 / (2 * sigma * sigma);
+  // Spatial hash, cell = reach.
+  const cells = new Map<string, number[]>();
+  const key = (u: number, v: number) => `${Math.floor(u / reach)},${Math.floor(v / reach)}`;
+  for (let k = 0; k < n; k++) {
+    const kk = key(us[k]!, vs[k]!);
+    const list = cells.get(kk);
+    if (list) list.push(k);
+    else cells.set(kk, [k]);
+  }
+  let cur = Float64Array.from(ws);
+  for (let pass = 0; pass < passes; pass++) {
+    const next = new Float64Array(n);
+    for (let k = 0; k < n; k++) {
+      const u0 = us[k]!;
+      const v0 = vs[k]!;
+      const cu = Math.floor(u0 / reach);
+      const cv = Math.floor(v0 / reach);
+      let s0 = 0,
+        su = 0,
+        sv = 0,
+        suu = 0,
+        suv = 0,
+        svv = 0,
+        sw = 0,
+        suw = 0,
+        svw = 0;
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++) {
+          const list = cells.get(`${cu + a},${cv + b}`);
+          if (!list) continue;
+          for (const j of list) {
+            const du = us[j]! - u0;
+            const dv = vs[j]! - v0;
+            const d2 = du * du + dv * dv;
+            if (d2 > reach * reach) continue;
+            const g = area[j]! * Math.exp(-d2 * inv2s2);
+            const w = cur[j]!;
+            s0 += g;
+            su += g * du;
+            sv += g * dv;
+            suu += g * du * du;
+            suv += g * du * dv;
+            svv += g * dv * dv;
+            sw += g * w;
+            suw += g * du * w;
+            svw += g * dv * w;
+          }
+        }
+      // Solve the 3×3 normal equations for the plane's height at the point (Cramer's rule); fall back to the mean.
+      const det = s0 * (suu * svv - suv * suv) - su * (su * svv - suv * sv) + sv * (su * suv - suu * sv);
+      if (Math.abs(det) > 1e-9 * Math.max(1e-12, s0 * s0 * s0)) {
+        next[k] = (sw * (suu * svv - suv * suv) - su * (suw * svv - suv * svw) + sv * (suw * suv - suu * svw)) / det;
+      } else next[k] = s0 > 0 ? sw / s0 : cur[k]!;
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+/** Skin area (mm²) each region vertex stands for: a third of every region triangle round it, in the tangent plane. */
+function regionVertexAreas(index: ArrayLike<number>, verts: ArrayLike<number>, us: ArrayLike<number>, vs: ArrayLike<number>): Float64Array {
+  const slot = new Map<number, number>();
+  for (let k = 0; k < verts.length; k++) slot.set(verts[k]!, k);
+  const area = new Float64Array(verts.length);
+  for (let t = 0; t + 2 < index.length; t += 3) {
+    const a = slot.get(index[t]!);
+    const b = slot.get(index[t + 1]!);
+    const c = slot.get(index[t + 2]!);
+    if (a === undefined || b === undefined || c === undefined) continue;
+    const A = Math.abs((us[b]! - us[a]!) * (vs[c]! - vs[a]!) - (us[c]! - us[a]!) * (vs[b]! - vs[a]!)) / 6;
+    area[a] += A;
+    area[b] += A;
+    area[c] += A;
+  }
+  // A vertex on no whole region triangle (at the rim, or a seam duplicate) takes the mean.
+  let sum = 0;
+  let cnt = 0;
+  for (const x of area)
+    if (x > 0) {
+      sum += x;
+      cnt++;
+    }
+  const mean = cnt ? sum / cnt : 1;
+  for (let k = 0; k < area.length; k++) if (!(area[k]! > 0)) area[k] = mean;
+  return area;
+}
+
+function thinPlateRelaxSurface(
+  us: ArrayLike<number>,
+  vs: ArrayLike<number>,
+  ws: ArrayLike<number>,
+  rs: ArrayLike<number>,
+  base: number[],
+): ((u: number, v: number) => number) | null {
+  const A = 40;
+  const RADIAL = 4;
+  const top = new Float64Array(A * RADIAL).fill(-Infinity);
+  const bin = (k: number) => {
+    const a = Math.floor(((Math.atan2(vs[k]!, us[k]!) + Math.PI) / (2 * Math.PI)) * A) % A;
+    const b = Math.min(RADIAL - 1, Math.floor(((rs[k]! - RELAX_TPS_BAND.inner) / (RELAX_TPS_BAND.outer - RELAX_TPS_BAND.inner)) * RADIAL));
+    return a * RADIAL + b;
+  };
+  const inBand = (k: number) => rs[k]! >= RELAX_TPS_BAND.inner && rs[k]! <= RELAX_TPS_BAND.outer;
+  for (let k = 0; k < us.length; k++) if (inBand(k)) top[bin(k)] = Math.max(top[bin(k)]!, ws[k]!);
+  const su = new Float64Array(A * RADIAL);
+  const sv = new Float64Array(A * RADIAL);
+  const sw = new Float64Array(A * RADIAL);
+  const cnt = new Float64Array(A * RADIAL);
+  for (let k = 0; k < us.length; k++) {
+    if (!inBand(k)) continue;
+    const b = bin(k);
+    if (ws[k]! < top[b]! - 2) continue;
+    su[b] += us[k]!;
+    sv[b] += vs[k]!;
+    sw[b] += ws[k]!;
+    cnt[b] += 1;
+  }
+  const pu: number[] = [];
+  const pv: number[] = [];
+  const pw: number[] = [];
+  for (let b = 0; b < A * RADIAL; b++) {
+    if (!cnt[b]) continue;
+    pu.push(su[b]! / cnt[b]!);
+    pv.push(sv[b]! / cnt[b]!);
+    // What the quadratic misses at the rim: the spline carries only this inward (a spline through a ring alone
+    // flattens toward the middle, so it cannot carry the overall curve itself).
+    pw.push(sw[b]! / cnt[b]! - evalQuadratic(base, pu[pu.length - 1]!, pv[pv.length - 1]!));
+  }
+  // Needs the band all the way round (at least one bin in every angular sector), or the fill would guess across the
+  // gap: a footprint hanging off the skin's edge or past its depth window keeps the quadratic.
+  for (let a = 0; a < A; a++) {
+    let any = false;
+    for (let b = 0; b < RADIAL; b++) any ||= cnt[a * RADIAL + b]! > 0;
+    if (!any) return null;
+  }
+  const resid = fitThinPlate(pu, pv, pw, RELAX_TPS_SMOOTHING);
+  return resid ? (u, v) => evalQuadratic(base, u, v) + resid(u, v) : null;
+}
+
+/** Thin-plate smoothing: the rim samples are averages, so the fill passes near them, not exactly through them. */
+const RELAX_TPS_SMOOTHING = 2;
+
+/**
+ * Relax blend for a 'thin-plate' surface: it already meets the skin in the rim band, so it takes over fully inside the
+ * band. A wider fade (as the quadratic needs) would let half of a crease inside the footprint show through as a lump.
+ */
+export const relaxFadeThinPlate = (r: number) => 1 - smoothstep(RELAX_TPS_BAND.inner, RELAX_TPS_BAND.outer, r);
 
 /** Tangent-plane shape quality below which untangling treats a relax-region triangle as folded or crushed. */
 export const UNTANGLE_MIN_QUALITY = 0.06;
 /** Normalised radius inside which untangling checks every triangle, whichever way it faces (relaxFade is 1 there). */
 export const UNTANGLE_CORE_R = 0.5;
+
+/** Shape quality of a triangle: 1 for equilateral, 0 for degenerate (4√3·area / Σ edge²). */
+function triQuality(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number): number {
+  const e1x = bx - ax, e1y = by - ay, e1z = bz - az; // prettier-ignore
+  const e2x = cx - ax, e2y = cy - ay, e2z = cz - az; // prettier-ignore
+  const area2 = Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+  const l = e1x * e1x + e1y * e1y + e1z * e1z + e2x * e2x + e2y * e2y + e2z * e2z + (cx - bx) ** 2 + (cy - by) ** 2 + (cz - bz) ** 2;
+  return l > 0 ? (2 * Math.sqrt(3) * area2) / l : 0;
+}
+
+/**
+ * Smooth a region's skin under a covered footprint (`Rig3DRefineHint.flattenMm`, T-2546). A quadratic surface is fitted
+ * to the region vertices in the ring from R to 1.8 R (tangent-plane distance from the hint, so a hint taken on the
+ * deformed skin still lands right) and continued inward: vertices within R move along the region normal toward it,
+ * fully inside 0.6 R and fading out to R with a C² blend. A pit or knob under the footprint goes; the curvature of the
+ * skin around it (a domed or puffy surface) carries on under it. Needs 10 ring vertices; otherwise nothing moves.
+ */
+function flattenUnderHint(P: number[], e: { fp: Rig3DSurfaceFootprint; verts: Uint32Array }, h: Rig3DRefineHint, moved: Uint8Array): void {
+  const R = h.flattenMm!;
+  const c = toSurfaceLocal(e.fp, h.point.x, h.point.y, h.point.z);
+  const n = e.fp.frame.normal;
+  const inner: Array<[number, number, number, number, number]> = [];
+  const us: number[] = [];
+  const vs: number[] = [];
+  const ws: number[] = [];
+  for (const i of e.verts) {
+    const l = toSurfaceLocal(e.fp, P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
+    // Scaled by R so the normal equations stay well conditioned.
+    const du = (l.u - c.u) / R;
+    const dv = (l.v - c.v) / R;
+    const d = Math.hypot(du, dv);
+    if (d < 1) inner.push([i, du, dv, l.w, d]);
+    else if (d <= 1.8) {
+      us.push(du);
+      vs.push(dv);
+      ws.push(l.w);
+    }
+  }
+  if (us.length < 10 || !inner.length) return;
+  const coef = fitQuadraticSurface(us, vs, ws, us.length);
+  if (!coef) return;
+  for (const [i, du, dv, w, d] of inner) {
+    const fit = coef[0]! + coef[1]! * du + coef[2]! * dv + coef[3]! * du * du + coef[4]! * du * dv + coef[5]! * dv * dv;
+    const t = Math.min(1, Math.max(0, (1 - d) / 0.4));
+    const k = t * t * t * (t * (6 * t - 15) + 10);
+    const move = (fit - w) * k * MM;
+    if (!Number.isFinite(move) || Math.abs(move) < 1e-7) continue;
+    P[i * 3] = P[i * 3]! + n.x * move;
+    P[i * 3 + 1] = P[i * 3 + 1]! + n.y * move;
+    P[i * 3 + 2] = P[i * 3 + 2]! + n.z * move;
+    moved[i] = 1;
+  }
+}
+
+/**
+ * Lawson edge flips toward a Delaunay triangulation inside a footprint (T-2546, `retriangulate`). An interior edge shared
+ * by two skin triangles is flipped to the other diagonal of their quad when the two angles facing it sum past π, judged
+ * on the deformed skin (`displacement` adds the pointwise deformers); the rest skin must not get much worse. A flip is refused when either
+ * new triangle would face away from the old pair (a fold), when the new diagonal already exists, or when the crease
+ * between the pair would sharpen. UV seams are left alone: their triangles do not share vertex ids, and so are the
+ * `keepOut` footprints. Returns the flips.
+ */
+export function flipRegionEdges(
+  P: ArrayLike<number>,
+  index: number[],
+  canon: ArrayLike<number>,
+  fp: Rig3DSurfaceFootprint,
+  displacement: Rig3DDisplacementSampler | null = null,
+  maxPasses = 8,
+  /** Footprints whose skin must keep its triangles (another region relaxes there and owns the shape). */
+  keepOut: Rig3DSurfaceFootprint[] = [],
+): number {
+  const nt = index.length / 3;
+  const inside = new Map<number, boolean>();
+  const isIn = (i: number) => {
+    let v = inside.get(i);
+    if (v === undefined) {
+      const x = P[i * 3]!, y = P[i * 3 + 1]!, z = P[i * 3 + 2]!; // prettier-ignore
+      v = inFootprint(fp, toSurfaceLocal(fp, x, y, z)) && !keepOut.some((k) => inFootprint(k, toSurfaceLocal(k, x, y, z)));
+      inside.set(i, v);
+    }
+    return v;
+  };
+  const deformed = new Map<number, Float64Array>();
+  const Q = (i: number) => {
+    let q = deformed.get(i);
+    if (!q) {
+      q = new Float64Array(3);
+      if (displacement) {
+        try {
+          displacement(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!, q, 0);
+        } catch {
+          q.fill(0);
+        }
+        if (!Number.isFinite(q[0]! + q[1]! + q[2]!)) q.fill(0);
+      }
+      q[0] += P[i * 3]!;
+      q[1] += P[i * 3 + 1]!;
+      q[2] += P[i * 3 + 2]!;
+      deformed.set(i, q);
+    }
+    return q;
+  };
+  const fn = fp.frame.normal;
+  /** Unit normal of a, b, c (rest or deformed), or null when degenerate. */
+  const normalOf = (a: number, b: number, c: number, def: boolean): [number, number, number] | null => {
+    const pa = def ? Q(a) : [P[a * 3]!, P[a * 3 + 1]!, P[a * 3 + 2]!];
+    const pb = def ? Q(b) : [P[b * 3]!, P[b * 3 + 1]!, P[b * 3 + 2]!];
+    const pc = def ? Q(c) : [P[c * 3]!, P[c * 3 + 1]!, P[c * 3 + 2]!];
+    const e1x = pb[0]! - pa[0]!, e1y = pb[1]! - pa[1]!, e1z = pb[2]! - pa[2]!; // prettier-ignore
+    const e2x = pc[0]! - pa[0]!, e2y = pc[1]! - pa[1]!, e2z = pc[2]! - pa[2]!; // prettier-ignore
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+    const len = Math.hypot(nx, ny, nz);
+    return len > 1e-14 ? [nx / len, ny / len, nz / len] : null;
+  };
+  const quality = (a: number, b: number, c: number, def: boolean) => {
+    if (def) {
+      const pa = Q(a), pb = Q(b), pc = Q(c); // prettier-ignore
+      return triQuality(pa[0]!, pa[1]!, pa[2]!, pb[0]!, pb[1]!, pb[2]!, pc[0]!, pc[1]!, pc[2]!);
+    }
+    return triQuality(P[a * 3]!, P[a * 3 + 1]!, P[a * 3 + 2]!, P[b * 3]!, P[b * 3 + 1]!, P[b * 3 + 2]!, P[c * 3]!, P[c * 3 + 1]!, P[c * 3 + 2]!);
+  };
+  const dot = (p: [number, number, number], q: [number, number, number]) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  /** Angle at vertex o between o→p and o→q. */
+  const angleAt = (o: number, p: number, q: number, def: boolean) => {
+    const po = def ? Q(o) : [P[o * 3]!, P[o * 3 + 1]!, P[o * 3 + 2]!];
+    const pp = def ? Q(p) : [P[p * 3]!, P[p * 3 + 1]!, P[p * 3 + 2]!];
+    const pq = def ? Q(q) : [P[q * 3]!, P[q * 3 + 1]!, P[q * 3 + 2]!];
+    const ux = pp[0]! - po[0]!, uy = pp[1]! - po[1]!, uz = pp[2]! - po[2]!; // prettier-ignore
+    const vx = pq[0]! - po[0]!, vy = pq[1]! - po[1]!, vz = pq[2]! - po[2]!; // prettier-ignore
+    return Math.atan2(Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx), ux * vx + uy * vy + uz * vz);
+  };
+  // Triangles that may change: every corner inside the footprint, facing the region.
+  const candidate = new Uint8Array(nt);
+  for (let t = 0; t < nt; t++) {
+    const a = index[t * 3]!, b = index[t * 3 + 1]!, c = index[t * 3 + 2]!; // prettier-ignore
+    if (!isIn(a) || !isIn(b) || !isIn(c)) continue;
+    const n = normalOf(a, b, c, false);
+    if (n && n[0] * fn.x + n[1] * fn.y + n[2] * fn.z > 0.2) candidate[t] = 1;
+  }
+  const canonKey = (a: number, b: number) => {
+    const ca = canon[a]!;
+    const cb = canon[b]!;
+    return ca < cb ? ca * EDGE_K + cb : cb * EDGE_K + ca;
+  };
+  let flips = 0;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    // Directed edges by exact vertex ids; every canonical edge of the whole mesh (a new diagonal must be new).
+    const directed = new Map<number, number>();
+    const canonEdges = new Set<number>();
+    for (let t = 0; t < nt; t++) {
+      for (let k = 0; k < 3; k++) {
+        const a = index[t * 3 + k]!;
+        const b = index[t * 3 + ((k + 1) % 3)]!;
+        canonEdges.add(canonKey(a, b));
+        if (candidate[t]) directed.set(a * EDGE_K + b, t * 3 + k);
+      }
+    }
+    const touched = new Uint8Array(nt);
+    let passFlips = 0;
+    for (const [key, slot] of directed) {
+      const t1 = (slot / 3) | 0;
+      if (touched[t1]) continue;
+      const a = Math.floor(key / EDGE_K);
+      const b = key - a * EDGE_K;
+      if (a > b) continue; // each undirected edge once
+      const slot2 = directed.get(b * EDGE_K + a);
+      if (slot2 === undefined) continue;
+      const t2 = (slot2 / 3) | 0;
+      if (t2 === t1 || touched[t2]) continue;
+      const c = index[t1 * 3 + (((slot % 3) + 2) % 3)]!;
+      const d = index[t2 * 3 + (((slot2 % 3) + 2) % 3)]!;
+      if (c === d || canon[c] === canon[d] || canonEdges.has(canonKey(c, d))) continue;
+      // Old pair (a, b, c), (b, a, d); new pair (a, d, c), (d, b, c).
+      let better = true;
+      for (const def of displacement ? [true, false] : [false]) {
+        if (def || !displacement) {
+          // Delaunay: the angles facing the edge sum past π (a little slack so ties never flip back and forth).
+          if (angleAt(c, a, b, def) + angleAt(d, b, a, def) <= Math.PI + 0.02) better = false;
+        } else if (Math.min(quality(a, d, c, def), quality(d, b, c, def)) < Math.min(quality(a, b, c, def), quality(b, a, d, def)) - 0.1) {
+          // The rest skin (refinement plans on it) must only not get much worse.
+          better = false;
+        }
+        if (!better) break;
+        const o1 = normalOf(a, b, c, def);
+        const o2 = normalOf(b, a, d, def);
+        const n1 = normalOf(a, d, c, def);
+        const n2 = normalOf(d, b, c, def);
+        if (!o1 || !o2 || !n1 || !n2) {
+          better = false;
+          break;
+        }
+        const avg: [number, number, number] = [o1[0] + o2[0], o1[1] + o2[1], o1[2] + o2[2]];
+        if (dot(n1, avg) <= 0.2 || dot(n2, avg) <= 0.2) better = false;
+        if (dot(n1, n2) < Math.min(dot(o1, o2), 0.995) - 0.03) better = false;
+        if (!better) break;
+      }
+      if (!better) continue;
+      index[t1 * 3] = a;
+      index[t1 * 3 + 1] = d;
+      index[t1 * 3 + 2] = c;
+      index[t2 * 3] = d;
+      index[t2 * 3 + 1] = b;
+      index[t2 * 3 + 2] = c;
+      touched[t1] = touched[t2] = 1;
+      canonEdges.add(canonKey(c, d));
+      passFlips++;
+    }
+    flips += passFlips;
+    if (!passFlips) break;
+  }
+  return flips;
+}
 
 /**
  * Untangle folds in a relax region before flattening it. Relax sets each vertex's height from its tangent-plane
@@ -788,7 +1367,7 @@ export function untangleRegionFolds(
 }
 
 /** Quadratic fitted over the footprint's current vertices, for the relax field; null when there are too few. */
-function relaxFitOf(m: MeshData, fp: Rig3DSurfaceFootprint): number[] | null {
+function relaxFitOf(m: MeshData, fp: Rig3DSurfaceFootprint, convex = false): number[] | null {
   const P = m.attrs.find((x) => x.name === 'position')!.data;
   const verts = footprintVerts(m, fp, UNTANGLE_CORE_R);
   if (verts.length < 12) return null;
@@ -803,7 +1382,7 @@ function relaxFitOf(m: MeshData, fp: Rig3DSurfaceFootprint): number[] | null {
     ws[k] = l.w;
     rs[k] = l.r;
   });
-  return fitRelaxSurface(us, vs, ws, rs);
+  return fitRelaxSurface(us, vs, ws, rs, convex);
 }
 
 /**
@@ -814,7 +1393,13 @@ function relaxFitOf(m: MeshData, fp: Rig3DSurfaceFootprint): number[] | null {
 export function regionRefineTest(
   spec: Rig3DSurfaceRegionSpec,
   fp: Rig3DSurfaceFootprint,
-  opts: { restSignals?: Rig3DPoseSignals; hints?: Rig3DRefineHint[]; relaxFit?: number[] | null } = {},
+  opts: {
+    restSignals?: Rig3DPoseSignals;
+    hints?: Rig3DRefineHint[];
+    relaxFit?: number[] | null;
+    /** Pointwise static deformers (see Rig3DDisplacementSampler); their displacement is one more sampled field. */
+    displacement?: Rig3DDisplacementSampler | null;
+  } = {},
 ): TriangleRefineTest | undefined {
   if (!isAdaptiveRegion(spec)) return undefined;
   const rest = opts.restSignals ?? REST_POSE_SIGNALS;
@@ -835,8 +1420,10 @@ export function regionRefineTest(
   const correctives = spec.correctives ?? [];
   const T = ADAPTIVE_REFINE_THRESHOLDS;
   const pv = new THREE.Vector3();
-  // Scalar fields at one model-space point: [height + relax (mm), tint weights..., corrective x, y, z...].
-  const fieldCount = 1 + tints.length + correctives.length * 3;
+  const displacement = opts.displacement ?? null;
+  // Scalar fields at one model-space point: [height + relax (mm), tint weights..., corrective x, y, z..., deform x, y, z].
+  const deformAt = 1 + tints.length + correctives.length * 3;
+  const fieldCount = deformAt + (displacement ? 3 : 0);
   const sample = (x: number, y: number, z: number, out: Float64Array, o: number) => {
     const l = toSurfaceLocal(fp, x, y, z);
     const fade = rimFade(l.r);
@@ -868,6 +1455,17 @@ export function regionRefineTest(
       out[j + 1] = ok ? d!.y * fade : 0;
       out[j + 2] = ok ? d!.z * fade : 0;
     });
+    if (displacement) {
+      try {
+        displacement(x, y, z, out, o + deformAt);
+      } catch {
+        out[o + deformAt] = out[o + deformAt + 1] = out[o + deformAt + 2] = 0;
+      }
+      for (let k = 0; k < 3; k++) {
+        const v = out[o + deformAt + k]! / MM;
+        out[o + deformAt + k] = Number.isFinite(v) ? v : 0;
+      }
+    }
   };
   const cache = new Map<number, Float64Array>();
   const at = (P: ArrayLike<number>, i: number) => {
@@ -903,6 +1501,17 @@ export function regionRefineTest(
         dz -= c[j + 2]! / n;
       }
       if (Math.hypot(dx, dy, dz) > T.correctiveMm) return true;
+    }
+    if (displacement) {
+      let dx = mid[deformAt]!;
+      let dy = mid[deformAt + 1]!;
+      let dz = mid[deformAt + 2]!;
+      for (const c of corners) {
+        dx -= c[deformAt]! / n;
+        dy -= c[deformAt + 1]! / n;
+        dz -= c[deformAt + 2]! / n;
+      }
+      if (Math.hypot(dx, dy, dz) > T.deformMm) return true;
     }
     return false;
   };
@@ -1011,7 +1620,7 @@ export function refineTorsoRegion(
   geo: THREE.BufferGeometry,
   spec: Rig3DSurfaceRegionSpec,
   levels: RegionRefineLevel | 4,
-  opts: { hints?: Rig3DRefineHint[] } = {},
+  opts: { hints?: Rig3DRefineHint[]; displacement?: Rig3DDisplacementSampler | null } = {},
 ): Rig3DRefineResult {
   if (!(spec.anchor instanceof THREE.Vector3)) throw new Error('refineTorsoRegion: pass a point anchor, or register the region on a rig');
   const before = geo.getAttribute('position').count;
@@ -1020,10 +1629,13 @@ export function refineTorsoRegion(
   const fp = footprintOf(surfaceFrame(spec.anchor, normal), spec);
   // Adaptive regions (T-2531) split only where height, pigment or correctives need it; the fields are re-sampled on
   // every level's new vertices.
-  const relaxFit = (spec.relax ?? 0) > 0 && isAdaptiveRegion(spec) ? relaxFitOf(m, fp) : null;
+  const relaxFit = (spec.relax ?? 0) > 0 && isAdaptiveRegion(spec) ? relaxFitOf(m, fp, !!spec.relaxConvex) : null;
+  const P0 = m.attrs.find((x) => x.name === 'position')!.data;
+  if (spec.retriangulate) flipRegionEdges(P0, m.index, m.canon, fp, opts.displacement ?? null);
   for (let l = 0; l < levels; l++) {
-    if (!refineOnce(m, fp, regionRefineTest(spec, fp, { relaxFit, hints: opts.hints }))) break;
+    if (!refineOnce(m, fp, regionRefineTest(spec, fp, { relaxFit, hints: opts.hints, displacement: opts.displacement }))) break;
   }
+  if (spec.retriangulate) flipRegionEdges(m.attrs.find((x) => x.name === 'position')!.data, m.index, m.canon, fp, opts.displacement ?? null);
   writeMeshData(geo, m);
   return { remap: identityRemap(before), regionVerts: footprintVerts(m, fp, (spec.relax ?? 0) > 0 ? UNTANGLE_CORE_R : 0) };
 }
@@ -1269,6 +1881,10 @@ export interface TorsoSurfaceRegionSystem {
   invalidate(soft?: boolean): void;
   /** Number of skin triangles (material 0) after the latest rebuild; stage triangles follow them. */
   readonly skinTriangleCount: number;
+  /** Vertices of a registered region's footprint after the latest rebuild, or null for an unknown id. */
+  regionVertices(id: string): Uint32Array | null;
+  /** Ids of the registered regions, in registration order. */
+  regionIds(): string[];
   dispose(): void;
 }
 
@@ -1291,6 +1907,8 @@ export interface TorsoSurfaceRegionOptions {
   now?: () => number;
   /** Where the dropped-corrective warning goes (once per distinct set). Default console.warn. */
   warn?: (message: string) => void;
+  /** Pointwise static deformers as a displacement sampler (read on every rebuild); adaptive regions refine on it. */
+  staticDisplacement?: () => Rig3DDisplacementSampler | null;
 }
 
 interface RegionEntry {
@@ -1590,6 +2208,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
    * not at all, so the two sides of the body always match. The focused region goes first.
    */
   const refineAll = (m: MeshData, entries: RegionEntry[], allowance: number): number => {
+    const displacement = opts.staticDisplacement?.() ?? null;
     const caps = entries.map((e) => {
       const boost = e.spec.id === focusId ? 1 : 0;
       const wanted = (e.spec.refineLevels ?? 1) + boost;
@@ -1600,8 +2219,9 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     const tests = entries.map((e) =>
       regionRefineTest(e.spec, e.fp, {
         restSignals,
+        displacement,
         hints: hintsFor(e),
-        relaxFit: (e.spec.relax ?? 0) > 0 && isAdaptiveRegion(e.spec) ? relaxFitOf(m, e.fp) : null,
+        relaxFit: (e.spec.relax ?? 0) > 0 && isAdaptiveRegion(e.spec) ? relaxFitOf(m, e.fp, !!e.spec.relaxConvex) : null,
       }),
     );
     const done = entries.map(() => false);
@@ -1643,7 +2263,9 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         for (const o of group) {
           // Plan again: an earlier region this level may have changed the mesh under this one.
           const plan = planRefine(m, entries[o.i]!.fp, tests[o.i]);
-          if (!plan) {
+          // The estimate was made before overlapping regions split this level (a small region inside a larger one):
+          // the budgets hold for what is actually added.
+          if (!plan || spent + plan.added > allowance || spentBy[o.i]! + plan.added > budgets[o.i]!) {
             done[o.i] = true;
             continue;
           }
@@ -1662,7 +2284,20 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     const reserved = reservedNow();
     const stageEstimate = lastStageTriangles;
     const m = cloneMeshData(pristine);
+    const flipAll = () => {
+      const displacement = opts.staticDisplacement?.() ?? null;
+      const P0 = m.attrs.find((x) => x.name === 'position')!.data;
+      for (const e of entries) {
+        if (!e.spec.retriangulate) continue;
+        // A region that relaxes untangles and reshapes its own footprint from the modelled triangles: leave them be.
+        const keepOut = entries.filter((o) => o !== e && (o.spec.relax ?? 0) > 0).map((o) => o.fp);
+        flipRegionEdges(P0, m.index, m.canon, e.fp, displacement, 8, keepOut);
+      }
+    };
+    // Better-shaped triangles first so refinement splits them, not slivers; then once more over what it made.
+    flipAll();
     refineAll(m, entries, Math.max(0, totalBudget - reserved - stageEstimate));
+    flipAll();
     const P = m.attrs.find((x) => x.name === 'position')!.data;
     const N = m.attrs.find((x) => x.name === 'normal')!.data;
     let count = m.count;
@@ -1713,12 +2348,19 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         ws[k] = e.local[k * 4 + 2]!;
         rs[k] = e.local[k * 4 + 3]!;
       }
-      const c = fitRelaxSurface(us, vs, ws, rs);
-      if (!c) continue;
+      const lowPass =
+        e.spec.relaxSurface === 'low-pass'
+          ? lowPassHeights(us, vs, ws, regionVertexAreas(m.index, e.verts, us, vs), e.spec.relaxScaleMm ?? RELAX_LOW_PASS_SCALE_MM)
+          : null;
+      const c = lowPass ? null : fitRelaxSurface(us, vs, ws, rs, !!e.spec.relaxConvex);
+      if (!c && !lowPass) continue;
+      const tps = c && e.spec.relaxSurface === 'thin-plate' ? thinPlateRelaxSurface(us, vs, ws, rs, c) : null;
       for (let k = 0; k < n; k++) {
-        const d = evalQuadratic(c, us[k]!, vs[k]!) - ws[k]!;
+        const d = (lowPass ? lowPass[k]! : tps ? tps(us[k]!, vs[k]!) : evalQuadratic(c!, us[k]!, vs[k]!)) - ws[k]!;
         const raw = Math.max(-RELAX_MAX_MM, Math.min(RELAX_MAX_MM, d));
-        const dMm = raw * relax * relaxDepthWeight(d) * relaxFade(e.local[k * 4 + 3]!);
+        // Low-pass changes only fine detail, so it can keep full strength out to the thin-plate band.
+        const fade = tps || lowPass ? relaxFadeThinPlate(e.local[k * 4 + 3]!) : relaxFade(e.local[k * 4 + 3]!);
+        const dMm = raw * relax * relaxDepthWeight(d, !!e.spec.relaxConvex) * fade;
         if (Math.abs(dMm) < 1e-5) continue;
         const i = e.verts[k]!;
         P[i * 3] = P[i * 3]! + nrmF.x * dMm * MM;
@@ -1762,6 +2404,23 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         P[i * 3 + 1] = P[i * 3 + 1]! + restN[i * 3 + 1]! * d;
         P[i * 3 + 2] = P[i * 3 + 2]! + restN[i * 3 + 2]! * d;
         moved[i] = 1;
+      }
+    }
+    for (const e of entries) for (const h of hintsFor(e)) if ((h.flattenMm ?? 0) > 0) flattenUnderHint(P, e, h, moved);
+    // A last untangle in relaxing regions (T-2546): heights and root smoothing can leave a thin strip of slivers turned
+    // over in the tangent plane, whose vertex normals then point into the body (an ink hull follows them out as a line).
+    for (const e of entries) {
+      if (!((e.spec.relax ?? 0) > 0) || e.verts.length < 12) continue;
+      const again = untangleRegionFolds(P, N, m.index, m.canon, e.fp, e.verts);
+      if (!again.moved.length) continue;
+      for (const i of again.moved) moved[i] = 1;
+      for (let k = 0; k < e.verts.length; k++) {
+        const i = e.verts[k]!;
+        const l = toSurfaceLocal(e.fp, P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
+        e.local[k * 4] = l.u;
+        e.local[k * 4 + 1] = l.v;
+        e.local[k * 4 + 2] = l.w;
+        e.local[k * 4 + 3] = l.r;
       }
     }
     let nrm = Float32Array.from(N);
@@ -2126,6 +2785,11 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     get skinTriangleCount() {
       return skinTriangleCount;
     },
+    regionVertices(id: string) {
+      const e = regions.get(id);
+      return e ? e.verts : null;
+    },
+    regionIds: () => [...regions.keys()],
     dispose() {
       regions.clear();
       listeners.clear();

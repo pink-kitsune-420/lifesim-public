@@ -35,8 +35,14 @@ export interface Rig3DSoftBodyCollider {
 export interface Rig3DSoftBodySpec {
   /** 'chestL' | 'gluteR' | 'belly' | add-on ids. Registering an existing id replaces that body. */
   id: string;
-  /** 'chest' | 'hips' | 'lThigh' ... */
+  /** 'chest' | 'hips' | 'lThigh' ... (with `parentBody`, the bone that body hangs from). */
   parentBone: string;
+  /**
+   * Chain under another registered body's spring bone (T-2546), e.g. a small fast body riding a larger slow one. The
+   * parent body must be registered first. The chained body moves with the parent's swing, and its painted weight comes
+   * out of the parent body's share. Unregistering or replacing the parent unregisters the chained body too.
+   */
+  parentBody?: string;
   /** Rest-pose centre of mass of the tissue (torso bind/model space, metres). */
   anchor: THREE.Vector3;
   /** Outward direction of the tissue; defaults to the horizontal direction from the parent bone to the anchor. */
@@ -68,6 +74,8 @@ export interface Rig3DSoftBodyStatus {
   id: string;
   region: Rig3DSoftRegionGroup;
   parentBone: string;
+  /** The body this one is chained under, if any. */
+  parentBody?: string;
   enabled: boolean;
   adultOnly: boolean;
   massKg: number;
@@ -85,7 +93,7 @@ export interface Rig3DSoftBodyHandle {
   /** The spring bone (child of the parent bone). Prefer `sampleLocal` to follow the skin exactly. */
   readonly bone: THREE.Bone;
   /** Change mass, stiffness, damping, limits or shape live. A new anchor/radius/normal repaints the weights. */
-  update(patch: Partial<Omit<Rig3DSoftBodySpec, 'id' | 'parentBone' | 'adultOnly'>>): void;
+  update(patch: Partial<Omit<Rig3DSoftBodySpec, 'id' | 'parentBone' | 'parentBody' | 'adultOnly'>>): void;
   /**
    * Where a rest point given in the parent bone's local frame is now, blended by the painted weight there, so a mesh
    * parented to the parent bone can follow the skin. Writes `outPos` (parent local) and, when given, `outQuat`.
@@ -468,6 +476,8 @@ interface BodyEntry {
   slotIndex: number;
   parent: THREE.Bone;
   parentIndex: number;
+  /** Set when chained under another body (`parentBody`). */
+  parentEntry: BodyEntry | null;
   frame: SoftBodyFrame;
   /** Spring bone rest position in the parent's local frame (pivot for rotational bodies). */
   restLocal: THREE.Vector3;
@@ -559,9 +569,12 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     e.slot.position.copy(e.restLocal);
     e.slot.quaternion.identity();
     e.slot.scale.set(1, 1, 1);
-    e.paintBoneIdx = (spec.paintBones ?? [spec.parentBone, (e.parent.parent as THREE.Bone | null)?.name ?? spec.parentBone])
-      .map((n) => (bonesByName[n] ? boneIndex(bonesByName[n]!) : -1))
-      .filter((i) => i >= 0);
+    // A chained body takes its weight out of the parent body's share only.
+    e.paintBoneIdx = e.parentEntry
+      ? [e.parentEntry.slotIndex]
+      : (spec.paintBones ?? [spec.parentBone, (e.parent.parent as THREE.Bone | null)?.name ?? spec.parentBone])
+          .map((n) => (bonesByName[n] ? boneIndex(bonesByName[n]!) : -1))
+          .filter((i) => i >= 0);
     // Collider overlap already present at rest is the baseline, not a push.
     e.colliderRestPen = (spec.colliders ?? []).map((c) => {
       const b = bonesByName[c.bone];
@@ -660,6 +673,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     id: e.spec.id,
     region: e.region,
     parentBone: e.spec.parentBone,
+    ...(e.parentEntry ? { parentBody: e.parentEntry.spec.id } : {}),
     enabled: e.enabled,
     adultOnly: !!e.spec.adultOnly,
     massKg: e.params.massKg,
@@ -701,12 +715,18 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
         (patch.rotational !== undefined && patch.rotational !== !!e.spec.rotational) ||
         (patch.weight !== undefined && patch.weight !== e.spec.weight) ||
         patch.paintBones !== undefined;
-      e.spec = { ...e.spec, ...patch, id: e.spec.id, parentBone: e.spec.parentBone, adultOnly: e.spec.adultOnly };
+      e.spec = { ...e.spec, ...patch, id: e.spec.id, parentBone: e.spec.parentBone, parentBody: e.spec.parentBody, adultOnly: e.spec.adultOnly };
       e.region = softRegionOf(e.spec);
       computeParams(e);
       if (reshape) {
         place(e);
         resetState(e);
+        // Chained bodies are placed in this body's bind frame, which just moved.
+        for (const c of bodies.values()) {
+          if (c.parentEntry !== e) continue;
+          place(c);
+          resetState(c);
+        }
         repaintAll();
       }
     },
@@ -750,12 +770,18 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
           : null;
       };
       const anchor = vec(spec?.anchor);
-      if (!spec?.id || !spec.parentBone || !anchor || !spec.radiusMm) return null;
+      if (!spec?.id || !(spec.parentBone || spec.parentBody) || !anchor || !spec.radiusMm) return null;
       if (spec.adultOnly && !allowAdult) return null;
-      const parent = bonesByName[spec.parentBone];
-      if (!parent) return null;
+      if (spec.parentBody === spec.id) return null;
+      let parentEntry = spec.parentBody ? (bodies.get(spec.parentBody) ?? null) : null;
+      if (spec.parentBody && !parentEntry) return null;
       const existing = bodies.get(spec.id);
       if (existing) system.unregister(spec.id);
+      // Replacing a body also drops what was chained under it, which may include the requested parent.
+      if (parentEntry && bodies.get(parentEntry.spec.id) !== parentEntry) parentEntry = null;
+      if (spec.parentBody && !parentEntry) return null;
+      const parent = parentEntry ? parentEntry.slot : bonesByName[spec.parentBone];
+      if (!parent) return null;
       const slot = freeSlots.shift();
       if (!slot) return null;
       const slotIndex = boneIndex(slot);
@@ -765,12 +791,18 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
         return null;
       }
       const e = {
-        spec: { ...spec, anchor, normal: vec(spec.normal) ?? undefined },
+        spec: {
+          ...spec,
+          parentBone: parentEntry ? parentEntry.spec.parentBone : spec.parentBone,
+          anchor,
+          normal: vec(spec.normal) ?? undefined,
+        },
         region: softRegionOf(spec),
         slot,
         slotIndex,
         parent,
         parentIndex,
+        parentEntry,
         parentRestQ: new THREE.Quaternion(),
         state: createSoftSpringState(),
         prevX: new THREE.Vector3(),
@@ -794,6 +826,8 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     unregister(id) {
       const e = bodies.get(id);
       if (!e) return false;
+      // Chained bodies first: their slots hang from this one.
+      for (const c of [...bodies.values()]) if (c.parentEntry === e) system.unregister(c.spec.id);
       bodies.delete(id);
       e.slot.removeFromParent();
       e.slot.position.set(0, 0, 0);

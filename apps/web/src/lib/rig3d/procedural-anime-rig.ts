@@ -21,7 +21,14 @@ import { createBodyAnimationController, type BodyFrameResult } from './body-anim
 import { buildUniversalSkinTextures, repaintUniversalSkinTextures } from './face-texture-painter';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
 import { createLipPose } from './lip-pose';
-import { rig3DAnimationHooksOf, rig3DAttachmentHooksOf, type Rig3DAnatomicalAnchors, type Rig3DAttachmentInstance } from './mod-hooks';
+import { inspectMeshQuality } from './mesh-quality';
+import {
+  rig3DAnimationHooksOf,
+  rig3DAttachmentHooksOf,
+  type Rig3DAnatomicalAnchors,
+  type Rig3DAttachmentInstance,
+  type Rig3DTorsoDeformerOptions,
+} from './mod-hooks';
 import { createOralAnatomyRig, type OralAnimationInput, type OralFrameResult } from './oral-anatomy';
 import {
   createOrificeRegistry,
@@ -40,6 +47,7 @@ import {
   glutealCleftRegionSpec,
   REST_POSE_SIGNALS,
   rimFade,
+  type Rig3DDisplacementSampler,
   type Rig3DPoseSignals,
   type Rig3DSurfaceAnchorName,
   type Rig3DSurfaceRegionHandle,
@@ -260,6 +268,73 @@ function ringProminence(cand: ArrayLike<number>, i: number, rMin: number, rMax: 
 }
 
 /**
+ * Height of candidate `i` above a quadratic fitted through its rMin–rMax ring (x, y, z triples; z is height). Unlike
+ * the plane of `ringProminence`, the quadratic takes up the curvature of the mound the point sits on, so a small modelled
+ * knob on a rounded mound still stands out, and the summit of a smooth dome scores about zero. A breast folds back
+ * over the skin under it in x/y, so ring points far in front of or behind the point (more than 0.6 × rMax + 4 mm in z)
+ * are left out: that is other skin, not the ring.
+ */
+export function ringBump(cand: ArrayLike<number>, i: number, rMin: number, rMax: number): number | null {
+  const n = cand.length / 3;
+  const x = cand[i * 3]!;
+  const y = cand[i * 3 + 1]!;
+  const z = cand[i * 3 + 2]!;
+  const A = new Float64Array(36);
+  const b = new Float64Array(6);
+  const q = new Float64Array(6);
+  let count = 0;
+  let quadrants = 0;
+  for (let j = 0; j < n; j++) {
+    const dx = cand[j * 3]! - x;
+    const dy = cand[j * 3 + 1]! - y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < rMin * rMin || d2 > rMax * rMax) continue;
+    if (Math.abs(cand[j * 3 + 2]! - z) > 0.6 * rMax + 0.004) continue;
+    // Scaled to the ring so the normal equations stay well conditioned.
+    const u = dx / rMax;
+    const v = dy / rMax;
+    q[0] = 1;
+    q[1] = u;
+    q[2] = v;
+    q[3] = u * u;
+    q[4] = u * v;
+    q[5] = v * v;
+    const dz = cand[j * 3 + 2]! - z;
+    for (let r = 0; r < 6; r++) {
+      b[r] += q[r]! * dz;
+      for (let c = 0; c < 6; c++) A[r * 6 + c] += q[r]! * q[c]!;
+    }
+    count++;
+    quadrants |= 1 << ((dx >= 0 ? 1 : 0) + (dy >= 0 ? 2 : 0));
+  }
+  if (count < 12 || quadrants !== 15) return null;
+  // Gaussian elimination with partial pivoting.
+  for (let c = 0; c < 6; c++) {
+    let piv = c;
+    for (let r = c + 1; r < 6; r++) if (Math.abs(A[r * 6 + c]!) > Math.abs(A[piv * 6 + c]!)) piv = r;
+    if (Math.abs(A[piv * 6 + c]!) < 1e-12) return null;
+    if (piv !== c) {
+      for (let k = 0; k < 6; k++) [A[c * 6 + k], A[piv * 6 + k]] = [A[piv * 6 + k]!, A[c * 6 + k]!];
+      [b[c], b[piv]] = [b[piv]!, b[c]!];
+    }
+    for (let r = c + 1; r < 6; r++) {
+      const f = A[r * 6 + c]! / A[c * 6 + c]!;
+      if (!f) continue;
+      for (let k = c; k < 6; k++) A[r * 6 + k] -= f * A[c * 6 + k]!;
+      b[r] -= f * b[c]!;
+    }
+  }
+  const sol = new Float64Array(6);
+  for (let r = 5; r >= 0; r--) {
+    let acc = b[r]!;
+    for (let k = r + 1; k < 6; k++) acc -= A[r * 6 + k]! * sol[k]!;
+    sol[r] = acc / A[r * 6 + r]!;
+  }
+  // The fitted surface's height at the point, relative to it.
+  return -sol[0]!;
+}
+
+/**
  * Move `out` to the summit of the chest mound among candidate points (x, y, z triples, bind space): the point that
  * stands furthest in front of the skin 8–20 mm around it, preferring points near the front. Keeps `out` (the most
  * forward point) when nothing stands out by 0.5 mm.
@@ -309,15 +384,17 @@ export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vec
     if (next === at) break;
     at = next;
   }
-  // Last, the body's own modelled detail: a small knob (standing 2 mm or more above a 5–12 mm ring) within 18 mm of the
-  // summit. A flat chest's broad summit can sit 10 mm medial of it, leaving the knob and its fold beside whatever an add-on centres on the anchor.
+  // Last, the body's own modelled detail: a small knob within 26 mm of the summit. A flat chest's broad summit can sit
+  // 10 mm medial of it, and on a rounded mound the climb ends 12–15 mm from it, leaving the knob and its fold beside
+  // whatever an add-on centres on the anchor (and set the two sides 3–4 cm too far apart). Measured against a quadratic through the 5–13 mm ring (`ringBump`), the
+  // knob stands 1 mm or more proud however curved the mound under it is (T-2546).
   let lumpAt = -1;
-  let lumpProm = 0.002;
+  let lumpProm = 0.001;
   const ax = cand[at * 3]!;
   const ay = cand[at * 3 + 1]!;
   for (let i = 0; i < n; i++) {
-    if (Math.hypot(cand[i * 3]! - ax, cand[i * 3 + 1]! - ay) > 0.018) continue;
-    const prom = ringProminence(cand, i, 0.005, 0.012);
+    if (Math.hypot(cand[i * 3]! - ax, cand[i * 3 + 1]! - ay) > 0.026) continue;
+    const prom = ringBump(cand, i, 0.005, 0.013);
     if (prom !== null && prom > lumpProm) {
       lumpProm = prom;
       lumpAt = i;
@@ -568,14 +645,73 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     skinContacts?.staticChanged();
     skinAppendages?.resnapAll();
   };
-  const deformTorsoVertices = (id: string, fn: (pos: Float32Array, basePos: Float32Array, count: number) => void) => {
+  // Deformers declared pointwise (pure per-point functions of the rest position) can be sampled anywhere, so adaptive
+  // surface regions refine where they bend the skin (T-2546).
+  const pointwiseDeformers = new Set<string>();
+  const deformTorsoVertices = (
+    id: string,
+    fn: (pos: Float32Array, basePos: Float32Array, count: number) => void,
+    options?: Rig3DTorsoDeformerOptions,
+  ) => {
+    const wasPointwise = pointwiseDeformers.has(id);
     torsoDeformers.set(id, fn);
+    if (options?.pointwise) pointwiseDeformers.add(id);
+    else pointwiseDeformers.delete(id);
     applyTorsoDeformers();
+    // The refinement depends on the deformed shape: re-plan it (throttled like other soft changes).
+    if (options?.pointwise || wasPointwise) surfaceRegions?.invalidate(true);
   };
   const removeTorsoDeformation = (id: string) => {
+    const wasPointwise = pointwiseDeformers.delete(id);
     if (torsoDeformers.delete(id)) applyTorsoDeformers();
+    if (wasPointwise) surfaceRegions?.invalidate(true);
   };
-  const torsoOutline = outlineWeight >= 0.7 ? attachSkinnedOutline('torso_skin', torsoGeo) : null;
+  const samplePos = new Float32Array(3);
+  const sampleBase = new Float32Array(3);
+  const staticDisplacement = (): Rig3DDisplacementSampler | null => {
+    if (!pointwiseDeformers.size) return null;
+    const fns = [...torsoDeformers].filter(([id]) => pointwiseDeformers.has(id)).map(([, fn]) => fn);
+    return (x, y, z, out, o) => {
+      samplePos[0] = sampleBase[0] = x;
+      samplePos[1] = sampleBase[1] = y;
+      samplePos[2] = sampleBase[2] = z;
+      for (const fn of fns) fn(samplePos, sampleBase, 1);
+      out[o] = samplePos[0]! - x;
+      out[o + 1] = samplePos[1]! - y;
+      out[o + 2] = samplePos[2]! - z;
+    };
+  };
+  // Masked (T-2546): the ink thins out around skin appendage roots, where the hull would otherwise poke through the
+  // small dip any root leaves in the skin as a fleck, and where the appendage itself carries the line.
+  const torsoOutline = outlineWeight >= 0.7 ? attachSkinnedOutline('torso_skin', torsoGeo, true) : null;
+  const updateTorsoOutlineMask = () => {
+    if (!torsoOutline) return;
+    const count = torsoGeo.getAttribute('position').count;
+    const existing = torsoGeo.getAttribute('aOutlineMask') as THREE.BufferAttribute | undefined;
+    const attr = existing && existing.count === count ? existing : new THREE.BufferAttribute(new Float32Array(count), 1);
+    const mask = attr.array as Float32Array;
+    mask.fill(1);
+    // Roots sit on the rest shape (before deformers), like the refine hints they come from; radius = root + 3 mm.
+    const base = torsoBasePos.length === count * 3 ? torsoBasePos : (torsoGeo.getAttribute('position').array as Float32Array);
+    for (const h of skinAppendages?.refineHints() ?? []) {
+      const r = Math.max(0, h.radiusMm - 3) * 0.001;
+      if (r <= 0) continue;
+      // Scaled with the root, with a floor for small roots (the dip around a root does not shrink with it).
+      const inner = Math.max(1.3 * r, r + 0.005);
+      const outer = Math.max(2.4 * r, r + 0.014);
+      for (let i = 0; i < count; i++) {
+        const dx = base[i * 3]! - h.point.x;
+        if (dx > outer || dx < -outer) continue;
+        const d = Math.hypot(dx, base[i * 3 + 1]! - h.point.y, base[i * 3 + 2]! - h.point.z);
+        if (d >= outer) continue;
+        const t = Math.max(0, (d - inner) / (outer - inner));
+        mask[i] = Math.min(mask[i]!, t * t * (3 - 2 * t));
+      }
+    }
+    if (attr !== existing) torsoGeo.setAttribute('aOutlineMask', attr);
+    else attr.needsUpdate = true;
+  };
+  updateTorsoOutlineMask();
 
   const lashGeo = trackGeo(new THREE.BufferGeometry());
   lashGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ev.lashPos), 3));
@@ -1099,6 +1235,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     // Every visible appendage vertex copies every torso morph target (positions only).
     extraMorphVertices: () => skinAppendages?.cost().vertices ?? 0,
     channels: surfaceChannels,
+    staticDisplacement,
   });
   const onTorsoRebuilt = () => {
     if (!surfaceRegions) return;
@@ -1122,6 +1259,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     softTissue?.repaint(torsoGeo);
     // Appendages weld to the new topology and its fresh weights.
     skinAppendages?.rebindAll();
+    updateTorsoOutlineMask();
     regionHeights.clear();
     skinContacts?.rebuild();
   };
@@ -1576,7 +1714,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         registerPort,
         registerObjectProfile,
         registerSoftBody,
-        registerSkinAppendage: (spec) => skinAppendages?.register(spec) ?? null,
+        registerSkinAppendage: (spec) => {
+          const handle = skinAppendages?.register(spec) ?? null;
+          if (!handle) return null;
+          updateTorsoOutlineMask();
+          // The ink comes back where a removed appendage was.
+          const dispose = handle.dispose.bind(handle);
+          handle.dispose = () => {
+            dispose();
+            updateTorsoOutlineMask();
+          };
+          return handle;
+        },
         setDetailChannel: (id, value) => surfaceChannels.setDetail(id, value),
         setTintChannel: (id, colorHex, strength) => surfaceChannels.setTint(id, colorHex, strength),
         getSkinContacts: () => skinContacts?.list() ?? [],
@@ -2535,6 +2684,27 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     getPortFingers: () => fingerEffectors.status(),
     getObjectProfiles: () => rig3DObjectProfilesOf({ includeAdult: allowAdultContent }),
     getSoftBodies: () => softTissue?.list() ?? [],
+    inspectMeshQuality: (regionId?: string) => {
+      if (!torsoGeo.getAttribute('position')) return null;
+      const vertices = regionId ? (surfaceRegions?.regionVertices(regionId) ?? null) : null;
+      if (regionId && !vertices) return null;
+      // Skin only: stage triangles (port canals) follow the skin triangles and are drawn inside the body.
+      const skin = surfaceRegions?.skinTriangleCount ?? (torsoGeo.index ? torsoGeo.index.count / 3 : 0);
+      const triangleRange = { start: 0, count: skin };
+      // Skin under an appendage's root is hidden by it: counted apart, not as a fault (hint radius = root + 3 mm). The
+      // roots are placed on the rest shape, before the torso deformers.
+      const covered = (skinAppendages?.refineHints() ?? []).map((h) => ({ point: h.point, radiusMm: Math.max(0, h.radiusMm - 3) }));
+      const coverPositions = torsoBasePos.length === (torsoGeo.getAttribute('position')?.count ?? 0) * 3 ? torsoBasePos : undefined;
+      const report = inspectMeshQuality(torsoGeo, { vertices, triangleRange, covered, coverPositions });
+      if (!regionId && surfaceRegions) {
+        report.regions = {};
+        for (const id of surfaceRegions.regionIds()) {
+          const verts = surfaceRegions.regionVertices(id);
+          if (verts?.length) report.regions[id] = inspectMeshQuality(torsoGeo, { vertices: verts, triangleRange, covered, coverPositions });
+        }
+      }
+      return report;
+    },
     setSoftTissueSettings: (patch) => softTissue?.setSettings(patch),
     getSoftTissueSettings: () =>
       softTissue?.getSettings() ?? {

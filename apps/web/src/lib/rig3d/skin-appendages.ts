@@ -47,6 +47,11 @@ export interface Rig3DSkinAppendageSpec {
   snap?: boolean;
   /** Give the root rows the skin's normal (default true). Turn off for closed shapes whose root is not a flat ring. */
   skinNormals?: boolean;
+  /**
+   * Smooth the region's skin under the root (T-2546): a small pit or knob there can only show as a fold or an ink
+   * fleck at the seam. Default false; leave it off where the skin under the root is shaped on purpose.
+   */
+  smoothUnderRoot?: boolean;
 }
 
 export type Rig3DSkinAppendageStatus = 'ready' | 'failed' | 'disposed';
@@ -102,7 +107,8 @@ export interface SkinAppendageSystem {
   /** What the shown appendages cost (T-2531): hidden, failed and disposed ones cost nothing. */
   cost(): { meshes: number; triangles: number; vertices: number; morphVertices: number };
   /** Root centres (torso bind space) with a radius covering the root, so adaptive regions stay dense there. */
-  refineHints(): Array<{ point: THREE.Vector3; radiusMm: number }>;
+  /** Dense skin around each visible root; the skin right under the root is flattened (it is covered there). */
+  refineHints(): Array<{ point: THREE.Vector3; radiusMm: number; flattenMm?: number }>;
   dispose(): void;
 }
 
@@ -745,7 +751,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       return out;
     },
     refineHints() {
-      const out: Array<{ point: THREE.Vector3; radiusMm: number }> = [];
+      const out: Array<{ point: THREE.Vector3; radiusMm: number; flattenMm?: number }> = [];
       for (const e of entries.values()) {
         if (e.status !== 'ready' || !e.mesh.visible || !e.row0.length || e.source.length < 3) continue;
         const c = new THREE.Vector3();
@@ -753,7 +759,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         c.divideScalar(e.row0.length);
         let r = 0;
         for (const v of e.row0) r = Math.max(r, c.distanceTo(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!)));
-        out.push({ point: c, radiusMm: r / MM + 3 });
+        out.push({ point: c, radiusMm: r / MM + 3, ...(e.spec.smoothUnderRoot ? { flattenMm: r / MM } : {}) });
       }
       return out;
     },

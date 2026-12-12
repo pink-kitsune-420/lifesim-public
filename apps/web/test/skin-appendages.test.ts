@@ -395,6 +395,34 @@ describe('skin-welded appendages (T-2525)', () => {
     });
   });
 
+  it('fades the torso ink out around an appendage root, keeps it elsewhere, and brings it back on removal (T-2546)', () => {
+    withAppendage({ artStyle: 'soft-anime-cel' }, (_ctx, rig, h) => {
+      const torso = torsoOf(rig);
+      const outline = rig.root.getObjectByName('torso_skin_outline') as THREE.SkinnedMesh;
+      expect((outline.material as THREE.ShaderMaterial).vertexShader).toContain('aOutlineMask');
+      const mask = torso.geometry.getAttribute('aOutlineMask') as THREE.BufferAttribute;
+      expect(mask.count).toBe(torso.geometry.getAttribute('position').count);
+      // Root centre: the mean of the tube's root row (row 6), in the torso's bind space.
+      const pos = h!.mesh!.geometry.getAttribute('position');
+      const root = new THREE.Vector3();
+      for (let j = 0; j <= 16; j++) root.add(new THREE.Vector3().fromBufferAttribute(pos, 6 * 17 + j));
+      root.divideScalar(17);
+      const tp = torso.geometry.getAttribute('position');
+      let nearMin = 1;
+      let farMin = 1;
+      for (let i = 0; i < tp.count; i++) {
+        const d = root.distanceTo(new THREE.Vector3().fromBufferAttribute(tp, i));
+        if (d < 0.003) nearMin = Math.min(nearMin, mask.getX(i));
+        if (d > 0.03) farMin = Math.min(farMin, mask.getX(i));
+      }
+      expect(nearMin).toBe(0);
+      expect(farMin).toBe(1);
+      h!.dispose();
+      const after = torso.geometry.getAttribute('aOutlineMask') as THREE.BufferAttribute;
+      expect(Math.min(...Array.from(after.array as Float32Array))).toBe(1);
+    });
+  });
+
   it('gives attachments a torso skin material with the same texture pack and shared flush', () => {
     withAppendage({}, (ctx, rig) => {
       const mat = ctx.createTorsoSkinMaterial!();
@@ -463,6 +491,38 @@ describe('chest anchors (T-2525)', () => {
     const out = new THREE.Vector3();
     chestApex(cand, bestZ, out);
     expect(Math.hypot(out.x - 0.075, out.y - 1.04) * 1000).toBeLessThan(2);
+  });
+
+  it("finds the body's own knob on a rounded breast, 15 mm from the mound's summit (T-2546)", () => {
+    // A developed breast: a 40 mm dome (σ 30 mm) whose summit sits lateral, with the body's own knob (2.5 mm, σ 2.5 mm)
+    // 15 mm medial and 7 mm above it. The dome's curvature hides the knob from a plane fit through its ring, and the
+    // lower pole folds back: skin 35 mm behind the front shares the same x/y.
+    const cand: number[] = [];
+    const sx = 0.115;
+    const sy = 1.15;
+    for (let x = 0.046; x < 0.145; x += 0.0025)
+      for (let y = 1.06; y < 1.2; y += 0.0025) {
+        const dome = 0.04 * Math.exp(-((x - sx) ** 2 + (y - sy) ** 2) / (2 * 0.03 ** 2));
+        const knob = 0.0025 * Math.exp(-((x - (sx - 0.015)) ** 2 + (y - (sy + 0.007)) ** 2) / (2 * 0.0025 ** 2));
+        cand.push(x, y, 0.13 + dome + knob);
+        if (y < sy - 0.02) cand.push(x, y, 0.13 + dome * 0.15);
+      }
+    let bestZ = -Infinity;
+    for (let i = 2; i < cand.length; i += 3) bestZ = Math.max(bestZ, cand[i]!);
+    const out = new THREE.Vector3();
+    chestApex(cand, bestZ, out);
+    expect(Math.hypot(out.x - (sx - 0.015), out.y - (sy + 0.007)) * 1000).toBeLessThan(3);
+  });
+
+  it('stays on the summit of a smooth rounded breast with no knob (T-2546)', () => {
+    const cand: number[] = [];
+    for (let x = 0.046; x < 0.145; x += 0.0025)
+      for (let y = 1.06; y < 1.2; y += 0.0025) cand.push(x, y, 0.13 + 0.04 * Math.exp(-((x - 0.115) ** 2 + (y - 1.15) ** 2) / (2 * 0.03 ** 2)));
+    let bestZ = -Infinity;
+    for (let i = 2; i < cand.length; i += 3) bestZ = Math.max(bestZ, cand[i]!);
+    const out = new THREE.Vector3();
+    chestApex(cand, bestZ, out);
+    expect(Math.hypot(out.x - 0.115, out.y - 1.15) * 1000).toBeLessThan(6);
   });
 
   it('keeps the most forward point when the chest has no mound', () => {

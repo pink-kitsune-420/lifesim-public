@@ -255,6 +255,99 @@ describe('soft-tissue solver', () => {
     for (let i = 0; i < n; i++) expect(W[i * 4]).toBe(1);
   });
 
+  it('chains a body under another (parentBody): rides its swing, takes weight from its share, and goes with it', () => {
+    const r = miniRig();
+    const s = system(r);
+    const geo = new THREE.PlaneGeometry(0.4, 0.4, 60, 60);
+    geo.translate(0.08, 1.27, 0.13);
+    const n = geo.getAttribute('position').count;
+    geo.setAttribute(
+      'skinIndex',
+      new THREE.Uint8BufferAttribute(
+        new Uint8Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)),
+        4,
+      ),
+    );
+    geo.setAttribute(
+      'skinWeight',
+      new THREE.BufferAttribute(
+        new Float32Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)),
+        4,
+      ),
+    );
+    s.addPaintTarget(geo);
+    const tip = (over: Partial<Rig3DSoftBodySpec> = {}): Rig3DSoftBodySpec => ({
+      id: 'tipL',
+      parentBone: '',
+      parentBody: 'chestL',
+      anchor: new THREE.Vector3(0.08, 1.27, 0.13),
+      normal: new THREE.Vector3(0, 0, 1),
+      radiusMm: { u: 16, v: 16, depth: 14 },
+      massKg: 0.02,
+      stiffness: 30,
+      damping: 0.35,
+      maxOffsetMm: 4,
+      ...over,
+    });
+    // The parent must exist first.
+    expect(s.register(tip())).toBeNull();
+    s.register(chestBody());
+    const h = s.register(tip())!;
+    expect(h).not.toBeNull();
+    const st = s.list().find((b) => b.id === 'tipL')!;
+    expect(st.parentBody).toBe('chestL');
+    expect(st.parentBone).toBe('chest');
+    const parentSlot = s.list().find((b) => b.id === 'chestL')!.boneIndex;
+    expect(h.bone.parent).toBe(r.skeleton.bones[parentSlot]);
+
+    // At rest the chained bone is at its bind pose: skin is unchanged.
+    rest(r, s, 60, 0.5);
+    const skinM = new THREE.Matrix4().multiplyMatrices(h.bone.matrixWorld, r.skeleton.boneInverses[st.boneIndex]!);
+    expect(skinM.equals(new THREE.Matrix4()) || skinM.elements.every((v, i) => Math.abs(v - new THREE.Matrix4().elements[i]!) < 1e-6)).toBe(true);
+
+    // Weight: sums to 1, the chained bone only inside its own small ellipsoid, the parent keeps the rest of its share.
+    const I = geo.getAttribute('skinIndex').array as Uint8Array;
+    const W = geo.getAttribute('skinWeight').array as Float32Array;
+    const P = geo.getAttribute('position').array as Float32Array;
+    let onTip = 0;
+    let parentAround = 0;
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      let wt = 0;
+      let wp = 0;
+      for (let k = 0; k < 4; k++) {
+        sum += W[i * 4 + k]!;
+        if (I[i * 4 + k] === st.boneIndex) wt += W[i * 4 + k]!;
+        if (I[i * 4 + k] === parentSlot) wp += W[i * 4 + k]!;
+      }
+      expect(sum).toBeCloseTo(1, 5);
+      const d = Math.hypot(P[i * 3]! - 0.08, P[i * 3 + 1]! - 1.27);
+      if (d > 0.017) expect(wt).toBe(0);
+      if (wt > 0) onTip++;
+      if (d > 0.02 && d < 0.04 && wp > 0) parentAround++;
+    }
+    expect(onTip).toBeGreaterThan(4);
+    expect(parentAround).toBeGreaterThan(4);
+
+    // It is driven by the parent's swing and settles on its own.
+    const peak = bob(r, s, 'tipL', 60, 0.9);
+    expect(peak).toBeGreaterThan(0.2);
+    expect(peak).toBeLessThanOrEqual(4 + 1e-6);
+    r.hips.position.y = 1;
+    rest(r, s, 60, 6);
+    expect(offsetMm(s, 'tipL')).toBeLessThan(0.05);
+
+    // Replacing or removing the parent removes the chained body with it.
+    s.register(chestBody({ massKg: 0.5 }));
+    expect(s.list().map((b) => b.id)).toEqual(['chestL']);
+    s.register(tip());
+    expect(s.unregister('chestL')).toBe(true);
+    expect(s.list()).toEqual([]);
+    expect(s.get('tipL')).toBeUndefined();
+    s.dispose();
+    for (let i = 0; i < n; i++) expect(W[i * 4]).toBe(1);
+  });
+
   it('turns jiggle off for reduced motion, the secondary-motion toggle and 0 % jiggle; 150 % moves more', () => {
     const r = miniRig();
     const s = system(r, { followGlobalPreference: true });

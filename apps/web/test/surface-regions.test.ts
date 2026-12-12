@@ -19,6 +19,7 @@ import {
   getActiveAnatomyDetail,
   isAnatomyDetailSetting,
   refineTorsoRegion,
+  MIN_REFINE_EDGE_MM,
   registerRig3DAttachmentHook,
   reportAnatomyFrameTime,
   resetAnatomyDetailForTests,
@@ -27,6 +28,9 @@ import {
   subscribeAnatomyDetail,
   surfaceFrame,
   fitQuadraticSurface,
+  straightenInwardCurvature,
+  fitThinPlate,
+  lowPassHeights,
   unregisterRig3DAttachmentHook,
   type Rig3DAttachmentContext,
   type Rig3DSurfaceRegionSpec,
@@ -793,5 +797,491 @@ describe('relax keeps the skin curvature around a removed feature (T-2531)', () 
 
   it('when the feature is off the centre, halfway to the rim', () => {
     expect(residualMm(() => 0, 15)).toBeLessThan(0.6);
+  });
+});
+
+describe('relaxConvex keeps a relaxed feature from sinking into a dish (T-2546)', () => {
+  // A 140 mm sheet bulging outward across u, with a modelled knob at the centre and a hollow 14 mm above it (like a
+  // crease under a muscle edge). The relax fit bends through the hollow; relaxConvex straightens that out.
+  const run = (relaxConvex: boolean, hollowMm = 6) => {
+    const geo = new THREE.PlaneGeometry(0.14, 0.14, 28, 28);
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const shape = (x: number, y: number) =>
+      -(x * x) / 150 + 3 * Math.exp(-(x * x + y * y) / 30) - hollowMm * Math.exp(-(x * x) / 2000 - ((y - 14) * (y - 14)) / 40);
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, shape(pos.getX(i) * 1000, pos.getY(i) * 1000) / 1000);
+    geo.computeVertexNormals();
+    const regions = createTorsoSurfaceRegions({
+      geometry: geo,
+      resolveAnchor: () => null,
+      maxSubdivision: 3,
+      triangleBudget: 1e5,
+      totalTriangleBudget: 1e5,
+    });
+    try {
+      regions.register({
+        id: 'test.relax.convex',
+        anchor: new THREE.Vector3(0, 0, shape(0, 0) / 1000),
+        normal: new THREE.Vector3(0, 0, 1),
+        radiusMm: { u: 42, v: 42, depth: 22 },
+        refineLevels: 0,
+        relax: 1,
+        relaxConvex,
+      });
+      regions.flush();
+      const p = geo.getAttribute('position');
+      // Heights along u = 0 by v (mm).
+      const col = new Map<number, number>();
+      for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 1e-6) col.set(Math.round(p.getY(i) * 1000), p.getZ(i) * 1000);
+      return col;
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  };
+
+  it('straightens the inward curve and keeps the outward one', () => {
+    const plain = run(false);
+    const convex = run(true);
+    // Sag of the centre below the straight line between v = ±30 mm.
+    const sag = (c: Map<number, number>) => (c.get(-30)! + c.get(30)!) / 2 - c.get(0)!;
+    expect(sag(plain)).toBeGreaterThan(1);
+    expect(sag(convex)).toBeLessThan(0.3);
+    // The knob still goes.
+    expect(convex.get(0)!).toBeLessThan(1.5);
+  });
+
+  it('lifts a deep hollow beside the feature all the way, leaving no step', () => {
+    // 10 mm deep: past the default lift limit, so it used to be lifted only part of the way.
+    const col = run(true, 10);
+    const ys = [...col.keys()].filter((y) => Math.abs(y) <= 30).sort((a, b) => a - b);
+    let worst = 0;
+    for (let k = 1; k + 1 < ys.length; k++) worst = Math.max(worst, Math.abs(col.get(ys[k - 1]!)! - 2 * col.get(ys[k]!)! + col.get(ys[k + 1]!)!));
+    // Second difference over 5 mm steps: a smooth surface bends by well under 1 mm; a step shows as several.
+    expect(worst).toBeLessThan(0.8);
+  });
+
+  it('only clamps inward curvature in a fitted quadratic', () => {
+    // w = 0.01·u² − 0.02·v² + 1: inward across u, outward along v.
+    const us: number[] = [];
+    const vs: number[] = [];
+    const ws: number[] = [];
+    for (let u = -20; u <= 20; u += 4) for (let v = -20; v <= 20; v += 4) (us.push(u), vs.push(v), ws.push(0.01 * u * u - 0.02 * v * v + 1));
+    const c = straightenInwardCurvature([1, 0, 0, 0.01, 0, -0.02], us, vs, ws);
+    expect(c[3]).toBeCloseTo(0, 9);
+    expect(c[4]).toBeCloseTo(0, 9);
+    expect(c[5]).toBeCloseTo(-0.02, 9);
+    const dome = [0.5, 0.1, 0, -0.01, 0.002, -0.02];
+    expect(straightenInwardCurvature(dome, us, vs, ws)).toBe(dome);
+  });
+});
+
+describe("relaxSurface: 'thin-plate' continues the body's own changing curvature (T-2546)", () => {
+  // A 140 mm sheet whose curvature grows toward the sides (like a torso curving round), with a 3 mm knob at the centre
+  // and a broad shallow hollow running across it 32 mm above the centre (like the edge of a muscle), which crosses the rim.
+  const truth = (x: number, y: number) => -(x * x) / 400 - (x * x * x * x) / 600000 - (y * y) / 900 - 2 * Math.exp(-((y - 32) ** 2) / 120);
+  const rimBend = (relaxSurface: 'quadratic' | 'thin-plate') => {
+    const geo = new THREE.PlaneGeometry(0.14, 0.14, 35, 35);
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) * 1000;
+      const y = pos.getY(i) * 1000;
+      pos.setZ(i, (truth(x, y) + 3 * Math.exp(-(x * x + y * y) / 30)) / 1000);
+    }
+    geo.computeVertexNormals();
+    const regions = createTorsoSurfaceRegions({
+      geometry: geo,
+      resolveAnchor: () => null,
+      maxSubdivision: 3,
+      triangleBudget: 1e5,
+      totalTriangleBudget: 1e5,
+    });
+    try {
+      regions.register({
+        id: 'test.relax.tps',
+        anchor: new THREE.Vector3(0, 0, truth(0, 0) / 1000),
+        normal: new THREE.Vector3(0, 0, 1),
+        radiusMm: { u: 42, v: 42, depth: 22 },
+        refineLevels: 0,
+        relax: 1,
+        relaxSurface,
+      });
+      regions.flush();
+      const p = geo.getAttribute('position');
+      // Height error against the true surface on the 4 mm grid, by (x, y) in mm.
+      const err = new Map<string, number>();
+      for (let i = 0; i < p.count; i++) {
+        const x = Math.round(p.getX(i) * 1000);
+        const y = Math.round(p.getY(i) * 1000);
+        err.set(`${x},${y}`, p.getZ(i) * 1000 - truth(x, y));
+      }
+      // A ring shows as a bend in the error along a line out from the centre: its second difference, 26–50 mm out.
+      let bend = 0;
+      for (const [x, y] of err.keys().map((k) => k.split(',').map(Number) as [number, number])) {
+        const r = Math.hypot(x, y);
+        if (r < 26 || r > 50) continue;
+        for (const [dx, dy] of [
+          [4, 0],
+          [0, 4],
+        ] as const) {
+          if (Math.abs(dx ? x : y) < 20) continue;
+          const a0 = err.get(`${x - dx},${y - dy}`);
+          const a2 = err.get(`${x + dx},${y + dy}`);
+          if (a0 === undefined || a2 === undefined) continue;
+          bend = Math.max(bend, Math.abs(a0 - 2 * err.get(`${x},${y}`)! + a2));
+        }
+      }
+      return bend;
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  };
+
+  it('blends into the surrounding skin at the rim without the bend a single quadratic leaves', () => {
+    const quad = rimBend('quadratic');
+    const tps = rimBend('thin-plate');
+    // The quadratic ends the hollow abruptly at the rim (a ring); the thin-plate fill carries it in smoothly.
+    expect(quad).toBeGreaterThan(0.3);
+    expect(tps).toBeLessThan(0.6 * quad);
+  });
+
+  it('fits a thin-plate spline that reproduces a plane and passes near its samples', () => {
+    const us: number[] = [];
+    const vs: number[] = [];
+    const ws: number[] = [];
+    for (let a = 0; a < 24; a++) {
+      const t = (a / 24) * Math.PI * 2;
+      us.push(40 * Math.cos(t));
+      vs.push(40 * Math.sin(t));
+      ws.push(1 + 0.2 * 40 * Math.cos(t) - 0.1 * 40 * Math.sin(t));
+    }
+    const f = fitThinPlate(us, vs, ws)!;
+    expect(f(0, 0)).toBeCloseTo(1, 6);
+    expect(f(10, -5)).toBeCloseTo(1 + 2 + 0.5, 6);
+    expect(fitThinPlate([0, 1], [0, 1], [0, 0])).toBeNull();
+  });
+});
+
+describe('retriangulate flips slivers into well-shaped triangles (T-2546)', () => {
+  const minQuality = (geo: THREE.BufferGeometry, maxR: number, shift?: (x: number, y: number) => [number, number, number]) => {
+    const pos = geo.getAttribute('position');
+    const index = geo.index!.array;
+    const p = (i: number) => {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const d = shift ? shift(x, y) : [0, 0, 0];
+      return new THREE.Vector3(x + d[0], y + d[1], pos.getZ(i) + d[2]);
+    };
+    let worst = 1;
+    let facingOut = true;
+    for (let t = 0; t < index.length; t += 3) {
+      const [a, b, c] = [p(index[t]!), p(index[t + 1]!), p(index[t + 2]!)];
+      // Measured where the footprint is at rest, whatever the deformation does.
+      if ([index[t]!, index[t + 1]!, index[t + 2]!].some((i) => Math.hypot(pos.getX(i), pos.getY(i)) > maxR)) continue;
+      const n = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a));
+      if (n.z <= 0) facingOut = false;
+      const l2 = a.distanceToSquared(b) + b.distanceToSquared(c) + c.distanceToSquared(a);
+      worst = Math.min(worst, (2 * Math.sqrt(3) * n.length()) / l2);
+    }
+    return { worst, facingOut };
+  };
+  const spec = (retriangulate: boolean): Rig3DSurfaceRegionSpec => ({
+    id: 'test.flip',
+    anchor: new THREE.Vector3(),
+    normal: new THREE.Vector3(0, 0, 1),
+    radiusMm: { u: 60, v: 60, depth: 30 },
+    refine: 'adaptive',
+    retriangulate,
+  });
+  const shearedGrid = () => {
+    const geo = new THREE.PlaneGeometry(0.16, 0.16, 12, 12);
+    const pos = geo.getAttribute('position');
+    // Every quad's modelled diagonal becomes the long one: slivers like the fans a base mesh leaves around a mound.
+    for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 2.4 * pos.getY(i));
+    return geo;
+  };
+
+  it('replaces slivers inside the footprint without adding triangles, folding or touching the outside', () => {
+    const plain = shearedGrid();
+    const flipped = shearedGrid();
+    const before = plain.index!.count;
+    refineTorsoRegion(plain, spec(false), 0);
+    refineTorsoRegion(flipped, spec(true), 0);
+    expect(flipped.index!.count).toBe(before);
+    const a = minQuality(plain, 0.04);
+    const b = minQuality(flipped, 0.04);
+    expect(b.facingOut).toBe(true);
+    expect(a.worst).toBeLessThan(0.25);
+    expect(b.worst).toBeGreaterThan(a.worst + 0.15);
+    // Outside the footprint the index is untouched.
+    const keyOf = (geo: THREE.BufferGeometry) => {
+      const pos = geo.getAttribute('position');
+      const idx = geo.index!.array;
+      const out: string[] = [];
+      for (let t = 0; t < idx.length; t += 3) {
+        const far = [0, 1, 2].every((k) => Math.hypot(pos.getX(idx[t + k]!), pos.getY(idx[t + k]!)) > 0.075);
+        if (far) out.push([idx[t], idx[t + 1], idx[t + 2]].join(','));
+      }
+      return out.sort().join(' ');
+    };
+    expect(keyOf(flipped)).toBe(keyOf(plain));
+    plain.dispose();
+    flipped.dispose();
+  });
+
+  it('judges triangle shape on the deformed skin that pointwise deformers make', () => {
+    const shear = (x: number, y: number): [number, number, number] => [2.4 * y, 0, 0];
+    const sampler = (x: number, y: number, _z: number, out: Float64Array, o: number) => {
+      const d = shear(x, y);
+      out[o] = d[0];
+      out[o + 1] = d[1];
+      out[o + 2] = d[2];
+    };
+    const flat = () => new THREE.PlaneGeometry(0.16, 0.16, 12, 12);
+    const blind = flat();
+    const seeing = flat();
+    refineTorsoRegion(blind, spec(true), 0);
+    refineTorsoRegion(seeing, spec(true), 0, { displacement: sampler });
+    const a = minQuality(blind, 0.04, shear);
+    const b = minQuality(seeing, 0.04, shear);
+    expect(b.facingOut).toBe(true);
+    expect(b.worst).toBeGreaterThan(a.worst + 0.15);
+    blind.dispose();
+    seeing.dispose();
+  });
+});
+
+describe('minimum refinement edge (T-2546)', () => {
+  it('never splits a triangle into edges shorter than MIN_REFINE_EDGE_MM, however many levels are asked', () => {
+    const geo = new THREE.PlaneGeometry(0.02, 0.02, 4, 4);
+    refineTorsoRegion(
+      geo,
+      {
+        id: 'test.min-edge',
+        anchor: new THREE.Vector3(),
+        normal: new THREE.Vector3(0, 0, 1),
+        radiusMm: { u: 30, v: 30, depth: 10 },
+        refine: 'uniform',
+      },
+      4,
+    );
+    const pos = geo.getAttribute('position');
+    const idx = geo.index!.array;
+    let shortest = Infinity;
+    for (let t = 0; t < idx.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const a = idx[t + k]!;
+        const b = idx[t + ((k + 1) % 3)]!;
+        shortest = Math.min(shortest, Math.hypot(pos.getX(a) - pos.getX(b), pos.getY(a) - pos.getY(b)) * 1000);
+      }
+    }
+    // 5 mm cells: two levels reach 1.25 mm; a third would make 0.63 mm edges.
+    expect(shortest).toBeGreaterThanOrEqual(MIN_REFINE_EDGE_MM);
+    expect(shortest).toBeLessThan(2 * MIN_REFINE_EDGE_MM);
+    geo.dispose();
+  });
+});
+
+describe('flattening under a covered footprint (T-2546)', () => {
+  it('levels a pit under a hint with flattenMm onto the surrounding ring, and leaves the skin outside alone', () => {
+    const geo = new THREE.PlaneGeometry(0.06, 0.06, 30, 30); // 2 mm grid
+    const pos = geo.getAttribute('position');
+    const hint = new THREE.Vector3(0.003, 0.002, 0);
+    // A 2 mm pit 2 mm from the hint, and a 1.5 mm tilt of the whole sheet.
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const pit = -0.002 * Math.exp(-((x - 0.004) ** 2 + (y - 0.002) ** 2) / (2 * 0.0012 ** 2));
+      pos.setZ(i, 0.05 * x + pit);
+    }
+    geo.computeVertexNormals();
+    const before = Float32Array.from(pos.array as Float32Array);
+    const regions = createTorsoSurfaceRegions({ geometry: geo, resolveAnchor: () => null, maxSubdivision: 0 });
+    try {
+      regions.addRefineHint(() => [{ point: hint, radiusMm: 9, flattenMm: 5 }]);
+      regions.register({
+        id: 'test.flatten',
+        anchor: new THREE.Vector3(),
+        normal: new THREE.Vector3(0, 0, 1),
+        radiusMm: { u: 25, v: 25, depth: 20 },
+        refineLevels: 0,
+      });
+      regions.flush();
+      const p = geo.getAttribute('position');
+      let worstInside = 0;
+      let movedOutside = 0;
+      for (let i = 0; i < p.count; i++) {
+        const d = Math.hypot(p.getX(i) - hint.x, p.getY(i) - hint.y) * 1000;
+        const plane = 0.05 * p.getX(i);
+        if (d < 5) worstInside = Math.max(worstInside, Math.abs(p.getZ(i) - plane) * 1000);
+        else if (i < before.length / 3 && Math.abs(p.getZ(i) - before[i * 3 + 2]!) > 1e-7) movedOutside++;
+      }
+      // The pit was 2 mm deep; the ring (5–8.5 mm) still holds a little of its tail.
+      expect(worstInside).toBeLessThan(0.25);
+      expect(movedOutside).toBe(0);
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  });
+
+  it('keeps the curvature of a dome under the footprint (the fit continues the surrounding surface)', () => {
+    const geo = new THREE.PlaneGeometry(0.06, 0.06, 30, 30);
+    const pos = geo.getAttribute('position');
+    // A puffy dome, 3 mm high at the hint: -120 m⁻¹ curvature.
+    const dome = (x: number, y: number) => 0.003 - 60 * (x * x + y * y);
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, dome(pos.getX(i), pos.getY(i)));
+    geo.computeVertexNormals();
+    const regions = createTorsoSurfaceRegions({ geometry: geo, resolveAnchor: () => null, maxSubdivision: 0 });
+    try {
+      regions.addRefineHint(() => [{ point: new THREE.Vector3(), radiusMm: 9, flattenMm: 5 }]);
+      regions.register({
+        id: 'test.flatten.dome',
+        anchor: new THREE.Vector3(),
+        normal: new THREE.Vector3(0, 0, 1),
+        radiusMm: { u: 25, v: 25, depth: 20 },
+        refineLevels: 0,
+      });
+      regions.flush();
+      const p = geo.getAttribute('position');
+      let worst = 0;
+      for (let i = 0; i < p.count; i++) {
+        if (Math.hypot(p.getX(i), p.getY(i)) < 0.005) worst = Math.max(worst, Math.abs(p.getZ(i) - dome(p.getX(i), p.getY(i))) * 1000);
+      }
+      expect(worst).toBeLessThan(0.1);
+    } finally {
+      regions.dispose();
+      geo.dispose();
+    }
+  });
+});
+
+describe('retriangulate leaves a relaxing region its own triangles (T-2546)', () => {
+  it('flips nothing inside another region that relaxes', () => {
+    const triangles = (keepOut: boolean) => {
+      const geo = new THREE.PlaneGeometry(0.16, 0.16, 12, 12);
+      const pos = geo.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 2.4 * pos.getY(i));
+      geo.computeVertexNormals();
+      const regions = createTorsoSurfaceRegions({ geometry: geo, resolveAnchor: () => null, maxSubdivision: 0 });
+      const z = new THREE.Vector3(0, 0, 1);
+      regions.register({
+        id: 'test.keep.large',
+        anchor: new THREE.Vector3(),
+        normal: z,
+        radiusMm: { u: 60, v: 60, depth: 30 },
+        refineLevels: 0,
+        refine: 'adaptive',
+        retriangulate: true,
+      });
+      if (keepOut)
+        regions.register({
+          id: 'test.keep.small',
+          anchor: new THREE.Vector3(),
+          normal: z,
+          radiusMm: { u: 25, v: 25, depth: 30 },
+          refineLevels: 0,
+          relax: 1,
+        });
+      regions.flush();
+      const p = geo.getAttribute('position');
+      const idx = geo.index!.array;
+      const near: string[] = [];
+      for (let t = 0; t < idx.length; t += 3) {
+        const corners = [idx[t]!, idx[t + 1]!, idx[t + 2]!];
+        if (corners.every((i) => Math.hypot(p.getX(i), p.getY(i)) < 0.02)) near.push([...corners].sort((a, b) => a - b).join(','));
+      }
+      regions.dispose();
+      geo.dispose();
+      return near.sort().join(' ');
+    };
+    const pristine = (() => {
+      const geo = new THREE.PlaneGeometry(0.16, 0.16, 12, 12);
+      const pos = geo.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) + 2.4 * pos.getY(i));
+      const idx = geo.index!.array;
+      const near: string[] = [];
+      for (let t = 0; t < idx.length; t += 3) {
+        const corners = [idx[t]!, idx[t + 1]!, idx[t + 2]!];
+        if (corners.every((i) => Math.hypot(pos.getX(i), pos.getY(i)) < 0.02)) near.push([...corners].sort((a, b) => a - b).join(','));
+      }
+      geo.dispose();
+      return near.sort().join(' ');
+    })();
+    // Alone, the large region re-triangulates the middle; with a relaxing region there, the middle keeps its triangles.
+    expect(triangles(false)).not.toBe(pristine);
+    expect(triangles(true)).toBe(pristine);
+  });
+});
+
+describe("relaxSurface: 'low-pass' removes only detail narrower than relaxScaleMm (T-2546)", () => {
+  // A 100 mm sheet sampled finely near the middle and coarsely outside, as refined skin is.
+  const grid = (field: (u: number, v: number) => number) => {
+    const us: number[] = [];
+    const vs: number[] = [];
+    for (let u = -50; u <= 50; u += 1)
+      for (let v = -50; v <= 50; v += 1) {
+        const fine = Math.hypot(u, v) < 15;
+        if (!fine && (u % 4 !== 0 || v % 4 !== 0)) continue;
+        us.push(u);
+        vs.push(v);
+      }
+    const ws = us.map((u, k) => field(u, vs[k]!));
+    const area = us.map((u, k) => (Math.hypot(u, vs[k]!) < 15 ? 1 : 16));
+    return { us, vs, ws, area };
+  };
+  const at = (g: { us: number[]; vs: number[] }, h: Float64Array, u: number, v: number) => {
+    const k = g.us.findIndex((x, i) => x === u && g.vs[i] === v);
+    return h[k]!;
+  };
+  const mound = (u: number, v: number) => 4 * Math.exp(-(u * u + v * v) / (2 * 22 * 22));
+  const knob = (u: number, v: number) => 4 * Math.exp(-(u * u + v * v) / (2 * 2.5 * 2.5));
+  const crease = (u: number, v: number) => -2 * Math.exp(-((v - 10) ** 2) / (2 * 1.5 * 1.5));
+
+  it('takes a 2–3 mm knob and the crease beside it down to a small fraction, keeping the broad mound under them', () => {
+    const g = grid((u, v) => mound(u, v) + knob(u, v) + crease(u, v));
+    const h = lowPassHeights(g.us, g.vs, g.ws, g.area);
+    expect(at(g, h, 0, 0) - mound(0, 0)).toBeLessThan(0.6);
+    expect(Math.abs(at(g, h, 0, 10) - mound(0, 10))).toBeLessThan(0.6);
+    // The mound alone loses little height.
+    const m = grid(mound);
+    const hm = lowPassHeights(m.us, m.vs, m.ws, m.area);
+    expect(mound(0, 0) - at(m, hm, 0, 0)).toBeLessThan(0.45);
+  });
+
+  it('keeps a sloping plane exactly, even at the footprint edge where all neighbours lie on one side', () => {
+    const plane = (u: number, v: number) => 0.3 * u - 0.2 * v + 5;
+    const g = grid(plane);
+    const h = lowPassHeights(g.us, g.vs, g.ws, g.area);
+    for (const [u, v] of [
+      [0, 0],
+      [48, 0],
+      [-48, 48],
+    ] as const)
+      expect(Math.abs(at(g, h, u, v) - plane(u, v))).toBeLessThan(1e-6);
+  });
+
+  it('is not outvoted by densely refined skin: area weights match the filter on uniformly sampled skin', () => {
+    const field = (u: number, v: number) => mound(u, v) + knob(u, v);
+    const g = grid(field);
+    const us: number[] = [];
+    const vs: number[] = [];
+    for (let u = -50; u <= 50; u += 1) for (let v = -50; v <= 50; v += 1) (us.push(u), vs.push(v));
+    const uniform = lowPassHeights(
+      us,
+      vs,
+      us.map((u, k) => field(u, vs[k]!)),
+      us.map(() => 1),
+    );
+    const truth = (u: number, v: number) => uniform[us.findIndex((x, i) => x === u && vs[i] === v)]!;
+    const weighted = lowPassHeights(g.us, g.vs, g.ws, g.area);
+    // Across the refined patch's edge and inside it, mixed-density skin gives the same result as uniform skin.
+    for (const [u, v] of [
+      [0, 0],
+      [8, 0],
+      [16, 0],
+      [20, 4],
+    ] as const)
+      expect(Math.abs(at(g, weighted, u, v) - truth(u, v))).toBeLessThan(0.05);
   });
 });

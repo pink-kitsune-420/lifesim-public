@@ -55,6 +55,11 @@ export interface Rig3DAnatomicalAnchors {
   rHand: THREE.Vector3;
 }
 
+export interface Rig3DTorsoDeformerOptions {
+  /** The deformer is a pure per-point function of the rest position, so Base may sample it at any point. */
+  pointwise?: boolean;
+}
+
 export interface Rig3DAttachmentContext {
   THREE: typeof THREE;
   root: THREE.Group;
@@ -71,7 +76,15 @@ export interface Rig3DAttachmentContext {
   createMatchingSkinMaterial: (
     opts?: Partial<Omit<MatchingSkinMaterialOptions, 'ramps' | 'render' | 'profile' | 'perfusionUniforms'>>,
   ) => THREE.MeshPhysicalMaterial;
-  deformTorsoVertices: (id: string, fn: (pos: Float32Array, basePos: Float32Array, count: number) => void) => void;
+  /**
+   * Static torso deformer, run after every rebuild on the rest shape. Pass `{ pointwise: true }` when `fn` only moves
+   * each point by a function of its own rest position: adaptive surface regions then refine where it bends the skin.
+   */
+  deformTorsoVertices: (
+    id: string,
+    fn: (pos: Float32Array, basePos: Float32Array, count: number) => void,
+    options?: Rig3DTorsoDeformerOptions,
+  ) => void;
   removeTorsoDeformation: (id: string) => void;
   /**
    * Sculpt part of torso_skin itself (T-2518): local subdivision, signed height, pigment tint and pose correctives.

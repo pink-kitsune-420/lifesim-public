@@ -338,7 +338,8 @@ describe('adaptive refinement, focus and LOD (T-2531)', () => {
       expect(rig.setDetailFocus!(anchor.applyMatrix4(torso.matrixWorld), 20)).toBe('test.focus.chestL');
       vi.advanceTimersByTime(450);
       rig.update(1 / 60, 1 / 60);
-      expect(left?.refineLevel()).toBe(1);
+      // How deep the boost goes depends on what fits the budget; only the focused side is refined.
+      expect(left?.refineLevel()).toBeGreaterThan(0);
       expect(right?.refineLevel()).toBe(0);
       expect(rig.getAnatomyFrameStats!().anatomyTriangles).toBeLessThanOrEqual(ANATOMY_DETAIL_PRESETS.low.anatomyTriangleBudget);
       rig.setDetailFocus!(null);
@@ -490,6 +491,149 @@ describe('appendage welds after torso rebuilds (T-2531)', () => {
       rig.dispose();
       unregisterRig3DAttachmentHook(id);
       (geo as THREE.BufferGeometry | null)?.dispose();
+    }
+  });
+});
+
+describe('refinement follows pointwise static deformers (T-2546)', () => {
+  // A 30 mm forward mound (σ 18 mm) that a deformer adds after the rebuild: refinement can only see it by sampling.
+  const mound = (x: number, y: number) => 0.03 * Math.exp(-(x * x + y * y) / (2 * 0.018 ** 2));
+
+  it('splits where the sampled displacement curves and leaves flat skin coarse', () => {
+    const run = (displacement?: (x: number, y: number, z: number, out: Float64Array, o: number) => void) => {
+      const geo = new THREE.PlaneGeometry(0.16, 0.16, 8, 8);
+      const before = geo.index!.count / 3;
+      const spec: Rig3DSurfaceRegionSpec = {
+        id: 'test.deform.plane',
+        anchor: new THREE.Vector3(),
+        normal: new THREE.Vector3(0, 0, 1),
+        radiusMm: { u: 75, v: 75, depth: 40 },
+        refineLevels: 2,
+        refine: 'adaptive',
+      };
+      refineTorsoRegion(geo, spec, 2, { displacement });
+      const pos = geo.getAttribute('position');
+      const index = geo.index!.array;
+      let near = 0;
+      let far = 0;
+      for (let t = 0; t < index.length; t += 3) {
+        let cx = 0;
+        let cy = 0;
+        for (let k = 0; k < 3; k++) {
+          cx += pos.getX(index[t + k]!) / 3;
+          cy += pos.getY(index[t + k]!) / 3;
+        }
+        const r = Math.hypot(cx, cy);
+        if (r < 0.03) near++;
+        else if (r > 0.06) far++;
+      }
+      geo.dispose();
+      return { added: index.length / 3 - before, near, far };
+    };
+    const plain = run();
+    expect(plain.added).toBe(0);
+    const bent = run((x, y, _z, out, o) => {
+      out[o] = 0;
+      out[o + 1] = 0;
+      out[o + 2] = mound(x, y);
+    });
+    expect(bent.added).toBeGreaterThan(0);
+    // The mound is dense; the flat rim of the footprint keeps the coarse grid (about 1 cell per 20 mm).
+    expect(bent.near).toBeGreaterThan(plain.near * 4);
+    expect(bent.far).toBeLessThan(plain.far * 1.5);
+    // A pure translation is linear: nothing to refine.
+    const shifted = run((_x, _y, _z, out, o) => {
+      out[o] = 0.01;
+      out[o + 1] = -0.02;
+      out[o + 2] = 0.005;
+    });
+    expect(shifted.added).toBe(0);
+  });
+
+  it('refines a rig region where a pointwise torso deformer bends the skin, and ignores other deformers', () => {
+    const addedWith = (pointwise: boolean | null) => {
+      setAnatomyDetailSetting('high');
+      const id = `test.deform.rig.${hookSequence++}`;
+      registerRig3DAttachmentHook({
+        id,
+        mount: (ctx) => {
+          const a = ctx.anchors.chestL.clone();
+          const n = ctx.anchors.chestNormalL.clone().normalize();
+          ctx.registerSurfaceRegion?.({
+            id: 'test.deform.chest',
+            anchor: 'chestL',
+            radiusMm: { u: 60, v: 60, depth: 50 },
+            refineLevels: 2,
+            refine: 'adaptive',
+          });
+          if (pointwise === null) return;
+          ctx.deformTorsoVertices(
+            'test.deform.mound',
+            (pos, base, count) => {
+              for (let i = 0; i < count; i++) {
+                const k = mound(base[i * 3]! - a.x, base[i * 3 + 1]! - a.y);
+                pos[i * 3] = pos[i * 3]! + n.x * k;
+                pos[i * 3 + 1] = pos[i * 3 + 1]! + n.y * k;
+                pos[i * 3 + 2] = pos[i * 3 + 2]! + n.z * k;
+              }
+            },
+            { pointwise },
+          );
+        },
+      });
+      const rig = buildProceduralAnimeRig(adultPalette(), render);
+      try {
+        return rig.getAnatomyFrameStats!().anatomyTriangles;
+      } finally {
+        rig.dispose();
+        unregisterRig3DAttachmentHook(id);
+      }
+    };
+    const none = addedWith(null);
+    const opaque = addedWith(false);
+    const sampled = addedWith(true);
+    expect(opaque).toBe(none);
+    expect(sampled).toBeGreaterThan(none + 100);
+  });
+});
+
+describe('overlapping regions stay inside the body budget (T-2546)', () => {
+  it('counts what a region actually adds after a smaller region inside it has split the same level', () => {
+    for (const total of [150, 400, 900]) {
+      const geo = new THREE.PlaneGeometry(0.16, 0.16, 8, 8);
+      const regions = createTorsoSurfaceRegions({
+        geometry: geo,
+        resolveAnchor: () => null,
+        maxSubdivision: 3,
+        triangleBudget: 100_000,
+        totalTriangleBudget: total,
+      });
+      try {
+        // The small region (registered first) splits its triangles, which then cost the large one more.
+        regions.register({
+          id: 'test.overlap.small',
+          anchor: new THREE.Vector3(),
+          normal: new THREE.Vector3(0, 0, 1),
+          radiusMm: { u: 30, v: 30, depth: 20 },
+          refineLevels: 3,
+          refine: 'uniform',
+        });
+        regions.register({
+          id: 'test.overlap.large',
+          anchor: new THREE.Vector3(),
+          normal: new THREE.Vector3(0, 0, 1),
+          radiusMm: { u: 75, v: 75, depth: 20 },
+          refineLevels: 3,
+          refine: 'uniform',
+        });
+        regions.flush();
+        const added = regions.stats().addedTriangles;
+        expect(added).toBeGreaterThan(0);
+        expect(added).toBeLessThanOrEqual(total);
+      } finally {
+        regions.dispose();
+        geo.dispose();
+      }
     }
   });
 });

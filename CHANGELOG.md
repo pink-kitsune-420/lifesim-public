@@ -8,6 +8,19 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- **Mesh-quality audit, shaped-skin refinement and chained soft bodies (T-2546)**:
+  - `ctx.deformTorsoVertices(id, fn, { pointwise: true })` marks a static sculpt as a pure per-point function. Adaptive region refinement samples it and splits where the sculpt bends the skin by more than 0.3 mm, so large sculpted shapes get smooth silhouettes and folds inside the existing per-preset budgets.
+  - Surface regions take `retriangulate: true`: Delaunay edge flips judged on the sculpted skin, guarded against folds, creases and worse rest-shape quality, and kept out of other relax regions. Refinement never cuts edges under 0.8 mm (`MIN_REFINE_EDGE_MM`).
+  - Skin appendages take `smoothUnderRoot: true`, which levels the skin under the root onto a quadratic fitted to the surrounding ring, so no pit or groove shows around it.
+  - New `inspectMeshQuality` (exported, and `rig.inspectMeshQuality(regionId?)`): folded triangles, slivers, short edges, mismatched normals and creases, per region, with triangles under appendage roots counted apart. Animation Lab → Overlays & inspection shows it.
+  - Surface regions take `relaxConvex: true`: the relaxed surface never curves inward (inward curvature in the fit is straightened), and the region lifts skin far enough to fill a deep modelled hollow beside the feature, so a feature on outward-bulging skin no longer sinks into a dish or leaves a step.
+  - Surface regions take `relaxSurface: 'thin-plate'`: the relax fit is corrected by a thin-plate spline of the skin in a band inside the rim, so a large relaxed patch carries on the surrounding body's slope and curvature instead of showing as a flatter disc with a ring at its edge.
+  - Surface regions take `relaxSurface: 'low-pass'` with `relaxScaleMm` (default 7): only detail narrower than that is relaxed away (an area-weighted, Gaussian-windowed local plane fit, exported as `lowPassHeights`), so a small modelled knob and the crease beside it go while broad shapes stay, and the relaxed patch has no edge.
+  - Soft bodies take `parentBody`: a spring bone chained under another body's spring bone, which rides the parent's swing, takes its weight out of the parent's share, and is removed with the parent.
+  - **Fixed**: on a developed chest the `chestL`/`chestR` anchors sat on the broad summit of the mound, 1–2 cm outward of the body's own small modelled knob, so the two anchors were 3–4 cm too far apart. The knob is now found against a quadratic through the skin around it (new exported `ringBump`), which takes out the mound's curvature, so anchors land on it at every chest size.
+  - **Fixed**: overlapping surface regions could together spend past the whole-body triangle budget (a refine plan is now re-checked against both budgets before it is applied).
+  - **Fixed**: in outlined art styles, the torso ink hull showed thin black flecks and hairlines beside appendage roots. The hull now fades out around each root (per-vertex `aOutlineMask` on `torso_skin`), and a final untangle in relax regions turns back thin strips of slivers whose normals pointed into the body.
+
 - **Anatomy Detail performance budgets, adaptive refinement, focus boost and distance LOD (T-2531)**:
   - Each preset now caps whole-body extra triangles (3k/8k/20k/45k), appendage tessellation, morph correctives and morph texture memory, and selects micro-relief slots, skin-mark atlas size and body-hair tier. Excess correctives are dropped by priority and then registration order, with one warning.
   - Height, relax, tint and corrective fields drive curvature-adaptive local refinement. `refine: 'uniform'` remains available, and `refineCore` plus appendage roots and port rims always request dense skin.

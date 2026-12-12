@@ -39,6 +39,7 @@
     type Rig3DCameraPreset,
     type Rig3DAnatomyFrameStats,
     type Rig3DDetailState,
+    type MeshQualityReport,
     type Rig3DInstance,
     type RigDebugOverlayOptions,
     type RigPlaybackOptions,
@@ -88,7 +89,8 @@
     onTelemetry?: (t: AnatomyTelemetry) => void;
     onFrameStep?: (dtSeconds: number, rig: Rig3DInstance) => void;
     /** Anatomy cost readout (T-2531), about twice a second: rig stats with the renderer's draw calls filled in. */
-    onAnatomyStats?: (stats: Rig3DAnatomyFrameStats, detail: Rig3DDetailState | null) => void;
+    /** `quality` is the torso skin's mesh quality, re-measured only after the skin is rebuilt (T-2546). */
+    onAnatomyStats?: (stats: Rig3DAnatomyFrameStats, detail: Rig3DDetailState | null, quality: MeshQualityReport | null) => void;
     initialYawDeg?: number;
     initialPitchDeg?: number;
     initialZoom?: number;
@@ -180,6 +182,9 @@
   let lastTelemetryMs = 0;
   let lastDetailFocusMs = 0;
   let lastAnatomyStatsMs = 0;
+  let qualityRig: unknown = null;
+  let qualityRebuilds = -1;
+  let lastQuality: MeshQualityReport | null = null;
   let disposed = false;
 
   const is2DActive = $derived(rendererKind === '2d' || webglFailed);
@@ -428,7 +433,14 @@
     renderer.render(scene, camera);
     if (onAnatomyStats && rig.getAnatomyFrameStats && nowMs - lastAnatomyStatsMs > 500) {
       lastAnatomyStatsMs = nowMs;
-      onAnatomyStats({ ...rig.getAnatomyFrameStats(), drawCalls: renderer.info.render.calls }, rig.getDetailState?.() ?? null);
+      const detail = rig.getDetailState?.() ?? null;
+      // A whole-skin scan costs a few milliseconds: only after a rebuild or a new rig.
+      if (rig !== qualityRig || (detail?.rebuilds ?? 0) !== qualityRebuilds) {
+        qualityRig = rig;
+        qualityRebuilds = detail?.rebuilds ?? 0;
+        lastQuality = rig.inspectMeshQuality?.() ?? null;
+      }
+      onAnatomyStats({ ...rig.getAnatomyFrameStats(), drawCalls: renderer.info.render.calls }, detail, lastQuality);
     }
 
     if (tempMat) tempMat.dispose();

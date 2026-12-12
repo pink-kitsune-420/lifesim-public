@@ -1,3 +1,4 @@
+import type { MeshQualityReport } from './mesh-quality';
 import type * as THREE from 'three';
 import type { MakeupConfig, SkeletonPose } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
@@ -296,5 +297,10 @@ export interface Rig3DInstance {
   /** Camera distance for the distance LOD when no camera reaches `updateVisibility`. */
   setDetailViewDistance?: (metres: number) => void;
   getDetailState?: () => Rig3DDetailState;
+  /**
+   * Mesh quality of the torso skin as it is drawn at rest (T-2546): folded triangles, slivers, short edges, creases.
+   * Pass a surface region id to inspect only its footprint. Null when the rig has no torso skin or the id is unknown.
+   */
+  inspectMeshQuality?: (regionId?: string) => MeshQualityReport | null;
   dispose: () => void;
 }

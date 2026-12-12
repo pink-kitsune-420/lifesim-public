@@ -35,6 +35,7 @@
     type HandPoseId,
     type OralAnimationInput,
     type Rig3DAnatomyFrameStats,
+    type MeshQualityReport,
     type Rig3DCameraPreset,
     type Rig3DDetailState,
     type Rig3DInstance,
@@ -133,6 +134,12 @@
   let debugOverlay = $state<RigDebugOverlayOptions>({ showBones: false, showMuscles: false, wireframe: false });
   let telemetry = $state<AnatomyTelemetry | null>(null);
   let anatomyStats = $state<Rig3DAnatomyFrameStats | null>(null);
+  let meshQuality = $state<MeshQualityReport | null>(null);
+  /** The surface region with the most folded triangles, or 'none'. */
+  const worstQualityRegion = (q: MeshQualityReport) => {
+    const worst = Object.entries(q.regions ?? {}).sort((x, y) => y[1].folded - x[1].folded)[0];
+    return worst && worst[1].folded > 0 ? `${worst[0]} (${worst[1].folded})` : 'none';
+  };
   let detailState = $state<Rig3DDetailState | null>(null);
   let orificeDefinitions = $state<Rig3DOrificeDefinition[]>([]);
   let orificeInputs = $state<Record<string, Rig3DOrificeInput>>({});
@@ -923,9 +930,10 @@
         {furnitureId}
         {expressionOverride}
         onTelemetry={(t) => (telemetry = t)}
-        onAnatomyStats={(stats, detail) => {
+        onAnatomyStats={(stats, detail, quality) => {
           anatomyStats = stats;
           detailState = detail;
+          meshQuality = quality;
         }}
         onFrameStep={handleFrameStep}
         {initialYawDeg}
@@ -969,6 +977,21 @@
             <span>Draw calls <strong data-stat="draw-calls">{anatomyStats.drawCalls}</strong></span>
             <span>Morph targets <strong data-stat="morph-targets">{anatomyStats.morphTargets}</strong></span>
             <span>Morph memory <strong data-stat="morph-mb">{(anatomyStats.morphBytes / 1048576).toFixed(2)} MB</strong></span>
+          </div>
+        {/if}
+        {#if meshQuality}
+          <div
+            class="detail-readout"
+            aria-label="Skin mesh quality"
+            data-testid="mesh-quality-readout"
+            data-regions={JSON.stringify(meshQuality.regions ?? {})}
+          >
+            <span>Folded triangles <strong data-stat="folded">{meshQuality.folded}</strong></span>
+            <span>Slivers <strong data-stat="slivers">{meshQuality.slivers}</strong></span>
+            <span>Short edges <strong data-stat="short-edges">{meshQuality.shortEdges}</strong></span>
+            <span>Creases over 40° <strong data-stat="creases">{meshQuality.creases}</strong></span>
+            <span>Sharpest edge <strong data-stat="max-dihedral">{meshQuality.maxDihedralDeg}°</strong></span>
+            <span>Most folded region <strong data-stat="worst-region">{worstQualityRegion(meshQuality)}</strong></span>
           </div>
         {/if}
       </details>

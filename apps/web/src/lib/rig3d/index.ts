@@ -15,6 +15,7 @@ export * from './anatomy-physiology';
 export * from './mod-hooks';
 export * from './orifice-system';
 export * from './surface-regions';
+export * from './mesh-quality';
 export * from './contact-solver';
 export * from './object-profiles';
 export * from './body-ports';
