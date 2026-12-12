@@ -1092,6 +1092,7 @@
             <span>Level <strong data-stat="level">{detailState?.level ?? '—'}</strong></span>
             <span>Far LOD <strong data-stat="far">{detailState?.far ? 'on' : 'off'}</strong></span>
             <span>Focus <strong data-stat="focus">{detailState?.focusedRegion ?? 'none'}</strong></span>
+            <span>Skin rebuilds <strong data-stat="rebuilds">{detailState?.rebuilds ?? 0}</strong></span>
             <span>Extra triangles <strong data-stat="triangles">{anatomyStats.anatomyTriangles.toLocaleString()}</strong></span>
             <span>Draw calls <strong data-stat="draw-calls">{anatomyStats.drawCalls}</strong></span>
             <span>Morph targets <strong data-stat="morph-targets">{anatomyStats.morphTargets}</strong></span>

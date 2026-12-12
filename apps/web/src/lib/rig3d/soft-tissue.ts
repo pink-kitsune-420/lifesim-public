@@ -175,6 +175,8 @@ export interface Rig3DSoftTissueSettingsPatch {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
+const sameBones = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]));
 
 export function mergeSoftTissueSettings(base: Rig3DSoftTissueSettings, patch: Rig3DSoftTissueSettingsPatch = {}): Rig3DSoftTissueSettings {
   const out: Rig3DSoftTissueSettings = {
@@ -498,6 +500,11 @@ export interface SoftTissueContactPush {
 
 export interface SoftTissueSystem {
   register(spec: Rig3DSoftBodySpec): Rig3DSoftBodyHandle | null;
+  /**
+   * Run `fn` (registrations, unregistrations) and repaint the targets once at its end instead of after every change.
+   * The paint is a function of the registered bodies only, so the weights are the same; nothing in `fn` may read them.
+   */
+  batch<T>(fn: () => T): T;
   unregister(id: string): boolean;
   get(id: string): Rig3DSoftBodyHandle | undefined;
   list(): Rig3DSoftBodyStatus[];
@@ -611,6 +618,59 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
   let pushes: readonly SoftTissueContactPush[] = [];
 
   const boneIndex = (b: THREE.Bone) => skeleton.bones.indexOf(b);
+  // Skeleton bones (not spring slots) above each bone, for folding a fifth influence into its parent when painting.
+  const slotSet = new Set<THREE.Object3D>(opts.slots);
+  const ancestorsOf = skeleton.bones.map((b) => {
+    const up = new Set<number>();
+    if (slotSet.has(b)) return up;
+    for (let p = b.parent; p; p = p.parent) {
+      const i = skeleton.bones.indexOf(p as THREE.Bone);
+      if (i >= 0 && !slotSet.has(p)) up.add(i);
+    }
+    return up;
+  });
+
+  /**
+   * A spring painted onto skin that already has four influences needs a fifth, and only four fit. Dropping the smallest
+   * made neighbouring vertices drop different bones (shoulder on one, upper arm on the next), so the posed skin folded
+   * into tiny inside-out triangles that the ink outline drew as flecks. Where a bone sits beside one of its ancestors
+   * (an upper arm beside its shoulder; neither one the spring paints over), the deepest such bone, chosen by structure
+   * and so the same on every vertex, trades an equal share with the spring instead: its share goes to the ancestor and
+   * the spring's to the bone the spring hangs from, which leaves at most one of the two. The trade is continuous in both
+   * weights, so no seam appears where the spring's paint starts. Elsewhere the smallest influence still drops.
+   */
+  const foldIntoParent = (idx: number[], wts: number[], springParent: number, paintBones: readonly number[]) => {
+    let distinct = 0;
+    for (let k = 0; k < idx.length; k++) if (wts[k]! > 0 && idx.indexOf(idx[k]!) === k) distinct++;
+    if (distinct <= 4) return;
+    let child = -1;
+    let parent = -1;
+    for (let k = 0; k < idx.length - 1; k++) {
+      if (!(wts[k]! > 0)) continue;
+      const up = ancestorsOf[idx[k]!]!;
+      for (let j = 0; j < idx.length - 1; j++) {
+        if (j === k || !(wts[j]! > 0) || !up.has(idx[j]!)) continue;
+        // The spring draws from its paint bones; trading one of them (spine into hips) would take its weight away.
+        if (paintBones.includes(idx[j]!) || paintBones.includes(idx[k]!)) continue;
+        // The deepest bone goes, into its nearest ancestor present: a choice by structure, not by weight, so
+        // neighbouring vertices make the same one.
+        if (child < 0 || up.size > ancestorsOf[idx[child]!]!.size) ((child = k), (parent = j));
+        else if (child === k && ancestorsOf[idx[j]!]!.size > ancestorsOf[idx[parent]!]!.size) parent = j;
+      }
+    }
+    if (child < 0) return;
+    // An equal share leaves the child for its parent and the spring for the bone it hangs from, so at most one of the
+    // two stays. It varies smoothly with both weights: none at the spring's rim (no spring weight to trade), the whole
+    // child where the spring dominates.
+    const share = Math.min(wts[child]!, wts[4]!);
+    wts[parent] = wts[parent]! + share;
+    wts[child] = wts[child]! - share;
+    wts[4] = wts[4]! - share;
+    // The spring rides on its parent bone; when that bone is not on this vertex, the child's parent takes the share.
+    const host = idx.indexOf(springParent);
+    const to = host >= 0 && host < 4 ? host : parent;
+    wts[to] = wts[to]! + share;
+  };
   const restWorldOf = (idx: number, out: THREE.Matrix4) => out.copy(skeleton.boneInverses[idx]!).invert();
 
   const isActive = () => settings.secondaryMotion && pref.secondaryMotion && !pref.reducedMotion;
@@ -763,11 +823,30 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       const P = pos.array as Float32Array;
       const idx = [0, 0, 0, 0, 0];
       const wts = [0, 0, 0, 0, 0];
+      // A vertex beyond the ellipsoid's longest radius gets no paint (weight 0): skipped without evaluating it. Only for
+      // an orthonormal frame, where the scaled distance is at least |d| / longest radius; others test every vertex.
+      const reach2 = list.map((e) => {
+        const f = e.frame;
+        const ok =
+          Math.abs(f.u.lengthSq() - 1) < 1e-6 &&
+          Math.abs(f.v.lengthSq() - 1) < 1e-6 &&
+          Math.abs(f.n.lengthSq() - 1) < 1e-6 &&
+          Math.abs(f.u.dot(f.v)) < 1e-6 &&
+          Math.abs(f.u.dot(f.n)) < 1e-6 &&
+          Math.abs(f.v.dot(f.n)) < 1e-6;
+        const r = Math.max(1, e.spec.radiusMm.u, e.spec.radiusMm.v, e.spec.radiusMm.depth) * MM;
+        return ok ? r * r * 1.001 : Infinity;
+      });
       for (let i = 0; i < n; i++) {
         const x = P[i * 3]!;
         const y = P[i * 3 + 1]!;
         const z = P[i * 3 + 2]!;
-        for (const e of list) {
+        for (let ei = 0; ei < list.length; ei++) {
+          const e = list[ei]!;
+          const ax = x - e.frame.anchor.x;
+          const ay = y - e.frame.anchor.y;
+          const az = z - e.frame.anchor.z;
+          if (ax * ax + ay * ay + az * az > reach2[ei]!) continue;
           let w = ellipsoidPaintWeight(e.frame, e.spec.radiusMm, x, y, z);
           if (w <= 1e-4) continue;
           let allowed = 0;
@@ -780,6 +859,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
           }
           idx[4] = e.slotIndex;
           wts[4] = w;
+          foldIntoParent(idx, wts, e.parentIndex, e.paintBoneIdx);
           const norm = normalizeSkinInfluences(idx, wts);
           for (let k = 0; k < 4; k++) {
             I[i * 4 + k] = norm.indices[k]!;
@@ -791,7 +871,13 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     si.needsUpdate = true;
     sw.needsUpdate = true;
   };
+  let batching = 0;
+  let repaintDeferred = false;
   const repaintAll = () => {
+    if (batching) {
+      repaintDeferred = true;
+      return;
+    }
     for (const t of targets) paintTarget(t);
   };
   const captureTarget = (geometry: THREE.BufferGeometry): SoftTissuePaintTarget | null => {
@@ -878,7 +964,8 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
           (patch.radiusMm.u !== e.spec.radiusMm.u || patch.radiusMm.v !== e.spec.radiusMm.v || patch.radiusMm.depth !== e.spec.radiusMm.depth)) ||
         (patch.rotational !== undefined && patch.rotational !== !!e.spec.rotational) ||
         (patch.weight !== undefined && patch.weight !== e.spec.weight) ||
-        patch.paintBones !== undefined;
+        // By value: attachments resend the same spec every frame, and a repaint re-weights every painted vertex.
+        (patch.paintBones !== undefined && !sameBones(patch.paintBones, e.spec.paintBones));
       e.spec = { ...e.spec, ...patch, id: e.spec.id, parentBone: e.spec.parentBone, parentBody: e.spec.parentBody, adultOnly: e.spec.adultOnly };
       e.region = softRegionOf(e.spec);
       computeParams(e);
@@ -1008,6 +1095,18 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       freeSlots.push(e.slot);
       repaintAll();
       return true;
+    },
+    batch(fn) {
+      batching++;
+      try {
+        return fn();
+      } finally {
+        batching--;
+        if (!batching && repaintDeferred) {
+          repaintDeferred = false;
+          repaintAll();
+        }
+      }
     },
     get: (id) => bodies.get(id)?.handle,
     list: () => [...bodies.values()].map(status),

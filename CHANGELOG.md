@@ -8,6 +8,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- Live sliders (T-2554):
+  - Rig rebuilds are scheduled (`rebuild-scheduler.ts`): changes coalesce to one build per frame with the latest values, a build never re-enters, and the rig on screen stays until its replacement is ready. While a slider drags the rig is a quick draft (no region refinement, per-rig `anatomyDetail` preset); once changes stop (or the slider is let go) the draft is raised to full quality in place.
+  - Chest size previews live: the torso takes Δweight × the chest-size morph (`bodyMorphDirection`) until the drag ends. Attachments list the `customAnatomy` keys they follow (`liveCustomAnatomyKeys`) and get new values without a rebuild.
+  - Faster rebuilds with the same result: refinement and relax use worklists and integer spatial hashes, soft-tissue paint skips vertices outside a body's reach and repaints once per batch (`softTissue.batch`), a resent spec with the same paint bones repaints nothing, and mesh bounds are computed in flat loops with per-morph caching (`geometry-bounds.ts`). Final meshes are identical to a cold build.
+  - **Fixed**: in outlined styles (soft-anime-cel) breasts vanished, their skin pulled toward the arms. A skinned outline bound with a bare `bind()` recomputed every bone inverse, including the soft-tissue springs'; outlines now bind with an explicit matrix.
+  - **Fixed**: tiny ink flecks above the nipples on flat chests in outlined styles. A spring painted onto skin that already had four bone influences dropped a different bone on neighbouring vertices, which folded the posed skin; the deepest bone now trades an equal share with the spring, the same way on every vertex.
+
 - Skin contacts never fold skin (T-2549):
   - A `'shape'` contact's facing weight is now smooth (skin side-on to a solid follows it about halfway), and a neighbour limit spreads any steeper displacement over a few rings, so no triangle turns over under a press or squeeze. **Fixed**: a fold showed as a dark wedge at the lower outer edge of a breast squeezed from the side.
   - Skin under an appendage root moves as one piece under a contact (`rigidDiscs`, fed by the new `rootDiscs()` of the appendage system).

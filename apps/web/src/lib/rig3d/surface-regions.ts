@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { SURFACE_DETAIL_CODE_STRIDE, SURFACE_DETAIL_PATTERN_IDS, type Rig3DSurfaceDetailPattern, type SurfaceChannels } from './surface-channels';
 import { morphTextureBytes, type RegionRefineLevel } from './anatomy-detail';
+import { computeGeometryBounds } from './geometry-bounds';
 
 const MM = 0.001;
 
@@ -457,6 +458,8 @@ interface RefinePlan {
   red: Uint8Array;
   split: Set<number>;
   redCount: number;
+  /** Green triangles: not red, with one split edge (bisected). Every other triangle is kept as it is. */
+  green: Uint8Array;
   /** Triangles this level adds: 3 per red (1 → 4) and 1 per green bisection. */
   added: number;
 }
@@ -475,12 +478,93 @@ const edgeKeyOf = (m: MeshData, a: number, b: number) => {
  * are matched by welded vertex ids, so both sides of a UV seam split together and no T-junction or crack appears.
  * Null when nothing splits.
  */
-function planRefine(m: MeshData, fp: Rig3DSurfaceFootprint, pays?: TriangleRefineTest): RefinePlan | null {
+/** True when the frame's u, v and normal are unit length and mutually perpendicular. */
+function frameIsOrthonormal(fp: Rig3DSurfaceFootprint): boolean {
+  const { u, v, normal: n } = fp.frame;
+  const eps = 1e-6;
+  return (
+    Math.abs(u.lengthSq() - 1) < eps &&
+    Math.abs(v.lengthSq() - 1) < eps &&
+    Math.abs(n.lengthSq() - 1) < eps &&
+    Math.abs(u.dot(v)) < eps &&
+    Math.abs(u.dot(n)) < eps &&
+    Math.abs(v.dot(n)) < eps
+  );
+}
+
+/**
+ * A refine test that remembers its answer per triangle (corner ids in order). Refinement only appends vertices and
+ * never moves one, so a triangle's corners, and the test's answer, stay the same for the whole plan (T-2554).
+ */
+function memoRefineTest(test: TriangleRefineTest | undefined): TriangleRefineTest | undefined {
+  if (!test) return undefined;
+  const seen = new Map<number, boolean>();
+  const LIMIT = 1 << 17;
+  return (P, a, b, c) => {
+    if (a >= LIMIT || b >= LIMIT || c >= LIMIT) return test(P, a, b, c);
+    const key = (a * LIMIT + b) * LIMIT + c;
+    let r = seen.get(key);
+    if (r === undefined) {
+      r = test(P, a, b, c);
+      seen.set(key, r);
+    }
+    return r;
+  };
+}
+
+/** Per-mesh tables planRefine reads: triangle centres and triangles by welded corner (CSR). */
+interface RefineTopology {
+  cx: Float64Array;
+  cy: Float64Array;
+  cz: Float64Array;
+  start: Int32Array;
+  byVert: Int32Array;
+}
+
+function refineTopologyOf(m: MeshData): RefineTopology {
+  const P = m.attrs.find((x) => x.name === 'position')!.data;
+  const tris = m.index;
+  const nt = tris.length / 3;
+  const cx = new Float64Array(nt);
+  const cy = new Float64Array(nt);
+  const cz = new Float64Array(nt);
+  for (let t = 0; t < nt; t++) {
+    const a = tris[t * 3]! * 3;
+    const b = tris[t * 3 + 1]! * 3;
+    const c = tris[t * 3 + 2]! * 3;
+    cx[t] = (P[a]! + P[b]! + P[c]!) / 3;
+    cy[t] = (P[a + 1]! + P[b + 1]! + P[c + 1]!) / 3;
+    cz[t] = (P[a + 2]! + P[b + 2]! + P[c + 2]!) / 3;
+  }
+  const nv = m.count;
+  const start = new Int32Array(nv + 1);
+  for (let k = 0; k < tris.length; k++) start[m.canon[tris[k]!]! + 1]!++;
+  for (let i = 0; i < nv; i++) start[i + 1]! += start[i]!;
+  const fill = start.slice(0, nv);
+  const byVert = new Int32Array(tris.length);
+  for (let k = 0; k < tris.length; k++) byVert[fill[m.canon[tris[k]!]!]!++] = (k / 3) | 0;
+  return { cx, cy, cz, start, byVert };
+}
+
+/**
+ * `topology` gives the tables of the mesh as it is now; callers that plan several regions on one mesh share them
+ * (T-2554). Without it they are built here.
+ */
+function planRefine(
+  m: MeshData,
+  fp: Rig3DSurfaceFootprint,
+  pays?: TriangleRefineTest,
+  topology: () => RefineTopology = () => refineTopologyOf(m),
+): RefinePlan | null {
+  const topo = topology();
   const P = m.attrs.find((x) => x.name === 'position')!.data;
   const tris = m.index;
   const nt = tris.length / 3;
   const red = new Uint8Array(nt);
   const split = new Set<number>();
+  // Closure worklist (T-2554): only triangles round a newly split edge can gain split edges. The closure is monotone, so
+  // the result is the same as sweeping every triangle until nothing changes, without the repeated whole-mesh sweeps.
+  let queue: number[] = [];
   const markRed = (t: number) => {
     red[t] = 1;
     const a = tris[t * 3]!;
@@ -489,15 +573,23 @@ function planRefine(m: MeshData, fp: Rig3DSurfaceFootprint, pays?: TriangleRefin
     split.add(edgeKeyOf(m, a, b));
     split.add(edgeKeyOf(m, b, c));
     split.add(edgeKeyOf(m, c, a));
+    queue.push(m.canon[a]!, m.canon[b]!, m.canon[c]!);
   };
+  // Only triangles whose centre can lie within twice the footprint are tested; the rest fail every test below. Exact
+  // for an orthonormal frame (squared distance = u² + v² + w²); other frames test everything.
+  const { origin } = fp.frame;
+  const reachMm = Math.hypot(2 * fp.radiusMm.u, 2 * fp.radiusMm.v, 2 * fp.radiusMm.depth);
+  const reach2 = frameIsOrthonormal(fp) ? (reachMm * MM) ** 2 * (1 + 1e-9) : Infinity;
   let redCount = 0;
+  const { cx: CX, cy: CY, cz: CZ } = topo;
   for (let t = 0; t < nt; t++) {
+    const cx = CX[t]!;
+    const cy = CY[t]!;
+    const cz = CZ[t]!;
+    if ((cx - origin.x) ** 2 + (cy - origin.y) ** 2 + (cz - origin.z) ** 2 > reach2) continue;
     const a = tris[t * 3]! * 3;
     const b = tris[t * 3 + 1]! * 3;
     const c = tris[t * 3 + 2]! * 3;
-    const cx = (P[a]! + P[b]! + P[c]!) / 3;
-    const cy = (P[a + 1]! + P[b + 1]! + P[c + 1]!) / 3;
-    const cz = (P[a + 2]! + P[b + 2]! + P[c + 2]!) / 3;
     const e1x = P[b]! - P[a]!;
     const e1y = P[b + 1]! - P[a + 1]!;
     const e1z = P[b + 2]! - P[a + 2]!;
@@ -531,39 +623,54 @@ function planRefine(m: MeshData, fp: Rig3DSurfaceFootprint, pays?: TriangleRefin
     redCount++;
   }
   if (redCount === 0) return null;
-  for (let changed = true; changed;) {
-    changed = false;
-    for (let t = 0; t < nt; t++) {
-      if (red[t]) continue;
-      const a = tris[t * 3]!;
-      const b = tris[t * 3 + 1]!;
-      const c = tris[t * 3 + 2]!;
-      const n = +split.has(edgeKeyOf(m, a, b)) + +split.has(edgeKeyOf(m, b, c)) + +split.has(edgeKeyOf(m, c, a));
-      if (n >= 2) {
-        markRed(t);
-        changed = true;
+  // Triangles by welded corner (CSR), for the worklist.
+  const { start, byVert } = topo;
+  while (queue.length) {
+    const verts = queue;
+    queue = [];
+    for (const cv of verts) {
+      for (let q = start[cv]!; q < start[cv + 1]!; q++) {
+        const t = byVert[q]!;
+        if (red[t]) continue;
+        const a = tris[t * 3]!;
+        const b = tris[t * 3 + 1]!;
+        const c = tris[t * 3 + 2]!;
+        const n = +split.has(edgeKeyOf(m, a, b)) + +split.has(edgeKeyOf(m, b, c)) + +split.has(edgeKeyOf(m, c, a));
+        if (n >= 2) markRed(t);
       }
     }
   }
+  // Green triangles: not red, with a split edge. Every split edge is a red triangle's, so they all touch a red corner.
   let added = 0;
   let reds = 0;
+  const seen = new Uint8Array(nt);
   for (let t = 0; t < nt; t++) {
-    if (red[t]) {
-      reds++;
-      continue;
+    if (!red[t]) continue;
+    reds++;
+    for (let k = 0; k < 3; k++) {
+      const cv = m.canon[tris[t * 3 + k]!]!;
+      for (let q = start[cv]!; q < start[cv + 1]!; q++) {
+        const g = byVert[q]!;
+        if (red[g] || seen[g]) continue;
+        seen[g] = 1;
+        const a = tris[g * 3]!;
+        const b = tris[g * 3 + 1]!;
+        const c = tris[g * 3 + 2]!;
+        if (split.has(edgeKeyOf(m, a, b)) || split.has(edgeKeyOf(m, b, c)) || split.has(edgeKeyOf(m, c, a))) {
+          seen[g] = 2;
+          added++;
+        }
+      }
     }
-    const a = tris[t * 3]!;
-    const b = tris[t * 3 + 1]!;
-    const c = tris[t * 3 + 2]!;
-    if (split.has(edgeKeyOf(m, a, b)) || split.has(edgeKeyOf(m, b, c)) || split.has(edgeKeyOf(m, c, a))) added++;
   }
-  return { red, split, redCount: reds, added: added + reds * 3 };
+  for (let t = 0; t < nt; t++) seen[t] = seen[t] === 2 ? 1 : 0;
+  return { red, split, redCount: reds, green: seen, added: added + reds * 3 };
 }
 
 function applyRefine(m: MeshData, plan: RefinePlan): void {
   const tris = m.index;
   const nt = tris.length / 3;
-  const { red, split } = plan;
+  const { red, split, green } = plan;
   const ek = (a: number, b: number) => edgeKeyOf(m, a, b);
   const mids = new Map<number, number>();
   const mid = (a: number, b: number) => {
@@ -587,7 +694,8 @@ function applyRefine(m: MeshData, plan: RefinePlan): void {
       out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
       continue;
     }
-    if (split.has(ek(a, b))) {
+    if (!green[t]) out.push(a, b, c);
+    else if (split.has(ek(a, b))) {
       const x = mid(a, b);
       out.push(a, x, c, x, b, c);
     } else if (split.has(ek(b, c))) {
@@ -857,9 +965,10 @@ export function lowPassHeights(
   const sigma = ((degree === 2 ? 2 : 1) * scaleMm) / Math.sqrt(passes);
   const reach = 3 * sigma;
   const inv2s2 = 1 / (2 * sigma * sigma);
-  // Spatial hash, cell = reach.
-  const cells = new Map<string, number[]>();
-  const key = (u: number, v: number) => `${Math.floor(u / reach)},${Math.floor(v / reach)}`;
+  // Spatial hash, cell = reach. Integer keys (exact for |cell| < 2²⁰), not strings: this runs per vertex (T-2554).
+  const cells = new Map<number, number[]>();
+  const cellKey = (cu: number, cv: number) => (cu + 1048576) * 2097152 + (cv + 1048576);
+  const key = (u: number, v: number) => cellKey(Math.floor(u / reach), Math.floor(v / reach));
   for (let k = 0; k < n; k++) {
     const kk = key(us[k]!, vs[k]!);
     const list = cells.get(kk);
@@ -868,57 +977,169 @@ export function lowPassHeights(
   }
   // The fit's value at a point is linear in the heights: a fixed weighted sum of its neighbours' heights (the first
   // row of the weighted least-squares solution). Those weights depend only on where the skin is, so they are found
-  // once and every pass is a sparse multiply-add.
+  // once and every pass is a sparse multiply-add. Flat typed arrays and unrolled sums, in the same arithmetic order as
+  // the plain loops, so the result is bit for bit the same (T-2554).
   const start = new Int32Array(n + 1);
-  const nbr: number[] = [];
-  const kernel: number[] = [];
+  let nbr = new Int32Array(Math.max(16, n * 32));
+  let kernel = new Float64Array(nbr.length);
+  let used = 0;
   const terms = degree === 2 ? 6 : 3;
   const M = new Float64Array(terms * terms);
-  const row = new Float64Array(terms);
   const sol = new Float64Array(terms);
-  const local: number[] = [];
+  let local = new Float64Array(256 * 4);
   for (let k = 0; k < n; k++) {
-    start[k] = nbr.length;
+    start[k] = used;
     const u0 = us[k]!;
     const v0 = vs[k]!;
     const cu = Math.floor(u0 / reach);
     const cv = Math.floor(v0 / reach);
-    M.fill(0);
-    local.length = 0;
+    // Upper triangle of M, row by row (r ≤ c), each summed over the neighbours in visiting order.
+    let m00 = 0,
+      m01 = 0,
+      m02 = 0,
+      m03 = 0,
+      m04 = 0,
+      m05 = 0;
+    let m11 = 0,
+      m12 = 0,
+      m13 = 0,
+      m14 = 0,
+      m15 = 0;
+    let m22 = 0,
+      m23 = 0,
+      m24 = 0,
+      m25 = 0;
+    let m33 = 0,
+      m34 = 0,
+      m35 = 0;
+    let m44 = 0,
+      m45 = 0;
+    let m55 = 0;
+    let nl = 0;
     for (let a = -1; a <= 1; a++)
       for (let b = -1; b <= 1; b++) {
-        const list = cells.get(`${cu + a},${cv + b}`);
+        const list = cells.get(cellKey(cu + a, cv + b));
         if (!list) continue;
-        for (const j of list) {
+        for (let li = 0; li < list.length; li++) {
+          const j = list[li]!;
           const du = (us[j]! - u0) / sigma;
           const dv = (vs[j]! - v0) / sigma;
           const d2 = du * du + dv * dv;
           if (d2 > 9) continue;
           const g = area[j]! * Math.exp(-d2 * sigma * sigma * inv2s2);
-          monomials(du, dv, row, terms);
-          for (let r = 0; r < terms; r++) for (let c = r; c < terms; c++) M[r * terms + c]! += g * row[r]! * row[c]!;
-          local.push(j, g, du, dv);
+          // row = [1, du, dv, du², du·dv, dv²]; M[r][c] += g * row[r] * row[c].
+          const r0 = 1;
+          m00 += g * r0 * r0;
+          m01 += g * r0 * du;
+          m02 += g * r0 * dv;
+          m11 += g * du * du;
+          m12 += g * du * dv;
+          m22 += g * dv * dv;
+          if (terms === 6) {
+            const uu = du * du;
+            const uv = du * dv;
+            const vv = dv * dv;
+            m03 += g * r0 * uu;
+            m04 += g * r0 * uv;
+            m05 += g * r0 * vv;
+            m13 += g * du * uu;
+            m14 += g * du * uv;
+            m15 += g * du * vv;
+            m23 += g * dv * uu;
+            m24 += g * dv * uv;
+            m25 += g * dv * vv;
+            m33 += g * uu * uu;
+            m34 += g * uu * uv;
+            m35 += g * uu * vv;
+            m44 += g * uv * uv;
+            m45 += g * uv * vv;
+            m55 += g * vv * vv;
+          }
+          if (nl * 4 + 4 > local.length) {
+            const grown = new Float64Array(local.length * 2);
+            grown.set(local);
+            local = grown;
+          }
+          local[nl * 4] = j;
+          local[nl * 4 + 1] = g;
+          local[nl * 4 + 2] = du;
+          local[nl * 4 + 3] = dv;
+          nl++;
         }
       }
+    if (terms === 6) {
+      M[0] = m00;
+      M[1] = m01;
+      M[2] = m02;
+      M[3] = m03;
+      M[4] = m04;
+      M[5] = m05;
+      M[7] = m11;
+      M[8] = m12;
+      M[9] = m13;
+      M[10] = m14;
+      M[11] = m15;
+      M[14] = m22;
+      M[15] = m23;
+      M[16] = m24;
+      M[17] = m25;
+      M[21] = m33;
+      M[22] = m34;
+      M[23] = m35;
+      M[28] = m44;
+      M[29] = m45;
+      M[35] = m55;
+    } else {
+      M[0] = m00;
+      M[1] = m01;
+      M[2] = m02;
+      M[4] = m11;
+      M[5] = m12;
+      M[8] = m22;
+    }
     for (let r = 0; r < terms; r++) for (let c = 0; c < r; c++) M[r * terms + c] = M[c * terms + r]!;
     // sol = M⁻¹·e0 (M is symmetric); weight of neighbour j = g_j · solᵀ·m_j. Falls back to the weighted mean.
     const ok = solveSymmetricUnit(M, terms, sol);
     let total = 0;
-    for (let q = 0; q < local.length; q += 4) total += local[q + 1]!;
-    for (let q = 0; q < local.length; q += 4) {
-      const g = local[q + 1]!;
+    for (let q = 0; q < nl; q++) total += local[q * 4 + 1]!;
+    if (used + nl > nbr.length) {
+      const size = Math.max(nbr.length * 2, used + nl);
+      const grownN = new Int32Array(size);
+      grownN.set(nbr.subarray(0, used));
+      nbr = grownN;
+      const grownK = new Float64Array(size);
+      grownK.set(kernel.subarray(0, used));
+      kernel = grownK;
+    }
+    const s0 = sol[0]!,
+      s1 = sol[1]!,
+      s2 = sol[2]!;
+    const s3 = terms === 6 ? sol[3]! : 0,
+      s4 = terms === 6 ? sol[4]! : 0,
+      s5 = terms === 6 ? sol[5]! : 0;
+    for (let q = 0; q < nl; q++) {
+      const g = local[q * 4 + 1]!;
       let wgt = g / (total || 1);
       if (ok) {
-        monomials(local[q + 2]!, local[q + 3]!, row, terms);
+        const du = local[q * 4 + 2]!;
+        const dv = local[q * 4 + 3]!;
         let dot = 0;
-        for (let r = 0; r < terms; r++) dot += sol[r]! * row[r]!;
+        dot += s0 * 1;
+        dot += s1 * du;
+        dot += s2 * dv;
+        if (terms === 6) {
+          dot += s3 * (du * du);
+          dot += s4 * (du * dv);
+          dot += s5 * (dv * dv);
+        }
         wgt = g * dot;
       }
-      nbr.push(local[q]!);
-      kernel.push(wgt);
+      nbr[used] = local[q * 4]!;
+      kernel[used] = wgt;
+      used++;
     }
   }
-  start[n] = nbr.length;
+  start[n] = used;
   let cur = Float64Array.from(ws);
   for (let pass = 0; pass < passes; pass++) {
     const next = new Float64Array(n);
@@ -930,18 +1151,6 @@ export function lowPassHeights(
     cur = next;
   }
   return cur;
-}
-
-/** Monomials of a local fit: 1, u, v (plane) and u², uv, v² (quadratic). */
-function monomials(u: number, v: number, out: Float64Array, terms: number) {
-  out[0] = 1;
-  out[1] = u;
-  out[2] = v;
-  if (terms === 6) {
-    out[3] = u * u;
-    out[4] = u * v;
-    out[5] = v * v;
-  }
 }
 
 /** Solve M·x = e0 for a small dense matrix by Gaussian elimination with partial pivoting; false when singular. */
@@ -1154,14 +1363,21 @@ export function flipRegionEdges(
   keepOut: Rig3DSurfaceFootprint[] = [],
 ): number {
   const nt = index.length / 3;
-  const inside = new Map<number, boolean>();
+  const inside = new Int8Array(Math.floor(P.length / 3)).fill(-1);
+  // A corner beyond the footprint's reach is outside it (r > 1 or |w| > depth) without the full test. Exact for an
+  // orthonormal frame, where the squared distance is u² + v² + w²; other frames test every corner (T-2554).
+  const { origin } = fp.frame;
+  const reachMm2 = Math.max(fp.radiusMm.u, fp.radiusMm.v) ** 2 + fp.radiusMm.depth ** 2;
+  const reach2 = frameIsOrthonormal(fp) ? reachMm2 * MM * MM * 1.001 : Infinity;
   const isIn = (i: number) => {
-    let v = inside.get(i);
-    if (v === undefined) {
-      const x = P[i * 3]!, y = P[i * 3 + 1]!, z = P[i * 3 + 2]!; // prettier-ignore
-      v = inFootprint(fp, toSurfaceLocal(fp, x, y, z)) && !keepOut.some((k) => inFootprint(k, toSurfaceLocal(k, x, y, z)));
-      inside.set(i, v);
-    }
+    const known = inside[i]!;
+    if (known >= 0) return known === 1;
+    const x = P[i * 3]!, y = P[i * 3 + 1]!, z = P[i * 3 + 2]!; // prettier-ignore
+    const v =
+      (x - origin.x) ** 2 + (y - origin.y) ** 2 + (z - origin.z) ** 2 <= reach2 &&
+      inFootprint(fp, toSurfaceLocal(fp, x, y, z)) &&
+      !keepOut.some((k) => inFootprint(k, toSurfaceLocal(k, x, y, z)));
+    inside[i] = v ? 1 : 0;
     return v;
   };
   const deformed = new Map<number, Float64Array>();
@@ -1229,19 +1445,39 @@ export function flipRegionEdges(
     return ca < cb ? ca * EDGE_K + cb : cb * EDGE_K + ca;
   };
   let flips = 0;
+  // Every canonical edge of the whole mesh with its triangle count (a new diagonal must be new). Counted once and kept
+  // up to date: a flip adds its diagonal at once and drops the old edge at the end of the pass, exactly what recounting
+  // the mesh each pass gave (T-2554).
+  // A new diagonal joins two corners of candidate triangles (flips stay among them), so only edges whose welded ends
+  // are both such corners are ever asked about: the rest are not counted.
+  const candidates: number[] = [];
+  for (let t = 0; t < nt; t++) if (candidate[t]) candidates.push(t);
+  let maxCanon = 0;
+  for (let k = 0; k < index.length; k++) maxCanon = Math.max(maxCanon, canon[index[k]!]!);
+  const corner = new Uint8Array(maxCanon + 1);
+  for (const t of candidates) for (let k = 0; k < 3; k++) corner[canon[index[t * 3 + k]!]!] = 1;
+  const canonCount = new Map<number, number>();
+  for (let t = 0; t < nt; t++)
+    for (let k = 0; k < 3; k++) {
+      const a = index[t * 3 + k]!;
+      const b = index[t * 3 + ((k + 1) % 3)]!;
+      if (!corner[canon[a]!] || !corner[canon[b]!]) continue;
+      const e = canonKey(a, b);
+      canonCount.set(e, (canonCount.get(e) ?? 0) + 1);
+    }
+  const removed: number[] = [];
   for (let pass = 0; pass < maxPasses; pass++) {
-    // Directed edges by exact vertex ids; every canonical edge of the whole mesh (a new diagonal must be new).
+    // Directed edges by exact vertex ids, of the candidate triangles only.
     const directed = new Map<number, number>();
-    const canonEdges = new Set<number>();
-    for (let t = 0; t < nt; t++) {
+    for (const t of candidates) {
       for (let k = 0; k < 3; k++) {
         const a = index[t * 3 + k]!;
         const b = index[t * 3 + ((k + 1) % 3)]!;
-        canonEdges.add(canonKey(a, b));
-        if (candidate[t]) directed.set(a * EDGE_K + b, t * 3 + k);
+        directed.set(a * EDGE_K + b, t * 3 + k);
       }
     }
     const touched = new Uint8Array(nt);
+    removed.length = 0;
     let passFlips = 0;
     for (const [key, slot] of directed) {
       const t1 = (slot / 3) | 0;
@@ -1255,7 +1491,7 @@ export function flipRegionEdges(
       if (t2 === t1 || touched[t2]) continue;
       const c = index[t1 * 3 + (((slot % 3) + 2) % 3)]!;
       const d = index[t2 * 3 + (((slot2 % 3) + 2) % 3)]!;
-      if (c === d || canon[c] === canon[d] || canonEdges.has(canonKey(c, d))) continue;
+      if (c === d || canon[c] === canon[d] || (canonCount.get(canonKey(c, d)) ?? 0) > 0) continue;
       // Old pair (a, b, c), (b, a, d); new pair (a, d, c), (d, b, c).
       let better = true;
       for (const def of displacement ? [true, false] : [false]) {
@@ -1288,9 +1524,12 @@ export function flipRegionEdges(
       index[t2 * 3 + 1] = b;
       index[t2 * 3 + 2] = c;
       touched[t1] = touched[t2] = 1;
-      canonEdges.add(canonKey(c, d));
+      const cd = canonKey(c, d);
+      canonCount.set(cd, (canonCount.get(cd) ?? 0) + 2);
+      removed.push(canonKey(a, b));
       passFlips++;
     }
+    for (const e of removed) canonCount.set(e, (canonCount.get(e) ?? 0) - 2);
     flips += passFlips;
     if (!passFlips) break;
   }
@@ -1666,11 +1905,15 @@ export function recomputeWeldedNormals(
     const nx = e1y * e2z - e1z * e2y;
     const ny = e1z * e2x - e1x * e2z;
     const nz = e1x * e2y - e1y * e2x;
-    for (const cv of [ca, cb, cc]) {
-      acc[cv * 3] += nx;
-      acc[cv * 3 + 1] += ny;
-      acc[cv * 3 + 2] += nz;
-    }
+    acc[ca * 3] += nx;
+    acc[ca * 3 + 1] += ny;
+    acc[ca * 3 + 2] += nz;
+    acc[cb * 3] += nx;
+    acc[cb * 3 + 1] += ny;
+    acc[cb * 3 + 2] += nz;
+    acc[cc * 3] += nx;
+    acc[cc * 3 + 1] += ny;
+    acc[cc * 3 + 2] += nz;
   }
   let touched = 0;
   for (let i = 0; i < count; i++) {
@@ -2261,6 +2504,9 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
   let dropped: string[] = [];
   let warnedFor = '';
   let registrations = 0;
+  // A region registered again under the same id (a live chest slider, T-2554) keeps its first slot, so refinement order
+  // and budgets, and therefore the mesh, match a fresh build with the same specs.
+  const orderById = new Map<string, number>();
   const softReady = () => softDirty && now() - lastRebuildAt >= minInterval;
 
   const resolveFrame = (spec: Rig3DSurfaceRegionSpec): Rig3DSurfaceFrame => {
@@ -2305,24 +2551,37 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     const budgets = entries.map((e) => triangleBudget * (e.spec.id === focusId ? 4 : 1) * (lodBias < 0 ? 0.25 : 1));
     const spentBy = entries.map(() => 0);
     const tests = entries.map((e) =>
-      regionRefineTest(e.spec, e.fp, {
-        restSignals,
-        displacement,
-        hints: hintsFor(e),
-        relaxFit: (e.spec.relax ?? 0) > 0 && isAdaptiveRegion(e.spec) ? relaxFitOf(m, e.fp, !!e.spec.relaxConvex) : null,
-      }),
+      memoRefineTest(
+        regionRefineTest(e.spec, e.fp, {
+          restSignals,
+          displacement,
+          hints: hintsFor(e),
+          relaxFit: (e.spec.relax ?? 0) > 0 && isAdaptiveRegion(e.spec) ? relaxFitOf(m, e.fp, !!e.spec.relaxConvex) : null,
+        }),
+      ),
     );
     const done = entries.map(() => false);
     for (const e of entries) e.levels = 0;
     let spent = 0;
+    // Plans made for the estimate are reused when nothing was refined since: the mesh, and so the plan, is the same.
+    let meshVersion = 0;
+    const estimates = new Map<number, { plan: RefinePlan; version: number }>();
+    let topoCache: { version: number; topo: RefineTopology } | null = null;
+    const topology = () => {
+      if (topoCache?.version !== meshVersion) topoCache = { version: meshVersion, topo: refineTopologyOf(m) };
+      return topoCache.topo;
+    };
     const order = entries.map((_, i) => i).sort((a, b) => +(entries[b]!.spec.id === focusId) - +(entries[a]!.spec.id === focusId) || a - b);
     for (let level = 1; level <= MAX_REFINE_LEVEL; level++) {
       const cands: Array<{ i: number; cost: number }> = [];
       for (const i of order) {
         if (done[i] || caps[i]! < level || entries[i]!.levels !== level - 1) continue;
-        const plan = planRefine(m, entries[i]!.fp, tests[i]);
+        const plan = planRefine(m, entries[i]!.fp, tests[i], topology);
         if (!plan) done[i] = true;
-        else cands.push({ i, cost: plan.added });
+        else {
+          cands.push({ i, cost: plan.added });
+          estimates.set(i, { plan, version: meshVersion });
+        }
       }
       const used = new Set<number>();
       for (const c of cands) {
@@ -2350,7 +2609,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         }
         for (const o of group) {
           // Plan again: an earlier region this level may have changed the mesh under this one.
-          const plan = planRefine(m, entries[o.i]!.fp, tests[o.i]);
+          const est = estimates.get(o.i);
+          const plan = est && est.version === meshVersion ? est.plan : planRefine(m, entries[o.i]!.fp, tests[o.i], topology);
           // The estimate was made before overlapping regions split this level (a small region inside a larger one):
           // the budgets hold for what is actually added.
           if (!plan || spent + plan.added > allowance || spentBy[o.i]! + plan.added > budgets[o.i]!) {
@@ -2358,6 +2618,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
             continue;
           }
           applyRefine(m, plan);
+          meshVersion++;
           spentBy[o.i]! += plan.added;
           spent += plan.added;
           entries[o.i]!.levels = level;
@@ -2367,10 +2628,13 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     return spent;
   };
 
-  const rebuild = (retry = true): void => {
-    const entries = [...regions.values()];
+  const rebuild = (retriesLeft = 2, measuredStages?: number): void => {
+    const entries = [...regions.values()].sort((a, b) => a.order - b.order);
     const reserved = reservedNow();
-    const stageEstimate = lastStageTriangles;
+    // The plan is a function of the regions and budgets, never of earlier plans (T-2554): refine for the whole budget,
+    // and only when the stages then overflow it, once more without their measured cost. The stage cost depends on how
+    // the budget was shared out, so a cost measured by an earlier plan would give another mesh than a cold build.
+    const stageEstimate = measuredStages ?? 0;
     const m = cloneMeshData(pristine);
     const flipAll = () => {
       const displacement = opts.staticDisplacement?.() ?? null;
@@ -2541,8 +2805,9 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     addedTriangles = skinTriangleCount + extra.length / 3 - pristineTriangles;
     lastReserved = reserved;
     // Stages (ports) cost more than the last build suggested: refine again with the measured stage cost.
-    if (retry && addedTriangles + reserved > totalBudget && lastStageTriangles > stageEstimate) {
-      rebuild(false);
+    // Each pass refines for less, so the stages rarely grow again; two retries keep a rare overflow within budget.
+    if (retriesLeft > 0 && addedTriangles + reserved > totalBudget && lastStageTriangles > stageEstimate) {
+      rebuild(retriesLeft - 1, lastStageTriangles);
       return;
     }
 
@@ -2668,8 +2933,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     base = Float32Array.from(P);
     baseNrm = nrm;
     weld = Uint32Array.from(m.canon);
-    geo.computeBoundingBox();
-    geo.computeBoundingSphere();
+    computeGeometryBounds(geo);
     dirty = false;
     softDirty = false;
     lastRebuildAt = now();
@@ -2694,8 +2958,9 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         verts: new Uint32Array(0),
         local: new Float32Array(0),
         levels: 0,
-        order: registrations++,
+        order: orderById.get(spec.id) ?? registrations++,
       };
+      orderById.set(spec.id, entry.order);
       regions.set(spec.id, entry);
       dirty = true;
       return {

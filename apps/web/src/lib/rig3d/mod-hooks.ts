@@ -141,6 +141,11 @@ export interface Rig3DAttachmentHook {
   id: string;
   label?: string;
   adultOnly?: boolean;
+  /**
+   * customAnatomy keys this attachment's update() follows live (T-2554): when only these change, the rig passes the new
+   * values on the next frame (`frame.customAnatomy`) instead of rebuilding. Leave a key out when mount reads it.
+   */
+  liveCustomAnatomyKeys?: readonly string[];
   mount: (ctx: Rig3DAttachmentContext) => Rig3DAttachmentInstance | void;
 }
 

@@ -571,6 +571,25 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   };
 }
 
+/**
+ * Displacement of every body vertex per unit weight of one morph target, as evaluateUniversalHuman applies it (posQuant,
+ * then the build/height scale; the head blend is left out, so use it for targets below the neck). Lets a rig preview a
+ * body-proportion slider live by adding Δweight × this, then rebuild once the slider is let go (T-2554).
+ */
+export function bodyMorphDirection(ev: EvaluatedUniversalHuman, target: string): Float32Array | null {
+  const t = ev.asset.targets[target];
+  if (!t?.idx || !t.d) return null;
+  const invQ = 1 / ev.asset.meta.posQuant;
+  const out = new Float32Array(ev.bodyPos.length);
+  for (let i = 0; i < t.idx.length; i++) {
+    const dst = t.idx[i]! * 3;
+    out[dst] = t.d[i * 3]! * invQ * ev.scaleXZ;
+    out[dst + 1] = t.d[i * 3 + 1]! * invQ * ev.scaleY;
+    out[dst + 2] = t.d[i * 3 + 2]! * invQ * ev.scaleXZ;
+  }
+  return out;
+}
+
 export function buildSubmeshGeometry(src: Uint16Array, uv: Float32Array, tris: Uint16Array, ev: EvaluatedUniversalHuman): THREE.BufferGeometry {
   const count = src.length;
   const pos = new Float32Array(count * 3);

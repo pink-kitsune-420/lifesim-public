@@ -1,8 +1,8 @@
 import type { MeshQualityReport, SurfaceBulgeOptions, SurfaceBulgeReport } from './mesh-quality';
 import type * as THREE from 'three';
-import type { MakeupConfig, SkeletonPose } from '@lifesim/bundled';
+import type { MakeupConfig, RigPalette, SkeletonPose } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
-import type { AnatomyDetailLevel } from './anatomy-detail';
+import type { AnatomyDetailLevel, AnatomyDetailPreset } from './anatomy-detail';
 import type { OralAnimationInput, OralDebugMetrics } from './oral-anatomy';
 import type { Rig3DOrificeDefinition, Rig3DOrificeInput, Rig3DOrificeMetrics } from './orifice-system';
 import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
@@ -49,6 +49,21 @@ export interface Rig3DDetailState {
   appendageSegments: { rings: number; radial: number };
   rebuilds: number;
   droppedCorrectives: string[];
+  /** The rig runs its own preset (setDetailPreset), not the device's Anatomy Detail setting. */
+  override?: boolean;
+  /** Camera distance the distance LOD last used (m); hand it to the next build with `far` (T-2554). */
+  viewDistanceM?: number;
+}
+
+/** Per-rig build options (T-2554). Every field is optional; a plain build follows the Anatomy Detail setting. */
+export interface Rig3DBuildOptions {
+  /**
+   * Start the distance LOD where the previous rig of this view left it (its getDetailState()), so the first frame does
+   * not swap the appendages to another tessellation and plan the skin again.
+   */
+  distanceLod?: { viewDistanceM: number; far: boolean };
+  /** Build at this preset instead of the setting, e.g. a draft without region refinement while a slider drags; see setDetailPreset. */
+  detailPreset?: AnatomyDetailPreset;
 }
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
@@ -303,6 +318,22 @@ export interface Rig3DInstance {
   setDetailFocus?: (point: THREE.Vector3 | null, radiusMm?: number) => string | null;
   /** Camera distance for the distance LOD when no camera reaches `updateVisibility`. */
   setDetailViewDistance?: (metres: number) => void;
+  /**
+   * Run this rig at its own Anatomy Detail preset (T-2554), or null to follow the device setting again. Applies like a
+   * setting change: regions, ports, soft tissue and appendages re-plan in place, with no rebuild of the rig.
+   */
+  setDetailPreset?: (preset: AnatomyDetailPreset | null) => void;
+  /**
+   * Hand attachments new customAnatomy values without a rebuild (T-2554). True when every changed key is one a mounted
+   * attachment declared live (liveCustomAnatomyKeys) and Base itself does not build from; false means rebuild the rig.
+   */
+  setCustomAnatomy?: (next: Record<string, string | boolean | number> | undefined) => boolean;
+  /**
+   * Preview a palette that differs only in body proportions this rig can show live (chest size) and in live
+   * customAnatomy (T-2554): the torso takes the body morph's change as a deformer. It is a preview: rebuild the rig
+   * with the palette once the slider is let go. False means rebuild now.
+   */
+  previewPalette?: (next: RigPalette) => boolean;
   getDetailState?: () => Rig3DDetailState;
   /**
    * Mesh quality of the torso skin as it is drawn at rest (T-2546): folded triangles, slivers, short edges, creases.

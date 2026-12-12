@@ -64,6 +64,7 @@ import {
   subscribeAnatomyDetail,
   type AnatomyDetailPreset,
 } from './anatomy-detail';
+import { computeGeometryBounds } from './geometry-bounds';
 import {
   createOralPortAdapter,
   createTorsoPortSystem,
@@ -100,6 +101,7 @@ import type {
   InteractionSocketId,
   JointWorldMap,
   Rig3DAnatomyFrameStats,
+  Rig3DBuildOptions,
   Rig3DInstance,
   Rig3DSkinSite,
   RigDebugOverlayOptions,
@@ -113,8 +115,10 @@ import {
   buildFittedGarmentGeometry,
   buildHeadGeometry,
   buildSubmeshGeometry,
+  bodyMorphDirection,
   buildTorsoSkinGeometry,
   evaluateUniversalHuman,
+  resolveMorphWeights,
   type EvaluatedUniversalHuman,
   GARMENT_BITS,
 } from './universal-human-data';
@@ -234,6 +238,15 @@ function buildSmoothEyeballGeometry(radius: number): THREE.BufferGeometry {
 }
 
 /** Distance LOD (T-2531): appendages and refined regions step down a level beyond 2.5 m and come back under 2 m. */
+/** Body morph target the chest-size slider drives, and the torso attribute that carries it for live previews. */
+const CHEST_SIZE_MORPH = 'breast_cup';
+const CHEST_SIZE_PREVIEW_ATTR = 'previewChestSize';
+/** Palette fields previewPalette() can show live: changing only these (and live customAnatomy) skips the rebuild. */
+const PREVIEW_PALETTE_KEYS = new Set(['chestScale', 'customAnatomy', 'customBodyLayers']);
+const CHEST_SIZE_PREVIEW_DEFORMER = 'core.chestSizePreview';
+
+/** customAnatomy keys Base itself builds from; a change to one always rebuilds the rig (T-2554). */
+const BASE_BUILT_CUSTOM_KEYS: ReadonlySet<string> = new Set(['gluteFullness']);
 export const LOD_FAR_ENTER_M = 2.5;
 export const LOD_FAR_LEAVE_M = 2.0;
 /** Soft detail changes (focus boost, distance LOD) rebuild the torso at most this often. */
@@ -420,8 +433,16 @@ export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vec
   out.set(cand[at * 3]!, cand[at * 3 + 1]!, cand[at * 3 + 2]!);
 }
 
-export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender): Rig3DInstance {
+export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender, buildOptions: Rig3DBuildOptions = {}): Rig3DInstance {
   const render = styleRender ?? resolveArtStyle().render;
+  // Anatomy Detail this rig starts at: the device setting, or a per-rig preset (a slider-drag draft, T-2554).
+  const startDetail = buildOptions.detailPreset ?? getActiveAnatomyDetail();
+  // A rig with its own preset (a slider-drag draft) ignores the setting until setDetailPreset(null).
+  let detailOverride = !!buildOptions.detailPreset;
+  /** A pointwise deformer changed during a draft: re-plan the refinement once the draft ends. */
+  let deformReplanPending = false;
+  /** The draft just ended: this frame plans the skin after the attachments have updated (T-2554). */
+  let settlingDraft = false;
   const profile = resolveStyleProfile(render);
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const ramps = buildCharacterRamps(
@@ -587,7 +608,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     ol.name = `${name}_outline`;
     ol.userData.isOutline = true;
     ol.frustumCulled = false;
-    ol.bind(skeleton);
+    // An explicit bind matrix keeps the skeleton's inverses. A bare bind() recomputes them from the current pose, which
+    // overwrites the soft-tissue spring slots placed by then (appendage outlines attach after the soft bodies register).
+    ol.updateMatrixWorld(true);
+    ol.bind(skeleton, ol.matrixWorld);
     root.add(ol);
     return ol;
   };
@@ -621,6 +645,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         (pal.shoeStyle !== 'barefoot' ? GARMENT_BITS.SHOES : 0);
 
   const torsoGeo = trackGeo(buildTorsoSkinGeometry(ev, occludedGarmentMask));
+  // Chest-size morph per unit weight on each torso vertex, for the live slider preview (T-2554). Refinement
+  // interpolates it onto the vertices it adds, like every other attribute.
+  {
+    const dir = bodyMorphDirection(ev, CHEST_SIZE_MORPH);
+    if (dir) {
+      const src = ev.asset.torsoSrc;
+      const a = new Float32Array(src.length * 3);
+      for (let i = 0; i < src.length; i++) {
+        a[i * 3] = dir[src[i]! * 3]!;
+        a[i * 3 + 1] = dir[src[i]! * 3 + 1]!;
+        a[i * 3 + 2] = dir[src[i]! * 3 + 2]!;
+      }
+      torsoGeo.setAttribute(CHEST_SIZE_PREVIEW_ATTR, new THREE.BufferAttribute(a, 3));
+    }
+  }
   const torsoMesh = new THREE.SkinnedMesh(torsoGeo, skinMat);
   torsoMesh.name = 'torso_skin';
   torsoMesh.frustumCulled = false;
@@ -654,8 +693,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (surfaceRegions) surfaceRegions.recomputeMovedNormals(pos, nrm);
     else if (torsoDeformers.size) torsoGeo.computeVertexNormals();
     nrmAttr.needsUpdate = true;
-    torsoGeo.computeBoundingBox();
-    torsoGeo.computeBoundingSphere();
+    computeGeometryBounds(torsoGeo);
     torsoStaticPos = new Float32Array(pos);
     torsoStaticNrm = new Float32Array(nrm);
     skinContacts?.staticChanged();
@@ -674,13 +712,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (options?.pointwise) pointwiseDeformers.add(id);
     else pointwiseDeformers.delete(id);
     applyTorsoDeformers();
-    // The refinement depends on the deformed shape: re-plan it (throttled like other soft changes).
-    if (options?.pointwise || wasPointwise) surfaceRegions?.invalidate(true);
+    // The refinement depends on the deformed shape: re-plan it (throttled like other soft changes). A draft has no
+    // refinement to re-plan, so a sculpt dragged live only re-applies; the re-plan waits for the draft to end.
+    if (options?.pointwise || wasPointwise) replanForDeformers();
   };
   const removeTorsoDeformation = (id: string) => {
     const wasPointwise = pointwiseDeformers.delete(id);
     if (torsoDeformers.delete(id)) applyTorsoDeformers();
-    if (wasPointwise) surfaceRegions?.invalidate(true);
+    if (wasPointwise) replanForDeformers();
+  };
+  const replanForDeformers = () => {
+    if (detailOverride) deformReplanPending = true;
+    else surfaceRegions?.invalidate(true);
   };
   const samplePos = new Float32Array(3);
   const sampleBase = new Float32Array(3);
@@ -1244,10 +1287,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   surfaceRegions = createTorsoSurfaceRegions({
     geometry: torsoGeo,
     resolveAnchor: (name) => surfaceAnchorFrames[name] ?? null,
-    maxSubdivision: getActiveAnatomyDetail().regionSubdivision,
-    triangleBudget: getActiveAnatomyDetail().regionTriangleBudget,
-    totalTriangleBudget: getActiveAnatomyDetail().anatomyTriangleBudget,
-    morphBudget: { maxTargets: getActiveAnatomyDetail().maxMorphCorrectives, maxBytes: getActiveAnatomyDetail().morphMemoryBytes },
+    maxSubdivision: startDetail.regionSubdivision,
+    triangleBudget: startDetail.regionTriangleBudget,
+    totalTriangleBudget: startDetail.anatomyTriangleBudget,
+    morphBudget: { maxTargets: startDetail.maxMorphCorrectives, maxBytes: startDetail.morphMemoryBytes },
     // Every visible appendage vertex copies every torso morph target (positions only).
     extraMorphVertices: () => skinAppendages?.cost().vertices ?? 0,
     channels: surfaceChannels,
@@ -1288,7 +1331,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const allowAdultContent = isAdultHooksAllowed(pal.age);
   const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);
   // Body ports (T-2519): openings + canals welded into torso_skin, solved per frame.
-  const initialDetail = getActiveAnatomyDetail();
+  const initialDetail = startDetail;
   let portSystem: TorsoPortSystem | null = createTorsoPortSystem({
     regions: surfaceRegions,
     geometry: torsoGeo,
@@ -1316,7 +1359,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
   const cleftSpec = glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 });
   trackRegion(cleftSpec, surfaceRegions.register(cleftSpec));
-  surfaceRegions.flush();
+  // Planned with the attachments' regions after they mount (one re-plan per build, T-2554); anything that reads the
+  // region before then plans it on demand.
   let poseSignals: Rig3DPoseSignals = { ...REST_POSE_SIGNALS };
   const registerSurfaceRegion = (spec: Rig3DSurfaceRegionSpec): Rig3DSurfaceRegionHandle | null => {
     if (!surfaceRegions || !spec?.id) return null;
@@ -1341,6 +1385,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   softTissue.addPaintTarget(torsoGeo);
   for (const g of garmentGeometries) softTissue.addPaintTarget(g);
   // Skin-welded appendages (T-2525): share the torso's material, texture, weights and outline.
+  // While attachments mount, appendage binds wait for the single torso rebuild after the last mount (T-2554): a bind
+  // reads the refined region, and reading it mid-mount rebuilt the whole torso once per registration.
+  let attachmentsMounting = false;
+  // Appendages an attachment registers in its frame update bind after that frame's one flush (T-2554).
+  let attachmentsUpdating = false;
   skinAppendages = createSkinAppendageSystem({
     torsoMesh,
     skeleton,
@@ -1356,6 +1405,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     // Appendage outlines read the per-vertex aOutlineMask (thin where they lie on the skin).
     attachOutline: torsoOutline ? (name, geo) => attachSkinnedOutline(name, geo, true) : undefined,
     allowAdult: allowAdultContent,
+    deferBind: () => attachmentsMounting || attachmentsUpdating,
   });
   // Appendages spend from the whole-body triangle budget first, and adaptive regions stay dense at their roots.
   surfaceRegions.addTriangleReserve(() => skinAppendages?.cost().triangles ?? 0);
@@ -1430,10 +1480,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       gluteFullness01,
       scale: ev.scaleXZ ?? 1,
     });
-    for (const spec of presets) {
-      if (isMinor && spec.region === 'glutes') spec.massKg *= 0.35;
-      softTissue.register(spec);
-    }
+    const st = softTissue;
+    st.batch(() => {
+      for (const spec of presets) {
+        if (isMinor && spec.region === 'glutes') spec.massKg *= 0.35;
+        st.register(spec);
+      }
+    });
   }
   const ownedSoftBodies = new Set<Rig3DSoftBodyHandle>();
   const registerSoftBody = (spec: Rig3DSoftBodySpec): Rig3DSoftBodyHandle | null => {
@@ -1675,12 +1728,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // Detail sizing for attachments (T-2531): one live object shared through ctx.style.detail, updated in place when the
   // preset or the distance LOD changes, so an add-on re-sizes its parts on its next update.
   let detailPreset: AnatomyDetailPreset = initialDetail;
-  const detailSizing = detailSizingOf(initialDetail);
+  const detailSizing = detailSizingOf(initialDetail, detailOverride);
   const reliefUniforms = skinMat.userData.perfusionUniforms as Partial<SurfaceChannelUniforms> | undefined;
   /** Distance LOD with hysteresis: far beyond LOD_FAR_ENTER_M, near again under LOD_FAR_LEAVE_M. */
-  let lodFar = false;
+  let lodFar = buildOptions.distanceLod?.far === true;
   let lodSwitchedAt = -Infinity;
-  let viewDistanceM = 0;
+  let viewDistanceM = Math.max(0, buildOptions.distanceLod?.viewDistanceM ?? 0) || 0;
   const applyDetailSizing = () => {
     const idx = ANATOMY_DETAIL_LEVELS.indexOf(detailPreset.level);
     const lower = ANATOMY_DETAIL_PRESETS[ANATOMY_DETAIL_LEVELS[Math.max(0, idx - 1)]!].appendageSegments;
@@ -1718,7 +1771,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     lodSwitchedAt = nowMs();
     applyDetailSizing();
   };
-  const offAnatomyDetail = subscribeAnatomyDetail((preset) => {
+  const applyDetailPreset = (preset: AnatomyDetailPreset) => {
     detailPreset = preset;
     applyDetailSizing();
     surfaceRegions?.setMaxSubdivision(preset.regionSubdivision);
@@ -1728,6 +1781,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     portSystem?.setTessellation(preset.canalRings, preset.canalRadial);
     softTissue?.setDetail(preset);
     skinContacts?.setMaxContacts(preset.maxSkinContacts);
+  };
+  const offAnatomyDetail = subscribeAnatomyDetail((preset) => {
+    if (!detailOverride) applyDetailPreset(preset);
   });
   const registerPort = (spec: Rig3DPortSpec): Rig3DPortHandle | null => {
     if (!portSystem || !spec?.id || !spec.regionId) return null;
@@ -1838,6 +1894,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   orificeRegistry.register(mouthController);
 
   const mountedAttachments: Rig3DAttachmentInstance[] = [];
+  // customAnatomy the attachments see each frame; keys they follow live change it without a rebuild (T-2554).
+  let liveCustomAnatomy = pal.customAnatomy;
+  const liveCustomKeys = new Set<string>();
+  attachmentsMounting = true;
   for (const hook of rig3DAttachmentHooksOf({ actorAge: pal.age })) {
     try {
       const inst = hook.mount({
@@ -1906,14 +1966,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         },
         registerOrifice: (controller) => orificeRegistry.register(controller),
       });
-      if (inst) mountedAttachments.push(inst);
+      if (inst) {
+        mountedAttachments.push(inst);
+        for (const k of hook.liveCustomAnatomyKeys ?? []) if (typeof k === 'string') liveCustomKeys.add(k);
+      }
     } catch {
       // Never fail rig creation because of an external attachment hook.
     }
   }
-  // Include every appendage in the final reserve and morph-memory plan, then rebuild all attachment regions and ports.
+  attachmentsMounting = false;
+  // Include every appendage in the final reserve and morph-memory plan, then rebuild all attachment regions and ports
+  // once; that rebuild binds the pending appendages (or bind them here when nothing needed a rebuild).
+  const rebuildsBeforeMountFlush = surfaceRegions.stats().rebuilds;
   syncAppendageCosts(true);
   surfaceRegions.flush();
+  if (surfaceRegions.stats().rebuilds === rebuildsBeforeMountFlush) skinAppendages?.rebindAll();
 
   // Hands on ports (T-2519): self hands via arm IK + finger bones, examiner hands as light meshes on the hips.
   const hipsBone = bonesByName.hips!;
@@ -2469,7 +2536,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     syncAppendageCosts();
     // Surface regions: apply pending rebuilds (new regions, Anatomy Detail changes), then drive pose correctives.
     if (surfaceRegions) {
-      if (surfaceRegions.dirty) surfaceRegions.flush();
+      // Leaving a draft: attachments apply the region changes they held back in this frame's update, so the skin is
+      // planned once, after them (T-2554).
+      if (surfaceRegions.dirty && !settlingDraft) surfaceRegions.flush();
       poseSignals = computePoseSignals(bonesByName, { gluteFullness01 });
       const infl = torsoMesh.morphTargetInfluences;
       if (infl && infl.length) {
@@ -2491,8 +2560,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       breathWave: bodyFrame.breathWave,
       flushStrength: flushLevel,
       hipsVelocity,
-      customAnatomy: pal.customAnatomy,
+      customAnatomy: liveCustomAnatomy,
     };
+    attachmentsUpdating = true;
     for (const att of mountedAttachments) {
       try {
         att.update?.(modCtx);
@@ -2500,6 +2570,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         // Isolate external mod runtime errors
       }
     }
+    attachmentsUpdating = false;
     if (activeModAnimId) {
       const animHook = rig3DAnimationHooksOf({ actorAge: pal.age }).find((h) => h.id === activeModAnimId);
       try {
@@ -2512,7 +2583,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     // Attachments and the auto Anatomy Detail step-down can dirty the regions after the flush at the top of the frame.
     // Rebuild now: otherwise a lazy regionVerts() would rebuild the torso in the middle of the skin contacts update,
     // after it has read the vertex count and port ranges.
+    // Appendages registered this frame: plan for them (cost, refine hints) in the same flush, then bind them.
+    if (skinAppendages?.list().some((h) => h.status === 'pending')) syncAppendageCosts(true);
     if (surfaceRegions?.dirty) surfaceRegions.flush();
+    skinAppendages?.bindPending();
+    settlingDraft = false;
     // Hands push this frame's finger contacts; then every port nobody solved yet is solved and written.
     fingerEffectors.update(stepDt);
     const tPorts = nowMs();
@@ -2608,6 +2683,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return out as Partial<Record<HumanoidJointKey, THREE.Vector3>>;
   };
 
+  // Camera framing reads this every frame: a mesh's box is recomputed only when its positions changed (T-2554).
+  const boxVersion = new WeakMap<THREE.BufferGeometry, { attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute; version: number }>();
+  const worldBox = new THREE.Box3();
   const getBoundingMetrics = () => {
     root.updateMatrixWorld(true);
     const minY = 0;
@@ -2615,9 +2693,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     let maxY = Math.max(crownWorld.y, 0.5);
     headBone.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.visible && obj.geometry && !obj.userData.isNonStructural) {
-        obj.geometry.computeBoundingBox();
-        if (obj.geometry.boundingBox) {
-          const b = obj.geometry.boundingBox.clone().applyMatrix4(obj.matrixWorld);
+        const g = obj.geometry as THREE.BufferGeometry;
+        const attr = g.getAttribute('position');
+        const seen = boxVersion.get(g);
+        if (!g.boundingBox || !attr || !seen || seen.attr !== attr || seen.version !== (attr as THREE.BufferAttribute).version) {
+          g.computeBoundingBox();
+          if (attr) boxVersion.set(g, { attr, version: (attr as THREE.BufferAttribute).version });
+        }
+        if (g.boundingBox) {
+          const b = worldBox.copy(g.boundingBox).applyMatrix4(obj.matrixWorld);
           if (b.max.y > maxY) maxY = b.max.y;
         }
       }
@@ -2846,6 +2930,42 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return inspectSurfaceBulge(pos, nrmAttr ? (nrmAttr.array as ArrayLike<number>) : null, center, normal, options);
   };
 
+  const applyLiveCustomAnatomy = (next: Record<string, string | boolean | number> | undefined): boolean => {
+    const a = liveCustomAnatomy ?? {};
+    const b = next ?? {};
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (a[k] === b[k]) continue;
+      // Base builds the body from these (glute fullness shapes the hips and the cleft region).
+      if (BASE_BUILT_CUSTOM_KEYS.has(k) || !liveCustomKeys.has(k)) return false;
+    }
+    liveCustomAnatomy = next;
+    return true;
+  };
+  // Live chest-size preview (T-2554): the torso takes Δweight × the chest-size morph, as a plain (not pointwise)
+  // deformer, so nothing re-plans while the slider moves. The stage rebuilds the rig once the slider is let go.
+  const chestSizeWeight = (p: RigPalette) => resolveMorphWeights(p, render, profile)[CHEST_SIZE_MORPH] ?? 0;
+  const builtChestSizeWeight = chestSizeWeight(pal);
+  const previewPalette = (next: RigPalette): boolean => {
+    const a = pal as unknown as Record<string, unknown>;
+    const b = next as unknown as Record<string, unknown>;
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (PREVIEW_PALETTE_KEYS.has(k) || a[k] === b[k]) continue;
+      if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
+    }
+    if (!applyLiveCustomAnatomy(next.customAnatomy)) return false;
+    const dw = chestSizeWeight(next) - builtChestSizeWeight;
+    if (Math.abs(dw) < 1e-6) {
+      if (torsoDeformers.has(CHEST_SIZE_PREVIEW_DEFORMER)) removeTorsoDeformation(CHEST_SIZE_PREVIEW_DEFORMER);
+      return true;
+    }
+    deformTorsoVertices(CHEST_SIZE_PREVIEW_DEFORMER, (pos, _base, count) => {
+      const dir = torsoGeo.getAttribute(CHEST_SIZE_PREVIEW_ATTR) as THREE.BufferAttribute | undefined;
+      if (!dir || dir.count < count) return;
+      const d = dir.array as Float32Array;
+      for (let i = 0; i < count * 3; i++) pos[i] = pos[i]! + dw * d[i]!;
+    });
+    return true;
+  };
   return {
     kind: 'procedural',
     root,
@@ -2955,7 +3075,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       appendageSegments: { ...detailSizing.appendageSegments },
       rebuilds: surfaceRegions?.stats().rebuilds ?? 0,
       droppedCorrectives: surfaceRegions?.stats().droppedCorrectives ?? [],
+      override: detailOverride,
+      viewDistanceM,
     }),
+    setCustomAnatomy: (next) => applyLiveCustomAnatomy(next),
+    previewPalette: (next) => previewPalette(next),
+    setDetailPreset: (preset) => {
+      detailOverride = !!preset;
+      detailSizing.draft = detailOverride;
+      applyDetailPreset(preset ?? getActiveAnatomyDetail());
+      if (!detailOverride) settlingDraft = true;
+      if (!detailOverride && deformReplanPending) {
+        deformReplanPending = false;
+        surfaceRegions?.invalidate();
+      }
+    },
     getSurfaceCorrectives: () => {
       const ids = surfaceRegions?.correctiveIds() ?? [];
       const infl = torsoMesh.morphTargetInfluences ?? [];

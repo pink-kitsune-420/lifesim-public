@@ -61,10 +61,15 @@ export interface Rig3DDetailSizing {
   appendageSegments: { rings: number; radial: number };
   reliefSlots: 1 | 2;
   level: AnatomyDetailLevel;
+  /**
+   * The rig runs a quick draft while a slider drags (T-2554). An attachment may put off costly re-plans (re-registering
+   * surface regions) until this clears; it clears in place when the drag settles, and the attachment catches up then.
+   */
+  draft: boolean;
 }
 
-export function detailSizingOf(preset: AnatomyDetailPreset): Rig3DDetailSizing {
-  return { appendageSegments: { ...preset.appendageSegments }, reliefSlots: preset.reliefSlots, level: preset.level };
+export function detailSizingOf(preset: AnatomyDetailPreset, draft = false): Rig3DDetailSizing {
+  return { appendageSegments: { ...preset.appendageSegments }, reliefSlots: preset.reliefSlots, level: preset.level, draft };
 }
 
 /** Morph texture bytes: one RGBA float texel per vertex, target and attribute (positions, plus normals when present). */

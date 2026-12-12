@@ -55,7 +55,11 @@ export interface Rig3DSkinAppendageSpec {
   smoothUnderRoot?: boolean;
 }
 
-export type Rig3DSkinAppendageStatus = 'ready' | 'failed' | 'disposed';
+/**
+ * `pending`: registered while the rig mounts its attachments (T-2554). The bind waits for the rig's one torso rebuild
+ * after every attachment has mounted, so a mount never forces extra rebuilds; it is ready before the first frame.
+ */
+export type Rig3DSkinAppendageStatus = 'ready' | 'pending' | 'failed' | 'disposed';
 
 export interface Rig3DSkinAppendageHandle {
   readonly id: string;
@@ -96,6 +100,12 @@ export interface SkinAppendageSystemOptions {
   /** Inverted-hull outline for an appendage; the geometry carries `aOutlineMask` (0..1 thickness per vertex). */
   attachOutline?: (name: string, geometry: THREE.BufferGeometry) => THREE.SkinnedMesh | null;
   allowAdult?: boolean;
+  /**
+   * True while binds should wait (the rig is mounting or updating its attachments, T-2554): a new appendage is
+   * `pending` until the next rebindAll() or bindPending(). It already counts in cost() and refineHints(), so the one
+   * rebuild that follows plans for it.
+   */
+  deferBind?: () => boolean;
 }
 
 /** What skin contacts did this frame (see SkinContactSystem.addDisplacement and solids). */
@@ -110,6 +120,8 @@ export interface SkinAppendageSystem {
   rebindAll(): void;
   /** The torso's static shape changed (deformers): re-snap every root. */
   resnapAll(): void;
+  /** Bind the appendages still pending (no torso rebuild bound them); true when there were any. */
+  bindPending(): boolean;
   /**
    * Ride the skin contacts of this frame (T-2549): each appendage takes the displacement of the skin under its root
    * and turns with it, and nothing of it stays inside a solid. Pass null (or no displacement) to settle back.
@@ -872,7 +884,10 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         dispose: () => unregister(e),
       };
       entries.set(spec.id, e);
-      bind(e);
+      if (opts.deferBind?.()) {
+        e.status = 'pending';
+        mesh.visible = false;
+      } else bind(e);
       if (spec.outline !== false && opts.attachOutline) {
         e.outline = opts.attachOutline(mesh.name, spec.geometry);
         if (e.outline) {
@@ -892,6 +907,16 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     resnapAll() {
       for (const e of entries.values()) if (e.status === 'ready') snapAndMap(e);
     },
+    bindPending() {
+      let any = false;
+      for (const e of entries.values()) {
+        if (e.status !== 'pending') continue;
+        any = true;
+        bind(e);
+        if (e.outline) e.outline.visible = e.mesh.visible;
+      }
+      return any;
+    },
     rootDiscs() {
       const out: Array<{ point: THREE.Vector3; radiusMm: number }> = [];
       for (const e of entries.values()) if (e.status === 'ready' && e.mesh.visible && e.disc && weldValid(e)) out.push(e.disc);
@@ -904,7 +929,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     cost() {
       const out = { meshes: 0, triangles: 0, vertices: 0, morphVertices: 0 };
       for (const e of entries.values()) {
-        if (e.status !== 'ready' || !e.mesh.visible) continue;
+        if (e.status !== 'pending' && (e.status !== 'ready' || !e.mesh.visible)) continue;
         const g = e.mesh.geometry;
         const n = g.getAttribute('position').count;
         out.meshes++;
@@ -917,7 +942,8 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     refineHints() {
       const out: Array<{ point: THREE.Vector3; radiusMm: number; flattenMm?: number }> = [];
       for (const e of entries.values()) {
-        if (e.status !== 'ready' || !e.mesh.visible || !e.row0.length || e.source.length < 3) continue;
+        if (e.status !== 'pending' && (e.status !== 'ready' || !e.mesh.visible)) continue;
+        if (!e.row0.length || e.source.length < 3) continue;
         const c = new THREE.Vector3();
         for (const v of e.row0) c.add(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!));
         c.divideScalar(e.row0.length);

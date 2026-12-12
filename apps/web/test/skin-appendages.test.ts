@@ -436,6 +436,47 @@ describe('skin-welded appendages (T-2525)', () => {
     expect(seen['editorial-realism']!.outline).toBe(false);
   });
 
+  it('an outlined appendage added after a soft body keeps the spring bind matrices (T-2554)', () => {
+    const id = `test.appendage.${Math.random().toString(36).slice(2)}`;
+    registerRig3DAttachmentHook({
+      id,
+      mount: (ctx) => {
+        ctx.registerSoftBody!({
+          id: 'test.spring',
+          region: 'chest',
+          parentBone: 'chest',
+          anchor: ctx.anchors.chestL.clone().addScaledVector(ctx.anchors.chestNormalL, -0.02),
+          normal: ctx.anchors.chestNormalL.clone(),
+          radiusMm: { u: 60, v: 60, depth: 50 },
+          massKg: 0.3,
+          stiffness: 40,
+          damping: 2,
+          maxOffsetMm: 10,
+          rotational: true,
+        });
+        const { geo, rootRows } = tube(smoothChestSite(ctx), ctx.anchors.chestNormalL);
+        ctx.registerSkinAppendage!({ id: 'test.tube', geometry: geo, rootRows, blendMm: 8 });
+      },
+    });
+    const rig = buildProceduralAnimeRig(adultPalette(28), resolveArtStyle('soft-anime-cel').render);
+    try {
+      expect(rig.root.getObjectByName('appendage_test.tube_outline')).toBeTruthy();
+      rig.root.updateMatrixWorld(true);
+      const sk = torsoOf(rig).skeleton;
+      const spring = sk.bones.findIndex((b) => b.name.includes('test.spring'));
+      const chest = sk.bones.findIndex((b) => b.name === 'chest');
+      expect(spring).toBeGreaterThan(0);
+      // At rest a spring skins exactly like its parent. A bare bind() recomputes every inverse from the current pose and
+      // leaves the spring's skin pulled to wherever its slot bone happened to be.
+      const viaSpring = new THREE.Matrix4().multiplyMatrices(sk.bones[spring]!.matrixWorld, sk.boneInverses[spring]!);
+      const viaChest = new THREE.Matrix4().multiplyMatrices(sk.bones[chest]!.matrixWorld, sk.boneInverses[chest]!);
+      viaSpring.elements.forEach((v, i) => expect(v).toBeCloseTo(viaChest.elements[i]!, 5));
+    } finally {
+      rig.dispose();
+      unregisterRig3DAttachmentHook(id);
+    }
+  });
+
   it('thins the ink outline to nothing where the appendage lies on the skin (T-2531)', () => {
     withAppendage({ artStyle: 'soft-anime-cel' }, (_ctx, rig, h) => {
       const outline = rig.root.getObjectByName('appendage_test.tube_outline') as THREE.SkinnedMesh;

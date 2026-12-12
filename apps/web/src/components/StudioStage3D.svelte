@@ -19,6 +19,7 @@
     createInspectionController,
     createInteriorCameraController,
     createLinearDepthMaterial,
+    createRebuildScheduler,
     drawOpenPose2D,
     exportAiTrainingKitZip,
     exportAiVideoSequenceZip,
@@ -44,6 +45,9 @@
     type Rig3DDetailState,
     type MeshQualityReport,
     type Rig3DInstance,
+    type Rig3DBuildOptions,
+    type AnatomyDetailPreset,
+    getActiveAnatomyDetail,
     type RigDebugOverlayOptions,
     type RigPlaybackOptions,
   } from '../lib/rig3d';
@@ -226,36 +230,102 @@
     return g;
   }
 
-  async function rebuildRig() {
-    if (!scene || !camera || is2DActive || disposed) return;
-    const oldRig = rig;
-    rig = null;
-    interiorController?.dispose();
-    interiorController = null;
-    inspectionController?.dispose();
-    inspectionController = null;
-    inspectionSignature = '';
-    if (oldRig) {
-      scene.remove(oldRig.root);
-      oldRig.dispose();
-    }
+  // Rebuild scheduling (T-2554, rebuild-scheduler.ts): one build per frame with the latest values, a draft without region
+  // refinement while changes keep coming, raised in place once they stop; attachment-owned anatomy changes live. The old
+  // rig stays on screen until the new one is ready, so its shader programs are reused.
+  const SETTLE_MS = 250;
+  // The device's own preset without region refinement: attachments size their parts as they will finally be, and the
+  // settle only re-plans the skin.
+  const draftPreset = (): AnatomyDetailPreset => ({ ...getActiveAnatomyDetail(), regionSubdivision: 0, adaptiveNearCamera: false });
+  /** Replaced rigs, disposed after the next rendered frame. */
+  const retiredRigs: Rig3DInstance[] = [];
+  const disposeRetiredRigs = () => {
+    for (const r of retiredRigs.splice(0)) r.dispose();
+  };
+  /**
+   * Palette of the rig on screen, to tell what changed: without customAnatomy (that one may change live) and without the
+   * 2D body layers derived from it, which the 3D rig never reads.
+   */
+  let builtSignature = '';
+  let builtCustomSignature = '';
+  let builtArtId = '';
+  let builtImport: ArrayBuffer | null = null;
 
+  const paletteSignature = (pal: RigPalette) => JSON.stringify({ ...pal, customAnatomy: undefined, customBodyLayers: undefined });
+  const sameRigInputs = () => !!rig && art.id === builtArtId && importedBuffer === builtImport && paletteSignature(palette) === builtSignature;
+
+  /** Palette of the rig on screen without the fields previewPalette() can show live. */
+  let builtPreviewSignature = '';
+  /** The rig shows a live preview (chest size) that differs from its build: the settle builds it for real. */
+  let previewed = false;
+  const previewSignature = (pal: RigPalette) =>
+    JSON.stringify({ ...pal, customAnatomy: undefined, customBodyLayers: undefined, chestScale: undefined });
+
+  const enterLiveDraft = () => {
+    // Draft mode at the current preset: nothing to re-plan now; attachments put off their region changes until the
+    // settle ends the draft, and the skin is re-planned once.
+    if (rig?.getDetailState && !rig.getDetailState().override) rig.setDetailPreset?.(getActiveAnatomyDetail());
+  };
+
+  const scheduler = createRebuildScheduler({
+    settleMs: SETTLE_MS,
+    unchanged: () => !previewed && sameRigInputs() && JSON.stringify(palette.customAnatomy ?? {}) === builtCustomSignature,
+    applyLive: () => {
+      if (!rig || art.id !== builtArtId || importedBuffer !== builtImport) return false;
+      if (!previewed && paletteSignature(palette) === builtSignature) {
+        if (!rig.setCustomAnatomy?.(palette.customAnatomy)) return false;
+        builtCustomSignature = JSON.stringify(palette.customAnatomy ?? {});
+        enterLiveDraft();
+        return true;
+      }
+      // Body proportions the rig can preview (chest size): deform it live and build once the slider is let go.
+      if (previewSignature(palette) !== builtPreviewSignature || !rig.previewPalette?.(palette)) return false;
+      builtCustomSignature = JSON.stringify(palette.customAnatomy ?? {});
+      previewed = true;
+      enterLiveDraft();
+      return true;
+    },
+    build: (draft) => rebuildRig(draft && !importedBuffer),
+    settle: () => {
+      if (previewed) {
+        if (paletteSignature(palette) !== builtSignature) return true;
+        previewed = false;
+      }
+      if (rig?.getDetailState?.()?.override) rig.setDetailPreset?.(null);
+    },
+  });
+
+  function requestRebuild() {
+    if (!disposed) scheduler.request();
+  }
+
+  async function rebuildRig(draft = false) {
+    if (!scene || !camera || is2DActive || disposed) return;
     const currentArt = art;
     applyStudioLighting(currentArt.render);
     const pal = palette;
     const p = pose;
+    const oldRig = rig;
+    const oldDetail = oldRig?.getDetailState?.();
+    const options: Rig3DBuildOptions = {
+      ...(oldDetail && typeof oldDetail.viewDistanceM === 'number'
+        ? { distanceLod: { viewDistanceM: oldDetail.viewDistanceM, far: oldDetail.far } }
+        : {}),
+      ...(draft ? { detailPreset: draftPreset() } : {}),
+    };
 
     let nextRig: Rig3DInstance;
-    if (importedBuffer) {
+    const buffer = importedBuffer;
+    if (buffer) {
       try {
-        nextRig = await loadVrmOrGlbFromBuffer(importedBuffer.slice(0));
+        nextRig = await loadVrmOrGlbFromBuffer(buffer.slice(0));
       } catch {
         importedBuffer = null;
         importedName = null;
-        nextRig = buildProceduralAnimeRig(pal, currentArt.render);
+        nextRig = buildProceduralAnimeRig(pal, currentArt.render, options);
       }
     } else {
-      nextRig = buildProceduralAnimeRig(pal, currentArt.render);
+      nextRig = buildProceduralAnimeRig(pal, currentArt.render, options);
     }
 
     if (disposed || !scene) {
@@ -263,8 +333,26 @@
       return;
     }
 
+    // Swap: the old rig was drawn until now; dispose it only after the new one is in the scene.
+    interiorController?.dispose();
+    interiorController = null;
+    inspectionController?.dispose();
+    inspectionController = null;
+    inspectionSignature = '';
     rig = nextRig;
+    builtSignature = paletteSignature(pal);
+    builtPreviewSignature = previewSignature(pal);
+    previewed = false;
+    builtCustomSignature = JSON.stringify(pal.customAnatomy ?? {});
+    builtArtId = currentArt.id;
+    builtImport = importedBuffer;
     scene.add(nextRig.root);
+    if (oldRig) {
+      scene.remove(oldRig.root);
+      // Disposed after the new rig's first frame: its materials then already hold the shared shader programs, which
+      // would otherwise be released here and compiled again. It also keeps the dispose out of this build's frame.
+      retiredRigs.push(oldRig);
+    }
     inspectionController = createInspectionController(nextRig.root);
     interiorController = createInteriorCameraController({
       camera,
@@ -280,24 +368,35 @@
     if (debugOverlay) nextRig.setDebugOverlay?.(debugOverlay);
     if (furnitureId) alignRigToFurniture(nextRig, furnitureId);
 
-    if (floorGroup) {
-      scene.remove(floorGroup);
-      floorGroup.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose();
-          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-          else o.material.dispose();
-        }
-      });
+    // The floor never changes: built once and kept across rebuilds.
+    if (!floorGroup) {
+      floorGroup = buildFloorStage('#f5b942');
+      scene.add(floorGroup);
     }
-    floorGroup = buildFloorStage('#f5b942');
-    scene.add(floorGroup);
+    // An imported model loads asynchronously: if the palette moved on meanwhile, build again with the latest.
+    if (paletteSignature(palette) !== builtSignature || art.id !== builtArtId) requestRebuild();
+  }
+
+  function disposeFloor() {
+    if (!floorGroup) return;
+    scene?.remove(floorGroup);
+    floorGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+        else o.material.dispose();
+      }
+    });
+    floorGroup = null;
   }
 
   function renderFrame(nowMs: number) {
     if (disposed) return;
     rafId = requestAnimationFrame(renderFrame);
-    if (!renderer || !scene || !camera || !rig || is2DActive) return;
+    if (!renderer || !scene || !camera || !rig || is2DActive) {
+      disposeRetiredRigs();
+      return;
+    }
 
     const dt = prevMs ? Math.min(0.05, (nowMs - prevMs) / 1000) : 1 / 60;
     prevMs = nowMs;
@@ -380,6 +479,7 @@
           drawOpenPose2D(ctx, joints, cw, ch, true);
         }
       }
+      disposeRetiredRigs();
       return;
     }
 
@@ -441,19 +541,28 @@
     }
 
     renderer.render(scene, camera);
+    if (retiredRigs.length) setTimeout(disposeRetiredRigs, 0);
     if (onAnatomyStats && rig.getAnatomyFrameStats && nowMs - lastAnatomyStatsMs > 500) {
       lastAnatomyStatsMs = nowMs;
       const detail = rig.getDetailState?.() ?? null;
       // A whole-skin scan costs a few milliseconds: only after a rebuild or a new rig, and while skin contacts shape the
       // skin (or just stopped), so folds under a contact show in the readout (T-2549).
       const contactsOn = (rig.getSkinContacts?.() ?? []).length > 0;
+      const stats = { ...rig.getAnatomyFrameStats(), drawCalls: renderer.info.render.calls };
       if (rig !== qualityRig || (detail?.rebuilds ?? 0) !== qualityRebuilds || contactsOn || qualityContacts) {
         qualityContacts = contactsOn;
         qualityRig = rig;
         qualityRebuilds = detail?.rebuilds ?? 0;
-        lastQuality = rig.inspectMeshQuality?.() ?? null;
-      }
-      onAnatomyStats({ ...rig.getAnatomyFrameStats(), drawCalls: renderer.info.render.calls }, detail, lastQuality);
+        // Scanned in a task after this frame, so the frame that first shows a rebuilt skin is not held back by it
+        // (T-2554); the readout updates as soon as the scan is done.
+        const scanned = rig;
+        const onStats = onAnatomyStats;
+        setTimeout(() => {
+          if (rig !== scanned) return;
+          lastQuality = scanned.inspectMeshQuality?.() ?? null;
+          onStats(stats, detail, lastQuality);
+        }, 0);
+      } else onAnatomyStats(stats, detail, lastQuality);
     }
 
     if (tempMat) tempMat.dispose();
@@ -496,15 +605,22 @@
 
       startMs = performance.now();
       prevMs = startMs;
-      void rebuildRig();
+      requestRebuild();
       rafId = requestAnimationFrame(renderFrame);
     } catch {
       webglFailed = true;
     }
   }
 
+  // A slider's change event means the user let go: raise the draft now instead of after the quiet time (T-2554).
+  const onSliderRelease = (event: Event) => {
+    const t = event.target;
+    if (t instanceof HTMLInputElement && t.type === 'range') scheduler.settleNow();
+  };
+
   onMount(() => {
     initWebGL();
+    window.addEventListener('change', onSliderRelease, true);
   });
 
   onDestroy(() => {
@@ -512,6 +628,10 @@
     inspectMat = null;
     disposed = true;
     cancelAnimationFrame(rafId);
+    window.removeEventListener('change', onSliderRelease, true);
+    scheduler.dispose();
+    disposeRetiredRigs();
+    disposeFloor();
     interiorController?.dispose();
     interiorController = null;
     inspectionController?.dispose();
@@ -536,7 +656,7 @@
     rendererKind;
     if (!is2DActive) {
       untrack(() => {
-        void rebuildRig();
+        requestRebuild();
       });
     }
   });

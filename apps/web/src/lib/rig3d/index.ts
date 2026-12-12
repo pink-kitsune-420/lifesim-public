@@ -40,3 +40,4 @@ export * from './vrm-loader';
 export * from './multipass-ai-renderer';
 
 export type { OralActionId, OralAnimationInput, OralAnimationMode, OralDebugMetrics } from './oral-anatomy';
+export * from './rebuild-scheduler';

@@ -206,6 +206,108 @@ describe('soft-tissue solver', () => {
     expect(inverted.y).toBeGreaterThan(supine.y);
   });
 
+  it('paints a batch of registrations once, with the same weights as one at a time (T-2554)', () => {
+    const paintedBy = (batched: boolean) => {
+      const r = miniRig();
+      const s = system(r);
+      const geo = new THREE.PlaneGeometry(0.6, 0.6, 50, 50);
+      geo.translate(0.04, 1.15, 0.12);
+      const n = geo.getAttribute('position').count;
+      geo.setAttribute(
+        'skinIndex',
+        new THREE.Uint8BufferAttribute(
+          new Uint8Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)),
+          4,
+        ),
+      );
+      geo.setAttribute(
+        'skinWeight',
+        new THREE.BufferAttribute(
+          new Float32Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)),
+          4,
+        ),
+      );
+      s.addPaintTarget(geo);
+      const sw = geo.getAttribute('skinWeight') as THREE.BufferAttribute;
+      const before = sw.version;
+      const add = () => {
+        s.register(chestBody());
+        s.register(bellyBody({ paintBones: ['spine', 'hips', 'chest'] }));
+        s.register(chestBody({ id: 'chest_2', anchor: new THREE.Vector3(-0.08, 1.27, 0.13) }));
+      };
+      if (batched) expect(s.batch(() => (add(), 7))).toBe(7);
+      else add();
+      return {
+        paints: sw.version - before,
+        I: Array.from(geo.getAttribute('skinIndex').array as Uint8Array),
+        W: Array.from(sw.array as Float32Array),
+      };
+    };
+    const one = paintedBy(false);
+    const batch = paintedBy(true);
+    expect(one.paints).toBe(3);
+    expect(batch.paints).toBe(1);
+    expect(batch.I).toEqual(one.I);
+    expect(batch.W).toEqual(one.W);
+    expect(one.W.some((w, i) => i % 4 !== 0 && w > 0)).toBe(true);
+  });
+
+  it('a spring painted onto four influences trades the deepest bone into its parent, continuously across the patch (T-2551)', () => {
+    const r = miniRig();
+    const shoulder = new THREE.Bone();
+    shoulder.name = 'lShoulder';
+    shoulder.position.set(0.15, 0.1, 0);
+    r.chest.add(shoulder);
+    const upperArm = new THREE.Bone();
+    upperArm.name = 'lUpperArm';
+    upperArm.position.set(0.1, 0, 0);
+    shoulder.add(upperArm);
+    r.root.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton([r.hips, r.chest, ...r.slots, shoulder, upperArm]);
+    skeleton.calculateInverses();
+    const s = createSoftTissueSystem({
+      bonesByName: r.bonesByName,
+      skeleton,
+      slots: r.slots,
+      root: r.root,
+      allowAdult: true,
+      followGlobalPreference: false,
+    });
+    const iS = skeleton.bones.indexOf(shoulder);
+    const iA = skeleton.bones.indexOf(upperArm);
+    // A row of skin across the spring, where the shoulder's and the upper arm's small shares cross over.
+    const n = 81;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * 3);
+    const I = new Uint8Array(n * 4);
+    const W = new Float32Array(n * 4);
+    for (let k = 0; k < n; k++) {
+      const t = k / (n - 1);
+      pos.set([0.05 + 0.06 * t, 1.27, 0.1], k * 3);
+      I.set([1, 0, iS, iA], k * 4);
+      W.set([0.68, 0.2, 0.03 + 0.06 * t, 0.09 - 0.06 * t], k * 4);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(I, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(W, 4));
+    s.addPaintTarget(geo);
+    s.register(chestBody({ paintBones: ['chest', 'hips'] }));
+    const si = geo.getAttribute('skinIndex') as THREE.BufferAttribute;
+    const sw = geo.getAttribute('skinWeight') as THREE.BufferAttribute;
+    const weightOf = (v: number, bone: number) =>
+      [0, 1, 2, 3].reduce((acc, q) => acc + (si.getComponent(v, q) === bone ? sw.getComponent(v, q) : 0), 0);
+    const spring = skeleton.bones.indexOf(s.get('chestL')!.bone);
+    let folded = 0;
+    for (let k = 0; k < n; k++) {
+      // Where the spring outweighs the upper arm, the arm's share has gone to its parent (the shoulder).
+      if (weightOf(k, spring) > 0.1) expect(weightOf(k, iA)).toBe(0);
+      if (weightOf(k, iA) === 0) folded++;
+      // No bone's weight jumps between neighbours: never the shoulder dropped on one vertex and the arm on the next.
+      if (k) for (const bone of [0, 1, iS, iA, spring]) expect(Math.abs(weightOf(k, bone) - weightOf(k - 1, bone))).toBeLessThan(0.02);
+    }
+    expect(folded).toBeGreaterThan(n / 2);
+  });
+
   it('paints weights that sum to 1 and reach the spring bone only inside the ellipsoid', () => {
     const r = miniRig();
     const s = system(r);
@@ -246,6 +348,17 @@ describe('soft-tissue solver', () => {
       if (w > 0) onSlot++;
     }
     expect(onSlot).toBeGreaterThan(20);
+    // The same spec again (attachments resend it every frame, paint bones included) repaints nothing (T-2554).
+    const spec = chestBody();
+    const version = (geo.getAttribute('skinWeight') as THREE.BufferAttribute).version;
+    h.update({ ...spec, paintBones: spec.paintBones ? [...spec.paintBones] : undefined });
+    h.update({ ...spec, paintBones: spec.paintBones ? [...spec.paintBones] : undefined });
+    expect((geo.getAttribute('skinWeight') as THREE.BufferAttribute).version).toBe(version);
+    h.update({ ...spec, paintBones: ['chest', 'hips'] });
+    const repainted = (geo.getAttribute('skinWeight') as THREE.BufferAttribute).version;
+    expect(repainted).toBeGreaterThan(version);
+    h.update({ ...spec, paintBones: ['chest', 'hips'] });
+    expect((geo.getAttribute('skinWeight') as THREE.BufferAttribute).version).toBe(repainted);
     // A live reshape repaints; disposing gives the original weights back.
     h.update({ radiusMm: { u: 30, v: 30, depth: 55 } });
     let after = 0;
