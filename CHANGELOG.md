@@ -8,6 +8,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ### Added
 
+- Skin contacts never fold skin (T-2549):
+  - A `'shape'` contact's facing weight is now smooth (skin side-on to a solid follows it about halfway), and a neighbour limit spreads any steeper displacement over a few rings, so no triangle turns over under a press or squeeze. **Fixed**: a fold showed as a dark wedge at the lower outer edge of a breast squeezed from the side.
+  - Skin under an appendage root moves as one piece under a contact (`rigidDiscs`, fed by the new `rootDiscs()` of the appendage system).
+  - Welded appendages ride skin contacts (`followContacts`): they move and tilt with the skin under the root and go no deeper into a solid than that skin. **Fixed**: a nipple poked through a solid pressed onto it.
+  - Animation Lab: the side squeeze lifts the arms 35° while it is on and steps its capsules clear of the upper arms (`boneAvoidSegments`, `segmentDistance`). The mesh-quality readout rescans while contacts are active.
+
 - Surface-region fit audit (T-2547): `auditBulge` on a region adds `bulge` to its mesh-quality entry (does the disc round its centre rise above, follow or cave below the skin round it, with a radial profile); `inspectSurfaceBulge`, `bulgeVerdict` and `rig.inspectSurfaceBulge(regionId, options)` are exported, and the Lab readout names the lowest audited centre.
 - Soft-tissue contact with objects and other bodies (T-2548):
   - `rig.setSceneColliders(source, colliders)` places spheres, capsules, cylinders, rounded boxes and planes against the body. They push the soft-tissue springs and shape the torso skin where they meet it (new skin contact mode `'shape'`).

@@ -8,6 +8,7 @@
 // - renders it with the torso's own skin material (texture pack, art-style shader, perfusion) and the torso's outline.
 // Colour (mucosa, pigment) goes in the `regionTint` attribute the skin shader already reads. Anatomy-neutral.
 import * as THREE from 'three';
+import { placedSignedDistanceMm, type PlacedCollider } from './collider-shapes';
 
 const MM = 0.001;
 /** Half-width (mm) of the torso texture window mapped onto an appendage before it mirrors. */
@@ -97,12 +98,25 @@ export interface SkinAppendageSystemOptions {
   allowAdult?: boolean;
 }
 
+/** What skin contacts did this frame (see SkinContactSystem.addDisplacement and solids). */
+export interface AppendageContactSource {
+  addDisplacement(i: number, out: THREE.Vector3): boolean;
+  solids(): ReadonlyArray<{ placed: PlacedCollider; envelope: number }>;
+}
+
 export interface SkinAppendageSystem {
   register(spec: Rig3DSkinAppendageSpec): Rig3DSkinAppendageHandle | null;
   /** The torso was rebuilt (new topology or weights): weld everything again. */
   rebindAll(): void;
   /** The torso's static shape changed (deformers): re-snap every root. */
   resnapAll(): void;
+  /**
+   * Ride the skin contacts of this frame (T-2549): each appendage takes the displacement of the skin under its root
+   * and turns with it, and nothing of it stays inside a solid. Pass null (or no displacement) to settle back.
+   */
+  followContacts(contacts: AppendageContactSource | null): void;
+  /** Welded roots of the shown appendages as discs on the static skin (model space), for skin contacts (T-2549). */
+  rootDiscs(): Array<{ point: THREE.Vector3; radiusMm: number }>;
   list(): Rig3DSkinAppendageHandle[];
   /** What the shown appendages cost (T-2531): hidden, failed and disposed ones cost nothing. */
   cost(): { meshes: number; triangles: number; vertices: number; morphVertices: number };
@@ -133,6 +147,12 @@ interface Entry {
   /** Positions as the attachment last wrote them; every snap starts from these, so repeated snaps never drift. */
   source: Float32Array;
   handle: Rig3DSkinAppendageHandle;
+  /** Positions and normals as the last snap left them (what contacts displace from), and whether a contact moved it. */
+  snapped?: Float32Array;
+  snappedN?: Float32Array;
+  contactMoved?: boolean;
+  /** The welded root as a disc on the static skin (centre, radius in mm), for skin contacts. */
+  disc?: { point: THREE.Vector3; radiusMm: number };
 }
 
 function smoothstep(e0: number, e1: number, x: number): number {
@@ -394,6 +414,17 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       }
     }
     nrm.needsUpdate = true;
+    e.snapped = new Float32Array(pos.array as Float32Array);
+    if (e.row0.length) {
+      const c = new THREE.Vector3();
+      for (const v of e.row0) c.add(_p.fromBufferAttribute(pos, v));
+      c.divideScalar(e.row0.length);
+      let r = 0;
+      for (const v of e.row0) r = Math.max(r, c.distanceTo(_p.fromBufferAttribute(pos, v)));
+      e.disc = { point: c, radiusMm: r / MM };
+    } else e.disc = undefined;
+    e.snappedN = new Float32Array(nrm.array as Float32Array);
+    e.contactMoved = false;
 
     // Texture: exact torso UV on the weld; elsewhere the torso texture around the root at its own density.
     const uvTorso = torsoGeo.getAttribute('uv') as THREE.BufferAttribute | undefined;
@@ -457,6 +488,131 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       }
       uv.needsUpdate = true;
     }
+  };
+
+  const fD = new THREE.Vector3();
+  const fC = new THREE.Vector3();
+  const fN0 = new THREE.Vector3();
+  const fN1 = new THREE.Vector3();
+  const fQ = new THREE.Quaternion();
+  const fG = new THREE.Vector3();
+  const fRootD: THREE.Vector3[] = [];
+  const followContactsOf = (e: Entry, contacts: AppendageContactSource | null) => {
+    if (e.status !== 'ready' || !e.snapped || !e.snappedN || !weldValid(e)) return;
+    const g = e.mesh.geometry;
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    const nrm = g.getAttribute('normal') as THREE.BufferAttribute;
+    if (pos.array.length !== e.snapped.length || nrm.array.length !== e.snappedN.length) return;
+    const n0 = e.row0.length;
+    let any = false;
+    if (contacts && n0) {
+      // The skin's displacement at each welded root vertex, and the tilt of the welded triangles.
+      const S = opts.staticPositions();
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      const c = new THREE.Vector3();
+      const da = new THREE.Vector3();
+      const db = new THREE.Vector3();
+      const dc = new THREE.Vector3();
+      fD.set(0, 0, 0);
+      fN0.set(0, 0, 0);
+      fN1.set(0, 0, 0);
+      for (let k = 0; k < n0; k++) {
+        const [ia, ib, ic] = [e.weld.tri[k * 3]!, e.weld.tri[k * 3 + 1]!, e.weld.tri[k * 3 + 2]!];
+        const ha = contacts.addDisplacement(ia, da.set(0, 0, 0));
+        const hb = contacts.addDisplacement(ib, db.set(0, 0, 0));
+        const hc = contacts.addDisplacement(ic, dc.set(0, 0, 0));
+        if (ha || hb || hc) any = true;
+        const rd = (fRootD[k] ??= new THREE.Vector3());
+        rd.set(0, 0, 0)
+          .addScaledVector(da, e.weld.bary[k * 3]!)
+          .addScaledVector(db, e.weld.bary[k * 3 + 1]!)
+          .addScaledVector(dc, e.weld.bary[k * 3 + 2]!);
+        fD.add(rd);
+        torsoPoint(S, ia, a);
+        torsoPoint(S, ib, b);
+        torsoPoint(S, ic, c);
+        fN0.add(_p.subVectors(b, a).cross(_q.subVectors(c, a)));
+        a.add(da);
+        b.add(db);
+        c.add(dc);
+        fN1.add(_p.subVectors(b, a).cross(_q.subVectors(c, a)));
+      }
+      fD.divideScalar(n0);
+    }
+    const solids = any && contacts ? contacts.solids() : [];
+    if (!any) {
+      if (!e.contactMoved) return;
+      // Settled: back to the snapped shape.
+      (pos.array as Float32Array).set(e.snapped);
+      (nrm.array as Float32Array).set(e.snappedN);
+      pos.needsUpdate = true;
+      nrm.needsUpdate = true;
+      e.contactMoved = false;
+      return;
+    }
+    fQ.identity();
+    if (fN0.lengthSq() > 1e-20 && fN1.lengthSq() > 1e-20) {
+      fN0.normalize();
+      fN1.normalize();
+      // The weld triangles' winding may face either way; only their change in tilt matters.
+      fQ.setFromUnitVectors(fN0, fN1);
+    }
+    fC.set(0, 0, 0);
+    for (let k = 0; k < n0; k++) fC.add(_p.fromArray(e.snapped, e.row0[k]! * 3));
+    fC.divideScalar(n0);
+    const P = pos.array as Float32Array;
+    const N = nrm.array as Float32Array;
+    const isRoot = new Uint8Array(pos.count);
+    for (let k = 0; k < n0; k++) isRoot[e.row0[k]!] = 1;
+    // How deep the displaced root sits in each solid: in bind space the spring bones take part of a press, so the skin
+    // there can still be inside; the appendage may go as deep as its root and no deeper.
+    const floorMm = solids.map((s) => {
+      let worst = 0;
+      for (let k = 0; k < n0; k++)
+        worst = Math.min(worst, placedSignedDistanceMm(s.placed, _p.fromArray(e.snapped!, e.row0[k]! * 3).add(fRootD[k]!)));
+      return worst;
+    });
+    let clamped = false;
+    for (let i = 0; i < pos.count; i++) {
+      if (isRoot[i]) continue;
+      _p.fromArray(e.snapped, i * 3)
+        .sub(fC)
+        .applyQuaternion(fQ)
+        .add(fC)
+        .add(fD);
+      // Nothing of the appendage goes deeper into a solid than the skin it stands on: push it out along the normal.
+      for (let si = 0; si < solids.length; si++) {
+        const sd = placedSignedDistanceMm(solids[si]!.placed, _p, fG);
+        if (sd < floorMm[si]!) {
+          _p.addScaledVector(fG, (floorMm[si]! - sd) * MM);
+          clamped = true;
+        }
+      }
+      _p.toArray(P, i * 3);
+      _q.fromArray(e.snappedN, i * 3)
+        .applyQuaternion(fQ)
+        .toArray(N, i * 3);
+    }
+    for (let k = 0; k < n0; k++) {
+      const v = e.row0[k]!;
+      _p.fromArray(e.snapped, v * 3)
+        .add(fRootD[k]!)
+        .toArray(P, v * 3);
+      _q.fromArray(e.snappedN, v * 3)
+        .applyQuaternion(fQ)
+        .toArray(N, v * 3);
+    }
+    if (clamped) {
+      // A tip flattened against a solid needs its own normals; the root keeps the skin's.
+      const keep = new Float32Array(n0 * 3);
+      for (let k = 0; k < n0; k++) keep.set(N.subarray(e.row0[k]! * 3, e.row0[k]! * 3 + 3), k * 3);
+      g.computeVertexNormals();
+      for (let k = 0; k < n0; k++) N.set(keep.subarray(k * 3, k * 3 + 3), e.row0[k]! * 3);
+    }
+    pos.needsUpdate = true;
+    nrm.needsUpdate = true;
+    e.contactMoved = true;
   };
 
   /**
@@ -735,6 +891,14 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     },
     resnapAll() {
       for (const e of entries.values()) if (e.status === 'ready') snapAndMap(e);
+    },
+    rootDiscs() {
+      const out: Array<{ point: THREE.Vector3; radiusMm: number }> = [];
+      for (const e of entries.values()) if (e.status === 'ready' && e.mesh.visible && e.disc && weldValid(e)) out.push(e.disc);
+      return out;
+    },
+    followContacts(contacts) {
+      for (const e of entries.values()) followContactsOf(e, contacts);
     },
     list: () => [...entries.values()].map((e) => e.handle),
     cost() {

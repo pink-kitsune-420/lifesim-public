@@ -71,10 +71,66 @@ export function contactObjectAt(site: Rig3DSkinSite, shape: Rig3DColliderShape, 
   return new THREE.Matrix4().compose(centre, q, new THREE.Vector3(1, 1, 1));
 }
 
+/** A limb segment (world space) a tryout solid must stay clear of. */
+export interface ColliderAvoidSegment {
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  radiusMm: number;
+}
+
+/** Shortest distance (m) between segments p0–p1 and q0–q1 (Ericson, Real-Time Collision Detection 5.1.9). */
+export function segmentDistance(p0: THREE.Vector3, p1: THREE.Vector3, q0: THREE.Vector3, q1: THREE.Vector3): number {
+  const d1 = p1.clone().sub(p0);
+  const d2 = q1.clone().sub(q0);
+  const r = p0.clone().sub(q0);
+  const a = d1.dot(d1);
+  const e = d2.dot(d2);
+  const f = d2.dot(r);
+  let s = 0;
+  let t = 0;
+  if (a <= 1e-12 && e <= 1e-12) return r.length();
+  if (a <= 1e-12) t = THREE.MathUtils.clamp(f / e, 0, 1);
+  else {
+    const c = d1.dot(r);
+    if (e <= 1e-12) s = THREE.MathUtils.clamp(-c / a, 0, 1);
+    else {
+      const b = d1.dot(d2);
+      const den = a * e - b * b;
+      s = den > 1e-12 ? THREE.MathUtils.clamp((b * f - c * e) / den, 0, 1) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = THREE.MathUtils.clamp(-c / a, 0, 1);
+      } else if (t > 1) {
+        t = 1;
+        s = THREE.MathUtils.clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+  return p0.clone().addScaledVector(d1, s).sub(q0.clone().addScaledVector(d2, t)).length();
+}
+
+/**
+ * Limb segments to keep tryout solids clear of: each pair names a bone and the bone at its far end (world positions at
+ * the current pose). Pairs whose bones are missing are skipped.
+ */
+export function boneAvoidSegments(root: THREE.Object3D, pairs: ReadonlyArray<readonly [string, string]>, radiusMm: number): ColliderAvoidSegment[] {
+  root.updateWorldMatrix(true, true);
+  const out: ColliderAvoidSegment[] = [];
+  for (const [from, to] of pairs) {
+    const a = root.getObjectByName(from);
+    const b = root.getObjectByName(to);
+    if (!a || !b) continue;
+    out.push({ a: a.getWorldPosition(new THREE.Vector3()), b: b.getWorldPosition(new THREE.Vector3()), radiusMm });
+  }
+  return out;
+}
+
 /**
  * Two upright capsules beside a pair of sites (left and right), each `squeezeMm` in from where it would just touch
  * the outer side, so the soft tissue between them presses together. `outwardMm` is how far out the sites' tissue
- * reaches sideways; `bodyRight` is the body's right-to-left direction in the world.
+ * reaches sideways. Each capsule steps forward (along the site's normal) until it clears every `avoid` segment (the
+ * upper arms), so it never runs through a limb (T-2549).
  */
 export function sidePressColliders(
   left: Rig3DSkinSite,
@@ -82,6 +138,7 @@ export function sidePressColliders(
   squeezeMm: number,
   outwardMm = 70,
   radiusMm = 22,
+  avoid: readonly ColliderAvoidSegment[] = [],
 ): Rig3DSceneCollider[] {
   const shape: Rig3DColliderShape = { kind: 'capsule', radiusMm, halfLengthMm: 45 };
   const mid = left.worldPoint.clone().add(right.worldPoint).multiplyScalar(0.5);
@@ -100,6 +157,14 @@ export function sidePressColliders(
       .addScaledVector(out, (outwardMm + radiusMm - squeezeMm) * MM)
       // Set back from the front of the skin to the middle of the tissue.
       .addScaledVector(n, -0.3 * outwardMm * MM);
+    const halfM = (shape.halfLengthMm ?? 0) * MM;
+    for (let step = 0; step < 40; step++) {
+      const p0 = centre.clone().addScaledVector(up, -halfM);
+      const p1 = centre.clone().addScaledVector(up, halfM);
+      const clear = avoid.every((s) => segmentDistance(p0, p1, s.a, s.b) >= (radiusMm + s.radiusMm + 3) * MM);
+      if (clear) break;
+      centre.addScaledVector(n, 3 * MM);
+    }
     const q = new THREE.Quaternion().setFromUnitVectors(UP, up);
     return {
       id: i === 0 ? 'side-press-left' : 'side-press-right',

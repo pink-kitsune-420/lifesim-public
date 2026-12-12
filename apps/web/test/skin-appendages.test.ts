@@ -6,6 +6,8 @@ import {
   buildProceduralAnimeRig,
   chestApex,
   closestBarycentric,
+  placeCollider,
+  placedSignedDistanceMm,
   registerRig3DAttachmentHook,
   resetAnatomyDetailForTests,
   setAnatomyDetailSetting,
@@ -211,6 +213,61 @@ describe('skin-welded appendages (T-2525)', () => {
       ctx.deformTorsoVertices('test.push2', () => {});
       rig.update(1 / 60, 1);
       expect(tip().distanceTo(moved) * 1000).toBeLessThan(0.01);
+    });
+  });
+
+  it('rides a solid pressed onto it: the root moves with the dented skin, nothing stays inside, and it settles back (T-2549)', () => {
+    withAppendage({}, (ctx, rig, h) => {
+      markRoot(h!);
+      const pos = h!.mesh!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const rest = Float32Array.from(pos.array as Float32Array);
+      const n = ctx.anchors.chestNormalL.clone().normalize();
+      // A 15 mm ball, 6 mm into the skin right over the 20 mm tube: without help the tube would run through it.
+      const shape = { kind: 'sphere' as const, radiusMm: 15 };
+      const centre = ctx.anchors.chestL.clone().addScaledVector(n, (15 - 6) / 1000);
+      expect(
+        rig.addSkinContact!({
+          id: 'ball',
+          mode: 'shape',
+          space: 'model',
+          worldPoint: ctx.anchors.chestL,
+          normal: n,
+          radiusMm: 60,
+          shape,
+          shapeCenter: centre,
+        }),
+      ).toBe(true);
+      for (let i = 0; i < 20; i++) rig.update(1 / 60, i / 60);
+      const placed = placeCollider(shape, new THREE.Matrix4().makeTranslation(centre.x, centre.y, centre.z));
+      const p = new THREE.Vector3();
+      let deepest = 0;
+      for (let i = 0; i < pos.count; i++) deepest = Math.max(deepest, -placedSignedDistanceMm(placed, p.fromBufferAttribute(pos, i)));
+      // In bind space the spring bones take part of the press (they move the tissue in the pose), so the skin itself
+      // still sits that far inside here: the tube may go no deeper than the skin round it.
+      const tp = torsoOf(rig).geometry.getAttribute('position') as THREE.BufferAttribute;
+      let skinDeepest = 0;
+      for (let i = 0; i < tp.count; i++) {
+        p.fromBufferAttribute(tp, i);
+        if (p.distanceTo(ctx.anchors.chestL) < 0.025) skinDeepest = Math.max(skinDeepest, -placedSignedDistanceMm(placed, p));
+      }
+      expect(skinDeepest).toBeLessThan(6);
+      const rootRow = new Set(h!.mesh!.userData.testRootRow as number[]);
+      let rootDeepest = 0;
+      for (const i of rootRow) rootDeepest = Math.max(rootDeepest, -placedSignedDistanceMm(placed, p.fromBufferAttribute(pos, i)));
+      // The root lies on the skin's triangles, whose faces sag up to ~1 mm deeper than their corners over a round solid.
+      expect(rootDeepest).toBeLessThan(skinDeepest + 1.2);
+      expect(deepest).toBeLessThan(rootDeepest + 0.05);
+      // The tube was moved (pressed in and flattened), and its root stays on the dented skin.
+      let moved = 0;
+      for (let i = 0; i < pos.count * 3; i++) moved = Math.max(moved, Math.abs(pos.array[i]! - rest[i]!));
+      expect(moved * 1000).toBeGreaterThan(3);
+      expect(skinnedSeamMm(rig, h!)).toBeLessThan(0.3);
+      // Released: back to the shape it had, exactly.
+      rig.removeSkinContact!('ball');
+      for (let i = 0; i < 90; i++) rig.update(1 / 60, 1 + i / 60);
+      let back = 0;
+      for (let i = 0; i < pos.count * 3; i++) back = Math.max(back, Math.abs(pos.array[i]! - rest[i]!));
+      expect(back * 1000).toBeLessThan(0.001);
     });
   });
 

@@ -188,6 +188,7 @@
   let lastAnatomyStatsMs = 0;
   let qualityRig: unknown = null;
   let qualityRebuilds = -1;
+  let qualityContacts = false;
   let lastQuality: MeshQualityReport | null = null;
   let disposed = false;
 
@@ -443,8 +444,11 @@
     if (onAnatomyStats && rig.getAnatomyFrameStats && nowMs - lastAnatomyStatsMs > 500) {
       lastAnatomyStatsMs = nowMs;
       const detail = rig.getDetailState?.() ?? null;
-      // A whole-skin scan costs a few milliseconds: only after a rebuild or a new rig.
-      if (rig !== qualityRig || (detail?.rebuilds ?? 0) !== qualityRebuilds) {
+      // A whole-skin scan costs a few milliseconds: only after a rebuild or a new rig, and while skin contacts shape the
+      // skin (or just stopped), so folds under a contact show in the readout (T-2549).
+      const contactsOn = (rig.getSkinContacts?.() ?? []).length > 0;
+      if (rig !== qualityRig || (detail?.rebuilds ?? 0) !== qualityRebuilds || contactsOn || qualityContacts) {
+        qualityContacts = contactsOn;
         qualityRig = rig;
         qualityRebuilds = detail?.rebuilds ?? 0;
         lastQuality = rig.inspectMeshQuality?.() ?? null;

@@ -1515,6 +1515,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return out;
   };
   skinContacts = createSkinContactSystem({
+    rigidDiscs: () => skinAppendages?.rootDiscs() ?? [],
     geometry: torsoGeo,
     staticPositions: () => torsoStaticPos,
     staticNormals: () => torsoStaticNrm,
@@ -2526,6 +2527,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const tContacts = nowMs();
     updateColliderSkinContacts();
     skinContacts?.update(stepDt);
+    // Appendages welded to the skin (nipples, folds) ride the contacts and stay out of the solids.
+    skinAppendages?.followContacts(skinOn ? skinContacts : null);
     const tEnd = nowMs();
     frameStats.portsMs = tSoft - tPorts;
     frameStats.softTissueMs = tContacts - tSoft;

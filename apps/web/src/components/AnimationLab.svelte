@@ -56,6 +56,7 @@
     contactObjectShape,
     createColliderPreview,
     sidePressColliders,
+    boneAvoidSegments,
     siteOnBone,
     type Rig3DColliderShapeKind,
     type Rig3DSceneCollider,
@@ -219,7 +220,7 @@
   function clearSkinTryouts() {
     labRig?.clearSkinContacts?.('lab');
     contactObject = { ...contactObject, kind: 'none' };
-    sidePressMm = 0;
+    setSidePress(0);
     skinContactStatus = 'Contacts released.';
   }
   // T-2548: a shaped solid pressed on a skin site, and two capsules squeezing the chest from the sides.
@@ -231,6 +232,35 @@
     pushMm: 8,
   });
   let sidePressMm = $state(0);
+  // The arms hang against the side of the chest: while the side squeeze is on, the Lab lifts them out a little so the
+  // capsules sit between arm and chest, and puts back what they were when it ends (T-2549).
+  const SQUEEZE_ARM_SPREAD_DEG = 35;
+  let armsBeforeSqueeze: { l: number | undefined; r: number | undefined } | null = null;
+  function setSidePress(mm: number) {
+    const on = mm > 0;
+    if (on && !armsBeforeSqueeze) {
+      const bp = animState.bodyParts ?? {};
+      armsBeforeSqueeze = { l: bp.lArmSpread, r: bp.rArmSpread };
+      animState = {
+        ...animState,
+        bodyParts: {
+          ...bp,
+          lArmSpread: Math.max(bp.lArmSpread ?? 0, SQUEEZE_ARM_SPREAD_DEG),
+          rArmSpread: Math.max(bp.rArmSpread ?? 0, SQUEEZE_ARM_SPREAD_DEG),
+        },
+      };
+    } else if (!on && armsBeforeSqueeze) {
+      const { l, r } = armsBeforeSqueeze;
+      armsBeforeSqueeze = null;
+      const bp = { ...(animState.bodyParts ?? {}) };
+      if (l === undefined) delete bp.lArmSpread;
+      else bp.lArmSpread = l;
+      if (r === undefined) delete bp.rArmSpread;
+      else bp.rArmSpread = r;
+      animState = { ...animState, bodyParts: bp };
+    }
+    sidePressMm = mm;
+  }
   const contactObjectKinds: { id: ContactObjectKind; label: string }[] = [
     { id: 'none', label: 'None' },
     { id: 'sphere', label: 'Sphere' },
@@ -269,7 +299,16 @@
       // Just outside the tissue's sideways reach (the spring's painted half-width), from the body's own size.
       const chest = rig.getSoftBodies?.().find((b) => b.id === 'chestL');
       const reachMm = chest ? Math.max(40, (chest.tissueRadiusMm / 0.6) * 0.9) : 70;
-      if (l && r) list.push(...sidePressColliders(l, r, sidePressMm, reachMm));
+      // Clear of the upper arms: the capsules step forward rather than run through them.
+      const arms = boneAvoidSegments(
+        rig.root,
+        [
+          ['lUpperArm', 'lForearm'],
+          ['rUpperArm', 'rForearm'],
+        ],
+        48,
+      );
+      if (l && r) list.push(...sidePressColliders(l, r, sidePressMm, reachMm, 22, arms));
     }
     if (!list.length && !collidersShown) return;
     collidersShown = list.length > 0;
@@ -1315,7 +1354,7 @@
                     min="0"
                     max="60"
                     value={sidePressMm}
-                    oninput={(e) => (sidePressMm = e.currentTarget.valueAsNumber)}
+                    oninput={(e) => setSidePress(e.currentTarget.valueAsNumber)}
                   />
                 </label>
               </div>

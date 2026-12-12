@@ -112,8 +112,11 @@ export function shapeContactDisplacement(
   const e = c.envelope * c.surfaceScale;
   if (!placed || e <= 0) return 0;
   const sd = placedSignedDistanceMm(placed, _sp.set(px, py, pz), _sn);
-  // Only skin facing the solid (its normal against the solid's): not the far side, not skin facing past it.
-  const face = vn ? smoothstep(0.2, 0.5, -vn.dot(_sn)) : 1;
+  // Skin facing the solid follows it fully, skin side-on to it about halfway, skin facing away (the far side of a
+  // limb) not at all. The weight is smooth, so neighbouring skin that faces a little differently (the underside of a
+  // breast and the chest wall below it) moves together instead of sliding over each other; the neighbour limit in
+  // the system then evens out what is left (T-2549).
+  const face = vn ? smoothstep(-0.5, 0.4, -vn.dot(_sn)) : 1;
   if (face <= 0) return 0;
   const k = SHAPE_CONTACT_SOFT_MM;
   let intensity = 0;
@@ -418,6 +421,11 @@ export interface SkinContactSystemOptions {
   refuse?: (contact: Rig3DSkinContact, modelPoint: THREE.Vector3) => string | null;
   allowAdult?: boolean;
   maxContacts?: number;
+  /**
+   * Discs on the static skin (model space) that move as one piece under a contact: the skin under an appendage's root,
+   * whose small, steep triangles would otherwise tip over and show at the root (T-2549).
+   */
+  rigidDiscs?: () => ReadonlyArray<{ point: THREE.Vector3; radiusMm: number }>;
 }
 
 export interface Rig3DSkinContactStatus {
@@ -459,6 +467,13 @@ export interface SkinContactSystem {
   update(dtSeconds: number): void;
   /** Vertices displaced on the last update. */
   touchedCount(): number;
+  /**
+   * Displacement (model space, metres) the last update gave skin vertex `i`, added to `out`; false when it was not
+   * displaced. Appendages welded to the skin read it to ride a contact (T-2549).
+   */
+  addDisplacement(i: number, out: THREE.Vector3): boolean;
+  /** The solids of the 'shape' contacts in the last update (model space), with their envelopes. */
+  solids(): ReadonlyArray<{ placed: PlacedCollider; envelope: number }>;
   dispose(): void;
 }
 
@@ -476,6 +491,12 @@ interface ContactEntry {
 }
 
 const HASH_CELL = 0.016;
+/** Neighbour limit (T-2549): largest displacement difference along a skin edge, as a share of its rest length. */
+export const CONTACT_TANGENT_LIMIT = 0.4;
+export const CONTACT_NORMAL_LIMIT = 0.9;
+const CONTACT_LIMIT_ITERATIONS = 24;
+/** Skin under an appendage root moves as one piece; this far (mm) past the root it blends back into the field. */
+const RIGID_DISC_BLEND_MM = 4;
 
 export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinContactSystem {
   const geo = opts.geometry;
@@ -515,11 +536,155 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
   let frame = 1;
   let touchedPrev: number[] = [];
   let ringPrev: number[] = [];
+  let solidsPrev: Array<{ placed: PlacedCollider; envelope: number }> = [];
   let stretchPrev: number[] = [];
   const tension = new Map<string, { draw: Float32Array; tight: Float32Array }>();
 
   const positionAttr = () => geo.getAttribute('position') as THREE.BufferAttribute;
   const normalAttr = () => geo.getAttribute('normal') as THREE.BufferAttribute;
+
+  let limitStamp = new Uint32Array(0);
+  let inActive = new Uint32Array(0);
+  let limitFrame = 1;
+  const limitNeighbourDisplacement = (touched: number[], touch: (i: number) => void, SN: Float32Array) => {
+    if (limitStamp.length !== count) limitStamp = new Uint32Array(count);
+    if (inActive.length !== count) inActive = new Uint32Array(count);
+    let active = touched.slice();
+    for (let it = 0; it < CONTACT_LIMIT_ITERATIONS && active.length; it++) {
+      if (++limitFrame > 0xfffffff0) {
+        limitFrame = 1;
+        limitStamp.fill(0);
+        inActive.fill(0);
+      }
+      // Each edge once: from its lower end when both ends are active this pass.
+      const pass = limitFrame;
+      for (const i of active) inActive[i] = pass;
+      const next: number[] = [];
+      const wake = (i: number) => {
+        if (limitStamp[i] !== limitFrame) {
+          limitStamp[i] = limitFrame;
+          next.push(i);
+        }
+      };
+      for (const i of active) {
+        if (portClass[i] === 2) continue;
+        const wi = portClass[i] ? 0 : 1;
+        for (let q = nbrStart[i]!; q < nbrStart[i + 1]!; q++) {
+          const j = nbr[q]!;
+          if (portClass[j] === 2 || (j < i && inActive[j] === pass)) continue;
+          const wj = portClass[j] ? 0 : 1;
+          if (!wi && !wj) continue;
+          const rl = nbrRest[q]!;
+          if (rl < 1e-6) continue;
+          const jt = stamp[j] === frame;
+          const ix = i * 3;
+          const jx = j * 3;
+          const ddx = disp[ix]! - (jt ? disp[jx]! : 0);
+          const ddy = disp[ix + 1]! - (jt ? disp[jx + 1]! : 0);
+          const ddz = disp[ix + 2]! - (jt ? disp[jx + 2]! : 0);
+          let nx = SN[ix]! + SN[jx]!;
+          let ny = SN[ix + 1]! + SN[jx + 1]!;
+          let nz = SN[ix + 2]! + SN[jx + 2]!;
+          const nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+          if (nl < 1e-9) continue;
+          nx /= nl;
+          ny /= nl;
+          nz /= nl;
+          const dn = ddx * nx + ddy * ny + ddz * nz;
+          const tx = ddx - dn * nx;
+          const ty = ddy - dn * ny;
+          const tz = ddz - dn * nz;
+          const tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
+          const tMax = CONTACT_TANGENT_LIMIT * rl;
+          const nMax = CONTACT_NORMAL_LIMIT * rl;
+          const st = tl > tMax ? (tl - tMax) / tl : 0;
+          const en = Math.abs(dn) > nMax ? dn - Math.sign(dn) * nMax : 0;
+          if (!st && !en) continue;
+          const cx = tx * st + nx * en;
+          const cy = ty * st + ny * en;
+          const cz = tz * st + nz * en;
+          if (!jt) touch(j);
+          const fi = wi / (wi + wj);
+          const fj = wj / (wi + wj);
+          disp[ix] -= cx * fi;
+          disp[ix + 1] -= cy * fi;
+          disp[ix + 2] -= cz * fi;
+          disp[jx] += cx * fj;
+          disp[jx + 1] += cy * fj;
+          disp[jx + 2] += cz * fj;
+          wake(i);
+          wake(j);
+        }
+      }
+      // UV-seam duplicates share one displacement, or the seam would open.
+      for (const i of next) {
+        const w = weld[i]!;
+        const a = dupStart[w]!;
+        const b = dupStart[w + 1]!;
+        if (b - a < 2) continue;
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        for (let d = a; d < b; d++) {
+          const v = dupList[d]!;
+          if (stamp[v] !== frame) continue;
+          sx += disp[v * 3]!;
+          sy += disp[v * 3 + 1]!;
+          sz += disp[v * 3 + 2]!;
+        }
+        const k = b - a;
+        for (let d = a; d < b; d++) {
+          const v = dupList[d]!;
+          if (portClass[v]) continue;
+          touch(v);
+          disp[v * 3] = sx / k;
+          disp[v * 3 + 1] = sy / k;
+          disp[v * 3 + 2] = sz / k;
+        }
+      }
+      active = next;
+    }
+  };
+
+  const rigidDiscs = (discs: ReadonlyArray<{ point: THREE.Vector3; radiusMm: number }>, touch: (i: number) => void) => {
+    for (const d of discs) {
+      const r = d.radiusMm * MM;
+      const outer = r + RIGID_DISC_BLEND_MM * MM;
+      let any = false;
+      let n = 0;
+      let mx = 0;
+      let my = 0;
+      let mz = 0;
+      const inside: number[] = [];
+      forEachNear(d.point.x, d.point.y, d.point.z, outer, (i) => {
+        if (portClass[i]) return;
+        const dist = Math.hypot(restPos[i * 3]! - d.point.x, restPos[i * 3 + 1]! - d.point.y, restPos[i * 3 + 2]! - d.point.z);
+        if (dist > outer) return;
+        inside.push(i);
+        if (dist > r) return;
+        n++;
+        if (stamp[i] === frame) {
+          any = true;
+          mx += disp[i * 3]!;
+          my += disp[i * 3 + 1]!;
+          mz += disp[i * 3 + 2]!;
+        }
+      });
+      if (!any || !n) continue;
+      mx /= n;
+      my /= n;
+      mz /= n;
+      for (const i of inside) {
+        const dist = Math.hypot(restPos[i * 3]! - d.point.x, restPos[i * 3 + 1]! - d.point.y, restPos[i * 3 + 2]! - d.point.z);
+        const w = 1 - smoothstep(r, outer, dist);
+        if (w <= 0) continue;
+        touch(i);
+        disp[i * 3] += (mx - disp[i * 3]!) * w;
+        disp[i * 3 + 1] += (my - disp[i * 3 + 1]!) * w;
+        disp[i * 3 + 2] += (mz - disp[i * 3 + 2]!) * w;
+      }
+    }
+  };
 
   const buildHash = () => {
     const P = restPos;
@@ -818,6 +983,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       stamp = new Uint32Array(count);
       ringStamp = new Uint32Array(count);
       touchedPrev = [];
+      solidsPrev = [];
       ringPrev = [];
       stretchPrev = [];
       tension.clear();
@@ -836,6 +1002,8 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       // The buffer was rewritten from static positions: nothing is displaced any more.
       touchedPrev = [];
       ringPrev = [];
+      solidsPrev = [];
+      frame++;
     },
     update(dt) {
       const posAttr = positionAttr();
@@ -917,6 +1085,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         }
       }
       opts.pushSoftBodies?.(pushes);
+      solidsPrev = resolved
+        .filter((rc) => rc.placed && rc.envelope > 0)
+        .map((rc) => ({ placed: rc.placed!, envelope: rc.envelope * rc.surfaceScale }));
 
       // 3. Accumulate displacements.
       const touched: number[] = [];
@@ -954,6 +1125,15 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
           inten[i] = Math.max(inten[i]!, s);
         });
       }
+
+      // 3b. Neighbour limit (T-2549): along every skin edge, the two ends may differ in displacement by at most
+      // CONTACT_TANGENT_LIMIT of the edge's rest length across the skin and CONTACT_NORMAL_LIMIT along it. A field
+      // steeper than that would turn triangles over (skin sliding over its neighbours, a fold at a crease); the excess
+      // is shared between the two ends, so the dent spreads a few rings wider instead. Port vertices stay put.
+      // First, under an appendage root the skin moves as one piece (its mean), blending back over RIGID_DISC_BLEND_MM;
+      // then the limit evens out what is left, the blend included.
+      if (touched.length && opts.rigidDiscs) rigidDiscs(opts.rigidDiscs(), touch);
+      if (touched.length) limitNeighbourDisplacement(touched, touch, SN);
 
       // 4. Port rim tension: draw the surrounding skin toward the opening and flatten the region's folds.
       const ports = opts.ports?.() ?? [];
@@ -1199,6 +1379,14 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       ringPrev = ring;
     },
     touchedCount: () => touchedPrev.length,
+    addDisplacement(i, out) {
+      if (i < 0 || i >= count || stamp[i] !== frame) return false;
+      out.x += disp[i * 3]!;
+      out.y += disp[i * 3 + 1]!;
+      out.z += disp[i * 3 + 2]!;
+      return true;
+    },
+    solids: () => solidsPrev,
     dispose() {
       contacts.clear();
       tension.clear();
