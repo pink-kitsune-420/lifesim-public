@@ -764,6 +764,86 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     eyeScale += t.eyeScale * w;
   }
 
+  // Post-morph anatomical flat-chest wall flattening pass (canonical pre-scale meters):
+  // MakeHuman's base mesh retains a +10 mm neutral mound and `gender_female` deepens the sternum/inframammary
+  // crease even after `breastMask`, leaving +17..+23 mm breast mounds on feminine flat/post-top/bound characters.
+  const flatContour = clamp((pal.chestContourPct ?? profileContour(pal.chestStyle)) / 100, 0, 1);
+  if (flatContour < 0.36) {
+    const flatWeight = clamp((0.36 - flatContour) / 0.24, 0, 1);
+    const smoothstep = (edge0: number, edge1: number, x: number) => {
+      const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const binCount = 15;
+    const yMin = 1.09;
+    const yMax = 1.33;
+    const dyBin = (yMax - yMin) / (binCount - 1);
+    const sternZ = new Float64Array(binCount);
+    sternZ.fill(-Infinity);
+    for (let i = 0; i < bodyPos.length; i += 3) {
+      const ax = Math.abs(bodyPos[i]!);
+      const y = bodyPos[i + 1]!;
+      const z = bodyPos[i + 2]!;
+      if (ax > 0.024 || z < 0.06 || y < yMin - dyBin || y > yMax + dyBin) continue;
+      const bi = clamp(Math.round((y - yMin) / dyBin), 0, binCount - 1);
+      if (z > sternZ[bi]!) sternZ[bi] = z;
+    }
+    // Fill any empty sternum bins by interpolating from nearest populated neighbors, then smooth.
+    for (let b = 0; b < binCount; b++) {
+      if (Number.isFinite(sternZ[b]!)) continue;
+      let l = b - 1;
+      while (l >= 0 && !Number.isFinite(sternZ[l]!)) l--;
+      let r = b + 1;
+      while (r < binCount && !Number.isFinite(sternZ[r]!)) r++;
+      if (l >= 0 && r < binCount) {
+        sternZ[b] = sternZ[l]! + ((b - l) / (r - l)) * (sternZ[r]! - sternZ[l]!);
+      } else if (l >= 0) {
+        sternZ[b] = sternZ[l]!;
+      } else if (r < binCount) {
+        sternZ[b] = sternZ[r]!;
+      } else {
+        sternZ[b] = 0.132;
+      }
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      const prev = sternZ.slice();
+      for (let b = 1; b < binCount - 1; b++) {
+        sternZ[b] = prev[b - 1]! * 0.25 + prev[b]! * 0.5 + prev[b + 1]! * 0.25;
+      }
+    }
+    const sampleSternZ = (y: number) => {
+      const f = clamp((y - yMin) / dyBin, 0, binCount - 1);
+      const i0 = Math.floor(f);
+      const i1 = Math.min(binCount - 1, i0 + 1);
+      return sternZ[i0]! + (sternZ[i1]! - sternZ[i0]!) * (f - i0);
+    };
+
+    for (let i = 0; i < bodyPos.length; i += 3) {
+      const ax = Math.abs(bodyPos[i]!);
+      const y = bodyPos[i + 1]!;
+      const z = bodyPos[i + 2]!;
+      if (z <= 0.065 || ax <= 0.012 || ax >= 0.134 || y <= 1.11 || y >= 1.31) continue;
+      const wy = smoothstep(1.11, 1.155, y) * (1 - smoothstep(1.255, 1.31, y));
+      const wx = smoothstep(0.012, 0.036, ax) * (1 - smoothstep(0.095, 0.134, ax));
+      const mask = flatWeight * wy * wx;
+      if (mask <= 0.001) continue;
+
+      const sz = sampleSternZ(y);
+      const pecGaussian = Math.exp(-Math.pow((ax - 0.055) / 0.04, 2) - Math.pow((y - 1.225) / 0.045, 2));
+      const ribFalloff = 0.018 * Math.pow(clamp(ax / 0.122, 0, 1.1), 2.1);
+      const targetZ = sz + 0.0022 * pecGaussian - ribFalloff;
+      const dz = targetZ - z;
+      if (dz < 0) {
+        // Pull protruding breast mound back flush with the natural pectoral rib wall.
+        bodyPos[i + 2] = z + dz * mask * 0.96;
+      } else if (y < 1.21) {
+        // Lift pinched inframammary crease vertices so no underbust shadow shelf remains.
+        const creaseMask = mask * (1 - smoothstep(1.175, 1.21, y));
+        bodyPos[i + 2] = z + dz * creaseMask * 0.9;
+      }
+    }
+  }
+
   const headSize = pal.headScale ?? 1;
   fitProportions(pal, asset, joints, bodyPos, skirtPos, [lashPos, teethPos, tonguePos], [eyeCenterL, eyeCenterR]);
 

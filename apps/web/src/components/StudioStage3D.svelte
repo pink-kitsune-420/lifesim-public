@@ -864,6 +864,7 @@
         // the frame budget on software WebGL, even at low resolutions.
         antialias: false,
         alpha: false,
+        stencil: true,
         preserveDrawingBuffer: true,
       });
       profileUploads(renderer.getContext());

@@ -106,7 +106,8 @@
                 onclick={() =>
                   studio.run((d) => {
                     const entries = Object.entries(preset.values);
-                    if (entries.some(([key]) => !ext.fields.some((f) => f.key === key))) throw Error('Preset requires unavailable fields.');
+                    const fullFields = extensions.find((e) => e.id === ext.id)?.fields ?? ext.fields;
+                    if (entries.some(([key]) => !fullFields.some((f) => f.key === key))) throw Error('Preset requires unavailable fields.');
                     d.setMany(Object.fromEntries(entries.map(([key, v]) => [ext.id + ':' + key, v])), preset.label);
                   })}
               >

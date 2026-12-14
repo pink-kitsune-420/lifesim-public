@@ -1657,6 +1657,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms: skinMat.userData.perfusionUniforms, roughness: 0.38, clearcoat: 0.25 }),
   );
   portCanalMat.defines = { ...portCanalMat.defines, STUDIO_CAVITY: 1 };
+  portCanalMat.side = THREE.DoubleSide;
   portCanalMat.name = 'port_canal_mucosa';
   portCanalMat.userData.inspectionRole = 'canal';
   const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);

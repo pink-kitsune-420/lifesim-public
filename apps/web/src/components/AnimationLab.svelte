@@ -71,6 +71,8 @@
     siteOnBone,
     type Rig3DColliderShapeKind,
     type Rig3DSceneCollider,
+    type Rig3DInspectionSettings,
+    type InteriorCameraState,
   } from '../lib/rig3d';
   import { parseReview, parseStudioView, reviewMesh } from '../lib/rig3d/studio-review';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
@@ -181,6 +183,20 @@
   let activeTab = $state<LabTab>('library');
   let cameraMode = $state<Rig3DCameraPreset>('full');
   let initialYawDeg = $state(-22);
+  let inspectionSettings = $state<Rig3DInspectionSettings>({
+    cutaway: false,
+    cutawayAngleDeg: 0,
+    cutawayConstant: 0,
+    xray: false,
+    xrayOpacity: 0.25,
+    measurementOverlay: false,
+  });
+  let interiorScopeActive = $state(false);
+  let interiorDepthMm = $state(24);
+  let interiorLookYawDeg = $state(0);
+  let interiorLookPitchDeg = $state(0);
+  let interiorFovDeg = $state(78);
+  let interiorLightLumens = $state(18);
 
   let visualSpec = $state<Partial<CharacterVisualSpec>>({
     skin: 'peach',
@@ -284,6 +300,18 @@
   let orificeMetrics = $state<Record<string, Rig3DOrificeMetrics>>({});
   let inspectionIds = $state<string[]>([]);
   let selectedOrificeId = $state('mouth');
+  const interiorCameraState = $derived<InteriorCameraState | undefined>(
+    interiorScopeActive && inspectionIds.includes(selectedOrificeId)
+      ? {
+          portId: selectedOrificeId,
+          depthMm: interiorDepthMm,
+          lookYaw: (interiorLookYawDeg * Math.PI) / 180,
+          lookPitch: (interiorLookPitchDeg * Math.PI) / 180,
+          fovDeg: interiorFovDeg,
+          lightLumens: interiorLightLumens,
+        }
+      : undefined,
+  );
   let simultaneousOrifices = $state(false);
   let phaseOffsetChoreography = $state(false);
   let debugJsonDraft = $state('');
@@ -623,6 +651,7 @@
   );
 
   function focusCamera(preset: Rig3DCameraPreset) {
+    interiorScopeActive = false;
     cameraMode = preset;
     if (preset === 'profile') initialYawDeg = 72;
     else if (preset === 'mouth' || preset === 'face' || preset === 'lower') initialYawDeg = 0;
@@ -869,6 +898,15 @@
 
   function resetAll() {
     stopPair();
+    interiorScopeActive = false;
+    inspectionSettings = {
+      cutaway: false,
+      cutawayAngleDeg: 0,
+      cutawayConstant: 0,
+      xray: false,
+      xrayOpacity: 0.25,
+      measurementOverlay: false,
+    };
     oralState = {
       mode: 'auto',
       action: 'auto',
@@ -1547,6 +1585,8 @@
           {pose}
           {cameraMode}
           inspectionPortId={selectedOrificeId}
+          inspection={inspectionSettings}
+          interiorCamera={interiorCameraState}
           {oralState}
           animationState={animState}
           {makeupConfig}
@@ -2391,6 +2431,131 @@
             </div>
             {#if !inspectionIds.includes(selectedOrificeId)}<p>This controller has no live camera anchor.</p>{/if}
             {@render poseStrip()}
+          </div>
+          <div class="panel-box" data-testid="interior-cutaway-controls">
+            <strong>Interior &amp; cutaway view</strong>
+            <div class="btn-strip" role="group" aria-label="Interior inspection modes">
+              <button
+                type="button"
+                class="pill-btn"
+                aria-pressed={!!inspectionSettings.cutaway}
+                onclick={() => (inspectionSettings = { ...inspectionSettings, cutaway: !inspectionSettings.cutaway })}
+              >
+                Sagittal cutaway
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                aria-pressed={!!inspectionSettings.xray}
+                onclick={() => (inspectionSettings = { ...inspectionSettings, xray: !inspectionSettings.xray })}
+              >
+                X-Ray
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                aria-pressed={!!inspectionSettings.measurementOverlay}
+                onclick={() =>
+                  (inspectionSettings = {
+                    ...inspectionSettings,
+                    measurementOverlay: !inspectionSettings.measurementOverlay,
+                  })}
+              >
+                Measurement overlay
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                disabled={!inspectionIds.includes(selectedOrificeId)}
+                aria-pressed={interiorScopeActive}
+                onclick={() => {
+                  interiorScopeActive = !interiorScopeActive;
+                  cameraMode = interiorScopeActive ? 'interior' : 'lower';
+                }}
+              >
+                Interior scope
+              </button>
+            </div>
+            {#if inspectionSettings.cutaway}
+              <div class="btn-strip" role="group" aria-label="Cutaway orientation">
+                <button
+                  type="button"
+                  class="pill-btn"
+                  onclick={() => {
+                    const next = ((inspectionSettings.cutawayAngleDeg ?? 0) + 180 + 180) % 360 - 180;
+                    inspectionSettings = { ...inspectionSettings, cutawayAngleDeg: next };
+                  }}
+                >
+                  Flip cutaway side
+                </button>
+              </div>
+              <label>
+                <span>Cutaway angle · {Math.round(inspectionSettings.cutawayAngleDeg ?? 0)} deg</span>
+                <input
+                  type="range"
+                  min="-180"
+                  max="180"
+                  step="1"
+                  value={Math.round(inspectionSettings.cutawayAngleDeg ?? 0)}
+                  oninput={(e) =>
+                    (inspectionSettings = { ...inspectionSettings, cutawayAngleDeg: e.currentTarget.valueAsNumber })}
+                />
+              </label>
+              <label>
+                <span>Slice offset · {Math.round((inspectionSettings.cutawayConstant ?? 0) * 1000)} mm</span>
+                <input
+                  type="range"
+                  min="-60"
+                  max="60"
+                  step="1"
+                  value={Math.round((inspectionSettings.cutawayConstant ?? 0) * 1000)}
+                  oninput={(e) =>
+                    (inspectionSettings = {
+                      ...inspectionSettings,
+                      cutawayConstant: e.currentTarget.valueAsNumber / 1000,
+                    })}
+                />
+              </label>
+            {/if}
+            {#if inspectionSettings.xray}
+              <label>
+                <span>Skin opacity · {Math.round((inspectionSettings.xrayOpacity ?? 0.25) * 100)}%</span>
+                <input
+                  type="range"
+                  min="5"
+                  max="70"
+                  step="1"
+                  value={Math.round((inspectionSettings.xrayOpacity ?? 0.25) * 100)}
+                  oninput={(e) =>
+                    (inspectionSettings = {
+                      ...inspectionSettings,
+                      xrayOpacity: e.currentTarget.valueAsNumber / 100,
+                    })}
+                />
+              </label>
+            {/if}
+            {#if interiorScopeActive}
+              <label>
+                <span>Scope depth · {interiorDepthMm} mm</span>
+                <input type="range" min="0" max="120" step="1" bind:value={interiorDepthMm} />
+              </label>
+              <label>
+                <span>Look yaw · {interiorLookYawDeg} deg</span>
+                <input type="range" min="-90" max="90" step="1" bind:value={interiorLookYawDeg} />
+              </label>
+              <label>
+                <span>Look pitch · {interiorLookPitchDeg} deg</span>
+                <input type="range" min="-60" max="60" step="1" bind:value={interiorLookPitchDeg} />
+              </label>
+              <label>
+                <span>FOV · {interiorFovDeg} deg</span>
+                <input type="range" min="60" max="110" step="1" bind:value={interiorFovDeg} />
+              </label>
+              <label>
+                <span>Scope light · {interiorLightLumens} lm</span>
+                <input type="range" min="0" max="60" step="1" bind:value={interiorLightLumens} />
+              </label>
+            {/if}
           </div>
           <details class="panel-box">
             <summary>Scene objects and grip</summary>
