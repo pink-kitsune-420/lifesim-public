@@ -3585,11 +3585,13 @@
     }
     .tabs-bar {
       display: flex;
-      padding-bottom: 0.22rem;
+      flex-wrap: wrap;
+      padding-bottom: 0.3rem;
     }
     .tabs-bar button {
-      padding-inline: 0.7rem;
-      font-size: 0.8rem;
+      flex: 1 1 auto;
+      padding-inline: 0.52rem;
+      font-size: 0.78rem;
     }
     .controls,
     .preview {
