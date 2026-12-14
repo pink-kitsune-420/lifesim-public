@@ -41,6 +41,7 @@ import {
   unregisterRig3DAnimationHook,
   unregisterRig3DAttachmentHook,
 } from './lib/rig3d/mod-hooks';
+import { registerRig2DAttachmentHook, rig2DAttachmentHooksOf, unregisterRig2DAttachmentHook } from './lib/rig2d/mod-hooks';
 import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './lib/rig3d/object-profiles';
 import { fingerContactsFor, twoHandStretch } from './lib/rig3d/finger-effectors';
 import { normalizePortScene } from './lib/rig3d/port-scenes';
@@ -80,6 +81,9 @@ const modApi = {
   registerRig3DAttachmentHook,
   unregisterRig3DAttachmentHook,
   rig3DAttachmentHooksOf,
+  registerRig2DAttachmentHook,
+  unregisterRig2DAttachmentHook,
+  rig2DAttachmentHooksOf,
   registerRig3DAnimationHook,
   unregisterRig3DAnimationHook,
   rig3DAnimationHooksOf,

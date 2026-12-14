@@ -1,0 +1,1186 @@
+// Unified 3D→2D Skeletal Pose & Animation Driver.
+// Evaluates the exact same BodyAnimationId catalog, Rig3DAnimationHook clips,
+// oral/facial expression inputs, and 3D JointWorldMap snapshots into a 21-joint
+// depth-sorted 2D skeletal frame for front, three-quarter, side, and back views.
+
+import type { RigPalette, RigViewAngle, SkeletonPose } from '@lifesim/bundled';
+import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, JointWorldMap } from '../rig3d/rig3d-types';
+import type { OralAnimationInput } from '../rig3d/oral-anatomy';
+import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
+
+export type Rig2DViewAngle = RigViewAngle | 'side';
+
+export type Rig2DJointName =
+  | 'hips'
+  | 'spine'
+  | 'chest'
+  | 'neck'
+  | 'head'
+  | 'nose'
+  | 'lEye'
+  | 'rEye'
+  | 'lEar'
+  | 'rEar'
+  | 'lShoulder'
+  | 'lElbow'
+  | 'lWrist'
+  | 'rShoulder'
+  | 'rElbow'
+  | 'rWrist'
+  | 'lHip'
+  | 'lKnee'
+  | 'lAnkle'
+  | 'rHip'
+  | 'rKnee'
+  | 'rAnkle';
+
+export interface Rig2DPoint {
+  x: number;
+  y: number;
+  /** Relative depth: positive is closer to the camera, negative is farther away. */
+  z: number;
+}
+
+export interface Rig2DBoneSegment {
+  id: string;
+  from: Rig2DJointName;
+  to: Rig2DJointName;
+  start: Rig2DPoint;
+  end: Rig2DPoint;
+  angleRad: number;
+  lengthPx: number;
+  depthZ: number;
+  radiusStart: number;
+  radiusEnd: number;
+}
+
+export interface Rig2DAnchorTransform {
+  x: number;
+  y: number;
+  z: number;
+  /** Unit vector pointing anteriorly (front of body) in 2D canvas space. */
+  forwardX: number;
+  forwardY: number;
+  /** Unit vector pointing superiorly (up along the bone) in 2D canvas space. */
+  upX: number;
+  upY: number;
+  /** Local bone orientation in radians. */
+  angleRad: number;
+  /** Projected width scale (1.0 in front/back, ~0.42 in side view). */
+  widthFactor: number;
+  /** +1 when front-facing, -1 when rear-facing, 0 in pure profile. */
+  frontFacing: number;
+}
+
+export interface Rig2DAnchors {
+  head: Rig2DAnchorTransform;
+  mouth: Rig2DAnchorTransform;
+  chest: Rig2DAnchorTransform;
+  chestL: Rig2DAnchorTransform;
+  chestR: Rig2DAnchorTransform;
+  torso: Rig2DAnchorTransform;
+  pelvis: Rig2DAnchorTransform;
+  lowerCenter: Rig2DAnchorTransform;
+  rearCenter: Rig2DAnchorTransform;
+  lHand: Rig2DAnchorTransform;
+  rHand: Rig2DAnchorTransform;
+}
+
+export interface Rig2DFaceState {
+  blinkL: number;
+  blinkR: number;
+  gazeX: number;
+  gazeY: number;
+  smile: number;
+  frown: number;
+  pout: number;
+  browsUp: number;
+  browsFurrow: number;
+  jawOpen: number;
+  lipPart: number;
+  tongueOut: number;
+  tongueLift: number;
+  flush: number;
+  blush: number;
+  wideEyes: number;
+  eyeSquint: number;
+}
+
+export interface Rig2DDynamicsState {
+  breathWave: number;
+  chestBounceY: number;
+  pelvisOffsetX: number;
+  pelvisOffsetY: number;
+  pelvisVelocityX: number;
+  pelvisVelocityY: number;
+  swingAngleRad: number;
+  exertionPct: number;
+  hipSpreadRad: number;
+  torsoLeanRad: number;
+}
+
+export type Rig2DDrawPartId = 'back-hair' | 'back-arm' | 'back-leg' | 'torso' | 'pelvis' | 'front-leg' | 'head' | 'front-arm';
+
+export interface Rig2DActorFrame {
+  actorId: string;
+  stageWidth: number;
+  stageHeight: number;
+  /** Pixels per logical human height unit (~1.68 m). */
+  scalePx: number;
+  viewAngle: Rig2DViewAngle;
+  viewYawRad: number;
+  flipX: boolean;
+  isBackView: boolean;
+  isSideView: boolean;
+  facingSign: 1 | -1;
+  headRadiusPx: number;
+  shoulderWidthPx: number;
+  hipWidthPx: number;
+  waistWidthPx: number;
+  bodyLoop: BodyAnimationId;
+  activeModAnimationId: string | null;
+  joints: Record<Rig2DJointName, Rig2DPoint>;
+  bones: Record<string, Rig2DBoneSegment>;
+  anchors: Rig2DAnchors;
+  face: Rig2DFaceState;
+  dynamics: Rig2DDynamicsState;
+  drawOrder: Rig2DDrawPartId[];
+}
+
+export interface Rig2DDriverInput {
+  actorId?: string;
+  pose: SkeletonPose;
+  palette: RigPalette;
+  stageWidth: number;
+  stageHeight: number;
+  /** Horizontal center of the actor in pixels (defaults to stageWidth / 2). */
+  centerX?: number;
+  /** Baseline foot/ground Y in pixels (defaults to stageHeight * 0.90). */
+  groundY?: number;
+  /** Vertical fit height for the character in pixels (defaults to stageHeight * 0.80). */
+  figureHeightPx?: number;
+  viewAngle?: Rig2DViewAngle;
+  /** Continuous camera yaw in degrees (0 = front, +90 = right profile, 180 = back). */
+  yawDeg?: number;
+  flipX?: boolean;
+  elapsedSeconds?: number;
+  animationState?: Partial<FullAnimationInput>;
+  oralState?: Partial<OralAnimationInput>;
+  expressionOverride?: string;
+  modAnimations?: readonly Rig3DAnimationHook[];
+  /** Optional live 3D joint positions to project directly into 2D. */
+  liveJoints3D?: JointWorldMap | null;
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function finiteOr(v: number | undefined, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+export function viewAngleToYawDeg(viewAngle: Rig2DViewAngle | undefined, flipX = false): number {
+  const sign = flipX ? -1 : 1;
+  switch (viewAngle) {
+    case 'side':
+      return 82 * sign;
+    case 'back':
+      return 180;
+    case 'three-quarter':
+      return 28 * sign;
+    case 'front':
+    default:
+      return 0;
+  }
+}
+
+export function yawDegToViewAngle(yawDeg: number): Rig2DViewAngle {
+  const norm = Math.abs((((yawDeg % 360) + 540) % 360) - 180);
+  if (norm >= 135) return 'back';
+  if (norm >= 58) return 'side';
+  if (norm >= 14) return 'three-quarter';
+  return 'front';
+}
+
+function resolveBodyScale(palette: RigPalette): {
+  heightFactor: number;
+  shoulderFactor: number;
+  hipFactor: number;
+  waistFactor: number;
+  limbFactor: number;
+  headFactor: number;
+} {
+  const frameBlend = finiteOr(palette.frameBlendPct, 50);
+  // 0 = feminine, 50 = neutral, 100 = masculine
+  const frameSign = clamp((frameBlend - 50) / 50, -1, 1);
+  const buildScale = finiteOr(palette.buildScale, 1);
+
+  return {
+    heightFactor: clamp(finiteOr(palette.heightScale, 1), 0.82, 1.18),
+    shoulderFactor: clamp(finiteOr(palette.shoulderScale, 1) * (1 + frameSign * 0.08) * (0.92 + buildScale * 0.08), 0.72, 1.38),
+    hipFactor: clamp(finiteOr(palette.hipScale, 1) * (1 - frameSign * 0.07) * (0.92 + buildScale * 0.08), 0.72, 1.38),
+    waistFactor: clamp(finiteOr(palette.waistScale, 1) * (0.88 + buildScale * 0.12), 0.65, 1.38),
+    limbFactor: clamp((finiteOr(palette.armScale, 1) + finiteOr(palette.thighScale, 1)) * 0.5 * (0.9 + buildScale * 0.1), 0.72, 1.35),
+    headFactor: clamp(finiteOr(palette.headScale, 1), 0.82, 1.18),
+  };
+}
+
+interface ProceduralOffsets3D {
+  hipsDx: number;
+  hipsDy: number;
+  hipsDz: number;
+  torsoPitch: number;
+  torsoRoll: number;
+  torsoYaw: number;
+  headPitch: number;
+  headYaw: number;
+  lArmPitch: number;
+  lArmSpread: number;
+  lElbowBend: number;
+  rArmPitch: number;
+  rArmSpread: number;
+  rElbowBend: number;
+  lHipPitch: number;
+  lHipSpread: number;
+  lKneeBend: number;
+  rHipPitch: number;
+  rHipSpread: number;
+  rKneeBend: number;
+  pelvisVelX: number;
+  pelvisVelY: number;
+  swingAngleRad: number;
+}
+
+function evaluateBodyLoopOffsets(
+  bodyLoop: BodyAnimationId,
+  t: number,
+  breathWave: number,
+  exertion: number,
+  bodyParts: BodyPartRotationOffsets | undefined,
+  modHook: Rig3DAnimationHook | undefined,
+): ProceduralOffsets3D {
+  const out: ProceduralOffsets3D = {
+    hipsDx: 0,
+    hipsDy: 0,
+    hipsDz: 0,
+    torsoPitch: 0,
+    torsoRoll: 0,
+    torsoYaw: 0,
+    headPitch: 0,
+    headYaw: 0,
+    lArmPitch: 0,
+    lArmSpread: 0.12,
+    lElbowBend: 0.14,
+    rArmPitch: 0,
+    rArmSpread: 0.12,
+    rElbowBend: 0.14,
+    lHipPitch: 0,
+    lHipSpread: 0.05,
+    lKneeBend: 0.04,
+    rHipPitch: 0,
+    rHipSpread: 0.05,
+    rKneeBend: 0.04,
+    pelvisVelX: 0,
+    pelvisVelY: 0,
+    swingAngleRad: 0,
+  };
+
+  const wWalk = t * 4.4;
+  const wDance = t * 5.2;
+  const wEx = t * 6.2;
+
+  switch (bodyLoop) {
+    case 'walk': {
+      const s = Math.sin(wWalk);
+      const c = Math.cos(wWalk);
+      out.hipsDy = Math.abs(c) * 0.025;
+      out.hipsDx = s * 0.018;
+      out.pelvisVelX = c * 0.08;
+      out.pelvisVelY = -Math.sin(wWalk * 2) * 0.09;
+      out.swingAngleRad = s * 0.14;
+      out.torsoYaw = -s * 0.14;
+      out.torsoRoll = s * 0.04;
+      out.lHipPitch = s * 0.52;
+      out.rHipPitch = -s * 0.52;
+      out.lKneeBend = Math.max(0.05, -c * 0.65);
+      out.rKneeBend = Math.max(0.05, c * 0.65);
+      out.lArmPitch = -s * 0.44;
+      out.rArmPitch = s * 0.44;
+      out.lElbowBend = 0.28 + Math.max(0, -s) * 0.25;
+      out.rElbowBend = 0.28 + Math.max(0, s) * 0.25;
+      break;
+    }
+    case 'dance': {
+      const s = Math.sin(wDance);
+      const s2 = Math.sin(wDance * 2);
+      out.hipsDx = s * 0.045;
+      out.hipsDy = -Math.abs(s2) * 0.032;
+      out.pelvisVelX = Math.cos(wDance) * 0.22;
+      out.pelvisVelY = Math.cos(wDance * 2) * 0.16;
+      out.swingAngleRad = s * 0.24;
+      out.torsoRoll = -s * 0.12;
+      out.torsoYaw = s * 0.18;
+      out.headYaw = -s * 0.12;
+      out.lArmSpread = 0.45 + s * 0.28;
+      out.rArmSpread = 0.45 - s * 0.28;
+      out.lArmPitch = 0.35 + s2 * 0.24;
+      out.rArmPitch = 0.35 - s2 * 0.24;
+      out.lElbowBend = 0.72 + s * 0.24;
+      out.rElbowBend = 0.72 - s * 0.24;
+      out.lKneeBend = 0.18 + Math.max(0, s) * 0.24;
+      out.rKneeBend = 0.18 + Math.max(0, -s) * 0.24;
+      break;
+    }
+    case 'seated': {
+      out.hipsDy = -0.18;
+      out.torsoPitch = 0.06 + breathWave * 0.025;
+      out.lHipPitch = 1.38;
+      out.rHipPitch = 1.38;
+      out.lHipSpread = 0.14;
+      out.rHipSpread = 0.14;
+      out.lKneeBend = 1.42;
+      out.rKneeBend = 1.42;
+      out.lArmPitch = 0.22;
+      out.rArmPitch = 0.22;
+      out.lElbowBend = 0.62;
+      out.rElbowBend = 0.62;
+      break;
+    }
+    case 'leaning': {
+      out.hipsDx = 0.035;
+      out.torsoPitch = 0.34 + breathWave * 0.03;
+      out.torsoRoll = -0.08;
+      out.headPitch = -0.18;
+      out.lArmPitch = 0.42;
+      out.rArmPitch = 0.36;
+      out.lElbowBend = 0.32;
+      out.rElbowBend = 0.4;
+      out.lHipSpread = 0.16;
+      out.rHipSpread = 0.12;
+      out.lKneeBend = 0.12;
+      out.rKneeBend = 0.18;
+      break;
+    }
+    case 'lying':
+    case 'lying-reclined': {
+      const reclined = bodyLoop === 'lying-reclined';
+      out.hipsDy = -0.28;
+      out.torsoPitch = reclined ? -0.58 : -0.95;
+      out.headPitch = reclined ? 0.28 : 0.16;
+      out.lHipPitch = reclined ? 0.45 : 0.18;
+      out.rHipPitch = reclined ? 0.45 : 0.18;
+      out.lHipSpread = reclined ? 0.48 : 0.24;
+      out.rHipSpread = reclined ? 0.48 : 0.24;
+      out.lKneeBend = reclined ? 0.72 : 0.24;
+      out.rKneeBend = reclined ? 0.72 : 0.24;
+      out.lArmSpread = 0.38;
+      out.rArmSpread = 0.38;
+      out.lElbowBend = 0.45;
+      out.rElbowBend = 0.45;
+      break;
+    }
+    case 'kneeling':
+    case 'kneeling-spread': {
+      const spread = bodyLoop === 'kneeling-spread';
+      out.hipsDy = -0.24;
+      out.torsoPitch = 0.08 + breathWave * 0.025;
+      out.lHipPitch = 0.16;
+      out.rHipPitch = 0.16;
+      out.lHipSpread = spread ? 0.46 : 0.14;
+      out.rHipSpread = spread ? 0.46 : 0.14;
+      out.lKneeBend = 2.05;
+      out.rKneeBend = 2.05;
+      out.lArmSpread = 0.22;
+      out.rArmSpread = 0.22;
+      out.lElbowBend = 0.35;
+      out.rElbowBend = 0.35;
+      break;
+    }
+    case 'standing-wide': {
+      out.hipsDy = -0.05;
+      out.lHipSpread = 0.36;
+      out.rHipSpread = 0.36;
+      out.lKneeBend = 0.12;
+      out.rKneeBend = 0.12;
+      out.lArmSpread = 0.24;
+      out.rArmSpread = 0.24;
+      break;
+    }
+    case 'all-fours': {
+      const sway = Math.sin(t * 2.2) * 0.03;
+      out.hipsDy = -0.26;
+      out.torsoPitch = 1.12;
+      out.headPitch = -0.45;
+      out.lHipPitch = 1.25;
+      out.rHipPitch = 1.25;
+      out.lHipSpread = 0.26;
+      out.rHipSpread = 0.26;
+      out.lKneeBend = 1.72;
+      out.rKneeBend = 1.72;
+      out.lArmPitch = 1.28;
+      out.rArmPitch = 1.28;
+      out.lElbowBend = 0.14;
+      out.rElbowBend = 0.14;
+      out.hipsDx = sway;
+      out.pelvisVelX = Math.cos(t * 2.2) * 0.07;
+      break;
+    }
+    case 'talking': {
+      const g = Math.sin(t * 2.9);
+      const g2 = Math.cos(t * 1.8);
+      out.headYaw = g2 * 0.12;
+      out.headPitch = Math.sin(t * 2.1) * 0.07;
+      out.torsoYaw = g2 * 0.06;
+      out.lArmPitch = 0.34 + g * 0.18;
+      out.rArmPitch = 0.42 - g * 0.2;
+      out.lElbowBend = 0.85 + g * 0.18;
+      out.rElbowBend = 0.92 - g * 0.18;
+      out.lArmSpread = 0.2;
+      out.rArmSpread = 0.24;
+      break;
+    }
+    case 'eating-drinking': {
+      const sip = Math.sin(t * 1.9) * 0.5 + 0.5;
+      out.rArmPitch = 0.72 + sip * 0.48;
+      out.rElbowBend = 1.15 + sip * 0.42;
+      out.lArmPitch = 0.18;
+      out.lElbowBend = 0.48;
+      out.headPitch = -0.06 + sip * 0.08;
+      break;
+    }
+    case 'reaching': {
+      const r = Math.sin(t * 1.7) * 0.5 + 0.5;
+      out.torsoPitch = 0.12 + r * 0.12;
+      out.rArmPitch = 0.95 + r * 0.42;
+      out.rArmSpread = 0.22;
+      out.rElbowBend = 0.14;
+      out.lArmPitch = -0.1;
+      break;
+    }
+    case 'stretching': {
+      const st = Math.sin(t * 1.3) * 0.5 + 0.5;
+      out.torsoPitch = -0.14 * st;
+      out.lArmSpread = 0.32 + st * 0.85;
+      out.rArmSpread = 0.32 + st * 0.85;
+      out.lArmPitch = 0.4 + st * 1.15;
+      out.rArmPitch = 0.4 + st * 1.15;
+      out.lElbowBend = 0.22 * (1 - st);
+      out.rElbowBend = 0.22 * (1 - st);
+      out.hipsDy = st * 0.025;
+      break;
+    }
+    case 'exercise': {
+      const sq = Math.sin(wEx * 0.55) * 0.5 + 0.5;
+      out.hipsDy = -sq * 0.14;
+      out.pelvisVelY = -Math.cos(wEx * 0.55) * 0.24;
+      out.swingAngleRad = Math.sin(wEx * 0.55) * 0.18;
+      out.torsoPitch = sq * 0.24;
+      out.lHipPitch = sq * 0.82;
+      out.rHipPitch = sq * 0.82;
+      out.lKneeBend = sq * 1.05;
+      out.rKneeBend = sq * 1.05;
+      out.lHipSpread = 0.22;
+      out.rHipSpread = 0.22;
+      out.lArmPitch = 0.35 + sq * 0.65;
+      out.rArmPitch = 0.35 + sq * 0.65;
+      out.lElbowBend = 0.48;
+      out.rElbowBend = 0.48;
+      break;
+    }
+    case 'pose-static':
+      break;
+    case 'idle':
+    default: {
+      const sway = Math.sin(t * 0.85);
+      out.hipsDx = sway * 0.01;
+      out.hipsDy = breathWave * 0.006;
+      out.pelvisVelX = Math.cos(t * 0.85) * 0.012;
+      out.swingAngleRad = sway * 0.035;
+      out.torsoRoll = sway * 0.022;
+      out.headYaw = Math.sin(t * 0.47) * 0.05;
+      out.headPitch = breathWave * 0.025;
+      out.lArmSpread = 0.11 + breathWave * 0.018;
+      out.rArmSpread = 0.11 + breathWave * 0.018;
+      break;
+    }
+  }
+
+  // Optional add-on animation clip rhythm modulation (neutral kinematic motion driven by hook metadata).
+  if (modHook) {
+    const rate = 2.4 + exertion * 2.2;
+    const wave = Math.sin(t * rate);
+    const vel = Math.cos(t * rate);
+    if (modHook.category === 'contact' || modHook.contactSite) {
+      out.hipsDy += wave * 0.024;
+      out.hipsDz += wave * 0.038;
+      out.pelvisVelY += vel * 0.22;
+      out.swingAngleRad += wave * 0.22;
+      out.torsoPitch += wave * 0.07;
+      out.headPitch -= wave * 0.05;
+    } else if (modHook.category === 'oral') {
+      out.headPitch += 0.14 + wave * 0.14;
+      out.torsoPitch += 0.1 + wave * 0.04;
+      out.pelvisVelY += vel * 0.08;
+    } else if (modHook.category === 'prop') {
+      out.rArmPitch += 0.45 + wave * 0.16;
+      out.rElbowBend += 0.55 + wave * 0.2;
+      out.hipsDy += wave * 0.014;
+    }
+  }
+
+  // Apply explicit manual body-part rotation overrides (degrees -> radians) matching 3D Lab sliders.
+  if (bodyParts) {
+    const d2r = Math.PI / 180;
+    out.torsoPitch += finiteOr(bodyParts.spinePitch, 0) * d2r + finiteOr(bodyParts.chestPitch, 0) * d2r * 0.65;
+    out.torsoYaw += finiteOr(bodyParts.spineYaw, 0) * d2r + finiteOr(bodyParts.chestYaw, 0) * d2r * 0.65 + finiteOr(bodyParts.hipsYaw, 0) * d2r;
+    out.torsoRoll += finiteOr(bodyParts.spineRoll, 0) * d2r;
+    out.headPitch += (finiteOr(bodyParts.headPitch, 0) + finiteOr(bodyParts.neckPitch, 0) * 0.6) * d2r;
+    out.headYaw += (finiteOr(bodyParts.headYaw, 0) + finiteOr(bodyParts.neckYaw, 0) * 0.6) * d2r;
+    out.lArmPitch += finiteOr(bodyParts.lArmPitch, 0) * d2r;
+    out.lArmSpread += finiteOr(bodyParts.lArmSpread, 0) * d2r;
+    out.lElbowBend += finiteOr(bodyParts.lElbowBend, 0) * d2r;
+    out.rArmPitch += finiteOr(bodyParts.rArmPitch, 0) * d2r;
+    out.rArmSpread += finiteOr(bodyParts.rArmSpread, 0) * d2r;
+    out.rElbowBend += finiteOr(bodyParts.rElbowBend, 0) * d2r;
+    out.lHipPitch += finiteOr(bodyParts.lHipPitch, 0) * d2r;
+    out.lHipSpread += finiteOr(bodyParts.lHipSpread, 0) * d2r;
+    out.lKneeBend += finiteOr(bodyParts.lKneeBend, 0) * d2r;
+    out.rHipPitch += finiteOr(bodyParts.rHipPitch, 0) * d2r;
+    out.rHipSpread += finiteOr(bodyParts.rHipSpread, 0) * d2r;
+    out.rKneeBend += finiteOr(bodyParts.rKneeBend, 0) * d2r;
+  }
+
+  return out;
+}
+
+function evaluateFaceState(
+  palette: RigPalette,
+  expressionOverride: string | undefined,
+  animationState: Partial<FullAnimationInput> | undefined,
+  oralState: Partial<OralAnimationInput> | undefined,
+  elapsedSeconds: number,
+  exertion: number,
+): Rig2DFaceState {
+  const expr = (expressionOverride ?? palette.expression ?? 'calm').toLowerCase();
+  const faceIn = animationState?.face;
+  const eyesIn = animationState?.eyes;
+
+  // Natural periodic blink when not manually overridden.
+  const blinkCycle = elapsedSeconds % 4.3;
+  const autoBlink = blinkCycle > 4.12 ? Math.sin(((blinkCycle - 4.12) / 0.18) * Math.PI) : 0;
+  const blinkL = eyesIn?.blinkL !== undefined && eyesIn.blinkL >= 0 ? clamp(eyesIn.blinkL, 0, 1) : autoBlink;
+  const blinkR = eyesIn?.blinkR !== undefined && eyesIn.blinkR >= 0 ? clamp(eyesIn.blinkR, 0, 1) : autoBlink;
+
+  let smile = expr === 'happy' ? 0.72 : expr === 'blush' ? 0.35 : expr === 'calm' ? 0.16 : 0;
+  let frown = expr === 'strained' ? 0.45 : expr === 'tired' ? 0.22 : 0;
+  let pout = 0;
+  let browsUp = expr === 'happy' ? 0.18 : 0;
+  let browsFurrow = expr === 'focused' ? 0.35 : expr === 'strained' ? 0.55 : 0;
+  let flush = expr === 'blush' ? 0.62 : expr === 'strained' ? 0.45 : exertion * 0.4;
+  let blush = expr === 'blush' ? 0.78 : expr === 'happy' ? 0.25 : exertion * 0.25;
+
+  if (faceIn) {
+    if (faceIn.smile !== undefined) smile = clamp(faceIn.smile, 0, 1);
+    if (faceIn.frown !== undefined) frown = clamp(faceIn.frown, 0, 1);
+    if (faceIn.pout !== undefined) pout = clamp(faceIn.pout, 0, 1);
+    if (faceIn.browsUp !== undefined) browsUp = clamp(faceIn.browsUp, 0, 1);
+    if (faceIn.browsFurrow !== undefined) browsFurrow = clamp(faceIn.browsFurrow, 0, 1);
+  }
+
+  const physFlush = animationState?.physiology?.flushOverride;
+  if (typeof physFlush === 'number' && physFlush >= 0) {
+    flush = clamp(physFlush / 100, 0, 1);
+  }
+  const arousalRaw = Number((palette.customAnatomy as Record<string, unknown> | undefined)?.arousalLevel ?? 0);
+  if (Number.isFinite(arousalRaw) && arousalRaw > 0) {
+    flush = clamp(Math.max(flush, (arousalRaw / 100) * 0.72), 0, 1);
+    blush = clamp(Math.max(blush, (arousalRaw / 100) * 0.65), 0, 1);
+  }
+
+  // Oral / jaw / tongue state synced with OralAnimationInput.
+  let jawOpen = clamp(finiteOr(oralState?.jawOpen, 0), 0, 1);
+  let lipPart = clamp(oralState?.lipOpen !== undefined && oralState.lipOpen >= 0 ? oralState.lipOpen : jawOpen * 0.7, 0, 1);
+  let tongueOut = clamp(finiteOr(oralState?.tongueOut, 0), 0, 1);
+  let tongueLift = clamp(finiteOr(oralState?.tongueLift, 0), -1, 1);
+  if (oralState?.lipPurse !== undefined) {
+    pout = Math.max(pout, clamp(oralState.lipPurse, 0, 1));
+  }
+
+  const oralMode = oralState?.mode ?? 'auto';
+  const oralAction = oralState?.action;
+  if (oralMode === 'wide-open') {
+    jawOpen = Math.max(jawOpen, 0.82);
+    lipPart = Math.max(lipPart, 0.85);
+  } else if (oralMode === 'yawn') {
+    const y = Math.sin(elapsedSeconds * 1.4) * 0.5 + 0.5;
+    jawOpen = Math.max(jawOpen, 0.25 + y * 0.68);
+    lipPart = Math.max(lipPart, 0.3 + y * 0.65);
+  } else if (oralMode === 'speaking') {
+    const sp = Math.abs(Math.sin(elapsedSeconds * 7.2) * Math.cos(elapsedSeconds * 3.1));
+    jawOpen = Math.max(jawOpen, 0.1 + sp * 0.42);
+    lipPart = Math.max(lipPart, 0.15 + sp * 0.45);
+  }
+  if (oralAction === 'kiss' || oralAction === 'blow' || oralAction === 'suck') {
+    pout = Math.max(pout, 0.68);
+    lipPart = Math.max(lipPart, oralAction === 'suck' ? 0.38 : 0.18);
+  } else if (oralAction === 'sip' || oralAction === 'chew') {
+    const ch = Math.sin(elapsedSeconds * 4.5) * 0.5 + 0.5;
+    jawOpen = Math.max(jawOpen, 0.12 + ch * 0.25);
+  }
+  if (oralAction === 'lick' || oralState?.popsicleMode === 'lick') {
+    const lk = Math.sin(elapsedSeconds * 4.2) * 0.5 + 0.5;
+    jawOpen = Math.max(jawOpen, 0.46);
+    lipPart = Math.max(lipPart, 0.52);
+    tongueOut = Math.max(tongueOut, 0.45 + lk * 0.45);
+    tongueLift = Math.sin(elapsedSeconds * 4.2) * 0.6;
+  }
+
+  return {
+    blinkL,
+    blinkR,
+    gazeX: clamp(finiteOr(eyesIn?.gazeYaw, 0) / 35, -1, 1),
+    gazeY: clamp(finiteOr(eyesIn?.gazePitch, 0) / 25, -1, 1),
+    smile,
+    frown,
+    pout,
+    browsUp,
+    browsFurrow,
+    jawOpen,
+    lipPart,
+    tongueOut,
+    tongueLift,
+    flush,
+    blush,
+    wideEyes: clamp(finiteOr(eyesIn?.wideEyes, 0), 0, 1),
+    eyeSquint: clamp(finiteOr(eyesIn?.eyeSquint, expr === 'happy' ? 0.22 : 0), 0, 1),
+  };
+}
+
+function makeBone(
+  id: string,
+  from: Rig2DJointName,
+  to: Rig2DJointName,
+  joints: Record<Rig2DJointName, Rig2DPoint>,
+  radiusStart: number,
+  radiusEnd: number,
+): Rig2DBoneSegment {
+  const start = joints[from];
+  const end = joints[to];
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthPx = Math.max(0.5, Math.hypot(dx, dy));
+  return {
+    id,
+    from,
+    to,
+    start,
+    end,
+    angleRad: Math.atan2(dy, dx),
+    lengthPx,
+    depthZ: (start.z + end.z) * 0.5,
+    radiusStart,
+    radiusEnd,
+  };
+}
+
+function makeAnchor(pt: Rig2DPoint, upTarget: Rig2DPoint, sinYaw: number, cosYaw: number, frontFacing: number): Rig2DAnchorTransform {
+  const uxRaw = upTarget.x - pt.x;
+  const uyRaw = upTarget.y - pt.y;
+  const uLen = Math.hypot(uxRaw, uyRaw);
+  const upX = uLen > 1e-4 ? uxRaw / uLen : 0;
+  const upY = uLen > 1e-4 ? uyRaw / uLen : -1;
+  // Perpendicular screen-projected anterior direction rotates smoothly with camera yaw.
+  const sidePerpX = -upY;
+  const sidePerpY = upX;
+  const fRawX = sidePerpX * sinYaw;
+  const fRawY = sidePerpY * sinYaw + Math.max(0, cosYaw) * 0.12;
+  const fLen = Math.hypot(fRawX, fRawY);
+  const forwardX = fLen > 1e-4 ? fRawX / fLen : sinYaw >= 0 ? 1 : -1;
+  const forwardY = fLen > 1e-4 ? fRawY / fLen : 0;
+  return {
+    x: pt.x,
+    y: pt.y,
+    z: pt.z,
+    forwardX,
+    forwardY,
+    upX,
+    upY,
+    angleRad: Math.atan2(upY, upX) + Math.PI / 2,
+    widthFactor: clamp(0.42 + Math.abs(cosYaw) * 0.58, 0.38, 1),
+    frontFacing,
+  };
+}
+
+/**
+ * Project a live 3D JointWorldMap (metres, Y-up) into 2D stage coordinates at any camera yaw.
+ */
+function project3DJointsTo2D(
+  liveJoints3D: JointWorldMap,
+  centerX: number,
+  groundY: number,
+  figureHeightPx: number,
+  yawRad: number,
+  flipX: boolean,
+): Record<Rig2DJointName, Rig2DPoint> | null {
+  const neck = liveJoints3D.neck;
+  const lHip = liveJoints3D.lHip;
+  const rHip = liveJoints3D.rHip;
+  if (!neck || !lHip || !rHip) return null;
+
+  const ys: number[] = [];
+  for (const v of Object.values(liveJoints3D)) {
+    if (v && Number.isFinite(v.y)) ys.push(v.y);
+  }
+  const minY = ys.length ? Math.min(...ys) : 0;
+  const maxY = ys.length ? Math.max(...ys) + 0.14 : 1.68;
+  const spanY = Math.max(0.45, maxY - minY);
+  const pxPerM = figureHeightPx / spanY;
+  const hips3 = {
+    x: (lHip.x + rHip.x) * 0.5,
+    y: (lHip.y + rHip.y) * 0.5,
+    z: (lHip.z + rHip.z) * 0.5,
+  };
+  const cosY = Math.cos(yawRad);
+  const sinY = Math.sin(yawRad);
+  const flipSign = flipX ? -1 : 1;
+
+  const proj = (v: { x: number; y: number; z: number }): Rig2DPoint => {
+    const rx = v.x - hips3.x;
+    const rz = v.z - hips3.z;
+    const px = (rx * cosY + rz * sinY) * flipSign;
+    const pz = -rx * sinY + rz * cosY;
+    return {
+      x: centerX + px * pxPerM,
+      y: groundY - (v.y - minY) * pxPerM,
+      z: pz,
+    };
+  };
+
+  const get = (key: keyof JointWorldMap, fallback: { x: number; y: number; z: number }): Rig2DPoint => {
+    const v = liveJoints3D[key];
+    return proj(v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z) ? v : fallback);
+  };
+
+  const hipsPt = proj(hips3);
+  const neckPt = proj(neck);
+  const headBase = liveJoints3D.head ?? { x: neck.x, y: neck.y + 0.16, z: neck.z };
+  const headPt = proj(headBase);
+  const spinePt: Rig2DPoint = {
+    x: lerp(hipsPt.x, neckPt.x, 0.42),
+    y: lerp(hipsPt.y, neckPt.y, 0.42),
+    z: lerp(hipsPt.z, neckPt.z, 0.42),
+  };
+  const chestPt: Rig2DPoint = {
+    x: lerp(hipsPt.x, neckPt.x, 0.72),
+    y: lerp(hipsPt.y, neckPt.y, 0.72),
+    z: lerp(hipsPt.z, neckPt.z, 0.72),
+  };
+
+  return {
+    hips: hipsPt,
+    spine: spinePt,
+    chest: chestPt,
+    neck: neckPt,
+    head: headPt,
+    nose: get('nose', { x: headBase.x, y: headBase.y - 0.02, z: headBase.z + 0.09 }),
+    lEye: get('lEye', { x: headBase.x + 0.035, y: headBase.y + 0.015, z: headBase.z + 0.08 }),
+    rEye: get('rEye', { x: headBase.x - 0.035, y: headBase.y + 0.015, z: headBase.z + 0.08 }),
+    lEar: get('lEar', { x: headBase.x + 0.075, y: headBase.y, z: headBase.z }),
+    rEar: get('rEar', { x: headBase.x - 0.075, y: headBase.y, z: headBase.z }),
+    lShoulder: get('lShoulder', { x: neck.x + 0.18, y: neck.y - 0.04, z: neck.z }),
+    lElbow: get('lElbow', { x: neck.x + 0.24, y: neck.y - 0.3, z: neck.z }),
+    lWrist: get('lWrist', { x: neck.x + 0.25, y: neck.y - 0.55, z: neck.z + 0.04 }),
+    rShoulder: get('rShoulder', { x: neck.x - 0.18, y: neck.y - 0.04, z: neck.z }),
+    rElbow: get('rElbow', { x: neck.x - 0.24, y: neck.y - 0.3, z: neck.z }),
+    rWrist: get('rWrist', { x: neck.x - 0.25, y: neck.y - 0.55, z: neck.z + 0.04 }),
+    lHip: proj(lHip),
+    lKnee: get('lKnee', { x: lHip.x, y: lHip.y - 0.42, z: lHip.z + 0.02 }),
+    lAnkle: get('lAnkle', { x: lHip.x, y: minY + 0.06, z: lHip.z }),
+    rHip: proj(rHip),
+    rKnee: get('rKnee', { x: rHip.x, y: rHip.y - 0.42, z: rHip.z + 0.02 }),
+    rAnkle: get('rAnkle', { x: rHip.x, y: minY + 0.06, z: rHip.z }),
+  };
+}
+
+/**
+ * Evaluate a complete 21-joint depth-sorted 2D skeletal frame from a 3D animation state,
+ * static OpenPose skeleton, and/or live 3D joint positions.
+ */
+export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
+  const {
+    actorId = 'player',
+    pose,
+    palette,
+    stageWidth,
+    stageHeight,
+    flipX = false,
+    elapsedSeconds = 0,
+    animationState,
+    oralState,
+    expressionOverride,
+    modAnimations,
+    liveJoints3D,
+  } = input;
+
+  const scales = resolveBodyScale(palette);
+  const centerX = input.centerX ?? stageWidth * 0.5;
+  const groundY = input.groundY ?? stageHeight * 0.91;
+  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor;
+
+  const yawDeg = input.yawDeg !== undefined ? input.yawDeg : viewAngleToYawDeg(input.viewAngle ?? palette.viewAngle, flipX);
+  const viewAngle = input.viewAngle ?? yawDegToViewAngle(yawDeg);
+  const yawRad = (yawDeg * Math.PI) / 180;
+  const cosYaw = Math.cos(yawRad);
+  const sinYaw = Math.sin(yawRad);
+  const isBackView = cosYaw < -0.22;
+  const isSideView = Math.abs(cosYaw) < 0.48;
+  const facingSign: 1 | -1 = flipX ? -1 : sinYaw >= -0.05 ? 1 : -1;
+
+  // Breathing & exertion
+  const breathRate = clamp(finiteOr(animationState?.breathing?.rateBpm, 14), 6, 48);
+  const breathDepth = clamp(finiteOr(animationState?.breathing?.depth, 1), 0.2, 2.5);
+  const exertionPct = clamp(finiteOr(animationState?.breathing?.exertionPct, 15), 0, 100);
+  const exertion = exertionPct / 100;
+  const breathWave = Math.sin(elapsedSeconds * ((breathRate / 60) * Math.PI * 2)) * breathDepth;
+
+  // Resolve active mod animation hook (if any) so 2D rig mirrors add-on body loops & oral actions.
+  const activeModId = animationState?.activeModAnimationId ?? null;
+  const activeModHook = activeModId ? modAnimations?.find((h) => h.id === activeModId) : undefined;
+  const bodyLoop: BodyAnimationId = animationState?.bodyLoop ?? activeModHook?.bodyLoop ?? 'idle';
+
+  const effectiveOral: Partial<OralAnimationInput> | undefined =
+    activeModHook?.oralAction && !oralState?.action ? { ...oralState, action: activeModHook.oralAction } : oralState;
+
+  const offsets = evaluateBodyLoopOffsets(bodyLoop, elapsedSeconds, breathWave, exertion, animationState?.bodyParts, activeModHook);
+  const face = evaluateFaceState(palette, expressionOverride, animationState, effectiveOral, elapsedSeconds, exertion);
+
+  // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
+  let joints: Record<Rig2DJointName, Rig2DPoint>;
+  const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX) : null;
+
+  if (projectedLive) {
+    joints = projectedLive;
+  } else {
+    // Derive subtle stance bias from static SkeletonPose when in pose-static or cutscene beats.
+    const poseBias = bodyLoop === 'pose-static' ? 0.92 : 0.35;
+    const poseHipCenterX = ((pose?.lHip?.x ?? 0.45) + (pose?.rHip?.x ?? 0.55)) * 0.5;
+    const poseHipCenterY = ((pose?.lHip?.y ?? 0.52) + (pose?.rHip?.y ?? 0.52)) * 0.5;
+    const pxPerM = figureHeightPx / 1.68;
+
+    const shHalf = 0.185 * scales.shoulderFactor;
+    const hipHalf = 0.115 * scales.hipFactor;
+    const torsoLen = 0.47;
+    const neckLen = 0.095;
+    const headLen = 0.135 * scales.headFactor;
+    const upperArmLen = 0.285;
+    const foreArmLen = 0.255;
+    const thighLen = 0.425;
+    const shinLen = 0.415;
+
+    const hips3 = {
+      x: offsets.hipsDx + (poseHipCenterX - 0.5) * 0.24 * poseBias,
+      y: 0.91 + offsets.hipsDy - (poseHipCenterY - 0.52) * 0.35 * poseBias,
+      z: offsets.hipsDz,
+    };
+
+    const sinTP = Math.sin(offsets.torsoPitch);
+    const cosTP = Math.cos(offsets.torsoPitch);
+    const sinTR = Math.sin(offsets.torsoRoll);
+    const cosTR = Math.cos(offsets.torsoRoll);
+    const sinTY = Math.sin(offsets.torsoYaw);
+    const cosTY = Math.cos(offsets.torsoYaw);
+
+    const spine3 = {
+      x: hips3.x + sinTR * torsoLen * 0.42,
+      y: hips3.y + cosTP * cosTR * torsoLen * 0.42,
+      z: hips3.z + sinTP * torsoLen * 0.42,
+    };
+    const chest3 = {
+      x: hips3.x + sinTR * torsoLen * 0.74,
+      y: hips3.y + cosTP * cosTR * torsoLen * 0.74 + breathWave * 0.008,
+      z: hips3.z + sinTP * torsoLen * 0.74 + breathWave * 0.006,
+    };
+    const neck3 = {
+      x: hips3.x + sinTR * torsoLen,
+      y: hips3.y + cosTP * cosTR * torsoLen + breathWave * 0.01,
+      z: hips3.z + sinTP * torsoLen,
+    };
+
+    const headPitch = offsets.torsoPitch * 0.35 + offsets.headPitch;
+    const headYaw = offsets.torsoYaw * 0.5 + offsets.headYaw;
+    const head3 = {
+      x: neck3.x + Math.sin(offsets.torsoRoll * 0.6) * (neckLen + headLen * 0.55),
+      y: neck3.y + Math.cos(headPitch) * (neckLen + headLen * 0.55),
+      z: neck3.z + Math.sin(headPitch) * (neckLen + headLen * 0.55),
+    };
+    const headFwdX = Math.sin(headYaw);
+    const headFwdZ = Math.cos(headYaw);
+    const nose3 = {
+      x: head3.x + headFwdX * 0.095 * scales.headFactor,
+      y: head3.y - 0.015 * scales.headFactor - Math.sin(headPitch) * 0.04,
+      z: head3.z + headFwdZ * 0.095 * scales.headFactor,
+    };
+    const eyeOffSide = 0.036 * scales.headFactor;
+    const earOffSide = 0.075 * scales.headFactor;
+    const lEye3 = {
+      x: head3.x + headFwdX * 0.08 + headFwdZ * eyeOffSide,
+      y: head3.y + 0.018 * scales.headFactor,
+      z: head3.z + headFwdZ * 0.08 - headFwdX * eyeOffSide,
+    };
+    const rEye3 = {
+      x: head3.x + headFwdX * 0.08 - headFwdZ * eyeOffSide,
+      y: head3.y + 0.018 * scales.headFactor,
+      z: head3.z + headFwdZ * 0.08 + headFwdX * eyeOffSide,
+    };
+    const lEar3 = {
+      x: head3.x + headFwdZ * earOffSide,
+      y: head3.y + 0.004,
+      z: head3.z - headFwdX * earOffSide,
+    };
+    const rEar3 = {
+      x: head3.x - headFwdZ * earOffSide,
+      y: head3.y + 0.004,
+      z: head3.z + headFwdX * earOffSide,
+    };
+
+    // Shoulders rotated by torso yaw
+    const lShoulder3 = {
+      x: neck3.x + shHalf * cosTY,
+      y: neck3.y - 0.035 + breathWave * 0.006,
+      z: neck3.z - shHalf * sinTY,
+    };
+    const rShoulder3 = {
+      x: neck3.x - shHalf * cosTY,
+      y: neck3.y - 0.035 + breathWave * 0.006,
+      z: neck3.z + shHalf * sinTY,
+    };
+
+    const solveArm3 = (
+      sh: { x: number; y: number; z: number },
+      side: 1 | -1,
+      pitch: number,
+      spread: number,
+      elbowBend: number,
+      poseElbowKey: 'lElbow' | 'rElbow',
+      poseWristKey: 'lWrist' | 'rWrist',
+    ) => {
+      const pEl = pose?.[poseElbowKey];
+      const pWr = pose?.[poseWristKey];
+      const pSh = pose?.[side === 1 ? 'lShoulder' : 'rShoulder'];
+      const poseSpreadAdd = pEl && pSh ? ((pEl.x - pSh.x) * side - 0.04) * 1.4 * poseBias : 0;
+      const poseLiftAdd = pWr && pSh ? (0.28 - (pWr.y - pSh.y)) * 1.35 * poseBias : 0;
+      const effSpread = clamp(spread + poseSpreadAdd, -0.35, 2.2);
+      const effPitch = clamp(pitch + poseLiftAdd, -1.2, 2.4);
+
+      const uDirX = Math.sin(effSpread) * side;
+      const uDirY = -Math.cos(effSpread) * Math.cos(effPitch);
+      const uDirZ = Math.sin(effPitch);
+      const elbow = {
+        x: sh.x + uDirX * upperArmLen,
+        y: sh.y + uDirY * upperArmLen,
+        z: sh.z + uDirZ * upperArmLen,
+      };
+      const fPitch = effPitch + elbowBend;
+      const fDirX = Math.sin(effSpread * 0.65) * side * Math.cos(elbowBend * 0.4);
+      const fDirY = -Math.cos(fPitch);
+      const fDirZ = Math.sin(fPitch);
+      const wrist = {
+        x: elbow.x + fDirX * foreArmLen,
+        y: elbow.y + fDirY * foreArmLen,
+        z: elbow.z + fDirZ * foreArmLen,
+      };
+      return { elbow, wrist };
+    };
+
+    const lArm = solveArm3(lShoulder3, 1, offsets.lArmPitch, offsets.lArmSpread, offsets.lElbowBend, 'lElbow', 'lWrist');
+    const rArm = solveArm3(rShoulder3, -1, offsets.rArmPitch, offsets.rArmSpread, offsets.rElbowBend, 'rElbow', 'rWrist');
+
+    const lHip3 = { x: hips3.x + hipHalf, y: hips3.y - 0.02, z: hips3.z };
+    const rHip3 = { x: hips3.x - hipHalf, y: hips3.y - 0.02, z: hips3.z };
+
+    const solveLeg3 = (hip: { x: number; y: number; z: number }, side: 1 | -1, pitch: number, spread: number, kneeBend: number) => {
+      const tDirX = Math.sin(spread) * side;
+      const tDirY = -Math.cos(spread) * Math.cos(pitch);
+      const tDirZ = Math.sin(pitch);
+      const knee = {
+        x: hip.x + tDirX * thighLen,
+        y: hip.y + tDirY * thighLen,
+        z: hip.z + tDirZ * thighLen,
+      };
+      const sPitch = pitch - kneeBend;
+      const sDirX = Math.sin(spread * 0.55) * side;
+      const sDirY = -Math.cos(sPitch);
+      const sDirZ = Math.sin(sPitch);
+      const ankle = {
+        x: knee.x + sDirX * shinLen,
+        y: knee.y + sDirY * shinLen,
+        z: knee.z + sDirZ * shinLen,
+      };
+      return { knee, ankle };
+    };
+
+    const lLeg = solveLeg3(lHip3, 1, offsets.lHipPitch, offsets.lHipSpread, offsets.lKneeBend);
+    const rLeg = solveLeg3(rHip3, -1, offsets.rHipPitch, offsets.rHipSpread, offsets.rKneeBend);
+
+    // Ground the lowest foot/knee cleanly to groundY so kneeling/standing/walk never float off the floor.
+    const min3Y = Math.min(lLeg.ankle.y, rLeg.ankle.y, lLeg.knee.y, rLeg.knee.y, hips3.y - 0.14);
+    const floorShiftY = Math.max(0, 0.05 - min3Y) - Math.max(0, min3Y - 0.05) * (bodyLoop === 'lying' || bodyLoop === 'lying-reclined' ? 0.5 : 0.85);
+
+    const flipSign = flipX ? -1 : 1;
+    const proj = (v: { x: number; y: number; z: number }): Rig2DPoint => {
+      const rx = v.x;
+      const rz = v.z;
+      const px = (rx * cosYaw + rz * sinYaw) * flipSign;
+      const pz = -rx * sinYaw + rz * cosYaw;
+      return {
+        x: centerX + px * pxPerM,
+        y: groundY - (v.y + floorShiftY) * pxPerM,
+        z: pz,
+      };
+    };
+
+    joints = {
+      hips: proj(hips3),
+      spine: proj(spine3),
+      chest: proj(chest3),
+      neck: proj(neck3),
+      head: proj(head3),
+      nose: proj(nose3),
+      lEye: proj(lEye3),
+      rEye: proj(rEye3),
+      lEar: proj(lEar3),
+      rEar: proj(rEar3),
+      lShoulder: proj(lShoulder3),
+      lElbow: proj(lArm.elbow),
+      lWrist: proj(lArm.wrist),
+      rShoulder: proj(rShoulder3),
+      rElbow: proj(rArm.elbow),
+      rWrist: proj(rArm.wrist),
+      lHip: proj(lHip3),
+      lKnee: proj(lLeg.knee),
+      lAnkle: proj(lLeg.ankle),
+      rHip: proj(rHip3),
+      rKnee: proj(rLeg.knee),
+      rAnkle: proj(rLeg.ankle),
+    };
+  }
+
+  const unit = figureHeightPx / 168; // ~1 px per cm at standard height
+  const headRadiusPx = clamp(11.4 * unit * scales.headFactor, 7, 48);
+  const shoulderWidthPx = Math.max(
+    14 * unit * scales.shoulderFactor,
+    Math.hypot(joints.lShoulder.x - joints.rShoulder.x, joints.lShoulder.y - joints.rShoulder.y),
+  );
+  const hipWidthPx = Math.max(12 * unit * scales.hipFactor, Math.hypot(joints.lHip.x - joints.rHip.x, joints.lHip.y - joints.rHip.y));
+  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.76 * scales.waistFactor);
+
+  const uArmR = 4.6 * unit * scales.limbFactor;
+  const elbowR = 3.7 * unit * scales.limbFactor;
+  const wristR = 2.8 * unit * scales.limbFactor;
+  const thighR = 7.4 * unit * scales.limbFactor;
+  const kneeR = 5.1 * unit * scales.limbFactor;
+  const ankleR = 3.5 * unit * scales.limbFactor;
+
+  const bones: Record<string, Rig2DBoneSegment> = {
+    lowerSpine: makeBone('lowerSpine', 'hips', 'spine', joints, hipWidthPx * 0.44, waistWidthPx * 0.45),
+    upperSpine: makeBone('upperSpine', 'spine', 'chest', joints, waistWidthPx * 0.45, shoulderWidthPx * 0.48),
+    neck: makeBone('neck', 'chest', 'neck', joints, 5.2 * unit, 4.4 * unit),
+    head: makeBone('head', 'neck', 'head', joints, 4.6 * unit, headRadiusPx),
+    lUpperArm: makeBone('lUpperArm', 'lShoulder', 'lElbow', joints, uArmR, elbowR),
+    lForeArm: makeBone('lForeArm', 'lElbow', 'lWrist', joints, elbowR, wristR),
+    rUpperArm: makeBone('rUpperArm', 'rShoulder', 'rElbow', joints, uArmR, elbowR),
+    rForeArm: makeBone('rForeArm', 'rElbow', 'rWrist', joints, elbowR, wristR),
+    lThigh: makeBone('lThigh', 'lHip', 'lKnee', joints, thighR, kneeR),
+    lShin: makeBone('lShin', 'lKnee', 'lAnkle', joints, kneeR, ankleR),
+    rThigh: makeBone('rThigh', 'rHip', 'rKnee', joints, thighR, kneeR),
+    rShin: makeBone('rShin', 'rKnee', 'rAnkle', joints, kneeR, ankleR),
+  };
+
+  // Compute anatomical anchors with local orientation & front/side projection basis.
+  const effSinYaw = sinYaw * (flipX ? -1 : 1);
+  const chestBounceY = breathWave * 1.15 * unit + offsets.pelvisVelY * 1.8 * unit;
+  const chestLPos: Rig2DPoint = {
+    x: lerp(joints.chest.x, joints.lShoulder.x, 0.42) + effSinYaw * 4.5 * unit,
+    y: joints.chest.y + 4.5 * unit + chestBounceY,
+    z: joints.chest.z + 0.08 * cosYaw,
+  };
+  const chestRPos: Rig2DPoint = {
+    x: lerp(joints.chest.x, joints.rShoulder.x, 0.42) + effSinYaw * 4.5 * unit,
+    y: joints.chest.y + 4.5 * unit + chestBounceY,
+    z: joints.chest.z + 0.08 * cosYaw,
+  };
+  const lowerCenterPos: Rig2DPoint = {
+    x: joints.hips.x + effSinYaw * 5.2 * unit,
+    y: joints.hips.y + 5.8 * unit,
+    z: joints.hips.z + 0.07 * cosYaw,
+  };
+  const rearCenterPos: Rig2DPoint = {
+    x: joints.hips.x - effSinYaw * 6.5 * unit,
+    y: joints.hips.y + 4.8 * unit,
+    z: joints.hips.z - 0.09 * cosYaw,
+  };
+  const mouthPos: Rig2DPoint = {
+    x: lerp(joints.head.x, joints.nose.x, 0.65),
+    y: joints.head.y + headRadiusPx * 0.46,
+    z: joints.nose.z,
+  };
+
+  const anchors: Rig2DAnchors = {
+    head: makeAnchor(joints.head, { x: joints.head.x, y: joints.head.y - headRadiusPx, z: joints.head.z }, effSinYaw, cosYaw, cosYaw),
+    mouth: makeAnchor(mouthPos, joints.head, effSinYaw, cosYaw, cosYaw),
+    chest: makeAnchor(joints.chest, joints.neck, effSinYaw, cosYaw, cosYaw),
+    chestL: makeAnchor(chestLPos, joints.neck, effSinYaw, cosYaw, cosYaw),
+    chestR: makeAnchor(chestRPos, joints.neck, effSinYaw, cosYaw, cosYaw),
+    torso: makeAnchor(joints.spine, joints.chest, effSinYaw, cosYaw, cosYaw),
+    pelvis: makeAnchor(joints.hips, joints.spine, effSinYaw, cosYaw, cosYaw),
+    lowerCenter: makeAnchor(lowerCenterPos, joints.spine, effSinYaw, cosYaw, cosYaw),
+    rearCenter: makeAnchor(rearCenterPos, joints.spine, -effSinYaw, -cosYaw, -cosYaw),
+    lHand: makeAnchor(joints.lWrist, joints.lElbow, effSinYaw, cosYaw, cosYaw),
+    rHand: makeAnchor(joints.rWrist, joints.rElbow, effSinYaw, cosYaw, cosYaw),
+  };
+
+  const drawOrder: Rig2DDrawPartId[] = isBackView
+    ? ['front-arm', 'front-leg', 'pelvis', 'torso', 'back-leg', 'head', 'back-arm', 'back-hair']
+    : ['back-hair', 'back-arm', 'back-leg', 'torso', 'pelvis', 'front-leg', 'head', 'front-arm'];
+
+  return {
+    actorId,
+    stageWidth,
+    stageHeight,
+    scalePx: figureHeightPx,
+    viewAngle,
+    viewYawRad: yawRad,
+    flipX,
+    isBackView,
+    isSideView,
+    facingSign,
+    headRadiusPx,
+    shoulderWidthPx,
+    hipWidthPx,
+    waistWidthPx,
+    bodyLoop,
+    activeModAnimationId: activeModId,
+    joints,
+    bones,
+    anchors,
+    face,
+    dynamics: {
+      breathWave,
+      chestBounceY,
+      pelvisOffsetX: offsets.hipsDx * (figureHeightPx / 1.68),
+      pelvisOffsetY: offsets.hipsDy * (figureHeightPx / 1.68),
+      pelvisVelocityX: offsets.pelvisVelX,
+      pelvisVelocityY: offsets.pelvisVelY,
+      swingAngleRad: offsets.swingAngleRad,
+      exertionPct,
+      hipSpreadRad: (offsets.lHipSpread + offsets.rHipSpread) * 0.5,
+      torsoLeanRad: offsets.torsoPitch,
+    },
+    drawOrder,
+  };
+}
