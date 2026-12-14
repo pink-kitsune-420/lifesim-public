@@ -164,26 +164,26 @@ export function drawAnimeFrontHair(
     ctx.fill();
   }
 
-  // Main crown + sculpted anime bangs
+  // Main crown + smooth sweeping curved anime bangs & cheek-framing side locks (NO jagged sawtooth!)
   ctx.beginPath();
   if (hs === 'buzz') {
-    ctx.arc(0, -r * 0.12, r * 1.0, Math.PI * 1.02, Math.PI * 1.98);
-    ctx.quadraticCurveTo(0, -r * 0.56, -r * 1.0, -r * 0.12);
+    ctx.arc(0, -r * 0.12, r * 0.96, Math.PI * 1.04, Math.PI * 1.96);
+    ctx.quadraticCurveTo(0, -r * 0.58, -r * 0.96, -r * 0.12);
   } else {
-    const partX = (hs === 'side-part' ? -0.34 : 0.06) * r + sinYaw * r * 0.22;
-    const bangY = hs === 'short' ? -r * 0.16 : -r * 0.04;
-    ctx.moveTo(-r * 1.06, -r * 0.05);
-    ctx.bezierCurveTo(-r * 1.14, -r * 1.24, r * 1.14, -r * 1.24, r * 1.06, -r * 0.05);
-    // Right face-framing lock
-    ctx.quadraticCurveTo(r * 0.98 + sway, r * 0.42, r * 0.84 + sway, r * (hs === 'long' || hs === 'wavy' ? 0.95 : 0.36));
-    ctx.quadraticCurveTo(r * 0.78, r * 0.08, r * 0.66, bangY - r * 0.08);
-    // Tapered anime bang locks sweeping across forehead
-    ctx.quadraticCurveTo(r * 0.46, bangY + r * 0.22, partX + r * 0.22, bangY - r * 0.06);
-    ctx.quadraticCurveTo(partX + r * 0.06, bangY + r * 0.24, partX - r * 0.12, bangY - r * 0.14);
-    ctx.quadraticCurveTo(partX - r * 0.38, bangY + r * 0.2, -r * 0.66, bangY - r * 0.08);
-    // Left face-framing lock
-    ctx.quadraticCurveTo(-r * 0.78, r * 0.08, -r * 0.84 + sway, r * (hs === 'long' || hs === 'wavy' ? 0.95 : 0.36));
-    ctx.quadraticCurveTo(-r * 0.98 + sway, r * 0.42, -r * 1.06, -r * 0.05);
+    const partX = (hs === 'side-part' ? -0.32 : 0.08) * r + sinYaw * r * 0.18;
+    const bangY = hs === 'short' ? -r * 0.24 : -r * 0.12;
+    const sideDrop = hs === 'long' || hs === 'wavy' ? r * 1.15 : hs === 'bob' ? r * 0.85 : r * 0.36;
+    ctx.moveTo(-r * 1.0, -r * 0.04);
+    ctx.bezierCurveTo(-r * 1.12, -r * 1.24, r * 1.12, -r * 1.24, r * 1.0, -r * 0.04);
+    // Right flowing cheek-framing lock
+    ctx.bezierCurveTo(r * 1.02 + sway, r * 0.38, r * 0.94 + sway, sideDrop * 0.78, r * 0.8 + sway, sideDrop);
+    ctx.quadraticCurveTo(r * 0.74, r * 0.22, r * 0.66, bangY - r * 0.04);
+    // Smooth sweeping anime fringe curves parting softly across forehead
+    ctx.bezierCurveTo(r * 0.44, bangY + r * 0.14, partX + r * 0.24, bangY + r * 0.1, partX + r * 0.06, bangY - r * 0.26);
+    ctx.bezierCurveTo(partX - r * 0.14, bangY + r * 0.12, -r * 0.42, bangY + r * 0.14, -r * 0.66, bangY - r * 0.04);
+    // Left flowing cheek-framing lock
+    ctx.quadraticCurveTo(-r * 0.74, r * 0.22, -r * 0.8 + sway, sideDrop);
+    ctx.bezierCurveTo(-r * 0.94 + sway, sideDrop * 0.78, -r * 1.02 + sway, r * 0.38, -r * 1.0, -r * 0.04);
   }
   ctx.closePath();
 

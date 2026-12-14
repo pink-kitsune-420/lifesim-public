@@ -3993,14 +3993,26 @@
       padding: 0.34rem;
       gap: 0.28rem;
     }
-    .preview :global(.rig3d-viewport) {
-      height: clamp(12.5rem, 38dvh, 22rem);
+    .animation-lab :global(.live-panel) {
+      max-height: 50dvh;
     }
-    .preview.stage-tall :global(.rig3d-viewport) {
-      height: clamp(18rem, 62dvh, 34rem);
+    .animation-lab:has(.stage-tall) :global(.live-panel) {
+      max-height: 68dvh;
     }
-    .preview.stage-compact :global(.rig3d-viewport) {
-      height: clamp(7.5rem, 19dvh, 11rem);
+    .animation-lab:has(.stage-compact) :global(.live-panel) {
+      max-height: 28dvh;
+    }
+    .preview :global(.rig3d-viewport),
+    .preview :global(.pr-puppet-wrap.studio) {
+      height: clamp(12rem, 33dvh, 20rem);
+    }
+    .preview.stage-tall :global(.rig3d-viewport),
+    .preview.stage-tall :global(.pr-puppet-wrap.studio) {
+      height: clamp(17rem, 54dvh, 30rem);
+    }
+    .preview.stage-compact :global(.rig3d-viewport),
+    .preview.stage-compact :global(.pr-puppet-wrap.studio) {
+      height: clamp(7rem, 16dvh, 10rem);
     }
     .stage-size-btn {
       display: inline-flex;
@@ -4028,12 +4040,14 @@
     .preview .camera-strip {
       order: 1;
     }
-    .preview :global(.rig3d-viewport) {
+    .preview :global(.rig3d-viewport),
+    .preview :global(.pr-puppet-wrap.studio) {
       height: 9rem;
     }
   }
   @media (min-width: 961px) and (max-height: 700px) {
-    .preview :global(.rig3d-viewport) {
+    .preview :global(.rig3d-viewport),
+    .preview :global(.pr-puppet-wrap.studio) {
       height: clamp(14rem, calc(100dvh - 22.5rem), 19rem);
     }
     .camera-strip {

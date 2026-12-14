@@ -1467,7 +1467,7 @@
     lastX = e.clientX;
     lastY = e.clientY;
     lastTouchMoveMs = now;
-    if (mousePanning || (e.pointerType === 'touch' && touchNavMode === 'pan')) {
+    if (mousePanning || touchNavMode === 'pan') {
       const mpp = panMetresPerPixel();
       panY = clampPan(panY + dy * mpp);
       panX = clampPanX(panX - dx * mpp);
@@ -1778,9 +1778,10 @@
           <button
             type="button"
             class="hud-btn"
+            class:on={touchNavMode === 'pan'}
             aria-pressed={touchNavMode === 'pan'}
             onclick={() => (touchNavMode = touchNavMode === 'orbit' ? 'pan' : 'orbit')}
-            title="Switch single-finger touch drag between Orbit (rotate) and Pan (move)"
+            title="Switch drag between Orbit (rotate) and Pan (move)"
           >
             {touchNavMode === 'orbit' ? 'Touch: Orbit' : 'Touch: Pan'}
           </button>
@@ -2084,6 +2085,8 @@
   }
   .rig3d-fallback-wrap {
     width: 100%;
+    height: 100%;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
@@ -2235,6 +2238,11 @@
   }
   .rig3d-stage.compact .rig3d-pan {
     display: none;
+  }
+  .hud-btn.on {
+    border-color: var(--sodium, #f5b942);
+    background: rgba(245, 185, 66, 0.24);
+    color: #fff6e0;
   }
   .rig3d-hud-hint {
     position: absolute;

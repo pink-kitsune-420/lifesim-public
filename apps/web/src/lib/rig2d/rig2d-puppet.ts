@@ -20,7 +20,7 @@ import { clamp, lerp } from './anime-style-helpers';
 import { drawAnimeHeadAndFace } from './anime-face-2d';
 import { drawAnimeBackHair, drawAnimeFrontHair } from './anime-hair-2d';
 import { drawAnimeFoot, drawAnimeHand, drawAnimeLimb, drawAnimeTorsoAndPelvis, drawFlowAuraFx } from './anime-anatomy-2d';
-import { drawAnimeClothing } from './anime-clothing-2d';
+import { drawAnimeArmSleeve, drawAnimeClothing, drawAnimeLegGarment } from './anime-clothing-2d';
 
 export interface Rig2DPuppetActorInput {
   actorId?: string;
@@ -47,6 +47,9 @@ export interface Rig2DStageRenderOptions {
   representationMode?: Rig2DRepresentationMode;
   posePreset?: Rig2DPosePresetId;
   showVitalsFx?: boolean;
+  userPanX?: number;
+  userPanY?: number;
+  userZoom?: number;
   elapsedSeconds?: number;
   accent?: string;
   showSkeleton?: boolean;
@@ -158,17 +161,19 @@ function renderSingleActor(
   const drawArm = (side: 'l' | 'r') => {
     const upper = frame.bones[`${side}UpperArm`]!;
     const fore = frame.bones[`${side}ForeArm`]!;
-    drawAnimeLimb(ctx, upper, skinFill, skinBase, style, frame.scalePx, 0.14 + frame.vitals.deltScale * 0.06, true);
-    drawAnimeLimb(ctx, fore, skinFill, skinBase, style, frame.scalePx, 0.11, true);
-    drawAnimeHand(ctx, fore.end, fore.start, fore.radiusEnd * 1.08, skinFill, palette, style, frame.scalePx, side === 'l' ? 1 : -1);
+    drawAnimeLimb(ctx, upper, skinFill, skinBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, true, true);
+    drawAnimeLimb(ctx, fore, skinFill, skinBase, style, frame.scalePx, 0.09, true, true);
+    drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style);
+    drawAnimeHand(ctx, fore.end, fore.start, fore.radiusEnd * 1.05, skinFill, palette, style, frame.scalePx, side === 'l' ? 1 : -1);
   };
 
   const drawLeg = (side: 'l' | 'r') => {
     const thigh = frame.bones[`${side}Thigh`]!;
     const shin = frame.bones[`${side}Shin`]!;
-    drawAnimeLimb(ctx, thigh, skinFill, skinBase, style, frame.scalePx, 0.17 + frame.vitals.quadScale * 0.06, true);
-    drawAnimeLimb(ctx, shin, skinFill, skinBase, style, frame.scalePx, 0.14, true);
-    drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.05, palette, style, frame.scalePx);
+    drawAnimeLimb(ctx, thigh, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, true, true);
+    drawAnimeLimb(ctx, shin, skinFill, skinBase, style, frame.scalePx, 0.12, true, true);
+    drawAnimeLegGarment(ctx, frame, side, palette, botFill, style);
+    drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.0, palette, style, frame.scalePx);
   };
 
   // Soft floor contact shadow
@@ -228,35 +233,38 @@ function applyCameraTransform(
   cameraMode: Rig2DStageRenderOptions['cameraMode'],
   representationMode: Rig2DRepresentationMode,
   hasCompanion: boolean,
+  userPanX = 0,
+  userPanY = 0,
+  userZoom = 1,
 ): void {
-  // VN Portrait mode naturally frames a lush waist-up / chest-up Visual Novel shot!
   const effectiveCam = representationMode === 'vn-portrait' && (!cameraMode || cameraMode === 'full') ? 'bust' : cameraMode;
-  if (hasCompanion || !effectiveCam || effectiveCam === 'full' || effectiveCam === 'profile') return;
-
-  let cx = frame.joints.spine.x;
-  let cy = frame.joints.spine.y;
+  let cx = width * 0.5;
+  let cy = height * 0.5;
   let zoom = 1;
 
-  if (effectiveCam === 'bust') {
-    cx = frame.joints.neck.x;
-    cy = lerp(frame.joints.head.y, frame.joints.chest.y, representationMode === 'vn-portrait' ? 0.56 : 0.45);
-    zoom = representationMode === 'vn-portrait' ? 1.82 : 1.95;
-  } else if (effectiveCam === 'face' || effectiveCam === 'mouth') {
-    cx = frame.joints.head.x;
-    cy = effectiveCam === 'mouth' ? frame.anchors.mouth.y : frame.joints.head.y;
-    zoom = effectiveCam === 'mouth' ? 3.15 : 2.48;
-  } else if (effectiveCam === 'upper' || effectiveCam === 'hands') {
-    cx = frame.joints.chest.x;
-    cy = lerp(frame.joints.head.y, frame.joints.hips.y, 0.48);
-    zoom = 1.55;
-  } else if (effectiveCam === 'lower' || effectiveCam === 'perineal' || effectiveCam === 'rear' || String(effectiveCam).startsWith('port-')) {
-    cx = frame.anchors.pelvis.x;
-    cy = frame.anchors.lowerCenter.y;
-    zoom = effectiveCam === 'perineal' || String(effectiveCam).startsWith('port-') ? 2.45 : 1.95;
+  if (!hasCompanion && effectiveCam && effectiveCam !== 'full' && effectiveCam !== 'profile') {
+    if (effectiveCam === 'bust') {
+      cx = frame.joints.neck.x;
+      cy = lerp(frame.joints.head.y, frame.joints.chest.y, representationMode === 'vn-portrait' ? 0.58 : 0.45);
+      zoom = representationMode === 'vn-portrait' ? 1.85 : 1.95;
+    } else if (effectiveCam === 'face' || effectiveCam === 'mouth') {
+      cx = frame.joints.head.x;
+      cy = effectiveCam === 'mouth' ? frame.anchors.mouth.y : frame.joints.head.y;
+      zoom = effectiveCam === 'mouth' ? 3.15 : 2.48;
+    } else if (effectiveCam === 'upper' || effectiveCam === 'hands') {
+      cx = frame.joints.chest.x;
+      cy = lerp(frame.joints.head.y, frame.joints.hips.y, 0.48);
+      zoom = 1.55;
+    } else if (effectiveCam === 'lower' || effectiveCam === 'perineal' || effectiveCam === 'rear' || String(effectiveCam).startsWith('port-')) {
+      cx = frame.anchors.pelvis.x;
+      cy = frame.anchors.lowerCenter.y;
+      zoom = effectiveCam === 'perineal' || String(effectiveCam).startsWith('port-') ? 2.45 : 1.95;
+    }
   }
 
-  ctx.translate(width * 0.5, height * 0.5);
-  ctx.scale(zoom, zoom);
+  const totalZoom = clamp(zoom * userZoom, 0.55, 6);
+  ctx.translate(width * 0.5 + userPanX, height * 0.5 + userPanY);
+  ctx.scale(totalZoom, totalZoom);
   ctx.translate(-cx, -cy);
 }
 
@@ -274,6 +282,9 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     representationMode = 'anime',
     posePreset = 'auto',
     showVitalsFx = true,
+    userPanX = 0,
+    userPanY = 0,
+    userZoom = 1,
     elapsedSeconds = 0,
     accent = '#4ade80',
     showSkeleton = false,
@@ -313,7 +324,9 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
   ctx.fillRect(0, floorY - 6, width, height - floorY + 6);
 
   const hasCompanion = !!companion;
-  const figureH = height * (hasCompanion ? 0.78 : 0.83);
+  // Leave clean visual headroom at top & above the bottom 2D HUD toolbar so head & shoes sit cleanly in view!
+  const figureH = height * (hasCompanion ? 0.65 : 0.68);
+  const actorGroundY = height * 0.78;
 
   const primaryFrame = evaluateRig2DFrame({
     actorId: primary.actorId ?? 'player',
@@ -322,7 +335,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     stageWidth: width,
     stageHeight: height,
     centerX: hasCompanion ? width * (pairActionId ? 0.44 : 0.34) : width * 0.5,
-    groundY: height * 0.91,
+    groundY: actorGroundY,
     figureHeightPx: figureH,
     viewAngle: primary.viewAngle ?? (cameraMode === 'rear' ? 'back' : cameraMode === 'profile' ? 'side' : undefined),
     yawDeg: primary.yawDeg,
@@ -346,7 +359,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
         stageWidth: width,
         stageHeight: height,
         centerX: width * (pairActionId ? 0.56 : 0.66),
-        groundY: height * 0.91,
+        groundY: actorGroundY,
         figureHeightPx: figureH,
         viewAngle: companion.viewAngle ?? 'three-quarter',
         yawDeg: companion.yawDeg,
@@ -364,7 +377,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     : null;
 
   ctx.save();
-  applyCameraTransform(ctx, primaryFrame, width, height, cameraMode, representationMode, hasCompanion);
+  applyCameraTransform(ctx, primaryFrame, width, height, cameraMode, representationMode, hasCompanion, userPanX, userPanY, userZoom);
 
   const primaryHooks = rig2DAttachmentHooksOf({ actorAge: primary.actorAge ?? primary.palette.age });
   let hooksExecuted = 0;

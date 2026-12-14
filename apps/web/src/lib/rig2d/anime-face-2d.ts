@@ -104,8 +104,8 @@ function drawAnimeEye(
   // Iris center tracks gaze smoothly
   const ix = f.gazeX * w * 0.34 + (isProfile ? w * 0.18 : 0);
   const iy = f.gazeY * effH * 0.24 - effH * 0.04;
-  const irisRx = w * (isProfile ? 0.44 : 0.62);
-  const irisRy = h * 0.78;
+  const irisRx = w * (isProfile ? 0.42 : 0.54);
+  const irisRy = h * 0.74;
   const eyeHex = gradeHex(palette.eyeColor ?? '#4a729c', style.render);
   const irisDark = shadeColor(eyeHex, 0.46);
   const irisLight = shadeColor(eyeHex, 1.42);
@@ -162,23 +162,23 @@ function drawAnimeEye(
   }
   ctx.restore();
 
-  // Sculpted upper eyelash ribbon (thicker outer corner, optional winged liner)
-  const lashW = Math.max(1.2, outlineW * (1.2 + style.render.lashes * 1.1));
-  const wingExtra = makeup?.eyelinerStyle === 'winged' || makeup?.eyelinerStyle === 'dramatic' ? w * 0.26 : w * 0.08;
+  // Sculpted upper eyelash ribbon (graceful outer sweep, crisp anime open-bottom look!)
+  const lashW = Math.max(1.1, outlineW * (1.05 + style.render.lashes * 0.95));
+  const wingExtra = makeup?.eyelinerStyle === 'winged' || makeup?.eyelinerStyle === 'dramatic' ? w * 0.24 : w * 0.08;
   ctx.beginPath();
-  ctx.moveTo(-w * (side < 0 ? 1.05 + wingExtra / w : 1.02), effH * 0.04);
-  ctx.bezierCurveTo(-w * 0.58, -effH * 1.14, w * 0.58, -effH * 1.14, w * (side > 0 ? 1.05 + wingExtra / w : 1.02), effH * 0.02);
-  ctx.strokeStyle = '#1b1422';
+  ctx.moveTo(-w * (side < 0 ? 1.02 + wingExtra / w : 0.96), effH * 0.04);
+  ctx.bezierCurveTo(-w * 0.54, -effH * 1.08, w * 0.54, -effH * 1.08, w * (side > 0 ? 1.02 + wingExtra / w : 0.96), effH * 0.02);
+  ctx.strokeStyle = '#1d1524';
   ctx.lineWidth = lashW;
   ctx.lineCap = 'round';
   ctx.stroke();
 
-  // Subtle lower lash line
+  // Whisper-thin lower lash hint (NO heavy dark lower outline!)
   ctx.beginPath();
-  ctx.moveTo(-w * 0.56, effH * 0.74);
-  ctx.quadraticCurveTo(0, effH * 0.92, w * 0.56, effH * 0.74);
-  ctx.strokeStyle = rgbaOf(skinInk, 0.55);
-  ctx.lineWidth = Math.max(0.55, outlineW * 0.65);
+  ctx.moveTo(-w * 0.42, effH * 0.78);
+  ctx.quadraticCurveTo(0, effH * 0.9, w * 0.42, effH * 0.78);
+  ctx.strokeStyle = rgbaOf(skinInk, 0.32);
+  ctx.lineWidth = Math.max(0.4, outlineW * 0.45);
   ctx.stroke();
 
   // Delicate double-eyelid crease line above eye
@@ -209,10 +209,11 @@ function drawAnimeMouth(
   const f = frame.face;
   const v = frame.vitals;
   const makeup = palette.makeupConfig;
-  const fullMul = palette.lipFullness === 'full' ? 1.24 : palette.lipFullness === 'thin' ? 0.8 : 1;
-  const mouthW = r * (isProfile ? 0.18 : 0.31) * (1 - f.pout * 0.34);
-  const openY = r * (0.04 + f.jawOpen * 0.24 + f.lipPart * 0.12);
-  const curve = (f.smile - f.frown) * r * 0.15;
+  // Delicate modern anime mouth width (dainty curved rose line, never a heavy flat bar!)
+  const fullMul = palette.lipFullness === 'full' ? 1.2 : palette.lipFullness === 'thin' ? 0.8 : 1;
+  const mouthW = r * (isProfile ? 0.14 : 0.19) * (1 - f.pout * 0.3);
+  const openY = r * (0.04 + f.jawOpen * 0.22 + f.lipPart * 0.11);
+  const curve = (f.smile - f.frown) * r * 0.11;
 
   const baseLipCol =
     makeup?.lipColor && (makeup.lipIntensity ?? 0) > 0.1
@@ -392,15 +393,15 @@ export function drawAnimeHeadAndFace(
       ctx.quadraticCurveTo(-dir * r * 0.12, r * 0.96, -dir * r * 0.58, r * 0.58);
       ctx.quadraticCurveTo(-dir * r * 0.82, r * 0.25, -dir * r * 0.86, -r * 0.15);
     } else {
-      // Refined modern anime oval with delicate tapered chin (shifts subtly with 3/4 yaw)
-      const shift = (frame.lookBackActive ? dir * 0.28 : sinYaw * 0.26) * r;
-      const wL = r * 0.92 * jawMul;
-      const wR = r * 0.92 * jawMul;
-      const chinY = r * 1.07 * chinMul;
-      ctx.moveTo(-wL, -r * 0.14);
-      ctx.bezierCurveTo(-wL * 1.05, -r * 1.12, wR * 1.05, -r * 1.12, wR, -r * 0.14);
-      ctx.bezierCurveTo(wR * 0.96, r * 0.48, shift + wR * 0.42, chinY * 0.92, shift, chinY);
-      ctx.bezierCurveTo(shift - wL * 0.42, chinY * 0.92, -wL * 0.96, r * 0.48, -wL, -r * 0.14);
+      // Refined modern anime oval with slender jaw & graceful chin taper
+      const shift = (frame.lookBackActive ? dir * 0.26 : sinYaw * 0.24) * r;
+      const wL = r * 0.85 * jawMul;
+      const wR = r * 0.85 * jawMul;
+      const chinY = r * 1.05 * chinMul;
+      ctx.moveTo(-wL, -r * 0.12);
+      ctx.bezierCurveTo(-wL * 1.04, -r * 1.08, wR * 1.04, -r * 1.08, wR, -r * 0.12);
+      ctx.bezierCurveTo(wR * 0.92, r * 0.46, shift + wR * 0.36, chinY * 0.92, shift, chinY);
+      ctx.bezierCurveTo(shift - wL * 0.36, chinY * 0.92, -wL * 0.92, r * 0.46, -wL, -r * 0.12);
     }
     ctx.closePath();
   };
@@ -459,12 +460,12 @@ export function drawAnimeHeadAndFace(
     drawEar(-dir * r * 0.24, r * 0.16, -dir);
   }
 
-  // Feature placement
-  const faceShiftX = isProfile ? dir * r * 0.42 : (frame.lookBackActive ? dir * 0.34 : sinYaw * 0.44) * r;
-  const eyeY = r * 0.06;
-  const eyeSpan = r * 0.38 * clamp(Math.abs(cosYaw) * 0.72 + 0.32, 0.36, 1);
-  const eyeW = r * 0.225 * eyeScale * (isProfile ? 0.72 : 1);
-  const eyeH = r * 0.175 * eyeScale;
+  // Clean anime eye spacing (1 full eye-width gap across nose bridge across front & 3/4)
+  const faceShiftX = isProfile ? dir * r * 0.38 : (frame.lookBackActive ? dir * 0.24 : sinYaw * 0.24) * r;
+  const eyeY = r * 0.08;
+  const eyeSpan = r * 0.41 * clamp(Math.abs(cosYaw) * 0.7 + 0.34, 0.4, 1);
+  const eyeW = r * 0.175 * eyeScale * (isProfile ? 0.72 : 1);
+  const eyeH = r * 0.145 * eyeScale;
 
   // Airbrushed anime cheek & nose-bridge blush (combines style.render.blush + face.blush + vitals.flushStrength + makeup)
   const blushCol = palette.makeupConfig?.blushColor ?? '#f07488';
@@ -535,12 +536,12 @@ export function drawAnimeHeadAndFace(
     drawAnimeEye(ctx, faceShiftX + eyeSpan, eyeY, eyeW * lScale, eyeH, 1, f.blinkL, frame, palette, style, skinInk, outlineW, false);
   }
 
-  // Expressive Eyebrows (modulated by browsUp, browsFurrow, stressCue)
+  // Expressive Eyebrows (delicate clean anime arch well clear of upper lashes)
   const browCol = mixHexColors(gradeHex(palette.hair, style.render), skinInk, 0.35);
-  const browLift = -f.browsUp * r * 0.14 + (f.browsFurrow + v.stressCue * 0.35) * r * 0.09;
+  const browLift = -f.browsUp * r * 0.14 + (f.browsFurrow + v.stressCue * 0.35) * r * 0.09 - r * 0.04;
   const browPinch = (f.browsFurrow + v.stressCue * 0.45) * r * 0.08;
   ctx.strokeStyle = browCol;
-  ctx.lineWidth = Math.max(0.95, outlineW * (palette.browShape === 'thick' ? 1.45 : 1.05));
+  ctx.lineWidth = Math.max(0.75, outlineW * (palette.browShape === 'thick' ? 1.2 : 0.82));
   ctx.lineCap = 'round';
   if (isProfile) {
     ctx.beginPath();
@@ -597,8 +598,8 @@ export function drawAnimeHeadAndFace(
   }
 
   // Mouth
-  const mx = isProfile ? dir * r * 0.74 : faceShiftX * 1.05;
-  const my = r * 0.56;
+  const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
+  const my = r * 0.58;
   drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile);
 
   // Subtle facial hair (stubble / goatee / beard)

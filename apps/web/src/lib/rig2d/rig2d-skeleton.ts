@@ -607,8 +607,12 @@ function evaluateBodyLoopOffsets(
       out.torsoRoll = sway * 0.022;
       out.headYaw = Math.sin(t * 0.47) * 0.05;
       out.headPitch = breathWave * 0.025;
-      out.lArmSpread = 0.11 + breathWave * 0.018;
-      out.rArmSpread = 0.11 + breathWave * 0.018;
+      out.lArmSpread = 0.16 + breathWave * 0.018;
+      out.rArmSpread = 0.16 + breathWave * 0.018;
+      out.lElbowBend = 0.2;
+      out.rElbowBend = 0.2;
+      out.lArmPitch = 0.04;
+      out.rArmPitch = 0.04;
       break;
     }
   }
@@ -1012,15 +1016,15 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const poseHipCenterY = ((pose?.lHip?.y ?? 0.52) + (pose?.rHip?.y ?? 0.52)) * 0.5;
     const pxPerM = figureHeightPx / 1.68;
 
-    const shHalf = 0.185 * scales.shoulderFactor;
-    const hipHalf = 0.115 * scales.hipFactor;
-    const torsoLen = 0.47;
-    const neckLen = 0.095;
-    const headLen = 0.135 * scales.headFactor;
-    const upperArmLen = 0.285;
-    const foreArmLen = 0.255;
-    const thighLen = 0.425;
-    const shinLen = 0.415;
+    const shHalf = 0.16 * scales.shoulderFactor;
+    const hipHalf = 0.125 * scales.hipFactor;
+    const torsoLen = 0.45;
+    const neckLen = 0.115;
+    const headLen = 0.145 * scales.headFactor;
+    const upperArmLen = 0.275;
+    const foreArmLen = 0.245;
+    const thighLen = 0.43;
+    const shinLen = 0.42;
 
     const hips3 = {
       x: offsets.hipsDx + (poseHipCenterX - 0.5) * 0.24 * poseBias,
@@ -1088,15 +1092,15 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
       z: head3.z + headFwdX * earOffSide,
     };
 
-    // Shoulders rotated by torso yaw
+    // Shoulders sit naturally along the sloped trapezius below the neck base
     const lShoulder3 = {
       x: neck3.x + shHalf * cosTY,
-      y: neck3.y - 0.035 + breathWave * 0.006,
+      y: neck3.y - 0.055 + breathWave * 0.005,
       z: neck3.z - shHalf * sinTY,
     };
     const rShoulder3 = {
       x: neck3.x - shHalf * cosTY,
-      y: neck3.y - 0.035 + breathWave * 0.006,
+      y: neck3.y - 0.055 + breathWave * 0.005,
       z: neck3.z + shHalf * sinTY,
     };
 
@@ -1212,20 +1216,21 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
 
   const unit = figureHeightPx / 168; // ~1 px per cm at standard height
   // Modern Anime uses ~6.8 heads tall; Chibi scales head up to ~3.2 heads tall for playful stylized charm!
-  const headRadiusPx = clamp((isChibi ? 21.5 : 11.8) * unit * scales.headFactor, 7, 68);
+  const headRadiusPx = clamp((isChibi ? 21.0 : 12.2) * unit * scales.headFactor, 8, 68);
   const shoulderWidthPx = Math.max(
     14 * unit * scales.shoulderFactor,
     Math.hypot(joints.lShoulder.x - joints.rShoulder.x, joints.lShoulder.y - joints.rShoulder.y),
   );
   const hipWidthPx = Math.max(12 * unit * scales.hipFactor, Math.hypot(joints.lHip.x - joints.rHip.x, joints.lHip.y - joints.rHip.y));
-  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.76 * scales.waistFactor);
+  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.72 * scales.waistFactor);
 
-  const uArmR = 4.6 * unit * scales.limbFactor;
-  const elbowR = 3.7 * unit * scales.limbFactor;
-  const wristR = 2.8 * unit * scales.limbFactor;
-  const thighR = 7.4 * unit * scales.limbFactor;
-  const kneeR = 5.1 * unit * scales.limbFactor;
-  const ankleR = 3.5 * unit * scales.limbFactor;
+  // Graceful modern-anime limb tapering (slender wrists/ankles, natural deltoids/thighs)
+  const uArmR = 3.4 * unit * scales.limbFactor;
+  const elbowR = 2.65 * unit * scales.limbFactor;
+  const wristR = 1.95 * unit * scales.limbFactor;
+  const thighR = 6.2 * unit * scales.limbFactor;
+  const kneeR = 4.1 * unit * scales.limbFactor;
+  const ankleR = 2.55 * unit * scales.limbFactor;
 
   const bones: Record<string, Rig2DBoneSegment> = {
     lowerSpine: makeBone('lowerSpine', 'hips', 'spine', joints, hipWidthPx * 0.44, waistWidthPx * 0.45),
@@ -1286,8 +1291,8 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   };
 
   const drawOrder: Rig2DDrawPartId[] = isBackView
-    ? ['front-arm', 'front-leg', 'pelvis', 'torso', 'back-leg', 'head', 'back-arm', 'back-hair']
-    : ['back-hair', 'back-arm', 'back-leg', 'torso', 'pelvis', 'front-leg', 'head', 'front-arm'];
+    ? ['front-arm', 'front-leg', 'torso', 'back-leg', 'pelvis', 'head', 'back-arm', 'back-hair']
+    : ['back-hair', 'back-arm', 'torso', 'back-leg', 'front-leg', 'pelvis', 'head', 'front-arm'];
 
   return {
     actorId,

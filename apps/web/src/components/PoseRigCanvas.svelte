@@ -138,6 +138,7 @@
   );
   const isGloved = $derived(prop === 'heavy-bag');
 
+  let puppetWrapEl = $state<HTMLDivElement | null>(null);
   let puppetCanvasEl = $state<HTMLCanvasElement | null>(null);
   let puppetAngleOverride = $state<Rig2DViewAngle | null>(null);
   let puppetDragYaw = $state<number | null>(null);
@@ -145,38 +146,136 @@
   let puppetPosePreset = $state<Rig2DPosePresetId>('auto');
   let puppetShowVitals = $state(true);
   let puppetShowSkeleton = $state(false);
+  let puppetTouchMode = $state<'pan' | 'turn'>('pan');
+  let puppetPanX = $state(0);
+  let puppetPanY = $state(0);
+  let puppetZoom = $state(1);
   let modHookVersion = $state(0);
 
-  let dragActive = false;
+  const puppetPointers = new Map<number, { x: number; y: number }>();
   let dragStartX = 0;
+  let dragStartY = 0;
   let dragStartYaw = 0;
+  let dragStartPanX = 0;
+  let dragStartPanY = 0;
+  let pinchStartDist2D = 0;
+  let pinchStartZoom2D = 1;
+  let lastMidX2D = 0;
+  let lastMidY2D = 0;
+  let mousePan2D = false;
+
+  function clamp2DPan(v: number, lim = 220): number {
+    return Math.max(-lim, Math.min(lim, v));
+  }
+  function clamp2DZoom(z: number): number {
+    return Math.max(0.65, Math.min(3.8, z));
+  }
+  function resetPuppetView() {
+    puppetPanX = 0;
+    puppetPanY = 0;
+    puppetZoom = 1;
+    puppetDragYaw = null;
+  }
+  function pointerPairStats2D() {
+    const pts = [...puppetPointers.values()];
+    if (pts.length < 2) return { dist: 0, mx: 0, my: 0 };
+    const a = pts[0]!;
+    const b = pts[1]!;
+    return {
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+      mx: (a.x + b.x) * 0.5,
+      my: (a.y + b.y) * 0.5,
+    };
+  }
 
   function onPuppetPointerDown(e: PointerEvent) {
     if (!studioMode || !usePuppet2D) return;
-    dragActive = true;
-    dragStartX = e.clientX;
-    dragStartYaw =
-      puppetDragYaw ?? (puppetAngleOverride ? viewAngleToYawDeg(puppetAngleOverride) : (yawDeg ?? viewAngleToYawDeg(viewAngle ?? 'three-quarter')));
+    if ((e.target as HTMLElement)?.closest('button')) return;
+    puppetPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+    mousePan2D = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || e.shiftKey);
+    if (puppetPointers.size >= 2) {
+      const st = pointerPairStats2D();
+      pinchStartDist2D = Math.max(12, st.dist);
+      pinchStartZoom2D = puppetZoom;
+      lastMidX2D = st.mx;
+      lastMidY2D = st.my;
+    } else {
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragStartPanX = puppetPanX;
+      dragStartPanY = puppetPanY;
+      dragStartYaw =
+        puppetDragYaw ?? (puppetAngleOverride ? viewAngleToYawDeg(puppetAngleOverride) : (yawDeg ?? viewAngleToYawDeg(viewAngle ?? 'three-quarter')));
+    }
   }
 
   function onPuppetPointerMove(e: PointerEvent) {
-    if (!dragActive) return;
+    if (!puppetPointers.has(e.pointerId)) return;
+    puppetPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (puppetPointers.size >= 2 && pinchStartDist2D > 0) {
+      const st = pointerPairStats2D();
+      puppetPanX = clamp2DPan(puppetPanX + (st.mx - lastMidX2D));
+      puppetPanY = clamp2DPan(puppetPanY + (st.my - lastMidY2D));
+      lastMidX2D = st.mx;
+      lastMidY2D = st.my;
+      if (st.dist > 10) {
+        puppetZoom = clamp2DZoom(pinchStartZoom2D * (st.dist / pinchStartDist2D));
+      }
+      return;
+    }
     const dx = e.clientX - dragStartX;
-    puppetDragYaw = ((((dragStartYaw + dx * 0.85) % 360) + 540) % 360) - 180;
-    puppetAngleOverride = null;
+    const dy = e.clientY - dragStartY;
+    if (mousePan2D || puppetTouchMode === 'pan') {
+      puppetPanX = clamp2DPan(dragStartPanX + dx);
+      puppetPanY = clamp2DPan(dragStartPanY + dy);
+    } else {
+      puppetDragYaw = ((((dragStartYaw + dx * 0.85) % 360) + 540) % 360) - 180;
+      puppetAngleOverride = null;
+    }
   }
 
   function onPuppetPointerUp(e: PointerEvent) {
-    if (!dragActive) return;
-    dragActive = false;
+    if (!puppetPointers.has(e.pointerId)) return;
+    puppetPointers.delete(e.pointerId);
     (e.currentTarget as HTMLElement)?.releasePointerCapture?.(e.pointerId);
+    if (puppetPointers.size < 2) {
+      pinchStartDist2D = 0;
+    }
+    if (puppetPointers.size === 1) {
+      const rem = [...puppetPointers.values()][0]!;
+      dragStartX = rem.x;
+      dragStartY = rem.y;
+      dragStartPanX = puppetPanX;
+      dragStartPanY = puppetPanY;
+      dragStartYaw =
+        puppetDragYaw ?? (puppetAngleOverride ? viewAngleToYawDeg(puppetAngleOverride) : (yawDeg ?? viewAngleToYawDeg(viewAngle ?? 'three-quarter')));
+    }
+    if (puppetPointers.size === 0) mousePan2D = false;
+  }
+
+  function onPuppetWheel(e: WheelEvent) {
+    if (!studioMode || !usePuppet2D) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    puppetZoom = clamp2DZoom(puppetZoom * factor);
   }
 
   function selectPuppetAngle(ang: Rig2DViewAngle) {
     puppetAngleOverride = ang;
     puppetDragYaw = null;
   }
+
+  $effect(() => {
+    const el = puppetWrapEl;
+    if (!el || !studioMode || !usePuppet2D) return;
+    const blockTouchScroll = (ev: TouchEvent) => {
+      if ((ev.target as HTMLElement)?.closest('button')) return;
+      if (ev.cancelable) ev.preventDefault();
+    };
+    el.addEventListener('touchmove', blockTouchScroll, { passive: false });
+    return () => el.removeEventListener('touchmove', blockTouchScroll);
+  });
 
   let rafId = 0;
   let elapsedSec = 0;
@@ -198,10 +297,10 @@
       if (!isPaused) elapsedSec += rawDt * speed;
 
       if (usePuppet2D && puppetCanvasEl) {
-        const rect = puppetCanvasEl.getBoundingClientRect();
+        const box = puppetWrapEl ?? puppetCanvasEl;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const cssW = Math.max(240, Math.round(rect.width || 420));
-        const cssH = Math.max(160, Math.round(rect.height || 260));
+        const cssW = Math.max(220, Math.round(box.clientWidth || 380));
+        const cssH = Math.max(160, Math.round(box.clientHeight || 260));
         const targetW = Math.round(cssW * dpr);
         const targetH = Math.round(cssH * dpr);
         if (puppetCanvasEl.width !== targetW || puppetCanvasEl.height !== targetH) {
@@ -224,6 +323,9 @@
             representationMode: puppetRepMode,
             posePreset: puppetPosePreset,
             showVitalsFx: puppetShowVitals,
+            userPanX: puppetPanX,
+            userPanY: puppetPanY,
+            userZoom: puppetZoom,
             elapsedSeconds: elapsedSec,
             accent,
             showSkeleton: showSkeleton || puppetShowSkeleton,
@@ -474,9 +576,12 @@
 
 {#if usePuppet2D}
   <div
+    bind:this={puppetWrapEl}
     class="pr-puppet-wrap"
     class:theater
     class:studio={studioMode}
+    role={studioMode ? 'application' : 'region'}
+    aria-label="2D animated character stage"
     data-rig-actor={mainActor.dataAttrs['data-rig-actor']}
     data-rig-hair={mainActor.dataAttrs['data-rig-hair']}
     data-rig-top={mainActor.dataAttrs['data-rig-top']}
@@ -486,16 +591,29 @@
     data-rig-angle={puppetAngleOverride ?? viewAngle ?? mainActor.dataAttrs['data-rig-angle']}
     data-rig-earrings={mainActor.dataAttrs['data-rig-earrings']}
     data-rig-renderer="puppet-2d"
+    onpointerdown={onPuppetPointerDown}
+    onpointermove={onPuppetPointerMove}
+    onpointerup={onPuppetPointerUp}
+    onpointercancel={onPuppetPointerUp}
+    onwheel={onPuppetWheel}
+    oncontextmenu={(e) => studioMode && e.preventDefault()}
   >
-    <canvas
-      bind:this={puppetCanvasEl}
-      class="pr-puppet-canvas"
-      aria-label="Animated 2D skeletal puppet stage"
-      onpointerdown={onPuppetPointerDown}
-      onpointermove={onPuppetPointerMove}
-      onpointerup={onPuppetPointerUp}
-      onpointercancel={onPuppetPointerUp}
-    ></canvas>
+    <canvas bind:this={puppetCanvasEl} class="pr-puppet-canvas" aria-label="Animated 2D skeletal puppet stage"></canvas>
+    {#if studioMode}
+      <div class="pr-puppet-nav" role="group" aria-label="2D pan and zoom">
+        <button
+          type="button"
+          class="pr-hud-btn"
+          class:on={puppetTouchMode === 'pan'}
+          onclick={() => (puppetTouchMode = puppetTouchMode === 'pan' ? 'turn' : 'pan')}
+        >
+          {puppetTouchMode === 'pan' ? 'Touch: Pan' : 'Touch: Turn'}
+        </button>
+        <button type="button" class="pr-hud-btn" aria-label="Zoom in 2D" onclick={() => (puppetZoom = clamp2DZoom(puppetZoom * 1.25))}>+</button>
+        <button type="button" class="pr-hud-btn" aria-label="Zoom out 2D" onclick={() => (puppetZoom = clamp2DZoom(puppetZoom / 1.25))}>−</button>
+        <button type="button" class="pr-hud-btn" aria-label="Reset 2D view" onclick={resetPuppetView}>⟲</button>
+      </div>
+    {/if}
     {#if palette.customBodyLayers?.length}
       <div class="pr-layer-meta" aria-hidden="true">
         {#each palette.customBodyLayers as layer (layer.id)}
@@ -902,25 +1020,39 @@
   .pr-puppet-wrap {
     position: relative;
     width: 100%;
-    height: 100%;
-    min-height: 220px;
+    height: 17.5rem;
+    min-height: 200px;
     border-radius: 12px;
     overflow: hidden;
     background: #10121a;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
   }
   .pr-puppet-wrap.theater {
     height: min(44vh, 360px);
   }
   .pr-puppet-wrap.studio {
-    height: 100%;
-    min-height: 240px;
+    height: 17.5rem;
+    min-height: 200px;
   }
   .pr-puppet-canvas {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
     user-select: none;
     touch-action: none;
+  }
+  .pr-puppet-nav {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    z-index: 3;
   }
   .pr-layer-meta {
     display: none;
