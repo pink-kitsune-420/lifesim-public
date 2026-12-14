@@ -831,9 +831,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       out[o + 2] = samplePos[2]! - z;
     };
   };
-  // Masked (T-2546): the ink thins out around skin appendage roots, where the hull would otherwise poke through the
-  // small dip any root leaves in the skin as a fleck, and where the appendage itself carries the line.
+  // Masked (T-2546): the ink thins out around skin appendage roots and body-port openings/canals, where the inverted
+  // hull would otherwise poke through folds or interior cavities as dark flecks in soft-anime-cel.
   const torsoOutline = outlineWeight >= 0.7 ? attachSkinnedOutline('torso_skin', torsoGeo, true) : null;
+  const torsoCavityOutlineMat = torsoOutline && headOutlineMat ? trackMat(headOutlineMat.clone()) : null;
+  if (torsoCavityOutlineMat) torsoCavityOutlineMat.visible = false;
+  let portSystem: TorsoPortSystem | null = null;
   const updateTorsoOutlineMask = () => {
     if (!torsoOutline) return;
     const count = torsoGeo.getAttribute('position').count;
@@ -856,6 +859,35 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         if (d >= outer) continue;
         const t = Math.max(0, (d - inner) / (outer - inner));
         mask[i] = Math.min(mask[i]!, t * t * (3 - 2 * t));
+      }
+    }
+    // Zero ink outline on all body-port canal/rim/skirt vertices and smoothly feather across surrounding perineal skin.
+    const portDepthAttr = torsoGeo.getAttribute('portDepth') as THREE.BufferAttribute | undefined;
+    if (portDepthAttr && portDepthAttr.count === count) {
+      for (let i = 0; i < count; i++) {
+        if (portDepthAttr.getX(i) > 0) mask[i] = 0;
+      }
+    }
+    if (portSystem) {
+      const portCenter = new THREE.Vector3();
+      for (const port of portSystem.list()) {
+        if (port.status !== 'ready') continue;
+        const range = port.vertexRange();
+        const end = Math.min(count, range.start + range.count);
+        for (let i = Math.max(0, range.start); i < end; i++) mask[i] = 0;
+        port.centerAt(0, portCenter);
+        const rimR = Math.max(port.spec.rim.restWidthMm, port.spec.rim.restHeightMm) * 0.0005;
+        const inner = Math.max(0.016, rimR + 0.012);
+        const outer = inner + 0.016;
+        for (let i = 0; i < count; i++) {
+          if (mask[i]! <= 0) continue;
+          const dx = base[i * 3]! - portCenter.x;
+          if (dx > outer || dx < -outer) continue;
+          const d = Math.hypot(dx, base[i * 3 + 1]! - portCenter.y, base[i * 3 + 2]! - portCenter.z);
+          if (d >= outer) continue;
+          const t = Math.max(0, (d - inner) / (outer - inner));
+          mask[i] = Math.min(mask[i]!, t * t * (3 - 2 * t));
+        }
       }
     }
     if (attr !== existing) torsoGeo.setAttribute('aOutlineMask', attr);
@@ -1639,6 +1671,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     (torsoMesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>).material = torsoGeo.groups.length
       ? [skinMat, portCanalMat]
       : skinMat;
+    if (torsoOutline && headOutlineMat && torsoCavityOutlineMat) {
+      (torsoOutline as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>).material = torsoGeo.groups.length
+        ? [headOutlineMat, torsoCavityOutlineMat]
+        : headOutlineMat;
+    }
     if (torsoDeformers.size) applyTorsoDeformers();
     else {
       torsoStaticPos = torsoBasePos;
@@ -1662,7 +1699,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);
   // Body ports (T-2519): openings + canals welded into torso_skin, solved per frame.
   const initialDetail = startDetail;
-  let portSystem: TorsoPortSystem | null = createTorsoPortSystem({
+  portSystem = createTorsoPortSystem({
     regions: surfaceRegions,
     geometry: torsoGeo,
     hipsBoneIndex: Math.max(0, bones.indexOf(bonesByName.hips!)),
@@ -1678,6 +1715,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     tessellation: { rings: initialDetail.canalRings, radial: initialDetail.canalRadial },
     allowAdult: allowAdultContent,
   });
+  // Refresh outline mask AFTER portSystem writes portDepth & vertex ranges on each rebuild.
+  const offPortOutlineMask = surfaceRegions.onRebuild(updateTorsoOutlineMask);
   // Ordinary body shape every character needs: the gluteal cleft opens with hip flexion and abduction.
   // Regions by id, for port tension (T-2520): which skin a stretched rim pulls taut, and its folds to flatten.
   const regionsById = new Map<string, { spec: Rig3DSurfaceRegionSpec; handle: Rig3DSurfaceRegionHandle }>();
@@ -3405,6 +3444,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     ownedObjectProfiles.clear();
     offAnatomyDetail();
     offTorsoRebuilt();
+    offPortOutlineMask();
     torsoDeformers.clear();
     // Consumers may retain the attributes after disposal. Restore the
     // undeformed buffers once, without re-running solvers on a retired rig.

@@ -1078,7 +1078,7 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
     },
     vertexShader: `
       uniform float uThickness;
-      ${useOutlineMask ? 'attribute float aOutlineMask;' : ''}
+      ${useOutlineMask ? 'attribute float aOutlineMask;\nvarying float vOutlineMask;' : ''}
       #include <common>
       #include <morphtarget_pars_vertex>
       #include <skinning_pars_vertex>
@@ -1091,6 +1091,7 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
         #include <begin_vertex>
         #include <morphtarget_vertex>
         float mask = ${useOutlineMask ? 'aOutlineMask' : '1.0'};
+        ${useOutlineMask ? 'vOutlineMask = mask;' : ''}
         #include <skinning_vertex>
         // objectNormal has already been skinned. Offset in the same space,
         // otherwise the joint rotation is applied a second time at bends.
@@ -1105,7 +1106,9 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
     `,
     fragmentShader: `
       uniform vec3 uOutlineColor;
+      ${useOutlineMask ? 'varying float vOutlineMask;' : ''}
       void main() {
+        ${useOutlineMask ? 'if (vOutlineMask < 0.02) discard;' : ''}
         gl_FragColor = vec4(uOutlineColor, 1.0);
         #include <colorspace_fragment>
       }

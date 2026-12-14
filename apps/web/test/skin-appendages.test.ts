@@ -15,7 +15,7 @@ import {
   type Rig3DAttachmentContext,
   type Rig3DSkinAppendageHandle,
 } from '../src/lib/rig3d';
-import { adultPalette, render, useAdultEdition } from './port-test-utils';
+import { adultPalette, EXAMPLE_REGION, examplePortSpec, render, useAdultEdition } from './port-test-utils';
 
 useAdultEdition('test.appendages.adult');
 
@@ -602,6 +602,37 @@ describe('skin-welded appendages (T-2525)', () => {
       h!.dispose();
       const after = torso.geometry.getAttribute('aOutlineMask') as THREE.BufferAttribute;
       expect(Math.min(...Array.from(after.array as Float32Array))).toBe(1);
+    });
+  });
+
+  it('masks torso ink outlines off body-port openings and hides cavity group 1 in soft-anime-cel', () => {
+    withAppendage({ artStyle: 'soft-anime-cel' }, (ctx, rig) => {
+      const torso = torsoOf(rig);
+      const outline = rig.root.getObjectByName('torso_skin_outline') as THREE.SkinnedMesh;
+      expect(outline).toBeTruthy();
+      const region = ctx.registerSurfaceRegion!(EXAMPLE_REGION)!;
+      const port = ctx.registerPort!(examplePortSpec({ id: 'test.celPort' }))!;
+      try {
+        rig.update(0, 0);
+        expect(port.status).toBe('ready');
+        expect(Array.isArray(outline.material)).toBe(true);
+        const mats = outline.material as THREE.ShaderMaterial[];
+        expect(mats[0]!.visible).toBe(true);
+        expect(mats[0]!.fragmentShader).toContain('if (vOutlineMask < 0.02) discard;');
+        expect(mats[1]!.visible).toBe(false);
+        const mask = torso.geometry.getAttribute('aOutlineMask') as THREE.BufferAttribute;
+        const depth = torso.geometry.getAttribute('portDepth') as THREE.BufferAttribute;
+        const range = port.vertexRange();
+        for (let i = range.start; i < range.start + range.count; i++) {
+          expect(mask.getX(i)).toBe(0);
+        }
+        for (let i = 0; i < depth.count; i++) {
+          if (depth.getX(i) > 0) expect(mask.getX(i)).toBe(0);
+        }
+      } finally {
+        port.dispose();
+        region.dispose();
+      }
     });
   });
 

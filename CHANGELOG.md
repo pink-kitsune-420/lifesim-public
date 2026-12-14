@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- **Soft Anime Cel outline mask for body ports**: Excluded interior cavity group `1` from `torso_skin_outline`, zeroed `aOutlineMask` across all port/canal vertices and surrounding opening rims, and discarded masked fragments (`vOutlineMask < 0.02`) in `createSkinnedOutlineMaterial` to eliminate dark BackSide ink flecks on welded openings.
+
 ## [0.10.0-alpha.5] - 2026-12-14
 
 ### Adults-Only Enforcement, Modular Add-On Separation & Mobile 3D Studio
