@@ -63,9 +63,37 @@
   });
   type SectionGroup = { title: string; primary: AnatomyModField[]; advanced: AnatomyModField[]; total: number };
 
-  function groupFields(fields: AnatomyModField[]): SectionGroup[] {
+  type PresetItem = NonNullable<AnatomyModExtension['studioPresets']>[number];
+  type PresetGroup = { group: string; items: PresetItem[] };
+
+  function groupPresets(presets: PresetItem[]): PresetGroup[] {
+    const map = new Map<string, PresetItem[]>();
+    for (const p of presets) {
+      const g = p.group?.trim() || 'Presets';
+      let list = map.get(g);
+      if (!list) {
+        list = [];
+        map.set(g, list);
+      }
+      list.push(p);
+    }
+    return [...map.entries()].map(([group, items]) => ({ group, items }));
+  }
+
+  function isPresetActive(extId: string, preset: PresetItem): boolean {
+    const norm = readNormalized(extId, values);
+    const entries = Object.entries(preset.values);
+    return entries.length > 0 && entries.every(([k, v]) => norm[k] === v);
+  }
+
+  function quickFieldsOf(fields: AnatomyModField[]): AnatomyModField[] {
+    return fields.filter((f) => f.quick && !f.advanced).slice(0, 8);
+  }
+
+  function groupFields(fields: AnatomyModField[], excludeKeys?: Set<string>): SectionGroup[] {
     const groups = new Map<string, { primary: AnatomyModField[]; advanced: AnatomyModField[] }>();
     for (const fld of fields) {
+      if (excludeKeys?.has(fld.key)) continue;
       const title = fld.section?.trim() || 'Options';
       let bucket = groups.get(title);
       if (!bucket) {
@@ -94,31 +122,65 @@
       {#if !filtered.length}<p class="ext-desc" role="status">No matching controls. Try a different name or clear the filter.</p>{/if}
     {/if}
     {#each filtered as ext (ext.id)}
+      {@const quickList = !query ? quickFieldsOf(ext.fields) : []}
+      {@const quickKeys = new Set(quickList.map((f) => f.key))}
       <section class="ext-card" aria-label={ext.label}>
         <header class="ext-head">
           <h4>{ext.label}</h4>
           {#if ext.description}<p class="ext-desc">{ext.description}</p>{/if}
         </header>
         {#if !query && ext.studioPresets}
-          <div class="ext-presets">
-            {#each ext.studioPresets as preset}
-              <button
-                type="button"
-                class="ext-chip"
-                onclick={() =>
-                  studio.run((d) => {
-                    const entries = Object.entries(preset.values);
-                    const fullFields = extensions.find((e) => e.id === ext.id)?.fields ?? ext.fields;
-                    if (entries.some(([key]) => !fullFields.some((f) => f.key === key))) throw Error('Preset requires unavailable fields.');
-                    d.setMany(Object.fromEntries(entries.map(([key, v]) => [ext.id + ':' + key, v])), preset.label);
-                  })}
-              >
-                {preset.label}
-              </button>
+          {@const presetGroups = groupPresets(ext.studioPresets)}
+          <div class="ext-preset-groups">
+            {#each presetGroups as pg (pg.group)}
+              <div class="ext-preset-group">
+                {#if presetGroups.length > 1}<span class="ext-group-label">{pg.group}</span>{/if}
+                <div class="ext-presets">
+                  {#each pg.items as preset (preset.id ?? preset.label)}
+                    {@const activePreset = isPresetActive(ext.id, preset)}
+                    <button
+                      type="button"
+                      class="ext-chip"
+                      class:active={activePreset}
+                      aria-pressed={activePreset}
+                      onclick={() => {
+                        studio.run((d) => {
+                          const entries = Object.entries(preset.values);
+                          const fullFields = extensions.find((e) => e.id === ext.id)?.fields ?? ext.fields;
+                          if (entries.some(([key]) => !fullFields.some((f) => f.key === key))) throw Error('Preset requires unavailable fields.');
+                          d.setMany(Object.fromEntries(entries.map(([key, v]) => [ext.id + ':' + key, v])), preset.label);
+                        });
+                        // Auto-open sections touched by this preset so detailed sliders are immediately reachable.
+                        const fullFields = extensions.find((e) => e.id === ext.id)?.fields ?? ext.fields;
+                        const touched = new Set(Object.keys(preset.values));
+                        const nextOpen = { ...openSections };
+                        for (const f of fullFields) {
+                          if (touched.has(f.key) && f.section) nextOpen[f.section] = true;
+                        }
+                        openSections = nextOpen;
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  {/each}
+                </div>
+              </div>
             {/each}
           </div>
         {/if}
-        {#each groupFields(ext.fields) as grp, idx (grp.title)}
+        {#if quickList.length}
+          <div class="ext-quick-box" aria-label="Quick anatomy controls">
+            <span class="ext-group-label">Quick controls</span>
+            <div class="ext-grid">
+              {#each quickList as fld (fld.key)}
+                {@const fullKey = `${ext.id}:${fld.key}`}
+                {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
+                <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
+              {/each}
+            </div>
+          </div>
+        {/if}
+        {#each groupFields(ext.fields, quickKeys) as grp, idx (grp.title)}
           <details
             class="ext-section"
             open={isSectionOpen(grp.title, idx)}
@@ -236,10 +298,33 @@
     border-radius: 999px;
     padding: 0.05rem 0.45rem;
   }
+  .ext-preset-groups {
+    display: grid;
+    gap: 0.45rem;
+  }
+  .ext-preset-group {
+    display: grid;
+    gap: 0.25rem;
+  }
+  .ext-group-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+  }
   .ext-presets {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: 0.35rem;
+  }
+  .ext-quick-box {
+    display: grid;
+    gap: 0.45rem;
+    padding: 0.6rem;
+    border-radius: 0.55rem;
+    border: 1px solid color-mix(in srgb, var(--sodium, #ffba60) 35%, var(--line));
+    background: color-mix(in srgb, var(--raised) 70%, var(--sunken));
   }
   .ext-adv {
     margin-top: 0.35rem;
@@ -259,12 +344,12 @@
   }
   .ext-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(14.5rem, 100%), 1fr));
     gap: 0.6rem;
   }
   .ext-chip {
-    min-height: 2.35rem;
-    padding: 0.25rem 0.68rem;
+    min-height: 2.15rem;
+    padding: 0.22rem 0.62rem;
     border-radius: var(--r-pill, 999px);
     border: 1px solid var(--line);
     background: var(--raised);
@@ -273,5 +358,10 @@
     font-size: var(--t-xs);
     font-weight: 600;
     cursor: pointer;
+  }
+  .ext-chip.active {
+    border-color: var(--sodium, #ffba60);
+    background: color-mix(in srgb, var(--sodium, #ffba60) 18%, var(--raised));
+    color: var(--sodium, #ffba60);
   }
 </style>

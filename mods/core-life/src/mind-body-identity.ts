@@ -65,6 +65,8 @@ export interface AnatomyModField {
   unit?: 'cm' | 'pct' | 'deg' | 'mm';
   /** Optional predicate hiding this field when irrelevant for the current anatomy values. */
   visibleWhen?: (values: Record<string, string | number | boolean>) => boolean;
+  /** Marks primary high-frequency fields surfaced in the top Quick Controls strip when visible. */
+  quick?: boolean;
   /** Marks secondary fine-tuning / physics fields so UIs can tuck them under an expandable Advanced drawer. */
   advanced?: boolean;
   /** Editor-only metadata. Shared exports require explicit permission. */
@@ -99,7 +101,7 @@ export interface AnatomyModExtension {
   description?: string;
   adultOnly?: boolean;
   fields: AnatomyModField[];
-  studioPresets?: { label: string; values: Record<string, string | number | boolean> }[];
+  studioPresets?: { id?: string; group?: string; label: string; values: Record<string, string | number | boolean> }[];
   /** Optional body presets. Only declared fields of this extension can be written. */
   shapeSteps?: {
     key: string;

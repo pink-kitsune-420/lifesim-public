@@ -1681,53 +1681,57 @@
     data-rig-renderer={importedName ? '3d-vrm' : '3d-procedural'}
     data-rig-pass={passMode}
   >
-    {#if editor?.view.stage && !compact && allowSculpt && !reference && !importedBuffer && passMode === 'color' && cameraMode !== 'interior' && !cameraMode.startsWith('port-')}
-      {#key editor.registry}
-        <div class="direct-tools">
-          {#if !clothing}<StudioSculpt bind:this={tool} bind:active={sculpting} gesture={surfaceGesture} />{/if}
-          {#if !sculpting && (palette.dressState ?? 'clothed') === 'clothed'}
-            <StudioClothing
-              bind:this={wardrobe}
-              bind:active={clothing}
-              bind:fabricEnabled
-              motion={() => rig?.garments}
-              currentRig={() => rig}
-              style={palette.stowedJacket?.style ?? palette.topStyle}
-            />
-          {/if}
-        </div>
-      {/key}
-    {/if}
-    {#if reviewMode && !compact && !paired}
-      <div class="compare-bar" role="group" aria-label="Preview comparison">
-        {#if onPausePreview}
-          <button type="button" class="mini-pill" class:on={playback?.paused} onclick={onPausePreview}>
-            {playback?.paused ? 'Resume motion' : 'Pause motion'}
-          </button>
+    {#if (editor?.view.stage && !compact && allowSculpt && !reference && !importedBuffer && passMode === 'color' && cameraMode !== 'interior' && !cameraMode.startsWith('port-')) || (reviewMode && !compact && !paired)}
+      <div class="stage-toolbar">
+        {#if editor?.view.stage && !compact && allowSculpt && !reference && !importedBuffer && passMode === 'color' && cameraMode !== 'interior' && !cameraMode.startsWith('port-')}
+          {#key editor.registry}
+            <div class="direct-tools">
+              {#if !clothing}<StudioSculpt bind:this={tool} bind:active={sculpting} gesture={surfaceGesture} />{/if}
+              {#if !sculpting && (palette.dressState ?? 'clothed') === 'clothed'}
+                <StudioClothing
+                  bind:this={wardrobe}
+                  bind:active={clothing}
+                  bind:fabricEnabled
+                  motion={() => rig?.garments}
+                  currentRig={() => rig}
+                  style={palette.stowedJacket?.style ?? palette.topStyle}
+                />
+              {/if}
+            </div>
+          {/key}
         {/if}
-        {#if reference}
-          <button type="button" class="mini-pill" onclick={matchReference}>Match view</button>
-          <button type="button" class="mini-pill" onclick={clearReference}>Clear pin</button>
-        {:else}
-          <button
-            type="button"
-            class="mini-pill pin"
-            onclick={pinView}
-            disabled={capturing}
-            title="Freeze an image for a local before and after comparison"
-          >
-            <svg width="14" height="14" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true">
-              <rect x="2" y="3" width="16" height="14" rx="3" /><path d="M10 3v14M5 7h2M5 10h2M5 13h2" />
-            </svg>
-            {capturing ? 'Pinning…' : 'Pin view'}
-          </button>
-        {/if}
-        {#if reviewMode === 'lab' && !reference}<span class="compare-hint">Pin a frame to compare your edits.</span>{/if}
-        {#if reference}
-          <label class="split-control">Pinned<input aria-label="Comparison split" type="range" min="0" max="100" bind:value={split} />Live</label>
+        {#if reviewMode && !compact && !paired}
+          <div class="compare-bar" role="group" aria-label="Preview comparison">
+            {#if onPausePreview}
+              <button type="button" class="mini-pill" class:on={playback?.paused} onclick={onPausePreview}>
+                {playback?.paused ? 'Resume motion' : 'Pause motion'}
+              </button>
+            {/if}
+            {#if reference}
+              <button type="button" class="mini-pill" onclick={matchReference}>Match view</button>
+              <button type="button" class="mini-pill" onclick={clearReference}>Clear pin</button>
+            {:else}
+              <button
+                type="button"
+                class="mini-pill pin"
+                onclick={pinView}
+                disabled={capturing}
+                title="Freeze an image for a local before and after comparison"
+              >
+                <svg width="14" height="14" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true">
+                  <rect x="2" y="3" width="16" height="14" rx="3" /><path d="M10 3v14M5 7h2M5 10h2M5 13h2" />
+                </svg>
+                {capturing ? 'Pinning…' : 'Pin view'}
+              </button>
+            {/if}
+            {#if reviewMode === 'lab' && !reference}<span class="compare-hint">Pin a frame to compare your edits.</span>{/if}
+            {#if reference}
+              <label class="split-control">Pinned<input aria-label="Comparison split" type="range" min="0" max="100" bind:value={split} />Live</label>
+            {/if}
+          </div>
+          {#if compareMessage}<small role="status">{compareMessage}</small>{/if}
         {/if}
       </div>
-      {#if compareMessage}<small role="status">{compareMessage}</small>{/if}
     {/if}
     <!-- A custom 3D widget: focusable for its keyboard camera controls (arrows orbit, Shift+arrows pan, +/− zoom). -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -2116,14 +2120,24 @@
       order: 2;
     }
   }
+  .stage-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+  }
   .direct-tools {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
+    gap: 0.4rem;
     min-width: 0;
   }
-  .direct-tools :global(> :only-child) {
+  .rig3d-stage.sculpting .direct-tools {
+    flex: 1 1 100%;
+  }
+  .rig3d-stage.sculpting .direct-tools :global(> :only-child) {
     width: 100%;
   }
   .rig3d-viewport.sculpting {

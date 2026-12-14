@@ -129,6 +129,10 @@
     { id: 'debug', label: 'Debug', tabs: [['debug', 'Debug']] },
   ];
   let showDevTools = $state(false);
+  let stageSize = $state<'normal' | 'tall' | 'compact'>('normal');
+  function cycleStageSize() {
+    stageSize = stageSize === 'normal' ? 'tall' : stageSize === 'tall' ? 'compact' : 'normal';
+  }
   const activeGroup = $derived(workspaceGroups.find((g) => g.tabs.some(([id]) => id === activeTab)) ?? workspaceGroups[0]!);
   const workspaces: [LabTab, string, string?][] = workspaceGroups.flatMap((g) => g.tabs);
   let stage = $state<StudioStage3D>();
@@ -1631,7 +1635,13 @@
 
   <StudioWorkspace page={activeTab} editing={activeTab === 'character'} openEditor={() => selectTab('character')}>
     {#snippet viewport()}
-      <section class="preview" class:pairing={!!pair} aria-label="Animation preview">
+      <section
+        class="preview"
+        class:pairing={!!pair}
+        class:stage-tall={stageSize === 'tall'}
+        class:stage-compact={stageSize === 'compact'}
+        aria-label="Animation preview"
+      >
         <div class="preview-heading">
           {#if pair}<div><span class="eyebrow">Pair preview</span><strong>{pair.gap}</strong></div>{:else}
             <div>
@@ -1647,7 +1657,13 @@
                 <button type="button" class="pill-btn" onclick={checkMesh}>Check mesh</button>
               </div>
             {/if}
-          {/if}<span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
+          {/if}
+          <div class="preview-heading-actions">
+            <button type="button" class="pill-btn stage-size-btn" onclick={cycleStageSize} title="Toggle 3D preview height on mobile">
+              {stageSize === 'tall' ? 'Compact 3D' : stageSize === 'compact' ? 'Normal 3D' : 'Expand 3D'}
+            </button>
+            <span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
+          </div>
         </div>
         {#if !pair}<div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
             {#each cameraButtons as cam (cam.id)}
@@ -3941,13 +3957,36 @@
     }
     .tabs-bar {
       display: flex;
-      flex-wrap: wrap;
-      padding-bottom: 0.3rem;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: 0.28rem;
+      padding-bottom: 0.2rem;
+    }
+    .tabs-bar::-webkit-scrollbar {
+      display: none;
     }
     .tabs-bar button {
-      flex: 1 1 auto;
-      padding-inline: 0.52rem;
+      flex: 0 0 auto;
+      white-space: nowrap;
+      padding-inline: 0.62rem;
       font-size: 0.78rem;
+      min-height: 2.15rem;
+    }
+    .camera-strip {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: 0.25rem;
+    }
+    .camera-strip::-webkit-scrollbar {
+      display: none;
+    }
+    .camera-strip .pill-btn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      padding: 0.2rem 0.5rem;
+      font-size: 0.74rem;
     }
     .controls,
     .preview {
@@ -3955,9 +3994,30 @@
       gap: 0.28rem;
     }
     .preview :global(.rig3d-viewport) {
-      height: clamp(8.5rem, 21dvh, 14rem);
+      height: clamp(12.5rem, 38dvh, 22rem);
+    }
+    .preview.stage-tall :global(.rig3d-viewport) {
+      height: clamp(18rem, 62dvh, 34rem);
+    }
+    .preview.stage-compact :global(.rig3d-viewport) {
+      height: clamp(7.5rem, 19dvh, 11rem);
+    }
+    .stage-size-btn {
+      display: inline-flex;
+      padding: 0.16rem 0.45rem;
+      font-size: 0.72rem;
     }
     .speed-control > span {
+      display: none;
+    }
+  }
+  .preview-heading-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  @media (min-width: 961px) {
+    .stage-size-btn {
       display: none;
     }
   }
