@@ -73,26 +73,44 @@ afterEach(() => {
 });
 
 describe('rig2d-puppet & atlas baker (Phase 3B)', () => {
-  it('renders solo and two-actor scenes across all 5 art styles cleanly', () => {
+  it('renders solo, multi-angle, all 4 representation modes, vitals FX, and two-actor scenes across all 5 art styles', () => {
     const ctx = makeMockCtx();
     const styles = artStylePresets();
     expect(styles.length).toBeGreaterThanOrEqual(5);
+    expect(styles[0]!.label).toBe('Modern Anime');
 
     for (const style of styles) {
-      const solo = renderRig2DStage(ctx, {
-        width: 420,
-        height: 260,
-        style,
-        elapsedSeconds: 1.2,
-        primary: {
-          pose: BUILTIN_POSES['lift-rack'],
-          palette: SAMPLE_PALETTE,
-          animationState: { bodyLoop: 'dance' },
-          oralState: { mode: 'speaking' },
-        },
-      });
-      expect(solo.primaryFrame.bodyLoop).toBe('dance');
-      expect(solo.companionFrame).toBeNull();
+      for (const representationMode of ['anime', 'vn-portrait', 'chibi', 'hybrid-3d'] as const) {
+        const solo = renderRig2DStage(ctx, {
+          width: 420,
+          height: 260,
+          style,
+          representationMode,
+          posePreset: representationMode === 'anime' ? 'look-back' : 'contrapposto',
+          showVitalsFx: true,
+          elapsedSeconds: 1.2,
+          primary: {
+            pose: BUILTIN_POSES['lift-rack'],
+            palette: {
+              ...SAMPLE_PALETTE,
+              energyPct: 24,
+              exertionPct: 78,
+              sweat: true,
+              flushPct: 0.65,
+              bandage: true,
+              flowAura: true,
+              freckles: true,
+              glasses: true,
+              earrings: 'stud',
+            },
+            viewAngle: representationMode === 'anime' ? 'side' : 'three-quarter-back',
+            animationState: { bodyLoop: 'dance' },
+            oralState: { mode: 'speaking' },
+          },
+        });
+        expect(solo.primaryFrame.representationMode).toBe(representationMode);
+        expect(solo.companionFrame).toBeNull();
+      }
 
       const pair = renderRig2DStage(ctx, {
         width: 420,

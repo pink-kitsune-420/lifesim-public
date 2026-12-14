@@ -18,7 +18,15 @@
     type ArtStylePreset,
   } from '@lifesim/bundled';
   import { currentArtStyle } from '../lib/art-style.svelte';
-  import { renderRig2DStage, subscribeRig2DModHooks, type Rig2DViewAngle } from '../lib/rig2d';
+  import {
+    renderRig2DStage,
+    subscribeRig2DModHooks,
+    viewAngleToYawDeg,
+    yawDegToViewAngle,
+    type Rig2DPosePresetId,
+    type Rig2DRepresentationMode,
+    type Rig2DViewAngle,
+  } from '../lib/rig2d';
   import { rig3DAnimationHooksOf, subscribeRig3DModHooks } from '../lib/rig3d/mod-hooks';
   import type { FullAnimationInput, JointWorldMap, Rig3DCameraPreset, RigPlaybackOptions } from '../lib/rig3d/rig3d-types';
   import type { OralAnimationInput } from '../lib/rig3d/oral-anatomy';
@@ -124,15 +132,51 @@
   const hasCompanion = $derived(!!companionPose && !!companionPalette);
   const OX = $derived(hasCompanion ? 54 : (W - BOX) / 2);
   const effectiveAngle = $derived<RigViewAngle>(
-    (viewAngle === 'side' ? 'three-quarter' : viewAngle) ?? palette.viewAngle ?? (studioMode ? 'three-quarter' : 'front'),
+    (viewAngle === 'side' || viewAngle === 'three-quarter-back' ? 'three-quarter' : viewAngle) ??
+      palette.viewAngle ??
+      (studioMode ? 'three-quarter' : 'front'),
   );
   const isGloved = $derived(prop === 'heavy-bag');
 
   let puppetCanvasEl = $state<HTMLCanvasElement | null>(null);
   let puppetAngleOverride = $state<Rig2DViewAngle | null>(null);
+  let puppetDragYaw = $state<number | null>(null);
+  let puppetRepMode = $state<Rig2DRepresentationMode>('anime');
+  let puppetPosePreset = $state<Rig2DPosePresetId>('auto');
+  let puppetShowVitals = $state(true);
   let puppetShowSkeleton = $state(false);
-  let puppetTextured = $state(true);
   let modHookVersion = $state(0);
+
+  let dragActive = false;
+  let dragStartX = 0;
+  let dragStartYaw = 0;
+
+  function onPuppetPointerDown(e: PointerEvent) {
+    if (!studioMode || !usePuppet2D) return;
+    dragActive = true;
+    dragStartX = e.clientX;
+    dragStartYaw =
+      puppetDragYaw ?? (puppetAngleOverride ? viewAngleToYawDeg(puppetAngleOverride) : (yawDeg ?? viewAngleToYawDeg(viewAngle ?? 'three-quarter')));
+    (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+  }
+
+  function onPuppetPointerMove(e: PointerEvent) {
+    if (!dragActive) return;
+    const dx = e.clientX - dragStartX;
+    puppetDragYaw = ((((dragStartYaw + dx * 0.85) % 360) + 540) % 360) - 180;
+    puppetAngleOverride = null;
+  }
+
+  function onPuppetPointerUp(e: PointerEvent) {
+    if (!dragActive) return;
+    dragActive = false;
+    (e.currentTarget as HTMLElement)?.releasePointerCapture?.(e.pointerId);
+  }
+
+  function selectPuppetAngle(ang: Rig2DViewAngle) {
+    puppetAngleOverride = ang;
+    puppetDragYaw = null;
+  }
 
   let rafId = 0;
   let elapsedSec = 0;
@@ -169,7 +213,7 @@
           void modHookVersion;
           ctx.save();
           ctx.scale(dpr, dpr);
-          const effectivePuppetAngle = puppetAngleOverride ?? viewAngle ?? undefined;
+          const effectivePuppetAngle = puppetDragYaw !== null ? yawDegToViewAngle(puppetDragYaw) : (puppetAngleOverride ?? viewAngle ?? undefined);
           const effAge = actorAge ?? palette.age;
           const modAnimations = rig3DAnimationHooksOf({ actorAge: effAge });
           renderRig2DStage(ctx, {
@@ -177,10 +221,12 @@
             height: cssH,
             style,
             cameraMode,
+            representationMode: puppetRepMode,
+            posePreset: puppetPosePreset,
+            showVitalsFx: puppetShowVitals,
             elapsedSeconds: elapsedSec,
             accent,
             showSkeleton: showSkeleton || puppetShowSkeleton,
-            texturedMode: puppetTextured,
             modAnimations,
             pairActionId,
             pairPhase: (elapsedSec * 0.85) % 1,
@@ -191,7 +237,7 @@
               palette,
               actorAge: effAge,
               viewAngle: effectivePuppetAngle,
-              yawDeg: puppetAngleOverride ? undefined : yawDeg,
+              yawDeg: puppetDragYaw !== null ? puppetDragYaw : puppetAngleOverride ? undefined : yawDeg,
               animationState,
               oralState,
               expressionOverride,
@@ -441,7 +487,15 @@
     data-rig-earrings={mainActor.dataAttrs['data-rig-earrings']}
     data-rig-renderer="puppet-2d"
   >
-    <canvas bind:this={puppetCanvasEl} class="pr-puppet-canvas" aria-label="Animated 2D skeletal puppet stage"></canvas>
+    <canvas
+      bind:this={puppetCanvasEl}
+      class="pr-puppet-canvas"
+      aria-label="Animated 2D skeletal puppet stage"
+      onpointerdown={onPuppetPointerDown}
+      onpointermove={onPuppetPointerMove}
+      onpointerup={onPuppetPointerUp}
+      onpointercancel={onPuppetPointerUp}
+    ></canvas>
     {#if palette.customBodyLayers?.length}
       <div class="pr-layer-meta" aria-hidden="true">
         {#each palette.customBodyLayers as layer (layer.id)}
@@ -451,22 +505,49 @@
     {/if}
     {#if studioMode}
       <div class="pr-puppet-hud" role="toolbar" aria-label="2D puppet controls">
-        {#each ['front', 'three-quarter', 'side', 'back'] as ang (ang)}
-          <button
-            type="button"
-            class="pr-hud-btn"
-            class:on={(puppetAngleOverride ?? viewAngle ?? 'three-quarter') === ang}
-            onclick={() => (puppetAngleOverride = ang as Rig2DViewAngle)}
-          >
-            {ang === 'three-quarter' ? '3/4' : ang[0]!.toUpperCase() + ang.slice(1)}
+        <div class="pr-hud-row">
+          {#each [{ id: 'front', lbl: 'Front' }, { id: 'three-quarter', lbl: '3/4' }, { id: 'side', lbl: 'Side' }, { id: 'three-quarter-back', lbl: '3/4 Back' }, { id: 'back', lbl: 'Back' }] as ang (ang.id)}
+            <button
+              type="button"
+              class="pr-hud-btn"
+              class:on={(puppetDragYaw !== null ? yawDegToViewAngle(puppetDragYaw) : (puppetAngleOverride ?? viewAngle ?? 'three-quarter')) ===
+                ang.id}
+              onclick={() => selectPuppetAngle(ang.id as Rig2DViewAngle)}
+            >
+              {ang.lbl}
+            </button>
+          {/each}
+          <span class="pr-hud-sep" aria-hidden="true"></span>
+          {#each [{ id: 'anime', lbl: 'Anime Rig' }, { id: 'vn-portrait', lbl: 'VN Portrait' }, { id: 'chibi', lbl: 'Chibi' }, { id: 'hybrid-3d', lbl: '3D Hybrid' }] as rep (rep.id)}
+            <button
+              type="button"
+              class="pr-hud-btn"
+              class:on={puppetRepMode === rep.id}
+              onclick={() => (puppetRepMode = rep.id as Rig2DRepresentationMode)}
+            >
+              {rep.lbl}
+            </button>
+          {/each}
+        </div>
+        <div class="pr-hud-row">
+          {#each [{ id: 'auto', lbl: 'Pose: Auto' }, { id: 'contrapposto', lbl: 'Hip-Pop' }, { id: 'look-back', lbl: 'Look-Back' }, { id: 'lounge', lbl: 'Lounge' }] as pp (pp.id)}
+            <button
+              type="button"
+              class="pr-hud-btn"
+              class:on={puppetPosePreset === pp.id}
+              onclick={() => (puppetPosePreset = pp.id as Rig2DPosePresetId)}
+            >
+              {pp.lbl}
+            </button>
+          {/each}
+          <span class="pr-hud-sep" aria-hidden="true"></span>
+          <button type="button" class="pr-hud-btn" class:on={puppetShowVitals} onclick={() => (puppetShowVitals = !puppetShowVitals)}>
+            Vitals FX
           </button>
-        {/each}
-        <button type="button" class="pr-hud-btn" class:on={puppetTextured} onclick={() => (puppetTextured = !puppetTextured)}>
-          {puppetTextured ? 'Hybrid Tex' : 'Vector'}
-        </button>
-        <button type="button" class="pr-hud-btn" class:on={puppetShowSkeleton} onclick={() => (puppetShowSkeleton = !puppetShowSkeleton)}>
-          Bones
-        </button>
+          <button type="button" class="pr-hud-btn" class:on={puppetShowSkeleton} onclick={() => (puppetShowSkeleton = !puppetShowSkeleton)}>
+            Bones
+          </button>
+        </div>
       </div>
     {/if}
   </div>
@@ -846,20 +927,43 @@
   }
   .pr-puppet-hud {
     position: absolute;
-    left: 8px;
-    bottom: 8px;
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 4px;
     z-index: 2;
+    pointer-events: none;
+  }
+  .pr-hud-row {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 4px;
+    align-items: center;
+    pointer-events: auto;
+  }
+  .pr-hud-row::-webkit-scrollbar {
+    display: none;
+  }
+  .pr-hud-sep {
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.22);
+    flex: none;
+    margin: 0 2px;
   }
   .pr-hud-btn {
+    flex: none;
+    white-space: nowrap;
     padding: 3px 8px;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(14, 16, 24, 0.78);
+    background: rgba(14, 16, 24, 0.8);
     color: #e6dfd3;
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     font-weight: 600;
     cursor: pointer;
   }

@@ -6,6 +6,7 @@ import type { Rig3DAnimationHook } from '../src/lib/rig3d/mod-hooks';
 import {
   evaluateRig2DFrame,
   registerRig2DAttachmentHook,
+  resolveRig2DVitals,
   rig2DAttachmentHooksOf,
   unregisterRig2DAttachmentHook,
   viewAngleToYawDeg,
@@ -98,8 +99,8 @@ describe('rig2d-skeleton shared 3D->2D pose & animation driver (Phase 3A)', () =
     expect(Math.hypot(walkA.joints.lAnkle.x - walkB.joints.lAnkle.x, walkA.joints.lAnkle.y - walkB.joints.lAnkle.y)).toBeGreaterThan(1);
   });
 
-  it('supports front, three-quarter, side, and back views with proper depth-sorted drawOrder', () => {
-    const angles: Rig2DViewAngle[] = ['front', 'three-quarter', 'side', 'back'];
+  it('supports front, three-quarter, side, three-quarter-back, and back views with proper drawOrder', () => {
+    const angles: Rig2DViewAngle[] = ['front', 'three-quarter', 'side', 'three-quarter-back', 'back'];
     for (const viewAngle of angles) {
       const yaw = viewAngleToYawDeg(viewAngle);
       expect(yawDegToViewAngle(yaw)).toBe(viewAngle);
@@ -110,14 +111,67 @@ describe('rig2d-skeleton shared 3D->2D pose & animation driver (Phase 3A)', () =
         stageHeight: 260,
         viewAngle,
       });
-      expect(frame.isBackView).toBe(viewAngle === 'back');
+      expect(frame.isBackView).toBe(viewAngle === 'back' || viewAngle === 'three-quarter-back');
       expect(frame.isSideView).toBe(viewAngle === 'side');
-      if (viewAngle === 'back') {
+      if (viewAngle === 'back' || viewAngle === 'three-quarter-back') {
         expect(frame.drawOrder[frame.drawOrder.length - 1]).toBe('back-hair');
       } else {
         expect(frame.drawOrder[0]).toBe('back-hair');
       }
     }
+
+    const lookBack = evaluateRig2DFrame({
+      pose: BUILTIN_POSES['lift-rack'],
+      palette: SAMPLE_PALETTE,
+      stageWidth: 420,
+      stageHeight: 260,
+      viewAngle: 'three-quarter-back',
+      posePreset: 'look-back',
+    });
+    expect(lookBack.lookBackActive).toBe(true);
+  });
+
+  it('resolves live game health, vitals, and physique metrics into Rig2DVitalsState and Chibi proportions', () => {
+    const vitals = resolveRig2DVitals({
+      ...SAMPLE_PALETTE,
+      energyPct: 18,
+      exertionPct: 85,
+      sweat: true,
+      stressPct: 80,
+      hygienePct: 22,
+      hydrationPct: 90,
+      flushPct: 0.72,
+      arousalDilate: 0.85,
+      bodyFatPct: 15,
+      muscleTonePct: 82,
+      bandage: true,
+      flowAura: true,
+    });
+    expect(vitals.tiredness).toBeGreaterThan(0.5);
+    expect(vitals.sweatStrength).toBeGreaterThan(0.65);
+    expect(vitals.stressCue).toBeGreaterThan(0.5);
+    expect(vitals.unkempt).toBeGreaterThan(0.4);
+    expect(vitals.flushStrength).toBeGreaterThan(0.65);
+    expect(vitals.pupilDilation).toBeGreaterThan(0.75);
+    expect(vitals.absDef).toBeGreaterThan(0.5);
+    expect(vitals.bandage).toBe(true);
+    expect(vitals.flowAura).toBe(true);
+
+    const anime = evaluateRig2DFrame({
+      pose: BUILTIN_POSES['lift-rack'],
+      palette: SAMPLE_PALETTE,
+      stageWidth: 420,
+      stageHeight: 260,
+      representationMode: 'anime',
+    });
+    const chibi = evaluateRig2DFrame({
+      pose: BUILTIN_POSES['lift-rack'],
+      palette: SAMPLE_PALETTE,
+      stageWidth: 420,
+      stageHeight: 260,
+      representationMode: 'chibi',
+    });
+    expect(chibi.headRadiusPx).toBeGreaterThan(anime.headRadiusPx * 1.3);
   });
 
   it('projects live 3D JointWorldMap snapshots directly into 2D frames', () => {

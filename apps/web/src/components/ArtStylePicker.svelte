@@ -39,7 +39,10 @@
     { key: 'eyeScale', label: 'Eye size', min: 0.8, max: 1.5, step: 0.02 },
     { key: 'shading', label: 'Shading', min: 0, max: 1, step: 0.05 },
     { key: 'line', label: 'Line weight', min: 0, max: 2, step: 0.05 },
+    { key: 'rimLight', label: 'Rim light', min: 0, max: 1, step: 0.05 },
     { key: 'hairSheen', label: 'Hair sheen', min: 0, max: 1, step: 0.05 },
+    { key: 'blush', label: 'Blush warmth', min: 0, max: 1, step: 0.05 },
+    { key: 'texture', label: 'Paper grain', min: 0, max: 1, step: 0.05 },
     { key: 'warmth', label: 'Warmth', min: -0.3, max: 0.3, step: 0.02 },
     { key: 'saturation', label: 'Saturation', min: 0.7, max: 1.25, step: 0.01 },
   ];
@@ -53,9 +56,10 @@
     }
   }
 
-  function tweak(key: keyof ArtStyleRender, value: number | boolean) {
-    const cur: ArtStyleSetting = setting.id === 'custom' ? setting : { id: 'custom', custom: { base: 'semi-realistic-anime' } };
-    chooseArtStyle({ id: 'custom', custom: { ...cur.custom, render: { ...(cur.custom?.render ?? {}), [key]: value } } });
+  function tweak(key: keyof ArtStyleRender, value: number | boolean | string) {
+    const base = setting.id === 'custom' ? (setting.custom?.base ?? 'semi-realistic-anime') : (setting.id as Exclude<ArtStyleId, 'custom'>);
+    const cur: ArtStyleSetting = setting.id === 'custom' ? setting : { id: 'custom', custom: { base, render: { ...resolveArtStyle(base).render } } };
+    chooseArtStyle({ id: 'custom', custom: { ...cur.custom, base, render: { ...(cur.custom?.render ?? {}), [key]: value } } });
   }
 
   function rebase(base: string) {
@@ -67,15 +71,25 @@
 <div class="art-style" class:compact data-testid="art-style-picker">
   <img class="sample" src={preview} alt={`Sample portrait in the ${active.label} style`} width="64" height="64" />
   <div class="body">
-    <label class="row">
-      <span>Art style</span>
-      <select value={setting.id} onchange={(e) => pick(e.currentTarget.value)} data-testid="art-style-select">
-        {#each presets as p (p.id)}
-          <option value={p.id}>{p.label}</option>
-        {/each}
-        <option value="custom">Custom…</option>
-      </select>
-    </label>
+    <div class="row-head">
+      <label class="row">
+        <span>Art style</span>
+        <select value={setting.id} onchange={(e) => pick(e.currentTarget.value)} data-testid="art-style-select">
+          {#each presets as p (p.id)}
+            <option value={p.id}>{p.label}</option>
+          {/each}
+          <option value="custom">Custom…</option>
+        </select>
+      </label>
+      <button
+        type="button"
+        class="customize-btn"
+        class:on={setting.id === 'custom'}
+        onclick={() => (setting.id === 'custom' ? pick(setting.custom?.base ?? 'semi-realistic-anime') : pick('custom'))}
+      >
+        {setting.id === 'custom' ? 'Reset preset' : 'Customize'}
+      </button>
+    </div>
     {#if !compact}
       <p class="hint">
         {active.description}
@@ -103,13 +117,25 @@
               max={k.max}
               step={k.step}
               value={Number(active.render[k.key])}
-              onchange={(e) => tweak(k.key, Number(e.currentTarget.value))}
+              oninput={(e) => tweak(k.key, Number(e.currentTarget.value))}
             />
           </label>
         {/each}
+        <label class="knob">
+          <span>Nose style</span>
+          <select value={active.render.nose} onchange={(e) => tweak('nose', e.currentTarget.value)}>
+            <option value="dot">Anime dot</option>
+            <option value="shaded">Soft shaded</option>
+            <option value="bridge">Sculpted bridge</option>
+          </select>
+        </label>
         <label class="knob check">
           <input type="checkbox" checked={active.render.cel} onchange={(e) => tweak('cel', e.currentTarget.checked)} />
           <span>Hard cel shadows</span>
+        </label>
+        <label class="knob check">
+          <input type="checkbox" checked={active.render.catchlights === 2} onchange={(e) => tweak('catchlights', e.currentTarget.checked ? 2 : 1)} />
+          <span>Dual anime catchlights</span>
         </label>
       </div>
     {/if}
@@ -141,6 +167,30 @@
     gap: 0.4rem;
     min-width: 0;
     flex: 1;
+  }
+  .row-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+  }
+  .row-head .row {
+    flex: 1 1 160px;
+  }
+  .customize-btn {
+    padding: 0.25rem 0.6rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel-2, rgba(255, 255, 255, 0.06));
+    color: var(--ink);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .customize-btn.on {
+    border-color: var(--accent, #f5b942);
+    color: var(--accent, #f5b942);
   }
   .row {
     display: grid;

@@ -8,7 +8,39 @@ import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, Join
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
 
-export type Rig2DViewAngle = RigViewAngle | 'side';
+export type Rig2DViewAngle = RigViewAngle | 'side' | 'three-quarter-back';
+
+export type Rig2DRepresentationMode = 'anime' | 'vn-portrait' | 'chibi' | 'hybrid-3d';
+
+export type Rig2DPosePresetId = 'auto' | 'contrapposto' | 'look-back' | 'lounge' | 'kneel-poise';
+
+export interface Rig2DVitalsState {
+  bodyFatPct: number;
+  softness: number;
+  muscleTonePct: number;
+  definitionVisibility: number;
+  absDef: number;
+  deltScale: number;
+  pecDef: number;
+  gluteScale: number;
+  quadScale: number;
+  postureLift: number;
+  energyPct: number;
+  tiredness: number;
+  stressPct: number;
+  stressCue: number;
+  hygienePct: number;
+  unkempt: number;
+  hydrationPct: number;
+  lipGloss: number;
+  exertionPct: number;
+  sweatStrength: number;
+  flushStrength: number;
+  pupilDilation: number;
+  bandage: boolean;
+  flowAura: boolean;
+  ageMaturity: number;
+}
 
 export type Rig2DJointName =
   | 'hips'
@@ -129,6 +161,11 @@ export interface Rig2DActorFrame {
   scalePx: number;
   viewAngle: Rig2DViewAngle;
   viewYawRad: number;
+  representationMode: Rig2DRepresentationMode;
+  posePreset: Rig2DPosePresetId;
+  lookBackActive: boolean;
+  showVitalsFx: boolean;
+  elapsedSeconds: number;
   flipX: boolean;
   isBackView: boolean;
   isSideView: boolean;
@@ -143,6 +180,7 @@ export interface Rig2DActorFrame {
   bones: Record<string, Rig2DBoneSegment>;
   anchors: Rig2DAnchors;
   face: Rig2DFaceState;
+  vitals: Rig2DVitalsState;
   dynamics: Rig2DDynamicsState;
   drawOrder: Rig2DDrawPartId[];
 }
@@ -162,6 +200,9 @@ export interface Rig2DDriverInput {
   viewAngle?: Rig2DViewAngle;
   /** Continuous camera yaw in degrees (0 = front, +90 = right profile, 180 = back). */
   yawDeg?: number;
+  representationMode?: Rig2DRepresentationMode;
+  posePreset?: Rig2DPosePresetId;
+  showVitalsFx?: boolean;
   flipX?: boolean;
   elapsedSeconds?: number;
   animationState?: Partial<FullAnimationInput>;
@@ -188,7 +229,9 @@ export function viewAngleToYawDeg(viewAngle: Rig2DViewAngle | undefined, flipX =
   const sign = flipX ? -1 : 1;
   switch (viewAngle) {
     case 'side':
-      return 82 * sign;
+      return 84 * sign;
+    case 'three-quarter-back':
+      return 142 * sign;
     case 'back':
       return 180;
     case 'three-quarter':
@@ -201,10 +244,70 @@ export function viewAngleToYawDeg(viewAngle: Rig2DViewAngle | undefined, flipX =
 
 export function yawDegToViewAngle(yawDeg: number): Rig2DViewAngle {
   const norm = Math.abs((((yawDeg % 360) + 540) % 360) - 180);
-  if (norm >= 135) return 'back';
+  if (norm >= 162) return 'back';
+  if (norm >= 118) return 'three-quarter-back';
   if (norm >= 58) return 'side';
   if (norm >= 14) return 'three-quarter';
   return 'front';
+}
+
+export function resolveRig2DVitals(palette: RigPalette, animationState?: Partial<FullAnimationInput>): Rig2DVitalsState {
+  const phys = palette.physique;
+  const bodyFatPct = clamp(finiteOr(phys?.bodyFatPct ?? palette.bodyFatPct, 21), 8, 45);
+  const softness = clamp(phys?.softness ?? (bodyFatPct - 14) / 22, 0, 1);
+  const muscleTonePct = clamp(finiteOr(palette.muscleTonePct, 32), 0, 100);
+  const definitionVisibility = clamp(phys?.definitionVisibility ?? (1 - softness * 0.85) * (muscleTonePct / 100), 0, 1);
+
+  const energyPct = clamp(finiteOr(palette.energyPct, 75), 0, 100);
+  const tiredness = clamp((42 - energyPct) / 42, 0, 1);
+  const stressPct = clamp(finiteOr(palette.stressPct, 15), 0, 100);
+  const stressCue = clamp((stressPct - 45) / 55, 0, 1);
+  const hygienePct = clamp(finiteOr(palette.hygienePct, 82), 0, 100);
+  const unkempt = clamp((45 - hygienePct) / 45, 0, 1);
+  const hydrationPct = clamp(finiteOr(palette.hydrationPct, 78), 0, 100);
+  const lipGloss = clamp((hydrationPct - 35) / 65, 0, 1);
+
+  const exertionPct = clamp(finiteOr(animationState?.breathing?.exertionPct ?? palette.exertionPct, 15), 0, 100);
+  const sweatStrength = clamp(Math.max(palette.sweat ? 0.68 : 0, (exertionPct - 42) / 58, phys?.pumpFlush ? phys.pumpFlush * 0.55 : 0), 0, 1);
+  const arousalRaw = Number((palette.customAnatomy as Record<string, unknown> | undefined)?.arousalLevel ?? 0);
+  const arousalNorm = Number.isFinite(arousalRaw) ? clamp(arousalRaw / 100, 0, 1) : 0;
+  const flushOverride = animationState?.physiology?.flushOverride;
+  const flushStrength = clamp(
+    typeof flushOverride === 'number' && flushOverride >= 0
+      ? flushOverride / 100
+      : Math.max(finiteOr(palette.flushPct, 0.1), arousalNorm * 0.78, (exertionPct / 100) * 0.52, phys?.pumpFlush ?? 0),
+    0,
+    1,
+  );
+  const pupilDilation = clamp(Math.max(finiteOr(palette.arousalDilate, 0.2), arousalNorm * 0.88), 0, 1);
+
+  return {
+    bodyFatPct,
+    softness,
+    muscleTonePct,
+    definitionVisibility,
+    absDef: clamp(phys?.regions.absDef ?? (muscleTonePct / 100) * (1 - softness * 0.6), 0, 1),
+    deltScale: clamp(phys?.regions.delts ?? muscleTonePct / 120, 0, 1),
+    pecDef: clamp(phys?.regions.pecDef ?? muscleTonePct / 120, 0, 1),
+    gluteScale: clamp(phys?.regions.glutes ?? 0.35 + softness * 0.25, 0, 1),
+    quadScale: clamp(phys?.regions.quads ?? muscleTonePct / 110, 0, 1),
+    postureLift: clamp(phys?.postureLift ?? 0.5, 0, 1),
+    energyPct,
+    tiredness,
+    stressPct,
+    stressCue,
+    hygienePct,
+    unkempt,
+    hydrationPct,
+    lipGloss,
+    exertionPct,
+    sweatStrength,
+    flushStrength,
+    pupilDilation,
+    bandage: !!palette.bandage,
+    flowAura: !!palette.flowAura,
+    ageMaturity: clamp(phys?.ageMaturity ?? Math.max(0, ((palette.age ?? 24) - 38) / 30), 0, 1),
+  };
 }
 
 function resolveBodyScale(palette: RigPalette): {
@@ -818,6 +921,9 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     palette,
     stageWidth,
     stageHeight,
+    representationMode = 'anime',
+    posePreset = 'auto',
+    showVitalsFx = true,
     flipX = false,
     elapsedSeconds = 0,
     animationState,
@@ -828,9 +934,11 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   } = input;
 
   const scales = resolveBodyScale(palette);
+  const vitals = resolveRig2DVitals(palette, animationState);
+  const isChibi = representationMode === 'chibi';
   const centerX = input.centerX ?? stageWidth * 0.5;
   const groundY = input.groundY ?? stageHeight * 0.91;
-  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor;
+  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi ? 0.78 : 1);
 
   const yawDeg = input.yawDeg !== undefined ? input.yawDeg : viewAngleToYawDeg(input.viewAngle ?? palette.viewAngle, flipX);
   const viewAngle = input.viewAngle ?? yawDegToViewAngle(yawDeg);
@@ -838,7 +946,8 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const cosYaw = Math.cos(yawRad);
   const sinYaw = Math.sin(yawRad);
   const isBackView = cosYaw < -0.22;
-  const isSideView = Math.abs(cosYaw) < 0.48;
+  const isSideView = Math.abs(cosYaw) < 0.44;
+  const lookBackActive = posePreset === 'look-back' && (isBackView || Math.abs(cosYaw) < 0.45);
   const facingSign: 1 | -1 = flipX ? -1 : sinYaw >= -0.05 ? 1 : -1;
 
   // Breathing & exertion
@@ -857,6 +966,37 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     activeModHook?.oralAction && !oralState?.action ? { ...oralState, action: activeModHook.oralAction } : oralState;
 
   const offsets = evaluateBodyLoopOffsets(bodyLoop, elapsedSeconds, breathWave, exertion, animationState?.bodyParts, activeModHook);
+  // Subtle posture modulation from live energy/fatigue & pose presets (contrapposto, look-back, lounge, kneel-poise)
+  if (vitals.tiredness > 0.25 && bodyLoop === 'idle') {
+    offsets.torsoPitch += vitals.tiredness * 0.1;
+    offsets.headPitch += vitals.tiredness * 0.08;
+  }
+  if (posePreset === 'contrapposto') {
+    offsets.hipsDx += 0.036;
+    offsets.torsoRoll -= 0.09;
+    offsets.lHipSpread += 0.12;
+    offsets.lKneeBend += 0.18;
+    offsets.rArmSpread += 0.28;
+    offsets.rElbowBend += 0.85;
+  } else if (posePreset === 'look-back') {
+    offsets.torsoYaw += 0.24;
+    offsets.headYaw += 0.58;
+    offsets.hipsDx += 0.025;
+  } else if (posePreset === 'lounge') {
+    offsets.hipsDy -= 0.22;
+    offsets.torsoPitch = -0.45;
+    offsets.lHipPitch = 0.65;
+    offsets.rHipPitch = 0.48;
+    offsets.lKneeBend = 0.85;
+    offsets.rKneeBend = 0.62;
+  } else if (posePreset === 'kneel-poise') {
+    offsets.hipsDy -= 0.24;
+    offsets.lKneeBend = 2.02;
+    offsets.rKneeBend = 2.02;
+    offsets.lHipSpread = 0.28;
+    offsets.rHipSpread = 0.28;
+    offsets.torsoRoll += 0.04;
+  }
   const face = evaluateFaceState(palette, expressionOverride, animationState, effectiveOral, elapsedSeconds, exertion);
 
   // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
@@ -1071,7 +1211,8 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   }
 
   const unit = figureHeightPx / 168; // ~1 px per cm at standard height
-  const headRadiusPx = clamp(11.4 * unit * scales.headFactor, 7, 48);
+  // Modern Anime uses ~6.8 heads tall; Chibi scales head up to ~3.2 heads tall for playful stylized charm!
+  const headRadiusPx = clamp((isChibi ? 21.5 : 11.8) * unit * scales.headFactor, 7, 68);
   const shoulderWidthPx = Math.max(
     14 * unit * scales.shoulderFactor,
     Math.hypot(joints.lShoulder.x - joints.rShoulder.x, joints.lShoulder.y - joints.rShoulder.y),
@@ -1155,6 +1296,11 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     scalePx: figureHeightPx,
     viewAngle,
     viewYawRad: yawRad,
+    representationMode,
+    posePreset,
+    lookBackActive,
+    showVitalsFx,
+    elapsedSeconds,
     flipX,
     isBackView,
     isSideView,
@@ -1169,6 +1315,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     bones,
     anchors,
     face,
+    vitals,
     dynamics: {
       breathWave,
       chestBounceY,
