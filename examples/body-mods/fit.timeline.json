@@ -1,0 +1,25 @@
+{
+  "format": "lifesim.timeline",
+  "version": 3,
+  "playback": {
+    "seconds": 2,
+    "loop": false,
+    "tracks": {}
+  },
+  "points": [
+    {
+      "label": "Fitted",
+      "fields": {
+        "lifesim.look.garmentEasePct": -65,
+        "lifesim.look.garmentDrapePct": 20
+      }
+    },
+    {
+      "label": "Relaxed",
+      "fields": {
+        "lifesim.look.garmentEasePct": 75,
+        "lifesim.look.garmentDrapePct": -40
+      }
+    }
+  ]
+}

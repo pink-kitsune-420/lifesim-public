@@ -1,0 +1,9 @@
+{
+  "format": "lifesim.studio",
+  "version": 1,
+  "requires": ["lifesim"],
+  "values": {
+    "lifesim.look.topStyle": "dress",
+    "lifesim.look.topLayer": "worn"
+  }
+}

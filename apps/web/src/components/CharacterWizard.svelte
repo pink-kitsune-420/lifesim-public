@@ -1,7 +1,7 @@
 <script lang="ts">
+  import StudioWorkspace from './StudioWorkspace.svelte';
   import { onDestroy, untrack } from 'svelte';
   import {
-    exportCharacterCard,
     parseCharacterCard,
     type CharacterPresetDef,
     type Content,
@@ -15,7 +15,6 @@
   import {
     type MakeupConfig,
     BODY_FRAME_OPTIONS,
-    BODY_PRESET_VALUES,
     chronicConditionsRegistry,
     type ChronicConditionDef,
     CHARACTER_BODY_OPTIONS,
@@ -34,7 +33,6 @@
     characterPortraitSvg,
     stableSeed,
     characterPromptFromVisualSpec,
-    defaultIdentityAnatomyForPronouns,
     describeConditionEffects,
     draftCharacterOffline,
     draftCharacterWithAI,
@@ -64,9 +62,21 @@
   import { session } from '../lib/session.svelte';
   import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
+  import { appearancePreset } from '../lib/studio/appearance';
+  import { downloadJson } from '../lib/studio/download';
+  import { displayFor, initialProfile, wizardCard } from '../lib/studio/wizard-profile';
+  import { createStudio } from '../lib/studio/session.svelte';
+  import { timed } from '../lib/studio/profile';
+  import { onOuterwearChange, onAnatomyChange } from '@lifesim/bundled';
+  import StudioControl from './StudioControl.svelte';
+  import StudioHistory from './StudioHistory.svelte';
+  import BodyShapeControls from './BodyShapeControls.svelte';
+  import { independentLook, frameFor, preserveDefaults } from '../lib/body-shape';
+
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
   import type { OralAnimationInput } from '../lib/rig3d';
+  import NailFinishControls from './NailFinishControls.svelte';
   import HeadFaceControls from './HeadFaceControls.svelte';
   import ArtStylePicker from './ArtStylePicker.svelte';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -122,6 +132,10 @@
   let previewPose = $state<StudioPoseId>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
+  const topChoices = $derived.by(() => {
+    void addonTick;
+    return CHARACTER_BODY_OPTIONS.topStyle;
+  });
   let pendingAddonId = $state<string | null>(null);
   const offEdition = onEditionChange(() => addonTick++);
   onDestroy(() => offEdition());
@@ -131,11 +145,11 @@
   });
   const activeAddon = $derived.by(() => {
     addonTick;
-    return activeEditionAddon(Number(age) || 18);
+    return activeEditionAddon(Number(age) || 0);
   });
   const allowAdultHooks = $derived.by(() => {
     addonTick;
-    return isAdultHooksAllowed(Number(age) || 18);
+    return isAdultHooksAllowed(Number(age) || 0);
   });
   const extraWearModes = $derived(activeAddon?.extraWearModes ?? []);
 
@@ -185,7 +199,12 @@
       name: seed.initial.name,
       pronouns: seed.initial.pronouns,
       traits: seed.initial.traits,
-      flags: { appearance: seed.initial.appearance, appearanceNote: seed.initial.appearanceNote, visualLook: seed.initial.visualLook },
+      flags: {
+        identityAnatomy: seed.initial.identityAnatomy,
+        appearance: seed.initial.appearance,
+        appearanceNote: seed.initial.appearanceNote,
+        visualLook: seed.initial.visualLook,
+      },
     }),
   );
   let worn = $state<Record<string, string>>({ ...(seed.initial.worn ?? {}) });
@@ -197,24 +216,35 @@
   const livePortraitUrl = $derived(portrait || characterPortraitSvg(visualLook, name.trim() || 'player', name, currentArtStyle()));
 
   // Decoupled Gender Identity, Customizable Anatomy & Starting Health/Neurodivergence
-  const initId = defaultIdentityAnatomyForPronouns(seed.initial.pronouns || 'they');
+  const initId = initialProfile(seed.initial);
   let genderIdentity = $state<GenderIdentityId>(initId.genderIdentity);
-  let customGenderLabel = $state('');
+  let customGenderLabel = $state(initId.customGenderLabel);
   let pronounDisplay = $state(initId.pronounDisplay);
+  let explicitDisplay = $state(initId.explicitDisplay);
+  function changePronouns(next: Pronouns) {
+    if (!explicitDisplay || !pronounDisplay.trim()) {
+      pronounDisplay = displayFor(next);
+      explicitDisplay = false;
+    }
+    pronouns = next;
+  }
   let bodyFrame = $state<BodyFrameTrait>(initId.bodyFrame);
   let chestTrait = $state<ChestTrait>(initId.chestTrait);
   let reproductiveAnatomy = $state<ReproductiveAnatomyTrait>(initId.reproductiveAnatomy);
-  let menstruates = $state(false);
+  let menstruates = $state(initId.menstruates);
   let voicePitch = $state<VoicePitchTrait>(initId.voicePitch);
   let facialHair = $state<FacialHairTrait>(initId.facialHair);
-  let startingCycleMode = $state<CycleMode>('off');
-  let startingDiabetesMode = $state<DiabetesMode>('none');
+  let startingCycleMode = $state<CycleMode>(initId.startingCycleMode);
+  let startingDiabetesMode = $state<DiabetesMode>(initId.startingDiabetesMode);
   let startingConditions = $state<string[]>([...(seed.initial.startingConditions ?? [])]);
-  let customAnatomy = $state<Record<string, string | boolean | number>>({});
+  let customAnatomy = $state<Record<string, string | boolean | number>>(initId.customAnatomy);
   let showFineProportions = $state(session.detailView === 'detailed');
   const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
 
-  const anatomyMods = $derived(anatomyExtensionsOf({ includeAdult: allowAdultHooks }));
+  const anatomyMods = $derived.by(() => {
+    addonTick;
+    return anatomyExtensionsOf({ includeAdult: allowAdultHooks });
+  });
   const conditions = $derived(
     session.game ? chronicConditionsRegistry(session.game) : (content.customRegistry<ChronicConditionDef>('chronic-conditions')?.all() ?? []),
   );
@@ -228,18 +258,25 @@
     });
   });
 
+  function changeProfile(style: string) {
+    customAnatomy = preserveDefaults(anatomyMods, customAnatomy, liveRigPalette);
+    visualLook = { ...independentLook(visualLook, liveRigPalette), chestStyle: style, chestContourPct: undefined };
+  }
+
   const liveRigPalette = $derived.by(() => {
     const extra = extraWearModes.find((m) => m.id === previewWear);
-    return rigPaletteFromVisualSpec(visualLook, {
-      bodyFrame,
-      chestTrait,
-      facialHair,
-      age: Number(age) || 18,
-      customAnatomy,
-      context: previewWear === 'athletic' ? 'workout' : 'casual',
-      dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
-      displayName: name.trim() || 'Alex',
-    });
+    return timed('palette', () =>
+      rigPaletteFromVisualSpec(visualLook, {
+        bodyFrame,
+        chestTrait,
+        facialHair,
+        age: Number(age) || 0,
+        customAnatomy,
+        context: previewWear === 'athletic' ? 'workout' : 'casual',
+        dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
+        displayName: name.trim() || 'Alex',
+      }),
+    );
   });
 
   function goToStep(next: number) {
@@ -247,44 +284,9 @@
     if (next === 2) previewView = 'portrait';
   }
 
-  function setBodyPreset(presetId: string) {
-    const p = BODY_PRESET_VALUES[presetId];
-    if (!p) return;
-    visualLook = { ...visualLook, bodyPreset: presetId, ...p };
-    bodyFrame =
-      presetId === 'curvy' || presetId === 'petite' ? 'feminine' : presetId === 'broad' || presetId === 'athletic' ? 'masculine' : 'androgynous';
-  }
-
-  function setChestStyle(style: string) {
-    const clean = style === 'developed' || style === 'subtle' || style === 'bound' || style === 'post-top' ? style : 'flat';
-    visualLook = { ...visualLook, chestStyle: clean };
-    chestTrait =
-      clean === 'developed'
-        ? 'developed'
-        : clean === 'subtle'
-          ? 'subtle'
-          : clean === 'bound'
-            ? 'bound-compressed'
-            : clean === 'post-top'
-              ? 'post-top-surgery'
-              : 'flat';
-  }
-
   function syncChestFromIdentity(val: ChestTrait) {
     chestTrait = val;
-    visualLook = {
-      ...visualLook,
-      chestStyle:
-        val === 'developed'
-          ? 'developed'
-          : val === 'subtle'
-            ? 'subtle'
-            : val === 'bound-compressed'
-              ? 'bound'
-              : val === 'post-top-surgery'
-                ? 'post-top'
-                : 'flat',
-    };
+    changeProfile(val === 'post-top-surgery' ? 'post-top' : val === 'bound-compressed' ? 'bound' : val);
   }
 
   function syncFacialHair(val: string) {
@@ -376,7 +378,7 @@
 
   function applyDraft(p: PlayerSpec) {
     name = p.name || name;
-    pronouns = p.pronouns || pronouns;
+    if (p.pronouns) changePronouns(p.pronouns);
     age = p.age || age;
     bio = p.bio ?? '';
     voiceStyle = p.voiceStyle || 'auto';
@@ -465,12 +467,12 @@
     generatingPortrait = true;
     importError = '';
     try {
-      const prompt = `full-body character illustration of ${age}-year-old ${pronouns === 'she' ? 'woman' : pronouns === 'he' ? 'man' : 'person'}, ${characterPromptFromVisualSpec(visualLook)}${appearanceNote.trim() ? `, ${appearanceNote.trim()}` : ''}, natural warm lighting, ${currentArtStyle().ai.positive}`;
+      const prompt = `full-body character illustration of ${characterPromptFromVisualSpec(visualLook, { age })}${appearanceNote.trim() ? `, ${appearanceNote.trim()}` : ''}, natural warm lighting, ${currentArtStyle().ai.positive}`;
       portrait = await src.draw(
         {
           key: 'wizard:portrait',
           prompt,
-          negative: activeRelaxedPromptPolicy(Number(age) || 18)
+          negative: activeRelaxedPromptPolicy(Number(age) || 0)
             ? 'text, watermark, blurry, deformed'
             : 'text, watermark, blurry, deformed, nudity, nsfw',
           width: 512,
@@ -508,7 +510,7 @@
       traits: traits.filter((t) => traitDefs.some((d) => d.id === t)),
       ...(looks.length ? { appearance: look } : {}),
       ...(appearanceNote.trim() ? { appearanceNote: appearanceNote.trim() } : {}),
-      visualLook: { ...visualLook },
+      visualLook: { ...independentLook(visualLook, liveRigPalette) },
       ...(voiceStyle && voiceStyle !== 'auto' ? { voiceStyle } : {}),
       ...(voiceNote.trim() ? { voiceNote: voiceNote.trim().slice(0, 160) } : {}),
       ...(bio.trim() ? { bio: bio.trim() } : {}),
@@ -520,7 +522,7 @@
       identityAnatomy: {
         genderIdentity,
         ...(genderIdentity === 'custom' && customGenderLabel.trim() ? { customGenderLabel: customGenderLabel.trim() } : {}),
-        pronounDisplay: pronounDisplay.trim() || (pronouns === 'she' ? 'she/her' : pronouns === 'he' ? 'he/him' : 'they/them'),
+        pronounDisplay: pronounDisplay.trim() || displayFor(pronouns),
         bodyFrame,
         chestTrait,
         reproductiveAnatomy,
@@ -535,15 +537,15 @@
     };
   }
 
-  function exportCard() {
-    const card = exportCharacterCard(buildPlayerSpec(), { setting, scenario: selectedScenario?.id });
-    const blob = new Blob([JSON.stringify(card, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(name.trim() || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.character.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  function cardJson(writing: boolean, includePortrait: boolean) {
+    const file = wizardCard(buildPlayerSpec(), { setting, scenario: selectedScenario?.id }, writing, includePortrait);
+    return JSON.stringify(file, null, 2);
+  }
+
+  function exportLook() {
+    const file = appearancePreset(studio);
+    downloadJson('studio-appearance.json', JSON.stringify(file, null, 2));
+    draftNotice = 'Saved an appearance preset with ' + Object.keys(file.values).length + ' properties.';
   }
 
   async function importCardFile(file: File) {
@@ -589,9 +591,25 @@
 
   function finish() {
     if (!selectedScenario || !name.trim()) return;
+    studio.track.finish();
     const opts = Object.fromEntries(Object.entries(optionValues).filter(([id]) => worldOptions.some((o) => o.id === id)));
     onStart(selectedScenario.id, buildPlayerSpec(), opts);
   }
+
+  const studio = createStudio(
+    () => ({ look: visualLook, fields: customAnatomy, traits: { bodyFrame, chestTrait, facialHair } }),
+    () => liveRigPalette,
+    () => anatomyMods,
+    (next, ids) => {
+      if (ids.some((k) => k.startsWith('lifesim.look.'))) visualLook = next.look as typeof visualLook;
+      if (ids.some((k) => k.includes(':'))) customAnatomy = next.fields;
+      if (ids.includes('lifesim.trait.bodyFrame')) bodyFrame = next.traits.bodyFrame as typeof bodyFrame;
+      if (ids.includes('lifesim.trait.chestTrait')) chestTrait = next.traits.chestTrait as typeof chestTrait;
+      if (ids.includes('lifesim.trait.facialHair')) facialHair = next.traits.facialHair as typeof facialHair;
+    },
+  );
+  onDestroy(onOuterwearChange(() => addonTick++));
+  onDestroy(onAnatomyChange(() => addonTick++));
 </script>
 
 <div class="wizard-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
@@ -620,49 +638,50 @@
     </header>
 
     <!-- AI Assisted Draft Bar -->
-    <form class="ai-bar" onsubmit={runAIDraft}>
-      <label class="visually-hidden" for="wiz-ai-prompt">Describe your character</label>
-      <input
-        id="wiz-ai-prompt"
-        type="text"
-        bind:value={aiPrompt}
-        placeholder="Describe who you want to play (e.g. a broke night-owl street photographer moving from the coast)…"
-        maxlength="240"
-        autocomplete="off"
-      />
-      <button type="submit" class="ai-btn" disabled={drafting}>
-        {#if drafting}Drafting…{:else}{hasAI ? 'Draft with AI' : 'Draft from prompt'}{/if}
-      </button>
-    </form>
+    {#if step === 0}<form class="ai-bar" onsubmit={runAIDraft}>
+        <label class="visually-hidden" for="wiz-ai-prompt">Describe your character</label>
+        <input
+          id="wiz-ai-prompt"
+          type="text"
+          bind:value={aiPrompt}
+          placeholder="Describe who you want to play (e.g. a broke night-owl street photographer moving from the coast)…"
+          maxlength="240"
+          autocomplete="off"
+        />
+        <button type="submit" class="ai-btn" disabled={drafting}>
+          {#if drafting}Drafting…{:else}{hasAI ? 'Draft with AI' : 'Draft from prompt'}{/if}
+        </button>
+      </form>{/if}
     {#if draftNotice}<p class="notice" role="status">{draftNotice}</p>{/if}
     {#if importError}<p class="err" role="alert">{importError}</p>{/if}
 
     <!-- Split-Screen Studio Workspace -->
-    <div class="wiz-studio-shell">
-      <CharacterStudioStage
-        {name}
-        {liveRigPalette}
-        visualSpec={visualLook}
-        {previewView}
-        {oralState}
-        {makeupConfig}
-        {previewPose}
-        {previewWear}
-        {portrait}
-        {extraWearModes}
-        activeAddonLabel={activeAddon?.label ?? null}
-        bodySummary={`${visualLook.bodyPreset ?? 'average'} build · ${formatHeight(Number(visualLook.heightPct ?? 100), measureUnit)} · ${visualLook.topStyle ?? 'tee'} & ${visualLook.bottomStyle ?? 'jeans'}`}
-        onViewChange={(v) => (previewView = v)}
-        onPoseChange={(p) => (previewPose = p)}
-        onWearChange={(w) => (previewWear = w)}
-        onRandomizeLook={() => {
-          portrait = '';
-          previewView = 'full';
-          randomizeLook();
-        }}
-        onJumpToStyle={() => (step = 1)}
-      />
-
+    <StudioWorkspace page={String(step)} editing={step === 1} openEditor={() => goToStep(1)}>
+      {#snippet viewport()}
+        <CharacterStudioStage
+          {name}
+          {liveRigPalette}
+          visualSpec={visualLook}
+          {previewView}
+          {oralState}
+          {makeupConfig}
+          {previewPose}
+          {previewWear}
+          {portrait}
+          {extraWearModes}
+          activeAddonLabel={activeAddon?.label ?? null}
+          bodySummary={`${visualLook.bodyPreset ?? 'average'} build · ${formatHeight(Number(visualLook.heightPct ?? 100), measureUnit)} · ${visualLook.topStyle ?? 'tee'} & ${visualLook.bottomStyle ?? 'jeans'}`}
+          onViewChange={(v) => (previewView = v)}
+          onPoseChange={(p) => (previewPose = p)}
+          onWearChange={(w) => (previewWear = w)}
+          onRandomizeLook={() => {
+            portrait = '';
+            previewView = 'full';
+            randomizeLook();
+          }}
+          onJumpToStyle={() => (step = 1)}
+        />
+      {/snippet}
       <div class="studio-controls">
         <!-- Step Switcher -->
         <nav class="step-tabs" aria-label="Wizard steps">
@@ -679,7 +698,8 @@
           {/each}
         </nav>
 
-        <div class="wiz-body scroll">
+        {#if step === 2}<StudioHistory />{/if}
+        <div class="wiz-body scroll" data-studio-scroll>
           {#if step === 0}
             {#if presets.length}
               <section class="block">
@@ -704,7 +724,7 @@
                 </label>
                 <label>
                   <span>Pronouns</span>
-                  <select bind:value={pronouns}>
+                  <select value={pronouns} onchange={(e) => changePronouns(e.currentTarget.value as Pronouns)}>
                     <option value="she">she / her</option>
                     <option value="he">he / him</option>
                     <option value="they">they / them</option>
@@ -726,7 +746,14 @@
                 </label>
                 <label>
                   <span>Pronoun display</span>
-                  <input type="text" bind:value={pronounDisplay} maxlength="28" list="wiz-pronoun-presets" placeholder="e.g. she/they, xe/xem" />
+                  <input
+                    type="text"
+                    bind:value={pronounDisplay}
+                    oninput={(e) => (explicitDisplay = !!e.currentTarget.value.trim())}
+                    maxlength="28"
+                    list="wiz-pronoun-presets"
+                    placeholder="e.g. she/they, xe/xem"
+                  />
                   <datalist id="wiz-pronoun-presets">
                     {#each PRONOUN_DISPLAY_PRESETS as p (p)}
                       <option value={p}></option>
@@ -810,7 +837,8 @@
               </section>
             {/if}
           {:else if step === 1}
-            <section class="block body-studio" aria-label="Full-body sizing and anatomy">
+            <BodyShapeControls look={visualLook} palette={liveRigPalette} extensions={anatomyMods} values={customAnatomy} />
+            <section tabindex="-1" data-section="guided" class="block body-studio" aria-label="Full-body sizing and anatomy">
               <div class="block-head">
                 <h3>Body, Sizing &amp; Anatomy</h3>
                 <div class="unit-toggle" role="group" aria-label="Measurement units">
@@ -823,7 +851,13 @@
               <div class="row-identity">
                 <label>
                   <span>Body frame</span>
-                  <select bind:value={bodyFrame}>
+                  <select
+                    value={bodyFrame}
+                    onchange={(e) => {
+                      const frame = e.currentTarget.value as BodyFrameTrait;
+                      studio.choose('Change frame', { frameBlendPct: frameFor(frame) }, { bodyFrame: frame });
+                    }}
+                  >
                     {#each BODY_FRAME_OPTIONS as opt (opt.id)}
                       <option value={opt.id}>{opt.label}</option>
                     {/each}
@@ -856,23 +890,14 @@
               </div>
               <div class="preset-pills" role="group" aria-label="Body build presets">
                 {#each CHARACTER_BODY_OPTIONS.bodyPreset as p (p.id)}
-                  <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => setBodyPreset(p.id)}>
+                  <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => studio.bodyPreset(p.id)}>
                     {p.label}
                   </button>
                 {/each}
               </div>
               <div class="slider-grid">
                 {#each shownBodySliders as sl (sl.key)}
-                  <label class="slider-field">
-                    <span>{sl.label} <b>{formatSliderMeasure(visualLook, sl, measureUnit)}</b></span>
-                    <input
-                      type="range"
-                      min={sl.min}
-                      max={sl.max}
-                      value={Number(visualLook[sl.key] ?? 100)}
-                      oninput={(e) => (visualLook = { ...visualLook, [sl.key]: String(e.currentTarget.value) })}
-                    />
-                  </label>
+                  <StudioControl id={'lifesim.look.' + sl.key} label={sl.label} measurement={formatSliderMeasure(visualLook, sl, measureUnit)} />
                 {/each}
               </div>
               <div>
@@ -889,12 +914,18 @@
                 <span>Chest profile <small>(live preview on rig)</small></span>
                 <div class="chips">
                   {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
-                    <button type="button" class="chip" class:on={(visualLook.chestStyle ?? 'flat') === cs.id} onclick={() => setChestStyle(cs.id)}>
+                    <button
+                      type="button"
+                      class="chip"
+                      class:on={(visualLook.chestStyle ?? 'flat') === cs.id}
+                      onclick={() => studio.chestProfile(cs.id)}
+                    >
                       {cs.label}
                     </button>
                   {/each}
                 </div>
               </div>
+
               {#if registeredAddons.length}
                 {#each registeredAddons as entry (entry.addon.id)}
                   <div class="edition-box">
@@ -944,12 +975,7 @@
                 {/each}
               {/if}
               {#if anatomyMods.length}
-                <AnatomyExtensionsPanel
-                  extensions={anatomyMods}
-                  values={customAnatomy}
-                  unit={measureUnit}
-                  onChange={(next) => (customAnatomy = next)}
-                />
+                <AnatomyExtensionsPanel extensions={anatomyMods} values={customAnatomy} unit={measureUnit} />
               {/if}
             </section>
           {:else if step === 2}
@@ -957,6 +983,7 @@
               <div class="wiz-art-style">
                 <ArtStylePicker compact sample={visualLook} />
               </div>
+
               <HeadFaceControls
                 {oralState}
                 {makeupConfig}
@@ -1111,6 +1138,12 @@
                   </select>
                 </label>
               </div>
+              <NailFinishControls
+                look={visualLook}
+                change={(field, value) => {
+                  visualLook = { ...visualLook, [field]: value };
+                }}
+              />
             </section>
 
             <section class="block outfit-studio" aria-label="Everyday outfit and footwear">
@@ -1122,7 +1155,7 @@
                     value={visualLook.topStyle ?? 'tee'}
                     onchange={(e) => (visualLook = { ...visualLook, topStyle: e.currentTarget.value as CharacterVisualSpec['topStyle'] })}
                   >
-                    {#each CHARACTER_BODY_OPTIONS.topStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                    {#each topChoices as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
                   </select>
                 </label>
                 <label>
@@ -1533,13 +1566,15 @@
                 .map((s) => ({ id: s.id, label: s.label, value: effectiveSkill(s.id) }))}
               {worldOptions}
               {optionValues}
-              onExportCard={exportCard}
+              {cardJson}
+              hasPortrait={!!portrait}
+              onExportLook={exportLook}
               onOptionChange={(id, val) => (optionValues[id] = val)}
             />
           {/if}
         </div>
       </div>
-    </div>
+    </StudioWorkspace>
 
     <footer class="wiz-foot">
       <button type="button" class="ghost" disabled={step === 0} onclick={() => goToStep(Math.max(0, step - 1))}>Back</button>
@@ -1561,25 +1596,19 @@
     background: var(--scrim);
     display: grid;
     place-items: center;
-    padding: 1rem;
+    padding: 0.45rem;
     z-index: var(--z-wizard);
   }
   .wizard-modal {
-    width: min(72rem, 96vw);
-    max-height: 92dvh;
+    width: min(100rem, 98vw);
+    height: 96dvh;
+    max-height: calc(100dvh - 1rem);
     background: var(--asphalt);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
     box-shadow: var(--shadow-modal);
     display: flex;
     flex-direction: column;
-    overflow: hidden;
-  }
-  .wiz-studio-shell {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(18rem, 22.5rem) minmax(0, 1fr);
     overflow: hidden;
   }
   .studio-controls {
@@ -1853,24 +1882,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.65rem;
-  }
-  .slider-field {
-    padding: 0.48rem 0.65rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--sunken);
-  }
-  .slider-field > span {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .slider-field b {
-    color: var(--sodium);
-  }
-  .slider-field input[type='range'] {
-    width: 100%;
-    accent-color: var(--sodium);
   }
   .preset-pills {
     display: flex;
@@ -2198,11 +2209,6 @@
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   }
   @media (max-width: 820px) {
-    .wiz-studio-shell {
-      display: flex;
-      flex-direction: column;
-      overflow-y: auto;
-    }
     .studio-controls {
       flex: none;
       overflow: visible;
@@ -2238,9 +2244,6 @@
     }
   }
   @media (max-width: 820px) and (min-height: 660px) {
-    .wiz-studio-shell {
-      overflow: hidden;
-    }
     .studio-controls {
       flex: 1;
       min-height: 0;
@@ -2367,5 +2370,79 @@
     margin-top: 0.3rem;
     color: var(--ink-dim);
     font-size: 0.78rem;
+  }
+  .studio-controls {
+    background: var(--raised);
+    border-radius: var(--r-md);
+    min-height: 0;
+    overflow: hidden;
+  }
+  .wiz-body {
+    min-height: 0;
+    overflow: auto;
+    padding: 0.25rem 0.75rem 0.75rem;
+    gap: 0.62rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .step-tabs {
+    padding: 0.38rem;
+    scrollbar-width: thin;
+  }
+  @media (max-width: 960px) {
+    .wizard-backdrop {
+      padding: 0;
+    }
+    .wizard-modal {
+      max-height: 100dvh;
+      height: 100dvh;
+      width: 100vw;
+      border-radius: 0;
+    }
+    .wiz-head {
+      align-items: center;
+      padding: 0.42rem 0.6rem;
+      gap: 0.32rem;
+    }
+    .wiz-head h2 {
+      font-size: 1rem;
+    }
+    .wiz-head .sub {
+      display: none;
+    }
+    .ai-bar {
+      padding: 0.3rem 0.55rem;
+    }
+    .wiz-foot {
+      padding: 0.38rem 0.6rem;
+    }
+    .head-actions,
+    .head-actions button {
+      font-size: 0.76rem;
+      gap: 0.32rem;
+    }
+    .head-actions button {
+      min-height: 2rem;
+      padding: 0.25rem 0.38rem;
+    }
+    .studio-controls {
+      flex: 1;
+    }
+    .wiz-body {
+      flex: 1;
+      overflow: auto;
+      padding: 0.18rem 0.42rem 0.6rem;
+    }
+  }
+  @media (max-height: 720px) {
+    .wiz-head {
+      padding: 0.42rem 0.65rem;
+    }
+    .wiz-head .sub {
+      display: none;
+    }
+    .wiz-foot,
+    .ai-bar {
+      padding: 0.35rem 0.6rem;
+    }
   }
 </style>

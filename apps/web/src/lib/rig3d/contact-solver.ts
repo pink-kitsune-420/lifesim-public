@@ -24,6 +24,9 @@ export interface Rig3DPortContact {
   radiusMm?: number;
   /** Objects: the cross-section along the object. */
   profile?: Rig3DObjectProfile;
+  /** Resist sliding at the current tone, or hold the last solved depth until released. */
+  grip?: 'free' | 'friction' | 'locked';
+  grip01?: number;
   /** Objects: rotation of the section about the canal axis (deg). */
   rollDeg?: number;
   axisOffset?: { pitchDeg: number; yawDeg: number };
@@ -107,6 +110,9 @@ export interface Rig3DPortContactMetric {
   depthMm: number;
   /** True when an object can't go deeper because its section at the rim would exceed the port's max radius. */
   stopped?: boolean;
+  grip?: Rig3DPortContact['grip'];
+  offsetMm?: number;
+  blocked?: boolean;
   angle?: number;
   source?: string;
 }
@@ -143,6 +149,7 @@ export interface Rig3DPortSolverState {
   prevDepth: Map<string, number>;
   /** Cached insertion limits per object profile (max reachable tip depth before the rim's max radius). */
   stops: Map<string, number>;
+  profiles: Map<string, Rig3DObjectProfile>;
   metrics: Rig3DPortMetrics;
   /** Scratch buffers. */
   scratch: { lower: Float32Array; hull: Int32Array; tmp: Float32Array; theta: Float32Array; cos: Float32Array; sin: Float32Array };
@@ -195,6 +202,21 @@ function maxRadiusAt(spec: Rig3DPortSolverSpec, s: number): number {
   }
 }
 
+function sampleRestSection(spec: Rig3DPortSolverSpec, s: number, theta: Float32Array, base: Float32Array) {
+  let peak = 0;
+  for (let j = 0; j < theta.length; j++) {
+    const radius = portRestRadius(spec, s, theta[j]!);
+    base[j] = Number.isFinite(radius) ? radius : MIN_RADIUS_MM;
+    peak = Math.max(peak, base[j]!);
+  }
+  return Math.max(maxRadiusAt(spec, s), peak + 0.5);
+}
+
+/** Resample a changed section in place. Keep the current pose, contact constraints and recovery history. */
+export function refreshPortSections(spec: Rig3DPortSolverSpec, state: Rig3DPortSolverState) {
+  for (const ring of state.rings) ring.maxMm = sampleRestSection(spec, ring.s, state.scratch.theta, ring.base);
+}
+
 export function createPortSolverState(spec: Rig3DPortSolverSpec, rings: number, radial: number, id = 'port'): Rig3DPortSolverState {
   const R = Math.max(2, Math.floor(rings));
   const N = Math.max(8, Math.floor(radial));
@@ -211,8 +233,7 @@ export function createPortSolverState(spec: Rig3DPortSolverSpec, rings: number, 
   for (let k = 0; k < R; k++) {
     const s = k / (R - 1);
     const rest = new Float32Array(N);
-    for (let j = 0; j < N; j++) rest[j] = portRestRadius(spec, s, theta[j]!);
-    const maxMm = Math.max(maxRadiusAt(spec, s), Math.max(...rest) + 0.5);
+    const maxMm = sampleRestSection(spec, s, theta, rest);
     ringStates.push({
       s,
       depthMm: s * length,
@@ -237,6 +258,7 @@ export function createPortSolverState(spec: Rig3DPortSolverSpec, rings: number, 
     time: 0,
     prevDepth: new Map(),
     stops: new Map(),
+    profiles: new Map(),
     metrics: {
       id,
       apertureMm: { w, h },
@@ -309,6 +331,8 @@ function rayCircle(dx: number, dy: number, cx: number, cy: number, rr: number): 
  * or an oversize bulb stops it there. Scans in 0.5 mm steps; cached per profile and limit.
  */
 export function objectInsertionLimitMm(profile: Rig3DObjectProfile, rimMaxMm: number, cache?: Map<string, number>): number {
+  if (profile.dynamic) cache = undefined;
+  if (!Number.isFinite(profile.lengthMm) || profile.lengthMm <= 0 || profile.lengthMm > 1000) return 0;
   const key = `${profile.id}@${rimMaxMm.toFixed(2)}`;
   const hit = cache?.get(key);
   if (hit !== undefined) return hit;
@@ -317,8 +341,9 @@ export function objectInsertionLimitMm(profile: Rig3DObjectProfile, rimMaxMm: nu
     let sec;
     try {
       sec = profile.section(d);
+      if (!Number.isFinite(sec.a) || !Number.isFinite(sec.b) || sec.a < 0 || sec.b < 0) return Math.max(0, d - 0.5);
     } catch {
-      continue;
+      return Math.max(0, d - 0.5);
     }
     if (Math.max(sec.a, sec.b) > rimMaxMm * 1.02) {
       limit = Math.max(0, d - 0.5);
@@ -366,10 +391,57 @@ export function solvePortRings(
   state.time += step;
   // Objects stop where their section at the rim would exceed the rim's max radius (flanges, oversize bulbs).
   const rimMax = rings[0]!.maxMm;
-  const effDepth = (c: Rig3DPortContact) => {
-    const d = Math.min(c.depthMm, maxLen);
-    return c.kind === 'object' && c.profile ? Math.min(d, objectInsertionLimitMm(c.profile, rimMax, state.stops)) : d;
-  };
+  // Plan each object once. References can change even when a mod keeps its
+  // profile ID. Never carry a previous grip or insertion limit across shapes.
+  const plans = new Map<Rig3DPortContact, { depth: number; radius: number; offset: number; blocked: boolean }>();
+  let extent = 0;
+  let available = rimMax;
+  const multiple = contacts.length > 1 && contacts.filter((c) => c?.kind === 'object' && c.profile && Number.isFinite(c.depthMm)).length > 1;
+  for (const c of contacts) {
+    if (c?.kind !== 'object' || !c.profile || !Number.isFinite(c.depthMm)) continue;
+    const profile = c.profile;
+    if (state.profiles.get(c.id) !== profile) {
+      state.profiles.set(c.id, profile);
+      state.prevDepth.delete(c.id);
+      state.stops.clear();
+    }
+    const last = state.prevDepth.get(c.id);
+    let depth = c.depthMm;
+    if (last !== undefined) {
+      if (c.grip === 'locked') depth = last;
+      if (c.grip === 'friction') {
+        const drag = clamp(c.grip01 ?? 1, 0, 1) * clamp(tissue.friction, 0, 1) * (1 - wet01) * (0.35 + 0.65 * clench01);
+        if (drag > 0) depth = last + (depth - last) * (1 - Math.exp((-step * 6) / drag));
+      }
+    }
+    depth = Math.min(depth, maxLen, objectInsertionLimitMm(profile, rimMax, state.stops));
+    // Side-by-side lanes bound every sampled section. A later object that
+    // cannot fit stays outside, without pushing the first through the wall.
+    let radius = 0,
+      limit = available;
+    if (multiple && depth >= 0) {
+      for (const r of rings) if (r.s * baseLen <= depth) limit = Math.min(limit, r.maxMm);
+      try {
+        for (let k = 0; k <= Math.ceil(depth); k++) {
+          const z = Math.min(k, depth),
+            sec = profile.section(z),
+            off = profile.centerOffset?.(z);
+          radius = Math.max(radius, Math.max(sec.a, sec.b) + Math.hypot(off?.x ?? 0, off?.y ?? 0));
+        }
+      } catch {
+        radius = Infinity;
+      }
+    }
+    const blocked = !Number.isFinite(radius) || extent + radius > limit;
+    if (blocked) {
+      depth = -1;
+      radius = 0;
+    } else if (radius > 0) available = limit;
+    plans.set(c, { depth, radius, offset: extent * 2 + radius, blocked });
+    extent += radius;
+  }
+  for (const p of plans.values()) p.offset = p.radius > 0 ? p.offset - extent : 0;
+  const effDepth = (c: Rig3DPortContact) => plans.get(c)?.depth ?? Math.min(c.depthMm, maxLen);
   // Tip depths, tenting and stroke velocity.
   let maxTip = -Infinity;
   let fastestV = 0;
@@ -385,17 +457,20 @@ export function solvePortRings(
       const v = (d - prev) / step;
       if (Math.abs(v) > Math.abs(fastestV)) fastestV = v;
     }
-    state.prevDepth.set(c.id, d);
+    if (plans.get(c)?.blocked) state.prevDepth.delete(c.id);
+    else state.prevDepth.set(c.id, d);
     metricsContacts.push({
       id: c.id,
       kind: c.kind,
       depthMm: d,
       angle: c.angle,
       source: c.source,
+      ...(plans.has(c) ? { grip: c.grip ?? 'free', offsetMm: plans.get(c)!.offset, blocked: plans.get(c)!.blocked } : {}),
       stopped: d < Math.min(c.depthMm, maxLen) - 0.01 || undefined,
     });
   }
   for (const id of [...state.prevDepth.keys()]) if (!seen.has(id)) state.prevDepth.delete(id);
+  for (const id of state.profiles.keys()) if (!seen.has(id)) state.profiles.delete(id);
   const lengthMm = clamp(maxTip, baseLen, maxLen);
   state.lengthMm = lengthMm;
 
@@ -458,9 +533,15 @@ export function solvePortRings(
         } catch {
           /* keep the base roll */
         }
-        const off = c.profile.centerOffset?.(sMm);
-        const tilt = Math.min(1, d / Math.max(1, lengthMm));
-        let ox = (off?.x ?? 0) + Math.tan(((c.axisOffset?.yawDeg ?? 0) * Math.PI) / 180) * d * 0.25 * tilt;
+        let off;
+        try {
+          off = c.profile.centerOffset?.(sMm);
+        } catch {
+          continue;
+        }
+        if (off && (!Number.isFinite(off.x) || !Number.isFinite(off.y))) continue;
+        const tilt = multiple ? 0 : Math.min(1, d / Math.max(1, lengthMm));
+        let ox = (plans.get(c)?.offset ?? 0) + (off?.x ?? 0) + Math.tan(((c.axisOffset?.yawDeg ?? 0) * Math.PI) / 180) * d * 0.25 * tilt;
         let oy = (off?.y ?? 0) + Math.tan(((c.axisOffset?.pitchDeg ?? 0) * Math.PI) / 180) * d * 0.25 * tilt;
         const lim = Math.max(0, maxMm - Math.max(sec.a, sec.b));
         ox = clamp(ox, -lim, lim);

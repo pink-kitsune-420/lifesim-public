@@ -221,6 +221,39 @@ describe('Surface regions: local refinement (T-2518)', () => {
     });
   });
 
+  it('blends height towards the footprint direction, with bounded and optional hints', () => {
+    const bake = (heightFrameMix?: Rig3DSurfaceRegionSpec['heightFrameMix']) =>
+      withRegionHook(
+        adultPalette(),
+        [
+          {
+            id: 'test.direction',
+            anchor: 'pelvisAnterior',
+            radiusMm: { u: 45, v: 55, depth: 45 },
+            height: () => 3,
+            heightFrameMix,
+          },
+        ],
+        (_, rig) => (rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh).geometry.getAttribute('position').array.slice(),
+      );
+    const plain = bake();
+    const fixed = bake(() => 1);
+    const half = bake(() => 0.5);
+    let changed = 0;
+    for (let i = 0; i < plain.length; i++) {
+      if (plain[i] !== fixed[i]) changed++;
+      if (Math.abs(half[i]! - (plain[i]! + fixed[i]!) * 0.5) > 1e-6) throw new Error('nonlinear blend at ' + i);
+    }
+    expect(changed).toBeGreaterThan(30);
+    expect(bake(() => 9)).toEqual(fixed);
+    expect(bake(() => NaN)).toEqual(plain);
+    expect(
+      bake(() => {
+        throw new Error('unloaded');
+      }),
+    ).toEqual(plain);
+  });
+
   it('bakes signed height and region tint into the torso and keeps far skin untouched', () => {
     const spec: Rig3DSurfaceRegionSpec = {
       id: 'test.mound',
@@ -1271,6 +1304,15 @@ describe("relaxSurface: 'low-pass' removes only detail narrower than relaxScaleM
   const knob = (u: number, v: number) => 4 * Math.exp(-(u * u + v * v) / (2 * 2.5 * 2.5));
   const crease = (u: number, v: number) => -2 * Math.exp(-((v - 10) ** 2) / (2 * 1.5 * 1.5));
 
+  it('keeps a dense fit within 0.05 mm of the vertex solve', () => {
+    const g = grid((u, v) => mound(u, v) + knob(u, v) + crease(u, v));
+    const reference = lowPassHeights(g.us, g.vs, g.ws, g.area, 12);
+    const fast = lowPassHeights(g.us, g.vs, g.ws, g.area, 12, 3, 2, true);
+    const error = Math.max(...fast.map((h, i) => Math.abs(h - reference[i]!)));
+    expect(error).toBeGreaterThan(0);
+    expect(error).toBeLessThan(0.05);
+  });
+
   it('takes a 2–3 mm knob and the crease beside it down to a small fraction, keeping the broad mound under them', () => {
     const g = grid((u, v) => mound(u, v) + knob(u, v) + crease(u, v));
     const h = lowPassHeights(g.us, g.vs, g.ws, g.area);
@@ -1332,4 +1374,38 @@ describe("relaxSurface: 'low-pass' removes only detail narrower than relaxScaleM
     ] as const)
       expect(Math.abs(at(g, weighted, u, v) - truth(u, v))).toBeLessThan(0.05);
   });
+});
+
+it('lazy preview scalars match eagerly refined attributes after detail changes', () => {
+  const geo = new THREE.PlaneGeometry(0.08, 0.08, 4, 4);
+  const source = Float32Array.from({ length: geo.getAttribute('position').count }, (_, i) => Math.sin(i) * 0.01);
+  geo.setAttribute('reference', new THREE.BufferAttribute(source.slice(), 1));
+  const system = createTorsoSurfaceRegions({
+    geometry: geo,
+    resolveAnchor: () => null,
+    maxSubdivision: 3,
+    triangleBudget: 1e5,
+    totalTriangleBudget: 1e5,
+  });
+  try {
+    system.register({
+      id: 'test.preview',
+      anchor: new THREE.Vector3(),
+      normal: new THREE.Vector3(0, 0, 1),
+      radiusMm: { u: 32, v: 32, depth: 20 },
+      refine: 'uniform',
+      refineLevels: 2,
+    });
+    for (const level of [2, 0, 1] as const) {
+      system.setMaxSubdivision(level);
+      system.flush();
+      const field = system.refineScalar(source);
+      expect(field.length > source.length).toBe(level > 0);
+      expect(field).toEqual(geo.getAttribute('reference').array);
+    }
+    expect(() => system.refineScalar(new Float32Array(1))).toThrow();
+  } finally {
+    system.dispose();
+    geo.dispose();
+  }
 });

@@ -45,8 +45,10 @@
     onJumpToStyle: () => void;
   } = $props();
 
-  let mobileExpanded = $state(typeof window !== 'undefined' ? window.innerWidth <= 820 && window.innerHeight >= 720 : false);
-  const compactPreview = $derived(ui.viewportWidth <= 820 && !mobileExpanded);
+  let paused = $state(false);
+  const cameraViews = { full: 'full', upper: 'upper', lower: 'lower', portrait: 'bust', face: 'face', ai: 'full' } as const;
+  let mobileExpanded = $state(typeof window !== 'undefined' ? window.innerWidth <= 960 && window.innerHeight >= 720 : false);
+  const compactPreview = $derived(ui.viewportWidth <= 960 && !mobileExpanded);
 </script>
 
 <aside class="studio-stage" class:mobile-expanded={mobileExpanded} aria-label="Live character studio preview">
@@ -65,15 +67,11 @@
         pose={BUILTIN_POSES[previewPose]}
         {oralState}
         {makeupConfig}
-        cameraMode={previewView === 'face'
-          ? 'face'
-          : previewView === 'portrait'
-            ? 'bust'
-            : previewView === 'upper'
-              ? 'upper'
-              : previewView === 'lower'
-                ? 'lower'
-                : 'full'}
+        reviewMode="creator"
+        playback={{ paused }}
+        onPausePreview={() => (paused = !paused)}
+        cameraMode={cameraViews[previewView]}
+        onMatchCamera={(preset) => onViewChange((Object.keys(cameraViews) as StudioViewMode[]).find((v) => cameraViews[v] === preset) ?? 'full')}
         playerLabel={name.trim() || 'Alex'}
         {visualSpec}
         compact={compactPreview}
@@ -128,6 +126,9 @@
   }
   .studio-mobile-bar {
     display: none;
+  }
+  .studio-canvas-frame :global(.rig3d-viewport) {
+    height: clamp(15rem, 35dvh, 27rem);
   }
   .studio-canvas-frame {
     flex: none;
@@ -202,7 +203,7 @@
     padding: 0.22rem 0.65rem;
     font-size: var(--t-xs);
   }
-  @media (max-width: 820px) {
+  @media (max-width: 960px) {
     .studio-stage {
       flex: none;
       padding: 0.55rem 0.75rem;
@@ -257,6 +258,9 @@
       padding: 0.5rem 0.7rem;
       gap: 0.35rem;
     }
+    .studio-stage:not(.mobile-expanded) :global(.rig3d-viewport) {
+      height: 4.5rem;
+    }
     .studio-stage.mobile-expanded :global(.rig3d-viewport) {
       height: 11.25rem;
     }
@@ -282,6 +286,11 @@
       flex: 0 0 auto;
       min-height: 2.25rem;
       padding-inline: 0.65rem;
+    }
+  }
+  @media (min-width: 680px) and (max-width: 960px) and (max-height: 600px) {
+    .studio-stage.mobile-expanded {
+      max-height: none;
     }
   }
 </style>

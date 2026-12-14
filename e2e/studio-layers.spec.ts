@@ -1,0 +1,28 @@
+import { test, expect } from './fixtures';
+test('Clothing layers preserve a stored lower outfit through a dress edit', async ({ page }) => {
+  test.slow();
+  await page.goto('/#animation-lab');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('tab', { name: 'Character', exact: true }).click();
+  await button('Clothing').click();
+  await page.getByRole('navigation', { name: 'Studio navigation' }).getByRole('button', { name: 'Presets', exact: true }).click();
+  const file = page.waitForEvent('filechooser');
+  await button('Open preset JSON').click();
+  await (await file).setFiles('examples/body-mods/dress.studio.json');
+  await button('Apply selected').click();
+  await page.getByLabel('Clothing piece').selectOption('lifesim.look.bottomLayer');
+  await expect(button('Take off')).toBeDisabled();
+  await button('Layers').press('Enter');
+  const panel = page.getByRole('dialog', { name: 'Clothing layers' });
+  await expect(panel).toContainText('Stored under the dress');
+  await panel.getByRole('button', { name: /Dress Layer/ }).click();
+  await button('Take off Dress').click();
+  await expect(panel).toBeHidden();
+  await page.getByLabel('Clothing piece').selectOption('lifesim.look.bottomLayer');
+  await expect(button('Take off')).toBeEnabled();
+  await button('Undo').click();
+  await expect(button('Take off')).toBeDisabled();
+  await button('Layers').click();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+});

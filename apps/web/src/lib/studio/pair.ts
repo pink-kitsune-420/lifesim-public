@@ -1,0 +1,172 @@
+import { roomStride } from '../garment-stride';
+import { StudioDocument } from './document';
+import { Registry, type Definition, type Values } from './registry';
+
+export const pairMotions = [
+  ['idle', 'Idle'],
+  ['walk', 'Walk'],
+  ['talking', 'Talk'],
+  ['dance', 'Dance'],
+  ['stretching', 'Stretch'],
+  ['squat-stand', 'Stand'],
+  ['squat-deep', 'Squat'],
+  ['combat-guard', 'Guard'],
+  ['pushup-low', 'Low push-up'],
+  ['seated', 'Seated'],
+  ['kneeling', 'Kneel'],
+  ['leaning', 'Lean'],
+  ['lying', 'Lie down'],
+  ['lying-reclined', 'Recline'],
+  ['standing-wide', 'Wide stance'],
+  ['all-fours', 'All fours'],
+  ['kneeling-spread', 'Wide kneel'],
+] as const;
+const common = { owner: 'pair', category: 'Pair', affects: ['transform'] } as const;
+function distance(id: string, label: string, initial: number, limit: number, unit: string, step: number): Definition {
+  return {
+    ...common,
+    id: 'pair.' + id,
+    label,
+    type: 'number',
+    control: 'slider',
+    default: initial,
+    min: -limit,
+    max: limit,
+    step,
+    unit,
+    validate: (v) => (Number(v) % step === 0 ? undefined : 'Choose a multiple of ' + step + ' ' + unit),
+  };
+}
+export const placementControls = [
+  distance('x', 'Sideways offset', 900, 1800, 'mm', 1),
+  distance('z', 'Depth offset', 0, 1500, 'mm', 1),
+  distance('turnA', 'Turn A', 35, 180, '°', 1),
+  distance('turnB', 'Turn B', -35, 180, '°', 1),
+  distance('y', 'Lift B', 0, 1500, 'mm', 1),
+];
+export const pairLayouts = [
+  { label: 'Conversation', values: layout(900, 0, 60, -60, 'talking', 'idle') },
+  { label: 'Side by side', values: layout(760, 0, 0, 0, 'walk', 'walk') },
+  { label: 'Face to face', values: layout(720, 0, 90, -90, 'idle', 'idle') },
+  { label: 'Dance', values: layout(1000, 180, 15, -15, 'dance', 'dance') },
+  { label: 'Supported lean', values: { ...layout(0, 860, 0, 0, 'squat-stand', 'all-fours'), 'pair.y': 300 } },
+];
+function layout(x: number, z: number, a: number, b: number, first: string, second: string) {
+  return { 'pair.y': 0, 'pair.x': x, 'pair.z': z, 'pair.turnA': a, 'pair.turnB': b, 'pair.motionA': first, 'pair.motionB': second };
+}
+
+export function createPairDocument() {
+  const registry = new Registry();
+  registry.register(
+    ...placementControls,
+    ...['A', 'B'].map((actor): Definition => ({
+      ...common,
+      id: 'pair.motion' + actor,
+      label: 'Motion ' + actor,
+      type: 'string',
+      control: 'select',
+      default: 'idle',
+      options: pairMotions.map(([id, label]) => ({ id, label })),
+    })),
+  );
+  return new StudioDocument(registry, Object.fromEntries(registry.list().map((d) => [d.id, d.default])), { maxEntries: 80 });
+}
+
+// Pair files contain only staging values. Permissions, identities, animation
+// time and private character data never cross the document boundary.
+export function writePair(doc: StudioDocument) {
+  const placement = { ...doc.current };
+  const version = placement['pair.y'] || Number(placement['pair.x']) % 10 || Number(placement['pair.z']) % 10 ? 2 : 1;
+  if (version === 1) delete placement['pair.y'];
+  return JSON.stringify({ version, placement }, null, 2);
+}
+export function loadPair(doc: StudioDocument, text: string) {
+  if (text.length > 4096) throw Error('Placement is too large.');
+  const data = JSON.parse(text);
+  const p: Values = data?.placement;
+  if (![1, 2].includes(data?.version) || Object.keys(data).length !== 2 || !p || typeof p !== 'object' || Array.isArray(p))
+    throw Error('Invalid pair placement.');
+  const fields = doc.registry.list().filter((d) => data.version === 2 || d.id !== 'pair.y');
+  if (Object.keys(p).length !== fields.length || fields.some((d) => !Object.hasOwn(p, d.id))) throw Error('Invalid placement fields.');
+  if (data.version === 1 && (Number(p['pair.x']) % 10 || Number(p['pair.z']) % 10)) throw Error('Invalid legacy placement grid.');
+  doc.setMany({ 'pair.y': 0, ...p }, 'Load pair placement');
+}
+
+// Remove permissions before sampling this view-only motion. Use the actors'
+// authored horizontal axis, even for reversed roles, and never draw them closer.
+export const separationSeconds = 0.96;
+export function sampleSeparation(
+  v: Readonly<Values>,
+  seconds: number,
+): {
+  placement: Readonly<Values>;
+  retreat: { dx: number; dz: number; stride: ReturnType<typeof roomStride> } | null;
+} {
+  const x = Number(v['pair.x']),
+    z = Number(v['pair.z']),
+    length = Math.hypot(x, z);
+  if (length >= 900) return { placement: v, retreat: null };
+  const f = Math.max(0, Math.min(1, seconds / separationSeconds));
+  const stride = roomStride((900 - length) / 1000, 0, f, 0.33);
+  const dx = Math.round((900 - length) * stride.progress * (length ? x / length : 1));
+  const dz = Math.round((900 - length) * stride.progress * (length ? z / length : 0));
+  return { placement: { ...v, 'pair.x': x + dx, 'pair.z': z + dz }, retreat: { dx: dx / 1000, dz: dz / 1000, stride } };
+}
+
+export interface PairCue {
+  durationMs: number;
+  placement: Readonly<Values>;
+}
+export const cueLimit = 32;
+export function readCues(text: string): PairCue[] {
+  if (text.length > 64000) throw Error('Sequence too large.');
+  const data = JSON.parse(text);
+  if (
+    data?.format !== 'lifesim.pair.sequence' ||
+    data.version !== 1 ||
+    Object.keys(data).length !== 3 ||
+    !Array.isArray(data.cues) ||
+    !data.cues.length ||
+    data.cues.length > cueLimit
+  )
+    throw Error('Invalid pair sequence.');
+  const doc = createPairDocument();
+  try {
+    return data.cues.map((cue: PairCue) => {
+      if (!cue || Object.keys(cue).length !== 2 || !Number.isSafeInteger(cue.durationMs) || cue.durationMs < 250 || cue.durationMs > 30000)
+        throw Error('Invalid cue duration.');
+      loadPair(doc, JSON.stringify({ version: 2, placement: cue.placement }));
+      return { durationMs: cue.durationMs, placement: doc.current };
+    });
+  } finally {
+    doc.dispose();
+  }
+}
+export function writeCues(cues: readonly PairCue[]) {
+  const text = JSON.stringify({ format: 'lifesim.pair.sequence', version: 1, cues }, null, 2);
+  readCues(text);
+  return text;
+}
+// A cue holds the selected motion and eases into the next root transform.
+// Keep authored turns and lengths intact. Only the transient sample is fractional.
+export function sampleCues(cues: readonly PairCue[], ms: number) {
+  if (!Number.isFinite(ms) || ms < 0 || !cues.length) throw Error('Invalid scene time.');
+  for (const [index, cue] of cues.entries()) {
+    if (ms >= cue.durationMs) {
+      ms -= cue.durationMs;
+      continue;
+    }
+    const next = cues[index + 1];
+    const placement = { ...cue.placement };
+    const t = ms / cue.durationMs,
+      weight = t * t * (3 - 2 * t);
+    if (next)
+      for (const { id } of placementControls) {
+        const from = Number(placement[id]),
+          delta = Number(next.placement[id]) - from;
+        placement[id] = from + weight * (id.startsWith('pair.turn') ? ((delta + 540) % 360) - 180 : delta);
+      }
+    return { index, placement, done: false };
+  }
+  return { index: cues.length - 1, placement: cues[cues.length - 1]!.placement, done: true };
+}

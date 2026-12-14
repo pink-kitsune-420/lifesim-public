@@ -4,8 +4,18 @@
 // pose-template export for ComfyUI ControlNet OpenPose / DWpose & external AI pipelines.
 
 import { ADULT_AGE, type Game, type Id } from '@lifesim/engine';
+import {
+  handlingProfile,
+  type HeadwearProfile,
+  type ShoulderBagProfile,
+  outerwearPath,
+  garmentHandles,
+  handleValue,
+  type HandleValues,
+} from './garment-actions';
 import { isAdultHooksAllowed } from './edition';
 import {
+  carriedBagsOf,
   bodyConditioningOf,
   chronicHealthReport,
   identityAnatomyOf,
@@ -17,7 +27,15 @@ import {
   type BodyConditioningMap,
   type PhysiqueState,
 } from '@lifesim/mod-core-life';
-import { clampPct, resolveVisualPalette, visualSpecFromCharacter, type CharacterVisualSpec } from './procedural-art';
+import {
+  rigDimensionKeys,
+  type RigDimension,
+  type NailFinishId,
+  clampPct,
+  resolveVisualPalette,
+  visualSpecFromCharacter,
+  type CharacterVisualSpec,
+} from './procedural-art';
 import { resolveDentalChart, type ResolvedDentalChart } from './dental-state';
 import { resolvePhysique, type ResolvedPhysique, type RigViewAngle, type TrainingPreviewFocus } from './character-model/physique-engine';
 
@@ -123,7 +141,7 @@ export interface MakeupConfig {
   highlighterIntensity?: number;
 }
 
-export interface RigPalette {
+export interface RigPalette extends Partial<Record<RigDimension, number>> {
   skin: string;
   skinShade: string;
   hair: string;
@@ -153,10 +171,26 @@ export interface RigPalette {
   thighScale?: number;
   headScale?: number;
   chestStyle?: string;
+  frameBlendPct?: number;
+  chestContourPct?: number;
+  pectoralPct?: number;
+  bellySoftnessPct?: number;
+  abdominalPct?: number;
+  ribDepthPct?: number;
+  ribWidthPct?: number;
   facialHair?: string;
   glassesStyle?: string;
   earrings?: string;
   freckles?: boolean;
+  handlingBag?: { profile: ShoulderBagProfile; stowed: boolean };
+  wornBag?: ShoulderBagProfile;
+  wornHeadwear?: HeadwearProfile;
+  handlingHeadwear?: { profile: HeadwearProfile; stowed: boolean };
+  garmentAdjustments?: HandleValues;
+  stowedJacket?: { style: string; color: string; accent: string; handles: HandleValues };
+  topLayer?: string;
+  bottomLayer?: string;
+  shoeLayer?: string;
   topStyle?: string;
   bottomStyle?: string;
   shoeStyle?: string;
@@ -187,6 +221,8 @@ export interface RigPalette {
   beautyMark?: string;
   scarStyle?: string;
   makeupStyle?: string;
+  fingernails?: NailFinishId;
+  toenails?: NailFinishId;
   bodyFatPct?: number;
   muscleTonePct?: number;
   /** v3 32-tooth dental tracking + live simulation facial/oral context */
@@ -1050,7 +1086,20 @@ function mapFacialHairToVisual(fh?: string): string {
   return fh;
 }
 
+export function profileContour(style?: string) {
+  return style === 'developed' ? 100 : style === 'flat' ? 0 : 50;
+}
+
+/** Preserve old characters at first edit. Explicit frame weights never follow a profile or pronoun change. */
+export function frameBlendOf(pal: Pick<RigPalette, 'frameBlendPct' | 'chestStyle' | 'pronouns'>) {
+  if (Number.isFinite(pal.frameBlendPct)) return Math.max(-100, Math.min(100, pal.frameBlendPct!));
+  const old = pal.chestStyle === 'developed' ? 82 : pal.chestStyle === 'flat' ? -82 : 0;
+  const p = pal.pronouns?.toLowerCase();
+  return p?.includes('she') ? Math.max(old, 72) : p === 'he' || p?.includes('he/') ? Math.min(old, -72) : old;
+}
+
 function mapChestToVisual(chest?: string): string {
+  if (chest === 'balanced') return 'subtle';
   if (chest === 'bound-compressed') return 'bound';
   if (chest === 'post-top-surgery') return 'post-top';
   if (chest === 'flat' || chest === 'subtle' || chest === 'developed' || chest === 'bound' || chest === 'post-top') return chest;
@@ -1141,8 +1190,9 @@ export function rigPaletteFromVisualSpec(
       ? mapChestToVisual(opts.chestTrait)
       : mapChestToVisual(spec.chestStyle);
 
-  const rawAge = opts.game && opts.actorId ? opts.game.world.characters[opts.actorId]?.age : opts.age;
-  const isAdult = rawAge === undefined ? true : rawAge >= ADULT_AGE;
+  const suppliedAge = opts.game && opts.actorId ? opts.game.world.characters[opts.actorId]?.age : opts.age;
+  const rawAge = typeof suppliedAge === 'number' && Number.isFinite(suppliedAge) ? suppliedAge : undefined;
+  const isAdult = rawAge !== undefined && rawAge >= ADULT_AGE;
   const allowAdult = isAdult && isAdultHooksAllowed(rawAge);
   const requestedDress = opts.dressState || 'clothed';
   const dressState = requestedDress === 'uncensored' && !allowAdult ? 'basewear' : requestedDress;
@@ -1185,6 +1235,14 @@ export function rigPaletteFromVisualSpec(
     thighScale,
     headScale,
     chestStyle,
+    frameBlendPct: base.frameBlendPct !== undefined ? Number(base.frameBlendPct) : frameBlendOf({ chestStyle, pronouns: opts.pronouns }),
+    ...(base.chestContourPct !== undefined ? { chestContourPct: Number(base.chestContourPct) } : {}),
+    ...Object.fromEntries(rigDimensionKeys.filter((k) => base[k] !== undefined).map((k) => [k, Number(base[k])])),
+    ...(base.ribWidthPct !== undefined ? { ribWidthPct: Number(base.ribWidthPct) } : {}),
+    ...(base.ribDepthPct !== undefined ? { ribDepthPct: Number(base.ribDepthPct) } : {}),
+    ...(base.abdominalPct !== undefined ? { abdominalPct: Number(base.abdominalPct) } : {}),
+    ...(base.bellySoftnessPct !== undefined ? { bellySoftnessPct: Number(base.bellySoftnessPct) } : {}),
+    ...(base.pectoralPct !== undefined ? { pectoralPct: Number(base.pectoralPct) } : {}),
     facialHair,
     glassesStyle,
     glasses: glassesStyle !== 'none',
@@ -1200,7 +1258,7 @@ export function rigPaletteFromVisualSpec(
     bandage: !!opts.bandage,
     sweat: !!opts.sweat,
     flowAura: !!opts.flowAura,
-    age: rawAge ?? 26,
+    age: rawAge,
     viewAngle,
     physique,
     faceShape: spec.faceShape,
@@ -1218,6 +1276,8 @@ export function rigPaletteFromVisualSpec(
     beautyMark: spec.beautyMark,
     scarStyle: spec.scarStyle,
     makeupStyle: spec.makeupStyle,
+    ...(base.fingernails ? { fingernails: base.fingernails } : {}),
+    ...(base.toenails ? { toenails: base.toenails } : {}),
     bodyFatPct: physique.bodyFatPct,
     muscleTonePct: Number(spec.muscleTonePct ?? 32),
     dental: resolveDentalChart(spec, {
@@ -1352,6 +1412,26 @@ export function rigPaletteFromVisualSpec(
     shoes: pal.shoes,
     aura: context === 'selfcare' ? '#c084fc' : context === 'social' ? '#f472b6' : '#38bdf8',
     outfitKind: 'casual',
+    ...(spec.topLayer !== 'removed' && (outerwearPath(spec.topStyle) || garmentHandles.some(({ styles }) => styles.some((s) => s === spec.topStyle)))
+      ? {
+          garmentAdjustments: Object.fromEntries(garmentHandles.map(({ key }) => [key, handleValue(Number(spec[key]))])),
+        }
+      : {}),
+    ...(spec.topLayer === 'removed' && outerwearPath(spec.topStyle)
+      ? {
+          stowedJacket: {
+            style: spec.topStyle!,
+            color: pal.top,
+            accent: pal.topAccent,
+            handles: Object.fromEntries(garmentHandles.map(({ key }) => [key, handleValue(Number(spec[key]))])),
+          },
+        }
+      : {}),
+    // Keep uniforms and explicit dress modes authoritative. The SVG renderer
+    // uses the base layer fallback while 3D selects the exact coverage masks.
+    ...(spec.topLayer === 'removed' ? { topLayer: 'removed', topStyle: 'tank', top: '#475569', topAccent: '#334155' } : {}),
+    ...(spec.bottomLayer === 'removed' ? { bottomLayer: 'removed', bottomStyle: 'shorts', bottom: '#334155', bottomShade: '#1e293b' } : {}),
+    ...(spec.shoeLayer === 'removed' ? { shoeLayer: 'removed', shoeStyle: 'barefoot', shoes: pal.skin } : {}),
     ...(customBodyLayers?.length ? { customBodyLayers } : {}),
   };
 }
@@ -1435,7 +1515,7 @@ export function characterRigPaletteOf(
   const venue = game && c ? placeVenueKind(game.world.places[c.location], c.id) : null;
   const effectiveCtx: RigContext = context === 'dojo' || venue === 'dojo' ? 'dojo' : (context ?? 'casual');
 
-  return rigPaletteFromVisualSpec(spec, {
+  const palette = rigPaletteFromVisualSpec(spec, {
     actorId: c?.id,
     displayName: game && c ? game.displayName(game.player.id, c.id) : 'You',
     pronouns: idAnat?.pronounDisplay,
@@ -1466,6 +1546,15 @@ export function characterRigPaletteOf(
     conditioning: game && c ? bodyConditioningOf(game, c.id) : null,
     physiqueState: game && c ? physiqueStateOf(game, c.id, Number(spec.bodyFatPct ?? 22)) : null,
   });
+  const accessory = (c?.flags.worn as Record<string, string> | undefined)?.accessory;
+  const hat = accessory && handlingProfile(accessory);
+  if (hat && hat.family === 'headwear' && palette.dressState === 'clothed') palette.wornHeadwear = hat;
+  if (game && c && palette.dressState === 'clothed') {
+    const bag = carriedBagsOf(game.content, c).chosenBag;
+    const profile = bag && handlingProfile(bag.id);
+    if (profile?.family === 'shoulder-bag') palette.wornBag = profile;
+  }
+  return palette;
 }
 
 export interface RigFeatureFlags {

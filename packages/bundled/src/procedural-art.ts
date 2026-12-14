@@ -432,6 +432,25 @@ export function skillEmblemSvg(id: string, label: string, accentOverride?: strin
 // Interactive Visual Character Creator & Procedural NPC SVG Portraits
 // ============================================================================
 
+// The same optional palette works on all frames. Absent keys stay absent
+// on import. The shader supplies the natural finish in that case.
+export const NAIL_FINISHES = [
+  { id: 'natural', label: 'Natural', swatch: null },
+  { id: 'plain', label: 'Skin tone', swatch: null },
+  { id: 'clear', label: 'Clear gloss', swatch: null },
+  { id: 'rose', label: 'Dusty rose', swatch: '#bb6877' },
+  { id: 'cherry', label: 'Cherry', swatch: '#a31e38' },
+  { id: 'aubergine', label: 'Aubergine', swatch: '#622e56' },
+  { id: 'lagoon', label: 'Lagoon', swatch: '#1b807d' },
+  { id: 'indigo', label: 'Indigo', swatch: '#404988' },
+  { id: 'ink', label: 'Ink', swatch: '#24222f' },
+  { id: 'ivory', label: 'Ivory', swatch: '#efe2cc' },
+] as const;
+export type NailFinishId = (typeof NAIL_FINISHES)[number]['id'];
+export function nailFinishId(value: unknown) {
+  return NAIL_FINISHES.find((item) => item.id === value)?.id;
+}
+
 export type FaceShapeId = 'oval' | 'heart' | 'diamond' | 'square' | 'round' | 'long';
 export type EyeShapeId = 'almond' | 'upturned' | 'downturned' | 'hooded' | 'wide' | 'narrow';
 export type BrowShapeId = 'soft-arch' | 'straight' | 'high-arch' | 'thick' | 'angled';
@@ -446,7 +465,32 @@ export type BeautyMarkId = 'none' | 'under-eye' | 'cheek' | 'lip';
 export type ScarStyleId = 'none' | 'brow' | 'cheek' | 'chin';
 export type MakeupStyleId = 'none' | 'natural' | 'liner' | 'soft-glam';
 
-export interface CharacterVisualSpec {
+// Numeric bind-pose controls shared by saves, the palette and the timeline.
+// Values absent from an older save remain absent until explicitly edited.
+export const rigDimensions = {
+  upperArmLenPct: ['Upper arm length', 85, 115, 100],
+  forearmLenPct: ['Forearm length', 85, 115, 100],
+  upperLegLenPct: ['Upper leg length', 88, 112, 100],
+  lowerLegLenPct: ['Lower leg length', 88, 112, 100],
+  calfPct: ['Calf girth', 76, 134, 100],
+  handPct: ['Hand size', 80, 120, 100],
+  footPct: ['Foot size', 80, 120, 100],
+  neckPct: ['Neck girth', 80, 120, 100],
+  neckLenPct: ['Neck length', 80, 120, 100],
+  shoulderSlopePct: ['Shoulder slope', -100, 100, 0],
+  armBalancePct: ['Arm girth · left to right', -100, 100, 0],
+  thighBalancePct: ['Thigh girth · left to right', -100, 100, 0],
+  hipDepthPct: ['Pelvic depth', -100, 100, 0],
+  backTonePct: ['Back definition', 0, 100, 0],
+  deltoidPct: ['Deltoid definition', 0, 100, 0],
+  garmentEasePct: ['Garment ease', -100, 100, 0],
+  garmentDrapePct: ['Fabric tension', -100, 100, 0],
+} as const;
+export type RigDimension = keyof typeof rigDimensions;
+export const rigDimensionKeys = Object.keys(rigDimensions) as RigDimension[];
+
+import { outerwearPathsOf, isOuterwearId, garmentHandles, type HandleKey } from './garment-actions';
+export interface CharacterVisualSpec extends Partial<Record<RigDimension | HandleKey, string>> {
   skin: string;
   hairStyle: string;
   hairColor: string;
@@ -465,6 +509,14 @@ export interface CharacterVisualSpec {
   shoulderPct?: string;
   waistPct?: string;
   chestPct?: string;
+  /** Optional independent shape controls. Absent values retain legacy profiles. */
+  frameBlendPct?: string;
+  chestContourPct?: string;
+  pectoralPct?: string;
+  bellySoftnessPct?: string;
+  abdominalPct?: string;
+  ribDepthPct?: string;
+  ribWidthPct?: string;
   hipPct?: string;
   torsoLenPct?: string;
   legLenPct?: string;
@@ -472,6 +524,10 @@ export interface CharacterVisualSpec {
   thighPct?: string;
   headPct?: string;
   chestStyle?: string;
+  /** Outer layers are optional. Removing one preserves its style and color. */
+  topLayer?: string;
+  bottomLayer?: string;
+  shoeLayer?: string;
   topStyle?: string;
   bottomStyle?: string;
   bottomColor?: string;
@@ -495,6 +551,8 @@ export interface CharacterVisualSpec {
   beautyMark?: BeautyMarkId;
   scarStyle?: ScarStyleId;
   makeupStyle?: MakeupStyleId;
+  fingernails?: NailFinishId;
+  toenails?: NailFinishId;
   // v2 Trainable Body Composition Baselines
   bodyFatPct?: string;
   muscleTonePct?: string;
@@ -641,8 +699,14 @@ export const BODY_PRESET_VALUES: Record<
   },
 };
 
+export const garmentLayers = { topLayer: 'Top', bottomLayer: 'Bottoms', shoeLayer: 'Shoes' } as const;
+const layerOptions = [
+  { id: 'worn', label: 'Worn' },
+  { id: 'removed', label: 'Removed' },
+] as const;
+
 export const CHARACTER_BODY_OPTIONS: Record<
-  'bodyPreset' | 'chestStyle' | 'topStyle' | 'bottomStyle' | 'bottomColor' | 'shoeStyle' | 'shoeColor',
+  keyof typeof garmentLayers | 'bodyPreset' | 'chestStyle' | 'topStyle' | 'bottomStyle' | 'bottomColor' | 'shoeStyle' | 'shoeColor',
   readonly VisualOptionItem[]
 > = {
   bodyPreset: [
@@ -660,15 +724,25 @@ export const CHARACTER_BODY_OPTIONS: Record<
     { id: 'bound', label: 'Binder / Compressed' },
     { id: 'post-top', label: 'Post top-surgery' },
   ],
-  topStyle: [
-    { id: 'tee', label: 'Classic Tee' },
-    { id: 'hoodie', label: 'Pullover Hoodie' },
-    { id: 'jacket', label: 'Open Jacket + Tee' },
-    { id: 'sweater', label: 'Knit Sweater' },
-    { id: 'tank', label: 'Athletic Tank' },
-    { id: 'button-up', label: 'Button-Up Shirt' },
-    { id: 'dress', label: 'Midi Dress' },
-  ],
+  topLayer: layerOptions,
+  bottomLayer: layerOptions,
+  shoeLayer: layerOptions,
+  get topStyle() {
+    return [
+      { id: 'tee', label: 'Classic Tee' },
+      { id: 'hoodie', label: 'Pullover Hoodie' },
+      { id: 'jacket', label: 'Zip Jacket + Tee' },
+      { id: 'sweater', label: 'Knit Sweater' },
+      { id: 'tank', label: 'Athletic Tank' },
+      { id: 'button-up', label: 'Button-Up Shirt' },
+      { id: 'dress', label: 'Midi Dress' },
+      { id: 'blazer', label: 'Open Wool Coat + Tee' },
+      { id: 'parka', label: 'Storm Parka + Tee' },
+      ...outerwearPathsOf()
+        .filter((p) => isOuterwearId(p.style))
+        .map((p) => ({ id: p.style, label: p.name + ' + Tee' })),
+    ];
+  },
   bottomStyle: [
     { id: 'jeans', label: 'Straight Jeans' },
     { id: 'joggers', label: 'Cuffed Joggers' },
@@ -1048,10 +1122,9 @@ export function characterPromptFromVisualSpec(
   const preset = bodyLabel('bodyPreset', specInput.bodyPreset) ?? 'balanced';
   const parts: string[] = [];
 
-  const personNoun = opts.pronouns === 'he' ? 'man' : opts.pronouns === 'she' ? 'woman' : 'person';
   const ageStr = opts.age ? `${Math.round(opts.age)}-year-old ` : '';
   const idHint = opts.identityLabel ? ` (${opts.identityLabel.toLowerCase()})` : '';
-  parts.push(`${ageStr}${preset}-build ${personNoun}${idHint}`);
+  parts.push(`${ageStr}person${idHint}`, `${preset} build`);
   parts.push(`${skin} skin, ${eyes} eyes, ${hCol} ${hStyle} hair`);
 
   if (specInput.facialHair && specInput.facialHair !== 'none') {
@@ -1078,7 +1151,13 @@ export function characterPromptFromVisualSpec(
     const bot = bodyLabel('bottomStyle', specInput.bottomStyle) ?? 'straight jeans';
     const shoeCol = bodyLabel('shoeColor', specInput.shoeColor) ?? 'off-white';
     const shoes = bodyLabel('shoeStyle', specInput.shoeStyle) ?? 'low sneakers';
-    if (specInput.topStyle === 'dress') {
+    if (Object.keys(garmentLayers).some((k) => specInput[k as keyof typeof garmentLayers] === 'removed')) {
+      const pieces = [specInput.topLayer === 'removed' ? 'a base layer' : topCol + ' ' + top];
+      if (specInput.topLayer === 'removed' || specInput.topStyle !== 'dress')
+        pieces.push(specInput.bottomLayer === 'removed' ? 'basewear shorts' : botCol + ' ' + bot);
+      pieces.push(specInput.shoeLayer === 'removed' ? 'bare feet' : shoeCol + ' ' + shoes);
+      parts.push('wearing ' + pieces.join(', '));
+    } else if (specInput.topStyle === 'dress') {
       parts.push(`wearing a ${topCol} ${top} and ${shoeCol} ${shoes}`);
     } else {
       parts.push(`wearing a ${topCol} ${top}, ${botCol} ${bot}, and ${shoeCol} ${shoes}`);
@@ -1213,7 +1292,7 @@ export function visualSpecFromCharacter(c: {
     else chestStyle = c.pronouns === 'she' ? 'developed' : 'flat';
   }
 
-  let topStyle = pickBodySaved('topStyle');
+  let topStyle = isOuterwearId(saved?.topStyle) ? saved.topStyle : pickBodySaved('topStyle');
   if (!topStyle) {
     if (/hoodie/.test(hint)) topStyle = 'hoodie';
     else if (/jacket|coat|blazer/.test(hint)) topStyle = 'jacket';
@@ -1238,6 +1317,8 @@ export function visualSpecFromCharacter(c: {
   const shoeColor = pickBodySaved('shoeColor') ?? pickBodySeeded('shoeColor', 'shoec', ['white', 'charcoal', 'tan', 'black']);
   const skin = pickSaved('skin') ?? pickSeeded('skin', 'skin');
 
+  const fingernails = nailFinishId(saved?.fingernails);
+  const toenails = nailFinishId(saved?.toenails);
   const pickFaceSaved = <T extends string>(k: keyof typeof CHARACTER_FACE_OPTIONS): T | undefined => {
     const v = saved?.[k];
     return typeof v === 'string' && CHARACTER_FACE_OPTIONS[k].some((o) => o.id === v) ? (v as T) : undefined;
@@ -1329,6 +1410,21 @@ export function visualSpecFromCharacter(c: {
     shoulderPct,
     waistPct,
     chestPct,
+    ...(saved?.frameBlendPct !== undefined ? { frameBlendPct: clampPct(saved.frameBlendPct, -100, 100, 0) } : {}),
+    ...(saved?.chestContourPct !== undefined ? { chestContourPct: clampPct(saved.chestContourPct, 0, 100, 50) } : {}),
+    ...Object.fromEntries(
+      rigDimensionKeys
+        .filter((k) => saved?.[k] !== undefined)
+        .map((k) => {
+          const [, min, max, neutral] = rigDimensions[k];
+          return [k, clampPct(saved![k], min, max, neutral)];
+        }),
+    ),
+    ...(saved?.ribWidthPct !== undefined ? { ribWidthPct: clampPct(saved.ribWidthPct, -100, 100, 0) } : {}),
+    ...(saved?.ribDepthPct !== undefined ? { ribDepthPct: clampPct(saved.ribDepthPct, -100, 100, 0) } : {}),
+    ...(saved?.abdominalPct !== undefined ? { abdominalPct: clampPct(saved.abdominalPct, 0, 100, 0) } : {}),
+    ...(saved?.bellySoftnessPct !== undefined ? { bellySoftnessPct: clampPct(saved.bellySoftnessPct, 0, 100, 0) } : {}),
+    ...(saved?.pectoralPct !== undefined ? { pectoralPct: clampPct(saved.pectoralPct, 0, 100, 0) } : {}),
     hipPct,
     torsoLenPct,
     legLenPct,
@@ -1336,6 +1432,10 @@ export function visualSpecFromCharacter(c: {
     thighPct,
     headPct,
     chestStyle,
+    ...Object.fromEntries(garmentHandles.filter(({ key }) => saved?.[key] !== undefined).map(({ key }) => [key, clampPct(saved![key], 0, 100, 0)])),
+    topLayer: pickBodySaved('topLayer') ?? 'worn',
+    bottomLayer: pickBodySaved('bottomLayer') ?? 'worn',
+    shoeLayer: pickBodySaved('shoeLayer') ?? 'worn',
     topStyle,
     bottomStyle,
     bottomColor,
@@ -1356,6 +1456,8 @@ export function visualSpecFromCharacter(c: {
     beautyMark,
     scarStyle,
     makeupStyle,
+    ...(fingernails ? { fingernails } : {}),
+    ...(toenails ? { toenails } : {}),
     bodyFatPct,
     muscleTonePct,
     ...(typeof saved?.dentalAlignment === 'string' ? { dentalAlignment: saved.dentalAlignment as DentalAlignment } : {}),

@@ -213,6 +213,7 @@ for (const studio of ['Character Wizard', 'Body & Outfit Studio']) {
     }
     const face = page.getByRole('dialog', { name: studio }).getByRole('region', { name: 'Head and face' });
     await face.getByText('Expression, Mouth, Throat & Teeth', { exact: true }).click();
+    await face.getByText('Manual mouth, tongue & contact overrides', { exact: true }).click();
     await face.getByRole('slider', { name: 'Lip opening' }).fill('65');
     await face.getByRole('slider', { name: 'Lip purse' }).fill('75');
     await face.getByRole('button', { name: 'Snap lips closed' }).click();

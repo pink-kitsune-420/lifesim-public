@@ -2,6 +2,27 @@
 // dates, through core-life's `impressions` registry. Clothes wear out with use and need a laundrette.
 
 import {
+  registerGarmentPieces,
+  migratePieceSurfaces,
+  migratePieceLooks,
+  indexGarments,
+  indexShoulderBags,
+  carriedSerial,
+  garmentMoves,
+  garmentPieces,
+} from './garment-pieces';
+export {
+  garmentRooms,
+  garmentDoorRoutes,
+  garmentSurfaces,
+  type GarmentSurface,
+  recordPieceLook,
+  type PieceLook,
+  garmentMoves,
+  garmentPieces,
+  type PieceMove,
+} from './garment-pieces';
+import {
   minuteOfDay,
   money,
   SLOTS,
@@ -18,6 +39,8 @@ import {
   APPEARANCE,
   containerItemCount,
   homeContainerId,
+  homeStorageSummary,
+  itemPhysical,
   MONEY,
   setAppearance,
   syncEncumbrance,
@@ -160,7 +183,37 @@ const canChange = (ctx: { place: { owner?: Id; tags: string[] }; actor: { id: Id
 export const style: ModDefinition = {
   id: 'style',
   name: 'Clothes & Grooming',
-  version: '0.1.0',
+  version: '0.1.4',
+  migrations: [
+    {
+      to: '0.1.1',
+      describe: 'Assign stable garment serials to carried and stored clothing.',
+      run(world, { content }) {
+        indexGarments(world, content);
+      },
+    },
+    {
+      to: '0.1.2',
+      describe: 'Retain numbered garments with optional individual looks.',
+      run(world) {
+        migratePieceLooks(world);
+      },
+    },
+    {
+      to: '0.1.3',
+      describe: 'Keep existing room garments on the floor unless placed on a named surface.',
+      run(world) {
+        migratePieceSurfaces(world);
+      },
+    },
+    {
+      to: '0.1.4',
+      describe: 'Number existing shoulder bags in inventory and storage.',
+      run(world, { content }) {
+        indexShoulderBags(world, content);
+      },
+    },
+  ],
   description: 'Outfits, laundry and grooming change first impressions, job interviews and dates.',
   requires: { 'core-life': '^0.3.0' },
   setup(api) {
@@ -327,6 +380,7 @@ export const style: ModDefinition = {
       },
     ];
     for (const g of starterGarments) registerGarment(api, g);
+    registerGarmentPieces(api);
     api.registry<ImpressionDef>('impressions').add(clothesImpression);
     api.condition({ id: 'groomed', label: 'Groomed', description: 'Hair done, looking sharp.', tone: 'good', mood: 3 });
 
@@ -566,7 +620,14 @@ export const style: ModDefinition = {
         }
         ctx.game.emit('style.equip', { who: me.id, slot, garment });
         if (prev && prev !== garment && closetId && ctx.game.has(me.id, prev) > 0) {
-          ctx.game.emit('storage.transfer', { who: me.id, from: 'person', to: closetId, item: prev, qty: 1 });
+          ctx.game.emit('storage.transfer', {
+            who: me.id,
+            from: 'person',
+            to: closetId,
+            item: prev,
+            qty: 1,
+            wornSerial: carriedSerial(ctx.game, me.id, prev),
+          });
         }
         syncEncumbrance(ctx.game, me.id);
         const def = garment ? garmentDefs(ctx.game)?.get(garment) : undefined;
@@ -589,7 +650,16 @@ export const style: ModDefinition = {
       perform(ctx) {
         const found = savedOutfitsOf(ctx.game, ctx.actor.id).find((o) => o.id === ctx.variant!.key);
         if (!found) return;
-        ctx.game.emit('style.wear-saved', { who: ctx.actor.id, slots: found.slots });
+        const slots: Record<string, string> = {};
+        const me = ctx.actor;
+        const closet = me.homeId && me.location === me.homeId ? homeContainerId(me.homeId, 'closet') : undefined;
+        for (const [slot, item] of Object.entries(found.slots)) {
+          if (garmentDefs(ctx.game)?.get(item)?.slot !== slot) continue;
+          if (!ctx.game.has(me.id, item) && closet && containerItemCount(ctx.game, closet, item) > 0)
+            ctx.game.emit('storage.transfer', { who: me.id, from: closet, to: 'person', item, qty: 1 });
+          if (ctx.game.has(me.id, item) > 0) slots[slot] = item;
+        }
+        ctx.game.emit('style.wear-saved', { who: ctx.actor.id, slots });
         syncEncumbrance(ctx.game, ctx.actor.id);
         ctx.game.narrate(`You change into your “${found.name}” outfit.`, 'info');
       },
@@ -609,3 +679,76 @@ export const style: ModDefinition = {
     });
   },
 };
+
+/** An ephemeral proposal bound to this game, actor, slot and stock. Never
+ * persist it in appearance data. Inventory counts are fungible, so offer
+ * this shortcut only for a single identifiable piece. */
+export function planStudioGarment(game: Game, item: Id, wear: boolean, floor = false) {
+  const def = garmentDefs(game)?.get(item);
+  const player = game.player;
+  if (!def || !player.isPlayer) return;
+  const previous = wornSlots(game, player.id)[def.slot];
+  const pieces = garmentPieces(game).filter((p) => p.item === item);
+  const placed = pieces.filter((p) => p.kind === 'floor' && !p.support);
+  const candidates = pieces.filter((p) => p.kind === 'person');
+  if ((floor && !wear) || (wear && placed.length && !candidates.length)) {
+    const source = wear ? placed : candidates;
+    if (source.length !== 1 || (!wear && placed.length)) return;
+    const option = garmentMoves(game).find(
+      (o) => o.move.serial === source[0]!.serial && !o.move.surface && o.move.mode === (wear ? 'wear' : 'place'),
+    );
+    if (!option) return;
+    return {
+      game,
+      item,
+      wear,
+      floor,
+      stamp: option.key,
+      key: option.key,
+      reason: option.enabled ? undefined : (option.reason ?? 'Unavailable'),
+      minutes: option.minutes,
+      label: def.label + ' #' + source[0]!.serial,
+      destination: wear ? 'pick up and wear' : 'place on home floor',
+    };
+  }
+  if ((previous === item) === wear) return;
+  const carried = game.has(player.id, item);
+  const home = player.homeId;
+  const stored = home ? containerItemCount(game, homeContainerId(home, 'closet'), item) : 0;
+  if (!carried && !stored) return;
+  const variant = wear ? 'equip:' + item : 'unequip:' + def.slot;
+  const option = game.options(player.id, { action: 'style.equip-garment' }).find((o) => o.variant === variant);
+  if (!option) return;
+  let reason = option.enabled ? undefined : (option.reason ?? 'Cannot change here.');
+  if (wear && previous) reason = 'Remove the other garment in Wardrobe first.';
+  if (carried + stored !== 1 || (!wear && !carried)) reason = 'Choose the item in Wardrobe first.';
+  const toCloset = !wear && home && player.location === home;
+  if (toCloset) {
+    const info = homeStorageSummary(game, player.id).find((h) => h.kind === 'closet');
+    const entry = game.content.items.get(item);
+    if (!entry || !info || info.usedSlots + itemPhysical(entry).slots > info.capacity + 0.001) reason = 'Make space in your home closet first.';
+  }
+  const key = option.key;
+  const minutes = option.totalMinutes ?? option.minutes;
+  const stamp = JSON.stringify([player.id, player.location, home, previous, item, wear, carried, stored, key, minutes, game.log.length]);
+  return {
+    game,
+    item,
+    wear,
+    floor,
+    stamp,
+    key,
+    reason,
+    minutes,
+    label: def.label,
+    destination: wear ? 'wear' : toCloset ? 'store in closet' : 'carry',
+  };
+}
+export type StudioGarmentPlan = NonNullable<ReturnType<typeof planStudioGarment>>;
+export function applyStudioGarment(game: Game, plan: StudioGarmentPlan) {
+  const fresh = planStudioGarment(game, plan.item, plan.wear, plan.floor);
+  if (game !== plan.game || !fresh || fresh.stamp !== plan.stamp) return 'Wardrobe changed. Review the item again.';
+  if (plan.reason || fresh.reason) return fresh.reason ?? plan.reason;
+  const result = game.perform(fresh.key);
+  return result.ok ? undefined : (result.reason ?? 'Could not change clothing.');
+}

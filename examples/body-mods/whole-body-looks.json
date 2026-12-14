@@ -1,0 +1,132 @@
+{
+  "version": 2,
+  "playback": {
+    "seconds": 4,
+    "loop": false,
+    "tracks": {
+      "chestContourPct": "smooth",
+      "pectoralPct": "late",
+      "hipPct": "early",
+      "jawWidthPct": "smooth",
+      "frameBlendPct": "smooth"
+    }
+  },
+  "points": [
+    {
+      "label": "Starting point",
+      "fields": {},
+      "shape": {
+        "frameBlendPct": -35,
+        "chestContourPct": 9,
+        "pectoralPct": 68,
+        "chestPct": 100,
+        "shoulderPct": 110,
+        "heightPct": 100,
+        "torsoLenPct": 100,
+        "legLenPct": 100,
+        "armPct": 100,
+        "thighPct": 100,
+        "headPct": 100,
+        "jawWidthPct": 100,
+        "chinLengthPct": 100,
+        "eyeSizePct": 100,
+        "ribWidthPct": 30,
+        "ribDepthPct": 0,
+        "abdominalPct": 26,
+        "bellySoftnessPct": 0,
+        "waistPct": 100,
+        "hipPct": 92,
+        "buildPct": 100,
+        "bodyFatPct": 24,
+        "muscleTonePct": 42
+      }
+    },
+    {
+      "label": "Middle",
+      "fields": {},
+      "shape": {
+        "frameBlendPct": 15,
+        "chestContourPct": 46,
+        "pectoralPct": 58,
+        "chestPct": 100,
+        "shoulderPct": 100,
+        "heightPct": 100,
+        "torsoLenPct": 100,
+        "legLenPct": 100,
+        "armPct": 100,
+        "thighPct": 100,
+        "headPct": 100,
+        "jawWidthPct": 100,
+        "chinLengthPct": 100,
+        "eyeSizePct": 100,
+        "ribWidthPct": 0,
+        "ribDepthPct": 15,
+        "abdominalPct": 38,
+        "bellySoftnessPct": 22,
+        "waistPct": 95,
+        "hipPct": 103,
+        "buildPct": 100,
+        "bodyFatPct": 24,
+        "muscleTonePct": 42
+      }
+    },
+    {
+      "label": "Variation",
+      "fields": {},
+      "shape": {
+        "frameBlendPct": 28,
+        "chestContourPct": 75,
+        "pectoralPct": 18,
+        "chestPct": 100,
+        "shoulderPct": 100,
+        "heightPct": 100,
+        "torsoLenPct": 100,
+        "legLenPct": 100,
+        "armPct": 100,
+        "thighPct": 100,
+        "headPct": 100,
+        "jawWidthPct": 90,
+        "chinLengthPct": 94,
+        "eyeSizePct": 105,
+        "ribWidthPct": -27,
+        "ribDepthPct": 0,
+        "abdominalPct": 0,
+        "bellySoftnessPct": 42,
+        "waistPct": 92,
+        "hipPct": 111,
+        "buildPct": 100,
+        "bodyFatPct": 24,
+        "muscleTonePct": 42
+      }
+    },
+    {
+      "label": "Middle",
+      "fields": {},
+      "shape": {
+        "frameBlendPct": 15,
+        "chestContourPct": 46,
+        "pectoralPct": 58,
+        "chestPct": 100,
+        "shoulderPct": 100,
+        "heightPct": 100,
+        "torsoLenPct": 100,
+        "legLenPct": 100,
+        "armPct": 100,
+        "thighPct": 100,
+        "headPct": 100,
+        "jawWidthPct": 100,
+        "chinLengthPct": 100,
+        "eyeSizePct": 100,
+        "ribWidthPct": 0,
+        "ribDepthPct": 15,
+        "abdominalPct": 38,
+        "bellySoftnessPct": 22,
+        "waistPct": 95,
+        "hipPct": 103,
+        "buildPct": 100,
+        "bodyFatPct": 24,
+        "muscleTonePct": 42
+      }
+    }
+  ]
+}

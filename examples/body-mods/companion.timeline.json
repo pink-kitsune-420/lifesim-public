@@ -1,0 +1,33 @@
+{
+  "format": "lifesim.timeline",
+  "version": 3,
+  "playback": {
+    "seconds": 2,
+    "loop": false,
+    "tracks": {
+      "example.companion:length": "smooth"
+    }
+  },
+  "points": [
+    {
+      "label": "Copper",
+      "fields": {
+        "example.companion:ears": "cat",
+        "example.companion:tail": "brush",
+        "example.companion:length": 75,
+        "example.companion:curl": 30,
+        "example.companion:tint": "copper"
+      }
+    },
+    {
+      "label": "Snow",
+      "fields": {
+        "example.companion:ears": "dog",
+        "example.companion:tail": "long",
+        "example.companion:length": 145,
+        "example.companion:curl": 80,
+        "example.companion:tint": "snow"
+      }
+    }
+  ]
+}

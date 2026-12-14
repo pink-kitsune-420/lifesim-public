@@ -5,9 +5,13 @@
 // material. Every frame the contact solver sets a radius per ring and angle, and only the port's own vertex range
 // is rewritten and uploaded. Base stays anatomy-neutral: ports are registered by core (the mouth adapter) or by mods.
 import * as THREE from 'three';
+import { createHipSupport, type HipSupportZone } from './hip-support';
+import type { Rig3DPoseSignals } from './surface-regions';
+import { repairFoldedFaces } from './fold-repair';
 import {
   createPortSolverState,
   portRestRadius,
+  refreshPortSections,
   solvePortRings,
   type Rig3DPortContact,
   type Rig3DPortMetrics,
@@ -56,15 +60,35 @@ export interface Rig3DPortSpec extends Rig3DPortSolverSpec {
   adultOnly?: boolean;
   /** Shift of the opening from the region centre, in the region's tangent frame (mm). */
   offsetMm?: { u?: number; v?: number };
+  /** Minimum radius in mm reserved for the moving skin around a small but extensible opening. */
+  skirtRadiusMm?: number;
+  /** Optional smaller skin reserve to try once when the preferred cut has no valid closed loop. */
+  fallbackSkirtRadiusMm?: number;
+  /** Optional model-axis radii of the skin supported by the pelvis as a leg bends inward. */
+  hipSupportMm?: HipSupportZone['radiusMm'];
+  /** Optional additional footprint for a leg turned strongly inward. Requires hipSupportMm. */
+  hipInwardSupportMm?: HipSupportZone['inwardRadiusMm'];
+  /** Optional front crease volume and fraction of thigh spring influence to blend with the pelvis. */
+  hipFrontSupportMm?: HipSupportZone['frontRadiusMm'];
+  hipSpringShare?: number;
+  /** Bind-space shaping within the support volume, and retained inward support near neutral rotation. */
+  hipSupportBandsMm?: HipSupportZone['bandsMm'];
+  hipInwardHold?: number;
+  /** Local fraction (0–1) retained longer as a bent thigh rotates outward. */
+  hipSpreadHold?: number;
   rim: Rig3DPortRimSpec;
   canal: Rig3DPortSolverSpec['canal'] & {
     /** Centreline at normalised depth s ∈ [0, 1], in mm in the region's tangent frame (x = u, y = v, z = outward). */
     centerline?: (s: number) => THREE.Vector3;
+    /** Pose-dependent end displacement in tangent millimetres. The rim stays welded. */
+    bendMm?: () => { u: number; v: number };
     rugae?: { count: number; depthMm: number };
     /** Close the canal end with a vault. Otherwise the end stays open for an end structure. */
     closedEnd?: boolean;
   };
   tissue: Rig3DPortTissue;
+  /** Sample the deformed rim after contact repair, before dependent appendages are evaluated. */
+  afterContacts?: () => void;
   /** Optional closed structure at the canal end (e.g. an add-on's internal organ), skinned to the same bones. */
   endStructure?: (ctx: PortEndCtx) => PortEndInstance;
   materials?: { rimHex?: string; canalHex?: string; deepHex?: string; wetness?: number };
@@ -82,6 +106,8 @@ export interface Rig3DPortFrame {
 export interface Rig3DPortBinding {
   readonly id: string;
   readonly adultOnly: boolean;
+  /** Optional auxiliary surface displacement in the moving socket frame, mm. */
+  pathOffsetMm?: (s: number) => { u: number; v: number };
   /** Replace the contacts of one channel (default 'default'); the solver sees the union of all channels. */
   setContacts: (contacts: readonly Rig3DPortContact[], channel?: string) => void;
   getContacts: () => Rig3DPortContact[];
@@ -90,6 +116,8 @@ export interface Rig3DPortBinding {
   solve: (dtSeconds: number) => Rig3DPortMetrics;
   getMetrics: () => Rig3DPortMetrics;
   getRings: () => readonly Rig3DPortRingState[];
+  /** Call after changing the rest or maximum cross-sections, with length and topology unchanged. */
+  refreshSections?: () => void;
   /** Opening frame: position, outward axis and up. In model space, or a bone's local space when given its inverse bind. */
   socketLocal: (boneInverse?: THREE.Matrix4) => Rig3DOrificeSocket;
 }
@@ -136,6 +164,8 @@ interface PortBuild {
   U: THREE.Vector3;
   V: THREE.Vector3;
   N: THREE.Vector3;
+  bendU?: number;
+  bendV?: number;
   /** Rest centreline offsets from the origin (m), 3 per ring. */
   center: Float32Array;
   /** Ring frames: inward tangent, e1, e2 (3 each per ring). */
@@ -149,14 +179,19 @@ interface PortBuild {
   rimTris: Uint32Array;
   /** Rest rim positions (m), 3 per sample. */
   rimRest: Float32Array;
+  lastRim?: Float32Array;
+  repairSeam?: () => void;
+  guardSkirt?: () => void;
+  seam?: { rim: Float32Array; rimNormals: Float32Array; skirt: Float32Array; skirtNormals: Float32Array };
   /** Skirt rings between the rim and the cut loop: first vertex, ring count, blend per ring, rest positions. */
   skirtStart: number;
   skirtRings: number;
+  skirtRadiusMm: number;
   skirtT: Float32Array;
   skirtRest: Float32Array;
 }
 
-function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.Vector3, N: THREE.Vector3) {
+function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.Vector3, N: THREE.Vector3, live?: PortBuild) {
   const L = Math.max(1, spec.canal.lengthMm);
   const cl = (s: number, out: THREE.Vector3) => {
     let p: THREE.Vector3 | undefined;
@@ -168,8 +203,8 @@ function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.V
     if (!p || !Number.isFinite(p.x + p.y + p.z)) out.set(0, 0, -s * L);
     else out.copy(p);
     // Tangent coordinates (mm) → model-space offset (m).
-    const x = out.x;
-    const y = out.y;
+    const x = out.x + (live?.bendU ?? 0) * s * s;
+    const y = out.y + (live?.bendV ?? 0) * s * s;
     const z = out.z;
     return out
       .set(0, 0, 0)
@@ -178,10 +213,10 @@ function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.V
       .addScaledVector(N, z * MM);
   };
   const c0 = cl(0, new THREE.Vector3());
-  const center = new Float32Array(R * 3);
-  const tan = new Float32Array(R * 3);
-  const e1 = new Float32Array(R * 3);
-  const e2 = new Float32Array(R * 3);
+  const center = live?.center ?? new Float32Array(R * 3);
+  const tan = live?.tan ?? new Float32Array(R * 3);
+  const e1 = live?.e1 ?? new Float32Array(R * 3);
+  const e2 = live?.e2 ?? new Float32Array(R * 3);
   const p = new THREE.Vector3();
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
@@ -743,7 +778,17 @@ function buildPort(
   const N = frame.normal;
   const origin = frame.origin;
   const original = edit.triangles.slice();
-  const cut = cutOpening(edit, region, origin, U, V, N, Math.max(ra, 3), Math.max(rb, 3));
+  // cutOpening only replaces triangles after all boundary checks pass.
+  // A coarse replan may reach a neighbouring opening. Allow one opt-in
+  // retry on the unchanged mesh, preserving the actual rim dimensions.
+  const attempt = (radius: number) => cutOpening(edit, region, origin, U, V, N, Math.max(ra, radius), Math.max(rb, radius));
+  let reserve = clamp(spec.skirtRadiusMm ?? 3, 3, 25);
+  let cut = attempt(reserve);
+  const fallback = spec.fallbackSkirtRadiusMm;
+  if (!cut && fallback !== undefined && fallback >= 3 && fallback < reserve) {
+    reserve = fallback;
+    cut = attempt(reserve);
+  }
   if (!cut) return { build: null, status: 'cut-failed' };
   // UV of a point near a skin vertex, extrapolated with the texture's local gradient: an original triangle that
   // uses this exact vertex (so the same side of any UV seam) gives uv as an affine function of (u, v) in the
@@ -997,27 +1042,31 @@ function buildPort(
   }
   // Canal triangles face the lumen.
   const canal: number[] = [];
-  const cen = new THREE.Vector3();
-  const expect = new THREE.Vector3();
+  // Use the parameterisation's handedness for the whole strip. A local
+  // direction-to-centre test can reverse just one face of a narrow, curved
+  // section. That leaves two incident triangles traversing an edge alike.
+  const direct = new THREE.Vector3().crossVectors(U, V).dot(N) > 0;
+  const wall = (a: number, b: number, c: number) => {
+    if (direct) canal.push(a, b, c);
+    else canal.push(a, c, b);
+  };
   for (let k = 0; k < R - 1; k++) {
-    cen.fromArray(center, k * 3).add(origin);
     for (let j = 0; j < Nr; j++) {
       const j1 = (j + 1) % Nr;
       const a = ringVert(k, j);
       const b = ringVert(k, j1);
       const c = ringVert(k + 1, j);
       const d = ringVert(k + 1, j1);
-      edit.position(a, expect);
-      expect.subVectors(cen, expect);
-      const t1 = oriented(a, b, c, expect);
-      const t2 = oriented(b, d, c, expect);
-      canal.push(...t1, ...t2);
+      wall(a, b, c);
+      wall(b, d, c);
     }
   }
   if (apex >= 0) {
-    const back = endTan.clone().negate();
-    for (let j = 0; j < Nr; j++) canal.push(...oriented(apex, ringVert(R - 1, j), ringVert(R - 1, (j + 1) % Nr), back));
+    for (let j = 0; j < Nr; j++) wall(apex, ringVert(R - 1, j), ringVert(R - 1, (j + 1) % Nr));
   }
+  // At the join, incident faces must traverse the rim in opposite
+  // directions even when a coarse skin triangle slopes past vertical.
+  const join = (a: number, b: number, outside: number): [number, number, number] => (direct ? [b, a, outside] : [a, b, outside]);
   // Skirt rings between the rim and the loop, resampled from the removed skin, so the annulus keeps the body's
   // curvature and shading. Appended after the canal so ring indices stay rim, canal…, apex, skirt.
   const loopPoint = (j: number) => {
@@ -1034,7 +1083,10 @@ function buildPort(
     return Math.hypot(gp.dot(U) - planarRim(j)[0], gp.dot(V) - planarRim(j)[1]);
   });
   const medianGap = [...gaps].sort((x, y) => x - y)[Math.floor(Nr / 2)]!;
-  const K = Math.max(0, Math.min(3, Math.round(medianGap / (4 * MM)) - 1));
+  // Match the radial spacing of a wide skirt to its coarse circumference.
+  // This keeps the cut in budget without dropping wall rings or the seam.
+  const maxRows = spec.skirtRadiusMm && Nr <= 16 ? 1 : 3;
+  const K = Math.max(0, Math.min(maxRows, Math.round(medianGap / (4 * MM)) - 1));
   const skirtStart = edit.vertexCount;
   const skirtT = new Float32Array(K);
   const skirtRest = new Float32Array(K * Nr * 3);
@@ -1084,7 +1136,7 @@ function buildPort(
       const b = skirtVert(m, j1);
       const c = skirtVert(m + 1, j);
       const d = skirtVert(m + 1, j1);
-      annulus.push(...oriented(a, b, c, N), ...oriented(b, d, c, N));
+      annulus.push(...(m === 0 ? join(a, b, c) : oriented(a, b, c, N)), ...oriented(b, d, c, N));
     }
   }
   let j0 = 0;
@@ -1111,13 +1163,16 @@ function buildPort(
     const nextLoop = li < M ? (li + 1 < M ? cut.angle[li + 1]! : a0 + TAU) : Infinity;
     const nextRim = rj < Nr ? rimAngle(rj + 1) : Infinity;
     const rimCur = outer((j0 + rj) % Nr);
-    if (nextLoop <= nextRim) {
+    // Match the midpoint of each edge to the nearest opposite sample. Comparing
+    // only endpoints fans a long outer edge back to a distant inner vertex.
+    const loopAngle = li < M ? cut.angle[li]! : a0 + TAU;
+    if (nextLoop + loopAngle <= nextRim + rimAngle(rj)) {
       const t = oriented(cut.edgeA[li % M]!, cut.edgeB[li % M]!, rimCur, N);
       annulus.push(...t);
       li++;
     } else {
       const rimNext = outer((j0 + rj + 1) % Nr);
-      const t = oriented(cut.edgeA[li % M]!, rimCur, rimNext, N);
+      const t = K === 0 ? join(rimCur, rimNext, cut.edgeA[li % M]!) : oriented(cut.edgeA[li % M]!, rimCur, rimNext, N);
       annulus.push(...t);
       rj++;
     }
@@ -1148,6 +1203,7 @@ function buildPort(
       rimRest,
       skirtStart,
       skirtRings: K,
+      skirtRadiusMm: reserve,
       skirtT,
       skirtRest,
     },
@@ -1177,6 +1233,9 @@ export interface TorsoPortSystem {
   list: () => Rig3DPortHandle[];
   /** Canal rings × radial samples (Anatomy Detail canalRings/canalRadial); changing it rebuilds live. */
   setTessellation: (rings: number, radial: number) => void;
+  /** A full skin rewrite has restored all dynamic seam vertices. */
+  invalidateRims(): void;
+  afterContacts(signals?: Rig3DPoseSignals): void;
   /** Solve every port not already solved this frame and write its vertices. */
   update: (dtSeconds: number) => void;
   dispose: () => void;
@@ -1187,6 +1246,7 @@ export interface TorsoPortSystemOptions {
   geometry: THREE.BufferGeometry;
   /** Skeleton index of the hips bone (canal skinning). */
   hipsBoneIndex: number;
+  thighs?: { left: number; right: number; springSide?: (bone: number) => 0 | 1 | undefined };
   tessellation?: { rings: number; radial: number };
   /** False for characters under 18: adult-only contacts are dropped. Registration gating is the caller's job. */
   allowAdult?: boolean;
@@ -1299,6 +1359,10 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     const cosT = e.solver.scratch.cos;
     const sinT = e.solver.scratch.sin;
     const N = b.N;
+    // Only the first ring drives the seam. Avoid rebuilding and relaxing
+    // the annulus when motion stays inside the channel.
+    let changed = !b.lastRim;
+    const last = (b.lastRim ??= new Float32Array(Nr * 3));
     for (let k = 0; k < R; k++) {
       const ring = sr[k]!;
       const ax = ring.axialMm * MM;
@@ -1325,9 +1389,20 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
         const dz = c * ez + s * fz;
         const wv = b.rimW[j]! * fade;
         const i = (base + j) * 3;
-        P[i] = cx + dx * r + N.x * wv;
-        P[i + 1] = cy + dy * r + N.y * wv;
-        P[i + 2] = cz + dz * r + N.z * wv;
+        const px = Math.fround(cx + dx * r + N.x * wv);
+        const py = Math.fround(cy + dy * r + N.y * wv);
+        const pz = Math.fround(cz + dz * r + N.z * wv);
+        if (k === 0) {
+          const o = j * 3;
+          if (last[o] !== px || last[o + 1] !== py || last[o + 2] !== pz) changed = true;
+          last[o] = px;
+          last[o + 1] = py;
+          last[o + 2] = pz;
+          continue;
+        }
+        P[i] = px;
+        P[i + 1] = py;
+        P[i + 2] = pz;
         if (k > 0) {
           Nn[i] = -dx;
           Nn[i + 1] = -dy;
@@ -1341,52 +1416,140 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       P[b.apex * 3 + 1] = c.y;
       P[b.apex * 3 + 2] = c.z;
     }
-    // Skirt rings follow the rim's displacement, fading out toward the loop.
-    for (let m = 0; m < b.skirtRings; m++) {
-      const wgt = 1 - b.skirtT[m]!;
-      for (let j = 0; j < Nr; j++) {
-        const ri = (b.start + j) * 3;
-        const o = (m * Nr + j) * 3;
-        const i = (b.skirtStart + m * Nr + j) * 3;
-        P[i] = b.skirtRest[o]! + (P[ri]! - b.rimRest[j * 3]!) * wgt;
-        P[i + 1] = b.skirtRest[o + 1]! + (P[ri + 1]! - b.rimRest[j * 3 + 1]!) * wgt;
-        P[i + 2] = b.skirtRest[o + 2]! + (P[ri + 2]! - b.rimRest[j * 3 + 2]!) * wgt;
+    const rimStart = b.start * 3;
+    const skirtStart = b.skirtStart * 3;
+    const seam = (b.seam ??= {
+      rim: new Float32Array(Nr * 3),
+      rimNormals: new Float32Array(Nr * 3),
+      skirt: new Float32Array(Nr * b.skirtRings * 3),
+      skirtNormals: new Float32Array(Nr * b.skirtRings * 3),
+    });
+    if (changed) {
+      P.set(last, b.start * 3);
+      // Skirt rings follow the rim's displacement, fading out toward the loop.
+      for (let m = 0; m < b.skirtRings; m++) {
+        const wgt = 1 - b.skirtT[m]!;
+        for (let j = 0; j < Nr; j++) {
+          const ri = (b.start + j) * 3;
+          const o = (m * Nr + j) * 3;
+          const i = (b.skirtStart + m * Nr + j) * 3;
+          P[i] = b.skirtRest[o]! + (P[ri]! - b.rimRest[j * 3]!) * wgt;
+          P[i + 1] = b.skirtRest[o + 1]! + (P[ri + 1]! - b.rimRest[j * 3 + 1]!) * wgt;
+          P[i + 2] = b.skirtRest[o + 2]! + (P[ri + 2]! - b.rimRest[j * 3 + 2]!) * wgt;
+        }
       }
-    }
-    // Rim normals from the skin annulus.
-    const rimAcc = new Float32Array(Nr * 3);
-    const t = b.rimTris;
-    for (let q = 0; q < t.length; q += 3) {
-      const a = t[q]!;
-      const bb = t[q + 1]!;
-      const c = t[q + 2]!;
-      const e1x = P[bb * 3]! - P[a * 3]!;
-      const e1y = P[bb * 3 + 1]! - P[a * 3 + 1]!;
-      const e1z = P[bb * 3 + 2]! - P[a * 3 + 2]!;
-      const e2x = P[c * 3]! - P[a * 3]!;
-      const e2y = P[c * 3 + 1]! - P[a * 3 + 1]!;
-      const e2z = P[c * 3 + 2]! - P[a * 3 + 2]!;
-      const nx = e1y * e2z - e1z * e2y;
-      const ny = e1z * e2x - e1x * e2z;
-      const nz = e1x * e2y - e1y * e2x;
-      for (const v of [a, bb, c]) {
-        const j = v - b.start;
-        if (j < 0 || j >= Nr) continue;
-        rimAcc[j * 3] += nx;
-        rimAcc[j * 3 + 1] += ny;
-        rimAcc[j * 3 + 2] += nz;
+      // Recompute normals for the moving skirt too. Its initial samples were
+      // taken on the removed skin, before it was stitched to the rim.
+      const ringCount = Nr * (1 + b.skirtRings);
+      const rimAcc = new Float32Array(ringCount * 3);
+      const t = b.rimTris;
+      const refresh = () => {
+        rimAcc.fill(0);
+        for (let q = 0; q < t.length; q += 3) {
+          const a = t[q]!;
+          const bb = t[q + 1]!;
+          const c = t[q + 2]!;
+          const e1x = P[bb * 3]! - P[a * 3]!;
+          const e1y = P[bb * 3 + 1]! - P[a * 3 + 1]!;
+          const e1z = P[bb * 3 + 2]! - P[a * 3 + 2]!;
+          const e2x = P[c * 3]! - P[a * 3]!;
+          const e2y = P[c * 3 + 1]! - P[a * 3 + 1]!;
+          const e2z = P[c * 3 + 2]! - P[a * 3 + 2]!;
+          const nx = e1y * e2z - e1z * e2y;
+          const ny = e1z * e2x - e1x * e2z;
+          const nz = e1x * e2y - e1y * e2x;
+          for (const v of [a, bb, c]) {
+            const j = v >= b.skirtStart ? Nr + v - b.skirtStart : v - b.start;
+            if (j < 0 || j >= ringCount) continue;
+            rimAcc[j * 3] += nx;
+            rimAcc[j * 3 + 1] += ny;
+            rimAcc[j * 3 + 2] += nz;
+          }
+        }
+        for (let j = 0; j < ringCount; j++) {
+          const x = rimAcc[j * 3]!;
+          const y = rimAcc[j * 3 + 1]!;
+          const z = rimAcc[j * 3 + 2]!;
+          const len = Math.hypot(x, y, z);
+          if (len < 1e-20) continue;
+          const i = (j < Nr ? b.start + j : b.skirtStart + j - Nr) * 3;
+          Nn[i] = x / len;
+          Nn[i + 1] = y / len;
+          Nn[i + 2] = z / len;
+        }
+      };
+      refresh();
+      // Tension and external contacts can pull the first skin rows back through
+      // a dilated opening. Preserve a fraction of their remaining radial space.
+      if (e.spec.skirtRadiusMm && b.skirtRings) {
+        const reserve = b.skirtRadiusMm;
+        b.guardSkirt = () => {
+          let shifted = false;
+          for (let j = 0; j < Nr; j++) {
+            const u = cosT[j]!,
+              v = sinT[j]!;
+            const x = b.U.x * u + b.V.x * v,
+              y = b.U.y * u + b.V.y * v,
+              z = b.U.z * u + b.V.z * v;
+            const rim = (b.start + j) * 3;
+            // Skin contacts are additive to the solver. At closure the arc
+            // between samples can be much shorter than a lingering contact.
+            // Bound the extra motion by local spacing to preserve angular order.
+            const o = 3 * j;
+            const shiftX = P[rim]! - seam.rim[o]!,
+              shiftY = P[rim + 1]! - seam.rim[o + 1]!,
+              shiftZ = P[rim + 2]! - seam.rim[o + 2]!;
+            const delta = Math.hypot(shiftX, shiftY, shiftZ);
+            const limit = (0.25 * TAU * sr[0]!.radius[j]! * MM) / Nr;
+            if (delta > limit) {
+              const scale = limit / delta;
+              P[rim] = seam.rim[o]! + shiftX * scale;
+              P[rim + 1] = seam.rim[o + 1]! + shiftY * scale;
+              P[rim + 2] = seam.rim[o + 2]! + shiftZ * scale;
+              shifted = true;
+            }
+            const space = Math.max(2, reserve - sr[0]!.radius[j]!) * MM;
+            for (let m = 0; m < b.skirtRings; m++) {
+              const i = (b.skirtStart + m * Nr + j) * 3;
+              const dx = P[i]! - P[rim]!,
+                dy = P[i + 1]! - P[rim + 1]!,
+                dz = P[i + 2]! - P[rim + 2]!;
+              const push = b.skirtT[m]! * space - (x * dx + y * dy + z * dz);
+              // A deep crease can tuck under the rim when the wall dilates.
+              // Ease it toward the tangent plane only under stretch.
+              const w = 1 - b.skirtT[m]!;
+              const load = smoothstep(1, 8, sr[0]!.radius[j]! - sr[0]!.base[j]!);
+              const depth = dx * N.x + dy * N.y + dz * N.z;
+              const lift = Math.max(0, -depth + 0.002 * w) * load;
+              if (push <= 0 && !lift) continue;
+              P[i] += Math.max(0, push) * x + lift * N.x;
+              P[i + 1] += Math.max(0, push) * y + lift * N.y;
+              P[i + 2] += Math.max(0, push) * z + lift * N.z;
+              shifted = true;
+            }
+          }
+          if (shifted) refresh();
+        };
       }
-    }
-    for (let j = 0; j < Nr; j++) {
-      const x = rimAcc[j * 3]!;
-      const y = rimAcc[j * 3 + 1]!;
-      const z = rimAcc[j * 3 + 2]!;
-      const len = Math.hypot(x, y, z);
-      if (len < 1e-20) continue;
-      const i = (b.start + j) * 3;
-      Nn[i] = x / len;
-      Nn[i + 1] = y / len;
-      Nn[i + 2] = z / len;
+      // The outer skin stays pinned. Slide the rim only in depth, preserving
+      // the solver's aperture in the tangent plane. The skirt may move freely.
+      b.repairSeam = () =>
+        repairFoldedFaces(P, t, Nn, refresh, undefined, (i, g) => {
+          if (i < b.start) g.setScalar(0);
+          else if (i < b.skirtStart) g.projectOnVector(N);
+        });
+      b.repairSeam();
+      seam.rim.set(P.subarray(rimStart, rimStart + seam.rim.length));
+      seam.rimNormals.set(Nn.subarray(rimStart, rimStart + seam.rim.length));
+      seam.skirt.set(P.subarray(skirtStart, skirtStart + seam.skirt.length));
+      seam.skirtNormals.set(Nn.subarray(skirtStart, skirtStart + seam.skirt.length));
+    } else {
+      // Contacts apply offsets on top of the solver result. Restore that
+      // result every frame so displacement cannot accumulate on a stationary rim.
+      P.set(seam.rim, rimStart);
+      Nn.set(seam.rimNormals, rimStart);
+      P.set(seam.skirt, skirtStart);
+      Nn.set(seam.skirtNormals, skirtStart);
     }
     // Upload only this port's range. If nothing has rendered for a while, fall back to one full upload.
     if (posAttr.updateRanges.length > 64) posAttr.clearUpdateRanges();
@@ -1397,7 +1560,48 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     nrmAttr.needsUpdate = true;
   };
 
+  let support: ReturnType<typeof createHipSupport>;
   const offRebuild = regions.onRebuild(() => {
+    support?.dispose();
+    support = undefined;
+    // One normalized byte per vertex. The moving wall keeps the same
+    // parameterization through contact and independent paint updates.
+    let depth: Uint8Array | undefined;
+    for (const entry of ports.values()) {
+      const b = entry.build;
+      if (!b) continue;
+      depth ??= new Uint8Array(geometry.getAttribute('position').count);
+      for (let k = 1; k < b.rings; k++) {
+        const first = b.start + k * b.radial;
+        depth.fill(Math.round((255 * k) / (b.rings - 1)), first, first + b.radial);
+      }
+      if (b.apex >= 0) depth[b.apex] = 255;
+    }
+    if (depth) geometry.setAttribute('portDepth', new THREE.BufferAttribute(depth, 1, true));
+    else geometry.deleteAttribute('portDepth');
+    if (opts.thighs) {
+      const zones: HipSupportZone[] = [];
+      for (const e of ports.values()) {
+        const r = e.spec.hipSupportMm;
+        if (e.build && r && [r.x, r.y, r.z].every((n) => Number.isFinite(n) && n > 0)) {
+          const more = e.spec.hipInwardSupportMm;
+          const inwardRadiusMm = more && [more.x, more.y, more.z].every((n) => Number.isFinite(n) && n > 0) ? more : undefined;
+          const front = e.spec.hipFrontSupportMm;
+          const frontRadiusMm = front && [front.x, front.y, front.z].every((n) => Number.isFinite(n) && n > 0) ? front : undefined;
+          zones.push({
+            center: e.build.origin,
+            radiusMm: r,
+            inwardRadiusMm,
+            frontRadiusMm,
+            springShare: e.spec.hipSpringShare,
+            bandsMm: e.spec.hipSupportBandsMm,
+            inwardHold: e.spec.hipInwardHold,
+            spreadHold: e.spec.hipSpreadHold,
+          });
+        }
+      }
+      if (zones.length) support = createHipSupport(geometry, regions.basePositions(), zones, { hips: opts.hipsBoneIndex, ...opts.thighs });
+    }
     for (const e of ports.values()) {
       if (!e.build) continue;
       writeVertices(e);
@@ -1425,6 +1629,26 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     const all: Rig3DPortContact[] = [];
     for (const list of e.channels.values()) for (const c of list) all.push(c);
     solvePortRings(e.spec, all, e.solver, dt, e.tone);
+    const b = e.build;
+    if (b && e.spec.canal.bendMm) {
+      let u = 0,
+        v = 0;
+      try {
+        const delta = e.spec.canal.bendMm();
+        if (Number.isFinite(delta.u) && Number.isFinite(delta.v)) {
+          const weight = Math.min(1, (e.spec.canal.lengthMm * 0.15) / Math.max(0.001, Math.hypot(delta.u, delta.v)));
+          u = weight * delta.u;
+          v = weight * delta.v;
+        }
+      } catch {
+        /* A missing pose returns to rest. */
+      }
+      if (u !== b.bendU || v !== b.bendV) {
+        b.bendU = u;
+        b.bendV = v;
+        ringFrames(e.spec, b.rings, b.U, b.V, b.N, b);
+      }
+    }
     writeVertices(e);
     if (e.end?.update) {
       try {
@@ -1453,6 +1677,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     solve: (dt) => solveEntry(e, dt),
     getMetrics: () => e.solver.metrics,
     getRings: () => e.solver.rings,
+    refreshSections: () => refreshPortSections(e.spec, e.solver),
     socketLocal(boneInverse) {
       const b = e.build;
       const position = b ? b.origin.clone() : new THREE.Vector3();
@@ -1499,6 +1724,10 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     unregister(id) {
       const e = ports.get(id);
       if (!e) return false;
+      if (e.spec.hipSupportMm) {
+        support?.dispose();
+        support = undefined;
+      }
       ports.delete(id);
       e.status = 'disposed';
       try {
@@ -1518,6 +1747,20 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       rings = nr;
       radial = nn;
       if (ports.size) regions.invalidate();
+    },
+    afterContacts(signals) {
+      if (signals) support?.update(signals);
+      // Rim tension and contact normals can turn the last row of triangles
+      // inside out after the port solver has cached its uncompressed surface.
+      // Repair only the live buffer. The cache remains the next frame's baseline.
+      for (const e of ports.values()) {
+        e.build?.guardSkirt?.();
+        e.build?.repairSeam?.();
+        if (e.build) e.spec.afterContacts?.();
+      }
+    },
+    invalidateRims() {
+      for (const e of ports.values()) if (e.build) e.build.lastRim = undefined;
     },
     update(dt) {
       for (const e of ports.values()) {
@@ -1614,14 +1857,42 @@ export function createOralPortAdapter(opts: {
     },
     tissue: { elasticity: 0.82, restingTone: 0.2, damping: 0.3, recoverySec: 0.6, friction: 0.35, ...(opts.tissue ?? {}) },
   };
+  const binding = createSurfaceBinding({ ...opts, id: opts.id ?? 'mouth', spec });
+  return {
+    ...binding,
+    oralPose() {
+      const m = binding.getMetrics();
+      const h = m.apertureMm.h;
+      const lipRange = 14;
+      return {
+        lipOpen: clamp((h - restH) / lipRange, 0, 1),
+        jawOpen: clamp((h - restH - 4) / (2 * maxR - restH - 4), 0, 1),
+        lipStretch: clamp((m.apertureMm.w - restW) / Math.max(1, 2 * maxR - restW), 0, 1),
+        engaged: binding.getContacts().length > 0,
+      };
+    },
+  };
+}
+
+/** Solver for an existing continuous mesh. The caller owns the mesh and samples its rings. */
+export function createSurfaceBinding(opts: {
+  id: string;
+  spec: Rig3DPortSolverSpec;
+  socket: () => Rig3DOrificeSocket;
+  rings?: number;
+  radial?: number;
+  adultOnly?: boolean;
+  allowAdult?: boolean;
+}): Rig3DPortBinding {
+  const spec = opts.spec;
   const allowAdult = opts.allowAdult ?? false;
-  const solver = createPortSolverState(spec, 6, 24, opts.id ?? 'mouth');
+  const solver = createPortSolverState(spec, opts.rings ?? 6, opts.radial ?? 24, opts.id);
   const channels = new Map<string, Rig3DPortContact[]>();
   let tone: Rig3DPortSolverInput = { openGain: 0.95 };
   const contacts = () => [...channels.values()].flat();
   return {
-    id: opts.id ?? 'mouth',
-    adultOnly: false,
+    id: opts.id,
+    adultOnly: opts.adultOnly ?? false,
     setContacts(list, channel = 'default') {
       channels.set(channel, filterPortContacts(list, allowAdult));
     },
@@ -1635,6 +1906,7 @@ export function createOralPortAdapter(opts: {
     },
     getMetrics: () => solver.metrics,
     getRings: () => solver.rings,
+    refreshSections: () => refreshPortSections(spec, solver),
     socketLocal(boneInverse) {
       const s = opts.socket();
       const out = { position: s.position.clone(), axis: s.axis.clone(), up: s.up.clone() };
@@ -1644,17 +1916,6 @@ export function createOralPortAdapter(opts: {
         out.up.transformDirection(boneInverse);
       }
       return out;
-    },
-    oralPose() {
-      const m = solver.metrics;
-      const h = m.apertureMm.h;
-      const lipRange = 14;
-      return {
-        lipOpen: clamp((h - restH) / lipRange, 0, 1),
-        jawOpen: clamp((h - restH - 4) / (2 * maxR - restH - 4), 0, 1),
-        lipStretch: clamp((m.apertureMm.w - restW) / Math.max(1, 2 * maxR - restW), 0, 1),
-        engaged: contacts().length > 0,
-      };
     },
   };
 }

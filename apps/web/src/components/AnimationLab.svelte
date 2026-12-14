@@ -1,5 +1,9 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import StudioHistory from './StudioHistory.svelte';
+  import { readSequence, writeSequence, readSceneTrack, validDuration, maxSteps } from '../lib/rig3d/scene-file';
+  import { alignRigToFurniture } from '../lib/rig3d';
+  import StudioWorkspace from './StudioWorkspace.svelte';
+  import { onDestroy, tick } from 'svelte';
   import {
     artStylePresets,
     BUILTIN_POSES,
@@ -36,11 +40,18 @@
     type OralAnimationInput,
     type Rig3DAnatomyFrameStats,
     type MeshQualityReport,
+    inspectCrossings,
     type SurfaceBulgeReport,
     bulgeVerdict,
     type Rig3DCameraPreset,
     type Rig3DDetailState,
     type Rig3DInstance,
+    applyPortScene,
+    updatePortSceneObject,
+    releasePortScene,
+    normalizePortScene,
+    type Rig3DPortSceneSpec,
+    type Rig3DPortSceneObject,
     type Rig3DOrificeDefinition,
     type Rig3DOrificeInput,
     type Rig3DOrificeMetrics,
@@ -61,16 +72,89 @@
     type Rig3DColliderShapeKind,
     type Rig3DSceneCollider,
   } from '../lib/rig3d';
+  import { parseReview, parseStudioView, reviewMesh } from '../lib/rig3d/studio-review';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
+  import PairPanel from './PairPanel.svelte';
+  import { PairSession } from '../lib/studio/pair-session.svelte';
+  import { canPairFigure, pairPalettes, type Partner } from '../lib/rig3d/pair-preview';
+  import { createStudio } from '../lib/studio/session.svelte';
+  import { timed } from '../lib/studio/profile';
+  import { onOuterwearChange, onAnatomyChange } from '@lifesim/bundled';
+  import BodyShapeControls from './BodyShapeControls.svelte';
+  import { independentLook, frameFor, preserveDefaults } from '../lib/body-shape';
+
   import AnatomyTelemetryPanel from './AnatomyTelemetryPanel.svelte';
   import AnimationLibrary from './AnimationLibrary.svelte';
   import MakeupControls from './MakeupControls.svelte';
   import MultiOrificeControls, { type OrificeChoreographyPresetId } from './MultiOrificeControls.svelte';
   import OralAnimationControls from './OralAnimationControls.svelte';
+  import NailFinishControls from './NailFinishControls.svelte';
   import StudioStage3D from './StudioStage3D.svelte';
 
-  type LabTab = 'library' | 'body' | 'hands' | 'eyes' | 'oral' | 'orifices' | 'makeup' | 'character' | 'sequence' | 'debug';
+  type LabTab = 'pair' | 'library' | 'body' | 'hands' | 'eyes' | 'oral' | 'orifices' | 'makeup' | 'character' | 'sequence' | 'debug';
 
+  const workspaces: [LabTab, string, string?][] = [
+    ['character', 'Character'],
+    ['pair', 'Pair'],
+    ['body', 'Body', 'Body & Poses'],
+    ['hands', 'Hands', 'Hands & Props'],
+    ['eyes', 'Face', 'Eyes & Face'],
+    ['makeup', 'Makeup'],
+    ['library', 'Library'],
+    ['oral', 'Oral'],
+    ['orifices', 'Orifices'],
+    ['sequence', 'Sequence'],
+    ['debug', 'Debug'],
+  ];
+  let stage = $state<StudioStage3D>();
+  let pair = $state.raw<PairSession | null>(null);
+  let partner = $state<Partner>('Rowan');
+  let pairError = $state('');
+  let savedFigure = $state.raw<import('@lifesim/bundled').RigPalette | null>(null);
+  function startPair(figures = false) {
+    if (!stage || pair) return;
+    pairError = '';
+    const session = new PairSession(partner, figures);
+    try {
+      if (figures) {
+        if (!savedFigure || !canPairFigure(savedFigure) || !canPairFigure(palette)) throw Error('Select two eligible figures.');
+        stage.startPair(session, [
+          { ...savedFigure, actorId: 'pair-A' },
+          { ...$state.snapshot(palette), actorId: 'pair-B' },
+        ]);
+      } else stage.startPair(session, pairPalettes($state.snapshot(visualSpec), age, bodyFrame, partner));
+      colliderPreview.update(null, []);
+      pair = session;
+    } catch (e) {
+      session.dispose();
+      pairError = e instanceof Error ? e.message : 'Could not start preview.';
+    }
+  }
+  function stopPair() {
+    if (!pair) return;
+    stage?.stopPair();
+    pair.dispose();
+    pair = null;
+  }
+
+  let tabPanel = $state<HTMLDivElement>();
+  function navigateTabs(event: KeyboardEvent, index: number) {
+    const next =
+      event.key === 'ArrowLeft'
+        ? index - 1
+        : event.key === 'ArrowRight'
+          ? index + 1
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? workspaces.length - 1
+              : null;
+    if (next === null) return;
+    event.preventDefault();
+    const target = (next + workspaces.length) % workspaces.length;
+    ((event.currentTarget as HTMLButtonElement).parentElement?.children[target] as HTMLButtonElement)?.focus();
+    selectTab(workspaces[target]![0]);
+  }
   let activeTab = $state<LabTab>('library');
   let cameraMode = $state<Rig3DCameraPreset>('full');
   let initialYawDeg = $state(-22);
@@ -141,9 +225,21 @@
   });
 
   let playback = $state<RigPlaybackOptions>({ paused: false, speed: 1 });
+  const transport = $derived(pair ?? playback);
   let debugOverlay = $state<RigDebugOverlayOptions>({ showBones: false, showMuscles: false, wireframe: false });
   let telemetry = $state<AnatomyTelemetry | null>(null);
   let anatomyStats = $state<Rig3DAnatomyFrameStats | null>(null);
+  let crossingReadout = $state('');
+  function scanPose() {
+    const skin = labRig?.root.getObjectByName('torso_skin') as import('three').Mesh | undefined;
+    if (!skin) {
+      crossingReadout = 'No procedural skin in this view.';
+      return;
+    }
+    labRig?.root.updateMatrixWorld(true);
+    const { count, pairs } = inspectCrossings(skin);
+    crossingReadout = count + ' crossing pairs in this pose. ' + pairs.map(([a, b]) => a + ' / ' + b).join(' · ');
+  }
   let meshQuality = $state<MeshQualityReport | null>(null);
   /** The surface region with the most folded triangles, or 'none'. */
   const worstQualityRegion = (q: MeshQualityReport) => {
@@ -163,12 +259,79 @@
   let orificeDefinitions = $state<Rig3DOrificeDefinition[]>([]);
   let orificeInputs = $state<Record<string, Rig3DOrificeInput>>({});
   let orificeMetrics = $state<Record<string, Rig3DOrificeMetrics>>({});
+  let inspectionIds = $state<string[]>([]);
   let selectedOrificeId = $state('mouth');
   let simultaneousOrifices = $state(false);
   let phaseOffsetChoreography = $state(false);
   let debugJsonDraft = $state('');
   let debugStatus = $state('Capture a snapshot to inspect, share, or restore the current lab state.');
   let labRig: Rig3DInstance | null = null;
+  let syncLooks = $state(false);
+  let sceneData = $state<Rig3DPortSceneSpec>({ version: 1, ports: [] });
+  let sceneText = $state('');
+  let sceneMessage = $state('');
+  let sceneActive = false;
+  let objectKind = $state('cylinder');
+  let objectProfiles = $state<{ id: string; label: string; shape?: Rig3DPortSceneObject['shape'] }[]>([]);
+  function useScene(rig: Rig3DInstance) {
+    if (sceneData.ports.some((p) => p.objects?.some((o) => o.shape?.adultOnly)) && (dressState !== 'uncensored' || !isAdultHooksAllowed(age))) {
+      releasePortScene(rig.root);
+      sceneMessage = 'This scene requires an eligible figure and enabled edition.';
+      return;
+    }
+    const result = applyPortScene(rig, $state.snapshot(sceneData), { actorAge: age });
+    sceneMessage = result.refused.map((r) => r.what + ' · ' + r.reason).join(', ') || result.applied.length + ' active controls';
+  }
+  function setScene() {
+    sceneActive = true;
+    if (labRig) useScene(labRig);
+  }
+  function loadScene() {
+    try {
+      if (sceneText.length > 128000) throw Error();
+      const parsed = normalizePortScene(JSON.parse(sceneText));
+      if (!parsed) throw Error();
+      sceneData = parsed;
+      setScene();
+    } catch {
+      sceneMessage = 'Choose valid version 1 scene JSON under 128,000 characters.';
+    }
+  }
+  function clearScene() {
+    sceneActive = false;
+    if (labRig) releasePortScene(labRig.root);
+    sceneData = { version: 1, ports: [] };
+    sceneMessage = 'Scene released';
+  }
+  function addObject() {
+    const portId = selectedOrificeId || 'mouth';
+    let port = sceneData.ports.find((p) => p.portId === portId);
+    if (!port) {
+      sceneData.ports.push({ portId, objects: [] });
+      port = sceneData.ports.at(-1)!;
+    }
+    const objects = (port.objects ??= []);
+    if (objects.length >= 4) {
+      sceneMessage = 'Four objects fit per opening.';
+      return;
+    }
+    let n = 1;
+    while (objects.some((o) => o.id === 'item-' + n)) n++;
+    const shape = objectProfiles.find((p) => p.id === objectKind)?.shape;
+    objects.push({ id: 'item-' + n, ...(shape ? { shape: $state.snapshot(shape) } : { profileId: objectKind }), depthMm: 12, grip: 'free' });
+    setScene();
+  }
+  function adjustObject(portId: string, index: number, item: Rig3DPortSceneObject, change: Partial<Rig3DPortSceneObject>) {
+    Object.assign(item, change);
+    if (!labRig || !updatePortSceneObject(labRig, portId, index, item)) setScene();
+  }
+  function removeObject(portId: string, i: number) {
+    const port = sceneData.ports.find((p) => p.portId === portId);
+    port?.objects?.splice(i, 1);
+    if (!port?.objects?.length && !port?.hands?.length && !port?.contacts?.length)
+      sceneData.ports = sceneData.ports.filter((p) => p.portId !== portId);
+    setScene();
+  }
   let lastAppliedRig: Rig3DInstance | null = null;
   // T-2520: soft tissue (per-region jiggle and firmness, secondary motion) and skin contact tryouts.
   let softTissue = $state<Rig3DSoftTissueSettings>(defaultSoftTissueSettings());
@@ -219,6 +382,7 @@
   }
   function clearSkinTryouts() {
     labRig?.clearSkinContacts?.('lab');
+    pinnedSolids = [];
     contactObject = { ...contactObject, kind: 'none' };
     setSidePress(0);
     skinContactStatus = 'Contacts released.';
@@ -261,6 +425,7 @@
     }
     sidePressMm = mm;
   }
+  let pinnedSolids = $state<(typeof contactObject)[]>([]);
   const contactObjectKinds: { id: ContactObjectKind; label: string }[] = [
     { id: 'none', label: 'None' },
     { id: 'sphere', label: 'Sphere' },
@@ -274,7 +439,10 @@
     { id: 'chestR', label: 'Chest (right)', bone: 'chest' },
     { id: 'belly', label: 'Belly', bone: 'spine' },
     { id: 'gluteL', label: 'Glute', bone: 'hips' },
-    { id: 'innerThighL', label: 'Thigh', bone: 'hips' },
+    { id: 'innerThighL', label: 'Thigh (left)', bone: 'lThigh' },
+    { id: 'innerThighR', label: 'Thigh (right)', bone: 'rThigh' },
+    { id: 'gluteR', label: 'Glute (right)', bone: 'hips' },
+    { id: 'sternum', label: 'Sternum', bone: 'chest' },
   ];
   const siteForObject = (rig: Rig3DInstance, id: string) => {
     const site = rig.resolveSkinSite?.(id);
@@ -285,6 +453,12 @@
   let collidersShown = false;
   function updateLabColliders(rig: Rig3DInstance) {
     const list: Rig3DSceneCollider[] = [];
+    for (const [index, obj] of pinnedSolids.entries()) {
+      const site = siteForObject(rig, obj.site);
+      if (!site || obj.kind === 'none') continue;
+      const shape = contactObjectShape(obj.kind, obj.sizeMm);
+      list.push({ id: 'fixed-' + index, shape, matrixWorld: contactObjectAt(site, shape, obj.pushMm) });
+    }
     const obj = contactObject;
     if (obj.kind !== 'none') {
       const site = siteForObject(rig, obj.site);
@@ -322,12 +496,23 @@
   const art = $derived(currentArtStyle());
   let modHookVersion = $state(0);
   const unsubModHooks = subscribeRig3DModHooks(() => {
+    stopPair();
+    savedFigure = null;
     modHookVersion++;
   });
+  let pendingAddon = $state<string | null>(null);
   const unsubEdition = onEditionChange(() => {
+    stopPair();
+    savedFigure = null;
     modHookVersion++;
+    pendingAddon = null;
+    lastCheck = null;
+    reviewMessage = '';
+    testNote = '';
+    debugJsonDraft = '';
   });
   onDestroy(() => {
+    stopPair();
     unsubModHooks();
     unsubEdition();
     labRig?.setSceneColliders?.('lab', []);
@@ -336,11 +521,14 @@
 
   const installedAddons = $derived.by(() => {
     void modHookVersion;
-    return editionAddonsOf();
+    return editionAddonsOf().map((addon) => ({ ...addon, enabled: isEditionAddonEnabled(addon.id) }));
   });
   const adultAddon = $derived.by(() => {
     void modHookVersion;
-    return activeEditionAddon(age);
+    return isAdultHooksAllowed(age) ? activeEditionAddon(age) : null;
+  });
+  $effect(() => {
+    if (!adultAddon || dressState !== 'uncensored' || !Number.isFinite(age) || age < 18) savedFigure = null;
   });
   const adultExtensions = $derived.by(() => {
     void modHookVersion;
@@ -355,19 +543,30 @@
     return rig3DAttachmentHooksOf({ actorAge: age });
   });
 
+  function changeProfile(style: string) {
+    studio.choose(
+      'Change chest profile',
+      { ...independentLook(visualSpec, palette), chestStyle: style, chestContourPct: style === 'subtle' ? '30' : undefined },
+      {},
+      preserveDefaults(adultExtensions, customAnatomy, palette),
+    );
+  }
+
   const palette = $derived(
-    rigPaletteFromVisualSpec(visualSpec, {
-      actorId: 'animation-lab',
-      pronouns,
-      bodyFrame,
-      chestTrait: visualSpec.chestStyle,
-      age,
-      dressState,
-      expression: expressionOverride,
-      exertionPct: animState.breathing?.exertionPct ?? 15,
-      makeupConfig,
-      customAnatomy,
-    }),
+    timed('palette', () =>
+      rigPaletteFromVisualSpec(visualSpec, {
+        actorId: 'animation-lab',
+        pronouns,
+        bodyFrame,
+        chestTrait: visualSpec.chestStyle,
+        age,
+        dressState,
+        expression: expressionOverride,
+        exertionPct: animState.breathing?.exertionPct ?? 15,
+        makeupConfig,
+        customAnatomy,
+      }),
+    ),
   );
   const pose = $derived(BUILTIN_POSES[poseId] ?? BUILTIN_POSES['squat-stand']);
 
@@ -381,6 +580,11 @@
   let seqPlaying = $state(false);
   let seqStepDuration = $state(2.5);
   let seqJsonDraft = $state('');
+  let seqTime = $state(0);
+  let seqPreview = $state(false);
+  let seqStamp = 0;
+  let seqNote = $state('');
+  const seqTotal = $derived(seqTrack.keyframes.reduce((t, k) => t + k.durationSec, 0));
   let seqActiveIndex = $state(0);
   const timelinePlayer = createSceneTimelinePlayer({ id: 'lab-sequence', title: 'Animation Sequence', loop: true, keyframes: [] });
 
@@ -446,9 +650,26 @@
     });
   }
 
+  // Keep personal notes and roleplay preferences out of diagnostic downloads.
+  function diagnosticFields() {
+    const fields = new Set(
+      adultExtensions.flatMap((ext) =>
+        ext.fields
+          .filter(
+            (f) =>
+              f.kind !== 'text' &&
+              (f.progression || f.promptChannel === 'visual' || f.promptChannel === 'both' || ext.shapeSteps?.fields.includes(f.key)),
+          )
+          .flatMap((f) => [ext.id + ':' + f.key, f.key]),
+      ),
+    );
+    return Object.fromEntries(Object.entries(customAnatomy).filter(([id]) => fields.has(id)));
+  }
   function captureLabSnapshot() {
     return {
       version: 1 as const,
+      view: stage?.readView(),
+      artStyle: art.id,
       state: structuredClone(
         $state.snapshot({
           cameraMode,
@@ -465,7 +686,7 @@
           age,
           dressState,
           makeupConfig,
-          customAnatomy,
+          customAnatomy: diagnosticFields(),
           seqTrack,
         }),
       ),
@@ -478,7 +699,12 @@
   }
 
   function selectTab(tab: LabTab) {
+    if (tab !== 'pair') stopPair();
+    pendingAddon = null;
+    if (activeTab === 'sequence' && tab !== activeTab) stopSequence();
+    if (activeTab === 'character' && tab !== activeTab) studio.track.finish();
     activeTab = tab;
+
     if (tab === 'debug' && !debugJsonDraft) captureDebugSnapshot('Snapshot captured. Edit the JSON or load it to reproduce this state.');
   }
 
@@ -494,21 +720,70 @@
 
   function downloadDebugSnapshot() {
     captureDebugSnapshot();
-    const url = URL.createObjectURL(new Blob([debugJsonDraft], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `lifesim-animation-${new Date().toISOString().replaceAll(':', '-')}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadJson(debugJsonDraft, 'animation');
     debugStatus = 'Snapshot downloaded.';
   }
 
+  function downloadJson(text: string, kind: string) {
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `lifesim-${kind}-${new Date().toISOString().replaceAll(':', '-')}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const hasMesh = $derived(stage?.hasReviewMesh());
+  const liveReview = $derived(hasMesh ? reviewMesh(anatomyStats, detailState, meshQuality) : null);
+  let checkFile = $state<HTMLInputElement>();
+  async function openCheck(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      debugJsonDraft = await file.text();
+      loadDebugSnapshot();
+      reviewMessage = debugStatus;
+    } catch {
+      reviewMessage = 'Could not read this file.';
+    }
+  }
+  let lastCheck = $state.raw<{ metrics: NonNullable<ReturnType<typeof reviewMesh>>; snapshot: ReturnType<typeof captureLabSnapshot> } | null>(null);
+  let reviewMessage = $state('');
+  let testNote = $state('');
+  function checkMesh() {
+    selectTab('debug');
+    if (window.matchMedia('(max-width: 960px)').matches) void tick().then(() => tabPanel?.scrollIntoView({ block: 'start' }));
+    const scan = stage?.scanSkin();
+    const metrics = scan && reviewMesh(scan.stats, scan.detail, scan.quality);
+    if (!metrics) {
+      reviewMessage = 'No new reading. Use the built-in 3D skin view and wait for edits to finish.';
+      return;
+    }
+    lastCheck = { metrics, snapshot: captureLabSnapshot() };
+    reviewMessage = 'Settings and counts captured. Edit the model to compare with this check.';
+  }
+  function saveCheck() {
+    if (!lastCheck) return;
+    downloadJson(JSON.stringify({ ...lastCheck.snapshot, review: { ...lastCheck.metrics, note: testNote } }, null, 2), 'mesh-check');
+  }
   function loadDebugSnapshot() {
     try {
-      const parsed = JSON.parse(debugJsonDraft) as Partial<ReturnType<typeof captureLabSnapshot>>;
+      const { review, ...parsed } = JSON.parse(debugJsonDraft) as ReturnType<typeof captureLabSnapshot> & { review?: unknown };
+      const report = review === undefined ? null : parseReview(review);
+      if (review !== undefined && !report) throw Error('Invalid measurements');
       const next = parsed.state;
       if (parsed.version !== 1 || !next?.animState || !next.oralState) throw new Error('Invalid snapshot');
-      cameraMode = next.cameraMode ?? cameraMode;
+      const view = parseStudioView(parsed.view);
+      if (parsed.view !== undefined && !view) throw Error('Invalid camera');
+      if (next.age !== undefined && (!Number.isFinite(next.age) || next.age < 18 || next.age > 85)) throw Error('Invalid adult age');
+      if (next.dressState !== undefined && !['clothed', 'basewear', 'uncensored'].includes(next.dressState)) throw Error('Invalid wear mode');
+      if (next.dressState === 'uncensored' && (next.age === undefined || !isAdultHooksAllowed(next.age))) {
+        debugStatus = 'Enable the required adult edition before loading this snapshot.';
+        return;
+      }
+      if (next.cameraMode) focusCamera(next.cameraMode);
+      if (view) void stage?.restoreView(view);
       poseId = next.poseId ?? poseId;
       furnitureId = next.furnitureId ?? furnitureId;
       expressionOverride = next.expressionOverride ?? expressionOverride;
@@ -521,12 +796,13 @@
       age = next.age ?? age;
       dressState = next.dressState ?? dressState;
       makeupConfig = next.makeupConfig ?? makeupConfig;
-      customAnatomy = next.customAnatomy ?? customAnatomy;
+      if (next.customAnatomy) {
+        const visual = diagnosticFields();
+        const retained = Object.fromEntries(Object.entries(customAnatomy).filter(([id]) => !Object.hasOwn(visual, id)));
+        customAnatomy = { ...retained, ...next.customAnatomy };
+      }
       if (next.seqTrack && Array.isArray(next.seqTrack.keyframes)) {
-        seqPlaying = false;
-        timelinePlayer.pause();
-        seqTrack = next.seqTrack;
-        timelinePlayer.setTrack($state.snapshot(seqTrack));
+        assignSequence(readSceneTrack(next.seqTrack));
       }
       orificeInputs = next.orificeInputs ?? {};
       touchedOrificeIds.clear();
@@ -535,7 +811,14 @@
       labRig?.resetAllOrifices?.();
       lastAppliedRig = null;
       if (labRig) refreshOrificeTelemetry(labRig);
-      debugStatus = 'Snapshot loaded. The lab now matches the imported state.';
+      if (report) {
+        lastCheck = { metrics: report.metrics, snapshot: parsed };
+        testNote = report.note;
+      }
+      debugStatus =
+        parsed.artStyle && parsed.artStyle !== art.id
+          ? 'Snapshot loaded. For matching lighting, select ' + parsed.artStyle + ' in Character.'
+          : 'Snapshot loaded. Camera and character settings restored.';
     } catch {
       debugStatus = 'Could not load this JSON. Use a valid version 1 Animation Lab snapshot.';
     }
@@ -562,6 +845,7 @@
   }
 
   function resetAll() {
+    stopPair();
     oralState = {
       mode: 'auto',
       action: 'auto',
@@ -613,9 +897,11 @@
   }
 
   function addCurrentKeyframe() {
+    if (!validDuration(seqStepDuration) || seqTrack.keyframes.length >= maxSteps) return;
     const step: SceneKeyframe = {
+      poseId,
       id: `kf-${Date.now().toString(36)}`,
-      label: `${animState.bodyLoop ?? 'idle'} · ${oralState.action ?? oralState.mode ?? 'auto'}`,
+      label: `${poseId} · ${animState.bodyLoop ?? 'idle'} · ${oralState.action ?? oralState.mode ?? 'auto'}`,
       durationSec: seqStepDuration,
       expression: expressionOverride,
       furnitureId,
@@ -623,24 +909,100 @@
       makeup: structuredClone($state.snapshot(makeupConfig)),
     };
     step.animation!.oral = structuredClone($state.snapshot(oralState));
-    const nextKfs = [...seqTrack.keyframes, step];
-    seqTrack = { ...seqTrack, keyframes: nextKfs };
-    timelinePlayer.setTrack($state.snapshot(seqTrack));
+    editSequence('Add pose', [...$state.snapshot(seqTrack.keyframes), step]);
   }
-
+  function stopSequence(keep = false) {
+    seqPlaying = false;
+    timelinePlayer.stop();
+    seqTime = seqActiveIndex = 0;
+    if (studio.track.preview === 'sequence') studio.track.finish(keep);
+    if (seqPreview && labRig) {
+      labRig.applyPose(pose);
+      alignRigToFurniture(labRig, furnitureId);
+      labRig.setExpression?.(expressionOverride);
+      labRig.setMakeup?.(makeupConfig);
+      labRig.setAnimationState?.({ ...animState, oral: oralState });
+    }
+    seqPreview = false;
+  }
+  function assignSequence(next: SceneAnimationTrack) {
+    stopSequence();
+    seqTrack = next;
+    timelinePlayer.setTrack(next);
+  }
+  function editSequence(label: string, keyframes: SceneKeyframe[], loop = seqTrack.loop) {
+    const before = $state.snapshot(seqTrack);
+    studio.run((d) => d.editState(label, before, { ...before, keyframes, loop }, assignSequence));
+  }
+  function modifyStep(i: number, action: 'remove' | 'earlier' | 'later' | number) {
+    const keys = $state.snapshot(seqTrack.keyframes);
+    if (typeof action === 'number') {
+      if (!validDuration(action)) return;
+      keys[i]!.durationSec = action;
+    } else {
+      const step = keys.splice(i, 1)[0]!;
+      if (action !== 'remove') keys.splice(i + (action === 'earlier' ? -1 : 1), 0, step);
+    }
+    editSequence(typeof action === 'number' ? 'Time pose' : action === 'remove' ? 'Remove pose' : 'Move pose', keys);
+  }
+  function syncSequence() {
+    const st = timelinePlayer.getState();
+    seqPreview = true;
+    seqActiveIndex = st.activeIndex;
+    seqTime = timelinePlayer.time();
+    seqPlaying = st.playing;
+    if (syncLooks && studio.track.available && studio.track.points.length > 1 && seqTotal) {
+      studio.track.follow(seqTime / seqTotal);
+      if (studio.track.preview !== 'sequence') stopSequence();
+    }
+  }
+  function seekSequence(t: number) {
+    if (!labRig) return;
+    timelinePlayer.pause();
+    timelinePlayer.seek(t, labRig);
+    syncSequence();
+  }
   function toggleSeqPlay() {
-    if (seqPlaying) {
-      seqPlaying = false;
-      timelinePlayer.pause();
-    } else if (seqTrack.keyframes.length > 0) {
-      timelinePlayer.setTrack($state.snapshot(seqTrack));
-      timelinePlayer.play(seqActiveIndex);
-      seqPlaying = true;
+    if (seqPlaying) timelinePlayer.pause();
+    else {
+      seqStamp = performance.now();
+      timelinePlayer.resume();
+    }
+    seqPlaying = timelinePlayer.getState().playing;
+  }
+  function exportSequence(combined = false) {
+    try {
+      seqJsonDraft = writeSequence($state.snapshot(seqTrack), studio.registry, combined ? studio.track.line : undefined, syncLooks);
+      seqNote = 'Copy the JSON below to save it. Check labels and speech before sharing.';
+    } catch (e) {
+      seqNote = String(e);
+    }
+  }
+  function loadSequence() {
+    try {
+      const incoming = readSequence(seqJsonDraft, studio.registry);
+      const sequence = $state.snapshot(seqTrack);
+      const before = { sequence, line: studio.track.line, follow: syncLooks };
+      if (incoming.line) {
+        studio.run((d) =>
+          d.editState('Load sequence and looks', before, incoming, (state) => {
+            assignSequence(state.sequence);
+            studio.track.install(state.line);
+            syncLooks = state.follow;
+          }),
+        );
+      } else studio.run((d) => d.editState('Load sequence', sequence, incoming.sequence, assignSequence));
+      seqNote = studio.error || 'Loaded ' + incoming.sequence.keyframes.length + ' steps.';
+    } catch (e) {
+      seqNote = e instanceof SyntaxError ? 'Could not read this JSON.' : String(e);
     }
   }
 
   function refreshOrificeTelemetry(rig: Rig3DInstance) {
     const definitions = rig.getOrifices?.() ?? [];
+    const ids = definitions.filter((def) => rig.getInspectionPort?.(def.id)).map((def) => def.id);
+    if (ids.join('|') !== inspectionIds.join('|')) inspectionIds = ids;
+    if (cameraMode.startsWith('port-') && !ids.includes(selectedOrificeId)) focusCamera('full');
     const signature = definitions.map((definition) => definition.id).join('|');
     if (signature !== orificeSignature) {
       orificeSignature = signature;
@@ -695,6 +1057,7 @@
   }
 
   function resetAllOrifices() {
+    clearScene();
     touchedOrificeIds.clear();
     orificeInputs = {};
     orificeSignature = '';
@@ -769,6 +1132,17 @@
     }
   }
 
+  const previewPoses: [PoseId, string][] = [
+    ['squat-stand', 'Stand'],
+    ['sit-couch-relax', 'Relaxed seat'],
+    ['squat-deep', 'Deep squat'],
+    ['pushup-low', 'Low push-up'],
+  ];
+  function previewPose(id: PoseId) {
+    stopSequence();
+    poseId = id;
+    animState = { ...animState, bodyLoop: 'pose-static', activeModAnimationId: null };
+  }
   function focusOrifice(definition: Rig3DOrificeDefinition) {
     selectedOrificeId = definition.id;
     if (definition.defaultCameraPreset) cameraMode = definition.defaultCameraPreset;
@@ -776,18 +1150,27 @@
     initialYawDeg = 0;
   }
 
-  function handleFrameStep(dtSeconds: number, rig: Rig3DInstance) {
+  function handleFrameStep(_dtSeconds: number, rig: Rig3DInstance) {
     labRig = rig;
     if (rig !== lastAppliedRig) {
       lastAppliedRig?.setSceneColliders?.('lab', []);
       colliderPreview.update(null, []);
       collidersShown = false;
       lastAppliedRig = rig;
+      crossingReadout = '';
+      objectProfiles = (rig.getObjectProfiles?.() ?? []).filter((p) => !p.id.startsWith('scene:')).map((p) => ({ id: p.id, label: p.label ?? p.id }));
+      for (const shape of rig.getSceneShapes?.() ?? []) objectProfiles.push({ id: 'template:' + shape.id, label: shape.label ?? shape.id, shape });
+      if (sceneData.ports.some((p) => p.objects?.some((o) => o.shape?.adultOnly)) && (dressState !== 'uncensored' || !isAdultHooksAllowed(age))) {
+        clearScene();
+        sceneText = '';
+      }
+      if (!objectProfiles.some((p) => p.id === objectKind)) objectKind = 'cylinder';
       rig.setSoftTissueSettings?.(softTissue);
       for (const id of touchedOrificeIds) {
         const input = orificeInputs[id];
         if (input) rig.setOrificeState?.(id, input);
       }
+      if (sceneActive) useScene(rig);
     }
     updateLabColliders(rig);
     const now = performance.now();
@@ -795,12 +1178,20 @@
       lastOrificeRefreshMs = now;
       refreshOrificeTelemetry(rig);
     }
-    if (!seqPlaying) return;
-    const st = timelinePlayer.step(dtSeconds, rig);
-    seqActiveIndex = st.activeIndex;
-    if (!st.playing) seqPlaying = false;
+    if (seqPlaying) {
+      // The physics tick is capped to keep the solver stable. Pose and look
+      // time share a real clock even on slow, software-rendered frames.
+      timelinePlayer.step((now - seqStamp) / 1000, rig);
+      seqStamp = now;
+      syncSequence();
+    } else if (seqPreview) timelinePlayer.seek(seqTime, rig);
   }
 
+  const trackingShots: { id: Rig3DCameraPreset; label: string }[] = [
+    { id: 'port-front', label: 'Track front' },
+    { id: 'port-oblique', label: 'Track angle' },
+    { id: 'port-macro', label: 'Macro' },
+  ];
   const cameraButtons: { id: Rig3DCameraPreset; label: string }[] = [
     { id: 'full', label: 'Full' },
     { id: 'upper', label: 'Upper' },
@@ -974,8 +1365,56 @@
     ['lToeCurl', 'L toe curl', -35, 50],
     ['rToeCurl', 'R toe curl', -35, 50],
   ];
+
+  const studio = createStudio(
+    () => ({ look: visualSpec, fields: customAnatomy, traits: { bodyFrame } }),
+    () => palette,
+    () => adultExtensions,
+    (next, ids) => {
+      if (ids.some((k) => k.startsWith('lifesim.look.'))) visualSpec = next.look as typeof visualSpec;
+      if (ids.some((k) => k.includes(':'))) customAnatomy = next.fields;
+      if (ids.includes('lifesim.trait.bodyFrame')) bodyFrame = next.traits.bodyFrame as typeof bodyFrame;
+    },
+    false,
+    () => pair?.doc,
+  );
+  function suspendSequence() {
+    if (document.hidden) pair?.interrupt();
+    if (document.hidden && seqPlaying) {
+      timelinePlayer.pause();
+      seqPlaying = false;
+    }
+  }
+  onDestroy(studio.onManual(() => stopSequence()));
+  onDestroy(onOuterwearChange(() => modHookVersion++));
+  onDestroy(onAnatomyChange(() => modHookVersion++));
 </script>
 
+{#snippet poseStrip()}
+  <div class="btn-strip" role="group" aria-label="Pose previews">
+    {#each previewPoses as [id, title]}
+      <button type="button" class="pill-btn" aria-pressed={poseId === id && animState.bodyLoop === 'pose-static'} onclick={() => previewPose(id)}>
+        {title}
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+<svelte:document onvisibilitychange={suspendSequence} />
+<svelte:window
+  onblur={() => pair?.interrupt()}
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && pair && !e.defaultPrevented) {
+      e.preventDefault();
+      stopPair();
+      return;
+    }
+    if (e.key === 'Escape' && (seqPreview || seqPlaying)) {
+      e.preventDefault();
+      stopSequence();
+    }
+  }}
+/>
 <main class="animation-lab">
   <header class="lab-header">
     <div class="title-block">
@@ -990,25 +1429,30 @@
       </a>
       <div class="title-row">
         <h1>Animation Lab</h1>
-        <span class="lab-badge">Workbench</span>
       </div>
-      <p>Pose, animate, inspect, and share reproducible states.</p>
     </div>
     <div class="header-actions transport" role="group" aria-label="Animation playback">
       <button
         type="button"
         class="pill-btn transport-play"
-        aria-pressed={!playback.paused}
-        onclick={() => (playback = { ...playback, paused: !playback.paused })}
+        aria-pressed={!transport.paused}
+        onclick={() => {
+          if (pair) pair.paused = !pair.paused;
+          else playback = { ...playback, paused: !transport.paused };
+        }}
       >
-        {playback.paused ? 'Play' : 'Pause'}
+        {transport.paused ? 'Play' : 'Pause'}
       </button>
       <label class="speed-control">
         <span>Speed</span>
         <select
           aria-label="Playback speed"
-          value={String(playback.speed ?? 1)}
-          onchange={(e) => (playback = { ...playback, speed: Number(e.currentTarget.value) })}
+          value={String(transport.speed ?? 1)}
+          onchange={(e) => {
+            const speed = Number(e.currentTarget.value);
+            if (pair) pair.speed = speed;
+            else playback = { ...playback, speed };
+          }}
         >
           <option value="0.25">0.25×</option>
           <option value="0.5">0.5×</option>
@@ -1017,126 +1461,200 @@
           <option value="2">2×</option>
         </select>
       </label>
-      <button type="button" class="pill-btn" onclick={resetAll}>Reset all</button>
+      {#if pair}
+        <button
+          type="button"
+          class="pill-btn"
+          onclick={() => pair?.release(true)}
+          disabled={!pair.allowA && !pair.allowB}
+          title="Release both actors"
+        >
+          Release
+        </button>
+      {:else}
+        <button type="button" class="pill-btn" onclick={resetAll}>Reset all</button>
+      {/if}
     </div>
   </header>
 
-  <div class="lab-layout">
-    <section class="preview" aria-label="Animation preview">
-      <div class="preview-heading">
-        <div>
-          <span class="eyebrow">Live viewport</span>
-          <strong>{activeBodyLabel} · {activeActionLabel}</strong>
+  <StudioWorkspace page={activeTab} editing={activeTab === 'character'} openEditor={() => selectTab('character')}>
+    {#snippet viewport()}
+      <section class="preview" class:pairing={!!pair} aria-label="Animation preview">
+        <div class="preview-heading">
+          {#if pair}<div><span class="eyebrow">Pair preview</span><strong>{pair.gap}</strong></div>{:else}
+            <div>
+              <span class="eyebrow">Live viewport</span>
+              <strong>{activeBodyLabel} · {activeActionLabel}</strong>
+            </div>
+            <div class="review-actions">
+              <span class="detail-summary" class:warning={!!liveReview?.issues.length}>
+                {#if liveReview}{liveReview.level}{liveReview.far ? ' · far' : ''} · {liveReview.folded}
+                  {liveReview.folded === 1 ? 'fold' : 'folds'}{:else}{hasMesh ? 'Waiting for mesh' : 'No skin view'}{/if}
+              </span>
+              <button type="button" class="pill-btn" onclick={checkMesh}>Check mesh</button>
+            </div>
+          {/if}<span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
         </div>
-        <span class="live-state" class:paused={playback.paused}>{playback.paused ? 'Paused' : 'Live'}</span>
-      </div>
-      <div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
-        {#each cameraButtons as cam (cam.id)}
-          <button type="button" class="pill-btn" aria-pressed={cameraMode === cam.id} onclick={() => focusCamera(cam.id)}>
-            {cam.label}
+        {#if !pair}<div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
+            {#each cameraButtons as cam (cam.id)}
+              <button type="button" class="pill-btn" aria-pressed={cameraMode === cam.id} onclick={() => focusCamera(cam.id)}>
+                {cam.label}
+              </button>
+            {/each}
+          </div>
+        {/if}<StudioStage3D
+          bind:this={stage}
+          reviewMode="lab"
+          onMatchCamera={focusCamera}
+          {palette}
+          {pose}
+          {cameraMode}
+          inspectionPortId={selectedOrificeId}
+          {oralState}
+          animationState={animState}
+          {makeupConfig}
+          {playback}
+          {debugOverlay}
+          {furnitureId}
+          {expressionOverride}
+          onTelemetry={(t) => (telemetry = t)}
+          onAnatomyStats={(stats, detail, quality) => {
+            anatomyStats = stats;
+            detailState = detail;
+            meshQuality = quality;
+          }}
+          onFrameStep={handleFrameStep}
+          {initialYawDeg}
+          initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
+        />
+        {#if !pair}<details class="inspection-tools">
+            <summary>Overlays &amp; inspection</summary>
+            <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
+              <button
+                type="button"
+                class="pill-btn"
+                aria-pressed={!!debugOverlay.showBones}
+                onclick={() => (debugOverlay = { ...debugOverlay, showBones: !debugOverlay.showBones })}
+              >
+                Bones (41)
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                aria-pressed={!!debugOverlay.showMuscles}
+                onclick={() => (debugOverlay = { ...debugOverlay, showMuscles: !debugOverlay.showMuscles })}
+              >
+                Muscles
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                aria-pressed={!!debugOverlay.wireframe}
+                onclick={() => (debugOverlay = { ...debugOverlay, wireframe: !debugOverlay.wireframe })}
+              >
+                Wireframe
+              </button>
+              <button type="button" class="pill-btn" onclick={() => selectTab('debug')}>Open live telemetry</button>
+            </div>
+            {#if anatomyStats}
+              <div class="detail-readout" aria-label="Anatomy Detail performance" data-testid="anatomy-detail-readout">
+                <span>Level <strong data-stat="level">{detailState?.level ?? '—'}</strong></span>
+                <span>Far LOD <strong data-stat="far">{detailState?.far ? 'on' : 'off'}</strong></span>
+                <span>Focus <strong data-stat="focus">{detailState?.focusedRegion ?? 'none'}</strong></span>
+                <span>Skin rebuilds <strong data-stat="rebuilds">{detailState?.rebuilds ?? 0}</strong></span>
+                <span>Extra triangles <strong data-stat="triangles">{anatomyStats.anatomyTriangles.toLocaleString()}</strong></span>
+                <span>Draw calls <strong data-stat="draw-calls">{anatomyStats.drawCalls}</strong></span>
+                <span>Morph targets <strong data-stat="morph-targets">{anatomyStats.morphTargets}</strong></span>
+                <span>Morph memory <strong data-stat="morph-mb">{(anatomyStats.morphBytes / 1048576).toFixed(2)} MB</strong></span>
+              </div>
+            {/if}
+            {#if meshQuality}
+              <button type="button" class="pill-btn" onclick={scanPose}>Scan posed skin for crossings</button>
+              <p aria-live="polite">{crossingReadout} The scan includes layered internal faces and skips coplanar contact.</p>
+              <div
+                class="detail-readout"
+                aria-label="Skin mesh quality"
+                data-testid="mesh-quality-readout"
+                data-regions={JSON.stringify(meshQuality.regions ?? {})}
+              >
+                <span>Folded triangles <strong data-stat="folded">{meshQuality.folded}</strong></span>
+                <span>Slivers <strong data-stat="slivers">{meshQuality.slivers}</strong></span>
+                <span>Short edges <strong data-stat="short-edges">{meshQuality.shortEdges}</strong></span>
+                <span>Creases over 40° <strong data-stat="creases">{meshQuality.creases}</strong></span>
+                <span>Sharpest edge <strong data-stat="max-dihedral">{meshQuality.maxDihedralDeg}°</strong></span>
+                <span>Most folded region <strong data-stat="worst-region">{worstQualityRegion(meshQuality)}</strong></span>
+                <span>Lowest audited centre <strong data-stat="lowest-bulge">{lowestBulgeRegion(meshQuality)}</strong></span>
+              </div>
+            {/if}
+          </details>{/if}
+      </section>
+    {/snippet}
+    <section class="controls" aria-label="Animation controls">
+      <div class="tabs-bar" role="tablist" aria-label="Animation control sections">
+        {#each workspaces as [id, label, full], i (id)}
+          <button
+            type="button"
+            id={'lab-tab-' + id}
+            role="tab"
+            aria-label={full ?? label}
+            title={full ?? label}
+            aria-controls="lab-panel"
+            aria-selected={activeTab === id}
+            tabindex={activeTab === id ? 0 : -1}
+            onkeydown={(event) => navigateTabs(event, i)}
+            onclick={() => selectTab(id)}
+          >
+            {label}
           </button>
         {/each}
       </div>
-      <StudioStage3D
-        {palette}
-        {pose}
-        {cameraMode}
-        {oralState}
-        animationState={animState}
-        {makeupConfig}
-        {playback}
-        {debugOverlay}
-        {furnitureId}
-        {expressionOverride}
-        onTelemetry={(t) => (telemetry = t)}
-        onAnatomyStats={(stats, detail, quality) => {
-          anatomyStats = stats;
-          detailState = detail;
-          meshQuality = quality;
-        }}
-        onFrameStep={handleFrameStep}
-        {initialYawDeg}
-        initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
-      />
-      <details class="inspection-tools">
-        <summary>Overlays &amp; inspection</summary>
-        <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
-          <button
-            type="button"
-            class="pill-btn"
-            aria-pressed={!!debugOverlay.showBones}
-            onclick={() => (debugOverlay = { ...debugOverlay, showBones: !debugOverlay.showBones })}
-          >
-            Bones (41)
-          </button>
-          <button
-            type="button"
-            class="pill-btn"
-            aria-pressed={!!debugOverlay.showMuscles}
-            onclick={() => (debugOverlay = { ...debugOverlay, showMuscles: !debugOverlay.showMuscles })}
-          >
-            Muscles
-          </button>
-          <button
-            type="button"
-            class="pill-btn"
-            aria-pressed={!!debugOverlay.wireframe}
-            onclick={() => (debugOverlay = { ...debugOverlay, wireframe: !debugOverlay.wireframe })}
-          >
-            Wireframe
-          </button>
-          <button type="button" class="pill-btn" onclick={() => selectTab('debug')}>Open live telemetry</button>
-        </div>
-        {#if anatomyStats}
-          <div class="detail-readout" aria-label="Anatomy Detail performance" data-testid="anatomy-detail-readout">
-            <span>Level <strong data-stat="level">{detailState?.level ?? '—'}</strong></span>
-            <span>Far LOD <strong data-stat="far">{detailState?.far ? 'on' : 'off'}</strong></span>
-            <span>Focus <strong data-stat="focus">{detailState?.focusedRegion ?? 'none'}</strong></span>
-            <span>Skin rebuilds <strong data-stat="rebuilds">{detailState?.rebuilds ?? 0}</strong></span>
-            <span>Extra triangles <strong data-stat="triangles">{anatomyStats.anatomyTriangles.toLocaleString()}</strong></span>
-            <span>Draw calls <strong data-stat="draw-calls">{anatomyStats.drawCalls}</strong></span>
-            <span>Morph targets <strong data-stat="morph-targets">{anatomyStats.morphTargets}</strong></span>
-            <span>Morph memory <strong data-stat="morph-mb">{(anatomyStats.morphBytes / 1048576).toFixed(2)} MB</strong></span>
-          </div>
-        {/if}
-        {#if meshQuality}
-          <div
-            class="detail-readout"
-            aria-label="Skin mesh quality"
-            data-testid="mesh-quality-readout"
-            data-regions={JSON.stringify(meshQuality.regions ?? {})}
-          >
-            <span>Folded triangles <strong data-stat="folded">{meshQuality.folded}</strong></span>
-            <span>Slivers <strong data-stat="slivers">{meshQuality.slivers}</strong></span>
-            <span>Short edges <strong data-stat="short-edges">{meshQuality.shortEdges}</strong></span>
-            <span>Creases over 40° <strong data-stat="creases">{meshQuality.creases}</strong></span>
-            <span>Sharpest edge <strong data-stat="max-dihedral">{meshQuality.maxDihedralDeg}°</strong></span>
-            <span>Most folded region <strong data-stat="worst-region">{worstQualityRegion(meshQuality)}</strong></span>
-            <span>Lowest audited centre <strong data-stat="lowest-bulge">{lowestBulgeRegion(meshQuality)}</strong></span>
-          </div>
-        {/if}
-      </details>
-    </section>
-
-    <section class="controls" aria-label="Animation controls">
-      <div class="tabs-bar" role="tablist" aria-label="Animation control sections">
-        <button type="button" role="tab" aria-selected={activeTab === 'library'} onclick={() => selectTab('library')}>Library</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'body'} onclick={() => selectTab('body')}>Body &amp; Poses</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'hands'} onclick={() => selectTab('hands')}>Hands &amp; Props</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'eyes'} onclick={() => selectTab('eyes')}>Eyes &amp; Face</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'oral'} onclick={() => selectTab('oral')}>Oral</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'orifices'} onclick={() => selectTab('orifices')}>Orifices</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'makeup'} onclick={() => selectTab('makeup')}>Makeup</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'character'} onclick={() => selectTab('character')}>Character</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'sequence'} onclick={() => selectTab('sequence')}>Sequence</button>
-        <button type="button" role="tab" aria-selected={activeTab === 'debug'} onclick={() => selectTab('debug')}>Debug</button>
-      </div>
-
-      <div class="tab-panel" role="tabpanel">
-        {#if activeTab === 'library'}
+      <div class="tab-panel" data-studio-scroll role="tabpanel" id="lab-panel" aria-labelledby={'lab-tab-' + activeTab} bind:this={tabPanel}>
+        {#if activeTab === 'pair'}
+          {#if pair}
+            <PairPanel session={pair} stop={stopPair} />
+          {:else}
+            <div class="panel-stack">
+              <h3>Stage two characters</h3>
+              <p>
+                Preview your Lab character alongside a second adult. Both wear a T-shirt and jeans. The solo character and camera return when you
+                leave.
+              </p>
+              <label>
+                Partner
+                <select aria-label="Partner" bind:value={partner}>
+                  <option>Rowan</option><option>Alex</option><option value="Match">Match A</option>
+                </select>
+              </label>
+              <button type="button" class="pill-btn" onclick={() => startPair()} disabled={!Number.isFinite(age) || age < 18}>Start preview</button>
+              {#if !Number.isFinite(age) || age < 18}<p>Choose an adult Lab character to start.</p>{/if}
+              <p>
+                Inspect clearance freely. Enable both actors for physical response. Stop or switch tabs to discard the placement, or copy its JSON
+                first.
+              </p>
+              {#if adultAddon && canPairFigure(palette)}
+                <h3>Figure pair · 18+</h3>
+                <p>
+                  Capture the current figure as A, edit B in Character, then return here. Both use cel shading. The capture stays in this Lab until
+                  forgotten or access changes. Each session starts with contact off.
+                </p>
+                <div class="btn-strip">
+                  <button type="button" class="pill-btn" onclick={() => (savedFigure = $state.snapshot(palette))}>
+                    {savedFigure ? 'Replace A' : 'Capture A'}
+                  </button>
+                  {#if savedFigure}
+                    <button type="button" class="pill-btn" onclick={() => startPair(true)}>Start figure pair</button>
+                    <button type="button" class="pill-btn" onclick={() => (savedFigure = null)}>Forget A</button>
+                  {/if}
+                </div>
+              {/if}
+              {#if pairError}<p role="alert">{pairError}</p>{/if}
+            </div>
+          {/if}
+        {:else if activeTab === 'library'}
           <AnimationLibrary entries={animationCatalog} activeIds={activeAnimationIds} onSelect={selectAnimation} />
         {:else if activeTab === 'body'}
           <div class="panel-stack">
+            {@render poseStrip()}
             <h3>Body Activity Loops</h3>
             <div class="btn-strip" role="group" aria-label="Body loop">
               {#each BODY_ANIMATION_CATALOG as entry (entry.id)}
@@ -1299,6 +1817,20 @@
               </div>
               {#if skinContactStatus}<p class="hint" role="status">{skinContactStatus}</p>{/if}
               <h3>Contact objects</h3>
+              <button
+                class="pill-btn"
+                type="button"
+                disabled={contactObject.kind === 'none' || pinnedSolids.length >= 8}
+                onclick={() => {
+                  pinnedSolids.push({ ...contactObject });
+                  contactObject = { ...contactObject, kind: 'none' };
+                }}
+              >
+                Keep solid and add another
+              </button>
+              {#each pinnedSolids as obj, i}
+                <button type="button" class="pill-btn" onclick={() => pinnedSolids.splice(i, 1)}>Remove {i + 1} · {obj.kind} · {obj.site}</button>
+              {/each}
               <p class="hint">A solid pressed into the skin: the skin takes its shape and the soft tissue gives way.</p>
               <div class="btn-strip" role="group" aria-label="Contact object shape">
                 {#each contactObjectKinds as k (k.id)}
@@ -1780,8 +2312,148 @@
         {:else if activeTab === 'orifices'}
           <div class="workspace-intro">
             <h3>Orifice controllers</h3>
-            <p>Focus one controller or compare all registered rigs with live measurements.</p>
+            <p>Choose a target and camera to follow the surface during playback.</p>
+            <div class="btn-strip" role="group" aria-label="Tracking preview">
+              <select aria-label="Preview target" bind:value={selectedOrificeId} disabled={!orificeDefinitions.length}>
+                {#each orificeDefinitions as def (def.id)}<option value={def.id}>{def.label}</option>{/each}
+              </select>
+              {#each trackingShots as shot}
+                <button
+                  type="button"
+                  class="pill-btn"
+                  disabled={!inspectionIds.includes(selectedOrificeId)}
+                  aria-pressed={cameraMode === shot.id}
+                  onclick={() => focusCamera(shot.id)}
+                >
+                  {shot.label}
+                </button>
+              {/each}
+              <button type="button" class="pill-btn" onclick={() => focusCamera('full')}>Whole figure</button>
+            </div>
+            {#if !inspectionIds.includes(selectedOrificeId)}<p>This controller has no live camera anchor.</p>{/if}
+            {@render poseStrip()}
           </div>
+          <details class="panel-box">
+            <summary>Scene objects and grip</summary>
+            <p>
+              Choose an opening below, then add up to four objects. Hold keeps the last solved depth. Remove releases the object. A blocked object
+              stays out.
+            </p>
+            <div class="btn-strip">
+              <select aria-label="Scene object profile" bind:value={objectKind}>
+                {#each objectProfiles as p}<option value={p.id}>{p.label}</option>{/each}
+              </select>
+              <button type="button" class="pill-btn" onclick={addObject}>Add to {selectedOrificeId || 'mouth'}</button>
+              <button type="button" class="pill-btn" onclick={clearScene}>Release scene</button>
+            </div>
+            {#each sceneData.ports as port}
+              {#each port.objects ?? [] as obj, i}
+                {@const solved = orificeMetrics[port.portId]?.contacts?.find((c) => c.id === (obj.id ?? 'object-' + (i + 1)))}
+                <p>
+                  {port.portId} · {obj.shape?.label ?? obj.shape?.id ?? obj.profileId} · {solved?.blocked
+                    ? 'Blocked'
+                    : (solved?.depthMm ?? 0).toFixed(1) + ' mm'}
+                </p>
+                <div class="btn-strip">
+                  <input
+                    type="range"
+                    aria-label={port.portId + ' object ' + (i + 1) + ' depth'}
+                    min="0"
+                    max="200"
+                    value={obj.depthMm}
+                    disabled={obj.grip === 'locked'}
+                    oninput={(e) => adjustObject(port.portId, i, obj, { depthMm: e.currentTarget.valueAsNumber })}
+                  />
+                  <select
+                    aria-label={port.portId + ' object ' + (i + 1) + ' grip'}
+                    value={obj.grip ?? 'free'}
+                    onchange={(e) => {
+                      adjustObject(port.portId, i, obj, {
+                        depthMm: solved?.depthMm ?? obj.depthMm,
+                        grip: e.currentTarget.value as Rig3DPortSceneObject['grip'],
+                      });
+                    }}
+                  >
+                    <option value="free">Free</option><option value="friction">Grip</option><option value="locked">Hold</option>
+                  </select>
+                  <button type="button" class="pill-btn" onclick={() => removeObject(port.portId, i)}>Remove {i + 1}</button>
+                </div>
+                <details>
+                  <summary>Motion and angle · {i + 1}</summary>
+                  <label>
+                    Motion
+                    <select
+                      aria-label={port.portId + ' object ' + (i + 1) + ' motion'}
+                      value={obj.motion?.kind ?? 'hold'}
+                      onchange={(e) =>
+                        adjustObject(port.portId, i, obj, {
+                          motion: {
+                            kind: e.currentTarget.value === 'stroke' ? 'stroke' : e.currentTarget.value === 'twist' ? 'twist' : 'hold',
+                            hz: obj.motion?.hz ?? 0.5,
+                            amplitudeMm: obj.motion?.amplitudeMm ?? 10,
+                            amplitudeDeg: obj.motion?.amplitudeDeg ?? 35,
+                          },
+                        })}
+                    >
+                      <option value="hold">Still</option><option value="stroke">In and out</option><option value="twist">Twist</option>
+                    </select>
+                  </label>
+                  {#if obj.motion?.kind === 'stroke' || obj.motion?.kind === 'twist'}
+                    {@const motion = obj.motion}
+                    {@const twist = motion.kind === 'twist'}
+                    <label>
+                      Speed · {motion.hz ?? 0.5} Hz
+                      <input
+                        type="range"
+                        aria-label={port.portId + ' object ' + (i + 1) + ' speed'}
+                        min="0"
+                        max="4"
+                        step="0.05"
+                        value={motion.hz ?? 0.5}
+                        oninput={(e) => adjustObject(port.portId, i, obj, { motion: { ...motion, hz: e.currentTarget.valueAsNumber } })}
+                      />
+                    </label>
+                    <label>
+                      Travel · {twist ? (motion.amplitudeDeg ?? 30) + '°' : (motion.amplitudeMm ?? 20) + ' mm'}
+                      <input
+                        type="range"
+                        aria-label={port.portId + ' object ' + (i + 1) + ' travel'}
+                        min="0"
+                        max={twist ? 180 : 100}
+                        value={twist ? (motion.amplitudeDeg ?? 30) : (motion.amplitudeMm ?? 20)}
+                        oninput={(e) =>
+                          adjustObject(port.portId, i, obj, {
+                            motion: { ...motion, [twist ? 'amplitudeDeg' : 'amplitudeMm']: e.currentTarget.valueAsNumber },
+                          })}
+                      />
+                    </label>
+                    {#if obj.grip === 'locked' && !twist}<p>Hold fixes the depth. Choose Free or Grip to resume movement.</p>{/if}
+                  {/if}
+                  {#each ['rollDeg', 'pitchDeg', 'yawDeg'] as axis}
+                    {@const key = axis as 'rollDeg' | 'pitchDeg' | 'yawDeg'}
+                    {@const limit = key === 'rollDeg' ? 180 : 60}
+                    <label>
+                      {axis.charAt(0).toUpperCase() + axis.slice(1, -3)} · {obj[key] ?? 0}°
+                      <input
+                        type="range"
+                        aria-label={port.portId + ' object ' + (i + 1) + ' ' + axis.slice(0, -3)}
+                        min={-limit}
+                        max={limit}
+                        value={obj[key] ?? 0}
+                        oninput={(e) => adjustObject(port.portId, i, obj, { [key]: e.currentTarget.valueAsNumber })}
+                      />
+                    </label>
+                  {/each}
+                </details>
+              {/each}
+            {/each}
+            <textarea aria-label="Contact scene JSON" rows="4" style="width:100%" bind:value={sceneText}></textarea>
+            <button class="pill-btn" type="button" onclick={() => (sceneText = JSON.stringify($state.snapshot(sceneData), null, 2))}>
+              Export scene JSON
+            </button>
+            <button class="pill-btn" type="button" onclick={loadScene}>Apply scene JSON</button>
+            <p aria-live="polite">{sceneMessage}</p>
+          </details>
           <MultiOrificeControls
             definitions={orificeDefinitions}
             inputs={orificeInputs}
@@ -1802,16 +2474,20 @@
           <MakeupControls makeup={makeupConfig} onChange={(next) => (makeupConfig = next)} />
         {:else if activeTab === 'character'}
           <div class="panel-stack">
-            <h3>Modular Adult Character Builder</h3>
+            <BodyShapeControls look={visualSpec} {palette} extensions={adultExtensions} values={customAnatomy} />
+            <h3 tabindex="-1" data-section="guided">Character settings</h3>
             <div class="btn-strip" role="group" aria-label="Character body presets">
               {#each charPresets as cp (cp.label)}
                 <button
                   type="button"
                   class="pill-btn"
                   onclick={() => {
-                    bodyFrame = cp.frame;
-                    pronouns = cp.pronouns;
-                    visualSpec = { ...visualSpec, ...cp.spec };
+                    studio.choose(
+                      'Apply ' + cp.label,
+                      { ...cp.spec, frameBlendPct: frameFor(cp.frame), chestContourPct: undefined, pectoralPct: undefined },
+                      { bodyFrame: cp.frame },
+                      preserveDefaults(adultExtensions, customAnatomy, palette),
+                    );
                   }}
                 >
                   {cp.label}
@@ -1821,13 +2497,13 @@
 
             <div class="two-col">
               <label>
-                <span>Body frame / gender</span>
+                <span>Body frame</span>
                 <select
                   aria-label="Body frame"
                   value={bodyFrame}
                   onchange={(e) => {
-                    bodyFrame = e.currentTarget.value as typeof bodyFrame;
-                    pronouns = bodyFrame === 'feminine' ? 'she/her' : bodyFrame === 'masculine' ? 'he/him' : 'they/them';
+                    const frame = e.currentTarget.value as typeof bodyFrame;
+                    studio.choose('Change frame', { frameBlendPct: frameFor(frame) }, { bodyFrame: frame });
                   }}
                 >
                   <option value="neutral">Androgynous / Balanced</option>
@@ -1837,14 +2513,13 @@
               </label>
               <label>
                 <span>Chest profile</span>
-                <select
-                  aria-label="Chest profile"
-                  value={visualSpec.chestStyle ?? 'balanced'}
-                  onchange={(e) => (visualSpec = { ...visualSpec, chestStyle: e.currentTarget.value })}
-                >
+                <select aria-label="Chest profile" value={visualSpec.chestStyle ?? 'balanced'} onchange={(e) => changeProfile(e.currentTarget.value)}>
                   <option value="flat">Flat / Pectoral</option>
                   <option value="balanced">Balanced</option>
+                  <option value="subtle">Subtle</option>
                   <option value="developed">Developed / Full</option>
+                  <option value="bound">Compressed</option>
+                  <option value="post-top">Post top-surgery</option>
                 </select>
               </label>
               <label>
@@ -1878,7 +2553,7 @@
                 <select
                   aria-label="Skin tone"
                   value={visualSpec.skin ?? 'peach'}
-                  onchange={(e) => (visualSpec = { ...visualSpec, skin: e.currentTarget.value })}
+                  onchange={(e) => studio.edit('lifesim.look.skin', e.currentTarget.value)}
                 >
                   {#each CHARACTER_VISUAL_OPTIONS.skin as sk (sk.id)}
                     <option value={sk.id}>{sk.label}</option>
@@ -1890,7 +2565,7 @@
                 <select
                   aria-label="Hair style"
                   value={visualSpec.hairStyle ?? 'wavy'}
-                  onchange={(e) => (visualSpec = { ...visualSpec, hairStyle: e.currentTarget.value })}
+                  onchange={(e) => studio.edit('lifesim.look.hairStyle', e.currentTarget.value)}
                 >
                   {#each CHARACTER_VISUAL_OPTIONS.hairStyle as hs (hs.id)}
                     <option value={hs.id}>{hs.label}</option>
@@ -1902,7 +2577,7 @@
                 <select
                   aria-label="Hair color"
                   value={visualSpec.hairColor ?? 'espresso'}
-                  onchange={(e) => (visualSpec = { ...visualSpec, hairColor: e.currentTarget.value })}
+                  onchange={(e) => studio.edit('lifesim.look.hairColor', e.currentTarget.value)}
                 >
                   {#each CHARACTER_VISUAL_OPTIONS.hairColor as hc (hc.id)}
                     <option value={hc.id}>{hc.label}</option>
@@ -1914,71 +2589,34 @@
                 <select
                   aria-label="Facial hair"
                   value={visualSpec.facialHair ?? 'none'}
-                  onchange={(e) => (visualSpec = { ...visualSpec, facialHair: e.currentTarget.value })}
+                  onchange={(e) => studio.edit('lifesim.look.facialHair', e.currentTarget.value)}
                 >
                   {#each CHARACTER_VISUAL_OPTIONS.facialHair as fh (fh.id)}
                     <option value={fh.id}>{fh.label}</option>
                   {/each}
                 </select>
               </label>
+            </div>
+            <NailFinishControls look={visualSpec} change={(field, value) => studio.edit('lifesim.look.' + field, value)} />
+
+            <div class="two-col">
+              <label>
+                <span>Pronouns</span>
+                <input
+                  type="text"
+                  aria-label="Character pronouns"
+                  maxlength="40"
+                  value={pronouns}
+                  onchange={(e) => {
+                    customAnatomy = preserveDefaults(adultExtensions, customAnatomy, palette);
+                    visualSpec = independentLook(visualSpec, palette);
+                    pronouns = e.currentTarget.value.trim();
+                  }}
+                />
+              </label>
               <label>
                 <span>Adult age <output>{age}</output></span>
                 <input type="range" aria-label="Adult age" min="18" max="85" bind:value={age} />
-              </label>
-              <label>
-                <span>Height <output>{visualSpec.heightPct ?? '100'}%</output></span>
-                <input
-                  type="range"
-                  aria-label="Character height"
-                  min="84"
-                  max="116"
-                  value={Number(visualSpec.heightPct ?? 100)}
-                  oninput={(e) => (visualSpec = { ...visualSpec, heightPct: String(e.currentTarget.valueAsNumber) })}
-                />
-              </label>
-              <label>
-                <span>Chest size <output>{visualSpec.chestPct ?? '100'}%</output></span>
-                <input
-                  type="range"
-                  aria-label="Chest size"
-                  min="75"
-                  max="135"
-                  value={Number(visualSpec.chestPct ?? 100)}
-                  oninput={(e) => (visualSpec = { ...visualSpec, chestPct: String(e.currentTarget.valueAsNumber) })}
-                />
-              </label>
-              <label>
-                <span>Body fat <output>{visualSpec.bodyFatPct ?? '24'}%</output></span>
-                <input
-                  type="range"
-                  aria-label="Body fat"
-                  min="8"
-                  max="60"
-                  value={Number(visualSpec.bodyFatPct ?? 24)}
-                  oninput={(e) => (visualSpec = { ...visualSpec, bodyFatPct: String(e.currentTarget.valueAsNumber) })}
-                />
-              </label>
-              <label>
-                <span>Muscle tone <output>{visualSpec.muscleTonePct ?? '42'}%</output></span>
-                <input
-                  type="range"
-                  aria-label="Muscle tone"
-                  min="10"
-                  max="95"
-                  value={Number(visualSpec.muscleTonePct ?? 42)}
-                  oninput={(e) => (visualSpec = { ...visualSpec, muscleTonePct: String(e.currentTarget.valueAsNumber) })}
-                />
-              </label>
-              <label>
-                <span>Hip width <output>{visualSpec.hipPct ?? '100'}%</output></span>
-                <input
-                  type="range"
-                  aria-label="Hip width"
-                  min="78"
-                  max="132"
-                  value={Number(visualSpec.hipPct ?? 100)}
-                  oninput={(e) => (visualSpec = { ...visualSpec, hipPct: String(e.currentTarget.valueAsNumber) })}
-                />
               </label>
             </div>
 
@@ -1987,26 +2625,34 @@
                 <strong>Installed Edition Add-ons</strong>
                 <div class="btn-strip">
                   {#each installedAddons as ea (ea.id)}
-                    <button
-                      type="button"
-                      class="pill-btn"
-                      aria-pressed={isEditionAddonEnabled(ea.id)}
-                      onclick={() => {
-                        const nextEnabled = !isEditionAddonEnabled(ea.id);
-                        setEditionAddonEnabled(ea.id, nextEnabled);
-                        if (nextEnabled && age >= 18) dressState = 'uncensored';
-                        else if (!nextEnabled && dressState === 'uncensored') dressState = 'basewear';
-                      }}
-                    >
-                      {ea.label} ({isEditionAddonEnabled(ea.id) ? 'Enabled' : 'Disabled'})
-                    </button>
+                    {#if ea.enabled}
+                      <button
+                        type="button"
+                        class="pill-btn"
+                        onclick={() => {
+                          setEditionAddonEnabled(ea.id, false);
+                          if (dressState === 'uncensored') dressState = 'basewear';
+                        }}
+                      >
+                        Disable {ea.label}
+                      </button>
+                    {:else if !ea.ageGate}
+                      <button type="button" class="pill-btn" onclick={() => setEditionAddonEnabled(ea.id, true)}>Enable {ea.label}</button>
+                    {:else if pendingAddon === ea.id}
+                      <button type="button" class="pill-btn" onclick={() => setEditionAddonEnabled(ea.id, true)}>
+                        I confirm I am {ea.ageGate}+ — Enable {ea.label}
+                      </button>
+                      <button type="button" class="pill-btn" onclick={() => (pendingAddon = null)}>Cancel</button>
+                    {:else}
+                      <button type="button" class="pill-btn" onclick={() => (pendingAddon = ea.id)}>Enable {ea.label} ({ea.ageGate}+)…</button>
+                    {/if}
                   {/each}
                 </div>
               </div>
             {/if}
 
             {#if adultExtensions.length > 0}
-              <AnatomyExtensionsPanel extensions={adultExtensions} values={customAnatomy} onChange={(next) => (customAnatomy = next)} />
+              <AnatomyExtensionsPanel extensions={adultExtensions} values={customAnatomy} />
             {/if}
 
             {#if modAttachments.length > 0 || modAnimations.length > 0}
@@ -2018,70 +2664,219 @@
             {/if}
           </div>
         {:else if activeTab === 'sequence'}
-          <div class="panel-stack">
+          <div class="panel-stack" data-observer-private>
+            <StudioHistory />
             <div class="workspace-intro">
               <h3>Scene animation sequence</h3>
-              <p>Capture poses as steps, play them back, and exchange the sequence as JSON.</p>
+              <label class="inline-check">
+                <input
+                  type="checkbox"
+                  checked={syncLooks}
+                  onchange={(e) => {
+                    stopSequence();
+                    syncLooks = e.currentTarget.checked;
+                  }}
+                  disabled={!studio.track.available || studio.track.points.length < 2}
+                /> Follow appearance timeline
+              </label>
+              <p>Save two looks in Character to fit their transitions to the total pose time. Stop returns to your starting view.</p>
+              <label class="inline-check">
+                <input
+                  type="checkbox"
+                  checked={seqTrack.loop}
+                  onchange={(e) => editSequence('Loop sequence', $state.snapshot(seqTrack.keyframes), e.currentTarget.checked)}
+                /> Loop sequence
+              </label>
             </div>
             <div class="btn-strip">
-              <label class="inline-num">
-                <span>Step sec</span>
-                <input type="number" min="0.5" max="15" step="0.5" bind:value={seqStepDuration} />
-              </label>
-              <button type="button" class="pill-btn" onclick={addCurrentKeyframe}>+ Add Current Pose Step</button>
-              <button type="button" class="pill-btn" aria-pressed={seqPlaying} disabled={seqTrack.keyframes.length === 0} onclick={toggleSeqPlay}>
+              <label class="inline-num">Step sec <input type="number" min="0.2" max="60" step="0.1" bind:value={seqStepDuration} /></label>
+              <button
+                type="button"
+                class="pill-btn"
+                disabled={!validDuration(seqStepDuration) || seqTrack.keyframes.length >= maxSteps}
+                onclick={addCurrentKeyframe}
+              >
+                + Add Current Pose Step
+              </button>
+              <button type="button" class="pill-btn" aria-pressed={seqPlaying} disabled={!seqTotal} onclick={toggleSeqPlay}>
                 {seqPlaying ? 'Pause Sequence' : 'Play Sequence'}
               </button>
-              <button type="button" class="pill-btn" onclick={() => (seqJsonDraft = JSON.stringify($state.snapshot(seqTrack), null, 2))}>
-                Export JSON
-              </button>
+              <button type="button" class="pill-btn" disabled={!seqPreview && !seqPlaying} onclick={() => stopSequence()}>Stop sequence</button>
+              {#if studio.track.preview === 'sequence'}<button type="button" class="pill-btn" onclick={() => stopSequence(true)}>
+                  Keep appearance frame
+                </button>{/if}
             </div>
-            {#if seqTrack.keyframes.length > 0}
+            {#if seqTotal}
+              <label class="seq-time">
+                Sequence position · {seqTime.toFixed(2)} / {seqTotal.toFixed(2)} s
+                <input
+                  type="range"
+                  min="0"
+                  max={seqTotal}
+                  step="0.01"
+                  value={seqTime}
+                  aria-label="Sequence position"
+                  oninput={(e) => seekSequence(e.currentTarget.valueAsNumber)}
+                />
+              </label>
               <ol class="seq-list">
                 {#each seqTrack.keyframes as kf, idx (kf.id)}
-                  <li class:active={seqPlaying && idx === seqActiveIndex}>
-                    <span>{idx + 1}. {kf.label} ({kf.durationSec}s)</span>
+                  <li class:active={seqPreview && idx === seqActiveIndex}>
                     <button
                       type="button"
                       class="pill-btn"
-                      onclick={() => {
-                        seqTrack = { ...seqTrack, keyframes: seqTrack.keyframes.filter((x) => x.id !== kf.id) };
-                        timelinePlayer.setTrack($state.snapshot(seqTrack));
-                      }}
+                      aria-pressed={seqPreview && idx === seqActiveIndex}
+                      onclick={() => seekSequence(seqTrack.keyframes.slice(0, idx).reduce((t, k) => t + k.durationSec, 0))}
                     >
-                      Remove
+                      {idx + 1}. {kf.label}
                     </button>
+                    <label class="inline-num">
+                      <input
+                        type="number"
+                        min="0.2"
+                        max="60"
+                        step="0.1"
+                        value={kf.durationSec}
+                        aria-label={'Pose ' + (idx + 1) + ' seconds'}
+                        onchange={(e) => {
+                          modifyStep(idx, e.currentTarget.valueAsNumber);
+                          e.currentTarget.value = String(seqTrack.keyframes[idx]!.durationSec);
+                        }}
+                      /> s
+                    </label>
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      aria-label={'Move pose ' + (idx + 1) + ' earlier'}
+                      disabled={!idx}
+                      onclick={() => modifyStep(idx, 'earlier')}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn"
+                      aria-label={'Move pose ' + (idx + 1) + ' later'}
+                      disabled={idx === seqTrack.keyframes.length - 1}
+                      onclick={() => modifyStep(idx, 'later')}
+                    >
+                      ↓
+                    </button>
+                    <button type="button" class="pill-btn" onclick={() => modifyStep(idx, 'remove')}>Remove</button>
                   </li>
                 {/each}
               </ol>
             {/if}
-            {#if seqJsonDraft}
-              <textarea rows="8" aria-label="Sequence JSON" bind:value={seqJsonDraft}></textarea>
+            <div class="btn-strip">
+              <button type="button" class="pill-btn" onclick={() => exportSequence()}>Export JSON</button>
               <button
                 type="button"
                 class="pill-btn"
-                onclick={() => {
-                  try {
-                    const parsed = JSON.parse(seqJsonDraft) as SceneAnimationTrack;
-                    if (Array.isArray(parsed.keyframes)) {
-                      seqTrack = parsed;
-                      timelinePlayer.setTrack(parsed);
-                    }
-                  } catch {
-                    // Ignore invalid JSON
-                  }
-                }}
+                disabled={!studio.track.points.length || !studio.track.available}
+                onclick={() => exportSequence(true)}
               >
-                Load JSON
+                Export with looks
               </button>
-            {/if}
+            </div>
+            <small>
+              Pose files replace steps. Combined files also replace looks. Exports include pose settings, speech and labels. Private appearance tracks
+              stay local.
+            </small>
+            <textarea rows="5" aria-label="Sequence JSON" placeholder="Paste a pose or combined file here" bind:value={seqJsonDraft}></textarea>
+            <button type="button" class="pill-btn" disabled={!seqJsonDraft.trim()} onclick={loadSequence}>Load JSON</button>
+            {#if seqNote}<p role="status">{seqNote}</p>{/if}
           </div>
         {:else if activeTab === 'debug'}
           <div class="panel-stack">
             <div class="workspace-intro">
               <h3>Debug &amp; reproduce</h3>
-              <p>Inspect live anatomy, then capture the complete lab state to share or restore a visual issue.</p>
+              <p>Check the current skin and compare the numbers as you edit. Use Pin view for a visual comparison.</p>
             </div>
+            <section class="review-panel" aria-label="Mesh checks">
+              <div class="snapshot-heading">
+                <h3>Mesh checks</h3>
+                <div class="btn-strip">
+                  <input
+                    hidden
+                    type="file"
+                    accept=".json,application/json"
+                    aria-label="Check file"
+                    bind:this={checkFile}
+                    onchange={(e) => openCheck(e.currentTarget)}
+                  />
+                  <button type="button" class="pill-btn" onclick={() => checkFile?.click()}>Open JSON</button>
+                  <button type="button" class="pill-btn" onclick={checkMesh}>{lastCheck ? 'Update check' : 'Run check'}</button>
+                </div>
+              </div>
+              {#if liveReview}
+                <div class="review-line" class:warning={!!liveReview.issues.length}>
+                  {liveReview.issues.join(' · ') || 'No folds detected · within budget'}
+                </div>
+                <table>
+                  <thead><tr><th>Skin</th><th>Live</th><th>Last check</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <th>Detail</th><td>{liveReview.level}{liveReview.far ? ' · far' : ''}</td><td>
+                        {lastCheck ? lastCheck.metrics.level + (lastCheck.metrics.far ? ' · far' : '') : '—'}
+                      </td>
+                    </tr>
+                    <tr><th>Folded faces</th><td>{liveReview.folded}</td><td>{lastCheck?.metrics.folded ?? '—'}</td></tr>
+                    <tr>
+                      <th>Extra triangles</th><td>{liveReview.triangles.toLocaleString()}</td><td>
+                        {lastCheck?.metrics.triangles.toLocaleString() ?? '—'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th>Morph memory</th><td>{(liveReview.morphBytes / 1048576).toFixed(2)} MiB</td><td>
+                        {lastCheck ? (lastCheck.metrics.morphBytes / 1048576).toFixed(2) + ' MiB' : '—'}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p>
+                  Budget for {liveReview.level} detail · {liveReview.triangleBudget.toLocaleString()} triangles and {liveReview.morphBudget / 1048576} MiB.
+                  {liveReview.contactsEnabled ? '' : 'Contacts are off at this level.'}
+                </p>
+                {#if liveReview.far}<p class="warning">Distance has reduced detail. Move closer for surface checks.</p>{/if}
+                {#if lastCheck && (lastCheck.metrics.level !== liveReview.level || lastCheck.metrics.far !== liveReview.far)}<p class="warning">
+                    Detail changed since the last check. Match it before comparing counts.
+                  </p>{/if}
+                {#if liveReview.regions.length}
+                  <details>
+                    <summary>Live surface regions ({liveReview.regions.length})</summary>
+                    <table>
+                      <thead><tr><th>Region</th><th>Folds</th><th>Rise</th></tr></thead>
+                      <tbody>
+                        {#each liveReview.regions as row (row.id)}<tr>
+                            <th>{row.id}</th><td>{row.folded}</td><td>{row.rise === null ? '—' : row.rise.toFixed(3) + ' mm'}</td>
+                          </tr>{/each}
+                      </tbody>
+                    </table>
+                    <p>A dash means the surface fit was unavailable.</p>
+                  </details>
+                {/if}
+              {:else}<p>{hasMesh ? 'Waiting for a settled 3D model.' : 'Select a 3D skin view on the built-in model to check the mesh.'}</p>{/if}
+              <p>Counts cover visible torso geometry before bone animation. Check motion, clothing and shading by eye.</p>
+              {#if reviewMessage}<p role="status">{reviewMessage}</p>{/if}
+              {#if lastCheck}
+                <label>Test note<input aria-label="Test note" placeholder="What did you notice?" maxlength="600" bind:value={testNote} /></label>
+                <div class="btn-strip">
+                  <button type="button" class="pill-btn" onclick={saveCheck}>Save check JSON</button>
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    onclick={() => {
+                      debugJsonDraft = JSON.stringify(lastCheck?.snapshot, null, 2);
+                      loadDebugSnapshot();
+                      reviewMessage = debugStatus;
+                    }}
+                  >
+                    Restore check
+                  </button>
+                </div>
+                <p>Includes captured character settings, camera and note. Pinned images stay in this tab.</p>
+              {/if}
+            </section>
             <AnatomyTelemetryPanel {telemetry} />
             <section class="snapshot-panel" aria-label="Animation state snapshot">
               <div class="snapshot-heading">
@@ -2106,13 +2901,14 @@
         {/if}
       </div>
     </section>
-  </div>
+  </StudioWorkspace>
 </main>
 
 <style>
   .animation-lab {
     width: min(1560px, 100%);
-    min-height: 100dvh;
+    height: 100dvh;
+    grid-template-rows: auto minmax(0, 1fr);
     margin: 0 auto;
     padding: clamp(0.75rem, 2vw, 1.5rem);
     box-sizing: border-box;
@@ -2142,19 +2938,12 @@
   .title-row {
     flex-wrap: wrap;
   }
-  .lab-badge,
   .eyebrow,
   .live-state {
     font-size: 0.65rem;
     font-weight: 750;
     letter-spacing: 0.07em;
     text-transform: uppercase;
-  }
-  .lab-badge {
-    padding: 0.15rem 0.45rem;
-    border: 1px solid color-mix(in srgb, var(--sodium) 40%, var(--line));
-    border-radius: 999px;
-    color: var(--sodium);
   }
   .transport {
     justify-content: flex-end;
@@ -2232,12 +3021,6 @@
     opacity: 0.5;
     cursor: not-allowed;
   }
-  .lab-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 0.9fr);
-    gap: 1rem;
-    align-items: start;
-  }
   .preview,
   .controls {
     padding: 0.8rem;
@@ -2248,14 +3031,14 @@
     gap: 0.7rem;
     min-width: 0;
   }
+
   .preview {
-    position: sticky;
-    top: 0.75rem;
+    grid-auto-rows: max-content;
   }
   .preview-heading,
   .snapshot-heading {
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
   }
   .preview-heading > div {
     display: grid;
@@ -2286,13 +3069,14 @@
     color: var(--sodium);
   }
   .camera-strip {
+    min-height: 2.24rem;
     flex-wrap: nowrap;
     overflow-x: auto;
     padding-bottom: 0.15rem;
     scrollbar-width: thin;
   }
   .preview :global(.rig3d-viewport) {
-    height: min(56dvh, 35rem);
+    height: clamp(18rem, calc(100dvh - 26.5rem), 38rem);
   }
   .inspection-tools {
     padding: 0.4rem 0.55rem;
@@ -2322,9 +3106,93 @@
     color: var(--ink);
     font-weight: 600;
   }
-  .tabs-bar {
+  .review-actions {
     display: flex;
-    flex-wrap: nowrap;
+    gap: 0.6rem;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+  .preview-heading .review-actions {
+    display: flex;
+    gap: 0.6rem;
+  }
+  .review-actions button {
+    border-color: color-mix(in srgb, var(--sodium) 55%, var(--line));
+    color: var(--sodium);
+    font-weight: 700;
+  }
+  .detail-summary,
+  .review-line {
+    font-size: 0.8rem;
+    color: #74e3be;
+    font-variant-numeric: tabular-nums;
+  }
+  .detail-summary {
+    text-transform: capitalize;
+  }
+  .review-panel {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.8rem;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: 0.65rem;
+    min-width: 0;
+  }
+  .review-panel p {
+    font-size: 0.78rem;
+  }
+  .review-panel table {
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+  .review-panel th,
+  .review-panel td {
+    padding: 0.35rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .review-panel th:first-child {
+    text-align: left;
+    width: 42%;
+  }
+  .review-panel th {
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .warning,
+  .review-panel p.warning {
+    color: var(--sodium);
+  }
+  .controls :global(select),
+  .controls :global(input[type='search']),
+  .controls :global(input[type='text']),
+  .review-panel input,
+  .speed-control select {
+    background: var(--sunken);
+    color: var(--paper);
+    border-radius: 0.48rem;
+    border: 1px solid var(--line);
+    min-height: 2.1rem;
+    padding: 0.3rem 0.45rem;
+    font-size: 0.8rem;
+  }
+  .controls :global(input[type='range']) {
+    accent-color: var(--sodium);
+  }
+  .preview,
+  .controls,
+  .tab-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tabs-bar {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 0.3rem;
     overflow-x: auto;
     border-bottom: 1px solid var(--line);
@@ -2334,7 +3202,7 @@
   .tabs-bar button {
     flex: none;
     min-height: 2.1rem;
-    padding: 0.36rem 0.65rem;
+    padding: 0.36rem 0.1rem;
     font-size: 0.76rem;
     cursor: pointer;
     border-radius: 0.45rem;
@@ -2464,7 +3332,21 @@
     gap: 0.35rem;
     font-size: 0.8rem;
   }
+  .seq-time input {
+    margin: 0;
+  }
+  .seq-time {
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: 0.55rem;
+    padding: 0.65rem;
+    display: grid;
+    gap: 0.4rem;
+    font-variant-numeric: tabular-nums;
+  }
   .seq-list li {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -2474,13 +3356,23 @@
     color: var(--sodium);
     font-weight: 700;
   }
+  @media (min-width: 961px) {
+    .tab-panel {
+      overflow: auto;
+      scrollbar-gutter: stable;
+      padding-right: 0.42rem;
+      overscroll-behavior: contain;
+      align-content: start;
+    }
+    .camera-strip {
+      flex-wrap: wrap;
+    }
+    .camera-strip .pill-btn {
+      padding-inline: 0.4rem;
+      flex: 1;
+    }
+  }
   @media (max-width: 960px) {
-    .lab-layout {
-      grid-template-columns: 1fr;
-    }
-    .preview {
-      position: static;
-    }
     .preview :global(.rig3d-viewport) {
       height: clamp(12rem, 29dvh, 15rem);
     }
@@ -2493,9 +3385,6 @@
     .lab-header {
       grid-template-columns: 1fr;
       gap: 0.55rem;
-    }
-    .title-block p {
-      display: none;
     }
     .transport {
       display: grid;
@@ -2513,6 +3402,23 @@
       padding: 0.55rem;
       gap: 0.55rem;
     }
+    .tabs-bar button {
+      font-size: clamp(0.62rem, 2.85vw, 0.76rem);
+      min-height: 2.35rem;
+    }
+    .preview-heading {
+      flex-wrap: wrap;
+    }
+    .preview-heading .live-state,
+    .eyebrow {
+      display: none;
+    }
+    .preview-heading .review-actions {
+      gap: 0.35rem;
+    }
+    .detail-summary {
+      font-size: 0.68rem;
+    }
     .preview-heading strong {
       font-size: 0.74rem;
     }
@@ -2521,9 +3427,146 @@
     }
   }
   @media (max-width: 390px) {
-    .lab-badge,
     .speed-control > span {
       display: none;
+    }
+  }
+  .controls {
+    min-height: 0;
+    overflow: hidden;
+    grid-template-rows: auto minmax(0, 1fr);
+    align-self: stretch;
+    max-height: none;
+    position: static;
+  }
+  .tab-panel {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+  }
+  .panel-stack {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel-stack > * {
+    min-width: 0;
+  }
+  @media (max-height: 800px) {
+    .animation-lab {
+      padding: 0.55rem 0.8rem;
+      gap: 0.5rem;
+    }
+    .title-block {
+      display: flex;
+      gap: 1rem;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: 1.25rem;
+    }
+    .preview,
+    .controls {
+      padding: 0.55rem;
+      gap: 0.45rem;
+    }
+  }
+  @media (max-width: 960px) {
+    .lab-header {
+      grid-template-columns: auto 1fr;
+      gap: 0.3rem;
+    }
+    .title-block a {
+      font-size: 0.69rem;
+    }
+    .title-block {
+      display: grid;
+      gap: 0.12rem;
+    }
+    .animation-lab {
+      gap: 0.36rem;
+      padding: 0.35rem;
+    }
+    h1 {
+      font-size: 1rem;
+    }
+    .transport {
+      display: flex;
+      gap: 0.28rem;
+      flex-wrap: wrap;
+      padding: 0.2rem;
+    }
+    .transport select {
+      width: 4rem;
+    }
+    .transport .pill-btn {
+      padding: 0.18rem 0.38rem;
+      min-width: 0;
+    }
+    .tabs-bar {
+      display: flex;
+      padding-bottom: 0.22rem;
+    }
+    .tabs-bar button {
+      padding-inline: 0.7rem;
+      font-size: 0.8rem;
+    }
+    .controls,
+    .preview {
+      padding: 0.34rem;
+      gap: 0.28rem;
+    }
+    .preview :global(.rig3d-viewport) {
+      height: clamp(8.5rem, 21dvh, 14rem);
+    }
+    .speed-control > span {
+      display: none;
+    }
+  }
+  @media (max-width: 960px) and (max-height: 650px) {
+    .preview .preview-heading {
+      order: 2;
+    }
+    .preview .camera-strip {
+      order: 1;
+    }
+    .preview :global(.rig3d-viewport) {
+      height: 9rem;
+    }
+  }
+  @media (min-width: 961px) and (max-height: 700px) {
+    .preview :global(.rig3d-viewport) {
+      height: clamp(14rem, calc(100dvh - 22.5rem), 19rem);
+    }
+    .camera-strip {
+      flex-wrap: nowrap;
+    }
+    .preview .camera-strip .pill-btn {
+      flex: 1 0 auto;
+    }
+  }
+  @media (max-width: 960px) {
+    .preview .camera-strip {
+      order: 1;
+    }
+    .preview .inspection-tools {
+      order: 2;
+    }
+    .tab-panel {
+      padding-right: 3px;
+    }
+    .panel-stack :global(.shape-body) {
+      padding: 0.48rem;
+    }
+  }
+  @media (min-width: 961px) {
+    .preview.pairing {
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .preview.pairing :global(.rig3d-viewport) {
+      height: auto;
+      flex: 1;
+      min-height: 12rem;
     }
   }
   .soft-tissue-lab .hint {

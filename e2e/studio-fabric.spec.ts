@@ -1,0 +1,35 @@
+import { test, expect } from './fixtures';
+
+test('Skirt motion is temporary and follows pause, undo and reduced motion', async ({ page }) => {
+  test.slow();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?studioProfile#animation-lab');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('tab', { name: 'Character', exact: true }).click();
+  await button('Clothing').click();
+  await button('Fabric').click();
+  const enabled = page.getByLabel('Fabric motion', { exact: true });
+  await expect(enabled).not.toBeChecked();
+  await button('Wear skirt').press('Enter');
+  await expect(page.locator('[data-rig-bottom^="skirt:"]').first()).toBeVisible();
+  await expect(button('Breeze')).toBeDisabled();
+  await enabled.check();
+  await expect(button('Breeze')).toBeEnabled();
+  await button('Breeze').press('Enter');
+  await button('Reverse breeze').click();
+  await button('Settle').click();
+  await button('Pause').click();
+  await expect(button('Breeze')).toBeDisabled();
+  await button('Play').click();
+  await expect(button('Breeze')).toBeEnabled();
+  await button('Undo').click();
+  await expect(button('Wear skirt')).toBeVisible();
+  await expect(button('Undo')).toBeDisabled();
+  await button('Redo').click();
+  await expect(button('Breeze')).toBeEnabled();
+  await button('Take off').click();
+  await expect(button('Put on')).toBeVisible();
+  await expect(button('Breeze')).toBeDisabled();
+  await button('Put on').click();
+  await expect(button('Breeze')).toBeEnabled();
+});

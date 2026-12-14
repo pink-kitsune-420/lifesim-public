@@ -493,7 +493,6 @@ export function buildActivityRoutineCutscene(
 
   const specObj = visualSpecFromCharacter(me);
   const note = typeof me.flags.appearanceNote === 'string' ? me.flags.appearanceNote.trim() : '';
-  const pronouns = me.pronouns === 'she' ? 'woman' : me.pronouns === 'he' ? 'man' : 'person';
   const customVisual = summarizeCustomAnatomyContext(game, me.id, {
     includeAdult: allowUncensored,
     channel: 'visual',
@@ -504,7 +503,7 @@ export function buildActivityRoutineCutscene(
       : dressState === 'basewear'
         ? 'wearing casual swimwear/towel wrap in warm bathroom steam'
         : characterPromptFromVisualSpec(specObj);
-  const charDesc = `${me.name}, ${me.age}-year-old ${pronouns}, ${wearPrompt}${note ? `, ${note}` : ''}${customVisual ? `, ${customVisual}` : ''}`;
+  const charDesc = `${me.name}, ${me.age}-year-old person, ${wearPrompt}${note ? `, ${note}` : ''}${customVisual ? `, ${customVisual}` : ''}`;
 
   let beat1Caption = `Settling into ${title.toLowerCase()} in ${placeName}.`;
   let beat1Line = spec.subtitle || `A brief unhurried moment to catch your breath during ${band}.`;

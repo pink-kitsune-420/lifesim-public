@@ -114,13 +114,12 @@ export interface CharacterCard {
 }
 
 export function exportCharacterCard(player: PlayerSpec, meta?: { setting?: string; scenario?: string }): CharacterCard {
-  return {
-    format: CHARACTER_CARD_FORMAT,
-    version: 1,
-    ...(meta?.setting ? { setting: meta.setting } : {}),
-    ...(meta?.scenario ? { scenario: meta.scenario } : {}),
-    player: structuredClone(player),
-  };
+  // Project only the fields supported by portable v1 cards. A live player
+  // also carries private identity, extension and starting health settings.
+  // Reading each supported value builds plain data from reactive UI stores.
+  const result = parseCharacterCard({ format: CHARACTER_CARD_FORMAT, version: 1, setting: meta?.setting, scenario: meta?.scenario, player });
+  if (!result.ok) throw new TypeError(result.errors.join(' '));
+  return result.card;
 }
 
 export type CharacterCardResult = { ok: true; card: CharacterCard } | { ok: false; errors: string[] };

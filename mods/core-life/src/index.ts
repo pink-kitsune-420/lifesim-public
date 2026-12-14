@@ -30,6 +30,7 @@ import { recordSleepSession, registerMedicalSimSystem } from './medical-sim';
 export * from './medical-sim';
 import { registerMindBodyIdentitySystem } from './mind-body-identity';
 export * from './mind-body-identity';
+export * from './wardrobe';
 import { registerNpcPhysiologySystem } from './npc-physiology';
 export * from './npc-physiology';
 import { registerWorldCalendarSystem } from './world-calendar';

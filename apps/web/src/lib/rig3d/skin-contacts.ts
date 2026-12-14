@@ -1,3 +1,4 @@
+import { skinNearest } from './skin-nearest';
 // Skin contacts (T-2520): presses, grabs, pinches and pulls that dent and drag torso_skin, plus the tension a stretched
 // port rim spreads into the skin around it. Everything is a displacement field evaluated in the torso's bind (model)
 // space on the vertices it reaches, written on top of the rest shape (or on top of what a port wrote this frame), so
@@ -404,6 +405,9 @@ export interface SkinTensionPort {
 
 export interface SkinContactSystemOptions {
   geometry: THREE.BufferGeometry;
+  /** Triangles omitted from rendering that still carry strain. Index the
+   * original vertices, which keep their slots through refinement. */
+  coveredTriangles?: Uint16Array | Uint32Array;
   /** Rest shape after static deformers (what contacts displace), and its normals. */
   staticPositions: () => Float32Array;
   staticNormals: () => Float32Array;
@@ -514,6 +518,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
   let faceN = new Float32Array(0);
   let faceStamp = new Uint32Array(0);
   let nbrStart = new Uint32Array(0);
+  let nbrEnd = new Uint32Array(0);
+  let nbrSeen = new Uint32Array(0);
+  let nextEdge = 1;
   let nbr = new Uint32Array(0);
   let nbrRest = new Float32Array(0);
   let sStampArr = new Uint32Array(0);
@@ -569,7 +576,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       for (const i of active) {
         if (portClass[i] === 2) continue;
         const wi = portClass[i] ? 0 : 1;
-        for (let q = nbrStart[i]!; q < nbrStart[i + 1]!; q++) {
+        for (let q = neighbours(i); q < nbrEnd[i]!; q++) {
           const j = nbr[q]!;
           if (portClass[j] === 2 || (j < i && inActive[j] === pass)) continue;
           const wj = portClass[j] ? 0 : 1;
@@ -686,7 +693,11 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
     }
   };
 
+  let shapeChanged = false;
+  let hashCursor = new Uint32Array(0);
+  let nearest: ReturnType<typeof skinNearest> | undefined;
   const buildHash = () => {
+    nearest = undefined;
     const P = restPos;
     let minX = Infinity;
     let minY = Infinity;
@@ -719,16 +730,19 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       return (ix * ny + iy) * nz + iz;
     };
     const cells = nx * ny * nz;
-    const start = new Uint32Array(cells + 1);
+    const start = grid.start.length === cells + 1 ? grid.start.fill(0) : new Uint32Array(cells + 1);
     for (let i = 0; i < count; i++) if (portClass[i] !== 2) start[cellOf(i) + 1]!++;
     for (let c = 0; c < cells; c++) start[c + 1] = start[c + 1]! + start[c]!;
-    const items = new Uint32Array(start[cells]!);
-    const fill = start.slice(0, cells);
+    const items = grid.items.length === start[cells] ? grid.items : new Uint32Array(start[cells]!);
+    if (hashCursor.length !== cells) hashCursor = new Uint32Array(cells);
+    const fill = hashCursor;
+    fill.set(start.subarray(0, cells));
     for (let i = 0; i < count; i++) if (portClass[i] !== 2) items[fill[cellOf(i)]!++] = i;
     grid = { ox: minX, oy: minY, oz: minZ, nx, ny, nz, start, items };
   };
 
   const forEachNear = (x: number, y: number, z: number, radius: number, fn: (i: number) => void) => {
+    ensureContactGeometry();
     const g = grid;
     if (!g.nx) return;
     const x0 = Math.max(0, Math.floor((x - radius - g.ox) / HASH_CELL));
@@ -746,20 +760,10 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       }
   };
 
-  const nearestVertex = (p: THREE.Vector3, maxDist: number): { i: number; d: number } => {
-    let best = -1;
-    let bd = maxDist * maxDist;
-    forEachNear(p.x, p.y, p.z, maxDist, (i) => {
-      const dx = restPos[i * 3]! - p.x;
-      const dy = restPos[i * 3 + 1]! - p.y;
-      const dz = restPos[i * 3 + 2]! - p.z;
-      const d = dx * dx + dy * dy + dz * dz;
-      if (d < bd) {
-        bd = d;
-        best = i;
-      }
-    });
-    return { i: best, d: Math.sqrt(bd) };
+  const nearestVertex = (point: THREE.Vector3, maxDist: number) => {
+    ensureContactGeometry();
+    nearest ??= skinNearest(restPos, grid.items);
+    return nearest(point, maxDist);
   };
 
   const classifyPorts = () => {
@@ -775,69 +779,92 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
 
   const buildTopology = () => {
     const index = geo.index ? (geo.index.array as ArrayLike<number>) : null;
-    const tris = index ? index.length / 3 : count / 3;
-    triV = new Uint32Array(tris * 3);
-    for (let q = 0; q < tris * 3; q++) triV[q] = index ? index[q]! : q;
+    const hidden = opts.coveredTriangles;
+    const drawn = index?.length ?? count;
+    triV = new Uint32Array(drawn + (hidden?.length ?? 0));
+    if (index) triV.set(index);
+    else for (let i = 0; i < drawn; i++) triV[i] = i;
+    if (hidden) triV.set(hidden, drawn);
+    const tris = triV.length / 3;
     faceN = new Float32Array(tris * 3);
     faceStamp = new Uint32Array(tris);
-    const deg = new Uint32Array(count + 1);
-    const at = (t: number, k: number) => triV[t * 3 + k]!;
-    for (let t = 0; t < tris; t++) for (let k = 0; k < 3; k++) deg[at(t, k)]!++;
+    // Build incidence in original face order. Keep the seam snapshot even
+    // if the renderer changes its index again before the first contact.
     triStart = new Uint32Array(count + 1);
-    for (let i = 0; i < count; i++) triStart[i + 1] = triStart[i]! + deg[i]!;
+    for (let j = 0; j < triV.length; j++) triStart[triV[j]! + 1]!++;
+    for (let i = 0; i < count; i++) triStart[i + 1]! += triStart[i]!;
     triList = new Uint32Array(triStart[count]!);
     const fill = triStart.slice(0, count);
-    for (let t = 0; t < tris; t++) for (let k = 0; k < 3; k++) triList[fill[at(t, k)]!++] = t;
-    weld = opts.weldIds().length >= count ? opts.weldIds().slice(0, count) : Uint32Array.from({ length: count }, (_, i) => opts.weldIds()[i] ?? i);
-    const dupDeg = new Uint32Array(count + 1);
-    for (let i = 0; i < count; i++) dupDeg[weld[i]!]!++;
-    dupStart = new Uint32Array(count + 1);
-    for (let i = 0; i < count; i++) dupStart[i + 1] = dupStart[i]! + dupDeg[i]!;
-    dupList = new Uint32Array(count);
-    const dfill = dupStart.slice(0, count);
-    for (let i = 0; i < count; i++) dupList[dfill[weld[i]!]!++] = i;
-    // Unique edge neighbours per vertex.
-    const lists: number[][] = [];
-    nbrStart = new Uint32Array(count + 1);
-    const seen = new Int32Array(count).fill(-1);
-    let total = 0;
-    for (let i = 0; i < count; i++) {
-      const l: number[] = [];
-      for (let q = triStart[i]!; q < triStart[i + 1]!; q++) {
-        const t = triList[q]!;
-        for (let k = 0; k < 3; k++) {
-          const j = triV[t * 3 + k]!;
-          if (j !== i && seen[j] !== i) {
-            seen[j] = i;
-            l.push(j);
-          }
-        }
-      }
-      lists.push(l);
-      total += l.length;
-      nbrStart[i + 1] = total;
+    for (let j = 0, t = 0; j < triV.length; j += 3, t++) {
+      triList[fill[triV[j]!]!++] = t;
+      triList[fill[triV[j + 1]!]!++] = t;
+      triList[fill[triV[j + 2]!]!++] = t;
     }
-    nbr = new Uint32Array(total);
-    for (let i = 0; i < count; i++) nbr.set(lists[i]!, nbrStart[i]!);
-    nbrRest = new Float32Array(total);
+    const ids = opts.weldIds();
+    weld = ids.length >= count ? ids.slice(0, count) : Uint32Array.from({ length: count }, (_, i) => ids[i] ?? i);
+    dupStart = new Uint32Array(count + 1);
+    for (let i = 0; i < count; i++) dupStart[weld[i]! + 1]!++;
+    for (let i = 0; i < count; i++) dupStart[i + 1]! += dupStart[i]!;
+    dupList = new Uint32Array(count);
+    fill.set(dupStart.subarray(0, count));
+    for (let i = 0; i < count; i++) dupList[fill[weld[i]!]!++] = i;
+    nbrStart = new Uint32Array(count);
+    nbrEnd = new Uint32Array(count);
+    nbrSeen = new Uint32Array(count);
+    nextEdge = 1;
     sStampArr = new Uint32Array(count);
   };
 
-  const computeRestLengths = (from = 0, to = count) => {
-    for (let i = from; i < to; i++) {
-      for (let q = nbrStart[i]!; q < nbrStart[i + 1]!; q++) {
-        const j = nbr[q]!;
-        const rx = restPos[j * 3]! - restPos[i * 3]!;
-        const ry = restPos[j * 3 + 1]! - restPos[i * 3 + 1]!;
-        const rz = restPos[j * 3 + 2]! - restPos[i * 3 + 2]!;
-        nbrRest[q] = Math.sqrt(rx * rx + ry * ry + rz * rz);
+  const setLength = (i: number, j: number, q: number) => {
+    const rx = restPos[j * 3]! - restPos[i * 3]!;
+    const ry = restPos[j * 3 + 1]! - restPos[i * 3 + 1]!;
+    const rz = restPos[j * 3 + 2]! - restPos[i * 3 + 2]!;
+    nbrRest[q] = Math.sqrt(rx * rx + ry * ry + rz * rz);
+  };
+
+  // Most of the character is untouched. Materialize ordered neighbours
+  // just for a contact, its strain ring or a changed surface boundary.
+  // Offset zero means unvisited, so even an isolated point is cached.
+  const neighbours = (i: number) => {
+    if (nbrStart[i]) return nbrStart[i]!;
+    const first = triStart[i]!,
+      end = triStart[i + 1]!;
+    const need = nextEdge + (end - first) * 2;
+    if (need > nbr.length) {
+      const size = Math.max(need, 1024, nbr.length * 2);
+      const edges = new Uint32Array(size),
+        lengths = new Float32Array(size);
+      edges.set(nbr);
+      lengths.set(nbrRest);
+      nbr = edges;
+      nbrRest = lengths;
+    }
+    const start = nextEdge;
+    for (let q = first; q < end; q++) {
+      const t = triList[q]! * 3;
+      for (let k = 0; k < 3; k++) {
+        const j = triV[t + k]!;
+        if (i === j || nbrSeen[j] === i + 1) continue;
+        nbrSeen[j] = i + 1;
+        nbr[nextEdge] = j;
+        setLength(i, j, nextEdge++);
       }
     }
+    nbrStart[i] = start;
+    nbrEnd[i] = nextEdge;
+    return start;
+  };
+
+  // A static refit changes lengths, never membership. Unvisited edges
+  // will read the latest rest snapshot on first use.
+  const computeRestLengths = (from = 0, to = count) => {
+    for (let i = from; i < to; i++) for (let q = nbrStart[i]!; q < nbrEnd[i]!; q++) setLength(i, nbr[q]!, q);
   };
 
   const refreshRest = () => {
     const sp = opts.staticPositions();
-    restPos = new Float32Array(count * 3);
+    if (restPos.length !== count * 3) restPos = new Float32Array(count * 3);
+    else if (sp.length < restPos.length) restPos.fill(0, sp.length);
     restPos.set(sp.subarray(0, Math.min(sp.length, count * 3)));
     // Port vertices: the port's own rest (captured once the port is at rest after a rebuild), else the build shape.
     const live = positionAttr().array as Float32Array;
@@ -846,7 +873,19 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       const r = p.range;
       restPos.set(live.subarray(r.start * 3, Math.min(count, r.start + r.count) * 3), r.start * 3);
     }
-    if (nbrRest.length) computeRestLengths();
+    nearest = undefined;
+    shapeChanged = true;
+  };
+
+  // Keep the exact rest snapshot, including captured port vertices.
+  // During an edit many such snapshots can arrive between contacts.
+  // Rebuild the grid and edge lengths on the first query that needs
+  // them, before any contact, snap, rim tension or stretch calculation.
+  const ensureContactGeometry = () => {
+    if (!shapeChanged) return;
+    if (nextEdge > 1) computeRestLengths();
+    buildHash();
+    shapeChanged = false;
   };
 
   // World → model through the skinning: find the bone whose inverse lands the point on the rest skin (or start at
@@ -977,7 +1016,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       classifyPorts();
       buildTopology();
       refreshRest();
-      buildHash();
+      ensureContactGeometry();
       disp = new Float32Array(count * 3);
       inten = new Float32Array(count);
       stamp = new Uint32Array(count);
@@ -998,7 +1037,6 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         return;
       }
       refreshRest();
-      buildHash();
       // The buffer was rewritten from static positions: nothing is displaced any more.
       touchedPrev = [];
       ringPrev = [];
@@ -1030,6 +1068,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       // 2. Resolve the contacts that count (most recent first, up to maxContacts) into model space.
       const active = [...contacts.values()].sort((a, b) => b.order - a.order).slice(0, maxContacts);
       const resolved: ResolvedSkinContact[] = [];
+      solidsPrev = [];
       const pushes: Array<{ point: THREE.Vector3; displacement: THREE.Vector3 }> = [];
       for (const e of active) {
         const c = e.contact;
@@ -1073,6 +1112,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         const share = springShare * clamp(opts.softWeightAt?.(rc.point) ?? 0, 0, 1);
         rc.surfaceScale = 1 - share;
         resolved.push(rc);
+        // Live solids stay at full strength during ramp-in. Only a released
+        // solid fades with the tissue recovery.
+        if (rc.placed && rc.envelope > 0) solidsPrev.push({ placed: rc.placed, envelope: e.released ? rc.envelope : 1 });
         if (share > 0) {
           pushes.push({
             point: rc.point.clone(),
@@ -1085,9 +1127,6 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         }
       }
       opts.pushSoftBodies?.(pushes);
-      solidsPrev = resolved
-        .filter((rc) => rc.placed && rc.envelope > 0)
-        .map((rc) => ({ placed: rc.placed!, envelope: rc.envelope * rc.surfaceScale }));
 
       // 3. Accumulate displacements.
       const touched: number[] = [];
@@ -1137,6 +1176,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
 
       // 4. Port rim tension: draw the surrounding skin toward the opening and flatten the region's folds.
       const ports = opts.ports?.() ?? [];
+      if (ports.length) ensureContactGeometry();
       const live = new Set<string>();
       const tense = new Set<string>();
       for (const p of ports) {
@@ -1145,11 +1185,12 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         if (!Nr || !p.range.count) continue;
         if (p.atRest && !portRestCaptured.has(p.id)) {
           portRestCaptured.add(p.id);
+          nearest = undefined;
           restPos.set(P.subarray(p.range.start * 3, Math.min(count, p.range.start + p.range.count) * 3), p.range.start * 3);
           // Rest lengths of the port and of every skin vertex that shares an edge with it.
           computeRestLengths(p.range.start, Math.min(count, p.range.start + p.range.count));
           for (let i = p.range.start; i < Math.min(count, p.range.start + p.range.count); i++) {
-            for (let q = nbrStart[i]!; q < nbrStart[i + 1]!; q++) {
+            for (let q = neighbours(i); q < nbrEnd[i]!; q++) {
               const j = nbr[q]!;
               if (j < p.range.start || j >= p.range.start + p.range.count) computeRestLengths(j, j + 1);
             }
@@ -1236,6 +1277,10 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
           dx *= 0.04 / len;
           dy *= 0.04 / len;
           dz *= 0.04 / len;
+          // Consumers follow the displacement actually applied to the body.
+          disp[k] = dx;
+          disp[k + 1] = dy;
+          disp[k + 2] = dz;
         }
         if (portClass[i]) {
           P[k] = P[k]! + dx;
@@ -1325,7 +1370,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
           const px = P[i * 3]!;
           const py = P[i * 3 + 1]!;
           const pz = P[i * 3 + 2]!;
-          for (let q = nbrStart[i]!; q < nbrStart[i + 1]!; q++) {
+          for (let q = neighbours(i); q < nbrEnd[i]!; q++) {
             const rl = nbrRest[q]!;
             if (rl < 1e-6) continue;
             const j = nbr[q]! * 3;

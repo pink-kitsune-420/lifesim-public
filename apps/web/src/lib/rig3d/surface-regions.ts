@@ -1,3 +1,5 @@
+import { measure } from '../studio/profile';
+import { repairFoldedFaces } from './fold-repair';
 // Surface regions (T-2518): anatomy-neutral machinery that lets core and mods sculpt small areas of the skinned torso
 // itself instead of parenting overlay meshes to a bone. A region is an elliptical footprint on the skin with
 //   - local midpoint subdivision (red-green, no T-junctions) so millimetre-scale relief and pigment can show,
@@ -10,6 +12,7 @@ import * as THREE from 'three';
 import { SURFACE_DETAIL_CODE_STRIDE, SURFACE_DETAIL_PATTERN_IDS, type Rig3DSurfaceDetailPattern, type SurfaceChannels } from './surface-channels';
 import { morphTextureBytes, type RegionRefineLevel } from './anatomy-detail';
 import { computeGeometryBounds } from './geometry-bounds';
+import type { SurfaceBulgeOptions } from './mesh-quality';
 
 const MM = 0.001;
 
@@ -19,6 +22,9 @@ export interface Rig3DPoseSignals {
   /** Thigh flexion relative to the pelvis in radians (+ = thigh forward), 0 at the rest pose. */
   hipFlexL: number;
   hipFlexR: number;
+  /** Knee flexion in radians. Older signal providers may omit these. */
+  kneeFlexL?: number;
+  kneeFlexR?: number;
   /** Thigh abduction in radians (+ = outward), 0 at the rest pose. */
   hipAbductL: number;
   hipAbductR: number;
@@ -33,6 +39,8 @@ export interface Rig3DPoseSignals {
 export const REST_POSE_SIGNALS: Readonly<Rig3DPoseSignals> = Object.freeze({
   hipFlexL: 0,
   hipFlexR: 0,
+  kneeFlexL: 0,
+  kneeFlexR: 0,
   hipAbductL: 0,
   hipAbductR: 0,
   pelvisTilt: 0,
@@ -44,6 +52,14 @@ export interface Rig3DSurfaceTintLayer {
   colorHex: string;
   /** 0..1 coverage at tangent coordinates (mm). Layers composite in order, later over earlier. */
   weight: (u: number, v: number) => number;
+  /**
+   * Draw this layer per pixel as a soft disc instead of per vertex (T-2555): coverage `strength` inside `innerMm`,
+   * fading to 0 at `outerMm` (radius √(u² + (v / vScale)²) round `centerMm`). Per-vertex colour across coarse triangles
+   * draws a disc's edge as a star; per pixel the edge is round at every Anatomy Detail level. A disc lies beneath the
+   * per-vertex layers (which keep their own order); `weight` is then only read by tools that sample the layer.
+   * Where two regions' discs overlap, the one nearer its own region's centre wins.
+   */
+  disc?: { innerMm: number; outerMm: number; strength?: number; vScale?: number; centerMm?: { u?: number; v?: number } };
 }
 
 /**
@@ -65,6 +81,8 @@ export interface Rig3DSurfaceDetailLayer {
 
 /** Colour blended in by an animated channel (`ctx.setTintChannel`) with a per-vertex weight (T-2527). */
 export interface Rig3DSurfaceDynamicTint {
+  /** Follow the first static disc per pixel. The weight function remains the fallback on older rigs. */
+  useDisc?: boolean;
   channel: string;
   /** Initial channel colour (the channel strength starts at 0). */
   colorHex: string;
@@ -103,8 +121,14 @@ export interface Rig3DSurfaceRegionSpec {
   radiusMm: { u: number; v: number; depth?: number };
   /** Requested subdivision levels; capped by the Anatomy Detail preset's level and per-region triangle budget. */
   refineLevels?: RegionRefineLevel;
+  /** Include vertices facing away inside the same depth window in the
+   * region membership. Useful for correctives spanning a joint. Does
+   * not change triangle selection, subdivision or material sidedness. */
+  includeBackfaces?: boolean;
   /** Signed height (mm) along the normal; + = outward mound, - = recess. Baked at the rest signals, faded at the rim. */
   height?: (u: number, v: number, signals: Rig3DPoseSignals) => number;
+  /** Blend the displacement vector from vertex normal (0) to footprint normal (1) across a sharp crease. */
+  heightFrameMix?: (u: number, v: number) => number;
   tint?: Rig3DSurfaceTintLayer[];
   correctives?: Rig3DSurfaceCorrective[];
   /**
@@ -143,8 +167,9 @@ export interface Rig3DSurfaceRegionSpec {
    * Fit audit (T-2547): the rig's mesh-quality report adds `bulge` for this region, which says whether a disc of
    * `innerMm` round the centre (leaving out `excludeMm`, e.g. under an appendage) rises above, follows or caves below
    * the skin round it (ring out to `outerMm`, default 1.8 × innerMm). Measuring only; changes nothing.
+   * `minDiskSamples` and `minRingSamples` make a coarse mesh report nothing rather than noise (T-2552).
    */
-  auditBulge?: { innerMm: number; outerMm?: number; excludeMm?: number };
+  auditBulge?: Pick<SurfaceBulgeOptions, 'innerMm' | 'outerMm' | 'excludeMm' | 'minDiskSamples' | 'minRingSamples'>;
   detail?: Rig3DSurfaceDetailLayer[];
   dynamicTint?: Rig3DSurfaceDynamicTint[];
   /**
@@ -169,6 +194,10 @@ export interface Rig3DSurfaceRegionSpec {
    * mound meets the wall under it) is drawn as the soft roll it is. Off by default.
    */
   fairBendDeg?: number;
+  /** Redistribute joint weights across short edges in a sculpted patch, before spring painting. Disabled by default. */
+  skinSmoothing?: boolean;
+  /** Optional shading blend (0..1) at local coordinates in mm. Leaves positions and hard folds intact. */
+  normalSmoothing?: (u: number, v: number) => number;
   /** Taubin step pairs for `fairBendDeg` (default 6). */
   fairIterations?: number;
   /** Rings round a crease that `fairBendDeg` smooths too, fading out (default 2): a wider band for a broader roll. */
@@ -346,34 +375,62 @@ interface AttrData {
 }
 
 interface MeshData {
+  midpointParents: number[];
   count: number;
   attrs: AttrData[];
   index: number[];
   /** Weld id per vertex: the first vertex at the same position. UV seams duplicate vertices; this joins them. */
   canon: number[];
-  weldKeys: Map<string, number>;
+  weldKeys: Map<number | string, number>;
+  originalKeys?: ReadonlyMap<number | string, number>;
 }
 
-const weldKey = (x: number, y: number, z: number) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
+// Preserve the 10 µm weld grid. A point on the usual body fits in 18 + 18 + 17 bits,
+// exactly representable in a JS number. Other spaces keep the unrestricted key.
+function weldKey(x: number, y: number, z: number): number | string {
+  const a = Math.round(x * 1e5),
+    b = Math.round(y * 1e5),
+    c = Math.round(z * 1e5);
+  if (a >= -131072 && a < 131072 && b >= -32768 && b < 229376 && c >= -65536 && c < 65536)
+    return ((a + 131072) * 262144 + b + 32768) * 131072 + c + 65536;
+  return `${a},${b},${c}`;
+}
+
+// The planner grows these buffers with new vertices and keeps intermediate
+// values as doubles. Copy directly without going through typed-array iterators.
+function growable(values: ArrayLike<number>): number[] {
+  const result = new Array<number>(values.length);
+  for (let i = 0; i < result.length; i++) result[i] = values[i]!;
+  return result;
+}
 
 function meshDataFromGeometry(geo: THREE.BufferGeometry): MeshData {
   const attrs: AttrData[] = [];
   for (const [name, attr] of Object.entries(geo.attributes)) {
-    if (name === 'regionTint' || name === 'regionDetail' || name === 'regionDetail2' || name === 'regionTintDyn') continue; // rebuilt from regions every time
+    // Rebuilt from regions every time.
+    if (
+      name === 'regionTint' ||
+      name === 'regionDetail' ||
+      name === 'regionDetail2' ||
+      name === 'regionTintDyn' ||
+      name === 'regionDisc' ||
+      name === 'regionDiscColor'
+    )
+      continue;
     const a = attr as THREE.BufferAttribute;
     attrs.push({
       name,
       itemSize: a.itemSize,
       normalized: a.normalized,
       ctor: (a.array as Float32Array).constructor as TypedArrayCtor,
-      data: Array.from(a.array as ArrayLike<number>),
+      data: growable(a.array),
     });
   }
   const pos = geo.getAttribute('position');
   const count = pos.count;
-  const index = geo.index ? Array.from(geo.index.array as ArrayLike<number>) : Array.from({ length: count }, (_, i) => i);
+  const index = geo.index ? growable(geo.index.array) : Array.from({ length: count }, (_, i) => i);
   const canon: number[] = new Array(count);
-  const weldKeys = new Map<string, number>();
+  const weldKeys = new Map<number | string, number>();
   for (let i = 0; i < count; i++) {
     const k = weldKey(pos.getX(i), pos.getY(i), pos.getZ(i));
     const c = weldKeys.get(k);
@@ -382,16 +439,19 @@ function meshDataFromGeometry(geo: THREE.BufferGeometry): MeshData {
       canon[i] = i;
     } else canon[i] = c;
   }
-  return { count, attrs, index, canon, weldKeys };
+  return { count, attrs, index, canon, weldKeys, midpointParents: [] };
 }
 
 function cloneMeshData(m: MeshData): MeshData {
   return {
     count: m.count,
+    midpointParents: m.midpointParents.slice(),
     attrs: m.attrs.map((a) => ({ ...a, data: a.data.slice() })),
     index: m.index.slice(),
     canon: m.canon.slice(),
-    weldKeys: new Map(m.weldKeys),
+    // Each plan starts from the pristine surface. Only its appended welds are mutable.
+    originalKeys: m.weldKeys,
+    weldKeys: new Map(),
   };
 }
 
@@ -418,6 +478,7 @@ export const MIN_REFINE_EDGE_MM = 0.8;
 /** Create the midpoint of edge a-b, interpolating every attribute. Positions bulge along the normals (Hermite). */
 function makeMidpoint(m: MeshData, a: number, b: number): number {
   const i = m.count++;
+  m.midpointParents.push(a, b);
   const posAttr = m.attrs.find((x) => x.name === 'position');
   const nrmAttr = m.attrs.find((x) => x.name === 'normal');
   const swAttr = m.attrs.find((x) => x.name === 'skinWeight');
@@ -469,7 +530,7 @@ function makeMidpoint(m: MeshData, a: number, b: number): number {
   }
   if (posAttr) {
     const key = weldKey(posAttr.data[i * 3]!, posAttr.data[i * 3 + 1]!, posAttr.data[i * 3 + 2]!);
-    const c = m.weldKeys.get(key);
+    const c = m.originalKeys?.get(key) ?? m.weldKeys.get(key);
     if (c === undefined) {
       m.weldKeys.set(key, i);
       m.canon[i] = i;
@@ -548,13 +609,17 @@ interface RefineTopology {
   byVert: Int32Array;
 }
 
-function refineTopologyOf(m: MeshData): RefineTopology {
+function refineTopologyOf(m: MeshData, scratch?: RefineTopology): RefineTopology {
   const P = m.attrs.find((x) => x.name === 'position')!.data;
   const tris = m.index;
   const nt = tris.length / 3;
-  const cx = new Float64Array(nt);
-  const cy = new Float64Array(nt);
-  const cz = new Float64Array(nt);
+  // Plans retain their own split lists, never the topology scratch. Reuse it
+  // across successively refined meshes in this one synchronous rebuild.
+  const capacity = Math.ceil(nt * 1.25);
+  const reuse = scratch && scratch.cx.length >= nt ? scratch : undefined;
+  const cx = reuse?.cx ?? new Float64Array(capacity);
+  const cy = reuse?.cy ?? new Float64Array(capacity);
+  const cz = reuse?.cz ?? new Float64Array(capacity);
   for (let t = 0; t < nt; t++) {
     const a = tris[t * 3]! * 3;
     const b = tris[t * 3 + 1]! * 3;
@@ -564,11 +629,11 @@ function refineTopologyOf(m: MeshData): RefineTopology {
     cz[t] = (P[a + 2]! + P[b + 2]! + P[c + 2]!) / 3;
   }
   const nv = m.count;
-  const start = new Int32Array(nv + 1);
+  const start = scratch && scratch.start.length > nv ? scratch.start.fill(0, 0, nv + 1) : new Int32Array(Math.ceil(nv * 1.25) + 1);
   for (let k = 0; k < tris.length; k++) start[m.canon[tris[k]!]! + 1]!++;
   for (let i = 0; i < nv; i++) start[i + 1]! += start[i]!;
   const fill = start.slice(0, nv);
-  const byVert = new Int32Array(tris.length);
+  const byVert = reuse?.byVert ?? new Int32Array(capacity * 3);
   for (let k = 0; k < tris.length; k++) byVert[fill[m.canon[tris[k]!]!]!++] = (k / 3) | 0;
   return { cx, cy, cz, start, byVert };
 }
@@ -614,6 +679,9 @@ function planRefine(
     const cy = CY[t]!;
     const cz = CZ[t]!;
     if ((cx - origin.x) ** 2 + (cy - origin.y) ** 2 + (cz - origin.z) ** 2 > reach2) continue;
+    // Reject faces outside the depth slab before computing radial coordinates.
+    const norm = fp.frame.normal;
+    if (Math.abs((cx - origin.x) * norm.x + (cy - origin.y) * norm.y + (cz - origin.z) * norm.z) > fp.radiusMm.depth * 2 * MM + 1e-10) continue;
     const a = tris[t * 3]! * 3;
     const b = tris[t * 3 + 1]! * 3;
     const c = tris[t * 3 + 2]! * 3;
@@ -639,12 +707,12 @@ function planRefine(
     if (!inside) continue;
     // Splitting would make edges shorter than MIN_REFINE_EDGE_MM: sub-pixel even at macro zoom, and slivers whose face
     // normals turn arbitrary (shading specks, ink flecks) (T-2546).
-    const shortest = Math.min(
-      Math.hypot(e1x, e1y, e1z),
-      Math.hypot(e2x, e2y, e2z),
-      Math.hypot(P[c]! - P[b]!, P[c + 1]! - P[b + 1]!, P[c + 2]! - P[b + 2]!),
+    const shortest2 = Math.min(
+      e1x * e1x + e1y * e1y + e1z * e1z,
+      e2x * e2x + e2y * e2y + e2z * e2z,
+      (P[c]! - P[b]!) ** 2 + (P[c + 1]! - P[b + 1]!) ** 2 + (P[c + 2]! - P[b + 2]!) ** 2,
     );
-    if (shortest < 2 * MIN_REFINE_EDGE_MM * MM) continue;
+    if (shortest2 < (2 * MIN_REFINE_EDGE_MM * MM) ** 2) continue;
     if (pays && !pays(P, tris[t * 3]!, tris[t * 3 + 1]!, tris[t * 3 + 2]!)) continue;
     markRed(t);
     redCount++;
@@ -709,7 +777,8 @@ function applyRefine(m: MeshData, plan: RefinePlan): void {
     }
     return i;
   };
-  const out: number[] = [];
+  const out = new Array<number>(tris.length + 3 * plan.added);
+  let at = 0;
   for (let t = 0; t < nt; t++) {
     const a = tris[t * 3]!;
     const b = tris[t * 3 + 1]!;
@@ -718,20 +787,61 @@ function applyRefine(m: MeshData, plan: RefinePlan): void {
       const ab = mid(a, b);
       const bc = mid(b, c);
       const ca = mid(c, a);
-      out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+      {
+        out[at++] = a;
+        out[at++] = ab;
+        out[at++] = ca;
+        out[at++] = ab;
+        out[at++] = b;
+        out[at++] = bc;
+        out[at++] = ca;
+        out[at++] = bc;
+        out[at++] = c;
+        out[at++] = ab;
+        out[at++] = bc;
+        out[at++] = ca;
+      }
       continue;
     }
-    if (!green[t]) out.push(a, b, c);
-    else if (split.has(ek(a, b))) {
+    if (!green[t]) {
+      out[at++] = a;
+      out[at++] = b;
+      out[at++] = c;
+    } else if (split.has(ek(a, b))) {
       const x = mid(a, b);
-      out.push(a, x, c, x, b, c);
+      {
+        out[at++] = a;
+        out[at++] = x;
+        out[at++] = c;
+        out[at++] = x;
+        out[at++] = b;
+        out[at++] = c;
+      }
     } else if (split.has(ek(b, c))) {
       const x = mid(b, c);
-      out.push(a, b, x, a, x, c);
+      {
+        out[at++] = a;
+        out[at++] = b;
+        out[at++] = x;
+        out[at++] = a;
+        out[at++] = x;
+        out[at++] = c;
+      }
     } else if (split.has(ek(c, a))) {
       const x = mid(c, a);
-      out.push(a, b, x, x, b, c);
-    } else out.push(a, b, c);
+      {
+        out[at++] = a;
+        out[at++] = b;
+        out[at++] = x;
+        out[at++] = x;
+        out[at++] = b;
+        out[at++] = c;
+      }
+    } else {
+      out[at++] = a;
+      out[at++] = b;
+      out[at++] = c;
+    }
   }
   m.index = out;
 }
@@ -985,6 +1095,7 @@ export function lowPassHeights(
   scaleMm = RELAX_LOW_PASS_SCALE_MM,
   passes = 3,
   degree: 1 | 2 = 2,
+  denseGrid = false,
 ): Float64Array {
   const n = us.length;
   // A local quadratic passes more fine detail than a plane of the same width, so it fits over twice the width: then
@@ -1006,18 +1117,45 @@ export function lowPassHeights(
   // row of the weighted least-squares solution). Those weights depend only on where the skin is, so they are found
   // once and every pass is a sparse multiply-add. Flat typed arrays and unrolled sums, in the same arithmetic order as
   // the plain loops, so the result is bit for bit the same (T-2554).
-  const start = new Int32Array(n + 1);
-  let nbr = new Int32Array(Math.max(16, n * 32));
-  let kernel = new Float64Array(nbr.length);
+  // On densely subdivided skin the fitted height field varies much more slowly
+  // than the mesh spacing. Solve on a local lattice, retaining *all* area
+  // samples in every regression. Cubic interpolation reproduces quadratics
+  // exactly. Sparse patches and the public reference path use one row per vertex.
+  const grid = denseGrid && n >= 800 && degree === 2 ? fitGrid(us, vs, sigma * 0.45) : null;
+  const rows = grid?.x.length ?? n;
+  const start = new Int32Array(rows + 1);
+  // Estimate row density before allocating. Dense, refined patches can
+  // have over a thousand neighbours per sample. Starting with 32 caused
+  // several full copies of both arrays on every slider release.
+  const samples = Math.min(n, 32);
+  let hits = 0;
+  if (n > 128)
+    for (let k = 0; k < samples; k++) {
+      const i = Math.floor((k * n) / samples);
+      const x = us[i]!,
+        y = vs[i]!;
+      for (let j = 0; j < n; j++) {
+        const dx = us[j]! - x,
+          dy = vs[j]! - y;
+        if (dx * dx + dy * dy <= reach * reach) hits++;
+      }
+    }
+  const capacity = Math.min(4_000_000, Math.ceil(rows * Math.min(n, Math.max(32, (1.12 * hits) / (samples || 1)))));
+  // Take exclusive ownership until the final multiply. A recursive direct
+  // fallback can never alias these arrays. Cap retained storage at 12 MiB.
+  const reuse = fitScratch;
+  fitScratch = undefined;
+  let nbr = reuse && reuse.nbr.length >= capacity ? reuse.nbr : new Int32Array(Math.max(16, capacity));
+  let kernel = reuse && reuse.kernel.length >= capacity ? reuse.kernel : new Float64Array(nbr.length);
   let used = 0;
   const terms = degree === 2 ? 6 : 3;
   const M = new Float64Array(terms * terms);
   const sol = new Float64Array(terms);
   let local = new Float64Array(256 * 4);
-  for (let k = 0; k < n; k++) {
+  for (let k = 0; k < rows; k++) {
     start[k] = used;
-    const u0 = us[k]!;
-    const v0 = vs[k]!;
+    const u0 = (grid?.x ?? us)[k]!;
+    const v0 = (grid?.y ?? vs)[k]!;
     const cu = Math.floor(u0 / reach);
     const cv = Math.floor(v0 / reach);
     // Upper triangle of M, row by row (r ≤ c), each summed over the neighbours in visiting order.
@@ -1127,8 +1265,8 @@ export function lowPassHeights(
     for (let r = 0; r < terms; r++) for (let c = 0; c < r; c++) M[r * terms + c] = M[c * terms + r]!;
     // sol = M⁻¹·e0 (M is symmetric); weight of neighbour j = g_j · solᵀ·m_j. Falls back to the weighted mean.
     const ok = solveSymmetricUnit(M, terms, sol);
-    let total = 0;
-    for (let q = 0; q < nl; q++) total += local[q * 4 + 1]!;
+    if (grid && (!ok || nl < 16)) return lowPassHeights(us, vs, ws, area, scaleMm, passes, degree);
+    const total = m00;
     if (used + nl > nbr.length) {
       const size = Math.max(nbr.length * 2, used + nl);
       const grownN = new Int32Array(size);
@@ -1166,18 +1304,65 @@ export function lowPassHeights(
       used++;
     }
   }
-  start[n] = used;
+  start[rows] = used;
   let cur = Float64Array.from(ws);
   for (let pass = 0; pass < passes; pass++) {
-    const next = new Float64Array(n);
-    for (let k = 0; k < n; k++) {
+    const next = new Float64Array(rows);
+    for (let k = 0; k < rows; k++) {
       let acc = 0;
       for (let q = start[k]!; q < start[k + 1]!; q++) acc += kernel[q]! * cur[nbr[q]!]!;
       next[k] = start[k + 1]! > start[k]! ? acc : cur[k]!;
     }
-    cur = next;
+    if (!grid) cur = next;
+    else
+      for (let i = 0; i < n; i++) {
+        let h = 0;
+        for (let j = i * 16; j < (i + 1) * 16; j++) h += next[grid.ids[j]!]! * grid.weights[j]!;
+        cur[i] = h;
+      }
   }
+  if (nbr.length <= 1048576) fitScratch = { nbr, kernel };
   return cur;
+}
+
+let fitScratch: { nbr: Int32Array; kernel: Float64Array } | undefined;
+
+function fitGrid(us: ArrayLike<number>, vs: ArrayLike<number>, step: number) {
+  if (!(step > 0)) return null;
+  const x: number[] = [],
+    y: number[] = [];
+  const index = new Map<string, number>();
+  const ids = new Uint32Array(us.length * 16),
+    weights = new Float64Array(ids.length);
+  // Lagrange weights at -1, 0, 1, 2.
+  const cubic = (t: number) => [
+    (-t * (t - 1) * (t - 2)) / 6,
+    ((t + 1) * (t - 1) * (t - 2)) / 2,
+    (-(t + 1) * t * (t - 2)) / 2,
+    ((t + 1) * t * (t - 1)) / 6,
+  ];
+  for (let i = 0; i < us.length; i++) {
+    const u = us[i]! / step,
+      v = vs[i]! / step;
+    const a = Math.floor(u),
+      b = Math.floor(v);
+    const wx = cubic(u - a),
+      wy = cubic(v - b);
+    for (let j = 0; j < 4; j++)
+      for (let k = 0; k < 4; k++) {
+        const key = a + j + ',' + (b + k);
+        let id = index.get(key);
+        if (id === undefined) {
+          if (x.length >= us.length / 2) return null;
+          index.set(key, (id = x.length));
+          x.push((a + j - 1) * step);
+          y.push((b + k - 1) * step);
+        }
+        ids[i * 16 + j * 4 + k] = id;
+        weights[i * 16 + j * 4 + k] = wx[j]! * wy[k]!;
+      }
+  }
+  return { x, y, ids, weights };
 }
 
 /** Solve M·x = e0 for a small dense matrix by Gaussian elimination with partial pivoting; false when singular. */
@@ -1459,12 +1644,12 @@ export function flipRegionEdges(
     return Math.atan2(Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx), ux * vx + uy * vy + uz * vz);
   };
   // Triangles that may change: every corner inside the footprint, facing the region.
-  const candidate = new Uint8Array(nt);
+  const candidates: number[] = [];
   for (let t = 0; t < nt; t++) {
     const a = index[t * 3]!, b = index[t * 3 + 1]!, c = index[t * 3 + 2]!; // prettier-ignore
     if (!isIn(a) || !isIn(b) || !isIn(c)) continue;
     const n = normalOf(a, b, c, false);
-    if (n && n[0] * fn.x + n[1] * fn.y + n[2] * fn.z > 0.2) candidate[t] = 1;
+    if (n && n[0] * fn.x + n[1] * fn.y + n[2] * fn.z > 0.2) candidates.push(t);
   }
   const canonKey = (a: number, b: number) => {
     const ca = canon[a]!;
@@ -1477,8 +1662,7 @@ export function flipRegionEdges(
   // the mesh each pass gave (T-2554).
   // A new diagonal joins two corners of candidate triangles (flips stay among them), so only edges whose welded ends
   // are both such corners are ever asked about: the rest are not counted.
-  const candidates: number[] = [];
-  for (let t = 0; t < nt; t++) if (candidate[t]) candidates.push(t);
+  if (candidates.length < 2) return 0;
   let maxCanon = 0;
   for (let k = 0; k < index.length; k++) maxCanon = Math.max(maxCanon, canon[index[k]!]!);
   const corner = new Uint8Array(maxCanon + 1);
@@ -1493,6 +1677,8 @@ export function flipRegionEdges(
       canonCount.set(e, (canonCount.get(e) ?? 0) + 1);
     }
   const removed: number[] = [];
+  const touched = new Uint8Array(nt);
+  const spaces = displacement ? [true, false] : [false];
   for (let pass = 0; pass < maxPasses; pass++) {
     // Directed edges by exact vertex ids, of the candidate triangles only.
     const directed = new Map<number, number>();
@@ -1503,7 +1689,7 @@ export function flipRegionEdges(
         directed.set(a * EDGE_K + b, t * 3 + k);
       }
     }
-    const touched = new Uint8Array(nt);
+    touched.fill(0);
     removed.length = 0;
     let passFlips = 0;
     for (const [key, slot] of directed) {
@@ -1521,7 +1707,7 @@ export function flipRegionEdges(
       if (c === d || canon[c] === canon[d] || (canonCount.get(canonKey(c, d)) ?? 0) > 0) continue;
       // Old pair (a, b, c), (b, a, d); new pair (a, d, c), (d, b, c).
       let better = true;
-      for (const def of displacement ? [true, false] : [false]) {
+      for (const def of spaces) {
         if (def || !displacement) {
           // Delaunay: the angles facing the edge sum past π (a little slack so ties never flip back and forth).
           if (angleAt(c, a, b, def) + angleAt(d, b, a, def) <= Math.PI + 0.02) better = false;
@@ -1588,7 +1774,7 @@ export function fairRegionCreases(
   rings = 2,
   maxEdgeMm = Infinity,
 ): number[] {
-  const inRegion = new Map<number, number>(); // weld id -> rim fade x weightAt
+  const inRegion = new Float64Array(canon.length).fill(-1); // weld id -> rim fade x weightAt
   for (let k = 0; k < verts.length; k++) {
     const i = verts[k]!;
     const l = toSurfaceLocal(fp, P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
@@ -1602,55 +1788,70 @@ export function fairRegionCreases(
         )
       : 1;
     const depthFade = 1 - smoothstep(0.8, 1, Math.abs(l.w) / Math.max(1e-6, fp.radiusMm.depth));
-    inRegion.set(canon[i]!, (1 - smoothstep(0.7, 0.95, l.r)) * depthFade * w);
+    inRegion[canon[i]!] = (1 - smoothstep(0.7, 0.95, l.r)) * depthFade * w;
   }
   // Triangles with all three weld ids in the region; edges between weld ids with their two faces.
   const tris: number[] = [];
   for (let t = 0; t < index.length; t += 3) {
     const a = canon[index[t]!]!, b = canon[index[t + 1]!]!, c = canon[index[t + 2]!]!; // prettier-ignore
-    if (a === b || b === c || c === a || !inRegion.has(a) || !inRegion.has(b) || !inRegion.has(c)) continue;
+    if (a === b || b === c || c === a || inRegion[a]! < 0 || inRegion[b]! < 0 || inRegion[c]! < 0) continue;
     tris.push(a, b, c);
   }
   if (!tris.length) return [];
-  const pos = new Map<number, [number, number, number]>();
-  for (const id of inRegion.keys()) pos.set(id, [P[id * 3]!, P[id * 3 + 1]!, P[id * 3 + 2]!]);
+  const pos = new Float64Array(P);
   const nbrs = new Map<number, Set<number>>();
   const link = (a: number, b: number) => {
     let s = nbrs.get(a);
     if (!s) nbrs.set(a, (s = new Set()));
     s.add(b);
   };
-  const edgeFaces = new Map<string, number[]>();
-  for (let t = 0; t < tris.length; t += 3)
+  // Numeric edge keys and one cached normal per triangle. Each face
+  // participates in up to three comparisons during crease detection.
+  const edgeFaces = new Map<number, number[]>();
+  const face = new Float64Array(tris.length);
+  const length = new Float64Array(tris.length / 3);
+  for (let t = 0; t < tris.length; t += 3) {
     for (let k = 0; k < 3; k++) {
-      const a = tris[t + k]!, b = tris[t + ((k + 1) % 3)]!; // prettier-ignore
+      const a = tris[t + k]!,
+        b = tris[t + ((k + 1) % 3)]!;
       link(a, b);
       link(b, a);
-      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      const key = Math.min(a, b) * canon.length + Math.max(a, b);
       const f = edgeFaces.get(key);
-      if (f) f.push(t / 3);
-      else edgeFaces.set(key, [t / 3]);
+      if (f) f.push(t);
+      else edgeFaces.set(key, [t]);
     }
-  const faceNormal = (f: number): [number, number, number] => {
-    const pa = pos.get(tris[f * 3]!)!, pb = pos.get(tris[f * 3 + 1]!)!, pc = pos.get(tris[f * 3 + 2]!)!; // prettier-ignore
-    const e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-    const e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-    return [e1[1]! * e2[2]! - e1[2]! * e2[1]!, e1[2]! * e2[0]! - e1[0]! * e2[2]!, e1[0]! * e2[1]! - e1[1]! * e2[0]!];
-  };
+    const a = 3 * tris[t]!,
+      b = 3 * tris[t + 1]!,
+      c = 3 * tris[t + 2]!;
+    const ux = pos[b]! - pos[a]!,
+      uy = pos[b + 1]! - pos[a + 1]!,
+      uz = pos[b + 2]! - pos[a + 2]!;
+    const vx = pos[c]! - pos[a]!,
+      vy = pos[c + 1]! - pos[a + 1]!,
+      vz = pos[c + 2]! - pos[a + 2]!;
+    face[t] = uy * vz - uz * vy;
+    face[t + 1] = uz * vx - ux * vz;
+    face[t + 2] = ux * vy - uy * vx;
+    length[t / 3] = Math.hypot(face[t]!, face[t + 1]!, face[t + 2]!);
+  }
   // Seeds: both ends of every edge sharper than bendDeg; then two rings at 2/3 and 1/3.
   const cosMax = Math.cos((bendDeg * Math.PI) / 180);
   const weight = new Map<number, number>();
   for (const [key, faces] of edgeFaces) {
     if (faces.length !== 2) continue;
-    const n1 = faceNormal(faces[0]!);
-    const n2 = faceNormal(faces[1]!);
-    const l = Math.hypot(...n1) * Math.hypot(...n2);
-    if (l < 1e-30 || (n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]) / l >= cosMax) continue;
-    const ends = key.split(',').map(Number);
-    if (ends.some((id) => !(inRegion.get(id)! > 0))) continue;
-    const [p0, p1] = [pos.get(ends[0]!)!, pos.get(ends[1]!)!];
-    if (Math.hypot(p0[0] - p1[0], p0[1] - p1[1], p0[2] - p1[2]) > maxEdgeMm * MM) continue;
-    for (const id of ends) weight.set(id, 1);
+    const f = faces[0]!,
+      g = faces[1]!;
+    const l = length[f / 3]! * length[g / 3]!;
+    if (l < 1e-30 || (face[f]! * face[g]! + face[f + 1]! * face[g + 1]! + face[f + 2]! * face[g + 2]!) / l >= cosMax) continue;
+    const a = Math.floor(key / canon.length),
+      b = key % canon.length;
+    if (!(inRegion[a]! > 0 && inRegion[b]! > 0)) continue;
+    const i = a * 3,
+      j = b * 3;
+    if (Math.hypot(pos[i]! - pos[j]!, pos[i + 1]! - pos[j + 1]!, pos[i + 2]! - pos[j + 2]!) > maxEdgeMm * MM) continue;
+    weight.set(a, 1);
+    weight.set(b, 1);
   }
   if (!weight.size) return [];
   const r = Math.max(0, Math.min(8, Math.round(rings)));
@@ -1660,47 +1861,79 @@ export function fairRegionCreases(
     for (const n of add) if (!weight.has(n)) weight.set(n, w);
   }
   // The footprint rim and its edge vertices (an edge with one face) stay put.
-  for (const [key, faces] of edgeFaces) if (faces.length === 1) for (const id of key.split(',').map(Number)) weight.delete(id);
+  for (const [key, faces] of edgeFaces)
+    if (faces.length === 1) {
+      weight.delete(Math.floor(key / canon.length));
+      weight.delete(key % canon.length);
+    }
   const ids = [...weight.keys()].sort((a, b) => a - b);
-  const wOf = ids.map((id) => weight.get(id)! * inRegion.get(id)!);
+  const wOf = ids.map((id) => weight.get(id)! * inRegion[id]!);
   if (!wOf.some((w) => w > 0)) return [];
-  const vertexNormals = () => {
-    const acc = new Map<number, [number, number, number]>();
-    for (let f = 0; f < tris.length / 3; f++) {
-      const n = faceNormal(f);
-      for (let k = 0; k < 3; k++) {
-        const id = tris[f * 3 + k]!;
-        const a = acc.get(id);
-        if (a) {
-          a[0] += n[0];
-          a[1] += n[1];
-          a[2] += n[2];
-        } else acc.set(id, [...n]);
+  // Each Taubin pass needs normals only at free vertices. Preserve triangle
+  // and neighbour order, but visit just their incident faces, reusing the
+  // temporary buffers across the positive and negative passes.
+  const active = new Uint8Array(canon.length);
+  const normals = new Float64Array(canon.length * 3);
+  const next = new Float64Array(ids.length * 3);
+  const incident: number[] = [];
+  for (const id of ids) active[id] = 1;
+  for (let t = 0; t < tris.length; t += 3) {
+    const a = tris[t]!,
+      b = tris[t + 1]!,
+      c = tris[t + 2]!;
+    if (active[a] || active[b] || active[c]) incident.push(a, b, c);
+  }
+  const step = (factor: number) => {
+    for (const id of ids) normals[3 * id] = normals[3 * id + 1] = normals[3 * id + 2] = 0;
+    for (let t = 0; t < incident.length; t += 3) {
+      const a = 3 * incident[t]!,
+        b = 3 * incident[t + 1]!,
+        c = 3 * incident[t + 2]!;
+      const ux = pos[b]! - pos[a]!,
+        uy = pos[b + 1]! - pos[a + 1]!,
+        uz = pos[b + 2]! - pos[a + 2]!,
+        vx = pos[c]! - pos[a]!,
+        vy = pos[c + 1]! - pos[a + 1]!,
+        vz = pos[c + 2]! - pos[a + 2]!;
+      const nx = uy * vz - uz * vy,
+        ny = uz * vx - ux * vz,
+        nz = ux * vy - uy * vx;
+      for (let j = t; j < t + 3; j++) {
+        const id = incident[j]!;
+        if (!active[id]) continue;
+        normals[3 * id]! += nx;
+        normals[3 * id + 1]! += ny;
+        normals[3 * id + 2]! += nz;
       }
     }
-    return acc;
-  };
-  const step = (factor: number) => {
-    const nrm = vertexNormals();
-    const next = ids.map((id, k) => {
-      const p = pos.get(id)!;
-      const ns = nbrs.get(id)!;
-      let mx = 0, my = 0, mz = 0; // prettier-ignore
+    for (let k = 0; k < ids.length; k++) {
+      const id = ids[k]!,
+        p = 3 * id,
+        ns = nbrs.get(id)!;
+      let mx = 0,
+        my = 0,
+        mz = 0;
       for (const n of ns) {
-        const q = pos.get(n)!;
-        mx += q[0];
-        my += q[1];
-        mz += q[2];
+        const q = 3 * n;
+        mx += pos[q]!;
+        my += pos[q + 1]!;
+        mz += pos[q + 2]!;
       }
-      mx = mx / ns.size - p[0];
-      my = my / ns.size - p[1];
-      mz = mz / ns.size - p[2];
-      const nv = nrm.get(id)!;
-      const nl = Math.hypot(...nv) || 1;
-      const d = ((mx * nv[0] + my * nv[1] + mz * nv[2]) / nl) * factor * wOf[k]!;
-      return [p[0] + (nv[0] / nl) * d, p[1] + (nv[1] / nl) * d, p[2] + (nv[2] / nl) * d] as [number, number, number];
-    });
-    ids.forEach((id, k) => pos.set(id, next[k]!));
+      const nx = normals[3 * id]!,
+        ny = normals[3 * id + 1]!,
+        nz = normals[3 * id + 2]!;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      const d = (((mx / ns.size - pos[p]!) * nx + (my / ns.size - pos[p + 1]!) * ny + (mz / ns.size - pos[p + 2]!) * nz) / nl) * factor * wOf[k]!;
+      next[3 * k] = pos[p]! + (nx / nl) * d;
+      next[3 * k + 1] = pos[p + 1]! + (ny / nl) * d;
+      next[3 * k + 2] = pos[p + 2]! + (nz / nl) * d;
+    }
+    for (let k = 0; k < ids.length; k++) {
+      const p = 3 * ids[k]!;
+      pos[p] = next[3 * k]!;
+      pos[p + 1] = next[3 * k + 1]!;
+      pos[p + 2] = next[3 * k + 2]!;
+    }
   };
   for (let it = 0; it < iterations; it++) {
     step(0.5);
@@ -1711,10 +1944,10 @@ export function fairRegionCreases(
     const i = verts[k]!;
     const id = canon[i]!;
     if (!weight.has(id)) continue;
-    const p = pos.get(id)!;
-    P[i * 3] = p[0];
-    P[i * 3 + 1] = p[1];
-    P[i * 3 + 2] = p[2];
+    const p = 3 * id;
+    P[i * 3] = pos[p]!;
+    P[i * 3 + 1] = pos[p + 1]!;
+    P[i * 3 + 2] = pos[p + 2]!;
     moved.push(i);
   }
   return moved;
@@ -2059,9 +2292,11 @@ export function recomputeWeldedNormals(
   canon: ArrayLike<number>,
   normals: Float32Array,
   mask: Uint8Array,
+  scratch?: { ring: Uint8Array; acc: Float64Array },
 ): number {
+  const endNormals = measure('welded normals');
   const count = canon.length;
-  const ring = new Uint8Array(count); // indexed by weld id
+  const ring = scratch?.ring.fill(0) ?? new Uint8Array(count); // indexed by weld id
   for (let i = 0; i < count; i++) if (mask[i]) ring[canon[i]!] = 1;
   for (let t = 0; t < index.length; t += 3) {
     const ca = canon[index[t]!]!;
@@ -2073,7 +2308,7 @@ export function recomputeWeldedNormals(
       ring[cc] = 1;
     }
   }
-  const acc = new Float64Array(count * 3);
+  const acc = scratch?.acc.fill(0) ?? new Float64Array(count * 3);
   for (let t = 0; t < index.length; t += 3) {
     const a = index[t]!;
     const b = index[t + 1]!;
@@ -2115,7 +2350,59 @@ export function recomputeWeldedNormals(
     normals[i * 3 + 2] = z / len;
     touched++;
   }
+  endNormals();
   return touched;
+}
+
+/**
+ * Smooth shading across a change in triangle density, without moving the
+ * surface or changing its weights. Build a compact stencil once per topology.
+ * Shared UV twins use the same neighbours. Steep creases reject the blend.
+ */
+export function makeNormalFilter(index: ArrayLike<number>, canon: ArrayLike<number>, weight: Float32Array) {
+  const links: number[] = [];
+  for (let t = 0; t < index.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      const i = canon[index[t + k]!]!;
+      if (weight[i]! > 0) links.push(i, canon[index[t + ((k + 1) % 3)]!]!, canon[index[t + ((k + 2) % 3)]!]!);
+    }
+  }
+  const targets: number[] = [];
+  for (let i = 0; i < canon.length; i++) if (weight[canon[i]!]! > 0) targets.push(i);
+  const sums = new Float32Array(canon.length * 4);
+  return (normals: Float32Array) => {
+    for (let pass = 0; pass < 2; pass++) {
+      sums.fill(0);
+      for (let t = 0; t < links.length; t += 3) {
+        const v = links[t]!,
+          i = v * 3,
+          off = v * 4;
+        for (let j = t + 1; j <= t + 2; j++) {
+          const b = links[j]! * 3;
+          const dot = normals[i]! * normals[b]! + normals[i + 1]! * normals[b + 1]! + normals[i + 2]! * normals[b + 2]!;
+          const w = smoothstep(0.84, 0.98, dot);
+          sums[off] += w * normals[b]!;
+          sums[off + 1] += w * normals[b + 1]!;
+          sums[off + 2] += w * normals[b + 2]!;
+          sums[off + 3] += w;
+        }
+      }
+      for (const i of targets) {
+        const v = canon[i]!,
+          off = v * 4;
+        const total = sums[off + 3]!;
+        if (total < 1e-5) continue;
+        const w = weight[v]!;
+        const x = (1 - w) * normals[i * 3]! + (w * sums[off]!) / total;
+        const y = (1 - w) * normals[i * 3 + 1]! + (w * sums[off + 1]!) / total;
+        const z = (1 - w) * normals[i * 3 + 2]! + (w * sums[off + 2]!) / total;
+        const len = Math.sqrt(x * x + y * y + z * z) || 1;
+        normals[i * 3] = x / len;
+        normals[i * 3 + 1] = y / len;
+        normals[i * 3 + 2] = z / len;
+      }
+    }
+  };
 }
 
 export interface Rig3DRefineResult {
@@ -2150,7 +2437,10 @@ export function refineTorsoRegion(
   }
   if (spec.retriangulate) flipRegionEdges(m.attrs.find((x) => x.name === 'position')!.data, m.index, m.canon, fp, opts.displacement ?? null);
   writeMeshData(geo, m);
-  return { remap: identityRemap(before), regionVerts: footprintVerts(m, fp, (spec.relax ?? 0) > 0 ? UNTANGLE_CORE_R : 0) };
+  return {
+    remap: identityRemap(before),
+    regionVerts: footprintVerts(m, fp, spec.includeBackfaces ? 1 : (spec.relax ?? 0) > 0 ? UNTANGLE_CORE_R : 0),
+  };
 }
 
 function identityRemap(n: number): Uint32Array {
@@ -2241,12 +2531,12 @@ const _q = new THREE.Quaternion();
 const _d = new THREE.Vector3();
 const _f = new THREE.Vector3();
 
-function thighAngles(thigh: THREE.Bone | undefined, side: 1 | -1): { flex: number; abduct: number } {
-  const child = thigh?.children.find((c) => (c as THREE.Bone).isBone) as THREE.Bone | undefined;
-  if (!thigh || !child || child.position.lengthSq() < 1e-10) return { flex: 0, abduct: 0 };
-  // Bones are built with identity rest rotations, so the child's local offset is the rest direction in the hips frame.
+function legAngles(bone: THREE.Bone | undefined, side: 1 | -1): { flex: number; abduct: number } {
+  const child = bone?.children.find((c) => (c as THREE.Bone).isBone) as THREE.Bone | undefined;
+  if (!bone || !child || child.position.lengthSq() < 1e-10) return { flex: 0, abduct: 0 };
+  // Bones are built with identity rest rotations, so the child's local offset is the rest direction in the parent frame.
   const rest = child.position;
-  _d.copy(rest).applyQuaternion(_q.copy(thigh.quaternion));
+  _d.copy(rest).applyQuaternion(_q.copy(bone.quaternion));
   const flexOf = (x: THREE.Vector3) => Math.atan2(x.z, -x.y);
   const abdOf = (x: THREE.Vector3) => Math.atan2(x.x * side, Math.hypot(x.y, x.z));
   return { flex: flexOf(_d) - flexOf(rest), abduct: abdOf(_d) - abdOf(rest) };
@@ -2254,8 +2544,8 @@ function thighAngles(thigh: THREE.Bone | undefined, side: 1 | -1): { flex: numbe
 
 /** Pose signals from bone rotations relative to the rest pose. All zero at rest. */
 export function computePoseSignals(bonesByName: Record<string, THREE.Bone>, opts: { gluteFullness01?: number } = {}): Rig3DPoseSignals {
-  const l = thighAngles(bonesByName.lThigh, 1);
-  const r = thighAngles(bonesByName.rThigh, -1);
+  const l = legAngles(bonesByName.lThigh, 1);
+  const r = legAngles(bonesByName.rThigh, -1);
   let pelvisTilt = 0;
   const hips = bonesByName.hips;
   if (hips) {
@@ -2270,6 +2560,8 @@ export function computePoseSignals(bonesByName: Record<string, THREE.Bone>, opts
   return {
     hipFlexL: l.flex,
     hipFlexR: r.flex,
+    kneeFlexL: Math.max(0, -legAngles(bonesByName.lShin, 1).flex),
+    kneeFlexR: Math.max(0, -legAngles(bonesByName.rShin, -1).flex),
     hipAbductL: l.abduct,
     hipAbductR: r.abduct,
     pelvisTilt,
@@ -2383,6 +2675,9 @@ export interface TorsoSurfaceRegionSystem {
   basePositions(): Float32Array;
   baseNormals(): Float32Array;
   weldIds(): Uint32Array;
+  /** Extend an original per-vertex scalar over the latest refinement tree.
+   * Stage-owned vertices outside that tree have zero displacement. */
+  refineScalar(original: Float32Array): Float32Array;
   readonly originalVertexCount: number;
   remap(): Uint32Array;
   /** Recompute normals for vertices whose position differs from the base, plus their one-ring. */
@@ -2419,6 +2714,8 @@ export interface TorsoSurfaceRegionOptions {
   morphBudget?: TorsoMorphBudget;
   /** Vertices of meshes that copy the torso's morph targets (skin appendages), for the morph memory budget. */
   extraMorphVertices?: () => number;
+  /** Additional GPU texture cost for a named target mirrored on fitted meshes. */
+  extraMorphBytes?: (id: string) => number;
   /** Soft changes (focus, distance LOD) rebuild at most this often. Default 400 ms. */
   minRebuildIntervalMs?: number;
   now?: () => number;
@@ -2426,6 +2723,8 @@ export interface TorsoSurfaceRegionOptions {
   warn?: (message: string) => void;
   /** Pointwise static deformers as a displacement sampler (read on every rebuild); adaptive regions refine on it. */
   staticDisplacement?: () => Rig3DDisplacementSampler | null;
+  /** Linear preview deltas. Preserve the authored basis wherever no region displaced the skin. */
+  previewAttribute?: string;
 }
 
 interface RegionEntry {
@@ -2500,6 +2799,86 @@ export function normalizeSkinInfluences(indices: number[], weights: number[]): {
   return { indices: outI, weights: outW };
 }
 
+// A sculpt can bring two vertices within a fraction of a millimeter while their
+// joint weights still correspond to the old, longer edge. Rebalance on the
+// final surface once per rebuild. Keep the existing four influences per weld.
+function conditionWeights(m: MeshData, entries: RegionEntry[]) {
+  if (!entries.some((e) => e.spec.skinSmoothing)) return;
+  const P = m.attrs.find((a) => a.name === 'position')!.data;
+  const I = m.attrs.find((a) => a.name === 'skinIndex')?.data;
+  const skin = m.attrs.find((a) => a.name === 'skinWeight');
+  if (skin?.ctor !== Float32Array || skin.itemSize !== 4) return;
+  const W = skin.data;
+  if (!I) return;
+  const mask = new Float32Array(m.count);
+  for (const e of entries)
+    if (e.spec.skinSmoothing)
+      for (let k = 0; k < e.verts.length; k++) {
+        const i = m.canon[e.verts[k]!]!;
+        mask[i] = Math.max(mask[i]!, rimFade(e.local[k * 4 + 3]!));
+      }
+  // Inverse squared distance, capped at a 0.1 mm separation.
+  // Bone membership is fixed throughout the four diffusion passes. Compile
+  // the matching influences once, keeping the original accumulation order.
+  const pairs: number[] = [];
+  const factors: number[] = [];
+  for (let t = 0; t < m.index.length; t += 3)
+    for (let k = 0; k < 3; k++) {
+      const i = m.canon[m.index[t + k]!]!;
+      if (!mask[i]) continue;
+      for (let j = 1; j <= 2; j++) {
+        const b = m.canon[m.index[t + ((k + j) % 3)]!]!;
+        const dx = P[i * 3]! - P[b * 3]!,
+          dy = P[i * 3 + 1]! - P[b * 3 + 1]!,
+          dz = P[i * 3 + 2]! - P[b * 3 + 2]!;
+        const w = 1 / Math.max(1e-8, dx * dx + dy * dy + dz * dz);
+        for (let slot = b * 4; slot < b * 4 + 4; slot++)
+          if (W[slot]) {
+            for (let dst = i * 4; dst < i * 4 + 4; dst++)
+              if (I[dst] === I[slot] && W[dst]) {
+                pairs.push(dst, slot);
+                factors.push(w);
+                break;
+              }
+          }
+      }
+    }
+  const sums = new Float32Array(W.length);
+  for (let pass = 0; pass < 4; pass++) {
+    sums.fill(0);
+    for (let k = 0; k < factors.length; k++) sums[pairs[2 * k]!]! += factors[k]! * W[pairs[2 * k + 1]!]!;
+    for (let v = 0; v < m.count; v++) {
+      if (v !== m.canon[v]) continue;
+      const off = v * 4;
+      const sum = sums[off]! + sums[off + 1]! + sums[off + 2]! + sums[off + 3]!;
+      if (!sum) continue;
+      const a = mask[off / 4]! * 0.5;
+      for (let j = 0; j < 4; j++) W[v * 4 + j] = (1 - a) * W[v * 4 + j]! + (a * sums[off + j]!) / sum;
+    }
+  }
+  // Fade the weakest weights before a spring displaces the fourth slot.
+  // Each UV copy inherits the canonical indices and normalized weights.
+  for (let v = 0; v < m.count; v++) {
+    const src = m.canon[v]!;
+    const a = mask[src]!;
+    if (!a) continue;
+    const i = v * 4;
+    if (src !== v) {
+      for (let k = 0; k < 4; k++) {
+        I[i + k] = I[src * 4 + k]!;
+        W[i + k] = W[src * 4 + k]!;
+      }
+      continue;
+    }
+    let total = 0;
+    for (let k = i; k < i + 4; k++) {
+      W[k]! *= 1 - a + a * smoothstep(0, 0.1, W[k]!);
+      total += W[k]!;
+    }
+    if (total > 0) for (let k = i; k < i + 4; k++) W[k]! /= total;
+  }
+}
+
 function createMeshEdit(
   m: MeshData,
   entries: RegionEntry[],
@@ -2558,7 +2937,7 @@ function createMeshEdit(
         }
       }
       const key = weldKey(o.position.x, o.position.y, o.position.z);
-      const c = m.weldKeys.get(key);
+      const c = m.originalKeys?.get(key) ?? m.weldKeys.get(key);
       if (c === undefined) {
         m.weldKeys.set(key, i);
         m.canon[i] = i;
@@ -2576,7 +2955,7 @@ function createMeshEdit(
 
 /**
  * Bake `regionDetail` / `regionDetail2` (one per layer slot: u, v in pattern units, pattern + 8 × channel, amplitude
- * mm) and `regionTintDyn` (channel, weight). Every footprint vertex carries its region's codes, even at zero
+ * mm) and `regionTintDyn` (channel, weight, disc channel, rim fade). Every footprint vertex carries its region's codes, even at zero
  * amplitude, so a triangle never interpolates between two patterns; where regions overlap, the stronger layer wins.
  */
 export function bakeDetailAndDynamicTint(
@@ -2588,7 +2967,7 @@ export function bakeDetailAndDynamicTint(
   const slots = [new Float32Array(count * 4), new Float32Array(count * 4)];
   const best = [new Float32Array(count).fill(-1), new Float32Array(count).fill(-1)];
   const used = [false, false];
-  const dyn = new Float32Array(count * 2);
+  const dyn = new Float32Array(count * 4);
   const bestDyn = new Float32Array(count);
   let anyDyn = false;
   for (const e of entries) {
@@ -2625,6 +3004,7 @@ export function bakeDetailAndDynamicTint(
       }
     });
     for (const layer of e.spec.dynamicTint ?? []) {
+      if (layer.useDisc && e.spec.tint?.some((t) => t.disc)) continue;
       const ch = channels?.tintIndex(layer.channel, layer.colorHex) ?? 0;
       if (ch <= 0) continue;
       for (let k = 0; k < e.verts.length; k++) {
@@ -2639,8 +3019,8 @@ export function bakeDetailAndDynamicTint(
         w = Number.isFinite(w) ? Math.max(0, Math.min(1, w)) : 0;
         if (!(w > bestDyn[i]!)) continue;
         bestDyn[i] = w;
-        dyn[i * 2] = ch;
-        dyn[i * 2 + 1] = w;
+        dyn[i * 4] = ch;
+        dyn[i * 4 + 1] = w;
         anyDyn = true;
       }
     }
@@ -2649,8 +3029,75 @@ export function bakeDetailAndDynamicTint(
     if (used[slot]) geo.setAttribute(name, new THREE.BufferAttribute(slots[slot]!, 4));
     else if (geo.getAttribute(name)) geo.deleteAttribute(name);
   });
-  if (anyDyn) geo.setAttribute('regionTintDyn', new THREE.BufferAttribute(dyn, 2));
+  const animatedDisc = bakeDiscTint(geo, count, entries, channels, dyn);
+  if (anyDyn || animatedDisc) geo.setAttribute('regionTintDyn', new THREE.BufferAttribute(dyn, 4));
   else if (geo.getAttribute('regionTintDyn')) geo.deleteAttribute('regionTintDyn');
+}
+
+/**
+ * Bake `regionDisc` (u, v in mm round the disc centre, v divided by its vScale; inner and outer radius mm) and
+ * `regionDiscColor` (rgb, 1 - strength) for tint layers drawn per pixel (`disc`, T-2555). Every footprint vertex of
+ * a region with a disc carries it, faded by the region's rim, so a triangle never interpolates toward another disc;
+ * where regions overlap, the vertex nearer its region's centre wins. The w channel stores 1 - strength, so a mesh
+ * without the attribute (GL default 0, 0, 0, 1) draws no disc.
+ */
+export function bakeDiscTint(
+  geo: THREE.BufferGeometry,
+  count: number,
+  entries: ReadonlyArray<{ spec: Rig3DSurfaceRegionSpec; verts: Uint32Array; local: Float32Array }>,
+  channels?: SurfaceChannels,
+  dyn?: Float32Array,
+): boolean {
+  let animated = false;
+  const disc = new Float32Array(count * 4);
+  const col = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) col[i * 4 + 3] = 1;
+  const best = new Float32Array(count).fill(-1);
+  const color = new THREE.Color();
+  let any = false;
+  for (const e of entries) {
+    const layer = (e.spec.tint ?? []).find((t) => t.disc);
+    const d = layer?.disc;
+    if (!layer || !d) continue;
+    const live = e.spec.dynamicTint?.find((t) => t.useDisc);
+    const channel = live ? (channels?.tintIndex(live.channel, live.colorHex) ?? 0) : 0;
+    const inner = Math.max(0, d.innerMm);
+    const outer = Math.max(inner + 0.01, d.outerMm);
+    const vScale = d.vScale && d.vScale > 0 ? d.vScale : 1;
+    const strength = Math.max(0, Math.min(1, d.strength ?? 1));
+    const cu = d.centerMm?.u ?? 0;
+    const cv = d.centerMm?.v ?? 0;
+    color.set(layer.colorHex);
+    for (let k = 0; k < e.verts.length; k++) {
+      const i = e.verts[k]!;
+      if (i >= count) continue;
+      const fade = rimFade(e.local[k * 4 + 3]!);
+      if (!(fade > best[i]!)) continue;
+      best[i] = fade;
+      if (dyn) {
+        dyn[i * 4 + 2] = Math.max(0, channel);
+        dyn[i * 4 + 3] = channel > 0 ? fade : 0;
+        animated ||= channel > 0;
+      }
+      disc[i * 4] = e.local[k * 4]! - cu;
+      disc[i * 4 + 1] = (e.local[k * 4 + 1]! - cv) / vScale;
+      disc[i * 4 + 2] = inner;
+      disc[i * 4 + 3] = outer;
+      col[i * 4] = color.r;
+      col[i * 4 + 1] = color.g;
+      col[i * 4 + 2] = color.b;
+      col[i * 4 + 3] = 1 - strength * fade;
+      any = true;
+    }
+  }
+  if (any) {
+    geo.setAttribute('regionDisc', new THREE.BufferAttribute(disc, 4));
+    geo.setAttribute('regionDiscColor', new THREE.BufferAttribute(col, 4));
+  } else {
+    if (geo.getAttribute('regionDisc')) geo.deleteAttribute('regionDisc');
+    if (geo.getAttribute('regionDiscColor')) geo.deleteAttribute('regionDiscColor');
+  }
+  return animated;
 }
 
 export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): TorsoSurfaceRegionSystem {
@@ -2665,7 +3112,10 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
   let built = false;
   let base = new Float32Array(geo.getAttribute('position').array as Float32Array);
   let baseNrm = new Float32Array(geo.getAttribute('normal').array as Float32Array);
+  let normalFilter: ReturnType<typeof makeNormalFilter> | undefined;
+  let unfiltered: Float32Array | undefined;
   let weld = Uint32Array.from(pristine.canon);
+  let parents = new Uint32Array(0);
   let correctives: Array<{ id: string; driver: (s: Rig3DPoseSignals) => number }> = [];
   const listeners = new Set<() => void>();
   const stages: Rig3DTorsoGeometryStage[] = [];
@@ -2755,7 +3205,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     const estimates = new Map<number, { plan: RefinePlan; version: number }>();
     let topoCache: { version: number; topo: RefineTopology } | null = null;
     const topology = () => {
-      if (topoCache?.version !== meshVersion) topoCache = { version: meshVersion, topo: refineTopologyOf(m) };
+      if (topoCache?.version !== meshVersion) topoCache = { version: meshVersion, topo: refineTopologyOf(m, topoCache?.topo) };
       return topoCache.topo;
     };
     const order = entries.map((_, i) => i).sort((a, b) => +(entries[b]!.spec.id === focusId) - +(entries[a]!.spec.id === focusId) || a - b);
@@ -2815,11 +3265,13 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     return spent;
   };
 
-  const rebuild = (retriesLeft = 2, measuredStages?: number): void => {
+  const rebuild = (retriesLeft = 4, measuredStages?: number): void => {
+    const endRebuild = measure('regional build');
+    const endRefine = measure('refinement and flips');
     const entries = [...regions.values()].sort((a, b) => a.order - b.order);
     const reserved = reservedNow();
     // The plan is a function of the regions and budgets, never of earlier plans (T-2554): refine for the whole budget,
-    // and only when the stages then overflow it, once more without their measured cost. The stage cost depends on how
+    // and only when the stages then overflow it, retry without their measured cost. The stage cost depends on how
     // the budget was shared out, so a cost measured by an earlier plan would give another mesh than a cold build.
     const stageEstimate = measuredStages ?? 0;
     const m = cloneMeshData(pristine);
@@ -2835,15 +3287,19 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     };
     // Better-shaped triangles first so refinement splits them, not slivers; then once more over what it made.
     flipAll();
+    const endPlan = measure('subdivision plan and apply');
     refineAll(m, entries, Math.max(0, totalBudget - reserved - stageEstimate));
+    endPlan();
     flipAll();
+    endRefine();
+    const endRelax = measure('membership and relaxation');
     const P = m.attrs.find((x) => x.name === 'position')!.data;
     const N = m.attrs.find((x) => x.name === 'normal')!.data;
     let count = m.count;
 
     // Region membership and tangent coordinates on the refined mesh.
     for (const e of entries) {
-      const verts = footprintVerts(m, e.fp, (e.spec.relax ?? 0) > 0 ? UNTANGLE_CORE_R : 0);
+      const verts = footprintVerts(m, e.fp, e.spec.includeBackfaces ? 1 : (e.spec.relax ?? 0) > 0 ? UNTANGLE_CORE_R : 0);
       const local = new Float32Array(verts.length * 4);
       for (let k = 0; k < verts.length; k++) {
         const i = verts[k]!;
@@ -2889,7 +3345,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       }
       const lowPass =
         e.spec.relaxSurface === 'low-pass'
-          ? lowPassHeights(us, vs, ws, regionVertexAreas(m.index, e.verts, us, vs), e.spec.relaxScaleMm ?? RELAX_LOW_PASS_SCALE_MM)
+          ? lowPassHeights(us, vs, ws, regionVertexAreas(m.index, e.verts, us, vs), e.spec.relaxScaleMm ?? RELAX_LOW_PASS_SCALE_MM, 3, 2, true)
           : null;
       const c = lowPass ? null : fitRelaxSurface(us, vs, ws, rs, !!e.spec.relaxConvex);
       if (!c && !lowPass) continue;
@@ -2913,6 +3369,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         moved[i] = 1;
       }
     }
+    endRelax();
+    const endFair = measure('crease fairing');
     // Creases the base skin models as a sharp line, faired along the normals (T-2550).
     for (const e of entries) {
       const bend = e.spec.fairBendDeg ?? 0;
@@ -2931,6 +3389,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       ))
         moved[i] = 1;
     }
+    endFair();
+    const endHeights = measure('height and skin weights');
     // Relaxed skin moved along normals: refresh every region's tangent coordinates (other regions may overlap).
     if (moved.some((x) => x)) {
       for (const e of entries) {
@@ -2948,7 +3408,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     // Heights, baked along the rest normals: the relaxed skin's own, refreshed first. The pre-relax normals of a
     // flattened knob point sideways, and a height baked along them shears the dense triangles around an appendage root
     // into folds (the ink outline then sprays out of them).
-    const restN = Float32Array.from(N);
+    const restN = new Float32Array(N);
     if (moved.some((x) => x)) recomputeWeldedNormals(P, m.index, m.canon, restN, moved);
     for (const e of entries) {
       if (!e.spec.height) continue;
@@ -2962,9 +3422,19 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         }
         if (!Number.isFinite(h) || Math.abs(h) < 1e-6) continue;
         const d = Math.max(-40, Math.min(40, h)) * MM;
-        P[i * 3] = P[i * 3]! + restN[i * 3]! * d;
-        P[i * 3 + 1] = P[i * 3 + 1]! + restN[i * 3 + 1]! * d;
-        P[i * 3 + 2] = P[i * 3 + 2]! + restN[i * 3 + 2]! * d;
+        let blend = 0;
+        if (e.spec.heightFrameMix) {
+          try {
+            const mix = e.spec.heightFrameMix(e.local[k * 4]!, e.local[k * 4 + 1]!);
+            if (Number.isFinite(mix)) blend = Math.min(1, Math.max(0, mix));
+          } catch {
+            // An unavailable direction hint leaves the height along the vertex normal.
+          }
+        }
+        const n = e.fp.frame.normal;
+        P[i * 3] = P[i * 3]! + (restN[i * 3]! * (1 - blend) + n.x * blend) * d;
+        P[i * 3 + 1] = P[i * 3 + 1]! + (restN[i * 3 + 1]! * (1 - blend) + n.y * blend) * d;
+        P[i * 3 + 2] = P[i * 3 + 2]! + (restN[i * 3 + 2]! * (1 - blend) + n.z * blend) * d;
         moved[i] = 1;
       }
     }
@@ -2985,10 +3455,14 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         e.local[k * 4 + 3] = l.r;
       }
     }
-    let nrm = Float32Array.from(N);
+    let nrm = new Float32Array(N);
     if (moved.some((x) => x)) recomputeWeldedNormals(P, m.index, m.canon, nrm, moved);
+    conditionWeights(m, entries);
+    const skinVertices = count;
     for (let i = 0; i < nrm.length; i++) N[i] = nrm[i]!;
 
+    endHeights();
+    const endStages = measure('geometry stages');
     // Geometry stages (ports): cut skin, append vertices, add second-material triangles.
     const stageTints = new Map<number, [number, number, number, number]>();
     const extra: number[] = [];
@@ -3003,19 +3477,75 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         }
       }
       count = m.count;
-      nrm = Float32Array.from(N);
+      nrm = new Float32Array(N);
     }
+    // The cut changes the surface around each boundary. Include the new
+    // triangles in the normal field, leaving stage-owned vertices to their solver.
+    if (count > skinVertices) {
+      const seam = new Uint8Array(count);
+      seam.fill(1, skinVertices);
+      recomputeWeldedNormals(P, m.index, m.canon, nrm, seam);
+    }
+    endStages();
+    const endRepair = measure('fold repair');
+    const preview = m.attrs.find((a) => a.name === opts.previewAttribute)?.data;
+    let repairScratch: { ring: Uint8Array; acc: Float64Array } | undefined;
+    repairFoldedFaces(
+      P,
+      m.index,
+      nrm,
+      (dirty) => {
+        repairScratch ??= { ring: new Uint8Array(count), acc: new Float64Array(count * 3) };
+        recomputeWeldedNormals(P, m.index, m.canon, nrm, dirty, repairScratch);
+      },
+      m.canon,
+      (i, gradient) => {
+        if (i >= skinVertices) {
+          gradient.setScalar(0);
+          return;
+        }
+        if (preview && !moved[i] && (preview[i * 3] || preview[i * 3 + 1] || preview[i * 3 + 2])) gradient.setScalar(0);
+      },
+      () => repairScratch?.ring,
+    );
+    for (let i = 0; i < nrm.length; i++) N[i] = nrm[i]!;
+    endRepair();
     skinTriangleCount = m.index.length / 3;
     lastStageTriangles = Math.max(0, skinTriangleCount - skinBeforeStages + extra.length / 3);
     addedTriangles = skinTriangleCount + extra.length / 3 - pristineTriangles;
     lastReserved = reserved;
     // Stages (ports) cost more than the last build suggested: refine again with the measured stage cost.
-    // Each pass refines for less, so the stages rarely grow again; two retries keep a rare overflow within budget.
+    // Each coarser cut can remove fewer triangles. Adjacent cuts may increase
+    // this cost on successive passes. Keep retries bounded for custom stages.
     if (retriesLeft > 0 && addedTriangles + reserved > totalBudget && lastStageTriangles > stageEstimate) {
+      endRebuild();
       rebuild(retriesLeft - 1, lastStageTriangles);
       return;
     }
 
+    const endWrite = measure('write buffers and tint');
+    normalFilter = undefined;
+    unfiltered = undefined;
+    if (entries.some((e) => e.spec.normalSmoothing)) {
+      const weights = new Float32Array(count);
+      for (const e of entries) {
+        const blend = e.spec.normalSmoothing;
+        if (!blend) continue;
+        for (let k = 0; k < e.verts.length; k++) {
+          const i = m.canon[e.verts[k]!]!;
+          const w = blend(e.local[k * 4]!, e.local[k * 4 + 1]!);
+          if (Number.isFinite(w)) weights[i] = Math.max(weights[i]!, Math.min(1, w) * rimFade(e.local[k * 4 + 3]!));
+        }
+      }
+      normalFilter = makeNormalFilter(m.index, m.canon, weights);
+      unfiltered = nrm.slice();
+      normalFilter(nrm);
+      for (let i = 0; i < nrm.length; i++) N[i] = nrm[i]!;
+    }
+    // Three releases buffers by walking the current index and attributes.
+    // Dispose before replacing them. The same geometry uploads the new
+    // buffers on its next draw.
+    geo.dispose();
     writeMeshData(geo, m, extra);
 
     // Region tint: premultiplied "over" compositing. The w channel stores 1 - coverage, so a mesh that shares the
@@ -3027,6 +3557,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     let anyTint = false;
     for (const e of entries) {
       for (const layer of e.spec.tint ?? []) {
+        // Disc layers are drawn per pixel (bakeDiscTint).
+        if (layer.disc) continue;
         color.set(layer.colorHex);
         for (let k = 0; k < e.verts.length; k++) {
           const i = e.verts[k]!;
@@ -3066,6 +3598,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     geo.setAttribute('regionTint', new THREE.BufferAttribute(tint, 4));
     bakeDetailAndDynamicTint(geo, count, entries, opts.channels);
 
+    endWrite();
+    const endMorphs = measure('corrective morphs');
     // Pose correctives as relative morph targets, with matching normal deltas. Over the corrective or morph memory
     // budget, the highest priority ones stay (ties: registration order) and the rest are dropped with one warning.
     const morphPos: THREE.BufferAttribute[] = [];
@@ -3081,9 +3615,20 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       finiteOr0(() => opts.extraMorphVertices?.() ?? 0),
     );
     const perTarget = morphTextureBytes(count, 1, true) + morphTextureBytes(lastReservedMorphVertices, 1, false);
-    const byMemory = morphBudget.maxBytes === Infinity ? Infinity : Math.floor(morphBudget.maxBytes / Math.max(1, perTarget));
-    const keepCount = Math.max(0, Math.min(morphBudget.maxTargets, byMemory));
     const ranked = all.slice().sort((a, b) => (b.c.priority ?? 0) - (a.c.priority ?? 0) || a.seq - b.seq);
+    // Preserve priority order and count the parallel targets before
+    // allocating any buffers. Unrelated correctives pay no panel cost.
+    let keepCount = 0,
+      remainingBytes = morphBudget.maxBytes;
+    for (const { e, c } of ranked) {
+      const extra = Math.max(
+        0,
+        finiteOr0(() => opts.extraMorphBytes?.(e.spec.id + ':' + c.id) ?? 0),
+      );
+      if (keepCount >= Math.floor(morphBudget.maxTargets) || perTarget + extra > remainingBytes) break;
+      remainingBytes -= perTarget + extra;
+      keepCount++;
+    }
     const kept = new Set(ranked.slice(0, keepCount));
     dropped = ranked.slice(keepCount).map((x) => `${x.e.spec.id}:${x.c.id}`);
     if (dropped.length) {
@@ -3098,10 +3643,22 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         }
       }
     }
-    for (const { e, c } of all.filter((x) => kept.has(x))) {
-      {
+    const positions = new Float32Array(P);
+    // The output deltas are owned by the mesh. Temporary preview buffers
+    // can be reused across all corrective targets of this topology.
+    const scratch = kept.size
+      ? {
+          pos: new Float32Array(positions.length),
+          nrm: new Float32Array(nrm.length),
+          mask: new Uint8Array(count),
+          ring: new Uint8Array(count),
+          acc: new Float64Array(count * 3),
+        }
+      : null;
+    if (scratch) {
+      for (const { e, c } of all.filter((x) => kept.has(x))) {
         const dpos = new Float32Array(count * 3);
-        const mask = new Uint8Array(count);
+        const mask = scratch.mask.fill(0);
         for (let k = 0; k < e.verts.length; k++) {
           const i = e.verts[k]!;
           pv.set(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
@@ -3118,10 +3675,12 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
           dpos[i * 3 + 2] = d.z * MM * fade;
           if (dpos[i * 3] || dpos[i * 3 + 1] || dpos[i * 3 + 2]) mask[i] = 1;
         }
-        const posC = Float32Array.from(P);
-        for (let i = 0; i < posC.length; i++) posC[i] = posC[i]! + dpos[i]!;
-        const nrmC = Float32Array.from(nrm);
-        recomputeWeldedNormals(posC, m.index, m.canon, nrmC, mask);
+        const posC = scratch.pos;
+        for (let i = 0; i < posC.length; i++) posC[i] = positions[i]! + dpos[i]!;
+        const nrmC = scratch.nrm;
+        nrmC.set(unfiltered ?? nrm);
+        recomputeWeldedNormals(posC, m.index, m.canon, nrmC, mask, scratch);
+        normalFilter?.(nrmC);
         const dn = new Float32Array(count * 3);
         for (let i = 0; i < dn.length; i++) dn[i] = nrmC[i]! - nrm[i]!;
         const pa = new THREE.BufferAttribute(dpos, 3);
@@ -3135,13 +3694,17 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     geo.morphTargetsRelative = true;
     morphBytes = morphTextureBytes(count, morphPos.length, true);
 
-    base = Float32Array.from(P);
+    endMorphs();
+    base = positions;
     baseNrm = nrm;
     weld = Uint32Array.from(m.canon);
+    parents = Uint32Array.from(m.midpointParents);
     computeGeometryBounds(geo);
     dirty = false;
     softDirty = false;
     lastRebuildAt = now();
+    endRebuild();
+    const endBind = measure('rebind after surface build');
     rebuilds++;
     built = true;
     for (const fn of listeners) {
@@ -3151,8 +3714,11 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         /* keep other listeners running */
       }
     }
+    endBind();
   };
 
+  // Per surface, bounded by its current topology. No arrays are shared between rigs.
+  let liveScratch: { ring: Uint8Array; mask: Uint8Array; acc: Float64Array } | undefined;
   const system: TorsoSurfaceRegionSystem = {
     register(spec) {
       if (!spec?.id) throw new Error('Surface region needs an id');
@@ -3308,11 +3874,21 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     basePositions: () => base,
     baseNormals: () => baseNrm,
     weldIds: () => weld,
+    refineScalar(original) {
+      if (original.length !== originalVertexCount) throw Error('Expected one value per source vertex');
+      // Match midpoint arithmetic before the final Float32 attribute cast.
+      const values = new Float64Array(weld.length);
+      values.set(original);
+      for (let j = 0; j < parents.length; j += 2) values[originalVertexCount + j / 2] = (values[parents[j]!]! + values[parents[j + 1]!]!) * 0.5;
+      return Float32Array.from(values);
+    },
     originalVertexCount,
     remap: () => identityRemap(originalVertexCount),
     recomputeMovedNormals(pos, normals) {
       const count = Math.min(weld.length, pos.length / 3);
-      const mask = new Uint8Array(count);
+      if (liveScratch?.ring.length !== weld.length)
+        liveScratch = { ring: new Uint8Array(weld.length), mask: new Uint8Array(weld.length), acc: new Float64Array(weld.length * 3) };
+      const mask = liveScratch.mask.fill(0);
       let any = false;
       for (let i = 0; i < count; i++) {
         if (pos[i * 3] !== base[i * 3] || pos[i * 3 + 1] !== base[i * 3 + 1] || pos[i * 3 + 2] !== base[i * 3 + 2]) {
@@ -3322,7 +3898,10 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       }
       if (!any) return 0;
       const index = geo.index ? (geo.index.array as ArrayLike<number>) : identityRemap(count);
-      return recomputeWeldedNormals(pos, index, weld, normals, mask);
+      if (unfiltered) normals.set(unfiltered);
+      const touched = recomputeWeldedNormals(pos, index, weld, normals, mask, liveScratch);
+      normalFilter?.(normals);
+      return touched;
     },
     onRebuild(fn) {
       listeners.add(fn);
@@ -3367,6 +3946,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
         geo.deleteAttribute('regionDetail');
         geo.deleteAttribute('regionDetail2');
         geo.deleteAttribute('regionTintDyn');
+        geo.deleteAttribute('regionDisc');
+        geo.deleteAttribute('regionDiscColor');
         geo.morphAttributes = {};
       }
     },

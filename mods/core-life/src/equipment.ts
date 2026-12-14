@@ -146,6 +146,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'canvas-tote',
+    tags: ['shoulder-bag'],
     label: 'Canvas Tote Bag',
     slot: 'bag',
     price: 16,
@@ -172,6 +173,7 @@ export function registerCoreEquipment(api: ModApi): void {
 
   registerEquipment(api, {
     id: 'messenger-bag',
+    tags: ['shoulder-bag'],
     label: 'Waxed Messenger Bag',
     slot: 'bag',
     price: 85,

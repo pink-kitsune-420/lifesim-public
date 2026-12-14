@@ -67,7 +67,9 @@
   // Keyboard play (T-1801): the same things the buttons do, never while typing.
   function onKey(e: KeyboardEvent) {
     // Something else already took it (Esc closing a panel or a menu).
-    if (e.defaultPrevented || e.repeat || !session.game) return;
+    // Native modal dialogs own keyboard input even when a just-used
+    // action button has disappeared and focus briefly lands on the body.
+    if (e.defaultPrevented || e.repeat || !session.game || document.querySelector('dialog:modal')) return;
     const g = session.game;
     const dialog = g.panels(SLOTS.dialog, { viewer: g.world.playerId });
     const card = dialog.length > 0 && dialog.every((p) => p.card);

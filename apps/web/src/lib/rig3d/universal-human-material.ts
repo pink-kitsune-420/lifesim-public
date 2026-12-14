@@ -1,8 +1,26 @@
 import * as THREE from 'three';
-import { hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
+import { NAIL_FINISHES, type NailFinishId, type RigPalette, hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import { createSurfaceChannelUniforms, SURFACE_CHANNEL_COUNT, type SurfaceChannelUniforms } from './surface-channels';
 import { resolveStudioLighting, rigStyleInfo, type RigStyleProfile } from './style-profile';
+
+type Finishes = Pick<RigPalette, 'fingernails' | 'toenails'>;
+type FinishUniforms = { fingers: THREE.Vector4; toes: THREE.Vector4 };
+const liveFinishes = new WeakMap<THREE.Material, FinishUniforms>();
+const swatches = new Map(NAIL_FINISHES.map(({ id, swatch }) => [id, swatch ? new THREE.Color(swatch) : null]));
+function finish(vector: THREE.Vector4, id?: NailFinishId) {
+  const color = id && swatches.get(id);
+  // The fourth component selects plain skin (-1), natural (0),
+  // clear gloss (1) or pigment under the same gloss (2).
+  if (color) vector.set(color.r, color.g, color.b, 2);
+  else vector.set(0, 0, 0, id === 'plain' ? -1 : id === 'clear' ? 1 : 0);
+}
+export function setSkinNailFinishes(material: THREE.Material, next: Finishes) {
+  const live = liveFinishes.get(material);
+  if (!live) return;
+  finish(live.fingers, next.fingernails);
+  finish(live.toes, next.toenails);
+}
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
@@ -62,7 +80,13 @@ float regionRelief(vec4 d) {
   int ch = int(code / 8.0);
   float chv = 1.0;
   for (int i = 1; i < SKIN_CHANNELS; i++) if (i == ch) chv = uDetailChannels[i];
-  float aa = 1.0 - smoothstep(0.3, 0.85, max(fw.x, fw.y));
+  // A cell contains a much smaller peak. Fade the peak as it falls below
+  // pixel size, before the edge of a moving patch can resolve into specks.
+  float footprint = max(fw.x, fw.y);
+  float aa = pat == 1 ? 1.0 - smoothstep(0.12, 0.42, footprint)
+           : pat == 4 ? 1.0 - smoothstep(0.08, 0.28, footprint)
+           : 1.0 - smoothstep(0.28, 0.75, footprint);
+  if (chv <= 0.0 || aa <= 0.0) return 0.0;
   float h = skinDetailPattern(pat, d.xy);
   // Ultra: a second tap half a pixel over, so fine patterns shimmer less in motion.
   if (uReliefAA > 0.5) h = 0.5 * (h + skinDetailPattern(pat, d.xy + 0.5 * fw));
@@ -95,7 +119,11 @@ function attachUniversalSkinShader(
   const channelUniforms = perfusionUniforms as SkinPerfusionUniforms & SurfaceChannelUniforms;
   const detailScale = rigStyleInfo(profile).detailScale;
 
+  const live = { fingers: new THREE.Vector4(0, 0, 0, 0), toes: new THREE.Vector4(0, 0, 0, 0) };
+  liveFinishes.set(mat, live);
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFingerFinish = { value: live.fingers };
+    shader.uniforms.uToeFinish = { value: live.toes };
     shader.uniforms.uSubsurfaceColor = { value: subColor };
     shader.uniforms.uShadowColor = { value: shadowColor };
     shader.uniforms.uRimColor = { value: rimColor };
@@ -120,7 +148,13 @@ function attachUniversalSkinShader(
       .replace(
         '#include <common>',
         `#include <common>
+        #ifdef STUDIO_CAVITY
+        attribute float portDepth;
+        varying float vPortDepth;
+        #endif
+        attribute vec4 nailBed;
         attribute vec4 regionTint;
+        varying vec4 vNailBed;
         varying vec4 vRegionTint;
         attribute vec2 skinStretch;
         varying vec2 vSkinStretch;
@@ -129,30 +163,78 @@ function attachUniversalSkinShader(
         varying vec4 vRegionDetail;
         attribute vec4 regionDetail2;
         varying vec4 vRegionDetail2;
-        attribute vec2 regionTintDyn;
-        varying vec2 vRegionTintDyn;`,
+        attribute vec4 regionTintDyn;
+        varying vec4 vRegionTintDyn;
+        attribute vec4 regionDisc;
+        varying vec4 vRegionDisc;
+        attribute vec4 regionDiscColor;
+        varying vec4 vRegionDiscColor;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        #ifdef STUDIO_CAVITY
+        vPortDepth = portDepth;
+        #endif
+        vNailBed = nailBed;
         vRegionTint = regionTint;
         vSkinStretch = skinStretch;
         vSkinRest = position;
         vRegionDetail = regionDetail;
         vRegionDetail2 = regionDetail2;
-        vRegionTintDyn = regionTintDyn;`,
+        vRegionTintDyn = regionTintDyn;
+        vRegionDisc = regionDisc;
+        vRegionDiscColor = regionDiscColor;`,
       );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+        // Texture-independent details on the nail bed. Coordinates are
+        // premultiplied to avoid pulling the design across the cuticle.
+        float plate = 0.0;
+        float nailRoughness = 0.36;
+        if (vNailBed.z > 0.20) {
+          vec4 finish = vNailBed.w > 0.5 * vNailBed.z ? uToeFinish : uFingerFinish;
+          if (finish.w >= 0.0) {
+            vec2 bed = vNailBed.xy / vNailBed.z;
+            vec2 g = (bed - 0.5) * vec2(1.87, 1.91);
+            float radius = mix(length(g), length(g * g), 0.58);
+            float edge = smoothstep(0.24, 0.94, vNailBed.z);
+            plate = edge * (1.0 - smoothstep(0.84, 1.08, radius));
+            float tip = smoothstep(0.84, 0.975, bed.y + 0.052 * g.x*g.x);
+            float root = 1.0 - smoothstep(0.05, 0.23, length(vec2(g.x*0.36, bed.y)));
+            vec3 nail = mix(diffuseColor.rgb * vec3(1.06, 0.89, 0.96), vec3(0.92, 0.49, 0.47), 0.162);
+            nail = mix(nail, vec3(0.93, 0.78, 0.67), 0.26 * tip + 0.082 * root);
+            if (finish.w > 0.0) {
+              nailRoughness = 0.22;
+              if (finish.w > 1.0) nail = mix(nail, finish.rgb, 0.96);
+            }
+            diffuseColor.rgb *= 1.0 - 0.095 * (1.0 - plate) * edge;
+            diffuseColor.rgb = mix(diffuseColor.rgb, nail, plate);
+          }
+        }
+
+        // Per-pixel disc pigment (T-2555): beneath the per-vertex tint, round at every tessellation. w = 1 - strength,
+        // so meshes without the attribute (0, 0, 0, 1) draw none.
+        float discS = clamp(1.0 - vRegionDiscColor.w, 0.0, 1.0);
+        float discW = 0.0;
+        if (discS > 0.001 || vRegionTintDyn.z > 0.5) {
+          float discR = length(vRegionDisc.xy);
+          discW = 1.0 - smoothstep(vRegionDisc.z, max(vRegionDisc.w, vRegionDisc.z + 0.01), discR);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vRegionDiscColor.rgb, discS * discW);
+        }
         float regionTintW = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
         diffuseColor.rgb = mix(diffuseColor.rgb, vRegionTint.rgb, regionTintW);
         // Animated tint channels (T-2527): flush, pigment darkening.
         if (vRegionTintDyn.y > 0.001) {
           vec4 tintCh = uTintChannels[clamp(int(vRegionTintDyn.x + 0.5), 0, ${SURFACE_CHANNEL_COUNT - 1})];
           diffuseColor.rgb = mix(diffuseColor.rgb, tintCh.rgb, clamp(vRegionTintDyn.y * tintCh.w, 0.0, 1.0));
+        }
+        if (vRegionTintDyn.z > 0.5 && discW > 0.0) {
+          vec4 discCh = uTintChannels[clamp(int(vRegionTintDyn.z + 0.5), 0, ${SURFACE_CHANNEL_COUNT - 1})];
+          diffuseColor.rgb = mix(diffuseColor.rgb, discCh.rgb, discW * vRegionTintDyn.w * discCh.w);
         }
         float skinTaut = clamp(vSkinStretch.x, 0.0, 1.0);
         float skinBunch = clamp(-vSkinStretch.x, 0.0, 1.0);
@@ -163,7 +245,8 @@ function attachUniversalSkinShader(
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor *= 1.0 - 0.38 * skinTaut;`,
+        roughnessFactor *= 1.0 - 0.38 * skinTaut;
+        roughnessFactor = mix(roughnessFactor, nailRoughness, plate);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -180,27 +263,29 @@ function attachUniversalSkinShader(
         // (uReliefSlots, T-2531); the branch is on a uniform, so control flow stays uniform for the derivatives.
         float relief = regionRelief(vRegionDetail);
         if (uReliefSlots > 1.5) relief += regionRelief(vRegionDetail2);
-        if (relief != 0.0) {
-          wh += relief * 0.001 * uDetailScale;
-          skinBump = true;
-        }
-        if (skinBump) {
-          // Bump-mapped through screen derivatives.
-          vec3 dpdx = dFdx(-vViewPosition);
-          vec3 dpdy = dFdy(-vViewPosition);
-          float dhx = dFdx(wh);
-          float dhy = dFdy(wh);
+        wh += relief * 0.001 * uDetailScale;
+        // Adjacent fragments can disagree about coverage. Derivatives inside
+        // a varying branch are undefined at precisely that boundary.
+        vec3 dpdx = dFdx(-vViewPosition);
+        vec3 dpdy = dFdy(-vViewPosition);
+        float dhx = dFdx(wh);
+        float dhy = dFdy(wh);
+        if (abs(dhx) + abs(dhy) > 0.0) {
           vec3 r1 = cross(dpdy, normal);
           vec3 r2 = cross(normal, dpdx);
           float det = dot(dpdx, r1);
           vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-          normal = normalize(abs(det) * normal - grad);
+          if (abs(det) > 1e-14) normal = normalize(abs(det) * normal - grad);
         }`,
       )
       .replace(
         '#include <common>',
         `#include <common>
+        varying vec4 vNailBed;
         varying vec4 vRegionTint;
+        #ifdef STUDIO_CAVITY
+        varying float vPortDepth;
+        #endif
         uniform vec3 uSubsurfaceColor;
         uniform vec3 uShadowColor;
         uniform vec3 uRimColor;
@@ -210,12 +295,16 @@ function attachUniversalSkinShader(
         uniform float uRimStrength;
         uniform float uFlushStrength;
         uniform vec3 uFlushColor;
+        uniform vec4 uFingerFinish;
+        uniform vec4 uToeFinish;
         uniform float uPulseMod;
         varying vec2 vSkinStretch;
         varying vec3 vSkinRest;
         varying vec4 vRegionDetail;
         varying vec4 vRegionDetail2;
-        varying vec2 vRegionTintDyn;
+        varying vec4 vRegionTintDyn;
+        varying vec4 vRegionDisc;
+        varying vec4 vRegionDiscColor;
         uniform float uDetailChannels[${SURFACE_CHANNEL_COUNT}];
         uniform vec4 uTintChannels[${SURFACE_CHANNEL_COUNT}];
         uniform float uDetailScale;
@@ -256,10 +345,17 @@ function attachUniversalSkinShader(
         }
         float rimBand = smoothstep(mix(0.62, 0.48, uCelMix), 0.94, 1.0 - ndv);
         gl_FragColor.rgb += uRimColor * (rimBand * uRimStrength);
+        #ifdef STUDIO_CAVITY
+        // Fade the exposed-skin lighting into a softer local bounce.
+        // Preserve a hint of reflection and the current surface pigment.
+        float enclosure = 0.25 + 0.75 * smoothstep(0.0, 0.24, vPortDepth);
+        vec3 bounce = sqrt(max(diffuseColor.rgb, vec3(0.0))) * vec3(0.6,0.46,0.5);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.15 + bounce, enclosure);
+        #endif
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v6-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-skin-v7-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(
@@ -1019,15 +1115,23 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
         #include <begin_vertex>
         #include <morphtarget_vertex>
         float mask = ${useOutlineMask ? 'aOutlineMask' : '1.0'};
-        transformed += normalize(objectNormal) * (uThickness * mask);
         #include <skinning_vertex>
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+        // objectNormal has already been skinned. Offset in the same space,
+        // otherwise the joint rotation is applied a second time at bends.
+        vec4 view = modelViewMatrix * vec4(transformed, 1.0);
+        // A fixed world-space line can cover the entire crease in close-up.
+        // Limit expansion to 0.12% of frame height, taper out for macro work.
+        float height = 2.0 * max(0.0, -view.z) / projectionMatrix[1][1];
+        float width = min(uThickness, height * 0.0012) * smoothstep(0.08, 0.38, height);
+        view.xyz += normalize(normalMatrix * objectNormal) * (width * mask);
+        gl_Position = projectionMatrix * view;
       }
     `,
     fragmentShader: `
       uniform vec3 uOutlineColor;
       void main() {
         gl_FragColor = vec4(uOutlineColor, 1.0);
+        #include <colorspace_fragment>
       }
     `,
     side: THREE.BackSide,

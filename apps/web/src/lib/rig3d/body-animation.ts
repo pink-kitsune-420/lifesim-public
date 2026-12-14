@@ -1,3 +1,5 @@
+import { fingerMotion, handFrame, type fitHands } from './hand-articulation';
+import { bench, palmDown, handRestHeight } from './brace';
 import * as THREE from 'three';
 import { clampBoneRotation } from './anatomy-physiology';
 import type { OralFrameResult } from './oral-anatomy';
@@ -64,7 +66,7 @@ export function resolveHandFingerSpec(pose: HandPoseId, curlOverride = 0, spread
       spec = { thumb: [0.68, 0.72, -0.45], index: [0.95, 0.95, 0], middle: [0.98, 0.98, 0], ring: [0.98, 0.98, 0], pinky: [0.95, 0.95, 0] };
       break;
     case 'point':
-      spec = { thumb: [0.52, 0.45, -0.3], index: [0.04, 0.04, 0.1], middle: [0.88, 0.92, 0], ring: [0.92, 0.94, 0], pinky: [0.92, 0.94, 0] };
+      spec = { thumb: [0.68, 0.7, -0.4], index: [0.04, 0.04, 0.1], middle: [0.88, 0.92, 0], ring: [0.92, 0.94, 0], pinky: [0.92, 0.94, 0] };
       break;
     case 'pinch':
       spec = { thumb: [0.46, 0.52, -0.52], index: [0.52, 0.62, 0], middle: [0.28, 0.3, -0.15], ring: [0.4, 0.44, -0.25], pinky: [0.52, 0.56, -0.35] };
@@ -88,7 +90,7 @@ export function resolveHandFingerSpec(pose: HandPoseId, curlOverride = 0, spread
       spec = { thumb: [0.12, 0.1, 0.45], index: [0.08, 0.08, 0.35], middle: [0.06, 0.06, 0.08], ring: [0.08, 0.08, -0.22], pinky: [0.1, 0.1, -0.45] };
       break;
     case 'peace':
-      spec = { thumb: [0.58, 0.54, -0.4], index: [0.04, 0.04, 0.48], middle: [0.04, 0.04, -0.35], ring: [0.92, 0.95, 0], pinky: [0.92, 0.95, 0] };
+      spec = { thumb: [0.68, 0.7, -0.4], index: [0.04, 0.04, 0.48], middle: [0.04, 0.04, -0.35], ring: [0.92, 0.95, 0], pinky: [0.92, 0.95, 0] };
       break;
     case 'relaxed':
     default:
@@ -122,6 +124,7 @@ export interface EyeFrameState {
 }
 
 export interface BodyFrameResult {
+  braceFit?: { top: number; step: number };
   bodyLoop: BodyAnimationId;
   breathWave: number;
   breathRateBpm: number;
@@ -145,45 +148,86 @@ export interface BodyFrameResult {
   };
 }
 
-export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restWorldPositions: THREE.Vector3[]; parents: number[] }) {
+export function createBodyAnimationController(opts: {
+  swingClearance?: ReturnType<typeof import('./swing-clearance').createSwingClearance>;
+  clearance?: ReturnType<typeof import('./arm-clearance').createArmClearance>;
+  handAxes?: ReturnType<typeof fitHands>;
+  bones: THREE.Bone[];
+  restWorldPositions: THREE.Vector3[];
+  parents: number[];
+  armScale?: number;
+  shoulderScale?: number;
+  /** Front of the fitted ribs relative to the chest pivot, in metres. */
+  chestDepth?: number;
+}) {
   const { bones, restWorldPositions, parents } = opts;
+  // The bind A-pose changes with height. A fixed inward roll can pin
+  // a swinging arm against the ribs, especially on a narrow frame.
+  const fittedRoll = (left: boolean) => {
+    const joint = left ? 6 : 10;
+    const a = restWorldPositions[joint],
+      b = restWorldPositions[joint + 1];
+    if (!a || !b) return 0.48;
+    const angle = Math.atan2(Math.abs(b.x - a.x), a.y - b.y);
+    const girth = Math.max(0, (opts.armScale ?? 1) - 1);
+    const narrow = Math.max(0, 1 - (opts.shoulderScale ?? 1));
+    return clamp(angle - 0.34 - 0.4 * girth - 0.35 * narrow, 0.18, 0.48);
+  };
+  const rollL = fittedRoll(true),
+    rollR = fittedRoll(false);
+  // Flexing around the rib pivot consumes vertical surface length in
+  // proportion to the front lever. On a short trunk the same pitch can
+  // press the spring boundary through the abdomen. Share the requested
+  // angle with a hip hinge. Keep the lumbar contribution and head aim.
+  const trunkHeight = (restWorldPositions[3]?.y ?? 0) - (restWorldPositions[0]?.y ?? 0);
+  const leanShare = clamp((0.68 * (opts.chestDepth ?? 0.17)) / Math.max(0.1, trunkHeight), 0.19, 0.32);
+  const hipAxis =
+    restWorldPositions[13] && restWorldPositions[16]
+      ? new THREE.Vector3().lerpVectors(restWorldPositions[13], restWorldPositions[16], 0.5).sub(restWorldPositions[0]!)
+      : new THREE.Vector3();
+  const hingeShift = new THREE.Vector3();
   const boneByName = new Map<string, number>();
   bones.forEach((b, i) => boneByName.set(b.name, i));
 
-  const handAxisCache = new Map<string, { flexAxis: THREE.Vector3; spreadAxis: THREE.Vector3 }>();
-  const setupFingerAxes = (side: 'l' | 'r') => {
-    const handIdx = boneByName.get(`${side}Hand`);
-    const idx1 = boneByName.get(`${side}Index1`);
-    const pky1 = boneByName.get(`${side}Pinky1`);
-    if (handIdx === undefined || idx1 === undefined || pky1 === undefined) return;
-    const acrossHand = restWorldPositions[pky1]!.clone().sub(restWorldPositions[idx1]!).normalize();
-    const fwdHand = restWorldPositions[idx1]!.clone().sub(restWorldPositions[handIdx]!).normalize();
-    const palmNormal = new THREE.Vector3().crossVectors(fwdHand, acrossHand).normalize();
-    if (side === 'l') palmNormal.negate();
-
-    for (const fname of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) {
-      const b1 = boneByName.get(`${side}${fname}1`);
-      const b2 = boneByName.get(`${side}${fname}2`);
-      if (b1 === undefined || b2 === undefined) continue;
-      const fDir = restWorldPositions[b2]!.clone().sub(restWorldPositions[b1]!).normalize();
-      const spreadAxis = palmNormal.clone();
-      const flexAxis =
-        fname === 'Thumb'
-          ? acrossHand
-              .clone()
-              .multiplyScalar(side === 'l' ? -1 : 1)
-              .addScaledVector(palmNormal, 0.55)
-              .normalize()
-          : new THREE.Vector3().crossVectors(fDir, palmNormal).normalize();
-      if (fname !== 'Thumb' && flexAxis.dot(acrossHand) * (side === 'l' ? 1 : -1) < 0) {
-        flexAxis.negate();
-      }
-      handAxisCache.set(`${side}${fname}1`, { flexAxis, spreadAxis });
-      handAxisCache.set(`${side}${fname}2`, { flexAxis, spreadAxis });
-    }
+  const axes = opts.handAxes;
+  const hands = {
+    l: fingerMotion(
+      bones,
+      axes?.l ??
+        handFrame(
+          'l',
+          bones.map((b) => b.name),
+          restWorldPositions,
+        ),
+    ),
+    r: fingerMotion(
+      bones,
+      axes?.r ??
+        handFrame(
+          'r',
+          bones.map((b) => b.name),
+          restWorldPositions,
+        ),
+    ),
   };
-  setupFingerAxes('l');
-  setupFingerAxes('r');
+
+  // Keep the free hand nearly in line with the forearm. The bind
+  // palm leans in and clenches the projected thumb against the thigh.
+  function wristRest(side: 'l' | 'r') {
+    const hand = bones[boneByName.get(side + 'Hand') ?? -1];
+    const finger = bones[boneByName.get(side + 'Middle1') ?? -1];
+    if (!hand || !finger) return;
+    const along = finger.position.clone().normalize();
+    const forearm = hand.position.clone().normalize();
+    const aim = new THREE.Quaternion().setFromUnitVectors(along, forearm);
+    aim.slerp(new THREE.Quaternion(), 0.28);
+    aim.multiply(new THREE.Quaternion().setFromAxisAngle(along, side === 'l' ? -0.24 : 0.24));
+    return () => {
+      if (Math.abs(hand.quaternion.w) > 1 - 1e-6) hand.quaternion.copy(aim);
+    };
+  }
+  const leftRest = wristRest('l'),
+    rightRest = wristRest('r');
 
   const state: FullAnimationInput = {
     reactiveExpressions: true,
@@ -212,7 +256,33 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
   let smoothGazeYaw = 0;
   let smoothGazePitch = 0;
 
+  let anchor: THREE.Matrix4 | undefined;
+  const tmpGround = new THREE.Matrix4();
+  let localFloor = false;
+  let supportLift = 0;
+  let supportSoleDelta = 0;
+  let supportStanding = false;
+  let fittedTop: number | undefined;
+  let pushPitch = 0;
+  let retreatFeet: FullAnimationInput['retreatFeet'];
+  function palm(side: 'l' | 'r') {
+    const knuckle = (digit: string) => bones[boneByName.get(side + digit + '1') ?? -1]?.position;
+    const index = knuckle('Index'),
+      middle = knuckle('Middle'),
+      pinky = knuckle('Pinky');
+    return index && middle && pinky ? palmDown(side, index, middle, pinky) : null;
+  }
+  const palms = { l: palm('l'), r: palm('r') };
+  let plant = false,
+    fitHandReach = false;
   const setAnimationState = (next: Partial<FullAnimationInput>) => {
+    if (next.fitHandReach !== undefined) fitHandReach = next.fitHandReach;
+    if (next.retreatFeet !== undefined) retreatFeet = next.retreatFeet;
+    if (next.supportStanding !== undefined) supportStanding = next.supportStanding;
+    if (next.supportSoleDelta !== undefined) supportSoleDelta = next.supportSoleDelta;
+    if (next.supportLift !== undefined) supportLift = next.supportLift;
+    if (next.localFloor !== undefined) localFloor = next.localFloor;
+    if (next.plantFeet !== undefined) plant = next.plantFeet;
     if (next.bodyLoop !== undefined) state.bodyLoop = next.bodyLoop;
     if (next.leftHandPose !== undefined) state.leftHandPose = next.leftHandPose;
     if (next.rightHandPose !== undefined) state.rightHandPose = next.rightHandPose;
@@ -236,6 +306,30 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     if (next.activeModAnimationId !== undefined) state.activeModAnimationId = next.activeModAnimationId;
   };
 
+  // Capture only when the caller supplies a new authored pose. The rendered
+  // rotations include breathing, IK and offsets and must never feed back into it.
+  const poseRotations = bones.map((b) => b.quaternion.clone());
+  const poseHip = bones[0]!.position.clone();
+  let poseSupport = 0,
+    stance = 0;
+  // The fitted bind pose already flexes the elbow. Aim the forearm
+  // relative to the actual upper-arm swing, before manual offsets or IK.
+  function swingForearm(i: number, sign: number, swing: number, breath: number) {
+    const upper = bones[i]!,
+      forearm = bones[i + 1]!,
+      hand = bones[i + 2]!;
+    const side = -0.08 * sign;
+    const axis = tmpLocalDir.copy(forearm.position).applyQuaternion(upper.quaternion).normalize();
+    const angle = Math.atan2(axis.z, -axis.y) + 0.22 + 0.12 * Math.max(0, -swing) + 0.015 * breath;
+    const u = tmpElbow.set(side, -Math.cos(angle), Math.sin(angle)).normalize().applyQuaternion(tmpQ.copy(upper.quaternion).invert());
+    const l = axis.copy(hand.position).normalize();
+    forearm.quaternion.setFromUnitVectors(l, u);
+  }
+  const capturePose = (support = 0) => {
+    poseSupport = support;
+    for (let i = 0; i < bones.length; i++) poseRotations[i]!.copy(bones[i]!.quaternion);
+    poseHip.copy(bones[0]!.position);
+  };
   const smoothBoneQuats = bones.map(() => new THREE.Quaternion());
   const smoothHipPos = restWorldPositions[0]!.clone();
   const minRestFootY = Math.min(
@@ -273,29 +367,14 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     b.quaternion.multiply(tmpQ);
   };
 
-  const applyFingerChain = (side: 'l' | 'r', poseId: HandPoseId, curlOv: number, spreadOv: number, propDiamMm: number) => {
-    const spec = resolveHandFingerSpec(poseId, curlOv, spreadOv, propDiamMm);
-    const rows: ['Thumb' | 'Index' | 'Middle' | 'Ring' | 'Pinky', [number, number, number]][] = [
-      ['Thumb', spec.thumb],
-      ['Index', spec.index],
-      ['Middle', spec.middle],
-      ['Ring', spec.ring],
-      ['Pinky', spec.pinky],
-    ];
-    for (const [fname, [c1, c2, sp]] of rows) {
-      const b1Idx = boneByName.get(`${side}${fname}1`);
-      const b2Idx = boneByName.get(`${side}${fname}2`);
-      const ax1 = handAxisCache.get(`${side}${fname}1`);
-      const ax2 = handAxisCache.get(`${side}${fname}2`);
-      if (b1Idx !== undefined && ax1) {
-        const qFlex = new THREE.Quaternion().setFromAxisAngle(ax1.flexAxis, c1 * (fname === 'Thumb' ? 0.95 : 1.38));
-        const qSpread = new THREE.Quaternion().setFromAxisAngle(ax1.spreadAxis, sp * 0.24);
-        bones[b1Idx]!.quaternion.copy(qSpread).multiply(qFlex);
-      }
-      if (b2Idx !== undefined && ax2) {
-        bones[b2Idx]!.quaternion.setFromAxisAngle(ax2.flexAxis, c2 * (fname === 'Thumb' ? 1.05 : 1.48));
-      }
-    }
+  const applyFingerChain = (side: 'l' | 'r', pose: HandPoseId, curl: number, spread: number, diameter: number, alpha = 1) => {
+    hands[side]?.(
+      resolveHandFingerSpec(pose, curl, spread, diameter),
+      pose === 'pinch',
+      alpha,
+      undefined,
+      pose === 'relaxed' ? 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(curl), Math.abs(spread)), 0, 0.5) : 0,
+    );
   };
 
   let initialized = false;
@@ -307,9 +386,14 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       root: THREE.Group;
       restWorldDirs: (THREE.Vector3 | null)[];
       hasStaticPose: boolean;
+      lowPushup?: boolean;
+      fitChest?: (wave: number) => void;
       expression: string;
       oralAction: string;
       oralFrame?: OralFrameResult | null;
+      roomStride?: import('../garment-stride').RoomStride;
+      groundShoes?: THREE.SkinnedMesh;
+      garmentBend?: number;
       pelvisPitchOffset?: number;
       pelvisThrustZ?: number;
       speaking: boolean;
@@ -318,6 +402,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       propDiameterMm: number;
       propHandTargetWorld?: THREE.Vector3;
       propAxisWorld?: THREE.Vector3;
+      leftHandIkWeight?: number;
+      rightHandIkWeight?: number;
       leftHandIkTargetWorld?: THREE.Vector3 | null;
       rightHandIkTargetWorld?: THREE.Vector3 | null;
       leftHandIkPose?: HandPoseId;
@@ -410,9 +496,6 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       1,
     );
 
-    const savedRotations = bones.map((b) => b.quaternion.clone());
-    const savedHipY = bones[0]!.position.y;
-
     const resetBodyBonesForLoop = () => {
       for (let i = 0; i < bones.length; i++) bones[i]!.quaternion.identity();
       bones[0]!.position.copy(restWorldPositions[0]!);
@@ -439,14 +522,14 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
           addLocalEuler('lUpperArm', -0.16 + Math.cos(t * 1.9) * 0.07, 0.06, -0.34);
           addLocalEuler('lForearm', -0.48 + Math.sin(t * 2.1) * 0.11, -0.2, -0.08);
         } else {
-          addLocalEuler('lUpperArm', 0.04 + sway * 0.18, 0.04, -0.52 - breathWave * 0.014);
-          addLocalEuler('rUpperArm', 0.04 - sway * 0.18, -0.04, 0.52 + breathWave * 0.014);
-          addLocalEuler('lForearm', -0.16 - breathWave * 0.015, -0.08, -0.05);
-          addLocalEuler('rForearm', -0.16 - breathWave * 0.015, 0.08, 0.05);
+          addLocalEuler('lUpperArm', 0.04 + sway * 0.18, 0.04, -rollL - breathWave * 0.014);
+          addLocalEuler('rUpperArm', 0.04 - sway * 0.18, -0.04, rollR + breathWave * 0.014);
+          swingForearm(6, 1, 0, breathWave);
+          swingForearm(10, -1, 0, breathWave);
         }
       } else if (loop === 'walk') {
         // Multi-harmonic bipedal gait cycle with contrapposto counter-rotation, knee swing, ankle toe-off & natural arm swing
-        const g = t * 3.4;
+        const g = ctx.roomStride?.phase ?? t * 3.4;
         const stepSin = Math.sin(g);
         const stepCos = Math.cos(g);
         const doubleBounce = Math.abs(Math.cos(g));
@@ -468,10 +551,10 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         addLocalEuler('lToe', clamp(-lSwing * 0.35, -0.1, 0.45), 0, 0);
         addLocalEuler('rToe', clamp(-rSwing * 0.35, -0.1, 0.45), 0, 0);
 
-        addLocalEuler('lUpperArm', lSwing * 0.38 + 0.03, 0.05, -0.48);
-        addLocalEuler('rUpperArm', rSwing * 0.38 + 0.03, -0.05, 0.48);
-        addLocalEuler('lForearm', -0.26 - Math.max(0, -lSwing) * 0.25, -0.08, 0);
-        addLocalEuler('rForearm', -0.26 - Math.max(0, -rSwing) * 0.25, 0.08, 0);
+        addLocalEuler('lUpperArm', lSwing * 0.38 + 0.03, 0.05, -rollL);
+        addLocalEuler('rUpperArm', rSwing * 0.38 + 0.03, -0.05, rollR);
+        swingForearm(6, 1, lSwing, breathWave);
+        swingForearm(10, -1, rSwing, breathWave);
       } else if (loop === 'dance') {
         // Fluid figure-8 hip sway, torso groove, expressive shoulder roll, gentle knee bounce & alternating arms
         const b1 = t * 2.2;
@@ -583,8 +666,8 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         addLocalEuler('hips', 1.32, 0, 0);
         addLocalEuler('spine', -0.18 + breathWave * 0.014, 0, 0);
         addLocalEuler('chest', -0.12 - breathWave * 0.016, 0, 0);
-        addLocalEuler('neck', -0.54, 0, 0);
-        addLocalEuler('head', -0.44, 0, 0);
+        addLocalEuler('neck', supportLift > 0 ? -0.28 : -0.54, 0, 0);
+        addLocalEuler('head', supportLift > 0 ? -0.17 : -0.44, 0, 0);
         addLocalEuler('lThigh', -1.42, 0.08, 0.22);
         addLocalEuler('rThigh', -1.42, -0.08, -0.22);
         addLocalEuler('lShin', 1.48, 0, 0);
@@ -597,9 +680,20 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         addLocalEuler('rForearm', -0.08, 0, 0);
       } else if (loop === 'leaning') {
         const lean = 0.24 + Math.sin(t * 0.8) * 0.035;
+        const hinge = lean * leanShare;
         addLocalEuler('hips', 0.06, 0.08, 0);
+        // Rotate about the line through the femoral heads, which is
+        // offset from the pelvis bone. Otherwise a change of a few mm
+        // can trip the floor clamp and lift the whole character.
+        hingeShift.copy(hipAxis).applyQuaternion(bones[0]!.quaternion);
+        addLocalEuler('hips', hinge, 0, 0);
+        bones[0]!.position.add(hingeShift.sub(tmpLocalDir.copy(hipAxis).applyQuaternion(bones[0]!.quaternion)));
+        // Apply the inverse below the hinge in the same local frame.
+        // The legs keep the previous heading, even during the sway.
+        addLocalEuler('lThigh', -hinge, 0, 0);
+        addLocalEuler('rThigh', -hinge, 0, 0);
         addLocalEuler('spine', lean * 0.55, 0, 0);
-        addLocalEuler('chest', lean * 0.45 - breathWave * 0.022, 0, 0);
+        addLocalEuler('chest', lean * 0.45 - hinge - breathWave * 0.022, 0, 0);
         addLocalEuler('neck', -lean * 0.42, 0, 0);
         addLocalEuler('head', -lean * 0.36, -0.06, 0.04);
         addLocalEuler('lUpperArm', -0.2, 0, -0.38);
@@ -654,9 +748,9 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
         addLocalEuler('lForearm', -0.95 * sq - 0.15, 0, 0);
         addLocalEuler('rForearm', -0.95 * sq - 0.15, 0, 0);
       }
-    } else if (ctx.hasStaticPose) {
-      for (let i = 0; i < bones.length; i++) bones[i]!.quaternion.copy(savedRotations[i]!);
-      bones[0]!.position.y = savedHipY;
+    } else {
+      for (let i = 0; i < bones.length; i++) bones[i]!.quaternion.copy(poseRotations[i]!);
+      bones[0]!.position.copy(poseHip);
     }
 
     // Breathing + oral-to-head/neck coupling
@@ -684,6 +778,12 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     addLocalEuler('rUpperArm', (bp.rArmPitch ?? 0) * d, 0, -(bp.rArmSpread ?? 0) * d);
     addLocalEuler('lForearm', -(bp.lElbowBend ?? 0) * d, 0, 0);
     addLocalEuler('rForearm', -(bp.rElbowBend ?? 0) * d, 0, 0);
+    // Apply before temporal blending. A supporting hand, manual wrist
+    // pitch and a hand on a target keep their authored orientation.
+    if (!ctx.lowPushup && !fitHandReach && loop !== 'all-fours') {
+      if (state.leftHandPose === 'relaxed' && !ctx.leftHandIkTargetWorld && !bp.lWristPitch) leftRest?.();
+      if (state.rightHandPose === 'relaxed' && !ctx.rightHandIkTargetWorld && !(ctx.propActive && ctx.propHandHeld) && !bp.rWristPitch) rightRest?.();
+    }
     addLocalEuler('lHand', (bp.lWristPitch ?? 0) * d, 0, 0);
     addLocalEuler('rHand', (bp.rWristPitch ?? 0) * d, 0, 0);
     addLocalEuler('lThigh', -(bp.lHipPitch ?? 0) * d, 0, (bp.lHipSpread ?? 0) * d);
@@ -695,6 +795,20 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     addLocalEuler('lToe', (bp.lToeCurl ?? 0) * d, 0, 0);
     addLocalEuler('rToe', (bp.rToeCurl ?? 0) * d, 0, 0);
 
+    // Reach with the whole body. Opposing hip, knee and ankle flexion
+    // keeps the soles level. The common grounding pass sets pelvis height.
+    if (ctx.garmentBend) {
+      const pitch = 1.16 * ctx.garmentBend;
+      addLocalEuler('hips', pitch, 0, 0);
+      addLocalEuler('spine', 0.13 * pitch, 0, 0);
+      addLocalEuler('neck', -0.34 * pitch, 0, 0);
+      for (const side of ['l', 'r']) {
+        addLocalEuler(side + 'Thigh', -2 * pitch, 0, (side === 'l' ? 1 : -1) * 0.13 * pitch);
+        addLocalEuler(side + 'Shin', 2 * pitch, 0, 0);
+        addLocalEuler(side + 'Foot', -pitch, 0, 0);
+      }
+      bones[0]!.position.y -= restWorldPositions[0]!.y * (1 - Math.cos(pitch));
+    }
     // Floor grounding clamp so feet/toes stay grounded in dynamic upright/squatting loops
     ctx.root.updateMatrixWorld(true);
     if (!isLying && (!ctx.hasStaticPose || loop !== 'pose-static')) {
@@ -708,13 +822,15 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
           if (wp.y < lowY) lowY = wp.y;
         }
       }
-      if (lowY < minRestFootY - 0.008) {
-        bones[0]!.position.y += minRestFootY - lowY;
+      const floor = minRestFootY + (localFloor || ctx.groundShoes?.visible ? ctx.root.matrixWorld.elements[13]! : 0);
+      if (!ctx.roomStride && lowY < floor - 0.008) {
+        bones[0]!.position.y += floor - lowY;
         ctx.root.updateMatrixWorld(true);
       }
     }
 
     const solveArmSide = (side: 'l' | 'r', targetWorld: THREE.Vector3, alignPropAxis?: THREE.Vector3): boolean => {
+      const weight = (side === 'l' ? ctx.leftHandIkWeight : ctx.rightHandIkWeight) ?? 1;
       const shIdx = boneByName.get(`${side}UpperArm`);
       const elIdx = boneByName.get(`${side}Forearm`);
       const hdIdx = boneByName.get(`${side}Hand`);
@@ -725,11 +841,25 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       const hdWorld = bones[hdIdx]!.getWorldPosition(new THREE.Vector3());
       const upperLen = Math.max(0.15, elWorld.distanceTo(shWorld));
       const lowerLen = Math.max(0.14, hdWorld.distanceTo(elWorld));
-      const poleDir = new THREE.Vector3(side === 'l' ? 0.48 : -0.48, -0.78, -0.35).normalize();
+      const poleDir =
+        ctx.lowPushup && loop === 'pose-static'
+          ? new THREE.Vector3(side === 'l' ? 0.54 : -0.54, 0, -1).normalize()
+          : new THREE.Vector3(side === 'l' ? 0.48 : -0.48, -0.78, -0.35).normalize();
+      // The elbow pole follows the actor through the room, including the
+      // final reach after the walk has stopped.
+      if (
+        fitHandReach ||
+        (loop === 'all-fours' && supportLift > 0) ||
+        (ctx.lowPushup && loop === 'pose-static') ||
+        ctx.roomStride ||
+        ctx.groundShoes ||
+        ctx.garmentBend
+      )
+        poleDir.transformDirection(ctx.root.matrixWorld);
       solveTwoBoneArmIK(shWorld, targetWorld, upperLen, lowerLen, poleDir, tmpElbow);
-      aimBoneWorld(shIdx, ctx.restWorldDirs[shIdx] ?? null, tmpElbow.clone().sub(shWorld), 1);
+      aimBoneWorld(shIdx, ctx.restWorldDirs[shIdx] ?? null, tmpElbow.clone().sub(shWorld), weight);
       bones[elIdx]!.getWorldPosition(elWorld);
-      aimBoneWorld(elIdx, ctx.restWorldDirs[elIdx] ?? null, targetWorld.clone().sub(elWorld), 1);
+      aimBoneWorld(elIdx, ctx.restWorldDirs[elIdx] ?? null, targetWorld.clone().sub(elWorld), weight);
       if (alignPropAxis && midIdx !== undefined) {
         // Gently align wrist forward toward prop/mouth approach axis for clean grip wrap
         const wristTarget = new THREE.Vector3().crossVectors(alignPropAxis, new THREE.Vector3(0, 1, 0));
@@ -757,9 +887,23 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     const rightPose: HandPoseId =
       ctx.rightHandIkPose ??
       (armIkActiveR && (!state.rightHandPose || state.rightHandPose === 'relaxed') ? 'cylinder-grip' : (state.rightHandPose ?? 'relaxed'));
-    applyFingerChain('l', leftPose, state.leftFingerCurl ?? 0, state.leftFingerSpread ?? 0, ctx.propDiameterMm);
-    applyFingerChain('r', rightPose, state.rightFingerCurl ?? 0, state.rightFingerSpread ?? 0, ctx.propDiameterMm);
 
+    // Sample the authored pose before temporal filtering. Lock the top for
+    // this stance so it cannot chase the shoulders during a breath or a step.
+    const braced = loop === 'all-fours' && supportLift >= 0.15 && supportLift <= 0.55 && !ctx.roomStride;
+    if (!braced) fittedTop = undefined;
+    if (braced && fittedTop === undefined) {
+      fittedTop = bench.top;
+      for (const side of ['l', 'r'] as const) {
+        const shoulder = bones[boneByName.get(side + 'UpperArm') ?? -1];
+        const elbow = bones[boneByName.get(side + 'Forearm') ?? -1];
+        const wrist = bones[boneByName.get(side + 'Hand') ?? -1];
+        if (!shoulder || !elbow || !wrist) continue;
+        const origin = ctx.root.worldToLocal(shoulder.getWorldPosition(new THREE.Vector3()));
+        fittedTop = Math.max(fittedTop, handRestHeight(origin, elbow.position.length() + wrist.position.length(), side === 'l' ? 1 : -1));
+      }
+    }
+    const braceFit = fittedTop === undefined ? undefined : { top: fittedTop, step: 0 };
     const blendAlpha = !initialized || dt <= 0 ? 1 : clamp(dt * 12, 0.15, 1);
     if (!initialized || dt <= 0) {
       smoothHipPos.copy(bones[0]!.position);
@@ -772,8 +916,185 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
       smoothBoneQuats[i]!.slerp(bones[i]!.quaternion, blendAlpha);
       bones[i]!.quaternion.copy(smoothBoneQuats[i]!);
     }
+    // Act only on the filtered pose. Leave a supporting or targeted hand in
+    // control and transfer ownership continuously during a gesture.
+    const free = !ctx.lowPushup && !fitHandReach && loop !== 'all-fours';
+    const freeL = armIkActiveL ? 1 - clamp(ctx.leftHandIkWeight ?? 1, 0, 1) : 1;
+    const freeR = armIkActiveR ? 1 - clamp(ctx.rightHandIkWeight ?? 1, 0, 1) : 1;
+    if (free) opts.clearance?.apply(freeL, freeR);
+    applyFingerChain('l', leftPose, state.leftFingerCurl ?? 0, state.leftFingerSpread ?? 0, ctx.propDiameterMm, blendAlpha);
+    applyFingerChain('r', rightPose, state.rightFingerCurl ?? 0, state.rightFingerSpread ?? 0, ctx.propDiameterMm, blendAlpha);
+    // Rotate the whole filtered pose as one unit. Interpolating this
+    // correction into the local hip target can twist the skin in transit.
+    // First unfold the trunk. Only shift weight onto the arms once it
+    // approaches horizontal, instead of pitching a still-folded pelvis.
+    const push = ctx.lowPushup && loop === 'pose-static';
+    const load = push ? THREE.MathUtils.smoothstep(Math.abs(smoothBoneQuats[0]!.x), 0.57, 0.65) : 0;
+    pushPitch += (load * 0.12 - pushPitch) * blendAlpha;
+    if (Math.abs(pushPitch) > 1e-6) bones[0]!.rotateX(pushPitch);
     ctx.root.updateMatrixWorld(true);
+    const standing = plant && !ctx.roomStride && (loop === 'idle' || loop === 'talking');
+    if (!standing) anchor = undefined;
+    if (standing) {
+      const root = ctx.root.matrixWorld;
+      const delta = new THREE.Vector3();
+      // Replant when a new mark is beyond the supported stance, or the actor turns.
+      if (
+        !anchor ||
+        (localFloor && anchor.elements[13] !== root.elements[13]) ||
+        delta.setFromMatrixPosition(anchor).distanceToSquared(tmpLocalDir.setFromMatrixPosition(root)) > 0.08 ** 2 ||
+        tmpLocalDir.setFromMatrixColumn(root, 2).dot(delta.setFromMatrixColumn(anchor, 2)) < 0.99999
+      )
+        anchor = root.clone();
+    }
+    const plantedPartner = supportStanding && loop === 'pose-static' && !ctx.roomStride;
+    // Match the lower ankle to its fitted rest height after smoothing.
+    // Interpolating the pelvis independently over a deep bend otherwise
+    // pushes the foot through the floor on the way up.
+    const targetSupport = ctx.hasStaticPose && loop === 'pose-static' ? poseSupport : loop === 'seated' ? 1 : 0;
+    stance += (targetSupport - stance) * blendAlpha;
+    if (stance < 1e-4) stance = 0;
+    if (ctx.roomStride || anchor || braced || retreatFeet || plantedPartner) {
+      stance = 0;
+      // Foot targets are expressed against the fitted rest stance. Solve
+      // after smoothing, otherwise the planted ankle chases its target.
+      const turnAxis = new THREE.Vector3(0, 1, 0);
+      const rootYaw = ctx.root.getWorldQuaternion(new THREE.Quaternion());
+      const rest = { yaw: 0, lift: 0, forward: 0 };
+      const targets = [ctx.roomStride?.left ?? rest, ctx.roomStride?.right ?? rest].map((foot, i) => {
+        const thigh = i === 0 ? 13 : 16,
+          shin = thigh + 1,
+          ankle = thigh + 2;
+        const target = restWorldPositions[ankle]!.clone().applyAxisAngle(turnAxis, foot.yaw);
+        if (braced || plantedPartner) {
+          target.x = (i === 0 ? 1 : -1) * (Math.abs(restWorldPositions[thigh]!.x) + 0.044);
+          target.z = 0.03;
+          target.y += supportSoleDelta - supportLift;
+        }
+        target.z += foot.forward;
+        target.y += foot.lift;
+        target.applyMatrix4(anchor ?? ctx.root.matrixWorld);
+        if (retreatFeet) target.add(retreatFeet[i]!);
+        const upper = bones[shin]!.position.length(),
+          lower = bones[ankle]!.position.length();
+        const hip = bones[thigh]!.getWorldPosition(new THREE.Vector3());
+        const reach = upper + lower - 0.014;
+        const vertical = Math.sqrt(Math.max(0, reach * reach - (hip.x - target.x) ** 2 - (hip.z - target.z) ** 2));
+        return { thigh, shin, ankle, target, upper, lower, hip, foot, limit: vertical + target.y - hip.y };
+      });
+      // Lower the pelvis just enough to keep both legs within reach.
+      // In a paired pose the pelvis is constrained by another actor. When
+      // legs are short raise the foot targets together onto a shallow step.
+      const shift = Math.min(0, targets[0]!.limit, targets[1]!.limit);
+      if (braced) {
+        for (const t of targets) t.target.y -= shift;
+        if (braceFit) braceFit.step = -shift;
+      } else {
+        bones[0]!.position.y += shift;
+        ctx.root.updateMatrixWorld(true);
+      }
+      for (const { thigh, shin, ankle, target, upper, lower, hip, foot } of targets) {
+        if (!braced) hip.y += shift;
+        const direction = new THREE.Vector3(0, 0, 1).applyAxisAngle(turnAxis, foot.yaw * 0.5).applyQuaternion(rootYaw);
+        const knee = solveTwoBoneArmIK(hip, target, upper, lower, direction);
+        aimBoneWorld(thigh, ctx.restWorldDirs[thigh]!, knee.clone().sub(hip));
+        aimBoneWorld(shin, ctx.restWorldDirs[shin]!, target.sub(knee));
+        const sole = bones[ankle]!;
+        sole.quaternion
+          .copy(bones[shin]!.getWorldQuaternion(tmpParentQ).invert())
+          .multiply(rootYaw)
+          .multiply(tmpQ.setFromAxisAngle(turnAxis, foot.yaw));
+        const toe = boneByName.get(thigh === 13 ? 'lToe' : 'rToe');
+        if (toe !== undefined) bones[toe]!.quaternion.identity();
+        sole.updateMatrixWorld(true);
+      }
+    }
+    if (stance && !ctx.groundShoes?.visible) {
+      let lift = Infinity;
+      for (const i of [15, 18]) {
+        const ankle = ctx.root.worldToLocal(bones[i]!.getWorldPosition(tmpLocalDir));
+        lift = Math.min(lift, ankle.y - restWorldPositions[i]!.y);
+      }
+      bones[0]!.position.y -= lift * stance;
+      ctx.root.updateMatrixWorld(true);
+    }
+    if (ctx.groundShoes?.visible) {
+      // A placement support and its grip are in the actor's frame. Ground
+      // the fitted soles in that same frame, including translated stages.
+      // Sample after smoothing, since it changes the leg and ankle angles.
+      const wp = new THREE.Vector3(),
+        shoes = ctx.groundShoes;
+      const toFloor = tmpGround.copy(ctx.root.matrixWorld).invert().multiply(shoes.matrixWorld);
+      const count = shoes.geometry.getAttribute('position').count;
+      let sole = Infinity;
+      for (let i = 0; i < count; i++) {
+        shoes.getVertexPosition(i, wp).applyMatrix4(toFloor);
+        sole = Math.min(sole, wp.y);
+      }
+      if (Number.isFinite(sole)) {
+        bones[0]!.position.y -= sole;
+        ctx.root.updateMatrixWorld(true);
+      }
+    }
 
+    // The planted stance can shift the hips after smoothing. Resolve the
+    // constrained hand against the final shoulder position in the same frame.
+    // A changing trunk pitch also moves the shoulder under an authored
+    // world-space target. Resolve it again before fitting the free hand.
+    if (braced) ctx.fitChest?.(breathWave);
+    const pitched = Math.abs(pushPitch) > 1e-6;
+    if ((fitHandReach || pitched || braced) && rightTarget) solveArmSide('r', rightTarget, ctx.propAxisWorld);
+    if ((pitched || braced) && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
+    const pushup = ctx.lowPushup && loop === 'pose-static' && !ctx.roomStride;
+    if (braced || pushup) {
+      // Work from the final, filtered pose. A toe pad and a palm pad have
+      // different thicknesses, and the two toes can sit at different heights.
+      const root = ctx.root.matrixWorld;
+      const yaw = ctx.root.getWorldQuaternion(new THREE.Quaternion());
+      const toeY = (name: string) => bones[boneByName.get(name) ?? -1]?.matrixWorld.elements[13] ?? Infinity;
+      const floor = Math.min(toeY('lToe'), toeY('rToe')) - 0.035;
+      for (const side of ['l', 'r'] as const) {
+        if (side === 'l' ? ctx.leftHandIkTargetWorld : rightTarget) continue;
+        const sign = side === 'l' ? 1 : -1;
+        const shoulder = boneByName.get(side + 'UpperArm');
+        const wrist = boneByName.get(side + 'Hand');
+        if (shoulder === undefined || wrist === undefined) continue;
+        const target = new THREE.Vector3(sign * bench.halfSpan, (braceFit?.top ?? bench.top) + bench.palm, bench.wrist).applyMatrix4(root);
+        if (pushup) {
+          if (!Number.isFinite(floor)) continue;
+          const joint = bones[shoulder]!.getWorldPosition(new THREE.Vector3());
+          target
+            .set(sign * 0.068, 0, -0.04)
+            .applyQuaternion(yaw)
+            .add(joint);
+          target.y = floor + bench.palm;
+        }
+        if (braced) {
+          // The rib cage scales nonuniformly as the actor breathes. Solve in
+          // clavicle coordinates so that the scale cannot displace a planted palm.
+          const upper = bones[shoulder]!,
+            lower = bones[boneByName.get(side + 'Forearm') ?? -1];
+          if (!upper.parent || !lower) continue;
+          const end = upper.parent.worldToLocal(target.clone());
+          const pole = new THREE.Vector3(sign * 0.48, -0.78, -0.35)
+            .applyQuaternion(yaw)
+            .transformDirection(new THREE.Matrix4().copy(upper.parent.matrixWorld).invert());
+          const elbow = solveTwoBoneArmIK(upper.position, end, lower.position.length(), bones[wrist]!.position.length(), pole, tmpElbow);
+          upper.quaternion.setFromUnitVectors(ctx.restWorldDirs[shoulder]!, tmpLocalDir.subVectors(elbow, upper.position).normalize());
+          const forearmDir = tmpLocalDir.subVectors(end, elbow).normalize().applyQuaternion(tmpParentQ.copy(upper.quaternion).invert());
+          lower.quaternion.setFromUnitVectors(ctx.restWorldDirs[boneByName.get(side + 'Forearm')!]!, forearmDir);
+          upper.updateMatrixWorld(true);
+        } else if (!solveArmSide(side, target)) continue;
+        if (pushup && (side === 'l' ? leftPose : rightPose) === 'relaxed') applyFingerChain(side, 'open', 0, 0, 0);
+        const hand = bones[wrist]!;
+        const rest = palms[side];
+        if (rest && hand.parent) {
+          hand.quaternion.copy(hand.parent.getWorldQuaternion(tmpParentQ).invert()).multiply(yaw).multiply(rest);
+          hand.updateMatrixWorld(true);
+        }
+      }
+    }
+    if (free) opts.swingClearance?.guide(freeL, freeR);
     const gripLoadOf = (pose: HandPoseId, curl: number) =>
       pose === 'fist' || pose === 'cylinder-grip' || pose === 'popsicle-hold'
         ? clamp(0.65 + curl * 0.35, 0, 1)
@@ -787,6 +1108,7 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
 
     return {
       bodyLoop: loop,
+      braceFit,
       breathWave,
       breathRateBpm: baseRate,
       breathDepth,
@@ -819,5 +1141,5 @@ export function createBodyAnimationController(opts: { bones: THREE.Bone[]; restW
     };
   };
 
-  return { setAnimationState, update };
+  return { setAnimationState, capturePose, update };
 }

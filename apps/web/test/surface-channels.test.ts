@@ -52,6 +52,37 @@ function withChannels<T>(
 const torsoOf = (rig: { root: THREE.Object3D }) => rig.root.getObjectByName('torso_skin') as THREE.SkinnedMesh;
 
 describe('surface channels (T-2527)', () => {
+  it('conditions skin weights locally without reshaping the surface or changing the joint budget', () => {
+    const sample = (skinSmoothing: boolean) =>
+      withChannels({ ...SPEC, skinSmoothing }, (ctx, rig) => {
+        const g = torsoOf(rig).geometry;
+        return {
+          anchor: ctx.anchors.chestL.clone(),
+          position: g.getAttribute('position').array.slice(),
+          weights: g.getAttribute('skinWeight').array.slice(),
+          indices: g.getAttribute('skinIndex').array.slice(),
+        };
+      });
+    const before = sample(false);
+    const after = sample(true);
+    expect(after.position).toEqual(before.position);
+    const p = new THREE.Vector3();
+    let changed = 0;
+    for (let off = 0; off < after.weights.length; off += 4) {
+      let same = true;
+      let sum = 0;
+      for (let i = off; i < off + 4; i++) {
+        same &&= before.weights[i] === after.weights[i] && before.indices[i] === after.indices[i];
+        sum += after.weights[i]!;
+      }
+      if (same) continue;
+      changed++;
+      expect(sum).toBeCloseTo(1, 5);
+      expect(p.fromArray(after.position, (off / 4) * 3).distanceTo(after.anchor)).toBeLessThan(0.04);
+    }
+    expect(changed).toBeGreaterThan(0);
+  });
+
   it('allocates up to seven channels per kind and clamps values', () => {
     const ch = createSurfaceChannels();
     expect(ch.detailIndex(undefined)).toBe(0);
@@ -170,11 +201,20 @@ describe('surface channels (T-2527)', () => {
         };
         mat.onBeforeCompile(shader as never, undefined as never);
         expect(shader.vertexShader).toContain('attribute vec4 regionDetail;');
-        expect(shader.vertexShader).toContain('attribute vec2 regionTintDyn;');
+        expect(shader.vertexShader).toContain('attribute vec4 regionTintDyn;');
+        // Per-pixel disc pigment (T-2555), declared on both sides and drawn beneath the per-vertex tint.
+        expect(shader.vertexShader).toContain('attribute vec4 regionDisc;');
+        expect(shader.vertexShader).toContain('attribute vec4 regionDiscColor;');
+        expect(shader.fragmentShader).toContain('varying vec4 vRegionDisc;');
+        const f = shader.fragmentShader;
+        expect(f.indexOf('float discS')).toBeGreaterThan(-1);
+        expect(f.indexOf('float discS')).toBeLessThan(f.indexOf('float regionTintW'));
         expect(shader.fragmentShader).toContain('float skinDetailPattern(int pat, vec2 p)');
         expect(shader.fragmentShader).toContain(`uniform vec4 uTintChannels[${SURFACE_CHANNEL_COUNT}];`);
         expect(shader.fragmentShader).toContain('float regionRelief(vec4 d)');
         expect(shader.fragmentShader).toContain('float relief = regionRelief(vRegionDetail);');
+        expect(f).toMatch(/dFdx\(wh\);\s+float dhy = dFdy\(wh\);\s+if/);
+        expect(f).not.toMatch(/if \(skinBump\)\s*\{[^}]*dFdx/);
         expect(shader.fragmentShader).toContain('if (uReliefSlots > 1.5) relief += regionRelief(vRegionDetail2);');
         expect(shader.vertexShader).toContain('attribute vec4 regionDetail2;');
         expect(shader.uniforms.uDetailScale!.value).toBe(rigStyleInfo(profile).detailScale);

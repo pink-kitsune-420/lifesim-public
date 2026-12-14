@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { EvaluatedUniversalHuman } from './universal-human-data';
+import { refreshHeadNormals, type EvaluatedUniversalHuman } from './universal-human-data';
 
 // The bake orders each loop from upper center (0), past the right corner (12),
 // lower center (19) and left corner (26). Deformation falls off on both sides
@@ -135,6 +135,6 @@ export function createLipPose(ev: EvaluatedUniversalHuman, geometry: THREE.Buffe
 
     contactCenter.z += projection;
     p.needsUpdate = true;
-    geometry.computeVertexNormals();
+    refreshHeadNormals(ev, geometry);
   };
 }

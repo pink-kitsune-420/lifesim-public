@@ -41,6 +41,41 @@ function groupTris(geo: THREE.BufferGeometry, g: number): number[][] {
 }
 
 describe('body ports', () => {
+  it('reserves moving skin around a narrow port without changing its rest dimensions', () => {
+    const spec = examplePortSpec({ skirtRadiusMm: 18, rim: { restWidthMm: 1, restHeightMm: 1, shape: 'ellipse' } });
+    withPortRig(adultPalette(), [spec], (_ctx, rig, [port]) => {
+      expect(port?.status).toBe('ready');
+      const { start, count, radial, skirt } = port!.vertexRange();
+      expect(skirt).toBeGreaterThan(0);
+      expect(port!.getRings()[0]!.base[0]).toBeCloseTo(0.5);
+      port!.setContacts([{ id: 'test', kind: 'finger', depthMm: 25, radiusMm: 10 }]);
+      for (let i = 0; i < 10; i++) rig.update(1 / 60, i / 60);
+      const pos = torsoOf(rig).geometry.getAttribute('position');
+      const frame = port!.frameAt(0);
+      const rim = new THREE.Vector3().fromBufferAttribute(pos, start);
+      const first = new THREE.Vector3().fromBufferAttribute(pos, start + count - skirt * radial);
+      expect(port!.getRings()[0]!.radius[0]).toBeGreaterThan(5);
+      expect(first.sub(rim).dot(frame.right)).toBeGreaterThan(0);
+    });
+  });
+
+  it('restores stationary seam positions and normals after a contact writes to the shared buffer', () => {
+    withPortRig(adultPalette(), [examplePortSpec()], (_c, rig, [h]) => {
+      const geo = torsoOf(rig).geometry;
+      h!.solve(0);
+      const range = h!.vertexRange();
+      for (const attr of ['position', 'normal']) {
+        const values = geo.getAttribute(attr).array;
+        const start = 3 * range.start,
+          end = 3 * (range.start + range.count);
+        const before = values.slice(start, end);
+        values[start] = 5;
+        values[end - 1] = 5;
+        h!.solve(0);
+        expect(values.slice(start, end)).toEqual(before);
+      }
+    });
+  });
   it('welds the rim watertight: only the canal end stays open, and no non-manifold edges', () => {
     const base = baselineBoundary();
     for (const closedEnd of [false, true]) {
@@ -58,6 +93,41 @@ describe('body ports', () => {
           const onDeep = s.boundaryEdges.filter(([a, b]) => deep.has(a) && deep.has(b));
           expect(onDeep).toHaveLength(r.radial);
         }
+      });
+    }
+  });
+
+  it('traverses every wall edge in opposite directions on curved closed ports', () => {
+    for (const level of ['low', 'ultra'] as const) {
+      setAnatomyDetailSetting(level);
+      const spec = examplePortSpec({
+        skirtRadiusMm: 8,
+        rim: { restWidthMm: 3, restHeightMm: 21, shape: 'slit' },
+        canal: {
+          ...examplePortSpec().canal,
+          centerline: (s) => new THREE.Vector3(0, -10 * s - 16 * s * s, -42 * s),
+          restRadiusMm: () => ({ a: 12, b: 2 }),
+          closedEnd: true,
+        },
+      });
+      withPortRig(adultPalette(), [spec], (_c, rig, [h]) => {
+        expect(h?.status).toBe('ready');
+        const geo = torsoOf(rig).geometry;
+        const { start, rings, radial } = h!.vertexRange();
+        const apex = start + rings * radial;
+        const edges = new Map<number, number>();
+        const ids = geo.index!.array;
+        for (let i = 0; i < ids.length; i += 3) {
+          for (let j = 0; j < 3; j++) {
+            const a = ids[i + j]!,
+              b = ids[i + ((j + 1) % 3)]!;
+            if (Math.min(a, b) < start || Math.max(a, b) > apex) continue;
+            const id = Math.min(a, b) * geo.attributes.position!.count + Math.max(a, b);
+            edges.set(id, (edges.get(id) ?? 0) + (a > b ? 1 : -1));
+          }
+        }
+        expect(edges.size).toBe((3 * rings - 1) * radial);
+        expect([...edges.values()].every((n) => n === 0)).toBe(true);
       });
     }
   });

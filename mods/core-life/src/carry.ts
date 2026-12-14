@@ -1,7 +1,7 @@
 // Physical item sizes, garment pockets, carry bags, modular Home Storage (Closet/Pantry/Stash),
 // Vehicle Trunks/Baskets, and carry-load fatigue calculations. Setting-free and 100% event-sourced.
 
-import type { EquipmentDef, Game, GarmentDef, Id, ItemDef, ItemSize } from '@lifesim/engine';
+import type { Content, Character, EquipmentDef, Game, GarmentDef, Id, ItemDef, ItemSize } from '@lifesim/engine';
 import { bodyConditioningPerks } from './body-conditioning';
 import { isPerishableItem } from './food-health';
 
@@ -273,6 +273,19 @@ export function suggestedHomeBucket(item: ItemDef | undefined): HomeContainerKin
   return 'general';
 }
 
+// The same active copy powers storage capacity, room previews and equipment.
+export function carriedBagsOf(content: Content, me: Character) {
+  const equipReg = content.customRegistry<EquipmentDef>('equipment');
+  const ownedBagsRaw = (equipReg?.all() ?? []).filter((e) => e.carry && (me.inventory[e.id] ?? 0) > 0);
+  const preferredBag = typeof me.flags.activeBag === 'string' ? me.flags.activeBag : undefined;
+  const chosenBag =
+    ownedBagsRaw.find((b) => b.id === preferredBag) ??
+    ownedBagsRaw.slice().sort((a, b) => (b.carry?.capacity ?? 0) - (a.carry?.capacity ?? 0))[0] ??
+    null;
+
+  return { ownedBagsRaw, chosenBag };
+}
+
 /** Full real-time carry, pocket, bag, weight, and fatigue breakdown for a character. */
 export function carrySummary(game: Game, who: Id): CarrySummary {
   const me = game.char(who);
@@ -282,7 +295,6 @@ export function carrySummary(game: Game, who: Id): CarrySummary {
   for (const wid of wornIds) wornCounts.set(wid, (wornCounts.get(wid) ?? 0) + 1);
 
   const garmentReg = game.content.customRegistry<GarmentDef>('garments');
-  const equipReg = game.content.customRegistry<EquipmentDef>('equipment');
 
   // 1. Pockets from currently worn garments (default everyday jeans & tee = 2 small pockets)
   const pocketSources: { label: string; count: number; maxSize: 'tiny' | 'small' | 'medium' }[] = [];
@@ -305,13 +317,7 @@ export function carrySummary(game: Game, who: Id): CarrySummary {
     pocketMaxRank >= SIZE_RANK.medium ? 'medium' : pocketMaxRank >= SIZE_RANK.small ? 'small' : 'tiny';
 
   // 2. Carried bags in inventory
-  const ownedBagsRaw = (equipReg?.all() ?? []).filter((e) => e.carry && (me.inventory[e.id] ?? 0) > 0);
-  const preferredBag = typeof me.flags.activeBag === 'string' ? me.flags.activeBag : undefined;
-  const chosenBag =
-    ownedBagsRaw.find((b) => b.id === preferredBag) ??
-    ownedBagsRaw.slice().sort((a, b) => (b.carry?.capacity ?? 0) - (a.carry?.capacity ?? 0))[0] ??
-    null;
-
+  const { ownedBagsRaw, chosenBag } = carriedBagsOf(game.content, me);
   const ownedBags = ownedBagsRaw.map((b) => ({
     id: b.id,
     label: b.label,

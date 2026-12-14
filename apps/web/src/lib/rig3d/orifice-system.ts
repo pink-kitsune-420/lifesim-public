@@ -66,7 +66,8 @@ export function applyContactMotion<T extends Rig3DOrificeContactInput | Rig3DPor
   motion: Rig3DContactMotion | undefined,
   timeSec: number,
 ): T {
-  if (!motion || motion.kind === 'hold') return c;
+  // On first solve or reload a held object has no depth history yet.
+  if (!motion || motion.kind === 'hold' || (motion.kind === 'stroke' && c.grip === 'locked')) return c;
   const hz = clamp(motion.hz ?? 0.5, 0, 20);
   const ph = ((motion.phaseDeg ?? 0) * Math.PI) / 180;
   const w = Math.sin(Math.max(0, timeSec) * hz * Math.PI * 2 + ph);
@@ -147,7 +148,14 @@ export interface Rig3DOrificeMetrics {
   canalLengthMm?: number;
 }
 
+/** Runtime input and feedback. Neither callback becomes part of a saved pose. */
+export interface SurfaceObserver {
+  coating01?: () => number;
+  solved?: (metrics: Readonly<Rig3DOrificeMetrics>) => void;
+}
 export interface Rig3DOrificeController {
+  observeSurface?: (observer: SurfaceObserver) => () => void;
+  binding?: Rig3DPortBinding;
   definition: Rig3DOrificeDefinition;
   getSocketWorld: () => Rig3DOrificeSocket;
   setState: (next: Partial<Rig3DOrificeInput>) => void;
@@ -201,6 +209,8 @@ export interface StandardOrificeControllerConfig {
   initialState?: Partial<Rig3DOrificeInput>;
   parentGroup?: THREE.Object3D;
   mountBone?: THREE.Object3D;
+  /** Transient coating supplied by an attachment. Never serialized into the authored state. */
+  coating01?: () => number;
   withProp?: boolean;
   getSocketLocal: () => Rig3DOrificeSocket;
   onEvaluate?: (evaluated: Rig3DOrificeEvaluatedState, frame: Rig3DModFrameContext) => void;
@@ -502,7 +512,7 @@ export function applyOrificeActionToContacts(
   const stroking = action === 'stroke-slow' || action === 'stroke-fast' || action === 'deep-insert';
   return contacts.map((c) => {
     const out: Rig3DPortContact = { ...c };
-    if (stroking && c.depthMm > 0) out.depthMm = c.depthMm * wave.insertionDepthScale;
+    if (stroking && c.grip !== 'locked' && c.depthMm > 0) out.depthMm = c.depthMm * wave.insertionDepthScale;
     if (c.kind === 'finger') {
       if (action === 'dilate-hold') out.pullMm = (c.pullMm ?? 0) * (1 + 0.5 * intensity) + 2 * intensity;
       else if (action === 'wave-ripple') out.pullMm = Math.max(0, (c.pullMm ?? 0) * (1 + (wave.dilationPct - (input.openPct ?? 0)) / 100));
@@ -529,6 +539,7 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
   const prop = config.withProp !== false ? createParametricOrificeProp(THREE_NS, { allowAdult }) : null;
   if (prop && config.parentGroup) config.parentGroup.add(prop.group);
   const port = config.port ?? null;
+  const observers = new Set<SurfaceObserver>();
   let disposed = false;
 
   const getSocketWorld = (): Rig3DOrificeSocket => {
@@ -550,7 +561,12 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
   };
 
   return {
+    observeSurface(observer) {
+      if (!disposed) observers.add(observer);
+      return () => observers.delete(observer);
+    },
     definition: config.definition,
+    binding: port ?? undefined,
     getSocketWorld,
     setState(next) {
       mergeOrificeInput(state, next);
@@ -560,6 +576,19 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
     update(frame) {
       if (disposed) return;
       const enabled = state.enabled !== false;
+      let coating = enabled ? (config.coating01?.() ?? 0) : 0;
+      if (enabled && observers.size)
+        for (const observer of observers) {
+          try {
+            const layer = observer.coating01?.() ?? 0;
+            if (Number.isFinite(layer)) coating = Math.max(coating, layer);
+          } catch {
+            // A failed provider must not interrupt the other ports.
+            observers.delete(observer);
+          }
+        }
+      const authored = clamp((state.wetness ?? 40) / 100, 0, 1);
+      const wetness01 = authored + (1 - authored) * (Number.isFinite(coating) ? clamp(coating, 0, 1) : 0);
       const socketLocal = config.getSocketLocal();
       const wave = evaluateOrificeActionWave(state, frame?.elapsedSeconds ?? 0);
       const rawProp = enabled ? (state.prop ?? { kind: 'none' }) : { kind: 'none' as const, insertionDepthMm: 0 };
@@ -608,7 +637,7 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
         port.setTone({
           open01: enabled ? wave.dilationPct / 100 : 0,
           clench01: enabled ? wave.clenchPct / 100 : 0,
-          wetness01: clamp((state.wetness ?? 40) / 100, 0, 1),
+          wetness01,
           strokeVelocityMmS: propUpdate.tipDepthMm > 0 ? propUpdate.rimVelocityMmS : undefined,
         });
         const pm = port.solve(frame?.dtSeconds ?? 1 / 60);
@@ -639,13 +668,21 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
       metrics.strokeVelocityMmPerSec = strokeVel;
       metrics.activePropKind = enabled ? (state.prop?.kind ?? 'none') : 'none';
 
+      if (observers.size)
+        for (const observer of observers) {
+          try {
+            observer.solved?.(metrics);
+          } catch {
+            observers.delete(observer);
+          }
+        }
       config.onEvaluate?.(
         {
           enabled,
           diameterMm,
           stretch01,
           clench01: effectiveClenchPct / 100,
-          wetness01: clamp((state.wetness ?? 40) / 100, 0, 1),
+          wetness01,
           rimDragMm,
           depthMm,
           strokeVelocityMmPerSec: strokeVel,
@@ -681,6 +718,7 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
     dispose() {
       if (disposed) return;
       disposed = true;
+      observers.clear();
       prop?.dispose();
       config.onDispose?.();
     },

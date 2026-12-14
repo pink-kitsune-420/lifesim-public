@@ -1,5 +1,12 @@
+import * as timeline from './lib/studio/timeline';
+import { Registry } from './lib/studio/registry';
+import { StudioDocument } from './lib/studio/document';
 import { mount } from 'svelte';
 import {
+  registerHandlingProfile,
+  handlingProfile,
+  registerOuterwearPath,
+  outerwearPathsOf,
   MOD_API_VERSION,
   REPRODUCTIVE_ANATOMY_OPTIONS,
   activeEditionAddon,
@@ -41,6 +48,16 @@ import { FURNITURE_PRESETS, alignRigToFurniture, createSceneTimelinePlayer, solv
 import { observeControls } from './lib/observer.svelte';
 
 const modApi = {
+  studio: Object.freeze({
+    version: 1,
+    Registry,
+    StudioDocument,
+    timeline,
+    registerHandlingProfile,
+    handlingProfile,
+    registerOuterwearPath,
+    outerwearPathsOf,
+  }),
   MOD_API_VERSION,
   isModApiCompatible,
   REPRODUCTIVE_ANATOMY_OPTIONS,

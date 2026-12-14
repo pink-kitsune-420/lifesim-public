@@ -91,6 +91,8 @@ export interface Rig3DSoftBodySpec {
   damping: Rig3DSoftAxisValue;
   /** Hard limit of the offset (mm); a soft clamp starts at 75 % of it. */
   maxOffsetMm: number;
+  /** Optional slope budget for surface displacement across the paint falloff. Dimensionless. */
+  maxPaintStrain?: number;
   /** Swing + twist about a pivot behind the tissue (breasts) instead of translating (belly). */
   rotational?: boolean;
   colliders?: Rig3DSoftBodyCollider[];
@@ -280,6 +282,27 @@ export function ellipsoidPaintWeight(
   return t * t;
 }
 
+const springLeverMm = (spec: Rig3DSoftBodySpec) => (spec.rotational ? Math.max(8, spec.radiusMm.depth * 0.8) : 0);
+
+/**
+ * Budget the displacement due to changing weights across the surface. The
+ * peak slope of (1-r²)² is 8/(3√3) at r = 1/√3. Rotation amplifies tangential
+ * travel at the skin by the ratio of surface and anchor lever lengths.
+ * This local estimate omits other bones, contacts and curvature. Test the
+ * posed triangles as well, especially for overlapping paint footprints.
+ */
+export function softTravelLimitMm(spec: Rig3DSoftBodySpec): number {
+  const requested = Math.max(0.5, spec.maxOffsetMm);
+  const strain = spec.maxPaintStrain;
+  if (strain === undefined || !Number.isFinite(strain) || strain <= 0) return requested;
+  const tangent = Math.min(spec.radiusMm.u, spec.radiusMm.v);
+  const lever = springLeverMm(spec);
+  const gain = lever ? 1 + Math.max(0, spec.surfaceDepthMm ?? 0) / lever : 1;
+  const slope = (8 / (3 * Math.sqrt(3))) * clamp(spec.weight ?? 1, 0, 1);
+  const limit = (strain * tangent) / (slope * gain);
+  return Number.isFinite(limit) ? Math.max(0.5, Math.min(requested, limit)) : requested;
+}
+
 export interface SoftSpringParams {
   massKg: number;
   /** Per-axis stiffness and damping (N/m, N·s/m). */
@@ -467,7 +490,11 @@ export function coreSoftBodyPresets(input: CoreSoftBodyInput): Rig3DSoftBodySpec
 // ---------------------------------------------------------------------------------------------------------------
 // The system a rig owns.
 
+/** Optional bind-space sampling point for a fitted mesh. The value
+ * is consumed immediately and may be a shared scratch vector. */
+type PaintPoint = (vertex: number, x: number, y: number, z: number) => THREE.Vector3;
 export interface SoftTissuePaintTarget {
+  sample?: PaintPoint;
   geometry: THREE.BufferGeometry;
   /** Weights before any soft body was painted (refreshed when the geometry is rebuilt). */
   baseIndex: Uint8Array | Uint16Array;
@@ -509,9 +536,11 @@ export interface SoftTissueSystem {
   get(id: string): Rig3DSoftBodyHandle | undefined;
   list(): Rig3DSoftBodyStatus[];
   /** Paint every registered body into a skinned geometry (and keep it painted on later changes). */
-  addPaintTarget(geometry: THREE.BufferGeometry): void;
+  addPaintTarget(geometry: THREE.BufferGeometry, sample?: PaintPoint): void;
   /** The geometry was rebuilt: capture its fresh weights and paint them again. */
   repaint(geometry: THREE.BufferGeometry): void;
+  /** Position-only refit. Keep the original weights captured before any spring was painted. */
+  refit(geometry: THREE.BufferGeometry): void;
   /** Stop painting a geometry (its current, painted weights stay as they are). */
   removePaintTarget(geometry: THREE.BufferGeometry): void;
   /** A target's weights before any soft body was painted, or null if it is not a target. */
@@ -639,10 +668,25 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
    * the spring's to the bone the spring hangs from, which leaves at most one of the two. The trade is continuous in both
    * weights, so no seam appears where the spring's paint starts. Elsewhere the smallest influence still drops.
    */
-  const foldIntoParent = (idx: number[], wts: number[], springParent: number, paintBones: readonly number[]) => {
+  const foldIntoParent = (idx: number[], wts: number[], springParent: number, paintBones: readonly number[], list: readonly BodyEntry[]) => {
     let distinct = 0;
     for (let k = 0; k < idx.length; k++) if (wts[k]! > 0 && idx.indexOf(idx[k]!) === k) distinct++;
     if (distinct <= 4) return;
+    // Bilateral springs can overlap on a vertex that already needs the
+    // parent and both moving limbs. Preserve those three joint weights.
+    // Cancel the common share onto the springs' shared parent, tapering
+    // through zero instead of dropping a different limb on each side.
+    const pivot = idx.indexOf(springParent);
+    if (pivot >= 0 && pivot < 4) {
+      for (let k = 0; k < 4; k++) {
+        if (!slotSet.has(skeleton.bones[idx[k]!]!) || !list.some((b) => b.slotIndex === idx[k] && b.parentIndex === springParent)) continue;
+        const common = Math.min(wts[k]!, wts[4]!);
+        wts[k]! -= common;
+        wts[4]! -= common;
+        wts[pivot]! += 2 * common;
+        return;
+      }
+    }
     let child = -1;
     let parent = -1;
     for (let k = 0; k < idx.length - 1; k++) {
@@ -681,7 +725,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     axisValue(e.spec.stiffness, e.params.k).multiplyScalar(firm);
     axisValue(e.spec.damping, e.params.c).multiplyScalar(Math.sqrt(firm));
     e.params.massKg = Math.max(1e-3, e.spec.massKg);
-    e.params.maxOffsetM = Math.max(0.5, e.spec.maxOffsetMm) * MM;
+    e.params.maxOffsetM = softTravelLimitMm(e.spec) * MM;
   };
 
   // Spring bone placement in the parent's frame, from the bind pose.
@@ -696,7 +740,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       if (normal.lengthSq() < 1e-8) normal.set(0, 0, 1);
     }
     e.frame = softBodyFrame(spec.anchor, normal);
-    e.leverM = spec.rotational ? Math.max(8, spec.radiusMm.depth * 0.8) * MM : 0;
+    e.leverM = springLeverMm(spec) * MM;
     const pivot = spec.anchor.clone().addScaledVector(e.frame.n, -e.leverM);
     const parentInv = skeleton.boneInverses[e.parentIndex]!;
     e.restLocal = pivot.clone().applyMatrix4(parentInv);
@@ -838,9 +882,10 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
         return ok ? r * r * 1.001 : Infinity;
       });
       for (let i = 0; i < n; i++) {
-        const x = P[i * 3]!;
-        const y = P[i * 3 + 1]!;
-        const z = P[i * 3 + 2]!;
+        const q = t.sample?.(i, P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
+        const x = q?.x ?? P[i * 3]!;
+        const y = q?.y ?? P[i * 3 + 1]!;
+        const z = q?.z ?? P[i * 3 + 2]!;
         for (let ei = 0; ei < list.length; ei++) {
           const e = list[ei]!;
           const ax = x - e.frame.anchor.x;
@@ -859,7 +904,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
           }
           idx[4] = e.slotIndex;
           wts[4] = w;
-          foldIntoParent(idx, wts, e.parentIndex, e.paintBoneIdx);
+          foldIntoParent(idx, wts, e.parentIndex, e.paintBoneIdx, list);
           const norm = normalizeSkinInfluences(idx, wts);
           for (let k = 0; k < 4; k++) {
             I[i * 4 + k] = norm.indices[k]!;
@@ -1110,10 +1155,11 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     },
     get: (id) => bodies.get(id)?.handle,
     list: () => [...bodies.values()].map(status),
-    addPaintTarget(geometry) {
+    addPaintTarget(geometry, sample) {
       if (targets.some((t) => t.geometry === geometry)) return;
       const t = captureTarget(geometry);
       if (!t) return;
+      t.sample = sample;
       targets.push(t);
       paintTarget(t);
     },
@@ -1121,9 +1167,15 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       const i = targets.findIndex((t) => t.geometry === geometry);
       const t = captureTarget(geometry);
       if (!t) return;
-      if (i >= 0) targets[i] = t;
-      else targets.push(t);
+      if (i >= 0) {
+        t.sample = targets[i]!.sample;
+        targets[i] = t;
+      } else targets.push(t);
       paintTarget(t);
+    },
+    refit(geometry) {
+      const target = targets.find((t) => t.geometry === geometry);
+      if (target && bodies.size) paintTarget(target);
     },
     removePaintTarget(geometry) {
       const i = targets.findIndex((t) => t.geometry === geometry);

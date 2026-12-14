@@ -35,6 +35,7 @@ export * from './surface-channels';
 export * from './body-animation';
 export * from './animation-catalog';
 export * from './scene-interaction';
+export { measureBodyClearance, type BodyClearance } from './body-clearance';
 export * from './procedural-anime-rig';
 export * from './vrm-loader';
 export * from './multipass-ai-renderer';

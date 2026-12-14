@@ -8,7 +8,7 @@
  * - normalMismatch: vertices whose normal disagrees with an adjacent face (dot below 0.3), shading that faces away.
  * - creases: edges (welded across UV seams) whose two faces meet at more than `creaseDeg`; maxDihedralDeg is the worst.
  */
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 export interface MeshQualityReport {
   triangles: number;
@@ -25,6 +25,7 @@ export interface MeshQualityReport {
   /** Whole-skin reports from a rig also carry one report per surface region, by region id. */
   regions?: Record<string, MeshQualityReport>;
   /** A region with `auditBulge` set: whether its centre disc rises above, follows or caves below the skin round it. */
+  bulgeOptions?: SurfaceBulgeOptions;
   bulge?: SurfaceBulgeReport | null;
 }
 
@@ -40,6 +41,9 @@ export interface MeshQualityOptions {
   covered?: Array<{ point: { x: number; y: number; z: number }; radiusMm: number }>;
   /** Positions the `covered` test uses, when the spheres live in another space (e.g. the rest shape); default the mesh's. */
   coverPositions?: ArrayLike<number>;
+  /** Inspect each included face in index order. Alignment is the cosine
+   * between the face and its mean vertex normal, or null when undefined. */
+  visitFace?: (triangle: number, quality: number, alignment: number | null, areaMm2: number) => void;
 }
 
 export const MESH_QUALITY_DEFAULTS = Object.freeze({ sliverQuality: 0.06, shortEdgeMm: 0.4, creaseDeg: 40 });
@@ -74,19 +78,31 @@ export function inspectMeshQuality(geometry: THREE.BufferGeometry, options: Mesh
 
   // Weld ids, so seams do not count as open edges.
   const welds = new Map<string, number>();
+  // A vertex occurs in several faces. Quantise its position once per scan.
+  const vertexWeld = new Int32Array(posAttr.count).fill(-1);
   const weldOf = (i: number) => {
+    if (vertexWeld[i]! >= 0) return vertexWeld[i]!;
     const k = weldKey(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!);
     let w = welds.get(k);
     if (w === undefined) {
       w = welds.size;
       welds.set(k, w);
     }
+    vertexWeld[i] = w;
     return w;
   };
   const faceN: number[] = [];
-  const edges = new Map<string, number[]>();
+  const edges = new Map<number, number[]>();
   const mismatched = new Set<number>();
-  const seenEdge = new Set<string>();
+  const edge = (a: number, b: number, tri: number, length: number) => {
+    const key = Math.min(a, b) * posAttr.count + Math.max(a, b);
+    const list = edges.get(key);
+    if (list) list.push(tri);
+    else {
+      edges.set(key, [tri]);
+      if (length < shortM) report.shortEdges++;
+    }
+  };
   for (let t = first; t < last; t++) {
     const a = index[t * 3]!, b = index[t * 3 + 1]!, c = index[t * 3 + 2]!; // prettier-ignore
     if (only && !(only.has(a) && only.has(b) && only.has(c))) continue;
@@ -123,6 +139,7 @@ export function inspectMeshQuality(geometry: THREE.BufferGeometry, options: Mesh
     faceN[tri * 3] = nx;
     faceN[tri * 3 + 1] = ny;
     faceN[tri * 3 + 2] = nz;
+    let alignment: null | number = null;
     if (N && area2 > 0) {
       let mx = 0;
       let my = 0;
@@ -134,23 +151,18 @@ export function inspectMeshQuality(geometry: THREE.BufferGeometry, options: Mesh
         my += N[v * 3 + 1]!;
         mz += N[v * 3 + 2]!;
       }
-      if (mx * nx + my * ny + mz * nz < 0) report.folded++;
-    }
-    const wa = weldOf(a), wb = weldOf(b), wc = weldOf(c); // prettier-ignore
-    for (const [p, r, len] of [
-      [wa, wb, lab],
-      [wb, wc, lbc],
-      [wc, wa, lac],
-    ] as const) {
-      const key = p < r ? `${p},${r}` : `${r},${p}`;
-      let list = edges.get(key);
-      if (!list) edges.set(key, (list = []));
-      list.push(tri);
-      if (!seenEdge.has(key)) {
-        seenEdge.add(key);
-        if (len < shortM) report.shortEdges++;
+      const dot = mx * nx + my * ny + mz * nz;
+      if (dot < 0) report.folded++;
+      if (options.visitFace) {
+        const length = Math.hypot(mx, my, mz);
+        if (length > 0) alignment = dot / length;
       }
     }
+    options.visitFace?.(t, q, alignment, area2 * 500000);
+    const wa = weldOf(a), wb = weldOf(b), wc = weldOf(c); // prettier-ignore
+    edge(wa, wb, tri, lab);
+    edge(wb, wc, tri, lbc);
+    edge(wc, wa, tri, lac);
   }
   report.normalMismatch = mismatched.size;
   for (const list of edges.values()) {
@@ -195,6 +207,13 @@ export interface SurfaceBulgeOptions {
   ringInnerMm?: number;
   /** Disc centre left out (mm); default 0. */
   excludeMm?: number;
+  /**
+   * Fewest disc samples for a report (default 6). A coarse mesh puts only a few vertices in a small disc and the fit
+   * through them is noise (−7 to +26 mm on smooth areolas at Low): with fewer the result is null (T-2552).
+   */
+  minDiskSamples?: number;
+  /** Fewest ring samples for a report (default 12). */
+  minRingSamples?: number;
   /** Also return the mean height in rings of this width (mm), from the centre out to outerMm. */
   profileStepMm?: number;
   /** How far the profile reaches (mm); default outerMm. */
@@ -220,6 +239,9 @@ export function inspectSurfaceBulge(
   const outer = options.outerMm ?? 1.8 * inner;
   const ringIn = options.ringInnerMm ?? 1.25 * inner;
   const excl = options.excludeMm ?? 0;
+  // A display-only profile may extend beyond the fit. It must never admit
+  // deeper samples into the measurement or change a check result.
+  const fitDepth = 0.6 * outer + 4;
   const depthMax = 0.6 * Math.max(outer, options.profileToMm ?? 0) + 4;
   const ring = { u: [] as number[], v: [] as number[], w: [] as number[] };
   const disk = { u: [] as number[], v: [] as number[], w: [] as number[] };
@@ -245,10 +267,10 @@ export function inspectSurfaceBulge(
       const b = Math.floor(r / step);
       if (b < bins.length) ((bins[b]![0]! += w), (bins[b]![1]! += 1));
     }
-    const into = r > outer ? null : r >= ringIn ? ring : r <= inner && r > excl ? disk : null;
+    const into = r > outer || Math.abs(w) > fitDepth ? null : r >= ringIn ? ring : r <= inner && r > excl ? disk : null;
     if (into) (into.u.push(u), into.v.push(v), into.w.push(w));
   }
-  if (ring.u.length < 12 || disk.u.length < 6) return null;
+  if (ring.u.length < Math.max(12, options.minRingSamples ?? 0) || disk.u.length < Math.max(6, options.minDiskSamples ?? 0)) return null;
   // The ring is fitted with a quadratic plus an isotropic r⁴ term, the next term of a rounded mound's profile: a
   // quadratic alone carried from the ring underestimated a breast's summit by several mm. The disc's own curvature
   // comes from a plain quadratic.
@@ -338,4 +360,124 @@ export function bulgeVerdict(b: SurfaceBulgeReport): { low: boolean; flat: boole
     flat: ratio !== null && ratio < SURFACE_BULGE_LIMITS.minDomeRatio,
     domePct: ratio === null ? null : Math.round(ratio * 100),
   };
+}
+
+/** Strict interior crossings for posed triangles in the same frame.
+ * Each probe owns its own temporary vectors. Broad phase is caller supplied. */
+export function createTriangleCrossingTest() {
+  type Face = Pick<THREE.Triangle, 'a' | 'b' | 'c'>;
+  const delta = new THREE.Vector3(),
+    hit = new THREE.Vector3(),
+    ray = new THREE.Ray(),
+    bary = new THREE.Vector3();
+  function passes(p: THREE.Vector3, q: THREE.Vector3, f: Face) {
+    delta.subVectors(q, p);
+    const length = delta.length();
+    if (length < 1e-8) return false;
+    ray.set(p, delta.normalize());
+    if (!ray.intersectTriangle(f.a, f.b, f.c, false, hit) || hit.distanceTo(p) >= length - 1e-7 || hit.distanceTo(p) < 1e-7) return false;
+    return !!THREE.Triangle.getBarycoord(hit, f.a, f.b, f.c, bary) && Math.min(bary.x, bary.y, bary.z) > 1e-5;
+  }
+  const cuts = (g: Face, h: Face) => passes(g.a, g.b, h) || passes(g.b, g.c, h) || passes(g.c, g.a, h);
+  return (f: Face, g: Face) => cuts(f, g) || cuts(g, f);
+}
+
+/** Offline / manual diagnostic. Sweep posed triangle bounds vertically then
+ * check strict edge-through-face intersections. Exclude shared endpoints,
+ * coplanar contacts and tangencies. Faces can be deliberately layered. */
+export function inspectCrossings(mesh: THREE.Mesh, maxExamples = 8) {
+  const geometry = mesh.geometry,
+    index = geometry.index;
+  const vertices = Array.from({ length: geometry.getAttribute('position').count }, (_, k) => mesh.getVertexPosition(k, new THREE.Vector3()));
+  const faces = [];
+  let lo = Infinity,
+    hi = -Infinity,
+    total = 0;
+  for (let i = 0; i < (index?.count ?? vertices.length); i += 3) {
+    const a = vertices[index ? index.getX(i) : i]!,
+      b = vertices[index ? index.getX(i + 1) : i + 1]!,
+      c = vertices[index ? index.getX(i + 2) : i + 2]!;
+    const minX = Math.min(a.x, b.x, c.x),
+      maxX = Math.max(a.x, b.x, c.x);
+    lo = Math.min(lo, minX);
+    hi = Math.max(hi, maxX);
+    total += maxX - minX;
+    faces.push({
+      id: i / 3,
+      a,
+      b,
+      c,
+      minY: Math.min(a.y, b.y, c.y),
+      maxY: Math.max(a.y, b.y, c.y),
+      minX,
+      maxX,
+      first: 0,
+      last: 0,
+      minZ: Math.min(a.z, b.z, c.z),
+      maxZ: Math.max(a.z, b.z, c.z),
+    });
+  }
+  faces.sort((a, b) => a.minY - b.minY);
+  const crosses = createTriangleCrossingTest();
+  const pairs: number[][] = [];
+  let count = 0;
+  // Keep the stable vertical sweep within narrow columns. Limit
+  // replication on wide triangles using the mean projected width.
+  const span = hi - lo;
+  const columns =
+    span > 0 && Number.isFinite(span) ? Math.max(1, Math.min(96, Math.floor(faces.length / 120), Math.ceil((2 * span * faces.length) / total))) : 1;
+  // For small pieces, narrow strips or unusually wide faces, a single
+  // sweep costs less than constructing and scanning duplicate lists.
+  if (columns < 8) {
+    for (let i = 0; i < faces.length; i++) {
+      const f = faces[i]!;
+      for (let j = i + 1; j < faces.length; j++) {
+        const g = faces[j]!;
+        if (g.minY > f.maxY) break;
+        if (g.minX > f.maxX || f.minX > g.maxX || g.minZ > f.maxZ || f.minZ > g.maxZ) continue;
+        if (crosses(f, g)) {
+          count++;
+          if (pairs.length < maxExamples) pairs.push([f.id, g.id]);
+        }
+      }
+    }
+    return { count, pairs };
+  }
+  const bins: number[][] = Array.from({ length: columns }, () => []);
+  const cursor = new Uint32Array(columns);
+  const cell = (x: number) => (columns === 1 ? 0 : Math.min(columns - 1, Math.floor(((x - lo) / span) * columns)));
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i]!;
+    f.first = cell(f.minX);
+    f.last = cell(f.maxX);
+    for (let k = f.first; k <= f.last; k++) bins[k]!.push(i);
+  }
+  const hits: number[] = [];
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i]!;
+    for (let k = f.first; k <= f.last; k++) {
+      const list = bins[k]!;
+      const start = cursor[k]! + 1;
+      cursor[k] = start;
+      for (let p = start; p < list.length; p++) {
+        const j = list[p]!,
+          g = faces[j]!;
+        if (g.minY > f.maxY) break;
+        // Test only the first column common to both bounds.
+        if (k > f.first && k > g.first) continue;
+        if (g.minX > f.maxX || f.minX > g.maxX || g.minZ > f.maxZ || f.minZ > g.maxZ) continue;
+        if (crosses(f, g)) {
+          count++;
+          if (pairs.length < maxExamples) hits.push(j);
+        }
+      }
+    }
+    if (hits.length) {
+      // Preserve the original order even when examples are capped.
+      if (hits.length > 1) hits.sort((a, b) => a - b);
+      for (const j of hits) if (pairs.length < maxExamples) pairs.push([f.id, faces[j]!.id]);
+      hits.length = 0;
+    }
+  }
+  return { count, pairs };
 }

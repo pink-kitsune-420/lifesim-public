@@ -1,3 +1,5 @@
+import { repairFoldedFaces } from './fold-repair';
+import { updateDynamicNormals } from './dynamic-normals';
 // Skin-welded appendages (T-2525): skinned meshes that grow out of torso_skin without a visible seam.
 //
 // An attachment hands over a geometry in torso bind (model) space plus its root row(s). Base then:
@@ -48,6 +50,22 @@ export interface Rig3DSkinAppendageSpec {
   snap?: boolean;
   /** Give the root rows the skin's normal (default true). Turn off for closed shapes whose root is not a flat ring. */
   skinNormals?: boolean;
+  /** Optional per-vertex index into rootRows[0]. Follow that weld under pressure instead of the root centroid. */
+  contactRoots?: ArrayLike<number>;
+  /** Weld group per vertex for local face repair. All groups touching a seam root stay pinned. */
+  repairWelds?: Uint32Array;
+  /** Lower bound for triangle quality during welded repairs. Optional, clamped to [0,0.15]. */
+  minimumFaceQuality?: number;
+  /** Use square-root area weights to limit large-face dominance on tapered grids. */
+  normalWeighting?: 'area' | 'sqrt-area';
+  /** Optional sliding seam. Map each root index to an edge on the final torso and a fraction along it.
+   * Give every free vertex a contactRoots index. A row shares the edge's live skinning and displacement.
+   */
+  liveEdge?: (root: number) => { a: number; b: number; t: number } | null;
+  /** Width of a soft transition into a solid contact, in millimetres. Zero uses a hard clamp. */
+  compressionMm?: number;
+  /** Reconcile split shading vertices after host normal generation. Only change the normal buffer. */
+  finalizeNormals?: (geometry: THREE.BufferGeometry) => void;
   /**
    * Smooth the region's skin under the root (T-2546): a small pit or knob there can only show as a fold or an ink
    * fleck at the seam. Default false; leave it off where the skin under the root is shaped on purpose.
@@ -163,6 +181,8 @@ interface Entry {
   snapped?: Float32Array;
   snappedN?: Float32Array;
   contactMoved?: boolean;
+  repairedVersion?: number;
+  lastSkinVersion?: number;
   /** The welded root as a disc on the static skin (centre, radius in mm), for skin contacts. */
   disc?: { point: THREE.Vector3; radiusMm: number };
 }
@@ -403,7 +423,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       }
     }
     pos.needsUpdate = true;
-    g.computeVertexNormals();
+    updateDynamicNormals(g, e.spec.normalWeighting);
     const nrm = g.getAttribute('normal') as THREE.BufferAttribute;
     const rowNormal = (k: number) => {
       interp(N, 3, e.weld, k, tmp);
@@ -425,8 +445,10 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         nrm.setXYZ(v, _p.x, _p.y, _p.z);
       }
     }
+    e.spec.finalizeNormals?.(g);
     nrm.needsUpdate = true;
-    e.snapped = new Float32Array(pos.array as Float32Array);
+    if (e.snapped?.length !== pos.array.length) e.snapped = new Float32Array(pos.array.length);
+    e.snapped.set(pos.array);
     if (e.row0.length) {
       const c = new THREE.Vector3();
       for (const v of e.row0) c.add(_p.fromBufferAttribute(pos, v));
@@ -435,7 +457,8 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       for (const v of e.row0) r = Math.max(r, c.distanceTo(_p.fromBufferAttribute(pos, v)));
       e.disc = { point: c, radiusMm: r / MM };
     } else e.disc = undefined;
-    e.snappedN = new Float32Array(nrm.array as Float32Array);
+    if (e.snappedN?.length !== nrm.array.length) e.snappedN = new Float32Array(nrm.array.length);
+    e.snappedN.set(nrm.array);
     e.contactMoved = false;
 
     // Texture: exact torso UV on the weld; elsewhere the torso texture around the root at its own density.
@@ -509,6 +532,77 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
   const fQ = new THREE.Quaternion();
   const fG = new THREE.Vector3();
   const fRootD: THREE.Vector3[] = [];
+  // A moving seam cannot inherit the weights of the nearest triangle at mount time.
+  // Sample the post-contact torso instead. Never add the static weld displacement twice.
+  const followLiveEdges = (e: Entry) => {
+    const { liveEdge, contactRoots } = e.spec;
+    if (!liveEdge || !contactRoots || !e.snapped) return null;
+    const g = e.mesh.geometry;
+    const si = g.getAttribute('skinIndex') as THREE.BufferAttribute;
+    const sw = g.getAttribute('skinWeight') as THREE.BufferAttribute;
+    const ti = torsoGeo.getAttribute('skinIndex');
+    const tw = torsoGeo.getAttribute('skinWeight');
+    const mix = new Map<number, number>();
+    const indices: number[] = [];
+    const weights: number[] = [];
+    const add = (v: number, amount: number) => {
+      for (let j = 0; j < 4; j++) {
+        const bone = ti.getComponent(v, j);
+        mix.set(bone, (mix.get(bone) ?? 0) + tw.getComponent(v, j) * amount);
+      }
+    };
+    const edges = Array.from(e.row0, (_, k) => liveEdge(k));
+    if (
+      !edges.length ||
+      edges.some(
+        (x) =>
+          !x ||
+          !Number.isInteger(x.a) ||
+          !Number.isInteger(x.b) ||
+          x.a < 0 ||
+          x.b < 0 ||
+          x.a >= ti.count ||
+          x.b >= ti.count ||
+          !(x.t >= 0 && x.t <= 1),
+      )
+    )
+      return null;
+    let moved = false;
+    let changed = false;
+    for (let k = 0; k < edges.length; k++) {
+      const { a, b, t } = edges[k]!;
+      const v = e.row0[k]!;
+      // Include the current morph, but leave bone transforms to the shared GPU skinning path.
+      THREE.Mesh.prototype.getVertexPosition.call(opts.torsoMesh, a, _p);
+      THREE.Mesh.prototype.getVertexPosition.call(opts.torsoMesh, b, _q);
+      const delta = (fRootD[k] ??= new THREE.Vector3());
+      delta
+        .copy(_p)
+        .lerp(_q, t)
+        .sub(_q.fromArray(e.snapped, v * 3));
+      if (delta.lengthSq() > 1e-16) moved = true;
+      mix.clear();
+      add(a, 1 - t);
+      add(b, t);
+      topFour(mix, indices, weights);
+      for (let j = 0; j < 4 && !changed; j++) {
+        changed = si.getComponent(v, j) !== indices[j] || sw.getComponent(v, j) !== Math.fround(weights[j]!);
+      }
+      si.setXYZW(v, indices[0]!, indices[1]!, indices[2]!, indices[3]!);
+      sw.setXYZW(v, weights[0]!, weights[1]!, weights[2]!, weights[3]!);
+    }
+    // A rebind repaints the entire grid, even when all root weights happen to agree.
+    if (!changed && e.lastSkinVersion === sw.version) return moved;
+    for (let i = 0; i < si.count; i++) {
+      const v = e.row0[contactRoots[i] ?? -1];
+      if (v === undefined || v === i) continue;
+      si.copyAt(i, si, v);
+      sw.copyAt(i, sw, v);
+    }
+    si.needsUpdate = sw.needsUpdate = true;
+    e.lastSkinVersion = sw.version;
+    return moved;
+  };
   const followContactsOf = (e: Entry, contacts: AppendageContactSource | null) => {
     if (e.status !== 'ready' || !e.snapped || !e.snappedN || !weldValid(e)) return;
     const g = e.mesh.geometry;
@@ -517,7 +611,13 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     if (pos.array.length !== e.snapped.length || nrm.array.length !== e.snappedN.length) return;
     const n0 = e.row0.length;
     let any = false;
-    if (contacts && n0) {
+    const live = e.spec.liveEdge ? followLiveEdges(e) : null;
+    if (live !== null) {
+      fN0.set(0, 0, 0);
+      fN1.set(0, 0, 0);
+      fD.set(0, 0, 0);
+      any = live || !!contacts?.solids().length;
+    } else if (contacts && n0) {
       // The skin's displacement at each welded root vertex, and the tilt of the welded triangles.
       const S = opts.staticPositions();
       const a = new THREE.Vector3();
@@ -585,26 +685,41 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         worst = Math.min(worst, placedSignedDistanceMm(s.placed, _p.fromArray(e.snapped!, e.row0[k]! * 3).add(fRootD[k]!)));
       return worst;
     });
+    const roots = e.spec.contactRoots;
+    const softness = Math.min(5, Math.max(0, e.spec.compressionMm ?? 0));
     let clamped = false;
     for (let i = 0; i < pos.count; i++) {
       if (isRoot[i]) continue;
-      _p.fromArray(e.snapped, i * 3)
-        .sub(fC)
-        .applyQuaternion(fQ)
-        .add(fC)
-        .add(fD);
+      _p.fromArray(e.snapped, i * 3);
+      const k = roots?.[i] ?? -1;
+      // Cap transition width at 40% of the distance from the welded centre.
+      const transition = softness ? Math.min(softness, (_p.distanceTo(fC) / MM) * 0.4) : 0;
+      if (Number.isInteger(k) && k >= 0 && k < n0) {
+        _q.fromArray(e.snapped, e.row0[k]! * 3);
+        _p.sub(_q).applyQuaternion(fQ).add(_q).add(fRootD[k]!);
+        clamped = true;
+      } else _p.sub(fC).applyQuaternion(fQ).add(fC).add(fD);
       // Nothing of the appendage goes deeper into a solid than the skin it stands on: push it out along the normal.
       for (let si = 0; si < solids.length; si++) {
         const sd = placedSignedDistanceMm(solids[si]!.placed, _p, fG);
-        if (sd < floorMm[si]!) {
-          _p.addScaledVector(fG, (floorMm[si]! - sd) * MM);
+        const gap = sd - floorMm[si]!;
+        if (gap < transition * 3) {
+          // Smooth maximum of the signed distance and the weld floor.
+          // Keep a positive slope inside the solid, preserving layer order.
+          const hard = Math.max(0, -gap);
+          const extra = transition ? (Math.hypot(gap, transition) - Math.abs(gap)) * 0.5 * (1 - smoothstep(transition, transition * 3, gap)) : 0;
+          _p.addScaledVector(fG, (hard + extra) * MM * solids[si]!.envelope);
           clamped = true;
         }
       }
-      _p.toArray(P, i * 3);
-      _q.fromArray(e.snappedN, i * 3)
-        .applyQuaternion(fQ)
-        .toArray(N, i * 3);
+      const offset = i * 3;
+      P[offset] = _p.x;
+      P[offset + 1] = _p.y;
+      P[offset + 2] = _p.z;
+      _q.fromArray(e.snappedN, offset).applyQuaternion(fQ);
+      N[offset] = _q.x;
+      N[offset + 1] = _q.y;
+      N[offset + 2] = _q.z;
     }
     for (let k = 0; k < n0; k++) {
       const v = e.row0[k]!;
@@ -619,8 +734,9 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       // A tip flattened against a solid needs its own normals; the root keeps the skin's.
       const keep = new Float32Array(n0 * 3);
       for (let k = 0; k < n0; k++) keep.set(N.subarray(e.row0[k]! * 3, e.row0[k]! * 3 + 3), k * 3);
-      g.computeVertexNormals();
+      updateDynamicNormals(g, e.spec.normalWeighting);
       for (let k = 0; k < n0; k++) N.set(keep.subarray(k * 3, k * 3 + 3), e.row0[k]! * 3);
+      e.spec.finalizeNormals?.(g);
     }
     pos.needsUpdate = true;
     nrm.needsUpdate = true;
@@ -750,7 +866,9 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     }
     g.setAttribute('aOutlineMask', new THREE.BufferAttribute(outlineMask(e, pos), 1));
     snapAndMap(e);
-    transferMorphs(e);
+    e.repairedVersion = undefined;
+    e.lastSkinVersion = undefined;
+    if (!e.spec.liveEdge) transferMorphs(e);
 
     // Weights: the skin's pre-spring weights at the weld, blending into the drive bone with distance from the root.
     const base = opts.softTissue?.baseSkinOf(torsoGeo) ?? {
@@ -798,7 +916,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       g.setAttribute('regionTint', new THREE.BufferAttribute(tint, 4));
     }
     // Spring bones paint the appendage from the same field as the skin, so the weld jiggles with it.
-    opts.softTissue?.repaint(g);
+    if (!e.spec.liveEdge) opts.softTissue?.repaint(g);
     g.computeBoundingSphere();
   };
 
@@ -874,7 +992,9 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         },
         update: () => {
           if (e.status === 'disposed') return;
-          e.source = new Float32Array((e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array);
+          const source = e.mesh.geometry.getAttribute('position').array;
+          if (e.source.length !== source.length) e.source = new Float32Array(source.length);
+          e.source.set(source);
           if (e.status === 'ready') snapAndMap(e);
         },
         rebind: () => {
@@ -923,7 +1043,35 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       return out;
     },
     followContacts(contacts) {
-      for (const e of entries.values()) followContactsOf(e, contacts);
+      for (const e of entries.values()) {
+        followContactsOf(e, contacts);
+        const weld = e.spec.repairWelds;
+        if (!weld || e.status !== 'ready') continue;
+        const g = e.mesh.geometry;
+        const p = g.getAttribute('position') as THREE.BufferAttribute;
+        const n = g.getAttribute('normal');
+        if (e.repairedVersion === p.version) continue;
+        if (!g.index || p.count !== weld.length) continue;
+        const pinned = new Uint8Array(p.count);
+        for (const v of e.row0) pinned[weld[v]!] = 1;
+        repairFoldedFaces(
+          p.array as Float32Array,
+          g.index.array,
+          n.array as Float32Array,
+          () => {
+            updateDynamicNormals(g, e.spec.normalWeighting);
+            e.spec.finalizeNormals?.(g);
+            p.needsUpdate = n.needsUpdate = true;
+          },
+          weld,
+          (i, d) => {
+            if (pinned[weld[i]!]) d.set(0, 0, 0);
+          },
+          undefined,
+          e.spec.minimumFaceQuality,
+        );
+        e.repairedVersion = p.version;
+      }
     },
     list: () => [...entries.values()].map((e) => e.handle),
     cost() {

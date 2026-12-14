@@ -48,6 +48,10 @@ export interface IdentityAnatomyProfile {
 }
 
 export interface AnatomyModField {
+  /** Explicit opt-in to local appearance timelines. Free text is never shared. */
+  progression?: boolean;
+  /** Optional normalized 3D body control. Missing values leave the original morph untouched. */
+  bodyMorph?: 'frame' | 'shoulders' | 'waist' | 'hips' | 'muscle' | 'build';
   key: string;
   label: string;
   kind: 'select' | 'chips' | 'toggle' | 'text' | 'slider';
@@ -58,7 +62,29 @@ export interface AnatomyModField {
   min?: number;
   max?: number;
   step?: number;
-  unit?: 'cm' | 'pct';
+  unit?: 'cm' | 'pct' | 'deg' | 'mm';
+  /** Editor-only metadata. Shared exports require explicit permission. */
+  studio?: {
+    /** Trusted host UI. Return a cleanup function. A normal field remains the fallback. */
+    render?: (
+      host: unknown,
+      control: { id: string; label: string; value: string | number | boolean; set: (value: string | number | boolean) => void },
+    ) => void | (() => void);
+    version?: number;
+    dependencies?: string[];
+    available?: (read: (id: string) => string | number | boolean | undefined) => string | undefined;
+    migrate?: (value: string | number | boolean, from: number) => string | number | boolean;
+    region?: string;
+    camera?: string;
+    level?: 'basic' | 'advanced' | 'developer';
+    keywords?: string[];
+    affects?: ('ui' | 'material' | 'transform' | 'morph' | 'skeleton' | 'regional' | 'physics' | 'attachment' | 'structural')[];
+    /** Public two-state outer layer. Requires worn and removed option IDs. */
+    garment?: 'fabric' | 'rigid';
+    wearable?: import('./wardrobe').WearableSpec;
+    share?: boolean;
+    validate?: (value: string | number | boolean) => string | undefined;
+  };
   defaultValue?: string | boolean | number;
   hint?: string;
 }
@@ -69,6 +95,26 @@ export interface AnatomyModExtension {
   description?: string;
   adultOnly?: boolean;
   fields: AnatomyModField[];
+  studioPresets?: { label: string; values: Record<string, string | number | boolean> }[];
+  /** Optional body presets. Only declared fields of this extension can be written. */
+  shapeSteps?: {
+    key: string;
+    fields: string[];
+    choices: { id: string; label: string; description: string; contour: number; values: Record<string, string | number> }[];
+  };
+  /** Freeze inferred selections before a shape edit. Never receives the game or identity record. */
+  preserveShapeDefaults?: (
+    values: Readonly<Record<string, string | number | boolean>>,
+    current: { chestStyle?: string; pronouns?: string },
+  ) => Record<string, string | number | boolean>;
+}
+
+const anatomyListeners = new Set<() => void>();
+export function onAnatomyChange(fn: () => void) {
+  anatomyListeners.add(fn);
+  return () => {
+    anatomyListeners.delete(fn);
+  };
 }
 
 const ANATOMY_EXTENSIONS = new Map<string, AnatomyModExtension>();
@@ -155,10 +201,13 @@ export function resolveDialogueContext(game: Game, speakerId: Id, listenerId: Id
 export function registerAnatomyExtension(ext: AnatomyModExtension): void {
   if (!ext?.id) return;
   ANATOMY_EXTENSIONS.set(ext.id, ext);
+  for (const fn of anatomyListeners) fn();
 }
 
 export function unregisterAnatomyExtension(id: string): boolean {
-  return ANATOMY_EXTENSIONS.delete(id);
+  const removed = ANATOMY_EXTENSIONS.delete(id);
+  if (removed) for (const fn of anatomyListeners) fn();
+  return removed;
 }
 
 export function anatomyExtensionsOf(opts?: { includeAdult?: boolean }): AnatomyModExtension[] {

@@ -17,6 +17,7 @@
     anatomyExtensionsOf,
     isAdultHooksAllowed,
     onEditionChange,
+    onAnatomyChange,
     administerVaccine,
     applyFirstAid,
     attendTherapySession,
@@ -107,6 +108,7 @@
   let condSearch = $state('');
   let note = $state('');
   let addonTick = $state(0);
+  onDestroy(onAnatomyChange(() => addonTick++));
   const offEdition = onEditionChange(() => addonTick++);
   onDestroy(() => offEdition());
   const activeAddon = $derived.by(() => {

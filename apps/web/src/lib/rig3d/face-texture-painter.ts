@@ -260,11 +260,11 @@ export function paintUniversalHumanSkinCanvas(
 
   // Head peripheral warmth
   const headSideGrad = ctx.createLinearGradient(0, 0, W, 0);
-  headSideGrad.addColorStop(0, ramps.skin.subsurface);
+  headSideGrad.addColorStop(0.04, ramps.skin.subsurface);
   headSideGrad.addColorStop(0.24, ramps.skin.base);
   headSideGrad.addColorStop(0.5, ramps.skin.highlight);
   headSideGrad.addColorStop(0.76, ramps.skin.base);
-  headSideGrad.addColorStop(1, ramps.skin.subsurface);
+  headSideGrad.addColorStop(0.96, ramps.skin.subsurface);
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, W, H * 0.455);
@@ -297,6 +297,19 @@ export function paintUniversalHumanSkinCanvas(
     }
   }
   ctx.restore();
+
+  // Two throat islands meet at u=1 and u=0.17–0.31. A horizontal
+  // gradient alone paints a wedge of temple colour into the throat.
+  // Return to the same skin tone at both poles before the islands split.
+  const rgb = hexToRgb(ramps.skin.base);
+  const glaze = (a: number) => `rgba(${rgb.r},${rgb.g},${rgb.b},${a})`;
+  const poles = ctx.createLinearGradient(0, 0, 0, H);
+  poles.addColorStop(0.025, glaze(1));
+  poles.addColorStop(0.062, glaze(0));
+  poles.addColorStop(0.317, glaze(0));
+  poles.addColorStop(0.398, glaze(1));
+  ctx.fillStyle = poles;
+  ctx.fillRect(0, 0, W, Math.ceil(H * 0.46));
 
   // 2. Body zone anatomical tonal gradients
   const frontCx = W * 0.25;

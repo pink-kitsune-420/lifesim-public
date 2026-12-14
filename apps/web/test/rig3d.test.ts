@@ -472,6 +472,18 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       const n = new THREE.Vector3();
       const tc = new THREE.Vector3();
 
+      for (const name of ['gums_upper', 'gums_lower']) {
+        const geometry = (rig.root.getObjectByName(name) as THREE.Mesh).geometry;
+        const index = geometry.getIndex()!;
+        const vertices = geometry.getAttribute('position').count;
+        expect(
+          index.array.every((i) => i < vertices),
+          name,
+        ).toBe(true);
+        expect(geometry.getAttribute('normal').array.every(Number.isFinite), name).toBe(true);
+        expect(countBoundaryEdges(index), name).toBe(0);
+      }
+
       // 1. Per-crown outward normals on teeth_upper & teeth_lower
       for (const archName of ['teeth_upper', 'teeth_lower']) {
         const mesh = rig.root.getObjectByName(archName) as THREE.Mesh;

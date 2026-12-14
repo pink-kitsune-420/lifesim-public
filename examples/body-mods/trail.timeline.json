@@ -1,0 +1,38 @@
+{
+  "format": "lifesim.timeline",
+  "version": 3,
+  "playback": {
+    "seconds": 2,
+    "loop": false,
+    "tracks": {}
+  },
+  "points": [
+    {
+      "label": "Cape",
+      "fields": {
+        "lifesim.look.topLayer": "worn",
+        "example.cape:mantle": "worn",
+        "example.trail:pack": "removed",
+        "example.trail:roll": "removed"
+      }
+    },
+    {
+      "label": "Pack",
+      "fields": {
+        "lifesim.look.topLayer": "worn",
+        "example.cape:mantle": "removed",
+        "example.trail:pack": "worn",
+        "example.trail:roll": "removed"
+      }
+    },
+    {
+      "label": "Camp",
+      "fields": {
+        "lifesim.look.topLayer": "worn",
+        "example.cape:mantle": "removed",
+        "example.trail:pack": "worn",
+        "example.trail:roll": "worn"
+      }
+    }
+  ]
+}

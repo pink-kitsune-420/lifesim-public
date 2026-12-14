@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import {
     assetStore,
     buildAdaptiveLiveCutscene,
+    garmentPieces,
+    garmentMoves,
     currentRoomOf,
     currentSpotOf,
     dirtyDishesAt,
@@ -34,6 +36,13 @@
   import ActivityChoices from './ActivityChoices.svelte';
   import Workspace from './Workspace.svelte';
   import SlotPanel from './SlotPanel.svelte';
+  import GarmentRoom from './GarmentRoom.svelte';
+  let arranging = $state(false);
+  let garmentButton = $state<HTMLButtonElement>();
+  function closeGarments() {
+    arranging = false;
+    void tick().then(() => garmentButton?.focus());
+  }
   import InteriorMap, { type SpotQuickAction } from './InteriorMap.svelte';
   import ExteriorMap from './ExteriorMap.svelte';
 
@@ -102,6 +111,13 @@
     const place = g.place(me.location);
     const rooms = roomsOfPlace(place);
     const activeRoom = rooms.length ? currentRoomOf(g, place.id) : undefined;
+    const garments = garmentPieces(g);
+    const floor = garments.filter((p) => p.here);
+    const pickups = floor.length
+      ? garmentMoves(g)
+          .filter((o) => o.move.mode === 'collect' && floor.some((p) => p.serial === o.move.serial))
+          .map((o) => ({ ...o, support: floor.find((p) => p.serial === o.move.serial)?.support }))
+      : [];
     const activeSpot = rooms.length ? currentSpotOf(g, place.id) : undefined;
     const mod = minuteOfDay(g.world.time);
     const weather = g.world.flags.weather as { id: string } | undefined;
@@ -244,6 +260,8 @@
       place,
       rooms,
       activeRoom,
+      pickups,
+      arrange: me.homeId === place.id && place.owner === me.id && garments.some((p) => p.here || p.kind === 'person'),
       activeSpot,
       floorplan,
       mapNpcs,
@@ -644,6 +662,32 @@
           </ul>
         {/if}
       </div>
+      {#if v.arrange || v.pickups.length}
+        <div class="room-bar" role="group" aria-label="Garments in this room">
+          <div class="room-pills">
+            {#if v.arrange}
+              <button type="button" class="room-pill map-pill" bind:this={garmentButton} aria-haspopup="dialog" onclick={() => (arranging = true)}>
+                Room garments{v.pickups.length ? ' · ' + v.pickups.length : ''}
+              </button>
+            {/if}
+            {#each v.pickups as option (option.key)}
+              <button
+                type="button"
+                class="room-pill"
+                disabled={!option.enabled}
+                title={option.reason}
+                onclick={() =>
+                  session.mutate((g) => {
+                    g.perform(option.key);
+                  })}
+              >
+                {option.label} #{option.move.serial}{option.support ? ' · ' + option.support.label : ''}
+              </button>
+              {#if !option.enabled}<small>{option.reason}</small>{/if}
+            {/each}
+          </div>
+        </div>
+      {/if}
       {#if v.rooms.length > 1}
         <nav class="room-bar" aria-label="Interior rooms">
           <div class="room-pills">
@@ -769,6 +813,14 @@
     {/if}
   {/snippet}
 </Workspace>
+
+<!-- Workspace remounts the scene at layout breakpoints. Keep open previews,
+     WebGL canvases and keyboard focus alive across that change. -->
+{#if arranging && v.arrange}
+  {#key v.place.id}
+    <GarmentRoom place={v.place} layout={v.floorplan} room={v.activeRoom} furniture={v.placedFurniture} onclose={closeGarments} />
+  {/key}
+{/if}
 
 <style>
   .scene {

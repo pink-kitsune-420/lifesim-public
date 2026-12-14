@@ -50,6 +50,32 @@ function fakeClock() {
 }
 
 describe('rebuild scheduler', () => {
+  it('keeps a held slider live across a stalled frame and settles once on release', () => {
+    const clock = fakeClock();
+    let pressed = true;
+    let settles = 0;
+    const s = createRebuildScheduler({
+      ...clock,
+      settleMs: 250,
+      unchanged: () => false,
+      dragging: () => pressed,
+      applyLive: () => true,
+      build: () => {
+        throw Error('unexpected build');
+      },
+      settle: () => void settles++,
+    });
+    s.request();
+    clock.advance(520);
+    s.request();
+    clock.advance(300);
+    expect(settles).toBe(0);
+    pressed = false;
+    s.settleNow();
+    clock.advance(300);
+    expect(settles).toBe(1);
+    s.dispose();
+  });
   it('coalesces rapid changes into one draft per frame and one settle', () => {
     const clock = fakeClock();
     const builds: boolean[] = [];

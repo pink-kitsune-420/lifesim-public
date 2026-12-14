@@ -1,0 +1,254 @@
+import { wardrobeFor } from './wardrobe';
+import {
+  garmentLayers,
+  garmentHandles,
+  CHARACTER_VISUAL_OPTIONS,
+  CHARACTER_BODY_OPTIONS,
+  CHARACTER_FACE_OPTIONS,
+  CHARACTER_HAIR_MODULAR_OPTIONS,
+  CHARACTER_DENTAL_OPTIONS,
+  NAIL_FINISHES,
+  rigDimensions,
+  type AnatomyModExtension,
+  type RigPalette,
+} from '@lifesim/bundled';
+import { trackLabels, limits, captureShape, type Fields, type Look } from '../body-shape';
+import { Registry, type Definition, type Values, type Patch } from './registry';
+
+export const prefix = 'lifesim.look.';
+export const axes = Object.keys(limits) as (keyof typeof limits)[];
+const basic = [
+  'frameBlendPct',
+  'heightPct',
+  'chestPct',
+  'chestContourPct',
+  'pectoralPct',
+  'ribWidthPct',
+  'ribDepthPct',
+  'abdominalPct',
+  'bellySoftnessPct',
+  'bodyFatPct',
+  'muscleTonePct',
+  'hipPct',
+];
+const regionOf = (key: string) =>
+  /chest|pectoral/i.test(key)
+    ? 'Chest'
+    : /rib|torso|abdominal|backTone|belly|waist/i.test(key)
+      ? 'Torso'
+      : /eye|jaw|head|chin/i.test(key)
+        ? 'Face'
+        : /leg|thigh|foot|calf/i.test(key)
+          ? 'Legs'
+          : /^garment/i.test(key)
+            ? 'Outfit'
+            : /arm|deltoid|hand|shoulder/i.test(key)
+              ? 'Arms'
+              : 'Body';
+export const bodyDefinitions: Definition[] = axes.map((key) => {
+  const [min, max] = limits[key],
+    region = regionOf(key);
+  const neutral =
+    key in rigDimensions
+      ? rigDimensions[key as keyof typeof rigDimensions][3]
+      : key === 'bodyFatPct'
+        ? 24
+        : key === 'muscleTonePct'
+          ? 42
+          : min > 0
+            ? 100
+            : 0;
+  const partial = ['Chest', 'Torso'].includes(region) && !['waistPct', 'torsoLenPct'].includes(key);
+  return {
+    id: prefix + key,
+    owner: 'lifesim',
+    label: trackLabels[key],
+    category: region,
+    region,
+    level: basic.includes(key) ? 'basic' : 'advanced',
+    type: 'number',
+    min,
+    max,
+    step: 1,
+    unit: '%',
+    control: 'slider',
+    default: neutral,
+    animatable: true,
+    interpolation: 'linear',
+    camera: region === 'Face' ? 'face' : region === 'Legs' ? 'lower' : region === 'Body' ? 'full' : 'upper',
+    preview: partial ? 'deform' : region === 'Outfit' ? 'live' : 'deferred',
+    affects: partial ? ['morph', 'regional'] : region === 'Outfit' ? ['regional'] : ['skeleton', 'structural'],
+    keywords: [
+      region === 'Chest' ? 'bust volume' : region === 'Torso' ? 'stomach abdomen' : region === 'Outfit' ? 'clothing fit' : '',
+      key === 'hipPct' ? 'pelvis hip width' : '',
+    ],
+  };
+});
+const finishes = NAIL_FINISHES.map(({ id, label }) => ({ id, label }));
+const options = {
+  fingernails: finishes,
+  toenails: finishes,
+  ...CHARACTER_VISUAL_OPTIONS,
+  ...CHARACTER_BODY_OPTIONS,
+  ...CHARACTER_FACE_OPTIONS,
+  ...CHARACTER_HAIR_MODULAR_OPTIONS,
+  dentalAlignment: CHARACTER_DENTAL_OPTIONS.alignment,
+  enamelCare: CHARACTER_DENTAL_OPTIONS.enamelCare,
+  orthodontics: CHARACTER_DENTAL_OPTIONS.orthodontics,
+  chestStyle: [...CHARACTER_BODY_OPTIONS.chestStyle, { id: 'balanced', label: 'Balanced' }],
+};
+const choices: Definition[] = Object.entries(options).map(([key, items]) => ({
+  id: prefix + key,
+  owner: 'lifesim',
+  type: 'string',
+  garment: Object.hasOwn(garmentLayers, key) ? (key === 'shoeLayer' ? 'rigid' : 'fabric') : undefined,
+  label: Object.hasOwn(garmentLayers, key)
+    ? garmentLayers[key as keyof typeof garmentLayers] + ' layer'
+    : (key[0]!.toUpperCase() + key.slice(1)).replace(/([a-z])([A-Z])/g, '$1 $2'),
+  category: /top|bottom|outfit|shoe/i.test(key)
+    ? 'Outfit'
+    : /hair/i.test(key)
+      ? 'Hair'
+      : key === 'chestStyle'
+        ? 'Chest'
+        : key === 'bodyPreset'
+          ? 'Body'
+          : 'Appearance',
+  level: ['bodyPreset', 'chestStyle', 'facialHair'].includes(key) ? 'developer' : 'advanced',
+  control: 'select',
+  options: items,
+  default: key === 'bodyPreset' ? 'average' : items[0]!.id,
+  affects: [/color|skin|backdrop|nails/i.test(key) ? 'material' : 'structural'],
+  animatable: !['bodyPreset', 'chestStyle', 'facialHair', 'expression', 'backdrop'].includes(key),
+  interpolation: 'step',
+  preset: !['bodyPreset', 'chestStyle', 'facialHair'].includes(key),
+}));
+export function extensionDefinitions(ext: AnatomyModExtension): Definition[] {
+  return ext.fields.map((f) => {
+    const numeric = f.kind === 'slider',
+      toggle = f.kind === 'toggle',
+      text = f.kind === 'text';
+    const meta = f.studio;
+    return {
+      version: meta?.version ?? 1,
+      dependencies: meta?.dependencies,
+      migrate: meta?.migrate,
+      available: meta?.available,
+      garment: meta?.garment,
+      owner: ext.id,
+      id: ext.id + ':' + f.key,
+      category: ext.label,
+      region: meta?.region ?? f.section,
+      subcategory: f.section,
+      keywords:
+        meta?.wearable && meta.share && !ext.adultOnly
+          ? [...(meta.keywords ?? []), ...(meta.wearable.slots ?? []), ...(meta.wearable.covers ?? [])]
+          : meta?.keywords,
+      label: f.label,
+      description: f.hint,
+      control: numeric ? 'slider' : toggle ? 'toggle' : text ? 'text' : f.kind === 'chips' ? 'radio' : 'select',
+      type: numeric ? 'number' : toggle ? 'boolean' : 'string',
+      default: f.defaultValue ?? (numeric ? (f.min ?? 0) : toggle ? false : (f.options?.[0]?.id ?? '')),
+      options: f.options,
+      min: numeric ? (f.min ?? 0) : undefined,
+      max: numeric ? (f.max ?? 100) : undefined,
+      step: numeric ? (f.step ?? 1) : undefined,
+      unit: f.unit === 'pct' ? '%' : f.unit === 'deg' ? '°' : f.unit,
+      private: !!ext.adultOnly || text || !meta?.share,
+      serialize: !text,
+      level: meta?.level ?? 'advanced',
+      animatable: !text && !!(f.progression || ext.shapeSteps?.fields.includes(f.key)),
+      interpolation: numeric ? 'linear' : 'step',
+      camera: meta?.camera,
+      affects: meta?.affects ?? [text || f.promptChannel === 'dialogue' ? 'ui' : f.bodyMorph ? 'morph' : 'attachment'],
+      preview: numeric ? 'live' : 'deferred',
+      validate: text ? (v) => (String(v).length > 180 ? 'Up to 180 characters' : undefined) : meta?.validate,
+    };
+  });
+}
+export function characterRegistry(extensions: AnatomyModExtension[]) {
+  const wardrobe = wardrobeFor(extensions);
+  const r = new Registry(wardrobe.check);
+  r.register(
+    ...bodyDefinitions,
+    ...garmentHandles.map(({ key, label, styles, direction, increase, decrease }): Definition => ({
+      id: prefix + key,
+      label,
+      owner: 'lifesim',
+      type: 'number',
+      category: 'Outfit',
+      level: 'advanced',
+      control: 'slider',
+      min: 0,
+      max: 100,
+      default: 0,
+      step: 1,
+      unit: '%',
+      animatable: true,
+      interpolation: 'linear',
+      camera: 'upper',
+      affects: ['morph'],
+      preview: 'live',
+      description: 'Drag ' + direction + ' to ' + increase.toLowerCase() + '. Applies to ' + styles.join(', ') + '.',
+      keywords: ['clothing', 'sleeve', 'fastener', increase, decrease, ...styles],
+    })),
+    ...choices.map((d) => (d.id === prefix + 'topStyle' ? { ...d, options: CHARACTER_BODY_OPTIONS.topStyle } : d)),
+    ...['bodyFrame', 'chestTrait', 'facialHair'].map((key): Definition => ({
+      id: 'lifesim.trait.' + key,
+      owner: 'lifesim',
+      type: 'string',
+      label: key,
+      category: 'Traits',
+      level: 'developer',
+      private: true,
+      default: '',
+      control: 'text',
+    })),
+  );
+  for (const ext of extensions)
+    try {
+      r.register(...extensionDefinitions(ext));
+    } catch {
+      /* An incompatible optional provider cannot block editing. */
+    }
+  return r;
+}
+export type Source = { look: Look; fields: Fields; traits: Record<string, string> };
+export function project(r: Registry, s: Source) {
+  const values: Values = {};
+  function take(id: string, value: unknown) {
+    const d = r.get(id);
+    if (!d || value === undefined) return;
+    const v = d.type === 'number' ? Number(value) : value;
+    try {
+      r.check(id, v as Values[string], () => undefined, true);
+      values[id] = v as Values[string];
+    } catch {
+      /* Leave unrecognized legacy values in the owning record. */
+    }
+  }
+  for (const [k, v] of Object.entries(s.look)) take(prefix + k, v);
+  for (const [k, v] of Object.entries(s.traits)) take('lifesim.trait.' + k, v);
+  for (const [k, v] of Object.entries(s.fields)) if (k.includes(':')) take(k, v);
+  return values;
+}
+export function applyPatch(s: Source, patch: Patch) {
+  const look: Look = { ...s.look },
+    fields = { ...s.fields },
+    traits = { ...s.traits };
+  for (const [id, v] of Object.entries(patch)) {
+    if (id.startsWith(prefix)) {
+      const key = id.slice(prefix.length) as keyof Look;
+      if (v === undefined) delete look[key];
+      else Object.assign(look, { [key]: String(v) });
+    } else if (id.startsWith('lifesim.trait.')) {
+      if (v !== undefined) traits[id.slice('lifesim.trait.'.length)] = String(v);
+    } else if (v === undefined) delete fields[id];
+    else fields[id] = v;
+  }
+  return { look, fields, traits };
+}
+export function resolvedShape(s: Source, pal: RigPalette) {
+  const shape = captureShape('', pal, [], {}, s.look).shape;
+  return Object.fromEntries(axes.map((k) => [prefix + k, Number(s.look[k] ?? shape[k])]));
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import GarmentPieces from './GarmentPieces.svelte';
   import { onDestroy } from 'svelte';
   import { money, type EquipmentDef, type GarmentDef, type SavedOutfit, type WardrobeSlotDef } from '@lifesim/engine';
   import {
@@ -205,6 +206,7 @@
       <div style="display:flex; justify-content:flex-end; margin-bottom:0.45rem;">
         <button type="button" class="mini" onclick={() => (lookStudioOpen = true)}>Edit Look &amp; Outfit</button>
       </div>
+      <GarmentPieces />
       {#if data.slots.length}
         <div class="slot-grid">
           {#each data.slots as sl (sl.id)}

@@ -1,0 +1,54 @@
+import { test, expect, openView } from './fixtures';
+import type { Game } from '@lifesim/engine';
+
+test('home floor pickup belongs to one room and moves exactly one copy', async ({ page }) => {
+  test.slow();
+  await page.goto('/');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Character Wizard').click();
+  await button('5. Review & Start').click();
+  await button('Start life').click();
+  const hub = await openView(page, 'me');
+  await page.evaluate(() => {
+    const session = (globalThis as unknown as { lifesim: { session: { mutate: (f: (g: Game) => void) => void } } }).lifesim.session;
+    session.mutate((g) => g.give(g.player.id, 'wool-coat', 2));
+  });
+  const pieces = hub.getByRole('region', { name: 'Individual garments' });
+  const select = pieces.getByLabel('Individual garment', { exact: true });
+  const options = select.locator('option').filter({ hasText: 'Tailored Wool Coat' });
+  await expect(options).toHaveCount(2);
+  const serial = (await options.nth(1).getAttribute('value'))!;
+  await select.selectOption(serial);
+  await pieces.getByRole('button', { name: 'Place on home floor' }).click();
+  await expect(select.locator('option:checked')).toContainText('Living Room');
+  await button('Back to the world').click();
+  const pickup = button('Pick up Tailored Wool Coat #' + serial);
+  await expect(pickup).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Interior rooms' });
+  await nav.getByRole('button', { name: 'Kitchen' }).click();
+  await expect(pickup).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Living Room' }).click();
+  await pickup.press('Enter');
+  await expect(pickup).toHaveCount(0);
+  await openView(page, 'me');
+  await expect(options.filter({ hasText: 'Carried' })).toHaveCount(2);
+});
+test('the open coat uses the shared hold, reverses, and keeps its cuff values', async ({ page }) => {
+  test.slow();
+  await page.goto('/#animation-lab');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('tab', { name: 'Character', exact: true }).click();
+  await button('Pause').click();
+  await button('Clothing').click();
+  await button('Layers').click();
+  await button('Try coat').click();
+  await page.getByLabel('Instant', { exact: true }).uncheck();
+  const cuff = page.getByLabel('Handle position', { exact: true });
+  await cuff.fill('47');
+  await button('Take off').press('Enter');
+  await expect(button('Stow coat')).toBeVisible({ timeout: 18000 });
+  await button('Put back').press('Enter');
+  await expect(cuff).toHaveValue('47', { timeout: 18000 });
+  await button('Undo').click();
+  await expect(cuff).toHaveValue('0');
+});

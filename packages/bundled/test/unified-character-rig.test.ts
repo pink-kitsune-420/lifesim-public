@@ -122,6 +122,13 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
       bottomStyle: 'shorts',
       shoeStyle: 'sandals',
       heightPct: '90',
+      chestContourPct: '37',
+      frameBlendPct: '-19',
+      pectoralPct: '53',
+      ribWidthPct: '-31',
+      ribDepthPct: '20',
+      bellySoftnessPct: '52',
+      abdominalPct: '75',
       chestStyle: 'developed',
     };
 
@@ -143,6 +150,24 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
     const pal = characterRigPaletteOf(replayed, replayed.player.id);
     expect(pal.hairStyle).toBe('curly');
     expect(pal.topStyle).toBe('jacket');
+    expect(pal).toMatchObject({
+      chestContourPct: 37,
+      frameBlendPct: -19,
+      pectoralPct: 53,
+      ribWidthPct: -31,
+      ribDepthPct: 20,
+      bellySoftnessPct: 52,
+      abdominalPct: 75,
+    });
+    expect(logReplayed.world.characters[g.player.id]?.flags.visualLook).toMatchObject({
+      chestContourPct: '37',
+      frameBlendPct: '-19',
+      pectoralPct: '53',
+      ribWidthPct: '-31',
+      ribDepthPct: '20',
+      bellySoftnessPct: '52',
+      abdominalPct: '75',
+    });
     expect(pal.dressState).toBe('clothed');
   });
 

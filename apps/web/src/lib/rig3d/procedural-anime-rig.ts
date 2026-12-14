@@ -1,5 +1,29 @@
+import { createElbowBend } from './elbow-bend';
+import { bindBendPanels, bendPanelBytes, type BendPanel } from './bend-panels';
+import { attachHandLoad } from './palm-contact';
+import { compressedChestSites } from './chest-compression';
+import { buildFootwear } from './fitted-footwear';
+import { fitStance } from './stance';
+import { updateDynamicNormals } from './dynamic-normals';
+import { BUILTIN_POSES, outerwearPath } from '@lifesim/bundled';
+import { timed as timeStudioStage } from '../studio/profile';
+import { createBagArmGuide } from './bag-arm-guide';
+import { createBagDressing, fittedBag } from './shoulder-bag';
+import { createHeadwearDressing, fittedHeadwear } from './headwear';
+import { createJacketDressing, type JacketDressing } from './jacket-dressing';
+import { createGarmentAdjustments, type GarmentAdjustments } from './garment-adjustments';
+import { wardrobeFor } from '../studio/wardrobe';
+import { createFabricMotion } from './fabric-motion';
+import { createGarmentMotion } from './garment-motion';
+import { createSwingClearance } from './swing-clearance';
+import { createArmClearance } from './arm-clearance';
+import { createFittedPressure, fittedPaintPoint } from './fitted-pressure';
+import { measure } from '../studio/profile';
 import * as THREE from 'three';
+import { projectBentArm, fittedHipDepth, guideSeatedWrist } from './arm-projection';
+import { legBendRegions } from './leg-bend';
 import {
+  anatomyExtensionsOf,
   buildCharacterRamps,
   isAdultHooksAllowed,
   mixHex,
@@ -40,6 +64,7 @@ import {
   type Rig3DOrificeInput,
   type Rig3DOrificeMetrics,
 } from './orifice-system';
+import { measureBodyClearance } from './body-clearance';
 import { computeInteractionSockets } from './scene-interaction';
 import {
   computePoseSignals,
@@ -67,12 +92,14 @@ import {
 import { computeGeometryBounds } from './geometry-bounds';
 import {
   createOralPortAdapter,
+  createSurfaceBinding,
   createTorsoPortSystem,
   type Rig3DPortBinding,
   type Rig3DPortHandle,
   type Rig3DPortSpec,
   type TorsoPortSystem,
 } from './body-ports';
+import { advanceSceneContacts, releasePortScene, createSceneObjectRenderer } from './port-scenes';
 import { samplePortLumenRadius, type Rig3DInspectionPort } from './inspection';
 import { createFingerEffectorSystem } from './finger-effectors';
 import { colliderBoundingRadiusMm, normalizeColliderShape, placeCollider, placedCorePoint, placedSignedDistanceMm } from './collider-shapes';
@@ -93,7 +120,7 @@ import {
   type SkinContactSystem,
   type SkinTensionPort,
 } from './skin-contacts';
-import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './object-profiles';
+import { normalizeObjectShapeSpec, registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './object-profiles';
 import type {
   FullAnimationInput,
   HandPoseId,
@@ -107,6 +134,7 @@ import type {
   RigDebugOverlayOptions,
   RigPlaybackOptions,
 } from './rig3d-types';
+import { garmentSupport, fitRegion } from './garment-support';
 import { resolveStyleProfile, rigStyleInfo } from './style-profile';
 import { createSkinAppendageSystem, type SkinAppendageSystem } from './skin-appendages';
 import { createSurfaceChannels, type SurfaceChannelUniforms } from './surface-channels';
@@ -116,7 +144,12 @@ import {
   buildHeadGeometry,
   buildSubmeshGeometry,
   bodyMorphDirection,
+  computeSmoothNormals,
+  type GarmentSliceOptions,
+  bodyMorphControls,
   buildTorsoSkinGeometry,
+  coveredSkinFaces,
+  garmentSourceIndices,
   evaluateUniversalHuman,
   resolveMorphWeights,
   type EvaluatedUniversalHuman,
@@ -132,6 +165,7 @@ import {
   createSkinnedOutlineMaterial,
   createUniversalHairMaterial,
   createUniversalSkinMaterial,
+  setSkinNailFinishes,
   type ClothingFabricKind,
 } from './universal-human-material';
 
@@ -239,10 +273,32 @@ function buildSmoothEyeballGeometry(radius: number): THREE.BufferGeometry {
 
 /** Distance LOD (T-2531): appendages and refined regions step down a level beyond 2.5 m and come back under 2 m. */
 /** Body morph target the chest-size slider drives, and the torso attribute that carries it for live previews. */
+const torsoAxes = [
+  ['chest_compression', 0],
+  ['chest_compression', 1],
+  ['chest_compression', 2],
+  ['pectoral', 2],
+  ['rib_width', 0],
+  ['rib_depth', 2],
+  ['abdominal', 2],
+  ['belly_softness', 2],
+] as const;
 const CHEST_SIZE_MORPH = 'breast_cup';
+const chestFields = [CHEST_SIZE_MORPH, 'chest_compression'];
+const torsoFields = [...new Set([CHEST_SIZE_MORPH, ...torsoAxes.map(([name]) => name)])];
 const CHEST_SIZE_PREVIEW_ATTR = 'previewChestSize';
 /** Palette fields previewPalette() can show live: changing only these (and live customAnatomy) skips the rebuild. */
-const PREVIEW_PALETTE_KEYS = new Set(['chestScale', 'customAnatomy', 'customBodyLayers']);
+const PREVIEW_PALETTE_KEYS = new Set([
+  'chestScale',
+  'chestContourPct',
+  'pectoralPct',
+  'ribWidthPct',
+  'ribDepthPct',
+  'abdominalPct',
+  'bellySoftnessPct',
+  'customAnatomy',
+  'customBodyLayers',
+]);
 const CHEST_SIZE_PREVIEW_DEFORMER = 'core.chestSizePreview';
 
 /** customAnatomy keys Base itself builds from; a change to one always rebuilds the rig (T-2554). */
@@ -446,13 +502,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const profile = resolveStyleProfile(render);
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const ramps = buildCharacterRamps(
-    { ...pal, eyeColor: pal.eyeColor ?? '#4f6d9a' },
+    { ...pal, top: pal.stowedJacket?.color ?? pal.top, eyeColor: pal.eyeColor ?? '#4f6d9a' },
     (pal.skinUndertone as SkinUndertoneId | undefined) ?? 'neutral',
     render,
     phys.pumpFlush,
   );
 
+  const endEvaluation = measure('geometry evaluation');
   const ev = evaluateUniversalHuman(pal, render, profile);
+  const builtWeights = resolveMorphWeights(pal, render, profile);
   const { asset, joints } = ev;
 
   const root = new THREE.Group();
@@ -492,6 +550,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return mesh;
   };
 
+  endEvaluation();
+  const endSkeleton = measure('skeleton');
   // 1. Build 41-bone Skeleton from morphed joints (0..18 core + 20 distal finger bones + 2 toe bones)
   const bones: THREE.Bone[] = [];
   const bonesByName: Record<string, THREE.Bone> = {};
@@ -525,8 +585,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     bones[0]!.add(b);
     softSlots.push(b);
   }
+  const activeHand = pal.handlingBag?.profile.hand === 'left' ? 'l' : 'r';
+  const pad = pal.handlingBag ? attachHandLoad(activeHand, bonesByName) : undefined;
   root.updateMatrixWorld(true);
-  const skeleton = new THREE.Skeleton([...bones, ...softSlots]);
+  const skeleton = new THREE.Skeleton([...bones, ...softSlots, ...(pad ? [pad.bone] : [])]);
   skeleton.calculateInverses();
 
   const childTargetMap: Record<number, number> = {
@@ -553,6 +615,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   }
 
+  endSkeleton();
+  const endMaterials = measure('materials and textures');
   // 2. Materials & 1024x1024 Skin Albedo + 512x512 Per-Zone Roughness Map
   const skinTexPack = buildUniversalSkinTextures({ pal, ramps, render, exprOverride: pal.expression ?? 'calm' }, asset.landmarks, profile);
   trackTex(skinTexPack.albedoMap);
@@ -560,6 +624,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   trackTex(skinTexPack.bumpMap);
   const skinMat = trackMat(createUniversalSkinMaterial(skinTexPack.albedoMap, skinTexPack.roughnessMap, ramps, render, profile, skinTexPack.bumpMap));
   // Animated detail/tint channels (T-2527), shared by the torso material and every material made from it.
+  setSkinNailFinishes(skinMat, pal);
   const surfaceChannels = createSurfaceChannels(skinMat.userData.perfusionUniforms as SurfaceChannelUniforms);
 
   const pupilScale = 0.92 + clamp(pal.arousalDilate ?? 0.25, 0, 1) * 0.24;
@@ -616,6 +681,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return ol;
   };
 
+  endMaterials();
+  const endMeshes = measure('core meshes');
   // 3. Core Skinned Body Meshes (head_skin + torso_skin + eyelashes)
   const headGeo = trackGeo(buildHeadGeometry(ev));
   const headMesh = new THREE.SkinnedMesh(headGeo, [skinMat, mouthCavityMat]);
@@ -626,23 +693,36 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   attachSkinnedOutline('head_skin', headGeo);
 
   const dressState = pal.dressState ?? 'clothed';
-  const isUncensoredAdult = dressState === 'uncensored' && isAdultHooksAllowed(pal.age);
+  // An actorless edition query may describe settings. A rig always needs a known actor.
+  const actorAge = Number.isFinite(pal.age) ? pal.age! : 0;
+  const allowAdultContent = isAdultHooksAllowed(actorAge);
+  const isUncensoredAdult = dressState === 'uncensored' && allowAdultContent;
   const isBasewear = !isUncensoredAdult && (dressState === 'basewear' || dressState === 'uncensored' || pal.topStyle === 'none');
-  const topStyle = pal.topStyle ?? 'tee';
-  const isHoodieOrBlazer = topStyle === 'hoodie' || topStyle === 'blazer' || topStyle === 'jacket';
+  const topOff = !isBasewear && pal.topLayer === 'removed';
+  const isDress = !isBasewear && !topOff && pal.topStyle === 'dress';
+  const bottomOff = !isBasewear && !isDress && pal.bottomLayer === 'removed';
+  const shoesOn = pal.shoeLayer !== 'removed' && pal.shoeStyle !== 'barefoot';
+  const stowed = topOff && !!pal.stowedJacket && !isUncensoredAdult && pal.outfitKind === 'casual';
+  const topStyle = stowed ? pal.stowedJacket!.style : (pal.topStyle ?? 'tee');
+  const isHoodieOrBlazer = topStyle === 'hoodie' || !!outerwearPath(topStyle);
   const isTank = topStyle === 'tank' || topStyle === 'sleeveless';
   const isLongSleeve = topStyle === 'longsleeve' || topStyle === 'sweater' || isHoodieOrBlazer;
+  const adjustable = isLongSleeve && (!topOff || stowed) && !isBasewear && !isUncensoredAdult && pal.outfitKind === 'casual';
+  const path = adjustable ? outerwearPath(topStyle) : undefined;
+  const zipper = path?.closure === 'zip';
   const topBit = isTank ? GARMENT_BITS.TANK : isLongSleeve ? GARMENT_BITS.LONGSLEEVE : GARMENT_BITS.TEE;
   const bottomStyle = pal.bottomStyle ?? 'trousers';
-  const isSkirt = bottomStyle === 'skirt' || bottomStyle === 'pleated-skirt';
+  const isSkirt = isDress || bottomStyle === 'skirt' || bottomStyle === 'pleated-skirt';
   const isShorts = bottomStyle === 'shorts';
+  const needsTop = (p: RigPalette) => p.chestStyle === 'developed' || p.chestStyle === 'bound' || (p.chestContourPct ?? 0) > 0;
+  const wearTop = needsTop(pal);
   const occludedGarmentMask = isUncensoredAdult
     ? 0
     : isBasewear
-      ? (pal.chestStyle === 'developed' ? GARMENT_BITS.UNDERWEAR_TOP : 0) | GARMENT_BITS.UNDERWEAR_BOTTOM
-      : topBit |
-        (isSkirt ? GARMENT_BITS.UNDERWEAR_BOTTOM : isShorts ? GARMENT_BITS.SHORTS : GARMENT_BITS.TROUSERS) |
-        (pal.shoeStyle !== 'barefoot' ? GARMENT_BITS.SHOES : 0);
+      ? (wearTop ? GARMENT_BITS.UNDERWEAR_TOP : 0) | GARMENT_BITS.UNDERWEAR_BOTTOM
+      : (topOff && !stowed ? GARMENT_BITS.UNDERWEAR_TOP : adjustable ? GARMENT_BITS.TEE : topBit) |
+        (bottomOff || isSkirt ? GARMENT_BITS.UNDERWEAR_BOTTOM : isShorts ? GARMENT_BITS.SHORTS : GARMENT_BITS.TROUSERS) |
+        (shoesOn && pal.shoeStyle !== 'sandals' ? GARMENT_BITS.SHOES : 0);
 
   const torsoGeo = trackGeo(buildTorsoSkinGeometry(ev, occludedGarmentMask));
   // Chest-size morph per unit weight on each torso vertex, for the live slider preview (T-2554). Refinement
@@ -664,6 +744,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   torsoMesh.name = 'torso_skin';
   torsoMesh.frustumCulled = false;
   torsoMesh.bind(skeleton);
+  pad?.bind(torsoMesh);
   root.add(torsoMesh);
   // Surface regions (T-2518) rewrite torso_skin in place: refinement appends vertices (original indices never move),
   // heights are baked into the rest shape and pose correctives become GPU morph targets. Deformers always start from
@@ -679,10 +760,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let softTissue: SoftTissueSystem | null = null;
   let skinAppendages: SkinAppendageSystem | null = null;
   const torsoDeformers = new Map<string, (pos: Float32Array, basePos: Float32Array, count: number) => void>();
+  let disposed = false;
+  let restoreElbows: () => void = () => {};
   const applyTorsoDeformers = () => {
+    if (disposed) return;
+    restoreElbows();
     const pos = torsoPosition.array as Float32Array;
     const nrmAttr = torsoGeo.getAttribute('normal') as THREE.BufferAttribute;
     const nrm = nrmAttr.array as Float32Array;
+    portSystem?.invalidateRims();
     pos.set(torsoBasePos);
     nrm.set(torsoBaseNrm);
     for (const deform of torsoDeformers.values()) deform(pos, torsoBasePos, torsoPosition.count);
@@ -694,8 +780,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     else if (torsoDeformers.size) torsoGeo.computeVertexNormals();
     nrmAttr.needsUpdate = true;
     computeGeometryBounds(torsoGeo);
-    torsoStaticPos = new Float32Array(pos);
-    torsoStaticNrm = new Float32Array(nrm);
+    if (torsoStaticPos === torsoBasePos || torsoStaticPos.length !== pos.length) {
+      torsoStaticPos = new Float32Array(pos.length);
+      torsoStaticNrm = new Float32Array(nrm.length);
+    }
+    torsoStaticPos.set(pos);
+    torsoStaticNrm.set(nrm);
     skinContacts?.staticChanged();
     skinAppendages?.resnapAll();
   };
@@ -722,6 +812,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (wasPointwise) replanForDeformers();
   };
   const replanForDeformers = () => {
+    if (disposed) return;
     if (detailOverride) deformReplanPending = true;
     else surfaceRegions?.invalidate(true);
   };
@@ -788,6 +879,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   lashMesh.bind(skeleton);
   root.add(lashMesh);
 
+  endMeshes();
+  const endHead = measure('head and hair');
   // 4. Rigid Head Bone Children (facial_rig, smooth spherical lEyeBall/rEyeBall, painted teeth, tongue, hair_group)
   const headBone = bones[4]!;
   const headJoint = restWorldPositions[4]!;
@@ -942,7 +1035,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     (pal.hairStyle === 'long' ? 'mid-back' : pal.hairStyle === 'wavy' ? 'shoulder' : pal.hairStyle === 'short' ? 'cropped' : 'chin-bob');
   const hairTex: HairTextureId = (pal.hairTexture as HairTextureId | undefined) ?? 'straight';
 
+  const endHair = measure('hair fitting');
   const hairSlots = buildUniversalHairSlots({
+    fitScope: buildOptions.fitScope,
     pal,
     anchors: hairAnchors,
     profile,
@@ -956,6 +1051,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   });
   for (const g of hairSlots.geometries) trackGeo(g);
   headBone.add(hairSlots.root);
+  endHair();
 
   // 4b. Optional 3D Glasses Accessory
   const glassesStyle = pal.glassesStyle ?? (pal.glasses ? 'square' : 'none');
@@ -1021,19 +1117,93 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     headBone.add(glassesGroup);
   }
 
-  let maxBodyY = 1.66;
+  let maxBodyY = 0;
   for (let i = 1; i < ev.bodyPos.length; i += 3) {
     if (ev.bodyPos[i]! > maxBodyY) maxBodyY = ev.bodyPos[i]!;
   }
   root.userData.baseHeight = maxBodyY / ev.scaleY;
   root.userData.headH = headH;
 
+  endHead();
+  const endClothing = measure('clothing');
   // 5. Fitted Skinned Wardrobe (or clean anatomical basewear when dressState === 'basewear' / 'none')
   const hipY = restWorldPositions[13]!.y;
   const kneeY = restWorldPositions[14]!.y;
   const ankleY = restWorldPositions[15]!.y;
 
+  let currentEase = pal.garmentEasePct ?? 0;
+  let currentDrape = pal.garmentDrapePct ?? 0;
+  const easeScale = () => 1 + currentEase * 0.005;
+  const previewRefitters: Array<(shape?: EvaluatedUniversalHuman) => void> = [];
+  const refitters: Array<(easeChanged: boolean) => void> = [];
+  const fitted = (opts: GarmentSliceOptions) => {
+    const tension = () => (opts.drapeStrength === undefined ? 0 : clamp(opts.drapeStrength + currentDrape * 0.003, 0, 1));
+    const geo = buildFittedGarmentGeometry(ev, opts, {
+      ease: easeScale(),
+      drapeStrength: tension(),
+      register(fit) {
+        if (opts.drapeStrength !== undefined) {
+          previewRefitters.push((shape) => {
+            fit(easeScale(), tension(), shape);
+            geo.computeBoundingBox();
+          });
+        }
+        refitters.push((easeChanged) => {
+          if (!easeChanged && opts.drapeStrength === undefined) return;
+          fit(easeScale(), tension());
+          geo.computeBoundingBox();
+          softTissue?.refit(geo);
+        });
+      },
+    });
+    return geo;
+  };
+  const fabric = createFabricMotion(
+    bones,
+    ev.scaleXZ ?? 1,
+    () => {
+      if (garments.heldPanel) garments.cancel();
+    },
+    torsoMesh,
+  );
+  const pressure = createFittedPressure(torsoGeo, asset.torsoSrc);
+  const garments = createGarmentMotion(fabric, pressure, () => restoreElbows());
+  let footwear: THREE.SkinnedMesh | undefined;
+  // Sole sockets approximate an upright foot. Query only the foot band when
+  // the static preview requests a shadow, including the actual pitched toes.
+  const soleIndices = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, number[]>();
+  const solePoint = new THREE.Vector3();
+  function getPosedSoleY() {
+    let lowest = Infinity;
+    const measureFoot = (mesh: THREE.SkinnedMesh) => {
+      const positions = mesh.geometry.getAttribute('position');
+      let indices = soleIndices.get(positions);
+      if (!indices) {
+        indices = [];
+        const limit = ankleY + 0.042 * ev.scaleY;
+        for (let i = 0; i < positions.count; i++) if (positions.getY(i) <= limit) indices.push(i);
+        soleIndices.set(positions, indices);
+      }
+      for (const i of indices) {
+        mesh.getVertexPosition(i, solePoint).applyMatrix4(mesh.matrixWorld);
+        lowest = Math.min(lowest, solePoint.y);
+      }
+    };
+    measureFoot(torsoMesh);
+    if (footwear?.visible) measureFoot(footwear);
+    return Number.isFinite(lowest) ? lowest : undefined;
+  }
+  let dressing: JacketDressing | undefined;
+  let palmContact: (() => number) | undefined;
+  let updateBagGrip: (() => void) | undefined;
+  let updateBagContact: (() => void) | undefined;
+  let adjustments: GarmentAdjustments | undefined;
+  let resumeElbows: (() => void) | undefined;
+  const bendPanels: BendPanel[] = [];
+  let panelTargets: ReturnType<typeof bindBendPanels> | undefined;
+  const armPanels: THREE.SkinnedMesh[] = [];
   const garmentGeometries: THREE.BufferGeometry[] = [];
+  let skirtPanel: THREE.SkinnedMesh | undefined;
   const bindGarment = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, addOutline = false) => {
     geo.computeBoundingBox();
     trackGeo(geo);
@@ -1044,7 +1214,26 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     mesh.bind(skeleton);
     root.add(mesh);
     mesh.updateMatrixWorld(true);
-    if (addOutline && outlineWeight >= 0.45) attachSkinnedOutline(name, geo);
+    if (garmentSourceIndices(geo)) {
+      pressure.register(mesh);
+      // The jacket can return from storage under a different mesh name.
+      if (name === 'torso_clothing' || name === 'stowed_jacket' || name === 'jacket_lining' || name === 'underwear_top') armPanels.push(mesh);
+    }
+    // Do not tag coverage pieces or the liner under a skirt.
+    if (!isBasewear && !isUncensoredAdult) {
+      if (name === 'torso_clothing' || name === 'stowed_jacket')
+        garments.register(mesh, 'lifesim.look.topLayer', {
+          grip: new THREE.Vector3(restWorldPositions[9]!.x * 0.75, hipY + (restWorldPositions[2]!.y - hipY) * 0.42, 0.15),
+        });
+      if (name === 'shoes') garments.register(mesh, 'lifesim.look.shoeLayer', { rigid: true });
+      if (name === 'skirt' || name === 'thigh' || name === 'shin' || (name === 'pelvis_bottoms' && !isSkirt))
+        garments.register(mesh, isDress ? 'lifesim.look.topLayer' : 'lifesim.look.bottomLayer', {
+          travel: name === 'skirt' ? 0.07 : 0.035,
+          secondary: name === 'skirt' ? 'tube' : undefined,
+        });
+    }
+    const outline = addOutline && outlineWeight >= 0.45 ? attachSkinnedOutline(name, geo) : null;
+    if (name === 'thigh' || name === 'shin' || name === 'pelvis_bottoms') bendPanels.push({ mesh, outline });
     return mesh;
   };
 
@@ -1056,113 +1245,153 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     trackMat(bwPack.material);
     trackTex(bwPack.map);
 
-    if (pal.chestStyle === 'developed') {
-      bindGarment(
-        'underwear_top',
-        buildFittedGarmentGeometry(ev, { bitMask: GARMENT_BITS.UNDERWEAR_TOP, offsetM: 0.0028, drapeStrength: 0.45 }),
-        bwPack.material,
-      );
+    if (wearTop) {
+      bindGarment('underwear_top', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_TOP, offsetM: 0.0028, drapeStrength: 0.45 }), bwPack.material);
     }
-    bindGarment('underwear_bottom', buildFittedGarmentGeometry(ev, { bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), bwPack.material);
+    bindGarment('underwear_bottom', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), bwPack.material);
   } else {
-    const topFabric: ClothingFabricKind = isHoodieOrBlazer ? 'fleece' : 'cotton';
-    const topPack = createClothingMaterial(ramps.top.base, topFabric, render, profile);
-    trackMat(topPack.material);
-    trackTex(topPack.map);
-
-    bindGarment(
-      'torso_clothing',
-      buildFittedGarmentGeometry(ev, {
-        bitMask: topBit,
-        offsetM: isHoodieOrBlazer ? 0.0072 : 0.0056,
-        drapeStrength: isHoodieOrBlazer ? 0.88 : 0.68,
-      }),
-      topPack.material,
-      true,
-    );
-
-    const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';
-    const botPack = createClothingMaterial(ramps.bottom.base, botFabric, render, profile);
-    trackMat(botPack.material);
-    trackTex(botPack.map);
-
-    if (isSkirt) {
-      const skGeo = trackGeo(new THREE.BufferGeometry());
-      const skPos = new Float32Array(ev.skirtPos.length);
-      skPos.set(ev.skirtPos);
-      const skirtCutY = kneeY - 0.04;
-      const trimmedTris: number[] = [];
-      for (let i = 0; i < asset.skirt.tris.length; i += 3) {
-        const a = asset.skirt.tris[i]!;
-        const b = asset.skirt.tris[i + 1]!;
-        const c = asset.skirt.tris[i + 2]!;
-        const cy = (skPos[a * 3 + 1]! + skPos[b * 3 + 1]! + skPos[c * 3 + 1]!) / 3;
-        if (cy >= skirtCutY) trimmedTris.push(a, b, c);
-      }
-      skGeo.setAttribute('position', new THREE.BufferAttribute(skPos, 3));
-      skGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(asset.skirt.uv), 2));
-      const skIdx = new Uint8Array(asset.skirt.skinIdx);
-      const skW = new Float32Array(asset.skirt.skinW.length);
-      for (let i = 0; i < asset.skirt.skinW.length; i++) skW[i] = asset.skirt.skinW[i]! / 255;
-      skGeo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(skIdx, 4));
-      skGeo.setAttribute('skinWeight', new THREE.BufferAttribute(skW, 4));
-      skGeo.setIndex(trimmedTris);
-      skGeo.computeVertexNormals();
-      bindGarment('skirt', skGeo, botPack.material, true);
-
-      bindGarment('pelvis_bottoms', buildFittedGarmentGeometry(ev, { bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), botPack.material);
-    } else if (isShorts) {
-      bindGarment('pelvis_bottoms', buildFittedGarmentGeometry(ev, { bitMask: GARMENT_BITS.SHORTS, offsetM: 0.0056 }), botPack.material, true);
+    // Two separate shells over the same waist faces intersect when each hem
+    // is smoothed. Share a single loop with the same position and skin weights.
+    const waist = isShorts ? { bitMask: GARMENT_BITS.SHORTS, offsetM: 0.0056 } : { bitMask: GARMENT_BITS.TROUSERS, offsetM: 0.0064 };
+    const join = bottomOff || isSkirt ? { bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 } : waist;
+    if (topOff && !stowed) {
+      const base = createClothingMaterial('#475569', 'knit', render, profile);
+      trackMat(base.material);
+      trackTex(base.map);
+      bindGarment('underwear_top', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_TOP, offsetM: 0.0028, drapeStrength: 0.45, join }), base.material);
     } else {
-      const splitPelvisY = hipY - 0.04;
-      const splitKneeY = kneeY + 0.02;
-      bindGarment(
-        'pelvis_bottoms',
-        buildFittedGarmentGeometry(ev, {
-          bitMask: GARMENT_BITS.TROUSERS,
-          offsetM: 0.0064,
-          minY: splitPelvisY,
-          freezeMinYEdge: true,
-        }),
-        botPack.material,
-      );
-      bindGarment(
-        'thigh',
-        buildFittedGarmentGeometry(ev, {
-          bitMask: GARMENT_BITS.TROUSERS,
-          offsetM: 0.0064,
-          minY: splitKneeY,
-          maxY: splitPelvisY,
-          freezeMinYEdge: true,
-          freezeMaxYEdge: true,
-        }),
-        botPack.material,
-      );
-      bindGarment(
-        'shin',
-        buildFittedGarmentGeometry(ev, {
-          bitMask: GARMENT_BITS.TROUSERS,
-          offsetM: 0.0064,
-          maxY: splitKneeY,
-          freezeMaxYEdge: true,
-        }),
-        botPack.material,
-      );
-    }
+      const topFabric: ClothingFabricKind = isHoodieOrBlazer ? 'fleece' : 'cotton';
+      const topPack = createClothingMaterial(ramps.top.base, topFabric, render, profile);
+      trackMat(topPack.material);
+      trackTex(topPack.map);
 
-    if (pal.shoeStyle !== 'barefoot') {
+      if (path) {
+        const tee = createClothingMaterial('#e2e8f0', 'cotton', render, profile);
+        trackMat(tee.material);
+        trackTex(tee.map);
+        bindGarment(
+          'jacket_lining',
+          fitted({ bitMask: GARMENT_BITS.TEE, lining: true, offsetM: 0.0029, drapeStrength: 0.6, join: isSkirt && !bottomOff ? undefined : join }),
+          tee.material,
+        );
+      }
+      const shell = bindGarment(
+        stowed ? 'stowed_jacket' : 'torso_clothing',
+        fitted({
+          bitMask: topBit,
+          splitFront: !!path,
+          join: isSkirt && !bottomOff ? undefined : join,
+          offsetM: isHoodieOrBlazer ? 0.0072 : 0.0056,
+          drapeStrength: isHoodieOrBlazer ? 0.88 : 0.68,
+        }),
+        topPack.material,
+        true,
+      );
+      if (adjustable) {
+        topPack.material.vertexColors = true;
+        const tab = zipper
+          ? new THREE.Mesh(
+              trackGeo(new THREE.BoxGeometry(0.017, 0.032, 0.009)),
+              trackMat(new THREE.MeshStandardMaterial({ color: 0xf0b352, metalness: 0.45, roughness: 0.33 })),
+            )
+          : undefined;
+        if (tab) {
+          tab.name = 'zipper_tab';
+          root.add(tab);
+          garments.register(tab, 'lifesim.look.topLayer', { rigid: true });
+        }
+        adjustments = createGarmentAdjustments(shell, topStyle, restWorldPositions, tab, garments, () => resumeElbows?.());
+        adjustments.set(stowed ? pal.stowedJacket!.handles : (pal.garmentAdjustments ?? {}));
+        if (path && !pal.handlingHeadwear && !pal.handlingBag)
+          dressing = createJacketDressing(root, shell, tab, adjustments, restWorldPositions, stowed, garments.cancel, path);
+      }
+    }
+    if (bottomOff) {
+      const base = createClothingMaterial('#334155', 'knit', render, profile);
+      trackMat(base.material);
+      trackTex(base.map);
+      bindGarment('underwear_bottom', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), base.material);
+    } else {
+      const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';
+      const botPack = createClothingMaterial(isDress ? ramps.top.base : ramps.bottom.base, isDress ? 'cotton' : botFabric, render, profile);
+      trackMat(botPack.material);
+      trackTex(botPack.map);
+
+      if (isSkirt) {
+        const skGeo = trackGeo(new THREE.BufferGeometry());
+        const skPos = new Float32Array(ev.skirtPos.length);
+        skPos.set(ev.skirtPos);
+        const skirtCutY = kneeY - 0.04;
+        const trimmedTris: number[] = [];
+        for (let i = 0; i < asset.skirt.tris.length; i += 3) {
+          const a = asset.skirt.tris[i]!;
+          const b = asset.skirt.tris[i + 1]!;
+          const c = asset.skirt.tris[i + 2]!;
+          const cy = (skPos[a * 3 + 1]! + skPos[b * 3 + 1]! + skPos[c * 3 + 1]!) / 3;
+          if (cy >= skirtCutY) trimmedTris.push(a, b, c);
+        }
+        skGeo.setAttribute('position', new THREE.BufferAttribute(skPos, 3));
+        skGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(asset.skirt.uv), 2));
+        const skIdx = new Uint8Array(asset.skirt.skinIdx);
+        const skW = new Float32Array(asset.skirt.skinW.length);
+        for (let i = 0; i < asset.skirt.skinW.length; i++) skW[i] = asset.skirt.skinW[i]! / 255;
+        skGeo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(skIdx, 4));
+        skGeo.setAttribute('skinWeight', new THREE.BufferAttribute(skW, 4));
+        skGeo.setIndex(trimmedTris);
+        skGeo.computeVertexNormals();
+        skirtPanel = bindGarment('skirt', skGeo, botPack.material, true);
+
+        bindGarment('pelvis_bottoms', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), botPack.material);
+      } else if (isShorts) {
+        bindGarment('pelvis_bottoms', fitted(waist), botPack.material, true);
+      } else {
+        const splitPelvisY = hipY - 0.04;
+        const splitKneeY = kneeY + 0.02;
+        bindGarment(
+          'pelvis_bottoms',
+          fitted({
+            ...waist,
+            minY: splitPelvisY,
+            freezeMinYEdge: true,
+          }),
+          botPack.material,
+        );
+        bindGarment(
+          'thigh',
+          fitted({
+            bitMask: GARMENT_BITS.TROUSERS,
+            offsetM: 0.0064,
+            minY: splitKneeY,
+            maxY: splitPelvisY,
+            freezeMinYEdge: true,
+            freezeMaxYEdge: true,
+          }),
+          botPack.material,
+        );
+        bindGarment(
+          'shin',
+          fitted({
+            bitMask: GARMENT_BITS.TROUSERS,
+            offsetM: 0.0064,
+            maxY: splitKneeY,
+            freezeMaxYEdge: true,
+          }),
+          botPack.material,
+        );
+      }
+    }
+    if (shoesOn) {
       const shoeColor = mixHex(ramps.shoes.base, ramps.shoes.deepShade, 0.35);
-      const shoePack = createClothingMaterial(shoeColor, 'leather', render, profile);
+      const shoePack = createClothingMaterial('#ffffff', 'leather', render, profile);
+      shoePack.material.vertexColors = true;
+      shoePack.material.roughness = pal.shoeStyle === 'sneakers' ? 0.65 : 0.5;
       trackMat(shoePack.material);
       trackTex(shoePack.map);
-      bindGarment(
-        'shoes',
-        buildFittedGarmentGeometry(ev, { bitMask: GARMENT_BITS.SHOES, offsetM: 0.006, maxY: ankleY + 0.042 * ev.scaleY }),
-        shoePack.material,
-      );
+      footwear = bindGarment('shoes', buildFootwear(ev, pal.shoeStyle, shoeColor), shoePack.material);
     }
   }
 
+  endClothing();
   // 6. Live Facial Expression, Oral/Throat/Tongue, Physiology, Body & Mod Controller
   let activeExpr: string = pal.expression ?? 'calm';
   let activeMakeup: MakeupConfig | undefined = pal.makeupConfig;
@@ -1179,7 +1408,49 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let lastCallerElapsed = 0;
 
   const physioEngine = createAnatomyPhysiologyEngine();
-  const bodyController = createBodyAnimationController({ bones, restWorldPositions, parents });
+  if (pal.handlingHeadwear) {
+    const { profile, stowed } = pal.handlingHeadwear;
+    dressing = createHeadwearDressing(root, bones, restWorldPositions, hairAnchors, profile, stowed);
+  } else if (pal.wornHeadwear) {
+    const hat = fittedHeadwear(headBone, hairAnchors, pal.wornHeadwear);
+    trackGeo(hat.geometry);
+    trackMat(hat.material);
+  }
+  const bagProfile = pal.handlingBag?.profile ?? pal.wornBag;
+  let wornBagMesh: THREE.Mesh | undefined;
+  const bendArms = createElbowBend(torsoMesh, ev.asset.torsoSrc, armPanels, !!path);
+  restoreElbows = bendArms.restore;
+  resumeElbows = () => {
+    if (lastBodyFrame) bendArms.step();
+  };
+  const guideBagArm = bagProfile && createBagArmGuide(bones, bagProfile);
+  if (pal.handlingBag) {
+    const { profile, stowed } = pal.handlingBag;
+    const bag = createBagDressing(
+      root,
+      bones,
+      restWorldPositions,
+      profile,
+      stowed,
+      ev.handAxes?.[activeHand],
+      () => {
+        bendArms.restore();
+        bendArms.step();
+      },
+      (weight) => clearance.aroundWrist(profile.hand === 'left', weight),
+    );
+    palmContact = bag.palmContact;
+    dressing = bag.handling;
+    wornBagMesh = bag.mesh;
+    updateBagContact = bag.updateContact;
+    updateBagGrip = bag.updateGrip;
+  } else if (pal.wornBag) {
+    const { mesh, contact } = fittedBag(root, bones, restWorldPositions, pal.wornBag);
+    updateBagContact = contact;
+    wornBagMesh = mesh;
+    trackGeo(mesh.geometry);
+    trackMat(mesh.material);
+  }
   let lastBodyFrame: BodyFrameResult | null = null;
   let lastOralRes: OralFrameResult | null = null;
   let lastTelemetry: AnatomyTelemetry | null = null;
@@ -1203,10 +1474,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const chestRSurf = new THREE.Vector3(-0.078 * (ev.scaleXZ ?? 1), chestRefY - 0.03, 0.14 * (ev.scaleXZ ?? 1));
   let bestPelvisZ = -Infinity;
   const pelvisAntSurf = new THREE.Vector3(0, hipBase.y - 0.072, 0.088 * (ev.scaleXZ ?? 1));
-  let minPelvisY = Infinity;
-  const pelvisInfSurf = new THREE.Vector3(0, hipBase.y - 0.112, 0.018 * (ev.scaleXZ ?? 1));
+  let bestInferiorScore = Infinity;
+  const pelvisInfSurf = new THREE.Vector3(0, hipBase.y - 0.124 * ev.scaleY, 0.006 * ev.scaleXZ);
   let bestPosteriorScore = Infinity;
-  const pelvisPostSurf = new THREE.Vector3(0, hipBase.y - 0.084, -0.032 * (ev.scaleXZ ?? 1));
+  const pelvisPostSurf = new THREE.Vector3(0, hipBase.y - 0.084 * ev.scaleY, -0.032 * ev.scaleXZ);
   let bestPerinealScore = Infinity;
   const perinealSurf = pelvisInfSurf.clone();
   const chestCandL: number[] = [];
@@ -1229,19 +1500,32 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         chestRSurf.set(bx, by, bz);
       }
     }
+    // Rank posterior samples in the pre-scale frame. A fixed world-space
+    // target can jump across a fold as stature changes. Keep the chosen
+    // vertex on the actual fitted surface.
+    const drop = (hipBase.y - by) / ev.scaleY;
+    const depth = bz / ev.scaleXZ;
+    if (Math.abs(bx) < 0.018 * ev.scaleXZ && drop < 0.135 && drop > 0.062 && depth < -0.016 && depth > -0.058) {
+      const score = Math.abs(drop - 0.084) + Math.abs(depth + 0.032) * 0.85;
+      if (score < bestPosteriorScore) {
+        bestPosteriorScore = score;
+        pelvisPostSurf.set(0, by, bz);
+      }
+    }
+    // Use the same fitted row near the midline as the neutral mesh.
+    // Taking the lowest point can follow the inner thigh as it widens,
+    // moving the attachment and its support down towards the knee.
+    if (Math.abs(bx) < 0.018 * ev.scaleXZ && drop > 0.07 && drop < 0.155 && depth > -0.015 && depth < 0.035) {
+      const score = Math.abs(drop - 0.124) + Math.abs(depth - 0.006);
+      if (score < bestInferiorScore) {
+        bestInferiorScore = score;
+        pelvisInfSurf.set(0, by, bz);
+      }
+    }
     if (Math.abs(bx) < 0.018) {
       if (by > hipBase.y - 0.098 && by < hipBase.y - 0.052 && bz > 0.04 && bz > bestPelvisZ) {
         bestPelvisZ = bz;
         pelvisAntSurf.set(0, by, bz);
-      }
-      if (by > hipBase.y - 0.175 && by < hipBase.y - 0.055 && bz > -0.025 && bz < 0.065 && by < minPelvisY) {
-        minPelvisY = by;
-        pelvisInfSurf.set(0, by, bz);
-      }
-      const postScore = Math.abs(by - (hipBase.y - 0.084)) + Math.abs(bz + 0.032) * 0.85;
-      if (by > hipBase.y - 0.135 && by < hipBase.y - 0.062 && bz < -0.016 && bz > -0.058 && postScore < bestPosteriorScore) {
-        bestPosteriorScore = postScore;
-        pelvisPostSurf.set(0, by, bz);
       }
       const perinealScore = Math.abs(by - (hipBase.y - 0.125)) + Math.abs(bz - 0.004) * 0.6;
       // True midline only: inner-thigh skin can come within ~6 mm of x = 0 and sits lower than the crotch.
@@ -1253,8 +1537,33 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   // The chest apex is the local summit of the breast or pectoral mound, not the most forward vertex: on a flat or
   // forward-leaning chest that sits on the sternal plateau, centimetres medial of the mound.
-  chestApex(chestCandL, bestChestLZ, chestLSurf);
-  chestApex(chestCandR, bestChestRZ, chestRSurf);
+  // Near a flat surface a moving ridge can outscore the mound and pull
+  // the anchor away from the dense rings. Follow the source landmark as
+  // the contour compresses, keeping the usual peak fit for fuller forms.
+  const sites = compressedChestSites(ev.asset);
+  const follow = sites ? THREE.MathUtils.smoothstep(-(builtWeights[CHEST_SIZE_MORPH] ?? 0), 0.1, 0.42) : 0;
+  if (follow < 1) {
+    chestApex(chestCandL, bestChestLZ, chestLSurf);
+    chestApex(chestCandR, bestChestRZ, chestRSurf);
+  }
+  if (sites && follow) {
+    chestLSurf.lerp(new THREE.Vector3().fromArray(ev.bodyPos, sites.left), follow);
+    chestRSurf.lerp(new THREE.Vector3().fromArray(ev.bodyPos, sites.right), follow);
+  }
+  const swingClearance = createSwingClearance(ev, restWorldPositions, garmentGeometries, bones, torsoMesh, skirtPanel);
+  const clearance = createArmClearance(ev, restWorldPositions, garmentGeometries, bones);
+  const bodyController = createBodyAnimationController({
+    clearance,
+    swingClearance,
+    handAxes: ev.handAxes,
+    bones,
+    restWorldPositions,
+    parents,
+    chestDepth: Math.max(chestLSurf.z, chestRSurf.z) - restWorldPositions[2]!.z,
+    armScale: pal.armScale,
+    shoulderScale: pal.shoulderScale,
+  });
+
   const anatomicalAnchors: Rig3DAnatomicalAnchors = {
     chestL: chestLSurf,
     chestR: chestRSurf,
@@ -1293,18 +1602,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     morphBudget: { maxTargets: startDetail.maxMorphCorrectives, maxBytes: startDetail.morphMemoryBytes },
     // Every visible appendage vertex copies every torso morph target (positions only).
     extraMorphVertices: () => skinAppendages?.cost().vertices ?? 0,
+    extraMorphBytes: (id) => bendPanelBytes(bendPanels, id),
     channels: surfaceChannels,
     staticDisplacement,
+    previewAttribute: CHEST_SIZE_PREVIEW_ATTR,
   });
+  const previewScalars = new Map<(typeof torsoAxes)[number], Float32Array>();
   const onTorsoRebuilt = () => {
+    restoreElbows();
+    previewScalars.clear();
     if (!surfaceRegions) return;
     torsoPosition = torsoGeo.getAttribute('position') as THREE.BufferAttribute;
     torsoBasePos = new Float32Array(surfaceRegions.basePositions());
     torsoBaseNrm = new Float32Array(surfaceRegions.baseNormals());
-    // Vertex count and morph targets changed: drop GPU buffers and morph textures; they re-upload on the next render.
-    torsoGeo.dispose();
     torsoMesh.updateMorphTargets();
     torsoOutline?.updateMorphTargets();
+    if (bendPanels.length) panelTargets = bindBendPanels(torsoMesh, ev.asset.torsoSrc, bendPanels);
     // Ports add a second geometry group (canal mucosa); without ports the skin keeps its single material.
     (torsoMesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>).material = torsoGeo.groups.length
       ? [skinMat, portCanalMat]
@@ -1326,9 +1639,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const portCanalMat = trackMat(
     createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms: skinMat.userData.perfusionUniforms, roughness: 0.38, clearcoat: 0.25 }),
   );
+  portCanalMat.defines = { ...portCanalMat.defines, STUDIO_CAVITY: 1 };
   portCanalMat.name = 'port_canal_mucosa';
   portCanalMat.userData.inspectionRole = 'canal';
-  const allowAdultContent = isAdultHooksAllowed(pal.age);
   const offTorsoRebuilt = surfaceRegions.onRebuild(onTorsoRebuilt);
   // Body ports (T-2519): openings + canals welded into torso_skin, solved per frame.
   const initialDetail = startDetail;
@@ -1336,6 +1649,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     regions: surfaceRegions,
     geometry: torsoGeo,
     hipsBoneIndex: Math.max(0, bones.indexOf(bonesByName.hips!)),
+    thighs: {
+      left: bones.indexOf(bonesByName.lThigh!),
+      right: bones.indexOf(bonesByName.rThigh!),
+      springSide(index) {
+        const parent = softSlots[index - bones.length]?.parent;
+        if (!parent) return undefined;
+        return parent === bonesByName.lThigh ? 0 : parent === bonesByName.rThigh ? 1 : undefined;
+      },
+    },
     tessellation: { rings: initialDetail.canalRings, radial: initialDetail.canalRadial },
     allowAdult: allowAdultContent,
   });
@@ -1359,12 +1681,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
   const cleftSpec = glutealCleftRegionSpec({ gluteFullness01, scaleXZ: ev.scaleXZ ?? 1 });
   trackRegion(cleftSpec, surfaceRegions.register(cleftSpec));
+  for (const region of legBendRegions(pal, restWorldPositions, ev.scaleXZ, ev.scaleY, bpArr)) {
+    trackRegion(region, surfaceRegions.register(region));
+  }
   // Planned with the attachments' regions after they mount (one re-plan per build, T-2554); anything that reads the
   // region before then plans it on demand.
   let poseSignals: Rig3DPoseSignals = { ...REST_POSE_SIGNALS };
   const registerSurfaceRegion = (spec: Rig3DSurfaceRegionSpec): Rig3DSurfaceRegionHandle | null => {
     if (!surfaceRegions || !spec?.id) return null;
-    if (spec.adultOnly && !isAdultHooksAllowed(pal.age)) return null;
+    if (spec.adultOnly && !allowAdultContent) return null;
     try {
       return trackRegion(spec, surfaceRegions.register(spec));
     } catch {
@@ -1373,7 +1698,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
 
   // Soft tissue (T-2520): spring bones painted into the torso and every garment, GPU-skinned.
-  const isMinor = (pal.age ?? 26) < 18;
+  const isMinor = actorAge < 18;
   softTissue = createSoftTissueSystem({
     bonesByName,
     skeleton,
@@ -1383,7 +1708,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     root,
   });
   softTissue.addPaintTarget(torsoGeo);
-  for (const g of garmentGeometries) softTissue.addPaintTarget(g);
+  for (const g of garmentGeometries)
+    softTissue.addPaintTarget(g, fittedPaintPoint(g, ev.bodyPos, !!path && armPanels.some((panel) => panel.geometry === g)));
   // Skin-welded appendages (T-2525): share the torso's material, texture, weights and outline.
   // While attachments mount, appendage binds wait for the single torso rebuild after the last mount (T-2554): a bind
   // reads the refined region, and reading it mid-mount rebuilt the whole torso once per registration.
@@ -1462,11 +1788,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   {
     // Chest mass follows chest size (the same breast morph the body uses). Characters under 18 get the flat-chest
     // mass and lighter glutes: Base keeps their secondary motion minimal.
-    const breastMorph = clamp(
-      ((pal.chestScale ?? 1.0) - 1.0) * 2.1 + (pal.chestStyle === 'developed' ? 0.28 : pal.chestStyle === 'flat' ? -0.65 : 0),
-      -0.9,
-      1.15,
-    );
+    const breastMorph = builtWeights[CHEST_SIZE_MORPH] ?? 0;
     const presets = coreSoftBodyPresets({
       chestL: skinSites.get('chestL'),
       chestR: skinSites.get('chestR'),
@@ -1568,6 +1890,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return out;
   };
   skinContacts = createSkinContactSystem({
+    coveredTriangles: coveredSkinFaces(torsoGeo),
     rigidDiscs: () => skinAppendages?.rootDiscs() ?? [],
     geometry: torsoGeo,
     staticPositions: () => torsoStaticPos,
@@ -1585,11 +1908,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     allowAdult: allowAdultContent,
     maxContacts: initialDetail.maxSkinContacts,
   });
-  skinContacts.rebuild();
-
   // Scene colliders (T-2548): solids the scene places in the world (props, furniture, another body's limb). They push
   // the soft-tissue springs, and where they meet the skin they shape it ('shape' skin contacts); two soft bodies that
   // press on each other flatten against the plane between them.
+  // Attachments may query colliders during their initial mount.
+  const sceneObjects = createSceneObjectRenderer(root);
   const sceneColliders = new Map<string, Rig3DSceneCollider[]>();
   const _cm = new THREE.Matrix4();
   const _cp = new THREE.Vector3();
@@ -1608,7 +1931,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     m.compose(_cp, _cq, new THREE.Vector3(1, 1, 1));
     return [{ id: 'held-prop', shape: { kind: 'capsule', radiusMm, halfLengthMm }, matrixWorld: m }];
   };
-  const activeSceneColliders = (): Rig3DSceneCollider[] => [...sceneColliders.values()].flat().concat(heldPropColliders());
+  const activeSceneColliders = (): Rig3DSceneCollider[] => [...sceneColliders.values()].flat().concat(heldPropColliders(), sceneObjects.colliders);
   const skinningMatrix = (bi: number, out: THREE.Matrix4) =>
     out.multiplyMatrices(skeleton.bones[bi]!.matrixWorld, skeleton.boneInverses[bi]!).multiply(torsoMesh.bindMatrix);
   /** A world matrix into torso bind space through one bone's skinning, kept rigid. */
@@ -1897,75 +2220,121 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // customAnatomy the attachments see each frame; keys they follow live change it without a rebuild (T-2554).
   let liveCustomAnatomy = pal.customAnatomy;
   const liveCustomKeys = new Set<string>();
+  let supportsRefit = true;
   attachmentsMounting = true;
-  for (const hook of rig3DAttachmentHooksOf({ actorAge: pal.age })) {
+  const endMount = measure('attachment mount');
+  const worn = wardrobeFor(anatomyExtensionsOf(), Object.keys(bonesByName)).resolve((id) =>
+    id.startsWith('lifesim.look.') ? pal[id.slice(13) as keyof RigPalette] : pal.customAnatomy?.[id],
+  );
+  // Hooks can inspect skinStretch while mounting. Otherwise the initial
+  // region flush will index the finished skin, so skip indexing it twice.
+  const mountHooks = rig3DAttachmentHooksOf({ actorAge });
+  if (mountHooks.length) skinContacts.rebuild();
+  for (const hook of mountHooks) {
+    const garmentMount = (id: string) => {
+      if (!id.startsWith(hook.id + ':') || isBasewear || isUncensoredAdult || dressState !== 'clothed') return;
+      const piece = worn.get(id);
+      return piece?.worn && !piece.problem && !piece.stowed ? piece.mount : undefined;
+    };
+    if (!hook.garmentFitIndependent) supportsRefit = false;
     try {
-      const inst = hook.mount({
-        THREE,
-        root,
-        skeleton,
-        bonesByName,
-        anchors: anatomicalAnchors,
-        ev,
-        palette: pal,
-        skinMaterial: skinMat,
-        skinHex: ramps.skin.base ?? pal.skin ?? '#f4cab5',
-        hairColorId: pal.hair,
-        bodyScaleXZ: ev.scaleXZ ?? 1,
-        customAnatomy: pal.customAnatomy,
-        createMatchingSkinMaterial: (options = {}) =>
-          createMatchingSkinMaterial({
-            ramps,
-            render,
-            profile,
-            perfusionUniforms: skinMat.userData.perfusionUniforms,
-            ...options,
-          }),
-        deformTorsoVertices,
-        removeTorsoDeformation,
-        registerSurfaceRegion,
-        getPoseSignals: () => poseSignals,
-        torsoVertexRemap: () => surfaceRegions?.remap() ?? new Uint32Array(0),
-        registerPort,
-        registerObjectProfile,
-        registerSoftBody,
-        registerSkinAppendage: (spec) => {
-          const handle = skinAppendages?.register(spec) ?? null;
-          if (!handle) return null;
-          updateTorsoOutlineMask();
-          // The ink comes back where a removed appendage was.
-          const dispose = handle.dispose.bind(handle);
-          handle.dispose = () => {
-            dispose();
-            updateTorsoOutlineMask();
-          };
-          return handle;
-        },
-        setDetailChannel: (id, value) => surfaceChannels.setDetail(id, value),
-        setTintChannel: (id, colorHex, strength) => surfaceChannels.setTint(id, colorHex, strength),
-        getSkinContacts: () => skinContacts?.list() ?? [],
-        createTorsoSkinMaterial: () =>
-          trackMat(
-            createUniversalSkinMaterial(
-              skinTexPack.albedoMap,
-              skinTexPack.roughnessMap,
+      // Publish the finished skin weights once per hook. Appendages bind
+      // after mounting, and the next hook sees the completed paint.
+      const inst = softTissue.batch(() =>
+        hook.mount({
+          THREE,
+          garmentMount,
+          fabricMotionEnabled: () => fabric.enabled,
+          registerGarment: (mesh, id, options) => {
+            if (!garmentMount(id)) return () => {};
+            return garments.register(mesh, id, { ...options, rigid: worn.get(id)?.material === 'rigid' || options?.rigid });
+          },
+          root,
+          skeleton,
+          bonesByName,
+          anchors: anatomicalAnchors,
+          ev,
+          palette: pal,
+          skinMaterial: skinMat,
+          skinHex: ramps.skin.base ?? pal.skin ?? '#f4cab5',
+          hairColorId: pal.hair,
+          bodyScaleXZ: ev.scaleXZ ?? 1,
+          customAnatomy: pal.customAnatomy,
+          updateDynamicNormals,
+          createMatchingSkinMaterial: (options = {}) =>
+            createMatchingSkinMaterial({
               ramps,
               render,
               profile,
-              skinTexPack.bumpMap,
-              skinMat.userData.perfusionUniforms,
+              perfusionUniforms: skinMat.userData.perfusionUniforms,
+              ...options,
+            }),
+          deformTorsoVertices,
+          removeTorsoDeformation,
+          registerSurfaceRegion,
+          getPoseSignals: () => poseSignals,
+          torsoVertexRemap: () => surfaceRegions?.remap() ?? new Uint32Array(0),
+          registerPort,
+          registerObjectProfile,
+          registerSoftBody,
+          registerSkinAppendage: (spec) => {
+            const handle = skinAppendages?.register(spec) ?? null;
+            if (!handle) return null;
+            updateTorsoOutlineMask();
+            // The ink comes back where a removed appendage was.
+            const dispose = handle.dispose.bind(handle);
+            handle.dispose = () => {
+              dispose();
+              updateTorsoOutlineMask();
+            };
+            return handle;
+          },
+          setDetailChannel: (id, value) => surfaceChannels.setDetail(id, value),
+          setTintChannel: (id, colorHex, strength) => surfaceChannels.setTint(id, colorHex, strength),
+          bodyPose: getJointWorldPositions,
+          bodyClearance: (other) => measureBodyClearance(getJointWorldPositions(), other),
+          getSkinContacts: () => skinContacts?.list() ?? [],
+          sceneSeparation: (center, radiusMm) => {
+            const separation = new THREE.Vector3();
+            if (!Number.isFinite(radiusMm) || radiusMm <= 0) return separation;
+            const n = new THREE.Vector3();
+            for (const collider of activeSceneColliders()) {
+              const placed = placeCollider(collider.shape, collider.matrixWorld);
+              const d = placedSignedDistanceMm(placed, center, n);
+              if (Number.isFinite(d) && d < radiusMm) separation.addScaledVector(n, Math.min(radiusMm, radiusMm - d) * 0.001);
+            }
+            return separation.clampLength(0, radiusMm * 0.001);
+          },
+          createTorsoSkinMaterial: () =>
+            trackMat(
+              createUniversalSkinMaterial(
+                skinTexPack.albedoMap,
+                skinTexPack.roughnessMap,
+                ramps,
+                render,
+                profile,
+                skinTexPack.bumpMap,
+                skinMat.userData.perfusionUniforms,
+              ),
             ),
-          ),
-        style: { ...styleInfo, detail: detailSizing },
-        orificeUtils: {
-          createParametricOrificeProp: () => createParametricOrificeProp(THREE, { allowAdult: allowAdultContent }),
-          evaluateOrificeActionWave,
-          // The rig's age gate always wins over whatever the add-on passes.
-          createStandardOrificeController: (config) =>
-            createStandardOrificeController(THREE, { ...config, allowAdult: allowAdultContent && config.allowAdult !== false }),
-        },
-        registerOrifice: (controller) => orificeRegistry.register(controller),
-      });
+          style: { ...styleInfo, detail: detailSizing },
+          orificeUtils: {
+            createSurfaceBinding: (options) => createSurfaceBinding({ ...options, allowAdult: allowAdultContent }),
+            createParametricOrificeProp: () => createParametricOrificeProp(THREE, { allowAdult: allowAdultContent }),
+            evaluateOrificeActionWave,
+            // The rig's age gate always wins over whatever the add-on passes.
+            createStandardOrificeController: (config) =>
+              createStandardOrificeController(THREE, { ...config, allowAdult: allowAdultContent && config.allowAdult !== false }),
+          },
+          getContactPort: (id) => {
+            const port = orificeRegistry.get(id);
+            if (!port || (port.definition.adultOnly && !isAdultHooksAllowed(actorAge))) return;
+            const { binding, definition, getSocketWorld, getState, observeSurface } = port;
+            return { binding, definition, getSocketWorld, getState, observeSurface };
+          },
+          registerOrifice: (controller) => orificeRegistry.register(controller),
+        }),
+      );
       if (inst) {
         mountedAttachments.push(inst);
         for (const k of hook.liveCustomAnatomyKeys ?? []) if (typeof k === 'string') liveCustomKeys.add(k);
@@ -1974,18 +2343,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       // Never fail rig creation because of an external attachment hook.
     }
   }
+  // Morph controls rebuild the shared skeleton, even if another hook lists the key as live.
+  for (const key of bodyMorphControls(pal).keys()) liveCustomKeys.delete(key);
   attachmentsMounting = false;
   // Include every appendage in the final reserve and morph-memory plan, then rebuild all attachment regions and ports
   // once; that rebuild binds the pending appendages (or bind them here when nothing needed a rebuild).
+  endMount();
   const rebuildsBeforeMountFlush = surfaceRegions.stats().rebuilds;
   syncAppendageCosts(true);
   surfaceRegions.flush();
   if (surfaceRegions.stats().rebuilds === rebuildsBeforeMountFlush) skinAppendages?.rebindAll();
+  if (!torsoGeo.hasAttribute('skinStretch')) skinContacts.rebuild();
 
   // Hands on ports (T-2519): self hands via arm IK + finger bones, examiner hands as light meshes on the hips.
   const hipsBone = bonesByName.hips!;
   const hipsInverseBind = skeleton.boneInverses[Math.max(0, bones.indexOf(hipsBone))]!.clone();
-  const getPortBinding = (id: string): Rig3DPortBinding | undefined => (id === 'mouth' ? oralPort : portSystem?.get(id));
+  const getPortBinding = (id: string): Rig3DPortBinding | undefined => portSystem?.get(id) ?? orificeRegistry.get(id)?.binding;
   const getInspectionPort = (id: string): Rig3DInspectionPort | null => {
     const binding = getPortBinding(id);
     const handle = id === 'mouth' ? null : portSystem?.get(id);
@@ -1995,16 +2368,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       worldObject.updateWorldMatrix(true, false);
       if (handle) {
         const local = handle.frameAt(s);
+        hipsBone.updateWorldMatrix(true, false);
+        const transform = new THREE.Matrix4().multiplyMatrices(hipsBone.matrixWorld, hipsInverseBind);
         return {
-          position: torsoMesh.localToWorld(local.position.clone()),
-          axis: local.axis.clone().transformDirection(torsoMesh.matrixWorld).normalize(),
-          up: local.up.clone().transformDirection(torsoMesh.matrixWorld).normalize(),
-          right: local.right.clone().transformDirection(torsoMesh.matrixWorld).normalize(),
+          position: local.position.clone().applyMatrix4(transform),
+          axis: local.axis.clone().transformDirection(transform).normalize(),
+          up: local.up.clone().transformDirection(transform).normalize(),
+          right: local.right.clone().transformDirection(transform).normalize(),
         };
       }
-      const socket = mouthController.getSocketWorld();
+      const socket = orificeRegistry.get(id)!.getSocketWorld();
       const depth = THREE.MathUtils.clamp(s, 0, 1);
-      const throatBend = THREE.MathUtils.smoothstep(depth, 0.55, 1);
+      const throatBend = id === 'mouth' ? THREE.MathUtils.smoothstep(depth, 0.55, 1) : 0;
       const axis = socket.axis
         .clone()
         .addScaledVector(socket.up, throatBend * 0.55)
@@ -2015,6 +2390,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         .clone()
         .addScaledVector(socket.axis, -binding.getMetrics().lengthMm * depth * 0.001)
         .addScaledVector(socket.up, -18 * throatBend * 0.001);
+      if (binding.pathOffsetMm) {
+        const offset = binding.pathOffsetMm(depth);
+        const a = Math.max(0, depth - 0.005),
+          b = Math.min(1, depth + 0.005);
+        const u = binding.pathOffsetMm(a),
+          v = binding.pathOffsetMm(b);
+        const span = (b - a) * Math.max(1, binding.getMetrics().lengthMm);
+        position.addScaledVector(right, offset.u * 0.001).addScaledVector(up, offset.v * 0.001);
+        axis
+          .addScaledVector(right, (u.u - v.u) / span)
+          .addScaledVector(up, (u.v - v.v) / span)
+          .normalize();
+        right.crossVectors(up, axis).normalize();
+        up.crossVectors(axis, right).normalize();
+      }
       return { position, axis, up, right };
     };
     return {
@@ -2288,6 +2678,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     bone.updateMatrixWorld(true);
   };
 
+  const hipDepth = fittedHipDepth(ev, restWorldPositions);
   const applyPose = (pose: SkeletonPose) => {
     lastPose = pose;
     if (!explicitBodyLoopSet) bodyController.setAnimationState({ bodyLoop: 'pose-static' });
@@ -2299,10 +2690,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const midHipX = (pose.rHip.x + pose.lHip.x) * 0.5;
     const midShX = (pose.rShoulder.x + pose.lShoulder.x) * 0.5;
 
-    const spineLeanX = clamp((midShX - midHipX) * 1.6, -0.35, 0.35);
+    // Side-view source poses encode travel in screen X. Sending that directly
+    // to world X twists one shoulder across the torso. Recover heading from
+    // the eye/nose offset used by the pose library, fading with foreshortening.
+    const facing = clamp(((pose.lEye.x + pose.rEye.x) * 0.5 - pose.nose.x) / 0.006, -1, 1);
+    const side = facing * clamp((0.16 - Math.abs(pose.lShoulder.x - pose.rShoulder.x)) / 0.1, 0, 1);
+    const lateral = 1 - Math.abs(side);
+    const spineLeanX = lateral * clamp((midShX - midHipX) * 1.6, -0.35, 0.35);
+    const torsoPitch = side * Math.atan2(midShX - midHipX, Math.max(0.01, midHipY - (pose.lShoulder.y + pose.rShoulder.y) * 0.5));
     const hipDrop = clamp((midHipY - 0.508) * 1.4, -0.1, 0.45);
     bones[0]!.position.y = restWorldPositions[0]!.y - hipDrop * 0.45;
-    if (hipDrop > 0.04) bones[1]!.rotation.x = hipDrop * 0.35;
+    // A horizontal trunk moves as a unit. Flex the spine only on the
+    // approach to horizontal, keeping the pelvis and ribs aligned at full reach.
+    const flex = 0.2 * torsoPitch * Math.cos(torsoPitch) ** 2;
+    bones[0]!.rotation.x = torsoPitch - flex;
+    bones[1]!.rotation.x = flex + (hipDrop > 0.04 ? lateral * hipDrop * 0.35 : 0);
     bones[1]!.rotation.z = -spineLeanX;
     root.updateMatrixWorld(true);
 
@@ -2310,21 +2712,34 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const headPitch = clamp((pose.nose.y - (pose.neck.y - 0.072)) * 1.8, -0.28, 0.32);
     bones[4]!.rotation.set(headPitch, headYaw, clamp(-spineLeanX * 0.25, -0.2, 0.2));
 
-    const dir2d = (a: { x: number; y: number }, b: { x: number; y: number }, zBias: number) =>
-      tmpTargetDir.set(b.x - a.x, -(b.y - a.y), zBias).normalize();
+    const dir2d = (a: { x: number; y: number }, b: { x: number; y: number }, zBias: number, spread = 0, frontSpread = 0) =>
+      tmpTargetDir.set(lateral * (b.x - a.x + frontSpread) + Math.abs(side) * spread, a.y - b.y, lateral * zBias + side * (b.x - a.x)).normalize();
 
-    aimBoneToward(6, dir2d(pose.lShoulder, pose.lElbow, 0.02), 0.92);
-    aimBoneToward(7, dir2d(pose.lElbow, pose.lWrist, 0.06), 0.95);
-    aimBoneToward(10, dir2d(pose.rShoulder, pose.rElbow, 0.02), 0.92);
-    aimBoneToward(11, dir2d(pose.rElbow, pose.rWrist, 0.06), 0.95);
+    // Common forward travel of both knees on a lowered pelvis depicts a
+    // seat in profile. Use that travel for depth and leave the knees apart.
+    // A front squat or a single lifted knee retains its drawn separation.
+    const forward = Math.min((pose.lKnee.x - pose.lHip.x) * facing, (pose.rKnee.x - pose.rHip.x) * facing);
+    const seat = THREE.MathUtils.smoothstep(forward, 0.045, 0.11) * THREE.MathUtils.smoothstep(hipDrop, 0.06, 0.145);
+    const bendZ = clamp(hipDrop * 1.15, 0, 0.95);
+    const lower = (a: SkeletonPose['lHip'], b: SkeletonPose['lKnee'], bias: number, width: number) =>
+      dir2d(a, b, bias, 0, seat * (width - (b.x - a.x)));
+    aimBoneToward(13, lower(pose.lHip, pose.lKnee, bendZ, 0.04), 0.95);
+    aimBoneToward(14, lower(pose.lKnee, pose.lAnkle, -bendZ * 0.72, 0.01), 0.95);
+    aimBoneToward(16, lower(pose.rHip, pose.rKnee, bendZ, -0.04), 0.95);
+    aimBoneToward(17, lower(pose.rKnee, pose.rAnkle, -bendZ * 0.72, -0.01), 0.95);
 
-    const lLegBendZ = clamp(hipDrop * 1.15, 0, 0.95);
-    const rLegBendZ = clamp(hipDrop * 1.15, 0, 0.95);
-    aimBoneToward(13, dir2d(pose.lHip, pose.lKnee, lLegBendZ), 0.95);
-    aimBoneToward(14, dir2d(pose.lKnee, pose.lAnkle, -lLegBendZ * 0.72), 0.95);
-    aimBoneToward(16, dir2d(pose.rHip, pose.rKnee, rLegBendZ), 0.95);
-    aimBoneToward(17, dir2d(pose.rKnee, pose.rAnkle, -rLegBendZ * 0.72), 0.95);
+    const guide = (left: boolean, goal: THREE.Vector3) => guideSeatedWrist(goal, pose, left, seat, facing, hipDepth, restWorldPositions, root, bones);
+    const left = projectBentArm(pose, true, lateral, restWorldPositions, pal.armScale ?? 1, hipDepth);
+    const right = projectBentArm(pose, false, lateral, restWorldPositions, pal.armScale ?? 1, hipDepth);
+    aimBoneToward(6, dir2d(pose.lShoulder, pose.lElbow, left.upperZ, 0.052, left.outward), 0.92);
+    aimBoneToward(7, guide(true, dir2d(pose.lElbow, pose.lWrist, left.lowerZ, 0, left.returnX)), 0.95);
+    aimBoneToward(10, dir2d(pose.rShoulder, pose.rElbow, right.upperZ, -0.052, right.outward), 0.92);
+    aimBoneToward(11, guide(false, dir2d(pose.rElbow, pose.rWrist, right.lowerZ, 0, right.returnX)), 0.95);
 
+    bodyController.capturePose(fitStance(pose, lateral, root, bones, seat));
+    // A caller can draw immediately after applyPose, before the first tick.
+    // Fit that frame too, after capturing the uncorrected animation source.
+    if (pose !== BUILTIN_POSES['pushup-low']) clearance.apply(leftHandIkTargetWorld ? 0 : 1, rightHandIkTargetWorld ? 0 : 1);
     root.updateMatrixWorld(true);
   };
 
@@ -2392,15 +2807,39 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return {
       anatomyTriangles: Math.max(0, rs?.addedTriangles ?? 0) + ac.triangles,
       morphTargets: targets,
-      morphBytes: (rs?.morphBytes ?? 0) + morphTextureBytes(ac.morphVertices, targets, false),
+      morphBytes: (rs?.morphBytes ?? 0) + morphTextureBytes(ac.morphVertices, targets, false) + (panelTargets?.bytes ?? 0),
     };
   };
   const prevHipWorld = restWorldPositions[0]!.clone();
   const hipsVelocity = new THREE.Vector3();
   const propAxisWorld = new THREE.Vector3(0, 0, 1);
 
+  const blockedGrip = (point: THREE.Vector3) =>
+    activeSceneColliders().some((c) => {
+      const distance = placedSignedDistanceMm(placeCollider(c.shape, c.matrixWorld), point, new THREE.Vector3());
+      return Number.isFinite(distance) && distance < 22;
+    });
+  const occupiedHands = () => {
+    const busy: ('left' | 'right')[] = [];
+    if (leftHandIkTargetWorld || lastOrificeCoupling.leftHandIkTargetWorld) busy.push('left');
+    if (rightHandIkTargetWorld || lastOrificeCoupling.rightHandIkTargetWorld || (lastPropActive && lastPropHandHeld)) busy.push('right');
+    return busy;
+  };
+  function fitChest(wave: number) {
+    const chestExp = wave * 0.015;
+    bones[2]!.scale.set(1 + chestExp * 0.45, baseChestScaleY, 1 + chestExp * 0.58);
+    bones[5]!.position.y = restWorldPositions[5]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
+    bones[9]!.position.y = restWorldPositions[9]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
+  }
+  let lastFabricTime: number | undefined;
   const update = (dtSeconds: number, elapsedSeconds: number) => {
+    const discontinuity =
+      fabric.count > 0 &&
+      (dtSeconds < 0 || (lastFabricTime !== undefined && (elapsedSeconds < lastFabricTime || elapsedSeconds - lastFabricTime > 0.25)));
+    lastFabricTime = elapsedSeconds;
+    if (discontinuity) fabric.reset();
     const stepDt = playbackPaused ? 0 : (dtSeconds > 0 ? dtSeconds : 1 / 60) * playbackSpeed;
+
     if (!playbackPaused) {
       const callerJump = elapsedSeconds - lastCallerElapsed;
       lastCallerElapsed = elapsedSeconds;
@@ -2417,13 +2856,35 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       propAxisWorld.set(0, 0, 1).transformDirection(headBone.matrixWorld);
     }
 
+    bendArms.restore();
+    pressure.restore();
+    // Direct manipulation follows real time even on a frozen pose. Occupied
+    // hands keep their existing target. Never overwrite a scene IK request.
+    const groundShoes = dressing?.placing ? footwear : undefined;
+    const hands = dressing?.active
+      ? dressing.step(dtSeconds, occupiedHands(), blockedGrip)
+      : adjustments?.active
+        ? adjustments.step(dtSeconds, occupiedHands(), blockedGrip)
+        : undefined;
+    const grip = garments.update(dtSeconds);
+    const clothSide = garments.hand;
+    const canReach = grip && clothSide && !hands && !occupiedHands().includes(clothSide) && !blockedGrip(grip);
+    const clothLeft = canReach && clothSide === 'left' ? grip : undefined;
+    const clothRight = canReach && clothSide === 'right' ? grip : undefined;
+    // A bag closes each digit against the fitted band after the pose filter.
+    const grasp = dressing?.active && dressing.hand ? (pal.handlingBag ? 'relaxed' : 'cylinder-grip') : 'pinch';
     const bodyFrame = bodyController.update(stepDt, simTime, {
       root,
       restWorldDirs,
       hasStaticPose: lastPose !== null,
+      fitChest: (wave) => fitChest(wave + (lastOrificeCoupling.breathExertionBoost ?? 0)),
+      lowPushup: lastPose === BUILTIN_POSES['pushup-low'],
       expression: activeExpr,
       oralAction: lastOralRes?.visemeId.toLowerCase() ?? 'auto',
       oralFrame: lastOralRes,
+      groundShoes,
+      roomStride: dressing?.stride,
+      garmentBend: dressing?.bend,
       pelvisPitchOffset: lastOrificeCoupling.pelvisPitchOffset,
       pelvisThrustZ: lastOrificeCoupling.pelvisThrustZ,
       speaking: !!pal.speaking,
@@ -2432,10 +2893,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       propDiameterMm: lastPropDiameterMm,
       propHandTargetWorld: lastPropActive ? propHandleTargetWorld : undefined,
       propAxisWorld: lastPropActive ? propAxisWorld : undefined,
-      leftHandIkTargetWorld: lastOrificeCoupling.leftHandIkTargetWorld ?? leftHandIkTargetWorld,
-      rightHandIkTargetWorld: lastOrificeCoupling.rightHandIkTargetWorld ?? rightHandIkTargetWorld,
-      leftHandIkPose,
-      rightHandIkPose,
+      leftHandIkTargetWorld: lastOrificeCoupling.leftHandIkTargetWorld ?? leftHandIkTargetWorld ?? hands?.left ?? clothLeft,
+      leftHandIkWeight: hands?.left ? hands.leftWeight : undefined,
+      rightHandIkWeight: hands?.right ? hands.rightWeight : undefined,
+      rightHandIkTargetWorld: lastOrificeCoupling.rightHandIkTargetWorld ?? rightHandIkTargetWorld ?? hands?.right ?? clothRight,
+      leftHandIkPose: hands?.left || clothLeft ? grasp : leftHandIkPose,
+      rightHandIkPose: hands?.right || clothRight ? grasp : rightHandIkPose,
       lookAtTargetWorld,
     });
     bodyFrame.breathWave += lastOrificeCoupling.breathExertionBoost ?? 0;
@@ -2455,12 +2918,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     prevHipWorld.copy(_wTmpD);
     lastBodyFrame = bodyFrame;
+    adjustments?.positionPull();
+    dressing?.draw();
+    pad?.load(palmContact?.() ?? 0);
+    // Leave an authored pose, another interaction or an explicit IK
+    // owner in control. The bag's own reaching hand can ease into its grip.
+    if (guideBagArm && bagProfile && wornBagMesh?.visible && bodyFrame.bodyLoop !== 'pose-static') {
+      const left = bagProfile.hand === 'left';
+      const targeted = left ? bodyFrame.armIkActiveL : bodyFrame.armIkActiveR;
+      const ownReach = pal.handlingBag && hands && dressing?.active;
+      if (!targeted || ownReach)
+        guideBagArm((left ? hands?.leftWeight : hands?.rightWeight) ?? 0, root.matrixWorld.getMaxScaleOnAxis(), clearance.sleeveSpan(left));
+    }
 
     // Anatomical ribcage & clavicle breathing synced to bodyController
-    const chestExp = bodyFrame.breathWave * 0.015;
-    bones[2]!.scale.set(1 + chestExp * 0.45, baseChestScaleY, 1 + chestExp * 0.58);
-    bones[5]!.position.y = restWorldPositions[5]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
-    bones[9]!.position.y = restWorldPositions[9]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
+    if (!bodyFrame.braceFit) fitChest(bodyFrame.breathWave);
 
     syncExpressions(stepDt, simTime, bodyFrame);
 
@@ -2543,6 +3015,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       const infl = torsoMesh.morphTargetInfluences;
       if (infl && infl.length) {
         surfaceRegions.influencesFor(poseSignals, infl);
+        panelTargets?.sync();
         const olInfl = torsoOutline?.morphTargetInfluences;
         if (olInfl) for (let i = 0; i < olInfl.length; i++) olInfl[i] = infl[i] ?? 0;
       }
@@ -2572,13 +3045,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     attachmentsUpdating = false;
     if (activeModAnimId) {
-      const animHook = rig3DAnimationHooksOf({ actorAge: pal.age }).find((h) => h.id === activeModAnimId);
+      const animHook = rig3DAnimationHooksOf({ actorAge }).find((h) => h.id === activeModAnimId);
       try {
         animHook?.apply?.(modCtx);
       } catch {
         // Isolate external mod animation errors
       }
     }
+    advanceSceneContacts(root, modCtx.elapsedSeconds);
     lastOrificeCoupling = orificeRegistry.update(modCtx);
     // Attachments and the auto Anatomy Detail step-down can dirty the regions after the flush at the top of the frame.
     // Rebuild now: otherwise a lazy regionVerts() would rebuild the torso in the middle of the skin contacts update,
@@ -2592,6 +3066,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     fingerEffectors.update(stepDt);
     const tPorts = nowMs();
     portSystem?.update(stepDt);
+    sceneObjects.update();
     // Soft tissue after the body is posed; skin contacts and rim tension after the ports wrote this frame.
     const tSoft = nowMs();
     // Solids that shape the skin push the springs through their skin contacts; the rest (and all of them when skin
@@ -2602,13 +3077,19 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const tContacts = nowMs();
     updateColliderSkinContacts();
     skinContacts?.update(stepDt);
+    portSystem?.afterContacts(poseSignals);
     // Appendages welded to the skin (nipples, folds) ride the contacts and stay out of the solids.
     skinAppendages?.followContacts(skinOn ? skinContacts : null);
+    pressure.follow(skinOn ? skinContacts : null);
     const tEnd = nowMs();
     frameStats.portsMs = tSoft - tPorts;
     frameStats.softTissueMs = tContacts - tSoft;
     frameStats.skinContactsMs = tEnd - tContacts;
+    if (fabric.count && !discontinuity) fabric.update(dtSeconds > 0 ? stepDt : 0, garments.heldPanel);
 
+    timeStudioStage('elbow contour', bendArms.step);
+    if (updateBagContact) timeStudioStage('strap contact', updateBagContact);
+    if (updateBagGrip && dressing?.active) timeStudioStage('band grip', updateBagGrip);
     if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
     void _wTmpD;
   };
@@ -2651,7 +3132,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return { modelPoint: snap.point, modelNormal: snap.normal, worldPoint, worldNormal };
   };
 
-  const getJointWorldPositions = (): JointWorldMap => {
+  function getJointWorldPositions(): JointWorldMap {
     root.updateMatrixWorld(true);
     const out: JointWorldMap = {};
     const wp = (boneIdx: number) => bones[boneIdx]!.getWorldPosition(new THREE.Vector3());
@@ -2681,7 +3162,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     out.rEar = out.head.clone().add(new THREE.Vector3(-earOffset, ev.eyeCenterR.y - headJoint.y - 0.005, -0.01).applyQuaternion(wHeadQ));
 
     return out as Partial<Record<HumanoidJointKey, THREE.Vector3>>;
-  };
+  }
 
   // Camera framing reads this every frame: a mesh's box is recomputed only when its positions changed (T-2554).
   const boxVersion = new WeakMap<THREE.BufferGeometry, { attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute; version: number }>();
@@ -2775,6 +3256,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const setOrificeState = (id: string, state: Partial<Rig3DOrificeInput>) => orificeRegistry.setState(id, state);
   const setAllOrifices = (map: Record<string, Partial<Rig3DOrificeInput>>) => orificeRegistry.setAll(map);
   const resetAllOrifices = () => {
+    releasePortScene(root);
     orificeRegistry.resetAll();
     mouthPropOverrideActive = false;
     oralRig.setOralState({ action: 'auto', jawOpen: -1, lipPurse: 0, prop: { kind: 'none' } });
@@ -2861,7 +3343,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     lashMesh.visible = !isBackFacing;
   };
 
-  const dispose = () => {
+  const releaseAttachments = () => {
     for (const att of mountedAttachments) {
       try {
         att.dispose?.();
@@ -2869,6 +3351,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         // Ignore mod cleanup errors
       }
     }
+    releasePortScene(root, true);
+    sceneObjects.dispose();
     orificeRegistry.dispose();
     fingerEffectors.dispose();
     skinContacts?.dispose();
@@ -2880,6 +3364,23 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     sceneColliders.clear();
     softTissue?.dispose();
     softTissue = null;
+  };
+  const dispose = () => {
+    if (disposed) return;
+    restoreElbows();
+    disposed = true;
+    // Release the exact attributes the renderer uploaded before contact
+    // cleanup removes skinStretch or the region planner restores pristine data.
+    torsoGeo.dispose();
+    dressing?.dispose();
+    adjustments?.dispose();
+    garments.dispose();
+    pressure.dispose();
+    fabric.dispose();
+    // Shutdown restores the original weights. Avoid repainting every target
+    // as each attachment unregisters its bodies on the way out.
+    if (softTissue) softTissue.batch(releaseAttachments);
+    else releaseAttachments();
     portSystem?.dispose();
     portSystem = null;
     for (const id of ownedObjectProfiles) unregisterRig3DObjectProfile(id);
@@ -2887,11 +3388,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     offAnatomyDetail();
     offTorsoRebuilt();
     torsoDeformers.clear();
-    applyTorsoDeformers();
+    // Consumers may retain the attributes after disposal. Restore the
+    // undeformed buffers once, without re-running solvers on a retired rig.
+    torsoPosition.array.set(torsoBasePos);
+    torsoGeo.getAttribute('normal').array.set(torsoBaseNrm);
+    computeGeometryBounds(torsoGeo);
     surfaceRegions?.dispose();
     surfaceRegions = null;
     oralRig.dispose();
-    for (const g of geometries) g.dispose();
+    skeleton.dispose();
+    for (const g of new Set(geometries)) if (g !== torsoGeo) g.dispose();
     for (const m of materials) m.dispose();
     for (const t of textures) t.dispose();
   };
@@ -2943,18 +3449,60 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
   // Live chest-size preview (T-2554): the torso takes Δweight × the chest-size morph, as a plain (not pointwise)
   // deformer, so nothing re-plans while the slider moves. The stage rebuilds the rig once the slider is let go.
-  const chestSizeWeight = (p: RigPalette) => resolveMorphWeights(p, render, profile)[CHEST_SIZE_MORPH] ?? 0;
-  const builtChestSizeWeight = chestSizeWeight(pal);
+  let previewBody: EvaluatedUniversalHuman | undefined;
+  let normalScratch: Float32Array | undefined;
+  const directions = new Map<string, Float32Array>();
+  const direction = (name: string) => {
+    if (!directions.has(name)) directions.set(name, bodyMorphDirection(ev, name)!);
+    return directions.get(name)!;
+  };
   const previewPalette = (next: RigPalette): boolean => {
+    if ((next.garmentEasePct ?? 0) !== currentEase || (next.garmentDrapePct ?? 0) !== currentDrape) return false;
     const a = pal as unknown as Record<string, unknown>;
     const b = next as unknown as Record<string, unknown>;
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      if (PREVIEW_PALETTE_KEYS.has(k) || a[k] === b[k]) continue;
+      if (k === 'garmentEasePct' || k === 'garmentDrapePct' || PREVIEW_PALETTE_KEYS.has(k) || a[k] === b[k]) continue;
       if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
     }
+    if (isBasewear && needsTop(next) !== wearTop) return false;
     if (!applyLiveCustomAnatomy(next.customAnatomy)) return false;
-    const dw = chestSizeWeight(next) - builtChestSizeWeight;
-    if (Math.abs(dw) < 1e-6) {
+    const weights = resolveMorphWeights(next, render, profile);
+    const change = (name: string) => (weights[name] ?? 0) - (builtWeights[name] ?? 0);
+    const dw = change(CHEST_SIZE_MORPH);
+    const shifts = torsoAxes.filter(([name]) => change(name) !== 0);
+    const restoring = dw === 0 && !shifts.length;
+    garments.cancel();
+    if (fabric.count) fabric.reset();
+    dressing?.cancel();
+    adjustments?.beforeFit();
+    // The skin delta alone misses the change in the support normal and
+    // bridge. Refit from the previewed welded surface with the original
+    // cut and binding. Scratch buffers are private to this rig and reused.
+    if (!restoring && previewRefitters.length) {
+      previewBody ??= { ...ev, bodyPos: ev.bodyPos.slice(), bodyNormals: ev.bodyNormals.slice() };
+      const arr = previewBody.bodyPos;
+      arr.set(ev.bodyPos);
+      if (dw) {
+        const cup = direction(CHEST_SIZE_MORPH);
+        for (let i = 0; i < arr.length; i++) arr[i]! += dw * cup[i]!;
+      }
+      for (const [name, axis] of shifts) {
+        const delta = direction(name),
+          scale = change(name);
+        for (let i: number = axis; i < arr.length; i += 3) arr[i]! += scale * delta[i]!;
+      }
+      const region = fitRegion(ev.asset, shifts.every(([name]) => name === 'chest_compression') ? chestFields : torsoFields);
+      normalScratch ??= new Float32Array(arr.length);
+      computeSmoothNormals(arr, region.skinFaces, previewBody.bodyNormals, {
+        rows: region.skinRows,
+        baseline: ev.bodyNormals,
+        scratch: normalScratch,
+      });
+      garmentSupport(previewBody, { region, rest: ev });
+    }
+    for (const refit of previewRefitters) refit(restoring ? undefined : previewBody);
+    adjustments?.afterFit();
+    if (restoring) {
       if (torsoDeformers.has(CHEST_SIZE_PREVIEW_DEFORMER)) removeTorsoDeformation(CHEST_SIZE_PREVIEW_DEFORMER);
       return true;
     }
@@ -2962,12 +3510,50 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       const dir = torsoGeo.getAttribute(CHEST_SIZE_PREVIEW_ATTR) as THREE.BufferAttribute | undefined;
       if (!dir || dir.count < count) return;
       const d = dir.array as Float32Array;
-      for (let i = 0; i < count * 3; i++) pos[i] = pos[i]! + dw * d[i]!;
+      if (dw) for (let i = 0; i < count * 3; i++) pos[i] = pos[i]! + dw * d[i]!;
+      for (const field of shifts) {
+        const [name, axis] = field;
+        // A slider only needs its own delta. Interpolate once per topology
+        // instead of uploading five unused attributes on every rig.
+        let attr = previewScalars.get(field);
+        if (!attr && surfaceRegions) {
+          const delta = direction(name);
+          attr = surfaceRegions.refineScalar(Float32Array.from(ev.asset.torsoSrc, (i) => delta[i * 3 + axis]!));
+          previewScalars.set(field, attr);
+        }
+        const scale = change(name);
+        if (attr) for (let i = 0; i < count; i++) pos[3 * i + axis]! += scale * attr[i]!;
+      }
     });
     return true;
   };
   return {
     kind: 'procedural',
+    garments,
+    fabricPaused: () => playbackPaused,
+    fabric,
+    get adjustments() {
+      return dressing?.stowed ? undefined : adjustments;
+    },
+    syncJacket(next, values) {
+      // A provider can depend on the resolved layer graph at mount time.
+      if (disposed || !dressing || !adjustments || rig3DAttachmentHooksOf({ actorAge }).length || rig3DAnimationHooksOf({ actorAge }).length)
+        return false;
+      dressing.setStowed(next);
+      return adjustments.set(values);
+    },
+    dressing,
+    beginDressing(fromFloor, finish) {
+      if (!dressing || disposed) throw Error('Select a fitted jacket.');
+      dressing.start(occupiedHands(), fromFloor, finish);
+    },
+    beginGarmentAction(key, to, finish) {
+      if (dressing?.stowed) throw Error('Put the jacket on first.');
+      dressing?.cancel();
+      if (!adjustments || disposed) throw Error('Select a compatible top.');
+      adjustments.start(key, to, occupiedHands(), finish);
+    },
+    adultContactsAllowed: allowAdultContent,
     root,
     applyPose,
     setExpression,
@@ -2979,6 +3565,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     setLookAtTarget,
     setHandIkTarget,
     attachPropToSocket,
+    getPosedSoleY,
+    getSolePlane: () => (footwear?.visible ? (footwear.geometry.boundingBox?.min.y ?? 0) : 0),
+    getBraceFit: () => lastBodyFrame?.braceFit,
     getInteractionSockets,
     getOralDebugMetrics,
     getAnatomyTelemetry,
@@ -2999,6 +3588,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     },
     setPortFingers: (source, spec) => fingerEffectors.set(source, spec),
     getPortFingers: () => fingerEffectors.status(),
+    getSceneShapes: () => {
+      const shapes = new Map<string, NonNullable<ReturnType<typeof normalizeObjectShapeSpec>>>();
+      for (const attachment of mountedAttachments)
+        for (const input of attachment.sceneShapes ?? []) {
+          const shape = normalizeObjectShapeSpec(input);
+          if (!shape || shapes.has(shape.id) || (shape.adultOnly && (!isUncensoredAdult || !isAdultHooksAllowed(actorAge)))) continue;
+          shapes.set(shape.id, shape);
+        }
+      return [...shapes.values()];
+    },
     getObjectProfiles: () => rig3DObjectProfilesOf({ includeAdult: allowAdultContent }),
     getSoftBodies: () => softTissue?.list() ?? [],
     inspectMeshQuality: (regionId?: string) => {
@@ -3020,6 +3619,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           if (!verts?.length) continue;
           const r = inspectMeshQuality(torsoGeo, { vertices: verts, triangleRange, covered, coverPositions });
           const audit = surfaceRegions.regionSpec(id)?.auditBulge;
+          if (audit) r.bulgeOptions = { ...audit };
           if (audit) r.bulge = bulgeOf(id, { ...audit, profileStepMm: 1.5, profileToMm: 3 * audit.innerMm });
           report.regions[id] = r;
         }
@@ -3079,6 +3679,26 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       viewDistanceM,
     }),
     setCustomAnatomy: (next) => applyLiveCustomAnatomy(next),
+    refitGarments(ease, drape) {
+      if (!supportsRefit || disposed || torsoDeformers.has(CHEST_SIZE_PREVIEW_DEFORMER)) return false;
+      if (![ease, drape].every((v) => Number.isFinite(v) && Math.abs(v) <= 100)) return false;
+      if (currentEase === ease && currentDrape === drape) return true;
+      garments.cancel();
+      if (fabric.count) fabric.reset();
+      dressing?.cancel();
+      adjustments?.beforeFit();
+      const finish = measure('garment refit');
+      const easeChanged = currentEase !== ease;
+      currentEase = ease;
+      currentDrape = drape;
+      for (const refit of refitters) refit(easeChanged);
+      clearance.refit();
+      swingClearance.refit();
+      adjustments?.afterFit();
+      finish();
+      return true;
+    },
+    setNailFinishes: (next) => setSkinNailFinishes(skinMat, next),
     previewPalette: (next) => previewPalette(next),
     setDetailPreset: (preset) => {
       detailOverride = !!preset;

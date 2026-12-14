@@ -1,4 +1,5 @@
 <script lang="ts">
+  import GarmentPieces from './GarmentPieces.svelte';
   import { onDestroy } from 'svelte';
   import type { GarmentDef, SavedOutfit, WardrobeSlotDef } from '@lifesim/engine';
   import {
@@ -395,6 +396,7 @@
       </section>
     {:else if tab === 'closet'}
       <section class="sp-section">
+        <GarmentPieces />
         <h3 class="sub-head">Currently Wearing</h3>
         <div class="slot-grid">
           {#each data.slots as slot (slot.id)}

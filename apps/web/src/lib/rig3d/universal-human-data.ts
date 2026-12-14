@@ -1,5 +1,12 @@
+import { nailBedAttribute } from './nail-beds';
+import { supportToes } from './toe-support';
+import { fitLegBends } from './leg-weights';
+import { blendFingerHinges, fitHands, preserveHandShape } from './hand-articulation';
+import { alignSleeveQuads, bindGarmentOpenings, createShellDrape, garmentBoundary, garmentSupport } from './garment-support';
+import { buildChestCompression } from './chest-compression';
 import * as THREE from 'three';
-import { resolvePhysique, type RigPalette } from '@lifesim/bundled';
+import { fitProportions } from './bind-proportions';
+import { frameBlendOf, profileContour, anatomyExtensionsOf, isAdultHooksAllowed, resolvePhysique, type RigPalette } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { UniversalSkinLandmarks } from './face-texture-painter';
 import type { RigStyleProfile } from './style-profile';
@@ -117,6 +124,8 @@ export interface DecodedHumanAsset {
   tongue: { pos: Int16Array; uv: Float32Array; tris: Uint16Array };
   skirt: { pos: Int16Array; uv: Float32Array; tris: Uint16Array; skinIdx: Uint8Array; skinW: Uint8Array };
   targets: Record<string, DecodedTarget>;
+  /** Shoulder faces above the torso UV split, in (mask, a, b, c) source groups. */
+  shoulderCuts?: Uint16Array;
 }
 
 function decodeBytes(b64: string): Uint8Array {
@@ -244,7 +253,169 @@ export function getUniversalHumanAsset(): DecodedHumanAsset {
     },
     targets,
   };
+  supportToes(cachedAsset);
+  smoothArmTransitions(cachedAsset);
+  blendFingerHinges(cachedAsset);
+  extendShoulders(cachedAsset);
+  buildChestCompression(cachedAsset);
+  // Paired shallow muscle volumes in the welded neutral mesh's local coordinates.
+  // Build this target once so fitted clothing and live previews use the exact same field.
+  const ids: number[] = [],
+    delta: number[] = [];
+  const q = cachedAsset.meta.posQuant;
+  const pos = cachedAsset.bodyPos;
+  for (let i = 0; i < pos.length; i += 3) {
+    const x = Math.abs(pos[i]! / q),
+      y = pos[i + 1]! / q,
+      z = pos[i + 2]! / q;
+    const u = (x - 0.078) / 0.083,
+      v = (y - 1.251) / 0.105;
+    const r = Math.max(0, 1 - u * u - v * v);
+    const front = clamp((z - 0.022) / 0.071, 0, 1);
+    // Blend into the clavicular fibres above the original muscle belly.
+    // The ridge rises laterally and fades before the arm and sternum.
+    const fan = Math.max(0, 1 - ((x - 0.077) / 0.075) ** 2 - ((y - 1.301 - 0.23 * (x - 0.077)) / 0.055) ** 2);
+    const lift = Math.round(q * (0.014 * r * r + 0.0035 * fan ** 3) * front * front * (3 - 2 * front));
+    if (lift) {
+      ids.push(i / 3);
+      delta.push(0, 0, lift);
+    }
+  }
+  cachedAsset.targets.pectoral = { idx: Uint16Array.from(ids), d: Int16Array.from(delta), eyeScale: 0 };
+  // Bone-neutral torso fields on the welded source. Positive Z faces forward.
+  // Restrict the cage to below the shoulder socket and fade out before the arms.
+  const falloff = (v: number) => Math.max(0, 1 - v * v) ** 3;
+  const target = (name: string, axis: 0 | 2, offset: (x: number, y: number, z: number) => number) => {
+    const indices: number[] = [],
+      shifts: number[] = [];
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i]! / q,
+        y = pos[i + 1]! / q,
+        z = pos[i + 2]! / q;
+      if (y < 0.82 || y > 1.38 || Math.abs(x) > 0.242) continue;
+      const shift = Math.round(q * offset(x, y, z));
+      if (!shift) continue;
+      indices.push(i / 3);
+      shifts.push(axis === 0 ? shift : 0, 0, axis === 2 ? shift : 0);
+    }
+    cachedAsset!.targets[name] = { idx: Uint16Array.from(indices), d: Int16Array.from(shifts), eyeScale: 0 };
+  };
+  const rib = (x: number, y: number) => falloff((y - 1.176) / 0.2) * falloff(Math.max(0, Math.abs(x) - 0.172) / 0.07);
+  target('rib_width', 0, (x, y) => 0.092 * x * rib(x, y));
+  target('rib_depth', 2, (x, y, z) => 0.094 * z * rib(x, y));
+  const anterior = (z: number) => falloff(Math.max(0, 0.107 - z) / 0.085);
+  target('belly_softness', 2, (x, y, z) => 0.033 * falloff(x / 0.174) * falloff((y - 0.988) / 0.166) * anterior(z));
+  target('abdominal', 2, (x, y, z) => {
+    // Paired rectus columns with soft tendinous intersections and a
+    // diagonal flank. Leave the midline and costal margins continuous.
+    const a = Math.abs(x);
+    const column = falloff((a - 0.039) / 0.046);
+    const span = falloff((y - 1.063) / 0.172);
+    const bands = 0.66 + 0.34 * Math.cos(((y - 1.054 + 0.09 * a) * 2 * Math.PI) / 0.067);
+    const flank = falloff((a - 0.094 - 0.22 * (y - 1.038)) / 0.045);
+    return anterior(z) * span * (0.01 * column * bands + 0.005 * flank);
+  });
   return cachedAsset;
+}
+
+// A steep change in upper-arm influence across a short edge can turn the underarm inside
+// out when the arms lower. Smooth just the mixed chest/arm weights once on welded source
+// vertices, before both the skin and its fitted clothes inherit them. Keep the four slots.
+function smoothArmTransitions({ meta, bodySkinIdx: indices, bodySkinW: weights, bodyPos, allTris }: DecodedHumanAsset) {
+  const chest = meta.boneNames.indexOf('chest');
+  const arms = [meta.boneNames.indexOf('lUpperArm'), meta.boneNames.indexOf('rUpperArm')];
+  const forearms = [meta.boneNames.indexOf('lForearm'), meta.boneNames.indexOf('rForearm')];
+  const wrists = ['lHand', 'rHand'].map((n) => meta.boneNames.indexOf(n));
+  const tips = ['lThumb2', 'rThumb2', 'lPinky1', 'rPinky1'].map((n) => meta.boneNames.indexOf(n));
+  const web = new Map<number, [number, number]>();
+  const hinge = new Set<number>();
+  const mixed = new Map<number, Set<number>>();
+  for (let i = 0; i < weights.length; i += 4) {
+    const bones = indices.subarray(i, i + 4);
+    // The forearm transitions around a narrow ring. One pass on edges
+    // shared with the corresponding upper arm keeps the inside of the
+    // elbow from folding over without reducing the requested flexion.
+    const a = arms.indexOf(bones[0]!);
+    const b = arms.indexOf(bones[1]!);
+    if ((a >= 0 && bones[1] === forearms[a]) || (b >= 0 && bones[0] === forearms[b])) {
+      hinge.add(i / 4);
+      mixed.set(i / 4, new Set());
+      continue;
+    }
+    // The thumb web and heel of the little finger can share a
+    // short edge directly with the palm. Keep other weights intact.
+    let tip = -1;
+    for (let j = 0; j < 4; j++)
+      if (tips.includes(bones[j]!)) {
+        tip = j;
+        break;
+      }
+    if (tip >= 0 && weights[i + tip]) {
+      const palm = bones.indexOf(wrists[tips.indexOf(bones[tip]!) % 2]!);
+      if (palm >= 0 && weights[i + palm]) {
+        web.set(i / 4, [tip, palm]);
+        mixed.set(i / 4, new Set());
+        continue;
+      }
+    }
+    const c = bones.indexOf(chest);
+    if (c >= 0 && weights[i + c] && arms.some((b) => bones.includes(b))) mixed.set(i / 4, new Set());
+  }
+  for (let t = 0; t < allTris.length; t += 3)
+    for (let k = 0; k < 3; k++) {
+      const row = mixed.get(allTris[t + k]!);
+      if (row) row.add(allTris[t + ((k + 1) % 3)]!).add(allTris[t + ((k + 2) % 3)]!);
+    }
+  // Short edges can carry a large change in influence where the arm turns
+  // into the torso. Diffuse in proportion to inverse squared edge length.
+  const passes = 5;
+  for (let pass = 0; pass < passes; pass++) {
+    const before = weights.slice();
+    for (const [v, row] of mixed) {
+      const i = v * 4;
+      const bones = indices.subarray(i, i + 4);
+      const elbow = hinge.has(v);
+      if (elbow && pass > 0) continue;
+      const digit = web.get(v);
+      if (digit && pass >= 1) continue;
+      const a = digit ? digit[0] : elbow ? 0 : bones.findIndex((b) => arms.includes(b));
+      const c = digit ? digit[1] : elbow ? 1 : bones.indexOf(chest);
+      let sum = 0,
+        mass = 0;
+      for (const other of row) {
+        const dx = bodyPos[v * 3]! - bodyPos[other * 3]!;
+        const dy = bodyPos[v * 3 + 1]! - bodyPos[other * 3 + 1]!;
+        const dz = bodyPos[v * 3 + 2]! - bodyPos[other * 3 + 2]!;
+        const w = 1 / Math.max(1, dx * dx + dy * dy + dz * dz);
+        mass += w;
+        for (let k = other * 4; k < other * 4 + 4; k++) if (indices[k] === bones[a]) sum += before[k]! * w;
+      }
+      if (!mass) continue;
+      const transfer = clamp(Math.round((sum / mass - before[i + a]!) * (digit ? 0.52 : elbow ? 0.66 : 0.5)), -before[i + a]!, before[i + c]!);
+      weights[i + a]! += transfer;
+      weights[i + c]! -= transfer;
+      // The rear axillary fold spans chest and upper arm. With the
+      // shoulder raised, the arm side can overtake the torso side.
+      // Blend once towards an equal share on this mixed strip only.
+      // Keep the baked total and all other influences exactly intact.
+      if (!elbow && !digit && pass === passes - 1) {
+        const q = meta.posQuant,
+          y = bodyPos[v * 3 + 1]! / q,
+          z = bodyPos[v * 3 + 2]! / q,
+          x = Math.abs(bodyPos[v * 3]! / q),
+          smooth = THREE.MathUtils.smoothstep;
+        const band =
+          smooth(x, 0.1, 0.144) *
+          (1 - smooth(x, 0.168, 0.21)) *
+          smooth(y, 1.18, 1.23) *
+          (1 - smooth(y, 1.253, 1.304)) *
+          (1 - smooth(z, -0.025, 0.02));
+        const share = Math.round(band * 0.12 * (weights[i + c]! - weights[i + a]!));
+        weights[i + a]! += share;
+        weights[i + c]! -= share;
+      }
+    }
+  }
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -252,6 +423,7 @@ function clamp(n: number, lo: number, hi: number): number {
 }
 
 export interface EvaluatedUniversalHuman {
+  handAxes?: ReturnType<typeof fitHands>;
   asset: DecodedHumanAsset;
   bodyPos: Float32Array;
   bodyNormals: Float32Array;
@@ -273,6 +445,7 @@ export interface EvaluatedUniversalHuman {
     earLobeR: THREE.Vector3;
   };
   eyeScale: number;
+  headSize: number;
   scaleXZ: number;
   scaleY: number;
 }
@@ -288,39 +461,107 @@ export const GARMENT_BITS = {
   SHOES: 128,
 } as const;
 
+// The head texture includes the top of the trapezius. Complete a shirt
+// across that texture boundary, keeping skin and cloth on the original
+// welded source indices. All cuts use the unscaled reference shape.
+function extendShoulders(asset: DecodedHumanAsset) {
+  const { bodyPos: p, meta, garmentMask } = asset;
+  const { TANK, TEE, LONGSLEEVE } = GARMENT_BITS;
+  const extra: number[] = [];
+  const collar = TEE | LONGSLEEVE;
+  function maskFor(a: number, b: number, c: number, mask: number) {
+    const div = 3 * meta.posQuant;
+    const mean = (k: number) => (p[a * 3 + k]! + p[b * 3 + k]! + p[c * 3 + k]!) / div;
+    const y = mean(1);
+    if (y < 1.214 || y > 1.426) return mask;
+    const x = Math.abs(mean(0)),
+      z = mean(2);
+    const r = (x / 0.076) ** 2 + ((z - 0.012) / (z > 0.012 ? 0.082 : 0.081)) ** 2;
+    const scoop = (x / 0.093) ** 2 + ((z - 0.015) / (z > 0.015 ? 0.101 : 0.092)) ** 2;
+    if (y > 1.326 && x < 0.19) {
+      if (r >= 1 && x < 0.18) mask |= collar;
+      else if (r < 1) mask &= ~collar;
+    }
+    const limit = 0.141 + 0.036 * Math.max(0, Math.min(1, (1.272 - y) / 0.058));
+    if (y > 1.214) {
+      mask &= ~TANK;
+      if (mask & TEE && x < limit && (y <= 1.292 || scoop >= 1)) mask |= TANK;
+    }
+    return mask;
+  }
+  for (let i = 0; i < garmentMask.length; i++) {
+    const v = (j: number) => asset.torsoSrc[asset.torsoTris[3 * i + j]!]!;
+    garmentMask[i] = maskFor(v(0), v(1), v(2), garmentMask[i]!);
+  }
+  for (let i = 0; i < asset.headTris.length; i += 3) {
+    const v = (j: number) => asset.headSrc[asset.headTris[i + j]!]!;
+    const a = v(0),
+      b = v(1),
+      c = v(2);
+    const mask = maskFor(a, b, c, 0);
+    if (mask) extra.push(mask, a, b, c);
+  }
+  asset.shoulderCuts = Uint16Array.from(extra);
+}
+const BODY_TARGETS = {
+  frame: 'gender_female',
+  shoulders: 'shoulders_broad',
+  waist: 'waist_slim',
+  hips: 'hip_wide',
+  muscle: 'body_muscle',
+  build: 'body_weight',
+} as const;
+
+export function bodyMorphControls(pal: RigPalette) {
+  const includeAdult = pal.dressState === 'uncensored' && Number.isFinite(pal.age) && isAdultHooksAllowed(pal.age);
+  const controls = new Map<string, string>();
+  for (const extension of anatomyExtensionsOf({ includeAdult })) {
+    for (const field of extension.fields ?? []) {
+      const id = field.bodyMorph;
+      if (field.kind !== 'slider' || !id || !Object.hasOwn(BODY_TARGETS, id)) continue;
+      controls.set(extension.id + ':' + field.key, BODY_TARGETS[id]);
+    }
+  }
+  return controls;
+}
+
 export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, _profile: RigStyleProfile): Record<string, number> {
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const build = pal.buildScale ?? 1.0;
 
-  let genderFem = 0;
-  if (pal.chestStyle === 'developed') genderFem += 0.82;
-  else if (pal.chestStyle === 'flat') genderFem -= 0.82;
-  if (pal.pronouns) {
-    const p = pal.pronouns.toLowerCase();
-    if (p.includes('she')) genderFem = Math.max(genderFem, 0.72);
-    else if (p.includes('he/') || p === 'he') genderFem = Math.min(genderFem, -0.72);
-  }
-  genderFem = clamp(genderFem, -1, 1);
+  const genderFem = frameBlendOf(pal) / 100;
+  const contour = (pal.chestContourPct ?? profileContour(pal.chestStyle)) / 100;
+  // A monotone curve through the original flat, subtle and full weights.
+  const projection = -0.65 + contour * (1.67 - 0.74 * contour);
 
   const fat = clamp(((pal.bodyFatPct ?? 24) - 24) / 30 + (build - 1.0) * 1.15, -0.85, 1.05);
   const muscle = clamp(((pal.muscleTonePct ?? 42) - 42) / 38 + phys.definitionVisibility * 0.25, -0.85, 1.05);
-  const breast = clamp(
-    ((pal.chestScale ?? 1.0) - 1.0) * 2.1 + (pal.chestStyle === 'developed' ? 0.28 : pal.chestStyle === 'flat' ? -0.65 : 0),
-    -0.9,
-    1.15,
-  );
+  // The former hard floor made the first 17 contour steps identical
+  // at minimum size. Compress only the lowest part of the range, with
+  // unit slope at the join and the same -0.9 endpoint at size 75.
+  const raw = ((pal.chestScale ?? 1.0) - 1.0) * 2.1 + projection;
+  const excess = Math.max(0, -0.82 - raw);
+  const breast = clamp(raw < -0.82 ? -0.82 - excess / (1 + excess * (1 / 0.08 - 1 / 0.355)) : raw, -0.9, 1.15);
 
   const faceShape = pal.faceShape ?? 'oval';
   const eyeShape = pal.eyeShape ?? 'almond';
   const noseStyle = pal.noseStyle ?? 'delicate';
   const lipFullness = pal.lipFullness ?? 'medium';
 
+  const softness = clamp((pal.bellySoftnessPct ?? 0) / 100, 0, 1);
+  const relief = (0.72 + 0.28 * muscle) * (1 - 0.52 * Math.max(0, fat)) * (1 - 0.67 * softness);
   const weights: Record<string, number> = {
+    rib_width: clamp((pal.ribWidthPct ?? 0) / 100, -1, 1),
+    rib_depth: clamp((pal.ribDepthPct ?? 0) / 100, -1, 1),
+    belly_softness: softness,
+    abdominal: clamp((pal.abdominalPct ?? 0) / 100, 0, 1) * relief,
     gender_female: genderFem,
     body_weight: fat,
     body_muscle: muscle,
     age_old: clamp(((pal.age ?? 26) - 34) / 42, 0, 1),
     breast_cup: breast,
+    chest_compression: Math.max(0, -breast) * THREE.MathUtils.smoothstep(-breast, 0.1, 0.46),
+    pectoral: clamp((pal.pectoralPct ?? 0) / 100, 0, 1),
     shoulders_broad: clamp(((pal.shoulderScale ?? 1.0) - 1.0) * 2.0, -1, 1),
     hip_wide: clamp(((pal.hipScale ?? 1.0) - 1.0) * 2.0, -1, 1),
     waist_slim: clamp((1.0 - (pal.waistScale ?? 1.0)) * 2.0, -1, 1),
@@ -343,10 +584,24 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, _pr
     brows_angle: pal.browShape === 'angled' || pal.browShape === 'high-arch' ? 0.55 : 0,
   };
 
+  // Only opt-in, namespaced slider values can override built-in targets.
+  // The evaluated mesh, joints and garment shell all consume this same shape.
+  if (pal.customAnatomy)
+    for (const [key, target] of bodyMorphControls(pal)) {
+      const raw = pal.customAnatomy[key];
+      if (typeof raw === 'number' && Number.isFinite(raw)) weights[target] = clamp(raw / 100, -1, 1);
+    }
   return weights;
 }
 
-export function computeSmoothNormals(pos: Float32Array, tris: Uint16Array, out: Float32Array): void {
+export function computeSmoothNormals(
+  pos: Float32Array,
+  tris: Uint16Array,
+  out: Float32Array,
+  subset?: { rows: Uint32Array; baseline: Float32Array; scratch: Float32Array },
+): void {
+  const dst = out;
+  if (subset) out = subset.scratch;
   out.fill(0);
   for (let i = 0; i < tris.length; i += 3) {
     const a = tris[i]! * 3;
@@ -374,11 +629,15 @@ export function computeSmoothNormals(pos: Float32Array, tris: Uint16Array, out: 
     out[c + 1]! += ny;
     out[c + 2]! += nz;
   }
-  for (let i = 0; i < out.length; i += 3) {
+  if (subset) dst.set(subset.baseline);
+  const rows = subset?.rows;
+  const count = rows?.length ?? out.length / 3;
+  for (let k = 0; k < count; k++) {
+    const i = rows ? rows[k]! : 3 * k;
     const l = Math.hypot(out[i]!, out[i + 1]!, out[i + 2]!) || 1;
-    out[i] = out[i]! / l;
-    out[i + 1] = out[i + 1]! / l;
-    out[i + 2] = out[i + 2]! / l;
+    dst[i] = out[i]! / l;
+    dst[i + 1] = out[i + 1]! / l;
+    dst[i + 2] = out[i + 2]! / l;
   }
 }
 
@@ -402,14 +661,14 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   const tonguePos = new Float32Array(asset.tongue.pos.length);
   for (let i = 0; i < tonguePos.length; i++) tonguePos[i] = asset.tongue.pos[i]! * invQ;
 
-  const joints = new THREE.Vector3() ? new Float32Array(asset.joints) : new Float32Array(asset.joints);
+  const joints = new Float32Array(asset.joints);
   const eyeCenterL = new THREE.Vector3(...asset.eyeCenterL);
   const eyeCenterR = new THREE.Vector3(...asset.eyeCenterR);
   let eyeScale = 1.0;
 
   const weights = resolveMorphWeights(pal, render, profile);
   for (const [tname, w] of Object.entries(weights)) {
-    if (Math.abs(w) < 0.005) continue;
+    if (!w) continue;
     const t = asset.targets[tname];
     if (!t) continue;
     const s = w * invQ;
@@ -474,6 +733,9 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     eyeScale += t.eyeScale * w;
   }
 
+  const headSize = pal.headScale ?? 1;
+  fitProportions(pal, asset, joints, bodyPos, skirtPos, [lashPos, teethPos, tonguePos], [eyeCenterL, eyeCenterR]);
+
   // Track base-to-morphed head joint translation so oralLandmarks stay locked to the head across chestStyle/age morphs
   const headJointIdx = asset.meta.boneNames.indexOf('head');
   const headMorphDx = headJointIdx >= 0 ? joints[headJointIdx * 3]! - asset.joints[headJointIdx * 3]! : 0;
@@ -503,7 +765,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   scaleArr(teethPos, true);
   scaleArr(tonguePos, true);
   scaleArr(joints, true);
-
+  preserveHandShape(asset, bodyPos, joints, scaleXZ, scaleY);
   eyeCenterL.y *= scaleY;
   eyeCenterR.y *= scaleY;
   const eyeHeadXz = 1 + (scaleXZ - 1) * 0.35;
@@ -530,21 +792,26 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   eyeCenterL.y += yShift;
   eyeCenterR.y += yShift;
 
+  const localHead = (v: number, i: number) => v + (headSize - 1) * (v - asset.joints[headJointIdx * 3 + i]!);
   const xformOralPt = (pt: [number, number, number]) =>
-    new THREE.Vector3((pt[0] + headMorphDx) * eyeHeadXz, (pt[1] + headMorphDy) * scaleY + yShift, (pt[2] + headMorphDz) * eyeHeadXz);
+    new THREE.Vector3(
+      (localHead(pt[0], 0) + headMorphDx) * eyeHeadXz,
+      (localHead(pt[1], 1) + headMorphDy) * scaleY + yShift,
+      (localHead(pt[2], 2) + headMorphDz) * eyeHeadXz,
+    );
   const ol = asset.oralLandmarks;
   const oralLandmarks = {
     oralRearCenter: xformOralPt(ol.oralRear.center),
-    oralRearRx: ol.oralRear.rx * eyeHeadXz,
-    oralRearRy: ol.oralRear.ry * scaleY,
+    oralRearRx: ol.oralRear.rx * headSize * eyeHeadXz,
+    oralRearRy: ol.oralRear.ry * headSize * scaleY,
     tmjPivot: xformOralPt(ol.tmjPivot),
     palateApex: xformOralPt(ol.palateApex),
     neckLumen: {
-      yTop: (ol.neckLumen.yTop + headMorphDy) * scaleY + yShift,
-      yBot: (ol.neckLumen.yBot + headMorphDy) * scaleY + yShift,
-      zCenter: (ol.neckLumen.zCenter + headMorphDz) * eyeHeadXz,
-      maxSafeRx: ol.neckLumen.maxSafeRx * eyeHeadXz,
-      maxSafeRz: ol.neckLumen.maxSafeRz * eyeHeadXz,
+      yTop: (localHead(ol.neckLumen.yTop, 1) + headMorphDy) * scaleY + yShift,
+      yBot: (localHead(ol.neckLumen.yBot, 1) + headMorphDy) * scaleY + yShift,
+      zCenter: (localHead(ol.neckLumen.zCenter, 2) + headMorphDz) * eyeHeadXz,
+      maxSafeRx: ol.neckLumen.maxSafeRx * headSize * eyeHeadXz,
+      maxSafeRz: ol.neckLumen.maxSafeRz * headSize * eyeHeadXz,
     },
     earLobeL: xformOralPt(ol.earLobeL),
     earLobeR: xformOralPt(ol.earLobeR),
@@ -555,6 +822,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
 
   return {
     asset,
+    handAxes: fitHands(asset.meta.boneNames, joints),
     bodyPos,
     bodyNormals,
     lashPos,
@@ -565,7 +833,8 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     eyeCenterL,
     eyeCenterR,
     oralLandmarks,
-    eyeScale: clamp(eyeScale * scaleY * 0.3 + eyeScale * 0.7, 0.78, 1.35),
+    headSize,
+    eyeScale: headSize * clamp(eyeScale * scaleY * 0.3 + eyeScale * 0.7, 0.78, 1.35),
     scaleXZ,
     scaleY,
   };
@@ -624,17 +893,25 @@ export function buildSubmeshGeometry(src: Uint16Array, uv: Float32Array, tris: U
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
+  fitLegBends(ev, src, sIdx, sW);
   geo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(sIdx, 4));
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(sW, 4));
   geo.setIndex(new THREE.BufferAttribute(new Uint16Array(tris), 1));
   return geo;
 }
 
+// Preserve connectivity under a garment for local contact and pressure.
+// Keep those triangles off the draw index and out of the GPU upload.
+const coveredFaces = new WeakMap<THREE.BufferGeometry, Uint16Array>();
+export function coveredSkinFaces(geo: THREE.BufferGeometry) {
+  return coveredFaces.get(geo);
+}
+
 /** Build torso skin geometry, culling occluded triangles strictly covered by active garments (preserving a 2-ring border around hems). */
 export function buildTorsoSkinGeometry(ev: EvaluatedUniversalHuman, occludedGarmentMask = 0): THREE.BufferGeometry {
   const { asset } = ev;
   if (occludedGarmentMask === 0) {
-    return buildSubmeshGeometry(asset.torsoSrc, asset.torsoUv, asset.torsoTris, ev);
+    return buildSubmeshGeometry(asset.torsoSrc, asset.torsoUv, asset.torsoTris, ev).setAttribute('nailBed', nailBedAttribute(asset));
   }
   const { torsoSrc, torsoTris, garmentMask } = asset;
   const numTris = garmentMask.length;
@@ -660,16 +937,78 @@ export function buildTorsoSkinGeometry(ev: EvaluatedUniversalHuman, occludedGarm
       borderVert[ic] = 1;
     }
   }
+  // The head renders independently of the torso mask. Treat its shared
+  // boundary as exposed, even where the whole torso side lies under a shirt.
+  const head = getHeadSrcLookup(asset.headSrc);
+  for (let i = 0; i < torsoSrc.length; i++) if (head.has(torsoSrc[i]!)) borderVert[i] = 1;
   const keptTris: number[] = [];
+  const hidden: number[] = [];
   for (let ti = 0; ti < numTris; ti++) {
     const ia = torsoTris[ti * 3]!;
     const ib = torsoTris[ti * 3 + 1]!;
     const ic = torsoTris[ti * 3 + 2]!;
     if ((garmentMask[ti]! & occludedGarmentMask) === 0 || borderVert[ia] || borderVert[ib] || borderVert[ic]) {
       keptTris.push(ia, ib, ic);
+    } else hidden.push(ia, ib, ic);
+  }
+  const geo = buildSubmeshGeometry(torsoSrc, asset.torsoUv, new Uint16Array(keptTris), ev);
+  geo.setAttribute('nailBed', nailBedAttribute(asset));
+  if (hidden.length) coveredFaces.set(geo, new Uint16Array(hidden));
+  return geo;
+}
+
+// UV splits must not introduce a lighting edge when an expression refreshes
+// the face. Leave the skin and mouth lining on distinct material boundaries.
+// All local indices refer to the unmodified head bake, shared by every rig.
+type HeadTopology = { faces: Uint16Array; copies: Uint32Array; neck: Uint32Array };
+const headTopology = new WeakMap<DecodedHumanAsset, HeadTopology>();
+function indexHeadNormals(asset: DecodedHumanAsset, triangles: Uint16Array, lining: Set<number>) {
+  if (headTopology.has(asset)) return;
+  const torso = torsoSourceLookup(asset.torsoSrc);
+  const representatives = Uint16Array.from(asset.headSrc, (_, i) => i);
+  const copies: number[] = [],
+    neck: number[] = [];
+  for (const [src, ids] of getHeadSrcLookup(asset.headSrc)) {
+    const first = ids[0]!;
+    for (const id of ids) {
+      if (torso.has(src)) neck.push(3 * id, 3 * src);
+      else if (id !== first && lining.has(id) === lining.has(first)) {
+        representatives[id] = first;
+        copies.push(3 * id, 3 * first);
+      }
     }
   }
-  return buildSubmeshGeometry(torsoSrc, asset.torsoUv, new Uint16Array(keptTris), ev);
+  headTopology.set(asset, {
+    faces: Uint16Array.from(triangles, (i) => representatives[i]!),
+    copies: new Uint32Array(copies),
+    neck: new Uint32Array(neck),
+  });
+}
+
+function copyHeadNormals(to: Float32Array, from: Float32Array, pairs: Uint32Array) {
+  for (let i = 0; i < pairs.length; i += 2) {
+    const dst = pairs[i]!,
+      src = pairs[i + 1]!;
+    to[dst] = from[src]!;
+    to[dst + 1] = from[src + 1]!;
+    to[dst + 2] = from[src + 2]!;
+  }
+}
+
+/** Update the posed head using the same area weighting as the body. Shared
+ * neck vertices use the full bind surface on both sides of the split. */
+export function refreshHeadNormals(ev: EvaluatedUniversalHuman, geometry: THREE.BufferGeometry) {
+  const plan = headTopology.get(ev.asset);
+  if (!plan) {
+    geometry.computeVertexNormals();
+    return;
+  }
+  const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  const n = normals.array as Float32Array;
+  computeSmoothNormals(geometry.getAttribute('position').array as Float32Array, plan.faces, n);
+  copyHeadNormals(n, n, plan.copies);
+  copyHeadNormals(n, ev.bodyNormals, plan.neck);
+  normals.needsUpdate = true;
 }
 
 export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeometry {
@@ -714,7 +1053,7 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
 
   // Mask out inverted-hull ink outlines on oral interior & anterior inner-face features (lips, nostrils, lids)
   const outlineMask = new Float32Array(asset.headSrc.length);
-  const headXz = 1 + (ev.scaleXZ - 1) * 0.35;
+  const headXz = ev.headSize * (1 + (ev.scaleXZ - 1) * 0.35);
   const frontZ = ev.eyeCenterL.z - 0.024 * headXz;
   const lowY = ev.oralLandmarks.palateApex.y - 0.05 * ev.scaleY;
   const highY = ev.eyeCenterL.y + 0.026 * ev.scaleY;
@@ -735,6 +1074,8 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
   }
   geo.setAttribute('aOutlineMask', new THREE.BufferAttribute(outlineMask, 1));
 
+  indexHeadNormals(asset, orderedTris, oralSet);
+  refreshHeadNormals(ev, geo);
   geo.addGroup(0, skinTris.length, 0);
   geo.addGroup(skinTris.length, oralTris.length, 1);
   return geo;
@@ -752,14 +1093,13 @@ export function applyLiveFaceExpressions(
   hyoidLift = 0,
   lipOpen = -1,
 ): void {
-  const { asset, bodyPos, bodyNormals, lashPos, teethPos, tonguePos, scaleY, scaleXZ } = ev;
+  const { asset, bodyPos, lashPos, teethPos, tonguePos, scaleXZ } = ev;
+  const scaleY = ev.scaleY * ev.headSize;
   const invQ = 1 / asset.meta.posQuant;
-  const headXz = 1 + (scaleXZ - 1) * 0.35;
+  const headXz = ev.headSize * (1 + (scaleXZ - 1) * 0.35);
 
   const hPos = headGeo.getAttribute('position') as THREE.BufferAttribute;
-  const hNorm = headGeo.getAttribute('normal') as THREE.BufferAttribute;
   const hPosArr = hPos.array as Float32Array;
-  const hNormArr = hNorm.array as Float32Array;
 
   const lPos = lashGeo.getAttribute('position') as THREE.BufferAttribute;
   const lPosArr = lPos.array as Float32Array;
@@ -779,9 +1119,6 @@ export function applyLiveFaceExpressions(
     hPosArr[i * 3] = bodyPos[sv * 3]!;
     hPosArr[i * 3 + 1] = bodyPos[sv * 3 + 1]!;
     hPosArr[i * 3 + 2] = bodyPos[sv * 3 + 2]!;
-    hNormArr[i * 3] = bodyNormals[sv * 3]!;
-    hNormArr[i * 3 + 1] = bodyNormals[sv * 3 + 1]!;
-    hNormArr[i * 3 + 2] = bodyNormals[sv * 3 + 2]!;
   }
   lPosArr.set(lashPos);
   if (tPosArr) {
@@ -808,7 +1145,7 @@ export function applyLiveFaceExpressions(
   }
   if (!hasExpr && hyoidLift <= 0.005) {
     hPos.needsUpdate = true;
-    hNorm.needsUpdate = true;
+    refreshHeadNormals(ev, headGeo);
     lPos.needsUpdate = true;
     if (tPos) tPos.needsUpdate = true;
     if (tgPos) tgPos.needsUpdate = true;
@@ -892,7 +1229,7 @@ export function applyLiveFaceExpressions(
     }
   }
 
-  headGeo.computeVertexNormals();
+  refreshHeadNormals(ev, headGeo);
   hPos.needsUpdate = true;
   lPos.needsUpdate = true;
   if (tPos) {
@@ -924,61 +1261,114 @@ function getHeadSrcLookup(headSrc: Uint16Array): Map<number, number[]> {
 }
 
 export interface GarmentSliceOptions {
+  splitFront?: boolean;
+  /** Inner panel under a separate opening shell, with reduced sleeve compression. */
+  lining?: boolean;
   bitMask: number;
   offsetM: number;
   drapeStrength?: number;
+  retainSources?: boolean;
+  /** At a fitted seam, let the other garment own shared faces and match its edge. */
+  join?: { bitMask: number; offsetM: number };
   minY?: number;
   maxY?: number;
   freezeMinYEdge?: boolean;
   freezeMaxYEdge?: boolean;
 }
 
+const torsoIndices = new WeakMap<Uint16Array, Map<number, number>>();
+export function torsoSourceLookup(source: Uint16Array) {
+  let index = torsoIndices.get(source);
+  if (!index) {
+    index = new Map();
+    for (let i = 0; i < source.length; i++) if (!index.has(source[i]!)) index.set(source[i]!, i);
+    torsoIndices.set(source, index);
+  }
+  return index;
+}
+
 /** Extract a smooth fitted clothing shell directly from masked torso quads. */
-export function buildFittedGarmentGeometry(ev: EvaluatedUniversalHuman, opts: GarmentSliceOptions): THREE.BufferGeometry {
-  const { asset, bodyPos, bodyNormals, joints } = ev;
+const garmentSources = new WeakMap<THREE.BufferGeometry, Uint16Array>();
+export function garmentSourceIndices(geo: THREE.BufferGeometry) {
+  return garmentSources.get(geo);
+}
+
+/** Visit the welded rest surface and each of its fitted layers. Source
+ * slots identify the skeleton binding even when a front cut duplicates
+ * a point. Loose accessories do not contribute a clearance envelope. */
+export function visitFittedSurface(
+  ev: EvaluatedUniversalHuman,
+  panels: readonly THREE.BufferGeometry[],
+  read: (id: number, x: number, y: number, z: number) => void,
+) {
+  const positions = ev.bodyPos;
+  for (let v = 0; v < positions.length; v += 3) read(v / 3, positions[v]!, positions[v + 1]!, positions[v + 2]!);
+  for (const geo of panels) {
+    const source = garmentSourceIndices(geo);
+    if (!source) continue;
+    const p = geo.getAttribute('position');
+    for (let v = 0; v < source.length; v++) read(source[v]!, p.getX(v), p.getY(v), p.getZ(v));
+  }
+}
+
+export function buildFittedGarmentGeometry(
+  ev: EvaluatedUniversalHuman,
+  opts: GarmentSliceOptions,
+  adjustment?: {
+    ease: number;
+    drapeStrength: number;
+    register(fit: (ease: number, drapeStrength: number, shape?: EvaluatedUniversalHuman) => void): void;
+  },
+): THREE.BufferGeometry {
+  const { asset, bodyPos } = ev;
   const { torsoSrc, torsoTris, garmentMask, bodySkinIdx, bodySkinW, sternumDrape } = asset;
 
-  // Estimate sternum bridge Z plane from upper chest front vertices so cloth drapes over cleavage nicely
   const drapeStrength = opts.drapeStrength ?? 0;
-  let sternumBridgeZ = joints[2 * 3 + 2]! + 0.135;
-  if (drapeStrength > 0) {
-    let maxChestZ = -Infinity;
-    for (let i = 0; i < sternumDrape.length; i++) {
-      if (
-        sternumDrape[i]! === 0 &&
-        Math.abs(bodyPos[i * 3]!) > 0.06 &&
-        Math.abs(bodyPos[i * 3]!) < 0.12 &&
-        bodyPos[i * 3 + 1]! > joints[2 * 3 + 1]! - 0.12
-      ) {
-        if (bodyPos[i * 3 + 2]! > maxChestZ) maxChestZ = bodyPos[i * 3 + 2]!;
-      }
-    }
-    if (Number.isFinite(maxChestZ)) sternumBridgeZ = maxChestZ * 0.94;
-  }
-
-  const localMap = new Map<number, number>();
+  // Compact source ids. Zero is unseen. Use a second range only for the
+  // panel on the other side of a front split.
+  const sourceCount = bodyPos.length / 3;
+  const localMap = new Uint32Array(opts.splitFront ? sourceCount * 2 : sourceCount);
   const outSrc: number[] = [];
   const outTris: number[] = [];
-
-  for (let ti = 0; ti < garmentMask.length; ti++) {
-    if ((garmentMask[ti]! & opts.bitMask) === 0) continue;
-    const ia = torsoTris[ti * 3]!;
-    const ib = torsoTris[ti * 3 + 1]!;
-    const ic = torsoTris[ti * 3 + 2]!;
-    const sa = torsoSrc[ia]!;
-    const sb = torsoSrc[ib]!;
-    const sc = torsoSrc[ic]!;
+  const seam: number[] = [];
+  const join = opts.join;
+  const adjoining = join ? new Uint8Array(bodyPos.length / 3) : null;
+  // Adjacent sections share these source vertices. Identify the actual
+  // join rather than guessing from its height after the fabric moves.
+  const cut = opts.freezeMinYEdge || opts.freezeMaxYEdge ? new Uint8Array(bodyPos.length / 3) : null;
+  const shoulder = asset.shoulderCuts ?? [];
+  for (let ti = 0; ti < garmentMask.length + shoulder.length / 4; ti++) {
+    const h = 4 * (ti - garmentMask.length);
+    const mask = h < 0 ? garmentMask[ti]! : shoulder[h]!;
+    const shared = join && (mask & join.bitMask) !== 0;
+    if (!shared && !(mask & opts.bitMask)) continue;
+    const sa = h >= 0 ? shoulder[h + 1]! : torsoSrc[torsoTris[ti * 3]!]!;
+    const sb = h >= 0 ? shoulder[h + 2]! : torsoSrc[torsoTris[ti * 3 + 1]!]!;
+    const sc = h >= 0 ? shoulder[h + 3]! : torsoSrc[torsoTris[ti * 3 + 2]!]!;
+    if (shared && adjoining) {
+      adjoining[sa] = adjoining[sb] = adjoining[sc] = 1;
+      continue;
+    }
     if (opts.minY !== undefined || opts.maxY !== undefined) {
       const cy = (bodyPos[sa * 3 + 1]! + bodyPos[sb * 3 + 1]! + bodyPos[sc * 3 + 1]!) / 3;
-      if (opts.minY !== undefined && cy < opts.minY) continue;
-      if (opts.maxY !== undefined && cy > opts.maxY) continue;
+      const below = opts.minY !== undefined && cy < opts.minY;
+      const above = opts.maxY !== undefined && cy > opts.maxY;
+      if (below || above) {
+        if (cut && ((below && opts.freezeMinYEdge) || (above && opts.freezeMaxYEdge))) cut[sa] = cut[sb] = cut[sc] = 1;
+        continue;
+      }
     }
 
-    for (const sv of [sa, sb, ic === undefined ? sa : sc]) {
-      let li = localMap.get(sv);
-      if (li === undefined) {
+    const panel = bodyPos[3 * sa]! + bodyPos[3 * sb]! + bodyPos[3 * sc]! < 0 ? -1 : 1;
+    for (let corner = 0; corner < 3; corner++) {
+      const sv = corner === 0 ? sa : corner === 1 ? sb : sc;
+      const zipper = opts.splitFront && Math.abs(bodyPos[sv * 3]!) < 0.0005 && bodyPos[sv * 3 + 2]! > 0.012;
+      const slot = zipper && panel < 0 ? sourceCount + sv : sv;
+      let li = localMap[slot]! - 1;
+      if (li < 0) {
         li = outSrc.length;
-        localMap.set(sv, li);
+        localMap[slot] = li + 1;
+        if (zipper) seam.push(panel * (li + 1));
         outSrc.push(sv);
       }
       outTris.push(li);
@@ -998,35 +1388,6 @@ export function buildFittedGarmentGeometry(ev: EvaluatedUniversalHuman, opts: Ga
     const py = bodyPos[sv * 3 + 1]!;
     if (py < minGy) minGy = py;
     if (py > maxGy) maxGy = py;
-  }
-  const ySpan = Math.max(0.05, maxGy - minGy);
-
-  for (let i = 0; i < count; i++) {
-    const sv = outSrc[i]!;
-    let px = bodyPos[sv * 3]!;
-    const py = bodyPos[sv * 3 + 1]!;
-    let pz = bodyPos[sv * 3 + 2]!;
-    const nx = bodyNormals[sv * 3]!;
-    const ny = bodyNormals[sv * 3 + 1]!;
-    const nz = bodyNormals[sv * 3 + 2]!;
-
-    // Push cleanly outward along welded smooth normal
-    px += nx * opts.offsetM;
-    const pyOff = py + ny * opts.offsetM;
-    pz += nz * opts.offsetM;
-
-    if (drapeStrength > 0 && sternumDrape[sv]! > 0 && pz < sternumBridgeZ) {
-      const dw = (sternumDrape[sv]! / 255) * drapeStrength;
-      pz = pz + (sternumBridgeZ - pz) * dw;
-    }
-
-    pos[i * 3] = px;
-    pos[i * 3 + 1] = pyOff;
-    pos[i * 3 + 2] = pz;
-
-    uv[i * 2] = 0.5 + px * 1.4;
-    uv[i * 2 + 1] = (py - minGy) / ySpan;
-
     const s4 = sv * 4;
     const d4 = i * 4;
     sIdx[d4] = bodySkinIdx[s4]!;
@@ -1038,68 +1399,330 @@ export function buildFittedGarmentGeometry(ev: EvaluatedUniversalHuman, opts: Ga
     sW[d4 + 2] = bodySkinW[s4 + 2]! / 255;
     sW[d4 + 3] = bodySkinW[s4 + 3]! / 255;
   }
+  const ySpan = Math.max(0.05, maxGy - minGy);
 
-  // Smooth open boundary loops (collar, sleeve cuffs, waist hem, shorts hem) so garment edges are crisp curves
-  if (outTris.length > 0 && count > 0) {
-    const edgeCount = new Map<string, [number, number, number]>();
-    for (let i = 0; i < outTris.length; i += 3) {
-      const tri = [outTris[i]!, outTris[i + 1]!, outTris[i + 2]!];
-      for (let e = 0; e < 3; e++) {
-        const a = tri[e]!;
-        const b = tri[(e + 1) % 3]!;
-        const lo = a < b ? a : b;
-        const hi = a < b ? b : a;
-        const key = `${lo}_${hi}`;
-        const prev = edgeCount.get(key);
-        if (prev) prev[2] += 1;
-        else edgeCount.set(key, [lo, hi, 1]);
-      }
-    }
-    const boundaryAdj = new Map<number, number[]>();
-    for (const [a, b, c] of edgeCount.values()) {
-      if (c === 1) {
-        let la = boundaryAdj.get(a);
-        if (!la) {
-          la = [];
-          boundaryAdj.set(a, la);
+  const pinned = (i: number) => !!cut?.[outSrc[i]!];
+  const boundaryAdj = garmentBoundary(outTris, count, pinned);
+  const upper = opts.bitMask & (GARMENT_BITS.TANK | GARMENT_BITS.TEE | GARMENT_BITS.LONGSLEEVE);
+  if (upper) alignSleeveQuads(outSrc, outTris, opts.splitFront);
+  const layered = opts.lining || opts.splitFront;
+  const drapeShell = upper && opts.splitFront ? createShellDrape(asset, outSrc, outTris) : undefined;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  fitLegBends(ev, outSrc, sIdx, sW, true);
+  geo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(sIdx, 4));
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(sW, 4));
+  if (
+    opts.retainSources ||
+    opts.bitMask &
+      (GARMENT_BITS.TROUSERS |
+        GARMENT_BITS.SHORTS |
+        GARMENT_BITS.UNDERWEAR_TOP |
+        GARMENT_BITS.UNDERWEAR_BOTTOM |
+        GARMENT_BITS.TANK |
+        GARMENT_BITS.TEE |
+        GARMENT_BITS.LONGSLEEVE)
+  )
+    garmentSources.set(geo, Uint16Array.from(outSrc));
+  geo.setIndex(outTris);
+  if (opts.splitFront) geo.userData.frontSeam = seam;
+  // Only the offset and bridge blend vary while adjusting fit. Reuse the
+  // cut, boundary graph, source map, UV layout and original skin binding.
+  const tmp = new Float32Array(pos.length);
+
+  const passes = 5;
+  const fit = (ease: number, drapeStrength: number, shape: EvaluatedUniversalHuman = ev) => {
+    const { bodyPos, bodyNormals, joints } = shape;
+    const { base, normal: dir } = garmentSupport(shape);
+    const lowerPanel = opts.bitMask & (GARMENT_BITS.SHORTS | GARMENT_BITS.TROUSERS);
+    const thighY = joints[13 * 3 + 1]! - 0.135;
+    // Keep room for an ordinary shoe collar at either fit extreme. Fade
+    // to the full requested trouser ease over the lower shin.
+    const hem = opts.bitMask & GARMENT_BITS.TROUSERS;
+    const names = shape.asset.meta.boneNames;
+    const ankleL = hem ? joints[names.indexOf('lFoot') * 3 + 1]! : 0;
+    const ankleR = hem ? joints[names.indexOf('rFoot') * 3 + 1]! : 0;
+    const kneeL = hem ? joints[names.indexOf('lShin') * 3 + 1]! : 0;
+    const kneeR = hem ? joints[names.indexOf('rShin') * 3 + 1]! : 0;
+    // Re-evaluate the sternum bridge on the current shape while dragging.
+    let sternumBridgeZ = joints[2 * 3 + 2]! + 0.135;
+    if (drapeStrength > 0) {
+      let maxChestZ = -Infinity;
+      for (let i = 0; i < sternumDrape.length; i++) {
+        if (
+          sternumDrape[i]! === 0 &&
+          Math.abs(bodyPos[i * 3]!) > 0.06 &&
+          Math.abs(bodyPos[i * 3]!) < 0.12 &&
+          bodyPos[i * 3 + 1]! > joints[2 * 3 + 1]! - 0.12
+        ) {
+          if (bodyPos[i * 3 + 2]! > maxChestZ) maxChestZ = bodyPos[i * 3 + 2]!;
         }
-        la.push(b);
-        let lb = boundaryAdj.get(b);
-        if (!lb) {
-          lb = [];
-          boundaryAdj.set(b, lb);
-        }
-        lb.push(a);
       }
+      if (Number.isFinite(maxChestZ)) sternumBridgeZ = maxChestZ * 0.94;
     }
-    const tmp = new Float32Array(pos.length);
-    for (let pass = 0; pass < 3; pass++) {
+
+    for (let i = 0; i < count; i++) {
+      const sv = outSrc[i]!;
+      let px = base[sv * 3]!;
+      let py = base[sv * 3 + 1]!;
+      let pz = base[sv * 3 + 2]!;
+      const nx = dir[sv * 3]!;
+      const ny = dir[sv * 3 + 1]!;
+      const nz = dir[sv * 3 + 2]!;
+
+      // Push cleanly outward along welded smooth normal
+      let offset = ease * (join && adjoining?.[sv] ? join.offsetM : opts.offsetM);
+      if (hem && py < (px > 0 ? kneeL : kneeR)) {
+        const ankle = px > 0 ? ankleL : ankleR;
+        const knee = px > 0 ? kneeL : kneeR;
+        const shin = knee - ankle;
+        const ankleBand = 1 - THREE.MathUtils.smoothstep(py - ankle, 0.13 * shin, 0.43 * shin);
+        offset = THREE.MathUtils.lerp(offset, opts.offsetM * (1 + 0.2 * (ease - 1)), ankleBand);
+      }
+      if (drapeStrength > 0 && (!join || !adjoining?.[sv])) {
+        const bone = bodySkinIdx[4 * sv]!;
+        // Bridge a downward-facing crease across the ribs. A normal offset
+        // alone is too short as the chest and spine rotate relative to one
+        // another. Scale by the material drape and the layer allowance.
+        if ((bone === 1 || bone === 2) && nz > 0.25 && ny < -0.024 && py > joints[1]!) {
+          const front = THREE.MathUtils.smoothstep(nz, 0.25, 0.72);
+          const crease = THREE.MathUtils.smoothstep(-ny, 0.024, 0.36);
+          offset += opts.offsetM * drapeStrength * front * crease;
+        }
+        // Share the space at the axilla between sleeve and side seam.
+        // Only compress the sleeve side, with full ease on the rib cage
+        // and along an unsleeved armhole.
+        if (opts.bitMask & (GARMENT_BITS.TEE | GARMENT_BITS.LONGSLEEVE)) {
+          let sleeve = 0;
+          for (let j = 0; j < 4; j++) {
+            const joint = bodySkinIdx[4 * sv + j]!;
+            if (joint === 6 || joint === 10) sleeve += bodySkinW[4 * sv + j]! / 255;
+          }
+          if (sleeve > 0.4 && sleeve < 1) {
+            const shoulderY = joints[(px > 0 ? 6 : 10) * 3 + 1]!;
+            const trunk = shoulderY - joints[1]!;
+            const fold = THREE.MathUtils.smoothstep(shoulderY - py, 0.055 * trunk, 0.15 * trunk);
+            const overlap = 4 * sleeve * (1 - sleeve);
+            offset *= 1 - (opts.lining ? 0.09 : 0.35) * fold * overlap * THREE.MathUtils.smoothstep(sleeve, 0.4, 0.64);
+          }
+        }
+      }
+      // Across the front of the shoulder a smoothed support point can
+      // drift into the neighbouring triangle as the arm rotates. Keep
+      // the actual skin point there. Under the free collar leave room
+      // for edge smoothing and the different pull of adjacent joints.
+      if (upper) {
+        const k = asset.meta.posQuant;
+        const y = asset.bodyPos[sv * 3 + 1]! / k;
+        if (layered && y > 1.049 && y < 1.305) {
+          // Ease measured on the reference pattern. Use the fitted normal
+          // at the lower crease, then let the heavier layer fall over it.
+          const z = asset.bodyPos[sv * 3 + 2]! / k,
+            x = Math.abs(asset.bodyPos[sv * 3]! / k);
+          const smooth = THREE.MathUtils.smoothstep;
+          const down = smooth(-ny, 0.06, 0.38) * smooth(nz, 0.095, 0.45);
+          const ring = smooth(z, 0.052, 0.116) * smooth(y, 1.08, 1.15) * (1 - smooth(y, 1.185, 1.246));
+          const region = smooth(y, 1.09, 1.158) * (1 - smooth(y, 1.25, 1.305));
+          const front = region * smooth(z, 0.056, 0.113) * (1 - smooth(x, 0.105, 0.156));
+          const side = region * smooth(z, 0.03, 0.093) * smooth(x, 0.07, 0.124) * (1 - smooth(x, 0.138, 0.174));
+          const fold = (1 - smooth(y, 1.177, 1.2)) * front;
+          // A curved lining needs a little more ease at the underside.
+          // Let the outer layer bridge it instead of tracing that fold.
+          const space = opts.lining ? 0.003 - 0.001 * smooth(x, 0.078, 0.108) : 0.002;
+          offset += space * down * ring + 0.0016 * side;
+          py -= 0.002 * fold;
+          pz += 0.002 * fold;
+          // Leave room where the short inner sleeve turns onto the arm.
+          const pit = region * smooth(x, 0.114, 0.147) * (1 - smooth(x, 0.18, 0.24)) * (1 - smooth(Math.abs(z), 0.037, 0.09));
+          offset += pit * (opts.lining ? 0.001 * smooth(y, 1.237, 1.252) : 0.0007);
+          if (!opts.lining) {
+            // Maintain clearance around the high-curvature elbow ring
+            // on the outer sleeve without inflating the inner fold.
+            const elbow = smooth(x, 0.245, 0.291) * (1 - smooth(x, 0.347, 0.405)) * smooth(y, 1.05, 1.097) * (1 - smooth(y, 1.134, 1.196));
+            offset += 0.0002 * elbow;
+          }
+          if (opts.lining) {
+            const slope =
+              smooth(y, 1.096, 1.147) *
+              (1 - smooth(y, 1.186, 1.236)) *
+              smooth(z, 0.052, 0.118) *
+              smooth(x, 0.069, 0.097) *
+              (1 - smooth(x, 0.114, 0.147));
+            py -= 0.002 * slope;
+            // Keep a small amount of the pattern's original spacing at
+            // the upper turn of the lining. Closely spaced rows can
+            // otherwise reverse when the surface springs forward.
+            const dx = x - 0.104,
+              dy = y - 1.214,
+              dz = z - 0.147;
+            const keep = 0.14 * shape.scaleXZ * (1 - smooth(dx * dx + dy * dy + dz * dz, 0.006 ** 2, 0.019 ** 2));
+            px += Math.sign(px) * dx * keep;
+            py += dy * keep;
+            pz += dz * keep;
+            // Follow the underside of the arm more closely than the
+            // outer shell. Keep clearance on the higher sleeve rim.
+            offset += pit * 0.0006 * smooth(y, 1.244, 1.267);
+            // The short lining turns early at its free edge. Preserve
+            // the local contour where a long sleeve would bridge it.
+            // Keep a share of the eased shape at the cut edge so the
+            // lining does not turn through the arm at full flexion.
+            const rim =
+              smooth(x, 0.216, 0.258) *
+              (1 - smooth(x, 0.28, 0.326)) *
+              smooth(y, 1.137, 1.184) *
+              (1 - smooth(y, 1.22, 1.251)) *
+              smooth(z, 0.025, 0.057) *
+              0.87;
+            const turn =
+              rim + pit * (1 - smooth(x, 0.156, 0.174)) * (1 - smooth(z, 0.02, 0.05)) * smooth(y, 1.187, 1.218) * (1 - smooth(y, 1.241, 1.26));
+            px += (bodyPos[sv * 3]! - base[sv * 3]!) * turn;
+            py += (bodyPos[sv * 3 + 1]! - base[sv * 3 + 1]!) * turn;
+            pz += (bodyPos[sv * 3 + 2]! - base[sv * 3 + 2]!) * turn;
+          } else {
+            const drop = smooth(y, 1.049, 1.131) * (1 - smooth(y, 1.15, 1.186)) * smooth(z, 0.04, 0.098) * (1 - smooth(x, 0.124, 0.17));
+            const relief = front * smooth(y, 1.102, 1.155) * (1 - smooth(y, 1.182, 1.227)) * smooth(x, 0.043, 0.072);
+            py -= 0.013 * drop + 0.003 * relief;
+            // Give the side panel room beside the lining. At the front
+            // of the armhole taper that ease to avoid a ridge on flexion.
+            const cap =
+              smooth(y, 1.237, 1.28) *
+              (1 - smooth(y, 1.298, 1.335)) *
+              smooth(z, 0.023, 0.085) *
+              smooth(x, 0.122, 0.151) *
+              (1 - smooth(x, 0.166, 0.202));
+            offset += 0.002 * front - 0.003 * cap;
+            px += Math.sign(px) * 0.004 * side;
+            pz += 0.0018 * side;
+          }
+        }
+        if (y > 1.316) {
+          const x = Math.abs(asset.bodyPos[sv * 3]! / k),
+            z = asset.bodyPos[sv * 3 + 2]! / k;
+          const smooth = THREE.MathUtils.smoothstep;
+          const collar = smooth(y, 1.324, 1.378) * smooth(z, 0.008, 0.054) * (1 - smooth(x, 0.09, 0.133));
+          const cap = smooth(y, 1.316, 1.39) * smooth(z, -0.015, 0.05) * smooth(x, 0.084, 0.133);
+          px += (bodyPos[3 * sv]! - base[3 * sv]!) * cap;
+          py += (bodyPos[3 * sv + 1]! - base[3 * sv + 1]!) * cap;
+          pz += (bodyPos[3 * sv + 2]! - base[3 * sv + 2]!) * cap;
+          offset += cap * 0.00275 + collar * 0.006;
+        }
+      }
+      // Let the cloth bridge a little of the upper thigh in a deep
+      // fold. Use the same transverse allowance at both sides of a cut.
+      if (lowerPanel) {
+        const t = (py - thighY) / 0.16;
+        const easeM = 0.00125 * Math.max(0, 1 - t * t) ** 2;
+        px += nx * easeM;
+        pz += nz * easeM;
+      }
+      px += nx * offset;
+      // Closely facing panels can meet before they reach the requested
+      // ease. On the midline keep the two halves in their original order.
+      const sourceX = bodyPos[sv * 3]!;
+      if (sourceX !== 0) {
+        const side = Math.sign(sourceX);
+        // Retain a little width beside the stitched centre line. The
+        // adjacent rows still need room to turn through a bend.
+        const a = Math.abs(sourceX);
+        const keep = lowerPanel ? Math.min(a, 0.0009 * shape.scaleXZ) : 0;
+        px = side * Math.max(px * side, 0.4 * a, keep);
+      }
+      const pyOff = py + ny * offset;
+      pz += nz * offset;
+
+      if (drapeStrength > 0 && sternumDrape[sv]! > 0 && pz < sternumBridgeZ) {
+        const dw = (sternumDrape[sv]! / 255) * drapeStrength;
+        pz = pz + (sternumBridgeZ - pz) * dw;
+      }
+
+      pos[i * 3] = px;
+      pos[i * 3 + 1] = pyOff;
+      pos[i * 3 + 2] = pz;
+
+      uv[i * 2] = 0.5 + px * 1.4;
+      uv[i * 2 + 1] = (py - minGy) / ySpan;
+    }
+    drapeShell?.(pos, tmp, dir);
+    for (let pass = 0; pass < passes; pass++) {
       tmp.set(pos);
       for (const [vi, nbrs] of boundaryAdj.entries()) {
         if (nbrs.length !== 2) continue;
         const p3 = vi * 3;
-        const py = tmp[p3 + 1]!;
-        if (opts.freezeMinYEdge && opts.minY !== undefined && Math.abs(py - opts.minY) < 0.03) continue;
-        if (opts.freezeMaxYEdge && opts.maxY !== undefined && Math.abs(py - opts.maxY) < 0.03) continue;
+        if (pinned(vi)) continue;
         const n0 = nbrs[0]! * 3;
         const n1 = nbrs[1]! * 3;
         const avgX = 0.5 * (tmp[n0]! + tmp[n1]!);
         const avgY = 0.5 * (tmp[n0 + 1]! + tmp[n1 + 1]!);
         const avgZ = 0.5 * (tmp[n0 + 2]! + tmp[n1 + 2]!);
         const sv = outSrc[vi]!;
-        pos[p3] = pos[p3]! * 0.45 + avgX * 0.55 + bodyNormals[sv * 3]! * 0.0004;
-        pos[p3 + 1] = pos[p3 + 1]! * 0.45 + avgY * 0.55 + bodyNormals[sv * 3 + 1]! * 0.0004;
-        pos[p3 + 2] = pos[p3 + 2]! * 0.45 + avgZ * 0.55 + bodyNormals[sv * 3 + 2]! * 0.0004;
+        const nx = bodyNormals[sv * 3]!,
+          ny = bodyNormals[sv * 3 + 1]!,
+          nz = bodyNormals[sv * 3 + 2]!;
+        // Near the top of the foot, smoothing along the shin can
+        // pull one cuff row up to its neighbour. Keep the lateral
+        // smoothing and preserve the instep's height and depth.
+        let front = 0;
+        if (hem) {
+          const left = bodyPos[3 * sv]! > 0;
+          const ankle = left ? ankleL : ankleR;
+          const shin = (left ? kneeL : kneeR) - ankle;
+          if (shin > 0)
+            front =
+              (1 - THREE.MathUtils.smoothstep((bodyPos[3 * sv + 1]! - ankle) / shin, 0.094, 0.21)) *
+              THREE.MathUtils.smoothstep(bodyPos[3 * sv + 2]! / shape.scaleXZ, 0.018, 0.052);
+        }
+        // The rear of the armhole follows the shoulder blade. Leave
+        // more of its original arc than on a long, free hem.
+        let boundaryRate = 0.55;
+        if (upper) {
+          const trunk = joints[6 * 3 + 1]! - joints[1]!;
+          if (trunk > 0) {
+            const high = THREE.MathUtils.smoothstep((bodyPos[sv * 3 + 1]! - joints[1]!) / trunk, 0.34, 0.6);
+            const side = THREE.MathUtils.smoothstep(Math.abs(bodyPos[sv * 3]!) / shape.scaleXZ, 0.085, 0.13);
+            const rear = 1 - THREE.MathUtils.smoothstep(bodyPos[sv * 3 + 2]! / shape.scaleXZ, -0.01, 0.018);
+            boundaryRate -= 0.31 * high * side * rear;
+          }
+        }
+        const dx = (avgX - pos[p3]!) * boundaryRate,
+          dy = (avgY - pos[p3 + 1]!) * boundaryRate * (1 - 0.88 * front),
+          dz = (avgZ - pos[p3 + 2]!) * boundaryRate * (1 - 0.92 * front);
+        // Project most of an inward step onto the local tangent and
+        // leave a small rolled edge over the skin.
+        const lift = 0.0009 / passes - Math.min(0, dx * nx + dy * ny + dz * nz) * 0.85;
+        pos[p3]! += dx + lift * nx;
+        pos[p3 + 1]! += dy + lift * ny;
+        pos[p3 + 2]! += dz + lift * nz;
       }
     }
-  }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(sIdx, 4));
-  geo.setAttribute('skinWeight', new THREE.BufferAttribute(sW, 4));
-  geo.setIndex(outTris);
-  geo.computeVertexNormals();
+    // Free-edge relaxation includes different neighbours at the ends
+    // of the zip. Give a closed pair one position before opening it.
+    // Match on the shared source, even when the two sides are asymmetric.
+    for (const index of seam) {
+      const i = Math.abs(index) - 1;
+      pos[3 * i] = 0;
+      if (index < 0) continue;
+      const j = localMap[sourceCount + outSrc[i]!]! - 1;
+      if (j < 0) continue;
+      pos[3 * i + 1] = pos[3 * j + 1] = (pos[3 * i + 1]! + pos[3 * j + 1]!) * 0.5;
+      pos[3 * i + 2] = pos[3 * j + 2] = (pos[3 * i + 2]! + pos[3 * j + 2]!) * 0.5;
+    }
+    geo.getAttribute('position').needsUpdate = true;
+    geo.getAttribute('uv').needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.boundingSphere = null;
+    geo.boundingBox = null;
+  };
+  const ease = adjustment?.ease ?? 1;
+  const drape = adjustment?.drapeStrength ?? drapeStrength;
+  if (upper) {
+    // Keep a refit and a fresh build in agreement even if the character
+    // was saved with a non-default ease or drape.
+    fit(1, drapeStrength);
+    bindGarmentOpenings(ev, outTris, boundaryAdj, pos, sIdx, sW);
+  }
+  if (!upper || ease !== 1 || drape !== drapeStrength) fit(ease, drape);
+  adjustment?.register(fit);
   return geo;
 }

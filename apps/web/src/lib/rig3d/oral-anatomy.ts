@@ -1,3 +1,4 @@
+import { updateDynamicNormals } from './dynamic-normals';
 import * as THREE from 'three';
 import {
   hexToRgb,
@@ -361,6 +362,16 @@ function sampleArchPoint(s: number, m: ArchMetrics): { x: number; z: number; yaw
 
 const SLOT_WIDTH_WEIGHTS = [0.9, 0.94, 0.72, 0.72, 0.78, 0.72, 0.94, 0.94, 0.72, 0.78, 0.72, 0.72, 0.94, 0.9];
 
+// The same angular samples describe every crown, including chipped and
+// restored teeth. Precompute dimensionless factors only, in double precision.
+const crownCircle = Array.from({ length: 16 }, (_, a) => {
+  const ang = (a / 16) * Math.PI * 2;
+  const cs = Math.cos(ang),
+    sn = Math.sin(ang);
+  const sq = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 0.76);
+  return { ang, cs, sn, x: sq(cs), z: sq(sn), edge: Math.pow(Math.abs(cs), 2.4), shade: Math.pow(Math.abs(cs), 7) };
+});
+
 function buildDentalArchMeshes(
   chart: ResolvedDentalChart,
   metrics: ArchMetrics,
@@ -450,7 +461,7 @@ function buildDentalArchMeshes(
     const cosY = Math.cos(rotYaw);
     const sinY = Math.sin(rotYaw);
 
-    const radialSegs = 16;
+    const radialSegs = crownCircle.length;
     const vRings = 6;
     const isChipped = tooth.condition === 'chipped' || tooth.condition === 'cracked';
     const naturalHeight = 1 + Math.sin(slot * 2.17 + (isLower ? 0.8 : 0)) * 0.022;
@@ -466,18 +477,15 @@ function buildDentalArchMeshes(
       const y = metrics.gumY + dirSign * sculptedCrownH * vt;
 
       for (let a = 0; a < radialSegs; a++) {
-        const ang = (a / radialSegs) * Math.PI * 2;
-        const cs = Math.cos(ang);
-        const sn = Math.sin(ang);
-        const sq = (val: number) => Math.sign(val) * Math.pow(Math.abs(val), 0.76);
-        const lx = sq(cs) * halfW * widthScale + naturalEmbrasure * Math.sin(vt * Math.PI * 0.5);
-        let lz = sq(sn) * halfD * depthScale;
+        const { ang, cs, sn, x, z, edge, shade } = crownCircle[a]!;
+        const lx = x * halfW * widthScale + naturalEmbrasure * Math.sin(vt * Math.PI * 0.5);
+        let lz = z * halfD * depthScale;
         let ly = y;
 
         const labialConvexity = Math.max(0, sn) * Math.sin(vt * Math.PI) * halfD * 0.13;
         lz += labialConvexity;
         if (!isMolar && tooth.kind !== 'premolar') {
-          ly -= dirSign * sculptedCrownH * 0.065 * edgeBevel * Math.pow(Math.abs(cs), 2.4);
+          ly -= dirSign * sculptedCrownH * 0.065 * edgeBevel * edge;
         } else if (vt > 0.5) {
           const cusp = Math.cos(ang * 2 + slot * 0.37) * 0.00055 * THREE.MathUtils.smoothstep(vt, 0.5, 1);
           ly += dirSign * cusp;
@@ -501,7 +509,7 @@ function buildDentalArchMeshes(
         if (!isGold) {
           if (vt < 0.35) cTmp.copy(cCervix).lerp(cBase, vt / 0.35);
           else cTmp.copy(cBase).lerp(cTip, (vt - 0.35) / 0.65);
-          const interdentalAO = 1 - Math.pow(Math.abs(cs), 7) * (0.055 + 0.045 * (1 - vt));
+          const interdentalAO = 1 - shade * (0.055 + 0.045 * (1 - vt));
           cTmp.multiplyScalar(interdentalAO);
           if (chippedCorner) cTmp.multiplyScalar(0.84);
           enamelCol.push(Math.round(cTmp.r * 255), Math.round(cTmp.g * 255), Math.round(cTmp.b * 255));
@@ -637,7 +645,7 @@ function buildDentalArchMeshes(
       const a = i * gumRings + r;
       const b = a + gumRings;
       const aNext = i * gumRings + next;
-      const bNext = b + next;
+      const bNext = (i + 1) * gumRings + next;
       if (isLower) gIdx.push(a, b, aNext, aNext, b, bNext);
       else gIdx.push(a, aNext, b, aNext, bNext, b);
     }
@@ -2000,7 +2008,7 @@ export function createOralAnatomyRig(opts: {
         pArr[i * 3 + 2] = palBasePos[i * 3 + 2]! - lw * swallowVelumLift * 0.0018;
       }
       pAttr.needsUpdate = true;
-      palateGeo.computeVertexNormals();
+      updateDynamicNormals(palateGeo);
       palateGeo.computeBoundingBox();
     }
 
@@ -2051,7 +2059,7 @@ export function createOralAnatomyRig(opts: {
         }
       }
       tAttr.needsUpdate = true;
-      throatGeo.computeVertexNormals();
+      updateDynamicNormals(throatGeo);
       throatGeo.computeBoundingBox();
     }
 
@@ -2086,7 +2094,7 @@ export function createOralAnatomyRig(opts: {
         }
       }
       bAttr.needsUpdate = true;
-      buccalGeo.computeVertexNormals();
+      updateDynamicNormals(buccalGeo);
       buccalGeo.computeBoundingBox();
     }
 
@@ -2219,7 +2227,7 @@ export function createOralAnatomyRig(opts: {
     curTongueMinIncisalClearanceMm = Number.isFinite(minIncisalClearance) ? minIncisalClearance * 1000 : 0;
     if (midZCount > 0) curTongueMidZ = midZSum / midZCount;
     tgAttr.needsUpdate = true;
-    tongueGeo.computeVertexNormals();
+    updateDynamicNormals(tongueGeo);
     tongueGeo.computeBoundingBox();
 
     if (salivaBand) {

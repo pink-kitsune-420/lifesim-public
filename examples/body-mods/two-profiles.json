@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "id": "two-profiles",
+  "ports": [
+    {
+      "portId": "mouth",
+      "objects": [
+        {
+          "id": "left",
+          "shape": {
+            "id": "tube",
+            "lengthMm": 86,
+            "stations": [
+              {
+                "sMm": 0,
+                "radiusMm": 3
+              },
+              {
+                "sMm": 38,
+                "a": 4,
+                "b": 3
+              }
+            ],
+            "colorHex": "#47afbd"
+          },
+          "depthMm": 14,
+          "grip": "locked"
+        },
+        {
+          "id": "right",
+          "shape": {
+            "id": "tube",
+            "lengthMm": 86,
+            "stations": [
+              {
+                "sMm": 0,
+                "radiusMm": 3
+              },
+              {
+                "sMm": 38,
+                "a": 4,
+                "b": 3
+              }
+            ],
+            "colorHex": "#ffaa70"
+          },
+          "depthMm": 11,
+          "grip": "friction",
+          "motion": {
+            "kind": "stroke",
+            "hz": 0.33,
+            "amplitudeMm": 5
+          }
+        }
+      ]
+    }
+  ],
+  "skinContacts": [
+    {
+      "id": "test",
+      "mode": "press",
+      "site": "belly",
+      "depthMm": 4,
+      "radiusMm": 28
+    }
+  ]
+}

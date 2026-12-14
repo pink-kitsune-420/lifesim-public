@@ -14,6 +14,16 @@ export default defineConfig({
     {
       name: 'distribution-notices',
       generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'licenses/makehuman.txt',
+          source: readFileSync(new URL('../../licenses/makehuman/LICENSE.txt', import.meta.url), 'utf8'),
+        });
+        this.emitFile({
+          type: 'asset',
+          fileName: 'licenses/notices.md',
+          source: readFileSync(new URL('../../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8'),
+        });
         this.emitFile({ type: 'asset', fileName: 'licenses/lifesim.txt', source: readFileSync(new URL('../../LICENSE', import.meta.url), 'utf8') });
       },
     },

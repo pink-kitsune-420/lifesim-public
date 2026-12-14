@@ -270,6 +270,8 @@ describe('Full-Anatomy 41-Bone Rig, Physiology, Visemes, Makeup, Mod Hooks & Sce
 
     try {
       expect(rig3DAttachmentHooksOf({ actorAge: 16 })).toHaveLength(0);
+      expect(rig3DAttachmentHooksOf({ actorAge: 16, includeAdult: true })).toHaveLength(0);
+      expect(rig3DAnimationHooksOf({ actorAge: 16, includeAdult: true })).toHaveLength(0);
       expect(rig3DAnimationHooksOf({ actorAge: 16 })).toHaveLength(0);
       expect(rig3DAttachmentHooksOf({ actorAge: 22 }).some((h) => h.id === attId)).toBe(true);
       expect(rig3DAnimationHooksOf({ actorAge: 22 }).some((h) => h.id === animId)).toBe(true);

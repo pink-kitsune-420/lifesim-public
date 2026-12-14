@@ -57,19 +57,56 @@ export function zoomTowardCursor(input: { zoom: number; factor: number; dist: nu
   return { zoom, dPanX: input.ndcX * (h * input.aspect) * 0.5 * k, dPanY: input.ndcY * h * 0.5 * k };
 }
 
+/**
+ * Raycasting a skinned triangle asks for its three posed vertices, even
+ * when the adjacent face just computed them. Scope the cache to one pick
+ * and delegate the exact intersection, layers, groups and UVs to Three.
+ * Use a view so the live mesh and custom raycast implementations stay intact.
+ */
+function posedPickView(mesh: THREE.SkinnedMesh): THREE.SkinnedMesh {
+  const view = Object.create(mesh) as THREE.SkinnedMesh;
+  const count = mesh.geometry.getAttribute('position').count;
+  const points = new Float64Array(count * 3);
+  const ready = new Uint8Array(count);
+  // A previous pose's bounds may exclude a newly raised arm or refitted cloth.
+  Object.assign(view, { boundingSphere: null, boundingBox: null });
+  view.getVertexPosition = (i, out) => {
+    if (ready[i]) return out.fromArray(points, 3 * i);
+    mesh.getVertexPosition(i, out);
+    out.toArray(points, 3 * i);
+    ready[i] = 1;
+    return out;
+  };
+  return view;
+}
+
 /** Nearest visible surface of the character under the ray, ignoring ink outlines. */
 export function pickFocusPoint(raycaster: THREE.Raycaster, root: THREE.Object3D): THREE.Vector3 | null {
+  return pickSurface(raycaster, root)?.point.clone() ?? null;
+}
+
+export function pickSurface(raycaster: THREE.Raycaster, root: THREE.Object3D) {
   const targets: THREE.Object3D[] = [];
+  const originals = new Map<THREE.Object3D, THREE.Object3D>();
   root.traverseVisible((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh || /outline/i.test(o.name)) return;
+    if (!mesh.isMesh || o.userData.isOutline || o.userData.isStageHelper || /outline/i.test(o.name)) return;
     const mat = mesh.material as THREE.Material | THREE.Material[];
-    const first = Array.isArray(mat) ? mat[0] : mat;
-    if (first && first.visible === false) return;
-    targets.push(o);
+    if (!Array.isArray(mat) && !mat.visible) return;
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh && mesh.raycast === THREE.SkinnedMesh.prototype.raycast && mesh.geometry.index) {
+      const view = posedPickView(mesh as THREE.SkinnedMesh);
+      originals.set(view, mesh);
+      targets.push(view);
+    } else targets.push(o);
   });
   const hits = raycaster.intersectObjects(targets, false);
-  return hits.length ? hits[0]!.point.clone() : null;
+  const hit = hits.find((hit) => {
+    const material = (hit.object as THREE.Mesh).material;
+    const m = Array.isArray(material) ? material[hit.face?.materialIndex ?? 0] : material;
+    return m?.visible && (!m.transparent || m.opacity > 0);
+  });
+  if (hit) hit.object = originals.get(hit.object) ?? hit.object;
+  return hit;
 }
 
 /** Closer than this (camera to orbit target, metres), the studio asks the rig for a focus boost at the target. */

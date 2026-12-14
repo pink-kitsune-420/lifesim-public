@@ -1,0 +1,45 @@
+{
+  "format": "lifesim.timeline",
+  "version": 3,
+  "playback": {
+    "seconds": 2,
+    "loop": false,
+    "tracks": {
+      "lifesim.look.topStyle": "hold",
+      "lifesim.look.bottomStyle": "hold",
+      "lifesim.look.outfitColor": "hold",
+      "lifesim.look.garmentEasePct": "smooth"
+    }
+  },
+  "points": [
+    {
+      "label": "Weekend",
+      "seconds": 1,
+      "fields": {
+        "lifesim.look.topStyle": "tee",
+        "lifesim.look.bottomStyle": "jeans",
+        "lifesim.look.outfitColor": "cobalt",
+        "lifesim.look.garmentEasePct": -36
+      }
+    },
+    {
+      "label": "Trail",
+      "seconds": 3,
+      "fields": {
+        "lifesim.look.topStyle": "hoodie",
+        "lifesim.look.bottomStyle": "shorts",
+        "lifesim.look.outfitColor": "olive",
+        "lifesim.look.garmentEasePct": 48
+      }
+    },
+    {
+      "label": "Evening",
+      "fields": {
+        "lifesim.look.topStyle": "jacket",
+        "lifesim.look.bottomStyle": "chinos",
+        "lifesim.look.outfitColor": "cobalt",
+        "lifesim.look.garmentEasePct": 6
+      }
+    }
+  ]
+}

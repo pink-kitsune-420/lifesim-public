@@ -22,6 +22,8 @@ export interface Rig3DObjectProfile {
   lengthMm: number;
   /** Half-axes (mm) at `sMm` millimetres from the tip; zero outside 0..lengthMm. Already includes tip and base shaping. */
   section: (sMm: number) => Rig3DObjectSection;
+  /** Set for sampled, animated geometry. Limits must follow the current frame. */
+  dynamic?: boolean;
   /** Optional sideways bend of the centreline at `sMm` (mm, in the section's a/b axes). */
   centerOffset?: (sMm: number) => { x: number; y: number };
   /** Extra rotation of the section about the axis at `sMm` (rad), for twisted oval shapes. */

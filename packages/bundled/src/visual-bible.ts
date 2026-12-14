@@ -81,7 +81,6 @@ function characterEntry(game: Game, id: Id, base: number): VisualCharacterEntry 
   const c = game.world.characters[id];
   if (!c) return undefined;
   const spec = visualSpecFromCharacter(c);
-  const who = c.pronouns === 'she' ? 'woman' : c.pronouns === 'he' ? 'man' : 'person';
   const note = typeof c.flags.appearanceNote === 'string' ? c.flags.appearanceNote.trim().slice(0, 120) : '';
   const worn = (c.flags.worn ?? (c.flags.wardrobe as { worn?: Record<string, string> } | undefined)?.worn ?? {}) as Record<string, string>;
   const registry = game.content.customRegistry<{ id: string; wear: string }>('garments');
@@ -95,7 +94,7 @@ function characterEntry(game: Game, id: Id, base: number): VisualCharacterEntry 
   return {
     id,
     name: c.name,
-    descriptor: `${c.name}, ${c.age}-year-old ${who}, ${characterPromptFromVisualSpec(spec)}${note ? `, ${note}` : ''}${outfit ? `, wearing ${outfit}` : ''}${additions ? `, ${additions}` : ''}`,
+    descriptor: `${c.name}, ${characterPromptFromVisualSpec(spec, { age: c.age })}${note ? `, ${note}` : ''}${outfit ? `, wearing ${outfit}` : ''}${additions ? `, ${additions}` : ''}`,
     seed: stableSeed(base, 'character', id),
     ...(portrait ? { reference: { image: portrait, weight: 0.6 } } : {}),
   };

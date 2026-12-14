@@ -115,6 +115,9 @@ export function drawOpenPose2D(
 
 /** Free-camera adjustments on top of a framing preset. */
 export interface Rig3DCameraView {
+  /** Apply a relative orbit in the moving inspection frame. */
+  followOrbit?: boolean;
+  sockets?: ReturnType<NonNullable<Rig3DInstance['getInteractionSockets']>>;
   /** Pan along the camera's right (metres). */
   panX?: number;
   /** Orbit around this world point instead of the preset's target (double-click focus). */
@@ -135,14 +138,21 @@ export function positionCameraForRig(
 ): THREE.Vector3 {
   if (preset === 'port-front' || preset === 'port-oblique' || preset === 'port-macro') {
     const port = rig.getInspectionPort?.(inspectionPortId);
-    if (port) return positionInspectionCamera(camera, port, preset, zoomFactor);
+    if (port)
+      return positionInspectionCamera(
+        camera,
+        port,
+        preset,
+        zoomFactor,
+        view.followOrbit ? { yaw: yawRad, pitch: pitchRad, panX: view.panX ?? 0, panY } : undefined,
+      );
   }
   const m = rig.getBoundingMetrics();
   // Give the studio a common full-body frame so stature changes are visible.
   const baseH = typeof rig.root.userData.baseHeight === 'number' ? rig.root.userData.baseHeight : m.height / rig.root.scale.y;
   const frameHeight = rig.kind === 'procedural' ? baseH : m.height;
   const joints = rig.getJointWorldPositions?.();
-  const sockets = rig.getInteractionSockets?.();
+  const sockets = view.sockets ?? rig.getInteractionSockets?.();
   const hipsPos = sockets?.hipsRoot?.position;
   const pelvisPos = sockets?.pelvisAnterior?.position ?? hipsPos;
   const mouthPos = sockets?.mouthContact?.position;

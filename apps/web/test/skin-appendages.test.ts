@@ -61,7 +61,14 @@ function tube(origin: THREE.Vector3, normal: THREE.Vector3) {
 }
 
 function withAppendage<T>(
-  opts: { age?: number; artStyle?: string; adultOnly?: boolean; regionId?: string },
+  opts: {
+    liveEdge?: (k: number) => { a: number; b: number; t: number } | null;
+    compress?: boolean;
+    age?: number;
+    artStyle?: string;
+    adultOnly?: boolean;
+    regionId?: string;
+  },
   fn: (ctx: Rig3DAttachmentContext, rig: ReturnType<typeof buildProceduralAnimeRig>, h: Rig3DSkinAppendageHandle | null) => T,
 ): T {
   const id = `test.appendage.${Math.random().toString(36).slice(2)}`;
@@ -80,6 +87,9 @@ function withAppendage<T>(
           rootRows,
           blendMm: 8,
           driveBone: 'hips',
+          compressionMm: opts.compress ? 1.25 : undefined,
+          liveEdge: opts.liveEdge,
+          contactRoots: opts.compress || opts.liveEdge ? Uint32Array.from({ length: geo.attributes.position!.count }, (_, i) => i % 17) : undefined,
           adultOnly: opts.adultOnly,
           regionId: opts.regionId,
         }) ?? null;
@@ -271,6 +281,42 @@ describe('skin-welded appendages (T-2525)', () => {
     });
   });
 
+  it('fades the solid correction over release and restores the original grid without cumulative drift', () => {
+    withAppendage({ compress: true }, (ctx, rig, h) => {
+      const pos = h!.mesh!.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const n = ctx.anchors.chestNormalL.clone().normalize();
+      const origin = ctx.anchors.chestL;
+      const rest = pos.array.slice();
+      const delta = () => Math.max(...Array.from(pos.array, (v, i) => Math.abs(v - rest[i]!) * 1000));
+      let time = 0;
+      const step = () => rig.update(1 / 60, (time += 1 / 60));
+      for (let trial = 0; trial < 2; trial++) {
+        expect(
+          rig.addSkinContact!({
+            id: 'grid',
+            mode: 'shape',
+            space: 'model',
+            worldPoint: origin,
+            normal: n,
+            radiusMm: 55,
+            shape: { kind: 'sphere', radiusMm: 18 },
+            shapeCenter: origin.clone().addScaledVector(n, 0.016),
+            recoverySec: 0.4,
+          }),
+        ).toBe(true);
+        for (let i = 0; i < 12; i++) step();
+        const peak = delta();
+        expect(peak).toBeGreaterThan(2);
+        rig.removeSkinContact!('grid');
+        for (let i = 0; i < 20; i++) step();
+        expect(delta()).toBeGreaterThan(0.01);
+        expect(delta()).toBeLessThan(0.6 * peak);
+        for (let i = 0; i < 20; i++) step();
+        expect(delta()).toBeLessThan(0.001);
+      }
+    });
+  });
+
   it('welds where it was authored when a static deformer already moved the skin far (T-2531)', () => {
     const id = 'test.appendage.predeformed';
     let handle: Rig3DSkinAppendageHandle | null = null;
@@ -366,6 +412,28 @@ describe('skin-welded appendages (T-2525)', () => {
     }
   });
 
+  it('moves a sliding seam between posed edge endpoints without accumulating displacement', () => {
+    let t = 0;
+    let first = 0;
+    withAppendage({ liveEdge: (k) => ({ a: first + k, b: first + k + 1, t }) }, (_ctx, rig, h) => {
+      const torso = torsoOf(rig);
+      const mesh = h!.mesh!;
+      const root = mesh.geometry.getAttribute('position').count - 17;
+      const p = new THREE.Vector3();
+      for (const fraction of [0, 1, 0, 1, 0]) {
+        t = fraction;
+        first += 2;
+        rig.update(1 / 60, first / 60);
+        rig.root.updateMatrixWorld(true);
+        const target = torso.getVertexPosition(first + fraction, new THREE.Vector3());
+        expect(mesh.getVertexPosition(root, p).distanceTo(target)).toBeLessThan(1e-6);
+      }
+      first = torso.geometry.getAttribute('position').count;
+      rig.update(1 / 60, 1);
+      expect(mesh.geometry.getAttribute('position').array.every(Number.isFinite)).toBe(true);
+    });
+  });
+
   it('re-snaps the root after the attachment reshapes the mesh', () => {
     withAppendage({}, (_ctx, _rig, h) => {
       const pos = h!.mesh!.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -378,18 +446,34 @@ describe('skin-welded appendages (T-2525)', () => {
 
   it('with snap off, keeps the attachment-placed root but still takes skin weights and texture', () => {
     let captured: Rig3DSkinAppendageHandle | null = null;
+    let finalized = 0;
     const id = 'test.appendage.nosnap';
     registerRig3DAttachmentHook({
       id,
       mount: (ctx) => {
         const { geo, rootRows } = tube(smoothChestSite(ctx), ctx.anchors.chestNormalL);
-        captured = ctx.registerSkinAppendage!({ id: 'test.nosnap', geometry: geo, rootRows, snap: false, driveBone: 'hips' });
+        captured = ctx.registerSkinAppendage!({
+          id: 'test.nosnap',
+          geometry: geo,
+          rootRows,
+          snap: false,
+          driveBone: 'hips',
+          finalizeNormals(g) {
+            expect(g).toBe(geo);
+            expect(g.getAttribute('normal').count).toBe(g.getAttribute('position').count);
+            finalized++;
+          },
+        });
       },
     });
     const rig = buildProceduralAnimeRig(adultPalette(), render);
     try {
       const h = captured! as Rig3DSkinAppendageHandle;
       expect(h.status).toBe('ready');
+      expect(finalized).toBeGreaterThan(0);
+      const previous = finalized;
+      h.update();
+      expect(finalized).toBeGreaterThan(previous);
       // The root stays 1 mm under the skin, where the attachment put it.
       expect(h.seamGapMm()).toBeGreaterThan(0.5);
       expect(h.seamGapMm()).toBeLessThan(3);

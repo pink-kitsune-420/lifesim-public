@@ -1,0 +1,7 @@
+{
+  "format": "lifesim.studio",
+  "version": 1,
+  "requires": ["lifesim"],
+  "versions": { "lifesim.look.forearmLenPct": 1 },
+  "values": { "lifesim.look.forearmLenPct": 108 }
+}

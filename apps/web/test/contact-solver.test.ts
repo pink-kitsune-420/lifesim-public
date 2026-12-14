@@ -13,6 +13,7 @@ import {
   type Rig3DPortSolverInput,
   type Rig3DPortSolverSpec,
 } from '../src/lib/rig3d';
+import { refreshPortSections } from '../src/lib/rig3d/contact-solver';
 import { examplePortSpec } from './port-test-utils';
 
 const RINGS = 24;
@@ -53,6 +54,29 @@ function peakNear(radius: Float32Array, around: number, window = Math.PI / 4): n
 const angDist = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
 describe('contact solver', () => {
+  it('resamples live cross-sections without dropping contact or snapping a recovering ring', () => {
+    const spec = examplePortSpec();
+    const state = run(spec, [finger()]);
+    const ring = state.rings[4]!;
+    const before = ring.radius.slice();
+    const gape = ring.gape.slice();
+    const rim = state.rings[0]!.base.slice();
+    spec.canal.restRadiusMm = () => ({ a: 16, b: 3 });
+    spec.canal.maxRadiusMm = () => 12;
+    refreshPortSections(spec, state);
+    expect(state.rings[4]).toBe(ring);
+    expect(ring.radius).toEqual(before);
+    expect(ring.gape).toEqual(gape);
+    expect(state.metrics.contacts).toHaveLength(1);
+    expect(state.rings[0]!.base).toEqual(rim);
+    expect(ring.base[0]).toBeCloseTo(16);
+    expect(ring.base[RADIAL / 4]).toBeCloseTo(3);
+    expect(ring.maxMm).toBeCloseTo(16.5);
+    run(spec, [], 4, {}, state);
+    const fresh = run(spec, [], 4);
+    for (let j = 0; j < RADIAL; j++) expect(ring.radius[j]).toBeCloseTo(fresh.rings[4]!.radius[j]!, 2);
+  });
+
   it('rests at the rim ellipse and canal rest radius with no contacts', () => {
     const spec = examplePortSpec();
     const st = run(spec, [], 2);
@@ -285,4 +309,52 @@ describe('contact solver', () => {
     const st = run(spec, bad);
     for (const ring of st.rings) for (const r of ring.radius) expect(Number.isFinite(r)).toBe(true);
   });
+});
+
+describe('Multiple object constraints', () => {
+  it('separates repeated profiles and blocks excess width', () => {
+    const spec = examplePortSpec();
+    spec.canal.maxRadiusMm = () => 22;
+    const profile = BUILTIN_OBJECT_PROFILES.find((p) => p.id === 'cylinder')!;
+    const items = ['one', 'two', 'three'].map((id) => ({ id, kind: 'object' as const, grip: 'locked' as const, profile, depthMm: 32 }));
+    const solved = run(spec, items).metrics.contacts;
+    expect(solved.map((c) => c.offsetMm)).toEqual([-10, 10, 0]);
+    expect(solved[2]!.blocked).toBe(true);
+  });
+  it('holds the achieved depth, applies friction, releases and forgets removed objects', () => {
+    const spec = examplePortSpec();
+    const obj: Rig3DPortContact = { id: 'part', kind: 'object', profile: BUILTIN_OBJECT_PROFILES[1]!, depthMm: 12 };
+    const state = run(spec, [obj]);
+    obj.grip = 'locked';
+    obj.depthMm = 25;
+    run(spec, [obj], 0.2, {}, state);
+    expect(state.metrics.depthMm).toBe(12);
+    obj.grip = 'friction';
+    run(spec, [obj], DT, { wetness01: 0, clench01: 1 }, state);
+    expect(state.metrics.depthMm).toBeGreaterThan(12);
+    expect(state.metrics.depthMm).toBeLessThan(25);
+    obj.grip = 'free';
+    run(spec, [obj], DT, {}, state);
+    expect(state.metrics.depthMm).toBe(25);
+    run(spec, [], DT, {}, state);
+    expect(state.profiles.size).toBe(0);
+    expect(state.prevDepth.size).toBe(0);
+  });
+});
+
+it('rechecks a changing cross-section without replacing the profile or losing the grip', () => {
+  let radius = 6;
+  const profile = { id: 'live', label: 'Moving surface', lengthMm: 90, dynamic: true, section: (s: number) => ({ a: s >= 15 ? radius : 6, b: 6 }) };
+  const spec = examplePortSpec();
+  const contacts: Rig3DPortContact[] = [{ id: 'moving', kind: 'object', depthMm: 50, profile }];
+  const state = run(spec, contacts, DT);
+  expect(state.metrics.depthMm).toBe(50);
+  radius = 35;
+  run(spec, contacts, DT, {}, state);
+  expect(state.metrics.contacts[0]?.stopped).toBe(true);
+  expect(state.metrics.depthMm).toBeLessThan(15);
+  radius = 9;
+  run(spec, contacts, DT, {}, state);
+  expect(state.metrics.depthMm).toBe(50);
+  expect(state.stops.size).toBe(0);
 });

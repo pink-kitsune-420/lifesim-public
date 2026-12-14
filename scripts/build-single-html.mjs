@@ -67,6 +67,12 @@ if (inlinedScript) {
   html = html.replace(/<\/body>/i, () => `${inlinedScript}  </body>`);
 }
 
+// The single-file distribution must carry the notices even when copied alone.
+const notices = ['lifesim.txt', 'notices.md', 'makehuman.txt', 'dependencies.md']
+  .map((file) => fs.readFileSync(path.join(distDir, 'licenses', file), 'utf8'))
+  .join('\n\n');
+const safeNotices = notices.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+html = html.replace(/<\/body>/i, () => '<pre hidden id="lifesim-licenses">' + safeNotices + '</pre></body>');
 fs.writeFileSync(outPath, html, 'utf8');
 const mb = (Buffer.byteLength(html, 'utf8') / (1024 * 1024)).toFixed(2);
 console.log(`Built standalone single-file HTML: ${path.relative(rootDir, outPath)} (${mb} MB)`);

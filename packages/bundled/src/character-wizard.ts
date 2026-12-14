@@ -1,3 +1,4 @@
+import { garmentHandles } from './garment-actions';
 // AI-assisted & offline Character Wizard drafting, strictly bounded to the active world's real registries.
 
 import type { CharacterPresetDef, Content, PlayerSpec, Pronouns } from '@lifesim/engine';
@@ -278,8 +279,9 @@ export function draftCharacterOffline(prompt: string, content: Content, seed = D
   if (/boots/.test(text)) visualLook.shoeStyle = 'boots';
   else if (/sandals/.test(text)) visualLook.shoeStyle = 'sandals';
   else if (/loafers/.test(text)) visualLook.shoeStyle = 'loafers';
-  if (/(trans man|transmasc)/.test(text)) visualLook.chestStyle = 'flat';
-  else if (/(binder|compress)/.test(text)) visualLook.chestStyle = 'bound';
+  if (/(binder|compressed chest)/.test(text)) visualLook.chestStyle = 'bound';
+  else if (/flat chest/.test(text)) visualLook.chestStyle = 'flat';
+  else if (/full chest/.test(text)) visualLook.chestStyle = 'developed';
 
   return {
     source: 'offline',
@@ -419,6 +421,7 @@ export async function draftCharacterWithAI(prompt: string, content: Content): Pr
   const voiceNote = typeof raw.voiceNote === 'string' && raw.voiceNote.trim() ? raw.voiceNote.trim().slice(0, 160) : undefined;
   const rawVisual = raw.visualLook && typeof raw.visualLook === 'object' ? (raw.visualLook as Record<string, unknown>) : {};
   const visualLook: Record<string, string> = { ...(fallback.player.visualLook ?? {}) };
+  for (const { key } of garmentHandles) if (rawVisual[key] !== undefined) visualLook[key] = clampPct(rawVisual[key], 0, 100);
   for (const [k, opts] of Object.entries(CHARACTER_VISUAL_OPTIONS)) {
     const val = rawVisual[k];
     if (typeof val === 'string' && opts.some((o) => o.id === val)) visualLook[k] = val;

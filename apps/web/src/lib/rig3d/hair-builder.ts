@@ -149,8 +149,7 @@ export function buildSculptedHairLockGeometry(
  * Build a spherical max-radius lookup over ALL morphed upper-skull vertices (36 azimuth x 22 elevation)
  * and push hair vertices outside the 3x3 local maximum + minClearance so no crown scalp pokes through.
  */
-function conformGeometryToSkull(geo: THREE.BufferGeometry, anchors: UniversalHeadHairAnchors, minClearance = 0.0065): void {
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+function createSkullFitter(anchors: UniversalHeadHairAnchors) {
   const cx = anchors.origin.x;
   const cy = anchors.origin.y + anchors.headH * 0.54;
   const cz = anchors.skullCenterZ;
@@ -194,43 +193,53 @@ function conformGeometryToSkull(geo: THREE.BufferGeometry, anchors: UniversalHea
     }
   }
 
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    if (vy < anchors.origin.y + anchors.headH * 0.25) continue;
+  // Every lock on this head uses the same morphed skull.
+  return (geo: THREE.BufferGeometry, minClearance = 0.0065) => {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      if (vy < anchors.origin.y + anchors.headH * 0.25) continue;
 
-    const dx = vx - cx;
-    const dy = vy - cy;
-    const dz = vz - cz;
-    const len = Math.hypot(dx, dy, dz);
-    if (len < 0.001) continue;
-    const phi = Math.atan2(dx, dz);
-    const el = Math.acos(Math.max(-1, Math.min(1, dy / len)));
-    const ai = Math.min(NAZ - 1, Math.max(0, Math.floor(((phi + Math.PI) / (Math.PI * 2)) * NAZ)));
-    const ei = Math.min(NEL - 1, Math.max(0, Math.floor((el / Math.PI) * NEL)));
+      const dx = vx - cx;
+      const dy = vy - cy;
+      const dz = vz - cz;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.001) continue;
+      const phi = Math.atan2(dx, dz);
+      const el = Math.acos(Math.max(-1, Math.min(1, dy / len)));
+      const ai = Math.min(NAZ - 1, Math.max(0, Math.floor(((phi + Math.PI) / (Math.PI * 2)) * NAZ)));
+      const ei = Math.min(NEL - 1, Math.max(0, Math.floor((el / Math.PI) * NEL)));
 
-    let maxR = 0;
-    for (let de = -1; de <= 1; de++) {
-      const e2 = Math.min(NEL - 1, Math.max(0, ei + de));
-      for (let da = -1; da <= 1; da++) {
-        const a2 = (ai + da + NAZ) % NAZ;
-        const val = grid[e2 * NAZ + a2]!;
-        if (val > maxR) maxR = val;
+      let maxR = 0;
+      for (let de = -1; de <= 1; de++) {
+        const e2 = Math.min(NEL - 1, Math.max(0, ei + de));
+        for (let da = -1; da <= 1; da++) {
+          const a2 = (ai + da + NAZ) % NAZ;
+          const val = grid[e2 * NAZ + a2]!;
+          if (val > maxR) maxR = val;
+        }
+      }
+
+      const crownBoost = dy > 0 ? 0.0022 : 0;
+      if (maxR > 0 && len < maxR + minClearance + crownBoost) {
+        const scale = (maxR + minClearance + crownBoost) / len;
+        pos.setXYZ(i, cx + dx * scale, cy + dy * scale, cz + dz * scale);
       }
     }
-
-    const crownBoost = dy > 0 ? 0.0022 : 0;
-    if (maxR > 0 && len < maxR + minClearance + crownBoost) {
-      const scale = (maxR + minClearance + crownBoost) / len;
-      pos.setXYZ(i, cx + dx * scale, cy + dy * scale, cz + dz * scale);
-    }
-  }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+  };
 }
 
-function buildSmoothScalpCap(anchors: UniversalHeadHairAnchors, bangs: HairBangsId, back: HairBackId, waveAmp: number): THREE.BufferGeometry {
+function buildSmoothScalpCap(
+  fit: ReturnType<typeof createSkullFitter>,
+  anchors: UniversalHeadHairAnchors,
+  bangs: HairBangsId,
+  back: HairBackId,
+  waveAmp: number,
+): THREE.BufferGeometry {
   const { headRx, headRz, headH, origin, skullCenterZ } = anchors;
   const rows = 28;
   const sectors = 64;
@@ -287,11 +296,17 @@ function buildSmoothScalpCap(anchors: UniversalHeadHairAnchors, bangs: HairBangs
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  conformGeometryToSkull(geo, anchors, 0.0075);
+  fit(geo, 0.0075);
   return geo;
 }
 
-function buildDrapedBackCurtain(anchors: UniversalHeadHairAnchors, back: HairBackId, texture: HairTextureId, endRefY: number): THREE.BufferGeometry {
+function buildDrapedBackCurtain(
+  fit: ReturnType<typeof createSkullFitter>,
+  anchors: UniversalHeadHairAnchors,
+  back: HairBackId,
+  texture: HairTextureId,
+  endRefY: number,
+): THREE.BufferGeometry {
   const { headRx, headRz, headH, origin, skullCenterZ } = anchors;
   const rows = 20;
   const cols = 36;
@@ -363,12 +378,46 @@ function buildDrapedBackCurtain(anchors: UniversalHeadHairAnchors, back: HairBac
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  conformGeometryToSkull(geo, anchors, 0.0115);
+  fit(geo, 0.0115);
   return geo;
+}
+
+// One unmounted shape per editing view. Keep only CPU geometry and fitted
+// coordinates. A colour change always picks up the new materials. A change
+// to even one skull sample invalidates the fit.
+interface HairFit {
+  bangs: HairBangsId;
+  back: HairBackId;
+  texture: HairTextureId;
+  anchors: UniversalHeadHairAnchors;
+  parts: {
+    slot: number;
+    name: string;
+    geometry: THREE.BufferGeometry;
+    position: THREE.Vector3;
+    rotation: THREE.Euler;
+  }[];
+}
+
+const lastFit = new WeakMap<object, HairFit>();
+
+function sameHead(a: UniversalHeadHairAnchors, b: UniversalHeadHairAnchors) {
+  if (
+    a.headRx !== b.headRx ||
+    a.headRz !== b.headRz ||
+    a.headH !== b.headH ||
+    a.skullCenterZ !== b.skullCenterZ ||
+    !a.origin.equals(b.origin) ||
+    a.skullSamples.length !== b.skullSamples.length
+  )
+    return false;
+  for (let i = 0; i < a.skullSamples.length; i++) if (!Object.is(a.skullSamples[i], b.skullSamples[i])) return false;
+  return true;
 }
 
 /** Build modular 4-slot 3D hair (scalp/cap, bangs, sides, back) aligned to MakeHuman's morphed skull. */
 export function buildUniversalHairSlots(opts: {
+  fitScope?: object;
   pal: RigPalette;
   anchors: UniversalHeadHairAnchors;
   profile: RigStyleProfile;
@@ -381,6 +430,7 @@ export function buildUniversalHairSlots(opts: {
   addTrackedMesh: (mesh: THREE.Mesh, outline?: boolean) => THREE.Mesh;
 }): ModularHairSlots {
   const { anchors, bangs, back, texture, hairMat, strandMat, accentMat, addTrackedMesh } = opts;
+
   const activeStrandMat = strandMat ?? hairMat;
   const { headRx, headRz, headH, origin, skullCenterZ } = anchors;
   const headR = (headRx + headRz) * 0.5;
@@ -398,34 +448,78 @@ export function buildUniversalHairSlots(opts: {
   backGroup.name = 'hair_back';
   const geometries: THREE.BufferGeometry[] = [];
 
+  const scope = opts.fitScope;
+  const slots = [bangsGroup, sidesGroup, backGroup, root];
+  const finish = (scalpMesh: THREE.Mesh) => {
+    if (back === 'buzz') root.add(scalpMesh, bangsGroup, sidesGroup, backGroup);
+    else root.add(bangsGroup, sidesGroup, scalpMesh, backGroup);
+    return { root, scalpMesh, bangsGroup, sidesGroup, backGroup, geometries };
+  };
+  const cached = scope && lastFit.get(scope);
+  if (cached && cached.bangs === bangs && cached.back === back && cached.texture === texture && sameHead(cached.anchors, anchors)) {
+    let scalpMesh: THREE.Mesh | undefined;
+    for (const part of cached.parts) {
+      const geometry = part.geometry.clone();
+      geometries.push(geometry);
+      const target = slots[part.slot]!;
+      const mesh = new THREE.Mesh(geometry, target === root ? hairMat : target === backGroup ? accentMat : activeStrandMat);
+      mesh.name = part.name;
+      mesh.position.copy(part.position);
+      mesh.rotation.copy(part.rotation);
+      addTrackedMesh(mesh, false);
+      if (target === root) scalpMesh = mesh;
+      else target.add(mesh);
+    }
+    return finish(scalpMesh!);
+  }
+  const parts: HairFit['parts'] = [];
+  const mount = (target: THREE.Group, mesh: THREE.Mesh) => {
+    if (scope)
+      parts.push({
+        slot: slots.indexOf(target),
+        name: mesh.name,
+        geometry: mesh.geometry.clone(),
+        position: mesh.position.clone(),
+        rotation: mesh.rotation.clone(),
+      });
+    addTrackedMesh(mesh, false);
+    if (target !== root) target.add(mesh);
+    else if (scope)
+      lastFit.set(scope, {
+        bangs,
+        back,
+        texture,
+        anchors: { ...anchors, origin: anchors.origin.clone(), skullSamples: anchors.skullSamples.slice() },
+        parts,
+      });
+  };
+  const fit = createSkullFitter(anchors);
   const waveAmp = texture === 'coily' ? 0.16 : texture === 'curly' ? 0.11 : texture === 'wavy' ? 0.05 : 0.01;
 
   if (back === 'buzz') {
-    const buzzGeo = buildSmoothScalpCap(anchors, 'none', 'cropped', 0.0);
+    const buzzGeo = buildSmoothScalpCap(fit, anchors, 'none', 'cropped', 0.0);
     geometries.push(buzzGeo);
     const scalpMesh = new THREE.Mesh(buzzGeo, hairMat);
     scalpMesh.name = 'hair_cap';
-    addTrackedMesh(scalpMesh, false);
-    root.add(scalpMesh, bangsGroup, sidesGroup, backGroup);
-    return { root, scalpMesh, bangsGroup, sidesGroup, backGroup, geometries };
+    mount(root, scalpMesh);
+    return finish(scalpMesh);
   }
 
-  const scalpGeo = buildSmoothScalpCap(anchors, bangs, back, waveAmp);
+  const scalpGeo = buildSmoothScalpCap(fit, anchors, bangs, back, waveAmp);
   const backHairParts: THREE.BufferGeometry[] = [scalpGeo];
 
   const addLock = (target: THREE.Group, pts: THREE.Vector3[], baseW: number, tipW: number, thick: number, segs = 18, clearance = 0.0115) => {
     // Broad silky ribbon geometry sitting cleanly above scalpGeo (0.0115+ vs 0.0075) with zero Z-fighting
     const geo = buildSculptedHairLockGeometry(pts, baseW * 1.08, Math.max(tipW * 1.32, baseW * 0.48), thick * 0.78, segs, 0.12);
-    conformGeometryToSkull(geo, anchors, clearance);
+    fit(geo, clearance);
     geometries.push(geo);
     const m = new THREE.Mesh(geo, activeStrandMat);
-    addTrackedMesh(m, false);
-    target.add(m);
+    mount(target, m);
   };
 
   const addBackLockPart = (pts: THREE.Vector3[], baseW: number, tipW: number, thick: number, segs = 18) => {
     const geo = buildSculptedHairLockGeometry(pts, baseW * 1.18, tipW * 1.15, thick, segs, 0.1);
-    conformGeometryToSkull(geo, anchors, 0.0095);
+    fit(geo, 0.0095);
     backHairParts.push(geo);
   };
 
@@ -504,7 +598,6 @@ export function buildUniversalHairSlots(opts: {
       }
     }
   }
-  root.add(bangsGroup);
 
   // Sides / softly tucked temple framing locks (positioned behind cheekbones, curving naturally with jaw)
   const isUpdo = back === 'top-bun' || back === 'low-ponytail' || back === 'twin-braids';
@@ -526,7 +619,6 @@ export function buildUniversalHairSlots(opts: {
       addLock(sidesGroup, pts, headR * (back === 'cropped' ? 0.16 : 0.22), headR * 0.14, headR * 0.026);
     }
   }
-  root.add(sidesGroup);
 
   // Back Volume
   const lengthBottomRefY: Record<HairBackId, number> = {
@@ -554,15 +646,13 @@ export function buildUniversalHairSlots(opts: {
     const tp = p(0, 0.9, -0.29);
     tie.rotation.x = Math.PI * 0.36;
     tie.position.copy(tp);
-    addTrackedMesh(tie, false);
-    backGroup.add(tie);
+    mount(backGroup, tie);
   } else if (back === 'low-ponytail') {
     const tieGeo = new THREE.TorusGeometry(headR * 0.15, 0.0045, 8, 16);
     geometries.push(tieGeo);
     const tie = new THREE.Mesh(tieGeo, accentMat);
     tie.position.copy(p(0, 0.22, -1.04));
-    addTrackedMesh(tie, false);
-    backGroup.add(tie);
+    mount(backGroup, tie);
 
     for (let k = -2; k <= 2; k++) {
       const ox = k * 0.1;
@@ -609,11 +699,10 @@ export function buildUniversalHairSlots(opts: {
       const tie = new THREE.Mesh(tieGeo, accentMat);
       tie.position.copy(p(side * 0.88, -0.82, 0.6));
       tie.rotation.x = Math.PI * 0.5;
-      addTrackedMesh(tie, false);
-      backGroup.add(tie);
+      mount(backGroup, tie);
     }
   } else {
-    backHairParts.push(buildDrapedBackCurtain(anchors, back, texture, lengthBottomRefY[back]));
+    backHairParts.push(buildDrapedBackCurtain(fit, anchors, back, texture, lengthBottomRefY[back]));
     if (back === 'half-up') {
       const halfBunGeo = new THREE.SphereGeometry(headR * 0.26, 16, 12);
       const hp = p(0, 0.76, -0.88);
@@ -624,8 +713,7 @@ export function buildUniversalHairSlots(opts: {
       const tie = new THREE.Mesh(tieGeo, accentMat);
       tie.position.copy(p(0, 0.74, -0.84));
       tie.rotation.x = Math.PI * 0.32;
-      addTrackedMesh(tie, false);
-      backGroup.add(tie);
+      mount(backGroup, tie);
     }
   }
 
@@ -636,8 +724,6 @@ export function buildUniversalHairSlots(opts: {
   geometries.push(mergedCapGeo);
   const scalpMesh = new THREE.Mesh(mergedCapGeo, hairMat);
   scalpMesh.name = 'hair_cap';
-  addTrackedMesh(scalpMesh, false);
-  root.add(scalpMesh, backGroup);
-
-  return { root, scalpMesh, bangsGroup, sidesGroup, backGroup, geometries };
+  mount(root, scalpMesh);
+  return finish(scalpMesh);
 }

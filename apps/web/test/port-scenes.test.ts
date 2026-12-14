@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyPortScene,
+  updatePortSceneObject,
   getRig3DObjectProfile,
   normalizePortScene,
   resetAnatomyDetailForTests,
   setAnatomyDetailSetting,
   unregisterRig3DObjectProfile,
 } from '../src/lib/rig3d';
+import { applyContactMotion, applyOrificeActionToContacts, evaluateOrificeActionWave } from '../src/lib/rig3d/orifice-system';
 import { adultPalette, examplePortSpec, useAdultEdition, withPortRig } from './port-test-utils';
 
 useAdultEdition('test.port-scenes.adult');
@@ -40,6 +42,16 @@ const examScene = {
 };
 
 describe('port scenes', () => {
+  it('preserves a held depth even on the first tick of a moving scene', () => {
+    const held = { id: 'a', kind: 'object' as const, depthMm: 14, grip: 'locked' as const };
+    const free = { ...held, id: 'b', grip: 'free' as const };
+    const motion = { kind: 'stroke' as const, amplitudeMm: 8 };
+    expect(applyContactMotion(held, motion, 0).depthMm).toBe(14);
+    expect(applyContactMotion(free, motion, 0).depthMm).toBe(10);
+    const input = { action: 'stroke-slow' as const };
+    const wave = { ...evaluateOrificeActionWave(input, 0), insertionDepthScale: 0.5 };
+    expect(applyOrificeActionToContacts([held, free], input, wave).map((c) => c.depthMm)).toEqual([14, 7]);
+  });
   it('normalises untrusted JSON and drops what it cannot use', () => {
     expect(normalizePortScene(null)).toBeNull();
     expect(normalizePortScene({ version: 2, ports: [] })).toBeNull();
@@ -166,5 +178,66 @@ describe('port scenes', () => {
       created.push(...res.registeredProfiles);
       expect(res.refused.map((r) => r.what)).toEqual(['port:no.such.port']);
     });
+  });
+});
+
+it('cleans up repeated scene shapes and restores previous inputs on a scene change', () => {
+  withPortRig(adultPalette(), [examplePortSpec()], (_c, rig, [h]) => {
+    const item = { id: 'piece', shape: { id: 'rod', lengthMm: 60, stations: [{ sMm: 0, radiusMm: 4 }] }, depthMm: 18 };
+    const first = applyPortScene(rig, { version: 1, ports: [{ portId: 'example.port', objects: [item, item] }] }, { actorAge: 28 });
+    rig.update(1 / 60, 1);
+    expect(first.refused).toEqual([]);
+    expect(new Set(h!.getContacts().map((c) => c.id)).size).toBe(2);
+    expect(rig.root.children.filter((c) => c.name.startsWith('scene-object:'))).toHaveLength(2);
+    expect(rig.getSceneColliders?.().length).toBeGreaterThan(1);
+    applyPortScene(rig, { version: 1, ports: [{ portId: 'mouth' }] }, { actorAge: 28 });
+    rig.update(1 / 60, 2);
+    for (const id of first.registeredProfiles) expect(getRig3DObjectProfile(id)).toBeUndefined();
+    expect(h!.getContacts()).toHaveLength(0);
+    expect(rig.root.children.filter((c) => c.name.startsWith('scene-object:'))).toHaveLength(0);
+  });
+});
+it('does not admit an adult scene with a spoofed caller age', () => {
+  withPortRig(adultPalette(16), [], (_c, rig) => {
+    expect(applyPortScene(rig, { version: 1, adultOnly: true, ports: [{ portId: 'mouth' }] }, { actorAge: 28 }).refused.length).toBe(1);
+  });
+});
+it('bends a canal from the original curve and returns to the identical endpoint', () => {
+  let shift = 0;
+  const spec = examplePortSpec();
+  spec.canal.bendMm = () => ({ u: shift, v: 0 });
+  withPortRig(adultPalette(), [spec], (_c, rig, [h]) => {
+    const a = h!.centerAt(1);
+    const rim = h!.centerAt(0);
+    shift = 5;
+    for (let i = 0; i < 8; i++) rig.update(1 / 60, i / 60);
+    expect(h!.centerAt(1).distanceTo(a)).toBeCloseTo(0.005, 5);
+    expect(h!.centerAt(0).distanceTo(rim)).toBeLessThan(1e-6);
+    shift = 0;
+    rig.update(1 / 60, 1);
+    expect(h!.centerAt(1).distanceTo(a)).toBeLessThan(1e-6);
+  });
+});
+
+it('edits animated inline profiles in place on both bindings and controllers', () => {
+  withPortRig(adultPalette(), [examplePortSpec()], (_c, rig) => {
+    const shape = { id: 'oval', lengthMm: 83, stations: [{ sMm: 0, a: 7, b: 5 }] };
+    for (const portId of ['example.port', 'mouth']) {
+      const scene = { version: 1, ports: [{ portId, objects: [{ id: 'piece', shape, depthMm: 22 }] }] };
+      const result = applyPortScene(rig, scene, { actorAge: 28 });
+      expect(result.refused).toEqual([]);
+      rig.update(1 / 60, 1);
+      const mesh = rig.root.getObjectByName('scene-object:' + portId + ':piece');
+      expect(mesh).toBeTruthy();
+      const profile = getRig3DObjectProfile(result.registeredProfiles[0]);
+      for (let i = 0; i < 5; i++) {
+        expect(updatePortSceneObject(rig, portId, 0, { depthMm: 30 + i, rollDeg: i * 10, motion: { kind: 'twist' } })).toBe(true);
+        rig.update(1 / 60, 2 + i / 60);
+        expect(getRig3DObjectProfile(result.registeredProfiles[0])).toBe(profile);
+        expect(rig.root.getObjectByName(mesh!.name)).toBe(mesh);
+        expect(rig.getPortMetrics?.(portId)?.contacts[0]?.depthMm).toBeCloseTo(30 + i);
+      }
+      expect(updatePortSceneObject(rig, portId, 4, { depthMm: 12 })).toBe(false);
+    }
   });
 });

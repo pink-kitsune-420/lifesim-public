@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { formatLengthCm, type AnatomyModExtension, type AnatomyModField, type MeasurementUnit } from '@lifesim/bundled';
+  import { rigPaletteFromVisualSpec, formatLengthCm, type AnatomyModExtension, type AnatomyModField, type MeasurementUnit } from '@lifesim/bundled';
+  import StudioControl from './StudioControl.svelte';
+  import { createStudio, useStudio } from '../lib/studio/session.svelte';
 
   let {
     extensions,
@@ -8,11 +10,26 @@
     onChange,
   }: {
     extensions: AnatomyModExtension[];
-    values: Record<string, string | boolean | number>;
+    values: Record<string, string | number | boolean>;
+    onChange?: (values: Record<string, string | number | boolean>) => void;
     unit?: MeasurementUnit;
-    onChange: (next: Record<string, string | boolean | number>) => void;
   } = $props();
-
+  // The live identity dashboard already has a gameplay event callback.
+  const studio =
+    useStudio() ??
+    createStudio(
+      () => ({ look: {}, fields: values, traits: {} }),
+      () => rigPaletteFromVisualSpec({}),
+      () => extensions,
+      (next) => onChange?.(next.fields),
+      true,
+    );
+  let query = $state('');
+  const count = $derived(extensions.reduce((n, ext) => n + ext.fields.length, 0));
+  const filtered = $derived.by(() => {
+    const ids = new Set(studio.registry.list(query).map((d) => d.id));
+    return extensions.map((ext) => ({ ...ext, fields: ext.fields.filter((f) => ids.has(ext.id + ':' + f.key)) })).filter((ext) => ext.fields.length);
+  });
   type SectionGroup = { title: string; fields: AnatomyModField[] };
 
   function groupFields(fields: AnatomyModField[]): SectionGroup[] {
@@ -25,29 +42,39 @@
     }
     return [...groups.entries()].map(([title, items]) => ({ title, fields: items }));
   }
-
-  function setField(extId: string, key: string, val: string | boolean | number) {
-    onChange({ ...values, [`${extId}:${key}`]: val });
-  }
-
-  function formatSliderVal(fld: AnatomyModField, raw: unknown): string {
-    const num = Number(raw ?? fld.defaultValue ?? fld.min ?? 100);
-    if (fld.unit === 'cm') return formatLengthCm(num, unit);
-    if (fld.unit === 'pct') return `${Math.round(num)}%`;
-    if (fld.unit === 'deg') return `${Math.round(num)}°`;
-    if (fld.unit === 'mm') return `${Math.round(num)} mm`;
-    return String(num);
-  }
 </script>
 
 {#if extensions.length}
-  <div class="ext-root">
-    {#each extensions as ext (ext.id)}
+  <div class="ext-root" data-observer-private>
+    {#if count > 0 || query}
+      <div class="field-search">
+        <input aria-label="Search add-on controls" type="search" placeholder={'Search ' + count + ' add-on controls'} bind:value={query} />
+        {#if query}<button type="button" class="ext-chip" onclick={() => (query = '')}>Clear filter</button>{/if}
+      </div>
+      {#if !filtered.length}<p class="ext-desc" role="status">No matching controls. Try a different name or clear the filter.</p>{/if}
+    {/if}
+    {#each filtered as ext (ext.id)}
       <section class="ext-card" aria-label={ext.label}>
         <header class="ext-head">
           <h4>{ext.label}</h4>
           {#if ext.description}<p class="ext-desc">{ext.description}</p>{/if}
         </header>
+        {#if !query && ext.studioPresets}
+          {#each ext.studioPresets as preset}
+            <button
+              type="button"
+              class="ext-chip"
+              onclick={() =>
+                studio.run((d) => {
+                  const entries = Object.entries(preset.values);
+                  if (entries.some(([key]) => !ext.fields.some((f) => f.key === key))) throw Error('Preset requires unavailable fields.');
+                  d.setMany(Object.fromEntries(entries.map(([key, v]) => [ext.id + ':' + key, v])), preset.label);
+                })}
+            >
+              {preset.label}
+            </button>
+          {/each}
+        {/if}
         {#each groupFields(ext.fields) as grp (grp.title)}
           <div class="ext-section">
             {#if grp.title !== 'Options' || ext.fields.some((f) => !!f.section)}
@@ -57,83 +84,7 @@
               {#each grp.fields as fld (fld.key)}
                 {@const fullKey = `${ext.id}:${fld.key}`}
                 {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
-                {#if fld.kind === 'chips'}
-                  <div class="ext-field ext-full">
-                    <span class="ext-lbl">{fld.label}</span>
-                    {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}
-                    <div class="ext-chips" role="group" aria-label={fld.label}>
-                      {#each fld.options ?? [] as opt (opt.id)}
-                        {@const selected = String(curVal ?? fld.options?.[0]?.id ?? '') === opt.id}
-                        <button
-                          type="button"
-                          class="ext-chip"
-                          class:on={selected}
-                          aria-pressed={selected}
-                          onclick={() => setField(ext.id, fld.key, opt.id)}
-                        >
-                          {opt.label}
-                        </button>
-                      {/each}
-                    </div>
-                  </div>
-                {:else if fld.kind === 'select'}
-                  <label class="ext-field">
-                    <span class="ext-lbl">{fld.label}</span>
-                    <select
-                      aria-label={fld.label}
-                      value={String(curVal ?? fld.options?.[0]?.id ?? '')}
-                      onchange={(e) => setField(ext.id, fld.key, e.currentTarget.value)}
-                    >
-                      {#each fld.options ?? [] as opt (opt.id)}
-                        <option value={opt.id}>{opt.label}</option>
-                      {/each}
-                    </select>
-                    {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}
-                  </label>
-                {:else if fld.kind === 'slider'}
-                  <label class="ext-slider">
-                    <span class="ext-lbl">
-                      <span>{fld.label}</span>
-                      <b>{formatSliderVal(fld, curVal)}</b>
-                    </span>
-                    <input
-                      type="range"
-                      aria-label={fld.label}
-                      min={fld.min ?? 60}
-                      max={fld.max ?? 150}
-                      step={fld.step ?? 5}
-                      value={Number(curVal ?? fld.defaultValue ?? 100)}
-                      oninput={(e) => setField(ext.id, fld.key, Number(e.currentTarget.value))}
-                    />
-                    {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}
-                  </label>
-                {:else if fld.kind === 'text'}
-                  <label class="ext-field ext-full">
-                    <span class="ext-lbl">{fld.label}</span>
-                    <input
-                      type="text"
-                      aria-label={fld.label}
-                      maxlength="180"
-                      placeholder={fld.placeholder ?? ''}
-                      value={String(curVal ?? '')}
-                      onchange={(e) => setField(ext.id, fld.key, e.currentTarget.value)}
-                    />
-                    {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}
-                  </label>
-                {:else}
-                  <label class="ext-toggle ext-full">
-                    <input
-                      type="checkbox"
-                      aria-label={fld.label}
-                      checked={Boolean(curVal ?? false)}
-                      onchange={(e) => setField(ext.id, fld.key, e.currentTarget.checked)}
-                    />
-                    <span>
-                      <strong>{fld.label}</strong>
-                      {#if fld.hint}<span class="ext-hint">{fld.hint}</span>{/if}
-                    </span>
-                  </label>
-                {/if}
+                <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
               {/each}
             </div>
           </div>
@@ -144,6 +95,23 @@
 {/if}
 
 <style>
+  .field-search {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .field-search input {
+    min-width: 0;
+    flex: 1 1 12rem;
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    border-radius: 0.5rem;
+    padding: 0.55rem 0.7rem;
+    font: inherit;
+    font-size: 0.85rem;
+  }
   .ext-root {
     display: grid;
     gap: 0.75rem;
@@ -182,46 +150,8 @@
   }
   .ext-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.6rem;
-  }
-  .ext-field {
-    display: grid;
-    gap: 0.24rem;
-    min-width: 0;
-    align-content: start;
-  }
-  .ext-full {
-    grid-column: 1 / -1;
-  }
-  .ext-lbl {
-    font-size: var(--t-xs);
-    font-weight: 600;
-    color: var(--paper);
-  }
-  .ext-hint {
-    display: block;
-    font-size: 0.72rem;
-    color: var(--muted);
-    line-height: 1.35;
-  }
-  .ext-field select,
-  .ext-field input[type='text'] {
-    width: 100%;
-    min-width: 0;
-    min-height: 2.35rem;
-    padding: 0.35rem 0.6rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--sunken);
-    color: var(--paper);
-    font: inherit;
-    font-size: var(--t-sm);
-  }
-  .ext-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
   }
   .ext-chip {
     min-height: 2.35rem;
@@ -234,55 +164,5 @@
     font-size: var(--t-xs);
     font-weight: 600;
     cursor: pointer;
-  }
-  .ext-chip.on {
-    border-color: var(--sodium);
-    background: var(--sodium-dim);
-    color: var(--paper);
-  }
-  .ext-toggle {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.55rem;
-    padding: 0.5rem 0.65rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--sunken);
-    cursor: pointer;
-  }
-  .ext-toggle input[type='checkbox'] {
-    width: 1.15rem;
-    height: 1.15rem;
-    margin-top: 0.15rem;
-    accent-color: var(--sodium);
-    flex: none;
-  }
-  .ext-toggle strong {
-    display: block;
-    font-size: var(--t-xs);
-    color: var(--paper);
-  }
-  .ext-slider {
-    display: grid;
-    gap: 0.25rem;
-    padding: 0.45rem 0.6rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--sunken);
-  }
-  .ext-slider .ext-lbl {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .ext-slider b {
-    color: var(--sodium);
-    font-size: var(--t-xs);
-    font-weight: 700;
-  }
-  .ext-slider input[type='range'] {
-    width: 100%;
-    accent-color: var(--sodium);
   }
 </style>

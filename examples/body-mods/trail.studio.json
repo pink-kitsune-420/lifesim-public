@@ -1,0 +1,11 @@
+{
+  "format": "lifesim.studio",
+  "version": 1,
+  "requires": ["example.cape", "example.trail", "lifesim"],
+  "values": {
+    "example.cape:mantle": "removed",
+    "example.trail:pack": "worn",
+    "example.trail:roll": "worn",
+    "lifesim.look.topLayer": "worn"
+  }
+}

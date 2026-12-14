@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { downloadJson } from '../lib/studio/download';
   import type { Pronouns, SettingValue, WorldOptionDef } from '@lifesim/engine';
 
   let {
@@ -17,7 +18,9 @@
     topSkills,
     worldOptions,
     optionValues,
-    onExportCard,
+    onExportLook,
+    cardJson,
+    hasPortrait,
     onOptionChange,
   }: {
     name: string;
@@ -35,9 +38,21 @@
     topSkills: { id: string; label: string; value: number }[];
     worldOptions: readonly WorldOptionDef[];
     optionValues: Record<string, SettingValue>;
-    onExportCard: () => void;
+    onExportLook: () => void;
+    cardJson: (writing: boolean, includePortrait: boolean) => string;
+    hasPortrait: boolean;
     onOptionChange: (id: string, value: SettingValue) => void;
   } = $props();
+  let writing = $state(false),
+    includePortrait = $state(false),
+    peek = $state(false);
+  const file = $derived(cardJson(writing, hasPortrait && includePortrait));
+  let notice = $state('');
+  function exportCard() {
+    const stem = (name.trim() || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    downloadJson(stem + '.character.json', file);
+    notice = 'Character Card download started.';
+  }
 </script>
 
 <section class="block summary-card">
@@ -76,9 +91,28 @@
     {/each}
   </div>
 
-  <div class="btn-row">
-    <button type="button" class="ghost" onclick={onExportCard}>Export Character Card (.json)</button>
-  </div>
+  <fieldset class="card-share">
+    <legend>Save a copy</legend>
+    <p id="card-explainer">
+      The Character Card includes name, age, game pronouns, appearance, outfit and starting choices. It leaves out gender identity, custom pronoun
+      display, private anatomy settings, health settings and mod fields.
+    </p>
+    <label><input type="checkbox" bind:checked={writing} /> Include biography, quirks, appearance notes and voice notes</label>
+    {#if hasPortrait}
+      <label><input type="checkbox" bind:checked={includePortrait} /> Include custom portrait</label>
+    {/if}
+    <details bind:open={peek}>
+      <summary>Preview card JSON</summary>
+      {#if peek}<textarea aria-label="Character Card JSON" readonly rows="7" value={file}></textarea>{/if}
+    </details>
+    <button type="button" class="ghost" aria-describedby="card-explainer" onclick={exportCard}>Export Character Card (.json)</button>
+    {#if notice}<p role="status">{notice}</p>{/if}
+    <hr />
+    <p id="look-explainer">
+      For Animation Lab, save just the appearance and shareable outfit controls. This preset omits name, pronouns, notes, portrait and game settings.
+    </p>
+    <button type="button" class="ghost" aria-describedby="look-explainer" onclick={onExportLook}>Export appearance only</button>
+  </fieldset>
 </section>
 
 {#if worldOptions.length}
@@ -232,10 +266,71 @@
     border: 1px solid var(--line);
     font-size: var(--t-xs);
   }
-  .btn-row {
+  .card-share {
+    min-width: 0;
+    margin: 0.4rem 0 0;
+    padding: 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    color: var(--paper);
+  }
+  .card-share legend {
+    font-weight: 720;
+    padding: 0 0.25rem;
+  }
+  .card-share p {
+    line-height: 1.5;
+    margin: 0 0 0.6rem;
+    font-size: 0.91rem;
+  }
+  .card-share hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 1rem 0;
+  }
+  .card-share label {
     display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    min-height: 2.6rem;
+    font-size: 0.91rem;
+  }
+  .card-share input {
+    flex: none;
+    width: 1.12rem;
+    height: 1.12rem;
+    margin: 0;
+  }
+  .card-share summary {
+    cursor: pointer;
+    padding: 0.6rem 0;
+    font-weight: 650;
+  }
+  .card-share details {
+    margin: 0 0 0.25rem;
+  }
+  .card-share textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    padding: 0.5rem;
+    color: var(--paper);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    font-family: monospace;
+  }
+  .card-share :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+  .card-share [role='status'] {
+    margin: 0.5rem 0 0;
+  }
+  .card-share button {
+    max-width: 100%;
+    white-space: normal;
+    min-height: 44px;
   }
   .ghost {
     min-height: 2.5rem;

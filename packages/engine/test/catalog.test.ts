@@ -29,6 +29,48 @@ describe('character card serialization and validation', () => {
     expect(parsed.card.player).toEqual(player);
   });
 
+  it('projects a portable v1 card without reading private or unknown player fields', () => {
+    const draft: PlayerSpec & { localTag: string } = {
+      name: 'Example',
+      age: 28,
+      pronouns: 'they',
+      visualLook: { frameBlendPct: '-36', fingernails: 'rose' },
+      startingConditions: ['private-placeholder'],
+      identityAnatomy: { pronounDisplay: 'private-placeholder', customAnatomy: { 'sample:axis': 99 } },
+      localTag: 'private-placeholder',
+    };
+    const card = exportCharacterCard(draft);
+    expect(Object.keys(card.player).sort()).toEqual(['age', 'name', 'pronouns', 'visualLook']);
+    expect(JSON.stringify(card)).not.toContain('private-placeholder');
+    expect(draft.identityAnatomy?.customAnatomy).toEqual({ 'sample:axis': 99 });
+    draft.visualLook!.frameBlendPct = '51';
+    expect(card.player.visualLook!.frameBlendPct).toBe('-36');
+    const older = parseCharacterCard({ ...card, player: draft });
+    expect(older.ok).toBe(true);
+    if (older.ok) expect(older.card.player).toEqual({ ...card.player, visualLook: draft.visualLook });
+    Object.defineProperty(draft, 'identityAnatomy', {
+      enumerable: true,
+      get() {
+        throw new Error('Private getter');
+      },
+    });
+    expect(() => exportCharacterCard(draft)).not.toThrow();
+  });
+  it('copies editable arrays and maps from a reactive draft into plain JSON data', () => {
+    const traits = new Proxy(['curious'], {});
+    const player: PlayerSpec = {
+      name: 'Lee',
+      age: 31,
+      pronouns: 'he',
+      traits,
+      worn: new Proxy({ top: 'shirt' }, {}),
+      startingStats: { language: 25 },
+    };
+    const card = exportCharacterCard(player);
+    expect(structuredClone(card).player).toEqual({ ...player, traits: ['curious'], worn: { top: 'shirt' } });
+    traits[0] = 'calm';
+    expect(card.player.traits).toEqual(['curious']);
+  });
   it('rejects malformed cards with clear error messages', () => {
     const bad = parseCharacterCard({ format: 'wrong', version: 2, player: { name: '', age: 12, pronouns: 'xe' } });
     expect(bad.ok).toBe(false);

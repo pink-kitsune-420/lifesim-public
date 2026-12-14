@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bodyCapsules, type BodyCapsule } from './body-clearance';
 import type { MakeupConfig, PoseId } from '@lifesim/bundled';
 import { BUILTIN_POSES } from '@lifesim/bundled';
 import type { Rig3DAnatomicalAnchors } from './mod-hooks';
@@ -192,6 +193,8 @@ export interface CharacterPairInteractionSpec {
   distanceM?: number;
   centerWorld?: [number, number, number];
   axisYawRad?: number;
+  /** Keep opposing wrists on their own side of the shared hand target. */
+  wristInsetM?: number;
   expressionA?: string;
   expressionB?: string;
 }
@@ -247,8 +250,10 @@ export function solveCharacterPairInteraction(actorA: Rig3DInstance, actorB: Rig
     const midY = kind === 'high-five' ? Math.max(eyesA.y - 0.12, 1.38) : 1.04;
     handContact = new THREE.Vector3(cx, cy + midY, cz);
     const handPose: HandPoseId = kind === 'high-five' ? 'open' : kind === 'pass-item' ? 'pinch' : 'cylinder-grip';
-    actorA.setHandIkTarget?.('right', handContact, handPose);
-    actorB.setHandIkTarget?.('right', handContact, handPose);
+    const inset = THREE.MathUtils.clamp(spec.wristInsetM ?? 0, 0, dist / 2);
+    const offset = new THREE.Vector3(Math.sin(axis) * inset, 0, Math.cos(axis) * inset);
+    actorA.setHandIkTarget?.('right', handContact.clone().sub(offset), handPose);
+    actorB.setHandIkTarget?.('right', handContact.clone().add(offset), handPose);
   } else if (kind === 'hug') {
     const torsoB = sB?.backCenter.position ?? new THREE.Vector3(cx + dx * 0.4, cy + 1.24, cz + dz * 0.4);
     const torsoA = sA?.backCenter.position ?? new THREE.Vector3(cx - dx * 0.4, cy + 1.24, cz - dz * 0.4);
@@ -306,6 +311,7 @@ export function createSceneTimelinePlayer(initialTrack: SceneAnimationTrack) {
   let activeIndex = 0;
   let elapsedInStep = 0;
   let appliedIndex = -1;
+  let lastRig: WeakRef<Rig3DInstance> | undefined;
 
   const applyStepToRig = (step: SceneKeyframe, rig: Rig3DInstance) => {
     if (step.poseId && BUILTIN_POSES[step.poseId]) rig.applyPose(BUILTIN_POSES[step.poseId]!);
@@ -323,62 +329,117 @@ export function createSceneTimelinePlayer(initialTrack: SceneAnimationTrack) {
     }
   };
 
+  const duration = (step: SceneKeyframe) => Math.max(0.2, step.durationSec);
+  let starts: number[] = [];
+  let total = 0;
+  function reset(next: SceneAnimationTrack) {
+    track = next;
+    total = 0;
+    starts = track.keyframes.map((step) => {
+      const start = total;
+      total += duration(step);
+      return start;
+    });
+    stop();
+  }
+  function stop() {
+    playing = false;
+    activeIndex = elapsedInStep = 0;
+    appliedIndex = -1;
+  }
+  reset(initialTrack);
+  const time = () => (starts[activeIndex] ?? 0) + elapsedInStep;
+  function getState(): SceneTrackState {
+    return { playing, activeIndex, elapsedInStep, currentStep: track.keyframes[activeIndex] ?? null };
+  }
+  function seek(seconds: number, rig: Rig3DInstance) {
+    if (!total || !Number.isFinite(seconds)) return getState();
+    const t = Math.max(0, Math.min(seconds, total));
+    const next = starts.findIndex((start) => start > t);
+    activeIndex = (next < 0 ? starts.length : next) - 1;
+    elapsedInStep = t - starts[activeIndex]!;
+    if (lastRig?.deref() !== rig || appliedIndex !== activeIndex) {
+      lastRig = new WeakRef(rig);
+      appliedIndex = activeIndex;
+      applyStepToRig(track.keyframes[activeIndex]!, rig);
+    }
+    return getState();
+  }
   return {
-    setTrack(next: SceneAnimationTrack) {
-      track = next;
-      activeIndex = 0;
-      elapsedInStep = 0;
-      appliedIndex = -1;
+    setTrack: reset,
+    stop,
+    time,
+    getState,
+    seek,
+    get total() {
+      return total;
     },
     play(startIndex = 0) {
-      activeIndex = Math.max(0, Math.min(Math.max(0, track.keyframes.length - 1), startIndex));
-      elapsedInStep = 0;
-      appliedIndex = -1;
-      playing = track.keyframes.length > 0;
+      stop();
+      activeIndex = Math.max(0, Math.min(Math.max(0, track.keyframes.length - 1), Math.trunc(startIndex) || 0));
+      playing = total > 0;
+    },
+    resume() {
+      if (time() >= total) stop();
+      playing = total > 0;
     },
     pause() {
       playing = false;
     },
-    stop() {
-      playing = false;
-      activeIndex = 0;
-      elapsedInStep = 0;
-      appliedIndex = -1;
-    },
-    step(dtSeconds: number, rig: Rig3DInstance): SceneTrackState {
-      if (!playing || track.keyframes.length === 0) {
-        return { playing: false, activeIndex, elapsedInStep, currentStep: track.keyframes[activeIndex] ?? null };
+    step(dtSeconds: number, rig: Rig3DInstance) {
+      if (!playing) return getState();
+      let next = time() + (Number.isFinite(dtSeconds) ? Math.max(0, dtSeconds) : 0);
+      if (next >= total) {
+        if (track.loop) next %= total;
+        else playing = false;
       }
-      const cur = track.keyframes[activeIndex]!;
-      if (appliedIndex !== activeIndex) {
-        appliedIndex = activeIndex;
-        applyStepToRig(cur, rig);
-      }
-      elapsedInStep += Math.max(0, dtSeconds);
-      if (elapsedInStep >= Math.max(0.2, cur.durationSec)) {
-        elapsedInStep = 0;
-        if (activeIndex + 1 < track.keyframes.length) {
-          activeIndex++;
-        } else if (track.loop) {
-          activeIndex = 0;
-        } else {
-          playing = false;
-        }
-      }
-      return {
-        playing,
-        activeIndex,
-        elapsedInStep,
-        currentStep: track.keyframes[activeIndex] ?? null,
-      };
-    },
-    getState(): SceneTrackState {
-      return {
-        playing,
-        activeIndex,
-        elapsedInStep,
-        currentStep: track.keyframes[activeIndex] ?? null,
-      };
+      return seek(next, rig);
     },
   };
+}
+
+/** Opt-in proximity contacts for posed characters. Update once after posing
+ * all actors. Replace the list on a rig swap. Only this group's source clears. */
+export function createBodyCollisionGroup(source = 'actors') {
+  const axis = new THREE.Vector3(0, 1, 0);
+  const previous = new Set<Rig3DInstance>();
+  function update(
+    actors: readonly Rig3DInstance[],
+    snapshots?: ReadonlyMap<Rig3DInstance, { joints: ReturnType<Rig3DInstance['getJointWorldPositions']>; capsules: BodyCapsule[] }>,
+  ) {
+    const members = [...new Set(actors)];
+    for (const r of previous) if (!members.includes(r)) r.setSceneColliders?.(source, []);
+    previous.clear();
+    const data = members.map((actor, i) => {
+      previous.add(actor);
+      const snapshot = snapshots?.get(actor);
+      const joints = snapshot?.joints ?? actor.getJointWorldPositions();
+      const shapes: import('./soft-tissue').Rig3DSceneCollider[] = [];
+      for (const { start, end, radiusMm, id } of snapshot?.capsules ?? bodyCapsules(joints)) {
+        const v = end.clone().sub(start);
+        const center = start.clone().lerp(end, 0.5);
+        const halfLengthMm = v.length() * 500;
+        const rotation = new THREE.Quaternion().setFromUnitVectors(axis, v.normalize());
+        shapes.push({
+          id: i + '-' + id,
+          shape: { kind: 'capsule', radiusMm, halfLengthMm },
+          matrixWorld: new THREE.Matrix4().compose(center, rotation, new THREE.Vector3(1, 1, 1)),
+        });
+      }
+      return { actor, joints, shapes };
+    });
+    for (const { actor, joints } of data) {
+      const probes = Object.values(joints);
+      const contacts = data.flatMap((other) =>
+        other.actor === actor
+          ? []
+          : other.shapes.filter((s) => {
+              const center = new THREE.Vector3().setFromMatrixPosition(s.matrixWorld);
+              return probes.some((p) => p.distanceToSquared(center) < 0.55 * 0.55);
+            }),
+      );
+      actor.setSceneColliders?.(source, contacts);
+    }
+  }
+  return { update, dispose: () => update([]) };
 }

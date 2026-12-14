@@ -10,7 +10,8 @@ import type {
   StandardOrificeControllerConfig,
 } from './orifice-system';
 import type { MatchingSkinMaterialOptions } from './universal-human-material';
-import type { Rig3DCameraPreset } from './rig3d-types';
+import type { BodyClearance } from './body-clearance';
+import type { JointWorldMap, Rig3DCameraPreset } from './rig3d-types';
 import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
 import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DObjectProfile, Rig3DObjectShapeSpec } from './object-profiles';
@@ -33,6 +34,8 @@ export interface Rig3DModFrameContext {
 }
 
 export interface Rig3DAttachmentInstance {
+  /** Local shape templates for this rig. Picking one copies data into the current scene. */
+  sceneShapes?: readonly Rig3DObjectShapeSpec[];
   update?: (frame: Rig3DModFrameContext) => void;
   dispose?: () => void;
 }
@@ -61,6 +64,12 @@ export interface Rig3DTorsoDeformerOptions {
 }
 
 export interface Rig3DAttachmentContext {
+  updateDynamicNormals?: (geometry: THREE.BufferGeometry) => void;
+  /** Register a dedicated outer mesh against a worn/removed property owned by this hook. */
+  /** Active, compatible mount for a public piece owned by this hook. */
+  garmentMount?: (id: string) => { cut: string; sockets: readonly string[] } | undefined;
+  fabricMotionEnabled?: () => boolean;
+  registerGarment?: (mesh: THREE.Mesh, property: string, options?: import('./garment-motion').ClothOptions) => () => void;
   THREE: typeof THREE;
   root: THREE.Group;
   skeleton: THREE.Skeleton;
@@ -125,19 +134,50 @@ export interface Rig3DAttachmentContext {
   setDetailChannel?: (id: string, value: number) => boolean;
   /** Colour (null keeps it) and 0..1 strength of a dynamic tint channel (`dynamicTint[].channel`). No rebuild. */
   setTintChannel?: (id: string, colorHex: string | null, strength: number) => boolean;
+  /** Local actor's world-space joint snapshot and a read-only clearance check against another posed actor. */
+  bodyPose?: () => JointWorldMap;
+  bodyClearance?: (other: JointWorldMap) => BodyClearance | null;
   /** Live skin contacts (any source), with their bind-space centres, e.g. to react to touch near a region. */
   getSkinContacts?: () => Rig3DSkinContactStatus[];
+  /** Bounded world-space separation in metres for an attachment sphere. */
+  sceneSeparation?: (center: THREE.Vector3, radiusMm: number) => THREE.Vector3;
   /** The active art style, for scaling fine detail (`detailScale`). */
   style?: Rig3DStyleInfo;
   orificeUtils: {
+    createSurfaceBinding?: typeof import('./body-ports').createSurfaceBinding;
     createParametricOrificeProp: () => Rig3DOrificeProp;
     evaluateOrificeActionWave: (input: Rig3DOrificeInput, timeSec: number) => Rig3DOrificeActionWave;
     createStandardOrificeController: (config: StandardOrificeControllerConfig) => Rig3DOrificeController;
   };
+  getContactPort?: (
+    id: string,
+  ) => Pick<Rig3DOrificeController, 'binding' | 'definition' | 'getSocketWorld' | 'getState' | 'observeSurface'> | undefined;
   registerOrifice: (controller: Rig3DOrificeController) => () => void;
 }
 
+export type PairActionControl =
+  | { id: string; label: string; kind: 'trigger'; help?: string }
+  | { id: string; label: string; kind: 'range'; min: number; max: number; initial: number; unit?: string; help?: string };
+
+export interface PairAction {
+  /** Transient controls scoped to a connected action. Ranges use integer steps. */
+  controls?: readonly PairActionControl[];
+  id: string;
+  label: string;
+  /** Optional starting marks. The user must explicitly apply these through the pair document. */
+  placement?: Readonly<Record<string, number | string>>;
+  connect: (consent: (root: THREE.Object3D) => boolean) => null | {
+    step: (dt: number) => string;
+    /** Return a local status message, or null to reject the adjustment. */
+    adjust?: (id: string, value?: number) => string | null;
+    dispose: () => void;
+    /** World-space change in B relative to A for this pose, in metres. */
+    correction?: () => THREE.Vector3 | null;
+  };
+}
 export interface Rig3DAttachmentHook {
+  /** A trusted attachment may expose actions supported by these two mounted actors. */
+  pairActions?: (a: THREE.Object3D, b: THREE.Object3D) => readonly PairAction[];
   id: string;
   label?: string;
   adultOnly?: boolean;
@@ -146,6 +186,8 @@ export interface Rig3DAttachmentHook {
    * values on the next frame (`frame.customAnatomy`) instead of rebuilding. Leave a key out when mount reads it.
    */
   liveCustomAnatomyKeys?: readonly string[];
+  /** Opt in only if mounting and updates are independent of garment ease and drape. */
+  garmentFitIndependent?: boolean;
   mount: (ctx: Rig3DAttachmentContext) => Rig3DAttachmentInstance | void;
 }
 
@@ -206,7 +248,10 @@ export function unregisterRig3DAttachmentHook(id: string): boolean {
 }
 
 export function rig3DAttachmentHooksOf(opts?: { includeAdult?: boolean; actorAge?: number }): Rig3DAttachmentHook[] {
-  const allowAdult = opts?.includeAdult ?? isAdultHooksAllowed(opts?.actorAge);
+  const allowAdult =
+    opts?.actorAge === undefined
+      ? (opts?.includeAdult ?? isAdultHooksAllowed(undefined))
+      : opts.includeAdult !== false && isAdultHooksAllowed(opts.actorAge);
   return [...ATTACHMENT_HOOKS.values()].filter((h) => allowAdult || !h.adultOnly);
 }
 
@@ -223,6 +268,9 @@ export function unregisterRig3DAnimationHook(id: string): boolean {
 }
 
 export function rig3DAnimationHooksOf(opts?: { includeAdult?: boolean; actorAge?: number }): Rig3DAnimationHook[] {
-  const allowAdult = opts?.includeAdult ?? isAdultHooksAllowed(opts?.actorAge);
+  const allowAdult =
+    opts?.actorAge === undefined
+      ? (opts?.includeAdult ?? isAdultHooksAllowed(undefined))
+      : opts.includeAdult !== false && isAdultHooksAllowed(opts.actorAge);
   return [...ANIMATION_HOOKS.values()].filter((h) => allowAdult || !h.adultOnly);
 }

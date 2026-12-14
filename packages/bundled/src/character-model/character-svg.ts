@@ -263,7 +263,17 @@ export function buildActorSvgLayers(opts: {
     backLimbsMarkup += `<path d="${sculptedLimbPath(rBootTop, g.rig.rAn, lr.ankle + 1.1, lr.ankle + 1.3, 0.02, 0.02)}" fill="${ramps.shoes.base}" stroke="${ramps.shoes.line}" stroke-width="${f2(inkW * 0.6)}"/>`;
   }
   backLimbsMarkup += renderShapesSvg(
-    animeFootShapes(g.rig.rAn, sStyle, dir, ramps.shoes.base, ramps.shoes.shade, farHandFill, isUnclothed, ramps.shoes.line, viewAngle),
+    animeFootShapes(
+      g.rig.rAn,
+      sStyle,
+      dir,
+      ramps.shoes.base,
+      ramps.shoes.shade,
+      farHandFill,
+      isUnclothed || sStyle === 'barefoot',
+      ramps.shoes.line,
+      viewAngle,
+    ),
   );
   void farShinFill;
 
@@ -306,7 +316,17 @@ export function buildActorSvgLayers(opts: {
     backLimbsMarkup += `<path d="${sculptedLimbPath(lBootTop, g.rig.lAn, lr.ankle + 1.1, lr.ankle + 1.3, 0.02, 0.02)}" fill="${ramps.shoes.base}" stroke="${ramps.shoes.line}" stroke-width="${f2(inkW * 0.65)}"/>`;
   }
   backLimbsMarkup += renderShapesSvg(
-    animeFootShapes(g.rig.lAn, sStyle, dir, ramps.shoes.base, ramps.shoes.shade, ramps.skin.base, isUnclothed, ramps.shoes.line, viewAngle),
+    animeFootShapes(
+      g.rig.lAn,
+      sStyle,
+      dir,
+      ramps.shoes.base,
+      ramps.shoes.shade,
+      ramps.skin.base,
+      isUnclothed || sStyle === 'barefoot',
+      ramps.shoes.line,
+      viewAngle,
+    ),
   );
   backLimbsMarkup += `</g>`;
   void nearShinFill;
@@ -449,7 +469,12 @@ export function renderUnifiedPortraitSvg(
 ): string {
   const base = visualSpecFromCharacter({ id: seed, name, flags: { visualLook: specInput } });
   const spec: CharacterVisualSpec = { ...base, ...specInput };
+  if (spec.topLayer === 'removed') spec.topStyle = 'tank';
   const resolvedPal = resolveVisualPalette(spec);
+  if (spec.topLayer === 'removed') {
+    resolvedPal.top = '#475569';
+    resolvedPal.topAccent = '#334155';
+  }
   const rigPal = rigPaletteFromVisualSpec(spec, {
     actorId: seed,
     displayName: name ?? 'Portrait',

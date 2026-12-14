@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StudioControl from './StudioControl.svelte';
   import {
     CHARACTER_DENTAL_OPTIONS,
     CHARACTER_FACE_OPTIONS,
@@ -40,10 +41,10 @@
   } = $props();
 
   const sliders = [
-    { key: 'headPct', label: 'Head size', min: 86, max: 114 },
-    { key: 'jawWidthPct', label: 'Jaw width', min: 80, max: 120 },
-    { key: 'chinLengthPct', label: 'Chin length', min: 80, max: 120 },
-    { key: 'eyeSizePct', label: 'Eye size', min: 85, max: 118 },
+    { key: 'headPct', label: 'Head size' },
+    { key: 'jawWidthPct', label: 'Jaw width' },
+    { key: 'chinLengthPct', label: 'Chin length' },
+    { key: 'eyeSizePct', label: 'Eye size' },
   ] as const;
   const features = [
     { key: 'eyeShape', label: 'Eye shape' },
@@ -103,18 +104,7 @@
   </fieldset>
   <div class="features">
     {#each sliders as item (item.key)}
-      <label>
-        <span>{item.label} <output>{look[item.key] ?? 100}%</output></span>
-        <input
-          type="range"
-          aria-label={item.label}
-          aria-valuetext={(look[item.key] ?? 100) + '%'}
-          min={item.min}
-          max={item.max}
-          value={Number(look[item.key] ?? 100)}
-          oninput={(e) => onChange({ ...look, [item.key]: e.currentTarget.value })}
-        />
-      </label>
+      <StudioControl id={'lifesim.look.' + item.key} label={item.label} focus={() => onChange(look)} />
     {/each}
   </div>
   <div class="features">
@@ -276,20 +266,10 @@
     justify-content: space-between;
     gap: 0.35rem;
   }
-  output {
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    font-weight: normal;
-  }
-  input,
   select {
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
-  }
-  input {
-    margin: 0;
-    accent-color: var(--accent);
   }
   .oral-dental-details {
     border: 1px solid var(--line);

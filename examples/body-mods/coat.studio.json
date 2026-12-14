@@ -1,0 +1,11 @@
+{
+  "format": "lifesim.studio",
+  "version": 1,
+  "requires": ["lifesim"],
+  "values": {
+    "lifesim.look.topStyle": "blazer",
+    "lifesim.look.topLayer": "worn",
+    "lifesim.look.leftCuffPct": 47,
+    "lifesim.look.rightCuffPct": 12
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "format": "lifesim.timeline",
+  "version": 3,
+  "playback": {
+    "seconds": 1.5,
+    "loop": false,
+    "tracks": {}
+  },
+  "points": [
+    {
+      "label": "Dressed",
+      "fields": {
+        "lifesim.look.topLayer": "worn",
+        "lifesim.look.bottomLayer": "worn",
+        "lifesim.look.shoeLayer": "worn"
+      }
+    },
+    {
+      "label": "Shoes off",
+      "fields": {
+        "lifesim.look.topLayer": "worn",
+        "lifesim.look.bottomLayer": "worn",
+        "lifesim.look.shoeLayer": "removed"
+      }
+    },
+    {
+      "label": "Base layers",
+      "fields": {
+        "lifesim.look.topLayer": "removed",
+        "lifesim.look.bottomLayer": "removed",
+        "lifesim.look.shoeLayer": "removed"
+      }
+    },
+    {
+      "label": "Ready",
+      "fields": {
+        "lifesim.look.topLayer": "worn",
+        "lifesim.look.bottomLayer": "worn",
+        "lifesim.look.shoeLayer": "worn"
+      }
+    }
+  ]
+}

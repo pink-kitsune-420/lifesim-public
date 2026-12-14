@@ -39,6 +39,9 @@ saves/
 /docs/*
 !/docs/MODDING.md
 !/docs/MODDING-BODY-ANATOMY.md
+!/docs/STUDIO.md
+!/docs/STUDIO-SURFACE-AUDIT.md
+!/docs/INTERACTIVE-CLOTHING.md
 !/docs/ALPHA.md
 !/docs/CAFE-PLAYTEST.md
 !/docs/DESIGN.md

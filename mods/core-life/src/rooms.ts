@@ -2,7 +2,61 @@
 // Bedroom, Bathroom, Espresso Counter, Study Alcoves, etc.) with instant switching, automatic room-stepping
 // on contextual actions, and full Pack v2 extensibility — without inflating travel maps or breaking schedules.
 
-import { routineAt, type Game, type Id, type ModApi, type Place, type RoomDef, type RoomSpotDef, type RoomSpotPosture } from '@lifesim/engine';
+import {
+  routineAt,
+  type Game,
+  type World,
+  type Id,
+  type ModApi,
+  type Place,
+  type RoomDef,
+  type RoomSpotDef,
+  type RoomSpotPosture,
+} from '@lifesim/engine';
+
+/** Resolve the natural default room inside `place` for a furniture/appliance slot. */
+export function defaultRoomForFurniture(place: Place | undefined, def: { slot: string }): string {
+  const rooms = roomsOfPlace(place);
+  if (!rooms.length) return 'living';
+  const pick = (...tags: string[]) => rooms.find((r) => tags.some((t) => r.id === t || r.kind === t || r.tags?.includes(t)))?.id;
+  switch (def.slot) {
+    case 'bed':
+    case 'closet':
+    case 'dresser':
+      return pick('bedroom', 'bed') ?? rooms[0]!.id;
+    case 'kitchen':
+    case 'mixer':
+    case 'dishwasher':
+    case 'pantry':
+    case 'fridge':
+      return pick('kitchen', 'cook') ?? rooms[0]!.id;
+    case 'desk':
+      return pick('study', 'bedroom', 'living') ?? rooms[0]!.id;
+    default:
+      return pick('living', 'cottage', 'lounge') ?? rooms[0]!.id;
+  }
+}
+
+/** Resolve optional home furniture consistently for consumers in other mods. */
+export function roomFurniture<T extends { id: string; slot: string; name: string }>(game: Game, placeId: Id) {
+  const place = game.world.places[placeId];
+  const rooms = roomsOfPlace(place);
+  const validRooms = new Set(rooms.map((r) => r.id));
+  const roomMap = ((game.world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[placeId] ?? {};
+  const reg = game.content.customRegistry<T>('furniture');
+  if (!reg) return [];
+
+  const out: { id: string; name: string; label: string; slot: string; roomId: string; def: T }[] = [];
+  for (const id of ((game.world.flags.furniture as Record<string, string[]> | undefined) ?? {})[placeId] ?? []) {
+    const def = reg.get(id);
+    if (!def) continue;
+    const assigned = roomMap[id];
+    const roomId = assigned && validRooms.has(assigned) ? assigned : defaultRoomForFurniture(place, def);
+    const label = game.content.items.get(id)?.label ?? def.name;
+    out.push({ id, label, name: def.name, slot: def.slot, roomId, def });
+  }
+  return out;
+}
 
 const INDOOR_KINDS = new Set([
   'home',
@@ -1011,32 +1065,90 @@ export function floorplanPath(
   const end = floorplanCoords(layout, toRoomId, toSpotId);
   if (fromRoomId === toRoomId) return [start, end];
 
-  const adj = new Map<string, { to: string; door: FloorplanPoint }[]>();
-  for (const r of layout.rooms) {
-    for (const d of r.doors) {
-      const pt = { x: d.x, y: d.y };
-      const la = adj.get(d.a) ?? [];
-      la.push({ to: d.b, door: pt });
-      adj.set(d.a, la);
-      const lb = adj.get(d.b) ?? [];
-      lb.push({ to: d.a, door: pt });
-      adj.set(d.b, lb);
-    }
-  }
+  const doors = floorplanDoorPath(layout, fromRoomId, toRoomId) ?? [];
+  return [start, ...doors.map(({ x, y }) => ({ x, y })), end];
+}
 
+/** Preserve doorway identity for actions that must distinguish a missing
+ * route from a straight line drawn on the map. */
+export function floorplanDoorPath(
+  layout: FloorplanLayout,
+  fromRoomId: string,
+  toRoomId: string,
+  allowed: (d: FloorplanDoor) => boolean = () => true,
+) {
+  if (fromRoomId === toRoomId) return [];
+  const adj = doorGraph(layout, allowed);
   const visited = new Set<string>([fromRoomId]);
-  const queue: { room: string; doors: FloorplanPoint[] }[] = [{ room: fromRoomId, doors: [] }];
+  const queue: { room: string; doors: FloorplanDoor[] }[] = [{ room: fromRoomId, doors: [] }];
   while (queue.length) {
     const cur = queue.shift()!;
     for (const edge of adj.get(cur.room) ?? []) {
       if (visited.has(edge.to)) continue;
       const nextDoors = [...cur.doors, edge.door];
-      if (edge.to === toRoomId) return [start, ...nextDoors, end];
+      if (edge.to === toRoomId) return nextDoors;
       visited.add(edge.to);
       queue.push({ room: edge.to, doors: nextDoors });
     }
   }
-  return [start, end];
+  return undefined;
+}
+
+function doorGraph(layout: FloorplanLayout, allowed: (d: FloorplanDoor) => boolean) {
+  const adj = new Map<string, { to: string; door: FloorplanDoor }[]>();
+  for (const r of layout.rooms) {
+    for (const d of r.doors) {
+      if (!allowed(d)) continue;
+      const la = adj.get(d.a) ?? [];
+      la.push({ to: d.b, door: d });
+      adj.set(d.a, la);
+      const lb = adj.get(d.b) ?? [];
+      lb.push({ to: d.a, door: d });
+      adj.set(d.b, lb);
+    }
+  }
+
+  return adj;
+}
+
+/** Loop-free preview candidates in stable, increasing door count order.
+ * Distances back from the target prune branches that cannot fit the current
+ * depth. Budget the search separately from ordinary room reachability. */
+export function* floorplanDoorRoutes(layout: FloorplanLayout, from: string, to: string, allowed: (d: FloorplanDoor) => boolean = () => true) {
+  const graph = doorGraph(layout, allowed);
+  const distance = new Map([[to, 0]]);
+  for (const [id, hops] of distance) {
+    for (const edge of graph.get(id) ?? []) {
+      if (!distance.has(edge.to)) distance.set(edge.to, hops + 1);
+    }
+  }
+  const shortest = distance.get(from);
+  if (!shortest) return;
+  let budget = 512;
+  for (let length = shortest; length <= Math.min(shortest + 4, graph.size - 1); length++) {
+    const stack = [{ room: from, index: 0 }];
+    const seen = new Set([from]);
+    const doors: FloorplanDoor[] = [];
+    while (stack.length) {
+      const node = stack[stack.length - 1]!;
+      const edge = graph.get(node.room)?.[node.index++];
+      if (!edge) {
+        seen.delete(node.room);
+        stack.pop();
+        doors.pop();
+        continue;
+      }
+      if (--budget < 0) return;
+      if (seen.has(edge.to) || doors.length + 1 + distance.get(edge.to)! > length) continue;
+      if (edge.to === to) {
+        if (doors.length + 1 === length) yield [...doors, edge.door];
+        continue;
+      }
+      doors.push(edge.door);
+      seen.add(edge.to);
+      stack.push({ room: edge.to, index: 0 });
+    }
+  }
 }
 
 /**
@@ -1252,19 +1364,21 @@ export function walkToNpc(game: Game, npcId: Id): boolean {
   return enterSpot(game, place.id, loc.roomId, targetSpotId);
 }
 
+// Reducer shared with actions that must change rooms and belongings atomically.
+export function applyRoomEntry(world: World, d: { place: Id; room: string; spot?: string }) {
+  const allRooms = { ...((world.flags.currentRoom as Record<string, string> | undefined) ?? {}) };
+  allRooms[d.place] = d.room;
+  world.flags.currentRoom = allRooms;
+
+  const allSpots = { ...((world.flags.currentSpot as Record<string, string> | undefined) ?? {}) };
+  if (d.spot) allSpots[d.place] = d.spot;
+  else delete allSpots[d.place];
+  world.flags.currentSpot = allSpots;
+}
 export function registerRoomSystem(api: ModApi): void {
   api.event<{ place: Id; room: string; spot?: string }>({
     id: 'room.enter',
-    reduce(world, d) {
-      const allRooms = { ...((world.flags.currentRoom as Record<string, string> | undefined) ?? {}) };
-      allRooms[d.place] = d.room;
-      world.flags.currentRoom = allRooms;
-
-      const allSpots = { ...((world.flags.currentSpot as Record<string, string> | undefined) ?? {}) };
-      if (d.spot) allSpots[d.place] = d.spot;
-      else delete allSpots[d.place];
-      world.flags.currentSpot = allSpots;
-    },
+    reduce: applyRoomEntry,
     describe: () => null,
   });
 

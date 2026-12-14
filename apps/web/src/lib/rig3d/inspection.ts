@@ -61,6 +61,7 @@ export function positionInspectionCamera(
   port: Rig3DInspectionPort,
   preset: Rig3DPortCameraPreset,
   zoomFactor = 1,
+  orbit?: { yaw: number; pitch: number; panX: number; panY: number },
 ): THREE.Vector3 {
   const frame = port.frameAt(0);
   const target = frame.position.clone().addScaledVector(frame.axis, -2 * MM);
@@ -68,11 +69,22 @@ export function positionInspectionCamera(
   const distance = ((preset === 'port-macro' ? 48 : preset === 'port-oblique' ? 145 : 210) * MM) / zoom;
   camera.position.copy(target).addScaledVector(frame.axis, distance);
   if (preset === 'port-oblique') {
-    camera.position.addScaledVector(frame.right, distance * 0.55).addScaledVector(frame.up, distance * 0.16);
+    camera.position.addScaledVector(frame.right, distance * 0.22).addScaledVector(frame.up, distance * 0.11);
   } else if (preset === 'port-front') {
     camera.position.addScaledVector(frame.up, distance * 0.04);
   }
+  // A vertical axis has no stable horizon with the default world-up vector.
+  // Follow the moving frame and keep the caller's up vector for the next shot.
+  const up = camera.up.clone();
+  if (orbit) {
+    const offset = camera.position.sub(target);
+    offset.applyAxisAngle(frame.right, -orbit.pitch).applyAxisAngle(frame.up, orbit.yaw);
+    target.addScaledVector(frame.right, orbit.panX).addScaledVector(frame.up, orbit.panY);
+    camera.position.add(target);
+  }
+  camera.up.copy(frame.up);
   camera.lookAt(target);
+  camera.up.copy(up);
   camera.updateMatrixWorld();
   return target;
 }

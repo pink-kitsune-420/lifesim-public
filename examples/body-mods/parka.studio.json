@@ -1,0 +1,12 @@
+{
+  "format": "lifesim.studio",
+  "version": 1,
+  "requires": ["lifesim"],
+  "values": {
+    "lifesim.look.topStyle": "parka",
+    "lifesim.look.topLayer": "worn",
+    "lifesim.look.outfitColor": "olive",
+    "lifesim.look.jacketOpenPct": 48,
+    "lifesim.look.leftCuffPct": 32
+  }
+}

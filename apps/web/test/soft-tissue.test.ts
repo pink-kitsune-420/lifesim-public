@@ -12,6 +12,7 @@ import {
   setAnatomyDetailSetting,
   setSoftTissueMotionPreference,
   stepSoftSpring,
+  softTravelLimitMm,
   createSoftSpringState,
   unregisterRig3DAttachmentHook,
   type Rig3DAttachmentContext,
@@ -250,6 +251,50 @@ describe('soft-tissue solver', () => {
     expect(batch.I).toEqual(one.I);
     expect(batch.W).toEqual(one.W);
     expect(one.W.some((w, i) => i % 4 !== 0 && w > 0)).toBe(true);
+  });
+
+  it('keeps both joint contributions when two springs compete for the fourth slot on their shared parent', () => {
+    const r = miniRig();
+    const left = new THREE.Bone(),
+      right = new THREE.Bone();
+    left.name = 'left';
+    right.name = 'right';
+    r.hips.add(left, right);
+    r.root.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton([r.hips, left, right, r.chest, ...r.slots]);
+    skeleton.calculateInverses();
+    const s = system(r, { skeleton, bonesByName: { ...r.bonesByName, left, right } });
+    const geo = new THREE.BufferGeometry();
+    const index = new THREE.Uint8BufferAttribute([0, 1, 2, 0], 4);
+    const weight = new THREE.Float32BufferAttribute([0.76, 0.12, 0.12, 0], 4);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 1, 0], 3));
+    geo.setAttribute('skinIndex', index);
+    geo.setAttribute('skinWeight', weight);
+    const painted = (bone: number) => [0, 1, 2, 3].reduce((sum, k) => sum + (index.getComponent(0, k) === bone ? weight.getComponent(0, k) : 0), 0);
+    try {
+      s.addPaintTarget(geo);
+      for (const id of ['springA', 'springB'])
+        s.register(
+          chestBody({
+            id,
+            parentBone: 'hips',
+            anchor: new THREE.Vector3(0, 1, 0),
+            paintBones: ['hips', 'left', 'right'],
+            weight: 0.4,
+          }),
+        );
+      expect(s.list()).toHaveLength(2);
+      expect(painted(1)).toBeGreaterThan(0.01);
+      expect(painted(2)).toBeCloseTo(painted(1), 6);
+      expect(painted(0)).toBeGreaterThan(0.5);
+      const springs = ['springA', 'springB'].map((id) => skeleton.bones.indexOf(s.get(id)!.bone));
+      const all = [0, 1, 2, ...springs].map(painted);
+      expect(all.reduce((a, b) => a + b)).toBeCloseTo(1, 6);
+      expect(all.filter((x) => x > 0)).toHaveLength(4);
+    } finally {
+      s.dispose();
+      geo.dispose();
+    }
   });
 
   it('a spring painted onto four influences trades the deepest bone into its parent, continuously across the patch (T-2551)', () => {
@@ -737,6 +782,49 @@ describe('scene colliders on the rig (T-2548)', () => {
     } finally {
       rig.dispose();
       control.dispose();
+    }
+  });
+});
+
+describe('paint-aware travel', () => {
+  it('limits the slope at the surface without changing legacy springs or broad small excursions', () => {
+    const shape = chestBody({ maxOffsetMm: 40 });
+    expect(softTravelLimitMm(shape)).toBe(40);
+    expect(softTravelLimitMm({ ...shape, maxPaintStrain: Number.NaN })).toBe(40);
+    const limited = { ...shape, maxPaintStrain: 0.4, surfaceDepthMm: 22 };
+    const maxSlope = 8 / (3 * Math.sqrt(3));
+    const bound = (60 * 0.4) / maxSlope;
+    expect(softTravelLimitMm({ ...limited, rotational: false })).toBeCloseTo(bound);
+    expect(softTravelLimitMm(limited)).toBeCloseTo(bound / 1.5);
+    expect(softTravelLimitMm({ ...limited, maxOffsetMm: 3 })).toBe(3);
+    expect(softTravelLimitMm({ ...limited, radiusMm: { u: 60, v: 30, depth: 55 } })).toBeCloseTo(bound / 3);
+  });
+
+  it('preserves nonzero motion, including after a change of footprint', () => {
+    const r = miniRig();
+    const solver = system(r);
+    const spec = chestBody({ maxOffsetMm: 36, maxPaintStrain: 0.4, surfaceDepthMm: 22 });
+    const handle = solver.register(spec)!;
+    try {
+      const shake = () => {
+        let peak = 0;
+        for (let n = 0; n < 50; n++) {
+          r.root.position.y = Math.cos(n * 0.24) * 0.4;
+          r.root.updateMatrixWorld(true);
+          solver.update(1 / 60);
+          peak = Math.max(peak, Math.hypot(...solver.list()[0]!.offsetMm));
+        }
+        return peak;
+      };
+      const peak = shake();
+      expect(peak).toBeGreaterThan(4);
+      expect(peak).toBeLessThanOrEqual(softTravelLimitMm(spec));
+      handle.update({ radiusMm: { u: 30, v: 45, depth: 55 } });
+      const small = shake();
+      expect(small).toBeGreaterThan(2);
+      expect(small).toBeLessThanOrEqual(softTravelLimitMm(handle.spec));
+    } finally {
+      solver.dispose();
     }
   });
 });

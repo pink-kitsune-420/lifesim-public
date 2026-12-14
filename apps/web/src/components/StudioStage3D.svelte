@@ -1,8 +1,27 @@
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { useStudio } from '../lib/studio/session.svelte';
+  import { resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
+  import { subscribeRig3DModHooks } from '../lib/rig3d/mod-hooks';
+  const editor = useStudio();
+  import StudioClothing from './StudioClothing.svelte';
+  let wardrobe = $state<StudioClothing>();
+  let clothing = $state(false);
+  let fabricEnabled = $state(typeof matchMedia !== 'function' || !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  import StudioSculpt from './StudioSculpt.svelte';
+  import { pickSurface } from '../lib/rig3d/studio-camera';
+  import { timed } from '../lib/studio/profile';
+  let tool = $state<StudioSculpt>();
+  let sculpting = $state(false);
+  let marker = $state<HTMLDivElement>();
+
+  import { measure, profileUploads } from '../lib/studio/profile';
+  import { createStageShadow } from '../lib/rig3d/stage-shadow';
+  import { createPairPreview } from '../lib/rig3d/pair-preview';
+  import type { PairSession } from '../lib/studio/pair-session.svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import * as THREE from 'three';
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-  import { gradeHex, type CharacterVisualSpec, type MakeupConfig, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
+  import { onEditionChange, gradeHex, type CharacterVisualSpec, type MakeupConfig, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import {
     alignRigToFurniture,
@@ -51,6 +70,7 @@
     type RigDebugOverlayOptions,
     type RigPlaybackOptions,
   } from '../lib/rig3d';
+  import { studioPixelRatio, parseStudioView, type StudioView } from '../lib/rig3d/studio-review';
   import PoseRigCanvas from './PoseRigCanvas.svelte';
 
   let {
@@ -63,6 +83,10 @@
     playerLabel = 'Character',
     visualSpec = {},
     compact = false,
+    allowSculpt = true,
+    reviewMode,
+    onMatchCamera,
+    onPausePreview,
     oralState = undefined,
     animationState = undefined,
     makeupConfig = undefined,
@@ -86,6 +110,10 @@
     playerLabel?: string;
     visualSpec?: Partial<CharacterVisualSpec>;
     compact?: boolean;
+    allowSculpt?: boolean;
+    reviewMode?: 'creator' | 'lab';
+    onMatchCamera?: (preset: Rig3DCameraPreset) => void;
+    onPausePreview?: () => void;
     oralState?: OralAnimationInput;
     animationState?: Partial<FullAnimationInput>;
     makeupConfig?: MakeupConfig;
@@ -184,6 +212,7 @@
   let interiorController: InteriorCameraController | null = null;
   let inspectionSignature = '';
   let floorGroup: THREE.Group | null = null;
+  let shadow: ReturnType<typeof createStageShadow> | undefined;
   let rafId = 0;
   let startMs = 0;
   let prevMs = 0;
@@ -240,26 +269,87 @@
   /** Replaced rigs, disposed after the next rendered frame. */
   const retiredRigs: Rig3DInstance[] = [];
   const disposeRetiredRigs = () => {
-    for (const r of retiredRigs.splice(0)) r.dispose();
+    for (const r of retiredRigs.splice(0)) {
+      const finish = measure('retired rig disposal');
+      r.dispose();
+      finish();
+    }
   };
   /**
    * Palette of the rig on screen, to tell what changed: without customAnatomy (that one may change live) and without the
    * 2D body layers derived from it, which the 3D rig never reads.
    */
+  // Registration changes can invalidate an otherwise identical palette.
+  let hooksChanged = false;
+  onMount(() =>
+    onOuterwearChange(() => {
+      rig?.dressing?.cancel();
+      rig?.adjustments?.cancel();
+      hooksChanged = true;
+      requestRebuild();
+    }),
+  );
+  onMount(() =>
+    subscribeRig3DModHooks(() => {
+      hooksChanged = true;
+      requestRebuild();
+    }),
+  );
   let builtSignature = '';
   let builtCustomSignature = '';
   let builtArtId = '';
   let builtImport: ArrayBuffer | null = null;
 
-  const paletteSignature = (pal: RigPalette) => JSON.stringify({ ...pal, customAnatomy: undefined, customBodyLayers: undefined });
-  const sameRigInputs = () => !!rig && art.id === builtArtId && importedBuffer === builtImport && paletteSignature(palette) === builtSignature;
+  function customSignature(pal: RigPalette) {
+    const entries = Object.entries(pal.customAnatomy ?? {});
+    if (!editor) return JSON.stringify(entries);
+    return JSON.stringify(
+      entries.filter(([id]) => {
+        const systems = editor.registry.get(id)?.affects;
+        return !systems?.length || systems.some((system) => system !== 'ui');
+      }),
+    );
+  }
+  const paletteSignature = (pal: RigPalette) =>
+    JSON.stringify({ ...pal, customAnatomy: undefined, customBodyLayers: undefined, fingernails: undefined, toenails: undefined });
+  const sameRigInputs = () =>
+    !!rig && !hooksChanged && art.id === builtArtId && importedBuffer === builtImport && paletteSignature(palette) === builtSignature;
 
   /** Palette of the rig on screen without the fields previewPalette() can show live. */
+  // A jacket and its inner shirt have identical fitted topology on either
+  // side of a layer change. Compare the original colors behind the 2D fallback.
+  const handleSignature = (pal: RigPalette) =>
+    paletteSignature({
+      ...pal,
+      garmentAdjustments: undefined,
+      stowedJacket: undefined,
+      topStyle: pal.stowedJacket?.style ?? pal.topStyle,
+      topLayer: pal.stowedJacket ? undefined : pal.topLayer,
+      top: pal.stowedJacket?.color ?? pal.top,
+      topAccent: pal.stowedJacket?.accent ?? pal.topAccent,
+    });
+  let builtHandleSignature = '';
+  let builtFitSignature = '';
+  const fitSignature = (pal: RigPalette) => paletteSignature({ ...pal, garmentEasePct: undefined, garmentDrapePct: undefined });
   let builtPreviewSignature = '';
   /** The rig shows a live preview (chest size) that differs from its build: the settle builds it for real. */
   let previewed = false;
+  const fitScope = {};
   const previewSignature = (pal: RigPalette) =>
-    JSON.stringify({ ...pal, customAnatomy: undefined, customBodyLayers: undefined, chestScale: undefined });
+    JSON.stringify({
+      ...pal,
+      customAnatomy: undefined,
+      customBodyLayers: undefined,
+      fingernails: undefined,
+      toenails: undefined,
+      chestScale: undefined,
+      chestContourPct: undefined,
+      pectoralPct: undefined,
+      bellySoftnessPct: undefined,
+      abdominalPct: undefined,
+      ribDepthPct: undefined,
+      ribWidthPct: undefined,
+    });
 
   const enterLiveDraft = () => {
     // Draft mode at the current preset: nothing to re-plan now; attachments put off their region changes until the
@@ -267,20 +357,53 @@
     if (rig?.getDetailState && !rig.getDetailState().override) rig.setDetailPreset?.(getActiveAnatomyDetail());
   };
 
+  let sliderPointer: number | null = null;
+  let pendingInput = false;
+  let frameCostMs = 16;
+  let dragRatio: number | null = null;
   const scheduler = createRebuildScheduler({
+    dragging: () => sliderPointer !== null,
     settleMs: SETTLE_MS,
-    unchanged: () => !previewed && sameRigInputs() && JSON.stringify(palette.customAnatomy ?? {}) === builtCustomSignature,
+    unchanged: () => !previewed && sameRigInputs() && customSignature(palette) === builtCustomSignature,
     applyLive: () => {
-      if (!rig || art.id !== builtArtId || importedBuffer !== builtImport) return false;
+      if (!rig || hooksChanged || art.id !== builtArtId || importedBuffer !== builtImport) return false;
       if (!previewed && paletteSignature(palette) === builtSignature) {
         if (!rig.setCustomAnatomy?.(palette.customAnatomy)) return false;
-        builtCustomSignature = JSON.stringify(palette.customAnatomy ?? {});
+        builtCustomSignature = customSignature(palette);
         enterLiveDraft();
+        return true;
+      }
+      if (
+        !previewed &&
+        (rig.dressing || rig.adjustments) &&
+        handleSignature(palette) === builtHandleSignature &&
+        customSignature(palette) === builtCustomSignature
+      ) {
+        const values = palette.stowedJacket?.handles ?? palette.garmentAdjustments ?? {};
+        if (rig.dressing && (palette.stowedJacket || rig.dressing.stowed)) {
+          if (!timed('jacket layer', () => rig?.syncJacket?.(!!palette.stowedJacket, values))) return false;
+        } else if (!timed('garment adjustment', () => rig?.adjustments?.set(values))) return false;
+        builtSignature = paletteSignature(palette);
+        builtFitSignature = fitSignature(palette);
+        builtPreviewSignature = previewSignature(palette);
+        return true;
+      }
+      // The refit is already final quality. Keep the pose, springs and rig
+      // identity through preview, cancellation, undo and release.
+      if (
+        !previewed &&
+        fitSignature(palette) === builtFitSignature &&
+        customSignature(palette) === builtCustomSignature &&
+        rig.refitGarments?.(palette.garmentEasePct ?? 0, palette.garmentDrapePct ?? 0)
+      ) {
+        builtHandleSignature = handleSignature(palette);
+        builtSignature = paletteSignature(palette);
+        builtPreviewSignature = previewSignature(palette);
         return true;
       }
       // Body proportions the rig can preview (chest size): deform it live and build once the slider is let go.
       if (previewSignature(palette) !== builtPreviewSignature || !rig.previewPalette?.(palette)) return false;
-      builtCustomSignature = JSON.stringify(palette.customAnatomy ?? {});
+      builtCustomSignature = customSignature(palette);
       previewed = true;
       enterLiveDraft();
       return true;
@@ -296,7 +419,12 @@
   });
 
   function requestRebuild() {
-    if (!disposed) scheduler.request();
+    if (disposed) return;
+    measure('update requests')();
+    // Range events can arrive much faster than frames. The live path also
+    // does CPU work, so only hand it the most recent palette before drawing.
+    if (sliderPointer !== null && rig && !importedBuffer) pendingInput = true;
+    else scheduler.request();
   }
 
   async function rebuildRig(draft = false) {
@@ -304,10 +432,11 @@
     const currentArt = art;
     applyStudioLighting(currentArt.render);
     const pal = palette;
-    const p = pose;
+    const endBuild = measure(draft ? 'draft build' : 'full build');
     const oldRig = rig;
     const oldDetail = oldRig?.getDetailState?.();
     const options: Rig3DBuildOptions = {
+      fitScope,
       ...(oldDetail && typeof oldDetail.viewDistanceM === 'number'
         ? { distanceLod: { viewDistanceM: oldDetail.viewDistanceM, far: oldDetail.far } }
         : {}),
@@ -320,6 +449,7 @@
       try {
         nextRig = await loadVrmOrGlbFromBuffer(buffer.slice(0));
       } catch {
+        if (disposed || buffer !== importedBuffer) return;
         importedBuffer = null;
         importedName = null;
         nextRig = buildProceduralAnimeRig(pal, currentArt.render, options);
@@ -328,7 +458,12 @@
       nextRig = buildProceduralAnimeRig(pal, currentArt.render, options);
     }
 
-    if (disposed || !scene) {
+    if (
+      disposed ||
+      !scene ||
+      (buffer && importedBuffer && (buffer !== importedBuffer || pal !== palette || currentArt.id !== art.id)) ||
+      (buffer && !importedBuffer && nextRig.kind !== 'procedural')
+    ) {
       nextRig.dispose();
       return;
     }
@@ -339,11 +474,16 @@
     inspectionController?.dispose();
     inspectionController = null;
     inspectionSignature = '';
+    wardrobe?.cancel();
     rig = nextRig;
+    if (paired) rig.root.visible = false;
+    hooksChanged = false;
+    builtHandleSignature = handleSignature(pal);
     builtSignature = paletteSignature(pal);
+    builtFitSignature = fitSignature(pal);
     builtPreviewSignature = previewSignature(pal);
     previewed = false;
-    builtCustomSignature = JSON.stringify(pal.customAnatomy ?? {});
+    builtCustomSignature = customSignature(pal);
     builtArtId = currentArt.id;
     builtImport = importedBuffer;
     scene.add(nextRig.root);
@@ -359,10 +499,12 @@
       scene,
       getPort: (id) => nextRig.getInspectionPort?.(id),
     });
-    nextRig.applyPose(p);
+    nextRig.applyPose(pose);
+    endBuild();
     if (expressionOverride) nextRig.setExpression?.(expressionOverride);
     if (oralState) nextRig.setOralState?.(oralState);
     if (animationState) nextRig.setAnimationState?.(animationState);
+    nextRig.setNailFinishes?.(palette);
     if (makeupConfig) nextRig.setMakeup?.(makeupConfig);
     if (playback) nextRig.setPlayback?.(playback);
     if (debugOverlay) nextRig.setDebugOverlay?.(debugOverlay);
@@ -372,12 +514,18 @@
     if (!floorGroup) {
       floorGroup = buildFloorStage('#f5b942');
       scene.add(floorGroup);
+      if (reviewMode === 'lab') {
+        shadow = createStageShadow();
+        scene.add(shadow.mesh);
+      }
     }
     // An imported model loads asynchronously: if the palette moved on meanwhile, build again with the latest.
     if (paletteSignature(palette) !== builtSignature || art.id !== builtArtId) requestRebuild();
   }
 
   function disposeFloor() {
+    shadow?.dispose();
+    shadow = undefined;
     if (!floorGroup) return;
     scene?.remove(floorGroup);
     floorGroup.traverse((o) => {
@@ -390,6 +538,64 @@
     floorGroup = null;
   }
 
+  function sizeViewport(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, desiredNear: number) {
+    const rect = canvasEl?.getBoundingClientRect();
+    const cw = Math.max(240, Math.round(rect?.width ?? 360));
+    const ch = Math.max(paired ? 1 : 220, Math.round(rect?.height ?? 340));
+    const full = dragRatio ?? studioPixelRatio(window.devicePixelRatio);
+    const pixelRatio = paired?.session.nativePlayback && !paired.session.paused ? Math.min(full, Math.max(1, window.devicePixelRatio)) : full;
+    if (
+      canvasEl &&
+      (renderer.getPixelRatio() !== pixelRatio ||
+        canvasEl.width !== Math.floor(cw * pixelRatio) ||
+        canvasEl.height !== Math.floor(ch * pixelRatio) ||
+        Math.abs(camera.near - desiredNear) > desiredNear * 0.15)
+    ) {
+      renderer.setDrawingBufferSize(cw, ch, pixelRatio);
+      camera.aspect = cw / ch;
+      camera.near = desiredNear;
+      camera.updateProjectionMatrix();
+    }
+    return { cw, ch };
+  }
+
+  let paired = $state.raw<{
+    session: PairSession;
+    preview: ReturnType<typeof createPairPreview>;
+    intervals: number[];
+    elapsed: number;
+    drawn?: string;
+    view: StudioView;
+    spin: boolean;
+    started: number;
+    last: number;
+  } | null>(null);
+  export function startPair(session: PairSession, palettes: [RigPalette, RigPalette]) {
+    if (paired || disposed || !scene || !renderer || !rig || is2DActive || importedBuffer || exportBusy)
+      throw Error('Choose the built-in 3D rig and wait for the preview to load.');
+    const style = session.figures ? resolveArtStyle('soft-anime-cel').render : art.render;
+    const preview = createPairPreview(palettes, (p) => buildProceduralAnimeRig(p, style), session.figures);
+    session.actions = preview.actions;
+    session.correction = preview.correction;
+    session.adjust = preview.adjust;
+    paired = { session, preview, intervals: [], elapsed: 0, view: readView(), spin: autoSpin, started: performance.now(), last: -Infinity };
+    scene.add(preview.group);
+    rig.root.visible = false;
+    passMode = 'color';
+    resetOrbit();
+    prevMs = 0;
+  }
+  export function stopPair() {
+    if (!paired) return;
+    const { preview, view, spin, started } = paired;
+    paired = null;
+    preview.dispose();
+    if (rig) rig.root.visible = true;
+    applyView(view);
+    autoSpin = spin;
+    startMs += performance.now() - started;
+    prevMs = 0;
+  }
   function renderFrame(nowMs: number) {
     if (disposed) return;
     rafId = requestAnimationFrame(renderFrame);
@@ -398,6 +604,13 @@
       return;
     }
 
+    if (pendingInput) {
+      pendingInput = false;
+      dragRatio ??= studioPixelRatio(window.devicePixelRatio, frameCostMs);
+      scheduler.request();
+    }
+    const frameMs = nowMs - prevMs;
+    if (prevMs && dragRatio === null && frameMs > 0 && frameMs < 250) frameCostMs += 0.18 * (frameMs - frameCostMs);
     const dt = prevMs ? Math.min(0.05, (nowMs - prevMs) / 1000) : 1 / 60;
     prevMs = nowMs;
     const elapsed = (nowMs - startMs) / 1000;
@@ -406,8 +619,70 @@
       yawDeg = (yawDeg + dt * 36) % 360;
     }
 
+    if (paired) {
+      if (shadow) shadow.mesh.visible = false;
+      const { session, preview } = paired;
+      session.advance(dt);
+      const { center, braced, reading, seconds, frame, extraMm, unresolved, swept, reachMm, status, support, reachGapMm } = preview.step(session, dt);
+      if (floorGroup) floorGroup.visible = !braced;
+      if (!session.showPerformance || session.paused || !frameMs || frameMs >= 1000) {
+        paired.intervals.length = 0;
+        paired.elapsed = 0;
+        if (session.fps) session.fps = 0;
+      } else if (frameMs > 0) {
+        paired.elapsed += frameMs;
+        paired.intervals.push(frameMs);
+        if (paired.elapsed >= 1000) {
+          session.fps = (1000 * paired.intervals.length) / paired.elapsed;
+          paired.intervals.sort((a, b) => a - b);
+          session.p95 = paired.intervals[Math.ceil(0.95 * paired.intervals.length) - 1]!;
+          paired.intervals.length = 0;
+          paired.elapsed = 0;
+        }
+      }
+      if (swept) session.swept = true;
+      if (session.status !== status) session.status = status;
+      if (session.paused || nowMs - paired.last >= 150 || session.unresolved !== unresolved) {
+        paired.last = nowMs;
+        session.reading = reading;
+        session.seconds = seconds;
+        session.extraMm = extraMm;
+        session.unresolved = unresolved;
+        session.reachMm = reachMm;
+        session.reachGapMm = reachGapMm;
+        session.support = support;
+      }
+      const { cw, ch } = sizeViewport(renderer, camera, 0.03);
+      // A paused, unchanged pose can keep its composited frame. Editing,
+      // orbit, auto-spin and resize must still work while paused.
+      const signature = session.paused
+        ? [frame, cw, ch, renderer.getPixelRatio(), yawDeg, pitchDeg, zoom, panX, panY, focusPoint?.x, focusPoint?.y, focusPoint?.z, art.id].join('/')
+        : undefined;
+      if (signature && paired.drawn === signature) return;
+      paired.drawn = signature;
+      const lift = Number(session.values['pair.y'] ?? 0) / 1000;
+      const target = focusPoint?.clone() ?? new THREE.Vector3(0, 0.9 + (braced ? Math.min(0, lift) : lift / 2), 0);
+      if (!focusPoint) target.add(center);
+      target.x += panX;
+      target.y += panY;
+      const yaw = THREE.MathUtils.degToRad(yawDeg),
+        pitch = THREE.MathUtils.degToRad(pitchDeg);
+      const halfWidth = 0.55 + Math.abs(Number(session.values['pair.x'])) / 2000;
+      const halfDepth = Math.abs(Number(session.values['pair.z'])) / 2000;
+      const distance =
+        (Math.max(1.08 + Math.abs(lift) / 2, halfWidth / camera.aspect) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + halfDepth) / zoom;
+      camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, yaw).add(target);
+      camera.lookAt(target);
+      const finish = measure('pair render submission');
+      renderer.render(scene, camera);
+      finish();
+      disposeRetiredRigs();
+      return;
+    }
     onFrameStep?.(dt, rig);
+    rig.fabric?.enable(fabricEnabled && !editor?.track.scrubbing && !(editor?.track.preview && !editor.track.playing));
     rig.update(dt, elapsed);
+    wardrobe?.frame();
     if (onTelemetry && nowMs - lastTelemetryMs > 150) {
       lastTelemetryMs = nowMs;
       const t = rig.getAnatomyTelemetry?.();
@@ -435,28 +710,25 @@
     const yawRad = (yawDeg * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
 
-    const rect = canvasEl?.getBoundingClientRect();
-    const cw = Math.max(240, Math.round(rect?.width ?? 360));
-    const ch = Math.max(220, Math.round(rect?.height ?? 340));
-    const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
     const portMacro = cameraMode === 'port-front' || cameraMode === 'port-oblique' || cameraMode === 'port-macro';
-    const desiredNear = interiorActive ? camera.near : portMacro ? 0.001 : nearPlaneFor(lastCamDist);
-    if (
-      canvasEl &&
-      (renderer.getPixelRatio() !== pixelRatio ||
-        canvasEl.width !== Math.floor(cw * pixelRatio) ||
-        canvasEl.height !== Math.floor(ch * pixelRatio) ||
-        Math.abs(camera.near - desiredNear) > desiredNear * 0.15)
-    ) {
-      if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
-      renderer.setSize(cw, ch, false);
-      camera.aspect = cw / ch;
-      camera.near = desiredNear;
-      camera.updateProjectionMatrix();
+    const showShadow = shadow && cameraMode === 'full' && passMode === 'color' && furnitureId === 'floor';
+    const sockets = showShadow ? rig.getInteractionSockets?.() : undefined;
+    if (shadow) {
+      if (floorGroup) floorGroup.visible = false;
+      if (showShadow) {
+        const pose = animationState?.bodyLoop === 'pose-static';
+        shadow.update(sockets, pose, pose ? rig.getPosedSoleY?.() : undefined);
+      } else shadow.mesh.visible = false;
     }
-
+    const desiredNear = interiorActive ? camera.near : portMacro ? 0.001 : nearPlaneFor(lastCamDist);
+    const { cw, ch } = sizeViewport(renderer, camera, desiredNear);
     if (!interiorActive) {
-      const target = positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId, { panX, focus: focusPoint });
+      const target = positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId, {
+        panX,
+        focus: focusPoint,
+        followOrbit: portMacro,
+        sockets,
+      });
       lastCamDist = Math.max(0.01, camera.position.distanceTo(target));
       // Focus boost (T-2531): the double-click focus, or the orbit target when zoomed in close. The rig keeps
       // hysteresis and throttles rebuilds; checking five times a second is plenty.
@@ -540,7 +812,17 @@
       scene.background = new THREE.Color(resolveStudioLighting(art.render).backdrop);
     }
 
+    const endRender = measure('render submission');
     renderer.render(scene, camera);
+    endRender();
+    if (sculpting && marker) {
+      const p = tool?.project(rig.root, camera);
+      marker.hidden = !p || Math.abs(p.z) > 1;
+      if (p) {
+        marker.style.left = (p.x + 1) * 50 + '%';
+        marker.style.top = (1 - p.y) * 50 + '%';
+      }
+    }
     if (retiredRigs.length) setTimeout(disposeRetiredRigs, 0);
     if (onAnatomyStats && rig.getAnatomyFrameStats && nowMs - lastAnatomyStatsMs > 500) {
       lastAnatomyStatsMs = nowMs;
@@ -558,7 +840,7 @@
         const scanned = rig;
         const onStats = onAnatomyStats;
         setTimeout(() => {
-          if (rig !== scanned) return;
+          if (disposed || rig !== scanned) return;
           lastQuality = scanned.inspectMeshQuality?.() ?? null;
           onStats(stats, detail, lastQuality);
         }, 0);
@@ -578,10 +860,13 @@
     try {
       renderer = new THREE.WebGLRenderer({
         canvas: canvasEl,
-        antialias: true,
+        // Use supersampling in the editors. Multisample resolves can dominate
+        // the frame budget on software WebGL, even at low resolutions.
+        antialias: false,
         alpha: false,
         preserveDrawingBuffer: true,
       });
+      profileUploads(renderer.getContext());
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.localClippingEnabled = true;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -612,23 +897,67 @@
     }
   }
 
-  // A slider's change event means the user let go: raise the draft now instead of after the quiet time (T-2554).
+  // Pointer-up also covers a drag back to its initial value (no change
+  // event). Keyboard edits still settle on change. Release even outside the control.
+  const onSliderStart = (event: PointerEvent) => {
+    if (event.isPrimary && event.button === 0 && event.target instanceof HTMLInputElement && event.target.type === 'range') {
+      releaseVersion++;
+      sliderPointer = event.pointerId;
+    }
+  };
+  let releaseVersion = 0;
+  function surfaceGesture(id: number | null) {
+    if (id !== null) sliderPointer = id;
+    else {
+      // The final move can arrive with pointerup. Flush its palette before
+      // settling, unless another gesture has taken ownership in the meantime.
+      const version = ++releaseVersion;
+      void tick().then(() => {
+        if (!disposed && version === releaseVersion) settleGesture();
+      });
+    }
+    if (id !== null) releaseVersion++;
+  }
+  const onSliderEnd = (event: PointerEvent | FocusEvent) => {
+    if (tool?.busy() || sliderPointer === null || ('pointerId' in event && sliderPointer !== event.pointerId)) return;
+    settleGesture();
+  };
+  function settleGesture() {
+    sliderPointer = null;
+    dragRatio = null;
+    if (pendingInput) {
+      pendingInput = false;
+      scheduler.request();
+    }
+    scheduler.settleNow();
+  }
   const onSliderRelease = (event: Event) => {
     const t = event.target;
-    if (t instanceof HTMLInputElement && t.type === 'range') scheduler.settleNow();
+    if (sliderPointer === null && t instanceof HTMLInputElement && t.type === 'range') scheduler.settleNow();
   };
 
   onMount(() => {
     initWebGL();
     window.addEventListener('change', onSliderRelease, true);
+    window.addEventListener('pointerdown', onSliderStart, true);
+    window.addEventListener('pointerup', onSliderEnd, true);
+    window.addEventListener('pointercancel', onSliderEnd, true);
+    window.addEventListener('blur', abandon, true);
+    window.addEventListener('blur', onSliderEnd);
   });
 
   onDestroy(() => {
+    stopPair();
     if (inspectMat) for (const m of Object.values(inspectMat)) m.dispose();
     inspectMat = null;
     disposed = true;
     cancelAnimationFrame(rafId);
     window.removeEventListener('change', onSliderRelease, true);
+    window.removeEventListener('pointerdown', onSliderStart, true);
+    window.removeEventListener('pointerup', onSliderEnd, true);
+    window.removeEventListener('pointercancel', onSliderEnd, true);
+    window.removeEventListener('blur', abandon, true);
+    window.removeEventListener('blur', onSliderEnd);
     scheduler.dispose();
     disposeRetiredRigs();
     disposeFloor();
@@ -683,6 +1012,10 @@
     }
   });
   $effect(() => {
+    const { fingernails, toenails } = palette;
+    if (rig && !is2DActive) rig.setNailFinishes?.({ fingernails, toenails });
+  });
+  $effect(() => {
     const mk = makeupConfig;
     if (rig && mk && !is2DActive) {
       rig.setMakeup?.(mk);
@@ -713,19 +1046,113 @@
     }
   });
 
+  // The reference is a single raster in this component only. No second live
+  // skeleton, no storage, and no images in exported lab settings.
+  let reference = $state.raw<{ image: string; mode: Rig3DCameraPreset; view: StudioView } | null>(null);
+  let split = $state(50);
+  let compareMessage = $state('');
+  let capturing = $state(false);
+  let revision = 0;
+  function clearReference() {
+    revision++;
+    reference = null;
+    compareMessage = '';
+  }
+  const reviewScope = $derived(reviewMode ? String(palette.age) + '/' + palette.dressState : '');
+  $effect(() => {
+    if (!reviewScope) return;
+    void importedBuffer;
+    void rendererKind;
+    clearReference();
+  });
+  onMount(() => (reviewMode ? onEditionChange(clearReference) : undefined));
+
+  export function readView(): StudioView {
+    return { yaw: yawDeg, pitch: pitchDeg, zoom, panX, panY, focus: focusPoint?.toArray() ?? null, pass: passMode };
+  }
+  export async function restoreView(value: StudioView) {
+    const view = parseStudioView(value);
+    if (!view) return;
+    await tick(); // wait for the preset's orbit effect
+    if (!paired) applyView(view);
+  }
+  function applyView(view: StudioView) {
+    autoSpin = false;
+    yawDeg = view.yaw;
+    pitchDeg = view.pitch;
+    zoom = view.zoom;
+    panX = view.panX;
+    panY = view.panY;
+    focusPoint = view.focus ? new THREE.Vector3().fromArray(view.focus) : null;
+    passMode = view.pass;
+  }
+  function matchReference() {
+    if (!reference) return;
+    onMatchCamera?.(reference.mode);
+    void restoreView(reference.view);
+  }
+  export function hasReviewMesh() {
+    return !is2DActive && !importedBuffer && passMode !== 'openpose';
+  }
+  export function scanSkin() {
+    if (!rig || pendingInput || !hasReviewMesh() || scheduler.busy || !sameRigInputs() || rig.getDetailState?.()?.override) return null;
+    const quality = rig.inspectMeshQuality?.();
+    const stats = rig.getAnatomyFrameStats?.();
+    const detail = rig.getDetailState?.();
+    if (!quality || !stats || !detail) return null;
+    lastQuality = quality;
+    onAnatomyStats?.({ ...stats, drawCalls: renderer?.info.render.calls ?? 0 }, detail, quality);
+    return { quality, stats, detail };
+  }
+  async function pinView() {
+    if (capturing) return;
+    const token = ++revision;
+    capturing = true;
+    compareMessage = '';
+    autoSpin = false;
+    try {
+      await tick();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (token !== revision || disposed) return;
+      const canvas = passMode === 'openpose' ? openPoseCanvasEl : canvasEl;
+      if (!canvas?.width || !rig || pendingInput || dragRatio !== null || scheduler.busy || !sameRigInputs() || rig.getDetailState?.()?.override) {
+        compareMessage = 'Wait for the model to finish updating, then pin again.';
+        return;
+      }
+      const image = canvas.toDataURL('image/png');
+      if (!image.startsWith('data:image/png')) throw Error();
+      reference = { image, mode: cameraMode, view: readView() };
+      split = 50;
+    } catch {
+      compareMessage = 'This view could not be captured.';
+    } finally {
+      capturing = false;
+    }
+  }
+
   function resetOrbit() {
     autoSpin = false;
-    yawDeg = initialYawDeg;
-    pitchDeg = initialPitchDeg;
-    zoom = initialZoom;
+    yawDeg = paired || cameraMode.startsWith('port-') ? 0 : initialYawDeg;
+    pitchDeg = paired ? 4 : cameraMode.startsWith('port-') ? 0 : initialPitchDeg;
+    zoom = paired ? 1 : initialZoom;
     panY = 0;
     panX = 0;
     focusPoint = null;
   }
 
+  let beforeTrackingZoom: number | undefined;
   // Re-centre orbit and vertical pan whenever the framing preset or initial orbit changes.
   $effect(() => {
-    if (cameraMode === 'profile') {
+    if (!cameraMode.startsWith('port-') && beforeTrackingZoom !== undefined) {
+      zoom = beforeTrackingZoom;
+      beforeTrackingZoom = undefined;
+    }
+    if (cameraMode.startsWith('port-')) {
+      beforeTrackingZoom ??= untrack(() => zoom);
+      yawDeg = pitchDeg = 0;
+      zoom = 1;
+      autoSpin = false;
+    } else if (cameraMode === 'profile') {
       yawDeg = 76;
       pitchDeg = 2;
     } else if (cameraMode === 'rear') {
@@ -783,7 +1210,7 @@
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(ndc, camera);
-    const hit = pickFocusPoint(raycaster, rig.root);
+    const hit = pickFocusPoint(raycaster, paired?.preview.group ?? rig.root);
     if (!hit) return false;
     autoSpin = false;
     focusPoint = hit;
@@ -794,6 +1221,7 @@
   }
 
   function onDoubleClick(e: MouseEvent) {
+    if (sculpting || clothing) return;
     if ((e.target as HTMLElement).closest('button')) return;
     if (!focusAt(e.clientX, e.clientY)) resetOrbit();
   }
@@ -804,7 +1232,8 @@
     const pan = panMetresPerPixel() * 30;
     const h = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const v = e.key === 'ArrowDown' ? -1 : e.key === 'ArrowUp' ? 1 : 0;
-    if (h && e.shiftKey) panX = clampPanX(panX + h * pan);
+    if (sculpting && (e.key === '[' || e.key === ']')) tool?.nudge(e.key === ']' ? 1 : -1);
+    else if (h && e.shiftKey) panX = clampPanX(panX + h * pan);
     else if (h) yawDeg = (yawDeg + h * 6 + 360) % 360;
     else if (v && e.shiftKey) panY = clampPan(panY + v * pan);
     else if (v) pitchDeg = clampPitchDeg(pitchDeg + v * 5);
@@ -831,6 +1260,40 @@
     return pts.reduce((s, p) => s + p.y, 0) / Math.max(1, pts.length);
   }
 
+  function pick(e: PointerEvent) {
+    if (!rig || !camera || !canvasEl || !(tool || wardrobe) || rig.kind !== 'procedural') return false;
+    const rect = canvasEl.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((2 * (e.clientX - rect.left)) / rect.width - 1, 1 - (2 * (e.clientY - rect.top)) / rect.height), camera);
+    const root = rig.root;
+    const hit = timed('surface pick', () => pickSurface(ray, root));
+    // At full-body framing the folded jacket can be just a few pixels high.
+    // Pad gaps between folds without taking a press away from a visible mesh.
+    if (!hit && clothing && rig.dressing?.stowed && !rig.dressing.active) {
+      const folded = root.getObjectByName('jacket_in_motion') as THREE.Mesh | undefined;
+      const center = folded?.geometry.boundingSphere?.center;
+      if (folded?.visible && center) {
+        const ndc = folded.localToWorld(center.clone()).project(camera);
+        const x = rect.left + ((ndc.x + 1) * rect.width) / 2;
+        const y = rect.top + ((1 - ndc.y) * rect.height) / 2;
+        if (Math.abs(ndc.z) <= 1 && Math.hypot(e.clientX - x, e.clientY - y) <= 22) return wardrobe?.retrieve() ?? false;
+      }
+    }
+    if (!hit) return false;
+    if (clothing) wardrobe?.start(e, hit, rect.width);
+    else tool?.start(e, hit, rig, rect.width);
+    return true;
+  }
+
+  function abandon(e: FocusEvent) {
+    if (e.target !== window) return;
+    tool?.cancel();
+    wardrobe?.cancel();
+    activePointers.clear();
+    dragging = false;
+    pinchStartDist = 0;
+  }
+
   function onPointerDown(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('button')) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -839,7 +1302,13 @@
     lastPointerType = e.pointerType;
     // Mouse: right/middle button or Shift+drag pans instead of spinning
     mousePanning = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || e.shiftKey);
+    if ((sculpting || clothing) && activePointers.size === 1 && e.isPrimary && e.button === 0 && !e.shiftKey && pick(e)) {
+      dragging = false;
+      return;
+    }
     if (activePointers.size >= 2) {
+      tool?.cancel();
+      wardrobe?.cancel();
       dragging = false;
       pinchStartDist = Math.max(12, pointerDistance());
       pinchStartZoom = zoom;
@@ -856,6 +1325,7 @@
   function onPointerMove(e: PointerEvent) {
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (tool?.move(e) || wardrobe?.move(e)) return;
     if (activePointers.size >= 2 && pinchStartDist > 0) {
       // Two fingers: pinch to zoom + drag together to pan up/down the body
       const dist = pointerDistance();
@@ -898,7 +1368,16 @@
   });
 
   function onPointerUp(e: PointerEvent) {
-    const wasTap = dragging && activePointers.size === 1 && Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 10;
+    if (!activePointers.has(e.pointerId)) return;
+    tool?.finish(e);
+    wardrobe?.finish(e);
+    const wasTap =
+      !sculpting &&
+      !clothing &&
+      e.type === 'pointerup' &&
+      dragging &&
+      activePointers.size === 1 &&
+      Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 10;
     activePointers.delete(e.pointerId);
     if (activePointers.size === 0) mousePanning = false;
     if (activePointers.size < 2) {
@@ -1046,7 +1525,10 @@
 {:else}
   <div
     class="rig3d-stage"
+    class:sculpting={sculpting || clothing}
     class:compact
+    class:creator={reviewMode === 'creator'}
+    class:reviewing={!!reviewMode}
     data-rig-actor="player"
     data-rig-hair={`${palette.hairStyle ?? 'short'}:${palette.hair}`}
     data-rig-top={`${palette.topStyle ?? 'tee'}:${palette.top}`}
@@ -1056,28 +1538,90 @@
     data-rig-renderer={importedName ? '3d-vrm' : '3d-procedural'}
     data-rig-pass={passMode}
   >
+    {#if editor?.view.stage && !compact && allowSculpt && !reference && !importedBuffer && passMode === 'color' && cameraMode !== 'interior' && !cameraMode.startsWith('port-')}
+      {#key editor.registry}
+        <div class="direct-tools">
+          {#if !clothing}<StudioSculpt bind:this={tool} bind:active={sculpting} gesture={surfaceGesture} />{/if}
+          {#if !sculpting && (palette.dressState ?? 'clothed') === 'clothed'}
+            <StudioClothing
+              bind:this={wardrobe}
+              bind:active={clothing}
+              bind:fabricEnabled
+              motion={() => rig?.garments}
+              currentRig={() => rig}
+              style={palette.stowedJacket?.style ?? palette.topStyle}
+            />
+          {/if}
+        </div>
+      {/key}
+    {/if}
+    {#if reviewMode && !compact && !paired}
+      <div class="compare-bar" role="group" aria-label="Preview comparison">
+        {#if onPausePreview}
+          <button type="button" class="mini-pill" class:on={playback?.paused} onclick={onPausePreview}>
+            {playback?.paused ? 'Resume motion' : 'Pause motion'}
+          </button>
+        {/if}
+        {#if reference}
+          <button type="button" class="mini-pill" onclick={matchReference}>Match view</button>
+          <button type="button" class="mini-pill" onclick={clearReference}>Clear pin</button>
+        {:else}
+          <button
+            type="button"
+            class="mini-pill pin"
+            onclick={pinView}
+            disabled={capturing}
+            title="Freeze an image for a local before and after comparison"
+          >
+            <svg width="14" height="14" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true">
+              <rect x="2" y="3" width="16" height="14" rx="3" /><path d="M10 3v14M5 7h2M5 10h2M5 13h2" />
+            </svg>
+            {capturing ? 'Pinning…' : 'Pin view'}
+          </button>
+        {/if}
+        {#if reviewMode === 'lab' && !reference}<span>Pin a frame to compare your edits.</span>{/if}
+        {#if reference}
+          <label class="split-control">Pinned<input aria-label="Comparison split" type="range" min="0" max="100" bind:value={split} />Live</label>
+        {/if}
+      </div>
+      {#if compareMessage}<small role="status">{compareMessage}</small>{/if}
+    {/if}
     <!-- A custom 3D widget: focusable for its keyboard camera controls (arrows orbit, Shift+arrows pan, +/− zoom). -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       bind:this={viewportEl}
       class="rig3d-viewport"
+      class:sculpting={sculpting || clothing}
       role="application"
-      aria-label="Interactive 360 degree 3D character viewer — drag to rotate, arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset"
+      aria-label={clothing
+        ? 'Interactive 360 degree 3D character viewer — drag a garment to pull, drop it on Take off, or use the clothing controls'
+        : sculpting
+          ? 'Interactive 360 degree 3D character viewer — drag on model to sculpt, bracket keys adjust the selected property, drag background or use arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset'
+          : 'Interactive 360 degree 3D character viewer — drag to rotate, arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset'}
       tabindex="0"
       onkeydown={onKeyDown}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
+      onlostpointercapture={onPointerUp}
       ondblclick={onDoubleClick}
       oncontextmenu={(e) => e.preventDefault()}
       onwheel={onWheel}
     >
       <canvas bind:this={canvasEl} class="rig3d-canvas" class:hidden={passMode === 'openpose'}></canvas>
       <canvas bind:this={openPoseCanvasEl} class="rig3d-canvas" class:hidden={passMode !== 'openpose'}></canvas>
+      {#if reference && !compact && !paired}
+        <div class="reference" style:width={split + '%'}><img alt="Pinned preview" src={reference.image} /></div>
+      {/if}
+      {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
       <div class="rig3d-hud-top">
-        <span class="hud-badge">{importedName ? `VRM: ${importedName}` : art.label} · {Math.round((yawDeg + 360) % 360)}°</span>
-        <button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>
+        <span class="hud-badge">
+          {importedName ? `VRM: ${importedName}` : paired?.session.figures ? resolveArtStyle('soft-anime-cel').label : art.label} · {Math.round(
+            (yawDeg + 360) % 360,
+          )}°
+        </span>
+        {#if !paired}<button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>{/if}
       </div>
       {#if !compact}
         <div class="rig3d-pan" role="group" aria-label="Camera controls">
@@ -1103,9 +1647,11 @@
           </button>
         {/if}
         <div class="rig3d-hud-hint">
-          {coarsePointer || lastPointerType === 'touch'
-            ? 'Swipe to spin · 2 fingers: pinch zoom, drag to pan · Double-tap to focus'
-            : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom at cursor · Double-click to focus'}
+          {sculpting
+            ? 'Drag background to orbit · [ ] adjust · Shift-drag pans'
+            : coarsePointer || lastPointerType === 'touch'
+              ? 'Swipe to spin · 2 fingers: pinch zoom, drag to pan · Double-tap to focus'
+              : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom at cursor · Double-click to focus'}
         </div>
       {/if}
     </div>
@@ -1188,66 +1734,66 @@
           <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
         </div>
 
-        <div class="rig3d-bar pass-bar" role="group" aria-label="Multi-pass AI view">
-          <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
-          <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
-          <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
-          <button type="button" class="mini-pill" class:on={passMode === 'openpose'} onclick={() => (passMode = 'openpose')}>OpenPose</button>
-          <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={passMode === 'zebra'}
-            title="Reflection stripes: flat spots widen a stripe, dents pinch it, creases kink it"
-            onclick={() => (passMode = 'zebra')}
-          >
-            Zebra
-          </button>
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={passMode === 'curvature'}
-            title="Curvature: domed skin warm, dished skin blue, flat skin pale"
-            onclick={() => (passMode = 'curvature')}
-          >
-            Curvature
-          </button>
-        </div>
-
-        <div class="rig3d-bar export-bar" role="group" aria-label="Universal VRM and AI export tools">
-          <input bind:this={fileInputEl} type="file" accept=".vrm,.glb" class="sr-file" onchange={handleImportVrm} />
-          <button type="button" class="mini-pill mobile-secondary-tool" onclick={() => fileInputEl?.click()}>Import .VRM</button>
-          {#if importedBuffer}
+        {#if !paired}<div class="rig3d-bar pass-bar" role="group" aria-label="Multi-pass AI view">
+            <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
+            <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
+            <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
+            <button type="button" class="mini-pill" class:on={passMode === 'openpose'} onclick={() => (passMode = 'openpose')}>OpenPose</button>
+            <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
             <button
               type="button"
               class="mini-pill"
-              onclick={() => {
-                importedBuffer = null;
-                importedName = null;
-              }}
+              class:on={passMode === 'zebra'}
+              title="Reflection stripes: flat spots widen a stripe, dents pinch it, creases kink it"
+              onclick={() => (passMode = 'zebra')}
             >
-              Built-in 3D
+              Zebra
             </button>
-          {/if}
-          <button type="button" class="mini-pill" disabled={exportBusy !== null} onclick={doExportGlb}>Export .GLB</button>
-          <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportAiKit}>
-            {exportBusy === 'kit' ? 'Packing…' : 'AI Kit ZIP'}
-          </button>
-          <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
-            {exportBusy === 'seq' ? 'Capturing…' : 'Video Seq'}
-          </button>
-          <button
-            type="button"
-            class="mini-pill mobile-tools-btn"
-            class:on={mobileToolsOpen}
-            aria-expanded={mobileToolsOpen}
-            onclick={() => (mobileToolsOpen = !mobileToolsOpen)}
-          >
-            {mobileToolsOpen ? 'Less ▴' : 'Tools ▾'}
-          </button>
-        </div>
-        {#if exportStatus}
-          <div class="rig3d-status">{exportStatus}</div>
+            <button
+              type="button"
+              class="mini-pill"
+              class:on={passMode === 'curvature'}
+              title="Curvature: domed skin warm, dished skin blue, flat skin pale"
+              onclick={() => (passMode = 'curvature')}
+            >
+              Curvature
+            </button>
+          </div>
+
+          <div class="rig3d-bar export-bar" role="group" aria-label="Universal VRM and AI export tools">
+            <input bind:this={fileInputEl} type="file" accept=".vrm,.glb" class="sr-file" onchange={handleImportVrm} />
+            <button type="button" class="mini-pill mobile-secondary-tool" onclick={() => fileInputEl?.click()}>Import .VRM</button>
+            {#if importedBuffer}
+              <button
+                type="button"
+                class="mini-pill"
+                onclick={() => {
+                  importedBuffer = null;
+                  importedName = null;
+                }}
+              >
+                Built-in 3D
+              </button>
+            {/if}
+            <button type="button" class="mini-pill" disabled={exportBusy !== null} onclick={doExportGlb}>Export .GLB</button>
+            <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportAiKit}>
+              {exportBusy === 'kit' ? 'Packing…' : 'AI Kit ZIP'}
+            </button>
+            <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
+              {exportBusy === 'seq' ? 'Capturing…' : 'Video Seq'}
+            </button>
+            <button
+              type="button"
+              class="mini-pill mobile-tools-btn"
+              class:on={mobileToolsOpen}
+              aria-expanded={mobileToolsOpen}
+              onclick={() => (mobileToolsOpen = !mobileToolsOpen)}
+            >
+              {mobileToolsOpen ? 'Less ▴' : 'Tools ▾'}
+            </button>
+          </div>
+          {#if exportStatus}
+            <div class="rig3d-status">{exportStatus}</div>{/if}
         {/if}
       </div>
     {/if}
@@ -1255,6 +1801,123 @@
 {/if}
 
 <style>
+  .compare-bar,
+  .split-control,
+  .mini-pill.pin {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .compare-bar {
+    flex-wrap: wrap;
+    color: var(--muted);
+    font-size: 0.78rem;
+    min-width: 0;
+  }
+  .compare-bar .mini-pill {
+    flex: 0 0 auto;
+    font-size: 0.78rem;
+    min-height: 2rem;
+    padding: 0.3rem 0.65rem;
+    background: var(--sunken);
+    color: var(--paper);
+  }
+  .compare-bar .pin {
+    color: var(--sodium);
+    border-color: color-mix(in srgb, var(--sodium) 45%, var(--line));
+    justify-content: center;
+  }
+  .split-control {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+  .split-control input {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--sodium);
+    width: 4rem;
+  }
+  .creator .compare-bar {
+    padding: 0.2rem 0.25rem 0;
+  }
+  .creator .compare-bar .mini-pill {
+    flex: 1;
+  }
+  .reference {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    overflow: hidden;
+    pointer-events: none;
+    border-right: 2px solid var(--sodium);
+    box-sizing: border-box;
+  }
+  .reference img {
+    height: 100%;
+    width: auto;
+    max-width: none;
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+  .reviewing .rig3d-viewport {
+    container-type: size;
+  }
+  .reviewing .reference img {
+    width: 100cqw;
+    height: 100cqh;
+    object-fit: contain;
+    background: #121521;
+  }
+  .creator .rig3d-hud-hint,
+  .creator.compact .rig3d-hud-top {
+    display: none;
+  }
+  @media (min-width: 821px) {
+    .creator .rig3d-controls:not(.tools-open) .pass-bar,
+    .creator .rig3d-controls:not(.tools-open) .mobile-secondary-tool {
+      display: none;
+    }
+    .creator .mobile-tools-btn {
+      display: block;
+    }
+  }
+  .creator .rig3d-pan {
+    top: 56%;
+  }
+  .creator .rig3d-controls {
+    padding: 0 0.2rem 0.25rem;
+  }
+  .creator .rig3d-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .creator .mini-pill {
+    padding-inline: 0.28rem;
+  }
+  .rig3d-stage.reviewing,
+  .reviewing .rig3d-controls,
+  .reviewing .rig3d-bar {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .creator .pan-btn {
+    width: 1.75rem;
+    min-height: 1.75rem;
+  }
+  @container (height < 280px) {
+    .reviewing .rig3d-pan {
+      top: 56%;
+    }
+    .reviewing .rig3d-pan .pan-row,
+    .reviewing .rig3d-pan .pan-btn:nth-child(3),
+    .reviewing .rig3d-pan .pan-btn:nth-child(5),
+    .reviewing .rig3d-hud-hint {
+      display: none;
+    }
+  }
   .rig3d-fallback-wrap {
     width: 100%;
     display: flex;
@@ -1285,6 +1948,41 @@
   }
   .rig3d-viewport:active {
     cursor: grabbing;
+  }
+  @media (max-width: 960px) {
+    .rig3d-stage.sculpting .compare-bar {
+      order: 1;
+    }
+    .rig3d-stage.sculpting .rig3d-controls {
+      order: 2;
+    }
+  }
+  .direct-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .direct-tools :global(> :only-child) {
+    width: 100%;
+  }
+  .rig3d-viewport.sculpting {
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .sculpt-marker {
+    pointer-events: none;
+    position: absolute;
+    width: 1.3rem;
+    height: 1.3rem;
+    border-radius: 50%;
+    border: 2px solid #ffcb64;
+    box-shadow:
+      0 0 0 1px #241b10,
+      inset 0 0 0 1px #241b10;
+    transform: translate(-50%, -50%);
+    background: #ffba3036;
   }
   .rig3d-canvas {
     width: 100%;

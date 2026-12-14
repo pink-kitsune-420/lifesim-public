@@ -1,0 +1,13 @@
+{
+  "format": "lifesim.studio",
+  "version": 1,
+  "requires": ["lifesim", "example.cape"],
+  "values": {
+    "lifesim.look.bottomStyle": "skirt",
+    "lifesim.look.bottomLayer": "worn",
+    "lifesim.look.topStyle": "jacket",
+    "lifesim.look.topLayer": "worn",
+    "lifesim.look.jacketOpenPct": 45,
+    "example.cape:mantle": "worn"
+  }
+}

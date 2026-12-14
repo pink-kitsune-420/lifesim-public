@@ -6,8 +6,248 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Studio 7C.5 · Coats in motion
+
+- Fit the inner sleeve, lapels and heavier outer panel separately. Match a closed zipper across its duplicated seam and keep the elbow contour when the same adjustment is applied twice.
+- Share the fitted arm opening with the bag controller. Account for the length of each arm segment, the palm and the available space in the loop when reaching, lifting and returning a shoulder bag.
+- Preserve unrelated refits when releasing a local pressure patch. Keep the previous cut and the existing adjustment and handling APIs.
+- Add paired sleeve tests and a full torso diagnostic for closed, partly open and open coats. Include asymmetric cuff rolls, multiple motion cycles and both hands. Keep covered and exposed crossings separate.
+- Speed up large triangle diagnostics with a spatial index. Keep every strict intersection, including the original ordering of limited examples.
+
+### Studio 7C.4 · Collar, throat and shoulder motion
+
+- Keep the skin joined beneath the collar. Share normals at the head boundary and same-material UV seams through speech and expression changes. Fade the temple colour before the texture wraps under the chin.
+- Fit the front shoulder against the actual skin. Turn the clavicle with a lifting bag and transfer excess arm twist across the elbow while keeping the wrist target.
+- Add seven regressions and offline join, clothing and two-sided return sweeps. Use the existing shoulder bag and clothing options. No document, character or package format changes.
+
+### Studio 7C.3 · Taking off and setting down a shoulder bag
+
+- Guide the webbing past the heel of the hand, start thumb opposition during the reach and let the open hand slide under the handle on release. The clearance follows palm length and the free span between buckles.
+- Keep the rectangular section lit across its narrow edges when the loop twists. Reuse the position and normal buffers.
+- Test the full strip against the fitted top alongside the existing edge probes. Check release contacts, individual ring spacing, the total fitted arc, surface orientation and finger rotation on both sides of the grip.
+
+### Studio 7C.2 · Appearance and private settings
+
+- Restrict version 1 Character Card export to the same portable fields the existing reader accepts. Earlier exports could include private profile and starting health data. Check existing files before sharing. Game saves retain those settings.
+- Offer an exact JSON preview in the Wizard and separate options for writing and custom portraits. Download an appearance preset without a name or game data from the same screen.
+- Apply Studio's portability checks before reading inherited dimensions, garment switches and adjustment values, including when exporting only the controls shown. Keep unavailable and private tracks out of public compatibility clips.
+- Restore supplied local profile choices individually. Respect an edited pronoun display and explicit body choices. Use the chosen appearance in visual descriptions without assigning an identity from pronouns.
+
+### Studio 7C.1 · Creases through a bend
+
+- Spread the front hip crease across the supporting leg weights. Keep space at the middle seam and preserve cuff height over the foot. Let the back of the armhole travel around the shoulder and follow the neck and shoulder more evenly near the collar.
+- Rotate two sleeve diagonals where both faces share the original edge. Use the same binding when a saved fit is loaded and when it is adjusted live.
+- Share the existing face quality checks with a repeatable, full-cycle clothing diagnostic. Retain covered skin in the central crease check and report the exact affected faces for close inspection.
+
+### Studio 7C · Feet in motion
+
+- Preserve space between the outer toes and around the nail beds across frame, height and foot-size edits. Remove the residual weight from the opposite lower leg. Keep the bend under the ball of the foot continuous with the shoe.
+- Fit sneaker, loafer and boot collars to the actual calf. Connect sandal straps to the moving rim, anchor crossed laces and eyelets to the fitted upper, and taper extra trouser ease near the hem.
+- Add separate fingernail and toenail finishes to Character Wizard, Look Studio and Animation Lab. Use the existing nail geometry, one shared skin pass and per-character uniforms. Old looks remain valid.
+- Add foot, toe and shading regressions and reproducible checks for closed shoes, open shoes and bare feet, including the skin behind each garment.
+
+### Studio 7B · Lift and release
+
+- Restore the relaxed thumb and finger fan after a grip. Preserve fitted hand proportions across independent height, build and hand-size edits. Limit changes to skin weights at the thumb and little finger webs.
+- Solve shoulder-bag reach around the fitted wrist and handle, spread twist into the forearm and fold the strap over the palm. Keep the moving case in the actor's frame when walking or placing it on a support.
+- Carry the elbow cross section through deep bends on the original skin and fitted sleeves. Protect the arm from parka hem adjustments. Reuse ordered contact neighbours on demand.
+- Add high-detail lift, support, hand-size and arm-ratio checks. No new saved fields or required packages.
+
+### Studio 7A · Free arms and covered contact
+
+- Fit shoulder clearance per sleeve, smooth the elbow paint transition and account for the forearm's rest bend during walking. Guide free hands past changing hip and skirt profiles while preserving explicit reach targets.
+- Keep pressure and strain under culled clothing. Let fitted flexible panels follow local sliding and compression with a reversible normal patch and optional per-panel gains.
+- Add contact, refit, grip, arm and swing regressions and repeatable upper-body, hand and pressure audits. Existing wardrobe definitions, saves and timelines remain usable.
+
+### Studio 6Z.1
+
+- Release the rendered buffers before a surface changes topology or the rig retires. Keep external geometry references valid through cleanup.
+- Keep a single fitted hair shape per editing view, with new geometry and materials for every rig. Refit on skull or style changes.
+- Reduce construction work in surface welding, contact indexing, garment cuts and dental profiles. Preserve hook access to initial contact attributes.
+- Add a paired mesh audit and regressions for buffer lifetimes, weld limits, fitted hair, garment seams and mount order.
+
+### Studio 6Z
+
+- Spread hip and knee skinning over the fitted leg. Protect the pelvis center and both moving limbs when neighboring soft regions compete for four influences.
+- Support the front and rear of a flexed knee with one corrective per side. Copy the matching displacements and normals to connected trouser panels within the morph budget.
+- Read the common forward motion of seated knees, level the feet and guide lowered wrists over the fitted thighs. Preserve later hand and foot controls.
+- Add a deterministic clothed bend audit with full cycles, section thickness, floor measurements and crossing pairs including covered skin. Retain the existing surface audit and its original samples.
+
+### Studio 6Y.2
+
+- Fit the knuckle pivots to each hand. Mirror rotation axes, blend wrist and hinge weights and interpolate finger controls through a continuous thumb opposition path.
+- Let a moving shoulder strap curl against the bearing palm. Recompute normals and bounds for the affected strip, keep both buckles attached and release the local pad when handling ends.
+- Add a synthetic hand and bag motion audit, bilateral pose checks and cancellation tests. Preserve the existing gesture IDs and character document.
+- Offer optional aspect support and square-root area normal weighting on welded attachment grids. Existing grids keep their previous defaults.
+
+### Studio 6Y
+
+- Fit shoes to the foot envelope. Closed uppers bridge the toes, sandals keep them visible and all four styles share a sole and toe binding.
+- Complete the shirt across the shoulder, roll the open edges and support adjacent panels from one welded surface. Refit a bag grip after shoulder contact.
+- Keep the compressed end of the chest controls smooth and use the same fitted support during previews. Share a forward lean between the rib cage and the fitted hip axis.
+- Refit only the affected preview vertices and their smoothing neighbors. Defer contact indexing until the next query.
+- Add a repeatable fit audit and regression coverage for panel joins, editing, grip, leaning and footwear.
+
+### Studio 6X
+
+- Audit fitted skin, garments and the head on ten synthetic builds through rest, bending, reaching and walking. Record edge ratios and orientation warnings by region.
+
+### Studio 6W.24
+
+- Allow extensions to limit spring travel by the size of the painted area and its distance from the pivot.
+
+- Level feet and follow fitted ankle height in weight-bearing stances. Fit arm swing to the shoulders and taper added width at the inner elbow.
+
+### Studio 6W.23
+
+- Recover depth for folded arms in frontal poses. Use fitted wrists and fingers to keep hands apart. Support a crease through forward flexion using optional bind-space bands and a retained inward footprint.
+
+### Studio 6W.22
+
+- Use fitted skin depth to detect folding behind knees. Let a support zone retain a bounded share of its local influence through the start of a spread.
+
+### Studio 6W.21
+
+- Stabilize the lower pelvic landmark on fuller and shorter rigs. Increase back-of-knee compression inside the existing displacement limit.
+
+### Studio 6W.20
+
+- Fit hip and knee compression to proportions during bends. Stabilize the rear surface landmark across heights and support one optional retry for a crowded attachment border.
+
+### Studio 6W.19
+
+- Added optional front and angled hip support for flexed legs, including bounded blending of thigh spring weights. Static Lab shadows now follow pitched toes and fitted shoes.
+
+### Studio 6W.18
+
+- Fitted paired supports to arm reach, shoulder position and footwear. Added measurements to the Lab guides. Preserved hand targets through the push-up weight shift.
+
+### Studio 6W.17
+
+- Added Supported lean, joint fitting for the low push-up, a shared hand rest and a release preview that preserves the placement.
+
+### Studio 6W.16
+
+- Added Lab pose previews, surface tracking and soft ground shadows. Fixed double skinning in outlines and added depth shading for recessed surfaces.
+
+- Extended [hip support](docs/MODDING-BODY-ANATOMY.md) to use spare skinning slots and a separate inward rotation range. Surface regions can blend sculpt displacement toward a shared direction near creases.
+
+- Added optional [hip support for body ports](docs/MODDING-BODY-ANATOMY.md). Nearby skin can follow the pelvis as each thigh bends or turns inward. The rig restores the original weights on release and preserves spring influences.
+
+- Fixed inconsistent face ordering on curved [body ports](docs/MODDING-BODY-ANATOMY.md). A shared winding convention now covers wall rings, the closed end and the join to the surrounding skin.
+
+- Added optional `skirtRadiusMm` to [body ports](docs/MODDING-BODY-ANATOMY.md) for narrow openings that expand under contact. The moving skin reserve follows the active detail level.
+
+- Added sliding edge support and optional constrained repair for [skin appendages](docs/MODDING-BODY-ANATOMY.md).
+- Added optional `refreshSections()` to welded ports and independent surface bindings. Extensions can reshape a live cross-section while retaining contact and recovery state.
+
+- Added optional live action controls to [Animation Lab Pair](docs/STUDIO.md). Extensions can offer bounded numeric adjustments and one-shot controls that are available only while both participants authorize the selected action.
+
+- Added support guides, undoable height matching, optional reach fitting and live frame timing in [Animation Lab](docs/STUDIO.md). Improved paired playback with indexed skin searches and a shared dynamic normal update for rig extensions.
+
+- Added [Pair sequences and attachment actions](docs/STUDIO.md) with 17 motion choices per actor, millimetre placement, timed playback, planted standing feet, wrist error and swept clearance warnings. Added a rehearsal mod and an opt-in two-profile preview for eligible editions.
+
+- Added optional [pose-aware spacing](docs/STUDIO.md) for paired playback. Paused scenes reuse unchanged frames. The Lab can render motion at native display resolution and restore supersampling on pause.
+
+- Added [Pair preview](docs/STUDIO.md) to Animation Lab. Stage two clothed adults with one clock, independent motion, placement undo, JSON exchange and live clearance highlights. Both actors must opt into physical response. Leaving restores the solo view.
+
+- Added posed body clearance measurements, a trunk collider and optional per-vertex weld tracking for attachments. Released solid contacts now fade with recovery. See [Studio](docs/STUDIO.md).
+
+- Added an optional normal correction hook for skinned attachments with split texture coordinates. Corrections survive weld refreshes and contact clamps. See the [Studio guide](docs/STUDIO.md).
+
+- Fixed an out-of-range triangle index on both gum arches. The rig test now checks gum indices, normals and closed edges.
+
+- Added rig-local shape templates and interactive motion and angle controls for scene objects. In-place edits preserve mesh and solver state. Curved objects now roll around their section centers consistently.
+- Added optional port observation and current-frame limits for animated profiles. Existing profiles and version 1 scenes remain supported.
+
+- Added sustained fabric grabs with either hand on anchored pieces, accessible pull, lift and slide controls, spring release and immediate cancellation. Grabs share the existing garment motion adapter and stay out of wardrobe history.
+- Added a transient coating input for surface extensions. The solver and material callback share a bounded value without changing saved properties.
+
+- Garment previews use a supersampled canvas to improve software Firefox playback. Add `?studioFPS` to see active animation speed and buffer size. Look Studio shares the editor sampling policy. Shoulder bag handling now shares the turn between wrist and forearm and allows more fingertip clearance.
+
+- Shoulder bags now turn across the carrying palm. All four fingers and the opposing thumb fit the animated strap during removal, carry, return and placement. The shared rig uses the character’s finger lengths and the final band geometry. Added contact, hand ownership and release tests.
+
+- Shoulder bag removal and return now aim the palm at the strap and adjust the elbow to arm proportions and available loop space. Try the compact teal tote example. Tests cover cancellation, wrist flexion, both hands and different arm lengths.
+
+- Shoulder bags now guide the free carrying arm around the case. The strap responds to the lift, takes up excess length and stays within 8% of its authored loop length. Added tests for the buckles, case, hand target priority and short custom straps.
+
+- Shoulder bags now swing around the forearm and bend their straps against the animated garment surface. The same fit works for equipped gear, removal, return and registered bag profiles. Added independent mesh crossing tests and an opt-in strap timing counter.
+
+- Carry the Canvas Tote Bag or Waxed Messenger Bag with one hand, set it down and put it back on. The bag's capacity follows inventory and the other hand can retain its own pose. Style 0.1.4 assigns stable serials to existing shoulder bags. The Orchard example demonstrates the new profile family.
+
+- Lift a Warm Knit Beanie off the head, hold it, carry it between rooms, set it down or put it back on. The existing equipment slot and numbered copy survive the whole trip. The Harbour example demonstrates removable headwear profiles and the shared handling clock.
+
+- Carry previews try alternate open doorways and adjust corner alignments in crowded home layouts. Players can inspect an unavailable destination to learn why it is blocked. Connected rooms share a draw call and skip off-camera parts.
+
+- Carry a placed garment through connected rooms at home. Review its route and set it down before confirming, or choose an instant move. The room and exact copy change together. Room packs can restrict garment deliveries through individual passages.
+
+- Room garment previews now plant alternating feet during walks and turns. A small route map tracks the character, and wrist and fabric clearance checks stop blocked moves before confirmation.
+
+- Carry one garment between surfaces in a continuous room preview, or move it instantly. Confirm once or cancel without changing the original copy. Placed desks and drawers can hold garments. Packing or moving the furniture leaves its load in the original room.
+
+- Added a clickable 3D room view for garment spots. The character walks to a selected floor or furniture location before handling a copy. The plan, instant actions and Profile close-up remain available.
+
+- Added a keyboard-accessible room plan for placing and retrieving garments. It shares Profile actions, tracks floor piles by serial and respects custom spots. Clothing previews now take bounded simulation steps between paints on slow displays.
+
+- Added animated floor and furniture placement, retrieval and dressing for numbered outerwear. Style 0.1.3 preserves existing floor copies and supports named surfaces in room packs. Gifts and placement share the same clothed viewer.
+
+- Added an optional animated garment gift with a pause at hand contact. Outerwear profiles can customize sleeve length and initial grip. Studio keeps compatible undo and redo entries when clothing providers change.
+
+- Added registered outerwear motion profiles, a flared parka and a cropped jacket example. Look Studio can remember, recall and clear individual outerwear looks. Style 0.1.2 preserves garment serials and supports replay without the visual provider.
+
+- Added a reversible open coat, numbered garments, per-room home placement, pickup and confirmed gifts of unworn copies. Style 0.1.1 migrates carried and stored clothing. Saved outfits skip unavailable garments.
+
+- Added reversible jacket removal, a two-handed hold, temporary Studio floor placement and rewear. The shared controls support keyboard cancellation and reduced motion. Look Studio can optionally equip or store a single owned Vintage Denim Jacket through the existing style action.
+
+- Added secondary skirt, dress and cape motion with fitted collision proxies, pinned seams, temporary breezes and a reduced-motion fallback. Includes provider registration, Studio profiling, a paired outfit preset and a headless benchmark.
+
+- Added direct and animated jacket opening and separate sleeve rolls to the shared procedural 3D Studio. Includes keyboard and reduced-motion controls, reversible gestures, scene hand checks, saved visual settings and version 3 timeline examples.
+
+- Added Clothing → Layers with versioned slots, fit alternatives, coordinated dress panels, conflict-aware import and grouped undo. The original cape and new trail pack examples demonstrate cross-provider swaps and dependent gear.
+
+- Added Studio clothing interactions in the procedural 3D preview. Pull fabric, preview a short hand tug, or remove and restore individual outer layers through Studio history, saves and version 3 timelines. Includes a wearable travel cape extension and the next clothing milestones.
+
+- [Studio timelines](docs/STUDIO.md#phase-5-appearance-and-animation-timelines) now support timed appearance keys, outfits, opted-in extensions, undoable editing and reversible playback in all three editors. Animation Lab can scrub pose steps and share a combined file. Version 3 files omit private tracks by default. Version 1 and 2 imports and a version 2 compatibility export remain available.
+
+- [Studio](docs/STUDIO.md#phase-4-incremental-rendering) now refits garment ease and fabric tension in place for compatible procedural rigs. Surface picks reuse posed vertices within a press. Detailed profiling, shared hair fitting, local fold checks and batched spring cleanup reduce repeated work.
+
+- Added [Sculpt mode](docs/STUDIO.md#phase-3-direct-editing) in all three character editors. Pick a posed surface, drag a proportion, cancel or undo the edit, or use keyboard steps. The companion example demonstrates selectable ears and tail.
+
+- Unified the Studio workspace in Character Wizard, Look Studio and Animation Lab. Added responsive region navigation, keyboard search, per-tab scroll memory, preview sizing, grouped guided choices and a saved-look strip. See the [workspace guide](docs/STUDIO.md#phase-2-workspace).
+
+- Added [Studio editing sessions](docs/STUDIO.md) to the Wizard, Look Studio and Animation Lab. The shared inspector supports 40 proportion axes, search, numeric entry, grouped undo, resets and selective appearance presets.
+- Added extension field metadata, companion presets, optional editing and renderer profiling and reuse of surface-processing buffers.
+
+- Extended the shared progression editor to 40 values, including arm and leg segments, hands, feet, shoulder slope, asymmetry, upper back, pelvic depth and fitted garment adjustments. Existing torso, limb and head proportions now affect the 3D bind pose.
+- Added scene-controlled contacts with profile instances, grip, hold and release, pose-dependent paths for surface ports, optional multi-character collision groups and an Animation Lab scene editor. The companion mod now includes articulated tails.
+- Added a seeded body sweep with downloadable looks and a manual posed-skin crossing scan. Reused bounded surface-fit buffers and compiled bone influence matches across smoothing passes.
+
+- Edit 23 proportions in a shared appearance timeline, choose curves and fixed controls, reorder looks and play in either direction. Version 2 files include playback settings. Version 1 remains readable. Optional notes stay out of exports and game saves.
+- Added rib width, rib depth, abdominal definition and local softness, with fitted clothing previews. Small chest contours retain movement at minimum size. Pectoral relief blends toward the clavicles.
+- Side-view poses now use depth for reaching. Dense surface fitting uses a cubic grid with a direct fallback. Crease smoothing visits incident faces, and local preview fields are refined on demand.
+
+- Added independent chest contour, pectoral definition and frame blend controls in the wizard, Look Studio and Animation Lab. Fitted tops follow live chest edits. The Balanced profile now uses the intermediate shape.
+- Added an optional transition timeline with named looks, a reversible blend slider and local JSON import and export. Body extensions can provide shape presets and preserve previously inferred defaults when editing.
+- Corrected seam folds after contact offsets, reduced allocations on dense surface fits and isolated height checks from the chart display radius.
+
+- The studio coalesces slider drafts per frame and adapts the render resolution during slow drags. Releasing the slider applies the last value at full quality.
+- Skin detail now fades when too small to resolve. Surface mods can opt into local normal blending and joint weight smoothing. The shared rig distributes arm motion more evenly near the torso.
+
+### Fixed
+
+- The character creator now starts each frame from the selected pose. Breathing and manual offsets no longer build up and twist the shoulders and torso.
+- Fitted tops meet shorts and trousers along a shared waistband, keeping the shirt from showing through the trousers.
+- Animation Lab asks for confirmation before enabling an age-restricted edition. Enabling it keeps the current outfit.
+
 ### Added
 
+- Pause motion in the creator. Pin a view in either editor, drag the comparison divider and match the camera after an edit. Pins stay in memory.
+- Search large add-on panels by label or section. Animation Lab keeps its tabs visible and compares current mesh readings with a saved check. Save a check with notes and reopen its JSON from Debug.
+- Run `npm run check:studio` for pose, rig and desktop and mobile browser regressions.
+
+- Animation Lab now keeps held sliders in preview across slow frames and settles on release or cancellation.
+- Optional shared body shape sliders for mods, a standalone Companion forms example and a preview builder. Existing saves retain their calculated shape until a slider is set.
+- Rig checks for skin folds and unknown ages, improved deformation at the shoulder and surface seams, and a per-pixel color layer. Standalone HTML now includes the project and third-party notices.
 - Smooth breast outline and fold (T-2550): surface regions take opt-in `refineBendDeg` (split triangles whose corner normals spread), and `fairBendDeg`, `fairIterations`, `fairRings`, `fairMaxEdgeMm` and `fairWeight` (round creases the rest skin models as a sharp line, moving vertices along their normals only, the region rim fixed). Exported `fairRegionCreases`.
 
 - Live sliders (T-2554):

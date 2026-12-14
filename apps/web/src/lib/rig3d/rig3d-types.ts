@@ -9,7 +9,7 @@ import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec
 import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DPortMetrics } from './contact-solver';
 import type { Rig3DFingerEffectorSpec, Rig3DFingerEffectorStatus, Rig3DHandSource } from './finger-effectors';
-import type { Rig3DObjectProfile } from './object-profiles';
+import type { Rig3DObjectProfile, Rig3DObjectShapeSpec } from './object-profiles';
 import type { Rig3DSceneCollider, Rig3DSoftBodyStatus, Rig3DSoftTissueSettings, Rig3DSoftTissueSettingsPatch } from './soft-tissue';
 import type { Rig3DSkinContact, Rig3DSkinContactStatus } from './skin-contacts';
 import type { Rig3DInspectionPort, Rig3DPortCameraPreset } from './inspection';
@@ -57,6 +57,9 @@ export interface Rig3DDetailState {
 
 /** Per-rig build options (T-2554). Every field is optional; a plain build follows the Anatomy Detail setting. */
 export interface Rig3DBuildOptions {
+  /** Optional lifetime for one view's last fitted hair shape. Each rig still
+   * owns fresh materials, transforms and geometry. Drop the key with the view. */
+  fitScope?: object;
   /**
    * Start the distance LOD where the previous rig of this view left it (its getDetailState()), so the first frame does
    * not swap the appendages to another tessellation and plan the skin again.
@@ -162,6 +165,19 @@ export interface BodyPartRotationOffsets {
 }
 
 export interface FullAnimationInput {
+  /** Hold the fitted standing stance through small root shifts. */
+  /** Keep the floor relative to the actor's authored vertical placement. */
+  localFloor?: boolean;
+  /** Raised pose relative to the shared floor, in metres. Zero disables the support. */
+  supportLift?: number;
+  /** Difference between the two actors' fitted sole planes, in metres. */
+  supportSoleDelta?: number;
+  /** Plant the standing partner during a supported preview. */
+  supportStanding?: boolean;
+  /** Transient world-space step offsets for the two feet, relative to the moving root. */
+  retreatFeet?: readonly [THREE.Vector3Like, THREE.Vector3Like] | null;
+  plantFeet?: boolean;
+  fitHandReach?: boolean;
   bodyLoop?: BodyAnimationId;
   leftHandPose?: HandPoseId;
   rightHandPose?: HandPoseId;
@@ -242,6 +258,15 @@ export type HumanoidJointKey =
 export type JointWorldMap = Partial<Record<HumanoidJointKey, THREE.Vector3>>;
 
 export interface Rig3DInstance {
+  fabricPaused?: () => boolean;
+  fabric?: import('./fabric-motion').FabricMotion;
+  garments?: import('./garment-motion').GarmentMotion;
+  adjustments?: import('./garment-adjustments').GarmentAdjustments;
+  dressing?: import('./jacket-dressing').JacketDressing;
+  syncJacket?: (stowed: boolean, values: import('@lifesim/bundled').HandleValues) => boolean;
+  beginDressing?: (fromFloor: boolean, finish: import('./jacket-dressing').DressingFinish) => void;
+  beginGarmentAction?: (key: import('@lifesim/bundled').HandleKey, to: number, finish: (success: boolean, message: string) => void) => void;
+  readonly adultContactsAllowed?: boolean;
   kind: 'procedural' | 'vrm';
   root: THREE.Group;
   applyPose: (pose: SkeletonPose) => void;
@@ -254,6 +279,10 @@ export interface Rig3DInstance {
   setLookAtTarget?: (worldPos: THREE.Vector3 | null) => void;
   setHandIkTarget?: (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => void;
   attachPropToSocket?: (socket: InteractionSocketId, object: THREE.Object3D) => () => void;
+  getSolePlane?: () => number;
+  /** Lowest visible foot and shoe vertex in world space, for static stage shadows. */
+  getPosedSoleY?: () => number | undefined;
+  getBraceFit?: () => Readonly<{ top: number; step: number }> | undefined;
   getInteractionSockets?: () => Record<InteractionSocketId, SocketTransform>;
   getOralDebugMetrics?: () => OralDebugMetrics | null;
   getAnatomyTelemetry?: () => AnatomyTelemetry | null;
@@ -284,6 +313,7 @@ export interface Rig3DInstance {
   setPortFingers?: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null) => boolean;
   getPortFingers?: () => Rig3DFingerEffectorStatus[];
   /** Object profiles this character may use (adult-only ones only for adults with an enabled 18+ edition). */
+  getSceneShapes?: () => Rig3DObjectShapeSpec[];
   getObjectProfiles?: () => Rig3DObjectProfile[];
   /** Soft-tissue spring bones on this rig (T-2520). */
   getSoftBodies?: () => Rig3DSoftBodyStatus[];
@@ -334,6 +364,10 @@ export interface Rig3DInstance {
    * with the palette once the slider is let go. False means rebuild now.
    */
   previewPalette?: (next: RigPalette) => boolean;
+  /** Live pigment on the shared skin. Omitted entries reset to natural. */
+  setNailFinishes?: (next: Pick<RigPalette, 'fingernails' | 'toenails'>) => void;
+  /** Exact fit-only edit. False requests a rebuild for unsupported hooks or an active body preview. */
+  refitGarments?: (easePct: number, drapePct: number) => boolean;
   getDetailState?: () => Rig3DDetailState;
   /**
    * Mesh quality of the torso skin as it is drawn at rest (T-2546): folded triangles, slivers, short edges, creases.

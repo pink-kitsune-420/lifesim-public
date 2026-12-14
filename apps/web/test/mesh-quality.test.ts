@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { bulgeVerdict, inspectSurfaceBulge, inspectMeshQuality } from '../src/lib/rig3d';
+import { inspectCrossings, bulgeVerdict, inspectSurfaceBulge, inspectMeshQuality } from '../src/lib/rig3d';
 
 /** A flat 6×6 grid in the xy plane, normals +z. */
 const grid = () => {
@@ -81,6 +81,14 @@ describe('inspectSurfaceBulge (T-2547)', () => {
     expect(r.diskSagMm).toBeGreaterThan(0.7 * r.ringSagMm);
   });
 
+  it('extending the displayed profile cannot change the surface fit', () => {
+    const mesh = sheet((u, v) => (u > 20 ? 8 : dome(u, v)));
+    const base = inspectSurfaceBulge(mesh, null, top, up, opts)!;
+    const extended = inspectSurfaceBulge(mesh, null, top, up, { ...opts, profileStepMm: 2, profileToMm: 70 })!;
+    expect(extended.ringSamples).toBe(base.ringSamples);
+    expect(extended.riseMm).toBe(base.riseMm);
+  });
+
   it('reads a cap shaved flat (a plane fit across a summit) as low and flat', () => {
     const cap = dome(15, 0);
     const r = inspectSurfaceBulge(
@@ -125,4 +133,53 @@ describe('inspectSurfaceBulge (T-2547)', () => {
     expect(Math.abs(r.riseMm)).toBeLessThan(0.25);
     expect(inspectSurfaceBulge([0, 0, 0], null, top, up, opts)).toBeNull();
   });
+
+  it('reports nothing on a mesh too coarse for its minimum samples (T-2552)', () => {
+    // The dome sampled every 7.5 mm: about a dozen vertices in the 15 mm disc, enough for the defaults only.
+    const coarse: number[] = [];
+    for (let u = -52.5; u <= 52.5; u += 7.5) for (let v = -52.5; v <= 52.5; v += 7.5) coarse.push(u / 1000, v / 1000, dome(u, v) / 1000);
+    const loose = inspectSurfaceBulge(coarse, null, top, up, opts)!;
+    expect(loose.diskSamples).toBeLessThan(24);
+    expect(inspectSurfaceBulge(coarse, null, top, up, { ...opts, minDiskSamples: 24 })).toBeNull();
+    expect(inspectSurfaceBulge(coarse, null, top, up, { ...opts, minRingSamples: 200 })).toBeNull();
+    // The fine sheet has far more than either minimum and still reports.
+    const fine = inspectSurfaceBulge(sheet(dome), null, top, up, { ...opts, minDiskSamples: 24, minRingSamples: 48 })!;
+    expect(fine.diskSamples).toBeGreaterThanOrEqual(24);
+    expect(Math.abs(fine.riseMm)).toBeLessThan(0.25);
+  });
+});
+
+it('counts strict crossings while ignoring coplanar and adjacent faces', () => {
+  const g = grid();
+  expect(inspectCrossings(new THREE.Mesh(g)).count).toBe(0);
+  const crossing = new THREE.BufferGeometry();
+  crossing.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 0, 1, 0, 0, 0, -1, 0, 0, 1, 2, 0, 0], 3));
+  expect(inspectCrossings(new THREE.Mesh(crossing))).toMatchObject({ count: 1, pairs: [[0, 1]] });
+});
+
+it.each([true, false])('counts a wide crossing once and keeps tied examples in order (indexed %s)', (indexed) => {
+  // A single wide sheet covers multiple columns. Place each cutter at
+  // the same height, ordered right to left, opposite the spatial scan.
+  const points = [-40, -1, 0, 40, -1, 0, 0, 1, 0];
+  const cut = (x: number, end: number) => points.push(x, -0.5, -1, x, -0.5, 1, end, -0.5, 0);
+  cut(-22, 22);
+  for (let k = 0; k < 1199; k++) {
+    const x = 29 - k * 0.048;
+    cut(x, x + 0.04);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  if (indexed) geometry.setIndex(Array.from({ length: points.length / 3 }, (_, i) => i));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  try {
+    for (const cap of [0, 1, 8, Infinity]) {
+      expect(inspectCrossings(mesh, cap)).toEqual({
+        count: 1200,
+        pairs: Array.from({ length: Math.min(cap, 1200) }, (_, i) => [0, i + 1]),
+      });
+    }
+  } finally {
+    mesh.material.dispose();
+    geometry.dispose();
+  }
 });

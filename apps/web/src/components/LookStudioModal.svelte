@@ -1,7 +1,9 @@
 <script lang="ts">
+  import PieceLooks from './PieceLooks.svelte';
+  import { type PieceLookPlan, applyPieceLook } from '@lifesim/bundled';
+  import StudioWorkspace from './StudioWorkspace.svelte';
   import { onDestroy, untrack } from 'svelte';
   import {
-    BODY_PRESET_VALUES,
     BUILTIN_POSES,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
@@ -14,6 +16,11 @@
     resolveModularHair,
     setIdentityAnatomy,
     setPlayerVisualLook,
+    garmentPieces,
+    outerwearPath,
+    planStudioGarment,
+    applyStudioGarment,
+    type StudioGarmentPlan,
     visualSpecFromCharacter,
     type BodyFrameTrait,
     type CharacterVisualSpec,
@@ -25,6 +32,14 @@
   import { session } from '../lib/session.svelte';
   import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
+  import { createStudio } from '../lib/studio/session.svelte';
+  import { timed } from '../lib/studio/profile';
+  import { onOuterwearChange, onAnatomyChange } from '@lifesim/bundled';
+  import StudioControl from './StudioControl.svelte';
+
+  import BodyShapeControls from './BodyShapeControls.svelte';
+
+  import NailFinishControls from './NailFinishControls.svelte';
   import HeadFaceControls from './HeadFaceControls.svelte';
   import type { OralAnimationInput } from '../lib/rig3d';
   import StudioStage3D from './StudioStage3D.svelte';
@@ -42,6 +57,7 @@
       spec,
       bodyFrame: idProf.bodyFrame,
       chestTrait: idProf.chestTrait,
+      pronouns: idProf.pronounDisplay,
       facialHair: idProf.facialHair,
       age: g.player.age,
       customAnatomy: idProf.customAnatomy,
@@ -64,6 +80,10 @@
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
+  const topChoices = $derived.by(() => {
+    void addonTick;
+    return CHARACTER_BODY_OPTIONS.topStyle;
+  });
   const offEdition = onEditionChange(() => addonTick++);
   onDestroy(() => offEdition());
   const activeAddon = $derived.by(() => {
@@ -76,52 +96,33 @@
   });
   const extraModes = $derived(activeAddon?.extraWearModes ?? []);
 
-  const liveRigPalette = $derived.by(() => {
+  let comparing = $state(false);
+  function paletteFor(original: boolean) {
     const extra = extraModes.find((m) => m.id === previewWear);
-    return rigPaletteFromVisualSpec(visualLook, {
-      bodyFrame,
-      chestTrait,
-      facialHair,
-      age: snapshot.age,
-      customAnatomy,
-      context: previewWear === 'athletic' ? 'workout' : 'casual',
-      dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
-      displayName: snapshot.name,
-    });
-  });
-
-  function setPreset(presetId: string) {
-    const p = BODY_PRESET_VALUES[presetId];
-    if (!p) return;
-    visualLook = { ...visualLook, bodyPreset: presetId, ...p };
-    bodyFrame =
-      presetId === 'curvy' || presetId === 'petite' ? 'feminine' : presetId === 'broad' || presetId === 'athletic' ? 'masculine' : 'androgynous';
+    return timed('palette', () =>
+      rigPaletteFromVisualSpec(original ? snapshot.spec : visualLook, {
+        bodyFrame: original ? snapshot.bodyFrame : bodyFrame,
+        chestTrait: original ? snapshot.chestTrait : chestTrait,
+        facialHair: original ? snapshot.facialHair : facialHair,
+        age: snapshot.age,
+        pronouns: snapshot.pronouns,
+        customAnatomy: original ? snapshot.customAnatomy : customAnatomy,
+        context: previewWear === 'athletic' ? 'workout' : 'casual',
+        dressState: extra ? extra.dressState : previewWear === 'basewear' ? 'basewear' : 'clothed',
+        displayName: snapshot.name,
+      }),
+    );
   }
-
-  function setChest(style: string) {
-    const clean = style === 'developed' || style === 'subtle' || style === 'bound' || style === 'post-top' ? style : 'flat';
-    visualLook = { ...visualLook, chestStyle: clean };
-    chestTrait =
-      clean === 'developed'
-        ? 'developed'
-        : clean === 'subtle'
-          ? 'subtle'
-          : clean === 'bound'
-            ? 'bound-compressed'
-            : clean === 'post-top'
-              ? 'post-top-surgery'
-              : 'flat';
-  }
+  const liveRigPalette = $derived(paletteFor(false));
+  const originalRigPalette = $derived(paletteFor(true));
 
   function randomizeLook() {
     const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]!;
     const preset = pick(CHARACTER_BODY_OPTIONS.bodyPreset);
     const chest = pick(CHARACTER_BODY_OPTIONS.chestStyle);
-    setPreset(preset.id);
-    setChest(chest.id);
+
     const hairStyle = pick(CHARACTER_VISUAL_OPTIONS.hairStyle).id;
-    visualLook = {
-      ...visualLook,
+    studio.bodyPreset(preset.id, chest.id, {
       skin: pick(CHARACTER_VISUAL_OPTIONS.skin).id,
       hairStyle,
       ...resolveModularHair({ hairStyle }),
@@ -132,7 +133,7 @@
       bottomColor: pick(CHARACTER_BODY_OPTIONS.bottomColor).id,
       shoeStyle: pick(CHARACTER_BODY_OPTIONS.shoeStyle).id,
       shoeColor: pick(CHARACTER_BODY_OPTIONS.shoeColor).id,
-    };
+    });
   }
 
   function resetLook() {
@@ -144,19 +145,85 @@
     appearanceNote = snapshot.note;
   }
 
+  let pending = $state.raw<PieceLookPlan>();
+  let linked = $state.raw<StudioGarmentPlan>();
+  let linkError = $state('');
+  const proposal = $derived.by(() => {
+    void session.version;
+    void addonTick;
+    const path = outerwearPath(visualLook.topStyle);
+    if (session.game && path && !studio.track.preview)
+      return planStudioGarment(session.game, path.item, visualLook.topLayer !== 'removed', studio.view.floorStyle === path.style);
+  });
+  $effect(() => {
+    if (linked && linked !== proposal) linked = undefined;
+  });
   function save() {
+    linkError = '';
+    let saved = false;
+    studio.track.finish();
     session.mutate((g) => {
+      if (pending) {
+        if (linked) {
+          linkError = 'Choose one wardrobe operation.';
+          return;
+        }
+        linkError = applyPieceLook(g, pending) ?? '';
+        if (linkError) {
+          pending = undefined;
+          return;
+        }
+      }
+      if (linked) {
+        if (linked !== proposal) {
+          linkError = 'Review the wardrobe change again.';
+          return;
+        }
+        linkError = applyStudioGarment(g, linked) ?? '';
+        if (linkError) {
+          linked = undefined;
+          return;
+        }
+      }
       const cleanNote = appearanceNote.trim().slice(0, 180);
       setPlayerVisualLook(g, { ...visualLook }, { appearanceNote: cleanNote });
       setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
+      saved = true;
     });
-    onClose();
+    if (saved) onClose();
   }
+
+  const studio = createStudio(
+    () => ({ look: visualLook, fields: customAnatomy, traits: { bodyFrame, chestTrait, facialHair } }),
+    () => liveRigPalette,
+    () => anatomyExts,
+    (next, ids) => {
+      if (ids.some((k) => k.startsWith('lifesim.look.'))) visualLook = next.look as typeof visualLook;
+      if (ids.some((k) => k.includes(':'))) customAnatomy = next.fields;
+      if (ids.includes('lifesim.trait.bodyFrame')) bodyFrame = next.traits.bodyFrame as typeof bodyFrame;
+      if (ids.includes('lifesim.trait.chestTrait')) chestTrait = next.traits.chestTrait as typeof chestTrait;
+      if (ids.includes('lifesim.trait.facialHair')) facialHair = next.traits.facialHair as typeof facialHair;
+    },
+  );
+  untrack(() => {
+    const path = outerwearPath(snapshot.spec.topStyle),
+      g = session.game;
+    if (
+      g &&
+      path &&
+      snapshot.spec.topLayer === 'removed' &&
+      g.player.homeId === g.player.location &&
+      garmentPieces(g).filter((p) => p.item === path.item && p.here && !p.support).length === 1
+    )
+      studio.view.floorStyle = path.style;
+  });
+  onDestroy(onOuterwearChange(() => addonTick++));
+  onDestroy(onAnatomyChange(() => addonTick++));
 </script>
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape') onClose();
+    if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) onClose();
   }}
 />
 
@@ -170,61 +237,69 @@
       <button type="button" class="close-btn" onclick={onClose}>Close</button>
     </header>
 
-    <div class="look-shell">
-      <aside class="look-stage" class:stage-expanded={stageExpanded}>
-        <div class="look-mobile-bar">
-          <span class="look-mobile-title">{snapshot.name} · 3D Preview</span>
-          <button type="button" class="seg-btn look-expand-btn" aria-expanded={stageExpanded} onclick={() => (stageExpanded = !stageExpanded)}>
-            {stageExpanded ? 'Compact ▴' : 'Expand ▾'}
-          </button>
-        </div>
-        <StudioStage3D
-          palette={liveRigPalette}
-          pose={BUILTIN_POSES[previewPose]}
-          cameraMode={previewView === 'face'
-            ? 'face'
-            : previewView === 'portrait'
-              ? 'bust'
-              : previewView === 'upper'
-                ? 'upper'
-                : previewView === 'lower'
-                  ? 'lower'
-                  : 'full'}
-          playerLabel={snapshot.name}
-          visualSpec={visualLook}
-          {oralState}
-          {makeupConfig}
-        />
-        <div class="seg-row" role="group" aria-label="Studio camera">
-          <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
-          <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
-          <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => (previewView = 'lower')}>Lower</button>
-          <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
-          <button type="button" class="seg-btn" class:on={previewView === 'face'} onclick={() => (previewView = 'face')}>Face</button>
-        </div>
-        <div class="seg-row" role="group" aria-label="Studio pose">
-          <button type="button" class="seg-btn" class:on={previewPose === 'squat-stand'} onclick={() => (previewPose = 'squat-stand')}>Stand</button>
-          <button type="button" class="seg-btn" class:on={previewPose === 'flow-inhale'} onclick={() => (previewPose = 'flow-inhale')}>Open</button>
-          <button type="button" class="seg-btn" class:on={previewPose === 'combat-guard'} onclick={() => (previewPose = 'combat-guard')}>
-            Active
-          </button>
-        </div>
-        <div class="seg-row" role="group" aria-label="Studio wear">
-          <button type="button" class="seg-btn" class:on={previewWear === 'casual'} onclick={() => (previewWear = 'casual')}>Outfit</button>
-          <button type="button" class="seg-btn" class:on={previewWear === 'athletic'} onclick={() => (previewWear = 'athletic')}>Athletic</button>
-          <button type="button" class="seg-btn" class:on={previewWear === 'basewear'} onclick={() => (previewWear = 'basewear')}>Basewear</button>
-          {#each extraModes as wm (wm.id)}
-            <button type="button" class="seg-btn" class:on={previewWear === wm.id} onclick={() => (previewWear = wm.id)}>{wm.label}</button>
-          {/each}
-        </div>
-        <div class="seg-row">
-          <button type="button" class="seg-btn" onclick={randomizeLook}>Randomize</button>
-          <button type="button" class="seg-btn" onclick={resetLook}>Reset</button>
-        </div>
-      </aside>
-
-      <div class="look-controls">
-        <section class="block">
+    <StudioWorkspace page="look" editing openEditor={() => {}}>
+      {#snippet viewport()}
+        <aside class="look-stage" class:stage-expanded={stageExpanded}>
+          <div class="look-mobile-bar">
+            <span class="look-mobile-title">{snapshot.name} · 3D Preview</span>
+            <button type="button" class="seg-btn look-expand-btn" aria-expanded={stageExpanded} onclick={() => (stageExpanded = !stageExpanded)}>
+              {stageExpanded ? 'Compact ▴' : 'Expand ▾'}
+            </button>
+          </div>
+          <div class="seg-row look-actions">
+            <button type="button" class="seg-btn" class:on={comparing} aria-pressed={comparing} onclick={() => (comparing = !comparing)}>
+              {comparing ? 'Show edits' : 'Compare original'}
+            </button>
+            <button type="button" class="seg-btn" onclick={randomizeLook}>Randomize</button>
+            <button type="button" class="seg-btn" onclick={resetLook}>Reset</button>
+          </div>
+          <StudioStage3D
+            allowSculpt={!comparing}
+            palette={comparing ? originalRigPalette : liveRigPalette}
+            pose={BUILTIN_POSES[previewPose]}
+            cameraMode={previewView === 'face'
+              ? 'face'
+              : previewView === 'portrait'
+                ? 'bust'
+                : previewView === 'upper'
+                  ? 'upper'
+                  : previewView === 'lower'
+                    ? 'lower'
+                    : 'full'}
+            playerLabel={snapshot.name}
+            visualSpec={comparing ? snapshot.spec : visualLook}
+            {oralState}
+            makeupConfig={comparing ? undefined : makeupConfig}
+          />
+          <div class="seg-row" role="group" aria-label="Studio camera">
+            <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
+            <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
+            <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => (previewView = 'lower')}>Lower</button>
+            <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
+            <button type="button" class="seg-btn" class:on={previewView === 'face'} onclick={() => (previewView = 'face')}>Face</button>
+          </div>
+          <div class="seg-row" role="group" aria-label="Studio pose">
+            <button type="button" class="seg-btn" class:on={previewPose === 'squat-stand'} onclick={() => (previewPose = 'squat-stand')}>
+              Stand
+            </button>
+            <button type="button" class="seg-btn" class:on={previewPose === 'flow-inhale'} onclick={() => (previewPose = 'flow-inhale')}>Open</button>
+            <button type="button" class="seg-btn" class:on={previewPose === 'combat-guard'} onclick={() => (previewPose = 'combat-guard')}>
+              Active
+            </button>
+          </div>
+          <div class="seg-row" role="group" aria-label="Studio wear">
+            <button type="button" class="seg-btn" class:on={previewWear === 'casual'} onclick={() => (previewWear = 'casual')}>Outfit</button>
+            <button type="button" class="seg-btn" class:on={previewWear === 'athletic'} onclick={() => (previewWear = 'athletic')}>Athletic</button>
+            <button type="button" class="seg-btn" class:on={previewWear === 'basewear'} onclick={() => (previewWear = 'basewear')}>Basewear</button>
+            {#each extraModes as wm (wm.id)}
+              <button type="button" class="seg-btn" class:on={previewWear === wm.id} onclick={() => (previewWear = wm.id)}>{wm.label}</button>
+            {/each}
+          </div>
+        </aside>
+      {/snippet}
+      <div class="look-controls" data-studio-scroll>
+        <BodyShapeControls look={visualLook} palette={liveRigPalette} extensions={anatomyExts} values={customAnatomy} />
+        <section tabindex="-1" data-section="guided" class="block">
           <div class="block-head-row">
             <h3>Body &amp; Proportions</h3>
             <div class="unit-toggle" role="group" aria-label="Measurement units">
@@ -234,23 +309,14 @@
           </div>
           <div class="chips">
             {#each CHARACTER_BODY_OPTIONS.bodyPreset as p (p.id)}
-              <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => setPreset(p.id)}>
+              <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => studio.bodyPreset(p.id)}>
                 {p.label}
               </button>
             {/each}
           </div>
           <div class="slider-grid">
             {#each shownBodySliders as sl (sl.key)}
-              <label class="slider-field">
-                <span>{sl.label} <b>{formatSliderMeasure(visualLook, sl, measureUnit)}</b></span>
-                <input
-                  type="range"
-                  min={sl.min}
-                  max={sl.max}
-                  value={Number(visualLook[sl.key] ?? 100)}
-                  oninput={(e) => (visualLook = { ...visualLook, [sl.key]: String(e.currentTarget.value) })}
-                />
-              </label>
+              <StudioControl id={'lifesim.look.' + sl.key} label={sl.label} measurement={formatSliderMeasure(visualLook, sl, measureUnit)} />
             {/each}
           </div>
           <div>
@@ -265,7 +331,7 @@
           </div>
           <div class="chips">
             {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
-              <button type="button" class="chip" class:on={(visualLook.chestStyle ?? 'flat') === cs.id} onclick={() => setChest(cs.id)}>
+              <button type="button" class="chip" class:on={(visualLook.chestStyle ?? 'flat') === cs.id} onclick={() => studio.chestProfile(cs.id)}>
                 {cs.label}
               </button>
             {/each}
@@ -339,6 +405,12 @@
               </select>
             </label>
           </div>
+          <NailFinishControls
+            look={visualLook}
+            change={(field, value) => {
+              visualLook = { ...visualLook, [field]: value };
+            }}
+          />
         </section>
 
         <section class="block">
@@ -347,7 +419,7 @@
             <label>
               <span>Top style</span>
               <select value={visualLook.topStyle ?? 'tee'} onchange={(e) => (visualLook = { ...visualLook, topStyle: e.currentTarget.value })}>
-                {#each CHARACTER_BODY_OPTIONS.topStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                {#each topChoices as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
               </select>
             </label>
             <label>
@@ -396,13 +468,32 @@
         {#if anatomyExts.length > 0}
           <section class="block" aria-label="Installed body and roleplay extensions">
             <h3>Installed Body &amp; Roleplay Extensions</h3>
-            <AnatomyExtensionsPanel extensions={anatomyExts} values={customAnatomy} unit={measureUnit} onChange={(next) => (customAnatomy = next)} />
+            <AnatomyExtensionsPanel extensions={anatomyExts} values={customAnatomy} unit={measureUnit} />
           </section>
         {/if}
       </div>
-    </div>
+    </StudioWorkspace>
 
     <footer class="look-foot">
+      <PieceLooks bind:pending disabled={!!linked} />
+      {#if proposal && !pending}
+        <label class="inventory">
+          <input
+            type="checkbox"
+            checked={!!linked}
+            disabled={!!proposal.reason}
+            onchange={(e) => {
+              linked = e.currentTarget.checked ? proposal : undefined;
+              linkError = '';
+            }}
+          />
+          Also {proposal.destination} · {proposal.label}
+          {#if proposal.minutes}({proposal.minutes} min){/if}
+          {#if proposal.reason}
+            · {proposal.reason}{/if}
+        </label>
+      {/if}
+      {#if linkError}<span role="alert">{linkError}</span>{/if}
       <button type="button" class="close-btn" onclick={onClose}>Cancel</button>
       <button type="button" class="primary" onclick={save}>Save Look</button>
     </footer>
@@ -416,12 +507,13 @@
     background: var(--modal-backdrop, #0c1018d9);
     display: grid;
     place-items: center;
-    padding: 1rem;
+    padding: 0.45rem;
     z-index: 80;
   }
   .look-modal {
-    width: min(64rem, 96vw);
-    max-height: 92dvh;
+    width: min(100rem, 98vw);
+    height: 96dvh;
+    max-height: calc(100dvh - 1rem);
     background: var(--asphalt);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
@@ -446,13 +538,6 @@
     margin: 0.15rem 0 0;
     font-size: var(--t-xs);
     color: var(--muted);
-  }
-  .look-shell {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(16.5rem, 20rem) minmax(0, 1fr);
-    overflow: hidden;
   }
   .look-stage {
     padding: 0.85rem;
@@ -554,23 +639,6 @@
     font-size: var(--t-xs);
     color: var(--muted);
   }
-  .slider-field {
-    padding: 0.45rem 0.6rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--sunken);
-  }
-  .slider-field > span {
-    display: flex;
-    justify-content: space-between;
-  }
-  .slider-field b {
-    color: var(--sodium);
-  }
-  .slider-field input[type='range'] {
-    width: 100%;
-    accent-color: var(--sodium);
-  }
   label select,
   label input[type='text'] {
     width: 100%;
@@ -584,8 +652,14 @@
     font: inherit;
     font-size: var(--t-sm);
   }
+  .inventory {
+    margin-right: auto;
+    align-self: center;
+    font-size: var(--t-sm);
+  }
   .look-foot {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 0.5rem;
     padding: 0.8rem 1.2rem;
@@ -629,7 +703,7 @@
     border-color: var(--sodium);
     color: var(--sodium);
   }
-  @media (max-width: 780px) {
+  @media (max-width: 960px) {
     .look-backdrop {
       padding: 0;
     }
@@ -642,11 +716,6 @@
     }
     .look-head {
       padding: 0.65rem 0.9rem;
-    }
-    .look-shell {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      overflow: hidden;
     }
     .look-stage {
       border-right: none;
@@ -717,6 +786,89 @@
     .close-btn,
     .primary {
       min-height: 2.55rem;
+    }
+  }
+  .look-controls {
+    background: var(--raised);
+    border-radius: var(--r-md);
+    min-height: 0;
+    overflow: auto;
+    gap: 0.65rem;
+    padding: 0.25rem 0.75rem 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .look-stage {
+    height: 100%;
+  }
+  @media (min-width: 961px) {
+    .look-stage :global(.rig3d-viewport) {
+      height: clamp(16rem, 46dvh, 36rem);
+    }
+  }
+  @media (max-width: 960px) {
+    .look-head .sub {
+      display: none;
+    }
+    .look-head h2 {
+      font-size: 1rem;
+    }
+    .look-stage {
+      max-height: 36dvh;
+    }
+    .look-controls {
+      padding: 0.2rem 0.42rem 0.6rem;
+    }
+  }
+  .look-stage .seg-row {
+    flex-shrink: 0;
+  }
+  .look-stage :global(.rig3d-viewport) {
+    container-type: size;
+  }
+  @container (height < 280px) {
+    .look-stage :global(.rig3d-hud-hint) {
+      display: none;
+    }
+    .look-stage :global(.rig3d-pan) {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.14rem;
+      top: 58%;
+    }
+    .look-stage :global(.pan-row) {
+      display: contents;
+    }
+    .look-stage :global(.pan-btn) {
+      min-height: 1.85rem;
+      width: 1.85rem;
+    }
+  }
+  @media (max-height: 720px) {
+    .look-head {
+      padding: 0.35rem 0.64rem;
+    }
+    .look-head .sub {
+      display: none;
+    }
+    .look-foot {
+      padding: 0.32rem 0.64rem;
+    }
+  }
+  @media (max-width: 960px) {
+    .look-head {
+      padding: 0.35rem 0.6rem;
+    }
+    .look-stage.stage-expanded {
+      max-height: 52dvh;
+    }
+    .look-stage .look-actions {
+      order: 1;
+    }
+  }
+  @media (min-width: 680px) and (max-width: 960px) and (max-height: 600px) {
+    .look-stage,
+    .look-stage.stage-expanded {
+      max-height: none;
     }
   }
 </style>

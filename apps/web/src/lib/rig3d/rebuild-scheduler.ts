@@ -6,6 +6,8 @@
 export interface RebuildSchedulerHooks {
   /** Quiet time after the last change before the draft is raised to full quality (ms). */
   settleMs: number;
+  /** A slow frame can outlast the quiet interval during an active drag. */
+  dragging?: () => boolean;
   /** Nothing changed since the rig on screen was built or last took a live change. */
   unchanged: () => boolean;
   /** Take the change without a build (and enter draft mode); false when it needs a build. */
@@ -50,6 +52,12 @@ export function createRebuildScheduler(hooks: RebuildSchedulerHooks): RebuildSch
     if (hooks.settle() === true) frame = requestFrame(run);
   };
 
+  const quiet = () => {
+    if (disposed) return;
+    if (hooks.dragging?.()) settleTimer = setTimer(quiet, hooks.settleMs);
+    else settle();
+  };
+
   const run = () => {
     frame = 0;
     if (disposed) return;
@@ -83,7 +91,7 @@ export function createRebuildScheduler(hooks: RebuildSchedulerHooks): RebuildSch
       const idle = !frame && !running;
       if (idle && hooks.unchanged()) return;
       if (settleTimer !== null) clearTimer(settleTimer);
-      settleTimer = setTimer(settle, hooks.settleMs);
+      settleTimer = setTimer(quiet, hooks.settleMs);
       if (idle && hooks.applyLive()) return;
       if (running) {
         again = true;

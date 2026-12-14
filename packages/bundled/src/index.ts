@@ -220,6 +220,7 @@ export {
   registerAnatomyExtension,
   unregisterAnatomyExtension,
   anatomyExtensionsOf,
+  onAnatomyChange,
   summarizeCustomAnatomyContext,
   registerDialogueContextHook,
   unregisterDialogueContextHook,
@@ -234,6 +235,11 @@ export {
   attendTherapySession,
   gentleLowSpoonCare,
   applyStartingIdentityAndHealth,
+  createWardrobe,
+  validateWearable,
+  type WardrobePiece,
+  type FittedPiece,
+  type WearableSpec,
   type AnatomyModField,
   type AnatomyModExtension,
   type DialogueContextHook,
@@ -727,6 +733,8 @@ export * from './internet-helpers';
 export * from './world-forge';
 export * from './world-web';
 export * from './procedural-art';
+export * from './garment-actions';
+export * from './piece-look';
 export * from './dental-state';
 export * from './art-style';
 export * from './world-map-chunks';
@@ -768,3 +776,15 @@ export {
 export * from './visual-bible';
 
 export * from './ai-continuity';
+export {
+  garmentRooms,
+  garmentDoorRoutes,
+  garmentSurfaces,
+  type GarmentSurface,
+  garmentPieces,
+  garmentMoves,
+  type PieceMove,
+  planStudioGarment,
+  applyStudioGarment,
+  type StudioGarmentPlan,
+} from '@lifesim/mod-style';

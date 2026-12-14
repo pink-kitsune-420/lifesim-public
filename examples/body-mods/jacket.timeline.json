@@ -1,0 +1,55 @@
+{
+  "format": "lifesim.timeline",
+  "version": 3,
+  "playback": {
+    "seconds": 1.65,
+    "loop": false,
+    "tracks": {
+      "lifesim.look.jacketOpenPct": "smooth",
+      "lifesim.look.leftCuffPct": "smooth",
+      "lifesim.look.rightCuffPct": "smooth"
+    }
+  },
+  "points": [
+    {
+      "label": "Closed",
+      "fields": {
+        "lifesim.look.topStyle": "jacket",
+        "lifesim.look.topLayer": "worn",
+        "lifesim.look.jacketOpenPct": 0,
+        "lifesim.look.leftCuffPct": 0,
+        "lifesim.look.rightCuffPct": 0
+      }
+    },
+    {
+      "label": "Open",
+      "fields": {
+        "lifesim.look.topStyle": "jacket",
+        "lifesim.look.topLayer": "worn",
+        "lifesim.look.jacketOpenPct": 100,
+        "lifesim.look.leftCuffPct": 0,
+        "lifesim.look.rightCuffPct": 0
+      }
+    },
+    {
+      "label": "Left sleeve",
+      "fields": {
+        "lifesim.look.topStyle": "jacket",
+        "lifesim.look.topLayer": "worn",
+        "lifesim.look.jacketOpenPct": 100,
+        "lifesim.look.leftCuffPct": 100,
+        "lifesim.look.rightCuffPct": 0
+      }
+    },
+    {
+      "label": "Both sleeves",
+      "fields": {
+        "lifesim.look.topStyle": "jacket",
+        "lifesim.look.topLayer": "worn",
+        "lifesim.look.jacketOpenPct": 100,
+        "lifesim.look.leftCuffPct": 100,
+        "lifesim.look.rightCuffPct": 100
+      }
+    }
+  ]
+}

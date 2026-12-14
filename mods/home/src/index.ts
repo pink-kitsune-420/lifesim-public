@@ -2,8 +2,10 @@
 // decorations make a place cosy), and moving house as one event, so a setting can offer flats, hostels or evictions.
 // Setting-free: homes are places tagged `home`; `dorm` marks a shared room (a hostel).
 
-import { money, SLOTS, type Game, type Id, type ItemSize, type ModApi, type ModDefinition, type Place } from '@lifesim/engine';
+import { money, SLOTS, type Game, type Id, type ItemSize, type ModApi, type ModDefinition } from '@lifesim/engine';
 import {
+  defaultRoomForFurniture,
+  roomFurniture,
   containerContents,
   containerItemCount,
   homeContainerId,
@@ -18,6 +20,8 @@ export interface FurnitureDef {
   id: string;
   /** Room slot: 'bed', 'seat'/'seating', 'desk', 'kitchen', 'lighting', 'storage', 'decor', or any setting-defined slot. */
   slot: string;
+  /** Flat top for one garment in the assigned room, in metres (0.7–1). */
+  garmentHeight?: number;
   /** "a good mattress": for messages. */
   name: string;
   /** Multiplies the energy you get from sleeping (beds). */
@@ -64,28 +68,7 @@ export interface PlacedFurnitureView {
   bonusSummary: string;
 }
 
-/** Resolve the natural default room inside `place` for a furniture/appliance slot. */
-export function defaultRoomForFurniture(place: Place | undefined, def: Pick<FurnitureDef, 'slot'>): string {
-  const rooms = roomsOfPlace(place);
-  if (!rooms.length) return 'living';
-  const pick = (...tags: string[]) => rooms.find((r) => tags.some((t) => r.id === t || r.kind === t || r.tags?.includes(t)))?.id;
-  switch (def.slot) {
-    case 'bed':
-    case 'closet':
-    case 'dresser':
-      return pick('bedroom', 'bed') ?? rooms[0]!.id;
-    case 'kitchen':
-    case 'mixer':
-    case 'dishwasher':
-    case 'pantry':
-    case 'fridge':
-      return pick('kitchen', 'cook') ?? rooms[0]!.id;
-    case 'desk':
-      return pick('study', 'bedroom', 'living') ?? rooms[0]!.id;
-    default:
-      return pick('living', 'cottage', 'lounge') ?? rooms[0]!.id;
-  }
-}
+export { defaultRoomForFurniture };
 
 export function furnitureBonusSummary(d: FurnitureDef): string {
   const parts: string[] = [];
@@ -105,23 +88,7 @@ export function furnitureBonusSummary(d: FurnitureDef): string {
 
 /** Return all furniture pieces currently placed in `placeId` along with their assigned room and bonus summary. */
 export function furnitureInPlace(game: Game, placeId: Id): PlacedFurnitureView[] {
-  const place = game.world.places[placeId];
-  const rooms = roomsOfPlace(place);
-  const validRooms = new Set(rooms.map((r) => r.id));
-  const roomMap = ((game.world.flags.furnitureRooms as Record<string, Record<string, string>> | undefined) ?? {})[placeId] ?? {};
-  const reg = game.content.customRegistry<FurnitureDef>('furniture');
-  if (!reg) return [];
-
-  const out: PlacedFurnitureView[] = [];
-  for (const id of furnitureAt(game, placeId)) {
-    const def = reg.get(id);
-    if (!def) continue;
-    const assigned = roomMap[id];
-    const roomId = assigned && validRooms.has(assigned) ? assigned : defaultRoomForFurniture(place, def);
-    const label = game.content.items.get(id)?.label ?? def.name;
-    out.push({ id, label, name: def.name, slot: def.slot, roomId, def, bonusSummary: furnitureBonusSummary(def) });
-  }
-  return out;
+  return roomFurniture<FurnitureDef>(game, placeId).map((row) => ({ ...row, bonusSummary: furnitureBonusSummary(row.def) }));
 }
 
 /** Move an already-placed piece of furniture to `roomId` inside `placeId` (0 game-minutes, event-sourced). */
@@ -234,6 +201,7 @@ export const home: ModDefinition = {
     add(
       {
         id: 'study-desk',
+        garmentHeight: 0.78,
         slot: 'desk',
         name: 'an oak study desk',
         skillBonus: { 'skill.computing': 1.2 },
@@ -247,6 +215,7 @@ export const home: ModDefinition = {
     add(
       {
         id: 'standing-desk',
+        garmentHeight: 0.98,
         slot: 'desk',
         name: 'a standing desk',
         skillBonus: { 'skill.computing': 1.3 },
@@ -294,7 +263,14 @@ export const home: ModDefinition = {
       'Full-height hanging wardrobe with deep drawers (+18 home closet space).',
     );
     add(
-      { id: 'chest-of-drawers', slot: 'dresser', name: 'a pine chest of drawers', decor: 1, storage: { kind: 'closet', capacity: 10 } },
+      {
+        id: 'chest-of-drawers',
+        garmentHeight: 0.9,
+        slot: 'dresser',
+        name: 'a pine chest of drawers',
+        decor: 1,
+        storage: { kind: 'closet', capacity: 10 },
+      },
       'Pine Chest of Drawers',
       145,
       'Five tidy drawers for folded knitwear, shirts, and seasonal clothes (+10 home closet space).',
