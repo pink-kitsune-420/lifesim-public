@@ -1579,7 +1579,7 @@
             {capturing ? 'Pinning…' : 'Pin view'}
           </button>
         {/if}
-        {#if reviewMode === 'lab' && !reference}<span>Pin a frame to compare your edits.</span>{/if}
+        {#if reviewMode === 'lab' && !reference}<span class="compare-hint">Pin a frame to compare your edits.</span>{/if}
         {#if reference}
           <label class="split-control">Pinned<input aria-label="Comparison split" type="range" min="0" max="100" bind:value={split} />Live</label>
         {/if}
@@ -2148,7 +2148,8 @@
       justify-content: center;
     }
     .rig3d-controls:not(.tools-open) .pass-bar,
-    .rig3d-controls:not(.tools-open) .mobile-secondary-tool {
+    .rig3d-controls:not(.tools-open) .mobile-secondary-tool,
+    .compare-hint {
       display: none;
     }
   }

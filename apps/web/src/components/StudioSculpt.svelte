@@ -164,11 +164,16 @@
           : 'Pick a region · Drag left or right to adjust · Esc cancels'}
     </small>
   {:else}
-    <span>Adjust proportions on the model</span>
+    <span class="sculpt-hint">Adjust proportions on the model</span>
   {/if}
 </div>
 
 <style>
+  @media (max-width: 640px) {
+    .sculpt-hint {
+      display: none;
+    }
+  }
   .sculpt-bar {
     display: flex;
     align-items: center;

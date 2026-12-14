@@ -845,7 +845,6 @@
               </section>
             {/if}
           {:else if step === 1}
-            <BodyShapeControls look={visualLook} palette={liveRigPalette} extensions={anatomyMods} values={customAnatomy} />
             <section tabindex="-1" data-section="guided" class="block body-studio" aria-label="Full-body sizing and anatomy">
               <div class="block-head">
                 <h3>Body, Sizing &amp; Anatomy</h3>
@@ -970,6 +969,7 @@
                 <AnatomyExtensionsPanel extensions={anatomyMods} values={customAnatomy} unit={measureUnit} />
               {/if}
             </section>
+            <BodyShapeControls look={visualLook} palette={liveRigPalette} extensions={anatomyMods} values={customAnatomy} />
           {:else if step === 2}
             <section class="block visual-builder" aria-label="Interactive visual portrait builder">
               <div class="wiz-art-style">

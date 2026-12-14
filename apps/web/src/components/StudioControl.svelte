@@ -95,6 +95,20 @@
       {#key value}<div use:mount></div>{/key}
     {:else if def.type === 'number'}
       <div class="adjust">
+        <button
+          type="button"
+          class="step-btn"
+          aria-label={'Decrease ' + title}
+          disabled={!!reason || Number(value) <= (def.min ?? -Infinity)}
+          onclick={() => {
+            const step = def.step ?? 1;
+            const next = Math.max(def.min ?? -Infinity, Math.round((Number(value) - step) * 1000) / 1000);
+            focus?.();
+            studio.edit(id, next);
+          }}
+        >
+          −
+        </button>
         <input
           type="range"
           aria-label={title}
@@ -107,6 +121,20 @@
           onpointerdown={(e) => studio.begin(id, e)}
           oninput={(e) => number(e.currentTarget)}
         />
+        <button
+          type="button"
+          class="step-btn"
+          aria-label={'Increase ' + title}
+          disabled={!!reason || Number(value) >= (def.max ?? Infinity)}
+          onclick={() => {
+            const step = def.step ?? 1;
+            const next = Math.min(def.max ?? Infinity, Math.round((Number(value) + step) * 1000) / 1000);
+            focus?.();
+            studio.edit(id, next);
+          }}
+        >
+          +
+        </button>
         <input
           type="number"
           aria-label={title + ' value'}
@@ -206,15 +234,33 @@
   }
   .adjust input[type='range'] {
     width: 0;
-    min-width: 32px;
+    min-width: 48px;
     flex: 1;
     margin: 0;
     accent-color: var(--accent, #ffba60);
-    min-height: 28px;
+    min-height: 32px;
+    touch-action: pan-y;
     cursor: pointer;
   }
+  .adjust input[type='range']::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+  }
+  .step-btn {
+    display: none;
+    flex: none;
+    width: 2.25rem;
+    min-width: 2.25rem;
+    padding: 0;
+    font-weight: 700;
+    font-size: 1rem;
+    line-height: 1;
+    justify-content: center;
+    align-items: center;
+  }
   .property input[type='number'] {
-    width: 4.45rem;
+    width: 4.2rem;
     min-width: 0;
     padding: 0.24rem;
     border: 1px solid #8795ac80;
@@ -262,15 +308,36 @@
     opacity: 0.87;
     overflow-wrap: anywhere;
   }
-  @media (pointer: coarse), (max-width: 600px) {
-    .adjust input[type='range'],
+  @media (pointer: coarse), (max-width: 640px) {
+    .adjust {
+      gap: 0.28rem;
+    }
+    .step-btn {
+      display: inline-flex;
+      min-height: 2.55rem;
+    }
+    .adjust input[type='range'] {
+      min-height: 2.65rem;
+    }
+    .adjust input[type='range']::-webkit-slider-thumb {
+      width: 26px;
+      height: 26px;
+    }
+    .adjust input[type='range']::-moz-range-thumb {
+      width: 26px;
+      height: 26px;
+    }
+    .property input[type='number'] {
+      width: 3.55rem;
+      text-align: center;
+    }
     button,
     input:not([type='range']),
     select {
-      min-height: 2.38rem;
+      min-height: 2.55rem;
     }
     button.star {
-      min-width: 2.38rem;
+      min-width: 2.4rem;
     }
   }
   :focus-visible {

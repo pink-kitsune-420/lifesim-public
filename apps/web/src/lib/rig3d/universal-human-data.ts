@@ -531,8 +531,8 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, _pr
 
   const genderFem = frameBlendOf(pal) / 100;
   const contour = (pal.chestContourPct ?? profileContour(pal.chestStyle)) / 100;
-  // A monotone curve through the original flat, subtle and full weights.
-  const projection = -0.65 + contour * (1.67 - 0.74 * contour);
+  // Decoupled from gender_female: contour alone drives chest/breast projection consistently across all frames.
+  const projection = -0.68 + contour * (1.72 - 0.56 * contour);
 
   const fat = clamp(((pal.bodyFatPct ?? 24) - 24) / 30 + (build - 1.0) * 1.15, -0.85, 1.05);
   const muscle = clamp(((pal.muscleTonePct ?? 42) - 42) / 38 + phys.definitionVisibility * 0.25, -0.85, 1.05);
@@ -667,15 +667,46 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   let eyeScale = 1.0;
 
   const weights = resolveMorphWeights(pal, render, profile);
+  // Pre-build a smooth breast-region attenuation mask from the asset's own `breast_cup` morph target so
+  // `gender_female` shapes only the skeletal frame (hips, waist, ribcage, shoulders, face) without forcing
+  // breast volume onto flat/post-top/bound feminine characters.
+  const breastTarget = asset.targets['breast_cup'];
+  let breastMask: Float32Array | null = null;
+  if (breastTarget?.idx && breastTarget?.d && (weights['gender_female'] ?? 0) > 0) {
+    breastMask = new Float32Array(bodyCount);
+    for (let i = 0; i < breastTarget.idx.length; i++) {
+      const vi = breastTarget.idx[i]!;
+      const dz = breastTarget.d[i * 3 + 2]! * invQ;
+      if (dz > 0.001) {
+        breastMask[vi] = clamp((dz - 0.001) / 0.012, 0, 1);
+      }
+    }
+  }
+
   for (const [tname, w] of Object.entries(weights)) {
     if (!w) continue;
     const t = asset.targets[tname];
     if (!t) continue;
     const s = w * invQ;
     if (t.idx && t.d) {
+      const stripChest = tname === 'gender_female' && w > 0 && breastMask !== null;
       for (let i = 0; i < t.idx.length; i++) {
-        const dst = t.idx[i]! * 3;
+        const vi: number = t.idx[i]!;
+        const dst = vi * 3;
         const src = i * 3;
+        if (stripChest) {
+          const m = breastMask![vi]!;
+          if (m > 0) {
+            const keep = 1 - m;
+            const dx = t.d[src]! * s;
+            const dy = t.d[src + 1]! * s;
+            const dz = t.d[src + 2]! * s;
+            bodyPos[dst] = bodyPos[dst]! + dx * (1 - 0.55 * m);
+            bodyPos[dst + 1] = bodyPos[dst + 1]! + (dy < 0 ? dy * keep : dy);
+            bodyPos[dst + 2] = bodyPos[dst + 2]! + (dz > 0 ? dz * keep : dz);
+            continue;
+          }
+        }
         bodyPos[dst] = bodyPos[dst]! + t.d[src]! * s;
         bodyPos[dst + 1] = bodyPos[dst + 1]! + t.d[src + 1]! * s;
         bodyPos[dst + 2] = bodyPos[dst + 2]! + t.d[src + 2]! * s;

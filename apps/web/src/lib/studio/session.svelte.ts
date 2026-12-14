@@ -310,7 +310,7 @@ export function createStudio(
     else choose('Apply body preset', { ...base, ...extra }, { bodyFrame });
   }
   function chestProfile(style: string, extra: Look = {}, bodyFrame?: string) {
-    const chestStyle = ['developed', 'subtle', 'bound', 'post-top'].includes(style) ? style : 'flat';
+    const chestStyle = ['developed', 'balanced', 'subtle', 'bound', 'post-top'].includes(style) ? style : 'flat';
     const chestTrait = chestStyle === 'bound' ? 'bound-compressed' : chestStyle === 'post-top' ? 'post-top-surgery' : chestStyle;
     const s = source(),
       pal = palette();

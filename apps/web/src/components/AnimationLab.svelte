@@ -3251,18 +3251,17 @@
   }
   .tabs-bar {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(5.1rem, 1fr));
     gap: 0.3rem;
-    overflow-x: auto;
     border-bottom: 1px solid var(--line);
     padding-bottom: 0.55rem;
-    scrollbar-width: thin;
   }
   .tabs-bar button {
     flex: none;
-    min-height: 2.1rem;
-    padding: 0.36rem 0.1rem;
+    min-height: 2.25rem;
+    padding: 0.34rem 0.35rem;
     font-size: 0.76rem;
+    white-space: nowrap;
     cursor: pointer;
     border-radius: 0.45rem;
     border: 1px solid var(--line);

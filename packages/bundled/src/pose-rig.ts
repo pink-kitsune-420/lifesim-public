@@ -1087,7 +1087,12 @@ function mapFacialHairToVisual(fh?: string): string {
 }
 
 export function profileContour(style?: string) {
-  return style === 'developed' ? 100 : style === 'flat' ? 0 : 50;
+  if (style === 'developed') return 100;
+  if (style === 'balanced') return 58;
+  if (style === 'subtle') return 38;
+  if (style === 'bound') return 12;
+  if (style === 'flat' || style === 'post-top') return 0;
+  return 50;
 }
 
 /** Preserve old characters at first edit. Explicit frame weights never follow a profile or pronoun change. */
