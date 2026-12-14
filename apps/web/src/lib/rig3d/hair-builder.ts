@@ -90,13 +90,15 @@ export function buildUniversalHairSlots(opts: {
   sidesGroup.name = 'hair_sides';
   const backGroup = new THREE.Group();
   backGroup.name = 'hair_back';
+  const outlinesGroup = new THREE.Group();
+  outlinesGroup.name = 'hair_outlines';
   const geometries: THREE.BufferGeometry[] = [];
 
   const scope = opts.fitScope;
   const slots = [bangsGroup, sidesGroup, backGroup, root];
   const finish = (scalpMesh: THREE.Mesh) => {
-    if (back === 'buzz') root.add(scalpMesh, bangsGroup, sidesGroup, backGroup);
-    else root.add(bangsGroup, sidesGroup, scalpMesh, backGroup);
+    if (back === 'buzz') root.add(scalpMesh, outlinesGroup, bangsGroup, sidesGroup, backGroup);
+    else root.add(bangsGroup, sidesGroup, scalpMesh, outlinesGroup, backGroup);
     return { root, scalpMesh, bangsGroup, sidesGroup, backGroup, geometries };
   };
   const cached = scope && lastFit.get(scope);
@@ -118,6 +120,8 @@ export function buildUniversalHairSlots(opts: {
       mesh.position.copy(part.position);
       mesh.rotation.copy(part.rotation);
       addTrackedMesh(mesh, false);
+      const siblingOl = mesh.userData.siblingOutline as THREE.Object3D | undefined;
+      if (siblingOl) outlinesGroup.add(siblingOl);
       if (target === root) scalpMesh = mesh;
       else target.add(mesh);
     }
@@ -134,8 +138,11 @@ export function buildUniversalHairSlots(opts: {
         rotation: mesh.rotation.clone(),
       });
     addTrackedMesh(mesh, false);
-    if (target !== root) target.add(mesh);
-    else if (scope)
+    const siblingOl = mesh.userData.siblingOutline as THREE.Object3D | undefined;
+    if (siblingOl) outlinesGroup.add(siblingOl);
+    if (target !== root) {
+      target.add(mesh);
+    } else if (scope)
       lastFit.set(scope, {
         key,
         bangs,

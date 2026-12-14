@@ -533,16 +533,32 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return t;
   };
 
-  // Optional crisp ink outline for soft-anime-cel / anime / illustrated themes (never muddy in realism/painterly)
+  // Always pre-attach shared-geometry outlines so 2D Flat-Anime mode toggles instantaneously without rebuilding;
+  // in 3D mode, visibleIn3D mirrors each art style's outlineWeight setting (0 extra 3D draw calls when disabled).
   const outlineWeight = profile.outlineWeight;
   const outlineColor = render.lineColor || '#231928';
-  const outlineThick = 0.0012 + outlineWeight * 0.0014;
-  const skinnedOutlineMat = outlineWeight > 0.2 ? trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, false)) : null;
-  const headOutlineMat = outlineWeight > 0.2 ? trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, true)) : null;
+  const outlineThick = 0.0012 + Math.max(0.35, outlineWeight) * 0.0014;
+  const skinnedOutlineMat = trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, false));
+  const headOutlineMat = trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, true));
 
   const addTrackedMesh = (mesh: THREE.Mesh, withOutline = false): THREE.Mesh => {
-    if (withOutline && outlineWeight > 0.2 && !(mesh instanceof THREE.SkinnedMesh)) {
-      const outline = createOutlineMesh(mesh, outlineColor, 0.0014 + outlineWeight * 0.0014);
+    const visibleIn3D = withOutline && outlineWeight > 0.2;
+    const thick = 0.0011 + Math.max(0.35, outlineWeight) * 0.0012;
+    if (mesh instanceof THREE.SkinnedMesh) {
+      const ol = new THREE.SkinnedMesh(mesh.geometry, skinnedOutlineMat);
+      ol.name = `${mesh.name || 'hair'}_outline`;
+      ol.frustumCulled = false;
+      ol.userData.isOutline = true;
+      ol.userData.visibleIn3D = visibleIn3D;
+      ol.userData.sourceMesh = mesh;
+      ol.visible = visibleIn3D;
+      ol.bind(skeleton, mesh.bindMatrix.clone());
+      mesh.userData.siblingOutline = ol;
+    } else {
+      const outline = createOutlineMesh(mesh, outlineColor, thick);
+      outline.userData.visibleIn3D = visibleIn3D;
+      outline.userData.sourceMesh = mesh;
+      outline.visible = visibleIn3D;
       if (Array.isArray(outline.material)) materials.push(...outline.material);
       else materials.push(outline.material);
       mesh.add(outline);
@@ -661,10 +677,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }),
   );
 
-  const attachSkinnedOutline = (name: string, geo: THREE.BufferGeometry, masked = false): THREE.SkinnedMesh | null => {
-    if (!skinnedOutlineMat) return null;
-    let material: THREE.Material | THREE.Material[] = masked && headOutlineMat ? headOutlineMat : skinnedOutlineMat;
-    if (name === 'head_skin' && headOutlineMat) {
+  const attachSkinnedOutline = (
+    name: string,
+    geo: THREE.BufferGeometry,
+    masked = false,
+    visibleIn3D = outlineWeight > 0.2,
+    sourceMesh?: THREE.Object3D,
+  ): THREE.SkinnedMesh | null => {
+    let material: THREE.Material | THREE.Material[] = masked ? headOutlineMat : skinnedOutlineMat;
+    if (name === 'head_skin') {
       const cavityOutlineMat = trackMat(headOutlineMat.clone());
       cavityOutlineMat.visible = false;
       material = [headOutlineMat, cavityOutlineMat];
@@ -672,6 +693,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const ol = new THREE.SkinnedMesh(geo, material);
     ol.name = `${name}_outline`;
     ol.userData.isOutline = true;
+    ol.userData.visibleIn3D = visibleIn3D;
+    ol.userData.sourceMesh = sourceMesh;
+    ol.visible = visibleIn3D;
     ol.frustumCulled = false;
     // An explicit bind matrix keeps the skeleton's inverses. A bare bind() recomputes them from the current pose, which
     // overwrites the soft-tissue spring slots placed by then (appendage outlines attach after the soft bodies register).
@@ -690,7 +714,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   headMesh.frustumCulled = false;
   headMesh.bind(skeleton);
   root.add(headMesh);
-  attachSkinnedOutline('head_skin', headGeo);
+  attachSkinnedOutline('head_skin', headGeo, true, outlineWeight > 0.2, headMesh);
 
   const dressState = pal.dressState ?? 'clothed';
   // An actorless edition query may describe settings. A rig always needs a known actor.
@@ -833,8 +857,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
   // Masked (T-2546): the ink thins out around skin appendage roots and body-port openings/canals, where the inverted
   // hull would otherwise poke through folds or interior cavities as dark flecks in soft-anime-cel.
-  const torsoOutline = outlineWeight >= 0.7 ? attachSkinnedOutline('torso_skin', torsoGeo, true) : null;
-  const torsoCavityOutlineMat = torsoOutline && headOutlineMat ? trackMat(headOutlineMat.clone()) : null;
+  const torsoOutline = attachSkinnedOutline('torso_skin', torsoGeo, true, outlineWeight >= 0.7, torsoMesh);
+  const torsoCavityOutlineMat = torsoOutline ? trackMat(headOutlineMat.clone()) : null;
   if (torsoCavityOutlineMat) torsoCavityOutlineMat.visible = false;
   let portSystem: TorsoPortSystem | null = null;
   const updateTorsoOutlineMask = () => {
@@ -1280,7 +1304,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           secondary: name === 'skirt' ? 'tube' : undefined,
         });
     }
-    const outline = addOutline && outlineWeight >= 0.45 ? attachSkinnedOutline(name, geo) : null;
+    const outline = attachSkinnedOutline(name, geo, false, addOutline && outlineWeight >= 0.45, mesh);
     if (name === 'thigh' || name === 'shin' || name === 'pelvis_bottoms') bendPanels.push({ mesh, outline });
     return mesh;
   };
@@ -1785,7 +1809,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     regionVerts: (id) => regionsById.get(id)?.handle.regionVerts() ?? null,
     softTissue,
     // Appendage outlines read the per-vertex aOutlineMask (thin where they lie on the skin).
-    attachOutline: torsoOutline ? (name, geo) => attachSkinnedOutline(name, geo, true) : undefined,
+    attachOutline: (name, geo) => attachSkinnedOutline(name, geo, true, outlineWeight >= 0.7),
     allowAdult: allowAdultContent,
     deferBind: () => attachmentsMounting || attachmentsUpdating,
   });

@@ -19,10 +19,15 @@
   } from '@lifesim/bundled';
   import { currentArtStyle } from '../lib/art-style.svelte';
   import {
+    bakeFlatAnimeSprite2D,
+    getCachedFlatAnimeSprite2D,
+    paintRig2DStudioBackdrop,
     renderRig2DStage,
     subscribeRig2DModHooks,
     viewAngleToYawDeg,
     yawDegToViewAngle,
+    type BakedSpriteEntry,
+    type BakeFlatAnimeSpriteRequest,
     type Rig2DPosePresetId,
     type Rig2DRepresentationMode,
     type Rig2DViewAngle,
@@ -151,6 +156,73 @@
   let puppetPanY = $state(0);
   let puppetZoom = $state(1);
   let modHookVersion = $state(0);
+  let bakedPrimary = $state.raw<BakedSpriteEntry<HTMLCanvasElement> | null>(null);
+  let bakedCompanion = $state.raw<BakedSpriteEntry<HTMLCanvasElement> | null>(null);
+  let backdropImg = $state.raw<HTMLImageElement | null>(null);
+  let bakeRevision = 0;
+
+  $effect(() => {
+    const url = stationBackdrop;
+    if (!url || typeof Image === 'undefined') {
+      backdropImg = null;
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      if (stationBackdrop === url) backdropImg = img;
+    };
+    img.src = url;
+  });
+
+  $effect(() => {
+    if (!usePuppet2D || studioMode) {
+      bakedPrimary = null;
+      bakedCompanion = null;
+      return;
+    }
+    const pAngle = (viewAngle ?? (palette.viewAngle as Rig2DViewAngle | undefined) ?? 'three-quarter') as Rig2DViewAngle;
+    const reqPrimary: BakeFlatAnimeSpriteRequest = {
+      palette,
+      pose,
+      style,
+      viewAngle: pAngle,
+      framingMode: cameraMode === 'bust' ? 'vn-portrait' : 'auto',
+      width: 280,
+      height: 420,
+      animationState,
+      oralState,
+      expressionOverride,
+      showVitalsFx: true,
+      playerLabel,
+    };
+    bakedPrimary = getCachedFlatAnimeSprite2D(reqPrimary);
+    const compReq: BakeFlatAnimeSpriteRequest | null =
+      companionPose && companionPalette
+        ? {
+            palette: companionPalette,
+            pose: companionPose,
+            style,
+            viewAngle: (companionPalette.viewAngle as Rig2DViewAngle | undefined) ?? 'three-quarter',
+            framingMode: cameraMode === 'bust' ? 'vn-portrait' : 'auto',
+            width: 260,
+            height: 390,
+            animationState,
+            showVitalsFx: true,
+            playerLabel: companionLabel,
+          }
+        : null;
+    bakedCompanion = compReq ? getCachedFlatAnimeSprite2D(compReq) : null;
+
+    const rev = ++bakeRevision;
+    void Promise.all([
+      bakedPrimary ? Promise.resolve(bakedPrimary) : bakeFlatAnimeSprite2D(reqPrimary),
+      compReq ? (bakedCompanion ? Promise.resolve(bakedCompanion) : bakeFlatAnimeSprite2D(compReq)) : Promise.resolve(null),
+    ]).then(([primRes, compRes]) => {
+      if (rev !== bakeRevision) return;
+      if (primRes) bakedPrimary = primRes;
+      if (compRes) bakedCompanion = compRes;
+    });
+  });
 
   const puppetPointers = new Map<number, { x: number; y: number }>();
   let dragStartX = 0;
@@ -313,52 +385,87 @@
           ctx.save();
           ctx.scale(dpr, dpr);
           const effectivePuppetAngle = puppetDragYaw !== null ? yawDegToViewAngle(puppetDragYaw) : (puppetAngleOverride ?? viewAngle ?? undefined);
-          const effAge = actorAge ?? palette.age;
-          const modAnimations = rig3DAnimationHooksOf({ actorAge: effAge });
-          renderRig2DStage(ctx, {
-            width: cssW,
-            height: cssH,
-            style,
-            cameraMode,
-            representationMode: puppetRepMode,
-            posePreset: puppetPosePreset,
-            showVitalsFx: puppetShowVitals,
-            userPanX: puppetPanX,
-            userPanY: puppetPanY,
-            userZoom: puppetZoom,
-            elapsedSeconds: elapsedSec,
-            accent,
-            showSkeleton: showSkeleton || puppetShowSkeleton,
-            modAnimations,
-            pairActionId,
-            pairPhase: (elapsedSec * 0.85) % 1,
-            primary: {
-              actorId: 'player',
-              label: playerLabel,
-              pose,
-              palette,
-              actorAge: effAge,
-              viewAngle: effectivePuppetAngle,
-              yawDeg: puppetDragYaw !== null ? puppetDragYaw : puppetAngleOverride ? undefined : yawDeg,
-              animationState,
-              oralState,
-              expressionOverride,
-              liveJoints3D,
-            },
-            companion:
-              companionPose && companionPalette
-                ? {
-                    actorId: 'companion',
-                    label: companionLabel,
-                    pose: companionPose,
-                    palette: companionPalette,
-                    actorAge: companionAge ?? companionPalette.age,
-                    viewAngle: companionPalette.viewAngle ?? 'three-quarter',
-                    flipX: true,
-                    animationState,
-                  }
-                : null,
-          });
+          if (!studioMode && bakedPrimary && !showSkeleton) {
+            paintRig2DStudioBackdrop(ctx, cssW, cssH, style);
+            if (backdropImg?.complete && backdropImg.naturalWidth > 0) {
+              ctx.save();
+              ctx.globalAlpha = 0.5;
+              const scale = Math.max(cssW / backdropImg.naturalWidth, cssH / backdropImg.naturalHeight);
+              const bw = backdropImg.naturalWidth * scale;
+              const bh = backdropImg.naturalHeight * scale;
+              ctx.drawImage(backdropImg, (cssW - bw) * 0.5, (cssH - bh) * 0.5, bw, bh);
+              ctx.restore();
+            }
+            const drawBakedActor = (entry: BakedSpriteEntry<HTMLCanvasElement>, cx: number, flip: boolean, breathPhase: number) => {
+              const targetH = cssH * (bakedCompanion ? 0.88 : 0.92);
+              const targetW = targetH * (entry.width / Math.max(1, entry.height));
+              const bob = Math.sin(elapsedSec * 2.1 + breathPhase) * 1.4;
+              const scaleY = 1 + Math.sin(elapsedSec * 2.1 + breathPhase) * 0.006;
+              const footY = cssH * 0.915;
+              ctx.save();
+              ctx.fillStyle = 'rgba(8, 10, 18, 0.36)';
+              ctx.beginPath();
+              ctx.ellipse(cx, footY, targetW * 0.24, 5.5, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.translate(cx, footY + bob);
+              ctx.scale(flip ? -1 : 1, scaleY);
+              ctx.drawImage(entry.canvas, -targetW * 0.5, -targetH, targetW, targetH);
+              ctx.restore();
+            };
+            if (bakedCompanion) {
+              drawBakedActor(bakedCompanion, cssW * 0.68, true, 1.4);
+              drawBakedActor(bakedPrimary, cssW * 0.34, false, 0);
+            } else {
+              drawBakedActor(bakedPrimary, cssW * 0.5, false, 0);
+            }
+          } else {
+            const effAge = actorAge ?? palette.age;
+            const modAnimations = rig3DAnimationHooksOf({ actorAge: effAge });
+            renderRig2DStage(ctx, {
+              width: cssW,
+              height: cssH,
+              style,
+              cameraMode,
+              representationMode: puppetRepMode,
+              posePreset: puppetPosePreset,
+              showVitalsFx: puppetShowVitals,
+              userPanX: puppetPanX,
+              userPanY: puppetPanY,
+              userZoom: puppetZoom,
+              elapsedSeconds: elapsedSec,
+              accent,
+              showSkeleton: showSkeleton || puppetShowSkeleton,
+              modAnimations,
+              pairActionId,
+              pairPhase: (elapsedSec * 0.85) % 1,
+              primary: {
+                actorId: 'player',
+                label: playerLabel,
+                pose,
+                palette,
+                actorAge: effAge,
+                viewAngle: effectivePuppetAngle,
+                yawDeg: puppetDragYaw !== null ? puppetDragYaw : puppetAngleOverride ? undefined : yawDeg,
+                animationState,
+                oralState,
+                expressionOverride,
+                liveJoints3D,
+              },
+              companion:
+                companionPose && companionPalette
+                  ? {
+                      actorId: 'companion',
+                      label: companionLabel,
+                      pose: companionPose,
+                      palette: companionPalette,
+                      actorAge: companionAge ?? companionPalette.age,
+                      viewAngle: companionPalette.viewAngle ?? 'three-quarter',
+                      flipX: true,
+                      animationState,
+                    }
+                  : null,
+            });
+          }
           ctx.restore();
         }
       }

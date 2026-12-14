@@ -1011,9 +1011,10 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       if (spec.outline !== false && opts.attachOutline) {
         e.outline = opts.attachOutline(mesh.name, spec.geometry);
         if (e.outline) {
+          e.outline.userData.sourceMesh = mesh;
           e.outline.bind(opts.skeleton, opts.torsoMesh.bindMatrix.clone());
           shareMorphInfluences(e.outline);
-          e.outline.visible = mesh.visible;
+          e.outline.visible = mesh.visible && e.outline.userData.visibleIn3D !== false;
         }
       }
       return e.handle;
@@ -1021,7 +1022,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
     rebindAll() {
       for (const e of entries.values()) {
         bind(e);
-        if (e.outline) e.outline.visible = e.mesh.visible;
+        if (e.outline) e.outline.visible = e.mesh.visible && e.outline.userData.visibleIn3D !== false;
       }
     },
     resnapAll() {
@@ -1033,7 +1034,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         if (e.status !== 'pending') continue;
         any = true;
         bind(e);
-        if (e.outline) e.outline.visible = e.mesh.visible;
+        if (e.outline) e.outline.visible = e.mesh.visible && e.outline.userData.visibleIn3D !== false;
       }
       return any;
     },

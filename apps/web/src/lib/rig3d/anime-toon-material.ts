@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ArtStyleRender } from '@lifesim/images';
+import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
 
 export interface AnimeToonOptions {
   baseColor: string;
@@ -125,16 +126,27 @@ void main() {
 
 const OUTLINE_VERTEX_SHADER = /* glsl */ `
 uniform float uThickness;
+uniform float uFlatInkGain;
 void main() {
-  vec3 displaced = position + normalize(normal) * uThickness;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+  vec4 view = modelViewMatrix * vec4(position, 1.0);
+  bool isOrtho = projectionMatrix[3][3] > 0.5;
+  float height = isOrtho
+    ? (2.0 / max(0.0001, projectionMatrix[1][1]))
+    : (2.0 * max(0.0, -view.z) / max(0.0001, projectionMatrix[1][1]));
+  float width = isOrtho
+    ? clamp(height * 0.0018 * uFlatInkGain, 0.0003, 0.0046) * smoothstep(0.04, 0.18, height)
+    : uThickness;
+  view.xyz += normalize(normalMatrix * normal) * width;
+  gl_Position = projectionMatrix * view;
 }
 `;
 
 const OUTLINE_FRAGMENT_SHADER = /* glsl */ `
 uniform vec3 uOutlineColor;
+uniform float uFlat2D;
+uniform vec3 uFlatInkColor;
 void main() {
-  gl_FragColor = vec4(uOutlineColor, 1.0);
+  gl_FragColor = vec4(mix(uOutlineColor, uFlatInkColor, uFlat2D), 1.0);
   #include <colorspace_fragment>
 }
 `;
@@ -198,11 +210,15 @@ export function createOutlineMesh(sourceMesh: THREE.Mesh, lineColor: string, thi
     uniforms: {
       uThickness: { value: thickness },
       uOutlineColor: { value: new THREE.Color(lineColor) },
+      uFlat2D: FLAT_ANIME_UNIFORMS.uFlat2D,
+      uFlatInkGain: FLAT_ANIME_UNIFORMS.uFlatInkGain,
+      uFlatInkColor: FLAT_ANIME_UNIFORMS.uFlatInkColor,
     },
   });
   const outline = new THREE.Mesh(sourceMesh.geometry, mat);
   outline.userData.isOutline = true;
   outline.userData.baseColor = lineColor;
+  outline.userData.sourceMesh = sourceMesh;
   outline.name = `${sourceMesh.name || 'mesh'}_outline`;
   return outline;
 }

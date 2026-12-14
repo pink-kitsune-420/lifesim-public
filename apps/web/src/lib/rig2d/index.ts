@@ -7,3 +7,6 @@ export * from './anime-hair-2d';
 export * from './anime-anatomy-2d';
 export * from './anime-clothing-2d';
 export * from './rig2d-puppet';
+export * from './flat-anime-camera';
+export * from './anime-overlay-2d';
+export * from './sprite-baker-2d';

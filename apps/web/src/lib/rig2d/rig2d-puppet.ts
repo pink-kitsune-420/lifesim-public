@@ -268,6 +268,37 @@ function applyCameraTransform(
   ctx.translate(-cx, -cy);
 }
 
+export function paintRig2DStudioBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  style: ArtStylePreset,
+  backdropColor?: string | null,
+): void {
+  // Style-harmonized studio gradient backdrop
+  const topTint =
+    style.render.backdrop === 'painterly'
+      ? '#2f221b'
+      : style.render.backdrop === 'editorial'
+        ? '#141720'
+        : style.render.backdrop === 'sunlit'
+          ? '#1c2438'
+          : '#231d36';
+  const bgGrad = ctx.createRadialGradient(width * 0.5, height * 0.16, 8, width * 0.5, height * 0.58, Math.max(width, height) * 0.78);
+  bgGrad.addColorStop(0, backdropColor ?? gradeHex(topTint, style.render));
+  bgGrad.addColorStop(1, gradeHex('#0d0f17', style.render));
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle floor plane gradient
+  const floorY = height * 0.87;
+  const floorGrad = ctx.createLinearGradient(0, floorY - 10, 0, height);
+  floorGrad.addColorStop(0, 'rgba(255,255,255,0.045)');
+  floorGrad.addColorStop(1, 'rgba(0,0,0,0.4)');
+  ctx.fillStyle = floorGrad;
+  ctx.fillRect(0, floorY - 6, width, height - floorY + 6);
+}
+
 /**
  * Render a full 1-actor or 2-actor illustrated 2D skeletal puppet stage frame onto a Canvas 2D context.
  */
@@ -299,29 +330,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
-
-  // Style-harmonized studio gradient backdrop
-  const topTint =
-    style.render.backdrop === 'painterly'
-      ? '#2f221b'
-      : style.render.backdrop === 'editorial'
-        ? '#141720'
-        : style.render.backdrop === 'sunlit'
-          ? '#1c2438'
-          : '#231d36';
-  const bgGrad = ctx.createRadialGradient(width * 0.5, height * 0.16, 8, width * 0.5, height * 0.58, Math.max(width, height) * 0.78);
-  bgGrad.addColorStop(0, backdropColor ?? gradeHex(topTint, style.render));
-  bgGrad.addColorStop(1, gradeHex('#0d0f17', style.render));
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // Subtle floor plane gradient
-  const floorY = height * 0.87;
-  const floorGrad = ctx.createLinearGradient(0, floorY - 10, 0, height);
-  floorGrad.addColorStop(0, 'rgba(255,255,255,0.045)');
-  floorGrad.addColorStop(1, 'rgba(0,0,0,0.4)');
-  ctx.fillStyle = floorGrad;
-  ctx.fillRect(0, floorY - 6, width, height - floorY + 6);
+  paintRig2DStudioBackdrop(ctx, width, height, style, backdropColor);
 
   const hasCompanion = !!companion;
   // Leave clean visual headroom at top & above the bottom 2D HUD toolbar so head & shoes sit cleanly in view!

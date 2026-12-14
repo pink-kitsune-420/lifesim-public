@@ -1,6 +1,7 @@
 export * from './rig3d-types';
 export * from './zip-store';
 export * from './style-profile';
+export * from './flat-anime-uniforms';
 export * from './face-landmarks';
 export * from './face-texture-painter';
 export * from './anime-toon-material';
