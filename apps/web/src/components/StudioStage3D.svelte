@@ -160,7 +160,10 @@
   let pointerDownX = 0;
   let pointerDownY = 0;
   let lastTapMs = 0;
+  let lastMidX = 0;
   let lastMidY = 0;
+  let postPinchIgnoreUntil = 0;
+  let touchNavMode = $state<'orbit' | 'pan'>('orbit');
   let mousePanning = false;
   let lastPointerType = $state('mouse');
   let panY = $state(0);
@@ -569,16 +572,31 @@
     spin: boolean;
     started: number;
     last: number;
+    inspectionCtrl: Rig3DInspectionController;
+    inspectionSig: string;
   } | null>(null);
   export function startPair(session: PairSession, palettes: [RigPalette, RigPalette]) {
     if (paired || disposed || !scene || !renderer || !rig || is2DActive || importedBuffer || exportBusy)
       throw Error('Choose the built-in 3D rig and wait for the preview to load.');
     const style = session.figures ? resolveArtStyle('soft-anime-cel').render : art.render;
     const preview = createPairPreview(palettes, (p) => buildProceduralAnimeRig(p, style), session.figures);
+    const inspectionCtrl = createInspectionController(preview.group);
+    preview.group.add(inspectionCtrl.group);
     session.actions = preview.actions;
     session.correction = preview.correction;
     session.adjust = preview.adjust;
-    paired = { session, preview, intervals: [], elapsed: 0, view: readView(), spin: autoSpin, started: performance.now(), last: -Infinity };
+    paired = {
+      session,
+      preview,
+      intervals: [],
+      elapsed: 0,
+      view: readView(),
+      spin: autoSpin,
+      started: performance.now(),
+      last: -Infinity,
+      inspectionCtrl,
+      inspectionSig: '',
+    };
     scene.add(preview.group);
     rig.root.visible = false;
     passMode = 'color';
@@ -587,8 +605,9 @@
   }
   export function stopPair() {
     if (!paired) return;
-    const { preview, view, spin, started } = paired;
+    const { preview, view, spin, started, inspectionCtrl } = paired;
     paired = null;
+    inspectionCtrl.dispose();
     preview.dispose();
     if (rig) rig.root.visible = true;
     applyView(view);
@@ -653,10 +672,23 @@
         session.support = support;
       }
       const { cw, ch } = sizeViewport(renderer, camera, 0.03);
+      const nextPairInsp: Rig3DInspectionSettings = {
+        cutaway: inspection?.cutaway ?? false,
+        cutawayAngleDeg: inspection?.cutawayAngleDeg ?? 0,
+        cutawayConstant: inspection?.cutawayConstant ?? 0,
+        xray: inspection?.xray ?? false,
+        xrayOpacity: inspection?.xrayOpacity ?? 0.22,
+        measurementOverlay: false,
+      };
+      const nextPairInspSig = JSON.stringify(nextPairInsp);
+      if (nextPairInspSig !== paired.inspectionSig) {
+        paired.inspectionSig = nextPairInspSig;
+        paired.inspectionCtrl.setSettings(nextPairInsp);
+      }
       // A paused, unchanged pose can keep its composited frame. Editing,
       // orbit, auto-spin and resize must still work while paused.
       const signature = session.paused
-        ? [frame, cw, ch, renderer.getPixelRatio(), yawDeg, pitchDeg, zoom, panX, panY, focusPoint?.x, focusPoint?.y, focusPoint?.z, art.id].join('/')
+        ? [frame, cw, ch, renderer.getPixelRatio(), yawDeg, pitchDeg, zoom, panX, panY, focusPoint?.x, focusPoint?.y, focusPoint?.z, art.id, nextPairInspSig].join('/')
         : undefined;
       if (signature && paired.drawn === signature) return;
       paired.drawn = signature;
@@ -1256,6 +1288,11 @@
     return Math.hypot(dx, dy);
   }
 
+  function pointerMidX(): number {
+    const pts = [...activePointers.values()];
+    return pts.reduce((s, p) => s + p.x, 0) / Math.max(1, pts.length);
+  }
+
   function pointerMidY(): number {
     const pts = [...activePointers.values()];
     return pts.reduce((s, p) => s + p.y, 0) / Math.max(1, pts.length);
@@ -1313,6 +1350,7 @@
       dragging = false;
       pinchStartDist = Math.max(12, pointerDistance());
       pinchStartZoom = zoom;
+      lastMidX = pointerMidX();
       lastMidY = pointerMidY();
     } else {
       dragging = true;
@@ -1328,37 +1366,43 @@
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (tool?.move(e) || wardrobe?.move(e)) return;
     if (activePointers.size >= 2 && pinchStartDist > 0) {
-      // Two fingers: pinch to zoom + drag together to pan up/down the body
+      // Two fingers: pinch to zoom + drag together to pan both X & Y smoothly.
       const dist = pointerDistance();
       if (dist > 0) {
         zoom = clampZoom(pinchStartZoom * (dist / pinchStartDist));
       }
+      const midX = pointerMidX();
       const midY = pointerMidY();
-      panY = clampPan(panY + (midY - lastMidY) * panMetresPerPixel());
+      const mpp = panMetresPerPixel();
+      panX = clampPanX(panX - (midX - lastMidX) * mpp);
+      panY = clampPan(panY + (midY - lastMidY) * mpp);
+      lastMidX = midX;
       lastMidY = midY;
       return;
     }
     if (!dragging) return;
+    if (e.pointerType === 'touch' && performance.now() < postPinchIgnoreUntil) {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      return;
+    }
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
     lastX = e.clientX;
     lastY = e.clientY;
-    if (mousePanning) {
+    if (mousePanning || (e.pointerType === 'touch' && touchNavMode === 'pan')) {
       const mpp = panMetresPerPixel();
       panY = clampPan(panY + dy * mpp);
       panX = clampPanX(panX - dx * mpp);
       return;
     }
-    yawDeg = (yawDeg + dx * 0.65 + 360) % 360;
-    // On touch, vertical swipes belong to page scrolling (touch-action: pan-y), so only mouse tilts.
-    if (e.pointerType !== 'touch') {
-      pitchDeg = clampPitchDeg(pitchDeg + dy * 0.35);
-    }
+    yawDeg = (yawDeg + dx * (e.pointerType === 'touch' ? 0.58 : 0.65) + 360) % 360;
+    pitchDeg = clampPitchDeg(pitchDeg + dy * (e.pointerType === 'touch' ? 0.45 : 0.35));
   }
 
-  // Two-finger gestures must not scroll or zoom the page underneath the viewer.
+  // Native 3D touch inside the viewport: prevent browser scroll/pinch stealing orbit & pan gestures.
   function onTouchMove(e: TouchEvent) {
-    if (e.touches.length >= 2 && e.cancelable) e.preventDefault();
+    if (e.touches.length >= 1 && e.cancelable) e.preventDefault();
   }
 
   $effect(() => {
@@ -1379,12 +1423,14 @@
       dragging &&
       activePointers.size === 1 &&
       Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 10;
+    const wasPinching = activePointers.size >= 2;
     activePointers.delete(e.pointerId);
     if (activePointers.size === 0) mousePanning = false;
     if (activePointers.size < 2) {
       pinchStartDist = 0;
     }
     if (activePointers.size === 1) {
+      if (wasPinching) postPinchIgnoreUntil = performance.now() + 180;
       const remaining = [...activePointers.values()][0]!;
       dragging = true;
       lastX = remaining.x;
@@ -1622,7 +1668,18 @@
             (yawDeg + 360) % 360,
           )}°
         </span>
-        {#if !paired}<button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>{/if}
+        <div class="hud-actions">
+          <button
+            type="button"
+            class="hud-btn"
+            aria-pressed={touchNavMode === 'pan'}
+            onclick={() => (touchNavMode = touchNavMode === 'orbit' ? 'pan' : 'orbit')}
+            title="Switch single-finger touch drag between Orbit (rotate) and Pan (move)"
+          >
+            {touchNavMode === 'orbit' ? 'Touch: Orbit' : 'Touch: Pan'}
+          </button>
+          {#if !paired}<button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>{/if}
+        </div>
       </div>
       {#if !compact}
         <div class="rig3d-pan" role="group" aria-label="Camera controls">
@@ -1939,10 +1996,15 @@
     overflow: hidden;
     background: #121521;
     cursor: grab;
-    /* Vertical one-finger swipes scroll the page; sideways swipes spin the character. */
-    touch-action: pan-y;
+    /* Native 3D touch controls inside the viewer (1-finger orbit/pan, 2-finger pinch + pan); page scrolls outside. */
+    touch-action: none;
     -webkit-user-select: none;
     user-select: none;
+  }
+  .hud-actions {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
   }
   .rig3d-stage.compact .rig3d-viewport {
     height: 4.5rem;

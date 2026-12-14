@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import type { PairSession } from '../lib/studio/pair-session.svelte';
   import { cueLimit, readCues, writeCues, pairLayouts, pairMotions, placementControls, loadPair, writePair } from '../lib/studio/pair';
-  let { session: s, stop }: { session: PairSession; stop: () => void } = $props();
+  let { session: s, stop, preferredActionId = '' }: { session: PairSession; stop: () => void; preferredActionId?: string } = $props();
   const doc = $derived(s.doc);
   let message = $state(''),
     text = $state('');
@@ -9,7 +10,87 @@
     sequence = $state(''),
     cueNote = $state(''),
     alignNote = $state('');
+  let cycleActive = $state(false);
+  let cycleSpeed = $state(1.0);
+  let cycleStrokeMm = $state(34);
+  let cycleRaf = 0;
+
+  function stopCycle() {
+    cycleActive = false;
+    if (cycleRaf) {
+      cancelAnimationFrame(cycleRaf);
+      cycleRaf = 0;
+    }
+    if (doc.pending) doc.cancel();
+  }
+
+  $effect(() => {
+    const active = cycleActive && s.allowA && s.allowB && !!s.action && !s.playingCues && !s.keepApart;
+    if (!active) {
+      if (cycleRaf) {
+        cancelAnimationFrame(cycleRaf);
+        cycleRaf = 0;
+      }
+      if (doc.pending) doc.cancel();
+      if (cycleActive) cycleActive = false;
+      return;
+    }
+    const baseZ = Number(s.values['pair.z'] ?? 0);
+    const dirZ = s.action.startsWith('ba.') ? 1 : -1;
+    let startMs = 0;
+    if (!doc.pending) doc.begin('Rhythmic motion test');
+    const step = (now: number) => {
+      if (!cycleActive || !s.allowA || !s.allowB || !s.action || s.playingCues || s.keepApart) {
+        stopCycle();
+        return;
+      }
+      if (!startMs) startMs = now;
+      const elapsed = (now - startMs) / 1000;
+      const phase = 0.5 - 0.5 * Math.cos(elapsed * Math.PI * 2 * (0.45 * cycleSpeed));
+      const nextZ = Math.max(-1500, Math.min(1500, Math.round(baseZ + dirZ * cycleStrokeMm * phase)));
+      doc.preview({ 'pair.z': nextZ });
+      cycleRaf = requestAnimationFrame(step);
+    };
+    cycleRaf = requestAnimationFrame(step);
+    return () => {
+      if (cycleRaf) {
+        cancelAnimationFrame(cycleRaf);
+        cycleRaf = 0;
+      }
+      if (doc.pending) doc.cancel();
+    };
+  });
+
+  onDestroy(() => {
+    stopCycle();
+  });
+
+  function enableBothAndAlign() {
+    stopCycle();
+    if (s.separated) s.returnToMarks();
+    s.allowA = true;
+    s.allowB = true;
+    s.gesture = 'custom';
+    s.keepApart = false;
+    if (!s.action && s.actions.length) {
+      const preferred = preferredActionId && s.actions.some((a) => a.id === preferredActionId) ? preferredActionId : s.actions[0]!.id;
+      s.action = preferred;
+    }
+    const staged = s.action ? s.stageAction() : false;
+    alignNote = staged ? 'Both enabled & pose staged — aligning…' : 'Both enabled — aligning…';
+    const runAlign = () => {
+      if (!s.allowA || !s.allowB || !s.action) return;
+      const ok = s.align();
+      alignNote = ok
+        ? 'Both enabled, staged & aligned. Use depth/cycle controls or X-Ray to inspect.'
+        : 'Both enabled & staged. Click Align anchors once the pose settles.';
+    };
+    if (staged) setTimeout(runAlign, 380);
+    else requestAnimationFrame(() => requestAnimationFrame(runAlign));
+  }
+
   function loadSequence() {
+    stopCycle();
     try {
       const cues = readCues(sequence);
       s.setCues(cues);
@@ -20,7 +101,10 @@
     }
   }
   function permission(actor: 'A' | 'B', allowed: boolean) {
-    if (!allowed) s.withdraw();
+    if (!allowed) {
+      stopCycle();
+      s.withdraw();
+    }
     if (actor === 'A') s.allowA = allowed;
     else s.allowB = allowed;
     params = {};
@@ -91,6 +175,7 @@
       type="button"
       disabled={!s.allowA && !s.allowB}
       onclick={() => {
+        stopCycle();
         s.release(true);
         alignNote = '';
         params = {};
@@ -98,6 +183,11 @@
     >
       Release contact
     </button>
+    {#if s.actions.length}
+      <button type="button" disabled={s.playingCues} onclick={enableBothAndAlign}>
+        Enable both &amp; Align
+      </button>
+    {/if}
   </div>
   <div class="row">
     {#if s.separated}
@@ -128,6 +218,7 @@
           disabled={!s.allowA || !s.allowB}
           bind:value={s.action}
           onchange={() => {
+            stopCycle();
             s.gesture = 'custom';
             params = {};
             alignNote = '';
@@ -190,10 +281,31 @@
         <button
           type="button"
           disabled={s.keepApart || s.playingCues}
-          onclick={() => (alignNote = s.align() ? 'Applied nearest placement. Check clearance.' : 'Check direction, distance and anchor support.')}
+          onclick={() => {
+            stopCycle();
+            alignNote = s.align() ? 'Applied nearest placement. Check clearance.' : 'Check direction, distance and anchor support.';
+          }}
         >
           Align anchors
         </button>
+        <div class="row" data-testid="pair-motion-cycle">
+          <button
+            type="button"
+            disabled={!s.allowA || !s.allowB || s.keepApart || s.playingCues}
+            aria-pressed={cycleActive}
+            onclick={() => (cycleActive = !cycleActive)}
+          >
+            {cycleActive ? 'Stop motion cycle' : 'Play motion cycle'}
+          </button>
+          <label>
+            Speed {cycleSpeed.toFixed(1)}×
+            <input type="range" aria-label="Motion cycle speed" min="0.4" max="2.0" step="0.1" bind:value={cycleSpeed} />
+          </label>
+          <label>
+            Stroke {cycleStrokeMm} mm
+            <input type="range" aria-label="Motion cycle stroke" min="10" max="70" step="2" bind:value={cycleStrokeMm} />
+          </label>
+        </div>
         <span role="status">{alignNote}</span>
       {/if}
     </section>

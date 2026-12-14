@@ -175,9 +175,33 @@ export interface PairAction {
     correction?: () => THREE.Vector3 | null;
   };
 }
+export interface Rig3DPairPresetActorSpec {
+  label?: string;
+  bodyFrame?: 'feminine' | 'masculine' | 'neutral';
+  frameBlendPct?: string;
+  chestStyle?: string;
+  skin?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  heightPct?: string;
+  buildPct?: string;
+  customAnatomy?: Record<string, unknown>;
+}
+
+export interface Rig3DPairTestPreset {
+  id: string;
+  label: string;
+  description?: string;
+  actionId?: string;
+  actorA: Rig3DPairPresetActorSpec;
+  actorB: Rig3DPairPresetActorSpec;
+}
+
 export interface Rig3DAttachmentHook {
   /** A trusted attachment may expose actions supported by these two mounted actors. */
   pairActions?: (a: THREE.Object3D, b: THREE.Object3D) => readonly PairAction[];
+  /** Optional 1-click two-actor staging presets registered by an edition add-on. */
+  pairTestPresets?: readonly Rig3DPairTestPreset[];
   id: string;
   label?: string;
   adultOnly?: boolean;

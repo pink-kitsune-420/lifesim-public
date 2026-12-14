@@ -73,6 +73,7 @@
     type Rig3DSceneCollider,
     type Rig3DInspectionSettings,
     type InteriorCameraState,
+    type Rig3DPairTestPreset,
   } from '../lib/rig3d';
   import { parseReview, parseStudioView, reviewMesh } from '../lib/rig3d/studio-review';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
@@ -136,9 +137,11 @@
   let partner = $state<Partner>('Rowan');
   let pairError = $state('');
   let savedFigure = $state.raw<import('@lifesim/bundled').RigPalette | null>(null);
+  let pairPreferredActionId = $state('');
   function startPair(figures = false) {
     if (!stage || pair) return;
     pairError = '';
+    pairPreferredActionId = '';
     const session = new PairSession(partner, figures);
     try {
       if (figures) {
@@ -155,11 +158,56 @@
       pairError = e instanceof Error ? e.message : 'Could not start preview.';
     }
   }
+  function launchPairPreset(preset: Rig3DPairTestPreset) {
+    if (!stage || pair) return;
+    if (!adultAddon || !Number.isFinite(age) || age < 18) {
+      pairError = 'Adult edition and age 18+ are required.';
+      return;
+    }
+    pairError = '';
+    const pairAge = Math.max(18, Math.round(age));
+    const buildActor = (spec: Rig3DPairTestPreset['actorA'], id: 'A' | 'B') =>
+      rigPaletteFromVisualSpec(
+        {
+          ...$state.snapshot(visualSpec),
+          skin: (spec.skin as CharacterVisualSpec['skin']) ?? visualSpec.skin,
+          hairStyle: (spec.hairStyle as CharacterVisualSpec['hairStyle']) ?? visualSpec.hairStyle,
+          hairColor: (spec.hairColor as CharacterVisualSpec['hairColor']) ?? visualSpec.hairColor,
+          heightPct: spec.heightPct ?? '100',
+          buildPct: spec.buildPct ?? '100',
+          frameBlendPct: spec.frameBlendPct ?? (spec.bodyFrame === 'masculine' ? '-45' : spec.bodyFrame === 'feminine' ? '65' : '0'),
+          chestStyle: (spec.chestStyle as CharacterVisualSpec['chestStyle']) ?? 'flat',
+        },
+        {
+          actorId: 'pair-' + id,
+          age: pairAge,
+          bodyFrame: spec.bodyFrame ?? 'neutral',
+          chestTrait: spec.chestStyle ?? 'flat',
+          dressState: 'uncensored',
+          customAnatomy: (spec.customAnatomy as Record<string, string | boolean | number> | undefined) ?? {},
+        },
+      );
+    const session = new PairSession(partner, true);
+    try {
+      const palA = buildActor(preset.actorA, 'A');
+      const palB = buildActor(preset.actorB, 'B');
+      if (!canPairFigure(palA) || !canPairFigure(palB)) throw Error('Preset actors are not eligible for figure pair preview.');
+      pairPreferredActionId = preset.actionId ?? '';
+      stage.startPair(session, [palA, palB]);
+      colliderPreview.update(null, []);
+      pair = session;
+    } catch (e) {
+      session.dispose();
+      pairPreferredActionId = '';
+      pairError = e instanceof Error ? e.message : 'Could not start preset preview.';
+    }
+  }
   function stopPair() {
     if (!pair) return;
     stage?.stopPair();
     pair.dispose();
     pair = null;
+    pairPreferredActionId = '';
   }
 
   let tabPanel = $state<HTMLDivElement>();
@@ -592,6 +640,10 @@
   const modAttachments = $derived.by(() => {
     void modHookVersion;
     return rig3DAttachmentHooksOf({ actorAge: age });
+  });
+  const pairTestPresets = $derived.by(() => {
+    if (!adultAddon || !Number.isFinite(age) || age < 18) return [] as readonly Rig3DPairTestPreset[];
+    return modAttachments.flatMap((h) => h.pairTestPresets ?? []);
   });
 
   function changeProfile(style: string) {
@@ -1705,9 +1757,81 @@
       <div class="tab-panel" data-studio-scroll role="tabpanel" id="lab-panel" aria-labelledby={'lab-tab-' + activeTab} bind:this={tabPanel}>
         {#if activeTab === 'pair'}
           {#if pair}
-            <PairPanel session={pair} stop={stopPair} />
+            <div class="panel-box" data-testid="pair-inspection-controls">
+              <strong>Pair cutaway &amp; X-Ray</strong>
+              <div class="btn-strip" role="group" aria-label="Pair inspection modes">
+                <button
+                  type="button"
+                  class="pill-btn"
+                  aria-pressed={!!inspectionSettings.cutaway}
+                  onclick={() => (inspectionSettings = { ...inspectionSettings, cutaway: !inspectionSettings.cutaway })}
+                >
+                  Sagittal cutaway
+                </button>
+                <button
+                  type="button"
+                  class="pill-btn"
+                  aria-pressed={!!inspectionSettings.xray}
+                  onclick={() => (inspectionSettings = { ...inspectionSettings, xray: !inspectionSettings.xray })}
+                >
+                  X-Ray
+                </button>
+                {#if inspectionSettings.cutaway}
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    onclick={() => {
+                      const next = ((inspectionSettings.cutawayAngleDeg ?? 0) + 180 + 180) % 360 - 180;
+                      inspectionSettings = { ...inspectionSettings, cutawayAngleDeg: next };
+                    }}
+                  >
+                    Flip cutaway side
+                  </button>
+                {/if}
+              </div>
+              {#if inspectionSettings.xray}
+                <label>
+                  <span>Skin opacity · {Math.round((inspectionSettings.xrayOpacity ?? 0.25) * 100)}%</span>
+                  <input
+                    type="range"
+                    aria-label="Pair skin opacity"
+                    min="5"
+                    max="70"
+                    step="1"
+                    value={Math.round((inspectionSettings.xrayOpacity ?? 0.25) * 100)}
+                    oninput={(e) =>
+                      (inspectionSettings = {
+                        ...inspectionSettings,
+                        xrayOpacity: e.currentTarget.valueAsNumber / 100,
+                      })}
+                  />
+                </label>
+              {/if}
+            </div>
+            <PairPanel session={pair} stop={stopPair} preferredActionId={pairPreferredActionId} />
           {:else}
             <div class="panel-stack">
+              {#if pairTestPresets.length > 0}
+                <div class="panel-box" data-testid="quick-pair-presets">
+                  <h3>Quick-launch pair scenarios · 18+</h3>
+                  <p>
+                    Stage two configured adult figures in 1 click. Each scenario starts with contact off — click <strong>Enable both &amp; Align</strong>
+                    inside the preview to test live contact, bending, and X-Ray.
+                  </p>
+                  <div class="btn-strip" role="group" aria-label="Quick-launch pair scenarios">
+                    {#each pairTestPresets as preset (preset.id)}
+                      <button
+                        type="button"
+                        class="pill-btn"
+                        title={preset.description ?? preset.label}
+                        onclick={() => launchPairPreset(preset)}
+                      >
+                        {preset.label}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
               <h3>Stage two characters</h3>
               <p>
                 Preview your Lab character alongside a second adult. Both wear a T-shirt and jeans. The solo character and camera return when you
@@ -2474,6 +2598,27 @@
                 }}
               >
                 Interior scope
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                onclick={() => {
+                  const portId = selectedOrificeId || 'mouth';
+                  const existing = sceneData.ports.find((p) => p.portId === portId)?.objects?.length ?? 0;
+                  if (!existing) addObject();
+                  const port = sceneData.ports.find((p) => p.portId === portId);
+                  const firstObj = port?.objects?.[0];
+                  if (firstObj) {
+                    adjustObject(portId, 0, firstObj, {
+                      depthMm: Math.max(firstObj.depthMm ?? 0, 42),
+                      motion: { kind: 'stroke', hz: 0.45, amplitudeMm: 18, amplitudeDeg: 0 },
+                    });
+                  }
+                  inspectionSettings = { ...inspectionSettings, xray: true, xrayOpacity: inspectionSettings.xrayOpacity ?? 0.28 };
+                  if (cameraMode === 'full') focusCamera('lower');
+                }}
+              >
+                Test object + X-Ray
               </button>
             </div>
             {#if inspectionSettings.cutaway}
@@ -3683,6 +3828,9 @@
     align-self: stretch;
     max-height: none;
     position: static;
+  }
+  .controls:has(.subtabs-bar) {
+    grid-template-rows: auto auto minmax(0, 1fr);
   }
   .tab-panel {
     min-height: 0;
