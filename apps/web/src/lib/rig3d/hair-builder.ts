@@ -3,6 +3,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { HairBackId, HairBangsId, HairTextureId, RigPalette } from '@lifesim/bundled';
 import type { RigStyleProfile } from './style-profile';
 
+import { hairBinding } from './hair-motion';
+import { buildSculptedHairLockGeometry, lockGeometry, separateLocks, type LockRing } from './hair-lock';
+import { createSkullFitter, buildSmoothScalpCap, type UniversalHeadHairAnchors } from './hair-scalp';
+export type { UniversalHeadHairAnchors } from './hair-scalp';
+export { buildSculptedHairLockGeometry } from './hair-lock';
+
 export interface ModularHairSlots {
   root: THREE.Group;
   scalpMesh: THREE.Mesh;
@@ -12,380 +18,14 @@ export interface ModularHairSlots {
   geometries: THREE.BufferGeometry[];
 }
 
-export interface UniversalHeadHairAnchors {
-  /** Left-to-right half-width of the upper skull in meters (~0.080..0.092m). */
-  headRx: number;
-  /** Front-to-back half-depth of the skull in meters (~0.098..0.114m). */
-  headRz: number;
-  /** Vertical reference span from chin-base to crown (~0.22..0.26m). */
-  headH: number;
-  /** Origin in head-bone local coordinates where normalized hair space (refY = 0..1) starts. */
-  origin: THREE.Vector3;
-  /** Cranial center Z in head-bone local coordinates. */
-  skullCenterZ: number;
-  /** Upper-skull reference vertices (in head-bone local coordinates) for collision-free fitting. */
-  skullSamples: Float32Array;
-}
-
-function clamp(n: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, n));
-}
-
 function textureWaveOffset(texture: HairTextureId, t: number, phase: number): number {
   const amp = texture === 'coily' ? 0.11 : texture === 'curly' ? 0.075 : texture === 'wavy' ? 0.036 : 0.005;
   const freq = texture === 'coily' ? 14 : texture === 'curly' ? 10 : 5.8;
   return amp * Math.sin(t * freq + phase) * THREE.MathUtils.smoothstep(t, 0.16, 0.56);
 }
 
-/** Build a watertight sculpted crescent-cross-section 3D hair lock along a CatmullRom curve using a twist-free Bishop frame. */
-export function buildSculptedHairLockGeometry(
-  pts: THREE.Vector3[],
-  baseWidth: number,
-  tipWidth: number,
-  thickness: number,
-  segments = 18,
-  camber = 0.14,
-): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3(pts);
-  const crossPts = 8;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const skullOrigin = new THREE.Vector3(0, 0.065, 0.0);
-  const prevOutward = new THREE.Vector3();
-
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const pos = curve.getPoint(t);
-    const tangent = curve.getTangent(t).normalize();
-
-    const radial = new THREE.Vector3().subVectors(pos, skullOrigin);
-    if (radial.lengthSq() < 0.0001) radial.set(0, 0.6, 0.8);
-    radial.normalize();
-
-    const projRadial = radial.clone().addScaledVector(tangent, -radial.dot(tangent));
-    if (projRadial.lengthSq() < 0.0001) projRadial.set(0, 0, 1);
-    projRadial.normalize();
-
-    let outward: THREE.Vector3;
-    if (i === 0) {
-      outward = projRadial;
-    } else {
-      // Parallel-transport previous frame and softly guide toward skull outward to hug head cleanly without twisting
-      const transported = prevOutward.clone().addScaledVector(tangent, -prevOutward.dot(tangent));
-      if (transported.lengthSq() < 0.0001) transported.copy(projRadial);
-      else transported.normalize();
-      if (transported.dot(projRadial) > -0.2) {
-        transported.lerp(projRadial, 0.25).normalize();
-      }
-      outward = transported;
-    }
-    prevOutward.copy(outward);
-
-    const across = new THREE.Vector3().crossVectors(outward, tangent);
-    if (across.lengthSq() < 0.0001) across.set(1, 0, 0);
-    across.normalize();
-
-    const rootEase = t < 0.16 ? 0.42 + (t / 0.16) * 0.58 : 1;
-    const tipTaper = 1 - Math.pow(t, 2.2);
-    const w = (baseWidth * (1 - t) + tipWidth * t) * rootEase * (0.18 + 0.82 * tipTaper);
-    const th = thickness * (0.24 + 0.76 * (1 - t * 0.78));
-
-    for (let j = 0; j < crossPts; j++) {
-      const angle = (j / crossPts) * Math.PI * 2;
-      const sx = Math.cos(angle);
-      const sy = Math.sin(angle);
-      const arch = camber * w * (1 - sx * sx);
-      const vx = pos.x + across.x * sx * w + outward.x * (sy * th + arch);
-      const vy = pos.y + across.y * sx * w + outward.y * (sy * th + arch);
-      const vz = pos.z + across.z * sx * w + outward.z * (sy * th + arch);
-      positions.push(vx, vy, vz);
-      uvs.push(0.5 + 0.5 * sx, 1 - t);
-    }
-  }
-
-  for (let i = 0; i < segments; i++) {
-    for (let j = 0; j < crossPts; j++) {
-      const next = (j + 1) % crossPts;
-      const a = i * crossPts + j;
-      const aNext = i * crossPts + next;
-      const b = (i + 1) * crossPts + j;
-      const bNext = (i + 1) * crossPts + next;
-      // Right-handed (across, outward, tangent): (aNext-a)=+outward, (b-a)=+tangent -> outward x tangent = +across (outward)
-      indices.push(a, aNext, b, aNext, bNext, b);
-    }
-  }
-
-  // Closed root & tip pole caps (0 boundary edges)
-  const rootPos = curve.getPoint(0);
-  const rootCapIdx = positions.length / 3;
-  positions.push(rootPos.x, rootPos.y, rootPos.z);
-  uvs.push(0.5, 1);
-  for (let j = 0; j < crossPts; j++) {
-    const next = (j + 1) % crossPts;
-    indices.push(rootCapIdx, next, j);
-  }
-
-  const tipPos = curve.getPoint(1);
-  const tipCapIdx = positions.length / 3;
-  positions.push(tipPos.x, tipPos.y, tipPos.z);
-  uvs.push(0.5, 0);
-  const lastRing = segments * crossPts;
-  for (let j = 0; j < crossPts; j++) {
-    const next = (j + 1) % crossPts;
-    indices.push(tipCapIdx, lastRing + j, lastRing + next);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Build a spherical max-radius lookup over ALL morphed upper-skull vertices (36 azimuth x 22 elevation)
- * and push hair vertices outside the 3x3 local maximum + minClearance so no crown scalp pokes through.
- */
-function createSkullFitter(anchors: UniversalHeadHairAnchors) {
-  const cx = anchors.origin.x;
-  const cy = anchors.origin.y + anchors.headH * 0.54;
-  const cz = anchors.skullCenterZ;
-  const samples = anchors.skullSamples;
-
-  const NAZ = 36;
-  const NEL = 22;
-  const grid = new Float32Array(NAZ * NEL);
-  for (let s = 0; s < samples.length; s += 3) {
-    const sx = samples[s]! - cx;
-    const sy = samples[s + 1]! - cy;
-    const sz = samples[s + 2]! - cz;
-    const r = Math.hypot(sx, sy, sz);
-    if (r < 0.01) continue;
-    const phi = Math.atan2(sx, sz); // -pi..pi
-    const cosT = Math.max(-1, Math.min(1, sy / r));
-    const el = Math.acos(cosT); // 0..pi
-    const ai = Math.min(NAZ - 1, Math.max(0, Math.floor(((phi + Math.PI) / (Math.PI * 2)) * NAZ)));
-    const ei = Math.min(NEL - 1, Math.max(0, Math.floor((el / Math.PI) * NEL)));
-    const idx = ei * NAZ + ai;
-    if (r > grid[idx]!) grid[idx] = r;
-  }
-
-  // Fill empty pole/sparse cells via 2-pass neighbor max so crown vertices never fall through grid==0
-  for (let pass = 0; pass < 2; pass++) {
-    const prev = grid.slice();
-    for (let ei = 0; ei < NEL; ei++) {
-      for (let ai = 0; ai < NAZ; ai++) {
-        if (prev[ei * NAZ + ai]! > 0) continue;
-        let best = 0;
-        for (let de = -1; de <= 1; de++) {
-          const e2 = Math.min(NEL - 1, Math.max(0, ei + de));
-          for (let da = -1; da <= 1; da++) {
-            const a2 = (ai + da + NAZ) % NAZ;
-            const v = prev[e2 * NAZ + a2]!;
-            if (v > best) best = v;
-          }
-        }
-        if (best > 0) grid[ei * NAZ + ai] = best;
-      }
-    }
-  }
-
-  // Every lock on this head uses the same morphed skull.
-  return (geo: THREE.BufferGeometry, minClearance = 0.0065) => {
-    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      if (vy < anchors.origin.y + anchors.headH * 0.25) continue;
-
-      const dx = vx - cx;
-      const dy = vy - cy;
-      const dz = vz - cz;
-      const len = Math.hypot(dx, dy, dz);
-      if (len < 0.001) continue;
-      const phi = Math.atan2(dx, dz);
-      const el = Math.acos(Math.max(-1, Math.min(1, dy / len)));
-      const ai = Math.min(NAZ - 1, Math.max(0, Math.floor(((phi + Math.PI) / (Math.PI * 2)) * NAZ)));
-      const ei = Math.min(NEL - 1, Math.max(0, Math.floor((el / Math.PI) * NEL)));
-
-      let maxR = 0;
-      for (let de = -1; de <= 1; de++) {
-        const e2 = Math.min(NEL - 1, Math.max(0, ei + de));
-        for (let da = -1; da <= 1; da++) {
-          const a2 = (ai + da + NAZ) % NAZ;
-          const val = grid[e2 * NAZ + a2]!;
-          if (val > maxR) maxR = val;
-        }
-      }
-
-      const crownBoost = dy > 0 ? 0.0022 : 0;
-      if (maxR > 0 && len < maxR + minClearance + crownBoost) {
-        const scale = (maxR + minClearance + crownBoost) / len;
-        pos.setXYZ(i, cx + dx * scale, cy + dy * scale, cz + dz * scale);
-      }
-    }
-    pos.needsUpdate = true;
-    geo.computeVertexNormals();
-  };
-}
-
-function buildSmoothScalpCap(
-  fit: ReturnType<typeof createSkullFitter>,
-  anchors: UniversalHeadHairAnchors,
-  bangs: HairBangsId,
-  back: HairBackId,
-  waveAmp: number,
-): THREE.BufferGeometry {
-  const { headRx, headRz, headH, origin, skullCenterZ } = anchors;
-  const rows = 28;
-  const sectors = 64;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const isUpdo = back === 'top-bun' || back === 'low-ponytail' || back === 'twin-braids';
-  const napeRefY = back === 'cropped' ? 0.17 : isUpdo ? 0.22 : 0.24;
-  const frontHairlineY = bangs === 'none' || bangs === 'pushed-back' ? 0.72 : 0.71;
-
-  for (let r = 0; r <= rows; r++) {
-    const t = r / rows;
-    for (let j = 0; j <= sectors; j++) {
-      const u = j / sectors;
-      const phi = (u - 0.5) * Math.PI * 2;
-      const angle = Math.abs(phi);
-
-      const temple = THREE.MathUtils.smoothstep(angle, 0.55, 1.35);
-      const earArch = 0.15 * Math.exp(-Math.pow(angle - 1.65, 2) / 0.14);
-      const backBlend = THREE.MathUtils.smoothstep(angle, 1.72, 2.72);
-
-      const hemRefY = THREE.MathUtils.lerp(frontHairlineY, 0.34 + earArch, temple) * (1 - backBlend) + napeRefY * backBlend;
-      const equator = 0.48;
-      const rise = 0.535;
-      const maxTheta = Math.acos(clamp((hemRefY - equator) / rise, -0.58, 0.98));
-      const theta = maxTheta * t;
-
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      const rimTuck = Math.pow(Math.max(0, (t - 0.88) / 0.12), 2) * 0.03;
-      const fullness = 1.078 + waveAmp * 0.12 * (isUpdo ? 0.25 : 1) * sinT - rimTuck;
-
-      const x = origin.x + headRx * Math.sin(phi) * sinT * fullness;
-      const napeTuck = backBlend * Math.max(0, t - 0.62) * 0.12 * headRz;
-      const z = skullCenterZ + headRz * Math.cos(phi) * sinT * (fullness + 0.03) + napeTuck;
-      const y = origin.y + headH * (equator + rise * cosT);
-
-      positions.push(x, y, z);
-      uvs.push(u, 1 - t);
-    }
-  }
-
-  for (let r = 0; r < rows; r++) {
-    for (let j = 0; j < sectors; j++) {
-      const a = r * (sectors + 1) + j;
-      const b = a + sectors + 1;
-      if (r > 0) indices.push(a, b, a + 1);
-      indices.push(a + 1, b, b + 1);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  fit(geo, 0.0075);
-  return geo;
-}
-
-function buildDrapedBackCurtain(
-  fit: ReturnType<typeof createSkullFitter>,
-  anchors: UniversalHeadHairAnchors,
-  back: HairBackId,
-  texture: HairTextureId,
-  endRefY: number,
-): THREE.BufferGeometry {
-  const { headRx, headRz, headH, origin, skullCenterZ } = anchors;
-  const rows = 20;
-  const cols = 36;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const isBob = back === 'chin-bob';
-  const isCropped = back === 'cropped';
-  const waveAmp = texture === 'coily' ? 0.11 : texture === 'curly' ? 0.075 : texture === 'wavy' ? 0.036 : 0.007;
-  const angSpan = isCropped ? 0.34 : 0.42;
-
-  for (let r = 0; r <= rows; r++) {
-    const t = r / rows;
-    for (let c = 0; c <= cols; c++) {
-      const f = c / cols;
-      const ang = THREE.MathUtils.lerp(Math.PI * (1 - angSpan), Math.PI * (1 + angSpan), f);
-      const edgeTaper = Math.sin(f * Math.PI);
-      const tipWave = (0.02 * Math.sin(f * Math.PI * 8) + 0.01 * Math.cos(f * Math.PI * 5)) * t * edgeTaper;
-
-      const equator = 0.48;
-      const rise = 0.525;
-      const crownSplit = 0.36;
-
-      let refY: number;
-      let radialNorm: number;
-      if (t <= crownSplit) {
-        const s = t / crownSplit;
-        const thetaStart = THREE.MathUtils.lerp(0.95, 0.55, edgeTaper);
-        const theta = THREE.MathUtils.lerp(thetaStart, Math.PI * 0.52, s);
-        refY = equator + rise * Math.cos(theta);
-        radialNorm = 1.07 * Math.sin(theta) * (0.95 + 0.05 * edgeTaper);
-      } else {
-        const d = (t - crownSplit) / (1 - crownSplit);
-        const startY = equator + rise * Math.cos(Math.PI * 0.52);
-        const targetEndY = endRefY + (1 - edgeTaper) * (isCropped ? 0.08 : 0.12);
-        refY = THREE.MathUtils.lerp(startY, targetEndY, d) + tipWave;
-        const flare = isCropped
-          ? -0.22 * Math.pow(d, 1.2)
-          : isBob
-            ? 0.05 * Math.sin(d * Math.PI) - 0.08 * d * d
-            : 0.14 * THREE.MathUtils.smoothstep(d, 0.12, 0.85);
-        radialNorm = (1.07 + flare) * (0.95 + 0.05 * edgeTaper);
-      }
-
-      const rx = headRx * radialNorm;
-      const rz = headRz * radialNorm;
-      const wave = waveAmp * headRx * Math.sin(t * (texture === 'coily' ? 14 : 7) + f * Math.PI * 6) * THREE.MathUtils.smoothstep(t, 0.25, 0.65);
-      const backPush = !isBob && !isCropped ? -0.26 * headRz * THREE.MathUtils.smoothstep(t, 0.36, 0.78) : 0;
-
-      const x = origin.x + Math.sin(ang) * rx + wave * 0.65;
-      const z = skullCenterZ + Math.cos(ang) * rz + backPush + wave * 0.35;
-      const y = origin.y + headH * refY;
-
-      positions.push(x, y, z);
-      uvs.push(f, 1 - t);
-    }
-  }
-
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const a = r * (cols + 1) + c;
-      const b = a + cols + 1;
-      indices.push(a, b, a + 1, a + 1, b, b + 1);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  fit(geo, 0.0115);
-  return geo;
-}
-
-// One unmounted shape per editing view. Keep only CPU geometry and fitted
-// coordinates. A colour change always picks up the new materials. A change
-// to even one skull sample invalidates the fit.
 interface HairFit {
+  key: string;
   bangs: HairBangsId;
   back: HairBackId;
   texture: HairTextureId;
@@ -399,10 +39,17 @@ interface HairFit {
   }[];
 }
 
+// One unmounted set of CPU buffers per editing view. A cache hit
+// clones the buffers and picks up the current rig and materials.
 const lastFit = new WeakMap<object, HairFit>();
 
 function sameHead(a: UniversalHeadHairAnchors, b: UniversalHeadHairAnchors) {
   if (
+    a.shoulderFall !== b.shoulderFall ||
+    a.frontDepth?.length !== b.frontDepth?.length ||
+    a.frontDepth?.some((d, i) => d !== b.frontDepth?.[i]) ||
+    a.backDepth?.length !== b.backDepth?.length ||
+    a.backDepth?.some((d, i) => d !== b.backDepth?.[i]) ||
     a.headRx !== b.headRx ||
     a.headRz !== b.headRz ||
     a.headH !== b.headH ||
@@ -417,6 +64,7 @@ function sameHead(a: UniversalHeadHairAnchors, b: UniversalHeadHairAnchors) {
 
 /** Build modular 4-slot 3D hair (scalp/cap, bangs, sides, back) aligned to MakeHuman's morphed skull. */
 export function buildUniversalHairSlots(opts: {
+  skeleton?: THREE.Skeleton;
   fitScope?: object;
   pal: RigPalette;
   anchors: UniversalHeadHairAnchors;
@@ -431,13 +79,9 @@ export function buildUniversalHairSlots(opts: {
 }): ModularHairSlots {
   const { anchors, bangs, back, texture, hairMat, strandMat, accentMat, addTrackedMesh } = opts;
 
+  const drape = back === 'shoulder' || back === 'mid-back' || back === 'waist-long' || back === 'half-up';
+  const { key, mesh: follow } = hairBinding(back === 'buzz' ? undefined : opts.skeleton, anchors.shoulderFall);
   const activeStrandMat = strandMat ?? hairMat;
-  const { headRx, headRz, headH, origin, skullCenterZ } = anchors;
-  const headR = (headRx + headRz) * 0.5;
-
-  const p = (nx: number, refY: number, nz: number): THREE.Vector3 =>
-    new THREE.Vector3(origin.x + nx * headRx, origin.y + refY * headH, skullCenterZ + nz * headRz);
-
   const root = new THREE.Group();
   root.name = 'hair_group';
   const bangsGroup = new THREE.Group();
@@ -456,13 +100,20 @@ export function buildUniversalHairSlots(opts: {
     return { root, scalpMesh, bangsGroup, sidesGroup, backGroup, geometries };
   };
   const cached = scope && lastFit.get(scope);
-  if (cached && cached.bangs === bangs && cached.back === back && cached.texture === texture && sameHead(cached.anchors, anchors)) {
+  if (
+    cached &&
+    cached.key === key &&
+    cached.bangs === bangs &&
+    cached.back === back &&
+    cached.texture === texture &&
+    sameHead(cached.anchors, anchors)
+  ) {
     let scalpMesh: THREE.Mesh | undefined;
     for (const part of cached.parts) {
       const geometry = part.geometry.clone();
       geometries.push(geometry);
       const target = slots[part.slot]!;
-      const mesh = new THREE.Mesh(geometry, target === root ? hairMat : target === backGroup ? accentMat : activeStrandMat);
+      const mesh = follow(geometry, target === root ? hairMat : target === backGroup ? accentMat : activeStrandMat, drape && target === root);
       mesh.name = part.name;
       mesh.position.copy(part.position);
       mesh.rotation.copy(part.rotation);
@@ -486,18 +137,35 @@ export function buildUniversalHairSlots(opts: {
     if (target !== root) target.add(mesh);
     else if (scope)
       lastFit.set(scope, {
+        key,
         bangs,
         back,
         texture,
-        anchors: { ...anchors, origin: anchors.origin.clone(), skullSamples: anchors.skullSamples.slice() },
+        anchors: {
+          ...anchors,
+          origin: anchors.origin.clone(),
+          frontDepth: anchors.frontDepth?.slice(),
+          backDepth: anchors.backDepth?.slice(),
+          skullSamples: anchors.skullSamples.slice(),
+        },
         parts,
       });
   };
   const fit = createSkullFitter(anchors);
+  const { origin, skullCenterZ } = anchors;
+  const {
+    scale: { x: headRx, z: headRz },
+    height: headH,
+  } = fit;
+  const headR = (headRx + headRz) * 0.5;
+
+  const p = (nx: number, refY: number, nz: number): THREE.Vector3 =>
+    new THREE.Vector3(origin.x + nx * headRx, origin.y + refY * headH, skullCenterZ + nz * headRz);
+
   const waveAmp = texture === 'coily' ? 0.16 : texture === 'curly' ? 0.11 : texture === 'wavy' ? 0.05 : 0.01;
 
   if (back === 'buzz') {
-    const buzzGeo = buildSmoothScalpCap(fit, anchors, 'none', 'cropped', 0.0);
+    const buzzGeo = buildSmoothScalpCap(fit, anchors, 'none', 'buzz', texture, 0.0);
     geometries.push(buzzGeo);
     const scalpMesh = new THREE.Mesh(buzzGeo, hairMat);
     scalpMesh.name = 'hair_cap';
@@ -505,25 +173,55 @@ export function buildUniversalHairSlots(opts: {
     return finish(scalpMesh);
   }
 
-  const scalpGeo = buildSmoothScalpCap(fit, anchors, bangs, back, waveAmp);
+  const scalpGeo = buildSmoothScalpCap(fit, anchors, bangs, back, texture, waveAmp);
   const backHairParts: THREE.BufferGeometry[] = [scalpGeo];
 
   const addLock = (target: THREE.Group, pts: THREE.Vector3[], baseW: number, tipW: number, thick: number, segs = 18, clearance = 0.0115) => {
-    // Broad silky ribbon geometry sitting cleanly above scalpGeo (0.0115+ vs 0.0075) with zero Z-fighting
-    const geo = buildSculptedHairLockGeometry(pts, baseW * 1.08, Math.max(tipW * 1.32, baseW * 0.48), thick * 0.78, segs, 0.12);
-    fit(geo, clearance);
+    // The guide starts under the cap, then rises clear at the temple.
+    const twist = texture === 'coily' ? 1 : texture === 'curly' ? 0.68 : 0;
+    const hanging = target === sidesGroup && clearance > 0.018;
+    let path = fit.guide(pts, clearance + 0.0015 + twist * (hanging ? 0.014 : 0.004));
+    if (twist > 0) {
+      const curve = new THREE.CatmullRomCurve3(path);
+      const length = curve.getLength();
+      const side = target === sidesGroup;
+      const s = Math.sign(path[0]!.x - origin.x);
+      const n = target.children.length;
+      const phase = n * 2.33 + (side ? s * 0.94 : 0);
+      const wave = length * (side ? 48 : 33) * (1 + 0.15 * twist);
+      const amplitude = twist * (side ? 0.0122 : 0.007) * THREE.MathUtils.smoothstep(length, 0.02, 0.175);
+      const detail = Math.max(segs, Math.ceil(2.84 * wave));
+      segs = detail;
+      path = curve.getSpacedPoints(detail);
+      for (let i = 0; i < path.length; i++) {
+        const t = i / detail,
+          w = path[i]!;
+        const turns = phase + t * wave;
+        const a = amplitude * THREE.MathUtils.smoothstep(t, 0.08, 0.63);
+        w.x += a * (0.9 * Math.sin(turns) + s * 1.14);
+        w.z += a * (0.83 * Math.cos(turns) + 0.82);
+        if (side) {
+          if (hanging) w.x += s * 0.013 * twist * Math.sin(Math.PI * t) ** 2;
+          fit.push(w, 0.0058 + 0.013 * THREE.MathUtils.smoothstep(t, 0.02, 0.38));
+        } else fit.push(w, 0.0043 + 0.0053 * THREE.MathUtils.smoothstep(t, 0.018, 0.28) - 0.002 * THREE.MathUtils.smoothstep(t, 0.68, 1));
+      }
+    }
+    if (hanging) segs = Math.max(segs, 26);
+    const geo = buildSculptedHairLockGeometry(
+      path,
+      baseW * (1.005 - 0.111 * twist),
+      Math.max(tipW * 1.26, baseW * 0.48),
+      thick * (1.45 + 0.33 * twist),
+      segs,
+      0.12,
+      fit.center,
+    );
     geometries.push(geo);
-    const m = new THREE.Mesh(geo, activeStrandMat);
+    const m = follow(geo, activeStrandMat);
     mount(target, m);
   };
 
-  const addBackLockPart = (pts: THREE.Vector3[], baseW: number, tipW: number, thick: number, segs = 18) => {
-    const geo = buildSculptedHairLockGeometry(pts, baseW * 1.18, tipW * 1.15, thick, segs, 0.1);
-    fit(geo, 0.0095);
-    backHairParts.push(geo);
-  };
-
-  // Bangs (hugging true cranium forehead & temples cleanly without duck-bill projection)
+  // Fringe and temple guides use the fitted head axes.
   if (bangs !== 'none') {
     if (bangs === 'pushed-back') {
       for (const side of [-1, 1]) {
@@ -583,146 +281,261 @@ export function buildUniversalHairSlots(opts: {
       const count = 6;
       for (let k = 0; k < count; k++) {
         const u = (k / (count - 1)) * 2 - 1;
-        const nx = u * 0.6;
+        const nx = u * (isBlunt ? 0.63 : 0.677);
         const nzArch = Math.cos(u * 0.65) * 0.88;
-        const lenJitter = isBlunt ? 0.008 * Math.cos(k * 2.1) : 0.02 * Math.sin(k * 2.7) + 0.008;
-        const tipY = (isBlunt ? 0.66 : 0.64) + lenJitter + Math.abs(u) * (isBlunt ? 0.008 : -0.024);
-        const sweepX = nx * (isBlunt ? 1.02 : 1.06) + (isBlunt ? 0 : Math.sin(k * 1.9) * 0.025);
+        const lenJitter = isBlunt ? 0.008 * Math.cos(k * 2.1) : 0.024 * Math.cos(k * 3.55) - 0.006;
+        const tipY = (isBlunt ? 0.668 : 0.672) + lenJitter + Math.abs(u) * (isBlunt ? 0.008 : -0.024);
+        const sweepX = nx * (isBlunt ? 1.02 : 1.05) + (isBlunt ? 0 : 0.125 + 0.068 * Math.sin(k * 2.33));
         addLock(
           bangsGroup,
-          [p(nx * 0.5, 0.93, 0.36), p(nx * 0.86, 0.83, nzArch * 0.92), p(nx, 0.73, nzArch * 0.98), p(sweepX, tipY, nzArch * 0.94)],
-          headR * (isBlunt ? 0.22 : 0.17),
-          headR * (isBlunt ? 0.17 : 0.095),
-          headR * (isBlunt ? 0.028 : 0.022),
+          [
+            p(nx * 0.69 - 0.16, 0.952, 0.095),
+            p(nx * 0.86 - 0.153, 0.902, nzArch * 0.75),
+            p(nx - 0.122, 0.8, nzArch * 0.965),
+            p(nx - 0.04, 0.708, nzArch),
+            p(sweepX, tipY, nzArch * 0.897),
+          ],
+          headR * (isBlunt ? 0.22 : 0.187),
+          headR * (isBlunt ? 0.17 : 0.117),
+          headR * (isBlunt ? 0.032 : 0.029),
         );
       }
     }
   }
 
-  // Sides / softly tucked temple framing locks (positioned behind cheekbones, curving naturally with jaw)
+  // Guide side locks around the temple and clear of the jaw.
   const isUpdo = back === 'top-bun' || back === 'low-ponytail' || back === 'twin-braids';
-  const sideEndRefY = back === 'cropped' ? 0.34 : back === 'chin-bob' ? 0.1 : isUpdo ? 0.26 : back === 'shoulder' ? -0.18 : -0.42;
+  const sideEndRefY = back === 'cropped' ? 0.426 : back === 'chin-bob' ? 0.1 : isUpdo ? 0.26 : back === 'shoulder' ? -0.18 : -0.42;
   for (const side of [-1, 1]) {
     const strands = back === 'cropped' ? 1 : 2;
     for (let s = 0; s < strands; s++) {
-      const nzFront = 0.24 - s * 0.16;
+      const nzFront = 0.41 - s * 0.134;
       const nxBase = side * (0.98 + s * 0.04);
       const pts: THREE.Vector3[] = [];
       const steps = 6;
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
-        const refY = THREE.MathUtils.lerp(0.74, sideEndRefY + s * 0.08, t);
+        const refY = THREE.MathUtils.lerp(0.885, sideEndRefY + s * 0.08, t);
         const wOff = textureWaveOffset(texture, t, side * 1.2 + s);
-        const inward = back === 'chin-bob' ? -0.08 * t * t : back === 'cropped' ? -0.04 * t : 0.06 * Math.sin(t * Math.PI);
-        pts.push(p(nxBase + side * inward + wOff * 0.5, refY, nzFront + (back === 'chin-bob' ? 0.06 * t : -0.14 * t) + wOff * 0.3));
+        const inward = back === 'chin-bob' ? -0.08 * t * t : back === 'cropped' ? -0.046 * t : 0.06 * Math.sin(t * Math.PI);
+        if (back === 'cropped' || isUpdo) {
+          pts.push(
+            p(
+              nxBase + side * inward + wOff * 0.5,
+              refY,
+              nzFront + 0.128 * Math.sin(t * 3.65) - 0.1 * (1 - t) + (back === 'cropped' ? -0.14 : -0.089) * t + wOff * 0.3,
+            ),
+          );
+        } else {
+          const front = THREE.MathUtils.smoothstep(-refY, -0.19, 0.49);
+          const edge = THREE.MathUtils.smoothstep(t, 0, 0.39);
+          const nx = 1.019 + s * 0.045 + (0.176 + 0.063 * waveAmp) * Math.sin(t * Math.PI) + 0.19 * front;
+          const nz = 0.281 + 0.205 * Math.sin(t * 3.1) + 0.694 * front - s * 0.157;
+          pts.push(p(side * nx + wOff * 0.76, refY, nz + wOff * 0.88 + 0.071 * edge));
+        }
       }
-      addLock(sidesGroup, pts, headR * (back === 'cropped' ? 0.16 : 0.22), headR * 0.14, headR * 0.026);
+      addLock(
+        sidesGroup,
+        pts,
+        headR * (back === 'cropped' ? 0.155 : 0.199),
+        headR * 0.14,
+        headR * 0.033,
+        18,
+        back === 'cropped' ? 0.0076 : isUpdo ? 0.0103 : 0.022,
+      );
     }
   }
 
-  // Back Volume
-  const lengthBottomRefY: Record<HairBackId, number> = {
-    buzz: 0.25,
-    cropped: 0.16,
-    'chin-bob': 0.04,
-    shoulder: -0.34,
-    'mid-back': -0.95,
-    'waist-long': -1.62,
-    'half-up': -0.78,
-    'top-bun': 0.22,
-    'low-ponytail': 0.2,
-    'twin-braids': 0.2,
+  // Bind plaits, tails and buns to the same fitted envelope.
+  const fall = anchors.shoulderFall ?? headH * 0.865;
+  const tieAt = (position: THREE.Vector3, direction: THREE.Vector3, radius: number, thickness = 0.0038, flat = false) => {
+    const tieGeo = new THREE.TorusGeometry(radius, thickness, 8, 24);
+    geometries.push(tieGeo);
+    if (flat) {
+      // A plait is wider across the three cords than it is deep.
+      const x = new THREE.Vector3(1, 0, 0).projectOnPlane(direction).normalize();
+      const y = new THREE.Vector3().crossVectors(direction, x);
+      tieGeo.scale(1, 0.71, 1).applyMatrix4(new THREE.Matrix4().makeBasis(x, y, direction));
+    } else tieGeo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction));
+    tieGeo.translate(position.x, position.y, position.z);
+    const tie = follow(tieGeo, accentMat);
+    mount(backGroup, tie);
   };
-
-  if (back === 'top-bun') {
-    const bunGeo = new THREE.SphereGeometry(headR * 0.39, 22, 16);
-    bunGeo.scale(1.06, 0.86, 1.0);
-    const bp = p(0, 1.0, -0.34);
-    bunGeo.translate(bp.x, bp.y, bp.z);
-    backHairParts.push(bunGeo);
-    const tieGeo = new THREE.TorusGeometry(headR * 0.3, 0.0042, 8, 20);
-    geometries.push(tieGeo);
-    const tie = new THREE.Mesh(tieGeo, accentMat);
-    const tp = p(0, 0.9, -0.29);
-    tie.rotation.x = Math.PI * 0.36;
-    tie.position.copy(tp);
-    mount(backGroup, tie);
+  function attach(v: THREE.Vector3, gap: number) {
+    const distance = fit.support(v) + gap;
+    return v.sub(fit.center).setLength(distance).add(fit.center);
+  }
+  if (back === 'top-bun' || back === 'half-up') {
+    const high = back === 'top-bun';
+    const radius = headR * (high ? 0.434 : 0.3);
+    const base = attach(high ? p(0.012, 0.998, -0.36) : p(0.006, 0.76, -0.96), high ? 0.005 : 0.008);
+    const axis = base.clone().sub(fit.center).normalize();
+    const centre = base.clone().addScaledVector(axis, 0.81 * radius);
+    const coil = new THREE.SphereGeometry(radius, high ? 32 : 26, high ? 20 : 16);
+    const pos = coil.getAttribute('position');
+    const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const u = v.y / radius;
+      const sin = Math.sqrt(Math.max(0, 1 - u * u));
+      const phi = Math.atan2(v.z, v.x);
+      const fullness = (1 + 0.064 * sin * Math.sin(7 * phi + 3.6 * u) + 0.044 * Math.cos(3 * phi - 2 * u) * sin) * (1.005 - 0.055 * u);
+      v.x *= 1.11 * fullness;
+      v.z *= fullness;
+      v.y *= 0.805 - 0.145 * THREE.MathUtils.smoothstep(u, 0.855, 1);
+      v.applyQuaternion(turn).add(centre);
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    coil.computeVertexNormals();
+    // Share normals across the meridian and both duplicated pole rows,
+    // including the two unused corner copies of the sphere grid.
+    const normal = coil.getAttribute('normal');
+    const sectors = high ? 32 : 26,
+      rows = high ? 20 : 16;
+    const copy = new THREE.Vector3();
+    for (let r = 0; r <= rows; r++) {
+      const pole = r === 0 || r === rows;
+      const first = r * (sectors + 1);
+      v.set(0, 0, 0);
+      for (let j = 0; j <= sectors; j += pole ? 1 : sectors) v.add(copy.fromBufferAttribute(normal, first + j));
+      v.normalize();
+      for (let j = 0; j <= sectors; j += pole ? 1 : sectors) normal.setXYZ(first + j, v.x, v.y, v.z);
+    }
+    backHairParts.push(coil);
+    tieAt(base.clone().addScaledVector(axis, 0.22 * radius), axis, radius * 0.79, high ? 0.0042 : 0.0035);
   } else if (back === 'low-ponytail') {
-    const tieGeo = new THREE.TorusGeometry(headR * 0.15, 0.0045, 8, 16);
-    geometries.push(tieGeo);
-    const tie = new THREE.Mesh(tieGeo, accentMat);
-    tie.position.copy(p(0, 0.22, -1.04));
-    mount(backGroup, tie);
-
-    for (let k = -2; k <= 2; k++) {
-      const ox = k * 0.1;
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 7; i++) {
-        const t = i / 7;
-        const wOff = textureWaveOffset(texture, t, k * 1.1);
-        pts.push(
-          p(
-            ox * (0.4 + 1.25 * Math.sin(t * Math.PI * 0.8)) + wOff,
-            THREE.MathUtils.lerp(0.24, -1.28, t),
-            -(1.04 + 0.42 * Math.sin(t * Math.PI * 0.65)) - Math.abs(k) * 0.04,
-          ),
-        );
+    const root = attach(p(0, 0.442, -0.925), 0.0058);
+    const band = root.clone().add(new THREE.Vector3(0, -0.012, -0.026));
+    const z = -(Math.max(0.139, ...(anchors.backDepth ?? [])) + 0.036);
+    const end = Math.min(origin.y - 1.28 * headH, -fall * 1.66);
+    const arc = new THREE.CatmullRomCurve3([
+      root,
+      band,
+      new THREE.Vector3(0, -fall * 0.291, Math.min(band.z - 0.029, z + 0.022)),
+      new THREE.Vector3(0, -fall * 0.598, z - 0.008),
+      new THREE.Vector3(0, -fall * 1.08, z - 0.013),
+      new THREE.Vector3(0, end, z + 0.005),
+    ]);
+    const count = 52;
+    const tufts: LockRing[][] = [[], [], [], [], []];
+    const across = new THREE.Vector3(1, 0, 0);
+    const lengths = arc.getLengths(),
+      bandDistance = band.distanceTo(root);
+    const at = (lengths.find((d) => d >= bandDistance) ?? bandDistance) / arc.getLength();
+    tieAt(arc.getPointAt(at), arc.getTangentAt(at), headR * 0.177, 0.0044);
+    for (let i = 0; i <= count; i++) {
+      const t = i / count;
+      const tangent = arc.getTangentAt(t);
+      const pos = arc.getPointAt(t);
+      const outward = tangent.clone().cross(across).normalize();
+      const open = THREE.MathUtils.smoothstep(t, at, 0.47);
+      const stem = 1 - THREE.MathUtils.smoothstep(t, 0, at);
+      const width = headR * (0.063 + 0.112 * stem + 0.112 * open) * (1 - 0.32 * THREE.MathUtils.smoothstep(t, 0.61, 1));
+      for (let k = -2; k <= 2; k++) {
+        const sway = textureWaveOffset(texture, t, k * 1.13);
+        const end = THREE.MathUtils.smoothstep(t, 0.58 + 0.043 * Math.cos(k * 3.8), 1);
+        const flare = 0.022 * Math.sin(t * 8 + k * 0.4) * open;
+        const section = pos
+          .clone()
+          .addScaledVector(across, k * width + 0.049 * sway + flare * 0.13)
+          .addScaledVector(outward, headR * (0.035 * (2 - k * k) + 0.023 * Math.sin(k * 2.33)) * open + 0.04 * sway);
+        if (stem > 0) {
+          const start = root.clone().addScaledVector(across, k * headR * 0.175);
+          section.addScaledVector(attach(start.clone(), 0.0056).sub(start), stem);
+        }
+        tufts[k + 2]!.push({
+          pos: section,
+          across,
+          outward,
+          w: headR * (0.076 + 0.029 * stem + 0.052 * open) * (1 - 0.82 * end),
+          th: headR * (0.077 + 0.061 * stem + 0.074 * open) * (1 - 0.78 * end) * (1 - 0.13 * Math.abs(k)),
+        });
       }
-      addBackLockPart(pts, headR * 0.22, headR * 0.09, headR * 0.045);
+    }
+    separateLocks(tufts);
+    for (let i = 0; i < tufts.length; i++) {
+      const tuft = tufts[i]!;
+      const tip = tuft[count]!.pos.clone().addScaledVector(arc.getTangentAt(1), 0.007 + 0.009 * (1 + Math.sin(i * 2.44)));
+      backHairParts.push(lockGeometry(tuft, 0.054, tuft[0]!.pos.clone().addScaledVector(arc.getTangentAt(0), -0.0035), tip));
     }
   } else if (back === 'twin-braids') {
     for (const side of [-1, 1]) {
-      addBackLockPart(
-        [p(side * 0.55, 0.54, -0.86), p(side * 0.72, 0.38, -0.8), p(side * 0.68, 0.24, -0.68)],
-        headR * 0.22,
-        headR * 0.12,
-        headR * 0.05,
-      );
-      for (let cord = 0; cord < 3; cord++) {
-        const pts: THREE.Vector3[] = [];
-        for (let step = 0; step <= 26; step++) {
-          const t = step / 26;
-          const angle = (cord * Math.PI * 2) / 3 + t * Math.PI * 7;
-          const taper = 1 - t * 0.5;
-          pts.push(
-            p(
-              side * (0.68 + 0.28 * Math.sin(t * Math.PI * 0.75)) + 0.09 * taper * Math.cos(angle),
-              0.24 - 1.16 * t,
-              -0.68 + 1.44 * t + 0.08 * taper * Math.sin(angle),
-            ),
-          );
-        }
-        addBackLockPart(pts, headR * 0.095, headR * 0.045, headR * 0.045, 22);
+      const edge = Math.max(headRx * 1.23, 0.092);
+      const root = attach(p(side * 0.707, 0.534, -0.84), 0.0061);
+      const behind = new THREE.Vector3(side * (edge - 0.005), -fall * 0.093, -0.063);
+      const joined = new THREE.Vector3(side * (edge + 0.004), -fall * 0.22, -0.036);
+      const points = new THREE.CatmullRomCurve3([root, behind, joined]);
+      const path = [
+        root,
+        points.getPoint(0.46),
+        joined,
+        new THREE.Vector3(side * (edge + 0.014), -fall * 0.318, 0.022),
+        new THREE.Vector3(side * (edge + 0.011), -fall * 0.495, 0.068),
+      ];
+      const front = anchors.frontDepth;
+      const drop = Math.max(0.001, fall);
+      for (let j = 3; j <= 7; j++) {
+        const z = Math.max(0.078, front?.[j] ?? 0, front?.[j - 1] ?? 0, front?.[j + 1] ?? 0) + 0.046;
+        path.push(new THREE.Vector3(side * (edge + 0.017 - 0.009 * (j - 3)), (-drop * j) / 4, z));
       }
-      const tieGeo = new THREE.TorusGeometry(headR * 0.08, 0.004, 8, 12);
-      geometries.push(tieGeo);
-      const tie = new THREE.Mesh(tieGeo, accentMat);
-      tie.position.copy(p(side * 0.88, -0.82, 0.6));
-      tie.rotation.x = Math.PI * 0.5;
-      mount(backGroup, tie);
-    }
-  } else {
-    backHairParts.push(buildDrapedBackCurtain(fit, anchors, back, texture, lengthBottomRefY[back]));
-    if (back === 'half-up') {
-      const halfBunGeo = new THREE.SphereGeometry(headR * 0.26, 16, 12);
-      const hp = p(0, 0.76, -0.88);
-      halfBunGeo.translate(hp.x, hp.y, hp.z);
-      backHairParts.push(halfBunGeo);
-      const tieGeo = new THREE.TorusGeometry(headR * 0.19, 0.004, 8, 16);
-      geometries.push(tieGeo);
-      const tie = new THREE.Mesh(tieGeo, accentMat);
-      tie.position.copy(p(0, 0.74, -0.84));
-      tie.rotation.x = Math.PI * 0.32;
-      mount(backGroup, tie);
+      const arc = new THREE.CatmullRomCurve3(path);
+      const count = 84;
+      const cords: LockRing[][] = [[], [], []];
+      const across = new THREE.Vector3(1, 0, 0),
+        cross = new THREE.Vector3();
+      const radial = root.clone().sub(fit.center).normalize();
+      for (let i = 0; i <= count; i++) {
+        const t = i / count,
+          pos = arc.getPointAt(t),
+          dir = arc.getTangentAt(t);
+        if (!i) {
+          across.crossVectors(dir, radial).normalize();
+          if (across.x < 0) across.negate();
+        } else if (t < 0.18) across.lerp(new THREE.Vector3(1, 0, 0), 0.18);
+        across.projectOnPlane(dir).normalize();
+        cross.crossVectors(dir, across).normalize();
+        const fly = THREE.MathUtils.smoothstep(t, 0.86, 1);
+        const plait =
+          headR *
+          (0.315 + 0.685 * THREE.MathUtils.smoothstep(t, 0.012, 0.2)) *
+          (1 - 0.088 * t) *
+          (1 - 0.46 * THREE.MathUtils.smoothstep(t, 0.705, 0.846));
+        const turn = THREE.MathUtils.clamp((t - 0.068) / 0.763, 0, 1);
+        const lift = THREE.MathUtils.smoothstep(t, 0.001, 0.065);
+        const tie = THREE.MathUtils.smoothstep(t, 0.75, 0.855);
+        for (let cord = 0; cord < 3; cord++) {
+          const angle = (cord * Math.PI * 2) / 3 + turn * 2 * Math.PI * 3.5;
+          cords[cord]!.push({
+            pos: pos
+              .clone()
+              .addScaledVector(across, side * (0.145 - 0.042 * lift - 0.036 * tie) * Math.sin(angle) * plait)
+              .addScaledVector(cross, (0.014 + 0.065 * lift - 0.044 * tie) * Math.sin(2 * angle) * plait),
+            across: across.clone(),
+            outward: cross.clone(),
+            w: plait * (0.074 + 0.045 * lift) * (1 - 0.66 * fly),
+            th: plait * (0.072 + 0.012 * lift) * (1 - 0.64 * fly),
+          });
+        }
+      }
+      separateLocks(cords);
+      const start = arc.getTangentAt(0),
+        end = arc.getTangentAt(1);
+      for (const cord of cords) {
+        const rootPos = cord[0]!.pos.clone().addScaledVector(start, -0.002);
+        const tip = cord[count]!.pos.clone().addScaledVector(end, 0.004);
+        backHairParts.push(lockGeometry(cord, 0, rootPos, tip));
+      }
+      tieAt(arc.getPointAt(0.842), arc.getTangentAt(0.842), headR * 0.108, 0.0032, true);
     }
   }
 
-  const mergedCapGeo = mergeGeometries(backHairParts, false) ?? scalpGeo;
+  const mergedCapGeo = backHairParts.length === 1 ? scalpGeo : (mergeGeometries(backHairParts, false) ?? scalpGeo);
   for (const part of backHairParts) {
     if (part !== mergedCapGeo) part.dispose();
   }
   geometries.push(mergedCapGeo);
-  const scalpMesh = new THREE.Mesh(mergedCapGeo, hairMat);
+  const scalpMesh = follow(mergedCapGeo, hairMat, drape);
   scalpMesh.name = 'hair_cap';
   mount(root, scalpMesh);
   return finish(scalpMesh);

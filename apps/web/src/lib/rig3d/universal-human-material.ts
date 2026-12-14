@@ -691,74 +691,50 @@ export function createEyelashMaterial(lashHex: string, render: ArtStyleRender): 
   return { material, map };
 }
 
-function paintHairFiberCanvas(
-  ctx: CanvasRenderingContext2D,
-  S: number,
-  ramps: CharacterRamps,
-  render: ArtStyleRender,
-  profile: RigStyleProfile,
-  withFeatheredTips: boolean,
-) {
-  if (withFeatheredTips) ctx.clearRect(0, 0, S, S);
-
-  // Rich vertical root-to-tip gradient (softened root blends cleanly with hair_cap across crown & forehead)
+function paintHairFiberCanvas(ctx: CanvasRenderingContext2D, S: number, ramps: CharacterRamps, render: ArtStyleRender, profile: RigStyleProfile) {
+  const hair = ramps.hair;
   const g = ctx.createLinearGradient(0, 0, 0, S);
-  g.addColorStop(0, mixHex(ramps.hair.midShade, ramps.hair.deepShade, 0.35));
-  g.addColorStop(0.24, ramps.hair.midShade);
-  g.addColorStop(0.55, ramps.hair.base);
-  g.addColorStop(0.84, ramps.hair.sheen);
-  g.addColorStop(1, ramps.hair.midShade);
+  g.addColorStop(0, mixHex(hair.midShade, hair.base, 0.32));
+  g.addColorStop(0.23, mixHex(hair.midShade, hair.base, 0.82));
+  g.addColorStop(0.5, hair.base);
+  g.addColorStop(0.8, mixHex(hair.base, hair.midShade, 0.19));
+  g.addColorStop(1, mixHex(hair.base, hair.midShade, 0.47));
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, S, S);
-
-  // Silky low-contrast longitudinal hair sheen (eliminates high-frequency wood-grain striping)
-  const strandAlpha = clamp(0.055 + render.hairStrands * 0.085, 0.04, 0.14);
-  for (let i = 0; i < 180; i++) {
-    const x = (i / 180) * S;
-    const hash = ((i * 197 + 31) % 37) / 37;
-    ctx.strokeStyle = i % 3 === 0 ? ramps.hair.sheen : ramps.hair.midShade;
-    ctx.globalAlpha = strandAlpha * (0.45 + hash * 0.55);
-    ctx.lineWidth = 2.4 + hash * 2.4;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.bezierCurveTo(x + (hash - 0.5) * 5, S * 0.33, x - (hash - 0.5) * 5, S * 0.66, x, S);
-    ctx.stroke();
+  // Break the uniform comb pattern into irregular groups of tapered
+  // fibres. Repeat each stroke at the seam of the closed section.
+  let seed = 0x7d18ba21;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const strength = clamp(0.18 + render.hairStrands * 0.82, 0.18, 1);
+  const light = mixHex(hair.base, hair.sheen, 0.46);
+  for (let group = 0; group < 74; group++) {
+    const center = next() * S,
+      drift = (next() - 0.5) * 19,
+      sweep = (next() - 0.5) * 35;
+    const count = 2 + Math.floor(next() * 4);
+    const bright = next() > 0.62;
+    for (let lock = 0; lock < count; lock++) {
+      const x = center + (next() - 0.5) * 11,
+        y = next() * S * 0.33 - S * 0.15;
+      const end = S * (0.63 + next() * 0.53);
+      const dx = drift + next() * 4 - 2,
+        w = (lock ? 0.5 + next() * 1.2 : 3 + next() * 4) * (1 + profile.painterlyStrength * 0.4);
+      ctx.globalAlpha = (lock ? 0.073 : 0.037) * (0.45 + next()) * (0.58 + 0.42 * strength);
+      ctx.fillStyle = bright ? light : hair.deepShade;
+      for (let wrap = -1; wrap <= 1; wrap++) {
+        const xx = x + wrap * S;
+        if (xx < -44 || xx > S + 44) continue;
+        const c1 = xx + sweep * 0.65 + dx * 0.3,
+          c2 = xx - sweep * 0.23 + dx * 0.67;
+        ctx.beginPath();
+        ctx.moveTo(xx, y);
+        ctx.bezierCurveTo(c1 - w, S * 0.36, c2 - w, S * 0.6, xx + dx, end);
+        ctx.bezierCurveTo(c2 + w, S * 0.6, c1 + w, S * 0.36, xx, y);
+        ctx.fill();
+      }
+    }
   }
   ctx.globalAlpha = 1;
-
-  if (profile.painterlyStrength > 0.25) {
-    for (let i = 0; i < 60; i++) {
-      const bx = (((i * 113) % 997) / 997) * S;
-      const by = (((i * 251) % 991) / 991) * S;
-      ctx.fillStyle = i % 2 === 0 ? ramps.hair.sheen : ramps.hair.deepShade;
-      ctx.globalAlpha = 0.08 * profile.painterlyStrength;
-      ctx.fillRect(bx, by, 10, 32);
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  if (withFeatheredTips) {
-    // Carve individual feathered strand tips along the bottom border (v near 0 because flipY=true)
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    const blades = 52;
-    for (let i = 0; i < blades; i++) {
-      const u = i / blades;
-      const x = (u + 0.5 / blades) * S;
-      const hash = ((i * 79 + 13) % 29) / 29;
-      const notchH = S * (0.04 + hash * 0.075);
-      const notchW = (S / blades) * (0.42 + hash * 0.34);
-      const tipY = S - notchH;
-      ctx.fillStyle = '#000000';
-      ctx.beginPath();
-      ctx.moveTo(x - notchW * 0.5, S + 2);
-      ctx.lineTo(x, tipY);
-      ctx.lineTo(x + notchW * 0.5, S + 2);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  }
 }
 
 function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: CharacterRamps, profile: RigStyleProfile, suffix: string) {
@@ -792,7 +768,7 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
         if (uHaloStrength > 0.05) {
           float bandV = smoothstep(0.42, 0.58, abs(hNorm.y + 0.18));
           float ring = (1.0 - bandV) * pow(clamp(dot(hNorm, normalize(vec3(-0.2, 0.55, 0.8))), 0.0, 1.0), 6.0);
-          gl_FragColor.rgb += uHaloColor * (ring * uHaloStrength * 0.48);
+          gl_FragColor.rgb += uHaloColor * (ring * uHaloStrength * 0.16);
         }
         if (uHairCel > 0.05) {
           float hLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -801,11 +777,11 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
           gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(hCooled, gl_FragColor.rgb * 1.08, hStep), uHairCel * 0.75);
         }
         float rimHair = smoothstep(0.65, 0.96, 1.0 - hNdv);
-        gl_FragColor.rgb += uHaloColor * (rimHair * 0.12);
+        gl_FragColor.rgb += uHaloColor * (rimHair * 0.05);
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-hair-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-hair-v3-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
 }
 
 /** Opaque sculpted hair volume material (scalp dome & under-layers). */
@@ -816,20 +792,20 @@ export function createUniversalHairMaterial(
 ): { material: THREE.MeshStandardMaterial; map: THREE.Texture } {
   const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.hair.base, (ctx, S) => {
-    paintHairFiberCanvas(ctx, S, ramps, render, profile, false);
+    paintHairFiberCanvas(ctx, S, ramps, render, profile);
   });
   const material = new THREE.MeshStandardMaterial({
     map,
-    roughness: clamp(lerp(0.48, 0.26, render.hairSheen), 0.2, 0.65),
-    metalness: 0.03,
-    envMapIntensity: Math.max(0.16, lighting.envIntensity * 1.5),
+    roughness: clamp(lerp(0.7, 0.56, render.hairSheen), 0.42, 0.75),
+    metalness: 0,
+    envMapIntensity: Math.max(0.16, lighting.envIntensity * 0.94),
     side: THREE.DoubleSide,
   });
   attachHairHaloAndCelHook(material, ramps, profile, 'cap');
   return { material, map };
 }
 
-/** Hybrid alpha-feathered hair strand card material (bangs, face-framing wisps, outer back curtain tips). */
+/** Opaque material for the sculpted profile of each lock. */
 export function createFeatheredHairStrandMaterial(
   ramps: CharacterRamps,
   render: ArtStyleRender,
@@ -837,15 +813,15 @@ export function createFeatheredHairStrandMaterial(
 ): { material: THREE.MeshStandardMaterial; map: THREE.Texture } {
   const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.hair.base, (ctx, S) => {
-    paintHairFiberCanvas(ctx, S, ramps, render, profile, false);
+    paintHairFiberCanvas(ctx, S, ramps, render, profile);
   });
   const material = new THREE.MeshStandardMaterial({
     map,
     alphaTest: 0,
     depthWrite: true,
-    roughness: clamp(lerp(0.45, 0.24, render.hairSheen), 0.2, 0.62),
-    metalness: 0.03,
-    envMapIntensity: Math.max(0.16, lighting.envIntensity * 1.5),
+    roughness: clamp(lerp(0.64, 0.52, render.hairSheen), 0.42, 0.75),
+    metalness: 0,
+    envMapIntensity: Math.max(0.16, lighting.envIntensity * 0.94),
     side: THREE.FrontSide,
   });
   attachHairHaloAndCelHook(material, ramps, profile, 'strand');

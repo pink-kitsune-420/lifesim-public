@@ -173,10 +173,10 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-function resolveExpressionWeights(expr: string, blinkAmt: number, baselineFatigue = 0): Record<string, number> {
+function resolveExpressionWeights(expr: string, blinkL: number, blinkR: number, baselineFatigue = 0): Record<string, number> {
   const w: Record<string, number> = {
-    expr_blink_l: clamp(blinkAmt + baselineFatigue, 0, 1),
-    expr_blink_r: clamp(blinkAmt + baselineFatigue, 0, 1),
+    expr_blink_l: clamp(blinkL + baselineFatigue, 0, 1),
+    expr_blink_r: clamp(blinkR + baselineFatigue, 0, 1),
     expr_wide_eyes: 0,
     expr_eye_squint: 0,
     expr_smile: 0,
@@ -229,10 +229,10 @@ function resolveExpressionWeights(expr: string, blinkAmt: number, baselineFatigu
       w.expr_frown = 0.52;
       w.expr_brows_up = 0.18;
       w.expr_blink_l = Math.max(w.expr_blink_l!, expr === 'tired' ? 0.34 : 0.14);
-      w.expr_blink_r = w.expr_blink_l!;
+      w.expr_blink_r = Math.max(w.expr_blink_r!, expr === 'tired' ? 0.34 : 0.14);
       break;
     case 'wink':
-      w.expr_blink_r = 0.92;
+      w.expr_blink_r = Math.max(w.expr_blink_r!, 0.92);
       w.expr_smile = 0.52;
       w.expr_eye_squint = 0.22;
       break;
@@ -1011,7 +1011,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       if (lz > maxHz) maxHz = lz;
     }
     const isNoseCone = ly < craniumMinY && lz > 0.072 && Math.abs(lx) < 0.036;
-    if (ly > -0.015 && !isNoseCone) {
+    if ((ly > -0.015 || (lz < -0.01 && ly > -0.068)) && !isNoseCone) {
       skullPts.push(lx, ly, lz);
     }
   }
@@ -1020,7 +1020,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const minBaseY = Number.isFinite(minChinHy) ? minChinHy : -0.055;
   const headH = Math.max(0.18, maxHy - minBaseY);
   const skullCenterZ = (minHz + maxHz) * 0.5;
+  const shoulderFall = headJoint.y - restWorldPositions[6]!.y;
+  const backDepth = new Float32Array(12);
+  const frontDepth = new Float32Array(12);
+  if (pal.hairBack !== 'buzz' && pal.hairBack !== 'cropped') {
+    for (let j = 0; j < ev.bodyPos.length; j += 3) {
+      if (Math.abs(ev.bodyPos[j]! - headJoint.x) > 0.15) continue;
+      const i = Math.floor(((headJoint.y - ev.bodyPos[j + 1]!) / shoulderFall) * 4);
+      if (i < 0 || i >= backDepth.length) continue;
+      backDepth[i] = Math.max(backDepth[i]!, headJoint.z - ev.bodyPos[j + 2]!);
+      if (Math.abs(ev.bodyPos[j]! - headJoint.x) > 0.058) frontDepth[i] = Math.max(frontDepth[i]!, ev.bodyPos[j + 2]! - headJoint.z);
+    }
+  }
   const hairAnchors: UniversalHeadHairAnchors = {
+    shoulderFall,
+    backDepth,
+    frontDepth,
     headRx,
     headRz,
     headH,
@@ -1037,6 +1052,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const endHair = measure('hair fitting');
   const hairSlots = buildUniversalHairSlots({
+    skeleton,
     fitScope: buildOptions.fitScope,
     pal,
     anchors: hairAnchors,
@@ -1398,7 +1414,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const baselineFatigue = pal.energyPct !== undefined && pal.energyPct < 35 ? clamp((35 - pal.energyPct) / 140, 0, 0.2) : 0;
   let lastStateSig = '';
   let lastOralVisible = false;
-  let lastBlinkAmt = 0;
+  let lastBlinkL = 0;
+  let lastBlinkR = 0;
   let lastPupilScale = pupilScale;
   let lastPose: SkeletonPose | null = null;
   let explicitBodyLoopSet = false;
@@ -2508,14 +2525,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const syncExpressions = (dtSeconds = 0, elapsedSeconds = 0, bodyFrame?: BodyFrameResult | null) => {
     const blinkL = bodyFrame ? bodyFrame.eyes.blinkL : 0;
     const blinkR = bodyFrame ? bodyFrame.eyes.blinkR : 0;
-    const maxBlink = Math.max(blinkL, blinkR);
-    lastBlinkAmt = Math.min(blinkL, blinkR);
-    const qBlinkL = Math.round(blinkL * 20) / 20;
-    const qBlinkR = Math.round(blinkR * 20) / 20;
-
-    const baseWeights = resolveExpressionWeights(activeExpr, maxBlink, baselineFatigue);
-    baseWeights.expr_blink_l = Math.max(baseWeights.expr_blink_l ?? 0, qBlinkL);
-    baseWeights.expr_blink_r = Math.max(baseWeights.expr_blink_r ?? 0, qBlinkR);
+    // A blink or wink can be unilateral. Keep the two authored curves
+    // separate through the morphs, visibility and paused-frame cache.
+    const baseWeights = resolveExpressionWeights(activeExpr, blinkL, blinkR, baselineFatigue);
+    lastBlinkL = baseWeights.expr_blink_l!;
+    lastBlinkR = baseWeights.expr_blink_r!;
 
     if (bodyFrame) {
       const f = bodyFrame.faceOverrides;
@@ -2573,7 +2587,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const qFlare = Math.round((baseWeights.expr_nostril_flare ?? 0) * 20);
     const qCheek = Math.round(oralRes.cheekPuff * 25);
     const qRoll = Math.round(oralRes.lipRoll * 20);
-    const sig = `${activeExpr}|${qBlinkL}|${qBlinkR}|${qJaw}|${qHyoid}|${qFlare}|${qCheek}|${qRoll}|${oralRes.lipOpen}|${oralRes.lipPurse}|${ep.kind}|${ep.diameterMm}|${ep.aspectRatio}|${ep.insertionDepthMm.toFixed(1)}|${ep.pitchDeg}|${ep.yawDeg}|${oralRes.popsicleMode}`;
+    // Include live sliders even when time, speech and the preset are
+    // unchanged. Do not round one eye into the previous blink sample.
+    const eyeKey = `${lastBlinkL}|${lastBlinkR}|${baseWeights.expr_wide_eyes}|${baseWeights.expr_eye_squint}`;
+    const browKey = `${baseWeights.expr_brows_up}|${baseWeights.expr_brows_furrow}`;
+    const faceKey = `${baseWeights.expr_smile}|${baseWeights.expr_frown}|${baseWeights.expr_pout}|${baseWeights.expr_neck_strain}`;
+    const sig = `${activeExpr}|${eyeKey}|${browKey}|${faceKey}|${qJaw}|${qHyoid}|${qFlare}|${qCheek}|${qRoll}|${oralRes.lipOpen}|${oralRes.lipPurse}|${ep.kind}|${ep.diameterMm}|${ep.aspectRatio}|${ep.insertionDepthMm.toFixed(1)}|${ep.pitchDeg}|${ep.yawDeg}|${oralRes.popsicleMode}`;
     if (sig === lastStateSig) return;
     lastStateSig = sig;
 
@@ -3337,9 +3356,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     _visToCam.subVectors(_visCamPos, _visHeadPos).normalize();
     const isBackFacing = _visHeadFwd.dot(_visToCam) < -0.65;
     oralRig.group.visible = !isBackFacing && lastOralVisible;
-    const eyesVisible = !isBackFacing && lastBlinkAmt < 0.94;
-    lEyeMesh.visible = eyesVisible;
-    rEyeMesh.visible = eyesVisible;
+    lEyeMesh.visible = !isBackFacing && lastBlinkL < 0.94;
+    rEyeMesh.visible = !isBackFacing && lastBlinkR < 0.94;
     lashMesh.visible = !isBackFacing;
   };
 
