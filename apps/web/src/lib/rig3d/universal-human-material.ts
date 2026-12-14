@@ -105,10 +105,12 @@ function attachUniversalSkinShader(
   const subColor = new THREE.Color(ramps.skin.subsurface);
   const shadowColor = new THREE.Color(ramps.skin.shadowCore);
   const rimColor = new THREE.Color(lighting.rimColor);
-  const sssStrength = lerp(0.32, 0.14, profile.celMix);
+  const sssStrength = lerp(0.36, 0.14, profile.celMix);
   const celMix = profile.celMix;
   const painterly = profile.painterlyStrength;
-  const rimStrength = clamp(render.rimLight * 0.24, 0.05, 0.34);
+  const illustrated = profile.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
+  const realism = profile.theme === 'editorial-realism' ? 1.0 : 0.0;
+  const rimStrength = clamp(render.rimLight * (profile.theme === 'soft-anime-cel' ? 0.34 : 0.28), 0.06, 0.42);
   mat.userData.perfusionUniforms = perfusionUniforms;
   // Channels live on the shared perfusion object so every material made from it animates together.
   if (!perfusionUniforms.uDetailChannels || !perfusionUniforms.uTintChannels) Object.assign(perfusionUniforms, createSurfaceChannelUniforms());
@@ -130,6 +132,8 @@ function attachUniversalSkinShader(
     shader.uniforms.uSssStrength = { value: sssStrength };
     shader.uniforms.uCelMix = { value: celMix };
     shader.uniforms.uPainterly = { value: painterly };
+    shader.uniforms.uIllustrated = { value: illustrated };
+    shader.uniforms.uRealism = { value: realism };
     shader.uniforms.uRimStrength = { value: rimStrength };
     shader.uniforms.uFlushStrength = perfusionUniforms.uFlushStrength;
     shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
@@ -246,6 +250,8 @@ function attachUniversalSkinShader(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         roughnessFactor *= 1.0 - 0.38 * skinTaut;
+        roughnessFactor = mix(roughnessFactor, 0.88, uPainterly * 0.52);
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.86, uRealism * 0.65);
         roughnessFactor = mix(roughnessFactor, nailRoughness, plate);`,
       )
       .replace(
@@ -292,6 +298,8 @@ function attachUniversalSkinShader(
         uniform float uSssStrength;
         uniform float uCelMix;
         uniform float uPainterly;
+        uniform float uIllustrated;
+        uniform float uRealism;
         uniform float uRimStrength;
         uniform float uFlushStrength;
         uniform vec3 uFlushColor;
@@ -330,20 +338,44 @@ function attachUniversalSkinShader(
         float flushFocus = 1.0 + 1.6 * stPress + 0.8 * stTaut;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.24, clamp(uFlushStrength * (0.28 + 0.36 * wrapRim) * flushFocus + uPulseMod * 0.04 + stPress * 0.1, 0.0, 0.5));
         float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+        if (uRealism > 0.5) {
+          // Photographic editorial studio: subtle micro-contrast S-curve and natural specular clarity.
+          vec3 contrasted = mix(gl_FragColor.rgb * 0.92, gl_FragColor.rgb * 1.08, smoothstep(0.16, 0.62, lum));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, contrasted, 0.55);
+        }
+        if (uIllustrated > 0.5) {
+          // Graphic-novel illustration: richer midtone chroma with cool-violet shadows vs warm key highlights.
+          vec3 satBase = mix(vec3(lum), gl_FragColor.rgb, 1.14);
+          float shIll = 1.0 - smoothstep(0.18, 0.46, lum);
+          vec3 coolIll = satBase * vec3(0.86, 0.88, 1.06);
+          vec3 warmIll = satBase * vec3(1.06, 1.02, 0.96);
+          gl_FragColor.rgb = mix(warmIll, coolIll, shIll * 0.65);
+        }
         if (uPainterly > 0.05) {
-          float shadowMask = 1.0 - smoothstep(0.18, 0.54, lum);
-          vec3 gouacheWarm = mix(gl_FragColor.rgb, uSubsurfaceColor * 1.18, 0.32 * shadowMask);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, gouacheWarm, uPainterly);
+          // Gouache / oil brushwork grain in bind-space + warm terracotta shadow bounce and sunlit cream highlights.
+          vec3 bp = vSkinRest * 92.0;
+          float stroke = sin(bp.x * 1.4 + sin(bp.y * 0.9) * 1.8) * 0.5 + sin(bp.y * 2.1 - bp.z * 1.3) * 0.5;
+          float shadowMask = 1.0 - smoothstep(0.16, 0.56, lum);
+          float litWarm = smoothstep(0.42, 0.78, lum);
+          vec3 gouache = gl_FragColor.rgb * (1.0 + stroke * 0.048 * uPainterly);
+          gouache = mix(gouache, max(gouache * vec3(1.02, 0.88, 0.76), uSubsurfaceColor * 1.14), 0.46 * shadowMask);
+          gouache = mix(gouache, gouache * vec3(1.07, 1.03, 0.92), 0.38 * litWarm);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, gouache, uPainterly);
         }
-        if (uCelMix > 0.02) {
-          float sharpness = mix(0.14, 0.025, uCelMix);
-          float celStep = smoothstep(0.28 - sharpness, 0.28 + sharpness, lum);
-          vec3 coolShadow = mix(gl_FragColor.rgb * 0.74, uShadowColor * 1.05, 0.42);
-          vec3 litBand = gl_FragColor.rgb * mix(0.98, 1.02, uCelMix);
-          vec3 celCol = mix(coolShadow, litBand, celStep);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, uCelMix * 0.86);
+        if (uCelMix > 0.05) {
+          // Multi-band anime shading: crisp 3-step cel quantization on soft-anime-cel, warm peach terminator on semi-realistic anime.
+          float sharpness = mix(0.14, 0.016, uCelMix);
+          float celStep = smoothstep(0.30 - sharpness, 0.30 + sharpness, lum);
+          float hiStep = smoothstep(0.64 - sharpness * 0.9, 0.64 + sharpness * 0.9, lum);
+          float termBand = exp(-pow((lum - 0.30) / mix(0.14, 0.055, uCelMix), 2.0));
+          vec3 celShadow = mix(gl_FragColor.rgb * 0.68, uShadowColor * 1.12, mix(0.36, 0.54, uCelMix));
+          vec3 celLit = gl_FragColor.rgb * mix(1.02, 1.10, uCelMix);
+          vec3 celHi = mix(celLit, celLit * 1.12 + vec3(0.05, 0.045, 0.04), hiStep * smoothstep(0.65, 0.96, uCelMix));
+          vec3 celCol = mix(celShadow, celHi, celStep);
+          celCol = mix(celCol, max(celCol, uSubsurfaceColor * 1.18), termBand * mix(0.26, 0.16, uCelMix));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, mix(uCelMix * 0.78, 0.94, smoothstep(0.7, 0.96, uCelMix)));
         }
-        float rimBand = smoothstep(mix(0.62, 0.48, uCelMix), 0.94, 1.0 - ndv);
+        float rimBand = smoothstep(mix(0.62, 0.46, uCelMix), 0.92, 1.0 - ndv);
         gl_FragColor.rgb += uRimColor * (rimBand * uRimStrength);
         #ifdef STUDIO_CAVITY
         // Fade the exposed-skin lighting into a softer local bounce.
@@ -355,7 +387,7 @@ function attachUniversalSkinShader(
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v7-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-skin-v8-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(
@@ -408,12 +440,12 @@ export function createUniversalSkinMaterial(
   const lighting = resolveStudioLighting(render);
   const bumpScale =
     profile.theme === 'editorial-realism'
-      ? 0.0014
+      ? 0.0022
       : profile.theme === 'semi-realistic-illustrated'
-        ? 0.0008
+        ? 0.001
         : profile.theme === 'painterly-cozy'
-          ? 0.0006
-          : 0.00025;
+          ? 0.0008
+          : 0.0002;
   const mat = new THREE.MeshStandardMaterial({
     map: skinMap,
     roughnessMap,
@@ -766,15 +798,17 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
         float hNdv = clamp(dot(hNorm, hView), 0.0, 1.0);
         // Stylistic horizontal anime angel-ring specular halo across crown/mid-locks
         if (uHaloStrength > 0.05) {
-          float bandV = smoothstep(0.42, 0.58, abs(hNorm.y + 0.18));
-          float ring = (1.0 - bandV) * pow(clamp(dot(hNorm, normalize(vec3(-0.2, 0.55, 0.8))), 0.0, 1.0), 6.0);
-          gl_FragColor.rgb += uHaloColor * (ring * uHaloStrength * 0.16);
+          float bandV = smoothstep(0.40, 0.58, abs(hNorm.y + 0.18));
+          float ring = (1.0 - bandV) * pow(clamp(dot(hNorm, normalize(vec3(-0.2, 0.55, 0.8))), 0.0, 1.0), 5.5);
+          float ringShape = uHairCel > 0.75 ? smoothstep(0.28, 0.44, ring) * 0.72 : ring;
+          gl_FragColor.rgb += uHaloColor * (ringShape * uHaloStrength * 0.28);
         }
         if (uHairCel > 0.05) {
           float hLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-          float hStep = smoothstep(0.18, 0.30, hLum);
-          vec3 hCooled = mix(gl_FragColor.rgb * 0.78, uHairShadow, 0.35);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(hCooled, gl_FragColor.rgb * 1.08, hStep), uHairCel * 0.75);
+          float hSharp = mix(0.08, 0.018, uHairCel);
+          float hStep = smoothstep(0.24 - hSharp, 0.24 + hSharp, hLum);
+          vec3 hCooled = mix(gl_FragColor.rgb * 0.70, uHairShadow, 0.46);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(hCooled, gl_FragColor.rgb * 1.12, hStep), uHairCel * 0.85);
         }
         float rimHair = smoothstep(0.65, 0.96, 1.0 - hNdv);
         gl_FragColor.rgb += uHaloColor * (rimHair * 0.05);
@@ -910,19 +944,36 @@ export function createClothingMaterial(
     side: THREE.DoubleSide,
   });
 
-  if (celMix > 0.05) {
+  if (celMix > 0.05 || painterly > 0.2 || profile?.theme === 'semi-realistic-illustrated') {
+    const isIll = profile?.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uClothCel = { value: celMix };
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uClothCel;`).replace(
-        '#include <dithering_fragment>',
-        `
+      shader.uniforms.uClothPainterly = { value: painterly };
+      shader.uniforms.uClothIll = { value: isIll };
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nuniform float uClothCel;\nuniform float uClothPainterly;\nuniform float uClothIll;`)
+        .replace(
+          '#include <dithering_fragment>',
+          `
           float cLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-          float cStep = smoothstep(0.22, 0.34, cLum);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(gl_FragColor.rgb * 0.78, gl_FragColor.rgb * 1.07, cStep), uClothCel * 0.72);
+          if (uClothIll > 0.5) {
+            float cSh = 1.0 - smoothstep(0.18, 0.46, cLum);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb * vec3(1.06, 1.02, 0.96), gl_FragColor.rgb * vec3(0.84, 0.86, 1.08), cSh * 0.55);
+          }
+          if (uClothPainterly > 0.15) {
+            float cSh = 1.0 - smoothstep(0.18, 0.54, cLum);
+            vec3 warmCloth = mix(gl_FragColor.rgb * vec3(1.05, 1.01, 0.93), gl_FragColor.rgb * vec3(1.06, 0.88, 0.74), cSh * 0.55);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, warmCloth, uClothPainterly * 0.82);
+          }
+          if (uClothCel > 0.05) {
+            float cSharp = mix(0.08, 0.016, uClothCel);
+            float cStep = smoothstep(0.28 - cSharp, 0.28 + cSharp, cLum);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(gl_FragColor.rgb * 0.68, gl_FragColor.rgb * 1.10, cStep), mix(uClothCel * 0.72, 0.92, smoothstep(0.7, 0.96, uClothCel)));
+          }
           #include <dithering_fragment>`,
-      );
+        );
     };
-    material.customProgramCacheKey = () => `universal-cloth-${celMix.toFixed(2)}`;
+    material.customProgramCacheKey = () => `universal-cloth-v2-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
   }
 
   return { material, map };

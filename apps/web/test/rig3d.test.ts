@@ -339,9 +339,13 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
         rig.dispose();
       }
     }
-    expect(resolveStudioLighting(resolveArtStyle('editorial-realism').render).backdrop).not.toBe(
-      resolveStudioLighting(resolveArtStyle('painterly-cozy').render).backdrop,
-    );
+    const backdrops = new Set(styles.map((id) => resolveStudioLighting(resolveArtStyle(id).render).backdrop));
+    expect(backdrops.size).toBe(5);
+    const profiles = Object.fromEntries(styles.map((id) => [id, resolveStyleProfile(resolveArtStyle(id).render)]));
+    expect(profiles['editorial-realism']!.poreStrength).toBeGreaterThan(profiles['semi-realistic-illustrated']!.poreStrength);
+    expect(profiles['painterly-cozy']!.painterlyStrength).toBeGreaterThan(0.85);
+    expect(profiles['soft-anime-cel']!.celMix).toBeGreaterThan(profiles['semi-realistic-anime']!.celMix);
+    expect(profiles['soft-anime-cel']!.outlineWeight).toBeGreaterThan(profiles['semi-realistic-anime']!.outlineWeight);
   });
 
   it('supports anatomical basewear mode cleanly alongside clothed mode', () => {

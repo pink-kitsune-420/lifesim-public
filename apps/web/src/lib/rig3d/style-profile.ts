@@ -82,93 +82,93 @@ export function resolveStudioLighting(render: ArtStyleRender): StudioLightingPre
   switch (theme) {
     case 'editorial-realism':
       return {
-        backdrop: '#10131c',
-        exposure: 0.69,
-        hemiSky: '#d4e2ff',
-        hemiGround: '#4a362d',
-        hemiIntensity: 0.36,
-        keyColor: '#fff2e6',
-        keyIntensity: 1.12,
-        keyPos: [-1.75, 2.25, 2.3],
-        rimColor: '#b8d4ff',
-        rimIntensity: 0.78,
-        rimPos: [1.9, 1.65, -2.05],
-        fillColor: '#ffeede',
-        fillIntensity: 0.12,
-        fillPos: [0.95, 1.05, 1.95],
-        envIntensity: 0.24,
+        backdrop: '#0f1218',
+        exposure: 0.72,
+        hemiSky: '#cfe0ff',
+        hemiGround: '#3d2c26',
+        hemiIntensity: 0.3,
+        keyColor: '#fff5ec',
+        keyIntensity: 1.48,
+        keyPos: [-1.85, 2.35, 2.15],
+        rimColor: '#a8ceff',
+        rimIntensity: 1.05,
+        rimPos: [1.95, 1.7, -2.0],
+        fillColor: '#f5e6dc',
+        fillIntensity: 0.08,
+        fillPos: [1.0, 1.0, 1.9],
+        envIntensity: 0.38,
       };
     case 'painterly-cozy':
       return {
-        backdrop: '#241a16',
-        exposure: 0.71,
-        hemiSky: '#ffe6c4',
-        hemiGround: '#6b4534',
-        hemiIntensity: 0.5,
-        keyColor: '#ffe0b2',
-        keyIntensity: 1.12,
-        keyPos: [-1.45, 2.35, 2.45],
-        rimColor: '#ffc285',
-        rimIntensity: 0.65,
-        rimPos: [1.8, 1.55, -2.1],
-        fillColor: '#ffd7ad',
-        fillIntensity: 0.24,
-        fillPos: [0.85, 1.1, 2.05],
-        envIntensity: 0.18,
+        backdrop: '#2f2018',
+        exposure: 0.78,
+        hemiSky: '#ffe3bc',
+        hemiGround: '#7a4a33',
+        hemiIntensity: 0.56,
+        keyColor: '#ffd296',
+        keyIntensity: 1.28,
+        keyPos: [-1.35, 2.4, 2.5],
+        rimColor: '#ffb469',
+        rimIntensity: 0.78,
+        rimPos: [1.8, 1.55, -2.05],
+        fillColor: '#ffce99',
+        fillIntensity: 0.34,
+        fillPos: [0.85, 1.1, 2.1],
+        envIntensity: 0.14,
       };
     case 'semi-realistic-illustrated':
       return {
-        backdrop: '#171926',
-        exposure: 0.8,
-        hemiSky: '#cfdcff',
-        hemiGround: '#4b3854',
+        backdrop: '#181a2c',
+        exposure: 0.84,
+        hemiSky: '#cad8ff',
+        hemiGround: '#4a325c',
         hemiIntensity: 0.42,
-        keyColor: '#fff3e8',
-        keyIntensity: 1.26,
-        keyPos: [-1.6, 2.2, 2.4],
-        rimColor: '#c4dcff',
-        rimIntensity: 0.84,
-        rimPos: [1.95, 1.6, -2.1],
-        fillColor: '#9fb4ff',
-        fillIntensity: 0.2,
-        fillPos: [0.9, 1.15, 2.0],
-        envIntensity: 0.2,
+        keyColor: '#fff0dc',
+        keyIntensity: 1.36,
+        keyPos: [-1.65, 2.25, 2.35],
+        rimColor: '#9ecbff',
+        rimIntensity: 1.02,
+        rimPos: [1.95, 1.65, -2.05],
+        fillColor: '#7c98f0',
+        fillIntensity: 0.28,
+        fillPos: [0.95, 1.15, 2.0],
+        envIntensity: 0.22,
       };
     case 'semi-realistic-anime':
       return {
-        backdrop: '#151b2c',
-        exposure: 0.73,
-        hemiSky: '#dceaff',
-        hemiGround: '#5e4a66',
-        hemiIntensity: 0.48,
-        keyColor: '#fff6ee',
-        keyIntensity: 1.12,
-        keyPos: [-1.5, 2.1, 2.5],
-        rimColor: render.rimColor || '#ffe6c4',
-        rimIntensity: 0.78,
+        backdrop: '#17233b',
+        exposure: 0.82,
+        hemiSky: '#e0eeff',
+        hemiGround: '#6c5274',
+        hemiIntensity: 0.54,
+        keyColor: '#fff8f2',
+        keyIntensity: 1.24,
+        keyPos: [-1.45, 2.1, 2.55],
+        rimColor: render.rimColor || '#ffdfa8',
+        rimIntensity: 0.92,
         rimPos: [1.85, 1.6, -2.1],
-        fillColor: '#cfe0ff',
-        fillIntensity: 0.24,
-        fillPos: [0.7, 1.2, 2.1],
-        envIntensity: 0.16,
+        fillColor: '#cfe2ff',
+        fillIntensity: 0.36,
+        fillPos: [0.7, 1.25, 2.15],
+        envIntensity: 0.14,
       };
     case 'soft-anime-cel':
       return {
-        backdrop: '#1c182c',
-        exposure: 0.74,
-        hemiSky: '#efe8ff',
-        hemiGround: '#6b537a',
-        hemiIntensity: 0.56,
+        backdrop: '#241c3c',
+        exposure: 0.8,
+        hemiSky: '#f4eeff',
+        hemiGround: '#7a5d8c',
+        hemiIntensity: 0.64,
         keyColor: '#ffffff',
-        keyIntensity: 1.12,
-        keyPos: [-1.35, 2.05, 2.6],
+        keyIntensity: 1.22,
+        keyPos: [-1.25, 2.0, 2.65],
         rimColor: render.rimColor || '#ffffff',
-        rimIntensity: 0.68,
+        rimIntensity: 0.85,
         rimPos: [1.85, 1.55, -2.0],
-        fillColor: '#e4dcff',
-        fillIntensity: 0.3,
-        fillPos: [0.65, 1.25, 2.2],
-        envIntensity: 0.08,
+        fillColor: '#eadfff',
+        fillIntensity: 0.42,
+        fillPos: [0.65, 1.3, 2.2],
+        envIntensity: 0.04,
       };
   }
 }
@@ -186,32 +186,32 @@ export function resolveStyleProfile(render: ArtStyleRender): RigStyleProfile {
 
   const celMix =
     theme === 'soft-anime-cel'
-      ? 0.92
+      ? 0.96
       : theme === 'semi-realistic-anime'
-        ? 0.54
+        ? 0.56
         : theme === 'semi-realistic-illustrated'
-          ? 0.26
+          ? 0.22
           : theme === 'painterly-cozy'
-            ? 0.14
+            ? 0.08
             : 0.0;
 
   const outlineWeight =
-    theme === 'soft-anime-cel' ? 0.9 : theme === 'semi-realistic-anime' ? 0.42 : theme === 'semi-realistic-illustrated' ? 0.32 : 0.0;
+    theme === 'soft-anime-cel' ? 0.92 : theme === 'semi-realistic-anime' ? 0.46 : theme === 'semi-realistic-illustrated' ? 0.35 : 0.0;
 
   const painterlyStrength =
-    theme === 'painterly-cozy' ? Math.max(0.82, clamp01(render.texture * 2.1)) : theme === 'semi-realistic-illustrated' ? 0.24 : 0.0;
+    theme === 'painterly-cozy' ? Math.max(0.92, clamp01(render.texture * 2.4)) : theme === 'semi-realistic-illustrated' ? 0.28 : 0.0;
 
-  const poreStrength = theme === 'editorial-realism' ? 1.0 : theme === 'semi-realistic-illustrated' ? 0.35 : theme === 'painterly-cozy' ? 0.12 : 0.02;
+  const poreStrength = theme === 'editorial-realism' ? 1.0 : theme === 'semi-realistic-illustrated' ? 0.38 : theme === 'painterly-cozy' ? 0.12 : 0.02;
 
   const hairHaloStrength =
     theme === 'soft-anime-cel'
-      ? 0.95
+      ? 1.0
       : theme === 'semi-realistic-anime'
-        ? 0.68
+        ? 0.82
         : theme === 'semi-realistic-illustrated'
-          ? 0.28
+          ? 0.32
           : theme === 'painterly-cozy'
-            ? 0.14
+            ? 0.18
             : 0.06;
 
   const noseRefinement =

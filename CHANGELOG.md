@@ -6,6 +6,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- **Distinct 5-style 3D art direction**: Sharpened visual differentiation across `editorial-realism` (high-contrast photographic studio lighting, stronger pore bump & micro-specular clarity), `painterly-cozy` (warm golden-hour lighting, bind-space gouache brushwork grain, velvety matte roughness & terracotta shadow bounce), `semi-realistic-illustrated` (graphic-novel chroma lift, cool-violet shadow contrast & warm key), `semi-realistic-anime` (luminous peach-rose terminator band & glossy angel-ring hair halo), and `soft-anime-cel` (3-band crisp cel quantization on skin, hair, and clothing).
 - **Soft Anime Cel outline mask for body ports**: Excluded interior cavity group `1` from `torso_skin_outline`, zeroed `aOutlineMask` across all port/canal vertices and surrounding opening rims, and discarded masked fragments (`vOutlineMask < 0.02`) in `createSkinnedOutlineMaterial` to eliminate dark BackSide ink flecks on welded openings.
 
 ## [0.10.0-alpha.5] - 2026-12-14
