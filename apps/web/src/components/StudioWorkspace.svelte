@@ -102,6 +102,13 @@
     if (!root?.isConnected) return;
     const scroll = pane();
     if (!scroll) return;
+    if (dest !== 'guided') {
+      const adv = scroll.querySelector<HTMLDetailsElement>('details.adv-inspector');
+      if (adv && !adv.open) {
+        adv.open = true;
+        await tick();
+      }
+    }
     if (dest === 'search' || dest === 'filter') {
       scroll.scrollTop = 0;
       if (dest === 'search') {

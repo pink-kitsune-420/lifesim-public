@@ -380,18 +380,31 @@ describe('body ports', () => {
     });
   });
 
-  it('cuts cleanly at other neutral anchors and offsets', () => {
-    for (const anchor of ['pelvisAnterior', 'pelvisPosterior', 'pelvisInferior'] as const) {
-      const region = { ...EXAMPLE_REGION, anchor, radiusMm: { u: 30, v: 35, depth: 40 } };
-      withPortRig(
-        adultPalette(),
-        [examplePortSpec({ offsetMm: { v: 10 } })],
-        (_c, rig, [h]) => {
-          expect(h?.status, anchor).toBe('ready');
-          expect(edgeStats(torsoOf(rig).geometry).nonManifold).toBe(0);
+  it('cuts cleanly at other neutral anchors and offsets and preserves parent region tangent orientation', () => {
+    for (const anchor of ['pelvisAnterior', 'pelvisPosterior', 'pelvisInferior', 'perinealBridge'] as const) {
+      let regionFrame: { v: THREE.Vector3; normal: THREE.Vector3 } | null = null;
+      const hookId = `test.port-orient.${anchor}`;
+      let port: Rig3DPortHandle | null = null;
+      registerRig3DAttachmentHook({
+        id: hookId,
+        mount: (ctx) => {
+          const reg = ctx.registerSurfaceRegion?.({ ...EXAMPLE_REGION, id: `reg.${anchor}`, anchor, radiusMm: { u: 30, v: 35, depth: 40 } });
+          regionFrame = reg?.frame ?? null;
+          port = ctx.registerPort?.(examplePortSpec({ regionId: `reg.${anchor}`, offsetMm: { v: anchor === 'pelvisInferior' ? -4 : 6 } })) ?? null;
         },
-        region,
-      );
+      });
+      try {
+        withPortRig(adultPalette(), [], (_c, rig) => {
+          expect(port?.status, anchor).toBe('ready');
+          expect(regionFrame, anchor).not.toBeNull();
+          expect(edgeStats(torsoOf(rig).geometry).nonManifold).toBe(0);
+          const pf = port!.frameAt(0);
+          expect(pf.up.dot(regionFrame!.v), `${anchor} port +v must align with parent region +v`).toBeGreaterThan(0.5);
+          expect(pf.axis.dot(regionFrame!.normal), `${anchor} port normal must face outward with region`).toBeGreaterThan(0.3);
+        });
+      } finally {
+        unregisterRig3DAttachmentHook(hookId);
+      }
     }
   });
 

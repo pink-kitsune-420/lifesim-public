@@ -777,11 +777,19 @@
                   </label>
                 {/if}
               </div>
-              <div class="row-2">
+              <div class="row-identity">
                 <label>
                   <span>Speaking voice <small>(shapes reply suggestions &amp; AI rewrite)</small></span>
                   <select bind:value={voiceStyle}>
                     {#each PLAYER_VOICE_STYLES as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>
+                  <span>Voice pitch</span>
+                  <select bind:value={voicePitch}>
+                    {#each VOICE_PITCH_OPTIONS as opt (opt.id)}
                       <option value={opt.id}>{opt.label}</option>
                     {/each}
                   </select>
@@ -848,7 +856,7 @@
                   </button>
                 </div>
               </div>
-              <div class="row-identity">
+              <div class="row-2">
                 <label>
                   <span>Body frame</span>
                   <select
@@ -864,25 +872,9 @@
                   </select>
                 </label>
                 <label>
-                  <span>Chest silhouette</span>
-                  <select value={chestTrait} onchange={(e) => syncChestFromIdentity(e.currentTarget.value as ChestTrait)}>
-                    {#each CHEST_TRAIT_OPTIONS as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
-                    {/each}
-                  </select>
-                </label>
-                <label>
                   <span>{activeAddon?.anatomyFieldLabel ?? 'Endocrine & cycle baseline'}</span>
                   <select bind:value={reproductiveAnatomy}>
                     {#each activeAddon?.anatomyOptions ?? ENDOCRINE_BASELINE_OPTIONS as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
-                    {/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Voice pitch</span>
-                  <select bind:value={voicePitch}>
-                    {#each VOICE_PITCH_OPTIONS as opt (opt.id)}
                       <option value={opt.id}>{opt.label}</option>
                     {/each}
                   </select>

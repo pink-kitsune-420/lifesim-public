@@ -8,6 +8,12 @@
   import { captureShape, shapeAt, editFields, type Look, type Fields, type Milestone } from '../lib/body-shape';
   let { look, palette, extensions, values }: { look: Look; palette: RigPalette; extensions: AnatomyModExtension[]; values: Fields } = $props();
   let previous = $state<Milestone>();
+  let inspectorOpen = $state(false);
+  $effect(() => {
+    if (studio.view.search || studio.view.category || studio.view.mode !== 'Basic') {
+      inspectorOpen = true;
+    }
+  });
   function selectStep(ext: AnatomyModExtension, id: string) {
     studio.track.finish();
     previous ??= captureShape('Original', palette, extensions, values, look);
@@ -28,7 +34,6 @@
 <div class="shape" data-observer-private>
   <div class="pinned-history"><StudioHistory /></div>
   <section data-observer-private class="shape-body" aria-label="Body shape and transition timeline">
-    <StudioInspector />
     {#each extensions as ext (ext.id)}
       {#if ext.shapeSteps}
         {@const group = ext.shapeSteps}
@@ -59,7 +64,13 @@
     {#if previous && extensions.some((ext) => ext.shapeSteps)}
       <button type="button" onclick={restore}>Restore pre-stage shape</button>
     {/if}
-    <StudioTimeline {extensions} onselect={() => (previous = undefined)} />
+    <details class="adv-inspector" bind:open={inspectorOpen}>
+      <summary>Advanced Property Inspector &amp; Saved Looks</summary>
+      <div class="adv-inspector-body">
+        <StudioInspector />
+        <StudioTimeline {extensions} onselect={() => (previous = undefined)} />
+      </div>
+    </details>
   </section>
 </div>
 
@@ -109,6 +120,24 @@
     display: flex;
     gap: 0.3rem;
     flex-wrap: wrap;
+  }
+  .adv-inspector {
+    margin-top: 0.25rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: 9px;
+    border: 1px dashed #8394af66;
+    background: #0d121d45;
+  }
+  .adv-inspector > summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.78rem;
+    opacity: 0.92;
+  }
+  .adv-inspector-body {
+    display: grid;
+    gap: 0.6rem;
+    margin-top: 0.6rem;
   }
   button {
     cursor: pointer;

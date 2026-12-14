@@ -311,13 +311,22 @@ describe('optional hip support', () => {
       [1, 1, 1.34, 1],
       [1, 1, 1.34, 0.78],
     ] as const) {
-      withPortRig({ ...adultPalette(), heightScale, legLenScale, thighScale, hipScale }, [], ({ anchors }) => {
+      withPortRig({ ...adultPalette(), heightScale, legLenScale, thighScale, hipScale }, [], ({ anchors }, rig) => {
         const p = anchors.pelvisInferior;
         const drop = (anchors.hipsCenter.y - p.y) / heightScale;
         expect(p.x).toBe(0);
-        expect(drop).toBeGreaterThan(0.1);
-        expect(drop).toBeLessThan(0.14);
-        expect(Math.abs(p.z - 0.006)).toBeLessThan(0.008);
+        // True midline crotch floor sits ~91.5 mm below hipsCenter and ~28 mm anterior of origin.
+        expect(drop).toBeGreaterThan(0.075);
+        expect(drop).toBeLessThan(0.105);
+        expect(Math.abs(p.z - 0.028)).toBeLessThan(0.012);
+        // Anchor must sit flush on the torso skin (never floating 20+ mm below on an inner-thigh overhang).
+        const pos = (rig.root.getObjectByName('torso_skin') as SkinnedMesh).geometry.getAttribute('position');
+        let minDist = Infinity;
+        for (let i = 0; i < pos.count; i++) {
+          const d = Math.hypot(pos.getX(i) - p.x, pos.getY(i) - p.y, pos.getZ(i) - p.z);
+          if (d < minDist) minDist = d;
+        }
+        expect(minDist).toBeLessThan(0.003);
       });
     }
   }, 20000);

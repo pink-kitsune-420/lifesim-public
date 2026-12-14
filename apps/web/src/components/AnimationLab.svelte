@@ -92,20 +92,43 @@
   import StudioStage3D from './StudioStage3D.svelte';
 
   type LabTab = 'pair' | 'library' | 'body' | 'hands' | 'eyes' | 'oral' | 'orifices' | 'makeup' | 'character' | 'sequence' | 'debug';
+  type LabGroup = 'character' | 'poses' | 'face' | 'orifices' | 'scene' | 'debug';
 
-  const workspaces: [LabTab, string, string?][] = [
-    ['character', 'Character'],
-    ['pair', 'Pair'],
-    ['body', 'Body', 'Body & Poses'],
-    ['hands', 'Hands', 'Hands & Props'],
-    ['eyes', 'Face', 'Eyes & Face'],
-    ['makeup', 'Makeup'],
-    ['library', 'Library'],
-    ['oral', 'Oral'],
-    ['orifices', 'Orifices'],
-    ['sequence', 'Sequence'],
-    ['debug', 'Debug'],
+  const workspaceGroups: { id: LabGroup; label: string; tabs: [LabTab, string, string?][] }[] = [
+    { id: 'character', label: 'Character', tabs: [['character', 'Character']] },
+    {
+      id: 'poses',
+      label: 'Poses',
+      tabs: [
+        ['library', 'Library'],
+        ['body', 'Body', 'Body & Poses'],
+        ['hands', 'Hands', 'Hands & Props'],
+      ],
+    },
+    {
+      id: 'face',
+      label: 'Face & Oral',
+      tabs: [
+        ['eyes', 'Face', 'Eyes & Face'],
+        ['oral', 'Oral'],
+        ['makeup', 'Makeup'],
+      ],
+    },
+    { id: 'orifices', label: 'Orifices', tabs: [['orifices', 'Orifices']] },
+    {
+      id: 'scene',
+      label: 'Pair & Scene',
+      tabs: [
+        ['pair', 'Pair'],
+        ['sequence', 'Sequence'],
+      ],
+    },
+    { id: 'debug', label: 'Debug', tabs: [['debug', 'Debug']] },
   ];
+  let showDevTools = $state(false);
+  const visibleGroups = $derived(showDevTools ? workspaceGroups : workspaceGroups.filter((g) => g.id !== 'debug'));
+  const activeGroup = $derived(workspaceGroups.find((g) => g.tabs.some(([id]) => id === activeTab)) ?? workspaceGroups[0]!);
+  const workspaces: [LabTab, string, string?][] = workspaceGroups.flatMap((g) => g.tabs);
   let stage = $state<StudioStage3D>();
   let pair = $state.raw<PairSession | null>(null);
   let partner = $state<Partner>('Rowan');
@@ -1474,6 +1497,18 @@
       {:else}
         <button type="button" class="pill-btn" onclick={resetAll}>Reset all</button>
       {/if}
+      <button
+        type="button"
+        class="pill-btn"
+        aria-pressed={showDevTools}
+        title="Show mesh diagnostics and debug telemetry"
+        onclick={() => {
+          showDevTools = !showDevTools;
+          if (!showDevTools && activeTab === 'debug') selectTab('character');
+        }}
+      >
+        Dev tools
+      </button>
     </div>
   </header>
 
@@ -1486,13 +1521,15 @@
               <span class="eyebrow">Live viewport</span>
               <strong>{activeBodyLabel} · {activeActionLabel}</strong>
             </div>
-            <div class="review-actions">
-              <span class="detail-summary" class:warning={!!liveReview?.issues.length}>
-                {#if liveReview}{liveReview.level}{liveReview.far ? ' · far' : ''} · {liveReview.folded}
-                  {liveReview.folded === 1 ? 'fold' : 'folds'}{:else}{hasMesh ? 'Waiting for mesh' : 'No skin view'}{/if}
-              </span>
-              <button type="button" class="pill-btn" onclick={checkMesh}>Check mesh</button>
-            </div>
+            {#if showDevTools}
+              <div class="review-actions">
+                <span class="detail-summary" class:warning={!!liveReview?.issues.length}>
+                  {#if liveReview}{liveReview.level}{liveReview.far ? ' · far' : ''} · {liveReview.folded}
+                    {liveReview.folded === 1 ? 'fold' : 'folds'}{:else}{hasMesh ? 'Waiting for mesh' : 'No skin view'}{/if}
+                </span>
+                <button type="button" class="pill-btn" onclick={checkMesh}>Check mesh</button>
+              </div>
+            {/if}
           {/if}<span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
         </div>
         {#if !pair}<div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
@@ -1527,7 +1564,7 @@
           {initialYawDeg}
           initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
         />
-        {#if !pair}<details class="inspection-tools">
+        {#if !pair && showDevTools}<details class="inspection-tools">
             <summary>Overlays &amp; inspection</summary>
             <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
               <button
@@ -1591,23 +1628,40 @@
     {/snippet}
     <section class="controls" aria-label="Animation controls">
       <div class="tabs-bar" role="tablist" aria-label="Animation control sections">
-        {#each workspaces as [id, label, full], i (id)}
+        {#each visibleGroups as grp (grp.id)}
+          {@const selected = activeGroup.id === grp.id}
           <button
             type="button"
-            id={'lab-tab-' + id}
+            id={'lab-group-' + grp.id}
             role="tab"
-            aria-label={full ?? label}
-            title={full ?? label}
+            aria-label={grp.label}
             aria-controls="lab-panel"
-            aria-selected={activeTab === id}
-            tabindex={activeTab === id ? 0 : -1}
-            onkeydown={(event) => navigateTabs(event, i)}
-            onclick={() => selectTab(id)}
+            aria-selected={selected}
+            tabindex={selected ? 0 : -1}
+            onclick={() => selectTab(selected ? activeTab : grp.tabs[0]![0])}
           >
-            {label}
+            {grp.label}
           </button>
         {/each}
       </div>
+      {#if activeGroup.tabs.length > 1}
+        <div class="subtabs-bar" role="tablist" aria-label={activeGroup.label + ' views'}>
+          {#each activeGroup.tabs as [id, label, full] (id)}
+            <button
+              type="button"
+              id={'lab-tab-' + id}
+              role="tab"
+              aria-label={full ?? label}
+              title={full ?? label}
+              aria-controls="lab-panel"
+              aria-selected={activeTab === id}
+              onclick={() => selectTab(id)}
+            >
+              {full ?? label}
+            </button>
+          {/each}
+        </div>
+      {/if}
       <div class="tab-panel" data-studio-scroll role="tabpanel" id="lab-panel" aria-labelledby={'lab-tab-' + activeTab} bind:this={tabPanel}>
         {#if activeTab === 'pair'}
           {#if pair}
@@ -2328,7 +2382,12 @@
                   {shot.label}
                 </button>
               {/each}
-              <button type="button" class="pill-btn" onclick={() => focusCamera('full')}>Whole figure</button>
+            </div>
+            <div class="btn-strip" role="group" aria-label="Quick anatomy angles">
+              <button type="button" class="pill-btn" aria-pressed={cameraMode === 'full'} onclick={() => focusCamera('full')}>Whole figure</button>
+              <button type="button" class="pill-btn" aria-pressed={cameraMode === 'lower'} onclick={() => focusCamera('lower')}>Lower / Pelvis</button>
+              <button type="button" class="pill-btn" aria-pressed={cameraMode === 'rear'} onclick={() => focusCamera('rear')}>Rear</button>
+              <button type="button" class="pill-btn" aria-pressed={cameraMode === 'mouth'} onclick={() => focusCamera('mouth')}>Mouth</button>
             </div>
             {#if !inspectionIds.includes(selectedOrificeId)}<p>This controller has no live camera anchor.</p>{/if}
             {@render poseStrip()}
@@ -3215,6 +3274,28 @@
     background: var(--accent);
     color: #0b101b;
     font-weight: 700;
+  }
+  .subtabs-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding-bottom: 0.45rem;
+    border-bottom: 1px dashed var(--line);
+  }
+  .subtabs-bar button {
+    min-height: 1.85rem;
+    padding: 0.22rem 0.65rem;
+    font-size: 0.74rem;
+    cursor: pointer;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: inherit;
+  }
+  .subtabs-bar button[aria-selected='true'] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 22%, var(--raised));
+    font-weight: 600;
   }
   .tab-panel,
   .panel-stack,

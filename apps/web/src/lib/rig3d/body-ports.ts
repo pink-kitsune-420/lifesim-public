@@ -773,6 +773,9 @@ function buildPort(
     .addScaledVector(f.v, (spec.offsetMm?.v ?? 0) * MM);
   const snapped = snapToSkin(edit, region, wanted, f.normal, Math.max(ra, rb) * 2 + 8);
   const frame = surfaceFrame(snapped.origin, snapped.normal);
+  // Keep the port's tangent orientation aligned with its parent surface region so small normal tilts
+  // across horizontal skin never trip surfaceFrame's v.y sign flip and rotate the port 180°.
+  if (frame.v.dot(f.v) < 0) frame.v.negate();
   const U = frame.u;
   const V = frame.v;
   const N = frame.normal;

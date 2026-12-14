@@ -63,6 +63,10 @@ export interface AnatomyModField {
   max?: number;
   step?: number;
   unit?: 'cm' | 'pct' | 'deg' | 'mm';
+  /** Optional predicate hiding this field when irrelevant for the current anatomy values. */
+  visibleWhen?: (values: Record<string, string | number | boolean>) => boolean;
+  /** Marks secondary fine-tuning / physics fields so UIs can tuck them under an expandable Advanced drawer. */
+  advanced?: boolean;
   /** Editor-only metadata. Shared exports require explicit permission. */
   studio?: {
     /** Trusted host UI. Return a cleanup function. A normal field remains the fallback. */

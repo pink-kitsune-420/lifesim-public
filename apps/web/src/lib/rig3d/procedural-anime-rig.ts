@@ -1473,13 +1473,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let bestChestRZ = -Infinity;
   const chestRSurf = new THREE.Vector3(-0.078 * (ev.scaleXZ ?? 1), chestRefY - 0.03, 0.14 * (ev.scaleXZ ?? 1));
   let bestPelvisZ = -Infinity;
-  const pelvisAntSurf = new THREE.Vector3(0, hipBase.y - 0.072, 0.088 * (ev.scaleXZ ?? 1));
+  const pelvisAntSurf = new THREE.Vector3(0, hipBase.y - 0.072 * ev.scaleY, 0.088 * (ev.scaleXZ ?? 1));
   let bestInferiorScore = Infinity;
-  const pelvisInfSurf = new THREE.Vector3(0, hipBase.y - 0.124 * ev.scaleY, 0.006 * ev.scaleXZ);
+  const pelvisInfSurf = new THREE.Vector3(0, hipBase.y - 0.092 * ev.scaleY, 0.028 * ev.scaleXZ);
   let bestPosteriorScore = Infinity;
-  const pelvisPostSurf = new THREE.Vector3(0, hipBase.y - 0.084 * ev.scaleY, -0.032 * ev.scaleXZ);
+  const pelvisPostSurf = new THREE.Vector3(0, hipBase.y - 0.075 * ev.scaleY, -0.025 * ev.scaleXZ);
   let bestPerinealScore = Infinity;
-  const perinealSurf = pelvisInfSurf.clone();
+  const perinealSurf = new THREE.Vector3(0, hipBase.y - 0.09 * ev.scaleY, 0.008 * ev.scaleXZ);
   const chestCandL: number[] = [];
   const chestCandR: number[] = [];
   for (let vi = 0; vi < bpArr.length; vi += 3) {
@@ -1500,38 +1500,38 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         chestRSurf.set(bx, by, bz);
       }
     }
-    // Rank posterior samples in the pre-scale frame. A fixed world-space
-    // target can jump across a fold as stature changes. Keep the chosen
-    // vertex on the actual fitted surface.
+    // Sample pelvic landmarks strictly on the true sagittal midline (|x| < 5 mm scaled):
+    // wider windows grab inner-thigh or inner-glute overhang vertices 18–35 mm below the
+    // real midline skin, floating anchors in mid-air once x is zeroed.
     const drop = (hipBase.y - by) / ev.scaleY;
     const depth = bz / ev.scaleXZ;
-    if (Math.abs(bx) < 0.018 * ev.scaleXZ && drop < 0.135 && drop > 0.062 && depth < -0.016 && depth > -0.058) {
-      const score = Math.abs(drop - 0.084) + Math.abs(depth + 0.032) * 0.85;
+    const onMidline = Math.abs(bx) < 0.005 * ev.scaleXZ;
+    if (onMidline && drop < 0.115 && drop > 0.05 && depth < -0.012 && depth > -0.048) {
+      const score = Math.abs(drop - 0.075) + Math.abs(depth + 0.0254) * 1.1;
       if (score < bestPosteriorScore) {
         bestPosteriorScore = score;
         pelvisPostSurf.set(0, by, bz);
       }
     }
-    // Use the same fitted row near the midline as the neutral mesh.
-    // Taking the lowest point can follow the inner thigh as it widens,
-    // moving the attachment and its support down towards the knee.
-    if (Math.abs(bx) < 0.018 * ev.scaleXZ && drop > 0.07 && drop < 0.155 && depth > -0.015 && depth < 0.035) {
-      const score = Math.abs(drop - 0.124) + Math.abs(depth - 0.006);
+    // Inferior pelvic floor (anterior/mid crotch vestibule, true midline skin).
+    if (onMidline && drop > 0.065 && drop < 0.12 && depth > 0.012 && depth < 0.055) {
+      const score = Math.abs(drop - 0.0915) + Math.abs(depth - 0.028) * 1.1;
       if (score < bestInferiorScore) {
         bestInferiorScore = score;
         pelvisInfSurf.set(0, by, bz);
       }
     }
-    if (Math.abs(bx) < 0.018) {
-      if (by > hipBase.y - 0.098 && by < hipBase.y - 0.052 && bz > 0.04 && bz > bestPelvisZ) {
-        bestPelvisZ = bz;
-        pelvisAntSurf.set(0, by, bz);
-      }
-      const perinealScore = Math.abs(by - (hipBase.y - 0.125)) + Math.abs(bz - 0.004) * 0.6;
-      // True midline only: inner-thigh skin can come within ~6 mm of x = 0 and sits lower than the crotch.
-      if (Math.abs(bx) < 0.004 && by > hipBase.y - 0.17 && by < hipBase.y - 0.07 && bz > -0.04 && bz < 0.05 && perinealScore < bestPerinealScore) {
+    if (onMidline && drop > 0.065 && drop < 0.12 && depth > -0.008 && depth < 0.022) {
+      const perinealScore = Math.abs(drop - 0.0895) + Math.abs(depth - 0.0086) * 1.1;
+      if (perinealScore < bestPerinealScore) {
         bestPerinealScore = perinealScore;
         perinealSurf.set(0, by, bz);
+      }
+    }
+    if (Math.abs(bx) < 0.018 * ev.scaleXZ) {
+      if (drop > 0.042 && drop < 0.098 && depth > 0.04 && bz > bestPelvisZ) {
+        bestPelvisZ = bz;
+        pelvisAntSurf.set(0, by, bz);
       }
     }
   }
@@ -1574,7 +1574,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     pelvisInferior: pelvisInfSurf,
     pelvisNormal: new THREE.Vector3(0, -0.32, 0.94).normalize(),
     pelvisPosterior: pelvisPostSurf,
-    pelvisPosteriorNormal: new THREE.Vector3(0, -0.45, -0.89).normalize(),
+    pelvisPosteriorNormal: new THREE.Vector3(0, -0.78, -0.62).normalize(),
     perinealBridge: perinealSurf,
     hipsCenter: hipBase.clone(),
     mouthCenter: new THREE.Vector3(0, ev.eyeCenterL.y - 0.056, 0.105),
@@ -1585,9 +1585,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // Surface regions: anchors resolve to rest-pose skin points with outward normals.
   const surfaceAnchorFrames: Record<Rig3DSurfaceAnchorName, { origin: THREE.Vector3; normal: THREE.Vector3 }> = {
     pelvisAnterior: { origin: anatomicalAnchors.pelvisAnterior, normal: anatomicalAnchors.pelvisNormal },
-    pelvisInferior: { origin: anatomicalAnchors.pelvisInferior, normal: new THREE.Vector3(0, -1, 0) },
+    pelvisInferior: { origin: anatomicalAnchors.pelvisInferior, normal: new THREE.Vector3(0, -0.97, 0.24).normalize() },
     pelvisPosterior: { origin: anatomicalAnchors.pelvisPosterior, normal: anatomicalAnchors.pelvisPosteriorNormal },
-    perinealBridge: { origin: anatomicalAnchors.perinealBridge, normal: new THREE.Vector3(0, -1, 0) },
+    perinealBridge: { origin: anatomicalAnchors.perinealBridge, normal: new THREE.Vector3(0, -0.96, -0.28).normalize() },
     chestL: { origin: anatomicalAnchors.chestL, normal: anatomicalAnchors.chestNormalL },
     chestR: { origin: anatomicalAnchors.chestR, normal: anatomicalAnchors.chestNormalR },
   };
