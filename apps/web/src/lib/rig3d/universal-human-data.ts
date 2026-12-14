@@ -667,18 +667,20 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   let eyeScale = 1.0;
 
   const weights = resolveMorphWeights(pal, render, profile);
-  // Pre-build a smooth breast-region attenuation mask from the asset's own `breast_cup` morph target so
-  // `gender_female` shapes only the skeletal frame (hips, waist, ribcage, shoulders, face) without forcing
-  // breast volume onto flat/post-top/bound feminine characters.
+  const flatContour = clamp((pal.chestContourPct ?? profileContour(pal.chestStyle)) / 100, 0, 1);
+  const flatWeight = flatContour < 0.36 ? clamp((0.36 - flatContour) / 0.24, 0, 1) : 0;
+  // Pre-build a smooth breast-region attenuation mask from the asset's own `breast_cup` morph target ONLY when
+  // flattening (flat/post-top/bound, contour < 36%) so `gender_female` shapes the skeletal frame without forcing
+  // breast volume onto flat characters while preserving full rounded MakeHuman breast volume on subtle/balanced/developed.
   const breastTarget = asset.targets['breast_cup'];
   let breastMask: Float32Array | null = null;
-  if (breastTarget?.idx && breastTarget?.d && (weights['gender_female'] ?? 0) > 0) {
+  if (flatWeight > 0 && breastTarget?.idx && breastTarget?.d && (weights['gender_female'] ?? 0) > 0) {
     breastMask = new Float32Array(bodyCount);
     for (let i = 0; i < breastTarget.idx.length; i++) {
       const vi = breastTarget.idx[i]!;
       const dz = breastTarget.d[i * 3 + 2]! * invQ;
       if (dz > 0.001) {
-        breastMask[vi] = clamp((dz - 0.001) / 0.012, 0, 1);
+        breastMask[vi] = clamp((dz - 0.001) / 0.012, 0, 1) * flatWeight;
       }
     }
   }
@@ -767,9 +769,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   // Post-morph anatomical flat-chest wall flattening pass (canonical pre-scale meters):
   // MakeHuman's base mesh retains a +10 mm neutral mound and `gender_female` deepens the sternum/inframammary
   // crease even after `breastMask`, leaving +17..+23 mm breast mounds on feminine flat/post-top/bound characters.
-  const flatContour = clamp((pal.chestContourPct ?? profileContour(pal.chestStyle)) / 100, 0, 1);
-  if (flatContour < 0.36) {
-    const flatWeight = clamp((0.36 - flatContour) / 0.24, 0, 1);
+  if (flatWeight > 0) {
     const smoothstep = (edge0: number, edge1: number, x: number) => {
       const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
       return t * t * (3 - 2 * t);
