@@ -6,6 +6,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- **Mobile 3D camera ergonomics**: Wired two-finger pinch zoom through `zoomTowardCursor` at the live pinch midpoint (with an `8 px` activation deadzone so pure 2-finger pans never jitter zoom), aligned Pair-mode `panX` and steep-angle (`Below`/`Above`) vertical `panY` with the active camera plane, added zoom-scaled touch orbit sensitivity for precise close-up inspection, and added smooth exponentially damped touch release momentum.
 - **Distinct 5-style 3D art direction**: Sharpened visual differentiation across `editorial-realism` (high-contrast photographic studio lighting, stronger pore bump & micro-specular clarity), `painterly-cozy` (warm golden-hour lighting, bind-space gouache brushwork grain, velvety matte roughness & terracotta shadow bounce), `semi-realistic-illustrated` (graphic-novel chroma lift, cool-violet shadow contrast & warm key), `semi-realistic-anime` (luminous peach-rose terminator band & glossy angel-ring hair halo), and `soft-anime-cel` (3-band crisp cel quantization on skin, hair, and clothing).
 - **Soft Anime Cel outline mask for body ports**: Excluded interior cavity group `1` from `torso_skin_outline`, zeroed `aOutlineMask` across all port/canal vertices and surrounding opening rims, and discarded masked fragments (`vOutlineMask < 0.02`) in `createSkinnedOutlineMaterial` to eliminate dark BackSide ink flecks on welded openings.
 

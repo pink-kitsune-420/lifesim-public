@@ -348,6 +348,27 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
     expect(profiles['soft-anime-cel']!.outlineWeight).toBeGreaterThan(profiles['semi-realistic-anime']!.outlineWeight);
   });
 
+  it('pans vertically along camera-up at steep Below/Above pitches while staying vertical at level pitch', () => {
+    const pal = rigPaletteFromVisualSpec({}, { actorId: 'cam-pan-test' });
+    const rig = buildProceduralAnimeRig(pal, resolveArtStyle('semi-realistic-anime').render);
+    try {
+      const cam = new THREE.PerspectiveCamera(34, 1, 0.05, 30);
+      const levelBase = positionCameraForRig(cam, rig, 'full', 0, 0, 1, 0);
+      const levelPan = positionCameraForRig(cam, rig, 'full', 0, 0, 1, 0.12);
+      expect(levelPan.y - levelBase.y).toBeCloseTo(0.12, 3);
+      expect(Math.abs(levelPan.z - levelBase.z)).toBeLessThan(1e-4);
+
+      const belowPitch = -Math.PI / 3;
+      const belowBase = positionCameraForRig(cam, rig, 'full', 0, belowPitch, 1, 0);
+      const belowPan = positionCameraForRig(cam, rig, 'full', 0, belowPitch, 1, 0.12);
+      // Looking from Below (pitch < 0): panning "up" on screen moves forward (+Z) and gently up (+Y).
+      expect(belowPan.z - belowBase.z).toBeGreaterThan(0.08);
+      expect(belowPan.y - belowBase.y).toBeGreaterThan(0.04);
+    } finally {
+      rig.dispose();
+    }
+  });
+
   it('supports anatomical basewear mode cleanly alongside clothed mode', () => {
     const pal = {
       ...rigPaletteFromVisualSpec({ chestStyle: 'developed' }, { actorId: 'test-actor' }),

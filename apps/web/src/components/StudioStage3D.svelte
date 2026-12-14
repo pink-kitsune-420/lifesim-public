@@ -156,7 +156,11 @@
   let lastX = 0;
   let lastY = 0;
   let pinchStartDist = 0;
-  let pinchStartZoom = 1;
+  let lastPinchDist = 0;
+  let pinchActivated = false;
+  let touchVelYaw = 0;
+  let touchVelPitch = 0;
+  let lastTouchMoveMs = 0;
   let pointerDownX = 0;
   let pointerDownY = 0;
   let lastTapMs = 0;
@@ -636,6 +640,16 @@
 
     if (autoSpin && !dragging) {
       yawDeg = (yawDeg + dt * 36) % 360;
+      touchVelYaw = 0;
+      touchVelPitch = 0;
+    } else if (!dragging && activePointers.size === 0 && (Math.abs(touchVelYaw) > 0.4 || Math.abs(touchVelPitch) > 0.4)) {
+      yawDeg = (yawDeg + touchVelYaw * dt + 360) % 360;
+      pitchDeg = clampPitchDeg(pitchDeg + touchVelPitch * dt);
+      const decay = Math.exp(-8.5 * dt);
+      touchVelYaw *= decay;
+      touchVelPitch *= decay;
+      if (Math.abs(touchVelYaw) <= 0.4) touchVelYaw = 0;
+      if (Math.abs(touchVelPitch) <= 0.4) touchVelPitch = 0;
     }
 
     if (paired) {
@@ -710,14 +724,24 @@
       const lift = Number(session.values['pair.y'] ?? 0) / 1000;
       const target = focusPoint?.clone() ?? new THREE.Vector3(0, 0.9 + (braced ? Math.min(0, lift) : lift / 2), 0);
       if (!focusPoint) target.add(center);
-      target.x += panX;
-      target.y += panY;
       const yaw = THREE.MathUtils.degToRad(yawDeg),
         pitch = THREE.MathUtils.degToRad(pitchDeg);
+      // Camera-aligned pan in Pair mode (matches single-actor mode from front, side, back, and steep angles).
+      if (panX) {
+        target.x += Math.cos(yaw) * panX;
+        target.z -= Math.sin(yaw) * panX;
+      }
+      if (panY) {
+        const sinP = Math.sin(pitch);
+        target.x -= Math.sin(yaw) * sinP * panY;
+        target.y += Math.cos(pitch) * panY;
+        target.z -= Math.cos(yaw) * sinP * panY;
+      }
       const halfWidth = 0.55 + Math.abs(Number(session.values['pair.x'])) / 2000;
       const halfDepth = Math.abs(Number(session.values['pair.z'])) / 2000;
       const distance =
         (Math.max(1.08 + Math.abs(lift) / 2, halfWidth / camera.aspect) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + halfDepth) / zoom;
+      lastCamDist = Math.max(0.01, distance);
       camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, yaw).add(target);
       camera.lookAt(target);
       const finish = measure('pair render submission');
@@ -1180,6 +1204,8 @@
 
   function resetOrbit() {
     autoSpin = false;
+    touchVelYaw = 0;
+    touchVelPitch = 0;
     yawDeg = paired || cameraMode.startsWith('port-') ? 0 : initialYawDeg;
     pitchDeg = paired ? 4 : cameraMode.startsWith('port-') ? 0 : initialPitchDeg;
     zoom = paired ? 1 : initialZoom;
@@ -1345,6 +1371,10 @@
     activePointers.clear();
     dragging = false;
     pinchStartDist = 0;
+    lastPinchDist = 0;
+    pinchActivated = false;
+    touchVelYaw = 0;
+    touchVelPitch = 0;
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -1352,6 +1382,8 @@
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     autoSpin = false;
+    touchVelYaw = 0;
+    touchVelPitch = 0;
     lastPointerType = e.pointerType;
     // Mouse: right/middle button or Shift+drag pans instead of spinning
     mousePanning = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || e.shiftKey);
@@ -1364,13 +1396,15 @@
       wardrobe?.cancel();
       dragging = false;
       pinchStartDist = Math.max(12, pointerDistance());
-      pinchStartZoom = zoom;
+      lastPinchDist = pinchStartDist;
+      pinchActivated = false;
       lastMidX = pointerMidX();
       lastMidY = pointerMidY();
     } else {
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
+      lastTouchMoveMs = performance.now();
       pointerDownX = e.clientX;
       pointerDownY = e.clientY;
     }
@@ -1381,11 +1415,8 @@
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (tool?.move(e) || wardrobe?.move(e)) return;
     if (activePointers.size >= 2 && pinchStartDist > 0) {
-      // Two fingers: pinch to zoom + drag together to pan both X & Y smoothly.
+      // Two fingers: drag together to pan smoothly + pinch toward the live midpoint (8 px deadzone prevents pan/zoom jitter).
       const dist = pointerDistance();
-      if (dist > 0) {
-        zoom = clampZoom(pinchStartZoom * (dist / pinchStartDist));
-      }
       const midX = pointerMidX();
       const midY = pointerMidY();
       const mpp = panMetresPerPixel();
@@ -1393,26 +1424,67 @@
       panY = clampPan(panY + (midY - lastMidY) * mpp);
       lastMidX = midX;
       lastMidY = midY;
+      if (!pinchActivated && Math.abs(dist - pinchStartDist) >= 8) {
+        pinchActivated = true;
+        lastPinchDist = Math.max(12, dist);
+      }
+      if (pinchActivated && dist > 10 && lastPinchDist > 10) {
+        const factor = dist / lastPinchDist;
+        lastPinchDist = dist;
+        const rect = canvasEl?.getBoundingClientRect();
+        if (rect && camera) {
+          const next = zoomTowardCursor({
+            zoom,
+            factor,
+            dist: lastCamDist,
+            fovDeg: camera.fov,
+            aspect: rect.width / Math.max(1, rect.height),
+            ndcX: ((midX - rect.left) / rect.width) * 2 - 1,
+            ndcY: -((midY - rect.top) / rect.height) * 2 + 1,
+          });
+          zoom = next.zoom;
+          panX = clampPanX(panX + next.dPanX);
+          panY = clampPan(panY + next.dPanY);
+        } else {
+          zoom = clampZoom(zoom * factor);
+        }
+      }
       return;
     }
     if (!dragging) return;
-    if (e.pointerType === 'touch' && performance.now() < postPinchIgnoreUntil) {
+    const now = performance.now();
+    if (e.pointerType === 'touch' && now < postPinchIgnoreUntil) {
       lastX = e.clientX;
       lastY = e.clientY;
+      lastTouchMoveMs = now;
       return;
     }
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
+    const moveDt = Math.max(0.008, (now - lastTouchMoveMs) / 1000);
     lastX = e.clientX;
     lastY = e.clientY;
+    lastTouchMoveMs = now;
     if (mousePanning || (e.pointerType === 'touch' && touchNavMode === 'pan')) {
       const mpp = panMetresPerPixel();
       panY = clampPan(panY + dy * mpp);
       panX = clampPanX(panX - dx * mpp);
+      touchVelYaw = 0;
+      touchVelPitch = 0;
       return;
     }
-    yawDeg = (yawDeg + dx * (e.pointerType === 'touch' ? 0.58 : 0.65) + 360) % 360;
-    pitchDeg = clampPitchDeg(pitchDeg + dy * (e.pointerType === 'touch' ? 0.45 : 0.35));
+    // Scale touch orbit precision smoothly as zoom increases so macro close-ups never feel twitchy.
+    const touchScale = e.pointerType === 'touch' ? 1 / Math.sqrt(Math.max(1, zoom)) : 1;
+    const dYaw = dx * (e.pointerType === 'touch' ? 0.56 * touchScale : 0.65);
+    const dPitch = dy * (e.pointerType === 'touch' ? 0.44 * touchScale : 0.35);
+    yawDeg = (yawDeg + dYaw + 360) % 360;
+    pitchDeg = clampPitchDeg(pitchDeg + dPitch);
+    if (e.pointerType === 'touch') {
+      const instYaw = Math.max(-280, Math.min(280, dYaw / moveDt));
+      const instPitch = Math.max(-180, Math.min(180, dPitch / moveDt));
+      touchVelYaw = touchVelYaw * 0.55 + instYaw * 0.45;
+      touchVelPitch = touchVelPitch * 0.55 + instPitch * 0.45;
+    }
   }
 
   // Native 3D touch inside the viewport: prevent browser scroll/pinch stealing orbit & pan gestures.
@@ -1443,6 +1515,8 @@
     if (activePointers.size === 0) mousePanning = false;
     if (activePointers.size < 2) {
       pinchStartDist = 0;
+      lastPinchDist = 0;
+      pinchActivated = false;
     }
     if (activePointers.size === 1) {
       if (wasPinching) postPinchIgnoreUntil = performance.now() + 180;
@@ -1450,8 +1524,15 @@
       dragging = true;
       lastX = remaining.x;
       lastY = remaining.y;
+      lastTouchMoveMs = performance.now();
+      touchVelYaw = 0;
+      touchVelPitch = 0;
     } else {
       dragging = false;
+      if (e.pointerType !== 'touch' || wasTap || wasPinching || performance.now() - lastTouchMoveMs > 90) {
+        touchVelYaw = 0;
+        touchVelPitch = 0;
+      }
     }
     if (wasTap) {
       const now = performance.now();

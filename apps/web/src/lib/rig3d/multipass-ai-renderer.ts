@@ -246,8 +246,15 @@ export function positionCameraForRig(
     targetY = view.focus.y;
     targetZ = view.focus.z;
   }
-  // Optional vertical pan (metres), kept within the body so the camera never drifts off the character.
-  if (panY) targetY = Math.min(m.maxY + 0.1, Math.max(m.minY + 0.04, targetY + panY));
+  // Camera-plane vertical pan (metres): follows camera-up so steep Below/Above views pan smoothly on screen,
+  // while remaining purely vertical at level pitch (sin(0) = 0). Kept within reasonable bounds around the body.
+  if (panY) {
+    const sinP = Math.sin(pitchRad);
+    const cosPUp = Math.cos(pitchRad);
+    targetX -= Math.sin(effectiveYaw) * sinP * panY;
+    targetZ -= Math.cos(effectiveYaw) * sinP * panY;
+    targetY = Math.min(m.maxY + 0.14, Math.max(m.minY + 0.02, targetY + cosPUp * panY));
+  }
   if (view.panX) {
     // Camera right for this orbit: perpendicular to the view direction in the ground plane.
     targetX += Math.cos(effectiveYaw) * view.panX;
