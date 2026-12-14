@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
   import {
     OPENPOSE_BONES,
     OPENPOSE_JOINT_COLORS,
@@ -17,6 +18,10 @@
     type ArtStylePreset,
   } from '@lifesim/bundled';
   import { currentArtStyle } from '../lib/art-style.svelte';
+  import { renderRig2DStage, subscribeRig2DModHooks, type Rig2DViewAngle } from '../lib/rig2d';
+  import { rig3DAnimationHooksOf, subscribeRig3DModHooks } from '../lib/rig3d/mod-hooks';
+  import type { FullAnimationInput, JointWorldMap, Rig3DCameraPreset, RigPlaybackOptions } from '../lib/rig3d/rig3d-types';
+  import type { OralAnimationInput } from '../lib/rig3d/oral-anatomy';
 
   export type RigPropKind =
     | 'none'
@@ -64,6 +69,16 @@
     cameraMode = 'full',
     viewAngle = null,
     artStyle = null,
+    usePuppet2D = false,
+    animationState = undefined,
+    oralState = undefined,
+    expressionOverride = undefined,
+    playback = undefined,
+    yawDeg = undefined,
+    actorAge = undefined,
+    companionAge = undefined,
+    pairActionId = null,
+    liveJoints3D = null,
   }: {
     pose: SkeletonPose;
     poseAssetId?: string;
@@ -82,10 +97,21 @@
     playerLabel?: string;
     theater?: boolean;
     studioMode?: boolean;
-    cameraMode?: 'full' | 'upper' | 'lower' | 'bust';
-    viewAngle?: RigViewAngle | null;
+    cameraMode?: Rig3DCameraPreset | 'full' | 'upper' | 'lower' | 'bust';
+    viewAngle?: Rig2DViewAngle | null;
     /** Explicit style (e.g. the wizard's live preview); defaults to the life's / browser's active style. */
     artStyle?: ArtStylePreset | null;
+    /** Enable the 60 FPS Hybrid Textured 2D Skeletal Puppet renderer (Canvas 2D). */
+    usePuppet2D?: boolean;
+    animationState?: Partial<FullAnimationInput>;
+    oralState?: Partial<OralAnimationInput>;
+    expressionOverride?: string;
+    playback?: RigPlaybackOptions;
+    yawDeg?: number;
+    actorAge?: number;
+    companionAge?: number;
+    pairActionId?: string | null;
+    liveJoints3D?: JointWorldMap | null;
   } = $props();
 
   const uid = `pr${++rigUidSeq}`;
@@ -95,10 +121,112 @@
   const W = 420;
   const H = 220;
   const BOX = 196;
-  const hasCompanion = $derived(!studioMode && !!companionPose && !!companionPalette);
+  const hasCompanion = $derived(!!companionPose && !!companionPalette);
   const OX = $derived(hasCompanion ? 54 : (W - BOX) / 2);
-  const effectiveAngle = $derived<RigViewAngle>(viewAngle ?? palette.viewAngle ?? (studioMode ? 'three-quarter' : 'front'));
+  const effectiveAngle = $derived<RigViewAngle>(
+    (viewAngle === 'side' ? 'three-quarter' : viewAngle) ?? palette.viewAngle ?? (studioMode ? 'three-quarter' : 'front'),
+  );
   const isGloved = $derived(prop === 'heavy-bag');
+
+  let puppetCanvasEl = $state<HTMLCanvasElement | null>(null);
+  let puppetAngleOverride = $state<Rig2DViewAngle | null>(null);
+  let puppetShowSkeleton = $state(false);
+  let puppetTextured = $state(true);
+  let modHookVersion = $state(0);
+
+  let rafId = 0;
+  let elapsedSec = 0;
+  let lastTs = 0;
+
+  onMount(() => {
+    const unsub2D = subscribeRig2DModHooks(() => {
+      modHookVersion += 1;
+    });
+    const unsub3D = subscribeRig3DModHooks(() => {
+      modHookVersion += 1;
+    });
+    const step = (ts: number) => {
+      if (!lastTs) lastTs = ts;
+      const rawDt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+      const isPaused = playback?.paused ?? false;
+      const speed = playback?.speed ?? 1;
+      if (!isPaused) elapsedSec += rawDt * speed;
+
+      if (usePuppet2D && puppetCanvasEl) {
+        const rect = puppetCanvasEl.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = Math.max(240, Math.round(rect.width || 420));
+        const cssH = Math.max(160, Math.round(rect.height || 260));
+        const targetW = Math.round(cssW * dpr);
+        const targetH = Math.round(cssH * dpr);
+        if (puppetCanvasEl.width !== targetW || puppetCanvasEl.height !== targetH) {
+          puppetCanvasEl.width = targetW;
+          puppetCanvasEl.height = targetH;
+        }
+        const ctx = puppetCanvasEl.getContext('2d');
+        if (ctx) {
+          void modHookVersion;
+          ctx.save();
+          ctx.scale(dpr, dpr);
+          const effectivePuppetAngle = puppetAngleOverride ?? viewAngle ?? undefined;
+          const effAge = actorAge ?? palette.age;
+          const modAnimations = rig3DAnimationHooksOf({ actorAge: effAge });
+          renderRig2DStage(ctx, {
+            width: cssW,
+            height: cssH,
+            style,
+            cameraMode,
+            elapsedSeconds: elapsedSec,
+            accent,
+            showSkeleton: showSkeleton || puppetShowSkeleton,
+            texturedMode: puppetTextured,
+            modAnimations,
+            pairActionId,
+            pairPhase: (elapsedSec * 0.85) % 1,
+            primary: {
+              actorId: 'player',
+              label: playerLabel,
+              pose,
+              palette,
+              actorAge: effAge,
+              viewAngle: effectivePuppetAngle,
+              yawDeg: puppetAngleOverride ? undefined : yawDeg,
+              animationState,
+              oralState,
+              expressionOverride,
+              liveJoints3D,
+            },
+            companion:
+              companionPose && companionPalette
+                ? {
+                    actorId: 'companion',
+                    label: companionLabel,
+                    pose: companionPose,
+                    palette: companionPalette,
+                    actorAge: companionAge ?? companionPalette.age,
+                    viewAngle: companionPalette.viewAngle ?? 'three-quarter',
+                    flipX: true,
+                    animationState,
+                  }
+                : null,
+          });
+          ctx.restore();
+        }
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(rafId);
+      unsub2D();
+      unsub3D();
+    };
+  });
+
+  onDestroy(() => {
+    if (rafId) cancelAnimationFrame(rafId);
+  });
 
   const mainActor = $derived(
     buildActorSvgLayers({
@@ -298,352 +426,448 @@
   </g>
 {/snippet}
 
-<svg viewBox={svgViewBox} class="pr-svg" class:theater class:studio={studioMode} role="img" aria-label="Animated 2D rigged character stage">
-  <defs>
-    <radialGradient id="{uid}-spot" cx="50%" cy="18%" r="72%">
-      <stop offset="0%" stop-color={accent} stop-opacity={propActive ? '0.3' : '0.18'} />
-      <stop offset="68%" stop-color={gradeHex('#1a1a26', R)} stop-opacity="0.45" />
-      <stop offset="100%" stop-color={gradeHex('#0c0c14', R)} stop-opacity="0.92" />
-    </radialGradient>
-    <linearGradient id="{uid}-floor" x1="0" y1="164" x2="0" y2={H} gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color={isWarmRoom ? '#3b3026' : isDojo ? '#3b2f24' : gradeHex('#252735', R)} />
-      <stop offset="100%" stop-color={isWarmRoom ? '#1d1712' : isDojo ? '#1c1611' : gradeHex('#10121a', R)} />
-    </linearGradient>
-    <linearGradient id="{uid}-skin" x1="60" y1="20" x2="340" y2="200" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color={palette.skin} />
-      <stop offset="100%" stop-color={palette.skinShade} />
-    </linearGradient>
-    <linearGradient id="{uid}-top" x1="60" y1="45" x2="340" y2="160" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color={palette.top} />
-      <stop offset="100%" stop-color={palette.topAccent} />
-    </linearGradient>
-    {#if companionPalette}
-      <linearGradient id="{uid}-cskin" x1="160" y1="20" x2="380" y2="200" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color={companionPalette.skin} />
-        <stop offset="100%" stop-color={companionPalette.skinShade} />
+{#if usePuppet2D}
+  <div
+    class="pr-puppet-wrap"
+    class:theater
+    class:studio={studioMode}
+    data-rig-actor={mainActor.dataAttrs['data-rig-actor']}
+    data-rig-hair={mainActor.dataAttrs['data-rig-hair']}
+    data-rig-top={mainActor.dataAttrs['data-rig-top']}
+    data-rig-bottom={mainActor.dataAttrs['data-rig-bottom']}
+    data-rig-chest={mainActor.dataAttrs['data-rig-chest']}
+    data-rig-style={mainActor.dataAttrs['data-rig-style']}
+    data-rig-angle={puppetAngleOverride ?? viewAngle ?? mainActor.dataAttrs['data-rig-angle']}
+    data-rig-earrings={mainActor.dataAttrs['data-rig-earrings']}
+    data-rig-renderer="puppet-2d"
+  >
+    <canvas bind:this={puppetCanvasEl} class="pr-puppet-canvas" aria-label="Animated 2D skeletal puppet stage"></canvas>
+    {#if palette.customBodyLayers?.length}
+      <div class="pr-layer-meta" aria-hidden="true">
+        {#each palette.customBodyLayers as layer (layer.id)}
+          <span data-rig-layer-id={layer.id}></span>
+        {/each}
+      </div>
+    {/if}
+    {#if studioMode}
+      <div class="pr-puppet-hud" role="toolbar" aria-label="2D puppet controls">
+        {#each ['front', 'three-quarter', 'side', 'back'] as ang (ang)}
+          <button
+            type="button"
+            class="pr-hud-btn"
+            class:on={(puppetAngleOverride ?? viewAngle ?? 'three-quarter') === ang}
+            onclick={() => (puppetAngleOverride = ang as Rig2DViewAngle)}
+          >
+            {ang === 'three-quarter' ? '3/4' : ang[0]!.toUpperCase() + ang.slice(1)}
+          </button>
+        {/each}
+        <button type="button" class="pr-hud-btn" class:on={puppetTextured} onclick={() => (puppetTextured = !puppetTextured)}>
+          {puppetTextured ? 'Hybrid Tex' : 'Vector'}
+        </button>
+        <button type="button" class="pr-hud-btn" class:on={puppetShowSkeleton} onclick={() => (puppetShowSkeleton = !puppetShowSkeleton)}>
+          Bones
+        </button>
+      </div>
+    {/if}
+  </div>
+{:else}
+  <svg viewBox={svgViewBox} class="pr-svg" class:theater class:studio={studioMode} role="img" aria-label="Animated 2D rigged character stage">
+    <defs>
+      <radialGradient id="{uid}-spot" cx="50%" cy="18%" r="72%">
+        <stop offset="0%" stop-color={accent} stop-opacity={propActive ? '0.3' : '0.18'} />
+        <stop offset="68%" stop-color={gradeHex('#1a1a26', R)} stop-opacity="0.45" />
+        <stop offset="100%" stop-color={gradeHex('#0c0c14', R)} stop-opacity="0.92" />
+      </radialGradient>
+      <linearGradient id="{uid}-floor" x1="0" y1="164" x2="0" y2={H} gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color={isWarmRoom ? '#3b3026' : isDojo ? '#3b2f24' : gradeHex('#252735', R)} />
+        <stop offset="100%" stop-color={isWarmRoom ? '#1d1712' : isDojo ? '#1c1611' : gradeHex('#10121a', R)} />
       </linearGradient>
-      <linearGradient id="{uid}-ctop" x1="160" y1="45" x2="380" y2="160" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color={companionPalette.top} />
-        <stop offset="100%" stop-color={companionPalette.topAccent} />
+      <linearGradient id="{uid}-skin" x1="60" y1="20" x2="340" y2="200" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color={palette.skin} />
+        <stop offset="100%" stop-color={palette.skinShade} />
       </linearGradient>
+      <linearGradient id="{uid}-top" x1="60" y1="45" x2="340" y2="160" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color={palette.top} />
+        <stop offset="100%" stop-color={palette.topAccent} />
+      </linearGradient>
+      {#if companionPalette}
+        <linearGradient id="{uid}-cskin" x1="160" y1="20" x2="380" y2="200" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color={companionPalette.skin} />
+          <stop offset="100%" stop-color={companionPalette.skinShade} />
+        </linearGradient>
+        <linearGradient id="{uid}-ctop" x1="160" y1="45" x2="380" y2="160" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color={companionPalette.top} />
+          <stop offset="100%" stop-color={companionPalette.topAccent} />
+        </linearGradient>
+      {/if}
+      <linearGradient id="{uid}-counter" x1="0" y1="120" x2="0" y2="195" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#9e6d3d" />
+        <stop offset="100%" stop-color="#6b4423" />
+      </linearGradient>
+    </defs>
+
+    {#if stationBackdrop}
+      <image href={stationBackdrop} x="0" y="0" width={W} height={H} preserveAspectRatio="xMidYMid slice" opacity="0.54" />
     {/if}
-    <linearGradient id="{uid}-counter" x1="0" y1="120" x2="0" y2="195" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#9e6d3d" />
-      <stop offset="100%" stop-color="#6b4423" />
-    </linearGradient>
-  </defs>
 
-  {#if stationBackdrop}
-    <image href={stationBackdrop} x="0" y="0" width={W} height={H} preserveAspectRatio="xMidYMid slice" opacity="0.54" />
-  {/if}
+    <rect x="0" y="0" width={W} height={H} fill={`url(#${uid}-spot)`} />
 
-  <rect x="0" y="0" width={W} height={H} fill={`url(#${uid}-spot)`} />
-
-  <!-- Contextual Illustrated Environments -->
-  {#if isKitchen || prop === 'cafe-bar'}
-    <g opacity="0.22" stroke="#cbd5e1" stroke-width="0.9">
-      <line x1="0" y1="48" x2={W} y2="48" />
-      <line x1="0" y1="84" x2={W} y2="84" />
-      <line x1="0" y1="120" x2={W} y2="120" />
-      <line x1="70" y1="24" x2="70" y2="132" />
-      <line x1="140" y1="24" x2="140" y2="132" />
-      <line x1="280" y1="24" x2="280" y2="132" />
-      <line x1="350" y1="24" x2="350" y2="132" />
-    </g>
-    <line x1={W / 2} y1="0" x2={W / 2} y2="14" stroke="#94a3b8" stroke-width="2" />
-    <path d="M 194 18 Q 210 8 226 18 Z" fill="#475569" stroke="#cbd5e1" stroke-width="1" />
-    <ellipse cx={W / 2} cy="21" rx="16" ry="4" fill="#fde68a" opacity="0.7" />
-    <rect x="26" y="44" width="76" height="5" rx="2" fill="#7c5331" />
-    <rect x="34" y="29" width="12" height="15" rx="3" fill="#eab308" opacity="0.7" />
-    <rect x="52" y="32" width="10" height="12" rx="2.5" fill="#4ade80" opacity="0.65" />
-    <rect x="68" y="27" width="14" height="17" rx="3" fill="#f97316" opacity="0.65" />
-  {:else if isDojo}
-    <g opacity="0.24" stroke="#f5d0a9" stroke-width="1.2">
-      <rect x="28" y="20" width="96" height="132" fill="rgba(253,230,138,0.08)" rx="4" />
-      <line x1="60" y1="20" x2="60" y2="152" />
-      <line x1="92" y1="20" x2="92" y2="152" />
-      <line x1="28" y1="62" x2="124" y2="62" />
-      <line x1="28" y1="104" x2="124" y2="104" />
-    </g>
-  {:else if prop === 'cafe-table'}
-    <!-- Sunlit Café Window + Bistro Chair -->
-    <rect x="28" y="24" width="112" height="84" rx="8" fill="rgba(253,230,138,0.12)" stroke="rgba(217,119,6,0.35)" stroke-width="1.6" />
-    <line x1="84" y1="24" x2="84" y2="108" stroke="rgba(217,119,6,0.28)" stroke-width="1.2" />
-    <line x1="28" y1="66" x2="140" y2="66" stroke="rgba(217,119,6,0.28)" stroke-width="1.2" />
-    <rect x="336" y="42" width="52" height="68" rx="4" fill="rgba(56,189,248,0.08)" stroke="rgba(148,163,184,0.25)" stroke-width="1.2" />
-  {:else if prop === 'shower-booth'}
-    <!-- Bathroom Tile Stall + Overhead Chrome Showerhead -->
-    <g opacity="0.22" stroke="#7dd3fc" stroke-width="0.9">
-      <line x1="90" y1="20" x2="90" y2="164" />
-      <line x1="150" y1="20" x2="150" y2="164" />
-      <line x1="210" y1="20" x2="210" y2="164" />
-      <line x1="270" y1="20" x2="270" y2="164" />
-      <line x1="330" y1="20" x2="330" y2="164" />
-      <line x1="90" y1="60" x2="330" y2="60" />
-      <line x1="90" y1="100" x2="330" y2="100" />
-      <line x1="90" y1="140" x2="330" y2="140" />
-    </g>
-    <rect x="88" y="14" width="244" height="150" rx="6" fill="rgba(56,189,248,0.05)" stroke="rgba(125,211,252,0.28)" stroke-width="1.6" />
-    <line x1={W / 2} y1="14" x2={W / 2} y2="26" stroke="#cbd5e1" stroke-width="3" />
-    <path d={`M ${W / 2 - 14} 28 L ${W / 2 + 14} 28 L ${W / 2 + 8} 22 L ${W / 2 - 8} 22 Z`} fill="#94a3b8" stroke="#e2e8f0" stroke-width="1" />
-  {:else if prop === 'desk' || prop === 'desk-study'}
-    <!-- Study Lamp & Window + Floating Insight Motes -->
-    <rect x="292" y="24" width="96" height="64" rx="6" fill="rgba(56,189,248,0.08)" stroke="rgba(148,163,184,0.28)" stroke-width="1.2" />
-    <line x1="340" y1="24" x2="340" y2="88" stroke="rgba(148,163,184,0.2)" />
-    <line x1="292" y1="56" x2="388" y2="56" stroke="rgba(148,163,184,0.2)" />
-    <circle cx="96" cy="46" r="24" fill="rgba(253,224,71,0.1)" />
-    <rect x="50" y="34" width="44" height="28" rx="4" fill="rgba(255,255,255,0.05)" stroke="rgba(253,224,71,0.25)" stroke-width="1" />
-  {:else if prop === 'couch-lounge'}
-    <!-- Warm Evening Floor Lamp + Framed Wall Print -->
-    <line x1="72" y1="36" x2="72" y2="164" stroke="#64748b" stroke-width="3" />
-    <polygon points="56,36 88,36 82,18 62,18" fill="#fde68a" opacity="0.82" />
-    <circle cx="72" cy="44" r="34" fill="rgba(253,230,138,0.12)" />
-    <rect x="290" y="34" width="70" height="48" rx="4" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.18)" stroke-width="1.4" />
-  {:else if prop === 'laundry-station'}
-    <rect x="28" y="32" width="110" height="10" rx="3" fill="#7c5331" opacity="0.7" />
-    <rect x="38" y="14" width="18" height="18" rx="3" fill="#38bdf8" opacity="0.55" />
-    <rect x="64" y="16" width="18" height="16" rx="3" fill="#f59e0b" opacity="0.55" />
-  {:else if prop === 'creative-easel'}
-    <circle cx={W / 2} cy="96" r={44 + propValue * 18} fill="none" stroke={accent} stroke-width="1.4" opacity="0.25" stroke-dasharray="7 5" />
-    <rect x="34" y="30" width="52" height="64" rx="4" fill="rgba(244,114,182,0.08)" stroke="rgba(244,114,182,0.28)" stroke-width="1.2" />
-  {:else if prop === 'selfcare-aura' || prop === 'yoga-aura'}
-    {@const auraR = 32 + propValue * 38}
-    <circle cx={W / 2} cy="108" r={auraR + 28} fill="rgba(192,132,252,0.08)" stroke="rgba(192,132,252,0.28)" stroke-width="1.4" />
-    <circle
-      cx={W / 2}
-      cy="108"
-      r={auraR}
-      fill={propActive ? 'rgba(74,222,128,0.24)' : 'rgba(192,132,252,0.16)'}
-      stroke={propActive ? '#4ade80' : '#c084fc'}
-      stroke-width={propActive ? '2.8' : '1.6'}
-    />
-  {:else if prop === 'creative-stage'}
-    <circle cx={W / 2} cy="104" r={42 + propValue * 22} fill="none" stroke={accent} stroke-width="1.4" opacity="0.28" stroke-dasharray="8 6" />
-    <circle cx={W / 2} cy="104" r={66 + propValue * 18} fill="none" stroke={accent} stroke-width="1" opacity="0.18" />
-  {:else if prop === 'barbell' || prop === 'pullup-bar'}
-    <g opacity="0.16" stroke="#94a3b8" stroke-width="1">
-      <line x1="64" y1="18" x2="64" y2="164" />
-      <line x1="356" y1="18" x2="356" y2="164" />
-      <line x1="0" y1="98" x2={W} y2="98" />
-    </g>
-  {/if}
-
-  <!-- Perspective Floor -->
-  <polygon points="0,164 {W},164 {W},{H} 0,{H}" fill={`url(#${uid}-floor)`} />
-  <line x1="0" y1="164" x2={W} y2="164" stroke="rgba(255,255,255,0.14)" stroke-width="1.3" />
-
-  <!-- Back-Layer Props -->
-  {#if prop === 'track'}
-    <polygon points="170,26 250,26 382,{H} 38,{H}" fill="rgba(56,189,248,0.1)" stroke="rgba(56,189,248,0.28)" stroke-width="1.2" />
-    <line x1={W / 2} y1="26" x2={W / 2} y2={H} stroke="rgba(255,255,255,0.18)" stroke-width="2" stroke-dasharray="10 10" />
-    {#each [0, 0.25, 0.5, 0.75] as offset (offset)}
-      {@const p = (propValue + offset) % 1}
-      {@const ly = 30 + p * p * (H - 34)}
-      {@const hw = 36 + p * p * 134}
-      <line x1={W / 2 - hw} y1={ly} x2={W / 2 + hw} y2={ly} stroke="rgba(125,211,252,0.34)" stroke-width={1 + p * 2.5} />
-    {/each}
-  {:else if prop === 'mat'}
-    <polygon points="104,178 316,178 338,198 82,198" fill="rgba(74,222,128,0.2)" stroke="rgba(74,222,128,0.5)" stroke-width="1.5" />
-  {:else if prop === 'barbell'}
-    <rect x="92" y="22" width="9" height="156" rx="3" fill="#334155" stroke="#475569" stroke-width="1" />
-    <rect x="319" y="22" width="9" height="156" rx="3" fill="#334155" stroke="#475569" stroke-width="1" />
-    <rect
-      x="82"
-      y="26"
-      width="256"
-      height="26"
-      rx="6"
-      fill={propActive ? 'rgba(74,222,128,0.32)' : 'rgba(74,222,128,0.12)'}
-      stroke="#4ade80"
-      stroke-width={propActive ? '2.2' : '1.2'}
-      stroke-dasharray="5 4"
-    />
-    <text x={W / 2} y="43" text-anchor="middle" fill="#bbf7d0" font-size="9.5" font-weight="800" letter-spacing="0.08em">
-      {propActive ? '✦ RELEASE TO LOCK OUT! ✦' : 'LOCKOUT ZONE'}
-    </text>
-  {:else if prop === 'cafe-table'}
-    <!-- Café Wooden Chair behind Seated Player -->
-    <rect x={OX + 46} y="106" width="8" height="64" rx="2" fill="#7c5331" />
-    <rect x={OX + 46} y="138" width="52" height="7" rx="3" fill="#9e6d3d" />
-    <rect x={OX + 88} y="144" width="6" height="36" rx="2" fill="#7c5331" />
-  {:else if prop === 'desk-study'}
-    <rect x={OX + 48} y="108" width="7" height="64" rx="2" fill="#334155" />
-    <rect x={OX + 48} y="138" width="50" height="7" rx="3" fill="#475569" />
-    <rect x={OX + 88} y="144" width="6" height="36" rx="2" fill="#334155" />
-  {:else if prop === 'couch-lounge'}
-    <!-- Plush Sofa Cushion Behind Seated Actor -->
-    <rect x={OX + 36} y="108" width="128" height="68" rx="14" fill="#334155" stroke="#475569" stroke-width="1.6" />
-    <rect x={OX + 46} y="138" width="108" height="22" rx="8" fill="#475569" />
-  {:else if prop === 'pullup-bar'}
-    <rect x="104" y="20" width="8" height="158" rx="3" fill="#334155" />
-    <rect x="308" y="20" width="8" height="158" rx="3" fill="#334155" />
-    <rect x="100" y="32" width="220" height="7" rx="3.5" fill="#cbd5e1" stroke="#475569" stroke-width="1.2" />
-  {/if}
-
-  <!-- Companion / NPC Actor (when sharing the stage!) -->
-  {#if npcActor && companionPalette}
-    {@render actorFigure(npcActor, companionPalette, companionLabel || companionPalette.displayName || '')}
-  {/if}
-
-  <!-- Primary Player Actor -->
-  <g transform={`translate(${recoilX} ${recoilY})`}>
-    {#if aiPose && !showSkeleton && !hasCompanion && !studioMode}
-      <image href={aiPose} x={OX - 8} y="4" width={BOX + 16} height={H - 8} preserveAspectRatio="xMidYMid meet" opacity="0.96" />
-    {:else}
-      {@render actorFigure(mainActor, palette, hasCompanion ? playerLabel || palette.displayName || 'You' : '')}
+    <!-- Contextual Illustrated Environments -->
+    {#if isKitchen || prop === 'cafe-bar'}
+      <g opacity="0.22" stroke="#cbd5e1" stroke-width="0.9">
+        <line x1="0" y1="48" x2={W} y2="48" />
+        <line x1="0" y1="84" x2={W} y2="84" />
+        <line x1="0" y1="120" x2={W} y2="120" />
+        <line x1="70" y1="24" x2="70" y2="132" />
+        <line x1="140" y1="24" x2="140" y2="132" />
+        <line x1="280" y1="24" x2="280" y2="132" />
+        <line x1="350" y1="24" x2="350" y2="132" />
+      </g>
+      <line x1={W / 2} y1="0" x2={W / 2} y2="14" stroke="#94a3b8" stroke-width="2" />
+      <path d="M 194 18 Q 210 8 226 18 Z" fill="#475569" stroke="#cbd5e1" stroke-width="1" />
+      <ellipse cx={W / 2} cy="21" rx="16" ry="4" fill="#fde68a" opacity="0.7" />
+      <rect x="26" y="44" width="76" height="5" rx="2" fill="#7c5331" />
+      <rect x="34" y="29" width="12" height="15" rx="3" fill="#eab308" opacity="0.7" />
+      <rect x="52" y="32" width="10" height="12" rx="2.5" fill="#4ade80" opacity="0.65" />
+      <rect x="68" y="27" width="14" height="17" rx="3" fill="#f97316" opacity="0.65" />
+    {:else if isDojo}
+      <g opacity="0.24" stroke="#f5d0a9" stroke-width="1.2">
+        <rect x="28" y="20" width="96" height="132" fill="rgba(253,230,138,0.08)" rx="4" />
+        <line x1="60" y1="20" x2="60" y2="152" />
+        <line x1="92" y1="20" x2="92" y2="152" />
+        <line x1="28" y1="62" x2="124" y2="62" />
+        <line x1="28" y1="104" x2="124" y2="104" />
+      </g>
+    {:else if prop === 'cafe-table'}
+      <!-- Sunlit Café Window + Bistro Chair -->
+      <rect x="28" y="24" width="112" height="84" rx="8" fill="rgba(253,230,138,0.12)" stroke="rgba(217,119,6,0.35)" stroke-width="1.6" />
+      <line x1="84" y1="24" x2="84" y2="108" stroke="rgba(217,119,6,0.28)" stroke-width="1.2" />
+      <line x1="28" y1="66" x2="140" y2="66" stroke="rgba(217,119,6,0.28)" stroke-width="1.2" />
+      <rect x="336" y="42" width="52" height="68" rx="4" fill="rgba(56,189,248,0.08)" stroke="rgba(148,163,184,0.25)" stroke-width="1.2" />
+    {:else if prop === 'shower-booth'}
+      <!-- Bathroom Tile Stall + Overhead Chrome Showerhead -->
+      <g opacity="0.22" stroke="#7dd3fc" stroke-width="0.9">
+        <line x1="90" y1="20" x2="90" y2="164" />
+        <line x1="150" y1="20" x2="150" y2="164" />
+        <line x1="210" y1="20" x2="210" y2="164" />
+        <line x1="270" y1="20" x2="270" y2="164" />
+        <line x1="330" y1="20" x2="330" y2="164" />
+        <line x1="90" y1="60" x2="330" y2="60" />
+        <line x1="90" y1="100" x2="330" y2="100" />
+        <line x1="90" y1="140" x2="330" y2="140" />
+      </g>
+      <rect x="88" y="14" width="244" height="150" rx="6" fill="rgba(56,189,248,0.05)" stroke="rgba(125,211,252,0.28)" stroke-width="1.6" />
+      <line x1={W / 2} y1="14" x2={W / 2} y2="26" stroke="#cbd5e1" stroke-width="3" />
+      <path d={`M ${W / 2 - 14} 28 L ${W / 2 + 14} 28 L ${W / 2 + 8} 22 L ${W / 2 - 8} 22 Z`} fill="#94a3b8" stroke="#e2e8f0" stroke-width="1" />
+    {:else if prop === 'desk' || prop === 'desk-study'}
+      <!-- Study Lamp & Window + Floating Insight Motes -->
+      <rect x="292" y="24" width="96" height="64" rx="6" fill="rgba(56,189,248,0.08)" stroke="rgba(148,163,184,0.28)" stroke-width="1.2" />
+      <line x1="340" y1="24" x2="340" y2="88" stroke="rgba(148,163,184,0.2)" />
+      <line x1="292" y1="56" x2="388" y2="56" stroke="rgba(148,163,184,0.2)" />
+      <circle cx="96" cy="46" r="24" fill="rgba(253,224,71,0.1)" />
+      <rect x="50" y="34" width="44" height="28" rx="4" fill="rgba(255,255,255,0.05)" stroke="rgba(253,224,71,0.25)" stroke-width="1" />
+    {:else if prop === 'couch-lounge'}
+      <!-- Warm Evening Floor Lamp + Framed Wall Print -->
+      <line x1="72" y1="36" x2="72" y2="164" stroke="#64748b" stroke-width="3" />
+      <polygon points="56,36 88,36 82,18 62,18" fill="#fde68a" opacity="0.82" />
+      <circle cx="72" cy="44" r="34" fill="rgba(253,230,138,0.12)" />
+      <rect x="290" y="34" width="70" height="48" rx="4" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.18)" stroke-width="1.4" />
+    {:else if prop === 'laundry-station'}
+      <rect x="28" y="32" width="110" height="10" rx="3" fill="#7c5331" opacity="0.7" />
+      <rect x="38" y="14" width="18" height="18" rx="3" fill="#38bdf8" opacity="0.55" />
+      <rect x="64" y="16" width="18" height="16" rx="3" fill="#f59e0b" opacity="0.55" />
+    {:else if prop === 'creative-easel'}
+      <circle cx={W / 2} cy="96" r={44 + propValue * 18} fill="none" stroke={accent} stroke-width="1.4" opacity="0.25" stroke-dasharray="7 5" />
+      <rect x="34" y="30" width="52" height="64" rx="4" fill="rgba(244,114,182,0.08)" stroke="rgba(244,114,182,0.28)" stroke-width="1.2" />
+    {:else if prop === 'selfcare-aura' || prop === 'yoga-aura'}
+      {@const auraR = 32 + propValue * 38}
+      <circle cx={W / 2} cy="108" r={auraR + 28} fill="rgba(192,132,252,0.08)" stroke="rgba(192,132,252,0.28)" stroke-width="1.4" />
+      <circle
+        cx={W / 2}
+        cy="108"
+        r={auraR}
+        fill={propActive ? 'rgba(74,222,128,0.24)' : 'rgba(192,132,252,0.16)'}
+        stroke={propActive ? '#4ade80' : '#c084fc'}
+        stroke-width={propActive ? '2.8' : '1.6'}
+      />
+    {:else if prop === 'creative-stage'}
+      <circle cx={W / 2} cy="104" r={42 + propValue * 22} fill="none" stroke={accent} stroke-width="1.4" opacity="0.28" stroke-dasharray="8 6" />
+      <circle cx={W / 2} cy="104" r={66 + propValue * 18} fill="none" stroke={accent} stroke-width="1" opacity="0.18" />
+    {:else if prop === 'barbell' || prop === 'pullup-bar'}
+      <g opacity="0.16" stroke="#94a3b8" stroke-width="1">
+        <line x1="64" y1="18" x2="64" y2="164" />
+        <line x1="356" y1="18" x2="356" y2="164" />
+        <line x1="0" y1="98" x2={W} y2="98" />
+      </g>
     {/if}
-  </g>
 
-  <!-- Front-Layer Interactive Props -->
-  {#if prop === 'barbell'}
-    <g transform={`translate(${barCenterX} ${barCenterY}) rotate(${barAngle})`}>
-      <rect x="-118" y="-3.2" width="236" height="6.4" rx="3" fill={propActive ? '#fde047' : '#e2e8f0'} stroke="#0f172a" stroke-width="1" />
-      <rect x="-106" y="-23" width="12" height="46" rx="3" fill="#f59e0b" stroke="#0f172a" stroke-width="1.4" />
-      <rect x="-91" y="-17" width="9" height="34" rx="2.5" fill="#fbbf24" stroke="#0f172a" stroke-width="1.4" />
-      <rect x="94" y="-23" width="12" height="46" rx="3" fill="#f59e0b" stroke="#0f172a" stroke-width="1.4" />
-      <rect x="82" y="-17" width="9" height="34" rx="2.5" fill="#fbbf24" stroke="#0f172a" stroke-width="1.4" />
-    </g>
-  {:else if prop === 'heavy-bag'}
-    <line x1="296" y1="0" x2="296" y2="22" stroke="#94a3b8" stroke-width="3" />
-    <g transform={`rotate(${propValue * 16} 296 22)`}>
-      <rect x="268" y="24" width="56" height="128" rx="22" fill="#273449" stroke="#94a3b8" stroke-width="2" />
-      <rect x="268" y="54" width="56" height="14" fill="rgba(248,113,113,0.35)" />
-      <rect x="268" y="98" width="56" height="14" fill="rgba(248,113,113,0.2)" />
-    </g>
-  {:else if prop === 'cafe-bar'}
-    <rect x="132" y="136" width="156" height="12" rx="4" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.2" />
-    <rect x="138" y="148" width="144" height="56" rx="4" fill="#1e293b" stroke="#334155" stroke-width="1.2" />
-    <!-- Brass Espresso Machine + Steaming Cup -->
-    <rect x="152" y="108" width="44" height="28" rx="4" fill="#334155" stroke="#d97706" stroke-width="1.4" />
-    <circle cx="166" cy="118" r="3.5" fill="#fbbf24" />
-    <circle cx="182" cy="118" r="3.5" fill="#fbbf24" />
-    <rect x="218" y="122" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" />
-    {#if propActive}
-      <path d="M 224 118 Q 221 108 227 100 M 231 118 Q 235 108 229 100" fill="none" stroke="#fde68a" stroke-width="1.8" stroke-linecap="round" />
-    {/if}
-  {:else if prop === 'cafe-table'}
-    <!-- Bistro Table & Steaming Coffee Mugs between seated actors -->
-    {@const tx = hasCompanion ? 156 : 194}
-    {@const tw = hasCompanion ? 116 : 98}
-    <rect x={tx} y="132" width={tw} height="9" rx="3.5" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.2" />
-    <line x1={tx + tw / 2} y1="141" x2={tx + tw / 2} y2="196" stroke="#475569" stroke-width="5" />
-    <ellipse cx={tx + tw / 2} cy="197" rx="24" ry="4" fill="#334155" />
-    <rect x={tx + 18} y="119" width="14" height="13" rx="3" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
-    <path
-      d={`M ${tx + 23} 115 Q ${tx + 20} 107 ${tx + 26} 101 M ${tx + 29} 115 Q ${tx + 32} 107 ${tx + 27} 101`}
-      fill="none"
-      stroke="#fde68a"
-      stroke-width="1.5"
-      stroke-linecap="round"
-      opacity="0.78"
-    />
-    {#if hasCompanion}
-      <rect x={tx + tw - 32} y="119" width="14" height="13" rx="3" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
-    {/if}
-  {:else if prop === 'shower-booth'}
-    <!-- Falling Water Droplets & Warm Rising Steam -->
-    {#each [0, 1, 2, 3, 4, 5] as drop (drop)}
-      {@const dy = 34 + ((propValue * 110 + drop * 23) % 132)}
-      {@const dx = W / 2 - 22 + drop * 9}
-      <line x1={dx} y1={dy} x2={dx - 1} y2={dy + 12} stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round" opacity="0.72" />
-    {/each}
-    <ellipse cx={W / 2 - 28} cy="168" rx="34" ry="8" fill="rgba(226,232,240,0.16)" />
-    <ellipse cx={W / 2 + 26} cy="164" rx="30" ry="7" fill="rgba(226,232,240,0.14)" />
-  {:else if prop === 'desk' || prop === 'desk-study'}
-    <rect x="218" y="132" width="144" height="10" rx="3" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.1" />
-    <rect x="232" y="142" width="7" height="58" fill="#475569" />
-    <rect x="342" y="142" width="7" height="58" fill="#475569" />
-    <!-- Glowing Laptop / Open Study Notebook + Warm Desk Lamp -->
-    <polygon points="244,132 288,132 298,108 254,108" fill="#1e293b" stroke={propActive ? accent : '#64748b'} stroke-width="1.5" />
-    <polygon points="256,111 294,111 286,129 248,129" fill={propActive ? 'rgba(56,189,248,0.34)' : 'rgba(56,189,248,0.18)'} />
-    <line x1="334" y1="132" x2="340" y2="104" stroke="#94a3b8" stroke-width="2.5" />
-    <polygon points="326,104 348,104 342,94 332,94" fill="#fde68a" opacity="0.88" />
-  {:else if prop === 'laundry-station'}
-    <rect x="232" y="134" width="128" height="9" rx="3" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.1" />
-    <rect x="252" y="122" width="38" height="12" rx="3" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1" />
-    <rect x="256" y="114" width="32" height="8" rx="2.5" fill="#60a5fa" />
-    <rect x="308" y="152" width="42" height="36" rx="6" fill="#475569" stroke="#cbd5e1" stroke-width="1.2" />
-  {:else if prop === 'creative-easel'}
-    <line x1="290" y1="48" x2="264" y2="188" stroke="#9e6d3d" stroke-width="4" stroke-linecap="round" />
-    <line x1="290" y1="48" x2="322" y2="188" stroke="#9e6d3d" stroke-width="4" stroke-linecap="round" />
-    <rect x="262" y="56" width="60" height="72" rx="3" fill="#f8fafc" stroke="#c28e59" stroke-width="2" />
-    <path d="M 274 84 Q 292 66 308 86 T 278 108" fill="none" stroke={accent} stroke-width="4" stroke-linecap="round" opacity="0.85" />
-  {:else if prop === 'broom'}
-    <line
-      x1={mainRig.lWr.x}
-      y1={mainRig.lWr.y}
-      x2={mainRig.lWr.x + 36 + Math.sin(propValue * Math.PI * 2) * 18}
-      y2="188"
-      stroke="#c28e59"
-      stroke-width="3.5"
-      stroke-linecap="round"
-    />
-    <polygon
-      points={`${mainRig.lWr.x + 26 + Math.sin(propValue * Math.PI * 2) * 18},184 ${mainRig.lWr.x + 48 + Math.sin(propValue * Math.PI * 2) * 18},184 ${mainRig.lWr.x + 52 + Math.sin(propValue * Math.PI * 2) * 18},196 ${mainRig.lWr.x + 22 + Math.sin(propValue * Math.PI * 2) * 18},196`}
-      fill="#eab308"
-      stroke="#854d0e"
-      stroke-width="1"
-    />
-  {:else if isKitchen}
-    <rect x="218" y="128" width="176" height="12" rx="4" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.3" />
-    <rect x="224" y="140" width="164" height="62" rx="4" fill="#1e293b" stroke="#334155" stroke-width="1.2" />
-    {#if prop === 'oven'}
+    <!-- Perspective Floor -->
+    <polygon points="0,164 {W},164 {W},{H} 0,{H}" fill={`url(#${uid}-floor)`} />
+    <line x1="0" y1="164" x2={W} y2="164" stroke="rgba(255,255,255,0.14)" stroke-width="1.3" />
+
+    <!-- Back-Layer Props -->
+    {#if prop === 'track'}
+      <polygon points="170,26 250,26 382,{H} 38,{H}" fill="rgba(56,189,248,0.1)" stroke="rgba(56,189,248,0.28)" stroke-width="1.2" />
+      <line x1={W / 2} y1="26" x2={W / 2} y2={H} stroke="rgba(255,255,255,0.18)" stroke-width="2" stroke-dasharray="10 10" />
+      {#each [0, 0.25, 0.5, 0.75] as offset (offset)}
+        {@const p = (propValue + offset) % 1}
+        {@const ly = 30 + p * p * (H - 34)}
+        {@const hw = 36 + p * p * 134}
+        <line x1={W / 2 - hw} y1={ly} x2={W / 2 + hw} y2={ly} stroke="rgba(125,211,252,0.34)" stroke-width={1 + p * 2.5} />
+      {/each}
+    {:else if prop === 'mat'}
+      <polygon points="104,178 316,178 338,198 82,198" fill="rgba(74,222,128,0.2)" stroke="rgba(74,222,128,0.5)" stroke-width="1.5" />
+    {:else if prop === 'barbell'}
+      <rect x="92" y="22" width="9" height="156" rx="3" fill="#334155" stroke="#475569" stroke-width="1" />
+      <rect x="319" y="22" width="9" height="156" rx="3" fill="#334155" stroke="#475569" stroke-width="1" />
       <rect
-        x="244"
-        y="150"
-        width="124"
-        height="40"
-        rx="5"
-        fill={propActive ? 'rgba(251,146,60,0.48)' : 'rgba(251,146,60,0.24)'}
-        stroke="#94a3b8"
-        stroke-width="1.6"
+        x="82"
+        y="26"
+        width="256"
+        height="26"
+        rx="6"
+        fill={propActive ? 'rgba(74,222,128,0.32)' : 'rgba(74,222,128,0.12)'}
+        stroke="#4ade80"
+        stroke-width={propActive ? '2.2' : '1.2'}
+        stroke-dasharray="5 4"
       />
-      <rect x="256" y="122" width="96" height="6" rx="2.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1" />
-      <ellipse cx="286" cy="119" rx="14" ry="5" fill="#e2a452" />
-      <ellipse cx="322" cy="119" rx="12" ry="4.5" fill="#fde047" />
-    {:else if prop === 'simmer'}
-      <rect x="266" y="104" width="66" height="24" rx="5" fill="#334155" stroke="#cbd5e1" stroke-width="1.6" />
-      <ellipse cx="299" cy="104" rx="33" ry="6" fill="#38bdf8" opacity="0.45" />
-      <path
-        d="M 286 94 Q 282 84 288 76 M 306 92 Q 310 82 304 74"
-        fill="none"
-        stroke="#e2e8f0"
-        stroke-width="2"
-        stroke-linecap="round"
-        opacity="0.55"
-      />
-    {:else if prop === 'board'}
-      <rect x="246" y="121" width="110" height="7" rx="3" fill="#c28e59" stroke="#78350f" stroke-width="1" />
-      <ellipse cx="278" cy="118" rx="11" ry="5" fill="#dc5b4a" />
-      <ellipse cx="316" cy="118" rx="11" ry="5" fill="#4ade80" />
-    {:else if prop === 'sink'}
-      <path d="M 306 128 V 104 C 306 94 288 94 288 104 V 112" fill="none" stroke="#cbd5e1" stroke-width="4.5" stroke-linecap="round" />
-      <ellipse cx="298" cy="130" rx="46" ry="7" fill="rgba(56,189,248,0.45)" stroke="#94a3b8" stroke-width="1.2" />
-    {:else}
-      <ellipse cx="298" cy="128" rx="36" ry="6" fill={propActive ? 'rgba(251,146,60,0.52)' : 'rgba(251,146,60,0.22)'} />
-      <line x1={mainRig.lWr.x} y1={mainRig.lWr.y} x2="268" y2="122" stroke="#475569" stroke-width="4.5" stroke-linecap="round" />
-      <ellipse cx="298" cy="122" rx="32" ry="8" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.6" />
+      <text x={W / 2} y="43" text-anchor="middle" fill="#bbf7d0" font-size="9.5" font-weight="800" letter-spacing="0.08em">
+        {propActive ? '✦ RELEASE TO LOCK OUT! ✦' : 'LOCKOUT ZONE'}
+      </text>
+    {:else if prop === 'cafe-table'}
+      <!-- Café Wooden Chair behind Seated Player -->
+      <rect x={OX + 46} y="106" width="8" height="64" rx="2" fill="#7c5331" />
+      <rect x={OX + 46} y="138" width="52" height="7" rx="3" fill="#9e6d3d" />
+      <rect x={OX + 88} y="144" width="6" height="36" rx="2" fill="#7c5331" />
+    {:else if prop === 'desk-study'}
+      <rect x={OX + 48} y="108" width="7" height="64" rx="2" fill="#334155" />
+      <rect x={OX + 48} y="138" width="50" height="7" rx="3" fill="#475569" />
+      <rect x={OX + 88} y="144" width="6" height="36" rx="2" fill="#334155" />
+    {:else if prop === 'couch-lounge'}
+      <!-- Plush Sofa Cushion Behind Seated Actor -->
+      <rect x={OX + 36} y="108" width="128" height="68" rx="14" fill="#334155" stroke="#475569" stroke-width="1.6" />
+      <rect x={OX + 46} y="138" width="108" height="22" rx="8" fill="#475569" />
+    {:else if prop === 'pullup-bar'}
+      <rect x="104" y="20" width="8" height="158" rx="3" fill="#334155" />
+      <rect x="308" y="20" width="8" height="158" rx="3" fill="#334155" />
+      <rect x="100" y="32" width="220" height="7" rx="3.5" fill="#cbd5e1" stroke="#475569" stroke-width="1.2" />
     {/if}
-  {/if}
 
-  <!-- Optional OpenPose 18-Keypoint Skeleton Overlay -->
-  {#if showSkeleton}
-    <g opacity="0.94">
-      {#each OPENPOSE_BONES as bone (`${bone.from}-${bone.to}`)}
-        {@const a = mainRig.pt(bone.from)}
-        {@const b = mainRig.pt(bone.to)}
-        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={bone.color} stroke-width="4.2" stroke-linecap="round" />
-      {/each}
-      {#each Object.keys(pose) as jointKey (jointKey)}
-        {@const jk = jointKey as OpenPoseJointName}
-        {@const p = mainRig.pt(jk)}
-        <circle cx={p.x} cy={p.y} r="3.4" fill={OPENPOSE_JOINT_COLORS[jk]} stroke="#000" stroke-width="0.8" />
-      {/each}
+    <!-- Companion / NPC Actor (when sharing the stage!) -->
+    {#if npcActor && companionPalette}
+      {@render actorFigure(npcActor, companionPalette, companionLabel || companionPalette.displayName || '')}
+    {/if}
+
+    <!-- Primary Player Actor -->
+    <g transform={`translate(${recoilX} ${recoilY})`}>
+      {#if aiPose && !showSkeleton && !hasCompanion && !studioMode}
+        <image href={aiPose} x={OX - 8} y="4" width={BOX + 16} height={H - 8} preserveAspectRatio="xMidYMid meet" opacity="0.96" />
+      {:else}
+        {@render actorFigure(mainActor, palette, hasCompanion ? playerLabel || palette.displayName || 'You' : '')}
+      {/if}
     </g>
-  {/if}
-</svg>
+
+    <!-- Front-Layer Interactive Props -->
+    {#if prop === 'barbell'}
+      <g transform={`translate(${barCenterX} ${barCenterY}) rotate(${barAngle})`}>
+        <rect x="-118" y="-3.2" width="236" height="6.4" rx="3" fill={propActive ? '#fde047' : '#e2e8f0'} stroke="#0f172a" stroke-width="1" />
+        <rect x="-106" y="-23" width="12" height="46" rx="3" fill="#f59e0b" stroke="#0f172a" stroke-width="1.4" />
+        <rect x="-91" y="-17" width="9" height="34" rx="2.5" fill="#fbbf24" stroke="#0f172a" stroke-width="1.4" />
+        <rect x="94" y="-23" width="12" height="46" rx="3" fill="#f59e0b" stroke="#0f172a" stroke-width="1.4" />
+        <rect x="82" y="-17" width="9" height="34" rx="2.5" fill="#fbbf24" stroke="#0f172a" stroke-width="1.4" />
+      </g>
+    {:else if prop === 'heavy-bag'}
+      <line x1="296" y1="0" x2="296" y2="22" stroke="#94a3b8" stroke-width="3" />
+      <g transform={`rotate(${propValue * 16} 296 22)`}>
+        <rect x="268" y="24" width="56" height="128" rx="22" fill="#273449" stroke="#94a3b8" stroke-width="2" />
+        <rect x="268" y="54" width="56" height="14" fill="rgba(248,113,113,0.35)" />
+        <rect x="268" y="98" width="56" height="14" fill="rgba(248,113,113,0.2)" />
+      </g>
+    {:else if prop === 'cafe-bar'}
+      <rect x="132" y="136" width="156" height="12" rx="4" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.2" />
+      <rect x="138" y="148" width="144" height="56" rx="4" fill="#1e293b" stroke="#334155" stroke-width="1.2" />
+      <!-- Brass Espresso Machine + Steaming Cup -->
+      <rect x="152" y="108" width="44" height="28" rx="4" fill="#334155" stroke="#d97706" stroke-width="1.4" />
+      <circle cx="166" cy="118" r="3.5" fill="#fbbf24" />
+      <circle cx="182" cy="118" r="3.5" fill="#fbbf24" />
+      <rect x="218" y="122" width="18" height="14" rx="3" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" />
+      {#if propActive}
+        <path d="M 224 118 Q 221 108 227 100 M 231 118 Q 235 108 229 100" fill="none" stroke="#fde68a" stroke-width="1.8" stroke-linecap="round" />
+      {/if}
+    {:else if prop === 'cafe-table'}
+      <!-- Bistro Table & Steaming Coffee Mugs between seated actors -->
+      {@const tx = hasCompanion ? 156 : 194}
+      {@const tw = hasCompanion ? 116 : 98}
+      <rect x={tx} y="132" width={tw} height="9" rx="3.5" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.2" />
+      <line x1={tx + tw / 2} y1="141" x2={tx + tw / 2} y2="196" stroke="#475569" stroke-width="5" />
+      <ellipse cx={tx + tw / 2} cy="197" rx="24" ry="4" fill="#334155" />
+      <rect x={tx + 18} y="119" width="14" height="13" rx="3" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
+      <path
+        d={`M ${tx + 23} 115 Q ${tx + 20} 107 ${tx + 26} 101 M ${tx + 29} 115 Q ${tx + 32} 107 ${tx + 27} 101`}
+        fill="none"
+        stroke="#fde68a"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        opacity="0.78"
+      />
+      {#if hasCompanion}
+        <rect x={tx + tw - 32} y="119" width="14" height="13" rx="3" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
+      {/if}
+    {:else if prop === 'shower-booth'}
+      <!-- Falling Water Droplets & Warm Rising Steam -->
+      {#each [0, 1, 2, 3, 4, 5] as drop (drop)}
+        {@const dy = 34 + ((propValue * 110 + drop * 23) % 132)}
+        {@const dx = W / 2 - 22 + drop * 9}
+        <line x1={dx} y1={dy} x2={dx - 1} y2={dy + 12} stroke="#7dd3fc" stroke-width="1.8" stroke-linecap="round" opacity="0.72" />
+      {/each}
+      <ellipse cx={W / 2 - 28} cy="168" rx="34" ry="8" fill="rgba(226,232,240,0.16)" />
+      <ellipse cx={W / 2 + 26} cy="164" rx="30" ry="7" fill="rgba(226,232,240,0.14)" />
+    {:else if prop === 'desk' || prop === 'desk-study'}
+      <rect x="218" y="132" width="144" height="10" rx="3" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.1" />
+      <rect x="232" y="142" width="7" height="58" fill="#475569" />
+      <rect x="342" y="142" width="7" height="58" fill="#475569" />
+      <!-- Glowing Laptop / Open Study Notebook + Warm Desk Lamp -->
+      <polygon points="244,132 288,132 298,108 254,108" fill="#1e293b" stroke={propActive ? accent : '#64748b'} stroke-width="1.5" />
+      <polygon points="256,111 294,111 286,129 248,129" fill={propActive ? 'rgba(56,189,248,0.34)' : 'rgba(56,189,248,0.18)'} />
+      <line x1="334" y1="132" x2="340" y2="104" stroke="#94a3b8" stroke-width="2.5" />
+      <polygon points="326,104 348,104 342,94 332,94" fill="#fde68a" opacity="0.88" />
+    {:else if prop === 'laundry-station'}
+      <rect x="232" y="134" width="128" height="9" rx="3" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.1" />
+      <rect x="252" y="122" width="38" height="12" rx="3" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1" />
+      <rect x="256" y="114" width="32" height="8" rx="2.5" fill="#60a5fa" />
+      <rect x="308" y="152" width="42" height="36" rx="6" fill="#475569" stroke="#cbd5e1" stroke-width="1.2" />
+    {:else if prop === 'creative-easel'}
+      <line x1="290" y1="48" x2="264" y2="188" stroke="#9e6d3d" stroke-width="4" stroke-linecap="round" />
+      <line x1="290" y1="48" x2="322" y2="188" stroke="#9e6d3d" stroke-width="4" stroke-linecap="round" />
+      <rect x="262" y="56" width="60" height="72" rx="3" fill="#f8fafc" stroke="#c28e59" stroke-width="2" />
+      <path d="M 274 84 Q 292 66 308 86 T 278 108" fill="none" stroke={accent} stroke-width="4" stroke-linecap="round" opacity="0.85" />
+    {:else if prop === 'broom'}
+      <line
+        x1={mainRig.lWr.x}
+        y1={mainRig.lWr.y}
+        x2={mainRig.lWr.x + 36 + Math.sin(propValue * Math.PI * 2) * 18}
+        y2="188"
+        stroke="#c28e59"
+        stroke-width="3.5"
+        stroke-linecap="round"
+      />
+      <polygon
+        points={`${mainRig.lWr.x + 26 + Math.sin(propValue * Math.PI * 2) * 18},184 ${mainRig.lWr.x + 48 + Math.sin(propValue * Math.PI * 2) * 18},184 ${mainRig.lWr.x + 52 + Math.sin(propValue * Math.PI * 2) * 18},196 ${mainRig.lWr.x + 22 + Math.sin(propValue * Math.PI * 2) * 18},196`}
+        fill="#eab308"
+        stroke="#854d0e"
+        stroke-width="1"
+      />
+    {:else if isKitchen}
+      <rect x="218" y="128" width="176" height="12" rx="4" fill={`url(#${uid}-counter)`} stroke="#c28e59" stroke-width="1.3" />
+      <rect x="224" y="140" width="164" height="62" rx="4" fill="#1e293b" stroke="#334155" stroke-width="1.2" />
+      {#if prop === 'oven'}
+        <rect
+          x="244"
+          y="150"
+          width="124"
+          height="40"
+          rx="5"
+          fill={propActive ? 'rgba(251,146,60,0.48)' : 'rgba(251,146,60,0.24)'}
+          stroke="#94a3b8"
+          stroke-width="1.6"
+        />
+        <rect x="256" y="122" width="96" height="6" rx="2.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1" />
+        <ellipse cx="286" cy="119" rx="14" ry="5" fill="#e2a452" />
+        <ellipse cx="322" cy="119" rx="12" ry="4.5" fill="#fde047" />
+      {:else if prop === 'simmer'}
+        <rect x="266" y="104" width="66" height="24" rx="5" fill="#334155" stroke="#cbd5e1" stroke-width="1.6" />
+        <ellipse cx="299" cy="104" rx="33" ry="6" fill="#38bdf8" opacity="0.45" />
+        <path
+          d="M 286 94 Q 282 84 288 76 M 306 92 Q 310 82 304 74"
+          fill="none"
+          stroke="#e2e8f0"
+          stroke-width="2"
+          stroke-linecap="round"
+          opacity="0.55"
+        />
+      {:else if prop === 'board'}
+        <rect x="246" y="121" width="110" height="7" rx="3" fill="#c28e59" stroke="#78350f" stroke-width="1" />
+        <ellipse cx="278" cy="118" rx="11" ry="5" fill="#dc5b4a" />
+        <ellipse cx="316" cy="118" rx="11" ry="5" fill="#4ade80" />
+      {:else if prop === 'sink'}
+        <path d="M 306 128 V 104 C 306 94 288 94 288 104 V 112" fill="none" stroke="#cbd5e1" stroke-width="4.5" stroke-linecap="round" />
+        <ellipse cx="298" cy="130" rx="46" ry="7" fill="rgba(56,189,248,0.45)" stroke="#94a3b8" stroke-width="1.2" />
+      {:else}
+        <ellipse cx="298" cy="128" rx="36" ry="6" fill={propActive ? 'rgba(251,146,60,0.52)' : 'rgba(251,146,60,0.22)'} />
+        <line x1={mainRig.lWr.x} y1={mainRig.lWr.y} x2="268" y2="122" stroke="#475569" stroke-width="4.5" stroke-linecap="round" />
+        <ellipse cx="298" cy="122" rx="32" ry="8" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.6" />
+      {/if}
+    {/if}
+
+    <!-- Optional OpenPose 18-Keypoint Skeleton Overlay -->
+    {#if showSkeleton}
+      <g opacity="0.94">
+        {#each OPENPOSE_BONES as bone (`${bone.from}-${bone.to}`)}
+          {@const a = mainRig.pt(bone.from)}
+          {@const b = mainRig.pt(bone.to)}
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={bone.color} stroke-width="4.2" stroke-linecap="round" />
+        {/each}
+        {#each Object.keys(pose) as jointKey (jointKey)}
+          {@const jk = jointKey as OpenPoseJointName}
+          {@const p = mainRig.pt(jk)}
+          <circle cx={p.x} cy={p.y} r="3.4" fill={OPENPOSE_JOINT_COLORS[jk]} stroke="#000" stroke-width="0.8" />
+        {/each}
+      </g>
+    {/if}
+  </svg>
+{/if}
 
 <style>
+  .pr-puppet-wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 220px;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #10121a;
+  }
+  .pr-puppet-wrap.theater {
+    height: min(44vh, 360px);
+  }
+  .pr-puppet-wrap.studio {
+    height: 100%;
+    min-height: 240px;
+  }
+  .pr-puppet-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+    touch-action: none;
+  }
+  .pr-layer-meta {
+    display: none;
+  }
+  .pr-puppet-hud {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    z-index: 2;
+  }
+  .pr-hud-btn {
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(14, 16, 24, 0.78);
+    color: #e6dfd3;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pr-hud-btn.on {
+    border-color: rgba(245, 185, 66, 0.85);
+    background: rgba(245, 185, 66, 0.22);
+    color: #fff6e0;
+  }
   .pr-svg {
     display: block;
     width: 100%;

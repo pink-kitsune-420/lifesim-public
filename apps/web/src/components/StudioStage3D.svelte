@@ -568,6 +568,7 @@
 
   let paired = $state.raw<{
     session: PairSession;
+    palettes: [RigPalette, RigPalette];
     preview: ReturnType<typeof createPairPreview>;
     intervals: number[];
     elapsed: number;
@@ -591,6 +592,7 @@
     session.adjust = preview.adjust;
     paired = {
       session,
+      palettes,
       preview,
       intervals: [],
       elapsed: 0,
@@ -1642,19 +1644,23 @@
 {#if is2DActive}
   <div class="rig3d-fallback-wrap">
     <PoseRigCanvas
-      {palette}
+      palette={paired ? paired.palettes[0] : palette}
       {pose}
+      companionPose={paired ? pose : null}
+      companionPalette={paired ? paired.palettes[1] : null}
+      companionLabel={paired ? (paired.palettes[1].displayName ?? 'Partner') : ''}
       prop="none"
       studioMode={true}
-      cameraMode={cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'profile'
-        ? 'bust'
-        : cameraMode === 'hands'
-          ? 'upper'
-          : cameraMode === 'perineal' || cameraMode === 'rear'
-            ? 'lower'
-            : cameraMode === 'interior' || cameraMode === 'port-front' || cameraMode === 'port-oblique' || cameraMode === 'port-macro'
-              ? 'full'
-              : cameraMode}
+      usePuppet2D={true}
+      {cameraMode}
+      {animationState}
+      {oralState}
+      {expressionOverride}
+      {playback}
+      {yawDeg}
+      actorAge={(paired ? paired.palettes[0] : palette).age}
+      companionAge={paired ? paired.palettes[1].age : undefined}
+      pairActionId={paired?.session.action ?? null}
       accent="var(--warn)"
       theater={true}
       {playerLabel}
@@ -1778,7 +1784,7 @@
           >
             {touchNavMode === 'orbit' ? 'Touch: Orbit' : 'Touch: Pan'}
           </button>
-          {#if !paired}<button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D SVG view">2D</button>{/if}
+          <button type="button" class="hud-btn" onclick={() => (rendererKind = '2d')} title="Switch to 2D Skeletal Puppet view">2D</button>
         </div>
       </div>
       {#if !compact}

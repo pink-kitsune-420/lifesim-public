@@ -367,6 +367,9 @@
                 stationBackdrop={plan.backdropUrl ?? null}
                 prop={(plan.sceneProp as RigPropKind) ?? 'none'}
                 showSkeleton={visualMode === 'skeleton-ref'}
+                usePuppet2D={visualMode === 'rig-2d'}
+                actorAge={g.player.age}
+                companionAge={companionPalette?.age}
                 theater={true}
                 accent="#f5b942"
               />
