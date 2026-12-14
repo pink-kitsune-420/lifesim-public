@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.10.0-alpha.5] - 2026-12-14
+
 ### Adults-Only Enforcement, Modular Add-On Separation & Mobile 3D Studio
 
 - **Strict adults-only (`18+`) world floor**: Engine character creation (`character.add`), checkpoints (`world.checkpoint`), save loading (`Game.load`), and custom World Packs (`packs.ts`) now refuse any character without a confirmed finite age `>= 18`, failing closed alongside existing safety checks.
