@@ -94,7 +94,8 @@ describe("residents' lives as scenes (T-1603)", () => {
   it('age guard: no scene about anyone under 18', () => {
     const g = start();
     const teen = { ...structuredClone(g.char('nina')), id: 'teen', name: 'Robin Teen', age: 16, flags: {} };
-    g.emit('character.add', { character: teen });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.teen = structuredClone(teen);
     know(g, 'teen', 60);
     g.emit('social.bond', { a: 'teen', b: 'sam', kind: 'fell-out', reason: 'x' });
     expect(scenes(g)).toEqual([]);

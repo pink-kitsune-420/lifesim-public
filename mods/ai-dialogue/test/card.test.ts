@@ -102,7 +102,8 @@ describe('who knows what', () => {
 
   it('never mentions attraction toward or from someone under 18', () => {
     const g = start();
-    g.emit('character.add', { character: { ...g.char('sam'), id: 'kid', name: 'Kid', age: 16 } });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = { ...structuredClone(g.char('sam')), id: 'kid', name: 'Kid', age: 16 };
     moveTo(g, 'player', 'oldtown.cafe');
     moveTo(g, 'kid', 'oldtown.cafe');
     know(g, 'kid', 'player');

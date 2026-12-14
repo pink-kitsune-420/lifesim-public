@@ -278,8 +278,8 @@ export function packToMod(json: unknown): PackResult {
     const where = `people[${i}]`;
     const pronouns = raw.pronouns;
     if (pronouns !== 'she' && pronouns !== 'he' && pronouns !== 'they') err(`${where}.pronouns`, 'must be "she", "he" or "they"');
-    const age = num(raw.age, 1, 110);
-    if (age === undefined || !Number.isInteger(age)) err(`${where}.age`, 'must be a whole number of years');
+    const age = num(raw.age, 18, 110);
+    if (age === undefined || !Number.isInteger(age)) err(`${where}.age`, 'must be a whole number of years, 18 or older (LifeSim is adults-only)');
     const m = isObj(raw.money) ? raw.money : {};
     const person: PackPerson = {
       id: ownId(where, raw.id),

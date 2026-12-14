@@ -16,6 +16,7 @@ export interface AnimationCatalogEntry {
   cameraPreset: Rig3DCameraPreset;
   bodyLoop?: BodyAnimationId;
   oralAction?: OralAnimationMode | OralActionId;
+  propSpec?: Rig3DAnimationHook['propSpec'];
   modAnimationId?: string;
 }
 
@@ -44,10 +45,6 @@ export const BODY_ANIMATION_CATALOG: readonly AnimationCatalogEntry[] = [
   body('leaning', 'Leaning', 'Weighted lean with balanced upper-body compensation.', ['pose', 'balance']),
   body('lying', 'Lying', 'Flat lying base layer for full-body and contact work.', ['pose', 'floor']),
   body('kneeling', 'Kneeling', 'Grounded kneel with neutral spacing.', ['pose', 'floor']),
-  body('standing-wide', 'Wide Stance', 'Standing pose with separated feet and stable balance.', ['pose', 'stance'], 'lower'),
-  body('kneeling-spread', 'Kneel Spread', 'Grounded kneel with a wider leg position.', ['pose', 'floor'], 'lower'),
-  body('lying-reclined', 'Reclined', 'Relaxed recline for lower-body and scene inspection.', ['pose', 'furniture'], 'lower'),
-  body('all-fours', 'All Fours', 'Hands-and-knees support pose with full-body coordination.', ['pose', 'floor'], 'lower'),
   body('talking', 'Talking', 'Conversational body language with natural hand motion.', ['conversation', 'gesture'], 'bust'),
   body('eating-drinking', 'Eat/Drink', 'Upper-body activity layer for food and drinking props.', ['prop', 'gesture'], 'bust'),
   body('reaching', 'Reach', 'Directed arm reach with shoulder and torso follow-through.', ['gesture', 'ik'], 'upper'),
@@ -57,7 +54,7 @@ export const BODY_ANIMATION_CATALOG: readonly AnimationCatalogEntry[] = [
 ];
 
 const oralModeIds = ['auto', 'rest', 'speaking', 'yawn', 'wide-open'] as const;
-const oralActionIds = ['lick', 'suck', 'sip', 'chew', 'kiss', 'blow', 'insert-cylinder'] as const;
+const oralActionIds = ['sip', 'chew', 'kiss', 'blow'] as const;
 
 type CatalogOralId = (typeof oralModeIds)[number] | (typeof oralActionIds)[number];
 
@@ -67,13 +64,10 @@ const oralMetadata: Record<CatalogOralId, { label: string; description: string; 
   speaking: { label: 'Speaking', description: 'Viseme-driven lip, tongue, and jaw animation.', tags: ['speech', 'visemes'] },
   yawn: { label: 'Yawn', description: 'Coordinated jaw opening, breath, and facial motion.', tags: ['breath', 'jaw'] },
   'wide-open': { label: 'Wide Open', description: 'Open oral pose for cavity and clearance inspection.', tags: ['jaw', 'debug'] },
-  lick: { label: 'Lick', description: 'Configurable tongue-led contact animation.', tags: ['tongue', 'contact'] },
-  suck: { label: 'Suck', description: 'Lip seal, cheek suction, and rhythmic oral motion.', tags: ['lips', 'cheeks'] },
   sip: { label: 'Sip', description: 'Small drinking motion coordinated with a prop.', tags: ['drinking', 'prop'] },
   chew: { label: 'Chew', description: 'Repeated jaw and cheek motion for eating.', tags: ['jaw', 'eating'] },
   kiss: { label: 'Kiss', description: 'Lip contact pose with facial follow-through.', tags: ['lips', 'contact'] },
   blow: { label: 'Blow', description: 'Pursed lips and directed exhalation.', tags: ['breath', 'lips'] },
-  'insert-cylinder': { label: 'Cylinder', description: 'Parametric cylinder insertion with oral contact.', tags: ['prop', 'contact'] },
 };
 
 function oral(id: CatalogOralId): AnimationCatalogEntry {
@@ -108,6 +102,9 @@ export function animationCatalogOf(modAnimations: readonly Rig3DAnimationHook[])
       sourceLabel,
       tags: hook.tags?.length ? [...hook.tags] : [category, 'add-on'],
       cameraPreset: hook.cameraPreset ?? (category === 'oral' ? 'mouth' : category === 'prop' ? 'hands' : 'full'),
+      ...(hook.bodyLoop ? { bodyLoop: hook.bodyLoop } : {}),
+      ...(hook.oralAction ? { oralAction: hook.oralAction } : {}),
+      ...(hook.propSpec ? { propSpec: hook.propSpec } : {}),
       modAnimationId: hook.id,
     };
   });

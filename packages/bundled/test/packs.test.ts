@@ -56,7 +56,8 @@ describe('JSON mod packs', () => {
       const game = Game.create(content, 'city.new-in-town', { seed: 1, player, options: { 'social.romance': romance } });
       const adult = game.char('tea-room.femi');
       game.emit('move', { who: adult.id, to: game.player.location });
-      game.emit('character.add', { character: { ...adult, id: 'visitor', age: 17 } });
+      // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+      game.world.characters.visitor = { ...structuredClone(adult), id: 'visitor', age: 17 };
       return game;
     };
     const g = meet(true);
@@ -71,7 +72,10 @@ describe('JSON mod packs', () => {
     expect(g.perform(adult.key).ok).toBe(true);
     expect(g.world.time).toBe(before + 10);
     expect(g.log.some((e) => e.type === 'narrate' && e.data.text.includes('share a slow dance.'))).toBe(true);
-    expect(Game.replay(content, g.log).world).toEqual(g.world);
+    const replayed = Game.replay(content, g.log).world;
+    expect(replayed.characters.visitor).toBeUndefined();
+    delete g.world.characters.visitor;
+    expect(replayed).toEqual(g.world);
     const off = meet(false);
     expect(off.options().find((o) => o.key === adult.key)).toMatchObject({ enabled: false });
     expect(off.perform(adult.key).ok).toBe(false);

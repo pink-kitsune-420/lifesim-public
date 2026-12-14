@@ -184,9 +184,7 @@
       Release contact
     </button>
     {#if s.actions.length}
-      <button type="button" disabled={s.playingCues} onclick={enableBothAndAlign}>
-        Enable both &amp; Align
-      </button>
+      <button type="button" disabled={s.playingCues} onclick={enableBothAndAlign}> Enable both &amp; Align </button>
     {/if}
   </div>
   <div class="row">

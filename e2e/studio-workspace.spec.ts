@@ -40,6 +40,7 @@ test('Studio keeps its live canvas, inspector state and keyboard focus while nav
   await expect(go('Browse Body')).toBeFocused();
   await go('Browse Arms').click();
   await panel.evaluate((el) => (el.scrollTop = 116));
+  await tab('Poses').click();
   await tab('Library').click();
   await tab('Character').click();
   await expect(page.getByLabel('Property category')).toHaveValue('Arms');

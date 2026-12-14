@@ -688,7 +688,22 @@
       // A paused, unchanged pose can keep its composited frame. Editing,
       // orbit, auto-spin and resize must still work while paused.
       const signature = session.paused
-        ? [frame, cw, ch, renderer.getPixelRatio(), yawDeg, pitchDeg, zoom, panX, panY, focusPoint?.x, focusPoint?.y, focusPoint?.z, art.id, nextPairInspSig].join('/')
+        ? [
+            frame,
+            cw,
+            ch,
+            renderer.getPixelRatio(),
+            yawDeg,
+            pitchDeg,
+            zoom,
+            panX,
+            panY,
+            focusPoint?.x,
+            focusPoint?.y,
+            focusPoint?.z,
+            art.id,
+            nextPairInspSig,
+          ].join('/')
         : undefined;
       if (signature && paired.drawn === signature) return;
       paired.drawn = signature;

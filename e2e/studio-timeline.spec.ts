@@ -34,6 +34,7 @@ test('Timeline edits, temporary playback and combined pose files share Studio hi
   await expect(undo).toHaveAttribute('title', 'Keep appearance frame');
   await undo.click();
   await expect(undo).toHaveAttribute('title', 'Blend looks');
+  await tab('Pair & Scene').click();
   await tab('Sequence').click();
   const add = button('+ Add Current Pose Step');
   await add.click();
@@ -111,6 +112,7 @@ test('Wizard and Look Studio submit only the committed draft during playback', a
   }
   await button('Character Wizard').click();
   await button('2. Body & Anatomy').click();
+  await page.locator('details.adv-inspector > summary').click();
   await contour.fill('48');
   await preview();
   await button('5. Review & Start').click();
@@ -118,14 +120,17 @@ test('Wizard and Look Studio submit only the committed draft during playback', a
   const hub = await openView(page, 'me');
   const edit = hub.getByRole('button', { name: 'Edit Body & Outfit' });
   await edit.click();
+  await page.locator('details.adv-inspector > summary').click();
   await expect(contour).toHaveValue('48');
   await preview();
   await button('Save Look').click();
   await edit.click();
+  await page.locator('details.adv-inspector > summary').click();
   await expect(contour).toHaveValue('48');
   await preview();
   await button('Keep frame').click();
   await button('Save Look').click();
   await edit.click();
+  await page.locator('details.adv-inspector > summary').click();
   await expect(contour).toHaveValue('80');
 });

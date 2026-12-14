@@ -531,8 +531,8 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, _pr
 
   const genderFem = frameBlendOf(pal) / 100;
   const contour = (pal.chestContourPct ?? profileContour(pal.chestStyle)) / 100;
-  // Decoupled from gender_female: contour alone drives chest/breast projection consistently across all frames.
-  const projection = -0.68 + contour * (1.72 - 0.56 * contour);
+  // A monotone curve through the original flat, subtle and full weights.
+  const projection = -0.65 + contour * (1.67 - 0.74 * contour);
 
   const fat = clamp(((pal.bodyFatPct ?? 24) - 24) / 30 + (build - 1.0) * 1.15, -0.85, 1.05);
   const muscle = clamp(((pal.muscleTonePct ?? 42) - 42) / 38 + phys.definitionVisibility * 0.25, -0.85, 1.05);
@@ -668,7 +668,12 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
 
   const weights = resolveMorphWeights(pal, render, profile);
   const flatContour = clamp((pal.chestContourPct ?? profileContour(pal.chestStyle)) / 100, 0, 1);
-  const flatWeight = flatContour < 0.36 ? clamp((0.36 - flatContour) / 0.24, 0, 1) : 0;
+  const explicitFlatProfile = pal.chestStyle === 'flat' || pal.chestStyle === 'post-top' || pal.chestStyle === 'bound';
+  const genderFemVal = weights['gender_female'] ?? 0;
+  // Activate anatomical rib-wall flattening only on explicit flat/post-top/bound profiles where neutral/feminine
+  // base geometry retains a breast mound (gender_female > -0.35), preserving linear morph preview & masculine base.
+  const flatFrameFactor = clamp((genderFemVal + 0.35) / 0.35, 0, 1);
+  const flatWeight = explicitFlatProfile && flatContour < 0.36 ? clamp((0.36 - flatContour) / 0.24, 0, 1) * flatFrameFactor : 0;
   // Pre-build a smooth breast-region attenuation mask from the asset's own `breast_cup` morph target ONLY when
   // flattening (flat/post-top/bound, contour < 36%) so `gender_female` shapes the skeletal frame without forcing
   // breast volume onto flat characters while preserving full rounded MakeHuman breast volume on subtle/balanced/developed.

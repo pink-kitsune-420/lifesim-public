@@ -29,7 +29,8 @@ describe('the action menu', () => {
 
   it('with a minor, romantic options never reach the menu', () => {
     const g = friends();
-    g.emit('character.add', { character: { ...g.char('elif'), id: 'kid', name: 'Kid', age: 16, location: 'oldtown.cafe' } });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = { ...structuredClone(g.char('elif')), id: 'kid', name: 'Kid', age: 16, location: 'oldtown.cafe' };
     g.perform('talk.start|kid|');
     expect(menuFor(g, 'player', 'kid').some((m) => content.actions.get(m.key.split('|')[0]!)?.romantic)).toBe(false);
   });

@@ -12,6 +12,7 @@ test('creator compares one pinned frame across edits, matches the camera and cle
   await click('2. Body & Anatomy');
   await click('Pause motion');
   const shape = wizard.getByRole('region', { name: 'Body shape and transition timeline' });
+  await shape.locator('details.adv-inspector > summary').click();
   const contour = shape.getByRole('slider', { name: 'Chest contour' });
   await contour.fill('18');
   await shape.locator('summary').filter({ hasText: 'Transition timeline' }).click();
@@ -60,7 +61,8 @@ test('lab saves a mesh check, restores camera and slider state, and keeps pinned
   await page.goto('/#animation-lab');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
-  await expect(page.getByRole('tab')).toHaveCount(10);
+  await expect(page.getByRole('tab')).toHaveCount(8);
+  await click('Dev tools');
   await expect(page.locator('.detail-summary')).toContainText(/fold/i, { timeout: 15000 });
   await click('Pause');
   await click('Bust');
@@ -82,6 +84,7 @@ test('lab saves a mesh check, restores camera and slider state, and keeps pinned
   expect(data.view.zoom).toBeGreaterThan(1);
   expect(json).not.toContain('data:image/');
   await tab('Character');
+  await page.locator('details.adv-inspector > summary').click();
   await page.getByLabel('Chest size', { exact: true }).fill('120');
   await click('Full');
   await click('Side');

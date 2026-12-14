@@ -1,4 +1,29 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+async function openLabTab(page: Page, controls: Locator, name: string) {
+  if (name === 'Debug') {
+    const devBtn = page.getByRole('button', { name: 'Dev tools', exact: true });
+    if ((await devBtn.getAttribute('aria-pressed')) !== 'true') await devBtn.click();
+    await controls.getByRole('tab', { name: 'Debug', exact: true }).click();
+    return;
+  }
+  const parentBySubtab: Record<string, string> = {
+    Library: 'Poses',
+    'Body & Poses': 'Poses',
+    'Hands & Props': 'Poses',
+    'Eyes & Face': 'Face & Oral',
+    Oral: 'Face & Oral',
+    Makeup: 'Face & Oral',
+    Pair: 'Pair & Scene',
+    Sequence: 'Pair & Scene',
+  };
+  const parent = parentBySubtab[name];
+  if (parent) {
+    const parentTab = controls.getByRole('tab', { name: parent, exact: true });
+    if ((await parentTab.getAttribute('aria-selected')) !== 'true') await parentTab.click();
+  }
+  await controls.getByRole('tab', { name, exact: true }).click();
+}
 
 test('Animation Lab runs live oral, parametric cylinder, body, and eye controls', async ({ page }) => {
   test.slow();
@@ -11,7 +36,7 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   const canvas = page.getByRole('region', { name: 'Animation preview' }).locator('canvas.rig3d-canvas').first();
   await canvas.waitFor({ state: 'visible' });
 
-  await controls.getByRole('tab', { name: 'Debug', exact: true }).click();
+  await openLabTab(page, controls, 'Debug');
   await expect(page.getByRole('region', { name: 'Anatomy telemetry' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Anatomy telemetry' })).toContainText('41 bones');
   await page.getByText('Overlays & inspection', { exact: true }).click();
@@ -19,7 +44,7 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   await expect(page.getByRole('button', { name: 'Bones (41)' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Bones (41)' }).click();
 
-  await controls.getByRole('tab', { name: 'Oral', exact: true }).click();
+  await openLabTab(page, controls, 'Oral');
   await controls.getByRole('button', { name: 'Lick popsicle' }).click();
   await expect(controls.getByRole('button', { name: 'Lick popsicle' })).toHaveAttribute('aria-pressed', 'true');
   await page.waitForTimeout(300);
@@ -28,9 +53,10 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   const second = await canvas.screenshot();
   expect(first.equals(second)).toBe(false);
 
-  await controls.getByRole('button', { name: 'Lick', exact: true }).click();
   await controls.getByRole('button', { name: 'Tip Flicks' }).click();
   await expect(controls.getByRole('button', { name: 'Tip Flicks' })).toHaveAttribute('aria-pressed', 'true');
+  await controls.getByRole('button', { name: 'Kiss', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'Kiss', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await controls.getByRole('button', { name: 'Both' }).click();
   await expect(controls.getByRole('button', { name: 'Both' })).toHaveAttribute('aria-pressed', 'true');
 
@@ -39,7 +65,7 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   await controls.getByText('Manual mouth, tongue & contact overrides', { exact: true }).click();
   await controls.getByRole('button', { name: 'Release lips' }).click();
 
-  await controls.getByRole('tab', { name: 'Hands & Props' }).click();
+  await openLabTab(page, controls, 'Hands & Props');
   await controls.getByRole('button', { name: 'Cylinder', exact: true }).click();
   await expect(controls.getByRole('button', { name: 'Hand-held (Arm IK)' })).toHaveAttribute('aria-pressed', 'true');
   await controls.getByRole('slider', { name: 'Prop diameter' }).fill('18');
@@ -47,7 +73,7 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   await expect(controls.getByRole('button', { name: 'Unobstructed Close-up' })).toHaveAttribute('aria-pressed', 'true');
 
   await page.getByRole('button', { name: 'Lower', exact: true }).click();
-  await controls.getByRole('tab', { name: 'Body & Poses' }).click();
+  await openLabTab(page, controls, 'Body & Poses');
   await controls.getByRole('button', { name: 'Walk', exact: true }).click();
   await expect(controls.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await controls.getByRole('button', { name: 'Dance', exact: true }).click();
@@ -55,7 +81,7 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
   await expect(controls.getByRole('button', { name: 'Exercise' })).toHaveAttribute('aria-pressed', 'true');
   await controls.getByRole('button', { name: 'Trigger Deep Sigh' }).click();
 
-  await controls.getByRole('tab', { name: 'Eyes & Face' }).click();
+  await openLabTab(page, controls, 'Eyes & Face');
   await controls.getByRole('button', { name: 'Wander' }).click();
   await expect(controls.getByRole('button', { name: 'Wander' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -65,13 +91,13 @@ test('Animation Lab runs makeup, modular adult character presets, and sequence p
   await expect(page.getByRole('heading', { name: 'Animation Lab' })).toBeVisible();
   const controls = page.getByRole('region', { name: 'Animation controls' });
 
-  await controls.getByRole('tab', { name: 'Makeup' }).click();
+  await openLabTab(page, controls, 'Makeup');
   await controls.getByRole('button', { name: 'Berry Glam' }).click();
   await expect(controls.getByRole('button', { name: 'Berry Glam' })).toHaveAttribute('aria-pressed', 'true');
 
-  await controls.getByRole('tab', { name: 'Character', exact: true }).click();
+  await openLabTab(page, controls, 'Character');
   await controls.getByRole('button', { name: 'Femme Curvy' }).click();
-  await controls.getByRole('tab', { name: 'Sequence', exact: true }).click();
+  await openLabTab(page, controls, 'Sequence');
   await controls.getByRole('button', { name: '+ Add Current Pose Step' }).click();
   await controls.getByRole('button', { name: 'Play Sequence' }).click();
   await expect(controls.getByRole('button', { name: 'Pause Sequence' })).toBeVisible();
@@ -109,16 +135,16 @@ test('Animation Lab discovers orifices and runs synchronized parametric controls
   await expect(controls.getByLabel('Mouth Opening / Dilation')).toHaveValue('55');
   await controls.getByRole('button', { name: 'Reset All Orifices' }).click();
   await expect(controls.getByLabel('Mouth Opening / Dilation')).toHaveValue('0');
-  await controls.getByRole('tab', { name: 'Oral', exact: true }).click();
-  await controls.getByRole('button', { name: 'Lick', exact: true }).click();
-  await expect(controls.getByRole('button', { name: 'Lip Lick', exact: true })).toBeVisible();
+  await openLabTab(page, controls, 'Oral');
+  await controls.getByRole('button', { name: 'Kiss', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'Kiss', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   await page.getByRole('button', { name: 'Perineal', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Perineal', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Rear', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Rear', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await controls.getByRole('tab', { name: 'Body & Poses' }).click();
-  for (const pose of ['Wide Stance', 'Kneel Spread', 'Reclined', 'All Fours']) {
+  await openLabTab(page, controls, 'Body & Poses');
+  for (const pose of ['Seated', 'Leaning', 'Lying', 'Kneeling']) {
     const button = controls.getByRole('button', { name: pose, exact: true });
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
@@ -129,27 +155,27 @@ test('Animation Lab collapses advanced oral controls and restores versioned debu
   await page.goto('/#animation-lab');
   const controls = page.getByRole('region', { name: 'Animation controls' });
 
-  await controls.getByRole('tab', { name: 'Oral', exact: true }).click();
+  await openLabTab(page, controls, 'Oral');
   const jawOpen = controls.getByRole('slider', { name: 'Jaw open', exact: true });
   await expect(jawOpen).not.toBeVisible();
   await controls.getByText('Manual mouth, tongue & contact overrides', { exact: true }).click();
   await expect(jawOpen).toBeVisible();
   await controls.getByText('Manual mouth, tongue & contact overrides', { exact: true }).click();
 
-  await controls.getByRole('button', { name: 'Lick', exact: true }).click();
-  await controls.getByRole('tab', { name: 'Debug', exact: true }).click();
+  await controls.getByRole('button', { name: 'Kiss', exact: true }).click();
+  await openLabTab(page, controls, 'Debug');
   await controls.getByRole('button', { name: 'Capture current state' }).click();
-  await expect(controls.getByLabel('Animation state JSON')).toHaveValue(/"action": "lick"/);
+  await expect(controls.getByLabel('Animation state JSON')).toHaveValue(/"action": "kiss"/);
 
-  await controls.getByRole('tab', { name: 'Oral', exact: true }).click();
+  await openLabTab(page, controls, 'Oral');
   await controls.getByRole('button', { name: 'Rest', exact: true }).click();
   await expect(controls.getByRole('button', { name: 'Rest', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
-  await controls.getByRole('tab', { name: 'Debug', exact: true }).click();
+  await openLabTab(page, controls, 'Debug');
   await controls.getByRole('button', { name: 'Load JSON', exact: true }).click();
   await expect(controls.locator('.snapshot-status')).toContainText('Snapshot loaded');
-  await controls.getByRole('tab', { name: 'Oral', exact: true }).click();
-  await expect(controls.getByRole('button', { name: 'Lick', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await openLabTab(page, controls, 'Oral');
+  await expect(controls.getByRole('button', { name: 'Kiss', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Animation Lab library selects built-in layers and runtime add-on clips independently', async ({ page }) => {
@@ -157,10 +183,10 @@ test('Animation Lab library selects built-in layers and runtime add-on clips ind
   const controls = page.getByRole('region', { name: 'Animation controls' });
   const library = controls.getByTestId('animation-library');
   await expect(library).toBeVisible();
-  await expect(library.locator('.results-meta')).toContainText('Showing 29 of 29 animations');
+  await expect(library.locator('.results-meta')).toContainText('Showing 22 of 22 animations');
 
   await controls.getByTestId('animation-body:walk').click();
-  await controls.getByTestId('animation-oral:lick').click();
+  await controls.getByTestId('animation-oral:kiss').click();
   await expect(page.getByRole('button', { name: 'Mouth', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   try {
@@ -176,10 +202,10 @@ test('Animation Lab library selects built-in layers and runtime add-on clips ind
         cameraPreset: 'hands',
       });
     });
-    await expect(library.locator('.results-meta')).toContainText('Showing 30 of 30 animations');
+    await expect(library.locator('.results-meta')).toContainText('Showing 23 of 23 animations');
     await controls.getByLabel('Animation source').selectOption('addon');
     await controls.getByLabel('Search animations').fill('calibration');
-    await expect(library.locator('.results-meta')).toContainText('Showing 1 of 30 animations');
+    await expect(library.locator('.results-meta')).toContainText('Showing 1 of 23 animations');
     const modCard = controls.getByTestId('animation-mod:studio.library-test:calibration');
     await expect(modCard).toContainText('Studio Test Add-on');
     await modCard.click();
@@ -188,11 +214,11 @@ test('Animation Lab library selects built-in layers and runtime add-on clips ind
 
     await library.getByRole('button', { name: 'Clear filters', exact: true }).click();
     await controls.getByLabel('Active animations only').check();
-    await expect(library.locator('.results-meta')).toContainText('Showing 3 of 30 animations');
+    await expect(library.locator('.results-meta')).toContainText('Showing 3 of 23 animations');
     await modCard.click();
-    await expect(library.locator('.results-meta')).toContainText('Showing 2 of 30 animations');
+    await expect(library.locator('.results-meta')).toContainText('Showing 2 of 23 animations');
     await expect(controls.getByTestId('animation-body:walk')).toHaveAttribute('aria-pressed', 'true');
-    await expect(controls.getByTestId('animation-oral:lick')).toHaveAttribute('aria-pressed', 'true');
+    await expect(controls.getByTestId('animation-oral:kiss')).toHaveAttribute('aria-pressed', 'true');
   } finally {
     await page.evaluate(() => {
       (globalThis as any).__LIFESIM_MOD_API__.unregisterRig3DAnimationHook('studio.library-test:calibration');
@@ -211,8 +237,8 @@ test('Animation Lab keeps workspaces within reach on a phone-sized viewport', as
   expect(tabsBox!.y).toBeLessThan(844);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
-  await controls.getByRole('tab', { name: 'Orifices', exact: true }).click();
+  await openLabTab(page, controls, 'Orifices');
   await expect(page.getByTestId('multi-orifice-studio')).toBeVisible();
-  await controls.getByRole('tab', { name: 'Debug', exact: true }).click();
+  await openLabTab(page, controls, 'Debug');
   await expect(controls.getByRole('button', { name: 'Capture current state' })).toBeVisible();
 });

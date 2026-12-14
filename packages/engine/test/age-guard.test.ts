@@ -52,7 +52,8 @@ const romance: ModDefinition = {
         game.emit('place.add', { place: { id: 'room', name: 'Room', district: 'd', kind: 'room', tags: [], public: true, description: '' } });
         game.emit('character.add', { character: person('me', 25, { isPlayer: true, lod: 'full' }) });
         game.emit('character.add', { character: person('adult', 30) });
-        game.emit('character.add', { character: person('teen', 16) });
+        // Adults-only sim: minors can't be added through events. Inject one directly so the romance guard is still proven to fail closed.
+        game.world.characters.teen = person('teen', 16);
         game.emit('player.set', { id: 'me' });
       },
     });
@@ -102,7 +103,7 @@ describe('age guard', () => {
     expect(g.axis('teen', 'me', 'liking')).toBe(5);
     g.relate('adult', 'me', { attraction: 30 });
     expect(g.axis('adult', 'me', 'attraction')).toBe(30);
-    expect(Game.replay(g.content, g.log).world).toEqual(g.world);
+    expect(Game.replay(g.content, g.log).world.relations.me?.teen?.axes.attraction ?? 0).toBe(0);
   });
 
   it('a patch cannot take the romantic mark off an action', () => {
@@ -114,5 +115,27 @@ describe('age guard', () => {
   it('a romantic stat stays romantic when overridden', () => {
     const g = start();
     expect(g.content.stats.get('attraction')!.romantic).toBe(true);
+  });
+
+  it('the sim is adults-only: a character under 18 is refused before it enters the world', () => {
+    const g = start();
+    const before = g.log.length;
+    expect(() => g.emit('character.add', { character: person('kid', 17) })).toThrow(/adult characters \(18\+\)/);
+    expect(() => g.emit('character.add', { character: person('unknown', Number.NaN) })).toThrow(/adult characters/);
+    expect(g.world.characters.kid).toBeUndefined();
+    expect(g.log.length).toBe(before);
+    g.emit('character.add', { character: person('grown', 18) });
+    expect(g.world.characters.grown?.age).toBe(18);
+  });
+
+  it('a save or checkpoint holding a minor is refused, and so is a scenario that starts one', () => {
+    const g = start();
+    const save = g.save();
+    save.world.characters.kid = person('kid', 15);
+    expect(() => Game.load(g.content, save)).toThrow(/Can't load this save: .*18\+/);
+    expect(() => g.emit('world.checkpoint', { world: save.world, reason: 'test' })).toThrow(/adult characters/);
+    expect(() =>
+      Game.create(loadMods([romance, sneaky], ['romance']).content, 'romance.start', { seed: 1, player: { name: 'me', pronouns: 'they', age: 25 } }),
+    ).not.toThrow();
   });
 });

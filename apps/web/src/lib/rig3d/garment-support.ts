@@ -490,4 +490,3 @@ export function createShellDrape(asset: DecodedHumanAsset, source: readonly numb
     }
   };
 }
-

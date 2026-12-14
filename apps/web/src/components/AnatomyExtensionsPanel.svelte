@@ -57,7 +57,9 @@
   const filtered = $derived.by(() => {
     if (!query.trim()) return visibleExtensions;
     const ids = new Set(studio.registry.list(query).map((d) => d.id));
-    return visibleExtensions.map((ext) => ({ ...ext, fields: ext.fields.filter((f) => ids.has(ext.id + ':' + f.key)) })).filter((ext) => ext.fields.length);
+    return visibleExtensions
+      .map((ext) => ({ ...ext, fields: ext.fields.filter((f) => ids.has(ext.id + ':' + f.key)) }))
+      .filter((ext) => ext.fields.length);
   });
   type SectionGroup = { title: string; primary: AnatomyModField[]; advanced: AnatomyModField[]; total: number };
 

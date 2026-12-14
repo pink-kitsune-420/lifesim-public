@@ -1,7 +1,7 @@
 // Engine-level event types: the primitive changes every mod builds on. Mods add their own with api.event().
 
 import type { Content } from './content';
-import { romanceAllowed } from './safety';
+import { assertAdultCharacter, assertAdultWorld, romanceAllowed } from './safety';
 import type { ModDefinition } from './mods';
 import type { Activity, Character, District, Id, Json, Memory, Place, RoutineBlock, World } from './types';
 
@@ -98,6 +98,8 @@ export const builtinMod: ModDefinition = {
       id: 'character.add',
       noise: true,
       reduce(world, d) {
+        // Adults only: a character under 18 is refused before it ever enters the world.
+        assertAdultCharacter(d.character);
         world.characters[d.character.id] = structuredClone(d.character);
       },
     });
@@ -238,6 +240,7 @@ export const builtinMod: ModDefinition = {
       noise: true,
       reduce(world, d) {
         // Replace the whole world: everything before this event is folded into it (migrations, compaction).
+        assertAdultWorld(d.world);
         for (const key of Object.keys(world)) delete (world as unknown as Record<string, unknown>)[key];
         Object.assign(world, structuredClone(d.world));
       },

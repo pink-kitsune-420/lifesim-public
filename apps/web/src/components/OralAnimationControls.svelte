@@ -1,14 +1,20 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ORAL_ANIMATION_ACTIONS, ORAL_ANIMATION_MODES } from '../lib/rig3d';
+  import { ORAL_ANIMATION_ACTIONS, ORAL_ANIMATION_MODES, type AnimationCatalogEntry } from '../lib/rig3d';
   import type { LickStyleId, OralActionId, OralAnimationInput, OralMotionDriver } from '../lib/rig3d';
 
   let {
     oralState = {},
     onOralStateChange,
+    addonOralEntries = [],
+    activeIds = [],
+    onSelectAddon,
   }: {
     oralState?: OralAnimationInput;
     onOralStateChange: (next: OralAnimationInput) => void;
+    addonOralEntries?: readonly AnimationCatalogEntry[];
+    activeIds?: readonly string[];
+    onSelectAddon?: (entry: AnimationCatalogEntry) => void;
   } = $props();
 
   const lickStyles: { id: LickStyleId; label: string }[] = [
@@ -115,6 +121,16 @@
       </button>
     {/each}
   </div>
+
+  {#if addonOralEntries.length > 0 && onSelectAddon}
+    <div class="oral-modes" role="group" aria-label="Add-on oral cycles">
+      {#each addonOralEntries as entry (entry.id)}
+        <button type="button" aria-pressed={activeIds.includes(entry.id)} onclick={() => onSelectAddon(entry)}>
+          {entry.label}
+        </button>
+      {/each}
+    </div>
+  {/if}
 
   {#if activeAction === 'lick' || oralState.popsicleMode === 'lick'}
     <div class="oral-modes" role="group" aria-label="Lick style">

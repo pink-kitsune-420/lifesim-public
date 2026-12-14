@@ -209,7 +209,8 @@ describe('conversations', () => {
 
   it('no flirting with anyone under 18: no button, flirt suggestions dropped, a typed flirt counts as rude', async () => {
     const { g } = cafe(new FakeProvider(() => ({ heard: 'flirt' })));
-    g.emit('character.add', { character: { ...g.char('elif'), id: 'kid', name: 'Kid', age: 16, location: 'oldtown.cafe' } });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = { ...structuredClone(g.char('elif')), id: 'kid', name: 'Kid', age: 16, location: 'oldtown.cafe' };
     const k = (action: string, variant = '') => `${action}|kid|${variant}`;
     expect((await g.performAsync(k('talk.start'))).ok).toBe(true);
     await followUp(g);

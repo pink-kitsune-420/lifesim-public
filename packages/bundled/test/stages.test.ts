@@ -225,7 +225,8 @@ describe('relationship stages', () => {
       homeId: 'riverside.homes',
       flags: {},
     };
-    g.emit('character.add', { character: { ...teen, location: 'riverside.park' } });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.teen = { ...structuredClone(teen), location: 'riverside.park' };
     g.emit('move', { who: 'player', to: 'riverside.park' });
     for (const [a, b] of [
       ['player', 'teen'],

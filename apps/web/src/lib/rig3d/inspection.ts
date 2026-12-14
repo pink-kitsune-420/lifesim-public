@@ -206,7 +206,12 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
       const { material } = state;
       const nextClipping = settings.cutaway ? [clippingPlane] : state.clippingPlanes;
       const nextTransparent = settings.xray && state.role === 'skin' ? true : state.transparent;
-      if ((material.clippingPlanes?.length ?? 0) !== (nextClipping?.length ?? 0) || material.transparent !== nextTransparent) {
+      const nextSide = (settings.cutaway || settings.xray) && state.role === 'canal' ? THREE.DoubleSide : state.side;
+      if (
+        (material.clippingPlanes?.length ?? 0) !== (nextClipping?.length ?? 0) ||
+        material.transparent !== nextTransparent ||
+        material.side !== nextSide
+      ) {
         material.needsUpdate = true;
       }
       material.clippingPlanes = nextClipping;
@@ -214,6 +219,7 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
       material.transparent = nextTransparent;
       material.opacity = settings.xray && state.role === 'skin' ? settings.xrayOpacity : state.opacity;
       material.depthWrite = settings.xray && state.role === 'skin' ? false : state.depthWrite;
+      material.side = nextSide;
     }
   };
 

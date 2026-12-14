@@ -4,6 +4,7 @@ test('Studio applies one drag, rolls back cancellation and imports selected prop
   await page.goto('/#animation-lab');
   await page.getByRole('tab', { name: 'Character', exact: true }).click();
   const panel = page.locator('.shape');
+  await panel.locator('details.adv-inspector > summary').click();
   const slider = panel.getByRole('slider', { name: 'Chest size', exact: true });
   const button = (name: string) => panel.getByRole('button', { name, exact: true });
   const drag = (cancel: boolean) =>
@@ -85,6 +86,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Character Wizard').click();
   await button('2. Body & Anatomy').click();
+  await page.locator('.shape details.adv-inspector > summary').click();
   const slider = page.locator('.shape').getByLabel('Chest contour', { exact: true });
   const before = await slider.inputValue();
   await slider.fill('71');
@@ -93,6 +95,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   await button('Undo').click();
   await button('Undo').click();
   await button('2. Body & Anatomy').click();
+  await page.locator('.shape details.adv-inspector > summary').click();
   await expect(slider).toHaveValue(before);
   await button('Redo').click();
   await expect(slider).toHaveValue('71');
@@ -101,6 +104,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   const hub = await openView(page, 'me');
   const edit = hub.getByRole('button', { name: 'Edit Body & Outfit' });
   await edit.click();
+  await page.locator('.shape details.adv-inspector > summary').click();
   await expect(slider).toHaveValue('71');
   await slider.fill('34');
   const dialog = page.getByRole('dialog', { name: 'Body & Outfit Studio' });
@@ -113,9 +117,11 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   await expect(slider).toHaveValue('34');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await edit.click();
+  await page.locator('.shape details.adv-inspector > summary').click();
   await expect(slider).toHaveValue('71');
   await slider.fill('47');
   await dialog.getByRole('button', { name: 'Save Look', exact: true }).click();
   await edit.click();
+  await page.locator('.shape details.adv-inspector > summary').click();
   await expect(slider).toHaveValue('47');
 });

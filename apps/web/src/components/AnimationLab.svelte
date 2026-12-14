@@ -692,6 +692,10 @@
   const timelinePlayer = createSceneTimelinePlayer({ id: 'lab-sequence', title: 'Animation Sequence', loop: true, keyframes: [] });
 
   const animationCatalog = $derived(animationCatalogOf(modAnimations));
+  const addonBodyEntries = $derived(animationCatalog.filter((entry) => entry.sourceKind === 'addon' && entry.category === 'body'));
+  const addonOralEntries = $derived(
+    animationCatalog.filter((entry) => entry.sourceKind === 'addon' && (entry.category === 'oral' || entry.category === 'contact')),
+  );
   const activeAnimationIds = $derived.by(() => {
     const ids = [`body:${animState.bodyLoop ?? 'idle'}`, `oral:${oralState.action ?? oralState.mode ?? 'auto'}`];
     if (animState.activeModAnimationId) ids.push(`mod:${animState.activeModAnimationId}`);
@@ -710,21 +714,7 @@
     else initialYawDeg = -22;
   }
 
-  function selectAnimation(entry: AnimationCatalogEntry) {
-    focusCamera(entry.cameraPreset);
-    if (entry.bodyLoop) {
-      animState = { ...animState, bodyLoop: entry.bodyLoop };
-      return;
-    }
-    if (entry.modAnimationId) {
-      animState = {
-        ...animState,
-        activeModAnimationId: animState.activeModAnimationId === entry.modAnimationId ? null : entry.modAnimationId,
-      };
-      return;
-    }
-    if (!entry.oralAction) return;
-    const action = entry.oralAction;
+  function applyOralAction(action: NonNullable<AnimationCatalogEntry['oralAction']>, propSpec?: AnimationCatalogEntry['propSpec']) {
     if (action === 'insert-cylinder') {
       handleOralStateChange({
         ...oralState,
@@ -734,14 +724,14 @@
         strawDiameterMm: 0,
         prop: {
           kind: 'cylinder',
-          diameterMm: oralState.prop?.diameterMm ?? 16,
-          aspectRatio: oralState.prop?.aspectRatio ?? 1,
-          lengthMm: oralState.prop?.lengthMm ?? 110,
-          insertionDepthMm: oralState.prop?.insertionDepthMm ?? 18,
-          pitchDeg: oralState.prop?.pitchDeg ?? 0,
-          yawDeg: oralState.prop?.yawDeg ?? 0,
+          diameterMm: propSpec?.diameterMm ?? oralState.prop?.diameterMm ?? 16,
+          aspectRatio: propSpec?.aspectRatio ?? oralState.prop?.aspectRatio ?? 1,
+          lengthMm: propSpec?.lengthMm ?? oralState.prop?.lengthMm ?? 110,
+          insertionDepthMm: propSpec?.insertionDepthMm ?? oralState.prop?.insertionDepthMm ?? 18,
+          pitchDeg: propSpec?.pitchDeg ?? oralState.prop?.pitchDeg ?? 0,
+          yawDeg: propSpec?.yawDeg ?? oralState.prop?.yawDeg ?? 0,
           animateMotion: true,
-          handHeld: oralState.prop?.handHeld ?? true,
+          handHeld: propSpec?.handHeld ?? oralState.prop?.handHeld ?? true,
         },
       });
       return;
@@ -752,6 +742,39 @@
       action,
       popsicleMode: 'none',
     });
+  }
+
+  function selectAnimation(entry: AnimationCatalogEntry) {
+    focusCamera(entry.cameraPreset);
+    if (entry.modAnimationId) {
+      const turningOff = animState.activeModAnimationId === entry.modAnimationId;
+      if (turningOff) {
+        animState = {
+          ...animState,
+          activeModAnimationId: null,
+          ...(entry.bodyLoop ? { bodyLoop: 'idle' } : {}),
+        };
+        if (entry.oralAction) {
+          applyOralAction('auto');
+        }
+        return;
+      }
+      animState = {
+        ...animState,
+        activeModAnimationId: entry.modAnimationId,
+        ...(entry.bodyLoop ? { bodyLoop: entry.bodyLoop } : {}),
+      };
+      if (entry.oralAction) {
+        applyOralAction(entry.oralAction, entry.propSpec);
+      }
+      return;
+    }
+    if (entry.bodyLoop) {
+      animState = { ...animState, activeModAnimationId: null, bodyLoop: entry.bodyLoop };
+      return;
+    }
+    if (!entry.oralAction) return;
+    applyOralAction(entry.oralAction, entry.propSpec);
   }
 
   // Keep personal notes and roleplay preferences out of diagnostic downloads.
@@ -1781,7 +1804,7 @@
                     type="button"
                     class="pill-btn"
                     onclick={() => {
-                      const next = ((inspectionSettings.cutawayAngleDeg ?? 0) + 180 + 180) % 360 - 180;
+                      const next = (((inspectionSettings.cutawayAngleDeg ?? 0) + 180 + 180) % 360) - 180;
                       inspectionSettings = { ...inspectionSettings, cutawayAngleDeg: next };
                     }}
                   >
@@ -1815,17 +1838,14 @@
                 <div class="panel-box" data-testid="quick-pair-presets">
                   <h3>Quick-launch pair scenarios · 18+</h3>
                   <p>
-                    Stage two configured adult figures in 1 click. Each scenario starts with contact off — click <strong>Enable both &amp; Align</strong>
+                    Stage two configured adult figures in 1 click. Each scenario starts with contact off — click <strong>
+                      Enable both &amp; Align
+                    </strong>
                     inside the preview to test live contact, bending, and X-Ray.
                   </p>
                   <div class="btn-strip" role="group" aria-label="Quick-launch pair scenarios">
                     {#each pairTestPresets as preset (preset.id)}
-                      <button
-                        type="button"
-                        class="pill-btn"
-                        title={preset.description ?? preset.label}
-                        onclick={() => launchPairPreset(preset)}
-                      >
+                      <button type="button" class="pill-btn" title={preset.description ?? preset.label} onclick={() => launchPairPreset(preset)}>
                         {preset.label}
                       </button>
                     {/each}
@@ -1881,6 +1901,16 @@
                 </button>
               {/each}
             </div>
+            {#if addonBodyEntries.length > 0}
+              <h3>Add-on Poses &amp; Loops</h3>
+              <div class="btn-strip" role="group" aria-label="Add-on body loops">
+                {#each addonBodyEntries as entry (entry.id)}
+                  <button type="button" class="pill-btn" aria-pressed={activeAnimationIds.includes(entry.id)} onclick={() => selectAnimation(entry)}>
+                    {entry.label}
+                  </button>
+                {/each}
+              </div>
+            {/if}
 
             <div class="two-col">
               <label>
@@ -2526,7 +2556,13 @@
             <h3>Oral performance</h3>
             <p>Choose an action, then open manual overrides only when you need precise control.</p>
           </div>
-          <OralAnimationControls {oralState} onOralStateChange={handleOralStateChange} />
+          <OralAnimationControls
+            {oralState}
+            onOralStateChange={handleOralStateChange}
+            {addonOralEntries}
+            activeIds={activeAnimationIds}
+            onSelectAddon={selectAnimation}
+          />
         {:else if activeTab === 'orifices'}
           <div class="workspace-intro">
             <h3>Orifice controllers</h3>
@@ -2549,7 +2585,9 @@
             </div>
             <div class="btn-strip" role="group" aria-label="Quick anatomy angles">
               <button type="button" class="pill-btn" aria-pressed={cameraMode === 'full'} onclick={() => focusCamera('full')}>Whole figure</button>
-              <button type="button" class="pill-btn" aria-pressed={cameraMode === 'lower'} onclick={() => focusCamera('lower')}>Lower / Pelvis</button>
+              <button type="button" class="pill-btn" aria-pressed={cameraMode === 'lower'} onclick={() => focusCamera('lower')}>
+                Lower / Pelvis
+              </button>
               <button type="button" class="pill-btn" aria-pressed={cameraMode === 'rear'} onclick={() => focusCamera('rear')}>Rear</button>
               <button type="button" class="pill-btn" aria-pressed={cameraMode === 'mouth'} onclick={() => focusCamera('mouth')}>Mouth</button>
             </div>
@@ -2627,7 +2665,7 @@
                   type="button"
                   class="pill-btn"
                   onclick={() => {
-                    const next = ((inspectionSettings.cutawayAngleDeg ?? 0) + 180 + 180) % 360 - 180;
+                    const next = (((inspectionSettings.cutawayAngleDeg ?? 0) + 180 + 180) % 360) - 180;
                     inspectionSettings = { ...inspectionSettings, cutawayAngleDeg: next };
                   }}
                 >
@@ -2642,8 +2680,7 @@
                   max="180"
                   step="1"
                   value={Math.round(inspectionSettings.cutawayAngleDeg ?? 0)}
-                  oninput={(e) =>
-                    (inspectionSettings = { ...inspectionSettings, cutawayAngleDeg: e.currentTarget.valueAsNumber })}
+                  oninput={(e) => (inspectionSettings = { ...inspectionSettings, cutawayAngleDeg: e.currentTarget.valueAsNumber })}
                 />
               </label>
               <label>

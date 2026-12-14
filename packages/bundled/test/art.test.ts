@@ -25,9 +25,8 @@ describe('T-1501: the art list', () => {
   it('time of day only: 4 a place; nobody under 18 is on the list', () => {
     const g = artWorld('city', 1, { scenes: { variety: 'time' } });
     expect(artOf(g).filter((i) => i.kind === 'place')).toHaveLength(24 * 4);
-    g.emit('character.add', {
-      character: { ...g.world.characters.mara!, id: 'kid', name: 'Kid', age: 12, isPlayer: false },
-    });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = { ...structuredClone(g.world.characters.mara!), id: 'kid', name: 'Kid', age: 12, isPlayer: false };
     expect(artOf(g).some((i) => i.subject === 'kid')).toBe(false);
   });
 

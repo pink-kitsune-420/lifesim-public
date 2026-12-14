@@ -4,7 +4,7 @@ import type { ActionCtx, ActionDef, ActionInput, ActionVariant, ActiveSimModifie
 import { Rng, type RngState } from './rng';
 import { checkSetting, type SettingValue } from './settings';
 import { compareVersions } from './semver';
-import { isMinor, isRomanticAction, romanceAllowed } from './safety';
+import { assertAdultWorld, isMinor, isRomanticAction, romanceAllowed } from './safety';
 import { fill, freshPick, pronounVars, RECENT_LINE_MINUTES } from './text';
 import { isOpen, TICK } from './time';
 import { pauseLook, resolveHubSections, type PanelCtx, type RenderedPanel, type ResolvedHubSection } from './ui';
@@ -192,6 +192,11 @@ export class Game {
         migrated.push(`${now.name} ${from} → ${step.to}: ${step.describe}`);
         from = step.to;
       }
+    }
+    try {
+      assertAdultWorld(world);
+    } catch (err) {
+      throw new Error(`Can't load this save: ${(err as Error).message}`);
     }
     for (const m of content.mods) {
       if (!save.mods.some((x) => x.id === m.id)) warnings.push(`"${m.name}" is new to this save; it may need a new game to show everything.`);

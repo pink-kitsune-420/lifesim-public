@@ -356,10 +356,11 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
     expect(adultPlan.dressState).toBe('uncensored');
     expect(adultPlan.uncensored).toBe(true);
 
-    const gMinor = Game.create(content, 'city.new-in-town', {
-      seed: 407,
-      player: { name: 'Kid', pronouns: 'they', age: 16 },
-    });
+    // Adults-only sim: a 16-year-old player can't start a game at all.
+    expect(() => Game.create(content, 'city.new-in-town', { seed: 407, player: { name: 'Kid', pronouns: 'they', age: 16 } })).toThrow();
+    // Defense in depth: force a minor age onto an adult save and prove the cutscene gate still fails closed.
+    const gMinor = Game.create(content, 'city.new-in-town', { seed: 407, player: { name: 'Kid', pronouns: 'they', age: 24 } });
+    gMinor.world.characters[gMinor.world.playerId]!.age = 16;
     const minorPlan = buildActivityRoutineCutscene(gMinor, showerSpec, { optionLabel: 'Take a shower' });
     expect(minorPlan.dressState).toBe('basewear');
     expect(minorPlan.uncensored).toBe(false);
@@ -437,10 +438,8 @@ describe('Unified Full-Body Character Rig, Edition Add-On Gating & 3-Tier Cutsce
     expect(resolveDialogueContext(g, npc.id, g.player.id).sceneNotes).toEqual(['Preference: gentle pacing']);
 
     // Minor participant strictly blocked even when enabled
-    const gMinor = Game.create(content, 'city.new-in-town', {
-      seed: 409,
-      player: { name: 'Kid', pronouns: 'they', age: 16 },
-    });
+    const gMinor = Game.create(content, 'city.new-in-town', { seed: 409, player: { name: 'Kid', pronouns: 'they', age: 24 } });
+    gMinor.world.characters[gMinor.world.playerId]!.age = 16;
     const npcMinor = Object.values(gMinor.world.characters).find((c) => !c.isPlayer)!;
     expect(directorPrefixFor(gMinor, npcMinor.id, gMinor.player.id)).toBe(DIRECTOR_PREFIX);
   });

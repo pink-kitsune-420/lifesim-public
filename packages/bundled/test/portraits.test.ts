@@ -67,7 +67,8 @@ describe('portraits', () => {
       expect(portraitRequest(g, teen.id, 'placeholder')).toBeUndefined();
       expect(g.avatarOf(teen.id)).toBeUndefined();
     }
-    g.emit('character.add', { character: { ...g.char('mara'), id: 'kid', name: 'Kid', age: 15 } });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = { ...structuredClone(g.char('mara')), id: 'kid', name: 'Kid', age: 15 };
     expect(g.avatarOf('kid')).toBeUndefined();
     await portraitStore.idle();
     expect(portraitStore.status().ready).toBe(0);

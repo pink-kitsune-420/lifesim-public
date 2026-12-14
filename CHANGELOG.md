@@ -6,6 +6,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Adults-Only Enforcement, Modular Add-On Separation & Mobile 3D Studio
+
+- **Strict adults-only (`18+`) world floor**: Engine character creation (`character.add`), checkpoints (`world.checkpoint`), save loading (`Game.load`), and custom World Packs (`packs.ts`) now refuse any character without a confirmed finite age `>= 18`, failing closed alongside existing safety checks.
+- **Modular Base/Edition animation boundary**: Moved suggestive/intimate body loops (`standing-wide`, `kneeling-spread`, `lying-reclined`, `all-fours`) and oral cycles (`lick`, `suck`, `insert-cylinder`) out of Base built-in catalogs (`BODY_ANIMATION_CATALOG` / `ORAL_ANIMATION_ACTIONS`) so external 18+ add-ons supply them modularly through `Rig3DAnimationHook` (`bodyLoop`, `oralAction`, `propSpec`), rendered cleanly inside the Body and Oral tabs when active.
+- **Mobile 3D camera, Pair Cutaway/X-Ray & testbench**: Added native mobile touch camera controls (`touch-action: none`, 1-finger orbit, 2-finger pinch + pan with `180 ms` lift grace period, double-tap focus, `Touch: Orbit / Pan` HUD pill), live `Pair cutaway & X-Ray` controls across paired actors, `Rig3DPairTestPreset` support with `Enable both & Align` and a rhythmic motion cycle control, plus chest flat-wall / full-projection calibration and `DoubleSide` cavity cutaway/X-Ray inspection.
+
 ### Studio 7C.5 · Coats in motion
 
 - Fit the inner sleeve, lapels and heavier outer panel separately. Match a closed zipper across its duplicated seam and keep the elbow contour when the same adjustment is applied twice.

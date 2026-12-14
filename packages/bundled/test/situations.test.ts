@@ -201,7 +201,8 @@ describe('adaptive life events (M16)', () => {
     // A 16-year-old neighbour the player knows well, with memories of the last days together.
     const adult = g.char(adultResident(g));
     const minor = { ...structuredClone(adult), id: 'teen', name: 'Robin Teen', age: 16, flags: {} };
-    g.emit('character.add', { character: minor });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters[minor.id] = structuredClone(minor);
     acquaint(g, minor.id, 80, 80);
     g.remember('player', ['teen'], 'Talked with Robin for ages.', { salience: 6 });
     g.emit('flag.set', { who: 'player', key: 'aspirations', value: { active: { friends: 0 } } });

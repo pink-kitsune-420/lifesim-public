@@ -103,7 +103,8 @@ describe('NPCs with each other', () => {
       routine: [],
       flags: {},
     };
-    g.emit('character.add', { character: kid });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = structuredClone(kid);
     both(g, 'mara', 'kid', { [AXES.familiarity]: 60, [AXES.affection]: 60, [AXES.attraction]: 60 });
     expect(g.axis('mara', 'kid', AXES.attraction)).toBeLessThanOrEqual(0);
     let together = 0;

@@ -7,6 +7,22 @@ import type { Id, World } from './types';
 
 export const ADULT_AGE = 18;
 
+/**
+ * LifeSim is an adults-only sim: every character in the world, in every edition, is 18 or older.
+ * Throws when a character's age is missing, not a number, or under 18. Nothing is half-added.
+ */
+export function assertAdultCharacter(c: { name?: string; id?: string; age?: unknown } | undefined): void {
+  const age = c?.age;
+  if (typeof age === 'number' && Number.isFinite(age) && age >= ADULT_AGE) return;
+  const who = c?.name || c?.id || 'A character';
+  throw new Error(`LifeSim only allows adult characters (18+). "${who}" has age ${String(age)}.`);
+}
+
+/** Throws if any character in the world is not a confirmed adult. */
+export function assertAdultWorld(world: Pick<World, 'characters'>): void {
+  for (const c of Object.values(world.characters ?? {})) assertAdultCharacter(c);
+}
+
 export const isRomanticAction = (def: Pick<ActionDef, 'romantic' | 'category'>): boolean => !!def.romantic || def.category === 'Romance';
 
 export function isMinor(world: World, id: Id): boolean {

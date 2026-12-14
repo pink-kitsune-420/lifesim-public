@@ -11,7 +11,8 @@ import type {
 } from './orifice-system';
 import type { MatchingSkinMaterialOptions } from './universal-human-material';
 import type { BodyClearance } from './body-clearance';
-import type { JointWorldMap, Rig3DCameraPreset } from './rig3d-types';
+import type { BodyAnimationId, JointWorldMap, Rig3DCameraPreset } from './rig3d-types';
+import type { OralActionId } from './oral-anatomy';
 import type { Rig3DPoseSignals, Rig3DSurfaceRegionHandle, Rig3DSurfaceRegionSpec } from './surface-regions';
 import type { Rig3DPortHandle, Rig3DPortSpec } from './body-ports';
 import type { Rig3DObjectProfile, Rig3DObjectShapeSpec } from './object-profiles';
@@ -235,6 +236,10 @@ export interface Rig3DAnimationHook {
     handHeld?: boolean;
   };
   contactSite?: string;
+  /** Optional underlying kinematic body loop driven while this add-on clip is active. */
+  bodyLoop?: BodyAnimationId;
+  /** Optional underlying oral action driven while this add-on clip is active. */
+  oralAction?: OralActionId;
   apply?: (frame: Rig3DModFrameContext) => void;
 }
 

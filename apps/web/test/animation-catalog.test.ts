@@ -13,8 +13,14 @@ const noFilters = { query: '', category: 'all', source: 'all', activeOnly: false
 describe('universal animation catalog', () => {
   it('lists every built-in body and oral layer under stable namespaced ids', () => {
     const catalog = animationCatalogOf([]);
-    expect(catalog).toHaveLength(29);
+    expect(catalog).toHaveLength(22);
     expect(BODY_ANIMATION_CATALOG.map((entry) => entry.bodyLoop)).toContain('pose-static');
+    for (const removedBody of ['standing-wide', 'kneeling-spread', 'lying-reclined', 'all-fours']) {
+      expect(BODY_ANIMATION_CATALOG.map((entry) => entry.bodyLoop)).not.toContain(removedBody);
+    }
+    for (const removedOral of ['lick', 'suck', 'insert-cylinder']) {
+      expect(ORAL_ANIMATION_CATALOG.map((entry) => entry.oralAction)).not.toContain(removedOral);
+    }
     expect(ORAL_ANIMATION_CATALOG.map((entry) => entry.oralAction)).toEqual([
       ...ORAL_ANIMATION_MODES.map((mode) => mode.id),
       ...ORAL_ANIMATION_ACTIONS.map((action) => action.id),
@@ -35,7 +41,7 @@ describe('universal animation catalog', () => {
     });
   });
 
-  it('uses optional provider, category, discovery, and camera metadata', () => {
+  it('uses optional provider, category, discovery, bodyLoop, oralAction, and camera metadata', () => {
     const entry = animationCatalogOf([
       {
         id: 'studio.test:contact',
@@ -45,9 +51,18 @@ describe('universal animation catalog', () => {
         source: 'Studio Tests',
         tags: ['calibration', 'runtime'],
         cameraPreset: 'upper',
+        bodyLoop: 'all-fours',
+        oralAction: 'insert-cylinder',
       },
     ]).at(-1);
-    expect(entry).toMatchObject({ sourceLabel: 'Studio Tests', category: 'contact', cameraPreset: 'upper' });
+    expect(entry).toMatchObject({
+      sourceLabel: 'Studio Tests',
+      category: 'contact',
+      cameraPreset: 'upper',
+      bodyLoop: 'all-fours',
+      oralAction: 'insert-cylinder',
+      modAnimationId: 'studio.test:contact',
+    });
     expect(filterAnimationCatalog([entry!], [], { ...noFilters, query: 'calibration' })).toEqual([entry]);
     expect(filterAnimationCatalog([entry!], [], { ...noFilters, query: 'missing' })).toEqual([]);
   });
@@ -57,9 +72,9 @@ describe('universal animation catalog', () => {
     expect(filterAnimationCatalog(catalog, [], { ...noFilters, source: 'addon', category: 'oral' }).map((entry) => entry.id)).toEqual([
       'mod:studio.test:oral',
     ]);
-    expect(filterAnimationCatalog(catalog, ['body:walk', 'oral:lick'], { ...noFilters, activeOnly: true }).map((entry) => entry.id)).toEqual([
+    expect(filterAnimationCatalog(catalog, ['body:walk', 'oral:kiss'], { ...noFilters, activeOnly: true }).map((entry) => entry.id)).toEqual([
       'body:walk',
-      'oral:lick',
+      'oral:kiss',
     ]);
     expect(filterAnimationCatalog(catalog, [], { ...noFilters, activeOnly: true })).toEqual([]);
   });

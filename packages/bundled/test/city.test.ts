@@ -171,7 +171,8 @@ describe('age guard in the city', () => {
   it('attraction never moves between the player and a minor, whatever social does', () => {
     const g = start(3);
     const teen = { ...g.char('elif'), id: 'kid', name: 'Kid', age: 16 };
-    g.emit('character.add', { character: teen });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = structuredClone(teen);
     g.relate('kid', 'player', { 'rel.attraction': 20, 'rel.affection': 5 });
     expect(g.axis('kid', 'player', 'rel.attraction')).toBe(0);
     expect(g.axis('kid', 'player', 'rel.affection')).toBe(5);

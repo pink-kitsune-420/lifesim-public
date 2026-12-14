@@ -133,7 +133,8 @@ describe('fuzzing with a hostile model', () => {
     setProvider(content, new FakeProvider(() => ({ tone: 'playful', intent: 'flirt', say: 'You are cute.' })));
     const g = start(1);
     moveTo(g, 'player', 'oldtown.cafe');
-    g.emit('character.add', { character: { ...g.char('elif'), id: 'kid', name: 'Kid', age: 16, location: 'oldtown.cafe' } });
+    // Adults-only sim: a minor can never be added through events, so inject one directly to prove this guard still fails closed.
+    g.world.characters.kid = { ...structuredClone(g.char('elif')), id: 'kid', name: 'Kid', age: 16, location: 'oldtown.cafe' };
     await g.performAsync('talk.start|kid|');
     const line = activeTalk(g)!.lines.at(-1)!;
     expect(line.source).toBe('template');
