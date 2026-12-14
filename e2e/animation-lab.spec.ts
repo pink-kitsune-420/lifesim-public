@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 async function openLabTab(page: Page, controls: Locator, name: string) {
-  if (name === 'Debug') {
+  if (name === 'Debug' || name === 'Ports') {
     const devBtn = page.getByRole('button', { name: 'Dev tools', exact: true });
     if ((await devBtn.getAttribute('aria-pressed')) !== 'true') await devBtn.click();
-    await controls.getByRole('tab', { name: 'Debug', exact: true }).click();
+    await controls.getByRole('tab', { name, exact: true }).click();
     return;
   }
   const parentBySubtab: Record<string, string> = {
@@ -110,15 +110,15 @@ test('Animation Lab discovers orifices and runs synchronized parametric controls
   test.slow();
   await page.goto('/#animation-lab');
   const controls = page.getByRole('region', { name: 'Animation controls' });
-  await controls.getByRole('tab', { name: 'Orifices', exact: true }).click();
+  await openLabTab(page, controls, 'Ports');
   const studio = page.getByTestId('multi-orifice-studio');
   await expect(studio).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Select Mouth orifice' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Mouth orifice controls' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Select Mouth port' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Mouth port controls' })).toBeVisible();
 
-  await controls.getByLabel('Mouth Opening / Dilation').fill('55');
-  await controls.getByLabel('Mouth Muscle Clench').fill('15');
-  await controls.getByLabel('Mouth Wetness').fill('70');
+  await controls.getByLabel('Mouth Aperture').fill('55');
+  await controls.getByLabel('Mouth Tone / Tension').fill('15');
+  await controls.getByLabel('Mouth Surface Gloss').fill('70');
   await controls.getByLabel('Mouth Parametric Prop').selectOption('dilator');
   await controls.getByLabel('Mouth Diameter').fill('24');
   await controls.getByLabel('Mouth Length').fill('140');
@@ -126,15 +126,15 @@ test('Animation Lab discovers orifices and runs synchronized parametric controls
   await controls.getByLabel('Mouth Pitch').fill('8');
   await controls.getByLabel('Mouth Yaw').fill('-5');
   await controls.getByLabel('Mouth Hand Hold').selectOption('left');
-  await controls.getByRole('button', { name: 'Slow Stroke', exact: true }).click();
+  await controls.getByRole('button', { name: 'Cycle Slow', exact: true }).click();
   await controls.getByLabel('Mouth Aspect Ratio').fill('0.85');
   await controls.getByLabel('Mouth Phase Offset').fill('45');
   await controls.getByLabel('Phase Offset Choreography').check();
-  await controls.getByRole('button', { name: 'Sync All Active Orifices' }).click();
+  await controls.getByRole('button', { name: 'Sync All Active Ports' }).click();
   await expect(controls.getByLabel('Mouth live telemetry')).toContainText('mm');
-  await expect(controls.getByLabel('Mouth Opening / Dilation')).toHaveValue('55');
-  await controls.getByRole('button', { name: 'Reset All Orifices' }).click();
-  await expect(controls.getByLabel('Mouth Opening / Dilation')).toHaveValue('0');
+  await expect(controls.getByLabel('Mouth Aperture')).toHaveValue('55');
+  await controls.getByRole('button', { name: 'Reset All Ports' }).click();
+  await expect(controls.getByLabel('Mouth Aperture')).toHaveValue('0');
   await openLabTab(page, controls, 'Oral');
   await controls.getByRole('button', { name: 'Kiss', exact: true }).click();
   await expect(controls.getByRole('button', { name: 'Kiss', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -237,7 +237,7 @@ test('Animation Lab keeps workspaces within reach on a phone-sized viewport', as
   expect(tabsBox!.y).toBeLessThan(844);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
-  await openLabTab(page, controls, 'Orifices');
+  await openLabTab(page, controls, 'Ports');
   await expect(page.getByTestId('multi-orifice-studio')).toBeVisible();
   await openLabTab(page, controls, 'Debug');
   await expect(controls.getByRole('button', { name: 'Capture current state' })).toBeVisible();

@@ -10,6 +10,7 @@
     selectedId,
     simultaneous,
     phaseOffsets,
+    extendedControls = false,
     onSelect,
     onChange,
     onSyncAll,
@@ -25,6 +26,7 @@
     selectedId: string;
     simultaneous: boolean;
     phaseOffsets: boolean;
+    extendedControls?: boolean;
     onSelect: (id: string) => void;
     onChange: (id: string, next: Partial<Rig3DOrificeInput>) => void;
     onSyncAll: () => void;
@@ -35,26 +37,28 @@
     onFocus: (definition: Rig3DOrificeDefinition) => void;
   } = $props();
 
-  const actions: { id: Rig3DOrificeAction; label: string }[] = [
+  const allActions: { id: Rig3DOrificeAction; label: string; extendedOnly?: boolean }[] = [
     { id: 'rest', label: 'Rest' },
     { id: 'breathe', label: 'Breathe' },
-    { id: 'dilate-hold', label: 'Dilate Hold' },
-    { id: 'clench-pulse', label: 'Clench Pulse' },
-    { id: 'stroke-slow', label: 'Slow Stroke' },
-    { id: 'stroke-fast', label: 'Fast Stroke' },
-    { id: 'deep-insert', label: 'Deep Insert' },
+    { id: 'dilate-hold', label: 'Open Hold' },
+    { id: 'clench-pulse', label: 'Tone Pulse' },
+    { id: 'stroke-slow', label: 'Cycle Slow' },
+    { id: 'stroke-fast', label: 'Cycle Fast' },
+    { id: 'deep-insert', label: 'Extended Depth', extendedOnly: true },
     { id: 'wave-ripple', label: 'Wave Ripple' },
   ];
-  const propKinds: { id: Rig3DOrificePropKind; label: string }[] = [
+  const actions = $derived(allActions.filter((a) => !a.extendedOnly || extendedControls));
+  const allPropKinds: { id: Rig3DOrificePropKind; label: string; extendedOnly?: boolean }[] = [
     { id: 'none', label: 'None' },
     { id: 'cylinder', label: 'Cylinder' },
-    { id: 'dilator', label: 'Tapered Dilator' },
+    { id: 'dilator', label: 'Tapered Rod' },
     { id: 'oval', label: 'Oval' },
-    { id: 'anatomical-probe', label: 'Anatomical Probe' },
+    { id: 'anatomical-probe', label: 'Contoured Form', extendedOnly: true },
   ];
+  const propKinds = $derived(allPropKinds.filter((p) => !p.extendedOnly || extendedControls));
   const propColors: { hex: string; label: string }[] = [
     { hex: '#b8c4d4', label: 'Slate Glass' },
-    { hex: '#e2a3b7', label: 'Rose Silicone' },
+    { hex: '#e2a3b7', label: 'Soft Rose' },
     { hex: '#8b9eb8', label: 'Steel Mist' },
     { hex: '#2e3440', label: 'Obsidian' },
   ];
@@ -76,7 +80,7 @@
   <div class="studio-heading">
     <div>
       <h3>Controller overview</h3>
-      <p>Every orifice registered by the active rig appears here automatically.</p>
+      <p>Every body port registered by the active rig appears here automatically.</p>
     </div>
     <label class="mode-toggle">
       <input type="checkbox" checked={simultaneous} onchange={(e) => onModeChange((e.currentTarget as HTMLInputElement).checked)} />
@@ -85,9 +89,9 @@
   </div>
 
   {#if definitions.length === 0}
-    <p class="empty">Preparing the rig's orifice controllers…</p>
+    <p class="empty">Preparing the rig's port controllers…</p>
   {:else}
-    <div class="orifice-badges" role="group" aria-label="Available orifices">
+    <div class="orifice-badges" role="group" aria-label="Available ports">
       {#each definitions as definition (definition.id)}
         {@const metric = metrics[definition.id]}
         {@const state = stateFor(definition.id)}
@@ -97,7 +101,7 @@
           class:active={selectedId === definition.id}
           class:muted={!isEnabled}
           aria-pressed={selectedId === definition.id}
-          aria-label={`Select ${definition.label} orifice`}
+          aria-label={`Select ${definition.label} port`}
           onclick={() => onSelect(definition.id)}
         >
           <strong>{definition.label}</strong>
@@ -108,8 +112,8 @@
 
     <div class="sync-bar">
       <div class="sync-actions">
-        <button type="button" onclick={onSyncAll}>Sync All Active Orifices</button>
-        <button type="button" onclick={onResetAll}>Reset All Orifices</button>
+        <button type="button" onclick={onSyncAll}>Sync All Active Ports</button>
+        <button type="button" onclick={onResetAll}>Reset All Ports</button>
       </div>
       <label class="mode-toggle">
         <input type="checkbox" checked={phaseOffsets} onchange={(e) => onPhaseOffsetsChange((e.currentTarget as HTMLInputElement).checked)} />
@@ -117,10 +121,10 @@
       </label>
     </div>
 
-    <div class="preset-bar" role="group" aria-label="Multi-orifice choreography presets">
+    <div class="preset-bar" role="group" aria-label="Multi-port motion presets">
       <button type="button" onclick={() => onApplyPreset('rest-all')}>Rest All</button>
       <button type="button" onclick={() => onApplyPreset('breathe-all')}>Breathe All</button>
-      <button type="button" onclick={() => onApplyPreset('sync-stroke')}>Synced Stroke</button>
+      <button type="button" onclick={() => onApplyPreset('sync-stroke')}>Synced Cycle</button>
       <button type="button" onclick={() => onApplyPreset('phase-wave')}>Phase-Offset Wave</button>
     </div>
 
@@ -130,7 +134,7 @@
         {@const metric = metrics[definition.id]}
         {@const isEnabled = state.enabled !== false}
         {#if simultaneous || selectedId === definition.id}
-          <section class="orifice-card" class:disabled-card={!isEnabled} aria-label={`${definition.label} orifice controls`}>
+          <section class="orifice-card" class:disabled-card={!isEnabled} aria-label={`${definition.label} port controls`}>
             <header>
               <div class="header-left">
                 <button type="button" class="card-title" onclick={() => onSelect(definition.id)}>{definition.label}</button>
@@ -153,7 +157,7 @@
             </div>
 
             <div class="slider-grid">
-              {#each [{ key: 'openPct', label: 'Opening / Dilation', value: state.openPct ?? 0 }, { key: 'clenchPct', label: 'Muscle Clench', value: state.clenchPct ?? 0 }, { key: 'wetness', label: 'Wetness', value: state.wetness ?? 0 }] as slider (slider.key)}
+              {#each [{ key: 'openPct', label: 'Aperture', value: state.openPct ?? 0 }, { key: 'clenchPct', label: 'Tone / Tension', value: state.clenchPct ?? 0 }, { key: 'wetness', label: 'Surface Gloss', value: state.wetness ?? 0 }] as slider (slider.key)}
                 <label>
                   <span>{slider.label} <output>{Math.round(slider.value)}%</output></span>
                   <input
@@ -256,7 +260,7 @@
             </div>
 
             <details class="prop-advanced" open={!!state.prop?.kind && state.prop.kind !== 'none'}>
-              <summary>Prop shape, orientation &amp; stroke</summary>
+              <summary>Prop shape, orientation &amp; motion</summary>
               <div class="slider-grid compact-grid">
                 {#each [{ key: 'diameterMm', label: 'Diameter', unit: 'mm', min: 6, max: 58, step: 1, value: state.prop?.diameterMm ?? 18 }, { key: 'aspectRatio', label: 'Aspect Ratio', unit: '', min: 0.55, max: 1.35, step: 0.05, value: state.prop?.aspectRatio ?? 1 }, { key: 'lengthMm', label: 'Length', unit: 'mm', min: 40, max: 240, step: 5, value: state.prop?.lengthMm ?? 120 }, { key: 'insertionDepthMm', label: 'Insertion Depth', unit: 'mm', min: 0, max: 150, step: 1, value: state.prop?.insertionDepthMm ?? 0 }, { key: 'pitchDeg', label: 'Pitch', unit: '°', min: -90, max: 90, step: 1, value: state.prop?.pitchDeg ?? 0 }, { key: 'yawDeg', label: 'Yaw', unit: '°', min: -90, max: 90, step: 1, value: state.prop?.yawDeg ?? 0 }] as control (control.key)}
                   <label>
@@ -284,12 +288,12 @@
                 <label class="mode-toggle animate-toggle">
                   <input
                     type="checkbox"
-                    aria-label={`${definition.label} Animate Stroke`}
+                    aria-label={`${definition.label} Animate Cycle`}
                     checked={state.prop?.animateMotion ?? false}
                     onchange={(e) =>
                       onChange(definition.id, { enabled: true, prop: { animateMotion: (e.currentTarget as HTMLInputElement).checked } })}
                   />
-                  <span>Animate Stroke</span>
+                  <span>Animate Cycle</span>
                 </label>
                 <label class="mode-toggle animate-toggle">
                   <input
@@ -303,11 +307,11 @@
                 <label class="mode-toggle animate-toggle">
                   <input
                     type="checkbox"
-                    aria-label={`${definition.label} Flared Base`}
+                    aria-label={`${definition.label} Flared Stop`}
                     checked={state.prop?.flareBase ?? true}
                     onchange={(e) => onChange(definition.id, { enabled: true, prop: { flareBase: (e.currentTarget as HTMLInputElement).checked } })}
                   />
-                  <span>Flared Base</span>
+                  <span>Flared Stop</span>
                 </label>
               </div>
             </details>

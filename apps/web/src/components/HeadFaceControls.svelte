@@ -253,7 +253,7 @@
   }
   .features {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(14.5rem, 100%), 1fr));
     gap: 0.65rem 0.9rem;
   }
   label {

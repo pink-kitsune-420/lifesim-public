@@ -307,7 +307,7 @@ export const BUILTIN_OBJECT_PROFILES: readonly Rig3DObjectProfile[] = [
     { tipStyle: 'taper', colorHex: '#b6cbbf' },
   ),
   profile('oval', 'Oval', 140, () => ({ a: 12, b: 8 }), { colorHex: '#c9bfd8' }),
-  profile('bead-chain', 'Bead chain', 150, beadChainBody, { colorHex: '#d6c2a8' }),
+  profile('bead-chain', 'Segmented rod', 150, beadChainBody, { colorHex: '#d6c2a8' }),
   profile(
     'ribbed',
     'Ribbed',
@@ -318,7 +318,7 @@ export const BUILTIN_OBJECT_PROFILES: readonly Rig3DObjectProfile[] = [
     },
     { colorHex: '#a9c6d8' },
   ),
-  profile('speculum-dilator', 'Speculum-style dilator (inspection)', 110, () => ({ a: 13, b: 9 }), {
+  profile('speculum-dilator', 'Inspection retractor', 110, () => ({ a: 13, b: 9 }), {
     tipStyle: 'blunt',
     flaredBase: true,
     category: 'medical',
@@ -327,7 +327,7 @@ export const BUILTIN_OBJECT_PROFILES: readonly Rig3DObjectProfile[] = [
   // Neutral shape families built from the JSON shape spec, so every feature has a built-in example.
   objectProfileFromShape({
     id: 'bulb-stop',
-    label: 'Bulb with neck and stop',
+    label: 'Flanged stop',
     lengthMm: 95,
     stations: [
       { sMm: 0, radiusMm: 6 },
@@ -342,7 +342,7 @@ export const BUILTIN_OBJECT_PROFILES: readonly Rig3DObjectProfile[] = [
   })!,
   objectProfileFromShape({
     id: 'curved',
-    label: 'Curved shaft',
+    label: 'Curved rod',
     lengthMm: 160,
     stations: [
       { sMm: 0, radiusMm: 13 },

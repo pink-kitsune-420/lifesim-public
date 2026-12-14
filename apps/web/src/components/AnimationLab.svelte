@@ -117,7 +117,7 @@
         ['makeup', 'Makeup'],
       ],
     },
-    { id: 'orifices', label: 'Orifices', tabs: [['orifices', 'Orifices']] },
+    { id: 'orifices', label: 'Ports', tabs: [['orifices', 'Ports']] },
     {
       id: 'scene',
       label: 'Pair & Scene',
@@ -129,7 +129,6 @@
     { id: 'debug', label: 'Debug', tabs: [['debug', 'Debug']] },
   ];
   let showDevTools = $state(false);
-  const visibleGroups = $derived(showDevTools ? workspaceGroups : workspaceGroups.filter((g) => g.id !== 'debug'));
   const activeGroup = $derived(workspaceGroups.find((g) => g.tabs.some(([id]) => id === activeTab)) ?? workspaceGroups[0]!);
   const workspaces: [LabTab, string, string?][] = workspaceGroups.flatMap((g) => g.tabs);
   let stage = $state<StudioStage3D>();
@@ -626,6 +625,8 @@
     void modHookVersion;
     return isAdultHooksAllowed(age) ? activeEditionAddon(age) : null;
   });
+  const showPortsTab = $derived(showDevTools || !!adultAddon || orificeDefinitions.length > 1);
+  const visibleGroups = $derived(workspaceGroups.filter((g) => (g.id !== 'debug' || showDevTools) && (g.id !== 'orifices' || showPortsTab)));
   $effect(() => {
     if (!adultAddon || dressState !== 'uncensored' || !Number.isFinite(age) || age < 18) savedFigure = null;
   });
@@ -1328,7 +1329,7 @@
     { id: 'port-oblique', label: 'Track angle' },
     { id: 'port-macro', label: 'Macro' },
   ];
-  const cameraButtons: { id: Rig3DCameraPreset; label: string }[] = [
+  const allCameraButtons: { id: Rig3DCameraPreset; label: string; extendedOnly?: boolean }[] = [
     { id: 'full', label: 'Full' },
     { id: 'upper', label: 'Upper' },
     { id: 'lower', label: 'Lower' },
@@ -1337,9 +1338,10 @@
     { id: 'face', label: 'Face' },
     { id: 'mouth', label: 'Mouth' },
     { id: 'profile', label: 'Profile' },
-    { id: 'perineal', label: 'Perineal' },
+    { id: 'perineal', label: 'Perineal', extendedOnly: true },
     { id: 'rear', label: 'Rear' },
   ];
+  const cameraButtons = $derived(allCameraButtons.filter((cm) => !cm.extendedOnly || !!adultAddon || showDevTools));
 
   const handPoses: { id: HandPoseId; label: string }[] = [
     { id: 'relaxed', label: 'Relaxed' },
@@ -1617,7 +1619,9 @@
         title="Show mesh diagnostics and debug telemetry"
         onclick={() => {
           showDevTools = !showDevTools;
-          if (!showDevTools && activeTab === 'debug') selectTab('character');
+          if (!showDevTools && (activeTab === 'debug' || (activeTab === 'orifices' && !adultAddon && orificeDefinitions.length <= 1))) {
+            selectTab('character');
+          }
         }}
       >
         Dev tools
@@ -2562,10 +2566,11 @@
             {addonOralEntries}
             activeIds={activeAnimationIds}
             onSelectAddon={selectAnimation}
+            showExtendedOral={!!adultAddon}
           />
         {:else if activeTab === 'orifices'}
           <div class="workspace-intro">
-            <h3>Orifice controllers</h3>
+            <h3>Body port controllers</h3>
             <p>Choose a target and camera to follow the surface during playback.</p>
             <div class="btn-strip" role="group" aria-label="Tracking preview">
               <select aria-label="Preview target" bind:value={selectedOrificeId} disabled={!orificeDefinitions.length}>
@@ -2867,6 +2872,7 @@
             selectedId={selectedOrificeId}
             simultaneous={simultaneousOrifices}
             phaseOffsets={phaseOffsetChoreography}
+            extendedControls={!!adultAddon}
             onSelect={(id) => (selectedOrificeId = id)}
             onChange={updateOrifice}
             onSyncAll={syncAllOrifices}
@@ -3288,7 +3294,7 @@
               <div class="snapshot-heading">
                 <div>
                   <h3>State snapshot</h3>
-                  <p>Character, animation, camera, orifices, playback, and sequence · version 1</p>
+                  <p>Character, animation, camera, body ports, playback, and sequence · version 1</p>
                 </div>
                 <button type="button" class="pill-btn" onclick={() => captureDebugSnapshot()}>Capture current state</button>
               </div>

@@ -9,12 +9,14 @@
     addonOralEntries = [],
     activeIds = [],
     onSelectAddon,
+    showExtendedOral = false,
   }: {
     oralState?: OralAnimationInput;
     onOralStateChange: (next: OralAnimationInput) => void;
     addonOralEntries?: readonly AnimationCatalogEntry[];
     activeIds?: readonly string[];
     onSelectAddon?: (entry: AnimationCatalogEntry) => void;
+    showExtendedOral?: boolean;
   } = $props();
 
   const lickStyles: { id: LickStyleId; label: string }[] = [
@@ -207,10 +209,10 @@
           />
         </label>
         <label>
-          <span>Wet gloss <output>{(oralState.wetness ?? -1) < 0 ? 'Auto' : Math.round(oralState.wetness! * 100) + '%'}</output></span>
+          <span>Lip gloss <output>{(oralState.wetness ?? -1) < 0 ? 'Auto' : Math.round(oralState.wetness! * 100) + '%'}</output></span>
           <input
             type="range"
-            aria-label="Wet gloss"
+            aria-label="Lip gloss"
             min="-5"
             max="100"
             value={(oralState.wetness ?? -1) < 0 ? -5 : Math.round(oralState.wetness! * 100)}
@@ -230,15 +232,17 @@
           />
           <span>Natural rhythm &amp; build-up</span>
         </label>
-        <label class="inline-check">
-          <input
-            type="checkbox"
-            aria-label="Saliva bridge"
-            checked={!!oralState.salivaBridge}
-            onchange={(e) => onOralStateChange({ ...oralState, salivaBridge: e.currentTarget.checked })}
-          />
-          <span>Wet contact bridge</span>
-        </label>
+        {#if showExtendedOral || addonOralEntries.length > 0}
+          <label class="inline-check">
+            <input
+              type="checkbox"
+              aria-label="Wet contact bridge"
+              checked={!!oralState.salivaBridge}
+              onchange={(e) => onOralStateChange({ ...oralState, salivaBridge: e.currentTarget.checked })}
+            />
+            <span>Wet contact bridge</span>
+          </label>
+        {/if}
       </div>
 
       <label>
@@ -356,23 +360,25 @@
         </label>
       {/if}
 
-      <label>
-        <span>
-          Throat expansion
-          <output>{(oralState.throatExpansion ?? -1) >= 0 ? Math.round(oralState.throatExpansion! * 100) + '%' : 'Auto'}</output>
-        </span>
-        <input
-          type="range"
-          aria-label="Throat expansion"
-          min="-5"
-          max="100"
-          value={(oralState.throatExpansion ?? -1) >= 0 ? Math.round(oralState.throatExpansion! * 100) : -5}
-          oninput={(e) => {
-            const value = e.currentTarget.valueAsNumber;
-            onOralStateChange({ ...oralState, throatExpansion: value < 0 ? -1 : value / 100 });
-          }}
-        />
-      </label>
+      {#if showExtendedOral || addonOralEntries.length > 0}
+        <label>
+          <span>
+            Throat expansion
+            <output>{(oralState.throatExpansion ?? -1) >= 0 ? Math.round(oralState.throatExpansion! * 100) + '%' : 'Auto'}</output>
+          </span>
+          <input
+            type="range"
+            aria-label="Throat expansion"
+            min="-5"
+            max="100"
+            value={(oralState.throatExpansion ?? -1) >= 0 ? Math.round(oralState.throatExpansion! * 100) : -5}
+            oninput={(e) => {
+              const value = e.currentTarget.valueAsNumber;
+              onOralStateChange({ ...oralState, throatExpansion: value < 0 ? -1 : value / 100 });
+            }}
+          />
+        </label>
+      {/if}
 
       <div class="two-col">
         <label>

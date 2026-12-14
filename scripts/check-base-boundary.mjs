@@ -2,7 +2,7 @@
 // Enforce clean Base Edition repository boundaries before commit, CI, and release:
 // 1. Version parity across Base manifests.
 // 2. Zero workstation path or private LAN/Tailscale IP leaks in tracked text files.
-// 3. Zero stray "SFW" UI toggle strings in Base app/package sources.
+// 3. Zero stray "SFW" UI toggle strings or explicit/adult-coded UI labels in Base app/package sources.
 // 4. Hard ADULT_AGE = 18 floor intact in packages/engine/src/safety.ts.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -26,6 +26,14 @@ const LEAK_RULES = [
   {
     name: 'private Tailscale/LAN IP',
     regex: /\b(?:100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/g,
+  },
+];
+
+const BASE_UI_EXPLICIT_RULES = [
+  {
+    name: 'explicit Base UI copy',
+    regex:
+      /\b(?:Orifice controllers|Available orifices|Sync All Active Orifices|Reset All Orifices|Opening \/ Dilation|Muscle Clench|Tapered Dilator|Anatomical Probe|Rose Silicone|Deep Insert|Slow Stroke|Fast Stroke|Synced Stroke|Clench Pulse|Speculum-style dilator|Bead chain|Curved shaft)\b/,
   },
 ];
 
@@ -66,6 +74,14 @@ for (const relPath of tracked) {
 
     if ((relPath.startsWith('apps/web/src/') || relPath.startsWith('packages/')) && /\bSFW\b/.test(line)) {
       errors.push(`${relPath}:${i + 1}: disallowed "SFW" copy in Base source -> ${line.trim().slice(0, 120)}`);
+    }
+
+    if (relPath.startsWith('apps/web/src/components/') || relPath === 'apps/web/src/lib/rig3d/object-profiles.ts') {
+      for (const rule of BASE_UI_EXPLICIT_RULES) {
+        if (rule.regex.test(line)) {
+          errors.push(`${relPath}:${i + 1}: disallowed ${rule.name} in Base UI -> ${line.trim().slice(0, 120)}`);
+        }
+      }
     }
   }
 }

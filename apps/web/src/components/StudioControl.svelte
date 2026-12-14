@@ -223,6 +223,7 @@
     display: flex;
     gap: 0.32rem;
     align-items: center;
+    min-width: 0;
   }
   .caption > span {
     flex: 1;
@@ -310,13 +311,16 @@
   }
   @media (pointer: coarse), (max-width: 640px) {
     .adjust {
-      gap: 0.28rem;
+      gap: 0.24rem;
     }
     .step-btn {
       display: inline-flex;
+      width: 2.1rem;
+      min-width: 2.1rem;
       min-height: 2.55rem;
     }
     .adjust input[type='range'] {
+      min-width: 40px;
       min-height: 2.65rem;
     }
     .adjust input[type='range']::-webkit-slider-thumb {
@@ -328,7 +332,7 @@
       height: 26px;
     }
     .property input[type='number'] {
-      width: 3.55rem;
+      width: 3.25rem;
       text-align: center;
     }
     button,
