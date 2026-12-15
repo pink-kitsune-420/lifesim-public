@@ -47,10 +47,12 @@
     positionCameraForRig,
     projectJointsToScreen2D,
     beginFlatAnimeScenePass,
+    FLAT_2D_STYLE_OPTIONS,
     resolveStyleProfile,
     resolveStudioLighting,
     viewHeightAt,
     type AnatomyTelemetry,
+    type Flat2DRenderStyle,
     type FullAnimationInput,
     type FurnitureId,
     type HumanoidJointKey,
@@ -77,6 +79,7 @@
   } from '../lib/rig3d';
   import {
     applyChibiProportionsTemporary,
+    applyPixelArtPass,
     exportFlatAnimeSpriteSheetZip,
     orthoMetresPerPixel,
     renderFlatAnimeOverlay2D,
@@ -155,6 +158,7 @@
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
   let rendererKind = $state<'3d' | '2d'>('3d');
+  let flat2DStyle = $state<Flat2DRenderStyle>('cel');
   let flat2DFraming = $state<Flat2DFramingMode>('auto');
   let flat2DCadence = $state<Flat2DCadence>('smooth');
   let flat2DTiltUnlocked = $state(false);
@@ -300,10 +304,18 @@
       showVitalsFx: flat2DShowVitals,
       showSkeleton: flat2DShowSkeleton,
       showGroundShadow: true,
+      renderStyle: flat2DStyle,
       playerLabel,
       style: art,
       animationState,
     });
+    if (flat2DStyle === 'pixel-art' && canvasEl) {
+      applyPixelArtPass(canvasEl, overlay2DCanvasEl, {
+        targetHeight: flat2DFraming === 'vn-portrait' ? 96 : 128,
+        overlayCanvas: overlay2DCanvasEl,
+        transparent: false,
+      });
+    }
   }
 
   function triggerDownload(blob: Blob, filename: string) {
@@ -816,6 +828,7 @@
             focusPoint?.z,
             art.id,
             rendererKind,
+            flat2DStyle,
             flat2DTiltUnlocked,
             flat2DShowSkeleton,
             nextPairInspSig,
@@ -864,13 +877,25 @@
           { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup, shadowMesh: shadow?.mesh ?? null },
           styleToUse,
           resolveStyleProfile(styleToUse),
+          { renderStyle: flat2DStyle },
         );
         try {
           renderer.render(scene, orthoCamera);
         } finally {
           restoreFlat();
         }
-        clearOverlay2D();
+        if (flat2DStyle === 'pixel-art' && overlay2DCanvasEl && canvasEl) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const targetW = Math.max(1, Math.round(cw * dpr));
+          const targetH = Math.max(1, Math.round(ch * dpr));
+          if (overlay2DCanvasEl.width !== targetW || overlay2DCanvasEl.height !== targetH) {
+            overlay2DCanvasEl.width = targetW;
+            overlay2DCanvasEl.height = targetH;
+          }
+          applyPixelArtPass(canvasEl, overlay2DCanvasEl, { targetHeight: 128, transparent: false });
+        } else {
+          clearOverlay2D();
+        }
       } else {
         renderer.render(scene, camera);
         clearOverlay2D();
@@ -1042,6 +1067,7 @@
         { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup, shadowMesh: shadow?.mesh ?? null },
         art.render,
         flatProfile,
+        { renderStyle: flat2DStyle },
       );
       const restoreChibi = flat2DFraming === 'chibi' ? applyChibiProportionsTemporary(rig) : null;
       let joints2D: Partial<Record<HumanoidJointKey, ScreenJoint2D>> = {};
@@ -1833,6 +1859,7 @@
         palette,
         style: art,
         framingMode: flat2DFraming,
+        renderStyle: flat2DStyle,
         showVitalsFx: flat2DShowVitals,
         name: playerLabel,
         hemiLight,
@@ -1996,7 +2023,7 @@
       {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
       <div class="rig3d-hud-top">
         <span class="hud-badge">
-          {isFlat2D ? '2D Anime · ' : ''}{importedName
+          {isFlat2D ? `2D ${FLAT_2D_STYLE_OPTIONS.find((s) => s.id === flat2DStyle)?.shortLabel ?? 'Cel'} · ` : ''}{importedName
             ? `VRM: ${importedName}`
             : paired?.session.figures
               ? resolveArtStyle('soft-anime-cel').label
@@ -2176,6 +2203,11 @@
 
         {#if isFlat2D}
           <div class="rig3d-bar flat2d-bar" role="group" aria-label="2D Flat-Anime framing and overlays">
+            <select class="mini-pill flat2d-style-select" aria-label="2D render style" bind:value={flat2DStyle}>
+              {#each FLAT_2D_STYLE_OPTIONS as opt (opt.id)}
+                <option value={opt.id}>{opt.label}</option>
+              {/each}
+            </select>
             <button type="button" class="mini-pill" class:on={flat2DFraming === 'auto'} onclick={() => (flat2DFraming = 'auto')}>Full</button>
             <button type="button" class="mini-pill" class:on={flat2DFraming === 'vn-portrait'} onclick={() => (flat2DFraming = 'vn-portrait')}>
               VN Bust
@@ -2632,6 +2664,10 @@
     border-color: var(--sodium, #f5b942);
     background: var(--sodium-dim, rgba(245, 185, 66, 0.15));
     color: var(--paper, #f3efe6);
+  }
+  .flat2d-style-select {
+    color: var(--paper, #f3efe6);
+    flex: 1.25 1 auto;
   }
   .mini-pill.accent {
     border-color: rgba(245, 185, 66, 0.45);

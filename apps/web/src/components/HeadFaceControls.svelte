@@ -47,6 +47,7 @@
     { key: 'eyeSizePct', label: 'Eye size' },
   ] as const;
   const features = [
+    { key: 'faceArchetype', label: 'Face / Anime Style' },
     { key: 'eyeShape', label: 'Eye shape' },
     { key: 'browShape', label: 'Brow shape' },
     { key: 'noseStyle', label: 'Nose profile' },

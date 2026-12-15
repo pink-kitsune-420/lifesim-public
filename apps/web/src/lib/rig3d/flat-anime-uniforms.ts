@@ -2,10 +2,26 @@ import * as THREE from 'three';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { RigStyleProfile, StyleThemeId } from './style-profile';
 
+export type Flat2DRenderStyle = 'cel' | 'drawn-anime' | 'comic-halftone' | 'watercolor' | 'pixel-art';
+
+export interface Flat2DStyleOption {
+  id: Flat2DRenderStyle;
+  label: string;
+  shortLabel: string;
+}
+
+export const FLAT_2D_STYLE_OPTIONS: readonly Flat2DStyleOption[] = [
+  { id: 'cel', label: '2.5D Cel', shortLabel: 'Cel' },
+  { id: 'drawn-anime', label: 'Flat Drawn Anime', shortLabel: 'Drawn' },
+  { id: 'comic-halftone', label: 'Comic / Halftone', shortLabel: 'Comic' },
+  { id: 'watercolor', label: 'Watercolor Wash', shortLabel: 'Watercolor' },
+  { id: 'pixel-art', label: 'Retro Pixel Art', shortLabel: 'Pixel' },
+];
+
 /**
  * Shared live uniform bundle toggled around orthographic 2.5D Flat-Anime draw calls.
  * Because `value` references stay stable across compiled shaders, toggling between
- * 3D and 2D Flat-Anime requires zero material rebuilds or shader recompiles.
+ * 3D and 2D modes requires zero material rebuilds or shader recompiles.
  */
 export const FLAT_ANIME_UNIFORMS = {
   uFlat2D: { value: 0.0 },
@@ -14,14 +30,23 @@ export const FLAT_ANIME_UNIFORMS = {
   uFlatInkColor: { value: new THREE.Color('#231928') },
   uFlatWarmth: { value: 0.14 },
   uFlatGrazingInk: { value: 0.2 },
+  uFlatMode: { value: 0.0 },
+  uFlatTheme: { value: 0.0 },
+  uFlatFaceFlatten: { value: 0.58 },
+  uFlatShadowTint: { value: new THREE.Color('#c29cae') },
 };
 
 export interface FlatAnimeStyleParams {
+  renderStyle: Flat2DRenderStyle;
+  modeId: number;
+  themeId: number;
   celMix: number;
   inkGain: number;
   inkColor: string;
   warmth: number;
   grazingInk: number;
+  faceFlatten: number;
+  shadowTint: string;
   backdrop: string;
 }
 
@@ -29,56 +54,139 @@ function clamp(n: number, lo: number, hi: number): number {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo;
 }
 
-const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkColor'>> = {
+const THEME_INDEX: Record<StyleThemeId, number> = {
+  'semi-realistic-anime': 0,
+  'soft-anime-cel': 1,
+  'semi-realistic-illustrated': 2,
+  'painterly-cozy': 3,
+  'editorial-realism': 4,
+};
+
+const MODE_INDEX: Record<Flat2DRenderStyle, number> = {
+  cel: 0,
+  'drawn-anime': 1,
+  'comic-halftone': 2,
+  watercolor: 3,
+  'pixel-art': 4,
+};
+
+const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkColor' | 'renderStyle' | 'modeId' | 'themeId'>> = {
   'soft-anime-cel': {
-    celMix: 0.94,
-    inkGain: 1.18,
+    celMix: 0.96,
+    inkGain: 1.24,
     warmth: 0.12,
     grazingInk: 0.24,
+    faceFlatten: 0.78,
+    shadowTint: '#bda0c8',
     backdrop: '#30274a',
   },
   'semi-realistic-anime': {
     celMix: 0.82,
     inkGain: 1.04,
     warmth: 0.14,
-    grazingInk: 0.22,
+    grazingInk: 0.2,
+    faceFlatten: 0.58,
+    shadowTint: '#c29cae',
     backdrop: '#2b334f',
   },
   'semi-realistic-illustrated': {
-    celMix: 0.74,
-    inkGain: 1.12,
-    warmth: 0.14,
-    grazingInk: 0.24,
+    celMix: 0.8,
+    inkGain: 1.22,
+    warmth: 0.1,
+    grazingInk: 0.28,
+    faceFlatten: 0.36,
+    shadowTint: '#8e92c6',
     backdrop: '#2a2c44',
   },
   'painterly-cozy': {
-    celMix: 0.68,
-    inkGain: 0.94,
-    warmth: 0.22,
-    grazingInk: 0.18,
+    celMix: 0.42,
+    inkGain: 0.54,
+    warmth: 0.26,
+    grazingInk: 0.12,
+    faceFlatten: 0.44,
+    shadowTint: '#c49482',
     backdrop: '#3b2b22',
   },
   'editorial-realism': {
-    celMix: 0.76,
-    inkGain: 0.98,
-    warmth: 0.12,
-    grazingInk: 0.2,
+    celMix: 0.22,
+    inkGain: 0.28,
+    warmth: 0.08,
+    grazingInk: 0.08,
+    faceFlatten: 0.1,
+    shadowTint: '#a8a8b4',
     backdrop: '#272f42',
   },
 };
 
-/** Resolve guaranteed clean 2D anime parameters while adapting to the active or custom Art Style. */
-export function resolveFlatAnimeStyleParams(render: ArtStyleRender, profile: RigStyleProfile): FlatAnimeStyleParams {
+/** Resolve guaranteed clean 2D style parameters adapting to both the 2D render mode and active Art Style. */
+export function resolveFlatAnimeStyleParams(
+  render: ArtStyleRender,
+  profile: RigStyleProfile,
+  renderStyle: Flat2DRenderStyle = 'cel',
+): FlatAnimeStyleParams {
   const base = THEME_FLAT_DEFAULTS[profile.theme] ?? THEME_FLAT_DEFAULTS['semi-realistic-anime'];
-  const celDelta = (render.cel ? 0.08 : 0) + (render.shading - 0.35) * 0.18;
-  const outlineNorm = clamp(0.76 + (render.line ?? 0.8) * 0.35, 0.72, 1.35);
+  const celDelta = (render.cel ? 0.08 : 0) + (render.shading - 0.35) * 0.16;
+  const outlineNorm = clamp(0.76 + (render.line ?? 0.8) * 0.35, 0.35, 1.38);
+
+  let celMix = clamp(base.celMix + celDelta, 0.2, 0.98);
+  let inkGain = clamp(base.inkGain * outlineNorm, 0.22, 1.45);
+  let inkColor = render.lineColor || '#231928';
+  let warmth = clamp(base.warmth + (render.warmth ?? 0) * 0.35, 0.04, 0.36);
+  let grazingInk = clamp(base.grazingInk * (0.85 + (render.line ?? 0.8) * 0.2), 0.06, 0.32);
+  let faceFlatten = base.faceFlatten;
+  let shadowTint = base.shadowTint;
+  let backdrop = base.backdrop;
+
+  if (renderStyle === 'drawn-anime') {
+    celMix = 0.96;
+    inkGain = clamp(Math.max(1.08, inkGain), 1.0, 1.35);
+    inkColor = profile.theme === 'soft-anime-cel' ? '#24172b' : '#3b232d';
+    warmth = clamp(warmth + 0.06, 0.14, 0.32);
+    grazingInk = 0.08;
+    faceFlatten = 0.94;
+    shadowTint = '#d2acc2';
+    backdrop = '#2e3552';
+  } else if (renderStyle === 'comic-halftone') {
+    celMix = 0.95;
+    inkGain = clamp(Math.max(1.26, inkGain * 1.18), 1.15, 1.52);
+    inkColor = '#15131f';
+    warmth = 0.06;
+    grazingInk = 0.3;
+    faceFlatten = 0.48;
+    shadowTint = '#7c7fb4';
+    backdrop = '#26283e';
+  } else if (renderStyle === 'watercolor') {
+    celMix = 0.36;
+    inkGain = clamp(Math.min(0.62, inkGain * 0.65), 0.28, 0.68);
+    inkColor = '#4c3329';
+    warmth = 0.28;
+    grazingInk = 0.1;
+    faceFlatten = 0.52;
+    shadowTint = '#c69382';
+    backdrop = '#3f3127';
+  } else if (renderStyle === 'pixel-art') {
+    celMix = 0.98;
+    inkGain = 1.22;
+    inkColor = '#191422';
+    warmth = 0.1;
+    grazingInk = 0.22;
+    faceFlatten = 0.82;
+    shadowTint = '#a48eb8';
+    backdrop = '#2b334f';
+  }
+
   return {
-    celMix: clamp(base.celMix + celDelta, 0.62, 0.98),
-    inkGain: clamp(base.inkGain * outlineNorm, 0.72, 1.38),
-    inkColor: render.lineColor || '#231928',
-    warmth: clamp(base.warmth + (render.warmth ?? 0) * 0.35, 0.04, 0.36),
-    grazingInk: clamp(base.grazingInk * (0.85 + (render.line ?? 0.8) * 0.2), 0.12, 0.3),
-    backdrop: base.backdrop,
+    renderStyle,
+    modeId: MODE_INDEX[renderStyle] ?? 0,
+    themeId: THEME_INDEX[profile.theme] ?? 0,
+    celMix,
+    inkGain,
+    inkColor,
+    warmth,
+    grazingInk,
+    faceFlatten,
+    shadowTint,
+    backdrop,
   };
 }
 
@@ -95,11 +203,12 @@ export interface FlatAnimePassSceneRefs {
 export interface FlatAnimePassOptions {
   transparentBackdrop?: boolean;
   hideStageHelpers?: boolean;
+  renderStyle?: Flat2DRenderStyle;
 }
 
 /**
  * Temporarily switch scene uniforms, flat studio lighting, and outline visibility into
- * 2.5D Flat-Anime mode for a single orthographic render call. Always invoke `restore()` in `finally`.
+ * 2D orthographic mode for a single render call. Always invoke `restore()` in `finally`.
  */
 export function beginFlatAnimeScenePass(
   scene: THREE.Scene,
@@ -108,7 +217,7 @@ export function beginFlatAnimeScenePass(
   profile: RigStyleProfile,
   opts: FlatAnimePassOptions = {},
 ): () => void {
-  const params = resolveFlatAnimeStyleParams(render, profile);
+  const params = resolveFlatAnimeStyleParams(render, profile, opts.renderStyle ?? 'cel');
 
   const prevFlat = FLAT_ANIME_UNIFORMS.uFlat2D.value;
   const prevCel = FLAT_ANIME_UNIFORMS.uFlatCelMix.value;
@@ -116,6 +225,10 @@ export function beginFlatAnimeScenePass(
   const prevInkCol = FLAT_ANIME_UNIFORMS.uFlatInkColor.value.clone();
   const prevWarmth = FLAT_ANIME_UNIFORMS.uFlatWarmth.value;
   const prevGrazing = FLAT_ANIME_UNIFORMS.uFlatGrazingInk.value;
+  const prevMode = FLAT_ANIME_UNIFORMS.uFlatMode.value;
+  const prevTheme = FLAT_ANIME_UNIFORMS.uFlatTheme.value;
+  const prevFlatten = FLAT_ANIME_UNIFORMS.uFlatFaceFlatten.value;
+  const prevShadowTint = FLAT_ANIME_UNIFORMS.uFlatShadowTint.value.clone();
 
   const prevExposure = refs.renderer.toneMappingExposure;
   const prevBg = scene.background;
@@ -160,6 +273,10 @@ export function beginFlatAnimeScenePass(
   FLAT_ANIME_UNIFORMS.uFlatInkColor.value.set(params.inkColor);
   FLAT_ANIME_UNIFORMS.uFlatWarmth.value = params.warmth;
   FLAT_ANIME_UNIFORMS.uFlatGrazingInk.value = params.grazingInk;
+  FLAT_ANIME_UNIFORMS.uFlatMode.value = params.modeId;
+  FLAT_ANIME_UNIFORMS.uFlatTheme.value = params.themeId;
+  FLAT_ANIME_UNIFORMS.uFlatFaceFlatten.value = params.faceFlatten;
+  FLAT_ANIME_UNIFORMS.uFlatShadowTint.value.set(params.shadowTint);
 
   refs.renderer.toneMappingExposure = 0.96;
   scene.background = opts.transparentBackdrop ? null : new THREE.Color(params.backdrop);
@@ -193,7 +310,7 @@ export function beginFlatAnimeScenePass(
     if (obj.userData.isOutline) {
       savedVis.push({ obj, vis: obj.visible });
       const src = obj.userData.sourceMesh as THREE.Object3D | undefined;
-      obj.visible = src ? src.visible : true;
+      obj.visible = params.inkGain > 0.05 && (src ? src.visible : true);
     } else if (opts.hideStageHelpers !== false && obj.userData.isStageHelper) {
       savedVis.push({ obj, vis: obj.visible });
       obj.visible = false;
@@ -207,6 +324,10 @@ export function beginFlatAnimeScenePass(
     FLAT_ANIME_UNIFORMS.uFlatInkColor.value.copy(prevInkCol);
     FLAT_ANIME_UNIFORMS.uFlatWarmth.value = prevWarmth;
     FLAT_ANIME_UNIFORMS.uFlatGrazingInk.value = prevGrazing;
+    FLAT_ANIME_UNIFORMS.uFlatMode.value = prevMode;
+    FLAT_ANIME_UNIFORMS.uFlatTheme.value = prevTheme;
+    FLAT_ANIME_UNIFORMS.uFlatFaceFlatten.value = prevFlatten;
+    FLAT_ANIME_UNIFORMS.uFlatShadowTint.value.copy(prevShadowTint);
 
     refs.renderer.toneMappingExposure = prevExposure;
     scene.background = prevBg;

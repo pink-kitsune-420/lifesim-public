@@ -42,8 +42,43 @@ export function pairPalettes(look: Partial<CharacterVisualSpec>, age: number, fr
     partner === 'Match'
       ? look
       : partner === 'Rowan'
-        ? { skin: 'chestnut', hairStyle: 'curly', hairColor: 'black', heightPct: '106', buildPct: '108', frameBlendPct: '-40' }
-        : { skin: 'olive', hairStyle: 'bob', hairColor: 'auburn', heightPct: '94' };
+        ? {
+            skin: 'chestnut',
+            hairStyle: 'curly',
+            hairColor: 'black',
+            heightPct: '108',
+            buildPct: '110',
+            shoulderPct: '116',
+            waistPct: '92',
+            hipPct: '96',
+            frameBlendPct: '-45',
+            faceArchetype: 'sharp-cool',
+            faceShape: 'square',
+            eyeShape: 'narrow',
+            eyeSizePct: '94',
+            browShape: 'thick',
+            noseStyle: 'broad',
+            jawWidthPct: '112',
+          }
+        : {
+            skin: 'olive',
+            hairStyle: 'bob',
+            hairColor: 'auburn',
+            heightPct: '92',
+            buildPct: '92',
+            shoulderPct: '92',
+            waistPct: '86',
+            hipPct: '112',
+            frameBlendPct: '40',
+            faceArchetype: 'soft-moe',
+            faceShape: 'heart',
+            eyeShape: 'wide',
+            eyeSizePct: '112',
+            browShape: 'soft-arch',
+            noseStyle: 'button',
+            lipFullness: 'full',
+            jawWidthPct: '90',
+          };
   function dress(spec: Partial<CharacterVisualSpec>, id: 'A' | 'B') {
     const pal = rigPaletteFromVisualSpec(
       { ...spec, topStyle: 'tee', bottomStyle: 'jeans', shoeStyle: 'sneakers', topLayer: 'worn', bottomLayer: 'worn', shoeLayer: 'worn' },

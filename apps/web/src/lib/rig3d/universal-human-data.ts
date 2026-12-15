@@ -9,7 +9,7 @@ import { fitProportions } from './bind-proportions';
 import { frameBlendOf, profileContour, anatomyExtensionsOf, isAdultHooksAllowed, resolvePhysique, type RigPalette } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { UniversalSkinLandmarks } from './face-texture-painter';
-import type { RigStyleProfile } from './style-profile';
+import { resolveEffectiveFaceArchetype, type ResolvedFaceArchetype, type RigStyleProfile } from './style-profile';
 import rawAssetJson from './universal-human.json';
 
 interface BakedTarget {
@@ -525,7 +525,131 @@ export function bodyMorphControls(pal: RigPalette) {
   return controls;
 }
 
-export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, _profile: RigStyleProfile): Record<string, number> {
+const FACE_ARCHETYPE_DELTAS: Record<
+  ResolvedFaceArchetype,
+  {
+    eyesSize: number;
+    eyesWidth: number;
+    eyesHeight: number;
+    eyesTilt: number;
+    noseWidth: number;
+    noseBridge: number;
+    noseLength: number;
+    chinWidth: number;
+    chinHeight: number;
+    jawWidth: number;
+    cheekbones: number;
+    browsHeight: number;
+    browsAngle: number;
+    lipsWidth: number;
+    lipsFull: number;
+  }
+> = {
+  'soft-moe': {
+    eyesSize: 0.32,
+    eyesWidth: 0.24,
+    eyesHeight: 0.56,
+    eyesTilt: 0.06,
+    noseWidth: -0.34,
+    noseBridge: -0.36,
+    noseLength: -0.3,
+    chinWidth: -0.34,
+    chinHeight: -0.14,
+    jawWidth: -0.14,
+    cheekbones: -0.1,
+    browsHeight: 0.14,
+    browsAngle: -0.12,
+    lipsWidth: -0.18,
+    lipsFull: 0,
+  },
+  'sharp-cool': {
+    eyesSize: 0.1,
+    eyesWidth: 0.34,
+    eyesHeight: -0.14,
+    eyesTilt: 0.42,
+    noseWidth: -0.12,
+    noseBridge: 0.18,
+    noseLength: 0.12,
+    chinWidth: -0.26,
+    chinHeight: 0.08,
+    jawWidth: 0.14,
+    cheekbones: 0.48,
+    browsHeight: -0.12,
+    browsAngle: 0.32,
+    lipsWidth: 0.06,
+    lipsFull: -0.06,
+  },
+  'classic-90s': {
+    eyesSize: 0.3,
+    eyesWidth: 0.18,
+    eyesHeight: 0.62,
+    eyesTilt: -0.04,
+    noseWidth: -0.38,
+    noseBridge: -0.22,
+    noseLength: -0.18,
+    chinWidth: -0.44,
+    chinHeight: 0.14,
+    jawWidth: -0.22,
+    cheekbones: 0.08,
+    browsHeight: 0.28,
+    browsAngle: 0.08,
+    lipsWidth: -0.24,
+    lipsFull: -0.1,
+  },
+  manhwa: {
+    eyesSize: 0.12,
+    eyesWidth: 0.22,
+    eyesHeight: 0.16,
+    eyesTilt: 0.18,
+    noseWidth: -0.08,
+    noseBridge: 0.26,
+    noseLength: 0.1,
+    chinWidth: -0.12,
+    chinHeight: 0.1,
+    jawWidth: 0.08,
+    cheekbones: 0.38,
+    browsHeight: 0.04,
+    browsAngle: 0.16,
+    lipsWidth: 0.14,
+    lipsFull: 0.22,
+  },
+  'modern-anime': {
+    eyesSize: 0.22,
+    eyesWidth: 0.14,
+    eyesHeight: 0.34,
+    eyesTilt: 0.12,
+    noseWidth: -0.22,
+    noseBridge: -0.18,
+    noseLength: -0.16,
+    chinWidth: -0.18,
+    chinHeight: -0.04,
+    jawWidth: -0.08,
+    cheekbones: 0.1,
+    browsHeight: 0.08,
+    browsAngle: 0.06,
+    lipsWidth: -0.08,
+    lipsFull: 0.04,
+  },
+  realistic: {
+    eyesSize: 0,
+    eyesWidth: 0,
+    eyesHeight: 0,
+    eyesTilt: 0,
+    noseWidth: 0,
+    noseBridge: 0,
+    noseLength: 0,
+    chinWidth: 0,
+    chinHeight: 0,
+    jawWidth: 0,
+    cheekbones: 0,
+    browsHeight: 0,
+    browsAngle: 0,
+    lipsWidth: 0,
+    lipsFull: 0,
+  },
+};
+
+export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, profile: RigStyleProfile): Record<string, number> {
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const build = pal.buildScale ?? 1.0;
 
@@ -534,14 +658,17 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, _pr
   // A monotone curve through the original flat, subtle and full weights.
   const projection = -0.65 + contour * (1.67 - 0.74 * contour);
 
-  const fat = clamp(((pal.bodyFatPct ?? 24) - 24) / 30 + (build - 1.0) * 1.15, -0.85, 1.05);
-  const muscle = clamp(((pal.muscleTonePct ?? 42) - 42) / 38 + phys.definitionVisibility * 0.25, -0.85, 1.05);
+  const fat = clamp(((pal.bodyFatPct ?? 24) - 24) / 28 + (build - 1.0) * 1.25, -0.95, 1.15);
+  const muscle = clamp(((pal.muscleTonePct ?? 42) - 42) / 36 + phys.definitionVisibility * 0.28, -0.9, 1.15);
   // The former hard floor made the first 17 contour steps identical
   // at minimum size. Compress only the lowest part of the range, with
   // unit slope at the join and the same -0.9 endpoint at size 75.
   const raw = ((pal.chestScale ?? 1.0) - 1.0) * 2.1 + projection;
   const excess = Math.max(0, -0.82 - raw);
   const breast = clamp(raw < -0.82 ? -0.82 - excess / (1 + excess * (1 / 0.08 - 1 / 0.355)) : raw, -0.9, 1.15);
+
+  const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
+  const ad = FACE_ARCHETYPE_DELTAS[arch];
 
   const faceShape = pal.faceShape ?? 'oval';
   const eyeShape = pal.eyeShape ?? 'almond';
@@ -562,26 +689,41 @@ export function resolveMorphWeights(pal: RigPalette, render: ArtStyleRender, _pr
     breast_cup: breast,
     chest_compression: Math.max(0, -breast) * THREE.MathUtils.smoothstep(-breast, 0.1, 0.46),
     pectoral: clamp((pal.pectoralPct ?? 0) / 100, 0, 1),
-    shoulders_broad: clamp(((pal.shoulderScale ?? 1.0) - 1.0) * 2.0, -1, 1),
-    hip_wide: clamp(((pal.hipScale ?? 1.0) - 1.0) * 2.0, -1, 1),
-    waist_slim: clamp((1.0 - (pal.waistScale ?? 1.0)) * 2.0, -1, 1),
-    face_oval: faceShape === 'oval' ? 0.7 : 0,
-    face_round: faceShape === 'round' ? 0.85 : 0,
-    face_square: faceShape === 'square' ? 0.85 : 0,
-    face_heart: faceShape === 'heart' ? 0.85 : 0,
-    face_diamond: faceShape === 'diamond' ? 0.85 : 0,
-    face_long: faceShape === 'long' ? 0.8 : 0,
-    jaw_width: clamp(((pal.jawWidthScale ?? 1.0) - 1.0) * 2.4, -1.1, 1.1),
-    chin_height: clamp(((pal.chinLengthScale ?? 1.0) - 1.0) * 2.4, -1.1, 1.1),
-    eyes_size: clamp(((pal.eyeSizePct ?? 100) - 100) / 20 + (render.eyeScale - 1.0) * 1.1, -0.9, 1.25),
-    eyes_tilt: eyeShape === 'cat' ? 0.8 : eyeShape === 'almond' ? 0.42 : eyeShape === 'downturned' ? -0.75 : eyeShape === 'round' ? 0.08 : 0,
-    eyes_epicanthus: eyeShape === 'monolid' ? 0.9 : eyeShape === 'almond' ? 0.2 : 0,
-    nose_width: noseStyle === 'broad' ? 0.72 : noseStyle === 'button' ? -0.35 : -0.15,
-    nose_bridge: noseStyle === 'aquiline' ? 0.72 : noseStyle === 'delicate' ? -0.25 : 0,
-    nose_upturned: noseStyle === 'button' ? 0.65 : noseStyle === 'aquiline' ? -0.3 : 0,
-    lips_fullness: lipFullness === 'full' ? 0.78 : lipFullness === 'thin' ? -0.72 : lipFullness === 'heart' ? 0.35 : 0.1,
-    brows_height: pal.browShape === 'high-arch' ? 0.45 : pal.browShape === 'straight' ? -0.2 : 0,
-    brows_angle: pal.browShape === 'angled' || pal.browShape === 'high-arch' ? 0.55 : 0,
+    shoulders_broad: clamp(((pal.shoulderScale ?? 1.0) - 1.0) * 2.5, -1.15, 1.25),
+    hip_wide: clamp(((pal.hipScale ?? 1.0) - 1.0) * 2.5, -1.15, 1.25),
+    waist_slim: clamp((1.0 - (pal.waistScale ?? 1.0)) * 2.5, -1.15, 1.25),
+    face_oval: faceShape === 'oval' ? 0.92 : 0,
+    face_round: faceShape === 'round' ? 1.08 : 0,
+    face_square: faceShape === 'square' ? 1.08 : 0,
+    face_heart: faceShape === 'heart' ? 1.08 : 0,
+    face_diamond: faceShape === 'diamond' ? 1.08 : 0,
+    face_long: faceShape === 'long' ? 1.02 : 0,
+    jaw_width: clamp(((pal.jawWidthScale ?? 1.0) - 1.0) * 2.8 + ad.jawWidth, -1.15, 1.15),
+    chin_height: clamp(((pal.chinLengthScale ?? 1.0) - 1.0) * 2.4 + ad.chinHeight, -1.0, 1.0),
+    chin_width: clamp((faceShape === 'heart' ? -0.35 : faceShape === 'square' ? 0.35 : 0) + ad.chinWidth, -0.9, 0.9),
+    cheekbones: clamp((faceShape === 'diamond' ? 0.55 : faceShape === 'round' ? -0.25 : 0) + ad.cheekbones, -0.8, 1.0),
+    eyes_size: clamp(((pal.eyeSizePct ?? 100) - 100) / 18 + (render.eyeScale - 1.0) * 1.15 + ad.eyesSize, -0.9, 1.38),
+    eyes_width: clamp((eyeShape === 'narrow' ? 0.28 : eyeShape === 'wide' ? 0.18 : 0) + ad.eyesWidth, -0.8, 1.0),
+    eyes_height: clamp((eyeShape === 'wide' ? 0.44 : eyeShape === 'narrow' ? -0.32 : 0) + ad.eyesHeight, -0.8, 1.1),
+    eyes_tilt: clamp(
+      (eyeShape === 'upturned' ? 0.85 : eyeShape === 'almond' ? 0.42 : eyeShape === 'downturned' ? -0.78 : eyeShape === 'wide' ? 0.08 : 0) +
+        ad.eyesTilt,
+      -1.0,
+      1.0,
+    ),
+    eyes_epicanthus: eyeShape === 'hooded' ? 0.85 : eyeShape === 'almond' ? 0.2 : 0,
+    nose_width: clamp((noseStyle === 'broad' ? 0.82 : noseStyle === 'button' ? -0.35 : -0.12) + ad.noseWidth, -0.9, 1.0),
+    nose_bridge: clamp((noseStyle === 'aquiline' ? 0.82 : noseStyle === 'delicate' ? -0.22 : 0) + ad.noseBridge, -0.9, 1.0),
+    nose_length: clamp((noseStyle === 'aquiline' ? 0.24 : noseStyle === 'button' ? -0.28 : 0) + ad.noseLength, -0.8, 0.8),
+    nose_upturned: noseStyle === 'button' ? 0.72 : noseStyle === 'aquiline' ? -0.32 : 0,
+    lips_fullness: clamp(
+      (lipFullness === 'full' ? 0.86 : lipFullness === 'thin' ? -0.78 : lipFullness === 'heart' ? 0.4 : 0.1) + ad.lipsFull,
+      -1.0,
+      1.05,
+    ),
+    lips_width: clamp((lipFullness === 'heart' ? -0.22 : 0) + ad.lipsWidth, -0.8, 0.8),
+    brows_height: clamp((pal.browShape === 'high-arch' ? 0.5 : pal.browShape === 'straight' ? -0.22 : 0) + ad.browsHeight, -0.8, 0.9),
+    brows_angle: clamp((pal.browShape === 'angled' || pal.browShape === 'high-arch' ? 0.6 : 0) + ad.browsAngle, -0.8, 1.0),
   };
 
   // Only opt-in, namespaced slider values can override built-in targets.
@@ -1189,6 +1331,40 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
     outlineMask[i] = 1 - clamp(inFront * inX * inYLo * inYHi, 0, 1);
   }
   geo.setAttribute('aOutlineMask', new THREE.BufferAttribute(outlineMask, 1));
+
+  // Sphericalized anime face normals + anterior face mask so 2D anime lighting
+  // reads like clean drawn illustration instead of realistic 3D bridge/socket triangles.
+  const faceFlatNormal = new Float32Array(asset.headSrc.length * 3);
+  const faceFlatMask = new Float32Array(asset.headSrc.length);
+  const sphCy = (ev.eyeCenterL.y + ev.oralLandmarks.palateApex.y) * 0.52;
+  const sphCz = ev.eyeCenterL.z - 0.068 * headXz;
+  const faceMaxX = 0.076 * headXz;
+  const faceFrontZ = ev.eyeCenterL.z - 0.042 * headXz;
+  const faceLowY = ev.oralLandmarks.palateApex.y - 0.065 * ev.scaleY;
+  const faceHighY = ev.eyeCenterL.y + 0.052 * ev.scaleY;
+  for (let i = 0; i < asset.headSrc.length; i++) {
+    const px = positions.getX(i);
+    const py = positions.getY(i);
+    const pz = positions.getZ(i);
+    const nx = px;
+    const ny = (py - sphCy) * 0.84;
+    const nz = (pz - sphCz) * 1.15;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    faceFlatNormal[i * 3] = nx / nLen;
+    faceFlatNormal[i * 3 + 1] = ny / nLen;
+    faceFlatNormal[i * 3 + 2] = nz / nLen;
+    if (oralSet.has(i)) {
+      faceFlatMask[i] = 0;
+      continue;
+    }
+    const fZ = THREE.MathUtils.smoothstep(pz, faceFrontZ - 0.014, faceFrontZ + 0.012);
+    const fX = 1 - THREE.MathUtils.smoothstep(Math.abs(px), faceMaxX * 0.68, faceMaxX * 1.05);
+    const fYLo = THREE.MathUtils.smoothstep(py, faceLowY - 0.012, faceLowY + 0.012);
+    const fYHi = 1 - THREE.MathUtils.smoothstep(py, faceHighY - 0.008, faceHighY + 0.016);
+    faceFlatMask[i] = clamp(fZ * fX * fYLo * fYHi, 0, 1);
+  }
+  geo.setAttribute('aFaceFlatNormal', new THREE.BufferAttribute(faceFlatNormal, 3));
+  geo.setAttribute('aFaceFlatMask', new THREE.BufferAttribute(faceFlatMask, 1));
 
   indexHeadNormals(asset, orderedTris, oralSet);
   refreshHeadNormals(ev, geo);

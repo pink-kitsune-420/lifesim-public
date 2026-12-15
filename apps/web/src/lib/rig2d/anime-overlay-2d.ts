@@ -1,5 +1,6 @@
 import type { ArtStylePreset, RigPalette } from '@lifesim/bundled';
 import { drawOpenPose2D, type ScreenJoint2D } from '../rig3d/multipass-ai-renderer';
+import type { Flat2DRenderStyle } from '../rig3d/flat-anime-uniforms';
 import type { FullAnimationInput, HumanoidJointKey } from '../rig3d/rig3d-types';
 import { resolveRig2DVitals } from './rig2d-skeleton';
 import type { Flat2DFramingMode } from './flat-anime-camera';
@@ -16,6 +17,8 @@ export interface FlatAnimeOverlayOptions {
   showVitalsFx: boolean;
   showSkeleton: boolean;
   showGroundShadow?: boolean;
+  renderStyle?: Flat2DRenderStyle;
+  transparentBackdrop?: boolean;
   playerLabel?: string;
   accent?: string;
   style?: ArtStylePreset;
@@ -99,6 +102,48 @@ export function renderFlatAnimeOverlay2D(ctx: CanvasRenderingContext2D, opts: Fl
   const anchorFaceY = nose?.visible ? nose.y : head?.visible ? head.y : lEye?.visible && rEye?.visible ? (lEye.y + rEye.y) * 0.5 : 0;
 
   if (showVitalsFx && headPx >= 18) {
+    const arch = palette.faceArchetype ?? 'auto';
+    if (opts.renderStyle === 'drawn-anime' && frontFacing > 0.16 && headPx >= 26) {
+      const eyeR = clamp(headPx * 0.11, 2.5, 16);
+      const wingMult = arch === 'sharp-cool' || arch === 'classic-90s' ? 1.45 : arch === 'soft-moe' ? 0.9 : 1.15;
+      ctx.save();
+      ctx.strokeStyle = opts.style?.render.lineColor || '#2c1924';
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = clamp((frontFacing - 0.14) * 1.4, 0, 0.78);
+      for (const [eye, side] of [
+        [lEye, 1],
+        [rEye, -1],
+      ] as const) {
+        if (!eye?.visible) continue;
+        ctx.lineWidth = clamp(headPx * 0.022, 1.2, 2.8);
+        ctx.beginPath();
+        ctx.moveTo(eye.x - side * eyeR * 0.75, eye.y - eyeR * 0.18);
+        ctx.quadraticCurveTo(eye.x, eye.y - eyeR * 0.56, eye.x + side * eyeR * 0.96 * wingMult, eye.y - eyeR * (arch === 'sharp-cool' ? 0.34 : 0.12));
+        ctx.stroke();
+        if (arch === 'classic-90s') {
+          ctx.lineWidth = clamp(headPx * 0.015, 1, 2);
+          ctx.beginPath();
+          ctx.moveTo(eye.x + side * eyeR * 0.78, eye.y - eyeR * 0.25);
+          ctx.lineTo(eye.x + side * eyeR * 1.24, eye.y - eyeR * 0.52);
+          ctx.stroke();
+        }
+      }
+      if (nose?.visible) {
+        ctx.fillStyle = 'rgba(255, 245, 238, 0.75)';
+        ctx.beginPath();
+        ctx.ellipse(
+          nose.x - sideFacing * eyeR * 0.12,
+          nose.y - eyeR * 0.15,
+          clamp(headPx * 0.016, 0.9, 2.4),
+          clamp(headPx * 0.024, 1.2, 3.2),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     const expr = palette.expression ?? 'calm';
     const expressBlush = expr === 'flustered' || expr === 'shy' || expr === 'happy' || expr === 'loving' || expr === 'warm';
     const blushLevel = clamp(Math.max(vitals.flushStrength, expressBlush ? 0.56 : 0), 0, 1);
@@ -271,6 +316,29 @@ export function renderFlatAnimeOverlay2D(ctx: CanvasRenderingContext2D, opts: Fl
       ctx.fillText(name, bx + 13, by + boxH * 0.5 + 0.5, boxW - 18);
       ctx.restore();
     }
+  }
+
+  if (opts.renderStyle === 'watercolor' && !opts.transparentBackdrop) {
+    ctx.save();
+    const borderGrad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      Math.min(width, height) * 0.35,
+      width * 0.5,
+      height * 0.5,
+      Math.hypot(width, height) * 0.56,
+    );
+    borderGrad.addColorStop(0, 'rgba(255, 242, 224, 0)');
+    borderGrad.addColorStop(1, 'rgba(64, 42, 28, 0.24)');
+    ctx.fillStyle = borderGrad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  } else if (opts.renderStyle === 'comic-halftone' && !opts.transparentBackdrop) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(16, 14, 24, 0.88)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(1.5, 1.5, width - 3, height - 3);
+    ctx.restore();
   }
 
   // 4. Optional translucent 2D OpenPose skeleton guide anchored to exact 3D orthographic joints

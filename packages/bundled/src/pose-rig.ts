@@ -35,6 +35,7 @@ import {
   resolveVisualPalette,
   visualSpecFromCharacter,
   type CharacterVisualSpec,
+  type FaceArchetypeId,
 } from './procedural-art';
 import { resolveDentalChart, type ResolvedDentalChart } from './dental-state';
 import { resolvePhysique, type ResolvedPhysique, type RigViewAngle, type TrainingPreviewFocus } from './character-model/physique-engine';
@@ -206,6 +207,7 @@ export interface RigPalette extends Partial<Record<RigDimension, number>> {
   age?: number;
   viewAngle?: RigViewAngle;
   physique?: ResolvedPhysique;
+  faceArchetype?: FaceArchetypeId | string;
   faceShape?: string;
   eyeShape?: string;
   eyeSizePct?: number;
@@ -1266,6 +1268,7 @@ export function rigPaletteFromVisualSpec(
     age: rawAge,
     viewAngle,
     physique,
+    faceArchetype: spec.faceArchetype,
     faceShape: spec.faceShape,
     eyeShape: spec.eyeShape,
     eyeSizePct: Number(clampPct(spec.eyeSizePct, 85, 118)),

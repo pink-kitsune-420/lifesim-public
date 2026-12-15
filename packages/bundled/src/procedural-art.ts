@@ -451,6 +451,7 @@ export function nailFinishId(value: unknown) {
   return NAIL_FINISHES.find((item) => item.id === value)?.id;
 }
 
+export type FaceArchetypeId = 'auto' | 'modern-anime' | 'soft-moe' | 'sharp-cool' | 'classic-90s' | 'manhwa';
 export type FaceShapeId = 'oval' | 'heart' | 'diamond' | 'square' | 'round' | 'long';
 export type EyeShapeId = 'almond' | 'upturned' | 'downturned' | 'hooded' | 'wide' | 'narrow';
 export type BrowShapeId = 'soft-arch' | 'straight' | 'high-arch' | 'thick' | 'angled';
@@ -534,6 +535,7 @@ export interface CharacterVisualSpec extends Partial<Record<RigDimension | Handl
   shoeStyle?: string;
   shoeColor?: string;
   // v2 Modular Face Geometry
+  faceArchetype?: FaceArchetypeId;
   faceShape?: FaceShapeId;
   eyeShape?: EyeShapeId;
   eyeSizePct?: string;
@@ -865,9 +867,26 @@ export const CHARACTER_VISUAL_OPTIONS: Record<
 };
 
 export const CHARACTER_FACE_OPTIONS: Record<
-  'faceShape' | 'eyeShape' | 'browShape' | 'noseStyle' | 'lipFullness' | 'skinUndertone' | 'beautyMark' | 'scarStyle' | 'makeupStyle',
+  | 'faceArchetype'
+  | 'faceShape'
+  | 'eyeShape'
+  | 'browShape'
+  | 'noseStyle'
+  | 'lipFullness'
+  | 'skinUndertone'
+  | 'beautyMark'
+  | 'scarStyle'
+  | 'makeupStyle',
   readonly VisualOptionItem[]
 > = {
+  faceArchetype: [
+    { id: 'auto', label: 'Auto (Art Style)' },
+    { id: 'modern-anime', label: 'Modern Anime' },
+    { id: 'soft-moe', label: 'Soft / Round Moe' },
+    { id: 'sharp-cool', label: 'Sharp / Cool' },
+    { id: 'classic-90s', label: 'Classic 90s Anime' },
+    { id: 'manhwa', label: 'Manhwa / Semi-Real' },
+  ],
   faceShape: [
     { id: 'oval', label: 'Oval' },
     { id: 'heart', label: 'Heart' },
@@ -1364,7 +1383,16 @@ export function visualSpecFromCharacter(c: {
             ? 'narrow'
             : pickFaceSeeded<EyeShapeId>('eyeShape', 'eshape', ['almond', 'upturned', 'downturned', 'hooded', 'wide']));
 
-  const eyeSizePct = saved?.eyeSizePct !== undefined ? clampPct(saved.eyeSizePct, 85, 118, 100) : '100';
+  const isNpcSeed = c.id !== 'player';
+  const faceArchetype =
+    pickFaceSaved<FaceArchetypeId>('faceArchetype') ??
+    (isNpcSeed
+      ? pickFaceSeeded<FaceArchetypeId>('faceArchetype', 'farch', ['modern-anime', 'soft-moe', 'sharp-cool', 'classic-90s', 'manhwa'])
+      : 'auto');
+  const defaultEyeSize = isNpcSeed ? 94 + (hash32(`${c.id}|esize`) % 21) : 100;
+  const defaultJawWidth = isNpcSeed ? 88 + (hash32(`${c.id}|jaw`) % 25) : 100;
+  const defaultChinLen = isNpcSeed ? 88 + (hash32(`${c.id}|chin`) % 25) : 100;
+  const eyeSizePct = saved?.eyeSizePct !== undefined ? clampPct(saved.eyeSizePct, 85, 118, defaultEyeSize) : String(defaultEyeSize);
   const browShape = pickFaceSaved<BrowShapeId>('browShape') ?? pickFaceSeeded<BrowShapeId>('browShape', 'bshape');
   const noseStyle =
     pickFaceSaved<NoseStyleId>('noseStyle') ?? pickFaceSeeded<NoseStyleId>('noseStyle', 'nstyle', ['delicate', 'straight', 'button', 'aquiline']);
@@ -1441,11 +1469,12 @@ export function visualSpecFromCharacter(c: {
     bottomColor,
     shoeStyle,
     shoeColor,
+    faceArchetype,
     faceShape,
     eyeShape,
     eyeSizePct,
-    jawWidthPct: clampPct(saved?.jawWidthPct, 80, 120, 100),
-    chinLengthPct: clampPct(saved?.chinLengthPct, 80, 120, 100),
+    jawWidthPct: clampPct(saved?.jawWidthPct, 80, 120, defaultJawWidth),
+    chinLengthPct: clampPct(saved?.chinLengthPct, 80, 120, defaultChinLen),
     browShape,
     noseStyle,
     lipFullness,

@@ -118,7 +118,7 @@ export function resolveMakeupConfig(pal: Pick<RigPalette, 'makeupStyle' | 'makeu
   };
 }
 import type { ArtStyleRender } from '@lifesim/images';
-import type { RigStyleProfile } from './style-profile';
+import { resolveEffectiveFaceArchetype, type RigStyleProfile } from './style-profile';
 
 export interface FacePaintOptions {
   pal: RigPalette;
@@ -238,6 +238,9 @@ export function paintUniversalHumanSkinCanvas(
   const scarStyle = pal.scarStyle ?? 'none';
   const poreStrength = profile?.poreStrength ?? (R.cel ? 0 : 0.35);
   const painterly = profile?.painterlyStrength ?? (R.texture > 0.25 ? 0.8 : 0);
+  const faceArch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile ?? { theme: R.cel ? 'soft-anime-cel' : 'semi-realistic-anime' });
+  const isCleanAnime = R.nose === 'dot' || faceArch === 'soft-moe' || faceArch === 'classic-90s' || faceArch === 'modern-anime';
+  const isStylizedLine = faceArch !== 'realistic';
 
   const age = pal.age ?? 26;
   const energyPct = pal.energyPct ?? 75;
@@ -367,23 +370,24 @@ export function paintUniversalHumanSkinCanvas(
     drawSoftOval(ctx, noseTip[0], noseTip[1] - 3, 8, 6, hiCol, hiA * 0.9);
   }
   // Alar nose-wing shadow + soft dark nostril depth + subtle nose bridge highlight
-  drawSoftOval(ctx, noseTip[0] - 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28);
-  drawSoftOval(ctx, noseTip[0] + 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28);
-  drawSoftOval(ctx, noseTip[0] - 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38);
-  drawSoftOval(ctx, noseTip[0] + 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38);
-  drawSoftOval(ctx, noseBridge[0], noseBridge[1], 8, 26, ramps.skin.highlight, 0.2);
-  drawSoftOval(ctx, noseTip[0], noseTip[1] - 2, 10, 7, ramps.skin.highlight, 0.18);
+  const noseShadowScale = isCleanAnime ? 0.14 : faceArch === 'sharp-cool' || faceArch === 'manhwa' ? 0.42 : 1.0;
+  drawSoftOval(ctx, noseTip[0] - 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28 * noseShadowScale);
+  drawSoftOval(ctx, noseTip[0] + 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28 * noseShadowScale);
+  drawSoftOval(ctx, noseTip[0] - 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38 * noseShadowScale);
+  drawSoftOval(ctx, noseTip[0] + 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38 * noseShadowScale);
+  drawSoftOval(ctx, noseBridge[0], noseBridge[1], 8, 26, ramps.skin.highlight, 0.2 * (isCleanAnime ? 0.35 : 0.85));
+  drawSoftOval(ctx, noseTip[0], noseTip[1] - 2, isCleanAnime ? 6 : 10, isCleanAnime ? 5 : 7, ramps.skin.highlight, isCleanAnime ? 0.26 : 0.18);
 
   // Philtrum columns & subtle mentolabial chin crease
-  drawSoftOval(ctx, mouthC[0], (noseTip[1] + upperLipTop[1]) * 0.5, 5, 11, ramps.skin.subsurface, 0.2);
-  drawSoftOval(ctx, mouthC[0], lowerLipBot[1] + 7, 26, 7, ramps.skin.midShade, 0.22);
+  drawSoftOval(ctx, mouthC[0], (noseTip[1] + upperLipTop[1]) * 0.5, 5, 11, ramps.skin.subsurface, 0.2 * noseShadowScale);
+  drawSoftOval(ctx, mouthC[0], lowerLipBot[1] + 7, 26, 7, ramps.skin.midShade, 0.22 * (isCleanAnime ? 0.32 : 0.9));
 
   // Ears warm rose subsurface
   drawSoftOval(ctx, W * 0.21, lEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
   drawSoftOval(ctx, W * 0.79, rEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
 
   // Subtle cooler jaw & under-chin contour
-  drawSoftOval(ctx, chinTip[0], chinTip[1] + 20, 62, 18, ramps.skin.midShade, 0.26);
+  drawSoftOval(ctx, chinTip[0], chinTip[1] + 20, 62, 18, ramps.skin.midShade, isCleanAnime ? 0.08 : 0.26);
 
   // Tasteful under-eye tiredness tint when energy is low
   if (tiredness > 0.06) {
@@ -440,23 +444,35 @@ export function paintUniversalHumanSkinCanvas(
     }
 
     ctx.save();
-    ctx.strokeStyle = mixHex(ramps.hair.deepShade, '#120c10', makeup.eyelinerStyle === 'dramatic' ? 0.92 : 0.78);
+    ctx.strokeStyle = mixHex(ramps.hair.deepShade, '#120c10', makeup.eyelinerStyle === 'dramatic' || isStylizedLine ? 0.92 : 0.78);
     ctx.lineCap = 'round';
+    const baseLinerW =
+      makeup.eyelinerStyle === 'dramatic' ? 4.2 : makeup.eyelinerStyle === 'winged' ? 3.2 : makeup.eyelinerStyle === 'tightline' ? 2.3 : 1.6;
     ctx.lineWidth =
-      makeup.eyelinerStyle === 'dramatic' ? 4.0 : makeup.eyelinerStyle === 'winged' ? 3.1 : makeup.eyelinerStyle === 'tightline' ? 2.2 : 1.5;
-    ctx.globalAlpha = makeup.eyelinerStyle === 'none' ? 0.38 : makeup.eyelinerStyle === 'dramatic' ? 0.92 : 0.78;
+      baseLinerW + (faceArch === 'soft-moe' || faceArch === 'classic-90s' ? 1.4 : faceArch === 'sharp-cool' ? 1.0 : isStylizedLine ? 0.7 : 0);
+    ctx.globalAlpha = makeup.eyelinerStyle === 'none' ? (isStylizedLine ? 0.78 : 0.38) : makeup.eyelinerStyle === 'dramatic' ? 0.94 : 0.84;
     ctx.beginPath();
     ctx.moveTo(pIn[0], pIn[1]);
-    ctx.quadraticCurveTo(pTop[0], pTop[1] - 1.5, pOut[0], pOut[1]);
-    if (makeup.eyelinerStyle === 'winged' || makeup.eyelinerStyle === 'dramatic') {
-      const wingLen = makeup.eyelinerStyle === 'dramatic' ? 11 : 6.5;
-      const wingLift = makeup.eyelinerStyle === 'dramatic' ? 5.5 : 3.2;
+    ctx.quadraticCurveTo(pTop[0], pTop[1] - (faceArch === 'classic-90s' ? 3.2 : 1.5), pOut[0], pOut[1]);
+    if (makeup.eyelinerStyle === 'winged' || makeup.eyelinerStyle === 'dramatic' || faceArch === 'sharp-cool' || faceArch === 'classic-90s') {
+      const wingLen = makeup.eyelinerStyle === 'dramatic' || faceArch === 'sharp-cool' ? 11 : 7;
+      const wingLift = makeup.eyelinerStyle === 'dramatic' || faceArch === 'sharp-cool' ? 6 : 3.2;
       ctx.lineTo(pOut[0] + side * wingLen, pOut[1] - wingLift);
     }
     ctx.stroke();
 
+    if (faceArch === 'classic-90s' || faceArch === 'soft-moe') {
+      // Lower outer anime lash accent ticks
+      ctx.lineWidth = 2.0;
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.moveTo(pOut[0] - side * eyeSpan * 0.12, pBot[1]);
+      ctx.lineTo(pOut[0] + side * 4.5, pBot[1] + 2.5);
+      ctx.stroke();
+    }
+
     ctx.lineWidth = 1.3;
-    ctx.globalAlpha = 0.24;
+    ctx.globalAlpha = faceArch === 'soft-moe' ? 0.14 : 0.24;
     ctx.beginPath();
     ctx.moveTo(pIn[0] + (pOut[0] - pIn[0]) * 0.15, pBot[1]);
     ctx.quadraticCurveTo(pBot[0], pBot[1] + 1, pOut[0], pOut[1] + 1);
@@ -489,29 +505,38 @@ export function paintUniversalHumanSkinCanvas(
     ctx.save();
     ctx.strokeStyle = browBase;
     ctx.lineCap = 'round';
-    ctx.globalAlpha = 0.42;
-    ctx.lineWidth = 8.2 * thick;
-    ctx.beginPath();
-    ctx.moveTo(pIn[0], pIn[1]);
-    ctx.quadraticCurveTo(pArch[0], pArch[1], pOut[0], pOut[1]);
-    ctx.stroke();
-
-    const strokes = 34;
-    for (let i = 0; i < strokes; i++) {
-      const t = i / (strokes - 1);
-      const mt = 1 - t;
-      const bx = mt * mt * pIn[0] + 2 * mt * t * pArch[0] + t * t * pOut[0];
-      const by = mt * mt * pIn[1] + 2 * mt * t * pArch[1] + t * t * pOut[1];
-      const halfH = (5.0 - t * 3.0) * thick;
-      const dx = side * (3.5 + t * 5.0);
-      const dy = -halfH * (1 - t * 0.35);
-      ctx.strokeStyle = i % 3 === 0 ? browDark : browBase;
-      ctx.globalAlpha = (0.7 + 0.24 * Math.sin(t * Math.PI)) * (R.cel ? 0.96 : 0.88);
-      ctx.lineWidth = 1.2 + (1 - t) * 0.8 * thick;
+    if (isCleanAnime) {
+      ctx.globalAlpha = 0.88;
+      ctx.lineWidth = (faceArch === 'classic-90s' ? 4.4 : faceArch === 'sharp-cool' ? 5.8 : 5.2) * thick;
       ctx.beginPath();
-      ctx.moveTo(bx - dx * 0.25, by + halfH * 0.45);
-      ctx.lineTo(bx + dx * 0.75, by + dy);
+      ctx.moveTo(pIn[0], pIn[1]);
+      ctx.quadraticCurveTo(pArch[0], pArch[1], pOut[0], pOut[1]);
       ctx.stroke();
+    } else {
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 8.2 * thick;
+      ctx.beginPath();
+      ctx.moveTo(pIn[0], pIn[1]);
+      ctx.quadraticCurveTo(pArch[0], pArch[1], pOut[0], pOut[1]);
+      ctx.stroke();
+
+      const strokes = 34;
+      for (let i = 0; i < strokes; i++) {
+        const t = i / (strokes - 1);
+        const mt = 1 - t;
+        const bx = mt * mt * pIn[0] + 2 * mt * t * pArch[0] + t * t * pOut[0];
+        const by = mt * mt * pIn[1] + 2 * mt * t * pArch[1] + t * t * pOut[1];
+        const halfH = (5.0 - t * 3.0) * thick;
+        const dx = side * (3.5 + t * 5.0);
+        const dy = -halfH * (1 - t * 0.35);
+        ctx.strokeStyle = i % 3 === 0 ? browDark : browBase;
+        ctx.globalAlpha = (0.7 + 0.24 * Math.sin(t * Math.PI)) * (R.cel ? 0.96 : 0.88);
+        ctx.lineWidth = 1.2 + (1 - t) * 0.8 * thick;
+        ctx.beginPath();
+        ctx.moveTo(bx - dx * 0.25, by + halfH * 0.45);
+        ctx.lineTo(bx + dx * 0.75, by + dy);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   };

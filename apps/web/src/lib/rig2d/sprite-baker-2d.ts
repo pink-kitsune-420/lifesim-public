@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type { ArtStylePreset, RigPalette, SkeletonPose } from '@lifesim/bundled';
 import { getActiveAnatomyDetail } from '../rig3d/anatomy-detail';
 import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
-import { beginFlatAnimeScenePass } from '../rig3d/flat-anime-uniforms';
+import { beginFlatAnimeScenePass, type Flat2DRenderStyle } from '../rig3d/flat-anime-uniforms';
 import { positionCameraForRig, projectJointsToScreen2D, type ScreenJoint2D } from '../rig3d/multipass-ai-renderer';
 import { createZipBlob } from '../rig3d/zip-store';
 import { resolveStyleProfile } from '../rig3d/style-profile';
@@ -12,6 +12,7 @@ import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import { viewAngleToYawDeg, type Rig2DViewAngle } from './rig2d-skeleton';
 import { applyChibiProportionsTemporary, syncOrthoCameraFromPerspective, type Flat2DFramingMode } from './flat-anime-camera';
 import { renderFlatAnimeOverlay2D } from './anime-overlay-2d';
+import { applyPixelArtPass } from './pixel-art-pass';
 
 /** Strict <2 MB memory budget across all cached baked 2D anime sprites. */
 export const MAX_BAKED_SPRITE_CACHE_BYTES = 1_900_000;
@@ -84,6 +85,7 @@ export interface BakeFlatAnimeSpriteRequest {
   style: ArtStylePreset;
   viewAngle?: Rig2DViewAngle;
   framingMode?: Flat2DFramingMode;
+  renderStyle?: Flat2DRenderStyle;
   width?: number;
   height?: number;
   animationState?: Partial<FullAnimationInput>;
@@ -200,6 +202,7 @@ export function bakedSpriteCacheKey(req: BakeFlatAnimeSpriteRequest): string {
     h: req.height ?? 384,
     ang: req.viewAngle ?? palette.viewAngle ?? 'three-quarter',
     mode: req.framingMode ?? 'auto',
+    rstyle: req.renderStyle ?? 'cel',
     expr: req.expressionOverride ?? palette.expression ?? 'calm',
     fx: req.showVitalsFx ?? true,
     styleId: style.id,
@@ -237,6 +240,7 @@ export function bakeFlatAnimeSprite2D(req: BakeFlatAnimeSpriteRequest): Promise<
     const width = Math.max(96, Math.min(512, Math.round(req.width ?? 256)));
     const height = Math.max(128, Math.min(768, Math.round(req.height ?? 384)));
     const framingMode = req.framingMode ?? 'auto';
+    const renderStyle = req.renderStyle ?? 'cel';
     const viewAngle = req.viewAngle ?? (req.palette.viewAngle as Rig2DViewAngle | undefined) ?? 'three-quarter';
     const yawDeg = viewAngleToYawDeg(viewAngle);
     const yawRad = THREE.MathUtils.degToRad(yawDeg);
@@ -287,7 +291,7 @@ export function bakeFlatAnimeSprite2D(req: BakeFlatAnimeSpriteRequest): Promise<
         },
         req.style.render,
         profile,
-        { transparentBackdrop: true },
+        { transparentBackdrop: true, renderStyle },
       );
       const restoreChibi = framingMode === 'chibi' ? applyChibiProportionsTemporary(tempRig) : null;
       let joints2D: Partial<Record<HumanoidJointKey, ScreenJoint2D>> = {};
@@ -326,11 +330,19 @@ export function bakeFlatAnimeSprite2D(req: BakeFlatAnimeSpriteRequest): Promise<
           showVitalsFx: req.showVitalsFx ?? true,
           showSkeleton: false,
           showGroundShadow: false,
+          renderStyle,
+          transparentBackdrop: true,
           playerLabel: req.playerLabel,
           style: req.style,
           animationState: req.animationState,
         });
         ctx.drawImage(fxCanvas, 0, 0);
+      }
+      if (renderStyle === 'pixel-art') {
+        applyPixelArtPass(outCanvas, outCanvas, {
+          targetHeight: framingMode === 'vn-portrait' ? 96 : 128,
+          transparent: true,
+        });
       }
 
       const entry: BakedSpriteEntry<HTMLCanvasElement> = {
@@ -367,6 +379,7 @@ export interface TurnaroundSheetExportOptions {
   palette: RigPalette;
   style: ArtStylePreset;
   framingMode?: Flat2DFramingMode;
+  renderStyle?: Flat2DRenderStyle;
   showVitalsFx?: boolean;
   name?: string;
   frameWidth?: number;
@@ -401,6 +414,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
     palette,
     style,
     framingMode = 'auto',
+    renderStyle = 'cel',
     showVitalsFx = true,
     name = 'character',
     frameWidth = 512,
@@ -455,7 +469,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
       },
       style.render,
       profile,
-      { transparentBackdrop: true },
+      { transparentBackdrop: true, renderStyle },
     );
     const restoreChibi = framingMode === 'chibi' ? applyChibiProportionsTemporary(rig) : null;
 
@@ -483,26 +497,56 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
         renderer.render(scene, orthoCam);
 
         const ox = i * frameWidth;
-        sheetCtx.drawImage(renderer.domElement, ox, 0, frameWidth, frameHeight);
-
         const joints2D = projectJointsToScreen2D(rig.getJointWorldPositions(), orthoCam, frameWidth, frameHeight);
-        if (showVitalsFx || framingMode === 'vn-portrait') {
-          renderFlatAnimeOverlay2D(fxCtx, {
-            width: frameWidth,
-            height: frameHeight,
-            palette,
-            joints2D,
-            elapsedSeconds: 0,
-            yawDeg: slot.yawDeg,
-            pitchDeg: 0,
-            framingMode,
-            showVitalsFx,
-            showSkeleton: false,
-            showGroundShadow: false,
-            playerLabel: name,
-            style,
+        if (renderStyle === 'pixel-art') {
+          fxCtx.clearRect(0, 0, frameWidth, frameHeight);
+          if (showVitalsFx || framingMode === 'vn-portrait') {
+            renderFlatAnimeOverlay2D(fxCtx, {
+              width: frameWidth,
+              height: frameHeight,
+              palette,
+              joints2D,
+              elapsedSeconds: 0,
+              yawDeg: slot.yawDeg,
+              pitchDeg: 0,
+              framingMode,
+              showVitalsFx,
+              showSkeleton: false,
+              showGroundShadow: false,
+              renderStyle,
+              transparentBackdrop: true,
+              playerLabel: name,
+              style,
+            });
+          }
+          applyPixelArtPass(renderer.domElement, fxCanvas, {
+            targetHeight: framingMode === 'vn-portrait' ? 96 : 128,
+            overlayCanvas: fxCanvas,
+            transparent: true,
           });
           sheetCtx.drawImage(fxCanvas, ox, 0);
+        } else {
+          sheetCtx.drawImage(renderer.domElement, ox, 0, frameWidth, frameHeight);
+          if (showVitalsFx || framingMode === 'vn-portrait') {
+            renderFlatAnimeOverlay2D(fxCtx, {
+              width: frameWidth,
+              height: frameHeight,
+              palette,
+              joints2D,
+              elapsedSeconds: 0,
+              yawDeg: slot.yawDeg,
+              pitchDeg: 0,
+              framingMode,
+              showVitalsFx,
+              showSkeleton: false,
+              showGroundShadow: false,
+              renderStyle,
+              transparentBackdrop: true,
+              playerLabel: name,
+              style,
+            });
+            sheetCtx.drawImage(fxCanvas, ox, 0);
+          }
         }
 
         manifestFrames.push({

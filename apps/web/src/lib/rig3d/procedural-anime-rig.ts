@@ -644,7 +644,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const surfaceChannels = createSurfaceChannels(skinMat.userData.perfusionUniforms as SurfaceChannelUniforms);
 
   const pupilScale = 0.92 + clamp(pal.arousalDilate ?? 0.25, 0, 1) * 0.24;
-  const eyePack = createPbrEyeMaterial(ramps, render, profile, pupilScale);
+  const eyePack = createPbrEyeMaterial(ramps, render, profile, pupilScale, pal.faceArchetype);
   trackMat(eyePack.material);
   trackTex(eyePack.map);
 

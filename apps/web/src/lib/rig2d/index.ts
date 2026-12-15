@@ -9,4 +9,5 @@ export * from './anime-clothing-2d';
 export * from './rig2d-puppet';
 export * from './flat-anime-camera';
 export * from './anime-overlay-2d';
+export * from './pixel-art-pass';
 export * from './sprite-baker-2d';

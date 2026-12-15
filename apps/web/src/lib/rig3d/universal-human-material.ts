@@ -3,7 +3,7 @@ import { NAIL_FINISHES, type NailFinishId, type RigPalette, hexToRgb, mixHex, ty
 import type { ArtStyleRender } from '@lifesim/images';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
 import { createSurfaceChannelUniforms, SURFACE_CHANNEL_COUNT, type SurfaceChannelUniforms } from './surface-channels';
-import { resolveStudioLighting, rigStyleInfo, type RigStyleProfile } from './style-profile';
+import { resolveEffectiveFaceArchetype, resolveStudioLighting, rigStyleInfo, type RigStyleProfile } from './style-profile';
 
 type Finishes = Pick<RigPalette, 'fingernails' | 'toenails'>;
 type FinishUniforms = { fingers: THREE.Vector4; toes: THREE.Vector4 };
@@ -149,6 +149,10 @@ function attachUniversalSkinShader(
     shader.uniforms.uFlatInkColor = FLAT_ANIME_UNIFORMS.uFlatInkColor;
     shader.uniforms.uFlatWarmth = FLAT_ANIME_UNIFORMS.uFlatWarmth;
     shader.uniforms.uFlatGrazingInk = FLAT_ANIME_UNIFORMS.uFlatGrazingInk;
+    shader.uniforms.uFlatMode = FLAT_ANIME_UNIFORMS.uFlatMode;
+    shader.uniforms.uFlatTheme = FLAT_ANIME_UNIFORMS.uFlatTheme;
+    shader.uniforms.uFlatFaceFlatten = FLAT_ANIME_UNIFORMS.uFlatFaceFlatten;
+    shader.uniforms.uFlatShadowTint = FLAT_ANIME_UNIFORMS.uFlatShadowTint;
 
     // Surface-region pigment (T-2518): rgb + (1 - coverage), so meshes without the attribute stay untinted.
     // Skin stretch (T-2520): x = signed edge stretch vs rest (−1 compressed .. 1 taut), y = contact/tension intensity.
@@ -178,7 +182,26 @@ function attachUniversalSkinShader(
         attribute vec4 regionDisc;
         varying vec4 vRegionDisc;
         attribute vec4 regionDiscColor;
-        varying vec4 vRegionDiscColor;`,
+        varying vec4 vRegionDiscColor;
+        attribute vec3 aFaceFlatNormal;
+        attribute float aFaceFlatMask;
+        varying vec3 vFlatFaceNormView;
+        varying float vFlatFaceMask;`,
+      )
+      .replace(
+        '#include <skinnormal_vertex>',
+        `#include <skinnormal_vertex>
+        vec3 flatObjNorm = aFaceFlatNormal;
+        if (aFaceFlatMask > 0.001 && dot(flatObjNorm, flatObjNorm) > 0.01) {
+          #ifdef USE_SKINNING
+          flatObjNorm = vec4(skinMatrix * vec4(flatObjNorm, 0.0)).xyz;
+          #endif
+          float fNormLen = length(flatObjNorm);
+          vFlatFaceNormView = fNormLen > 1e-4 ? normalize(normalMatrix * (flatObjNorm / fNormLen)) : vec3(0.0, 0.0, 1.0);
+        } else {
+          vFlatFaceNormView = vec3(0.0, 0.0, 1.0);
+        }
+        vFlatFaceMask = aFaceFlatMask;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -330,6 +353,12 @@ function attachUniversalSkinShader(
         uniform vec3 uFlatInkColor;
         uniform float uFlatWarmth;
         uniform float uFlatGrazingInk;
+        uniform float uFlatMode;
+        uniform float uFlatTheme;
+        uniform float uFlatFaceFlatten;
+        uniform vec3 uFlatShadowTint;
+        varying vec3 vFlatFaceNormView;
+        varying float vFlatFaceMask;
         #define SKIN_CHANNELS ${SURFACE_CHANNEL_COUNT}
         ${SKIN_DETAIL_GLSL}`,
       )
@@ -338,6 +367,9 @@ function attachUniversalSkinShader(
         `
         if (uFlat2D > 0.5) {
           vec3 fNorm = normalize(normal);
+          if (vFlatFaceMask > 0.001 && uFlatFaceFlatten > 0.001) {
+            fNorm = normalize(mix(fNorm, normalize(vFlatFaceNormView), clamp(vFlatFaceMask * uFlatFaceFlatten, 0.0, 0.96)));
+          }
           vec3 fView = normalize(vViewPosition);
           float fNdv = clamp(dot(fNorm, fView), 0.0, 1.0);
           float fTaut = clamp(vSkinStretch.x, 0.0, 1.0);
@@ -345,22 +377,56 @@ function attachUniversalSkinShader(
           vec3 baseSkin = diffuseColor.rgb;
           float flatFlush = clamp(uFlushStrength * (0.28 + 0.36 * fPress + 0.22 * fTaut) + uPulseMod * 0.04 + fPress * 0.08, 0.0, 0.42);
           baseSkin = mix(baseSkin, mix(baseSkin, uFlushColor, 0.44), flatFlush);
-          float effFlatCel = max(uCelMix, uFlatCelMix);
-          float fCut = mix(0.11, 0.024, clamp(effFlatCel, 0.0, 1.0));
+
+          float isCelMode = 1.0 - step(0.5, uFlatMode);
+          float isDrawnMode = step(0.5, uFlatMode) * step(uFlatMode, 1.5);
+          float isComicMode = step(1.5, uFlatMode) * step(uFlatMode, 2.5);
+          float isWaterMode = step(2.5, uFlatMode) * step(uFlatMode, 3.5);
+          float isPixelMode = step(3.5, uFlatMode);
+          float comicAmt = max(isComicMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 2.0))) * 0.58);
+          float waterAmt = max(isWaterMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 3.0))) * 0.88);
+          float photoAmt = isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 4.0)));
+
+          float fThresh = mix(-0.04, -0.22, isDrawnMode);
+          float effFlatCel = max(uCelMix * (1.0 - max(waterAmt, photoAmt)), uFlatCelMix);
+          float fCut = mix(0.11, 0.022, clamp(effFlatCel, 0.0, 1.0));
+          fCut = mix(fCut, 0.014, max(isDrawnMode, max(isComicMode, isPixelMode)));
+          fCut = mix(fCut, 0.36, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
           float fNdl = dot(fNorm, normalize(vec3(-0.34, 0.58, 0.74)));
-          float fLitMask = smoothstep(-0.04 - fCut, -0.04 + fCut, fNdl);
-          vec3 animeShadow = mix(baseSkin * vec3(0.76, 0.64, 0.70), max(uShadowColor * 1.12, baseSkin * vec3(0.74, 0.62, 0.68)), 0.46);
-          vec3 animeLit = baseSkin * 1.04;
-          float termEdge = exp(-pow((fNdl + 0.04) / max(fCut * 2.2, 0.045), 2.0));
+          float fLitMask = smoothstep(fThresh - fCut, fThresh + fCut, fNdl);
+
+          vec3 animeShadow = mix(baseSkin * uFlatShadowTint, max(uShadowColor * 1.08, baseSkin * vec3(0.76, 0.64, 0.72)), 0.34);
+          vec3 animeLit = baseSkin * mix(1.04, 1.015, isDrawnMode);
+          float termEdge = exp(-pow((fNdl - fThresh) / max(fCut * 2.1, 0.045), 2.0));
           vec3 warmTerm = mix(uSubsurfaceColor * 1.16, baseSkin * vec3(1.08, 0.78, 0.70), 0.55);
           vec3 flatSkin = mix(animeShadow, animeLit, fLitMask);
-          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42));
-          float fRim = smoothstep(0.68, 0.90, 1.0 - fNdv) * fLitMask;
-          flatSkin += baseSkin * (fRim * 0.08);
+          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * (1.0 - comicAmt * 0.65));
+
+          if (comicAmt > 0.05) {
+            vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
+            float hDot = 1.0 - smoothstep(0.24, 0.34, length(hCell));
+            float shBand = (1.0 - fLitMask) * smoothstep(-0.44, fThresh, fNdl);
+            flatSkin = mix(flatSkin, mix(flatSkin * 0.62, uFlatInkColor, 0.46), hDot * shBand * comicAmt * 0.78);
+            float coreInk = 1.0 - smoothstep(-0.50, -0.34, fNdl);
+            flatSkin = mix(flatSkin, mix(animeShadow * 0.72, uFlatInkColor, 0.34), coreInk * comicAmt * 0.55);
+          }
+
+          if (waterAmt > 0.05) {
+            float paperNoise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+            float paperWeave = sin(gl_FragCoord.x * 0.24) * sin(gl_FragCoord.y * 0.24) * 0.5 + 0.5;
+            float tooth = mix(-0.04, 0.05, paperNoise * 0.55 + paperWeave * 0.45);
+            flatSkin *= 1.0 + tooth * waterAmt;
+            float wetEdge = exp(-pow((fNdl + 0.02) / 0.14, 2.0));
+            flatSkin = mix(flatSkin, flatSkin * vec3(0.95, 0.80, 0.72), wetEdge * waterAmt * 0.35);
+          }
+
+          float fRim = smoothstep(0.70, 0.92, 1.0 - fNdv) * fLitMask;
+          flatSkin += baseSkin * (fRim * mix(0.08, 0.04, isDrawnMode));
           #ifndef STUDIO_CAVITY
           if (uFlatGrazingInk > 0.01) {
+            float faceDamp = 1.0 - vFlatFaceMask * mix(0.35, 0.88, isDrawnMode);
             float fGraze = smoothstep(0.14, 0.02, fNdv);
-            flatSkin = mix(flatSkin, uFlatInkColor, clamp(fGraze * uFlatGrazingInk * 0.52, 0.0, 0.24));
+            flatSkin = mix(flatSkin, uFlatInkColor, clamp(fGraze * uFlatGrazingInk * 0.52 * faceDamp, 0.0, 0.26));
           }
           #endif
           #ifdef STUDIO_CAVITY
@@ -440,7 +506,7 @@ function attachUniversalSkinShader(
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v11-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-skin-v12-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(
@@ -581,6 +647,7 @@ export function paintUniversalEyeCanvas(
   render: ArtStyleRender,
   profile: RigStyleProfile,
   pupilScale = 1.0,
+  faceArchetype?: string,
 ): HTMLCanvasElement {
   const S = 512;
   canvas.width = S;
@@ -591,7 +658,8 @@ export function paintUniversalEyeCanvas(
   const cx = S * 0.5;
   const cy = S * 0.5;
   const maxR = S * 0.5;
-  const isCel = profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime';
+  const arch = resolveEffectiveFaceArchetype(faceArchetype, profile);
+  const isCel = profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime' || arch === 'soft-moe' || arch === 'classic-90s';
   const isPainterly = profile.theme === 'painterly-cozy';
 
   // 1. Creamy off-white sclera + peripheral rose warmth
@@ -602,7 +670,7 @@ export function paintUniversalEyeCanvas(
   ctx.fillStyle = scleraGrad;
   ctx.fillRect(0, 0, S, S);
 
-  if (profile.theme === 'editorial-realism') {
+  if (arch === 'realistic' && profile.theme === 'editorial-realism') {
     ctx.save();
     ctx.globalAlpha = 0.08;
     ctx.strokeStyle = '#c87e7e';
@@ -622,26 +690,30 @@ export function paintUniversalEyeCanvas(
     ctx.restore();
   }
 
-  const irisR = maxR * clamp(profile.irisRadiusRatio, 0.36, 0.58);
-  const pupilR = irisR * lerp(0.34, 0.42, profile.stylization) * clamp(pupilScale, 0.85, 1.24);
+  const archIrisMult = arch === 'soft-moe' ? 1.12 : arch === 'classic-90s' ? 1.06 : arch === 'sharp-cool' ? 0.92 : arch === 'realistic' ? 0.9 : 1.0;
+  const irisR = maxR * clamp(profile.irisRadiusRatio * archIrisMult, 0.34, 0.62);
+  const irisRx = arch === 'classic-90s' ? irisR * 0.88 : irisR;
+  const irisRy = arch === 'classic-90s' ? irisR * 1.12 : arch === 'soft-moe' ? irisR * 1.05 : irisR;
+  const pupilR =
+    irisR * lerp(0.34, 0.42, profile.stylization) * (arch === 'sharp-cool' ? 0.88 : arch === 'soft-moe' ? 1.06 : 1.0) * clamp(pupilScale, 0.85, 1.24);
 
   // 2. Layered Iris
   ctx.save();
   ctx.beginPath();
-  ctx.arc(cx, cy, irisR * 1.03, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, irisRx * 1.03, irisRy * 1.03, 0, 0, Math.PI * 2);
   ctx.clip();
 
-  const irisGrad = ctx.createRadialGradient(cx, cy + irisR * 0.14, pupilR * 0.85, cx, cy, irisR);
+  const irisGrad = ctx.createRadialGradient(cx, cy + irisRy * 0.14, pupilR * 0.85, cx, cy, Math.max(irisRx, irisRy));
   irisGrad.addColorStop(0, isCel ? ramps.iris.darkTop : mixHex(ramps.iris.mid, '#a8844c', 0.2));
   irisGrad.addColorStop(0.36, ramps.iris.mid);
   irisGrad.addColorStop(0.76, ramps.iris.bounceBottom);
   irisGrad.addColorStop(0.92, mixHex(ramps.iris.darkTop, ramps.iris.limbal, profile.limbalStrength * 0.65));
   irisGrad.addColorStop(1, ramps.iris.limbal);
   ctx.fillStyle = irisGrad;
-  ctx.fillRect(cx - irisR * 1.05, cy - irisR * 1.05, irisR * 2.1, irisR * 2.1);
+  ctx.fillRect(cx - irisRx * 1.08, cy - irisRy * 1.08, irisRx * 2.16, irisRy * 2.16);
 
   if (!isPainterly) {
-    const strandCount = isCel ? 48 : 72;
+    const strandCount = arch === 'soft-moe' ? 32 : isCel ? 48 : 72;
     for (let i = 0; i < strandCount; i++) {
       const a = (i / strandCount) * Math.PI * 2;
       const jitter = ((i * 73) % 19) / 19;
@@ -650,19 +722,19 @@ export function paintUniversalEyeCanvas(
       ctx.lineWidth = 1.1 + jitter * 1.5;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * (pupilR * 1.05), cy + Math.sin(a) * (pupilR * 1.05));
-      ctx.lineTo(cx + Math.cos(a + 0.02) * (irisR * 0.92), cy + Math.sin(a + 0.02) * (irisR * 0.92));
+      ctx.lineTo(cx + Math.cos(a + 0.02) * (irisRx * 0.92), cy + Math.sin(a + 0.02) * (irisRy * 0.92));
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
   }
 
   // Soft/crisp limbal ring
-  const limbal = ctx.createRadialGradient(cx, cy, irisR * 0.82, cx, cy, irisR * 1.02);
+  const limbal = ctx.createRadialGradient(cx, cy, irisR * 0.82, cx, cy, Math.max(irisRx, irisRy) * 1.04);
   limbal.addColorStop(0, 'rgba(10, 12, 20, 0)');
-  limbal.addColorStop(0.6, `rgba(12, 14, 22, ${0.46 * profile.limbalStrength})`);
-  limbal.addColorStop(1, 'rgba(12, 14, 22, 0.82)');
+  limbal.addColorStop(0.6, `rgba(12, 14, 22, ${(arch === 'sharp-cool' ? 0.62 : 0.46) * profile.limbalStrength})`);
+  limbal.addColorStop(1, 'rgba(12, 14, 22, 0.84)');
   ctx.fillStyle = limbal;
-  ctx.fillRect(cx - irisR * 1.05, cy - irisR * 1.05, irisR * 2.1, irisR * 2.1);
+  ctx.fillRect(cx - irisRx * 1.08, cy - irisRy * 1.08, irisRx * 2.16, irisRy * 2.16);
 
   // Pupil
   const pupilGrad = ctx.createRadialGradient(cx, cy, pupilR * 0.65, cx, cy, pupilR);
@@ -675,13 +747,13 @@ export function paintUniversalEyeCanvas(
   ctx.fill();
 
   // Luminous lower caustic arc (muted in realism, vivid crescent in anime presets)
-  const lowerBounce = ctx.createRadialGradient(cx, cy + irisR * 0.38, 0, cx, cy + irisR * 0.38, irisR * 0.56);
+  const lowerBounce = ctx.createRadialGradient(cx, cy + irisRy * 0.38, 0, cx, cy + irisRy * 0.38, irisRx * 0.58);
   lowerBounce.addColorStop(0, ramps.iris.bounceBottom);
   lowerBounce.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.globalAlpha = isCel ? 0.54 : isPainterly ? 0.32 : 0.14;
+  ctx.globalAlpha = arch === 'soft-moe' ? 0.68 : isCel ? 0.54 : isPainterly ? 0.32 : 0.14;
   ctx.fillStyle = lowerBounce;
   ctx.beginPath();
-  ctx.arc(cx, cy + irisR * 0.34, irisR * 0.56, 0, Math.PI * 2);
+  ctx.arc(cx, cy + irisRy * 0.34, irisRx * 0.58, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
   ctx.restore();
@@ -694,17 +766,28 @@ export function paintUniversalEyeCanvas(
   ctx.fillStyle = lidAO;
   ctx.fillRect(0, 0, S, S);
 
-  // Catchlights (subtle realistic speck vs vibrant anime double catchlight)
-  const catchAlpha = isCel ? 0.82 : isPainterly ? 0.52 : 0.34;
+  // Archetype-specific anime catchlights
+  const catchAlpha = arch === 'soft-moe' || arch === 'classic-90s' ? 0.94 : isCel ? 0.84 : isPainterly ? 0.52 : 0.34;
   ctx.fillStyle = `rgba(255, 253, 250, ${catchAlpha})`;
   ctx.beginPath();
-  ctx.ellipse(cx - irisR * 0.34, cy - irisR * 0.34, irisR * (isCel ? 0.19 : 0.11), irisR * (isCel ? 0.15 : 0.08), -0.35, 0, Math.PI * 2);
+  if (arch === 'classic-90s') {
+    ctx.ellipse(cx - irisRx * 0.32, cy - irisRy * 0.36, irisRx * 0.24, irisRy * 0.13, -0.15, 0, Math.PI * 2);
+  } else if (arch === 'sharp-cool') {
+    ctx.ellipse(cx - irisRx * 0.34, cy - irisRy * 0.32, irisRx * 0.16, irisRy * 0.08, -0.6, 0, Math.PI * 2);
+  } else {
+    ctx.ellipse(cx - irisRx * 0.34, cy - irisRy * 0.34, irisRx * (isCel ? 0.21 : 0.11), irisRy * (isCel ? 0.17 : 0.08), -0.35, 0, Math.PI * 2);
+  }
   ctx.fill();
   if (render.catchlights >= 2 || isCel) {
-    ctx.fillStyle = `rgba(255, 253, 250, ${catchAlpha * 0.72})`;
+    ctx.fillStyle = `rgba(255, 253, 250, ${catchAlpha * 0.78})`;
     ctx.beginPath();
-    ctx.arc(cx + irisR * 0.28, cy + irisR * 0.26, irisR * 0.07, 0, Math.PI * 2);
+    ctx.arc(cx + irisRx * 0.28, cy + irisRy * 0.26, irisR * (arch === 'soft-moe' ? 0.1 : 0.075), 0, Math.PI * 2);
     ctx.fill();
+    if (arch === 'soft-moe') {
+      ctx.beginPath();
+      ctx.arc(cx + irisRx * 0.16, cy - irisRy * 0.42, irisR * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   return canvas;
@@ -715,10 +798,11 @@ export function createPbrEyeMaterial(
   render: ArtStyleRender,
   profile: RigStyleProfile,
   pupilScale = 1.0,
+  faceArchetype?: string,
 ): { material: THREE.MeshPhysicalMaterial; map: THREE.Texture } {
   const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.iris.mid, (ctx) => {
-    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile, pupilScale);
+    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile, pupilScale, faceArchetype);
   });
   const material = new THREE.MeshPhysicalMaterial({
     map,
@@ -750,7 +834,7 @@ export function createPbrEyeMaterial(
         #include <tonemapping_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-eye-v2-${profile.theme}`;
+  material.customProgramCacheKey = () => `universal-eye-v3-${profile.theme}-${faceArchetype ?? 'auto'}`;
   return { material, map };
 }
 
@@ -857,6 +941,9 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
     shader.uniforms.uHairCel = { value: celMix };
     shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
     shader.uniforms.uFlatCelMix = FLAT_ANIME_UNIFORMS.uFlatCelMix;
+    shader.uniforms.uFlatMode = FLAT_ANIME_UNIFORMS.uFlatMode;
+    shader.uniforms.uFlatTheme = FLAT_ANIME_UNIFORMS.uFlatTheme;
+    shader.uniforms.uFlatInkColor = FLAT_ANIME_UNIFORMS.uFlatInkColor;
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -867,7 +954,10 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
         uniform float uHaloStrength;
         uniform float uHairCel;
         uniform float uFlat2D;
-        uniform float uFlatCelMix;`,
+        uniform float uFlatCelMix;
+        uniform float uFlatMode;
+        uniform float uFlatTheme;
+        uniform vec3 uFlatInkColor;`,
       )
       .replace(
         '#include <tonemapping_fragment>',
@@ -877,15 +967,33 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
           vec3 hView = normalize(vViewPosition);
           float hNdv = clamp(dot(hNorm, hView), 0.0, 1.0);
           float hNdl = dot(hNorm, normalize(vec3(-0.28, 0.62, 0.73)));
-          float hSharp = mix(0.06, 0.018, clamp(uFlatCelMix, 0.0, 1.0));
-          float hLit = smoothstep(-0.08 - hSharp, -0.08 + hSharp, hNdl);
+          float isCelMode = 1.0 - step(0.5, uFlatMode);
+          float isDrawnMode = step(0.5, uFlatMode) * step(uFlatMode, 1.5);
+          float isComicMode = step(1.5, uFlatMode) * step(uFlatMode, 2.5);
+          float isWaterMode = step(2.5, uFlatMode) * step(uFlatMode, 3.5);
+          float comicAmt = max(isComicMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 2.0))) * 0.58);
+          float waterAmt = max(isWaterMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 3.0))) * 0.88);
+          float photoAmt = isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 4.0)));
+          float hThresh = mix(-0.08, -0.20, isDrawnMode);
+          float hSharp = mix(0.06, 0.016, clamp(uFlatCelMix, 0.0, 1.0));
+          hSharp = mix(hSharp, 0.28, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
+          float hLit = smoothstep(hThresh - hSharp, hThresh + hSharp, hNdl);
           vec3 hDark = mix(diffuseColor.rgb * 0.70, uHairShadow, 0.45);
           vec3 hCol = mix(hDark, diffuseColor.rgb * 1.06, hLit);
+          if (comicAmt > 0.05) {
+            vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
+            float hDot = 1.0 - smoothstep(0.24, 0.34, length(hCell));
+            hCol = mix(hCol, mix(hDark * 0.75, uFlatInkColor, 0.52), hDot * (1.0 - hLit) * comicAmt * 0.72);
+          }
+          if (waterAmt > 0.05) {
+            float hWeave = sin(gl_FragCoord.x * 0.24) * sin(gl_FragCoord.y * 0.24) * 0.5 + 0.5;
+            hCol *= 1.0 + mix(-0.04, 0.05, hWeave) * waterAmt;
+          }
           float bandV = smoothstep(0.18, 0.32, abs(hNorm.y - 0.22));
           float ringRaw = (1.0 - bandV) * pow(clamp(dot(hNorm, normalize(vec3(-0.18, 0.55, 0.82))), 0.0, 1.0), 4.5);
           float ringMask = smoothstep(0.28, 0.36, ringRaw);
           vec3 hairHighlight = diffuseColor.rgb * 1.56 + uHaloColor * 0.14;
-          hCol = mix(hCol, hairHighlight, ringMask * 0.65);
+          hCol = mix(hCol, hairHighlight, ringMask * 0.65 * (1.0 - waterAmt * 0.6));
           float hRim = smoothstep(0.72, 0.95, 1.0 - hNdv);
           hCol += uHaloColor * (hRim * 0.06);
           gl_FragColor.rgb = hCol;
@@ -919,7 +1027,7 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-hair-v6-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-hair-v7-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
 }
 
 /** Opaque sculpted hair volume material (scalp dome & under-layers). */
@@ -1057,6 +1165,9 @@ export function createClothingMaterial(
     shader.uniforms.uFlatCelMix = FLAT_ANIME_UNIFORMS.uFlatCelMix;
     shader.uniforms.uFlatInkColor = FLAT_ANIME_UNIFORMS.uFlatInkColor;
     shader.uniforms.uFlatGrazingInk = FLAT_ANIME_UNIFORMS.uFlatGrazingInk;
+    shader.uniforms.uFlatMode = FLAT_ANIME_UNIFORMS.uFlatMode;
+    shader.uniforms.uFlatTheme = FLAT_ANIME_UNIFORMS.uFlatTheme;
+    shader.uniforms.uFlatShadowTint = FLAT_ANIME_UNIFORMS.uFlatShadowTint;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -1067,7 +1178,10 @@ export function createClothingMaterial(
         uniform float uFlat2D;
         uniform float uFlatCelMix;
         uniform vec3 uFlatInkColor;
-        uniform float uFlatGrazingInk;`,
+        uniform float uFlatGrazingInk;
+        uniform float uFlatMode;
+        uniform float uFlatTheme;
+        uniform vec3 uFlatShadowTint;`,
       )
       .replace(
         '#include <tonemapping_fragment>',
@@ -1077,11 +1191,30 @@ export function createClothingMaterial(
           vec3 cView = normalize(vViewPosition);
           float cNdv = clamp(dot(cNorm, cView), 0.0, 1.0);
           float cNdl = dot(cNorm, normalize(vec3(-0.32, 0.58, 0.74)));
-          float cCut = mix(0.11, 0.026, clamp(uFlatCelMix, 0.0, 1.0));
-          float cLitMask = smoothstep(-0.06 - cCut, -0.06 + cCut, cNdl);
-          vec3 cDark = diffuseColor.rgb * vec3(0.68, 0.67, 0.78);
+          float isCelMode = 1.0 - step(0.5, uFlatMode);
+          float isDrawnMode = step(0.5, uFlatMode) * step(uFlatMode, 1.5);
+          float isComicMode = step(1.5, uFlatMode) * step(uFlatMode, 2.5);
+          float isWaterMode = step(2.5, uFlatMode) * step(uFlatMode, 3.5);
+          float comicAmt = max(isComicMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 2.0))) * 0.58);
+          float waterAmt = max(isWaterMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 3.0))) * 0.88);
+          float photoAmt = isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 4.0)));
+          float cThresh = mix(-0.06, -0.20, isDrawnMode);
+          float cCut = mix(0.11, 0.024, clamp(uFlatCelMix, 0.0, 1.0));
+          cCut = mix(cCut, 0.30, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
+          float cLitMask = smoothstep(cThresh - cCut, cThresh + cCut, cNdl);
+          vec3 cDark = diffuseColor.rgb * mix(vec3(0.68, 0.67, 0.78), uFlatShadowTint, 0.55);
           vec3 cLit = diffuseColor.rgb * 1.04;
           vec3 cFlat = mix(cDark, cLit, cLitMask);
+          if (comicAmt > 0.05) {
+            vec2 cCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
+            float cDot = 1.0 - smoothstep(0.24, 0.34, length(cCell));
+            cFlat = mix(cFlat, mix(cDark * 0.75, uFlatInkColor, 0.48), cDot * (1.0 - cLitMask) * comicAmt * 0.74);
+          }
+          if (waterAmt > 0.05) {
+            float cNoise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+            float cWeave = sin(gl_FragCoord.x * 0.24) * sin(gl_FragCoord.y * 0.24) * 0.5 + 0.5;
+            cFlat *= 1.0 + mix(-0.04, 0.05, cNoise * 0.5 + cWeave * 0.5) * waterAmt;
+          }
           float cRim = smoothstep(0.72, 0.94, 1.0 - cNdv) * cLitMask;
           cFlat += diffuseColor.rgb * (cRim * 0.1);
           if (uFlatGrazingInk > 0.01) {
@@ -1115,7 +1248,7 @@ export function createClothingMaterial(
         #include <dithering_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-cloth-v4-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  material.customProgramCacheKey = () => `universal-cloth-v5-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 
   return { material, map };
 }

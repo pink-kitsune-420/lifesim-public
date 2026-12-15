@@ -1,12 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { artStylePresets, resolveArtStyle, type RigPalette } from '@lifesim/bundled';
-import { beginFlatAnimeScenePass, FLAT_ANIME_UNIFORMS, resolveFlatAnimeStyleParams, resolveStyleProfile } from '../src/lib/rig3d';
+import { artStylePresets, CHARACTER_FACE_OPTIONS, resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
+import {
+  beginFlatAnimeScenePass,
+  FLAT_2D_STYLE_OPTIONS,
+  FLAT_ANIME_UNIFORMS,
+  resolveFlatAnimeStyleParams,
+  resolveMorphWeights,
+  resolveStyleProfile,
+} from '../src/lib/rig3d';
 import {
   applyChibiProportionsTemporary,
   BakedSpriteCache,
   ORTHO_STANDOFF_M,
   orthoMetresPerPixel,
+  quantizePixelArtData,
   renderFlatAnimeOverlay2D,
   syncOrthoCameraFromPerspective,
   zoomOrthoTowardCursor,
@@ -81,25 +89,73 @@ function makeOverlayMockCtx(): { ctx: CanvasRenderingContext2D; counts: { stroke
 }
 
 describe('2.5D Flat-Anime Camera, Style Params & Baker Cache', () => {
-  it('resolves clean flat-anime shading parameters across every built-in and custom art style', () => {
+  it('resolves style-native 2D shading parameters across all 5 art styles and all 5 2D render modes', () => {
+    const celMixes = new Set<string>();
     for (const preset of artStylePresets()) {
       const profile = resolveStyleProfile(preset.render);
-      const flat = resolveFlatAnimeStyleParams(preset.render, profile);
-      expect(flat.celMix).toBeGreaterThanOrEqual(0.62);
+      const flat = resolveFlatAnimeStyleParams(preset.render, profile, 'cel');
+      expect(flat.celMix).toBeGreaterThanOrEqual(0.2);
       expect(flat.celMix).toBeLessThanOrEqual(0.98);
-      expect(flat.inkGain).toBeGreaterThanOrEqual(0.7);
-      expect(flat.inkGain).toBeLessThanOrEqual(1.38);
+      expect(flat.inkGain).toBeGreaterThanOrEqual(0.22);
+      expect(flat.inkGain).toBeLessThanOrEqual(1.52);
       expect(flat.inkColor.startsWith('#')).toBe(true);
       expect(flat.backdrop.startsWith('#')).toBe(true);
+      celMixes.add(`${preset.id}:${flat.celMix.toFixed(2)}`);
     }
+    expect(celMixes.size).toBe(artStylePresets().length);
 
-    const photo = resolveArtStyle('editorial-realism');
-    const customFlat = resolveFlatAnimeStyleParams(
-      { ...photo.render, cel: true, line: 1.1, warmth: 0.35, lineColor: '#301d28' },
-      resolveStyleProfile(photo.render),
+    const modern = resolveArtStyle('semi-realistic-anime');
+    const modeParams = FLAT_2D_STYLE_OPTIONS.map((m) => resolveFlatAnimeStyleParams(modern.render, resolveStyleProfile(modern.render), m.id));
+    expect(new Set(modeParams.map((p) => p.modeId)).size).toBe(5);
+    expect(modeParams.find((p) => p.renderStyle === 'drawn-anime')!.faceFlatten).toBeGreaterThan(0.9);
+    expect(modeParams.find((p) => p.renderStyle === 'comic-halftone')!.inkGain).toBeGreaterThan(1.2);
+    expect(modeParams.find((p) => p.renderStyle === 'watercolor')!.celMix).toBeLessThan(0.45);
+  });
+
+  it('drives distinct facial morph vectors per anime archetype while preserving eye size monotonicity', () => {
+    const style = resolveArtStyle('semi-realistic-anime');
+    const profile = resolveStyleProfile(style.render);
+    const archetypes = CHARACTER_FACE_OPTIONS.faceArchetype.filter((a) => a.id !== 'auto');
+    const vectors = archetypes.map((a) => {
+      const pal = rigPaletteFromVisualSpec({ faceArchetype: a.id as never }, { actorId: 'arch-test' });
+      return resolveMorphWeights(pal, style.render, profile);
+    });
+    expect(new Set(vectors.map((v) => `${v.eyes_height.toFixed(2)}:${v.cheekbones.toFixed(2)}:${v.chin_width.toFixed(2)}`)).size).toBe(
+      archetypes.length,
     );
-    expect(customFlat.celMix).toBeGreaterThan(0.7);
-    expect(customFlat.inkColor).toBe('#301d28');
+
+    const smallEye = resolveMorphWeights(
+      rigPaletteFromVisualSpec({ faceArchetype: 'soft-moe', eyeSizePct: '85' }, { actorId: 'eye-test' }),
+      style.render,
+      profile,
+    );
+    const bigEye = resolveMorphWeights(
+      rigPaletteFromVisualSpec({ faceArchetype: 'soft-moe', eyeSizePct: '118' }, { actorId: 'eye-test' }),
+      style.render,
+      profile,
+    );
+    expect(bigEye.eyes_size).toBeGreaterThan(smallEye.eyes_size!);
+  });
+
+  it('quantizes pixel art buffer cleanly and adds 1px dark perimeter outline in transparent mode', () => {
+    const w = 8;
+    const h = 8;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let y = 2; y <= 5; y++) {
+      for (let x = 2; x <= 5; x++) {
+        const i = (y * w + x) * 4;
+        buf[i] = 240;
+        buf[i + 1] = 198;
+        buf[i + 2] = 172;
+        buf[i + 3] = 255;
+      }
+    }
+    quantizePixelArtData(buf, w, h, { transparent: true, levels: 12 });
+    const edgeIdx = (1 * w + 3) * 4;
+    expect(buf[edgeIdx + 3]).toBe(255);
+    expect(buf[edgeIdx]).toBeLessThan(40);
+    expect(buf[edgeIdx + 1]).toBeLessThan(40);
+    expect(buf[0 + 3]).toBe(0);
   });
 
   it('positions orthographic camera cleanly with 6 m standoff and exact pixel/zoom math', () => {

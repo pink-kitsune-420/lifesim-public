@@ -277,6 +277,33 @@ const DETAIL_SCALE: Record<StyleThemeId, number> = {
   'soft-anime-cel': 0.45,
 };
 
+export type ResolvedFaceArchetype = 'modern-anime' | 'soft-moe' | 'sharp-cool' | 'classic-90s' | 'manhwa' | 'realistic';
+
+/** Resolve explicit character face archetype override or infer a style-native default. */
+export function resolveEffectiveFaceArchetype(faceArchetype: string | undefined, profile: Pick<RigStyleProfile, 'theme'>): ResolvedFaceArchetype {
+  if (
+    faceArchetype === 'modern-anime' ||
+    faceArchetype === 'soft-moe' ||
+    faceArchetype === 'sharp-cool' ||
+    faceArchetype === 'classic-90s' ||
+    faceArchetype === 'manhwa'
+  ) {
+    return faceArchetype;
+  }
+  switch (profile.theme) {
+    case 'soft-anime-cel':
+      return 'soft-moe';
+    case 'semi-realistic-illustrated':
+      return 'manhwa';
+    case 'painterly-cozy':
+      return 'classic-90s';
+    case 'editorial-realism':
+      return 'realistic';
+    default:
+      return 'modern-anime';
+  }
+}
+
 export function rigStyleInfo(profile: RigStyleProfile): Rig3DStyleInfo {
   return {
     theme: profile.theme,
