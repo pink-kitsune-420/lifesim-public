@@ -6,6 +6,7 @@
 
 import { MINUTES_PER_DAY, type Game, type Id, type Json, type ModApi } from '@lifesim/engine';
 import { activeBodySchemaOf, mapTagsToSchemaZones, type BodySchemaDef } from './body-schemas';
+import { biologyProfileOf, applySyntheticTrainingProgress } from './biology-profiles';
 import {
   BODY_REGION_LABELS,
   BODY_ZONE_BY_ID,
@@ -382,6 +383,7 @@ export interface BodyZoneTrainResult {
   xpMult: number;
   freshSuggestion?: BodyZoneId;
   leveledUp: { zone: BodyZoneId; tier: ZoneTierLabel }[];
+  syntheticTrainingApplied?: boolean;
 }
 
 /**
@@ -426,8 +428,25 @@ export function applyBodyZoneTraining(
   }
 
   const intensity = Math.max(0.35, Math.min(2.5, opts?.intensity ?? 1));
-  const setsWorked = Math.max(0.5, opts?.setsWorked ?? Math.max(1, Math.round(intensity * 2.5)));
   const soothes = !!opts?.soothesSoreness;
+  const bioProfile = biologyProfileOf(game, who);
+  if (!bioProfile.hasOrganicMuscleGrowth && !bioProfile.canSimulateMyomerHypertrophy) {
+    const focus = soothes ? 'firmware' : primary.includes('core') || primary.includes('forearms') ? 'servo' : 'balanced';
+    const synth = applySyntheticTrainingProgress(game, who, intensity, focus);
+    game.narrate(
+      `Calibration updated (Servo ${synth.servoCalibration.toFixed(1)}, Firmware ${synth.firmwareOptimization.toFixed(1)}, Slots ${synth.modularUpgradeSlots}).`,
+      'good',
+    );
+    return {
+      primaryZones: primary,
+      secondaryZones: secondary,
+      soreZonesHit: [],
+      xpMult: 1,
+      leveledUp: [],
+      syntheticTrainingApplied: true,
+    };
+  }
+  const setsWorked = Math.max(0.5, opts?.setsWorked ?? Math.max(1, Math.round(intensity * 2.5)));
 
   const soreZonesHit = soothes ? [] : primary.filter((z) => zoneRecoveryOf(cur[z]?.fatigue ?? 0) === 'sore');
   const xpMult = soreZonesHit.length > 0 ? 0.75 : 1;

@@ -21,6 +21,120 @@ export const pairMotions = [
   ['all-fours', 'All fours'],
   ['kneeling-spread', 'Wide kneel'],
 ] as const;
+
+export const extraPairMotions = [
+  ...pairMotions,
+  ['jog', 'Jog'],
+  ['turn', 'Pivot turn'],
+  ['lounging', 'Lounging'],
+  ['cooking', 'Cooking'],
+  ['sleeping', 'Sleeping'],
+  ['flirting', 'Flirting'],
+  ['hugging', 'Hugging'],
+] as const;
+
+export type ActorSlot = 'A' | 'B' | 'C' | 'D';
+
+export interface ExtraActorSpec {
+  id: 'C' | 'D';
+  partner: 'Rowan' | 'Alex' | 'Match';
+  x: number;
+  y: number;
+  z: number;
+  turn: number;
+  scale: number;
+  motion: string;
+  modAnimationId?: string;
+  allow: boolean;
+}
+
+export interface PairTargetLink {
+  id: string;
+  from: ActorSlot;
+  to: ActorSlot;
+  actionId: string;
+}
+
+export interface GroupLayoutPreset {
+  id: string;
+  label: string;
+  actorCount: 2 | 3 | 4;
+  values: Readonly<Values>;
+  scaleA?: number;
+  scaleB?: number;
+  extras?: readonly ExtraActorSpec[];
+}
+
+export const DEFAULT_EXTRA_ACTORS: readonly ExtraActorSpec[] = [
+  { id: 'C', partner: 'Alex', x: 0, y: 0, z: 760, turn: 180, scale: 1.0, motion: 'idle', allow: false },
+  { id: 'D', partner: 'Rowan', x: -760, y: 0, z: 0, turn: 90, scale: 1.0, motion: 'idle', allow: false },
+];
+
+export const groupLayouts: readonly GroupLayoutPreset[] = [
+  {
+    id: 'duo-face',
+    label: 'Duo · Face to face',
+    actorCount: 2,
+    values: { 'pair.y': 0, 'pair.x': 720, 'pair.z': 0, 'pair.turnA': 90, 'pair.turnB': -90, 'pair.motionA': 'idle', 'pair.motionB': 'idle' },
+  },
+  {
+    id: 'duo-dance',
+    label: 'Duo · Dance',
+    actorCount: 2,
+    values: { 'pair.y': 0, 'pair.x': 1000, 'pair.z': 180, 'pair.turnA': 15, 'pair.turnB': -15, 'pair.motionA': 'dance', 'pair.motionB': 'dance' },
+  },
+  {
+    id: 'trio-circle',
+    label: 'Trio · Triangle staging',
+    actorCount: 3,
+    values: {
+      'pair.y': 0,
+      'pair.x': 780,
+      'pair.z': 0,
+      'pair.turnA': 90,
+      'pair.turnB': -90,
+      'pair.motionA': 'kneeling-spread',
+      'pair.motionB': 'lying-reclined',
+    },
+    extras: [
+      { id: 'C', partner: 'Alex', x: 390, y: 0, z: -720, turn: 0, scale: 1.0, motion: 'standing-wide', allow: true },
+      DEFAULT_EXTRA_ACTORS[1]!,
+    ],
+  },
+  {
+    id: 'trio-shared',
+    label: 'Trio · Shared centerpiece',
+    actorCount: 3,
+    values: {
+      'pair.y': 0,
+      'pair.x': 620,
+      'pair.z': 0,
+      'pair.turnA': 90,
+      'pair.turnB': -90,
+      'pair.motionA': 'standing-wide',
+      'pair.motionB': 'all-fours',
+    },
+    extras: [{ id: 'C', partner: 'Rowan', x: 1180, y: 0, z: 0, turn: -90, scale: 1.0, motion: 'kneeling', allow: true }, DEFAULT_EXTRA_ACTORS[1]!],
+  },
+  {
+    id: 'quartet-ensemble',
+    label: 'Quartet · 4-actor ensemble',
+    actorCount: 4,
+    values: {
+      'pair.y': 0,
+      'pair.x': 820,
+      'pair.z': 0,
+      'pair.turnA': 90,
+      'pair.turnB': -90,
+      'pair.motionA': 'standing-wide',
+      'pair.motionB': 'lying-reclined',
+    },
+    extras: [
+      { id: 'C', partner: 'Alex', x: 410, y: 0, z: -760, turn: 0, scale: 1.0, motion: 'kneeling', allow: true },
+      { id: 'D', partner: 'Match', x: 410, y: 0, z: 760, turn: 180, scale: 1.0, motion: 'flirting', allow: true },
+    ],
+  },
+];
 const common = { owner: 'pair', category: 'Pair', affects: ['transform'] } as const;
 function distance(id: string, label: string, initial: number, limit: number, unit: string, step: number): Definition {
   return {

@@ -162,7 +162,16 @@ export function positionCameraForRig(
   let dist = (frameHeight * (rig.kind === 'procedural' ? 2.32 : 2.18)) / zoomFactor;
   let effectiveYaw = yawRad;
 
-  if (preset === 'mouth') {
+  if (preset === 'full') {
+    const topology = rig.getTopologyMetrics?.();
+    if (topology && topology.cameraRadiusScale > 1) {
+      const [x, y, z] = topology.cameraTargetOffsetM;
+      targetX += x;
+      targetY += y;
+      targetZ += z;
+      dist *= topology.cameraRadiusScale;
+    }
+  } else if (preset === 'mouth') {
     const headSpan = rig.kind === 'procedural' && typeof rig.root.userData.headH === 'number' ? rig.root.userData.headH : m.height * 0.138;
     if (mouthPos) {
       targetX = mouthPos.x;

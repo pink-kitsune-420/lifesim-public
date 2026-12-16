@@ -1,0 +1,63 @@
+/**
+ * Modular world interfaces enabling future streamed outdoor neighborhoods (`ExteriorMap`),
+ * road networks, and drivable vehicles to plug directly into `WorldController` without rewrites.
+ */
+
+export interface WorldVec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface WorldAABB {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  heightM?: number;
+}
+
+export interface WorldPortal {
+  id: string;
+  label: string;
+  kind: 'door' | 'exit' | 'travel';
+  x: number;
+  z: number;
+  radiusM: number;
+  targetRoomId?: string;
+  targetPlaceId?: string;
+}
+
+export interface ZoneProvider {
+  readonly kind: 'interior' | 'exterior' | 'vehicle';
+  readonly zoneId: string;
+  readonly label: string;
+  readonly bounds: WorldAABB;
+  readonly colliders: readonly WorldAABB[];
+  readonly portals: readonly WorldPortal[];
+  clampPosition(x: number, z: number, radiusM?: number): { x: number; z: number };
+}
+
+export interface ChunkCoord {
+  cx: number;
+  cz: number;
+}
+
+export interface ChunkStreamer {
+  readonly chunkSizeM: number;
+  loadedChunks(): readonly ChunkCoord[];
+  ensureAround(pos: WorldVec3, radiusChunks: number): Promise<void>;
+  unloadFar(pos: WorldVec3, keepRadiusChunks: number): void;
+  dispose(): void;
+}
+
+export interface VehicleMount {
+  readonly vehicleId: string;
+  readonly kind: 'car' | 'bike' | 'scooter' | 'transit';
+  readonly seatCount: number;
+  readonly driverSeatIndex: number;
+  getTransform(): { x: number; y: number; z: number; yawRad: number; speedMps: number };
+  stepControl(throttle: number, steer: number, dtSeconds: number): void;
+  mountActor(actorId: string, seatIndex?: number): boolean;
+  dismountActor(actorId: string): WorldVec3 | null;
+}

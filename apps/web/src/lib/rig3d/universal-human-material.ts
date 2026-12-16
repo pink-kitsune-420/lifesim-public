@@ -35,6 +35,72 @@ export interface SkinPerfusionUniforms extends Partial<SurfaceChannelUniforms> {
   uFlushStrength: { value: number };
   uFlushColor: { value: THREE.Color };
   uPulseMod: { value: number };
+  uFluidMap?: { value: THREE.Texture };
+  uFluidEnabled?: { value: number };
+  uFluidPalette?: { value: THREE.Vector4[] };
+  uCavityLight?: { value: number };
+  uCavityAperture?: { value: number };
+  uSurfaceMedium?: { value: number };
+  uSlimeParams?: { value: THREE.Vector4 };
+  uSweatParams?: { value: THREE.Vector4 };
+  uBioVeinParams?: { value: THREE.Vector4 };
+  uScaleChitinParams?: { value: THREE.Vector4 };
+}
+
+let dummyFluidTex: THREE.DataTexture | null = null;
+function getDummyFluidTexture(): THREE.DataTexture {
+  if (!dummyFluidTex) {
+    dummyFluidTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+    dummyFluidTex.colorSpace = THREE.NoColorSpace;
+    dummyFluidTex.minFilter = THREE.LinearFilter;
+    dummyFluidTex.magFilter = THREE.LinearFilter;
+    dummyFluidTex.needsUpdate = true;
+  }
+  return dummyFluidTex;
+}
+
+export type ModSurfaceMaterialStyle =
+  'biological' | 'bionic-chrome' | 'bionic-synth' | 'bioluminescent' | 'textured-organic' | 'chitin-gloss' | 'crystalline' | 'bionic-iris';
+const MOD_STYLE_IDS: Readonly<Record<ModSurfaceMaterialStyle, number>> = {
+  biological: 0,
+  'bionic-chrome': 1,
+  'bionic-synth': 2,
+  bioluminescent: 3,
+  'textured-organic': 4,
+  'chitin-gloss': 5,
+  crystalline: 6,
+  'bionic-iris': 7,
+};
+
+interface MaterialSurfaceState {
+  wetness: { value: number };
+  wetnessChannel: { value: number };
+  modStyle: { value: number };
+  modEmissiveColor: { value: THREE.Color };
+  modEmissiveStrength: { value: number };
+  modMetallic: { value: number };
+}
+const liveSurfaceStates = new WeakMap<THREE.Material, MaterialSurfaceState>();
+
+export function setSkinMaterialWetness(material: THREE.Material | null | undefined, wetness01: number, channelIdx = 0): void {
+  if (!material) return;
+  const s = liveSurfaceStates.get(material);
+  if (!s) return;
+  s.wetness.value = clamp(wetness01, 0, 1);
+  if (channelIdx >= 0) s.wetnessChannel.value = channelIdx;
+}
+
+export function setSkinMaterialModStyle(
+  material: THREE.Material | null | undefined,
+  opts: { style?: ModSurfaceMaterialStyle; emissiveHex?: string; emissiveStrength?: number; metallic?: number },
+): void {
+  if (!material) return;
+  const s = liveSurfaceStates.get(material);
+  if (!s) return;
+  if (opts.style !== undefined) s.modStyle.value = MOD_STYLE_IDS[opts.style] ?? 0;
+  if (opts.emissiveHex !== undefined) s.modEmissiveColor.value.set(opts.emissiveHex);
+  if (opts.emissiveStrength !== undefined) s.modEmissiveStrength.value = clamp(opts.emissiveStrength, 0, 3);
+  if (opts.metallic !== undefined) s.modMetallic.value = clamp(opts.metallic, 0, 1);
 }
 
 /**
@@ -63,7 +129,7 @@ float skinDetailPattern(int pat, vec2 p) {
   if (pat == 2) {
     float r = length(p);
     float a = atan(p.y, p.x);
-    return sin(a * 22.0 + sin(r * 1.7) * 0.9 + sin(a * 5.0) * 0.6) * smoothstep(0.15, 1.0, r);
+    return sin(a * 22.0 + sin(r * 1.7) * 0.9 + sin(a * 5.0) * 0.6) * smoothstep(0.06, 0.42, r);
   }
   if (pat == 3) return sin(p.y * 6.2832 + sin(p.x * 1.3) * 0.8);
   if (pat == 4) return -sdCells(p, 0.85, 0.13);
@@ -93,6 +159,25 @@ float regionRelief(vec4 d) {
   if (uReliefAA > 0.5) h = 0.5 * (h + skinDetailPattern(pat, d.xy + 0.5 * fw));
   return h * d.w * chv * aa;
 }
+// Bind-space multi-scale full-body micro-pores and fine skin grain (millimetre space).
+// Returns vec3(heightOffsetMm, roughnessDelta, cavityAO).
+vec3 skinMicroPores(vec3 restPos, vec3 restNorm, float poreStrength) {
+  vec3 mm = restPos * 1000.0;
+  float fw = max(length(fwidth(mm)), 0.06);
+  float aaFine = 1.0 - smoothstep(0.14, 0.52, fw);
+  float aaCoarse = 1.0 - smoothstep(0.75, 2.4, fw);
+  if (poreStrength <= 0.005 || (aaFine <= 0.001 && aaCoarse <= 0.001)) return vec3(0.0);
+  vec3 an = abs(restNorm);
+  vec2 pUv = an.z >= an.x && an.z >= an.y ? mm.xy : (an.x >= an.y ? mm.zy : mm.xz);
+  float poreCells = sdCells(pUv * 3.8, 0.78, 0.14);
+  float grainA = sin(pUv.x * 5.2 + sin(pUv.y * 3.1) * 0.85);
+  float grainB = sin(pUv.y * 5.6 - sin(pUv.x * 3.4) * 0.85);
+  float microGrain = (grainA * grainB) * 0.5;
+  float height = (-poreCells * 0.038 * aaFine + microGrain * 0.022 * aaCoarse) * poreStrength;
+  float roughMod = ((0.5 - poreCells) * 0.065 * aaFine + microGrain * 0.04 * aaCoarse) * poreStrength;
+  float ao = poreCells * 0.018 * aaFine * poreStrength;
+  return vec3(height, roughMod, ao);
+}
 `;
 
 function attachUniversalSkinShader(
@@ -105,25 +190,66 @@ function attachUniversalSkinShader(
   const lighting = resolveStudioLighting(render);
   const subColor = new THREE.Color(ramps.skin.subsurface);
   const shadowColor = new THREE.Color(ramps.skin.shadowCore);
+  const baseLum = new THREE.Color(ramps.skin.base).getHSL({ h: 0, s: 0, l: 0 }).l;
   const rimColor = new THREE.Color(lighting.rimColor);
-  const sssStrength = lerp(0.36, 0.14, profile.celMix);
+  const sssStrength = lerp(0.38, 0.14, profile.celMix);
   const celMix = profile.celMix;
   const painterly = profile.painterlyStrength;
   const illustrated = profile.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
   const realism = profile.theme === 'editorial-realism' ? 1.0 : 0.0;
+  const poreStrength = profile.poreStrength;
   const rimStrength = clamp(render.rimLight * (profile.theme === 'soft-anime-cel' ? 0.34 : 0.28), 0.06, 0.42);
   mat.userData.perfusionUniforms = perfusionUniforms;
   // Channels live on the shared perfusion object so every material made from it animates together.
-  if (!perfusionUniforms.uDetailChannels || !perfusionUniforms.uTintChannels) Object.assign(perfusionUniforms, createSurfaceChannelUniforms());
-  if (!perfusionUniforms.uReliefSlots || !perfusionUniforms.uReliefAA) {
+  if (!perfusionUniforms.uDetailChannels || !perfusionUniforms.uTintChannels || !perfusionUniforms.uWetnessChannels) {
     const fresh = createSurfaceChannelUniforms();
-    Object.assign(perfusionUniforms, { uReliefSlots: fresh.uReliefSlots, uReliefAA: fresh.uReliefAA });
+    if (!perfusionUniforms.uDetailChannels) perfusionUniforms.uDetailChannels = fresh.uDetailChannels;
+    if (!perfusionUniforms.uTintChannels) perfusionUniforms.uTintChannels = fresh.uTintChannels;
+    if (!perfusionUniforms.uWetnessChannels) perfusionUniforms.uWetnessChannels = fresh.uWetnessChannels;
+    if (!perfusionUniforms.uReliefSlots) perfusionUniforms.uReliefSlots = fresh.uReliefSlots;
+    if (!perfusionUniforms.uReliefAA) perfusionUniforms.uReliefAA = fresh.uReliefAA;
   }
+  if (!perfusionUniforms.uFluidMap) perfusionUniforms.uFluidMap = { value: getDummyFluidTexture() };
+  if (!perfusionUniforms.uFluidEnabled) perfusionUniforms.uFluidEnabled = { value: 0 };
+  if (!perfusionUniforms.uCavityLight) perfusionUniforms.uCavityLight = { value: 0 };
+  if (!perfusionUniforms.uCavityAperture) perfusionUniforms.uCavityAperture = { value: 0 };
+  if (!perfusionUniforms.uFluidPalette) {
+    perfusionUniforms.uFluidPalette = {
+      value: [
+        new THREE.Vector4(0.95, 0.96, 0.98, 0.0), // 0: clear arousal/saliva/lube
+        new THREE.Vector4(0.96, 0.94, 0.89, 0.0), // 1: opaque ivory
+        new THREE.Vector4(0.92, 0.95, 0.99, 0.0), // 2: thin cervical/watery/sweat
+        new THREE.Vector4(0.32, 0.88, 0.98, 0.75), // 3: bioluminescent/mana
+        new THREE.Vector4(0.72, 0.11, 0.14, 0.0), // 4: biological blood
+        new THREE.Vector4(0.09, 0.88, 0.96, 0.45), // 5: cyan synth coolant
+        new THREE.Vector4(0.95, 0.76, 0.22, 0.55), // 6: gold ichor
+        new THREE.Vector4(0.14, 0.72, 0.37, 0.18), // 7: emerald hemolymph
+      ],
+    };
+  } else
+    while (perfusionUniforms.uFluidPalette.value.length < 8) {
+      perfusionUniforms.uFluidPalette.value.push(new THREE.Vector4(0.92, 0.95, 0.99, 0.0));
+    }
+  if (!perfusionUniforms.uSurfaceMedium) perfusionUniforms.uSurfaceMedium = { value: 0 };
+  if (!perfusionUniforms.uSlimeParams) perfusionUniforms.uSlimeParams = { value: new THREE.Vector4(1.0, 0.85, 0.2, 0.5) };
+  if (!perfusionUniforms.uSweatParams) perfusionUniforms.uSweatParams = { value: new THREE.Vector4(0, 1.0, 0.18, 0) };
+  if (!perfusionUniforms.uBioVeinParams) perfusionUniforms.uBioVeinParams = { value: new THREE.Vector4(0, 0.22, 0.9, 1.0) };
+  if (!perfusionUniforms.uScaleChitinParams) perfusionUniforms.uScaleChitinParams = { value: new THREE.Vector4(0, 7.0, 0.85, 0) };
   const channelUniforms = perfusionUniforms as SkinPerfusionUniforms & SurfaceChannelUniforms;
   const detailScale = rigStyleInfo(profile).detailScale;
 
   const live = { fingers: new THREE.Vector4(0, 0, 0, 0), toes: new THREE.Vector4(0, 0, 0, 0) };
   liveFinishes.set(mat, live);
+  const surfState: MaterialSurfaceState = {
+    wetness: { value: 0 },
+    wetnessChannel: { value: 0 },
+    modStyle: { value: 0 },
+    modEmissiveColor: { value: new THREE.Color('#38e8ff') },
+    modEmissiveStrength: { value: 0 },
+    modMetallic: { value: 0 },
+  };
+  liveSurfaceStates.set(mat, surfState);
+  mat.userData.setModStyle = (opts: Parameters<typeof setSkinMaterialModStyle>[1]) => setSkinMaterialModStyle(mat, opts);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFingerFinish = { value: live.fingers };
     shader.uniforms.uToeFinish = { value: live.toes };
@@ -135,12 +261,31 @@ function attachUniversalSkinShader(
     shader.uniforms.uPainterly = { value: painterly };
     shader.uniforms.uIllustrated = { value: illustrated };
     shader.uniforms.uRealism = { value: realism };
+    shader.uniforms.uPoreStrength = { value: poreStrength };
+    shader.uniforms.uSkinBaseLum = { value: baseLum };
     shader.uniforms.uRimStrength = { value: rimStrength };
     shader.uniforms.uFlushStrength = perfusionUniforms.uFlushStrength;
     shader.uniforms.uFlushColor = perfusionUniforms.uFlushColor;
     shader.uniforms.uPulseMod = perfusionUniforms.uPulseMod;
     shader.uniforms.uDetailChannels = channelUniforms.uDetailChannels;
     shader.uniforms.uTintChannels = channelUniforms.uTintChannels;
+    shader.uniforms.uWetnessChannels = channelUniforms.uWetnessChannels;
+    shader.uniforms.uFluidMap = perfusionUniforms.uFluidMap!;
+    shader.uniforms.uFluidEnabled = perfusionUniforms.uFluidEnabled!;
+    shader.uniforms.uFluidPalette = perfusionUniforms.uFluidPalette!;
+    shader.uniforms.uCavityLight = perfusionUniforms.uCavityLight!;
+    shader.uniforms.uCavityAperture = perfusionUniforms.uCavityAperture!;
+    shader.uniforms.uSurfaceMedium = perfusionUniforms.uSurfaceMedium!;
+    shader.uniforms.uSlimeParams = perfusionUniforms.uSlimeParams!;
+    shader.uniforms.uSweatParams = perfusionUniforms.uSweatParams!;
+    shader.uniforms.uBioVeinParams = perfusionUniforms.uBioVeinParams!;
+    shader.uniforms.uScaleChitinParams = perfusionUniforms.uScaleChitinParams!;
+    shader.uniforms.uMaterialWetness = surfState.wetness;
+    shader.uniforms.uWetnessChannelIdx = surfState.wetnessChannel;
+    shader.uniforms.uModMaterialStyle = surfState.modStyle;
+    shader.uniforms.uModEmissiveColor = surfState.modEmissiveColor;
+    shader.uniforms.uModEmissiveStrength = surfState.modEmissiveStrength;
+    shader.uniforms.uModMetallic = surfState.modMetallic;
     shader.uniforms.uDetailScale = { value: detailScale };
     shader.uniforms.uReliefSlots = channelUniforms.uReliefSlots;
     shader.uniforms.uReliefAA = channelUniforms.uReliefAA;
@@ -166,31 +311,37 @@ function attachUniversalSkinShader(
         attribute float portDepth;
         varying float vPortDepth;
         #endif
+        #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
         attribute vec4 nailBed;
-        attribute vec4 regionTint;
         varying vec4 vNailBed;
+        attribute vec3 aFaceFlatNormal;
+        attribute float aFaceFlatMask;
+        varying vec3 vFlatFaceNormView;
+        varying float vFlatFaceMask;
+        #endif
+        attribute vec4 regionTint;
         varying vec4 vRegionTint;
         attribute vec2 skinStretch;
         varying vec2 vSkinStretch;
         varying vec3 vSkinRest;
+        #ifndef STUDIO_CAVITY
+        varying vec3 vSkinRestNorm;
+        attribute vec4 regionDisc;
+        varying vec4 vRegionDisc;
+        attribute vec4 regionDiscColor;
+        varying vec4 vRegionDiscColor;
+        #endif
         attribute vec4 regionDetail;
         varying vec4 vRegionDetail;
         attribute vec4 regionDetail2;
         varying vec4 vRegionDetail2;
         attribute vec4 regionTintDyn;
-        varying vec4 vRegionTintDyn;
-        attribute vec4 regionDisc;
-        varying vec4 vRegionDisc;
-        attribute vec4 regionDiscColor;
-        varying vec4 vRegionDiscColor;
-        attribute vec3 aFaceFlatNormal;
-        attribute float aFaceFlatMask;
-        varying vec3 vFlatFaceNormView;
-        varying float vFlatFaceMask;`,
+        varying vec4 vRegionTintDyn;`,
       )
       .replace(
         '#include <skinnormal_vertex>',
         `#include <skinnormal_vertex>
+        #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
         vec3 flatObjNorm = aFaceFlatNormal;
         if (aFaceFlatMask > 0.001 && dot(flatObjNorm, flatObjNorm) > 0.01) {
           #ifdef USE_SKINNING
@@ -201,7 +352,8 @@ function attachUniversalSkinShader(
         } else {
           vFlatFaceNormView = vec3(0.0, 0.0, 1.0);
         }
-        vFlatFaceMask = aFaceFlatMask;`,
+        vFlatFaceMask = aFaceFlatMask;
+        #endif`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -209,15 +361,20 @@ function attachUniversalSkinShader(
         #ifdef STUDIO_CAVITY
         vPortDepth = portDepth;
         #endif
+        #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
         vNailBed = nailBed;
+        #endif
         vRegionTint = regionTint;
         vSkinStretch = skinStretch;
         vSkinRest = position;
+        #ifndef STUDIO_CAVITY
+        vSkinRestNorm = normal;
+        vRegionDisc = regionDisc;
+        vRegionDiscColor = regionDiscColor;
+        #endif
         vRegionDetail = regionDetail;
         vRegionDetail2 = regionDetail2;
-        vRegionTintDyn = regionTintDyn;
-        vRegionDisc = regionDisc;
-        vRegionDiscColor = regionDiscColor;`,
+        vRegionTintDyn = regionTintDyn;`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -228,6 +385,7 @@ function attachUniversalSkinShader(
         // premultiplied to avoid pulling the design across the cuticle.
         float plate = 0.0;
         float nailRoughness = 0.36;
+        #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
         if (vNailBed.z > 0.20) {
           vec4 finish = vNailBed.w > 0.5 * vNailBed.z ? uToeFinish : uFingerFinish;
           if (finish.w >= 0.0) {
@@ -248,16 +406,19 @@ function attachUniversalSkinShader(
             diffuseColor.rgb = mix(diffuseColor.rgb, nail, plate);
           }
         }
+        #endif
 
         // Per-pixel disc pigment (T-2555): beneath the per-vertex tint, round at every tessellation. w = 1 - strength,
         // so meshes without the attribute (0, 0, 0, 1) draw none.
-        float discS = clamp(1.0 - vRegionDiscColor.w, 0.0, 1.0);
         float discW = 0.0;
+        #ifndef STUDIO_CAVITY
+        float discS = clamp(1.0 - vRegionDiscColor.w, 0.0, 1.0);
         if (discS > 0.001 || vRegionTintDyn.z > 0.5) {
           float discR = length(vRegionDisc.xy);
           discW = 1.0 - smoothstep(vRegionDisc.z, max(vRegionDisc.w, vRegionDisc.z + 0.01), discR);
           diffuseColor.rgb = mix(diffuseColor.rgb, vRegionDiscColor.rgb, discS * discW);
         }
+        #endif
         float regionTintW = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
         diffuseColor.rgb = mix(diffuseColor.rgb, vRegionTint.rgb, regionTintW);
         // Animated tint channels (T-2527): flush, pigment darkening.
@@ -265,40 +426,171 @@ function attachUniversalSkinShader(
           vec4 tintCh = uTintChannels[clamp(int(vRegionTintDyn.x + 0.5), 0, ${SURFACE_CHANNEL_COUNT - 1})];
           diffuseColor.rgb = mix(diffuseColor.rgb, tintCh.rgb, clamp(vRegionTintDyn.y * tintCh.w, 0.0, 1.0));
         }
+        #ifndef STUDIO_CAVITY
         if (vRegionTintDyn.z > 0.5 && discW > 0.0) {
           vec4 discCh = uTintChannels[clamp(int(vRegionTintDyn.z + 0.5), 0, ${SURFACE_CHANNEL_COUNT - 1})];
           diffuseColor.rgb = mix(diffuseColor.rgb, discCh.rgb, discW * vRegionTintDyn.w * discCh.w);
         }
+        #endif
         float skinTaut = clamp(vSkinStretch.x, 0.0, 1.0);
         float skinBunch = clamp(-vSkinStretch.x, 0.0, 1.0);
-        // Taut skin blanches: lighter and less saturated where it is stretched over the tissue below.
+        // Subtle taut-skin warmth shift; suppressed on pigmented anatomical rims so they never blanch white.
         float skinLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(skinLum) * 1.12 + uSubsurfaceColor * 0.06, skinTaut * 0.34);`,
+        float tautMask = skinTaut * (1.0 - regionTintW * 0.88);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(skinLum) * 1.04 + uSubsurfaceColor * 0.08, tautMask * 0.10);
+        vec3 poreSample = vec3(0.0);
+        #ifndef STUDIO_CAVITY
+        poreSample = skinMicroPores(vSkinRest, vSkinRestNorm, uPoreStrength * (1.0 - plate));
+        diffuseColor.rgb *= 1.0 - poreSample.z * (1.0 - uFlat2D * 0.7);
+        #endif
+
+        // Live wetness channels + UV surface fluid coating (meniscus, translucent slick, viscous opaque fluids).
+        float chWet = uMaterialWetness;
+        if (uWetnessChannelIdx > 0.5) {
+          int wci = clamp(int(uWetnessChannelIdx + 0.5), 0, ${SURFACE_CHANNEL_COUNT - 1});
+          for (int wi = 1; wi < ${SURFACE_CHANNEL_COUNT}; wi++) if (wi == wci) chWet = max(chWet, uWetnessChannels[wi]);
+        }
+        float fluidWet = chWet;
+        float fluidThick = 0.0;
+        float fluidOpac = 0.0;
+        float fluidGlow = 0.0;
+        vec3 fluidCol = vec3(0.95);
+        #ifdef USE_MAP
+        if (uFluidEnabled > 0.5) {
+          vec4 fl = texture2D(uFluidMap, vMapUv);
+          fluidWet = max(fluidWet, fl.r);
+          fluidThick = fl.g;
+          fluidOpac = fl.b;
+          int palIdx = clamp(int(fl.a * 7.0 + 0.5), 0, 7);
+          vec4 fPal = uFluidPalette[0];
+          for (int pi = 1; pi < 8; pi++) if (pi == palIdx) fPal = uFluidPalette[pi];
+          fluidCol = fPal.rgb;
+          fluidGlow = fPal.w;
+        }
+        #endif
+        if (fluidWet > 0.01) {
+          diffuseColor.rgb *= mix(1.0, 0.82, clamp(fluidWet * (1.0 - fluidOpac * 0.65), 0.0, 1.0));
+        }
+        if (fluidThick > 0.01 && fluidOpac > 0.01) {
+          float coatAlpha = clamp(pow(fluidThick, 0.72) * (0.28 + fluidOpac * 0.72), 0.0, 0.94);
+          diffuseColor.rgb = mix(diffuseColor.rgb, fluidCol, coatAlpha);
+        }
+        // Modular sci-fi / synthetic / bioluminescent / chitin / crystalline skin accents (uniform-only, 0 extra vertex attribs).
+        // Uniform-only species surface medium modulation (scales/chitin/slime/synth) & sweat/bioluminescent veins (0 extra vertex attribs).
+        float sweatBead = 0.0;
+        #ifndef STUDIO_CAVITY
+        if (uSurfaceMedium > 1.5 && uSurfaceMedium < 2.5) {
+          // Scales (Lizardfolk / Dragonkin / Lamia / Merfolk)
+          vec3 sp = vSkinRest * 1000.0 / max(2.5, uScaleChitinParams.y);
+          float row = floor(sp.y);
+          vec2 cell = fract(vec2(sp.x + mod(row, 2.0) * 0.5, sp.y)) - 0.5;
+          float sDist = length(cell);
+          float sRim = smoothstep(0.32, 0.52, sDist);
+          diffuseColor.rgb *= mix(1.04, 0.78, sRim * max(0.45, uScaleChitinParams.x));
+        } else if (uSurfaceMedium > 2.5 && uSurfaceMedium < 3.5) {
+          // Glossy chitin plates (Arachne / Insectoid)
+          float seg = smoothstep(0.91, 0.99, abs(sin(vSkinRest.y * 24.0)));
+          diffuseColor.rgb *= mix(0.98, 0.84, seg);
+        } else if (uSurfaceMedium > 5.5) {
+          // Translucent gel (Slime)
+          diffuseColor.rgb = diffuseColor.rgb * vec3(0.20, 0.85, 1.05) + vec3(0.015, 0.18, 0.32);
+        }
+        if (uSweatParams.x > 0.01) {
+          vec3 swP = vSkinRest * (110.0 / max(0.4, uSweatParams.y));
+          float beadField = sdCells(swP.xy + vec2(swP.z * 0.7, 0.0), 0.34 * clamp(uSweatParams.x, 0.15, 1.0), 0.18);
+          sweatBead = beadField * uSweatParams.x;
+          diffuseColor.rgb *= 1.0 - 0.08 * uSweatParams.x;
+        }
+        if (uBioVeinParams.x > 0.01) {
+          vec3 vp = vSkinRest * 42.0;
+          float vWave = abs(sin(vp.x * 1.9 + sin(vp.y * 1.4) * 2.1 + vp.z * 1.3));
+          float veinNet = (1.0 - smoothstep(0.015, 0.065, vWave)) * smoothstep(0.2, 0.9, sin(vp.y * 0.65) * 0.5 + 0.5);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uBioVeinParams.yzw, clamp(veinNet * uBioVeinParams.x * 0.65, 0.0, 0.85));
+        }
+        #endif
+        if (uModMaterialStyle > 0.5) {
+          if (uModMaterialStyle < 1.5 || uModMaterialStyle > 6.5) {
+            // Bionic chrome / iris metallic alloy
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.80, 0.86), 0.65);
+          } else if (uModMaterialStyle < 2.5) {
+            // Bionic synthetic polymer + subtle seam accent
+            float gridBand = smoothstep(0.92, 0.99, abs(sin(vSkinRest.y * 140.0)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.22, 0.24, 0.28), uModEmissiveColor, gridBand * 0.55), 0.45);
+          } else if (uModMaterialStyle < 3.5) {
+            // Bioluminescent organic sheen
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb, uModEmissiveColor, 0.42), 0.55);
+          } else if (uModMaterialStyle > 4.5 && uModMaterialStyle < 5.5) {
+            // Chitin gloss: deep iridescent carapace tint with subtle segmented sheen
+            float carapBand = 0.5 + 0.5 * sin(vSkinRest.y * 95.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.66, 0.62, 0.72), uModEmissiveColor * 0.48, 0.18 + 0.14 * carapBand);
+          } else if (uModMaterialStyle >= 5.5 && uModMaterialStyle <= 6.5) {
+            // Crystalline: faceted prismatic glow blend
+            float facet = abs(sin(vSkinRest.x * 160.0 + vSkinRest.y * 110.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.72, 0.88, 0.98), uModEmissiveColor, 0.62), 0.48 + 0.20 * facet);
+          }
+        }`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor *= 1.0 - 0.38 * skinTaut;
+        roughnessFactor *= 1.0 - 0.09 * skinTaut;
+        roughnessFactor = clamp(roughnessFactor + poreSample.y, 0.44, 0.94);
         roughnessFactor = mix(roughnessFactor, 0.88, uPainterly * 0.52);
-        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.86, uRealism * 0.65);
-        roughnessFactor = mix(roughnessFactor, nailRoughness, plate);`,
+        roughnessFactor = mix(roughnessFactor, nailRoughness, plate);
+        float effWetRough = clamp(max(fluidWet, fluidThick), 0.0, 1.0);
+        if (effWetRough > 0.01) {
+          roughnessFactor = mix(roughnessFactor, mix(0.12, 0.22, fluidThick * fluidOpac), effWetRough);
+        }
+        if (uSweatParams.x > 0.01) {
+          roughnessFactor = mix(roughnessFactor, clamp(uSweatParams.z, 0.08, 0.36), clamp(uSweatParams.x * 0.78 + sweatBead * 0.45, 0.0, 1.0));
+        }
+        if (uSurfaceMedium > 2.5 && uSurfaceMedium < 3.5) roughnessFactor = mix(roughnessFactor, 0.16, 0.78);
+        else if (uSurfaceMedium > 5.5) roughnessFactor = mix(roughnessFactor, 0.08, 0.88);
+        else if (uSurfaceMedium > 1.5 && uSurfaceMedium < 2.5) roughnessFactor = mix(roughnessFactor, 0.32, 0.62);
+        if (uModMaterialStyle > 0.5) {
+          if (uModMaterialStyle < 1.5 || uModMaterialStyle > 6.5) roughnessFactor = mix(roughnessFactor, 0.14, 0.72);
+          else if (uModMaterialStyle < 2.5) roughnessFactor = mix(roughnessFactor, 0.26, 0.72);
+          else if (uModMaterialStyle > 4.5 && uModMaterialStyle < 5.5) roughnessFactor = mix(roughnessFactor, 0.16, 0.75);
+          else if (uModMaterialStyle >= 5.5 && uModMaterialStyle <= 6.5) roughnessFactor = mix(roughnessFactor, 0.10, 0.80);
+        }`,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        float wh = 0.0;
+        float wh = poreSample.x * 0.001;
         bool skinBump = skinBunch > 0.01;
         if (skinBump) {
           // Fine wrinkles where skin bunches: a bind-space ridge pattern.
           vec3 wp = vSkinRest * 1000.0;
           float wr = sin(wp.y * 0.92 + sin(wp.x * 0.37) * 1.7 + wp.z * 0.21) * 0.6 + sin(wp.x * 0.61 - wp.z * 0.53) * 0.4;
-          wh = wr * skinBunch * 0.00028;
+          wh += wr * skinBunch * 0.00028;
         }
+        #ifdef STUDIO_CAVITY
+        // Organic mucosal rugae micro-relief inside cavities.
+        vec3 cp = vSkinRest * 1000.0;
+        float rugaMicro = sin(cp.y * 1.25 + sin(cp.x * 0.28 + cp.z * 0.22) * 1.9) * 0.00011;
+        wh += rugaMicro * smoothstep(0.05, 0.25, vPortDepth);
+        #endif
         // Region micro-relief (T-2527), two slots: pattern + 8 × channel, amplitude in mm. Low samples slot A only
         // (uReliefSlots, T-2531); the branch is on a uniform, so control flow stays uniform for the derivatives.
         float relief = regionRelief(vRegionDetail);
         if (uReliefSlots > 1.5) relief += regionRelief(vRegionDetail2);
         wh += relief * 0.001 * uDetailScale;
+        if (fluidThick > 0.01) {
+          // Meniscus surface height for raised viscous droplets & rivulet edges.
+          wh += fluidThick * 0.00038;
+        }
+        if (sweatBead > 0.02) {
+          wh += sweatBead * 0.00024;
+        }
+        #ifndef STUDIO_CAVITY
+        if (uSurfaceMedium > 1.5 && uSurfaceMedium < 2.5) {
+          vec3 sp = vSkinRest * 1000.0 / max(2.5, uScaleChitinParams.y);
+          float row = floor(sp.y);
+          vec2 cell = fract(vec2(sp.x + mod(row, 2.0) * 0.5, sp.y)) - 0.5;
+          wh += (1.0 - smoothstep(0.18, 0.50, length(cell))) * 0.00035 * max(0.45, uScaleChitinParams.x);
+        }
+        #endif
         wh *= mix(1.0, 0.16, uFlat2D);
         // Adjacent fragments can disagree about coverage. Derivatives inside
         // a varying branch are undefined at precisely that boundary.
@@ -317,10 +609,14 @@ function attachUniversalSkinShader(
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec4 vNailBed;
         varying vec4 vRegionTint;
         #ifdef STUDIO_CAVITY
         varying float vPortDepth;
+        #endif
+        #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
+        varying vec4 vNailBed;
+        varying vec3 vFlatFaceNormView;
+        varying float vFlatFaceMask;
         #endif
         uniform vec3 uSubsurfaceColor;
         uniform vec3 uShadowColor;
@@ -330,6 +626,8 @@ function attachUniversalSkinShader(
         uniform float uPainterly;
         uniform float uIllustrated;
         uniform float uRealism;
+        uniform float uPoreStrength;
+        uniform float uSkinBaseLum;
         uniform float uRimStrength;
         uniform float uFlushStrength;
         uniform vec3 uFlushColor;
@@ -338,13 +636,33 @@ function attachUniversalSkinShader(
         uniform float uPulseMod;
         varying vec2 vSkinStretch;
         varying vec3 vSkinRest;
+        #ifndef STUDIO_CAVITY
+        varying vec3 vSkinRestNorm;
+        varying vec4 vRegionDisc;
+        varying vec4 vRegionDiscColor;
+        #endif
         varying vec4 vRegionDetail;
         varying vec4 vRegionDetail2;
         varying vec4 vRegionTintDyn;
-        varying vec4 vRegionDisc;
-        varying vec4 vRegionDiscColor;
         uniform float uDetailChannels[${SURFACE_CHANNEL_COUNT}];
         uniform vec4 uTintChannels[${SURFACE_CHANNEL_COUNT}];
+        uniform float uWetnessChannels[${SURFACE_CHANNEL_COUNT}];
+        uniform sampler2D uFluidMap;
+        uniform float uFluidEnabled;
+        uniform vec4 uFluidPalette[8];
+        uniform float uCavityLight;
+        uniform float uCavityAperture;
+        uniform float uSurfaceMedium;
+        uniform vec4 uSlimeParams;
+        uniform vec4 uSweatParams;
+        uniform vec4 uBioVeinParams;
+        uniform vec4 uScaleChitinParams;
+        uniform float uMaterialWetness;
+        uniform float uWetnessChannelIdx;
+        uniform float uModMaterialStyle;
+        uniform vec3 uModEmissiveColor;
+        uniform float uModEmissiveStrength;
+        uniform float uModMetallic;
         uniform float uDetailScale;
         uniform float uReliefSlots;
         uniform float uReliefAA;
@@ -357,8 +675,6 @@ function attachUniversalSkinShader(
         uniform float uFlatTheme;
         uniform float uFlatFaceFlatten;
         uniform vec3 uFlatShadowTint;
-        varying vec3 vFlatFaceNormView;
-        varying float vFlatFaceMask;
         #define SKIN_CHANNELS ${SURFACE_CHANNEL_COUNT}
         ${SKIN_DETAIL_GLSL}`,
       )
@@ -367,22 +683,40 @@ function attachUniversalSkinShader(
         `
         if (uFlat2D > 0.5) {
           vec3 fNorm = normalize(normal);
+          #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
           if (vFlatFaceMask > 0.001 && uFlatFaceFlatten > 0.001) {
             fNorm = normalize(mix(fNorm, normalize(vFlatFaceNormView), clamp(vFlatFaceMask * uFlatFaceFlatten, 0.0, 0.96)));
           }
+          #endif
           vec3 fView = normalize(vViewPosition);
           float fNdv = clamp(dot(fNorm, fView), 0.0, 1.0);
           float fTaut = clamp(vSkinStretch.x, 0.0, 1.0);
           float fPress = clamp(vSkinStretch.y, 0.0, 1.0);
           vec3 baseSkin = diffuseColor.rgb;
-          float flatFlush = clamp(uFlushStrength * (0.28 + 0.36 * fPress + 0.22 * fTaut) + uPulseMod * 0.04 + fPress * 0.08, 0.0, 0.42);
+          float modDamp = 1.0 - step(0.5, uModMaterialStyle) * 0.85;
+          float flatFlush = clamp(uFlushStrength * (0.28 + 0.36 * fPress + 0.22 * fTaut) + uPulseMod * 0.04 + fPress * 0.08, 0.0, 0.42) * modDamp;
           baseSkin = mix(baseSkin, mix(baseSkin, uFlushColor, 0.44), flatFlush);
+        if (uModMaterialStyle > 0.5) {
+            if (uModMaterialStyle < 1.5 || uModMaterialStyle > 6.5) {
+              baseSkin = mix(baseSkin, vec3(0.76, 0.82, 0.88), 0.72);
+            } else if (uModMaterialStyle < 2.5) {
+              float gridBand = smoothstep(0.92, 0.99, abs(sin(vSkinRest.y * 140.0)));
+              baseSkin = mix(baseSkin, mix(vec3(0.22, 0.25, 0.30), uModEmissiveColor, gridBand * 0.65), 0.55);
+            } else if (uModMaterialStyle > 4.5 && uModMaterialStyle < 5.5) {
+              baseSkin = mix(baseSkin * vec3(0.68, 0.62, 0.74), uModEmissiveColor * 0.48, 0.24);
+            } else if (uModMaterialStyle >= 5.5 && uModMaterialStyle <= 6.5) {
+              baseSkin = mix(baseSkin, mix(vec3(0.74, 0.90, 1.0), uModEmissiveColor, 0.62), 0.58);
+            } else {
+              baseSkin = mix(baseSkin, mix(baseSkin, uModEmissiveColor, 0.48), 0.58);
+            }
+          }
 
           float isCelMode = 1.0 - step(0.5, uFlatMode);
           float isDrawnMode = step(0.5, uFlatMode) * step(uFlatMode, 1.5);
           float isComicMode = step(1.5, uFlatMode) * step(uFlatMode, 2.5);
           float isWaterMode = step(2.5, uFlatMode) * step(uFlatMode, 3.5);
-          float isPixelMode = step(3.5, uFlatMode);
+          float isRetroPixelMode = step(3.5, uFlatMode) * step(uFlatMode, 4.5);
+          float isModernPixelMode = step(4.5, uFlatMode);
           float comicAmt = max(isComicMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 2.0))) * 0.58);
           float waterAmt = max(isWaterMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 3.0))) * 0.88);
           float photoAmt = isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 4.0)));
@@ -390,17 +724,36 @@ function attachUniversalSkinShader(
           float fThresh = mix(-0.04, -0.22, isDrawnMode);
           float effFlatCel = max(uCelMix * (1.0 - max(waterAmt, photoAmt)), uFlatCelMix);
           float fCut = mix(0.11, 0.022, clamp(effFlatCel, 0.0, 1.0));
-          fCut = mix(fCut, 0.014, max(isDrawnMode, max(isComicMode, isPixelMode)));
+          fCut = mix(fCut, 0.014, max(isDrawnMode, max(isComicMode, isRetroPixelMode)));
+          fCut = mix(fCut, 0.032, isModernPixelMode);
           fCut = mix(fCut, 0.36, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
           float fNdl = dot(fNorm, normalize(vec3(-0.34, 0.58, 0.74)));
           float fLitMask = smoothstep(fThresh - fCut, fThresh + fCut, fNdl);
+          float flatRegionTint = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
 
-          vec3 animeShadow = mix(baseSkin * uFlatShadowTint, max(uShadowColor * 1.08, baseSkin * vec3(0.76, 0.64, 0.72)), 0.34);
+          vec3 coolAnimeSh = mix(baseSkin * uFlatShadowTint, max(uShadowColor * 1.08, baseSkin * mix(vec3(0.76, 0.64, 0.72), vec3(0.52, 0.58, 0.68), 1.0 - modDamp)), 0.34);
+          vec3 warmTintSh = mix(baseSkin * vec3(0.76, 0.56, 0.62), coolAnimeSh, 1.0 - modDamp);
+          vec3 animeShadow = mix(coolAnimeSh, warmTintSh, flatRegionTint * 0.75 * modDamp);
           vec3 animeLit = baseSkin * mix(1.04, 1.015, isDrawnMode);
           float termEdge = exp(-pow((fNdl - fThresh) / max(fCut * 2.1, 0.045), 2.0));
           vec3 warmTerm = mix(uSubsurfaceColor * 1.16, baseSkin * vec3(1.08, 0.78, 0.70), 0.55);
           vec3 flatSkin = mix(animeShadow, animeLit, fLitMask);
-          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * (1.0 - comicAmt * 0.65));
+          if (flatRegionTint > 0.12) {
+            float foldCrease = smoothstep(0.32, 0.02, fNdv) * flatRegionTint * 0.22 * modDamp;
+            flatSkin = mix(flatSkin, warmTintSh * 0.92, foldCrease);
+          }
+        if (uModMaterialStyle > 0.5) {
+            vec3 mHalf = normalize(normalize(vec3(-0.34, 0.58, 0.74)) + fView);
+            float mSpec = smoothstep(0.76, 0.92, max(0.0, dot(fNorm, mHalf)));
+            flatSkin += mix(vec3(0.95, 0.98, 1.0), uModEmissiveColor, 0.35) * (mSpec * (uModMaterialStyle < 1.5 ? 0.55 : 0.32));
+          }
+          if (isModernPixelMode > 0.5) {
+            float midStep = smoothstep(-0.30, -0.22, fNdl);
+            vec3 deepPix = animeShadow * 0.86;
+            vec3 midPix = mix(animeShadow, animeLit, 0.42);
+            flatSkin = mix(mix(deepPix, midPix, midStep), animeLit, fLitMask);
+          }
+          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * (1.0 - comicAmt * 0.65) * modDamp);
 
           if (comicAmt > 0.05) {
             vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
@@ -421,47 +774,77 @@ function attachUniversalSkinShader(
           }
 
           float fRim = smoothstep(0.70, 0.92, 1.0 - fNdv) * fLitMask;
-          flatSkin += baseSkin * (fRim * mix(0.08, 0.04, isDrawnMode));
+          flatSkin += baseSkin * (fRim * mix(mix(0.08, 0.04, isDrawnMode), 0.15, isModernPixelMode));
           #ifndef STUDIO_CAVITY
           if (uFlatGrazingInk > 0.01) {
-            float faceDamp = 1.0 - vFlatFaceMask * mix(0.35, 0.88, isDrawnMode);
+            float faceDamp = 1.0;
+            #ifndef STUDIO_APPENDAGE
+            faceDamp = 1.0 - vFlatFaceMask * mix(0.35, 0.88, isDrawnMode);
+            #endif
             float fGraze = smoothstep(0.14, 0.02, fNdv);
-            flatSkin = mix(flatSkin, uFlatInkColor, clamp(fGraze * uFlatGrazingInk * 0.52 * faceDamp, 0.0, 0.26));
+            flatSkin = mix(flatSkin, uFlatInkColor, clamp(fGraze * uFlatGrazingInk * 0.52 * faceDamp * (1.0 - flatRegionTint * 0.78), 0.0, 0.26));
           }
           #endif
+          // Style-matched wet specular inside 2.5D Flat-Anime (bypassing PBR discard).
+          float flatWet = clamp(max(fluidWet, fluidThick), 0.0, 1.0);
+          if (flatWet > 0.04) {
+            vec3 fHalf = normalize(normalize(vec3(-0.34, 0.58, 0.74)) + fView);
+            float fNdh = max(0.0, dot(fNorm, fHalf));
+            float fSpec = smoothstep(mix(0.84, 0.90, isCelMode + isDrawnMode), 0.96, fNdh) * flatWet;
+            float fEdge = smoothstep(0.55, 0.88, 1.0 - fNdv) * flatWet * 0.28;
+            #ifdef STUDIO_CAVITY
+            fEdge = 0.0;
+            fSpec *= 0.24;
+            #endif
+            flatSkin += vec3(0.98, 0.99, 1.0) * (fSpec * 0.56 + fEdge);
+          }
           #ifdef STUDIO_CAVITY
-          float fEnc = 0.25 + 0.75 * smoothstep(0.0, 0.24, vPortDepth);
-          flatSkin = mix(flatSkin, flatSkin * vec3(0.72, 0.58, 0.64) + vec3(0.04, 0.012, 0.02), fEnc * 0.52);
+          float fEnc = smoothstep(0.0, 0.36, vPortDepth);
+          float fDeepDepth = smoothstep(0.24, 0.96, vPortDepth);
+          vec3 rimMuc = baseSkin * vec3(0.92, 0.58, 0.64) + vec3(0.06, 0.014, 0.024);
+          vec3 deepMuc = vec3(0.14, 0.04, 0.08);
+          vec3 cavBio = mix(rimMuc, deepMuc, fDeepDepth * 0.88);
+          vec3 cavCol = uModMaterialStyle > 0.5 ? mix(baseSkin, baseSkin * 0.62, fDeepDepth * 0.72) : cavBio;
+          float rugaeBand = sin(vPortDepth * 44.0 + dot(vSkinRest, vec3(22.0, 17.0, 21.0)) * 0.35);
+          float rugaeMask = smoothstep(0.03, 0.20, vPortDepth) * (1.0 - smoothstep(0.65, 0.98, vPortDepth));
+          float rugaeShade = (rugaeBand * 0.09 + (1.0 - fNdv) * 0.08) * rugaeMask;
+          float cavFalloff2d = mix(8.8, 3.6, clamp(uCavityAperture, 0.0, 1.0));
+          float cavLight2d = mix(mix(0.022, 1.0, exp(-vPortDepth * cavFalloff2d)), 1.0, clamp(uCavityLight, 0.0, 1.0));
+          float colMix = uModMaterialStyle > 0.5 ? (0.45 + 0.55 * fEnc) : (0.18 + 0.72 * fEnc);
+          flatSkin = mix(flatSkin, cavCol * (1.0 + rugaeShade), colMix) * cavLight2d;
           #endif
+          if (uModEmissiveStrength > 0.01 || fluidGlow > 0.01) {
+            float glowPulse = 0.78 + 0.22 * uPulseMod;
+            float fresGlow = 0.45 + 0.55 * pow(1.0 - fNdv, 1.4);
+            flatSkin += uModEmissiveColor * (uModEmissiveStrength * 0.24 * fresGlow * glowPulse);
+            flatSkin += fluidCol * (fluidThick * fluidGlow * 0.42 * glowPulse);
+          }
           gl_FragColor.rgb = flatSkin;
         }
-        #include <tonemapping_fragment>`,
-      )
-      .replace(
-        '#include <dithering_fragment>',
-        `
         if (uFlat2D < 0.5) {
-          vec3 nView = normalize(vNormal);
+          vec3 nView = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
           vec3 vDir = normalize(vViewPosition);
           float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
           float wrapRim = pow(1.0 - ndv, 2.2);
           float perfBoost = 1.0 + uFlushStrength * 0.65 + uPulseMod * 0.12;
           float stTaut = clamp(vSkinStretch.x, 0.0, 1.0);
           float stPress = clamp(vSkinStretch.y, 0.0, 1.0);
-          gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.34 * perfBoost);
-          // Thin, taut skin lets more subsurface light through.
-          gl_FragColor.rgb += uSubsurfaceColor * (stTaut * uSssStrength * 0.22);
+          // Warm hemoglobin/melanin subsurface wrap lighting (linear pre-tonemap so ACESFilmic avoids white-out clipping).
+          float melaninSss = mix(0.65, 1.05, smoothstep(0.18, 0.72, uSkinBaseLum));
+          float rimMask = 1.0 - regionTintW * 0.85;
+          #ifndef STUDIO_CAVITY
+          gl_FragColor.rgb += uSubsurfaceColor * (wrapRim * uSssStrength * 0.24 * perfBoost * melaninSss * rimMask);
+          gl_FragColor.rgb += uSubsurfaceColor * (stTaut * uSssStrength * 0.12 * melaninSss * rimMask);
+          #endif
           // Flush concentrates where tension and contact are high (blood pushed to the edges of a press or a stretch).
-          float flushFocus = 1.0 + 1.6 * stPress + 0.8 * stTaut;
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.24, clamp(uFlushStrength * (0.28 + 0.36 * wrapRim) * flushFocus + uPulseMod * 0.04 + stPress * 0.1, 0.0, 0.5));
+          float flushFocus = 1.0 + 1.6 * stPress + 0.6 * stTaut;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.9 + uFlushColor * 0.20, clamp(uFlushStrength * (0.24 + 0.30 * wrapRim) * flushFocus + uPulseMod * 0.04 + stPress * 0.08, 0.0, 0.45));
           float lum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
           if (uRealism > 0.5) {
-            // Photographic editorial studio: subtle micro-contrast S-curve and natural specular clarity.
             vec3 contrasted = mix(gl_FragColor.rgb * 0.92, gl_FragColor.rgb * 1.08, smoothstep(0.16, 0.62, lum));
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, contrasted, 0.55);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, contrasted, 0.52);
           }
           if (uIllustrated > 0.5) {
-            // Graphic-novel illustration: richer midtone chroma with cool-violet shadows vs warm key highlights.
             vec3 satBase = mix(vec3(lum), gl_FragColor.rgb, 1.14);
             float shIll = 1.0 - smoothstep(0.18, 0.46, lum);
             vec3 coolIll = satBase * vec3(0.86, 0.88, 1.06);
@@ -469,44 +852,100 @@ function attachUniversalSkinShader(
             gl_FragColor.rgb = mix(warmIll, coolIll, shIll * 0.65);
           }
           if (uPainterly > 0.05) {
-            // Gouache / oil brushwork grain in bind-space + warm terracotta shadow bounce and sunlit cream highlights.
             vec3 bp = vSkinRest * 92.0;
             float stroke = sin(bp.x * 1.4 + sin(bp.y * 0.9) * 1.8) * 0.5 + sin(bp.y * 2.1 - bp.z * 1.3) * 0.5;
             float shadowMask = 1.0 - smoothstep(0.16, 0.56, lum);
             float litWarm = smoothstep(0.42, 0.78, lum);
             vec3 gouache = gl_FragColor.rgb * (1.0 + stroke * 0.048 * uPainterly);
-            gouache = mix(gouache, max(gouache * vec3(1.02, 0.88, 0.76), uSubsurfaceColor * 1.14), 0.46 * shadowMask);
+            gouache = mix(gouache, max(gouache * vec3(1.02, 0.88, 0.76), uSubsurfaceColor * 1.10), 0.46 * shadowMask);
             gouache = mix(gouache, gouache * vec3(1.07, 1.03, 0.92), 0.38 * litWarm);
             gl_FragColor.rgb = mix(gl_FragColor.rgb, gouache, uPainterly);
           }
+          #ifndef STUDIO_CAVITY
           if (uCelMix > 0.05) {
-            // Multi-band anime shading: crisp 3-step cel quantization with unclipped skin/face tones and warm terminator.
             float sharpness = mix(0.14, 0.028, uCelMix);
             float celStep = smoothstep(0.24 - sharpness, 0.24 + sharpness, lum);
             float hiStep = smoothstep(0.56 - sharpness * 0.9, 0.56 + sharpness * 0.9, lum);
             float termBand = exp(-pow((lum - 0.24) / mix(0.14, 0.065, uCelMix), 2.0));
-            vec3 celShadow = mix(gl_FragColor.rgb * 0.72, uShadowColor * 1.04, mix(0.36, 0.52, uCelMix));
+            vec3 celShadow = mix(gl_FragColor.rgb * 0.72, uShadowColor * 1.02, mix(0.36, 0.52, uCelMix));
             vec3 celLit = gl_FragColor.rgb * mix(1.0, 1.04, uCelMix);
             vec3 hiCap = min(celLit * 1.04 + vec3(0.01, 0.008, 0.006), vec3(0.86));
             vec3 celHi = mix(celLit, hiCap, hiStep * smoothstep(0.65, 0.96, uCelMix));
             vec3 celCol = mix(celShadow, celHi, celStep);
-            celCol = mix(celCol, max(celCol, uSubsurfaceColor * 1.02), termBand * mix(0.22, 0.14, uCelMix));
+            celCol = mix(celCol, max(celCol, uSubsurfaceColor * 1.0), termBand * mix(0.20, 0.13, uCelMix));
             gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, mix(uCelMix * 0.78, 0.92, smoothstep(0.7, 0.96, uCelMix)));
           }
+          #endif
+          #ifndef STUDIO_CAVITY
           float rimBand = smoothstep(mix(0.62, 0.46, uCelMix), 0.92, 1.0 - ndv);
-          gl_FragColor.rgb += uRimColor * (rimBand * uRimStrength);
+          gl_FragColor.rgb += uRimColor * (rimBand * uRimStrength * 0.78 * rimMask);
+          #endif
+          float fluidDx = dFdx(fluidThick);
+          float fluidDy = dFdy(fluidThick);
+          float menEdge = clamp(length(vec2(fluidDx, fluidDy)) * 22.0, 0.0, 1.0);
+          float wetAmt = clamp(max(fluidWet, fluidThick), 0.0, 1.0);
+          if (wetAmt > 0.03) {
+            vec3 keyDir = normalize(vec3(-0.34, 0.58, 0.74));
+            vec3 hVec = normalize(keyDir + vDir);
+            float ndh = max(0.0, dot(nView, hVec));
+            float broadSheen = pow(ndh, 16.0) * 0.18;
+            float celSpec = smoothstep(0.86, 0.93, ndh);
+            float ggxSpec = pow(ndh, mix(42.0, 110.0, wetAmt)) * 0.65;
+            float specVal = (broadSheen + mix(ggxSpec, celSpec * 0.72, clamp(uCelMix, 0.0, 1.0))) * wetAmt;
+            float wetRim = pow(1.0 - ndv, 2.5) * wetAmt * 0.24;
+            #ifdef STUDIO_CAVITY
+            wetRim = 0.0;
+            float specCav = mix(mix(0.022, 1.0, exp(-vPortDepth * mix(8.8, 3.6, clamp(uCavityAperture, 0.0, 1.0)))), 1.0, clamp(uCavityLight, 0.0, 1.0));
+            specVal *= mix(0.18, 0.52, max(clamp(uCavityLight, 0.0, 1.0), clamp(uCavityAperture, 0.0, 1.0) * 0.7)) * specCav;
+            #endif
+            gl_FragColor.rgb *= 1.0 - menEdge * 0.16 * clamp(fluidThick, 0.0, 1.0);
+            gl_FragColor.rgb += vec3(0.98, 0.99, 1.0) * (specVal + wetRim + menEdge * 0.20 * wetAmt);
+          }
+          if (uModEmissiveStrength > 0.01 || fluidGlow > 0.01) {
+            float glowPulse = 0.78 + 0.22 * uPulseMod;
+            float fresGlow = 0.32 + 0.68 * pow(1.0 - ndv, 1.5);
+            gl_FragColor.rgb += uModEmissiveColor * (uModEmissiveStrength * 0.26 * fresGlow * glowPulse);
+            gl_FragColor.rgb += fluidCol * (fluidThick * fluidGlow * 0.45 * glowPulse);
+          }
+          #ifndef STUDIO_CAVITY
+          if (uBioVeinParams.x > 0.01) {
+            vec3 vp = vSkinRest * 42.0;
+            float vWave = abs(sin(vp.x * 1.9 + sin(vp.y * 1.4) * 2.1 + vp.z * 1.3));
+            float veinNet = (1.0 - smoothstep(0.015, 0.065, vWave)) * smoothstep(0.2, 0.9, sin(vp.y * 0.65) * 0.5 + 0.5);
+            gl_FragColor.rgb += uBioVeinParams.yzw * (veinNet * uBioVeinParams.x * (0.35 + 0.25 * uPulseMod));
+          }
+          if (uSweatParams.x > 0.01) {
+            vec3 sKey = normalize(vec3(-0.34, 0.58, 0.74));
+            float sNdh = max(0.0, dot(nView, normalize(sKey + vDir)));
+            float sSpec = pow(sNdh, 96.0) * (0.38 * uSweatParams.x + 0.55 * sweatBead);
+            gl_FragColor.rgb += vec3(0.96, 0.98, 1.0) * sSpec;
+          }
+          if (uSurfaceMedium > 5.5 && uSlimeParams.x < 0.98) {
+            float gelFres = pow(1.0 - ndv, 1.8);
+            gl_FragColor.rgb += vec3(0.06, 0.68, 0.94) * (0.12 + gelFres * 0.45);
+            gl_FragColor.a = clamp(mix(uSlimeParams.x, min(0.95, uSlimeParams.x + 0.28), gelFres), 0.28, 1.0);
+          }
+          #endif
           #ifdef STUDIO_CAVITY
-          // Fade the exposed-skin lighting into a softer local bounce.
-          // Preserve a hint of reflection and the current surface pigment.
-          float enclosure = 0.25 + 0.75 * smoothstep(0.0, 0.24, vPortDepth);
-          vec3 bounce = sqrt(max(diffuseColor.rgb, vec3(0.0))) * vec3(0.6,0.46,0.5);
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.15 + bounce, enclosure);
+          float cavFalloff = mix(8.8, 3.6, clamp(uCavityAperture, 0.0, 1.0));
+          float deepFoldAO = mix(1.0, mix(0.42, 1.0, ndv), smoothstep(0.08, 0.48, vPortDepth));
+          float naturalCav = mix(0.022, 1.0, exp(-vPortDepth * cavFalloff)) * deepFoldAO;
+          float cavLight = mix(naturalCav, 1.0, clamp(uCavityLight, 0.0, 1.0));
+          float enclosure = smoothstep(0.02, 0.38, vPortDepth);
+          vec3 mucosaBase = max(diffuseColor.rgb, vec3(0.0));
+          vec3 bounce = uModMaterialStyle > 0.5 ? mucosaBase * 0.28 : mucosaBase * vec3(0.55, 0.30, 0.34);
+          vec3 litInterior = mix(gl_FragColor.rgb, gl_FragColor.rgb * 0.62 + bounce * 0.16, enclosure * 0.65);
+          gl_FragColor.rgb = litInterior * cavLight;
+          if (uModEmissiveStrength > 0.01) {
+            gl_FragColor.rgb += uModEmissiveColor * (uModEmissiveStrength * 0.24 * (0.4 + 0.6 * vPortDepth) * (1.0 - cavLight));
+          }
           #endif
         }
-        #include <dithering_fragment>`,
+        #include <tonemapping_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-skin-v12-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  mat.customProgramCacheKey = () =>
+    `universal-skin-v20-${mat.defines?.STUDIO_CAVITY ? 'cav' : mat.defines?.STUDIO_APPENDAGE ? 'app' : 'body'}-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(
@@ -599,9 +1038,15 @@ export interface MatchingSkinMaterialOptions {
   tintMix?: number;
   roughness?: number;
   clearcoat?: number;
+  materialWetness?: number;
+  modStyle?: ModSurfaceMaterialStyle;
+  emissiveHex?: string;
+  emissiveStrength?: number;
   side?: THREE.Side;
   vertexColors?: boolean;
   featherAlpha?: number;
+  /** When true with vertexColors, use ramps.skin.base as material.color so vertex color (1,1,1) matches torso skin identically. */
+  relativeToSkin?: boolean;
 }
 
 export function createMatchingSkinMaterial(opts: MatchingSkinMaterialOptions): THREE.MeshPhysicalMaterial {
@@ -609,16 +1054,18 @@ export function createMatchingSkinMaterial(opts: MatchingSkinMaterialOptions): T
   const useVertexColors = opts.vertexColors ?? false;
   const tintMix = clamp(opts.tintMix ?? 0, 0, 1);
   // Avoid Three.js multiplying material.color * vertexColor when vertex colors encode direct skin hues.
-  const baseHex = opts.baseColorOverride ?? (useVertexColors && opts.tintMix === undefined ? '#ffffff' : opts.ramps.skin.base);
+  const baseHex =
+    opts.baseColorOverride ??
+    (opts.relativeToSkin ? opts.ramps.skin.base : useVertexColors && opts.tintMix === undefined ? '#ffffff' : opts.ramps.skin.base);
   const color = new THREE.Color(baseHex);
   if (opts.tintHex && tintMix > 0) color.lerp(new THREE.Color(opts.tintHex), tintMix);
   const featherAlpha = clamp(opts.featherAlpha ?? 1, 0, 1);
   const mat = new THREE.MeshPhysicalMaterial({
     color,
-    roughness: opts.roughness ?? 0.6,
-    metalness: 0,
+    roughness: opts.roughness ?? 0.62,
+    metalness: opts.modStyle === 'bionic-chrome' ? 0.65 : 0,
     clearcoat: opts.clearcoat ?? 0,
-    clearcoatRoughness: 0.32,
+    clearcoatRoughness: 0.44,
     envMapIntensity: lighting.envIntensity,
     side: opts.side ?? THREE.FrontSide,
     vertexColors: useVertexColors,
@@ -626,6 +1073,7 @@ export function createMatchingSkinMaterial(opts: MatchingSkinMaterialOptions): T
     opacity: featherAlpha,
     depthWrite: featherAlpha >= 0.98,
   });
+  mat.defines = { ...(mat.defines ?? {}), STUDIO_APPENDAGE: 1 };
   attachUniversalSkinShader(
     mat,
     opts.ramps,
@@ -637,6 +1085,14 @@ export function createMatchingSkinMaterial(opts: MatchingSkinMaterialOptions): T
       uPulseMod: { value: 0.35 },
     },
   );
+  if (opts.materialWetness !== undefined) setSkinMaterialWetness(mat, opts.materialWetness);
+  if (opts.modStyle !== undefined || opts.emissiveHex !== undefined || opts.emissiveStrength !== undefined) {
+    setSkinMaterialModStyle(mat, {
+      style: opts.modStyle,
+      emissiveHex: opts.emissiveHex,
+      emissiveStrength: opts.emissiveStrength,
+    });
+  }
   return mat;
 }
 
@@ -648,6 +1104,7 @@ export function paintUniversalEyeCanvas(
   profile: RigStyleProfile,
   pupilScale = 1.0,
   faceArchetype?: string,
+  eyePattern?: string,
 ): HTMLCanvasElement {
   const S = 512;
   canvas.width = S;
@@ -662,11 +1119,12 @@ export function paintUniversalEyeCanvas(
   const isCel = profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime' || arch === 'soft-moe' || arch === 'classic-90s';
   const isPainterly = profile.theme === 'painterly-cozy';
 
-  // 1. Creamy off-white sclera + peripheral rose warmth
+  // 1. Creamy off-white sclera (or dark/iridescent sclera for genetic/chimera variants) + peripheral warmth
+  const darkSclera = eyePattern === 'dark-sclera' || eyePattern === 'faceted-insect';
   const scleraGrad = ctx.createRadialGradient(cx, cy, maxR * 0.25, cx, cy, maxR);
-  scleraGrad.addColorStop(0, isCel ? '#fbf8f4' : '#f3ede7');
-  scleraGrad.addColorStop(0.68, isCel ? '#f2ece6' : '#e9e0d8');
-  scleraGrad.addColorStop(1, '#d1b5ae');
+  scleraGrad.addColorStop(0, darkSclera ? '#1a1c26' : isCel ? '#fbf8f4' : '#f3ede7');
+  scleraGrad.addColorStop(0.68, darkSclera ? '#12131a' : isCel ? '#f2ece6' : '#e9e0d8');
+  scleraGrad.addColorStop(1, darkSclera ? '#090a0f' : '#d1b5ae');
   ctx.fillStyle = scleraGrad;
   ctx.fillRect(0, 0, S, S);
 
@@ -736,15 +1194,59 @@ export function paintUniversalEyeCanvas(
   ctx.fillStyle = limbal;
   ctx.fillRect(cx - irisRx * 1.08, cy - irisRy * 1.08, irisRx * 2.16, irisRy * 2.16);
 
-  // Pupil
+  // Pupil + Genetic/Chimera Iris Patterns
   const pupilGrad = ctx.createRadialGradient(cx, cy, pupilR * 0.65, cx, cy, pupilR);
   pupilGrad.addColorStop(0, ramps.iris.pupil);
   pupilGrad.addColorStop(0.86, '#0b0d14');
   pupilGrad.addColorStop(1, 'rgba(12,14,22,0)');
   ctx.fillStyle = pupilGrad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, pupilR * 1.04, 0, Math.PI * 2);
-  ctx.fill();
+  if (eyePattern === 'slitted-reptile') {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, pupilR * 0.28, irisRy * 0.86, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (eyePattern === 'double-pupil') {
+    ctx.beginPath();
+    ctx.arc(cx - irisRx * 0.16, cy, pupilR * 0.62, 0, Math.PI * 2);
+    ctx.arc(cx + irisRx * 0.16, cy, pupilR * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx, cy, pupilR * 1.04, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (eyePattern === 'glowing-cyber-ring') {
+    ctx.save();
+    ctx.shadowColor = '#00dfff';
+    ctx.shadowBlur = irisR * 0.13;
+    ctx.strokeStyle = '#75fbff';
+    ctx.lineWidth = irisR * 0.12;
+    ctx.beginPath();
+    ctx.arc(cx, cy, irisR * 0.68, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, pupilR * 1.18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (eyePattern === 'starry-galaxy') {
+    ctx.fillStyle = '#ffffff';
+    for (let st = 0; st < 12; st++) {
+      const a = st * 2.39996;
+      const rad = irisR * (0.35 + ((st * 19) % 10) / 20);
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad, 1.8 + (st % 2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (eyePattern === 'faceted-insect') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1.2;
+    for (let r = -2; r <= 2; r++) {
+      for (let c = -2; c <= 2; c++) {
+        ctx.beginPath();
+        ctx.arc(cx + c * irisRx * 0.34, cy + r * irisRy * 0.34, irisR * 0.14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
 
   // Luminous lower caustic arc (muted in realism, vivid crescent in anime presets)
   const lowerBounce = ctx.createRadialGradient(cx, cy + irisRy * 0.38, 0, cx, cy + irisRy * 0.38, irisRx * 0.58);
@@ -799,10 +1301,11 @@ export function createPbrEyeMaterial(
   profile: RigStyleProfile,
   pupilScale = 1.0,
   faceArchetype?: string,
+  eyePattern?: string,
 ): { material: THREE.MeshPhysicalMaterial; map: THREE.Texture } {
   const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.iris.mid, (ctx) => {
-    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile, pupilScale, faceArchetype);
+    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile, pupilScale, faceArchetype, eyePattern);
   });
   const material = new THREE.MeshPhysicalMaterial({
     map,
@@ -879,6 +1382,29 @@ export function createEyelashMaterial(lashHex: string, render: ArtStyleRender): 
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
+    shader.uniforms.uFlatInkColor = FLAT_ANIME_UNIFORMS.uFlatInkColor;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uFlat2D;
+        uniform vec3 uFlatInkColor;`,
+      )
+      .replace(
+        '#include <tonemapping_fragment>',
+        `
+        if (uFlat2D > 0.5) {
+          float crispA = smoothstep(0.16, 0.36, diffuseColor.a);
+          if (crispA < 0.04) discard;
+          gl_FragColor.rgb = mix(diffuseColor.rgb * 0.72, uFlatInkColor, 0.76);
+          gl_FragColor.a = crispA;
+        }
+        #include <tonemapping_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => 'universal-lash-v2';
   return { material, map };
 }
 
@@ -1433,7 +1959,7 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
           : (2.0 * max(0.0, -view.z) / max(0.0001, projectionMatrix[1][1]));
         float width = isOrtho
           ? clamp(height * 0.0026 * uFlatInkGain, 0.00042, 0.0068) * smoothstep(0.04, 0.18, height)
-          : min(uThickness, height * 0.0012) * smoothstep(0.08, 0.38, height);
+          : min(uThickness * mix(1.0, uFlatInkGain, uFlat2D), height * mix(0.0012, 0.0022 * uFlatInkGain, uFlat2D)) * smoothstep(0.08, 0.38, height);
         view.xyz += normalize(normalMatrix * objectNormal) * (width * mask);
         gl_Position = projectionMatrix * view;
       }

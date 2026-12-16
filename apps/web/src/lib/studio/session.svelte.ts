@@ -388,6 +388,10 @@ export function createStudio(
       tick;
       return doc.original[id] !== doc.current[id];
     },
+    get extensions() {
+      void tick;
+      return providers;
+    },
   };
   setContext(key, studio);
   return studio;

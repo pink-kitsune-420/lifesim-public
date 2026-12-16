@@ -977,6 +977,16 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
         if (Math.abs(cx) < 0.022 && cy > -0.048 && cy < -0.022 && cz > 0.035 && cz < 0.072) deepSkinCount++;
       }
       expect(deepSkinCount).toBe(0);
+
+      // Bare/basewear torso includes the subtle recessed navel surface region with zero folded triangles
+      basewear.update(1 / 60, 0.1);
+      const q = basewear.inspectMeshQuality?.();
+      expect(q?.folded ?? 0).toBe(0);
+      const navTint = (basewear.root.getObjectByName('torso_skin') as THREE.Mesh).geometry.getAttribute('regionTint') as THREE.BufferAttribute;
+      expect(navTint).toBeDefined();
+      let tintedCount = 0;
+      for (let i = 0; i < navTint.count; i++) if (navTint.getW(i) < 0.9) tintedCount++;
+      expect(tintedCount).toBeGreaterThan(0);
     } finally {
       clothed.dispose();
       basewear.dispose();

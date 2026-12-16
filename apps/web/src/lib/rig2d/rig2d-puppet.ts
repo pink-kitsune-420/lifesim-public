@@ -19,7 +19,7 @@ import {
 import { clamp, lerp } from './anime-style-helpers';
 import { drawAnimeHeadAndFace } from './anime-face-2d';
 import { drawAnimeBackHair, drawAnimeFrontHair } from './anime-hair-2d';
-import { drawAnimeFoot, drawAnimeHand, drawAnimeLimb, drawAnimeTorsoAndPelvis, drawFlowAuraFx } from './anime-anatomy-2d';
+import { drawAnimeFoot, drawAnimeHand, drawAnimeLimb, drawAnimeTorsoAndPelvis, drawFlowAuraFx, drawLimbBodyHair2D } from './anime-anatomy-2d';
 import { drawAnimeArmSleeve, drawAnimeClothing, drawAnimeLegGarment } from './anime-clothing-2d';
 
 export interface Rig2DPuppetActorInput {
@@ -163,6 +163,9 @@ function renderSingleActor(
     const fore = frame.bones[`${side}ForeArm`]!;
     drawAnimeLimb(ctx, upper, skinFill, skinBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, true, true);
     drawAnimeLimb(ctx, fore, skinFill, skinBase, style, frame.scalePx, 0.09, true, true);
+    if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
+      drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
+    }
     drawAnimeArmSleeve(ctx, frame, side, palette, topFill, style);
     drawAnimeHand(ctx, fore.end, fore.start, fore.radiusEnd * 1.05, skinFill, palette, style, frame.scalePx, side === 'l' ? 1 : -1);
   };
@@ -172,6 +175,9 @@ function renderSingleActor(
     const shin = frame.bones[`${side}Shin`]!;
     drawAnimeLimb(ctx, thigh, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, true, true);
     drawAnimeLimb(ctx, shin, skinFill, skinBase, style, frame.scalePx, 0.12, true, true);
+    if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
+      drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
+    }
     drawAnimeLegGarment(ctx, frame, side, palette, botFill, style);
     drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.0, palette, style, frame.scalePx);
   };

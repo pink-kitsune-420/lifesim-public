@@ -45,6 +45,7 @@
   }
   import InteriorMap, { type SpotQuickAction } from './InteriorMap.svelte';
   import ExteriorMap from './ExteriorMap.svelte';
+  import WorldStage3D from './WorldStage3D.svelte';
 
   // The scene: the place's picture with its name as a button, the faces of who is here, then the story so far.
 
@@ -525,292 +526,303 @@
   {/snippet}
   {#snippet scene()}
     <div class="scene">
-      <div class="backdrop-shell">
-        <figure
-          class="backdrop"
-          class:hasActivities={activities.length > 0}
-          class:withMap={!!v.floorplan && showMap}
-          style:--sky-top={v.sky.top}
-          style:--sky-horizon={v.sky.horizon}
-        >
-          {#if v.event?.activity === 'leak' && v.event.asset && !v.backdrop?.supplied}
-            <img src={v.event.asset} alt={v.event.label} />
-          {:else if v.backdrop}
-            <img class:dim={v.backdrop.dim} src={v.backdrop.url} alt={v.backdrop.alt ?? `Picture of ${v.place.name}`} />
-            {#if v.backdrop.note}<figcaption>{v.backdrop.note}</figcaption>{/if}
-          {:else if !session.hidePictures}
-            <!-- No picture (M15 draws them): the sky at this hour over a plain street. -->
-            <svg class="placeholder" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-              <rect width="800" height="220" fill="var(--sky-top)" />
-              <rect y="90" width="800" height="130" fill="var(--sky-horizon)" opacity="0.55" />
-              <path d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z" fill="var(--sunken)" opacity="0.55" />
-            </svg>
-          {/if}
-          {#if v.event && !modalOpen}{#key v.event.key}
-              <div class="moment-art" role="img" aria-label={v.event.label}>
-                {#if v.event.portrait}<img class="cast" src={v.event.portrait} alt="" />{:else if v.event.who}<span class="cast-word">
-                    {v.event.who}
-                  </span>{/if}
-                {#if v.event.asset && v.event.activity !== 'leak'}<img class="prop" src={v.event.asset} alt="" />
-                {/if}
-              </div>
-            {/key}{/if}
-          <div class="overlay">
-            <h1>
-              <button class="place-name" aria-expanded={ui.pop?.kind === 'place'} onclick={(e) => ui.open('place', e.currentTarget)}>
-                {v.place.name}
-              </button>
-              {#if v.activeRoom}
-                <span class="room-tag">· {v.activeRoom.name}</span>
-              {/if}
-            </h1>
-            <p class="where">
-              {v.district}{#if v.place.hours}<span class:closed={!v.open}>
-                  {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
-                </span>{/if}
-            </p>
-          </div>
-          <div class="backdrop-tools">
-            <button
-              type="button"
-              class="art-shortcut"
-              title="Play live character-driven cutscene of this moment"
-              onclick={() =>
-                session.game &&
-                (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
-            >
-              🎬 <span class="tool-label">Cutscene</span>
-            </button>
-            <button
-              type="button"
-              class="art-shortcut desktop-tool"
-              title="Generate or manage scene & room art"
-              onclick={() => ui.openHub('settings', 'pictures')}
-            >
-              🎨 Art
-            </button>
-            {#if v.pictureMenu.length}
-              <button
-                class="pic-button desktop-tool"
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onclick={() => {
-                  menuOpen = !menuOpen;
-                  mobileToolsOpen = false;
-                }}
-              >
-                Picture ⋯
-              </button>
+      {#if ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d'}
+        <WorldStage3D mode={ui.worldViewMode} />
+      {:else}
+        {#if ui.worldViewMode === 'hybrid'}
+          <WorldStage3D mode="hybrid" />
+        {/if}
+        <div class="backdrop-shell">
+          <figure
+            class="backdrop"
+            class:hasActivities={activities.length > 0}
+            class:withMap={!!v.floorplan && showMap}
+            style:--sky-top={v.sky.top}
+            style:--sky-horizon={v.sky.horizon}
+          >
+            {#if v.event?.activity === 'leak' && v.event.asset && !v.backdrop?.supplied}
+              <img src={v.event.asset} alt={v.event.label} />
+            {:else if v.backdrop}
+              <img class:dim={v.backdrop.dim} src={v.backdrop.url} alt={v.backdrop.alt ?? `Picture of ${v.place.name}`} />
+              {#if v.backdrop.note}<figcaption>{v.backdrop.note}</figcaption>{/if}
+            {:else if !session.hidePictures}
+              <!-- No picture (M15 draws them): the sky at this hour over a plain street. -->
+              <svg class="placeholder" viewBox="0 0 800 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <rect width="800" height="220" fill="var(--sky-top)" />
+                <rect y="90" width="800" height="130" fill="var(--sky-horizon)" opacity="0.55" />
+                <path
+                  d="M0 220V120h70V96h60v24h40V80h90v40h50V104h80v116zM470 220V110h60V86h80v34h40V98h70v122z"
+                  fill="var(--sunken)"
+                  opacity="0.55"
+                />
+              </svg>
             {/if}
-            <button
-              type="button"
-              class="pic-button mobile-scene-trigger"
-              aria-label="Scene art & picture menu"
-              aria-haspopup="menu"
-              aria-expanded={mobileToolsOpen}
-              onclick={() => {
-                mobileToolsOpen = !mobileToolsOpen;
-                menuOpen = false;
-              }}
-            >
-              ⋯
-            </button>
-          </div>
-          <input
-            class="visually-hidden"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            tabindex="-1"
-            aria-hidden="true"
-            bind:this={fileEl}
-            onchange={picked}
-          />
-        </figure>
-        {#if mobileToolsOpen}
-          <ul class="pic-menu mobile-tools-menu" role="menu" aria-label="Scene tools">
-            <li role="none">
+            {#if v.event && !modalOpen}{#key v.event.key}
+                <div class="moment-art" role="img" aria-label={v.event.label}>
+                  {#if v.event.portrait}<img class="cast" src={v.event.portrait} alt="" />{:else if v.event.who}<span class="cast-word">
+                      {v.event.who}
+                    </span>{/if}
+                  {#if v.event.asset && v.event.activity !== 'leak'}<img class="prop" src={v.event.asset} alt="" />
+                  {/if}
+                </div>
+              {/key}{/if}
+            <div class="overlay">
+              <h1>
+                <button class="place-name" aria-expanded={ui.pop?.kind === 'place'} onclick={(e) => ui.open('place', e.currentTarget)}>
+                  {v.place.name}
+                </button>
+                {#if v.activeRoom}
+                  <span class="room-tag">· {v.activeRoom.name}</span>
+                {/if}
+              </h1>
+              <p class="where">
+                {v.district}{#if v.place.hours}<span class:closed={!v.open}>
+                    {v.open ? ` · open ${fmtHours(v.place.hours)}` : ` · closed now (${fmtHours(v.place.hours)})`}
+                  </span>{/if}
+              </p>
+            </div>
+            <div class="backdrop-tools">
               <button
-                role="menuitem"
+                type="button"
+                class="art-shortcut"
+                title="Play live character-driven cutscene of this moment"
+                onclick={() =>
+                  session.game &&
+                  (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
+              >
+                🎬 <span class="tool-label">Cutscene</span>
+              </button>
+              <button
+                type="button"
+                class="art-shortcut desktop-tool"
+                title="Generate or manage scene & room art"
+                onclick={() => ui.openHub('settings', 'pictures')}
+              >
+                🎨 Art
+              </button>
+              {#if v.pictureMenu.length}
+                <button
+                  class="pic-button desktop-tool"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  onclick={() => {
+                    menuOpen = !menuOpen;
+                    mobileToolsOpen = false;
+                  }}
+                >
+                  Picture ⋯
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="pic-button mobile-scene-trigger"
+                aria-label="Scene art & picture menu"
+                aria-haspopup="menu"
+                aria-expanded={mobileToolsOpen}
                 onclick={() => {
-                  mobileToolsOpen = false;
-                  ui.openHub('settings', 'pictures');
+                  mobileToolsOpen = !mobileToolsOpen;
+                  menuOpen = false;
                 }}
               >
-                🎨 Pictures &amp; Art
+                ⋯
               </button>
-            </li>
-            {#each v.pictureMenu as m (m.by + m.id)}
+            </div>
+            <input
+              class="visually-hidden"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              tabindex="-1"
+              aria-hidden="true"
+              bind:this={fileEl}
+              onchange={picked}
+            />
+          </figure>
+          {#if mobileToolsOpen}
+            <ul class="pic-menu mobile-tools-menu" role="menu" aria-label="Scene tools">
               <li role="none">
                 <button
                   role="menuitem"
                   onclick={() => {
                     mobileToolsOpen = false;
-                    void pick(m);
+                    ui.openHub('settings', 'pictures');
                   }}
                 >
-                  {m.label}
+                  🎨 Pictures &amp; Art
                 </button>
               </li>
-            {/each}
-          </ul>
-        {/if}
-        {#if v.pictureMenu.length && menuOpen}
-          <ul class="pic-menu" role="menu" aria-label="Picture">
-            {#each v.pictureMenu as m (m.by + m.id)}
-              <li role="none"><button role="menuitem" onclick={() => pick(m)}>{m.label}</button></li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-      {#if v.arrange || v.pickups.length}
-        <div class="room-bar" role="group" aria-label="Garments in this room">
-          <div class="room-pills">
-            {#if v.arrange}
-              <button type="button" class="room-pill map-pill" bind:this={garmentButton} aria-haspopup="dialog" onclick={() => (arranging = true)}>
-                Room garments{v.pickups.length ? ' · ' + v.pickups.length : ''}
-              </button>
-            {/if}
-            {#each v.pickups as option (option.key)}
-              <button
-                type="button"
-                class="room-pill"
-                disabled={!option.enabled}
-                title={option.reason}
-                onclick={() =>
-                  session.mutate((g) => {
-                    g.perform(option.key);
-                  })}
-              >
-                {option.label} #{option.move.serial}{option.support ? ' · ' + option.support.label : ''}
-              </button>
-              {#if !option.enabled}<small>{option.reason}</small>{/if}
-            {/each}
-          </div>
-        </div>
-      {/if}
-      {#if v.rooms.length > 1}
-        <nav class="room-bar" aria-label="Interior rooms">
-          <div class="room-pills">
-            {#each v.rooms as room (room.id)}
-              <button
-                type="button"
-                class="room-pill"
-                class:active={v.activeRoom?.id === room.id}
-                aria-current={v.activeRoom?.id === room.id ? 'location' : undefined}
-                onclick={() => switchSpot(room.id)}
-              >
-                {room.name}
-              </button>
-            {/each}
-          </div>
-          {#if v.floorplan && showInlineMapToggle}
-            <button type="button" class="room-pill map-pill" class:active={showMap} aria-expanded={showMap} onclick={() => (showMap = !showMap)}>
-              {showMap ? 'Hide 2D Map' : '2D Map'}
-            </button>
+              {#each v.pictureMenu as m (m.by + m.id)}
+                <li role="none">
+                  <button
+                    role="menuitem"
+                    onclick={() => {
+                      mobileToolsOpen = false;
+                      void pick(m);
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                </li>
+              {/each}
+            </ul>
           {/if}
-        </nav>
-        {#if !showMap && v.activeRoom && v.quickStripActions.length > 0 && !railOpenOnDesktop}
-          <div class="room-quick-strip" role="group" aria-label="Quick actions in {v.activeRoom.name}">
-            {#each v.quickStripActions.slice(0, 3) as act (act.id)}
-              <button type="button" class="rq-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
-                {act.label}
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if showMap && showInlineMapToggle}
-          <div class="inline-map-wrap">
-            {#if canShowFloorplan}
-              <div class="map-mode-switch" role="group" aria-label="Map view mode">
-                <button
-                  type="button"
-                  class="map-mode-btn"
-                  class:active={activeMapView === 'interior'}
-                  aria-pressed={activeMapView === 'interior'}
-                  onclick={() => (mapMode = 'interior')}
-                >
-                  Floorplan
+          {#if v.pictureMenu.length && menuOpen}
+            <ul class="pic-menu" role="menu" aria-label="Picture">
+              {#each v.pictureMenu as m (m.by + m.id)}
+                <li role="none"><button role="menuitem" onclick={() => pick(m)}>{m.label}</button></li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+        {#if v.arrange || v.pickups.length}
+          <div class="room-bar" role="group" aria-label="Garments in this room">
+            <div class="room-pills">
+              {#if v.arrange}
+                <button type="button" class="room-pill map-pill" bind:this={garmentButton} aria-haspopup="dialog" onclick={() => (arranging = true)}>
+                  Room garments{v.pickups.length ? ' · ' + v.pickups.length : ''}
                 </button>
-                <button
-                  type="button"
-                  class="map-mode-btn"
-                  class:active={activeMapView === 'town'}
-                  aria-pressed={activeMapView === 'town'}
-                  onclick={() => (mapMode = 'town')}
-                >
-                  Town Map
-                </button>
-              </div>
-            {/if}
-            {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
-              <InteriorMap
-                place={v.place}
-                layout={v.floorplan}
-                activeRoomId={v.activeRoom.id}
-                activeSpot={v.activeSpot}
-                npcs={v.mapNpcs}
-                placedFurniture={v.placedFurniture}
-                spotActions={v.mapSpotActions}
-                dirtyDishes={v.dirtyDishes}
-                onSelectSpot={switchSpot}
-                onSelectNpc={walkAndInspectNpc}
-                onFrontDoor={stepOutside}
-              />
-            {:else}
-              <ExteriorMap {view} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
-            {/if}
-          </div>
-        {/if}
-      {:else if showInlineMapToggle}
-        <nav class="room-bar" aria-label="Area map">
-          <span class="map-mode-title">Outdoors · {v.district ?? v.place.name}</span>
-          <button type="button" class="room-pill map-pill" class:active={showMap} aria-expanded={showMap} onclick={() => (showMap = !showMap)}>
-            {showMap ? 'Hide Map' : 'Town Map'}
-          </button>
-        </nav>
-        {#if showMap}
-          <div class="inline-map-wrap">
-            <ExteriorMap {view} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
-          </div>
-        {/if}
-      {/if}
-      {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
-
-      {#each v.sceneActions as panel (panel.id)}<details class="local-games">
-          <summary>{panel.title}</summary><SlotPanel {panel} showTitle={false} />
-        </details>{/each}
-      {#if activities.length}
-        <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
-      {/if}
-      <div class="story" bind:this={feedEl}>
-        {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
-        {#if previously.length}
-          <section class="previously" aria-label="Previously">
-            {#each previously as p (p.id)}
-              <SlotPanel panel={p} heading="h2" />
-            {/each}
-            <button class="carry-on" onclick={() => (session.welcomeBack = false)}>Carry on</button>
-          </section>
-        {/if}
-        <ol class="feed" aria-live="polite" aria-label="What happened">
-          {#each v.entries as e, i (e.seq)}
-            {#if i === 0 || v.entries[i - 1]!.day !== e.day}
-              <li class="daybreak" aria-hidden={i === 0 ? 'true' : undefined}>{dayName(e.day)}</li>
-            {/if}
-            <li class="entry {e.kind}">
-              {#if e.kind === 'choice'}
-                <time>{fmtClock(e.t)}</time> <span>{e.text}</span>
-              {:else}
-                {e.text}
               {/if}
-            </li>
-          {/each}
-        </ol>
-      </div>
+              {#each v.pickups as option (option.key)}
+                <button
+                  type="button"
+                  class="room-pill"
+                  disabled={!option.enabled}
+                  title={option.reason}
+                  onclick={() =>
+                    session.mutate((g) => {
+                      g.perform(option.key);
+                    })}
+                >
+                  {option.label} #{option.move.serial}{option.support ? ' · ' + option.support.label : ''}
+                </button>
+                {#if !option.enabled}<small>{option.reason}</small>{/if}
+              {/each}
+            </div>
+          </div>
+        {/if}
+        {#if v.rooms.length > 1}
+          <nav class="room-bar" aria-label="Interior rooms">
+            <div class="room-pills">
+              {#each v.rooms as room (room.id)}
+                <button
+                  type="button"
+                  class="room-pill"
+                  class:active={v.activeRoom?.id === room.id}
+                  aria-current={v.activeRoom?.id === room.id ? 'location' : undefined}
+                  onclick={() => switchSpot(room.id)}
+                >
+                  {room.name}
+                </button>
+              {/each}
+            </div>
+            {#if v.floorplan && showInlineMapToggle}
+              <button type="button" class="room-pill map-pill" class:active={showMap} aria-expanded={showMap} onclick={() => (showMap = !showMap)}>
+                {showMap ? 'Hide 2D Map' : '2D Map'}
+              </button>
+            {/if}
+          </nav>
+          {#if !showMap && v.activeRoom && v.quickStripActions.length > 0 && !railOpenOnDesktop}
+            <div class="room-quick-strip" role="group" aria-label="Quick actions in {v.activeRoom.name}">
+              {#each v.quickStripActions.slice(0, 3) as act (act.id)}
+                <button type="button" class="rq-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
+                  {act.label}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          {#if showMap && showInlineMapToggle}
+            <div class="inline-map-wrap">
+              {#if canShowFloorplan}
+                <div class="map-mode-switch" role="group" aria-label="Map view mode">
+                  <button
+                    type="button"
+                    class="map-mode-btn"
+                    class:active={activeMapView === 'interior'}
+                    aria-pressed={activeMapView === 'interior'}
+                    onclick={() => (mapMode = 'interior')}
+                  >
+                    Floorplan
+                  </button>
+                  <button
+                    type="button"
+                    class="map-mode-btn"
+                    class:active={activeMapView === 'town'}
+                    aria-pressed={activeMapView === 'town'}
+                    onclick={() => (mapMode = 'town')}
+                  >
+                    Town Map
+                  </button>
+                </div>
+              {/if}
+              {#if activeMapView === 'interior' && v.floorplan && v.activeRoom}
+                <InteriorMap
+                  place={v.place}
+                  layout={v.floorplan}
+                  activeRoomId={v.activeRoom.id}
+                  activeSpot={v.activeSpot}
+                  npcs={v.mapNpcs}
+                  placedFurniture={v.placedFurniture}
+                  spotActions={v.mapSpotActions}
+                  dirtyDishes={v.dirtyDishes}
+                  onSelectSpot={switchSpot}
+                  onSelectNpc={walkAndInspectNpc}
+                  onFrontDoor={stepOutside}
+                />
+              {:else}
+                <ExteriorMap {view} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
+              {/if}
+            </div>
+          {/if}
+        {:else if showInlineMapToggle}
+          <nav class="room-bar" aria-label="Area map">
+            <span class="map-mode-title">Outdoors · {v.district ?? v.place.name}</span>
+            <button type="button" class="room-pill map-pill" class:active={showMap} aria-expanded={showMap} onclick={() => (showMap = !showMap)}>
+              {showMap ? 'Hide Map' : 'Town Map'}
+            </button>
+          </nav>
+          {#if showMap}
+            <div class="inline-map-wrap">
+              <ExteriorMap {view} onOpenGo={(el) => ui.open('act', el, { path: ['Go'] })} />
+            </div>
+          {/if}
+        {/if}
+        {#if picMsg}<p class="pic-msg" role="alert">{picMsg}</p>{/if}
+
+        {#each v.sceneActions as panel (panel.id)}<details class="local-games">
+            <summary>{panel.title}</summary><SlotPanel {panel} showTitle={false} />
+          </details>{/each}
+        {#if activities.length}
+          <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
+        {/if}
+        <div class="story" bind:this={feedEl}>
+          {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
+          {#if previously.length}
+            <section class="previously" aria-label="Previously">
+              {#each previously as p (p.id)}
+                <SlotPanel panel={p} heading="h2" />
+              {/each}
+              <button class="carry-on" onclick={() => (session.welcomeBack = false)}>Carry on</button>
+            </section>
+          {/if}
+          <ol class="feed" aria-live="polite" aria-label="What happened">
+            {#each v.entries as e, i (e.seq)}
+              {#if i === 0 || v.entries[i - 1]!.day !== e.day}
+                <li class="daybreak" aria-hidden={i === 0 ? 'true' : undefined}>{dayName(e.day)}</li>
+              {/if}
+              <li class="entry {e.kind}">
+                {#if e.kind === 'choice'}
+                  <time>{fmtClock(e.t)}</time> <span>{e.text}</span>
+                {:else}
+                  {e.text}
+                {/if}
+              </li>
+            {/each}
+          </ol>
+        </div>
+        {#if activeCutscene}
+          <CutscenePlayerModal initialPlan={activeCutscene} onClose={() => (activeCutscene = null)} />
+        {/if}
+      {/if}
     </div>
-    {#if activeCutscene}
-      <CutscenePlayerModal initialPlan={activeCutscene} onClose={() => (activeCutscene = null)} />
-    {/if}
   {/snippet}
 </Workspace>
 

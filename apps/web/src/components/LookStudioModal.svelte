@@ -5,21 +5,28 @@
   import { onDestroy, untrack } from 'svelte';
   import {
     BUILTIN_POSES,
+    BODY_HAIR_PRESET_OPTIONS,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     activeEditionAddon,
     anatomyExtensionsOf,
+    bodyHairOf,
+    defaultBodyHairProfile,
     identityAnatomyOf,
     isAdultHooksAllowed,
     onEditionChange,
     rigPaletteFromVisualSpec,
     resolveModularHair,
+    setBodyHairEnabled,
+    setBodyHairPreset,
     setIdentityAnatomy,
     setPlayerVisualLook,
     garmentPieces,
     outerwearPath,
     planStudioGarment,
     applyStudioGarment,
+    type BodyHairPreset,
+    type BodyHairProfile,
     type StudioGarmentPlan,
     visualSpecFromCharacter,
     type BodyFrameTrait,
@@ -61,6 +68,7 @@
       facialHair: idProf.facialHair,
       age: g.player.age,
       customAnatomy: idProf.customAnatomy,
+      bodyHair: bodyHairOf(g, g.player.id),
       note: typeof g.player.flags.appearanceNote === 'string' ? g.player.flags.appearanceNote : '',
     };
   });
@@ -69,6 +77,8 @@
   let bodyFrame = $state<BodyFrameTrait>(snapshot.bodyFrame);
   let chestTrait = $state<ChestTrait>(snapshot.chestTrait);
   let facialHair = $state<FacialHairTrait>(snapshot.facialHair);
+  let bodyHairPreset = $state<BodyHairPreset>(snapshot.bodyHair.preset);
+  let bodyHairEnabled = $state<boolean>(snapshot.bodyHair.enabled);
   let customAnatomy = $state<Record<string, string | boolean | number>>({ ...(snapshot.customAnatomy ?? {}) });
   let appearanceNote = $state<string>(snapshot.note);
   let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
@@ -104,6 +114,7 @@
         bodyFrame: original ? snapshot.bodyFrame : bodyFrame,
         chestTrait: original ? snapshot.chestTrait : chestTrait,
         facialHair: original ? snapshot.facialHair : facialHair,
+        bodyHair: original ? snapshot.bodyHair : defaultBodyHairProfile({ bodyFrame, facialHair, bodyHairPreset, bodyHairEnabled }),
         age: snapshot.age,
         pronouns: snapshot.pronouns,
         customAnatomy: original ? snapshot.customAnatomy : customAnatomy,
@@ -141,6 +152,8 @@
     bodyFrame = snapshot.bodyFrame;
     chestTrait = snapshot.chestTrait;
     facialHair = snapshot.facialHair;
+    bodyHairPreset = snapshot.bodyHair.preset;
+    bodyHairEnabled = snapshot.bodyHair.enabled;
     customAnatomy = { ...(snapshot.customAnatomy ?? {}) };
     appearanceNote = snapshot.note;
   }
@@ -188,6 +201,8 @@
       const cleanNote = appearanceNote.trim().slice(0, 180);
       setPlayerVisualLook(g, { ...visualLook }, { appearanceNote: cleanNote });
       setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
+      if (bodyHairPreset !== snapshot.bodyHair.preset) setBodyHairPreset(g, g.player.id, bodyHairPreset);
+      if (bodyHairEnabled !== snapshot.bodyHair.enabled) setBodyHairEnabled(g, g.player.id, bodyHairEnabled);
       saved = true;
     });
     if (saved) onClose();
@@ -397,6 +412,16 @@
               <select value={visualLook.glasses} onchange={(e) => (visualLook = { ...visualLook, glasses: e.currentTarget.value })}>
                 {#each CHARACTER_VISUAL_OPTIONS.glasses as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
               </select>
+            </label>
+            <label>
+              <span>Body hair</span>
+              <select bind:value={bodyHairPreset}>
+                {#each BODY_HAIR_PRESET_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+              </select>
+            </label>
+            <label style="display:flex;align-items:center;gap:0.35rem;flex-direction:row;">
+              <input type="checkbox" checked={!bodyHairEnabled} onchange={(e) => (bodyHairEnabled = !e.currentTarget.checked)} />
+              <span>No Body Hair Growth</span>
             </label>
             <label>
               <span>Earrings</span>

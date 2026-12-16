@@ -18,8 +18,10 @@
   } from '@lifesim/bundled';
   import { fmtClock, type Pronouns, type SettingValue } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
+  import { ui } from '../lib/ui.svelte';
   import { skyAt } from '../lib/sky';
   import ModList from './ModList.svelte';
+  import MultiplayerModal from './MultiplayerModal.svelte';
   import PhoneAccess from './PhoneAccess.svelte';
   import CharacterWizard from './CharacterWizard.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
@@ -283,6 +285,7 @@
         {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} loaded)`}
       </button>
       <button type="button" class="link" onclick={() => (showModelSetup = true)}>AI &amp; Art Setup</button>
+      <button type="button" class="link" onclick={() => ui.openMultiplayer()} data-testid="title-multiplayer-btn">Multiplayer</button>
       <button type="button" class="link" onclick={() => fileInput?.click()}>Load a save file</button>
       <input
         bind:this={fileInput}
@@ -515,6 +518,9 @@
   {/if}
   {#if showModelSetup}
     <ModelSetupWizard onClose={() => (showModelSetup = false)} />
+  {/if}
+  {#if ui.multiplayerOpen}
+    <MultiplayerModal onclose={() => ui.closeMultiplayer()} />
   {/if}
 </main>
 

@@ -32,8 +32,8 @@ export interface Rig3DSkinAppendageSpec {
   blendMm?: number;
   /** Bone the free part follows. Default 'hips'. */
   driveBone?: string;
-  /** 'skin' shares the torso material; 'mucosa' shares the port canal material. Default 'skin'. */
-  material?: 'skin' | 'mucosa';
+  /** 'skin' shares torso material; 'mucosa' shares port canal material; or pass a dedicated matching material. */
+  material?: 'skin' | 'mucosa' | THREE.Material;
   /** Draw the torso's ink outline around it when the art style has one. Default true. */
   outline?: boolean;
   /**
@@ -552,38 +552,37 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       }
     };
     const edges = Array.from(e.row0, (_, k) => liveEdge(k));
-    if (
-      !edges.length ||
-      edges.some(
-        (x) =>
-          !x ||
-          !Number.isInteger(x.a) ||
-          !Number.isInteger(x.b) ||
-          x.a < 0 ||
-          x.b < 0 ||
-          x.a >= ti.count ||
-          x.b >= ti.count ||
-          !(x.t >= 0 && x.t <= 1),
-      )
-    )
-      return null;
+    if (!edges.length || !edges.some(Boolean)) return null;
+    const isEdgeValid = (x: { a: number; b: number; t: number } | null | undefined): x is { a: number; b: number; t: number } =>
+      !!x && Number.isInteger(x.a) && Number.isInteger(x.b) && x.a >= 0 && x.b >= 0 && x.a < ti.count && x.b < ti.count && x.t >= 0 && x.t <= 1;
     let moved = false;
     let changed = false;
     for (let k = 0; k < edges.length; k++) {
-      const { a, b, t } = edges[k]!;
       const v = e.row0[k]!;
-      // Include the current morph, but leave bone transforms to the shared GPU skinning path.
-      THREE.Mesh.prototype.getVertexPosition.call(opts.torsoMesh, a, _p);
-      THREE.Mesh.prototype.getVertexPosition.call(opts.torsoMesh, b, _q);
+      const edge = edges[k];
       const delta = (fRootD[k] ??= new THREE.Vector3());
-      delta
-        .copy(_p)
-        .lerp(_q, t)
-        .sub(_q.fromArray(e.snapped, v * 3));
-      if (delta.lengthSq() > 1e-16) moved = true;
       mix.clear();
-      add(a, 1 - t);
-      add(b, t);
+      if (isEdgeValid(edge)) {
+        const { a, b, t } = edge;
+        // Include the current morph, but leave bone transforms to the shared GPU skinning path.
+        THREE.Mesh.prototype.getVertexPosition.call(opts.torsoMesh, a, _p);
+        THREE.Mesh.prototype.getVertexPosition.call(opts.torsoMesh, b, _q);
+        delta
+          .copy(_p)
+          .lerp(_q, t)
+          .sub(_q.fromArray(e.snapped, v * 3));
+        if (delta.lengthSq() > 1e-16) moved = true;
+        add(a, 1 - t);
+        add(b, t);
+      } else {
+        // Roots that return null fall back cleanly to their static skin weld instead of aborting live tracking.
+        delta.set(0, 0, 0);
+        for (let c = 0; c < 3; c++) {
+          const wv = e.weld.tri[k * 3 + c]!;
+          const bw = e.weld.bary[k * 3 + c]!;
+          if (bw > 0) add(wv, bw);
+        }
+      }
       topFour(mix, indices, weights);
       for (let j = 0; j < 4 && !changed; j++) {
         changed = si.getComponent(v, j) !== indices[j] || sw.getComponent(v, j) !== Math.fround(weights[j]!);
@@ -963,7 +962,9 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       if (spec.adultOnly && !opts.allowAdult) return null;
       const prior = entries.get(spec.id);
       if (prior) unregister(prior);
-      const mesh = new THREE.SkinnedMesh(spec.geometry, spec.material === 'mucosa' ? opts.mucosaMaterial : opts.skinMaterial);
+      const resolvedMat =
+        spec.material === 'mucosa' ? opts.mucosaMaterial : spec.material && typeof spec.material !== 'string' ? spec.material : opts.skinMaterial;
+      const mesh = new THREE.SkinnedMesh(spec.geometry, resolvedMat);
       mesh.name = `appendage_${spec.id}`;
       mesh.frustumCulled = false;
       mesh.userData.skinAppendage = spec.id;

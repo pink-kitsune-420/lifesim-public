@@ -91,14 +91,16 @@ export function syncOrthoCameraFromPerspective(input: SyncOrthoCameraInput): Ort
 
   const safeAspect = Math.max(0.15, Number.isFinite(aspect) ? aspect : 1);
   const halfW = halfH * safeAspect;
+  const isCanalMacro = preset.startsWith('port-') || preset === 'perineal';
+  const standoff = isCanalMacro ? Math.max(0.35, dist) : ORTHO_STANDOFF_M;
 
-  orthoCam.position.copy(effectiveTarget).addScaledVector(viewDir, ORTHO_STANDOFF_M);
+  orthoCam.position.copy(effectiveTarget).addScaledVector(viewDir, standoff);
   orthoCam.left = -halfW;
   orthoCam.right = halfW;
   orthoCam.top = halfH;
   orthoCam.bottom = -halfH;
-  orthoCam.near = ORTHO_NEAR_M;
-  orthoCam.far = ORTHO_FAR_M;
+  orthoCam.near = isCanalMacro ? -1.2 : ORTHO_NEAR_M;
+  orthoCam.far = isCanalMacro ? 4.0 : ORTHO_FAR_M;
   orthoCam.zoom = 1;
   orthoCam.lookAt(effectiveTarget);
   orthoCam.updateProjectionMatrix();

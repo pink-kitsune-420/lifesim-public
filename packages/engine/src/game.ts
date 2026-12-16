@@ -93,6 +93,19 @@ const EMPTY_RELATION: Relation = Object.freeze({ axes: Object.freeze({}), flags:
  * A running game: one World, the event log that built it, and the Content (mods) that give it meaning.
  * Every change goes through emit(), so the log can rebuild the world (see replay()).
  */
+export interface TimedActivityHandle {
+  ok: true;
+  actionId: string;
+  key: string;
+  label: string;
+  minutes: number;
+  startTime: number;
+  endsAt: number;
+  tick: (stepMinutes: number) => void;
+  finish: (interrupted?: string) => PerformResult;
+  cancel: (reason?: string) => PerformResult;
+}
+
 export class Game {
   readonly log: GameEvent[];
   /** Errors thrown by mod code at runtime. The game keeps going; the UI can show these. */
@@ -899,6 +912,88 @@ export class Game {
     const again = this.find(key, actorId, opts);
     if ('ok' in again) return again;
     return this.run(again.def, { ...again.ctx, input: again.input, invited: opts.invited, prepared }, again.option);
+  }
+
+  /**
+   * Begin a timed activity without instantaneously advancing the world clock.
+   * Used by live real-time modes (3D/2.5D/Hybrid/Multiplayer) so needs, energy, and progress tick continuously.
+   */
+  async beginTimedActivity(key: string, actorId: Id = this.world.playerId, opts: PerformOptions = {}): Promise<TimedActivityHandle | PerformResult> {
+    if (this.pending) return { ok: false, reason: 'Busy.', minutes: 0, events: [] };
+    const first = this.find(key, actorId, opts);
+    if ('ok' in first) return first;
+    let prepared: Json | undefined;
+    if (first.def.prepare) {
+      this.pending = { actionId: first.def.id, key, label: first.option.label, actor: actorId, target: first.option.target };
+      const rngBefore = this.rng.snapshot();
+      try {
+        prepared = await first.def.prepare({ ...first.ctx, input: first.input, invited: opts.invited });
+      } catch (err) {
+        this.problem(`action ${first.def.id}.prepare`, (err as Error).message);
+        prepared = undefined;
+      } finally {
+        this.pending = null;
+        this.rng.state = rngBefore;
+      }
+      const again = this.find(key, actorId, opts);
+      if ('ok' in again) return again;
+      return this.startTimedHandle(again.def, { ...again.ctx, input: again.input, invited: opts.invited, prepared }, again.option);
+    }
+    return this.startTimedHandle(first.def, { ...first.ctx, input: first.input, invited: opts.invited }, first.option);
+  }
+
+  private startTimedHandle(def: ActionDef, ctx: ActionCtx, option: ActionOption): TimedActivityHandle {
+    const from = this.log.length;
+    const actorId = ctx.actor.id;
+    const guard = (stage: string, fn: () => void) => {
+      try {
+        fn();
+      } catch (err) {
+        this.problem(`action ${def.id}.${stage}`, (err as Error).message);
+      }
+    };
+    if (option.costs) {
+      this.emit('stats.add', { who: actorId, deltas: Object.fromEntries(Object.entries(option.costs).map(([stat, n]) => [stat, -n])) });
+    }
+    guard('start', () => def.start?.(ctx));
+    const startTime = this.world.time;
+    const endsAt = startTime + option.minutes;
+    let settled = false;
+    if (option.minutes > 0) {
+      this.emit('activity.set', { who: actorId, activity: { action: def.id, label: option.label, from: startTime, until: endsAt } });
+    }
+    const finalize = (interrupted?: string, cancelledOnly = false): PerformResult => {
+      if (settled) return { ok: true, minutes: this.world.time - startTime, events: [] };
+      settled = true;
+      if (option.minutes > 0) {
+        this.emit('activity.set', { who: actorId, activity: null, ...(interrupted ? { stopped: interrupted } : {}) });
+      }
+      if (!cancelledOnly) {
+        guard('perform', () => def.perform(ctx));
+        if (!interrupted && option.outcomes) this.addStats(actorId, option.outcomes);
+      }
+      return {
+        ok: true,
+        minutes: this.world.time - startTime,
+        events: this.log.slice(from),
+        ...(interrupted ? { interrupted } : {}),
+      };
+    };
+    return {
+      ok: true,
+      actionId: def.id,
+      key: option.key,
+      label: option.label,
+      minutes: option.minutes,
+      startTime,
+      endsAt,
+      tick: (stepMinutes: number) => {
+        if (settled || stepMinutes <= 0) return;
+        guard('tick', () => def.tick?.(ctx, stepMinutes));
+      },
+      finish: (interrupted?: string) => finalize(interrupted, false),
+      cancel: (reason = 'Cancelled') => finalize(reason, true),
+    };
   }
 
   private find(

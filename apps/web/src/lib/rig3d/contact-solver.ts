@@ -29,10 +29,40 @@ export interface Rig3DPortContact {
   grip01?: number;
   /** Objects: rotation of the section about the canal axis (deg). */
   rollDeg?: number;
+  /** Optional explicit 2D lane offset (mm) for simultaneous multi-object packing. */
+  laneOffsetMm?: { x: number; y: number };
   axisOffset?: { pitchDeg: number; yawDeg: number };
   /** Who emits it (e.g. 'self-left', 'examiner-1', 'prop'); informational. */
   source?: string;
   adultOnly?: boolean;
+}
+
+export interface Rig3DPortViscoelastic {
+  /** Rate sustained stretch builds slow lingering gape (0..1+). */
+  creepRate: number;
+  /** Maximum fraction of peak excess radius retained as lingering gape (0..0.85). */
+  maxCreep01: number;
+  /** Time constant (seconds) for slow lingering gape closure (e.g. 8..45s). */
+  slowRecoverySec: number;
+  /** Optional rate sustained wide stretch fatigues resting tone (0..1). */
+  fatigueRate?: number;
+  /** Optional recovery time constant (seconds) for fatigued resting tone. */
+  fatigueRecoverySec?: number;
+  /** Optional subtle closure flutter frequency (Hz) while lingering gape relaxes. */
+  flutterHz?: number;
+  /** Optional subtle closure flutter amplitude (mm). */
+  flutterAmpMm?: number;
+}
+
+export interface Rig3DPortAsymmetricDrag {
+  /** Multiplier for inward axial drag during insertion stroke (+velocity). */
+  inward: number;
+  /** Multiplier for outward axial eversion drag during withdrawal stroke (-velocity). */
+  outward: number;
+  /** Max radial toroidal rim roll/flare amplitude (mm) on outward withdrawal eversion. */
+  rimRollMm: number;
+  /** Minimum drag retained even at 100% wetness (0..0.5). Default 0.22. */
+  wetDragFloor?: number;
 }
 
 export interface Rig3DPortTissue {
@@ -46,14 +76,34 @@ export interface Rig3DPortTissue {
   recoverySec: number;
   /** 0..1: rim drag along the stroke, reduced by wetness. */
   friction: number;
+  /** Optional viscoelastic lingering gape & fatigue parameters. */
+  viscoelastic?: Rig3DPortViscoelastic;
+  /** Optional directional push-in tuck vs pull-out eversion parameters. */
+  asymmetricDrag?: Rig3DPortAsymmetricDrag;
+  /** Optional opt-in smooth peristaltic traveling wave (amplitude 0 = off). */
+  peristalsis?: {
+    amplitude01: number;
+    speedHz: number;
+    wavelengths?: number;
+    direction?: 1 | -1;
+    bandS?: [number, number];
+  };
 }
 
 export interface Rig3DPortRimSpec {
   restWidthMm: number;
   restHeightMm: number;
-  shape: 'ellipse' | 'slit' | 'puckered';
+  shape: 'ellipse' | 'slit' | 'puckered' | 'lobed' | 'polygon' | 'star' | 'custom';
   pleats?: number;
   pleatDepthMm?: number;
+  /** Number of lobes / polygon sides / star points for 'lobed' | 'polygon' | 'star'. */
+  lobes?: number;
+  /** Relative contour depth for 'lobed' | 'polygon' | 'star' (0..0.75). */
+  contourDepth?: number;
+  /** Angular phase offset in radians for rim contours. */
+  contourPhaseRad?: number;
+  /** Optional custom polar scale multiplier around theta in [0, 2pi). */
+  polarScale?: (theta: number, open01: number) => number;
 }
 
 /** What the solver needs from a port. `Rig3DPortSpec` (body-ports.ts) satisfies it. */
@@ -64,6 +114,8 @@ export interface Rig3DPortSolverSpec {
     maxLengthMm?: number;
     restRadiusMm: (s: number) => { a: number; b: number };
     maxRadiusMm: (s: number) => number;
+    /** Optional polar cross-section modulation along normalized depth s and angle theta. */
+    sectionPolarScale?: (s: number, theta: number, tension01: number) => number;
   };
   tissue: Rig3DPortTissue;
 }
@@ -79,6 +131,20 @@ export interface Rig3DPortSolverInput {
   strokeVelocityMmS?: number;
   /** Fraction of the rest→max range that `open01 = 1` reaches without contacts. Default 0.55. */
   openGain?: number;
+  /** 0..1 resting lengthening/tenting (e.g. arousal elevation) even when no contacts push past baseLen. */
+  tenting01?: number;
+  /** 0..1 transient contraction spike (e.g. rhythmic pulse). */
+  contractionPulse01?: number;
+  /** Elastic stretch ceiling mode: 'realistic' (default physiological limit) or 'extended' (high-stretch / extreme size-diff). */
+  elasticStretchMode?: 'realistic' | 'extended';
+  /** Optional runtime peristalsis override (amplitude 0 = off). */
+  peristalsis?: {
+    amplitude01?: number;
+    speedHz?: number;
+    wavelengths?: number;
+    direction?: 1 | -1;
+    bandS?: [number, number];
+  };
 }
 
 export interface Rig3DPortRingState {
@@ -88,14 +154,20 @@ export interface Rig3DPortRingState {
   depthMm: number;
   /** Axial shift (mm, + = deeper) from rim drag. */
   axialMm: number;
+  /** Radial rim roll/eversion offset (mm, + = outward flare on pull, - = slight inward tuck). */
+  radialRollMm: number;
   /** Current radius per angle sample (mm). */
   radius: Float32Array;
   /** Rest radius per sample at the current tone (mm). */
   rest: Float32Array;
   /** Rest radius per sample with no tone or opening applied (mm). */
   base: Float32Array;
-  /** Remaining gape (mm) per sample; relaxes to 0. */
+  /** Remaining gape (mm) per sample (max of fast & slow viscoelastic gape); relaxes to 0. */
   gape: Float32Array;
+  /** Immediate elastic rebound gape (mm). */
+  fastGape: Float32Array;
+  /** Long-lived viscoelastic lingering gape (mm) built over sustained dilation. */
+  slowGape: Float32Array;
   /** Stretch per sample: 0 at rest, 1 at the max radius. */
   stretch: Float32Array;
   maxMm: number;
@@ -137,6 +209,16 @@ export interface Rig3DPortMetrics {
   endContact: boolean;
   /** 0..1 how hard the end is pressed (tenting range used). */
   endForce01: number;
+  /** Residual lingering gape above rest at the rim (mm). */
+  gapeResidualMm: number;
+  /** Estimated seconds until slow lingering gape drops below 0.5 mm. */
+  gapeRecoverySecRemaining: number;
+  /** 0..1 accumulated muscle tone fatigue from wide/sustained stretch. */
+  fatigue01: number;
+  /** Outward/inward radial rim eversion flare (mm). */
+  radialEversionMm: number;
+  /** Approximate open cross-sectional area at the rim (mm^2). */
+  openAreaMm2: number;
 }
 
 export interface Rig3DPortSolverState {
@@ -144,8 +226,11 @@ export interface Rig3DPortSolverState {
   radial: number;
   lengthMm: number;
   rimDragMm: number;
-  /** Simulated time (s), for vibration. */
+  radialEversionMm: number;
+  fatigue01: number;
+  /** Simulated time (s), for vibration & flutter. */
   time: number;
+  lastMaxTipMm: number;
   prevDepth: Map<string, number>;
   /** Cached insertion limits per object profile (max reachable tip depth before the rim's max radius). */
   stops: Map<string, number>;
@@ -162,6 +247,7 @@ const smoothstep = (e0: number, e1: number, x: number) => {
 };
 
 const MIN_RADIUS_MM = 0.4;
+const PLEAT_VALLEY_MIN_MM = 0.14;
 
 /** Rest radius (mm) of an ellipse with half-axes a, b along direction theta. */
 export function ellipseRadius(a: number, b: number, theta: number): number {
@@ -171,26 +257,75 @@ export function ellipseRadius(a: number, b: number, theta: number): number {
   return d > 1e-9 ? (a * b) / d : 0;
 }
 
+/** Evaluate non-circular rim/canal contour modulation factor (centered around 1.0). */
+function rimContourScale(rim: Rig3DPortRimSpec, theta: number, open01: number): number {
+  const phase = rim.contourPhaseRad ?? 0;
+  const ang = theta - phase;
+  if (rim.shape === 'lobed') {
+    const n = Math.max(2, Math.min(24, Math.round(rim.lobes ?? 5)));
+    const depth = clamp(rim.contourDepth ?? 0.22, 0, 0.72);
+    return 1 + depth * Math.cos(n * ang);
+  }
+  if (rim.shape === 'polygon') {
+    const sides = Math.max(3, Math.min(16, Math.round(rim.lobes ?? 4)));
+    const depth = clamp(rim.contourDepth ?? 0.65, 0, 1);
+    const step = (Math.PI * 2) / sides;
+    const half = step * 0.5;
+    const local = (((ang % step) + step) % step) - half;
+    const poly = Math.cos(half) / Math.max(0.35, Math.cos(local));
+    return 1 + depth * (poly - 1) * 0.65;
+  }
+  if (rim.shape === 'star') {
+    const pts = Math.max(3, Math.min(24, Math.round(rim.lobes ?? 5)));
+    const depth = clamp(rim.contourDepth ?? 0.34, 0, 0.72);
+    const wave = 0.72 * Math.cos(pts * ang) + 0.28 * Math.cos(2 * pts * ang);
+    return 1 + depth * wave;
+  }
+  if (rim.shape === 'custom' && typeof rim.polarScale === 'function') {
+    try {
+      const m = rim.polarScale(theta, open01);
+      return Number.isFinite(m) && m > 0 ? clamp(m, 0.12, 3.0) : 1;
+    } catch {
+      return 1;
+    }
+  }
+  return 1;
+}
+
 /** Rest radius of the port at normalised depth s and angle theta: the rim shape blending into the canal section. */
 export function portRestRadius(spec: Rig3DPortSolverSpec, s: number, theta: number): number {
   const rimA = Math.max(0.3, spec.rim.restWidthMm / 2);
   const rimB = Math.max(0.3, spec.rim.restHeightMm / 2);
   let rim = ellipseRadius(rimA, rimB, theta);
-  if (spec.rim.shape === 'puckered' && (spec.rim.pleats ?? 0) > 0) {
-    const depth = Math.min(spec.rim.pleatDepthMm ?? 1, rim * 0.6);
-    rim -= depth * 0.5 * (1 + Math.cos((spec.rim.pleats ?? 0) * theta));
+  const isPuckered = spec.rim.shape === 'puckered' && (spec.rim.pleats ?? 0) > 0;
+  if (isPuckered) {
+    // Symmetric cushion modulation around the resting radius so radial pleats sculpt both valleys and plush ridges
+    // instead of clamping flat against MIN_RADIUS_MM at rest.
+    const depth = Math.min(spec.rim.pleatDepthMm ?? 0.45, Math.max(0.28, rim * 0.72));
+    const wave = Math.cos((spec.rim.pleats ?? 0) * theta + 0.18 * Math.sin(3 * theta));
+    rim = Math.max(PLEAT_VALLEY_MIN_MM, rim + depth * (0.42 * wave - 0.24));
+  } else {
+    const contour = rimContourScale(spec.rim, theta, 0);
+    if (contour !== 1) rim = Math.max(PLEAT_VALLEY_MIN_MM, rim * contour);
   }
+  const hasCustomContour =
+    isPuckered || spec.rim.shape === 'lobed' || spec.rim.shape === 'polygon' || spec.rim.shape === 'star' || spec.rim.shape === 'custom';
+  const floorMm = hasCustomContour ? PLEAT_VALLEY_MIN_MM : MIN_RADIUS_MM;
   const sBlend = Math.min(0.25, 8 / Math.max(8, spec.canal.lengthMm));
   const t = smoothstep(0, sBlend, s);
-  if (t <= 0) return Math.max(MIN_RADIUS_MM, rim);
+  if (t <= 0) return Math.max(floorMm, rim);
   let canal = rim;
   try {
     const r = spec.canal.restRadiusMm(s);
     canal = ellipseRadius(Math.max(0.3, r.a), Math.max(0.3, r.b), theta);
+    if (typeof spec.canal.sectionPolarScale === 'function') {
+      const sc = spec.canal.sectionPolarScale(s, theta, 0);
+      if (Number.isFinite(sc) && sc > 0) canal *= clamp(sc, 0.12, 3.0);
+    }
   } catch {
     canal = rim;
   }
-  return Math.max(MIN_RADIUS_MM, rim + (canal - rim) * t);
+  return Math.max(floorMm, rim + (canal - rim) * t);
 }
 
 function maxRadiusAt(spec: Rig3DPortSolverSpec, s: number): number {
@@ -238,10 +373,13 @@ export function createPortSolverState(spec: Rig3DPortSolverSpec, rings: number, 
       s,
       depthMm: s * length,
       axialMm: 0,
+      radialRollMm: 0,
       radius: Float32Array.from(rest),
       rest,
       base: Float32Array.from(rest),
       gape: new Float32Array(N),
+      fastGape: new Float32Array(N),
+      slowGape: new Float32Array(N),
       stretch: new Float32Array(N),
       maxMm,
       contact: false,
@@ -255,7 +393,10 @@ export function createPortSolverState(spec: Rig3DPortSolverSpec, rings: number, 
     radial: N,
     lengthMm: length,
     rimDragMm: 0,
+    radialEversionMm: 0,
+    fatigue01: 0,
     time: 0,
+    lastMaxTipMm: 0,
     prevDepth: new Map(),
     stops: new Map(),
     profiles: new Map(),
@@ -271,6 +412,11 @@ export function createPortSolverState(spec: Rig3DPortSolverSpec, rings: number, 
       contacts: [],
       endContact: false,
       endForce01: 0,
+      gapeResidualMm: 0,
+      gapeRecoverySecRemaining: 0,
+      fatigue01: 0,
+      radialEversionMm: 0,
+      openAreaMm2: Math.PI * 0.25 * w * h,
     },
     scratch: { lower: new Float32Array(N), hull: new Int32Array(2 * N + 2), tmp: new Float32Array(N), theta, cos, sin },
   };
@@ -389,14 +535,16 @@ export function solvePortRings(
   const maxLen = Math.max(baseLen, spec.canal.maxLengthMm ?? baseLen);
 
   state.time += step;
+  const extendedStretch = input.elasticStretchMode === 'extended';
+  const extMul = extendedStretch ? 2.8 : 1.0;
   // Objects stop where their section at the rim would exceed the rim's max radius (flanges, oversize bulbs).
-  const rimMax = rings[0]!.maxMm;
-  // Plan each object once. References can change even when a mod keeps its
-  // profile ID. Never carry a previous grip or insertion limit across shapes.
-  const plans = new Map<Rig3DPortContact, { depth: number; radius: number; offset: number; blocked: boolean }>();
+  const rimMax = rings[0]!.maxMm * extMul;
+  const plans = new Map<Rig3DPortContact, { depth: number; radius: number; offsetX: number; offsetY: number; blocked: boolean }>();
+  const objectContacts = contacts.filter((c) => c?.kind === 'object' && c.profile && Number.isFinite(c.depthMm));
+  const multiple = objectContacts.length > 1;
+  const activeMultiCount = objectContacts.length;
   let extent = 0;
   let available = rimMax;
-  const multiple = contacts.length > 1 && contacts.filter((c) => c?.kind === 'object' && c.profile && Number.isFinite(c.depthMm)).length > 1;
   for (const c of contacts) {
     if (c?.kind !== 'object' || !c.profile || !Number.isFinite(c.depthMm)) continue;
     const profile = c.profile;
@@ -414,18 +562,17 @@ export function solvePortRings(
         if (drag > 0) depth = last + (depth - last) * (1 - Math.exp((-step * 6) / drag));
       }
     }
-    depth = Math.min(depth, maxLen, objectInsertionLimitMm(profile, rimMax, state.stops));
-    // Side-by-side lanes bound every sampled section. A later object that
-    // cannot fit stays outside, without pushing the first through the wall.
-    let radius = 0,
-      limit = available;
+    const maxLenEff = extendedStretch ? Math.max(maxLen, profile.lengthMm) : maxLen;
+    depth = Math.min(depth, maxLenEff, objectInsertionLimitMm(profile, rimMax, state.stops));
+    let radius = 0;
+    let limit = available;
     if (multiple && depth >= 0) {
-      for (const r of rings) if (r.s * baseLen <= depth) limit = Math.min(limit, r.maxMm);
+      for (const r of rings) if (r.s * baseLen <= depth) limit = Math.min(limit, r.maxMm * extMul);
       try {
         for (let k = 0; k <= Math.ceil(depth); k++) {
-          const z = Math.min(k, depth),
-            sec = profile.section(z),
-            off = profile.centerOffset?.(z);
+          const z = Math.min(k, depth);
+          const sec = profile.section(z);
+          const off = profile.centerOffset?.(z);
           radius = Math.max(radius, Math.max(sec.a, sec.b) + Math.hypot(off?.x ?? 0, off?.y ?? 0));
         }
       } catch {
@@ -437,11 +584,35 @@ export function solvePortRings(
       depth = -1;
       radius = 0;
     } else if (radius > 0) available = limit;
-    plans.set(c, { depth, radius, offset: extent * 2 + radius, blocked });
+    plans.set(c, {
+      depth,
+      radius,
+      offsetX: c.laneOffsetMm?.x ?? extent * 2 + radius,
+      offsetY: c.laneOffsetMm?.y ?? 0,
+      blocked,
+    });
     extent += radius;
   }
-  for (const p of plans.values()) p.offset = p.radius > 0 ? p.offset - extent : 0;
-  const effDepth = (c: Rig3DPortContact) => plans.get(c)?.depth ?? Math.min(c.depthMm, maxLen);
+  const fittedPlans = [...plans.entries()].filter(([, p]) => !p.blocked && p.radius > 0);
+  if (fittedPlans.length <= 2) {
+    for (const [c, p] of plans) {
+      if (c.laneOffsetMm) continue;
+      p.offsetX = p.radius > 0 ? p.offsetX - extent : 0;
+    }
+  } else {
+    // 2D radial sector packing when 3+ objects fit simultaneously inside the shared orifice.
+    for (let idx = 0; idx < fittedPlans.length; idx++) {
+      const [c, p] = fittedPlans[idx]!;
+      if (c.laneOffsetMm) continue;
+      const sectorAngle = (idx / fittedPlans.length) * Math.PI * 2;
+      const laneR = Math.min(available * 0.45, p.radius * 0.85);
+      p.offsetX = Math.cos(sectorAngle) * laneR;
+      p.offsetY = Math.sin(sectorAngle) * laneR;
+    }
+  }
+  void activeMultiCount;
+  const effDepth = (c: Rig3DPortContact) =>
+    plans.get(c)?.depth ?? Math.min(c.depthMm, extendedStretch ? Math.max(maxLen, c.profile?.lengthMm ?? maxLen) : maxLen);
   // Tip depths, tenting and stroke velocity.
   let maxTip = -Infinity;
   let fastestV = 0;
@@ -465,41 +636,132 @@ export function solvePortRings(
       depthMm: d,
       angle: c.angle,
       source: c.source,
-      ...(plans.has(c) ? { grip: c.grip ?? 'free', offsetMm: plans.get(c)!.offset, blocked: plans.get(c)!.blocked } : {}),
+      ...(plans.has(c) ? { grip: c.grip ?? 'free', offsetMm: plans.get(c)!.offsetX, blocked: plans.get(c)!.blocked } : {}),
       stopped: d < Math.min(c.depthMm, maxLen) - 0.01 || undefined,
     });
   }
   for (const id of [...state.prevDepth.keys()]) if (!seen.has(id)) state.prevDepth.delete(id);
   for (const id of state.profiles.keys()) if (!seen.has(id)) state.profiles.delete(id);
-  const lengthMm = clamp(maxTip, baseLen, maxLen);
+  const tent = clamp(input.tenting01 ?? 0, 0, 1);
+  const restLen = baseLen + tent * Math.max(0, maxLen - baseLen) * 0.65;
+  const lengthCapMm = extendedStretch ? Math.max(maxLen, maxTip) : maxLen;
+  const lengthMm = clamp(maxTip, restLen, lengthCapMm);
   state.lengthMm = lengthMm;
 
-  // Rim drag along the stroke: friction × (1 − wetness).
-  const strokeV = input.strokeVelocityMmS ?? fastestV;
-  const dragTarget = maxTip > 0 ? clamp(strokeV * clamp(tissue.friction, 0, 1) * (1 - wet01) * 0.045, -4, 4) : 0;
+  // Rim drag, inferred slider velocity, static collar-seat hug, and asymmetric push/pull eversion.
+  const rimRestScale = Math.max(1, (spec.rim.restWidthMm + spec.rim.restHeightMm) * 0.25);
+  const dragDecayMm = Math.max(5, rimRestScale * 0.65);
+  const rollDecayMm = Math.max(4, rimRestScale * 0.55);
+  const curTip = maxTip > 0 && Number.isFinite(maxTip) ? maxTip : 0;
+  const inferredV = state.lastMaxTipMm > 0 && curTip > 0 && step > 1e-4 ? clamp((curTip - state.lastMaxTipMm) / step, -250, 250) : 0;
+  state.lastMaxTipMm = curTip;
+  const rawStrokeV = input.strokeVelocityMmS ?? fastestV;
+  const strokeV = Math.abs(rawStrokeV) > 0.5 ? rawStrokeV : inferredV;
+  const asym = tissue.asymmetricDrag;
+  const wetDragScale = asym ? Math.max(asym.wetDragFloor ?? 0.22, 1 - wet01 * (1 - (asym.wetDragFloor ?? 0.22))) : 1 - wet01;
+  const dirScale = asym ? (strokeV >= 0 ? (asym.inward ?? 1) : (asym.outward ?? 1)) : 1;
+  const dynamicDrag = maxTip > 0 ? strokeV * clamp(tissue.friction, 0, 1) * wetDragScale * dirScale * 0.045 : 0;
+  const baseTone = clamp(tone, 0, 1);
+  const withdrawFade = strokeV < -0.5 ? Math.max(0, 1 + strokeV / 2) : 1;
+  const staticSeat =
+    maxTip > 2
+      ? clamp(maxTip * 0.018, 0, 0.45) * clamp(tissue.friction * 0.65 + 0.35, 0.25, 1) * (0.45 + 0.55 * baseTone) * wetDragScale * withdrawFade
+      : 0;
+  const dragTarget = maxTip > 0 ? clamp(dynamicDrag, -5.5, 4.5) : 0;
   state.rimDragMm += (dragTarget - state.rimDragMm) * (1 - Math.exp(-step * 12));
+  const rimRollAmp = asym?.rimRollMm ?? 2.2;
+  const eversionTarget =
+    asym && maxTip > 0 && strokeV < -1
+      ? clamp((-strokeV / 60) * rimRollAmp * clamp(tissue.friction * 0.65 + 0.35, 0, 1), 0, rimRollAmp)
+      : asym && strokeV > 2 && state.rimDragMm > 0.35
+        ? -clamp(state.rimDragMm * 0.28, 0, rimRollAmp * 0.45)
+        : 0;
+  state.radialEversionMm += (eversionTarget - state.radialEversionMm) * (1 - Math.exp(-step * 10));
 
-  // Spring rate: elasticity and tone make tissue snap back; damping slows it; never slower than recoverySec allows.
-  const springK = Math.max(((4 + 18 * elasticity) * (0.6 + tone * 0.6 + clench01 * 0.5)) / (1 + clamp(tissue.damping, 0, 1)), 9 / recovery);
+  // Viscoelastic two-timescale gape, fatigue, and contraction pulse.
+  const visco = tissue.viscoelastic;
+  const effTone = clamp(tone * (1 - state.fatigue01 * 0.55), 0, 1);
+  const springK = Math.max(((4 + 18 * elasticity) * (0.6 + effTone * 0.6 + clench01 * 0.5)) / (1 + clamp(tissue.damping, 0, 1)), 9 / recovery);
   const springA = 1 - Math.exp(-springK * step);
   const smoothA = 1 - Math.exp(-14 * step);
   const gapeDecay = Math.exp(-(step * 6) / recovery);
   const gapeGain = 0.12 + 0.35 * (1 - elasticity);
-  const toneShrink = 1 - 0.35 * clench01 * (0.4 + 0.6 * tone);
+  const slowRecovery = Math.max(1, visco?.slowRecoverySec ?? 20);
+  const slowDecay = visco ? Math.exp(-(step * 3) / slowRecovery) : 0;
+  const contractionPulse = clamp(input.contractionPulse01 ?? 0, 0, 1);
+  const effClench = clamp(clench01 + contractionPulse * 0.65, 0, 1);
+  const toneShrink = 1 - 0.35 * effClench * (0.4 + 0.6 * effTone);
   // Soft objects give under tissue tone: up to 35 % at rigidity 0 with full tone and clench.
-  const squeeze = Math.min(1, 0.45 * tone + 0.55 * clench01);
+  const squeeze = Math.min(1, 0.45 * effTone + 0.55 * effClench);
+  const perSpec = input.peristalsis ?? tissue.peristalsis;
+  const perAmp = clamp(input.peristalsis?.amplitude01 ?? tissue.peristalsis?.amplitude01 ?? 0, 0, 0.85);
+  const perHz = perSpec?.speedHz ?? tissue.peristalsis?.speedHz ?? 0.7;
+  const perWaves = Math.max(0.25, perSpec?.wavelengths ?? tissue.peristalsis?.wavelengths ?? 1.5);
+  const perDir = perSpec?.direction ?? tissue.peristalsis?.direction ?? 1;
+  const perBand = perSpec?.bandS ?? tissue.peristalsis?.bandS ?? [0.06, 0.96];
+  const rimFloor =
+    spec.rim.shape === 'puckered' ||
+    spec.rim.shape === 'lobed' ||
+    spec.rim.shape === 'polygon' ||
+    spec.rim.shape === 'star' ||
+    spec.rim.shape === 'custom'
+      ? PLEAT_VALLEY_MIN_MM
+      : MIN_RADIUS_MM;
 
   let worstStretch = 0;
+  const theta = state.scratch.theta;
   for (let k = 0; k < R; k++) {
     const ring = rings[k]!;
     ring.depthMm = ring.s * lengthMm;
-    ring.axialMm = state.rimDragMm * Math.exp(-ring.depthMm / 6);
-    const maxMm = ring.maxMm;
+    ring.axialMm = state.rimDragMm * Math.exp(-ring.depthMm / dragDecayMm);
+    ring.radialRollMm = state.radialEversionMm * Math.exp(-ring.depthMm / rollDecayMm);
+    const maxMm = ring.maxMm * extMul;
     const d = ring.depthMm;
+    let pScale = 1;
+    if (perAmp > 1e-4 && ring.s >= perBand[0] && ring.s <= perBand[1]) {
+      const bandT = clamp((ring.s - perBand[0]) / Math.max(0.05, perBand[1] - perBand[0]), 0, 1);
+      const env = Math.sin(bandT * Math.PI);
+      const wave = Math.sin(ring.s * perWaves * Math.PI * 2 - perDir * state.time * perHz * Math.PI * 2);
+      pScale = clamp(1 - perAmp * env * (0.45 + 0.55 * wave), 0.25, 1.45);
+    }
+    const useCustomRimPolar = spec.rim.shape === 'custom' && typeof spec.rim.polarScale === 'function' && k <= 2;
+    const hasCanalPolar = typeof spec.canal.sectionPolarScale === 'function' && ring.s > 0.02;
+    const prevStretch = clamp(state.metrics.stretch01, 0, 1);
     // Rest at the current tone and voluntary opening.
     for (let j = 0; j < N; j++) {
-      const base = ring.base[j]!;
-      ring.rest[j] = Math.max(MIN_RADIUS_MM, Math.min(maxMm, base * toneShrink + open01 * openGain * Math.max(0, maxMm - base)));
+      let base = ring.base[j]! * pScale;
+      if (useCustomRimPolar) {
+        const sc0 = rimContourScale(spec.rim, theta[j]!, 0);
+        const sc1 = rimContourScale(spec.rim, theta[j]!, open01);
+        const blend = 1 - k / 3;
+        base *= 1 + (sc1 / Math.max(0.12, sc0) - 1) * blend;
+      } else if (hasCanalPolar) {
+        try {
+          const s0 = spec.canal.sectionPolarScale!(ring.s, theta[j]!, 0);
+          const s1 = spec.canal.sectionPolarScale!(ring.s, theta[j]!, prevStretch);
+          if (Number.isFinite(s0) && Number.isFinite(s1) && s0 > 0.05) {
+            base *= clamp(s1 / s0, 0.2, 3.0);
+          }
+        } catch {
+          /* ignore broken custom callback */
+        }
+      }
+      ring.rest[j] = Math.max(k === 0 ? rimFloor : MIN_RADIUS_MM, Math.min(maxMm, base * toneShrink + open01 * openGain * Math.max(0, maxMm - base)));
+    }
+    // Smoothly round slit and contoured rims under voluntary dilation so poles/cusps soften organically as the opening stretches.
+    if (
+      (spec.rim.shape === 'slit' || spec.rim.shape === 'lobed' || spec.rim.shape === 'polygon' || spec.rim.shape === 'star') &&
+      open01 > 0.02 &&
+      k <= 2
+    ) {
+      let meanR = 0;
+      for (let j = 0; j < N; j++) meanR += ring.rest[j]!;
+      meanR /= Math.max(1, N);
+      const maxRound = spec.rim.shape === 'slit' ? 0.78 : 0.62;
+      const roundBlend = open01 * (1 - k / 3) * maxRound;
+      for (let j = 0; j < N; j++) {
+        ring.rest[j] = ring.rest[j]! * (1 - roundBlend) + meanR * roundBlend;
+      }
     }
 
     // Exclusion lower bound from contacts.
@@ -521,10 +783,8 @@ export function solvePortRings(
         }
         if (!(sec.a > 0 && sec.b > 0)) continue;
         const rigidity = clamp(c.profile.rigidity ?? 1, 0, 1);
-        if (rigidity < 1) {
-          const k = 1 - (1 - rigidity) * 0.35 * squeeze;
-          sec = { a: sec.a * k, b: sec.b * k };
-        }
+        const softScale = rigidity < 1 ? 1 - (1 - rigidity) * 0.35 * squeeze : 1;
+        if (rigidity < 1) sec = { a: sec.a * softScale, b: sec.b * softScale };
         const v = c.profile.vibration;
         if (v && v.hz > 0 && v.amplitudeMm > 0) vib = Math.max(vib, v.amplitudeMm * Math.sin(state.time * v.hz * Math.PI * 2));
         let roll = ((c.rollDeg ?? 0) * Math.PI) / 180;
@@ -541,13 +801,27 @@ export function solvePortRings(
         }
         if (off && (!Number.isFinite(off.x) || !Number.isFinite(off.y))) continue;
         const tilt = multiple ? 0 : Math.min(1, d / Math.max(1, lengthMm));
-        let ox = (plans.get(c)?.offset ?? 0) + (off?.x ?? 0) + Math.tan(((c.axisOffset?.yawDeg ?? 0) * Math.PI) / 180) * d * 0.25 * tilt;
-        let oy = (off?.y ?? 0) + Math.tan(((c.axisOffset?.pitchDeg ?? 0) * Math.PI) / 180) * d * 0.25 * tilt;
+        const plan = plans.get(c);
+        let ox = (plan?.offsetX ?? 0) + (off?.x ?? 0) + Math.tan(((c.axisOffset?.yawDeg ?? 0) * Math.PI) / 180) * d * 0.25 * tilt;
+        let oy = (plan?.offsetY ?? 0) + (off?.y ?? 0) + Math.tan(((c.axisOffset?.pitchDeg ?? 0) * Math.PI) / 180) * d * 0.25 * tilt;
         const lim = Math.max(0, maxMm - Math.max(sec.a, sec.b));
         ox = clamp(ox, -lim, lim);
         oy = clamp(oy, -lim, lim);
+        const hasPolar = typeof c.profile.polarRadiusAt === 'function';
         for (let j = 0; j < N; j++) {
-          const t = sectionRayRadius(sec, (j / N) * Math.PI * 2, ox, oy, roll);
+          const theta = (j / N) * Math.PI * 2;
+          let t = sectionRayRadius(sec, theta, ox, oy, roll);
+          if (hasPolar) {
+            try {
+              const pRad = c.profile.polarRadiusAt!(sMm, theta - roll) * softScale;
+              if (Number.isFinite(pRad) && pRad > 0) {
+                const shift = rayCircle(cos[j]!, sin[j]!, ox, oy, pRad);
+                t = Math.max(t * 0.25, shift);
+              }
+            } catch {
+              /* fallback to section ellipse */
+            }
+          }
           if (t > lower[j]!) lower[j] = t;
         }
         touched = true;
@@ -595,21 +869,56 @@ export function solvePortRings(
         // Vibration rides on top of the contact shape, never past the cap.
         const r = Math.min(lower[j]! + vib, maxMm);
         ring.radius[j] = r;
-        ring.gape[j] = Math.max(ring.gape[j]! * gapeDecay, (r - ring.rest[j]!) * gapeGain);
+        const excess = Math.max(0, r - ring.rest[j]!);
+        ring.fastGape[j] = Math.max(ring.fastGape[j]! * gapeDecay, excess * gapeGain);
+        if (visco) {
+          const cap = excess * clamp(visco.maxCreep01 ?? 0.45, 0, 0.85);
+          const strainRatio = excess / Math.max(1, maxMm - ring.rest[j]!);
+          const creepAdd = excess * (visco.creepRate ?? 0.35) * (0.35 + 0.65 * strainRatio) * (1 - effTone * 0.45) * step;
+          ring.slowGape[j] = Math.min(
+            Math.max(ring.slowGape[j]! * slowDecay, cap),
+            Math.max(ring.slowGape[j]!, ring.slowGape[j]! * slowDecay + creepAdd),
+          );
+        }
+        ring.gape[j] = Math.max(ring.fastGape[j]!, ring.slowGape[j]!);
       }
     }
     ring.contact = touched;
   }
 
+  // Elastic necking shoulder behind large distal bulges (knots/flares > 2.5 mm excess) without blurring fine beads.
+  for (let k = R - 2; k >= 0; k--) {
+    const ring = rings[k]!;
+    const distal = rings[k + 1]!;
+    if (!ring.contact || !distal.contact) continue;
+    const maxMm = ring.maxMm * extMul;
+    for (let j = 0; j < N; j++) {
+      const rLocal = ring.radius[j]!;
+      const rDistal = distal.radius[j]!;
+      if (rDistal > rLocal + 3.0) {
+        const shoulder = Math.min(maxMm, rLocal + (rDistal - rLocal) * 0.14);
+        ring.radius[j] = Math.max(rLocal, shoulder);
+      }
+    }
+  }
+
   // Free rings: spring toward rest + gape, smoothed axially against both neighbours (held rings included).
+  const flutterWave =
+    visco && (visco.flutterAmpMm ?? 0) > 0 && (visco.flutterHz ?? 0) > 0
+      ? 0.5 + 0.5 * Math.sin(state.time * (visco.flutterHz ?? 1.8) * Math.PI * 2)
+      : 0;
   for (let k = 0; k < R; k++) {
     const ring = rings[k]!;
     if (ring.contact) continue;
     const prev = rings[k - 1];
     const next = rings[k + 1];
+    const maxMm = ring.maxMm * extMul;
     for (let j = 0; j < N; j++) {
-      ring.gape[j] = ring.gape[j]! * gapeDecay;
-      const target = Math.min(ring.maxMm, ring.rest[j]! + ring.gape[j]!);
+      ring.fastGape[j] = ring.fastGape[j]! * gapeDecay;
+      if (visco) ring.slowGape[j] = ring.slowGape[j]! * slowDecay;
+      ring.gape[j] = Math.max(ring.fastGape[j]!, ring.slowGape[j]!);
+      const flutter = visco && ring.slowGape[j]! > 0.4 ? -flutterWave * (visco.flutterAmpMm ?? 0) * Math.min(1, ring.slowGape[j]! / 4) : 0;
+      const target = Math.min(maxMm, Math.max(MIN_RADIUS_MM, ring.rest[j]! + ring.gape[j]! + flutter));
       let r = ring.radius[j]!;
       r += (target - r) * springA;
       if (prev || next) {
@@ -617,33 +926,55 @@ export function solvePortRings(
         tmp[j] = r + (n * 0.5 - r) * smoothA * 0.35;
       } else tmp[j] = r;
     }
-    for (let j = 0; j < N; j++) ring.radius[j] = clamp(tmp[j]!, MIN_RADIUS_MM, ring.maxMm);
+    for (let j = 0; j < N; j++) ring.radius[j] = clamp(tmp[j]!, MIN_RADIUS_MM, maxMm);
   }
 
-  // Stretch and tension.
+  // Stretch, fatigue, and tension.
   for (let k = 0; k < R; k++) {
     const ring = rings[k]!;
+    const maxMm = ring.maxMm * extMul;
     for (let j = 0; j < N; j++) {
-      const span = Math.max(0.5, ring.maxMm - ring.rest[j]!);
+      const span = Math.max(0.5, maxMm - ring.rest[j]!);
       const e = clamp((ring.radius[j]! - ring.rest[j]!) / span, 0, 1);
       ring.stretch[j] = e;
       if (e > worstStretch) worstStretch = e;
+    }
+  }
+  if (visco && (visco.fatigueRate ?? 0) > 0) {
+    if (worstStretch > 0.35 && contacts.length > 0) {
+      state.fatigue01 = clamp(state.fatigue01 + visco.fatigueRate! * (worstStretch - 0.35) * step, 0, 1);
+    } else {
+      const fRec = Math.max(2, visco.fatigueRecoverySec ?? 18);
+      state.fatigue01 *= Math.exp(-step / fRec);
     }
   }
 
   const r0 = rings[0]!;
   const w = r0.radius[0]! + r0.radius[N >> 1]!;
   const h = r0.radius[N >> 2]! + r0.radius[(3 * N) >> 2]!;
+  let rimGapeSum = 0;
+  let maxSlowGape = 0;
+  for (let j = 0; j < N; j++) {
+    rimGapeSum += r0.gape[j]!;
+    if (r0.slowGape[j]! > maxSlowGape) maxSlowGape = r0.slowGape[j]!;
+  }
+  const gapeResidualMm = rimGapeSum / N;
+  const gapeRecoverySecRemaining = visco && maxSlowGape > 0.25 ? (slowRecovery / 3) * Math.log(maxSlowGape / 0.25) : 0;
   const m = state.metrics;
   m.apertureMm = { w, h };
   m.diameterMm = Math.sqrt(w * h);
   m.depthMm = maxTip > 0 ? Math.min(maxTip, lengthMm) : 0;
   m.lengthMm = lengthMm;
   m.stretch01 = worstStretch;
-  m.tensionPct = 100 * Math.max(tensionCurve(worstStretch), 0.5 * Math.max(tone, clench01));
-  m.rimDragMm = state.rimDragMm;
+  m.tensionPct = 100 * Math.max(tensionCurve(worstStretch), 0.5 * Math.max(effTone, effClench));
+  m.rimDragMm = maxTip > 0 ? clamp(state.rimDragMm + staticSeat, -5.5, 4.5) : state.rimDragMm;
   m.contacts = metricsContacts;
   m.endContact = maxTip >= baseLen - 0.25;
   m.endForce01 = maxTip > baseLen ? clamp((maxTip - baseLen) / Math.max(1, maxLen - baseLen), 0, 1) : m.endContact ? 0.05 : 0;
+  m.gapeResidualMm = gapeResidualMm;
+  m.gapeRecoverySecRemaining = gapeRecoverySecRemaining;
+  m.fatigue01 = state.fatigue01;
+  m.radialEversionMm = state.radialEversionMm;
+  m.openAreaMm2 = Math.PI * 0.25 * w * h;
   return rings;
 }

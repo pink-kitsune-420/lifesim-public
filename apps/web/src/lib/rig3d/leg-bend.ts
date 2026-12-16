@@ -97,7 +97,12 @@ export function legBendRegions(
                 const gate = Math.exp(-((offset / 0.115) ** 2));
                 return new Vector3(0, 0, across * (along * mm * support + capMm * gate));
               }
-              return new Vector3(0, 0, -facing * across * along * mm);
+              // A narrow pelvis with full thighs pinches the short midline edges
+              // during flexion. Spread each side slightly, fading out before the leg.
+              const pinch = atKnee ? 0 : ramp(fullness / (pal.hipScale ?? 1), 1.25, 1.6);
+              const x = (p.x * side) / scaleXZ;
+              const spread = pinch * ramp(x, 0, 0.004) * (1 - ramp(x, 0.004, 0.018)) * along;
+              return new Vector3(side * spread * 0.32, 0, -facing * across * along * mm);
             },
           },
         ],

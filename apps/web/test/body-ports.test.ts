@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   BODY_ANIMATION_CATALOG,
   createOralPortAdapter,
+  createOrificeRegistry,
+  createParametricOrificeProp,
+  createStandardOrificeController,
   fingerContactsFor,
   registerRig3DAttachmentHook,
   resetAnatomyDetailForTests,
@@ -465,6 +468,383 @@ describe('mouth port adapter', () => {
     mouth.setContacts([{ id: 'a', kind: 'finger', depthMm: 30, adultOnly: true }]);
     expect(mouth.getContacts()).toHaveLength(0);
     expect(mouth.socketLocal().position).toBeInstanceOf(THREE.Vector3);
+  });
+});
+
+describe('orifice prop canal alignment and skin colliders', () => {
+  it('aligns socketLocal to curved canal entry tangent, bends inserted shafts along centerAtLocal, and emits live capsule colliders', () => {
+    const port = {
+      id: 'curved-test',
+      adultOnly: false,
+      setContacts() {},
+      getContacts: () => [],
+      setTone() {},
+      solve: () => ({
+        id: 'curved-test',
+        diameterMm: 22,
+        apertureMm: { w: 22, h: 22 },
+        depthMm: 80,
+        lengthMm: 100,
+        tensionPct: 20,
+        stretch01: 0.4,
+        rimDragMm: 0,
+        contacts: [],
+        endContact: false,
+        endForce01: 0,
+        gapeResidualMm: 0,
+        gapeRecoverySecRemaining: 0,
+        fatigue01: 0,
+        radialEversionMm: 0,
+        openAreaMm2: 12.57,
+      }),
+      getMetrics: () => ({
+        id: 'curved-test',
+        diameterMm: 22,
+        apertureMm: { w: 22, h: 22 },
+        depthMm: 80,
+        lengthMm: 100,
+        tensionPct: 20,
+        stretch01: 0.4,
+        rimDragMm: 0,
+        contacts: [],
+        endContact: false,
+        endForce01: 0,
+        gapeResidualMm: 0,
+        gapeRecoverySecRemaining: 0,
+        fatigue01: 0,
+        radialEversionMm: 0,
+        openAreaMm2: 12.57,
+      }),
+      getRings: () => [],
+      canalLengthMm: () => 100,
+      socketLocal: () => ({ position: new THREE.Vector3(0, 0, 0), axis: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0) }),
+      centerAtLocal: (s: number, _inv?: THREE.Matrix4, out = new THREE.Vector3()) => out.set(16 * s * s * 0.001, 0, -s * 0.1),
+    };
+    const registry = createOrificeRegistry();
+    const root = new THREE.Group();
+    const bone = new THREE.Bone();
+    root.add(bone);
+    root.updateMatrixWorld(true);
+    const controller = createStandardOrificeController(THREE, {
+      definition: {
+        id: 'curved-test',
+        label: 'Curved',
+        category: 'pelvic',
+        biomechanics: {
+          restDiameterMm: 4,
+          maxDiameterMm: 45,
+          canalDepthMm: 100,
+          elasticity: 0.85,
+          restingTone: 0.25,
+          rimDragFactor: 0.4,
+        },
+      },
+      port,
+      parentGroup: root,
+      mountBone: bone,
+      withProp: true,
+      getSocketLocal: () => port.socketLocal(),
+      initialState: { prop: { kind: 'cylinder', diameterMm: 22, lengthMm: 120, insertionDepthMm: 80 } },
+    });
+    registry.register(controller);
+    registry.update({ elapsedSeconds: 0, dtSeconds: 1 / 60 } as never);
+
+    const propGroup = root.getObjectByName('universal_orifice_prop')!;
+    const propMesh = propGroup.children[0] as THREE.Mesh;
+    const pos = propMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let tipSumX = 0;
+    let tipCount = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getZ(i) < 0.005) {
+        tipSumX += pos.getX(i);
+        tipCount++;
+      }
+    }
+    expect(tipCount).toBeGreaterThan(0);
+    expect(Math.abs(tipSumX / tipCount)).toBeGreaterThan(0.005);
+
+    const colliders = registry.getPropColliders();
+    expect(colliders).toHaveLength(1);
+    expect(colliders[0]!.shape.kind).toBe('capsule');
+    if (colliders[0]!.shape.kind === 'capsule') {
+      expect(colliders[0]!.shape.radiusMm).toBeGreaterThanOrEqual(10);
+      expect(colliders[0]!.shape.halfLengthMm).toBeGreaterThan(10);
+    }
+
+    // Withdrawing resets geometry back to straight centerline
+    const straightProp = createParametricOrificeProp(THREE);
+    straightProp.update({ kind: 'cylinder', diameterMm: 22, lengthMm: 120, insertionDepthMm: 80 }, port.socketLocal(), 0, 1 / 60, { port });
+    straightProp.update({ kind: 'cylinder', diameterMm: 22, lengthMm: 120, insertionDepthMm: 0 }, port.socketLocal(), 0, 1 / 60, { port });
+    const restPos = (straightProp.group.children[0] as THREE.Mesh).geometry.getAttribute('position') as THREE.BufferAttribute;
+    let sumX = 0;
+    for (let i = 0; i < restPos.count; i++) if (restPos.getZ(i) < 0.002) sumX += restPos.getX(i);
+    expect(Math.abs(sumX)).toBeLessThan(0.001);
+    straightProp.dispose();
+    registry.dispose();
+  });
+
+  it('supports extended rugae profiles, frameAtLocal, and per-port materialKey groups', () => {
+    const spec = examplePortSpec();
+    spec.id = 'spiral-port';
+    spec.rim = { restWidthMm: 10, restHeightMm: 10, shape: 'lobed', lobes: 4, contourDepth: 0.22 };
+    spec.canal.rugae = { count: 6, depthMm: 1.4, profile: 'spiral', twistTurns: 2 };
+    spec.materials = { canalHex: '#b87080', style: 'metallic', metalness: 0.8, roughness: 0.24 };
+    withPortRig(adultPalette(), [spec], (_ctx, rig, handles) => {
+      const torso = torsoOf(rig);
+      const geo = torso.geometry;
+      const hSpiral = handles[0]!;
+      expect(geo.groups.some((g) => (g.materialIndex ?? 0) >= 2)).toBe(true);
+      expect(Array.isArray(torso.material) && torso.material.length >= 3).toBe(true);
+      const f = hSpiral.frameAtLocal(0.5);
+      expect(f.axis.length()).toBeCloseTo(1, 3);
+      expect(f.up.length()).toBeCloseTo(1, 3);
+    });
+  });
+
+  it('culls closed resting canals at GPU draw-group level and wakes on dilation, contact, xray, cutaway, or scope', () => {
+    const spec = examplePortSpec();
+    spec.rim = { restWidthMm: 2, restHeightMm: 2, shape: 'ellipse' };
+    withPortRig(adultPalette(), [spec], (_c, rig, [h]) => {
+      const torso = torsoOf(rig);
+      const geo = torso.geometry;
+      const statsClosed = rig.getPortCullingStats?.();
+      expect(statsClosed).toBeDefined();
+      expect(statsClosed!.totalPorts).toBe(1);
+      expect(statsClosed!.culledCanals).toBe(1);
+      expect(statsClosed!.activeCanals).toBe(0);
+      expect(statsClosed!.savedTriangles).toBeGreaterThan(20);
+      const radial = h!.vertexRange().radial;
+      const shallowFoldsCount = Math.min(3, h!.vertexRange().rings - 1) * radial * 6;
+      expect(geo.groups[1]!.count).toBe(shallowFoldsCount);
+
+      // surfaceFrameAtLocal aligns cleanly with outer skin normal (even when canal tangents pitch inward)
+      const sf = h!.surfaceFrameAtLocal();
+      expect(sf.axis.length()).toBeCloseTo(1, 3);
+      expect(sf.up.dot(h!.frameAt(0).up)).toBeGreaterThan(0.95);
+
+      // Wakes immediately on dilation while opaque resting plug hides cleanly
+      const plug = rig.root.getObjectByName(`port_cull_plug_${spec.id}`);
+      expect(plug).toBeDefined();
+      expect(plug!.visible).toBe(true);
+      h!.setTone({ open01: 0.45 });
+      rig.update(1 / 60, 1 / 60);
+      expect(rig.getPortCullingStats?.().activeCanals).toBe(1);
+      expect(plug!.visible).toBe(false);
+      expect(geo.groups[1]!.count).toBeGreaterThan(shallowFoldsCount);
+
+      // Returns to culled state with opaque resting plug after closed hysteresis (> 0.35s)
+      h!.setTone({ open01: 0 });
+      for (let i = 0; i < 30; i++) rig.update(1 / 30, (i + 2) / 30);
+      expect(rig.getPortCullingStats?.().culledCanals).toBe(1);
+      expect(plug!.visible).toBe(true);
+      expect(geo.groups[1]!.count).toBe(shallowFoldsCount);
+
+      // Wakes on X-Ray, Cutaway, Interior Scope, and active contact; cavity uniforms update cleanly
+      rig.setInspectionVisibility?.({ xray: true, probeLight: true });
+      const mat0 = Array.isArray(torso.material) ? torso.material[0]! : torso.material;
+      const pu = mat0.userData.perfusionUniforms as { uCavityLight?: { value: number } };
+      expect(rig.getPortCullingStats?.().activeCanals).toBe(1);
+      expect(pu.uCavityLight?.value).toBe(1);
+      rig.setInspectionVisibility?.({ xray: false, cutaway: false, interiorPortId: null, probeLight: false });
+      expect(pu.uCavityLight?.value).toBe(0);
+      expect(rig.getPortCullingStats?.().culledCanals).toBe(1);
+
+      h!.setContacts([
+        { id: 'probe', kind: 'object', profile: { id: 'probe', label: 'Probe', lengthMm: 60, section: () => ({ a: 8, b: 8 }) }, depthMm: 28 },
+      ]);
+      rig.update(1 / 60, 2);
+      expect(rig.getPortCullingStats?.().activeCanals).toBe(1);
+
+      // Outline mask is zeroed over port vertices to avoid BackSide seam spikes
+      const maskAttr = geo.getAttribute('aOutlineMask') as THREE.BufferAttribute | undefined;
+      if (maskAttr) {
+        const range = h!.vertexRange();
+        for (let i = range.start; i < range.start + range.count; i++) {
+          expect(maskAttr.getX(i)).toBe(0);
+        }
+      }
+    });
+  });
+
+  it('poseOpenEnabled parts pelvic ports naturally on wide squat/spread and stays closed when toggled off', async () => {
+    const { createStandardOrificeController } = await import('../src/lib/rig3d/orifice-system');
+    let lastOpen = -1;
+    const mockPort = {
+      id: 'pelvic-pose-test',
+      adultOnly: true,
+      setContacts() {},
+      getContacts: () => [],
+      setTone(t: { open01?: number }) {
+        lastOpen = t.open01 ?? 0;
+      },
+      solve: () => ({
+        id: 'pelvic-pose-test',
+        apertureMm: { w: 4, h: 12 },
+        diameterMm: 6.9,
+        depthMm: 0,
+        lengthMm: 90,
+        tensionPct: 20,
+        stretch01: 0,
+        rimDragMm: 0,
+        contacts: [],
+        endContact: false,
+        endForce01: 0,
+        gapeResidualMm: 0,
+        gapeRecoverySecRemaining: 0,
+        fatigue01: 0,
+        radialEversionMm: 0,
+        openAreaMm2: 12,
+      }),
+      getMetrics: () => ({
+        id: 'pelvic-pose-test',
+        apertureMm: { w: 4, h: 12 },
+        diameterMm: 6.9,
+        depthMm: 0,
+        lengthMm: 90,
+        tensionPct: 20,
+        stretch01: 0,
+        rimDragMm: 0,
+        contacts: [],
+        endContact: false,
+        endForce01: 0,
+        gapeResidualMm: 0,
+        gapeRecoverySecRemaining: 0,
+        fatigue01: 0,
+        radialEversionMm: 0,
+        openAreaMm2: 12,
+      }),
+      getRings: () => [],
+      socketLocal: () => ({ position: new THREE.Vector3(), axis: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0) }),
+    };
+    const ctrl = createStandardOrificeController(THREE, {
+      definition: {
+        id: 'pelvic-pose-test',
+        label: 'Test',
+        category: 'pelvic',
+        biomechanics: {
+          restDiameterMm: 4,
+          maxDiameterMm: 50,
+          canalDepthMm: 90,
+          elasticity: 0.85,
+          restingTone: 0.2,
+          rimDragFactor: 0.4,
+          poseApertureWeight: 0.25,
+        },
+      },
+      withProp: false,
+      port: mockPort,
+      getSocketLocal: () => ({ position: new THREE.Vector3(), axis: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0) }),
+    });
+    const baseFrame = { dtSeconds: 1 / 60, elapsedSeconds: 0 } as unknown as Parameters<typeof ctrl.update>[0];
+    // Standing closed thighs -> 0 pose opening
+    ctrl.update({ ...baseFrame, poseSignals: { hipFlexL: 0, hipFlexR: 0, thighGap01: 0.15, pelvisTilt: 0 } } as typeof baseFrame);
+    expect(lastOpen).toBe(0);
+    // Deep squat / wide spread -> subtle natural opening
+    ctrl.update({ ...baseFrame, poseSignals: { hipFlexL: 1.3, hipFlexR: 1.3, thighGap01: 0.78, pelvisTilt: -0.2 } } as typeof baseFrame);
+    expect(lastOpen).toBeGreaterThan(0.12);
+    // Toggled off -> strictly 0
+    ctrl.setState({ poseOpenEnabled: false });
+    ctrl.update({ ...baseFrame, poseSignals: { hipFlexL: 1.3, hipFlexR: 1.3, thighGap01: 0.78, pelvisTilt: -0.2 } } as typeof baseFrame);
+    expect(lastOpen).toBe(0);
+  });
+
+  it('surfaceFrameAtLocal returns a right-handed basis (det = +1) on both anterior and posterior ports', () => {
+    const antSpec = examplePortSpec({ id: 'ant.rh' });
+    withPortRig(adultPalette(), [antSpec], (_ctx, _rig, [h]) => {
+      const sf = h!.surfaceFrameAtLocal();
+      expect(new THREE.Vector3().crossVectors(sf.right, sf.up).dot(sf.axis)).toBeGreaterThan(0.99);
+    });
+    const postRegion = { ...EXAMPLE_REGION, id: 'example.post', anchor: 'pelvisPosterior' as const };
+    const postSpec = examplePortSpec({ id: 'post.rh', regionId: postRegion.id });
+    withPortRig(
+      adultPalette(),
+      [postSpec],
+      (ctx, _rig, [h]) => {
+        const hips = ctx.bonesByName?.hips;
+        const hipIdx = hips ? (ctx.skeleton?.bones?.indexOf(hips) ?? -1) : -1;
+        const inv = hipIdx >= 0 ? ctx.skeleton?.boneInverses?.[hipIdx] : undefined;
+        const sf = h!.surfaceFrameAtLocal(inv);
+        expect(new THREE.Vector3().crossVectors(sf.right, sf.up).dot(sf.axis)).toBeGreaterThan(0.99);
+        expect(sf.axis.dot(ctx.anchors.pelvisPosteriorNormal)).toBeGreaterThan(0.95);
+      },
+      postRegion,
+    );
+  });
+
+  it('supports pooled silicone/elastomer/bio-gel canal materials, extended rugae geometries, and rest-tick caching', () => {
+    for (const [idx, [style, profile]] of (
+      [
+        ['silicone', 'nubbed'],
+        ['elastomer', 'muscular-rings'],
+        ['bio-gel', 'knot-chamber'],
+        ['synthetic', 'tapered-snug'],
+      ] as const
+    ).entries()) {
+      const spec = examplePortSpec({ id: `pool-${idx}` });
+      spec.canal.rugae = { count: 8, depthMm: 1.5, profile };
+      spec.materials = { canalHex: '#505868', deepHex: '#181c24', style, emissiveHex: '#38e8ff' };
+      withPortRig(adultPalette(), [spec], (_ctx, rig, [h]) => {
+        const torso = torsoOf(rig);
+        const mats = torso.material as THREE.Material[];
+        const portMat = mats.find((m) => m.name === `port_canal_${style}`) as THREE.MeshPhysicalMaterial | undefined;
+        expect(portMat).toBeDefined();
+        expect(portMat!.customProgramCacheKey?.()).toBe('port_canal_pooled_v1');
+        // Rest-tick skip preserves finite buffers when closed and stationary
+        for (let t = 0; t < 25; t++) rig.update(1 / 30, (t + 1) / 30);
+        h!.setTone({ open01: 0.65 });
+        rig.update(1 / 60, 2);
+        const pos = torso.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) expect(Number.isFinite(pos.getX(i))).toBe(true);
+      });
+    }
+  });
+
+  it('keeps annulus skirt winding consistent with zero flipped triangles across 100% dilation and produces static lip seat on insertion', () => {
+    const spec = examplePortSpec({ skirtRadiusMm: 16, rim: { restWidthMm: 4, restHeightMm: 4, shape: 'ellipse' } });
+    spec.tissue.friction = 0.7;
+    spec.tissue.restingTone = 0.6;
+    withPortRig(adultPalette(), [spec], (_ctx, rig, [h]) => {
+      h!.setContacts([{ id: 'hold', kind: 'object', depthMm: 42, radiusMm: 11 }]);
+      h!.setTone({ clench01: 0.4, wetness01: 0 });
+      for (let i = 0; i < 12; i++) rig.update(1 / 60, (i + 1) / 60);
+      expect(h!.getMetrics().rimDragMm).toBeGreaterThan(0.15);
+
+      const torso = torsoOf(rig);
+      const pos = torso.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const nrmAttr = torso.geometry.getAttribute('normal') as THREE.BufferAttribute;
+      const idx = torso.geometry.index!.array;
+      const { start, count, skirt, radial } = h!.vertexRange();
+      const skirtMin = start + count - skirt * radial;
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      const c = new THREE.Vector3();
+      const na = new THREE.Vector3();
+      const nb = new THREE.Vector3();
+      const nc = new THREE.Vector3();
+      const e1 = new THREE.Vector3();
+      const e2 = new THREE.Vector3();
+      const nrm = new THREE.Vector3();
+      let checked = 0;
+      for (let t = 0; t < idx.length; t += 3) {
+        const i0 = idx[t]!;
+        const i1 = idx[t + 1]!;
+        const i2 = idx[t + 2]!;
+        if (i0 < skirtMin && i1 < skirtMin && i2 < skirtMin) continue;
+        if (i0 >= start + count && i1 >= start + count && i2 >= start + count) continue;
+        a.fromBufferAttribute(pos, i0);
+        b.fromBufferAttribute(pos, i1);
+        c.fromBufferAttribute(pos, i2);
+        na.fromBufferAttribute(nrmAttr, i0).add(nb.fromBufferAttribute(nrmAttr, i1)).add(nc.fromBufferAttribute(nrmAttr, i2));
+        nrm.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a));
+        expect(nrm.dot(na)).toBeGreaterThan(0);
+        checked++;
+      }
+      expect(checked).toBeGreaterThan(20);
+
+      h!.setContacts([]);
+      for (let i = 0; i < 60; i++) rig.update(1 / 60, 1 + (i + 1) / 60);
+      expect(Math.abs(h!.getMetrics().rimDragMm)).toBeLessThan(0.05);
+    });
   });
 });
 

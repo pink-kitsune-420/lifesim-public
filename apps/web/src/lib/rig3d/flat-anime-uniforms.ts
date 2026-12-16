@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { RigStyleProfile, StyleThemeId } from './style-profile';
 
-export type Flat2DRenderStyle = 'cel' | 'drawn-anime' | 'comic-halftone' | 'watercolor' | 'pixel-art';
+export type Flat2DRenderStyle = 'auto' | 'cel' | 'drawn-anime' | 'comic-halftone' | 'watercolor' | 'pixel-art' | 'pixel-modern';
+export type ResolvedFlat2DRenderStyle = Exclude<Flat2DRenderStyle, 'auto'>;
+export type ViewportShaderMode = Flat2DRenderStyle;
 
 export interface Flat2DStyleOption {
   id: Flat2DRenderStyle;
@@ -11,12 +13,26 @@ export interface Flat2DStyleOption {
 }
 
 export const FLAT_2D_STYLE_OPTIONS: readonly Flat2DStyleOption[] = [
+  { id: 'auto', label: 'Shader: Auto', shortLabel: 'Auto' },
   { id: 'cel', label: '2.5D Cel', shortLabel: 'Cel' },
   { id: 'drawn-anime', label: 'Flat Drawn Anime', shortLabel: 'Drawn' },
-  { id: 'comic-halftone', label: 'Comic / Halftone', shortLabel: 'Comic' },
+  { id: 'comic-halftone', label: 'Comic Halftone', shortLabel: 'Comic' },
   { id: 'watercolor', label: 'Watercolor Wash', shortLabel: 'Watercolor' },
-  { id: 'pixel-art', label: 'Retro Pixel Art', shortLabel: 'Pixel' },
+  { id: 'pixel-art', label: 'Retro Pixel Art', shortLabel: 'Retro Pixel' },
+  { id: 'pixel-modern', label: 'Modern Pixel Art', shortLabel: 'Modern Pixel' },
 ];
+
+export function isPixelShaderStyle(style: Flat2DRenderStyle): style is 'pixel-art' | 'pixel-modern' {
+  return style === 'pixel-art' || style === 'pixel-modern';
+}
+
+export function resolveEffectiveFlat2DStyle(requested: Flat2DRenderStyle, profile: RigStyleProfile): ResolvedFlat2DRenderStyle {
+  if (requested !== 'auto') return requested;
+  if (profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime') return 'drawn-anime';
+  if (profile.theme === 'semi-realistic-illustrated') return 'comic-halftone';
+  if (profile.theme === 'painterly-cozy') return 'watercolor';
+  return 'cel';
+}
 
 /**
  * Shared live uniform bundle toggled around orthographic 2.5D Flat-Anime draw calls.
@@ -62,12 +78,13 @@ const THEME_INDEX: Record<StyleThemeId, number> = {
   'editorial-realism': 4,
 };
 
-const MODE_INDEX: Record<Flat2DRenderStyle, number> = {
+const MODE_INDEX: Record<ResolvedFlat2DRenderStyle, number> = {
   cel: 0,
   'drawn-anime': 1,
   'comic-halftone': 2,
   watercolor: 3,
   'pixel-art': 4,
+  'pixel-modern': 5,
 };
 
 const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkColor' | 'renderStyle' | 'modeId' | 'themeId'>> = {
@@ -118,12 +135,13 @@ const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkC
   },
 };
 
-/** Resolve guaranteed clean 2D style parameters adapting to both the 2D render mode and active Art Style. */
+/** Resolve guaranteed clean 2D/3D shader parameters adapting to both the shader override and active Art Style. */
 export function resolveFlatAnimeStyleParams(
   render: ArtStyleRender,
   profile: RigStyleProfile,
-  renderStyle: Flat2DRenderStyle = 'cel',
+  renderStyle: Flat2DRenderStyle = 'auto',
 ): FlatAnimeStyleParams {
+  const effectiveStyle = resolveEffectiveFlat2DStyle(renderStyle, profile);
   const base = THEME_FLAT_DEFAULTS[profile.theme] ?? THEME_FLAT_DEFAULTS['semi-realistic-anime'];
   const celDelta = (render.cel ? 0.08 : 0) + (render.shading - 0.35) * 0.16;
   const outlineNorm = clamp(0.76 + (render.line ?? 0.8) * 0.35, 0.35, 1.38);
@@ -137,7 +155,7 @@ export function resolveFlatAnimeStyleParams(
   let shadowTint = base.shadowTint;
   let backdrop = base.backdrop;
 
-  if (renderStyle === 'drawn-anime') {
+  if (effectiveStyle === 'drawn-anime') {
     celMix = 0.96;
     inkGain = clamp(Math.max(1.08, inkGain), 1.0, 1.35);
     inkColor = profile.theme === 'soft-anime-cel' ? '#24172b' : '#3b232d';
@@ -146,7 +164,7 @@ export function resolveFlatAnimeStyleParams(
     faceFlatten = 0.94;
     shadowTint = '#d2acc2';
     backdrop = '#2e3552';
-  } else if (renderStyle === 'comic-halftone') {
+  } else if (effectiveStyle === 'comic-halftone') {
     celMix = 0.95;
     inkGain = clamp(Math.max(1.26, inkGain * 1.18), 1.15, 1.52);
     inkColor = '#15131f';
@@ -155,7 +173,7 @@ export function resolveFlatAnimeStyleParams(
     faceFlatten = 0.48;
     shadowTint = '#7c7fb4';
     backdrop = '#26283e';
-  } else if (renderStyle === 'watercolor') {
+  } else if (effectiveStyle === 'watercolor') {
     celMix = 0.36;
     inkGain = clamp(Math.min(0.62, inkGain * 0.65), 0.28, 0.68);
     inkColor = '#4c3329';
@@ -164,7 +182,7 @@ export function resolveFlatAnimeStyleParams(
     faceFlatten = 0.52;
     shadowTint = '#c69382';
     backdrop = '#3f3127';
-  } else if (renderStyle === 'pixel-art') {
+  } else if (effectiveStyle === 'pixel-art') {
     celMix = 0.98;
     inkGain = 1.22;
     inkColor = '#191422';
@@ -173,11 +191,20 @@ export function resolveFlatAnimeStyleParams(
     faceFlatten = 0.82;
     shadowTint = '#a48eb8';
     backdrop = '#2b334f';
+  } else if (effectiveStyle === 'pixel-modern') {
+    celMix = 0.86;
+    inkGain = 0.9;
+    inkColor = '#251b30';
+    warmth = 0.16;
+    grazingInk = 0.14;
+    faceFlatten = 0.68;
+    shadowTint = '#b498c0';
+    backdrop = '#282f4a';
   }
 
   return {
-    renderStyle,
-    modeId: MODE_INDEX[renderStyle] ?? 0,
+    renderStyle: effectiveStyle,
+    modeId: MODE_INDEX[effectiveStyle] ?? 0,
     themeId: THEME_INDEX[profile.theme] ?? 0,
     celMix,
     inkGain,
@@ -203,12 +230,14 @@ export interface FlatAnimePassSceneRefs {
 export interface FlatAnimePassOptions {
   transparentBackdrop?: boolean;
   hideStageHelpers?: boolean;
+  keepBackdrop?: boolean;
   renderStyle?: Flat2DRenderStyle;
 }
 
 /**
  * Temporarily switch scene uniforms, flat studio lighting, and outline visibility into
- * 2D orthographic mode for a single render call. Always invoke `restore()` in `finally`.
+ * stylized shader mode (orthographic 2D or perspective 3D) for a single render call.
+ * Always invoke `restore()` in `finally`.
  */
 export function beginFlatAnimeScenePass(
   scene: THREE.Scene,
@@ -217,7 +246,7 @@ export function beginFlatAnimeScenePass(
   profile: RigStyleProfile,
   opts: FlatAnimePassOptions = {},
 ): () => void {
-  const params = resolveFlatAnimeStyleParams(render, profile, opts.renderStyle ?? 'cel');
+  const params = resolveFlatAnimeStyleParams(render, profile, opts.renderStyle ?? 'auto');
 
   const prevFlat = FLAT_ANIME_UNIFORMS.uFlat2D.value;
   const prevCel = FLAT_ANIME_UNIFORMS.uFlatCelMix.value;
@@ -279,7 +308,9 @@ export function beginFlatAnimeScenePass(
   FLAT_ANIME_UNIFORMS.uFlatShadowTint.value.set(params.shadowTint);
 
   refs.renderer.toneMappingExposure = 0.96;
-  scene.background = opts.transparentBackdrop ? null : new THREE.Color(params.backdrop);
+  if (!opts.keepBackdrop) {
+    scene.background = opts.transparentBackdrop ? null : new THREE.Color(params.backdrop);
+  }
   scene.environment = null;
 
   if (refs.hemiLight) {
@@ -303,8 +334,10 @@ export function beginFlatAnimeScenePass(
     refs.fillLight.position.set(0.9, 1.15, 2.2);
   }
 
-  if (refs.floorGroup) refs.floorGroup.visible = false;
-  if (refs.shadowMesh) refs.shadowMesh.visible = false;
+  if (opts.hideStageHelpers !== false) {
+    if (refs.floorGroup) refs.floorGroup.visible = false;
+    if (refs.shadowMesh) refs.shadowMesh.visible = false;
+  }
 
   scene.traverse((obj) => {
     if (obj.userData.isOutline) {

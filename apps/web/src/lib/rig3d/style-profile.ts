@@ -201,7 +201,16 @@ export function resolveStyleProfile(render: ArtStyleRender): RigStyleProfile {
   const painterlyStrength =
     theme === 'painterly-cozy' ? Math.max(0.92, clamp01(render.texture * 2.4)) : theme === 'semi-realistic-illustrated' ? 0.28 : 0.0;
 
-  const poreStrength = theme === 'editorial-realism' ? 1.0 : theme === 'semi-realistic-illustrated' ? 0.38 : theme === 'painterly-cozy' ? 0.12 : 0.02;
+  const poreStrength =
+    theme === 'editorial-realism'
+      ? 1.0
+      : theme === 'semi-realistic-illustrated'
+        ? 0.58
+        : theme === 'painterly-cozy'
+          ? 0.3
+          : theme === 'semi-realistic-anime'
+            ? 0.24
+            : 0.14;
 
   const hairHaloStrength =
     theme === 'soft-anime-cel'

@@ -100,12 +100,18 @@ describe('interior camera', () => {
       scene.add(rig.root, camera);
       const controller = createInteriorCameraController({ camera, scene, getPort: (id) => rig.getInspectionPort?.(id) });
       controller.enter({ ...stateFor('example.port', 5), followContact: 'tracked' });
+      // At t=0 entry, camera anchors at aperture (-4 mm along -frame.axis) rather than outside orbit position
+      expect(controller.update(0)).toBe(true);
+      const portAtEntry = rig.getInspectionPort?.('example.port')!;
+      const apertureFrame = portAtEntry.frameAt(0);
+      const expectedApertureEntry = apertureFrame.position.clone().addScaledVector(apertureFrame.axis, 0.004);
+      expect(camera.position.distanceTo(expectedApertureEntry)).toBeLessThan(1e-5);
       expect(controller.update(1)).toBe(true);
       expect(camera.near).toBeCloseTo(0.0005, 8);
       expect(camera.far).toBeCloseTo(0.5, 8);
       expect(camera.fov).toBe(90);
       expect((camera.getObjectByName('interior_scope_spot') as THREE.SpotLight).power).toBeCloseTo(18);
-      expect((camera.getObjectByName('interior_scope_fill') as THREE.PointLight).power).toBeCloseTo(18 * 0.12);
+      expect((camera.getObjectByName('interior_scope_fill') as THREE.PointLight).power).toBeCloseTo(18 * 0.16);
       const pose = resolveInteriorCameraPose(rig.getInspectionPort?.('example.port')!, {
         ...stateFor('example.port', 5),
         followContact: 'tracked',

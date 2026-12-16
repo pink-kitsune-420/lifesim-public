@@ -830,8 +830,17 @@ export function preferredRoomForAction(place: Place | undefined, actionId: strin
   if (actionId === 'core-life.sleep' || actionId === 'core-life.nap') {
     return rooms.find((r) => r.id === 'bedroom' || r.kind === 'bedroom' || r.tags?.includes('bed'));
   }
-  if (actionId === 'core-life.shower' || actionId === 'core-life.groom') {
+  if (
+    actionId === 'core-life.shower' ||
+    actionId === 'core-life.groom' ||
+    actionId === 'core-life.shave' ||
+    actionId === 'core-life.trim' ||
+    actionId === 'core-life.wax'
+  ) {
     return rooms.find((r) => r.id === 'bathroom' || r.kind === 'bathroom' || r.tags?.includes('shower'));
+  }
+  if (actionId === 'core-life.laser-hair' || actionId === 'core-life.electrolysis') {
+    return rooms.find((r) => r.kind === 'clinic-exam' || r.tags?.includes('clinic'));
   }
   if (actionId === 'core-life.tv') {
     return rooms.find((r) => r.id === 'living' || r.tags?.includes('tv'));
@@ -850,7 +859,9 @@ export function preferredSpotForAction(place: Place | undefined, actionId: strin
   else if (actionId === 'core-life.cook' || actionId === 'core-life.reheat-leftover') spot = byTag('stove', 'cook');
   else if (actionId === 'core-life.sleep' || actionId === 'core-life.nap') spot = byTag('bed', 'sleep');
   else if (actionId === 'core-life.shower') spot = byTag('shower');
-  else if (actionId === 'core-life.groom') spot = byTag('vanity', 'groom');
+  else if (actionId === 'core-life.groom' || actionId === 'core-life.shave' || actionId === 'core-life.trim' || actionId === 'core-life.wax')
+    spot = byTag('vanity', 'groom', 'shower');
+  else if (actionId === 'core-life.laser-hair' || actionId === 'core-life.electrolysis') spot = byTag('exam', 'clinic');
   else if (actionId === 'core-life.tv') spot = byTag('sofa', 'tv');
   else spot = defaultSpotOfRoom(room);
   return spot ? { room, spot } : undefined;

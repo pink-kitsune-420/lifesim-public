@@ -79,21 +79,38 @@ export type OralMotionDriver = 'both' | 'head' | 'hand';
 export type BodyAnimationId =
   | 'idle'
   | 'walk'
+  | 'jog'
+  | 'run'
+  | 'turn'
   | 'dance'
   | 'seated'
+  | 'lounging'
   | 'leaning'
   | 'lying'
+  | 'sleeping'
   | 'kneeling'
   | 'standing-wide'
   | 'kneeling-spread'
   | 'lying-reclined'
   | 'all-fours'
   | 'talking'
+  | 'cooking'
   | 'eating-drinking'
+  | 'flirting'
+  | 'hugging'
   | 'reaching'
   | 'stretching'
   | 'exercise'
-  | 'pose-static';
+  | 'pose-static'
+  | 'quadruped-trot'
+  | 'serpentine-slither'
+  | 'serpentine-coil'
+  | 'arachnid-skitter'
+  | 'avian-wing-flap'
+  | 'slime-bounce'
+  | 'aquatic-swim'
+  | 'tentacle-sway'
+  | 'multi-arm-gesture';
 
 export type HandPoseId = 'relaxed' | 'open' | 'fist' | 'point' | 'pinch' | 'cylinder-grip' | 'popsicle-hold' | 'cup-hold' | 'wave' | 'peace';
 
@@ -164,6 +181,27 @@ export interface BodyPartRotationOffsets {
   rToeCurl?: number;
 }
 
+export interface LocomotionAnimState {
+  /** Instantaneous ground speed (m/s). */
+  speedMps?: number;
+  /** Signed forward/backward velocity in character frame (m/s, negative = backpedal). */
+  forwardSpeedMps?: number;
+  /** Signed lateral strafe velocity in character frame (m/s, + = right, - = left). */
+  strafeSpeedMps?: number;
+  /** Angular turn rate (rad/s, + = turning left). */
+  angularVelRadPerSec?: number;
+  /** Ground distance moved this frame (m) for zero-skate phase locking. */
+  distanceDeltaM?: number;
+  /** Normalized mood (0..1, 0.5 neutral). */
+  mood01?: number;
+  /** Normalized energy (0..1, 0.7 rested). */
+  energy01?: number;
+  /** Whether first-person POV footwork (strafe/backpedal/turn-in-place) is active. */
+  isFirstPerson?: boolean;
+  /** True when feet are grounded. */
+  grounded?: boolean;
+}
+
 export interface FullAnimationInput {
   /** Hold the fitted standing stance through small root shifts. */
   /** Keep the floor relative to the actor's authored vertical placement. */
@@ -221,6 +259,10 @@ export interface FullAnimationInput {
   naturalRhythm?: boolean;
   oral?: Partial<OralAnimationInput>;
   activeModAnimationId?: string | null;
+  motionIntensity?: number;
+  motionRhythm?: number;
+  motionPhaseOffsetRad?: number;
+  locomotion?: LocomotionAnimState;
 }
 
 export interface RigPlaybackOptions {
@@ -320,6 +362,10 @@ export interface Rig3DInstance {
   /** Per-character jiggle (0–150 % per region), firmness and the secondary-motion toggle; partial updates merge. */
   setSoftTissueSettings?: (settings: Rig3DSoftTissueSettingsPatch) => void;
   getSoftTissueSettings?: () => Rig3DSoftTissueSettings;
+  /** Synchronize X-Ray, Cutaway, Interior Scope, and Probe Light visibility & cavity lighting uniforms. */
+  setInspectionVisibility?: (opts: { xray?: boolean; cutaway?: boolean; interiorPortId?: string | null; probeLight?: boolean }) => void;
+  /** Inspect dynamic port canal culling telemetry. */
+  getPortCullingStats?: () => { totalPorts: number; activeCanals: number; culledCanals: number; savedTriangles: number };
   /** Press, grab, pinch or pull the skin. Replaces a contact with the same id. False when refused. */
   addSkinContact?: (contact: Rig3DSkinContact) => boolean;
   /**
@@ -337,17 +383,44 @@ export interface Rig3DInstance {
   /** Animated surface channels (T-2527): see the attachment context's `setDetailChannel` / `setTintChannel`. */
   setDetailChannel?: (id: string, value: number) => boolean;
   setTintChannel?: (id: string, colorHex: string | null, strength: number) => boolean;
-  getSurfaceChannel?: (id: string) => { detail: number | null; tint: { color: string; strength: number } | null };
+  setWetnessChannel?: (id: string, value01: number) => boolean;
+  getSurfaceChannel?: (id: string) => { detail: number | null; tint: { color: string; strength: number } | null; wetness: number | null };
+  /** Exported attachment & soft-body colliders for pair interactions. */
+  getExportedColliders?: () => Rig3DSceneCollider[];
+  /** Shared UV fluid simulation & orifice reservoir system. */
+  fluidSystem?: import('./fluid-system').Rig3DFluidSystem;
+  /** Live oral/tongue world effector. */
+  getOralEffector?: () => import('./oral-anatomy').OralEffectorState;
+  /** Mount group, head bone, and effector accessor for modular oral attachments. */
+  getOralMount?: () => {
+    group: THREE.Group;
+    headBone: THREE.Bone;
+    getEffectorWorld: () => import('./oral-anatomy').OralEffectorState;
+    jawOpen?: number;
+    throatExpansion?: number;
+    deepInsertionMm?: number;
+    lowerOralPivot?: THREE.Object3D;
+    setHideBaseTongue?: (hide: boolean) => void;
+  };
+  /** Declarative adaptive rig descriptor and derived topology metrics. */
+  getBodyPlan?: () => import('./body-plan').BodyPlanDescriptor;
+  getTopologyMetrics?: () => import('./body-plan').TopologyMetrics;
+  getCirculatoryFluid?: () => import('./fluid-system').CirculatoryFluidProfile;
+  setOrganFillState?: (patch: { stomachFill01?: number; bladderFill01?: number; bowelFill01?: number }) => void;
+  getOrganFillState?: () => { stomachFill01: number; bladderFill01: number; bowelFill01: number };
   /** Resolve a named site ('belly', 'gluteL', 'chestR', 'pelvisPosterior', ...) plus a tangent offset (mm). */
   resolveSkinSite?: (site: string, offsetMm?: { u?: number; v?: number }) => Rig3DSkinSite | null;
   getAnatomyFrameStats?: () => Rig3DAnatomyFrameStats;
-  /**
-   * Focus boost (T-2531): refine the surface region under this world-space point one level above the preset, inside
-   * the triangle budget, with hysteresis and a 400 ms rebuild throttle. Null clears it. Returns the focused region id.
-   */
+  /** Focus boost (T-2531)... */
   setDetailFocus?: (point: THREE.Vector3 | null, radiusMm?: number) => string | null;
   /** Camera distance for the distance LOD when no camera reaches `updateVisibility`. */
   setDetailViewDistance?: (metres: number) => void;
+  /** Subtle lower-torso distension deformer for extended elastic modes (anatomy-neutral). */
+  setAbdomenDistension?: (spec: { active: boolean; depthMm: number; radiusMm: number; lateralMm?: number; elevationMm?: number }) => void;
+  /** Continuous anterior cervical/esophageal bulge synchronized across head_skin & torso_skin seam. */
+  setNeckThroatDistension?: (spec: { active: boolean; depthMm: number; radiusMm: number; lateralMm?: number }) => void;
+  /** Toggle port solver elastic ceiling mode ('realistic' default vs 'extended'). */
+  setElasticStretchMode?: (mode: 'realistic' | 'extended') => void;
   /**
    * Run this rig at its own Anatomy Detail preset (T-2554), or null to follow the device setting again. Applies like a
    * setting change: regions, ports, soft tissue and appendages re-plan in place, with no rebuild of the rig.
@@ -358,6 +431,8 @@ export interface Rig3DInstance {
    * attachment declared live (liveCustomAnatomyKeys) and Base itself does not build from; false means rebuild the rig.
    */
   setCustomAnatomy?: (next: Record<string, string | boolean | number> | undefined) => boolean;
+  /** Toggle visibility of head/hair/face accessories (e.g., First-Person POV camera). */
+  setHeadVisible?: (visible: boolean) => void;
   /**
    * Preview a palette that differs only in body proportions this rig can show live (chest size) and in live
    * customAnatomy (T-2554): the torso takes the body morph's change as a deformer. It is a preview: rebuild the rig

@@ -46,6 +46,18 @@ export function clampBoneRotation(boneName: string, euler: THREE.Euler): THREE.E
       boneName.includes('Pinky'))
   ) {
     spec = { minX: -105 * DEG, maxX: 30 * DEG, minY: -35 * DEG, maxY: 35 * DEG, minZ: -105 * DEG, maxZ: 105 * DEG };
+  } else if (!spec) {
+    if (boneName.startsWith('tail') || boneName.startsWith('coil') || boneName.startsWith('fin') || boneName.startsWith('tentacle')) {
+      spec = { minX: -75 * DEG, maxX: 75 * DEG, minY: -75 * DEG, maxY: 75 * DEG, minZ: -60 * DEG, maxZ: 60 * DEG };
+    } else if (boneName.startsWith('wing')) {
+      spec = { minX: -65 * DEG, maxX: 65 * DEG, minY: -85 * DEG, maxY: 85 * DEG, minZ: -110 * DEG, maxZ: 110 * DEG };
+    } else if (boneName.startsWith('extraArm')) {
+      spec = { minX: -155 * DEG, maxX: 60 * DEG, minY: -90 * DEG, maxY: 90 * DEG, minZ: -135 * DEG, maxZ: 135 * DEG };
+    } else if (boneName.startsWith('taur') || boneName.startsWith('spiderLeg') || boneName.startsWith('abdomen')) {
+      spec = { minX: -95 * DEG, maxX: 95 * DEG, minY: -55 * DEG, maxY: 55 * DEG, minZ: -75 * DEG, maxZ: 75 * DEG };
+    } else if (boneName === 'lumbarFlex' || boneName.startsWith('ribCage')) {
+      spec = { minX: -25 * DEG, maxX: 35 * DEG, minY: -30 * DEG, maxY: 30 * DEG, minZ: -25 * DEG, maxZ: 25 * DEG };
+    }
   }
   if (!spec) return euler;
   euler.x = Math.max(spec.minX, Math.min(spec.maxX, euler.x));
@@ -75,6 +87,21 @@ export interface MuscleActivationMap {
   forearmFlexorsR: number;
   quadricepsL: number;
   quadricepsR: number;
+  pectoralisL: number;
+  pectoralisR: number;
+  latissimusL: number;
+  latissimusR: number;
+  obliquesL: number;
+  obliquesR: number;
+  gluteusL: number;
+  gluteusR: number;
+  hamstringsL: number;
+  hamstringsR: number;
+  calvesL: number;
+  calvesR: number;
+  dorsalWingL: number;
+  dorsalWingR: number;
+  serpentineTrunk: number;
 }
 
 export interface CirculatoryState {
@@ -194,6 +221,21 @@ export function createAnatomyPhysiologyEngine() {
     forearmFlexorsR: 0.08,
     quadricepsL: 0.22,
     quadricepsR: 0.22,
+    pectoralisL: 0.1,
+    pectoralisR: 0.1,
+    latissimusL: 0.1,
+    latissimusR: 0.1,
+    obliquesL: 0.12,
+    obliquesR: 0.12,
+    gluteusL: 0.18,
+    gluteusR: 0.18,
+    hamstringsL: 0.18,
+    hamstringsR: 0.18,
+    calvesL: 0.16,
+    calvesR: 0.16,
+    dorsalWingL: 0.05,
+    dorsalWingR: 0.05,
+    serpentineTrunk: 0.08,
   };
 
   function step(dtSeconds: number, _elapsedSeconds: number, input: PhysiologyStepInput): AnatomyTelemetry {
@@ -204,11 +246,15 @@ export function createAnatomyPhysiologyEngine() {
     const activityHrBoost =
       input.bodyAction === 'exercise'
         ? 58
-        : input.bodyAction === 'stretching'
-          ? 20
-          : input.bodyAction === 'eating-drinking' || input.bodyAction === 'talking'
-            ? 8
-            : 0;
+        : input.bodyAction === 'run'
+          ? 44
+          : input.bodyAction === 'stretching'
+            ? 20
+            : input.bodyAction === 'walk'
+              ? 14
+              : input.bodyAction === 'eating-drinking' || input.bodyAction === 'talking'
+                ? 8
+                : 0;
     const targetHr =
       input.heartRateOverrideBpm !== undefined && input.heartRateOverrideBpm > 0
         ? clamp(input.heartRateOverrideBpm, 45, 190)
@@ -268,29 +314,56 @@ export function createAnatomyPhysiologyEngine() {
       quadricepsL: clamp(
         input.bodyAction === 'seated'
           ? 0.14
-          : input.bodyAction === 'exercise'
-            ? 0.82
-            : input.bodyAction === 'walk'
-              ? 0.56
-              : input.bodyAction === 'dance'
-                ? 0.48
-                : 0.24,
+          : input.bodyAction === 'run'
+            ? 0.88
+            : input.bodyAction === 'exercise'
+              ? 0.82
+              : input.bodyAction === 'walk'
+                ? 0.56
+                : input.bodyAction === 'dance'
+                  ? 0.48
+                  : 0.24,
         0,
         1,
       ),
       quadricepsR: clamp(
         input.bodyAction === 'seated'
           ? 0.14
-          : input.bodyAction === 'exercise'
-            ? 0.82
-            : input.bodyAction === 'walk'
-              ? 0.56
-              : input.bodyAction === 'dance'
-                ? 0.48
-                : 0.24,
+          : input.bodyAction === 'run'
+            ? 0.88
+            : input.bodyAction === 'exercise'
+              ? 0.82
+              : input.bodyAction === 'walk'
+                ? 0.56
+                : input.bodyAction === 'dance'
+                  ? 0.48
+                  : 0.24,
         0,
         1,
       ),
+      pectoralisL: clamp(
+        0.1 + (input.armIkActiveL ? 0.36 : 0) + (input.bodyAction === 'exercise' || input.bodyAction === 'hugging' ? 0.45 : 0),
+        0,
+        1,
+      ),
+      pectoralisR: clamp(
+        0.1 + (input.armIkActiveR ? 0.36 : 0) + (input.bodyAction === 'exercise' || input.bodyAction === 'hugging' ? 0.45 : 0),
+        0,
+        1,
+      ),
+      latissimusL: clamp(0.1 + ex * 0.38 + (input.bodyAction === 'exercise' || input.bodyAction === 'stretching' ? 0.42 : 0), 0, 1),
+      latissimusR: clamp(0.1 + ex * 0.38 + (input.bodyAction === 'exercise' || input.bodyAction === 'stretching' ? 0.42 : 0), 0, 1),
+      obliquesL: clamp(0.12 + ex * 0.4 + (input.bodyAction === 'dance' || input.bodyAction === 'turn' ? 0.35 : 0), 0, 1),
+      obliquesR: clamp(0.12 + ex * 0.4 + (input.bodyAction === 'dance' || input.bodyAction === 'turn' ? 0.35 : 0), 0, 1),
+      gluteusL: clamp(input.bodyAction === 'run' || input.bodyAction === 'exercise' ? 0.78 : input.bodyAction === 'walk' ? 0.46 : 0.16, 0, 1),
+      gluteusR: clamp(input.bodyAction === 'run' || input.bodyAction === 'exercise' ? 0.78 : input.bodyAction === 'walk' ? 0.46 : 0.16, 0, 1),
+      hamstringsL: clamp(input.bodyAction === 'run' || input.bodyAction === 'exercise' ? 0.76 : input.bodyAction === 'walk' ? 0.44 : 0.16, 0, 1),
+      hamstringsR: clamp(input.bodyAction === 'run' || input.bodyAction === 'exercise' ? 0.76 : input.bodyAction === 'walk' ? 0.44 : 0.16, 0, 1),
+      calvesL: clamp(input.bodyAction === 'run' ? 0.84 : input.bodyAction === 'walk' || input.bodyAction === 'dance' ? 0.48 : 0.14, 0, 1),
+      calvesR: clamp(input.bodyAction === 'run' ? 0.84 : input.bodyAction === 'walk' || input.bodyAction === 'dance' ? 0.48 : 0.14, 0, 1),
+      dorsalWingL: clamp(0.06 + ex * 0.55 + (input.bodyAction === 'stretching' || input.bodyAction === 'exercise' ? 0.35 : 0), 0, 1),
+      dorsalWingR: clamp(0.06 + ex * 0.55 + (input.bodyAction === 'stretching' || input.bodyAction === 'exercise' ? 0.35 : 0), 0, 1),
+      serpentineTrunk: clamp(0.1 + ex * 0.48 + (input.bodyAction === 'walk' || input.bodyAction === 'dance' ? 0.42 : 0), 0, 1),
     };
 
     const alpha = Math.min(1, dt * 10 + 0.15);

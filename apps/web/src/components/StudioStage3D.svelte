@@ -48,6 +48,8 @@
     projectJointsToScreen2D,
     beginFlatAnimeScenePass,
     FLAT_2D_STYLE_OPTIONS,
+    isPixelShaderStyle,
+    resolveEffectiveFlat2DStyle,
     resolveStyleProfile,
     resolveStudioLighting,
     viewHeightAt,
@@ -82,6 +84,8 @@
     applyPixelArtPass,
     exportFlatAnimeSpriteSheetZip,
     orthoMetresPerPixel,
+    pixelArtTargetHeight,
+    renderFlatAnimeHudOverlay2D,
     renderFlatAnimeOverlay2D,
     syncOrthoCameraDirect,
     syncOrthoCameraFromPerspective,
@@ -106,6 +110,14 @@
     reviewMode,
     onMatchCamera,
     onPausePreview,
+    touchToolMode = false,
+    fluidTool = 'emit',
+    fluidBrushRadiusMm = 14,
+    fluidTypeId = 'clear',
+    onToggleTouchMode = undefined,
+    onFluidToolChange = undefined,
+    onFluidSurfaceInteract = undefined,
+    onToggleInspection = undefined,
     oralState = undefined,
     animationState = undefined,
     makeupConfig = undefined,
@@ -133,6 +145,20 @@
     reviewMode?: 'creator' | 'lab';
     onMatchCamera?: (preset: Rig3DCameraPreset) => void;
     onPausePreview?: () => void;
+    touchToolMode?: boolean;
+    fluidTool?: 'emit' | 'lick' | 'wipe' | 'insert';
+    fluidBrushRadiusMm?: number;
+    fluidTypeId?: string;
+    onToggleTouchMode?: (active: boolean) => void;
+    onFluidToolChange?: (tool: 'emit' | 'lick' | 'wipe' | 'insert') => void;
+    onFluidSurfaceInteract?: (ev: {
+      point: THREE.Vector3;
+      normal?: THREE.Vector3;
+      tool: 'emit' | 'lick' | 'wipe' | 'insert';
+      brushRadiusMm: number;
+      fluidTypeId: string;
+    }) => void;
+    onToggleInspection?: (key: 'cutaway' | 'xray') => void;
     oralState?: OralAnimationInput;
     animationState?: Partial<FullAnimationInput>;
     makeupConfig?: MakeupConfig;
@@ -158,7 +184,7 @@
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
   let rendererKind = $state<'3d' | '2d'>('3d');
-  let flat2DStyle = $state<Flat2DRenderStyle>('cel');
+  let flat2DStyle = $state<Flat2DRenderStyle>('auto');
   let flat2DFraming = $state<Flat2DFramingMode>('auto');
   let flat2DCadence = $state<Flat2DCadence>('smooth');
   let flat2DTiltUnlocked = $state(false);
@@ -176,6 +202,9 @@
   let exportBusy = $state<string | null>(null);
   let exportStatus = $state<string | null>(null);
   let mobileToolsOpen = $state(false);
+  let viewExportOpen = $state(false);
+  let touchBrushPainting = false;
+  let lastBrushMs = 0;
 
   const activePointers = new Map<number, { x: number; y: number }>();
   let dragging = false;
@@ -246,6 +275,7 @@
   let inspectionController: Rig3DInspectionController | null = null;
   let interiorController: InteriorCameraController | null = null;
   let inspectionSignature = '';
+  let interiorSignature = '';
   let floorGroup: THREE.Group | null = null;
   let shadow: ReturnType<typeof createStageShadow> | undefined;
   let rafId = 0;
@@ -264,6 +294,8 @@
 
   const is2DFallback = $derived(webglFailed);
   const isFlat2D = $derived(rendererKind === '2d' && !webglFailed);
+  const isPixelShaderActive = $derived(isPixelShaderStyle(flat2DStyle));
+  const activeShaderOption = $derived(FLAT_2D_STYLE_OPTIONS.find((s) => s.id === flat2DStyle) ?? FLAT_2D_STYLE_OPTIONS[0]!);
 
   function clearOverlay2D() {
     if (!overlay2DCanvasEl) return;
@@ -291,8 +323,9 @@
     }
     const ctx = overlay2DCanvasEl.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderFlatAnimeOverlay2D(ctx, {
+    const effectiveStyle = resolveEffectiveFlat2DStyle(flat2DStyle, resolveStyleProfile(art.render));
+    const pixelMode = isPixelShaderStyle(effectiveStyle);
+    const overlayOpts = {
       width: cw,
       height: ch,
       palette,
@@ -304,17 +337,24 @@
       showVitalsFx: flat2DShowVitals,
       showSkeleton: flat2DShowSkeleton,
       showGroundShadow: true,
-      renderStyle: flat2DStyle,
+      renderStyle: effectiveStyle,
+      skipHudOverlays: pixelMode,
       playerLabel,
       style: art,
       animationState,
-    });
-    if (flat2DStyle === 'pixel-art' && canvasEl) {
+    };
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderFlatAnimeOverlay2D(ctx, overlayOpts);
+    if (pixelMode && canvasEl) {
+      const preset = effectiveStyle === 'pixel-modern' ? 'modern' : 'retro';
       applyPixelArtPass(canvasEl, overlay2DCanvasEl, {
-        targetHeight: flat2DFraming === 'vn-portrait' ? 96 : 128,
+        preset,
+        targetHeight: pixelArtTargetHeight(preset, flat2DFraming),
         overlayCanvas: overlay2DCanvasEl,
         transparent: false,
       });
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderFlatAnimeHudOverlay2D(ctx, overlayOpts);
     }
   }
 
@@ -565,6 +605,7 @@
     inspectionController?.dispose();
     inspectionController = null;
     inspectionSignature = '';
+    interiorSignature = '';
     wardrobe?.cancel();
     rig = nextRig;
     if (paired) rig.root.visible = false;
@@ -632,7 +673,7 @@
   function sizeViewport(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, desiredNear: number) {
     const rect = canvasEl?.getBoundingClientRect();
     const cw = Math.max(240, Math.round(rect?.width ?? 360));
-    const ch = Math.max(paired ? 1 : 220, Math.round(rect?.height ?? 340));
+    const ch = Math.max(220, Math.round(rect?.height ?? 340));
     const full = dragRatio ?? studioPixelRatio(window.devicePixelRatio);
     const pixelRatio = paired?.session.nativePlayback && !paired.session.paused ? Math.min(full, Math.max(1, window.devicePixelRatio)) : full;
     if (
@@ -652,7 +693,7 @@
 
   let paired = $state.raw<{
     session: PairSession;
-    palettes: [RigPalette, RigPalette];
+    palettes: [RigPalette, RigPalette, ...RigPalette[]];
     preview: ReturnType<typeof createPairPreview>;
     intervals: number[];
     elapsed: number;
@@ -664,7 +705,7 @@
     inspectionCtrl: Rig3DInspectionController;
     inspectionSig: string;
   } | null>(null);
-  export function startPair(session: PairSession, palettes: [RigPalette, RigPalette]) {
+  export function startPair(session: PairSession, palettes: [RigPalette, RigPalette, ...RigPalette[]]) {
     if (paired || disposed || !scene || !renderer || !rig || is2DFallback || importedBuffer || exportBusy)
       throw Error('Choose the built-in 3D rig and wait for the preview to load.');
     const style = session.figures ? resolveArtStyle('soft-anime-cel').render : art.render;
@@ -672,6 +713,7 @@
     const inspectionCtrl = createInspectionController(preview.group);
     preview.group.add(inspectionCtrl.group);
     session.actions = preview.actions;
+    session.actionsForPair = (from, to) => preview.actionsForPair(from, to);
     session.correction = preview.correction;
     session.adjust = preview.adjust;
     paired = {
@@ -805,10 +847,16 @@
         xrayOpacity: inspection?.xrayOpacity ?? 0.22,
         measurementOverlay: false,
       };
-      const nextPairInspSig = JSON.stringify(nextPairInsp);
+      const nextPairInspSig = JSON.stringify({ ...nextPairInsp, probeLight: !!inspection?.probeLight });
       if (nextPairInspSig !== paired.inspectionSig) {
         paired.inspectionSig = nextPairInspSig;
         paired.inspectionCtrl.setSettings(nextPairInsp);
+        preview.setInspectionVisibility?.({
+          xray: !!nextPairInsp.xray,
+          cutaway: !!nextPairInsp.cutaway,
+          interiorPortId: null,
+          probeLight: !!inspection?.probeLight,
+        });
       }
       // A paused, unchanged pose can keep its composited frame. Editing,
       // orbit, auto-spin and resize must still work while paused.
@@ -837,7 +885,33 @@
       if (signature && paired.drawn === signature) return;
       paired.drawn = signature;
       const lift = Number(session.values['pair.y'] ?? 0) / 1000;
-      const target = focusPoint?.clone() ?? new THREE.Vector3(0, 0.9 + (braced ? Math.min(0, lift) : lift / 2), 0);
+      const activeCount = session.actorCount === 4 ? 4 : session.actorCount === 3 ? 3 : 2;
+      const scaleA = Math.max(0.08, Math.min(6, session.scaleA ?? 1));
+      const scaleB = Math.max(0.08, Math.min(6, session.scaleB ?? 1));
+      const pairX = Number(session.values['pair.x'] ?? 0) / 1000;
+      const pairZ = Number(session.values['pair.z'] ?? 0) / 1000;
+      let minX = Math.min(-pairX / 2 - 0.25 * scaleA, pairX / 2 - 0.25 * scaleB);
+      let maxX = Math.max(-pairX / 2 + 0.25 * scaleA, pairX / 2 + 0.25 * scaleB);
+      let minZ = Math.min(-pairZ / 2 - 0.25 * scaleA, pairZ / 2 - 0.25 * scaleB);
+      let maxZ = Math.max(-pairZ / 2 + 0.25 * scaleA, pairZ / 2 + 0.25 * scaleB);
+      let maxY = Math.max(1.75 * scaleA, lift + 1.75 * scaleB);
+      if (activeCount > 2 && session.extraActors?.length) {
+        for (const ext of session.extraActors.slice(0, activeCount - 2)) {
+          const ex = (ext.x ?? 0) / 1000;
+          const ey = (ext.y ?? 0) / 1000;
+          const ez = (ext.z ?? 0) / 1000;
+          const es = Math.max(0.08, Math.min(6, ext.scale ?? 1));
+          minX = Math.min(minX, ex - 0.3 * es);
+          maxX = Math.max(maxX, ex + 0.3 * es);
+          minZ = Math.min(minZ, ez - 0.3 * es);
+          maxZ = Math.max(maxZ, ez + 0.3 * es);
+          maxY = Math.max(maxY, ey + 1.75 * es);
+        }
+      }
+      const midX = (minX + maxX) * 0.5;
+      const midZ = (minZ + maxZ) * 0.5;
+      const midY = Math.max(0.45, maxY * 0.5);
+      const target = focusPoint?.clone() ?? new THREE.Vector3(midX, activeCount > 2 ? midY : 0.9 + (braced ? Math.min(0, lift) : lift / 2), midZ);
       if (!focusPoint) target.add(center);
       const effPairPitch = isFlat2D && !flat2DTiltUnlocked ? 0 : pitchDeg;
       const yaw = THREE.MathUtils.degToRad(yawDeg),
@@ -853,10 +927,12 @@
         target.y += Math.cos(pitch) * panY;
         target.z -= Math.cos(yaw) * sinP * panY;
       }
-      const halfWidth = 0.55 + Math.abs(Number(session.values['pair.x'])) / 2000;
-      const halfDepth = Math.abs(Number(session.values['pair.z'])) / 2000;
-      const distance =
-        (Math.max(1.08 + Math.abs(lift) / 2, halfWidth / camera.aspect) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + halfDepth) / zoom;
+      const spanX = Math.max(1.1, maxX - minX + 0.45);
+      const spanZ = Math.max(0.45, maxZ - minZ + 0.35);
+      const halfWidth = spanX * 0.5;
+      const halfDepth = spanZ * 0.5;
+      const spanY = Math.max(1.08 + Math.abs(lift) / 2, maxY * 0.58);
+      const distance = (Math.max(spanY, halfWidth / camera.aspect) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + halfDepth) / zoom;
       lastCamDist = Math.max(0.01, distance);
       camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, yaw).add(target);
       camera.lookAt(target);
@@ -884,7 +960,7 @@
         } finally {
           restoreFlat();
         }
-        if (flat2DStyle === 'pixel-art' && overlay2DCanvasEl && canvasEl) {
+        if (isPixelShaderStyle(flat2DStyle) && overlay2DCanvasEl && canvasEl) {
           const dpr = Math.min(window.devicePixelRatio || 1, 2);
           const targetW = Math.max(1, Math.round(cw * dpr));
           const targetH = Math.max(1, Math.round(ch * dpr));
@@ -892,13 +968,51 @@
             overlay2DCanvasEl.width = targetW;
             overlay2DCanvasEl.height = targetH;
           }
-          applyPixelArtPass(canvasEl, overlay2DCanvasEl, { targetHeight: 128, transparent: false });
+          const preset = flat2DStyle === 'pixel-modern' ? 'modern' : 'retro';
+          applyPixelArtPass(canvasEl, overlay2DCanvasEl, {
+            preset,
+            targetHeight: pixelArtTargetHeight(preset, 'auto'),
+            transparent: false,
+          });
         } else {
           clearOverlay2D();
         }
       } else {
-        renderer.render(scene, camera);
-        clearOverlay2D();
+        if (flat2DStyle !== 'auto') {
+          const styleToUse = paired.session.figures ? resolveArtStyle('soft-anime-cel').render : art.render;
+          const restoreFlat = beginFlatAnimeScenePass(
+            scene,
+            { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup, shadowMesh: shadow?.mesh ?? null },
+            styleToUse,
+            resolveStyleProfile(styleToUse),
+            { renderStyle: flat2DStyle, hideStageHelpers: false },
+          );
+          try {
+            renderer.render(scene, camera);
+          } finally {
+            restoreFlat();
+          }
+          if (isPixelShaderStyle(flat2DStyle) && overlay2DCanvasEl && canvasEl) {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const targetW = Math.max(1, Math.round(cw * dpr));
+            const targetH = Math.max(1, Math.round(ch * dpr));
+            if (overlay2DCanvasEl.width !== targetW || overlay2DCanvasEl.height !== targetH) {
+              overlay2DCanvasEl.width = targetW;
+              overlay2DCanvasEl.height = targetH;
+            }
+            const preset = flat2DStyle === 'pixel-modern' ? 'modern' : 'retro';
+            applyPixelArtPass(canvasEl, overlay2DCanvasEl, {
+              preset,
+              targetHeight: pixelArtTargetHeight(preset, 'auto'),
+              transparent: false,
+            });
+          } else {
+            clearOverlay2D();
+          }
+        } else {
+          renderer.render(scene, camera);
+          clearOverlay2D();
+        }
       }
       finish();
       disposeRetiredRigs();
@@ -921,15 +1035,34 @@
       xrayOpacity: inspection?.xrayOpacity ?? 0.16,
       measurementOverlay: inspection?.measurementOverlay ?? false,
     };
-    const nextInspectionSignature = JSON.stringify(nextInspection);
+    const nextInspectionSignature = JSON.stringify({
+      ...nextInspection,
+      cameraMode,
+      interiorPortId: interiorCamera?.portId ?? null,
+      probeLight: !!inspection?.probeLight,
+    });
     if (nextInspectionSignature !== inspectionSignature) {
       inspectionSignature = nextInspectionSignature;
       inspectionController?.setSettings(nextInspection);
+      rig.setInspectionVisibility?.({
+        xray: !!nextInspection.xray,
+        cutaway: !!nextInspection.cutaway,
+        interiorPortId: cameraMode === 'interior' && interiorCamera?.portId ? interiorCamera.portId : null,
+        probeLight: !!inspection?.probeLight,
+      });
     }
     inspectionController?.update(rig.getInspectionPort?.(inspectionPortId));
     const wantsInterior = cameraMode === 'interior' && !!interiorCamera?.portId;
-    if (wantsInterior && interiorCamera) interiorController?.enter(interiorCamera);
-    else interiorController?.exit();
+    if (wantsInterior && interiorCamera) {
+      const nextInteriorSig = JSON.stringify(interiorCamera);
+      if (!interiorController?.active || nextInteriorSig !== interiorSignature) {
+        interiorSignature = nextInteriorSig;
+        interiorController?.enter(interiorCamera);
+      }
+    } else if (interiorSignature || interiorController?.active) {
+      interiorSignature = '';
+      interiorController?.exit();
+    }
     const interiorActive = wantsInterior && (interiorController?.update(dt) ?? false);
 
     const effPitchDeg = isFlat2D && !flat2DTiltUnlocked && !cameraMode.startsWith('port-') && cameraMode !== 'perineal' ? 0 : pitchDeg;
@@ -1079,6 +1212,37 @@
         restoreFlat();
       }
       paintOverlay2D(cw, ch, joints2D, animElapsed, effPitchDeg);
+    } else if (!isFlat2D && passMode === 'color' && !interiorActive && flat2DStyle !== 'auto') {
+      const flatProfile = resolveStyleProfile(art.render);
+      const restoreFlat = beginFlatAnimeScenePass(
+        scene,
+        { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup, shadowMesh: shadow?.mesh ?? null },
+        art.render,
+        flatProfile,
+        { renderStyle: flat2DStyle, hideStageHelpers: false },
+      );
+      try {
+        renderer.render(scene, activeCam);
+      } finally {
+        restoreFlat();
+      }
+      if (isPixelShaderStyle(flat2DStyle) && overlay2DCanvasEl && canvasEl) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const targetW = Math.max(1, Math.round(cw * dpr));
+        const targetH = Math.max(1, Math.round(ch * dpr));
+        if (overlay2DCanvasEl.width !== targetW || overlay2DCanvasEl.height !== targetH) {
+          overlay2DCanvasEl.width = targetW;
+          overlay2DCanvasEl.height = targetH;
+        }
+        const preset = flat2DStyle === 'pixel-modern' ? 'modern' : 'retro';
+        applyPixelArtPass(canvasEl, overlay2DCanvasEl, {
+          preset,
+          targetHeight: pixelArtTargetHeight(preset, 'auto'),
+          transparent: false,
+        });
+      } else {
+        clearOverlay2D();
+      }
     } else {
       clearOverlay2D();
       renderer.render(scene, activeCam);
@@ -1152,6 +1316,7 @@
       pmrem.dispose();
       camera = new THREE.PerspectiveCamera(34, 1, 0.05, 30);
       orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.05, 20);
+      scene.add(camera);
 
       hemiLight = new THREE.HemisphereLight('#dce6ff', '#4f3a30', 0.4);
       keyLight = new THREE.DirectionalLight('#fff0de', 1.25);
@@ -1617,6 +1782,40 @@
     touchVelPitch = 0;
   }
 
+  function applyFluidBrushAt(e: PointerEvent, force = false): boolean {
+    if (!rig || !camera || !canvasEl || !touchToolMode) return false;
+    const now = performance.now();
+    if (!force && now - lastBrushMs < 32) return true;
+    const rect = canvasEl.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((2 * (e.clientX - rect.left)) / rect.width - 1, 1 - (2 * (e.clientY - rect.top)) / rect.height), camera);
+    const hit = pickSurface(ray, rig.root);
+    if (!hit) return false;
+    lastBrushMs = now;
+    if (onFluidSurfaceInteract) {
+      onFluidSurfaceInteract({
+        point: hit.point.clone(),
+        normal: hit.face?.normal?.clone(),
+        tool: fluidTool,
+        brushRadiusMm: fluidBrushRadiusMm,
+        fluidTypeId,
+      });
+    } else if (rig.fluidSystem) {
+      if (fluidTool === 'emit') {
+        rig.fluidSystem.depositSurfaceFluid({ point: hit.point, space: 'world', radiusMm: fluidBrushRadiusMm, wetness: 0.75, thickness: 0.65 });
+      } else if (fluidTool === 'lick') {
+        rig.fluidSystem.lickSurface({ point: hit.point, space: 'world', radiusMm: fluidBrushRadiusMm });
+      } else if (fluidTool === 'wipe') {
+        rig.fluidSystem.wipeSurface({ point: hit.point, space: 'world', radiusMm: fluidBrushRadiusMm * 1.4 });
+      } else if (fluidTool === 'insert') {
+        const portId = inspectionPortId || 'mouth';
+        rig.fluidSystem.depositPortFluid(portId, 2.5);
+        rig.fluidSystem.setPortLeakEnabled(portId, true);
+      }
+    }
+    return true;
+  }
+
   function onPointerDown(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('button')) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1627,6 +1826,13 @@
     lastPointerType = e.pointerType;
     // Mouse: right/middle button or Shift+drag pans instead of spinning
     mousePanning = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || e.shiftKey);
+    if (touchToolMode && !sculpting && !clothing && activePointers.size === 1 && e.isPrimary && e.button === 0 && !e.shiftKey) {
+      if (applyFluidBrushAt(e, true)) {
+        touchBrushPainting = true;
+        dragging = false;
+        return;
+      }
+    }
     if ((sculpting || clothing) && activePointers.size === 1 && e.isPrimary && e.button === 0 && !e.shiftKey && pick(e)) {
       dragging = false;
       return;
@@ -1653,6 +1859,10 @@
   function onPointerMove(e: PointerEvent) {
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touchBrushPainting && touchToolMode) {
+      applyFluidBrushAt(e, false);
+      return;
+    }
     if (tool?.move(e) || wardrobe?.move(e)) return;
     if (activePointers.size >= 2 && pinchStartDist > 0) {
       // Two fingers: drag together to pan smoothly + pinch toward the live midpoint (8 px deadzone prevents pan/zoom jitter).
@@ -1726,6 +1936,7 @@
 
   function onPointerUp(e: PointerEvent) {
     if (!activePointers.has(e.pointerId)) return;
+    touchBrushPainting = false;
     tool?.finish(e);
     wardrobe?.finish(e);
     const wasTap =
@@ -1954,7 +2165,52 @@
           {/key}
         {/if}
         {#if reviewMode && !compact && !paired}
-          <div class="compare-bar" role="group" aria-label="Preview comparison">
+          <div class="compare-bar" role="group" aria-label="Stage mode and quick inspection">
+            {#if !isFlat2D && onToggleTouchMode}
+              <button
+                type="button"
+                class="mini-pill"
+                class:on={touchToolMode}
+                aria-pressed={touchToolMode}
+                onclick={() => onToggleTouchMode(!touchToolMode)}
+                title="Direct click and drag fluid or touch interaction on 3D mesh"
+              >
+                Touch / Fluid
+              </button>
+              {#if touchToolMode && onFluidToolChange}
+                {#each [['emit', 'Emit'], ['lick', 'Lick'], ['wipe', 'Wipe'], ['insert', 'Insert']] as [tid, tlabel]}
+                  <button
+                    type="button"
+                    class="mini-pill"
+                    class:on={fluidTool === tid}
+                    aria-pressed={fluidTool === tid}
+                    onclick={() => onFluidToolChange(tid as 'emit' | 'lick' | 'wipe' | 'insert')}
+                  >
+                    {tlabel}
+                  </button>
+                {/each}
+              {/if}
+            {/if}
+            {#if reviewMode === 'lab' && onToggleInspection}
+              <button
+                type="button"
+                class="mini-pill"
+                class:on={!!inspection?.xray}
+                aria-pressed={!!inspection?.xray}
+                onclick={() => onToggleInspection('xray')}
+              >
+                X-Ray
+              </button>
+              <button
+                type="button"
+                class="mini-pill"
+                class:on={!!inspection?.cutaway}
+                aria-pressed={!!inspection?.cutaway}
+                onclick={() => onToggleInspection('cutaway')}
+              >
+                Cutaway
+              </button>
+            {/if}
             {#if onPausePreview}
               <button type="button" class="mini-pill" class:on={playback?.paused} onclick={onPausePreview}>
                 {playback?.paused ? 'Resume motion' : 'Pause motion'}
@@ -1977,7 +2233,6 @@
                 {capturing ? 'Pinning…' : 'Pin view'}
               </button>
             {/if}
-            {#if reviewMode === 'lab' && !reference}<span class="compare-hint">Pin a frame to compare your edits.</span>{/if}
             {#if reference}
               <label class="split-control">Pinned<input aria-label="Comparison split" type="range" min="0" max="100" bind:value={split} />Live</label>
             {/if}
@@ -1991,7 +2246,7 @@
     <div
       bind:this={viewportEl}
       class="rig3d-viewport"
-      class:sculpting={sculpting || clothing}
+      class:sculpting={sculpting || clothing || touchToolMode}
       role="application"
       aria-label={clothing
         ? 'Interactive 360 degree 3D character viewer — drag a garment to pull, drop it on Take off, or use the clothing controls'
@@ -2013,8 +2268,8 @@
       <canvas
         bind:this={overlay2DCanvasEl}
         class="rig3d-overlay-2d"
-        class:hidden={!isFlat2D || passMode !== 'color'}
-        aria-label="2D anime vitals and guide overlay"
+        class:hidden={(!isFlat2D && !isPixelShaderActive) || passMode !== 'color'}
+        aria-label="2D anime vitals and shader overlay"
       ></canvas>
       <canvas bind:this={openPoseCanvasEl} class="rig3d-canvas" class:hidden={passMode !== 'openpose'}></canvas>
       {#if reference && !compact && !paired}
@@ -2023,7 +2278,13 @@
       {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
       <div class="rig3d-hud-top">
         <span class="hud-badge">
-          {isFlat2D ? `2D ${FLAT_2D_STYLE_OPTIONS.find((s) => s.id === flat2DStyle)?.shortLabel ?? 'Cel'} · ` : ''}{importedName
+          {isFlat2D
+            ? flat2DStyle === 'auto'
+              ? '2D · '
+              : `2D ${activeShaderOption.shortLabel} · `
+            : flat2DStyle === 'auto'
+              ? ''
+              : `3D ${activeShaderOption.shortLabel} · `}{importedName
             ? `VRM: ${importedName}`
             : paired?.session.figures
               ? resolveArtStyle('soft-anime-cel').label
@@ -2188,6 +2449,15 @@
             Above
           </button>
           <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={viewExportOpen}
+            aria-expanded={viewExportOpen}
+            onclick={() => (viewExportOpen = !viewExportOpen)}
+          >
+            {viewExportOpen ? 'View & Export ▴' : 'View & Export ▾'}
+          </button>
           {#if isFlat2D}
             <button
               type="button"
@@ -2201,107 +2471,121 @@
           {/if}
         </div>
 
-        {#if isFlat2D}
-          <div class="rig3d-bar flat2d-bar" role="group" aria-label="2D Flat-Anime framing and overlays">
-            <select class="mini-pill flat2d-style-select" aria-label="2D render style" bind:value={flat2DStyle}>
+        {#if viewExportOpen || isFlat2D}
+          <div class="rig3d-bar flat2d-bar" role="group" aria-label={isFlat2D ? 'Viewport shader and 2D framing' : 'Viewport shader'}>
+            <select
+              class="mini-pill flat2d-style-select"
+              aria-label="Viewport shader"
+              title="Viewport shader — Auto follows Art Style; override with a cel, halftone, watercolor, or pixel shader in 3D or 2D"
+              bind:value={flat2DStyle}
+            >
               {#each FLAT_2D_STYLE_OPTIONS as opt (opt.id)}
                 <option value={opt.id}>{opt.label}</option>
               {/each}
             </select>
-            <button type="button" class="mini-pill" class:on={flat2DFraming === 'auto'} onclick={() => (flat2DFraming = 'auto')}>Full</button>
-            <button type="button" class="mini-pill" class:on={flat2DFraming === 'vn-portrait'} onclick={() => (flat2DFraming = 'vn-portrait')}>
-              VN Bust
-            </button>
-            <button type="button" class="mini-pill" class:on={flat2DFraming === 'chibi'} onclick={() => (flat2DFraming = 'chibi')}>Chibi</button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={flat2DCadence !== 'smooth'}
-              title="Toggle 2D anime animation framerate cadence (60 / 24 / 12 FPS)"
-              onclick={cycleFlat2DCadence}
-            >
-              {flat2DCadence === 'smooth' ? '60 FPS' : flat2DCadence === '24fps' ? '24 FPS' : '12 FPS'}
-            </button>
-            <button type="button" class="mini-pill" class:on={flat2DShowVitals} onclick={() => (flat2DShowVitals = !flat2DShowVitals)}>
-              Vitals FX
-            </button>
-            <button type="button" class="mini-pill" class:on={flat2DShowSkeleton} onclick={() => (flat2DShowSkeleton = !flat2DShowSkeleton)}>
-              Bones
-            </button>
-            {#if !paired}
-              <button
-                type="button"
-                class="mini-pill accent"
-                disabled={exportBusy !== null}
-                title="Export transparent 5-angle 2D Turnaround Sprite Sheet PNG + JSON rig metadata ZIP"
-                onclick={doExportSpriteSheet2D}
-              >
-                {exportBusy === 'sheet2d' ? 'Baking…' : '2D Sheet ZIP'}
+            {#if isFlat2D}
+              <button type="button" class="mini-pill" class:on={flat2DFraming === 'auto'} onclick={() => (flat2DFraming = 'auto')}>Full</button>
+              <button type="button" class="mini-pill" class:on={flat2DFraming === 'vn-portrait'} onclick={() => (flat2DFraming = 'vn-portrait')}>
+                VN Bust
               </button>
-            {/if}
-          </div>
-        {/if}
-
-        {#if !paired}<div class="rig3d-bar pass-bar" role="group" aria-label="Multi-pass AI view">
-            <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
-            <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
-            <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
-            <button type="button" class="mini-pill" class:on={passMode === 'openpose'} onclick={() => (passMode = 'openpose')}>OpenPose</button>
-            <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={passMode === 'zebra'}
-              title="Reflection stripes: flat spots widen a stripe, dents pinch it, creases kink it"
-              onclick={() => (passMode = 'zebra')}
-            >
-              Zebra
-            </button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={passMode === 'curvature'}
-              title="Curvature: domed skin warm, dished skin blue, flat skin pale"
-              onclick={() => (passMode = 'curvature')}
-            >
-              Curvature
-            </button>
-          </div>
-
-          <div class="rig3d-bar export-bar" role="group" aria-label="Universal VRM and AI export tools">
-            <input bind:this={fileInputEl} type="file" accept=".vrm,.glb" class="sr-file" onchange={handleImportVrm} />
-            <button type="button" class="mini-pill mobile-secondary-tool" onclick={() => fileInputEl?.click()}>Import .VRM</button>
-            {#if importedBuffer}
+              <button type="button" class="mini-pill" class:on={flat2DFraming === 'chibi'} onclick={() => (flat2DFraming = 'chibi')}>Chibi</button>
               <button
                 type="button"
                 class="mini-pill"
-                onclick={() => {
-                  importedBuffer = null;
-                  importedName = null;
-                }}
+                class:on={flat2DCadence !== 'smooth'}
+                title="Toggle 2D anime animation framerate cadence (60 / 24 / 12 FPS)"
+                onclick={cycleFlat2DCadence}
               >
-                Built-in 3D
+                {flat2DCadence === 'smooth' ? '60 FPS' : flat2DCadence === '24fps' ? '24 FPS' : '12 FPS'}
               </button>
+              <button type="button" class="mini-pill" class:on={flat2DShowVitals} onclick={() => (flat2DShowVitals = !flat2DShowVitals)}>
+                Vitals FX
+              </button>
+              <button type="button" class="mini-pill" class:on={flat2DShowSkeleton} onclick={() => (flat2DShowSkeleton = !flat2DShowSkeleton)}>
+                Bones
+              </button>
+              {#if !paired}
+                <button
+                  type="button"
+                  class="mini-pill accent"
+                  disabled={exportBusy !== null}
+                  title="Export transparent 5-angle 2D Turnaround Sprite Sheet PNG + JSON rig metadata ZIP"
+                  onclick={doExportSpriteSheet2D}
+                >
+                  {exportBusy === 'sheet2d' ? 'Baking…' : '2D Sheet ZIP'}
+                </button>
+              {/if}
+            {:else}
+              <span class="shader-hint">
+                {flat2DStyle === 'auto' ? `Follows Art Style (${art.label})` : `Overrides ${art.label}`}
+              </span>
+              {#if flat2DStyle !== 'auto'}
+                <button type="button" class="mini-pill shader-reset" onclick={() => (flat2DStyle = 'auto')}>Reset Auto</button>
+              {/if}
             {/if}
-            <button type="button" class="mini-pill" disabled={exportBusy !== null} onclick={doExportGlb}>Export .GLB</button>
-            <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportAiKit}>
-              {exportBusy === 'kit' ? 'Packing…' : 'AI Kit ZIP'}
-            </button>
-            <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
-              {exportBusy === 'seq' ? 'Capturing…' : 'Video Seq'}
-            </button>
-            <button
-              type="button"
-              class="mini-pill mobile-tools-btn"
-              class:on={mobileToolsOpen}
-              aria-expanded={mobileToolsOpen}
-              onclick={() => (mobileToolsOpen = !mobileToolsOpen)}
-            >
-              {mobileToolsOpen ? 'Less ▴' : 'Tools ▾'}
-            </button>
           </div>
-          {#if exportStatus}
-            <div class="rig3d-status">{exportStatus}</div>{/if}
+
+          {#if !paired}<div class="rig3d-bar pass-bar" role="group" aria-label="Multi-pass AI view">
+              <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
+              <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
+              <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
+              <button type="button" class="mini-pill" class:on={passMode === 'openpose'} onclick={() => (passMode = 'openpose')}>OpenPose</button>
+              <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
+              <button
+                type="button"
+                class="mini-pill"
+                class:on={passMode === 'zebra'}
+                title="Reflection stripes: flat spots widen a stripe, dents pinch it, creases kink it"
+                onclick={() => (passMode = 'zebra')}
+              >
+                Zebra
+              </button>
+              <button
+                type="button"
+                class="mini-pill"
+                class:on={passMode === 'curvature'}
+                title="Curvature: domed skin warm, dished skin blue, flat skin pale"
+                onclick={() => (passMode = 'curvature')}
+              >
+                Curvature
+              </button>
+            </div>
+
+            <div class="rig3d-bar export-bar" role="group" aria-label="Universal VRM and AI export tools">
+              <input bind:this={fileInputEl} type="file" accept=".vrm,.glb" class="sr-file" onchange={handleImportVrm} />
+              <button type="button" class="mini-pill mobile-secondary-tool" onclick={() => fileInputEl?.click()}>Import .VRM</button>
+              {#if importedBuffer}
+                <button
+                  type="button"
+                  class="mini-pill"
+                  onclick={() => {
+                    importedBuffer = null;
+                    importedName = null;
+                  }}
+                >
+                  Built-in 3D
+                </button>
+              {/if}
+              <button type="button" class="mini-pill" disabled={exportBusy !== null} onclick={doExportGlb}>Export .GLB</button>
+              <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportAiKit}>
+                {exportBusy === 'kit' ? 'Packing…' : 'AI Kit ZIP'}
+              </button>
+              <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
+                {exportBusy === 'seq' ? 'Capturing…' : 'Video Seq'}
+              </button>
+              <button
+                type="button"
+                class="mini-pill mobile-tools-btn"
+                class:on={mobileToolsOpen}
+                aria-expanded={mobileToolsOpen}
+                onclick={() => (mobileToolsOpen = !mobileToolsOpen)}
+              >
+                {mobileToolsOpen ? 'Less ▴' : 'Tools ▾'}
+              </button>
+            </div>
+            {#if exportStatus}
+              <div class="rig3d-status">{exportStatus}</div>{/if}
+          {/if}
         {/if}
       </div>
     {/if}
@@ -2444,6 +2728,8 @@
     position: relative;
     width: 100%;
     height: 17.5rem;
+    flex: 1 1 auto;
+    min-height: 220px;
     border-radius: var(--r-md, 10px);
     overflow: hidden;
     background: #121521;
@@ -2668,6 +2954,18 @@
   .flat2d-style-select {
     color: var(--paper, #f3efe6);
     flex: 1.25 1 auto;
+    max-width: 12rem;
+  }
+  .shader-hint {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 0.3rem;
+    font-size: 0.65rem;
+    color: var(--muted, #9aa4b8);
+    white-space: nowrap;
+  }
+  .shader-reset {
+    flex: 0 0 auto;
   }
   .mini-pill.accent {
     border-color: rgba(245, 185, 66, 0.45);
@@ -2718,8 +3016,7 @@
       justify-content: center;
     }
     .rig3d-controls:not(.tools-open) .pass-bar,
-    .rig3d-controls:not(.tools-open) .mobile-secondary-tool,
-    .compare-hint {
+    .rig3d-controls:not(.tools-open) .mobile-secondary-tool {
       display: none;
     }
   }

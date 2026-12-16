@@ -467,6 +467,10 @@ export interface PlayerSpec {
   portrait?: string;
   /** Optional decoupled gender identity, pronoun display, anatomy & endocrine starter profile. */
   identityAnatomy?: Record<string, unknown>;
+  /** Optional starting body hair preset id. */
+  bodyHairPreset?: string;
+  /** Optional toggle disabling continuous body hair growth. */
+  bodyHairEnabled?: boolean;
   /** Optional list of starting chronic, mental, or neurodivergent condition IDs. */
   startingConditions?: string[];
   /** True when created with Sandbox mode unlocked. */

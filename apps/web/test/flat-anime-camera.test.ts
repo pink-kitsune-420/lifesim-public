@@ -3,12 +3,15 @@ import * as THREE from 'three';
 import { artStylePresets, CHARACTER_FACE_OPTIONS, resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
 import {
   beginFlatAnimeScenePass,
+  evaluateUniversalHuman,
   FLAT_2D_STYLE_OPTIONS,
   FLAT_ANIME_UNIFORMS,
+  resolveEffectiveFlat2DStyle,
   resolveFlatAnimeStyleParams,
   resolveMorphWeights,
   resolveStyleProfile,
 } from '../src/lib/rig3d';
+import { buildHeadGeometry } from '../src/lib/rig3d/universal-human-data';
 import {
   applyChibiProportionsTemporary,
   BakedSpriteCache,
@@ -89,7 +92,7 @@ function makeOverlayMockCtx(): { ctx: CanvasRenderingContext2D; counts: { stroke
 }
 
 describe('2.5D Flat-Anime Camera, Style Params & Baker Cache', () => {
-  it('resolves style-native 2D shading parameters across all 5 art styles and all 5 2D render modes', () => {
+  it('resolves style-native 2D/3D shader parameters across all art styles and all viewport shader options', () => {
     const celMixes = new Set<string>();
     for (const preset of artStylePresets()) {
       const profile = resolveStyleProfile(preset.render);
@@ -104,12 +107,20 @@ describe('2.5D Flat-Anime Camera, Style Params & Baker Cache', () => {
     }
     expect(celMixes.size).toBe(artStylePresets().length);
 
+    expect(resolveEffectiveFlat2DStyle('auto', resolveStyleProfile(resolveArtStyle('soft-anime-cel').render))).toBe('drawn-anime');
+    expect(resolveEffectiveFlat2DStyle('auto', resolveStyleProfile(resolveArtStyle('semi-realistic-anime').render))).toBe('drawn-anime');
+    expect(resolveEffectiveFlat2DStyle('auto', resolveStyleProfile(resolveArtStyle('semi-realistic-illustrated').render))).toBe('comic-halftone');
+    expect(resolveEffectiveFlat2DStyle('auto', resolveStyleProfile(resolveArtStyle('painterly-cozy').render))).toBe('watercolor');
+    expect(resolveEffectiveFlat2DStyle('auto', resolveStyleProfile(resolveArtStyle('editorial-realism').render))).toBe('cel');
+    expect(resolveEffectiveFlat2DStyle('pixel-modern', resolveStyleProfile(resolveArtStyle('painterly-cozy').render))).toBe('pixel-modern');
+
     const modern = resolveArtStyle('semi-realistic-anime');
     const modeParams = FLAT_2D_STYLE_OPTIONS.map((m) => resolveFlatAnimeStyleParams(modern.render, resolveStyleProfile(modern.render), m.id));
-    expect(new Set(modeParams.map((p) => p.modeId)).size).toBe(5);
+    expect(new Set(modeParams.map((p) => p.modeId)).size).toBe(6);
     expect(modeParams.find((p) => p.renderStyle === 'drawn-anime')!.faceFlatten).toBeGreaterThan(0.9);
     expect(modeParams.find((p) => p.renderStyle === 'comic-halftone')!.inkGain).toBeGreaterThan(1.2);
     expect(modeParams.find((p) => p.renderStyle === 'watercolor')!.celMix).toBeLessThan(0.45);
+    expect(modeParams.find((p) => p.renderStyle === 'pixel-modern')!.inkGain).toBeLessThan(1.0);
   });
 
   it('drives distinct facial morph vectors per anime archetype while preserving eye size monotonicity', () => {
@@ -137,7 +148,7 @@ describe('2.5D Flat-Anime Camera, Style Params & Baker Cache', () => {
     expect(bigEye.eyes_size).toBeGreaterThan(smallEye.eyes_size!);
   });
 
-  it('quantizes pixel art buffer cleanly and adds 1px dark perimeter outline in transparent mode', () => {
+  it('quantizes pixel art buffer cleanly for retro and modern (selective-outline) presets', () => {
     const w = 8;
     const h = 8;
     const buf = new Uint8ClampedArray(w * h * 4);
@@ -156,6 +167,87 @@ describe('2.5D Flat-Anime Camera, Style Params & Baker Cache', () => {
     expect(buf[edgeIdx]).toBeLessThan(40);
     expect(buf[edgeIdx + 1]).toBeLessThan(40);
     expect(buf[0 + 3]).toBe(0);
+
+    // Modern Pixel Art: selective tinted outlines mirror adjacent pigment (warm skin vs cool indigo) and richer ramp
+    const mw = 12;
+    const mh = 8;
+    const modBuf = new Uint8ClampedArray(mw * mh * 4);
+    for (let y = 2; y <= 5; y++) {
+      for (let x = 2; x <= 5; x++) {
+        const i = (y * mw + x) * 4;
+        modBuf[i] = 242;
+        modBuf[i + 1] = 186;
+        modBuf[i + 2] = 158;
+        modBuf[i + 3] = 255;
+      }
+      for (let x = 7; x <= 10; x++) {
+        const i = (y * mw + x) * 4;
+        modBuf[i] = 74;
+        modBuf[i + 1] = 86;
+        modBuf[i + 2] = 172;
+        modBuf[i + 3] = 255;
+      }
+    }
+    quantizePixelArtData(modBuf, mw, mh, { preset: 'modern', transparent: true });
+    const warmEdge = (1 * mw + 3) * 4;
+    const coolEdge = (1 * mw + 8) * 4;
+    expect(modBuf[warmEdge + 3]).toBe(255);
+    expect(modBuf[coolEdge + 3]).toBe(255);
+    expect(modBuf[warmEdge]).toBeGreaterThan(modBuf[coolEdge]!);
+    expect(modBuf[coolEdge + 2]).toBeGreaterThan(modBuf[warmEdge + 2]!);
+
+    // Smooth gradient preserves richer mid-tones in modern preset than retro preset
+    const makeGrad = () => {
+      const g = new Uint8ClampedArray(64 * 2 * 4);
+      for (let x = 0; x < 64; x++) {
+        for (let y = 0; y < 2; y++) {
+          const i = (y * 64 + x) * 4;
+          g[i] = Math.round((x / 63) * 240);
+          g[i + 1] = Math.round((x / 63) * 190);
+          g[i + 2] = Math.round((x / 63) * 170);
+          g[i + 3] = 255;
+        }
+      }
+      return g;
+    };
+    const retroGrad = makeGrad();
+    const modernGrad = makeGrad();
+    quantizePixelArtData(retroGrad, 64, 2, { preset: 'retro' });
+    quantizePixelArtData(modernGrad, 64, 2, { preset: 'modern' });
+    const uniqueColors = (arr: Uint8ClampedArray) => {
+      const set = new Set<string>();
+      for (let i = 0; i < arr.length; i += 4) set.add(`${arr[i]}:${arr[i + 1]}:${arr[i + 2]}`);
+      return set.size;
+    };
+    expect(uniqueColors(modernGrad)).toBeGreaterThan(uniqueColors(retroGrad));
+  });
+
+  it('zeros inverted-hull outline mask around eyeball sockets and lateral corners while keeping outer head silhouette', () => {
+    const preset = resolveArtStyle('semi-realistic-anime');
+    const ev = evaluateUniversalHuman(TEST_PALETTE, preset.render, resolveStyleProfile(preset.render));
+    const headGeo = buildHeadGeometry(ev);
+    const pos = headGeo.getAttribute('position') as THREE.BufferAttribute;
+    const mask = headGeo.getAttribute('aOutlineMask') as THREE.BufferAttribute;
+
+    let eyeSocketVerts = 0;
+    let farSilhouetteVerts = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const dL = Math.hypot(x - ev.eyeCenterL.x, y - ev.eyeCenterL.y, z - ev.eyeCenterL.z);
+      const dR = Math.hypot(x - ev.eyeCenterR.x, y - ev.eyeCenterR.y, z - ev.eyeCenterR.z);
+      if (Math.min(dL, dR) < 0.02 * ev.headSize) {
+        eyeSocketVerts++;
+        expect(mask.getX(i)).toBeLessThan(0.05);
+      }
+      if (z < ev.eyeCenterL.z - 0.065 * ev.headSize && y > ev.eyeCenterL.y - 0.02) {
+        farSilhouetteVerts++;
+        expect(mask.getX(i)).toBeGreaterThan(0.9);
+      }
+    }
+    expect(eyeSocketVerts).toBeGreaterThan(10);
+    expect(farSilhouetteVerts).toBeGreaterThan(20);
   });
 
   it('positions orthographic camera cleanly with 6 m standoff and exact pixel/zoom math', () => {

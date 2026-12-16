@@ -505,7 +505,7 @@ const RIGID_DISC_BLEND_MM = 4;
 export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinContactSystem {
   const geo = opts.geometry;
   const allowAdult = opts.allowAdult ?? false;
-  let maxContacts = Math.max(0, Math.floor(opts.maxContacts ?? 6));
+  let maxContacts = Math.max(0, Math.floor(opts.maxContacts ?? 16));
   const contacts = new Map<string, ContactEntry>();
   let order = 0;
 

@@ -54,7 +54,7 @@ export interface AnatomyModField {
   bodyMorph?: 'frame' | 'shoulders' | 'waist' | 'hips' | 'muscle' | 'build';
   key: string;
   label: string;
-  kind: 'select' | 'chips' | 'toggle' | 'text' | 'slider';
+  kind: 'select' | 'chips' | 'toggle' | 'text' | 'slider' | 'color';
   section?: string;
   placeholder?: string;
   promptChannel?: 'visual' | 'dialogue' | 'both' | 'none';
@@ -69,6 +69,8 @@ export interface AnatomyModField {
   quick?: boolean;
   /** Marks secondary fine-tuning / physics fields so UIs can tuck them under an expandable Advanced drawer. */
   advanced?: boolean;
+  /** Marks portable setup controls that can also appear in a focused port configuration panel. */
+  quickPort?: boolean;
   /** Editor-only metadata. Shared exports require explicit permission. */
   studio?: {
     /** Trusted host UI. Return a cleanup function. A normal field remains the fallback. */
@@ -101,7 +103,7 @@ export interface AnatomyModExtension {
   description?: string;
   adultOnly?: boolean;
   fields: AnatomyModField[];
-  studioPresets?: { id?: string; group?: string; label: string; values: Record<string, string | number | boolean> }[];
+  studioPresets?: { id?: string; group?: string; label: string; quickPort?: boolean; values: Record<string, string | number | boolean> }[];
   /** Optional body presets. Only declared fields of this extension can be written. */
   shapeSteps?: {
     key: string;

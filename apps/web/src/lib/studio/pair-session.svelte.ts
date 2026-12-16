@@ -1,4 +1,15 @@
-import { createPairDocument, sampleCues, sampleSeparation, separationSeconds, type PairCue } from './pair';
+import {
+  createPairDocument,
+  DEFAULT_EXTRA_ACTORS,
+  sampleCues,
+  sampleSeparation,
+  separationSeconds,
+  type ActorSlot,
+  type ExtraActorSpec,
+  type GroupLayoutPreset,
+  type PairCue,
+  type PairTargetLink,
+} from './pair';
 import type { PairInput, Partner } from '../rig3d/pair-preview';
 import type { BodyClearance } from '../rig3d/body-clearance';
 
@@ -8,12 +19,20 @@ export class PairSession implements PairInput {
   history = $state.raw(this.doc.history);
   allowA = $state(false);
   allowB = $state(false);
+  actorCount = $state<2 | 3 | 4>(2);
+  scaleA = $state(1.0);
+  scaleB = $state(1.0);
+  modAnimA = $state('');
+  modAnimB = $state('');
+  extraActors = $state<ExtraActorSpec[]>(DEFAULT_EXTRA_ACTORS.map((a) => ({ ...a })));
+  targetLinks = $state<PairTargetLink[]>([]);
   gesture = $state<PairInput['gesture']>('custom');
   paused = $state(false);
   speed = $state(1);
   overlay = $state(true);
   keepApart = $state(false);
   nativePlayback = $state(false);
+  continuousMotion = $state(false);
   extraMm = $state(0);
   unresolved = $state(false);
   reading = $state.raw<BodyClearance | null>(null);
@@ -33,7 +52,34 @@ export class PairSession implements PairInput {
   }
   action = $state('');
   actions = $state.raw<readonly Omit<import('../rig3d/mod-hooks').PairAction, 'connect'>[]>([]);
-  adjust: (id: string, value?: number) => string | null = () => null;
+  actionsForPair: (from: ActorSlot, to: ActorSlot) => readonly Omit<import('../rig3d/mod-hooks').PairAction, 'connect'>[] = () => [];
+  setActorCount(n: 2 | 3 | 4) {
+    this.actorCount = n;
+  }
+  setExtraActor(id: 'C' | 'D', patch: Partial<ExtraActorSpec>) {
+    this.extraActors = this.extraActors.map((a) => (a.id === id ? { ...a, ...patch } : a));
+  }
+  addTargetLink(from: ActorSlot, to: ActorSlot, actionId: string) {
+    if (!from || !to || from === to || !actionId) return;
+    const id = `${from}->${to}:${actionId}`;
+    if (this.targetLinks.some((l) => l.id === id)) return;
+    this.targetLinks = [...this.targetLinks, { id, from, to, actionId }];
+  }
+  removeTargetLink(id: string) {
+    this.targetLinks = this.targetLinks.filter((l) => l.id !== id);
+  }
+  applyGroupLayout(preset: GroupLayoutPreset) {
+    this.actorCount = preset.actorCount;
+    if (preset.scaleA !== undefined) this.scaleA = preset.scaleA;
+    if (preset.scaleB !== undefined) this.scaleB = preset.scaleB;
+    if (preset.extras) this.extraActors = preset.extras.map((a) => ({ ...a }));
+    try {
+      this.doc.setMany(preset.values, preset.label);
+    } catch {
+      /* ignore invalid */
+    }
+  }
+  adjust: (id: string, value?: number | string) => string | null = () => null;
   correction: () => readonly [number, number, number] | null = () => null;
   swept = $state(false);
   reachMm = $state<number | null>(null);
@@ -141,9 +187,11 @@ export class PairSession implements PairInput {
   release(separate = false) {
     if (separate) this.withdraw();
     this.action = '';
+    this.targetLinks = [];
     this.status = '';
     this.allowA = false;
     this.allowB = false;
+    this.extraActors = this.extraActors.map((a) => ({ ...a, allow: false }));
     this.gesture = 'custom';
     this.keepApart = false;
   }

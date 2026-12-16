@@ -1,4 +1,5 @@
 <script lang="ts">
+  import * as THREE from 'three';
   import StudioHistory from './StudioHistory.svelte';
   import { readSequence, writeSequence, readSceneTrack, validDuration, maxSteps } from '../lib/rig3d/scene-file';
   import { alignRigToFurniture } from '../lib/rig3d';
@@ -9,6 +10,7 @@
     BUILTIN_POSES,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_FACE_OPTIONS,
+    CHARACTER_SPECIES_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     activeEditionAddon,
     anatomyExtensionsOf,
@@ -75,6 +77,9 @@
     type Rig3DInspectionSettings,
     type InteriorCameraState,
     type Rig3DPairTestPreset,
+    type FluidQualityMode,
+    type FluidProfileSpec,
+    type PortFluidReservoirState,
   } from '../lib/rig3d';
   import { parseReview, parseStudioView, reviewMesh } from '../lib/rig3d/studio-review';
   import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
@@ -92,36 +97,39 @@
   import MakeupControls from './MakeupControls.svelte';
   import MultiOrificeControls, { type OrificeChoreographyPresetId } from './MultiOrificeControls.svelte';
   import OralAnimationControls from './OralAnimationControls.svelte';
+  import FluidTouchControls, { type FluidTouchToolId, type FluidProfileOption } from './FluidTouchControls.svelte';
   import NailFinishControls from './NailFinishControls.svelte';
+  import ModHudOverlay from './ModHudOverlay.svelte';
   import StudioStage3D from './StudioStage3D.svelte';
 
-  type LabTab = 'pair' | 'library' | 'body' | 'hands' | 'eyes' | 'oral' | 'orifices' | 'makeup' | 'character' | 'sequence' | 'debug';
-  type LabGroup = 'character' | 'poses' | 'face' | 'orifices' | 'scene' | 'debug';
+  type LabTab = 'pair' | 'library' | 'body' | 'hands' | 'eyes' | 'oral' | 'orifices' | 'fluids' | 'makeup' | 'character' | 'sequence' | 'debug';
+  type LabGroup = 'character' | 'poses' | 'orifices' | 'fluids' | 'scene' | 'debug';
 
   const workspaceGroups: { id: LabGroup; label: string; tabs: [LabTab, string, string?][] }[] = [
-    { id: 'character', label: 'Character', tabs: [['character', 'Character']] },
+    {
+      id: 'character',
+      label: 'Character',
+      tabs: [
+        ['character', 'Character'],
+        ['makeup', 'Makeup'],
+      ],
+    },
     {
       id: 'poses',
-      label: 'Poses',
+      label: 'Pose & Motion',
       tabs: [
         ['library', 'Library'],
         ['body', 'Body', 'Body & Poses'],
         ['hands', 'Hands', 'Hands & Props'],
-      ],
-    },
-    {
-      id: 'face',
-      label: 'Face & Oral',
-      tabs: [
         ['eyes', 'Face', 'Eyes & Face'],
         ['oral', 'Oral'],
-        ['makeup', 'Makeup'],
       ],
     },
-    { id: 'orifices', label: 'Ports', tabs: [['orifices', 'Ports']] },
+    { id: 'orifices', label: 'Orifices & Insertion', tabs: [['orifices', 'Orifices', 'Orifices & Insertion']] },
+    { id: 'fluids', label: 'Fluids & Touch', tabs: [['fluids', 'Fluids', 'Fluids & Touch']] },
     {
       id: 'scene',
-      label: 'Pair & Scene',
+      label: 'Pair & Scenes',
       tabs: [
         ['pair', 'Pair'],
         ['sequence', 'Sequence'],
@@ -170,7 +178,7 @@
     }
     pairError = '';
     const pairAge = Math.max(18, Math.round(age));
-    const buildActor = (spec: Rig3DPairTestPreset['actorA'], id: 'A' | 'B') =>
+    const buildActor = (spec: Rig3DPairTestPreset['actorA'], id: string) =>
       rigPaletteFromVisualSpec(
         {
           ...$state.snapshot(visualSpec),
@@ -195,9 +203,41 @@
     try {
       const palA = buildActor(preset.actorA, 'A');
       const palB = buildActor(preset.actorB, 'B');
-      if (!canPairFigure(palA) || !canPairFigure(palB)) throw Error('Preset actors are not eligible for figure pair preview.');
+      const extraPals: ReturnType<typeof rigPaletteFromVisualSpec>[] = [];
+      if (preset.actorCount && preset.actorCount >= 3 && preset.extraActors?.C) {
+        const specC = preset.extraActors.C;
+        extraPals.push(buildActor(specC, 'C'));
+        session.setExtraActor('C', {
+          x: specC.x ?? -420,
+          y: specC.y ?? 0,
+          z: specC.z ?? 520,
+          turn: specC.turn ?? 0,
+          scale: specC.scale ?? 1,
+          motion: specC.motion ?? 'squat-stand',
+          allow: true,
+        });
+      }
+      if (preset.actorCount && preset.actorCount >= 4 && preset.extraActors?.D) {
+        const specD = preset.extraActors.D;
+        extraPals.push(buildActor(specD, 'D'));
+        session.setExtraActor('D', {
+          x: specD.x ?? 420,
+          y: specD.y ?? 0,
+          z: specD.z ?? 520,
+          turn: specD.turn ?? 0,
+          scale: specD.scale ?? 1,
+          motion: specD.motion ?? 'squat-stand',
+          allow: true,
+        });
+      }
+      const allPals: [typeof palA, typeof palB, ...(typeof palA)[]] = [palA, palB, ...extraPals];
+      if (!allPals.every((p) => canPairFigure(p))) throw Error('Preset actors are not eligible for figure pair preview.');
+      if (preset.actorCount && preset.actorCount >= 3) session.setActorCount(preset.actorCount);
       pairPreferredActionId = preset.actionId ?? '';
-      stage.startPair(session, [palA, palB]);
+      stage.startPair(session, allPals);
+      if (preset.targetLinks?.length) {
+        for (const tl of preset.targetLinks) session.addTargetLink(tl.from, tl.to, tl.actionId);
+      }
       colliderPreview.update(null, []);
       pair = session;
     } catch (e) {
@@ -237,11 +277,12 @@
   let initialYawDeg = $state(-22);
   let inspectionSettings = $state<Rig3DInspectionSettings>({
     cutaway: false,
-    cutawayAngleDeg: 0,
+    cutawayAngleDeg: 180,
     cutawayConstant: 0,
     xray: false,
     xrayOpacity: 0.25,
     measurementOverlay: false,
+    probeLight: false,
   });
   let interiorScopeActive = $state(false);
   let interiorDepthMm = $state(24);
@@ -312,7 +353,28 @@
     eyes: { gazeMode: 'auto', gazeYaw: 0, gazePitch: 0, convergence: 0, blinkL: -1, blinkR: -1, wideEyes: 0, eyeSquint: 0, pupilDilation: -1 },
     face: { smile: 0, frown: 0, pout: 0, browsUp: 0, browsFurrow: 0, nostrilFlare: 0, cheekPuff: 0, neckStrain: 0 },
     physiology: { heartRateBpm: -1, flushOverride: -1 },
+    motionRhythm: 1,
+    motionIntensity: 1,
+    motionPhaseOffsetRad: 0,
     activeModAnimationId: null,
+  });
+  let motionRhythmUi = $state(1);
+  let motionIntensityUi = $state(1);
+  let motionPhaseDegUi = $state(0);
+  $effect(() => {
+    const phaseRad = (motionPhaseDegUi * Math.PI) / 180;
+    if (
+      animState.motionRhythm !== motionRhythmUi ||
+      animState.motionIntensity !== motionIntensityUi ||
+      Math.abs((animState.motionPhaseOffsetRad ?? 0) - phaseRad) > 1e-4
+    ) {
+      animState = {
+        ...animState,
+        motionRhythm: motionRhythmUi,
+        motionIntensity: motionIntensityUi,
+        motionPhaseOffsetRad: phaseRad,
+      };
+    }
   });
 
   let playback = $state<RigPlaybackOptions>({ paused: false, speed: 1 });
@@ -350,6 +412,185 @@
   let orificeDefinitions = $state<Rig3DOrificeDefinition[]>([]);
   let orificeInputs = $state<Record<string, Rig3DOrificeInput>>({});
   let orificeMetrics = $state<Record<string, Rig3DOrificeMetrics>>({});
+  const portLabels = $derived(Object.fromEntries(orificeDefinitions.map((d) => [d.id, d.label])));
+  let fluidMode = $state<FluidQualityMode>('dynamic');
+  let touchToolMode = $state(false);
+  let fluidTool = $state<FluidTouchToolId>('emit');
+  let fluidTypeId = $state('clear');
+  let fluidBrushRadiusMm = $state(14);
+  let fluidEmissionIntensity = $state(75);
+  let fluidViscosityOverride = $state('auto');
+  let fluidReservoirs = $state<PortFluidReservoirState[]>([]);
+  let fluidActiveTexels = $state(0);
+  const baseFluidProfiles: FluidProfileOption[] = [
+    { id: 'clear', label: 'Clear Moisture / Saliva', colorHex: '#edf6fb', opacity: 0.16, viscosity: 0.3 },
+    { id: 'gloss-gel', label: 'Gloss Gel / Lubricant', colorHex: '#e6f3fa', opacity: 0.24, viscosity: 0.56 },
+    { id: 'creamy', label: 'Opaque Emulsion', colorHex: '#f5f2e8', opacity: 0.78, viscosity: 0.62 },
+    { id: 'synth-glow', label: 'Bioluminescent Synth', colorHex: '#38e8ff', opacity: 0.68, viscosity: 0.45 },
+  ];
+  const viscosityPresetMap: Record<string, number> = { watery: 0.22, lubricant: 0.52, thick: 0.78, viscous: 0.92 };
+  function resolveFluidSpec(id: string): FluidProfileSpec {
+    const opt = baseFluidProfiles.find((o) => o.id === id) ?? baseFluidProfiles[0]!;
+    const viscosity = fluidViscosityOverride !== 'auto' ? (viscosityPresetMap[fluidViscosityOverride] ?? opt.viscosity) : opt.viscosity;
+    return {
+      id: opt.id,
+      colorHex: opt.colorHex,
+      opacity: opt.opacity,
+      viscosity,
+      ...(opt.id === 'synth-glow' ? { emissiveHex: opt.colorHex, emissiveStrength: 0.85, paletteSlot: 3 as const } : {}),
+    };
+  }
+  function refreshFluidTelemetry(rig: Rig3DInstance) {
+    if (!rig.fluidSystem) {
+      fluidReservoirs = [];
+      fluidActiveTexels = 0;
+      return;
+    }
+    fluidReservoirs = rig.fluidSystem.listPortReservoirs();
+    fluidActiveTexels = rig.fluidSystem.activeTexelCount();
+  }
+  function setFluidMode(next: FluidQualityMode) {
+    fluidMode = next;
+    labRig?.fluidSystem?.setQualityMode(next);
+  }
+  function cleanAllFluids() {
+    labRig?.fluidSystem?.cleanAll();
+    if (labRig) refreshFluidTelemetry(labRig);
+  }
+  function handleFluidSurfaceInteract(ev: {
+    point: THREE.Vector3;
+    normal?: THREE.Vector3;
+    tool: FluidTouchToolId;
+    brushRadiusMm: number;
+    fluidTypeId: string;
+  }) {
+    const fs = labRig?.fluidSystem;
+    if (!labRig || !fs) return;
+    if (fluidMode === 'off') setFluidMode('dynamic');
+    const strength = Math.max(0.15, Math.min(1, fluidEmissionIntensity / 100));
+    const prof = resolveFluidSpec(ev.fluidTypeId);
+    if (ev.tool === 'emit') {
+      fs.depositSurfaceFluid({
+        point: ev.point,
+        space: 'world',
+        radiusMm: ev.brushRadiusMm,
+        wetness: Math.min(1, 0.48 + strength * 0.48),
+        thickness: Math.min(1, strength * 0.78),
+        profile: prof,
+      });
+    } else if (ev.tool === 'lick') {
+      fs.lickSurface({ point: ev.point, space: 'world', radiusMm: ev.brushRadiusMm, strength });
+    } else if (ev.tool === 'wipe') {
+      fs.wipeSurface({ point: ev.point, space: 'world', radiusMm: ev.brushRadiusMm * 1.35, strength });
+    } else if (ev.tool === 'insert') {
+      const pid = selectedOrificeId || orificeDefinitions[0]?.id || 'mouth';
+      fs.depositPortFluid(pid, Math.max(0.8, strength * 3.8), prof);
+      fs.setPortLeakEnabled(pid, true);
+    }
+    refreshFluidTelemetry(labRig);
+  }
+  function fillFluidPort(portId: string) {
+    const fs = labRig?.fluidSystem;
+    if (!labRig || !fs) return;
+    if (fluidMode === 'off') setFluidMode('dynamic');
+    fs.depositPortFluid(portId, Math.max(1.2, (fluidEmissionIntensity / 100) * 5.0), resolveFluidSpec(fluidTypeId));
+    fs.setPortLeakEnabled(portId, true);
+    refreshFluidTelemetry(labRig);
+  }
+  function drainFluidPort(portId: string) {
+    labRig?.fluidSystem?.drainPort(portId);
+    if (labRig) refreshFluidTelemetry(labRig);
+  }
+  function toggleFluidPortLeak(portId: string, enabled: boolean) {
+    labRig?.fluidSystem?.setPortLeakEnabled(portId, enabled);
+    if (labRig) refreshFluidTelemetry(labRig);
+  }
+  function pulseFluidRelease() {
+    const fs = labRig?.fluidSystem;
+    if (!labRig || !fs) return;
+    if (fluidMode === 'off') setFluidMode('dynamic');
+    const pid = selectedOrificeId || orificeDefinitions[0]?.id || 'mouth';
+    const port = labRig.getInspectionPort?.(pid);
+    const frame = port?.frameAt(0);
+    const prof = resolveFluidSpec(fluidTypeId);
+    const strength = Math.max(0.25, Math.min(2, fluidEmissionIntensity / 100));
+    fs.depositPortFluid(pid, 4.5 * strength, prof);
+    fs.setPortLeakEnabled(pid, true);
+    if (frame) {
+      fs.emitBallisticStream({
+        originWorld: frame.position,
+        velocityWorld: frame.axis
+          .clone()
+          .multiplyScalar(0.32 * strength)
+          .add(new THREE.Vector3(0, 0.05, 0)),
+        count: 6,
+        radiusMm: Math.max(3, fluidBrushRadiusMm * 0.32),
+        profile: prof,
+      });
+    } else {
+      applyDefaultFluidRegion('lower');
+    }
+    refreshFluidTelemetry(labRig);
+  }
+  function applyDefaultFluidRegion(site: 'mouth' | 'upper' | 'lower') {
+    const fs = labRig?.fluidSystem;
+    if (!labRig || !fs) return;
+    if (fluidMode === 'off') setFluidMode('dynamic');
+    const prof = resolveFluidSpec(fluidTypeId);
+    const strength = Math.max(0.2, Math.min(1, fluidEmissionIntensity / 100));
+    if (site === 'mouth' || site === 'lower') {
+      const targetPortId =
+        site === 'mouth'
+          ? 'mouth'
+          : selectedOrificeId && selectedOrificeId !== 'mouth'
+            ? selectedOrificeId
+            : (orificeDefinitions.find((d) => d.id !== 'mouth')?.id ?? 'pelvis');
+      const port = labRig.getInspectionPort?.(targetPortId);
+      if (port) {
+        const worldPt = port.centerAt(0);
+        fs.depositSurfaceFluid({
+          point: worldPt,
+          space: 'world',
+          radiusMm: fluidBrushRadiusMm * 1.4,
+          wetness: 0.85 * strength,
+          thickness: 0.72 * strength,
+          profile: prof,
+        });
+      }
+      if (site === 'lower') {
+        const frontPelvis = labRig.resolveSkinSite?.('belly', { v: -55 }) ?? labRig.resolveSkinSite?.('belly');
+        if (frontPelvis) {
+          fs.depositSurfaceFluid({
+            point: frontPelvis.worldPoint,
+            space: 'world',
+            radiusMm: Math.max(24, fluidBrushRadiusMm * 1.7),
+            wetness: 0.9 * strength,
+            thickness: 0.82 * strength,
+            profile: prof,
+          });
+        }
+        refreshFluidTelemetry(labRig);
+        return;
+      }
+      if (port) {
+        refreshFluidTelemetry(labRig);
+        return;
+      }
+    }
+    const anchorName = site === 'upper' ? 'chestL' : 'belly';
+    const resolved = labRig.resolveSkinSite?.(anchorName);
+    if (resolved) {
+      fs.depositSurfaceFluid({
+        point: resolved.modelPoint,
+        space: 'model',
+        radiusMm: fluidBrushRadiusMm * 1.5,
+        wetness: 0.75 * strength,
+        thickness: 0.62 * strength,
+        profile: prof,
+      });
+    }
+    refreshFluidTelemetry(labRig);
+  }
   let inspectionIds = $state<string[]>([]);
   let selectedOrificeId = $state('mouth');
   const interiorCameraState = $derived<InteriorCameraState | undefined>(
@@ -502,29 +743,44 @@
   // The arms hang against the side of the chest: while the side squeeze is on, the Lab lifts them out a little so the
   // capsules sit between arm and chest, and puts back what they were when it ends (T-2549).
   const SQUEEZE_ARM_SPREAD_DEG = 35;
-  let armsBeforeSqueeze: { l: number | undefined; r: number | undefined } | null = null;
+  let squeezeActive = false;
+  let appliedSpreadDeltaL = 0;
+  let appliedSpreadDeltaR = 0;
   function setSidePress(mm: number) {
     const on = mm > 0;
-    if (on && !armsBeforeSqueeze) {
-      const bp = animState.bodyParts ?? {};
-      armsBeforeSqueeze = { l: bp.lArmSpread, r: bp.rArmSpread };
-      animState = {
-        ...animState,
-        bodyParts: {
-          ...bp,
-          lArmSpread: Math.max(bp.lArmSpread ?? 0, SQUEEZE_ARM_SPREAD_DEG),
-          rArmSpread: Math.max(bp.rArmSpread ?? 0, SQUEEZE_ARM_SPREAD_DEG),
-        },
-      };
-    } else if (!on && armsBeforeSqueeze) {
-      const { l, r } = armsBeforeSqueeze;
-      armsBeforeSqueeze = null;
-      const bp = { ...(animState.bodyParts ?? {}) };
-      if (l === undefined) delete bp.lArmSpread;
-      else bp.lArmSpread = l;
-      if (r === undefined) delete bp.rArmSpread;
-      else bp.rArmSpread = r;
-      animState = { ...animState, bodyParts: bp };
+    const bp = animState.bodyParts ?? {};
+    if (on && !squeezeActive) {
+      squeezeActive = true;
+      const curL = bp.lArmSpread ?? 0;
+      const curR = bp.rArmSpread ?? 0;
+      appliedSpreadDeltaL = Math.max(0, SQUEEZE_ARM_SPREAD_DEG - curL);
+      appliedSpreadDeltaR = Math.max(0, SQUEEZE_ARM_SPREAD_DEG - curR);
+      if (appliedSpreadDeltaL > 0 || appliedSpreadDeltaR > 0) {
+        animState = {
+          ...animState,
+          bodyParts: {
+            ...bp,
+            ...(appliedSpreadDeltaL > 0 ? { lArmSpread: curL + appliedSpreadDeltaL } : {}),
+            ...(appliedSpreadDeltaR > 0 ? { rArmSpread: curR + appliedSpreadDeltaR } : {}),
+          },
+        };
+      }
+    } else if (!on && squeezeActive) {
+      squeezeActive = false;
+      const nextBp = { ...bp };
+      if (appliedSpreadDeltaL > 0 && nextBp.lArmSpread !== undefined) {
+        const restored = nextBp.lArmSpread - appliedSpreadDeltaL;
+        if (Math.abs(restored) < 0.05) delete nextBp.lArmSpread;
+        else nextBp.lArmSpread = restored;
+      }
+      if (appliedSpreadDeltaR > 0 && nextBp.rArmSpread !== undefined) {
+        const restored = nextBp.rArmSpread - appliedSpreadDeltaR;
+        if (Math.abs(restored) < 0.05) delete nextBp.rArmSpread;
+        else nextBp.rArmSpread = restored;
+      }
+      appliedSpreadDeltaL = 0;
+      appliedSpreadDeltaR = 0;
+      animState = { ...animState, bodyParts: nextBp };
     }
     sidePressMm = mm;
   }
@@ -698,10 +954,18 @@
   const timelinePlayer = createSceneTimelinePlayer({ id: 'lab-sequence', title: 'Animation Sequence', loop: true, keyframes: [] });
 
   const animationCatalog = $derived(animationCatalogOf(modAnimations));
-  const addonBodyEntries = $derived(animationCatalog.filter((entry) => entry.sourceKind === 'addon' && entry.category === 'body'));
-  const addonOralEntries = $derived(
-    animationCatalog.filter((entry) => entry.sourceKind === 'addon' && (entry.category === 'oral' || entry.category === 'contact')),
+  const addonBodyEntries = $derived(
+    animationCatalog.filter(
+      (entry) =>
+        entry.sourceKind === 'addon' &&
+        (entry.category === 'body' ||
+          entry.category === 'foreplay' ||
+          entry.category === 'activity' ||
+          entry.category === 'aftercare' ||
+          entry.category === 'contact'),
+    ),
   );
+  const addonOralEntries = $derived(animationCatalog.filter((entry) => entry.sourceKind === 'addon' && entry.category === 'oral'));
   const activeAnimationIds = $derived.by(() => {
     const ids = [`body:${animState.bodyLoop ?? 'idle'}`, `oral:${oralState.action ?? oralState.mode ?? 'auto'}`];
     if (animState.activeModAnimationId) ids.push(`mod:${animState.activeModAnimationId}`);
@@ -750,8 +1014,45 @@
     });
   }
 
+  let autoFrameOnPoseSelect = $state(false);
+  const specializedOralActions = new Set(['lick', 'speaking', 'chew', 'swallow', 'yawn', 'kiss', 'sip', 'blow']);
+  const mouthOwnerNotice = $derived.by(() => {
+    const isSpecOral =
+      specializedOralActions.has(oralState.action ?? '') ||
+      oralState.mode === 'speaking' ||
+      oralState.mode === 'yawn' ||
+      oralState.mode === 'swallow';
+    const hasPortProp = !!orificeInputs.mouth?.prop?.kind && orificeInputs.mouth.prop.kind !== 'none';
+    if (isSpecOral && orificeInputs.mouth?.enabled === false) {
+      return 'Oral controls own the mouth while a specialized oral action is active; Mouth port controller is paused.';
+    }
+    if (hasPortProp) {
+      return 'Mouth port object insertion is active in Orifices & Insertion and overrides standard oral prop animation.';
+    }
+    return '';
+  });
+
+  let savedBeforeHover = $state<FullAnimationInput | null>(null);
+  function handleAnimHover(entry: AnimationCatalogEntry | null) {
+    if (pair) return;
+    if (!entry) {
+      if (savedBeforeHover) {
+        animState = savedBeforeHover;
+        savedBeforeHover = null;
+      }
+      return;
+    }
+    if (!savedBeforeHover) savedBeforeHover = $state.snapshot(animState);
+    if (entry.modAnimationId) {
+      animState = { ...savedBeforeHover, activeModAnimationId: entry.modAnimationId, ...(entry.bodyLoop ? { bodyLoop: entry.bodyLoop } : {}) };
+    } else if (entry.bodyLoop) {
+      animState = { ...savedBeforeHover, activeModAnimationId: null, bodyLoop: entry.bodyLoop };
+    }
+  }
+
   function selectAnimation(entry: AnimationCatalogEntry) {
-    focusCamera(entry.cameraPreset);
+    savedBeforeHover = null;
+    if (autoFrameOnPoseSelect) focusCamera(entry.cameraPreset);
     if (entry.modAnimationId) {
       const turningOff = animState.activeModAnimationId === entry.modAnimationId;
       if (turningOff) {
@@ -982,7 +1283,7 @@
     interiorScopeActive = false;
     inspectionSettings = {
       cutaway: false,
-      cutawayAngleDeg: 0,
+      cutawayAngleDeg: 180,
       cutawayConstant: 0,
       xray: false,
       xrayOpacity: 0.25,
@@ -1308,6 +1609,7 @@
       }
       if (!objectProfiles.some((p) => p.id === objectKind)) objectKind = 'cylinder';
       rig.setSoftTissueSettings?.(softTissue);
+      rig.fluidSystem?.setQualityMode(fluidMode);
       for (const id of touchedOrificeIds) {
         const input = orificeInputs[id];
         if (input) rig.setOrificeState?.(id, input);
@@ -1319,6 +1621,7 @@
     if (now - lastOrificeRefreshMs > 150) {
       lastOrificeRefreshMs = now;
       refreshOrificeTelemetry(rig);
+      refreshFluidTelemetry(rig);
     }
     if (seqPlaying) {
       // The physics tick is capped to keep the solver stable. Pose and look
@@ -1370,6 +1673,71 @@
     { id: 'lollipop', label: 'Lollipop' },
     { id: 'spoon', label: 'Spoon' },
     { id: 'cup', label: 'Cup' },
+  ];
+
+  const speciesPresets = [
+    {
+      label: 'Human',
+      spec: { speciesModel: 'human' as const, coatColor: 'match-skin' as const, tailStyle: 'auto' as const, legStance: 'plantigrade' as const },
+    },
+    {
+      label: 'Kemonomimi',
+      spec: { speciesModel: 'kemonomimi' as const, coatColor: 'match-skin' as const, tailStyle: 'auto' as const, legStance: 'plantigrade' as const },
+    },
+    {
+      label: 'Anthro Wolf',
+      spec: {
+        speciesModel: 'anthro-canine' as const,
+        coatColor: 'silver-wolf' as const,
+        tailStyle: 'canine-bushy' as const,
+        legStance: 'digitigrade' as const,
+      },
+    },
+    {
+      label: 'Anthro Cat',
+      spec: {
+        speciesModel: 'anthro-feline' as const,
+        coatColor: 'golden-tabby' as const,
+        tailStyle: 'feline-slender' as const,
+        legStance: 'digitigrade' as const,
+      },
+    },
+    {
+      label: 'Anthro Horse',
+      spec: {
+        speciesModel: 'anthro-equine' as const,
+        coatColor: 'chestnut-bay' as const,
+        tailStyle: 'equine-flowing' as const,
+        legStance: 'digitigrade' as const,
+      },
+    },
+    {
+      label: 'Anthro Dragon',
+      spec: {
+        speciesModel: 'anthro-draconic' as const,
+        coatColor: 'emerald-scale' as const,
+        tailStyle: 'draconic-ridged' as const,
+        legStance: 'digitigrade' as const,
+      },
+    },
+    {
+      label: 'Anthro Bunny',
+      spec: {
+        speciesModel: 'anthro-lagomorph' as const,
+        coatColor: 'snow-white' as const,
+        tailStyle: 'lagomorph-fluffy' as const,
+        legStance: 'digitigrade' as const,
+      },
+    },
+    {
+      label: 'Synthetic Android',
+      spec: {
+        speciesModel: 'synthetic-android' as const,
+        coatColor: 'match-skin' as const,
+        tailStyle: 'none' as const,
+        legStance: 'plantigrade' as const,
+      },
+    },
   ];
 
   const charPresets = [
@@ -1693,7 +2061,18 @@
           Release
         </button>
       {:else}
-        <button type="button" class="pill-btn" onclick={resetAll}>Reset all</button>
+        <button type="button" class="pill-btn" onclick={resetAll}>Reset pose</button>
+        <button type="button" class="pill-btn" onclick={cleanAllFluids}>Clean fluids</button>
+        <button
+          type="button"
+          class="pill-btn"
+          onclick={() => {
+            resetAll();
+            cleanAllFluids();
+          }}
+        >
+          Reset all
+        </button>
       {/if}
       <button
         type="button"
@@ -1744,40 +2123,53 @@
             <span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
           </div>
         </div>
-        {#if !pair}<div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
+        {#if !pair}
+          <div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
             {#each cameraButtons as cam (cam.id)}
               <button type="button" class="pill-btn" aria-pressed={cameraMode === cam.id} onclick={() => focusCamera(cam.id)}>
                 {cam.label}
               </button>
             {/each}
           </div>
-        {/if}<StudioStage3D
-          bind:this={stage}
-          reviewMode="lab"
-          onMatchCamera={focusCamera}
-          {palette}
-          {pose}
-          {cameraMode}
-          inspectionPortId={selectedOrificeId}
-          inspection={inspectionSettings}
-          interiorCamera={interiorCameraState}
-          {oralState}
-          animationState={animState}
-          {makeupConfig}
-          {playback}
-          {debugOverlay}
-          {furnitureId}
-          {expressionOverride}
-          onTelemetry={(t) => (telemetry = t)}
-          onAnatomyStats={(stats, detail, quality) => {
-            anatomyStats = stats;
-            detailState = detail;
-            meshQuality = quality;
-          }}
-          onFrameStep={handleFrameStep}
-          {initialYawDeg}
-          initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
-        />
+        {/if}
+        <div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column;">
+          <StudioStage3D
+            bind:this={stage}
+            reviewMode="lab"
+            onMatchCamera={focusCamera}
+            {palette}
+            {pose}
+            {cameraMode}
+            inspectionPortId={selectedOrificeId}
+            inspection={inspectionSettings}
+            interiorCamera={interiorCameraState}
+            {oralState}
+            animationState={animState}
+            {makeupConfig}
+            {playback}
+            {debugOverlay}
+            {furnitureId}
+            {expressionOverride}
+            {touchToolMode}
+            {fluidTool}
+            {fluidBrushRadiusMm}
+            {fluidTypeId}
+            onToggleTouchMode={(active) => (touchToolMode = active)}
+            onFluidToolChange={(tool) => (fluidTool = tool)}
+            onFluidSurfaceInteract={handleFluidSurfaceInteract}
+            onToggleInspection={(key) => (inspectionSettings = { ...inspectionSettings, [key]: !inspectionSettings[key] })}
+            onTelemetry={(t) => (telemetry = t)}
+            onAnatomyStats={(stats, detail, quality) => {
+              anatomyStats = stats;
+              detailState = detail;
+              meshQuality = quality;
+            }}
+            onFrameStep={handleFrameStep}
+            {initialYawDeg}
+            initialZoom={cameraMode === 'mouth' ? 1.05 : 1}
+          />
+          <ModHudOverlay surface="studio" actorId={palette.actorId} {age} />
+        </div>
         {#if !pair && showDevTools}<details class="inspection-tools">
             <summary>Overlays &amp; inspection</summary>
             <div class="btn-strip" role="group" aria-label="Anatomy debug overlays">
@@ -1930,7 +2322,14 @@
                 </label>
               {/if}
             </div>
-            <PairPanel session={pair} stop={stopPair} preferredActionId={pairPreferredActionId} />
+            <PairPanel
+              session={pair}
+              stop={stopPair}
+              preferredActionId={pairPreferredActionId}
+              modClips={[...addonBodyEntries, ...addonOralEntries]
+                .filter((e) => e.modAnimationId)
+                .map((e) => ({ id: e.modAnimationId!, label: e.label }))}
+            />
           {:else}
             <div class="panel-stack">
               {#if pairTestPresets.length > 0}
@@ -1988,7 +2387,19 @@
             </div>
           {/if}
         {:else if activeTab === 'library'}
-          <AnimationLibrary entries={animationCatalog} activeIds={activeAnimationIds} onSelect={selectAnimation} />
+          <label class="inline-check">
+            <input type="checkbox" bind:checked={autoFrameOnPoseSelect} />
+            <span>Frame camera on pose select</span>
+          </label>
+          <AnimationLibrary
+            entries={animationCatalog}
+            activeIds={activeAnimationIds}
+            onSelect={selectAnimation}
+            onHover={handleAnimHover}
+            bind:motionRhythm={motionRhythmUi}
+            bind:motionIntensity={motionIntensityUi}
+            bind:motionPhaseDeg={motionPhaseDegUi}
+          />
         {:else if activeTab === 'body'}
           <div class="panel-stack">
             {@render poseStrip()}
@@ -2023,7 +2434,12 @@
                   }}
                 >
                   {#each poseEntries as [id] (id)}
-                    <option value={id}>{id}</option>
+                    <option value={id}>
+                      {id
+                        .split('-')
+                        .map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : w))
+                        .join(' ')}
+                    </option>
                   {/each}
                 </select>
               </label>
@@ -2661,6 +3077,7 @@
             {addonOralEntries}
             activeIds={activeAnimationIds}
             onSelectAddon={selectAnimation}
+            {mouthOwnerNotice}
             showExtendedOral={!!adultAddon}
           />
         {:else if activeTab === 'orifices'}
@@ -2736,6 +3153,18 @@
                 }}
               >
                 Interior scope
+              </button>
+              <button
+                type="button"
+                class="pill-btn"
+                aria-pressed={!!inspectionSettings.probeLight}
+                onclick={() =>
+                  (inspectionSettings = {
+                    ...inspectionSettings,
+                    probeLight: !inspectionSettings.probeLight,
+                  })}
+              >
+                Probe light
               </button>
               <button
                 type="button"
@@ -2960,6 +3389,12 @@
             <button class="pill-btn" type="button" onclick={loadScene}>Apply scene JSON</button>
             <p aria-live="polite">{sceneMessage}</p>
           </details>
+          {#if adultExtensions.length > 0}
+            <details class="panel-box" open>
+              <summary>Quick Modular Port Setup</summary>
+              <AnatomyExtensionsPanel extensions={adultExtensions} values={customAnatomy} quickPortOnly={true} />
+            </details>
+          {/if}
           <MultiOrificeControls
             definitions={orificeDefinitions}
             inputs={orificeInputs}
@@ -2968,6 +3403,7 @@
             simultaneous={simultaneousOrifices}
             phaseOffsets={phaseOffsetChoreography}
             extendedControls={!!adultAddon}
+            {mouthOwnerNotice}
             onSelect={(id) => (selectedOrificeId = id)}
             onChange={updateOrifice}
             onSyncAll={syncAllOrifices}
@@ -2977,11 +3413,96 @@
             onPhaseOffsetsChange={(enabled) => (phaseOffsetChoreography = enabled)}
             onFocus={focusOrifice}
           />
+        {:else if activeTab === 'fluids'}
+          <FluidTouchControls
+            mode={fluidMode}
+            activeTool={fluidTool}
+            touchToolActive={touchToolMode}
+            fluidType={fluidTypeId}
+            brushRadiusMm={fluidBrushRadiusMm}
+            emissionIntensity={fluidEmissionIntensity}
+            viscosityOverride={fluidViscosityOverride}
+            fluidOptions={baseFluidProfiles}
+            reservoirs={fluidReservoirs}
+            {portLabels}
+            activeTexels={fluidActiveTexels}
+            onModeChange={setFluidMode}
+            onToolChange={(tool) => (fluidTool = tool)}
+            onToggleViewportTool={(active) => (touchToolMode = active)}
+            onFluidTypeChange={(id) => (fluidTypeId = id)}
+            onBrushRadiusChange={(mm) => (fluidBrushRadiusMm = mm)}
+            onEmissionIntensityChange={(pct) => (fluidEmissionIntensity = pct)}
+            onViscosityOverrideChange={(val) => (fluidViscosityOverride = val)}
+            onFillPort={fillFluidPort}
+            onDrainPort={drainFluidPort}
+            onToggleLeak={toggleFluidPortLeak}
+            onPulseRelease={pulseFluidRelease}
+            onCleanAll={cleanAllFluids}
+            onApplyDefaultRegion={applyDefaultFluidRegion}
+          />
         {:else if activeTab === 'makeup'}
           <MakeupControls makeup={makeupConfig} onChange={(next) => (makeupConfig = next)} />
         {:else if activeTab === 'character'}
           <div class="panel-stack">
             <BodyShapeControls look={visualSpec} {palette} extensions={adultExtensions} values={customAnatomy} />
+            <h3 tabindex="-1" data-section="guided">Species &amp; Model Form</h3>
+            <div class="btn-strip" role="group" aria-label="Species model presets">
+              {#each speciesPresets as sp (sp.label)}
+                <button
+                  type="button"
+                  class="pill-btn"
+                  class:active={(visualSpec.speciesModel ?? 'human') === sp.spec.speciesModel}
+                  onclick={() => {
+                    studio.choose('Apply ' + sp.label, { ...sp.spec }, undefined, preserveDefaults(adultExtensions, customAnatomy, palette));
+                  }}
+                >
+                  {sp.label}
+                </button>
+              {/each}
+            </div>
+            <div class="two-col">
+              <label>
+                <span>Species / Model Type</span>
+                <select
+                  aria-label="Species / Model Type"
+                  value={visualSpec.speciesModel ?? 'human'}
+                  onchange={(e) =>
+                    studio.choose('Change species model', { speciesModel: e.currentTarget.value as CharacterVisualSpec['speciesModel'] })}
+                >
+                  {#each CHARACTER_SPECIES_OPTIONS.speciesModel as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                </select>
+              </label>
+              <label>
+                <span>Coat / Fur / Scale Color</span>
+                <select
+                  aria-label="Coat / Fur / Scale Color"
+                  value={visualSpec.coatColor ?? 'match-skin'}
+                  onchange={(e) => studio.choose('Change coat color', { coatColor: e.currentTarget.value as CharacterVisualSpec['coatColor'] })}
+                >
+                  {#each CHARACTER_SPECIES_OPTIONS.coatColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                </select>
+              </label>
+              <label>
+                <span>Tail Style</span>
+                <select
+                  aria-label="Tail Style"
+                  value={visualSpec.tailStyle ?? 'auto'}
+                  onchange={(e) => studio.choose('Change tail style', { tailStyle: e.currentTarget.value as CharacterVisualSpec['tailStyle'] })}
+                >
+                  {#each CHARACTER_SPECIES_OPTIONS.tailStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                </select>
+              </label>
+              <label>
+                <span>Leg Stance</span>
+                <select
+                  aria-label="Leg Stance"
+                  value={visualSpec.legStance ?? 'plantigrade'}
+                  onchange={(e) => studio.choose('Change leg stance', { legStance: e.currentTarget.value as CharacterVisualSpec['legStance'] })}
+                >
+                  {#each CHARACTER_SPECIES_OPTIONS.legStance as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                </select>
+              </label>
+            </div>
             <h3 tabindex="-1" data-section="guided">Character settings</h3>
             <div class="btn-strip" role="group" aria-label="Character body presets">
               {#each charPresets as cp (cp.label)}
@@ -3710,16 +4231,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .tabs-bar {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(5.1rem, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.3rem;
     border-bottom: 1px solid var(--line);
     padding-bottom: 0.55rem;
   }
   .tabs-bar button {
-    flex: none;
+    flex: 1 1 auto;
     min-height: 2.25rem;
-    padding: 0.34rem 0.35rem;
+    padding: 0.34rem 0.52rem;
     font-size: 0.76rem;
     white-space: nowrap;
     cursor: pointer;
@@ -3917,60 +4438,6 @@
       height: clamp(12rem, 29dvh, 15rem);
     }
   }
-  @media (max-width: 600px) {
-    .animation-lab {
-      padding: 0.65rem;
-      gap: 0.65rem;
-    }
-    .lab-header {
-      grid-template-columns: 1fr;
-      gap: 0.55rem;
-    }
-    .transport {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
-      justify-content: stretch;
-    }
-    .speed-control {
-      justify-content: center;
-    }
-    .speed-control select {
-      width: 4.6rem;
-    }
-    .preview,
-    .controls {
-      padding: 0.55rem;
-      gap: 0.55rem;
-    }
-    .tabs-bar button {
-      font-size: clamp(0.62rem, 2.85vw, 0.76rem);
-      min-height: 2.35rem;
-    }
-    .preview-heading {
-      flex-wrap: wrap;
-    }
-    .preview-heading .live-state,
-    .eyebrow {
-      display: none;
-    }
-    .preview-heading .review-actions {
-      gap: 0.35rem;
-    }
-    .detail-summary {
-      font-size: 0.68rem;
-    }
-    .preview-heading strong {
-      font-size: 0.74rem;
-    }
-    .snapshot-heading {
-      display: grid;
-    }
-  }
-  @media (max-width: 390px) {
-    .speed-control > span {
-      display: none;
-    }
-  }
   .controls {
     min-height: 0;
     overflow: hidden;
@@ -4085,7 +4552,12 @@
       gap: 0.28rem;
     }
     .animation-lab :global(.live-panel) {
-      max-height: 50dvh;
+      max-height: 54dvh;
+      overflow-y: auto;
+      scrollbar-width: none;
+    }
+    .animation-lab :global(.live-panel)::-webkit-scrollbar {
+      display: none;
     }
     .animation-lab:has(.stage-tall) :global(.live-panel) {
       max-height: 68dvh;
@@ -4095,7 +4567,10 @@
     }
     .preview :global(.rig3d-viewport),
     .preview :global(.pr-puppet-wrap.studio) {
-      height: clamp(12rem, 33dvh, 20rem);
+      height: clamp(10.5rem, 27dvh, 17.5rem);
+    }
+    .preview :global(.rig3d-stage.flat2d .rig3d-viewport) {
+      height: clamp(9.8rem, 24dvh, 15.5rem);
     }
     .preview.stage-tall :global(.rig3d-viewport),
     .preview.stage-tall :global(.pr-puppet-wrap.studio) {
@@ -4166,15 +4641,74 @@
     .preview.pairing {
       grid-template-rows: auto minmax(0, 1fr);
     }
+    .preview.pairing :global(.rig3d-stage) {
+      flex: 1;
+      min-height: 0;
+      height: 100%;
+    }
     .preview.pairing :global(.rig3d-viewport) {
       height: auto;
       flex: 1;
-      min-height: 12rem;
+      min-height: 22rem;
     }
   }
   .soft-tissue-lab .hint {
     margin: 0.35rem 0 0;
     font-size: 0.85em;
     opacity: 0.85;
+  }
+  @media (max-width: 600px) {
+    .animation-lab {
+      padding: 0.65rem;
+      gap: 0.65rem;
+    }
+    .lab-header {
+      grid-template-columns: 1fr;
+      gap: 0.55rem;
+    }
+    .transport {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      justify-content: stretch;
+    }
+    .speed-control {
+      justify-content: center;
+    }
+    .speed-control select {
+      width: 4.6rem;
+    }
+    .preview,
+    .controls {
+      padding: 0.55rem;
+      gap: 0.55rem;
+    }
+    .tabs-bar button {
+      font-size: clamp(0.62rem, 2.85vw, 0.76rem);
+      min-height: 2.35rem;
+    }
+    .preview-heading {
+      flex-wrap: wrap;
+    }
+    .preview-heading .live-state,
+    .eyebrow {
+      display: none;
+    }
+    .preview-heading .review-actions {
+      gap: 0.35rem;
+    }
+    .detail-summary {
+      font-size: 0.68rem;
+    }
+    .preview-heading strong {
+      font-size: 0.74rem;
+    }
+    .snapshot-heading {
+      display: grid;
+    }
+  }
+  @media (max-width: 390px) {
+    .speed-control > span {
+      display: none;
+    }
   }
 </style>

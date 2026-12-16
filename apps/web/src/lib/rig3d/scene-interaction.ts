@@ -426,6 +426,22 @@ export function createBodyCollisionGroup(source = 'actors') {
           matrixWorld: new THREE.Matrix4().compose(center, rotation, new THREE.Vector3(1, 1, 1)),
         });
       }
+      // Include hand spheres, active soft-body spheres, and exported attachment/organ colliders for full inter-anatomy contact.
+      for (const [handKey, handPos] of [
+        ['lHand', joints.lWrist],
+        ['rHand', joints.rWrist],
+      ] as const) {
+        if (!handPos) continue;
+        shapes.push({
+          id: `${i}-${handKey}`,
+          shape: { kind: 'sphere', radiusMm: 36 },
+          matrixWorld: new THREE.Matrix4().makeTranslation(handPos.x, handPos.y, handPos.z),
+        });
+      }
+      const exported = actor.getExportedColliders?.() ?? [];
+      for (const c of exported) {
+        shapes.push({ ...c, id: `${i}-exp:${c.id}` });
+      }
       return { actor, joints, shapes };
     });
     for (const { actor, joints } of data) {
@@ -434,6 +450,7 @@ export function createBodyCollisionGroup(source = 'actors') {
         other.actor === actor
           ? []
           : other.shapes.filter((s) => {
+              if (!s?.matrixWorld) return false;
               const center = new THREE.Vector3().setFromMatrixPosition(s.matrixWorld);
               return probes.some((p) => p.distanceToSquared(center) < 0.55 * 0.55);
             }),
@@ -442,4 +459,26 @@ export function createBodyCollisionGroup(source = 'actors') {
     }
   }
   return { update, dispose: () => update([]) };
+}
+
+/** Position a scaled micro actor cleanly relative to a macro actor's anatomical socket or skin site. */
+export function alignMicroToMacroSite(
+  microRig: Rig3DInstance,
+  macroRig: Rig3DInstance,
+  siteName: InteractionSocketId | string = 'pelvisAnterior',
+  offset: { x?: number; y?: number; z?: number; yawRad?: number } = {},
+): THREE.Vector3 | null {
+  macroRig.root.updateMatrixWorld(true);
+  const sockets = macroRig.getInteractionSockets?.();
+  const sock = sockets && siteName in sockets ? sockets[siteName as InteractionSocketId] : undefined;
+  let anchorPos: THREE.Vector3 | null = sock ? sock.position.clone() : null;
+  if (!anchorPos) {
+    const resolved = macroRig.resolveSkinSite?.(siteName);
+    if (resolved) anchorPos = resolved.worldPoint.clone();
+  }
+  if (!anchorPos) return null;
+  microRig.root.position.set(anchorPos.x + (offset.x ?? 0), anchorPos.y + (offset.y ?? 0), anchorPos.z + (offset.z ?? 0));
+  if (offset.yawRad !== undefined) microRig.root.rotation.y = offset.yawRad;
+  microRig.root.updateMatrixWorld(true);
+  return microRig.root.position.clone();
 }

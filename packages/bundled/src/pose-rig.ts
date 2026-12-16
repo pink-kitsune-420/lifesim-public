@@ -17,6 +17,7 @@ import { isAdultHooksAllowed } from './edition';
 import {
   carriedBagsOf,
   bodyConditioningOf,
+  bodyHairOf,
   chronicHealthReport,
   identityAnatomyOf,
   medicalStateOf,
@@ -25,6 +26,7 @@ import {
   placeVenueKind,
   vitalsOf,
   type BodyConditioningMap,
+  type BodyHairProfile,
   type PhysiqueState,
 } from '@lifesim/mod-core-life';
 import {
@@ -208,6 +210,45 @@ export interface RigPalette extends Partial<Record<RigDimension, number>> {
   viewAngle?: RigViewAngle;
   physique?: ResolvedPhysique;
   faceArchetype?: FaceArchetypeId | string;
+  speciesModel?: string;
+  coatColor?: string;
+  tailStyle?: string;
+  legStance?: string;
+  // Adaptive BodyPlanDescriptor overrides
+  lowerBody?: string;
+  armPairs?: number | string;
+  wingPairs?: number | string;
+  wingMount?: string;
+  surfaceMedium?: string;
+  headMorph?: string;
+  genderPresentation?: string;
+  // Per-slot bionic & chassis overrides
+  leftArmSlot?: string;
+  rightArmSlot?: string;
+  leftLegSlot?: string;
+  rightLegSlot?: string;
+  handsSlot?: string;
+  feetSlot?: string;
+  torsoChassisSlot?: string;
+  spineExoskeletonSlot?: string;
+  bionicAccentColor?: string;
+  // Internal organ & circulatory fluid / thermoregulation overrides
+  internalOrganOverride?: string;
+  circulatoryFluidId?: string;
+  circulatoryFluidHex?: string;
+  thermoregulationMode?: string;
+  slimeOpacityPct?: number;
+  geneticMods?: {
+    biolumVeins?: boolean;
+    veinHex?: string;
+    scalePatch?: boolean;
+    chitinPatch?: boolean;
+    furPatch?: boolean;
+    hornsStyle?: string;
+    antennae?: boolean;
+    gillSlits?: boolean;
+    muscleHyperDef?: number;
+  };
   faceShape?: string;
   eyeShape?: string;
   eyeSizePct?: number;
@@ -229,6 +270,7 @@ export interface RigPalette extends Partial<Record<RigDimension, number>> {
   muscleTonePct?: number;
   /** v3 32-tooth dental tracking + live simulation facial/oral context */
   dental?: ResolvedDentalChart;
+  bodyHair?: BodyHairProfile;
   hydrationPct?: number;
   hygienePct?: number;
   energyPct?: number;
@@ -1148,6 +1190,7 @@ export function rigPaletteFromVisualSpec(
     flowAura?: boolean;
     game?: Game | null;
     conditioning?: BodyConditioningMap | null;
+    bodyHair?: BodyHairProfile | null;
     physiqueState?: Pick<PhysiqueState, 'bodyFatPct' | 'locked'> | null;
     viewAngle?: RigViewAngle;
     trainingPreviewLevel?: number;
@@ -1160,6 +1203,18 @@ export function rigPaletteFromVisualSpec(
     pronouns: opts.pronouns,
     flags: { visualLook: specInput },
   });
+  // Use validated Studio choices while preserving legacy mod fields on older looks.
+  const genetics: Record<string, string | number | boolean> = {};
+  if (base.horns) genetics.geneticHornStyle = base.horns;
+  if (base.eyePattern) genetics.geneticEyePattern = base.eyePattern;
+  if (base.gills) genetics.geneticGills = base.gills === 'neck';
+  if (base.dorsalNodes) genetics.geneticDorsalNodes = base.dorsalNodes === 'spine';
+  if (base.subdermalVeins) {
+    const colors = { 'cyan-bio': '#38e8ff', 'violet-bio': '#b882ff', 'gold-bio': '#ffcf55' };
+    genetics.bioluminescentVeinsPct = base.subdermalVeins === 'none' ? 0 : 80;
+    if (base.subdermalVeins !== 'none') genetics.geneticVeinColor = colors[base.subdermalVeins];
+  }
+  if (Object.keys(genetics).length) opts = { ...opts, customAnatomy: { ...opts.customAnatomy, ...genetics } };
   const spec: CharacterVisualSpec = { ...base, ...specInput };
   const pal = resolveVisualPalette(spec);
 
@@ -1269,6 +1324,28 @@ export function rigPaletteFromVisualSpec(
     viewAngle,
     physique,
     faceArchetype: spec.faceArchetype,
+    ...(spec.speciesModel ? { speciesModel: spec.speciesModel } : {}),
+    ...(spec.coatColor ? { coatColor: spec.coatColor } : {}),
+    ...(spec.tailStyle ? { tailStyle: spec.tailStyle } : {}),
+    ...(spec.legStance ? { legStance: spec.legStance } : {}),
+    ...(spec.lowerBody ? { lowerBody: spec.lowerBody } : {}),
+    ...(spec.armPairs ? { armPairs: spec.armPairs } : {}),
+    ...(spec.wingPairs ? { wingPairs: spec.wingPairs } : {}),
+    ...(spec.wingMount ? { wingMount: spec.wingMount } : {}),
+    ...(spec.surfaceMedium ? { surfaceMedium: spec.surfaceMedium } : {}),
+    ...(spec.headMorph ? { headMorph: spec.headMorph } : {}),
+    ...(spec.genderPresentation ? { genderPresentation: spec.genderPresentation } : {}),
+    ...(spec.leftArmSlot ? { leftArmSlot: spec.leftArmSlot } : {}),
+    ...(spec.rightArmSlot ? { rightArmSlot: spec.rightArmSlot } : {}),
+    ...(spec.leftLegSlot ? { leftLegSlot: spec.leftLegSlot } : {}),
+    ...(spec.rightLegSlot ? { rightLegSlot: spec.rightLegSlot } : {}),
+    ...(spec.handsSlot ? { handsSlot: spec.handsSlot } : {}),
+    ...(spec.feetSlot ? { feetSlot: spec.feetSlot } : {}),
+    ...(spec.torsoChassisSlot ? { torsoChassisSlot: spec.torsoChassisSlot } : {}),
+    ...(spec.spineExoskeletonSlot ? { spineExoskeletonSlot: spec.spineExoskeletonSlot } : {}),
+    ...(spec.circulatoryFluidId ? { circulatoryFluidId: spec.circulatoryFluidId } : {}),
+    ...(spec.thermoregulationMode ? { thermoregulationMode: spec.thermoregulationMode } : {}),
+    ...(spec.internalOrganOverride ? { internalOrganOverride: spec.internalOrganOverride } : {}),
     faceShape: spec.faceShape,
     eyeShape: spec.eyeShape,
     eyeSizePct: Number(clampPct(spec.eyeSizePct, 85, 118)),
@@ -1308,6 +1385,7 @@ export function rigPaletteFromVisualSpec(
     oralState: opts.oralState,
     ...(opts.makeupConfig ? { makeupConfig: opts.makeupConfig } : {}),
     ...(opts.customAnatomy ? { customAnatomy: opts.customAnatomy } : {}),
+    ...(opts.bodyHair ? { bodyHair: opts.bodyHair } : {}),
   };
 
   const activeHooks = rigBodyLayerHooksOf({ includeAdult: allowAdult });
@@ -1552,6 +1630,7 @@ export function characterRigPaletteOf(
     hasToothache,
     game,
     conditioning: game && c ? bodyConditioningOf(game, c.id) : null,
+    bodyHair: game && c ? bodyHairOf(game, c.id) : null,
     physiqueState: game && c ? physiqueStateOf(game, c.id, Number(spec.bodyFatPct ?? 22)) : null,
   });
   const accessory = (c?.flags.worn as Record<string, string> | undefined)?.accessory;

@@ -15,11 +15,40 @@
   let selected = $state<string[]>([]);
   let stats = $state('');
   const categories = $derived(studio.groups.map((g) => g.name));
+  const fieldVisibleMap = $derived.by(() => {
+    const map = new Map<string, (values: Record<string, string | number | boolean>) => boolean>();
+    for (const ext of studio.extensions ?? []) {
+      for (const f of ext.fields) {
+        if (typeof f.visibleWhen === 'function') map.set(`${ext.id}:${f.key}`, f.visibleWhen);
+      }
+    }
+    return map;
+  });
+  const extNormalizedValues = $derived.by(() => {
+    const byOwner = new Map<string, Record<string, string | number | boolean>>();
+    for (const ext of studio.extensions ?? []) {
+      const out: Record<string, string | number | boolean> = {};
+      const prefix = `${ext.id}:`;
+      for (const [k, v] of Object.entries(studio.doc.current)) {
+        if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v;
+      }
+      byOwner.set(ext.id, out);
+    }
+    return byOwner;
+  });
   const controls = $derived.by(() => {
     // An ordinary drag does not change the results of a basic or advanced query.
     const doc = view.mode === 'Favorites' || view.mode === 'Recent' ? studio.doc : undefined;
     return studio.registry.list(view.search).filter((d) => {
       if (d.level === 'developer' || (view.category && view.category !== d.category)) return false;
+      const vw = fieldVisibleMap.get(d.id);
+      if (vw) {
+        try {
+          if (vw(extNormalizedValues.get(d.owner) ?? {}) === false) return false;
+        } catch {
+          /* Keep visible if predicate throws on partial snapshot. */
+        }
+      }
       if (view.mode === 'Modified') return studio.modified(d.id);
       if (view.mode === 'Favorites') return doc!.favorites.has(d.id);
       if (view.mode === 'Recent') return doc!.recent.includes(d.id);

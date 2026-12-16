@@ -3,6 +3,7 @@
   import {
     CHARACTER_DENTAL_OPTIONS,
     CHARACTER_FACE_OPTIONS,
+    CHARACTER_SPECIES_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     headOutlinePath,
     parseDentalTeethMap,
@@ -11,13 +12,17 @@
     VISIBLE_LOWER_TEETH,
     VISIBLE_UPPER_TEETH,
     type CharacterVisualSpec,
+    type CoatColorId,
     type DentalAlignment,
     type EnamelCareId,
     type FaceShapeId,
+    type LegStanceId,
     type MakeupConfig,
     type MakeupPresetId,
     type MakeupStyleId,
     type OrthodonticStyle,
+    type SpeciesModelId,
+    type TailStyleId,
     type ToothCondition,
   } from '@lifesim/bundled';
   import type { OralAnimationInput } from '../lib/rig3d';
@@ -87,6 +92,50 @@
 </script>
 
 <section class="head-editor" aria-label="Head and face">
+  <h3>Species &amp; Model Form</h3>
+  <div class="features">
+    <label>
+      <span>Species / Model Type</span>
+      <select
+        aria-label="Species / Model Type"
+        value={look.speciesModel ?? 'human'}
+        onchange={(e) => onChange({ ...look, speciesModel: e.currentTarget.value as SpeciesModelId })}
+      >
+        {#each CHARACTER_SPECIES_OPTIONS.speciesModel as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+      </select>
+    </label>
+    <label>
+      <span>Coat / Fur / Scale Color</span>
+      <select
+        aria-label="Coat / Fur / Scale Color"
+        value={look.coatColor ?? 'match-skin'}
+        onchange={(e) => onChange({ ...look, coatColor: e.currentTarget.value as CoatColorId })}
+      >
+        {#each CHARACTER_SPECIES_OPTIONS.coatColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+      </select>
+    </label>
+    <label>
+      <span>Tail Style</span>
+      <select
+        aria-label="Tail Style"
+        value={look.tailStyle ?? 'auto'}
+        onchange={(e) => onChange({ ...look, tailStyle: e.currentTarget.value as TailStyleId })}
+      >
+        {#each CHARACTER_SPECIES_OPTIONS.tailStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+      </select>
+    </label>
+    <label>
+      <span>Leg Stance</span>
+      <select
+        aria-label="Leg Stance"
+        value={look.legStance ?? 'plantigrade'}
+        onchange={(e) => onChange({ ...look, legStance: e.currentTarget.value as LegStanceId })}
+      >
+        {#each CHARACTER_SPECIES_OPTIONS.legStance as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+      </select>
+    </label>
+  </div>
+
   <h3>Head &amp; face</h3>
   <fieldset>
     <legend>Face shape</legend>

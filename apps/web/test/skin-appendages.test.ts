@@ -508,10 +508,11 @@ describe('skin-welded appendages (T-2525)', () => {
     const seen: Record<string, { outline: boolean; detail: number }> = {};
     for (const style of ['editorial-realism', 'semi-realistic-anime', 'soft-anime-cel'] as const) {
       withAppendage({ artStyle: style }, (ctx, rig) => {
-        const torsoOutline = !!rig.root.getObjectByName('torso_skin_outline');
-        const outline = !!rig.root.getObjectByName('appendage_test.tube_outline');
+        const torsoOutline = rig.root.getObjectByName('torso_skin_outline')?.visible;
+        const outline = rig.root.getObjectByName('appendage_test.tube_outline')?.visible;
+        expect(torsoOutline).toBeDefined();
         expect(outline).toBe(torsoOutline);
-        seen[style] = { outline, detail: ctx.style!.detailScale };
+        seen[style] = { outline: !!outline, detail: ctx.style!.detailScale };
       });
     }
     expect(seen['editorial-realism']!.detail).toBe(1);

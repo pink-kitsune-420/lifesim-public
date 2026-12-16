@@ -595,6 +595,84 @@ function evaluateBodyLoopOffsets(
       out.rElbowBend = 0.48;
       break;
     }
+    case 'jog': {
+      const cy = t * 5.4;
+      const stride = Math.sin(cy);
+      out.hipsDy = Math.abs(Math.cos(cy)) * 0.025;
+      out.torsoPitch = 0.1;
+      out.lHipPitch = stride * 0.48;
+      out.rHipPitch = -stride * 0.48;
+      out.lKneeBend = Math.max(0.08, -stride * 0.72 + 0.25);
+      out.rKneeBend = Math.max(0.08, stride * 0.72 + 0.25);
+      out.lArmPitch = -stride * 0.42;
+      out.rArmPitch = stride * 0.42;
+      out.lElbowBend = 1.05;
+      out.rElbowBend = 1.05;
+      break;
+    }
+    case 'turn': {
+      const tw = Math.sin(t * 2.0);
+      out.swingAngleRad = tw * 0.28;
+      out.torsoRoll = tw * 0.04;
+      out.headYaw = -tw * 0.12;
+      out.lHipPitch = Math.max(0, tw) * 0.14;
+      out.rHipPitch = Math.max(0, -tw) * 0.14;
+      out.lArmSpread = 0.2;
+      out.rArmSpread = 0.2;
+      break;
+    }
+    case 'lounging': {
+      out.torsoPitch = -0.18;
+      out.hipsDy = -0.28;
+      out.lHipPitch = 1.1;
+      out.rHipPitch = 0.92;
+      out.lKneeBend = 1.1;
+      out.rKneeBend = 1.3;
+      out.lArmSpread = 0.28;
+      out.rArmSpread = 0.34;
+      out.lElbowBend = 0.6;
+      out.rElbowBend = 0.55;
+      break;
+    }
+    case 'sleeping': {
+      out.torsoPitch = -1.48;
+      out.hipsDy = -0.78;
+      out.headPitch = 0.08;
+      out.lArmSpread = 0.24;
+      out.rArmSpread = 0.24;
+      break;
+    }
+    case 'cooking': {
+      const stir = Math.sin(t * 3.1);
+      out.torsoPitch = 0.06;
+      out.rArmPitch = 0.55 + stir * 0.16;
+      out.rArmSpread = 0.22 + Math.cos(t * 3.1) * 0.12;
+      out.rElbowBend = 1.15;
+      out.lArmPitch = 0.25;
+      out.lElbowBend = 0.55;
+      break;
+    }
+    case 'flirting': {
+      const sway = Math.sin(t * 1.1);
+      out.hipsDx = sway * 0.025;
+      out.swingAngleRad = sway * 0.1;
+      out.torsoRoll = -sway * 0.06;
+      out.headYaw = 0.12 + sway * 0.08;
+      out.rArmPitch = 0.52;
+      out.rElbowBend = 1.35;
+      out.lArmSpread = 0.18;
+      break;
+    }
+    case 'hugging': {
+      out.torsoPitch = 0.08;
+      out.lArmPitch = 0.92;
+      out.rArmPitch = 0.92;
+      out.lArmSpread = -0.18;
+      out.rArmSpread = -0.18;
+      out.lElbowBend = 1.15;
+      out.rElbowBend = 1.15;
+      break;
+    }
     case 'pose-static':
       break;
     case 'idle':

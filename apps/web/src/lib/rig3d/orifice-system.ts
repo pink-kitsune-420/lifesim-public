@@ -1,7 +1,8 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import type { Rig3DPortBinding } from './body-ports';
 import type { Rig3DPortContact, Rig3DPortContactMetric } from './contact-solver';
 import type { Rig3DModFrameContext } from './mod-hooks';
+import type { Rig3DSceneCollider } from './soft-tissue';
 import {
   buildObjectProfileGeometry,
   getRig3DObjectProfile,
@@ -34,6 +35,8 @@ export interface Rig3DOrificePropSpec {
 
 export interface Rig3DOrificeInput {
   enabled?: boolean;
+  /** Naturally part slightly with hip spread / flexion when true (default true for pelvic ports). */
+  poseOpenEnabled?: boolean;
   openPct?: number;
   clenchPct?: number;
   wetness?: number;
@@ -91,6 +94,8 @@ export interface Rig3DOrificeBiomechanics {
   restingTone: number;
   rimDragFactor: number;
   pleatCount?: number;
+  /** Weight (0..1) coupling leg-spread / hip-flexion pose signals to natural resting aperture. */
+  poseApertureWeight?: number;
 }
 
 export interface Rig3DOrificeCouplingProfile {
@@ -146,6 +151,12 @@ export interface Rig3DOrificeMetrics {
   endContact?: boolean;
   endForce01?: number;
   canalLengthMm?: number;
+  gapeResidualMm?: number;
+  gapeRecoverySecRemaining?: number;
+  fatigue01?: number;
+  radialEversionMm?: number;
+  openAreaMm2?: number;
+  wetness01?: number;
 }
 
 /** Runtime input and feedback. Neither callback becomes part of a saved pose. */
@@ -158,6 +169,7 @@ export interface Rig3DOrificeController {
   binding?: Rig3DPortBinding;
   definition: Rig3DOrificeDefinition;
   getSocketWorld: () => Rig3DOrificeSocket;
+  getPropCollider?: () => Rig3DSceneCollider | null;
   setState: (next: Partial<Rig3DOrificeInput>) => void;
   getState: () => Rig3DOrificeInput;
   getMetrics: () => Rig3DOrificeMetrics;
@@ -187,7 +199,9 @@ export interface Rig3DOrificeProp {
     socketLocal: Rig3DOrificeSocket,
     strokeOffsetM?: number,
     dtSeconds?: number,
+    canalCurve?: { port: Rig3DPortBinding; boneInverse?: THREE.Matrix4 } | null,
   ) => Rig3DOrificePropUpdate;
+  getColliderWorld: () => { radiusMm: number; halfLengthMm: number; matrixWorld: THREE.Matrix4 } | null;
   dispose: () => void;
 }
 
@@ -209,6 +223,8 @@ export interface StandardOrificeControllerConfig {
   initialState?: Partial<Rig3DOrificeInput>;
   parentGroup?: THREE.Object3D;
   mountBone?: THREE.Object3D;
+  /** Inverse bind matrix of `mountBone` so curved canal points resolve into prop-local space. */
+  boneInverse?: THREE.Matrix4;
   /** Transient coating supplied by an attachment. Never serialized into the authored state. */
   coating01?: () => number;
   withProp?: boolean;
@@ -230,6 +246,7 @@ export interface Rig3DOrificeRegistry {
   resetAll: () => void;
   getState: (id: string) => Rig3DOrificeInput | null;
   getMetrics: (id?: string) => Record<string, Rig3DOrificeMetrics>;
+  getPropColliders: () => Rig3DSceneCollider[];
   serialize: () => Record<string, Rig3DOrificeInput>;
   deserialize: (map: Record<string, Partial<Rig3DOrificeInput>>) => void;
   update: (frame: Rig3DModFrameContext) => Rig3DOrificeCouplingOutput;
@@ -252,6 +269,7 @@ export const DEFAULT_ORIFICE_PROP_SPEC: Rig3DOrificePropSpec = {
 
 export const DEFAULT_ORIFICE_INPUT: Rig3DOrificeInput = {
   enabled: true,
+  poseOpenEnabled: true,
   openPct: 0,
   clenchPct: 0,
   wetness: 40,
@@ -269,6 +287,7 @@ export function cloneOrificeInput(state?: Partial<Rig3DOrificeInput>): Rig3DOrif
     ...DEFAULT_ORIFICE_INPUT,
     ...state,
     enabled: state?.enabled !== false,
+    poseOpenEnabled: state?.poseOpenEnabled !== false,
     prop: {
       ...DEFAULT_ORIFICE_PROP_SPEC,
       ...(state?.prop ?? {}),
@@ -391,6 +410,11 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allo
   group.visible = false;
   let shapeKey = '';
   let profile: Rig3DObjectProfile | null = null;
+  let restPositions: Float32Array | null = null;
+  let bentActive = false;
+  let activeColliderRadiusMm = 0;
+  let activeColliderHalfLenMm = 0;
+  let activeColliderYGroup = 0;
   let previousDepthMm = 0;
   let previousKind: Rig3DOrificePropKind = 'none';
   const basisX = new THREE_NS.Vector3();
@@ -398,6 +422,12 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allo
   const basisZ = new THREE_NS.Vector3();
   const basisMat = new THREE_NS.Matrix4();
   const tmpEuler = new THREE_NS.Euler();
+  const canalRel = new THREE_NS.Vector3();
+  const canalSampleX = new Float32Array(12);
+  const canalSampleY = new Float32Array(12);
+  const colliderPos = new THREE_NS.Vector3();
+  const colliderQuat = new THREE_NS.Quaternion();
+  const colliderScale = new THREE_NS.Vector3();
 
   const rebuild = (spec: Rig3DOrificePropSpec) => {
     const p = resolveOrificePropProfile(spec, opts);
@@ -408,12 +438,15 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allo
     geometry.dispose();
     // Lofted from the same section() the contact solver reads, so the visible prop always matches the physics.
     geometry = buildObjectProfileGeometry(p, { radial: radialSegs });
+    const pos = geometry.getAttribute('position');
+    restPositions = pos ? new Float32Array(pos.array as Float32Array) : null;
+    bentActive = false;
     mesh.geometry = geometry;
   };
 
   return {
     group,
-    update(specInput, socketLocal, strokeOffsetM = 0, dtSeconds = 1 / 60) {
+    update(specInput, socketLocal, strokeOffsetM = 0, dtSeconds = 1 / 60, canalCurve = null) {
       const spec = normalizeOrificePropSpec(specInput);
       const isVisible = spec.kind !== 'none';
       if (isVisible && mesh.parent !== group) group.add(mesh);
@@ -421,6 +454,7 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allo
       group.visible = isVisible;
       if (!isVisible) {
         previousKind = 'none';
+        activeColliderRadiusMm = 0;
         return {
           activeContactDiameterMm: 0,
           tipDepthMm: 0,
@@ -454,6 +488,53 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allo
       // Tip at the inner end of the group (+Y), body running back out along the axis.
       mesh.position.set(0, lengthM * 0.5, 0);
 
+      // Conform inserted vertices smoothly to curved canal centerlines so shafts fit without wall clipping.
+      const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (posAttr && restPositions && posAttr.count * 3 === restPositions.length) {
+        const arr = posAttr.array as Float32Array;
+        const canBend = !!canalCurve?.port?.centerAtLocal && depthMm > 2 && Math.abs(spec.pitchDeg) < 25 && Math.abs(spec.yawDeg) < 25;
+        if (canBend) {
+          const canalLenMm = Math.max(20, canalCurve!.port.canalLengthMm?.() ?? lengthMm);
+          const N = 11;
+          for (let k = 0; k <= N; k++) {
+            canalCurve!.port.centerAtLocal!(k / N, canalCurve!.boneInverse, canalRel);
+            canalRel.sub(socketLocal.position);
+            canalSampleX[k] = canalRel.dot(basisX);
+            canalSampleY[k] = canalRel.dot(basisZ);
+          }
+          const canalLenM = canalLenMm / 1000;
+          const flex = 1 - clamp(p.rigidity ?? 0.5, 0, 1) * 0.28;
+          for (let i = 0; i < posAttr.count; i++) {
+            const baseX = restPositions[i * 3]!;
+            const baseY = restPositions[i * 3 + 1]!;
+            const sFromTipM = restPositions[i * 3 + 2]!;
+            const intoM = depthM - sFromTipM;
+            if (intoM > 0.0005) {
+              const sFrac = clamp(intoM / canalLenM, 0, 1) * N;
+              const k0 = Math.min(N - 1, Math.floor(sFrac));
+              const f = sFrac - k0;
+              const tEntry = clamp(intoM / 0.012, 0, 1);
+              const ramp = tEntry * tEntry * (3 - 2 * tEntry) * flex;
+              arr[i * 3] = baseX + (canalSampleX[k0]! * (1 - f) + canalSampleX[k0 + 1]! * f) * ramp;
+              arr[i * 3 + 1] = baseY + (canalSampleY[k0]! * (1 - f) + canalSampleY[k0 + 1]! * f) * ramp;
+              arr[i * 3 + 2] = sFromTipM;
+            } else {
+              arr[i * 3] = baseX;
+              arr[i * 3 + 1] = baseY;
+              arr[i * 3 + 2] = sFromTipM;
+            }
+          }
+          posAttr.needsUpdate = true;
+          geometry.computeVertexNormals();
+          bentActive = true;
+        } else if (bentActive) {
+          arr.set(restPositions);
+          posAttr.needsUpdate = true;
+          geometry.computeVertexNormals();
+          bentActive = false;
+        }
+      }
+
       const gripLocalPos = socketLocal.position.clone().addScaledVector(axis, Math.max(0.015, lengthM - depthM - 0.018));
       const dt = Math.max(1 / 240, dtSeconds);
       const rimVelocityMmS = previousKind === spec.kind && spec.kind !== 'none' ? (depthMm - previousDepthMm) / dt : 0;
@@ -462,7 +543,14 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allo
 
       // The section at the rim: depthMm from the tip, never at the very tip or base cap.
       const rimS = clamp(depthMm, lengthMm * 0.04, lengthMm * 0.82);
-      const rimDiam = sectionDiameterMm(p.section(rimS));
+      const rimSec = p.section(rimS);
+      const rimDiam = sectionDiameterMm(rimSec);
+      const capStartM = Math.max(0, depthM - 0.014);
+      const capEndM = Math.min(lengthM, Math.max(depthM + 0.036, lengthM * 0.82));
+      const midSec = p.section(clamp(depthMm + 8, lengthMm * 0.04, lengthMm * 0.82));
+      activeColliderRadiusMm = clamp(Math.max(rimSec.a, rimSec.b, midSec.a, midSec.b), 4, 34);
+      activeColliderHalfLenMm = Math.max(6, (capEndM - capStartM) * 500);
+      activeColliderYGroup = lengthM * 0.5 - (capStartM + capEndM) * 0.5;
       // Legacy outlines keep their old 1.15× swell cap; registered profiles report their true section.
       const legacyCap = p.id.startsWith('prop:') ? spec.diameterMm * Math.sqrt(spec.aspectRatio) * 1.15 : Infinity;
       const activeContactDiameterMm = depthMm > 0 ? Math.min(rimDiam, legacyCap) : 0;
@@ -471,6 +559,18 @@ export function createParametricOrificeProp(THREE_NS: typeof THREE, opts: { allo
         tipDepthMm: depthMm,
         rimVelocityMmS,
         gripLocalPos,
+      };
+    },
+    getColliderWorld() {
+      if (!group.visible || !(activeColliderRadiusMm > 0)) return null;
+      group.updateWorldMatrix(true, false);
+      group.matrixWorld.decompose(colliderPos, colliderQuat, colliderScale);
+      const worldCenter = new THREE_NS.Vector3(0, activeColliderYGroup, 0).applyMatrix4(group.matrixWorld);
+      const matrixWorld = new THREE_NS.Matrix4().compose(worldCenter, colliderQuat, new THREE_NS.Vector3(1, 1, 1));
+      return {
+        radiusMm: activeColliderRadiusMm,
+        halfLengthMm: activeColliderHalfLenMm,
+        matrixWorld,
       };
     },
     dispose() {
@@ -568,6 +668,17 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
     definition: config.definition,
     binding: port ?? undefined,
     getSocketWorld,
+    getPropCollider() {
+      if (disposed || state.enabled === false || !prop) return null;
+      const cw = prop.getColliderWorld();
+      if (!cw) return null;
+      return {
+        id: `orifice:${config.definition.id}`,
+        shape: { kind: 'capsule', radiusMm: cw.radiusMm, halfLengthMm: cw.halfLengthMm },
+        matrixWorld: cw.matrixWorld,
+        adultOnly: config.definition.adultOnly,
+      };
+    },
     setState(next) {
       mergeOrificeInput(state, next);
     },
@@ -598,8 +709,9 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
         insertionDepthMm: enabled ? (rawProp.insertionDepthMm ?? 0) * wave.insertionDepthScale : 0,
       };
 
+      const canalCurve = port?.centerAtLocal ? { port, boneInverse: config.boneInverse } : null;
       const propUpdate: Rig3DOrificePropUpdate = prop
-        ? prop.update(propSpec, socketLocal, 0, frame?.dtSeconds ?? 1 / 60)
+        ? prop.update(propSpec, socketLocal, 0, frame?.dtSeconds ?? 1 / 60, canalCurve)
         : {
             activeContactDiameterMm: 0,
             tipDepthMm: propSpec.kind !== 'none' ? (propSpec.insertionDepthMm ?? 0) : 0,
@@ -609,6 +721,23 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
 
       const restingTonePct = clamp(bio.restingTone * 100, 0, 100);
       const effectiveClenchPct = enabled ? Math.max(wave.clenchPct, restingTonePct) : restingTonePct;
+      let poseNaturalOpen01 = 0;
+      if (enabled && state.poseOpenEnabled !== false && frame?.poseSignals) {
+        const sig = frame.poseSignals;
+        const defaultWeight = config.definition.category === 'pelvic' ? 0.24 : 0;
+        const poseWeight = bio.poseApertureWeight ?? defaultWeight;
+        if (poseWeight > 0) {
+          const spread01 = clamp((sig.thighGap01 - 0.22) / 0.55, 0, 1);
+          const flex01 = clamp(((sig.hipFlexL + sig.hipFlexR) * 0.5 - 0.35) / 0.95, 0, 1);
+          const clench01 = clamp(effectiveClenchPct / 100, 0, 1);
+          poseNaturalOpen01 = clamp(
+            (spread01 * 0.72 + flex01 * 0.28) * poseWeight * (1 - clench01 * 0.85) * (1 - clamp(bio.restingTone, 0, 1) * 0.45),
+            0,
+            0.55,
+          );
+        }
+      }
+      const effectiveOpen01 = enabled ? Math.max(wave.dilationPct / 100, poseNaturalOpen01) : 0;
       const elasticity = clamp(bio.elasticity ?? 0.85, 0.2, 1);
       const strokeVel = propUpdate.rimVelocityMmS || wave.strokeVelocityMmPerSec;
       let diameterMm: number;
@@ -635,10 +764,11 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
         }
         port.setContacts(contacts, 'controller');
         port.setTone({
-          open01: enabled ? wave.dilationPct / 100 : 0,
+          open01: effectiveOpen01,
           clench01: enabled ? wave.clenchPct / 100 : 0,
           wetness01,
           strokeVelocityMmS: propUpdate.tipDepthMm > 0 ? propUpdate.rimVelocityMmS : undefined,
+          contractionPulse01: enabled && state.action === 'clench-pulse' ? clamp(wave.clenchPct / 100, 0, 1) : 0,
         });
         const pm = port.solve(frame?.dtSeconds ?? 1 / 60);
         diameterMm = pm.diameterMm;
@@ -651,8 +781,13 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
         metrics.endContact = pm.endContact;
         metrics.endForce01 = pm.endForce01;
         metrics.canalLengthMm = pm.lengthMm;
+        metrics.gapeResidualMm = pm.gapeResidualMm;
+        metrics.gapeRecoverySecRemaining = pm.gapeRecoverySecRemaining;
+        metrics.fatigue01 = pm.fatigue01;
+        metrics.radialEversionMm = pm.radialEversionMm;
+        metrics.openAreaMm2 = pm.openAreaMm2;
       } else {
-        const targetWaveDiam = bio.restDiameterMm + (bio.maxDiameterMm - bio.restDiameterMm) * (wave.dilationPct / 100);
+        const targetWaveDiam = bio.restDiameterMm + (bio.maxDiameterMm - bio.restDiameterMm) * effectiveOpen01;
         const requestedDiam = enabled ? Math.max(targetWaveDiam, propUpdate.activeContactDiameterMm) : bio.restDiameterMm;
         const toneResistance = 1 - (effectiveClenchPct / 100) * (1 - elasticity * 0.72) * 0.32;
         diameterMm = enabled ? clamp(requestedDiam * toneResistance, bio.restDiameterMm, bio.maxDiameterMm) : bio.restDiameterMm;
@@ -667,6 +802,7 @@ export function createStandardOrificeController(THREE_NS: typeof THREE, config: 
       metrics.rimDragMm = rimDragMm;
       metrics.strokeVelocityMmPerSec = strokeVel;
       metrics.activePropKind = enabled ? (state.prop?.kind ?? 'none') : 'none';
+      metrics.wetness01 = wetness01;
 
       if (observers.size)
         for (const observer of observers) {
@@ -766,6 +902,14 @@ export function createOrificeRegistry(): Rig3DOrificeRegistry {
       for (const controller of selected) {
         if (!controller) continue;
         out[controller.definition.id] = { ...controller.getMetrics() };
+      }
+      return out;
+    },
+    getPropColliders() {
+      const out: Rig3DSceneCollider[] = [];
+      for (const controller of controllers.values()) {
+        const col = controller.getPropCollider?.();
+        if (col) out.push(col);
       }
       return out;
     },

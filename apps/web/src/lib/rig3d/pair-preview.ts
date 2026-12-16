@@ -17,6 +17,7 @@ import { measure } from '../studio/profile';
 import { bodyCapsules, capsuleClearance, fitCapsules, sweptObstruction, type BodyCapsule, type BodyClearance } from './body-clearance';
 import { createBodyCollisionGroup, solveCharacterPairInteraction } from './scene-interaction';
 import type { Values } from '../studio/registry';
+import type { ActorSlot, ExtraActorSpec, PairTargetLink } from '../studio/pair';
 
 export type Partner = 'Rowan' | 'Alex' | 'Match';
 export interface PairInput {
@@ -32,9 +33,17 @@ export interface PairInput {
   fitReach?: boolean;
   action?: string;
   playingCues?: boolean;
+  continuousMotion?: boolean;
   allowA: boolean;
   allowB: boolean;
   gesture: 'custom' | 'handshake' | 'high-five';
+  actorCount?: 2 | 3 | 4;
+  scaleA?: number;
+  scaleB?: number;
+  modAnimA?: string;
+  modAnimB?: string;
+  extraActors?: readonly ExtraActorSpec[];
+  targetLinks?: readonly PairTargetLink[];
 }
 export function pairPalettes(look: Partial<CharacterVisualSpec>, age: number, frame: string, partner: Partner): [RigPalette, RigPalette] {
   if (!Number.isFinite(age) || age < 18) throw Error('Pair preview requires an adult character.');
@@ -143,11 +152,19 @@ function highlight() {
 export function canPairFigure(p: RigPalette) {
   return p.dressState === 'uncensored' && Number.isFinite(p.age) && p.age! >= 18 && isAdultHooksAllowed(p.age) && !!activeEditionAddon(p.age);
 }
-export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (p: RigPalette) => Rig3DInstance, figures = false) {
-  const eligible = () => palettes.every((p) => (figures ? canPairFigure(p) : Number.isFinite(p.age) && p.age! >= 18 && p.dressState === 'clothed'));
-  if (!eligible()) throw Error('Choose two eligible adult rigs.');
+export function createPairPreview(palettes: readonly RigPalette[], factory: (p: RigPalette) => Rig3DInstance, figures = false) {
+  const eligible = () =>
+    palettes.length >= 2 &&
+    palettes.every((p) => (figures ? canPairFigure(p) : Number.isFinite(p.age) && p.age! >= 18 && p.dressState === 'clothed'));
+  if (!eligible()) throw Error('Choose at least two eligible adult rigs.');
   const group = new THREE.Group();
   const actors: Rig3DInstance[] = [];
+  const extraLinks = new Map<
+    string,
+    { actionId: string; fromSlot: ActorSlot; toSlot: ActorSlot; link: NonNullable<ReturnType<PairAction['connect']>> }
+  >();
+  const slotNames: readonly ActorSlot[] = ['A', 'B', 'C', 'D'];
+  let activeActorCount = 2;
   let support: PairSupport | null = null,
     reachGapMm: number | null = null;
   let shade: ReturnType<typeof createStageShadow> | undefined;
@@ -171,23 +188,119 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
       /* a failed mod must not retain the preview */
     }
     link = null;
+    for (const entry of extraLinks.values()) {
+      try {
+        entry.link.dispose();
+      } catch {
+        /* ignore */
+      }
+    }
+    extraLinks.clear();
     action = '';
     status = '';
   }
-  const permitted = (root: THREE.Object3D) =>
-    !disposed &&
-    eligible() &&
-    !!current &&
-    current.action === action &&
-    current.allowA === true &&
-    current.allowB === true &&
-    (root === actors[0]?.root || root === actors[1]?.root);
-  function adjust(id: string, value?: number): string | null {
-    if (!link?.adjust || !actors.every((actor) => permitted(actor.root))) return null;
+  const slotForRoot = (root: THREE.Object3D): ActorSlot | null => {
+    const idx = actors.findIndex((a) => a.root === root);
+    return idx >= 0 && idx < slotNames.length ? slotNames[idx]! : null;
+  };
+  const slotAllowed = (slot: ActorSlot): boolean => {
+    if (!current || disposed) return false;
+    if (slot === 'A') return current.allowA === true;
+    if (slot === 'B') return current.allowB === true;
+    if (activeActorCount < (slot === 'C' ? 3 : 4)) return false;
+    const ext = current.extraActors?.find((e) => e.id === slot);
+    return ext?.allow === true;
+  };
+  const permitted = (root: THREE.Object3D) => {
+    if (disposed || !eligible() || !current) return false;
+    const slot = slotForRoot(root);
+    if (!slot) return false;
+    if (slot === 'A' || slot === 'B') {
+      return current.action === action ? current.allowA === true && current.allowB === true : slotAllowed(slot);
+    }
+    return slotAllowed(slot);
+  };
+  function buildExtraPalette(slot: 'C' | 'D', partnerKind: Partner): RigPalette {
+    const base = palettes[slot === 'C' ? 1 : 0] ?? palettes[0]!;
+    const spec: Partial<CharacterVisualSpec> =
+      partnerKind === 'Match'
+        ? { skin: 'warm-fair', hairStyle: 'wavy-medium', hairColor: 'dark-brown' }
+        : {
+            skin: slot === 'C' ? 'warm-ivory' : 'chestnut',
+            hairStyle: slot === 'C' ? 'bob' : 'short',
+            hairColor: slot === 'C' ? 'blonde' : 'black',
+          };
+    const rebuilt = rigPaletteFromVisualSpec(
+      {
+        ...spec,
+        topStyle: 'tee',
+        bottomStyle: 'jeans',
+        shoeStyle: 'sneakers',
+        topLayer: 'worn',
+        bottomLayer: 'worn',
+        shoeLayer: 'worn',
+      },
+      {
+        actorId: `pair-${slot}`,
+        age: Math.max(18, base.age || 24),
+        dressState: figures ? base.dressState : 'clothed',
+        customAnatomy: figures ? base.customAnatomy : undefined,
+      },
+    );
+    return figures
+      ? rebuilt
+      : {
+          ...rebuilt,
+          top: slot === 'C' ? '#6366f1' : '#0d9488',
+          topAccent: slot === 'C' ? '#4338ca' : '#115e59',
+          shoes: '#252839',
+          bottom: '#364261',
+          bottomShade: '#253048',
+        };
+  }
+  function ensureExtraActors(targetCount: 2 | 3 | 4, extras: readonly ExtraActorSpec[] = []) {
+    activeActorCount = targetCount;
+    while (actors.length < targetCount) {
+      const idx = actors.length;
+      const slot = idx === 2 ? 'C' : 'D';
+      const spec = extras.find((e) => e.id === slot);
+      const pal = palettes[idx] ?? buildExtraPalette(slot, spec?.partner ?? (idx === 2 ? 'Alex' : 'Rowan'));
+      const rigInst = factory(pal);
+      actors.push(rigInst);
+      group.add(rigInst.root);
+    }
+    for (let i = 2; i < actors.length; i++) {
+      actors[i]!.root.visible = i < targetCount;
+    }
+  }
+  function actionsForPair(fromSlot: ActorSlot, toSlot: ActorSlot): PairAction[] {
+    const idxA = slotNames.indexOf(fromSlot);
+    const idxB = slotNames.indexOf(toSlot);
+    const aObj = actors[idxA];
+    const bObj = actors[idxB];
+    if (!aObj || !bObj || fromSlot === toSlot) return [];
+    const discovered: PairAction[] = [];
+    for (const hook of rig3DAttachmentHooksOf({ actorAge: palettes[0]!.age, includeAdult: figures })) {
+      if (!hook.pairActions || (hook.adultOnly && !figures)) continue;
+      try {
+        for (const opt of hook.pairActions(aObj.root, bObj.root)) {
+          if (!opt?.id || !opt.label || typeof opt.connect !== 'function') continue;
+          discovered.push({ ...opt, id: `${hook.id}:${opt.id}` });
+        }
+      } catch {
+        /* ignore failed hook */
+      }
+    }
+    return discovered;
+  }
+  function adjust(id: string, value?: number | string): string | null {
+    if (!link?.adjust || !permitted(first.root) || !permitted(second.root)) return null;
     const control = actions.get(action)?.controls?.find((c) => c.id === id);
     if (!control) return null;
     if (control.kind === 'range') {
-      if (value === undefined || !Number.isSafeInteger(value) || value < control.min || value > control.max) return null;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < control.min || value > control.max) return null;
+    } else if (control.kind === 'choice') {
+      if (typeof value !== 'string' || !control.options.includes(value)) return null;
     } else if (value !== undefined) return null;
     try {
       return link.adjust(id, value);
@@ -198,7 +311,7 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
     }
   }
   function correction() {
-    if (!link || !actors.every((actor) => permitted(actor.root))) return null;
+    if (!link || !permitted(first.root) || !permitted(second.root)) return null;
     try {
       const delta = link.correction?.();
       if (!delta || !Number.isFinite(delta.lengthSq())) return null;
@@ -245,6 +358,7 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
           if (!c?.id || !c.label || ids.has(c.id)) return false;
           if (
             c.kind !== 'trigger' &&
+            !(c.kind === 'choice' && Array.isArray(c.options) && c.options.length > 0 && c.options.includes(c.initial)) &&
             !(
               c.kind === 'range' &&
               [c.min, c.max, c.initial].every(Number.isSafeInteger) &&
@@ -257,7 +371,14 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
           ids.add(c.id);
           return true;
         });
-        actions.set(key, { id: option.id, label: option.label, placement: option.placement, controls, connect: option.connect.bind(option) });
+        actions.set(key, {
+          id: option.id,
+          label: option.label,
+          category: option.category,
+          placement: option.placement,
+          controls,
+          connect: option.connect.bind(option),
+        });
       }
     } catch {
       /* an unavailable extension contributes no additional actions */
@@ -298,6 +419,10 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
       dispose();
       throw Error('Pair access ended.');
     }
+    const requestedCount = input.actorCount === 4 ? 4 : input.actorCount === 3 ? 3 : 2;
+    if (requestedCount > actors.length || requestedCount !== activeActorCount) {
+      ensureExtraActors(requestedCount, input.extraActors);
+    }
     const contact = allowA === true && allowB === true;
     const selected = contact && input.action && actions.has(input.action) ? input.action : '';
     const switched = selected !== action;
@@ -314,13 +439,51 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
         if (!link) status = 'Unavailable';
       }
     }
+    // Synchronize additive multi-partner target links (including shared-orifice multi-contact on B/C/D)
+    const desiredLinks = new Map<string, PairTargetLink>();
+    for (const tl of input.targetLinks ?? []) {
+      if (tl.from !== tl.to && slotAllowed(tl.from) && slotAllowed(tl.to)) {
+        desiredLinks.set(tl.id, tl);
+      }
+    }
+    for (const [id, activeEntry] of extraLinks) {
+      if (!desiredLinks.has(id) || !slotAllowed(activeEntry.fromSlot) || !slotAllowed(activeEntry.toSlot)) {
+        try {
+          activeEntry.link.dispose();
+        } catch {
+          /* ignore */
+        }
+        extraLinks.delete(id);
+      }
+    }
+    for (const [id, tl] of desiredLinks) {
+      if (extraLinks.has(id)) continue;
+      const opt = actionsForPair(tl.from, tl.to).find((a) => a.id === tl.actionId || a.id.endsWith(`:${tl.actionId}`));
+      if (!opt) continue;
+      try {
+        const active = generation;
+        const conn = opt.connect((root) => generation === active && slotAllowed(slotForRoot(root) ?? tl.from));
+        if (conn) extraLinks.set(id, { actionId: tl.actionId, fromSlot: tl.from, toSlot: tl.to, link: conn });
+      } catch {
+        /* ignore failed extra link */
+      }
+    }
     const fit = contact && !!input.keepApart;
     const mode = contact && !selected ? gesture : 'off';
     const adapt = !!input.fitReach && (mode === 'handshake' || mode === 'high-five');
     const raised = input.brace !== false && mode !== 'handshake' && mode !== 'high-five' ? raisedSupport(v) : null;
-    const config = (raised ? 'supported-' : '') + mode + (adapt ? '-reach' : '') + (fit ? '-fit' : '') + (input.plantFeet ? '-plant' : '');
+    const extrasSig = JSON.stringify([
+      requestedCount,
+      input.scaleA ?? 1,
+      input.scaleB ?? 1,
+      input.modAnimA ?? '',
+      input.modAnimB ?? '',
+      input.extraActors ?? [],
+    ]);
+    const config =
+      (raised ? 'supported-' : '') + mode + (adapt ? '-reach' : '') + (fit ? '-fit' : '') + (input.plantFeet ? '-plant' : '') + '|' + extrasSig;
     const changed = last !== v || lastMode !== config || switched;
-    const continuing = input.playingCues && lastMode === config && !switched;
+    const continuing = (input.playingCues || input.continuousMotion) && lastMode === config && !switched;
     if (changed) {
       if (!continuing) contacts.dispose();
       const x = Number(v['pair.x']),
@@ -351,37 +514,62 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
       const sign = raised?.index === 1 ? -1 : 1;
       center.set(0, 0, 0);
       if (retreat) center.set(retreat.dx, 0, retreat.dz).multiplyScalar(sign * 0.5);
-      actors.forEach((actor, i) => {
-        const key = i ? 'B' : 'A';
-        actor.root.position.add(center);
-        actor.root.position.y = i ? Number(v['pair.y'] ?? 0) / 1000 : 0;
-        actor.root.rotation.y = THREE.MathUtils.degToRad(Number(v['pair.turn' + key]));
-        actor.root.updateMatrixWorld(true);
-        actor.setLookAtTarget?.(null);
-        const motion = String(v['pair.motion' + key]);
-        const pose = BUILTIN_POSES[motion as PoseId];
-        if (last?.['pair.motion' + key] !== motion || (last?.['pair.turn' + key] !== v['pair.turn' + key] && !continuing))
+      actors.slice(0, activeActorCount).forEach((actor, i) => {
+        if (i < 2) {
+          const key = i ? 'B' : 'A';
+          const sc = Math.max(0.08, Math.min(6.0, (i === 0 ? input.scaleA : input.scaleB) ?? 1));
+          actor.root.scale.setScalar(sc);
+          actor.root.position.add(center);
+          actor.root.position.y = i ? Number(v['pair.y'] ?? 0) / 1000 : 0;
+          actor.root.rotation.y = THREE.MathUtils.degToRad(Number(v['pair.turn' + key]));
+          actor.root.updateMatrixWorld(true);
+          actor.setLookAtTarget?.(null);
+          const motion = String(v['pair.motion' + key]);
+          const pose = BUILTIN_POSES[motion as PoseId];
+          if (last?.['pair.motion' + key] !== motion || (last?.['pair.turn' + key] !== v['pair.turn' + key] && !continuing))
+            actor.applyPose(pose ?? BUILTIN_POSES['squat-stand']);
+          actor.setAnimationState?.({
+            localFloor: true,
+            retreatFeet:
+              retreat && i !== raised?.index && retreat.stride.progress < 1
+                ? ([retreat.stride.left, retreat.stride.right].map((foot) =>
+                    axis
+                      .clone()
+                      .multiplyScalar(sign * foot.forward)
+                      .setY(foot.lift),
+                  ) as [THREE.Vector3, THREE.Vector3])
+                : null,
+            supportStanding: !!raised && raised.index !== i,
+            supportSoleDelta: raised?.index === i ? ((i ? first : second).getSolePlane?.() ?? 0) - (actor.getSolePlane?.() ?? 0) : 0,
+            supportLift: raised?.index === i ? raised.lift : 0,
+            plantFeet: !!input.plantFeet,
+            fitHandReach: adapt,
+            bodyLoop: pose ? 'pose-static' : (motion as BodyAnimationId),
+            activeModAnimationId: (i === 0 ? input.modAnimA : input.modAnimB) || null,
+            leftHandPose: raised?.index === i ? 'open' : 'relaxed',
+            rightHandPose: raised?.index === i ? 'open' : mode === 'handshake' ? 'cylinder-grip' : mode === 'high-five' ? 'open' : 'relaxed',
+          });
+        } else {
+          const slotId = i === 2 ? 'C' : 'D';
+          const ext = input.extraActors?.find((e) => e.id === slotId);
+          const sc = Math.max(0.08, Math.min(6.0, ext?.scale ?? 1));
+          actor.root.scale.setScalar(sc);
+          actor.root.position.set((ext?.x ?? 0) / 1000, (ext?.y ?? 0) / 1000, (ext?.z ?? 760) / 1000);
+          actor.root.rotation.y = THREE.MathUtils.degToRad(ext?.turn ?? 180);
+          actor.root.updateMatrixWorld(true);
+          actor.setLookAtTarget?.(null);
+          const motion = ext?.motion || 'idle';
+          const pose = BUILTIN_POSES[motion as PoseId];
           actor.applyPose(pose ?? BUILTIN_POSES['squat-stand']);
-        actor.setAnimationState?.({
-          localFloor: true,
-          retreatFeet:
-            retreat && i !== raised?.index && retreat.stride.progress < 1
-              ? ([retreat.stride.left, retreat.stride.right].map((foot) =>
-                  axis
-                    .clone()
-                    .multiplyScalar(sign * foot.forward)
-                    .setY(foot.lift),
-                ) as [THREE.Vector3, THREE.Vector3])
-              : null,
-          supportStanding: !!raised && raised.index !== i,
-          supportSoleDelta: raised?.index === i ? ((i ? first : second).getSolePlane?.() ?? 0) - (actor.getSolePlane?.() ?? 0) : 0,
-          supportLift: raised?.index === i ? raised.lift : 0,
-          plantFeet: !!input.plantFeet,
-          fitHandReach: adapt,
-          bodyLoop: pose ? 'pose-static' : (motion as BodyAnimationId),
-          leftHandPose: raised?.index === i ? 'open' : 'relaxed',
-          rightHandPose: raised?.index === i ? 'open' : mode === 'handshake' ? 'cylinder-grip' : mode === 'high-five' ? 'open' : 'relaxed',
-        });
+          actor.setAnimationState?.({
+            localFloor: true,
+            plantFeet: !!input.plantFeet,
+            bodyLoop: pose ? 'pose-static' : (motion as BodyAnimationId),
+            activeModAnimationId: ext?.modAnimationId || null,
+            leftHandPose: 'relaxed',
+            rightHandPose: 'relaxed',
+          });
+        }
       });
       last = v;
       lastMode = config;
@@ -417,7 +605,7 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
           }
         }
         const finish = measure('pair rig updates');
-        for (const actor of actors) {
+        for (const actor of actors.slice(0, activeActorCount)) {
           actor.setPlayback?.({ paused });
           actor.update(delta, seconds);
         }
@@ -439,7 +627,7 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
         translate(a, -extra / 2);
         translate(b, extra / 2);
         if (shift) {
-          actors.forEach((actor, i) => {
+          actors.slice(0, 2).forEach((actor, i) => {
             const sign = i ? 1 : -1;
             const motion = (sign * shift) / 2;
             actor.root.position.addScaledVector(axis, motion);
@@ -519,17 +707,30 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
             status = 'Action unavailable';
           }
         }
+        for (const [linkId, entry] of extraLinks) {
+          try {
+            entry.link.step(delta);
+          } catch {
+            try {
+              entry.link.dispose();
+            } catch {
+              /* ignore */
+            }
+            extraLinks.delete(linkId);
+          }
+        }
       }
       if (contact && update) {
         if (unresolved || swept) contacts.dispose();
-        else
-          contacts.update(
-            actors,
-            new Map([
-              [first, a],
-              [second, b],
-            ]),
-          );
+        else {
+          const activeActors = actors.slice(0, activeActorCount);
+          const capMap = new Map<Rig3DInstance, ReturnType<typeof sample>>([
+            [first, a],
+            [second, b],
+          ]);
+          for (const extraActor of activeActors.slice(2)) capMap.set(extraActor, sample(extraActor));
+          contacts.update(activeActors, capMap);
+        }
       }
 
       markers[0]!.fit(overlay && reading ? a.capsules.find((c) => c.id === reading?.first) : undefined, !!reading?.overlaps);
@@ -558,6 +759,17 @@ export function createPairPreview(palettes: [RigPalette, RigPalette], factory: (
     dispose,
     correction,
     adjust,
-    actions: [...actions].map(([id, v]) => ({ id, label: v.label, placement: v.placement, controls: v.controls })),
+    actionsForPair,
+    actorCount: () => activeActorCount,
+    setInspectionVisibility(opts: { xray?: boolean; cutaway?: boolean; interiorPortId?: string | null; probeLight?: boolean }) {
+      for (const actor of actors) actor.setInspectionVisibility?.(opts);
+    },
+    actions: [...actions].map(([id, v]) => ({
+      id,
+      label: v.label,
+      ...(v.category ? { category: v.category } : {}),
+      placement: v.placement,
+      controls: v.controls,
+    })),
   };
 }

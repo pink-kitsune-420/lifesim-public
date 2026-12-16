@@ -24,7 +24,14 @@ import {
   artStylePresets,
   unregisterEditionAddon,
   unregisterRigBodyLayerHook,
+  vitalsOf,
+  identityAnatomyOf,
+  biologyProfileOf,
+  divergentNeedSummaryOf,
+  sensoryProfileOf,
+  TACTILE_FEEL_CURVES,
 } from '@lifesim/bundled';
+import { session } from './lib/session.svelte';
 import App from './App.svelte';
 import '@fontsource/atkinson-hyperlegible/400.css';
 import '@fontsource/atkinson-hyperlegible/700.css';
@@ -34,12 +41,21 @@ import './app.css';
 import { applyDisplay, loadDisplay } from './lib/display';
 import { currentArtStyle, initArtStyle } from './lib/art-style.svelte';
 import {
+  registerHudOverlayHook,
+  registerRoomPropHook,
   registerRig3DAnimationHook,
   registerRig3DAttachmentHook,
+  registerRig3DModularPart,
+  hudOverlayHooksOf,
+  roomPropHooksOf,
   rig3DAnimationHooksOf,
   rig3DAttachmentHooksOf,
+  rig3DModularPartsOf,
+  unregisterHudOverlayHook,
+  unregisterRoomPropHook,
   unregisterRig3DAnimationHook,
   unregisterRig3DAttachmentHook,
+  unregisterRig3DModularPart,
 } from './lib/rig3d/mod-hooks';
 import { registerRig2DAttachmentHook, rig2DAttachmentHooksOf, unregisterRig2DAttachmentHook } from './lib/rig2d/mod-hooks';
 import { registerRig3DObjectProfile, rig3DObjectProfilesOf, unregisterRig3DObjectProfile } from './lib/rig3d/object-profiles';
@@ -87,6 +103,54 @@ const modApi = {
   registerRig3DAnimationHook,
   unregisterRig3DAnimationHook,
   rig3DAnimationHooksOf,
+  registerRig3DModularPart,
+  unregisterRig3DModularPart,
+  rig3DModularPartsOf,
+  registerHudOverlayHook,
+  unregisterHudOverlayHook,
+  hudOverlayHooksOf,
+  registerRoomPropHook,
+  unregisterRoomPropHook,
+  roomPropHooksOf,
+  getActorEndocrineProfile(actorId?: string) {
+    const g = session.game;
+    if (!g) return null;
+    const who = actorId || g.player.id;
+    const ch = g.world.characters[who];
+    if (!ch) return null;
+    const vitals = vitalsOf(g, who);
+    const idAnat = identityAnatomyOf(g, who);
+    return {
+      actorId: who,
+      cycle: vitals.cycle,
+      reproductiveAnatomy: idAnat.reproductiveAnatomy,
+      menstruates: idAnat.menstruates,
+      customAnatomy: idAnat.customAnatomy,
+    };
+  },
+  applyActorWellnessDelta(actorId: string | undefined, deltas: { mood?: number; stress?: number; energy?: number; intimacy?: number }) {
+    const g = session.game;
+    if (!g || !deltas) return false;
+    const who = actorId || g.player.id;
+    if (!g.world.characters[who]) return false;
+    const patch: Record<string, number> = {};
+    const addIfHas = (id: string, v: number | undefined) => {
+      if (typeof v === 'number' && Number.isFinite(v) && v !== 0 && g.content.stats.has(id)) {
+        patch[id] = (patch[id] ?? 0) + Math.max(-40, Math.min(40, v));
+      }
+    };
+    addIfHas('need.fun', deltas.mood);
+    addIfHas('need.energy', deltas.energy);
+    addIfHas('need.social', deltas.intimacy);
+    if (typeof deltas.stress === 'number' && Number.isFinite(deltas.stress)) {
+      addIfHas('need.fun', -deltas.stress * 0.4);
+    }
+    if (Object.keys(patch).length === 0) return false;
+    session.mutate((game) => {
+      game.addStats(who, patch);
+    });
+    return true;
+  },
   // Additive (T-2519): object shapes, hand contacts and scene validation for body ports.
   registerRig3DObjectProfile,
   unregisterRig3DObjectProfile,
@@ -98,6 +162,21 @@ const modApi = {
   alignRigToFurniture,
   solveCharacterPairInteraction,
   createSceneTimelinePlayer,
+  getActorBiologyProfile(actorId?: string) {
+    const g = session.game;
+    if (!g) return null;
+    const who = actorId || g.player.id;
+    if (!g.world.characters[who]) return null;
+    return divergentNeedSummaryOf(g, who);
+  },
+  getActorSensoryProfile(actorId?: string) {
+    const g = session.game;
+    if (!g) return null;
+    const who = actorId || g.player.id;
+    if (!g.world.characters[who]) return null;
+    const p = sensoryProfileOf(g, who);
+    return { ...p, curve: TACTILE_FEEL_CURVES[p.feelCurve] };
+  },
 };
 (globalThis as Record<string, unknown>).__LIFESIM_MOD_API__ = modApi;
 const preloaded = (globalThis as { __LIFESIM_PRELOADED_ADDONS__?: ((api: typeof modApi) => void)[] }).__LIFESIM_PRELOADED_ADDONS__;

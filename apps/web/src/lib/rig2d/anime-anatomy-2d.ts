@@ -1,7 +1,7 @@
 // Sculpted multi-angle anime torso, unified neck/trapezius/shoulder silhouette, limbs,
 // delicate hands, sleek footwear, and live vitals renderer.
 
-import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
+import { effectiveHairDensity, gradeHex, hairVisualStage, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame, Rig2DBoneSegment, Rig2DPoint } from './rig2d-skeleton';
 import {
   animeOutlineWidth,
@@ -472,6 +472,110 @@ export function drawAnimeTorsoAndPelvis(
       }
       ctx.restore();
     }
+  }
+  drawTorsoBodyHair2D(ctx, frame, palette, unit);
+}
+
+export function drawLimbBodyHair2D(
+  ctx: CanvasRenderingContext2D,
+  bone: Rig2DBoneSegment,
+  palette: RigPalette,
+  zoneId: 'arms' | 'legs',
+  belly: number,
+): void {
+  const bh = palette.bodyHair;
+  if (!bh || !bh.enabled) return;
+  const zone = bh.zones[zoneId];
+  const stage = hairVisualStage(zone);
+  const eff = effectiveHairDensity(zone);
+  if (stage === 'smooth' || eff <= 0.04 || !zone) return;
+
+  const dx = bone.end.x - bone.start.x;
+  const dy = bone.end.y - bone.start.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 6) return;
+  const tx = dx / len;
+  const ty = dy / len;
+  const nx = -ty;
+  const ny = tx;
+
+  ctx.save();
+  const isStubble = stage === 'stubble';
+  const count = Math.round((isStubble ? 10 : 14) * eff);
+  ctx.strokeStyle = rgbaOf(palette.hair || '#3d2820', isStubble ? 0.34 : Math.min(0.65, 0.25 + eff * 0.35));
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(0.5, len * 0.012);
+
+  for (let i = 0; i < count; i++) {
+    const s = 0.16 + ((i + 0.5) / count) * 0.72;
+    const jitter = Math.sin(i * 17.3 + (zoneId === 'legs' ? 1.1 : 3.7)) * 0.58;
+    const r = lerp(bone.radiusStart, bone.radiusEnd, s) * (1 + belly * Math.sin(Math.PI * s) * 0.45);
+    const x = bone.start.x + dx * s + nx * r * jitter;
+    const y = bone.start.y + dy * s + ny * r * jitter;
+    if (isStubble) {
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.55, r * 0.07), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const hLen = Math.min(r * 0.45, Math.max(1.5, zone.lengthMm * 0.22));
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + nx * jitter * hLen * 0.55 + tx * hLen * 0.55, y + ny * jitter * hLen * 0.55 + ty * hLen * 0.55);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+export function drawTorsoBodyHair2D(ctx: CanvasRenderingContext2D, frame: Rig2DActorFrame, palette: RigPalette, unit: number): void {
+  const bh = palette.bodyHair;
+  if (!bh || !bh.enabled) return;
+  const exposed = palette.dressState === 'basewear' || palette.dressState === 'uncensored';
+  if (!exposed) return;
+  const col = palette.hair || '#3d2820';
+
+  const drawPatch = (zoneId: 'chest' | 'abdomen' | 'underarms', cx: number, cy: number, rx: number, ry: number, cols: number) => {
+    const zone = bh.zones[zoneId];
+    const stage = hairVisualStage(zone);
+    const eff = effectiveHairDensity(zone);
+    if (stage === 'smooth' || eff <= 0.04 || !zone) return;
+
+    ctx.save();
+    const isStubble = stage === 'stubble';
+    const alpha = isStubble ? 0.32 * eff : Math.min(0.62, 0.24 + eff * 0.34);
+    ctx.strokeStyle = rgbaOf(col, alpha);
+    ctx.fillStyle = rgbaOf(col, alpha);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(0.45, 0.48 * unit);
+
+    for (let i = 0; i < cols; i++) {
+      const a = Math.sin(i * 12.7 + cx * 0.13);
+      const b = Math.cos(i * 19.1 + cy * 0.17);
+      const x = cx + a * rx * 0.78;
+      const y = cy + b * ry * 0.78;
+      if (isStubble) {
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(0.45, 0.35 * unit), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const sLen = Math.min(2.6 * unit, Math.max(0.9 * unit, zone.lengthMm * 0.14 * unit));
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + a * sLen * 0.35, y + sLen);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  };
+
+  if (!frame.isBackView) {
+    const abdX = (frame.joints.spine.x + frame.joints.hips.x) * 0.5;
+    const abdY = (frame.joints.spine.y + frame.joints.hips.y) * 0.5;
+    drawPatch('chest', frame.anchors.chest.x, frame.anchors.chest.y + 1.2 * unit, frame.shoulderWidthPx * 0.38, 5.8 * unit, 16);
+    drawPatch('abdomen', abdX, abdY + 1.2 * unit, frame.waistWidthPx * 0.22, 7.5 * unit, 12);
+    drawPatch('underarms', frame.joints.lShoulder.x, frame.joints.lShoulder.y + 4.5 * unit, 2.2 * unit, 2.8 * unit, 7);
+    drawPatch('underarms', frame.joints.rShoulder.x, frame.joints.rShoulder.y + 4.5 * unit, 2.2 * unit, 2.8 * unit, 7);
   }
 }
 

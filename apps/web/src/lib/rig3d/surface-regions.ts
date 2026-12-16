@@ -16,7 +16,8 @@ import type { SurfaceBulgeOptions } from './mesh-quality';
 
 const MM = 0.001;
 
-export type Rig3DSurfaceAnchorName = 'pelvisAnterior' | 'pelvisInferior' | 'pelvisPosterior' | 'perinealBridge' | 'chestL' | 'chestR';
+export type Rig3DSurfaceAnchorName =
+  'pelvisAnterior' | 'pelvisInferior' | 'pelvisPosterior' | 'perinealBridge' | 'pelvisUpper' | 'abdomenMid' | 'chestL' | 'chestR';
 
 export interface Rig3DPoseSignals {
   /** Thigh flexion relative to the pelvis in radians (+ = thigh forward), 0 at the rest pose. */
@@ -455,7 +456,12 @@ function cloneMeshData(m: MeshData): MeshData {
   };
 }
 
-function writeMeshData(geo: THREE.BufferGeometry, m: MeshData, extra: number[] = []): void {
+function writeMeshData(
+  geo: THREE.BufferGeometry,
+  m: MeshData,
+  extra: number[] = [],
+  groupRuns?: Array<{ start: number; count: number; materialIndex: number }>,
+): void {
   for (const a of m.attrs) {
     geo.setAttribute(a.name, new THREE.BufferAttribute(new a.ctor(a.data), a.itemSize, a.normalized));
   }
@@ -463,10 +469,14 @@ function writeMeshData(geo: THREE.BufferGeometry, m: MeshData, extra: number[] =
   const all = extra.length ? m.index.concat(extra) : m.index;
   geo.setIndex(new THREE.BufferAttribute(new IndexCtor(all), 1));
   geo.clearGroups();
-  // Stage triangles (port canals) draw with a second material; without them the mesh keeps one material, no groups.
+  // Stage triangles (port canals) draw with material 1+ (default mucosa, or per-port materialKey runs).
   if (extra.length) {
     geo.addGroup(0, m.index.length, 0);
-    geo.addGroup(m.index.length, extra.length, 1);
+    if (groupRuns?.length) {
+      for (const r of groupRuns) geo.addGroup(r.start, r.count, r.materialIndex);
+    } else {
+      geo.addGroup(m.index.length, extra.length, 1);
+    }
   }
 }
 
@@ -2574,6 +2584,41 @@ export function computePoseSignals(bonesByName: Record<string, THREE.Bone>, opts
 // The core gluteal-cleft corrective: ordinary body shape every character needs (anatomy-neutral).
 
 export const CORE_GLUTEAL_CLEFT_REGION_ID = 'core.gluteal-cleft';
+export const CORE_NAVEL_REGION_ID = 'core.navel';
+
+/**
+ * Natural umbilical dimple on the anterior abdominal midline: subtle teardrop cup with a soft superior
+ * hood lip and shaded interior tint so it reads cleanly in both 3D PBR lighting and 2D flat shaders.
+ */
+export function navelRegionSpec(opts: {
+  anchor: THREE.Vector3;
+  normal?: THREE.Vector3;
+  shadeHex: string;
+  scaleXZ?: number;
+  scaleY?: number;
+}): Rig3DSurfaceRegionSpec {
+  const s = opts.scaleXZ ?? 1;
+  const sy = opts.scaleY ?? 1;
+  return {
+    id: CORE_NAVEL_REGION_ID,
+    anchor: opts.anchor.clone(),
+    normal: (opts.normal ?? new THREE.Vector3(0, 0, 1)).clone().normalize(),
+    radiusMm: { u: 18 * s, v: 22 * sy, depth: 24 * s },
+    refineLevels: 0,
+    height: (u, v) => {
+      const cup = -3.4 * Math.exp(-((u / 4.8) ** 2) - ((v + 0.4) / 6.2) ** 2);
+      const hood = 0.9 * Math.exp(-((u / 5.8) ** 2) - ((v - 5.8) / 3.6) ** 2);
+      const linea = -0.35 * Math.exp(-((u / 3.2) ** 2) - ((v - 13.5) / 10.0) ** 2);
+      return cup + hood + linea;
+    },
+    tint: [
+      {
+        colorHex: opts.shadeHex,
+        weight: (u, v) => 0.88 * Math.exp(-((u / 4.2) ** 2) - ((v + 0.4) / 5.5) ** 2),
+      },
+    ],
+  };
+}
 
 export function glutealCleftRegionSpec(opts: { gluteFullness01?: number; scaleXZ?: number } = {}): Rig3DSurfaceRegionSpec {
   const fullness = Math.min(1, Math.max(0, opts.gluteFullness01 ?? 0.5));
@@ -2691,6 +2736,14 @@ export interface TorsoSurfaceRegionSystem {
   readonly skinTriangleCount: number;
   /** Vertices of a registered region's footprint after the latest rebuild, or null for an unknown id. */
   regionVertices(id: string): Uint32Array | null;
+  /** Material keys appended by stages in group order (1..N, starting with 'default'). */
+  portMaterialKeys(): string[];
+  /** Update active GPU draw-index range (startOffset + activeCount within fullCount) without rebuilding buffers. */
+  setExtraGroupRange(ownerId: string, startOffset: number, activeCount: number): boolean;
+  /** Update active GPU draw-index count for a stage owner (0..fullCount) without rebuilding buffers. */
+  setExtraGroupVisibleCount(ownerId: string, activeCount: number): boolean;
+  /** Inspect a stage owner's draw-group range and active count, if any. */
+  getExtraGroupRun(ownerId: string): { start: number; fullCount: number; activeCount: number } | null;
   /** Ids of the registered regions, in registration order. */
   regionIds(): string[];
   /** The footprint frame (rest shape, before torso deformers) of a registered region, or null. */
@@ -2769,8 +2822,8 @@ export interface Rig3DTorsoMeshEdit {
     copyFrom: number,
     o: { position: THREE.Vector3; normal: THREE.Vector3; uv?: [number, number]; skin?: { indices: number[]; weights: number[] } },
   ): number;
-  /** Triangles drawn with material 1 (mucosa). */
-  addTriangles(tris: number[]): void;
+  /** Triangles drawn with material 1+ (mucosa / custom port materialKey), optionally tagged by ownerId for per-port culling. */
+  addTriangles(tris: number[], materialKey?: string, ownerId?: string): void;
   /** Region tint for an appended vertex; coverage 0..1. */
   setTint(i: number, r: number, g: number, b: number, coverage: number): void;
 }
@@ -2879,11 +2932,17 @@ function conditionWeights(m: MeshData, entries: RegionEntry[]) {
   }
 }
 
+interface ExtraGroupBucket {
+  materialKey: string;
+  ownerId: string;
+  tris: number[];
+}
+
 function createMeshEdit(
   m: MeshData,
   entries: RegionEntry[],
   tints: Map<number, [number, number, number, number]>,
-  extra: number[],
+  extraGroups: Map<string, ExtraGroupBucket>,
 ): Rig3DTorsoMeshEdit {
   const attr = (name: string) => m.attrs.find((x) => x.name === name);
   const P = attr('position')!.data;
@@ -2944,8 +3003,15 @@ function createMeshEdit(
       } else m.canon[i] = c;
       return i;
     },
-    addTriangles(tris) {
-      for (const t of tris) extra.push(t);
+    addTriangles(tris, materialKey = 'default', ownerId = '') {
+      const owner = ownerId || materialKey;
+      const bucketKey = `${materialKey}::${owner}`;
+      let bucket = extraGroups.get(bucketKey);
+      if (!bucket) {
+        bucket = { materialKey, ownerId: owner, tris: [] };
+        extraGroups.set(bucketKey, bucket);
+      }
+      for (const t of tris) bucket.tris.push(t);
     },
     setTint(i, r, g, b, coverage) {
       tints.set(i, [r, g, b, Math.min(1, Math.max(0, coverage))]);
@@ -3120,6 +3186,8 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
   const listeners = new Set<() => void>();
   const stages: Rig3DTorsoGeometryStage[] = [];
   let skinTriangleCount = pristine.index.length / 3;
+  let lastPortMaterialKeys: string[] = ['default'];
+  const ownerGroupRuns = new Map<string, { groupIndex: number; start: number; fullCount: number }>();
   const pristineTriangles = pristine.index.length / 3;
   let totalBudget = Math.max(0, opts.totalTriangleBudget ?? Infinity);
   let morphBudget: TorsoMorphBudget = { maxTargets: Infinity, maxBytes: Infinity, ...(opts.morphBudget ?? {}) };
@@ -3465,10 +3533,10 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     const endStages = measure('geometry stages');
     // Geometry stages (ports): cut skin, append vertices, add second-material triangles.
     const stageTints = new Map<number, [number, number, number, number]>();
-    const extra: number[] = [];
+    const extraGroups = new Map<string, ExtraGroupBucket>();
     const skinBeforeStages = m.index.length / 3;
     if (stages.length) {
-      const edit = createMeshEdit(m, entries, stageTints, extra);
+      const edit = createMeshEdit(m, entries, stageTints, extraGroups);
       for (const st of stages) {
         try {
           st.apply(edit);
@@ -3479,6 +3547,27 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       count = m.count;
       nrm = new Float32Array(N);
     }
+    const distinctKeys = new Set<string>(['default']);
+    for (const bucket of extraGroups.values()) {
+      if (bucket.tris.length) distinctKeys.add(bucket.materialKey);
+    }
+    const orderedKeys = ['default', ...[...distinctKeys].filter((k) => k !== 'default')];
+    const keyToMatIdx = new Map<string, number>();
+    orderedKeys.forEach((k, idx) => keyToMatIdx.set(k, idx + 1));
+    const extra: number[] = [];
+    const groupRuns: Array<{ start: number; count: number; materialIndex: number }> = [];
+    ownerGroupRuns.clear();
+    for (const bucket of extraGroups.values()) {
+      if (!bucket.tris.length) continue;
+      const start = m.index.length + extra.length;
+      const triCount = bucket.tris.length;
+      const matIdx = keyToMatIdx.get(bucket.materialKey) ?? 1;
+      const groupIndex = 1 + groupRuns.length;
+      groupRuns.push({ start, count: triCount, materialIndex: matIdx });
+      ownerGroupRuns.set(bucket.ownerId, { groupIndex, start, fullCount: triCount });
+      for (const t of bucket.tris) extra.push(t);
+    }
+    lastPortMaterialKeys = orderedKeys;
     // The cut changes the surface around each boundary. Include the new
     // triangles in the normal field, leaving stage-owned vertices to their solver.
     if (count > skinVertices) {
@@ -3546,7 +3635,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     // Dispose before replacing them. The same geometry uploads the new
     // buffers on its next draw.
     geo.dispose();
-    writeMeshData(geo, m, extra);
+    writeMeshData(geo, m, extra, groupRuns);
 
     // Region tint: premultiplied "over" compositing. The w channel stores 1 - coverage, so a mesh that shares the
     // skin material without this attribute (GL default 0,0,0,1) reads as untinted.
@@ -3932,12 +4021,40 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
       return e ? e.verts : null;
     },
     regionIds: () => [...regions.keys()],
+    portMaterialKeys: () => lastPortMaterialKeys.slice(),
+    setExtraGroupRange(ownerId, startOffset, activeCount) {
+      const run = ownerGroupRuns.get(ownerId);
+      if (!run) return false;
+      const grp = geo.groups[run.groupIndex];
+      if (!grp) return false;
+      const clampedStart = Math.max(0, Math.min(run.fullCount, Math.floor(startOffset / 3) * 3));
+      const maxRemaining = Math.max(0, run.fullCount - clampedStart);
+      const clampedCount = Math.max(0, Math.min(maxRemaining, Math.floor(activeCount / 3) * 3));
+      grp.start = run.start + clampedStart;
+      grp.count = clampedCount;
+      return true;
+    },
+    setExtraGroupVisibleCount(ownerId, activeCount) {
+      return system.setExtraGroupRange(ownerId, 0, activeCount);
+    },
+    getExtraGroupRun(ownerId) {
+      const run = ownerGroupRuns.get(ownerId);
+      if (!run) return null;
+      const grp = geo.groups[run.groupIndex];
+      return {
+        start: run.start,
+        fullCount: run.fullCount,
+        activeCount: grp ? grp.count : run.fullCount,
+      };
+    },
     regionFrame: (id: string) => regions.get(id)?.fp.frame ?? null,
     regionSpec: (id: string) => regions.get(id)?.spec ?? null,
     dispose() {
       regions.clear();
       listeners.clear();
       stages.length = 0;
+      lastPortMaterialKeys = ['default'];
+      ownerGroupRuns.clear();
       reserves.clear();
       hintProviders.clear();
       if (built) {

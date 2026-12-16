@@ -1,5 +1,14 @@
 import * as THREE from 'three';
-import { hexToRgb, mixHex, resolvePhysique, type CharacterRamps, type MakeupConfig, type RigPalette } from '@lifesim/bundled';
+import {
+  effectiveHairDensity,
+  hairVisualStage,
+  hexToRgb,
+  mixHex,
+  resolvePhysique,
+  type CharacterRamps,
+  type MakeupConfig,
+  type RigPalette,
+} from '@lifesim/bundled';
 
 export function resolveMakeupConfig(pal: Pick<RigPalette, 'makeupStyle' | 'makeupConfig'>, ramps: CharacterRamps): Required<MakeupConfig> {
   const style = (pal.makeupConfig?.style ?? pal.makeupStyle ?? 'natural') as NonNullable<MakeupConfig['style']>;
@@ -634,8 +643,17 @@ export function paintUniversalHumanSkinCanvas(
     ctx.restore();
   }
 
-  // Facial hair: directional follicle hair strokes instead of flat ovals
-  const fh = pal.facialHair;
+  // Facial hair: directional follicle hair strokes instead of flat ovals (synced with bodyHair.zones.face regrowth)
+  const faceZone = pal.bodyHair?.zones?.face;
+  const faceStage = pal.bodyHair?.enabled && faceZone && effectiveHairDensity(faceZone) > 0.2 ? hairVisualStage(faceZone) : null;
+  const fh =
+    pal.facialHair && pal.facialHair !== 'none'
+      ? pal.facialHair
+      : faceStage === 'stubble' || faceStage === 'short'
+        ? 'stubble'
+        : faceStage === 'natural'
+          ? 'full-beard'
+          : 'none';
   if (fh && fh !== 'none') {
     ctx.save();
     let fhCol = mixHex(ramps.hair.deepShade, ramps.skin.midShade, 0.25);
@@ -699,7 +717,7 @@ export function paintUniversalRoughnessCanvas(
   if (!ctx) return canvas;
 
   const isCel = profile?.theme === 'soft-anime-cel';
-  const baseVal = profile?.theme === 'painterly-cozy' ? 202 : isCel ? 178 : 164;
+  const baseVal = profile?.theme === 'painterly-cozy' ? 204 : isCel ? 174 : 168;
   ctx.fillStyle = `rgb(${baseVal},${baseVal},${baseVal})`;
   ctx.fillRect(0, 0, S, S);
 

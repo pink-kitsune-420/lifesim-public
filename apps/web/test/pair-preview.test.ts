@@ -339,3 +339,34 @@ it('requires both actors for extension actions, plants standing feet, and report
     unregisterRig3DAttachmentHook(id);
   }
 }, 20000);
+
+it('builds 4-actor pair preview cleanly without skin gradient errors', () => {
+  const [pA, pB] = pairPalettes({}, 25, 'neutral', 'Match');
+  const pair = createPairPreview([pA, pB], buildProceduralAnimeRig);
+  try {
+    expect(pair.actorCount()).toBe(2);
+    const doc = createPairDocument();
+    const res = pair.step(
+      {
+        values: doc.current,
+        paused: false,
+        speed: 1,
+        overlay: false,
+        allowA: true,
+        allowB: true,
+        continuousMotion: true,
+        gesture: 'handshake',
+        actorCount: 4,
+        extraActors: [
+          { id: 'C', partner: 'Rowan', allow: true, motion: 'idle', x: -320, y: 0, z: 760, turn: 180, scale: 1 },
+          { id: 'D', partner: 'Alex', allow: true, motion: 'idle', x: 320, y: 0, z: 760, turn: 180, scale: 1 },
+        ],
+      },
+      1 / 60,
+    );
+    expect(pair.actorCount()).toBe(4);
+    expect(res.seconds).toBeGreaterThan(0);
+  } finally {
+    pair.dispose();
+  }
+}, 25000);

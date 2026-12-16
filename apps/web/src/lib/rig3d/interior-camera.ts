@@ -153,7 +153,7 @@ function enableScopeShader(material: THREE.Material): ScopeShaderData | null {
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.42, 0.48), vessels * 0.32);
         }`,
       )
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= 1.0 - 0.24 * uInteriorScope;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= 1.0 - 0.08 * uInteriorScope;')
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
@@ -167,6 +167,15 @@ function enableScopeShader(material: THREE.Material): ScopeShaderData | null {
           float det = dot(q0, s0);
           vec3 grad = sign(det) * (dFdx(ruga) * s0 + dFdy(ruga) * s1);
           normal = normalize(abs(det) * normal - grad);
+        }`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+        if (uInteriorScope > 0.001) {
+          // Soft endoscopic tone compression prevents close-range spotlight overexposure on the cervix/vault.
+          vec3 comp = (gl_FragColor.rgb * 0.52) / (vec3(1.0) + gl_FragColor.rgb * 0.78);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, comp, uInteriorScope);
         }`,
       );
   };
@@ -182,11 +191,11 @@ export function createInteriorCameraController(opts: {
   getPort: (id: string) => Rig3DInspectionPort | null | undefined;
 }): InteriorCameraController {
   const { camera, scene } = opts;
-  const spot = new THREE.SpotLight('#fff4ed', 0, 0.5, Math.PI * 0.35, 0.65, 2);
+  const spot = new THREE.SpotLight('#fff3ee', 0, 0.45, Math.PI * 0.34, 0.85, 1.6);
   spot.name = 'interior_scope_spot';
   spot.position.set(0, 0, 0);
   spot.target.position.set(0, 0, -0.02);
-  const fill = new THREE.PointLight('#ffd9d4', 0, 0.12, 2);
+  const fill = new THREE.PointLight('#ffded8', 0, 0.28, 1.6);
   fill.name = 'interior_scope_fill';
   camera.add(spot, spot.target, fill);
   spot.visible = fill.visible = false;
@@ -265,12 +274,14 @@ export function createInteriorCameraController(opts: {
 
   const restoreMaterials = () => {
     for (const save of materials.values()) {
+      const sideChanged = save.material.side !== save.side;
       save.material.side = save.side;
       save.material.transparent = save.transparent;
       save.material.opacity = save.opacity;
       save.material.depthWrite = save.depthWrite;
       const shader = save.material.userData.scopeShader as ScopeShaderData | undefined;
       if (shader) shader.uniform.value = 0;
+      if (sideChanged) save.material.needsUpdate = true;
     }
     faded.clear();
   };
@@ -317,8 +328,6 @@ export function createInteriorCameraController(opts: {
         transitionSeconds = 0;
       } else if (state.portId !== next.portId) {
         clearScope();
-        outside.position.copy(camera.position);
-        outside.quaternion.copy(camera.quaternion);
         transitionSeconds = 0;
       }
       state = next;
@@ -326,7 +335,10 @@ export function createInteriorCameraController(opts: {
       syncMaterials();
       for (const save of materials.values()) {
         if (save.role !== 'canal') continue;
-        save.material.side = THREE.DoubleSide;
+        if (save.material.side !== THREE.DoubleSide) {
+          save.material.side = THREE.DoubleSide;
+          save.material.needsUpdate = true;
+        }
         const shader = enableScopeShader(save.material);
         if (shader) shader.uniform.value = 1;
       }
@@ -339,7 +351,17 @@ export function createInteriorCameraController(opts: {
         return false;
       }
       currentPort = port;
-      const lengthMm = port.canalLengthMm();
+      syncMaterials();
+      for (const save of materials.values()) {
+        if (save.role !== 'canal') continue;
+        if (save.material.side !== THREE.DoubleSide) {
+          save.material.side = THREE.DoubleSide;
+          save.material.needsUpdate = true;
+        }
+        const shader = enableScopeShader(save.material);
+        if (shader) shader.uniform.value = 1;
+      }
+      const lengthMm = Math.max(1, port.canalLengthMm());
       const preliminary = resolveInteriorCameraPose(port, state);
       port.setContacts(
         [
@@ -356,15 +378,46 @@ export function createInteriorCameraController(opts: {
       );
       port.solve(0);
       const pose = resolveInteriorCameraPose(port, state);
-      scratchCamera.position.copy(pose.position);
-      scratchCamera.up.copy(pose.up);
-      scratchCamera.lookAt(pose.target);
       transitionSeconds = Math.min(transitionDuration, transitionSeconds + Math.max(0, dtSeconds));
       const linear = clamp(transitionSeconds / transitionDuration, 0, 1);
       const blend = linear * linear * (3 - 2 * linear);
-      camera.position.lerpVectors(outside.position, pose.position, blend);
-      camera.quaternion.slerpQuaternions(outside.quaternion, scratchCamera.quaternion, blend);
-      camera.up.copy(pose.up);
+      if (blend >= 1) {
+        scratchCamera.position.copy(pose.position);
+        scratchCamera.up.copy(pose.up);
+        scratchCamera.lookAt(pose.target);
+        camera.position.copy(pose.position);
+        camera.quaternion.copy(scratchCamera.quaternion);
+        camera.up.copy(pose.up);
+      } else {
+        // Anchor entry at the port aperture (-4 mm along -frame.axis) and ease along the live curved centerline.
+        const curDepthMm = THREE.MathUtils.lerp(-4, pose.depthMm, blend);
+        if (curDepthMm <= 0) {
+          const apertureFrame = port.frameAt(0);
+          const pos = apertureFrame.position.clone().addScaledVector(apertureFrame.axis, -curDepthMm * MM);
+          const dir = apertureFrame.axis.clone().negate();
+          scratchCamera.position.copy(pos);
+          scratchCamera.up.copy(apertureFrame.up);
+          scratchCamera.lookAt(pos.clone().addScaledVector(dir, 10 * MM));
+          camera.position.copy(pos);
+          camera.quaternion.copy(scratchCamera.quaternion);
+          camera.up.copy(apertureFrame.up);
+        } else {
+          const curPose = resolveInteriorCameraPose(port, {
+            ...state,
+            depthMm: curDepthMm,
+            lookYaw: state.lookYaw * blend,
+            lookPitch: state.lookPitch * blend,
+            offsetMm: state.offsetMm ? { u: state.offsetMm.u * blend, v: state.offsetMm.v * blend } : undefined,
+            followContact: undefined,
+          });
+          scratchCamera.position.copy(curPose.position);
+          scratchCamera.up.copy(curPose.up);
+          scratchCamera.lookAt(curPose.target);
+          camera.position.copy(curPose.position);
+          camera.quaternion.copy(scratchCamera.quaternion);
+          camera.up.copy(curPose.up);
+        }
+      }
       camera.near = 0.5 * MM;
       camera.far = 0.5;
       camera.fov = state.fovDeg;
@@ -372,7 +425,7 @@ export function createInteriorCameraController(opts: {
       camera.updateMatrixWorld();
       spot.power = state.lightLumens;
       spot.angle = clamp(radians(state.fovDeg * 0.55), 0.1, Math.PI * 0.48);
-      fill.power = state.lightLumens * 0.12;
+      fill.power = state.lightLumens * 0.16;
       updateObjects();
       return true;
     },

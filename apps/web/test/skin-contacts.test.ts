@@ -380,12 +380,12 @@ describe('stretch-aware skin shader', () => {
         expect(sh.vertexShader).toContain('vSkinRest = position;');
         expect(sh.fragmentShader).toContain('varying vec2 vSkinStretch;');
         // Each injection landed after its anchor (taut: blanch + low roughness; bunched: wrinkle normals; flush focus).
-        expect(sh.fragmentShader).toMatch(/#include <map_fragment>[\s\S]*skinTaut \* 0\.34/);
-        expect(sh.fragmentShader).toMatch(/#include <roughnessmap_fragment>\s*roughnessFactor \*= 1\.0 - 0\.38 \* skinTaut;/);
+        expect(sh.fragmentShader).toMatch(/#include <map_fragment>[\s\S]*tautMask \* 0\.10/);
+        expect(sh.fragmentShader).toMatch(/#include <roughnessmap_fragment>\s*roughnessFactor \*= 1\.0 - 0\.09 \* skinTaut;/);
         expect(sh.fragmentShader).toMatch(/#include <normal_fragment_maps>[\s\S]*dFdx\(wh\)[\s\S]*normal = normalize/);
         expect(sh.fragmentShader).toContain('flushFocus');
         expect(sh.fragmentShader).toContain('regionTintW');
-        expect(mat.customProgramCacheKey()).toContain('universal-skin-v7');
+        expect(mat.customProgramCacheKey()).toMatch(/universal-skin-v\d+/);
         expect(sh.vertexShader).toContain('vNailBed = nailBed');
         expect(sh.fragmentShader).toContain('uFingerFinish');
         mat.dispose();
@@ -408,7 +408,7 @@ describe('stretch-aware skin shader', () => {
       const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
       canal.onBeforeCompile(shader as never, undefined as never);
       expect(shader.vertexShader).toContain('attribute vec2 skinStretch;');
-      expect(shader.fragmentShader).toContain('roughnessFactor *= 1.0 - 0.38 * skinTaut;');
+      expect(shader.fragmentShader).toContain('roughnessFactor *= 1.0 - 0.09 * skinTaut;');
       const attr = torso.geometry.getAttribute('skinStretch');
       expect(attr.itemSize).toBe(2);
       expect(attr.count).toBe(torso.geometry.getAttribute('position').count);

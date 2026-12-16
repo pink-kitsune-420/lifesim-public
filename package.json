@@ -33,6 +33,8 @@
     "desktop:build": "npm run build -w @lifesim/desktop",
     "extension:check": "node --experimental-strip-types scripts/check-extension.mjs",
     "room:test": "node --test apps/relay/room.test.mjs",
+    "world:server": "node apps/world-server/server.mjs",
+    "world:test": "node --test apps/world-server/server.test.mjs",
     "desktop:test": "npm run test -w @lifesim/desktop",
     "tk": "tsx scripts/tk.ts",
     "verify": "npm run typecheck && npm run format:check && npm test && npm run room:test && npm run licenses && npm run build && npm run sim -- 7 1 --quiet && playwright test",

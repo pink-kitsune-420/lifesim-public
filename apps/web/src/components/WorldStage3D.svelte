@@ -1,0 +1,1454 @@
+<script lang="ts">
+  import * as THREE from 'three';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import {
+    BUILTIN_POSES,
+    ELECTROLYSIS_COST_PER_ZONE,
+    LASER_COST_PER_ZONE,
+    applyElectrolysisSession,
+    applyLaserHairReduction,
+    bodyHairOf,
+    hairVisualStage,
+    hairZoneLabel,
+    isAdultHooksAllowed,
+    rigPaletteFromVisualSpec,
+    roomsOfPlace,
+    shaveHairZones,
+    trimHairZones,
+    visualSpecFromCharacter,
+    washKitchenDishes,
+    waxHairZones,
+    type RigPalette,
+  } from '@lifesim/bundled';
+  import { ADULT_AGE, minuteOfDay } from '@lifesim/engine';
+  import { currentArtStyle } from '../lib/art-style.svelte';
+  import { skyAt } from '../lib/sky';
+  import { ANATOMY_DETAIL_PRESETS } from '../lib/rig3d/anatomy-detail';
+  import { beginFlatAnimeScenePass } from '../lib/rig3d/flat-anime-uniforms';
+  import { buildProceduralAnimeRig } from '../lib/rig3d/procedural-anime-rig';
+  import type { BodyAnimationId, Rig3DInstance } from '../lib/rig3d/rig3d-types';
+  import { resolveStyleProfile } from '../lib/rig3d/style-profile';
+  import { computeWalkMoveVector, createWorldCameraController, raycastFloorTarget, type WorldCameraMode } from '../lib/rig3d/world-camera';
+  import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
+  import { rig3DAnimationHooksOf, roomPropHooksOf } from '../lib/rig3d/mod-hooks';
+  import { session } from '../lib/session.svelte';
+  import { ui } from '../lib/ui.svelte';
+  import {
+    buildRoomActivityStations,
+    completeActivityStation,
+    findNearestActivityStation,
+    launchActivityStation,
+    seatActorAtStation,
+    type ActivityStation,
+  } from '../lib/world/activity-stations';
+  import { AICompanionManager, generateCompanionReply } from '../lib/world/ai-companions';
+  import { worldMultiplayer } from '../lib/world/multiplayer-client';
+  import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
+  import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
+  import ModHudOverlay from './ModHudOverlay.svelte';
+
+  let {
+    mode = '3d',
+  }: {
+    mode?: '3d' | '2.5d' | 'hybrid';
+  } = $props();
+
+  const art = $derived(currentArtStyle());
+
+  let canvasEl = $state<HTMLCanvasElement | null>(null);
+  let webglFailed = $state(false);
+  let cameraMode = $state<WorldCameraMode>(untrack(() => (mode === '2.5d' ? 'isometric-25d' : 'third-person')));
+  let fovDeg = $state(68);
+  let headBob = $state(false);
+  let pointerLockActive = $state(false);
+  let companionCount = $state(1);
+  let chatInput = $state('');
+  let chatLog = $state<{ who: string; text: string }[]>([]);
+  let activeWear = $state<'clothed' | 'basewear' | 'uncensored'>('clothed');
+  let activePosture = $state<WorldPosture>('stand');
+  let activeRoomId = $state('');
+  let nearestStation = $state<ActivityStation | null>(null);
+  let hairStationModal = $state<'grooming' | 'clinic-hair' | null>(null);
+  let statusNotice = $state<string | null>(null);
+  let mpRevision = $state(0);
+  let directorOpen = $state(false);
+  let directorBodyLoop = $state<string>('auto');
+  let directorModAnim = $state<string>('');
+  let directorIntensity = $state(1.0);
+  let directorRhythm = $state(1.0);
+  let directorCompanionSync = $state(false);
+  let enabledRoomPropIds = $state<string[]>([]);
+  const directorModClips = $derived.by(() => {
+    void activeWear;
+    const age = session.game?.player.age ?? ADULT_AGE;
+    return rig3DAnimationHooksOf({ actorAge: age, includeAdult: adultAllowed && activeWear === 'uncensored' });
+  });
+  const directorRoomProps = $derived.by(() => {
+    void activeRoomId;
+    void activeWear;
+    const age = session.game?.player.age ?? ADULT_AGE;
+    const kind = worldCtrl?.getZone().room.kind || 'living';
+    return roomPropHooksOf({ roomKind: kind, actorAge: age, includeAdult: adultAllowed && activeWear === 'uncensored' });
+  });
+
+  // Mobile virtual joystick state
+  let joystickActive = $state(false);
+  let joystickVec = $state({ x: 0, y: 0 });
+  let joyOrigin = { x: 0, y: 0 };
+
+  const keysHeld = { forward: false, backward: false, left: false, right: false, sprint: false };
+  const camCtrl = createWorldCameraController({
+    mode: untrack(() => (mode === '2.5d' ? 'isometric-25d' : 'third-person')),
+    yawRad: 0,
+    fovDeg: 68,
+    headBob: false,
+  });
+
+  let worldCtrl = $state.raw<WorldController | null>(null);
+  let boundGame: typeof session.game = null;
+  const companionMgr = new AICompanionManager();
+  let stations: ActivityStation[] = [];
+
+  // Three.js runtime
+  let renderer: THREE.WebGLRenderer | null = null;
+  let scene: THREE.Scene | null = null;
+  let perspCam: THREE.PerspectiveCamera | null = null;
+  let orthoCam: THREE.OrthographicCamera | null = null;
+  let hemiLight: THREE.HemisphereLight | null = null;
+  let keyLight: THREE.DirectionalLight | null = null;
+  let rimLight: THREE.DirectionalLight | null = null;
+  let fillLight: THREE.DirectionalLight | null = null;
+  let roomGroup: THREE.Group | null = null;
+  let builtRoom: BuiltArchitecturalRoom | null = null;
+  let frontWallMesh: THREE.Mesh | null = null;
+  let frontCurbMesh: THREE.Mesh | null = null;
+  let ceilingMesh: THREE.Mesh | null = null;
+  let playerRig: Rig3DInstance | null = null;
+  let playerRigKey = '';
+  const actorRigs = new Map<string, { rig: Rig3DInstance; key: string; x: number; z: number; yawRad: number }>();
+  let builtZoneId = '';
+  let rafId = 0;
+  let dragging = false;
+  let dragMoved = false;
+  let lastPointer = { x: 0, y: 0 };
+
+  const adultAllowed = $derived.by(() => {
+    session.version;
+    return isAdultHooksAllowed(ADULT_AGE);
+  });
+
+  $effect(() => {
+    if (mode === '2.5d') {
+      cameraMode = 'isometric-25d';
+      camCtrl.setMode('isometric-25d');
+    } else if (cameraMode === 'isometric-25d' && mode === '3d') {
+      cameraMode = 'third-person';
+      camCtrl.setMode('third-person');
+    }
+  });
+
+  $effect(() => {
+    camCtrl.setOptions({ mode: cameraMode, fovDeg, headBob });
+  });
+
+  $effect(() => {
+    return worldMultiplayer.onChange(() => {
+      mpRevision++;
+    });
+  });
+
+  function postureToBodyLoop(posture: WorldPosture, locomotion: 'idle' | 'walk' | 'run'): BodyAnimationId {
+    if (locomotion === 'run') return 'run';
+    if (locomotion === 'walk') return 'walk';
+    if (posture === 'sit') return 'seated';
+    if (posture === 'lie') return 'lying';
+    if (posture === 'kneel') return 'kneeling';
+    return 'idle';
+  }
+
+  function buildPaletteForActor(
+    name: string,
+    wearMode: string,
+    overrides?: { skin?: string; hair?: string; hairStyle?: string; top?: string; bottom?: string },
+  ): RigPalette {
+    const g = session.game;
+    const baseSpec = g ? visualSpecFromCharacter(g.player) : {};
+    const pal = rigPaletteFromVisualSpec({
+      ...baseSpec,
+      ...(overrides?.skin ? { skin: overrides.skin } : {}),
+      ...(overrides?.hair ? { hair: overrides.hair } : {}),
+      ...(overrides?.hairStyle ? { hairStyle: overrides.hairStyle } : {}),
+    });
+    const safeWear = wearMode === 'uncensored' && adultAllowed ? 'uncensored' : wearMode === 'basewear' ? 'basewear' : 'clothed';
+    return {
+      ...pal,
+      displayName: name,
+      age: Math.max(ADULT_AGE, g?.player.age ?? 24),
+      dressState: safeWear,
+      ...(overrides?.top ? { top: overrides.top } : {}),
+      ...(overrides?.bottom ? { bottom: overrides.bottom } : {}),
+    };
+  }
+
+  function rebuildRoomGeometry() {
+    if (!scene || !worldCtrl || !session.game) return;
+    const zone = worldCtrl.getZone();
+    const place = session.game.world.places[session.game.player.location];
+    if (!place) return;
+    builtZoneId = zone.zoneId;
+    activeRoomId = zone.room.id;
+
+    if (builtRoom) {
+      builtRoom.dispose();
+      builtRoom = null;
+    } else if (roomGroup) {
+      roomGroup.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry.dispose();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material.dispose();
+        }
+      });
+    }
+    if (roomGroup) scene.remove(roomGroup);
+
+    builtRoom = buildArchitecturalRoom({
+      game: session.game,
+      place,
+      zone,
+      cameraMode,
+      actorAge: session.game.player.age ?? ADULT_AGE,
+      allowAdultProps: adultAllowed && activeWear === 'uncensored',
+      enabledPropIds: enabledRoomPropIds,
+      minute: minuteOfDay(session.game.world.time),
+    });
+    roomGroup = builtRoom.group;
+    frontCurbMesh = builtRoom.frontCurbMesh;
+    frontWallMesh = builtRoom.frontWallMesh;
+    ceilingMesh = builtRoom.ceilingMesh;
+
+    const w = zone.space.width;
+    const d = zone.space.depth;
+
+    // Activity stations (tables, stove, sink, mat, couch/bed beacons)
+    stations = buildRoomActivityStations(place, zone.room, zone);
+    const stationColors: Record<string, string> = {
+      chess: '#38bdf8',
+      checkers: '#60a5fa',
+      poker: '#34d399',
+      solitaire: '#4ade80',
+      cooking: '#fb923c',
+      dishwash: '#22d3ee',
+      workout: '#f472b6',
+      minigame: '#a78bfa',
+    };
+    for (const st of stations) {
+      const col = stationColors[st.kind] || '#a78bfa';
+      const isFloorSpot = st.furnitureType === 'mat' || st.furnitureType === 'couch' || st.furnitureType === 'bed';
+      const meshH = st.furnitureType === 'mat' ? 0.04 : isFloorSpot ? 0.24 : 0.66;
+      const offsetZ = st.z - 0.62 > -d / 2 + 0.45 ? -0.62 : 0.62;
+      const propX = isFloorSpot ? st.x : st.x;
+      const propZ = isFloorSpot ? st.z : st.z + offsetZ;
+      const stMesh = new THREE.Mesh(
+        isFloorSpot ? new THREE.BoxGeometry(0.95, meshH, 0.65) : new THREE.CylinderGeometry(0.28, 0.22, meshH, 16),
+        new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.65 }),
+      );
+      stMesh.position.set(propX, meshH / 2, propZ);
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.03, 18),
+        new THREE.MeshStandardMaterial({ color: col, emissive: new THREE.Color(col), emissiveIntensity: 0.55 }),
+      );
+      beacon.position.set(propX, meshH + 0.02, propZ);
+      const floorRing = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.015, 20),
+        new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.35 }),
+      );
+      floorRing.position.set(st.x, 0.01, st.z);
+      roomGroup.add(stMesh, beacon, floorRing);
+    }
+
+    scene.add(roomGroup);
+  }
+
+  function syncPlayerRig() {
+    if (!scene || !worldCtrl) return;
+    const p = worldCtrl.getPlayer();
+    const key = `${p.name}:${p.wearMode}:${art.id}`;
+    if (playerRig && playerRigKey === key) return;
+    if (playerRig) {
+      scene.remove(playerRig.root);
+      playerRig.dispose();
+      playerRig = null;
+    }
+    const pal = buildPaletteForActor(p.name, p.wearMode);
+    playerRig = buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
+    playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+    playerRigKey = key;
+    scene.add(playerRig.root);
+  }
+
+  function actorVitalityOf(charId?: string): { energy01: number; mood01: number } {
+    const g = session.game;
+    const id = charId || g?.player.id;
+    if (!g || !id || !g.world.characters[id]) return { energy01: 0.72, mood01: 0.65 };
+    const energy = g.stat(id, 'need.energy');
+    const mood = g.derived(id, 'mood');
+    return {
+      energy01: Number.isFinite(energy) ? Math.max(0, Math.min(1, energy / 100)) : 0.72,
+      mood01: Number.isFinite(mood) ? Math.max(0, Math.min(1, mood / 100)) : 0.65,
+    };
+  }
+
+  function syncSecondaryActors(actors: readonly WorldActorState[], dt: number, elapsed: number) {
+    if (!scene) return;
+    const activeIds = new Set(actors.map((a) => a.id));
+    for (const [id, entry] of actorRigs.entries()) {
+      if (!activeIds.has(id)) {
+        scene.remove(entry.rig.root);
+        entry.rig.dispose();
+        actorRigs.delete(id);
+      }
+    }
+    for (const actor of actors.slice(0, 8)) {
+      const key = `${actor.name}:${actor.wearMode}:${art.id}`;
+      let entry = actorRigs.get(actor.id);
+      if (!entry || entry.key !== key) {
+        if (entry) {
+          scene.remove(entry.rig.root);
+          entry.rig.dispose();
+        }
+        const styleSwatches = [
+          { top: '#4338ca', bottom: '#1e293b', skin: 'warm-ivory', hair: 'espresso', hairStyle: 'bob' },
+          { top: '#0f766e', bottom: '#334155', skin: 'olive', hair: 'auburn', hairStyle: 'short' },
+          { top: '#b45309', bottom: '#27272a', skin: 'chestnut', hair: 'black', hairStyle: 'curly' },
+          { top: '#be185d', bottom: '#312e81', skin: 'fair', hair: 'blonde', hairStyle: 'ponytail' },
+        ];
+        let hash = 0;
+        for (let k = 0; k < actor.id.length; k++) hash = (hash * 31 + actor.id.charCodeAt(k)) | 0;
+        const sw = styleSwatches[Math.abs(hash) % styleSwatches.length]!;
+        const pal = buildPaletteForActor(actor.name, actor.wearMode, sw);
+        const rig = buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
+        rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+        entry = { rig, key, x: actor.x, z: actor.z, yawRad: actor.yawRad };
+        actorRigs.set(actor.id, entry);
+        scene.add(rig.root);
+      }
+      let rx = actor.x;
+      let rz = actor.z;
+      for (const st of stations) {
+        const dx = rx - st.x;
+        const dz = rz - st.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.72) {
+          const push = 0.72 - dist;
+          const nx = dist > 1e-3 ? dx / dist : 0.707;
+          const nz = dist > 1e-3 ? dz / dist : 0.707;
+          rx += nx * push;
+          rz += nz * push;
+        }
+      }
+      const prevX = entry.x;
+      const prevZ = entry.z;
+      const prevYaw = entry.yawRad;
+      if (actor.kind === 'peer' || (actor.kind === 'companion' && worldMultiplayer.connected)) {
+        const alpha = Math.min(1, dt * 12);
+        entry.x += (rx - entry.x) * alpha;
+        entry.z += (rz - entry.z) * alpha;
+        let diff = (actor.yawRad - entry.yawRad) % (Math.PI * 2);
+        if (diff > Math.PI) diff -= Math.PI * 2;
+        else if (diff < -Math.PI) diff += Math.PI * 2;
+        entry.yawRad += diff * alpha;
+      } else {
+        entry.x = rx;
+        entry.z = rz;
+        entry.yawRad = actor.yawRad;
+      }
+      const distDelta = actor.distanceDeltaM ?? Math.hypot(entry.x - prevX, entry.z - prevZ);
+      const speedMps = actor.speedMps ?? (dt > 1e-4 ? distDelta / dt : 0);
+      const angVel = actor.angularVelRadPerSec ?? (dt > 1e-4 ? (entry.yawRad - prevYaw) / dt : 0);
+      const vit = actorVitalityOf(actor.kind === 'npc' ? actor.id : undefined);
+
+      entry.rig.root.position.set(entry.x, actor.y, entry.z);
+      entry.rig.root.rotation.y = entry.yawRad;
+      entry.rig.setAnimationState?.({
+        bodyLoop: postureToBodyLoop(actor.posture, actor.locomotion),
+        locomotion: {
+          speedMps,
+          forwardSpeedMps: actor.forwardSpeedMps ?? speedMps,
+          strafeSpeedMps: actor.strafeSpeedMps ?? 0,
+          angularVelRadPerSec: angVel,
+          distanceDeltaM: distDelta,
+          energy01: vit.energy01,
+          mood01: vit.mood01,
+        },
+      });
+      entry.rig.update?.(dt, elapsed);
+    }
+  }
+
+  function interactWithStation(station: ActivityStation) {
+    const g = session.game;
+    if (!g || !worldCtrl) return;
+    seatActorAtStation(worldCtrl, station);
+    activePosture = station.posture;
+
+    if (station.kind === 'cooking') {
+      ui.open('kitchen', null);
+      return;
+    }
+    if (station.kind === 'dishwash') {
+      ui.openStage({
+        kind: 'dishwash',
+        dirtyCount: 4,
+        onScrubComplete: () => {
+          session.mutate((game) => {
+            washKitchenDishes(game, game.player.id, game.player.location, { scrubbed: true });
+          });
+          ui.closeStage();
+        },
+        onQuickWash: () => {
+          session.mutate((game) => {
+            washKitchenDishes(game, game.player.id, game.player.location, { scrubbed: false });
+          });
+          ui.closeStage();
+        },
+      });
+      return;
+    }
+    if (station.kind === 'workout') {
+      ui.open('train', null);
+      return;
+    }
+    if (station.kind === 'grooming' || station.kind === 'clinic-hair') {
+      hairStationModal = station.kind;
+      return;
+    }
+    if (station.kind === 'minigame' && station.minigameSpec) {
+      ui.openStage({
+        kind: 'minigame',
+        spec: station.minigameSpec,
+        optionLabel: station.label,
+        onComplete: (score, autoCompleted) => {
+          session.mutate((game) => {
+            completeActivityStation(game, station, score, autoCompleted);
+          });
+          statusNotice = `Completed ${station.label} (${Math.round(score)}%)`;
+        },
+      });
+      return;
+    }
+    // Board & card tables (Chess, Checkers, Poker, Solitaire)
+    const companionId = worldCtrl.getCompanionsInRoom()[0]?.id ?? null;
+    session.mutate((game) => {
+      launchActivityStation(game, station, {
+        companionId,
+        multiplayerRoomId: worldMultiplayer.connected ? station.tableId : null,
+      });
+    });
+    if (worldMultiplayer.connected && station.tableId && (station.kind === 'chess' || station.kind === 'checkers' || station.kind === 'poker')) {
+      worldMultiplayer.joinTable(station.tableId, station.kind);
+    }
+  }
+
+  async function sendRoomOrCompanionChat(e?: Event) {
+    e?.preventDefault();
+    const text = chatInput.trim();
+    if (!text) return;
+    chatInput = '';
+    const g = session.game;
+    chatLog = [...chatLog.slice(-19), { who: g?.player.name || 'You', text }];
+    if (worldMultiplayer.connected) {
+      worldMultiplayer.sendChat(text, 'room');
+    }
+    const firstCompanion = companionMgr.getCompanions()[0];
+    if (g && firstCompanion) {
+      const reply = await generateCompanionReply(g, firstCompanion, text, { allowHostLlm: !worldMultiplayer.connected });
+      chatLog = [...chatLog.slice(-19), { who: firstCompanion.name, text: reply.text }];
+    }
+  }
+
+  function handleCanvasClick(e: MouseEvent) {
+    if (dragMoved || !canvasEl || !perspCam || !orthoCam || !worldCtrl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const ndcX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    const hit = raycastFloorTarget(ndcX, ndcY, activeCam, 0);
+    if (hit) worldCtrl.setWalkTarget(hit.x, hit.z);
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const k = e.key.toLowerCase();
+    if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
+    else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
+    else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;
+    else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = true;
+    else if (e.key === 'Shift') keysHeld.sprint = true;
+    else if (k === 'e' && nearestStation) {
+      e.preventDefault();
+      interactWithStation(nearestStation);
+    }
+  }
+
+  function onKeyUp(e: KeyboardEvent) {
+    const k = e.key.toLowerCase();
+    if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
+    else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
+    else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = false;
+    else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = false;
+    else if (e.key === 'Shift') keysHeld.sprint = false;
+  }
+
+  function onJoyPointerDown(e: PointerEvent) {
+    joystickActive = true;
+    joyOrigin = { x: e.clientX, y: e.clientY };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  function onJoyPointerMove(e: PointerEvent) {
+    if (!joystickActive) return;
+    const maxR = 34;
+    const dx = e.clientX - joyOrigin.x;
+    const dy = e.clientY - joyOrigin.y;
+    const mag = Math.hypot(dx, dy);
+    const scale = mag > maxR ? maxR / mag : 1;
+    joystickVec = { x: (dx * scale) / maxR, y: (dy * scale) / maxR };
+  }
+  function onJoyPointerUp() {
+    joystickActive = false;
+    joystickVec = { x: 0, y: 0 };
+  }
+
+  onMount(() => {
+    if (!canvasEl || !session.game) return;
+    boundGame = session.game;
+    worldCtrl = new WorldController(session.game, activeWear);
+    companionMgr.setCount(companionCount, worldCtrl.getZone());
+
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: false, alpha: true, preserveDrawingBuffer: true });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.setClearColor('#151926', 1);
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color('#151926');
+      perspCam = new THREE.PerspectiveCamera(fovDeg, 16 / 9, 0.04, 50);
+      orthoCam = new THREE.OrthographicCamera(-2, 2, 2, -2, 0.05, 30);
+
+      hemiLight = new THREE.HemisphereLight('#dce6ff', '#5c4938', 0.65);
+      keyLight = new THREE.DirectionalLight('#fff2df', 1.2);
+      keyLight.position.set(3, 5, 4);
+      rimLight = new THREE.DirectionalLight('#b4d0ff', 0.45);
+      rimLight.position.set(-3, 3, -3);
+      fillLight = new THREE.DirectionalLight('#ffecda', 0.35);
+      fillLight.position.set(0, 2, 4);
+      const ceilingLamp = new THREE.PointLight('#fff4e4', 1.35, 14);
+      ceilingLamp.position.set(0, 2.45, 0);
+      scene.add(hemiLight, keyLight, rimLight, fillLight, ceilingLamp);
+
+      rebuildRoomGeometry();
+      syncPlayerRig();
+    } catch {
+      webglFailed = true;
+      return;
+    }
+
+    let lastMs = performance.now();
+    let elapsed = 0;
+    const loop = (nowMs: number) => {
+      rafId = requestAnimationFrame(loop);
+      if (!renderer || !scene || !perspCam || !orthoCam || !worldCtrl || !canvasEl) return;
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      elapsed += dt;
+
+      const cw = Math.max(240, canvasEl.clientWidth);
+      const ch = Math.max(180, canvasEl.clientHeight);
+      if (canvasEl.width !== cw || canvasEl.height !== ch) {
+        renderer.setSize(cw, ch, false);
+      }
+
+      if (session.game && session.game !== boundGame) {
+        boundGame = session.game;
+        worldCtrl = new WorldController(session.game, activeWear);
+        builtZoneId = '';
+      }
+      worldCtrl.syncFromGame(false);
+      if (session.game && hemiLight && keyLight && scene) {
+        const g = session.game;
+        const w = g.world.flags.weather as { id?: string } | undefined;
+        const m = minuteOfDay(g.world.time);
+        const sky = skyAt(m, w?.id);
+        const daylight = Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((m - 330) / 840) * Math.PI))));
+        hemiLight.intensity = 0.42 + daylight * 0.34;
+        keyLight.intensity = 0.72 + daylight * 0.62;
+        if (scene.background instanceof THREE.Color) {
+          scene.background.set(sky.horizon).lerp(new THREE.Color('#151926'), 0.68);
+        }
+      }
+      const zone = worldCtrl.getZone();
+      if (zone.zoneId !== builtZoneId) {
+        rebuildRoomGeometry();
+      }
+      if (companionMgr.getCount() !== companionCount) {
+        companionMgr.setCount(companionCount, zone);
+      }
+
+      const camYaw = camCtrl.getOptions().yawRad;
+      const walk = computeWalkMoveVector(keysHeld, joystickVec, camYaw);
+      const isFpv = cameraMode === 'first-person';
+      const stepRes = worldCtrl.step(
+        dt,
+        {
+          moveX: walk.moveX,
+          moveZ: walk.moveZ,
+          sprint: walk.sprint,
+          facingYawRad: camYaw + Math.PI,
+          strafeMode: isFpv,
+        },
+        (portal) => {
+          if (portal.kind === 'door' && portal.targetRoomId) {
+            session.version++;
+            statusNotice = `Entered ${portal.label.replace(/^To /, '')}`;
+          } else if (portal.kind === 'exit') {
+            statusNotice = 'Near front door — use Act → Go to travel outdoors.';
+          }
+        },
+      );
+      if (stepRes.portalTriggered?.kind === 'door') {
+        rebuildRoomGeometry();
+      }
+
+      companionMgr.tick(dt, worldCtrl.getZone(), stations);
+      const player = worldCtrl.getPlayer();
+      activePosture = player.posture;
+      nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
+
+      if (worldMultiplayer.connected) {
+        worldMultiplayer.sendTransform({
+          roomId: player.roomId,
+          x: player.x,
+          z: player.z,
+          yawRad: player.yawRad,
+          posture: player.posture,
+          locomotion: player.locomotion,
+          wearMode: player.wearMode,
+        });
+      }
+
+      syncPlayerRig();
+      if (playerRig) {
+        const vit = actorVitalityOf();
+        playerRig.root.position.set(player.x, player.y, player.z);
+        playerRig.root.rotation.y = player.yawRad;
+        playerRig.setAnimationState?.({
+          bodyLoop: directorBodyLoop !== 'auto' ? (directorBodyLoop as BodyAnimationId) : postureToBodyLoop(player.posture, player.locomotion),
+          activeModAnimationId: directorModAnim || null,
+          motionIntensity: directorIntensity,
+          motionRhythm: directorRhythm,
+          locomotion: {
+            speedMps: player.speedMps ?? 0,
+            forwardSpeedMps: player.forwardSpeedMps ?? 0,
+            strafeSpeedMps: player.strafeSpeedMps ?? 0,
+            angularVelRadPerSec: player.angularVelRadPerSec ?? 0,
+            distanceDeltaM: player.distanceDeltaM ?? 0,
+            energy01: vit.energy01,
+            mood01: vit.mood01,
+            isFirstPerson: isFpv,
+            grounded: true,
+          },
+        });
+        playerRig.update?.(dt, elapsed);
+        playerRig.root.updateMatrixWorld(true);
+      }
+
+      const remotePeers: WorldActorState[] = [...worldMultiplayer.peers.values()]
+        .filter((p) => !p.hidden && p.roomId === player.roomId)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          kind: 'peer',
+          roomId: p.roomId,
+          x: p.x,
+          y: 0,
+          z: p.z,
+          yawRad: p.yawRad,
+          posture: p.posture,
+          locomotion: p.locomotion,
+          wearMode: p.wearMode,
+        }));
+
+      const hostCompanions: WorldActorState[] = worldMultiplayer.connected
+        ? worldMultiplayer.companions
+            .filter((c) => c.roomId === player.roomId)
+            .map((c) => ({
+              id: c.id,
+              name: c.name,
+              kind: 'companion',
+              roomId: c.roomId,
+              x: c.x,
+              y: 0,
+              z: c.z,
+              yawRad: c.yawRad,
+              posture: c.posture,
+              locomotion: 'walk',
+              wearMode: 'clothed',
+            }))
+        : [];
+      const localCompanions = worldMultiplayer.connected ? [] : companionMgr.toWorldActors();
+      const secondary = [...worldCtrl.getNpcsInRoom(), ...localCompanions, ...hostCompanions, ...remotePeers];
+      syncSecondaryActors(secondary, dt, elapsed);
+      if (builtRoom) {
+        builtRoom.updateProps(dt, elapsed);
+        if (session.game) builtRoom.updateTimeOfDay(minuteOfDay(session.game.world.time));
+      }
+
+      const camRes = camCtrl.update({
+        camera: perspCam,
+        orthoCamera: orthoCam,
+        aspect: cw / Math.max(1, ch),
+        dtSeconds: dt,
+        elapsedSeconds: elapsed,
+        playerRig,
+        playerPos: { x: player.x, y: player.y, z: player.z },
+        playerYawRad: player.yawRad,
+        locomotion: player.locomotion,
+        roomBounds: zone.bounds,
+      });
+      if (frontWallMesh) frontWallMesh.visible = camRes.isFirstPerson;
+      if (ceilingMesh) ceilingMesh.visible = camRes.isFirstPerson;
+      if (frontCurbMesh) frontCurbMesh.visible = !camRes.isFirstPerson;
+
+      const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
+      if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
+        const flatProfile = resolveStyleProfile(art.render);
+        const restoreFlat = beginFlatAnimeScenePass(
+          scene,
+          { renderer, hemiLight, keyLight, rimLight, fillLight, floorGroup: null, shadowMesh: null },
+          art.render,
+          flatProfile,
+          { renderStyle: 'auto', hideStageHelpers: false },
+        );
+        try {
+          renderer.render(scene, camRes.activeCamera);
+        } finally {
+          restoreFlat();
+        }
+      } else {
+        renderer.render(scene, camRes.activeCamera);
+      }
+    };
+    rafId = requestAnimationFrame(loop);
+  });
+
+  onDestroy(() => {
+    cancelAnimationFrame(rafId);
+    if (playerRig) {
+      playerRig.dispose();
+      playerRig = null;
+    }
+    for (const entry of actorRigs.values()) entry.rig.dispose();
+    actorRigs.clear();
+    renderer?.dispose();
+    renderer = null;
+  });
+
+  const roomsInPlace = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    const place = g ? g.world.places[g.player.location] : undefined;
+    return place ? roomsOfPlace(place) : [];
+  });
+
+  const mp = $derived.by(() => {
+    mpRevision;
+    return {
+      connected: worldMultiplayer.connected,
+      clothedFallbackActive: worldMultiplayer.clothedFallbackActive,
+      pendingPrompt: worldMultiplayer.pendingPrompt,
+      chat: worldMultiplayer.chat,
+      peers: [...worldMultiplayer.peers.values()].filter((p) => p.roomId === activeRoomId),
+    };
+  });
+
+  const peersInRoom = $derived(mp.peers);
+</script>
+
+<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} />
+
+<section class="world-stage" class:hybrid={mode === 'hybrid'} aria-label="Interactive 3D/2.5D World" data-testid="world-stage-3d">
+  <div class="world-viewport">
+    {#if webglFailed}
+      <div class="world-fallback">WebGL unavailable — switch back to Text Mode in the top bar.</div>
+    {:else}
+      <canvas
+        bind:this={canvasEl}
+        class="world-canvas rig3d-canvas"
+        onclick={handleCanvasClick}
+        onpointerdown={(e) => {
+          dragging = true;
+          dragMoved = false;
+          lastPointer = { x: e.clientX, y: e.clientY };
+        }}
+        onpointermove={(e) => {
+          if (document.pointerLockElement === canvasEl) {
+            camCtrl.applyLookDelta(e.movementX, e.movementY);
+            return;
+          }
+          if (!dragging) return;
+          const dx = e.clientX - lastPointer.x;
+          const dy = e.clientY - lastPointer.y;
+          if (Math.hypot(dx, dy) > 3) dragMoved = true;
+          lastPointer = { x: e.clientX, y: e.clientY };
+          camCtrl.applyLookDelta(dx, dy);
+        }}
+        onpointerup={() => (dragging = false)}
+        onwheel={(e) => {
+          e.preventDefault();
+          camCtrl.applyZoomDelta(Math.sign(e.deltaY));
+        }}
+      ></canvas>
+    {/if}
+
+    <div class="hud-top-bar">
+      <div class="hud-top-left">
+        <div class="pill-group" role="group" aria-label="Camera perspective">
+          {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
+            <button type="button" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
+              {label}
+            </button>
+          {/each}
+        </div>
+        <div class="pill-group" role="group" aria-label="Posture">
+          {#each [['stand', 'Stand'], ['sit', 'Sit'], ['lie', 'Lie'], ['kneel', 'Kneel']] as [pId, pLabel] (pId)}
+            <button
+              type="button"
+              class:active={activePosture === pId}
+              onclick={() => {
+                activePosture = pId as WorldPosture;
+                worldCtrl?.setPosture(activePosture);
+              }}
+            >
+              {pLabel}
+            </button>
+          {/each}
+        </div>
+        <div class="pill-group" role="group" aria-label="Presentation">
+          <button
+            type="button"
+            class:active={activeWear === 'clothed'}
+            onclick={() => {
+              activeWear = 'clothed';
+              worldCtrl?.setWearMode('clothed');
+            }}
+          >
+            Clothed
+          </button>
+          <button
+            type="button"
+            class:active={activeWear === 'basewear'}
+            onclick={() => {
+              activeWear = 'basewear';
+              worldCtrl?.setWearMode('basewear');
+            }}
+          >
+            Loungewear
+          </button>
+          {#if adultAllowed}
+            <button
+              type="button"
+              class:active={activeWear === 'uncensored'}
+              onclick={() => {
+                activeWear = 'uncensored';
+                worldCtrl?.setWearMode('uncensored');
+              }}
+            >
+              Uncensored (18+)
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      <div class="hud-top-right">
+        <label class="hud-slider">
+          <span>FOV {fovDeg}°</span>
+          <input type="range" min="55" max="105" bind:value={fovDeg} />
+        </label>
+        <label class="hud-check">
+          <input type="checkbox" bind:checked={headBob} />
+          <span>Head Bob</span>
+        </label>
+        <button
+          type="button"
+          class="hud-btn"
+          onclick={() => {
+            if (document.pointerLockElement === canvasEl) {
+              document.exitPointerLock();
+              pointerLockActive = false;
+            } else {
+              canvasEl?.requestPointerLock?.();
+              pointerLockActive = true;
+            }
+          }}
+        >
+          {pointerLockActive ? 'Unlock Cursor' : 'Mouse Look'}
+        </button>
+        <button type="button" class="hud-btn" onclick={() => (directorOpen = !directorOpen)} data-testid="world-director-toggle">
+          {directorOpen ? 'Close Director' : 'Quick Director'}
+        </button>
+        <button type="button" class="hud-btn" onclick={() => ui.openMultiplayer()}>
+          {mp.connected ? 'MP Connected' : 'Multiplayer'}
+        </button>
+      </div>
+    </div>
+
+    {#if directorOpen}
+      <div class="director-drawer" data-testid="world-quick-director">
+        <div class="side-head">
+          <strong>Quick Action &amp; Pose Director</strong>
+          <button type="button" onclick={() => (directorOpen = false)}>×</button>
+        </div>
+        <label>
+          <span>Motion Loop</span>
+          <select bind:value={directorBodyLoop} aria-label="Director motion loop">
+            <option value="auto">Auto (Movement &amp; Posture)</option>
+            {#each BODY_ANIMATION_CATALOG.filter((e) => e.bodyLoop) as entry (entry.id)}
+              <option value={entry.bodyLoop}>{entry.label}</option>
+            {/each}
+          </select>
+        </label>
+        {#if directorModClips.length > 0}
+          <label>
+            <span>Add-on Clip</span>
+            <select bind:value={directorModAnim} aria-label="Director add-on clip">
+              <option value="">None</option>
+              {#each directorModClips as clip (clip.id)}
+                <option value={clip.id}>{clip.label}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        <label>
+          <span>Rhythm {directorRhythm.toFixed(2)}x</span>
+          <input type="range" min={0.4} max={2.4} step={0.1} bind:value={directorRhythm} />
+        </label>
+        <label>
+          <span>Intensity {Math.round(directorIntensity * 100)}%</span>
+          <input type="range" min={0.3} max={1.8} step={0.1} bind:value={directorIntensity} />
+        </label>
+        {#if companionCount > 0}
+          <button
+            type="button"
+            class="hud-btn"
+            onclick={() => {
+              directorCompanionSync = !directorCompanionSync;
+              statusNotice = directorCompanionSync
+                ? 'Synced nearby consenting companion into scene staging.'
+                : 'Companion returned to autonomous routine.';
+            }}
+          >
+            {directorCompanionSync ? 'Release Synced Partner' : 'Invite Companion Into Scene'}
+          </button>
+        {/if}
+        {#if directorRoomProps.length > 0}
+          <div style="display:flex;flex-direction:column;gap:0.25rem;margin-top:0.2rem;">
+            <span style="font-size:0.72rem;opacity:0.85;">Room Props ({worldCtrl?.getZone().room.kind || 'room'})</span>
+            {#each directorRoomProps as prop (prop.id)}
+              {@const mounted = enabledRoomPropIds.includes(prop.id)}
+              <button
+                type="button"
+                class="hud-btn"
+                onclick={() => {
+                  enabledRoomPropIds = mounted ? enabledRoomPropIds.filter((id) => id !== prop.id) : [...enabledRoomPropIds, prop.id];
+                  rebuildRoomGeometry();
+                }}
+              >
+                {mounted ? 'Remove' : 'Mount'}
+                {prop.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
+
+    {#if nearestStation}
+      <div class="interact-banner" data-testid="world-station-prompt">
+        <span>Near <strong>{nearestStation.label}</strong></span>
+        <button type="button" class="primary" onclick={() => nearestStation && interactWithStation(nearestStation)}> [E] Use Station </button>
+      </div>
+    {/if}
+
+    {#if statusNotice}
+      <div class="status-toast">{statusNotice}</div>
+    {/if}
+
+    <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
+
+    <!-- Mobile virtual joystick -->
+    <div
+      class="joystick"
+      role="application"
+      aria-label="Movement joystick"
+      onpointerdown={onJoyPointerDown}
+      onpointermove={onJoyPointerMove}
+      onpointerup={onJoyPointerUp}
+      onpointercancel={onJoyPointerUp}
+    >
+      <div class="joy-knob" style:transform={`translate(${joystickVec.x * 24}px, ${joystickVec.y * 24}px)`}></div>
+    </div>
+
+    {#if hairStationModal && session.game}
+      {@const gHair = bodyHairOf(session.game, session.game.player.id)}
+      <div class="consent-modal" role="dialog" aria-label="Grooming &amp; Clinic Care" data-testid="world-hair-modal" style="max-width:440px;">
+        <div class="side-head">
+          <strong>{hairStationModal === 'clinic-hair' ? 'Clinic Laser & Electrolysis' : 'Bathroom Grooming'}</strong>
+          <button type="button" onclick={() => (hairStationModal = null)}>Close</button>
+        </div>
+        {#if hairStationModal === 'grooming'}
+          <button
+            type="button"
+            onclick={() => {
+              session.mutate((g) => {
+                shaveHairZones(g, g.player.id);
+                g.advance(15);
+              });
+              statusNotice = 'Shaved all body zones smoothly.';
+            }}
+          >
+            Quick Shave All Zones
+          </button>
+        {/if}
+        <div style="display:flex;flex-direction:column;gap:0.35rem;max-height:240px;overflow-y:auto;">
+          {#each Object.entries(gHair.zones) as [zId, zState] (zId)}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;font-size:0.78rem;">
+              <span>
+                <strong>{hairZoneLabel(zId)}</strong>: {hairVisualStage(zState)} ({zState.lengthMm.toFixed(1)}mm)
+                {#if zState.permanentReduction > 0}
+                  · {Math.round(zState.permanentReduction * 100)}% perm{/if}
+              </span>
+              <span style="display:flex;gap:0.25rem;">
+                {#if hairStationModal === 'grooming'}
+                  <button
+                    type="button"
+                    onclick={() =>
+                      session.mutate((g) => {
+                        shaveHairZones(g, g.player.id, [zId]);
+                        g.advance(8);
+                      })}
+                  >
+                    Shave
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() =>
+                      session.mutate((g) => {
+                        trimHairZones(g, g.player.id, [zId], 3);
+                        g.advance(8);
+                      })}
+                  >
+                    Trim
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() =>
+                      session.mutate((g) => {
+                        waxHairZones(g, g.player.id, [zId], 11);
+                        g.advance(20);
+                      })}
+                  >
+                    Wax
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() =>
+                      session.mutate((g) => {
+                        if (g.stat(g.player.id, 'stat.money') < LASER_COST_PER_ZONE) return;
+                        g.addStats(g.player.id, { 'stat.money': -LASER_COST_PER_ZONE });
+                        applyLaserHairReduction(g, g.player.id, zId);
+                        g.advance(40);
+                      })}
+                  >
+                    Laser (${LASER_COST_PER_ZONE})
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() =>
+                      session.mutate((g) => {
+                        if (g.stat(g.player.id, 'stat.money') < ELECTROLYSIS_COST_PER_ZONE) return;
+                        g.addStats(g.player.id, { 'stat.money': -ELECTROLYSIS_COST_PER_ZONE });
+                        applyElectrolysisSession(g, g.player.id, zId);
+                        g.advance(45);
+                      })}
+                  >
+                    Electrolysis (${ELECTROLYSIS_COST_PER_ZONE})
+                  </button>
+                {/if}
+              </span>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    {#if mp.pendingPrompt}
+      {@const promptReq = mp.pendingPrompt}
+      <div class="consent-modal" role="dialog" aria-label="Interaction Consent Prompt" data-testid="mp-consent-prompt">
+        <strong>{promptReq.fromName} requests: {promptReq.actionLabel}</strong>
+        <div class="consent-actions">
+          <button type="button" class="primary" onclick={() => worldMultiplayer.respondInteraction(promptReq.id, true)}> Accept </button>
+          <button type="button" onclick={() => worldMultiplayer.respondInteraction(promptReq.id, false)}>Decline</button>
+        </div>
+      </div>
+    {/if}
+  </div>
+
+  <aside class="world-sidebar">
+    <div class="side-block">
+      <div class="side-head">
+        <strong>Rooms &amp; Quick Actions</strong>
+      </div>
+      <div class="pill-wrap">
+        {#each roomsInPlace as r (r.id)}
+          <button
+            type="button"
+            class:active={activeRoomId === r.id}
+            onclick={() => {
+              session.mutate((game) => {
+                worldCtrl?.enterRoomById(r.id);
+              });
+            }}
+          >
+            {r.name}
+          </button>
+        {/each}
+      </div>
+      <div class="pill-wrap">
+        <button type="button" onclick={(e) => ui.open('act', e.currentTarget)}>Act Menu</button>
+        <button type="button" onclick={(e) => ui.open('stats', e.currentTarget)}>Stats</button>
+        <button type="button" onclick={(e) => ui.openHub('character', 'me', e.currentTarget)}>You</button>
+      </div>
+    </div>
+
+    <div class="side-block">
+      <div class="side-head">
+        <strong>AI Companions ({companionCount})</strong>
+        <input type="range" min="0" max="4" bind:value={companionCount} aria-label="AI companion count" />
+      </div>
+      <div class="chat-feed" data-testid="world-chat-feed">
+        {#each chatLog as item, i (i)}
+          <div class="chat-line"><strong>{item.who}:</strong> {item.text}</div>
+        {/each}
+        {#each mp.chat as item, i (i)}
+          <div class="chat-line"><strong>{item.fromName}:</strong> {item.text}</div>
+        {/each}
+      </div>
+      <form class="chat-form" onsubmit={sendRoomOrCompanionChat}>
+        <input type="text" bind:value={chatInput} placeholder="Say something to room / companion…" data-testid="world-chat-input" />
+        <button type="submit">Send</button>
+      </form>
+    </div>
+
+    {#if mp.connected}
+      <div class="side-block" data-testid="world-mp-peers">
+        <div class="side-head">
+          <strong>Peers in Room ({peersInRoom.length})</strong>
+          <span class="mp-pill">{mp.clothedFallbackActive ? 'Clothed Fallback' : '18+ Opt-In'}</span>
+        </div>
+        {#each peersInRoom as peer (peer.id)}
+          <div class="peer-row">
+            <span>{peer.name} ({peer.wearMode})</span>
+            <div class="peer-btns">
+              <button type="button" onclick={() => worldMultiplayer.clothePeer(peer.id, !peer.clothedOverride)}>
+                {peer.clothedOverride ? 'Uncover' : 'Clothe'}
+              </button>
+              <button type="button" onclick={() => worldMultiplayer.hidePeer(peer.id, !peer.hidden)}>
+                {peer.hidden ? 'Show' : 'Hide'}
+              </button>
+              <button type="button" onclick={() => worldMultiplayer.mutePeer(peer.id, !peer.muted)}>
+                {peer.muted ? 'Unmute' : 'Mute'}
+              </button>
+              <button type="button" onclick={() => worldMultiplayer.blockPeer(peer.id, !peer.blocked)}>
+                {peer.blocked ? 'Unblock' : 'Block'}
+              </button>
+              <button type="button" onclick={() => worldMultiplayer.requestInteraction(peer.id, 'Wave / Chat', 'social')}> Interact </button>
+            </div>
+          </div>
+        {/each}
+        <button type="button" class="leave-btn" onclick={() => worldMultiplayer.disconnect()}>Leave World</button>
+      </div>
+    {/if}
+  </aside>
+</section>
+
+<style>
+  .world-stage {
+    display: grid;
+    grid-template-columns: 1fr 290px;
+    gap: 0.65rem;
+    min-height: 460px;
+    height: 100%;
+    padding: 0.4rem;
+    box-sizing: border-box;
+  }
+  .world-stage.hybrid {
+    min-height: 360px;
+    height: 44vh;
+  }
+  @media (max-width: 900px) {
+    .world-stage {
+      grid-template-columns: 1fr;
+    }
+  }
+  .world-viewport {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #151926;
+    min-height: 340px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .world-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+  }
+  .world-fallback {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    color: #cbd5e1;
+    padding: 1rem;
+  }
+  .hud-top-bar {
+    position: absolute;
+    top: 0.5rem;
+    left: 0.5rem;
+    right: 0.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    pointer-events: none;
+    z-index: 4;
+  }
+  .hud-top-left,
+  .hud-top-right {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    pointer-events: auto;
+  }
+  .hud-top-right {
+    align-items: flex-end;
+  }
+  .pill-group,
+  .pill-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.28rem;
+  }
+  .pill-group button,
+  .hud-btn,
+  .pill-wrap button {
+    font-size: 0.74rem;
+    padding: 0.28rem 0.52rem;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(15, 23, 42, 0.78);
+    color: #f1f5f9;
+    cursor: pointer;
+  }
+  .pill-group button.active,
+  .pill-wrap button.active,
+  button.primary {
+    background: #38bdf8;
+    color: #0f172a;
+    border-color: #38bdf8;
+    font-weight: 600;
+  }
+  .hud-slider,
+  .hud-check {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.74rem;
+    background: rgba(15, 23, 42, 0.78);
+    color: #f1f5f9;
+    padding: 0.25rem 0.5rem;
+    border-radius: 7px;
+  }
+  .interact-banner {
+    position: absolute;
+    bottom: 0.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.9);
+    color: #f8fafc;
+    border: 1px solid #38bdf8;
+    border-radius: 10px;
+    padding: 0.45rem 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    z-index: 5;
+    font-size: 0.82rem;
+  }
+  .interact-banner button,
+  .consent-actions button {
+    padding: 0.3rem 0.65rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    cursor: pointer;
+  }
+  .status-toast {
+    position: absolute;
+    bottom: 3.4rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.85);
+    color: #bae6fd;
+    padding: 0.3rem 0.65rem;
+    border-radius: 7px;
+    font-size: 0.76rem;
+    pointer-events: none;
+  }
+  .joystick {
+    position: absolute;
+    bottom: 0.75rem;
+    left: 0.75rem;
+    width: 74px;
+    height: 74px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    display: grid;
+    place-items: center;
+    touch-action: none;
+    z-index: 4;
+  }
+  .joy-knob {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.8);
+  }
+  .consent-modal {
+    position: absolute;
+    top: 4rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.96);
+    color: #f8fafc;
+    border: 1px solid #fbbf24;
+    border-radius: 10px;
+    padding: 0.65rem 0.9rem;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .consent-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .world-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    overflow-y: auto;
+  }
+  .side-block {
+    background: var(--surface, #1e2436);
+    color: var(--ink, #f1f5f9);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    padding: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.8rem;
+  }
+  .side-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .chat-feed {
+    max-height: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.78rem;
+  }
+  .chat-form {
+    display: flex;
+    gap: 0.35rem;
+  }
+  .chat-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.34rem 0.5rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(15, 23, 42, 0.65);
+    color: inherit;
+  }
+  .chat-form button,
+  .leave-btn,
+  .peer-btns button {
+    padding: 0.28rem 0.52rem;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.08);
+    color: inherit;
+    cursor: pointer;
+    font-size: 0.73rem;
+  }
+  .peer-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-top: 0.3rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .peer-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .mp-pill {
+    font-size: 0.7rem;
+    padding: 0.12rem 0.4rem;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.2);
+  }
+  .director-drawer {
+    position: absolute;
+    left: 0.75rem;
+    top: 3.35rem;
+    z-index: 15;
+    width: min(260px, calc(100% - 1.5rem));
+    background: rgba(15, 20, 32, 0.88);
+    backdrop-filter: blur(8px);
+    color: #f1f5f9;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    padding: 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    font-size: 0.76rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .director-drawer select,
+  .director-drawer input[type='range'] {
+    width: 100%;
+    margin-top: 0.15rem;
+  }
+</style>

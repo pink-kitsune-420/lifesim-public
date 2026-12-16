@@ -1,0 +1,258 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWorldServer } from './server.mjs';
+import { AGE_GATE, HOST_TRUST_WARNING, discoverInviteUrls, verifyInviteCode } from './config.mjs';
+
+function openWs(url) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const inbox = [];
+    const waiters = [];
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (waiters.length) waiters.shift()(msg);
+      else inbox.push(msg);
+    });
+    const nextMsg = (predicate, timeoutMs = 2000) =>
+      new Promise((res, rej) => {
+        const idx = inbox.findIndex((m) => !predicate || predicate(m));
+        if (idx >= 0) return res(inbox.splice(idx, 1)[0]);
+        const timer = setTimeout(() => rej(new Error('Timed out waiting for WS message')), timeoutMs);
+        const check = (m) => {
+          if (!predicate || predicate(m)) {
+            clearTimeout(timer);
+            res(m);
+          } else {
+            waiters.push(check);
+          }
+        };
+        waiters.push(check);
+      });
+    const waitClose = () =>
+      new Promise((res) => {
+        if (ws.readyState === WebSocket.CLOSED) return res(1000);
+        ws.addEventListener('close', (ev) => res(ev.code), { once: true });
+      });
+    ws.addEventListener('open', () => resolve({ ws, nextMsg, waitClose }), { once: true });
+    ws.addEventListener('error', (err) => reject(err), { once: true });
+  });
+}
+
+test('world-server enforces manifest, host isolation, 18+/host-trust gate, room-scoped sync, tables, consent, kick/ban, and clothed fallback', async () => {
+  const srv = createWorldServer({
+    worldName: 'Test Shared House',
+    inviteCode: 'secret-pass',
+    maxPlayers: 4,
+    bindMode: 'local',
+    port: 0,
+    adultEnabled: true,
+    editionPolicy: 'adult-opt-in-clothed-fallback',
+    aiCompanionCount: 1,
+  });
+  const port = await srv.listen(0, '127.0.0.1');
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+  try {
+    // 1. Public manifest & 18+ / host-trust metadata
+    const infoRes = await fetch(`${baseUrl}/api/world/info`);
+    assert.equal(infoRes.status, 200);
+    const info = await infoRes.json();
+    assert.equal(info.worldName, 'Test Shared House');
+    assert.equal(info.ageGate, AGE_GATE);
+    assert.equal(info.hostTrustWarning, HOST_TRUST_WARNING);
+    assert.equal(info.requiresInviteCode, true);
+
+    // 2. Strict host isolation on personal paths
+    for (const priv of ['/saves', '/settings', '/journal', '/api/kv/get', '/api/ai/chat']) {
+      const r = await fetch(`${baseUrl}${priv}`);
+      assert.equal(r.status, 404, `${priv} must return 404`);
+    }
+
+    // 3. Reject missing 18+ or host-trust confirmation
+    const unconfirmed = await openWs(wsUrl);
+    unconfirmed.ws.send(JSON.stringify({ type: 'hello', confirmedAdult18: true, confirmedHostTrust: false, inviteCode: 'secret-pass' }));
+    const errMsg = await unconfirmed.nextMsg((m) => m.type === 'error');
+    assert.equal(errMsg.code, 'CONSENT_REQUIRED');
+    const closeCode = await unconfirmed.waitClose();
+    assert.equal(closeCode, 4003);
+
+    // 4. Reject bad invite code (timing-safe)
+    assert.equal(verifyInviteCode('secret-pass', 'wrong'), false);
+    assert.equal(verifyInviteCode('secret-pass', 'secret-pass'), true);
+    const badAuth = await openWs(wsUrl);
+    badAuth.ws.send(JSON.stringify({ type: 'hello', confirmedAdult18: true, confirmedHostTrust: true, inviteCode: 'wrong' }));
+    assert.equal(await badAuth.waitClose(), 4001);
+
+    // 5. Connect Host (adultOptIn=true) and Peer (adultOptIn=false -> clothed fallback!)
+    const host = await openWs(wsUrl);
+    host.ws.send(
+      JSON.stringify({
+        type: 'hello',
+        confirmedAdult18: true,
+        confirmedHostTrust: true,
+        inviteCode: 'secret-pass',
+        adultOptIn: true,
+        hostToken: srv.hostSecretToken,
+        card: { name: 'HostAlex', pronouns: 'they', wearMode: 'uncensored' },
+      }),
+    );
+    const hostWelcome = await host.nextMsg((m) => m.type === 'welcome');
+    assert.equal(hostWelcome.worldName, 'Test Shared House');
+
+    const guest = await openWs(wsUrl);
+    guest.ws.send(
+      JSON.stringify({
+        type: 'hello',
+        confirmedAdult18: true,
+        confirmedHostTrust: true,
+        inviteCode: 'secret-pass',
+        adultOptIn: false,
+        card: { name: 'GuestSam', pronouns: 'she', wearMode: 'uncensored' },
+      }),
+    );
+    const guestWelcome = await guest.nextMsg((m) => m.type === 'welcome');
+    // Clothed fallback: guest with adultOptIn=false MUST see host in clothed wearMode
+    assert.equal(guestWelcome.peers[0].transform.wearMode, 'clothed');
+
+    // 6. Room-scoped transform sync & table sync
+    guest.ws.send(
+      JSON.stringify({
+        type: 'transform',
+        roomId: 'living',
+        x: 1.5,
+        z: -0.5,
+        yawRad: 1.1,
+        posture: 'sit',
+        locomotion: 'walk',
+        wearMode: 'uncensored',
+      }),
+    );
+    const moved = await host.nextMsg((m) => m.type === 'peer_transform' && m.peerId === guestWelcome.selfId);
+    assert.equal(moved.transform.xMm, 1500);
+    assert.equal(moved.transform.wearMode, 'clothed'); // server forces non-opt-in peer to clothed
+
+    // Move guest to kitchen -> leaves living room
+    guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'kitchen', x: 0.5, z: 0.5 }));
+    const leftMsg = await host.nextMsg((m) => m.type === 'peer_leave' && m.peerId === guestWelcome.selfId);
+    assert.equal(leftMsg.peerId, guestWelcome.selfId);
+
+    // Move back to living and test synced board table + mutual consent
+    guest.ws.send(JSON.stringify({ type: 'transform', roomId: 'living', x: 0, z: 0 }));
+    await host.nextMsg((m) => m.type === 'peer_join' && m.peer.id === guestWelcome.selfId);
+
+    host.ws.send(JSON.stringify({ type: 'table_join', tableId: 'living:chess', kind: 'chess', state: { fen: 'start' } }));
+    await host.nextMsg((m) => m.type === 'table_state');
+    const guestTable = await guest.nextMsg((m) => m.type === 'table_state');
+    assert.equal(guestTable.table.kind, 'chess');
+
+    host.ws.send(
+      JSON.stringify({ type: 'consent_request', requestId: 'req-1', toId: guestWelcome.selfId, category: 'social', actionLabel: 'High Five' }),
+    );
+    const prompt = await guest.nextMsg((m) => m.type === 'consent_prompt');
+    assert.equal(prompt.request.actionLabel, 'High Five');
+    guest.ws.send(JSON.stringify({ type: 'consent_response', requestId: 'req-1', accepted: true }));
+    const reply = await host.nextMsg((m) => m.type === 'consent_response' && m.requestId === 'req-1');
+    assert.equal(reply.accepted, true);
+
+    // 7. Host kick/ban
+    host.ws.send(JSON.stringify({ type: 'admin_ban', targetId: guestWelcome.selfId }));
+    const kicked = await guest.nextMsg((m) => m.type === 'kicked');
+    assert.equal(kicked.banned, true);
+    await guest.waitClose();
+    host.ws.close();
+
+    // 8. Runtime invite URL discovery
+    const urls = discoverInviteUrls(port, 'local');
+    assert.equal(urls[0].url, `http://127.0.0.1:${port}`);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('world-server synchronizes canonical worldTime and consensus auto-skip fast-forward', async () => {
+  const srv = createWorldServer({
+    worldName: 'Clock Sync Test',
+    maxPlayers: 4,
+    bindMode: 'local',
+    port: 0,
+    dayLengthMinutes: 120,
+    skipVotePolicy: 'all',
+    fastForwardRateMinPerSec: 60,
+    aiCompanionCount: 0,
+  });
+  const port = await srv.listen(0, '127.0.0.1');
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+  try {
+    const p1 = await openWs(wsUrl);
+    p1.ws.send(
+      JSON.stringify({
+        type: 'hello',
+        confirmedAdult18: true,
+        confirmedHostTrust: true,
+        hostToken: srv.hostSecretToken,
+        card: { name: 'Alice', pronouns: 'she', wearMode: 'clothed' },
+      }),
+    );
+    const w1 = await p1.nextMsg((m) => m.type === 'welcome');
+    assert.equal(w1.isHost, true);
+    assert.equal(w1.dayLengthMinutes, 120);
+    assert.equal(w1.skipVotePolicy, 'all');
+    assert.ok(Number.isFinite(w1.worldTime));
+
+    const p2 = await openWs(wsUrl);
+    p2.ws.send(
+      JSON.stringify({
+        type: 'hello',
+        confirmedAdult18: true,
+        confirmedHostTrust: true,
+        card: { name: 'Bob', pronouns: 'he', wearMode: 'clothed' },
+      }),
+    );
+    const w2 = await p2.nextMsg((m) => m.type === 'welcome');
+    assert.equal(w2.isHost, false);
+
+    // Only p1 sleeping -> consensus NOT yet reached
+    const startT = w1.worldTime;
+    p1.ws.send(
+      JSON.stringify({
+        type: 'activity_state',
+        state: 'sleeping',
+        label: 'Sleep',
+        endsAtWorldTime: startT + 45,
+        readyToSkip: true,
+      }),
+    );
+    const c1 = await p1.nextMsg((m) => m.type === 'world_clock' && m.skipStatus?.skippableCount === 1);
+    assert.equal(c1.fastForwardActive, false);
+
+    // p2 enters auto-working ending earlier (+18 min) -> consensus reaches 2/2 and enters fast-forward!
+    p2.ws.send(
+      JSON.stringify({
+        type: 'activity_state',
+        state: 'auto-working',
+        label: 'Work Shift',
+        endsAtWorldTime: startT + 18,
+        readyToSkip: true,
+      }),
+    );
+    const ffStart = await p1.nextMsg((m) => m.type === 'world_clock' && m.fastForwardActive === true);
+    assert.equal(ffStart.skipStatus.skippableCount, 2);
+
+    // Wait for fast-forward to reach earliest completion (+18 min at 60 min/sec = ~0.3s) and automatically stop!
+    const ffDone = await p1.nextMsg((m) => m.type === 'world_clock' && m.fastForwardActive === false && m.worldTime >= startT + 18, 3000);
+    assert.ok(ffDone.worldTime >= startT + 18);
+    assert.ok(ffDone.worldTime < startT + 30);
+
+    // Host pause & rate control
+    p1.ws.send(JSON.stringify({ type: 'host_clock_control', paused: true, dayLengthMinutes: 1440 }));
+    const pausedMsg = await p2.nextMsg((m) => m.type === 'world_clock' && m.paused === true && m.dayLengthMinutes === 1440);
+    assert.equal(pausedMsg.paused, true);
+
+    p1.ws.close();
+    p2.ws.close();
+  } finally {
+    await srv.close();
+  }
+});

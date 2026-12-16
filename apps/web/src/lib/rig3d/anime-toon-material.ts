@@ -126,6 +126,7 @@ void main() {
 
 const OUTLINE_VERTEX_SHADER = /* glsl */ `
 uniform float uThickness;
+uniform float uFlat2D;
 uniform float uFlatInkGain;
 void main() {
   vec4 view = modelViewMatrix * vec4(position, 1.0);
@@ -135,7 +136,7 @@ void main() {
     : (2.0 * max(0.0, -view.z) / max(0.0001, projectionMatrix[1][1]));
   float width = isOrtho
     ? clamp(height * 0.0018 * uFlatInkGain, 0.0003, 0.0046) * smoothstep(0.04, 0.18, height)
-    : uThickness;
+    : min(uThickness * mix(1.0, uFlatInkGain, uFlat2D), height * mix(0.0014, 0.0022 * uFlatInkGain, uFlat2D)) * smoothstep(0.08, 0.38, height);
   view.xyz += normalize(normalMatrix * normal) * width;
   gl_Position = projectionMatrix * view;
 }

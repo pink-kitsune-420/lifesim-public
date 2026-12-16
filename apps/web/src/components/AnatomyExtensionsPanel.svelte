@@ -7,12 +7,14 @@
     extensions,
     values,
     unit = 'metric',
+    quickPortOnly = false,
     onChange,
   }: {
     extensions: AnatomyModExtension[];
     values: Record<string, string | number | boolean>;
     onChange?: (values: Record<string, string | number | boolean>) => void;
     unit?: MeasurementUnit;
+    quickPortOnly?: boolean;
   } = $props();
   // The live identity dashboard already has a gameplay event callback.
   const studio =
@@ -42,6 +44,7 @@
       .map((ext) => {
         const norm = readNormalized(ext.id, values);
         const visibleFields = ext.fields.filter((f) => {
+          if (quickPortOnly && !f.quickPort) return false;
           if (typeof f.visibleWhen !== 'function') return true;
           try {
             return f.visibleWhen(norm) !== false;
@@ -49,9 +52,10 @@
             return true;
           }
         });
-        return { ...ext, fields: visibleFields };
+        const quickPresets = quickPortOnly ? (ext.studioPresets ?? []).filter((p) => p.quickPort) : ext.studioPresets;
+        return { ...ext, fields: visibleFields, studioPresets: quickPresets };
       })
-      .filter((ext) => ext.fields.length),
+      .filter((ext) => ext.fields.length || (ext.studioPresets?.length ?? 0) > 0),
   );
   const count = $derived(visibleExtensions.reduce((n, ext) => n + ext.fields.length, 0));
   const filtered = $derived.by(() => {
@@ -87,7 +91,7 @@
   }
 
   function quickFieldsOf(fields: AnatomyModField[]): AnatomyModField[] {
-    return fields.filter((f) => f.quick && !f.advanced).slice(0, 8);
+    return fields.filter((f) => f.quick && !f.advanced);
   }
 
   function groupFields(fields: AnatomyModField[], excludeKeys?: Set<string>): SectionGroup[] {
@@ -112,9 +116,9 @@
   }
 </script>
 
-{#if extensions.length}
+{#if visibleExtensions.length}
   <div class="ext-root" data-observer-private>
-    {#if count > 0 || query}
+    {#if !quickPortOnly && (count > 0 || query)}
       <div class="field-search">
         <input aria-label="Search add-on controls" type="search" placeholder={'Filter ' + count + ' visible controls'} bind:value={query} />
         {#if query}<button type="button" class="ext-chip" onclick={() => (query = '')}>Clear filter</button>{/if}
@@ -122,19 +126,21 @@
       {#if !filtered.length}<p class="ext-desc" role="status">No matching controls. Try a different name or clear the filter.</p>{/if}
     {/if}
     {#each filtered as ext (ext.id)}
-      {@const quickList = !query ? quickFieldsOf(ext.fields) : []}
+      {@const quickList = !query && !quickPortOnly ? quickFieldsOf(ext.fields) : []}
       {@const quickKeys = new Set(quickList.map((f) => f.key))}
       <section class="ext-card" aria-label={ext.label}>
-        <header class="ext-head">
-          <h4>{ext.label}</h4>
-          {#if ext.description}<p class="ext-desc">{ext.description}</p>{/if}
-        </header>
-        {#if !query && ext.studioPresets}
+        {#if !quickPortOnly}
+          <header class="ext-head">
+            <h4>{ext.label}</h4>
+            {#if ext.description}<p class="ext-desc">{ext.description}</p>{/if}
+          </header>
+        {/if}
+        {#if !query && ext.studioPresets?.length}
           {@const presetGroups = groupPresets(ext.studioPresets)}
           <div class="ext-preset-groups">
             {#each presetGroups as pg (pg.group)}
               <div class="ext-preset-group">
-                {#if presetGroups.length > 1}<span class="ext-group-label">{pg.group}</span>{/if}
+                {#if !quickPortOnly && presetGroups.length > 1}<span class="ext-group-label">{pg.group}</span>{/if}
                 <div class="ext-presets">
                   {#each pg.items as preset (preset.id ?? preset.label)}
                     {@const activePreset = isPresetActive(ext.id, preset)}
@@ -168,59 +174,71 @@
             {/each}
           </div>
         {/if}
-        {#if quickList.length}
-          <div class="ext-quick-box" aria-label="Quick anatomy controls">
-            <span class="ext-group-label">Quick controls</span>
+        {#if quickPortOnly}
+          {#if ext.fields.length}
             <div class="ext-grid">
-              {#each quickList as fld (fld.key)}
+              {#each ext.fields as fld (fld.key)}
                 {@const fullKey = `${ext.id}:${fld.key}`}
                 {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
                 <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
               {/each}
             </div>
-          </div>
-        {/if}
-        {#each groupFields(ext.fields, quickKeys) as grp, idx (grp.title)}
-          <details
-            class="ext-section"
-            open={isSectionOpen(grp.title, idx)}
-            ontoggle={(e) => {
-              if (!query.trim()) openSections[grp.title] = e.currentTarget.open;
-            }}
-          >
-            <summary class="ext-section-head">
-              <span>{grp.title}</span>
-              <small class="ext-count">{grp.total}</small>
-            </summary>
-            {#if grp.primary.length}
+          {/if}
+        {:else}
+          {#if quickList.length}
+            <div class="ext-quick-box" aria-label="Quick anatomy controls">
+              <span class="ext-group-label">Quick controls</span>
               <div class="ext-grid">
-                {#each grp.primary as fld (fld.key)}
+                {#each quickList as fld (fld.key)}
                   {@const fullKey = `${ext.id}:${fld.key}`}
                   {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
                   <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
                 {/each}
               </div>
-            {/if}
-            {#if grp.advanced.length}
-              <details
-                class="ext-adv"
-                open={isAdvOpen(grp.title, grp.primary.length)}
-                ontoggle={(e) => {
-                  if (!query.trim()) openAdv[grp.title] = e.currentTarget.open;
-                }}
-              >
-                <summary>Advanced physics &amp; fine-tuning ({grp.advanced.length})</summary>
+            </div>
+          {/if}
+          {#each groupFields(ext.fields, quickKeys) as grp, idx (grp.title)}
+            <details
+              class="ext-section"
+              open={isSectionOpen(grp.title, idx)}
+              ontoggle={(e) => {
+                if (!query.trim()) openSections[grp.title] = e.currentTarget.open;
+              }}
+            >
+              <summary class="ext-section-head">
+                <span>{grp.title}</span>
+                <small class="ext-count">{grp.total}</small>
+              </summary>
+              {#if grp.primary.length}
                 <div class="ext-grid">
-                  {#each grp.advanced as fld (fld.key)}
+                  {#each grp.primary as fld (fld.key)}
                     {@const fullKey = `${ext.id}:${fld.key}`}
                     {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
                     <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
                   {/each}
                 </div>
-              </details>
-            {/if}
-          </details>
-        {/each}
+              {/if}
+              {#if grp.advanced.length}
+                <details
+                  class="ext-adv"
+                  open={isAdvOpen(grp.title, grp.primary.length)}
+                  ontoggle={(e) => {
+                    if (!query.trim()) openAdv[grp.title] = e.currentTarget.open;
+                  }}
+                >
+                  <summary>Advanced physics &amp; fine-tuning ({grp.advanced.length})</summary>
+                  <div class="ext-grid">
+                    {#each grp.advanced as fld (fld.key)}
+                      {@const fullKey = `${ext.id}:${fld.key}`}
+                      {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
+                      <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
+                    {/each}
+                  </div>
+                </details>
+              {/if}
+            </details>
+          {/each}
+        {/if}
       </section>
     {/each}
   </div>

@@ -563,7 +563,82 @@ export interface CharacterVisualSpec extends Partial<Record<RigDimension | Handl
   enamelCare?: EnamelCareId;
   orthodontics?: OrthodonticStyle;
   dentalTeeth?: string;
+  // v4 Humanoid & Anthro Species Model Options (anatomy-neutral)
+  speciesModel?: SpeciesModelId;
+  coatColor?: CoatColorId;
+  tailStyle?: TailStyleId;
+  legStance?: LegStanceId;
+  // v5 Adaptive Body Plan, Bionics & Coupled Physiology (anatomy-neutral)
+  lowerBody?: string;
+  armPairs?: string;
+  wingPairs?: string;
+  wingMount?: string;
+  surfaceMedium?: string;
+  headMorph?: string;
+  genderPresentation?: string;
+  subdermalVeins?: (typeof CHARACTER_ADAPTIVE_RIG_OPTIONS.subdermalVeins)[number]['id'];
+  horns?: (typeof CHARACTER_ADAPTIVE_RIG_OPTIONS.horns)[number]['id'];
+  eyePattern?: (typeof CHARACTER_ADAPTIVE_RIG_OPTIONS.eyePattern)[number]['id'];
+  gills?: (typeof CHARACTER_ADAPTIVE_RIG_OPTIONS.gills)[number]['id'];
+  dorsalNodes?: (typeof CHARACTER_ADAPTIVE_RIG_OPTIONS.dorsalNodes)[number]['id'];
+  leftArmSlot?: string;
+  rightArmSlot?: string;
+  leftLegSlot?: string;
+  rightLegSlot?: string;
+  handsSlot?: string;
+  feetSlot?: string;
+  torsoChassisSlot?: string;
+  spineExoskeletonSlot?: string;
+  bionicAccentColor?: string;
+  circulatoryFluidId?: string;
+  thermoregulationMode?: string;
+  internalOrganOverride?: string;
 }
+
+export type SpeciesModelId =
+  | 'human'
+  | 'kemonomimi'
+  | 'anthro-canine'
+  | 'anthro-feline'
+  | 'anthro-equine'
+  | 'anthro-draconic'
+  | 'anthro-lagomorph'
+  | 'anthro-avian'
+  | 'synthetic-android'
+  | 'harpy-avian'
+  | 'slime-gelatinous'
+  | 'centaur'
+  | 'lamia-naga'
+  | 'arachne-insectoid'
+  | 'lizardfolk-reptilian'
+  | 'dragonkin'
+  | 'merfolk'
+  | 'cecaelia';
+export type CoatColorId =
+  | 'match-skin'
+  | 'snow-white'
+  | 'silver-wolf'
+  | 'russet-fox'
+  | 'obsidian'
+  | 'chestnut-bay'
+  | 'cream-buckskin'
+  | 'golden-tabby'
+  | 'emerald-scale'
+  | 'cobalt-scale'
+  | 'crimson-scale';
+export type TailStyleId =
+  | 'auto'
+  | 'none'
+  | 'canine-bushy'
+  | 'feline-slender'
+  | 'equine-flowing'
+  | 'draconic-ridged'
+  | 'lagomorph-fluffy'
+  | 'avian-fan'
+  | 'reptilian-thick'
+  | 'serpentine-trunk'
+  | 'barbed';
+export type LegStanceId = 'plantigrade' | 'digitigrade';
 
 export type MeasurementUnit = 'metric' | 'imperial';
 
@@ -949,6 +1024,191 @@ export const CHARACTER_FACE_OPTIONS: Record<
   ],
 };
 
+export const CHARACTER_SPECIES_OPTIONS: {
+  speciesModel: readonly VisualOptionItem[];
+  coatColor: readonly VisualOptionItem[];
+  tailStyle: readonly VisualOptionItem[];
+  legStance: readonly VisualOptionItem[];
+} = {
+  speciesModel: [
+    { id: 'human', label: 'Human (Standard)' },
+    { id: 'kemonomimi', label: 'Kemonomimi (Ears & Tail)' },
+    { id: 'anthro-canine', label: 'Anthro Canine (Wolf / Fox)' },
+    { id: 'anthro-feline', label: 'Anthro Feline (Cat / Big Cat)' },
+    { id: 'anthro-equine', label: 'Anthro Equine (Horse)' },
+    { id: 'anthro-draconic', label: 'Anthro Draconic (Dragon / Reptile)' },
+    { id: 'anthro-lagomorph', label: 'Anthro Lagomorph (Rabbit)' },
+    { id: 'anthro-avian', label: 'Anthro Avian (Bird)' },
+    { id: 'synthetic-android', label: 'Synthetic Android (Cybernetic)' },
+    { id: 'harpy-avian', label: 'Harpy / Avian (Wings & Talons)' },
+    { id: 'slime-gelatinous', label: 'Slime / Gelatinous (Translucent)' },
+    { id: 'centaur', label: 'Centaur (Quadruped Equine)' },
+    { id: 'lamia-naga', label: 'Lamia / Naga (Serpentine)' },
+    { id: 'arachne-insectoid', label: 'Arachne / Insectoid (Multi-Limb)' },
+    { id: 'lizardfolk-reptilian', label: 'Lizardfolk / Reptilian (Scaled)' },
+    { id: 'dragonkin', label: 'Dragonkin (Wings, Horns & Tail)' },
+    { id: 'merfolk', label: 'Merfolk (Aquatic Fin)' },
+    { id: 'cecaelia', label: 'Cecaelia (Aquatic Tentacles)' },
+  ],
+  coatColor: [
+    { id: 'match-skin', label: 'Match Skin Tone' },
+    { id: 'snow-white', label: 'Snow White Fur', swatch: '#ece8e2' },
+    { id: 'silver-wolf', label: 'Silver Wolf', swatch: '#8d97a6' },
+    { id: 'russet-fox', label: 'Russet Fox', swatch: '#c66838' },
+    { id: 'obsidian', label: 'Obsidian Pitch', swatch: '#2b2d36' },
+    { id: 'chestnut-bay', label: 'Chestnut Bay', swatch: '#7e4a30' },
+    { id: 'cream-buckskin', label: 'Cream Buckskin', swatch: '#d8be98' },
+    { id: 'golden-tabby', label: 'Golden Tabby', swatch: '#d29b52' },
+    { id: 'emerald-scale', label: 'Emerald Scale', swatch: '#3b7a5e' },
+    { id: 'cobalt-scale', label: 'Cobalt Scale', swatch: '#3a6196' },
+    { id: 'crimson-scale', label: 'Crimson Scale', swatch: '#9c3842' },
+  ],
+  tailStyle: [
+    { id: 'auto', label: 'Auto (Follows Model)' },
+    { id: 'none', label: 'No Tail' },
+    { id: 'canine-bushy', label: 'Bushy Canine Tail' },
+    { id: 'feline-slender', label: 'Slender Feline Tail' },
+    { id: 'equine-flowing', label: 'Flowing Equine Tail' },
+    { id: 'draconic-ridged', label: 'Ridged Draconic Tail' },
+    { id: 'reptilian-thick', label: 'Thick Reptilian Tail' },
+    { id: 'lagomorph-fluffy', label: 'Fluffy Cotton Tail' },
+    { id: 'avian-fan', label: 'Feathered Avian Fan' },
+    { id: 'serpentine-trunk', label: 'Serpentine Lower Coil' },
+    { id: 'barbed', label: 'Barbed Tail' },
+  ],
+  legStance: [
+    { id: 'plantigrade', label: 'Plantigrade (Standard)' },
+    { id: 'digitigrade', label: 'Digitigrade / Hooved Accent' },
+  ],
+};
+
+export const CHARACTER_ADAPTIVE_RIG_OPTIONS = {
+  lowerBody: [
+    { id: 'auto', label: 'Auto (Follows Species)' },
+    { id: 'biped', label: 'Biped' },
+    { id: 'digitigrade', label: 'Digitigrade' },
+    { id: 'quadruped', label: 'Quadruped (Centaur)' },
+    { id: 'serpentine', label: 'Serpentine (Lamia / Naga)' },
+    { id: 'arachnid', label: 'Arachnid (6-8 Legs)' },
+    { id: 'aquatic-fin', label: 'Aquatic Fin (Merfolk)' },
+    { id: 'cecaelia-tentacles', label: 'Aquatic Tentacles (Cecaelia)' },
+    { id: 'gelatinous', label: 'Gelatinous (Slime)' },
+  ],
+  armPairs: [
+    { id: 'auto', label: 'Auto' },
+    { id: '0', label: '0 Pairs (Armless)' },
+    { id: '1', label: '1 Pair (2 Arms)' },
+    { id: '2', label: '2 Pairs (4 Arms)' },
+    { id: '3', label: '3 Pairs (6 Arms)' },
+  ],
+  wingPairs: [
+    { id: 'auto', label: 'Auto' },
+    { id: '0', label: 'None' },
+    { id: '1', label: '1 Pair (2 Wings)' },
+    { id: '2', label: '2 Pairs (4 Wings)' },
+  ],
+  wingMount: [
+    { id: 'auto', label: 'Auto' },
+    { id: 'none', label: 'None' },
+    { id: 'wing-arm', label: 'Wing-Arms (Harpy)' },
+    { id: 'dorsal-wing', label: 'Dorsal Wings' },
+  ],
+  surfaceMedium: [
+    { id: 'auto', label: 'Auto' },
+    { id: 'skin', label: 'Biological Skin' },
+    { id: 'fur', label: 'Fur Coat' },
+    { id: 'scales', label: 'Reptilian / Dragon Scales' },
+    { id: 'chitin', label: 'Glossy Chitin' },
+    { id: 'feathers', label: 'Plumage / Feathers' },
+    { id: 'synth-metal', label: 'Synthetic Metal / Plating' },
+    { id: 'translucent-gel', label: 'Translucent Slime Gel' },
+  ],
+  headMorph: [
+    { id: 'auto', label: 'Auto' },
+    { id: 'human', label: 'Humanoid' },
+    { id: 'kemonomimi', label: 'Kemonomimi Ears' },
+    { id: 'muzzle-canine', label: 'Canine Muzzle' },
+    { id: 'muzzle-feline', label: 'Feline Muzzle' },
+    { id: 'muzzle-equine', label: 'Equine Muzzle' },
+    { id: 'snout-reptilian', label: 'Reptilian Snout' },
+    { id: 'snout-draconic', label: 'Draconic Snout & Horns' },
+    { id: 'beak-avian', label: 'Avian Beak' },
+    { id: 'insectoid-mandible', label: 'Insectoid Mandibles' },
+    { id: 'slime-smooth', label: 'Gelatinous Smooth' },
+  ],
+  genderPresentation: [
+    { id: 'androgynous', label: 'Androgynous / Balanced' },
+    { id: 'feminine', label: 'Feminine' },
+    { id: 'masculine', label: 'Masculine' },
+    { id: 'custom', label: 'Custom Blend' },
+  ],
+  subdermalVeins: [
+    { id: 'none', label: 'None' },
+    { id: 'cyan-bio', label: 'Cyan glow' },
+    { id: 'violet-bio', label: 'Violet glow' },
+    { id: 'gold-bio', label: 'Golden glow' },
+  ],
+  horns: [
+    { id: 'none', label: 'None' },
+    { id: 'swept-draconic', label: 'Swept back' },
+    { id: 'curved-ram', label: 'Curved ram' },
+    { id: 'crystalline-spires', label: 'Crystalline spires' },
+    { id: 'antennae', label: 'Antennae' },
+    { id: 'dorsal-crest', label: 'Dorsal crest' },
+  ],
+  eyePattern: [
+    { id: 'none', label: 'Natural' },
+    { id: 'dark-sclera', label: 'Dark sclera' },
+    { id: 'slitted-reptile', label: 'Reptilian slit' },
+    { id: 'double-pupil', label: 'Double pupil' },
+    { id: 'glowing-cyber-ring', label: 'Glowing cyber ring' },
+    { id: 'starry-galaxy', label: 'Starry galaxy' },
+    { id: 'faceted-insect', label: 'Faceted insect' },
+  ],
+  gills: [
+    { id: 'none', label: 'None' },
+    { id: 'neck', label: 'Neck gills' },
+  ],
+  dorsalNodes: [
+    { id: 'none', label: 'None' },
+    { id: 'spine', label: 'Spinal nodes' },
+  ],
+  bionicSlotMaterial: [
+    { id: 'biological', label: 'Biological' },
+    { id: 'bionic-chrome', label: 'Bionic Chrome' },
+    { id: 'bionic-matte', label: 'Bionic Matte' },
+    { id: 'synth-skin', label: 'Synth-Skin' },
+    { id: 'crystal-prosthetic', label: 'Crystal Prosthetic' },
+    { id: 'slime-gel', label: 'Slime Gel' },
+    { id: 'chitin-armor', label: 'Chitin Armor' },
+    { id: 'translucent-acrylic', label: 'Translucent Acrylic' },
+  ],
+  circulatoryFluidId: [
+    { id: 'biological-blood', label: 'Biological Blood (Crimson)' },
+    { id: 'cyan-synth-coolant', label: 'Synth Coolant (Cyan)' },
+    { id: 'gold-ichor', label: 'Celestial Ichor (Gold)' },
+    { id: 'bioluminescent-mana', label: 'Bioluminescent Mana (Violet)' },
+    { id: 'translucent-slime-gel', label: 'Slime Gel (Aqua)' },
+    { id: 'emerald-hemolymph', label: 'Hemolymph (Emerald)' },
+    { id: 'black-oil', label: 'Synthetic Oil (Obsidian)' },
+  ],
+  thermoregulationMode: [
+    { id: 'auto', label: 'Auto (Species Default)' },
+    { id: 'endothermic-sweat', label: 'Endothermic Sweat' },
+    { id: 'ectothermic-basking', label: 'Ectothermic Basking' },
+    { id: 'synth-vent-mist', label: 'Synth Vent Mist' },
+    { id: 'slime-gel-sheen', label: 'Slime Gel Sheen' },
+  ],
+  internalOrganOverride: [
+    { id: 'biological', label: 'Biological Organs' },
+    { id: 'cyber-pump-heart', label: 'Cyber-Pump Heart & Core' },
+    { id: 'synth-fusion-core', label: 'Synth Fusion Reactor' },
+    { id: 'alchemical-stomach', label: 'Alchemical Crucible' },
+    { id: 'slime-nucleus', label: 'Slime Nucleus Core' },
+    { id: 'radiator-lungs', label: 'Cooling Radiator Lungs' },
+  ],
+} as const;
+
 export const CHARACTER_DENTAL_OPTIONS = {
   alignment: [
     { id: 'natural', label: 'Natural' },
@@ -1106,7 +1366,9 @@ export interface ResolvedVisualPalette {
 }
 
 export function resolveVisualPalette(spec: Partial<CharacterVisualSpec>): ResolvedVisualPalette {
-  const skin = swatchOf('skin', spec.skin, '#efc0a1');
+  const coatSwatch =
+    spec.coatColor && spec.coatColor !== 'match-skin' ? CHARACTER_SPECIES_OPTIONS.coatColor.find((o) => o.id === spec.coatColor)?.swatch : undefined;
+  const skin = coatSwatch ?? swatchOf('skin', spec.skin, '#efc0a1');
   const hair = swatchOf('hairColor', spec.hairColor, '#3d2820');
   const top = swatchOf('outfitColor', spec.outfitColor, '#375a87');
   const bottom = bodySwatchOf('bottomColor', spec.bottomColor, '#2e4463');
@@ -1196,6 +1458,11 @@ export function visualSpecFromCharacter(c: {
   flags?: Record<string, unknown>;
 }): CharacterVisualSpec {
   const saved = c.flags?.visualLook && typeof c.flags.visualLook === 'object' ? (c.flags.visualLook as Record<string, unknown>) : undefined;
+  const geneticLook: Partial<CharacterVisualSpec> = {};
+  for (const key of ['subdermalVeins', 'horns', 'eyePattern', 'gills', 'dorsalNodes'] as const) {
+    const value = saved?.[key];
+    if (CHARACTER_ADAPTIVE_RIG_OPTIONS[key].some((item) => item.id === value)) Object.assign(geneticLook, { [key]: value });
+  }
   const pickSaved = (k: keyof typeof CHARACTER_VISUAL_OPTIONS) => {
     const v = saved?.[k];
     return typeof v === 'string' && CHARACTER_VISUAL_OPTIONS[k].some((o) => o.id === v) ? v : undefined;
@@ -1493,6 +1760,37 @@ export function visualSpecFromCharacter(c: {
     ...(typeof saved?.enamelCare === 'string' ? { enamelCare: saved.enamelCare as EnamelCareId } : {}),
     ...(typeof saved?.orthodontics === 'string' ? { orthodontics: saved.orthodontics as OrthodonticStyle } : {}),
     ...(typeof saved?.dentalTeeth === 'string' && saved.dentalTeeth ? { dentalTeeth: saved.dentalTeeth } : {}),
+    ...(typeof saved?.speciesModel === 'string' && CHARACTER_SPECIES_OPTIONS.speciesModel.some((o) => o.id === saved.speciesModel)
+      ? { speciesModel: saved.speciesModel as SpeciesModelId }
+      : {}),
+    ...(typeof saved?.coatColor === 'string' && CHARACTER_SPECIES_OPTIONS.coatColor.some((o) => o.id === saved.coatColor)
+      ? { coatColor: saved.coatColor as CoatColorId }
+      : {}),
+    ...(typeof saved?.tailStyle === 'string' && CHARACTER_SPECIES_OPTIONS.tailStyle.some((o) => o.id === saved.tailStyle)
+      ? { tailStyle: saved.tailStyle as TailStyleId }
+      : {}),
+    ...(typeof saved?.legStance === 'string' && CHARACTER_SPECIES_OPTIONS.legStance.some((o) => o.id === saved.legStance)
+      ? { legStance: saved.legStance as LegStanceId }
+      : {}),
+    ...(typeof saved?.lowerBody === 'string' ? { lowerBody: saved.lowerBody } : {}),
+    ...(typeof saved?.armPairs === 'string' ? { armPairs: saved.armPairs } : {}),
+    ...(typeof saved?.wingPairs === 'string' ? { wingPairs: saved.wingPairs } : {}),
+    ...(typeof saved?.wingMount === 'string' ? { wingMount: saved.wingMount } : {}),
+    ...(typeof saved?.surfaceMedium === 'string' ? { surfaceMedium: saved.surfaceMedium } : {}),
+    ...(typeof saved?.headMorph === 'string' ? { headMorph: saved.headMorph } : {}),
+    ...(typeof saved?.genderPresentation === 'string' ? { genderPresentation: saved.genderPresentation } : {}),
+    ...geneticLook,
+    ...(typeof saved?.leftArmSlot === 'string' ? { leftArmSlot: saved.leftArmSlot } : {}),
+    ...(typeof saved?.rightArmSlot === 'string' ? { rightArmSlot: saved.rightArmSlot } : {}),
+    ...(typeof saved?.leftLegSlot === 'string' ? { leftLegSlot: saved.leftLegSlot } : {}),
+    ...(typeof saved?.rightLegSlot === 'string' ? { rightLegSlot: saved.rightLegSlot } : {}),
+    ...(typeof saved?.handsSlot === 'string' ? { handsSlot: saved.handsSlot } : {}),
+    ...(typeof saved?.feetSlot === 'string' ? { feetSlot: saved.feetSlot } : {}),
+    ...(typeof saved?.torsoChassisSlot === 'string' ? { torsoChassisSlot: saved.torsoChassisSlot } : {}),
+    ...(typeof saved?.spineExoskeletonSlot === 'string' ? { spineExoskeletonSlot: saved.spineExoskeletonSlot } : {}),
+    ...(typeof saved?.circulatoryFluidId === 'string' ? { circulatoryFluidId: saved.circulatoryFluidId } : {}),
+    ...(typeof saved?.thermoregulationMode === 'string' ? { thermoregulationMode: saved.thermoregulationMode } : {}),
+    ...(typeof saved?.internalOrganOverride === 'string' ? { internalOrganOverride: saved.internalOrganOverride } : {}),
   };
 }
 

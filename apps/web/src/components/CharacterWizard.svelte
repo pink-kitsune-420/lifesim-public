@@ -15,6 +15,7 @@
   import {
     type MakeupConfig,
     BODY_FRAME_OPTIONS,
+    BODY_HAIR_PRESET_OPTIONS,
     chronicConditionsRegistry,
     type ChronicConditionDef,
     CHARACTER_BODY_OPTIONS,
@@ -234,6 +235,8 @@
   let menstruates = $state(initId.menstruates);
   let voicePitch = $state<VoicePitchTrait>(initId.voicePitch);
   let facialHair = $state<FacialHairTrait>(initId.facialHair);
+  let bodyHairPreset = $state<string>('moderate');
+  let bodyHairEnabled = $state<boolean>(true);
   let startingCycleMode = $state<CycleMode>(initId.startingCycleMode);
   let startingDiabetesMode = $state<DiabetesMode>(initId.startingDiabetesMode);
   let startingConditions = $state<string[]>([...(seed.initial.startingConditions ?? [])]);
@@ -519,6 +522,8 @@
       ...(sandbox ? { sandbox: true, startingMoney: Math.max(0, Math.round(Number(startingMoney) || 0)) } : {}),
       ...(Object.keys(wornClean).length ? { worn: wornClean } : {}),
       ...(portrait ? { portrait } : {}),
+      bodyHairPreset,
+      bodyHairEnabled,
       identityAnatomy: {
         genderIdentity,
         ...(genderIdentity === 'custom' && customGenderLabel.trim() ? { customGenderLabel: customGenderLabel.trim() } : {}),
@@ -1104,6 +1109,16 @@
                   >
                     {#each CHARACTER_VISUAL_OPTIONS.facialHair as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
                   </select>
+                </label>
+                <label>
+                  <span>Body hair density</span>
+                  <select bind:value={bodyHairPreset}>
+                    {#each BODY_HAIR_PRESET_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                  </select>
+                </label>
+                <label style="display:flex;align-items:center;gap:0.35rem;flex-direction:row;margin-top:1.1rem;">
+                  <input type="checkbox" checked={!bodyHairEnabled} onchange={(e) => (bodyHairEnabled = !e.currentTarget.checked)} />
+                  <span>No Body Hair Growth</span>
                 </label>
                 <label>
                   <span>Earrings</span>

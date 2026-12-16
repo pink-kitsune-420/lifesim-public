@@ -1309,13 +1309,16 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
   }
   geo.setAttribute('color', new THREE.Uint8BufferAttribute(colors, 3, true));
 
-  // Mask out inverted-hull ink outlines on oral interior & anterior inner-face features (lips, nostrils, lids)
+  // Mask out inverted-hull ink outlines on oral interior, anterior inner-face features, and spherical eye-socket zones
   const outlineMask = new Float32Array(asset.headSrc.length);
   const headXz = ev.headSize * (1 + (ev.scaleXZ - 1) * 0.35);
-  const frontZ = ev.eyeCenterL.z - 0.024 * headXz;
+  const frontZ = ev.eyeCenterL.z - 0.032 * headXz;
   const lowY = ev.oralLandmarks.palateApex.y - 0.05 * ev.scaleY;
-  const highY = ev.eyeCenterL.y + 0.026 * ev.scaleY;
-  const maxInnerX = 0.05 * headXz;
+  const highY = ev.eyeCenterL.y + 0.028 * ev.scaleY;
+  const maxInnerX = 0.056 * headXz;
+  const eyeR = Math.max(ev.asset.eyeL.radius, ev.asset.eyeR.radius) * ev.eyeScale;
+  const eyeInnerR = Math.max(0.021 * headXz, eyeR * 1.95);
+  const eyeOuterR = eyeInnerR + 0.012 * headXz;
   for (let i = 0; i < asset.headSrc.length; i++) {
     if (oralSet.has(i)) {
       outlineMask[i] = 0;
@@ -1328,7 +1331,10 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
     const inX = 1 - THREE.MathUtils.smoothstep(Math.abs(lx), maxInnerX * 0.72, maxInnerX * 1.15);
     const inYLo = THREE.MathUtils.smoothstep(ly, lowY - 0.012, lowY + 0.004);
     const inYHi = 1 - THREE.MathUtils.smoothstep(ly, highY - 0.004, highY + 0.012);
-    outlineMask[i] = 1 - clamp(inFront * inX * inYLo * inYHi, 0, 1);
+    const dL = Math.hypot(lx - ev.eyeCenterL.x, (ly - ev.eyeCenterL.y) * 1.15, (lz - ev.eyeCenterL.z) * 0.95);
+    const dR = Math.hypot(lx - ev.eyeCenterR.x, (ly - ev.eyeCenterR.y) * 1.15, (lz - ev.eyeCenterR.z) * 0.95);
+    const eyeKeep = THREE.MathUtils.smoothstep(Math.min(dL, dR), eyeInnerR, eyeOuterR);
+    outlineMask[i] = Math.min(1 - clamp(inFront * inX * inYLo * inYHi, 0, 1), eyeKeep);
   }
   geo.setAttribute('aOutlineMask', new THREE.BufferAttribute(outlineMask, 1));
 
@@ -1733,6 +1739,11 @@ export function buildFittedGarmentGeometry(
     // to the full requested trouser ease over the lower shin.
     const hem = opts.bitMask & GARMENT_BITS.TROUSERS;
     const names = shape.asset.meta.boneNames;
+    // Extra lining clearance is only needed when a long forearm folds across a short torso.
+    const armJoint = (name: string) => new THREE.Vector3().fromArray(joints, names.indexOf(name) * 3);
+    const elbow = armJoint('lForearm');
+    const reachRatio = elbow.distanceTo(armJoint('lHand')) / Math.max(0.001, elbow.distanceTo(armJoint('lUpperArm')));
+    const longReach = THREE.MathUtils.smoothstep(reachRatio, 1.06, 1.22);
     const ankleL = hem ? joints[names.indexOf('lFoot') * 3 + 1]! : 0;
     const ankleR = hem ? joints[names.indexOf('rFoot') * 3 + 1]! : 0;
     const kneeL = hem ? joints[names.indexOf('lShin') * 3 + 1]! : 0;
@@ -1883,7 +1894,10 @@ export function buildFittedGarmentGeometry(
               smooth(z, 0.023, 0.085) *
               smooth(x, 0.122, 0.151) *
               (1 - smooth(x, 0.166, 0.202));
-            offset += 0.002 * front - 0.003 * cap;
+            // Leave room for the lining when a short torso brings the elbow up against the front armhole.
+            const shoulderEase = (1 - smooth(shape.scaleY, 0.84, 0.98)) * smooth(y, 1.212, 1.238) * (1 - smooth(y, 1.268, 1.296));
+            const armhole = smooth(x, 0.127, 0.152) * (1 - smooth(x, 0.17, 0.204)) * smooth(z, 0.01, 0.045);
+            offset += 0.002 * front - 0.003 * cap + 0.003 * longReach * shoulderEase * armhole;
             px += Math.sign(px) * 0.004 * side;
             pz += 0.0018 * side;
           }

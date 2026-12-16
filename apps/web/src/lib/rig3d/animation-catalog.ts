@@ -2,7 +2,7 @@ import type { OralActionId, OralAnimationMode } from './oral-anatomy';
 import type { Rig3DAnimationHook } from './mod-hooks';
 import type { BodyAnimationId, Rig3DCameraPreset } from './rig3d-types';
 
-export type AnimationCategory = 'body' | 'oral' | 'prop' | 'contact';
+export type AnimationCategory = 'body' | 'oral' | 'prop' | 'contact' | 'foreplay' | 'activity' | 'aftercare';
 export type AnimationSourceKind = 'builtin' | 'addon';
 
 export interface AnimationCatalogEntry {
@@ -38,18 +38,43 @@ function body(
 }
 
 export const BODY_ANIMATION_CATALOG: readonly AnimationCatalogEntry[] = [
-  body('idle', 'Idle', 'Neutral stance with breathing and subtle weight shifts.', ['neutral', 'relaxed']),
-  body('walk', 'Walk', 'Continuous locomotion with coordinated arm and leg motion.', ['locomotion', 'loop']),
-  body('dance', 'Dance', 'Rhythmic full-body movement for timing and joint inspection.', ['rhythm', 'loop']),
-  body('seated', 'Seated', 'Seated base layer suitable for chairs and conversation.', ['furniture', 'relaxed']),
-  body('leaning', 'Leaning', 'Weighted lean with balanced upper-body compensation.', ['pose', 'balance']),
-  body('lying', 'Lying', 'Flat lying base layer for full-body and contact work.', ['pose', 'floor']),
-  body('kneeling', 'Kneeling', 'Grounded kneel with neutral spacing.', ['pose', 'floor']),
-  body('talking', 'Talking', 'Conversational body language with natural hand motion.', ['conversation', 'gesture'], 'bust'),
-  body('eating-drinking', 'Eat/Drink', 'Upper-body activity layer for food and drinking props.', ['prop', 'gesture'], 'bust'),
-  body('reaching', 'Reach', 'Directed arm reach with shoulder and torso follow-through.', ['gesture', 'ik'], 'upper'),
-  body('stretching', 'Stretch', 'Extended joint range for spotting clipping and limits.', ['range', 'loop']),
-  body('exercise', 'Exercise', 'Repeated athletic motion with elevated exertion.', ['athletic', 'loop']),
+  body('idle', 'Idle', 'Neutral stance with breathing and subtle weight shifts.', ['everyday', 'neutral', 'relaxed']),
+  body('walk', 'Walk', 'Continuous locomotion with coordinated arm and leg motion.', ['everyday', 'locomotion', 'loop']),
+  body('jog', 'Jog', 'Easy grounded aerobic jog with softer stride and arm swing.', ['everyday', 'locomotion', 'loop']),
+  body('run', 'Run', 'Biomechanical running stride with flight phase and arm drive.', ['everyday', 'locomotion', 'athletic', 'loop']),
+  body('turn', 'Pivot Turn', 'Coordinated weight transfer and torso counter-twist.', ['everyday', 'locomotion', 'loop']),
+  body('dance', 'Dance', 'Rhythmic full-body movement for timing and joint inspection.', ['everyday', 'rhythm', 'loop']),
+  body('seated', 'Seated', 'Seated base layer suitable for chairs and conversation.', ['everyday', 'furniture', 'relaxed']),
+  body('lounging', 'Lounging', 'Casual relaxed recline with soft shoulder ease and gaze shift.', ['everyday', 'furniture', 'relaxed']),
+  body('leaning', 'Leaning', 'Weighted lean with balanced upper-body compensation.', ['everyday', 'pose', 'balance']),
+  body('lying', 'Lying', 'Flat lying base layer for full-body and contact work.', ['everyday', 'pose', 'floor']),
+  body('sleeping', 'Sleeping', 'Serene supine rest with deep rhythmic sleep breathing.', ['everyday', 'rest', 'floor']),
+  body('kneeling', 'Kneeling', 'Grounded kneel with neutral spacing.', ['everyday', 'pose', 'floor']),
+  body('talking', 'Talking', 'Conversational body language with natural hand motion.', ['everyday', 'conversation', 'gesture'], 'bust'),
+  body('cooking', 'Cooking', 'Standing counter stir and prep gestures.', ['everyday', 'home', 'gesture'], 'upper'),
+  body('eating-drinking', 'Eat/Drink', 'Upper-body activity layer for food and drinking props.', ['everyday', 'prop', 'gesture'], 'bust'),
+  body('flirting', 'Flirting', 'Warm tilted hip stance with playful glance and hand gesture.', ['everyday', 'social', 'gesture']),
+  body('hugging', 'Hugging', 'Warm forward lean with open welcoming arm embrace.', ['everyday', 'social', 'gesture']),
+  body('reaching', 'Reach', 'Directed arm reach with shoulder and torso follow-through.', ['everyday', 'gesture', 'ik'], 'upper'),
+  body('stretching', 'Stretch', 'Extended joint range for spotting clipping and limits.', ['everyday', 'range', 'loop']),
+  body('exercise', 'Exercise', 'Repeated athletic motion with elevated exertion.', ['everyday', 'athletic', 'loop']),
+  body('quadruped-trot', 'Quadruped Trot', 'Four-legged trotting stride and spinal balance for centaur forms.', [
+    'species',
+    'quadruped',
+    'locomotion',
+  ]),
+  body('serpentine-slither', 'Serpentine Slither', 'Sinusoidal serpentine undulation and upright balance.', ['species', 'serpentine', 'locomotion']),
+  body('serpentine-coil', 'Serpentine Coil', 'Relaxed coiled resting loops with slow gentle breathing.', ['species', 'serpentine', 'pose']),
+  body('arachnid-skitter', 'Arachnid Skitter', 'Coordinated multi-leg insectoid/arachnid stepping gait.', ['species', 'arachnid', 'locomotion']),
+  body('avian-wing-flap', 'Avian Wing Flap', 'Power downstroke and recovery wingbeat cycle with avian perch balance.', ['species', 'avian', 'wing']),
+  body('slime-bounce', 'Slime Bounce', 'Buoyant gelatinous bounce and reform settle.', ['species', 'slime', 'loop']),
+  body('aquatic-swim', 'Aquatic Swim', 'Undulating finned tail propulsion and suspended swim posture.', ['species', 'aquatic', 'locomotion']),
+  body('tentacle-sway', 'Tentacle Sway', 'Rhythmic multi-tentacle radial balance and drifting sway.', ['species', 'cecaelia', 'loop']),
+  body('multi-arm-gesture', 'Multi-Arm Gesture', 'Synchronized layered gestures across primary and extra arm pairs.', [
+    'species',
+    'multi-arm',
+    'gesture',
+  ]),
   body('pose-static', 'Static Pose', 'Freeze the body loop on the selected static base pose.', ['manual', 'pose']),
 ];
 
