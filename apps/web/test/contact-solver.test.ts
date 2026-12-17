@@ -503,3 +503,53 @@ describe('Phase 2 conforming cross-sections, shared-orifice packing & dual-mode 
     expect(Math.abs(rLater - rEarly)).toBeGreaterThan(0.05);
   });
 });
+
+describe('capacity along the whole path', () => {
+  const spec = examplePortSpec();
+  const item = (radius: number): Rig3DPortContact => ({
+    id: 'probe',
+    kind: 'object',
+    depthMm: 45,
+    profile: { id: 'gauge', label: 'Gauge', lengthMm: 70, section: () => ({ a: radius, b: radius }) },
+  });
+  it('holds an oversized flat tip outside, preserves rest and admits an exact fit with the same id', () => {
+    const state = run(spec, [item(22.1)]);
+    expect(state.metrics.contacts[0]).toMatchObject({ stopped: true, blocked: true, stopReason: 'entrance' });
+    expect(state.rings.some((r) => r.contact)).toBe(false);
+    expect(state.prevDepth.size).toBe(0);
+    run(spec, [item(22)], DT, {}, state);
+    expect(state.metrics.contacts[0]).toMatchObject({ blocked: false, depthMm: 45 });
+  });
+  it('stops at a downstream constriction and rechecks after it opens', () => {
+    const narrowed = examplePortSpec();
+    narrowed.canal.maxRadiusMm = (s) => (s >= 0.4 ? 6 : 22);
+    const obj = item(7);
+    const state = run(narrowed, [obj]);
+    const m = state.metrics.contacts[0]!;
+    expect(m).toMatchObject({ stopped: true, blocked: false, stopReason: 'narrowing' });
+    expect(m.depthMm).toBeGreaterThan(19);
+    expect(m.depthMm).toBeLessThan(23);
+    expect(state.rings.filter((r) => r.s >= 0.4).every((r) => !r.contact)).toBe(true);
+    run(narrowed, [obj], DT, { elasticStretchMode: 'extended' }, state);
+    expect(state.metrics.contacts[0]?.depthMm).toBe(45);
+  });
+  it('counts a curved centerline together with both lane offsets', () => {
+    const gauge = item(10);
+    gauge.profile!.centerOffset = () => ({ x: 0, y: 8 });
+    gauge.laneOffsetMm = { x: 4, y: 4 };
+    expect(run(spec, [gauge]).metrics.contacts[0]?.blocked).toBe(true);
+    gauge.laneOffsetMm = { x: 0, y: -8 };
+    expect(run(spec, [gauge]).metrics.contacts[0]).toMatchObject({ blocked: false, offsetYMm: -8, depthMm: 45 });
+  });
+  it('allows surface traction and excludes oversized finger capsules', () => {
+    expect(run(spec, [finger({ radiusMm: 23 })]).metrics.contacts[0]?.blocked).toBe(true);
+    expect(run(spec, [finger({ radiusMm: 23, depthMm: -2, pullMm: 3 })]).rings[0]?.contact).toBe(true);
+  });
+  it('places blocked scene members in separate exterior lanes', () => {
+    const objects = ['a', 'b', 'c', 'd'].map((id) => ({ ...item(10), id }));
+    const solved = run(spec, objects).metrics.contacts;
+    expect(solved[2]).toMatchObject({ blocked: true, stopReason: 'shared' });
+    expect(solved[2]!.offsetYMm!).toBeLessThan(-32);
+    expect(solved[3]!.offsetYMm!).toBeLessThan(solved[2]!.offsetYMm! - 20);
+  });
+});

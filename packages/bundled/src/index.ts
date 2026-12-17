@@ -1,3 +1,5 @@
+export * from './character-options';
+export * from './skin-marks';
 // The mods that ship with the game. A future loader adds user mods from disk next to these.
 import { visualRequestDirector } from './visual-bible';
 import type { ModDefinition } from '@lifesim/engine';
@@ -222,6 +224,7 @@ export {
   identityAnatomyOf,
   genderIdentityLabel,
   setIdentityAnatomy,
+  skinMarkStart,
   setPlayerVisualLook,
   practiceGenderAffirmation,
   registerAnatomyExtension,
@@ -307,6 +310,20 @@ export {
   STARTER_ROUTINES,
   SUPERMARKET_INGREDIENTS,
   absorbNutrients,
+  DIGESTIVE_MODULES,
+  configureDigestion,
+  chargeOrgans,
+  digestiveDefaults,
+  digestionOf,
+  digestiveFill,
+  portionMass,
+  ingestPortion,
+  storedMass,
+  useBathroom,
+  type DigestiveModule,
+  type DigestiveSettings,
+  type DigestiveState,
+  type Feed,
   activeBodySchemaOf,
   activeSubstancesOf,
   acuteAilmentDefsRegistry,
@@ -739,6 +756,8 @@ export {
   type BodyHairProfile,
   BIOLOGY_PROFILE_PRESETS,
   BIOLOGY_PRESET_LIST,
+  bodyConfigurationOf, respiratoryPlan, abdominalPlan, repairPlan, repairPlanOf, resolveBiology,
+  type RepairPlan, type RespiratoryPlan, type ExchangeType, type PumpType,
   biologyProfileOf,
   setBiologyProfile,
   divergentBiologyStateOf,

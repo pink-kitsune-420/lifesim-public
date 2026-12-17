@@ -1,45 +1,117 @@
+import { createSwimTransfer, extensionStance } from './extension-motion';
+import { gestureProgress, motionProfile, type MotionStyle } from './motion-style';
+import { armPole, solveTwoBone as solveTwoBoneArmIK } from './limb-ik';
+import { forelegRest, restLean } from './centaur-contact';
+import { fitKneeSupport, fitKneelingPose, type createFloorContacts } from './floor-contacts';
 import { fingerMotion, handFrame, type fitHands } from './hand-articulation';
 import { bench, palmDown, handRestHeight } from './brace';
 import * as THREE from 'three';
+import { bookOffset, spellPhase } from './fantasy-effects';
 import { clampBoneRotation } from './anatomy-physiology';
 import { createGaitTracker, stepGaitAndEvaluate } from './locomotion-gait';
 import type { OralFrameResult } from './oral-anatomy';
 import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, GazeMode, HandPoseId } from './rig3d-types';
 
+// Rotate about the forearm shaft so pronation does not wring the wrist.
+// Counter-rotate the hand to preserve both the target and palm direction.
+export function distributeWristRoll(forearm: THREE.Object3D, hand: THREE.Bone) {
+  const q = hand.quaternion;
+  const axis = hand.position.clone().normalize();
+  const w = axis.x * q.x + axis.y * q.y + axis.z * q.z;
+  const roll = new THREE.Quaternion(axis.x * w, axis.y * w, axis.z * w, q.w).normalize();
+  forearm.quaternion.multiply(roll);
+  q.premultiply(roll.invert());
+  forearm.updateMatrixWorld(true);
+}
+
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-/**
- * Analytical 2-bone limb IK solver (Law of Cosines + pole vector).
- * Returns world-space elbow joint position for aiming upperArm -> elbow -> targetHand.
- */
-export function solveTwoBoneArmIK(
-  shoulderWorld: THREE.Vector3,
-  targetWorld: THREE.Vector3,
-  upperLen: number,
-  lowerLen: number,
-  poleDir: THREE.Vector3,
-  outElbow = new THREE.Vector3(),
-): THREE.Vector3 {
-  const toTarget = targetWorld.clone().sub(shoulderWorld);
-  const rawDist = toTarget.length();
-  const minReach = Math.abs(upperLen - lowerLen) + 0.012;
-  const maxReach = Math.max(minReach + 0.01, upperLen + lowerLen - 0.012);
-  const d = clamp(rawDist, minReach, maxReach);
-  const dir = rawDist > 1e-5 ? toTarget.divideScalar(rawDist) : new THREE.Vector3(0, -1, 0);
+export { solveTwoBoneArmIK };
 
-  const orthoPole = poleDir.clone().addScaledVector(dir, -poleDir.dot(dir));
-  if (orthoPole.lengthSq() < 1e-6) orthoPole.set(0, -1, 0);
-  orthoPole.normalize();
+export interface WalkingSupport {
+  upper: THREE.Bone;
+  lower: THREE.Bone;
+  end: THREE.Bone;
+  // Displacement from the end joint to the centre of its bearing surface.
+  sole: THREE.Vector3;
+  phase: number;
+  pole: THREE.Vector3;
+}
 
-  const cosAlpha = clamp((upperLen * upperLen + d * d - lowerLen * lowerLen) / (2 * upperLen * d), -1, 1);
-  const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
-  outElbow
-    .copy(shoulderWorld)
-    .addScaledVector(dir, upperLen * cosAlpha)
-    .addScaledVector(orthoPole, upperLen * sinAlpha);
-  return outElbow;
+/** Plant extensions in the same actor-local plane as the stage, including
+ * translated and scaled pairs. Extension parents are rigid hip offsets. */
+export function createWalkingSupport(hips: THREE.Bone, legs: WalkingSupport[], spider: boolean) {
+  const gait = spider ? 'arachnid-skitter' : 'quadruped-trot';
+  const segments = legs.map((leg) => {
+    const { upper, lower, end, sole } = leg;
+    const offset = upper.position.clone();
+    for (let p = upper.parent; p && p !== hips; p = p.parent) offset.add(p.position);
+    const distal = end.position.clone();
+    // The spider tibia and femur move together. The horse's last segment
+    // stays vertical so the hoof can meet the ground with its flat sole.
+    if (spider) distal.add(sole);
+    const rest = offset.clone().add(lower.position).add(end.position).add(sole);
+    return { ...leg, offset, distal, rest, origin: new THREE.Vector3(), target: new THREE.Vector3() };
+  });
+  const baseHeight = Math.max(...segments.map((s) => -s.rest.y));
+  let active = false;
+  return (loop: string, t: number, intensity: number, fold?: number) => {
+    const resting = !spider && fold !== undefined;
+    const bend = fold ?? 0;
+    if (!resting && loop !== gait) {
+      if (active)
+        for (const { upper, lower, end } of segments) {
+          upper.quaternion.identity();
+          lower.quaternion.identity();
+          end.quaternion.identity();
+        }
+      active = false;
+      return false;
+    }
+    active = true;
+    const phase = t * (spider ? 6.5 : 5.4);
+    const amplitude = resting ? 0 : Math.min(intensity, 1.45);
+    const bounce = Math.cos(phase) ** 2 * (spider ? 0.012 : 0.018) * amplitude;
+    // The fore knees tuck forwards, hocks behind. Keep the barrel
+    // above the stage and the four soles flat as the legs fold.
+    // The fitted equine barrel extends 313 mm below the hip pivot.
+    let height = resting ? THREE.MathUtils.lerp(baseHeight - 0.018, 0.314, bend) : baseHeight + bounce;
+    for (const leg of segments) {
+      const { lower, distal, offset, rest, sole, origin, target } = leg;
+      const a = phase + leg.phase;
+      const lift = Math.max(0, Math.sin(a)) ** 2 * (spider ? 0.052 : 0.085) * amplitude;
+      origin.copy(offset).applyQuaternion(hips.quaternion);
+      target.copy(rest);
+      target.y = lift;
+      target.z -= Math.cos(a) * (spider ? 0.086 : 0.142) * amplitude;
+      if (resting) {
+        target.z += bend * (0.01 - leg.pole.z * 0.042);
+        target.x += Math.sign(offset.x) * bend * 0.112;
+      }
+      if (!spider) target.sub(sole);
+      const reach = lower.position.length() + distal.length() - 0.013;
+      const horizontal = (target.x - origin.x) ** 2 + (target.z - origin.z) ** 2;
+      const limit = target.y - origin.y + Math.sqrt(Math.max(0, reach * reach - horizontal));
+      height = Math.min(height, limit);
+    }
+    hips.position.y = height;
+    for (const { upper, lower, end, distal, origin, target, pole } of segments) {
+      origin.y += height;
+      const axis = resting ? new THREE.Vector3(Math.sign(origin.x) * bend * 0.18, -0.5 * bend, pole.z) : pole;
+      const knee = solveTwoBoneArmIK(origin, target, lower.position.length(), distal.length(), axis);
+      const parent = hips.quaternion.clone().invert();
+      const first = knee.clone().sub(origin).normalize().applyQuaternion(parent);
+      upper.quaternion.setFromUnitVectors(lower.position.clone().normalize(), first);
+      parent.premultiply(upper.quaternion.clone().invert());
+      const second = target.clone().sub(knee).normalize().applyQuaternion(parent);
+      lower.quaternion.setFromUnitVectors(distal.clone().normalize(), second);
+      if (spider) end.quaternion.identity();
+      else end.quaternion.copy(parent).premultiply(lower.quaternion.clone().invert());
+    }
+    return true;
+  };
 }
 
 export interface FingerSpec {
@@ -125,10 +197,15 @@ export interface EyeFrameState {
 }
 
 export interface BodyFrameResult {
+  motionTime: number;
+  motionAmplitude: number;
   braceFit?: { top: number; step: number };
+  riding?: boolean;
+  gaitPhase?:number;
   bodyLoop: BodyAnimationId;
   breathWave: number;
   breathRateBpm: number;
+  breathPhase: number;
   breathDepth: number;
   sighActive: boolean;
   armIkActiveR: boolean;
@@ -150,9 +227,16 @@ export interface BodyFrameResult {
 }
 
 export function createBodyAnimationController(opts: {
+  wheelchair?: boolean;
+  footrestHeight?: number;
+  rimTarget?: (side: 'l' | 'r', time: number) => { point: THREE.Vector3; angle: number; tube: number; skeletal: boolean } | undefined;
+  passiveExchange?: boolean;
+  motionStyle?: MotionStyle;
   swingClearance?: ReturnType<typeof import('./swing-clearance').createSwingClearance>;
   clearance?: ReturnType<typeof import('./arm-clearance').createArmClearance>;
   handAxes?: ReturnType<typeof fitHands>;
+  furnitureFit?: ReturnType<typeof import('./furniture-support').createFurnitureFit>;
+  floorContacts: () => ReturnType<typeof createFloorContacts>;
   bones: THREE.Bone[];
   restWorldPositions: THREE.Vector3[];
   parents: number[];
@@ -248,7 +332,9 @@ export function createBodyAnimationController(opts: {
   };
 
   let lastSighTrigger = 0;
+  let previousRate = 0, phaseOffset = 0;
   let sighTimer = -1;
+  const { blinkLength, expressionGain } = motionProfile(opts.motionStyle);
   let blinkTimer = 2.4;
   let blinkDur = 0;
   let saccadeNextAt = 0.9;
@@ -263,6 +349,16 @@ export function createBodyAnimationController(opts: {
   let supportLift = 0;
   let supportSoleDelta = 0;
   let supportStanding = false;
+  let reclineWeight = 0;
+  let kneelWeight = 0;
+  let floorContacts: ReturnType<typeof opts.floorContacts> | undefined;
+  let fold = 0;
+  let restHands = 0;
+  let quadrupedTransfer = false;
+  let floorWeight = 0;
+  let floorTransfer = false;
+  const plantedHands = { l: new THREE.Vector3(), r: new THREE.Vector3() };
+  const locked = { l: false, r: false };
   let fittedTop: number | undefined;
   let pushPitch = 0;
   let retreatFeet: FullAnimationInput['retreatFeet'];
@@ -277,6 +373,7 @@ export function createBodyAnimationController(opts: {
   let plant = false,
     fitHandReach = false;
   const setAnimationState = (next: Partial<FullAnimationInput>) => {
+    if (next.pairPalm !== undefined) state.pairPalm = next.pairPalm;
     if (next.fitHandReach !== undefined) fitHandReach = next.fitHandReach;
     if (next.retreatFeet !== undefined) retreatFeet = next.retreatFeet;
     if (next.supportStanding !== undefined) supportStanding = next.supportStanding;
@@ -304,6 +401,9 @@ export function createBodyAnimationController(opts: {
     if (next.physiology !== undefined) state.physiology = { ...state.physiology, ...next.physiology };
     if (next.reactiveExpressions !== undefined) state.reactiveExpressions = next.reactiveExpressions;
     if (next.naturalRhythm !== undefined) state.naturalRhythm = next.naturalRhythm;
+    if (next.motionRhythm !== undefined) state.motionRhythm = next.motionRhythm;
+    if (next.motionIntensity !== undefined) state.motionIntensity = next.motionIntensity;
+    if (next.motionPhaseOffsetRad !== undefined) state.motionPhaseOffsetRad = next.motionPhaseOffsetRad;
     if (next.activeModAnimationId !== undefined) state.activeModAnimationId = next.activeModAnimationId;
     if (next.locomotion !== undefined) state.locomotion = { ...state.locomotion, ...next.locomotion };
   };
@@ -312,7 +412,40 @@ export function createBodyAnimationController(opts: {
   // rotations include breathing, IK and offsets and must never feed back into it.
   const poseRotations = bones.map((b) => b.quaternion.clone());
   const poseHip = bones[0]!.position.clone();
+  // A grip change while seated only releases its own arm. Blend from
+  // the last displayed chain, even if a second change interrupts it.
+  function seatedArm(side: 'l' | 'r') {
+    const chain = ['Shoulder', 'UpperArm', 'Forearm', 'Hand'].map((k) => bones[boneByName.get(side + k)!]!);
+    const previous = chain.map((b) => b.quaternion.clone());
+    const start = previous.map((q) => q.clone());
+    let supported: boolean | undefined,
+      elapsed = 1;
+    return (seated: boolean, onLap: boolean, dt: number) => {
+      if (!seated || dt <= 0) {
+        supported = undefined;
+        elapsed = 1;
+        return;
+      }
+      if (supported !== undefined && supported !== onLap) {
+        elapsed = 0;
+        previous.forEach((q, i) => start[i]!.copy(q));
+      }
+      supported = onLap;
+      if (elapsed < 1) {
+        elapsed = Math.min(1, elapsed + dt / 0.34);
+        const u = THREE.MathUtils.smoothstep(elapsed, 0, 1);
+        chain.forEach((b, i) => b.quaternion.slerp(start[i]!, 1 - u));
+        chain[0]!.updateMatrixWorld(true);
+      }
+      chain.forEach((b, i) => previous[i]!.copy(b.quaternion));
+    };
+  }
+  const lapLeft = seatedArm('l'),
+    lapRight = seatedArm('r');
+  let entryLap = 0;
+  const lapWeight = { l: 0, r: 0 };
   let poseSupport = 0,
+    deskWeight = 0,
     stance = 0;
   function applyGait(gait: ReturnType<typeof stepGaitAndEvaluate>, scale = 1) {
     for (const [name, rotation] of Object.entries(gait.bones)) {
@@ -320,7 +453,8 @@ export function createBodyAnimationController(opts: {
       if (name === 'lForearm' || name === 'rForearm') continue;
       if (name === 'lHand' && state.leftHandPose === 'relaxed') continue;
       if (name === 'rHand' && state.rightHandPose === 'relaxed') continue;
-      addLocalEuler(name, rotation[0] * scale, rotation[1] * scale, rotation[2] * scale);
+      const gesture = name === 'lUpperArm' || name === 'rUpperArm' ? expressionGain : 1;
+      addLocalEuler(name, rotation[0] * scale * gesture, rotation[1] * scale, rotation[2] * scale);
     }
   }
 
@@ -337,7 +471,9 @@ export function createBodyAnimationController(opts: {
     const l = axis.copy(hand.position).normalize();
     forearm.quaternion.setFromUnitVectors(l, u);
   }
-  const capturePose = (support = 0) => {
+  let seatedPose = false;
+  const capturePose = (support = 0, seat = 0) => {
+    seatedPose = seat > 0 && support > 0;
     poseSupport = support;
     for (let i = 0; i < bones.length; i++) poseRotations[i]!.copy(bones[i]!.quaternion);
     poseHip.copy(bones[0]!.position);
@@ -379,20 +515,29 @@ export function createBodyAnimationController(opts: {
     b.quaternion.multiply(tmpQ);
   };
 
-  const applyFingerChain = (side: 'l' | 'r', pose: HandPoseId, curl: number, spread: number, diameter: number, alpha = 1) => {
+  const applyFingerChain = (side: 'l' | 'r', pose: HandPoseId, curl: number, spread: number, diameter: number, alpha = 1, release = 0) => {
     hands[side]?.(
       resolveHandFingerSpec(pose, curl, spread, diameter),
       pose === 'pinch',
       alpha,
       undefined,
       pose === 'relaxed' ? 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(curl), Math.abs(spread)), 0, 0.5) : 0,
+      // A released thumb must clear the worktop before it folds back.
+      // Snapping it down makes the elbow solver lift the entire hand.
+      state.pairPalm?.side === (side === 'l' ? 'left' : 'right') || (pose === 'relaxed' && !curl && !spread ? release : 0),
     );
   };
 
+  const wristDepth: Partial<Record<'l' | 'r', number>> = {};
+  let leftDeskWeight = 0;
   let initialized = false;
   const gaitTracker = createGaitTracker();
+  const swimTransfer = createSwimTransfer();
   let prevBodyLoop: BodyAnimationId = 'idle';
   let loopTransitionRemain = 0;
+  const isSupine = (id: BodyAnimationId) => id === 'lying' || id === 'sleeping' || id === 'lying-reclined';
+  let transferProgress = 1;
+  let restTransfer = false;
 
   const update = (
     dtSeconds: number,
@@ -408,6 +553,12 @@ export function createBodyAnimationController(opts: {
       oralFrame?: OralFrameResult | null;
       roomStride?: import('../garment-stride').RoomStride;
       groundShoes?: THREE.SkinnedMesh;
+      mantleHeight?: (toFloor: THREE.Matrix4) => number;
+      restFootHeight?: (toFloor: THREE.Matrix4) => number | undefined;
+      soleHeight?: (toFloor: THREE.Matrix4) => number;
+      aquaticFin?: boolean;
+      poseLower?: (loop: string, t: number, intensity: number, dt: number, floor?: THREE.Matrix4, finStep?: number) => boolean;
+      plantExtensions?: ReturnType<typeof createWalkingSupport>;
       garmentBend?: number;
       pelvisPitchOffset?: number;
       pelvisThrustZ?: number;
@@ -417,6 +568,7 @@ export function createBodyAnimationController(opts: {
       propDiameterMm: number;
       propHandTargetWorld?: THREE.Vector3;
       propAxisWorld?: THREE.Vector3;
+      fitAidGrip?: (side: 'l' | 'r', target: THREE.Vector3, phase: number, walking: boolean, solve: () => void) => void;
       leftHandIkWeight?: number;
       rightHandIkWeight?: number;
       leftHandIkTargetWorld?: THREE.Vector3 | null;
@@ -424,11 +576,16 @@ export function createBodyAnimationController(opts: {
       leftHandIkPose?: HandPoseId;
       rightHandIkPose?: HandPoseId;
       lookAtTargetWorld?: THREE.Vector3 | null;
+      quadruped?: boolean;
       digitigrade?: boolean;
     },
   ): BodyFrameResult => {
     const dt = clamp(dtSeconds, 0, 0.1);
-    const loop: BodyAnimationId = state.bodyLoop ?? 'idle';
+    const requested=state.bodyLoop??'idle';
+    const riding=opts.wheelchair && !ctx.roomStride && !opts.furnitureFit?.anchor && !ctx.groundShoes?.visible &&
+      (requested==='idle'||requested==='talking'||requested==='walk'||requested==='run'||requested==='jog'||requested==='seated'||requested==='pose-static');
+    const loop: BodyAnimationId = riding ? 'seated' : requested;
+    const pushing=riding && (requested==='walk'||requested==='run'||requested==='jog');
     const bp: BodyPartRotationOffsets = state.bodyParts ?? {};
     const oral = ctx.oralFrame ?? null;
     const useReactive = state.reactiveExpressions !== false;
@@ -443,7 +600,11 @@ export function createBodyAnimationController(opts: {
     const rateHz = clamp(baseRate, 6, 45) / 60;
     const ex = clamp((state.breathing?.exertionPct ?? 15) / 100, 0, 1);
     const breathDepth = clamp((state.breathing?.depth ?? 1) * (1 + ex * 0.65) + sighWave * 0.85, 0.1, 2.2);
-    const breathWave = Math.sin(elapsedSeconds * rateHz * Math.PI * 2) * breathDepth;
+    // Preserve phase when changing the rate mid-breath.
+    if (previousRate && previousRate !== rateHz) phaseOffset = (phaseOffset + (elapsedSeconds - dt) * (previousRate - rateHz)) % 1;
+    previousRate = rateHz;
+    const breathPhase = ((elapsedSeconds * rateHz + phaseOffset + 0.25) % 1 + 1) % 1;
+    const breathWave = opts.passiveExchange ? 0 : -Math.cos(breathPhase * Math.PI * 2) * breathDepth;
 
     const gMode: GazeMode = state.eyes?.gazeMode ?? 'auto';
     if (elapsedSeconds >= saccadeNextAt) {
@@ -487,12 +648,12 @@ export function createBodyAnimationController(opts: {
     blinkTimer -= dt;
     if (blinkTimer <= 0) {
       blinkTimer = 3.1 + (Math.sin(elapsedSeconds * 1.9) * 0.5 + 0.5) * 2.4;
-      blinkDur = 0.16;
+      blinkDur = blinkLength;
     }
     let autoBlink = 0;
     if (blinkDur > 0) {
       blinkDur = Math.max(0, blinkDur - dt);
-      autoBlink = Math.sin((1 - blinkDur / 0.16) * Math.PI);
+      autoBlink = Math.sin((1 - blinkDur / blinkLength) * Math.PI);
     }
     const sighEyeClose = sighWave > 0.25 ? Math.sin(((sighWave - 0.25) / 0.75) * Math.PI) * 0.55 : 0;
     const reactiveClose = useReactive ? Math.max(oral?.reactiveEyeClose ?? 0, sighEyeClose) : 0;
@@ -519,9 +680,21 @@ export function createBodyAnimationController(opts: {
 
     const rhythmMul = (state.naturalRhythm ? 1 + 0.08 * Math.sin(elapsedSeconds * 0.55) : 1) * clamp(state.motionRhythm ?? 1, 0.25, 3.0);
     const phaseOff = Number.isFinite(state.motionPhaseOffsetRad) ? state.motionPhaseOffsetRad! : 0;
-    const motionAmp = clamp(state.motionIntensity ?? 1, 0.25, 2.0);
+    // Preserve the original timing and the user's intensity slider. Scale
+    // expressive movement before IK and placement, never the contact goals.
+    const motionAmp = clamp((state.motionIntensity ?? 1) * expressionGain, 0.25, 2.0);
     const t = elapsedSeconds * rhythmMul + phaseOff;
+    const quadrupedRest =
+      ctx.quadruped && !ctx.roomStride && !supportLift && (isSupine(loop) || loop === 'seated' || loop === 'kneeling' || loop === 'all-fours');
+    const folded = quadrupedRest ? (loop === 'seated' ? 0.68 : 1) : 0;
+    const onKnees = loop === 'all-fours' && supportLift === 0 && !!ctx.restFootHeight && !ctx.roomStride;
     let isLying = false;
+    // A supine biped rotates as a whole. Joint range limits still apply
+    // to local pelvis gestures layered over this orientation.
+    const recline = (pitch: number, roll = 0) => {
+      if (ctx.restFootHeight) bones[0]!.rotation.set(pitch, 0, roll);
+      else addLocalEuler('hips', pitch, 0, roll);
+    };
 
     if (!ctx.hasStaticPose || loop !== 'pose-static') {
       resetBodyBonesForLoop();
@@ -541,8 +714,8 @@ export function createBodyAnimationController(opts: {
           const hasVitality = loco?.energy01 !== undefined || loco?.mood01 !== undefined;
           const vitality = hasVitality ? clamp(0.6 * (loco?.energy01 ?? 0.72) + 0.4 * (loco?.mood01 ?? 0.65), 0, 1) : 1;
           const fatigueSlouch = hasVitality ? (1 - vitality) * 0.07 : 0;
-          const shift = Math.sin(t * 0.42) * 0.035;
-          const sway = Math.sin(t * 0.84 - 0.35) * 0.024;
+          const shift = Math.sin(t * 0.42) * 0.035 * expressionGain;
+          const sway = Math.sin(t * 0.84 - 0.35) * 0.024 * expressionGain;
           addLocalEuler('hips', 0, shift, sway * 0.6);
           addLocalEuler('spine', breathWave * 0.015 + fatigueSlouch * 0.6, -shift * 0.45, -sway * 0.65);
           addLocalEuler('chest', -breathWave * 0.024 + fatigueSlouch * 0.4, Math.sin(t * 0.42 - 0.4) * 0.02, -sway * 0.35);
@@ -555,14 +728,14 @@ export function createBodyAnimationController(opts: {
           addLocalEuler(
             'head',
             -breathWave * 0.01 - fatigueSlouch * 0.4 + (ctx.speaking ? Math.cos(t * 3.1) * 0.05 : 0),
-            Math.sin(t * 0.52 - 0.3) * 0.055,
+            Math.sin(t * 0.52 - 0.3) * 0.055 * expressionGain,
             sway * 0.75,
           );
           if (loop === 'talking') {
-            addLocalEuler('rUpperArm', -0.24 + Math.sin(t * 2.3) * 0.09, -0.08, 0.34);
-            addLocalEuler('rForearm', -0.62 + Math.cos(t * 2.7) * 0.14, 0.25, 0.08);
-            addLocalEuler('lUpperArm', -0.16 + Math.cos(t * 1.9) * 0.07, 0.06, -0.34);
-            addLocalEuler('lForearm', -0.48 + Math.sin(t * 2.1) * 0.11, -0.2, -0.08);
+            addLocalEuler('rUpperArm', -0.24 + Math.sin(t * 2.3) * 0.09 * expressionGain, -0.08, 0.34);
+            addLocalEuler('rForearm', -0.62 + Math.cos(t * 2.7) * 0.14 * expressionGain, 0.25, 0.08);
+            addLocalEuler('lUpperArm', -0.16 + Math.cos(t * 1.9) * 0.07 * expressionGain, 0.06, -0.34);
+            addLocalEuler('lForearm', -0.48 + Math.sin(t * 2.1) * 0.11 * expressionGain, -0.2, -0.08);
           } else {
             addLocalEuler('lUpperArm', 0.04 + sway * 0.18, 0.04, -rollL - breathWave * 0.014);
             addLocalEuler('rUpperArm', 0.04 - sway * 0.18, -0.04, rollR + breathWave * 0.014);
@@ -626,15 +799,31 @@ export function createBodyAnimationController(opts: {
       } else if (loop === 'sleeping') {
         isLying = true;
         bones[0]!.position.y = 0.15;
-        addLocalEuler('hips', -1.48, 0, 0.06 * Math.sin(t * 0.2));
+        recline(-1.48, 0.06 * Math.sin(t * 0.2));
         addLocalEuler('spine', -0.04 + breathWave * 0.024 * motionAmp, 0, 0);
         addLocalEuler('chest', -0.04 - breathWave * 0.034 * motionAmp, 0, 0);
         addLocalEuler('neck', 0.12, 0.06, 0);
         addLocalEuler('head', 0.1, 0.12 + Math.sin(t * 0.25) * 0.04, 0.05);
-        addLocalEuler('lUpperArm', 0.08, 0.1, -0.52);
-        addLocalEuler('rUpperArm', -0.12, -0.14, 0.48);
-        addLocalEuler('lForearm', -0.32, 0, 0);
-        addLocalEuler('rForearm', -0.58, 0.2, 0);
+        addLocalEuler('lUpperArm', 0.32, 0.1, -0.52);
+        addLocalEuler('rUpperArm', 0.32, -0.14, 0.48);
+        addLocalEuler('lForearm', -0.11, 0, 0);
+        addLocalEuler('rForearm', -0.18, 0.2, 0);
+      } else if (loop === 'cast-ward' || loop === 'grimoire' || loop === 'mimic-surprise') {
+        const { charge, snap, phase } = spellPhase(t);
+        const recoil = loop === 'mimic-surprise' ? snap * Math.min(1.3, motionAmp) : 0;
+        const cast = loop === 'cast-ward';
+        const trace = Math.sin(phase * Math.PI * 2) * 0.14 * motionAmp;
+        addLocalEuler('spine', 0.055 - recoil * 0.16, cast ? -0.12 : 0, 0);
+        addLocalEuler('head', (cast ? 0.075 : 0.23) - recoil * 0.22, cast ? -0.23 : trace * 0.36, recoil * 0.08);
+        addLocalEuler(
+          'rUpperArm',
+          -0.46 - 0.265 * charge + 0.53 * recoil,
+          (cast ? -0.12 : 0.08) + trace,
+          (cast ? 0.35 : 0.055) + trace * 0.6 + recoil * 0.4,
+        );
+        addLocalEuler('rForearm', -0.92 - 0.25 * charge - 0.52 * recoil, 0.21, 0.11);
+        addLocalEuler('lUpperArm', cast ? -0.19 : -0.53 + 0.3 * recoil, cast ? 0.16 : -0.08, cast ? -0.36 : -0.08 - 0.42 * recoil);
+        addLocalEuler('lForearm', cast ? -0.34 : -0.97 - 0.42 * recoil, -0.23, -0.12);
       } else if (loop === 'cooking') {
         const stir = Math.sin(t * 3.1) * motionAmp;
         const circle = Math.cos(t * 3.1) * motionAmp;
@@ -671,7 +860,7 @@ export function createBodyAnimationController(opts: {
       } else if (loop === 'dance') {
         // Fluid figure-8 hip sway, torso groove, expressive shoulder roll, gentle knee bounce & alternating arms
         const b1 = t * 2.2;
-        const swayX = Math.sin(b1);
+        const swayX = Math.sin(b1) * expressionGain;
         const bounce = 0.5 - 0.5 * Math.cos(b1 * 2);
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.035 - bounce * 0.045;
         addLocalEuler('hips', -0.04 + bounce * 0.06, swayX * 0.16, swayX * 0.11);
@@ -685,15 +874,16 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rShin', 0.26 + bounce * 0.28, 0, 0);
         addLocalEuler('lShoulder', 0, 0, Math.sin(b1) * 0.09);
         addLocalEuler('rShoulder', 0, 0, Math.sin(b1) * 0.09);
-        addLocalEuler('lUpperArm', -0.32 - Math.sin(b1) * 0.26, 0.14, -0.24 + Math.cos(b1) * 0.14);
-        addLocalEuler('rUpperArm', -0.32 + Math.sin(b1) * 0.26, -0.14, 0.24 + Math.cos(b1) * 0.14);
-        addLocalEuler('lForearm', -0.78 - Math.cos(b1) * 0.26, -0.25, 0);
-        addLocalEuler('rForearm', -0.78 + Math.cos(b1) * 0.26, 0.25, 0);
+        addLocalEuler('lUpperArm', -0.32 - Math.sin(b1) * 0.26 * expressionGain, 0.14, -0.24 + Math.cos(b1) * 0.14);
+        addLocalEuler('rUpperArm', -0.32 + Math.sin(b1) * 0.26 * expressionGain, -0.14, 0.24 + Math.cos(b1) * 0.14);
+        addLocalEuler('lForearm', -0.78 - Math.cos(b1) * 0.26 * expressionGain, -0.25, 0);
+        addLocalEuler('rForearm', -0.78 + Math.cos(b1) * 0.26 * expressionGain, 0.25, 0);
       } else if (loop === 'seated') {
-        const settle = Math.sin(t * 0.65) * 0.025;
+        const settle = Math.sin(t * 0.65) * 0.025 * expressionGain;
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.36;
         addLocalEuler('hips', -0.08, 0, settle * 0.4);
-        addLocalEuler('spine', 0.06 + breathWave * 0.016, 0, -settle * 0.4);
+        const driveLean=pushing?.095-.045*Math.cos(elapsedSeconds*Math.PI*2):0;
+        addLocalEuler('spine', 0.06 + driveLean + breathWave * 0.016, 0, -settle * 0.4);
         addLocalEuler('chest', -0.04 - breathWave * 0.022, Math.sin(t * 0.45) * 0.025, 0);
         addLocalEuler('head', -breathWave * 0.01, Math.sin(t * 0.5) * 0.05, settle);
         addLocalEuler('lThigh', -1.42, 0.08, 0.08);
@@ -707,17 +897,17 @@ export function createBodyAnimationController(opts: {
       } else if (loop === 'lying') {
         isLying = true;
         bones[0]!.position.y = 0.16;
-        addLocalEuler('hips', -1.46, 0, 0);
+        recline(-1.46);
         addLocalEuler('spine', -0.06 + breathWave * 0.016, 0, 0);
         addLocalEuler('chest', -0.06 - breathWave * 0.024, 0, 0);
         addLocalEuler('neck', 0.18, 0, 0);
-        addLocalEuler('head', 0.16, Math.sin(t * 0.5) * 0.07, 0);
-        addLocalEuler('lUpperArm', 0.06, 0, -0.46);
-        addLocalEuler('rUpperArm', 0.06, 0, 0.46);
-        addLocalEuler('lForearm', -0.24, 0, 0);
-        addLocalEuler('rForearm', -0.24, 0, 0);
+        addLocalEuler('head', 0.16, Math.sin(t * 0.5) * 0.07 * expressionGain, 0);
+        addLocalEuler('lUpperArm', 0.32, 0, -0.46);
+        addLocalEuler('rUpperArm', 0.32, 0, 0.46);
+        addLocalEuler('lForearm', -0.1, 0, 0);
+        addLocalEuler('rForearm', -0.1, 0, 0);
       } else if (loop === 'kneeling') {
-        const sway = Math.sin(t * 0.72) * 0.03;
+        const sway = Math.sin(t * 0.72) * 0.03 * expressionGain;
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.38;
         addLocalEuler('hips', 0.08, 0, sway * 0.5);
         addLocalEuler('spine', 0.04 + breathWave * 0.016, 0, -sway * 0.4);
@@ -734,7 +924,7 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('lForearm', -0.22, -0.12, 0);
         addLocalEuler('rForearm', -0.22, 0.12, 0);
       } else if (loop === 'standing-wide') {
-        const sway = Math.sin(t * 0.55) * 0.018;
+        const sway = Math.sin(t * 0.55) * 0.018 * expressionGain;
         addLocalEuler('hips', 0.02, sway, 0);
         addLocalEuler('spine', breathWave * 0.015, -sway * 0.5, 0);
         addLocalEuler('lThigh', -0.08, 0.04, 0.34);
@@ -760,19 +950,38 @@ export function createBodyAnimationController(opts: {
       } else if (loop === 'lying-reclined') {
         isLying = true;
         bones[0]!.position.y = 0.22;
-        addLocalEuler('hips', -1.18, 0, 0);
+        recline(-1.18);
         addLocalEuler('spine', 0.26 + breathWave * 0.014, 0, 0);
         addLocalEuler('chest', 0.22 - breathWave * 0.02, 0, 0);
         addLocalEuler('neck', -0.14, 0, 0);
-        addLocalEuler('head', -0.12, Math.sin(t * 0.45) * 0.04, 0);
-        addLocalEuler('lThigh', -0.82, 0.2, 0.42);
-        addLocalEuler('rThigh', -0.82, -0.2, -0.42);
+        addLocalEuler('head', -0.12, Math.sin(t * 0.45) * 0.04 * expressionGain, 0);
+        const flexion = ctx.restFootHeight && !ctx.soleHeight && !ctx.roomStride ? -1.2 : -0.82;
+        addLocalEuler('lThigh', flexion, 0.2, 0.42);
+        addLocalEuler('rThigh', flexion, -0.2, -0.42);
         addLocalEuler('lShin', 1.32, 0, 0);
         addLocalEuler('rShin', 1.32, 0, 0);
         addLocalEuler('lUpperArm', -0.22, 0.08, -0.56);
         addLocalEuler('rUpperArm', -0.22, -0.08, 0.56);
         addLocalEuler('lForearm', -0.62, 0, 0);
         addLocalEuler('rForearm', -0.62, 0, 0);
+      } else if (onKnees) {
+        isLying = true;
+        // Turn the whole body over the fitted hip sockets. Leave the
+        // knees below the hips and point the toes away from the shin.
+        bones[0]!.position.y = bones[14]!.position.length() + 0.06;
+        bones[0]!.rotation.set(Math.PI / 2, 0, 0);
+        addLocalEuler('spine', -0.1 + breathWave * 0.014, 0, 0);
+        addLocalEuler('chest', -0.1 - breathWave * 0.016, 0, 0);
+        addLocalEuler('neck', -0.38, 0, 0);
+        addLocalEuler('head', -0.28, 0, 0);
+        for (const side of ['l', 'r'] as const) {
+          const sign = side === 'l' ? 1 : -1;
+          addLocalEuler(side + 'Thigh', -Math.PI / 2, 0.05 * sign, 0.11 * sign);
+          addLocalEuler(side + 'Shin', 1.68, 0, 0);
+          addLocalEuler(side + 'Foot', 0.84, 0, 0);
+          addLocalEuler(side + 'UpperArm', -1.3, 0.06 * sign, -0.43 * sign);
+          addLocalEuler(side + 'Forearm', -0.16, 0, 0);
+        }
       } else if (loop === 'all-fours') {
         isLying = true;
         bones[0]!.position.y = 0.56;
@@ -792,7 +1001,29 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('lForearm', -0.08, 0, 0);
         addLocalEuler('rForearm', -0.08, 0, 0);
       } else if (loop === 'leaning') {
-        const lean = 0.24 + Math.sin(t * 0.8) * 0.035;
+        const counter = opts.furnitureFit?.anchor;
+        let reachLean = 0,
+          setback = 0,
+          kneeBend = 0;
+        if (
+          counter?.bodyLoop === loop &&
+          counter.surfaceHeightM !== undefined &&
+          ctx.rightHandIkTargetWorld &&
+          counter.handTarget?.equals(ctx.rightHandIkTargetWorld)
+        ) {
+          const shoulder = restWorldPositions[boneByName.get('rUpperArm')!]!;
+          const reach = bones[boneByName.get('rForearm')!]!.position.length() + bones[boneByName.get('rHand')!]!.position.length();
+          // Bend from the hip when a low worktop lies below a relaxed arm.
+          const shortfall = shoulder.y - reach - counter.surfaceHeightM;
+          reachLean = THREE.MathUtils.clamp((shortfall + 0.035) * 2.8, 0, 0.43);
+          // Keep some elbow flexion when leaning over a low worktop. Share
+          // the remaining drop between the knees without pitching the soles.
+          const leg = bones[14]!.position.length() + bones[15]!.position.length();
+          const drop = THREE.MathUtils.clamp((shortfall + 0.078) * 0.78, 0, leg * 0.17);
+          kneeBend = Math.acos(1 - drop / leg);
+          setback = 0.12 * THREE.MathUtils.smoothstep(drop, 0, leg * 0.14);
+        }
+        const lean = 0.24 + reachLean + Math.sin(t * 0.8) * 0.035 * expressionGain;
         const hinge = lean * leanShare;
         addLocalEuler('hips', 0.06, 0.08, 0);
         // Rotate about the line through the femoral heads, which is
@@ -805,6 +1036,27 @@ export function createBodyAnimationController(opts: {
         // The legs keep the previous heading, even during the sway.
         addLocalEuler('lThigh', -hinge, 0, 0);
         addLocalEuler('rThigh', -hinge, 0, 0);
+        if (kneeBend) {
+          // Shift the pelvis back over the heels. Measure both segments so
+          // unequal femur and shin lengths do not drag the feet forward.
+          const ankle = (side: string) => {
+            const thigh = bones[boneByName.get(side + 'Thigh')!]!,
+              shin = bones[boneByName.get(side + 'Shin')!]!;
+            return bones[boneByName.get(side + 'Foot')!]!.position.clone()
+              .applyQuaternion(shin.quaternion)
+              .add(shin.position)
+              .applyQuaternion(thigh.quaternion)
+              .applyQuaternion(bones[0]!.quaternion);
+          };
+          for (const side of ['l', 'r']) {
+            const offset = ankle(side);
+            addLocalEuler(side + 'Thigh', -kneeBend - setback, 0, 0);
+            addLocalEuler(side + 'Shin', 2 * kneeBend, 0, 0);
+            addLocalEuler(side + 'Foot', -kneeBend + setback, 0, 0);
+            offset.sub(ankle(side)).y = 0;
+            bones[0]!.position.addScaledVector(offset, 0.5);
+          }
+        }
         addLocalEuler('spine', lean * 0.55, 0, 0);
         addLocalEuler('chest', lean * 0.45 - hinge - breathWave * 0.022, 0, 0);
         addLocalEuler('neck', -lean * 0.42, 0, 0);
@@ -819,12 +1071,12 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('lUpperArm', 0.04, 0, -0.48);
         addLocalEuler('lForearm', -0.24, 0, 0);
         if (!ctx.propActive || !ctx.propHandHeld) {
-          const sipLift = 0.5 + 0.5 * Math.sin(t * 1.8);
+          const sipLift = gestureProgress(0.5 + 0.5 * Math.sin(t * 1.8), opts.motionStyle);
           addLocalEuler('rUpperArm', -0.55 - sipLift * 0.35, -0.25, -0.18);
           addLocalEuler('rForearm', -1.15 - sipLift * 0.4, 0.45, 0.12);
         }
       } else if (loop === 'reaching') {
-        const reach = 0.5 + 0.5 * Math.sin(t * 1.4);
+        const reach = gestureProgress(0.5 + 0.5 * Math.sin(t * 1.4), opts.motionStyle);
         addLocalEuler('spine', 0.08 * reach, -0.18 * reach, 0);
         addLocalEuler('chest', 0.06 * reach, -0.15 * reach, 0);
         addLocalEuler('rShoulder', 0, 0, -0.16 * reach);
@@ -832,8 +1084,8 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rForearm', -0.25 - 0.15 * (1 - reach), 0, 0);
         addLocalEuler('lUpperArm', 0.06, 0, -0.48);
       } else if (loop === 'stretching') {
-        const st = 0.5 + 0.5 * Math.sin(t * 1.1);
-        addLocalEuler('spine', -0.1 * st, 0, Math.sin(t * 0.55) * 0.08);
+        const st = gestureProgress(0.5 + 0.5 * Math.sin(t * 1.1), opts.motionStyle);
+        addLocalEuler('spine', -0.1 * st, 0, Math.sin(t * 0.55) * 0.08 * expressionGain);
         addLocalEuler('chest', -0.12 * st - breathWave * 0.025, 0, 0);
         addLocalEuler('head', -0.12 * st, 0, 0);
         addLocalEuler('lShoulder', 0, 0, 0.22 * st);
@@ -843,7 +1095,7 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('lForearm', -0.35 * st, 0, 0);
         addLocalEuler('rForearm', -0.35 * st, 0, 0);
       } else if (loop === 'exercise') {
-        const sq = 0.5 - 0.5 * Math.cos(t * 2.5);
+        const sq = gestureProgress(0.5 - 0.5 * Math.cos(t * 2.5), opts.motionStyle);
         bones[0]!.position.y = restWorldPositions[0]!.y - sq * 0.28;
         addLocalEuler('hips', 0.18 * sq, 0, 0);
         addLocalEuler('spine', 0.22 * sq + breathWave * 0.02, 0, 0);
@@ -863,7 +1115,7 @@ export function createBodyAnimationController(opts: {
       } else if (loop === 'quadruped-trot') {
         const trot = Math.sin(t * 5.4) * motionAmp;
         const bob = Math.abs(Math.cos(t * 5.4)) * 0.035 * motionAmp;
-        bones[0]!.position.y = restWorldPositions[0]!.y + 0.14 + bob;
+        bones[0]!.position.y = restWorldPositions[0]!.y + (ctx.plantExtensions ? 0 : 0.14) + bob;
         addLocalEuler('hips', 0.08 + trot * 0.04, trot * 0.05, 0);
         addLocalEuler('spine', -0.06 + breathWave * 0.015, -trot * 0.05, 0);
         addLocalEuler('chest', 0.05 - breathWave * 0.02, trot * 0.04, 0);
@@ -873,7 +1125,7 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rForearm', -0.42, 0, 0);
       } else if (loop === 'serpentine-slither') {
         const wave = Math.sin(t * 3.8) * motionAmp;
-        bones[0]!.position.y = restWorldPositions[0]!.y - 0.22 + Math.abs(wave) * 0.02;
+        bones[0]!.position.y = restWorldPositions[0]!.y - (ctx.poseLower ? 0 : 0.22) + Math.abs(wave) * 0.02;
         addLocalEuler('hips', 0.04, wave * 0.18, -wave * 0.06);
         addLocalEuler('spine', 0.04 + breathWave * 0.015, -wave * 0.12, wave * 0.06);
         addLocalEuler('chest', -0.04 - breathWave * 0.02, wave * 0.08, 0);
@@ -882,7 +1134,7 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rUpperArm', 0.04 - wave * 0.08, -0.06, 0.38);
       } else if (loop === 'serpentine-coil') {
         const sway = Math.sin(t * 1.1) * motionAmp;
-        bones[0]!.position.y = restWorldPositions[0]!.y - 0.26;
+        bones[0]!.position.y = restWorldPositions[0]!.y - (ctx.poseLower ? 0 : 0.26);
         addLocalEuler('hips', -0.04, sway * 0.06, 0);
         addLocalEuler('spine', 0.06 + breathWave * 0.016, sway * 0.04, 0);
         addLocalEuler('chest', -0.04 - breathWave * 0.02, 0, 0);
@@ -892,7 +1144,7 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rForearm', -0.58, 0.18, 0);
       } else if (loop === 'arachnid-skitter') {
         const sk = Math.sin(t * 6.5) * motionAmp;
-        bones[0]!.position.y = restWorldPositions[0]!.y + 0.08 + Math.abs(sk) * 0.018;
+        bones[0]!.position.y = restWorldPositions[0]!.y + (ctx.plantExtensions ? 0 : 0.08) + Math.abs(sk) * 0.018;
         addLocalEuler('hips', 0.1, sk * 0.04, -sk * 0.03);
         addLocalEuler('spine', -0.08 + breathWave * 0.014, -sk * 0.04, 0);
         addLocalEuler('chest', 0.06 - breathWave * 0.018, 0, 0);
@@ -926,7 +1178,7 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('head', -0.22, 0, 0);
         addLocalEuler('lUpperArm', -0.42 + swim * 0.22, 0.12, -0.46);
         addLocalEuler('rUpperArm', -0.42 - swim * 0.22, -0.12, 0.46);
-      } else if (loop === 'tentacle-sway') {
+      } else if (loop === 'tentacle-sway' || loop === 'tentacle-wave' || loop === 'tentacle-fan') {
         const sway = Math.sin(t * 2.1) * motionAmp;
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.04 + Math.cos(t * 2.1) * 0.03;
         addLocalEuler('hips', 0.03, sway * 0.08, sway * 0.05);
@@ -954,8 +1206,10 @@ export function createBodyAnimationController(opts: {
     const chewNod = ctx.oralAction === 'chew' ? Math.sin(elapsedSeconds * 4.6) * 0.022 : 0;
 
     addLocalEuler('chest', -breathWave * 0.018 + sighWave * 0.03, 0, 0);
-    addLocalEuler('lShoulder', 0, 0, breathWave * 0.024);
-    addLocalEuler('rShoulder', 0, 0, -breathWave * 0.024);
+    // Keep the measured breathing signal and chest fit independent of the visual shoulder lift.
+    const shoulderLift = breathWave * 0.024 * expressionGain;
+    addLocalEuler('lShoulder', 0, 0, shoulderLift);
+    addLocalEuler('rShoulder', 0, 0, -shoulderLift);
     addLocalEuler('neck', (oralPitch + chewNod) * 0.35, oralYaw * 0.35, oralRoll * 0.35);
     addLocalEuler('head', (oralPitch + chewNod) * 0.65, oralYaw * 0.65, oralRoll * 0.65);
 
@@ -1022,9 +1276,27 @@ export function createBodyAnimationController(opts: {
       }
       bones[0]!.position.y -= restWorldPositions[0]!.y * (1 - Math.cos(pitch));
     }
+    // Rest on the equine sternum. Keep the barrel level and give
+    // the human spine and neck their own sleeping posture.
+    if (quadrupedRest) {
+      bones[0]!.quaternion.identity();
+      if (isSupine(loop)) {
+        const sleeping = loop === 'sleeping';
+        addLocalEuler('spine', sleeping ? 0.38 : 0.23, 0, 0);
+        addLocalEuler('chest', sleeping ? 0.31 : 0.17, 0, 0);
+        addLocalEuler('neck', sleeping ? 0.35 : 0, 0, 0);
+        for (const side of ['l', 'r'] as const) {
+          addLocalEuler(side + 'UpperArm', -0.45, 0, side === 'l' ? -0.6 : 0.6);
+          addLocalEuler(side + 'Forearm', -0.13, 0, 0);
+        }
+      }
+    }
     // Floor grounding clamp so feet/toes stay grounded in dynamic upright/squatting loops
     ctx.root.updateMatrixWorld(true);
-    if (!isLying && (!ctx.hasStaticPose || loop !== 'pose-static')) {
+    // Native lower-body gestures use their own posed support after the
+    // body blend. A hidden toe must not bias the next filtered hip target.
+    const loadedExtension = ctx.poseLower && extensionStance(loop);
+    if (!loadedExtension && !isLying && (!ctx.hasStaticPose || loop !== 'pose-static')) {
       const checkNames = ['lFoot', 'rFoot', 'lToe', 'rToe'];
       let lowY = Infinity;
       const wp = new THREE.Vector3();
@@ -1042,7 +1314,7 @@ export function createBodyAnimationController(opts: {
       }
     }
 
-    const solveArmSide = (side: 'l' | 'r', targetWorld: THREE.Vector3, alignPropAxis?: THREE.Vector3): boolean => {
+    const solveArmSide = (side: 'l' | 'r', targetWorld: THREE.Vector3, alignPropAxis?: THREE.Vector3, lapFrame?: THREE.Quaternion): boolean => {
       const weight = (side === 'l' ? ctx.leftHandIkWeight : ctx.rightHandIkWeight) ?? 1;
       const shIdx = boneByName.get(`${side}UpperArm`);
       const elIdx = boneByName.get(`${side}Forearm`);
@@ -1057,10 +1329,14 @@ export function createBodyAnimationController(opts: {
       const poleDir =
         ctx.lowPushup && loop === 'pose-static'
           ? new THREE.Vector3(side === 'l' ? 0.54 : -0.54, 0, -1).normalize()
-          : new THREE.Vector3(side === 'l' ? 0.48 : -0.48, -0.78, -0.35).normalize();
-      // The elbow pole follows the actor through the room, including the
-      // final reach after the walk has stopped.
-      if (
+          : armPole(side);
+      // Wrist targets arrive in world space. Elbow bend is anatomical,
+      // so rotate its pole with the actor even for a stationary reach.
+      if (lapFrame) poleDir.applyQuaternion(lapFrame);
+      else if (
+        targetWorld === (side === 'l' ? ctx.leftHandIkTargetWorld : ctx.rightHandIkTargetWorld) ||
+        loop === 'grimoire' ||
+        loop === 'mimic-surprise' ||
         fitHandReach ||
         (loop === 'all-fours' && supportLift > 0) ||
         (ctx.lowPushup && loop === 'pose-static') ||
@@ -1070,7 +1346,11 @@ export function createBodyAnimationController(opts: {
       )
         poleDir.transformDirection(ctx.root.matrixWorld);
       solveTwoBoneArmIK(shWorld, targetWorld, upperLen, lowerLen, poleDir, tmpElbow);
-      aimBoneWorld(shIdx, ctx.restWorldDirs[shIdx] ?? null, tmpElbow.clone().sub(shWorld), weight);
+      // The elbow pivot can move relative to its parent (a linked
+      // forearm, for example). Aim the current segment, preserving length.
+      const elbowAxis = bones[elIdx]!.position;
+      const upperAxis = elbowAxis.lengthSq() > 1e-10 ? elbowAxis.clone().normalize() : (ctx.restWorldDirs[shIdx] ?? null);
+      aimBoneWorld(shIdx, upperAxis, tmpElbow.clone().sub(shWorld), weight);
       bones[elIdx]!.getWorldPosition(elWorld);
       aimBoneWorld(elIdx, ctx.restWorldDirs[elIdx] ?? null, targetWorld.clone().sub(elWorld), weight);
       if (alignPropAxis && midIdx !== undefined) {
@@ -1093,7 +1373,20 @@ export function createBodyAnimationController(opts: {
     };
 
     const rightTarget = ctx.rightHandIkTargetWorld ?? (ctx.propActive && ctx.propHandHeld ? ctx.propHandTargetWorld : undefined);
-    const armIkActiveR = rightTarget ? solveArmSide('r', rightTarget, ctx.propAxisWorld) : false;
+    const surface = opts.furnitureFit?.anchor;
+    const worktop =
+      surface?.bodyLoop === loop &&
+      surface.surfaceHeightM !== undefined &&
+      surface.handTarget &&
+      rightTarget?.equals(surface.handTarget) &&
+      !state.pairPalm &&
+      !ctx.roomStride &&
+      !ctx.propActive &&
+      palms.r
+        ? surface.surfaceHeightM
+        : undefined;
+    // Solve the furniture arm only after the filtered trunk reaches its support.
+    const armIkActiveR = worktop !== undefined || (rightTarget ? solveArmSide('r', rightTarget, ctx.propAxisWorld) : false);
     const armIkActiveL = ctx.leftHandIkTargetWorld ? solveArmSide('l', ctx.leftHandIkTargetWorld) : false;
 
     const leftPose: HandPoseId = ctx.leftHandIkPose ?? state.leftHandPose ?? 'relaxed';
@@ -1120,13 +1413,50 @@ export function createBodyAnimationController(opts: {
     // Give free movement a soft lead-in while keeping authored inspection poses responsive.
     const inspectionPose = loop === 'all-fours' || loop === 'standing-wide' || loop === 'lying-reclined' || loop === 'kneeling-spread';
     loopTransitionRemain = loop !== prevBodyLoop ? 0.22 : Math.max(0, loopTransitionRemain - dt);
+    if (loop !== prevBodyLoop || opts.furnitureFit?.startingSeat) {
+      restTransfer = isSupine(prevBodyLoop) || isSupine(loop);
+      // Changing to a gait after a deep supported seat otherwise moves
+      // the hips by a fixed fraction of the leg length on the first tick.
+      const seated = (id: BodyAnimationId) => id === 'seated' || (id === 'pose-static' && seatedPose);
+      const seatTransfer = opts.furnitureFit?.changingSeat || (ctx.soleHeight && (seated(prevBodyLoop) || seated(loop)));
+      // Preserve immediate control when switching to a directed
+      // inspection pose. It has its own response rate below.
+      const directed = inspectionPose && !isSupine(loop);
+      const upright = (id: BodyAnimationId) => id === 'idle' || id === 'talking' || id === 'seated' || id === 'walk';
+      floorTransfer = ((onKnees || loop === 'kneeling' || loop === 'kneeling-spread') && upright(prevBodyLoop)) ||
+        ((floorWeight > 0 || kneelWeight > 0) && upright(loop));
+      quadrupedTransfer = !!ctx.quadruped && (folded > 0 || fold > 0);
+      transferProgress = quadrupedTransfer || floorTransfer || (!directed && (restTransfer || seatTransfer)) ? 0 : 1;
+    }
+    if (!initialized || dt <= 0 || (!ctx.restFootHeight && !quadrupedTransfer)) transferProgress = 1;
+    const transferring = transferProgress < 1;
+    const deskHeight = opts.furnitureFit?.deskHeight;
+    const chairChange = opts.furnitureFit?.changingSeat;
+    const rising = opts.furnitureFit?.rising;
+    if (chairChange && initialized && dt > 0 && ctx.restFootHeight && !ctx.roomStride && !ctx.groundShoes?.visible)
+      opts.furnitureFit!.prepare(loop, ctx.soleHeight ?? ctx.restFootHeight);
     prevBodyLoop = loop;
     const filterRate = loopTransitionRemain > 0 ? 7.5 : 14;
-    const blendAlpha = !initialized || dt <= 0 ? 1 : inspectionPose ? clamp(dt * 12, 0.15, 1) : clamp(1 - Math.exp(-dt * filterRate), 0.12, 1);
-    if (!initialized || dt <= 0) {
+    let blendAlpha = !initialized || dt <= 0 ? 1 : inspectionPose ? clamp(dt * 12, 0.15, 1) : clamp(1 - Math.exp(-dt * filterRate), 0.12, 1);
+    if (transferring) {
+      // Interpolate the remaining angle so the whole movement follows
+      // the same ease-in and ease-out at different update rates.
+      const before = THREE.MathUtils.smoothstep(transferProgress, 0, 1);
+      transferProgress = Math.min(
+        1,
+        transferProgress +
+          dt / (chairChange || rising ? opts.furnitureFit!.period : quadrupedTransfer ? 1.12 : floorTransfer ? 1.14 : restTransfer ? 0.72 : 0.42),
+      );
+      const after = THREE.MathUtils.smoothstep(transferProgress, 0, 1);
+      const ease = before < 1 ? (after - before) / (1 - before) : 1;
+      blendAlpha = chairChange || quadrupedTransfer || restTransfer || floorTransfer ? ease : Math.min(ease, 1 - Math.exp(-dt * 14));
+    }
+    const finStep = ctx.aquaticFin ? swimTransfer(loop, dt) : undefined;
+    if (finStep !== undefined) blendAlpha = finStep;
+    if (!initialized || (dt <= 0 && finStep === undefined)) {
       smoothHipPos.copy(bones[0]!.position);
     } else {
-      smoothHipPos.lerp(bones[0]!.position, clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1));
+      smoothHipPos.lerp(bones[0]!.position, transferring || finStep !== undefined ? blendAlpha : clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1));
       bones[0]!.position.copy(smoothHipPos);
     }
     initialized = true;
@@ -1134,14 +1464,98 @@ export function createBodyAnimationController(opts: {
       smoothBoneQuats[i]!.slerp(bones[i]!.quaternion, blendAlpha);
       bones[i]!.quaternion.copy(smoothBoneQuats[i]!);
     }
+    // Sit up and bend the knees before extending to stand.
+    if (rising && transferring) {
+      const bend = Math.sin(Math.PI * THREE.MathUtils.smoothstep(transferProgress, 0, 1));
+      addLocalEuler('spine', 0.32 * bend, 0, 0);
+      addLocalEuler('chest', 0.21 * bend, 0, 0);
+      addLocalEuler('neck', 0.13 * bend, 0, 0);
+      for (const side of ['l', 'r']) {
+        addLocalEuler(side + 'Thigh', -0.49 * bend, 0, 0);
+        addLocalEuler(side + 'Shin', 0.93 * bend, 0, 0);
+        addLocalEuler(side + 'Foot', -0.44 * bend, 0, 0);
+      }
+    }
     // Act only on the filtered pose. Leave a supporting or targeted hand in
     // control and transfer ownership continuously during a gesture.
-    const free = !ctx.lowPushup && !fitHandReach && loop !== 'all-fours';
-    const freeL = armIkActiveL ? 1 - clamp(ctx.leftHandIkWeight ?? 1, 0, 1) : 1;
-    const freeR = armIkActiveR ? 1 - clamp(ctx.rightHandIkWeight ?? 1, 0, 1) : 1;
-    if (free) opts.clearance?.apply(freeL, freeR);
-    applyFingerChain('l', leftPose, state.leftFingerCurl ?? 0, state.leftFingerSpread ?? 0, ctx.propDiameterMm, blendAlpha);
-    applyFingerChain('r', rightPose, state.rightFingerCurl ?? 0, state.rightFingerSpread ?? 0, ctx.propDiameterMm, blendAlpha);
+    floorWeight += ((onKnees ? 1 : 0) - floorWeight) * blendAlpha;
+    if (floorWeight < 1e-4) floorWeight = 0;
+    if (floorWeight > 0.9999) floorWeight = 1;
+    const floorActive =
+      floorWeight > 0 && !braced && !ctx.roomStride && !ctx.groundShoes?.visible && !!ctx.restFootHeight && (onKnees || floorTransfer);
+    if (floorActive && floorTransfer && transferring) {
+      // Flex the knees before pointing the toes so the hips don't rise
+      // onto tiptoe during the first half of the descent.
+      const bend = Math.sin(Math.PI * floorWeight);
+      for (const shin of [14, 17]) {
+        bones[shin]!.rotateX(0.28 * bend);
+        bones[shin + 1]!.rotateX(-0.6 * bend);
+      }
+    }
+    const handLoad = floorActive ? THREE.MathUtils.smoothstep(floorWeight, 0.38, 0.72) : 0;
+    restHands += ((quadrupedRest && isSupine(loop) ? 1 : 0) - restHands) * blendAlpha;
+    const resting = !handLoad && !braced && !ctx.roomStride && !supportLift && !ctx.lowPushup ? THREE.MathUtils.smoothstep(restHands, 0.25, 0.98) : 0;
+    const free = !handLoad && !ctx.lowPushup && !fitHandReach && loop !== 'all-fours';
+    const authoredL = bp.lWristPitch || bp.lArmPitch || bp.lArmSpread || bp.lElbowBend || bp.lShoulderLift;
+    const authoredR = bp.rWristPitch || bp.rArmPitch || bp.rArmSpread || bp.rElbowBend || bp.rShoulderLift || (ctx.propActive && ctx.propHandHeld);
+    // Only the unoccupied, relaxed hand rests beside the desk target.
+    // A left-hand target, authored gesture or finger adjustment owns it immediately.
+    const leftDesk =
+      loop === 'seated' &&
+      worktop !== undefined &&
+      palms.l &&
+      !ctx.leftHandIkTargetWorld &&
+      !authoredL &&
+      leftPose === 'relaxed' &&
+      !state.leftFingerCurl &&
+      !state.leftFingerSpread &&
+      !fitHandReach;
+    leftDeskWeight = leftDesk ? leftDeskWeight + (1 - leftDeskWeight) * blendAlpha : 0;
+    if (leftDeskWeight > 0.9999) leftDeskWeight = 1;
+    const approach = opts.furnitureFit?.approach(dt) ?? 1;
+    const leftApproach = Math.min(approach, leftDeskWeight);
+    const freedom = opts.furnitureFit?.freedom(dt) ?? 1;
+    const freeL = armIkActiveL ? 1 - clamp(ctx.leftHandIkWeight ?? 1, 0, 1) : Math.min(1 - leftApproach, freedom);
+    const freeR = worktop !== undefined ? Math.min(1 - approach, freedom) : armIkActiveR ? 1 - clamp(ctx.rightHandIkWeight ?? 1, 0, 1) : freedom;
+    if (free) opts.clearance?.apply(freeL * (1 - resting), freeR * (1 - resting));
+    const releasing = deskHeight !== undefined && !ctx.propActive && !state.pairPalm && worktop === undefined ? deskWeight : 0;
+    const lap =
+      loop === 'seated' &&
+      ((riding&&!pushing) || (surface?.bodyLoop === 'seated' && !surface.handTarget)) &&
+      !state.pairPalm &&
+      !ctx.propActive &&
+      !ctx.roomStride &&
+      !fitHandReach &&
+      !ctx.quadruped;
+    const lapL = lap && !armIkActiveL && !authoredL && leftPose === 'relaxed' && !state.leftFingerCurl && !state.leftFingerSpread;
+    const lapR = lap && !armIkActiveR && !authoredR && rightPose === 'relaxed' && !state.rightFingerCurl && !state.rightFingerSpread;
+    const toLap = chairChange ? blendAlpha : 1;
+    lapWeight.l = lapL ? lapWeight.l + (1 - lapWeight.l) * toLap : 0;
+    lapWeight.r = lapR ? lapWeight.r + (1 - lapWeight.r) * toLap : 0;
+    if (lapL || leftDesk || (pushing && !armIkActiveL && !authoredL && !state.leftFingerCurl && !state.leftFingerSpread && leftPose === 'relaxed')) hands.l?.(resolveHandFingerSpec('open', 0, 0), false, blendAlpha, undefined, 1, true);
+    else
+      applyFingerChain(
+        'l',
+        leftPose,
+        state.leftFingerCurl ?? 0,
+        state.leftFingerSpread ?? 0,
+        ctx.propDiameterMm,
+        blendAlpha,
+        ctx.leftHandIkTargetWorld || authoredL ? 0 : releasing,
+      );
+    if (lapR || (pushing && !armIkActiveR && !authoredR && !state.rightFingerCurl && !state.rightFingerSpread && rightPose === 'relaxed') || (worktop !== undefined && rightPose === 'relaxed' && !state.rightFingerCurl && !state.rightFingerSpread)) {
+      // Extend the fingers while retaining a relaxed, close spacing.
+      hands.r?.(resolveHandFingerSpec('open', 0, 0), false, blendAlpha, undefined, 1, true);
+    } else
+      applyFingerChain(
+        'r',
+        rightPose,
+        state.rightFingerCurl ?? 0,
+        state.rightFingerSpread ?? 0,
+        ctx.propDiameterMm,
+        blendAlpha,
+        rightTarget ? 0 : releasing,
+      );
     // Rotate the whole filtered pose as one unit. Interpolating this
     // correction into the local hip target can twist the skin in transit.
     // First unfold the trunk. Only shift weight onto the arms once it
@@ -1255,16 +1669,153 @@ export function createBodyAnimationController(opts: {
       }
     }
 
+    // A toe hinge can be above the floor while a pitched pad or hoof
+    // penetrates it. Measure the actual soles after temporal blending.
+    // Keep the correction out of the next frame's filtered hip target.
+    fold += (folded - fold) * blendAlpha;
+    if (fold < 1e-5) fold = 0;
+    const foldedSupport = ctx.quadruped && !ctx.roomStride && !supportLift && (fold > 0 || quadrupedRest || loop === 'idle' || loop === 'talking');
+    let extensionsPlanted = ctx.plantExtensions?.(loop, t, motionAmp, foldedSupport ? fold : undefined);
+    // Pose flexible supports before the final wrist solve. A held pose,
+    // furniture transfer or authored lift retains its own floor reference.
+    if (ctx.poseLower) {
+      const rest = loadedExtension && !floorActive && !supportLift && !ctx.roomStride && !transferring;
+      const floor = rest ? tmpGround.copy(ctx.root.matrixWorld).invert() : undefined;
+      if (ctx.poseLower(loop, t, motionAmp, dt, floor, finStep)) extensionsPlanted = true;
+    }
+    const supportedPose = loop === 'pose-static' && targetSupport > 0 && !braced && !plantedPartner;
+    const sustained = loop === 'walk' || loop === 'idle' || loop === 'talking' || loop === 'seated' || supportedPose;
+    const reclining = (transferring && restTransfer) || isSupine(loop);
+    // Bring the seated surface and the heels to the same plane. A rigid
+    // shift from the lowest shoe alone suspends the pelvis in midair.
+    reclineWeight += ((loop === 'lying-reclined' ? 1 : 0) - reclineWeight) * blendAlpha;
+    if (reclineWeight < 1e-4) reclineWeight = 0;
+    const seatedLoad = THREE.MathUtils.smoothstep(reclineWeight, 0.75, 1);
+    const fitRecline = seatedLoad > 0 && !ctx.roomStride && !ctx.groundShoes?.visible && ctx.restFootHeight && !ctx.soleHeight;
+    const grounding = ctx.soleHeight && (sustained || loop === 'run' || loop === 'jog');
+    const atRest = !(floorTransfer && kneelWeight > 0) && !ctx.soleHeight && ctx.restFootHeight && !anchor && (loop === 'idle' || loop === 'talking' || loop === 'seated');
+    if (!floorActive && (grounding || reclining || atRest) && !ctx.roomStride && !ctx.groundShoes?.visible) {
+      const toFloor = tmpGround.copy(ctx.root.matrixWorld).invert();
+      let low = ctx.soleHeight?.(toFloor) ?? Infinity;
+      // A reclining foot can rest on the heel or cuff instead of its pad.
+      if (atRest) low = ctx.restFootHeight?.(toFloor) ?? Infinity;
+      if(riding){
+        if(!Number.isFinite(low))low=bones[15]!.getWorldPosition(tmpLocalDir).applyMatrix4(toFloor).y-.08;
+        low-=opts.footrestHeight??.08;
+      }
+      if (reclining) {
+        low = Math.min(low, ctx.restFootHeight?.(toFloor) ?? Infinity, ctx.mantleHeight?.(toFloor) ?? Infinity);
+      }
+      if (fitRecline && reclining) {
+        const support = (floorContacts ??= opts.floorContacts());
+        let seat = support.seatHeight(ctx.root, toFloor);
+        const initial = Math.min(seat, low);
+        const target = (seat - low) * (1 - seatedLoad);
+        // For small pitch changes the vertical displacement is the
+        // horizontal lever arm times the angle. Refine against the posed
+        // garment and soles, including the heel as it takes the load.
+        for (let step = 0; step < 4 && Number.isFinite(seat - low); ++step) {
+          const error = seat - low - target;
+          if (Math.abs(error) < 0.0005) break;
+          const run = bones[15]!.getWorldPosition(tmpLocalDir).applyMatrix4(toFloor).z - bones[0]!.position.z;
+          if (run < 0.12) break;
+          const pitch = clamp(error / run, -0.12, 0.12);
+          for (const thigh of [bones[13]!, bones[16]!]) {
+            thigh.rotation.x -= pitch;
+            thigh.updateMatrixWorld(true);
+          }
+          low = ctx.restFootHeight!(toFloor) ?? Infinity;
+          seat = support.seatHeight(ctx.root, toFloor);
+        }
+        low = Math.min(seat, low);
+        if (Number.isFinite(low) && Number.isFinite(initial)) low -= (1 - seatedLoad) * Math.max(0, initial);
+      }
+      // Preserve flight in faster gaits and raised feet during recovery.
+      if (Number.isFinite(low) && ((sustained && !reclining) || (fitRecline && reclining) || low < 0)) {
+        bones[0]!.position.y -= supportedPose && low > 0 ? low * targetSupport : low;
+        extensionsPlanted = true;
+      }
+    }
+    // Upright kneeling uses the knee and toe support without pitching the
+    // trunk toward the floor or claiming either hand for a palm plant.
+    const uprightKneel = loop === 'kneeling' || loop === 'kneeling-spread';
+    kneelWeight += ((uprightKneel ? 1 : 0) - kneelWeight) * blendAlpha;
+    if (kneelWeight < 1e-4) kneelWeight = 0;
+    if (!floorActive && !ctx.quadruped && !ctx.roomStride && !ctx.groundShoes?.visible && !supportLift && ctx.restFootHeight && !ctx.soleHeight) {
+      const toFloor = tmpGround.copy(ctx.root.matrixWorld).invert();
+      if (uprightKneel || (floorTransfer && kneelWeight > 0)) {
+        const fit = (floorContacts ??= opts.floorContacts());
+        fitKneeSupport(fit, bones, bones[boneByName.get('lToe')!]!, toFloor, kneelWeight, ctx.restFootHeight);
+        extensionsPlanted = true;
+      } else if (loop === 'standing-wide' || loop === 'flirting') {
+        const low = ctx.restFootHeight(toFloor);
+        if (low !== undefined && Number.isFinite(low)) {
+          bones[0]!.position.y -= low;
+          extensionsPlanted = true;
+        }
+      }
+    }
+    if (floorActive) {
+      if (handLoad) ctx.fitChest?.(breathWave);
+      const fit = (floorContacts ??= opts.floorContacts());
+      const toFloor = tmpGround.copy(ctx.root.matrixWorld).invert();
+      fitKneelingPose(fit, bones, bones[boneByName.get('lToe')!]!, toFloor, floorWeight, ctx.restFootHeight!, ctx.soleHeight);
+      extensionsPlanted = true;
+    }
+    if (extensionsPlanted) ctx.root.updateMatrixWorld(true);
+    if (!ctx.roomStride && !ctx.groundShoes?.visible && !supportLift && !floorActive && ctx.restFootHeight && opts.furnitureFit) {
+      const weight = transferring ? THREE.MathUtils.smoothstep(transferProgress, chairChange ? 0.71 : 0.45, 1) : loop === 'seated' ? stance : 1;
+      // A resting digitigrade leg can land on the heel or the cuff before the pad.
+      const foot =
+        loop === 'lying' && ctx.soleHeight
+          ? (m: THREE.Matrix4) => Math.min(ctx.soleHeight!(m), ctx.restFootHeight!(m) ?? Infinity)
+          : (ctx.soleHeight ?? ctx.restFootHeight);
+      opts.furnitureFit.release(dt);
+      if (opts.furnitureFit.fit(loop, foot, weight, ctx.mantleHeight, dt <= 0)) extensionsPlanted = true;
+      if (opts.furnitureFit.transfer(dt, foot)) extensionsPlanted = true;
+    }
     // The planted stance can shift the hips after smoothing. Resolve the
     // constrained hand against the final shoulder position in the same frame.
     // A changing trunk pitch also moves the shoulder under an authored
     // world-space target. Resolve it again before fitting the free hand.
-    if (braced) ctx.fitChest?.(breathWave);
+    if (braced || resting) ctx.fitChest?.(breathWave);
+    const leftLeg = resting && !authoredL && !ctx.leftHandIkTargetWorld ? forelegRest(ctx.root, 'l') : undefined;
+    const rightLeg = resting && !authoredR && !rightTarget ? forelegRest(ctx.root, 'r') : undefined;
+    if (resting) {
+      ctx.root.updateMatrixWorld(true);
+      const lean = (i: number, support: typeof leftLeg) =>
+        support ? restLean(bones[1]!, bones[i]!, bones[i + 1]!.position.length() + bones[i + 2]!.position.length(), support.wrist) : 0;
+      const pitch = Math.max(lean(6, leftLeg), lean(10, rightLeg)) * THREE.MathUtils.smoothstep(restHands, 0.2, 0.83);
+      if (pitch) {
+        bones[1]!.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch));
+        bones[1]!.updateMatrixWorld(true);
+      }
+    }
     const pitched = Math.abs(pushPitch) > 1e-6;
-    if ((fitHandReach || pitched || braced) && rightTarget) solveArmSide('r', rightTarget, ctx.propAxisWorld);
-    if ((pitched || braced) && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
+    if ((extensionsPlanted || fitHandReach || pitched || braced) && rightTarget && worktop === undefined)
+      solveArmSide('r', rightTarget, ctx.propAxisWorld);
+    if ((extensionsPlanted || fitHandReach || pitched || braced) && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
+    // Hover over the covers, then pull away from a snapping mimic. An
+    // externally controlled hand retains its authored interaction target.
+    if (loop === 'grimoire' || loop === 'mimic-surprise') {
+      const centre = ctx.root.worldToLocal(bones[boneByName.get('chest')!]!.getWorldPosition(new THREE.Vector3())).add(bookOffset(loop, t));
+      const { turn, snap } = spellPhase(t);
+      const surprise = loop === 'mimic-surprise' ? snap : 0;
+      for (const side of ['l', 'r'] as const) {
+        if (side === 'l' ? ctx.leftHandIkTargetWorld : rightTarget) continue;
+        const swing = loop === 'grimoire' && side === 'r' ? Math.sin(turn * Math.PI) : 0;
+        const wrist = centre.clone();
+        wrist.x += (side === 'l' ? 1 : -1) * (0.245 + 0.17 * surprise - 0.065 * swing);
+        wrist.y += 0.04 + surprise * 0.19 + 0.125 * swing;
+        wrist.z -= 0.127 + surprise * 0.086;
+        solveArmSide(side, ctx.root.localToWorld(wrist));
+      }
+    }
+    // Blend from the cleared swing, including the first frame of transfer.
+    if (free && resting > 0 && resting < 1) opts.swingClearance?.guide(freeL, freeR);
     const pushup = ctx.lowPushup && loop === 'pose-static' && !ctx.roomStride;
-    if (braced || pushup) {
+    if (!handLoad) locked.l = locked.r = false;
+    if (braced || pushup || handLoad || resting) {
       // Work from the final, filtered pose. A toe pad and a palm pad have
       // different thicknesses, and the two toes can sit at different heights.
       const root = ctx.root.matrixWorld;
@@ -1272,7 +1823,10 @@ export function createBodyAnimationController(opts: {
       const toeY = (name: string) => bones[boneByName.get(name) ?? -1]?.matrixWorld.elements[13] ?? Infinity;
       const floor = Math.min(toeY('lToe'), toeY('rToe')) - 0.035;
       for (const side of ['l', 'r'] as const) {
-        if (side === 'l' ? ctx.leftHandIkTargetWorld : rightTarget) continue;
+        if (side === 'l' ? ctx.leftHandIkTargetWorld : rightTarget) {
+          locked[side] = false;
+          continue;
+        }
         const sign = side === 'l' ? 1 : -1;
         const shoulder = boneByName.get(side + 'UpperArm');
         const wrist = boneByName.get(side + 'Hand');
@@ -1287,32 +1841,325 @@ export function createBodyAnimationController(opts: {
             .add(joint);
           target.y = floor + bench.palm;
         }
-        if (braced) {
-          // The rib cage scales nonuniformly as the actor breathes. Solve in
-          // clavicle coordinates so that the scale cannot displace a planted palm.
-          const upper = bones[shoulder]!,
-            lower = bones[boneByName.get(side + 'Forearm') ?? -1];
-          if (!upper.parent || !lower) continue;
-          const end = upper.parent.worldToLocal(target.clone());
-          const pole = new THREE.Vector3(sign * 0.48, -0.78, -0.35)
-            .applyQuaternion(yaw)
-            .transformDirection(new THREE.Matrix4().copy(upper.parent.matrixWorld).invert());
-          const elbow = solveTwoBoneArmIK(upper.position, end, lower.position.length(), bones[wrist]!.position.length(), pole, tmpElbow);
-          upper.quaternion.setFromUnitVectors(ctx.restWorldDirs[shoulder]!, tmpLocalDir.subVectors(elbow, upper.position).normalize());
-          const forearmDir = tmpLocalDir.subVectors(end, elbow).normalize().applyQuaternion(tmpParentQ.copy(upper.quaternion).invert());
-          lower.quaternion.setFromUnitVectors(ctx.restWorldDirs[boneByName.get(side + 'Forearm')!]!, forearmDir);
-          upper.updateMatrixWorld(true);
-        } else if (!solveArmSide(side, target)) continue;
-        if (pushup && (side === 'l' ? leftPose : rightPose) === 'relaxed') applyFingerChain(side, 'open', 0, 0, 0);
-        const hand = bones[wrist]!;
-        const rest = palms[side];
-        if (rest && hand.parent) {
-          hand.quaternion.copy(hand.parent.getWorldQuaternion(tmpParentQ).invert()).multiply(yaw).multiply(rest);
-          hand.updateMatrixWorld(true);
+        const upperBone = bones[shoulder]!;
+        const handBone = bones[wrist]!;
+        const forearm = handBone.parent!;
+        const support = side === 'l' ? leftLeg : rightLeg;
+        if (resting && !support) continue;
+        const contact = support ? resting : handLoad;
+        if (support) target.copy(support.wrist);
+        const before = contact < 1 && contact > 0 ? [upperBone, forearm, handBone].map((b) => b.quaternion.clone()) : null;
+        if (handLoad) {
+          ctx.root.worldToLocal(upperBone.getWorldPosition(target));
+          target.x += sign * 0.055;
+          target.y = bench.palm;
+          target.z += 0.094;
+          // Keep the loaded hand fixed while the chest moves with breathing.
+          if (!locked[side]) {
+            plantedHands[side].copy(target);
+            locked[side] = handLoad === 1;
+          }
+          target.copy(plantedHands[side]).applyMatrix4(root);
+          if (handLoad < 1) locked[side] = false;
+          const pose = side === 'l' ? leftPose : rightPose;
+          if (pose === 'relaxed' || pose === 'open') hands[side]?.(resolveHandFingerSpec('open'), false, 1, undefined, 0, true);
+        }
+        for (let pass = 0; pass < (contact ? 3 : 1); pass++) {
+          if (braced || contact) {
+            // The rib cage scales nonuniformly as the actor breathes. Solve in
+            // clavicle coordinates so that the scale cannot displace a planted palm.
+            const upper = bones[shoulder]!,
+              lower = bones[boneByName.get(side + 'Forearm') ?? -1];
+            if (!upper.parent || !lower) continue;
+            const end = upper.parent.worldToLocal(target.clone());
+            const pole = (contact ? new THREE.Vector3(sign * 0.35, 0, -1) : new THREE.Vector3(sign * 0.48, -0.78, -0.35))
+              .applyQuaternion(yaw)
+              .transformDirection(new THREE.Matrix4().copy(upper.parent.matrixWorld).invert());
+            const elbow = solveTwoBoneArmIK(upper.position, end, lower.position.length(), bones[wrist]!.position.length(), pole, tmpElbow);
+            upper.quaternion.setFromUnitVectors(ctx.restWorldDirs[shoulder]!, tmpLocalDir.subVectors(elbow, upper.position).normalize());
+            const forearmDir = tmpLocalDir.subVectors(end, elbow).normalize().applyQuaternion(tmpParentQ.copy(upper.quaternion).invert());
+            lower.quaternion.setFromUnitVectors(ctx.restWorldDirs[boneByName.get(side + 'Forearm')!]!, forearmDir);
+            upper.updateMatrixWorld(true);
+          } else if (!solveArmSide(side, target)) continue;
+          if (pushup && (side === 'l' ? leftPose : rightPose) === 'relaxed') applyFingerChain(side, 'open', 0, 0, 0);
+          const hand = bones[wrist]!;
+          const rest = palms[side];
+          if (rest && hand.parent) {
+            hand.quaternion
+              .copy(hand.parent.getWorldQuaternion(tmpParentQ).invert())
+              .multiply(support?.rotation ?? yaw)
+              .multiply(rest);
+            if (contact) {
+              distributeWristRoll(forearm, hand);
+            } else hand.updateMatrixWorld(true);
+          }
+          if (support && pass < 2) {
+            const fit = (floorContacts ??= opts.floorContacts());
+            // Sweep over the advancing knee before settling onto its surface.
+            const gap = fit.toLeg(side, support.inverse, support.delta) - 0.135 * (1 - contact);
+            if (!Number.isFinite(gap) || Math.abs(gap) < 0.0002) break;
+            target.addScaledVector(support.offset, -gap);
+          } else if (handLoad && pass < 2) {
+            const low = floorContacts![side](tmpGround.copy(root).invert());
+            if (Math.abs(low) < 0.00005) break;
+            if (Number.isFinite(low)) {
+              target.applyMatrix4(tmpGround).y -= low;
+              target.applyMatrix4(root);
+            }
+          }
+        }
+        if (before) {
+          [upperBone, forearm, handBone].forEach((b, i) => b.quaternion.slerp(before[i]!, 1 - contact));
+          upperBone.updateMatrixWorld(true);
         }
       }
     }
-    if (free) opts.swingClearance?.guide(freeL, freeR);
+    if (free && !resting) opts.swingClearance?.guide(freeL, freeR);
+    // A furniture hand target identifies the resting wrist. Resolve the
+    // actual palm and fingertips against the worktop after the arm solve.
+    // Leave a separate interaction target in control of the hand.
+    if (worktop !== undefined && rightTarget && palms.r && approach > 0) {
+      for (const side of ['r', 'l'] as const) {
+        const contact = side === 'r' ? approach : leftApproach;
+        const rest = palms[side];
+        if (!rest || !contact) continue;
+        const wrist = bones[boneByName.get(side + 'Hand')!]!;
+        const forearm = wrist.parent!;
+        const yaw = ctx.root.getWorldQuaternion(new THREE.Quaternion());
+        const target = rightTarget.clone();
+        const height = worktop;
+        if (side === 'l') {
+          // Mirror the target about the body's midline. Turn the relaxed
+          // hand in slightly to follow the forearm rather than the camera.
+          target.applyMatrix4(tmpGround.copy(ctx.root.matrixWorld).invert());
+          target.x = -target.x;
+          target.applyMatrix4(ctx.root.matrixWorld);
+          yaw.multiply(tmpQ.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.18));
+        }
+        // Start from the fitted wrist depth on subsequent frames. Always
+        // measure the new pose and re-solve if the contact moved.
+        if (contact === 1 && wristDepth[side] !== undefined) {
+          target.applyMatrix4(tmpGround.copy(ctx.root.matrixWorld).invert()).y = height + wristDepth[side];
+          target.applyMatrix4(ctx.root.matrixWorld);
+        }
+
+        const chain = [forearm.parent!, forearm, wrist];
+        const before = contact < 1 ? chain.map((o) => o.quaternion.clone()) : undefined;
+        const fit = (floorContacts ??= opts.floorContacts());
+        for (let pass = 0; pass < 5; pass++) {
+          solveArmSide(side, target);
+          wrist.quaternion.copy(forearm.getWorldQuaternion(tmpParentQ).invert()).multiply(yaw).multiply(rest);
+          distributeWristRoll(forearm, wrist);
+          const bottom = fit[side](tmpGround.copy(ctx.root.matrixWorld).invert());
+          if (!Number.isFinite(bottom)) break;
+          const current = wrist.getWorldPosition(new THREE.Vector3()).applyMatrix4(tmpGround).y;
+          if (contact === 1) wristDepth[side] = current - bottom;
+          if (Math.abs(height - bottom) < 0.0001) break;
+          // Slide along the plane when the requested depth is out of reach.
+          const shoulder = forearm.parent!.getWorldPosition(new THREE.Vector3()).applyMatrix4(tmpGround);
+          const reach = forearm.position.length() + wrist.position.length() - 0.012;
+          target.applyMatrix4(tmpGround);
+          target.y = current + height - bottom;
+          const dy = target.y - shoulder.y;
+          const span = Math.sqrt(Math.max(0, reach * reach - dy * dy));
+          shoulder.y = target.y;
+          target.sub(shoulder).clampLength(0, span).add(shoulder);
+          target.applyMatrix4(ctx.root.matrixWorld);
+        }
+        if (before) {
+          chain.forEach((joint, i) => joint.quaternion.slerp(before[i]!, 1 - contact));
+          chain[0]!.updateMatrixWorld(true);
+        }
+        // Start a later release from the pose the player saw.
+        if (contact === 1) for (const joint of chain) smoothBoneQuats[boneByName.get(joint.name)!]!.copy(joint.quaternion);
+      }
+    }
+    // Draw the elbows back and flex them before extending the hands
+    // above a desk. Reverse the arc on standing. Use the body filter
+    // so a change of direction retains the current stage of the reach.
+    deskWeight += ((loop === 'seated' && worktop !== undefined ? 1 : 0) - deskWeight) * blendAlpha;
+    if (
+      deskHeight !== undefined &&
+      deskWeight > 0 &&
+      dt > 0 &&
+      !state.pairPalm &&
+      !ctx.roomStride &&
+      !ctx.propActive &&
+      (loop === 'idle' || loop === 'seated')
+    ) {
+      // Retract first, then swing the forearms. Clear the edge before
+      // lowering either hand on the way out.
+      // An interrupted descent may still need the standing wind-up.
+      // Once the elbows have drawn back, lift before reaching forward.
+      const fromLap = opts.furnitureFit?.armLift === 0 && worktop !== undefined;
+      const raised = THREE.MathUtils.smoothstep(entryLap, 0.12, 0.27);
+      const extend = (fromLap ? 1 - raised : (opts.furnitureFit?.armLift ?? 1)) * (1 - THREE.MathUtils.smoothstep(deskWeight, 0.48, 0.95));
+      const retract = THREE.MathUtils.smoothstep(deskWeight, 0, 0.125) * extend;
+      const lift = THREE.MathUtils.smoothstep(deskWeight, 0, 0.24) * extend;
+      const clearance = THREE.MathUtils.smoothstep(deskWeight, 0, fromLap ? THREE.MathUtils.lerp(0.26, 0.044, raised) : 0.26);
+      const inv = tmpGround.copy(ctx.root.matrixWorld).invert();
+      const yaw = ctx.root.getWorldQuaternion(new THREE.Quaternion());
+      for (const side of ['l', 'r'] as const) {
+        if (side === 'l' ? authoredL || ctx.leftHandIkTargetWorld : authoredR || (rightTarget && worktop === undefined)) continue;
+        const upper = boneByName.get(side + 'UpperArm')!,
+          lower = boneByName.get(side + 'Forearm')!;
+        const arm = bones[upper]!,
+          elbow = bones[lower]!;
+        const sign = side === 'l' ? 1 : -1;
+        const shoulder = arm.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+        const back = THREE.MathUtils.clamp((shoulder.z + 0.055) / elbow.position.length(), 0, 0.62);
+        const upperDir = new THREE.Vector3(sign * 0.38, -Math.sqrt(0.86 - back * back), -back);
+        const bend = THREE.MathUtils.clamp((deskHeight + 0.16 - shoulder.y) / 0.4, -0.6, 0.15);
+        const lowerDir = new THREE.Vector3(sign * 0.1, bend, 1);
+        const first = arm.quaternion.clone(),
+          second = elbow.quaternion.clone();
+        aimBoneWorld(upper, ctx.restWorldDirs[upper]!, upperDir.applyQuaternion(yaw));
+        aimBoneWorld(lower, ctx.restWorldDirs[lower]!, lowerDir.applyQuaternion(yaw));
+        arm.quaternion.slerp(first, 1 - retract);
+        elbow.quaternion.slerp(second, 1 - lift);
+        arm.updateMatrixWorld(true);
+        const contacts = (floorContacts ??= opts.floorContacts());
+
+        const origin = elbow.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+        const angle = contacts.deskAngle(side, inv, origin, deskHeight + 0.025 * lift) * clearance;
+        if (angle > 0) {
+          const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(yaw).applyQuaternion(arm.getWorldQuaternion(tmpParentQ).invert());
+          elbow.quaternion.premultiply(tmpQ.setFromAxisAngle(axis, -angle));
+          elbow.updateMatrixWorld(true);
+        }
+      }
+    }
+    // Follow the pelvis through a seat change. The scene root has
+    // already rotated to the next seat when the first frame is drawn.
+    if (lapL || lapR) {
+      const inv = tmpGround.copy(ctx.root.matrixWorld).invert();
+      const across = new THREE.Vector3().setFromMatrixColumn(bones[0]!.matrixWorld, 0).transformDirection(inv);
+      const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-across.z, across.x));
+      const frame = ctx.root.getWorldQuaternion(new THREE.Quaternion()).multiply(turn);
+      const fit = (floorContacts ??= opts.floorContacts());
+      // Keep the hands clear while bending. Only sample the drawn
+      // triangles once the forearms are above the lap.
+      const settle = 0.8;
+      if (Math.max(lapWeight.l, lapWeight.r) > settle) fit.prepareLap(ctx.root, inv);
+      for (const side of ['l', 'r'] as const) {
+        const rest = palms[side],
+          progress = lapWeight[side];
+        if (!rest || !progress) continue;
+        const weight = THREE.MathUtils.smoothstep(progress, 0, deskHeight === undefined ? 0.6 : 0.75);
+        const sign = side === 'l' ? 1 : -1;
+        const wrist = bones[boneByName.get(side + 'Hand')!]!;
+        const elbow = wrist.parent!,
+          upper = elbow.parent!;
+        const thigh = bones[boneByName.get(side + 'Thigh')!]!.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+        const knee = bones[boneByName.get(side + 'Shin')!]!.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+        const target = thigh
+          .clone()
+          .lerp(knee, 0.35)
+          .add(new THREE.Vector3(sign * 0.062, 0, -0.12 * (1 - progress)).applyQuaternion(turn));
+        const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(turn);
+        const shoulder = upper.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv);
+        // Stay in front of the elbow pole as the shoulders move forward.
+        target.addScaledVector(forward, Math.max(0, 0.098 + shoulder.sub(target).dot(forward)));
+        const facing = frame
+          .clone()
+          .multiply(
+            new THREE.Quaternion().setFromEuler(new THREE.Euler(0.24 * THREE.MathUtils.smoothstep(progress, 0.45, 0.88), -sign * 0.68, 0, 'YXZ')),
+          )
+          .multiply(rest);
+        const chain = [upper, elbow, wrist];
+        const before = weight < 1 ? chain.map((j) => j.quaternion.clone()) : undefined;
+        const aim = () => {
+          solveArmSide(side, target.clone().applyMatrix4(ctx.root.matrixWorld), undefined, frame);
+          wrist.quaternion.copy(elbow.getWorldQuaternion(tmpParentQ).invert()).multiply(facing);
+          distributeWristRoll(elbow, wrist);
+        };
+        const raised = Math.max(0.83, thigh.y + 0.19);
+        target.y = raised;
+        if (progress > settle) {
+          target.y = thigh.y + 0.16;
+          aim();
+          const gap = fit.lapGap(side, inv);
+          // Match each palm to its own support, allowing a millimetre
+          // between the skin and the cloth to avoid surface flicker.
+          const height = Number.isFinite(gap) ? target.y - gap + 0.001 : target.y;
+          target.y = THREE.MathUtils.lerp(raised, height, THREE.MathUtils.smoothstep(progress, settle, 1));
+        }
+        aim();
+        if (before) {
+          chain.forEach((j, i) => j.quaternion.slerp(before[i]!, 1 - weight));
+          upper.updateMatrixWorld(true);
+          // Fold the elbows back as the torso inclines. Preserve the
+          // forearm direction so the hands do not swing past the knees.
+          if (deskHeight === undefined) {
+            const back = THREE.MathUtils.smoothstep(progress, 0.025, 0.26) * (1 - THREE.MathUtils.smoothstep(progress, 0.28, 0.58));
+            const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(frame).applyQuaternion(upper.parent!.getWorldQuaternion(tmpParentQ).invert());
+            const rotation = tmpQ.setFromAxisAngle(axis, 0.72 * back);
+            const forearm = upper.quaternion.clone().multiply(elbow.quaternion);
+            upper.quaternion.premultiply(rotation);
+            elbow.quaternion.copy(upper.quaternion).invert().multiply(forearm);
+            upper.updateMatrixWorld(true);
+          }
+        }
+      }
+    }
+    if (ctx.fitAidGrip) {
+      const walking = loop === 'walk' || loop === 'run' || loop === 'jog';
+      const left = ctx.leftHandIkTargetWorld, right = ctx.rightHandIkTargetWorld;
+      if (left) ctx.fitAidGrip('l', left, gaitTracker.phaseRad, walking, () => solveArmSide('l', left));
+      if (right) ctx.fitAidGrip('r', right, gaitTracker.phaseRad, walking, () => solveArmSide('r', right));
+    }
+    if (state.pairPalm) {
+      const { side, inward, raised } = state.pairPalm;
+      const left = side === 'left';
+      const prefix = left ? 'l' : 'r';
+      const hand = bones[boneByName.get(prefix + 'Hand') ?? -1];
+      const forearm = hand?.parent;
+      const rest = palms[prefix];
+      if (hand && forearm && rest && (left ? ctx.leftHandIkTargetWorld : ctx.rightHandIkTargetWorld)) {
+        // The canonical palm faces down with fingers along +Z. Turn both
+        // palms toward each other, keeping the fingers in the travel plane.
+        const along = new THREE.Vector3(-inward.z, 0, inward.x).multiplyScalar(left ? 1 : -1);
+        along.y = raised ? 2.2 : -1.25;
+        const forward = along.normalize().addScaledVector(inward, 0.012).normalize();
+        const across = new THREE.Vector3().crossVectors(forward, inward).normalize();
+        const up = new THREE.Vector3().crossVectors(forward, across);
+        const target = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, up, forward)).multiply(rest);
+        hand.quaternion.copy(forearm.getWorldQuaternion(tmpParentQ).invert()).multiply(target);
+        distributeWristRoll(forearm, hand);
+      }
+    }
+    lapLeft(lap && !chairChange, lapL, dt);
+    lapRight(lap && !chairChange, lapR, dt);
+    // During propulsion the free palm follows the hand rim. Use the final
+    // seated hips and chest, leaving external hand targets in control.
+    if(pushing && opts.rimTarget && !state.pairPalm && !ctx.propActive){
+      ctx.root.updateMatrixWorld(true);
+      const frame=ctx.root.getWorldQuaternion(new THREE.Quaternion());
+      for(const side of ['l','r'] as const){
+        if(side==='l'?armIkActiveL||authoredL:armIkActiveR||authoredR)continue;
+        const contact=opts.rimTarget(side,elapsedSeconds);
+        if(!contact)continue;
+        const index=side==='l'?8:12;
+        const finger=bones[boneByName.get(side+'Middle1')!];
+        if(!finger)continue;
+        const hand = bones[index]!, forearm = hand.parent!, rest = palms[side];
+        if (!rest) continue;
+        const inward = new THREE.Vector3(side === 'l' ? -1 : 1, 0, 0).applyQuaternion(frame);
+        const forward = new THREE.Vector3(0, -Math.cos(contact.angle), -Math.sin(contact.angle)).applyQuaternion(frame);
+        const across = new THREE.Vector3().crossVectors(forward, inward).normalize();
+        const up = new THREE.Vector3().crossVectors(forward, across);
+        const rotation = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, up, forward)).multiply(rest);
+        // Bring the knuckles to the outside of the tube. Face the palm
+        // inward and turn it about the axle through the entire drive.
+        const scale = ctx.root.getWorldScale(new THREE.Vector3()).y;
+        const reach = finger.position.length();
+        const pad = reach * (contact.skeletal ? 0.04 : 0.135);
+        const target = contact.point.addScaledVector(forward, -reach * scale).addScaledVector(inward, -(pad + contact.tube) * scale);
+        solveArmSide(side, target, undefined, frame);
+        hand.quaternion.copy(forearm.getWorldQuaternion(tmpParentQ).invert()).multiply(rotation);
+        distributeWristRoll(forearm, hand);
+      }
+    }
     const gripLoadOf = (pose: HandPoseId, curl: number) =>
       pose === 'fist' || pose === 'cylinder-grip' || pose === 'popsicle-hold'
         ? clamp(0.65 + curl * 0.35, 0, 1)
@@ -1326,9 +2173,14 @@ export function createBodyAnimationController(opts: {
 
     return {
       bodyLoop: loop,
+      riding,
+      gaitPhase:gaitTracker.phaseRad,
+      motionTime: t,
+      motionAmplitude: motionAmp,
       braceFit,
       breathWave,
-      breathRateBpm: baseRate,
+      breathRateBpm: rateHz * 60,
+      breathPhase,
       breathDepth,
       sighActive: sighWave > 0.05,
       armIkActiveR,
@@ -1359,5 +2211,28 @@ export function createBodyAnimationController(opts: {
     };
   };
 
-  return { setAnimationState, capturePose, update };
+  // The stage root already points at the destination. Express both the
+  // displayed pose and the filter history in that new coordinate system
+  // before the step controller records the planted foot.
+  function rebasePose(frame: THREE.Matrix4) {
+    if (!initialized) return;
+    const rotation = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(frame)).normalize();
+    bones[0]!.position.applyMatrix4(frame);
+    bones[0]!.quaternion.premultiply(rotation);
+    smoothHipPos.applyMatrix4(frame);
+    smoothBoneQuats[0]!.premultiply(rotation);
+  }
+
+  // A partial reach or lap contact can also move the collar. Start
+  // the next transition from the whole visible arm chain.
+  function rememberArms() {
+    entryLap = Math.max(lapWeight.l, lapWeight.r);
+    if (!initialized) return;
+    for (const side of ['l', 'r'])
+      for (const limb of ['Shoulder', 'UpperArm', 'Forearm', 'Hand']) {
+        const i = boneByName.get(side + limb)!;
+        smoothBoneQuats[i]!.copy(bones[i]!.quaternion);
+      }
+  }
+  return { setAnimationState, capturePose, update, rebasePose, rememberArms };
 }

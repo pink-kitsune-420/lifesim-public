@@ -10,6 +10,7 @@ import {
   type PairCue,
   type PairTargetLink,
 } from './pair';
+import { PairCycle } from './pair-cycle';
 import type { PairInput, Partner } from '../rig3d/pair-preview';
 import type { BodyClearance } from '../rig3d/body-clearance';
 
@@ -17,6 +18,9 @@ export class PairSession implements PairInput {
   readonly doc = createPairDocument();
   values = $state.raw(this.doc.current);
   history = $state.raw(this.doc.history);
+  canGreet = $state(false);
+  phaseA = $state(false);
+  phaseB = $state(false);
   allowA = $state(false);
   allowB = $state(false);
   actorCount = $state<2 | 3 | 4>(2);
@@ -32,10 +36,31 @@ export class PairSession implements PairInput {
   overlay = $state(true);
   keepApart = $state(false);
   nativePlayback = $state(false);
-  continuousMotion = $state(false);
+  private cycle = $state.raw<PairCycle | null>(null);
+  cycleSpeed = $state(1);
+  cycleTravel = $state(34);
+  get continuousMotion() {
+    return this.cycle !== null;
+  }
+  get cycleOffset() {
+    return Number(this.values['pair.z']) - Number(this.doc.current['pair.z']);
+  }
+  startCycle() {
+    const id = this.permittedAction;
+    if (!id || this.keepApart || this.playingCues || this.separated || this.cycle) return;
+    // Preserve older providers which only encoded the direction in the key.
+    const direction = this.actions.find(a => a.id === id)?.cycleDirection ?? (/(^|:)ba\./.test(id) ? 1 : -1);
+    this.cycle = new PairCycle(id, direction);
+  }
+  stopCycle() {
+    if (!this.cycle) return;
+    this.cycle = null;
+    this.values = this.doc.current;
+  }
   extraMm = $state(0);
   unresolved = $state(false);
-  reading = $state.raw<BodyClearance | null>(null);
+  incomplete = $state(false);
+  reading = $state.raw<(BodyClearance & { slots?: readonly [ActorSlot, ActorSlot] }) | null>(null);
   seconds = $state(0);
   brace = $state(true);
   plantFeet = $state(false);
@@ -52,12 +77,29 @@ export class PairSession implements PairInput {
   }
   action = $state('');
   actions = $state.raw<readonly Omit<import('../rig3d/mod-hooks').PairAction, 'connect'>[]>([]);
+  rosterVersion = $state(0);
   actionsForPair: (from: ActorSlot, to: ActorSlot) => readonly Omit<import('../rig3d/mod-hooks').PairAction, 'connect'>[] = () => [];
+  get permittedAction(): string | null {
+    if (this.allowA !== true || this.allowB !== true || this.phaseA || this.phaseB || !this.action) return null;
+    return this.actions.some(item => item.id === this.action) ? this.action : null;
+  }
+  get canRelease() {
+    return this.allowA || this.allowB || this.extraActors.some(a => a.allow) || this.targetLinks.length > 0;
+  }
   setActorCount(n: 2 | 3 | 4) {
+    const removed = (slot: ActorSlot) => (slot === 'C' && n < 3) || (slot === 'D' && n < 4);
+    if (n < this.actorCount) {
+      this.extraActors = this.extraActors.map(a => removed(a.id) ? { ...a, allow: false } : a);
+      this.targetLinks = this.targetLinks.filter(l => !removed(l.from) && !removed(l.to));
+    }
     this.actorCount = n;
   }
   setExtraActor(id: 'C' | 'D', patch: Partial<ExtraActorSpec>) {
-    this.extraActors = this.extraActors.map((a) => (a.id === id ? { ...a, ...patch } : a));
+    const previous = this.extraActors.find(a => a.id === id);
+    if (!previous) return;
+    const replacing = patch.partner !== undefined && patch.partner !== previous.partner;
+    if (replacing) this.targetLinks = this.targetLinks.filter(l => l.from !== id && l.to !== id);
+    this.extraActors = this.extraActors.map(a => a.id === id ? { ...a, ...patch, id, allow: !replacing && (patch.allow ?? a.allow) === true } : a);
   }
   addTargetLink(from: ActorSlot, to: ActorSlot, actionId: string) {
     if (!from || !to || from === to || !actionId) return;
@@ -69,10 +111,11 @@ export class PairSession implements PairInput {
     this.targetLinks = this.targetLinks.filter((l) => l.id !== id);
   }
   applyGroupLayout(preset: GroupLayoutPreset) {
-    this.actorCount = preset.actorCount;
+    this.setActorCount(preset.actorCount);
     if (preset.scaleA !== undefined) this.scaleA = preset.scaleA;
     if (preset.scaleB !== undefined) this.scaleB = preset.scaleB;
-    if (preset.extras) this.extraActors = preset.extras.map((a) => ({ ...a }));
+    // A placement preset never grants contact, even when loaded from a mod.
+    for (const actor of preset.extras ?? []) this.setExtraActor(actor.id, { ...actor, allow: false });
     try {
       this.doc.setMany(preset.values, preset.label);
     } catch {
@@ -83,6 +126,7 @@ export class PairSession implements PairInput {
   correction: () => readonly [number, number, number] | null = () => null;
   swept = $state(false);
   reachMm = $state<number | null>(null);
+  gestureIssue = $state('');
   status = $state('');
   cues = $state.raw<readonly PairCue[]>([]);
   playingCues = $state(false);
@@ -98,6 +142,7 @@ export class PairSession implements PairInput {
     if (!this.playingCues) this.values = this.doc.current;
   }
   withdraw() {
+    this.stopCycle();
     // Revoke the live link synchronously, including while paused. The return
     // path only moves the preview, so neither history nor exports change.
     const wasActive = this.allowA && this.allowB;
@@ -105,6 +150,7 @@ export class PairSession implements PairInput {
     this.gesture = 'custom';
     this.keepApart = false;
     this.status = '';
+    this.gestureIssue = '';
     if (!wasActive || this.playingCues || this.doc.pending || !sampleSeparation(this.values, separationSeconds).retreat) return;
     this.separated = true;
     this.separating = 0;
@@ -117,6 +163,7 @@ export class PairSession implements PairInput {
   }
   playCues() {
     if (!this.cues.length) return;
+    this.stopCycle();
     this.returnToMarks();
     this.cursor = 0;
     this.paused = false;
@@ -124,6 +171,16 @@ export class PairSession implements PairInput {
     this.advance(0);
   }
   advance(dt: number) {
+    if (this.cycle) {
+      if (this.permittedAction !== this.cycle.action || this.keepApart || this.playingCues || this.separated) {
+        this.stopCycle();
+      } else {
+        const placement = this.doc.current;
+        const z = this.cycle.sample(Number(placement['pair.z']), this.paused ? 0 : dt * this.speed, this.cycleSpeed, this.cycleTravel);
+        if (this.values['pair.z'] !== z) this.values = { ...placement, 'pair.z': z };
+        return;
+      }
+    }
     if (this.separating >= 0) {
       this.separating = this.paused ? separationSeconds : Math.min(separationSeconds, this.separating + dt);
       const sample = sampleSeparation(this.doc.current, this.separating);
@@ -173,6 +230,7 @@ export class PairSession implements PairInput {
   constructor(
     readonly partner: Partner,
     readonly figures = false,
+    readonly suppliedActors = 2,
   ) {
     this.doc.subscribe(() => {
       if (this.playingCues) this.stopCues();
@@ -182,13 +240,16 @@ export class PairSession implements PairInput {
   }
   get gap() {
     const g = this.reading?.gapMm;
-    return g === undefined ? 'Measuring…' : Math.abs(g).toFixed(1) + ' mm ' + (g < 0 ? 'overlap' : 'clearance');
+    if (g === undefined) return this.incomplete ? 'Incomplete body map' : 'Measuring…';
+    return Math.abs(g).toFixed(1) + ' mm ' + (g < 0 ? 'overlap' : 'clearance') + (this.incomplete ? ' · partial' : '');
   }
   release(separate = false) {
+    this.stopCycle();
     if (separate) this.withdraw();
     this.action = '';
     this.targetLinks = [];
     this.status = '';
+    this.gestureIssue = '';
     this.allowA = false;
     this.allowB = false;
     this.extraActors = this.extraActors.map((a) => ({ ...a, allow: false }));

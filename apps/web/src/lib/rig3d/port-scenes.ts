@@ -21,6 +21,10 @@ import { buildObjectProfileGeometry } from './object-profiles';
 import type { Rig3DOrificeInput } from './orifice-system';
 
 interface ActiveScene {
+  owner: symbol;
+  hands: Set<Rig3DHandSource>;
+  restricted: boolean;
+  allowAdult: boolean;
   rig: Rig3DInstance;
   previous: Map<string, Rig3DOrificeInput>;
   objectIds: Map<string, Map<number, string>>;
@@ -39,11 +43,27 @@ export function releasePortScene(root: THREE.Object3D, disposing = false) {
         h.setContacts([], 'scene');
         h.setTone({ open01: 0, clench01: 0, wetness01: 0.4 });
       }
-    for (const source of RIG3D_HAND_SOURCES) scene.rig.setPortFingers?.(source, null);
+    for (const source of scene.hands) scene.rig.setPortFingers?.(source, null, scene.owner);
     scene.rig.clearSkinContacts?.('scene');
   }
   for (const [id, p] of scene.profiles) if (getRig3DObjectProfile(id, { includeAdult: true }) === p) unregisterRig3DObjectProfile(id);
 }
+/** Revoke the complete restricted scene before applying IK, including on a frozen frame. */
+export function checkPortSceneAccess(root: THREE.Object3D) {
+  const scene = active.get(root);
+  if (scene?.restricted && !scene.rig.adultContactsAllowed) releasePortScene(root);
+}
+
+export function updatePortSceneHand(rig: Rig3DInstance, hand: Rig3DFingerEffectorSpec) {
+  const scene = active.get(rig.root);
+  if (!scene || scene.rig !== rig || !scene.hands.has(hand.source)) return false;
+  const restricted = !!(hand.adultOnly || hand.motion || hand.limb === 'fist' || hand.limb === 'forearm');
+  if ((scene.restricted || restricted) && !(scene.allowAdult && rig.adultContactsAllowed)) return false;
+  if (!rig.setPortFingers?.(hand.source, hand, scene.owner)) return false;
+  scene.restricted ||= restricted;
+  return true;
+}
+
 export function advanceSceneContacts(root: THREE.Object3D, time: number) {
   const scene = active.get(root);
   if (!scene?.sources.size) return;
@@ -73,6 +93,7 @@ export function updatePortSceneObject(rig: Rig3DInstance, portId: string, index:
   const scene = active.get(rig.root);
   const id = scene?.objectIds.get(portId)?.get(index);
   if (!scene || scene.rig !== rig || !id || !Number.isFinite(item.depthMm)) return false;
+  if (scene.restricted && !rig.adultContactsAllowed) return false;
   const direct = scene.sources.get(portId);
   const inputs = direct ?? rig.getOrificeState?.(portId)?.contacts;
   const object = inputs?.find((c) => c.kind === 'object' && c.source === 'scene' && c.id === id);
@@ -178,16 +199,18 @@ export function normalizePortScene(raw: unknown): Rig3DPortSceneSpec | null {
       if (!RIG3D_HAND_SOURCES.includes(h?.source) || !RIG3D_FINGER_SPREAD_PRESETS.includes(h.spread)) continue;
       hands.push({
         source: h.source,
+        limb: h.limb === 'fist' || h.limb === 'forearm' || h.limb === 'fingers' ? h.limb : undefined,
+        motion: normalizeMotion(h.motion),
         spread: h.spread,
         fingerCount: Math.round(num(h.fingerCount, 1, 4) ?? 1) as 1 | 2 | 3 | 4,
         thumb: h.thumb === true,
-        depthMm: num(h.depthMm, -20, 200) ?? 0,
+        depthMm: num(h.depthMm, -20, h.limb === "forearm" ? 500 : 200) ?? 0,
         pullMm: num(h.pullMm, 0, 60),
         rollDeg: num(h.rollDeg, -360, 360),
         hook: h.hook === true,
         fingerRadiusMm: num(h.fingerRadiusMm, 3, 14),
         gloved: h.gloved === true,
-        adultOnly: h.adultOnly === true,
+        adultOnly: h.adultOnly === true || h.limb === 'forearm' || h.limb === 'fist' || !!normalizeMotion(h.motion),
       });
     }
     const objects: Rig3DPortSceneObject[] = [];
@@ -286,10 +309,14 @@ export function applyPortScene(rig: Rig3DInstance, raw: unknown, opts: { actorAg
     return result;
   }
   releasePortScene(rig.root);
-  const live: ActiveScene = { rig, objectIds: new Map(), previous: new Map(), profiles: new Map(), sources: new Map() };
-  active.set(rig.root, live);
-  const knownPorts = new Set<string>([...(rig.getPorts?.() ?? []).map((p) => p.id), ...(rig.getOrifices?.() ?? []).map((d) => d.id)]);
   const usedHands = new Set<Rig3DHandSource>();
+  const live: ActiveScene = {
+    owner: Symbol('scene'), hands: usedHands, restricted: !!scene.adultOnly, allowAdult,
+    rig, objectIds: new Map(), previous: new Map(), profiles: new Map(), sources: new Map() };
+  active.set(rig.root, live);
+  const definitions = [...(rig.getPorts?.() ?? []), ...(rig.getOrifices?.() ?? [])];
+  const knownPorts = new Set(definitions.map((p) => p.id));
+  const restrictedPorts = new Set(definitions.filter((p) => p.adultOnly).map((p) => p.id));
   for (const port of scene.ports) {
     if (live.previous.has(port.portId) || live.sources.has(port.portId)) {
       result.refused.push({ what: 'port:' + port.portId, reason: 'duplicate port' });
@@ -299,10 +326,20 @@ export function applyPortScene(rig: Rig3DInstance, raw: unknown, opts: { actorAg
       result.refused.push({ what: `port:${port.portId}`, reason: 'not on this character' });
       continue;
     }
+    if (restrictedPorts.has(port.portId)) {
+      if (!allowAdult) {
+        result.refused.push({ what: 'port:' + port.portId, reason: 'adult-only' });
+        continue;
+      }
+      live.restricted = true;
+    }
     const contacts: Rig3DOrificeContactInput[] = [];
     for (const c of port.contacts ?? []) {
       if (c.adultOnly && !allowAdult) result.refused.push({ what: `contact:${c.id}`, reason: 'adult-only' });
-      else contacts.push(c);
+      else {
+        live.restricted ||= !!c.adultOnly;
+        contacts.push(c);
+      }
     }
     const objectIds = new Map<number, string>();
     live.objectIds.set(port.portId, objectIds);
@@ -329,6 +366,7 @@ export function applyPortScene(rig: Rig3DInstance, raw: unknown, opts: { actorAg
         result.refused.push({ what: `object:${profileId}`, reason: 'unknown or adult-only profile' });
         return;
       }
+      live.restricted ||= !!getRig3DObjectProfile(profileId, { includeAdult: allowAdult })?.adultOnly;
       const name = o.id ?? `object-${i + 1}`;
       let id = name,
         duplicate = 1;
@@ -380,15 +418,14 @@ export function applyPortScene(rig: Rig3DInstance, raw: unknown, opts: { actorAg
         result.refused.push({ what: `hand:${h.source}`, reason: 'hand already used in this scene' });
         continue;
       }
-      if (rig.setPortFingers?.(h.source, { ...h, portId: port.portId })) {
+      if (rig.setPortFingers?.(h.source, { ...h, portId: port.portId }, live.owner)) {
+        live.restricted ||= !!h.adultOnly;
         usedHands.add(h.source);
         result.applied.push(`hand:${h.source}@${port.portId}`);
       } else result.refused.push({ what: `hand:${h.source}`, reason: 'refused by rig' });
     }
     result.applied.push(`port:${port.portId}`);
   }
-  // Hands the scene doesn't use are taken off.
-  for (const source of RIG3D_HAND_SOURCES) if (!usedHands.has(source)) rig.setPortFingers?.(source, null);
   // Skin contacts replace the previous scene's; the rig refuses restricted or adult-only ones again.
   rig.clearSkinContacts?.('scene');
   const siteIds = new Set<string>();
@@ -406,6 +443,7 @@ export function applyPortScene(rig: Rig3DInstance, raw: unknown, opts: { actorAg
       result.refused.push({ what: `skin:${c.id}`, reason: 'unknown site' });
       continue;
     }
+    live.restricted ||= !!c.adultOnly;
     const n = site.modelNormal.clone().normalize();
     const up = Math.abs(n.y) > 0.92 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
     const u = new THREE.Vector3().crossVectors(up, n).normalize();
@@ -481,7 +519,7 @@ export function createSceneObjectRenderer(root: THREE.Object3D) {
           for (const c of contacts) {
             if (c.source !== 'scene' || !c.profile || c.kind !== 'object') continue;
             const m = metrics.contacts.find((v) => v.id === c.id && v.source === 'scene');
-            if (!m || m.blocked) continue;
+            if (!m) continue;
             const key = JSON.stringify([id, c.id]);
             keep.add(key);
             if (items.get(key)?.profile !== c.profile) {
@@ -495,6 +533,7 @@ export function createSceneObjectRenderer(root: THREE.Object3D) {
               items.set(key, { mesh, profile: c.profile, rest: Float32Array.from(geo.getAttribute('position').array) });
             }
             const { mesh, rest } = items.get(key)!;
+            mesh.userData.contactStatus = m.blocked ? 'outside' : m.stopped ? 'stopped' : 'free';
             const pos = mesh.geometry.getAttribute('position');
             const length = Math.max(1, metrics.lengthMm);
             const roll = ((c.rollDeg ?? 0) * Math.PI) / 180,
@@ -524,7 +563,7 @@ export function createSceneObjectRenderer(root: THREE.Object3D) {
                 const gain = lanes ? 0 : d * 0.00025 * Math.min(1, Math.abs(d) / length);
                 origin
                   .addScaledVector(right, (m.offsetMm ?? 0) * 0.001 + Math.tan(((c.axisOffset?.yawDeg ?? 0) * Math.PI) / 180) * gain)
-                  .addScaledVector(up, Math.tan(((c.axisOffset?.pitchDeg ?? 0) * Math.PI) / 180) * gain);
+                  .addScaledVector(up, (m.offsetYMm ?? 0) * .001 + Math.tan(((c.axisOffset?.pitchDeg ?? 0) * Math.PI) / 180) * gain);
               }
               point
                 .copy(origin)
@@ -556,7 +595,7 @@ export function createSceneObjectRenderer(root: THREE.Object3D) {
                 const gain = -gap * 0.00025 * Math.min(1, gap / length);
                 center
                   .addScaledVector(start.right, gain * yaw + 0.001 * (off?.x ?? 0))
-                  .addScaledVector(start.up, gain * pitch + 0.001 * (off?.y ?? 0));
+                  .addScaledVector(start.up, gain * pitch + 0.001 * ((off?.y ?? 0) + (m.offsetYMm ?? 0)));
                 const direction = start.axis
                   .clone()
                   .addScaledVector(start.right, -0.25 * yaw)

@@ -1,3 +1,5 @@
+import { abdominalPlan, respiratoryPlan } from './respiration';
+import { airwayGeometry, lungGeometry } from './respiratory-mesh';
 import * as THREE from 'three';
 import type { RigPalette } from '@lifesim/bundled';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
@@ -14,7 +16,7 @@ export interface OrganFillState {
 
 export interface InternalOrgansController {
   readonly group: THREE.Group;
-  setVisibilityState(opts: { xray?: boolean; cutaway?: boolean; isGelatinous?: boolean }): void;
+  setVisibilityState(opts: { connectedTract?: boolean; isolatedLayer?: boolean; xray?: boolean; cutaway?: boolean; isGelatinous?: boolean }): void;
   setOrganFillState(patch: Partial<OrganFillState>): void;
   getOrganFillState(): OrganFillState;
   update(elapsedSeconds: number, pulseWave01: number, breathWave: number): void;
@@ -32,12 +34,15 @@ export function createInternalOrgansController(opts: {
   ev: EvaluatedUniversalHuman;
   circulatoryFluid: CirculatoryFluidProfile;
   isGelatinous: boolean;
+  gelSurface?: boolean;
+  pelvicDrop: number;
 }): InternalOrgansController {
   const { pal, bonesByName, ev, circulatoryFluid, isGelatinous } = opts;
   const group = new THREE.Group();
   group.name = 'internal_organs_root';
 
-  const override = (pal.internalOrganOverride as InternalOrganOverrideId | undefined) ?? 'biological';
+  const abdomen = abdominalPlan(pal);
+  const processor = abdomen === 'processor';
   const mounted: THREE.Object3D[] = [];
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -77,10 +82,11 @@ export function createInternalOrgansController(opts: {
   const spineBone = bonesByName.spine;
   const hipsBone = bonesByName.hips;
 
-  const isCyberHeart = override === 'cyber-pump-heart' || override === 'synth-fusion-core';
-  const isFusionCore = override === 'synth-fusion-core' || override === 'slime-nucleus' || (isGelatinous && override === 'biological');
-  const isRadiatorLungs = override === 'radiator-lungs' || pal.speciesModel === 'synthetic-android';
-  const isAlchemical = override === 'alchemical-stomach';
+  const { pump, exchange } = respiratoryPlan(pal);
+  const isCyberHeart = pump === 'cyber' || pump === 'fusion';
+  const isFusionCore = pump === 'fusion' || pump === 'nucleus';
+  const isRadiatorLungs = exchange === 'radiator' || exchange === 'bionic';
+  const isAlchemical = abdomen === 'alchemical';
 
   const organFluidHex = circulatoryFluid.colorHex || '#a82234';
   const organEmissiveHex = circulatoryFluid.emissiveHex || organFluidHex;
@@ -99,7 +105,19 @@ export function createInternalOrgansController(opts: {
 
   const lungMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: isRadiatorLungs ? '#475569' : '#c97682',
+      color:
+        exchange === 'radiator'
+          ? '#6697ab'
+          : exchange === 'bionic'
+            ? '#a2815c'
+            : exchange === 'augmented'
+              ? '#af7acf'
+              : exchange === 'branchial'
+                ? '#648baf'
+                : exchange === 'foliar'
+                  ? '#599965'
+                  : '#c97682',
+      vertexColors: true,
       roughness: isRadiatorLungs ? 0.28 : 0.52,
       metalness: isRadiatorLungs ? 0.75 : 0.02,
       clearcoat: isRadiatorLungs ? 0.35 : 0.25,
@@ -108,16 +126,18 @@ export function createInternalOrgansController(opts: {
 
   const visceraMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: isAlchemical ? '#38e8ff' : '#9c4e56',
+      color: processor ? '#5798b0' : isAlchemical ? '#38e8ff' : '#9c4e56',
       emissive: isAlchemical ? '#22d3ee' : organEmissiveHex,
       emissiveIntensity: isAlchemical ? 0.55 : organEmissiveStr * 0.25,
       roughness: isAlchemical ? 0.12 : 0.42,
-      metalness: isAlchemical ? 0.12 : 0.02,
+      metalness: processor ? 0.7 : isAlchemical ? 0.12 : 0.02,
       transparent: isAlchemical,
       opacity: isAlchemical ? 0.78 : 1.0,
     }),
   );
 
+  // The chest bone lies near the back of the torso. The mediastinal
+  // space in front of the descending lumen carries the heart or core.
   // 1. Heart / Reactor / Slime Nucleus
   const heartMesh = new THREE.Mesh(
     trackGeo(
@@ -131,18 +151,27 @@ export function createInternalOrgansController(opts: {
   );
   if (isCyberHeart) heartMesh.scale.set(1, 1, 1);
   else if (!isFusionCore) heartMesh.scale.set(0.88, 1.18, 0.82);
-  tagOrgan(heartMesh, 'organ_heart', chestBone, [isFusionCore ? 0 : 0.018 * xz, 0.075 * sy, 0.022 * xz], [0.12, 0, -0.22]);
+  tagOrgan(heartMesh, 'organ_heart', chestBone, [isFusionCore ? 0 : 0.013 * xz, 0.048 * sy, 0.105 * xz], [0.12, 0, -0.22]);
 
-  // 2. Lungs (L/R lobes or radiator fins)
+  heartMesh.userData.variant = pump;
+  // 2. Respiratory surfaces sit on the same moving chest frame as the pump.
   const lungs: THREE.Mesh[] = [];
-  for (const side of [-1, 1]) {
-    const lungGeo = trackGeo(
-      isRadiatorLungs ? new THREE.BoxGeometry(0.048 * xz, 0.115 * sy, 0.056 * xz) : new THREE.SphereGeometry(0.048 * xz, 14, 12),
+  if (exchange !== 'none' && exchange !== 'diffuse') {
+    const ductMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: isRadiatorLungs ? '#92bcc9' : exchange === 'foliar' ? '#8ec977' : '#deb2a4',
+        metalness: isRadiatorLungs ? 0.65 : 0.02,
+        roughness: 0.52,
+      }),
     );
-    const lMesh = new THREE.Mesh(lungGeo, lungMat);
-    if (!isRadiatorLungs) lMesh.scale.set(0.76, 1.48, 0.85);
-    tagOrgan(lMesh, `organ_lung_${side < 0 ? 'R' : 'L'}`, chestBone, [side * 0.054 * xz, 0.088 * sy, 0.004 * xz], [0, 0, side * -0.14]);
-    lungs.push(lMesh);
+    const airway = new THREE.Mesh(trackGeo(airwayGeometry(xz, sy)), ductMat);
+    tagOrgan(airway, 'organ_airway', chestBone, [0, 0, 0]);
+    for (const side of [-1, 1]) {
+      const lMesh = new THREE.Mesh(trackGeo(lungGeometry(exchange, side, xz, sy)), lungMat);
+      lMesh.userData.variant = exchange;
+      tagOrgan(lMesh, side < 0 ? 'organ_lung_R' : 'organ_lung_L', chestBone, [side * 0.069 * xz, 0.06 * sy, 0.055 * xz]);
+      lungs.push(lMesh);
+    }
   }
 
   // 3. Stomach & Liver
@@ -153,14 +182,72 @@ export function createInternalOrgansController(opts: {
   stomachMesh.scale.set(1.22, 0.84, 0.88);
   tagOrgan(stomachMesh, 'organ_stomach', spineBone, [0.028 * xz, 0.076 * sy, 0.024 * xz], [0.1, 0, -0.35]);
 
-  const liverMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.038 * xz, 12, 10)), lungMat);
-  liverMesh.scale.set(1.25, 0.72, 0.88);
-  tagOrgan(liverMesh, 'organ_liver', spineBone, [-0.034 * xz, 0.084 * sy, 0.026 * xz], [0, 0, 0.25]);
+  const liverMesh = new THREE.Mesh(
+    trackGeo(processor ? new THREE.CylinderGeometry(0.031 * xz, 0.034 * xz, 0.072 * sy, 12) : new THREE.SphereGeometry(0.038 * xz, 18, 14)),
+    trackMat(new THREE.MeshPhysicalMaterial({ color: processor ? '#7594a4' : '#944d48', metalness: processor ? 0.72 : 0, roughness: 0.45 })),
+  );
+  liverMesh.userData.variant = abdomen;
+  if (processor) {
+    // The cartridge lies across the body. Its long axis follows torso width
+    // and its transverse section follows the available vertical clearance.
+    liverMesh.scale.set(sy / xz, xz / sy, 1);
+  } else {
+    liverMesh.scale.set(1.48, 0.83, 0.9);
+    const p = liverMesh.geometry.attributes.position!;
+    for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) * (1 - p.getX(i) / (0.085 * xz)));
+    liverMesh.geometry.computeVertexNormals();
+  }
+  tagOrgan(liverMesh, 'organ_liver', spineBone, [-0.046 * xz, 0.113 * sy, 0.061 * xz], [0, 0, processor ? 1.45 : 0.2]);
+
+  // Paired retroperitoneal filters follow the spine independently of the stomach.
+  const renalMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: processor ? '#91c5cb' : abdomen === 'enhanced' ? '#a271b2' : '#973e52',
+      roughness: processor ? 0.3 : 0.56,
+      metalness: processor ? 0.7 : 0.04,
+    }),
+  );
+  // The spine pivot is already posterior. Leave space for the back wall
+  // behind the convex renal surface, including the cartridge cooling fins.
+  const renalDepth = (processor ? -0.006 : -0.010) * xz;
+  for (const side of [-1, 1]) {
+    const geo = trackGeo(processor ? new THREE.CylinderGeometry(0.019 * xz, 0.019 * xz, 0.076 * sy, 16, 20) : new THREE.SphereGeometry(1, 20, 16));
+    const p = geo.attributes.position!;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i),
+        y = p.getY(i),
+        z = p.getZ(i);
+      if (processor) {
+        const fin = 1 + 0.1 * Math.cos((16 * Math.PI * y) / (0.076 * sy));
+        p.setXYZ(i, x * fin, y, z * fin);
+      } else {
+        const hilum = Math.max(0, -side * x) * Math.exp(-10 * y * y);
+        p.setXYZ(i, (x * 0.023 + side * 0.012 * hilum) * xz, y * 0.041 * sy, z * 0.018 * xz);
+      }
+    }
+    geo.computeVertexNormals();
+    const kidney = new THREE.Mesh(geo, renalMat);
+    kidney.userData.variant = abdomen;
+    tagOrgan(
+      kidney,
+      side < 0 ? 'organ_kidney_R' : 'organ_kidney_L',
+      spineBone,
+      [side * 0.053 * xz, (0.048 + side * 0.006) * sy, renalDepth],
+      [0, 0, side * 0.14],
+    );
+  }
 
   // 4. Bladder & Lower Bowel
   const bladderMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.024 * xz, 12, 10)), visceraMat);
-  bladderMesh.scale.set(1.05, 0.85, 0.92);
-  tagOrgan(bladderMesh, 'organ_bladder', hipsBone, [0, -0.042 * sy, 0.034 * xz]);
+  // Keep the inferior pole seated as the dome expands. A broad build
+  // increases the cross section without pushing it through a short pelvis.
+  const bladderBase = -Math.min(0.061 * sy, opts.pelvicDrop - 0.016 * xz);
+  const sizeBladder = (scale: number) => {
+    bladderMesh.scale.set(1.05 * scale, (0.85 * scale * sy) / xz, 0.92 * scale);
+    bladderMesh.position.y = bladderBase + 0.024 * xz * bladderMesh.scale.y;
+  };
+  tagOrgan(bladderMesh, 'organ_bladder', hipsBone, [0, 0, 0.034 * xz]);
+  sizeBladder(1);
 
   const bowelGeo = trackGeo(new THREE.TorusGeometry(0.036 * xz, 0.013 * xz, 10, 22, Math.PI * 1.45));
   const bowelMesh = new THREE.Mesh(bowelGeo, visceraMat);
@@ -170,11 +257,20 @@ export function createInternalOrgansController(opts: {
     stomachFill01: 0.25,
     bladderFill01: 0.22,
     bowelFill01: 0.2,
+    ...pal.digestiveFill,
   };
 
-  let visibleByInspection = isGelatinous;
+  const visibleThroughSkin = opts.gelSurface ?? isGelatinous;
+  let visibleByInspection = visibleThroughSkin;
+  let connectedTract = false;
   const applyVis = () => {
-    for (const obj of mounted) obj.visible = visibleByInspection;
+    // The connected inspection wall supplies both organs during transit.
+    for (const obj of mounted)
+      obj.visible =
+        visibleByInspection &&
+        (abdomen !== 'none' || obj === heartMesh || obj.name === 'organ_airway' || lungs.some((l) => l === obj)) &&
+        (obj !== heartMesh || pump !== 'none') &&
+        !(connectedTract && (obj === stomachMesh || obj === bowelMesh));
   };
   applyVis();
 
@@ -183,8 +279,9 @@ export function createInternalOrgansController(opts: {
     group,
     setVisibilityState(vOpts) {
       if (disposed) return;
-      const show = !!(vOpts.xray || vOpts.cutaway || vOpts.isGelatinous || isGelatinous);
-      if (show !== visibleByInspection) {
+      const show = !vOpts.isolatedLayer && !!(vOpts.xray || vOpts.cutaway || vOpts.isGelatinous || visibleThroughSkin);
+      if (show !== visibleByInspection || !!vOpts.connectedTract !== connectedTract) {
+        connectedTract = !!vOpts.connectedTract;
         visibleByInspection = show;
         applyVis();
       }
@@ -209,14 +306,15 @@ export function createInternalOrgansController(opts: {
         heartMesh.rotation.y = elapsedSeconds * 0.9;
         heartMat.emissiveIntensity = 0.55 + pulseWave01 * 0.45;
       }
-      const br = 1 + breathWave * 0.075;
+      const br = 1 + breathWave * (isRadiatorLungs ? 0.012 : 0.05);
       for (const l of lungs) {
-        l.scale.set((isRadiatorLungs ? 1 : 0.76) * br, isRadiatorLungs ? 1 : 1.48 * (1 + breathWave * 0.03), (isRadiatorLungs ? 1 : 0.85) * br);
+        l.scale.set(br, isRadiatorLungs ? 1 : 1 + breathWave * 0.032, br);
+        l.position.y = (0.06 - (isRadiatorLungs ? 0 : breathWave * 0.0025)) * sy;
       }
       const stScale = 0.82 + fillState.stomachFill01 * 0.56;
       stomachMesh.scale.set(1.22 * stScale, 0.84 * stScale, 0.88 * stScale);
       const blScale = 0.72 + fillState.bladderFill01 * 0.85;
-      bladderMesh.scale.set(1.05 * blScale, 0.85 * blScale, 0.92 * blScale);
+      sizeBladder(blScale);
       const bwScale = 0.88 + fillState.bowelFill01 * 0.32;
       bowelMesh.scale.setScalar(bwScale);
     },

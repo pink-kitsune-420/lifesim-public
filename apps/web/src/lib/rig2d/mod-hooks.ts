@@ -31,6 +31,7 @@ export interface Rig2DAttachmentContext {
   oralState?: Partial<OralAnimationInput>;
   /** Active pair scene action id, if any. */
   pairActionId?: string | null;
+  pairPermitted?: boolean;
   /** Normalized pair contact rhythm phase (0..1) when a pair action is running. */
   pairPhase?: number;
 }

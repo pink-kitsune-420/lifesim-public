@@ -1,0 +1,31 @@
+import { it, expect } from 'vitest';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { createFreeCamera } from '../src/lib/rig3d/free-camera';
+
+it.each([30, 60, 120])('moves along the camera frame at %i Hz and releases held input on reset', (hz) => {
+  const camera = new PerspectiveCamera(38, 1, 0.01, 25);
+  camera.position.set(1, 2, 3);
+  camera.lookAt(0, 1, 0);
+  const before = camera.clone();
+  const flight = createFreeCamera(camera);
+  flight.key('KeyW', true);
+  for (let k = 0; k < hz; k++) flight.apply(camera, 1 / hz, 0.45);
+  const expected = before.position.clone().addScaledVector(before.getWorldDirection(new Vector3()), 0.45);
+  expect(camera.position.distanceTo(expected)).toBeLessThan(1e-8);
+  flight.key('KeyD', true);
+  const p = camera.position.clone();
+  flight.apply(camera, 1, 0.45);
+  expect(camera.position.distanceTo(p)).toBeCloseTo(0.45);
+  flight.clear();
+  const after = camera.position.clone();
+  flight.look(0.5, Math.PI);
+  flight.apply(camera, 1, 0.45);
+  expect(camera.position.distanceTo(after)).toBe(0);
+  expect(camera.quaternion.angleTo(before.quaternion)).toBeGreaterThan(0.3);
+  flight.key('KeyA', true);
+  flight.reset();
+  flight.apply(camera, 1, 0.45);
+  expect(camera.position.distanceTo(before.position)).toBe(0);
+  expect(camera.quaternion.angleTo(before.quaternion)).toBeLessThan(1e-6);
+  expect(camera.fov).toBe(38);
+});

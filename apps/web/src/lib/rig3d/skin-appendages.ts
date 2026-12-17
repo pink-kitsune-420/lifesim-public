@@ -150,9 +150,8 @@ export interface SkinAppendageSystem {
   list(): Rig3DSkinAppendageHandle[];
   /** What the shown appendages cost (T-2531): hidden, failed and disposed ones cost nothing. */
   cost(): { meshes: number; triangles: number; vertices: number; morphVertices: number };
-  /** Root centres (torso bind space) with a radius covering the root, so adaptive regions stay dense there. */
-  /** Dense skin around each visible root; the skin right under the root is flattened (it is covered there). */
-  refineHints(): Array<{ point: THREE.Vector3; radiusMm: number; flattenMm?: number }>;
+  /** Bind-space refinement discs. Request live positions for outline masks and coverage checks. */
+  refineHints(live?: boolean): RootHint[];
   dispose(): void;
 }
 
@@ -162,7 +161,14 @@ interface Weld {
   bary: Float32Array;
 }
 
+interface RootHint {
+  point: THREE.Vector3;
+  radiusMm: number;
+  flattenMm?: number;
+}
+
 interface Entry {
+  planHint?: RootHint;
   spec: Rig3DSkinAppendageSpec;
   mesh: THREE.SkinnedMesh;
   outline: THREE.SkinnedMesh | null;
@@ -205,6 +211,15 @@ const _c = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _q = new THREE.Vector3();
 
+function rootHint(e: Entry): RootHint {
+  const c = new THREE.Vector3();
+  for (const v of e.row0) c.add(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!));
+  c.divideScalar(e.row0.length);
+  let r = 0;
+  for (const v of e.row0) r = Math.max(r, c.distanceTo(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!)));
+  return { point: c, radiusMm: r / MM + 3, ...(e.spec.smoothUnderRoot ? { flattenMm: r / MM } : {}) };
+}
+
 /** Closest point on triangle abc to p, as barycentrics (Ericson, Real-Time Collision Detection 5.1.5). */
 export function closestBarycentric(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, out: [number, number, number]) {
   const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z; // prettier-ignore
@@ -242,6 +257,35 @@ export function closestBarycentric(p: THREE.Vector3, a: THREE.Vector3, b: THREE.
   out[0] = 1 - v - w;
   out[1] = v;
   out[2] = w;
+}
+
+// Edge interpolation can mix two different soft tissue slots on top of
+// three shared skeletal influences. A tiny joint weight can move much
+// farther than a spring. Return the weaker spring to its own parent.
+export function fitEdgeInfluences(mix: Map<number, number>, skeleton: THREE.Skeleton) {
+  if (mix.size <= 4) return;
+  let active = 0;
+  let springs = 0;
+  let weakest = -1;
+  let parent = -1;
+  let amount = Infinity;
+  for (const [index, weight] of mix) {
+    if (weight <= 1e-5) continue;
+    active++;
+    const bone = skeleton.bones[index];
+    if (!bone?.name.startsWith('soft_')) continue;
+    springs++;
+    if (weight >= amount) continue;
+    const target = skeleton.bones.indexOf(bone.parent as THREE.Bone);
+    if ((mix.get(target) ?? 0) <= 1e-5) continue;
+    weakest = index;
+    parent = target;
+    amount = weight;
+  }
+  if (active === 5 && springs === 2 && parent >= 0) {
+    mix.set(parent, mix.get(parent)! + amount);
+    mix.delete(weakest);
+  }
 }
 
 /** Merge weighted influences into the four strongest, normalised. */
@@ -574,6 +618,7 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
         if (delta.lengthSq() > 1e-16) moved = true;
         add(a, 1 - t);
         add(b, t);
+        fitEdgeInfluences(mix, opts.skeleton);
       } else {
         // Roots that return null fall back cleanly to their static skin weld instead of aborting live tracking.
         delta.set(0, 0, 0);
@@ -1089,17 +1134,31 @@ export function createSkinAppendageSystem(opts: SkinAppendageSystemOptions): Ski
       }
       return out;
     },
-    refineHints() {
-      const out: Array<{ point: THREE.Vector3; radiusMm: number; flattenMm?: number }> = [];
+    refineHints(live = false) {
+      const out: RootHint[] = [];
       for (const e of entries.values()) {
         if (e.status !== 'pending' && (e.status !== 'ready' || !e.mesh.visible)) continue;
         if (!e.row0.length || e.source.length < 3) continue;
-        const c = new THREE.Vector3();
-        for (const v of e.row0) c.add(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!));
-        c.divideScalar(e.row0.length);
-        let r = 0;
-        for (const v of e.row0) r = Math.max(r, c.distanceTo(_p.set(e.source[v * 3]!, e.source[v * 3 + 1]!, e.source[v * 3 + 2]!)));
-        out.push({ point: c, radiusMm: r / MM + 3, ...(e.spec.smoothUnderRoot ? { flattenMm: r / MM } : {}) });
+        const h = rootHint(e);
+        if (!live && e.spec.liveEdge) {
+          // A live weld takes its placement from the previous skin. Do
+          // not feed submillimeter solver motion back into subdivision.
+          // The planning disc includes 3 mm of padding, so the live root
+          // still fits. Contacts and silhouettes always use rootHint(e).
+          const hint = e.planHint;
+          if (hint && hint.point.distanceTo(h.point) / MM + Math.abs(hint.radiusMm - h.radiusMm) <= 1) {
+            out.push({ ...hint, point: hint.point.clone() });
+            continue;
+          }
+          const stepMm = 0.2;
+          h.point
+            .divideScalar(stepMm * MM)
+            .round()
+            .multiplyScalar(stepMm * MM);
+          h.radiusMm = Math.round(h.radiusMm / stepMm) * stepMm;
+          e.planHint = { ...h, point: h.point.clone() };
+        }
+        out.push(h);
       }
       return out;
     },

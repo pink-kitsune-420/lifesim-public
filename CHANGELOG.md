@@ -6,6 +6,147 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Support frame-scoped animation targets and local coordinates. Clear stale requests on withdrawal, changes of clip and provider errors. Preserve existing scene controls.
+
+- Run pair motion cycles on preview time. Preserve manual depth edits, pause, resume and release without writing per-frame history.
+
+- Forward live bilateral permission to 2D pair providers. Require provider eligibility on both sides for age-gated pair slots.
+- Mod controls can share derived values within a single extension while the inspector checks which fields to display.
+- During a deep knee bend, skeletal trousers can slide toward the cuff to keep the rear fold from collapsing.
+- Skeletal trouser panels now bend around the rear of the femur on the existing knee morph, retaining common seam positions.
+- The skeletal study and skeletal characters share an angled femoral neck on each side. The lumbar spine now seats within the pelvic shell when present.
+- Aquatic fins ease between swimming and standing with the body. A paused landing holds its position and reversing direction retains the current bend.
+- Slither, coil, radial gestures and multi-arm movement use posed lower-body support. Interrupted tentacle and coil motions blend from their current weights.
+- In Pair & Scenes the closest shapes carry actor badges. Blocked gestures offer a keyboard-accessible return to Body response while preserving placement and permissions.
+- Shadow footprints share skinning transforms during each sample, including for multiple tentacles and coils.
+- Pair scenes now flag incomplete group measurements, clear stale hand targets and probe distant body segments. Disabled sockets cannot move another character.
+- Stature now changes the supporting limbs of centaurs, spider bodies, serpentine coils and tentacled bodies without pulling their sockets off the trunk.
+- Coils, flukes, radial arms and spider legs support resting characters at their posed surface. Merfolk tails follow stature and fold back on land.
+- The pair inspector fits replacement lower bodies, extra arms and residual limbs using posed collision shapes. Missing grips and soles stay unavailable.
+- Pair previews check the selected hands before reaching, offering a tentacle or casting a spell. Unavailable gestures explain the required hand.
+- Choose cat-eye frames in the Wizard, Body & Outfit Studio and Animation Lab. Guided navigation has one focus target.
+- Tinted glasses have shaded lenses. Central optics use a single wide lens and side arms instead of a bridge across the eye.
+- Animation previews no longer change the active clips. Clicking a hovered add-on clip now selects it and preserves other layers.
+- Animation Lab tabs support arrow keys, Home and End within each row. Single-view panels now announce their section name.
+- Surface tattoos and dressings retain their own shading over synthetic finishes, including marked tails and wings.
+- The skeletal pelvis and X-ray now share curved lower rings and fitted joint supports, including asymmetric hip offsets.
+- Crutches and walking sticks lift with the hand during recovery. White canes sweep an arc. The shafts keep a fixed length across a stride.
+- Synthetic finishes extend onto hybrid limbs and tails. Aquatic lower bodies replace automatic tails while explicit extra tails remain available.
+- Body plan controls in both character editors combine head structure, lower body, arms and wing settings. See the active shape, undo a change or restore the species plan together.
+- Secondary arms mount along the torso, reach their joint pivots and follow Multi-Arm Gesture with moving wrists and shaped hands.
+- Paws, talons, hooves and shadows now follow the remaining legs. Alternate lower bodies no longer offer hidden human soles as attachment points.
+- Aquatic tails now flare into paired lobes with coat-dependent rays, a fitted waist and a swimming wave distinct from idle motion.
+- Changing to a body without a digestive tract now suspends processing immediately for direct appearance events too. Restoring a compatible body keeps the stored portions paused until enabled again.
+- Wheelchair strokes follow the push rim with the palms turned inward. The wheels batch their spokes. Walking aids have pivoting floor pads.
+- Both Studio editors can copy an eye design and tint, swap left and right limb settings, reset just one group and explain unsupported equipment. The Animation Lab leaves more room for editing on phones.
+- Skeletal bipeds can use mobility equipment. Residual limbs now agree across the inspection layers, both ankle positions and hand contact requests.
+- Character biology now guides tissue recovery, manual or automatic mechanical repairs, digestive defaults and organ previews. First aid keeps other health updates that happen during care.
+- Skin marks include freckles, moles, birthmarks, bruises, acne, eczema, a local infection, gel clouding, scuffs and removable dressings.
+- Both character editors offer individual eye optics, iris colors and shapes, extra eyes, a central visor, wraps, casts, residual limbs, a wheelchair, crutches, a walking stick and a white cane.
+- Group staging now waits for each actor’s permission. Release also works for extra actors while paused. Switching a pair action leaves unrelated links in place.
+- Reclining bipeds rest on their seat and heels together. The trio and quartet start farther apart for shoe clearance. Skeletal links skip empty triangles without changing their surface.
+- The biped skeleton and X-ray view share a curved pelvic girdle fitted to the hip joints and the selected bone finish.
+- Inspection scenes now release only their own hands. Restricted scene requests expire when the edition is disabled, even on a frozen pose.
+- Partner hand edits refresh the paused frame. The receiving rig now solves the current requests after the clearance check in either direction.
+- Group highlights follow the closest two actors. Shared centerpiece has more room, and standing and kneeling poses account for visible shoe and trouser surfaces on the first paused frame.
+- Extra actors use the selected Alex or Rowan appearance. Match copies the lead actor’s look. Supplied preset actors keep their own identities and are labeled Preset.
+- Living skin, gel, plating and polymers now respond differently to cuts and punctures. Stop maintaining a piercing to let it close on healing surfaces. Moving or recoloring a mark preserves its age.
+- Small, supported ear piercings now have an open channel through the lobe. The wall contracts after maintenance ends on healing surfaces. Other sites and incompatible cuts keep the existing surface effect.
+- Upper eyeliner and lower accents follow the animated eyelids through winks, blinks and live makeup edits. The close portrait view uses a steadier ear and jaw outline.
+- Tattoos, scars and healing marks on the face stay with the skin during speech and expressions. Tattoo pigments keep their hue under warm shading.
+- Retired piercings remember how long they were maintained. Established openings can leave a smaller channel, and removal no longer restarts the redness of a fresh puncture.
+- Small lobe openings keep their shape as they narrow. Extra skin and wall segments reduce stretched triangles and keep the exit stable.
+- Healing punctures and piercings fade into the surrounding skin. Their highlights follow the shrinking edge.
+- Scars have softly shaded edges that taper with the line and keep their color as the face moves.
+- Place skin marks on articulated tails, wings, coils, fins and tentacles. Marks stay saved while the matching part is absent.
+- Arachne legs now meet the shell and clear the forearms. Skin marks can attach to individual leg segments, the shell and the tentacled mantle.
+- Hands track moving targets with the current pose. The skeleton overlay follows distal finger joints. Contact scenes preserve limb selection and motion.
+- Pair tools can bind an actor’s hand to a partner target with both permissions. Release removes the binding even during paused playback.
+- Guided elbows now follow the actor during turns. Wrist planning uses the same direction for the finger, palm and forearm.
+- Skeletons keep their fabric colors across wear modes. Bare bones now follows the same wardrobe choice in each view.
+- Pointed and rounded fantasy ears now grow from the existing ear rim. Their folds follow skin tone and support saved marks, with a separate lobe for fitted piercings.
+- Bionic limbs now follow finger, elbow and knee bends. Sternum and spine hardware conforms to the torso. Skin marks can be placed on exposed plating and stay there when body proportions change.
+- New marks on original body and face triangles follow proportion changes. Move an older mark once to attach it to a triangle.
+
+- Editing a character in Animation Lab keeps the selected pose when the rig rebuilds. The floor no longer switches a paused pose to idle.
+- Dense attachment boundaries now ease sharp turns in the sampled skin edge and correct thin triangles on both sides of the seam.
+
+- In Animation Lab and Look Studio, place up to eight marks directly on exposed procedural skin. Choose ink, a scar, a cut, a laceration, a puncture or a maintained piercing. Healing uses game time and can be previewed by changing the age of the mark. Piercings are surface shading.
+- Dense neighboring attachments can now recover a closed boundary when another optional attachment is switched off.
+
+- Narrow skin triangles around high-detail attachments now use more evenly spaced rows. Those rows follow pose changes along their attachment edges.
+
+- Dense body attachments now redistribute crowded skin edges before fold repair. This reduces overlap in deep poses while preserving the spacing reserved for moving rims.
+
+- The lips now meet along a shared curve. Opening the jaw, rolling the lips and pursing them together keeps the cheek lining inside the face on the tested human and gnome shapes.
+
+- Feline, equine, bat, werewolf, mouse, rat and raccoon profiles now move with the mouth. Equine nostrils follow the face surface, and werewolf fangs follow the dental chart.
+
+- Animal ear roots now follow the evaluated scalp when height and head size change. Their inner folds follow the selected palette.
+
+- Canine muzzles now move with the mouth, with a fitted nose and coordinated jaw, tongue and teeth. Vampire and ghoul fangs grow from the upper dental arch and follow tooth customization.
+
+- Studio’s Oral performance panel shows the current saliva reserve and adds a one-shot Spit action with dynamic fluids. The reserve belongs to the live preview. Chewing, swallowing, hydration and synthetic fluid supply affect it, and it resets when the rig is rebuilt.
+
+- Added Bubblegum and Jelly characters, natural and exaggerated motion styles, and optional chewing, blow-and-pop or draw-back loops. Set the gum color and chewing pace independently of the character. Bubble fragments follow ballistic paths and stick to hit triangles on the face or clothing.
+
+- Naga, Merfolk, Arachne, Centaur and tentacled bodies share a fitted single waistband. Rear orbit presets account for the abdomen or equine barrel.
+
+- Coat / Fur / Scale Color now includes Species colors & markings and Species markings on selected skin. The patterns follow the body through animation. Existing coat selections stay unchanged.
+
+- Mushroom Folk and Plantfolk are available in Species / Model Type and as independent head shapes. Both retain the selected body plan and support the existing clothing and face controls.
+- The mouth follows the animated lips and restores its previous jaw pose on release. Examiner hands and arm targets now follow the selected controller on moving mounts.
+
+- Body ports can attach a channel and its inspection camera to the same skeleton joint. A model-space path can follow a curved route independently of the local surface slope.
+
+- Tall characters place the trailing foot sooner when sitting low, so the knee clears the back of a skirt during the step.
+
+- Studio adds a 3D free camera with keyboard, mouse and touch controls. Interior scope returns to the previous camera preset and shows the available depth for the selected target.
+
+- Skirts and dresses follow bent knees with fabric motion on or off. Loose hems compress against the seat without lifting the character during chair and couch transitions.
+
+- In Studio’s chair and couch presets, relaxed hands now rest on the lap and follow the posed clothing. Switching a grip releases the corresponding arm. Characters raise their hands before reaching across the desk during seat changes.
+
+- Studio keeps the feet in place as chair and couch presets change position or facing. Characters step into a new seated orientation and ease their hands away from the desk, including when a second reach is interrupted.
+
+- Studio rests a relaxed second hand on the desk and releases it for custom gestures. Tall characters bend their knees and shift back to reach low counters. Seated transitions now carry the torso toward the leading foot and check the seat edge as weight settles.
+
+- Two-legged Studio characters step into and out of a seated furniture pose. Shoes, paws and hooves follow the moving leg while the other foot supports the body. Characters draw their elbows back and lift their hands before reaching over a desk.
+
+- Studio eases into desk and counter reaches, rests the palm on the worktop, and bends the knees when rising from a bed. Seat contact now includes triangle edges and short characters can roll onto the balls of their feet.
+
+- Studio chair, couch, desk, counter and bed presets now fit the visible pose to their support heights on two-legged rigs. The fit accounts for footwear, cuffs and feather mantles and releases when the actor moves away.
+
+- Centaur hand placement reuses joint transforms within each foreleg contact check. It still evaluates the full hand surface after every wrist adjustment.
+
+- Centaur waistbands now follow the horse body. When lying down or sleeping, free hands settle on the folded forelegs and lift clear during recovery.
+
+- Centaurs now settle on folded legs with four planted hooves and rounded knee joints. The upper body can relax independently of the equine barrel.
+- Equine tails on two-legged characters hang behind the legs as the hips turn. Canine, wolf, dog and fox tails retain their wag when lowering onto hands and knees.
+- Grounded the free all-fours pose on the visible hands, knees and footwear. Characters bend into the pose and keep planted hands steady while breathing. Idle and seated bipeds now account for sole thickness.
+
+- Rounded raised heels and trouser cuffs, fitted the hoof wall to the leg and grounded paws, talons and hooves after pose smoothing. Running and jogging retain their airborne phase.
+- Bipeds can lie flat and ease out of rest. Tails sweep aside, the feather mantle supports resting wings and seated digitigrade characters transfer weight into a walk.
+
+- Balanced skin shading across thin triangles near moving 3D attachments. UV seams share the same lighting through deformation.
+
+- Improved clearance for expanding 3D openings on curved surfaces. Modules can reserve room for the moving edge and keep neighboring skin from folding across it at coarse detail.
+
+- Adjusted the 3D cel lighting ramp to retain skin tone in highlights and avoid hard bands on deeper tones. Existing synthetic finishes retain their separate response.
+- Kept joint weights at skinned modular seams by combining the smallest spring influence with its parent when all four slots are full.
+- Giant, Dwarf, Gnome and Goblin profiles scale the authored proportions before dressing. Pair framing accounts for standing height.
+- The jaw slider takes precedence over an idle swallow. External attachments follow the jaw even with closed lips.
+- Added three cheek tattoo choices and animated Cast Ward, Read Grimoire and Mimic Surprise loops. Pair preview offers Spell exchange when both actors allow contact.
+- Planted centaur and arachne feet through their specialized gaits and aligned shadows with alternate lower bodies. Body rhythm and intensity now drive species motion.
+- Added Angel and Ghost. Ghost touch in Pair defaults to passing through. Permission and materialization are separate. Studio composites the dressed ghost in the 3D color view.
+- Side-by-side handshakes and high fives now use the nearer arms and measure reach at the selected wrists.
+- Added 33 Studio species options with independent body frames and customizable head and tail traits. Portrait framing now considers evaluated head attachments.
+- Added Tentacle Wave and Tentacle Fan to the 3D animation library and an optional paired greeting for tentacle body plans.
+- Matched digitigrade gait and the leg stance selectors. Fitted the hock under clothing and attached the paws, hooves and talons to toe joints.
+- Retained the selected surface colour in synthetic cel shadows and facial markings.
+
+- Smoothed procedural species tails across joints and corrected winding and collapsed faces in the shared loft builder. The Studio Hands camera now fits posed hand sockets to the current viewport.
+
 - Added an experimental 3D world with room activities, companions, a shared clock and an optional local multiplayer server.
 - Added body hair, biology profiles and rig controls for surface contact, fluids and motion.
 

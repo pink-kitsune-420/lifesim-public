@@ -27,6 +27,16 @@
   const filtered = $derived.by(() => filterAnimationCatalog(entries, activeIds, { query, category, source, activeOnly }));
   const activeCount = $derived(entries.filter((entry) => activeIds.includes(entry.id)).length);
 
+  // A filter change can unmount a card without firing mouseleave.
+  let hoveredId = $state<string | null>(null);
+  function preview(entry: AnimationCatalogEntry | null) {
+    hoveredId = entry?.id ?? null;
+    onHover?.(entry);
+  }
+  $effect(() => {
+    if (hoveredId && !filtered.some((entry) => entry.id === hoveredId)) preview(null);
+  });
+
   function clearFilters() {
     query = '';
     category = 'all';
@@ -110,8 +120,8 @@
           data-testid={`animation-${entry.id}`}
           data-category={entry.category}
           data-source={entry.sourceKind}
-          onmouseenter={() => onHover?.(entry)}
-          onmouseleave={() => onHover?.(null)}
+          onmouseenter={() => preview(entry)}
+          onmouseleave={() => preview(null)}
           onclick={() => onSelect(entry)}
         >
           <span class="card-top">

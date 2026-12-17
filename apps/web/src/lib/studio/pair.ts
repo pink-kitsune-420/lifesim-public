@@ -89,7 +89,7 @@ export const groupLayouts: readonly GroupLayoutPreset[] = [
     actorCount: 3,
     values: {
       'pair.y': 0,
-      'pair.x': 780,
+      'pair.x': 1120,
       'pair.z': 0,
       'pair.turnA': 90,
       'pair.turnB': -90,
@@ -97,7 +97,7 @@ export const groupLayouts: readonly GroupLayoutPreset[] = [
       'pair.motionB': 'lying-reclined',
     },
     extras: [
-      { id: 'C', partner: 'Alex', x: 390, y: 0, z: -720, turn: 0, scale: 1.0, motion: 'standing-wide', allow: true },
+      { id: 'C', partner: 'Alex', x: 390, y: 0, z: -720, turn: 0, scale: 1.0, motion: 'standing-wide', allow: false },
       DEFAULT_EXTRA_ACTORS[1]!,
     ],
   },
@@ -107,14 +107,14 @@ export const groupLayouts: readonly GroupLayoutPreset[] = [
     actorCount: 3,
     values: {
       'pair.y': 0,
-      'pair.x': 620,
+      'pair.x': 1240,
       'pair.z': 0,
       'pair.turnA': 90,
       'pair.turnB': -90,
       'pair.motionA': 'standing-wide',
       'pair.motionB': 'all-fours',
     },
-    extras: [{ id: 'C', partner: 'Rowan', x: 1180, y: 0, z: 0, turn: -90, scale: 1.0, motion: 'kneeling', allow: true }, DEFAULT_EXTRA_ACTORS[1]!],
+    extras: [{ id: 'C', partner: 'Rowan', x: 760, y: 0, z: -820, turn: -32, scale: 1.0, motion: 'kneeling', allow: false }, DEFAULT_EXTRA_ACTORS[1]!],
   },
   {
     id: 'quartet-ensemble',
@@ -122,7 +122,7 @@ export const groupLayouts: readonly GroupLayoutPreset[] = [
     actorCount: 4,
     values: {
       'pair.y': 0,
-      'pair.x': 820,
+      'pair.x': 1120,
       'pair.z': 0,
       'pair.turnA': 90,
       'pair.turnB': -90,
@@ -130,8 +130,8 @@ export const groupLayouts: readonly GroupLayoutPreset[] = [
       'pair.motionB': 'lying-reclined',
     },
     extras: [
-      { id: 'C', partner: 'Alex', x: 410, y: 0, z: -760, turn: 0, scale: 1.0, motion: 'kneeling', allow: true },
-      { id: 'D', partner: 'Match', x: 410, y: 0, z: 760, turn: 180, scale: 1.0, motion: 'flirting', allow: true },
+      { id: 'C', partner: 'Alex', x: 410, y: 0, z: -760, turn: 0, scale: 1.0, motion: 'kneeling', allow: false },
+      { id: 'D', partner: 'Match', x: 410, y: 0, z: 760, turn: 180, scale: 1.0, motion: 'flirting', allow: false },
     ],
   },
 ];

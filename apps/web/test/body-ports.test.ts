@@ -44,6 +44,46 @@ function groupTris(geo: THREE.BufferGeometry, g: number): number[][] {
 }
 
 describe('body ports', () => {
+  it('returns to the authored jaw pose after releasing the aperture without a prop', () => {
+    withPortRig(adultPalette(), [], (_ctx, rig) => {
+      rig.setOralState?.({ jawOpen: 0.2 });
+      let tick = 0;
+      function settle(openPct: number) {
+        rig.setOrificeState?.('mouth', { openPct });
+        for (let i = 0; i < 40; i++) rig.update(1 / 60, ++tick / 60);
+        return rig.getOralDebugMetrics?.()?.jawOpen;
+      }
+      expect(settle(100)).toBeGreaterThan(0.85);
+      expect(settle(0)).toBeCloseTo(0.2);
+    });
+  });
+
+  it('uses the requested joint for the deep wall, closure and inspection axis', () => {
+    const joint = withPortRig(adultPalette(), [], (ctx) => ctx.skeleton!.bones.indexOf(ctx.bonesByName.chest!));
+    expect(joint).toBeGreaterThanOrEqual(0);
+    const spec = examplePortSpec({ interiorBoneIndex: joint });
+    spec.canal.closedEnd = true;
+    spec.canal.modelCenterlineMm = s => new THREE.Vector3(0, 50 * s, 0);
+    withPortRig(adultPalette(), [spec], (ctx, rig, [handle]) => {
+      expect(handle?.status).toBe('ready');
+      const bone = ctx.skeleton!.bones[joint]!;
+      bone.rotation.z += 0.32;
+      bone.updateWorldMatrix(true, false);
+      const pose = new THREE.Matrix4().multiplyMatrices(bone.matrixWorld, ctx.skeleton!.boneInverses[joint]!);
+      const local = handle!.frameAt(1);
+      const world = rig.getInspectionPort!(spec.id)!.frameAt(1);
+      expect(local.axis.y).toBeCloseTo(-1);
+      expect(world.position.distanceTo(local.position.applyMatrix4(pose))).toBeLessThan(1e-6);
+      expect(world.axis.distanceTo(local.axis.transformDirection(pose))).toBeLessThan(1e-6);
+      const { start, rings, radial } = handle!.vertexRange();
+      const attr = torsoOf(rig).geometry.attributes;
+      for (let i = start + (rings - 1) * radial; i <= start + rings * radial; i++) {
+        expect(attr.skinIndex!.getX(i)).toBe(joint);
+        expect(attr.skinWeight!.getX(i)).toBeCloseTo(1);
+      }
+    });
+  });
+
   it('reserves moving skin around a narrow port without changing its rest dimensions', () => {
     const spec = examplePortSpec({ skirtRadiusMm: 18, rim: { restWidthMm: 1, restHeightMm: 1, shape: 'ellipse' } });
     withPortRig(adultPalette(), [spec], (_ctx, rig, [port]) => {

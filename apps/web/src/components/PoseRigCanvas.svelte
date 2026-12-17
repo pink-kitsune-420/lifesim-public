@@ -91,6 +91,7 @@
     actorAge = undefined,
     companionAge = undefined,
     pairActionId = null,
+    pairPermitted = false,
     liveJoints3D = null,
   }: {
     pose: SkeletonPose;
@@ -124,6 +125,7 @@
     actorAge?: number;
     companionAge?: number;
     pairActionId?: string | null;
+    pairPermitted?: boolean;
     liveJoints3D?: JointWorldMap | null;
   } = $props();
 
@@ -437,6 +439,7 @@
               showSkeleton: showSkeleton || puppetShowSkeleton,
               modAnimations,
               pairActionId,
+              pairPermitted,
               pairPhase: (elapsedSec * 0.85) % 1,
               primary: {
                 actorId: 'player',

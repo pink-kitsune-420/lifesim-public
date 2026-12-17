@@ -11,6 +11,9 @@
     onSelectAddon,
     showExtendedOral = false,
     mouthOwnerNotice = '',
+    oralFluid,
+    spitOnce,
+    paused = false,
   }: {
     oralState?: OralAnimationInput;
     onOralStateChange: (next: OralAnimationInput) => void;
@@ -19,6 +22,9 @@
     onSelectAddon?: (entry: AnimationCatalogEntry) => void;
     showExtendedOral?: boolean;
     mouthOwnerNotice?: string;
+    oralFluid?: import('../lib/rig3d/saliva').SalivaReading;
+    spitOnce?: () => void;
+    paused?: boolean;
   } = $props();
 
   const lickStyles: { id: LickStyleId; label: string }[] = [
@@ -121,6 +127,20 @@
     </button>
   </div>
 
+  {#if spitOnce}
+    <div class="oral-modes" role="group" aria-label="Oral fluid">
+      <button type="button" disabled={!oralFluid || !!oralFluid.reason} onclick={spitOnce}>Spit</button>
+      {#if oralFluid?.capacityMl}
+        <label>{oralFluid.kind === 'synthetic' ? 'Synthetic saliva' : 'Saliva'}
+          <meter aria-label="Saliva reserve" value={oralFluid.volumeMl} min="0" max={oralFluid.capacityMl}></meter>
+          <output>{oralFluid.volumeMl.toFixed(2)} / {oralFluid.capacityMl.toFixed(2)} mL</output>
+        </label>
+      {/if}
+      {#if !oralFluid || oralFluid.reason}
+        <span>{!oralFluid ? 'Requires a live 3D mouth.' : paused && oralFluid.phase !== 'ready' ? 'Press Play to continue.' : oralFluid.reason}</span>
+      {/if}
+    </div>
+  {/if}
   <div class="oral-modes" role="group" aria-label="Oral action cycles">
     {#each ORAL_ANIMATION_ACTIONS as act (act.id)}
       <button type="button" aria-pressed={activeAction === act.id} onclick={() => triggerAction(act.id)}>

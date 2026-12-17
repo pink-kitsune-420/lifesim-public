@@ -63,8 +63,12 @@ export interface AnatomyModField {
   max?: number;
   step?: number;
   unit?: 'cm' | 'pct' | 'deg' | 'mm';
-  /** Optional predicate hiding this field when irrelevant for the current anatomy values. */
-  visibleWhen?: (values: Record<string, string | number | boolean>) => boolean;
+  /** The optional helper shares a pure calculation across fields in the same
+   * extension for one visibility pass. Older hosts only pass values. */
+  visibleWhen?: (
+    values: Record<string, string | number | boolean>,
+    derive?: <T>(read: (values: Record<string, string | number | boolean>) => T) => T,
+  ) => boolean;
   /** Marks primary high-frequency fields surfaced in the top Quick Controls strip when visible. */
   quick?: boolean;
   /** Marks secondary fine-tuning / physics fields so UIs can tuck them under an expandable Advanced drawer. */

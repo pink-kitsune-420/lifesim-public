@@ -157,3 +157,39 @@ describe('Adaptive Studio look and rig', () => {
     }
   });
 });
+
+it.each([
+  ['centaur', 'species_centaur_waist_collar'],
+  ['lamia-naga', 'species_lamia_coil_0'],
+  ['merfolk', 'species_merfolk_fin_0'],
+  ['arachne-insectoid', 'species_arachne_waist_bridge'],
+  ['cecaelia', 'species_cecaelia_pelvic_mantle'],
+] as const)('tucks the %s replacement root inside the fitted waist and widens below the hem', (speciesModel, meshName) => {
+  const rig = buildProceduralAnimeRig(rigPaletteFromVisualSpec({ speciesModel }, { ...options, dressState: 'clothed' }), render);
+  try {
+    rig.update(1 / 60, 0.5);
+    rig.root.updateMatrixWorld(true);
+    const mesh = rig.root.getObjectByName(meshName) as THREE.Mesh;
+    const hips = rig.root.getObjectByName('hips')!;
+    const inv = hips.matrixWorld.clone().invert();
+    const uv = mesh.geometry.getAttribute('uv');
+    let width = 0,
+      depth = 0,
+      below = 0;
+    const p = new THREE.Vector3();
+    for (let i = 0; i < uv.count; i++) {
+      mesh.getVertexPosition(i, p).applyMatrix4(mesh.matrixWorld).applyMatrix4(inv);
+      if (uv.getY(i) === 0) {
+        width = Math.max(width, Math.abs(p.x));
+        depth = Math.max(depth, Math.abs(p.z));
+      }
+      if (p.y < -0.135 && p.y > -0.23) below = Math.max(below, Math.abs(p.x));
+    }
+    expect(width).toBeGreaterThan(0.08);
+    expect(width).toBeLessThan(0.15);
+    expect(depth).toBeLessThan(0.09);
+    expect(below).toBeGreaterThan(width);
+  } finally {
+    rig.dispose();
+  }
+});

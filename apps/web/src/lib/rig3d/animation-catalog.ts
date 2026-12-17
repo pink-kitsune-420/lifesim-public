@@ -69,6 +69,11 @@ export const BODY_ANIMATION_CATALOG: readonly AnimationCatalogEntry[] = [
   body('avian-wing-flap', 'Avian Wing Flap', 'Power downstroke and recovery wingbeat cycle with avian perch balance.', ['species', 'avian', 'wing']),
   body('slime-bounce', 'Slime Bounce', 'Buoyant gelatinous bounce and reform settle.', ['species', 'slime', 'loop']),
   body('aquatic-swim', 'Aquatic Swim', 'Undulating finned tail propulsion and suspended swim posture.', ['species', 'aquatic', 'locomotion']),
+  body('cast-ward', 'Cast Ward', 'Raise a hand and trace a rotating protective seal.', ['magic', 'spell', 'loop']),
+  body('grimoire', 'Read Grimoire', 'Turn the leaves of a floating spellbook.', ['magic', 'book', 'loop']),
+  body('mimic-surprise', 'Mimic Surprise', 'Reach towards an enchanted book and recoil as it wakes.', ['magic', 'book', 'creature']),
+  body('tentacle-wave', 'Tentacle Wave', 'Lift a front arm, curl the tip in greeting and settle.', ['species', 'cecaelia', 'loop']),
+  body('tentacle-fan', 'Tentacle Fan', 'Spread the six arms in sequence and draw them back in.', ['species', 'cecaelia', 'loop']),
   body('tentacle-sway', 'Tentacle Sway', 'Rhythmic multi-tentacle radial balance and drifting sway.', ['species', 'cecaelia', 'loop']),
   body('multi-arm-gesture', 'Multi-Arm Gesture', 'Synchronized layered gestures across primary and extra arm pairs.', [
     'species',

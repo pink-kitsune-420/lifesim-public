@@ -147,6 +147,26 @@ describe('rig2d-puppet & atlas baker (Phase 3B)', () => {
     expect(stats.estimatedBytes).toBeLessThan(2 * 1024 * 1024);
   });
 
+  it('forwards pair permission only for the current frame and a selected action', () => {
+    const seen: (boolean | undefined)[] = [];
+    registerRig2DAttachmentHook({
+      id: 'test.puppet.sfw',
+      draw: (slot, context) => {
+        if (slot === 'pair-between' || slot === 'pair-foreground') seen.push(context.pairPermitted);
+      },
+    });
+    const actor = { palette: SAMPLE_PALETTE, pose: BUILTIN_POSES['lift-rack'] };
+    for (const [pairActionId, pairPermitted] of [
+      ['pair.test', undefined], ['pair.test', true], ['pair.test', false], [null, true], [' ', true],
+    ] as const) {
+      renderRig2DStage(makeMockCtx(), {
+        width: 420, height: 260, style: artStylePresets()[0]!, primary: actor, companion: actor,
+        pairActionId, pairPermitted,
+      });
+    }
+    expect(seen).toEqual([false, false, true, true, false, false, false, false, false, false]);
+  });
+
   it('invokes Rig2DAttachmentHooks across all depth slots and blocks adultOnly hooks under 18', () => {
     const slotsSeen = new Set<Rig2DAttachmentSlot>();
     let adultCalls = 0;

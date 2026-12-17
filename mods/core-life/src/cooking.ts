@@ -1,3 +1,4 @@
+import { recordMeal } from './digestion';
 // Modular Cooking System: 32 specific supermarket ingredients, 7 kitchen appliances, 20 curated recipes,
 // Freestyle improvised cooking, skill-based Auto-Cook, meal quality tiers, leftovers, and sink dishwashing.
 
@@ -1131,7 +1132,9 @@ export function eatKitchenItem(game: Game, who: Id, itemId: Id): { ok: boolean; 
   const deltas: Record<string, number> = { ...(item.effects?.stats ?? { 'need.food': foodGain }) };
   if (!('need.food' in deltas)) deltas['need.food'] = foodGain;
   game.addStats(who, deltas);
-  absorbNutrients(game, who, itemNutrients(itemId, item), {
+  const mealProfile = itemNutrients(itemId, item);
+  recordMeal(game, who, mealProfile, 'snack');
+  absorbNutrients(game, who, mealProfile, {
     sugary: itemId === 'ing.honey' || itemId === 'ing.chocolate',
     carbsGrams: itemGlycemicLoad(itemId, item).carbsGrams,
   });
@@ -1660,7 +1663,9 @@ export function executeCookRecipe(
     deltas[ATTRIBUTES.creativity] = mode === 'freestyle' ? 0.45 : 0.25;
   }
   game.addStats(who, deltas);
-  absorbNutrients(game, who, recipeNutrients(recipe, mult * craftMult), {
+  const mealProfile = recipeNutrients(recipe, mult * craftMult);
+  recordMeal(game, who, mealProfile, 'meal');
+  absorbNutrients(game, who, mealProfile, {
     sugary: recipe.category === 'Baking & Sweets',
     caffeinated: Object.keys(recipe.ingredients).includes('ing.coffee-beans'),
     carbsGrams: recipeGlycemicLoad(recipe).carbsGrams,
@@ -1984,7 +1989,9 @@ export function reheatLeftover(game: Game, who: Id): { ok: boolean; message: str
     return { ok: true, message: 'Ugh — those leftovers had turned! Upset stomach.' };
   }
   game.addStats(who, { 'need.food': 46, 'need.fun': 6 });
-  absorbNutrients(game, who, itemNutrients('leftover-meal'), { carbsGrams: itemGlycemicLoad('leftover-meal').carbsGrams });
+  const mealProfile = itemNutrients('leftover-meal');
+  recordMeal(game, who, mealProfile, 'meal');
+  absorbNutrients(game, who, mealProfile, { carbsGrams: itemGlycemicLoad('leftover-meal').carbsGrams });
   game.addCondition(who, 'full', 3);
   game.emit('kitchen.dishes', { place: me.location, delta: 1 });
   if (dirtyDishesAt(game, me.location) >= CLUTTERED_SINK_AT && game.content.conditions.has('cluttered-sink')) {

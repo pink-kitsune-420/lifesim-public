@@ -102,3 +102,60 @@ describe('universal skin & cavity shader attribute budget', () => {
     }
   });
 });
+
+it('keeps synthetic cel shadow and perfusion separate from the skin palette when switching finishes', () => {
+  const palette = rigPaletteFromVisualSpec({}, { age: 25, dressState: 'basewear' });
+  const ramps = buildCharacterRamps({ ...palette, eyeColor: '#4f6d9a' }, 'neutral', render);
+  const mat = createMatchingSkinMaterial({ ramps, render, profile: resolveStyleProfile(render) });
+  try {
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    mat.onBeforeCompile(shader, undefined as unknown as THREE.WebGLRenderer);
+    const frag = preprocessDefines(shader.fragmentShader, new Set(['STUDIO_APPENDAGE']));
+    expect(frag).toContain('shadowTint = syntheticSurface ? diffuseColor.rgb');
+    expect(frag).toContain('float band = syntheticSurface ? 0.24 : clamp(');
+    expect(frag).toContain('hiCap = syntheticSurface ? min(highlight, vec3(0.86))');
+    expect(frag).toContain('shoulder / max(highLum');
+    expect(frag).toContain('mix(uSkinBaseLum, localLum, max(regionTintW, discW))');
+    expect(frag).not.toContain('pow((lum -');
+    expect(frag).toContain('if (!syntheticSurface) gl_FragColor.rgb = mix(gl_FragColor.rgb');
+    for (const [style, id] of [['bionic-synth', 2], ['bionic-chrome', 1], ['biological', 0]] as const) {
+      mat.userData.setModStyle({ style });
+      expect(shader.uniforms.uModMaterialStyle!.value).toBe(id);
+    }
+  } finally {
+    mat.dispose();
+  }
+});
+
+it('feathers living punctures without tinting clear skin at partial coverage', () => {
+  const palette = rigPaletteFromVisualSpec({}, { age: 25 });
+  const ramps = buildCharacterRamps({ ...palette, eyeColor: '#4f6d9a' }, 'neutral', render);
+  const mat = createMatchingSkinMaterial({ ramps, render, profile: resolveStyleProfile(render) });
+  try {
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    mat.onBeforeCompile(shader, undefined as unknown as THREE.WebGLRenderer);
+    const bare = preprocessDefines(shader.fragmentShader, new Set());
+    const marked = preprocessDefines(shader.fragmentShader, new Set(['SKIN_MARK_ROWS']));
+    expect(bare).not.toContain('channelWeight');
+    expect(bare).not.toContain('halfSpan');
+    expect(marked).toContain('float halfSpan=width*taper');
+    expect(marked).toContain('core=lower-upper');
+    expect(marked).toContain('gate*max(core,bank)*phase.z');
+    expect(marked).toContain('roundMark && phase.w<0.5');
+    expect(marked).toContain('smoothstep(inner-aa,span+aa,dist)');
+    expect(marked).toContain('float channelWeight = 0.0');
+    expect(marked).toContain('facePigment = mix(facePigment, 1.0, channelWeight)');
+    expect(marked).toContain('mix(reflectedPigment, diffuseColor.rgb, channelWeight / facePigment)');
+    expect(marked).toContain('rimMask *= 1.0 - channelWeight');
+  } finally {
+    mat.dispose();
+  }
+});

@@ -8,6 +8,8 @@
   let clothing = $state(false);
   let fabricEnabled = $state(typeof matchMedia !== 'function' || !matchMedia('(prefers-reduced-motion: reduce)').matches);
   import StudioSculpt from './StudioSculpt.svelte';
+  import { skinPoint } from '../lib/rig3d/skin-pick';
+  import type { SkinPoint } from '@lifesim/bundled';
   import { pickSurface } from '../lib/rig3d/studio-camera';
   import { timed } from '../lib/studio/profile';
   let tool = $state<StudioSculpt>();
@@ -15,11 +17,13 @@
   let marker = $state<HTMLDivElement>();
 
   import { measure, profileUploads } from '../lib/studio/profile';
+  import { createGhostStage } from '../lib/rig3d/ghost-stage';
   import { createStageShadow } from '../lib/rig3d/stage-shadow';
   import { createPairPreview } from '../lib/rig3d/pair-preview';
   import type { PairSession } from '../lib/studio/pair-session.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import * as THREE from 'three';
+  import { createFreeCamera } from '../lib/rig3d/free-camera';
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
   import { onEditionChange, gradeHex, type CharacterVisualSpec, type MakeupConfig, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
   import { currentArtStyle } from '../lib/art-style.svelte';
@@ -110,6 +114,7 @@
     reviewMode,
     onMatchCamera,
     onPausePreview,
+    onSkinPoint = undefined,
     touchToolMode = false,
     fluidTool = 'emit',
     fluidBrushRadiusMm = 14,
@@ -145,6 +150,7 @@
     reviewMode?: 'creator' | 'lab';
     onMatchCamera?: (preset: Rig3DCameraPreset) => void;
     onPausePreview?: () => void;
+    onSkinPoint?: (point?:SkinPoint)=>void;
     touchToolMode?: boolean;
     fluidTool?: 'emit' | 'lick' | 'wipe' | 'insert';
     fluidBrushRadiusMm?: number;
@@ -236,6 +242,7 @@
   const coarsePointer = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
   // Non-reactive Three.js runtime state
+  const ghosts = createGhostStage();
   let renderer: THREE.WebGLRenderer | null = null;
   let envRT: THREE.WebGLRenderTarget | null = null;
   let hemiLight: THREE.HemisphereLight | null = null;
@@ -558,6 +565,7 @@
     else scheduler.request();
   }
 
+  let exchangeOwner: string | undefined;
   async function rebuildRig(draft = false) {
     if (!scene || !camera || is2DFallback || disposed) return;
     const currentArt = art;
@@ -566,7 +574,10 @@
     const endBuild = measure(draft ? 'draft build' : 'full build');
     const oldRig = rig;
     const oldDetail = oldRig?.getDetailState?.();
+    const owner = JSON.stringify([pal.actorId, pal.speciesModel, pal.age, pal.lungType, pal.pumpType, pal.internalOrganOverride, pal.biology]);
     const options: Rig3DBuildOptions = {
+      previousCirculation: pal.exchangeModel === 'dynamic' && owner === exchangeOwner
+        ? oldRig?.getAnatomyTelemetry?.()?.circulatory : undefined,
       fitScope,
       ...(oldDetail && typeof oldDetail.viewDistanceM === 'number'
         ? { distanceLod: { viewDistanceM: oldDetail.viewDistanceM, far: oldDetail.far } }
@@ -607,6 +618,7 @@
     inspectionSignature = '';
     interiorSignature = '';
     wardrobe?.cancel();
+    exchangeOwner = owner;
     rig = nextRig;
     if (paired) rig.root.visible = false;
     hooksChanged = false;
@@ -635,12 +647,14 @@
     endBuild();
     if (expressionOverride) nextRig.setExpression?.(expressionOverride);
     if (oralState) nextRig.setOralState?.(oralState);
+    // Alignment sets the furniture's default loop, including idle on the
+    // floor. Restore the selected motion last so edits keep the current pose.
+    if (furnitureId) alignRigToFurniture(nextRig, furnitureId);
     if (animationState) nextRig.setAnimationState?.(animationState);
     nextRig.setNailFinishes?.(palette);
     if (makeupConfig) nextRig.setMakeup?.(makeupConfig);
     if (playback) nextRig.setPlayback?.(playback);
     if (debugOverlay) nextRig.setDebugOverlay?.(debugOverlay);
-    if (furnitureId) alignRigToFurniture(nextRig, furnitureId);
 
     // The floor never changes: built once and kept across rebuilds.
     if (!floorGroup) {
@@ -712,6 +726,9 @@
     const preview = createPairPreview(palettes, (p) => buildProceduralAnimeRig(p, style), session.figures);
     const inspectionCtrl = createInspectionController(preview.group);
     preview.group.add(inspectionCtrl.group);
+    session.canGreet = preview.canGreet;
+    session.phaseA = preview.phaseA;
+    session.phaseB = preview.phaseB;
     session.actions = preview.actions;
     session.actionsForPair = (from, to) => preview.actionsForPair(from, to);
     session.correction = preview.correction;
@@ -806,10 +823,12 @@
       if (shadow) shadow.mesh.visible = false;
       const { session, preview } = paired;
       session.advance(stepDt);
-      const { center, braced, reading, seconds, frame, extraMm, unresolved, swept, reachMm, status, support, reachGapMm } = preview.step(
+      const previousRoster = preview.rosterVersion();
+      const { center, braced, reading, incomplete, seconds, frame, extraMm, unresolved, swept, reachMm, gestureIssue, status, support, reachGapMm } = preview.step(
         session,
         stepDt,
       );
+      if (previousRoster !== preview.rosterVersion()) session.rosterVersion++;
       if (floorGroup) floorGroup.visible = !braced && !isFlat2D;
       if (!session.showPerformance || session.paused || !frameMs || frameMs >= 1000) {
         paired.intervals.length = 0;
@@ -827,9 +846,11 @@
         }
       }
       if (swept) session.swept = true;
+      if (session.gestureIssue !== gestureIssue) session.gestureIssue = gestureIssue;
       if (session.status !== status) session.status = status;
       if (session.paused || nowMs - paired.last >= 150 || session.unresolved !== unresolved) {
         paired.last = nowMs;
+        session.incomplete = incomplete;
         session.reading = reading;
         session.seconds = seconds;
         session.extraMm = extraMm;
@@ -894,7 +915,9 @@
       let maxX = Math.max(-pairX / 2 + 0.25 * scaleA, pairX / 2 + 0.25 * scaleB);
       let minZ = Math.min(-pairZ / 2 - 0.25 * scaleA, pairZ / 2 - 0.25 * scaleB);
       let maxZ = Math.max(-pairZ / 2 + 0.25 * scaleA, pairZ / 2 + 0.25 * scaleB);
-      let maxY = Math.max(1.75 * scaleA, lift + 1.75 * scaleB);
+      const [heightA = 1.75, heightB = 1.75] = preview.standingHeights;
+      const tall = Math.max(heightA * scaleA, heightB * scaleB);
+      let maxY = Math.max(1.75 * scaleA, lift + 1.75 * scaleB, heightA * scaleA, lift + heightB * scaleB);
       if (activeCount > 2 && session.extraActors?.length) {
         for (const ext of session.extraActors.slice(0, activeCount - 2)) {
           const ex = (ext.x ?? 0) / 1000;
@@ -908,10 +931,22 @@
           maxY = Math.max(maxY, ey + 1.75 * es);
         }
       }
+      // The six radial arms extend beyond the standard shoulder box.
+      for (const [i, radius] of preview.tentacleRadii.entries()) {
+        if (!radius) continue;
+        const sign = i === 0 ? -1 : 1;
+        const r = radius * (i === 0 ? scaleA : scaleB);
+        minX = Math.min(minX, (sign * pairX) / 2 - r);
+        maxX = Math.max(maxX, (sign * pairX) / 2 + r);
+        minZ = Math.min(minZ, (sign * pairZ) / 2 - r);
+        maxZ = Math.max(maxZ, (sign * pairZ) / 2 + r);
+      }
       const midX = (minX + maxX) * 0.5;
       const midZ = (minZ + maxZ) * 0.5;
       const midY = Math.max(0.45, maxY * 0.5);
-      const target = focusPoint?.clone() ?? new THREE.Vector3(midX, activeCount > 2 ? midY : 0.9 + (braced ? Math.min(0, lift) : lift / 2), midZ);
+      const target =
+        focusPoint?.clone() ??
+        new THREE.Vector3(midX, activeCount > 2 ? midY : Math.max(0.9, tall * 0.5) + (braced ? Math.min(0, lift) : lift / 2), midZ);
       if (!focusPoint) target.add(center);
       const effPairPitch = isFlat2D && !flat2DTiltUnlocked ? 0 : pitchDeg;
       const yaw = THREE.MathUtils.degToRad(yawDeg),
@@ -988,7 +1023,8 @@
             { renderStyle: flat2DStyle, hideStageHelpers: false },
           );
           try {
-            renderer.render(scene, camera);
+            if (passMode === 'color') ghosts.draw(renderer, scene, camera, preview.group.children);
+            else renderer.render(scene, camera);
           } finally {
             restoreFlat();
           }
@@ -1010,7 +1046,8 @@
             clearOverlay2D();
           }
         } else {
-          renderer.render(scene, camera);
+          if (passMode === 'color') ghosts.draw(renderer, scene, camera, preview.group.children);
+          else renderer.render(scene, camera);
           clearOverlay2D();
         }
       }
@@ -1076,13 +1113,16 @@
       if (floorGroup) floorGroup.visible = false;
       if (showShadow) {
         const pose = animationState?.bodyLoop === 'pose-static';
-        shadow.update(sockets, pose, pose ? rig.getPosedSoleY?.() : undefined);
+        const supports = rig.getStageContacts?.();
+        shadow.update(sockets, pose, pose && !supports ? rig.getPosedSoleY?.() : undefined, supports);
       } else shadow.mesh.visible = false;
     }
-    const desiredNear = interiorActive ? camera.near : portMacro ? 0.001 : nearPlaneFor(lastCamDist);
+    const desiredNear = interiorActive ? camera.near : flight ? 0.0005 : portMacro ? 0.001 : nearPlaneFor(lastCamDist);
     const { cw, ch } = sizeViewport(renderer, camera, desiredNear);
     let camTarget = new THREE.Vector3();
-    if (!interiorActive) {
+    if (flight && !interiorActive) {
+      flight.apply(camera, dt, flightSpeed);
+    } else if (!interiorActive) {
       camTarget = positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId, {
         panX,
         focus: focusPoint,
@@ -1222,7 +1262,8 @@
         { renderStyle: flat2DStyle, hideStageHelpers: false },
       );
       try {
-        renderer.render(scene, activeCam);
+        if (passMode === 'color' && !interiorActive) ghosts.draw(renderer, scene, activeCam, [rig.root]);
+        else renderer.render(scene, activeCam);
       } finally {
         restoreFlat();
       }
@@ -1245,7 +1286,8 @@
       }
     } else {
       clearOverlay2D();
-      renderer.render(scene, activeCam);
+      if (passMode === 'color' && !interiorActive) ghosts.draw(renderer, scene, activeCam, [rig.root]);
+      else renderer.render(scene, activeCam);
     }
     endRender();
     if (sculpting && marker) {
@@ -1408,9 +1450,11 @@
     }
     envRT?.dispose();
     envRT = null;
+    ghosts.dispose();
     renderer?.dispose();
     renderer = null;
     scene = null;
+    leaveFlight();
     camera = null;
     orthoCamera = null;
   });
@@ -1444,6 +1488,12 @@
     }
   });
   $effect(() => {
+    const f = furnitureId;
+    if (rig && f && !is2DFallback) {
+      alignRigToFurniture(rig, f);
+    }
+  });
+  $effect(() => {
     const a = animationState;
     if (rig && a && !is2DFallback) {
       rig.setAnimationState?.(a);
@@ -1469,12 +1519,6 @@
     const dbg = debugOverlay;
     if (rig && dbg && !is2DFallback) {
       rig.setDebugOverlay?.(dbg);
-    }
-  });
-  $effect(() => {
-    const f = furnitureId;
-    if (rig && f && !is2DFallback) {
-      alignRigToFurniture(rig, f);
     }
   });
   $effect(() => {
@@ -1595,6 +1639,7 @@
   let beforeTrackingZoom: number | undefined;
   // Re-centre orbit and vertical pan whenever the framing preset or initial orbit changes.
   $effect(() => {
+    untrack(leaveFlight);
     if (!cameraMode.startsWith('port-') && beforeTrackingZoom !== undefined) {
       zoom = beforeTrackingZoom;
       beforeTrackingZoom = undefined;
@@ -1696,7 +1741,35 @@
     return true;
   }
 
+  let flight = $state.raw<ReturnType<typeof createFreeCamera>>();
+  let flightSpeed = $state(0.45);
+  const canFly = $derived(
+    !paired && !isFlat2D && !importedBuffer && !reference && !sculpting && !clothing && !touchToolMode && cameraMode !== 'interior',
+  );
+  const flightSteps = [
+    ['Forward', 0, 0, 1],
+    ['Back', 0, 0, -1],
+    ['Left', -1, 0, 0],
+    ['Right', 1, 0, 0],
+    ['Up', 0, 1, 0],
+    ['Down', 0, -1, 0],
+  ] as const;
+  function fly() {
+    if (!camera || !canFly) return;
+    autoSpin = false;
+    touchVelYaw = touchVelPitch = 0;
+    flight = createFreeCamera(camera);
+    viewportEl?.focus({ preventScroll: true });
+  }
+  function leaveFlight() {
+    flight?.clear();
+    flight = undefined;
+  }
+  $effect(() => {
+    if (!canFly) leaveFlight();
+  });
   function onDoubleClick(e: MouseEvent) {
+    if (flight) return;
     if (sculpting || clothing) return;
     if ((e.target as HTMLElement).closest('button')) return;
     if (!focusAt(e.clientX, e.clientY)) resetOrbit();
@@ -1704,6 +1777,15 @@
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.target !== e.currentTarget) return;
+    if (flight) {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key === 'Escape') leaveFlight();
+      else if (e.key === '0' || e.key === 'Home') flight.reset();
+      else if (!flight.key(e.code, true)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     let handled = true;
     const pan = panMetresPerPixel() * 30;
     const h = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
@@ -1818,6 +1900,7 @@
 
   function onPointerDown(e: PointerEvent) {
     if ((e.target as HTMLElement).closest('button')) return;
+    if (flight) viewportEl?.focus({ preventScroll: true });
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     autoSpin = false;
@@ -1826,6 +1909,17 @@
     lastPointerType = e.pointerType;
     // Mouse: right/middle button or Shift+drag pans instead of spinning
     mousePanning = e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || e.shiftKey);
+    if(onSkinPoint && e.isPrimary && e.button===0 && !e.shiftKey && activePointers.size===1){
+      dragging=false;
+      if (!rig || !camera || !canvasEl || paired || isFlat2D || importedBuffer || reference || sculpting || clothing) {
+        onSkinPoint();return;
+      }
+      const rect=canvasEl.getBoundingClientRect();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((2*(e.clientX-rect.left))/rect.width-1,1-(2*(e.clientY-rect.top))/rect.height),camera);
+      onSkinPoint(skinPoint(pickSurface(ray,rig.root)));
+      return;
+    }
     if (touchToolMode && !sculpting && !clothing && activePointers.size === 1 && e.isPrimary && e.button === 0 && !e.shiftKey) {
       if (applyFluidBrushAt(e, true)) {
         touchBrushPainting = true;
@@ -1869,6 +1963,14 @@
       const dist = pointerDistance();
       const midX = pointerMidX();
       const midY = pointerMidY();
+      if (flight) {
+        const unit = flightSpeed / 300;
+        flight.move((lastMidX - midX) * unit, (midY - lastMidY) * unit, (dist - lastPinchDist) * unit);
+        lastMidX = midX;
+        lastMidY = midY;
+        lastPinchDist = dist;
+        return;
+      }
       const mpp = panMetresPerPixel();
       panX = clampPanX(panX - (midX - lastMidX) * mpp);
       panY = clampPan(panY + (midY - lastMidY) * mpp);
@@ -1899,6 +2001,11 @@
     lastX = e.clientX;
     lastY = e.clientY;
     lastTouchMoveMs = now;
+    if (flight) {
+      if (mousePanning || touchNavMode === 'pan') flight.move((-dx * flightSpeed) / 300, (dy * flightSpeed) / 300, 0);
+      else flight.look(dx * 0.004, dy * 0.004);
+      return;
+    }
     if (mousePanning || touchNavMode === 'pan') {
       const mpp = panMetresPerPixel();
       panY = clampPan(panY + dy * mpp);
@@ -1970,7 +2077,7 @@
         touchVelPitch = 0;
       }
     }
-    if (wasTap) {
+    if (wasTap && !flight) {
       const now = performance.now();
       if (now - lastTapMs < 300) {
         // Mouse double-clicks are handled by ondblclick; a touch double-tap focuses (or resets on empty space).
@@ -1985,6 +2092,10 @@
   function onWheel(e: WheelEvent) {
     e.preventDefault();
     autoSpin = false;
+    if (flight) {
+      flight.move(0, 0, flightSpeed * Math.log(wheelZoomFactor(e.deltaY, e.deltaMode)));
+      return;
+    }
     applyZoomAtClientPoint(wheelZoomFactor(e.deltaY, e.deltaMode), e.clientX, e.clientY);
   }
 
@@ -2108,7 +2219,8 @@
       {yawDeg}
       actorAge={(paired ? paired.palettes[0] : palette).age}
       companionAge={paired ? paired.palettes[1].age : undefined}
-      pairActionId={paired?.session.action ?? null}
+      pairActionId={paired?.session.permittedAction ?? null}
+      pairPermitted={!!paired?.session.permittedAction}
       accent="var(--warn)"
       theater={true}
       {playerLabel}
@@ -2248,13 +2360,17 @@
       class="rig3d-viewport"
       class:sculpting={sculpting || clothing || touchToolMode}
       role="application"
-      aria-label={clothing
-        ? 'Interactive 360 degree 3D character viewer — drag a garment to pull, drop it on Take off, or use the clothing controls'
-        : sculpting
-          ? 'Interactive 360 degree 3D character viewer — drag on model to sculpt, bracket keys adjust the selected property, drag background or use arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset'
-          : 'Interactive 360 degree 3D character viewer — drag to rotate, arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset'}
+      aria-label={flight
+        ? 'Free camera. WASD moves, Q and E descend and ascend, arrows or drag turn, Escape returns.'
+        : clothing
+          ? 'Interactive 360 degree 3D character viewer — drag a garment to pull, drop it on Take off, or use the clothing controls'
+          : sculpting
+            ? 'Interactive 360 degree 3D character viewer — drag on model to sculpt, bracket keys adjust the selected property, drag background or use arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset'
+            : 'Interactive 360 degree 3D character viewer — drag to rotate, arrow keys to orbit, Shift+arrows to pan, plus and minus to zoom, 0 to reset'}
       tabindex="0"
       onkeydown={onKeyDown}
+      onkeyup={(e) => flight?.key(e.code, false)}
+      onblur={() => flight?.clear()}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
@@ -2349,11 +2465,13 @@
           </button>
         {/if}
         <div class="rig3d-hud-hint">
-          {sculpting
-            ? 'Drag background to orbit · [ ] adjust · Shift-drag pans'
-            : coarsePointer || lastPointerType === 'touch'
-              ? 'Swipe to spin · 2 fingers: pinch zoom, drag to pan · Double-tap to focus'
-              : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom at cursor · Double-click to focus'}
+          {flight
+            ? 'Drag to look · WASD to fly · Q/E down/up · Pinch or scroll to move · Esc to return'
+            : sculpting
+              ? 'Drag background to orbit · [ ] adjust · Shift-drag pans'
+              : coarsePointer || lastPointerType === 'touch'
+                ? 'Swipe to spin · 2 fingers: pinch zoom, drag to pan · Double-tap to focus'
+                : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom at cursor · Double-click to focus'}
         </div>
       {/if}
     </div>
@@ -2361,113 +2479,135 @@
     {#if !compact}
       <div class="rig3d-controls" class:tools-open={mobileToolsOpen}>
         <div class="rig3d-bar orbit-bar" role="group" aria-label="3D orbit angle">
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={Math.abs(((yawDeg + 540) % 360) - 180) < 12 && !autoSpin}
-            onclick={() => {
-              autoSpin = false;
-              yawDeg = 0;
-              pitchDeg = 4;
-            }}
-          >
-            Front
-          </button>
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={Math.abs(((yawDeg + 568) % 360) - 180) < 15 && !autoSpin}
-            onclick={() => {
-              autoSpin = false;
-              yawDeg = -28;
-              pitchDeg = 4;
-            }}
-          >
-            3/4
-          </button>
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={Math.abs(yawDeg - 90) < 12 && !autoSpin}
-            onclick={() => {
-              autoSpin = false;
-              yawDeg = 90;
-              if (!isFlat2D || flat2DTiltUnlocked) pitchDeg = 4;
-            }}
-          >
-            Side
-          </button>
-          {#if isFlat2D}
+          {#if flight}
+            <button type="button" class="mini-pill on" onclick={leaveFlight}>Exit free cam</button>
+            <button type="button" class="mini-pill" onclick={() => flight?.reset()}>Reset view</button>
+            <select class="mini-pill" aria-label="Flight speed" bind:value={flightSpeed}>
+              <option value={0.04}>Fine</option><option value={0.45}>Normal</option><option value={1.8}>Fast</option>
+            </select>
+            {#each flightSteps as step}
+              <button
+                type="button"
+                class="mini-pill"
+                onclick={() => {
+                  const d = flightSpeed * 0.18;
+                  flight?.move(step[1] * d, step[2] * d, step[3] * d);
+                  viewportEl?.focus({ preventScroll: true });
+                }}
+              >
+                {step[0]}
+              </button>
+            {/each}
+          {:else}
+            {#if canFly}<button type="button" class="mini-pill" onclick={fly}>Free cam</button>{/if}
             <button
               type="button"
               class="mini-pill"
-              class:on={Math.abs(yawDeg - 145) < 12 && !autoSpin}
+              class:on={Math.abs(((yawDeg + 540) % 360) - 180) < 12 && !autoSpin}
               onclick={() => {
                 autoSpin = false;
-                yawDeg = 145;
+                yawDeg = 0;
+                pitchDeg = 4;
               }}
             >
-              3/4 Back
+              Front
             </button>
-          {/if}
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={Math.abs(yawDeg - 180) < 12 && !autoSpin}
-            onclick={() => {
-              autoSpin = false;
-              yawDeg = 180;
-              if (!isFlat2D || flat2DTiltUnlocked) pitchDeg = 4;
-            }}
-          >
-            Back
-          </button>
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={pitchDeg < -55 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
-            title="Look up from below"
-            onclick={() => {
-              autoSpin = false;
-              flat2DTiltUnlocked = true;
-              pitchDeg = -70;
-            }}
-          >
-            Below
-          </button>
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={pitchDeg > 50 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
-            title="Look down from above"
-            onclick={() => {
-              autoSpin = false;
-              flat2DTiltUnlocked = true;
-              pitchDeg = 60;
-            }}
-          >
-            Above
-          </button>
-          <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
-          <button
-            type="button"
-            class="mini-pill"
-            class:on={viewExportOpen}
-            aria-expanded={viewExportOpen}
-            onclick={() => (viewExportOpen = !viewExportOpen)}
-          >
-            {viewExportOpen ? 'View & Export ▴' : 'View & Export ▾'}
-          </button>
-          {#if isFlat2D}
             <button
               type="button"
               class="mini-pill"
-              class:on={flat2DTiltUnlocked}
-              title="Lock level horizon turntable or unlock vertical tilt in 2D mode"
-              onclick={() => (flat2DTiltUnlocked = !flat2DTiltUnlocked)}
+              class:on={Math.abs(((yawDeg + 568) % 360) - 180) < 15 && !autoSpin}
+              onclick={() => {
+                autoSpin = false;
+                yawDeg = -28;
+                pitchDeg = 4;
+              }}
             >
-              {flat2DTiltUnlocked ? 'Tilt: Free' : 'Tilt: Level'}
+              3/4
             </button>
+            <button
+              type="button"
+              class="mini-pill"
+              class:on={Math.abs(yawDeg - 90) < 12 && !autoSpin}
+              onclick={() => {
+                autoSpin = false;
+                yawDeg = 90;
+                if (!isFlat2D || flat2DTiltUnlocked) pitchDeg = 4;
+              }}
+            >
+              Side
+            </button>
+            {#if isFlat2D}
+              <button
+                type="button"
+                class="mini-pill"
+                class:on={Math.abs(yawDeg - 145) < 12 && !autoSpin}
+                onclick={() => {
+                  autoSpin = false;
+                  yawDeg = 145;
+                }}
+              >
+                3/4 Back
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="mini-pill"
+              class:on={Math.abs(yawDeg - 180) < 12 && !autoSpin}
+              onclick={() => {
+                autoSpin = false;
+                yawDeg = 180;
+                if (!isFlat2D || flat2DTiltUnlocked) pitchDeg = 4;
+              }}
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              class="mini-pill"
+              class:on={pitchDeg < -55 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
+              title="Look up from below"
+              onclick={() => {
+                autoSpin = false;
+                flat2DTiltUnlocked = true;
+                pitchDeg = -70;
+              }}
+            >
+              Below
+            </button>
+            <button
+              type="button"
+              class="mini-pill"
+              class:on={pitchDeg > 50 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
+              title="Look down from above"
+              onclick={() => {
+                autoSpin = false;
+                flat2DTiltUnlocked = true;
+                pitchDeg = 60;
+              }}
+            >
+              Above
+            </button>
+            <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
+            <button
+              type="button"
+              class="mini-pill"
+              class:on={viewExportOpen}
+              aria-expanded={viewExportOpen}
+              onclick={() => (viewExportOpen = !viewExportOpen)}
+            >
+              {viewExportOpen ? 'View & Export ▴' : 'View & Export ▾'}
+            </button>
+            {#if isFlat2D}
+              <button
+                type="button"
+                class="mini-pill"
+                class:on={flat2DTiltUnlocked}
+                title="Lock level horizon turntable or unlock vertical tilt in 2D mode"
+                onclick={() => (flat2DTiltUnlocked = !flat2DTiltUnlocked)}
+              >
+                {flat2DTiltUnlocked ? 'Tilt: Free' : 'Tilt: Level'}
+              </button>
+            {/if}
           {/if}
         </div>
 

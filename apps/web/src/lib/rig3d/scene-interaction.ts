@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bodyCapsules, type BodyCapsule } from './body-clearance';
+import { actorCapsules, type BodyCapsule } from './body-clearance';
 import type { MakeupConfig, PoseId } from '@lifesim/bundled';
 import { BUILTIN_POSES } from '@lifesim/bundled';
 import type { Rig3DAnatomicalAnchors } from './mod-hooks';
@@ -25,6 +25,7 @@ export function computeInteractionSockets(
   bonesByName: Record<string, THREE.Bone>,
   anchors: Rig3DAnatomicalAnchors,
   root: THREE.Group,
+  headRest?: THREE.Vector3,
 ): Record<InteractionSocketId, SocketTransform> {
   root.updateMatrixWorld(true);
   const wPos = (name: string, fb = new THREE.Vector3()): THREE.Vector3 =>
@@ -54,10 +55,10 @@ export function computeInteractionSockets(
   const lFootW = wPos('lFoot');
   const rFootW = wPos('rFoot');
 
-  const headRest = bonesByName.head ? anchors.hipsCenter : new THREE.Vector3();
-  void headRest;
   const eyesPos = headW.clone().add(new THREE.Vector3(0, 0.068, 0.088).applyQuaternion(headQ));
-  const mouthPos = headW.clone().add(new THREE.Vector3(0, 0.014, 0.095).applyQuaternion(headQ));
+  const mouthPos = headRest && bonesByName.head
+    ? localAnchorToWorld('head', anchors.mouthCenter, headRest)
+    : headW.clone().add(new THREE.Vector3(0, 0.014, 0.095).applyQuaternion(headQ));
   const foreheadPos = headW.clone().add(new THREE.Vector3(0, 0.115, 0.085).applyQuaternion(headQ));
   const cheekLPos = headW.clone().add(new THREE.Vector3(0.042, 0.032, 0.082).applyQuaternion(headQ));
   const cheekRPos = headW.clone().add(new THREE.Vector3(-0.042, 0.032, 0.082).applyQuaternion(headQ));
@@ -170,18 +171,43 @@ export const FURNITURE_PRESETS: Record<FurnitureId, FurnitureAnchor> = {
   },
 };
 
+// Only carry a pose between stage presets. Pair placement and custom
+// anchors own their transforms and must remain immediate.
+const stageFrames = new WeakMap<Rig3DInstance, THREE.Matrix4>();
+
 export function alignRigToFurniture(rig: Rig3DInstance, furnitureOrId: FurnitureId | FurnitureAnchor): FurnitureAnchor {
   const f = typeof furnitureOrId === 'string' ? (FURNITURE_PRESETS[furnitureOrId] ?? FURNITURE_PRESETS.floor) : furnitureOrId;
-  rig.root.position.set(f.positionOffset[0], f.positionOffset[1], f.positionOffset[2]);
-  rig.root.rotation.y = f.facingYawRad;
+  const preset = f === FURNITURE_PRESETS[f.id];
+  const stage = preset && rig.setFurnitureSupport;
+  const fit = stage && f.id !== 'floor';
+  const root = rig.root;
+  const previous = stageFrames.get(rig);
+  if (stage) root.updateMatrix();
+  // A first selection can also follow a period of standing at the origin.
+  const continuing = stage && (previous ? previous.equals(root.matrix) : root.position.lengthSq() === 0 && root.quaternion.w === 1);
+  const old = continuing ? root.matrix.clone() : undefined;
+  root.position.set(f.positionOffset[0], fit ? 0 : f.positionOffset[1], f.positionOffset[2]);
+  root.rotation.y = f.facingYawRad;
+  let changeOfFrame: THREE.Matrix4 | undefined;
+  if (stage) {
+    root.updateMatrix();
+    if (old && !old.equals(root.matrix)) changeOfFrame = root.matrix.clone().invert().multiply(old);
+    stageFrames.set(rig, root.matrix.clone());
+  } else stageFrames.delete(rig);
   rig.setAnimationState?.({ bodyLoop: f.bodyLoop });
+  let tgt: THREE.Vector3 | undefined;
   if (f.handRestTargetOffset) {
-    const tgt = new THREE.Vector3(...f.handRestTargetOffset).applyEuler(rig.root.rotation).add(rig.root.position);
+    tgt = new THREE.Vector3(...f.handRestTargetOffset).applyEuler(rig.root.rotation).add(rig.root.position);
     rig.setHandIkTarget?.('right', tgt, 'relaxed');
   } else {
     rig.setHandIkTarget?.('right', null);
     rig.setHandIkTarget?.('left', null);
   }
+  rig.setFurnitureSupport?.(
+    fit ? { bodyLoop: f.bodyLoop, seatHeightM: f.seatHeightM, surfaceHeightM: f.surfaceHeightM, handTarget: tgt } : undefined,
+    !preset,
+    changeOfFrame,
+  );
   return f;
 }
 
@@ -246,8 +272,12 @@ export function solveCharacterPairInteraction(actorA: Rig3DInstance, actorB: Rig
   actorB.setLookAtTarget?.(eyesA);
 
   let handContact: THREE.Vector3 | null = null;
-  if (kind === 'handshake' || kind === 'high-five' || kind === 'pass-item') {
-    const midY = kind === 'high-five' ? Math.max(eyesA.y - 0.12, 1.38) : 1.04;
+  if ((kind === 'handshake' || kind === 'high-five' || kind === 'pass-item') &&
+      sA?.rHandGrip?.available!==false && sB?.rHandGrip?.available!==false) {
+    // A previous two-hand pose must not hold the other wrist in space.
+    actorA.setHandIkTarget?.('left', null);
+    actorB.setHandIkTarget?.('left', null);
+    const midY = kind === 'high-five' ? Math.max(eyesA.y - cy - 0.12, 1.38) : 1.04;
     handContact = new THREE.Vector3(cx, cy + midY, cz);
     const handPose: HandPoseId = kind === 'high-five' ? 'open' : kind === 'pass-item' ? 'pinch' : 'cylinder-grip';
     const inset = THREE.MathUtils.clamp(spec.wristInsetM ?? 0, 0, dist / 2);
@@ -257,11 +287,15 @@ export function solveCharacterPairInteraction(actorA: Rig3DInstance, actorB: Rig
   } else if (kind === 'hug') {
     const torsoB = sB?.backCenter.position ?? new THREE.Vector3(cx + dx * 0.4, cy + 1.24, cz + dz * 0.4);
     const torsoA = sA?.backCenter.position ?? new THREE.Vector3(cx - dx * 0.4, cy + 1.24, cz - dz * 0.4);
-    actorA.setHandIkTarget?.('right', torsoB, 'open');
-    actorA.setHandIkTarget?.('left', torsoB, 'open');
-    actorB.setHandIkTarget?.('right', torsoA, 'open');
-    actorB.setHandIkTarget?.('left', torsoA, 'open');
-    handContact = torsoA.clone().lerp(torsoB, 0.5);
+    for (const [actor, sockets, target] of [[actorA, sA, torsoB], [actorB, sB, torsoA]] as const) {
+      for (const [side, key] of [['left', 'lHandGrip'], ['right', 'rHandGrip']] as const) {
+        if (sockets?.[key].available === false) actor.setHandIkTarget?.(side, null);
+        else {
+          actor.setHandIkTarget?.(side, target, 'open');
+          handContact ??= torsoA.clone().lerp(torsoB, 0.5);
+        }
+      }
+    }
   } else {
     actorA.setHandIkTarget?.('right', null);
     actorA.setHandIkTarget?.('left', null);
@@ -414,11 +448,16 @@ export function createBodyCollisionGroup(source = 'actors') {
       previous.add(actor);
       const snapshot = snapshots?.get(actor);
       const joints = snapshot?.joints ?? actor.getJointWorldPositions();
+      const probes = Object.values(joints);
       const shapes: import('./soft-tissue').Rig3DSceneCollider[] = [];
-      for (const { start, end, radiusMm, id } of snapshot?.capsules ?? bodyCapsules(joints)) {
+      for (const { start, end, radiusMm, id } of snapshot?.capsules ?? actorCapsules(actor, joints)) {
         const v = end.clone().sub(start);
         const center = start.clone().lerp(end, 0.5);
         const halfLengthMm = v.length() * 500;
+        if (!Number.isFinite(halfLengthMm + radiusMm) || halfLengthMm <= 0 || radiusMm <= 0) continue;
+        // A distal coil or fan can be much farther from the torso than
+        // the broad-phase radius. Include the loaded chain itself.
+        if (actor.contactLayout) probes.push(start, center, end);
         const rotation = new THREE.Quaternion().setFromUnitVectors(axis, v.normalize());
         shapes.push({
           id: i + '-' + id,
@@ -431,7 +470,7 @@ export function createBodyCollisionGroup(source = 'actors') {
         ['lHand', joints.lWrist],
         ['rHand', joints.rWrist],
       ] as const) {
-        if (!handPos) continue;
+        if (!handPos || !Number.isFinite(handPos.lengthSq())) continue;
         shapes.push({
           id: `${i}-${handKey}`,
           shape: { kind: 'sphere', radiusMm: 36 },
@@ -442,10 +481,9 @@ export function createBodyCollisionGroup(source = 'actors') {
       for (const c of exported) {
         shapes.push({ ...c, id: `${i}-exp:${c.id}` });
       }
-      return { actor, joints, shapes };
+      return { actor, probes, shapes };
     });
-    for (const { actor, joints } of data) {
-      const probes = Object.values(joints);
+    for (const { actor, probes } of data) {
       const contacts = data.flatMap((other) =>
         other.actor === actor
           ? []
@@ -470,14 +508,20 @@ export function alignMicroToMacroSite(
 ): THREE.Vector3 | null {
   macroRig.root.updateMatrixWorld(true);
   const sockets = macroRig.getInteractionSockets?.();
-  const sock = sockets && siteName in sockets ? sockets[siteName as InteractionSocketId] : undefined;
+  if (sockets && siteName in sockets && !Object.prototype.hasOwnProperty.call(sockets, siteName)) return null;
+  const sock = sockets?.[siteName as InteractionSocketId];
+  if (sock?.available === false) return null;
   let anchorPos: THREE.Vector3 | null = sock ? sock.position.clone() : null;
   if (!anchorPos) {
     const resolved = macroRig.resolveSkinSite?.(siteName);
     if (resolved) anchorPos = resolved.worldPoint.clone();
   }
   if (!anchorPos) return null;
-  microRig.root.position.set(anchorPos.x + (offset.x ?? 0), anchorPos.y + (offset.y ?? 0), anchorPos.z + (offset.z ?? 0));
+  anchorPos.x += offset.x ?? 0;
+  anchorPos.y += offset.y ?? 0;
+  anchorPos.z += offset.z ?? 0;
+  if (!Number.isFinite(anchorPos.lengthSq()) || !Number.isFinite(offset.yawRad ?? 0)) return null;
+  microRig.root.position.copy(anchorPos);
   if (offset.yawRad !== undefined) microRig.root.rotation.y = offset.yawRad;
   microRig.root.updateMatrixWorld(true);
   return microRig.root.position.clone();

@@ -19,6 +19,7 @@ import {
   type Rig3DInstance,
   type Rig3DSkinContact,
 } from '../src/lib/rig3d';
+import { createSkinContactSystem } from '../src/lib/rig3d/skin-contacts';
 import { adultPalette, examplePortSpec, render, useAdultEdition, withPortRig } from './port-test-utils';
 
 useAdultEdition('test.skin-contacts.adult');
@@ -516,4 +517,51 @@ describe("skin contact mode 'shape' (T-2548)", () => {
       'capsule',
     );
   });
+});
+
+it('uses corner angles on the first skin strip beyond a balanced opening, including its UV twins', () => {
+  const geometry = new THREE.BufferGeometry();
+  // Two 90-degree corners at the same point. One face is ten times
+  // larger. The two texture vertices must share a 45-degree normal.
+  const rest = new Float32Array([
+    0, 0, 0, 0, 0, 0, 0.001, 0, 0, 0, 0.001, 0, 0, 0, 0.01, 0.002, 0, 0, 0.002, 0.001, 0, 0.003, 0, 0, 0.001, 0.001, 0, 0.002, 0.002, 0, 0.003, 0.001,
+    0,
+  ]);
+  geometry.setAttribute('position', new THREE.BufferAttribute(rest.slice(), 3));
+  geometry.setIndex([0, 2, 3, 1, 3, 4, 2, 8, 3]);
+  geometry.computeVertexNormals();
+  const normals = Float32Array.from(geometry.getAttribute('normal').array);
+  const system = createSkinContactSystem({
+    geometry,
+    staticPositions: () => rest,
+    staticNormals: () => normals,
+    weldIds: () => Uint32Array.from({ length: rest.length / 3 }, (_, i) => (i === 1 ? 0 : i)),
+    ports: () => [
+      {
+        balanceBoundaryNormals: true,
+        id: 'test.edge',
+        origin: new THREE.Vector3(),
+        U: new THREE.Vector3(1, 0, 0),
+        V: new THREE.Vector3(0, 1, 0),
+        N: new THREE.Vector3(0, 0, 1),
+        range: { start: 5, count: 6, rings: 1, radial: 3, skirt: 1 },
+        rim: { radius: [1, 1, 1], rest: [1, 1, 1], base: [1, 1, 1], stretch: [0, 0, 0] },
+        regionVerts: new Uint32Array(),
+        atRest: true,
+        recoverySec: 0.2,
+      },
+    ],
+  });
+  try {
+    system.update(1 / 60);
+    const n = geometry.getAttribute('normal');
+    for (const i of [0, 1]) {
+      expect(n.getX(i)).toBeCloseTo(Math.SQRT1_2, 5);
+      expect(n.getZ(i)).toBeCloseTo(Math.SQRT1_2, 5);
+    }
+    expect(geometry.getAttribute('position').array).toEqual(rest);
+  } finally {
+    system.dispose();
+    geometry.dispose();
+  }
 });

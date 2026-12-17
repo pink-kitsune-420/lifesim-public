@@ -34,6 +34,7 @@ interface ActiveStrand {
 }
 
 export interface FluidDropletSpec {
+  firstStepSeconds?: number;
   position: THREE.Vector3;
   velocity: THREE.Vector3;
   radiusMm?: number;
@@ -47,6 +48,7 @@ export interface FluidDropletSpec {
 }
 
 interface ActiveDroplet {
+  firstStepSeconds?: number;
   active: boolean;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -123,6 +125,7 @@ export function createFluidMeshPool(profile?: RigStyleProfile): FluidMeshPool {
   dropletMesh.frustumCulled = false;
   dropletMesh.count = 0;
   dropletMesh.userData.isNonStructural = true;
+  const inverseDrops = new THREE.Matrix4();
   const tmpDropColor = new THREE.Color('#f4f7fc');
   for (let i = 0; i < MAX_DROPLETS; i++) dropletMesh.setColorAt(i, tmpDropColor);
   if (dropletMesh.instanceColor) dropletMesh.instanceColor.needsUpdate = true;
@@ -289,6 +292,7 @@ export function createFluidMeshPool(profile?: RigStyleProfile): FluidMeshPool {
       slot.viscosity = spec.viscosity ?? 0.4;
       slot.emissiveHex = spec.emissiveHex ?? '#38e8ff';
       slot.emissiveStrength = spec.emissiveStrength ?? 0;
+      slot.firstStepSeconds = spec.firstStepSeconds;
       slot.age = 0;
       slot.maxLifeSec = spec.maxLifeSec ?? 2.2;
       slot.onLand = spec.onLand;
@@ -331,14 +335,24 @@ export function createFluidMeshPool(profile?: RigStyleProfile): FluidMeshPool {
       let visibleCount = 0;
       for (const d of droplets) {
         if (!d.active) continue;
-        d.age += dt;
+        // Droplets are simulated in world space and rendered under the
+        // actor. Undo the live parent transform once per active batch.
+        if (!visibleCount) {
+          dropletMesh.updateWorldMatrix(true, false);
+          inverseDrops.copy(dropletMesh.matrixWorld).invert();
+        }
+        const flight = d.firstStepSeconds === undefined || !Number.isFinite(d.firstStepSeconds)
+          ? dt : Math.max(0, Math.min(dt, d.firstStepSeconds));
+        d.firstStepSeconds = undefined;
+        d.age += flight;
         if (d.age >= d.maxLifeSec || d.pos.y < -0.25) {
           d.active = false;
           continue;
         }
-        if (dt > 0) {
-          d.vel.y -= 9.81 * dt;
-          d.pos.addScaledVector(d.vel, dt);
+        if (flight > 0) {
+          d.pos.addScaledVector(d.vel, flight);
+          d.pos.y -= 0.5 * 9.81 * flight * flight;
+          d.vel.y -= 9.81 * flight;
           if (d.age > 0.04 && hitTest?.(d.pos)) {
             d.onLand?.(d.pos.clone(), d.radiusMm, d.colorHex, d.opacity, d.viscosity);
             d.active = false;
@@ -352,7 +366,7 @@ export function createFluidMeshPool(profile?: RigStyleProfile): FluidMeshPool {
         tmpQuat.setFromUnitVectors(upVec, dirVec);
         const sBase = (d.radiusMm / 2.2) * (1 - 0.35 * (d.age / d.maxLifeSec));
         tmpScale.set(sBase, sBase * stretch, sBase);
-        tmpMat.compose(d.pos, tmpQuat, tmpScale);
+        tmpMat.compose(d.pos, tmpQuat, tmpScale).premultiply(inverseDrops);
         tmpDropColor.set(d.colorHex);
         dropletMesh.setColorAt(visibleCount, tmpDropColor);
         dropletMesh.setMatrixAt(visibleCount++, tmpMat);

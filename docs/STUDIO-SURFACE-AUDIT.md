@@ -1,5 +1,19 @@
 # Studio 6X · Surface and motion audit
 
+## Hands and knees
+
+Choose Balanced Default and Soft Anime Cel. In Pair, start the preview and choose Side by side. Leave both permissions off. Turn A by 90 degrees, move the actors apart and change A from Idle to All fours. Watch the knees, fingers and toes from the side. The trunk should turn over the hips and both hands should stay put as the chest expands. Return to Idle and check the fingers clear the stage before the arms swing back.
+
+Repeat with boots, short arms, canine paws and an angel. Also check the raised support separately. Its wrists should still follow the prop. An explicit hand target should keep control of that hand.
+
+## Foot contact and recovery
+
+In Studio, choose Balanced Default and Soft Anime Cel. Compare Equine, Canine and Avian in profile, then watch Walk from three quarters. Check the planted foot through the change of support. During Run and Jog both feet can leave the ground. Check the front hem above the heel in Studio Stand and the base of the hoof as the knee bends.
+
+For Angel, compare Lying and Sleeping from the side and above. The back should settle near horizontal with the mantle on the stage. Check both wings from above. Change to Idle and Seated to inspect recovery. A deliberate switch to a directed inspection pose retains the faster inspection response.
+
+Run `node_modules/.bin/vitest run apps/web/test/foot-support.test.ts apps/web/test/anatomy-animation.test.ts --maxWorkers=1` from the repository root. The fixtures check transformed stages, flight, cuff boundary geometry, sleep and recovery, and the 120 Hz couch transition. The contact test covers vertical height. It does not measure horizontal slip.
+
 ## 7C.5 · Coats, cuffs and bag transfer
 
 Use the Base workspace with its dependencies installed. The scripts take named, synthetic adult profiles. They do not load a saved character. Run each command separately, capturing standard output and standard error. Standard output contains one JSON record per observation.
@@ -261,3 +275,31 @@ Preview updates share the full fit's displacement and normal calculation. The ri
 Use the same build and art style when comparing material roughness, tone, shadows and crease visibility. The audit does not score visual quality, pressure or physical accuracy. Review the shaded result from front, side, rear and three-quarter views and use wireframe and normal views to separate shading artifacts from folds. The expensive CPU probe runs outside playback. Measure rendering in the existing profiler with the probe disabled.
 
 Use the existing skeletal, region, attachment, contact and wardrobe interfaces for extensions. Keep fitted geometry derived from the current palette, including side balance. Pronouns and identity presets do not determine that fit. Preview a public appearance preset before applying it. A geometry change that adds no fields requires no save migration. Test regeneration after import, editing, undo, redo and a round trip through an installation without the extension. Keep diagnostics synthetic. See [the Studio guide](STUDIO.md), [the body API](MODDING-BODY-ANATOMY.md) and [interactive clothing](INTERACTIVE-CLOTHING.md).
+
+## Species lofts and hand framing
+
+Check the Studio Stand pose with the Hands camera in portrait and landscape, then switch between Front, 3/4 and Side. The automatic view uses evaluated wrist and finger sockets. Check both wrists before manually orbiting.
+
+For jointed tails, compare the skinned profile through a full swing from Back and Side. Rings share their seam, and the terminal pole uses one vertex. Open decorative frills need an open boundary. The species-model and studio-camera tests cover the geometry and framing baselines.
+
+## Species and profile checks
+
+Choose a model in Studio under Species / Model Type. Demon, Succubus, Incubus, Kobold, Bovine, Shark, Frog, Mouse, Rat, Raccoon, Bat, Vampire and Werewolf are appearance presets. Body frame stays independent. Explicit head, tail, leg and wing choices can override the defaults. Use the default or automatic feature settings when comparing silhouettes.
+
+Check two body frames, then inspect the portrait from the front, side and three-quarter view. Look for the horn tips, jaw line, pinnae and bridge of the muzzle. Verify caudal fins, ring markings, tail tufts and wing membranes from the rear. Head patterns are bind-space tints. These move with expressions. Solid muzzle and fang attachments track the head, so test lip movement separately.
+
+The effective stance drives both animation and footwear support. An explicit plantigrade stance on a normally digitigrade species returns to a flat foot. The digitigrade hock is part of the evaluated leg before clothing is fitted. Paws, talons and hooves follow toe pivots. Compare shoe support, ankle silhouette, contact with the floor and forefoot clearance during gait.
+
+### Ear, tail and tentacle variants
+
+Deer, Fox, Wolf, Cat and Dog preserve the standard face and jaw. Compare with the separate anthro profiles. Check the antler branches in profile, overlap with long hair, pinned ear lining and the shading across each tail. The head and tail selectors can override their species defaults.
+
+Kraken and Abyssal share the Cecaelia lower body. Test Tentacle Wave, Tentacle Fan and Tentacle Sway in the body loop menu. Compare all six tips from front and above. Check the mantle against the lower edge of the garment.
+
+For the paired greeting, use a clothed adult preview with a tentacle lower body on A. Contact starts off. Confirm that allowing A alone leaves the gesture disabled. With both permissions enabled, select Tentacle greeting. Check the tip gap during the hold and the retreat. Withdraw either permission during a hold, including while paused. Moving the second actor beyond reach should leave a measurable gap. The target is the hand grip socket.
+
+## Ghost, angel and body scale
+
+Choose Ghost in the 3D Character panel. Ghost touch in Pair defaults to Pass through. Check that Pair explains the disabled contact control. With Materialize selected, start with A alone, permit B, then withdraw A while paused. Check the ghost and the other actor separately. Stay solid keeps an opaque silhouette while requiring the same permissions. Check a human immediately afterward to confirm that shading and clothing return to normal. These options concern Pair preview. They have no effect on world navigation.
+
+For Angel, check the halo in front and profile portrait cameras. Run Avian Wing Flap and inspect shoulder attachment from behind. Compare Giant, Dwarf, Gnome and Goblin with the same clothed partner using Side by side. The camera should keep hair and shoes in frame. Handshake and High five use the inside hands for this layout. Reverse horizontal separation and check the opposite pair of hands.

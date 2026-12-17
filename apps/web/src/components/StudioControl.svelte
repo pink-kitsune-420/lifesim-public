@@ -51,6 +51,21 @@
     focus?.();
     studio.edit(id, n);
   }
+  function editText(input: HTMLInputElement) {
+    let next = input.value;
+    if (def?.control === 'color' && def.default === 'auto') {
+      next = next.trim().toLowerCase() || 'auto';
+      if (/^#[0-9a-f]{3}$/.test(next)) next = '#' + next.slice(1).split('').map(c => c + c).join('');
+      if (next !== 'auto' && !/^#[0-9a-f]{6}$/.test(next)) {
+        warning = 'Enter a color such as #4281a6 or choose automatic color.';
+        input.value = String(value);
+        return;
+      }
+      input.value = next;
+      warning = '';
+    }
+    studio.edit(id, next);
+  }
 </script>
 
 {#if def}
@@ -185,14 +200,26 @@
         onchange={(e) => studio.edit(id, e.currentTarget.checked)}
       />
     {:else}
+      {#if def.control === 'color'}
+        <input
+          type="color"
+          aria-label={title + ' picker'}
+          disabled={!!reason}
+          value={/^#[0-9a-f]{6}$/i.test(String(value)) ? String(value) : def.default === 'auto' ? '#808080' : String(def.default)}
+          onchange={(e) => { warning = ''; studio.edit(id, e.currentTarget.value); }}
+        />
+      {/if}
       <input
         type="text"
         disabled={!!reason}
         aria-label={title}
         value={String(value ?? '')}
         maxlength="180"
-        onchange={(e) => studio.edit(id, e.currentTarget.value)}
+        onchange={(e) => editText(e.currentTarget)}
       />
+    {/if}
+    {#if def.control === 'color' && def.default === 'auto'}
+      <button type="button" disabled={!!reason || value === 'auto'} onclick={() => { warning = ''; studio.edit(id, 'auto'); }}>Use automatic color</button>
     {/if}
     {#if measurement}<small>{measurement}</small>{/if}
     {#if changed}<small class="change">
@@ -278,6 +305,12 @@
     border: 1px solid #8693ab66;
     border-radius: 0.42rem;
     background: var(--sunken, #151b26);
+  }
+  input[type='color'] {
+    width: 100%;
+    height: 2.25rem;
+    padding: 0.15rem;
+    cursor: pointer;
   }
   select,
   input[type='text'] {

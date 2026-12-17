@@ -20,6 +20,8 @@ export interface Rig3DPortContact {
   angle?: number;
   pullMm?: number;
   hook?: boolean;
+  /** An inspection envelope holds the wall open without pushing the end or dragging the rim. */
+  radialOnly?: boolean;
   /** Finger capsule radius (mm); default 8. */
   radiusMm?: number;
   /** Objects: the cross-section along the object. */
@@ -180,8 +182,10 @@ export interface Rig3DPortContactMetric {
   kind: 'finger' | 'object';
   /** Depth actually reached (mm): less than requested when a stop (flange, oversize bulb) holds the object back. */
   depthMm: number;
-  /** True when an object can't go deeper because its section at the rim would exceed the port's max radius. */
+  /** Requested travel exceeded available space. A locked grip alone is not a capacity stop. */
   stopped?: boolean;
+  stopReason?: 'entrance' | 'narrowing' | 'length' | 'shared';
+  offsetYMm?: number;
   grip?: Rig3DPortContact['grip'];
   offsetMm?: number;
   blocked?: boolean;
@@ -472,32 +476,75 @@ function rayCircle(dx: number, dy: number, cx: number, cy: number, rr: number): 
   return t > 0 ? t : 0;
 }
 
-/**
- * How deep an object's tip can go before the section passing the rim exceeds the rim's max radius: a flared base
- * or an oversize bulb stops it there. Scans in 0.5 mm steps; cached per profile and limit.
- */
-export function objectInsertionLimitMm(profile: Rig3DObjectProfile, rimMaxMm: number, cache?: Map<string, number>): number {
-  if (profile.dynamic) cache = undefined;
-  if (!Number.isFinite(profile.lengthMm) || profile.lengthMm <= 0 || profile.lengthMm > 1000) return 0;
-  const key = `${profile.id}@${rimMaxMm.toFixed(2)}`;
-  const hit = cache?.get(key);
-  if (hit !== undefined) return hit;
-  let limit = profile.lengthMm;
-  for (let d = 0; d <= profile.lengthMm; d += 0.5) {
-    let sec;
+// The leading envelope measures the largest cross-section which has had to pass
+// each point. Sample once per profile, then binary search it at each narrowing.
+// Identity matters here: two edited profiles may share a saved id.
+const envelopes = new WeakMap<Rig3DObjectProfile, Float64Array>();
+function leadingEnvelope(profile: Rig3DObjectProfile, lane?: Rig3DPortContact['laneOffsetMm']) {
+  const length = profile.lengthMm;
+  if (!Number.isFinite(length) || length <= 0 || length > 1000) return new Float64Array([Infinity]);
+  const reusable = !profile.dynamic && !lane;
+  const known = reusable && envelopes.get(profile);
+  if (known) return known;
+  const peaks = new Float64Array(Math.ceil(length * 2) + 1);
+  let peak = 0;
+  for (let i = 0; i < peaks.length; i++) {
+    const d = Math.min(length, i * 0.5);
     try {
-      sec = profile.section(d);
-      if (!Number.isFinite(sec.a) || !Number.isFinite(sec.b) || sec.a < 0 || sec.b < 0) return Math.max(0, d - 0.5);
+      const section = profile.section(d);
+      const center = profile.centerOffset?.(d);
+      const shift = Math.hypot((center?.x ?? 0) + (lane?.x ?? 0), (center?.y ?? 0) + (lane?.y ?? 0));
+      const extent = Math.max(section.a, section.b) + shift;
+      if (section.a < 0 || section.b < 0 || !Number.isFinite(extent)) throw new Error('Invalid section');
+      peaks[i] = peak = Math.max(peak, extent);
     } catch {
-      return Math.max(0, d - 0.5);
-    }
-    if (Math.max(sec.a, sec.b) > rimMaxMm * 1.02) {
-      limit = Math.max(0, d - 0.5);
+      peaks.fill(Infinity, i);
       break;
     }
   }
-  cache?.set(key, limit);
-  return limit;
+  if (reusable) envelopes.set(profile, peaks);
+  return peaks;
+}
+function passableDepth(peaks: Float64Array, length: number, radius: number) {
+  let lo = 0,
+    hi = peaks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (peaks[mid]! <= radius) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo === peaks.length ? length : (lo - 1) * 0.5;
+}
+
+// Use the same leading envelope for the articulated approach and the tissue solve.
+export function limitProfileDepth(
+  profile: Rig3DObjectProfile,
+  rings: readonly Rig3DPortRingState[],
+  baseLen: number,
+  depth: number,
+  extMul = 1,
+  peaks = leadingEnvelope(profile),
+) {
+  let stop: 'entrance' | 'narrowing' | undefined;
+  let tightest = Infinity;
+  for (const ring of rings) {
+    const distance = ring.s * baseLen;
+    if (distance > depth) break;
+    const capacity = ring.maxMm * extMul;
+    if (capacity >= tightest) continue;
+    tightest = capacity;
+    const allowed = passableDepth(peaks, profile.lengthMm, capacity);
+    const limit = distance + (allowed < 0 ? -0.001 : allowed);
+    if (limit < depth) {
+      depth = limit;
+      stop = distance === 0 ? 'entrance' : 'narrowing';
+    }
+  }
+  return { depth, stop };
+}
+
+export function objectInsertionLimitMm(profile: Rig3DObjectProfile, rimMaxMm: number, _cache?: Map<string, number>): number {
+  return Math.max(0, passableDepth(leadingEnvelope(profile), profile.lengthMm, rimMaxMm));
 }
 
 /** Tension (0..1) for a stretch ratio: gentle up to 85 %, then steep. */
@@ -542,10 +589,27 @@ export function solvePortRings(
   const plans = new Map<Rig3DPortContact, { depth: number; radius: number; offsetX: number; offsetY: number; blocked: boolean }>();
   const objectContacts = contacts.filter((c) => c?.kind === 'object' && c.profile && Number.isFinite(c.depthMm));
   const multiple = objectContacts.length > 1;
-  const activeMultiCount = objectContacts.length;
+  const stops = new Map<Rig3DPortContact, NonNullable<Rig3DPortContactMetric['stopReason']>>();
+  let outsideEdge = 0;
+  const fingerDepths = new Map<Rig3DPortContact, number>();
   let extent = 0;
   let available = rimMax;
   for (const c of contacts) {
+    if (c?.kind === 'finger' && !c.radialOnly && Number.isFinite(c.depthMm) && c.depthMm >= 0) {
+      const radius = Math.max(2, c.radiusMm ?? FINGER_CAPSULE_RADIUS_MM);
+      let reach = Math.min(maxLen, c.depthMm);
+      if (reach < c.depthMm) stops.set(c, 'length');
+      for (const ring of rings) {
+        const distance = ring.s * baseLen;
+        if (distance > reach) break;
+        if (!Number.isFinite(radius) || radius > ring.maxMm * extMul) {
+          stops.set(c, distance === 0 ? 'entrance' : 'narrowing');
+          reach = distance === 0 ? -1 : distance;
+          break;
+        }
+      }
+      fingerDepths.set(c, reach);
+    }
     if (c?.kind !== 'object' || !c.profile || !Number.isFinite(c.depthMm)) continue;
     const profile = c.profile;
     if (state.profiles.get(c.id) !== profile) {
@@ -563,23 +627,35 @@ export function solvePortRings(
       }
     }
     const maxLenEff = extendedStretch ? Math.max(maxLen, profile.lengthMm) : maxLen;
-    depth = Math.min(depth, maxLenEff, objectInsertionLimitMm(profile, rimMax, state.stops));
+    const peaks = leadingEnvelope(profile, c.laneOffsetMm);
+    if (depth >= 0 && !c.radialOnly) {
+      if (depth > maxLenEff || depth > profile.lengthMm) {
+        depth = Math.min(depth, maxLenEff, profile.lengthMm);
+        stops.set(c, 'length');
+      }
+      const fit = limitProfileDepth(profile, rings, baseLen, depth, extMul, peaks);
+      depth = fit.depth;
+      if (fit.stop) stops.set(c, fit.stop);
+    } else depth = Math.min(depth, maxLenEff);
     let radius = 0;
     let limit = available;
     if (multiple && depth >= 0) {
       for (const r of rings) if (r.s * baseLen <= depth) limit = Math.min(limit, r.maxMm * extMul);
-      try {
-        for (let k = 0; k <= Math.ceil(depth); k++) {
-          const z = Math.min(k, depth);
-          const sec = profile.section(z);
-          const off = profile.centerOffset?.(z);
-          radius = Math.max(radius, Math.max(sec.a, sec.b) + Math.hypot(off?.x ?? 0, off?.y ?? 0));
-        }
-      } catch {
-        radius = Infinity;
+      radius = peaks[Math.min(peaks.length - 1, Math.ceil(depth * 2))]!;
+    }
+    const rejected = depth < 0 && stops.get(c) === 'entrance';
+    const blocked = rejected || !Number.isFinite(radius) || extent + radius > limit;
+    if (blocked && !rejected) stops.set(c, 'shared');
+    // Queue excess objects just below the occupied lanes. Keep a single
+    // rejected tip at the surface and leave its other contact axes intact.
+    let outsideY: number | undefined;
+    if (blocked && multiple) {
+      const radius = peaks[peaks.length - 1]!;
+      if (Number.isFinite(radius)) {
+        outsideY = Math.min(-rimMax, outsideEdge) - radius - 1;
+        outsideEdge = outsideY - radius;
       }
     }
-    const blocked = !Number.isFinite(radius) || extent + radius > limit;
     if (blocked) {
       depth = -1;
       radius = 0;
@@ -588,7 +664,7 @@ export function solvePortRings(
       depth,
       radius,
       offsetX: c.laneOffsetMm?.x ?? extent * 2 + radius,
-      offsetY: c.laneOffsetMm?.y ?? 0,
+      offsetY: outsideY ?? c.laneOffsetMm?.y ?? 0,
       blocked,
     });
     extent += radius;
@@ -610,9 +686,9 @@ export function solvePortRings(
       p.offsetY = Math.sin(sectorAngle) * laneR;
     }
   }
-  void activeMultiCount;
+
   const effDepth = (c: Rig3DPortContact) =>
-    plans.get(c)?.depth ?? Math.min(c.depthMm, extendedStretch ? Math.max(maxLen, c.profile?.lengthMm ?? maxLen) : maxLen);
+    fingerDepths.get(c) ?? plans.get(c)?.depth ?? Math.min(c.depthMm, extendedStretch ? Math.max(maxLen, c.profile?.lengthMm ?? maxLen) : maxLen);
   // Tip depths, tenting and stroke velocity.
   let maxTip = -Infinity;
   let fastestV = 0;
@@ -621,14 +697,15 @@ export function solvePortRings(
   for (const c of contacts) {
     if (!c || !Number.isFinite(c.depthMm)) continue;
     const d = effDepth(c);
-    if (d > maxTip) maxTip = d;
+    if (!c.radialOnly && d > maxTip) maxTip = d;
     seen.add(c.id);
     const prev = state.prevDepth.get(c.id);
-    if (prev !== undefined && step > 0) {
+    const blocked = plans.get(c)?.blocked ?? (stops.get(c) === 'entrance' && d < 0);
+    if (!blocked && !c.radialOnly && prev !== undefined && step > 0) {
       const v = (d - prev) / step;
       if (Math.abs(v) > Math.abs(fastestV)) fastestV = v;
     }
-    if (plans.get(c)?.blocked) state.prevDepth.delete(c.id);
+    if (blocked) state.prevDepth.delete(c.id);
     else state.prevDepth.set(c.id, d);
     metricsContacts.push({
       id: c.id,
@@ -636,8 +713,10 @@ export function solvePortRings(
       depthMm: d,
       angle: c.angle,
       source: c.source,
-      ...(plans.has(c) ? { grip: c.grip ?? 'free', offsetMm: plans.get(c)!.offsetX, blocked: plans.get(c)!.blocked } : {}),
-      stopped: d < Math.min(c.depthMm, maxLen) - 0.01 || undefined,
+      ...(plans.has(c) ? { grip: c.grip ?? 'free', offsetMm: plans.get(c)!.offsetX, offsetYMm: plans.get(c)!.offsetY } : {}),
+      blocked,
+      stopped: stops.has(c) || undefined,
+      stopReason: stops.get(c),
     });
   }
   for (const id of [...state.prevDepth.keys()]) if (!seen.has(id)) state.prevDepth.delete(id);

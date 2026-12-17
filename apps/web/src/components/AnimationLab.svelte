@@ -1,4 +1,7 @@
 <script lang="ts">
+  import BodyMaterialControls from './BodyMaterialControls.svelte';
+  import GumControls from './GumControls.svelte';
+  import { resolveLowerBodyPlan } from '../lib/rig3d/body-plan';
   import * as THREE from 'three';
   import StudioHistory from './StudioHistory.svelte';
   import { readSequence, writeSequence, readSceneTrack, validDuration, maxSteps } from '../lib/rig3d/scene-file';
@@ -51,9 +54,11 @@
     type Rig3DInstance,
     applyPortScene,
     updatePortSceneObject,
+    updatePortSceneHand,
     releasePortScene,
     normalizePortScene,
     type Rig3DPortSceneSpec,
+    type Rig3DPortSceneHand,
     type Rig3DPortSceneObject,
     type Rig3DOrificeDefinition,
     type Rig3DOrificeInput,
@@ -100,6 +105,11 @@
   import FluidTouchControls, { type FluidTouchToolId, type FluidProfileOption } from './FluidTouchControls.svelte';
   import NailFinishControls from './NailFinishControls.svelte';
   import ModHudOverlay from './ModHudOverlay.svelte';
+  import IndividualFeatures from './IndividualFeatures.svelte';
+  import BodyPlanControls from "./BodyPlanControls.svelte";
+  import SkinMarks from './SkinMarks.svelte';
+  let markTool=$state<SkinMarks>();
+  let marking=$state(false);
   import StudioStage3D from './StudioStage3D.svelte';
 
   type LabTab = 'pair' | 'library' | 'body' | 'hands' | 'eyes' | 'oral' | 'orifices' | 'fluids' | 'makeup' | 'character' | 'sequence' | 'debug';
@@ -143,7 +153,6 @@
     stageSize = stageSize === 'normal' ? 'tall' : stageSize === 'tall' ? 'compact' : 'normal';
   }
   const activeGroup = $derived(workspaceGroups.find((g) => g.tabs.some(([id]) => id === activeTab)) ?? workspaceGroups[0]!);
-  const workspaces: [LabTab, string, string?][] = workspaceGroups.flatMap((g) => g.tabs);
   let stage = $state<StudioStage3D>();
   let pair = $state.raw<PairSession | null>(null);
   let partner = $state<Partner>('Rowan');
@@ -199,7 +208,9 @@
           customAnatomy: (spec.customAnatomy as Record<string, string | boolean | number> | undefined) ?? {},
         },
       );
-    const session = new PairSession(partner, true);
+    const supplied = preset.actorCount === 4 && preset.extraActors?.D ? 4
+      : (preset.actorCount ?? 2) >= 3 && preset.extraActors?.C ? 3 : 2;
+    const session = new PairSession(partner, true, supplied);
     try {
       const palA = buildActor(preset.actorA, 'A');
       const palB = buildActor(preset.actorB, 'B');
@@ -214,10 +225,11 @@
           turn: specC.turn ?? 0,
           scale: specC.scale ?? 1,
           motion: specC.motion ?? 'squat-stand',
-          allow: true,
+          allow: false,
         });
       }
       if (preset.actorCount && preset.actorCount >= 4 && preset.extraActors?.D) {
+        if (!preset.extraActors.C) throw Error('Add actor C before actor D.');
         const specD = preset.extraActors.D;
         extraPals.push(buildActor(specD, 'D'));
         session.setExtraActor('D', {
@@ -227,7 +239,7 @@
           turn: specD.turn ?? 0,
           scale: specD.scale ?? 1,
           motion: specD.motion ?? 'squat-stand',
-          allow: true,
+          allow: false,
         });
       }
       const allPals: [typeof palA, typeof palB, ...(typeof palA)[]] = [palA, palB, ...extraPals];
@@ -255,22 +267,24 @@
   }
 
   let tabPanel = $state<HTMLDivElement>();
-  function navigateTabs(event: KeyboardEvent, index: number) {
-    const next =
-      event.key === 'ArrowLeft'
-        ? index - 1
-        : event.key === 'ArrowRight'
-          ? index + 1
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? workspaces.length - 1
-              : null;
-    if (next === null) return;
+  // Navigate the rendered row so collapsed groups and hidden developer tabs
+  // cannot be selected. Activate via click to share playback cleanup.
+  function navigateTabs(event: KeyboardEvent) {
+    const current = event.currentTarget as HTMLButtonElement;
+    const tabs = current.parentElement?.querySelectorAll<HTMLButtonElement>('button[role="tab"]:enabled');
+    if (!tabs?.length || event.altKey || event.ctrlKey || event.metaKey) return;
+    const index = Array.from(tabs).indexOf(current);
+    let target: number;
+    switch (event.key) {
+      case 'ArrowLeft': target = (index + tabs.length - 1) % tabs.length; break;
+      case 'ArrowRight': target = (index + 1) % tabs.length; break;
+      case 'Home': target = 0; break;
+      case 'End': target = tabs.length - 1; break;
+      default: return;
+    }
     event.preventDefault();
-    const target = (next + workspaces.length) % workspaces.length;
-    ((event.currentTarget as HTMLButtonElement).parentElement?.children[target] as HTMLButtonElement)?.focus();
-    selectTab(workspaces[target]![0]);
+    tabs[target]?.focus();
+    tabs[target]?.click();
   }
   let activeTab = $state<LabTab>('library');
   let cameraMode = $state<Rig3DCameraPreset>('full');
@@ -285,6 +299,9 @@
     probeLight: false,
   });
   let interiorScopeActive = $state(false);
+  let digestiveRoute = $state(false);
+  let beforeScope: Rig3DCameraPreset = 'lower';
+  let inspectionDepth = $state(120);
   let interiorDepthMm = $state(24);
   let interiorLookYawDeg = $state(0);
   let interiorLookPitchDeg = $state(0);
@@ -440,7 +457,13 @@
       ...(opt.id === 'synth-glow' ? { emissiveHex: opt.colorHex, emissiveStrength: 0.85, paletteSlot: 3 as const } : {}),
     };
   }
+  let oralFluid = $state<import('../lib/rig3d/saliva').SalivaReading>();
+  function spitOnce() {
+    if (!labRig?.requestSpit?.()) return;
+    oralFluid = labRig.getSaliva?.();
+  }
   function refreshFluidTelemetry(rig: Rig3DInstance) {
+    oralFluid = rig.getSaliva?.();
     if (!rig.fluidSystem) {
       fluidReservoirs = [];
       fluidActiveTexels = 0;
@@ -593,11 +616,15 @@
   }
   let inspectionIds = $state<string[]>([]);
   let selectedOrificeId = $state('mouth');
+  let outletAvailable = $state(false);
+  let extendRoute = $state(false);
+  const cameraRoute = $derived(interiorScopeActive && digestiveRoute && selectedOrificeId === 'mouth'
+    ? (outletAvailable && extendRoute ? 'digestive-outlet-study' : 'digestive-study') : selectedOrificeId);
   const interiorCameraState = $derived<InteriorCameraState | undefined>(
     interiorScopeActive && inspectionIds.includes(selectedOrificeId)
       ? {
-          portId: selectedOrificeId,
-          depthMm: interiorDepthMm,
+          portId: cameraRoute,
+          depthMm: Math.min(interiorDepthMm, inspectionDepth),
           lookYaw: (interiorLookYawDeg * Math.PI) / 180,
           lookPitch: (interiorLookPitchDeg * Math.PI) / 180,
           fovDeg: interiorFovDeg,
@@ -647,6 +674,34 @@
     sceneData = { version: 1, ports: [] };
     sceneMessage = 'Scene released';
   }
+  let limbSide = $state<'self-left'|'self-right'>('self-right');
+  let limbMode = $state<'fingers'|'fist'|'forearm'>('fingers');
+  let handReports = $state<ReturnType<NonNullable<Rig3DInstance['getPortFingers']>>>([]);
+  function addHand() {
+    if (!adultAddon || !isAdultHooksAllowed(age) || !inspectionIds.includes(selectedOrificeId)) return;
+    if (sceneData.ports.some(p=>p.hands?.some(h=>h.source===limbSide))) {
+      sceneMessage = 'Release that hand before assigning a new target.';
+      return;
+    }
+    let port = sceneData.ports.find(p=>p.portId===selectedOrificeId);
+    if(!port){
+      sceneData.ports.push({portId:selectedOrificeId});
+      port=sceneData.ports.at(-1)!;
+    }
+    port.hands=[...(port.hands??[]),{source:limbSide,limb:limbMode,fingerCount:1,spread:'together',depthMm:0,adultOnly:true}];
+    setScene();
+  }
+  function editHand(portId:string,hand:Rig3DPortSceneHand,change:Partial<Rig3DPortSceneHand>){
+    Object.assign(hand,change);
+    if(!sceneActive||!labRig||!adultAddon||!isAdultHooksAllowed(age)||!updatePortSceneHand(labRig,{...$state.snapshot(hand),portId})) setScene();
+  }
+  function removeHand(portId:string,i:number){
+    const port=sceneData.ports.find(p=>p.portId===portId);
+    port?.hands?.splice(i,1);
+    if(!port?.hands?.length&&!port?.objects?.length&&!port?.contacts?.length)
+      sceneData.ports=sceneData.ports.filter(p=>p.portId!==portId);
+    setScene();
+  }
   function addObject() {
     const portId = selectedOrificeId || 'mouth';
     let port = sceneData.ports.find((p) => p.portId === portId);
@@ -654,7 +709,8 @@
       sceneData.ports.push({ portId, objects: [] });
       port = sceneData.ports.at(-1)!;
     }
-    const objects = (port.objects ??= []);
+    port.objects ??= [];
+    const objects = port.objects;
     if (objects.length >= 4) {
       sceneMessage = 'Four objects fit per opening.';
       return;
@@ -1032,26 +1088,22 @@
     return '';
   });
 
-  let savedBeforeHover = $state<FullAnimationInput | null>(null);
-  function handleAnimHover(entry: AnimationCatalogEntry | null) {
-    if (pair) return;
-    if (!entry) {
-      if (savedBeforeHover) {
-        animState = savedBeforeHover;
-        savedBeforeHover = null;
-      }
-      return;
-    }
-    if (!savedBeforeHover) savedBeforeHover = $state.snapshot(animState);
-    if (entry.modAnimationId) {
-      animState = { ...savedBeforeHover, activeModAnimationId: entry.modAnimationId, ...(entry.bodyLoop ? { bodyLoop: entry.bodyLoop } : {}) };
-    } else if (entry.bodyLoop) {
-      animState = { ...savedBeforeHover, activeModAnimationId: null, bodyLoop: entry.bodyLoop };
-    }
-  }
+  // Only the renderer sees the preview. Active filters, saved poses and click
+  // toggles must continue to reflect the committed layers while hovering.
+  let previewId = $state<string | null>(null);
+  const stageAnimation = $derived.by((): FullAnimationInput => {
+    if (!previewId || pair || activeTab !== 'library') return animState;
+    const entry = animationCatalog.find((item) => item.id === previewId);
+    if (!entry?.modAnimationId && !entry?.bodyLoop) return animState;
+    return {
+      ...animState,
+      activeModAnimationId: entry.modAnimationId ?? null,
+      ...(entry.bodyLoop ? { bodyLoop: entry.bodyLoop } : {}),
+    };
+  });
 
   function selectAnimation(entry: AnimationCatalogEntry) {
-    savedBeforeHover = null;
+    previewId = null;
     if (autoFrameOnPoseSelect) focusCamera(entry.cameraPreset);
     if (entry.modAnimationId) {
       const turningOff = animState.activeModAnimationId === entry.modAnimationId;
@@ -1133,6 +1185,7 @@
   }
 
   function selectTab(tab: LabTab) {
+    previewId = null;
     if (tab !== 'pair') stopPair();
     pendingAddon = null;
     if (activeTab === 'sequence' && tab !== activeTab) stopSequence();
@@ -1445,7 +1498,11 @@
     const definitions = rig.getOrifices?.() ?? [];
     const ids = definitions.filter((def) => rig.getInspectionPort?.(def.id)).map((def) => def.id);
     if (ids.join('|') !== inspectionIds.join('|')) inspectionIds = ids;
-    if (cameraMode.startsWith('port-') && !ids.includes(selectedOrificeId)) focusCamera('full');
+    outletAvailable = !!(adultAddon && rig.adultContactsAllowed && rig.getPorts?.().some(p => p.adultOnly && p.spec.digestiveOutlet && p.spec.canal.closedEnd && p.status === 'ready'));
+    if(!outletAvailable || !digestiveRoute || !interiorScopeActive || selectedOrificeId !== 'mouth') extendRoute=false;
+    const depth = rig.getInspectionPort?.(cameraRoute)?.canalLengthMm();
+    inspectionDepth = depth ? Math.max(0, Math.floor(depth - 1.5)) : 120;
+    if ((cameraMode.startsWith('port-') || interiorScopeActive) && !ids.includes(selectedOrificeId)) focusCamera('full');
     const signature = definitions.map((definition) => definition.id).join('|');
     if (signature !== orificeSignature) {
       orificeSignature = signature;
@@ -1468,6 +1525,7 @@
       if (!definitions.some((definition) => definition.id === selectedOrificeId)) selectedOrificeId = definitions[0]?.id ?? '';
       for (const id of [...touchedOrificeIds]) if (!definitions.some((definition) => definition.id === id)) touchedOrificeIds.delete(id);
     }
+    handReports = sceneActive ? rig.getPortFingers?.() ?? [] : [];
     orificeMetrics = rig.getOrificeMetrics?.() ?? {};
   }
 
@@ -1588,7 +1646,7 @@
   }
   function focusOrifice(definition: Rig3DOrificeDefinition) {
     selectedOrificeId = definition.id;
-    if (definition.defaultCameraPreset) cameraMode = definition.defaultCameraPreset;
+    if (definition.defaultCameraPreset && !interiorScopeActive) cameraMode = definition.defaultCameraPreset;
     if (definition.defaultPoseId) animState = { ...animState, bodyLoop: definition.defaultPoseId };
     initialYawDeg = 0;
   }
@@ -2055,7 +2113,7 @@
           type="button"
           class="pill-btn"
           onclick={() => pair?.release(true)}
-          disabled={!pair.allowA && !pair.allowB}
+          disabled={!pair.canRelease}
           title="Release both actors"
         >
           Release
@@ -2136,6 +2194,7 @@
           <StudioStage3D
             bind:this={stage}
             reviewMode="lab"
+            onSkinPoint={marking && activeTab==='character' && markTool ? (p)=>markTool?.place(p) : undefined}
             onMatchCamera={focusCamera}
             {palette}
             {pose}
@@ -2144,7 +2203,7 @@
             inspection={inspectionSettings}
             interiorCamera={interiorCameraState}
             {oralState}
-            animationState={animState}
+            animationState={stageAnimation}
             {makeupConfig}
             {playback}
             {debugOverlay}
@@ -2244,6 +2303,7 @@
             aria-controls="lab-panel"
             aria-selected={selected}
             tabindex={selected ? 0 : -1}
+            onkeydown={navigateTabs}
             onclick={() => selectTab(selected ? activeTab : grp.tabs[0]![0])}
           >
             {grp.label}
@@ -2261,6 +2321,8 @@
               title={full ?? label}
               aria-controls="lab-panel"
               aria-selected={activeTab === id}
+              tabindex={activeTab === id ? 0 : -1}
+              onkeydown={navigateTabs}
               onclick={() => selectTab(id)}
             >
               {full ?? label}
@@ -2268,7 +2330,7 @@
           {/each}
         </div>
       {/if}
-      <div class="tab-panel" data-studio-scroll role="tabpanel" id="lab-panel" aria-labelledby={'lab-tab-' + activeTab} bind:this={tabPanel}>
+      <div class="tab-panel" data-studio-scroll role="tabpanel" id="lab-panel" aria-labelledby={activeGroup.tabs.length > 1 ? 'lab-tab-' + activeTab : 'lab-group-' + activeGroup.id} bind:this={tabPanel}>
         {#if activeTab === 'pair'}
           {#if pair}
             <div class="panel-box" data-testid="pair-inspection-controls">
@@ -2395,7 +2457,7 @@
             entries={animationCatalog}
             activeIds={activeAnimationIds}
             onSelect={selectAnimation}
-            onHover={handleAnimHover}
+            onHover={(entry) => (previewId = entry?.id ?? null)}
             bind:motionRhythm={motionRhythmUi}
             bind:motionIntensity={motionIntensityUi}
             bind:motionPhaseDeg={motionPhaseDegUi}
@@ -3074,6 +3136,9 @@
           <OralAnimationControls
             {oralState}
             onOralStateChange={handleOralStateChange}
+            {oralFluid}
+            {spitOnce}
+            paused={transport.paused}
             {addonOralEntries}
             activeIds={activeAnimationIds}
             onSelectAddon={selectAnimation}
@@ -3148,8 +3213,9 @@
                 disabled={!inspectionIds.includes(selectedOrificeId)}
                 aria-pressed={interiorScopeActive}
                 onclick={() => {
+                  if (!interiorScopeActive) beforeScope = cameraMode;
                   interiorScopeActive = !interiorScopeActive;
-                  cameraMode = interiorScopeActive ? 'interior' : 'lower';
+                  cameraMode = interiorScopeActive ? 'interior' : beforeScope;
                 }}
               >
                 Interior scope
@@ -3230,6 +3296,17 @@
             {/if}
             {#if inspectionSettings.xray}
               <label>
+                <span>X-Ray layer</span>
+                <select aria-label="X-Ray layer" value={debugOverlay.anatomyLayer ?? 'organs'}
+                  onchange={(e) => debugOverlay = {...debugOverlay, anatomyLayer: e.currentTarget.value as RigDebugOverlayOptions['anatomyLayer']}}>
+                  <option value="organs">Internal organs</option>
+                  <option value="skeleton">Skeleton</option>
+                  <option value="musculature">Muscle groups</option>
+                  <option value="circulation">Major vessels</option>
+                </select>
+              </label>
+              <p>Stylized study models. Use skin opacity to compare joint positions. Red shows arteries and blue shows veins.</p>
+              <label>
                 <span>Skin opacity · {Math.round((inspectionSettings.xrayOpacity ?? 0.25) * 100)}%</span>
                 <input
                   type="range"
@@ -3246,9 +3323,29 @@
               </label>
             {/if}
             {#if interiorScopeActive}
+              {#if selectedOrificeId === 'mouth'}
+                <label>
+                  <input type="checkbox" aria-label="Digestive route" bind:checked={digestiveRoute} />
+                  Continue into the digestive tract
+                </label>
+                {#if digestiveRoute}
+                  {#if outletAvailable}
+                    <label><input type="checkbox" aria-label="Include integrated outlet" bind:checked={extendRoute} />Include integrated outlet</label>
+                  {/if}
+                  <p>Stylized inspection model through the lower bowel. {extendRoute ? 'Continue through the outer rim.' : 'The route ends inside the pelvis.'}</p>
+                {/if}
+              {/if}
+              <p>Probe POV follows the selected opening. Change depth or look around, then switch off Interior scope to return.</p>
               <label>
-                <span>Scope depth · {interiorDepthMm} mm</span>
-                <input type="range" min="0" max="120" step="1" bind:value={interiorDepthMm} />
+                <span>Scope depth · {Math.min(interiorDepthMm, inspectionDepth)} mm</span>
+                <input
+                  type="range"
+                  min="0"
+                  max={inspectionDepth}
+                  step="1"
+                  value={Math.min(interiorDepthMm, inspectionDepth)}
+                  oninput={(e) => (interiorDepthMm = e.currentTarget.valueAsNumber)}
+                />
               </label>
               <label>
                 <span>Look yaw · {interiorLookYawDeg} deg</span>
@@ -3278,16 +3375,68 @@
               <select aria-label="Scene object profile" bind:value={objectKind}>
                 {#each objectProfiles as p}<option value={p.id}>{p.label}</option>{/each}
               </select>
-              <button type="button" class="pill-btn" onclick={addObject}>Add to {selectedOrificeId || 'mouth'}</button>
+              {#if inspectionIds.includes(selectedOrificeId)}
+                <button type="button" class="pill-btn" onclick={addObject}>Add to {selectedOrificeId}</button>
+              {:else}
+                <span>No opening selected for this body.</span>
+              {/if}
               <button type="button" class="pill-btn" onclick={clearScene}>Release scene</button>
             </div>
+            {#if adultAddon && isAdultHooksAllowed(age) && inspectionIds.includes(selectedOrificeId)}
+              <div class="btn-strip">
+                <select aria-label="Actor hand" bind:value={limbSide}>
+                  <option value="self-left">Left hand</option>
+                  <option value="self-right">Right hand</option>
+                </select>
+                <select aria-label="Contact surface" bind:value={limbMode}>
+                  <option value="fingers">Fingers</option>
+                  <option value="fist">Closed hand</option>
+                  <option value="forearm">Hand and forearm</option>
+                </select>
+                <button type="button" class="pill-btn" onclick={addHand}>Reach toward {selectedOrificeId}</button>
+              </div>
+            {/if}
             {#each sceneData.ports as port}
+              {#each port.hands ?? [] as hand, i}
+                {#if adultAddon && isAdultHooksAllowed(age) && hand.source.startsWith('self-')}
+                  {@const report = handReports.find(s=>s.source===hand.source && s.portId===port.portId)}
+                  <p>{hand.source==='self-left'?'Left':'Right'} · {hand.limb??'fingers'} · {port.portId} · {report?.contacts ? (report.reachable?'Reached':'Limited')+' · '+Math.round(report.depthMm)+' mm' : 'No contact'}</p>
+                  <div class="btn-strip">
+                    {#if !hand.limb || hand.limb==='fingers'}
+                      <label>Fingers
+                        <select aria-label={hand.source+' finger count'} value={hand.fingerCount} onchange={e=>editHand(port.portId,hand,{fingerCount:Number(e.currentTarget.value) as 1|2|3|4})}>
+                          {#each [1,2,3,4] as count}<option value={count}>{count}</option>{/each}
+                        </select>
+                      </label>
+                    {/if}
+                    <label>Depth · {hand.depthMm} mm
+                      <input aria-label={hand.source+' depth'} type="range" min="-5" max={hand.limb==='forearm'?500:200} step="1" value={hand.depthMm} oninput={e=>editHand(port.portId,hand,{depthMm:e.currentTarget.valueAsNumber})} />
+                    </label>
+                    <label>Roll · {hand.rollDeg??0}°
+                      <input aria-label={hand.source+' roll'} type="range" min="-180" max="180" value={hand.rollDeg??0} oninput={e=>editHand(port.portId,hand,{rollDeg:e.currentTarget.valueAsNumber})} />
+                    </label>
+                    <select aria-label={hand.source+' motion'} value={hand.motion?.kind??'hold'} onchange={e=>editHand(port.portId,hand,{motion:{...hand.motion,kind:e.currentTarget.value as NonNullable<Rig3DPortSceneHand['motion']>['kind']}})}>
+                      <option value="hold">Hold</option>
+                      <option value="stroke">Stroke</option>
+                      <option value="twist">Twist</option>
+                      {#if hand.motion?.kind==='pulse'||hand.motion?.kind==='circle'}<option value={hand.motion.kind}>{hand.motion.kind}</option>{/if}
+                    </select>
+                    {#if hand.motion && hand.motion.kind!=='hold'}
+                      {@const motion=hand.motion}
+                      <label>Speed · {motion.hz??0.5} Hz
+                        <input aria-label={hand.source+' speed'} type="range" min="0" max="4" step="0.05" value={motion.hz??0.5} oninput={e=>editHand(port.portId,hand,{motion:{...motion,hz:e.currentTarget.valueAsNumber}})} />
+                      </label>
+                    {/if}
+                    <button type="button" class="pill-btn" onclick={()=>removeHand(port.portId,i)}>Release hand</button>
+                  </div>
+                {/if}
+              {/each}
               {#each port.objects ?? [] as obj, i}
                 {@const solved = orificeMetrics[port.portId]?.contacts?.find((c) => c.id === (obj.id ?? 'object-' + (i + 1)))}
                 <p>
                   {port.portId} · {obj.shape?.label ?? obj.shape?.id ?? obj.profileId} · {solved?.blocked
-                    ? 'Blocked'
-                    : (solved?.depthMm ?? 0).toFixed(1) + ' mm'}
+                    ? 'Blocked · outside'
+                    : (solved?.depthMm ?? 0).toFixed(1) + ' mm' + (solved?.stopped ? ' · stopped at ' + solved.stopReason : '')}
                 </p>
                 <div class="btn-strip">
                   <input
@@ -3482,6 +3631,67 @@
                   {#each CHARACTER_SPECIES_OPTIONS.coatColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
                 </select>
               </label>
+              {#if visualSpec.speciesModel === 'skeleton'}
+                <label><span>Skeletal body</span>
+                  <select aria-label="Skeletal body" value={visualSpec.boneWardrobe ?? 'outfit'} onchange={(e) => studio.choose('Change Skeletal body', {boneWardrobe: e.currentTarget.value as CharacterVisualSpec['boneWardrobe']})}>
+                    {#each CHARACTER_SPECIES_OPTIONS.boneWardrobe as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                  </select>
+                </label>
+                <label><span>Spectral forearm</span>
+                  <select aria-label="Spectral forearm" value={visualSpec.spectralArm ?? 'attached'} onchange={(e) => studio.choose('Change Spectral forearm', {spectralArm: e.currentTarget.value as CharacterVisualSpec['spectralArm']})}>
+                    {#each CHARACTER_SPECIES_OPTIONS.spectralArm as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              {#if visualSpec.speciesModel === 'ghost'}
+                <label>
+                  <span>Ghost touch in Pair</span>
+                  <select
+                    aria-label="Ghost touch in Pair"
+                    value={visualSpec.ghostTouch ?? 'phase'}
+                    onchange={(e) => studio.choose('Change ghost touch', { ghostTouch: e.currentTarget.value as CharacterVisualSpec['ghostTouch'] })}
+                  >
+                    {#each CHARACTER_SPECIES_OPTIONS.ghostTouch as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              <BodyPlanControls look={visualSpec} change={patch=>studio.choose("Edit body plan",patch)} />
+              <IndividualFeatures focus={focusCamera} look={visualSpec} change={patch=>studio.choose('Edit individual features',patch)} />
+              <label>
+                <span>Glasses</span>
+                <select
+                  aria-label="Glasses"
+                  value={visualSpec.glasses ?? palette.glassesStyle ?? 'none'}
+                  onchange={(e) => studio.edit('lifesim.look.glasses', e.currentTarget.value)}
+                >
+                  {#each CHARACTER_VISUAL_OPTIONS.glasses as item (item.id)}
+                    <option value={item.id}>{item.label}</option>
+                  {/each}
+                </select>
+              </label>
+              <SkinMarks bind:this={markTool} bind:armed={marking} look={visualSpec} change={patch=>studio.choose('Edit skin mark',patch)} />
+              <BodyMaterialControls look={visualSpec} change={patch => studio.choose('Change body materials',patch)} />
+              <label>
+                <span>Cheek tattoo</span>
+                <select
+                  aria-label="Cheek tattoo"
+                  value={visualSpec.tattooStyle ?? 'none'}
+                  onchange={(e) => studio.choose('Change cheek tattoo', { tattooStyle: e.currentTarget.value as CharacterVisualSpec['tattooStyle'] })}
+                >
+                  {#each CHARACTER_SPECIES_OPTIONS.tattooStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                </select>
+              </label>
+              <label>
+                <span>Motion style</span>
+                <select
+                  aria-label="Motion style"
+                  value={visualSpec.motionStyle ?? 'authored'}
+                  onchange={(e) => studio.choose('Change motion style', { motionStyle: e.currentTarget.value as CharacterVisualSpec['motionStyle'] })}
+                >
+                  {#each CHARACTER_SPECIES_OPTIONS.motionStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                </select>
+              </label>
+              <GumControls look={visualSpec} change={(patch) => studio.choose('Change gum', patch)} />
               <label>
                 <span>Tail Style</span>
                 <select
@@ -3496,14 +3706,14 @@
                 <span>Leg Stance</span>
                 <select
                   aria-label="Leg Stance"
-                  value={visualSpec.legStance ?? 'plantigrade'}
+                  value={visualSpec.legStance ?? (resolveLowerBodyPlan(visualSpec) === 'digitigrade' ? 'digitigrade' : 'plantigrade')}
                   onchange={(e) => studio.choose('Change leg stance', { legStance: e.currentTarget.value as CharacterVisualSpec['legStance'] })}
                 >
                   {#each CHARACTER_SPECIES_OPTIONS.legStance as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
                 </select>
               </label>
             </div>
-            <h3 tabindex="-1" data-section="guided">Character settings</h3>
+            <h3>Character settings</h3>
             <div class="btn-strip" role="group" aria-label="Character body presets">
               {#each charPresets as cp (cp.label)}
                 <button
@@ -4710,5 +4920,19 @@
     .speed-control > span {
       display: none;
     }
+  }
+  /* Keep the actor and editable rows on screen together in portrait. */
+  @media (max-width: 600px) {
+    .animation-lab { padding: .36rem; gap: .35rem; }
+    .title-block { display:flex; justify-content:space-between; align-items:center; }
+    .lab-header { gap:.3rem; }
+    .transport {display:flex;flex-wrap:nowrap;overflow-x:auto;justify-content:start}
+    .transport > * {flex:none; white-space:nowrap}
+    .controls,.preview {padding:.35rem;gap:.28rem}
+    .animation-lab :global(.live-panel) {max-height:clamp(9rem,38dvh,22rem)}
+    .preview :global(.stage-toolbar) {flex-wrap:nowrap; overflow-x:auto}
+    .preview :global(.stage-toolbar > *) {flex:none;white-space:nowrap}
+    .preview :global(.rig3d-viewport) {height:clamp(8rem,22dvh,13rem);min-height:8rem;}
+    .tab-panel { scroll-padding-top: 3.6rem; }
   }
 </style>

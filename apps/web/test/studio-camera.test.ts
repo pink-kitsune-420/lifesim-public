@@ -90,3 +90,50 @@ describe('studio camera', () => {
       expect(metresPerPixel(1, 34, 600)).toBeCloseTo((2 * Math.tan((17 * Math.PI) / 180)) / 600, 9);
     }));
 });
+
+it('frames both posed hands at neutral zoom across orbit angles and aspect ratios', () => {
+  withRig((rig) => {
+    for (const bodyLoop of ['pose-static', 'walk'] as const) {
+      rig.setAnimationState?.({ bodyLoop });
+      for (const time of [0, 0.3, 0.75]) {
+        rig.update(1 / 30, time);
+        const sockets = rig.getInteractionSockets!();
+        for (const aspect of [0.65, 1, 1.65]) {
+          const camera = new THREE.PerspectiveCamera(34, aspect, 0.01, 30);
+          for (const yaw of [0, -28, 90, 180]) {
+            positionCameraForRig(camera, rig, 'hands', THREE.MathUtils.degToRad(yaw), 0.07);
+            for (const key of ['lHandGrip', 'rHandGrip', 'lFingerTipIndex', 'rFingerTipIndex'] as const) {
+              const point = project(camera, sockets[key].position);
+              expect(Math.max(Math.abs(point.x), Math.abs(point.y))).toBeLessThan(0.97);
+              expect(Math.abs(point.z)).toBeLessThan(1);
+            }
+          }
+        }
+      }
+    }
+  });
+});
+
+it.each(['lying', 'sleeping'] as const)('keeps %s extremities visible in full view without changing the pose', (bodyLoop) => {
+  withRig((rig) => {
+    rig.setAnimationState!({ bodyLoop });
+    for (let i = 0; i < 40; i++) rig.update(1 / 30, i / 30);
+    const sockets = rig.getInteractionSockets!();
+    const head = rig.getJointWorldPositions().head!.clone();
+    expect(head.y).toBeLessThan(0.45);
+    for (const aspect of [0.65, 1, 1.65]) {
+      const camera = new THREE.PerspectiveCamera(34, aspect, 0.01, 30);
+      for (const yaw of [0, -0.38, Math.PI / 2, Math.PI]) {
+        const center = positionCameraForRig(camera, rig, 'full', yaw, 0.07);
+        for (const point of [head, sockets.lFootSole.position, sockets.rFootSole.position, sockets.lHandGrip.position, sockets.rHandGrip.position]) {
+          const pos = project(camera, point);
+          expect(Math.max(Math.abs(pos.x), Math.abs(pos.y))).toBeLessThan(0.96);
+        }
+        const distance = camera.position.distanceTo(center);
+        const closer = positionCameraForRig(camera, rig, 'full', yaw, 0.07, 2);
+        expect(camera.position.distanceTo(closer)).toBeCloseTo(distance / 2, 6);
+        expect(rig.getJointWorldPositions().head!.distanceTo(head)).toBeLessThan(1e-8);
+      }
+    }
+  });
+});

@@ -23,6 +23,7 @@ export function samplePortLumenRadius(rings: readonly Rig3DPortRingState[], s: n
 }
 
 export interface Rig3DInspectionPort {
+  readonly passive?: boolean;
   readonly id: string;
   readonly adultOnly: boolean;
   /** A live world-space frame; axis points out of the canal. */
@@ -267,6 +268,10 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
       material.clipShadows = settings.cutaway || state.clipShadows;
       material.transparent = nextTransparent;
       material.opacity = settings.xray && state.role === 'skin' ? settings.xrayOpacity : state.opacity;
+      // Custom outline shaders do not read the standard opacity uniform.
+      if (material instanceof THREE.ShaderMaterial && material.uniforms.uOutlineOpacity) {
+        material.uniforms.uOutlineOpacity.value = material.opacity;
+      }
       material.depthWrite = settings.xray && state.role === 'skin' ? false : state.depthWrite;
       material.side = nextSide;
     }
@@ -514,6 +519,9 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
         state.material.clipShadows = state.clipShadows;
         state.material.transparent = state.transparent;
         state.material.opacity = state.opacity;
+        if (state.material instanceof THREE.ShaderMaterial && state.material.uniforms.uOutlineOpacity) {
+          state.material.uniforms.uOutlineOpacity.value = state.opacity;
+        }
         state.material.depthWrite = state.depthWrite;
         state.material.side = state.side;
         state.material.needsUpdate = true;

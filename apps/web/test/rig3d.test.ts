@@ -640,16 +640,19 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       }
 
       // 6. Lip-tooth clearance in wide-open & happy smile
-      const hs = rig.root.getObjectByName('head_skin') as THREE.Mesh;
-      const hp = hs.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const lipsWide: { y: number; z: number }[] = [];
-      for (let i = 0; i < hp.count; i++) {
-        const x = hp.getX(i) - hbPos.x;
-        const y = hp.getY(i) - hbPos.y;
-        const z = hp.getZ(i) - hbPos.z;
-        if (Math.abs(x) < 0.008 && y > -0.075 && y < 0.015 && z > 0.082) lipsWide.push({ y, z });
-      }
-      lipsWide.sort((p1, p2) => p2.y - p1.y);
+      // Teeth and the head joint are in world space. Sample the deformed
+      // surface in that same frame, including any lift from the soles.
+      const lipProfile = (skin: THREE.Mesh, origin: THREE.Vector3) => {
+        const lips: { y: number; z: number }[] = [];
+        const v = new THREE.Vector3();
+        for (let i = 0; i < skin.geometry.getAttribute('position').count; i++) {
+          const { x, y, z } = skin.getVertexPosition(i, v).applyMatrix4(skin.matrixWorld).sub(origin);
+          if (Math.abs(x) < 0.008 && y > -0.075 && y < 0.015 && z > 0.082) lips.push({ y, z });
+        }
+        expect(lips.length).toBeGreaterThan(1);
+        return lips.sort((a, b) => b.y - a.y);
+      };
+      const lipsWide = lipProfile(rig.root.getObjectByName('head_skin') as THREE.Mesh, hbPos);
       let gapW = 0;
       let lowerLipZ = 0;
       for (let i = 0; i < lipsWide.length - 1; i++) {
@@ -668,20 +671,12 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       );
       try {
         smileRig.setOralState?.({ mode: 'auto' });
+        smileRig.root.position.set(0.17, 0.31, -0.4);
         smileRig.update?.(0.2, 0.5);
         smileRig.root.updateMatrixWorld(true);
         const shPos = new THREE.Vector3();
         smileRig.root.getObjectByName('head')!.getWorldPosition(shPos);
-        const sHs = smileRig.root.getObjectByName('head_skin') as THREE.Mesh;
-        const sHp = sHs.geometry.getAttribute('position') as THREE.BufferAttribute;
-        const sLips: { y: number; z: number }[] = [];
-        for (let i = 0; i < sHp.count; i++) {
-          const x = sHp.getX(i) - shPos.x;
-          const y = sHp.getY(i) - shPos.y;
-          const z = sHp.getZ(i) - shPos.z;
-          if (Math.abs(x) < 0.008 && y > -0.075 && y < 0.015 && z > 0.082) sLips.push({ y, z });
-        }
-        sLips.sort((p1, p2) => p2.y - p1.y);
+        const sLips = lipProfile(smileRig.root.getObjectByName('head_skin') as THREE.Mesh, shPos);
         let gapS = 0;
         let upperLipY = 0;
         for (let i = 0; i < sLips.length - 1; i++) {
@@ -816,7 +811,11 @@ describe('Universal 3D Skinned Human Rig & Multi-Pass AI Exporter', () => {
       // With only the skinned head in the ray test, an open mouth must hit its
       // lining even where no teeth, tongue or procedural cheeks cover the view.
       rig.root.updateMatrixWorld(true);
-      const mid = point(0).lerp(point(19), 0.5);
+      // Cast from the mouth as posed. The geometry attribute above is
+      // still in bind space, even after the jaw morph has run.
+      const posed = (column: number) =>
+        head.getVertexPosition(asset.headSrc.indexOf(rim[column]!), new THREE.Vector3()).applyMatrix4(head.matrixWorld);
+      const mid = posed(0).lerp(posed(19), 0.5);
       for (const angle of [-0.48, 0, 0.48]) {
         const towardCamera = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
         const ray = new THREE.Raycaster(mid.clone().addScaledVector(towardCamera, 0.3), towardCamera.negate());

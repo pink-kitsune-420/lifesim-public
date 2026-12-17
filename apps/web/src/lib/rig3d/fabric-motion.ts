@@ -1,3 +1,4 @@
+import { createSkirtFit } from './skirt-fit';
 import * as T from 'three';
 import { measure } from '../studio/profile';
 
@@ -8,6 +9,7 @@ const V = T.Vector3,
   h = 1 / 120;
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const finite = (v: T.Vector3) => Number.isFinite(v.x + v.y + v.z);
+type SeatPlane = { height: number; front: number; weight: number };
 type Capsule = { a: T.Vector3; axis: T.Vector3; inv: number; top: number; end: number };
 type ContactField = { capsules: Capsule[]; inner: T.Vector3[]; back: T.Vector3; side: T.Vector3; scale: number };
 const joint = (bones: T.Bone[], i: number, target: T.Vector3) => target.setFromMatrixPosition(bones[i]!.matrixWorld);
@@ -82,7 +84,7 @@ function createField(skin?: T.SkinnedMesh) {
 
 /** Coarse particles follow the animated cut. Only their displacement is mapped
  * back, retaining the original folds, weights, topology and pick indices. */
-function makePanel(mesh: T.Mesh, kind: FabricPanel) {
+function makePanel(mesh: T.Mesh, kind: FabricPanel, body?: T.SkinnedMesh) {
   const geo = mesh.geometry,
     p = geo.getAttribute('position'),
     normal = geo.getAttribute('normal');
@@ -153,6 +155,9 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel) {
         if (weights.getComponent(i, k) && !skin.skeleton.bones[indices.getComponent(i, k)]) return;
       }
   }
+  const fit = tube && skin && mesh.name === 'skirt' && body ? createSkirtFit(body, geo.index, rest) : undefined;
+  const surface: T.Vector3[] = [];
+  for (const i of used) surface[i] = new V();
   const matrices = skin?.skeleton.bones.map(() => new T.Matrix4());
   const world = new T.Matrix4(),
     weighted = new T.Matrix4();
@@ -283,13 +288,21 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel) {
     contacts = 0,
     layerSamples = 0,
     layerHits = 0;
-  function run(field: ContactField, steps: number, gustTime: number, direction: number) {
+  const local = new T.Matrix4(),
+    up = new V();
+  function run(field: ContactField, steps: number, gustTime: number, direction: number, seat?: SeatPlane) {
+    const fitting = fit?.prepare();
+    if (!steps && !fitting) {
+      restore();
+      return;
+    }
     pose();
     const scale = field.scale;
     contacts = 0;
     layerHits = 0;
     maxOffset = 0;
     layerSamples = 0;
+    if (!steps) ready = false;
     const jump = ready && cells.some((c) => c.prior.distanceToSquared(c.guide) > (0.32 * scale) ** 2);
     if (!ready || jump) {
       for (const c of cells) {
@@ -350,12 +363,30 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel) {
     end();
     const write = measure('fabric surface');
     for (const pt of points) {
-      const { free, guide, inverse, i, nodes, mix } = pt;
-      if (!free) continue;
+      const { free, guide, i, nodes, mix } = pt;
+      const tmp = surface[i]!;
       tmp.copy(guide);
+      if (!free) continue;
       for (let k = 0; k < 4; k++) tmp.addScaledVector(nodes[k]!.offset, mix[k]! * free);
-      if (project(field, tmp, free)) contacts++;
-      delta.subVectors(tmp, guide);
+      if (steps && project(field, tmp, free)) contacts++;
+    }
+    if (fitting) fit!.project(surface);
+    // Press the underside against the same support used for the legs.
+    // Ease past the front edge so the free hem can still hang down.
+    if (seat && fit && mesh.parent) {
+      local.copy(mesh.parent.matrixWorld).invert();
+      up.setFromMatrixColumn(mesh.parent.matrixWorld, 1);
+      for (const { free, i } of points) {
+        if (!free) continue;
+        const q = surface[i]!;
+        tmp.copy(q).applyMatrix4(local);
+        const gap = seat.height - tmp.y;
+        if (gap > 0) q.addScaledVector(up, gap * seat.weight * free * (1 - T.MathUtils.smoothstep(tmp.z, seat.front, seat.front + 0.05)));
+      }
+    }
+    for (const { free, guide, inverse, i } of points) {
+      if (!free) continue;
+      delta.subVectors(surface[i]!, guide);
       maxOffset = Math.max(maxOffset, delta.length());
       delta.applyMatrix3(inverse).clampLength(0, (tube ? 0.13 : 0.19) * free);
       if (!finite(delta)) {
@@ -366,7 +397,7 @@ function makePanel(mesh: T.Mesh, kind: FabricPanel) {
       }
       p.setXYZ(i, rest[3 * i]! + delta.x, rest[3 * i + 1]! + delta.y, rest[3 * i + 2]! + delta.z);
     }
-    if (tube) {
+    if (tube && steps) {
       for (let y = 1; y < rows; y++) for (let x = w / 4; x <= (3 * w) / 4; x++) field.inner.push(at(x, y).pos);
       layerSamples = field.inner.length;
     }
@@ -412,7 +443,7 @@ export function createFabricMotion(bones: T.Bone[], size: number, beforeReset?: 
   function register(mesh: T.Mesh, kind: FabricPanel) {
     if (disposed || panels.some((p) => p.mesh === mesh || p.mesh.geometry === mesh.geometry)) return;
     if (kind !== 'tube' && kind !== 'back') throw Error('Unknown fabric panel');
-    const panel = makePanel(mesh, kind);
+    const panel = makePanel(mesh, kind, skin);
     if (!panel) return;
     body ??= createField(skin);
     panels.push(panel);
@@ -423,13 +454,18 @@ export function createFabricMotion(bones: T.Bone[], size: number, beforeReset?: 
       if (i >= 0) panels.splice(i, 1);
     };
   }
-  function update(dt: number, held?: T.Mesh) {
-    if (!enabled || !panels.length || !body) return;
+  function update(dt: number, held?: T.Mesh, seat?: SeatPlane) {
+    if (!panels.length || !body) return;
     if (!Number.isFinite(dt) || dt < 0 || dt > 0.2) {
       reset();
       return;
     }
     if (dt === 0) return;
+    // Keep the posed cut fitted without advancing particles or gusts.
+    if (!enabled) {
+      for (const panel of panels) if (panel.mesh !== held && panel.mesh.name === 'skirt') panel.run(body.field, 0, 0, 0, seat);
+      return;
+    }
     accumulator += dt;
     const steps = Math.min(24, Math.floor((accumulator + 1e-9) / h));
     if (!steps) return;
@@ -438,7 +474,7 @@ export function createFabricMotion(bones: T.Bone[], size: number, beforeReset?: 
     const start = measure('fabric frame');
     body.pose(bones, size);
 
-    for (const panel of panels) if (panel.mesh !== held) panel.run(body.field, steps, gustTime, direction);
+    for (const panel of panels) if (panel.mesh !== held) panel.run(body.field, steps, gustTime, direction, seat);
     gustTime = Math.max(0, gustTime - steps * h);
     start();
   }

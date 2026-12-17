@@ -57,6 +57,8 @@ export interface Rig3DDetailState {
 
 /** Per-rig build options (T-2554). Every field is optional; a plain build follows the Anatomy Detail setting. */
 export interface Rig3DBuildOptions {
+  /** Transient Studio state when a slider rebuilds the same actor. */
+  previousCirculation?: AnatomyTelemetry['circulatory'];
   /** Optional lifetime for one view's last fitted hair shape. Each rig still
    * owns fresh materials, transforms and geometry. Drop the key with the view. */
   fitScope?: object;
@@ -110,6 +112,11 @@ export type BodyAnimationId =
   | 'slime-bounce'
   | 'aquatic-swim'
   | 'tentacle-sway'
+  | 'cast-ward'
+  | 'grimoire'
+  | 'mimic-surprise'
+  | 'tentacle-wave'
+  | 'tentacle-fan'
   | 'multi-arm-gesture';
 
 export type HandPoseId = 'relaxed' | 'open' | 'fist' | 'point' | 'pinch' | 'cylinder-grip' | 'popsicle-hold' | 'cup-hold' | 'wave' | 'peace';
@@ -141,6 +148,8 @@ export type InteractionSocketId =
   | 'groundCenter';
 
 export interface SocketTransform {
+  /** False when the anatomical endpoint is absent. Coordinates remain available to legacy editors. */
+  available?: boolean;
   position: THREE.Vector3;
   quaternion: THREE.Quaternion;
   forward: THREE.Vector3;
@@ -216,6 +225,8 @@ export interface FullAnimationInput {
   retreatFeet?: readonly [THREE.Vector3Like, THREE.Vector3Like] | null;
   plantFeet?: boolean;
   fitHandReach?: boolean;
+  /** World-space inward normal for the active hand when walking abreast. */
+  pairPalm?: { side: 'left' | 'right'; inward: THREE.Vector3Like; raised: boolean } | null;
   bodyLoop?: BodyAnimationId;
   leftHandPose?: HandPoseId;
   rightHandPose?: HandPoseId;
@@ -271,6 +282,7 @@ export interface RigPlaybackOptions {
 }
 
 export interface RigDebugOverlayOptions {
+  anatomyLayer?: 'organs' | 'skeleton' | 'musculature' | 'circulation';
   showBones?: boolean;
   showMuscles?: boolean;
   wireframe?: boolean;
@@ -319,13 +331,20 @@ export interface Rig3DInstance {
   setPlayback?: (opts: RigPlaybackOptions) => void;
   setDebugOverlay?: (opts: RigDebugOverlayOptions) => void;
   setLookAtTarget?: (worldPos: THREE.Vector3 | null) => void;
+  tentacleRadius?: number;
+  greetWithTentacle?: (goal: THREE.Vector3, weight: number) => number;
   setHandIkTarget?: (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => void;
   attachPropToSocket?: (socket: InteractionSocketId, object: THREE.Object3D) => () => void;
   getSolePlane?: () => number;
   /** Lowest visible foot and shoe vertex in world space, for static stage shadows. */
+  setFurnitureSupport?: (support?: import('./furniture-support').FurnitureSupport, immediate?: boolean, changeOfFrame?: THREE.Matrix4) => void;
   getPosedSoleY?: () => number | undefined;
+  /** Current lower support points in world space, reused on subsequent frames. */
+  getStageContacts?: () => readonly THREE.Vector3[];
   getBraceFit?: () => Readonly<{ top: number; step: number }> | undefined;
   getInteractionSockets?: () => Record<InteractionSocketId, SocketTransform>;
+  getSaliva?: () => import('./saliva').SalivaReading;
+  requestSpit?: () => boolean;
   getOralDebugMetrics?: () => OralDebugMetrics | null;
   getAnatomyTelemetry?: () => AnatomyTelemetry | null;
   getOrifices?: () => Rig3DOrificeDefinition[];
@@ -334,9 +353,12 @@ export interface Rig3DInstance {
   resetAllOrifices?: () => void;
   getOrificeState?: (id: string) => Rig3DOrificeInput | null;
   getOrificeMetrics?: (id?: string) => Record<string, Rig3DOrificeMetrics>;
-  update: (dtSeconds: number, elapsedSeconds: number) => void;
+  /** A pair preview can queue the receiving rig's surface pass until clearance is known. Drain within this frame. */
+  update: (dtSeconds: number, elapsedSeconds: number, deferSurfaces?: (finish: () => void) => void) => void;
   updateVisibility?: (camera?: THREE.Camera) => void;
   getJointWorldPositions: () => JointWorldMap;
+  /** Optional posed geometry for the Studio collision inspector. */
+  readonly contactLayout?: import('./body-clearance').ContactLayout;
   getBoundingMetrics: () => { minY: number; maxY: number; centerY: number; height: number };
   /** Pose signals (hip flexion/abduction, cleft spread) from the last update (T-2518). */
   getPoseSignals?: () => Rig3DPoseSignals;
@@ -352,7 +374,7 @@ export interface Rig3DInstance {
   /** Live world-space inspection path for the mouth or a registered body port (T-2521). */
   getInspectionPort?: (id: string) => Rig3DInspectionPort | null;
   /** Put a hand on a port, or take it away with null. Several hands may work one port at once. False when refused. */
-  setPortFingers?: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null) => boolean;
+  setPortFingers?: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null, owner?: symbol) => boolean;
   getPortFingers?: () => Rig3DFingerEffectorStatus[];
   /** Object profiles this character may use (adult-only ones only for adults with an enabled 18+ edition). */
   getSceneShapes?: () => Rig3DObjectShapeSpec[];

@@ -1,3 +1,5 @@
+import { characterOptions,irisTints,markSlots, decodeMark } from '@lifesim/bundled';
+import { DEFAULT_GUM_COLOR } from '../rig3d/gum-motion';
 import { wardrobeFor } from './wardrobe';
 import {
   garmentLayers,
@@ -6,7 +8,7 @@ import {
   CHARACTER_BODY_OPTIONS,
   CHARACTER_FACE_OPTIONS,
   CHARACTER_HAIR_MODULAR_OPTIONS,
-  CHARACTER_SPECIES_OPTIONS,
+  CHARACTER_SPECIES_OPTIONS, BONE_MATERIALS, BONE_REGIONS, BONE_OVERRIDES,
   CHARACTER_ADAPTIVE_RIG_OPTIONS,
   CHARACTER_DENTAL_OPTIONS,
   NAIL_FINISHES,
@@ -95,6 +97,8 @@ const options = {
   ...CHARACTER_FACE_OPTIONS,
   ...CHARACTER_HAIR_MODULAR_OPTIONS,
   ...CHARACTER_SPECIES_OPTIONS,
+  boneMaterial: BONE_MATERIALS,
+  ...Object.fromEntries(Object.keys(BONE_REGIONS).map(key => [key, BONE_OVERRIDES])),
   lowerBody: CHARACTER_ADAPTIVE_RIG_OPTIONS.lowerBody,
   armPairs: CHARACTER_ADAPTIVE_RIG_OPTIONS.armPairs,
   wingPairs: CHARACTER_ADAPTIVE_RIG_OPTIONS.wingPairs,
@@ -118,6 +122,12 @@ const options = {
   circulatoryFluidId: CHARACTER_ADAPTIVE_RIG_OPTIONS.circulatoryFluidId,
   thermoregulationMode: CHARACTER_ADAPTIVE_RIG_OPTIONS.thermoregulationMode,
   internalOrganOverride: CHARACTER_ADAPTIVE_RIG_OPTIONS.internalOrganOverride,
+  ...characterOptions,
+  repairAbility: CHARACTER_ADAPTIVE_RIG_OPTIONS.repairAbility,
+  lungType: CHARACTER_ADAPTIVE_RIG_OPTIONS.lungType,
+  pumpType: CHARACTER_ADAPTIVE_RIG_OPTIONS.pumpType,
+  abdominalType: CHARACTER_ADAPTIVE_RIG_OPTIONS.abdominalType,
+  exchangeModel: CHARACTER_ADAPTIVE_RIG_OPTIONS.exchangeModel,
   dentalAlignment: CHARACTER_DENTAL_OPTIONS.alignment,
   enamelCare: CHARACTER_DENTAL_OPTIONS.enamelCare,
   orthodontics: CHARACTER_DENTAL_OPTIONS.orthodontics,
@@ -197,6 +207,31 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
   const r = new Registry(wardrobe.check);
   r.register(
     ...bodyDefinitions,
+    ...irisTints.map((key):Definition=>({
+      id:prefix+key,owner:'lifesim',label:key,type:'string',category:'Appearance',level:'advanced',control:'color',
+      default:'',validate:v=>v===''||typeof v==='string' && /^#[a-f0-9]{6}$/i.test(v)?undefined:'Choose an iris color.',
+      affects:['structural'],preset:true,animatable:false,
+    })),
+    ...markSlots.map((key,i):Definition=>({
+      id:prefix+key, owner:'lifesim',label:'Skin mark '+(i+1), type:'string',category:'Appearance',
+      level:'advanced',control:'text',default:'',affects:['structural'],preset:true,animatable:false,
+      validate:v=>v===''||decodeMark(v)?undefined:'Choose an exposed skin surface.',
+    })),
+    {
+      id: prefix + 'gumColor',
+      owner: 'lifesim',
+      label: 'Gum color',
+      type: 'string',
+      category: 'Appearance',
+      level: 'advanced',
+      control: 'color',
+      default: DEFAULT_GUM_COLOR,
+      validate: (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? undefined : 'Enter a six-digit hex color.',
+      affects: ['structural'],
+      preset: true,
+      animatable: true,
+      interpolation: 'step',
+    },
     ...garmentHandles.map(({ key, label, styles, direction, increase, decrease }): Definition => ({
       id: prefix + key,
       label,

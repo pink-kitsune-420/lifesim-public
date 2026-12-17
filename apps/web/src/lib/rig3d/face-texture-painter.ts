@@ -129,7 +129,25 @@ export function resolveMakeupConfig(pal: Pick<RigPalette, 'makeupStyle' | 'makeu
 import type { ArtStyleRender } from '@lifesim/images';
 import { resolveEffectiveFaceArchetype, type RigStyleProfile } from './style-profile';
 
+export function resolveLiner(pal: RigPalette, ramps: CharacterRamps, profile: Pick<RigStyleProfile, 'theme'>) {
+  const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
+  const { eyelinerStyle: style } = resolveMakeupConfig(pal, ramps);
+  const stylized = arch !== 'realistic';
+  const bold = style === 'dramatic' || arch === 'sharp-cool';
+  const winged = bold || style === 'winged' || arch === 'classic-90s';
+  const base = style === 'dramatic' ? 4.2 : style === 'winged' ? 3.2 : style === 'tightline' ? 2.3 : 1.6;
+  return {
+    color: mixHex(ramps.hair.deepShade, '#120c10', style === 'dramatic' || stylized ? 0.92 : 0.78),
+    opacity: style === 'none' ? (stylized ? 0.78 : 0.38) : style === 'dramatic' ? 0.94 : 0.84,
+    width: base + (arch === 'soft-moe' || arch === 'classic-90s' ? 1.4 : arch === 'sharp-cool' ? 1 : stylized ? 0.7 : 0),
+    wing: winged ? (bold ? 11 : 7) : 0,
+    tick: arch === 'classic-90s' || arch === 'soft-moe',
+    lift: winged ? (bold ? 6 : 3.2) : 0,
+  };
+}
+
 export interface FacePaintOptions {
+  fittedLiner?: boolean;
   pal: RigPalette;
   ramps: CharacterRamps;
   render: ArtStyleRender;
@@ -249,7 +267,7 @@ export function paintUniversalHumanSkinCanvas(
   const painterly = profile?.painterlyStrength ?? (R.texture > 0.25 ? 0.8 : 0);
   const faceArch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile ?? { theme: R.cel ? 'soft-anime-cel' : 'semi-realistic-anime' });
   const isCleanAnime = R.nose === 'dot' || faceArch === 'soft-moe' || faceArch === 'classic-90s' || faceArch === 'modern-anime';
-  const isStylizedLine = faceArch !== 'realistic';
+  const liner = resolveLiner(pal, ramps, profile ?? { theme: R.cel ? 'soft-anime-cel' : 'semi-realistic-anime' });
 
   const age = pal.age ?? 26;
   const energyPct = pal.energyPct ?? 75;
@@ -453,25 +471,19 @@ export function paintUniversalHumanSkinCanvas(
     }
 
     ctx.save();
-    ctx.strokeStyle = mixHex(ramps.hair.deepShade, '#120c10', makeup.eyelinerStyle === 'dramatic' || isStylizedLine ? 0.92 : 0.78);
+    ctx.strokeStyle = liner.color;
     ctx.lineCap = 'round';
-    const baseLinerW =
-      makeup.eyelinerStyle === 'dramatic' ? 4.2 : makeup.eyelinerStyle === 'winged' ? 3.2 : makeup.eyelinerStyle === 'tightline' ? 2.3 : 1.6;
-    ctx.lineWidth =
-      baseLinerW + (faceArch === 'soft-moe' || faceArch === 'classic-90s' ? 1.4 : faceArch === 'sharp-cool' ? 1.0 : isStylizedLine ? 0.7 : 0);
-    ctx.globalAlpha = makeup.eyelinerStyle === 'none' ? (isStylizedLine ? 0.78 : 0.38) : makeup.eyelinerStyle === 'dramatic' ? 0.94 : 0.84;
-    ctx.beginPath();
-    ctx.moveTo(pIn[0], pIn[1]);
-    ctx.quadraticCurveTo(pTop[0], pTop[1] - (faceArch === 'classic-90s' ? 3.2 : 1.5), pOut[0], pOut[1]);
-    if (makeup.eyelinerStyle === 'winged' || makeup.eyelinerStyle === 'dramatic' || faceArch === 'sharp-cool' || faceArch === 'classic-90s') {
-      const wingLen = makeup.eyelinerStyle === 'dramatic' || faceArch === 'sharp-cool' ? 11 : 7;
-      const wingLift = makeup.eyelinerStyle === 'dramatic' || faceArch === 'sharp-cool' ? 6 : 3.2;
-      ctx.lineTo(pOut[0] + side * wingLen, pOut[1] - wingLift);
+    if (!opts.fittedLiner) {
+      ctx.lineWidth = liner.width;
+      ctx.globalAlpha = liner.opacity;
+      ctx.beginPath();
+      ctx.moveTo(pIn[0], pIn[1]);
+      ctx.quadraticCurveTo(pTop[0], pTop[1] - (faceArch === 'classic-90s' ? 3.2 : 1.5), pOut[0], pOut[1]);
+      if (liner.wing) ctx.lineTo(pOut[0] + side * liner.wing, pOut[1] - liner.lift);
+      ctx.stroke();
     }
-    ctx.stroke();
 
-    if (faceArch === 'classic-90s' || faceArch === 'soft-moe') {
-      // Lower outer anime lash accent ticks
+    if (!opts.fittedLiner && (faceArch === 'classic-90s' || faceArch === 'soft-moe')) {
       ctx.lineWidth = 2.0;
       ctx.globalAlpha = 0.72;
       ctx.beginPath();

@@ -56,6 +56,7 @@ export interface Rig2DStageRenderOptions {
   texturedMode?: boolean;
   modAnimations?: readonly Rig3DAnimationHook[];
   pairActionId?: string | null;
+  pairPermitted?: boolean;
   pairPhase?: number;
   backdropColor?: string | null;
 }
@@ -328,6 +329,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     texturedMode,
     modAnimations,
     pairActionId = null,
+    pairPermitted = false,
     pairPhase = 0,
     backdropColor = null,
   } = opts;
@@ -434,9 +436,15 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
       animationState: primary.animationState,
       oralState: primary.oralState,
       pairActionId,
+      pairPermitted: pairPermitted === true && typeof pairActionId === 'string' && !!pairActionId.trim(),
       pairPhase,
     };
-    hooksExecuted += invokeAttachmentHooks(primaryHooks, 'pair-between', betweenCtx);
+    // Ordinary depth effects remain available without a selected action.
+    const pairHooks = primaryHooks.filter(h => !h.adultOnly || (
+      betweenCtx.pairPermitted && Number.isFinite(betweenCtx.actorAge) &&
+      Number.isFinite(betweenCtx.partnerAge) && compHooks.includes(h)
+    ));
+    hooksExecuted += invokeAttachmentHooks(pairHooks, 'pair-between', betweenCtx);
 
     hooksExecuted += renderSingleActor(
       ctx,
@@ -452,7 +460,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
       pairPhase,
       primaryHooks,
     );
-    hooksExecuted += invokeAttachmentHooks(primaryHooks, 'pair-foreground', betweenCtx);
+    hooksExecuted += invokeAttachmentHooks(pairHooks, 'pair-foreground', betweenCtx);
   } else {
     hooksExecuted += renderSingleActor(
       ctx,

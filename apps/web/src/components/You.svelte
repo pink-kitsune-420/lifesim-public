@@ -174,6 +174,7 @@
       reductionPct: Math.round(z.permanentReduction * 100),
       irritationPct: Math.round(z.irritation * 100),
     }));
+    const profilePinned=!!me.flags.biologyProfile;
     const bioSummary = divergentNeedSummaryOf(g, me.id);
     const sensoryProfile = sensoryProfileOf(g, me.id);
     const sensoryCues = generatePerceptionObservations(sensoryProfile, { ambientTempC: 22, npcCount: 1 });
@@ -184,6 +185,7 @@
       voiceProfile,
       bodyHair,
       bodyHairZones,
+      profilePinned,
       bioSummary,
       sensoryProfile,
       sensoryCues,
@@ -381,6 +383,9 @@
         />
         <span>Myomer Hypertrophy</span>
       </label>
+      {#if v.profilePinned}
+        <button type="button" onclick={()=>session.mutate(g=>g.setFlag(g.player.id,'biologyProfile',null))}>Follow species biology</button>
+      {/if}
       <select
         aria-label="Tactile Feel Curve"
         value={v.sensoryProfile.feelCurve}

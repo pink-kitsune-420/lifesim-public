@@ -21,25 +21,43 @@
 </script>
 
 {#if telemetry}
+  {@const c = telemetry.circulatory}
+  {@const medium = c.respiratory?.medium ?? 'blood'}
   <section class="telemetry-panel" aria-label="Anatomy telemetry">
+    {#if c.respiratory}
+      <small>
+        Simulated · {c.respiratory.pump} pump · {c.respiratory.exchange} exchange
+        {#if c.carbonDioxideLoad !== undefined}
+          · CO₂ load {c.carbonDioxideLoad.toFixed(2)}×{/if}
+      </small>
+    {/if}
     <div class="vitals-row">
       <div class="vital-card">
-        <span class="vital-label">Heart Rate</span>
-        <strong>{telemetry.circulatory.heartRateBpm} BPM</strong>
+        <span class="vital-label">{c.respiratory?.pump === 'biological' ? 'Heart rate' : 'Pump rate'}</span>
+        <strong>{c.respiratory?.pump === 'none' ? '—' : c.heartRateBpm + ' BPM'}</strong>
         <div class="pulse-bar" aria-hidden="true">
           <div class="pulse-fill" style={`width:${Math.round(telemetry.circulatory.pulseWave * 100)}%`}></div>
         </div>
       </div>
       <div class="vital-card">
-        <span class="vital-label">Blood Flush / SpO₂</span>
-        <strong>{Math.round(telemetry.circulatory.cheekFlush * 100)}% · {telemetry.circulatory.bloodOxygenPct}%</strong>
+        <span class="vital-label">{medium === 'blood' ? 'Flush / SpO₂' : medium === 'coolant' ? 'Coolant heat' : 'Medium'}</span>
+        <strong>
+          {medium === 'blood'
+            ? Math.round(c.cheekFlush * 100) + '% · ' + c.bloodOxygenPct + '%'
+            : medium === 'coolant'
+              ? c.coolantHeat === undefined
+                ? 'Standard'
+                : Math.round(c.coolantHeat * 100) + '%'
+              : medium}
+        </strong>
+        {#if c.carbonDioxideLoad!==undefined}<small>CO₂ load · {c.carbonDioxideLoad.toFixed(2)}×</small>{/if}
         <div class="pulse-bar" aria-hidden="true">
-          <div class="pulse-fill flush" style={`width:${Math.round(telemetry.circulatory.facePerfusion * 100)}%`}></div>
+          <div class="pulse-fill flush" style={`width:${Math.round((medium === 'blood' ? c.facePerfusion : (c.coolantHeat ?? 0)) * 100)}%`}></div>
         </div>
       </div>
       <div class="vital-card">
-        <span class="vital-label">Respiration</span>
-        <strong>{telemetry.circulatory.respirationRateBpm} /min</strong>
+        <span class="vital-label">{medium === 'coolant' ? 'Cooling cycle' : 'Respiration'}</span>
+        <strong>{c.respiratory?.exchange==='diffuse'?'Diffusion':c.respiratory?.exchange==='none'?'—':c.respirationRateBpm+' /min'}</strong>
         <div class="pulse-bar" aria-hidden="true">
           <div
             class="pulse-fill resp"

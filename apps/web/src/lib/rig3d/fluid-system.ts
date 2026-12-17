@@ -193,6 +193,8 @@ export interface Rig3DFluidSystem {
     originWorld: THREE.Vector3;
     velocityWorld: THREE.Vector3;
     count?: number;
+    /** Time already airborne on the frame of emission. */
+    firstStepSeconds?: number;
     radiusMm?: number;
     profile?: FluidProfileSpec;
   }): void;
@@ -220,7 +222,7 @@ const DEFAULT_CLEAR_PROFILE: FluidProfileSpec = {
   paletteSlot: 0,
 };
 
-const SALIVA_PROFILE: FluidProfileSpec = {
+export const SALIVA_PROFILE: FluidProfileSpec = {
   id: 'saliva',
   colorHex: '#f5f8fc',
   opacity: 0.1,
@@ -712,7 +714,7 @@ export function createFluidSystem(opts: {
       }
       return moved;
     },
-    emitBallisticStream({ originWorld, velocityWorld, count = 4, radiusMm = 2.4, profile = DEFAULT_CLEAR_PROFILE }) {
+    emitBallisticStream({ originWorld, velocityWorld, count = 4, firstStepSeconds, radiusMm = 2.4, profile = DEFAULT_CLEAR_PROFILE }) {
       if (qualityMode !== 'dynamic') return;
       const slot = applyProfileToPalette(profile);
       for (let i = 0; i < count; i++) {
@@ -722,6 +724,7 @@ export function createFluidSystem(opts: {
         vel.y += Math.abs(jitter) * 0.5;
         pools.emitDroplet({
           position: originWorld.clone(),
+          firstStepSeconds,
           velocity: vel,
           radiusMm: radiusMm * (0.85 + 0.3 * (i / Math.max(1, count))),
           colorHex: profile.colorHex,

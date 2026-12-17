@@ -1,9 +1,32 @@
+import { AnimationTargets } from './animation-targets';
+import { buildEyewear } from './eyewear';
+import { surfaceCode } from './surface-finish';
+import { createMobility, trimResidual, hasHand, hasFoot, supportsLegEquipment, residualFraction } from './mobility';
+import {auxiliaryEyes} from './auxiliary-eyes';
+import { repairPlan } from '@lifesim/bundled';
+import {partnerPort,registerHandEndpoint} from './pair-hands';
+import { pigmentEars,mountPinnae } from './auricle';
+import { fitLiner } from './lid-ink';
+import {fitPiercings} from './ear-piercing';
+import {fittedMark,registerMarkSurface} from './skin-pick';
+import { bindFaceMarks, markVectors } from './skin-ink';
+import { SCOPE_RADIUS_MM } from './interior-camera';
+import { createDigestiveStudy } from './digestive-study';
+import { createAnatomyLayer, createSkeletalBody, type AnatomyLayer } from './anatomy-layers';
+import { createContactReader } from './contact-reader';
+import { createFurnitureFit } from './furniture-support';
+import { createSaliva } from './saliva';
+import { SALIVA_PROFILE } from './fluid-system';
+import { biteSeconds, DEFAULT_GUM_COLOR, gumMotion } from './gum-motion';
+import { createBubbleFilm } from './bubble-film';
+import { trunkWaist } from './centaur-waist';
 import { createElbowBend } from './elbow-bend';
 import { bindBendPanels, bendPanelBytes, type BendPanel } from './bend-panels';
 import { attachHandLoad } from './palm-contact';
 import { compressedChestSites } from './chest-compression';
 import { buildFootwear } from './fitted-footwear';
 import { fitStance } from './stance';
+import { createFloorContacts } from './floor-contacts';
 import { updateDynamicNormals } from './dynamic-normals';
 import { BUILTIN_POSES, outerwearPath } from '@lifesim/bundled';
 import { timed as timeStudioStage } from '../studio/profile';
@@ -13,6 +36,7 @@ import { createHeadwearDressing, fittedHeadwear } from './headwear';
 import { createJacketDressing, type JacketDressing } from './jacket-dressing';
 import { createGarmentAdjustments, type GarmentAdjustments } from './garment-adjustments';
 import { wardrobeFor } from '../studio/wardrobe';
+import { createSpellProps } from './fantasy-effects';
 import { createFabricMotion } from './fabric-motion';
 import { createGarmentMotion } from './garment-motion';
 import { createSwingClearance } from './swing-clearance';
@@ -39,6 +63,7 @@ import {
   type SkinUndertoneId,
 } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
+import { abdominalPlan, respiratoryPlan } from './respiration';
 import { createAnatomyPhysiologyEngine, type AnatomyTelemetry } from './anatomy-physiology';
 import { createOutlineMesh } from './anime-toon-material';
 import { createBodyAnimationController, type BodyFrameResult } from './body-animation';
@@ -47,8 +72,8 @@ import { createBaseBodyHairController } from './body-hair-builder';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
 import { createLipPose } from './lip-pose';
 import { resolveBodyPlanDescriptor, computeTopologyMetrics, appendAdaptiveExtensionBones, shouldCullBipedalLegTriangle } from './body-plan';
-import { createSpeciesModelController } from './species-model-builder';
-import { createBionicLimbController, fitSkinInsideSleeves } from './bionic-limb-builder';
+import { applySpeciesMarkings, createSpeciesModelController } from './species-model-builder';
+import { createBionicLimbController } from './bionic-limb-builder';
 import { createGeneticModsController } from './genetic-mods-builder';
 import { createInternalOrgansController } from './internal-organs-builder';
 import { inspectMeshQuality, inspectSurfaceBulge, type SurfaceBulgeOptions } from './mesh-quality';
@@ -111,7 +136,7 @@ import {
   type TorsoPortSystem,
 } from './body-ports';
 import { createFluidSystem, resolveCirculatoryFluid, type FluidSystemPortTelemetry, type Rig3DFluidSystem } from './fluid-system';
-import { advanceSceneContacts, releasePortScene, createSceneObjectRenderer } from './port-scenes';
+import { checkPortSceneAccess, advanceSceneContacts, releasePortScene, createSceneObjectRenderer } from './port-scenes';
 import { samplePortLumenRadius, type Rig3DInspectionPort } from './inspection';
 import { createFingerEffectorSystem } from './finger-effectors';
 import { colliderBoundingRadiusMm, normalizeColliderShape, placeCollider, placedCorePoint, placedSignedDistanceMm } from './collider-shapes';
@@ -170,6 +195,7 @@ import {
 } from './universal-human-data';
 import {
   createClothingMaterial,
+  createMouthCavityMaterial,
   createEyelashMaterial,
   createFeatheredHairStrandMaterial,
   createMatchingSkinMaterial,
@@ -549,6 +575,10 @@ export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vec
 }
 
 export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender, buildOptions: Rig3DBuildOptions = {}): Rig3DInstance {
+  if (pal.skinMarks?.length) {
+    const repair = repairPlan(pal);
+    pal = { ...pal, skinMarks: pal.skinMarks.map(m => ({ ...m, repair })) };
+  }
   const render = styleRender ?? resolveArtStyle().render;
   // Anatomy Detail this rig starts at: the device setting, or a per-rig preset (a slider-drag draft, T-2554).
   const startDetail = buildOptions.detailPreset ?? getActiveAnatomyDetail();
@@ -574,6 +604,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const root = new THREE.Group();
   root.name = 'lifesim_universal_human_rig';
+  if (pal.speciesModel === 'ghost') root.userData.ghostTouch = pal.ghostTouch ?? 'phase';
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -662,12 +693,16 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   const bodyPlan = resolveBodyPlanDescriptor(pal);
   const topologyMetrics = computeTopologyMetrics(bodyPlan, ev.scaleY ?? 1);
+  // A slime can retain its nucleus and locomotion under an opaque shell.
+  // Keep automatic surfaces on legacy custom gelatinous bodies translucent.
+  const gelSurface = bodyPlan.surfaceMedium === 'translucent-gel' ||
+    (topologyMetrics.isGelatinous && (!pal.surfaceMedium || pal.surfaceMedium === 'auto'));
   const circulatoryFluid = resolveCirculatoryFluid(
-    (pal.circulatoryFluidId as Parameters<typeof resolveCirculatoryFluid>[0]) ?? undefined,
+    ((pal.circulatoryFluidId ?? pal.biology?.circulatoryFluidId) as Parameters<typeof resolveCirculatoryFluid>[0]) ?? undefined,
     pal.circulatoryFluidHex,
   );
   const extensionBones: THREE.Bone[] = [];
-  appendAdaptiveExtensionBones(extensionBones, bonesByName, bodyPlan);
+  appendAdaptiveExtensionBones(extensionBones, bonesByName, bodyPlan, ev.scaleXZ, ev.scaleY);
   const activeHand = pal.handlingBag?.profile.hand === 'left' ? 'l' : 'r';
   const pad = pal.handlingBag ? attachHandLoad(activeHand, bonesByName) : undefined;
   root.updateMatrixWorld(true);
@@ -701,26 +736,54 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   endSkeleton();
   const endMaterials = measure('materials and textures');
   // 2. Materials & 1024x1024 Skin Albedo + 512x512 Per-Zone Roughness Map
-  const skinTexPack = buildUniversalSkinTextures({ pal, ramps, render, exprOverride: pal.expression ?? 'calm' }, asset.landmarks, profile);
+  const skinTexPack = buildUniversalSkinTextures({ fittedLiner: true, pal, ramps, render, exprOverride: pal.expression ?? 'calm' }, asset.landmarks, profile);
   trackTex(skinTexPack.albedoMap);
   trackTex(skinTexPack.roughnessMap);
   trackTex(skinTexPack.bumpMap);
   const skinMat = trackMat(createUniversalSkinMaterial(skinTexPack.albedoMap, skinTexPack.roughnessMap, ramps, render, profile, skinTexPack.bumpMap));
-  if (topologyMetrics.isGelatinous) {
+  if (pal.speciesPigment) {
+    const motifs = ['flecks', 'leaf', 'stripe', 'patch', 'countershade', 'scale', 'circuit', 'plume', 'marble'];
+    skinMat.userData.bodyPattern = new THREE.Vector4(
+      1 + motifs.indexOf(pal.speciesPigment.motif), 1 / Math.max(0.1, ev.scaleY), restWorldPositions[3]!.y, 0,
+    );
+    skinMat.userData.bodyPigment = new THREE.Color(pal.speciesPigment.accent);
+  }
+  if (gelSurface) {
     skinMat.transparent = true;
-    skinMat.opacity = 0.72;
+    skinMat.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
     skinMat.depthWrite = false;
     skinMat.userData.isGelatinous = true;
   }
   // Animated detail/tint channels (T-2527), shared by the torso material and every material made from it.
+  if (pal.tattooStyle && pal.tattooStyle !== 'none') {
+    const origin = ev.eyeCenterL.clone().lerp(ev.eyeCenterR, 0.5);
+    skinMat.userData.cheekFrame = new THREE.Vector4(origin.x, origin.y, origin.z, 1000 / ev.headSize);
+    skinMat.userData.cheekInk = { crescent: 1, thorn: 2, rune: 3 }[pal.tattooStyle];
+  }
+  skinMat.userData.markSurface = true;
+  const skinMarks=pal.skinMarks?.filter(m=>m.anchor?.part!=='plate' && m.anchor?.part!=='extension').map(m=>fittedMark(m,ev));
+  if(skinMarks?.length){
+    const data=markVectors(skinMarks, bodyPlan.surfaceMedium);
+    skinMat.userData.skinMarks=data;
+    skinMat.defines={...skinMat.defines,SKIN_MARK_ROWS:data.length};
+  }
   setSkinNailFinishes(skinMat, pal);
   const surfaceChannels = createSurfaceChannels(skinMat.userData.perfusionUniforms as SurfaceChannelUniforms);
 
   const eyePattern = typeof pal.customAnatomy?.geneticEyePattern === 'string' ? pal.customAnatomy.geneticEyePattern : undefined;
   const pupilScale = 0.92 + clamp(pal.arousalDilate ?? 0.25, 0, 1) * 0.24;
-  const eyePack = createPbrEyeMaterial(ramps, render, profile, pupilScale, pal.faceArchetype, eyePattern);
-  trackMat(eyePack.material);
-  trackTex(eyePack.map);
+  function makeEye(design?:string,tint?:string,shape?:string){
+    const pattern=design && design!=='inherit' ? design : eyePattern;
+    const colors=tint && /^#[a-f0-9]{6}$/i.test(tint)
+      ? buildCharacterRamps({...pal,eyeColor:tint},(pal.skinUndertone as SkinUndertoneId|undefined)??'neutral',render,phys.pumpFlush) : ramps;
+    const pack=createPbrEyeMaterial(colors,render,profile,pupilScale,pal.faceArchetype,pattern,shape);
+    trackMat(pack.material);trackTex(pack.map);
+    return {...pack,colors,pattern,shape};
+  }
+  const eyePack=makeEye(pal.leftOptic,pal.leftIrisTint,pal.leftIrisShape);
+  const rightPack=pal.leftOptic===pal.rightOptic && pal.leftIrisTint===pal.rightIrisTint && pal.leftIrisShape===pal.rightIrisShape
+    ? eyePack : makeEye(pal.rightOptic,pal.rightIrisTint,pal.rightIrisShape);
+  const eyePacks=rightPack===eyePack?[eyePack]:[eyePack,rightPack];
 
   const lashPack = createEyelashMaterial(ramps.hair.deepShade, render);
   trackMat(lashPack.material);
@@ -738,19 +801,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   trackMat(hairAccentPack.material);
   trackTex(hairAccentPack.map);
 
-  const mouthCavityMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#ffffff'),
-      emissive: new THREE.Color('#22060c'),
-      emissiveIntensity: 0.26,
-      roughness: 0.34,
-      metalness: 0.0,
-      envMapIntensity: 0.2,
-      vertexColors: true,
-      side: THREE.DoubleSide,
-      visible: !topologyMetrics.isGelatinous,
-    }),
-  );
+  const mouthCavityMat = trackMat(createMouthCavityMaterial());
+  let inspectingMouth = false;
+  let digestiveStudy: ReturnType<typeof createDigestiveStudy> | undefined;
+  let tractPreview: ReturnType<typeof createDigestiveStudy> | undefined;
+  const abdominalType = abdominalPlan(pal);
+  mouthCavityMat.visible = !gelSurface;
 
   const attachSkinnedOutline = (
     name: string,
@@ -763,7 +819,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (name === 'head_skin') {
       const cavityOutlineMat = trackMat(headOutlineMat.clone());
       cavityOutlineMat.visible = false;
-      material = [headOutlineMat, cavityOutlineMat];
+      const contour = trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, true));
+      contour.defines = { HEAD_CONTOUR: 1 };
+      material = [contour, cavityOutlineMat];
     }
     const ol = new THREE.SkinnedMesh(geo, material);
     ol.name = `${name}_outline`;
@@ -784,10 +842,27 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const endMeshes = measure('core meshes');
   // 3. Core Skinned Body Meshes (head_skin + torso_skin + eyelashes)
   const headGeo = trackGeo(buildHeadGeometry(ev));
-  const headMesh = new THREE.SkinnedMesh(headGeo, [skinMat, mouthCavityMat]);
+  applySpeciesMarkings(headGeo, ev, bodyPlan, pal);
+  pigmentEars(headGeo, bodyPlan.headMorph, pal);
+  const liner = fitLiner(headGeo, pal, ramps, profile);
+  skinMat.defines = { ...skinMat.defines, FITTED_LINER: 1 };
+  skinMat.userData.liner = liner.uniforms;
+  if (skinMarks?.some((m) => m.anchor?.part === 'head' || !m.anchor)) {
+    bindFaceMarks(headGeo);
+    skinMat.defines.HEAD_MARK_REST = 1;
+  }
+  const syncPiercings=skinMarks?.length?fitPiercings(headGeo,ev,skinMarks,bodyPlan.surfaceMedium):undefined;
+  const faceMaterials=[skinMat,mouthCavityMat];
+  if(syncPiercings){
+    const wall=trackMat(new THREE.MeshStandardMaterial({color:ramps.skin.base,vertexColors:true,roughness:0.77}));
+    wall.name='piercing_wall';
+    faceMaterials.push(wall);
+  }
+  const headMesh = new THREE.SkinnedMesh(headGeo, faceMaterials);
   headMesh.name = 'head_skin';
+  registerMarkSurface(headMesh, 'head', ev.asset.headTris);
   headMesh.frustumCulled = false;
-  if (topologyMetrics.isGelatinous) headMesh.renderOrder = 2;
+  if (gelSurface) headMesh.renderOrder = 2;
   headMesh.bind(skeleton);
   root.add(headMesh);
   const headOutline = attachSkinnedOutline('head_skin', headGeo, true, outlineWeight > 0.2, headMesh);
@@ -796,8 +871,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const dressState = pal.dressState ?? 'clothed';
   // An actorless edition query may describe settings. A rig always needs a known actor.
   const actorAge = Number.isFinite(pal.age) ? pal.age! : 0;
+  const skeletal = pal.speciesModel === 'skeleton';
   const allowAdultContent = isAdultHooksAllowed(actorAge);
-  const isUncensoredAdult = dressState === 'uncensored' && allowAdultContent;
+  const adultAccess = () => allowAdultContent && isAdultHooksAllowed(actorAge);
+  const isUncensoredAdult = !skeletal && dressState === 'uncensored' && allowAdultContent;
   const isBasewear = !isUncensoredAdult && (dressState === 'basewear' || dressState === 'uncensored' || pal.topStyle === 'none');
   const topOff = !isBasewear && pal.topLayer === 'removed';
   const isDress = !isBasewear && !topOff && pal.topStyle === 'dress';
@@ -825,8 +902,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         (bottomOff || isSkirt ? GARMENT_BITS.UNDERWEAR_BOTTOM : isShorts ? GARMENT_BITS.SHORTS : GARMENT_BITS.TROUSERS) |
         (shoesOn && pal.shoeStyle !== 'sandals' ? GARMENT_BITS.SHOES : 0);
 
-  const torsoGeo = trackGeo(buildTorsoSkinGeometry(ev, occludedGarmentMask));
-  fitSkinInsideSleeves(torsoGeo, pal, bones, restWorldPositions, ev.scaleXZ, topologyMetrics.hideBipedalLegs);
+  const torsoGeo = trackGeo(buildTorsoSkinGeometry(ev, occludedGarmentMask, topologyMetrics.hideBipedalLegs));
+  const equipmentLegs = supportsLegEquipment(bodyPlan.lowerBody);
+  const leftFoot = hasFoot(pal, 'left', bodyPlan.lowerBody);
+  const rightFoot = hasFoot(pal, 'right', bodyPlan.lowerBody);
+  const hasResidual = [pal.leftForearm,pal.rightForearm,...(equipmentLegs?[pal.leftLowerLeg,pal.rightLowerLeg]:[])].includes('residual');
+  if(hasResidual) trimResidual(torsoGeo,pal,bones,restWorldPositions,equipmentLegs);
   if (topologyMetrics.hideBipedalLegs) {
     const idx = torsoGeo.getIndex();
     const sIdx = torsoGeo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
@@ -840,12 +921,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         if (bi >= 0) legIndices.add(bi);
       }
       const pelvisCutoffY = Math.min((joints[1] ?? 0.92) - 0.13, 0.8 * (ev.scaleY ?? 1));
+      // On a clothed replacement trunk the entire leg patch below the shared
+      // waist is replaced. Its proximal faces can carry mostly hip weight
+      // and otherwise survive the weighted leg cut as isolated triangles.
+      const trunk = !isUncensoredAdult;
+      const belowWaist = (i: number) => posAttr.getY(i) < joints[1]! && (sIdx.getX(i) === 0 || legIndices.has(sIdx.getX(i)));
       const oldArr = idx.array;
       const kept: number[] = [];
       for (let tIdx = 0; tIdx + 2 < oldArr.length; tIdx += 3) {
         const a = oldArr[tIdx]!;
         const b = oldArr[tIdx + 1]!;
         const c = oldArr[tIdx + 2]!;
+        if (trunk && belowWaist(a) && belowWaist(b) && belowWaist(c)) continue;
         if (!shouldCullBipedalLegTriangle(sIdx.array, sWt.array, [a, b, c], legIndices, posAttr.array, pelvisCutoffY)) {
           kept.push(a, b, c);
         }
@@ -870,8 +957,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   const torsoMesh = new THREE.SkinnedMesh(torsoGeo, skinMat);
   torsoMesh.name = 'torso_skin';
+  registerMarkSurface(torsoMesh, 'torso', ev.asset.torsoTris);
   torsoMesh.frustumCulled = false;
-  if (topologyMetrics.isGelatinous) torsoMesh.renderOrder = 2;
+  if (gelSurface) torsoMesh.renderOrder = 2;
   torsoMesh.bind(skeleton);
   pad?.bind(torsoMesh);
   root.add(torsoMesh);
@@ -975,7 +1063,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     mask.fill(1);
     // Roots sit on the rest shape (before deformers), like the refine hints they come from; radius = root + 3 mm.
     const base = torsoBasePos.length === count * 3 ? torsoBasePos : (torsoGeo.getAttribute('position').array as Float32Array);
-    for (const h of skinAppendages?.refineHints() ?? []) {
+    for (const h of skinAppendages?.refineHints(true) ?? []) {
       const r = Math.max(0, h.radiusMm - 3) * 0.001;
       if (r <= 0) continue;
       // Scaled with the root, with a floor for small roots (the dip around a root does not shrink with it).
@@ -1076,13 +1164,19 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   lEyeMesh.name = 'lEyeBall';
   lEyeMesh.position.copy(ev.eyeCenterL).sub(headJoint);
   lEyeMesh.scale.setScalar(ev.eyeScale);
-  const rEyeMesh = new THREE.Mesh(rEyeGeo, eyePack.material);
+  const rEyeMesh = new THREE.Mesh(rEyeGeo, rightPack.material);
   rEyeMesh.name = 'rEyeBall';
   rEyeMesh.position.copy(ev.eyeCenterR).sub(headJoint);
   rEyeMesh.scale.setScalar(ev.eyeScale);
   facialGroup.add(lEyeMesh, rEyeMesh);
+  const optics= !skeletal && ['central','third','four'].includes(pal.eyeLayout??'') ?
+    auxiliaryEyes(pal.eyeLayout,headGeo,headJoint,lEyeMesh,rEyeMesh) : undefined;
+  if(optics)facialGroup.add(optics.group);
+  if(optics?.central) lEyeMesh.visible=rEyeMesh.visible=lashMesh.visible=false;
 
-  const oralRig = createOralAnatomyRig({ ev, headJoint, pal, ramps, render, profile });
+  const oralRig = createOralAnatomyRig({
+    ev, headJoint, pal, ramps, render, profile, head: headBone, neck: bonesByName.neck!, chest: bonesByName.chest!,
+  });
   facialGroup.add(oralRig.group);
   const poseLips = createLipPose(ev, headGeo);
   const contactCenter = new THREE.Vector3();
@@ -1179,10 +1273,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     minChinHy = Infinity;
   const skullPts: number[] = [];
   const headPosAttr = headGeo.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < headPosAttr.count; i++) {
-    const lx = headPosAttr.getX(i) - headJoint.x;
-    const ly = headPosAttr.getY(i) - headJoint.y;
-    const lz = headPosAttr.getZ(i) - headJoint.z;
+  for (let i = 0; i < asset.headSrc.length; i++) {
+    const source = asset.headSrc[i]! * 3;
+    if (ev.cranium && source >= ev.cranium.length) continue;
+    const lx = (ev.cranium?.[source] ?? headPosAttr.getX(i)) - headJoint.x;
+    const ly = (ev.cranium?.[source+1] ?? headPosAttr.getY(i)) - headJoint.y;
+    const lz = (ev.cranium?.[source+2] ?? headPosAttr.getZ(i)) - headJoint.z;
     if (ly > maxHy) maxHy = ly;
     if (lz > 0.045 && ly < minChinHy) minChinHy = ly;
     if (ly > craniumMinY) {
@@ -1253,65 +1349,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // 4b. Optional 3D Glasses Accessory
   const glassesStyle = pal.glassesStyle ?? (pal.glasses ? 'square' : 'none');
   if (glassesStyle !== 'none') {
-    const glassesGroup = new THREE.Group();
-    glassesGroup.name = 'glasses_group';
-    const frameMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#272b36'),
-        roughness: 0.28,
-        metalness: 0.65,
-      }),
-    );
-    const lensMat = trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#e8f2ff'),
-        transparent: true,
-        opacity: 0.16,
-        roughness: 0.05,
-        clearcoat: 1.0,
-      }),
-    );
-
-    const lLocal = ev.eyeCenterL.clone().sub(headJoint);
-    const rLocal = ev.eyeCenterR.clone().sub(headJoint);
-    const eyeSep = Math.max(0.052, Math.abs(lLocal.x - rLocal.x));
-    const midY = (lLocal.y + rLocal.y) * 0.5;
-    const frontZ = Math.max(lLocal.z, rLocal.z) + 0.028;
-    const lensRad = eyeSep * 0.27;
-    const isRound = glassesStyle === 'round';
-
-    for (const side of [-1, 1]) {
-      const cx = (side > 0 ? lLocal.x : rLocal.x) + side * 0.002;
-      if (isRound) {
-        const rim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(lensRad, 0.0018, 10, 28)), frameMat);
-        rim.position.set(cx, midY, frontZ);
-        glassesGroup.add(rim);
-      } else {
-        const rim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(lensRad * 1.08, 0.002, 4, 4)), frameMat);
-        rim.rotation.z = Math.PI * 0.25;
-        rim.scale.set(1.12, 0.84, 1);
-        rim.position.set(cx, midY, frontZ);
-        glassesGroup.add(rim);
-      }
-      const lens = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(lensRad * 0.94, isRound ? 24 : 4)), lensMat);
-      if (!isRound) lens.rotation.z = Math.PI * 0.25;
-      lens.position.set(cx, midY, frontZ);
-      glassesGroup.add(lens);
-
-      const armGeo = trackGeo(new THREE.CylinderGeometry(0.0014, 0.0012, headRz * 1.05, 8));
-      armGeo.rotateX(Math.PI * 0.5);
-      const arm = new THREE.Mesh(armGeo, frameMat);
-      arm.position.set(cx + side * lensRad * 1.02, midY + 0.002, frontZ - headRz * 0.52);
-      glassesGroup.add(arm);
-    }
-
-    const bridgeW = Math.max(0.008, eyeSep - lensRad * 1.9);
-    const bridgeGeo = trackGeo(new THREE.CylinderGeometry(0.0015, 0.0015, bridgeW, 8));
-    bridgeGeo.rotateZ(Math.PI * 0.5);
-    const bridge = new THREE.Mesh(bridgeGeo, frameMat);
-    bridge.position.set(0, midY + lensRad * 0.16, frontZ + 0.002);
-    glassesGroup.add(bridge);
-    headBone.add(glassesGroup);
+    headBone.add(buildEyewear(
+      glassesStyle, lEyeMesh.position, rEyeMesh.position, headRx, optics?.shieldFront, trackGeo, trackMat,
+    ));
   }
 
   let maxBodyY = 0;
@@ -1355,6 +1395,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     });
     return geo;
   };
+  let trunkPanel: ReturnType<typeof trunkWaist> | undefined;
+  let panelPaint: ReturnType<typeof fittedPaintPoint>;
+  const baseBottom = () => {
+    const panel = fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 });
+    if (!topologyMetrics.hideBipedalLegs) return panel;
+    const waist = trunkWaist(panel, restWorldPositions[0]!, ev.scaleXZ, bodyPlan.lowerBody);
+    trunkPanel = waist;
+    panelPaint = fittedPaintPoint(panel, ev.bodyPos);
+    refitters.push((easeChanged) => {
+      if (easeChanged) {
+        waist.refit();
+        softTissue?.refit(waist.geometry);
+      }
+    });
+    return waist.geometry;
+  };
   const fabric = createFabricMotion(
     bones,
     ev.scaleXZ ?? 1,
@@ -1366,28 +1422,42 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const pressure = createFittedPressure(torsoGeo, asset.torsoSrc);
   const garments = createGarmentMotion(fabric, pressure, () => restoreElbows());
   let footwear: THREE.SkinnedMesh | undefined;
-  // Sole sockets approximate an upright foot. Query only the foot band when
-  // the static preview requests a shadow, including the actual pitched toes.
+  // During recovery the heel or cuff can touch down before the toes.
+  // The static shadow uses the same foot band in world coordinates.
   const soleIndices = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, number[]>();
   const solePoint = new THREE.Vector3();
-  function getPosedSoleY() {
+  const soleVertices = createContactReader();
+  let thighs: THREE.SkinnedMesh | undefined;
+  let cuffs: THREE.SkinnedMesh | undefined;
+  const footTransform = new THREE.Matrix4();
+  function getPosedSoleY(toFloor?: THREE.Matrix4) {
     let lowest = Infinity;
     const measureFoot = (mesh: THREE.SkinnedMesh) => {
       const positions = mesh.geometry.getAttribute('position');
       let indices = soleIndices.get(positions);
       if (!indices) {
-        indices = [];
-        const limit = ankleY + 0.042 * ev.scaleY;
-        for (let i = 0; i < positions.count; i++) if (positions.getY(i) <= limit) indices.push(i);
+        const limit = ankleY + (mesh === cuffs ? 0.11 : 0.042) * ev.scaleY;
+        // Only visible triangles can touch the floor. Covered toes can
+        // still be present in the underlying skin buffers.
+        const index = mesh.geometry.index;
+        const used = new Set<number>();
+        for (let j = 0; j < (index?.count ?? positions.count); j++) {
+          const i = index ? index.getX(j) : j;
+          if (positions.getY(i) <= limit) used.add(i);
+        }
+        indices = [...used];
         soleIndices.set(positions, indices);
       }
+      const transform = toFloor ? footTransform.multiplyMatrices(toFloor, mesh.matrixWorld) : mesh.matrixWorld;
+      const read = soleVertices(mesh);
       for (const i of indices) {
-        mesh.getVertexPosition(i, solePoint).applyMatrix4(mesh.matrixWorld);
+        read(i, solePoint).applyMatrix4(transform);
         lowest = Math.min(lowest, solePoint.y);
       }
     };
     measureFoot(torsoMesh);
     if (footwear?.visible) measureFoot(footwear);
+    if (toFloor && cuffs?.visible) measureFoot(cuffs);
     return Number.isFinite(lowest) ? lowest : undefined;
   }
   let dressing: JacketDressing | undefined;
@@ -1404,6 +1474,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const bindGarment = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, addOutline = false) => {
     geo.computeBoundingBox();
     trackGeo(geo);
+    if(hasResidual) trimResidual(geo,pal,bones,restWorldPositions,equipmentLegs);
     garmentGeometries.push(geo);
     const mesh = new THREE.SkinnedMesh(geo, mat);
     mesh.name = name;
@@ -1445,7 +1516,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (wearTop) {
       bindGarment('underwear_top', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_TOP, offsetM: 0.0028, drapeStrength: 0.45 }), bwPack.material);
     }
-    bindGarment('underwear_bottom', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), bwPack.material);
+    bindGarment('underwear_bottom', baseBottom(), bwPack.material);
   } else {
     // Two separate shells over the same waist faces intersect when each hem
     // is smoothed. Share a single loop with the same position and skin weights.
@@ -1507,7 +1578,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       const base = createClothingMaterial(topologyMetrics.hideBipedalLegs ? ramps.bottom.base : '#334155', 'knit', render, profile);
       trackMat(base.material);
       trackTex(base.map);
-      bindGarment('underwear_bottom', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), base.material);
+      bindGarment('underwear_bottom', baseBottom(), base.material);
     } else {
       const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';
       const botPack = createClothingMaterial(isDress ? ramps.top.base : ramps.bottom.base, isDress ? 'cotton' : botFabric, render, profile);
@@ -1553,7 +1624,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           }),
           botPack.material,
         );
-        bindGarment(
+        thighs = bindGarment(
           'thigh',
           fitted({
             bitMask: GARMENT_BITS.TROUSERS,
@@ -1565,9 +1636,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           }),
           botPack.material,
         );
-        bindGarment(
+        cuffs = bindGarment(
           'shin',
           fitted({
+            digitigrade: bodyPlan.lowerBody === 'digitigrade',
             bitMask: GARMENT_BITS.TROUSERS,
             offsetM: 0.0064,
             maxY: splitKneeY,
@@ -1605,7 +1677,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let simTime = 0;
   let lastCallerElapsed = 0;
 
-  const physioEngine = createAnatomyPhysiologyEngine();
+  const exchangePlan=respiratoryPlan(pal);
+  const physioEngine = createAnatomyPhysiologyEngine(exchangePlan, buildOptions.previousCirculation);
   if (pal.handlingHeadwear) {
     const { profile, stowed } = pal.handlingHeadwear;
     dressing = createHeadwearDressing(root, bones, restWorldPositions, hairAnchors, profile, stowed);
@@ -1772,9 +1845,26 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   const swingClearance = createSwingClearance(ev, restWorldPositions, garmentGeometries, bones, torsoMesh, skirtPanel);
   const clearance = createArmClearance(ev, restWorldPositions, garmentGeometries, bones);
+  const furnitureFit = bodyPlan.lowerBody === 'biped' || bodyPlan.lowerBody === 'digitigrade' ? createFurnitureFit(root, bones) : undefined;
+  const equipment = createMobility(pal,root,bones,restWorldPositions,equipmentLegs);
+  let rolling=false;
   const bodyController = createBodyAnimationController({
+    wheelchair:equipment?.wheelchair,
+    footrestHeight:equipment?.footrestHeight,
+    rimTarget:equipment?.rimTarget,
+    passiveExchange: exchangePlan.exchange==='none'||exchangePlan.exchange==='diffuse',
+    motionStyle: pal.motionStyle,
+    furnitureFit,
     clearance,
     swingClearance,
+    // Contact bands must see this pose's knee morph, including on the
+    // first frozen frame and after each shin pitch adjustment.
+    floorContacts: () => createFloorContacts(torsoMesh, [thighs, cuffs], kneeY, ankleY, () => {
+      const weights = torsoMesh.morphTargetInfluences;
+      if (!weights?.length || !surfaceRegions) return;
+      surfaceRegions.influencesFor(computePoseSignals(bonesByName, { gluteFullness01 }), weights);
+      panelTargets?.sync();
+    }),
     handAxes: ev.handAxes,
     bones,
     restWorldPositions,
@@ -1816,6 +1906,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     chestR: { origin: anatomicalAnchors.chestR, normal: anatomicalAnchors.chestNormalR },
   };
   const pelvisPosteriorLocal = anatomicalAnchors.pelvisPosterior.clone().sub(restWorldPositions[0]!);
+  const spellProps = createSpellProps(root, bonesByName.rHand!, bonesByName.chest!);
   const speciesController = createSpeciesModelController({
     skeleton,
     pal,
@@ -1827,15 +1918,80 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     shoesOn,
     bodyPlan,
   });
-  const bionicController = createBionicLimbController({ pal, bonesByName, ev, hideLegs: topologyMetrics.hideBipedalLegs });
+  // Residual endpoints are collision-only. Keep them out of the grip and
+  // sole maps used by interaction eligibility and pose retargeting.
+  const cores = [...(speciesController.contactCores ?? [])];
+  const omitted = new Set<string>();
+  function residualCore(segment: string, parent: number, radius: number) {
+    omitted.add(segment);
+    cores.push({ id: segment, bone: bones[parent]!, end: bones[parent + 1]!.position.clone().multiplyScalar(residualFraction),
+      radius: radius * ev.scaleXZ });
+  }
+  if (!hasHand(pal, 'left')) residualCore('lWrist-lElbow', 7, 0.035);
+  if (!hasHand(pal, 'right')) residualCore('rWrist-rElbow', 11, 0.035);
+  if (topologyMetrics.hideBipedalLegs) {
+    for (const id of ['lHip-lKnee', 'rHip-rKnee', 'lKnee-lAnkle', 'rKnee-rAnkle']) omitted.add(id);
+  } else {
+    if (!leftFoot) residualCore('lKnee-lAnkle', 14, 0.05);
+    if (!rightFoot) residualCore('rKnee-rAnkle', 17, 0.05);
+  }
+  const contactLayout = cores.length ? { cores, omitted } : undefined;
+  if (ev.cranium) {
+    const features = headBone.getObjectByName('species_head_'+bodyPlan.headMorph)!;
+    mountPinnae(headMesh,features,headJoint,skeleton,trackGeo,(mesh,ids)=>registerMarkSurface(mesh,'head',asset.headTris,ids));
+  }
+  const bionicController = createBionicLimbController({ pal, ev, skeleton, body:torsoMesh, hideLegs: topologyMetrics.hideBipedalLegs });
   const geneticController = createGeneticModsController({ pal, bonesByName, ev });
   const internalOrgansController = createInternalOrgansController({
     pal,
     bonesByName,
     ev,
+    pelvicDrop: hipBase.y - pelvisInfSurf.y,
     circulatoryFluid,
     isGelatinous: topologyMetrics.isGelatinous,
+    gelSurface,
   });
+  const layerOptions = equipmentLegs ? pal : { ...pal, leftLowerLeg: undefined, rightLowerLeg: undefined };
+  const boneBody = skeletal
+    ? createSkeletalBody(root, bonesByName, ev.scaleXZ, ev.scaleY, pal.spectralArm ?? 'attached', layerOptions, !topologyMetrics.hideBipedalLegs)
+    : undefined;
+  let layerSelection: AnatomyLayer | 'organs' = 'organs';
+  let layerView = false;
+  let layerCut = false;
+  let activeLayer: ReturnType<typeof createAnatomyLayer> | undefined;
+  function syncAnatomyLayer() {
+    if (boneBody) return;
+    activeLayer?.dispose();
+    activeLayer = undefined;
+    const useLayer = layerView && layerSelection !== 'organs';
+    if (layerView && layerSelection !== 'organs') {
+      activeLayer = createAnatomyLayer(layerSelection, root, bonesByName, ev.scaleXZ, ev.scaleY, !topologyMetrics.hideBipedalLegs, 'attached', layerOptions);
+      activeLayer.update(0);
+    }
+    // The X-ray uses the same posed wall, without an outlet or any contact.
+    const showTract = layerView && !useLayer && abdominalType !== 'none' && !digestiveStudy?.mesh.visible;
+    if (showTract && !tractPreview) {
+      tractPreview = createDigestiveStudy(oralRig, hipsBone, bonesByName.spine!, bonesByName.chest!,
+        ev.scaleXZ, ev.scaleY, abdominalType === 'processor', hipBase.y - pelvisPostSurf.y);
+      const mesh = tractPreview.mesh;
+      mesh.name = 'organ_digestive_tract';
+      mesh.material.userData.inspectionRole = 'organ';
+      if (abdominalType === 'alchemical') mesh.material.emissive.setHex(0x117887);
+      mesh.renderOrder = 112;
+      // The oral group culls its children behind closed lips.
+      facialGroup.add(mesh);
+    }
+    if (tractPreview) {
+      tractPreview.mesh.visible = showTract;
+      if (showTract) tractPreview.update(sampleMouthCenter(),internalOrgansController.getOrganFillState());
+    }
+    internalOrgansController.setVisibilityState({
+      xray: layerView && !useLayer,
+      cutaway: layerCut && !useLayer,
+      connectedTract: showTract || digestiveStudy?.mesh.visible,
+      isolatedLayer: useLayer,
+    });
+  }
   let lastSweatBeadAt = -1;
   const gluteFullnessRaw = pal.customAnatomy?.gluteFullness;
   const gluteFullness01 = typeof gluteFullnessRaw === 'number' ? Math.min(1, Math.max(0, gluteFullnessRaw / 100)) : 0.5;
@@ -1863,7 +2019,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     torsoBaseNrm = new Float32Array(surfaceRegions.baseNormals());
     torsoMesh.updateMorphTargets();
     torsoOutline?.updateMorphTargets();
-    if (bendPanels.length) panelTargets = bindBendPanels(torsoMesh, ev.asset.torsoSrc, bendPanels);
+    if (bendPanels.length) panelTargets = bindBendPanels(torsoMesh, ev.asset.torsoSrc, bendPanels, skeletal ? kneeY : undefined);
     // Ports add geometry groups 1..N (canal mucosa or custom per-port material styles); without ports the skin keeps one material.
     const portKeys = surfaceRegions.portMaterialKeys();
     const canalMats = portKeys.map(resolvePortCanalMaterial);
@@ -1901,7 +2057,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (!key || key === 'default') return portCanalMat;
     const cached = extraPortCanalMats.get(key);
     if (cached) return cached;
-    const [, style = 'default', emissiveHex = '', emissiveStr = '', metalStr = '', roughStr = ''] = key.split(':');
+    const [, style = 'default', emissiveHex = '', emissiveStr = '', metalStr = '', roughStr = '', pigmentMask = ''] = key.split(':');
     const roughness =
       Number.isFinite(Number(roughStr)) && roughStr !== ''
         ? clamp(Number(roughStr), 0.08, 0.92)
@@ -1968,6 +2124,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         setMod({ style: 'bioluminescent', emissiveHex: emissiveHex || '#38e8ff', emissiveStrength: es });
       }
     }
+    if (pigmentMask) {
+      const mask = Number(pigmentMask);
+      m.userData.setModStyle?.({ pigment: [!!(mask & 1), !!(mask & 2)] });
+    }
     extraPortCanalMats.set(key, m);
     return m;
   };
@@ -1998,24 +2158,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   perfUniforms.uFluidEnabled = fluidSystem.enabledUniform;
   perfUniforms.uFluidPalette = { value: fluidSystem.paletteUniform };
   perfUniforms.uFlushColor.value.set(circulatoryFluid.flushHex);
-  const mediumCode =
-    bodyPlan.surfaceMedium === 'fur'
-      ? 1
-      : bodyPlan.surfaceMedium === 'scales'
-        ? 2
-        : bodyPlan.surfaceMedium === 'chitin'
-          ? 3
-          : bodyPlan.surfaceMedium === 'feathers'
-            ? 4
-            : bodyPlan.surfaceMedium === 'synth-metal'
-              ? 5
-              : bodyPlan.surfaceMedium === 'translucent-gel'
-                ? 6
-                : 0;
+  const mediumCode = surfaceCode(bodyPlan.surfaceMedium);
   if (perfUniforms.uSurfaceMedium) perfUniforms.uSurfaceMedium.value = mediumCode;
   if (perfUniforms.uSlimeParams) {
-    const gelAlpha = topologyMetrics.isGelatinous ? 0.52 : 1.0;
-    perfUniforms.uSlimeParams.value.set(gelAlpha, 0.85, topologyMetrics.isGelatinous ? 0.45 : 0.2, 0.5);
+    const gelAlpha = gelSurface ? (pal.speciesModel === 'jelly' ? 0.77 : 0.52) : 1.0;
+    perfUniforms.uSlimeParams.value.set(gelAlpha, 0.85, gelSurface ? 0.45 : 0.2, pal.speciesModel === 'jelly' ? 1.0 : 0.5);
   }
   if (perfUniforms.uScaleChitinParams) {
     const scaleOverridePct = Number(pal.customAnatomy?.scaleReliefPct ?? 0);
@@ -2142,8 +2289,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     root,
   });
   softTissue.addPaintTarget(torsoGeo);
-  for (const g of garmentGeometries)
-    softTissue.addPaintTarget(g, fittedPaintPoint(g, ev.bodyPos, !!path && armPanels.some((panel) => panel.geometry === g)));
+  for (const g of garmentGeometries) {
+    if (g === trunkPanel?.geometry && panelPaint) {
+      // The fitted strip follows the original hip skin samples.
+      const { ring } = trunkPanel;
+      const sample = panelPaint;
+      const point = new THREE.Vector3();
+      softTissue.addPaintTarget(g, (i, x, y, z) => (i < ring.length ? sample(ring[i]!, x, y, z) : point.set(x, y, z)));
+    } else softTissue.addPaintTarget(g, fittedPaintPoint(g, ev.bodyPos, !!path && armPanels.some((panel) => panel.geometry === g)));
+  }
   // Skin-welded appendages (T-2525): share the torso's material, texture, weights and outline.
   // While attachments mount, appendage binds wait for the single torso rebuild after the last mount (T-2554): a bind
   // reads the refined region, and reading it mid-mount rebuilt the whole torso once per registration.
@@ -2316,6 +2470,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         range,
         rim: { radius: rim.radius, rest: rim.rest, base: rim.base, stretch: rim.stretch },
         recoverySec: h.spec.tissue?.recoverySec ?? 1,
+        balanceBoundaryNormals: !!h.spec.projectedClearanceMm,
+        projectedClearanceMm: h.spec.projectedClearanceMm,
         regionVerts: verts,
         regionHeightMm: heights,
         atRest: h.getContacts().length === 0 && metrics.stretch01 < 0.01 && metrics.contacts.length === 0,
@@ -2729,6 +2885,30 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const orificeRegistry = createOrificeRegistry();
   let lastOrificeCoupling: Rig3DOrificeCouplingOutput = {};
   let mouthPropOverrideActive = false;
+  let mouthControllerActive = false;
+  // An aperture slider can take control without a prop. Remember the
+  // independently authored oral pose while the controller drives the jaw.
+  const oralPoseInput: Partial<OralAnimationInput> = {
+    action: pal.oralState?.mode ?? (pal.speaking ? 'speaking' : 'auto'),
+    actionSpeed: 1,
+    actionIntensity: 0.85,
+    jawOpen: -1,
+    lipOpen: -1,
+    lipPurse: 0,
+    wetness: -1,
+    prop: { kind: 'none' },
+    ...pal.oralState,
+  };
+  const rememberOralPose = (next: Partial<OralAnimationInput>) => {
+    const { prop, ...inputs } = next;
+    if (prop) oralPoseInput.prop = { ...oralPoseInput.prop, ...prop };
+    if (next.mode && !next.action) oralPoseInput.action = next.mode;
+    Object.assign(oralPoseInput, inputs);
+    // One-shot events belong to their authored frame.
+    delete oralPoseInput.swallowTrigger;
+    if (oralPoseInput.action === 'swallow') oralPoseInput.action = 'auto';
+    if (oralPoseInput.mode === 'swallow') oralPoseInput.mode = 'auto';
+  };
   const mouthActionMap: Record<string, OralAnimationInput['action']> = {
     rest: 'rest',
     breathe: 'auto',
@@ -2739,7 +2919,62 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     'deep-insert': 'insert-cylinder',
     'wave-ripple': 'auto',
   };
-  const mouthLocalPos = anatomicalAnchors.mouthCenter.clone().sub(headJoint);
+  // Sample the same upper and lower center vertices used by createLipPose.
+  // The head buffer is in model space, while the controller follows the head joint.
+  const lipLoop = ev.asset.lipRings[0]!;
+  const lipIndices = ev.asset.lipRings.map((loop) => loop.map((source) => ev.asset.headSrc.indexOf(source)));
+  const sampleLipLoop = (ring: number, into: THREE.Vector3[]) => {
+    const indices = lipIndices[ring];
+    if (!indices || indices.some((index) => index < 0)) return false;
+    into.length = indices.length;
+    indices.forEach((index, i) => (into[i] ??= new THREE.Vector3()).fromBufferAttribute(headPosAttr, index).sub(headJoint));
+    return true;
+  };
+  const topLipIndex = ev.asset.headSrc.indexOf(lipLoop[0]!);
+  const bottomLipIndex = ev.asset.headSrc.indexOf(lipLoop[19]!);
+  const mouthLocalPos = new THREE.Vector3();
+  const lowerLipPoint = new THREE.Vector3();
+  const sampleMouthCenter = () => {
+    const center = anatomicalAnchors.mouthCenter;
+    if (topLipIndex >= 0 && bottomLipIndex >= 0) {
+      center.fromBufferAttribute(headPosAttr, topLipIndex);
+      lowerLipPoint.fromBufferAttribute(headPosAttr, bottomLipIndex);
+      const front = Math.max(center.z, lowerLipPoint.z);
+      center.lerp(lowerLipPoint, 0.5);
+      center.z = front;
+    }
+    return mouthLocalPos.copy(center).sub(headJoint);
+  };
+  sampleMouthCenter();
+  const largeBubble = pal.bubbleGum === 'large' || pal.bubbleGum === 'large-return';
+  let chewingSeconds = 0;
+  const onlyChew = pal.bubbleGum === 'chew';
+  const bubbleFilm = pal.bubbleGum && pal.bubbleGum !== 'off' && !onlyChew
+    ? createBubbleFilm({
+        root, head: headBone, face: headMesh, lip: sampleMouthCenter,
+        chest: () => {
+          const top = root.getObjectByName('torso_clothing') ?? root.getObjectByName('underwear_top');
+          return top instanceof THREE.Mesh && top.visible ? top : torsoMesh;
+        },
+        radius: (largeBubble ? 0.082 : 0.055) * ev.headSize,
+        drawBack: pal.bubbleGum === 'return' || pal.bubbleGum === 'large-return',
+        large: largeBubble,
+        style: pal.motionStyle,
+        color: pal.gumColor ?? DEFAULT_GUM_COLOR,
+        preparation: pal.gumChew && pal.gumChew !== 'off' ? biteSeconds(pal.gumChew) * 3 : 0,
+      })
+    : undefined;
+  const exaggeratedSpit = pal.motionStyle === 'exaggerated';
+  const saliva = createSaliva(abdominalType === 'none' ? 'none' :
+    abdominalType === 'processor' ? 'synthetic' : 'saliva', exaggeratedSpit);
+  const spitBusy = () => {
+    if (!headMesh.visible) return 'Restore the head to use this action.';
+    if (fluidSystem.getQualityMode() !== 'dynamic') return 'Select dynamic fluids to spit.';
+    if (bubbleFilm || onlyChew) return 'Finish chewing or turn off bubble gum.';
+    if (lastPropActive || oralPort.oralPose().engaged || mouthControllerActive) return 'Release the mouth controller or prop.';
+    if ((oralPoseInput.jawOpen ?? -1) >= 0 || (oralPoseInput.lipOpen ?? -1) >= 0) return 'Release the manual lip and jaw controls.';
+    return '';
+  };
   const mouthLocalAxis = new THREE.Vector3(0, 0, 1);
   const mouthLocalUp = new THREE.Vector3(0, 1, 0);
   // The mouth joins the port API as an adapter over the continuous oral cavity: same contacts, no mesh rebuild.
@@ -2775,20 +3010,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     initialState: { openPct: 0, clenchPct: 0, wetness: 45, action: 'rest' },
     parentGroup: headBone,
     mountBone: headBone,
-    getSocketLocal: () => ({ position: mouthLocalPos, axis: mouthLocalAxis, up: mouthLocalUp }),
+    getSocketLocal: () => ({ position: sampleMouthCenter(), axis: mouthLocalAxis, up: mouthLocalUp }),
     port: oralPort,
     allowAdult: allowAdultContent,
     onEvaluate: (evalState) => {
       const st = mouthController.getState();
       const prop = st.prop;
-      const wasActive = mouthPropOverrideActive;
+      const wasActive = mouthControllerActive;
       const oralPose = oralPort.oralPose();
       mouthPropOverrideActive = evalState.enabled && ((prop?.kind ?? 'none') !== 'none' || oralPose.engaged);
       const isControllerEngaged =
         evalState.enabled && ((st.openPct ?? 0) > 0 || (st.clenchPct ?? 0) > 0 || (st.action ?? 'rest') !== 'rest' || mouthPropOverrideActive);
+      mouthControllerActive = isControllerEngaged;
       if (!isControllerEngaged) {
         if (wasActive) {
-          oralRig.setOralState({ action: 'auto', jawOpen: -1, lipPurse: 0, prop: { kind: 'none' } });
+          oralRig.setOralState(oralPoseInput);
           lastStateSig = '';
         }
         return;
@@ -2816,7 +3052,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       lastStateSig = '';
     },
   });
-  orificeRegistry.register(mouthController);
+  if (!skeletal) orificeRegistry.register(mouthController);
 
   const mountedAttachments: Rig3DAttachmentInstance[] = [];
   // customAnatomy the attachments see each frame; keys they follow live change it without a rebuild (T-2554).
@@ -2842,6 +3078,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const mountHooks = rig3DAttachmentHooksOf({ actorAge });
   if (mountHooks.length) skinContacts.rebuild();
   for (const hook of mountHooks) {
+    if (skeletal && hook.adultOnly) continue;
     const garmentMount = (id: string) => {
       if (!id.startsWith(hook.id + ':') || isBasewear || isUncensoredAdult || dressState !== 'clothed') return;
       const piece = worn.get(id);
@@ -2882,9 +3119,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
               perfusionUniforms: skinMat.userData.perfusionUniforms,
               ...options,
             });
-            if (topologyMetrics.isGelatinous) {
+            if (gelSurface) {
               m.transparent = true;
-              m.opacity = 0.72;
+              m.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
               m.depthWrite = false;
               m.userData.isGelatinous = true;
             }
@@ -2914,6 +3151,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           setTintChannel: (id, colorHex, strength) => surfaceChannels.setTint(id, colorHex, strength),
           setWetnessChannel: (id, value01) => surfaceChannels.setWetness(id, value01),
           fluidSystem,
+          bubbleFilm,
+          takeSaliva: saliva.withdraw,
           registerCollider: (id, provider) => {
             exportedColliderProviders.set(id, provider);
             return () => exportedColliderProviders.delete(id);
@@ -2929,6 +3168,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
             jawOpen: lastOralRes?.effectiveJawOpen ?? 0,
             throatExpansion: lastOralRes?.throatExpansion ?? 0,
             deepInsertionMm: lastOralRes?.effectiveProp.insertionDepthMm ?? 0,
+            sampleLipLoop,
             lowerOralPivot: oralRig.lowerOralPivot,
             setHideBaseTongue: oralRig.setHideBaseTongue,
           }),
@@ -3011,6 +3251,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       jawOpen: lastOralRes?.effectiveJawOpen ?? 0,
       throatExpansion: lastOralRes?.throatExpansion ?? 0,
       deepInsertionMm: lastOralRes?.effectiveProp.insertionDepthMm ?? 0,
+      sampleLipLoop,
       lowerOralPivot: oralRig.lowerOralPivot,
       setHideBaseTongue: oralRig.setHideBaseTongue,
     }),
@@ -3032,6 +3273,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const hipsInverseBind = skeleton.boneInverses[Math.max(0, bones.indexOf(hipsBone))]!.clone();
   const getPortBinding = (id: string): Rig3DPortBinding | undefined => portSystem?.get(id) ?? orificeRegistry.get(id)?.binding;
   const getInspectionPort = (id: string): Rig3DInspectionPort | null => {
+    if (digestiveStudy?.mesh.visible && id === (digestiveStudy.outlet ? 'digestive-outlet-study' : 'digestive-study')) {
+      const mouth = getInspectionPort('mouth');
+      return mouth ? digestiveStudy.port(mouth) : null;
+    }
     const binding = getPortBinding(id);
     const handle = id === 'mouth' ? null : portSystem?.get(id);
     if (!binding || (handle && handle.status !== 'ready')) return null;
@@ -3040,8 +3285,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       worldObject.updateWorldMatrix(true, false);
       if (handle) {
         const local = handle.frameAt(s);
-        hipsBone.updateWorldMatrix(true, false);
-        const transform = new THREE.Matrix4().multiplyMatrices(hipsBone.matrixWorld, hipsInverseBind);
+        const joint = handle.spec.interiorBoneIndex;
+        const bone = joint !== undefined && Number.isInteger(joint) ? skeleton.bones[joint] : undefined;
+        const inverse = bone && joint !== undefined ? skeleton.boneInverses[joint] : undefined;
+        const parent = bone ?? hipsBone;
+        parent.updateWorldMatrix(true, false);
+        const transform = new THREE.Matrix4().multiplyMatrices(parent.matrixWorld, inverse ?? hipsInverseBind);
         return {
           position: local.position.clone().applyMatrix4(transform),
           axis: local.axis.clone().transformDirection(transform).normalize(),
@@ -3049,19 +3298,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           right: local.right.clone().transformDirection(transform).normalize(),
         };
       }
+      if (id === 'mouth') return oralRig.path.sample(sampleMouthCenter(), s);
       const socket = orificeRegistry.get(id)!.getSocketWorld();
       const depth = THREE.MathUtils.clamp(s, 0, 1);
-      const throatBend = id === 'mouth' ? THREE.MathUtils.smoothstep(depth, 0.55, 1) : 0;
-      const axis = socket.axis
-        .clone()
-        .addScaledVector(socket.up, throatBend * 0.55)
-        .normalize();
+      const axis = socket.axis.clone().normalize();
       const up = socket.up.clone().addScaledVector(axis, -socket.up.dot(axis)).normalize();
       const right = new THREE.Vector3().crossVectors(up, axis).normalize();
-      const position = socket.position
-        .clone()
-        .addScaledVector(socket.axis, -binding.getMetrics().lengthMm * depth * 0.001)
-        .addScaledVector(socket.up, -18 * throatBend * 0.001);
+      const position = socket.position.clone().addScaledVector(axis, -binding.getMetrics().lengthMm * depth * 0.001);
       if (binding.pathOffsetMm) {
         const offset = binding.pathOffsetMm(depth);
         const a = Math.max(0, depth - 0.005),
@@ -3087,9 +3330,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       radiusAtMm: (s, angle) => {
         const scale = worldObject.getWorldScale(new THREE.Vector3());
         const worldScale = (Math.abs(scale.x) + Math.abs(scale.y) + Math.abs(scale.z)) / 3;
+        if (id === 'mouth') return oralRig.path.sample(sampleMouthCenter(), s).clearance * worldScale * 1000;
         return samplePortLumenRadius(binding.getRings(), s, angle) * worldScale;
       },
-      canalLengthMm: () => Math.max(1, binding.getMetrics().lengthMm),
+      canalLengthMm: () => id === 'mouth'
+        ? oralRig.path.prepare(sampleMouthCenter()) * 1000
+        : Math.max(1, binding.getMetrics().lengthMm),
       getMetrics: () => binding.getMetrics(),
       getContacts: () => binding.getContacts(),
       setContacts: (contacts, channel) => binding.setContacts(contacts, channel),
@@ -3097,17 +3343,27 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     };
   };
   const fingerEffectors = createFingerEffectorSystem({
+    hasHand: (side) => hasHand(pal, side),
+    handSurface: boneBody?.handSurface,
+    skin: torsoMesh,
     bonesByName,
     examinerParent: hipsBone,
     examinerParentInverseBind: hipsInverseBind,
-    getPort: getPortBinding,
+    getPort: (id)=>partnerPort(root,id)?.binding ?? getPortBinding(id),
+    getSocketWorld: (id) => partnerPort(root,id)?.socket() ?? orificeRegistry.get(id)?.getSocketWorld(),
     setHandIkTarget: (side, worldPos, handPose) => setHandIkTarget(side, worldPos, handPose),
     createSkinMaterial: () => createMatchingSkinMaterial({ ramps, render, profile, perfusionUniforms: skinMat.userData.perfusionUniforms }),
     root,
-    allowAdult: allowAdultContent,
+    allowAdult: adultAccess,
     // Fingers resting beside an opening dent the skin there (model space, like the port frame).
     setSkinContacts: (source, list) => skinContacts?.setSourceContacts(`fingers:${source}`, list),
   });
+  const releaseEndpoint = allowAdultContent && dressState === 'uncensored' ? registerHandEndpoint({
+    root,
+    hands:fingerEffectors,
+    sites:()=>orificeRegistry.getDefinitions().flatMap(def=>orificeRegistry.get(def.id)??[]),
+    allowed:()=>isAdultHooksAllowed(actorAge)&&!disposed,
+  }):undefined;
 
   // Toggleable Anatomy Debug Overlay (41 bones + 12 muscle groups + wireframe)
   const debugOverlayGroup = new THREE.Group();
@@ -3177,6 +3433,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return { ...ms, mesh, mat };
   });
 
+  const animationTargets = new AnimationTargets(root, side => hasHand(pal, side));
   let modPhysiologyOverride: {
     heartRateBpm?: number;
     flushOverride?: number;
@@ -3188,7 +3445,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const syncExpressions = (dtSeconds = 0, elapsedSeconds = 0, bodyFrame?: BodyFrameResult | null) => {
     const blinkL = bodyFrame ? bodyFrame.eyes.blinkL : 0;
     const blinkR = bodyFrame ? bodyFrame.eyes.blinkR : 0;
-    const effectiveExpr = modPhysiologyOverride?.expression || activeExpr;
+    const effectiveExpr = (animationTargets.physiology ?? modPhysiologyOverride)?.expression || activeExpr;
     // A blink or wink can be unilateral. Keep the two authored curves
     // separate through the morphs, visibility and paused-frame cache.
     const baseWeights = resolveExpressionWeights(effectiveExpr, blinkL, blinkR, baselineFatigue);
@@ -3207,7 +3464,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       if (e.eyeSquint > 0) baseWeights.expr_eye_squint = Math.max(baseWeights.expr_eye_squint ?? 0, e.eyeSquint);
     }
 
+    const chewTime = onlyChew ? chewingSeconds : bubbleFilm?.preparationTime(dtSeconds);
     const oralRes: OralFrameResult = oralRig.update(dtSeconds, elapsedSeconds, {
+      spit: saliva.gesture,
+      gum: chewTime !== undefined && headMesh.visible ? gumMotion(chewTime, pal.gumChew, pal.motionStyle, onlyChew) : undefined,
+      inspectingMouth,
       skinnedLiningVisible: headMesh.visible,
       baseJawOpen: baseWeights.expr_mouth_open ?? 0,
       expression: effectiveExpr,
@@ -3220,8 +3481,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       portRings: oralPort.getRings(),
       portEngaged: oralPort.oralPose().engaged,
     });
+    if (bubbleFilm && oralRes.effectiveProp.kind === 'none' && !oralPort.oralPose().engaged) {
+      const { purse, cheek, open } = bubbleFilm.expression();
+      oralRes.lipPurse = Math.max(oralRes.lipPurse, Math.round(24 * purse) / 30);
+      if (purse > 0) {
+        oralRes.cheekPuff = clamp(cheek, -0.7, 0.85);
+        oralRes.lipOpen = Math.max(oralRes.lipOpen, Math.round(50 * open) / 50);
+        oralRes.effectiveJawOpen = Math.max(oralRes.effectiveJawOpen, open * 0.55);
+      }
+    }
     lastOralRes = oralRes;
     lastOralVisible = oralRig.group.visible;
+    if (speciesController.externalJaw) {
+      speciesController.externalJaw.position.copy(oralRig.lowerOralPivot.position);
+      speciesController.externalJaw.quaternion.copy(oralRig.lowerOralPivot.quaternion);
+    }
 
     baseWeights.expr_mouth_open = clamp(oralRes.effectiveJawOpen, 0, 1);
     baseWeights.expr_mouth_wide = clamp(
@@ -3263,6 +3537,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     lastStateSig = sig;
 
     applyLiveFaceExpressions(ev, headGeo, lashGeo, baseWeights, undefined, undefined, headJoint, oralRes.hyoidLift, oralRes.lipOpen);
+    liner.update();
     const autoNeckDepth = ep.kind !== 'none' && ep.insertionDepthMm > 45 ? ep.insertionDepthMm : 0;
     const useNeckSpec = manualNeckBulge?.active
       ? manualNeckBulge
@@ -3299,6 +3574,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         contactCenter,
       });
 
+      sampleMouthCenter();
       const strokeZ = oralRes.propStrokeOffsetM ?? 0;
       if (isStraw) {
         straw.scale.set(rx / 0.01, 1, rx / 0.01);
@@ -3428,10 +3704,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     aimBoneToward(10, dir2d(pose.rShoulder, pose.rElbow, right.upperZ, -0.052, right.outward), 0.92);
     aimBoneToward(11, guide(false, dir2d(pose.rElbow, pose.rWrist, right.lowerZ, 0, right.returnX)), 0.95);
 
-    bodyController.capturePose(fitStance(pose, lateral, root, bones, seat));
+    bodyController.capturePose(fitStance(pose, lateral, root, bones, seat), seat);
     // A caller can draw immediately after applyPose, before the first tick.
     // Fit that frame too, after capturing the uncorrected animation source.
-    if (pose !== BUILTIN_POSES['pushup-low']) clearance.apply(leftHandIkTargetWorld ? 0 : 1, rightHandIkTargetWorld ? 0 : 1);
+    if (pose !== BUILTIN_POSES['pushup-low']) clearance.apply(leftHandIkTargetWorld || animationTargets.left ? 0 : 1, rightHandIkTargetWorld || animationTargets.right ? 0 : 1);
     root.updateMatrixWorld(true);
   };
 
@@ -3513,8 +3789,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     });
   const occupiedHands = () => {
     const busy: ('left' | 'right')[] = [];
-    if (leftHandIkTargetWorld || lastOrificeCoupling.leftHandIkTargetWorld) busy.push('left');
-    if (rightHandIkTargetWorld || lastOrificeCoupling.rightHandIkTargetWorld || (lastPropActive && lastPropHandHeld)) busy.push('right');
+    if ((hasResidual&&pal.leftForearm==='residual') || leftHandIkTargetWorld || lastOrificeCoupling.leftHandIkTargetWorld) busy.push('left');
+    if ((hasResidual&&pal.rightForearm==='residual') || rightHandIkTargetWorld || lastOrificeCoupling.rightHandIkTargetWorld || (lastPropActive && lastPropHandHeld)) busy.push('right');
     return busy;
   };
   function fitChest(wave: number) {
@@ -3524,7 +3800,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     bones[9]!.position.y = restWorldPositions[9]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
   }
   let lastFabricTime: number | undefined;
-  const update = (dtSeconds: number, elapsedSeconds: number) => {
+  const update: Rig3DInstance['update'] = (dtSeconds, elapsedSeconds, deferSurfaces) => {
+    const animation = animationTargets.select(
+      activeModAnimId ? rig3DAnimationHooksOf({ actorAge }).find(h => h.id === activeModAnimId) : undefined,
+      pal, liveCustomAnatomy,
+    );
     const discontinuity =
       fabric.count > 0 &&
       (dtSeconds < 0 || (lastFabricTime !== undefined && (elapsedSeconds < lastFabricTime || elapsedSeconds - lastFabricTime > 0.25)));
@@ -3565,7 +3845,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const clothRight = canReach && clothSide === 'right' ? grip : undefined;
     // A bag closes each digit against the fitted band after the pose filter.
     const grasp = dressing?.active && dressing.hand ? (pal.handlingBag ? 'relaxed' : 'cylinder-grip') : 'pinch';
-    const frameExpr = modPhysiologyOverride?.expression || activeExpr;
+    const frameExpr = (animationTargets.physiology ?? modPhysiologyOverride)?.expression || activeExpr;
+    boneBody?.move(simTime);
+    checkPortSceneAccess(root);
+    fingerEffectors.prepare(simTime);
+    const unavailable=equipment?occupiedHands():[];
+    if(hands?.left||clothLeft) unavailable.push('left');
+    if(hands?.right||clothRight) unavailable.push('right');
+    const aidL=equipment?.owns('left')&&!unavailable.includes('left')?equipment.target('left'):undefined;
+    const aidR=equipment?.owns('right')&&!unavailable.includes('right')?equipment.target('right'):undefined;
     const bodyFrame = bodyController.update(stepDt, simTime, {
       root,
       restWorldDirs,
@@ -3576,6 +3864,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       oralAction: lastOralRes?.visemeId.toLowerCase() ?? 'auto',
       oralFrame: lastOralRes,
       groundShoes,
+      quadruped: bodyPlan.lowerBody === 'quadruped',
+      aquaticFin: bodyPlan.lowerBody === 'aquatic-fin',
+      poseLower: speciesController.poseLower,
+      plantExtensions: speciesController.plantExtensions,
+      soleHeight: speciesController.soleHeight,
+      mantleHeight: speciesController.mantleHeight,
+      restFootHeight: bodyPlan.lowerBody === 'biped' || bodyPlan.lowerBody === 'digitigrade' ? getPosedSoleY : undefined,
       roomStride: dressing?.stride,
       garmentBend: dressing?.bend,
       pelvisPitchOffset: lastOrificeCoupling.pelvisPitchOffset,
@@ -3586,13 +3881,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       propDiameterMm: lastPropDiameterMm,
       propHandTargetWorld: lastPropActive ? propHandleTargetWorld : undefined,
       propAxisWorld: lastPropActive ? propAxisWorld : undefined,
-      leftHandIkTargetWorld: lastOrificeCoupling.leftHandIkTargetWorld ?? leftHandIkTargetWorld ?? hands?.left ?? clothLeft,
+      fitAidGrip: aidL || aidR ? equipment?.fitGrip : undefined,
+      leftHandIkTargetWorld: lastOrificeCoupling.leftHandIkTargetWorld ?? leftHandIkTargetWorld ?? hands?.left ?? clothLeft ?? aidL ?? animationTargets.left,
       leftHandIkWeight: hands?.left ? hands.leftWeight : undefined,
       rightHandIkWeight: hands?.right ? hands.rightWeight : undefined,
-      rightHandIkTargetWorld: lastOrificeCoupling.rightHandIkTargetWorld ?? rightHandIkTargetWorld ?? hands?.right ?? clothRight,
-      leftHandIkPose: hands?.left || clothLeft ? grasp : leftHandIkPose,
-      rightHandIkPose: hands?.right || clothRight ? grasp : rightHandIkPose,
-      lookAtTargetWorld,
+      rightHandIkTargetWorld: lastOrificeCoupling.rightHandIkTargetWorld ?? rightHandIkTargetWorld ?? hands?.right ?? clothRight ?? aidR ?? animationTargets.right,
+      leftHandIkPose: hands?.left || clothLeft ? grasp : aidL?'cylinder-grip':leftHandIkPose,
+      rightHandIkPose: hands?.right || clothRight ? grasp : aidR?'cylinder-grip':rightHandIkPose,
+      lookAtTargetWorld: lookAtTargetWorld ?? animationTargets.gaze,
       digitigrade: bodyPlan.lowerBody === 'digitigrade',
     });
     bodyFrame.breathWave += lastOrificeCoupling.breathExertionBoost ?? 0;
@@ -3627,23 +3923,34 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
     // Anatomical ribcage & clavicle breathing synced to bodyController
     if (!bodyFrame.braceFit) fitChest(bodyFrame.breathWave);
-    speciesController.update(stepDt, simTime, hipsVelocity, bodyFrame.bodyLoop);
-    bionicController.update(simTime);
+    spellProps.update(bodyFrame.bodyLoop, bodyFrame.motionTime, bodyFrame.motionAmplitude);
+    speciesController.update(stepDt, bodyFrame.motionTime, hipsVelocity, bodyFrame.bodyLoop, bodyFrame.motionAmplitude);
     geneticController.update(simTime);
 
+    // The preview clock can jump when resuming. Only consume played ticks.
+    if (onlyChew && dtSeconds > 0 && !oralPort.oralPose().engaged && !lastPropActive && headMesh.visible) {
+      chewingSeconds = (chewingSeconds + stepDt) % (2 * biteSeconds(pal.gumChew));
+    }
+    const playedDt = dtSeconds > 0 ? stepDt : 0;
+    const spitMl = saliva.advance(playedDt, pal.hydrationPct ?? 78,
+      onlyChew || !!bubbleFilm || oralPoseInput.action === 'chew',
+      lastOralRes?.visemeId === 'SWALLOW', spitBusy());
     syncExpressions(stepDt, simTime, bodyFrame);
 
     // Coordinated eyeball gaze, convergence, and live pupil dilation
     const conv = bodyFrame.eyes.convergence * 0.085;
     lEyeMesh.rotation.set(bodyFrame.eyes.gazePitch, bodyFrame.eyes.gazeYaw - conv, 0);
     rEyeMesh.rotation.set(bodyFrame.eyes.gazePitch, bodyFrame.eyes.gazeYaw + conv, 0);
+    optics?.sync(lastBlinkL,lastBlinkR);
     const desiredPupil = 0.78 + bodyFrame.eyes.pupilDilation * 0.52;
     if (Math.abs(desiredPupil - lastPupilScale) > 0.06 && typeof document !== 'undefined') {
       lastPupilScale = desiredPupil;
-      const eyeImg = (eyePack.map as THREE.CanvasTexture).image as HTMLCanvasElement | undefined;
-      if (eyeImg && typeof eyeImg.getContext === 'function') {
-        paintUniversalEyeCanvas(eyeImg, ramps, render, profile, desiredPupil, pal.faceArchetype, eyePattern);
-        eyePack.map.needsUpdate = true;
+      for(const pack of eyePacks){
+        const eyeImg=(pack.map as THREE.CanvasTexture).image as HTMLCanvasElement|undefined;
+        if(eyeImg && typeof eyeImg.getContext==='function'){
+          paintUniversalEyeCanvas(eyeImg,pack.colors,render,profile,desiredPupil,pal.faceArchetype,pack.pattern,pack.shape);
+          pack.map.needsUpdate=true;
+        }
       }
     }
 
@@ -3660,9 +3967,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       boneNames: asset.meta.boneNames,
       exertionPct: stateBreathExertion,
       stressPct: pal.stressPct ?? 15,
-      flushOverride: modPhysiologyOverride?.flushOverride ?? stateFlushOverride,
-      heartRateOverrideBpm: modPhysiologyOverride?.heartRateBpm ?? stateHeartRateOverride,
-      breathDepthScale: bodyFrame.breathDepth * (modPhysiologyOverride?.breathDepthScale ?? 1),
+      flushOverride: (animationTargets.physiology ?? modPhysiologyOverride)?.flushOverride ?? stateFlushOverride,
+      heartRateOverrideBpm: (animationTargets.physiology ?? modPhysiologyOverride)?.heartRateBpm ?? stateHeartRateOverride,
+      breathRateBpm: bodyFrame.breathRateBpm,
+      breathPhase: bodyFrame.breathPhase,
+      breathDepthScale: bodyFrame.breathDepth * ((animationTargets.physiology ?? modPhysiologyOverride)?.breathDepthScale ?? 1),
       expression: frameExpr,
       bodyAction: bodyFrame.bodyLoop,
       jawOpen: oral.effectiveJawOpen,
@@ -3693,13 +4002,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     lastTelemetry = telemetry;
 
     // Live GPU blood perfusion, sweat/thermoregulation & arterial pulse shader modulation
-    const flushLevel = Math.min(1, telemetry.circulatory.cheekFlush + (bodyFrame.flushBoost ?? 0));
+    const flushLevel = exchangePlan.medium!=='blood'||exchangePlan.pump==='none'?0:Math.min(1, telemetry.circulatory.cheekFlush + (bodyFrame.flushBoost ?? 0));
     const perfUniformsNow = skinMat.userData.perfusionUniforms as SkinPerfusionUniforms | undefined;
     if (perfUniformsNow) {
       perfUniformsNow.uFlushStrength.value = flushLevel;
-      perfUniformsNow.uPulseMod.value = telemetry.circulatory.pulseWave;
+      perfUniformsNow.uPulseMod.value = exchangePlan.medium==='blood'?telemetry.circulatory.pulseWave:0;
       const thermMode =
         (pal.thermoregulationMode as string | undefined) ||
+        (pal.biology?.presetId !== 'biological-human' && pal.biology?.thermoregulationMode) ||
         (pal.speciesModel === 'synthetic-android'
           ? 'synth-vent-mist'
           : bodyPlan.surfaceMedium === 'scales'
@@ -3796,92 +4106,140 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
     attachmentsUpdating = false;
-    if (activeModAnimId) {
-      const animHook = rig3DAnimationHooksOf({ actorAge }).find((h) => h.id === activeModAnimId);
+    if (animation) {
       try {
-        animHook?.apply?.(modCtx);
+        if (animation.frameScopedTargets) animationTargets.sample(animation, modCtx);
+        else animation.apply?.(modCtx);
         root.updateMatrixWorld(true);
       } catch {
         // Isolate external mod animation errors
       }
     }
-    const modPulse = modPhysiologyOverride?.contractionPulse;
+    const modPulse = (animationTargets.physiology ?? modPhysiologyOverride)?.contractionPulse;
     if (modPulse !== undefined && portSystem) {
       const pVal = clamp(modPulse, 0, 1);
       for (const h of portSystem.list()) h.setTone({ contractionPulse01: pVal });
     }
     advanceSceneContacts(root, modCtx.elapsedSeconds);
-    lastOrificeCoupling = orificeRegistry.update(modCtx);
-    // Attachments and the auto Anatomy Detail step-down can dirty the regions after the flush at the top of the frame.
-    // Rebuild now: otherwise a lazy regionVerts() would rebuild the torso in the middle of the skin contacts update,
-    // after it has read the vertex count and port ranges.
-    // Appendages registered this frame: plan for them (cost, refine hints) in the same flush, then bind them.
-    if (skinAppendages?.list().some((h) => h.status === 'pending')) syncAppendageCosts(true);
-    if (surfaceRegions?.dirty) surfaceRegions.flush();
-    skinAppendages?.bindPending();
-    settlingDraft = false;
-    // Hands push this frame's finger contacts; then every port nobody solved yet is solved and written.
+    // Bound controllers solve inside the registry. Publish the posed
+    // contacts first, so both registered and standalone ports see this frame.
     fingerEffectors.update(stepDt);
-    const tPorts = nowMs();
-    portSystem?.update(stepDt);
-    sceneObjects.update();
-    // Soft tissue after the body is posed; skin contacts and rim tension after the ports wrote this frame.
-    const tSoft = nowMs();
-    // Solids that shape the skin push the springs through their skin contacts; the rest (and all of them when skin
-    // contacts are off at this detail level) push the springs directly.
-    const skinOn = !!skinContacts && detailPreset.maxSkinContacts > 0;
-    softTissue?.setWorldColliders(activeSceneColliders().filter((c) => !skinOn || c.skin === false || c.shape.kind === 'plane'));
-    softTissue?.update(stepDt);
-    const tContacts = nowMs();
-    updateColliderSkinContacts();
-    skinContacts?.update(stepDt);
-    portSystem?.afterContacts(poseSignals);
-    // Appendages welded to the skin (nipples, folds) ride the contacts and stay out of the solids.
-    skinAppendages?.followContacts(skinOn ? skinContacts : null);
-    pressure.follow(skinOn ? skinContacts : null);
-    // Live wetness & dynamic fluid advection + port reservoir leak simulation.
-    let maxWet01 = 0.28;
-    const portTel: FluidSystemPortTelemetry[] = [];
-    for (const def of orificeRegistry.getDefinitions()) {
-      const ctrl = orificeRegistry.get(def.id);
-      if (!ctrl) continue;
-      const st = ctrl.getState();
-      const w = clamp((st.wetness ?? 40) / 100, 0, 1);
-      if (w > maxWet01) maxWet01 = w;
-      const pm = ctrl.binding?.getMetrics?.() ?? ctrl.getMetrics();
-      const sock = ctrl.getSocketWorld();
-      // Gravity-lowest rim point: project world -Y onto tangent plane perpendicular to port axis.
-      const lowDir = new THREE.Vector3(0, -1, 0).addScaledVector(sock.axis, sock.axis.y).normalize();
-      if (lowDir.lengthSq() < 1e-4) lowDir.copy(sock.up).negate();
-      const rimRadM = Math.max(0.002, pm.diameterMm * 0.5 * 0.001);
-      const lowRim = sock.position.clone().addScaledVector(lowDir, rimRadM);
-      portTel.push({
-        id: ctrl.definition.id,
-        openAreaMm2: (pm as { openAreaMm2?: number }).openAreaMm2 ?? Math.PI * (pm.diameterMm * 0.5) ** 2,
-        diameterMm: pm.diameterMm,
-        gapeResidualMm: (pm as { gapeResidualMm?: number }).gapeResidualMm ?? 0,
-        contractionPulse01: Math.max(st.action === 'clench-pulse' ? 0.65 : 0, modPhysiologyOverride?.contractionPulse ?? 0),
-        displacedVolumeMl: pm.depthMm > 1 ? Math.min(8, pm.depthMm * 0.06) : 0,
-        rimWorld: sock.position,
-        axisWorld: sock.axis,
-        gravityLowestRimWorld: lowRim,
-      });
-    }
-    setPortCanalWetness(portCanalMat, maxWet01);
-    setSkinMaterialWetness(portCanalMat, maxWet01);
-    setSkinMaterialWetness(externalMucosaMat, Math.max(0.25, maxWet01));
-    fluidSystem.step(stepDt, portTel);
-    const tEnd = nowMs();
-    frameStats.portsMs = tSoft - tPorts;
-    frameStats.softTissueMs = tContacts - tSoft;
-    frameStats.skinContactsMs = tEnd - tContacts;
-    if (fabric.count && !discontinuity) fabric.update(dtSeconds > 0 ? stepDt : 0, garments.heldPanel);
+    // The pair coordinator commits staged contacts after checking both poses.
+    // Keep the solver, mesh writes, springs and fluid clock in a single pass.
+    if (deferSurfaces) deferSurfaces(finishSurfaces);
+    else finishSurfaces();
 
-    timeStudioStage('elbow contour', bendArms.step);
-    if (updateBagContact) timeStudioStage('strap contact', updateBagContact);
-    if (updateBagGrip && dressing?.active) timeStudioStage('band grip', updateBagGrip);
-    if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
-    void _wTmpD;
+    function finishSurfaces() {
+      lastOrificeCoupling = orificeRegistry.update(modCtx);
+      // Attachments and the auto Anatomy Detail step-down can dirty the regions after the flush at the top of the frame.
+      // Rebuild now: otherwise a lazy regionVerts() would rebuild the torso in the middle of the skin contacts update,
+      // after it has read the vertex count and port ranges.
+      // Appendages registered this frame: plan for them (cost, refine hints) in the same flush, then bind them.
+      if (skinAppendages?.list().some((h) => h.status === 'pending')) syncAppendageCosts(true);
+      if (surfaceRegions?.dirty) surfaceRegions.flush();
+      skinAppendages?.bindPending();
+      settlingDraft = false;
+      const tPorts = nowMs();
+      portSystem?.update(stepDt);
+      sceneObjects.update();
+      // Soft tissue after the body is posed; skin contacts and rim tension after the ports wrote this frame.
+      const tSoft = nowMs();
+      // Solids that shape the skin push the springs through their skin contacts; the rest (and all of them when skin
+      // contacts are off at this detail level) push the springs directly.
+      const skinOn = !!skinContacts && detailPreset.maxSkinContacts > 0;
+      softTissue?.setWorldColliders(activeSceneColliders().filter((c) => !skinOn || c.skin === false || c.shape.kind === 'plane'));
+      softTissue?.update(stepDt);
+      const tContacts = nowMs();
+      updateColliderSkinContacts();
+      skinContacts?.update(stepDt);
+      portSystem?.afterContacts(poseSignals);
+      // Appendages welded to the skin (nipples, folds) ride the contacts and stay out of the solids.
+      skinAppendages?.followContacts(skinOn ? skinContacts : null);
+      pressure.follow(skinOn ? skinContacts : null);
+      // Live wetness & dynamic fluid advection + port reservoir leak simulation.
+      let maxWet01 = 0.28;
+      const portTel: FluidSystemPortTelemetry[] = [];
+      for (const def of orificeRegistry.getDefinitions()) {
+        const ctrl = orificeRegistry.get(def.id);
+        if (!ctrl) continue;
+        const st = ctrl.getState();
+        const w = clamp((st.wetness ?? 40) / 100, 0, 1);
+        if (w > maxWet01) maxWet01 = w;
+        const pm = ctrl.binding?.getMetrics?.() ?? ctrl.getMetrics();
+        const sock = ctrl.getSocketWorld();
+        // Gravity-lowest rim point: project world -Y onto tangent plane perpendicular to port axis.
+        const lowDir = new THREE.Vector3(0, -1, 0).addScaledVector(sock.axis, sock.axis.y).normalize();
+        if (lowDir.lengthSq() < 1e-4) lowDir.copy(sock.up).negate();
+        const rimRadM = Math.max(0.002, pm.diameterMm * 0.5 * 0.001);
+        const lowRim = sock.position.clone().addScaledVector(lowDir, rimRadM);
+        portTel.push({
+          id: ctrl.definition.id,
+          openAreaMm2: (pm as { openAreaMm2?: number }).openAreaMm2 ?? Math.PI * (pm.diameterMm * 0.5) ** 2,
+          diameterMm: pm.diameterMm,
+          gapeResidualMm: (pm as { gapeResidualMm?: number }).gapeResidualMm ?? 0,
+          contractionPulse01: Math.max(st.action === 'clench-pulse' ? 0.65 : 0, (animationTargets.physiology ?? modPhysiologyOverride)?.contractionPulse ?? 0),
+          displacedVolumeMl: pm.depthMm > 1 ? Math.min(8, pm.depthMm * 0.06) : 0,
+          rimWorld: sock.position,
+          axisWorld: sock.axis,
+          gravityLowestRimWorld: lowRim,
+        });
+      }
+      setPortCanalWetness(portCanalMat, maxWet01);
+      setSkinMaterialWetness(portCanalMat, maxWet01);
+      setSkinMaterialWetness(externalMucosaMat, Math.max(0.25, maxWet01));
+      if (bubbleFilm) {
+        if (lastPropActive || oralPort.oralPose().engaged || !headMesh.visible) bubbleFilm.reset();
+        else bubbleFilm.update(dtSeconds > 0 ? stepDt : 0);
+      }
+      if (spitMl > 0) {
+        headBone.updateWorldMatrix(true, false);
+        const axis = new THREE.Vector3(0, 0, 1).transformDirection(headBone.matrixWorld);
+        const from = sampleMouthCenter().clone().applyMatrix4(headBone.matrixWorld).addScaledVector(axis, 0.004);
+        const count = exaggeratedSpit ? 7 : 4;
+        const radiusMm = Math.cbrt((spitMl * 1000 * 3) / (4 * Math.PI * count));
+        fluidSystem.emitBallisticStream({
+          originWorld: from,
+          velocityWorld: axis.multiplyScalar(exaggeratedSpit ? 1.65 : 1.15),
+          count,
+          radiusMm: radiusMm * (exaggeratedSpit ? 1.4 : 1),
+          firstStepSeconds: saliva.flightTime,
+          profile: SALIVA_PROFILE,
+        });
+      }
+      fluidSystem.step(playedDt, portTel);
+      const tEnd = nowMs();
+      frameStats.portsMs = tSoft - tPorts;
+      frameStats.softTissueMs = tContacts - tSoft;
+      frameStats.skinContactsMs = tEnd - tContacts;
+      if (fabric.count && !discontinuity)
+        fabric.update(dtSeconds > 0 ? stepDt : 0, garments.heldPanel, skirtPanel ? furnitureFit?.seatPlane : undefined);
+
+      syncPiercings?.();
+      timeStudioStage('elbow contour', bendArms.step);
+      bionicController.update(simTime);
+      equipment?.update(simTime,rolling,unavailable,bodyFrame.riding,bodyFrame.gaitPhase);
+      if (updateBagContact) timeStudioStage('strap contact', updateBagContact);
+      if (updateBagGrip && dressing?.active) timeStudioStage('band grip', updateBagGrip);
+      // Read the final hand and arm pose for both the inspection layer
+      // and the visible skeletal body, including contact and grip overrides.
+      if (boneBody || activeLayer) root.updateMatrixWorld(true);
+      activeLayer?.update(telemetry.circulatory.pulseWave);
+      if (boneBody) {
+        oralRig.group.visible=false;
+        boneBody.update(telemetry.circulatory.pulseWave);
+      }
+      if (tractPreview?.mesh.visible) tractPreview.update(sampleMouthCenter(),internalOrgansController.getOrganFillState());
+      if (digestiveStudy?.mesh.visible) {
+        root.updateMatrixWorld(true);
+        const current = digestiveStudy.outlet?.handle;
+        if (current && (current.status !== 'ready' || current.vertexRange().radial !== digestiveStudy.extra)) {
+          rigInspection({interiorPortId: 'digestive-outlet-study'});
+        }
+        digestiveStudy?.update(sampleMouthCenter(), internalOrgansController.getOrganFillState());
+      }
+      if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
+      void _wTmpD;
+    }
   };
 
   // Named skin sites (soft-body ids, chest/pelvis anchors, belly, sternum) plus a tangent offset, snapped to the skin.
@@ -3935,12 +4293,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     out.lShoulder = wp(6);
     out.lElbow = wp(7);
     out.lWrist = wp(8);
-    out.rHip = wp(16);
-    out.rKnee = wp(17);
-    out.rAnkle = wp(18);
     out.lHip = wp(13);
-    out.lKnee = wp(14);
-    out.lAnkle = wp(15);
+    out.rHip = wp(16);
+    if (!topologyMetrics.hideBipedalLegs) {
+      out.lKnee = wp(14);
+      out.rKnee = wp(17);
+    }
+    if (leftFoot) out.lAnkle = wp(15);
+    if (rightFoot) out.rAnkle = wp(18);
+    if(hasResidual){
+      if(pal.leftForearm==='residual')delete out.lWrist;
+      if(pal.rightForearm==='residual')delete out.rWrist;
+    }
 
     const wHeadQ = bones[4]!.getWorldQuaternion(new THREE.Quaternion());
     const noseLocal = new THREE.Vector3(0, ev.eyeCenterL.y - headJoint.y - 0.025, 0.112).applyQuaternion(wHeadQ);
@@ -3997,14 +4361,20 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (state.action && state.action !== 'rest' && state.action !== 'auto' && state.action !== 'insert-cylinder') {
       mouthController.setState({ enabled: false });
       mouthPropOverrideActive = false;
+      if (mouthControllerActive) oralRig.setOralState(oralPoseInput);
+      mouthControllerActive = false;
     }
+    rememberOralPose(state);
     oralRig.setOralState(state);
     lastStateSig = '';
     syncExpressions(0.05, simTime, lastBodyFrame);
   };
 
   const setAnimationState = (next: Partial<FullAnimationInput>) => {
-    if (next.bodyLoop !== undefined) explicitBodyLoopSet = true;
+    if (next.bodyLoop !== undefined) {
+      explicitBodyLoopSet = true;
+      rolling=next.bodyLoop==='walk'||next.bodyLoop==='run'||next.bodyLoop==='jog';
+    }
     if (next.breathing?.exertionPct !== undefined) stateBreathExertion = next.breathing.exertionPct;
     if (next.physiology?.heartRateBpm !== undefined) stateHeartRateOverride = next.physiology.heartRateBpm;
     if (next.physiology?.flushOverride !== undefined) stateFlushOverride = next.physiology.flushOverride;
@@ -4016,6 +4386,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     bodyController.setAnimationState(next);
     if (next.oral) {
+      rememberOralPose(next.oral);
       oralRig.setOralState(next.oral);
       lastStateSig = '';
     }
@@ -4024,9 +4395,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const setMakeup = (config: MakeupConfig) => {
     activeMakeup = config;
     const nextPal: RigPalette = { ...pal, makeupStyle: config.style ?? pal.makeupStyle, makeupConfig: activeMakeup };
+    liner.repaint(nextPal);
     repaintUniversalSkinTextures(
       { albedoMap: skinTexPack.albedoMap, roughnessMap: skinTexPack.roughnessMap },
-      { pal: nextPal, ramps, render, exprOverride: activeExpr },
+      { fittedLiner: true, pal: nextPal, ramps, render, exprOverride: activeExpr },
       asset.landmarks,
       profile,
     );
@@ -4038,6 +4410,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
 
   const setDebugOverlay = (opts: RigDebugOverlayOptions) => {
+    if (opts.anatomyLayer && layerSelection !== opts.anatomyLayer) {
+      layerSelection = opts.anatomyLayer;
+      syncAnatomyLayer();
+    }
     if (opts.showBones !== undefined) bonesOverlayGroup.visible = opts.showBones;
     if (opts.showMuscles !== undefined) musclesOverlayGroup.visible = opts.showMuscles;
     if (opts.wireframe !== undefined) skinMat.wireframe = opts.wireframe;
@@ -4051,19 +4427,32 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const setOrificeState = (id: string, state: Partial<Rig3DOrificeInput>) => orificeRegistry.setState(id, state);
   const setAllOrifices = (map: Record<string, Partial<Rig3DOrificeInput>>) => orificeRegistry.setAll(map);
   const resetAllOrifices = () => {
+    saliva.cancel();
     releasePortScene(root);
     orificeRegistry.resetAll();
     mouthPropOverrideActive = false;
-    oralRig.setOralState({ action: 'auto', jawOpen: -1, lipPurse: 0, prop: { kind: 'none' } });
+    mouthControllerActive = false;
+    Object.assign(oralPoseInput, { action: 'auto', jawOpen: -1, lipOpen: -1, lipPurse: 0, prop: { kind: 'none' } });
+    oralRig.setOralState(oralPoseInput);
     lastStateSig = '';
   };
   const getOrificeState = (id: string) => orificeRegistry.getState(id);
   const getOrificeMetrics = (id?: string) => orificeRegistry.getMetrics(id);
-  const getInteractionSockets = () => computeInteractionSockets(bonesByName, anatomicalAnchors, root);
+  const getInteractionSockets = () => {
+    const sockets=computeInteractionSockets(bonesByName, anatomicalAnchors, root, headJoint);
+    if(hasResidual){
+      if(pal.leftForearm==='residual')sockets.lHandGrip.available=sockets.lFingerTipIndex.available=false;
+      if(pal.rightForearm==='residual')sockets.rHandGrip.available=sockets.rFingerTipIndex.available=false;
+    }
+    if (!leftFoot) sockets.lFootSole.available = false;
+    if (!rightFoot) sockets.rFootSole.available = false;
+    return sockets;
+  };
   const setLookAtTarget = (worldPos: THREE.Vector3 | null) => {
     lookAtTargetWorld = worldPos ? worldPos.clone() : null;
   };
   const setHandIkTarget = (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => {
+    if (worldPos && !hasHand(pal, side)) return;
     if (side === 'left') {
       leftHandIkTargetWorld = worldPos ? worldPos.clone() : null;
       leftHandIkPose = handPose;
@@ -4095,6 +4484,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const targetParent = parentBone ?? root;
     const sockets = getInteractionSockets();
     const sock = sockets[socket];
+    if(sock?.available===false)return ()=>{};
     targetParent.updateMatrixWorld(true);
     const localPos = sock ? targetParent.worldToLocal(sock.position.clone()) : new THREE.Vector3();
     object.position.copy(localPos);
@@ -4119,12 +4509,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       _lodChest.copy(anatomicalAnchors.chestL).add(anatomicalAnchors.chestR).multiplyScalar(0.5).applyMatrix4(torsoMesh.matrixWorld);
       viewDistanceM = camera.getWorldPosition(_lodCam).distanceTo(_lodChest);
     }
+    if(optics) optics.group.visible=headVisible && headMesh.visible;
     if (!headVisible || !headMesh.visible) {
       lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = oralRig.group.visible = false;
       return;
     }
     if (!camera) {
-      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = true;
+      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = !optics?.central;
       oralRig.group.visible = lastOralVisible;
       return;
     }
@@ -4135,10 +4526,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     _visHeadFwd.set(0, 0, 1).applyQuaternion(_visHeadQuat).normalize();
     _visToCam.subVectors(_visCamPos, _visHeadPos).normalize();
     const isBackFacing = _visHeadFwd.dot(_visToCam) < -0.65;
-    oralRig.group.visible = !isBackFacing && lastOralVisible;
-    lEyeMesh.visible = !isBackFacing && lastBlinkL < 0.94;
-    rEyeMesh.visible = !isBackFacing && lastBlinkR < 0.94;
-    lashMesh.visible = !isBackFacing;
+    oralRig.group.visible = (inspectingMouth || !isBackFacing) && lastOralVisible;
+    if(optics)optics.group.visible=!isBackFacing;
+    lEyeMesh.visible = !optics?.central && !isBackFacing && lastBlinkL < 0.94;
+    rEyeMesh.visible = !optics?.central && !isBackFacing && lastBlinkR < 0.94;
+    lashMesh.visible = !optics?.central && !isBackFacing;
   };
 
   const releaseAttachments = () => {
@@ -4153,6 +4545,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     exportedColliderProviders.clear();
     sceneObjects.dispose();
     orificeRegistry.dispose();
+    releaseEndpoint?.();
     fingerEffectors.dispose();
     skinContacts?.dispose();
     skinContacts = null;
@@ -4190,6 +4583,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     offTorsoRebuilt();
     offPortOutlineMask();
     unregisterActorBridge();
+    bubbleFilm?.dispose();
     fluidSystem.dispose();
     torsoDeformers.clear();
     // Consumers may retain the attributes after disposal. Restore the
@@ -4199,10 +4593,17 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     computeGeometryBounds(torsoGeo);
     surfaceRegions?.dispose();
     surfaceRegions = null;
+    tractPreview?.dispose();
+    digestiveStudy?.dispose();
+    optics?.dispose();
     oralRig.dispose();
+    spellProps.dispose();
     speciesController.dispose();
+    equipment?.dispose();
     bionicController.dispose();
     geneticController.dispose();
+    activeLayer?.dispose();
+    boneBody?.dispose();
     internalOrgansController.dispose();
     skeleton.dispose();
     for (const g of new Set(geometries)) if (g !== torsoGeo) g.dispose();
@@ -4346,6 +4747,63 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     });
     return true;
   };
+  if (boneBody) {
+    headMesh.visible=torsoMesh.visible=lashMesh.visible=lEyeMesh.visible=rEyeMesh.visible=oralRig.group.visible=false;
+    if(headOutline)headOutline.visible=false;
+    if(torsoOutline)torsoOutline.visible=false;
+    // Bare bones applies to the skeletal rig's wardrobe in every view.
+    // These garments are mounted on the same hidden body as the outfit.
+    const cloth = new Set(['torso_clothing', 'torso_clothing_outline', 'pelvis_bottoms', 'thigh', 'shin', 'shoes', 'underwear_top', 'underwear_bottom']);
+    root.traverse(obj=>{
+      if(obj.name==='hair_cap'||(pal.boneWardrobe==='bones'&&cloth.has(obj.name)))obj.visible=false;
+    });
+    boneBody.move(0);
+    root.updateMatrixWorld(true);
+    boneBody.update(0);
+  }
+  const rigInspection: NonNullable<Rig3DInstance['setInspectionVisibility']> = (opts) => {
+    const id = opts.interiorPortId;
+    const visible = !!digestiveStudy?.mesh.visible;
+    const through = id === 'digestive-outlet-study';
+    const handle = through && isUncensoredAdult && allowAdultContent
+      ? portSystem?.list().find(h => h.spec.digestiveOutlet && h.adultOnly && h.spec.canal.closedEnd && h.status === 'ready')
+      : undefined;
+    const port = handle && getInspectionPort(handle.id);
+    const outlet = handle && port?.adultOnly ? { handle, port, skin: torsoMesh } : undefined;
+    if (id !== undefined) {
+      const study = (id === 'digestive-study' || !!outlet) && !skeletal && !!getPortBinding('mouth');
+      inspectingMouth = id === 'mouth' || study;
+      // Give the return path the same radial clearance as a camera entering
+      // from the other end. The mouth and digestive study are passive.
+      const channel = 'inspection:distal-scope';
+      const old = digestiveStudy?.outlet?.handle;
+      if (old && old !== outlet?.handle && old.status === 'ready') old.setContacts([], channel);
+      if (study && outlet) {
+        outlet.handle.setContacts([{
+          id: channel, kind: 'finger', depthMm: outlet.port.canalLengthMm(), radiusMm: SCOPE_RADIUS_MM,
+          radialOnly: true, adultOnly: true,
+        }], channel);
+      }
+      if (study && (old !== outlet?.handle || digestiveStudy?.extra !== (outlet?.handle.vertexRange().radial ?? 1))) {
+        digestiveStudy?.dispose();
+        digestiveStudy = createDigestiveStudy(oralRig, hipsBone, bonesByName.spine!, bonesByName.chest!,
+          ev.scaleXZ, ev.scaleY, abdominalType === 'processor', hipBase.y - pelvisPostSurf.y, outlet);
+      }
+      if (digestiveStudy) {
+        digestiveStudy.mesh.visible = study;
+        if (study) digestiveStudy.update(sampleMouthCenter(), internalOrgansController.getOrganFillState());
+      }
+      mouthCavityMat.visible = !inspectingMouth && !gelSurface;
+    }
+    portSystem?.setInspectionState({ ...opts, interiorPortId: outlet?.handle.id ?? id,
+      continuationId: id === undefined ? undefined : outlet?.handle.id ?? null });
+    const view = !!opts.xray && !id;
+    if (view !== layerView || layerCut !== !!opts.cutaway || visible !== !!digestiveStudy?.mesh.visible) {
+      layerView = view;
+      layerCut = !!opts.cutaway;
+      syncAnatomyLayer();
+    }
+  };
   return {
     kind: 'procedural',
     garments,
@@ -4372,7 +4830,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       if (!adjustments || disposed) throw Error('Select a compatible top.');
       adjustments.start(key, to, occupiedHands(), finish);
     },
-    adultContactsAllowed: allowAdultContent,
+    get adultContactsAllowed() { return adultAccess(); },
     root,
     applyPose,
     setExpression,
@@ -4382,13 +4840,30 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     setPlayback,
     setDebugOverlay,
     setLookAtTarget,
+    tentacleRadius: speciesController.tentacleRadius,
+    greetWithTentacle: speciesController.greet,
     setHandIkTarget,
     attachPropToSocket,
     getPosedSoleY,
+    setFurnitureSupport: furnitureFit
+      ? (next, immediate, changeOfFrame) => {
+          if (changeOfFrame) bodyController.rebasePose(changeOfFrame);
+          if (
+            !immediate &&
+            furnitureFit.anchor?.bodyLoop === 'seated' &&
+            (furnitureFit.anchor.handTarget ? !next?.handTarget : furnitureFit.anchor.seatHeightM !== next?.seatHeightM)
+          )
+            bodyController.rememberArms();
+          furnitureFit.set(next, immediate);
+        }
+      : undefined,
+    getStageContacts: speciesController.stageContacts,
     getSolePlane: () => (footwear?.visible ? (footwear.geometry.boundingBox?.min.y ?? 0) : 0),
     getBraceFit: () => lastBodyFrame?.braceFit,
     getInteractionSockets,
     getOralDebugMetrics,
+    getSaliva: () => saliva.read(spitBusy()),
+    requestSpit: () => saliva.request(spitBusy()),
     getAnatomyTelemetry,
     getOrifices,
     setOrificeState,
@@ -4405,7 +4880,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       const p = getPortBinding(id);
       return p ? { ...p.getMetrics() } : null;
     },
-    setPortFingers: (source, spec) => fingerEffectors.set(source, spec),
+    setPortFingers: (source, spec, owner) => fingerEffectors.set(source, spec, owner),
     getPortFingers: () => fingerEffectors.status(),
     getSceneShapes: () => {
       const shapes = new Map<string, NonNullable<ReturnType<typeof normalizeObjectShapeSpec>>>();
@@ -4428,7 +4903,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       const triangleRange = { start: 0, count: skin };
       // Skin under an appendage's root is hidden by it: counted apart, not as a fault (hint radius = root + 3 mm). The
       // roots are placed on the rest shape, before the torso deformers.
-      const covered = (skinAppendages?.refineHints() ?? []).map((h) => ({ point: h.point, radiusMm: Math.max(0, h.radiusMm - 3) }));
+      const covered = (skinAppendages?.refineHints(true) ?? []).map((h) => ({ point: h.point, radiusMm: Math.max(0, h.radiusMm - 3) }));
       const coverPositions = torsoBasePos.length === (torsoGeo.getAttribute('position')?.count ?? 0) * 3 ? torsoBasePos : undefined;
       const report = inspectMeshQuality(torsoGeo, { vertices, triangleRange, covered, coverPositions });
       if (!regionId && surfaceRegions) {
@@ -4453,14 +4928,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         jigglePct: { chest: 0, glutes: 0, belly: 0, thighs: 0, other: 0 },
         firmness: { chest: 1, glutes: 1, belly: 1, thighs: 1, other: 1 },
       },
-    setInspectionVisibility: (nextOpts) => {
-      portSystem?.setInspectionState(nextOpts);
-      internalOrgansController.setVisibilityState({
-        xray: nextOpts.xray,
-        cutaway: nextOpts.cutaway,
-        isGelatinous: topologyMetrics.isGelatinous,
-      });
-    },
+    setInspectionVisibility: rigInspection,
     getPortCullingStats: () => portSystem?.getCullingStats() ?? { totalPorts: 0, activeCanals: 0, culledCanals: 0, savedTriangles: 0 },
     addSkinContact: (contact) => skinContacts?.add(contact) ?? false,
     setSceneColliders: (source: string, colliders: readonly Rig3DSceneCollider[]) => {
@@ -4499,9 +4967,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       jawOpen: lastOralRes?.effectiveJawOpen ?? 0,
       throatExpansion: lastOralRes?.throatExpansion ?? 0,
       deepInsertionMm: lastOralRes?.effectiveProp.insertionDepthMm ?? 0,
+      sampleLipLoop,
       lowerOralPivot: oralRig.lowerOralPivot,
       setHideBaseTongue: oralRig.setHideBaseTongue,
     }),
+    contactLayout,
     getBodyPlan: () => bodyPlan,
     getTopologyMetrics: () => topologyMetrics,
     getCirculatoryFluid: () => circulatoryFluid,
@@ -4535,10 +5005,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     setCustomAnatomy: (next) => applyLiveCustomAnatomy(next),
     setHeadVisible: (visible: boolean) => {
       headVisible = !!visible;
-      headMesh.visible = headVisible;
-      if (headOutline) headOutline.visible = headVisible;
+      headMesh.visible = headVisible && !skeletal;
+      if (headOutline) headOutline.visible = headVisible && !skeletal;
       headBone.visible = headVisible;
-      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = headVisible;
+      if(optics)optics.group.visible=headVisible;
+      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = headVisible && !optics?.central;
       oralRig.group.visible = headVisible && lastOralVisible;
     },
     refitGarments(ease, drape) {

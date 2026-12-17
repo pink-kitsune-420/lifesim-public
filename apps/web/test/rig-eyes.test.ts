@@ -111,3 +111,44 @@ describe('Independent eyelids and authored expressions', () => {
     }
   });
 });
+
+describe('Fitted lid ink', () => {
+  it('tracks the upper margin independently and restores both curves after a wink', () => {
+    const { mesh, pose, skin } = subject();
+    const material = mesh('head_skin').material;
+    if (!Array.isArray(material)) throw Error('Expected grouped skin');
+    const values = material[0]!.userData.liner.uLidLine.value as import('three').Vector4[];
+    const initial = values.map((v) => v.clone());
+    for (const left of [true, false]) {
+      const moving = left ? 5 : 18;
+      const still = left ? 18 : 5;
+      const vertex = left ? 2349 : 2;
+      for (const weight of [0.1, 0.5, 1, 0.6]) {
+        pose(left ? { blinkL: weight } : { blinkR: weight });
+        const point = values[moving]!;
+        expect(point.y).toBeLessThan(initial[moving]!.y);
+        expect(point.y - point.w * 0.44).toBeCloseTo(skin.getY(vertex), 7);
+        expect(point.z).toBeCloseTo(skin.getZ(vertex), 7);
+        expect(point.w).toBeCloseTo(initial[moving]!.w, 4);
+        expect(values[still]).toEqual(initial[still]);
+      }
+      pose();
+      expect(values).toEqual(initial);
+    }
+  });
+
+  it('updates line weight in place when makeup changes on a closed eye', () => {
+    const { rig, mesh, pose } = subject();
+    const material = mesh('head_skin').material;
+    if (!Array.isArray(material)) throw Error('Expected grouped skin');
+    const line = material[0]!.userData.liner.uLidLine.value as import('three').Vector4[];
+    pose({ blinkL: 1 });
+    rig.setMakeup!({ eyelinerStyle: 'tightline' });
+    const tight = line[5]!.clone();
+    rig.setMakeup!({ eyelinerStyle: 'dramatic' });
+    expect(line[5]!.w).toBeGreaterThan(tight.w);
+    expect(line[5]!.z).toEqual(tight.z);
+    rig.setMakeup!({ eyelinerStyle: 'tightline' });
+    expect(line[5]).toEqual(tight);
+  });
+});

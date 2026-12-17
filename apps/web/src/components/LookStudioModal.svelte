@@ -49,6 +49,12 @@
   import NailFinishControls from './NailFinishControls.svelte';
   import HeadFaceControls from './HeadFaceControls.svelte';
   import type { OralAnimationInput } from '../lib/rig3d';
+  import IndividualFeatures from './IndividualFeatures.svelte';
+  import BodyPlanControls from "./BodyPlanControls.svelte";
+  import SkinMarks from './SkinMarks.svelte';
+  import { markSlots, skinMarkStart } from '@lifesim/bundled';
+  let markTool = $state<SkinMarks>();
+  let marking = $state(false);
   import StudioStage3D from './StudioStage3D.svelte';
 
   let { onClose }: { onClose: () => void } = $props();
@@ -61,6 +67,9 @@
     const idProf = identityAnatomyOf(g, g.player.id);
     return {
       name: g.player.name,
+      biologyProfile: g.player.flags.biologyProfile,
+      time: g.world.time,
+      starts: (g.player.flags.skinMarkStarts ?? {}) as Record<string, number>,
       spec,
       bodyFrame: idProf.bodyFrame,
       chestTrait: idProf.chestTrait,
@@ -107,6 +116,9 @@
   const extraModes = $derived(activeAddon?.extraWearModes ?? []);
 
   let comparing = $state(false);
+  function markStarted(k: (typeof markSlots)[number]) {
+    return skinMarkStart(snapshot.spec[k], visualLook[k], snapshot.starts[k], snapshot.time);
+  }
   function paletteFor(original: boolean) {
     const extra = extraModes.find((m) => m.id === previewWear);
     return timed('palette', () =>
@@ -116,6 +128,9 @@
         facialHair: original ? snapshot.facialHair : facialHair,
         bodyHair: original ? snapshot.bodyHair : defaultBodyHairProfile({ bodyFrame, facialHair, bodyHairPreset, bodyHairEnabled }),
         age: snapshot.age,
+        biologyProfile: snapshot.biologyProfile,
+        markTime: snapshot.time,
+        markStarts: Object.fromEntries(markSlots.map(k => [k, original ? snapshot.starts[k] : markStarted(k)])),
         pronouns: snapshot.pronouns,
         customAnatomy: original ? snapshot.customAnatomy : customAnatomy,
         context: previewWear === 'athletic' ? 'workout' : 'casual',
@@ -270,6 +285,7 @@
           </div>
           <StudioStage3D
             allowSculpt={!comparing}
+            onSkinPoint={marking && !comparing && markTool ? (point) => markTool?.place(point) : undefined}
             palette={comparing ? originalRigPalette : liveRigPalette}
             pose={BUILTIN_POSES[previewPose]}
             cameraMode={previewView === 'face'
@@ -354,6 +370,9 @@
         </section>
 
         <section class="block">
+          <BodyPlanControls look={visualLook} change={patch=>studio.choose("Edit body plan",patch)} />
+          <IndividualFeatures look={visualLook} change={patch=>studio.choose('Edit individual features',patch)} />
+          <SkinMarks bind:this={markTool} bind:armed={marking} look={visualLook} biologyProfile={snapshot.biologyProfile} elapsedDays={k => Math.max(0, snapshot.time - markStarted(k)) / 1440} change={patch => studio.choose('Edit skin mark', patch)} />
           <HeadFaceControls
             look={visualLook}
             {oralState}

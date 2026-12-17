@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { RigPalette } from '@lifesim/bundled';
+import { FANTASY_SPECIES, type RigPalette } from '@lifesim/bundled';
 
 export type LowerBodyPlanId = 'biped' | 'digitigrade' | 'quadruped' | 'serpentine' | 'arachnid' | 'aquatic-fin' | 'cecaelia-tentacles' | 'gelatinous';
 
@@ -9,9 +9,10 @@ export type WingMountId = 'none' | 'wing-arm' | 'dorsal-wing';
 
 export type TailChainId = 'none' | 'mammalian' | 'reptilian-thick' | 'draconic' | 'feathered-fan' | 'serpentine-trunk' | 'barbed';
 
-export type SurfaceMediumId = 'skin' | 'fur' | 'scales' | 'chitin' | 'feathers' | 'synth-metal' | 'translucent-gel';
+export type SurfaceMediumId = 'silicone' | 'satin-polymer' | 'ceramic' | 'carbon' | 'titanium' | 'steel' | 'bronze' | 'gold' | 'skin' | 'fur' | 'scales' | 'chitin' | 'feathers' | 'synth-metal' | 'translucent-gel';
 
 export type HeadMorphId =
+  | (typeof FANTASY_SPECIES)[keyof typeof FANTASY_SPECIES]['head']
   | 'human'
   | 'kemonomimi'
   | 'muzzle-canine'
@@ -65,10 +66,21 @@ export interface ExtensionBoneSpec {
   name: string;
   parentName: string;
   localOffset: [number, number, number];
+  /** Socket offsets stay fixed by default. Distal links can inherit stature or all body axes. */
+  scaleWith?: 'height' | 'body';
   chainRole: 'spine' | 'tail' | 'wing' | 'extraArm' | 'taurLeg' | 'serpentineCoil' | 'arachnidLeg' | 'arachnidAbdomen' | 'aquaticFin' | 'tentacle';
 }
 
 const SPECIES_DEFAULT_PLANS: Record<string, Partial<BodyPlanDescriptor>> = {
+  ...Object.fromEntries(Object.entries(FANTASY_SPECIES).map(([id, model]) => [id, {
+    lowerBody: model.legs,
+    armPairs: 1,
+    wingPairs: model.wings,
+    wingMount: model.wings ? 'dorsal-wing' : 'none',
+    surfaceMedium: model.surface,
+    headMorph: model.head,
+    tailChain: resolveTailFromPalette(id, model.tail),
+  } satisfies Partial<BodyPlanDescriptor>])),
   human: {
     lowerBody: 'biped',
     armPairs: 1,
@@ -246,13 +258,26 @@ function resolveGenderPresentation(pal: Partial<RigPalette>): GenderPresentation
 
 function resolveTailFromPalette(speciesId: string, tailStyle?: string, lowerBody?: LowerBodyPlanId): TailChainId {
   if (lowerBody === 'serpentine') return 'serpentine-trunk';
-  if (tailStyle === 'none') return 'none';
+  if (tailStyle === 'none' || (lowerBody === 'aquatic-fin' && (!tailStyle || tailStyle === 'auto'))) return 'none';
   if (tailStyle === 'draconic-ridged') return 'draconic';
   if (tailStyle === 'avian-fan') return 'feathered-fan';
-  if (tailStyle === 'reptilian-thick') return 'reptilian-thick';
-  if (tailStyle === 'barbed') return 'barbed';
+  if (tailStyle === 'reptilian-thick' || tailStyle === 'shark-fin') return 'reptilian-thick';
+  if (tailStyle === 'barbed' || tailStyle === 'spade') return 'barbed';
   if (tailStyle && tailStyle !== 'auto') return 'mammalian';
   return SPECIES_DEFAULT_PLANS[speciesId]?.tailChain ?? 'none';
+}
+
+// Studio, skin generation, footwear and pose evaluation must use the same
+// effective stance. A stance override never replaces a specialty body plan.
+export function resolveLowerBodyPlan(pal: Pick<Partial<RigPalette>, 'speciesModel' | 'legStance' | 'lowerBody'>): LowerBodyPlanId {
+  const base = SPECIES_DEFAULT_PLANS[pal.speciesModel || 'human'];
+  const variant = pal.lowerBody?.trim();
+  const plan = variant && variant !== 'auto' ? variant as LowerBodyPlanId : base?.lowerBody ?? 'biped';
+  if (plan === 'biped' || plan === 'digitigrade') {
+    if (pal.legStance === 'plantigrade') return 'biped';
+    if (pal.legStance === 'digitigrade') return 'digitigrade';
+  }
+  return plan;
 }
 
 export function resolveBodyPlanDescriptor(pal: Partial<RigPalette> = {}): BodyPlanDescriptor {
@@ -261,8 +286,7 @@ export function resolveBodyPlanDescriptor(pal: Partial<RigPalette> = {}): BodyPl
 
   const autoStr = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() && v !== 'auto' ? v.trim() : undefined);
 
-  let lowerBody: LowerBodyPlanId = (autoStr(pal.lowerBody) as LowerBodyPlanId | undefined) ?? base.lowerBody ?? 'biped';
-  if (pal.legStance === 'digitigrade' && lowerBody === 'biped') lowerBody = 'digitigrade';
+  const lowerBody = resolveLowerBodyPlan(pal);
 
   const armRaw = pal.armPairs === 'auto' || pal.armPairs === undefined ? base.armPairs : pal.armPairs;
   const rawArmPairs = Number(armRaw ?? 1);
@@ -462,18 +486,19 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
   // Extra arm pairs (armPairs >= 2 -> 4 or 6 arms)
   for (let p = 1; p < plan.armPairs; p++) {
     const idx = p + 1;
-    const dropY = -0.11 * p;
+    const dropY = 0.14 - 0.095 * (p - 1);
     for (const side of ['L', 'R'] as const) {
       const sgn = side === 'L' ? 1 : -1;
       specs.push(
-        { name: `extraArm${side}${idx}_upper`, parentName: 'spine', localOffset: [sgn * 0.145, dropY, 0.02], chainRole: 'extraArm' },
+        { name: `extraArm${side}${idx}_upper`, parentName: 'spine', localOffset: [sgn * 0.108, dropY, 0.028], chainRole: 'extraArm', scaleWith: 'body' },
         {
           name: `extraArm${side}${idx}_fore`,
           parentName: `extraArm${side}${idx}_upper`,
           localOffset: [sgn * 0.02, -0.22, 0.03],
           chainRole: 'extraArm',
+          scaleWith: 'body',
         },
-        { name: `extraArm${side}${idx}_hand`, parentName: `extraArm${side}${idx}_fore`, localOffset: [0, -0.2, 0.04], chainRole: 'extraArm' },
+        { name: `extraArm${side}${idx}_hand`, parentName: `extraArm${side}${idx}_fore`, localOffset: [0, -0.2, 0.04], chainRole: 'extraArm', scaleWith: 'body' },
       );
     }
   }
@@ -492,9 +517,9 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
     ] as const) {
       specs.push(
         { name: `taur${tag}_upper`, parentName: parent, localOffset: [xOff, parent === 'hips' ? -0.1 : -0.08, zOff], chainRole: 'taurLeg' },
-        { name: `taur${tag}_lower`, parentName: `taur${tag}_upper`, localOffset: [0, -0.32, -0.03], chainRole: 'taurLeg' },
-        { name: `taur${tag}_fetlock`, parentName: `taur${tag}_lower`, localOffset: [0, -0.32, 0.02], chainRole: 'taurLeg' },
-        { name: `taur${tag}_hoof`, parentName: `taur${tag}_fetlock`, localOffset: [0, -0.12, 0.03], chainRole: 'taurLeg' },
+        { name: `taur${tag}_lower`, parentName: `taur${tag}_upper`, localOffset: [0, -0.32, -0.03], chainRole: 'taurLeg', scaleWith: 'height' },
+        { name: `taur${tag}_fetlock`, parentName: `taur${tag}_lower`, localOffset: [0, -0.32, 0.02], chainRole: 'taurLeg', scaleWith: 'height' },
+        { name: `taur${tag}_hoof`, parentName: `taur${tag}_fetlock`, localOffset: [0, -0.12, 0.03], chainRole: 'taurLeg', scaleWith: 'height' },
       );
     }
   }
@@ -507,6 +532,7 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
         parentName: i === 0 ? 'hips' : `coil${i - 1}`,
         localOffset: i === 0 ? [0, 0.02, 0] : i <= 2 ? [0, -0.29, -0.035] : i === 3 ? [0, -0.2, -0.16] : [0, -0.022, -0.27],
         chainRole: 'serpentineCoil',
+        scaleWith: i > 0 ? 'height' : undefined,
       });
     }
   }
@@ -520,21 +546,28 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
     for (let leg = 0; leg < 8; leg++) {
       const side = leg % 2 === 0 ? 1 : -1;
       const pair = Math.floor(leg / 2); // 0..3 front-to-back
-      const zOff = 0.04 - pair * 0.1;
+      // Leave the front arms a clear path alongside the shell. Offset the
+      // knee and the socket independently, keeping the ankle and foot fixed.
+      const socketBack = pair === 0 ? 0.028 : 0;
+      const kneeBack = pair === 0 ? 0.125 : 0;
+      const kneeOut = pair === 0 ? 0.092 : 0;
+      const zOff = 0.04 - pair * 0.1 - socketBack;
       const fanYaw = (1.5 - pair) * 0.63;
       specs.push(
         { name: `spiderLeg${leg}_coxa`, parentName: 'abdomen0', localOffset: [side * 0.14, -0.05, zOff], chainRole: 'arachnidLeg' },
         {
           name: `spiderLeg${leg}_femur`,
           parentName: `spiderLeg${leg}_coxa`,
-          localOffset: [side * 0.28 * Math.cos(fanYaw), 0.22, 0.24 * Math.sin(fanYaw)],
+          localOffset: [side * (0.28 * Math.cos(fanYaw) + kneeOut), 0.22, 0.24 * Math.sin(fanYaw) - kneeBack + socketBack],
           chainRole: 'arachnidLeg',
+          scaleWith: 'height',
         },
         {
           name: `spiderLeg${leg}_tibia`,
           parentName: `spiderLeg${leg}_femur`,
-          localOffset: [side * 0.22 * Math.cos(fanYaw), -0.68, 0.16 * Math.sin(fanYaw)],
+          localOffset: [side * (0.22 * Math.cos(fanYaw) - kneeOut), -0.68, 0.16 * Math.sin(fanYaw) + kneeBack],
           chainRole: 'arachnidLeg',
+          scaleWith: 'height',
         },
       );
     }
@@ -548,6 +581,7 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
         parentName: i === 0 ? 'hips' : `fin${i - 1}`,
         localOffset: i === 0 ? [0, -0.08, 0] : [0, -0.21, -0.015],
         chainRole: 'aquaticFin',
+        scaleWith: i > 0 ? 'height' : undefined,
       });
     }
   } else if (plan.lowerBody === 'cecaelia-tentacles') {
@@ -557,8 +591,9 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
         specs.push({
           name: `tentacle${t}_${s}`,
           parentName: s === 0 ? 'hips' : `tentacle${t}_${s - 1}`,
-          localOffset: s === 0 ? [Math.cos(ang) * 0.1, -0.1, Math.sin(ang) * 0.08] : [Math.cos(ang) * 0.12, -0.295, Math.sin(ang) * 0.12],
+          localOffset: s === 0 ? [Math.cos(ang) * 0.108, -0.154, Math.sin(ang) * 0.093] : [Math.cos(ang) * 0.12, -0.268, Math.sin(ang) * 0.12],
           chainRole: 'tentacle',
+          scaleWith: s > 0 ? 'height' : undefined,
         });
       }
     }
@@ -567,7 +602,7 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
   return specs;
 }
 
-export function appendAdaptiveExtensionBones(bones: THREE.Bone[], bonesByName: Record<string, THREE.Bone>, plan: BodyPlanDescriptor): THREE.Bone[] {
+export function appendAdaptiveExtensionBones(bones: THREE.Bone[], bonesByName: Record<string, THREE.Bone>, plan: BodyPlanDescriptor, scaleXZ = 1, scaleY = 1): THREE.Bone[] {
   const specs = computeExtensionBoneSpecs(plan);
   const created: THREE.Bone[] = [];
   for (const spec of specs) {
@@ -577,6 +612,13 @@ export function appendAdaptiveExtensionBones(bones: THREE.Bone[], bonesByName: R
     const b = new THREE.Bone();
     b.name = spec.name;
     b.position.set(spec.localOffset[0], spec.localOffset[1], spec.localOffset[2]);
+    // Scale the load-bearing links, keeping the hip, carapace and barrel
+    // sockets seated in their own surfaces. Grounding uses these same links.
+    if (spec.scaleWith) b.position.y *= scaleY;
+    if (spec.scaleWith === 'body') {
+      b.position.x *= scaleXZ;
+      b.position.z *= scaleXZ;
+    }
     b.userData.chainRole = spec.chainRole;
     parent.add(b);
     bones.push(b);

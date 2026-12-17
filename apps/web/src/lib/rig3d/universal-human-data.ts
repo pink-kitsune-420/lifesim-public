@@ -1,3 +1,6 @@
+import { growEars } from './auricle';
+import { muzzleByHead } from './muzzle-fit';
+import { resolveBodyPlanDescriptor } from './body-plan';
 import { nailBedAttribute } from './nail-beds';
 import { supportToes } from './toe-support';
 import { fitLegBends } from './leg-weights';
@@ -423,6 +426,8 @@ function clamp(n: number, lo: number, hi: number): number {
 }
 
 export interface EvaluatedUniversalHuman {
+  cranium?: Float32Array;
+  jawExtension?: number;
   handAxes?: ReturnType<typeof fitHands>;
   asset: DecodedHumanAsset;
   bodyPos: Float32Array;
@@ -783,6 +788,55 @@ export function computeSmoothNormals(
   }
 }
 
+// Shape the bind surface before deriving normals, garments and collision
+// samples. The bend follows each ankle even on wide or asymmetric rigs.
+function fitDigitigradeLegs(asset: DecodedHumanAsset, pos: Float32Array, joints: Float32Array, width: number) {
+  const joint = (name: string) => new THREE.Vector3().fromArray(joints, asset.meta.boneNames.indexOf(name) * 3);
+  for (const side of ['l', 'r']) {
+    const knee = joint(side + 'Shin');
+    const ankle = joint(side + 'Foot');
+    const toe = joint(side + 'Toe');
+    const length = knee.y - ankle.y;
+    const reach = toe.z - ankle.z;
+    if (!(length > 0 && reach > 0)) continue;
+    const drop = ankle.y - toe.y;
+    const span = Math.hypot(reach, drop);
+    const upY = reach / span, upZ = drop / span;
+    const radius = reach * 0.24;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i]!, y = pos[i + 1]!, z = pos[i + 2]!;
+      const h = (y - ankle.y) / length;
+      if (h > 0.56 || x * ankle.x <= 0) continue;
+      if (h > 0) {
+        const rear = 1 - THREE.MathUtils.smoothstep((z - ankle.z) / width, -0.035, 0.03);
+        const bulge = Math.exp(-(((h - 0.27) / 0.12) ** 2)) * THREE.MathUtils.smoothstep(h, 0, 0.15);
+        pos[i + 2] = z - rear * width * 0.028 * bulge;
+      }
+      // The metatarsal narrows into the pad. Keep the original toe weights
+      // so the transition bends around the same hinge as the new digits.
+      const t = (z - ankle.z) / reach;
+      // In a raised stance the weight rests on the digits. Round the
+      // heel underneath the ankle in the ankle-to-toe frame. Taper the
+      // correction out before reaching the independent toe hinge.
+      const depth = (ankle.y - y) * upY + (ankle.z - z) * upZ;
+      if (depth > 0 && t < 0.85) {
+        const lift = (depth - radius * Math.tanh(depth / radius)) * (1 - THREE.MathUtils.smoothstep(t, 0.28, 0.85));
+        pos[i + 1] = y + lift * upY;
+        pos[i + 2] = pos[i + 2]! + lift * upZ;
+      }
+      if (t <= 0.18 || h > 0.12) continue;
+      const taper = THREE.MathUtils.smoothstep(t, 0.18, 1.1);
+      const padRoot = THREE.MathUtils.smoothstep(t, 0.18, 0.78);
+      const arch = 1 - THREE.MathUtils.smoothstep(y, toe.y, ankle.y);
+      const instep = THREE.MathUtils.smoothstep(t, 0.18, 0.56) * (1 - THREE.MathUtils.smoothstep(h, -0.04, 0.09));
+      pos[i] = THREE.MathUtils.lerp(x, ankle.x, 0.72 * taper + 0.22 * instep * (1 - taper));
+      pos[i + 1] = THREE.MathUtils.lerp(pos[i + 1]!, toe.y, 0.52 * padRoot * arch);
+      const excess = Math.max(0, t - 0.72);
+      pos[i + 2] = pos[i + 2]! - excess * reach * 0.54;
+    }
+  }
+}
+
 export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, profile: RigStyleProfile): EvaluatedUniversalHuman {
   const asset = getUniversalHumanAsset();
   const invQ = 1 / asset.meta.posQuant;
@@ -1075,13 +1129,85 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     earLobeR: xformOralPt(ol.earLobeR),
   };
 
-  const bodyNormals = new Float32Array(bodyPos.length);
-  computeSmoothNormals(bodyPos, asset.allTris, bodyNormals);
+  const plan = resolveBodyPlanDescriptor(pal);
+  if (plan.lowerBody === 'digitigrade') fitDigitigradeLegs(asset, bodyPos, joints, scaleXZ);
+  let jawExtension = 0;
+  const profileFit = muzzleByHead[plan.headMorph];
+  if (profileFit) {
+    // Project the *animated* face together with the front of the dental
+    // arches and tongue. The throat, hinge and eyelids stay in place.
+    const eye = eyeCenterL.clone().lerp(eyeCenterR, 0.5);
+    const lipY = bodyPos[asset.lipRings[0]![0]! * 3 + 1]!;
+    const { smoothstep } = THREE.MathUtils;
+    jawExtension = profileFit.reach * headSize * eyeHeadXz;
+    const project = (p: Float32Array, i: number) => {
+      const x = Math.abs(p[i]! - eye.x) / (headSize * eyeHeadXz);
+      const y = (p[i + 1]! - eye.y) / (eye.y - lipY);
+      const z = (p[i + 2]! - eye.z) / (headSize * eyeHeadXz);
+      const cheek = 1 - smoothstep(x, 0.025, profileFit.shape === 'equine' ? 0.068 : 0.061);
+      const muzzle = smoothstep(y, -1.76, -1.27) * (1 - smoothstep(y, -0.62, -0.12));
+      // A long muzzle needs a full chin beneath the lower arch. Widen
+      // the transition into the sides of the jaw below the lower lip.
+      const chin = profileFit.shape === 'equine' ? smoothstep(-y, 1, 1.16) : 0;
+      const forward = smoothstep(z, -0.019 - chin * 0.006, 0.027 - chin * 0.004);
+      let bridge = 0;
+      if (profileFit.shape === 'equine' && p === bodyPos) {
+        const band = smoothstep(-y, 0.3, 0.55) * (1 - smoothstep(-y, 0.61, 0.77));
+        const across = 1 - smoothstep(x, 0.018, 0.032);
+        bridge = (0.037 - 16 * x * x - z) * 0.72 * band * across * smoothstep(z, 0.011, 0.026);
+      }
+      p[i + 2] = p[i + 2]! + jawExtension * cheek * muzzle * forward + bridge * headSize * eyeHeadXz;
+    };
+    for (const source of new Set(asset.headSrc)) project(bodyPos, source * 3);
+    for (const points of [teethPos, tonguePos]) {
+      for (let i = 0; i < points.length; i += 3) project(points, i);
+    }
+  }
+  if (['giant', 'dwarf', 'gnome', 'goblin'].includes(plan.headMorph)) {
+    // Reshape the existing bridge and brow in the eye frame, preserving
+    // their animated skin weights and the lips, nostrils and eyelid loops.
+    const mid = eyeCenterL.clone().lerp(eyeCenterR, 0.5);
+    const scale = headSize * 0.001;
+    const {smoothstep} = THREE.MathUtils;
+    for (const source of new Set(asset.headSrc)) {
+      const k = source * 3;
+      const x = (bodyPos[k]! - mid.x) / scale;
+      const y = (bodyPos[k + 1]! - mid.y) / (scale * scaleY);
+      const z = (bodyPos[k + 2]! - mid.z) / scale;
+      if (z < -24 || y < -49 || y > 55) continue;
+      const broad = plan.headMorph === 'giant' || plan.headMorph === 'dwarf';
+      const hooked = plan.headMorph === 'goblin';
+      const tip = smoothstep(z, 0, 18) * smoothstep(y, -49, -36) * (1 - smoothstep(y, -30, -3)) *
+        (1 - smoothstep(Math.abs(x), 5, hooked ? 18 : 24));
+      const brow = smoothstep(z, -24, -5) * Math.exp(-(((Math.abs(x) - 34) / 29) ** 2) - (((y - 25) / 10) ** 2)) * smoothstep(y, 8, 19);
+      bodyPos[k] = bodyPos[k]! + scale * x * tip * (hooked ? -0.12 : broad ? 0.22 : 0.33);
+      bodyPos[k + 1] = bodyPos[k + 1]! + scale * tip * (hooked ? -4 : broad ? 0 : 1.6);
+      bodyPos[k + 2] = bodyPos[k + 2]! + scale * (tip * (hooked ? 14 : broad ? 2 : 6) + brow * (broad ? 5.5 : 1.5));
+    }
+  }
+  if (['bovine', 'kobold'].includes(plan.headMorph)) {
+    // Blend the nose bridge into the proximal muzzle in the bind surface.
+    // Preserve the lip loop and the animated eyelids.
+    const mid = eyeCenterL.clone().lerp(eyeCenterR, 0.5);
+    const scale = headSize * 0.001;
+    for (const source of new Set(asset.headSrc)) {
+      const x = Math.abs(bodyPos[source * 3]! - mid.x) / scale;
+      const y = (bodyPos[source * 3 + 1]! - mid.y) / scale;
+      const z = (bodyPos[source * 3 + 2]! - mid.z) / scale;
+      if (z <= 19 || y < -62 || y > -5 || x > 29) continue;
+      const blend = (1 - THREE.MathUtils.smoothstep(x, 8, 29)) *
+        THREE.MathUtils.smoothstep(y, -62, -46) * (1 - THREE.MathUtils.smoothstep(y, -26, -5));
+      bodyPos[source * 3 + 2] = mid.z + scale * (z - (z - 19) * 0.76 * blend);
+    }
+  }
+  const surface = growEars(asset, bodyPos, plan.headMorph, oralLandmarks, headSize);
+  const bodyNormals = new Float32Array(surface.bodyPos.length);
+  computeSmoothNormals(surface.bodyPos, surface.asset.allTris, bodyNormals);
 
   return {
-    asset,
+    ...surface,
+    jawExtension,
     handAxes: fitHands(asset.meta.boneNames, joints),
-    bodyPos,
     bodyNormals,
     lashPos,
     skirtPos,
@@ -1166,7 +1292,7 @@ export function coveredSkinFaces(geo: THREE.BufferGeometry) {
 }
 
 /** Build torso skin geometry, culling occluded triangles strictly covered by active garments (preserving a 2-ring border around hems). */
-export function buildTorsoSkinGeometry(ev: EvaluatedUniversalHuman, occludedGarmentMask = 0): THREE.BufferGeometry {
+export function buildTorsoSkinGeometry(ev: EvaluatedUniversalHuman, occludedGarmentMask = 0, trunkWaist = false): THREE.BufferGeometry {
   const { asset } = ev;
   if (occludedGarmentMask === 0) {
     return buildSubmeshGeometry(asset.torsoSrc, asset.torsoUv, asset.torsoTris, ev).setAttribute('nailBed', nailBedAttribute(asset));
@@ -1205,7 +1331,10 @@ export function buildTorsoSkinGeometry(ev: EvaluatedUniversalHuman, occludedGarm
     const ia = torsoTris[ti * 3]!;
     const ib = torsoTris[ti * 3 + 1]!;
     const ic = torsoTris[ti * 3 + 2]!;
-    if ((garmentMask[ti]! & occludedGarmentMask) === 0 || borderVert[ia] || borderVert[ib] || borderVert[ic]) {
+    // The replacement cloth leaves the human hip contour after the first
+    // edge loop. A second row of human thigh faces protrudes through it.
+    const border = trunkWaist && (garmentMask[ti]! & GARMENT_BITS.UNDERWEAR_BOTTOM) ? exposedVert : borderVert;
+    if ((garmentMask[ti]! & occludedGarmentMask) === 0 || border[ia] || border[ib] || border[ic]) {
       keptTris.push(ia, ib, ic);
     } else hidden.push(ia, ib, ic);
   }
@@ -1243,7 +1372,7 @@ function indexHeadNormals(asset: DecodedHumanAsset, triangles: Uint16Array, lini
   });
 }
 
-function copyHeadNormals(to: Float32Array, from: Float32Array, pairs: Uint32Array) {
+function copyHeadTriples(to: Float32Array, from: Float32Array, pairs: Uint32Array) {
   for (let i = 0; i < pairs.length; i += 2) {
     const dst = pairs[i]!,
       src = pairs[i + 1]!;
@@ -1264,8 +1393,8 @@ export function refreshHeadNormals(ev: EvaluatedUniversalHuman, geometry: THREE.
   const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
   const n = normals.array as Float32Array;
   computeSmoothNormals(geometry.getAttribute('position').array as Float32Array, plan.faces, n);
-  copyHeadNormals(n, n, plan.copies);
-  copyHeadNormals(n, ev.bodyNormals, plan.neck);
+  copyHeadTriples(n, n, plan.copies);
+  copyHeadTriples(n, ev.bodyNormals, plan.neck);
   normals.needsUpdate = true;
 }
 
@@ -1450,6 +1579,10 @@ export function applyLiveFaceExpressions(
     return;
   }
 
+  const rim = asset.lipRings[0]!;
+  const mid = rim[0]! * 3;
+  const right = rim[12]! * 3;
+  const left = rim[26]! * 3;
   const headLookup = getHeadSrcLookup(asset.headSrc);
   for (const [k, w] of Object.entries(exprWeights)) {
     if (Math.abs(w) < 0.004) continue;
@@ -1467,15 +1600,32 @@ export function applyLiveFaceExpressions(
         let mobility = 1;
         if (lipOpen >= 0 && (k === 'expr_mouth_open' || k === 'expr_mouth_wide')) {
           const v = t.idx[i]! * 3;
-          const mid = asset.lipRings[0]![0]! * 3;
           const dy = (bodyPos[v + 1]! - bodyPos[mid + 1]!) / scaleY;
           const dz = (bodyPos[v + 2]! - bodyPos[mid + 2]!) / headXz;
           const dx = (bodyPos[v]! - bodyPos[mid]!) / headXz;
           const distance = Math.sqrt(dx * dx * 0.25 + dy * dy + dz * dz * 0.6);
           mobility -= (1 - lipOpen) * (1 - THREE.MathUtils.smoothstep(distance, 0.012, 0.05));
         }
-        const dx = t.d[i * 3]! * sx * mobility;
+        let dx = t.d[i * 3]! * sx * mobility;
         const dy = t.d[i * 3 + 1]! * sy * mobility;
+        // The wide jaw morph draws the cheek inward while the lining
+        // descends almost vertically. Keep lateral support over the jaw.
+        if (k === 'expr_mouth_open') {
+          const v = t.idx[i]! * 3;
+          const x = bodyPos[v]! - bodyPos[mid]!;
+          if (x * dx < 0) {
+            // Support starts at the corner, where the outer cheek and
+            // inner sleeve move together when the lips are pursed.
+            const corner = x > 0 ? right : left;
+            const halfWidth = Math.abs(bodyPos[corner]! - bodyPos[mid]!);
+            const cornerY = bodyPos[corner + 1]!;
+            const lateral = Math.abs(x) / halfWidth;
+            const down = (cornerY - bodyPos[v + 1]!) / scaleY;
+            const cheek = THREE.MathUtils.smoothstep(lateral, 0.55, 1.08)
+              * (1 - THREE.MathUtils.smoothstep(lateral, 1.65, 2.25));
+            dx *= 1 - cheek * THREE.MathUtils.smoothstep(down, -0.006, 0.002);
+          }
+        }
         const dz = t.d[i * 3 + 2]! * sz * mobility;
         for (const li of list) {
           hPosArr[li * 3]! += dx;
@@ -1527,6 +1677,10 @@ export function applyLiveFaceExpressions(
     }
   }
 
+  // The torso owns the shared boundary. Expression and swallow offsets
+  // are local to the head and must end at the same source positions.
+  const seam = headTopology.get(asset)?.neck;
+  if (seam) copyHeadTriples(hPosArr, bodyPos, seam);
   refreshHeadNormals(ev, headGeo);
   hPos.needsUpdate = true;
   lPos.needsUpdate = true;
@@ -1559,6 +1713,8 @@ function getHeadSrcLookup(headSrc: Uint16Array): Map<number, number[]> {
 }
 
 export interface GarmentSliceOptions {
+  /** An elevated heel leaves the front cuff free of a shoe collar. */
+  digitigrade?: boolean;
   splitFront?: boolean;
   /** Inner panel under a separate opening shell, with reduced sleeve compression. */
   lining?: boolean;
@@ -1969,7 +2125,7 @@ export function buildFittedGarmentGeometry(
         // pull one cuff row up to its neighbour. Keep the lateral
         // smoothing and preserve the instep's height and depth.
         let front = 0;
-        if (hem) {
+        if (hem && !opts.digitigrade) {
           const left = bodyPos[3 * sv]! > 0;
           const ankle = left ? ankleL : ankleR;
           const shin = (left ? kneeL : kneeR) - ankle;

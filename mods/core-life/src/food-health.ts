@@ -1,3 +1,4 @@
+import { recordMeal } from './digestion';
 // Fridge & Freezer Spoilage, Balanced Food Vitamins/Nutrients, Rich HRT (E2/T) & Diabetes/Blood Glucose Physiology.
 // 100% deterministic, event-sourced, replay-safe, and setting-free.
 
@@ -1364,6 +1365,7 @@ export function drinkWater(game: Game, who: Id): { ok: boolean; message: string 
     });
     syncDiabetesConditions(game, who, nextD);
   }
+  recordMeal(game, who, {}, 'drink');
   absorbNutrients(game, who, { hydration: 24 }, { carbsGrams: 0 });
   game.addStats(who, { 'need.energy': 2 });
   game.narrate('You drink a tall glass of cool water. Refreshing.', 'info');
@@ -1788,6 +1790,7 @@ export function registerFoodHealthSystem(api: ModApi): void {
     visible: (ctx) => ctx.place.owner === ctx.actor.id && (ctx.place.tags.includes('kitchen') || ctx.place.tags.includes('shower')),
     minutes: 2,
     perform(ctx) {
+      recordMeal(ctx.game, ctx.actor.id, {}, 'drink');
       absorbNutrients(ctx.game, ctx.actor.id, { hydration: 24 }, { carbsGrams: 0 });
       ctx.game.addStats(ctx.actor.id, { 'need.energy': 2 });
       ctx.game.narrate('You fill a tall glass of cool water at the tap and drink it down.', 'info');

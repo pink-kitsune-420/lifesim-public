@@ -104,3 +104,99 @@ it('levels raised walking supports on pause and fits wrist IK across a height di
     pair.dispose();
   }
 }, 20000);
+
+it('requires mutual permission for the tentacle greeting and verifies the posed skin against the palm', () => {
+  const rigs: ReturnType<typeof buildProceduralAnimeRig>[] = [];
+  const pair = createPairPreview(pairPalettes({ speciesModel: 'kraken' }, 24, 'neutral', 'Rowan'), (p) => {
+    const rig = buildProceduralAnimeRig(p);
+    rigs.push(rig);
+    return rig;
+  });
+  try {
+    expect(pair.canGreet).toBe(true);
+    const input: PairInput = {
+      values: { ...pairLayouts[0]!.values, 'pair.turnA': 35, 'pair.turnB': -35, 'pair.motionA': 'idle' },
+      gesture: 'tentacle-greeting',
+      allowA: true,
+      allowB: false,
+      paused: false,
+      speed: 1,
+      overlay: false,
+    };
+    const step = () => pair.step(input, 1 / 30);
+    expect(step().reachMm).toBeNull();
+    input.allowB = true;
+    const gap = () => {
+      const palm = rigs[1]!.getInteractionSockets!().rHandGrip.position;
+      rigs[0]!.root.updateMatrixWorld(true);
+      const distances: number[] = [];
+      rigs[0]!.root.traverse((o) => {
+        if (!(o instanceof THREE.SkinnedMesh) || !o.name.startsWith('species_cecaelia_tentacle_')) return;
+        const uv = o.geometry.getAttribute('uv');
+        let tip = 0;
+        while (tip < uv.count && uv.getY(tip) < 1) tip++;
+        expect(tip).toBeLessThan(uv.count);
+        const pos = o.getVertexPosition(tip, new THREE.Vector3()).applyMatrix4(o.matrixWorld);
+        distances.push(pos.distanceTo(palm));
+      });
+      expect(distances).toHaveLength(6);
+      return Math.min(...distances);
+    };
+    for (let i = 0; i < 47; i++) step();
+    expect(step().reachMm!).toBeLessThan(1);
+    expect(gap()).toBeLessThan(0.001);
+    input.paused = true;
+    step();
+    expect(gap()).toBeLessThan(0.001);
+    input.allowA = false;
+    expect(step().reachMm).toBeNull();
+    expect(gap()).toBeGreaterThan(0.1);
+  } finally {
+    pair.dispose();
+  }
+});
+
+it('exchanges a spell only between consenting actors, follows their posed hands and stops while paused', () => {
+  const rigs: ReturnType<typeof buildProceduralAnimeRig>[] = [];
+  const pair = createPairPreview(pairPalettes({ speciesModel: 'elf' }, 24, 'neutral', 'Rowan'), (p) => {
+    const rig = buildProceduralAnimeRig(p);
+    rigs.push(rig);
+    return rig;
+  });
+  try {
+    const input: PairInput = {
+      values: { ...pairLayouts[0]!.values },
+      gesture: 'spell-exchange',
+      allowA: true,
+      allowB: false,
+      paused: false,
+      speed: 1,
+      overlay: false,
+    };
+    const tick = () => {
+      pair.step(input, 1 / 30);
+      return pair.group.getObjectByName('spell-exchange') as THREE.InstancedMesh | undefined;
+    };
+    expect(tick()).toBeUndefined();
+    input.allowB = true;
+    const active = tick()!;
+    const phase = active.userData.phase;
+    for (let i = 0; i < 8; i++) tick();
+    expect(active.userData.phase).toBeGreaterThan(phase);
+    for (const i of [0, 1]) {
+      const mat = new THREE.Matrix4();
+      active.getMatrixAt(i * (active.count - 1), mat);
+      const sockets = rigs[i]!.getInteractionSockets!();
+      const hand = sockets.rHandGrip.position.clone().add(sockets.rFingerTipIndex.position).multiplyScalar(0.5);
+      expect(new THREE.Vector3().setFromMatrixPosition(mat).distanceTo(hand)).toBeLessThan(1e-5);
+    }
+    input.paused = true;
+    const held = active.userData.phase;
+    expect(tick()!.userData.phase).toBe(held);
+    input.allowA = false;
+    expect(tick()).toBeUndefined();
+    expect(active.parent).toBeNull();
+  } finally {
+    pair.dispose();
+  }
+}, 20000);

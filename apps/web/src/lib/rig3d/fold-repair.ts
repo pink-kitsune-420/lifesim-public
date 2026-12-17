@@ -1,5 +1,7 @@
 import { Vector3 } from 'three';
 
+export const MAX_FOLD_REPAIR_STEP = 0.0005;
+
 // A morph or overlapping relief can push a triangle across its opposite edge.
 // Project negative signed areas back onto the local tangent plane, with a small
 // positive margin for rounding. The gradient distributes the minimum linearized
@@ -16,6 +18,9 @@ export function repairFoldedFaces(
   changedWelds?: () => Uint8Array | undefined,
   // Optional scale-independent area support for elongated contact patches.
   minimumQuality = 0,
+  maxPasses = weld ? 24 : 12,
+  // Restrict the quality target only. All faces still get the winding check.
+  qualityFace?: (i: number, j: number, k: number) => boolean,
 ) {
   const count = p.length / 3;
   const target = Number.isFinite(minimumQuality) ? Math.min(0.15, Math.max(0, minimumQuality)) / (2 * Math.sqrt(3)) : 0;
@@ -37,7 +42,7 @@ export function repairFoldedFaces(
     moves.get(id)!.addScaledVector(d, s);
   };
   let changed: Uint8Array | undefined;
-  for (let pass = 0; pass < (weld ? 24 : 12); pass++) {
+  for (let pass = 0; pass < maxPasses; pass++) {
     moves.clear();
     for (let t = 0; t < index.length; t += 3) {
       const i = index[t]!,
@@ -63,7 +68,7 @@ export function repairFoldedFaces(
         // pulling an inverted patch tighter.
         const sum = ab.lengthSq() + ac.lengthSq() + b.distanceToSquared(c);
         const area = face.length();
-        if (area >= target * sum) continue;
+        if (area >= target * sum || (qualityFace && !qualityFace(i, j, k))) continue;
         deficit = target * sum - area;
         if (n.lengthSq() < 1e-16) n.copy(face);
       }
@@ -98,7 +103,7 @@ export function repairFoldedFaces(
     const apply = (i: number) => {
       const d = moves.get(weld?.[i] ?? i);
       if (!d) return;
-      d.clampLength(0, 0.0005);
+      d.clampLength(0, MAX_FOLD_REPAIR_STEP);
       p[i * 3]! += d.x;
       p[i * 3 + 1]! += d.y;
       p[i * 3 + 2]! += d.z;

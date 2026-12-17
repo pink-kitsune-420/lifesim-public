@@ -86,6 +86,29 @@ describe('interior camera', () => {
     });
   });
 
+  it('opens the last rings without displacing the end or suppressing independent contact', () => {
+    withPortRig(adultPalette(), [examplePortSpec()], (_ctx, rig) => {
+      const port = rig.getInspectionPort?.('example.port')!;
+      const camera = new THREE.PerspectiveCamera(34, 1, 0.04, 30);
+      const scene = new THREE.Scene();
+      scene.add(rig.root, camera);
+      const controller = createInteriorCameraController({ camera, scene, getPort: () => port });
+      const length = port.canalLengthMm();
+      controller.enter(stateFor(port.id, length));
+      for (let i = 0; i < 24; i++) controller.update(1 / 60);
+      expect(port.getMetrics().endContact).toBe(false);
+      expect(port.getMetrics().endForce01).toBe(0);
+      expect(port.canalLengthMm()).toBeCloseTo(length, 5);
+      expect(port.getMetrics().contacts.some(c => c.depthMm >= length - 0.01)).toBe(true);
+      port.setContacts([{ id: 'independent', kind: 'finger', depthMm: length, radiusMm: 3 }], 'test');
+      controller.update(1 / 60);
+      expect(port.getMetrics().endContact).toBe(true);
+      expect(port.getMetrics().endForce01).toBeGreaterThan(0);
+      controller.dispose();
+      expect(port.getMetrics().contacts.some(c => c.id === 'independent')).toBe(true);
+    });
+  });
+
   it('uses the scope light and near/far planes, follows a contact, and restores the outside camera', () => {
     withPortRig(adultPalette(), [examplePortSpec()], (_ctx, rig, [handle]) => {
       handle!.setContacts([{ id: 'tracked', kind: 'finger', depthMm: 30, angle: 0 }]);

@@ -195,7 +195,7 @@ export function createPlacementScene(
       const redraw = () => {
         if (handling.blocked) return;
         const joints = rig.getJointWorldPositions();
-        ground(joints.lAnkle!, joints.rAnkle!, rig.root.rotation.y);
+        if(joints.lAnkle && joints.rAnkle) ground(joints.lAnkle, joints.rAnkle, rig.root.rotation.y);
         const gap = motion.gap;
         const { position, rotation } = rig.root;
         focus.set(position.x + 0.24 * Math.sin(rotation.y), head * 0.47 + extra * 0.5, position.z + 0.24 * Math.cos(rotation.y) + gap * 0.47);

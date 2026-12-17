@@ -1,5 +1,5 @@
 import { measure } from '../studio/profile';
-import { repairFoldedFaces } from './fold-repair';
+import { MAX_FOLD_REPAIR_STEP, repairFoldedFaces } from './fold-repair';
 // Surface regions (T-2518): anatomy-neutral machinery that lets core and mods sculpt small areas of the skinned torso
 // itself instead of parenting overlay meshes to a bone. A region is an elliptical footprint on the skin with
 //   - local midpoint subdivision (red-green, no T-junctions) so millimetre-scale relief and pigment can show,
@@ -50,6 +50,10 @@ export const REST_POSE_SIGNALS: Readonly<Rig3DPoseSignals> = Object.freeze({
 });
 
 export interface Rig3DSurfaceTintLayer {
+  /** A broad cosmetic wash can use the existing sampling density. */
+  refine?: boolean;
+  /** Keep the authored refinement field when a pigment is switched off. */
+  visible?: boolean;
   colorHex: string;
   /** 0..1 coverage at tangent coordinates (mm). Layers composite in order, later over earlier. */
   weight: (u: number, v: number) => number;
@@ -2159,7 +2163,7 @@ export function regionRefineTest(
   }
   const fit = (spec.relax ?? 0) > 0 ? (opts.relaxFit ?? null) : null;
   const relax = Math.max(0, Math.min(1, spec.relax ?? 0));
-  const tints = spec.tint ?? [];
+  const tints = (spec.tint ?? []).filter((layer) => layer.refine !== false);
   const correctives = spec.correctives ?? [];
   const T = ADAPTIVE_REFINE_THRESHOLDS;
   const bendCos = spec.refineBendDeg && spec.refineBendDeg > 0 && opts.normals ? Math.cos((spec.refineBendDeg * Math.PI) / 180) : null;
@@ -2817,6 +2821,11 @@ export interface Rig3DTorsoMeshEdit {
   uv(i: number): [number, number];
   skin(i: number): { indices: number[]; weights: number[] };
   weldId(i: number): number;
+  /** Preserve clearance at a shared cut edge during the final fold repair.
+   * Outward motion and motion along the edge remain available. */
+  preserveClearance?(i: number, outward: THREE.Vector3, radius: number, radial?: number, contour?: boolean): void;
+  /** Interpolate pose correctives from a skin edge onto a new vertex. */
+  followEdge?(v: number, a: number, b: number, mix: number, weight: number): void;
   region(id: string): Rig3DTorsoEditRegion | null;
   appendVertex(
     copyFrom: number,
@@ -2938,11 +2947,138 @@ interface ExtraGroupBucket {
   tris: number[];
 }
 
+interface EdgeSample { v: number; a: number; b: number; mix: number; weight: number }
+
+interface CutBound { plane: THREE.Plane; radial: number; contour: boolean }
+
+// A densely sampled cut can double back on itself where two skirts
+// meet. Even correctly wound triangles can then cross after skinning.
+// Redistribute only the original skin on guarded edges. Read the final
+// triangles because a later cut can remove part of an earlier boundary.
+function relaxCutEdges(
+  mesh: MeshData,
+  positions: number[],
+  skinVertices: number,
+  bounds: Map<number, CutBound>,
+  dirty: Uint8Array,
+): void {
+  const links = new Map<number, Set<number>>();
+  for (const [v, bound] of bounds) {
+    // Coarser loops need their corner samples to hold the silhouette.
+    if (v < skinVertices && bound.radial >= 32) links.set(v, new Set());
+  }
+  if (!links.size) return;
+  const connect = (a: number, b: number) => {
+    if (a >= skinVertices || b >= skinVertices) return;
+    const u = mesh.canon[a]!, v = mesh.canon[b]!;
+    links.get(u)?.add(v);
+    links.get(v)?.add(u);
+  };
+  for (let i = 0; i < mesh.index.length; i += 3) {
+    const a = mesh.index[i]!, b = mesh.index[i + 1]!, c = mesh.index[i + 2]!;
+    if (a >= skinVertices) connect(b, c);
+    else if (b >= skinVertices) connect(c, a);
+    else if (c >= skinVertices) connect(a, b);
+  }
+  const chain = [];
+  for (const [v, neighbors] of links) {
+    if (neighbors.size !== 2) continue;
+    const [a, b] = neighbors;
+    // Preserve the shape of the sampled contour except where it doubles
+    // back. An acute zigzag can fold the neighboring strip under skinning
+    // even when the bind triangles are clear. Ease out the corner bias
+    // below about 20 degrees between the two outgoing edges.
+    const initial = new THREE.Vector3().fromArray(positions, 3 * v);
+    let hold = 0.04;
+    if (bounds.get(v)!.contour) {
+      const left = new THREE.Vector3().fromArray(positions, 3 * a!).sub(initial).normalize();
+      const right = new THREE.Vector3().fromArray(positions, 3 * b!).sub(initial).normalize();
+      hold = THREE.MathUtils.lerp(0.15, 0.035, THREE.MathUtils.smoothstep(left.dot(right), 0.94, 1));
+    }
+    chain.push({
+      v, a: a!, b: b!, hold, initial,
+      plane: bounds.get(v)!.plane,
+      next: new THREE.Vector3(),
+    });
+  }
+  const current = new THREE.Vector3(), other = new THREE.Vector3();
+  // Take simultaneous, bounded steps so vertex order and UV splits do
+  // not bias the result. Preserve the radial reserve for the fold pass.
+  for (let pass = 0; pass < 12; pass++) {
+    for (const { v, a, b, plane, next, initial, hold } of chain) {
+      current.fromArray(positions, 3 * v);
+      next.fromArray(positions, 3 * a).add(other.fromArray(positions, 3 * b))
+        .multiplyScalar(0.5).lerp(initial, hold).sub(current).multiplyScalar(0.45).clampLength(0, MAX_FOLD_REPAIR_STEP);
+      const room = Math.max(0, plane.distanceToPoint(current));
+      next.addScaledVector(plane.normal, -Math.min(0, room + next.dot(plane.normal))).add(current);
+    }
+    for (const { v, next } of chain) next.toArray(positions, 3 * v);
+  }
+  // Moving only the cut can pinch the next row of skin under a pose.
+  // Index the incident corners once, then visit a few rings around the cut.
+  // Use weld IDs throughout so a UV split cannot separate the two sides.
+  const first = new Int32Array(skinVertices).fill(-1);
+  const previous = new Int32Array(mesh.index.length);
+  for (let i = 0; i < mesh.index.length; i++) {
+    const v = mesh.canon[mesh.index[i]!]!;
+    if (v >= skinVertices) continue;
+    previous[i] = first[v]!;
+    first[v] = i;
+  }
+  const visited = new Set(links.keys());
+  let front = [...visited];
+  const cells = [];
+  for (let layer = 0; layer <= 3; layer++) {
+    const nextLayer: number[] = [];
+    for (const v of front) {
+      const ns = new Set<number>();
+      let boundary = false;
+      for (let i = first[v]!; i >= 0; i = previous[i]!) {
+        for (let j = 1; j <= 2; j++) {
+          const u = mesh.canon[mesh.index[i - (i % 3) + ((i + j) % 3)]!]!;
+          if (u >= skinVertices) {
+            boundary = true;
+            continue;
+          }
+          ns.add(u);
+          if (!visited.has(u)) {
+            visited.add(u);
+            nextLayer.push(u);
+          }
+        }
+      }
+      if (!layer || boundary || ns.size < 3) continue;
+      cells.push({ v, ns, weight: Math.min(1, (4 - layer) / 3) * 0.45, next: new THREE.Vector3() });
+      dirty[v] = 1;
+    }
+    front = nextLayer;
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    for (const { v, ns, next, weight } of cells) {
+      current.fromArray(positions, 3 * v);
+      next.setScalar(0);
+      for (const u of ns) next.add(other.fromArray(positions, 3 * u));
+      next.multiplyScalar(1 / ns.size).sub(current).multiplyScalar(weight)
+        .clampLength(0, MAX_FOLD_REPAIR_STEP).add(current);
+    }
+    for (const { v, next } of cells) next.toArray(positions, 3 * v);
+  }
+  for (const { v } of chain) dirty[v] = 1;
+  for (let i = 0; i < skinVertices; i++) {
+    const v = mesh.canon[i]!;
+    if (i === v || !dirty[v]) continue;
+    current.fromArray(positions, 3 * v).toArray(positions, 3 * i);
+    dirty[i] = 1;
+  }
+}
+
 function createMeshEdit(
   m: MeshData,
   entries: RegionEntry[],
   tints: Map<number, [number, number, number, number]>,
   extraGroups: Map<string, ExtraGroupBucket>,
+  clearance: Map<number, CutBound>,
+  samples: EdgeSample[],
 ): Rig3DTorsoMeshEdit {
   const attr = (name: string) => m.attrs.find((x) => x.name === name);
   const P = attr('position')!.data;
@@ -2968,6 +3104,17 @@ function createMeshEdit(
       weights: SW ? [0, 1, 2, 3].map((k) => SW.data[i * 4 + k]!) : [1, 0, 0, 0],
     }),
     weldId: (i) => m.canon[i] ?? i,
+    followEdge(v, a, b, mix, weight) {
+      samples.push({ v, a, b, mix, weight });
+    },
+    preserveClearance(i, outward, radius, radial = 0, contour = false) {
+      const direction = outward.clone().normalize();
+      const at = new THREE.Vector3().fromArray(P, 3 * i);
+      // The maximum correction per fold pass is 0.5 mm. Keep that step in
+      // reserve so an outer vertex can relax without overshooting the cut.
+      at.addScaledVector(direction, radius + MAX_FOLD_REPAIR_STEP - outward.length());
+      clearance.set(m.canon[i] ?? i, { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(direction, at), radial, contour });
+    },
     region: (id) => {
       const e = entries.find((x) => x.spec.id === id);
       return e ? { id, spec: e.spec, footprint: e.fp, verts: e.verts, local: e.local } : null;
@@ -3070,7 +3217,7 @@ export function bakeDetailAndDynamicTint(
       }
     });
     for (const layer of e.spec.dynamicTint ?? []) {
-      if (layer.useDisc && e.spec.tint?.some((t) => t.disc)) continue;
+      if (layer.useDisc && e.spec.tint?.some((t) => t.visible !== false && t.disc)) continue;
       const ch = channels?.tintIndex(layer.channel, layer.colorHex) ?? 0;
       if (ch <= 0) continue;
       for (let k = 0; k < e.verts.length; k++) {
@@ -3122,7 +3269,7 @@ export function bakeDiscTint(
   const color = new THREE.Color();
   let any = false;
   for (const e of entries) {
-    const layer = (e.spec.tint ?? []).find((t) => t.disc);
+    const layer = (e.spec.tint ?? []).find((t) => t.visible !== false && t.disc);
     const d = layer?.disc;
     if (!layer || !d) continue;
     const live = e.spec.dynamicTint?.find((t) => t.useDisc);
@@ -3333,7 +3480,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     return spent;
   };
 
-  const rebuild = (retriesLeft = 4, measuredStages?: number): void => {
+  const rebuild = (retriesLeft = 8, measuredStages?: number): void => {
     const endRebuild = measure('regional build');
     const endRefine = measure('refinement and flips');
     const entries = [...regions.values()].sort((a, b) => a.order - b.order);
@@ -3535,8 +3682,10 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     const stageTints = new Map<number, [number, number, number, number]>();
     const extraGroups = new Map<string, ExtraGroupBucket>();
     const skinBeforeStages = m.index.length / 3;
+    const clearance = new Map<number, CutBound>();
+    const samples: EdgeSample[] = [];
     if (stages.length) {
-      const edit = createMeshEdit(m, entries, stageTints, extraGroups);
+      const edit = createMeshEdit(m, entries, stageTints, extraGroups, clearance, samples);
       for (const st of stages) {
         try {
           st.apply(edit);
@@ -3573,11 +3722,20 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     if (count > skinVertices) {
       const seam = new Uint8Array(count);
       seam.fill(1, skinVertices);
+      if (clearance.size) relaxCutEdges(m, P, skinVertices, clearance, seam);
       recomputeWeldedNormals(P, m.index, m.canon, nrm, seam);
     }
     endStages();
     const endRepair = measure('fold repair');
+    const repairPoint = new THREE.Vector3();
     const preview = m.attrs.find((a) => a.name === opts.previewAttribute)?.data;
+    // Protect triangles along a dense cut from becoming
+    // slivers. Only original skin can move. Leave distant skin to its own
+    // solvers. Match welded corners across UV seams.
+    const denseCorner = (v: number) => (clearance.get(m.canon[v]!)?.radial ?? 0) >= 32;
+    const denseEdge = (i: number, j: number, k: number) => {
+      return denseCorner(i) ? denseCorner(j) || denseCorner(k) : denseCorner(j) && denseCorner(k);
+    };
     let repairScratch: { ring: Uint8Array; acc: Float64Array } | undefined;
     repairFoldedFaces(
       P,
@@ -3593,9 +3751,16 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
           gradient.setScalar(0);
           return;
         }
+        const bound = clearance.get(m.canon[i] ?? i)?.plane;
+        if (bound && bound.distanceToPoint(repairPoint.fromArray(P, 3 * i)) <= 0) {
+          gradient.addScaledVector(bound.normal, -Math.min(0, gradient.dot(bound.normal)));
+        }
         if (preview && !moved[i] && (preview[i * 3] || preview[i * 3 + 1] || preview[i * 3 + 2])) gradient.setScalar(0);
       },
       () => repairScratch?.ring,
+      clearance.size ? 0.09 : 0,
+      undefined,
+      denseEdge,
     );
     for (let i = 0; i < nrm.length; i++) N[i] = nrm[i]!;
     endRepair();
@@ -3646,6 +3811,7 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
     let anyTint = false;
     for (const e of entries) {
       for (const layer of e.spec.tint ?? []) {
+        if (layer.visible === false) continue;
         // Disc layers are drawn per pixel (bakeDiscTint).
         if (layer.disc) continue;
         color.set(layer.colorHex);
@@ -3763,6 +3929,16 @@ export function createTorsoSurfaceRegions(opts: TorsoSurfaceRegionOptions): Tors
           dpos[i * 3 + 1] = d.y * MM * fade;
           dpos[i * 3 + 2] = d.z * MM * fade;
           if (dpos[i * 3] || dpos[i * 3 + 1] || dpos[i * 3 + 2]) mask[i] = 1;
+        }
+        // Region lists contain only the original skin. Interpolate its
+        // corrective along each sampled edge and fade it toward the live
+        // rim. Build order lets a later cut use an earlier skirt as skin.
+        for (const { v, a, b, mix, weight } of samples) {
+          if (!mask[a] && !mask[b]) continue;
+          for (let k = 0; k < 3; k++) {
+            dpos[3 * v + k] = (dpos[3 * a + k]! * (1 - mix) + dpos[3 * b + k]! * mix) * weight;
+          }
+          mask[v] = 1;
         }
         const posC = scratch.pos;
         for (let i = 0; i < posC.length; i++) posC[i] = positions[i]! + dpos[i]!;

@@ -125,3 +125,14 @@ describe('Universal Adaptive BodyPlanDescriptor, Expanded Skeleton & Muscle Engi
     expect(t.muscles.gluteusR).toBeGreaterThanOrEqual(0);
   });
 });
+
+it('resolves gait and footwear together from explicit stance and keeps replacement body plans', () => {
+  const stance = (speciesModel: SpeciesModelId, legStance?: string) =>
+    resolveBodyPlanDescriptor({ speciesModel, legStance });
+  expect(stance('anthro-canine').lowerBody).toBe('digitigrade');
+  expect(stance('anthro-canine', 'plantigrade').lowerBody).toBe('biped');
+  expect(computeTopologyMetrics(stance('anthro-canine', 'plantigrade'), 1).clothingFootwearSupported).toBe(true);
+  expect(stance('human', 'digitigrade').lowerBody).toBe('digitigrade');
+  expect(stance('lamia-naga', 'digitigrade').lowerBody).toBe('serpentine');
+  expect(stance('centaur', 'plantigrade').lowerBody).toBe('quadruped');
+});

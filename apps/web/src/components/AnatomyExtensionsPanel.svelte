@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fieldVisibility } from '../lib/studio/field-visibility';
   import { rigPaletteFromVisualSpec, formatLengthCm, type AnatomyModExtension, type AnatomyModField, type MeasurementUnit } from '@lifesim/bundled';
   import StudioControl from './StudioControl.svelte';
   import { createStudio, useStudio } from '../lib/studio/session.svelte';
@@ -42,15 +43,10 @@
   const visibleExtensions = $derived.by(() =>
     extensions
       .map((ext) => {
-        const norm = readNormalized(ext.id, values);
+        const visible = fieldVisibility(readNormalized(ext.id, values));
         const visibleFields = ext.fields.filter((f) => {
           if (quickPortOnly && !f.quickPort) return false;
-          if (typeof f.visibleWhen !== 'function') return true;
-          try {
-            return f.visibleWhen(norm) !== false;
-          } catch {
-            return true;
-          }
+          return visible(f.visibleWhen);
         });
         const quickPresets = quickPortOnly ? (ext.studioPresets ?? []).filter((p) => p.quickPort) : ext.studioPresets;
         return { ...ext, fields: visibleFields, studioPresets: quickPresets };

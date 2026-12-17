@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fieldVisibility, type Predicate } from '../lib/studio/field-visibility';
   import { downloadJson } from '../lib/studio/download';
   import { appearancePreset } from '../lib/studio/appearance';
   import StudioControl from './StudioControl.svelte';
@@ -16,7 +17,7 @@
   let stats = $state('');
   const categories = $derived(studio.groups.map((g) => g.name));
   const fieldVisibleMap = $derived.by(() => {
-    const map = new Map<string, (values: Record<string, string | number | boolean>) => boolean>();
+    const map = new Map<string, Predicate>();
     for (const ext of studio.extensions ?? []) {
       for (const f of ext.fields) {
         if (typeof f.visibleWhen === 'function') map.set(`${ext.id}:${f.key}`, f.visibleWhen);
@@ -24,15 +25,15 @@
     }
     return map;
   });
-  const extNormalizedValues = $derived.by(() => {
-    const byOwner = new Map<string, Record<string, string | number | boolean>>();
+  const visibilityByOwner = $derived.by(() => {
+    const byOwner = new Map<string, ReturnType<typeof fieldVisibility>>();
     for (const ext of studio.extensions ?? []) {
       const out: Record<string, string | number | boolean> = {};
       const prefix = `${ext.id}:`;
       for (const [k, v] of Object.entries(studio.doc.current)) {
         if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v;
       }
-      byOwner.set(ext.id, out);
+      byOwner.set(ext.id, fieldVisibility(out));
     }
     return byOwner;
   });
@@ -42,13 +43,7 @@
     return studio.registry.list(view.search).filter((d) => {
       if (d.level === 'developer' || (view.category && view.category !== d.category)) return false;
       const vw = fieldVisibleMap.get(d.id);
-      if (vw) {
-        try {
-          if (vw(extNormalizedValues.get(d.owner) ?? {}) === false) return false;
-        } catch {
-          /* Keep visible if predicate throws on partial snapshot. */
-        }
-      }
+      if (vw && visibilityByOwner.get(d.owner)?.(vw) === false) return false;
       if (view.mode === 'Modified') return studio.modified(d.id);
       if (view.mode === 'Favorites') return doc!.favorites.has(d.id);
       if (view.mode === 'Recent') return doc!.recent.includes(d.id);

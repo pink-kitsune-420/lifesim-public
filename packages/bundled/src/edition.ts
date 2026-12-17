@@ -17,6 +17,7 @@ export interface EditionWearMode {
 }
 
 export interface EditionAddon {
+  healthStudy?: { adultOnly: true; title: string; profiles: readonly import('@lifesim/mod-core-life').SubstanceDef[] };
   id: string;
   label: string;
   description: string;
@@ -107,7 +108,7 @@ export function setEditionAddonEnabled(id: string, enabled: boolean): void {
 
 function ageSatisfies(actorAge: number | undefined, gate: number): boolean {
   const age = actorAge === undefined ? ADULT_AGE : actorAge;
-  return age >= ADULT_AGE && age >= gate;
+  return Number.isFinite(age) && age >= ADULT_AGE && age >= gate;
 }
 
 /** First enabled registered EditionAddon whose age gate passes for this actor (strictly enforces ADULT_AGE = 18). */

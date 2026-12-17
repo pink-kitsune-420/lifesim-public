@@ -26,6 +26,8 @@ import type { Rig3DStyleInfo } from './style-profile';
 import type { BodyPlanDescriptor, TopologyMetrics } from './body-plan';
 
 export interface Rig3DModFrameContext {
+  /** Convert a rig-local point for a frame-scoped animation target. */
+  rigLocalToWorld?: (point: { x: number; y: number; z: number }) => THREE.Vector3;
   dtSeconds: number;
   elapsedSeconds: number;
   telemetry: AnatomyTelemetry;
@@ -88,6 +90,10 @@ export interface Rig3DTorsoDeformerOptions {
 }
 
 export interface Rig3DAttachmentContext {
+  /** Optional active film emitter. Targets must remain eligible for every frame. */
+  /** Consume available oral fluid on an accepted contact. Returns the actual amount. */
+  takeSaliva?: (ml: number) => number;
+  bubbleFilm?: import('./bubble-film').BubbleFilm;
   updateDynamicNormals?: (geometry: THREE.BufferGeometry) => void;
   /** Register a dedicated outer mesh against a worn/removed property owned by this hook. */
   /** Active, compatible mount for a public piece owned by this hook. */
@@ -180,6 +186,8 @@ export interface Rig3DAttachmentContext {
     jawOpen?: number;
     throatExpansion?: number;
     deepInsertionMm?: number;
+    /** Current lip contours in head-local metres, ordered from upper center. */
+    sampleLipLoop?: (ring: number, into: THREE.Vector3[]) => boolean;
     lowerOralPivot?: THREE.Object3D;
     setHideBaseTongue?: (hide: boolean) => void;
   };
@@ -221,6 +229,8 @@ export type PairActionControl =
   | { id: string; label: string; kind: 'choice'; options: readonly string[]; initial: string; help?: string };
 
 export interface PairAction {
+  /** Direction of a temporary depth cycle, expressed in the placement coordinate system. */
+  cycleDirection?: 1 | -1;
   /** Transient controls scoped to a connected action. Ranges use integer steps. */
   controls?: readonly PairActionControl[];
   id: string;
@@ -267,7 +277,7 @@ export interface Rig3DPairTestPreset {
 
 export interface Rig3DAttachmentHook {
   /** A trusted attachment may expose actions supported by these two mounted actors. */
-  pairActions?: (a: THREE.Object3D, b: THREE.Object3D) => readonly PairAction[];
+  pairActions?: (a: THREE.Object3D, b: THREE.Object3D, tools?: { hands: () => PairAction[] }) => readonly PairAction[];
   /** Optional 1-click two-actor staging presets registered by an edition add-on. */
   pairTestPresets?: readonly Rig3DPairTestPreset[];
   id: string;
@@ -284,6 +294,9 @@ export interface Rig3DAttachmentHook {
 }
 
 export interface Rig3DAnimationHook {
+  /** Opt into temporary hand, gaze and physiology requests for this clip only. */
+  frameScopedTargets?: boolean;
+  available?: (palette: RigPalette, customAnatomy: Rig3DModFrameContext['customAnatomy']) => boolean;
   id: string;
   label: string;
   category?: 'body' | 'oral' | 'prop' | 'contact' | 'foreplay' | 'activity' | 'aftercare';
@@ -436,6 +449,8 @@ export interface Rig3DPairActorBridge {
     jawOpen?: number;
     throatExpansion?: number;
     deepInsertionMm?: number;
+    /** Current lip contours in head-local metres, ordered from upper center. */
+    sampleLipLoop?: (ring: number, into: THREE.Vector3[]) => boolean;
     lowerOralPivot?: THREE.Object3D;
     setHideBaseTongue?: (hide: boolean) => void;
   };
