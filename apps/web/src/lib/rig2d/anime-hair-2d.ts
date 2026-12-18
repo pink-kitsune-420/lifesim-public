@@ -37,7 +37,10 @@ export function drawAnimeBackHair(
   ctx.translate(h.x, h.y);
   // Sweep the back mass behind the skull when the face turns into profile.
   const yaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-  ctx.translate(-yaw * r * 0.34, 0);
+  const sinPB = Math.sin(frame.viewPitchRad ?? 0);
+  // Live2D vertical parallax: back mass drops behind the neck from below, tucks behind the crown from above.
+  ctx.translate(-yaw * r * 0.34, -sinPB * r * 0.36);
+  ctx.scale(1, clamp(1 - Math.abs(sinPB) * 0.24, 0.76, 1));
   ctx.fillStyle = hairFill;
   ctx.strokeStyle = ink;
   ctx.lineWidth = outlineW;
@@ -149,6 +152,9 @@ export function drawAnimeFrontHair(
   const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
   const sway = Math.sin(frame.elapsedSeconds * 1.85 + 0.5) * r * 0.05;
   const isFullBack = frame.isBackView && !frame.lookBackActive;
+  const sinP = Math.sin(frame.viewPitchRad ?? 0);
+  const under = clamp(-sinP, 0, 1);
+  const over = clamp(sinP, 0, 1);
 
   ctx.save();
   ctx.translate(h.x, h.y);
@@ -157,7 +163,8 @@ export function drawAnimeFrontHair(
   if (isFullBack) {
     // Full back hair crown with clean glossy halo & tapered strands
     ctx.beginPath();
-    ctx.arc(0, -r * 0.04, r * 1.08, 0, Math.PI * 2);
+    // Lift the lower hairline when seen from below so the nape shows.
+    ctx.ellipse(0, -r * 0.04 - under * r * 0.14, r * 1.08, r * (1.08 - under * 0.14), 0, 0, Math.PI * 2);
     ctx.fillStyle = hairFill;
     ctx.fill();
     if (outlineW > 0) {
@@ -165,9 +172,17 @@ export function drawAnimeFrontHair(
       ctx.lineWidth = outlineW;
       ctx.stroke();
     }
+    if (over > 0.18) {
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.98);
+      ctx.quadraticCurveTo(r * 0.04, -r * 0.6, 0, -r * 0.2);
+      ctx.strokeStyle = rgbaOf(ink, 0.4 * over);
+      ctx.lineWidth = Math.max(0.4 * zScale, outlineW * 0.7);
+      ctx.stroke();
+    }
     if (style.render.hairSheen > 0.1) {
       ctx.beginPath();
-      ctx.arc(0, -r * 0.18, r * 0.72, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.arc(0, -r * 0.18 + sinP * r * 0.24, r * 0.72, Math.PI * 1.15, Math.PI * 1.85);
       ctx.strokeStyle = rgbaOf(sheen, style.render.hairSheen * 0.62);
       ctx.lineWidth = Math.max(1.8, r * 0.14);
       ctx.lineCap = 'round';
@@ -178,13 +193,15 @@ export function drawAnimeFrontHair(
   }
 
   // Subtle translucent bang shadow cast across the forehead (classic Modern Anime touch!)
+  const bangShift = (-under * 0.3 + over * 0.22) * r;
+  const crownY = -r * (1.24 - under * 0.24 + over * 0.14);
   if (hs !== 'buzz') {
     ctx.beginPath();
-    ctx.moveTo(-r * 0.84, -r * 0.38);
-    ctx.quadraticCurveTo(-r * 0.35, -r * 0.04, -r * 0.04, -r * 0.24);
-    ctx.quadraticCurveTo(r * 0.34, -r * 0.02, r * 0.84, -r * 0.36);
-    ctx.lineTo(r * 0.82, -r * 0.65);
-    ctx.lineTo(-r * 0.82, -r * 0.65);
+    ctx.moveTo(-r * 0.84, -r * 0.38 + bangShift);
+    ctx.quadraticCurveTo(-r * 0.35, -r * 0.04 + bangShift, -r * 0.04, -r * 0.24 + bangShift);
+    ctx.quadraticCurveTo(r * 0.34, -r * 0.02 + bangShift, r * 0.84, -r * 0.36 + bangShift);
+    ctx.lineTo(r * 0.82, -r * 0.65 + bangShift);
+    ctx.lineTo(-r * 0.82, -r * 0.65 + bangShift);
     ctx.closePath();
     ctx.fillStyle = rgbaOf(shadow, 0.16);
     ctx.fill();
@@ -198,7 +215,7 @@ export function drawAnimeFrontHair(
   } else if (Math.abs(sinYaw) > 0.74) {
     const d = Math.sign(sinYaw) * r;
     ctx.moveTo(-d, 0);
-    ctx.bezierCurveTo(-d * 1.1, -r * 1.48, d * 0.96, -r * 1.44, d * 0.94, -r * 0.14);
+    ctx.bezierCurveTo(-d * 1.1, crownY * 1.19, d * 0.96, crownY * 1.16, d * 0.94, -r * 0.14 + bangShift * 0.6);
     ctx.quadraticCurveTo(d * 0.73, -r * 0.23, d * 0.54, -r * 0.51);
     ctx.quadraticCurveTo(d * 0.63, -r * 0.34, d * 0.69, -r * 0.26);
     ctx.quadraticCurveTo(d * 0.28, -r * 0.34, d * 0.14, -r * 0.58);
@@ -208,10 +225,10 @@ export function drawAnimeFrontHair(
     ctx.quadraticCurveTo(-d, r * 0.57, -d, 0);
   } else {
     const partX = (hs === 'side-part' ? -0.32 : 0.08) * r + sinYaw * r * 0.18;
-    const bangY = hs === 'short' ? -r * 0.24 : -r * 0.12;
+    const bangY = (hs === 'short' ? -r * 0.24 : -r * 0.12) + bangShift;
     const sideDrop = hs === 'long' || hs === 'wavy' ? r * 1.15 : hs === 'bob' ? r * 0.85 : r * 0.36;
     ctx.moveTo(-r * 1.0, -r * 0.04);
-    ctx.bezierCurveTo(-r * 1.12, -r * 1.24, r * 1.12, -r * 1.24, r * 1.0, -r * 0.04);
+    ctx.bezierCurveTo(-r * 1.12, crownY, r * 1.12, crownY, r * 1.0, -r * 0.04);
     // Right flowing cheek-framing lock
     ctx.bezierCurveTo(r * 1.02 + sway, r * 0.38, r * 0.94 + sway, sideDrop * 0.78, r * 0.8 + sway, sideDrop);
     ctx.quadraticCurveTo(r * 0.74, r * 0.22, r * 0.66, bangY - r * 0.04);
@@ -241,11 +258,26 @@ export function drawAnimeFrontHair(
   const effSheen = style.render.hairSheen * (1 - frame.vitals.unkempt * 0.45);
   if (effSheen > 0.1 && hs !== 'buzz') {
     ctx.beginPath();
-    ctx.arc(sinYaw * r * 0.15, -r * 0.26, r * 0.78, Math.PI * 1.18, Math.PI * 1.82);
+    ctx.arc(sinYaw * r * 0.15, -r * 0.26 + sinP * r * 0.24, r * 0.78, Math.PI * 1.18, Math.PI * 1.82);
     ctx.strokeStyle = rgbaOf(sheen, effSheen * (style.render.cel ? 0.78 : 0.56));
     ctx.lineWidth = Math.max(1.6, r * (style.render.cel ? 0.16 : 0.12));
     ctx.lineCap = 'round';
     ctx.stroke();
+  }
+
+  // Top-down crown parting + broadened gloss when the camera looks down on the head
+  if (over > 0.22 && hs !== 'buzz') {
+    const partX = (hs === 'side-part' ? -0.32 : 0.08) * r + sinYaw * r * 0.18;
+    ctx.beginPath();
+    ctx.moveTo(partX * 0.4, crownY * 0.8);
+    ctx.quadraticCurveTo(partX * 0.9, crownY * 0.45, partX, -r * 0.3 + bangShift);
+    ctx.strokeStyle = rgbaOf(ink, 0.42 * over);
+    ctx.lineWidth = Math.max(0.4 * zScale, outlineW * 0.68);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(sinYaw * r * 0.12, -r * 0.55, r * 0.58, r * 0.2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = rgbaOf(sheen, 0.12 * over * (1 + style.render.hairSheen));
+    ctx.fill();
   }
 
   // Fine hair strand flow lines

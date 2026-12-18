@@ -325,6 +325,10 @@ export function drawAnimeHeadAndFace(
 
   const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
   const cosYaw = Math.cos(frame.viewYawRad);
+  const viewPitch = frame.viewPitchRad ?? 0;
+  const sinP = Math.sin(viewPitch);
+  const under = clamp(-sinP, 0, 1);
+  const over = clamp(sinP, 0, 1);
   const isFullBack = frame.isBackView && !frame.lookBackActive;
   const isProfile = !isFullBack && Math.abs(sinYaw) > 0.74;
   const dir = frame.lookBackActive ? frame.facingSign : sinYaw >= -0.05 ? 1 : -1;
@@ -340,7 +344,8 @@ export function drawAnimeHeadAndFace(
   const headTilt = clamp(frame.anchors.head.angleRad * 0.38, -0.35, 0.35);
   ctx.rotate(headTilt);
 
-  // Ears drawn behind face silhouette (for front/3/4/back)
+  // Ears drawn behind face silhouette (for front/3/4/back), shifting opposite face pitch (Live2D depth parallax)
+  const earY = r * (0.12 + under * 0.24 - over * 0.22);
   const drawEar = (ex: number, ey: number, earSide: number) => {
     ctx.beginPath();
     ctx.ellipse(ex, ey, r * 0.16, r * 0.26, earSide * 0.18, 0, Math.PI * 2);
@@ -374,39 +379,82 @@ export function drawAnimeHeadAndFace(
   };
 
   if (!isProfile) {
-    if (sinYaw <= 0.35) drawEar(r * 0.93, r * 0.12, 1);
-    if (sinYaw >= -0.35) drawEar(-r * 0.93, r * 0.12, -1);
+    if (sinYaw <= 0.35) drawEar(r * 0.93, earY, 1);
+    if (sinYaw >= -0.35) drawEar(-r * 0.93, earY, -1);
   }
 
-  // Head silhouette path (True Side Profile vs Front / 3/4 tapered anime chin!)
+  // Live2D submental / under-jaw plane when camera looks up from below (`under > 0.08`)
+  if (under > 0.08) {
+    const ndx = frame.joints.neck.x - h.x;
+    const ndy = frame.joints.neck.y - h.y;
+    const cosT = Math.cos(-headTilt);
+    const sinT = Math.sin(-headTilt);
+    const neckLocalX = clamp(ndx * cosT - ndy * sinT, -r * 0.45, r * 0.45);
+    const neckLocalY = clamp(ndx * sinT + ndy * cosT, r * 0.68, r * 1.28);
+    const neckW = r * 0.36;
+    ctx.save();
+    ctx.beginPath();
+    if (isProfile) {
+      const pShift = sinP * r * 0.32;
+      ctx.moveTo(-dir * r * 0.54, r * 0.54 + pShift * 0.55);
+      ctx.lineTo(neckLocalX - dir * neckW * 0.8, neckLocalY);
+      ctx.lineTo(neckLocalX + dir * neckW * 0.8, neckLocalY);
+      ctx.quadraticCurveTo(dir * r * 0.32, r * 0.96 * chinMul + pShift * 0.85, dir * r * 0.52, r * 1.02 * chinMul + pShift * 0.95);
+    } else {
+      const jawSpan = r * 0.58 * jawMul;
+      const jawY = r * (0.42 - under * 0.16);
+      ctx.moveTo(-jawSpan, jawY);
+      ctx.quadraticCurveTo(lerp(-jawSpan, neckLocalX - neckW, 0.55), lerp(jawY, neckLocalY, 0.72), neckLocalX - neckW, neckLocalY);
+      ctx.lineTo(neckLocalX + neckW, neckLocalY);
+      ctx.quadraticCurveTo(lerp(jawSpan, neckLocalX + neckW, 0.55), lerp(jawY, neckLocalY, 0.72), jawSpan, jawY);
+    }
+    ctx.closePath();
+    ctx.fillStyle = skinFill;
+    ctx.fill();
+    ctx.fillStyle = rgbaOf(skinShade, 0.34 * under);
+    ctx.fill();
+    if (outlineW > 0) {
+      ctx.strokeStyle = skinInk;
+      ctx.lineWidth = outlineW * 0.88;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Head silhouette path (True Side Profile vs Front / 3/4 tapered anime chin with 2.5D pitch warp)
   const traceHead = () => {
     ctx.beginPath();
     if (isProfile) {
-      // Authentic anime side-profile face contour!
-      ctx.moveTo(-dir * r * 0.86, -r * 0.15);
-      ctx.bezierCurveTo(-dir * r * 0.95, -r * 1.06, dir * r * 0.72, -r * 1.12, dir * r * 0.82, -r * 0.26);
+      const pShift = sinP * r * 0.32;
+      // Authentic anime side-profile face contour with pitch rotation
+      ctx.moveTo(-dir * r * 0.86, -r * 0.15 - pShift * 0.25);
+      ctx.bezierCurveTo(-dir * r * 0.95, -r * (1.06 - under * 0.14 + over * 0.08), dir * r * 0.72, -r * (1.12 - under * 0.16 + over * 0.1), dir * r * 0.82, -r * 0.26 + pShift * 0.75);
       // Brow dip -> nose bridge -> delicate anime nose tip
-      ctx.lineTo(dir * r * 0.8, -r * 0.06);
-      ctx.lineTo(dir * r * 1.03, r * 0.2);
-      ctx.quadraticCurveTo(dir * r * 0.94, r * 0.29, dir * r * 0.84, r * 0.32);
+      ctx.lineTo(dir * r * 0.8, -r * 0.06 + pShift * 0.85);
+      ctx.lineTo(dir * r * 1.03, r * 0.2 + pShift);
+      ctx.quadraticCurveTo(dir * r * 0.94, r * 0.29 + pShift, dir * r * 0.84, r * 0.32 + pShift);
       // Upper lip -> lower lip -> refined anime chin
-      ctx.lineTo(dir * r * 0.88, r * 0.46);
-      ctx.lineTo(dir * r * 0.83, r * 0.56);
-      ctx.lineTo(dir * r * 0.86, r * 0.68);
-      ctx.quadraticCurveTo(dir * r * 0.82, r * 0.98 * chinMul, dir * r * 0.52, r * 1.02 * chinMul);
+      ctx.lineTo(dir * r * 0.88, r * 0.46 + pShift * 0.95);
+      ctx.lineTo(dir * r * 0.83, r * 0.56 + pShift * 0.95);
+      ctx.lineTo(dir * r * 0.86, r * 0.68 + pShift * 0.92);
+      ctx.quadraticCurveTo(dir * r * 0.82, r * 0.98 * chinMul + pShift * 0.9, dir * r * 0.52, r * 1.02 * chinMul + pShift * 0.9);
       // Jawline back to ear/nape
-      ctx.quadraticCurveTo(-dir * r * 0.12, r * 0.96, -dir * r * 0.58, r * 0.58);
-      ctx.quadraticCurveTo(-dir * r * 0.82, r * 0.25, -dir * r * 0.86, -r * 0.15);
+      ctx.quadraticCurveTo(-dir * r * 0.12, r * 0.96 + pShift * 0.68, -dir * r * 0.58, r * 0.58 + pShift * 0.36);
+      ctx.quadraticCurveTo(-dir * r * 0.82, r * 0.25 + pShift * 0.1, -dir * r * 0.86, -r * 0.15 - pShift * 0.25);
     } else {
       // Refined modern anime oval with slender jaw & graceful chin taper
       const shift = (frame.lookBackActive ? dir * 0.26 : sinYaw * 0.24) * r;
-      const wL = r * 0.85 * jawMul;
-      const wR = r * 0.85 * jawMul;
-      const chinY = r * 1.05 * chinMul;
-      ctx.moveTo(-wL, -r * 0.12);
-      ctx.bezierCurveTo(-wL * 1.04, -r * 1.08, wR * 1.04, -r * 1.08, wR, -r * 0.12);
-      ctx.bezierCurveTo(wR * 0.92, r * 0.46, shift + wR * 0.36, chinY * 0.92, shift, chinY);
-      ctx.bezierCurveTo(shift - wL * 0.36, chinY * 0.92, -wL * 0.92, r * 0.46, -wL, -r * 0.12);
+      const wL = r * 0.85 * jawMul * (1 + under * 0.04);
+      const wR = r * 0.85 * jawMul * (1 + under * 0.04);
+      const topCtrlY = -r * (1.08 - under * 0.18 + over * 0.12);
+      const chinY = r * (1.05 * chinMul - under * 0.32 + over * 0.08);
+      const sideY = -r * (0.12 + under * 0.08 - over * 0.06);
+      const jawCtrlY = r * (0.46 - under * 0.18 + over * 0.08);
+      ctx.moveTo(-wL, sideY);
+      ctx.bezierCurveTo(-wL * 1.04, topCtrlY, wR * 1.04, topCtrlY, wR, sideY);
+      ctx.bezierCurveTo(wR * 0.92, jawCtrlY, shift + wR * (0.36 + under * 0.1), chinY * 0.92, shift, chinY);
+      ctx.bezierCurveTo(shift - wL * (0.36 + under * 0.1), chinY * 0.92, -wL * 0.92, jawCtrlY, -wL, sideY);
     }
     ctx.closePath();
   };
@@ -445,11 +493,10 @@ export function drawAnimeHeadAndFace(
     traceHead();
     ctx.stroke();
   }
-  const viewPitch = frame.viewPitchRad ?? 0;
   if (viewPitch < -0.15) {
     const chinShade = clamp((-viewPitch - 0.15) / 0.85, 0, 1);
     ctx.beginPath();
-    ctx.ellipse(0, r * 0.86, r * 0.82, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, r * (0.86 - under * 0.24), r * 0.82, r * 0.28, 0, 0, Math.PI * 2);
     ctx.fillStyle = rgbaOf(skinShade, 0.28 * chinShade);
     ctx.fill();
   }
@@ -462,24 +509,35 @@ export function drawAnimeHeadAndFace(
     ctx.stroke();
   }
 
-  // In full back view (without look-back), hair covers the rear cranium — skip front face features.
+  // In full back view (without look-back), hair covers the rear cranium — draw nape detail if pitched up, then return.
   if (isFullBack) {
+    if (under > 0.12) {
+      ctx.strokeStyle = rgbaOf(skinInk, 0.3 * under);
+      ctx.lineWidth = Math.max(0.28 * zScale, outlineW * 0.48);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.18, r * 0.56);
+      ctx.quadraticCurveTo(-r * 0.12, r * 0.72, -r * 0.16, r * 0.86);
+      ctx.moveTo(r * 0.18, r * 0.56);
+      ctx.quadraticCurveTo(r * 0.12, r * 0.72, r * 0.16, r * 0.86);
+      ctx.stroke();
+    }
     ctx.restore();
     return;
   }
 
   // Side-profile ear sits on top of the head silhouette
   if (isProfile) {
-    drawEar(-dir * r * 0.24, r * 0.16, -dir);
+    drawEar(-dir * r * 0.24, earY + r * 0.04, -dir);
   }
 
   // Clean anime eye spacing (1 full eye-width gap across nose bridge across front & 3/4)
-  const pitchShiftY = Math.sin(frame.viewPitchRad ?? 0) * r * 0.26;
+  const pitchShiftY = sinP * r * 0.42;
   const faceShiftX = isProfile ? dir * r * 0.38 : (frame.lookBackActive ? dir * 0.24 : sinYaw * 0.24) * r;
   const eyeY = r * 0.08 + pitchShiftY;
   const eyeSpan = r * 0.41 * clamp(Math.abs(cosYaw) * 0.7 + 0.34, 0.4, 1);
   const eyeW = r * 0.175 * eyeScale * (isProfile ? 0.72 : 1);
-  const eyeH = r * 0.145 * eyeScale;
+  const eyeH = r * 0.145 * eyeScale * lerp(1, 0.72, Math.abs(sinP));
 
   // Airbrushed anime cheek & nose-bridge blush (combines style.render.blush + face.blush + vitals.flushStrength + makeup)
   const blushCol = palette.makeupConfig?.blushColor ?? '#f07488';
@@ -579,8 +637,23 @@ export function drawAnimeHeadAndFace(
   // Nose (style-driven: dot, shaded anime tip, or sculpted comic/photo bridge; profile nose is already in silhouette!)
   if (!isProfile) {
     const nx = faceShiftX * 1.12;
-    const ny = eyeY + r * 0.31;
-    if (style.render.nose === 'dot') {
+    const ny = eyeY + r * lerp(0.31, 0.17, under) * lerp(1.0, 1.14, over);
+    if (under > 0.24) {
+      // Upturned anime nose-underside wedge when viewed from below
+      ctx.beginPath();
+      ctx.moveTo(nx - r * 0.045, ny + r * 0.02);
+      ctx.lineTo(nx + dir * r * 0.045, ny + r * 0.02);
+      ctx.lineTo(nx + dir * r * 0.01, ny - r * 0.045);
+      ctx.closePath();
+      ctx.fillStyle = rgbaOf(skinShade, 0.42 * under);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(nx - r * 0.04, ny + r * 0.02);
+      ctx.quadraticCurveTo(nx, ny + r * 0.035, nx + r * 0.045, ny + r * 0.015);
+      ctx.strokeStyle = rgbaOf(skinInk, 0.65 * under);
+      ctx.lineWidth = Math.max(0.3 * zScale, outlineW * 0.52);
+      ctx.stroke();
+    } else if (style.render.nose === 'dot') {
       ctx.beginPath();
       ctx.arc(nx, ny, Math.max(0.6, r * 0.028), 0, Math.PI * 2);
       ctx.fillStyle = rgbaOf(skinInk, 0.72);
@@ -613,7 +686,7 @@ export function drawAnimeHeadAndFace(
 
   // Mouth
   const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
-  const my = eyeY + r * 0.5;
+  const my = eyeY + r * lerp(0.5, 0.35, under) * lerp(1.0, 1.1, over);
   drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile, zScale);
 
   // Subtle facial hair (stubble / goatee / beard)

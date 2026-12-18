@@ -37,6 +37,7 @@ export interface Rig2DPuppetActorInput {
   actorAge?: number;
   viewAngle?: Rig2DViewAngle;
   yawDeg?: number;
+  pitchDeg?: number;
   flipX?: boolean;
   animationState?: Partial<FullAnimationInput>;
   oralState?: Partial<OralAnimationInput>;
@@ -196,9 +197,14 @@ function renderSingleActor(
   const limbEdges = (upperSeg: LimbSegment, lowerSeg: LimbSegment) => {
     if (!model) return undefined;
     const k = frame.pxPerMetre;
+    const camPitchRad = (frame.viewPitchRad ?? 0) * 0.72;
+    const pitchMix = clamp(Math.abs(Math.sin(camPitchRad)), 0, 1);
+    const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
     const at = (seg: LimbSegment) => (t: number): [number, number] => {
-      const [n, p] = limbEdgesAt(model.limbs[seg], t, frame.viewYawRad, frame.flipX);
-      return [n * k, p * k];
+      const [n, pEdge] = limbEdgesAt(model.limbs[seg], t, frame.viewYawRad, frame.flipX);
+      const b = frame.bones[seg];
+      const p = b ? perspAt(lerp(b.start.z, b.end.z, t)) : 1;
+      return [n * k * p, pEdge * k * p];
     };
     return { upper: at(upperSeg), lower: at(lowerSeg) };
   };
@@ -300,9 +306,10 @@ function renderSingleActor(
   const frontLegSide: 'l' | 'r' = Math.abs(legHipDiff) > 1e-4 ? (legHipDiff >= 0 ? 'l' : 'r') : frontSide;
   const backLegSide: 'l' | 'r' = frontLegSide === 'l' ? 'r' : 'l';
   const backKneeZ = frame.bones[`${backLegSide}Thigh`]?.end.z ?? 0;
+  const frontKneeZ = frame.bones[`${frontLegSide}Thigh`]?.end.z ?? 0;
   const hipsZ = frame.joints.hips.z;
   const bothLegsOverTorso = bareBiped && backKneeZ > hipsZ + 0.04;
-  const frontLegOverTorso = bareBiped;
+  const frontLegOverTorso = bareBiped && frontKneeZ >= hipsZ - 0.08;
   const frontOrUnder = clamp(Math.max((cosYaw + 0.25) / 0.65, underPitch * 1.2), 0, 1);
   const sideOverlap = clamp((absSinYaw - 0.18) / 0.45, 0, 1) * clamp((Math.abs(cosYaw) - 0.12) / 0.35, 0, 1);
   const medialStr = clamp(Math.max(frontOrUnder * 0.72, sideOverlap * 0.78), 0, 0.85);
@@ -599,6 +606,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     figureHeightPx: figureH,
     viewAngle: primary.viewAngle ?? (cameraMode === 'rear' ? 'back' : cameraMode === 'profile' ? 'side' : undefined),
     yawDeg,
+    pitchDeg: primary.pitchDeg,
     representationMode,
     posePreset,
     showVitalsFx,
@@ -644,6 +652,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
         figureHeightPx: figureH,
         viewAngle: companion.viewAngle ?? 'three-quarter',
         yawDeg: companion.yawDeg,
+        pitchDeg: companion.pitchDeg,
         representationMode,
         posePreset,
         showVitalsFx,

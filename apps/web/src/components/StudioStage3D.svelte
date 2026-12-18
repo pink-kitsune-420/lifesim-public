@@ -1,7 +1,11 @@
 <script lang="ts">
   import { useStudio } from '../lib/studio/session.svelte';
-  import { visibleCast, type CastMember } from '../lib/rig2d/illustrated-cast';
+  import { resolveBodyPlanDescriptor } from '../lib/rig3d/body-plan';
+  import {drawCast,visibleCast,type CastMember} from '../lib/rig2d/illustrated-cast';
+  import type {Illustration} from '../lib/rig2d/illustration';
   import PortSection from './PortSection.svelte';
+  import { readRims } from '../lib/rig2d/port-section';
+  import { renderRig2DStage } from '../lib/rig2d';
   import { isAdultHooksAllowed, resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
   import { subscribeRig3DModHooks, type Rig3DAnatomyLandmark } from '../lib/rig3d/mod-hooks';
   const editor = useStudio();
@@ -195,13 +199,15 @@
 
   let section = $state<PortSection>();
   let sectionOpen = $state(false);
-  let rendererKind = $state<'3d' | '2d'>('3d');
+  let rendererKind = $state<'3d' | '2d' | 'drawing'>('3d');
   let flat2DStyle = $state<Flat2DRenderStyle>('auto');
   let flat2DFraming = $state<Flat2DFramingMode>('auto');
   let flat2DCadence = $state<Flat2DCadence>('smooth');
   let flat2DTiltUnlocked = $state(true);
   let flat2DShowVitals = $state(true);
   let flat2DShowSkeleton = $state(false);
+  let tailAside = $state<boolean | undefined>();
+  const showTailAside = $derived(tailAside ?? (cameraMode==='rear' || cameraMode==='perineal' || cameraMode.startsWith('port-')));
   let webglFailed = $state(false);
   let passMode = $state<RenderPassMode | Rig3DInspectionPass>('color');
   let inspectMat: Record<Rig3DInspectionPass, THREE.Material> | null = null;
@@ -388,6 +394,22 @@
   let startMs = 0;
   let prevMs = 0;
   let stepAccumSec = 0;
+  let drawingSeconds=0;
+  function paintDrawing(surface:HTMLCanvasElement,cw:number,ch:number,paint:(ctx:CanvasRenderingContext2D,style:Illustration)=>void){
+    const dpr=Math.min(window.devicePixelRatio||1,2);
+    const w=Math.max(1,Math.round(cw*dpr)), h=Math.max(1,Math.round(ch*dpr));
+    if(surface.width!==w || surface.height!==h){surface.width=w; surface.height=h;}
+    const ctx=surface.getContext('2d')!;
+    const shader=resolveEffectiveFlat2DStyle(flat2DStyle,resolveStyleProfile(art.render));
+    const pixels=isPixelShaderStyle(shader);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    paint(ctx,pixels?'pixel':shader==='drawn-anime'?'ink':shader==='watercolor'?'paint':shader==='comic-halftone'?'paper':'cel');
+    ctx.resetTransform();
+    if(pixels){
+      const preset=shader==='pixel-modern'?'modern':'retro';
+      applyPixelArtPass(surface,surface,{preset,targetHeight:pixelArtTargetHeight(preset,flat2DFraming),transparent:false});
+    }
+  }
   let steppedElapsedSec = 0;
   let lastTelemetryMs = 0;
   let lastDetailFocusMs = 0;
@@ -399,7 +421,8 @@
   let disposed = false;
 
   const is2DFallback = $derived(webglFailed);
-  const isFlat2D = $derived(rendererKind === '2d' && !webglFailed);
+  const illustrated = $derived.by(() => rendererKind === 'drawing' && !importedBuffer);
+  const isFlat2D = $derived((rendererKind === '2d' || illustrated) && !webglFailed);
   const isPixelShaderActive = $derived(isPixelShaderStyle(flat2DStyle));
   const activeShaderOption = $derived(FLAT_2D_STYLE_OPTIONS.find((s) => s.id === flat2DStyle) ?? FLAT_2D_STYLE_OPTIONS[0]!);
 
@@ -1110,7 +1133,14 @@
       camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, yaw).add(target);
       camera.lookAt(target);
       const finish = measure('pair render submission');
-      if (isFlat2D && orthoCamera) {
+      if(illustrated && overlay2DCanvasEl && passMode==='color'){
+        const cast=visibleCast(preview.group,paired.cast);
+        lastOrthoWorldHeight=viewHeightAt(distance,camera.fov);
+        paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>drawCast(ctx,cast,{
+          width:cw,height:ch,worldHeight:lastOrthoWorldHeight,target,yaw,pose,
+          style:art,elapsedSeconds:seconds,illustration,
+        }));
+      } else if (isFlat2D && orthoCamera) {
         const orthoRes = syncOrthoCameraDirect({
           orthoCam: orthoCamera,
           target,
@@ -1200,6 +1230,7 @@
     onFrameStep?.(stepDt, rig);
     rig.fabric?.enable(fabricEnabled && !editor?.track.scrubbing && !(editor?.track.preview && !editor.track.playing));
     rig.update(stepDt, animElapsed);
+    if(!playback?.paused)drawingSeconds+=stepDt*(playback?.speed??1);
     section?.paint(rig);
     wardrobe?.frame();
     if (onTelemetry && nowMs - lastTelemetryMs > 150) {
@@ -1371,7 +1402,20 @@
     }
 
     const endRender = measure('render submission');
-    if (isFlat2D && orthoCamera && passMode === 'color' && !interiorActive) {
+    if (illustrated && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
+      const actor=rig;
+      paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>renderRig2DStage(ctx, {
+        width:cw, height:ch, style:art, elapsedSeconds:drawingSeconds,
+        inspectionId:section?.targetId() ?? inspectionPortId,
+        primary:{palette, pose, actorAge:palette.age, actorId:palette.actorId, yawDeg:-liveYaw,
+          animationState, oralState, expressionOverride, liveJoints3D:actor.getJointWorldPositions(), pitchDeg:effPitchDeg,
+          legLoad:actor.getQuadrupedLoad?.(),
+          readRim:readRims(actor),illustration,tailAside:showTailAside},
+        cameraMode,representationMode:flat2DFraming==='auto'?'anime':flat2DFraming,
+        userZoom:liveZoom, userPanX:-livePanX*ch*.5, userPanY:livePanY*ch*.5,
+        showVitalsFx:flat2DShowVitals, showSkeleton:flat2DShowSkeleton,
+      }));
+    } else if (isFlat2D && orthoCamera && passMode === 'color' && !interiorActive) {
       const flatProfile = resolveStyleProfile(art.render);
       const restoreFlat = beginFlatAnimeScenePass(
         scene,
@@ -1690,9 +1734,9 @@
     }
     envRT?.dispose();
     envRT = null;
+    ghosts.dispose();
     flatLineartPass?.dispose();
     flatLineartPass = null;
-    ghosts.dispose();
     renderer?.dispose();
     renderer = null;
     scene = null;
@@ -2519,7 +2563,7 @@
     data-rig-bottom={`${palette.bottomStyle ?? 'jeans'}:${palette.bottom}`}
     data-rig-chest={palette.chestStyle ?? 'flat'}
     data-rig-style={art.id}
-    data-rig-renderer={isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
+    data-rig-renderer={illustrated ? 'illustrated-2d' : isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
     data-rig-2d-mode={isFlat2D ? flat2DFraming : undefined}
     data-rig-pass={passMode}
   >
@@ -2735,10 +2779,10 @@
     {/if}
       <div class="rig3d-hud-top">
         <span class="hud-badge">
-          {isFlat2D
+          {illustrated ? '2D drawing · ' : isFlat2D
             ? flat2DStyle === 'auto'
-              ? '2D · '
-              : `2D ${activeShaderOption.shortLabel} · `
+              ? '2.5D · '
+              : `2.5D ${activeShaderOption.shortLabel} · `
             : flat2DStyle === 'auto'
               ? ''
               : `3D ${activeShaderOption.shortLabel} · `}{importedName
@@ -2788,13 +2832,17 @@
             <button
               type="button"
               class="hud-btn"
-              class:on={isFlat2D}
-              aria-pressed={isFlat2D}
+              class:on={isFlat2D && !illustrated}
+              aria-pressed={isFlat2D && !illustrated}
               onclick={() => (rendererKind = '2d')}
-              title="Flat-2D cel-shaded welded rig"
+              title="2.5D Flat-Anime orthographic cel view"
             >
-              2D
+              2.5D
             </button>
+            {#if !importedBuffer}
+              <button type="button" class="hud-btn" class:on={illustrated} aria-pressed={illustrated}
+                onclick={() => (rendererKind = 'drawing')} title="Illustrated 2D puppet with live joints and contacts">2D</button>
+            {/if}
           </div>
         </div>
       </div>
@@ -3005,6 +3053,10 @@
               <button type="button" class="mini-pill" class:on={flat2DShowVitals} onclick={() => (flat2DShowVitals = !flat2DShowVitals)}>
                 Vitals FX
               </button>
+              {#if illustrated && !paired && resolveBodyPlanDescriptor(palette).lowerBody==='quadruped'}
+                <button type="button" class="mini-pill" class:on={showTailAside} aria-pressed={showTailAside}
+                  onclick={() => (tailAside=!showTailAside)}>Tail aside</button>
+              {/if}
               <button type="button" class="mini-pill" class:on={flat2DShowSkeleton} onclick={() => (flat2DShowSkeleton = !flat2DShowSkeleton)}>
                 Bones
               </button>

@@ -1146,7 +1146,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const yawRad = (yawDeg * Math.PI) / 180;
   const cosYaw = Math.cos(yawRad);
   const sinYaw = Math.sin(yawRad);
-  const pitchDeg = clamp(finiteOr(input.pitchDeg, 0), -75, 45);
+  const pitchDeg = clamp(finiteOr(input.pitchDeg, 0), -75, 65);
   const pitchRad = (pitchDeg * Math.PI) / 180;
   const sinPitch = Math.sin(pitchRad);
   const camPitchRad = pitchRad * 0.72;
@@ -1472,15 +1472,17 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const effSinYaw = sinYaw * (flipX ? -1 : 1);
   const chestPersp = perspAt(joints.chest.z);
   const chestBounceY = breathWave * 1.15 * unit + offsets.pelvisVelY * 1.8 * unit;
+  const shMidY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
+  const chestPitchY = (3.4 * cosCamPitch + 6.5 * cosYaw * sinCamPitch) * unit * chestPersp;
   const chestLPos: Rig2DPoint = {
     x: lerp(joints.chest.x, joints.lShoulder.x, 0.36) + effSinYaw * 4.2 * unit * chestPersp,
-    y: joints.chest.y + 3.4 * unit * chestPersp + chestBounceY,
-    z: joints.chest.z + 0.08 * cosYaw,
+    y: joints.chest.y + chestPitchY + (joints.lShoulder.y - shMidY) * 0.45 + chestBounceY,
+    z: joints.chest.z + 0.08 * cosYaw * cosCamPitch,
   };
   const chestRPos: Rig2DPoint = {
     x: lerp(joints.chest.x, joints.rShoulder.x, 0.36) + effSinYaw * 4.2 * unit * chestPersp,
-    y: joints.chest.y + 3.4 * unit * chestPersp + chestBounceY,
-    z: joints.chest.z + 0.08 * cosYaw,
+    y: joints.chest.y + chestPitchY + (joints.rShoulder.y - shMidY) * 0.45 + chestBounceY,
+    z: joints.chest.z + 0.08 * cosYaw * cosCamPitch,
   };
   const underPitch = clamp(-sinPitch / 0.86, 0, 1);
   const overPitch = clamp(sinPitch / 0.65, 0, 1);
