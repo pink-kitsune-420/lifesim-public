@@ -867,14 +867,14 @@ function attachUniversalSkinShader(
           float waterAmt = max(isWaterMode, isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 3.0))) * 0.88);
           float photoAmt = isCelMode * (1.0 - step(0.5, abs(uFlatTheme - 4.0)));
 
-          float fThresh = mix(-0.04, -0.22, isDrawnMode);
+          float fThresh = mix(0.0, 0.08, isDrawnMode);
           float effFlatCel = max(uCelMix * (1.0 - max(waterAmt, photoAmt)), uFlatCelMix);
           float fCut = mix(0.11, 0.022, clamp(effFlatCel, 0.0, 1.0));
           fCut = mix(fCut, 0.014, max(isComicMode, isRetroPixelMode));
           fCut = mix(fCut, 0.010, isDrawnMode);
           fCut = mix(fCut, 0.032, isModernPixelMode);
           fCut = mix(fCut, 0.36, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
-          float fNdl = dot(fNorm, normalize(vec3(-0.34, 0.58, 0.74)));
+          float fNdl = dot(fNorm, normalize(vec3(-0.38, 0.72, 0.58)));
           float fLitMask = smoothstep(fThresh - fCut, fThresh + fCut, fNdl);
           float flatRegionTint = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
 

@@ -73,11 +73,11 @@ void main() {
     // Positive when opposing surface normals fold inward into a valley/crease.
     float conc = max(0.0, (nL.x - nR.x) + (nB.y - nT.y));
     float nd = length(nL - nR) + length(nT - nB);
-    creaseEdge = smoothstep(0.18, 0.50, conc) * smoothstep(0.32, 0.85, nd) * uCreaseGain;
+    creaseEdge = smoothstep(0.14, 0.44, conc) * smoothstep(0.26, 0.78, nd) * uCreaseGain;
   }
 
   vec3 coloredInk = mix(baseCol.rgb * 0.45, uInkColor, 0.62);
-  float edge = clamp(max(depthEdge * 0.92, creaseEdge * 0.68) * uInkGain, 0.0, 0.92);
+  float edge = clamp(max(depthEdge * 0.92, creaseEdge * 0.74) * uInkGain, 0.0, 0.92);
   baseCol.rgb = mix(baseCol.rgb, coloredInk, edge);
 
   gl_FragColor = baseCol;

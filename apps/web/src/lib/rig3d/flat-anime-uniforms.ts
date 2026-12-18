@@ -268,10 +268,10 @@ export function patchMaterialForFlat2D(mat: THREE.Material | null | undefined): 
           vec3 pNorm = normalize(normal);
           if (!gl_FrontFacing) pNorm = -pNorm;
           vec3 pView = normalize(vViewPosition);
-          float pNdl = dot(pNorm, normalize(vec3(-0.34, 0.58, 0.74)));
+          float pNdl = dot(pNorm, normalize(vec3(-0.38, 0.72, 0.58)));
           float pNdv = clamp(dot(pNorm, pView), 0.0, 1.0);
           float pDrawn = step(0.5, uFlatMode) * step(uFlatMode, 1.5);
-          float pThresh = mix(-0.06, -0.20, pDrawn);
+          float pThresh = mix(0.0, 0.08, pDrawn);
           float pCut = mix(0.08, 0.014, clamp(max(uFlatCelMix, pDrawn), 0.0, 1.0));
           float pLit = smoothstep(pThresh - pCut, pThresh + pCut, pNdl);
           vec3 pBase = diffuseColor.rgb;
