@@ -163,6 +163,14 @@ export interface Rig2DActorFrame {
   projectWorld?: Rig2DWorldProjector;
   /** Stage pixels per body metre (live: the projector's scale; otherwise the 1.68 m figure). */
   pxPerMetre: number;
+  /**
+   * Projects a point given in the pelvis frame (metres from the hip-socket centre: x toward the
+   * left socket, y toward the neck, z forward). Live, it follows the 3D pelvis exactly; otherwise it
+   * turns with the view about the 2D hips.
+   */
+  projectPelvis: (x: number, y: number, z: number) => Rig2DPoint;
+  /** The body's measured midline round the pelvis (set by the puppet when it has a model sheet). */
+  pelvisMidline?: Rig2DPelvisMidline;
   viewAngle: Rig2DViewAngle;
   viewYawRad: number;
   viewPitchRad: number;
@@ -189,6 +197,15 @@ export interface Rig2DActorFrame {
   vitals: Rig2DVitalsState;
   dynamics: Rig2DDynamicsState;
   drawOrder: Rig2DDrawPartId[];
+}
+
+/** Midline round the pelvis in the pelvis frame; arc length s runs front → crotch → back (metres). */
+export interface Rig2DPelvisMidline {
+  /** Arc length of the crotch (lowest point) and of the whole sampled midline. */
+  sLow: number;
+  length: number;
+  /** Point (y, z) and unit tangent toward the back at arc length s. */
+  at(s: number): { y: number; z: number; ty: number; tz: number };
 }
 
 export interface Rig2DDriverInput {
@@ -975,6 +992,22 @@ export function makeRig2DWorldProjector(
   return proj;
 }
 
+type Vec3 = { x: number; y: number; z: number };
+/** Pelvis axes of a posed body: origin between the hip sockets, right toward the left socket, up toward the neck. */
+function pelvisAxes(lHip: Vec3, rHip: Vec3, neck: Vec3) {
+  const o = { x: (lHip.x + rHip.x) * 0.5, y: (lHip.y + rHip.y) * 0.5, z: (lHip.z + rHip.z) * 0.5 };
+  const norm = (v: Vec3) => {
+    const l = Math.hypot(v.x, v.y, v.z) || 1;
+    return { x: v.x / l, y: v.y / l, z: v.z / l };
+  };
+  const r = norm({ x: lHip.x - rHip.x, y: lHip.y - rHip.y, z: lHip.z - rHip.z });
+  const n = { x: neck.x - o.x, y: neck.y - o.y, z: neck.z - o.z };
+  const d = n.x * r.x + n.y * r.y + n.z * r.z;
+  const u = norm({ x: n.x - d * r.x, y: n.y - d * r.y, z: n.z - d * r.z });
+  const f = { x: r.y * u.z - r.z * u.y, y: r.z * u.x - r.x * u.z, z: r.x * u.y - r.y * u.x };
+  return { o, r, u, f };
+}
+
 /**
  * Project a live 3D JointWorldMap (metres, Y-up) into 2D stage coordinates at any camera yaw.
  */
@@ -1172,6 +1205,10 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const projectWorld = projectedLive && liveJoints3D
     ? makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) ?? undefined
     : undefined;
+
+  const livePelvis = projectWorld && liveJoints3D?.lHip && liveJoints3D.rHip && liveJoints3D.neck
+    ? pelvisAxes(liveJoints3D.lHip, liveJoints3D.rHip, liveJoints3D.neck)
+    : null;
 
   if (projectedLive) {
     joints = projectedLive;
@@ -1494,13 +1531,34 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
         : ['back-hair', 'back-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head', 'front-arm']
       : ['back-hair', 'back-arm', 'back-leg', 'torso', 'front-leg', 'pelvis', 'head', 'front-arm'];
 
+  const pxPerMetre = projectWorld?.pxPerM ?? figureHeightPx / 1.68;
+  const pelvisFlip = flipX ? -1 : 1;
+  const pelvisOx = (joints.lHip.x + joints.rHip.x) * 0.5, pelvisOy = (joints.lHip.y + joints.rHip.y) * 0.5;
+  const projectPelvis = livePelvis
+    ? (x: number, y: number, z: number): Rig2DPoint => {
+        const { o, r, u, f } = livePelvis;
+        return projectWorld!({
+          x: o.x + x * r.x + y * u.x + z * f.x,
+          y: o.y + x * r.y + y * u.y + z * f.y,
+          z: o.z + x * r.z + y * u.z + z * f.z,
+        });
+      }
+    : (x: number, y: number, z: number): Rig2DPoint => {
+        // Same rotation as the live projector, about the 2D hips.
+        const px = (x * cosYaw + z * sinYaw) * pelvisFlip;
+        const pz = -x * sinYaw + z * cosYaw;
+        const py = y * cosCamPitch - pz * sinCamPitch;
+        return { x: pelvisOx + px * pxPerMetre, y: pelvisOy - py * pxPerMetre, z: (joints.lHip.z + joints.rHip.z) * 0.5 + y * sinCamPitch + pz * cosCamPitch };
+      };
+
   return {
     actorId,
     stageWidth,
     stageHeight,
     scalePx: figureHeightPx,
     projectWorld,
-    pxPerMetre: projectWorld?.pxPerM ?? figureHeightPx / 1.68,
+    pxPerMetre,
+    projectPelvis,
     viewAngle,
     viewYawRad: yawRad,
     viewPitchRad: pitchRad,

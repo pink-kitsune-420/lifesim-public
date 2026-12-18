@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
-import { LIMB_SEGMENTS, SHEET_YAWS, limbEdgesAt, modelSheetFor, torsoEdgesAt } from '../src/lib/rig2d/model-sheet-2d';
+import { BUILTIN_POSES, resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
+import { LIMB_SEGMENTS, SHEET_YAWS, limbEdgesAt, modelSheetFor, pelvisMidlineAt, torsoEdgesAt } from '../src/lib/rig2d/model-sheet-2d';
+import { drawPelvisWrap2D, pelvisWrapShadeValue } from '../src/lib/rig2d/pelvis-wrap-2d';
+import { evaluateRig2DFrame } from '../src/lib/rig2d/rig2d-skeleton';
 
 const style = resolveArtStyle('soft-anime-cel');
 const palette = rigPaletteFromVisualSpec({ speciesModel: 'human', hairStyle: 'short', skin: 'warm' }, {
@@ -53,5 +55,78 @@ describe('2D model sheet', () => {
     // Mirroring the view swaps and negates the edges.
     const [l, r] = torsoEdgesAt(sheet.torso, 0.5, deg(60));
     expect(torsoEdgesAt(sheet.torso, 0.5, deg(60), true)).toEqual([-r, -l]);
+  });
+
+  it('keeps thigh proximal roots continuous at 30 deg yaw without a hip notch', () => {
+    for (const seg of ['lThigh', 'rThigh'] as const) {
+      const [n0, p0] = limbEdgesAt(sheet.limbs[seg], 0, deg(30));
+      const [n1, p1] = limbEdgesAt(sheet.limbs[seg], 0.15, deg(30));
+      expect(Math.abs(p1 - p0)).toBeLessThan(0.05);
+      expect(Math.abs(n1 - n0)).toBeLessThan(0.05);
+    }
+  });
+
+  it('bakes a valid pelvis midline from front belly round the crotch to buttocks', () => {
+    const mid = sheet.pelvis;
+    const len = mid.s[mid.s.length - 1]!;
+    expect(mid.sLow).toBeGreaterThan(0.05);
+    expect(mid.sLow).toBeLessThan(len - 0.05);
+    for (let i = 1; i < mid.s.length; i++) {
+      expect(mid.s[i]!).toBeGreaterThan(mid.s[i - 1]!);
+    }
+    const front = pelvisMidlineAt(mid, 0);
+    const low = pelvisMidlineAt(mid, mid.sLow);
+    const back = pelvisMidlineAt(mid, len);
+    expect(front.z).toBeGreaterThan(0.05);
+    expect(back.z).toBeLessThan(-0.03);
+    expect(low.y).toBeLessThan(front.y);
+    expect(Math.hypot(low.ty, low.tz)).toBeCloseTo(1, 4);
+  });
+
+  it('bakes a compact symmetric pelvis shell with unit outward normals', () => {
+    const sh = sheet.pelvisShell;
+    const nv = sh.fade.length;
+    expect(nv).toBeGreaterThan(200);
+    expect(sh.tris.length).toBeGreaterThan(600);
+    expect(sh.tris.length % 3).toBe(0);
+    const bytes = sh.pos.byteLength + sh.norm.byteLength + sh.isTrunk.byteLength + sh.fade.byteLength + sh.ao.byteLength + sh.tris.byteLength;
+    expect(bytes).toBeLessThan(64 * 1024);
+
+    let trunkCount = 0;
+    let thighCount = 0;
+    let maxAo = 0;
+    for (let i = 0; i < nv; i++) {
+      const nl = Math.hypot(sh.norm[3 * i]!, sh.norm[3 * i + 1]!, sh.norm[3 * i + 2]!);
+      expect(nl).toBeCloseTo(1, 3);
+      expect(sh.fade[i]!).toBeGreaterThanOrEqual(0);
+      expect(sh.fade[i]!).toBeLessThanOrEqual(1);
+      if (sh.isTrunk[i]) trunkCount++;
+      else thighCount++;
+      if (sh.ao[i]! > maxAo) maxAo = sh.ao[i]!;
+    }
+    expect(trunkCount).toBeGreaterThan(100);
+    expect(thighCount).toBeGreaterThan(100);
+    expect(maxAo).toBeGreaterThan(0.5);
+  });
+
+  it('computes monotonic wrap shading and skips safely on headless mock contexts', () => {
+    const lit = pelvisWrapShadeValue(0.9, 0.9, 0, true);
+    const turned = pelvisWrapShadeValue(0.2, 0.2, 0, true);
+    const creased = pelvisWrapShadeValue(0.85, 0.9, 0.9, true);
+    expect(turned.shade).toBeGreaterThan(lit.shade);
+    expect(creased.shade).toBeGreaterThan(lit.shade);
+    expect(lit.hi).toBeGreaterThan(creased.hi);
+
+    const frame = evaluateRig2DFrame({
+      pose: BUILTIN_POSES['studio-stand'],
+      palette,
+      stageWidth: 400,
+      stageHeight: 400,
+      centerX: 200,
+      groundY: 360,
+      figureHeightPx: 300,
+      yawDeg: 0,
+    });
+    expect(drawPelvisWrap2D({} as CanvasRenderingContext2D, frame, sheet.pelvisShell, palette, style)).toBe(false);
   });
 });

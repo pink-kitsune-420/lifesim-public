@@ -1,4 +1,5 @@
-import { limbEdgesAt, modelSheetFor, type LimbSegment } from './model-sheet-2d';
+import { limbEdgesAt, modelSheetFor, pelvisMidlineAt, type LimbSegment } from './model-sheet-2d';
+import { drawPelvisWrap2D } from './pelvis-wrap-2d';
 import type {VectorParts} from './vector-parts';
 import { illustrator, type Illustration } from './illustration';
 import type { ModelShape } from '@lifesim/images';
@@ -223,7 +224,18 @@ function renderSingleActor(
   // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
   const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
   const sheet = model?.torso ?? null;
+  if (model) {
+    const mid = model.pelvis;
+    frame.pelvisMidline = {
+      sLow: mid.sLow,
+      length: mid.s[mid.s.length - 1]!,
+      at: (s) => pelvisMidlineAt(mid, s),
+    };
+  }
+  const pelvisShell = model?.pelvisShell ?? null;
   let torsoSilhouette: Path2D | undefined;
+  let lLegSilhouette: Path2D | undefined;
+  let rLegSilhouette: Path2D | undefined;
   const legArgs = (side: 'l' | 'r') => {
     const thigh = frame.bones[`${side}Thigh`]!;
     const shin = frame.bones[`${side}Shin`]!;
@@ -232,11 +244,13 @@ function renderSingleActor(
   };
   const inkBodyUnion = () => {
     if (!unionInk) return;
-    torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style, species.surface, { pass: 'ink', sheet });
+    torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style, species.surface, { pass: 'ink', sheet, pelvisShell });
     hookCtx.bodySilhouette = torsoSilhouette;
     for (const side of ['l', 'r'] as const) {
       const { thigh, shin, opts } = legArgs(side);
-      drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, { ...opts, pass: 'ink' });
+      const legPath = drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, { ...opts, pass: 'ink' });
+      if (side === 'l') lLegSilhouette = legPath;
+      else rLegSilhouette = legPath;
     }
   };
 
@@ -276,6 +290,7 @@ function renderSingleActor(
     hookCalls += invokeAttachmentHooks(hooks, 'over-pelvis', hookCtx);
     if (hookCtx.mounts) species.nearContour();
   }
+  let didUnionWrap = false;
   for (const part of frame.drawOrder) {
     switch (part) {
       case 'back-hair':
@@ -288,13 +303,26 @@ function renderSingleActor(
         inkOnce();
         drawLeg(backSide);
         break;
-      case 'torso':
+      case 'torso': {
         inkOnce();
         hookCalls += invokeAttachmentHooks(hooks, 'under-clothes', hookCtx);
-        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk, sheet });
+        const canUnionWrap = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed' && !!pelvisShell && !!torsoSilhouette && !!lLegSilhouette && !!rLegSilhouette;
+        didUnionWrap = canUnionWrap;
+        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk, sheet, pelvisShell, skipPelvisWrap: canUnionWrap });
         hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
         break;
+      }
       case 'pelvis':
+        if (didUnionWrap && pelvisShell && torsoSilhouette && lLegSilhouette && rLegSilhouette) {
+          const wrapClip = new Path2D();
+          wrapClip.addPath(torsoSilhouette);
+          wrapClip.addPath(lLegSilhouette);
+          wrapClip.addPath(rLegSilhouette);
+          ctx.save();
+          ctx.clip(wrapClip);
+          drawPelvisWrap2D(ctx, frame, pelvisShell, palette, style);
+          ctx.restore();
+        }
         if (!actor.drawLower) species.waistCollar();
         if(!rearInFront) paintPelvis();
         if(drawing && dressed)drawing.body();else drawAnimeClothing(ctx, frame, palette, topFill, botFill, style, species.hideBipedalLegs, source.upperSkin ? source.skin : undefined, species.surface);
