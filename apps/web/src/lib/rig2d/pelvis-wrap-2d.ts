@@ -116,15 +116,24 @@ export function pelvisWrapShadeValue(
   ao: number,
   cel: boolean,
 ): { shade: number; hi: number; sss: number } {
-  const form = cel
-    ? 0.58 * smooth01((0.52 - ndotl) / 0.18) + 0.3 * smooth01((0.18 - ndotl) / 0.22)
-    : Math.min(0.88, Math.max(0, (0.62 - ndotl) * 1.15));
+  const aoC = clamp(ao, 0, 1);
+  if (cel) {
+    const form = 0.56 * smooth01((0.4 - ndotl) / 0.08);
+    const wrap = 0.28 * smooth01((0.34 - vz) / 0.12);
+    const crease = 0.72 * smooth01((aoC - 0.26) / 0.16);
+    const shade = Math.min(0.82, Math.max(form, wrap, crease));
+    const sss = 0.4 * smooth01((ndotl + 0.05) / 0.2) * smooth01((0.55 - ndotl) / 0.22);
+    const rawHi = 0.36 * smooth01((ndotl - 0.84) / 0.07);
+    const hi = rawHi * (1 - aoC * 0.85);
+    return { shade, hi, sss };
+  }
+  const form = Math.min(0.88, Math.max(0, (0.62 - ndotl) * 1.15));
   const wrap = 0.55 * smooth01((0.55 - vz) / 0.52);
-  const crease = clamp(ao, 0, 1) * 0.82;
+  const crease = aoC * 0.82;
   const shade = Math.min(1, form * 0.55 + wrap * 0.5 + crease);
   const sss = smooth01((ndotl + 0.1) / 0.35) * smooth01((0.68 - ndotl) / 0.38);
-  const rawHi = cel ? 0.72 * smooth01((ndotl - 0.76) / 0.15) : Math.min(1, Math.max(0, (ndotl - 0.64) * 2.6));
-  const hi = rawHi * (1 - clamp(ao, 0, 1) * 0.85);
+  const rawHi = Math.min(1, Math.max(0, (ndotl - 0.64) * 2.6));
+  const hi = rawHi * (1 - aoC * 0.85);
   return { shade, hi, sss };
 }
 
@@ -473,9 +482,11 @@ export function drawPelvisWrap2D(
   const [lr, lg, lb] = parseHex('#fff6ee');
 
   const shadingMul = clamp(style.render.shading, 0.25, 1.2);
-  const shadeStrength = shadingMul * (cel ? 0.56 : 0.6);
-  const hiStrength = clamp(0.35 * shadingMul + 0.65 * style.render.rimLight, 0.12, 1.2) * (cel ? 0.16 : 0.19);
-  const sssStrength = shadingMul * 0.22;
+  const shadeStrength = shadingMul * (cel ? 0.38 : 0.6);
+  const hiStrength = clamp(0.35 * shadingMul + 0.65 * style.render.rimLight, 0.12, 1.2) * (cel ? 0.09 : 0.19);
+  const sssStrength = shadingMul * (cel ? 0.1 : 0.22);
+  const shCap = cel ? 0.28 : 0.54;
+  const hiCap = cel ? 0.09 : 0.22;
 
   const occBuf = opts?.occBuf;
   for (let t = 0; t + 2 < tris.length; t += 3) {
@@ -536,8 +547,8 @@ export function drawPelvisWrap2D(
           continue;
         }
 
-        const shA = Math.min(0.54, (fw0 * sh0 + fw1 * sh1 + fw2 * sh2) * f * shadeStrength);
-        const hiA = Math.min(0.22, (fw0 * hi0 + fw1 * hi1 + fw2 * hi2) * f * hiStrength);
+        const shA = Math.min(shCap, (fw0 * sh0 + fw1 * sh1 + fw2 * sh2) * f * shadeStrength);
+        const hiA = Math.min(hiCap, (fw0 * hi0 + fw1 * hi1 + fw2 * hi2) * f * hiStrength);
         const ssA = (fw0 * ss0 + fw1 * ss1 + fw2 * ss2) * f * sssStrength;
         const net = shA - hiA;
 
@@ -713,12 +724,12 @@ function drawPelvisCreaseAccents(
   const facingOf = (nx: number, ny: number, nz: number) =>
     nx * B.nr[2] + ny * B.nu[2] + nz * B.nf[2];
 
-  // 1. Deep recessed intergluteal cleft valley & tapered crease behind the anus, skipping points
-  //    physically occluded by the near buttock cheek or near thigh.
+  // 1. Deep recessed intergluteal cleft valley & tapered crease connecting cleanly to sAnal,
+  //    skipping points physically occluded by the near buttock cheek or near thigh.
   const mid = frame.pelvisMidline;
   if (mid && cleftYawOpen > 0.02) {
-    const sStart = mid.sLow + 0.08;
-    const sEnd = Math.min(mid.length, mid.sLow + 0.195);
+    const sStart = mid.sLow + 0.056;
+    const sEnd = Math.min(mid.length, mid.sLow + 0.185);
     if (sEnd > sStart + 0.02) {
       const qMid = mid.at((sStart + sEnd) * 0.5);
       const cleftFacing = facingOf(0, qMid.tz, -qMid.ty) * cleftYawOpen;
@@ -727,7 +738,7 @@ function drawPelvisCreaseAccents(
         for (let i = 0; i <= 6; i++) {
           const s = lerp(sStart, sEnd, i / 6);
           const q = mid.at(s);
-          if (occBuf?.isPelvisPointOccluded(0, q.y, q.z, 0.01)) continue;
+          if (occBuf?.isPelvisPointOccluded(0, q.y, q.z, 0.008)) continue;
           visPts.push(projPt(0, q.y, q.z));
         }
         if (visPts.length >= 3) {
@@ -741,78 +752,96 @@ function drawPelvisCreaseAccents(
           }
           ctx.lineTo(p1[0], p1[1]);
           const vGrad = ctx.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
-          const valleyAlpha = clamp(cleftFacing * 1.05, 0, 1) * (cel ? 0.28 : 0.32);
+          const valleyAlpha = Math.min(cel ? 0.18 : 0.3, clamp(cleftFacing * 1.05, 0, 1) * (cel ? 0.18 : 0.3));
           vGrad.addColorStop(0, rgbaOf(shadowMix, 0));
           vGrad.addColorStop(0.28, rgbaOf(shadowMix, valleyAlpha));
           vGrad.addColorStop(0.75, rgbaOf(shadowMix, valleyAlpha * 0.78));
           vGrad.addColorStop(1, rgbaOf(shadowMix, 0));
           ctx.strokeStyle = vGrad;
-          ctx.lineWidth = Math.max(2.4 * unit, outlineW * 2.4);
+          ctx.lineWidth = cel ? Math.max(1.6 * unit, outlineW * 1.6) : Math.max(2.2 * unit, outlineW * 2.2);
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           ctx.stroke();
           ctx.restore();
 
-          const cleftAlpha = clamp(cleftFacing * 1.15, 0, 1) * (cel ? 0.58 : 0.52);
-          fillTaperedPolyCurve(ctx, visPts, Math.max(0.46 * unit, outlineW * 0.55), rgbaOf(skinInk, cleftAlpha));
+          const cleftAlpha = clamp(cleftFacing * 1.15, 0, 1) * (cel ? 0.54 : 0.48);
+          fillTaperedPolyCurve(ctx, visPts, Math.max(0.42 * unit, outlineW * 0.56), rgbaOf(skinInk, cleftAlpha));
         }
       }
     }
   }
 
-  // 2. Sculpted buttock cheek domes, under-buttock cast shadows, and crisp tapered infragluteal
-  //    folds so thighs visibly cradle and transition into the cheeks from rear 3/4 through 180 deg.
+  // 2. Connected infragluteal cheek folds (cradling cheek -> inner-thigh root), avoiding stray hip slashes.
   const rearVisible = -cosYaw > 0.02 || underPitch > 0.2 || Math.abs(sinYaw) > 0.5;
   if (rearVisible) {
     const washOpen = smooth01((-cosYaw + 0.18) / 0.52 + underPitch * 0.45);
-    const foldInkOpen = smooth01((-cosYaw - 0.25) / 0.42 + underPitch * 0.35);
+    const foldInkOpen = smooth01((-cosYaw - 0.18) / 0.42 + underPitch * 0.35);
     for (const sign of [-1, 1]) {
-      const cheekFacing = facingOf(sign * 0.18, 0.12, -0.97);
-      if (cheekFacing > 0.1) {
-        const [hx, hy] = projPt(sign * 0.066, 0.008, -0.09);
-        drawSoftWash(ctx, hx, hy, 4.0 * unit, 4.0 * unit, '#fff6ee', clamp((cheekFacing - 0.1) * 1.15, 0, 1) * 0.16);
-      }
-      const fDot = facingOf(sign * 0.18, -0.42, -0.88);
-      if (fDot > 0.06 && washOpen > 0.04) {
-        const baseStrength = clamp((fDot - 0.06) * 1.35, 0, 1);
-        const [sx, sy] = projPt(sign * 0.064, -0.072, -0.082);
-        drawSoftWash(ctx, sx, sy, 3.6 * unit, 1.75 * unit, shadowMix, baseStrength * washOpen * 0.3);
-
-        if (foldInkOpen > 0.04 && !(occBuf?.isPelvisPointOccluded(sign * 0.066, -0.07, -0.09, 0.015))) {
-          const pts: [number, number][] = [
-            projPt(sign * 0.026, -0.066, -0.084),
-            projPt(sign * 0.066, -0.072, -0.09),
-            projPt(sign * 0.104, -0.052, -0.08),
-          ];
-          fillTaperedPolyCurve(ctx, pts, Math.max(0.48 * unit, outlineW * 0.58), rgbaOf(skinInk, baseStrength * foldInkOpen * 0.52));
+      if (!cel) {
+        const cheekFacing = facingOf(sign * 0.18, 0.12, -0.97);
+        if (cheekFacing > 0.1) {
+          const [hx, hy] = projPt(sign * 0.066, 0.008, -0.09);
+          drawSoftWash(ctx, hx, hy, 4.0 * unit, 4.0 * unit, '#fff6ee', clamp((cheekFacing - 0.1) * 1.15, 0, 1) * 0.14);
         }
       }
-    }
+      const fDot = facingOf(sign * 0.18, -0.42, -0.88);
+      if (fDot > 0.05 && washOpen > 0.04) {
+        const baseStrength = clamp((fDot - 0.05) * 1.35, 0, 1);
+        const [sx, sy] = projPt(sign * 0.064, -0.072, -0.082);
+        drawSoftWash(ctx, sx, sy, 3.2 * unit, (cel ? 1.2 : 1.65) * unit, shadowMix, baseStrength * washOpen * (cel ? 0.16 : 0.28));
 
-    // Near-cheek medial contour in 3/4 rear views so the closer buttock cheek wraps visibly in
-    // front of the recessed cleft and far cheek.
-    if (-cosYaw > 0.12 && -cosYaw < 0.88 && Math.abs(sinYaw) > 0.28) {
-      const nearSign = sinYaw >= 0 ? -1 : 1;
-      const threeQtr = smooth01((Math.abs(sinYaw) - 0.28) / 0.4) * smooth01((0.88 + cosYaw) / 0.35);
-      if (threeQtr > 0.05) {
-        const cPts: [number, number][] = [
-          projPt(nearSign * 0.024, -0.06, -0.078),
-          projPt(nearSign * 0.028, -0.025, -0.088),
-          projPt(nearSign * 0.024, 0.015, -0.086),
-        ];
-        fillTaperedPolyCurve(ctx, cPts, Math.max(0.4 * unit, outlineW * 0.48), rgbaOf(skinInk, threeQtr * 0.4));
+        if (foldInkOpen > 0.04) {
+          const anchors: [number, number, number][] = [
+            [sign * 0.02, -0.068, -0.052],
+            [sign * 0.054, -0.076, -0.088],
+            [sign * 0.094, -0.058, -0.084],
+            [sign * 0.11, -0.028, -0.062],
+          ];
+          const foldPts: [number, number][] = [];
+          for (const [lx, ly, lz] of anchors) {
+            if (occBuf?.isPelvisPointOccluded(lx, ly, lz, 0.012)) continue;
+            foldPts.push(projPt(lx, ly, lz));
+          }
+          if (foldPts.length >= 3) {
+            fillTaperedPolyCurve(ctx, foldPts, Math.max(0.42 * unit, outlineW * 0.6), rgbaOf(skinInk, baseStrength * foldInkOpen * 0.52));
+          }
+        }
       }
     }
   }
 
-  // 3. Soft inner-thigh cradle shadow in front and low-pitch views so thighs visually hug the pelvis.
-  if (cosYaw > 0.12 || underPitch > 0.22) {
-    const cradleVis = clamp(Math.max(cosYaw * 0.85, underPitch), 0, 1);
-    for (const sign of [-1, 1]) {
-      const gDot = facingOf(sign * 0.22, -0.35, 0.91);
-      if (gDot <= 0.1) continue;
-      const [gx, gy] = projPt(sign * 0.044, -0.074, 0.036);
-      drawSoftWash(ctx, gx, gy, 2.3 * unit, 2.0 * unit, shadowMix, cradleVis * clamp(gDot, 0, 1) * 0.22);
+  // 3. Connected groin / inguinal / labiocrural contour cradling the vulva & perineum between thighs and hips.
+  if (cosYaw > -0.15 || underPitch > 0.18) {
+    const groinOpen = smooth01((cosYaw + 0.15) / 0.55 + underPitch * 0.65);
+    const frontFacing = clamp(Math.max(facingOf(0, -0.35, 0.92), underPitch * 0.85), 0, 1);
+    const alphaGroin = groinOpen * frontFacing * (cel ? 0.44 : 0.36);
+    if (alphaGroin > 0.04) {
+      for (const sign of [-1, 1]) {
+        const gAnchors: [number, number, number][] = [
+          [sign * 0.086, -0.024, 0.082],
+          [sign * 0.054, -0.06, 0.07],
+          [sign * 0.036, -0.077, 0.04],
+          [sign * 0.038, -0.075, 0.002],
+          [sign * 0.046, -0.068, -0.04],
+        ];
+        const gPts: [number, number][] = [];
+        for (const [lx, ly, lz] of gAnchors) {
+          if (occBuf?.isPelvisPointOccluded(lx, ly, lz, 0.01)) continue;
+          gPts.push(projPt(lx, ly, lz));
+        }
+        if (gPts.length >= 3) {
+          const gFacing = clamp(facingOf(sign * 0.25, -0.4, 0.88) + underPitch * 0.4, 0.2, 1);
+          fillTaperedPolyCurve(ctx, gPts, Math.max(0.36 * unit, outlineW * 0.48), rgbaOf(skinInk, alphaGroin * gFacing));
+        }
+      }
+    }
+    if (!cel) {
+      for (const sign of [-1, 1]) {
+        const gDot = facingOf(sign * 0.22, -0.35, 0.91);
+        if (gDot <= 0.1) continue;
+        const [gx, gy] = projPt(sign * 0.044, -0.074, 0.036);
+        drawSoftWash(ctx, gx, gy, 2.2 * unit, 1.8 * unit, shadowMix, groinOpen * clamp(gDot, 0, 1) * 0.16);
+      }
     }
   }
 }

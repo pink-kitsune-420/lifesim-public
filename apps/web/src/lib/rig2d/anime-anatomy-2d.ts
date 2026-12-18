@@ -502,7 +502,7 @@ export function drawAnimeJointedLimb(
   ctx.fill();
 
   if (isSkin && surface) {
-    const legStr = isLeg ? 0.68 : 0.58;
+    const legStr = style.render.cel ? (isLeg ? 0.14 : 0.18) : isLeg ? 0.48 : 0.42;
     const tubeFill = (x: number, y: number, u: number, v: number, r: number, strength = 1) => {
       if (!featherLayer) {
         surface.tube(x, y, u, v, r, strength);
@@ -593,8 +593,8 @@ export function drawAnimeJointedLimb(
   const avgR = (upper.radiusStart + rJ * 2 + lower.radiusEnd) * 0.25;
   // The form-shadow band starts at the limb root and fades in along the bone, so it melts into
   // the trunk instead of ending in a round cap that reads as a pale patch above it.
-  const s0 = uPt(0.02, shadowDir, -0.34);
-  const shadeFadeEnd = uPt(isLeg ? 0.18 : 0.22, 0, 0);
+  const s0 = uPt(isLeg && limbOpts?.unionInk ? 0.08 : 0.02, shadowDir, -0.34);
+  const shadeFadeEnd = uPt(isLeg ? 0.26 : 0.22, 0, 0);
   const fadeStroke = (hex: string, alpha: number): CanvasGradient | string => {
     if (!ctx.createLinearGradient) return rgbaOf(hex, alpha);
     const g = ctx.createLinearGradient(upper.start.x, upper.start.y, shadeFadeEnd.x, shadeFadeEnd.y);
@@ -623,8 +623,8 @@ export function drawAnimeJointedLimb(
   ctx.moveTo(s0.x, s0.y);
   ctx.quadraticCurveTo(s1.x, s1.y, s2.x, s2.y);
   ctx.quadraticCurveTo(s3.x, s3.y, s4.x, s4.y);
-  ctx.strokeStyle = fadeStroke(shadeCol, style.render.cel ? 0.38 : 0.25 * style.render.shading);
-  ctx.lineWidth = avgR * (style.render.cel ? 0.96 : 0.78);
+  ctx.strokeStyle = fadeStroke(shadeCol, style.render.cel ? 0.24 : 0.22 * style.render.shading);
+  ctx.lineWidth = avgR * (style.render.cel ? 0.84 : 0.72);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.stroke();
@@ -723,7 +723,7 @@ export function drawAnimeJointedLimb(
     if (limbOpts.medialContourInTorso && isLeg && limbOpts.medialContourInTorso.strength > 0.05) {
       const mStr = clamp(limbOpts.medialContourInTorso.strength, 0, 1);
       const medSide = -latSide;
-      const medPts = [0.1, 0.22, 0.38, 0.6, 0.84].map((t) => uPt(t, medSide, legSwell(t, medSide, true)));
+      const medPts = [0.16, 0.28, 0.44, 0.64, 0.84].map((t) => uPt(t, medSide, legSwell(t, medSide, true)));
       const mp0 = medPts[0]!, mp1 = medPts[medPts.length - 1]!;
       ctx.save();
       ctx.clip(limbOpts.medialContourInTorso.torso);
@@ -1343,9 +1343,9 @@ export function drawAnimeTorsoAndPelvis(
   ctx.fill();
 
   traceUnifiedBody();
-  surface?.volume(cxW, lerp(shY, crotchY, 0.44), lerp(shHalf, hipHalf, 0.54), (crotchY - shY) * 0.78, 0.56, dir);
+  surface?.volume(cxW, lerp(shY, crotchY, 0.44), lerp(shHalf, hipHalf, 0.54), (crotchY - shY) * 0.78, style.render.cel ? 0.16 : 0.48, dir);
   traceUnifiedBody();
-  surface?.tube(joints.chest.x, shY, cxH, lerp(waistY, hipY, 0.72), hipHalf, 0.56);
+  surface?.tube(joints.chest.x, shY, cxH, lerp(waistY, hipY, 0.72), hipHalf, style.render.cel ? 0.12 : 0.45);
   // Interior shading, chin cast shadow on neck, collarbones, rib/waist contour, glutes, and vitals flush
   ctx.save();
   traceUnifiedBody();
@@ -1480,32 +1480,6 @@ export function drawAnimeTorsoAndPelvis(
     ctx.strokeStyle = rgbaOf(skinInk, 0.28 * frontVis);
     ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.44);
     ctx.stroke();
-
-    if (pelvisBasis) {
-      const pProj = (lx: number, ly: number, lz: number): [number, number] => [
-        pelvisBasis.ox + lx * pelvisBasis.rx + ly * pelvisBasis.ux + lz * pelvisBasis.fx,
-        pelvisBasis.oy + lx * pelvisBasis.ry + ly * pelvisBasis.uy + lz * pelvisBasis.fy,
-      ];
-      for (const sign of [-1, 1]) {
-        const gViz = sign * 0.14 * pelvisBasis.nr[2] + -0.35 * pelvisBasis.nu[2] + 0.92 * pelvisBasis.nf[2];
-        if (gViz <= 0.1) continue;
-        const g0 = pProj(sign * 0.036, -0.072, 0.068);
-        const g1 = pProj(sign * 0.068, -0.052, 0.088);
-        const g2 = pProj(sign * 0.098, -0.024, 0.092);
-        const gGrad = ctx.createLinearGradient(g0[0], g0[1], g2[0], g2[1]);
-        const gA = clamp((gViz - 0.1) * 1.1, 0, 1) * 0.26 * frontVis;
-        gGrad.addColorStop(0, rgbaOf(skinInk, 0));
-        gGrad.addColorStop(0.45, rgbaOf(skinInk, gA));
-        gGrad.addColorStop(1, rgbaOf(skinInk, 0));
-        ctx.beginPath();
-        ctx.moveTo(g0[0], g0[1]);
-        ctx.quadraticCurveTo(g1[0], g1[1], g2[0], g2[1]);
-        ctx.strokeStyle = gGrad;
-        ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.44);
-        ctx.lineCap = 'round';
-        ctx.stroke();
-      }
-    }
 
     if (v.absDef > 0.24 && v.definitionVisibility > 0.22) {
       const defAlpha = clamp(v.absDef * v.definitionVisibility * 0.38, 0, 0.36) * frontVis;

@@ -261,24 +261,27 @@ function renderSingleActor(
   const underPitch = clamp(-Math.sin(frame.viewPitchRad ?? 0) / 0.86, 0, 1);
   const cosYaw = Math.cos(frame.viewYawRad);
   const absSinYaw = Math.abs(Math.sin(frame.viewYawRad));
-  const bothLegsOverTorso = bareBiped && (underPitch > 0.14 || (cosYaw > 0.25 && underPitch >= -0.25));
-  const frontLegOverTorso = bareBiped && (bothLegsOverTorso || absSinYaw > 0.16);
-  const medialVis = clamp(Math.max((Math.abs(cosYaw) - 0.15) / 0.45, underPitch * 1.15), 0, 1);
+  const backKneeZ = frame.bones[`${backLegSide}Thigh`]?.end.z ?? 0;
+  const hipsZ = frame.joints.hips.z;
+  const bothLegsOverTorso = bareBiped && backKneeZ > hipsZ + 0.04;
+  const frontLegOverTorso = bareBiped;
+  const frontOrUnder = clamp(Math.max((cosYaw + 0.25) / 0.65, underPitch * 1.2), 0, 1);
+  const sideOverlap = clamp((absSinYaw - 0.18) / 0.45, 0, 1) * clamp((Math.abs(cosYaw) - 0.12) / 0.35, 0, 1);
+  const medialStr = clamp(Math.max(frontOrUnder * 0.72, sideOverlap * 0.78), 0, 0.85);
 
   const drawLeg = (side: 'l' | 'r', overTorso = false) => {
     if(species.hideBipedalLegs)return;
     if(drawing && dressed)return drawing.leg(side);
     const { thigh, shin, opts } = legArgs(side);
     const isFrontLeg = side === frontLegSide;
+    const useMedialContour =
+      overTorso && unionInk && !!torsoSilhouette && medialStr > 0.06 && (isFrontLeg || (bothLegsOverTorso && underPitch > 0.15));
     drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, {
       ...opts,
       unionInk,
       innerContourOutside: unionInk && isFrontLeg ? torsoSilhouette : undefined,
       proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
-      medialContourInTorso:
-        overTorso && unionInk && torsoSilhouette && medialVis > 0.05
-          ? { torso: torsoSilhouette, strength: medialVis * (isFrontLeg ? 0.88 : 0.72) }
-          : undefined,
+      medialContourInTorso: useMedialContour && torsoSilhouette ? { torso: torsoSilhouette, strength: medialStr } : undefined,
     });
     if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
       drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
