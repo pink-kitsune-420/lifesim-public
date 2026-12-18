@@ -378,6 +378,17 @@ main.scene {
     flex: 1;
     padding: 5px;
   }
+  & .modes.presentation > button:first-child {
+    grid-column: 1 / -1;
+  }
+  & .mode-group-label {
+    grid-column: 1 / -1;
+    padding: 4px 4px 0;
+    color: var(--quiet);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
   & .modes .active {
     background: #2c4948;
     color: var(--mint);

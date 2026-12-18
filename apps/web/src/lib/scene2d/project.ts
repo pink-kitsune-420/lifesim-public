@@ -7,8 +7,8 @@ import type { BodyAnimationId } from '../rig3d/rig3d-types';
 export const modes = ['model', 'ink', 'paint', 'cel', 'paper', 'pixel'] as const;
 export type ActorMode = (typeof modes)[number];
 export const modeLabels: Record<ActorMode, string> = {
-  model: '3D flat',
-  ink: '2D ink',
+  model: '3D model',
+  ink: 'Ink',
   paint: 'Painted',
   cel: 'Anime cel',
   paper: 'Cut paper',

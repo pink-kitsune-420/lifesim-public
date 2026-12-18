@@ -8,7 +8,7 @@ test('draw, generate through isolated image services and reopen the complete sce
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const label = (name: string) => page.getByLabel(name, { exact: true });
   await page.goto('./#scene-studio');
-  await button('2D ink').click();
+  await button('Ink').click();
   await label('Action').selectOption({ label: 'seated' });
   await button('Next frame').click();
   await button('◇ Add key').click();
@@ -216,7 +216,7 @@ test('each 2D drawing mode renders without WebGL and respects per-actor selectio
     });
   await expect.poll(hash).not.toBe(0);
   const distinct = new Set<number>();
-  for (const name of ['2D ink', 'Painted', 'Anime cel', 'Cut paper', 'Pixel art']) {
+  for (const name of ['Ink', 'Painted', 'Anime cel', 'Cut paper', 'Pixel art']) {
     await button(name).click();
     await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
     distinct.add(await hash());
@@ -355,7 +355,7 @@ test('swaps individual drawings and restores separate actor styles without chang
   await button('Revert').click();
   await expect(label('2D art style')).toHaveValue('Rosewater');
   const painted = await hash();
-  await button('3D flat').click();
+  await button('3D model').click();
   await expect(label('3D art style')).toHaveValue('');
   await label('3D shader').selectOption('comic-halftone');
   await label('3D art style').selectOption('Graphic Comic');
@@ -380,7 +380,7 @@ test('swaps individual drawings and restores separate actor styles without chang
   await label('2D art style').selectOption('');
   await page.locator('header input[type=file]').setInputFiles(src);
   await expect.poll(hash).toBe(changed);
-  await button('3D flat').click();
+  await button('3D model').click();
   await expect(label('3D shader')).toHaveValue('comic-halftone');
   await expect(label('3D art style')).toHaveValue('Graphic Comic');
   expect(errors).toEqual([]);

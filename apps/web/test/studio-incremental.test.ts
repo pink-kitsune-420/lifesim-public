@@ -27,7 +27,8 @@ describe('Studio incremental edits', () => {
   it('routes both fit controls to Outfit for search, reset and live previews', () => {
     const fields = bodyDefinitions.filter((d) => d.id.startsWith('lifesim.look.garment'));
     expect(fields).toHaveLength(2);
-    for (const field of fields) expect(field).toMatchObject({ category: 'Outfit', region: 'Outfit', preview: 'live', affects: ['regional'] });
+    for (const field of fields)
+      expect(field).toMatchObject({ category: 'Outfit & Accessories', region: 'Outfit', preview: 'live', affects: ['regional'] });
   });
   it.each(['chinos', 'shorts', 'skirt', 'basewear'])('matches a fresh %s cut through repeated fit edits and restoration', (style) => {
     const pal = {

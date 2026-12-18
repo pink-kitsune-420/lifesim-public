@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import type { AnatomyModExtension } from '@lifesim/bundled';
   import type { Fields } from '../../lib/body-shape';
   import type {
@@ -34,7 +33,6 @@
 
   let {
     drawers = $bindable(),
-    poseStrip,
     orificeDefinitions,
     orificeInputs,
     orificeMetrics,
@@ -125,7 +123,6 @@
     sceneMessage,
   }: {
     drawers: Record<'cutaway' | 'tissue' | 'objects', boolean>;
-    poseStrip: Snippet;
     orificeDefinitions: Rig3DOrificeDefinition[];
     orificeInputs: Record<string, Rig3DOrificeInput>;
     orificeMetrics: Record<string, Rig3DOrificeMetrics>;
@@ -237,16 +234,8 @@
         </button>
       {/each}
     </div>
-    <div class="btn-strip" role="group" aria-label="Quick anatomy angles">
-      <button type="button" class="pill-btn" aria-pressed={cameraMode === 'full'} onclick={() => focusCamera('full')}>Whole figure</button>
-      <button type="button" class="pill-btn" aria-pressed={cameraMode === 'lower'} onclick={() => focusCamera('lower')}>
-        Lower / Pelvis
-      </button>
-      <button type="button" class="pill-btn" aria-pressed={cameraMode === 'rear'} onclick={() => focusCamera('rear')}>Rear</button>
-      <button type="button" class="pill-btn" aria-pressed={cameraMode === 'mouth'} onclick={() => focusCamera('mouth')}>Mouth</button>
-    </div>
     {#if !inspectionIds.includes(selectedOrificeId)}<p>This controller has no live camera anchor.</p>{/if}
-    {@render poseStrip()}
+    <p>Whole-body framing and the viewing angle are above the viewport; body poses are in Poses &amp; Motion.</p>
   </div>
 
     <MultiOrificeControls

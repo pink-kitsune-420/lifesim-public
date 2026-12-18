@@ -1,3 +1,4 @@
+import { SECTIONS, sectionOrder } from './sections';
 import { wardrobeFor } from './wardrobe';
 import { createTransport } from './transport.svelte';
 import { captureKey } from './appearance';
@@ -48,9 +49,12 @@ export function createStudio(
     safe,
   );
   const groups = $derived.by(() => {
-    const counts = new Map<string, number>();
+    // Every section is listed, even without registry properties: each has an editor page.
+    const counts = new Map<string, number>(SECTIONS.map((x) => [x.label, 0]));
     for (const d of doc.registry.list()) if (d.level !== 'developer') counts.set(d.category, (counts.get(d.category) ?? 0) + 1);
-    return [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, count]) => ({ name, count }));
+    return [...counts]
+      .sort(([a], [b]) => sectionOrder(a) - sectionOrder(b) || (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, count]) => ({ name, count }));
   });
   let tick = $state(0);
   let error = $state('');

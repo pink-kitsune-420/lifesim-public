@@ -10,7 +10,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   // Base Edition has zero SFW/Uncensored strings; step 2 surfaces full sizing & endocrine controls directly
   await expect(wiz).not.toContainText(/\bSFW\b|Uncensored/i);
   await wiz.getByRole('button', { name: '2. Body & Anatomy' }).click();
-  await wiz.getByRole('tab', { name: 'Anatomy & Add-ons', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Anatomy & Add-ons', exact: true }).click();
   await expect(wiz.getByText('Endocrine & cycle baseline')).toBeVisible();
   const wizBox = await wiz.boundingBox();
   const endoBox = await wiz.getByLabel(/Endocrine & cycle baseline/).boundingBox();
@@ -19,7 +19,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   expect(endoBox!.x + endoBox!.width).toBeLessThanOrEqual(wizBox!.x + wizBox!.width + 2);
 
   // Metric / Imperial unit toggle, progressive fine proportions toggle & Lower camera view
-  await wiz.getByRole('tab', { name: 'Proportions & Materials', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Body', exact: true }).click();
   await wiz.getByRole('button', { name: 'ft/in' }).click();
   await expect(wiz).toContainText(/\d+'\d+"/);
   await wiz.getByRole('button', { name: 'cm' }).click();
@@ -44,13 +44,13 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
       promptPolicy: 'relaxed',
     });
   });
-  await wiz.getByRole('tab', { name: 'Anatomy & Add-ons', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Anatomy & Add-ons', exact: true }).click();
   await wiz.getByRole('button', { name: /Enable Uncensored Edition \(18\+\)/ }).click();
   await wiz.getByRole('button', { name: /I confirm I am 18\+ — Enable Uncensored Edition/ }).click();
   await expect(wiz.getByText('Anatomical & reproductive profile')).toBeVisible();
-  await wiz.getByRole('tab', { name: 'Outfit', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await expect(wiz.getByRole('button', { name: 'Figure (18+)' })).toBeVisible();
-  await wiz.getByRole('tab', { name: 'Anatomy & Add-ons', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Anatomy & Add-ons', exact: true }).click();
   await wiz.getByRole('button', { name: /Disable Uncensored Edition/ }).click();
   await expect(wiz.getByText('Endocrine & cycle baseline')).toBeVisible();
   await expect(wiz.getByRole('button', { name: 'Figure (18+)' })).toHaveCount(0);
@@ -59,7 +59,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   });
 
   // Step 2: Set body build preset & chest silhouette live on PoseRigCanvas
-  await wiz.getByRole('tab', { name: 'Proportions & Materials', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Body', exact: true }).click();
   await wiz.getByRole('group', { name: 'Body build presets' }).getByRole('button', { name: 'Athletic', exact: true }).click();
   await wiz.getByRole('button', { name: 'Subtle chest', exact: true }).click();
 
@@ -71,7 +71,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
 
   // Step 3: Face, Hair & Outfit studio updates persistent PoseRigCanvas live
   await wiz.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
-  await wiz.getByRole('button', { name: 'Full Body' }).click();
+  await wiz.getByRole('group', { name: 'Camera framing' }).getByRole('button', { name: 'Full', exact: true }).click();
   const face = wiz.getByRole('region', { name: 'Head and face' });
   await face.getByRole('button', { name: 'Square Jaw' }).click();
   await face.getByRole('slider', { name: 'Jaw width' }).fill('112');
@@ -79,7 +79,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await face.getByRole('slider', { name: 'Eye size' }).fill('91');
   await face.getByLabel('Nose profile').selectOption('aquiline');
   await wiz.getByLabel('Hair style').selectOption('long');
-  await wiz.getByRole('tab', { name: 'Outfit', exact: true }).click();
+  await wiz.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await wiz.getByLabel('Top style').selectOption('hoodie');
   await wiz.getByLabel('Bottom style').selectOption('shorts');
   await wiz.getByLabel('Shoes').selectOption('boots');
@@ -142,7 +142,7 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await meHub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
   const lookModal = page.getByRole('dialog', { name: 'Body & Outfit Studio' });
   await expect(lookModal).toBeVisible();
-  await lookModal.getByRole('tab', { name: 'Face & Hair' }).click();
+  await lookModal.getByRole('button', { name: 'Browse Face', exact: true }).click();
   const savedFace = lookModal.getByRole('region', { name: 'Head and face' });
   await expect(savedFace.getByRole('button', { name: 'Square Jaw' })).toHaveAttribute('aria-pressed', 'true');
   await expect(savedFace.getByRole('slider', { name: 'Jaw width' })).toHaveValue('112');
@@ -150,13 +150,13 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await expect(savedFace.getByRole('slider', { name: 'Eye size' })).toHaveValue('91');
   await expect(savedFace.getByLabel('Nose profile')).toHaveValue('aquiline');
   await savedFace.getByRole('button', { name: 'Heart', exact: true }).click();
-  await lookModal.getByRole('tab', { name: 'Outfit' }).click();
+  await lookModal.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await lookModal.getByLabel('Top style').selectOption('jacket');
   await expect(lookModal.locator('[data-rig-actor="player"]')).toHaveAttribute('data-rig-top', /^jacket:/);
   await lookModal.getByRole('button', { name: 'Save Look' }).click();
   await expect(lookModal).toHaveCount(0);
   await meHub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
-  await lookModal.getByRole('tab', { name: 'Face & Hair' }).click();
+  await lookModal.getByRole('button', { name: 'Browse Face', exact: true }).click();
   await expect(savedFace.getByRole('button', { name: 'Heart', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(savedFace.getByRole('slider', { name: 'Chin length' })).toHaveValue('90');
   await lookModal.getByRole('button', { name: 'Close', exact: true }).click();
@@ -184,9 +184,9 @@ test('3D hairstyle presets change the exported silhouette and keep the face and 
   await page.getByRole('button', { name: 'Character Wizard' }).click();
   const wizard = page.getByRole('dialog', { name: 'Character Wizard' });
   await wizard.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
-  await wizard.getByRole('tab', { name: 'Outfit', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await wizard.getByLabel('Top style').selectOption('jacket');
-  await wizard.getByRole('tab', { name: 'Face & Hair', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Browse Face', exact: true }).click();
   const exportPanel = wizard.getByRole('button', { name: /View & Export/ });
   test.skip(!(await exportPanel.isVisible()), 'The character studio is using the 2D fallback.');
   if ((await exportPanel.getAttribute('aria-expanded')) !== 'true') await exportPanel.click();
@@ -225,7 +225,7 @@ for (const studio of ['Character Wizard', 'Body & Outfit Studio']) {
       await page.getByRole('button', { name: 'Start with defaults' }).click();
       const hub = await openView(page, 'me');
       await hub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
-      await page.getByRole('dialog', { name: studio }).getByRole('tab', { name: 'Face & Hair', exact: true }).click();
+      await page.getByRole('dialog', { name: studio }).getByRole('button', { name: 'Browse Face', exact: true }).click();
     }
     const face = page.getByRole('dialog', { name: studio }).getByRole('region', { name: 'Head and face' });
     await face.getByText('Expression, Mouth, Throat & Teeth', { exact: true }).click();

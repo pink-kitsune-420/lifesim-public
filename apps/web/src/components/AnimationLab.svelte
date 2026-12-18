@@ -5,7 +5,6 @@
   import StudioWorkspace from './StudioWorkspace.svelte';
   import { onDestroy, tick } from 'svelte';
   import {
-    artStylePresets,
     BUILTIN_POSES,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_FACE_OPTIONS,
@@ -25,7 +24,7 @@
     type MeasurementUnit,
     type PoseId,
   } from '@lifesim/bundled';
-  import { chooseArtStyle, currentArtStyle } from '../lib/art-style.svelte';
+  import { currentArtStyle } from '../lib/art-style.svelte';
   import {
     BODY_ANIMATION_CATALOG,
     FURNITURE_PRESETS,
@@ -90,7 +89,8 @@
   import { createStudio } from '../lib/studio/session.svelte';
   import { timed } from '../lib/studio/profile';
   import { onOuterwearChange, onAnatomyChange } from '@lifesim/bundled';
-  import CharacterEditorTabs, { type CharacterEditorTabId } from './character/CharacterEditorTabs.svelte';
+  import CharacterEditorTabs from './character/CharacterEditorTabs.svelte';
+  import type { CharacterEditorTabId } from '../lib/studio/sections';
   import { loadMeasureUnit } from '../lib/units';
   import { independentLook, preserveDefaults } from '../lib/body-shape';
 
@@ -101,6 +101,7 @@
   let markTool=$state<SkinMarks>();
   let marking=$state(false);
   import StudioStage3D from './StudioStage3D.svelte';
+  import { FRAMINGS, framingsFor } from '../lib/studio/framing';
   import LabPosesTab from './lab/LabPosesTab.svelte';
   import LabInteractionsTab from './lab/LabInteractionsTab.svelte';
   import LabScenePairTab from './lab/LabScenePairTab.svelte';
@@ -115,9 +116,10 @@
     { id: 'debug', label: 'Debug', devOnly: true },
   ];
   let showDevTools = $state(false);
+  let resetMenuOpen = $state(false);
   // Keep each drawer open across edits and tab changes. Advanced toggles the whole set.
   const drawerDefaults = (open: boolean) => ({
-    body: open, hands: open, face: open, makeup: open, sequence: open,
+    body: open, hands: open, face: open, sequence: open,
     cutaway: open, tissue: open, objects: open, pair: open,
   });
   let drawers = $state(drawerDefaults(false));
@@ -1678,19 +1680,7 @@
     { id: 'port-oblique', label: 'Track angle' },
     { id: 'port-macro', label: 'Macro' },
   ];
-  const allCameraButtons: { id: Rig3DCameraPreset; label: string; extendedOnly?: boolean }[] = [
-    { id: 'full', label: 'Full' },
-    { id: 'upper', label: 'Upper' },
-    { id: 'lower', label: 'Lower' },
-    { id: 'bust', label: 'Bust' },
-    { id: 'hands', label: 'Hands' },
-    { id: 'face', label: 'Face' },
-    { id: 'mouth', label: 'Mouth' },
-    { id: 'profile', label: 'Profile' },
-    { id: 'perineal', label: 'Perineal', extendedOnly: true },
-    { id: 'rear', label: 'Rear' },
-  ];
-  const cameraButtons = $derived(allCameraButtons.filter((cm) => !cm.extendedOnly || !!adultAddon || showDevTools));
+  const labFramings = $derived(framingsFor(FRAMINGS, !!adultAddon || showDevTools));
 
   const handPoses: { id: HandPoseId; label: string }[] = [
     { id: 'relaxed', label: 'Relaxed' },
@@ -1979,7 +1969,6 @@
   ];
 
   const poseEntries = Object.entries(BUILTIN_POSES) as [PoseId, (typeof BUILTIN_POSES)[PoseId]][];
-  const styleChoices = artStylePresets();
   const bodyPartSliders: readonly [keyof BodyPartRotationOffsets, string, number, number][] = [
     ['hipsPitch', 'Hips tilt', -35, 35],
     ['hipsYaw', 'Hips turn', -45, 45],
@@ -2117,18 +2106,24 @@
           Release
         </button>
       {:else}
-        <button type="button" class="pill-btn" onclick={resetAll}>Reset pose</button>
-        <button type="button" class="pill-btn" onclick={cleanAllFluids}>Clean fluids</button>
-        <button
-          type="button"
-          class="pill-btn"
-          onclick={() => {
-            resetAll();
-            cleanAllFluids();
-          }}
-        >
-          Reset all
-        </button>
+        <details class="reset-menu" bind:open={resetMenuOpen}>
+          <summary class="pill-btn" title="Reset the pose, clean fluids, or both">Reset</summary>
+          <div class="reset-items" role="group" aria-label="Reset">
+            <button type="button" class="pill-btn" onclick={() => { resetAll(); resetMenuOpen = false; }}>Reset pose</button>
+            <button type="button" class="pill-btn" onclick={() => { cleanAllFluids(); resetMenuOpen = false; }}>Clean fluids</button>
+            <button
+              type="button"
+              class="pill-btn"
+              onclick={() => {
+                resetAll();
+                cleanAllFluids();
+                resetMenuOpen = false;
+              }}
+            >
+              Reset all
+            </button>
+          </div>
+        </details>
       {/if}
       <button
         type="button"
@@ -2188,21 +2183,13 @@
             <span class="live-state" class:paused={transport.paused}>{transport.paused ? 'Paused' : 'Live'}</span>
           </div>
         </div>
-        {#if !pair}
-          <div class="btn-strip camera-strip" role="group" aria-label="Lab camera preset">
-            {#each cameraButtons as cam (cam.id)}
-              <button type="button" class="pill-btn" aria-pressed={cameraMode === cam.id} onclick={() => focusCamera(cam.id)}>
-                {cam.label}
-              </button>
-            {/each}
-          </div>
-        {/if}
         <div style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column;">
           <StudioStage3D
             bind:this={stage}
             reviewMode="lab"
             onSkinPoint={marking && activeTab==='character' && markTool ? (p)=>markTool?.place(p) : undefined}
             onMatchCamera={focusCamera}
+            framings={pair ? undefined : labFramings}
             {palette}
             {pose}
             {cameraMode}
@@ -2353,8 +2340,6 @@
             paused={!!transport.paused}
             {mouthOwnerNotice}
             showExtendedOral={!!adultAddon}
-            {makeupConfig}
-            onMakeupChange={(next) => (makeupConfig = next)}
             {seqTrack}
             {seqTotal}
             {seqTime}
@@ -2379,7 +2364,6 @@
         {:else if activeTab === 'interactions'}
           <LabInteractionsTab
             bind:drawers
-            {poseStrip}
             {orificeDefinitions}
             {orificeInputs}
             {orificeMetrics}
@@ -2526,20 +2510,6 @@
             bind:marking
             showSwatches={false}
           >
-            {#snippet artStyleSlot()}
-              <label>
-                <span>Art style</span>
-                <select
-                  aria-label="Art style"
-                  value={art.id}
-                  onchange={(e) => chooseArtStyle({ id: e.currentTarget.value as (typeof styleChoices)[number]['id'] })}
-                >
-                  {#each styleChoices as st (st.id)}
-                    <option value={st.id}>{st.label}</option>
-                  {/each}
-                </select>
-              </label>
-            {/snippet}
           </CharacterEditorTabs>
         {:else if activeTab === 'debug'}
           <LabDebugTab
@@ -2729,13 +2699,6 @@
   }
   .live-state.paused {
     color: var(--sodium);
-  }
-  .camera-strip {
-    min-height: 2.24rem;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 0.15rem;
-    scrollbar-width: thin;
   }
   .preview :global(.rig3d-viewport) {
     height: clamp(18rem, calc(100dvh - 26.5rem), 38rem);
@@ -3056,13 +3019,6 @@
       overscroll-behavior: contain;
       align-content: start;
     }
-    .camera-strip {
-      flex-wrap: wrap;
-    }
-    .camera-strip .pill-btn {
-      padding-inline: 0.4rem;
-      flex: 1;
-    }
   }
   @media (max-width: 960px) {
     .preview :global(.rig3d-viewport) {
@@ -3153,21 +3109,6 @@
       font-size: 0.78rem;
       min-height: 2.15rem;
     }
-    .camera-strip {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      gap: 0.25rem;
-    }
-    .camera-strip::-webkit-scrollbar {
-      display: none;
-    }
-    .camera-strip .pill-btn {
-      flex: 0 0 auto;
-      white-space: nowrap;
-      padding: 0.2rem 0.5rem;
-      font-size: 0.74rem;
-    }
     .controls,
     .preview {
       padding: 0.34rem;
@@ -3225,9 +3166,6 @@
     .preview .preview-heading {
       order: 2;
     }
-    .preview .camera-strip {
-      order: 1;
-    }
     .preview :global(.rig3d-viewport),
     .preview :global(.pr-puppet-wrap.studio) {
       height: 9rem;
@@ -3238,17 +3176,8 @@
     .preview :global(.pr-puppet-wrap.studio) {
       height: clamp(14rem, calc(100dvh - 22.5rem), 19rem);
     }
-    .camera-strip {
-      flex-wrap: nowrap;
-    }
-    .preview .camera-strip .pill-btn {
-      flex: 1 0 auto;
-    }
   }
   @media (max-width: 960px) {
-    .preview .camera-strip {
-      order: 1;
-    }
     .preview .inspection-tools {
       order: 2;
     }
@@ -3346,5 +3275,32 @@
     .preview :global(.stage-toolbar > *) {flex:none;white-space:nowrap}
     .preview :global(.rig3d-viewport) {height:clamp(8rem,22dvh,13rem);min-height:8rem;}
     .tab-panel { scroll-padding-top: 3.6rem; }
+  }
+  .reset-menu {
+    position: relative;
+  }
+  .reset-menu > summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  .reset-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+  .reset-menu > summary::after {
+    content: ' ▾';
+  }
+  .reset-items {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 0.3rem);
+    right: 0;
+    display: grid;
+    gap: 0.3rem;
+    min-width: 9.5rem;
+    padding: 0.4rem;
+    border: 1px solid var(--line, #34515a);
+    border-radius: 0.6rem;
+    background: var(--raised, #1a2230);
+    box-shadow: 0 8px 24px #0008;
   }
 </style>

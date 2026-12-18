@@ -41,11 +41,13 @@
   import { onOuterwearChange, onAnatomyChange } from '@lifesim/bundled';
   import type { OralAnimationInput } from '../lib/rig3d';
   import type SkinMarks from './SkinMarks.svelte';
-  import CharacterEditorTabs, { type CharacterEditorTabId } from './character/CharacterEditorTabs.svelte';
+  import CharacterEditorTabs from './character/CharacterEditorTabs.svelte';
+  import type { CharacterEditorTabId } from '../lib/studio/sections';
   import { markSlots, skinMarkStart } from '@lifesim/bundled';
   let markTool = $state<SkinMarks>();
   let marking = $state(false);
   import StudioStage3D from './StudioStage3D.svelte';
+  import { EDITOR_FRAMINGS } from '../lib/studio/framing';
 
   let { onClose }: { onClose: () => void } = $props();
 
@@ -84,6 +86,7 @@
   let showFineProportions = $state(false);
   let lookCharTab = $state<CharacterEditorTabId>('proportions');
   let previewView = $state<'full' | 'upper' | 'lower' | 'portrait' | 'face'>('full');
+  const lookCameras = { full: 'full', upper: 'upper', lower: 'lower', portrait: 'bust', face: 'face' } as const;
   let oralState = $state<OralAnimationInput>({ mode: 'auto' });
   let makeupConfig = $state<MakeupConfig | undefined>(
     snapshot.spec.makeupStyle ? { style: snapshot.spec.makeupStyle } : undefined,
@@ -285,27 +288,14 @@
             onSkinPoint={marking && !comparing && markTool ? (point) => markTool?.place(point) : undefined}
             palette={comparing ? originalRigPalette : liveRigPalette}
             pose={BUILTIN_POSES[previewPose]}
-            cameraMode={previewView === 'face'
-              ? 'face'
-              : previewView === 'portrait'
-                ? 'bust'
-                : previewView === 'upper'
-                  ? 'upper'
-                  : previewView === 'lower'
-                    ? 'lower'
-                    : 'full'}
+            cameraMode={lookCameras[previewView] ?? 'full'}
+            framings={EDITOR_FRAMINGS}
+            onMatchCamera={(preset) => (previewView = (Object.keys(lookCameras) as (keyof typeof lookCameras)[]).find((v) => lookCameras[v] === preset) ?? 'full')}
             playerLabel={snapshot.name}
             visualSpec={comparing ? snapshot.spec : visualLook}
             {oralState}
             makeupConfig={comparing ? undefined : makeupConfig}
           />
-          <div class="seg-row" role="group" aria-label="Studio camera">
-            <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => (previewView = 'full')}>Full Body</button>
-            <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => (previewView = 'upper')}>Upper</button>
-            <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => (previewView = 'lower')}>Lower</button>
-            <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => (previewView = 'portrait')}>Portrait</button>
-            <button type="button" class="seg-btn" class:on={previewView === 'face'} onclick={() => (previewView = 'face')}>Face</button>
-          </div>
           <div class="seg-row" role="group" aria-label="Studio pose">
             <button type="button" class="seg-btn" class:on={previewPose === 'squat-stand'} onclick={() => (previewPose = 'squat-stand')}>
               Stand

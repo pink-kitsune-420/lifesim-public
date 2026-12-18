@@ -9,12 +9,10 @@
     look,
     onFocusCamera = undefined,
     onAfterLookChange = undefined,
-    artStyleSlot = undefined,
   }: {
     look: Partial<CharacterVisualSpec>;
     onFocusCamera?: (mode: 'face' | 'full') => void;
     onAfterLookChange?: () => void;
-    artStyleSlot?: import('svelte').Snippet;
   } = $props();
 
   const studio = useStudio();
@@ -253,7 +251,7 @@
   <IndividualFeatures section="mobility" focus={onFocusCamera} {look} change={(patch) => patchLook('Edit individual features', patch)} />
 
   <details class="char-adv">
-    <summary>Motion &amp; rendering style</summary>
+    <summary>Motion style</summary>
     <div class="two-col adv-body">
       <label>
         <span>Motion style</span>
@@ -265,7 +263,6 @@
           {#each CHARACTER_SPECIES_OPTIONS.motionStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
         </select>
       </label>
-      {#if artStyleSlot}{@render artStyleSlot()}{/if}
     </div>
   </details>
 </div>

@@ -12,6 +12,11 @@
   import type { Fields } from '../../lib/body-shape';
   import type { OralAnimationInput } from '../../lib/rig3d';
   import BodyShapeControls from '../BodyShapeControls.svelte';
+  import StudioInspector from '../StudioInspector.svelte';
+  import StudioTimeline from '../StudioTimeline.svelte';
+  import { useStudio } from '../../lib/studio/session.svelte';
+  import { SECTIONS, tabForSection } from '../../lib/studio/sections';
+  import { untrack } from 'svelte';
   import type SkinMarks from '../SkinMarks.svelte';
   import SpeciesBodyPlanTab from './SpeciesBodyPlanTab.svelte';
   import ProportionsMaterialsTab from './ProportionsMaterialsTab.svelte';
@@ -19,7 +24,7 @@
   import OutfitTab from './OutfitTab.svelte';
   import AnatomyAddonsTab from './AnatomyAddonsTab.svelte';
 
-  export type CharacterEditorTabId = 'species' | 'proportions' | 'face' | 'outfit' | 'anatomy';
+  import type { CharacterEditorTabId } from '../../lib/studio/sections';
 
   interface EditionAddonEntry {
     addon: { id: string; label: string; description: string; ageGate?: number };
@@ -65,7 +70,6 @@
     marking = $bindable(false),
     biologyProfile = undefined,
     markElapsedDays = undefined,
-    artStyleSlot = undefined,
     endocrineSlot = undefined,
     outfitExtraSlot = undefined,
     showSwatches = true,
@@ -108,67 +112,63 @@
     marking?: boolean;
     biologyProfile?: unknown;
     markElapsedDays?: (slot: (typeof markSlots)[number]) => number;
-    artStyleSlot?: import('svelte').Snippet;
     endocrineSlot?: import('svelte').Snippet;
     outfitExtraSlot?: import('svelte').Snippet;
     showSwatches?: boolean;
   } = $props();
 
-  const tabs: readonly { id: CharacterEditorTabId; label: string }[] = [
-    { id: 'species', label: 'Species & Body Plan' },
-    { id: 'proportions', label: 'Proportions & Materials' },
-    { id: 'face', label: 'Face & Hair' },
-    { id: 'outfit', label: 'Outfit' },
-    { id: 'anatomy', label: 'Anatomy & Add-ons' },
-  ];
-
-  function navigateTab(event: KeyboardEvent, index: number) {
-    const target = event.currentTarget as HTMLButtonElement;
-    let next: number;
-    switch (event.key) {
-      case 'ArrowRight': next = (index + 1) % tabs.length; break;
-      case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
-      case 'Home': next = 0; break;
-      case 'End': next = tabs.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    activeTab = tabs[next]!.id;
-    target.parentElement?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus();
-  }
+  // The rail is the one navigation: picking a section shows the page that holds its controls.
+  const studio = useStudio();
+  const view = studio.view;
+  // Only a new pick switches the page: a host that opens on a given page (a wizard step) keeps it.
+  let lastCategory = untrack(() => view.category);
+  $effect(() => {
+    const category = view.category;
+    if (category === lastCategory) return;
+    lastCategory = category;
+    const tab = tabForSection(category);
+    if (tab) activeTab = tab;
+  });
+  // The rail always names the page on screen: when a host changes the page (a wizard step), a section from another
+  // page gives way to this page's first section.
+  $effect(() => {
+    const tab = activeTab;
+    untrack(() => {
+      if (!view.category || tabForSection(view.category) === tab) return;
+      const first = SECTIONS.find((x) => x.tab === tab)?.label;
+      if (first) view.category = lastCategory = first;
+    });
+  });
+  const pageLabel = $derived(
+    view.category && tabForSection(view.category) === activeTab
+      ? view.category
+      : SECTIONS.filter((x) => x.tab === activeTab).map((x) => x.label).join(' · '),
+  );
+  let settingsOpen = $state(false);
+  let shape = $state<BodyShapeControls>();
+  // Search and filters open the full list. Picking a section does not: its page already holds those controls.
+  $effect(() => {
+    // A pick on the model (sculpt) shows that exact property in the list.
+    if (view.search || view.mode !== 'Basic' || view.target) settingsOpen = true;
+  });
 </script>
 
 <div class="char-editor-root">
-  <BodyShapeControls {look} {palette} {extensions} values={customAnatomy} />
+  <BodyShapeControls bind:this={shape} {look} {palette} {extensions} values={customAnatomy} />
 
-  <div class="char-tablist" role="tablist" aria-label="Character editor sections">
-    {#each tabs as tab, index (tab.id)}
-      <button
-        type="button"
-        role="tab"
-        id={'char-tab-' + tab.id}
-        aria-selected={activeTab === tab.id}
-        tabindex={activeTab === tab.id ? 0 : -1}
-        onkeydown={(event) => navigateTab(event, index)}
-        aria-controls="char-editor-panel"
-        class="char-tab-btn"
-        onclick={() => (activeTab = tab.id)}
-      >
-        {tab.label}
-      </button>
-    {/each}
-  </div>
 
   <div
     id="char-editor-panel"
     class="char-tab-panel"
-    role="tabpanel"
+    role="region"
     tabindex="-1"
     data-section="guided"
-    aria-labelledby={'char-tab-' + activeTab}
+    aria-label={pageLabel}
+    hidden={!!view.search}
   >
+    <h3 class="char-page-title">{pageLabel}</h3>
     {#if activeTab === 'species'}
-      <SpeciesBodyPlanTab {look} {onFocusCamera} {onAfterLookChange} {artStyleSlot} />
+      <SpeciesBodyPlanTab {look} {onFocusCamera} {onAfterLookChange} />
     {:else if activeTab === 'proportions'}
       <ProportionsMaterialsTab
         {look}
@@ -233,6 +233,16 @@
       />
     {/if}
   </div>
+
+  <details class="adv-inspector" bind:open={settingsOpen}>
+    <summary>{view.search ? 'Search results' : view.category ? 'All ' + view.category + ' settings' : 'All settings, presets & saved looks'}</summary>
+    {#if settingsOpen}
+      <div class="adv-inspector-body">
+        <StudioInspector />
+        <StudioTimeline {extensions} onselect={() => shape?.forgetStage()} />
+      </div>
+    {/if}
+  </details>
 </div>
 
 <style>
@@ -240,32 +250,6 @@
     display: grid;
     gap: 0.65rem;
     min-width: 0;
-  }
-  .char-tablist {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    padding: 0.28rem;
-    border: 1px solid var(--line);
-    border-radius: 0.6rem;
-    background: var(--sunken);
-  }
-  .char-tab-btn {
-    flex: 1 1 auto;
-    padding: 0.38rem 0.62rem;
-    font-size: 0.78rem;
-    font-weight: 600;
-    border: 1px solid transparent;
-    border-radius: 0.45rem;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .char-tab-btn[aria-selected='true'] {
-    background: var(--raised);
-    border-color: var(--accent, var(--sodium));
-    color: var(--accent, var(--sodium));
   }
   .char-tab-panel {
     display: grid;
@@ -435,5 +419,25 @@
     font-size: 0.82rem;
     color: var(--muted);
     margin: 0;
+  }
+  .char-page-title {
+    margin: 0 0 0.4rem;
+    font-size: 0.95rem;
+  }
+  .adv-inspector {
+    padding: 0.45rem 0.6rem;
+    border-radius: 9px;
+    border: 1px solid #8394af55;
+    background: #0d121d45;
+  }
+  .adv-inspector > summary {
+    cursor: pointer;
+    font-weight: 650;
+    font-size: 0.82rem;
+  }
+  .adv-inspector-body {
+    display: grid;
+    gap: 0.6rem;
+    margin-top: 0.6rem;
   }
 </style>

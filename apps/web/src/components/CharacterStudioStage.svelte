@@ -2,6 +2,7 @@
   import { BUILTIN_POSES, type CharacterVisualSpec, type EditionWearMode, type MakeupConfig, type RigPalette } from '@lifesim/bundled';
   import type { OralAnimationInput } from '../lib/rig3d';
   import StudioStage3D from './StudioStage3D.svelte';
+  import { EDITOR_FRAMINGS } from '../lib/studio/framing';
   import { ui } from '../lib/ui.svelte';
 
   export type StudioViewMode = 'full' | 'upper' | 'lower' | 'portrait' | 'face' | 'ai';
@@ -75,18 +76,22 @@
         playerLabel={name.trim() || 'Alex'}
         {visualSpec}
         compact={compactPreview}
+        framings={EDITOR_FRAMINGS}
       />
     {/if}
   </div>
   <div class="studio-toolbar">
     <div class="seg-row" role="group" aria-label="Studio camera view">
-      <button type="button" class="seg-btn" class:on={previewView === 'full'} onclick={() => onViewChange('full')}>Full Body</button>
-      <button type="button" class="seg-btn" class:on={previewView === 'upper'} onclick={() => onViewChange('upper')}>Upper</button>
-      <button type="button" class="seg-btn" class:on={previewView === 'lower'} onclick={() => onViewChange('lower')}>Lower</button>
-      <button type="button" class="seg-btn" class:on={previewView === 'portrait'} onclick={() => onViewChange('portrait')}>Portrait</button>
-      <button type="button" class="seg-btn" class:on={previewView === 'face'} onclick={() => onViewChange('face')}>Face</button>
       {#if portrait}
-        <button type="button" class="seg-btn" class:on={previewView === 'ai'} onclick={() => onViewChange('ai')}>AI / Photo</button>
+        <button
+          type="button"
+          class="seg-btn"
+          class:on={previewView === 'ai'}
+          aria-pressed={previewView === 'ai'}
+          onclick={() => onViewChange(previewView === 'ai' ? 'full' : 'ai')}
+        >
+          AI / Photo
+        </button>
       {/if}
     </div>
     <div class="seg-row" role="group" aria-label="Studio preview pose">

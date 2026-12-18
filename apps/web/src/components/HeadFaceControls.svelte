@@ -119,7 +119,7 @@
     {/each}
   </div>
 
-  <details class="oral-dental-details">
+  <details class="oral-dental-details" data-testid="character-makeup">
     <summary>Makeup &amp; Skin Finish</summary>
     <div class="oral-dental-body">
       <MakeupControls makeup={activeMakeup} onChange={handleMakeupUpdate} />

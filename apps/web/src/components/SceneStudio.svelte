@@ -603,10 +603,10 @@
         <label>Name<input maxlength="48" bind:value={l.name} /></label>
         {#if l.type === 'rig'}
           <div class="modehead">
-            Drawing mode
+            Look
             <button
               disabled={rigs.every((actor) => actor.mode === l.mode)}
-              title="Copy this drawing mode to all actors"
+              title="Copy this presentation to all actors"
               onclick={() => {
                 for (const actor of rigs) actor.mode = l.mode;
               }}
@@ -614,8 +614,10 @@
               Apply to cast
             </button>
           </div>
-          <div class="modes" role="group" aria-label="Drawing mode">
-            {#each modes as mode}
+          <div class="modes presentation" role="group" aria-label="Presentation">
+            <button class:active={l.mode === 'model'} aria-pressed={l.mode === 'model'} onclick={() => (l.mode = 'model')}>{modeLabels.model}</button>
+            <span class="mode-group-label">2D drawing</span>
+            {#each modes.filter((m) => m !== 'model') as mode}
               <button class:active={l.mode === mode} aria-pressed={l.mode === mode} onclick={() => (l.mode = mode)}>{modeLabels[mode]}</button>
             {/each}
           </div>

@@ -79,8 +79,8 @@
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
   import type { OralAnimationInput } from '../lib/rig3d';
-  import CharacterEditorTabs, { type CharacterEditorTabId } from './character/CharacterEditorTabs.svelte';
-  import ArtStylePicker from './ArtStylePicker.svelte';
+  import CharacterEditorTabs from './character/CharacterEditorTabs.svelte';
+  import type { CharacterEditorTabId } from '../lib/studio/sections';
   import { currentArtStyle } from '../lib/art-style.svelte';
 
   interface BackgroundChoice {
@@ -694,7 +694,7 @@
     {#if importError}<p class="err" role="alert">{importError}</p>{/if}
 
     <!-- Split-Screen Studio Workspace -->
-    <StudioWorkspace page={String(step)} editing={step === 1} openEditor={() => goToStep(1)}>
+    <StudioWorkspace page={String(step)} editing={step === 1 || step === 2} openEditor={() => goToStep(1)}>
       {#snippet viewport()}
         <CharacterStudioStage
           {name}
@@ -915,11 +915,6 @@
               }}
               showSwatches={true}
             >
-              {#snippet artStyleSlot()}
-                <div class="wiz-art-style">
-                  <ArtStylePicker compact sample={visualLook} />
-                </div>
-              {/snippet}
               {#snippet endocrineSlot()}
                 <label>
                   <span>{activeAddon?.anatomyFieldLabel ?? 'Endocrine & cycle baseline'}</span>
@@ -2032,13 +2027,6 @@
   .wcc-pill.buff {
     border-color: color-mix(in srgb, var(--good) 50%, var(--line));
     color: var(--good);
-  }
-  .wiz-art-style {
-    padding: 0.5rem 0.6rem;
-    margin-bottom: 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--panel-elevated);
   }
   .wcc-day {
     display: block;

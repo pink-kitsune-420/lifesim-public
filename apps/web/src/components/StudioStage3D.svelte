@@ -6,7 +6,7 @@
   import PortSection from './PortSection.svelte';
   import { readRims } from '../lib/rig2d/port-section';
   import { renderRig2DStage } from '../lib/rig2d';
-  import { isAdultHooksAllowed, resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
+  import { artStylePresets, isAdultHooksAllowed, resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
   import { subscribeRig3DModHooks, type Rig3DAnatomyLandmark } from '../lib/rig3d/mod-hooks';
   const editor = useStudio();
   import StudioClothing from './StudioClothing.svelte';
@@ -32,7 +32,7 @@
   import { createFreeCamera } from '../lib/rig3d/free-camera';
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
   import { onEditionChange, gradeHex, type CharacterVisualSpec, type MakeupConfig, type RigPalette, type SkeletonPose } from '@lifesim/bundled';
-  import { currentArtStyle } from '../lib/art-style.svelte';
+  import { chooseArtStyle, currentArtStyle } from '../lib/art-style.svelte';
   import {
     alignRigToFurniture,
     buildProceduralAnimeRig,
@@ -121,6 +121,7 @@
     allowSculpt = true,
     reviewMode,
     onMatchCamera,
+    framings = undefined,
     onPausePreview,
     onSkinPoint = undefined,
     touchToolMode = false,
@@ -157,6 +158,8 @@
     allowSculpt?: boolean;
     reviewMode?: 'creator' | 'lab';
     onMatchCamera?: (preset: Rig3DCameraPreset) => void;
+    /** Camera framings to offer in the Frame row (see lib/studio/framing.ts); picking one calls onMatchCamera. */
+    framings?: readonly import('../lib/studio/framing').Framing[];
     onPausePreview?: () => void;
     onSkinPoint?: (point?:SkinPoint)=>void;
     touchToolMode?: boolean;
@@ -191,6 +194,8 @@
   } = $props();
 
   const art = $derived(currentArtStyle());
+  const artChoices = artStylePresets();
+  let lookOpen = $state(false);
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let overlay2DCanvasEl = $state<HTMLCanvasElement | null>(null);
@@ -2844,6 +2849,32 @@
                 onclick={() => (rendererKind = 'drawing')} title="Illustrated 2D puppet with live joints and contacts">2D</button>
             {/if}
           </div>
+          <details class="look-menu" bind:open={lookOpen}>
+            <summary class="hud-btn" class:on={lookOpen} title="Art style and shader for this view">Look</summary>
+            <div class="look-pop" role="group" aria-label="Look">
+              <label>
+                <span>Art style</span>
+                <select aria-label="Art style" value={art.id} onchange={(e) => chooseArtStyle({ id: e.currentTarget.value as (typeof artChoices)[number]['id'] })}>
+                  {#each artChoices as st (st.id)}<option value={st.id}>{st.label}</option>{/each}
+                </select>
+              </label>
+              <label>
+                <span>Shader</span>
+                <select
+                  aria-label="Viewport shader"
+                  title="Auto follows the art style; override with a cel, halftone, watercolor or pixel shader in 3D or 2D"
+                  bind:value={flat2DStyle}
+                >
+                  {#each FLAT_2D_STYLE_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+                </select>
+              </label>
+              <small>{flat2DStyle === 'auto' ? `Shader follows the art style (${art.label}).` : `Shader overrides ${art.label} in this view.`}
+                The art style is saved with your life.</small>
+              {#if flat2DStyle !== 'auto'}
+                <button type="button" class="hud-btn" onclick={() => (flat2DStyle = 'auto')}>Reset shader to Auto</button>
+              {/if}
+            </div>
+          </details>
         </div>
       </div>
       {#if !compact}
@@ -2881,6 +2912,15 @@
       {/if}
     </div>
 
+    {#if framings?.length && onMatchCamera && !flight}
+      <div class="rig3d-bar frame-bar" role="group" aria-label="Camera framing">
+        {#each framings as f (f.id)}
+          <button type="button" class="mini-pill" class:on={cameraMode === f.id} aria-pressed={cameraMode === f.id} onclick={() => onMatchCamera?.(f.id)}>
+            {f.label}
+          </button>
+        {/each}
+      </div>
+    {/if}
     {#if !compact}
       <div class="rig3d-controls" class:tools-open={mobileToolsOpen}>
         <div class="rig3d-bar orbit-bar" role="group" aria-label="3D orbit angle">
@@ -3023,18 +3063,8 @@
           {/if}
         </div>
 
-        {#if viewExportOpen || isFlat2D}
-          <div class="rig3d-bar flat2d-bar" role="group" aria-label={isFlat2D ? 'Viewport shader and 2D framing' : 'Viewport shader'}>
-            <select
-              class="mini-pill flat2d-style-select"
-              aria-label="Viewport shader"
-              title="Viewport shader — Auto follows Art Style; override with a cel, halftone, watercolor, or pixel shader in 3D or 2D"
-              bind:value={flat2DStyle}
-            >
-              {#each FLAT_2D_STYLE_OPTIONS as opt (opt.id)}
-                <option value={opt.id}>{opt.label}</option>
-              {/each}
-            </select>
+        {#if isFlat2D}
+          <div class="rig3d-bar flat2d-bar" role="group" aria-label="2D framing">
             {#if isFlat2D}
               <button type="button" class="mini-pill" class:on={flat2DFraming === 'auto'} onclick={() => (flat2DFraming = 'auto')}>Full</button>
               <button type="button" class="mini-pill" class:on={flat2DFraming === 'vn-portrait'} onclick={() => (flat2DFraming = 'vn-portrait')}>
@@ -3071,16 +3101,10 @@
                   {exportBusy === 'sheet2d' ? 'Baking…' : '2D Sheet ZIP'}
                 </button>
               {/if}
-            {:else}
-              <span class="shader-hint">
-                {flat2DStyle === 'auto' ? `Follows Art Style (${art.label})` : `Overrides ${art.label}`}
-              </span>
-              {#if flat2DStyle !== 'auto'}
-                <button type="button" class="mini-pill shader-reset" onclick={() => (flat2DStyle = 'auto')}>Reset Auto</button>
-              {/if}
             {/if}
           </div>
-
+        {/if}
+        {#if viewExportOpen || isFlat2D}
           {#if !paired}<div class="rig3d-bar pass-bar" role="group" aria-label="Multi-pass AI view">
               <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
               <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
@@ -3548,6 +3572,9 @@
     flex-wrap: wrap;
     gap: 0.22rem;
   }
+  .frame-bar .mini-pill {
+    min-height: 1.9rem;
+  }
   .mini-pill {
     flex: 1 1 auto;
     min-height: 1.7rem;
@@ -3566,22 +3593,6 @@
     border-color: var(--sodium, #f5b942);
     background: var(--sodium-dim, rgba(245, 185, 66, 0.15));
     color: var(--paper, #f3efe6);
-  }
-  .flat2d-style-select {
-    color: var(--paper, #f3efe6);
-    flex: 1.25 1 auto;
-    max-width: 12rem;
-  }
-  .shader-hint {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 0.3rem;
-    font-size: 0.65rem;
-    color: var(--muted, #9aa4b8);
-    white-space: nowrap;
-  }
-  .shader-reset {
-    flex: 0 0 auto;
   }
   .mini-pill.accent {
     border-color: rgba(245, 185, 66, 0.45);
@@ -3635,5 +3646,49 @@
     .rig3d-controls:not(.tools-open) .mobile-secondary-tool {
       display: none;
     }
+  }
+  .look-menu {
+    position: relative;
+  }
+  .look-menu > summary {
+    list-style: none;
+  }
+  .look-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+  .look-menu > summary::after {
+    content: ' ▾';
+  }
+  .look-pop {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 0.3rem);
+    right: 0;
+    display: grid;
+    gap: 0.45rem;
+    width: 14rem;
+    padding: 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 0.6rem;
+    background: rgba(11, 14, 24, 0.96);
+    box-shadow: 0 8px 24px #0009;
+    font-size: 0.72rem;
+    color: #e5e7eb;
+  }
+  .look-pop label {
+    display: grid;
+    gap: 0.2rem;
+  }
+  .look-pop select {
+    font: inherit;
+    padding: 0.3rem;
+    border-radius: 0.4rem;
+    background: #111827;
+    color: #f3efe6;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+  }
+  .look-pop small {
+    opacity: 0.75;
+    line-height: 1.35;
   }
 </style>

@@ -10,7 +10,7 @@ async function openLabTab(page: Page, controls: Locator, name: string) {
     'Hands & Props': 'lab-adv-hands',
     'Eyes & Face': 'lab-adv-face-oral',
     Oral: 'lab-adv-face-oral',
-    Makeup: 'lab-adv-makeup',
+    Makeup: 'character-makeup',
     Sequence: 'lab-adv-sequence',
   };
   const groupByView: Record<string, string> = {
@@ -19,7 +19,7 @@ async function openLabTab(page: Page, controls: Locator, name: string) {
     'Hands & Props': 'Poses & Motion',
     'Eyes & Face': 'Poses & Motion',
     Oral: 'Poses & Motion',
-    Makeup: 'Poses & Motion',
+    Makeup: 'Character',
     Sequence: 'Poses & Motion',
     Ports: 'Interactions',
     Interactions: 'Interactions',
@@ -30,6 +30,9 @@ async function openLabTab(page: Page, controls: Locator, name: string) {
   const top = controls.getByRole('tablist', { name: 'Animation control sections' }).getByRole('tab', { name: group, exact: true });
   if ((await top.getAttribute('aria-selected')) !== 'true') await top.click();
   await expect(top).toHaveAttribute('aria-selected', 'true');
+  // Makeup lives with the face in the character editor.
+  if (name === 'Makeup')
+    await page.getByRole('navigation', { name: 'Studio navigation' }).getByRole('button', { name: 'Browse Face', exact: true }).click();
   const drawerId = drawerByView[name];
   if (drawerId) {
     const drawer = controls.getByTestId(drawerId);
@@ -110,10 +113,11 @@ test('Animation Lab runs makeup, modular adult character presets, and sequence p
   await expect(controls.getByRole('button', { name: 'Berry Glam' })).toHaveAttribute('aria-pressed', 'true');
 
   await openLabTab(page, controls, 'Character');
-  const sections = controls.getByRole('tablist', { name: 'Character editor sections' });
-  await sections.getByRole('tab', { name: 'Species & Body Plan' }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(sections.getByRole('tab', { name: 'Proportions & Materials' })).toBeFocused();
+  const sections = page.getByRole('navigation', { name: 'Studio navigation' });
+  await sections.getByRole('button', { name: 'Browse Species & Body Plan', exact: true }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(sections.getByRole('button', { name: 'Browse Body', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
   await controls.getByText('Full character style presets', { exact: true }).click();
   await controls.getByRole('button', { name: 'Femme Curvy' }).click();
   await openLabTab(page, controls, 'Sequence');

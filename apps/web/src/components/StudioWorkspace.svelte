@@ -102,10 +102,19 @@
     if (!root?.isConnected) return;
     const scroll = pane();
     if (!scroll) return;
-    if (dest !== 'guided') {
+    // A section pick goes back to that section's page and closes the full list, so no control is shown twice.
+    if (dest === 'filter' && category) {
+      const adv = scroll.querySelector<HTMLDetailsElement>('details.adv-inspector');
+      if (adv?.open) adv.open = false;
+    }
+    // Search, presets, saved looks and the Overview live in the full settings list.
+    if (dest !== 'guided' && !(dest === 'filter' && category)) {
       const adv = scroll.querySelector<HTMLDetailsElement>('details.adv-inspector');
       if (adv && !adv.open) {
+        // The list renders on the toggle event; wait for it before looking inside.
+        const opened = new Promise((resolve) => adv.addEventListener('toggle', resolve, { once: true }));
         adv.open = true;
+        await opened;
         await tick();
       }
     }
@@ -159,7 +168,7 @@
         {collapsed ? 'Show preview' : 'Hide preview'}
       </button>
       <nav class="regions" aria-label="Studio navigation" bind:this={rail}>
-        <div class="rail-heading">Inspector</div>
+        <div class="rail-heading">Sections</div>
         <button
           type="button"
           class="find"
@@ -180,7 +189,7 @@
               onclick={() => jump('filter', group.name)}
               onkeydown={navigate}
             >
-              <span>{group.name}</span><small>{group.count}</small>
+              <span>{group.name}</span>{#if group.count}<small>{group.count}</small>{/if}
             </button>
           {/each}
         </div>

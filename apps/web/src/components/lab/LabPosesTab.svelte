@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { CHARACTER_VISUAL_OPTIONS, type MakeupConfig, type PoseId } from '@lifesim/bundled';
+  import { CHARACTER_VISUAL_OPTIONS, type PoseId } from '@lifesim/bundled';
   import {
     BODY_ANIMATION_CATALOG,
     FURNITURE_PRESETS,
@@ -16,7 +16,6 @@
   import type { SalivaReading } from '../../lib/rig3d/saliva';
   import { maxSteps, validDuration } from '../../lib/rig3d/scene-file';
   import AnimationLibrary from '../AnimationLibrary.svelte';
-  import MakeupControls from '../MakeupControls.svelte';
   import OralAnimationControls from '../OralAnimationControls.svelte';
   import StudioHistory from '../StudioHistory.svelte';
 
@@ -52,8 +51,6 @@
     paused,
     mouthOwnerNotice,
     showExtendedOral,
-    makeupConfig,
-    onMakeupChange,
     seqTrack,
     seqTotal,
     seqTime,
@@ -75,7 +72,7 @@
     onExportSequence,
     onLoadSequence,
   }: {
-    drawers: Record<'body' | 'hands' | 'face' | 'makeup' | 'sequence', boolean>;
+    drawers: Record<'body' | 'hands' | 'face' | 'sequence', boolean>;
     poseStrip: Snippet;
     animationCatalog: AnimationCatalogEntry[];
     activeAnimationIds: string[];
@@ -104,8 +101,6 @@
     paused?: boolean;
     mouthOwnerNotice: string;
     showExtendedOral: boolean;
-    makeupConfig: MakeupConfig;
-    onMakeupChange: (next: MakeupConfig) => void;
     seqTrack: SceneAnimationTrack;
     seqTotal: number;
     seqTime: number;
@@ -702,13 +697,6 @@
         {mouthOwnerNotice}
         {showExtendedOral}
       />
-    </div>
-  </details>
-
-  <details class="lab-adv" bind:open={drawers.makeup} data-testid="lab-adv-makeup">
-    <summary>Makeup</summary>
-    <div class="panel-stack lab-adv-body">
-      <MakeupControls makeup={makeupConfig} onChange={onMakeupChange} />
     </div>
   </details>
 

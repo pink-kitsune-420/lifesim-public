@@ -18,6 +18,7 @@ import {
 } from '@lifesim/bundled';
 import { trackLabels, limits, captureShape, type Fields, type Look } from '../body-shape';
 import { Registry, type Definition, type Values, type Patch } from './registry';
+import { ANATOMY_SECTION, sectionOf, subsectionOf } from './sections';
 
 export const prefix = 'lifesim.look.';
 export const axes = Object.keys(limits) as (keyof typeof limits)[];
@@ -67,7 +68,8 @@ export const bodyDefinitions: Definition[] = axes.map((key) => {
     id: prefix + key,
     owner: 'lifesim',
     label: trackLabels[key],
-    category: region,
+    category: sectionOf(key),
+    subcategory: region,
     region,
     level: basic.includes(key) ? 'basic' : 'advanced',
     type: 'number',
@@ -141,15 +143,8 @@ const choices: Definition[] = Object.entries(options).map(([key, items]) => ({
   label: Object.hasOwn(garmentLayers, key)
     ? garmentLayers[key as keyof typeof garmentLayers] + ' layer'
     : (key[0]!.toUpperCase() + key.slice(1)).replace(/([a-z])([A-Z])/g, '$1 $2'),
-  category: /top|bottom|outfit|shoe/i.test(key)
-    ? 'Outfit'
-    : /hair/i.test(key)
-      ? 'Hair'
-      : key === 'chestStyle'
-        ? 'Chest'
-        : key === 'bodyPreset'
-          ? 'Body'
-          : 'Appearance',
+  category: sectionOf(key),
+  subcategory: subsectionOf(key),
   level: ['bodyPreset', 'chestStyle', 'facialHair'].includes(key) ? 'developer' : 'advanced',
   control: 'select',
   options: items,
@@ -173,9 +168,9 @@ export function extensionDefinitions(ext: AnatomyModExtension): Definition[] {
       garment: meta?.garment,
       owner: ext.id,
       id: ext.id + ':' + f.key,
-      category: ext.label,
+      category: ANATOMY_SECTION,
       region: meta?.region ?? f.section,
-      subcategory: f.section,
+      subcategory: f.section ? ext.label + ' · ' + f.section : ext.label,
       keywords:
         meta?.wearable && meta.share && !ext.adultOnly
           ? [...(meta.keywords ?? []), ...(meta.wearable.slots ?? []), ...(meta.wearable.covers ?? [])]
@@ -208,12 +203,12 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
   r.register(
     ...bodyDefinitions,
     ...irisTints.map((key):Definition=>({
-      id:prefix+key,owner:'lifesim',label:key,type:'string',category:'Appearance',level:'advanced',control:'color',
+      id:prefix+key,owner:'lifesim',label:(key.startsWith('left')?'Left':'Right')+' iris tint',type:'string',category:sectionOf(key),subcategory:subsectionOf(key),level:'advanced',control:'color',
       default:'',validate:v=>v===''||typeof v==='string' && /^#[a-f0-9]{6}$/i.test(v)?undefined:'Choose an iris color.',
       affects:['structural'],preset:true,animatable:false,
     })),
     ...markSlots.map((key,i):Definition=>({
-      id:prefix+key, owner:'lifesim',label:'Skin mark '+(i+1), type:'string',category:'Appearance',
+      id:prefix+key, owner:'lifesim',label:'Skin mark '+(i+1), type:'string',category:sectionOf(key),subcategory:subsectionOf(key),
       level:'advanced',control:'text',default:'',affects:['structural'],preset:true,animatable:false,
       validate:v=>v===''||decodeMark(v)?undefined:'Choose an exposed skin surface.',
     })),
@@ -222,7 +217,7 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       owner: 'lifesim',
       label: 'Gum color',
       type: 'string',
-      category: 'Appearance',
+      category: sectionOf('gumColor'),
       level: 'advanced',
       control: 'color',
       default: DEFAULT_GUM_COLOR,
@@ -237,7 +232,7 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       label,
       owner: 'lifesim',
       type: 'number',
-      category: 'Outfit',
+      category: sectionOf(key),
       level: 'advanced',
       control: 'slider',
       min: 0,
@@ -259,7 +254,7 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       owner: 'lifesim',
       type: 'string',
       label: key,
-      category: 'Traits',
+      category: 'Identity',
       level: 'developer',
       private: true,
       default: '',

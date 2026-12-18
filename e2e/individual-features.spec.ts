@@ -7,7 +7,8 @@ test('Studio mirrors optics in one edit and explains saved but unavailable fitti
   const select = (name: string) => page.getByLabel(name, { exact: true });
   const action = (name: string) => page.getByRole('button', { name, exact: true }).first();
   const panel = page.locator('#lab-panel');
-  const charTab = (name: string) => panel.getByRole('tab', { name, exact: true });
+  const sectionFor: Record<string, string> = { 'Face & Hair': 'Browse Face', 'Species & Body Plan': 'Browse Species & Body Plan' };
+  const charTab = (name: string) => page.getByRole('navigation', { name: 'Studio navigation' }).getByRole('button', { name: sectionFor[name] ?? name, exact: true });
   await charTab('Face & Hair').click();
   await panel.locator('summary').filter({ hasText: 'Eyes and optics' }).click();
   await select('Left eye design').selectOption('camera');
