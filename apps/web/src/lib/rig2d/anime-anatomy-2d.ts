@@ -1,3 +1,4 @@
+import { torsoEdgesAt, type TorsoSheet } from './model-sheet-2d';
 import type {SurfaceLight} from './surface-light';
 // Sculpted multi-angle anime torso, unified neck/trapezius/shoulder silhouette, limbs,
 // delicate hands, sleek footwear, and live vitals renderer.
@@ -174,6 +175,8 @@ export function drawAnimeJointedLimb(
     /** When set, draw a light inner contour only outside this path (e.g. the torso), so a front
      *  limb still separates from the limb behind it without a seam across the hip. */
     innerContourOutside?: Path2D;
+    /** Model-sheet flesh edges in px along the 2D normal, [neg, pos], at station t of each bone. */
+    edges?: { upper: (t: number) => [number, number]; lower: (t: number) => [number, number] };
   },
 ): void {
   const ux = upper.end.x - upper.start.x;
@@ -249,15 +252,29 @@ export function drawAnimeJointedLimb(
     return lerp(frontSwell, sideSwell, legSideBlend);
   };
 
+  const edges = limbOpts?.edges;
+  // With model-sheet edges the measured flesh profile replaces the radius taper and swell guesses.
   const uPt = (t: number, side: number, swell = 0) => {
+    if (edges) {
+      const e = edges.upper(t), o = side > 0 ? e[1] : e[0];
+      return { x: upper.start.x + ux * t + unx * o, y: upper.start.y + uy * t + uny * o };
+    }
     const r = lerp(upper.radiusStart, rJ, t) * (1 + swell);
     return { x: upper.start.x + ux * t + unx * r * side, y: upper.start.y + uy * t + uny * r * side };
   };
   const lPt = (t: number, side: number, swell = 0) => {
+    if (edges) {
+      const e = edges.lower(t), o = side > 0 ? e[1] : e[0];
+      return { x: j.x + lx * t + lnx * o, y: j.y + ly * t + lny * o };
+    }
     const r = lerp(rJ, lower.radiusEnd, t) * (1 + swell);
     return { x: j.x + lx * t + lnx * r * side, y: j.y + ly * t + lny * r * side };
   };
   const jOuter = (side: number) => {
+    if (edges) {
+      const a = uPt(1, side), b = lPt(0, side);
+      return { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+    }
     const kScale = isLeg ? (side === antSide ? 0.96 : lerp(0.95, 0.88, legSideBlend)) : 1;
     return {
       x: j.x + jnx * rJ * miter * kScale * side,
@@ -265,6 +282,15 @@ export function drawAnimeJointedLimb(
     };
   };
 
+  // End caps: with measured edges the flesh is off-centre on the bone, so cap through the
+  // midpoint of the two edge points instead of around the bone end.
+  const capArc = (ex: number, ey: number, r: number, ang: number, a0: number, a1: number, ccw: boolean, t0: 0 | 1, isLower: boolean) => {
+    if (!edges) return ctx.arc(ex, ey, r, a0, a1, ccw);
+    const e = isLower ? edges.lower(t0) : edges.upper(t0);
+    const nx = isLower ? lnx : unx, ny = isLower ? lny : uny;
+    const mid = (e[0] + e[1]) * 0.5, hr = Math.max(0.5, (e[1] - e[0]) * 0.5);
+    ctx.arc(ex + nx * mid, ey + ny * mid, hr, a0, a1, ccw);
+  };
   const pStartPos = uPt(0, 1);
   const pArrivePos = uPt(0.88, 1, isLeg ? legSwell(0.88, 1, true) : 0);
   const pJointPos = jOuter(1);
@@ -345,9 +371,9 @@ export function drawAnimeJointedLimb(
   ctx.beginPath();
   ctx.moveTo(pStartPos.x, pStartPos.y);
   traceOuterRightSide();
-  ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+  capArc(lower.end.x, lower.end.y, lower.radiusEnd, lAng, lAng + Math.PI / 2, lAng - Math.PI / 2, true, 1, true);
   traceOuterLeftSide();
-  ctx.arc(upper.start.x, upper.start.y, upper.radiusStart, uAng - Math.PI / 2, uAng + Math.PI / 2, true);
+  capArc(upper.start.x, upper.start.y, upper.radiusStart, uAng, uAng - Math.PI / 2, uAng + Math.PI / 2, true, 0, false);
   ctx.closePath();
 
   if (limbOpts?.pass === 'ink') {
@@ -504,7 +530,7 @@ export function drawAnimeJointedLimb(
       ctx.beginPath();
       ctx.moveTo(pStartPos.x, pStartPos.y);
       traceOuterRightSide();
-      ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+      capArc(lower.end.x, lower.end.y, lower.radiusEnd, lAng, lAng + Math.PI / 2, lAng - Math.PI / 2, true, 1, true);
       traceOuterLeftSide();
       ctx.strokeStyle = rgbaOf(ink, 0.78);
       ctx.lineWidth = outlineW * 0.62;
@@ -522,9 +548,9 @@ export function drawAnimeJointedLimb(
       ctx.beginPath();
       if (!isLeg && limbOpts?.kind === 'arm') {
         if (latSide > 0) {
-          ctx.arc(upper.start.x, upper.start.y, upper.radiusStart, uAng - Math.PI, uAng + Math.PI / 2, true);
+          capArc(upper.start.x, upper.start.y, upper.radiusStart, uAng, uAng - Math.PI, uAng + Math.PI / 2, true, 0, false);
           traceOuterRightSide();
-          ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+          capArc(lower.end.x, lower.end.y, lower.radiusEnd, lAng, lAng + Math.PI / 2, lAng - Math.PI / 2, true, 1, true);
           ctx.bezierCurveTo(lc1Neg.x, lc1Neg.y, lc2Neg.x, lc2Neg.y, pLeaveNeg.x, pLeaveNeg.y);
           ctx.quadraticCurveTo(pJointNeg.x, pJointNeg.y, pArriveNeg.x, pArriveNeg.y);
           const pAxStopNeg = uPt(0.18, -1);
@@ -535,14 +561,14 @@ export function drawAnimeJointedLimb(
           ctx.quadraticCurveTo(uc2Pos.x, uc2Pos.y, pArrivePos.x, pArrivePos.y);
           ctx.quadraticCurveTo(pJointPos.x, pJointPos.y, pLeavePos.x, pLeavePos.y);
           ctx.bezierCurveTo(lc1Pos.x, lc1Pos.y, lc2Pos.x, lc2Pos.y, pEndPos.x, pEndPos.y);
-          ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+          capArc(lower.end.x, lower.end.y, lower.radiusEnd, lAng, lAng + Math.PI / 2, lAng - Math.PI / 2, true, 1, true);
           traceOuterLeftSide();
-          ctx.arc(upper.start.x, upper.start.y, upper.radiusStart, uAng - Math.PI / 2, uAng - Math.PI, true);
+          capArc(upper.start.x, upper.start.y, upper.radiusStart, uAng, uAng - Math.PI / 2, uAng - Math.PI, true, 0, false);
         }
       } else {
         ctx.moveTo(pStartPos.x, pStartPos.y);
         traceOuterRightSide();
-        ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+        capArc(lower.end.x, lower.end.y, lower.radiusEnd, lAng, lAng + Math.PI / 2, lAng - Math.PI / 2, true, 1, true);
         traceOuterLeftSide();
       }
       ctx.stroke();
@@ -550,9 +576,9 @@ export function drawAnimeJointedLimb(
       ctx.beginPath();
       ctx.moveTo(pStartPos.x, pStartPos.y);
       traceOuterRightSide();
-      ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+      capArc(lower.end.x, lower.end.y, lower.radiusEnd, lAng, lAng + Math.PI / 2, lAng - Math.PI / 2, true, 1, true);
       traceOuterLeftSide();
-      ctx.arc(upper.start.x, upper.start.y, upper.radiusStart, uAng - Math.PI / 2, uAng + Math.PI / 2, true);
+      capArc(upper.start.x, upper.start.y, upper.radiusStart, uAng, uAng - Math.PI / 2, uAng + Math.PI / 2, true, 0, false);
       ctx.closePath();
       ctx.stroke();
     }
@@ -782,6 +808,19 @@ export function drawAnimeFoot(
  * Draw unified continuous anime Neck -> Trapezius -> Shoulders -> Ribcage -> Waist -> Pelvis silhouette,
  * with clean anatomical landmarks and live vitals cues.
  */
+/** Continue the current path through pts[1..] as a Catmull-Rom spline (pts[0] is the current point). */
+function catmullRomTo(t: CanvasPath, pts: [number, number][]) {
+  const n = pts.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]!, p1 = pts[i]!, p2 = pts[i + 1]!, p3 = pts[Math.min(n - 1, i + 2)]!;
+    t.bezierCurveTo(
+      p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+      p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+      p2[0], p2[1],
+    );
+  }
+}
+
 export function drawAnimeTorsoAndPelvis(
   ctx: CanvasRenderingContext2D,
   frame: Rig2DActorFrame,
@@ -789,7 +828,7 @@ export function drawAnimeTorsoAndPelvis(
   skinFill: string | CanvasPattern,
   style: ArtStylePreset,
   surface?:SurfaceLight,
-  opts?: { pass?: 'ink' | 'paint'; unionInk?: boolean },
+  opts?: { pass?: 'ink' | 'paint'; unionInk?: boolean; sheet?: TorsoSheet | null },
 ): Path2D | undefined {
   const { joints, shoulderWidthPx, waistWidthPx, hipWidthPx, vitals: v } = frame;
   const unit = frame.scalePx / 168;
@@ -864,38 +903,83 @@ export function drawAnimeTorsoAndPelvis(
   );
   const sideFrontHipOff = Math.max(hipHalf * 0.62, maxThighR * 1.0);
   const sideBackHipOff = Math.max(Math.abs(gluteCurve) * 1.18, maxThighR * 1.08);
-  const hipROff = Math.min(frontalHipHalf * 1.14, Math.max(lerp(frontalHipHalf, sideFrontHipOff, sideBlend), posSideExtent));
-  const hipLOff = Math.min(frontalHipHalf * 1.16, Math.max(lerp(frontalHipHalf, sideBackHipOff, sideBlend), negSideExtent));
+  let hipROff = Math.min(frontalHipHalf * 1.14, Math.max(lerp(frontalHipHalf, sideFrontHipOff, sideBlend), posSideExtent));
+  let hipLOff = Math.min(frontalHipHalf * 1.16, Math.max(lerp(frontalHipHalf, sideBackHipOff, sideBlend), negSideExtent));
+
+  // Model sheet: the trunk's real edges at this yaw, from the 3D body. "R" is the dir side.
+  const sheet = opts?.sheet;
+  const hp = joints.hips, nk = joints.neck;
+  const axX = nk.x - hp.x, axY = nk.y - hp.y;
+  const axL2 = Math.max(1e-6, axX * axX + axY * axY), axL = Math.sqrt(axL2);
+  const tOfY = (x: number, y: number) => ((x - hp.x) * axX + (y - hp.y) * axY) / axL2;
+  const sheetPt = (t: number, side: 'R' | 'L'): [number, number] => {
+    const [l, r] = torsoEdgesAt(sheet!, t, frame.viewYawRad, frame.flipX);
+    const off = ((side === 'R') === (dir > 0) ? r : l) * frame.pxPerMetre;
+    return [hp.x + axX * t + (-axY / axL) * off, hp.y + axY * t + (axX / axL) * off];
+  };
+  if (sheet) {
+    const tHip = tOfY(cxH, hipAttachY);
+    hipROff = Math.max(1.5 * unit, (sheetPt(tHip, 'R')[0] - cxH) * dir);
+    hipLOff = Math.max(1.5 * unit, (cxH - sheetPt(tHip, 'L')[0]) * dir);
+  }
 
   const pNeckTopR = lp(cxHHead + dir * neckHalf, neckTopY, cxHHead + dir * neckHalf * 0.88, neckTopY);
   const pShRC1 = lp(cxN + dir * neckHalf * 1.02, lerp(neckTopY, neckBaseY, 0.72), cxN + dir * neckHalf * 0.92, lerp(neckTopY, neckBaseY, 0.84));
   const pShRC2 = lp(cxN + dir * shoulderJointHalf * 0.52, neckBaseY + 0.1 * unit, cxN + dir * shHalf * 0.44, neckBaseY + 0.4 * unit);
   const pShRTop = lp(cxN + dir * shoulderJointHalf, shY - armR * 0.96, cxN + dir * shHalf * 0.48, shY - 0.6 * unit);
   const pShR = lp(cxN + dir * shoulderJointHalf, shY + armR * 0.12, cxN + dir * shHalf * 0.56, shY + 0.8 * unit);
-  const pAxillaR = lp(cxN + dir * axillaHalf, shY + 5.2 * unit, frontX + dir * 0.8 * unit, shY + 4.4 * unit);
+  let pAxillaR = lp(cxN + dir * axillaHalf, shY + 5.2 * unit, frontX + dir * 0.8 * unit, shY + 4.4 * unit);
 
   // Two-stage anatomical torso contour: Ribcage -> Cinched Waist -> Iliac Crest -> Hip
   const pRibRC = lp(cxW + dir * shHalf * 0.82, lerp(shY, waistY, 0.5), frontX + dir * 2.2 * unit, chestY + 2.0 * unit);
-  const pWaistR = lp(cxW + dir * wHalf, waistY, frontX - dir * 0.6 * unit, waistY);
+  let pWaistR = lp(cxW + dir * wHalf, waistY, frontX - dir * 0.6 * unit, waistY);
   const pHipRC = lp(cxH + dir * lerp(wHalf, hipROff, 0.65), lerp(waistY, hipAttachY, 0.48), frontX + bellyCurve, lerp(waistY, hipAttachY, 0.55));
-  const pHipR: [number, number] = [cxH + dir * hipROff, hipAttachY];
+  let pHipR: [number, number] = [cxH + dir * hipROff, hipAttachY];
 
   const pCrotchC1 = lp(cxH + dir * hipROff * lerp(0.54, 0.64, underPitch), lerp(hipAttachY, crotchY, 0.45), cxH + dir * hipROff * 0.74, lerp(hipAttachY, crotchY, 0.58));
   const pCrotchC2 = lp(cxH + dir * hipROff * lerp(0.28, 0.42, underPitch), crotchY + lerp(0.05, 0.35, underPitch) * unit, cxH + dir * hipROff * 0.36, crotchY);
   const pCrotch = lp(cxH, crotchY + lerp(0.9, 1.15, underPitch) * unit, cxH, crotchY + 1.2 * unit);
   const pHipLC1 = lp(cxH - dir * hipLOff * lerp(0.28, 0.42, underPitch), crotchY + lerp(0.05, 0.35, underPitch) * unit, cxH - dir * hipLOff * 0.62, crotchY);
   const pHipLC2 = lp(cxH - dir * hipLOff * lerp(0.54, 0.64, underPitch), lerp(hipAttachY, crotchY, 0.45), cxH - dir * hipLOff * 1.04, lerp(hipAttachY, crotchY, 0.66));
-  const pHipL: [number, number] = [cxH - dir * hipLOff, hipAttachY];
+  let pHipL: [number, number] = [cxH - dir * hipLOff, hipAttachY];
 
   const pHipLC = lp(cxH - dir * lerp(wHalf, hipLOff, 0.65), lerp(waistY, hipAttachY, 0.48), cxH - dir * hipLOff * 0.85, lerp(waistY, hipAttachY, 0.58));
-  const pWaistL = lp(cxW - dir * wHalf, waistY, backX + lumbarIn, waistY - 0.5 * unit);
+  let pWaistL = lp(cxW - dir * wHalf, waistY, backX + lumbarIn, waistY - 0.5 * unit);
   const pRibLC = lp(cxW - dir * shHalf * 0.82, lerp(shY, waistY, 0.5), backX - dir * 2.0 * unit, chestY + 1.0 * unit);
-  const pAxillaL = lp(cxN - dir * axillaHalf, shY + 5.2 * unit, backX - dir * 0.6 * unit, shY + 4.0 * unit);
+  let pAxillaL = lp(cxN - dir * axillaHalf, shY + 5.2 * unit, backX - dir * 0.6 * unit, shY + 4.0 * unit);
   const pShL = lp(cxN - dir * shoulderJointHalf, shY + armR * 0.12, cxN - dir * shHalf * 0.54, shY + 0.4 * unit);
   const pNeckLC1 = lp(cxN - dir * shoulderJointHalf * 0.52, neckBaseY + 0.1 * unit, cxN - dir * shHalf * 0.36, neckBaseY + 0.4 * unit);
   const pShLTop = lp(cxN - dir * shoulderJointHalf, shY - armR * 0.96, cxN - dir * shHalf * 0.48, shY - 0.6 * unit);
   const pNeckLC2 = lp(cxN - dir * neckHalf * 1.02, lerp(neckTopY, neckBaseY, 0.74), cxN - dir * neckHalf * 1.02, neckBaseY);
   const pNeckTopL = lp(cxHHead - dir * neckHalf, neckTopY, cxHHead - dir * neckHalf * 0.88, neckTopY);
+
+  // With a sheet, each flank (armpit → hip) is a smooth curve through the baked edges.
+  let flankR: [number, number][] | null = null;
+  let flankL: [number, number][] | null = null;
+  if (sheet) {
+    const tAx = tOfY(pAxillaR[0], pAxillaR[1]);
+    const tHip = tOfY(cxH, hipAttachY);
+    const N = 9;
+    flankR = Array.from({ length: N }, (_, i) => sheetPt(lerp(tAx, tHip, i / (N - 1)), 'R'));
+    flankL = Array.from({ length: N }, (_, i) => sheetPt(lerp(tHip, tAx, i / (N - 1)), 'L'));
+    pAxillaR = flankR[0]!;
+    pHipR = flankR[N - 1]!;
+    pHipL = flankL[0]!;
+    pAxillaL = flankL[N - 1]!;
+    const tWaist = tOfY(cxW, waistY);
+    pWaistR = sheetPt(tWaist, 'R');
+    pWaistL = sheetPt(tWaist, 'L');
+  }
+  const traceFlankR = (t: CanvasPath) => {
+    if (flankR) return catmullRomTo(t, flankR);
+    t.quadraticCurveTo(pRibRC[0], pRibRC[1], pWaistR[0], pWaistR[1]);
+    t.quadraticCurveTo(pHipRC[0], pHipRC[1], pHipR[0], pHipR[1]);
+  };
+  const traceFlankL = (t: CanvasPath) => {
+    if (flankL) return catmullRomTo(t, flankL);
+    t.quadraticCurveTo(pHipLC[0], pHipLC[1], pWaistL[0], pWaistL[1]);
+    t.quadraticCurveTo(pRibLC[0], pRibLC[1], pAxillaL[0], pAxillaL[1]);
+  };
 
   const traceUnifiedBody = (t: CanvasPath = ctx) => {
     if (t === ctx) ctx.beginPath();
@@ -903,12 +987,10 @@ export function drawAnimeTorsoAndPelvis(
     t.lineTo(pNeckTopR[0], pNeckTopR[1]);
     t.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
     t.quadraticCurveTo(pShR[0], pShR[1], pAxillaR[0], pAxillaR[1]);
-    t.quadraticCurveTo(pRibRC[0], pRibRC[1], pWaistR[0], pWaistR[1]);
-    t.quadraticCurveTo(pHipRC[0], pHipRC[1], pHipR[0], pHipR[1]);
+    traceFlankR(t);
     t.bezierCurveTo(pCrotchC1[0], pCrotchC1[1], pCrotchC2[0], pCrotchC2[1], pCrotch[0], pCrotch[1]);
     t.bezierCurveTo(pHipLC1[0], pHipLC1[1], pHipLC2[0], pHipLC2[1], pHipL[0], pHipL[1]);
-    t.quadraticCurveTo(pHipLC[0], pHipLC[1], pWaistL[0], pWaistL[1]);
-    t.quadraticCurveTo(pRibLC[0], pRibLC[1], pAxillaL[0], pAxillaL[1]);
+    traceFlankL(t);
     t.quadraticCurveTo(pShL[0], pShL[1], pShLTop[0], pShLTop[1]);
     t.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
     t.closePath();
@@ -1100,11 +1182,9 @@ export function drawAnimeTorsoAndPelvis(
     ctx.moveTo(pNeckTopR[0], pNeckTopR[1]);
     ctx.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
     ctx.moveTo(pAxillaR[0], pAxillaR[1]);
-    ctx.quadraticCurveTo(pRibRC[0], pRibRC[1], pWaistR[0], pWaistR[1]);
-    ctx.quadraticCurveTo(pHipRC[0], pHipRC[1], pHipR[0], pHipR[1]);
+    traceFlankR(ctx);
     ctx.moveTo(pHipL[0], pHipL[1]);
-    ctx.quadraticCurveTo(pHipLC[0], pHipLC[1], pWaistL[0], pWaistL[1]);
-    ctx.quadraticCurveTo(pRibLC[0], pRibLC[1], pAxillaL[0], pAxillaL[1]);
+    traceFlankL(ctx);
     ctx.moveTo(pShLTop[0], pShLTop[1]);
     ctx.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
     ctx.strokeStyle = skinInk;

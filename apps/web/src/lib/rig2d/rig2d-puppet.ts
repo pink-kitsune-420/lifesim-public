@@ -1,3 +1,4 @@
+import { limbEdgesAt, modelSheetFor, type LimbSegment } from './model-sheet-2d';
 import type {VectorParts} from './vector-parts';
 import { illustrator, type Illustration } from './illustration';
 import type { ModelShape } from '@lifesim/images';
@@ -188,6 +189,19 @@ function renderSingleActor(
   const backSide = isLeftFront ? 'r' : 'l';
   const frontSide = isLeftFront ? 'l' : 'r';
 
+  // Measured flesh edges (px) along each leg bone at this yaw, from the model sheet. Arms keep
+  // their drawn taper: they swing far from the bind pose the table was baked in, and a raised arm
+  // would take a hanging arm's profile.
+  const limbEdges = (upperSeg: LimbSegment, lowerSeg: LimbSegment) => {
+    if (!model) return undefined;
+    const k = frame.pxPerMetre;
+    const at = (seg: LimbSegment) => (t: number): [number, number] => {
+      const [n, p] = limbEdgesAt(model.limbs[seg], t, frame.viewYawRad, frame.flipX);
+      return [n * k, p * k];
+    };
+    return { upper: at(upperSeg), lower: at(lowerSeg) };
+  };
+
   const drawArm = (side: 'l' | 'r') => {
     if(!species.armPairs)return;
     if(drawing && dressed)return drawing.arm(side);
@@ -206,16 +220,19 @@ function renderSingleActor(
   // under every fill first; each part then paints without its own outer outline, so no seam is
   // inked where the thighs meet the pelvis.
   const unionInk = !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
+  // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
+  const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
+  const sheet = model?.torso ?? null;
   let torsoSilhouette: Path2D | undefined;
   const legArgs = (side: 'l' | 'r') => {
     const thigh = frame.bones[`${side}Thigh`]!;
     const shin = frame.bones[`${side}Shin`]!;
     const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-    return { thigh, shin, opts: { kind: 'leg' as const, side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX } };
+    return { thigh, shin, opts: { kind: 'leg' as const, side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, edges: limbEdges(`${side}Thigh`, `${side}Shin`) } };
   };
   const inkBodyUnion = () => {
     if (!unionInk) return;
-    torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style, species.surface, { pass: 'ink' });
+    torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style, species.surface, { pass: 'ink', sheet });
     hookCtx.bodySilhouette = torsoSilhouette;
     for (const side of ['l', 'r'] as const) {
       const { thigh, shin, opts } = legArgs(side);
@@ -274,7 +291,7 @@ function renderSingleActor(
       case 'torso':
         inkOnce();
         hookCalls += invokeAttachmentHooks(hooks, 'under-clothes', hookCtx);
-        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk });
+        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk, sheet });
         hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
         break;
       case 'pelvis':

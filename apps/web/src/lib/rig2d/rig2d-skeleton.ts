@@ -159,6 +159,10 @@ export interface Rig2DActorFrame {
   stageHeight: number;
   /** Pixels per logical human height unit (~1.68 m). */
   scalePx: number;
+  /** With live 3D joints: maps any world point (metres) to this frame, exactly as the joints. */
+  projectWorld?: Rig2DWorldProjector;
+  /** Stage pixels per body metre (live: the projector's scale; otherwise the 1.68 m figure). */
+  pxPerMetre: number;
   viewAngle: Rig2DViewAngle;
   viewYawRad: number;
   viewPitchRad: number;
@@ -906,10 +910,16 @@ function makeAnchor(pt: Rig2DPoint, upTarget: Rig2DPoint, sinYaw: number, cosYaw
   };
 }
 
+export type Rig2DWorldProjector = ((v: { x: number; y: number; z: number }) => Rig2DPoint) & {
+  /** Stage pixels per world metre at the pivot (before pitch perspective). */
+  pxPerM: number;
+};
+
 /**
- * Project a live 3D JointWorldMap (metres, Y-up) into 2D stage coordinates at any camera yaw.
+ * The live 3D → 2D stage projection: any world point (metres, Y-up) lands where the joints of the
+ * same frame do. Null when the joint map lacks the neck or hips it is anchored to.
  */
-function project3DJointsTo2D(
+export function makeRig2DWorldProjector(
   liveJoints3D: JointWorldMap,
   centerX: number,
   groundY: number,
@@ -918,7 +928,7 @@ function project3DJointsTo2D(
   flipX: boolean,
   stageMetres = false,
   pitchRad = 0,
-): Record<Rig2DJointName, Rig2DPoint> | null {
+): Rig2DWorldProjector | null {
   const neck = liveJoints3D.neck;
   const lHip = liveJoints3D.lHip;
   const rHip = liveJoints3D.rHip;
@@ -946,7 +956,7 @@ function project3DJointsTo2D(
   const pivotY = hips3.y;
   const flipSign = flipX ? -1 : 1;
 
-  const proj = (v: { x: number; y: number; z: number }): Rig2DPoint => {
+  const proj = ((v: { x: number; y: number; z: number }): Rig2DPoint => {
     const rx = v.x - (stageMetres ? 0 : hips3.x);
     const rz = v.z - (stageMetres ? 0 : hips3.z);
     const px = (rx * cosY + rz * sinY) * flipSign;
@@ -960,6 +970,39 @@ function project3DJointsTo2D(
       y: groundY - (pivotY - minY + py * persp) * pxPerM,
       z: az,
     };
+  }) as Rig2DWorldProjector;
+  proj.pxPerM = pxPerM;
+  return proj;
+}
+
+/**
+ * Project a live 3D JointWorldMap (metres, Y-up) into 2D stage coordinates at any camera yaw.
+ */
+function project3DJointsTo2D(
+  liveJoints3D: JointWorldMap,
+  centerX: number,
+  groundY: number,
+  figureHeightPx: number,
+  yawRad: number,
+  flipX: boolean,
+  stageMetres = false,
+  pitchRad = 0,
+): Record<Rig2DJointName, Rig2DPoint> | null {
+  const proj = makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, stageMetres, pitchRad);
+  if (!proj) return null;
+  const neck = liveJoints3D.neck!;
+  const lHip = liveJoints3D.lHip!;
+  const rHip = liveJoints3D.rHip!;
+  // Same floor the projector uses for joints with no live position.
+  let minY = 0;
+  if (!stageMetres && (liveJoints3D.lAnkle || liveJoints3D.rAnkle)) {
+    const ys = Object.values(liveJoints3D).flatMap((v) => (v && Number.isFinite(v.y) ? [v.y] : []));
+    if (ys.length) minY = Math.min(...ys);
+  }
+  const hips3 = {
+    x: (lHip.x + rHip.x) * 0.5,
+    y: (lHip.y + rHip.y) * 0.5,
+    z: (lHip.z + rHip.z) * 0.5,
   };
 
   const get = (key: keyof JointWorldMap, fallback: { x: number; y: number; z: number }): Rig2DPoint => {
@@ -1126,6 +1169,9 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
   let joints: Record<Rig2DJointName, Rig2DPoint>;
   const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) : null;
+  const projectWorld = projectedLive && liveJoints3D
+    ? makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) ?? undefined
+    : undefined;
 
   if (projectedLive) {
     joints = projectedLive;
@@ -1453,6 +1499,8 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     stageWidth,
     stageHeight,
     scalePx: figureHeightPx,
+    projectWorld,
+    pxPerMetre: projectWorld?.pxPerM ?? figureHeightPx / 1.68,
     viewAngle,
     viewYawRad: yawRad,
     viewPitchRad: pitchRad,
