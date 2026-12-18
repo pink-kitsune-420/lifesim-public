@@ -2,9 +2,17 @@ import { Vector3 } from 'three';
 import type { RigPalette } from '@lifesim/bundled';
 import type { DecodedHumanAsset } from './universal-human-data';
 
+/**
+ * Maps a body morph delta at vertex v (in the unfitted asset space) through the same warp the fit applied to the
+ * vertex, writing the fitted delta to out. Live previews add morph deltas to the fitted body; without this they add
+ * the raw delta and drift from a fresh build whenever proportions differ from the default.
+ */
+export type FitDelta = (v: number, dx: number, dy: number, dz: number, out: Vector3) => Vector3;
+
 // Apply a rest-pose transform once, before splitting skin, fitting clothes,
 // finding contact sites or binding the skeleton. Distal bones inherit the end
 // translation of their parent segment, never its radial scale.
+// Returns the body's delta map, or null when the proportions are the default (no warp).
 export function fitProportions(
   p: RigPalette,
   asset: DecodedHumanAsset,
@@ -13,7 +21,7 @@ export function fitProportions(
   skirt: Float32Array,
   facial: Float32Array[],
   eyes: Vector3[],
-) {
+): FitDelta | null {
   const ratio = (v?: number) => (v ?? 100) / 100;
   const torso = p.torsoLenScale ?? 1,
     leg = p.legLenScale ?? 1,
@@ -46,7 +54,7 @@ export function fitProportions(
     names.some((_, i) => gain(i) !== 1) ||
     [arms, thighs, head, ratio(p.neckPct), ratio(p.calfPct)].some((v) => v !== 1) ||
     !!(shoulderDrop || leftArm || leftLeg || hipDepth || deltoid || back);
-  if (!change) return;
+  if (!change) return null;
   for (let i = 1; i < names.length; i++) {
     const parent = parents[i]!;
     const d = to[i]!.sub(from[parent]!);
@@ -120,6 +128,7 @@ export function fitProportions(
       if (sum) out.multiplyScalar(1 / sum).toArray(arr, 3 * v);
     }
   }
+  const unfitted = body.slice();
   skin(body, asset.bodySkinIdx, asset.bodySkinW);
   skin(skirt, asset.skirt.skinIdx, asset.skirt.skinW);
   for (const arr of facial)
@@ -131,4 +140,24 @@ export function fitProportions(
     point.copy(eye);
     eye.copy(warp(4));
   }
+  const skinAt = (v: number, x: number, y: number, z: number, target: Vector3) => {
+    target.set(0, 0, 0);
+    let sum = 0;
+    for (let j = 4 * v; j < 4 * v + 4; j++) {
+      const w = asset.bodySkinW[j]!;
+      if (!w) continue;
+      point.set(x, y, z);
+      target.addScaledVector(warp(asset.bodySkinIdx[j]!), w);
+      sum += w;
+    }
+    return sum ? target.multiplyScalar(1 / sum) : target.set(x, y, z);
+  };
+  const base = new Vector3();
+  return (v, dx, dy, dz, target) => {
+    const x = unfitted[3 * v]!,
+      y = unfitted[3 * v + 1]!,
+      z = unfitted[3 * v + 2]!;
+    skinAt(v, x, y, z, base);
+    return skinAt(v, x + dx, y + dy, z + dz, target).sub(base);
+  };
 }

@@ -8,7 +8,7 @@ import { blendFingerHinges, fitHands, preserveHandShape } from './hand-articulat
 import { alignSleeveQuads, bindGarmentOpenings, createShellDrape, garmentBoundary, garmentSupport } from './garment-support';
 import { buildChestCompression } from './chest-compression';
 import * as THREE from 'three';
-import { fitProportions } from './bind-proportions';
+import { fitProportions, type FitDelta } from './bind-proportions';
 import { frameBlendOf, profileContour, anatomyExtensionsOf, isAdultHooksAllowed, resolvePhysique, type RigPalette } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { UniversalSkinLandmarks } from './face-texture-painter';
@@ -453,6 +453,8 @@ export interface EvaluatedUniversalHuman {
   headSize: number;
   scaleXZ: number;
   scaleY: number;
+  /** The proportion fit's delta map; null at default proportions. See bodyMorphDirection. */
+  fitDelta: FitDelta | null;
 }
 
 export const GARMENT_BITS = {
@@ -1046,7 +1048,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   }
 
   const headSize = pal.headScale ?? 1;
-  fitProportions(pal, asset, joints, bodyPos, skirtPos, [lashPos, teethPos, tonguePos], [eyeCenterL, eyeCenterR]);
+  const fitDelta = fitProportions(pal, asset, joints, bodyPos, skirtPos, [lashPos, teethPos, tonguePos], [eyeCenterL, eyeCenterR]);
 
   // Track base-to-morphed head joint translation so oralLandmarks stay locked to the head across chestStyle/age morphs
   const headJointIdx = asset.meta.boneNames.indexOf('head');
@@ -1221,6 +1223,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     eyeScale: headSize * clamp(eyeScale * scaleY * 0.3 + eyeScale * 0.7, 0.78, 1.35),
     scaleXZ,
     scaleY,
+    fitDelta,
   };
 }
 
@@ -1234,11 +1237,17 @@ export function bodyMorphDirection(ev: EvaluatedUniversalHuman, target: string):
   if (!t?.idx || !t.d) return null;
   const invQ = 1 / ev.asset.meta.posQuant;
   const out = new Float32Array(ev.bodyPos.length);
+  const fitted = new THREE.Vector3();
   for (let i = 0; i < t.idx.length; i++) {
     const dst = t.idx[i]! * 3;
-    out[dst] = t.d[i * 3]! * invQ * ev.scaleXZ;
-    out[dst + 1] = t.d[i * 3 + 1]! * invQ * ev.scaleY;
-    out[dst + 2] = t.d[i * 3 + 2]! * invQ * ev.scaleXZ;
+    let dx = t.d[i * 3]! * invQ,
+      dy = t.d[i * 3 + 1]! * invQ,
+      dz = t.d[i * 3 + 2]! * invQ;
+    // The body was morphed, then warped to its proportions, then scaled: map the delta the same way.
+    if (ev.fitDelta) ({ x: dx, y: dy, z: dz } = ev.fitDelta(t.idx[i]!, dx, dy, dz, fitted));
+    out[dst] = dx * ev.scaleXZ;
+    out[dst + 1] = dy * ev.scaleY;
+    out[dst + 2] = dz * ev.scaleXZ;
   }
   return out;
 }
