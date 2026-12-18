@@ -60,7 +60,7 @@ export function surfaceLight(c: CanvasRenderingContext2D, style: ArtStylePreset,
     if (!(r > 0 && strength > 0)) return;
     const len = Math.hypot(u - x, v - y);
     if (len < 0.001) return;
-    const sign = (v - y) * 0.62 - (u - x) * 0.78 > 0 ? 1 : -1;
+    const sign = (v - y) * 0.92 - (u - x) * 0.38 > 0 ? 1 : -1;
     const a = (sign * r * (v - y)) / len,
       b = (sign * r * (x - u)) / len;
     const g = c.createLinearGradient(x - a, y - b, x + a, y + b);

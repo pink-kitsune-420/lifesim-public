@@ -407,7 +407,7 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
     mapIdx[v] = posList.length / 3;
     posList.push(lx, ly, lz);
     trunkList.push(isTrunk ? 1 : 0);
-    fadeList.push(smooth01((0.125 - ly) / 0.07) * smooth01((ly + 0.145) / 0.085));
+    fadeList.push(smooth01((0.125 - ly) / 0.07) * smooth01((ly + 0.105) / 0.05));
   }
 
   const nv = posList.length / 3;

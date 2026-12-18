@@ -282,7 +282,7 @@ export function drawPelvisWrap2D(
     }
   }
 
-  blurPremulRGBA(px, w, h, 2);
+  blurPremulRGBA(px, w, h, 1);
   sctx.putImageData(img, 0, 0);
 
   ctx.save();
@@ -346,6 +346,71 @@ function blurPremulRGBA(px: Uint8ClampedArray, w: number, h: number, passes: num
   }
 }
 
+function fillTaperedPolyCurve(
+  ctx: CanvasRenderingContext2D,
+  pts: [number, number][],
+  maxW: number,
+  fillStyle: string,
+) {
+  if (pts.length < 3 || maxW <= 0) return;
+  const sampleAt = (t: number): [number, number] => {
+    const u = clamp(t, 0, 1) * (pts.length - 1);
+    const i = Math.min(pts.length - 2, Math.floor(u));
+    const f = u - i;
+    const p0 = pts[Math.max(0, i - 1)]!, p1 = pts[i]!, p2 = pts[i + 1]!, p3 = pts[Math.min(pts.length - 1, i + 2)]!;
+    const f2 = f * f, f3 = f2 * f;
+    return [
+      0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * f + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * f2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * f3),
+      0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * f + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * f2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * f3),
+    ];
+  };
+  const N = 10;
+  const spine = Array.from({ length: N + 1 }, (_, i) => sampleAt(i / N));
+  const left: [number, number][] = [];
+  const right: [number, number][] = [];
+  for (let i = 0; i <= N; i++) {
+    const p = spine[i]!;
+    const a = spine[Math.max(0, i - 1)]!, b = spine[Math.min(N, i + 1)]!;
+    const tx = b[0] - a[0], ty = b[1] - a[1], len = Math.hypot(tx, ty) || 1;
+    const nx = -ty / len, ny = tx / len;
+    const hw = maxW * 0.5 * Math.sin((i / N) * Math.PI);
+    left.push([p[0] + nx * hw, p[1] + ny * hw]);
+    right.push([p[0] - nx * hw, p[1] - ny * hw]);
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(left[0]![0], left[0]![1]);
+  for (let i = 1; i <= N; i++) ctx.lineTo(left[i]![0], left[i]![1]);
+  for (let i = N - 1; i >= 0; i--) ctx.lineTo(right[i]![0], right[i]![1]);
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSoftWash(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  hex: string,
+  alpha: number,
+) {
+  if (!(rx > 0 && ry > 0 && alpha > 0.005)) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(rx, ry);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  g.addColorStop(0, rgbaOf(hex, alpha));
+  g.addColorStop(0.45, rgbaOf(hex, alpha * 0.58));
+  g.addColorStop(0.8, rgbaOf(hex, alpha * 0.14));
+  g.addColorStop(1, rgbaOf(hex, 0));
+  ctx.fillStyle = g;
+  ctx.fillRect(-1, -1, 2, 2);
+  ctx.restore();
+}
+
 function drawPelvisCreaseAccents(
   ctx: CanvasRenderingContext2D,
   frame: Rig2DActorFrame,
@@ -358,8 +423,11 @@ function drawPelvisCreaseAccents(
   const outlineW = animeOutlineWidth(style, frame.scalePx);
   const skinInk = deriveSkinInk(palette.skinShade, style);
   const skinShade = deriveShadowColor(palette.skin, style, 0.34);
+  const sssCol = deriveSubsurfaceColor(palette.skin);
+  const shadowMix = mixHexColors(skinShade, sssCol, 0.24);
   const cosYaw = Math.cos(frame.viewYawRad);
   const underPitch = clamp(-Math.sin(frame.viewPitchRad ?? 0) / 0.86, 0, 1);
+  const cleftYawOpen = smooth01((Math.abs(cosYaw) - (0.55 - 0.22 * underPitch)) / 0.3);
 
   const projPt = (lx: number, ly: number, lz: number): [number, number] => [
     B.ox + lx * B.rx + ly * B.ux + lz * B.fx,
@@ -368,24 +436,23 @@ function drawPelvisCreaseAccents(
   const facingOf = (nx: number, ny: number, nz: number) =>
     nx * B.nr[2] + ny * B.nu[2] + nz * B.nf[2];
 
-  // 1. Intergluteal cleft descending from upper glutes toward (but stopping behind) the anus.
+  // 1. Deep recessed intergluteal cleft valley & tapered crease behind the anus.
   const mid = frame.pelvisMidline;
-  if (mid) {
-    const sStart = mid.sLow + 0.088;
-    const sEnd = Math.min(mid.length, mid.sLow + 0.172);
+  if (mid && cleftYawOpen > 0.02) {
+    const sStart = mid.sLow + 0.082;
+    const sEnd = Math.min(mid.length, mid.sLow + 0.195);
     if (sEnd > sStart + 0.02) {
       const qMid = mid.at((sStart + sEnd) * 0.5);
-      // Outward normal on midline points toward (0, tz, -ty)
-      const cleftFacing = facingOf(0, qMid.tz, -qMid.ty);
-      if (cleftFacing > 0.06) {
-        // Dial down slightly in straight-back view where adult rear layer adds its own vertical line.
-        const rearAtten = frame.isBackView && !frame.isSideView && -cosYaw > 0.5 ? 0.65 : 1;
+      const cleftFacing = facingOf(0, qMid.tz, -qMid.ty) * cleftYawOpen;
+      if (cleftFacing > 0.04) {
         const pts: [number, number][] = [];
         for (let i = 0; i <= 5; i++) {
           const s = lerp(sStart, sEnd, i / 5);
           const q = mid.at(s);
           pts.push(projPt(0, q.y, q.z));
         }
+        const p0 = pts[0]!, p1 = pts[pts.length - 1]!;
+        // Soft feathered valley trough so the cheeks visibly part around the cleft.
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(pts[0]![0], pts[0]![1]);
@@ -393,49 +460,53 @@ function drawPelvisCreaseAccents(
           const cur = pts[i]!, nxt = pts[i + 1]!;
           ctx.quadraticCurveTo(cur[0], cur[1], (cur[0] + nxt[0]) * 0.5, (cur[1] + nxt[1]) * 0.5);
         }
-        ctx.lineTo(pts[pts.length - 1]![0], pts[pts.length - 1]![1]);
-        const p0 = pts[0]!, p1 = pts[pts.length - 1]!;
-        const cGrad = ctx.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
-        const cleftAlpha = clamp(cleftFacing * 0.95, 0, 1) * (cel ? 0.34 : 0.38) * rearAtten;
-        cGrad.addColorStop(0, rgbaOf(skinShade, 0));
-        cGrad.addColorStop(0.32, rgbaOf(skinInk, cleftAlpha));
-        cGrad.addColorStop(0.75, rgbaOf(skinInk, cleftAlpha * 0.72));
-        cGrad.addColorStop(1, rgbaOf(skinShade, 0));
-        ctx.strokeStyle = cGrad;
-        ctx.lineWidth = Math.max(0.22 * unit, outlineW * 0.36);
+        ctx.lineTo(p1[0], p1[1]);
+        const vGrad = ctx.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
+        const valleyAlpha = clamp(cleftFacing * 1.05, 0, 1) * (cel ? 0.24 : 0.28);
+        vGrad.addColorStop(0, rgbaOf(shadowMix, 0));
+        vGrad.addColorStop(0.28, rgbaOf(shadowMix, valleyAlpha));
+        vGrad.addColorStop(0.75, rgbaOf(shadowMix, valleyAlpha * 0.75));
+        vGrad.addColorStop(1, rgbaOf(shadowMix, 0));
+        ctx.strokeStyle = vGrad;
+        ctx.lineWidth = Math.max(2.2 * unit, outlineW * 2.2);
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.stroke();
         ctx.restore();
+
+        // Crisp tapered intergluteal crease line.
+        const cleftAlpha = clamp(cleftFacing * 1.1, 0, 1) * (cel ? 0.54 : 0.5);
+        fillTaperedPolyCurve(ctx, pts, Math.max(0.46 * unit, outlineW * 0.55), rgbaOf(skinInk, cleftAlpha));
       }
     }
   }
 
-  // 2. Under-buttock (infragluteal) fold arcs on left and right cheeks when visible from below/behind.
-  const rearVisible = -cosYaw > 0.1 || underPitch > 0.25;
+  // 2. Sculpted buttock cheek domes, under-buttock cast shadows, and crisp tapered infragluteal folds.
+  const rearVisible = -cosYaw > 0.05 || underPitch > 0.2 || Math.abs(Math.sin(frame.viewYawRad)) > 0.55;
   if (rearVisible) {
-    const rearAtten = frame.isBackView && !frame.isSideView && -cosYaw > 0.5 ? 0.78 : 1;
+    const washOpen = smooth01((-cosYaw + 0.15) / 0.55 + underPitch * 0.5);
+    const foldInkOpen = smooth01((-cosYaw - 0.68) / 0.25 + underPitch * 0.35);
     for (const sign of [-1, 1]) {
-      const fDot = facingOf(sign * 0.14, -0.45, -0.88);
-      if (fDot <= 0.1) continue;
-      const alpha = clamp((fDot - 0.1) * 1.15, 0, 1) * (cel ? 0.36 : 0.38) * rearAtten;
-      const p0 = projPt(sign * 0.025, -0.065, -0.078);
-      const pc = projPt(sign * 0.065, -0.06, -0.088);
-      const p1 = projPt(sign * 0.11, -0.036, -0.076);
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(p0[0], p0[1]);
-      ctx.quadraticCurveTo(pc[0], pc[1], p1[0], p1[1]);
-      const g = ctx.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
-      g.addColorStop(0, rgbaOf(skinShade, 0));
-      g.addColorStop(0.35, rgbaOf(skinInk, alpha));
-      g.addColorStop(0.7, rgbaOf(skinInk, alpha * 0.8));
-      g.addColorStop(1, rgbaOf(skinShade, 0));
-      ctx.strokeStyle = g;
-      ctx.lineWidth = Math.max(0.22 * unit, outlineW * 0.38);
-      ctx.lineCap = 'round';
-      ctx.stroke();
-      ctx.restore();
+      const cheekFacing = facingOf(sign * 0.18, 0.12, -0.97);
+      if (cheekFacing > 0.1) {
+        const [hx, hy] = projPt(sign * 0.066, 0.008, -0.09);
+        drawSoftWash(ctx, hx, hy, 3.8 * unit, 3.8 * unit, '#fff6ee', clamp((cheekFacing - 0.1) * 1.15, 0, 1) * 0.14);
+      }
+      const fDot = facingOf(sign * 0.18, -0.42, -0.88);
+      if (fDot > 0.06 && washOpen > 0.04) {
+        const baseStrength = clamp((fDot - 0.06) * 1.3, 0, 1);
+        const [sx, sy] = projPt(sign * 0.064, -0.072, -0.082);
+        drawSoftWash(ctx, sx, sy, 3.4 * unit, 1.55 * unit, shadowMix, baseStrength * washOpen * 0.26);
+
+        if (foldInkOpen > 0.04) {
+          const pts: [number, number][] = [
+            projPt(sign * 0.028, -0.068, -0.084),
+            projPt(sign * 0.066, -0.07, -0.09),
+            projPt(sign * 0.104, -0.052, -0.08),
+          ];
+          fillTaperedPolyCurve(ctx, pts, Math.max(0.46 * unit, outlineW * 0.56), rgbaOf(skinInk, baseStrength * foldInkOpen * 0.48));
+        }
+      }
     }
   }
 }
