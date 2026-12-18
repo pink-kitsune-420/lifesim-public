@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { contactOutlines, outsideProfiles, sampleSection, readRims } from '../src/lib/rig2d/port-section';
+import { contactOutlines, outsideProfiles, sampleSection, samplePath, readRims } from '../src/lib/rig2d/port-section';
 import { previewInput, previewModels } from '../src/lib/rig2d/preview-contact';
 import type { Rig3DInstance } from '../src/lib/rig3d/rig3d-types';
 import type { Rig3DInspectionPort } from '../src/lib/rig3d/inspection';
@@ -63,4 +63,33 @@ it('clears earlier profiles and finger contacts on release', () => {
   expect(input.contacts).toEqual([]);
   expect(input.prop?.kind).toBe('none');
   expect(input.prop?.objectProfileId).toBeUndefined();
+});
+it('samples the canal path in the entrance frame, lazily and only with a centreline', () => {
+  const p = port();
+  expect(samplePath(p)).toBeUndefined();
+  // A canal that runs 100 mm inward (against +z, the outward axis) and drifts 10 mm up.
+  const v = (x: number, y: number, z: number) => ({ x, y, z });
+  Object.assign(p, {
+    frameAt: () => ({ position: v(0, 0, 0), axis: v(0, 0, 1), up: v(0, 1, 0), right: v(1, 0, 0) }),
+    centerAt: (s: number) => v(0, 0.01 * s, -0.1 * s),
+  });
+  const path = samplePath(p)!;
+  expect(path[0]).toMatchObject({ s: 0, depthMm: 0, x: 0, y: 0 });
+  const end = path[path.length - 1]!;
+  expect(end.s).toBe(1);
+  expect(end.depthMm).toBeCloseTo(100);
+  expect(end.y).toBeCloseTo(10);
+  expect(end.radii).toHaveLength(48);
+  for (let k = 1; k < path.length; k++) expect(path[k]!.depthMm).toBeGreaterThan(path[k - 1]!.depthMm);
+
+  const measure = vi.spyOn(p, 'radiusAtMm');
+  const rig = { adultContactsAllowed: true, getInspectionPort: () => p } as unknown as Rig3DInstance;
+  const rim = readRims(rig)('target')!;
+  const before = measure.mock.calls.length;
+  expect(rim.lengthMm).toBe(100);
+  expect(measure.mock.calls.length).toBe(before);
+  expect(rim.path).toHaveLength(path.length);
+  const after = measure.mock.calls.length;
+  expect(rim.path).toBe(rim.path);
+  expect(measure.mock.calls.length).toBe(after);
 });

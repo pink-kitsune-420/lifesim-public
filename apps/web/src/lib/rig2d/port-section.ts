@@ -2,7 +2,24 @@ import type { Rig3DInspectionPort } from '../rig3d/inspection';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
 
 type SamplePort = Pick<Rig3DInspectionPort, 'radiusAtMm' | 'canalLengthMm'>;
-export type PortRim = { radii: number[]; inner?: number[]; insetMm?: number; wetness: number; objects: Outline[]; exposed: Outline[] };
+type PathPort = SamplePort & Partial<Pick<Rig3DInspectionPort, 'frameAt' | 'centerAt'>>;
+/**
+ * One section along the canal, in the entrance frame (millimetres): `x` along the entrance's
+ * right, `y` along its up, `depthMm` inward along its axis. `radii` use the same 48 angles as
+ * `radii` on the rim, measured from right toward up.
+ */
+export type PortStation = { s: number; depthMm: number; x: number; y: number; radii: number[] };
+export type PortRim = {
+  radii: number[];
+  inner?: number[];
+  insetMm?: number;
+  wetness: number;
+  objects: Outline[];
+  exposed: Outline[];
+  lengthMm?: number;
+  /** Sections from the entrance to the end; computed on first read. Absent without a centreline. */
+  readonly path?: PortStation[];
+};
 export type ReadRim = (id: string) => PortRim | undefined;
 const tau = 2 * Math.PI;
 const finite = (n: number) => (Number.isFinite(n) ? Math.max(0, n) : 0);
@@ -22,8 +39,37 @@ export function readRims(rig: Rig3DInstance): ReadRim {
     const length = finite(port.canalLengthMm());
     const insetMm = Math.min(length * .16, 8);
     const inner = insetMm > 0 ? sampleRing(port, insetMm / length) : undefined;
-    return { radii: sampleRing(port, 0), inner, insetMm, wetness, objects: contactOutlines(port, 0), exposed: outsideProfiles(port) };
+    let path: PortStation[] | undefined | null = null;
+    return {
+      radii: sampleRing(port, 0),
+      inner,
+      insetMm,
+      wetness,
+      objects: contactOutlines(port, 0),
+      exposed: outsideProfiles(port),
+      lengthMm: length,
+      get path() {
+        if (path === null) path = samplePath(port, length);
+        return path;
+      },
+    };
   };
+}
+
+const STATIONS = [0, 0.04, 0.09, 0.15, 0.22, 0.3, 0.39, 0.49, 0.6, 0.72, 0.85, 1];
+const WORLD_TO_MM = 1000;
+/** Canal sections along the live centreline, expressed in the entrance frame. */
+export function samplePath(port: PathPort, length = finite(port.canalLengthMm())): PortStation[] | undefined {
+  if (!port.frameAt || !port.centerAt || !(length > 0)) return;
+  const f0 = port.frameAt(0);
+  const p0 = f0.position;
+  return STATIONS.map((s) => {
+    const c = port.centerAt!(s);
+    const dx = c.x - p0.x, dy = c.y - p0.y, dz = c.z - p0.z;
+    const dot = (v: { x: number; y: number; z: number }) => (dx * v.x + dy * v.y + dz * v.z) * WORLD_TO_MM;
+    // The frame axis points out of the canal, so depth is the offset against it.
+    return { s, depthMm: Math.max(0, -dot(f0.axis)), x: dot(f0.right), y: dot(f0.up), radii: sampleRing(port, s) };
+  });
 }
 
 export function sampleSection(port: SamplePort, depth: number, angle: number) {
