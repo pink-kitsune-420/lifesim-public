@@ -69,6 +69,12 @@ export interface Rig3DBuildOptions {
   distanceLod?: { viewDistanceM: number; far: boolean };
   /** Build at this preset instead of the setting, e.g. a draft without region refinement while a slider drags; see setDetailPreset. */
   detailPreset?: AnatomyDetailPreset;
+  /**
+   * Fold the art style's body proportions into the rest pose (anime styles: larger head, longer legs; see
+   * anime-body-shape.ts). Opt-in for now: live previews assume the body is linear in its morph weights, and this rest-pose
+   * reshaping is not, so it waits until the shaping becomes a linear morph target.
+   */
+  styledProportions?: boolean;
 }
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';

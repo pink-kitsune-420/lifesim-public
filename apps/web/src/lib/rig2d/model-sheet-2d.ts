@@ -501,12 +501,20 @@ export interface ModelSheet {
 
 const cache = new Map<string, ModelSheet>();
 
+/** Rest-pose proportion inputs read by fitProportions (bind-proportions.ts); they change the baked shape too. */
+const PROPORTION_KEYS = [
+  'headScale', 'legLenScale', 'torsoLenScale', 'armScale', 'thighScale', 'neckPct', 'neckLenPct', 'upperArmLenPct',
+  'forearmLenPct', 'upperLegLenPct', 'lowerLegLenPct', 'handPct', 'footPct', 'calfPct', 'shoulderSlopePct',
+  'armBalancePct', 'thighBalancePct', 'hipDepthPct', 'muscleTonePct', 'bodyFatPct', 'deltoidPct', 'backTonePct',
+] as const satisfies readonly (keyof RigPalette)[];
+
 /** The model sheet for this character, baked on first use and cached by body signature. */
 export function modelSheetFor(palette: RigPalette, style: ArtStylePreset): ModelSheet | null {
   try {
     // Keyed on what shapes the body: the resolved morph weights plus the chest profile inputs.
     const profile = resolveStyleProfile(style.render);
-    const key = JSON.stringify([resolveMorphWeights(palette, style.render, profile), palette.chestStyle, palette.chestContourPct, palette.buildScale]);
+    const fit = PROPORTION_KEYS.map((k) => palette[k] ?? null);
+    const key = JSON.stringify([resolveMorphWeights(palette, style.render, profile), palette.chestStyle, palette.chestContourPct, palette.buildScale, fit]);
     let sheet = cache.get(key);
     if (!sheet) {
       const ev = evaluateUniversalHuman(palette, style.render, profile);

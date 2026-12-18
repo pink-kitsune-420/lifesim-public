@@ -174,6 +174,7 @@ import type {
 } from './rig3d-types';
 import { garmentSupport, fitRegion } from './garment-support';
 import { resolveStyleProfile, rigStyleInfo } from './style-profile';
+import { styledProportions } from './anime-body-shape';
 import { createSkinAppendageSystem, type SkinAppendageSystem } from './skin-appendages';
 import { createSurfaceChannels, type SurfaceChannelUniforms } from './surface-channels';
 import {
@@ -598,6 +599,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   /** The draft just ended: this frame plans the skin after the attachments have updated (T-2554). */
   let settlingDraft = false;
   const profile = resolveStyleProfile(render);
+  // The art style's body proportions (anime styles: larger head, longer legs); every consumer below sees them.
+  const shapeProportions = !!buildOptions.styledProportions;
+  if (shapeProportions) pal = styledProportions(pal, profile);
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const ramps = buildCharacterRamps(
     { ...pal, top: pal.stowedJacket?.color ?? pal.top, eyeColor: pal.eyeColor ?? '#4f6d9a' },
@@ -4753,6 +4757,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return directions.get(name)!;
   };
   const previewPalette = (next: RigPalette): boolean => {
+    // Compare like with like: the rig was built from the style-shaped palette.
+    if (shapeProportions) next = styledProportions(next, profile);
     if ((next.garmentEasePct ?? 0) !== currentEase || (next.garmentDrapePct ?? 0) !== currentDrape) return false;
     const a = pal as unknown as Record<string, unknown>;
     const b = next as unknown as Record<string, unknown>;
