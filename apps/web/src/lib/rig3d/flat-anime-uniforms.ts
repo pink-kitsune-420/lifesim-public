@@ -156,13 +156,13 @@ export function resolveFlatAnimeStyleParams(
   let backdrop = base.backdrop;
 
   if (effectiveStyle === 'drawn-anime') {
-    celMix = 0.96;
-    inkGain = clamp(Math.max(1.08, inkGain), 1.0, 1.35);
-    inkColor = profile.theme === 'soft-anime-cel' ? '#24172b' : '#3b232d';
-    warmth = clamp(warmth + 0.06, 0.14, 0.32);
-    grazingInk = 0.08;
-    faceFlatten = 0.94;
-    shadowTint = '#d2acc2';
+    celMix = 0.98;
+    inkGain = clamp(Math.max(1.05, inkGain), 1.0, 1.32);
+    inkColor = profile.theme === 'soft-anime-cel' ? '#2c1b2e' : '#3a2128';
+    warmth = clamp(warmth + 0.04, 0.12, 0.28);
+    grazingInk = 0.04;
+    faceFlatten = 0.95;
+    shadowTint = '#d4aec2';
     backdrop = '#2e3552';
   } else if (effectiveStyle === 'comic-halftone') {
     celMix = 0.95;
@@ -215,6 +215,81 @@ export function resolveFlatAnimeStyleParams(
     shadowTint,
     backdrop,
   };
+}
+
+/**
+ * Patch any generic MeshStandardMaterial / MeshPhysicalMaterial (including standalone
+ * 18+ add-on parts, species attachments, gear, and props) so it switches seamlessly into
+ * crisp flat 2-tone cel shading whenever `uFlat2D > 0.5`. Idempotent per material instance.
+ */
+export function patchMaterialForFlat2D(mat: THREE.Material | null | undefined): void {
+  if (!mat) return;
+  const anyMat = mat as THREE.Material & {
+    isMeshStandardMaterial?: boolean;
+    isMeshPhysicalMaterial?: boolean;
+    customProgramCacheKey?: () => string;
+  };
+  if (anyMat.userData?.flat2DPatched) return;
+  if (!anyMat.isMeshStandardMaterial && !anyMat.isMeshPhysicalMaterial) return;
+
+  anyMat.userData = { ...(anyMat.userData ?? {}), flat2DPatched: true };
+  const prevCompile = typeof anyMat.onBeforeCompile === 'function' ? anyMat.onBeforeCompile.bind(anyMat) : null;
+  const prevCacheKey = typeof anyMat.customProgramCacheKey === 'function' ? anyMat.customProgramCacheKey.bind(anyMat) : null;
+
+  anyMat.customProgramCacheKey = () => (prevCacheKey ? `${prevCacheKey()}|flat2d-pbr-v1` : 'flat2d-pbr-v1');
+  anyMat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile(shader, renderer);
+    if (!shader.uniforms.uFlat2D) shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
+    if (!shader.uniforms.uFlatCelMix) shader.uniforms.uFlatCelMix = FLAT_ANIME_UNIFORMS.uFlatCelMix;
+    if (!shader.uniforms.uFlatMode) shader.uniforms.uFlatMode = FLAT_ANIME_UNIFORMS.uFlatMode;
+    if (!shader.uniforms.uFlatInkColor) shader.uniforms.uFlatInkColor = FLAT_ANIME_UNIFORMS.uFlatInkColor;
+    if (!shader.uniforms.uFlatShadowTint) shader.uniforms.uFlatShadowTint = FLAT_ANIME_UNIFORMS.uFlatShadowTint;
+    if (!shader.uniforms.uFlatGrazingInk) shader.uniforms.uFlatGrazingInk = FLAT_ANIME_UNIFORMS.uFlatGrazingInk;
+
+    if (!shader.fragmentShader.includes('uFlat2D')) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uFlat2D;
+        uniform float uFlatCelMix;
+        uniform float uFlatMode;
+        uniform vec3 uFlatInkColor;
+        uniform vec3 uFlatShadowTint;
+        uniform float uFlatGrazingInk;`,
+      );
+    }
+
+    if (!shader.fragmentShader.includes('FLAT2D_PBR_CEL_BLOCK')) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <tonemapping_fragment>',
+        `
+        // FLAT2D_PBR_CEL_BLOCK
+        if (uFlat2D > 0.5) {
+          vec3 pNorm = normalize(normal);
+          if (!gl_FrontFacing) pNorm = -pNorm;
+          vec3 pView = normalize(vViewPosition);
+          float pNdl = dot(pNorm, normalize(vec3(-0.34, 0.58, 0.74)));
+          float pNdv = clamp(dot(pNorm, pView), 0.0, 1.0);
+          float pDrawn = step(0.5, uFlatMode) * step(uFlatMode, 1.5);
+          float pThresh = mix(-0.06, -0.20, pDrawn);
+          float pCut = mix(0.08, 0.014, clamp(max(uFlatCelMix, pDrawn), 0.0, 1.0));
+          float pLit = smoothstep(pThresh - pCut, pThresh + pCut, pNdl);
+          vec3 pBase = diffuseColor.rgb;
+          vec3 pShadow = pBase * mix(vec3(0.72, 0.66, 0.76), uFlatShadowTint, 0.52);
+          vec3 pCel = mix(pShadow, pBase * 1.03, pLit) + totalEmissiveRadiance;
+          float pRim = smoothstep(0.74, 0.94, 1.0 - pNdv) * pLit;
+          pCel += pBase * (pRim * mix(0.07, 0.02, pDrawn));
+          if (uFlatGrazingInk > 0.01) {
+            float pGraze = smoothstep(0.16, 0.02, pNdv);
+            pCel = mix(pCel, uFlatInkColor, clamp(pGraze * uFlatGrazingInk * 0.48, 0.0, 0.24));
+          }
+          gl_FragColor.rgb = pCel;
+        }
+        #include <tonemapping_fragment>`,
+      );
+    }
+  };
+  anyMat.needsUpdate = true;
 }
 
 export interface FlatAnimePassSceneRefs {
@@ -347,6 +422,13 @@ export function beginFlatAnimeScenePass(
     } else if (opts.hideStageHelpers !== false && obj.userData.isStageHelper) {
       savedVis.push({ obj, vis: obj.visible });
       obj.visible = false;
+    } else if ((obj as THREE.Mesh).isMesh && !obj.userData.isStageHelper) {
+      const m = (obj as THREE.Mesh).material;
+      if (Array.isArray(m)) {
+        for (const item of m) patchMaterialForFlat2D(item);
+      } else {
+        patchMaterialForFlat2D(m);
+      }
     }
   });
 

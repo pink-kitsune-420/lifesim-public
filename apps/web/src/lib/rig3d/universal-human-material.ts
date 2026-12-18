@@ -256,6 +256,7 @@ function attachUniversalSkinShader(
   };
   liveSurfaceStates.set(mat, surfState);
   mat.userData.setModStyle = (opts: Parameters<typeof setSkinMaterialModStyle>[1]) => setSkinMaterialModStyle(mat, opts);
+  mat.userData.flat2DPatched = true;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCheekFrame = { value: mat.userData.cheekFrame ?? new THREE.Vector4() };
     shader.uniforms.uBodyPattern = { value: mat.userData.bodyPattern ?? new THREE.Vector4() };
@@ -550,7 +551,7 @@ function attachUniversalSkinShader(
         vec3 poreSample = vec3(0.0);
         #ifndef STUDIO_CAVITY
         poreSample = skinMicroPores(vSkinRest, vSkinRestNorm, uPoreStrength * (1.0 - plate));
-        diffuseColor.rgb *= 1.0 - poreSample.z * (1.0 - uFlat2D * 0.7);
+        diffuseColor.rgb *= 1.0 - poreSample.z * (1.0 - uFlat2D);
         #endif
 
         // Live wetness channels + UV surface fluid coating (meniscus, translucent slick, viscous opaque fluids).
@@ -869,7 +870,8 @@ function attachUniversalSkinShader(
           float fThresh = mix(-0.04, -0.22, isDrawnMode);
           float effFlatCel = max(uCelMix * (1.0 - max(waterAmt, photoAmt)), uFlatCelMix);
           float fCut = mix(0.11, 0.022, clamp(effFlatCel, 0.0, 1.0));
-          fCut = mix(fCut, 0.014, max(isDrawnMode, max(isComicMode, isRetroPixelMode)));
+          fCut = mix(fCut, 0.014, max(isComicMode, isRetroPixelMode));
+          fCut = mix(fCut, 0.010, isDrawnMode);
           fCut = mix(fCut, 0.032, isModernPixelMode);
           fCut = mix(fCut, 0.36, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
           float fNdl = dot(fNorm, normalize(vec3(-0.34, 0.58, 0.74)));
@@ -898,7 +900,7 @@ function attachUniversalSkinShader(
             vec3 midPix = mix(animeShadow, animeLit, 0.42);
             flatSkin = mix(mix(deepPix, midPix, midStep), animeLit, fLitMask);
           }
-          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * (1.0 - comicAmt * 0.65) * modDamp);
+          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * mix(1.0, 0.35, isDrawnMode) * (1.0 - comicAmt * 0.65) * modDamp);
 
           if (comicAmt > 0.05) {
             vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
@@ -919,7 +921,7 @@ function attachUniversalSkinShader(
           }
 
           float fRim = smoothstep(0.70, 0.92, 1.0 - fNdv) * fLitMask;
-          flatSkin += baseSkin * (fRim * mix(mix(0.08, 0.04, isDrawnMode), 0.15, isModernPixelMode));
+          flatSkin += baseSkin * (fRim * mix(mix(0.08, 0.02, isDrawnMode), 0.15, isModernPixelMode));
           #ifndef STUDIO_CAVITY
           if (uFlatGrazingInk > 0.01) {
             float faceDamp = 1.0;
@@ -1556,6 +1558,7 @@ export function createPbrEyeMaterial(
     reflectivity: 0.9,
     envMapIntensity: Math.max(0.45, lighting.envIntensity * 1.8),
   });
+  material.userData.flat2DPatched = true;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFlatMode = FLAT_ANIME_UNIFORMS.uFlatMode;
     shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
@@ -1626,6 +1629,7 @@ export function createEyelashMaterial(lashHex: string, render: ArtStyleRender): 
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  material.userData.flat2DPatched = true;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
     shader.uniforms.uFlatInkColor = FLAT_ANIME_UNIFORMS.uFlatInkColor;
@@ -1704,6 +1708,7 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
   const haloStrength = profile.hairHaloStrength;
   const celMix = profile.celMix;
 
+  mat.userData.flat2DPatched = true;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uHaloColor = { value: specularCol };
     shader.uniforms.uHairShadow = { value: deepCol };
@@ -1927,6 +1932,7 @@ export function createClothingMaterial(
   });
 
   const isIll = profile?.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
+  material.userData.flat2DPatched = true;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uClothCel = { value: celMix };
     shader.uniforms.uClothPainterly = { value: painterly };
@@ -2208,7 +2214,7 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
           ? (2.0 / max(0.0001, projectionMatrix[1][1]))
           : (2.0 * max(0.0, -view.z) / max(0.0001, projectionMatrix[1][1]));
         float width = isOrtho
-          ? clamp(height * 0.0026 * uFlatInkGain, 0.00042, 0.0068) * smoothstep(0.04, 0.18, height)
+          ? clamp(height * 0.0021 * uFlatInkGain, 0.00035, 0.0056) * smoothstep(0.04, 0.18, height)
           : min(uThickness * mix(1.0, uFlatInkGain, uFlat2D), height * mix(0.0012, 0.0022 * uFlatInkGain, uFlat2D)) * smoothstep(0.08, 0.38, height);
         #ifdef HEAD_CONTOUR
         // Protect the facial contour from subpixel breakup in portrait views.

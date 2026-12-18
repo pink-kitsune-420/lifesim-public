@@ -6,6 +6,8 @@ import {
   evaluateUniversalHuman,
   FLAT_2D_STYLE_OPTIONS,
   FLAT_ANIME_UNIFORMS,
+  FlatAnimeLineartPass,
+  patchMaterialForFlat2D,
   resolveEffectiveFlat2DStyle,
   resolveFlatAnimeStyleParams,
   resolveMorphWeights,
@@ -426,5 +428,45 @@ describe('2.5D Flat-Anime Camera, Style Params & Baker Cache', () => {
     expect(counts.fills).toBeGreaterThan(4);
     expect(counts.strokes).toBeGreaterThan(10);
     expect(counts.texts).toContain('Kitsune');
+  });
+
+  it('idempotently patches standalone PBR materials for flat-2D mode and safely falls back in headless lineart pass', () => {
+    const stdMat = new THREE.MeshStandardMaterial({ color: '#f0b89c' });
+    const prevCompile = vi.fn();
+    stdMat.onBeforeCompile = prevCompile;
+
+    patchMaterialForFlat2D(stdMat);
+    expect(stdMat.userData.flat2DPatched).toBe(true);
+    const firstHook = stdMat.onBeforeCompile;
+    patchMaterialForFlat2D(stdMat);
+    expect(stdMat.onBeforeCompile).toBe(firstHook);
+
+    const mockShader = {
+      uniforms: {} as Record<string, unknown>,
+      fragmentShader: '#include <common>\nvoid main(){#include <tonemapping_fragment>}',
+    } as THREE.WebGLProgramParametersWithUniforms;
+    stdMat.onBeforeCompile(mockShader, {} as THREE.WebGLRenderer);
+    expect(prevCompile).toHaveBeenCalledTimes(1);
+    expect(mockShader.uniforms.uFlat2D).toBe(FLAT_ANIME_UNIFORMS.uFlat2D);
+    expect(mockShader.fragmentShader).toContain('FLAT2D_PBR_CEL_BLOCK');
+
+    // Non-PBR materials are ignored cleanly
+    const basicMat = new THREE.MeshBasicMaterial();
+    patchMaterialForFlat2D(basicMat);
+    expect(basicMat.userData.flat2DPatched).toBeUndefined();
+
+    // Lineart pass falls back to direct render on non-WebGL2/mock renderers and disposes cleanly
+    const lineart = new FlatAnimeLineartPass();
+    const fallbackRender = vi.fn();
+    const mockRenderer = {
+      capabilities: { isWebGL2: false },
+      getDrawingBufferSize: (out: THREE.Vector2) => out.set(800, 600),
+      render: fallbackRender,
+    } as unknown as THREE.WebGLRenderer;
+    const mockScene = new THREE.Scene();
+    const mockCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.05, 20);
+    lineart.render(mockRenderer, mockScene, mockCam, { inkColor: new THREE.Color('#2c1b2e'), inkGain: 1 });
+    expect(fallbackRender).toHaveBeenCalledWith(mockScene, mockCam);
+    lineart.dispose();
   });
 });
