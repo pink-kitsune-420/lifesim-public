@@ -146,6 +146,22 @@ export function drawAnimeLimb(
   }
 }
 
+let limbScratchCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+function getLimbScratchCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null {
+  if (!limbScratchCanvas) {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      limbScratchCanvas = document.createElement('canvas');
+    } else if (typeof OffscreenCanvas !== 'undefined') {
+      limbScratchCanvas = new OffscreenCanvas(w, h);
+    } else {
+      return null;
+    }
+  }
+  if (limbScratchCanvas.width < w) limbScratchCanvas.width = w;
+  if (limbScratchCanvas.height < h) limbScratchCanvas.height = h;
+  return limbScratchCanvas;
+}
+
 /**
  * Draw a continuous 2-segment anime limb (upper arm + forearm, or thigh + shin)
  * with a unified silhouette through the joint and no internal ball-cap seam.
@@ -176,6 +192,11 @@ export function drawAnimeJointedLimb(
     /** When set, draw a light inner contour only outside this path (e.g. the torso), so a front
      *  limb still separates from the limb behind it without a seam across the hip. */
     innerContourOutside?: Path2D;
+    /** When set (for bare legs layered over the torso), feather the upper hip root inside this
+     *  torso path so the leg emerges smoothly from the hip while solidly overlapping below. */
+    proximalFeather?: Path2D;
+    /** When set, draw a delicate medial inner-thigh contour line clipped inside the torso path. */
+    medialContourInTorso?: { torso: Path2D; strength: number };
     /** Model-sheet flesh edges in px along the 2D normal, [neg, pos], at station t of each bone. */
     edges?: { upper: (t: number) => [number, number]; lower: (t: number) => [number, number] };
   },
@@ -397,21 +418,171 @@ export function drawAnimeJointedLimb(
     return silhouette;
   }
 
+  const traceUpperHalfPlane = (targetCtx: CanvasRenderingContext2D, tMin: number, tMax: number) => {
+    const ext = Math.max(upper.radiusStart, rJ) * 3 + 40;
+    const ax0 = upper.start.x + ux * tMin;
+    const ay0 = upper.start.y + uy * tMin;
+    const ax1 = upper.start.x + ux * tMax;
+    const ay1 = upper.start.y + uy * tMax;
+    targetCtx.beginPath();
+    targetCtx.moveTo(ax0 - unx * ext, ay0 - uny * ext);
+    targetCtx.lineTo(ax0 + unx * ext, ay0 + uny * ext);
+    targetCtx.lineTo(ax1 + unx * ext, ay1 + uny * ext);
+    targetCtx.lineTo(ax1 - unx * ext, ay1 - uny * ext);
+    targetCtx.closePath();
+  };
+
+  const proxFeather = isSkin && openStartCap && typeof Path2D !== 'undefined' ? limbOpts?.proximalFeather : undefined;
+  let featherLayer: {
+    sc: HTMLCanvasElement | OffscreenCanvas;
+    lctx: CanvasRenderingContext2D;
+    bx: number;
+    by: number;
+    bw: number;
+    bh: number;
+  } | null = null;
+  const mainCtx = ctx;
+  if (
+    proxFeather &&
+    typeof mainCtx.getTransform === 'function' &&
+    typeof mainCtx.drawImage === 'function' &&
+    mainCtx.canvas &&
+    mainCtx.canvas.width > 1 &&
+    mainCtx.canvas.height > 1
+  ) {
+    const T = mainCtx.getTransform();
+    const cw = mainCtx.canvas.width;
+    const ch = mainCtx.canvas.height;
+    const pts = [
+      pStartPos,
+      pStartNeg,
+      pArrivePos,
+      pArriveNeg,
+      pJointPos,
+      pJointNeg,
+      pLeavePos,
+      pLeaveNeg,
+      pEndPos,
+      pEndNeg,
+      { x: upper.start.x - unx * upper.radiusStart * 1.4, y: upper.start.y - uny * upper.radiusStart * 1.4 },
+      { x: upper.start.x + unx * upper.radiusStart * 1.4, y: upper.start.y + uny * upper.radiusStart * 1.4 },
+      { x: lower.end.x - lnx * lower.radiusEnd * 1.4, y: lower.end.y - lny * lower.radiusEnd * 1.4 },
+      { x: lower.end.x + lnx * lower.radiusEnd * 1.4, y: lower.end.y + lny * lower.radiusEnd * 1.4 },
+    ];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of pts) {
+      const sx = T.a * p.x + T.c * p.y + T.e;
+      const sy = T.b * p.x + T.d * p.y + T.f;
+      if (sx < minX) minX = sx;
+      if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy;
+      if (sy > maxY) maxY = sy;
+    }
+    const pad = Math.max(8, upper.radiusStart * 1.6 * Math.hypot(T.a, T.b));
+    const bx = Math.max(0, Math.floor(minX - pad));
+    const by = Math.max(0, Math.floor(minY - pad));
+    const ex = Math.min(cw, Math.ceil(maxX + pad));
+    const ey = Math.min(ch, Math.ceil(maxY + pad));
+    const bw = ex - bx, bh = ey - by;
+    const sc = bw >= 2 && bh >= 2 ? getLimbScratchCanvas(cw, ch) : null;
+    const lctx = sc?.getContext('2d') as CanvasRenderingContext2D | null;
+    if (sc && lctx) {
+      lctx.save();
+      lctx.setTransform(1, 0, 0, 1, 0, 0);
+      lctx.clearRect(bx, by, bw, bh);
+      lctx.setTransform(T);
+      lctx.beginPath();
+      traceLimb(lctx);
+      ctx = lctx;
+      featherLayer = { sc, lctx, bx, by, bw, bh };
+    }
+  }
+
   ctx.fillStyle = fill;
   ctx.fill();
 
   if (isSkin && surface) {
-    surface.tube(upper.start.x, upper.start.y, j.x, j.y, (upper.radiusStart + rJ) * 0.5, isLeg ? 0.68 : 0.58);
-    surface.tube(j.x, j.y, lower.end.x, lower.end.y, (rJ + lower.radiusEnd) * 0.5, isLeg ? 0.68 : 0.58);
+    const legStr = isLeg ? 0.68 : 0.58;
+    const tubeFill = (x: number, y: number, u: number, v: number, r: number, strength = 1) => {
+      if (!featherLayer) {
+        surface.tube(x, y, u, v, r, strength);
+        return;
+      }
+      if (!(r > 0 && strength > 0)) return;
+      const len = Math.hypot(u - x, v - y);
+      if (len < 0.001) return;
+      const sign = (v - y) * 0.92 - (u - x) * 0.38 > 0 ? 1 : -1;
+      const a = (sign * r * (v - y)) / len,
+        b = (sign * r * (x - u)) / len;
+      const g = ctx.createLinearGradient(x - a, y - b, x + a, y + b);
+      const sp = surface.profile;
+      const dark = (val: number) => rgbaOf(sp.ink, val * sp.shadow);
+      const bright = (val: number) => rgbaOf(sp.rim, val * sp.light);
+      g.addColorStop(0, bright(0.09));
+      g.addColorStop(0.24, bright(sp.hard ? 0.18 : 0.36));
+      g.addColorStop(sp.hard ? 0.32 : 0.54, bright(0));
+      g.addColorStop(0.68 - 0.42 * sp.edge, dark(0.02));
+      g.addColorStop(0.68 + 0.42 * sp.edge, dark(0.43));
+      g.addColorStop(1, dark(sp.pixel ? 0.43 : 0.55));
+      ctx.save();
+      ctx.globalAlpha *= Math.min(1, strength);
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.restore();
+    };
+    const layerContact = (x: number, y: number, rx: number, ry: number, alpha = 0.5, angle = 0) => {
+      if (!featherLayer) {
+        surface.contact(x, y, rx, ry, alpha, angle);
+        return;
+      }
+      if (!(rx > 0 && ry > 0 && alpha > 0)) return;
+      ctx.save();
+      ctx.translate(x, y);
+      if (angle) ctx.rotate(angle);
+      ctx.scale(rx, ry);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      const a = alpha * surface.profile.shadow;
+      g.addColorStop(0, rgbaOf(surface.profile.ink, a));
+      g.addColorStop(0.45, rgbaOf(surface.profile.ink, a * 0.55));
+      g.addColorStop(0.85, rgbaOf(surface.profile.ink, a * 0.1));
+      g.addColorStop(1, rgbaOf(surface.profile.ink, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    };
+    const layerWash = (x: number, y: number, rx: number, ry: number, color: string, alpha: number, angle = 0) => {
+      if (!featherLayer) {
+        surface.wash(x, y, rx, ry, color, alpha, angle);
+        return;
+      }
+      if (!(rx > 0 && ry > 0 && alpha > 0)) return;
+      ctx.save();
+      ctx.translate(x, y);
+      if (angle) ctx.rotate(angle);
+      ctx.scale(rx, ry);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, rgbaOf(color, alpha));
+      g.addColorStop(0.45, rgbaOf(color, alpha * 0.55));
+      g.addColorStop(0.85, rgbaOf(color, alpha * 0.1));
+      g.addColorStop(1, rgbaOf(color, 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    };
+
+    tubeFill(upper.start.x, upper.start.y, j.x, j.y, (upper.radiusStart + rJ) * 0.5, legStr);
+    ctx.beginPath();
+    traceLimb(ctx);
+    tubeFill(j.x, j.y, lower.end.x, lower.end.y, (rJ + lower.radiusEnd) * 0.5, legStr);
     if (isLeg) {
       // Soft inner-thigh AO contact shadow + quad/calf light wash
       const medPos = uPt(0.32, -latSide, -0.2);
-      surface.contact(medPos.x, medPos.y, upper.radiusStart * 0.58, uLen * 0.22, 0.18 * (1 - legSideBlend));
+      layerContact(medPos.x, medPos.y, upper.radiusStart * 0.58, uLen * 0.22, 0.18 * (1 - legSideBlend));
       if (!style.render.cel) {
         const quadHi = uPt(0.36, -latSide * 0.25, 0);
-        surface.wash(quadHi.x, quadHi.y, upper.radiusStart * 0.36, uLen * 0.22, style.render.rimColor, 0.14);
+        layerWash(quadHi.x, quadHi.y, upper.radiusStart * 0.36, uLen * 0.22, style.render.rimColor, 0.14);
         const shinHi = lPt(0.34, 0, 0);
-        surface.wash(shinHi.x, shinHi.y, lower.radiusStart * 0.34, lLen * 0.24, style.render.rimColor, 0.12);
+        layerWash(shinHi.x, shinHi.y, lower.radiusStart * 0.34, lLen * 0.24, style.render.rimColor, 0.12);
       }
     }
   }
@@ -511,8 +682,8 @@ export function drawAnimeJointedLimb(
   // Proximal blend into the trunk. With the union outline the back limb sits fully under the
   // torso, and the front limb only needs blending where it overlaps the torso; elsewhere the
   // flat cap would erase the limb's own form shading and read as a pale rounded patch.
-  const capClip = limbOpts?.unionInk ? limbOpts.innerContourOutside : undefined;
-  if (isSkin && openStartCap && ctx.createRadialGradient && (!limbOpts?.unionInk || capClip)) {
+  const capClip = limbOpts?.unionInk && !proxFeather ? limbOpts.innerContourOutside : undefined;
+  if (isSkin && openStartCap && !proxFeather && ctx.createRadialGradient && (!limbOpts?.unionInk || capClip)) {
     if (capClip) ctx.clip(capClip);
     const proxR = upper.radiusStart * (isLeg ? 1.65 : 1.25);
     const pGrad = ctx.createRadialGradient(upper.start.x, upper.start.y, proxR * 0.1, upper.start.x, upper.start.y, proxR);
@@ -525,7 +696,52 @@ export function drawAnimeJointedLimb(
   }
   ctx.restore();
 
+  if (featherLayer && proxFeather) {
+    const { sc, lctx, bx, by, bw, bh } = featherLayer;
+    lctx.save();
+    lctx.clip(proxFeather);
+    traceUpperHalfPlane(lctx, -0.4, 0.055);
+    const fStart = uPt(-0.12, 0);
+    const fEnd = uPt(0.055, 0);
+    const dGrad = lctx.createLinearGradient(fStart.x, fStart.y, fEnd.x, fEnd.y);
+    dGrad.addColorStop(0, 'rgba(0,0,0,1)');
+    dGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    lctx.globalCompositeOperation = 'destination-out';
+    lctx.fillStyle = dGrad;
+    lctx.fill();
+    lctx.restore();
+    lctx.restore();
+
+    ctx = mainCtx;
+    mainCtx.save();
+    mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+    mainCtx.drawImage(sc as CanvasImageSource, bx, by, bw, bh, bx, by, bw, bh);
+    mainCtx.restore();
+  }
+
   if (outlineW > 0 && limbOpts?.unionInk) {
+    if (limbOpts.medialContourInTorso && isLeg && limbOpts.medialContourInTorso.strength > 0.05) {
+      const mStr = clamp(limbOpts.medialContourInTorso.strength, 0, 1);
+      const medSide = -latSide;
+      const medPts = [0.1, 0.22, 0.38, 0.6, 0.84].map((t) => uPt(t, medSide, legSwell(t, medSide, true)));
+      const mp0 = medPts[0]!, mp1 = medPts[medPts.length - 1]!;
+      ctx.save();
+      ctx.clip(limbOpts.medialContourInTorso.torso);
+      ctx.beginPath();
+      ctx.moveTo(mp0.x, mp0.y);
+      traceSmoothPts(ctx, medPts.slice(1));
+      const mGrad = ctx.createLinearGradient(mp0.x, mp0.y, medPts[2]!.x, medPts[2]!.y);
+      mGrad.addColorStop(0, rgbaOf(ink, 0));
+      mGrad.addColorStop(0.55, rgbaOf(ink, 0.42 * mStr));
+      mGrad.addColorStop(1, rgbaOf(ink, 0.54 * mStr));
+      ctx.strokeStyle = mGrad;
+      ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.54);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+      void mp1;
+    }
     if (limbOpts.innerContourOutside) {
       // Lighter inner contour (sides + foot end, open at the hip) only where this limb overlaps
       // something other than the torso, e.g. the far leg in three-quarter and side views.
@@ -1015,7 +1231,7 @@ export function drawAnimeTorsoAndPelvis(
     const stepX = Math.abs(dx) / (M - 1);
     if (stepX > 0.5) {
       const B = pelvisBasis;
-      const { pos, isTrunk } = pelvisShell;
+      const { pos, norm, isTrunk } = pelvisShell;
       const binY = new Float64Array(M).fill(-Infinity);
       binY[0] = pHipR[1];
       binY[M - 1] = pHipL[1];
@@ -1026,9 +1242,14 @@ export function drawAnimeTorsoAndPelvis(
         kMid = Math.min(M - 2, Math.max(1, Math.round(uMid * (M - 1))));
       }
       const nv = isTrunk.length;
+      const pitchT = clamp(underPitch / 0.35, 0, 1);
+      const vzMin = lerp(-1.1, -0.22, pitchT * pitchT * (3 - 2 * pitchT));
       for (let i = 0; i < nv; i++) {
         if (!isTrunk[i]) continue;
         const lx = pos[3 * i]!, ly = pos[3 * i + 1]!, lz = pos[3 * i + 2]!;
+        if (ly > 0.025) continue;
+        const vz = norm[3 * i]! * B.nr[2] + norm[3 * i + 1]! * B.nu[2] + norm[3 * i + 2]! * B.nf[2];
+        if (vz < vzMin) continue;
         const px = B.ox + lx * B.rx + ly * B.ux + lz * B.fx;
         const py = B.oy + lx * B.ry + ly * B.uy + lz * B.fy;
         for (let k = 1; k < M - 1; k++) {

@@ -1,5 +1,5 @@
 import { limbEdgesAt, modelSheetFor, pelvisMidlineAt, type LimbSegment } from './model-sheet-2d';
-import { drawPelvisWrap2D } from './pelvis-wrap-2d';
+import { buildPelvisOcclusionBuffer, drawPelvisWrap2D } from './pelvis-wrap-2d';
 import type {VectorParts} from './vector-parts';
 import { illustrator, type Illustration } from './illustration';
 import type { ModelShape } from '@lifesim/images';
@@ -254,14 +254,31 @@ function renderSingleActor(
     }
   };
 
-  const drawLeg = (side: 'l' | 'r') => {
+  const legHipDiff = (frame.joints.lHip?.z ?? 0) - (frame.joints.rHip?.z ?? 0);
+  const frontLegSide: 'l' | 'r' = Math.abs(legHipDiff) > 1e-4 ? (legHipDiff >= 0 ? 'l' : 'r') : frontSide;
+  const backLegSide: 'l' | 'r' = frontLegSide === 'l' ? 'r' : 'l';
+  const bareBiped = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed';
+  const underPitch = clamp(-Math.sin(frame.viewPitchRad ?? 0) / 0.86, 0, 1);
+  const cosYaw = Math.cos(frame.viewYawRad);
+  const absSinYaw = Math.abs(Math.sin(frame.viewYawRad));
+  const bothLegsOverTorso = bareBiped && (underPitch > 0.14 || (cosYaw > 0.25 && underPitch >= -0.25));
+  const frontLegOverTorso = bareBiped && (bothLegsOverTorso || absSinYaw > 0.16);
+  const medialVis = clamp(Math.max((Math.abs(cosYaw) - 0.15) / 0.45, underPitch * 1.15), 0, 1);
+
+  const drawLeg = (side: 'l' | 'r', overTorso = false) => {
     if(species.hideBipedalLegs)return;
     if(drawing && dressed)return drawing.leg(side);
     const { thigh, shin, opts } = legArgs(side);
+    const isFrontLeg = side === frontLegSide;
     drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, {
       ...opts,
       unionInk,
-      innerContourOutside: unionInk && side === frontSide ? torsoSilhouette : undefined,
+      innerContourOutside: unionInk && isFrontLeg ? torsoSilhouette : undefined,
+      proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
+      medialContourInTorso:
+        overTorso && unionInk && torsoSilhouette && medialVis > 0.05
+          ? { torso: torsoSilhouette, strength: medialVis * (isFrontLeg ? 0.88 : 0.72) }
+          : undefined,
     });
     if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
       drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
@@ -291,6 +308,18 @@ function renderSingleActor(
     if (hookCtx.mounts) species.nearContour();
   }
   let didUnionWrap = false;
+  let backLegDrawn = false;
+  let frontLegDrawn = false;
+  const finishBareLegsOverTorso = () => {
+    if (!backLegDrawn) {
+      drawLeg(backLegSide, bothLegsOverTorso);
+      backLegDrawn = true;
+    }
+    if (!frontLegDrawn && frontLegOverTorso) {
+      drawLeg(frontLegSide, true);
+      frontLegDrawn = true;
+    }
+  };
   for (const part of frame.drawOrder) {
     switch (part) {
       case 'back-hair':
@@ -301,7 +330,10 @@ function renderSingleActor(
         break;
       case 'back-leg':
         inkOnce();
-        drawLeg(backSide);
+        if (!bothLegsOverTorso && !backLegDrawn) {
+          drawLeg(backLegSide, false);
+          backLegDrawn = true;
+        }
         break;
       case 'torso': {
         inkOnce();
@@ -310,9 +342,29 @@ function renderSingleActor(
         didUnionWrap = canUnionWrap;
         if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk, sheet, pelvisShell, skipPelvisWrap: canUnionWrap });
         hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
+        if (bareBiped) finishBareLegsOverTorso();
         break;
       }
-      case 'pelvis':
+      case 'pelvis': {
+        if (!backLegDrawn) {
+          inkOnce();
+          drawLeg(backLegSide, bothLegsOverTorso);
+          backLegDrawn = true;
+        }
+        if (!frontLegDrawn) {
+          inkOnce();
+          drawLeg(frontLegSide, frontLegOverTorso);
+          frontLegDrawn = true;
+        }
+        const canOcc = didUnionWrap && !!pelvisShell && typeof ctx.getTransform === 'function' && !!ctx.canvas;
+        const occBuf = canOcc
+          ? buildPelvisOcclusionBuffer(frame, pelvisShell, ctx.canvas.width, ctx.canvas.height, ctx.getTransform(), {
+              l: limbEdges('lThigh', 'lShin'),
+              r: limbEdges('rThigh', 'rShin'),
+            })
+          : null;
+        frame.maskPelvisOcclusion = occBuf?.maskPelvisOcclusion;
+        frame.isPelvisPointOccluded = occBuf?.isPelvisPointOccluded;
         if (didUnionWrap && pelvisShell && torsoSilhouette && lLegSilhouette && rLegSilhouette) {
           const wrapClip = new Path2D();
           wrapClip.addPath(torsoSilhouette);
@@ -320,7 +372,7 @@ function renderSingleActor(
           wrapClip.addPath(rLegSilhouette);
           ctx.save();
           ctx.clip(wrapClip);
-          drawPelvisWrap2D(ctx, frame, pelvisShell, palette, style);
+          drawPelvisWrap2D(ctx, frame, pelvisShell, palette, style, { occBuf });
           ctx.restore();
         }
         if (!actor.drawLower) species.waistCollar();
@@ -328,8 +380,13 @@ function renderSingleActor(
         if(drawing && dressed)drawing.body();else drawAnimeClothing(ctx, frame, palette, topFill, botFill, style, species.hideBipedalLegs, source.upperSkin ? source.skin : undefined, species.surface);
         hookCalls += invokeAttachmentHooks(hooks, 'over-clothes', hookCtx);
         break;
+      }
       case 'front-leg':
-        drawLeg(frontSide);
+        inkOnce();
+        if (!frontLegOverTorso && !frontLegDrawn) {
+          drawLeg(frontLegSide, false);
+          frontLegDrawn = true;
+        }
         break;
       case 'head':
         if(drawing)drawing.head();else {

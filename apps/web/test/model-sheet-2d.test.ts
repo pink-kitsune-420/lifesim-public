@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_POSES, resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import { LIMB_SEGMENTS, SHEET_YAWS, limbEdgesAt, modelSheetFor, pelvisMidlineAt, torsoEdgesAt } from '../src/lib/rig2d/model-sheet-2d';
-import { drawPelvisWrap2D, pelvisWrapShadeValue } from '../src/lib/rig2d/pelvis-wrap-2d';
+import { buildPelvisOcclusionBuffer, drawPelvisWrap2D, pelvisWrapShadeValue } from '../src/lib/rig2d/pelvis-wrap-2d';
 import { evaluateRig2DFrame } from '../src/lib/rig2d/rig2d-skeleton';
 
 const style = resolveArtStyle('soft-anime-cel');
@@ -128,5 +128,41 @@ describe('2D model sheet', () => {
       yawDeg: 0,
     });
     expect(drawPelvisWrap2D({} as CanvasRenderingContext2D, frame, sheet.pelvisShell, palette, style)).toBe(false);
+  });
+
+  it('occludes the midline anus/introitus behind near thigh and buttock cheek in 3/4 views while leaving yaw 0 under view clear', () => {
+    const midAnal = pelvisMidlineAt(sheet.pelvis, sheet.pelvis.sLow + 0.06);
+    const midIntro = pelvisMidlineAt(sheet.pelvis, sheet.pelvis.sLow + 0.008);
+    const ident = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } as DOMMatrixReadOnly;
+    const mk = (yawDeg: number, pitchDeg: number) => {
+      const f = evaluateRig2DFrame({
+        pose: BUILTIN_POSES['studio-stand'],
+        palette,
+        stageWidth: 400,
+        stageHeight: 400,
+        centerX: 200,
+        groundY: 360,
+        figureHeightPx: 300,
+        yawDeg,
+        pitchDeg,
+      });
+      return buildPelvisOcclusionBuffer(f, sheet.pelvisShell, 400, 400, ident)!;
+    };
+
+    const frontUnder = mk(0, -65);
+    expect(frontUnder).toBeTruthy();
+    expect(frontUnder.isPelvisPointOccluded(0, midIntro.y, midIntro.z, 0.012)).toBe(false);
+    expect(frontUnder.isPelvisPointOccluded(0, midAnal.y, midAnal.z, 0.012)).toBe(false);
+
+    const turnUnder = mk(60, -65);
+    expect(turnUnder.isPelvisPointOccluded(0, midAnal.y, midAnal.z, 0.012)).toBe(true);
+
+    const rearQtr120 = mk(120, 0);
+    expect(rearQtr120.isPelvisPointOccluded(0, midAnal.y, midAnal.z, 0.012)).toBe(true);
+
+    const rearQtr150 = mk(150, 0);
+    expect(rearQtr150.isPelvisPointOccluded(0, midAnal.y, midAnal.z, 0.012)).toBe(true);
+
+    expect(buildPelvisOcclusionBuffer(evaluateRig2DFrame({ pose: BUILTIN_POSES['studio-stand'], palette, stageWidth: 400, stageHeight: 400 }), sheet.pelvisShell, 0, 0, ident)).toBeNull();
   });
 });

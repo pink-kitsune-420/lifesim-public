@@ -163,14 +163,21 @@ export interface Rig2DActorFrame {
   projectWorld?: Rig2DWorldProjector;
   /** Stage pixels per body metre (live: the projector's scale; otherwise the 1.68 m figure). */
   pxPerMetre: number;
-  /**
-   * Projects a point given in the pelvis frame (metres from the hip-socket centre: x toward the
-   * left socket, y toward the neck, z forward). Live, it follows the 3D pelvis exactly; otherwise it
-   * turns with the view about the 2D hips.
-   */
+  /** Projects a point given in the pelvis frame (metres from the hip-socket centre). */
   projectPelvis: (x: number, y: number, z: number) => Rig2DPoint;
   /** The body's measured midline round the pelvis (set by the puppet when it has a model sheet). */
   pelvisMidline?: Rig2DPelvisMidline;
+  /**
+   * Pixel-accurate 3D depth mask over the pelvis region (buttock cheeks + posed thighs/shins):
+   * erases parts of an offscreen layer sitting behind the cheeks or legs in camera space.
+   */
+  maskPelvisOcclusion?: (
+    layerCtx: CanvasRenderingContext2D,
+    surfaceZAt: (frameX: number, frameY: number) => number,
+    biasM?: number,
+  ) => void;
+  /** Fast 3D depth-buffer test at a pelvis-local point (lx, ly, lz) in metres. */
+  isPelvisPointOccluded?: (lx: number, ly: number, lz: number, biasM?: number) => boolean;
   viewAngle: Rig2DViewAngle;
   viewYawRad: number;
   viewPitchRad: number;
