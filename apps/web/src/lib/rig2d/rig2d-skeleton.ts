@@ -1430,6 +1430,27 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     };
   }
 
+  // Shoulder weld for steep pitch near profile: a rigid camera tilt lifts the near shoulder above the
+  // neck, but the flat 2D trunk keeps its shoulder line level there (anime-anatomy-2d sidePitchBlend).
+  // Move each shoulder to the trunk's line and carry its elbow and wrist with it, so the arm stays on
+  // the body. Identical at pitch 0 and at frontal yaw.
+  {
+    const absSinYaw = Math.abs(sinYaw);
+    const sideT = clamp((absSinYaw - 0.28) / (0.86 - 0.28), 0, 1);
+    const weld = sideT * sideT * (3 - 2 * sideT) * clamp(Math.abs(sinCamPitch), 0, 1);
+    if (weld > 0) {
+      const shY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
+      const shift = (s: 'lShoulder' | 'rShoulder', e: 'lElbow' | 'rElbow', w: 'lWrist' | 'rWrist') => {
+        const dy = (shY - joints[s].y) * weld;
+        joints[s] = { ...joints[s], y: joints[s].y + dy };
+        joints[e] = { ...joints[e], y: joints[e].y + dy };
+        joints[w] = { ...joints[w], y: joints[w].y + dy };
+      };
+      shift('lShoulder', 'lElbow', 'lWrist');
+      shift('rShoulder', 'rElbow', 'rWrist');
+    }
+  }
+
   const unit = figureHeightPx / 168; // ~1 px per cm at standard height
   const pitchMix = clamp(Math.abs(sinCamPitch), 0, 1);
   const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);

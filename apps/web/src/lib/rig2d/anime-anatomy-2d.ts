@@ -1235,9 +1235,13 @@ export function drawAnimeTorsoAndPelvis(
   const shTopSideL = cxN - dir * Math.max(shoulderJointHalf * 0.55, shHalf * 0.52);
   const pNeckTopR = lp(cxHHead + dir * neckHalf, neckTopY, cxHHead + dir * neckHalf * 0.88, neckTopY);
   const pShRC1 = lp(cxN + dir * neckHalf * 1.02, lerp(neckTopY, neckBaseY, 0.72), cxN + dir * neckHalf * 0.92, lerp(neckTopY, neckBaseY, 0.84));
+  // In profile both shoulder joints sit on the neck line; push each shoulder top outward toward the
+  // profile slope (never inward, so 3/4 shoulders still cover the arm roots) so the neck can't pinch.
+  const outward = (x: number, toward: number, side: number) => (side * (toward - x) > 0 ? lerp(x, toward, sideBlend) : x);
   const pShRTop: [number, number] = [
-    lerp(rShPt.x, shTopSideR, sidePitchBlend),
-    lerp(rShPt.y - rArmR * 0.92, shY - rArmR * 0.48 * cosCamP, sidePitchBlend),
+    lerp(outward(rShPt.x, shTopSideR, dir), shTopSideR, sidePitchBlend),
+    // The skeleton already welds this shoulder onto the trunk line at steep pitch; only the cap flattens.
+    rShPt.y - rArmR * lerp(0.92, 0.48 * cosCamP, sidePitchBlend),
   ];
   const pShRC2: [number, number] = [lerp(cxN, pShRTop[0], 0.52), neckBaseY + (0.1 + 0.25 * sideBlend) * unit * cosCamP];
   const pShR = lp(rShPt.x, rShPt.y + rArmR * 0.14 * cosCamP, cxN + dir * Math.max(shoulderJointHalf * 0.92, shHalf * 0.58), shY + 0.6 * unit * cosCamP);
@@ -1267,8 +1271,9 @@ export function drawAnimeTorsoAndPelvis(
   let pAxillaL = lp(cxN - dir * axillaHalf, lAxYFront, backX - dir * 0.6 * unit, lAxYSide);
   const pShL = lp(lShPt.x, lShPt.y + lArmR * 0.14 * cosCamP, cxN - dir * Math.max(shoulderJointHalf * 0.92, shHalf * 0.56), shY + 0.4 * unit * cosCamP);
   const pShLTop: [number, number] = [
-    lerp(lShPt.x, shTopSideL, sidePitchBlend),
-    lerp(lShPt.y - lArmR * 0.92, shY - lArmR * 0.48 * cosCamP, sidePitchBlend),
+    lerp(outward(lShPt.x, shTopSideL, -dir), shTopSideL, sidePitchBlend),
+    // The skeleton already welds this shoulder onto the trunk line at steep pitch; only the cap flattens.
+    lShPt.y - lArmR * lerp(0.92, 0.48 * cosCamP, sidePitchBlend),
   ];
   const pNeckLC1: [number, number] = [lerp(cxN, pShLTop[0], 0.52), neckBaseY + (0.1 + 0.25 * sideBlend) * unit * cosCamP];
   const pNeckLC2 = lp(cxN - dir * neckHalf * 1.02, lerp(neckTopY, neckBaseY, 0.74), cxN - dir * neckHalf * 1.02, neckBaseY);
