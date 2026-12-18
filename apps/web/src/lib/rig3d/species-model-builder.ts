@@ -1,6 +1,6 @@
 import { createExtensionBlend, createFinSupport } from './extension-motion';
 import type { LocalCore } from './body-clearance';
-import { finishExtension } from './surface-finish';
+import { finishEquineCoat, finishExtension } from './surface-finish';
 import { buildLoft } from './loft';
 import { animateSecondaryArm, secondaryArmGeometry } from './secondary-arms';
 import { hasFoot } from './mobility';
@@ -8,11 +8,13 @@ import { fitExtension, registerExtension } from './skin-pick';
 import { paintRestSurface } from './skin-ink';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { equineWing, muzzleByHead, nasalSurface, nasalTip } from './muzzle-fit';
+import { hipRadius, hipRelief } from './hindquarter-profile';
+import { hindquarterDriver, sculptCroup, sculptHindThigh } from './centaur-muscles';
 import { legDepth, upperLegRadius } from './centaur-contact';
 import * as THREE from 'three';
 import { createWalkingSupport, type WalkingSupport } from './body-animation';
 import { stageSupport } from './stage-shadow';
-import { FANTASY_SPECIES } from '@lifesim/bundled';
+import { FANTASY_SPECIES, SPECIES_PIGMENTS } from '@lifesim/bundled';
 import type { ArtStyleRender, CoatColorId, RigPalette, SpeciesModelId, TailStyleId } from '@lifesim/bundled';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
 import { resolveBodyPlanDescriptor, type BodyPlanDescriptor } from './body-plan';
@@ -177,6 +179,10 @@ export function applySpeciesMarkings(geometry: THREE.BufferGeometry, ev: Evaluat
   geometry.setAttribute('regionTint', tint);
 }
 
+export function centaurCoatColor(pal: RigPalette) {
+  return new THREE.Color(pal.coatColor ? pal.skin : SPECIES_PIGMENTS.centaur.base);
+}
+
 export function createSpeciesModelController(opts: {
   pal: RigPalette;
   render?: ArtStyleRender;
@@ -236,6 +242,7 @@ export function createSpeciesModelController(opts: {
 
   const supports: ReturnType<typeof stageSupport>[] = [];
   const walking: WalkingSupport[] = [];
+  const hindquarters: (() => void)[] = [];
   const contactCores: LocalCore[] = [];
   function chainCores(label: string, chain: THREE.Bone[], tip: THREE.Vector3, radius: (t: number) => number) {
     chain.forEach((bone, i) => {
@@ -263,7 +270,8 @@ export function createSpeciesModelController(opts: {
   const hairCol = new THREE.Color(pal.hair || '#3a2a30');
 
   const naturalCoat = (id: string) => {
-    if (coatId !== 'match-skin') return skinCol;
+    if (coatId === 'match-skin') return skinCol;
+    if (coatId !== 'species-palette' && coatId !== 'species-markings') return skinCol;
     const natural = id === 'fox' ? '#bf562b' : id === 'wolf' ? '#6a7280' : id === 'cat' ? '#755540' : id === 'dog' ? '#9c5a39' : '#ad714e';
     return new THREE.Color(natural).lerp(hairCol, 0.12);
   };
@@ -271,6 +279,15 @@ export function createSpeciesModelController(opts: {
   const isChitin = bodyPlan.surfaceMedium === 'chitin';
   const isMech = bodyPlan.surfaceMedium === 'synth-metal';
   const isGel = bodyPlan.surfaceMedium === 'translucent-gel';
+  if (isGel) {
+    if (activeSpecies === 'jelly') {
+      skinCol.lerp(new THREE.Color('#6e0857'), 0.34);
+    } else {
+      skinCol.setRGB(skinCol.r * 0.20 + 0.015, skinCol.g * 0.85 + 0.18, skinCol.b * 1.05 + 0.32);
+    }
+  } else if (pal.speciesPigment?.accent && (coatId === 'species-palette' || coatId === 'species-markings')) {
+    shadeCol.lerp(new THREE.Color(pal.speciesPigment.accent), 0.24);
+  }
 
   // Pooled <= 4-attrib MeshStandardMaterial across all species parts
   const coatMat = trackMat(
@@ -280,11 +297,12 @@ export function createSpeciesModelController(opts: {
       roughness: isGel ? 0.12 : isChitin ? 0.16 : isMech ? 0.24 : isScaly ? 0.34 : 0.68,
       metalness: isMech ? 0.82 : isChitin ? 0.14 : isScaly ? 0.08 : 0.0,
       transparent: isGel,
-      opacity: isGel ? 0.68 : 1.0,
+      opacity: isGel ? (activeSpecies === 'jelly' ? 0.86 : 0.72) : 1.0,
+      depthWrite: !isGel,
       side: THREE.DoubleSide,
     }),
   );
-  coatMat.customProgramCacheKey = () => `species_coat_${isGel ? 'gel' : 'solid'}_v1`;
+  coatMat.customProgramCacheKey = () => `species_coat_${isGel ? 'gel' : 'solid'}_v2`;
 
   finishExtension(coatMat, bodyPlan.surfaceMedium);
 
@@ -1171,21 +1189,39 @@ export function createSpeciesModelController(opts: {
         if (cow) {
           oval('species_muzzle_bovine', [0, -41, 34], [40, 20, 25], pinkInnerCol);
         } else {
-          const snout = trackGeo(
-            buildLoft(
-              16,
-              18,
-              (t, u) => {
-                const a = 2 * Math.PI * u;
-                const taper = (1 - 0.5 * t) * (1 - THREE.MathUtils.smoothstep(t, 0.81, 1));
-                return [Math.cos(a) * 36 * taper, -37 - 10 * t + Math.sin(a) * 19 * taper, 10 + 62 * t];
-              },
-              (t, u, out) => out.copy(nose).lerp(bellyCol, Math.max(0, -Math.sin(u * Math.PI * 2)) * 0.55),
-            ),
-          );
-          const mesh = new THREE.Mesh(snout, coatMat);
-          mesh.name = 'species_muzzle_kobold';
-          face.add(mesh);
+          const buildKoboldJaw = (upper: boolean) =>
+            trackGeo(
+              buildLoft(
+                16,
+                18,
+                (t, u) => {
+                  const a = 2 * Math.PI * u;
+                  const taper = (1 - 0.5 * t) * (1 - THREE.MathUtils.smoothstep(t, 0.81, 1));
+                  const sy = Math.sin(a);
+                  const yBase = upper ? Math.max(-0.18, sy) : Math.min(0.18, sy);
+                  return [Math.cos(a) * (upper ? 36 : 32) * taper, -37 - 10 * t + yBase * 18 * taper, 10 + (upper ? 62 : 56) * t];
+                },
+                (t, u, out) => out.copy(nose).lerp(bellyCol, Math.max(0, -Math.sin(u * Math.PI * 2)) * 0.55),
+              ),
+            );
+          const upperSnout = new THREE.Mesh(buildKoboldJaw(true), coatMat);
+          upperSnout.name = 'species_muzzle_kobold';
+          face.add(upperSnout);
+          if (!externalJaw && headBone) {
+            externalJaw = new THREE.Group();
+            externalJaw.name = 'species_jaw';
+            externalJaw.position.copy(ev.oralLandmarks.tmjPivot).sub(headJoint);
+            headMod.add(externalJaw);
+          }
+          const lowerSnout = new THREE.Mesh(buildKoboldJaw(false), coatMat);
+          lowerSnout.name = 'species_jaw_mandible_kobold';
+          lowerSnout.scale.setScalar(scale);
+          if (externalJaw) {
+            lowerSnout.position.copy(eyeMid).sub(externalJaw.position);
+            externalJaw.add(lowerSnout);
+          } else {
+            face.add(lowerSnout);
+          }
         }
         for (const s of [-1, 1]) {
           oval('species_nostril_' + s, [s * (cow ? 19 : 9), cow ? -40 : -38, cow ? 55 : 61], cow ? [6, 4, 2.4] : [3.4, 2.3, 1.5], contrast, s * 0.45);
@@ -1325,53 +1361,79 @@ export function createSpeciesModelController(opts: {
         frill.position.set(side * 0.068, eyeMid.y - 0.01, eyeMid.z - 0.042);
         headMod.add(frill);
       }
-      const snoutGeo = trackGeo(
-        buildLoft(
-          16,
-          16,
-          (t, u) => {
-            const ang = u * Math.PI * 2;
-            const len = (headMorph === 'snout-draconic' ? 0.074 : 0.056) * ev.headSize;
-            const ridge = Math.max(0, Math.sin(ang)) > 0.78 ? 1.12 : 1.0;
-            return [
-              Math.cos(ang) * (0.042 - 0.024 * Math.pow(t, 0.85)) * ev.headSize,
-              Math.sin(ang) * (0.03 - 0.015 * Math.pow(t, 0.9)) * ridge * ev.headSize - 0.006 * t,
-              t * len,
-            ];
-          },
-          (t, u, out) => {
-            const ventral = Math.max(0, -Math.sin(u * Math.PI * 2));
-            return out
-              .copy(skinCol)
-              .lerp(bellyCol, ventral * 0.65)
-              .lerp(hornCol, Math.max(0, t - 0.82) * 2.2);
-          },
-        ),
-      );
-      const snout = new THREE.Mesh(snoutGeo, coatMat);
+      const buildReptileJaw = (upper: boolean) =>
+        trackGeo(
+          buildLoft(
+            16,
+            16,
+            (t, u) => {
+              const ang = u * Math.PI * 2;
+              const len = (headMorph === 'snout-draconic' ? 0.074 : 0.056) * (upper ? 1 : 0.92) * ev.headSize;
+              const sy = Math.sin(ang);
+              const clampedY = upper ? Math.max(-0.12, sy) : Math.min(0.12, sy);
+              const ridge = upper && sy > 0.78 ? 1.12 : 1.0;
+              return [
+                Math.cos(ang) * (0.042 - 0.024 * Math.pow(t, 0.85)) * (upper ? 1 : 0.88) * ev.headSize,
+                clampedY * (0.029 - 0.014 * Math.pow(t, 0.9)) * ridge * ev.headSize - 0.006 * t,
+                t * len,
+              ];
+            },
+            (t, u, out) => {
+              const ventral = Math.max(0, -Math.sin(u * Math.PI * 2));
+              return out
+                .copy(skinCol)
+                .lerp(bellyCol, ventral * 0.65)
+                .lerp(hornCol, Math.max(0, t - 0.82) * 2.2);
+            },
+          ),
+        );
+      const snout = new THREE.Mesh(buildReptileJaw(true), coatMat);
       snout.name = `species_muzzle_${headMorph}`;
       snout.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.006, -0.008));
       headMod.add(snout);
+      if (!externalJaw) {
+        externalJaw = new THREE.Group();
+        externalJaw.name = 'species_jaw';
+        externalJaw.position.copy(ev.oralLandmarks.tmjPivot).sub(headJoint);
+        headMod.add(externalJaw);
+      }
+      const lowerSnout = new THREE.Mesh(buildReptileJaw(false), coatMat);
+      lowerSnout.name = `species_jaw_mandible_${headMorph}`;
+      lowerSnout.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.004, -0.008)).sub(externalJaw.position);
+      externalJaw.add(lowerSnout);
     } else if (headMorph === 'beak-avian') {
-      const beakGeo = trackGeo(
-        buildLoft(
-          14,
-          14,
-          (t, u) => {
-            const ang = u * Math.PI * 2;
-            const len = 0.056 * ev.headSize;
-            const w = 0.024 * Math.pow(1 - t, 0.72) * ev.headSize;
-            const h = 0.022 * Math.pow(1 - t, 0.68) * ev.headSize;
-            const hook = -0.016 * Math.pow(t, 2.2) * ev.headSize;
-            return [Math.cos(ang) * w, Math.sin(ang) * h + hook, t * len];
-          },
-          (t, _u, out) => out.copy(new THREE.Color('#c88d36')).lerp(darkCol, Math.pow(t, 2.0) * 0.72),
-        ),
-      );
-      const beak = new THREE.Mesh(beakGeo, coatMat);
+      const buildBeakJaw = (upper: boolean) =>
+        trackGeo(
+          buildLoft(
+            14,
+            14,
+            (t, u) => {
+              const ang = u * Math.PI * 2;
+              const len = 0.056 * (upper ? 1 : 0.86) * ev.headSize;
+              const sy = Math.sin(ang);
+              const clampedY = upper ? Math.max(-0.1, sy) : Math.min(0.1, sy);
+              const w = 0.024 * Math.pow(1 - t, 0.72) * (upper ? 1 : 0.85) * ev.headSize;
+              const h = 0.021 * Math.pow(1 - t, 0.68) * ev.headSize;
+              const hook = upper ? -0.016 * Math.pow(t, 2.2) * ev.headSize : -0.005 * Math.pow(t, 1.8) * ev.headSize;
+              return [Math.cos(ang) * w, clampedY * h + hook, t * len];
+            },
+            (t, _u, out) => out.copy(new THREE.Color('#c88d36')).lerp(darkCol, Math.pow(t, 2.0) * 0.72),
+          ),
+        );
+      const beak = new THREE.Mesh(buildBeakJaw(true), coatMat);
       beak.name = 'species_beak_avian';
       beak.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.005, -0.004));
       headMod.add(beak);
+      if (!externalJaw) {
+        externalJaw = new THREE.Group();
+        externalJaw.name = 'species_jaw';
+        externalJaw.position.copy(ev.oralLandmarks.tmjPivot).sub(headJoint);
+        headMod.add(externalJaw);
+      }
+      const lowerBeak = new THREE.Mesh(buildBeakJaw(false), coatMat);
+      lowerBeak.name = 'species_jaw_mandible_beak';
+      lowerBeak.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.003, -0.004)).sub(externalJaw.position);
+      externalJaw.add(lowerBeak);
       // Feathered ear-plume crests for Harpy / Avian
       for (const side of [-1, 1]) {
         const crestGeo = trackGeo(
@@ -1803,6 +1865,7 @@ export function createSpeciesModelController(opts: {
 
   // ── 4. Extra Arms (`armPairs >= 2` -> Arachne / Multi-limb) ──
   let gestureWeight = 0;
+  let wingWeight: number | undefined;
   const animatedLimbBones: { bone: THREE.Bone; role: string; index: number; side?: number }[] = [];
   if (bodyPlan.armPairs >= 2) {
     for (let p = 1; p < bodyPlan.armPairs; p++) {
@@ -1839,12 +1902,31 @@ export function createSpeciesModelController(opts: {
   };
   if (bodyPlan.lowerBody === 'quadruped' && hipsBone) {
     // Centaur equine barrel + croup + 4 articulated legs
+    // The upper body retains its own skin. Explicit coat choices arrive
+    // already resolved in the palette, including Match Skin Tone.
+    const horseCoat = centaurCoatColor(pal);
+    const points = horseCoat.clone().lerp(new THREE.Color('#251917'), .78);
+    const undercoat = horseCoat.clone().lerp(new THREE.Color('#f3d5b6'), .30);
+    const trunkMat = trackMat(coatMat.clone());
+    const legMat = trackMat(coatMat.clone());
+    if (bodyPlan.surfaceMedium === 'fur') {
+      trunkMat.roughness = legMat.roughness = .87;
+      finishEquineCoat(trunkMat, false);
+      finishEquineCoat(legMat, true);
+    }
+    const barrelStation = (row: number) => {
+      const i = row * 36;
+      return i <= 14 ? i / 20 : .70 + .30 * Math.sin((i - 14) / 22 * Math.PI / 2);
+    };
     const barrelGeo = trackGeo(
       buildLoft(
-        20,
-        22,
-        (t, u) => {
+        36,
+        36,
+        (row, u) => {
           const ang = u * Math.PI * 2;
+          // Keep the original shoulder stations. Sweep the last sections
+          // around the croup so the rear face gets enough samples.
+          const t = barrelStation(row);
           const swell = Math.pow(Math.max(0, Math.sin(t * Math.PI)), 0.36) * (1.18 - 0.15 * Math.cos(t * Math.PI * 4));
           const rx = 0.16 * swell;
           const ry = 0.185 * swell;
@@ -1852,22 +1934,89 @@ export function createSpeciesModelController(opts: {
           const shoulder = 1 - THREE.MathUtils.smoothstep(t, 0.11, 0.38);
           const y = yOff + Math.sin(ang) * ry;
           const neck = shoulder * THREE.MathUtils.smoothstep(y, -0.19, 0.03);
-          return [Math.cos(ang) * rx * (1 - 0.17 * neck), y - shoulder * 0.057, 0.176 - t * 0.926 - 0.051 * neck];
+          const z = .176 - t * .926 - .051 * neck;
+          const blend = THREE.MathUtils.smoothstep(t, .61, .78);
+          const q = Math.max(0, (t - .70) / .30);
+          const arc = Math.sqrt(Math.max(0, 1 - q * q));
+          const x = Math.cos(ang) * THREE.MathUtils.lerp(rx * (1 - .17 * neck), hipRadius * arc, blend);
+          // Paired gluteal masses above, descending hamstrings below.
+          // Leave a narrow, shallow midline under the tail.
+          const { muscle, seat, tuck } = hipRelief(x);
+          const vertical = Math.sin(ang) * arc;
+          const hipY = -.077 - .035 * q + vertical * (.222 + .019 * muscle)
+            + .022 * Math.min(0, vertical) * muscle + .014 * Math.max(0, vertical) * q;
+          const contour = THREE.MathUtils.smoothstep(t, .77, .98) *
+            (1 - THREE.MathUtils.smoothstep(vertical, .18, .86));
+          // Roll the underside up between the thighs. Extend each outer
+          // mass towards its leg, clear of the central attachment surface.
+          const lower = THREE.MathUtils.smoothstep(-hipY, .19, .32) * THREE.MathUtils.smoothstep(t, .70, .90);
+          return [
+            x,
+            THREE.MathUtils.lerp(y - shoulder * .057, hipY, blend) + lower * (.056 * tuck - .006 * muscle),
+            z - seat * contour + lower * (.022 * tuck - .023 * muscle),
+          ];
         },
-        (t, u, out) => {
+        (row, u, out) => {
+          const t = barrelStation(row);
           const ventral = Math.max(0, -Math.sin(u * Math.PI * 2));
           return out
-            .copy(skinCol)
-            .lerp(bellyCol, ventral * 0.38)
-            .lerp(shadeCol, t * 0.25);
+            .copy(horseCoat)
+            .lerp(undercoat, ventral ** 3 * .46)
+            .lerp(points, .13 * t + .18 * Math.max(0, Math.sin(u * Math.PI * 2)) ** 5);
         },
       ),
     );
+    sculptCroup(barrelGeo);
+    // Grade the flanks into a darker crease below the tail. Use rest
+    // coordinates so both the skinned coat and attached surfaces share it.
+    const coatPosition = barrelGeo.getAttribute('position');
+    const coatColors = barrelGeo.getAttribute('color');
+    const uv = barrelGeo.getAttribute('uv');
+    for (let i = 0; i < coatPosition.count; i++) {
+      uv.setY(i, barrelStation(uv.getY(i)));
+      const x = Math.abs(coatPosition.getX(i));
+      const y = coatPosition.getY(i);
+      const rear = THREE.MathUtils.smoothstep(-coatPosition.getZ(i), .49, .69);
+      const medial = (1 - THREE.MathUtils.smoothstep(x, .012, .115)) *
+        (1 - THREE.MathUtils.smoothstep(y, -.105, .035));
+      const innerThigh = THREE.MathUtils.smoothstep(-y, .17, .30) * (1 - THREE.MathUtils.smoothstep(x, .015, .082));
+      const shade = 1 + rear * (.11 - .46 * medial - .18 * innerThigh);
+      coatColors.setXYZ(i, coatColors.getX(i) * shade, coatColors.getY(i) * shade, coatColors.getZ(i) * shade);
+    }
     contactCores.push({id: 'equine trunk', bone: hipsBone, start: new THREE.Vector3(0, -0.106, 0),
       end: new THREE.Vector3(0, -0.1, -0.574), radius: 0.18});
-    const barrel = new THREE.Mesh(barrelGeo, coatMat);
-    barrel.name = 'species_centaur_equine_barrel';
-    hipsBone.add(barrel);
+    const taurS0 = bonesByName.taurSpine0;
+    const taurS1 = bonesByName.taurSpine1;
+    let barrel: THREE.Mesh;
+    if (taurS0 && taurS1 && opts.skeleton.bones.includes(hipsBone) && opts.skeleton.bones.includes(taurS0) && opts.skeleton.bones.includes(taurS1)) {
+      const bIds = [
+        opts.skeleton.bones.indexOf(hipsBone),
+        opts.skeleton.bones.indexOf(taurS0),
+        opts.skeleton.bones.indexOf(taurS1),
+      ] as const;
+      const uvAttr = barrelGeo.getAttribute('uv');
+      const bIdx = new THREE.Uint16BufferAttribute(new Uint16Array(uvAttr.count * 4), 4);
+      const bW = new THREE.Float32BufferAttribute(new Float32Array(uvAttr.count * 4), 4);
+      for (let i = 0; i < uvAttr.count; i++) {
+        const t = uvAttr.getY(i);
+        const s = THREE.MathUtils.clamp(t * 2, 0, 2);
+        const lo = Math.min(1, Math.floor(s));
+        const f = THREE.MathUtils.smoothstep(s - lo, 0, 1);
+        bIdx.setXY(i, bIds[lo]!, bIds[lo + 1]!);
+        bW.setXY(i, 1 - f, f);
+      }
+      barrelGeo.setAttribute('skinIndex', bIdx);
+      barrelGeo.setAttribute('skinWeight', bW);
+      const skinnedBarrel = new THREE.SkinnedMesh(barrelGeo, trunkMat);
+      skinnedBarrel.name = 'species_centaur_equine_barrel';
+      hipsBone.add(skinnedBarrel);
+      skinnedBarrel.bind(opts.skeleton, hipsBone.matrixWorld);
+      barrel = skinnedBarrel;
+    } else {
+      barrel = new THREE.Mesh(barrelGeo, trunkMat);
+      barrel.name = 'species_centaur_equine_barrel';
+      hipsBone.add(barrel);
+    }
     mountedGroups.push(barrel);
 
     // Smooth hip-to-equine junction collar
@@ -1879,12 +2028,13 @@ export function createSpeciesModelController(opts: {
           const ang = u * Math.PI * 2;
           const drop = 0.046 + t * 0.172;
           const [rx, rz] = hipSection(drop, 0.184, 0.142);
-          return [Math.cos(ang) * rx, -drop, -0.04 * t * t + Math.sin(ang) * rz];
+          const join = .013 * Math.sin(t * Math.PI);
+          return [Math.cos(ang) * (rx + join), -drop, -0.04 * t * t + Math.sin(ang) * (rz + join)];
         },
-        (t, _u, out) => out.copy(skinCol).lerp(shadeCol, t * 0.18),
+        (t, _u, out) => out.copy(skinCol).lerp(horseCoat, THREE.MathUtils.smoothstep(t, 0, .36)),
       ),
     );
-    const collar = new THREE.Mesh(collarGeo, coatMat);
+    const collar = new THREE.Mesh(collarGeo, legMat);
     collar.name = 'species_centaur_waist_collar';
     hipsBone.add(collar);
     mountedGroups.push(collar);
@@ -1892,7 +2042,7 @@ export function createSpeciesModelController(opts: {
     const hoofMat = trackMat(new THREE.MeshStandardMaterial({ color: '#262226', roughness: 0.28 }));
     for (const [idx, tag] of ['FL', 'FR', 'BL', 'BR'].entries()) {
       for (const [seg, next, rA, rB] of [
-        ['upper', 'lower', 0.084, 0.044],
+        ['upper', 'lower', upperLegRadius(0), 0.044],
         ['lower', 'fetlock', 0.044, 0.028],
         ['fetlock', 'hoof', 0.028, 0.032],
       ] as const) {
@@ -1901,15 +2051,36 @@ export function createSpeciesModelController(opts: {
         if (seg === 'upper') animatedLimbBones.push({ bone: b, role: 'taurUpper', index: idx });
         const delta = bonesByName[`taur${tag}_${next}`]!.position;
         contactCores.push({id: 'equine leg ' + (idx + 1) + ' · ' + seg, bone: b, end: delta, radius: (rA + rB) * 0.5});
+        const hindThigh = idx >= 2 && seg === 'upper';
         const legGeo = trackGeo(
           buildLoft(
             18,
-            16,
+            hindThigh ? 36 : 16,
             (row, u) => {
               const ang = u * Math.PI * 2;
               // A folded limb exposes the proximal face of each section.
               // Round that end about its joint, retaining the distal socket.
               const t = (row * 18 - 6) / 12;
+              if (hindThigh) {
+                // Carry the quarter down to the stifle, tapering back into
+                // the original joint so the hock and hoof tracks stay fixed.
+                const envelope = t < 0 ? Math.cos(t * Math.PI) : 1 - THREE.MathUtils.smoothstep(t, .12, .88);
+                const r = t < 0 ? rA * envelope : upperLegRadius(t);
+                const y = t < 0 ? -Math.sin(t * Math.PI) * .15 : t * delta.y;
+                const side = Math.cos(ang), fore = Math.sin(ang);
+                const outside = side * Math.sign(b.position.x);
+                const width = r + (.005 + .007 * outside * (1 - THREE.MathUtils.smoothstep(t, .08, .45))) * envelope;
+                const hamstring = THREE.MathUtils.smoothstep(t, -.25, .38) * Math.max(0, -fore);
+                const depth = r * legDepth + (.047 - .025 * fore + .028 * hamstring) * envelope;
+                // The medial surface flattens against the pelvis. Reserve
+                // space between the two thigh roots as the legs swing back.
+                const medial = THREE.MathUtils.smoothstep(-outside, 0, .64);
+                const pelvic = THREE.MathUtils.smoothstep(t, -.42, -.08) * (1 - THREE.MathUtils.smoothstep(t, .41, .74));
+                const caudal = THREE.MathUtils.smoothstep(-fore, -.03, .48);
+                const innerWidth = width * (1 - (.05 + .335 * caudal) * medial * pelvic);
+                return [delta.x * Math.max(0, t) + side * innerWidth, y,
+                  delta.z * Math.max(0, t) + fore * depth - .012 * envelope];
+              }
               if (t < 0) {
                 const angle = t * Math.PI;
                 const radius = rA * Math.cos(angle);
@@ -1918,10 +2089,20 @@ export function createSpeciesModelController(opts: {
               const r = seg === 'upper' ? upperLegRadius(t) : THREE.MathUtils.lerp(rA, rB, t) - 0.006 * Math.sin(Math.PI * t);
               return [delta.x * t + Math.cos(ang) * r, t * delta.y, delta.z * t + Math.sin(ang) * r * legDepth];
             },
-            (t, _u, out) => out.copy(skinCol).lerp(darkCol, seg === 'upper' ? 0 : seg === 'lower' ? t * 0.5 : 0.5),
+            (t, u, out) => {
+              const shade = seg === 'upper' ? .28 * t : seg === 'lower' ? .28 + .65 * t : .93;
+              out.copy(horseCoat).lerp(points, shade);
+              if (hindThigh) {
+                const inside = Math.max(0, -Math.cos(u * Math.PI * 2) * Math.sign(b.position.x));
+                out.multiplyScalar(1 - .30 * inside ** 2 * Math.sin(t * Math.PI));
+              }
+              return out;
+            },
           ),
         );
-        const legMesh = new THREE.Mesh(legGeo, coatMat);
+        if (hindThigh) sculptHindThigh(legGeo, Math.sign(b.position.x));
+        const legMesh = new THREE.Mesh(legGeo, legMat);
+        if (hindThigh) hindquarters.push(hindquarterDriver(barrel, legMesh, b, bonesByName[`taur${tag}_lower`]!));
         legMesh.name = `species_centaur_leg_${tag}_${seg}`;
         b.add(legMesh);
         mountedGroups.push(legMesh);
@@ -2334,14 +2515,19 @@ export function createSpeciesModelController(opts: {
   // Fold the fan back onto the floor at rest. The small residual wave
   // keeps the load moving without lifting the whole body on each beat.
   const restCurve = [0, 0.055, 0.14, 0.235, 0.265];
+  // Pitch successive links into a shallow curve along the supporting plane.
+  const seatedFin = [0.62, 0.52, 0.26, 0.1, 0.02];
+  const seatedCoil = [0.38, 0.74, 0.39, -1.51];
   let finRest: number | undefined;
   const finSupport = bodyPlan.lowerBody === 'aquatic-fin' ? createFinSupport() : undefined;
+  const lowerSupport = finSupport ?? createFinSupport();
   const finAngles = finSupport ? restCurve.map(() => new THREE.Vector2()) : [];
   const blendLower = createExtensionBlend();
   function poseLower(loopId: string, elapsed: number, intensity: number, dt: number, floor?: THREE.Matrix4, finStep?: number) {
     const goal = floor ? 1 : 0;
     finRest = finRest === undefined || dt <= 0 || finStep !== undefined ? goal : THREE.MathUtils.damp(finRest, goal, 12, dt);
     const mix = blendLower(loopId, dt);
+    const settle = mix.seated;
     const beat = (elapsed * Math.PI) / 2;
     for (const [i, arm] of arms.entries()) {
       const wave = i === 1 ? mix['tentacle-wave'] * THREE.MathUtils.smoothstep(-Math.cos(beat), -0.82, 0.42) : 0;
@@ -2350,13 +2536,14 @@ export function createSpeciesModelController(opts: {
       arm.chain.forEach((bone, j) => {
         const sway = Math.sin(elapsed * 2.1 - j * 0.7 + arm.azimuth) * THREE.MathUtils.lerp(0.075, 0.14, mix['tentacle-sway']);
         const lift = wave * (j === 0 ? 0.63 : j === 1 ? 0.89 : 0.64 + 0.45 * Math.sin(4 * beat));
-        bone.quaternion.setFromAxisAngle(axis, sway + lift + fan * (j === 2 ? 0.52 : 0.34));
+        bone.quaternion.setFromAxisAngle(axis, sway + lift + settle * (j === 0 ? 0.64 : j === 1 ? 0.38 : -0.4) + fan * (j === 2 ? 0.52 : 0.34));
       });
     }
     for (const entry of animatedLimbBones) {
       if (entry.role === 'serpentineCoil') {
         const coilAmp = THREE.MathUtils.lerp(0.12, 0.28, mix['serpentine-slither']);
-        const curl = entry.index < 3 ? 0 : THREE.MathUtils.lerp(0.68, 0.96, mix['serpentine-coil']);
+        const curl = entry.index < 3 ? 0 : THREE.MathUtils.lerp(0.68, 0.96, mix['serpentine-coil'] + settle);
+        entry.bone.rotation.x = (seatedCoil[entry.index] ?? 0) * settle;
         entry.bone.rotation.y = curl + Math.sin(elapsed * 2.4 - entry.index * 0.8) * coilAmp;
       } else if (entry.role === 'aquaticFin') {
         // The hips lead the swimming beat. Keep idle buoyancy shallow
@@ -2367,7 +2554,7 @@ export function createSpeciesModelController(opts: {
         const drive = swim ? Math.min(1.45, intensity) : THREE.MathUtils.lerp(0.32, 0.065, finRest);
         // The body pass resets bone rotations, so retain the applied pose separately.
         const angles = finAngles[i]!;
-        const pitch = restCurve[i]! * finRest + Math.sin(wave) * (0.07 + 0.055 * i) * drive;
+        const pitch = THREE.MathUtils.lerp(restCurve[i]! * finRest, seatedFin[i]!, settle) + Math.sin(wave) * (0.07 + 0.055 * i) * drive;
         const roll = Math.cos(wave) * (0.012 + 0.007 * i) * drive;
         angles.x = THREE.MathUtils.lerp(angles.x, pitch, finStep ?? 1);
         angles.y = THREE.MathUtils.lerp(angles.y, roll, finStep ?? 1);
@@ -2375,6 +2562,9 @@ export function createSpeciesModelController(opts: {
         entry.bone.rotation.z = angles.y;
       } else if (entry.role === 'spiderCoxa') {
         if (loopId === 'arachnid-skitter') continue;
+        // Fold outward below the coxa so the raised knees clear the shell.
+        const femur = bonesByName['spiderLeg' + entry.index + '_femur'];
+        if (femur) femur.rotation.z = (entry.index % 2 ? -1 : 1) * 0.63 * settle;
         const stride = loopId === 'walk' || loopId === 'run' ? 0.24 : 0.05;
         const phase = elapsed * 5.5 + (entry.index % 2 === 0 ? 0 : Math.PI) + Math.floor(entry.index / 2) * 1.1;
         entry.bone.rotation.y = Math.sin(phase) * stride;
@@ -2389,7 +2579,7 @@ export function createSpeciesModelController(opts: {
       if (!Number.isFinite(low)) return false;
       target = -low;
     }
-    const offset = finSupport ? finSupport(floor ? target : undefined, finStep) : target;
+    const offset = lowerSupport(floor ? target : undefined, finStep);
     if (!floor && !offset) return false;
     hipsBone.position.y += offset;
     return true;
@@ -2403,6 +2593,13 @@ export function createSpeciesModelController(opts: {
       supporting = support(loop, t, intensity, fold);
       return supporting;
     });
+  if (isGel) {
+    for (const rootObj of mountedGroups) {
+      rootObj.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.renderOrder = 2;
+      });
+    }
+  }
   let disposed = false;
   return {
     poseLower: supports.length && !digitigrade && bodyPlan.lowerBody !== 'quadruped' ? poseLower : undefined,
@@ -2518,7 +2715,9 @@ export function createSpeciesModelController(opts: {
         earGroupL.rotation.z = baseEarTiltL - twitch;
       }
       // Subtle topology secondary motion for wings, serpentine coils, spider legs, fins & tentacles
-      const wingFlap = loopId === 'avian-wing-flap' ? 0.48 * intensity * Math.sin(elapsed * 5.2) : 0.08 * Math.sin(elapsed * 1.6);
+      const flap = loopId === 'avian-wing-flap' ? 1 : 0;
+      wingWeight = wingWeight === undefined ? flap : THREE.MathUtils.damp(wingWeight, flap, 4, Math.max(0, _dt));
+      const wingFlap = THREE.MathUtils.lerp(0.08 * Math.sin(elapsed * 1.6), 0.48 * intensity * Math.sin(elapsed * 5.2), wingWeight);
       const wingAngle = (i: number) =>
         faeWing ? (i % 3 === 0 ? (i < 3 ? 0.17 : -0.21) : 0.015) + wingFlap * 0.13 : 0.14 + wingFlap * (1 + i * 0.25);
       const sweepAngle = (i: number) => (faeWing ? (i % 3 === 0 ? -0.39 - 0.36 * wingFlap : -0.025) : 0.24 + wingFlap * 0.18);
@@ -2544,6 +2743,7 @@ export function createSpeciesModelController(opts: {
           animateSecondaryArm(entry.bone, entry.role, entry.index, entry.side ?? 1, elapsed, gestureWeight);
         }
       }
+      for (const pose of hindquarters) pose();
     },
     dispose() {
       if (disposed) return;

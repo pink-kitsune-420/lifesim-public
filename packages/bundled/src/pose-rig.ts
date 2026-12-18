@@ -229,6 +229,9 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   skinMarks?: SkinMark[];
   tattooStyle?: CharacterVisualSpec['tattooStyle'];
   coatColor?: string;
+  // The full coat palette remains available for extensions and portraits.
+  // A mixed body also needs the complexion selected before the coat swatch.
+  upperSkin?: { skin: string; skinShade: string };
   speciesPigment?: SpeciesPigment;
   tailStyle?: string;
   legStance?: string;
@@ -1255,6 +1258,8 @@ export function rigPaletteFromVisualSpec(
   if (Object.keys(genetics).length) opts = { ...opts, customAnatomy: { ...opts.customAnatomy, ...genetics } };
   const spec: CharacterVisualSpec = { ...base, ...specInput };
   const pal = resolveVisualPalette(spec);
+  const complexion = spec.speciesModel === 'centaur' && spec.coatColor
+    ? resolveVisualPalette({ skin: spec.skin }) : undefined;
 
   const biology = resolveBiology(spec.speciesModel, opts.biologyProfile);
   const skinMarks = visibleMarks(spec, opts.markTime, opts.markStarts);
@@ -1319,6 +1324,7 @@ export function rigPaletteFromVisualSpec(
   const actorBase = {
     skin: pal.skin,
     skinShade: pal.skinShade,
+    ...(complexion ? { upperSkin: { skin: complexion.skin, skinShade: complexion.skinShade } } : {}),
     hair: pal.hair,
     hairHighlight: pal.hairHighlight,
     actorId: opts.actorId,
@@ -1384,7 +1390,7 @@ export function rigPaletteFromVisualSpec(
     ...(spec.tattooStyle ? { tattooStyle: spec.tattooStyle } : {}),
     ...(spec.coatColor ? { coatColor: spec.coatColor, speciesPigment: speciesPigmentFor(spec) } : {}),
     ...(spec.tailStyle ? { tailStyle: spec.tailStyle } : {}),
-    ...(spec.legStance ? { legStance: spec.legStance } : {}),
+    ...(spec.legStance && spec.legStance !== 'auto' ? { legStance: spec.legStance } : {}),
     ...(spec.lowerBody ? { lowerBody: spec.lowerBody } : {}),
     ...(spec.armPairs ? { armPairs: spec.armPairs } : {}),
     ...(spec.wingPairs ? { wingPairs: spec.wingPairs } : {}),

@@ -1,12 +1,8 @@
 <script lang="ts">
-  import BodyMaterialControls from './BodyMaterialControls.svelte';
-  import GumControls from './GumControls.svelte';
-  import { resolveLowerBodyPlan } from '../lib/rig3d/body-plan';
   import StudioControl from './StudioControl.svelte';
   import {
     CHARACTER_DENTAL_OPTIONS,
     CHARACTER_FACE_OPTIONS,
-    CHARACTER_SPECIES_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     headOutlinePath,
     parseDentalTeethMap,
@@ -15,17 +11,13 @@
     VISIBLE_LOWER_TEETH,
     VISIBLE_UPPER_TEETH,
     type CharacterVisualSpec,
-    type CoatColorId,
     type DentalAlignment,
     type EnamelCareId,
     type FaceShapeId,
-    type LegStanceId,
     type MakeupConfig,
     type MakeupPresetId,
     type MakeupStyleId,
     type OrthodonticStyle,
-    type SpeciesModelId,
-    type TailStyleId,
     type ToothCondition,
   } from '@lifesim/bundled';
   import type { OralAnimationInput } from '../lib/rig3d';
@@ -40,8 +32,8 @@
     makeupConfig = undefined,
     onMakeupChange = undefined,
   }: {
-    look: CharacterVisualSpec;
-    onChange: (next: CharacterVisualSpec) => void;
+    look: Partial<CharacterVisualSpec>;
+    onChange: (next: Partial<CharacterVisualSpec>) => void;
     oralState?: OralAnimationInput;
     onOralStateChange?: (next: OralAnimationInput) => void;
     makeupConfig?: MakeupConfig;
@@ -95,96 +87,6 @@
 </script>
 
 <section class="head-editor" aria-label="Head and face">
-  <h3>Species &amp; Model Form</h3>
-  <div class="features">
-    <label>
-      <span>Species / Model Type</span>
-      <select
-        aria-label="Species / Model Type"
-        value={look.speciesModel ?? 'human'}
-        onchange={(e) => onChange({ ...look, speciesModel: e.currentTarget.value as SpeciesModelId })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.speciesModel as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Coat / Fur / Scale Color</span>
-      <select
-        aria-label="Coat / Fur / Scale Color"
-        value={look.coatColor ?? 'match-skin'}
-        onchange={(e) => onChange({ ...look, coatColor: e.currentTarget.value as CoatColorId })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.coatColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    {#if look.speciesModel === 'skeleton'}
-      <label><span>Skeletal body</span>
-        <select aria-label="Skeletal body" value={look.boneWardrobe ?? 'outfit'} onchange={(e) => onChange({ ...look, boneWardrobe: e.currentTarget.value as CharacterVisualSpec['boneWardrobe']})}>
-          {#each CHARACTER_SPECIES_OPTIONS.boneWardrobe as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-      <label><span>Spectral forearm</span>
-        <select aria-label="Spectral forearm" value={look.spectralArm ?? 'attached'} onchange={(e) => onChange({ ...look, spectralArm: e.currentTarget.value as CharacterVisualSpec['spectralArm']})}>
-          {#each CHARACTER_SPECIES_OPTIONS.spectralArm as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-    {/if}
-    {#if look.speciesModel === 'ghost'}
-      <label>
-        <span>Ghost touch in Pair</span>
-        <select
-          aria-label="Ghost touch in Pair"
-          value={look.ghostTouch ?? 'phase'}
-          onchange={(e) => onChange({ ...look, ghostTouch: e.currentTarget.value as CharacterVisualSpec['ghostTouch'] })}
-        >
-          {#each CHARACTER_SPECIES_OPTIONS.ghostTouch as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-    {/if}
-    <BodyMaterialControls {look} change={patch => onChange({ ...look, ...patch })} />
-    <label>
-      <span>Cheek tattoo</span>
-      <select
-        aria-label="Cheek tattoo"
-        value={look.tattooStyle ?? 'none'}
-        onchange={(e) => onChange({ ...look, tattooStyle: e.currentTarget.value as CharacterVisualSpec['tattooStyle'] })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.tattooStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Motion style</span>
-      <select
-        aria-label="Motion style"
-        value={look.motionStyle ?? 'authored'}
-        onchange={(e) => onChange({ ...look, motionStyle: e.currentTarget.value as CharacterVisualSpec['motionStyle'] })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.motionStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <GumControls look={look} change={(patch) => onChange({ ...look, ...patch })} />
-    <label>
-      <span>Tail Style</span>
-      <select
-        aria-label="Tail Style"
-        value={look.tailStyle ?? 'auto'}
-        onchange={(e) => onChange({ ...look, tailStyle: e.currentTarget.value as TailStyleId })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.tailStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Leg Stance</span>
-      <select
-        aria-label="Leg Stance"
-        value={look.legStance ?? (resolveLowerBodyPlan(look) === 'digitigrade' ? 'digitigrade' : 'plantigrade')}
-        onchange={(e) => onChange({ ...look, legStance: e.currentTarget.value as LegStanceId })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.legStance as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-  </div>
-
   <h3>Head &amp; face</h3>
   <fieldset>
     <legend>Face shape</legend>
@@ -203,7 +105,7 @@
   </fieldset>
   <div class="features">
     {#each sliders as item (item.key)}
-      <StudioControl id={'lifesim.look.' + item.key} label={item.label} focus={() => onChange(look)} />
+      <StudioControl id={'lifesim.look.' + item.key} label={item.label} />
     {/each}
   </div>
   <div class="features">

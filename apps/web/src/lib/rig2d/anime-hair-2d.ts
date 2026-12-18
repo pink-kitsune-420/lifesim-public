@@ -3,6 +3,7 @@
 
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
+import type { SurfaceLight } from './surface-light';
 import { animeOutlineWidth, clamp, deriveShadowColor, mixHexColors, rgbaOf, shadeColor } from './anime-style-helpers';
 
 function hairColors(palette: RigPalette, style: ArtStylePreset) {
@@ -22,17 +23,21 @@ export function drawAnimeBackHair(
   palette: RigPalette,
   hairFill: string | CanvasPattern,
   style: ArtStylePreset,
+  surface?: SurfaceLight,
 ): void {
   const hs = (palette.hairStyle ?? 'short').toLowerCase();
   if (hs === 'buzz') return;
   const h = frame.joints.head;
   const r = frame.headRadiusPx;
-  const { shadow, ink } = hairColors(palette, style);
-  const outlineW = animeOutlineWidth(style, frame.scalePx);
+  const { shadow, ink, sheen } = hairColors(palette, style);
+  const outlineW = animeOutlineWidth(style, frame.scalePx) * (surface?.profile.line ?? 1);
   const sway = Math.sin(frame.elapsedSeconds * 1.8) * r * 0.08 - frame.dynamics.pelvisVelocityX * r * 0.25;
 
   ctx.save();
   ctx.translate(h.x, h.y);
+  // Sweep the back mass behind the skull when the face turns into profile.
+  const yaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+  ctx.translate(-yaw * r * 0.34, 0);
   ctx.fillStyle = hairFill;
   ctx.strokeStyle = ink;
   ctx.lineWidth = outlineW;
@@ -48,6 +53,7 @@ export function drawAnimeBackHair(
     ctx.quadraticCurveTo(sway, drop + r * 0.42, r * 0.24 + sway, drop + r * 0.08);
     ctx.quadraticCurveTo(r * 0.62 + sway, drop + r * 0.32, r * 0.96 + sway, drop);
     ctx.bezierCurveTo(r * 1.24 + wave + sway * 0.5, drop * 0.68, r * 1.38, r * 0.85, r * 1.06, -r * 0.25);
+    ctx.bezierCurveTo(r, -r * 1.17, -r, -r * 1.17, -r * 1.06, -r * 0.25);
     ctx.closePath();
   } else if (hs === 'bob') {
     ctx.moveTo(-r * 1.12, -r * 0.25);
@@ -98,9 +104,27 @@ export function drawAnimeBackHair(
   ctx.clip();
   ctx.fillStyle = rgbaOf(shadow, 0.34);
   ctx.fillRect(-r * 1.5, r * 0.45, r * 3, r * 3.5);
-  ctx.restore();
-
   if (outlineW > 0) ctx.stroke();
+  if (hs === 'wavy' || hs === 'long' || hs === 'bob') {
+    const depth = ctx.createLinearGradient(-r, 0, r, r * 1.8);
+    depth.addColorStop(0, rgbaOf(sheen, style.render.hairSheen * 0.48));
+    depth.addColorStop(0.55, rgbaOf(shadow, 0.2));
+    depth.addColorStop(1, rgbaOf(style.render.lineColor, 0.48));
+    ctx.fillStyle = depth;
+    ctx.fill();
+    ctx.beginPath();
+    for (let j = 0; j < style.render.hairStrands; j++) {
+      const x = (j / Math.max(1, style.render.hairStrands - 1) - 0.5) * r * 1.84;
+      ctx.moveTo(x * 0.7, 0);
+      ctx.bezierCurveTo(x * 1.5, r, x * 1.52 + sway, r * 1.25, x + sway, r * 3.46);
+    }
+    ctx.strokeStyle = rgbaOf(style.render.rimColor, 0.21 * style.render.hairSheen);
+    ctx.lineWidth = r * 0.027;
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = outlineW;
+  }
+  ctx.restore();
   ctx.restore();
 }
 
@@ -113,12 +137,14 @@ export function drawAnimeFrontHair(
   palette: RigPalette,
   hairFill: string | CanvasPattern,
   style: ArtStylePreset,
+  surface?: SurfaceLight,
 ): void {
   const hs = (palette.hairStyle ?? 'short').toLowerCase();
   const h = frame.joints.head;
   const r = frame.headRadiusPx;
   const { shadow, ink, sheen } = hairColors(palette, style);
-  const outlineW = animeOutlineWidth(style, frame.scalePx);
+  const zScale = surface?.profile.zoomScale ?? 1;
+  const outlineW = animeOutlineWidth(style, frame.scalePx) * (surface?.profile.line ?? 1);
   const headTilt = clamp(frame.anchors.head.angleRad * 0.38, -0.35, 0.35);
   const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
   const sway = Math.sin(frame.elapsedSeconds * 1.85 + 0.5) * r * 0.05;
@@ -169,6 +195,17 @@ export function drawAnimeFrontHair(
   if (hs === 'buzz') {
     ctx.arc(0, -r * 0.12, r * 0.96, Math.PI * 1.04, Math.PI * 1.96);
     ctx.quadraticCurveTo(0, -r * 0.58, -r * 0.96, -r * 0.12);
+  } else if (Math.abs(sinYaw) > 0.74) {
+    const d = Math.sign(sinYaw) * r;
+    ctx.moveTo(-d, 0);
+    ctx.bezierCurveTo(-d * 1.1, -r * 1.48, d * 0.96, -r * 1.44, d * 0.94, -r * 0.14);
+    ctx.quadraticCurveTo(d * 0.73, -r * 0.23, d * 0.54, -r * 0.51);
+    ctx.quadraticCurveTo(d * 0.63, -r * 0.34, d * 0.69, -r * 0.26);
+    ctx.quadraticCurveTo(d * 0.28, -r * 0.34, d * 0.14, -r * 0.58);
+    ctx.quadraticCurveTo(d * 0.26, -r * 0.14, d * 0.13, r * 0.31);
+    ctx.quadraticCurveTo(d * 0.05, -r * 0.14, -d * 0.29, -r * 0.12);
+    ctx.quadraticCurveTo(-d * 0.36, r * 0.62, -d * 0.77, r * 0.97);
+    ctx.quadraticCurveTo(-d, r * 0.57, -d, 0);
   } else {
     const partX = (hs === 'side-part' ? -0.32 : 0.08) * r + sinYaw * r * 0.18;
     const bangY = hs === 'short' ? -r * 0.24 : -r * 0.12;
@@ -215,7 +252,7 @@ export function drawAnimeFrontHair(
   const strands = Math.min(6, style.render.hairStrands);
   if (strands > 0 && hs !== 'buzz') {
     ctx.strokeStyle = rgbaOf(ink, 0.28);
-    ctx.lineWidth = Math.max(0.55, outlineW * 0.6);
+    ctx.lineWidth = Math.max(0.28 * zScale, outlineW * 0.5);
     for (let i = 0; i < strands; i++) {
       const t = (i + 1) / (strands + 1) - 0.5;
       const sx = t * r * 1.45;
@@ -239,7 +276,7 @@ export function drawAnimeFrontHair(
     ctx.moveTo(0, -r * 1.04);
     ctx.quadraticCurveTo(r * 0.22, -r * 1.42, r * 0.45, -r * 1.18);
     ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(1.1, outlineW * 1.15);
+    ctx.lineWidth = Math.max(0.55 * zScale, outlineW * 0.95);
     ctx.lineCap = 'round';
     ctx.stroke();
   }

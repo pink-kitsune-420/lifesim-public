@@ -154,6 +154,7 @@ export interface Rig3DPortFrame {
 export interface Rig3DPortBinding {
   readonly id: string;
   readonly adultOnly: boolean;
+  readonly status?: Rig3DPortStatus;
   /** Optional auxiliary surface displacement in the moving socket frame, mm. */
   pathOffsetMm?: (s: number) => { u: number; v: number };
   /** Replace the contacts of one channel (default 'default'); the solver sees the union of all channels. */
@@ -1527,7 +1528,7 @@ export interface TorsoPortSystem {
   getCullingStats: () => PortCullingStats;
   /** A full skin rewrite has restored all dynamic seam vertices. */
   invalidateRims(): void;
-  afterContacts(signals?: Rig3DPoseSignals): void;
+  afterContacts(signals?: Rig3DPoseSignals, contactsDirty?: boolean): void;
   /** Solve every port not already solved this frame and write its vertices. */
   update: (dtSeconds: number) => void;
   dispose: () => void;
@@ -1555,6 +1556,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
   let radial = Math.max(8, Math.floor(opts.tessellation?.radial ?? 32));
   const ports = new Map<string, PortEntry>();
   let offStage: (() => void) | null = null;
+  let repairDirty = true;
   const inspectState: Required<PortInspectionState> = {
     xray: false,
     cutaway: false,
@@ -1938,6 +1940,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       return;
     }
     b.restSynced = false;
+    repairDirty = true;
     const scale = e.solver.lengthMm / Math.max(1, e.spec.canal.lengthMm);
     const rugae = e.spec.canal.rugae;
     const sr = e.solver.rings;
@@ -2377,6 +2380,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       e.needsWakeSync = false;
     } else if (changed || e.interiorVisible) {
       b.restSynced = false;
+    repairDirty = true;
       e.needsWakeSync = false;
     }
   };
@@ -2507,6 +2511,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
 
   let support: ReturnType<typeof createHipSupport>;
   const offRebuild = regions.onRebuild(() => {
+    repairDirty = true;
     support?.dispose();
     support = undefined;
     repairBridge = bridgeRepair();
@@ -2785,19 +2790,27 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       }
       return { totalPorts, activeCanals, culledCanals, savedTriangles };
     },
-    afterContacts(signals) {
+    afterContacts(signals, contactsDirty = true) {
       if (signals) support?.update(signals);
       // Rim tension and contact normals can turn the last row of triangles
       // inside out after the port solver has cached its uncompressed surface.
       // Repair only the live buffer. The cache remains the next frame's baseline.
-      for (const e of ports.values()) {
-        e.build?.guardSkirt?.();
-        e.build?.repairSeam?.();
-        if (e.build) e.spec.afterContacts?.();
+      if (repairDirty || contactsDirty) {
+        repairDirty = false;
+        for (const e of ports.values()) {
+          e.build?.guardSkirt?.();
+          e.build?.repairSeam?.();
+          if (e.build) e.spec.afterContacts?.();
+        }
+        repairBridge?.();
+      } else {
+        for (const e of ports.values()) {
+          if (e.build) e.spec.afterContacts?.();
+        }
       }
-      repairBridge?.();
     },
     invalidateRims() {
+      repairDirty = true;
       for (const e of ports.values())
         if (e.build) {
           e.build.lastRim = undefined;
@@ -2944,6 +2957,7 @@ export function createSurfaceBinding(opts: {
   return {
     id: opts.id,
     adultOnly: opts.adultOnly ?? false,
+    status: 'ready' as const,
     setContacts(list, channel = 'default') {
       channels.set(channel, filterPortContacts(list, allowAdult));
     },

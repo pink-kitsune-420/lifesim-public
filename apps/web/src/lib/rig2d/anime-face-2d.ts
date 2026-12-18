@@ -4,6 +4,7 @@
 
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
+import type { SurfaceLight } from './surface-light';
 import {
   animeOutlineWidth,
   clamp,
@@ -32,6 +33,7 @@ function drawAnimeEye(
   skinInk: string,
   outlineW: number,
   isProfile = false,
+  zScale = 1,
 ): void {
   const f = frame.face;
   const v = frame.vitals;
@@ -54,7 +56,7 @@ function drawAnimeEye(
     ctx.moveTo(-w * 0.65, h * 0.82);
     ctx.quadraticCurveTo(0, h * 1.06, w * 0.65, h * 0.78);
     ctx.strokeStyle = rgbaOf(skinInk, v.tiredness * 0.32);
-    ctx.lineWidth = Math.max(0.55, outlineW * 0.6);
+    ctx.lineWidth = Math.max(0.32 * zScale, outlineW * 0.52);
     ctx.stroke();
   }
 
@@ -65,7 +67,7 @@ function drawAnimeEye(
     ctx.moveTo(-w * 0.98, 0);
     ctx.quadraticCurveTo(0, smileLift, w * 0.98, 0);
     ctx.strokeStyle = '#1b1420';
-    ctx.lineWidth = Math.max(1.3, outlineW * (1.15 + style.render.lashes * 0.6));
+    ctx.lineWidth = Math.max(0.75 * zScale, outlineW * (1.05 + style.render.lashes * 0.55));
     ctx.lineCap = 'round';
     ctx.stroke();
     ctx.restore();
@@ -127,7 +129,7 @@ function drawAnimeEye(
 
   // Crisp limbal ring around iris
   ctx.strokeStyle = rgbaOf(irisDark, 0.78);
-  ctx.lineWidth = Math.max(0.75, outlineW * 0.85);
+  ctx.lineWidth = Math.max(0.45 * zScale, outlineW * 0.72);
   ctx.stroke();
 
   // Lower luminous crescent highlight inside iris
@@ -163,7 +165,7 @@ function drawAnimeEye(
   ctx.restore();
 
   // Sculpted upper eyelash ribbon (graceful outer sweep, crisp anime open-bottom look!)
-  const lashW = Math.max(1.1, outlineW * (1.05 + style.render.lashes * 0.95));
+  const lashW = Math.max(0.75 * zScale, outlineW * (1.0 + style.render.lashes * 0.72));
   const wingExtra = makeup?.eyelinerStyle === 'winged' || makeup?.eyelinerStyle === 'dramatic' ? w * 0.24 : w * 0.08;
   ctx.beginPath();
   ctx.moveTo(-w * (side < 0 ? 1.02 + wingExtra / w : 0.96), effH * 0.04);
@@ -178,7 +180,7 @@ function drawAnimeEye(
   ctx.moveTo(-w * 0.42, effH * 0.78);
   ctx.quadraticCurveTo(0, effH * 0.9, w * 0.42, effH * 0.78);
   ctx.strokeStyle = rgbaOf(skinInk, 0.32);
-  ctx.lineWidth = Math.max(0.4, outlineW * 0.45);
+  ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.42);
   ctx.stroke();
 
   // Delicate double-eyelid crease line above eye
@@ -187,7 +189,7 @@ function drawAnimeEye(
     ctx.moveTo(-w * 0.74, -effH * 0.98 - h * 0.16);
     ctx.quadraticCurveTo(0, -effH * 1.24 - h * 0.22, w * 0.74, -effH * 0.94 - h * 0.14);
     ctx.strokeStyle = rgbaOf(skinInk, 0.42);
-    ctx.lineWidth = Math.max(0.45, outlineW * 0.55);
+    ctx.lineWidth = Math.max(0.28 * zScale, outlineW * 0.48);
     ctx.stroke();
   }
 
@@ -205,6 +207,7 @@ function drawAnimeMouth(
   skinInk: string,
   outlineW: number,
   isProfile = false,
+  zScale = 1,
 ): void {
   const f = frame.face;
   const v = frame.vitals;
@@ -265,12 +268,12 @@ function drawAnimeMouth(
       ctx.fillStyle = '#ec8395';
       ctx.fill();
       ctx.strokeStyle = '#b45266';
-      ctx.lineWidth = Math.max(0.55, outlineW * 0.65);
+      ctx.lineWidth = Math.max(0.32 * zScale, outlineW * 0.56);
       ctx.stroke();
     }
 
     ctx.strokeStyle = mixHexColors(skinInk, baseLipCol, 0.55);
-    ctx.lineWidth = Math.max(0.8, outlineW * 0.85);
+    ctx.lineWidth = Math.max(0.48 * zScale, outlineW * 0.72);
     ctx.stroke();
   } else {
     // Closed anime lips: soft upper cupid's bow + tinted lower lip pillow + specular gloss dot
@@ -278,7 +281,7 @@ function drawAnimeMouth(
     ctx.moveTo(mx - mouthW, my);
     ctx.quadraticCurveTo(mx, my + curve, mx + mouthW, my);
     ctx.strokeStyle = mixHexColors(skinInk, '#8d3e4d', 0.48);
-    ctx.lineWidth = Math.max(0.95, outlineW * 0.95);
+    ctx.lineWidth = Math.max(0.55 * zScale, outlineW * 0.78);
     ctx.lineCap = 'round';
     ctx.stroke();
 
@@ -307,12 +310,14 @@ export function drawAnimeHeadAndFace(
   palette: RigPalette,
   skinFill: string | CanvasPattern,
   style: ArtStylePreset,
+  surface?: SurfaceLight,
 ): void {
   const h = frame.joints.head;
   const r = frame.headRadiusPx;
   const f = frame.face;
   const v = frame.vitals;
-  const outlineW = animeOutlineWidth(style, frame.scalePx);
+  const zScale = surface?.profile.zoomScale ?? 1;
+  const outlineW = animeOutlineWidth(style, frame.scalePx) * (surface?.profile.line ?? 1);
   const skinBase = gradeHex(palette.skin, style.render);
   const skinShade = deriveShadowColor(palette.skin, style, 0.28);
   const skinInk = deriveSkinInk(palette.skinShade, style);
@@ -343,14 +348,14 @@ export function drawAnimeHeadAndFace(
     ctx.fill();
     if (outlineW > 0) {
       ctx.strokeStyle = skinInk;
-      ctx.lineWidth = outlineW * 0.85;
+      ctx.lineWidth = outlineW * 0.78;
       ctx.stroke();
     }
     // Inner ear shadow curve
     ctx.beginPath();
     ctx.arc(ex - earSide * r * 0.03, ey, r * 0.09, Math.PI * 0.4, Math.PI * 1.6, earSide > 0);
     ctx.strokeStyle = rgbaOf(skinInk, 0.45);
-    ctx.lineWidth = Math.max(0.5, outlineW * 0.6);
+    ctx.lineWidth = Math.max(0.28 * zScale, outlineW * 0.52);
     ctx.stroke();
     // Ear flush during high blush/arousal
     if (v.flushStrength > 0.25) {
@@ -363,7 +368,7 @@ export function drawAnimeHeadAndFace(
       ctx.fillStyle = '#f5d061';
       ctx.fill();
       ctx.strokeStyle = '#926c15';
-      ctx.lineWidth = 0.6;
+      ctx.lineWidth = 0.45 * zScale;
       ctx.stroke();
     }
   };
@@ -487,7 +492,7 @@ export function drawAnimeHeadAndFace(
       // Classic anime diagonal blush hash strokes in Anime Cel / Modern Anime when blushing strongly
       if (blushAmt > 0.45 && (style.render.cel || style.id === 'semi-realistic-anime')) {
         ctx.strokeStyle = rgbaOf('#e45b74', (blushAmt - 0.35) * 0.65);
-        ctx.lineWidth = Math.max(0.6, outlineW * 0.65);
+        ctx.lineWidth = Math.max(0.32 * zScale, outlineW * 0.55);
         for (const bx of [faceShiftX - eyeSpan * 1.08, faceShiftX + eyeSpan * 1.08]) {
           for (let k = -1; k <= 1; k++) {
             ctx.beginPath();
@@ -526,14 +531,14 @@ export function drawAnimeHeadAndFace(
 
   // Eyes
   if (isProfile) {
-    drawAnimeEye(ctx, dir * r * 0.42, eyeY, eyeW, eyeH, dir, f.blinkR, frame, palette, style, skinInk, outlineW, true);
+    drawAnimeEye(ctx, dir * r * 0.42, eyeY, eyeW, eyeH, dir, f.blinkR, frame, palette, style, skinInk, outlineW, true, zScale);
   } else {
     const nearScale = clamp(1 + Math.abs(sinYaw) * 0.06, 1, 1.08);
     const farScale = clamp(1 - Math.abs(sinYaw) * 0.24, 0.72, 1);
     const rScale = sinYaw >= 0 ? nearScale : farScale;
     const lScale = sinYaw >= 0 ? farScale : nearScale;
-    drawAnimeEye(ctx, faceShiftX - eyeSpan, eyeY, eyeW * rScale, eyeH, -1, f.blinkR, frame, palette, style, skinInk, outlineW, false);
-    drawAnimeEye(ctx, faceShiftX + eyeSpan, eyeY, eyeW * lScale, eyeH, 1, f.blinkL, frame, palette, style, skinInk, outlineW, false);
+    drawAnimeEye(ctx, faceShiftX - eyeSpan, eyeY, eyeW * rScale, eyeH, -1, f.blinkR, frame, palette, style, skinInk, outlineW, false, zScale);
+    drawAnimeEye(ctx, faceShiftX + eyeSpan, eyeY, eyeW * lScale, eyeH, 1, f.blinkL, frame, palette, style, skinInk, outlineW, false, zScale);
   }
 
   // Expressive Eyebrows (delicate clean anime arch well clear of upper lashes)
@@ -541,7 +546,7 @@ export function drawAnimeHeadAndFace(
   const browLift = -f.browsUp * r * 0.14 + (f.browsFurrow + v.stressCue * 0.35) * r * 0.09 - r * 0.04;
   const browPinch = (f.browsFurrow + v.stressCue * 0.45) * r * 0.08;
   ctx.strokeStyle = browCol;
-  ctx.lineWidth = Math.max(0.75, outlineW * (palette.browShape === 'thick' ? 1.2 : 0.82));
+  ctx.lineWidth = Math.max(0.42 * zScale, outlineW * (palette.browShape === 'thick' ? 1.05 : 0.74));
   ctx.lineCap = 'round';
   if (isProfile) {
     ctx.beginPath();
@@ -577,7 +582,7 @@ export function drawAnimeHeadAndFace(
       ctx.lineTo(nx + dir * r * 0.05, ny);
       ctx.lineTo(nx - dir * r * 0.04, ny + r * 0.05);
       ctx.strokeStyle = rgbaOf(skinInk, 0.65);
-      ctx.lineWidth = Math.max(0.7, outlineW * 0.75);
+      ctx.lineWidth = Math.max(0.38 * zScale, outlineW * 0.65);
       ctx.stroke();
     } else {
       // Modern Anime / Watercolor soft shaded nose wedge
@@ -592,7 +597,7 @@ export function drawAnimeHeadAndFace(
       ctx.moveTo(nx + dir * r * 0.045, ny - r * 0.02);
       ctx.lineTo(nx - dir * r * 0.03, ny + r * 0.03);
       ctx.strokeStyle = rgbaOf(skinInk, 0.62);
-      ctx.lineWidth = Math.max(0.6, outlineW * 0.65);
+      ctx.lineWidth = Math.max(0.32 * zScale, outlineW * 0.58);
       ctx.stroke();
     }
   }
@@ -600,7 +605,7 @@ export function drawAnimeHeadAndFace(
   // Mouth
   const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
   const my = r * 0.58;
-  drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile);
+  drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile, zScale);
 
   // Subtle facial hair (stubble / goatee / beard)
   if (palette.facialHair && palette.facialHair !== 'none' && palette.facialHair !== 'clean') {
@@ -613,7 +618,7 @@ export function drawAnimeHeadAndFace(
   // Glasses
   if ((palette.glasses || (palette.glassesStyle && palette.glassesStyle !== 'none')) && !isProfile) {
     ctx.strokeStyle = '#252936';
-    ctx.lineWidth = Math.max(1.0, outlineW * 1.05);
+    ctx.lineWidth = Math.max(0.6 * zScale, outlineW * 0.95);
     ctx.fillStyle = 'rgba(210, 232, 255, 0.14)';
     for (const gx of [faceShiftX - eyeSpan, faceShiftX + eyeSpan]) {
       ctx.beginPath();
@@ -634,7 +639,7 @@ export function drawAnimeHeadAndFace(
     ctx.rotate(-0.18);
     ctx.fillStyle = '#f2dfd0';
     ctx.strokeStyle = '#c5a48e';
-    ctx.lineWidth = 0.7;
+    ctx.lineWidth = 0.5 * zScale;
     ctx.beginPath();
     ctx.roundRect?.(-r * 0.22, -r * 0.08, r * 0.44, r * 0.16, r * 0.05);
     ctx.fill();

@@ -148,6 +148,24 @@ describe('2.5D Flat-Anime Camera, Style Params & Baker Cache', () => {
     expect(bigEye.eyes_size).toBeGreaterThan(smallEye.eyes_size!);
   });
 
+  it.each(['retro', 'modern'] as const)('groups faint texture and preserves single-cell highlights in %s', (preset) => {
+    const w = 11;
+    const image = new Uint8ClampedArray(w * w * 4);
+    for (let i = 0; i < w * w; i++) image.set([87, 87, 87, 255], i * 4);
+    const center = 4 * (5 * w + 5);
+    image.set([95, 95, 95, 255], center);
+    image.set([255, 255, 255, 255], 4 * (2 * w + 2));
+    image.set([0, 0, 0, 255], 4 * (8 * w + 8));
+    quantizePixelArtData(image, w, w, { preset, hueShift: 0, levels: 14 });
+    expect(image.slice(center, center + 4)).toEqual(image.slice(0, 4));
+    expect(image[4 * (2 * w + 2)]).toBe(255);
+    expect(image[4 * (8 * w + 8)]).toBe(0);
+    const flat = new Uint8ClampedArray(w * w * 4);
+    for (let i = 0; i < w * w; i++) flat.set([21, 25, 40, 255], i * 4);
+    quantizePixelArtData(flat, w, w, { preset, hueShift: 1, ditherStrength: 0.8 });
+    expect(new Set(new Uint32Array(flat.buffer)).size).toBe(1);
+  });
+
   it('quantizes pixel art buffer cleanly for retro and modern (selective-outline) presets', () => {
     const w = 8;
     const h = 8;

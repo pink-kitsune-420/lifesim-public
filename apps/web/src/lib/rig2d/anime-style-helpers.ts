@@ -71,12 +71,19 @@ export function deriveShadowColor(baseHex: string, style: ArtStylePreset, streng
 }
 
 /**
+ * Damped screen-space zoom compensation so strokes stay crisp at close-ups without becoming hairlines.
+ */
+export function dampedZoomScale(zoom = 1): number {
+  return 1 / Math.pow(Math.max(0.55, Number.isFinite(zoom) ? zoom : 1), 0.75);
+}
+
+/**
  * Compute crisp, resolution-aware outline width driven directly by `style.render.line`.
  */
 export function animeOutlineWidth(style: ArtStylePreset, scalePx: number, weightMul = 1): number {
   const line = style.render.line;
   if (line <= 0.04) return 0;
-  return clamp(line * 1.15 * weightMul * (scalePx / 230), 0.35, 2.6);
+  return clamp(line * 0.72 * weightMul * (scalePx / 250), 0.26, 1.42);
 }
 
 /**

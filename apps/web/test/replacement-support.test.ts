@@ -13,7 +13,9 @@ it.each(['merfolk', 'lamia-naga', 'cecaelia', 'arachne-insectoid'] as const)(
         rig.root.position.copy(origin);
         rig.root.scale.setScalar(0.89);
         rig.root.rotation.y = 0.73;
-        for (const bodyLoop of ['idle', 'talking'] as const) {
+        let standing = 0;
+        const hips = rig.root.getObjectByName('hips')!;
+        for (const bodyLoop of ['idle', 'talking', 'seated', 'lounging'] as const) {
           rig.setAnimationState!({ bodyLoop, localFloor: true });
           for (let i = 0; i <= 30; i++) {
             rig.update(1 / 30, i / 30);
@@ -23,6 +25,8 @@ it.each(['merfolk', 'lamia-naga', 'cecaelia', 'arachne-insectoid'] as const)(
             const low = Math.min(...rig.getStageContacts!().map((p) => p.y));
             expect(Math.abs(low - origin.y), heightPct + ' ' + bodyLoop + ' ' + i).toBeLessThan(0.0005);
           }
+          if (bodyLoop === 'idle') standing = hips.position.y;
+          if (bodyLoop === 'seated') expect(hips.position.y).toBeLessThan(standing - 0.12);
         }
         if (speciesModel === 'merfolk') {
           rig.setAnimationState!({ bodyLoop: 'aquatic-swim' });
@@ -208,3 +212,24 @@ it('carries a partially landed fin into a second stroke and closes a submerged g
   expect(support(0.12, step('idle', 0.2))).toBeCloseTo(0.06);
   expect(support(0.05, step('idle', 0.2))).toBeCloseTo(0.05);
 });
+
+it('keeps centaur support continuous between kneeling variants and standing', () => {
+  const rig = buildProceduralAnimeRig(rigPaletteFromVisualSpec({ speciesModel: 'centaur' }, { age: 30, dressState: 'clothed' }));
+  try {
+    const hips = rig.root.getObjectByName('hips')!;
+    let elapsed = 0, peak = 0;
+    let last: number | undefined;
+    for (const [bodyLoop, steps] of [['kneeling', 60], ['idle', 12], ['kneeling-spread', 60], ['idle', 60]] as const) {
+      rig.setAnimationState!({ bodyLoop });
+      for (let i = 0; i < steps; i++) {
+        rig.update(1 / 30, (elapsed += 1 / 30));
+        const y = hips.getWorldPosition(new THREE.Vector3()).y;
+        if (last !== undefined) peak = Math.max(peak, Math.abs(y - last));
+        last = y;
+      }
+    }
+    expect(peak).toBeLessThan(0.06);
+  } finally {
+    rig.dispose();
+  }
+}, 15000);

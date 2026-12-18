@@ -1,7 +1,9 @@
 import { MathUtils } from 'three';
 import type { BodyAnimationId } from './rig3d-types';
 
+export const seatDuration = 0.95;
 const channels = [
+  'seated',
   'serpentine-slither',
   'serpentine-coil',
   'tentacle-fan',
@@ -26,7 +28,7 @@ export function createExtensionBlend() {
       progress = previous === undefined || dt <= 0 ? 1 : 0;
       previous = loop;
     }
-    progress = Math.min(1, progress + Math.max(0, dt) / 0.4);
+    progress = Math.min(1, progress + Math.max(0, dt) / (loop === 'seated' || start.seated > 0 ? seatDuration : 0.4));
     const t = MathUtils.smootherstep(progress, 0, 1);
     for (const id of channels) weights[id] = MathUtils.lerp(start[id], Number(loop === id), t);
     return weights;
@@ -70,5 +72,23 @@ export function createFinSupport() {
       offset = step === undefined ? target ?? 0 : MathUtils.lerp(offset, 0, step);
     }
     return offset;
+  };
+}
+
+/** Share the transfer clock between the skeleton and its floor correction.
+ * Native gaits and swims have their own contact solvers. */
+export function createStanceTransfer() {
+  let previous: BodyAnimationId | undefined;
+  let progress = 1;
+  return (loop: BodyAnimationId, dt: number) => {
+    if (previous !== undefined && previous !== loop) {
+      if ([previous, loop].some(id => id === 'aquatic-swim' || id === 'arachnid-skitter')) progress = 1;
+      else if (extensionStance(previous) !== extensionStance(loop)) progress = dt > 0 ? 0 : 1;
+    }
+    previous = loop;
+    if (progress >= 1) return;
+    const before = MathUtils.smoothstep(progress, 0, 1);
+    progress = Math.min(1, progress + Math.max(0, dt) / 0.65);
+    return (MathUtils.smoothstep(progress, 0, 1) - before) / (1 - before);
   };
 }

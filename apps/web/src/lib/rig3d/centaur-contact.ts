@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export const legDepth = 1.13;
 export function upperLegRadius(t: number) {
-  return THREE.MathUtils.lerp(0.084, 0.044, t) + 0.024 * Math.sin(Math.PI * t);
+  return THREE.MathUtils.lerp(0.089, 0.044, t) + 0.024 * Math.sin(Math.PI * t);
 }
 
 // Follow the posed segment in its own frame. Its loft sections are normal
@@ -50,7 +50,7 @@ export function restLean(spine: THREE.Bone, shoulder: THREE.Bone, reach: number,
   const a = Math.hypot(start.y, start.z);
   const b = Math.hypot(end.y, end.z);
   if (a * b < 1e-7) return 0;
-  const d2 = (reach - 0.034) ** 2 - (start.x - end.x) ** 2;
+  const d2 = (reach - 0.044) ** 2 - (start.x - end.x) ** 2;
   const angle = Math.acos(THREE.MathUtils.clamp((a * a + b * b - d2) / (2 * a * b), -1, 1));
-  return THREE.MathUtils.clamp(Math.atan2(end.z, end.y) - Math.atan2(start.z, start.y) - angle, 0, 0.74);
+  return THREE.MathUtils.clamp(Math.atan2(end.z, end.y) - Math.atan2(start.z, start.y) - angle, 0, 0.84);
 }

@@ -116,6 +116,9 @@ export interface Rig3DPortSolverSpec {
     maxLengthMm?: number;
     restRadiusMm: (s: number) => { a: number; b: number };
     maxRadiusMm: (s: number) => number;
+    /** Optional passive target in mm after rounding, before contact constraints.
+     * Return the default radius for sections outside the authored profile. */
+    openingRadiusMm?: (s: number, theta: number, fraction: number, limitMm: number, defaultMm: number, tone: number) => number;
     /** Optional polar cross-section modulation along normalized depth s and angle theta. */
     sectionPolarScale?: (s: number, theta: number, tension01: number) => number;
   };
@@ -840,6 +843,18 @@ export function solvePortRings(
       const roundBlend = open01 * (1 - k / 3) * maxRound;
       for (let j = 0; j < N; j++) {
         ring.rest[j] = ring.rest[j]! * (1 - roundBlend) + meanR * roundBlend;
+      }
+    }
+
+    const openingRadius = spec.canal.openingRadiusMm;
+    if (openingRadius && open01 * openGain > 0) {
+      for (let j = 0; j < N; j++) {
+        try {
+          const r = openingRadius(ring.s, theta[j]!, open01 * openGain, maxMm, ring.rest[j]!, toneShrink);
+          if (Number.isFinite(r)) ring.rest[j] = clamp(r, k === 0 ? rimFloor : MIN_RADIUS_MM, maxMm);
+        } catch {
+          // Keep the default for this ray if an extension cannot supply a target.
+        }
       }
     }
 

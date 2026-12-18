@@ -726,9 +726,20 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
           }
         }
         const finish = measure('pair rig updates');
-        for (const actor of actors.slice(0, activeActorCount)) {
+        const linkTargets = new Set<string>();
+        if (link) {
+          linkTargets.add('A');
+          linkTargets.add('B');
+        }
+        for (const entry of extraLinks.values()) {
+          linkTargets.add(entry.fromSlot);
+          linkTargets.add(entry.toSlot);
+        }
+        for (let i = 0; i < activeActorCount; i++) {
+          const actor = actors[i]!;
+          const slot = slotNames[i]!;
           actor.setPlayback?.({ paused });
-          if (receivesHandContact(actor.root)) actor.update(delta, seconds, (complete) => deferred.push(complete));
+          if (receivesHandContact(actor.root) || linkTargets.has(slot)) actor.update(delta, seconds, (complete) => deferred.push(complete));
           else actor.update(delta, seconds);
         }
         finish();

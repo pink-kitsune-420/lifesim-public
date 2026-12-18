@@ -550,6 +550,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
   let ringPrev: number[] = [];
   let solidsPrev: Array<{ placed: PlacedCollider; envelope: number }> = [];
   let stretchPrev: number[] = [];
+  let weldsSynced = false;
   const tension = new Map<string, { draw: Float32Array; tight: Float32Array }>();
 
   const positionAttr = () => geo.getAttribute('position') as THREE.BufferAttribute;
@@ -1067,6 +1068,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       solidsPrev = [];
       ringPrev = [];
       stretchPrev = [];
+      weldsSynced = false;
       tension.clear();
       stretchAttr = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
       stretchAttr.setUsage(THREE.DynamicDrawUsage);
@@ -1083,6 +1085,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       touchedPrev = [];
       ringPrev = [];
       solidsPrev = [];
+      weldsSynced = false;
       frame++;
     },
     update(dt) {
@@ -1344,6 +1347,10 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         }
       }
       for (const id of tension.keys()) if (!live.has(id)) tension.delete(id);
+      const allPortsAtRest = ports.every((p) => p.atRest);
+      if (touched.length === 0 && touchedPrev.length === 0 && tense.size === 0 && allPortsAtRest && weldsSynced) {
+        return;
+      }
 
       // 5. Restore what was displaced last frame and isn't now; normals of anything left behind.
       let lo = Infinity;
@@ -1550,6 +1557,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       }
       touchedPrev = touched;
       ringPrev = ring;
+      weldsSynced = touched.length === 0 && tense.size === 0 && allPortsAtRest;
     },
     touchedCount: () => touchedPrev.length,
     addDisplacement(i, out) {

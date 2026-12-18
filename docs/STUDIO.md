@@ -1,5 +1,22 @@
 # LifeSim Studio editing API
 
+## Shared actions across body plans
+
+Request `seated`, `walk`, `jog` or `run` through `setAnimationState({ bodyLoop })`. The [movement profiles](../apps/web/src/lib/rig3d/body-motion.ts) use the fitted lower body, including character overrides. A custom quadruped uses the same support rules as a centaur. Direct requests for a specific gait keep that cycle. The three travel speeds vary the tempo of the native cycle.
+
+| Fitted lower body | Seated support | Travel |
+| --- | --- | --- |
+| Biped, digitigrade or gelatinous | Existing seated posture | Existing walk, jog and run |
+| Quadruped | Level barrel, folded legs and free hands resting on forelegs | Trot |
+| Serpentine | Coiled trunk | Slither |
+| Arachnid | Lowered shell with legs spread outward | Skitter |
+| Aquatic fin | Curved tail along the floor | Swim |
+| Tentacles | Spread supporting arms | Sway |
+
+For a new lower body, add a profile, supply the support surfaces and configure the joint motion in the species builder. [Extension motion](../apps/web/src/lib/rig3d/extension-motion.ts) blends flexible supports. The [body controller](../apps/web/src/lib/rig3d/body-animation.ts) combines contact, gesture and timing. Preserve explicit hand targets. A drawn seated pose retains its authored upper body. A chair preset places a replacement trunk on the floor. The solver does not move furniture out of the way.
+
+Check the side and front views through a full sit and rise, interrupt the descent and switch from seated to travel. Run `npm test -- apps/web/test/body-motion.test.ts apps/web/test/replacement-support.test.ts apps/web/test/centaur-fit.test.ts` for contact and movement regressions.
+
 ## 7C.5 · Inspect a fitted coat
 
 Use a clothed adult with a blazer, jacket or parka. Compare the lapels head on and turn to a three-quarter view to inspect the inside of each elbow. For a zippered coat, try a closed front, 55% open and fully open. Move one cuff before the other and then move both. Watch the shirt under the coat as the character sits, walks and reaches. A partly open front should reveal the shirt along its opening without the lining breaking through the side panel.
@@ -710,3 +727,125 @@ npm run sim -- 7 1 --quiet
 
 Run benchmarks separately from browser and geometry jobs. The [body mod guide](MODDING-BODY-ANATOMY.md) covers geometry tests, stage installation and edition boundaries. The code uses the existing project MIT license. Retain the shipped dependency and asset notices.
 
+## Scene Studio
+
+Choose **Scene Studio** on the LifeSim title screen or in Animation Lab. The editor opens a six-second conversation between Rowan, a centaur, and Mira, a human. Press Play to watch it. **Save** downloads an editable scene. Save before leaving or refreshing.
+
+### Make a shot
+
+1. Select a character by name and choose a **Drawing mode**. Try **Painted** on Rowan and **Anime cel** on Mira, then scrub through the conversation. Use **Apply to cast** to give every rig the selected mode.
+2. Pick **Art direction**, then **Edit style**. A style can change the displayed scene without overwriting your source artwork. Photo-style results depend on the model and original art.
+3. Drag the selected layer in the preview. Scrub to a later frame and change its position, size, rotation, action or expression. Transforms interpolate. Actions and expressions start on the key and persist to the next change. Appearance, view direction, parenting and visibility apply to the whole track.
+4. Select **Camera & scene** to animate framing, change the duration or rate, hide floating lights, adjust warmth or choose a transparent backdrop. Shortening a shot discards later keys. On phones swipe the layer list horizontally and scroll down to the inspector.
+5. Use the arrows to step or Space to play when the page has focus. Click a diamond to visit a key. Press the keyframe button to add or remove a key. Each track retains a starting key.
+
+### Drawing modes
+
+Each rig has its own drawing mode. Change modes at any point while editing to redraw the whole track using the same skeleton and keyframes. Drawn parts, imported sprites and the backdrop keep their original artwork. Save the scene to keep the cast’s drawing modes. A saved style contains the shared art direction.
+
+| Mode | How it draws the character |
+| --- | --- |
+| Painted | Blended highlights, soft facial shading and fabric details |
+| Anime cel | Sharp shadow shapes, expressive eyes and sculpted locks |
+| Cut paper | Geometric pieces with overlapping edges and brass fasteners |
+| Pixel art | An illustrated character with grouped shadows, simplified hair and crisp pixel edges |
+| 2D ink | Linework with curved contours |
+| 3D flat | An orthographic view of the model, with ink as a fallback if WebGL is unavailable |
+
+The five 2D modes work without WebGL. Try **Pixel art** with **Modern Anime** for a pixel character against a detailed background. Choose **Pocket Arcade** to apply a pixel finish across the shot. Human and centaur are the first visually reviewed pair. Other body plans still need individual review.
+
+### Pixel art
+
+Select **Pixel art** or choose **3D flat** with **Retro Pixel Art** or **Modern Pixel Art**. Set **Pixel size** on the actor. **Auto** uses Fine (2 px) for the illustrated and modern modes, or Classic (3 px) for retro. Choose Chunky (4 px) for larger blocks. Sizes refer to the original actor at 100% scale. Zoom and actor transforms change the displayed size. **Portrait** draws a separate close view, so use **Full scene** to check the actual frame.
+
+For a crisp character over a detailed backdrop, use **Modern Anime** and choose the actor's pixel size. For a shared grid, choose **Pocket Arcade**. Open **Edit style → Finish pixel size** to control the whole shot. Use **Edit actor style** for a finish applied to one character. A pixel finish takes precedence over the drawing mode’s pixel size. Switch the finish to **Original** to restore the saved size. If both actor and scene use a pixel finish, check both settings.
+
+New Pocket Arcade scenes use **Fine** (2 px, 640 × 360). **Native** (1 px) keeps the palette and ink at full resolution. **Classic** (3 px) and **Chunky** (4 px) give a coarser look. Existing scenes and style files with the old pixel finish open at 4 px. Select Fine and save again to update them.
+
+### Independent 2D and 3D styles
+
+Select an actor and pick a drawing mode. **2D art style** applies to all the illustrated modes of that actor. **3D art style** applies to their 3D flat model. Each starts on **Follow scene** and keeps its own setting when you switch modes. Use **Edit actor style** to tune or load a style for the active actor and renderer. **Revert** restores the previous setting. **Apply to cast** changes drawing modes only.
+
+**3D shader** offers Studio lighting, 2.5D Cel, Flat Drawn Anime, Comic Halftone, Watercolor Wash, Retro Pixel Art and Modern Pixel Art. Choose **Portrait** to inspect the model at close range. These shaders require WebGL. Without it the ink fallback uses the model's selected art style.
+
+The actor's finish runs on that character first. The scene finish then affects the composite. To preserve independent colors, set the shared finish to **Original** under **Edit style**. For example, try a Painted actor with Rosewater next to a 3D model with Comic Halftone against the original harbor. The AI art dialog uses the selected style's instructions when you choose **Scene style prompts**.
+
+### Mix character parts
+
+In 2D ink, Painted, Anime cel or Pixel art, **2D parts** starts with Original. Try Mariner for straight bangs and a sailor collar, Courier for a swept fringe and hoodie, or Wayfarer for a clasped cloak and gloves. **Mix parts** lets you swap the face shape, eyes, fringe, hands or outfit separately. **Hair** controls the hair behind the fringe. Switch between Portrait and Full scene to see the whole drawing. Changing a part applies along the track and leaves the pose and timing intact.
+
+**Save** keeps both actor styles, pixel size, shader and parts in the scene. **Save style** stores the active style's proportions, rendering settings, finish and prompts. Choose the parts and shader separately when reusing that style on another actor.
+
+### Character design
+
+Choose **2D ink**, **Painted**, **Anime cel** or **Pixel art** on a character. In the inspector, **Character design** changes the proportions of these drawing modes together. Actors following the scene share the design. Select a separate 2D art style before adjusting proportions for one actor. Start with Studio anime for an expressive face, Round cartoon for larger eyes and fuller cheeks, Graphic novel for sharper angles or Natural for smaller features. Cut paper, 3D flat and imported artwork keep their own shapes.
+
+1. Select **Portrait** above the stage to see the selected character on a neutral background. The editor redraws the curves at close range. Adjust **View** for a different angle or step through an expression. View is saved with the character. Use **Face left** or **Face right** to keep the current front or side angle on the chosen side. **Front** resets the view to zero. From directly ahead or behind, a side button selects a three-quarter view. Changing designs preserves the view.
+2. Open **Edit style → Character proportions** to adjust head size, cheeks, eye openness, hair volume and limb taper. **Fine adjustments** also controls line weight, eye size, highlights and color. Use **Before and after** to check the result against the opening frame.
+3. **Save style** and **Save** both retain the design. Selecting another art direction keeps the proportions. Loading an entire style replaces them. Older scenes and style files use Studio anime proportions by default.
+4. **Full scene** returns to the shot. Portrait is for inspection only. Frame and sheet exports use the original camera.
+
+The vector drawing uses the same projected joints for all designs. The face turns with the view, and each sleeve or trouser leg has one continuous contour through the bend. The design changes how a pose is drawn. It leaves the skeleton, keyframes and attachment points in place.
+
+### Mix and share styles
+
+Start with Modern Anime, Graphic Comic, Anime Cel, Watercolor or Studio Photo. Five more starting points add a final image effect.
+
+| Look | Treatment |
+| --- | --- |
+| Golden Hour | Amber rim light and stepped cel shadows |
+| Indigo Press | Bold contours and halftone dots |
+| Rosewater | Warm paper and translucent color |
+| Midnight Ink | Two inks with directional hatching |
+| Pocket Arcade | A 640 × 360 grid by default with adjustable pixel size and reduced color steps |
+
+**Edit style** opens the workshop. Use the comparison slider to reveal the still captured when you opened it. Select **Revert** to restore the original style or **Done** to keep the edits. Changes to pose and layer placement are independent of the style.
+
+- Copy the ink, lighting, face, hair or color settings from a different look. Try Golden Hour with the face from Anime Cel and the lighting from Rosewater. Each source copies values once. Fine adjustments let you customize the result.
+- The finish affects drawn, generated and imported layers as well as all six drawing modes. Turn **Include backdrop** off to preserve its colors. **Original** skips the finishing pass. A pixel finish resamples edges. Effects leave the source image data intact.
+- New actors use species colors where available. Switch the checkbox off to use the selected skin tone. Centaurs keep independent upper skin and coat controls. A taller rig receives extra headroom at the default framing. Poses retain their height throughout playback.
+- **Save style** writes a small JSON file with the shared rendering controls, image prompts and studio finish. **Load style** applies it to this shot. Load only styles you trust and review their AI prompts before generating. Saving the scene includes the active style. Save a custom style before replacing it with another preset.
+- In **Display settings**, use **Share style with Scene Studio** to import or export the shared character and prompt settings. In the workshop, **Use LifeSim settings** copies the current preference. The scene finish belongs to Scene Studio. Individual renderers use the settings they support. The AI prompt guides generation and cannot guarantee exact consistency.
+
+### Create with your own artwork
+
+- **Draw** has a transparent pad, pen color, brush size, eraser and undo. Use **Save frame & clear** between drawings, then add the last drawing to the scene.
+- **Import** accepts PNG, JPEG or WebP. Use a transparent file for a clean cutout. Select several equal-sized frames in playback order, or choose **Sprite sheet** and enter columns, rows and frame count for one grid. Frames read left to right, then top to bottom. Set rate, direction, frame holds and pivot in the inspector.
+- To build a puppet, draw parts top to bottom. Choose **Puppet part**, attach each piece to a rig, choose a joint and use **Fit along bone**. Adjust the pivot and scale. Hide the driver rig to show only your pieces. Attachments use the available joints, with manual placement for details. A single imported illustration remains a flat layer.
+- Limits are four rigs, sixteen layers, sixteen files per sequence, twelve MB per source image, sixteen megapixels per sheet and 48 MB per scene. Shots have 2 to 720 frames.
+
+### Generate motion with a language model
+
+Select a character, image layer or camera and press **AI motion**. Use an OpenAI-compatible chat server with a base URL ending in `/v1`. For a local server use the loaded model ID or let the server identify its model. For a cloud server enter its HTTPS base URL, model and key. Enable server-side JSON schema only on servers that support it. The editor validates both modes.
+
+Try “Start idle, sit at frame 32, smile while seated, then stand at frame 100. Keep the same position.” **Draft motion** sends your direction, initial transform and pose, layer kind, timing and animation instructions. Review the times, angles and actions. **Apply motion** replaces the selected track. Use **Undo AI motion** before changing scene structure to restore that track. You can also edit individual keys. Generated directions can be misinterpreted.
+
+The private preview can supply a fixed desktop motion model through the same origin. The preview link selects that preset. A standalone copy uses the regular server fields.
+
+### Generate art with an image model
+
+Choose **AI art**, select a backdrop, cutout, puppet part or sprite sheet, then choose the provider. The dialog starts from the active AI & Art settings when available.
+
+**Drawing instructions** starts with the selected character’s mode for Painted, Anime cel, Cut paper and Pixel art. Choose **Scene style prompts** to use your saved prompts instead. Check **Review style instructions** before you generate. The model may interpret the instructions differently from the rig renderer.
+
+| Provider | Example base address | Setup |
+| --- | --- | --- |
+| ComfyUI | `http://127.0.0.1:8188` | Enter the exact checkpoint filename. |
+| Stable Diffusion WebUI or Forge | `http://127.0.0.1:7860` | Enable its API and load the desired image model. |
+| OpenAI-compatible images | `https://api.openai.com/v1` or a compatible local server | Supply an image model ID and any required key. The server must support image generations. |
+
+Check the displayed destination before generating. The browser sends your prompt, art direction and generation settings. ComfyUI and WebUI can also receive the drawing pad as an image guide when you opt in. A request may incur fees and cancellation may leave work queued at the server. Keys entered here last for the dialog. Saved keys are reused only for the configured address. Neither the endpoint nor credentials are included in scene files.
+
+**Localhost means the device running the browser.** When using a phone, use a reachable private image server that allows the preview origin, or open the standalone file on the model computer. HTTPS pages can block insecure connections. The desktop motion preset only routes motion requests. It does not install or start an image service.
+
+Inspect each result before adding it. For isolated artwork, adjust the corner-color removal slider to remove the solid background. Set it to zero for an already transparent image. Generated sheets target four poses in a two-by-two grid and may need frame alignment or edge cleanup. Draw, import and manual animation all work offline.
+
+### Save and export
+
+**Open** loads a versioned scene JSON file with embedded artwork. Export the current frame as a 1280 × 720 PNG, the full scene as a ZIP of 4 × 4 sprite sheets, or a selected layer and its attached art on transparency. Cells are 480 × 270. Read `animation.json` for sheet filenames, rectangles and durations. Turn off **Show joints** before export unless you want the overlay.
+
+### Included background
+
+The harbor illustration was created with the built-in image generation tool in generation mode and encoded as `apps/web/src/lib/scene2d/harbor.webp`. The original prompt was
+
+> Original production-quality hand-painted anime background for a fantasy life simulation, widescreen 16:9. No people, no animals, no letters, no watermark. Eye-level camera facing a waterfront village at blue hour. The bottom quarter of the canvas is a wide, flat warm pale weathered stone promenade with a few sparse grass sprigs, easy to stage full-body characters on its surface. Beyond a very low stone wall, quiet sparkling inlet to the left, distant mountain silhouettes in deep periwinkle, apricot and peach sunset streaks in the sky, a few small warm illuminated windows reflected on the water, charming cream plaster and dark timber hillside homes with tiled roofs on right. Frame the upper left corner with a dark tree branch and some teal leaves. A vintage amber street lantern on the far right. Keep the center open, light and calm for character silhouettes. Lyrical color, dramatic rim light, richly textured gouache-like environment illustration with precise architectural detail and confident shapes. Entire image is the painting, no borders or UI.

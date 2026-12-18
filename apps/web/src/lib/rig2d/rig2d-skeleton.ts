@@ -211,6 +211,7 @@ export interface Rig2DDriverInput {
   modAnimations?: readonly Rig3DAnimationHook[];
   /** Optional live 3D joint positions to project directly into 2D. */
   liveJoints3D?: JointWorldMap | null;
+  stageMetres?: boolean;
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -383,10 +384,10 @@ function evaluateBodyLoopOffsets(
     rArmSpread: 0.12,
     rElbowBend: 0.14,
     lHipPitch: 0,
-    lHipSpread: 0.05,
+    lHipSpread: -0.025,
     lKneeBend: 0.04,
     rHipPitch: 0,
-    rHipSpread: 0.05,
+    rHipSpread: -0.025,
     rKneeBend: 0.04,
     pelvisVelX: 0,
     pelvisVelY: 0,
@@ -911,6 +912,7 @@ function project3DJointsTo2D(
   figureHeightPx: number,
   yawRad: number,
   flipX: boolean,
+  stageMetres = false,
 ): Record<Rig2DJointName, Rig2DPoint> | null {
   const neck = liveJoints3D.neck;
   const lHip = liveJoints3D.lHip;
@@ -921,9 +923,9 @@ function project3DJointsTo2D(
   for (const v of Object.values(liveJoints3D)) {
     if (v && Number.isFinite(v.y)) ys.push(v.y);
   }
-  const minY = ys.length ? Math.min(...ys) : 0;
+  const minY = stageMetres || (!liveJoints3D.lAnkle && !liveJoints3D.rAnkle) ? 0 : ys.length ? Math.min(...ys) : 0;
   const maxY = ys.length ? Math.max(...ys) + 0.14 : 1.68;
-  const spanY = Math.max(0.45, maxY - minY);
+  const spanY = stageMetres ? 1.68 : Math.max(0.45, maxY - minY);
   const pxPerM = figureHeightPx / spanY;
   const hips3 = {
     x: (lHip.x + rHip.x) * 0.5,
@@ -935,8 +937,8 @@ function project3DJointsTo2D(
   const flipSign = flipX ? -1 : 1;
 
   const proj = (v: { x: number; y: number; z: number }): Rig2DPoint => {
-    const rx = v.x - hips3.x;
-    const rz = v.z - hips3.z;
+    const rx = v.x - (stageMetres ? 0 : hips3.x);
+    const rz = v.z - (stageMetres ? 0 : hips3.z);
     const px = (rx * cosY + rz * sinY) * flipSign;
     const pz = -rx * sinY + rz * cosY;
     return {
@@ -952,8 +954,28 @@ function project3DJointsTo2D(
   };
 
   const hipsPt = proj(hips3);
-  const neckPt = proj(neck);
-  const headBase = liveJoints3D.head ?? { x: neck.x, y: neck.y + 0.16, z: neck.z };
+  const shMid3 =
+    liveJoints3D.lShoulder && liveJoints3D.rShoulder
+      ? {
+          x: (liveJoints3D.lShoulder.x + liveJoints3D.rShoulder.x) * 0.5,
+          y: (liveJoints3D.lShoulder.y + liveJoints3D.rShoulder.y) * 0.5 + 0.036,
+          z: (liveJoints3D.lShoulder.z + liveJoints3D.rShoulder.z) * 0.5,
+        }
+      : neck;
+  const neckPt = proj({
+    x: lerp(neck.x, shMid3.x, 0.5),
+    y: Math.min(neck.y, lerp(neck.y, shMid3.y, 0.65)),
+    z: lerp(neck.z, shMid3.z, 0.5),
+  });
+  const eyeMidY =
+    liveJoints3D.lEye && liveJoints3D.rEye
+      ? (liveJoints3D.lEye.y + liveJoints3D.rEye.y) * 0.5
+      : null;
+  const rawHead = liveJoints3D.head ?? { x: neck.x, y: neck.y + 0.14, z: neck.z };
+  const headBase =
+    eyeMidY !== null
+      ? { x: rawHead.x, y: lerp(rawHead.y, eyeMidY, 0.35), z: rawHead.z }
+      : rawHead;
   const headPt = proj(headBase);
   const spinePt: Rig2DPoint = {
     x: lerp(hipsPt.x, neckPt.x, 0.42),
@@ -1083,7 +1105,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
 
   // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
   let joints: Record<Rig2DJointName, Rig2DPoint>;
-  const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX) : null;
+  const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres) : null;
 
   if (projectedLive) {
     joints = projectedLive;
@@ -1094,11 +1116,11 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const poseHipCenterY = ((pose?.lHip?.y ?? 0.52) + (pose?.rHip?.y ?? 0.52)) * 0.5;
     const pxPerM = figureHeightPx / 1.68;
 
-    const shHalf = 0.16 * scales.shoulderFactor;
-    const hipHalf = 0.125 * scales.hipFactor;
-    const torsoLen = 0.45;
-    const neckLen = 0.115;
-    const headLen = 0.145 * scales.headFactor;
+    const shHalf = 0.148 * scales.shoulderFactor;
+    const hipHalf = 0.094 * scales.hipFactor;
+    const torsoLen = 0.46;
+    const neckLen = 0.078;
+    const headLen = 0.14 * scales.headFactor;
     const upperArmLen = 0.275;
     const foreArmLen = 0.245;
     const thighLen = 0.43;
@@ -1136,9 +1158,9 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const headPitch = offsets.torsoPitch * 0.35 + offsets.headPitch;
     const headYaw = offsets.torsoYaw * 0.5 + offsets.headYaw;
     const head3 = {
-      x: neck3.x + Math.sin(offsets.torsoRoll * 0.6) * (neckLen + headLen * 0.55),
-      y: neck3.y + Math.cos(headPitch) * (neckLen + headLen * 0.55),
-      z: neck3.z + Math.sin(headPitch) * (neckLen + headLen * 0.55),
+      x: neck3.x + Math.sin(offsets.torsoRoll * 0.6) * (neckLen + headLen * 0.52),
+      y: neck3.y + Math.cos(headPitch) * (neckLen + headLen * 0.52),
+      z: neck3.z + Math.sin(headPitch) * (neckLen + headLen * 0.52),
     };
     const headFwdX = Math.sin(headYaw);
     const headFwdZ = Math.cos(headYaw);
@@ -1173,12 +1195,12 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     // Shoulders sit naturally along the sloped trapezius below the neck base
     const lShoulder3 = {
       x: neck3.x + shHalf * cosTY,
-      y: neck3.y - 0.055 + breathWave * 0.005,
+      y: neck3.y - 0.036 + breathWave * 0.005,
       z: neck3.z - shHalf * sinTY,
     };
     const rShoulder3 = {
       x: neck3.x - shHalf * cosTY,
-      y: neck3.y - 0.055 + breathWave * 0.005,
+      y: neck3.y - 0.036 + breathWave * 0.005,
       z: neck3.z + shHalf * sinTY,
     };
 
@@ -1293,22 +1315,22 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   }
 
   const unit = figureHeightPx / 168; // ~1 px per cm at standard height
-  // Modern Anime uses ~6.8 heads tall; Chibi scales head up to ~3.2 heads tall for playful stylized charm!
-  const headRadiusPx = clamp((isChibi ? 21.0 : 12.2) * unit * scales.headFactor, 8, 68);
-  const shoulderWidthPx = Math.max(
-    14 * unit * scales.shoulderFactor,
-    Math.hypot(joints.lShoulder.x - joints.rShoulder.x, joints.lShoulder.y - joints.rShoulder.y),
-  );
-  const hipWidthPx = Math.max(12 * unit * scales.hipFactor, Math.hypot(joints.lHip.x - joints.rHip.x, joints.lHip.y - joints.rHip.y));
-  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.72 * scales.waistFactor);
+  // Match 3D anime rig (~7.2 heads tall); Chibi scales head up to ~3.2 heads tall for playful stylized charm!
+  const headRadiusPx = clamp((isChibi ? 21.0 : 11.5) * unit * scales.headFactor, 8, 68);
+  // The joint span has already been projected once. Add the transverse
+  // depth of an elliptical section so profiles keep a ribcage and pelvis.
+  const span = (a: Rig2DPoint, b: Rig2DPoint, breadth: number, depth: number, factor: number) =>
+    Math.hypot(Math.max(Math.hypot(a.x - b.x, a.y - b.y), breadth * unit * factor * Math.abs(cosYaw)), depth * unit * factor * sinYaw);
+  const shoulderWidthPx = span(joints.lShoulder, joints.rShoulder, 33, 22, scales.shoulderFactor);
+  const hipWidthPx = span(joints.lHip, joints.rHip, 32, 22, scales.hipFactor);
+  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.78 * scales.waistFactor);
 
-  // Graceful modern-anime limb tapering (slender wrists/ankles, natural deltoids/thighs)
-  const uArmR = 3.4 * unit * scales.limbFactor;
-  const elbowR = 2.65 * unit * scales.limbFactor;
-  const wristR = 1.95 * unit * scales.limbFactor;
-  const thighR = 6.2 * unit * scales.limbFactor;
-  const kneeR = 4.1 * unit * scales.limbFactor;
-  const ankleR = 2.55 * unit * scales.limbFactor;
+  const uArmR = 3.85 * unit * scales.limbFactor;
+  const elbowR = 2.95 * unit * scales.limbFactor;
+  const wristR = 2.1 * unit * scales.limbFactor;
+  const thighR = 8.45 * unit * scales.limbFactor;
+  const kneeR = 4.65 * unit * scales.limbFactor;
+  const ankleR = 2.85 * unit * scales.limbFactor;
 
   const bones: Record<string, Rig2DBoneSegment> = {
     lowerSpine: makeBone('lowerSpine', 'hips', 'spine', joints, hipWidthPx * 0.44, waistWidthPx * 0.45),
@@ -1329,23 +1351,23 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const effSinYaw = sinYaw * (flipX ? -1 : 1);
   const chestBounceY = breathWave * 1.15 * unit + offsets.pelvisVelY * 1.8 * unit;
   const chestLPos: Rig2DPoint = {
-    x: lerp(joints.chest.x, joints.lShoulder.x, 0.42) + effSinYaw * 4.5 * unit,
-    y: joints.chest.y + 4.5 * unit + chestBounceY,
+    x: lerp(joints.chest.x, joints.lShoulder.x, 0.36) + effSinYaw * 4.2 * unit,
+    y: joints.chest.y + 3.8 * unit + chestBounceY,
     z: joints.chest.z + 0.08 * cosYaw,
   };
   const chestRPos: Rig2DPoint = {
-    x: lerp(joints.chest.x, joints.rShoulder.x, 0.42) + effSinYaw * 4.5 * unit,
-    y: joints.chest.y + 4.5 * unit + chestBounceY,
+    x: lerp(joints.chest.x, joints.rShoulder.x, 0.36) + effSinYaw * 4.2 * unit,
+    y: joints.chest.y + 3.8 * unit + chestBounceY,
     z: joints.chest.z + 0.08 * cosYaw,
   };
   const lowerCenterPos: Rig2DPoint = {
     x: joints.hips.x + effSinYaw * 5.2 * unit,
-    y: joints.hips.y + 5.8 * unit,
+    y: joints.hips.y + 6.4 * unit,
     z: joints.hips.z + 0.07 * cosYaw,
   };
   const rearCenterPos: Rig2DPoint = {
-    x: joints.hips.x - effSinYaw * 6.5 * unit,
-    y: joints.hips.y + 4.8 * unit,
+    x: joints.hips.x - effSinYaw * (isSideView ? 6.5 : 2.0) * unit,
+    y: joints.hips.y + 5.2 * unit,
     z: joints.hips.z - 0.09 * cosYaw,
   };
   const mouthPos: Rig2DPoint = {
@@ -1368,9 +1390,21 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     rHand: makeAnchor(joints.rWrist, joints.rElbow, effSinYaw, cosYaw, cosYaw),
   };
 
+  const thighRaised = Math.max(offsets.lHipPitch, offsets.rHipPitch) > 0.55;
+  const frontLegBeforeTorso = !thighRaised || Math.abs(cosYaw) > 0.86;
+  const armRaisedForward = Math.max(offsets.lArmPitch, offsets.rArmPitch) > 0.35 || offsets.lArmSpread < -0.1 || offsets.rArmSpread < -0.1;
+  const frontArmBeforeTorso = Math.abs(cosYaw) > 0.78 && !armRaisedForward && representationMode !== 'chibi';
   const drawOrder: Rig2DDrawPartId[] = isBackView
-    ? ['front-arm', 'front-leg', 'torso', 'back-leg', 'pelvis', 'head', 'back-arm', 'back-hair']
-    : ['back-hair', 'back-arm', 'torso', 'back-leg', 'front-leg', 'pelvis', 'head', 'front-arm'];
+    ? frontLegBeforeTorso
+      ? frontArmBeforeTorso
+        ? ['back-arm', 'front-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head', 'back-hair']
+        : ['back-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'front-arm', 'head', 'back-hair']
+      : ['back-arm', 'back-leg', 'torso', 'front-leg', 'pelvis', 'front-arm', 'head', 'back-hair']
+    : frontLegBeforeTorso
+      ? frontArmBeforeTorso
+        ? ['back-hair', 'back-arm', 'front-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head']
+        : ['back-hair', 'back-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head', 'front-arm']
+      : ['back-hair', 'back-arm', 'back-leg', 'torso', 'front-leg', 'pelvis', 'head', 'front-arm'];
 
   return {
     actorId,

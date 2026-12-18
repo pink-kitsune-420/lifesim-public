@@ -1,0 +1,421 @@
+import {surfaceLight} from './surface-light';
+import { eyeProjection } from './eye-projection';
+import { ensembles, handDrawings, type VectorParts } from './vector-parts';
+// Per-part Canvas painters. All dimensions follow the fitted frame, never the
+// viewport. The puppet owns draw order, attachments and species extensions.
+import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
+import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
+import type { Rig2DActorFrame, Rig2DPoint } from './rig2d-skeleton';
+
+import { modelDefaults, type ModelShape } from '@lifesim/images';
+import { portrait } from './vector-portrait';
+import { contourLimb } from './contour-limb';
+export type Illustration = 'ink' | 'paint' | 'cel' | 'paper' | 'pixel';
+type Side = 'l' | 'r';
+type Fill = string | CanvasGradient;
+export function illustrator(
+  c: CanvasRenderingContext2D,
+  f: Rig2DActorFrame,
+  p: RigPalette,
+  style: ArtStylePreset,
+  kind: Illustration,
+  alternate: boolean,
+  shape: ModelShape = modelDefaults,
+  parts: VectorParts = ensembles.Original,
+  zoom = 1,
+) {
+  const paint = kind === 'paint',
+    paper = kind === 'paper',
+    pixel = kind === 'pixel';
+  const cel = kind === 'cel' || pixel;
+  const r = style.render,
+    j = f.joints,
+    unit = f.scalePx / 168;
+  const grade = (v: string) => gradeHex(v, r);
+  const top = grade(p.top),
+    pants = grade(p.bottom),
+    hair = grade(p.hair),
+    skin = grade(p.skin),
+    ink = r.lineColor,
+    rim = r.rimColor;
+  const shade = (color: string, t = 0.48) => mix(color, ink, t * (0.55 + r.shading * 0.7));
+  const lit = (color: string, t = 0.32) => mix(color, rim, t * (0.55 + r.rimLight * 0.7));
+  const accent = paper ? '#ecb955' : mix('#facb89', rim, 0.28);
+  const yaw = Math.sin(f.viewYawRad) * (f.flipX ? -1 : 1);
+  const dir = yaw < 0 ? -1 : 1;
+  const near = j.lShoulder.z >= j.rShoulder.z ? 'l' : 'r';
+  const back = f.isBackView && !f.lookBackActive;
+  const vector = !paper;
+  const zScale = dampedZoomScale(zoom);
+  const outline =
+    r.line <= 0.04
+      ? 0
+      : (animeOutlineWidth(style, f.scalePx) / Math.max(0.1, unit)) *
+        (kind === 'ink' ? 0.88 : paint ? 0.36 : cel ? 0.68 : 0) *
+        zScale;
+  function path(d: string, fill: Fill, width = 0, stroke = ink) {
+    const shape = new Path2D(d);
+    c.fillStyle = fill;
+    c.fill(shape);
+    if (width > 0) {
+      c.strokeStyle = stroke;
+      c.lineWidth = width;
+      c.stroke(shape);
+    }
+    return shape;
+  }
+  function line(d: string, color: string, width: number) {
+    if (width <= 0) return;
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.stroke(new Path2D(d));
+  }
+  function oval(x: number, y: number, w: number, h: number, color: Fill, rotation = 0) {
+    c.beginPath();
+    c.ellipse(x, y, w, h, rotation, 0, Math.PI * 2);
+    c.fillStyle = color;
+    c.fill();
+  }
+  function wash(color: string, x: number, y: number, u: number, v: number) {
+    if (paper) return color;
+    const g = c.createLinearGradient(x, y, u, v);
+    g.addColorStop(0, lit(color, paint ? 0.54 : 0.22));
+    g.addColorStop(paint ? 0.36 : 0.12, color);
+    g.addColorStop(cel || (r.cel && !paint) ? 0.625 : 0.52, color);
+    g.addColorStop(cel || (r.cel && !paint) ? 0.63 : 0.92, shade(color));
+    g.addColorStop(1, cel ? shade(color) : mix(shade(color), rim, 0.18));
+    return g;
+  }
+  function place(x: number, y: number, angle = 0, scale = unit) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.scale(scale, scale);
+    c.lineCap = 'round';
+    c.lineJoin = paper ? 'bevel' : 'round';
+  }
+  // Each segment has its own length, taper, cuff and near/far value.
+  function segment(a: Rig2DPoint, b: Rig2DPoint, w: number, v: number, color: string, cuff: boolean) {
+    const h = Math.max(0.15, Math.hypot(b.x - a.x, b.y - a.y) / unit);
+    place(a.x, a.y, Math.atan2(a.x - b.x, b.y - a.y));
+    const d = paper
+      ? `M${-w} 0 L${-w * 0.6} ${-w * 0.78} L${w * 0.72} ${-w * 0.8} L${w} 0 L${v} ${h} L0 ${h + v * 0.78} L${-v} ${h} Z`
+      : `M${-w} 0 C${-w} ${-1.33 * w} ${w} ${-1.33 * w} ${w} 0 Q${w * 1.13} ${h * 0.32} ${v} ${h} Q0 ${h + 1.65 * v} ${-v} ${h} Q${-w * 1.08} ${h * 0.36} ${-w} 0Z`;
+    const shape = path(d, wash(color, -w, 0, w, h * 0.07), outline * 0.67, shade(color, 0.82));
+    c.clip(shape);
+    if (!paper && h > 9) {
+      path(`M${-w} ${h * 0.67} l${w * 1.42} ${h * 0.13} L${-w} ${h * 0.74}Z`, alpha(ink, 0.24 * r.shading));
+      line(`M${-w * 0.78} 0 Q${-w} ${h * 0.42} ${-v * 0.76} ${h * 0.74}`, alpha(rim, r.rimLight * 0.36), 0.55 * zScale);
+    }
+    if (cuff) {
+      c.fillStyle = shade(color, 0.6);
+      c.fillRect(-w * 1.6, h - 3.9, w * 3.2, 8);
+      line(`M${-w} ${h - 3.3} h${w * 2}`, paper ? accent : lit(color, 0.23), 0.83 * zScale);
+    }
+    c.restore();
+  }
+  function arm(side: Side) {
+    const a = j[side === 'l' ? 'lShoulder' : 'rShoulder'],
+      b = j[side === 'l' ? 'lElbow' : 'rElbow'],
+      e = j[side === 'l' ? 'lWrist' : 'rWrist'];
+    const color = side === near ? lit(top, 0.045) : shade(top, 0.34);
+    const w = f.bones[side + 'UpperArm']!.radiusStart / unit;
+    if (vector) contourLimb(c, a, b, e, unit, w, color, ink, rim, outline, r, shape, false, paint);
+    else {
+      segment(a, b, w * 1.31, w * 0.99, color, false);
+      segment(b, e, w, w * 0.68, color, true);
+    }
+    if (paper) {
+      oval(b.x, b.y, unit * 1.38, unit * 1.38, accent);
+      oval(b.x, b.y, unit * 0.63, unit * 0.63, shade(top));
+    }
+    place(e.x, e.y, Math.atan2(b.x - e.x, e.y - b.y));
+    c.scale(side === 'l' ? 1 : -1, 1);
+    if (paper) path('M-2.6 -1 L2.8 -1 5 4 3.1 5.2 2 9 -1 11 -3.2 6Z', skin);
+    else if (vector && parts.hands !== 'Relaxed') {
+      const def = handDrawings[parts.hands],
+        glove = parts.hands === 'Gloves';
+      path(def.contour, wash(glove ? shade(top, 0.64) : skin, -3, 1, 3, 6), outline * 0.66);
+      line(def.seams, glove ? alpha(rim, 0.54) : alpha(ink, 0.54), 0.38 * zScale);
+      if (glove) path('M-3.6 -1 H3.6 L3 1.5 H-3Z', accent, outline * 0.52);
+    } else {
+      path(
+        'M-2.6 -1 C-2.1 1 -3.8 3 -3.4 5 L-2.6 9.5 Q-2.1 11 -1.6 10.2 L-1 11.9 Q-.6 12.6 .1 11.9 Q1.3 12.1 1.4 10.7 Q2.4 10.8 2.6 9 L2.8 4.9 L4.4 6.9 Q5.8 7.5 5.3 5.8 Q4.1 2.1 2.4 1 L2.4 -1 Z',
+        wash(skin, -3, 1, 3, 6),
+        outline * 0.64,
+      );
+      line('M-2.1 6.4 L-1.6 10.2 M-.5 6.7 L.1 11.9 M1.2 6.6 L1.4 10.7 M2.8 4.9 Q1.2 3.4 1.6 2.4', alpha(ink, 0.36), 0.35 * zScale);
+    }
+    c.restore();
+  }
+  function leg(side: Side) {
+    const hip = j[side === 'l' ? 'lHip' : 'rHip'],
+      knee = j[side === 'l' ? 'lKnee' : 'rKnee'],
+      foot = j[side === 'l' ? 'lAnkle' : 'rAnkle'];
+    const color = side === near ? lit(pants, 0.08) : shade(pants, 0.36);
+    const w = f.bones[side + 'Thigh']!.radiusStart / unit;
+    if (vector) contourLimb(c, hip, knee, foot, unit, w, color, ink, rim, outline, r, shape, true, paint);
+    else {
+      segment(hip, knee, w * 1.11, w * 0.77, color, false);
+      segment(knee, foot, w * 0.78, w * 0.52, color, true);
+    }
+    if (paper) oval(knee.x, knee.y, 1.55 * unit, 1.55 * unit, accent);
+    place(foot.x, foot.y);
+    c.scale(Math.abs(yaw) < 0.1 ? (side === 'l' ? 1 : -1) : dir * (0.55 + 0.58 * Math.abs(yaw)), 1);
+    const shoe = paper ? shade(top, 0.7) : grade(p.shoes);
+    path('M-5 -3 L4 -3 Q6 1.4 12 2.1 Q16 3.1 15 6 L-5 6Z', wash(shoe, 0, -3, 1, 6), outline);
+    line('M-5 5.4 H14', paper ? accent : shade(shoe, 0.65), (paper ? 1.6 : 1.1) * zScale);
+    line('M4.8 -1 L2 1 M7 0 L4 2', shade(shoe, 0.58), 0.48 * zScale);
+    c.restore();
+  }
+  // The local Y axis follows the moving spine, including a reclining pose.
+  function body() {
+    const shoulderX = (j.lShoulder.x + j.rShoulder.x) * 0.5,
+      shoulderY = (j.lShoulder.y + j.rShoulder.y) * 0.5;
+    if (vector) {
+      const n = Math.max(0.1, Math.hypot(j.head.x - shoulderX, j.head.y - shoulderY) / unit);
+      place(shoulderX, shoulderY, Math.atan2(j.head.x - shoulderX, shoulderY - j.head.y));
+      const neck = path(`M-7 1 Q-4 -5 -4.7 ${-n} H4.7 Q4 -5 7 1 Q0 6 -7 1Z`, skin, outline * 0.65, shade(skin, 0.75));
+      c.clip(neck);
+      path(`M-8 ${-n} H8 L8 -8 Q-1 -2 -8 -5Z`, shade(skin, 0.33));
+      c.restore();
+    } else segment(j.head, { x: shoulderX, y: shoulderY, z: 0 }, 4.7, 5.6, shade(skin, 0.14), false);
+    const h = Math.max(11, Math.hypot(j.hips.x - shoulderX, j.hips.y - shoulderY) / unit);
+    const w = (f.shoulderWidthPx * 0.53) / unit,
+      b = (f.hipWidthPx * 0.55) / unit;
+    place(shoulderX, shoulderY, Math.atan2(shoulderX - j.hips.x, j.hips.y - shoulderY));
+    if (!alternate) oval(0, h, b, 6, shade(pants, 0.25));
+
+    c.scale(w / 16, h / 50);
+    const bodyScale = Math.hypot(w / 16, h / 50) * 0.7071;
+    const bodyOutline = outline / Math.max(0.4, bodyScale);
+    const d = paper
+      ? 'M-5 -4 L-16 0 -12 29 -16 51 3 55 16 49 13 27 16 0 5 -4Z'
+      : 'M-5 -4 Q-9 -3 -15.5 -3 C-20 6 -12 17 -12.5 30 Q-13 38 -15.8 47 L-15 50 Q0 54 15 50 L15.8 47 Q12 40 12.6 32 C13 22 20 13 16 -3 Q8 -3 5 -4 Q0 6 -5 -4Z';
+    const hoodie = vector && parts.outfit === 'Hoodie',
+      cloak = vector && parts.outfit === 'Travel cloak',
+      sailor = vector && parts.outfit === 'Sailor';
+    const cream = lit('#f8e6cb', 0.31);
+    if (hoodie) path('M-14 6 Q-24 -11 -6 -8 Q0 -4 6 -8 Q25 -10 14 6Z', wash(top, -12, -5, 13, 6), bodyOutline);
+    const shell = path(
+      hoodie ? 'M-6 -5 L-15 -2 Q-20 3 -16 20 L-17 39 Q-18 48 -14 49 L-14 52 Q0 56 14 52 L14 49 Q18 47 16 37 L16 17 Q20 0 15 -2 L6 -5 Q0 4 -6 -5Z' : d,
+      wash(top, -15, 7, 15, 17),
+      bodyOutline,
+    );
+    c.save();
+    c.clip(shell);
+    const cloth=surfaceLight(c,style,kind,undefined,zoom);
+    cloth.contact(0,1,10,6,.46);
+    cloth.wash(-6,9,11,24,rim,cloth.profile.light*.31);
+    if (paper) {
+      path('M-17 0 L7 41 17 18 18 60 -20 60Z', shade(top, 0.35));
+      path('M-19 36 L21 28 20 36 -19 44Z', lit(top, 0.32));
+      line('M-16 47 L4 50 18 45', accent, 1.25 * zScale);
+    } else {
+      path('M-20 13 Q-11 24 6 21 Q-10 30 -16 26Z M17 30 Q9 38 -6 38 L17 34Z M-16 35 Q-5 43 4 44 Q-11 44 -16 41Z', alpha(ink, r.shading * 0.32));
+      line('M-12 32 Q-10 38 -1 40 M4 23 Q10 22 14 18 M-11 47 Q-4 49 10 47', alpha(rim, 0.26 * r.rimLight), 0.54 * zScale);
+      line('M-16 46 Q-1 51 16 46', shade(top, 0.53), 1.85 * zScale);
+    }
+    if (sailor) line('M-16 42 Q0 46 16 42 M-16 39 Q0 43 16 39', cream, 0.8 * zScale);
+    if (hoodie) path('M-18 46 Q0 50 18 46 V56 H-18Z', shade(top, 0.52));
+    c.translate(yaw * 8.2, 0);
+    if (vector) c.scale(1 - 0.31 * Math.abs(yaw), 1);
+    if (hoodie && !back) {
+      path('M-11 41 L-6 31 H6 L11 41 Q0 43 -11 41Z', shade(top, 0.25), bodyOutline * 0.5);
+      line('M-10 40 L-6 32 M10 40 L6 32', lit(top, 0.52), 0.65 * zScale);
+      path('M-13 -4 Q-7 3 0 4 Q8 3 14 -5 L9 4 L0 9 -10 4Z', shade(top, 0.48), bodyOutline * 0.55);
+      for (const s of [-1, 1]) {
+        line(`M${s * 3} 4 Q${s * 5} 10 ${s * 4} ${16 + 2 * s}`, cream, 0.56 * zScale);
+        oval(s * 4, 16 + 2 * s, 0.75, 1.5, accent);
+      }
+      path('M0 18 L1 21 4 22 1 23 0 26 -1 23 -4 22 -1 21Z', accent);
+    } else if (sailor) {
+      path(back ? 'M-14 -6 H14 V14 H-14Z' : 'M-21 -6 H20 L0 15Z', cream, bodyOutline * 0.58);
+      line(back ? 'M-13 11 H13' : 'M-15 -2 L0 11 15 -2', top, 0.96 * zScale);
+      if (!back) {
+        path('M0 10 Q-8 4 -8 8 L-7 15 0 12 7 15 8 8 Q7 4 0 10 M0 12 L-6 23 -2 21 0 24 0 14 3 22 6 20Z', '#b5354b', bodyOutline * 0.58);
+        oval(0, 11, 2.1, 2.6, accent);
+      }
+    } else if (cloak) {
+      path('M-18 2 L1 10 -9 54 -14 50Z', shade(top, 0.4), bodyOutline * 0.8);
+      line('M-6 50 L5 4 M-10 50 L2 4', accent, 0.65 * zScale);
+      path('M-16 37 Q0 41 16 37 L16 42 Q0 46 -16 42Z', shade('#71402f', 0.25));
+      path('M-3 39 H3 V43 H-3Z', accent, bodyOutline * 0.72);
+    } else if (!back) {
+      if (vector) {
+        path('M-9 -1 L0 18 8 -1 L2 -4 -2 -4Z', lit('#fff0dc', 0.1), bodyOutline * 0.55);
+        path('M-8 -2 L-11 6 -7 7 -9 10 0 22 -4 5Z M8 -2 L11 6 7 7 9 10 0 22 4 5Z', lit(top, 0.25), bodyOutline * 0.62);
+        line('M0 22 V50', shade(top, 0.66), 0.58 * zScale);
+        line('M-1 22 V47', alpha(rim, 0.6 * r.rimLight), 0.4 * zScale);
+        for (const y of [26, 34, 42]) {
+          oval(-2.4, y, 1.05, 1.05, shade(top, 0.82));
+          oval(-2.65, y - 0.32, 0.76, 0.76, accent);
+        }
+        line('M4 15 L11 13', shade(top), 1.3 * zScale);
+        line('M4 14.4 L11 12.4', lit(top, 0.41), 0.6 * zScale);
+        line('M4 37 L10 34 M-10 34 L-5 37', shade(top), 0.8 * zScale);
+      }
+      path(
+        paper ? 'M-10 -4 L0 1 -4 10 -12 -2Z M10 -4 L0 1 4 10 12 -2Z' : 'M-7 -4 L0 2 -3 8 -10 -1Z M7 -4 L0 2 3 8 10 -1Z',
+        paper ? accent : vector ? '#fff2db' : lit(top, 0.33),
+        bodyOutline * 0.62,
+      );
+      if (cel || kind === 'ink') path('M0 0 L2.5 4 1 6 2 14 0 17 -2 14 -1 6 -2.5 4Z', accent, bodyOutline * 0.62);
+    }
+    c.restore();
+    if (cloak) {
+      path('M-5 -5 Q-18 -8 -21 14 Q-7 19 6 9 L20 16 Q21 -7 6 -5 Q0 0 -5 -5Z', wash(top, -16, 0, 18, 0), bodyOutline);
+      line('M-20 12 Q-8 16 6 7 L20 14', accent, 0.86 * zScale);
+      path('M-9 -6 Q0 1 10 -6 L12 -2 Q5 10 -12 1Z', shade('#bd4937', 0.14), bodyOutline * 0.62);
+      if (!back) {
+        oval(5, 5, 3, 3, accent);
+        oval(5, 5, 1.8, 1.8, lit(top, 0.23));
+      }
+    }
+    c.restore();
+  }
+  if (vector) return { arm, leg, body, ...portrait(c, f, p, style, shape, kind, parts, zoom) };
+  const hs = p.hairStyle;
+  const long = hs === 'long' || hs === 'wavy' || hs === 'braids' || hs === 'curly';
+  const radius = f.headRadiusPx * (paint ? 0.94 : paper ? 1.09 : 1.06);
+  const headOutline = outline * (unit / Math.max(0.05, radius / 100));
+  const angle = clamp(f.anchors.head.angleRad * 0.38, -0.35, 0.35);
+  const sway = Math.sin(f.elapsedSeconds * 2.2) * 7 - f.dynamics.pelvisVelocityX * 11;
+  function atHead() {
+    place(j.head.x, j.head.y, angle, radius / 100);
+    c.scale(dir, 1);
+  }
+  function backHair() {
+    if (hs === 'buzz') return;
+    atHead();
+    const h = long ? (hs === 'wavy' ? 217 : 288) : hs === 'bob' ? 131 : 82;
+    c.translate(-Math.abs(yaw) * 24, 0);
+    c.transform(1, 0, (sway - 14 * Math.abs(yaw)) / h, 1, 0, 0);
+    const base = shade(hair, 0.3);
+    if (paper) {
+      path(`M-103 -38 L-39 -99 74 -77 96 -9 104 ${h - 23} 34 ${h} -46 ${h - 16} -113 ${h}Z`, base);
+    } else {
+      path(
+        `M-93 -37 Q-5 -151 83 -43 C119 17 77 ${h * 0.6} 112 ${h} Q53 ${h - 12} 29 ${h - 32} L37 ${h + 4} Q-33 ${h - 12} -66 ${h - 45} L-71 ${h} C-157 ${h * 0.7} -100 49 -93 -37Z`,
+        wash(base, -110, 10, 80, 50),
+        headOutline,
+      );
+      if (long)
+        for (let i = 0; i < r.hairStrands; i++) {
+          const x = -92 + i * 27;
+          line(`M${x} -16 C${x - 26} 85 ${x + 19} ${h * 0.62} ${x + 6} ${h - 46}`, alpha(lit(hair, 0.45), 0.32 * r.hairSheen), paint ? 2.2 : 4);
+        }
+    }
+    if (hs === 'bun') oval(-56, -91, 61, 54, wash(hair, -82, -134, -43, -42));
+    if (hs === 'braids' || hs === 'curly') {
+      for (const s of [-1, 1])
+        for (let i = 0; i < 8; i++)
+          oval(s * (91 + Math.sin(i * 3) * 7), (i * h) / 8, hs === 'braids' ? 19 : 32, 25, lit(base, 0.05 + 0.05 * (i % 2)), s * 0.5);
+    }
+    c.restore();
+  }
+  function eye(x: number, y: number, side: number, blink: number, scale: number) {
+    c.save();
+    c.translate(x, y);
+    c.scale(side * scale, 1);
+    const open = clamp((1 - blink) * (1 + f.face.wideEyes * 0.56 - f.face.eyeSquint * 0.36), 0, 1.4);
+    const iris = grade(p.eyeColor ?? '#405789');
+    const dy = f.face.browsFurrow * 15 - f.face.browsUp * 12;
+    line(`M-19 ${-24 + dy} Q2 ${-32 - f.face.browsUp * 11} 20 -26`, shade(hair), paper ? 6 : 4.2);
+    const { offset, width, light } = eyeProjection(yaw, side, f.face.gazeX);
+    if (open < 0.1) line('M-18 0 Q-2 8 20 -1', ink, 4);
+    else if (paper) {
+      oval(offset * 0.4, 0, 9, 14 * open, ink);
+      oval(offset * 0.4 - light * 2, -3 * open, 3.3, 3.3 * open, rim);
+    } else {
+      c.scale(1, open * (paint ? 1 : 1.42));
+      const lid = 'M-20 2 Q-6 -18 19 -5 Q8 13 -20 2Z';
+      c.save();
+      c.clip(path(lid, '#fff5e8'));
+      const dx = offset * 0.84;
+      oval(dx, 0, 10 * width, 12, iris);
+      oval(dx, -1, 6.4 * width, 9, ink);
+      oval(dx - 3 * light * width, -4, 3.7 * width, 3.6, '#fffdf2');
+      if (r.catchlights === 2) oval(dx + 4 * light * width, 3, 1.6, 1.6, rim);
+      c.restore();
+      line('M-20 2 Q-7 -18 19 -5 L24 -9', ink, 2.1 + 2 * r.lashes);
+      line('M-14 4 Q4 9 14 2', alpha(ink, 0.63), 1.4);
+    }
+    c.restore();
+  }
+  function head() {
+    atHead();
+    const turn = Math.abs(yaw),
+      profile = turn > 0.74;
+    const face = paper
+      ? 'M-84 -61 L22 -89 81 -45 88 19 97 39 82 44 67 83 19 104 -39 81 -85 29Z'
+      : profile
+        ? 'M-83 -33 Q-45 -114 44 -81 Q89 -65 79 0 L96 29 Q98 34 82 36 L80 51 Q78 59 75 65 Q75 98 50 96 Q8 94 -45 53 Q-89 19 -83 -33Z'
+        : 'M-89 -24 Q-86 -101 0 -100 Q93 -95 90 -20 C90 48 55 85 8 106 C-48 92 -93 48 -89 -24Z';
+    const bg = wash(skin, 74, -42, -68, 58);
+    if (!back) {
+      const cut = path(face, bg, headOutline, shade(skin, 0.82));
+      c.save();
+      c.clip(cut);
+      if (paint) {
+        const glow = c.createRadialGradient(28, 6, 1, 28, 6, 84);
+        glow.addColorStop(0, alpha(rim, 0.46));
+        glow.addColorStop(1, alpha(rim, 0));
+        c.fillStyle = glow;
+        c.fillRect(-100, -100, 200, 220);
+      }
+      if (cel) path('M-99 -38 L-33 -5 -11 -20 9 0 30 -11 85 4 90 -100 -100 -100Z', alpha(ink, 0.21));
+      const x = profile ? 45 : turn * 25;
+      const size = clamp(r.eyeScale * (paint ? 0.88 : 0.98), 0.7, 1.38);
+      for (const s of profile ? [-1] : [-1, 1]) {
+        const ex = x + (profile ? 0 : s * 37);
+        const physical = dir * s;
+        if (!paper) {
+          const blush = c.createRadialGradient(ex, 31, 0, ex, 31, 27);
+          blush.addColorStop(0, alpha('#e9675a', 0.1 + 0.56 * (r.blush + f.face.blush)));
+          blush.addColorStop(1, alpha('#e9675a', 0));
+          oval(ex, 31, 28, 22, blush);
+        } else oval(ex, 32, 15, 10, alpha('#de634a', 0.47));
+        eye(ex, 4, s, physical === 1 ? f.face.blinkL : f.face.blinkR, size * (s > 0 ? 1 - turn * 0.54 : 1));
+      }
+      if (!profile) path(`M${x} 9 l9 23 -13 -1Z`, shade(skin, 0.29));
+      const smile = f.face.smile - f.face.frown;
+      const open = clamp(f.face.jawOpen + f.face.lipPart * 0.48, 0, 1);
+      c.translate(profile ? 66 : x, 56);
+      c.scale(profile ? 0.63 : 1, 1);
+      const lip = `M-19 ${-smile * 7} Q-1 ${3 + smile * 11} 19 ${-smile * 7}`;
+      if (open > 0.06) path(lip + ` Q0 ${open * 38 + 5} -19 ${-smile * 7}Z`, '#75293d');
+      line(lip, mix(ink, '#ac4352', paint ? 0.6 : 0.32), paint ? 4.6 : 3.8);
+      c.restore();
+      const ear = profile ? -11 : -80;
+      oval(ear, 18, 14, 21, skin, -0.24);
+      line(`M${ear - 5} 13 q6 -11 11 5 l-6 6`, shade(skin, 0.36), 3.6);
+      if (paper) oval(ear, 41, 7, 7, accent);
+    }
+    if (back) oval(0, -7, 101, 107, wash(hair, -64, -88, 88, 79));
+    else {
+      const short = hs === 'buzz' || hs === 'short';
+      const fall = short ? 37 : hs === 'bob' ? 116 : 164;
+      const fringe = paper
+        ? 'M-102 -5 L-76 -86 -14 -116 63 -95 94 -47 86 -13 43 -43 24 -26 1 -54 -32 5 -48 85 -95 58Z'
+        : hs === 'buzz'
+          ? 'M-96 17 Q-109 -114 5 -105 Q89 -108 87 -30 Q55 -68 -19 -57 L-59 13Z'
+          : cel
+            ? `M-95 61 Q-140 -47 -66 -90 L-82 -111 -17 -101 Q77 -121 98 -17 L68 -39 80 -12 Q54 -20 28 -54 L39 -16 3 -40 -18 -3 -21 -22 -51 ${fall} Q-82 87 -78 15Z`
+            : `M-94 38 C-130 -85 -45 -118 19 -108 Q88 -97 90 -16 Q62 -31 47 -57 Q56 -30 78 -12 Q34 -24 21 -66 Q-19 -59 -32 -16 Q-30 -21 -32 -27 Q-74 28 -48 ${fall} Q-106 64 -94 38Z`;
+      const mass = path(fringe, wash(hair, -68, -103, 35, 20), headOutline * 0.85);
+      c.save();
+      c.clip(mass);
+      if (!paper) {
+        line('M-107 -45 Q-51 -97 56 -73', alpha(lit(hair, 0.63), r.hairSheen * 0.64), cel ? 13 : 9);
+        for (let n = 0; n < r.hairStrands; n++) {
+          const x = -86 + n * 18;
+          line(`M${x} 58 Q${x - 22} -62 15 -99`, alpha(rim, 0.29 * r.hairSheen), paint ? 1.6 : 3.2);
+        }
+      } else path('M-80 -72 L-10 -101 -47 -52 -96 -30Z', lit(hair, 0.24));
+      c.restore();
+    }
+    c.restore();
+  }
+  return { arm, leg, body, head, backHair };
+}

@@ -5,7 +5,6 @@
   import { onDestroy, untrack } from 'svelte';
   import {
     BUILTIN_POSES,
-    BODY_HAIR_PRESET_OPTIONS,
     CHARACTER_BODY_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
     activeEditionAddon,
@@ -26,7 +25,6 @@
     planStudioGarment,
     applyStudioGarment,
     type BodyHairPreset,
-    type BodyHairProfile,
     type StudioGarmentPlan,
     visualSpecFromCharacter,
     type BodyFrameTrait,
@@ -37,21 +35,13 @@
     type MeasurementUnit,
   } from '@lifesim/bundled';
   import { session } from '../lib/session.svelte';
-  import { BODY_PROPORTION_SLIDERS, formatSliderMeasure, loadMeasureUnit, saveMeasureUnit } from '../lib/units';
-  import AnatomyExtensionsPanel from './AnatomyExtensionsPanel.svelte';
+  import { loadMeasureUnit } from '../lib/units';
   import { createStudio } from '../lib/studio/session.svelte';
   import { timed } from '../lib/studio/profile';
   import { onOuterwearChange, onAnatomyChange } from '@lifesim/bundled';
-  import StudioControl from './StudioControl.svelte';
-
-  import BodyShapeControls from './BodyShapeControls.svelte';
-
-  import NailFinishControls from './NailFinishControls.svelte';
-  import HeadFaceControls from './HeadFaceControls.svelte';
   import type { OralAnimationInput } from '../lib/rig3d';
-  import IndividualFeatures from './IndividualFeatures.svelte';
-  import BodyPlanControls from "./BodyPlanControls.svelte";
-  import SkinMarks from './SkinMarks.svelte';
+  import type SkinMarks from './SkinMarks.svelte';
+  import CharacterEditorTabs, { type CharacterEditorTabId } from './character/CharacterEditorTabs.svelte';
   import { markSlots, skinMarkStart } from '@lifesim/bundled';
   let markTool = $state<SkinMarks>();
   let marking = $state(false);
@@ -92,10 +82,12 @@
   let appearanceNote = $state<string>(snapshot.note);
   let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
   let showFineProportions = $state(false);
-  const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
+  let lookCharTab = $state<CharacterEditorTabId>('proportions');
   let previewView = $state<'full' | 'upper' | 'lower' | 'portrait' | 'face'>('full');
   let oralState = $state<OralAnimationInput>({ mode: 'auto' });
-  let makeupConfig = $state<MakeupConfig | undefined>(undefined);
+  let makeupConfig = $state<MakeupConfig | undefined>(
+    snapshot.spec.makeupStyle ? { style: snapshot.spec.makeupStyle } : undefined,
+  );
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
@@ -171,6 +163,7 @@
     bodyHairEnabled = snapshot.bodyHair.enabled;
     customAnatomy = { ...(snapshot.customAnatomy ?? {}) };
     appearanceNote = snapshot.note;
+    makeupConfig = snapshot.spec.makeupStyle ? { style: snapshot.spec.makeupStyle } : undefined;
   }
 
   let pending = $state.raw<PieceLookPlan>();
@@ -214,7 +207,11 @@
         }
       }
       const cleanNote = appearanceNote.trim().slice(0, 180);
-      setPlayerVisualLook(g, { ...visualLook }, { appearanceNote: cleanNote });
+      setPlayerVisualLook(
+        g,
+        { ...visualLook, ...(makeupConfig?.style ? { makeupStyle: makeupConfig.style } : {}) },
+        { appearanceNote: cleanNote },
+      );
       setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
       if (bodyHairPreset !== snapshot.bodyHair.preset) setBodyHairPreset(g, g.player.id, bodyHairPreset);
       if (bodyHairEnabled !== snapshot.bodyHair.enabled) setBodyHairEnabled(g, g.player.id, bodyHairEnabled);
@@ -329,192 +326,37 @@
         </aside>
       {/snippet}
       <div class="look-controls" data-studio-scroll>
-        <BodyShapeControls look={visualLook} palette={liveRigPalette} extensions={anatomyExts} values={customAnatomy} />
-        <section tabindex="-1" data-section="guided" class="block">
-          <div class="block-head-row">
-            <h3>Body &amp; Proportions</h3>
-            <div class="unit-toggle" role="group" aria-label="Measurement units">
-              <button type="button" class:on={measureUnit === 'metric'} onclick={() => (measureUnit = saveMeasureUnit('metric'))}>cm</button>
-              <button type="button" class:on={measureUnit === 'imperial'} onclick={() => (measureUnit = saveMeasureUnit('imperial'))}>ft/in</button>
-            </div>
-          </div>
-          <div class="chips">
-            {#each CHARACTER_BODY_OPTIONS.bodyPreset as p (p.id)}
-              <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => studio.bodyPreset(p.id)}>
-                {p.label}
-              </button>
-            {/each}
-          </div>
-          <div class="slider-grid">
-            {#each shownBodySliders as sl (sl.key)}
-              <StudioControl id={'lifesim.look.' + sl.key} label={sl.label} measurement={formatSliderMeasure(visualLook, sl, measureUnit)} />
-            {/each}
-          </div>
-          <div>
-            <button
-              type="button"
-              class="fine-toggle"
-              aria-expanded={showFineProportions}
-              onclick={() => (showFineProportions = !showFineProportions)}
-            >
-              {showFineProportions ? 'Hide fine proportions ▴' : 'Fine-tune all 11 proportions (+6) ▾'}
-            </button>
-          </div>
-          <div class="chips">
-            {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
-              <button type="button" class="chip" class:on={(visualLook.chestStyle ?? 'flat') === cs.id} onclick={() => studio.chestProfile(cs.id)}>
-                {cs.label}
-              </button>
-            {/each}
-          </div>
-        </section>
-
-        <section class="block">
-          <BodyPlanControls look={visualLook} change={patch=>studio.choose("Edit body plan",patch)} />
-          <IndividualFeatures look={visualLook} change={patch=>studio.choose('Edit individual features',patch)} />
-          <SkinMarks bind:this={markTool} bind:armed={marking} look={visualLook} biologyProfile={snapshot.biologyProfile} elapsedDays={k => Math.max(0, snapshot.time - markStarted(k)) / 1440} change={patch => studio.choose('Edit skin mark', patch)} />
-          <HeadFaceControls
-            look={visualLook}
-            {oralState}
-            {makeupConfig}
-            onMakeupChange={(next) => (makeupConfig = next)}
-            onOralStateChange={(next) => {
-              oralState = next;
-              previewView = 'face';
-            }}
-            onChange={(look) => {
-              visualLook = look;
-              if (previewView !== 'face') previewView = 'portrait';
-            }}
-          />
-        </section>
-        <section class="block">
-          <h3>Hair, skin &amp; accessories</h3>
-          <div class="row-grid">
-            <label>
-              <span>Skin tone</span>
-              <select value={visualLook.skin} onchange={(e) => (visualLook = { ...visualLook, skin: e.currentTarget.value })}>
-                {#each CHARACTER_VISUAL_OPTIONS.skin as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Hair style</span>
-              <select
-                value={visualLook.hairStyle}
-                onchange={(e) =>
-                  (visualLook = { ...visualLook, hairStyle: e.currentTarget.value, ...resolveModularHair({ hairStyle: e.currentTarget.value }) })}
-              >
-                {#each CHARACTER_VISUAL_OPTIONS.hairStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Hair color</span>
-              <select value={visualLook.hairColor} onchange={(e) => (visualLook = { ...visualLook, hairColor: e.currentTarget.value })}>
-                {#each CHARACTER_VISUAL_OPTIONS.hairColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Facial hair</span>
-              <select
-                value={visualLook.facialHair}
-                onchange={(e) => {
-                  const v = e.currentTarget.value;
-                  facialHair = v === 'none' ? 'none' : v === 'full-beard' ? 'full' : 'light';
-                  visualLook = { ...visualLook, facialHair: v };
-                }}
-              >
-                {#each CHARACTER_VISUAL_OPTIONS.facialHair as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Glasses</span>
-              <select value={visualLook.glasses} onchange={(e) => (visualLook = { ...visualLook, glasses: e.currentTarget.value })}>
-                {#each CHARACTER_VISUAL_OPTIONS.glasses as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Body hair</span>
-              <select bind:value={bodyHairPreset}>
-                {#each BODY_HAIR_PRESET_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label style="display:flex;align-items:center;gap:0.35rem;flex-direction:row;">
-              <input type="checkbox" checked={!bodyHairEnabled} onchange={(e) => (bodyHairEnabled = !e.currentTarget.checked)} />
-              <span>No Body Hair Growth</span>
-            </label>
-            <label>
-              <span>Earrings</span>
-              <select value={visualLook.earrings} onchange={(e) => (visualLook = { ...visualLook, earrings: e.currentTarget.value })}>
-                {#each CHARACTER_VISUAL_OPTIONS.earrings as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-          </div>
-          <NailFinishControls
-            look={visualLook}
-            change={(field, value) => {
-              visualLook = { ...visualLook, [field]: value };
-            }}
-          />
-        </section>
-
-        <section class="block">
-          <h3>Outfit</h3>
-          <div class="row-grid">
-            <label>
-              <span>Top style</span>
-              <select value={visualLook.topStyle ?? 'tee'} onchange={(e) => (visualLook = { ...visualLook, topStyle: e.currentTarget.value })}>
-                {#each topChoices as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Top color</span>
-              <select value={visualLook.outfitColor} onchange={(e) => (visualLook = { ...visualLook, outfitColor: e.currentTarget.value })}>
-                {#each CHARACTER_VISUAL_OPTIONS.outfitColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Bottom style</span>
-              <select
-                value={visualLook.bottomStyle ?? 'jeans'}
-                onchange={(e) => (visualLook = { ...visualLook, bottomStyle: e.currentTarget.value })}
-              >
-                {#each CHARACTER_BODY_OPTIONS.bottomStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Bottom color</span>
-              <select
-                value={visualLook.bottomColor ?? 'denim'}
-                onchange={(e) => (visualLook = { ...visualLook, bottomColor: e.currentTarget.value })}
-              >
-                {#each CHARACTER_BODY_OPTIONS.bottomColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Shoes</span>
-              <select value={visualLook.shoeStyle ?? 'sneakers'} onchange={(e) => (visualLook = { ...visualLook, shoeStyle: e.currentTarget.value })}>
-                {#each CHARACTER_BODY_OPTIONS.shoeStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-            <label>
-              <span>Shoe color</span>
-              <select value={visualLook.shoeColor ?? 'white'} onchange={(e) => (visualLook = { ...visualLook, shoeColor: e.currentTarget.value })}>
-                {#each CHARACTER_BODY_OPTIONS.shoeColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-              </select>
-            </label>
-          </div>
-          <label class="full">
-            <span>Appearance note</span>
-            <input type="text" bind:value={appearanceNote} maxlength="180" placeholder="Optional detail for AI scenes & cutscenes…" />
-          </label>
-        </section>
-
-        {#if anatomyExts.length > 0}
-          <section class="block" aria-label="Installed body and roleplay extensions">
-            <h3>Installed Body &amp; Roleplay Extensions</h3>
-            <AnatomyExtensionsPanel extensions={anatomyExts} values={customAnatomy} unit={measureUnit} />
-          </section>
-        {/if}
+        <CharacterEditorTabs
+          look={visualLook}
+          palette={liveRigPalette}
+          extensions={anatomyExts}
+          {customAnatomy}
+          {bodyFrame}
+          bind:activeTab={lookCharTab}
+          bind:measureUnit
+          bind:showFineProportions
+          {oralState}
+          onOralStateChange={(next) => {
+            oralState = next;
+            previewView = 'face';
+          }}
+          {makeupConfig}
+          onMakeupChange={(next) => (makeupConfig = next)}
+          bind:bodyHairPreset
+          bind:bodyHairEnabled
+          onSyncFacialHair={(val) => {
+            facialHair = val === 'none' ? 'none' : val === 'full-beard' ? 'full' : 'light';
+            studio.edit('lifesim.look.facialHair', val);
+          }}
+          {topChoices}
+          {appearanceNote}
+          onAppearanceNoteChange={(next) => (appearanceNote = next)}
+          bind:markTool
+          bind:marking
+          biologyProfile={snapshot.biologyProfile}
+          markElapsedDays={(k) => Math.max(0, snapshot.time - markStarted(k)) / 1440}
+          showSwatches={false}
+        />
       </div>
     </StudioWorkspace>
 
@@ -604,98 +446,6 @@
     min-width: 0;
     align-content: start;
   }
-  .block {
-    display: grid;
-    gap: 0.5rem;
-  }
-  .block-head-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .unit-toggle {
-    display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    overflow: hidden;
-    background: var(--sunken);
-  }
-  .unit-toggle button {
-    min-height: 1.9rem;
-    padding: 0.15rem 0.55rem;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--t-xs);
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .unit-toggle button.on {
-    background: var(--sodium-dim);
-    color: var(--sodium);
-  }
-  h3 {
-    margin: 0;
-    font-size: 0.78rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--muted);
-  }
-  .seg-row,
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-  }
-  .seg-btn,
-  .chip {
-    min-height: 2.35rem;
-    padding: 0.25rem 0.6rem;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    background: var(--raised);
-    color: var(--paper);
-    font: inherit;
-    font-size: var(--t-xs);
-    cursor: pointer;
-  }
-  .seg-btn {
-    flex: 1;
-    border-radius: var(--r-sm);
-  }
-  .seg-btn.on,
-  .chip.on {
-    border-color: var(--sodium);
-    background: var(--sodium-dim);
-  }
-  .slider-grid,
-  .row-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
-    gap: 0.55rem;
-  }
-  label {
-    display: grid;
-    gap: 0.22rem;
-    min-width: 0;
-    font-size: var(--t-xs);
-    color: var(--muted);
-  }
-  label select,
-  label input[type='text'] {
-    width: 100%;
-    min-width: 0;
-    min-height: 2.3rem;
-    padding: 0.35rem 0.55rem;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line);
-    background: var(--sunken);
-    color: var(--paper);
-    font: inherit;
-    font-size: var(--t-sm);
-  }
   .inventory {
     margin-right: auto;
     align-self: center;
@@ -728,24 +478,6 @@
     background: var(--sodium);
     color: #1c2029;
     border: 1px solid var(--sodium);
-  }
-  .fine-toggle {
-    min-height: 2rem;
-    padding: 0.24rem 0.68rem;
-    border-radius: 999px;
-    border: 1px dashed var(--line);
-    background: var(--sunken);
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--t-xs);
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .fine-toggle:hover,
-  .fine-toggle[aria-expanded='true'] {
-    border-style: solid;
-    border-color: var(--sodium);
-    color: var(--sodium);
   }
   @media (max-width: 960px) {
     .look-backdrop {
@@ -826,7 +558,6 @@
     .look-foot {
       padding: 0.65rem 0.9rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
     }
-    .chip,
     .close-btn,
     .primary {
       min-height: 2.55rem;

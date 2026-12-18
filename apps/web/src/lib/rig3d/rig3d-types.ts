@@ -354,9 +354,10 @@ export interface Rig3DInstance {
   getOrificeState?: (id: string) => Rig3DOrificeInput | null;
   getOrificeMetrics?: (id?: string) => Record<string, Rig3DOrificeMetrics>;
   /** A pair preview can queue the receiving rig's surface pass until clearance is known. Drain within this frame. */
-  update: (dtSeconds: number, elapsedSeconds: number, deferSurfaces?: (finish: () => void) => void) => void;
+  update: (dtSeconds: number, elapsedSeconds: number, deferSurfaces?: (finish: () => void) => void, snapBody?: boolean) => void;
   updateVisibility?: (camera?: THREE.Camera) => void;
   getJointWorldPositions: () => JointWorldMap;
+  getQuadrupedLoad?: () => import('./hindquarter-profile').QuadrupedLoad;
   /** Optional posed geometry for the Studio collision inspector. */
   readonly contactLayout?: import('./body-clearance').ContactLayout;
   getBoundingMetrics: () => { minY: number; maxY: number; centerY: number; height: number };

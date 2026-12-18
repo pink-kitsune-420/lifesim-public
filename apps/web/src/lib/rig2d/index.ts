@@ -1,5 +1,6 @@
 export * from './rig2d-skeleton';
 export * from './mod-hooks';
+export * from './surface-light';
 export * from './rig2d-atlas-baker';
 export * from './anime-style-helpers';
 export * from './anime-face-2d';

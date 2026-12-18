@@ -203,6 +203,12 @@ export function createAnimeToonMaterial(opts: AnimeToonOptions): THREE.ShaderMat
   });
 }
 
+// The outline points back to the mesh that owns it. Keep this runtime link
+// out of the JSON metadata copied by Object3D.clone and the GLB exporter.
+export function linkOutline(outline: THREE.Object3D, source?: THREE.Object3D) {
+  Object.defineProperty(outline.userData, 'sourceMesh', { value: source, writable: true, configurable: true });
+}
+
 export function createOutlineMesh(sourceMesh: THREE.Mesh, lineColor: string, thickness = 0.0032): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     vertexShader: OUTLINE_VERTEX_SHADER,
@@ -219,7 +225,7 @@ export function createOutlineMesh(sourceMesh: THREE.Mesh, lineColor: string, thi
   const outline = new THREE.Mesh(sourceMesh.geometry, mat);
   outline.userData.isOutline = true;
   outline.userData.baseColor = lineColor;
-  outline.userData.sourceMesh = sourceMesh;
+  linkOutline(outline, sourceMesh);
   outline.name = `${sourceMesh.name || 'mesh'}_outline`;
   return outline;
 }

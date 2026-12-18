@@ -85,3 +85,93 @@ export function finishExtension(material: THREE.MeshStandardMaterial, medium: Su
       );
   };
 }
+
+const coatGrain = `
+      float coatHash(vec2 p) {
+        vec3 q = fract(p.xyx * vec3(.1031, .11369, .13787));
+        q += dot(q, q.yzx + 19.19);
+        return fract((q.x + q.y) * q.z);
+      }
+      float coatNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = smoothstep(vec2(0.),vec2(1.),fract(p));
+        return mix(mix(coatHash(i),coatHash(i+vec2(1.,0.)),f.x),
+          mix(coatHash(i+vec2(0.,1.)),coatHash(i+vec2(1.)),f.x),f.y) - .5;
+      }
+      // Blend short, slightly irregular fibres in overlapping projections.
+      // Filter across the strand width before the camera can resolve stripes.
+      float horseHair(vec2 uv) {
+        uv.x += .0014*coatNoise(uv*46.) + .00046*coatNoise(uv*170.);
+        vec2 fine = uv*vec2(2460.,340.);
+        vec2 tufts = uv*vec2(570.,118.);
+        float a = 1. - smoothstep(.4,1.5,length(fwidth(fine)));
+        float b = 1. - smoothstep(.42,1.7,length(fwidth(tufts)));
+        return .27*a*coatNoise(fine) + .108*b*coatNoise(tufts);
+      }
+`;
+
+// Short, directionally brushed hair in the unposed surface frame. Sampling
+// across the growth direction avoids a seam where the loft's UVs wrap.
+export function finishEquineCoat(material: THREE.MeshStandardMaterial, limb: boolean) {
+  const previous = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => key + (limb ? '-leg-hair-v2' : '-barrel-hair-v2');
+  material.onBeforeCompile = function (shader, renderer) {
+    previous.call(this, shader, renderer);
+    const varying = 'varying vec3 vCoatNormal; varying vec3 vCoatRest;\n';
+    shader.vertexShader = varying + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nvCoatRest = position; vCoatNormal = normal;'
+    );
+    shader.fragmentShader = varying + coatGrain + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      {
+        vec3 p = vCoatRest;
+        vec3 w = pow(abs(vCoatNormal),vec3(3.));
+        w /= max(.0001, w.x + w.y + w.z);
+        // The leg grows downwards. Across the flank the lay turns from
+        // back to down, then fans around the rounded quarters.
+        vec2 flank = ${limb ? 'vec2(p.z+.15*p.y,p.y)' : 'vec2(p.y-.29*p.z+.041*sin(8.*p.z),p.z)'};
+        vec2 rear = ${limb ? 'vec2(p.x-.12*p.y,p.y)' : 'vec2(p.x*(1.+.78*p.y)+.004*sin(29.*p.y+17.*p.x),p.y)'};
+        float fibre = w.x*horseHair(flank) + w.y*horseHair(p.xz) + w.z*horseHair(rear);
+        float mottling = coatNoise(vec2(p.x+.41*p.z,p.y-.58*p.z)*24.);
+        float sheen = 0.;
+        #ifndef FLAT_SHADED
+          float rim = 1.-min(1.,abs(dot(normalize(vNormal),normalize(vViewPosition))));
+          sheen = rim*rim;
+        #endif
+        diffuseColor.rgb *= 1. + fibre + .055*mottling + .125*sheen;
+      }
+    `);
+  };
+}
+
+// Feather the bare lower abdomen into the equine chest in bind space.
+// The linear coat colour and the ordinary material lighting take over
+// together so highlights on skin do not leave a pale rim on dark coats.
+export function finishCentaurWaist(material: THREE.MeshStandardMaterial, coat: THREE.Color, hips: THREE.Vector3, scale: number, width: number) {
+  const previous = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => key + '-centaur-waist-v1';
+  material.onBeforeCompile = (shader, renderer) => {
+    previous.call(material, shader, renderer);
+    shader.uniforms.uWaistCoat = { value: coat };
+    shader.uniforms.uWaistFrame = { value: [hips.y, 1 / scale, 1 / width] };
+    shader.fragmentShader = 'uniform vec3 uWaistCoat; uniform vec3 uWaistFrame;\n' + coatGrain + shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `
+      float side = abs(vSkinRest.x)*uWaistFrame.z;
+      float drop = (uWaistFrame.x-vSkinRest.y)*uWaistFrame.y;
+      vec2 lay = vec2((vSkinRest.x + vSkinRest.z*.36)*uWaistFrame.z,drop);
+      float edge = drop + .023*smoothstep(.02,.15,side)
+        + .010*coatNoise(lay*vec2(28.,7.)) + .004*coatNoise(lay*vec2(182.,32.));
+      float waistBlend = smoothstep(.013,.048,edge)*(1.-smoothstep(.184,.217,side));
+      float grain = horseHair(lay) + .05*coatNoise(lay*25.);
+      diffuseColor.rgb = mix(diffuseColor.rgb, uWaistCoat*(1.+grain), waistBlend);
+      #include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor,.87,waistBlend);`
+    ).replace(
+      '#include <tonemapping_fragment>',
+      'gl_FragColor.rgb = mix(gl_FragColor.rgb, outgoingLight, waistBlend);\n#include <tonemapping_fragment>'
+    );
+  };
+}

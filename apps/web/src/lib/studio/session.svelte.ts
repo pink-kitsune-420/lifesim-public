@@ -55,6 +55,7 @@ export function createStudio(
   let tick = $state(0);
   let error = $state('');
   let syncing = false;
+  let skipNextPreSync = false;
   let pointer: number | undefined;
   let abortSurface: (() => void) | undefined;
   let rollbackInput: (() => void) | undefined;
@@ -81,6 +82,7 @@ export function createStudio(
       if (changed.length) {
         finishReactive?.();
         finishReactive = measure('reactive propagation');
+        skipNextPreSync = true;
         write(applyPatch(now, patch), changed);
       }
     });
@@ -120,6 +122,10 @@ export function createStudio(
         subscribe();
         pointer = undefined;
         tick++;
+        return;
+      }
+      if (skipNextPreSync) {
+        skipNextPreSync = false;
         return;
       }
       const values = project(doc.registry, { look, fields, traits });
@@ -187,6 +193,17 @@ export function createStudio(
       }
     });
     end();
+  }
+  function editBatch(patch: Fields, label = 'Apply preset') {
+    pause();
+    track.finish();
+    safe(() => {
+      for (const [id, v] of Object.entries(patch)) doc.registry.check(id, v, (k) => doc.read(k));
+      const { look, fields } = source();
+      const next = editFields(providers, fields, { ...fields, ...patch }, palette(), look);
+      // Shape steps supply defaults. An explicit preset choice takes priority.
+      apply(next.look, { ...next.values, ...patch }, label);
+    });
   }
   function apply(look: Look, fields: Fields, label = 'Apply look', automatic = false) {
     if (automatic && doc.pending) return;
@@ -314,11 +331,15 @@ export function createStudio(
     const chestTrait = chestStyle === 'bound' ? 'bound-compressed' : chestStyle === 'post-top' ? 'post-top-surgery' : chestStyle;
     const s = source(),
       pal = palette();
+    const preserved = { ...preserveDefaults(providers, s.fields, pal) };
+    for (const k of Object.keys(preserved)) {
+      if (k === 'chestProportion' || k.endsWith(':chestProportion')) delete preserved[k];
+    }
     choose(
       bodyFrame ? 'Randomize appearance' : 'Change chest profile',
       { ...independentLook(s.look, pal), chestStyle, chestContourPct: undefined, ...extra },
       bodyFrame ? { bodyFrame, chestTrait } : { chestTrait },
-      preserveDefaults(providers, s.fields, pal),
+      preserved,
     );
   }
   const wardrobe = $derived.by(() => {
@@ -366,6 +387,7 @@ export function createStudio(
     },
     endSurface,
     edit,
+    editBatch,
     apply,
     renderer(id: string) {
       const owner = doc.registry.get(id)?.owner;

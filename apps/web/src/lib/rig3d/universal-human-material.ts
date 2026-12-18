@@ -588,7 +588,11 @@ function attachUniversalSkinShader(
         // Uniform-only species surface medium modulation (scales/chitin/slime/synth) & sweat/bioluminescent veins (0 extra vertex attribs).
         float sweatBead = 0.0;
         #ifndef STUDIO_CAVITY
-        if (uSurfaceMedium > 1.5 && uSurfaceMedium < 2.5) {
+        if (uSurfaceMedium > 0.5 && uSurfaceMedium < 1.5) {
+          // Fur: subtle directional micro-sheen and warm follicle grain
+          float furStrand = sin(vSkinRest.y * 420.0 + sin(vSkinRest.x * 180.0) * 1.4);
+          diffuseColor.rgb *= mix(0.96, 1.04, 0.5 + 0.5 * furStrand);
+        } else if (uSurfaceMedium > 1.5 && uSurfaceMedium < 2.5) {
           // Scales (Lizardfolk / Dragonkin / Lamia / Merfolk)
           vec3 sp = vSkinRest * 1000.0 / max(2.5, uScaleChitinParams.y);
           float row = floor(sp.y);
@@ -600,6 +604,16 @@ function attachUniversalSkinShader(
           // Glossy chitin plates (Arachne / Insectoid)
           float seg = smoothstep(0.91, 0.99, abs(sin(vSkinRest.y * 24.0)));
           diffuseColor.rgb *= mix(0.98, 0.84, seg);
+        } else if (uSurfaceMedium > 3.5 && uSurfaceMedium < 4.5) {
+          // Feathers: soft layered barbules
+          float barb = sin(vSkinRest.y * 310.0 + abs(vSkinRest.x) * 210.0);
+          diffuseColor.rgb *= mix(0.95, 1.05, 0.5 + 0.5 * barb);
+        } else if (uSurfaceMedium > 4.5 && uSurfaceMedium < 5.5) {
+          // Synthetic Android plating & articulated seam panels
+          float panelY = smoothstep(0.94, 0.99, abs(sin(vSkinRest.y * 16.0)));
+          float panelX = smoothstep(0.95, 0.99, abs(sin(vSkinRest.x * 22.0)));
+          float seam = max(panelY, panelX);
+          diffuseColor.rgb = mix(diffuseColor.rgb * 0.96 + vec3(0.03, 0.04, 0.06), diffuseColor.rgb * 0.62, seam);
         } else if (uSurfaceMedium > 5.5 && uSurfaceMedium < 6.5) {
           // Translucent gel (Slime)
           if (uSlimeParams.w > 0.75) {
@@ -1113,7 +1127,12 @@ function attachUniversalSkinShader(
             float sSpec = pow(sNdh, 96.0) * (0.38 * uSweatParams.x + 0.55 * sweatBead);
             gl_FragColor.rgb += vec3(0.96, 0.98, 1.0) * sSpec;
           }
-          if (uSurfaceMedium > 5.5 && uSurfaceMedium < 6.5 && uSlimeParams.x < 0.98) {
+          if (uSurfaceMedium > 4.5 && uSurfaceMedium < 5.5) {
+            float synthRim = pow(1.0 - ndv, 2.4);
+            vec3 synthHalf = normalize(normalize(vec3(-0.32, 0.62, 0.72)) + vDir);
+            float synthSpec = pow(max(0.0, dot(nView, synthHalf)), 56.0);
+            gl_FragColor.rgb = gl_FragColor.rgb * 0.92 + vec3(0.55, 0.64, 0.76) * (0.18 * synthSpec + 0.08 * synthRim);
+          } else if (uSurfaceMedium > 5.5 && uSurfaceMedium < 6.5 && uSlimeParams.x < 0.98) {
             float gelFres = pow(1.0 - ndv, 1.8);
             vec3 edgeColor = uSlimeParams.w > 0.75 ? vec3(0.93,0.23,0.6) : vec3(0.06,0.68,0.94);
             gl_FragColor.rgb += edgeColor * (0.12 + gelFres * 0.45);
@@ -1538,11 +1557,13 @@ export function createPbrEyeMaterial(
     envMapIntensity: Math.max(0.45, lighting.envIntensity * 1.8),
   });
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uFlatMode = FLAT_ANIME_UNIFORMS.uFlatMode;
     shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uFlatMode;
         uniform float uFlat2D;`,
       )
       .replace(
@@ -1553,12 +1574,14 @@ export function createPbrEyeMaterial(
           float eNdl = dot(eNorm, normalize(vec3(-0.3, 0.58, 0.76)));
           float eLit = smoothstep(-0.26, -0.08, eNdl);
           vec3 eCol = mix(diffuseColor.rgb * vec3(0.84, 0.83, 0.92), diffuseColor.rgb * 1.02, eLit);
+          // Preserve iris contrast when the whole eye occupies a few cells.
+          if (uFlatMode > 3.5) eCol *= mix(0.24, 1.0, smoothstep(0.30, 0.70, max(eCol.r, max(eCol.g, eCol.b))));
           gl_FragColor.rgb = eCol + totalEmissiveRadiance;
         }
         #include <tonemapping_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-eye-v3-${profile.theme}-${faceArchetype ?? 'auto'}`;
+  material.customProgramCacheKey = () => `universal-eye-v4-${profile.theme}-${faceArchetype ?? 'auto'}`;
   return { material, map };
 }
 
@@ -1934,6 +1957,11 @@ export function createClothingMaterial(
         '#include <tonemapping_fragment>',
         `
         if (uFlat2D > 0.5) {
+          // Sample the averaged cloth dye in pixel modes. The fine weave
+          // otherwise crosses palette thresholds as the camera moves.
+          #ifdef USE_MAP
+          if (uFlatMode > 3.5) diffuseColor.rgb = diffuse * texture2D(map, vMapUv, 6.0).rgb;
+          #endif
           vec3 cNorm = normalize(normal);
           vec3 cView = normalize(vViewPosition);
           float cNdv = clamp(dot(cNorm, cView), 0.0, 1.0);
@@ -1995,7 +2023,7 @@ export function createClothingMaterial(
         #include <dithering_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-cloth-v5-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+  material.customProgramCacheKey = () => `universal-cloth-v6-${profile?.theme ?? 'std'}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 
   return { material, map };
 }

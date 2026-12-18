@@ -290,7 +290,13 @@ export function project(r: Registry, s: Source) {
   }
   for (const [k, v] of Object.entries(s.look)) take(prefix + k, v);
   for (const [k, v] of Object.entries(s.traits)) take('lifesim.trait.' + k, v);
-  for (const [k, v] of Object.entries(s.fields)) if (k.includes(':')) take(k, v);
+  for (const [k, v] of Object.entries(s.fields)) {
+    if (k.includes(':')) take(k, v);
+    else {
+      const matches = r.list().filter((d) => d.id.endsWith(':' + k));
+      if (matches.length === 1 && s.fields[matches[0]!.id] === undefined) take(matches[0]!.id, v);
+    }
+  }
   return values;
 }
 export function applyPatch(s: Source, patch: Patch) {
@@ -304,8 +310,17 @@ export function applyPatch(s: Source, patch: Patch) {
       else Object.assign(look, { [key]: String(v) });
     } else if (id.startsWith('lifesim.trait.')) {
       if (v !== undefined) traits[id.slice('lifesim.trait.'.length)] = String(v);
-    } else if (v === undefined) delete fields[id];
-    else fields[id] = v;
+    } else {
+      const colon = id.indexOf(':');
+      const bare = colon >= 0 ? id.slice(colon + 1) : '';
+      if (v === undefined) {
+        delete fields[id];
+        if (bare) delete fields[bare];
+      } else {
+        fields[id] = v;
+        if (bare) delete fields[bare];
+      }
+    }
   }
   return { look, fields, traits };
 }

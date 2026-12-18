@@ -1,0 +1,833 @@
+<script lang="ts">
+  import '../lib/scene2d/studio.css';
+  import { onMount, onDestroy } from 'svelte';
+  import { modelShapes, styleLibrary, packSetting, fromSetting, type StylePack } from '@lifesim/images';
+  import SceneActorStyle from './SceneActorStyle.svelte';
+  import { ensembles } from '../lib/rig2d/vector-parts';
+  import SceneModel from './SceneModel.svelte';
+  import SceneStyle from './SceneStyle.svelte';
+  import SceneMotion from './SceneMotion.svelte';
+  import SceneArt from './SceneArt.svelte';
+  import { SceneRenderer, width, height } from '../lib/scene2d/renderer';
+  import {
+    at,
+    initial,
+    actorStyle,
+    shaders,
+    vectorMode,
+    modes,
+    modeLabels,
+    sceneMode,
+    key,
+    layer,
+    place,
+    readProject,
+    resize,
+    species,
+    actions,
+    faces,
+    tones,
+    looks,
+    pins,
+    spriteIndex,
+    type Layer,
+    type Key,
+    type Project,
+    type Pin,
+  } from '../lib/scene2d/project';
+  import type { Artwork } from '../lib/scene2d/art';
+  import { download, png, bake } from '../lib/scene2d/export';
+  function openingScene() {
+    const scene = initial();
+    const params = new URLSearchParams(window.location.search);
+    const pack = styleLibrary().find((s) => s.label === params.get('look'));
+    if (pack) {
+      scene.pack = pack;
+      scene.style = pack.base;
+    }
+    const design = Object.entries(modelShapes).find(([name]) => name === params.get('design'));
+    if (design && scene.pack) scene.pack.shape = { ...design[1] };
+    for (const l of scene.layers) l.mode = sceneMode(params.get('view'));
+    const kit = Object.entries(ensembles).find(([name]) => name === params.get('parts'));
+    const shader = shaders.find((v) => v.id === params.get('shader'));
+    if (kit) scene.layers[0]!.parts = { ...kit[1] };
+    if (shader) scene.layers[0]!.shader = shader.id;
+    if (params.get('mixed') === '1') {
+      const [a, b] = scene.layers;
+      a!.mode = 'cel';
+      b!.mode = 'model';
+      b!.shader = shader?.id ?? 'comic-halftone';
+      a!.parts = { ...(kit?.[1] ?? ensembles.Mariner) };
+      b!.style3D = styleLibrary().find((s) => s.label === 'Graphic Comic');
+    }
+    const angle = params.get('angle');
+    if (angle && ['-80', '-32', '0', '32', '80'].includes(angle)) scene.layers[0]!.yaw = Number(angle);
+    return scene;
+  }
+  let p = $state(openingScene()),
+    selected = $state(1),
+    frame = $state(0),
+    play = $state(false),
+    status = $state(''),
+    ready = $state(false);
+  let motion = $state(false);
+  let prior = $state.raw<{ id: number; keys: Key[] } | null>(null);
+  function applyMotion(draft: Key[]) {
+    prior = { id: selected, keys: $state.snapshot(keys) };
+    keys.splice(0, keys.length, ...draft);
+    motion = false;
+    move(0);
+  }
+  let desk = $state<'Draw' | 'Import' | 'Generate' | null>(null);
+  let zoom = $state(new URLSearchParams(window.location.search).get('portrait') === '1');
+  let detail: HTMLCanvasElement;
+  let beforeHead = $state('');
+  let stage: HTMLCanvasElement, file: HTMLInputElement, menu: HTMLDetailsElement;
+  let renderer: SceneRenderer;
+  let job = $state.raw<AbortController | null>(null),
+    progress = $state(0);
+  let revision = $state(0);
+  let current = $derived(p.layers.find((l) => l.id === selected));
+  const canZoom = $derived(current?.type === 'rig' && !current.hidden && (current.mode === 'model' || vectorMode(current.mode)));
+  const closeup = $derived(canZoom && zoom);
+  let keys = $derived(current?.keys ?? p.camera);
+  let now = $derived(at(keys, frame));
+  let exact = $derived(keys.some((k) => k.frame === frame));
+  let rigs = $derived(p.layers.filter((l) => l.type === 'rig'));
+  let percent = $derived((frame / (p.frames - 1)) * 100);
+  let dragging: { x: number; y: number; key: Key } | null = null;
+  const styles = styleLibrary();
+  let editing = $state(false),
+    split = $state(0),
+    before = $state('');
+  let original: StylePack | undefined;
+  let oldBase: Project['style'];
+  let inspector: HTMLElement;
+  const active = $derived(
+    styles.find((s) => (p.pack ? JSON.stringify(s) === JSON.stringify({ ...p.pack, shape: undefined }) : s.base === p.style))?.label ?? '',
+  );
+  function choose(label: string) {
+    const entry = styles.find((s) => s.label === label);
+    if (entry) {
+      const shape = p.pack?.shape;
+      p.pack = structuredClone(entry);
+      if (shape) p.pack.shape = shape;
+      p.style = entry.base;
+    }
+  }
+  let local = $state.raw<{ layer: Layer; key: 'style2D' | 'style3D' } | null>(null);
+  const workshop = $derived(local ? local.layer[local.key] : p.pack);
+  const artPack = $derived(actorStyle(current) ?? p.pack);
+  $effect(() => {
+    if (editing && local && local.layer.id !== selected) closeStyle();
+  });
+  function editStyle(actor?: Layer) {
+    if (editing) {
+      closeStyle();
+      return;
+    }
+    play = false;
+    split = 0;
+    local = actor ? { layer: actor, key: actor.mode === 'model' ? 'style3D' : 'style2D' } : null;
+    original = $state.snapshot(workshop);
+    oldBase = p.style;
+    before = stage.toDataURL();
+    if (canZoom && ready) {
+      renderer.draw(detail.getContext('2d')!, p, frame, selected, true);
+      beforeHead = detail.toDataURL();
+    }
+    if (local) {
+      if (!local.layer[local.key]) {
+        const copy = $state.snapshot(p.pack) ?? fromSetting({ id: p.style });
+        copy.finish.technique = 'original';
+        local.layer[local.key] = copy;
+      }
+    } else p.pack ??= fromSetting({ id: p.style });
+    editing = true;
+    inspector.scrollTop = 0;
+    if (innerWidth <= 680) requestAnimationFrame(() => inspector.scrollIntoView({ block: 'start' }));
+  }
+  function closeStyle(revert = false) {
+    if (local) {
+      if (revert) {
+        if (original) local.layer[local.key] = original;
+        else delete local.layer[local.key];
+      }
+      local = null;
+    } else if (revert) {
+      p.pack = original;
+      p.style = oldBase;
+    } else if (p.pack) p.style = p.pack.base;
+    editing = false;
+    split = 0;
+    before = '';
+    beforeHead = '';
+    original = undefined;
+    inspector.scrollTop = 0;
+  }
+  function nextId() {
+    return Math.max(0, ...p.layers.map((l) => l.id)) + 1;
+  }
+  function notice(e: unknown) {
+    status = e instanceof Error ? e.message : 'The scene could not be opened.';
+  }
+  function move(to: number) {
+    play = false;
+    frame = Math.max(0, Math.min(p.frames - 1, Math.round(to)));
+  }
+  function change(patch: Partial<Key>) {
+    play = false;
+    place(keys, { ...now, ...patch });
+  }
+  function remove() {
+    if (!current) return;
+    prior = null;
+    for (const l of p.layers) if (l.parent === selected) bindPin(l, 0);
+    p.layers = p.layers.filter((l) => l.id !== selected);
+    selected = p.layers.at(-1)?.id ?? 0;
+    void reload();
+  }
+  function shift(n: number) {
+    const i = p.layers.findIndex((l) => l.id === selected);
+    if (i < 0 || !p.layers[i + n]) return;
+    const [l] = p.layers.splice(i, 1);
+    p.layers.splice(i + n, 0, l!);
+  }
+  function bindPin(l: Layer, parent: number) {
+    l.parent = parent;
+    l.keys = l.keys.map((k) => ({ ...k, x: parent ? 0 : 50, y: parent ? 0 : 70 }));
+  }
+  function rig() {
+    play = false;
+    const l = layer(nextId());
+    l.mode = (current?.type === 'rig' ? current : rigs[0])?.mode ?? 'model';
+    p.layers.push(l);
+    selected = l.id;
+  }
+  async function reload() {
+    await renderer.prepare(p);
+    revision++;
+  }
+  async function artwork(a: Artwork) {
+    const candidate = $state.snapshot(p);
+    let id = 0;
+    if (a.role === 'backdrop') candidate.backdrop = a.src;
+    else {
+      if (p.layers.length >= 16) throw Error('Remove a layer before adding more.');
+      const l = layer(nextId(), 'image');
+      id = l.id;
+      Object.assign(l, { name: a.name, src: a.src, cols: a.cols, rows: a.rows, count: a.count, chroma: a.chroma });
+      if (a.role === 'part' && rigs.length) {
+        l.pin = 'leftArm';
+        l.fit = true;
+        l.pivotY = 0;
+        bindPin(l, current?.type === 'rig' ? current.id : rigs[0]!.id);
+      }
+      candidate.layers.push(l);
+    }
+    await openProject(candidate, id, frame);
+  }
+  async function openProject(next: Project, id = next.layers[0]?.id ?? 0, position = 0) {
+    play = false;
+    const checked = readProject(JSON.stringify({ ...next, style: next.pack?.base ?? next.style }));
+    await renderer.prepare(checked);
+    prior = null;
+    if (editing) closeStyle();
+    p = checked;
+    frame = position;
+    selected = id;
+    status = '';
+    revision++;
+  }
+  async function load(f?: File) {
+    if (!f) return;
+    try {
+      if (f.size > 48000000) throw Error('Project is over 48 MB.');
+      await openProject(readProject(await f.text()));
+    } catch (e) {
+      notice(e);
+    }
+    file.value = '';
+  }
+  function save() {
+    try {
+      const data = JSON.stringify({ ...p, style: p.pack?.base ?? p.style });
+      readProject(data);
+      download(new Blob([data], { type: 'application/json' }), 'lifesim.scene.json');
+    } catch (e) {
+      notice(e);
+    }
+  }
+  async function output(scope: 'still' | 'layer' | 'all') {
+    menu.open = false;
+    play = false;
+    status = '';
+    if (scope === 'still') {
+      try {
+        download(await png(stage), 'frame-' + frame + '.png');
+      } catch (e) {
+        notice(e);
+      }
+      return;
+    }
+    progress = 0;
+    const active = (job = new AbortController());
+    try {
+      const blob = await bake($state.snapshot(p), scope === 'layer' ? selected : 0, active.signal, (n) => (progress = n));
+      if (!active.signal.aborted) download(blob, 'lifesim-animation.zip');
+    } catch (e) {
+      notice(e);
+    } finally {
+      job = null;
+    }
+  }
+  function startDrag(e: PointerEvent) {
+    if (job) return;
+    play = false;
+    stage.setPointerCapture(e.pointerId);
+    dragging = { x: e.clientX, y: e.clientY, key: now };
+  }
+  function drag(e: PointerEvent) {
+    if (!dragging || !stage.hasPointerCapture(e.pointerId)) return;
+    const r = stage.getBoundingClientRect(),
+      k = dragging.key;
+    const scale = (selected ? at(p.camera, frame).scale : -k.scale) / 100;
+    const parent = current?.parent ? p.layers.find((l) => l.id === current?.parent) : undefined;
+    if (parent) {
+      const anchor = at(parent.keys, frame);
+      const delta = new DOMPoint(((e.clientX - dragging.x) * width) / r.width, ((e.clientY - dragging.y) * height) / r.height);
+      const local = new DOMMatrix()
+        .rotate(anchor.angle)
+        .scale((scale * anchor.scale) / 100)
+        .inverse()
+        .transformPoint(delta);
+      const bound = (v: number) => Math.max(-200, Math.min(300, v));
+      change({ x: bound(k.x + (local.x * 100) / width), y: bound(k.y + (local.y * 100) / height) });
+      return;
+    }
+    const clamp = (v: number) => Math.max(-200, Math.min(300, Math.round(v * 10) / 10));
+    change({
+      x: clamp(k.x + ((e.clientX - dragging.x) * 100) / r.width / scale),
+      y: clamp(k.y + ((e.clientY - dragging.y) * 100) / r.height / scale),
+    });
+  }
+  function pinToggle() {
+    if (!exact) change({});
+    else if (frame > 0)
+      keys.splice(
+        keys.findIndex((k) => k.frame === frame),
+        1,
+      );
+  }
+  onMount(() => {
+    renderer = new SceneRenderer();
+    void reload()
+      .then(() => (ready = true))
+      .catch(notice);
+    return () => renderer.dispose();
+  });
+  onDestroy(() => job?.abort());
+  $effect(() => {
+    if (!ready) return;
+    void revision;
+    try {
+      renderer.draw(stage.getContext('2d')!, p, frame);
+      if (closeup) renderer.draw(detail.getContext('2d')!, p, frame, selected, true);
+      if (renderer.fallback) status = 'WebGL unavailable. Displaying the illustrated rigs.';
+    } catch (e) {
+      play = false;
+      notice(e);
+    }
+  });
+  $effect(() => {
+    if (!play) return;
+    let start = performance.now(),
+      accum = 0,
+      handle = 0;
+    function tick(time: number) {
+      accum += (Math.min(200, time - start) * p.fps) / 1000;
+      start = time;
+      if (accum >= 1) {
+        frame = (frame + Math.floor(accum)) % p.frames;
+        accum %= 1;
+      }
+      handle = requestAnimationFrame(tick);
+    }
+    handle = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(handle);
+  });
+  function keyboard(e: KeyboardEvent) {
+    if (
+      motion ||
+      desk ||
+      job ||
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLButtonElement
+    )
+      return;
+    if (e.key === ' ') {
+      e.preventDefault();
+      play = !play;
+    }
+    if (e.key === 'ArrowRight') move(frame + 1);
+    if (e.key === 'ArrowLeft') move(frame - 1);
+  }
+</script>
+
+<svelte:window onkeydown={keyboard} />
+{#snippet icon(name: string, size = 16)}
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    {#if name === 'layers'}<path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
+    {:else if name === 'pen'}<path d="M4 15L17 2l5 5L9 20l-7 2zM14 5l5 5M4 15l5 5" />
+    {:else if name === 'actor'}<circle cx="12" cy="7" r="4" /><path d="M4 21v-2a8 6 0 0 1 16 0v2z" />
+    {:else if name === 'art'}<rect x="2" y="3" width="20" height="18" rx="3" /><path d="M3 17l6-6 5 5 3-3 5 5" /><circle cx="16" cy="8" r="1.5" />
+    {:else if name === 'spark'}<path d="M9 5Q10 13 17 14Q10 15 9 22Q8 15 1 14Q8 13 9 5ZM18 1v8M14 5h8" />
+    {:else if name === 'camera'}<rect x="2" y="6" width="15" height="13" rx="3" /><path d="M17 10l5-3v11l-5-3z" />
+    {:else if name === 'out'}<path d="M12 3v13m-5-5 5 5 5-5M3 16v5h18v-5" />
+    {:else if name === 'eye'}<path d="M2 12Q12-3 22 12Q12 27 2 12z" /><circle cx="12" cy="12" r="3" />
+    {:else if name === 'sliders'}<path d="M3 7h5m4 0h9M3 17h9m4 0h5" /><circle cx="10" cy="7" r="2" /><circle cx="14" cy="17" r="2" />
+    {:else if name === 'hide'}<path d="M2 2l20 20M2 12Q12-3 22 12Q12 27 2 12z" />
+    {:else if name === 'play'}<path d="M6 4v16l14-8z" fill="currentColor" />
+    {:else if name === 'pause'}<path d="M8 5v14M16 5v14" stroke-width="4" />
+    {:else if name === 'prev'}<path d="M5 5v14M19 5 8 12l11 7z" />
+    {:else if name === 'next'}<path d="M19 5v14M5 5l11 7-11 7z" />{/if}
+  </svg>
+{/snippet}
+{#snippet slider(label: string, val: number, min: number, max: number, apply: (v: number) => void, suffix = '')}
+  <label class="slider">
+    <span>{label}</span><input
+      type="range"
+      aria-label={label}
+      {min}
+      {max}
+      value={val}
+      oninput={(e) => apply(e.currentTarget.valueAsNumber)}
+    /><output>{Math.round(val)}{suffix}</output>
+  </label>
+{/snippet}
+<main class="scene" class:editing>
+  <header>
+    <a class="home" href="#title" title="Return to LifeSim" aria-label="Return to LifeSim">‹</a>
+    <div class="brand"><i>{@render icon('layers', 22)}</i>Scene Studio</div>
+    <input class="title" aria-label="Scene name" maxlength="64" bind:value={p.name} />
+    <div class="tools">
+      <input hidden type="file" bind:this={file} accept=".json" onchange={() => void load(file.files?.[0])} />
+      <button onclick={() => file.click()}>Open</button>
+      <button onclick={save}>Save</button>
+      <details bind:this={menu}>
+        <summary>{@render icon('out')} Export</summary>
+        <div class="popup">
+          <button onclick={() => output('still')}>Current frame · PNG</button>
+          <button onclick={() => output('all')}>Scene sheets · ZIP</button>
+          <button disabled={!current || current.hidden} onclick={() => output('layer')}>Layer sheets · ZIP</button>
+          <small>480 × 270 cells with JSON timing. Layer export includes pinned art.</small>
+        </div>
+      </details>
+    </div>
+  </header>
+  <aside class="layers">
+    <h2>{@render icon('layers')}Layers <span>{p.layers.length}</span></h2>
+    <div class="add">
+      <button onclick={rig} disabled={rigs.length >= 4 || p.layers.length >= 16} title="Up to four rigs per scene">
+        {@render icon('actor')}Actor
+      </button>
+      <button
+        onclick={() => {
+          play = false;
+          desk = 'Import';
+        }}
+      >
+        {@render icon('art')}Import
+      </button>
+      <button
+        onclick={() => {
+          play = false;
+          desk = 'Draw';
+        }}
+      >
+        {@render icon('pen')}Draw
+      </button>
+      <button
+        class="generate"
+        onclick={() => {
+          play = false;
+          desk = 'Generate';
+        }}
+      >
+        {@render icon('spark')}AI art
+      </button>
+    </div>
+    <button
+      class="motion"
+      onclick={() => {
+        play = false;
+        motion = true;
+      }}
+    >
+      {@render icon('spark')}AI motion
+    </button>
+    <div class="stack">
+      {#each [...p.layers].reverse() as l (l.id)}
+        <div class="layer" class:chosen={selected === l.id}>
+          <button class="pick" onclick={() => (selected = l.id)}>
+            <i style:background={l.type === 'rig' ? l.tint : '#4d536a'}>{@render icon(l.type === 'rig' ? 'actor' : 'art', 18)}</i>
+            <span>
+              {l.name}<small>
+                {l.type === 'rig'
+                  ? species.find((s) => s.id === l.species)?.label
+                  : l.parent
+                    ? 'Pinned art'
+                    : l.count > 1
+                      ? 'Sprite sheet'
+                      : 'Cutout'}
+              </small>
+            </span>
+          </button>
+          <button aria-label={(l.hidden ? 'Show ' : 'Hide ') + l.name} onclick={() => (l.hidden = !l.hidden)}>
+            {@render icon(l.hidden ? 'hide' : 'eye')}
+          </button>
+        </div>
+      {/each}
+      <button class="layer sceneTab" class:chosen={selected === 0} onclick={() => (selected = 0)}>
+        {@render icon('camera', 19)}Camera &amp; scene
+      </button>
+    </div>
+    <div class="order">
+      <button disabled={!current || p.layers.at(-1) === current} onclick={() => shift(1)} aria-label="Move forward">↑</button>
+      <button disabled={!current || p.layers[0] === current} onclick={() => shift(-1)} aria-label="Move backward">↓</button>
+      <button disabled={!current} onclick={remove}>Remove</button>
+    </div>
+    <label class="style">
+      Art direction<select aria-label="Art direction" value={active} onchange={(e) => choose(e.currentTarget.value)}>
+        {#if !active}<option value="" disabled>{p.pack?.label ?? 'Custom'} · edited</option>{/if}
+        {#each styles as s}<option value={s.label}>{s.label}</option>{/each}
+      </select>
+    </label>
+    <button class="editstyle" class:chosen={editing} onclick={() => editStyle()}>
+      {@render icon('sliders')}
+      {editing ? 'Back to inspector' : 'Edit style'}
+    </button>
+    <a href="#animation-lab">Animation Lab ↗</a>
+  </aside>
+  <section class="viewport">
+    <div class="topline">
+      <span class="live"></span>Stage <span class="sep">/</span>
+      {current?.name ?? 'Camera'}<small>
+        {#if canZoom}<button class="zoom" aria-pressed={zoom} onclick={() => (zoom = !zoom)}>{zoom ? 'Full scene' : 'Portrait'}</button>{:else}1280 ×
+          720{/if}
+      </small>
+    </div>
+    <div class="canvaswrap">
+      <canvas
+        bind:this={stage}
+        {width}
+        {height}
+        aria-label="Scene preview"
+        onpointerdown={startDrag}
+        onpointermove={drag}
+        onlostpointercapture={() => (dragging = null)}
+      ></canvas>
+      <canvas bind:this={detail} {width} {height} class="portrait" class:show={closeup} aria-label="Portrait preview"></canvas>
+      {#if editing && split > 0}
+        <div class="baseline">
+          <img
+            class:neutral={closeup}
+            src={closeup ? beforeHead : before}
+            alt="Opening frame"
+            style:clip-path={'inset(0 ' + (100 - split) + '% 0 0)'}
+          />
+          <div class="guide" style:left={split + '%'}></div>
+        </div>
+      {/if}
+    </div>
+    <div class="transport">
+      <button aria-label="Previous frame" onclick={() => move(frame - 1)}>{@render icon('prev')}</button>
+      <button class="play" aria-label={play ? 'Pause' : 'Play'} onclick={() => (play = !play)}>{@render icon(play ? 'pause' : 'play', 18)}</button>
+      <button aria-label="Next frame" onclick={() => move(frame + 1)}>{@render icon('next')}</button>
+      <span>{(frame / p.fps).toFixed(2)}s <b>/</b> {(p.frames / p.fps).toFixed(2)}s</span>
+      <button class="key" disabled={!frame && exact} onclick={pinToggle}>{exact ? '◆ Keyframe' : '◇ Add key'}</button>
+    </div>
+    {#if status}<button class="status" onclick={() => (status = '')}>{status} ×</button>{/if}
+  </section>
+  <section class="timeline">
+    <div class="ruler">
+      <strong>Timeline</strong>
+      <input type="range" min="0" max={p.frames - 1} aria-label="Playhead" value={frame} oninput={(e) => move(e.currentTarget.valueAsNumber)} />
+      <span>{frame + 1} / {p.frames}</span>
+    </div>
+    {#each [...p.layers].reverse() as l (l.id)}
+      <div class="line" class:active={selected === l.id}>
+        <button onclick={() => (selected = l.id)}>{l.name}</button>
+        <div class="track"><div class="clip">{@render track(l.keys, l.id)}</div></div>
+      </div>
+    {/each}
+    <div class="line" class:active={!selected}>
+      <button onclick={() => (selected = 0)}>Camera</button>
+      <div class="track"><div class="clip cam">{@render track(p.camera, 0)}</div></div>
+    </div>
+  </section>
+  <aside class="inspector" bind:this={inspector}>
+    {#if editing && workshop}
+      <h2>{@render icon('sliders')}Style workshop</h2>
+      <small>{local ? local.layer.name + ' · ' + (local.key === 'style2D' ? '2D' : '3D') + ' only' : 'Shared scene settings'}</small>
+      <SceneStyle
+        actor={!!local}
+        vector={!local || vectorMode(local.layer.mode)}
+        bind:pack={
+          () => workshop!,
+          (v) => {
+            if (local) local.layer[local.key] = v;
+            else p.pack = v;
+          }
+        }
+        bind:split
+        done={() => closeStyle()}
+        revert={() => closeStyle(true)}
+      />
+    {:else}
+      <h2>{@render icon('sliders')}Inspector</h2>
+      {#if current}
+        {@const l = current}
+        <label>Name<input maxlength="48" bind:value={l.name} /></label>
+        {#if l.type === 'rig'}
+          <div class="modehead">
+            Drawing mode
+            <button
+              disabled={rigs.every((actor) => actor.mode === l.mode)}
+              title="Copy this drawing mode to all actors"
+              onclick={() => {
+                for (const actor of rigs) actor.mode = l.mode;
+              }}
+            >
+              Apply to cast
+            </button>
+          </div>
+          <div class="modes" role="group" aria-label="Drawing mode">
+            {#each modes as mode}
+              <button class:active={l.mode === mode} aria-pressed={l.mode === mode} onclick={() => (l.mode = mode)}>{modeLabels[mode]}</button>
+            {/each}
+          </div>
+          {@const facingAngle = Math.abs(l.yaw) > 0 && Math.abs(l.yaw) <= 90 ? Math.abs(l.yaw) : 54}
+          <div class="facing" role="group" aria-label="Facing">
+            <button aria-pressed={l.yaw < 0 && l.yaw >= -90} onclick={() => (l.yaw = -facingAngle)}>Face left</button>
+            <button aria-pressed={l.yaw === 0} onclick={() => (l.yaw = 0)}>Front</button>
+            <button aria-pressed={l.yaw > 0 && l.yaw <= 90} onclick={() => (l.yaw = facingAngle)}>Face right</button>
+          </div>
+          {@render slider('View', l.yaw, -180, 180, (v) => (l.yaw = v), '°')}
+          <SceneActorStyle scene={p.pack} layer={l} update={(patch) => Object.assign(l, patch)} edit={() => editStyle(l)} />
+          {#if vectorMode(l.mode)}
+            <SceneModel
+              bind:value={
+                () => l.style2D?.shape ?? p.pack?.shape,
+                (v) => {
+                  if (l.style2D) {
+                    l.style2D.shape = v;
+                    return;
+                  }
+                  p.pack ??= fromSetting({ id: p.style });
+                  p.pack.shape = v;
+                }
+              }
+            />
+            <small>{l.style2D ? 'This actor’s 2D design.' : 'Shared by Ink, Painted and Anime cel.'}</small>
+          {/if}
+          <label>
+            Species<select bind:value={l.species}>
+              {#each species as s}<option value={s.id}>{s.label}</option>{/each}
+            </select>
+          </label>
+          {#if l.species !== 'human' && l.species !== 'centaur'}
+            <label class="check"><input type="checkbox" bind:checked={l.speciesColors} />Use species colors</label>
+          {/if}
+          <div class="pair">
+            <label>
+              Action<select aria-label="Action" value={now.action} onchange={(e) => change({ action: e.currentTarget.value as Key['action'] })}>
+                {#each actions as a}<option>{a}</option>{/each}
+              </select>
+            </label>
+            <label>
+              Face<select aria-label="Face" value={now.face} onchange={(e) => change({ face: e.currentTarget.value as Key['face'] })}>
+                {#each faces as a}<option>{a}</option>{/each}
+              </select>
+            </label>
+          </div>
+
+          <div class="pair">
+            <label>
+              Hair<select bind:value={l.hair}>
+                {#each looks as v}<option>{v}</option>{/each}
+              </select>
+            </label>
+            <label>
+              Skin<select disabled={l.speciesColors && l.species !== 'human' && l.species !== 'centaur'} bind:value={l.tone}>
+                {#each tones as v}<option>{v}</option>{/each}
+              </select>
+            </label>
+          </div>
+          <div class="colors">
+            <label>Hair<input type="color" bind:value={l.hairColor} /></label><label>Top<input type="color" bind:value={l.tint} /></label>
+            {#if l.species === 'centaur'}<label>Coat<input type="color" bind:value={l.coat} /></label>{/if}
+          </div>
+          <label class="check"><input type="checkbox" bind:checked={l.bones} />Show joints</label>
+        {:else}
+          <label>
+            Attach to<select aria-label="Attach to" value={l.parent} onchange={(e) => bindPin(l, +e.currentTarget.value)}>
+              <option value="0">Free layer</option>{#each rigs as r}<option value={r.id}>{r.name}</option>{/each}
+            </select>
+          </label>
+          {#if l.parent}
+            <label>
+              Joint<select bind:value={l.pin}>
+                {#each Object.keys(pins) as pin}<option value={pin}>{pin.replace(/[A-Z]/g, (c) => ' ' + c)}</option>{/each}
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" bind:checked={l.fit} />Fit along bone</label>
+            <small>Draw from top to bottom for a fitted part. Hide the actor to use only your pieces.</small>
+          {/if}
+          <h3>Sprite sheet</h3>
+          <div class="pair">
+            <label>
+              Columns<select
+                value={l.cols}
+                onchange={(e) => {
+                  l.cols = +e.currentTarget.value;
+                  l.count = l.cols * l.rows;
+                }}
+              >
+                {#each Array(32) as _, i}<option>{i + 1}</option>{/each}
+              </select>
+            </label>
+            <label>
+              Rows<select
+                value={l.rows}
+                onchange={(e) => {
+                  l.rows = +e.currentTarget.value;
+                  l.count = l.cols * l.rows;
+                }}
+              >
+                {#each Array(32) as _, i}<option>{i + 1}</option>{/each}
+              </select>
+            </label>
+          </div>
+          {#if l.cols * l.rows > 1}
+            {@const n = spriteIndex(l, frame / p.fps)}
+            {@render slider('Frames', l.count, 1, l.cols * l.rows, (v) => (l.count = v))}
+            {@render slider('Rate', l.rate, 1, 60, (v) => (l.rate = v))}
+            <label>
+              Playback<select bind:value={l.cycle}>
+                {#each ['loop', 'once', 'reverse', 'ping-pong'] as cycle}<option>{cycle}</option>{/each}
+              </select>
+            </label>
+            {@render slider('Hold ' + (n + 1), l.holds[n] ?? 1, 1, 30, (v) => {
+              while (l.holds.length <= n) l.holds.push(1);
+              l.holds[n] = v;
+            })}
+          {/if}
+          {@render slider('Pivot X', l.pivotX, 0, 100, (v) => (l.pivotX = v), '%')}
+          {@render slider('Pivot Y', l.pivotY, 0, 100, (v) => (l.pivotY = v), '%')}
+          {@render slider('Matte', l.chroma, 0, 180, (v) => (l.chroma = v))}
+        {/if}
+      {:else}
+        <label>
+          Backdrop<select
+            value={p.backdrop === 'harbor' ? 'harbor' : p.backdrop === 'none' ? 'none' : 'custom'}
+            onchange={(e) => (p.backdrop = e.currentTarget.value)}
+          >
+            <option value="harbor">Evening harbor</option><option value="none">Transparent</option>
+            {#if p.backdrop !== 'harbor' && p.backdrop !== 'none'}<option value="custom">My artwork</option>{/if}
+          </select>
+        </label>
+        {@render slider('Warmth', p.light, -50, 50, (v) => (p.light = v))}
+        <label class="check"><input type="checkbox" bind:checked={p.motes} />Floating lights</label>
+        <label>
+          Frame rate<select bind:value={p.fps}>
+            {#each [6, 8, 12, 15, 24, 30, 60] as rate}<option value={rate}>{rate} fps</option>{/each}
+          </select>
+        </label>
+        <label>
+          Duration in frames<input
+            type="number"
+            min="2"
+            max="720"
+            value={p.frames}
+            onchange={(e) => {
+              const n = e.currentTarget.valueAsNumber;
+              if (e.currentTarget.validity.valid && n >= 2) {
+                prior = null;
+                resize(p, n);
+                move(frame);
+              } else e.currentTarget.value = String(p.frames);
+            }}
+          />
+        </label>
+        <small>Shortening a scene removes keys after the new end.</small>
+      {/if}
+      {#if prior?.id === selected}<button
+          onclick={() => {
+            if (prior) {
+              keys.splice(0, keys.length, ...prior.keys);
+              prior = null;
+              move(0);
+            }
+          }}
+        >
+          Undo AI motion
+        </button>{/if}
+      <h3>{current ? 'Transform' : 'Camera'} <span>◆</span></h3>
+      {@render slider('X', now.x, -50, 150, (v) => change({ x: v }), '%')}
+      {@render slider('Y', now.y, -50, 150, (v) => change({ y: v }), '%')}
+      {@render slider(current ? 'Scale' : 'Zoom', now.scale, 1, 300, (v) => change({ scale: v }), '%')}
+      {#if current}{@render slider('Rotate', now.angle, -180, 180, (v) => change({ angle: v }), '°')}{/if}
+      <small>Drag the preview to move the selection. Changing motion or position sets a key at the playhead.</small>
+    {/if}
+  </aside>
+  {#if motion}<SceneMotion layer={current} {p} accept={applyMotion} close={() => (motion = false)} />{/if}
+  {#if desk}<SceneArt
+      initial={desk}
+      actorMode={current?.type === 'rig' ? current.mode : undefined}
+      style={artPack ? packSetting(artPack) : p.style}
+      accept={artwork}
+      close={() => (desk = null)}
+    />{/if}
+  {#if job}<div class="busy">
+      <div>
+        Rendering {progress} / {p.frames}<progress max={p.frames} value={progress}></progress><button onclick={() => job?.abort()}>Cancel</button>
+      </div>
+    </div>{/if}
+</main>
+{#snippet track(ks: Key[], id: number)}
+  <button
+    class="seek"
+    aria-label="Seek track {id}"
+    onclick={(e) => {
+      selected = id;
+      move(((p.frames - 1) * e.offsetX) / e.currentTarget.clientWidth);
+    }}
+  ></button>
+  {#each ks as k}
+    <button
+      class="diamond"
+      class:here={k.frame === frame}
+      style:left={(k.frame / (p.frames - 1)) * 100 + '%'}
+      aria-label="Frame {k.frame + 1} on track {id}"
+      title={k.action + ' · ' + (k.frame + 1)}
+      onclick={() => {
+        selected = id;
+        move(k.frame);
+      }}
+    ></button>
+  {/each}
+  <i class="cursor" style:left={percent + '%'}></i>
+{/snippet}

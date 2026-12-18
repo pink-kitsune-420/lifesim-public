@@ -22,7 +22,7 @@
       headMorph: look.headMorph,
     }),
   );
-  const overrides = $derived(fields.filter(([key]) => (look[key] ?? 'auto') !== 'auto').length + Number(!!look.legStance));
+  const overrides = $derived(fields.filter(([key]) => (look[key] ?? 'auto') !== 'auto').length + Number(!!look.legStance && look.legStance !== 'auto'));
   const restore = { lowerBody: 'auto', legStance: undefined, armPairs: 'auto', wingMount: 'auto', wingPairs: 'auto', headMorph: 'auto' };
   const label = (key: Key) => options[key].find((m) => m.id === String(plan[key]))?.label ?? String(plan[key]);
   function edit(key: Key, value: string) {
@@ -50,7 +50,7 @@
     {/each}
   </div>
   <div aria-live="polite">
-    {#if look.legStance}<p>Leg stance is set separately. Choosing a lower body resets that stance.</p>{/if}
+    {#if look.legStance && look.legStance !== 'auto'}<p>Leg stance is set separately. Choosing a lower body resets that stance.</p>{/if}
     {#if plan.lowerBody === 'aquatic-fin'}<p>The fin replaces the default tail. Select a Tail Style to add a second tail.</p>{/if}
     {#if !plan.armPairs}<p>The armless setting is saved. The preview still includes the primary arms.</p>
     {:else if plan.armPairs > 1}<p>Try Multi-Arm Gesture in the animation library. The primary pair handles objects and equipment.</p>{/if}

@@ -40,7 +40,16 @@
     { id: 'hand', label: 'Hand Moves' },
   ];
 
-  let speechDraft = $state(untrack(() => oralState.speechText ?? 'Hello! Look how naturally my lips, tongue, and eyes move while speaking.'));
+  const DEFAULT_SPEECH = 'Hello! Look how naturally my lips, tongue, and eyes move while speaking.';
+  let speechDraft = $state(untrack(() => oralState.speechText ?? DEFAULT_SPEECH));
+  let lastSyncedSpeech = untrack(() => oralState.speechText);
+  $effect(() => {
+    const incoming = oralState.speechText;
+    if (incoming !== lastSyncedSpeech) {
+      lastSyncedSpeech = incoming;
+      speechDraft = incoming ?? DEFAULT_SPEECH;
+    }
+  });
 
   function setPopsicleMode(mode: 'lick' | 'suck') {
     if (oralState.popsicleMode === mode) {
@@ -287,6 +296,7 @@
           <label class="inline-check">
             <input
               type="checkbox"
+              aria-label="Automatic jaw opening"
               checked={(oralState.jawOpen ?? -1) < 0}
               onchange={(e) => onOralStateChange({ ...oralState, jawOpen: e.currentTarget.checked ? -1 : 0.35 })}
             />
@@ -310,6 +320,7 @@
           <label class="inline-check">
             <input
               type="checkbox"
+              aria-label="Automatic lip opening"
               checked={(oralState.lipOpen ?? -1) < 0}
               onchange={(e) => onOralStateChange({ ...oralState, lipOpen: e.currentTarget.checked ? -1 : 0.3 })}
             />
@@ -448,7 +459,19 @@
 
       <div class="two-col">
         <label>
-          <span>Tongue extend <output>{Math.max(0, Math.round((oralState.tongueOut ?? 0) * 100))}%</output></span>
+          <span>
+            Tongue extend
+            <output>{(oralState.tongueOut ?? -1) < 0 ? 'Auto' : `${Math.round((oralState.tongueOut ?? 0) * 100)}%`}</output>
+            {#if (oralState.tongueOut ?? -1) >= 0}
+              <button
+                type="button"
+                class="mini-reset"
+                onclick={() => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueOut: -1 })}
+              >
+                Auto
+              </button>
+            {/if}
+          </span>
           <input
             type="range"
             aria-label="Tongue extend"

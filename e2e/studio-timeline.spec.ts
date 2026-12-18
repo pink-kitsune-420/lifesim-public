@@ -34,8 +34,8 @@ test('Timeline edits, temporary playback and combined pose files share Studio hi
   await expect(undo).toHaveAttribute('title', 'Keep appearance frame');
   await undo.click();
   await expect(undo).toHaveAttribute('title', 'Blend looks');
-  await tab('Pair & Scenes').click();
-  await tab('Sequence').click();
+  await tab('Poses & Motion').click();
+  await page.getByTestId('lab-adv-sequence').locator('> summary').click();
   const add = button('+ Add Current Pose Step');
   await add.click();
   await add.click();

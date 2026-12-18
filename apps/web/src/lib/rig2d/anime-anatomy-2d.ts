@@ -1,3 +1,4 @@
+import type {SurfaceLight} from './surface-light';
 // Sculpted multi-angle anime torso, unified neck/trapezius/shoulder silhouette, limbs,
 // delicate hands, sleek footwear, and live vitals renderer.
 
@@ -29,12 +30,14 @@ export function drawAnimeLimb(
   belly = 0.14,
   isSkin = true,
   openStartCap = false,
+  surface?:SurfaceLight,
 ): void {
   const { start: a, end: b, radiusStart: r1, radiusEnd: r2 } = bone;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const len = Math.hypot(dx, dy);
-  const outlineW = animeOutlineWidth(style, scalePx);
+  const zScale = surface?.profile.zoomScale ?? 1;
+  const outlineW = animeOutlineWidth(style, scalePx) * (surface?.profile.line ?? 1);
   const ink = isSkin ? deriveSkinInk(baseHex, style) : deriveShadowColor(baseHex, style, 0.52);
   const shadeCol = deriveShadowColor(baseHex, style, 0.28);
   const sssCol = deriveSubsurfaceColor(baseHex);
@@ -73,6 +76,17 @@ export function drawAnimeLimb(
   ctx.fillStyle = fill;
   ctx.fill();
 
+  if(isSkin)surface?.tube(a.x,a.y,b.x,b.y,(r1+r2)/2,.64);
+  // Shape the near sleeve or trouser leg around its moving axis.
+  if (!isSkin && style.render.shading) {
+    const mat = ctx.createLinearGradient(p0.x, p0.y, q1.x, q1.y);
+    mat.addColorStop(0, rgbaOf(style.render.rimColor, 0.29 * style.render.rimLight));
+    mat.addColorStop(0.28, rgbaOf(style.render.rimColor, 0.08 * style.render.rimLight));
+    mat.addColorStop(style.render.cel ? 0.61 : 0.5, rgbaOf(style.render.lineColor, 0));
+    mat.addColorStop(style.render.cel ? 0.62 : 1, rgbaOf(style.render.lineColor, 0.42 * style.render.shading));
+    ctx.fillStyle = mat;
+    ctx.fill();
+  }
   const shadowDir = nx * 0.76 + ny * 0.65 >= 0 ? 1 : -1;
   ctx.save();
   ctx.clip();
@@ -106,7 +120,7 @@ export function drawAnimeLimb(
     ctx.moveTo(e0.x, e0.y);
     ctx.quadraticCurveTo(e1.x, e1.y, e2.x, e2.y);
     ctx.strokeStyle = rgbaOf(style.render.rimColor, style.render.rimLight * 0.46);
-    ctx.lineWidth = Math.max(0.65, outlineW * 0.68);
+    ctx.lineWidth = Math.max(0.32 * zScale, outlineW * 0.58);
     ctx.stroke();
   }
   ctx.restore();
@@ -130,6 +144,325 @@ export function drawAnimeLimb(
 }
 
 /**
+ * Draw a continuous 2-segment anime limb (upper arm + forearm, or thigh + shin)
+ * with a unified silhouette through the joint and no internal ball-cap seam.
+ */
+export function drawAnimeJointedLimb(
+  ctx: CanvasRenderingContext2D,
+  upper: Rig2DBoneSegment,
+  lower: Rig2DBoneSegment,
+  fill: string | CanvasPattern,
+  baseHex: string,
+  style: ArtStylePreset,
+  scalePx: number,
+  upperBelly = 0.14,
+  lowerBelly = 0.1,
+  isSkin = true,
+  openStartCap = true,
+  surface?: SurfaceLight,
+  limbOpts?: { kind?: 'arm' | 'leg'; side?: 'l' | 'r'; sinYaw?: number; isBackView?: boolean; flipX?: boolean },
+): void {
+  const ux = upper.end.x - upper.start.x;
+  const uy = upper.end.y - upper.start.y;
+  const uLen = Math.hypot(ux, uy);
+  const lx = lower.end.x - lower.start.x;
+  const ly = lower.end.y - lower.start.y;
+  const lLen = Math.hypot(lx, ly);
+  if (uLen < 1.2 || lLen < 1.2) {
+    drawAnimeLimb(ctx, upper, fill, baseHex, style, scalePx, upperBelly, isSkin, openStartCap, surface);
+    drawAnimeLimb(ctx, lower, fill, baseHex, style, scalePx, lowerBelly, isSkin, false, surface);
+    return;
+  }
+
+  const zScale = surface?.profile.zoomScale ?? 1;
+  const outlineW = animeOutlineWidth(style, scalePx) * (surface?.profile.line ?? 1);
+  const ink = isSkin ? deriveSkinInk(baseHex, style) : deriveShadowColor(baseHex, style, 0.52);
+  const shadeCol = deriveShadowColor(baseHex, style, 0.28);
+  const sssCol = deriveSubsurfaceColor(baseHex);
+
+  const unx = -uy / uLen;
+  const uny = ux / uLen;
+  const lnx = -ly / lLen;
+  const lny = lx / lLen;
+  const uAng = Math.atan2(uy, ux);
+  const lAng = Math.atan2(ly, lx);
+  const j = lower.start;
+  const rJ = (upper.radiusEnd + lower.radiusStart) * 0.5;
+
+  const mx = unx + lnx;
+  const my = uny + lny;
+  const mLen = Math.hypot(mx, my);
+  if (mLen < 0.35) {
+    drawAnimeLimb(ctx, upper, fill, baseHex, style, scalePx, upperBelly, isSkin, openStartCap, surface);
+    drawAnimeLimb(ctx, lower, fill, baseHex, style, scalePx, lowerBelly, isSkin, false, surface);
+    return;
+  }
+  const jnx = mx / mLen;
+  const jny = my / mLen;
+  const miter = clamp(1 / Math.max(0.58, unx * jnx + uny * jny), 1, 1.32);
+
+  const isLeg = limbOpts?.kind === 'leg';
+  const smoothT = (a: number, b: number, v: number) => {
+    const t = clamp((v - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const legSinYaw = limbOpts?.sinYaw ?? 0;
+  const legSideBlend = isLeg ? smoothT(0.24, 0.82, Math.abs(legSinYaw)) : 0;
+  const facingDir = legSinYaw >= -0.05 ? 1 : -1;
+  const latX = (limbOpts?.side === 'l' ? 1 : -1) * (limbOpts?.isBackView ? -1 : 1) * (limbOpts?.flipX ? -1 : 1);
+  const latSide: 1 | -1 = unx * latX >= 0 ? 1 : -1;
+  const antSide: 1 | -1 = unx * facingDir + uny * -0.35 >= 0 ? 1 : -1;
+
+  const legSwell = (t: number, side: number, isUpper: boolean) => {
+    if (!isLeg) return 0;
+    const isLat = side === latSide;
+    const isAnt = side === antSide;
+    if (isUpper) {
+      const frontSwell = isLat
+        ? 0.14 * Math.sin(Math.PI * Math.pow(t, 0.72))
+        : 0.22 * Math.exp(-Math.pow((t - 0.12) / 0.25, 2)) - 0.04 * Math.sin(Math.PI * clamp((t - 0.32) / 0.68, 0, 1));
+      const sideSwell = isAnt
+        ? 0.2 * Math.sin(Math.PI * Math.pow(t, 0.86))
+        : 0.12 * Math.sin(Math.PI * Math.pow(t, 0.76)) - 0.05 * t * t;
+      return lerp(frontSwell, sideSwell, legSideBlend);
+    }
+    const frontSwell = isLat
+      ? 0.17 * Math.sin(Math.PI * Math.pow(t, 0.68)) - 0.05 * Math.max(0, t - 0.65)
+      : 0.22 * Math.sin(Math.PI * Math.pow(t, 0.78)) - 0.06 * Math.max(0, t - 0.68);
+    const sideSwell = isAnt
+      ? -0.04 * Math.sin(Math.PI * t)
+      : 0.34 * Math.exp(-Math.pow((t - 0.3) / 0.24, 2)) - 0.1 * Math.max(0, t - 0.62);
+    return lerp(frontSwell, sideSwell, legSideBlend);
+  };
+
+  const uPt = (t: number, side: number, swell = 0) => {
+    const r = lerp(upper.radiusStart, rJ, t) * (1 + swell);
+    return { x: upper.start.x + ux * t + unx * r * side, y: upper.start.y + uy * t + uny * r * side };
+  };
+  const lPt = (t: number, side: number, swell = 0) => {
+    const r = lerp(rJ, lower.radiusEnd, t) * (1 + swell);
+    return { x: j.x + lx * t + lnx * r * side, y: j.y + ly * t + lny * r * side };
+  };
+  const jOuter = (side: number) => {
+    const kScale = isLeg ? (side === antSide ? 0.96 : lerp(0.95, 0.88, legSideBlend)) : 1;
+    return {
+      x: j.x + jnx * rJ * miter * kScale * side,
+      y: j.y + jny * rJ * miter * kScale * side,
+    };
+  };
+
+  const pStartPos = uPt(0, 1);
+  const pArrivePos = uPt(0.88, 1, isLeg ? legSwell(0.88, 1, true) : 0);
+  const pJointPos = jOuter(1);
+  const pLeavePos = lPt(0.12, 1, isLeg ? legSwell(0.12, 1, false) : 0);
+  const pEndPos = lPt(1, 1);
+
+  const pEndNeg = lPt(1, -1);
+  const pLeaveNeg = lPt(0.12, -1, isLeg ? legSwell(0.12, -1, false) : 0);
+  const pJointNeg = jOuter(-1);
+  const pArriveNeg = uPt(0.88, -1, isLeg ? legSwell(0.88, -1, true) : 0);
+  const pStartNeg = uPt(0, -1);
+
+  const uc1Pos = uPt(0.28, 1, upperBelly * 1.25);
+  const uc2Pos = uPt(0.66, 1, upperBelly * 0.25);
+  const lc1Pos = lPt(0.36, 1, lowerBelly * 1.15);
+  const lc2Pos = lPt(0.76, 1, lowerBelly * 0.2);
+
+  const lc1Neg = lPt(0.72, -1, lowerBelly * 0.7);
+  const lc2Neg = lPt(0.32, -1, lowerBelly * 0.9);
+  const uc1Neg = uPt(0.64, -1, upperBelly * 0.65);
+  const uc2Neg = uPt(0.25, -1, upperBelly * 0.9);
+
+  const traceSmoothPts = (pts: Array<{ x: number; y: number }>) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i]!;
+      const b = pts[i + 1]!;
+      if (i < pts.length - 2) {
+        ctx.quadraticCurveTo(a.x, a.y, (a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+      } else {
+        ctx.quadraticCurveTo(a.x, a.y, b.x, b.y);
+      }
+    }
+  };
+
+  const traceOuterRightSide = () => {
+    if (isLeg) {
+      traceSmoothPts([
+        uPt(0.18, 1, legSwell(0.18, 1, true)),
+        uPt(0.38, 1, legSwell(0.38, 1, true)),
+        uPt(0.62, 1, legSwell(0.62, 1, true)),
+        pArrivePos,
+      ]);
+      ctx.quadraticCurveTo(pJointPos.x, pJointPos.y, pLeavePos.x, pLeavePos.y);
+      traceSmoothPts([
+        lPt(0.28, 1, legSwell(0.28, 1, false)),
+        lPt(0.48, 1, legSwell(0.48, 1, false)),
+        lPt(0.74, 1, legSwell(0.74, 1, false)),
+        pEndPos,
+      ]);
+      return;
+    }
+    ctx.bezierCurveTo(uc1Pos.x, uc1Pos.y, uc2Pos.x, uc2Pos.y, pArrivePos.x, pArrivePos.y);
+    ctx.quadraticCurveTo(pJointPos.x, pJointPos.y, pLeavePos.x, pLeavePos.y);
+    ctx.bezierCurveTo(lc1Pos.x, lc1Pos.y, lc2Pos.x, lc2Pos.y, pEndPos.x, pEndPos.y);
+  };
+  const traceOuterLeftSide = () => {
+    if (isLeg) {
+      traceSmoothPts([
+        lPt(0.74, -1, legSwell(0.74, -1, false)),
+        lPt(0.48, -1, legSwell(0.48, -1, false)),
+        lPt(0.28, -1, legSwell(0.28, -1, false)),
+        pLeaveNeg,
+      ]);
+      ctx.quadraticCurveTo(pJointNeg.x, pJointNeg.y, pArriveNeg.x, pArriveNeg.y);
+      traceSmoothPts([
+        uPt(0.62, -1, legSwell(0.62, -1, true)),
+        uPt(0.38, -1, legSwell(0.38, -1, true)),
+        uPt(0.18, -1, legSwell(0.18, -1, true)),
+        pStartNeg,
+      ]);
+      return;
+    }
+    ctx.bezierCurveTo(lc1Neg.x, lc1Neg.y, lc2Neg.x, lc2Neg.y, pLeaveNeg.x, pLeaveNeg.y);
+    ctx.quadraticCurveTo(pJointNeg.x, pJointNeg.y, pArriveNeg.x, pArriveNeg.y);
+    ctx.bezierCurveTo(uc1Neg.x, uc1Neg.y, uc2Neg.x, uc2Neg.y, pStartNeg.x, pStartNeg.y);
+  };
+
+  ctx.beginPath();
+  ctx.moveTo(pStartPos.x, pStartPos.y);
+  traceOuterRightSide();
+  ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+  traceOuterLeftSide();
+  ctx.arc(upper.start.x, upper.start.y, upper.radiusStart, uAng - Math.PI / 2, uAng + Math.PI / 2, true);
+  ctx.closePath();
+
+  ctx.fillStyle = fill;
+  ctx.fill();
+
+  if (isSkin && surface) {
+    surface.tube(upper.start.x, upper.start.y, j.x, j.y, (upper.radiusStart + rJ) * 0.5, isLeg ? 0.68 : 0.58);
+    surface.tube(j.x, j.y, lower.end.x, lower.end.y, (rJ + lower.radiusEnd) * 0.5, isLeg ? 0.68 : 0.58);
+    if (isLeg) {
+      // Soft inner-thigh AO contact shadow + quad/calf light wash
+      const medPos = uPt(0.18, -latSide, -0.2);
+      surface.contact(medPos.x, medPos.y, upper.radiusStart * 0.62, uLen * 0.24, 0.36 * (1 - legSideBlend));
+      const quadHi = uPt(0.36, -latSide * 0.25, 0);
+      surface.wash(quadHi.x, quadHi.y, upper.radiusStart * 0.36, uLen * 0.22, style.render.rimColor, 0.14);
+      const shinHi = lPt(0.34, 0, 0);
+      surface.wash(shinHi.x, shinHi.y, lower.radiusStart * 0.34, lLen * 0.24, style.render.rimColor, 0.12);
+    }
+  }
+
+  const shadowDir = (unx + lnx) * 0.38 + (uny + lny) * 0.32 >= 0 ? 1 : -1;
+  ctx.save();
+  ctx.clip();
+  const avgR = (upper.radiusStart + rJ * 2 + lower.radiusEnd) * 0.25;
+  const s0 = uPt(0.08, shadowDir, -0.34);
+  const s1 = uPt(0.5, shadowDir, -0.22);
+  const s2 = jOuter(shadowDir);
+  const s3 = lPt(0.5, shadowDir, -0.24);
+  const s4 = lPt(0.92, shadowDir, -0.34);
+
+  if (isSkin && !style.render.cel && style.render.shading > 0.2) {
+    ctx.beginPath();
+    ctx.moveTo(s0.x, s0.y);
+    ctx.quadraticCurveTo(s1.x, s1.y, s2.x, s2.y);
+    ctx.quadraticCurveTo(s3.x, s3.y, s4.x, s4.y);
+    ctx.strokeStyle = rgbaOf(sssCol, 0.18 * style.render.shading);
+    ctx.lineWidth = avgR * 1.15;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(s0.x, s0.y);
+  ctx.quadraticCurveTo(s1.x, s1.y, s2.x, s2.y);
+  ctx.quadraticCurveTo(s3.x, s3.y, s4.x, s4.y);
+  ctx.strokeStyle = rgbaOf(shadeCol, style.render.cel ? 0.38 : 0.25 * style.render.shading);
+  ctx.lineWidth = avgR * (style.render.cel ? 0.96 : 0.78);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  if (style.render.rimLight > 0.08) {
+    const r0 = uPt(0.14, -shadowDir, -0.04);
+    const r1 = uPt(0.5, -shadowDir, 0.04);
+    const r2 = lPt(0.12, -shadowDir, 0.02);
+    const r3 = lPt(0.5, -shadowDir, 0.04);
+    const r4 = lPt(0.86, -shadowDir, -0.04);
+    ctx.beginPath();
+    ctx.moveTo(r0.x, r0.y);
+    ctx.quadraticCurveTo(r1.x, r1.y, r2.x, r2.y);
+    ctx.quadraticCurveTo(r3.x, r3.y, r4.x, r4.y);
+    ctx.strokeStyle = rgbaOf(style.render.rimColor, style.render.rimLight * 0.44);
+    ctx.lineWidth = Math.max(0.32 * zScale, outlineW * 0.56);
+    ctx.stroke();
+  }
+
+  // Subtle anatomical crease tick when the joint bends noticeably, or delicate knee contour on straight front leg
+  const angleDiff = Math.atan2(ux * ly - uy * lx, ux * lx + uy * ly);
+  if (Math.abs(angleDiff) > 0.14) {
+    const creaseSide = angleDiff > 0 ? 1 : -1;
+    const cIn = { x: j.x + jnx * rJ * 0.52 * creaseSide, y: j.y + jny * rJ * 0.52 * creaseSide };
+    const cMid = { x: j.x + jnx * rJ * 0.12 * creaseSide, y: j.y + jny * rJ * 0.12 * creaseSide };
+    ctx.beginPath();
+    ctx.moveTo(cIn.x, cIn.y);
+    ctx.lineTo(cMid.x, cMid.y);
+    ctx.strokeStyle = rgbaOf(ink, 0.34);
+    ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.42);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  } else if (isSkin && isLeg && legSideBlend < 0.45 && outlineW > 0) {
+    const alphaPatella = 0.24 * (1 - legSideBlend * 2);
+    if (limbOpts?.isBackView) {
+      // Delicate popliteal crease curve behind knee
+      ctx.beginPath();
+      ctx.moveTo(j.x - rJ * 0.44, j.y + rJ * 0.08);
+      ctx.quadraticCurveTo(j.x, j.y - rJ * 0.16, j.x + rJ * 0.44, j.y + rJ * 0.12);
+      ctx.strokeStyle = rgbaOf(ink, alphaPatella);
+      ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.38);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    } else {
+      // Subtle lower patella curve + tiny medial vastus dimple (no dark kneecap circles)
+      ctx.beginPath();
+      ctx.moveTo(j.x - rJ * 0.24, j.y + rJ * 0.18);
+      ctx.quadraticCurveTo(j.x, j.y + rJ * 0.34, j.x + rJ * 0.24, j.y + rJ * 0.14);
+      ctx.strokeStyle = rgbaOf(ink, alphaPatella);
+      ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.38);
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  if (outlineW > 0) {
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = outlineW;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (openStartCap) {
+      ctx.beginPath();
+      ctx.moveTo(pStartPos.x, pStartPos.y);
+      traceOuterRightSide();
+      ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+      traceOuterLeftSide();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(pStartPos.x, pStartPos.y);
+      traceOuterRightSide();
+      ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+      traceOuterLeftSide();
+      ctx.arc(upper.start.x, upper.start.y, upper.radiusStart, uAng - Math.PI / 2, uAng + Math.PI / 2, true);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+}
+
+/**
  * Draw delicate, proportional anime hand (slender wrist, tapered fingers & thumb).
  */
 export function drawAnimeHand(
@@ -142,16 +475,18 @@ export function drawAnimeHand(
   style: ArtStylePreset,
   scalePx: number,
   sideSign: 1 | -1,
+  surface?: SurfaceLight,
 ): void {
   const ang = Math.atan2(wrist.y - elbow.y, wrist.x - elbow.x);
-  const s = radius * 0.92;
+  const s = radius * 1.65;
   const ink = deriveSkinInk(palette.skinShade, style);
-  const outlineW = animeOutlineWidth(style, scalePx, 0.78);
+  const zScale = surface?.profile.zoomScale ?? 1;
+  const outlineW = animeOutlineWidth(style, scalePx, 0.78) * (surface?.profile.line ?? 1);
 
   ctx.save();
   ctx.translate(wrist.x, wrist.y);
   ctx.rotate(ang);
-  ctx.scale(1, sideSign);
+  ctx.scale(1.32, sideSign);
 
   ctx.beginPath();
   ctx.moveTo(-0.12 * s, -0.64 * s);
@@ -165,8 +500,16 @@ export function drawAnimeHand(
   ctx.fillStyle = fill;
   ctx.fill();
   if (outlineW > 0) {
+    ctx.beginPath();
+    ctx.moveTo(-0.12 * s, -0.64 * s);
+    ctx.bezierCurveTo(0.85 * s, -0.82 * s, 1.95 * s, -0.68 * s, 2.45 * s, -0.22 * s);
+    ctx.bezierCurveTo(2.62 * s, 0.08 * s, 2.25 * s, 0.52 * s, 1.56 * s, 0.58 * s);
+    ctx.lineTo(1.0 * s, 0.62 * s);
+    ctx.bezierCurveTo(1.18 * s, 1.05 * s, 0.78 * s, 1.32 * s, 0.36 * s, 0.98 * s);
+    ctx.bezierCurveTo(0.14 * s, 0.8 * s, -0.12 * s, 0.68 * s, -0.12 * s, 0.64 * s);
     ctx.strokeStyle = ink;
     ctx.lineWidth = outlineW;
+    ctx.lineCap = 'round';
     ctx.stroke();
   }
 
@@ -176,14 +519,14 @@ export function drawAnimeHand(
   ctx.moveTo(1.38 * s, 0.08 * s);
   ctx.lineTo(2.08 * s, 0.14 * s);
   ctx.strokeStyle = rgbaOf(ink, 0.38);
-  ctx.lineWidth = Math.max(0.4, outlineW * 0.5);
+  ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.45);
   ctx.stroke();
 
   ctx.restore();
 }
 
 /**
- * Draw sleek, proportional anime foot or footwear (graceful arch, never bulky).
+ * Draw sleek, perspective-aware anime foot or footwear (frontal foreshortening, sculpted heel in back, graceful arch in profile).
  */
 export function drawAnimeFoot(
   ctx: CanvasRenderingContext2D,
@@ -193,39 +536,146 @@ export function drawAnimeFoot(
   palette: RigPalette,
   style: ArtStylePreset,
   scalePx: number,
+  surface?: SurfaceLight,
+  frame?: Rig2DActorFrame,
+  side?: 'l' | 'r',
 ): void {
   const barefoot = palette.dressState === 'uncensored' || palette.dressState === 'basewear' || palette.shoeStyle === 'barefoot';
   const fillCol = barefoot ? gradeHex(palette.skin, style.render) : gradeHex(palette.shoes, style.render);
+  const shadeCol = barefoot ? deriveShadowColor(palette.skin, style, 0.24) : deriveShadowColor(palette.shoes, style, 0.32);
   const ink = barefoot ? deriveSkinInk(palette.skinShade, style) : deriveShadowColor(palette.shoes, style, 0.58);
-  const outlineW = animeOutlineWidth(style, scalePx, 0.8);
-  const s = radius * 0.88;
+  const outlineW = animeOutlineWidth(style, scalePx, 0.78) * (surface?.profile.line ?? 1);
+  const zScale = surface?.profile.zoomScale ?? 1;
+  const s = radius * 1.68;
+
+  const sinYaw = frame ? Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1) : facingSign;
+  const absSin = Math.abs(sinYaw);
+  const sideBlend = frame ? clamp((absSin - 0.22) / 0.56, 0, 1) : 1;
+  const smoothBlend = sideBlend * sideBlend * (3 - 2 * sideBlend);
+  const isBack = !!frame?.isBackView;
+  const dir = sinYaw >= -0.05 ? 1 : -1;
+  const outSign = (side === 'r' ? -1 : 1) * (isBack ? -1 : 1) * (frame?.flipX ? -1 : 1);
 
   ctx.save();
   ctx.translate(ankle.x, ankle.y);
-  ctx.scale(facingSign, 1);
+
+  if (smoothBlend < 0.36) {
+    // Front or Back foreshortened view (clean oval forefoot or sculpted heel, zero sideways profile!)
+    const turn = outSign * (0.14 + smoothBlend * 0.4) * (isBack ? -0.45 : 1);
+    const stretchX = 1 + smoothBlend * 0.22;
+    ctx.scale(stretchX, 1);
+    if (isBack) {
+      // Back view: slender tapered Achilles heel + plantar pad
+      ctx.beginPath();
+      ctx.moveTo(-0.56 * s, -0.35 * s);
+      ctx.quadraticCurveTo(-0.62 * s, 0.35 * s, -0.52 * s, 0.88 * s);
+      ctx.quadraticCurveTo(0, 1.02 * s, 0.52 * s, 0.88 * s);
+      ctx.quadraticCurveTo(0.62 * s, 0.35 * s, 0.56 * s, -0.35 * s);
+      ctx.closePath();
+    } else {
+      // Front / subtle 3-4: natural gentle downward-foreshortened instep & toe box
+      const xOff = turn * 0.65 * s;
+      ctx.beginPath();
+      ctx.moveTo(-0.52 * s, -0.32 * s);
+      ctx.quadraticCurveTo(-0.68 * s + xOff * 0.3, 0.42 * s, -0.62 * s + xOff, 0.9 * s);
+      ctx.quadraticCurveTo(xOff, 1.12 * s, 0.64 * s + xOff, 0.9 * s);
+      ctx.quadraticCurveTo(0.7 * s + xOff * 0.3, 0.42 * s, 0.52 * s, -0.32 * s);
+      ctx.closePath();
+    }
+    ctx.fillStyle = fillCol;
+    ctx.fill();
+    surface?.wash(0, 0.42 * s, 0.45 * s, 0.38 * s, style.render.rimColor, 0.12);
+    if (barefoot) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0.85 * s, 0.48 * s, 0.16 * s, 0, 0, Math.PI * 2);
+      ctx.fillStyle = rgbaOf(shadeCol, 0.24);
+      ctx.fill();
+    }
+    if (outlineW > 0) {
+      ctx.beginPath();
+      if (isBack) {
+        ctx.moveTo(-0.56 * s, -0.32 * s);
+        ctx.quadraticCurveTo(-0.62 * s, 0.35 * s, -0.52 * s, 0.88 * s);
+        ctx.quadraticCurveTo(0, 1.02 * s, 0.52 * s, 0.88 * s);
+        ctx.quadraticCurveTo(0.62 * s, 0.35 * s, 0.56 * s, -0.32 * s);
+      } else {
+        const xOff = turn * 0.65 * s;
+        ctx.moveTo(-0.52 * s, -0.3 * s);
+        ctx.quadraticCurveTo(-0.68 * s + xOff * 0.3, 0.42 * s, -0.62 * s + xOff, 0.9 * s);
+        ctx.quadraticCurveTo(xOff, 1.12 * s, 0.64 * s + xOff, 0.9 * s);
+        ctx.quadraticCurveTo(0.7 * s + xOff * 0.3, 0.42 * s, 0.52 * s, -0.3 * s);
+      }
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = outlineW;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      if (!barefoot && !isBack) {
+        const xOff = turn * 0.65 * s;
+        ctx.beginPath();
+        ctx.moveTo(-0.52 * s + xOff * 0.7, 0.72 * s);
+        ctx.quadraticCurveTo(xOff, 0.84 * s, 0.52 * s + xOff * 0.7, 0.72 * s);
+        ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+        ctx.lineWidth = Math.max(0.55 * zScale, s * 0.14);
+        ctx.stroke();
+      } else if (barefoot && !isBack) {
+        const xOff = turn * 0.65 * s;
+        ctx.strokeStyle = rgbaOf(ink, 0.34);
+        ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.44);
+        for (const tx of [-0.3, -0.08, 0.14, 0.34]) {
+          ctx.beginPath();
+          ctx.moveTo(xOff + tx * s, 0.74 * s);
+          ctx.lineTo(xOff + tx * 1.04 * s, 0.95 * s);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Smooth oblique -> true side profile foot pointing along `dir` with open ankle join
+  const toeReach = lerp(0.85, 1.88, smoothBlend);
+  ctx.scale(dir * lerp(0.9, 1.2, smoothBlend), 1);
 
   ctx.beginPath();
-  ctx.moveTo(-0.68 * s, -0.1 * s);
-  ctx.quadraticCurveTo(0.55 * s, -0.04 * s, 1.92 * s, 0.52 * s);
-  ctx.quadraticCurveTo(2.24 * s, 0.84 * s, 1.72 * s, 0.96 * s);
-  ctx.lineTo(-0.72 * s, 0.96 * s);
-  ctx.quadraticCurveTo(-0.98 * s, 0.56 * s, -0.68 * s, -0.1 * s);
+  ctx.moveTo(-0.62 * s, -0.36 * s);
+  ctx.lineTo(0.46 * s, -0.32 * s);
+  ctx.quadraticCurveTo(0.68 * s, 0.3 * s, toeReach * s, 0.54 * s);
+  ctx.quadraticCurveTo((toeReach + 0.3) * s, 0.84 * s, (toeReach - 0.18) * s, 0.96 * s);
+  ctx.lineTo(-0.66 * s, 0.96 * s);
+  ctx.quadraticCurveTo(-0.84 * s, 0.45 * s, -0.62 * s, -0.36 * s);
   ctx.closePath();
 
   ctx.fillStyle = fillCol;
   ctx.fill();
   if (outlineW > 0) {
+    ctx.beginPath();
+    ctx.moveTo(0.46 * s, -0.32 * s);
+    ctx.quadraticCurveTo(0.68 * s, 0.3 * s, toeReach * s, 0.54 * s);
+    ctx.quadraticCurveTo((toeReach + 0.3) * s, 0.84 * s, (toeReach - 0.18) * s, 0.96 * s);
+    ctx.lineTo(-0.66 * s, 0.96 * s);
+    ctx.quadraticCurveTo(-0.84 * s, 0.45 * s, -0.62 * s, -0.36 * s);
     ctx.strokeStyle = ink;
     ctx.lineWidth = outlineW;
+    ctx.lineCap = 'round';
     ctx.stroke();
   }
 
   if (!barefoot) {
     ctx.beginPath();
-    ctx.moveTo(-0.76 * s, 0.88 * s);
-    ctx.lineTo(1.8 * s, 0.88 * s);
-    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-    ctx.lineWidth = Math.max(0.7, s * 0.2);
+    for (const x of [0.46, 0.7, 0.95]) {
+      ctx.moveTo(x * s, (x * 0.46 - 0.22) * s);
+      ctx.lineTo((x - 0.2) * s, (x * 0.46 - 0.04) * s);
+    }
+    ctx.strokeStyle = rgbaOf(ink, 0.72);
+    ctx.lineWidth = Math.max(0.32 * zScale, s * 0.08);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-0.7 * s, 0.88 * s);
+    ctx.lineTo((toeReach - 0.12) * s, 0.88 * s);
+    ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+    ctx.lineWidth = Math.max(0.6 * zScale, s * 0.18);
     ctx.stroke();
   }
   ctx.restore();
@@ -241,10 +691,12 @@ export function drawAnimeTorsoAndPelvis(
   palette: RigPalette,
   skinFill: string | CanvasPattern,
   style: ArtStylePreset,
+  surface?:SurfaceLight,
 ): void {
   const { joints, shoulderWidthPx, waistWidthPx, hipWidthPx, vitals: v } = frame;
   const unit = frame.scalePx / 168;
-  const outlineW = animeOutlineWidth(style, frame.scalePx);
+  const zScale = surface?.profile.zoomScale ?? 1;
+  const outlineW = animeOutlineWidth(style, frame.scalePx) * (surface?.profile.line ?? 1);
   const skinBase = gradeHex(palette.skin, style.render);
   const skinShade = deriveShadowColor(palette.skin, style, 0.28);
   const skinInk = deriveSkinInk(palette.skinShade, style);
@@ -254,89 +706,106 @@ export function drawAnimeTorsoAndPelvis(
   const isSide = frame.isSideView;
   const isBack = frame.isBackView;
   const dir = sinYaw >= -0.05 ? 1 : -1;
+  const sideSmooth = (a: number, b: number, x: number) => {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const sideBlend = sideSmooth(0.28, 0.86, Math.abs(sinYaw));
 
-  const wf = frame.anchors.torso.widthFactor;
   const softnessExpand = 1 + v.softness * 0.14;
-  // Slender anime neck width (~0.32 * headR)
-  const neckHalf = clamp(frame.headRadiusPx * 0.3, 2.6 * unit, 5.8 * unit);
-  const neckTopY = joints.head.y + frame.headRadiusPx * 0.45;
+  // Proportional neck anchored cleanly under jaw
+  const neckHalf = clamp(frame.headRadiusPx * 0.36, 3.2 * unit, 6.2 * unit);
+  const neckTopY = joints.head.y + frame.headRadiusPx * 0.56;
   const neckBaseY = joints.neck.y;
   const shY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
   const chestY = joints.chest.y;
   const waistY = joints.spine.y;
   const hipY = joints.hips.y;
 
-  const shHalf = shoulderWidthPx * 0.5 * wf * (1 + v.deltScale * 0.06);
-  const wHalf = waistWidthPx * 0.43 * wf * softnessExpand;
-  const hipHalf = hipWidthPx * 0.55 * wf * (1 + v.softness * 0.1 + v.gluteScale * 0.06);
-  const crotchY = hipY + hipHalf * (isSide ? 0.85 : 0.7);
+  const shHalf = shoulderWidthPx * 0.5 * (1 + v.deltScale * 0.06);
+  const wHalf = waistWidthPx * 0.41 * softnessExpand;
+  const hipHalf = hipWidthPx * 0.54 * (1 + v.softness * 0.1 + v.gluteScale * 0.06);
   const cxHHead = joints.head.x;
   const cxN = joints.neck.x;
   const cxW = joints.spine.x;
   const cxH = joints.hips.x;
+  const lThighR = frame.bones.lThigh?.radiusStart ?? 0;
+  const rThighR = frame.bones.rThigh?.radiusStart ?? 0;
+  const maxThighR = Math.max(lThighR, rThighR);
+  const thighOuterHalf = Math.max(
+    Math.abs(joints.lHip.x - cxH) + lThighR * 0.98,
+    Math.abs(joints.rHip.x - cxH) + rThighR * 0.98,
+  );
+  const frontalHipHalf = clamp(Math.max(hipHalf, thighOuterHalf), hipHalf, hipHalf * 1.28);
+  const hipAttachY = lThighR > 0 ? Math.max(hipY + 0.6 * unit, (joints.lHip.y + joints.rHip.y) * 0.5 + 0.8 * unit) : hipY;
+  const crotchY = hipY + Math.max(hipHalf * 0.48, 6.8 * unit) * lerp(0.95, 1.04, sideBlend);
+
+  // Smoothly interpolate each frontal/back control point into its side-profile counterpart across 16°-59° -> 90°
+  const lp = (ax: number, ay: number, bx: number, by: number): [number, number] => [lerp(ax, bx, sideBlend), lerp(ay, by, sideBlend)];
+  const backX = cxW - dir * shHalf * 0.68;
+  const frontX = cxW + dir * shHalf * 0.72;
+  const bellyCurve = dir * (1.2 + v.softness * 3.8) * unit;
+  const gluteCurve = -dir * (4.8 + v.gluteScale * 4.4 + v.softness * 2.4) * unit;
+  const lumbarIn = dir * 2.9 * unit;
+  const posSideExtent = Math.max(
+    (joints.lHip.x - cxH) * dir + lThighR * 0.98,
+    (joints.rHip.x - cxH) * dir + rThighR * 0.98,
+    0,
+  );
+  const negSideExtent = Math.max(
+    (cxH - joints.lHip.x) * dir + lThighR * 0.98,
+    (cxH - joints.rHip.x) * dir + rThighR * 0.98,
+    0,
+  );
+  const sideFrontHipOff = Math.max(hipHalf * 0.62, maxThighR * 1.0);
+  const sideBackHipOff = Math.max(Math.abs(gluteCurve) * 1.18, maxThighR * 1.08);
+  const hipROff = Math.min(frontalHipHalf * 1.14, Math.max(lerp(frontalHipHalf, sideFrontHipOff, sideBlend), posSideExtent));
+  const hipLOff = Math.min(frontalHipHalf * 1.16, Math.max(lerp(frontalHipHalf, sideBackHipOff, sideBlend), negSideExtent));
+
+  const pNeckTopR = lp(cxHHead + dir * neckHalf, neckTopY, cxHHead + dir * neckHalf * 0.88, neckTopY);
+  const pShRC1 = lp(cxN + dir * neckHalf * 1.02, lerp(neckTopY, neckBaseY, 0.74), cxN + dir * neckHalf * 0.92, lerp(neckTopY, neckBaseY, 0.84));
+  const pShRC2 = lp(cxN + dir * shHalf * 0.48, neckBaseY + 0.4 * unit, cxN + dir * shHalf * 0.44, neckBaseY + 0.4 * unit);
+  const pShR = lp(cxN + dir * shHalf * 1.02, shY + 0.2 * unit, cxN + dir * shHalf * 0.56, shY + 0.8 * unit);
+  const pShRTop: [number, number] = [lerp(pShRC2[0], pShR[0], 0.58), lerp(pShRC2[1], pShR[1], 0.42)];
+  const pAxillaR = lp(cxN + dir * shHalf * 0.94, shY + 5.2 * unit, frontX + dir * 0.8 * unit, shY + 4.4 * unit);
+
+  // Two-stage anatomical torso contour: Ribcage -> Cinched Waist -> Iliac Crest -> Hip
+  const pRibRC = lp(cxW + dir * shHalf * 0.82, lerp(shY, waistY, 0.5), frontX + dir * 2.2 * unit, chestY + 2.0 * unit);
+  const pWaistR = lp(cxW + dir * wHalf, waistY, frontX - dir * 0.6 * unit, waistY);
+  const pHipRC = lp(cxH + dir * lerp(wHalf, hipROff, 0.65), lerp(waistY, hipAttachY, 0.48), frontX + bellyCurve, lerp(waistY, hipAttachY, 0.55));
+  const pHipR: [number, number] = [cxH + dir * hipROff, hipAttachY];
+
+  const pCrotchC1 = lp(cxH + dir * hipROff * 0.9, lerp(hipAttachY, crotchY, 0.58), cxH + dir * hipROff * 0.74, lerp(hipAttachY, crotchY, 0.54));
+  const pCrotchC2 = lp(cxH + dir * hipROff * 0.34, crotchY, cxH + dir * hipROff * 0.38, crotchY);
+  const pCrotch = lp(cxH, crotchY + 1.2 * unit, cxH, crotchY + 1.3 * unit);
+  const pHipLC1 = lp(cxH - dir * hipLOff * 0.34, crotchY, cxH - dir * hipLOff * 0.62, crotchY);
+  const pHipLC2 = lp(cxH - dir * hipLOff * 0.9, lerp(hipAttachY, crotchY, 0.58), cxH - dir * hipLOff * 1.04, lerp(hipAttachY, crotchY, 0.64));
+  const pHipL: [number, number] = [cxH - dir * hipLOff, hipAttachY];
+
+  const pHipLC = lp(cxH - dir * lerp(wHalf, hipLOff, 0.65), lerp(waistY, hipAttachY, 0.48), cxH - dir * hipLOff * 0.85, lerp(waistY, hipAttachY, 0.58));
+  const pWaistL = lp(cxW - dir * wHalf, waistY, backX + lumbarIn, waistY - 0.5 * unit);
+  const pRibLC = lp(cxW - dir * shHalf * 0.82, lerp(shY, waistY, 0.5), backX - dir * 2.0 * unit, chestY + 1.0 * unit);
+  const pAxillaL = lp(cxN - dir * shHalf * 0.94, shY + 5.2 * unit, backX - dir * 0.6 * unit, shY + 4.0 * unit);
+  const pShL = lp(cxN - dir * shHalf * 1.02, shY + 0.2 * unit, cxN - dir * shHalf * 0.54, shY + 0.4 * unit);
+  const pNeckLC1 = lp(cxN - dir * shHalf * 0.48, neckBaseY + 0.4 * unit, cxN - dir * shHalf * 0.36, neckBaseY + 0.4 * unit);
+  const pShLTop: [number, number] = [lerp(pNeckLC1[0], pShL[0], 0.58), lerp(pNeckLC1[1], pShL[1], 0.42)];
+  const pNeckLC2 = lp(cxN - dir * neckHalf * 1.02, lerp(neckTopY, neckBaseY, 0.74), cxN - dir * neckHalf * 1.02, neckBaseY);
+  const pNeckTopL = lp(cxHHead - dir * neckHalf, neckTopY, cxHHead - dir * neckHalf * 0.88, neckTopY);
 
   const traceUnifiedBody = () => {
     ctx.beginPath();
-    if (isSide) {
-      // Dedicated True Side Profile: continuous slender neck -> chest/belly -> pubis -> glute -> lumbar S-curve -> nape!
-      const backX = cxW - dir * shHalf * 0.72;
-      const frontX = cxW + dir * shHalf * 0.78;
-      const bellyCurve = dir * (1.8 + v.softness * 4.2) * unit;
-      const gluteCurve = -dir * (3.6 + v.gluteScale * 3.8 + v.softness * 2.2) * unit;
-      const lumbarIn = dir * 2.4 * unit;
-
-      ctx.moveTo(cxHHead - dir * neckHalf * 0.9, neckTopY);
-      ctx.lineTo(cxHHead + dir * neckHalf * 0.9, neckTopY);
-      // Throat -> collarbone -> ribcage -> abdomen -> pubis
-      ctx.quadraticCurveTo(cxN + dir * neckHalf * 0.95, neckBaseY, cxN + dir * shHalf * 0.58, shY + 1.2 * unit);
-      ctx.bezierCurveTo(
-        frontX + dir * 1.8 * unit,
-        chestY + 2 * unit,
-        frontX + bellyCurve,
-        lerp(waistY, hipY, 0.35),
-        cxH + dir * hipHalf * 0.68,
-        hipY + 2 * unit,
-      );
-      ctx.quadraticCurveTo(cxH + dir * hipHalf * 0.45, crotchY, cxH, crotchY + 1.5 * unit);
-      // Lower gluteal fold -> sculpted glute -> lumbar S-curve -> upper back -> nape
-      ctx.bezierCurveTo(
-        cxH + gluteCurve * 1.12,
-        lerp(hipY, crotchY, 0.62),
-        cxH + gluteCurve * 1.18,
-        hipY - 3 * unit,
-        backX + lumbarIn,
-        waistY + 1 * unit,
-      );
-      ctx.bezierCurveTo(backX - dir * 1.6 * unit, chestY, cxN - dir * shHalf * 0.52, shY, cxN - dir * neckHalf * 1.05, neckBaseY);
-      ctx.lineTo(cxHHead - dir * neckHalf * 0.9, neckTopY);
-    } else {
-      // ONE unified, flowing anime silhouette from neck -> graceful trapezius slope -> rounded shoulder deltoid -> waist -> hips!
-      ctx.moveTo(cxHHead - neckHalf, neckTopY);
-      ctx.lineTo(cxHHead + neckHalf, neckTopY);
-      // Right neck curve -> sloped trapezius -> rounded shoulder deltoid
-      ctx.bezierCurveTo(
-        cxN + neckHalf * 1.02,
-        lerp(neckTopY, neckBaseY, 0.72),
-        cxN + shHalf * 0.42,
-        neckBaseY + 1.2 * unit,
-        cxN + shHalf,
-        shY + 1.5 * unit,
-      );
-      // Ribcage -> slender anime waist -> sculpted hip curve
-      ctx.bezierCurveTo(cxW + shHalf * 0.94, lerp(shY, waistY, 0.45), cxW + wHalf, waistY, cxH + hipHalf, hipY);
-      ctx.bezierCurveTo(cxH + hipHalf * 1.02, lerp(hipY, crotchY, 0.54), cxH + hipHalf * 0.4, crotchY, cxH, crotchY + 1.4 * unit);
-      ctx.bezierCurveTo(cxH - hipHalf * 0.4, crotchY, cxH - hipHalf * 1.02, lerp(hipY, crotchY, 0.54), cxH - hipHalf, hipY);
-      ctx.bezierCurveTo(cxW - wHalf, waistY, cxW - shHalf * 0.94, lerp(shY, waistY, 0.45), cxN - shHalf, shY + 1.5 * unit);
-      // Left shoulder deltoid -> sloped trapezius -> left neck curve
-      ctx.bezierCurveTo(
-        cxN - shHalf * 0.42,
-        neckBaseY + 1.2 * unit,
-        cxN - neckHalf * 1.02,
-        lerp(neckTopY, neckBaseY, 0.72),
-        cxHHead - neckHalf,
-        neckTopY,
-      );
-    }
+    ctx.moveTo(pNeckTopL[0], pNeckTopL[1]);
+    ctx.lineTo(pNeckTopR[0], pNeckTopR[1]);
+    ctx.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
+    ctx.quadraticCurveTo(pShR[0], pShR[1], pAxillaR[0], pAxillaR[1]);
+    ctx.quadraticCurveTo(pRibRC[0], pRibRC[1], pWaistR[0], pWaistR[1]);
+    ctx.quadraticCurveTo(pHipRC[0], pHipRC[1], pHipR[0], pHipR[1]);
+    ctx.bezierCurveTo(pCrotchC1[0], pCrotchC1[1], pCrotchC2[0], pCrotchC2[1], pCrotch[0], pCrotch[1]);
+    ctx.bezierCurveTo(pHipLC1[0], pHipLC1[1], pHipLC2[0], pHipLC2[1], pHipL[0], pHipL[1]);
+    ctx.quadraticCurveTo(pHipLC[0], pHipLC[1], pWaistL[0], pWaistL[1]);
+    ctx.quadraticCurveTo(pRibLC[0], pRibLC[1], pAxillaL[0], pAxillaL[1]);
+    ctx.quadraticCurveTo(pShL[0], pShL[1], pShLTop[0], pShLTop[1]);
+    ctx.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
     ctx.closePath();
   };
 
@@ -344,33 +813,56 @@ export function drawAnimeTorsoAndPelvis(
   ctx.fillStyle = skinFill;
   ctx.fill();
 
-  // Interior shading, chin cast shadow on neck, collarbones, muscle definition, and vitals flush
+  traceUnifiedBody();
+  surface?.volume(cxW, lerp(shY, hipY, 0.52), lerp(shHalf, hipHalf, 0.5), (hipY - shY) * 0.6, 0.72, dir);
+  traceUnifiedBody();
+  surface?.tube(joints.chest.x, shY, cxH, hipY, hipHalf, 0.64);
+  // Interior shading, chin cast shadow on neck, collarbones, rib/waist contour, glutes, and vitals flush
   ctx.save();
   traceUnifiedBody();
   ctx.clip();
 
   if (style.render.cel) {
     ctx.beginPath();
-    ctx.rect(cxH + (isSide ? -dir * hipHalf * 1.4 : hipHalf * 0.3), neckTopY - 4, hipHalf * 1.8, crotchY - neckTopY + 28);
-    ctx.fillStyle = rgbaOf(skinShade, 0.32);
+    ctx.rect(cxH + (isSide ? -dir * frontalHipHalf * 1.4 : frontalHipHalf * 0.34), neckTopY - 4, frontalHipHalf * 1.8, crotchY - neckTopY + 28);
+    ctx.fillStyle = rgbaOf(skinShade, 0.3);
     ctx.fill();
   } else {
-    const grad = ctx.createLinearGradient(cxH - hipHalf * 1.2, shY, cxH + hipHalf * 1.2, hipY);
-    grad.addColorStop(0, 'rgba(255,255,255,0.12)');
+    const grad = ctx.createLinearGradient(cxH - frontalHipHalf * 1.2, shY, cxH + frontalHipHalf * 1.2, hipY);
+    grad.addColorStop(0, 'rgba(255,255,255,0.13)');
     grad.addColorStop(0.55, 'rgba(0,0,0,0)');
-    grad.addColorStop(0.8, rgbaOf(sssCol, 0.15 * style.render.shading));
+    grad.addColorStop(0.8, rgbaOf(sssCol, 0.16 * style.render.shading));
     grad.addColorStop(1, rgbaOf(skinShade, 0.32 * style.render.shading));
     ctx.fillStyle = grad;
-    ctx.fillRect(cxH - hipHalf * 1.8, neckTopY - 6, hipHalf * 3.6, crotchY - neckTopY + 32);
+    ctx.fillRect(cxH - frontalHipHalf * 1.8, neckTopY - 6, frontalHipHalf * 3.6, crotchY - neckTopY + 32);
   }
 
-  // Subtle anime chin shadow wedge right under jaw
+  if (isBack && !isSide) {
+    const hipRollSpread = hipHalf * 0.44;
+    for (const sign of [-1, 1]) {
+      const center = cxH + hipRollSpread * sign;
+      surface?.wash(center, hipY + unit * 0.8, hipHalf * 0.4, unit * 4.8, style.render.rimColor, 0.16);
+      surface?.contact(center, hipY + unit * 8.6, hipHalf * 0.52, unit * 2.1, 0.36, sign * -0.15);
+    }
+    // Delicate scapular highlights + lumbar & intergluteal shadow
+    surface?.wash(cxN - shHalf * 0.42, chestY, shHalf * 0.28, unit * 5, style.render.rimColor, 0.12);
+    surface?.wash(cxN + shHalf * 0.42, chestY, shHalf * 0.28, unit * 5, style.render.rimColor, 0.12);
+    surface?.contact(cxW, waistY, unit * 2.2, (hipY - shY) * 0.42, 0.22);
+    surface?.contact(cxH, hipY + unit * 4.8, unit * 1.6, unit * 4.6, 0.34);
+  } else if (!isBack && !isSide) {
+    // Subtle sternum highlight, sub-clavicular AO, waist inward contour, anterior axillary crease, and mons light wash
+    surface?.contact(cxN - shHalf * 0.38, shY + 1.2 * unit, shHalf * 0.26, 1.5 * unit, 0.24, -0.12);
+    surface?.contact(cxN + shHalf * 0.38, shY + 1.2 * unit, shHalf * 0.26, 1.5 * unit, 0.24, 0.12);
+    surface?.wash(cxW, lerp(chestY, waistY, 0.45), wHalf * 0.42, (waistY - chestY) * 0.45, style.render.rimColor, 0.12);
+    surface?.wash(cxH, hipY + 3.2 * unit, hipHalf * 0.34, 3.6 * unit, style.render.rimColor, 0.11);
+  }
+  // Subtle anime chin shadow wedge & sternocleidomastoid tint
   ctx.beginPath();
   ctx.moveTo(cxHHead - neckHalf * 1.1, neckTopY);
   ctx.lineTo(cxHHead + neckHalf * 1.1, neckTopY);
-  ctx.quadraticCurveTo(cxHHead, neckTopY + frame.headRadiusPx * 0.54, cxHHead - neckHalf * 1.1, neckTopY);
+  ctx.quadraticCurveTo(cxHHead, neckTopY + frame.headRadiusPx * 0.48, cxHHead - neckHalf * 1.1, neckTopY);
   ctx.closePath();
-  ctx.fillStyle = rgbaOf(skinShade, style.render.cel ? 0.36 : 0.26);
+  ctx.fillStyle = rgbaOf(skinShade, style.render.cel ? 0.34 : 0.24);
   ctx.fill();
 
   // Warm chest & shoulder flush when exerted or aroused
@@ -378,10 +870,10 @@ export function drawAnimeTorsoAndPelvis(
     drawAirbrushGlow(ctx, joints.chest.x, joints.chest.y, shHalf * 0.88, (waistY - shY) * 0.4, '#ea6c82', v.flushStrength * 0.26);
   }
 
-  // Clavicles & sternocleidomastoid lines (front / 3/4)
+  // Clavicles & delicate navel (front / 3/4)
   if (!isBack && !isSide) {
-    ctx.strokeStyle = rgbaOf(skinInk, 0.42);
-    ctx.lineWidth = Math.max(0.55, outlineW * 0.62);
+    ctx.strokeStyle = rgbaOf(skinInk, 0.38);
+    ctx.lineWidth = Math.max(0.28 * zScale, outlineW * 0.5);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cxN - 1.2 * unit, shY + 0.6 * unit);
@@ -390,10 +882,18 @@ export function drawAnimeTorsoAndPelvis(
     ctx.quadraticCurveTo(cxN + shHalf * 0.42, shY - 0.5 * unit, cxN + shHalf * 0.68, shY + 0.6 * unit);
     ctx.stroke();
 
+    // Subtle Base/uncensored navel accent + soft iliac V contour
+    ctx.beginPath();
+    ctx.moveTo(cxW - 0.55 * unit, waistY + 5.6 * unit);
+    ctx.quadraticCurveTo(cxW, waistY + 6.7 * unit, cxW + 0.55 * unit, waistY + 5.6 * unit);
+    ctx.strokeStyle = rgbaOf(skinInk, 0.28);
+    ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.44);
+    ctx.stroke();
+
     if (v.absDef > 0.24 && v.definitionVisibility > 0.22) {
       const defAlpha = clamp(v.absDef * v.definitionVisibility * 0.38, 0, 0.36);
       ctx.strokeStyle = rgbaOf(skinInk, defAlpha);
-      ctx.lineWidth = Math.max(0.5, outlineW * 0.55);
+      ctx.lineWidth = Math.max(0.26 * zScale, outlineW * 0.48);
       ctx.beginPath();
       ctx.moveTo(cxW, chestY + 6 * unit);
       ctx.lineTo(cxW, waistY + 4 * unit);
@@ -404,8 +904,8 @@ export function drawAnimeTorsoAndPelvis(
       ctx.stroke();
     }
   } else if (isBack && !isSide) {
-    ctx.strokeStyle = rgbaOf(skinInk, 0.34);
-    ctx.lineWidth = Math.max(0.55, outlineW * 0.62);
+    ctx.strokeStyle = rgbaOf(skinInk, 0.3);
+    ctx.lineWidth = Math.max(0.28 * zScale, outlineW * 0.48);
     ctx.beginPath();
     ctx.moveTo(cxN, shY + 2.5 * unit);
     ctx.quadraticCurveTo(cxW, waistY, cxH, hipY - 1 * unit);
@@ -415,10 +915,10 @@ export function drawAnimeTorsoAndPelvis(
     ctx.quadraticCurveTo(cxN + shHalf * 0.26, chestY + 3 * unit, cxN + shHalf * 0.4, chestY + 6.8 * unit);
     ctx.stroke();
 
-    ctx.fillStyle = rgbaOf(skinInk, 0.3);
+    ctx.fillStyle = rgbaOf(skinInk, 0.26);
     ctx.beginPath();
-    ctx.arc(cxH - hipHalf * 0.26, hipY - 3 * unit, 0.8 * unit, 0, Math.PI * 2);
-    ctx.arc(cxH + hipHalf * 0.26, hipY - 3 * unit, 0.8 * unit, 0, Math.PI * 2);
+    ctx.arc(cxH - hipHalf * 0.26, hipY - 2.6 * unit, 0.75 * unit, 0, Math.PI * 2);
+    ctx.arc(cxH + hipHalf * 0.26, hipY - 2.6 * unit, 0.75 * unit, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -431,11 +931,34 @@ export function drawAnimeTorsoAndPelvis(
   ctx.restore();
 
   if (outlineW > 0) {
-    traceUnifiedBody();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Outer torso & shoulder silhouette at full fine-liner weight
+    ctx.beginPath();
+    ctx.moveTo(pNeckTopR[0], pNeckTopR[1]);
+    ctx.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
+    ctx.quadraticCurveTo(pShR[0], pShR[1], pAxillaR[0], pAxillaR[1]);
+    ctx.quadraticCurveTo(pRibRC[0], pRibRC[1], pWaistR[0], pWaistR[1]);
+    ctx.quadraticCurveTo(pHipRC[0], pHipRC[1], pHipR[0], pHipR[1]);
+    ctx.moveTo(pHipL[0], pHipL[1]);
+    ctx.quadraticCurveTo(pHipLC[0], pHipLC[1], pWaistL[0], pWaistL[1]);
+    ctx.quadraticCurveTo(pRibLC[0], pRibLC[1], pAxillaL[0], pAxillaL[1]);
+    ctx.quadraticCurveTo(pShL[0], pShL[1], pShLTop[0], pShLTop[1]);
+    ctx.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
     ctx.strokeStyle = skinInk;
     ctx.lineWidth = outlineW;
     ctx.stroke();
+
+    // Softened inguinal / lower-pelvis seam so thighs join without a heavy border
+    ctx.beginPath();
+    ctx.moveTo(pHipR[0], pHipR[1]);
+    ctx.bezierCurveTo(pCrotchC1[0], pCrotchC1[1], pCrotchC2[0], pCrotchC2[1], pCrotch[0], pCrotch[1]);
+    ctx.bezierCurveTo(pHipLC1[0], pHipLC1[1], pHipLC2[0], pHipLC2[1], pHipL[0], pHipL[1]);
+    ctx.strokeStyle = rgbaOf(skinInk, 0.36);
+    ctx.lineWidth = Math.max(0.24 * zScale, outlineW * 0.42);
+    ctx.stroke();
   }
+  ctx.beginPath();
 
   // Subtle chest contour (clothed / basewear)
   if (!isBack && palette.dressState !== 'uncensored') {
@@ -444,7 +967,7 @@ export function drawAnimeTorsoAndPelvis(
       const vol = cs === 'full' ? 1.1 : cs === 'medium' ? 0.82 : 0.52;
       ctx.save();
       ctx.strokeStyle = rgbaOf(skinInk, 0.42);
-      ctx.lineWidth = Math.max(0.65, outlineW * 0.8);
+      ctx.lineWidth = Math.max(0.32 * zScale, outlineW * 0.62);
       if (isSide) {
         const bx = frame.anchors.chest.x + dir * (shHalf * 0.48);
         const by = frame.anchors.chest.y + 3 * unit + frame.dynamics.chestBounceY * 0.5;

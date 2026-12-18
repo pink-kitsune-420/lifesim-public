@@ -24,6 +24,7 @@ const ATLAS_CACHE = new Map<string, Rig2DAtlasPack>();
 function hashKey(palette: RigPalette, style: ArtStylePreset): string {
   return [
     style.id,
+    JSON.stringify(style.render),
     palette.skin,
     palette.skinShade,
     palette.hair,

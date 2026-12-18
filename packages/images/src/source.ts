@@ -469,7 +469,8 @@ export class OpenAIImageSource implements ImageSource {
       prompt: req.prompt,
       size,
       n: 1,
-      response_format: 'b64_json',
+      // GPT Image already returns base64 and rejects the legacy format field.
+      ...(/^gpt-image-/i.test(this.o.model?.trim() ?? '') ? {} : { response_format: 'b64_json' }),
     };
     if (this.o.model?.trim()) body.model = this.o.model.trim();
     const r = await this.f(this.url, {

@@ -49,6 +49,7 @@ test('creator compares one pinned frame across edits, matches the camera and cle
   await expect(wizard.locator('.hud-badge')).toContainText(/· 0°/);
   await expect(split).toHaveValue('70');
   await click('Resume motion');
+  await wizard.getByRole('tab', { name: 'Outfit', exact: true }).click();
   await click('Basewear');
   await expect(image).toHaveCount(0);
   await expect(wizard.locator('.rig3d-viewport')).toHaveCount(1);
@@ -61,7 +62,7 @@ test('lab saves a mesh check, restores camera and slider state, and keeps pinned
   await page.goto('/#animation-lab');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
-  await expect(page.getByRole('tab')).toHaveCount(7);
+  await expect(page.getByRole('tab')).toHaveCount(4);
   await click('Dev tools');
   await expect(page.locator('.detail-summary')).toContainText(/fold/i, { timeout: 15000 });
   await click('Pause');

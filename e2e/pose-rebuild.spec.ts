@@ -29,13 +29,13 @@ test('changing hair keeps the paused floor pose on the rebuilt skeleton', async 
   const transport = page.locator('.transport-play');
   if ((await transport.innerText()) === 'Pause') await transport.click();
   await page.locator('#lab-group-poses').click();
-  await page.locator('#lab-tab-body').click();
+  await page.getByTestId('lab-adv-body').locator('> summary').click();
   const pose = page.getByLabel('Static pose preset', { exact: true });
   const standing = await frame();
   await pose.selectOption('squat-deep');
   await expect.poll(async () => (await frame()).y).toBeLessThan(standing.y - 0.2);
   await page.locator('#lab-group-character').click();
-  await page.locator('#lab-tab-character').click();
+  await page.getByRole('tab', { name: 'Face & Hair', exact: true }).click();
   const hair = page.getByLabel('Hair style', { exact: true });
   const before = await frame();
   await hair.selectOption((await hair.inputValue()) === 'buzz' ? 'wavy' : 'buzz');

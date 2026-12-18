@@ -6,7 +6,13 @@
     look,
     change,
     focus,
-  }: { look: Partial<CharacterVisualSpec>; change: (patch: CharacterOptions) => void; focus?: (mode: 'face' | 'full') => void } = $props();
+    section = 'all',
+  }: {
+    look: Partial<CharacterVisualSpec>;
+    change: (patch: CharacterOptions) => void;
+    focus?: (mode: 'face' | 'full') => void;
+    section?: 'all' | 'eyes' | 'mobility';
+  } = $props();
   type Choice = keyof typeof characterOptions;
   const eyes = [
     ['Left', 'leftOptic', 'leftIrisShape', 'leftIrisTint'],
@@ -50,6 +56,7 @@
   </label>
 {/snippet}
 
+{#if section === 'all' || section === 'eyes'}
 <details>
   <summary>Eyes and optics <span>{characterOptions.eyeLayout.find((o) => o.id === layout)?.label}</span></summary>
   {#if focus}<button type="button" onclick={() => focus?.('face')}>Frame eyes</button>{/if}
@@ -100,6 +107,8 @@
     Reset eyes
   </button>
 </details>
+{/if}
+{#if section === 'all' || section === 'mobility'}
 <details>
   <summary>Mobility and limb care <span>{characterOptions.mobilityAid.find((o) => o.id === aid)?.label}</span></summary>
   {#if focus}<button type="button" onclick={() => focus?.('full')}>Show full body</button>{/if}
@@ -142,6 +151,7 @@
     </button>
   </div>
 </details>
+{/if}
 
 <style>
   details {

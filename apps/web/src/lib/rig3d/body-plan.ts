@@ -412,7 +412,34 @@ export function computeTopologyMetrics(plan: BodyPlanDescriptor, scale = 1): Top
               upLocal: [0, 0.39, -0.92],
             },
           }
-        : {
+        : isAquatic
+          ? {
+              pelvicAnterior: {
+                portKey: 'pelvicAnterior',
+                offsetM: [0, -0.08 * scale, 0.07 * scale],
+                axisLocal: [0, -0.35, 0.94],
+                upLocal: [0, 0.94, 0.35],
+              },
+              pelvicInferior: {
+                portKey: 'pelvicInferior',
+                offsetM: [0, -0.15 * scale, 0.05 * scale],
+                axisLocal: [0, -0.52, 0.85],
+                upLocal: [0, 0.85, 0.52],
+              },
+              pelvicPosterior: {
+                portKey: 'pelvicPosterior',
+                offsetM: [0, -0.13 * scale, -0.06 * scale],
+                axisLocal: [0, -0.45, -0.89],
+                upLocal: [0, 0.89, -0.45],
+              },
+              perinealBridge: {
+                portKey: 'perinealBridge',
+                offsetM: [0, -0.14 * scale, 0.0],
+                axisLocal: [0, -0.88, 0.47],
+                upLocal: [0, 0.47, 0.88],
+              },
+            }
+          : {
             pelvicAnterior: { portKey: 'pelvicAnterior', offsetM: [0, 0, 0], axisLocal: [0, -0.15, 0.98], upLocal: [0, 0.98, 0.15] },
             pelvicInferior: { portKey: 'pelvicInferior', offsetM: [0, 0, 0], axisLocal: [0, -0.97, 0.24], upLocal: [0, 0.24, 0.97] },
             pelvicPosterior: { portKey: 'pelvicPosterior', offsetM: [0, 0, 0], axisLocal: [0, -0.78, -0.62], upLocal: [0, 0.62, -0.78] },
@@ -450,6 +477,14 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
     { name: 'ribCageR', parentName: 'chest', localOffset: [-0.06, 0.03, 0.04], chainRole: 'spine' },
   ];
 
+  // Bones are attached in order. Build the hindquarters before the tail root.
+  if (plan.lowerBody === 'quadruped') {
+    specs.push(
+      { name: 'taurSpine0', parentName: 'hips', localOffset: [0, -0.04, -0.26], chainRole: 'taurLeg' },
+      { name: 'taurSpine1', parentName: 'taurSpine0', localOffset: [0, 0.02, -0.34], chainRole: 'taurLeg' },
+    );
+  }
+
   // Articulated tail chain (replaces non-bone rigid tail groups)
   if (plan.tailChain !== 'none' && plan.lowerBody !== 'serpentine') {
     const segs = plan.tailChain === 'draconic' || plan.tailChain === 'reptilian-thick' ? 5 : 4;
@@ -457,8 +492,8 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
     for (let i = 0; i < segs; i++) {
       specs.push({
         name: `tail${i}`,
-        parentName: i === 0 ? 'hips' : `tail${i - 1}`,
-        localOffset: i === 0 ? (plan.lowerBody === 'quadruped' ? [0, -0.02, -0.69] : [0, 0.03, -0.09]) : [0, -0.015, stepZ],
+        parentName: i === 0 ? (plan.lowerBody === 'quadruped' ? 'taurSpine1' : 'hips') : `tail${i - 1}`,
+        localOffset: i === 0 ? (plan.lowerBody === 'quadruped' ? [0, 0, -0.09] : [0, 0.03, -0.09]) : [0, -0.015, stepZ],
         chainRole: 'tail',
       });
     }
@@ -503,12 +538,8 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
     }
   }
 
-  // Quadruped / Centaur lower spine + 4 IK legs
+  // Quadruped / Centaur legs
   if (plan.lowerBody === 'quadruped') {
-    specs.push(
-      { name: 'taurSpine0', parentName: 'hips', localOffset: [0, -0.04, -0.26], chainRole: 'taurLeg' },
-      { name: 'taurSpine1', parentName: 'taurSpine0', localOffset: [0, 0.02, -0.34], chainRole: 'taurLeg' },
-    );
     for (const [tag, parent, xOff, zOff] of [
       ['FL', 'hips', 0.104, 0.015],
       ['FR', 'hips', -0.104, 0.015],

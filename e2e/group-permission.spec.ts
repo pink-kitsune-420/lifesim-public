@@ -7,7 +7,6 @@ test('group placements and returning actors need fresh permission, including whi
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const allow = (slot: string) => page.getByRole('checkbox', { name: 'Allow ' + slot, exact: true });
   await page.locator('#lab-group-scene').click();
-  await page.locator('#lab-tab-pair').click();
   await button('Start preview').click();
   await allow('A').waitFor();
   const play = page.locator('.transport-play');
@@ -39,11 +38,9 @@ test('a blocked pair gesture can fall back to body response without changing per
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const labeled = (name: string) => page.getByLabel(name, { exact: true });
   await page.locator('#lab-group-character').click();
-  await page.locator('#lab-tab-character').click();
   await page.locator('#lab-panel summary').filter({ hasText: 'Mobility and limb care' }).click();
   await labeled('Right forearm').selectOption('residual');
   await page.locator('#lab-group-scene').click();
-  await page.locator('#lab-tab-pair').click();
   await button('Start preview').click();
   await labeled('Allow A').waitFor();
   const play = page.locator('.transport-play');

@@ -3,14 +3,19 @@
   import { session } from './lib/session.svelte';
   import { observer } from './lib/observer.svelte';
   import { ui } from './lib/ui.svelte';
+  import SceneStudio from './components/SceneStudio.svelte';
+  let sceneStudio = $state(window.location.hash === '#scene-studio');
   let animationLab = $state(window.location.hash === '#animation-lab');
   onMount(() => {
-    const syncPage = () => (animationLab = window.location.hash === '#animation-lab');
+    const syncPage = () => {
+      sceneStudio = window.location.hash === '#scene-studio';
+      animationLab = window.location.hash === '#animation-lab';
+    };
     window.addEventListener('hashchange', syncPage);
     return () => window.removeEventListener('hashchange', syncPage);
   });
   $effect(() => {
-    if (!observer.enabled || animationLab) return;
+    if (!observer.enabled || animationLab || sceneStudio) return;
     observer.record('view', {
       screen: session.game ? 'play' : 'title',
       panel: ui.pop?.kind,
@@ -25,7 +30,9 @@
   import AnimationLab from './components/AnimationLab.svelte';
 </script>
 
-{#if animationLab}
+{#if sceneStudio}
+  <SceneStudio />
+{:else if animationLab}
   <AnimationLab />
 {:else if session.importingSave}
   <main><p role="status" aria-label="Save import">Opening saved life…</p></main>

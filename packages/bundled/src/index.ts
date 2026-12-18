@@ -82,6 +82,7 @@ export {
   checkModel,
   fetchAvailableModels,
   providerFor,
+  OpenAIProvider,
   setProvider,
   type AIProviderPreset,
   type ModelCheck,

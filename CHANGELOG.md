@@ -6,6 +6,55 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Illustrated rigs share material lighting, contact shadows and style-dependent outlines. Quadrupeds use the mesh rig’s hindquarter profile and leg flexion when available. Independent drawings can still run without a 3D rig.
+
+- Illustrated quadrupeds now turn around a shared hindquarter centerline. The rump covers the arms in rear view and the tail rests over the coat. Use **Tail aside** for a clear view in the illustrated studio.
+
+- Illustrated inspection cameras track the selected attachment through motion and zoom. Rear cameras turn the puppet, and full views keep long quadruped bodies in frame.
+
+- Switch between 3D, orthographic 2.5D and illustrated 2D on a single procedural character in Animation Lab or Character Wizard. Section follows the selected port with a movable slice and a depth profile. Switching views keeps the current rig and contacts.
+
+- Double Pocket Arcade’s default resolution on both axes. Choose 1–4 px in the style workshop and retain the previous 4 px look in older scenes and style files.
+
+- Clean up [pixel art](docs/STUDIO.md#pixel-art) in Scene Studio with solid color groups, clearer eyes and fewer fabric speckles. Set pixel size per actor and use Portrait, Character design and 2D parts in Pixel art mode.
+
+- Keep illustrated eyes looking along the face in profile across Scene Studio designs. Add facing controls for each actor and support left-facing portrait links.
+
+- Save separate 2D and 3D art styles for each Scene Studio actor. Inspect seven 3D rendering choices in Portrait and mix illustrated face shapes, eyes, fringes, hands and outfits from four starting designs.
+
+- Redraw Scene Studio’s Ink, Painted and Anime cel actors with curved limb silhouettes, turning faces and layered eyes and hair. Compare four [character designs](docs/STUDIO.md#character-design), tune proportions in the style workshop and inspect the moving portrait without changing shot framing.
+
+- Add Painted, Anime cel, Cut paper and Pixel art to [Scene Studio](docs/STUDIO.md#drawing-modes). Mix drawing modes per character, apply one mode to the cast and reuse its instructions for generated artwork.
+
+- Mix and share art styles in the Scene Studio workshop. Preview five new finishes, compare a shot before and after editing, and reuse character settings and prompts in Display settings. Preserve torso depth in profile and improve illustrated clothing, hair, hand and shoe proportions, species colors, and shading on moving lower bodies.
+
+- Add [Scene Studio](docs/STUDIO.md#scene-studio) with a shared timeline for orthographic rigs, illustrated actors, drawn parts and sprite sheets. Draft motion and artwork using local or cloud models, edit offline and export frames or sheets.
+
+- Adapt Sit, Lounge and ordinary travel to the fitted lower body. Centaurs settle onto the chest with an upright torso and free hands on the folded forelegs. Keep replacement waists independent of hidden thighs and let flexible bodies rest on their own supports.
+
+- Give centaurs with a human head and automatic surface the selected human complexion above the waist. Keep the horse coat and its directional hair on the lower body, with a feathered transition across the abdomen. Explicit full-body materials remain available.
+
+- Vary the lay and sheen of the short equine coat across the flanks, hindquarters and limbs. Flatten the inner thigh roots where they meet the pelvis and adjust the underside to preserve clearance through a stride.
+
+- Shape both sides of the centaur croup and hind thighs with separate gluteal and hamstring contours. Update the coat and lighting normals from the solved leg pose during movement, rest and stance changes.
+
+- Round both sides of the centaur croup and taper the fuller upper hind legs toward the stifles. Preserve the original animation weights along the back, joint positions and hoof contacts.
+
+- Shade the centaur hindquarters from lighter flanks to a darker midline beneath the tail, following the moving coat. Keep the selected coat palette.
+
+- Allow extension ports to specify a directional opening profile before the solver applies contact constraints. Existing ports retain their previous response.
+
+- Add a directional short coat to the centaur barrel, waist and legs. The Centaur preset selects Automatic · horse coat so the upper body retains the chosen skin tone. Explicit coat colors still work. Match the foreleg contact calculation to the adjusted shoulder surface.
+
+- Give species suggestions the extension's current field values so optional appearance changes can respect the selected body configuration.
+- Draw species features and replacement limbs in 2D previews using the resolved body plan. Hide replaced human limbs, debug lines and clothing cuffs.
+- Smooth switching between gestures, supported poses and idle. Reset extra joint rotations between frames to prevent cumulative twisting of the centaur spine and tail.
+- Search species by body plan and keep manual choices when changing models. Filter extension controls, restore a section in one undoable operation and apply optional species suggestions to unset fields. Explicit preset values now take priority over shape defaults.
+- Keep quadruped support continuous when changing kneeling poses. Explain shared 2D previews and the default skeletal attachment state.
+
+- Keep Studio drawers open while editing, preserve orbit changes, and share keyboard navigation between character editors. Show extension controls in Anatomy & Add-ons.
+- Attach the centaur tail to its animated spine. Keep runtime outline references out of GLB metadata so hairstyle exports complete.
+
 - Support frame-scoped animation targets and local coordinates. Clear stale requests on withdrawal, changes of clip and provider errors. Preserve existing scene controls.
 
 - Run pair motion cycles on preview time. Preserve manual depth edits, pause, resume and release without writing per-frame history.

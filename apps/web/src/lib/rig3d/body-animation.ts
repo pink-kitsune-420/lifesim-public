@@ -1,4 +1,6 @@
-import { createSwimTransfer, extensionStance } from './extension-motion';
+import { resolveBodyMotion } from './body-motion';
+import type { LowerBodyPlanId } from './body-plan';
+import { seatDuration, createStanceTransfer, createSwimTransfer, extensionStance } from './extension-motion';
 import { gestureProgress, motionProfile, type MotionStyle } from './motion-style';
 import { armPole, solveTwoBone as solveTwoBoneArmIK } from './limb-ik';
 import { forelegRest, restLean } from './centaur-contact';
@@ -101,6 +103,20 @@ export function createWalkingSupport(hips: THREE.Bone, legs: WalkingSupport[], s
       origin.y += height;
       const axis = resting ? new THREE.Vector3(Math.sign(origin.x) * bend * 0.18, -0.5 * bend, pole.z) : pole;
       const knee = solveTwoBoneArmIK(origin, target, lower.position.length(), distal.length(), axis);
+      // A tall actor has longer links around the same barrel. Rotate the
+      // bend plane just enough to clear the rounded knee, keeping the hoof
+      // target and both segment lengths fixed.
+      if (resting && knee.y < 0.058) {
+        let low = axis.y, high = 0;
+        for (let i = 0; i < 8; i++) {
+          axis.y = (low + high) / 2;
+          solveTwoBoneArmIK(origin, target, lower.position.length(), distal.length(), axis, knee);
+          if (knee.y < 0.058) low = axis.y;
+          else high = axis.y;
+        }
+        axis.y = high;
+        solveTwoBoneArmIK(origin, target, lower.position.length(), distal.length(), axis, knee);
+      }
       const parent = hips.quaternion.clone().invert();
       const first = knee.clone().sub(origin).normalize().applyQuaternion(parent);
       upper.quaternion.setFromUnitVectors(lower.position.clone().normalize(), first);
@@ -353,6 +369,8 @@ export function createBodyAnimationController(opts: {
   let kneelWeight = 0;
   let floorContacts: ReturnType<typeof opts.floorContacts> | undefined;
   let fold = 0;
+  let travelOffset = 0;
+  let unfoldTime = 0;
   let restHands = 0;
   let quadrupedTransfer = false;
   let floorWeight = 0;
@@ -472,8 +490,8 @@ export function createBodyAnimationController(opts: {
     forearm.quaternion.setFromUnitVectors(l, u);
   }
   let seatedPose = false;
-  const capturePose = (support = 0, seat = 0) => {
-    seatedPose = seat > 0 && support > 0;
+  const capturePose = (support = 0, seat = 0, tucked = false) => {
+    seatedPose = tucked || (seat > 0 && support > 0);
     poseSupport = support;
     for (let i = 0; i < bones.length; i++) poseRotations[i]!.copy(bones[i]!.quaternion);
     poseHip.copy(bones[0]!.position);
@@ -533,6 +551,10 @@ export function createBodyAnimationController(opts: {
   let initialized = false;
   const gaitTracker = createGaitTracker();
   const swimTransfer = createSwimTransfer();
+  const stanceTransfer = createStanceTransfer();
+  let freeTransition = 1;
+  let poseLanding = 1;
+  let bookReach = 1;
   let prevBodyLoop: BodyAnimationId = 'idle';
   let loopTransitionRemain = 0;
   const isSupine = (id: BodyAnimationId) => id === 'lying' || id === 'sleeping' || id === 'lying-reclined';
@@ -556,7 +578,7 @@ export function createBodyAnimationController(opts: {
       mantleHeight?: (toFloor: THREE.Matrix4) => number;
       restFootHeight?: (toFloor: THREE.Matrix4) => number | undefined;
       soleHeight?: (toFloor: THREE.Matrix4) => number;
-      aquaticFin?: boolean;
+      lowerBody: LowerBodyPlanId;
       poseLower?: (loop: string, t: number, intensity: number, dt: number, floor?: THREE.Matrix4, finStep?: number) => boolean;
       plantExtensions?: ReturnType<typeof createWalkingSupport>;
       garmentBend?: number;
@@ -576,7 +598,6 @@ export function createBodyAnimationController(opts: {
       leftHandIkPose?: HandPoseId;
       rightHandIkPose?: HandPoseId;
       lookAtTargetWorld?: THREE.Vector3 | null;
-      quadruped?: boolean;
       digitigrade?: boolean;
     },
   ): BodyFrameResult => {
@@ -584,7 +605,17 @@ export function createBodyAnimationController(opts: {
     const requested=state.bodyLoop??'idle';
     const riding=opts.wheelchair && !ctx.roomStride && !opts.furnitureFit?.anchor && !ctx.groundShoes?.visible &&
       (requested==='idle'||requested==='talking'||requested==='walk'||requested==='run'||requested==='jog'||requested==='seated'||requested==='pose-static');
-    const loop: BodyAnimationId = riding ? 'seated' : requested;
+    const motion = resolveBodyMotion(ctx.lowerBody, riding ? 'seated' : requested, !!(riding || ctx.roomStride || supportLift), seatedPose);
+    const { loop } = motion;
+    // The skitter solver takes full ownership of the same joints the
+    // seated shell uses. Unfold on planted legs before handing them over.
+    if (ctx.lowerBody === 'arachnid') {
+      if (motion.lower === 'seated') unfoldTime = seatDuration;
+      else if (dt <= 0) unfoldTime = 0;
+      else unfoldTime = Math.max(0, unfoldTime - dt);
+    }
+    const lower = unfoldTime > 0 && motion.lower === 'arachnid-skitter' ? 'idle' : motion.lower;
+    const quadruped = ctx.lowerBody === 'quadruped';
     const pushing=riding && (requested==='walk'||requested==='run'||requested==='jog');
     const bp: BodyPartRotationOffsets = state.bodyParts ?? {};
     const oral = ctx.oralFrame ?? null;
@@ -596,7 +627,7 @@ export function createBodyAnimationController(opts: {
       if (sighTimer <= 2.4) sighWave = Math.sin((sighTimer / 2.4) * Math.PI);
       else sighTimer = -1;
     }
-    const baseRate = state.breathing?.rateBpm ?? (loop === 'run' ? 28 : loop === 'exercise' || loop === 'dance' ? 26 : loop === 'walk' ? 18 : 14);
+    const baseRate = state.breathing?.rateBpm ?? (requested === 'run' ? 28 : loop === 'exercise' || loop === 'dance' ? 26 : requested === 'walk' ? 18 : 14);
     const rateHz = clamp(baseRate, 6, 45) / 60;
     const ex = clamp((state.breathing?.exertionPct ?? 15) / 100, 0, 1);
     const breathDepth = clamp((state.breathing?.depth ?? 1) * (1 + ex * 0.65) + sighWave * 0.85, 0.1, 2.2);
@@ -683,10 +714,13 @@ export function createBodyAnimationController(opts: {
     // Preserve the original timing and the user's intensity slider. Scale
     // expressive movement before IK and placement, never the contact goals.
     const motionAmp = clamp((state.motionIntensity ?? 1) * expressionGain, 0.25, 2.0);
-    const t = elapsedSeconds * rhythmMul + phaseOff;
-    const quadrupedRest =
-      ctx.quadruped && !ctx.roomStride && !supportLift && (isSupine(loop) || loop === 'seated' || loop === 'kneeling' || loop === 'all-fours');
-    const folded = quadrupedRest ? (loop === 'seated' ? 0.68 : 1) : 0;
+    // Integrate changes in cadence. Multiplying absolute scene time by
+    // the new tempo would teleport the feet when switching walk to run.
+    if (!motion.travel || loop !== prevBodyLoop) travelOffset = 0;
+    if (motion.travel) travelOffset += dt * (motion.tempo - 1);
+    const t = (elapsedSeconds + travelOffset) * rhythmMul + phaseOff;
+    const quadrupedRest = motion.folded;
+    const folded = quadrupedRest ? 1 : 0;
     const onKnees = loop === 'all-fours' && supportLift === 0 && !!ctx.restFootHeight && !ctx.roomStride;
     let isLying = false;
     // A supine biped rotates as a whole. Joint range limits still apply
@@ -1295,7 +1329,7 @@ export function createBodyAnimationController(opts: {
     ctx.root.updateMatrixWorld(true);
     // Native lower-body gestures use their own posed support after the
     // body blend. A hidden toe must not bias the next filtered hip target.
-    const loadedExtension = ctx.poseLower && extensionStance(loop);
+    const loadedExtension = ctx.poseLower && extensionStance(lower);
     if (!loadedExtension && !isLying && (!ctx.hasStaticPose || loop !== 'pose-static')) {
       const checkNames = ['lFoot', 'rFoot', 'lToe', 'rToe'];
       let lowY = Infinity;
@@ -1425,7 +1459,7 @@ export function createBodyAnimationController(opts: {
       const upright = (id: BodyAnimationId) => id === 'idle' || id === 'talking' || id === 'seated' || id === 'walk';
       floorTransfer = ((onKnees || loop === 'kneeling' || loop === 'kneeling-spread') && upright(prevBodyLoop)) ||
         ((floorWeight > 0 || kneelWeight > 0) && upright(loop));
-      quadrupedTransfer = !!ctx.quadruped && (folded > 0 || fold > 0);
+      quadrupedTransfer = quadruped && (folded > 0 || fold > 0);
       transferProgress = quadrupedTransfer || floorTransfer || (!directed && (restTransfer || seatTransfer)) ? 0 : 1;
     }
     if (!initialized || dt <= 0 || (!ctx.restFootHeight && !quadrupedTransfer)) transferProgress = 1;
@@ -1435,6 +1469,17 @@ export function createBodyAnimationController(opts: {
     const rising = opts.furnitureFit?.rising;
     if (chairChange && initialized && dt > 0 && ctx.restFootHeight && !ctx.roomStride && !ctx.groundShoes?.visible)
       opts.furnitureFit!.prepare(loop, ctx.soleHeight ?? ctx.restFootHeight);
+    // Use the same time constant for the first part of an unassisted
+    // return at low and high frame rates, including raised arms.
+    if (loop !== prevBodyLoop) {
+      if (prevBodyLoop !== 'grimoire' && prevBodyLoop !== 'mimic-surprise') bookReach = initialized && dt > 0 ? 0 : 1;
+      const freeReturn = loop === 'idle' && !['walk', 'jog', 'run', 'talking'].includes(prevBodyLoop);
+      freeTransition = initialized && dt > 0 && (freeReturn || loop === 'pose-static' || (!ctx.restFootHeight && isSupine(loop))) ? 0 : 1;
+      // An airborne authored pose must descend before idle can plant the soles.
+      poseLanding = freeReturn && (prevBodyLoop === 'pose-static' || prevBodyLoop === 'avian-wing-flap') && dt > 0 ? 0 : 1;
+    }
+    poseLanding = Math.min(1, poseLanding + dt / 0.45);
+    freeTransition = Math.min(1, freeTransition + dt / 0.46);
     prevBodyLoop = loop;
     const filterRate = loopTransitionRemain > 0 ? 7.5 : 14;
     let blendAlpha = !initialized || dt <= 0 ? 1 : inspectionPose ? clamp(dt * 12, 0.15, 1) : clamp(1 - Math.exp(-dt * filterRate), 0.12, 1);
@@ -1451,12 +1496,19 @@ export function createBodyAnimationController(opts: {
       const ease = before < 1 ? (after - before) / (1 - before) : 1;
       blendAlpha = chairChange || quadrupedTransfer || restTransfer || floorTransfer ? ease : Math.min(ease, 1 - Math.exp(-dt * 14));
     }
-    const finStep = ctx.aquaticFin ? swimTransfer(loop, dt) : undefined;
-    if (finStep !== undefined) blendAlpha = finStep;
+    if (freeTransition < 1 && !transferring && dt > 0 && !anchor && !ctx.roomStride && !supportLift) {
+      const rate = THREE.MathUtils.lerp(2.6, 14, THREE.MathUtils.smoothstep(freeTransition, 0, 1));
+      blendAlpha = 1 - Math.exp(-dt * rate);
+    }
+    const swimStep = ctx.lowerBody === 'aquatic-fin' ? swimTransfer(lower, dt) : undefined;
+    const stanceStep = ctx.poseLower && !ctx.roomStride && !supportLift ? stanceTransfer(lower, dt) : undefined;
+    const finStep = swimStep ?? stanceStep;
+    if (swimStep !== undefined) blendAlpha = swimStep;
+    else if (stanceStep !== undefined) blendAlpha = Math.min(stanceStep, blendAlpha);
     if (!initialized || (dt <= 0 && finStep === undefined)) {
       smoothHipPos.copy(bones[0]!.position);
     } else {
-      smoothHipPos.lerp(bones[0]!.position, transferring || finStep !== undefined ? blendAlpha : clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1));
+      smoothHipPos.lerp(bones[0]!.position, transferring || finStep !== undefined || (freeTransition < 1 && !ctx.restFootHeight) ? blendAlpha : clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1));
       bones[0]!.position.copy(smoothHipPos);
     }
     initialized = true;
@@ -1493,7 +1545,7 @@ export function createBodyAnimationController(opts: {
       }
     }
     const handLoad = floorActive ? THREE.MathUtils.smoothstep(floorWeight, 0.38, 0.72) : 0;
-    restHands += ((quadrupedRest && isSupine(loop) ? 1 : 0) - restHands) * blendAlpha;
+    restHands += ((quadrupedRest && (isSupine(loop) || loop === 'seated' || loop === 'lounging') ? 1 : 0) - restHands) * blendAlpha;
     const resting = !handLoad && !braced && !ctx.roomStride && !supportLift && !ctx.lowPushup ? THREE.MathUtils.smoothstep(restHands, 0.25, 0.98) : 0;
     const free = !handLoad && !ctx.lowPushup && !fitHandReach && loop !== 'all-fours';
     const authoredL = bp.lWristPitch || bp.lArmPitch || bp.lArmSpread || bp.lElbowBend || bp.lShoulderLift;
@@ -1526,7 +1578,7 @@ export function createBodyAnimationController(opts: {
       !ctx.propActive &&
       !ctx.roomStride &&
       !fitHandReach &&
-      !ctx.quadruped;
+      !quadruped;
     const lapL = lap && !armIkActiveL && !authoredL && leftPose === 'relaxed' && !state.leftFingerCurl && !state.leftFingerSpread;
     const lapR = lap && !armIkActiveR && !authoredR && rightPose === 'relaxed' && !state.rightFingerCurl && !state.rightFingerSpread;
     const toLap = chairChange ? blendAlpha : 1;
@@ -1674,14 +1726,14 @@ export function createBodyAnimationController(opts: {
     // Keep the correction out of the next frame's filtered hip target.
     fold += (folded - fold) * blendAlpha;
     if (fold < 1e-5) fold = 0;
-    const foldedSupport = ctx.quadruped && !ctx.roomStride && !supportLift && (fold > 0 || quadrupedRest || loop === 'idle' || loop === 'talking');
-    let extensionsPlanted = ctx.plantExtensions?.(loop, t, motionAmp, foldedSupport ? fold : undefined);
+    const foldedSupport = quadruped && !ctx.roomStride && !supportLift && (fold > 0 || quadrupedRest || loop === 'idle' || loop === 'talking');
+    let extensionsPlanted = ctx.plantExtensions?.(lower, t, motionAmp, foldedSupport ? fold : undefined);
     // Pose flexible supports before the final wrist solve. A held pose,
     // furniture transfer or authored lift retains its own floor reference.
     if (ctx.poseLower) {
       const rest = loadedExtension && !floorActive && !supportLift && !ctx.roomStride && !transferring;
       const floor = rest ? tmpGround.copy(ctx.root.matrixWorld).invert() : undefined;
-      if (ctx.poseLower(loop, t, motionAmp, dt, floor, finStep)) extensionsPlanted = true;
+      if (ctx.poseLower(lower, t, motionAmp, dt, floor, finStep)) extensionsPlanted = true;
     }
     const supportedPose = loop === 'pose-static' && targetSupport > 0 && !braced && !plantedPartner;
     const sustained = loop === 'walk' || loop === 'idle' || loop === 'talking' || loop === 'seated' || supportedPose;
@@ -1732,7 +1784,8 @@ export function createBodyAnimationController(opts: {
       }
       // Preserve flight in faster gaits and raised feet during recovery.
       if (Number.isFinite(low) && ((sustained && !reclining) || (fitRecline && reclining) || low < 0)) {
-        bones[0]!.position.y -= supportedPose && low > 0 ? low * targetSupport : low;
+        const load = supportedPose ? targetSupport : THREE.MathUtils.smoothstep(poseLanding, 0, 1);
+        bones[0]!.position.y -= low > 0 ? low * load : low;
         extensionsPlanted = true;
       }
     }
@@ -1741,7 +1794,7 @@ export function createBodyAnimationController(opts: {
     const uprightKneel = loop === 'kneeling' || loop === 'kneeling-spread';
     kneelWeight += ((uprightKneel ? 1 : 0) - kneelWeight) * blendAlpha;
     if (kneelWeight < 1e-4) kneelWeight = 0;
-    if (!floorActive && !ctx.quadruped && !ctx.roomStride && !ctx.groundShoes?.visible && !supportLift && ctx.restFootHeight && !ctx.soleHeight) {
+    if (!floorActive && !quadruped && !ctx.roomStride && !ctx.groundShoes?.visible && !supportLift && ctx.restFootHeight && !ctx.soleHeight) {
       const toFloor = tmpGround.copy(ctx.root.matrixWorld).invert();
       if (uprightKneel || (floorTransfer && kneelWeight > 0)) {
         const fit = (floorContacts ??= opts.floorContacts());
@@ -1792,12 +1845,16 @@ export function createBodyAnimationController(opts: {
       }
     }
     const pitched = Math.abs(pushPitch) > 1e-6;
-    if ((extensionsPlanted || fitHandReach || pitched || braced) && rightTarget && worktop === undefined)
+    // Keep using the final trunk transform throughout a recline. A heel
+    // briefly clearing the ground must not switch the hand to an earlier pose.
+    const finalReach = extensionsPlanted || fitHandReach || pitched || braced || reclining;
+    if (finalReach && rightTarget && worktop === undefined)
       solveArmSide('r', rightTarget, ctx.propAxisWorld);
-    if ((extensionsPlanted || fitHandReach || pitched || braced) && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
+    if (finalReach && ctx.leftHandIkTargetWorld) solveArmSide('l', ctx.leftHandIkTargetWorld);
     // Hover over the covers, then pull away from a snapping mimic. An
     // externally controlled hand retains its authored interaction target.
     if (loop === 'grimoire' || loop === 'mimic-surprise') {
+      bookReach = Math.min(1, bookReach + dt / 0.32);
       const centre = ctx.root.worldToLocal(bones[boneByName.get('chest')!]!.getWorldPosition(new THREE.Vector3())).add(bookOffset(loop, t));
       const { turn, snap } = spellPhase(t);
       const surprise = loop === 'mimic-surprise' ? snap : 0;
@@ -1809,6 +1866,14 @@ export function createBodyAnimationController(opts: {
         wrist.y += 0.04 + surprise * 0.19 + 0.125 * swing;
         wrist.z -= 0.127 + surprise * 0.086;
         solveArmSide(side, ctx.root.localToWorld(wrist));
+        // Start the next gesture from the wrist that held the book.
+        for (const part of ['UpperArm', 'Forearm', 'Hand']) {
+          const index = boneByName.get(side + part)!;
+          // The filtered joint still holds the approach pose before IK.
+          const joint = bones[index]!;
+          if (bookReach < 1) joint.quaternion.slerp(smoothBoneQuats[index]!, 1 - bookReach);
+          smoothBoneQuats[index]!.copy(joint.quaternion);
+        }
       }
     }
     // Blend from the cleared swing, including the first frame of transfer.
@@ -1907,6 +1972,10 @@ export function createBodyAnimationController(opts: {
               target.applyMatrix4(root);
             }
           }
+        }
+        if (pushup) {
+          for (const joint of [upperBone, forearm, handBone])
+            smoothBoneQuats[boneByName.get(joint.name)!]!.copy(joint.quaternion);
         }
         if (before) {
           [upperBone, forearm, handBone].forEach((b, i) => b.quaternion.slerp(before[i]!, 1 - contact));

@@ -180,7 +180,7 @@ it('folds the centaur legs under a level barrel and returns to a four-foot stanc
       return low;
     };
     let t = 0;
-    for (const bodyLoop of ['idle', 'lying', 'sleeping', 'seated', 'idle'] as const) {
+    for (const bodyLoop of ['idle', 'seated', 'idle', 'lying', 'sleeping', 'lounging', 'idle'] as const) {
       rig.setAnimationState!({ bodyLoop });
       for (let frame = 0; frame < 40; frame++) {
         const previous = hips.position.y;
@@ -193,7 +193,7 @@ it('folds the centaur legs under a level barrel and returns to a four-foot stanc
         for (const foot of feet) expect(Math.abs(foot.clone().applyMatrix4(local).y)).toBeLessThan(0.001);
         expect(Math.min(lowest(barrel), ...legs.map(lowest))).toBeGreaterThan(-0.001);
       }
-      if (bodyLoop === 'lying' || bodyLoop === 'sleeping') {
+      if (bodyLoop !== 'idle') {
         expect(lowest(barrel)).toBeLessThan(0.01);
         expect(Math.abs(hips.rotation.x)).toBeLessThan(0.01);
         for (const tag of ['FL', 'FR', 'BL', 'BR']) {

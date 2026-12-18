@@ -44,7 +44,7 @@ export const BODY_ANIMATION_CATALOG: readonly AnimationCatalogEntry[] = [
   body('run', 'Run', 'Biomechanical running stride with flight phase and arm drive.', ['everyday', 'locomotion', 'athletic', 'loop']),
   body('turn', 'Pivot Turn', 'Coordinated weight transfer and torso counter-twist.', ['everyday', 'locomotion', 'loop']),
   body('dance', 'Dance', 'Rhythmic full-body movement for timing and joint inspection.', ['everyday', 'rhythm', 'loop']),
-  body('seated', 'Seated', 'Seated base layer suitable for chairs and conversation.', ['everyday', 'furniture', 'relaxed']),
+  body('seated', 'Seated', 'Sit on a seat or settle onto the ground according to the fitted lower body.', ['everyday', 'furniture', 'relaxed']),
   body('lounging', 'Lounging', 'Casual relaxed recline with soft shoulder ease and gaze shift.', ['everyday', 'furniture', 'relaxed']),
   body('leaning', 'Leaning', 'Weighted lean with balanced upper-body compensation.', ['everyday', 'pose', 'balance']),
   body('lying', 'Lying', 'Flat lying base layer for full-body and contact work.', ['everyday', 'pose', 'floor']),

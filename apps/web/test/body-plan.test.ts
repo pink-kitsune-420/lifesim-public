@@ -80,6 +80,27 @@ describe('Universal Adaptive BodyPlanDescriptor, Expanded Skeleton & Muscle Engi
     }
   });
 
+  it('attaches the centaur tail to the moving hindquarters and keeps biped tails on the hips', () => {
+    for (const speciesModel of ['centaur', 'anthro-equine'] as const) {
+      const palette = rigPaletteFromVisualSpec({ speciesModel, tailStyle: 'equine-flowing' }, { age: 25, dressState: 'basewear' });
+      const rig = buildProceduralAnimeRig(palette, resolveArtStyle('semi-realistic-anime').render);
+      try {
+        const tail = rig.root.getObjectByName('tail0')!;
+        const parent = speciesModel === 'centaur' ? 'taurSpine1' : 'hips';
+        expect(tail.parent?.name).toBe(parent);
+        rig.setAnimationState?.({ bodyLoop: speciesModel === 'centaur' ? 'quadruped-trot' : 'walk' });
+        for (const time of [0.1, 0.4, 0.8]) {
+          rig.update(1 / 60, time);
+          const root = tail.getWorldPosition(new THREE.Vector3());
+          const socket = tail.parent!.worldToLocal(root);
+          expect(socket.z).toBeCloseTo(-0.09, 4);
+        }
+      } finally {
+        rig.dispose();
+      }
+    }
+  });
+
   it('clamps expanded extension bone ROM and steps expanded muscle groups cleanly', () => {
     const DEG = Math.PI / 180;
     const e = new THREE.Euler(3.0, -3.0, 2.5, 'XYZ');

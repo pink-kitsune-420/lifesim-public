@@ -74,6 +74,7 @@ test('Studio applies one drag, rolls back cancellation and imports selected prop
       fields: [{ key: 'length', kind: 'slider', label: 'Ear length', min: 1, max: 10, defaultValue: 3 }],
     });
   });
+  await page.getByRole('tab', { name: 'Anatomy & Add-ons' }).click();
   const ears = page.getByLabel('Ear length', { exact: true });
   await ears.fill('9');
   await button('Undo').click();
@@ -91,6 +92,7 @@ test('Wizard history follows navigation and Look Studio discards edits on cancel
   const before = await slider.inputValue();
   await slider.fill('71');
   await button('3. Face, Hair & Outfit').click();
+  await page.getByRole('tab', { name: 'Outfit', exact: true }).click();
   await page.getByRole('combobox', { name: 'Top style', exact: true }).selectOption('hoodie');
   await button('Undo').click();
   await button('Undo').click();

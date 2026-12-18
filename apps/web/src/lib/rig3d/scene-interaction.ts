@@ -1,3 +1,4 @@
+import { computeTopologyMetrics } from './body-plan';
 import * as THREE from 'three';
 import { actorCapsules, type BodyCapsule } from './body-clearance';
 import type { MakeupConfig, PoseId } from '@lifesim/bundled';
@@ -180,13 +181,17 @@ export function alignRigToFurniture(rig: Rig3DInstance, furnitureOrId: Furniture
   const preset = f === FURNITURE_PRESETS[f.id];
   const stage = preset && rig.setFurnitureSupport;
   const fit = stage && f.id !== 'floor';
+  // A replacement trunk already solves its support in actor space. The
+  // built-in chair's pelvis offset would bury it below the floor.
+  const plan = rig.getBodyPlan?.();
+  const floorSeat = preset && f.bodyLoop === 'seated' && plan && computeTopologyMetrics(plan).hideBipedalLegs;
   const root = rig.root;
   const previous = stageFrames.get(rig);
   if (stage) root.updateMatrix();
   // A first selection can also follow a period of standing at the origin.
   const continuing = stage && (previous ? previous.equals(root.matrix) : root.position.lengthSq() === 0 && root.quaternion.w === 1);
   const old = continuing ? root.matrix.clone() : undefined;
-  root.position.set(f.positionOffset[0], fit ? 0 : f.positionOffset[1], f.positionOffset[2]);
+  root.position.set(f.positionOffset[0], fit || floorSeat ? 0 : f.positionOffset[1], f.positionOffset[2]);
   root.rotation.y = f.facingYawRad;
   let changeOfFrame: THREE.Matrix4 | undefined;
   if (stage) {

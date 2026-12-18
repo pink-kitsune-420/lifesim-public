@@ -1,6 +1,12 @@
 <script lang="ts">
   import { useStudio } from '../lib/studio/session.svelte';
-  import { resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
+  import { resolveBodyPlanDescriptor } from '../lib/rig3d/body-plan';
+  import {drawCast,visibleCast,type CastMember} from '../lib/rig2d/illustrated-cast';
+  import type {Illustration} from '../lib/rig2d/illustration';
+  import PortSection from './PortSection.svelte';
+  import { readRims } from '../lib/rig2d/port-section';
+  import { renderRig2DStage } from '../lib/rig2d';
+  import { isAdultHooksAllowed, resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
   import { subscribeRig3DModHooks } from '../lib/rig3d/mod-hooks';
   const editor = useStudio();
   import StudioClothing from './StudioClothing.svelte';
@@ -189,16 +195,27 @@
   let openPoseCanvasEl = $state<HTMLCanvasElement | null>(null);
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
-  let rendererKind = $state<'3d' | '2d'>('3d');
+  let section = $state<PortSection>();
+  let sectionOpen = $state(false);
+  let rendererKind = $state<'3d' | '2d' | 'drawing'>('3d');
   let flat2DStyle = $state<Flat2DRenderStyle>('auto');
   let flat2DFraming = $state<Flat2DFramingMode>('auto');
   let flat2DCadence = $state<Flat2DCadence>('smooth');
   let flat2DTiltUnlocked = $state(false);
   let flat2DShowVitals = $state(true);
   let flat2DShowSkeleton = $state(false);
+  let tailAside = $state<boolean | undefined>();
+  const showTailAside = $derived(tailAside ?? (cameraMode==='rear' || cameraMode==='perineal' || cameraMode.startsWith('port-')));
   let webglFailed = $state(false);
   let passMode = $state<RenderPassMode | Rig3DInspectionPass>('color');
   let inspectMat: Record<Rig3DInspectionPass, THREE.Material> | null = null;
+  let liveYaw = untrack(() => initialYawDeg);
+  let livePitch = untrack(() => initialPitchDeg);
+  let liveZoom = untrack(() => initialZoom);
+  let livePanX = 0;
+  let livePanY = 0;
+  let lastCameraUiSyncMs = 0;
+
   let yawDeg = $state(untrack(() => initialYawDeg));
   let pitchDeg = $state(untrack(() => initialPitchDeg));
   let zoom = $state(untrack(() => initialZoom));
@@ -233,6 +250,56 @@
   let lastPointerType = $state('mouse');
   let panY = $state(0);
   let panX = $state(0);
+
+  let cachedCw = 0;
+  let cachedCh = 0;
+  let cachedRectW = 0;
+  let cachedRectH = 0;
+  let cachedLeft = 0;
+  let cachedTop = 0;
+  let canvasResizeObserver: ResizeObserver | null = null;
+  function syncCachedRect() {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    cachedLeft = rect.left;
+    cachedTop = rect.top;
+    cachedRectW = rect.width;
+    cachedRectH = rect.height;
+    cachedCw = Math.max(240, Math.round(rect.width));
+    cachedCh = Math.max(220, Math.round(rect.height));
+  }
+  function getCanvasBounds() {
+    if (!cachedCw || !cachedRectW) syncCachedRect();
+    return {
+      left: cachedLeft,
+      top: cachedTop,
+      width: cachedRectW || 360,
+      height: cachedRectH || 340,
+      cw: cachedCw || 360,
+      ch: cachedCh || 340,
+    };
+  }
+  function syncCameraUiState(force = false) {
+    const now = performance.now();
+    if (!force && now - lastCameraUiSyncMs < 100) return;
+    lastCameraUiSyncMs = now;
+    // The preset effect calls this too. Reading the UI values here would
+    // subscribe it to orbit changes and reset the camera after each drag.
+    yawDeg = liveYaw;
+    pitchDeg = livePitch;
+    zoom = liveZoom;
+    panX = livePanX;
+    panY = livePanY;
+  }
+  let cachedBackdropHex = '';
+  const cachedBackdropColor = new THREE.Color('#121521');
+  function getBackdropColor(hex: string): THREE.Color {
+    if (cachedBackdropHex !== hex) {
+      cachedBackdropHex = hex;
+      cachedBackdropColor.set(hex);
+    }
+    return cachedBackdropColor;
+  }
   /** Orbit centre picked by double-click (world space); null = the framing preset's own target. */
   let focusPoint = $state<THREE.Vector3 | null>(null);
   /** Camera distance to its target on the last frame, for pan/zoom scaling and the near plane. */
@@ -289,6 +356,22 @@
   let startMs = 0;
   let prevMs = 0;
   let stepAccumSec = 0;
+  let drawingSeconds=0;
+  function paintDrawing(surface:HTMLCanvasElement,cw:number,ch:number,paint:(ctx:CanvasRenderingContext2D,style:Illustration)=>void){
+    const dpr=Math.min(window.devicePixelRatio||1,2);
+    const w=Math.max(1,Math.round(cw*dpr)), h=Math.max(1,Math.round(ch*dpr));
+    if(surface.width!==w || surface.height!==h){surface.width=w; surface.height=h;}
+    const ctx=surface.getContext('2d')!;
+    const shader=resolveEffectiveFlat2DStyle(flat2DStyle,resolveStyleProfile(art.render));
+    const pixels=isPixelShaderStyle(shader);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    paint(ctx,pixels?'pixel':shader==='drawn-anime'?'ink':shader==='watercolor'?'paint':shader==='comic-halftone'?'paper':'cel');
+    ctx.resetTransform();
+    if(pixels){
+      const preset=shader==='pixel-modern'?'modern':'retro';
+      applyPixelArtPass(surface,surface,{preset,targetHeight:pixelArtTargetHeight(preset,flat2DFraming),transparent:false});
+    }
+  }
   let steppedElapsedSec = 0;
   let lastTelemetryMs = 0;
   let lastDetailFocusMs = 0;
@@ -300,7 +383,8 @@
   let disposed = false;
 
   const is2DFallback = $derived(webglFailed);
-  const isFlat2D = $derived(rendererKind === '2d' && !webglFailed);
+  const illustrated = $derived.by(() => rendererKind === 'drawing' && !importedBuffer);
+  const isFlat2D = $derived((rendererKind === '2d' || illustrated) && !webglFailed);
   const isPixelShaderActive = $derived(isPixelShaderStyle(flat2DStyle));
   const activeShaderOption = $derived(FLAT_2D_STYLE_OPTIONS.find((s) => s.id === flat2DStyle) ?? FLAT_2D_STYLE_OPTIONS[0]!);
 
@@ -338,7 +422,7 @@
       palette,
       joints2D,
       elapsedSeconds: elapsedSec,
-      yawDeg,
+      yawDeg: liveYaw,
       pitchDeg: effPitchDeg,
       framingMode: flat2DFraming,
       showVitalsFx: flat2DShowVitals,
@@ -433,6 +517,12 @@
       requestRebuild();
     }),
   );
+  onMount(() =>
+    onEditionChange(() => {
+      hooksChanged = true;
+      requestRebuild();
+    }),
+  );
   let builtSignature = '';
   let builtCustomSignature = '';
   let builtArtId = '';
@@ -440,16 +530,28 @@
 
   function customSignature(pal: RigPalette) {
     const entries = Object.entries(pal.customAnatomy ?? {});
-    if (!editor) return JSON.stringify(entries);
+    const skipAdult = pal.dressState !== 'uncensored';
     return JSON.stringify(
       entries.filter(([id]) => {
+        if (skipAdult && (id.startsWith('adult.') || editor?.registry.get(id)?.private)) return false;
+        if (!editor) return true;
         const systems = editor.registry.get(id)?.affects;
         return !systems?.length || systems.some((system) => system !== 'ui');
       }),
     );
   }
   const paletteSignature = (pal: RigPalette) =>
-    JSON.stringify({ ...pal, customAnatomy: undefined, customBodyLayers: undefined, fingernails: undefined, toenails: undefined });
+    JSON.stringify({
+      ...pal,
+      customAnatomy: undefined,
+      customBodyLayers: undefined,
+      fingernails: undefined,
+      toenails: undefined,
+      expression: undefined,
+      exertionPct: undefined,
+      makeupConfig: undefined,
+      oralState: undefined,
+    });
   const sameRigInputs = () =>
     !!rig && !hooksChanged && art.id === builtArtId && importedBuffer === builtImport && paletteSignature(palette) === builtSignature;
 
@@ -480,6 +582,10 @@
       customBodyLayers: undefined,
       fingernails: undefined,
       toenails: undefined,
+      expression: undefined,
+      exertionPct: undefined,
+      makeupConfig: undefined,
+      oralState: undefined,
       chestScale: undefined,
       chestContourPct: undefined,
       pectoralPct: undefined,
@@ -685,20 +791,22 @@
   }
 
   function sizeViewport(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, desiredNear: number) {
-    const rect = canvasEl?.getBoundingClientRect();
-    const cw = Math.max(240, Math.round(rect?.width ?? 360));
-    const ch = Math.max(220, Math.round(rect?.height ?? 340));
+    const { cw, ch } = getCanvasBounds();
     const full = dragRatio ?? studioPixelRatio(window.devicePixelRatio);
     const pixelRatio = paired?.session.nativePlayback && !paired.session.paused ? Math.min(full, Math.max(1, window.devicePixelRatio)) : full;
-    if (
-      canvasEl &&
+    const sizeChanged =
+      !!canvasEl &&
       (renderer.getPixelRatio() !== pixelRatio ||
         canvasEl.width !== Math.floor(cw * pixelRatio) ||
-        canvasEl.height !== Math.floor(ch * pixelRatio) ||
-        Math.abs(camera.near - desiredNear) > desiredNear * 0.15)
-    ) {
+        canvasEl.height !== Math.floor(ch * pixelRatio));
+    if (sizeChanged && canvasEl) {
       renderer.setDrawingBufferSize(cw, ch, pixelRatio);
-      camera.aspect = cw / ch;
+    }
+    const aspect = cw / ch;
+    const nearChanged = Math.abs(camera.near - desiredNear) > desiredNear * 0.15;
+    const aspectChanged = Math.abs(camera.aspect - aspect) > 1e-4;
+    if (sizeChanged || nearChanged || aspectChanged) {
+      camera.aspect = aspect;
       camera.near = desiredNear;
       camera.updateProjectionMatrix();
     }
@@ -709,6 +817,7 @@
     session: PairSession;
     palettes: [RigPalette, RigPalette, ...RigPalette[]];
     preview: ReturnType<typeof createPairPreview>;
+    cast: WeakMap<THREE.Object3D,CastMember>;
     intervals: number[];
     elapsed: number;
     drawn?: string;
@@ -723,7 +832,12 @@
     if (paired || disposed || !scene || !renderer || !rig || is2DFallback || importedBuffer || exportBusy)
       throw Error('Choose the built-in 3D rig and wait for the preview to load.');
     const style = session.figures ? resolveArtStyle('soft-anime-cel').render : art.render;
-    const preview = createPairPreview(palettes, (p) => buildProceduralAnimeRig(p, style), session.figures);
+    const cast=new WeakMap<THREE.Object3D,CastMember>();
+    const preview = createPairPreview(palettes, (p) => {
+      const actor=buildProceduralAnimeRig(p,style);
+      cast.set(actor.root,{rig:actor,palette:p});
+      return actor;
+    }, session.figures);
     const inspectionCtrl = createInspectionController(preview.group);
     preview.group.add(inspectionCtrl.group);
     session.canGreet = preview.canGreet;
@@ -736,6 +850,7 @@
     paired = {
       session,
       palettes,
+      cast,
       preview,
       intervals: [],
       elapsed: 0,
@@ -767,6 +882,10 @@
   function renderFrame(nowMs: number) {
     if (disposed) return;
     rafId = requestAnimationFrame(renderFrame);
+    drawFrame(nowMs);
+  }
+  function drawFrame(nowMs: number) {
+    if (disposed) return;
     if (!renderer || !scene || !camera || !rig || is2DFallback) {
       disposeRetiredRigs();
       return;
@@ -802,21 +921,24 @@
     const animElapsed = isFlat2D && flat2DCadence !== 'smooth' ? steppedElapsedSec : elapsed;
 
     if (autoSpin && !dragging) {
-      yawDeg = (yawDeg + dt * 36) % 360;
+      liveYaw = (liveYaw + dt * 36) % 360;
       touchVelYaw = 0;
       touchVelPitch = 0;
+      syncCameraUiState(false);
     } else if (!dragging && activePointers.size === 0 && (Math.abs(touchVelYaw) > 0.4 || Math.abs(touchVelPitch) > 0.4)) {
-      yawDeg = (yawDeg + touchVelYaw * dt + 360) % 360;
+      liveYaw = (liveYaw + touchVelYaw * dt + 360) % 360;
       if (!isFlat2D || flat2DTiltUnlocked || cameraMode.startsWith('port-') || cameraMode === 'perineal') {
-        pitchDeg = clampPitchDeg(pitchDeg + touchVelPitch * dt);
+        livePitch = clampPitchDeg(livePitch + touchVelPitch * dt);
       } else {
         touchVelPitch = 0;
       }
       const decay = Math.exp(-8.5 * dt);
       touchVelYaw *= decay;
       touchVelPitch *= decay;
+      const stopped = Math.abs(touchVelYaw) <= 0.4 && Math.abs(touchVelPitch) <= 0.4;
       if (Math.abs(touchVelYaw) <= 0.4) touchVelYaw = 0;
       if (Math.abs(touchVelPitch) <= 0.4) touchVelPitch = 0;
+      syncCameraUiState(stopped);
     }
 
     if (paired) {
@@ -868,7 +990,7 @@
         xrayOpacity: inspection?.xrayOpacity ?? 0.22,
         measurementOverlay: false,
       };
-      const nextPairInspSig = JSON.stringify({ ...nextPairInsp, probeLight: !!inspection?.probeLight });
+      const nextPairInspSig = `${!!nextPairInsp.cutaway}|${nextPairInsp.cutawayAngleDeg}|${nextPairInsp.cutawayConstant}|${!!nextPairInsp.xray}|${nextPairInsp.xrayOpacity}|${!!inspection?.probeLight}`;
       if (nextPairInspSig !== paired.inspectionSig) {
         paired.inspectionSig = nextPairInspSig;
         paired.inspectionCtrl.setSettings(nextPairInsp);
@@ -887,11 +1009,11 @@
             cw,
             ch,
             renderer.getPixelRatio(),
-            yawDeg,
-            pitchDeg,
-            zoom,
-            panX,
-            panY,
+            liveYaw,
+            livePitch,
+            liveZoom,
+            livePanX,
+            livePanY,
             focusPoint?.x,
             focusPoint?.y,
             focusPoint?.z,
@@ -903,6 +1025,7 @@
             nextPairInspSig,
           ].join('/')
         : undefined;
+      if(section) section.paintCast(visibleCast(preview.group,paired.cast));
       if (signature && paired.drawn === signature) return;
       paired.drawn = signature;
       const lift = Number(session.values['pair.y'] ?? 0) / 1000;
@@ -948,31 +1071,38 @@
         focusPoint?.clone() ??
         new THREE.Vector3(midX, activeCount > 2 ? midY : Math.max(0.9, tall * 0.5) + (braced ? Math.min(0, lift) : lift / 2), midZ);
       if (!focusPoint) target.add(center);
-      const effPairPitch = isFlat2D && !flat2DTiltUnlocked ? 0 : pitchDeg;
-      const yaw = THREE.MathUtils.degToRad(yawDeg),
+      const effPairPitch = isFlat2D && !flat2DTiltUnlocked ? 0 : livePitch;
+      const yaw = THREE.MathUtils.degToRad(liveYaw),
         pitch = THREE.MathUtils.degToRad(effPairPitch);
       // Camera-aligned pan in Pair mode (matches single-actor mode from front, side, back, and steep angles).
-      if (panX) {
-        target.x += Math.cos(yaw) * panX;
-        target.z -= Math.sin(yaw) * panX;
+      if (livePanX) {
+        target.x += Math.cos(yaw) * livePanX;
+        target.z -= Math.sin(yaw) * livePanX;
       }
-      if (panY) {
+      if (livePanY) {
         const sinP = Math.sin(pitch);
-        target.x -= Math.sin(yaw) * sinP * panY;
-        target.y += Math.cos(pitch) * panY;
-        target.z -= Math.cos(yaw) * sinP * panY;
+        target.x -= Math.sin(yaw) * sinP * livePanY;
+        target.y += Math.cos(pitch) * livePanY;
+        target.z -= Math.cos(yaw) * sinP * livePanY;
       }
       const spanX = Math.max(1.1, maxX - minX + 0.45);
       const spanZ = Math.max(0.45, maxZ - minZ + 0.35);
       const halfWidth = spanX * 0.5;
       const halfDepth = spanZ * 0.5;
       const spanY = Math.max(1.08 + Math.abs(lift) / 2, maxY * 0.58);
-      const distance = (Math.max(spanY, halfWidth / camera.aspect) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + halfDepth) / zoom;
+      const distance = (Math.max(spanY, halfWidth / camera.aspect) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + halfDepth) / liveZoom;
       lastCamDist = Math.max(0.01, distance);
       camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, yaw).add(target);
       camera.lookAt(target);
       const finish = measure('pair render submission');
-      if (isFlat2D && orthoCamera) {
+      if(illustrated && overlay2DCanvasEl && passMode==='color'){
+        const cast=visibleCast(preview.group,paired.cast);
+        lastOrthoWorldHeight=viewHeightAt(distance,camera.fov);
+        paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>drawCast(ctx,cast,{
+          width:cw,height:ch,worldHeight:lastOrthoWorldHeight,target,yaw,pose,
+          style:art,elapsedSeconds:seconds,illustration,
+        }));
+      } else if (isFlat2D && orthoCamera) {
         const orthoRes = syncOrthoCameraDirect({
           orthoCam: orthoCamera,
           target,
@@ -1058,6 +1188,8 @@
     onFrameStep?.(stepDt, rig);
     rig.fabric?.enable(fabricEnabled && !editor?.track.scrubbing && !(editor?.track.preview && !editor.track.playing));
     rig.update(stepDt, animElapsed);
+    if(!playback?.paused)drawingSeconds+=stepDt*(playback?.speed??1);
+    section?.paint(rig);
     wardrobe?.frame();
     if (onTelemetry && nowMs - lastTelemetryMs > 150) {
       lastTelemetryMs = nowMs;
@@ -1072,12 +1204,7 @@
       xrayOpacity: inspection?.xrayOpacity ?? 0.16,
       measurementOverlay: inspection?.measurementOverlay ?? false,
     };
-    const nextInspectionSignature = JSON.stringify({
-      ...nextInspection,
-      cameraMode,
-      interiorPortId: interiorCamera?.portId ?? null,
-      probeLight: !!inspection?.probeLight,
-    });
+    const nextInspectionSignature = `${!!nextInspection.cutaway}|${nextInspection.cutawayAngleDeg}|${nextInspection.cutawayConstant}|${!!nextInspection.xray}|${nextInspection.xrayOpacity}|${!!nextInspection.measurementOverlay}|${cameraMode}|${interiorCamera?.portId ?? ''}|${!!inspection?.probeLight}`;
     if (nextInspectionSignature !== inspectionSignature) {
       inspectionSignature = nextInspectionSignature;
       inspectionController?.setSettings(nextInspection);
@@ -1091,7 +1218,7 @@
     inspectionController?.update(rig.getInspectionPort?.(inspectionPortId));
     const wantsInterior = cameraMode === 'interior' && !!interiorCamera?.portId;
     if (wantsInterior && interiorCamera) {
-      const nextInteriorSig = JSON.stringify(interiorCamera);
+      const nextInteriorSig = `${interiorCamera.portId}|${interiorCamera.depthMm}|${interiorCamera.lookPitch}|${interiorCamera.lookYaw}|${interiorCamera.fovDeg}`;
       if (!interiorController?.active || nextInteriorSig !== interiorSignature) {
         interiorSignature = nextInteriorSig;
         interiorController?.enter(interiorCamera);
@@ -1102,8 +1229,8 @@
     }
     const interiorActive = wantsInterior && (interiorController?.update(dt) ?? false);
 
-    const effPitchDeg = isFlat2D && !flat2DTiltUnlocked && !cameraMode.startsWith('port-') && cameraMode !== 'perineal' ? 0 : pitchDeg;
-    const yawRad = (yawDeg * Math.PI) / 180;
+    const effPitchDeg = isFlat2D && !flat2DTiltUnlocked && !cameraMode.startsWith('port-') && cameraMode !== 'perineal' ? 0 : livePitch;
+    const yawRad = (liveYaw * Math.PI) / 180;
     const pitchRad = (effPitchDeg * Math.PI) / 180;
 
     const portMacro = cameraMode === 'port-front' || cameraMode === 'port-oblique' || cameraMode === 'port-macro';
@@ -1123,16 +1250,16 @@
     if (flight && !interiorActive) {
       flight.apply(camera, dt, flightSpeed);
     } else if (!interiorActive) {
-      camTarget = positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, zoom, panY, inspectionPortId, {
-        panX,
+      camTarget = positionCameraForRig(camera, rig, cameraMode, yawRad, pitchRad, liveZoom, livePanY, inspectionPortId, {
+        panX: livePanX,
         focus: focusPoint,
         followOrbit: portMacro,
         sockets,
       });
       lastCamDist = Math.max(0.01, camera.position.distanceTo(camTarget));
       // Focus boost (T-2531): the double-click focus, or the orbit target when zoomed in close. The rig keeps
-      // hysteresis and throttles rebuilds; checking five times a second is plenty.
-      if (nowMs - lastDetailFocusMs > 200) {
+      // hysteresis and throttles rebuilds; skip while orbiting so focus boosts don't contend with active drag.
+      if (!dragging && nowMs - lastDetailFocusMs > 200) {
         lastDetailFocusMs = nowMs;
         rig.setDetailFocus?.(detailFocusPoint(focusPoint, camTarget, lastCamDist), 20);
       }
@@ -1147,9 +1274,9 @@
         aspect: cw / Math.max(1, ch),
         framingMode: flat2DFraming,
         rig,
-        zoom,
-        panX,
-        panY,
+        zoom: liveZoom,
+        panX: livePanX,
+        panY: livePanY,
         yawRad,
         preset: cameraMode,
       });
@@ -1211,16 +1338,16 @@
         scene.overrideMaterial = tempMat;
       } else if (passMode === 'normal') {
         tempMat = new THREE.MeshNormalMaterial();
-        scene.background = new THREE.Color('#8080ff');
+        scene.background = getBackdropColor('#8080ff');
         scene.overrideMaterial = tempMat;
       } else if (passMode === 'zebra' || passMode === 'curvature') {
         // Surface inspection (T-2547): kept between frames, the shader compiles once.
         inspectMat ??= { zebra: createIsophoteMaterial(), curvature: createCurvatureMaterial() };
-        scene.background = new THREE.Color(passMode === 'zebra' ? '#3a3f52' : '#2a2e3d');
+        scene.background = getBackdropColor(passMode === 'zebra' ? '#3a3f52' : '#2a2e3d');
         scene.overrideMaterial = inspectMat[passMode];
       } else if (passMode === 'lineart') {
         tempMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-        scene.background = new THREE.Color('#ffffff');
+        scene.background = getBackdropColor('#ffffff');
         scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh && !obj.userData.isOutline && !obj.userData.isStageHelper) {
             savedMats.push({ mesh: obj, mat: obj.material });
@@ -1229,11 +1356,24 @@
         });
       }
     } else {
-      scene.background = new THREE.Color(resolveStudioLighting(art.render).backdrop);
+      scene.background = getBackdropColor(resolveStudioLighting(art.render).backdrop);
     }
 
     const endRender = measure('render submission');
-    if (isFlat2D && orthoCamera && passMode === 'color' && !interiorActive) {
+    if (illustrated && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
+      const actor=rig;
+      paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>renderRig2DStage(ctx, {
+        width:cw, height:ch, style:art, elapsedSeconds:drawingSeconds,
+        inspectionId:section?.targetId() ?? inspectionPortId,
+        primary:{palette, pose, actorAge:palette.age, actorId:palette.actorId, yawDeg:-liveYaw,
+          animationState, oralState, expressionOverride, liveJoints3D:actor.getJointWorldPositions(),
+          legLoad:actor.getQuadrupedLoad?.(),
+          readRim:readRims(actor),illustration,tailAside:showTailAside},
+        cameraMode,representationMode:flat2DFraming==='auto'?'anime':flat2DFraming,
+        userZoom:liveZoom, userPanX:-livePanX*ch*.5, userPanY:livePanY*ch*.5,
+        showVitalsFx:flat2DShowVitals, showSkeleton:flat2DShowSkeleton,
+      }));
+    } else if (isFlat2D && orthoCamera && passMode === 'color' && !interiorActive) {
       const flatProfile = resolveStyleProfile(art.render);
       const restoreFlat = beginFlatAnimeScenePass(
         scene,
@@ -1340,7 +1480,6 @@
         antialias: false,
         alpha: true,
         stencil: true,
-        preserveDrawingBuffer: true,
       });
       profileUploads(renderer.getContext());
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1417,6 +1556,9 @@
 
   onMount(() => {
     initWebGL();
+    syncCachedRect();
+    window.addEventListener('resize', syncCachedRect, { passive: true });
+    window.addEventListener('scroll', syncCachedRect, { passive: true, capture: true });
     window.addEventListener('change', onSliderRelease, true);
     window.addEventListener('pointerdown', onSliderStart, true);
     window.addEventListener('pointerup', onSliderEnd, true);
@@ -1425,12 +1567,29 @@
     window.addEventListener('blur', onSliderEnd);
   });
 
+  $effect(() => {
+    const el = canvasEl;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    syncCachedRect();
+    canvasResizeObserver?.disconnect();
+    canvasResizeObserver = new ResizeObserver(() => syncCachedRect());
+    canvasResizeObserver.observe(el);
+    return () => {
+      canvasResizeObserver?.disconnect();
+      canvasResizeObserver = null;
+    };
+  });
+
   onDestroy(() => {
     stopPair();
     if (inspectMat) for (const m of Object.values(inspectMat)) m.dispose();
     inspectMat = null;
     disposed = true;
     cancelAnimationFrame(rafId);
+    canvasResizeObserver?.disconnect();
+    canvasResizeObserver = null;
+    window.removeEventListener('resize', syncCachedRect);
+    window.removeEventListener('scroll', syncCachedRect, true);
     window.removeEventListener('change', onSliderRelease, true);
     window.removeEventListener('pointerdown', onSliderStart, true);
     window.removeEventListener('pointerup', onSliderEnd, true);
@@ -1464,7 +1623,7 @@
     palette;
     art.id;
     importedBuffer;
-    rendererKind;
+    // Switching projections must preserve the solver, active contacts and playback.
     if (!is2DFallback) {
       untrack(() => {
         requestRebuild();
@@ -1550,7 +1709,8 @@
   onMount(() => (reviewMode ? onEditionChange(clearReference) : undefined));
 
   export function readView(): StudioView {
-    return { yaw: yawDeg, pitch: pitchDeg, zoom, panX, panY, focus: focusPoint?.toArray() ?? null, pass: passMode };
+    syncCameraUiState(true);
+    return { yaw: liveYaw, pitch: livePitch, zoom: liveZoom, panX: livePanX, panY: livePanY, focus: focusPoint?.toArray() ?? null, pass: passMode };
   }
   export async function restoreView(value: StudioView) {
     const view = parseStudioView(value);
@@ -1560,11 +1720,12 @@
   }
   function applyView(view: StudioView) {
     autoSpin = false;
-    yawDeg = view.yaw;
-    pitchDeg = view.pitch;
-    zoom = view.zoom;
-    panX = view.panX;
-    panY = view.panY;
+    liveYaw = view.yaw;
+    livePitch = view.pitch;
+    liveZoom = view.zoom;
+    livePanX = view.panX;
+    livePanY = view.panY;
+    syncCameraUiState(true);
     focusPoint = view.focus ? new THREE.Vector3().fromArray(view.focus) : null;
     passMode = view.pass;
   }
@@ -1601,6 +1762,9 @@
         compareMessage = 'Wait for the model to finish updating, then pin again.';
         return;
       }
+      if (passMode !== 'openpose' && !is2DFallback) {
+        drawFrame(performance.now());
+      }
       let image = '';
       if (isFlat2D && passMode === 'color' && overlay2DCanvasEl?.width && overlay2DCanvasEl?.height) {
         const merged = document.createElement('canvas');
@@ -1628,11 +1792,12 @@
     autoSpin = false;
     touchVelYaw = 0;
     touchVelPitch = 0;
-    yawDeg = paired || cameraMode.startsWith('port-') ? 0 : initialYawDeg;
-    pitchDeg = paired ? 4 : cameraMode.startsWith('port-') ? 0 : initialPitchDeg;
-    zoom = paired ? 1 : initialZoom;
-    panY = 0;
-    panX = 0;
+    liveYaw = paired || cameraMode.startsWith('port-') ? 0 : initialYawDeg;
+    livePitch = paired ? 4 : cameraMode.startsWith('port-') ? 0 : initialPitchDeg;
+    liveZoom = paired ? 1 : initialZoom;
+    livePanY = 0;
+    livePanX = 0;
+    syncCameraUiState(true);
     focusPoint = null;
   }
 
@@ -1641,46 +1806,48 @@
   $effect(() => {
     untrack(leaveFlight);
     if (!cameraMode.startsWith('port-') && beforeTrackingZoom !== undefined) {
-      zoom = beforeTrackingZoom;
+      liveZoom = beforeTrackingZoom;
       beforeTrackingZoom = undefined;
     }
     if (cameraMode.startsWith('port-')) {
-      beforeTrackingZoom ??= untrack(() => zoom);
-      yawDeg = pitchDeg = 0;
-      zoom = 1;
+      beforeTrackingZoom ??= liveZoom;
+      liveYaw = livePitch = 0;
+      liveZoom = 1;
       autoSpin = false;
     } else if (cameraMode === 'profile') {
-      yawDeg = 76;
-      pitchDeg = 2;
+      liveYaw = 76;
+      livePitch = 2;
     } else if (cameraMode === 'rear') {
-      yawDeg = 0;
-      pitchDeg = -6;
+      liveYaw = 0;
+      livePitch = -6;
     } else if (cameraMode === 'perineal') {
-      yawDeg = 0;
-      pitchDeg = -20;
+      liveYaw = 0;
+      livePitch = -20;
     } else if (cameraMode === 'lower') {
-      yawDeg = initialYawDeg;
-      pitchDeg = -4;
+      liveYaw = initialYawDeg;
+      livePitch = -4;
     } else {
-      yawDeg = initialYawDeg;
-      pitchDeg = initialPitchDeg;
+      liveYaw = initialYawDeg;
+      livePitch = initialPitchDeg;
     }
-    panY = 0;
-    panX = 0;
+    livePanY = 0;
+    livePanX = 0;
+    syncCameraUiState(true);
     focusPoint = null;
   });
 
   /** Metres of camera travel per screen pixel, so a drag keeps the body under the finger. */
   function panMetresPerPixel(): number {
-    const h = canvasEl?.getBoundingClientRect().height || 300;
+    const h = getCanvasBounds().height || 300;
     if (isFlat2D && orthoCamera) return orthoMetresPerPixel(orthoCamera, h);
     return metresPerPixel(lastCamDist, camera?.fov ?? 34, h);
   }
 
-  function applyZoomAtClientPoint(factor: number, clientX: number, clientY: number) {
-    const rect = canvasEl?.getBoundingClientRect();
-    if (!rect || !camera) {
-      zoom = clampZoom(zoom * factor);
+  function applyZoomAtClientPoint(factor: number, clientX: number, clientY: number, immediateUi = false) {
+    const rect = getCanvasBounds();
+    if (!canvasEl || !camera) {
+      liveZoom = clampZoom(liveZoom * factor);
+      syncCameraUiState(immediateUi);
       return;
     }
     const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -1688,11 +1855,12 @@
     const aspect = rect.width / Math.max(1, rect.height);
     const next =
       isFlat2D && orthoCamera
-        ? zoomOrthoTowardCursor({ zoom, factor, worldHeight: lastOrthoWorldHeight, aspect, ndcX, ndcY })
-        : zoomTowardCursor({ zoom, factor, dist: lastCamDist, fovDeg: camera.fov, aspect, ndcX, ndcY });
-    zoom = next.zoom;
-    panX = clampPanX(panX + next.dPanX);
-    panY = clampPan(panY + next.dPanY);
+        ? zoomOrthoTowardCursor({ zoom: liveZoom, factor, worldHeight: lastOrthoWorldHeight, aspect, ndcX, ndcY })
+        : zoomTowardCursor({ zoom: liveZoom, factor, dist: lastCamDist, fovDeg: camera.fov, aspect, ndcX, ndcY });
+    liveZoom = next.zoom;
+    livePanX = clampPanX(livePanX + next.dPanX);
+    livePanY = clampPan(livePanY + next.dPanY);
+    syncCameraUiState(immediateUi);
   }
 
   function cycleFlat2DCadence() {
@@ -1702,17 +1870,20 @@
   /** Pan buttons move a fifth of the view. */
   function nudgePan(dir: 1 | -1) {
     autoSpin = false;
-    panY = clampPan(panY + dir * panMetresPerPixel() * (canvasEl?.getBoundingClientRect().height || 300) * 0.2);
+    livePanY = clampPan(livePanY + dir * panMetresPerPixel() * (getCanvasBounds().height || 300) * 0.2);
+    syncCameraUiState(true);
   }
 
   function nudgePanX(dir: 1 | -1) {
     autoSpin = false;
-    panX = clampPanX(panX + dir * panMetresPerPixel() * (canvasEl?.getBoundingClientRect().height || 300) * 0.2);
+    livePanX = clampPanX(livePanX + dir * panMetresPerPixel() * (getCanvasBounds().height || 300) * 0.2);
+    syncCameraUiState(true);
   }
 
   function nudgeZoom(factor: number) {
     autoSpin = false;
-    zoom = clampZoom(zoom * factor);
+    liveZoom = clampZoom(liveZoom * factor);
+    syncCameraUiState(true);
   }
 
   function clampPan(v: number): number {
@@ -1727,7 +1898,7 @@
   function focusAt(clientX: number, clientY: number): boolean {
     const pickCam = isFlat2D && orthoCamera ? orthoCamera : camera;
     if (!rig || !pickCam || !canvasEl) return false;
-    const rect = canvasEl.getBoundingClientRect();
+    const rect = getCanvasBounds();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(ndc, pickCam);
@@ -1735,9 +1906,10 @@
     if (!hit) return false;
     autoSpin = false;
     focusPoint = hit;
-    panX = 0;
-    panY = 0;
-    zoom = clampZoom(zoom * 1.6);
+    livePanX = 0;
+    livePanY = 0;
+    liveZoom = clampZoom(liveZoom * 1.6);
+    syncCameraUiState(true);
     return true;
   }
 
@@ -1791,12 +1963,19 @@
     const h = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const v = e.key === 'ArrowDown' ? -1 : e.key === 'ArrowUp' ? 1 : 0;
     if (sculpting && (e.key === '[' || e.key === ']')) tool?.nudge(e.key === ']' ? 1 : -1);
-    else if (h && e.shiftKey) panX = clampPanX(panX + h * pan);
-    else if (h) yawDeg = (yawDeg + h * 6 + 360) % 360;
-    else if (v && e.shiftKey) panY = clampPan(panY + v * pan);
-    else if (v) {
+    else if (h && e.shiftKey) {
+      livePanX = clampPanX(livePanX + h * pan);
+      syncCameraUiState(true);
+    } else if (h) {
+      liveYaw = (liveYaw + h * 6 + 360) % 360;
+      syncCameraUiState(true);
+    } else if (v && e.shiftKey) {
+      livePanY = clampPan(livePanY + v * pan);
+      syncCameraUiState(true);
+    } else if (v) {
       if (!isFlat2D || flat2DTiltUnlocked || cameraMode.startsWith('port-') || cameraMode === 'perineal') {
-        pitchDeg = clampPitchDeg(pitchDeg + v * 5);
+        livePitch = clampPitchDeg(livePitch + v * 5);
+        syncCameraUiState(true);
       }
     } else if (e.key === '+' || e.key === '=') nudgeZoom(1.2);
     else if (e.key === '-' || e.key === '_') nudgeZoom(1 / 1.2);
@@ -1868,7 +2047,7 @@
     if (!rig || !camera || !canvasEl || !touchToolMode) return false;
     const now = performance.now();
     if (!force && now - lastBrushMs < 32) return true;
-    const rect = canvasEl.getBoundingClientRect();
+    const rect = getCanvasBounds();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2((2 * (e.clientX - rect.left)) / rect.width - 1, 1 - (2 * (e.clientY - rect.top)) / rect.height), camera);
     const hit = pickSurface(ray, rig.root);
@@ -1972,8 +2151,8 @@
         return;
       }
       const mpp = panMetresPerPixel();
-      panX = clampPanX(panX - (midX - lastMidX) * mpp);
-      panY = clampPan(panY + (midY - lastMidY) * mpp);
+      livePanX = clampPanX(livePanX - (midX - lastMidX) * mpp);
+      livePanY = clampPan(livePanY + (midY - lastMidY) * mpp);
       lastMidX = midX;
       lastMidY = midY;
       if (!pinchActivated && Math.abs(dist - pinchStartDist) >= 8) {
@@ -1984,6 +2163,8 @@
         const factor = dist / lastPinchDist;
         lastPinchDist = dist;
         applyZoomAtClientPoint(factor, midX, midY);
+      } else {
+        syncCameraUiState(false);
       }
       return;
     }
@@ -2008,19 +2189,21 @@
     }
     if (mousePanning || touchNavMode === 'pan') {
       const mpp = panMetresPerPixel();
-      panY = clampPan(panY + dy * mpp);
-      panX = clampPanX(panX - dx * mpp);
+      livePanY = clampPan(livePanY + dy * mpp);
+      livePanX = clampPanX(livePanX - dx * mpp);
       touchVelYaw = 0;
       touchVelPitch = 0;
+      syncCameraUiState(false);
       return;
     }
     // Scale touch orbit precision smoothly as zoom increases so macro close-ups never feel twitchy.
-    const touchScale = e.pointerType === 'touch' ? 1 / Math.sqrt(Math.max(1, zoom)) : 1;
+    const touchScale = e.pointerType === 'touch' ? 1 / Math.sqrt(Math.max(1, liveZoom)) : 1;
     const dYaw = dx * (e.pointerType === 'touch' ? 0.56 * touchScale : 0.65);
     const allowTilt = !isFlat2D || flat2DTiltUnlocked || cameraMode.startsWith('port-') || cameraMode === 'perineal';
     const dPitch = allowTilt ? dy * (e.pointerType === 'touch' ? 0.44 * touchScale : 0.35) : 0;
-    yawDeg = (yawDeg + dYaw + 360) % 360;
-    if (allowTilt) pitchDeg = clampPitchDeg(pitchDeg + dPitch);
+    liveYaw = (liveYaw + dYaw + 360) % 360;
+    if (allowTilt) livePitch = clampPitchDeg(livePitch + dPitch);
+    syncCameraUiState(false);
     if (e.pointerType === 'touch') {
       const instYaw = Math.max(-280, Math.min(280, dYaw / moveDt));
       const instPitch = allowTilt ? Math.max(-180, Math.min(180, dPitch / moveDt)) : 0;
@@ -2087,6 +2270,7 @@
         lastTapMs = now;
       }
     }
+    syncCameraUiState(true);
   }
 
   function onWheel(e: WheelEvent) {
@@ -2096,7 +2280,7 @@
       flight.move(0, 0, flightSpeed * Math.log(wheelZoomFactor(e.deltaY, e.deltaMode)));
       return;
     }
-    applyZoomAtClientPoint(wheelZoomFactor(e.deltaY, e.deltaMode), e.clientX, e.clientY);
+    applyZoomAtClientPoint(wheelZoomFactor(e.deltaY, e.deltaMode), e.clientX, e.clientY, true);
   }
 
   async function handleImportVrm(e: Event) {
@@ -2246,7 +2430,7 @@
     data-rig-bottom={`${palette.bottomStyle ?? 'jeans'}:${palette.bottom}`}
     data-rig-chest={palette.chestStyle ?? 'flat'}
     data-rig-style={art.id}
-    data-rig-renderer={isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
+    data-rig-renderer={illustrated ? 'illustrated-2d' : isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
     data-rig-2d-mode={isFlat2D ? flat2DFraming : undefined}
     data-rig-pass={passMode}
   >
@@ -2392,12 +2576,18 @@
         <div class="reference" style:width={split + '%'}><img alt="Pinned preview" src={reference.image} /></div>
       {/if}
       {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
+    {#if sectionOpen && reviewMode && !importedBuffer}
+      {#key reviewScope + (paired?'cast':'solo')}
+        <PortSection bind:this={section} id={inspectionPortId} pair={!!paired} creator={reviewMode==='creator'}
+          allowed={palette.dressState==='uncensored' && isAdultHooksAllowed(palette.age ?? -1)} />
+      {/key}
+    {/if}
       <div class="rig3d-hud-top">
         <span class="hud-badge">
-          {isFlat2D
+          {illustrated ? '2D drawing · ' : isFlat2D
             ? flat2DStyle === 'auto'
-              ? '2D · '
-              : `2D ${activeShaderOption.shortLabel} · `
+              ? '2.5D · '
+              : `2.5D ${activeShaderOption.shortLabel} · `
             : flat2DStyle === 'auto'
               ? ''
               : `3D ${activeShaderOption.shortLabel} · `}{importedName
@@ -2417,6 +2607,10 @@
           >
             {touchNavMode === 'orbit' ? 'Touch: Orbit' : 'Touch: Pan'}
           </button>
+          {#if reviewMode && !importedBuffer}
+            <button type="button" class="hud-btn" class:on={sectionOpen} aria-pressed={sectionOpen}
+              onclick={() => (sectionOpen = !sectionOpen)} title="Inspect the opening and contact depth">Section</button>
+          {/if}
           <div class="hud-seg" role="group" aria-label="Render mode">
             <button
               type="button"
@@ -2431,13 +2625,17 @@
             <button
               type="button"
               class="hud-btn"
-              class:on={isFlat2D}
-              aria-pressed={isFlat2D}
+              class:on={isFlat2D && !illustrated}
+              aria-pressed={isFlat2D && !illustrated}
               onclick={() => (rendererKind = '2d')}
               title="2.5D Flat-Anime orthographic cel view"
             >
-              2D
+              2.5D
             </button>
+            {#if !importedBuffer}
+              <button type="button" class="hud-btn" class:on={illustrated} aria-pressed={illustrated}
+                onclick={() => (rendererKind = 'drawing')} title="Illustrated 2D puppet with live joints and contacts">2D</button>
+            {/if}
           </div>
         </div>
       </div>
@@ -2506,8 +2704,9 @@
               class:on={Math.abs(((yawDeg + 540) % 360) - 180) < 12 && !autoSpin}
               onclick={() => {
                 autoSpin = false;
-                yawDeg = 0;
-                pitchDeg = 4;
+                liveYaw = 0;
+                livePitch = 4;
+                syncCameraUiState(true);
               }}
             >
               Front
@@ -2518,8 +2717,9 @@
               class:on={Math.abs(((yawDeg + 568) % 360) - 180) < 15 && !autoSpin}
               onclick={() => {
                 autoSpin = false;
-                yawDeg = -28;
-                pitchDeg = 4;
+                liveYaw = -28;
+                livePitch = 4;
+                syncCameraUiState(true);
               }}
             >
               3/4
@@ -2530,8 +2730,9 @@
               class:on={Math.abs(yawDeg - 90) < 12 && !autoSpin}
               onclick={() => {
                 autoSpin = false;
-                yawDeg = 90;
-                if (!isFlat2D || flat2DTiltUnlocked) pitchDeg = 4;
+                liveYaw = 90;
+                if (!isFlat2D || flat2DTiltUnlocked) livePitch = 4;
+                syncCameraUiState(true);
               }}
             >
               Side
@@ -2543,7 +2744,8 @@
                 class:on={Math.abs(yawDeg - 145) < 12 && !autoSpin}
                 onclick={() => {
                   autoSpin = false;
-                  yawDeg = 145;
+                  liveYaw = 145;
+                  syncCameraUiState(true);
                 }}
               >
                 3/4 Back
@@ -2555,8 +2757,9 @@
               class:on={Math.abs(yawDeg - 180) < 12 && !autoSpin}
               onclick={() => {
                 autoSpin = false;
-                yawDeg = 180;
-                if (!isFlat2D || flat2DTiltUnlocked) pitchDeg = 4;
+                liveYaw = 180;
+                if (!isFlat2D || flat2DTiltUnlocked) livePitch = 4;
+                syncCameraUiState(true);
               }}
             >
               Back
@@ -2569,7 +2772,8 @@
               onclick={() => {
                 autoSpin = false;
                 flat2DTiltUnlocked = true;
-                pitchDeg = -70;
+                livePitch = -70;
+                syncCameraUiState(true);
               }}
             >
               Below
@@ -2582,7 +2786,8 @@
               onclick={() => {
                 autoSpin = false;
                 flat2DTiltUnlocked = true;
-                pitchDeg = 60;
+                livePitch = 60;
+                syncCameraUiState(true);
               }}
             >
               Above
@@ -2641,6 +2846,10 @@
               <button type="button" class="mini-pill" class:on={flat2DShowVitals} onclick={() => (flat2DShowVitals = !flat2DShowVitals)}>
                 Vitals FX
               </button>
+              {#if illustrated && !paired && resolveBodyPlanDescriptor(palette).lowerBody==='quadruped'}
+                <button type="button" class="mini-pill" class:on={showTailAside} aria-pressed={showTailAside}
+                  onclick={() => (tailAside=!showTailAside)}>Tail aside</button>
+              {/if}
               <button type="button" class="mini-pill" class:on={flat2DShowSkeleton} onclick={() => (flat2DShowSkeleton = !flat2DShowSkeleton)}>
                 Bones
               </button>
@@ -2803,7 +3012,7 @@
     background: #121521;
   }
   .creator .rig3d-hud-hint,
-  .creator.compact .rig3d-hud-top {
+  .creator.compact .hud-badge, .creator.compact .hud-actions > button:first-child {
     display: none;
   }
   @media (min-width: 821px) {
@@ -3027,6 +3236,7 @@
     gap: 0.35rem;
     pointer-events: auto;
   }
+  .hud-actions { flex-shrink:0; }
   .hud-seg {
     display: inline-flex;
     align-items: center;

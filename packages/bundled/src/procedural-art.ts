@@ -820,7 +820,7 @@ export type TailStyleId =
   | 'reptilian-thick'
   | 'serpentine-trunk'
   | 'barbed';
-export type LegStanceId = 'plantigrade' | 'digitigrade';
+export type LegStanceId = 'auto' | 'plantigrade' | 'digitigrade';
 
 export type MeasurementUnit = 'metric' | 'imperial';
 
@@ -1320,6 +1320,7 @@ export const CHARACTER_SPECIES_OPTIONS: {
     { id: 'raccoon-ringed', label: 'Raccoon · Ringed' },
   ],
   legStance: [
+    { id: 'auto', label: 'Auto (Follow Species)' },
     { id: 'plantigrade', label: 'Plantigrade (Standard)' },
     { id: 'digitigrade', label: 'Digitigrade / Hooved Accent' },
   ],
