@@ -162,7 +162,9 @@ function renderSingleActor(
     surface: species.surface,
     readRim: actor.readRim,
     partnerFrame,
-    palette,
+    // Hooks paint over the body: hand them the same style-graded skin tone the torso and limbs
+    // use, so attached parts never read as a lighter or pinker sticker on top of the body.
+    palette: { ...palette, skin: skinBase },
     partnerPalette: partner?.palette ?? null,
     style,
     customAnatomy: palette.customAnatomy,
@@ -200,13 +202,36 @@ function renderSingleActor(
     drawAnimeHand(ctx, fore.end, fore.start, fore.radiusEnd * 1.05, skinFill, palette, style, frame.scalePx, side === 'l' ? 1 : -1, species.surface);
   };
 
-  const drawLeg = (side: 'l' | 'r') => {
-    if(species.hideBipedalLegs)return;
-    if(drawing && dressed)return drawing.leg(side);
+  // Union outline: torso + bipedal legs share one silhouette line. Their double-weight strokes go
+  // under every fill first; each part then paints without its own outer outline, so no seam is
+  // inked where the thighs meet the pelvis.
+  const unionInk = !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
+  let torsoSilhouette: Path2D | undefined;
+  const legArgs = (side: 'l' | 'r') => {
     const thigh = frame.bones[`${side}Thigh`]!;
     const shin = frame.bones[`${side}Shin`]!;
     const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-    drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, { kind: 'leg', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX });
+    return { thigh, shin, opts: { kind: 'leg' as const, side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX } };
+  };
+  const inkBodyUnion = () => {
+    if (!unionInk) return;
+    torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style, species.surface, { pass: 'ink' });
+    hookCtx.bodySilhouette = torsoSilhouette;
+    for (const side of ['l', 'r'] as const) {
+      const { thigh, shin, opts } = legArgs(side);
+      drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, { ...opts, pass: 'ink' });
+    }
+  };
+
+  const drawLeg = (side: 'l' | 'r') => {
+    if(species.hideBipedalLegs)return;
+    if(drawing && dressed)return drawing.leg(side);
+    const { thigh, shin, opts } = legArgs(side);
+    drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, {
+      ...opts,
+      unionInk,
+      innerContourOutside: unionInk && side === frontSide ? torsoSilhouette : undefined,
+    });
     if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
       drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
     }
@@ -221,6 +246,13 @@ function renderSingleActor(
   if (rearInFront) drawArm(backSide);
   species.behind(actor.drawLower, actor.tailAside);
   hookCalls += invokeAttachmentHooks(hooks, 'behind-body', hookCtx);
+  // Ink after the far arm (so the torso line still reads over it) but before the far leg.
+  let inked = false;
+  const inkOnce = () => {
+    if (inked) return;
+    inked = true;
+    inkBodyUnion();
+  };
 
   function paintPelvis() {
     if (!actor.drawLower) species.rearForeground();
@@ -236,11 +268,13 @@ function renderSingleActor(
         if (!rearInFront) drawArm(backSide);
         break;
       case 'back-leg':
+        inkOnce();
         drawLeg(backSide);
         break;
       case 'torso':
+        inkOnce();
         hookCalls += invokeAttachmentHooks(hooks, 'under-clothes', hookCtx);
-        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface);
+        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk });
         hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
         break;
       case 'pelvis':

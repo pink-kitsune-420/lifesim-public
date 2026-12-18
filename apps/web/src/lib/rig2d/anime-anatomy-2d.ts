@@ -161,7 +161,20 @@ export function drawAnimeJointedLimb(
   isSkin = true,
   openStartCap = true,
   surface?: SurfaceLight,
-  limbOpts?: { kind?: 'arm' | 'leg'; side?: 'l' | 'r'; sinYaw?: number; isBackView?: boolean; flipX?: boolean },
+  limbOpts?: {
+    kind?: 'arm' | 'leg';
+    side?: 'l' | 'r';
+    sinYaw?: number;
+    isBackView?: boolean;
+    flipX?: boolean;
+    /** 'ink': only stroke the closed silhouette at double weight (union outline pre-pass). */
+    pass?: 'ink' | 'paint';
+    /** The silhouette ink came from a union pre-pass: skip this limb's own outer outline. */
+    unionInk?: boolean;
+    /** When set, draw a light inner contour only outside this path (e.g. the torso), so a front
+     *  limb still separates from the limb behind it without a seam across the hip. */
+    innerContourOutside?: Path2D;
+  },
 ): void {
   const ux = upper.end.x - upper.start.x;
   const uy = upper.end.y - upper.start.y;
@@ -337,6 +350,20 @@ export function drawAnimeJointedLimb(
   ctx.arc(upper.start.x, upper.start.y, upper.radiusStart, uAng - Math.PI / 2, uAng + Math.PI / 2, true);
   ctx.closePath();
 
+  if (limbOpts?.pass === 'ink') {
+    // Union outline pre-pass: a double-weight stroke under every skin fill leaves exactly one
+    // silhouette line around torso + legs once the fills land on top.
+    if (outlineW > 0) {
+      ctx.save();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = outlineW * 2;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+    return;
+  }
+
   ctx.fillStyle = fill;
   ctx.fill();
 
@@ -347,10 +374,12 @@ export function drawAnimeJointedLimb(
       // Soft inner-thigh AO contact shadow + quad/calf light wash
       const medPos = uPt(0.32, -latSide, -0.2);
       surface.contact(medPos.x, medPos.y, upper.radiusStart * 0.58, uLen * 0.22, 0.18 * (1 - legSideBlend));
-      const quadHi = uPt(0.36, -latSide * 0.25, 0);
-      surface.wash(quadHi.x, quadHi.y, upper.radiusStart * 0.36, uLen * 0.22, style.render.rimColor, 0.14);
-      const shinHi = lPt(0.34, 0, 0);
-      surface.wash(shinHi.x, shinHi.y, lower.radiusStart * 0.34, lLen * 0.24, style.render.rimColor, 0.12);
+      if (!style.render.cel) {
+        const quadHi = uPt(0.36, -latSide * 0.25, 0);
+        surface.wash(quadHi.x, quadHi.y, upper.radiusStart * 0.36, uLen * 0.22, style.render.rimColor, 0.14);
+        const shinHi = lPt(0.34, 0, 0);
+        surface.wash(shinHi.x, shinHi.y, lower.radiusStart * 0.34, lLen * 0.24, style.render.rimColor, 0.12);
+      }
     }
   }
 
@@ -358,7 +387,17 @@ export function drawAnimeJointedLimb(
   ctx.save();
   ctx.clip();
   const avgR = (upper.radiusStart + rJ * 2 + lower.radiusEnd) * 0.25;
-  const s0 = uPt(isLeg ? 0.26 : 0.16, shadowDir, -0.34);
+  // The form-shadow band starts at the limb root and fades in along the bone, so it melts into
+  // the trunk instead of ending in a round cap that reads as a pale patch above it.
+  const s0 = uPt(0.02, shadowDir, -0.34);
+  const shadeFadeEnd = uPt(isLeg ? 0.34 : 0.22, 0, 0);
+  const fadeStroke = (hex: string, alpha: number): CanvasGradient | string => {
+    if (!ctx.createLinearGradient) return rgbaOf(hex, alpha);
+    const g = ctx.createLinearGradient(upper.start.x, upper.start.y, shadeFadeEnd.x, shadeFadeEnd.y);
+    g.addColorStop(0, rgbaOf(hex, 0));
+    g.addColorStop(1, rgbaOf(hex, alpha));
+    return g;
+  };
   const s1 = uPt(0.5, shadowDir, -0.22);
   const s2 = jOuter(shadowDir);
   const s3 = lPt(0.5, shadowDir, -0.24);
@@ -369,7 +408,7 @@ export function drawAnimeJointedLimb(
     ctx.moveTo(s0.x, s0.y);
     ctx.quadraticCurveTo(s1.x, s1.y, s2.x, s2.y);
     ctx.quadraticCurveTo(s3.x, s3.y, s4.x, s4.y);
-    ctx.strokeStyle = rgbaOf(sssCol, 0.18 * style.render.shading);
+    ctx.strokeStyle = fadeStroke(sssCol, 0.18 * style.render.shading);
     ctx.lineWidth = avgR * 1.15;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -380,7 +419,7 @@ export function drawAnimeJointedLimb(
   ctx.moveTo(s0.x, s0.y);
   ctx.quadraticCurveTo(s1.x, s1.y, s2.x, s2.y);
   ctx.quadraticCurveTo(s3.x, s3.y, s4.x, s4.y);
-  ctx.strokeStyle = rgbaOf(shadeCol, style.render.cel ? 0.38 : 0.25 * style.render.shading);
+  ctx.strokeStyle = fadeStroke(shadeCol, style.render.cel ? 0.38 : 0.25 * style.render.shading);
   ctx.lineWidth = avgR * (style.render.cel ? 0.96 : 0.78);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -436,7 +475,12 @@ export function drawAnimeJointedLimb(
       ctx.stroke();
     }
   }
-  if (isSkin && openStartCap && ctx.createRadialGradient) {
+  // Proximal blend into the trunk. With the union outline the back limb sits fully under the
+  // torso, and the front limb only needs blending where it overlaps the torso; elsewhere the
+  // flat cap would erase the limb's own form shading and read as a pale rounded patch.
+  const capClip = limbOpts?.unionInk ? limbOpts.innerContourOutside : undefined;
+  if (isSkin && openStartCap && ctx.createRadialGradient && (!limbOpts?.unionInk || capClip)) {
+    if (capClip) ctx.clip(capClip);
     const proxR = upper.radiusStart * (isLeg ? 1.65 : 1.25);
     const pGrad = ctx.createRadialGradient(upper.start.x, upper.start.y, proxR * 0.1, upper.start.x, upper.start.y, proxR);
     pGrad.addColorStop(0, rgbaOf(baseHex, isLeg ? 0.92 : 0.85));
@@ -448,7 +492,28 @@ export function drawAnimeJointedLimb(
   }
   ctx.restore();
 
-  if (outlineW > 0) {
+  if (outlineW > 0 && limbOpts?.unionInk) {
+    if (limbOpts.innerContourOutside) {
+      // Lighter inner contour (sides + foot end, open at the hip) only where this limb overlaps
+      // something other than the torso, e.g. the far leg in three-quarter and side views.
+      const outside = new Path2D();
+      outside.rect(-1e5, -1e5, 2e5, 2e5);
+      outside.addPath(limbOpts.innerContourOutside);
+      ctx.save();
+      ctx.clip(outside, 'evenodd');
+      ctx.beginPath();
+      ctx.moveTo(pStartPos.x, pStartPos.y);
+      traceOuterRightSide();
+      ctx.arc(lower.end.x, lower.end.y, lower.radiusEnd, lAng + Math.PI / 2, lAng - Math.PI / 2, true);
+      traceOuterLeftSide();
+      ctx.strokeStyle = rgbaOf(ink, 0.78);
+      ctx.lineWidth = outlineW * 0.62;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else if (outlineW > 0) {
     ctx.strokeStyle = ink;
     ctx.lineWidth = outlineW;
     ctx.lineCap = 'round';
@@ -724,7 +789,8 @@ export function drawAnimeTorsoAndPelvis(
   skinFill: string | CanvasPattern,
   style: ArtStylePreset,
   surface?:SurfaceLight,
-): void {
+  opts?: { pass?: 'ink' | 'paint'; unionInk?: boolean },
+): Path2D | undefined {
   const { joints, shoulderWidthPx, waistWidthPx, hipWidthPx, vitals: v } = frame;
   const unit = frame.scalePx / 168;
   const zScale = surface?.profile.zoomScale ?? 1;
@@ -831,22 +897,39 @@ export function drawAnimeTorsoAndPelvis(
   const pNeckLC2 = lp(cxN - dir * neckHalf * 1.02, lerp(neckTopY, neckBaseY, 0.74), cxN - dir * neckHalf * 1.02, neckBaseY);
   const pNeckTopL = lp(cxHHead - dir * neckHalf, neckTopY, cxHHead - dir * neckHalf * 0.88, neckTopY);
 
-  const traceUnifiedBody = () => {
-    ctx.beginPath();
-    ctx.moveTo(pNeckTopL[0], pNeckTopL[1]);
-    ctx.lineTo(pNeckTopR[0], pNeckTopR[1]);
-    ctx.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
-    ctx.quadraticCurveTo(pShR[0], pShR[1], pAxillaR[0], pAxillaR[1]);
-    ctx.quadraticCurveTo(pRibRC[0], pRibRC[1], pWaistR[0], pWaistR[1]);
-    ctx.quadraticCurveTo(pHipRC[0], pHipRC[1], pHipR[0], pHipR[1]);
-    ctx.bezierCurveTo(pCrotchC1[0], pCrotchC1[1], pCrotchC2[0], pCrotchC2[1], pCrotch[0], pCrotch[1]);
-    ctx.bezierCurveTo(pHipLC1[0], pHipLC1[1], pHipLC2[0], pHipLC2[1], pHipL[0], pHipL[1]);
-    ctx.quadraticCurveTo(pHipLC[0], pHipLC[1], pWaistL[0], pWaistL[1]);
-    ctx.quadraticCurveTo(pRibLC[0], pRibLC[1], pAxillaL[0], pAxillaL[1]);
-    ctx.quadraticCurveTo(pShL[0], pShL[1], pShLTop[0], pShLTop[1]);
-    ctx.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
-    ctx.closePath();
+  const traceUnifiedBody = (t: CanvasPath = ctx) => {
+    if (t === ctx) ctx.beginPath();
+    t.moveTo(pNeckTopL[0], pNeckTopL[1]);
+    t.lineTo(pNeckTopR[0], pNeckTopR[1]);
+    t.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
+    t.quadraticCurveTo(pShR[0], pShR[1], pAxillaR[0], pAxillaR[1]);
+    t.quadraticCurveTo(pRibRC[0], pRibRC[1], pWaistR[0], pWaistR[1]);
+    t.quadraticCurveTo(pHipRC[0], pHipRC[1], pHipR[0], pHipR[1]);
+    t.bezierCurveTo(pCrotchC1[0], pCrotchC1[1], pCrotchC2[0], pCrotchC2[1], pCrotch[0], pCrotch[1]);
+    t.bezierCurveTo(pHipLC1[0], pHipLC1[1], pHipLC2[0], pHipLC2[1], pHipL[0], pHipL[1]);
+    t.quadraticCurveTo(pHipLC[0], pHipLC[1], pWaistL[0], pWaistL[1]);
+    t.quadraticCurveTo(pRibLC[0], pRibLC[1], pAxillaL[0], pAxillaL[1]);
+    t.quadraticCurveTo(pShL[0], pShL[1], pShLTop[0], pShLTop[1]);
+    t.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
+    t.closePath();
   };
+
+  if (opts?.pass === 'ink') {
+    // Union outline pre-pass (see drawAnimeJointedLimb): stroke under all skin fills.
+    const silhouette = typeof Path2D !== 'undefined' ? new Path2D() : undefined;
+    if (silhouette) traceUnifiedBody(silhouette);
+    if (outlineW > 0) {
+      traceUnifiedBody();
+      ctx.save();
+      ctx.strokeStyle = skinInk;
+      ctx.lineWidth = outlineW * 2;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    return silhouette;
+  }
 
   traceUnifiedBody();
   ctx.fillStyle = skinFill;
@@ -869,10 +952,12 @@ export function drawAnimeTorsoAndPelvis(
       pt[1],
     ];
     const outerSide = (isSide && dir > 0) || !isSide;
-    const sNeck = edgePt(outerSide ? pNeckTopR : pNeckTopL, 0.46);
-    const sSh = edgePt(outerSide ? pAxillaR : pAxillaL, 0.52);
-    const sWaist = edgePt(outerSide ? pWaistR : pWaistL, 0.48);
-    const sHip = edgePt(outerSide ? pHipR : pHipL, 0.42);
+    // Terminator runs parallel to the silhouette (a band ~quarter of the half-width deep), so the
+    // form shadow follows ribcage, waist and hip instead of reading as a ruler-straight stripe.
+    const sNeck = edgePt(outerSide ? pNeckTopR : pNeckTopL, 0.66);
+    const sSh = edgePt(outerSide ? pAxillaR : pAxillaL, 0.74);
+    const sWaist = edgePt(outerSide ? pWaistR : pWaistL, 0.7);
+    const sHip = edgePt(outerSide ? pHipR : pHipL, 0.72);
     ctx.beginPath();
     ctx.moveTo(sNeck[0], neckTopY - 4);
     ctx.lineTo(cxH + shEdgeSign * frontalHipHalf * 2.0, neckTopY - 4);
@@ -903,30 +988,18 @@ export function drawAnimeTorsoAndPelvis(
   surface?.wash(cxH, hipY + 1.5 * unit, hipHalf * 0.68, 6.4 * unit, sssCol, 0.1);
   surface?.wash(cxH - hipHalf * 0.34, hipY - 0.6 * unit, hipHalf * 0.28, 3.8 * unit, sssCol, 0.085);
   surface?.wash(cxH + hipHalf * 0.34, hipY - 0.6 * unit, hipHalf * 0.28, 3.8 * unit, sssCol, 0.085);
-  for (let i = 0; i < 18; i++) {
-    const rx = Math.sin(i * 19.7 + 1.3) * frontalHipHalf * 0.72;
-    const ry = lerp(shY, crotchY - 1.5 * unit, ((i * 37) % 100) / 100);
-    surface?.wash(cxW + rx, ry, 3.4 * unit, 2.5 * unit, i % 3 === 0 ? style.render.rimColor : i % 3 === 1 ? sssCol : skinShade, 0.042);
-  }
 
   if (isBack && !isSide) {
     const hipRollSpread = hipHalf * 0.44;
     for (const sign of [-1, 1]) {
       const center = cxH + hipRollSpread * sign;
-      surface?.wash(center, hipY + unit * 0.8, hipHalf * 0.4, unit * 4.8, style.render.rimColor, 0.16);
       surface?.contact(center, hipY + unit * 7.4, hipHalf * 0.48, unit * 1.8, 0.22, sign * -0.22);
     }
-    // Delicate scapular highlights + lumbar & intergluteal shadow
-    surface?.wash(cxN - shHalf * 0.42, chestY, shHalf * 0.28, unit * 5, style.render.rimColor, 0.12);
-    surface?.wash(cxN + shHalf * 0.42, chestY, shHalf * 0.28, unit * 5, style.render.rimColor, 0.12);
+    // Lumbar & intergluteal shadow
     surface?.contact(cxW, waistY, unit * 2.2, (hipY - shY) * 0.42, 0.22);
     surface?.wash(cxH, hipY + unit * 4.8, unit * 2.0, unit * 4.8, mixHexColors(skinShade, sssCol, 0.2), 0.24);
   } else if (!isBack && !isSide) {
     // Subtle sternum highlight, sub-clavicular AO, waist inward contour, and mons light wash
-    surface?.contact(cxN - shHalf * 0.38, shY + 1.2 * unit, shHalf * 0.26, 1.5 * unit, 0.24, -0.12);
-    surface?.contact(cxN + shHalf * 0.38, shY + 1.2 * unit, shHalf * 0.26, 1.5 * unit, 0.24, 0.12);
-    surface?.wash(cxW, lerp(chestY, waistY, 0.45), wHalf * 0.42, (waistY - chestY) * 0.45, style.render.rimColor, 0.12);
-    surface?.wash(cxH, hipY + 3.2 * unit, hipHalf * 0.34, 3.6 * unit, style.render.rimColor, 0.11);
     // Feathered inguinal hip-to-thigh creases & pixel-clipped lower pubic/perineal turn-under shadow
     const groinTint = mixHexColors(skinShade, sssCol, 0.24);
     surface?.wash(cxH - hipROff * 0.42, lerp(hipAttachY, crotchY, 0.52), hipROff * 0.3, 2.5 * unit, groinTint, 0.15, 0.52);
@@ -1017,52 +1090,13 @@ export function drawAnimeTorsoAndPelvis(
 
   ctx.restore();
 
-  // All-sides-feathered radial skin-weld bridges (zero hard gradient edges, guarded for quadrupeds)
-  if (!isSide && palette.dressState !== 'clothed' && ctx.createRadialGradient) {
-    for (const s of [-1, 1] as const) {
-      if (maxThighR > 0) {
-        const hipPt = s > 0 ? joints.lHip : joints.rHip;
-        const thR = Math.max(3.0 * unit, s > 0 ? lThighR : rThighR);
-        const bx = lerp(cxH + s * hipROff * 0.4, hipPt.x, 0.65);
-        const by = lerp(hipAttachY, crotchY, 0.4);
-        const rx = thR * 0.92;
-        const ry = 3.1 * unit;
-        ctx.save();
-        ctx.translate(bx, by);
-        ctx.rotate(s * (isBack ? -0.18 : 0.44));
-        ctx.scale(rx, ry);
-        const bGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-        bGrad.addColorStop(0, rgbaOf(mixHexColors(skinBase, skinShade, 0.08), 0.76));
-        bGrad.addColorStop(0.55, rgbaOf(mixHexColors(skinBase, skinShade, 0.08), 0.36));
-        bGrad.addColorStop(1, rgbaOf(skinBase, 0));
-        ctx.fillStyle = bGrad;
-        ctx.beginPath();
-        ctx.arc(0, 0, 1, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      const sx = s > 0 ? joints.lShoulder.x : joints.rShoulder.x;
-      const sy = shY + 0.6 * unit;
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.scale(armR * 0.84, armR * 0.88);
-      const sGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      sGrad.addColorStop(0, rgbaOf(skinBase, 0.55));
-      sGrad.addColorStop(1, rgbaOf(skinBase, 0));
-      ctx.fillStyle = sGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
   if (outlineW > 0) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Outer torso & trapezius silhouette at full fine-liner weight (open at frontal shoulder socket)
+    // Outer torso & trapezius silhouette at full fine-liner weight (open at frontal shoulder socket).
+    // Skipped when the union pre-pass already inked the torso + legs silhouette as one line.
     ctx.beginPath();
+    if (!opts?.unionInk) {
     ctx.moveTo(pNeckTopR[0], pNeckTopR[1]);
     ctx.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
     ctx.moveTo(pAxillaR[0], pAxillaR[1]);
@@ -1076,6 +1110,7 @@ export function drawAnimeTorsoAndPelvis(
     ctx.strokeStyle = skinInk;
     ctx.lineWidth = outlineW;
     ctx.stroke();
+    }
 
     // Shoulder-socket chest/back silhouette fades cleanly in only as body turns into profile
     ctx.beginPath();
@@ -1134,6 +1169,7 @@ export function drawAnimeTorsoAndPelvis(
     }
   }
   drawTorsoBodyHair2D(ctx, frame, palette, unit);
+  return undefined;
 }
 
 export function drawLimbBodyHair2D(

@@ -44,8 +44,8 @@ export function surfaceLight(c: CanvasRenderingContext2D, style: ArtStylePreset,
     c.globalAlpha *= Math.min(1, strength);
     const dx = (mirror ? -1 : 1) * (-0.32 + 0.16 * clamp(turn, -1, 1));
     const g = c.createRadialGradient(dx, -0.41, 0, dx * 0.32, -0.13, 1.24);
-    g.addColorStop(0, bright(p.glossy ? 0.8 : 0.37));
-    g.addColorStop(p.glossy ? 0.14 : 0.28, bright(p.glossy ? 0.25 : 0.18));
+    g.addColorStop(0, bright(p.glossy ? 0.8 : p.hard ? 0.2 : 0.37));
+    g.addColorStop(p.glossy ? 0.14 : 0.28, bright(p.glossy ? 0.25 : p.hard ? 0.1 : 0.18));
     g.addColorStop(p.pixel ? 0.3 : 0.57, bright(p.pixel ? 0 : 0.05));
     g.addColorStop(0.69 - p.edge * 0.45, dark(p.pixel ? 0 : 0.07));
     g.addColorStop(0.69 + p.edge * 0.45, dark(0.36));
@@ -65,7 +65,7 @@ export function surfaceLight(c: CanvasRenderingContext2D, style: ArtStylePreset,
       b = (sign * r * (x - u)) / len;
     const g = c.createLinearGradient(x - a, y - b, x + a, y + b);
     g.addColorStop(0, bright(0.09));
-    g.addColorStop(0.24, bright(0.36));
+    g.addColorStop(0.24, bright(p.hard ? 0.18 : 0.36));
     g.addColorStop(p.hard ? 0.32 : 0.54, bright(0));
     g.addColorStop(0.68 - 0.42 * p.edge, dark(0.02));
     g.addColorStop(0.68 + 0.42 * p.edge, dark(0.43));

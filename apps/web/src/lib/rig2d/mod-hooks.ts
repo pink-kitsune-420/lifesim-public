@@ -18,6 +18,9 @@ export interface Rig2DAttachmentContext {
   /** Style-aware lighting in the current Canvas coordinate system. */
   surface?: import('./surface-light').SurfaceLight;
   readRim?: import('./port-section').ReadRim;
+  /** Union silhouette of the trunk (neck to crotch) in canvas space, when the puppet inked one.
+   *  Lets attached parts solidify and ink only where they extend past the body edge. */
+  bodySilhouette?: Path2D;
   partnerFrame?: Rig2DActorFrame | null;
   palette: RigPalette;
   partnerPalette?: RigPalette | null;
