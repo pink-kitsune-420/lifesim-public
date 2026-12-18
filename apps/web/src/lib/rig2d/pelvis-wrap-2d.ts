@@ -23,6 +23,7 @@ const CPU_2D = { willReadFrequently: true } as const;
 
 let scratchCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
 let occMaskCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+let creaseCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
 
 function ensureCpuCanvas(slot: 'wrap' | 'occ', w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null {
   let c = slot === 'wrap' ? scratchCanvas : occMaskCanvas;
@@ -40,6 +41,21 @@ function ensureCpuCanvas(slot: 'wrap' | 'occ', w: number, h: number): HTMLCanvas
   if (c.width !== w) c.width = w;
   if (c.height !== h) c.height = h;
   return c;
+}
+
+function ensureCreaseCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null {
+  if (!creaseCanvas) {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      creaseCanvas = document.createElement('canvas');
+    } else if (typeof OffscreenCanvas !== 'undefined') {
+      creaseCanvas = new OffscreenCanvas(w, h);
+    } else {
+      return null;
+    }
+  }
+  if (creaseCanvas.width !== w) creaseCanvas.width = w;
+  if (creaseCanvas.height !== h) creaseCanvas.height = h;
+  return creaseCanvas;
 }
 
 function getScratchCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null {
@@ -585,11 +601,16 @@ export function drawPelvisWrap2D(
   return true;
 }
 
+let blurBufA: Float32Array | null = null;
+let blurBufB: Float32Array | null = null;
+
 /** Separable [1,2,1]/4 blur on premultiplied RGBA so coarse triangle facets smooth out without grey halos. */
 function blurPremulRGBA(px: Uint8ClampedArray, w: number, h: number, passes: number) {
   const n = w * h * 4;
-  const bufA = new Float32Array(n);
-  const bufB = new Float32Array(n);
+  if (!blurBufA || blurBufA.length < n) blurBufA = new Float32Array(n);
+  if (!blurBufB || blurBufB.length < n) blurBufB = new Float32Array(n);
+  const bufA = blurBufA;
+  const bufB = blurBufB;
   for (let i = 0; i < n; i += 4) {
     const a = px[i + 3]! / 255;
     bufA[i] = px[i]! * a;
@@ -721,12 +742,97 @@ function drawPelvisCreaseAccents(
     B.ox + lx * B.rx + ly * B.ux + lz * B.fx,
     B.oy + lx * B.ry + ly * B.uy + lz * B.fy,
   ];
+  const projPtZ = (lx: number, ly: number, lz: number): [number, number, number] => [
+    B.ox + lx * B.rx + ly * B.ux + lz * B.fx,
+    B.oy + lx * B.ry + ly * B.uy + lz * B.fy,
+    B.oz + lx * B.rz + ly * B.uz + lz * B.fz,
+  ];
   const facingOf = (nx: number, ny: number, nz: number) =>
     nx * B.nr[2] + ny * B.nu[2] + nz * B.nf[2];
 
-  // 1. Deep recessed intergluteal cleft valley & tapered crease connecting cleanly to sAnal,
-  //    skipping points physically occluded by the near buttock cheek or near thigh.
+  const creaseSegs: { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }[] = [];
+  const recordPolylineZ = (pts3: [number, number, number][]) => {
+    for (let i = 0; i < pts3.length - 1; i++) {
+      const a = pts3[i]!, b = pts3[i + 1]!;
+      creaseSegs.push({ x0: a[0], y0: a[1], z0: a[2], x1: b[0], y1: b[1], z1: b[2] });
+    }
+  };
+
   const mid = frame.pelvisMidline;
+  const creasePtsLocal: [number, number, number][] = [];
+  if (mid && cleftYawOpen > 0.02) {
+    const sStart = mid.sLow + 0.056;
+    const sEnd = Math.min(mid.length, mid.sLow + 0.185);
+    if (sEnd > sStart + 0.02) {
+      for (let i = 0; i <= 6; i++) {
+        const q = mid.at(lerp(sStart, sEnd, i / 6));
+        creasePtsLocal.push([0, q.y, q.z]);
+      }
+    }
+  }
+  const rearVisible = -cosYaw > 0.02 || underPitch > 0.2 || Math.abs(sinYaw) > 0.5;
+  const washOpen = rearVisible ? smooth01((-cosYaw + 0.18) / 0.52 + underPitch * 0.45) : 0;
+  const foldInkOpen = rearVisible ? smooth01((-cosYaw - 0.18) / 0.42 + underPitch * 0.35) : 0;
+  if (rearVisible && foldInkOpen > 0.04) {
+    for (const sign of [-1, 1]) {
+      creasePtsLocal.push(
+        [sign * 0.02, -0.068, -0.052],
+        [sign * 0.054, -0.076, -0.088],
+        [sign * 0.094, -0.058, -0.084],
+        [sign * 0.11, -0.028, -0.062],
+      );
+    }
+  }
+  const frontVisible = cosYaw > -0.15 || underPitch > 0.18;
+  const groinOpen = frontVisible ? smooth01((cosYaw + 0.15) / 0.55 + underPitch * 0.65) : 0;
+  const frontFacing = frontVisible ? clamp(Math.max(facingOf(0, -0.35, 0.92), underPitch * 0.85), 0, 1) : 0;
+  const alphaGroin = groinOpen * frontFacing * (cel ? 0.44 : 0.36);
+  if (frontVisible && alphaGroin > 0.04) {
+    for (const sign of [-1, 1]) {
+      creasePtsLocal.push(
+        [sign * 0.086, -0.024, 0.082],
+        [sign * 0.054, -0.06, 0.07],
+        [sign * 0.036, -0.077, 0.04],
+        [sign * 0.038, -0.075, 0.002],
+        [sign * 0.046, -0.068, -0.04],
+      );
+    }
+  }
+  const needsOccMask =
+    !!occBuf &&
+    creasePtsLocal.some(([lx, ly, lz]) => occBuf.isPelvisPointOccluded(lx, ly, lz, -0.015));
+
+  const canMaskLayer =
+    needsOccMask &&
+    !!occBuf &&
+    typeof ctx.getTransform === 'function' &&
+    typeof ctx.drawImage === 'function' &&
+    !!ctx.canvas &&
+    ctx.canvas.width > 1 &&
+    ctx.canvas.height > 1;
+  const cw = ctx.canvas?.width ?? 0;
+  const ch = ctx.canvas?.height ?? 0;
+  const cCanvas = canMaskLayer ? ensureCreaseCanvas(cw, ch) : null;
+  const cctx = (cCanvas?.getContext('2d') as CanvasRenderingContext2D | null) ?? null;
+  const targetCtx = cctx ?? ctx;
+  const pad = Math.ceil(16 * unit + 8);
+  const dx0 = occBuf ? Math.max(0, Math.floor(occBuf.bx - pad)) : 0;
+  const dy0 = occBuf ? Math.max(0, Math.floor(occBuf.by - pad)) : 0;
+  const dx1 = occBuf ? Math.min(cw, Math.ceil(occBuf.bx + occBuf.fw + pad)) : cw;
+  const dy1 = occBuf ? Math.min(ch, Math.ceil(occBuf.by + occBuf.fh + pad)) : ch;
+  const dw = Math.max(0, dx1 - dx0);
+  const dh = Math.max(0, dy1 - dy0);
+
+  if (cctx) {
+    const T = ctx.getTransform();
+    cctx.save();
+    cctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (dw > 0 && dh > 0) cctx.clearRect(dx0, dy0, dw, dh);
+    cctx.setTransform(T);
+  }
+
+  // 1. Deep recessed intergluteal cleft valley & tapered crease connecting cleanly to sAnal.
+  //    Drawn complete & pixel-masked via occBuf when near occlusion so no discrete point popping occurs on rotation.
   if (mid && cleftYawOpen > 0.02) {
     const sStart = mid.sLow + 0.056;
     const sEnd = Math.min(mid.length, mid.sLow + 0.185);
@@ -734,48 +840,44 @@ function drawPelvisCreaseAccents(
       const qMid = mid.at((sStart + sEnd) * 0.5);
       const cleftFacing = facingOf(0, qMid.tz, -qMid.ty) * cleftYawOpen;
       if (cleftFacing > 0.04) {
-        const visPts: [number, number][] = [];
+        const pts3: [number, number, number][] = [];
         for (let i = 0; i <= 6; i++) {
           const s = lerp(sStart, sEnd, i / 6);
           const q = mid.at(s);
-          if (occBuf?.isPelvisPointOccluded(0, q.y, q.z, 0.008)) continue;
-          visPts.push(projPt(0, q.y, q.z));
+          pts3.push(projPtZ(0, q.y, q.z));
         }
-        if (visPts.length >= 3) {
-          const p0 = visPts[0]!, p1 = visPts[visPts.length - 1]!;
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(p0[0], p0[1]);
-          for (let i = 1; i < visPts.length - 1; i++) {
-            const cur = visPts[i]!, nxt = visPts[i + 1]!;
-            ctx.quadraticCurveTo(cur[0], cur[1], (cur[0] + nxt[0]) * 0.5, (cur[1] + nxt[1]) * 0.5);
-          }
-          ctx.lineTo(p1[0], p1[1]);
-          const vGrad = ctx.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
-          const valleyAlpha = Math.min(cel ? 0.18 : 0.3, clamp(cleftFacing * 1.05, 0, 1) * (cel ? 0.18 : 0.3));
-          vGrad.addColorStop(0, rgbaOf(shadowMix, 0));
-          vGrad.addColorStop(0.28, rgbaOf(shadowMix, valleyAlpha));
-          vGrad.addColorStop(0.75, rgbaOf(shadowMix, valleyAlpha * 0.78));
-          vGrad.addColorStop(1, rgbaOf(shadowMix, 0));
-          ctx.strokeStyle = vGrad;
-          ctx.lineWidth = cel ? Math.max(1.6 * unit, outlineW * 1.6) : Math.max(2.2 * unit, outlineW * 2.2);
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.stroke();
-          ctx.restore();
+        recordPolylineZ(pts3);
+        const visPts: [number, number][] = pts3.map(([x, y]) => [x, y]);
+        const p0 = visPts[0]!, p1 = visPts[visPts.length - 1]!;
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.moveTo(p0[0], p0[1]);
+        for (let i = 1; i < visPts.length - 1; i++) {
+          const cur = visPts[i]!, nxt = visPts[i + 1]!;
+          targetCtx.quadraticCurveTo(cur[0], cur[1], (cur[0] + nxt[0]) * 0.5, (cur[1] + nxt[1]) * 0.5);
+        }
+        targetCtx.lineTo(p1[0], p1[1]);
+        const vGrad = targetCtx.createLinearGradient(p0[0], p0[1], p1[0], p1[1]);
+        const valleyAlpha = Math.min(cel ? 0.18 : 0.3, clamp(cleftFacing * 1.05, 0, 1) * (cel ? 0.18 : 0.3));
+        vGrad.addColorStop(0, rgbaOf(shadowMix, 0));
+        vGrad.addColorStop(0.28, rgbaOf(shadowMix, valleyAlpha));
+        vGrad.addColorStop(0.75, rgbaOf(shadowMix, valleyAlpha * 0.78));
+        vGrad.addColorStop(1, rgbaOf(shadowMix, 0));
+        targetCtx.strokeStyle = vGrad;
+        targetCtx.lineWidth = cel ? Math.max(1.6 * unit, outlineW * 1.6) : Math.max(2.2 * unit, outlineW * 2.2);
+        targetCtx.lineCap = 'round';
+        targetCtx.lineJoin = 'round';
+        targetCtx.stroke();
+        targetCtx.restore();
 
-          const cleftAlpha = clamp(cleftFacing * 1.15, 0, 1) * (cel ? 0.54 : 0.48);
-          fillTaperedPolyCurve(ctx, visPts, Math.max(0.42 * unit, outlineW * 0.56), rgbaOf(skinInk, cleftAlpha));
-        }
+        const cleftAlpha = clamp(cleftFacing * 1.15, 0, 1) * (cel ? 0.54 : 0.48);
+        fillTaperedPolyCurve(targetCtx, visPts, Math.max(0.42 * unit, outlineW * 0.56), rgbaOf(skinInk, cleftAlpha));
       }
     }
   }
 
   // 2. Connected infragluteal cheek folds (cradling cheek -> inner-thigh root), avoiding stray hip slashes.
-  const rearVisible = -cosYaw > 0.02 || underPitch > 0.2 || Math.abs(sinYaw) > 0.5;
   if (rearVisible) {
-    const washOpen = smooth01((-cosYaw + 0.18) / 0.52 + underPitch * 0.45);
-    const foldInkOpen = smooth01((-cosYaw - 0.18) / 0.42 + underPitch * 0.35);
     for (const sign of [-1, 1]) {
       if (!cel) {
         const cheekFacing = facingOf(sign * 0.18, 0.12, -0.97);
@@ -797,24 +899,17 @@ function drawPelvisCreaseAccents(
             [sign * 0.094, -0.058, -0.084],
             [sign * 0.11, -0.028, -0.062],
           ];
-          const foldPts: [number, number][] = [];
-          for (const [lx, ly, lz] of anchors) {
-            if (occBuf?.isPelvisPointOccluded(lx, ly, lz, 0.012)) continue;
-            foldPts.push(projPt(lx, ly, lz));
-          }
-          if (foldPts.length >= 3) {
-            fillTaperedPolyCurve(ctx, foldPts, Math.max(0.42 * unit, outlineW * 0.6), rgbaOf(skinInk, baseStrength * foldInkOpen * 0.52));
-          }
+          const pts3 = anchors.map(([lx, ly, lz]) => projPtZ(lx, ly, lz));
+          recordPolylineZ(pts3);
+          const foldPts: [number, number][] = pts3.map(([x, y]) => [x, y]);
+          fillTaperedPolyCurve(targetCtx, foldPts, Math.max(0.42 * unit, outlineW * 0.6), rgbaOf(skinInk, baseStrength * foldInkOpen * 0.52));
         }
       }
     }
   }
 
   // 3. Connected groin / inguinal / labiocrural contour cradling the vulva & perineum between thighs and hips.
-  if (cosYaw > -0.15 || underPitch > 0.18) {
-    const groinOpen = smooth01((cosYaw + 0.15) / 0.55 + underPitch * 0.65);
-    const frontFacing = clamp(Math.max(facingOf(0, -0.35, 0.92), underPitch * 0.85), 0, 1);
-    const alphaGroin = groinOpen * frontFacing * (cel ? 0.44 : 0.36);
+  if (frontVisible) {
     if (alphaGroin > 0.04) {
       for (const sign of [-1, 1]) {
         const gAnchors: [number, number, number][] = [
@@ -824,15 +919,11 @@ function drawPelvisCreaseAccents(
           [sign * 0.038, -0.075, 0.002],
           [sign * 0.046, -0.068, -0.04],
         ];
-        const gPts: [number, number][] = [];
-        for (const [lx, ly, lz] of gAnchors) {
-          if (occBuf?.isPelvisPointOccluded(lx, ly, lz, 0.01)) continue;
-          gPts.push(projPt(lx, ly, lz));
-        }
-        if (gPts.length >= 3) {
-          const gFacing = clamp(facingOf(sign * 0.25, -0.4, 0.88) + underPitch * 0.4, 0.2, 1);
-          fillTaperedPolyCurve(ctx, gPts, Math.max(0.36 * unit, outlineW * 0.48), rgbaOf(skinInk, alphaGroin * gFacing));
-        }
+        const pts3 = gAnchors.map(([lx, ly, lz]) => projPtZ(lx, ly, lz));
+        recordPolylineZ(pts3);
+        const gPts: [number, number][] = pts3.map(([x, y]) => [x, y]);
+        const gFacing = clamp(facingOf(sign * 0.25, -0.4, 0.88) + underPitch * 0.4, 0.2, 1);
+        fillTaperedPolyCurve(targetCtx, gPts, Math.max(0.36 * unit, outlineW * 0.48), rgbaOf(skinInk, alphaGroin * gFacing));
       }
     }
     if (!cel) {
@@ -843,5 +934,34 @@ function drawPelvisCreaseAccents(
         drawSoftWash(ctx, gx, gy, 2.2 * unit, 1.8 * unit, shadowMix, groinOpen * clamp(gDot, 0, 1) * 0.16);
       }
     }
+  }
+
+  if (cctx && occBuf) {
+    if (creaseSegs.length > 0 && dw > 0 && dh > 0) {
+      const creaseZAt = (fx: number, fy: number): number => {
+        let bestD2 = Infinity;
+        let bestZ = -Infinity;
+        for (let i = 0; i < creaseSegs.length; i++) {
+          const s = creaseSegs[i]!;
+          const dx = s.x1 - s.x0, dy = s.y1 - s.y0;
+          const len2 = dx * dx + dy * dy || 1e-6;
+          const t = clamp(((fx - s.x0) * dx + (fy - s.y0) * dy) / len2, 0, 1);
+          const cx = s.x0 + dx * t - fx;
+          const cy = s.y0 + dy * t - fy;
+          const d2 = cx * cx + cy * cy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestZ = lerp(s.z0, s.z1, t);
+          }
+        }
+        return bestZ;
+      };
+      occBuf.maskPelvisOcclusion(cctx, creaseZAt, 0.01);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(cCanvas as CanvasImageSource, dx0, dy0, dw, dh, dx0, dy0, dw, dh);
+      ctx.restore();
+    }
+    cctx.restore();
   }
 }

@@ -203,13 +203,48 @@ function renderSingleActor(
     return { upper: at(upperSeg), lower: at(lowerSeg) };
   };
 
-  const drawArm = (side: 'l' | 'r') => {
+  const unionInk = !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
+  const bareBiped = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed';
+  const bareArm =
+    bareBiped &&
+    !!species.armPairs &&
+    !!frame.bones.lUpperArm &&
+    !!frame.bones.lForeArm &&
+    !!frame.bones.rUpperArm &&
+    !!frame.bones.rForeArm &&
+    (!palette.topStyle || palette.topStyle === 'none' || palette.topStyle === 'tank' || palette.topStyle === 'strapless');
+  const underPitch = clamp(-Math.sin(frame.viewPitchRad ?? 0) / 0.86, 0, 1);
+  const cosYaw = Math.cos(frame.viewYawRad);
+  const absSinYaw = Math.abs(Math.sin(frame.viewYawRad));
+  const smooth01 = (t: number) => {
+    const c = clamp(t, 0, 1);
+    return c * c * (3 - 2 * c);
+  };
+  const armInnerAlpha = smooth01((absSinYaw - 0.14) / 0.28) * 0.78;
+  const armAxillaStr = smooth01((absSinYaw - 0.18) / 0.34) * 0.72;
+  const legInnerAlpha =
+    Math.max(smooth01((absSinYaw - 0.1) / 0.22), clamp(Math.abs((frame.joints.lKnee?.z ?? 0) - (frame.joints.rKnee?.z ?? 0)) * 4, 0, 1)) * 0.78;
+
+  const drawArm = (side: 'l' | 'r', overTorso = false) => {
     if(!species.armPairs)return;
     if(drawing && dressed)return drawing.arm(side);
     const upper = frame.bones[`${side}UpperArm`]!;
     const fore = frame.bones[`${side}ForeArm`]!;
     const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-    drawAnimeJointedLimb(ctx, upper, fore, skinFill, skinBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, 0.09, true, true, species.surface, { kind: 'arm', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX });
+    drawAnimeJointedLimb(ctx, upper, fore, skinFill, skinBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, 0.09, true, true, species.surface, {
+      kind: 'arm',
+      side,
+      sinYaw,
+      isBackView: frame.isBackView,
+      flipX: frame.flipX,
+      unionInk: bareArm,
+      innerContourOutside: bareArm && overTorso ? torsoSilhouette : undefined,
+      innerContourAlpha: armInnerAlpha,
+      proximalFeather: bareArm && overTorso ? torsoSilhouette : undefined,
+      armAxillaCrease: bareArm && overTorso && torsoSilhouette && armAxillaStr > 0.05
+        ? { torso: torsoSilhouette, strength: armAxillaStr, trunkX: frame.joints.chest.x }
+        : undefined,
+    });
     if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
       drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
     }
@@ -217,10 +252,9 @@ function renderSingleActor(
     drawAnimeHand(ctx, fore.end, fore.start, fore.radiusEnd * 1.05, skinFill, palette, style, frame.scalePx, side === 'l' ? 1 : -1, species.surface);
   };
 
-  // Union outline: torso + bipedal legs share one silhouette line. Their double-weight strokes go
-  // under every fill first; each part then paints without its own outer outline, so no seam is
-  // inked where the thighs meet the pelvis.
-  const unionInk = !(drawing && dressed) && !species.hideBipedalLegs && !!frame.bones.lThigh && !!frame.bones.rThigh;
+  // Union outline: torso + bipedal legs (and bare arms when un-sleeved) share one silhouette line.
+  // Their double-weight strokes go under every fill first; each part then paints without its own outer
+  // outline, so no seam is inked where thighs meet pelvis or bare shoulders meet torso.
   // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
   const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
   const sheet = model?.torso ?? null;
@@ -246,6 +280,14 @@ function renderSingleActor(
     if (!unionInk) return;
     torsoSilhouette = drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style, species.surface, { pass: 'ink', sheet, pelvisShell });
     hookCtx.bodySilhouette = torsoSilhouette;
+    if (bareArm) {
+      const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+      for (const side of ['l', 'r'] as const) {
+        const upper = frame.bones[`${side}UpperArm`]!;
+        const fore = frame.bones[`${side}ForeArm`]!;
+        drawAnimeJointedLimb(ctx, upper, fore, skinFill, skinBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, 0.09, true, true, species.surface, { kind: 'arm', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, pass: 'ink' });
+      }
+    }
     for (const side of ['l', 'r'] as const) {
       const { thigh, shin, opts } = legArgs(side);
       const legPath = drawAnimeJointedLimb(ctx, thigh, shin, skinFill, skinBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, { ...opts, pass: 'ink' });
@@ -257,10 +299,6 @@ function renderSingleActor(
   const legHipDiff = (frame.joints.lHip?.z ?? 0) - (frame.joints.rHip?.z ?? 0);
   const frontLegSide: 'l' | 'r' = Math.abs(legHipDiff) > 1e-4 ? (legHipDiff >= 0 ? 'l' : 'r') : frontSide;
   const backLegSide: 'l' | 'r' = frontLegSide === 'l' ? 'r' : 'l';
-  const bareBiped = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed';
-  const underPitch = clamp(-Math.sin(frame.viewPitchRad ?? 0) / 0.86, 0, 1);
-  const cosYaw = Math.cos(frame.viewYawRad);
-  const absSinYaw = Math.abs(Math.sin(frame.viewYawRad));
   const backKneeZ = frame.bones[`${backLegSide}Thigh`]?.end.z ?? 0;
   const hipsZ = frame.joints.hips.z;
   const bothLegsOverTorso = bareBiped && backKneeZ > hipsZ + 0.04;
@@ -280,6 +318,7 @@ function renderSingleActor(
       ...opts,
       unionInk,
       innerContourOutside: unionInk && isFrontLeg ? torsoSilhouette : undefined,
+      innerContourAlpha: legInnerAlpha,
       proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
       medialContourInTorso: useMedialContour && torsoSilhouette ? { torso: torsoSilhouette, strength: medialStr } : undefined,
     });
@@ -313,6 +352,8 @@ function renderSingleActor(
   let didUnionWrap = false;
   let backLegDrawn = false;
   let frontLegDrawn = false;
+  let torsoDrawn = false;
+  let frontArmDrawn = false;
   const finishBareLegsOverTorso = () => {
     if (!backLegDrawn) {
       drawLeg(backLegSide, bothLegsOverTorso);
@@ -329,7 +370,10 @@ function renderSingleActor(
         if(drawing)drawing.backHair();else drawAnimeBackHair(ctx, frame, palette, hairFill, style, species.surface);
         break;
       case 'back-arm':
-        if (!rearInFront) drawArm(backSide);
+        if (!rearInFront) {
+          if (bareArm) inkOnce();
+          drawArm(backSide, false);
+        }
         break;
       case 'back-leg':
         inkOnce();
@@ -343,7 +387,8 @@ function renderSingleActor(
         hookCalls += invokeAttachmentHooks(hooks, 'under-clothes', hookCtx);
         const canUnionWrap = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed' && !!pelvisShell && !!torsoSilhouette && !!lLegSilhouette && !!rLegSilhouette;
         didUnionWrap = canUnionWrap;
-        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk, sheet, pelvisShell, skipPelvisWrap: canUnionWrap });
+        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, skinFill, style,species.surface, { unionInk, bareArmUnion: bareArm, sheet, pelvisShell, skipPelvisWrap: canUnionWrap });
+        torsoDrawn = true;
         hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
         if (bareBiped) finishBareLegsOverTorso();
         break;
@@ -399,9 +444,15 @@ function renderSingleActor(
         hookCalls += invokeAttachmentHooks(hooks, 'over-head', hookCtx);
         break;
       case 'front-arm':
-        drawArm(frontSide);
+        if (bareArm && !torsoDrawn) break;
+        drawArm(frontSide, bareArm);
+        frontArmDrawn = true;
         break;
     }
+  }
+  if (bareArm && !frontArmDrawn) {
+    drawArm(frontSide, true);
+    frontArmDrawn = true;
   }
 
   // At the back the hindquarters occlude the upright torso and arms.
