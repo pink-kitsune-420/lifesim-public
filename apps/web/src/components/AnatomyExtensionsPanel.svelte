@@ -103,6 +103,26 @@
 
   type PresetItem = NonNullable<AnatomyModExtension['studioPresets']>[number];
   type PresetGroup = { group: string; items: PresetItem[] };
+  type RefGroup = NonNullable<AnatomyModExtension['anatomyReference']>[number];
+
+  function filterReference(ref: RefGroup[] | undefined, rawQuery: string): RefGroup[] {
+    if (!ref?.length) return [];
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) return ref;
+    return ref
+      .map((grp) => ({
+        group: grp.group,
+        terms: grp.group.toLowerCase().includes(q)
+          ? grp.terms
+          : grp.terms.filter(
+              (t) =>
+                t.term.toLowerCase().includes(q) ||
+                (t.latin?.toLowerCase().includes(q) ?? false) ||
+                t.summary.toLowerCase().includes(q),
+            ),
+      }))
+      .filter((grp) => grp.terms.length > 0);
+  }
 
   function groupPresets(presets: PresetItem[]): PresetGroup[] {
     const map = new Map<string, PresetItem[]>();
@@ -297,6 +317,30 @@
               {/if}
             </details>
           {/each}
+          {@const matchedRef = filterReference(ext.anatomyReference, query)}
+          {#if matchedRef.length}
+            <details class="ext-section ext-ref" open={!!query.trim()}>
+              <summary class="ext-section-head">
+                <span>Anatomy reference &amp; terminology</span>
+                <small class="ext-count">{matchedRef.reduce((n, g) => n + g.terms.length, 0)}</small>
+              </summary>
+              <div class="ext-ref-groups">
+                {#each matchedRef as rg (rg.group)}
+                  <div class="ext-ref-group">
+                    <span class="ext-group-label">{rg.group}</span>
+                    <dl class="ext-ref-list">
+                      {#each rg.terms as t (t.term)}
+                        <div class="ext-ref-item">
+                          <dt><strong>{t.term}</strong>{#if t.latin} <em>({t.latin})</em>{/if}</dt>
+                          <dd>{t.summary}</dd>
+                        </div>
+                      {/each}
+                    </dl>
+                  </div>
+                {/each}
+              </div>
+            </details>
+          {/if}
         {/if}
       </section>
     {/each}
@@ -440,5 +484,39 @@
     border-color: var(--sodium, #ffba60);
     background: color-mix(in srgb, var(--sodium, #ffba60) 18%, var(--raised));
     color: var(--sodium, #ffba60);
+  }
+  .ext-ref-groups {
+    display: grid;
+    gap: 0.6rem;
+  }
+  .ext-ref-group {
+    display: grid;
+    gap: 0.3rem;
+  }
+  .ext-ref-list {
+    margin: 0;
+    display: grid;
+    gap: 0.32rem;
+  }
+  .ext-ref-item {
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.45rem;
+    background: color-mix(in srgb, var(--sunken) 78%, transparent);
+    border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  }
+  .ext-ref-item dt {
+    font-size: 0.78rem;
+    color: var(--paper);
+  }
+  .ext-ref-item dt em {
+    color: var(--sodium, #ffba60);
+    font-style: italic;
+    font-weight: 400;
+  }
+  .ext-ref-item dd {
+    margin: 0.14rem 0 0;
+    font-size: 0.74rem;
+    color: var(--muted);
+    line-height: 1.38;
   }
 </style>

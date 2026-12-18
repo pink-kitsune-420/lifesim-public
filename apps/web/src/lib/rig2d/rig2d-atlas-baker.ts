@@ -3,7 +3,8 @@
 // swatches (skin grain, fabric weave, hair sheen, optional 3D snapshot capture) so
 // the 2D skeletal puppet shares the exact palette and art-style surface feel of 3D.
 
-import type { ArtStylePreset, RigPalette } from '@lifesim/bundled';
+import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
+import { mixHexColors, rgbaOf } from './anime-style-helpers';
 
 export interface Rig2DAtlasPack {
   key: string;
@@ -51,33 +52,49 @@ function paintSkinTile(c: HTMLCanvasElement, palette: RigPalette, style: ArtStyl
   const ctx = c.getContext('2d');
   if (!ctx) return;
   const s = c.width;
-  ctx.fillStyle = palette.skin;
+  const base = gradeHex(palette.skin, style.render);
+  const shade = gradeHex(palette.skinShade, style.render);
+  const warmSub = mixHexColors(base, '#e89684', 0.24);
+  ctx.fillStyle = base;
   ctx.fillRect(0, 0, s, s);
+
+  // Subtle living-skin subsurface mottling & tactile micro-grain across all illustrated styles
+  for (let i = 0; i < 24; i++) {
+    const x = ((i * 53 + 17) % 97) * (s / 97);
+    const y = ((i * 37 + 11) % 89) * (s / 89);
+    const rx = 5 + (i % 4) * 2.5;
+    const ry = 3.5 + ((i * 3) % 4) * 1.8;
+    ctx.fillStyle = i % 2 === 0 ? rgbaOf(warmSub, 0.036) : rgbaOf(shade, 0.028);
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, (i * 0.6) % Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let y = 0; y < s; y += 3) {
+    for (let x = (y % 6 === 0 ? 0 : 1); x < s; x += 3) {
+      ctx.fillStyle = (x * 7 + y * 13) & 4 ? rgbaOf(shade, 0.02) : rgbaOf('#fff5ee', 0.022);
+      ctx.fillRect(x, y, 1.5, 1.5);
+    }
+  }
 
   if (style.id === 'painterly-cozy') {
     // Soft gouache brushwork grain
-    ctx.globalAlpha = 0.08;
     for (let i = 0; i < 42; i++) {
       const x = (i * 29) % s;
       const y = (i * 19) % s;
-      ctx.fillStyle = i % 2 === 0 ? palette.skinShade : '#fff6eb';
+      ctx.fillStyle = i % 2 === 0 ? rgbaOf(shade, 0.07) : 'rgba(255,246,235,0.07)';
       ctx.fillRect(x, y, 10, 3);
     }
-    ctx.globalAlpha = 1;
   } else if (style.id === 'editorial-realism') {
     // Subtle micro-pore tonal stipple
-    ctx.globalAlpha = 0.05;
     for (let y = 0; y < s; y += 4) {
       for (let x = 0; x < s; x += 4) {
-        ctx.fillStyle = (x * 7 + y * 13) & 4 ? palette.skinShade : '#ffffff';
+        ctx.fillStyle = (x * 7 + y * 13) & 4 ? rgbaOf(shade, 0.045) : 'rgba(255,255,255,0.045)';
         ctx.fillRect(x, y, 2, 2);
       }
     }
-    ctx.globalAlpha = 1;
   } else if (style.id === 'semi-realistic-illustrated') {
     // Subtle graphic paper tooth
-    ctx.globalAlpha = 0.055;
-    ctx.strokeStyle = palette.skinShade;
+    ctx.strokeStyle = rgbaOf(shade, 0.05);
     ctx.lineWidth = 0.7;
     for (let i = -s; i < s * 2; i += 8) {
       ctx.beginPath();
@@ -85,7 +102,6 @@ function paintSkinTile(c: HTMLCanvasElement, palette: RigPalette, style: ArtStyl
       ctx.lineTo(i - s * 0.4, s);
       ctx.stroke();
     }
-    ctx.globalAlpha = 1;
   }
 }
 

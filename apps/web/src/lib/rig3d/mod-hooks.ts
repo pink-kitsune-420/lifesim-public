@@ -57,9 +57,20 @@ export interface Rig3DModFrameContext {
   ) => void;
 }
 
+export interface Rig3DAnatomyLandmark {
+  id: string;
+  label: string;
+  latin?: string;
+  summary: string;
+  worldPos: THREE.Vector3;
+  worldNormal?: THREE.Vector3;
+  region?: 'chest' | 'lower' | 'rear' | 'face';
+}
+
 export interface Rig3DAttachmentInstance {
   /** Local shape templates for this rig. Picking one copies data into the current scene. */
   sceneShapes?: readonly Rig3DObjectShapeSpec[];
+  getLandmarks?: () => readonly Rig3DAnatomyLandmark[];
   update?: (frame: Rig3DModFrameContext) => void;
   dispose?: () => void;
 }

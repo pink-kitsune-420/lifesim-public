@@ -5138,6 +5138,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     update,
     updateVisibility,
     getJointWorldPositions,
+    getAnatomyLandmarks: () => {
+      const out: import('./mod-hooks').Rig3DAnatomyLandmark[] = [];
+      for (const inst of mountedAttachments) {
+        const list = inst.getLandmarks?.();
+        if (list?.length) out.push(...list);
+      }
+      return out;
+    },
     getQuadrupedLoad: bodyPlan.lowerBody === 'quadruped' ? () => readQuadrupedLoad(bonesByName) : undefined,
     getBoundingMetrics,
     dispose,

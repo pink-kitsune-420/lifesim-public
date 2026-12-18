@@ -7,7 +7,7 @@
   import { readRims } from '../lib/rig2d/port-section';
   import { renderRig2DStage } from '../lib/rig2d';
   import { isAdultHooksAllowed, resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
-  import { subscribeRig3DModHooks } from '../lib/rig3d/mod-hooks';
+  import { subscribeRig3DModHooks, type Rig3DAnatomyLandmark } from '../lib/rig3d/mod-hooks';
   const editor = useStudio();
   import StudioClothing from './StudioClothing.svelte';
   let wardrobe = $state<StudioClothing>();
@@ -228,6 +228,41 @@
   let viewExportOpen = $state(false);
   let touchBrushPainting = false;
   let lastBrushMs = 0;
+
+  type ProjectedLandmark = {
+    id: string;
+    label: string;
+    latin?: string;
+    summary: string;
+    sx: number;
+    sy: number;
+    ly: number;
+    side: -1 | 1;
+  };
+  let anatomyLabelMode = $state<'off' | 'hover' | 'all'>('hover');
+  let hasAnatomyLandmarks = $state(false);
+  let pointerHover = $state<{ x: number; y: number } | null>(null);
+  let viewportW = $state(480);
+  let viewportH = $state(360);
+  let projectedLandmarks = $state.raw<ProjectedLandmark[]>([]);
+  let lastProjCache: ProjectedLandmark[] = [];
+  const hoveredLandmark = $derived.by(() => {
+    if (anatomyLabelMode === 'off' || !pointerHover || dragging || sculpting || clothing || touchToolMode) return null;
+    let best: ProjectedLandmark | null = null;
+    let bestDist = 36;
+    for (const lm of projectedLandmarks) {
+      const d = Math.hypot(lm.sx - pointerHover.x, lm.sy - pointerHover.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = lm;
+      }
+    }
+    return best;
+  });
+  function cycleAnatomyLabelMode() {
+    anatomyLabelMode = anatomyLabelMode === 'off' ? 'hover' : anatomyLabelMode === 'hover' ? 'all' : 'off';
+    if (anatomyLabelMode === 'off') projectedLandmarks = lastProjCache = [];
+  }
 
   const activePointers = new Map<number, { x: number; y: number }>();
   let dragging = false;
@@ -1468,6 +1503,85 @@
     for (const s of savedMats) s.mesh.material = s.mat;
     for (const h of hidden) h.obj.visible = h.vis;
     for (const o of outlineSaves) (o.mat.uniforms.uOutlineColor!.value as THREE.Color).copy(o.col);
+
+    // Project 3D anatomy landmarks into viewport coordinates for Off / Hover / All labels
+    const rawLms: Rig3DAnatomyLandmark[] = rig?.getAnatomyLandmarks?.() ?? [];
+    const nextHasLms = rawLms.length > 0;
+    if (hasAnatomyLandmarks !== nextHasLms) hasAnatomyLandmarks = nextHasLms;
+    if (anatomyLabelMode !== 'off' && nextHasLms && passMode === 'color' && !interiorActive && !compact && !paired && !importedBuffer) {
+      if (viewportW !== cw) viewportW = cw;
+      if (viewportH !== ch) viewportH = ch;
+      const fullOverviewIds = new Set(['nipple', 'labia-majora', 'vaginal', 'shaft', 'scrotum', 'anal']);
+      const visibleLms = rawLms.filter((lm) => {
+        if (cameraMode === 'upper' || cameraMode === 'bust') return lm.region === 'chest';
+        if (cameraMode === 'lower' || cameraMode === 'perineal') return lm.region === 'lower';
+        if (cameraMode === 'rear') return lm.region === 'rear';
+        if (cameraMode === 'face' || cameraMode === 'mouth' || cameraMode === 'hands') return false;
+        if (cameraMode.startsWith('port-')) {
+          if (inspectionPortId === 'anal') return lm.region === 'rear';
+          if (inspectionPortId === 'mouth' || inspectionPortId === 'oral') return false;
+          return lm.region === 'lower';
+        }
+        return liveZoom >= 1.8 || fullOverviewIds.has(lm.id);
+      });
+      const camPos = activeCam.position;
+      const projList: ProjectedLandmark[] = [];
+      const toCam = new THREE.Vector3();
+      const ndc = new THREE.Vector3();
+      for (const lm of visibleLms) {
+        if (lm.worldNormal) {
+          toCam.subVectors(camPos, lm.worldPos).normalize();
+          if (lm.worldNormal.dot(toCam) < -0.22) continue;
+        }
+        ndc.copy(lm.worldPos).project(activeCam);
+        if (ndc.z < -1 || ndc.z > 1) continue;
+        const sx = (ndc.x * 0.5 + 0.5) * cw;
+        const sy = (-ndc.y * 0.5 + 0.5) * ch;
+        if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx < 8 || sx > cw - 8 || sy < 8 || sy > ch - 8) continue;
+        projList.push({
+          id: lm.id,
+          label: lm.label,
+          latin: lm.latin,
+          summary: lm.summary,
+          sx,
+          sy,
+          ly: sy,
+          side: sx < cw * 0.5 ? -1 : 1,
+        });
+      }
+      if (anatomyLabelMode === 'all' && projList.length) {
+        const left = projList.filter((p) => p.side < 0).sort((a, b) => a.sy - b.sy);
+        const right = projList.filter((p) => p.side >= 0).sort((a, b) => a.sy - b.sy);
+        const minGap = 28;
+        const pack = (col: ProjectedLandmark[]) => {
+          for (let i = 0; i < col.length; i++) {
+            const prev = i === 0 ? 34 - minGap : col[i - 1]!.ly;
+            col[i]!.ly = Math.max(col[i]!.sy, prev + minGap);
+          }
+          if (col.length && col[col.length - 1]!.ly > ch - 26) {
+            col[col.length - 1]!.ly = ch - 26;
+            for (let i = col.length - 2; i >= 0; i--) {
+              col[i]!.ly = Math.min(col[i]!.ly, col[i + 1]!.ly - minGap);
+            }
+          }
+        };
+        pack(left);
+        pack(right);
+      }
+      const unchanged =
+        lastProjCache.length === projList.length &&
+        projList.every((p, i) => {
+          const prev = lastProjCache[i]!;
+          return prev.id === p.id && Math.abs(prev.sx - p.sx) < 0.75 && Math.abs(prev.sy - p.sy) < 0.75 && Math.abs(prev.ly - p.ly) < 0.75;
+        });
+      if (!unchanged) {
+        lastProjCache = projList;
+        projectedLandmarks = projList;
+      }
+    } else if (lastProjCache.length) {
+      lastProjCache = [];
+      projectedLandmarks = [];
+    }
   }
 
   function initWebGL() {
@@ -2130,6 +2244,12 @@
   }
 
   function onPointerMove(e: PointerEvent) {
+    if (anatomyLabelMode !== 'off' && !dragging && !sculpting && !clothing && !touchToolMode && viewportEl) {
+      const rect = viewportEl.getBoundingClientRect();
+      pointerHover = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    } else if (dragging && pointerHover) {
+      pointerHover = null;
+    }
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touchBrushPainting && touchToolMode) {
@@ -2557,6 +2677,7 @@
       onblur={() => flight?.clear()}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
+      onpointerleave={() => (pointerHover = null)}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
       onlostpointercapture={onPointerUp}
@@ -2576,6 +2697,67 @@
         <div class="reference" style:width={split + '%'}><img alt="Pinned preview" src={reference.image} /></div>
       {/if}
       {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
+      {#if anatomyLabelMode !== 'off' && hasAnatomyLandmarks && !compact && !paired && !importedBuffer && passMode === 'color'}
+        <div class="rig3d-landmark-overlay" aria-hidden="true">
+          <svg class="rig3d-landmark-svg" viewBox={`0 0 ${viewportW} ${viewportH}`}>
+            {#each projectedLandmarks as lm (lm.id)}
+              {@const isHot = hoveredLandmark?.id === lm.id}
+              {#if anatomyLabelMode === 'all'}
+                {@const edgeX = lm.side < 0 ? 12 : viewportW - 12}
+                <polyline
+                  points={`${lm.sx},${lm.sy} ${(lm.sx + edgeX) * 0.5},${lm.ly} ${edgeX},${lm.ly}`}
+                  fill="none"
+                  stroke="rgba(8,16,20,0.88)"
+                  stroke-width={isHot ? 4.0 : 3.2}
+                  opacity={hoveredLandmark && !isHot ? 0.35 : 0.95}
+                />
+                <polyline
+                  points={`${lm.sx},${lm.sy} ${(lm.sx + edgeX) * 0.5},${lm.ly} ${edgeX},${lm.ly}`}
+                  fill="none"
+                  stroke={isHot ? '#ffd695' : 'rgba(116,255,226,0.85)'}
+                  stroke-width={isHot ? 2.2 : 1.6}
+                  opacity={hoveredLandmark && !isHot ? 0.35 : 0.98}
+                />
+              {/if}
+              {#if isHot || anatomyLabelMode === 'all' || pointerHover}
+                <circle
+                  cx={lm.sx}
+                  cy={lm.sy}
+                  r={isHot ? 5.5 : anatomyLabelMode === 'hover' ? 4.0 : 3.4}
+                  fill={isHot ? '#ffd695' : 'rgba(116,255,226,0.88)'}
+                  stroke="rgba(8,16,20,0.92)"
+                  stroke-width="1.5"
+                />
+              {/if}
+            {/each}
+          </svg>
+          {#if anatomyLabelMode === 'all'}
+            {#each projectedLandmarks as lm (lm.id)}
+              {@const isHot = hoveredLandmark?.id === lm.id}
+              <div
+                class="lm-pill"
+                class:hot={isHot}
+                class:dim={!!hoveredLandmark && !isHot}
+                class:right={lm.side >= 0}
+                style={`top:${lm.ly}px;${lm.side < 0 ? 'left:12px;' : 'right:12px;'}`}
+              >
+                {lm.label}
+              </div>
+            {/each}
+          {/if}
+          {#if hoveredLandmark}
+            {@const tipLeft = hoveredLandmark.sx > viewportW * 0.55}
+            <div
+              class="lm-tooltip"
+              style={`left:${Math.max(12, Math.min(viewportW - 262, tipLeft ? hoveredLandmark.sx - 258 : hoveredLandmark.sx + 16))}px;top:${Math.max(12, Math.min(viewportH - 96, hoveredLandmark.sy - 36))}px;`}
+            >
+              <strong>{hoveredLandmark.label}</strong>
+              {#if hoveredLandmark.latin}<em>{hoveredLandmark.latin}</em>{/if}
+              <span>{hoveredLandmark.summary}</span>
+            </div>
+          {/if}
+        </div>
+      {/if}
     {#if sectionOpen && reviewMode && !importedBuffer}
       {#key reviewScope + (paired?'cast':'solo')}
         <PortSection bind:this={section} id={inspectionPortId} pair={!!paired} creator={reviewMode==='creator'}
@@ -2610,6 +2792,18 @@
           {#if reviewMode && !importedBuffer}
             <button type="button" class="hud-btn" class:on={sectionOpen} aria-pressed={sectionOpen}
               onclick={() => (sectionOpen = !sectionOpen)} title="Inspect the opening and contact depth">Section</button>
+          {/if}
+          {#if hasAnatomyLandmarks && !compact && !paired && !importedBuffer && passMode === 'color'}
+            <button
+              type="button"
+              class="hud-btn"
+              class:on={anatomyLabelMode !== 'off'}
+              aria-pressed={anatomyLabelMode !== 'off'}
+              onclick={cycleAnatomyLabelMode}
+              title="Cycle on-anatomy reference labels: Off / Hover / All"
+            >
+              {anatomyLabelMode === 'off' ? 'Labels: Off' : anatomyLabelMode === 'hover' ? 'Labels: Hover' : 'Labels: All'}
+            </button>
           {/if}
           <div class="hud-seg" role="group" aria-label="Render mode">
             <button
@@ -3154,6 +3348,65 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
+  }
+  .rig3d-landmark-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 3;
+  }
+  .rig3d-landmark-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .lm-pill {
+    position: absolute;
+    transform: translateY(-50%);
+    background: rgba(9, 17, 23, 0.94);
+    border: 1px solid rgba(116, 255, 226, 0.65);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 0.16rem 0.5rem;
+    font-size: 0.76rem;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    transition: opacity 0.12s, border-color 0.12s;
+  }
+  .lm-pill.hot {
+    border-color: #ffd695;
+    color: #ffd695;
+    background: rgba(9, 17, 23, 0.98);
+  }
+  .lm-pill.dim {
+    opacity: 0.38;
+  }
+  .lm-tooltip {
+    position: absolute;
+    width: 248px;
+    background: rgba(9, 17, 23, 0.96);
+    border: 1px solid rgba(255, 214, 149, 0.78);
+    border-radius: 8px;
+    padding: 0.52rem 0.68rem;
+    display: grid;
+    gap: 0.14rem;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+  }
+  .lm-tooltip strong {
+    font-size: 0.82rem;
+    color: #ffffff;
+  }
+  .lm-tooltip em {
+    font-size: 0.74rem;
+    color: #ffd695;
+    font-style: italic;
+  }
+  .lm-tooltip span {
+    font-size: 0.74rem;
+    color: #d6e4e7;
+    line-height: 1.36;
   }
   .rig3d-canvas.hidden,
   .rig3d-overlay-2d.hidden,

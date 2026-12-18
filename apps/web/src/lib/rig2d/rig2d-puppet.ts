@@ -191,7 +191,8 @@ function renderSingleActor(
     if(drawing && dressed)return drawing.arm(side);
     const upper = frame.bones[`${side}UpperArm`]!;
     const fore = frame.bones[`${side}ForeArm`]!;
-    drawAnimeJointedLimb(ctx, upper, fore, skinFill, skinBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, 0.09, true, true, species.surface);
+    const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+    drawAnimeJointedLimb(ctx, upper, fore, skinFill, skinBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, 0.09, true, true, species.surface, { kind: 'arm', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX });
     if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
       drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
     }
@@ -595,6 +596,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
 
 // Draw into an existing composited scene without clearing the other tracks.
 export function paintRigActor(ctx: CanvasRenderingContext2D, frame: Rig2DActorFrame, actor: Rig2DPuppetActorInput, style: ArtStylePreset, zoom = 1) {
-  return renderSingleActor(ctx,frame,null,actor,null,style,frame.elapsedSeconds,false,actor.palette.aura,null,0,
+  const useHybridTex = actor.illustration !== 'pixel' && actor.illustration !== 'ink';
+  return renderSingleActor(ctx,frame,null,actor,null,style,frame.elapsedSeconds,useHybridTex,actor.palette.aura,null,0,
     rig2DAttachmentHooksOf({actorAge: actor.actorAge ?? actor.palette.age}),zoom);
 }

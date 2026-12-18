@@ -445,6 +445,14 @@ export function drawAnimeHeadAndFace(
     traceHead();
     ctx.stroke();
   }
+  const viewPitch = frame.viewPitchRad ?? 0;
+  if (viewPitch < -0.15) {
+    const chinShade = clamp((-viewPitch - 0.15) / 0.85, 0, 1);
+    ctx.beginPath();
+    ctx.ellipse(0, r * 0.86, r * 0.82, r * 0.28, 0, 0, Math.PI * 2);
+    ctx.fillStyle = rgbaOf(skinShade, 0.28 * chinShade);
+    ctx.fill();
+  }
   ctx.restore();
 
   if (outlineW > 0) {
@@ -466,8 +474,9 @@ export function drawAnimeHeadAndFace(
   }
 
   // Clean anime eye spacing (1 full eye-width gap across nose bridge across front & 3/4)
+  const pitchShiftY = Math.sin(frame.viewPitchRad ?? 0) * r * 0.26;
   const faceShiftX = isProfile ? dir * r * 0.38 : (frame.lookBackActive ? dir * 0.24 : sinYaw * 0.24) * r;
-  const eyeY = r * 0.08;
+  const eyeY = r * 0.08 + pitchShiftY;
   const eyeSpan = r * 0.41 * clamp(Math.abs(cosYaw) * 0.7 + 0.34, 0.4, 1);
   const eyeW = r * 0.175 * eyeScale * (isProfile ? 0.72 : 1);
   const eyeH = r * 0.145 * eyeScale;
@@ -604,7 +613,7 @@ export function drawAnimeHeadAndFace(
 
   // Mouth
   const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
-  const my = r * 0.58;
+  const my = eyeY + r * 0.5;
   drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile, zScale);
 
   // Subtle facial hair (stubble / goatee / beard)

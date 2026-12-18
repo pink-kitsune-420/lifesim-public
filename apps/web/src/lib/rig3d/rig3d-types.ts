@@ -363,6 +363,8 @@ export interface Rig3DInstance {
   getBoundingMetrics: () => { minY: number; maxY: number; centerY: number; height: number };
   /** Pose signals (hip flexion/abduction, cleft spread) from the last update (T-2518). */
   getPoseSignals?: () => Rig3DPoseSignals;
+  /** Optional projected 3D anatomy landmarks returned by active mods/attachments. */
+  getAnatomyLandmarks?: () => import('./mod-hooks').Rig3DAnatomyLandmark[];
   /** Register a torso surface region; null when refused (e.g. adult-only on a character under 18). */
   registerSurfaceRegion?: (spec: Rig3DSurfaceRegionSpec) => Rig3DSurfaceRegionHandle | null;
   /** Pose correctives on torso_skin and their current influences. */

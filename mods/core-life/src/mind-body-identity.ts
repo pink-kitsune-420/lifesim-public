@@ -116,6 +116,11 @@ export interface AnatomyModExtension {
     fields: string[];
     choices: { id: string; label: string; description: string; contour: number; values: Record<string, string | number> }[];
   };
+  /** Optional studio anatomy reference glossary surfaced in searchable studio panels. */
+  anatomyReference?: {
+    group: string;
+    terms: { term: string; latin?: string; summary: string }[];
+  }[];
   /** Freeze inferred selections before a shape edit. Never receives the game or identity record. */
   preserveShapeDefaults?: (
     values: Readonly<Record<string, string | number | boolean>>,

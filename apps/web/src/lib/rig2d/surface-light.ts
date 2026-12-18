@@ -83,9 +83,18 @@ export function surfaceLight(c: CanvasRenderingContext2D, style: ArtStylePreset,
     if (angle) c.rotate(angle);
     c.scale(rx, ry);
     const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
-    g.addColorStop(0, rgbaOf(color, alpha));
-    g.addColorStop(p.pixel ? 0.59 : 0.46, rgbaOf(color, alpha * (p.pixel ? 1 : 0.62)));
-    g.addColorStop(p.pixel ? 0.6 : 1, rgbaOf(color, 0));
+    if (p.pixel) {
+      g.addColorStop(0, rgbaOf(color, alpha));
+      g.addColorStop(0.59, rgbaOf(color, alpha));
+      g.addColorStop(0.6, rgbaOf(color, 0));
+    } else {
+      g.addColorStop(0, rgbaOf(color, alpha));
+      g.addColorStop(0.24, rgbaOf(color, alpha * 0.86));
+      g.addColorStop(0.48, rgbaOf(color, alpha * 0.54));
+      g.addColorStop(0.72, rgbaOf(color, alpha * 0.2));
+      g.addColorStop(0.88, rgbaOf(color, alpha * 0.04));
+      g.addColorStop(1, rgbaOf(color, 0));
+    }
     c.fillStyle = g;
     c.fillRect(-1, -1, 2, 2);
     c.restore();
