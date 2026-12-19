@@ -91,7 +91,8 @@ export function nasalSurface(profile: Muzzle, color: THREE.Color) {
 // triangle along the head's forward axis, including asymmetrical faces.
 export function equineWing(profile: Muzzle, ev: EvaluatedUniversalHuman, side: number, origin: THREE.Vector3, skin: THREE.Color) {
   const { headTris, headSrc, lipRings } = ev.asset;
-  const x = side * 0.018 * ev.headSize;
+  // Wide-set on the sides of the muzzle tip, as on a horse, not a forward disc.
+  const x = side * 0.021 * ev.headSize;
   const drop = ev.eyeCenterL.y - ev.bodyPos[lipRings[0]![0]! * 3 + 1]!;
   const y = ev.eyeCenterL.y - 0.65 * drop;
   const ray = new THREE.Ray(new THREE.Vector3(x, y, ev.eyeCenterL.z + 0.3), new THREE.Vector3(0, 0, -1));
@@ -132,9 +133,9 @@ export function equineWing(profile: Muzzle, ev: EvaluatedUniversalHuman, side: n
       const dx = profile.width * lateral * (1 - vertical * 0.22);
       const dz = profile.depth * front - 0.006 * hollow + 0.0015 * rim;
       return [
-        anchor.x + side * (0.85 * dx + 0.53 * dz) * ev.headSize,
+        anchor.x + side * (0.64 * dx + 0.77 * dz) * ev.headSize,
         anchor.y + profile.height * vertical * ev.headSize * ev.scaleY,
-        anchor.z + (0.85 * dz - 0.53 * dx - 0.005 * vertical) * ev.headSize,
+        anchor.z + (0.64 * dz - 0.77 * dx - 0.005 * vertical) * ev.headSize,
       ];
     },
     pigment(t: number, u: number, out: THREE.Color) {

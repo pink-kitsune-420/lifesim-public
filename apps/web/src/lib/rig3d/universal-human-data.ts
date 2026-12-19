@@ -839,6 +839,51 @@ function fitDigitigradeLegs(asset: DecodedHumanAsset, pos: Float32Array, joints:
   }
 }
 
+// A horse's face runs in one long line from the forehead to the muzzle, with
+// no step below the eyes. Measure the midline profile, then raise the face
+// between the eyes toward the straight line from brow to muzzle. The eyes
+// and lids stay put: the raise narrows to the space between the inner corners.
+function equineProfile(headSrc: ArrayLike<number>, pos: Float32Array, eye: THREE.Vector3, lipY: number, unit: number) {
+  const { smoothstep, clamp } = THREE.MathUtils;
+  const drop = eye.y - lipY;
+  const bins = 36;
+  const lo = -0.8,
+    hi = 1.0;
+  const front = new Array<number>(bins).fill(-Infinity);
+  const sources = new Set(Array.from(headSrc));
+  const binOf = (y: number) => clamp(Math.floor(((y - lo) / (hi - lo)) * bins), 0, bins - 1);
+  for (const source of sources) {
+    const i = source * 3;
+    const x = Math.abs(pos[i]! - eye.x) / unit;
+    const y = (pos[i + 1]! - eye.y) / drop;
+    if (x > 0.006 || y < lo || y > hi) continue;
+    const b = binOf(y);
+    front[b] = Math.max(front[b]!, (pos[i + 2]! - eye.z) / unit);
+  }
+  for (let b = 0; b < bins; b++) if (!Number.isFinite(front[b]!)) front[b] = b ? front[b - 1]! : 0;
+  const at = (y: number) => front[binOf(y)]!;
+  const top = 0.9,
+    bottom = -0.6;
+  const brow = at(top),
+    muzzle = at(bottom);
+  for (const source of sources) {
+    const i = source * 3;
+    const x = Math.abs(pos[i]! - eye.x) / unit;
+    const y = (pos[i + 1]! - eye.y) / drop;
+    if (y <= bottom || y >= top) continue;
+    const surface = at(y);
+    const z = (pos[i + 2]! - eye.z) / unit;
+    const line = brow + ((top - y) / (top - bottom)) * (muzzle - brow);
+    const raise = 0.7 * Math.max(0, line - surface);
+    if (!raise) continue;
+    const below = smoothstep(-y, 0.15, 0.5);
+    const across = 1 - smoothstep(x, 0.012 + 0.02 * below, 0.022 + 0.035 * below);
+    const onFront = smoothstep(z, surface - 0.03, surface - 0.012);
+    const ends = smoothstep(y, bottom, bottom + 0.15) * (1 - smoothstep(y, top - 0.25, top));
+    pos[i + 2] = pos[i + 2]! + raise * across * onFront * ends * unit;
+  }
+}
+
 export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, profile: RigStyleProfile): EvaluatedUniversalHuman {
   const asset = getUniversalHumanAsset();
   const invQ = 1 / asset.meta.posQuant;
@@ -1164,6 +1209,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     for (const points of [teethPos, tonguePos]) {
       for (let i = 0; i < points.length; i += 3) project(points, i);
     }
+    if (profileFit.shape === 'equine') equineProfile(asset.headSrc, bodyPos, eye, lipY, headSize * eyeHeadXz);
   }
   if (['giant', 'dwarf', 'gnome', 'goblin'].includes(plan.headMorph)) {
     // Reshape the existing bridge and brow in the eye frame, preserving
