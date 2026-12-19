@@ -265,6 +265,8 @@ export function paintUniversalHumanSkinCanvas(
   // An animal snout: leathery dark lips and fur over the brow ridge instead of drawn human eyebrows.
   const facePlan = resolveBodyPlanDescriptor(pal).headMorph;
   const snout = !!muzzleByHead[facePlan];
+  // A beak is the mouth: the lips take the beak's keratin colour (the gape).
+  const beaked = muzzleByHead[facePlan]?.shape === 'beak';
   const eyeShape = pal.eyeShape ?? 'almond';
   const beautyMark = pal.beautyMark ?? 'none';
   const scarStyle = pal.scarStyle ?? 'none';
@@ -522,7 +524,10 @@ export function paintUniversalHumanSkinCanvas(
     const keratin = mixHex('#d39b3f', plumage, 0.2);
     const unit = Math.hypot(rEye[0] - lEye[0], rEye[1] - lEye[1]) / 64;
     const midX = (lEye[0] + rEye[0]) / 2;
-    const feather = (x: number, y: number, len: number, wide: number, angle: number, fill: string) => {
+    // `reach` 0..1 runs from the inner (facial) edge of a row to the temple: inner
+    // feathers are faint so the plumage grows out of the skin instead of sitting on it.
+    const feather = (x: number, y: number, len: number, wide: number, angle: number, fill: string, reach = 1) => {
+      const fade = 0.25 + 0.75 * reach;
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(angle);
@@ -531,18 +536,21 @@ export function paintUniversalHumanSkinCanvas(
       ctx.quadraticCurveTo(len * 0.85, -wide * 1.05, len, 0);
       ctx.quadraticCurveTo(len * 0.85, wide * 1.05, 0, wide);
       ctx.closePath();
-      ctx.fillStyle = fill;
-      ctx.globalAlpha = 0.92;
+      const vane = ctx.createLinearGradient(0, 0, len, 0);
+      vane.addColorStop(0, mixHex(fill, pale, 0.35));
+      vane.addColorStop(1, fill);
+      ctx.fillStyle = vane;
+      ctx.globalAlpha = 0.8 * fade;
       ctx.fill();
       ctx.strokeStyle = dark;
-      ctx.lineWidth = unit * 0.45;
-      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = unit * 0.35;
+      ctx.globalAlpha = 0.22 * fade;
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(len * 0.8, 0);
       ctx.lineWidth = unit * 0.3;
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = 0.25 * fade;
       ctx.stroke();
       ctx.restore();
     };
@@ -554,14 +562,14 @@ export function paintUniversalHumanSkinCanvas(
         for (let i = 7; i >= 0; i--) {
           const x = eye[0] + side * unit * (i * 6.5 - 6);
           const y = eye[1] - unit * (11 + row * 6 - i * 0.9);
-          feather(x, y, unit * (13 - row * 2), unit * 3.4, sweepBack - side * (0.25 + row * 0.12), mixHex(plumage, dark, row * 0.18));
+          feather(x, y, unit * (13 - row * 2), unit * 3.4, sweepBack - side * (0.25 + row * 0.12), mixHex(plumage, dark, row * 0.18), i / 7);
         }
       }
       for (let row = 1; row >= 0; row--) {
         for (let i = 6; i >= 0; i--) {
           const x = eye[0] + side * unit * (i * 6 - 2);
           const y = eye[1] + unit * (12 + row * 6 + i * 1.1);
-          feather(x, y, unit * (11 - row * 1.5), unit * 3, sweepBack + side * (0.18 + row * 0.1), mixHex(pale, plumage, row * 0.35));
+          feather(x, y, unit * (11 - row * 1.5), unit * 3, sweepBack + side * (0.18 + row * 0.1), mixHex(pale, plumage, row * 0.35), i / 6);
         }
       }
       ctx.save();
@@ -584,6 +592,8 @@ export function paintUniversalHumanSkinCanvas(
   }
 
   // Feathered individual hair-stroke Eyebrows (with subtle silvering at mature ages)
+  // Snouts and beaks carry fur or feathers over the brow ridge: brows fade.
+  let browFade = 1;
   const drawBrow = (innerUv: [number, number], archUv: [number, number], outerUv: [number, number], side: 1 | -1) => {
     const pIn = px(innerUv);
     const pArch = px(archUv);
@@ -603,14 +613,14 @@ export function paintUniversalHumanSkinCanvas(
     ctx.strokeStyle = browBase;
     ctx.lineCap = 'round';
     if (isCleanAnime) {
-      ctx.globalAlpha = 0.88;
+      ctx.globalAlpha = browFade * 0.88;
       ctx.lineWidth = (faceArch === 'classic-90s' ? 4.4 : faceArch === 'sharp-cool' ? 5.8 : 5.2) * thick;
       ctx.beginPath();
       ctx.moveTo(pIn[0], pIn[1]);
       ctx.quadraticCurveTo(pArch[0], pArch[1], pOut[0], pOut[1]);
       ctx.stroke();
     } else {
-      ctx.globalAlpha = 0.42;
+      ctx.globalAlpha = browFade * 0.42;
       ctx.lineWidth = 8.2 * thick;
       ctx.beginPath();
       ctx.moveTo(pIn[0], pIn[1]);
@@ -627,7 +637,7 @@ export function paintUniversalHumanSkinCanvas(
         const dx = side * (3.5 + t * 5.0);
         const dy = -halfH * (1 - t * 0.35);
         ctx.strokeStyle = i % 3 === 0 ? browDark : browBase;
-        ctx.globalAlpha = (0.7 + 0.24 * Math.sin(t * Math.PI)) * (R.cel ? 0.96 : 0.88);
+        ctx.globalAlpha = browFade * ((0.7 + 0.24 * Math.sin(t * Math.PI)) * (R.cel ? 0.96 : 0.88));
         ctx.lineWidth = 1.2 + (1 - t) * 0.8 * thick;
         ctx.beginPath();
         ctx.moveTo(bx - dx * 0.25, by + halfH * 0.45);
@@ -639,14 +649,17 @@ export function paintUniversalHumanSkinCanvas(
   };
 
   if (facePlan === 'avian-face') paintPlumage();
-  ctx.save();
-  if (snout || facePlan === 'avian-face') ctx.globalAlpha = 0.28;
+  if (snout || facePlan === 'avian-face') browFade = beaked || facePlan === 'avian-face' ? 0.12 : 0.28;
   drawBrow(landmarks.lBrowInner, landmarks.lBrowArch, landmarks.lBrowOuter, 1);
   drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
-  ctx.restore();
+  browFade = 1;
 
   // Soft Multi-Plane Sculpted Upper & Lower Lips aligned to MakeHuman's exact mouth-slit UV
-  const baseNaturalLip = snout ? mixHex(ramps.skin.midShade, '#2a1e1f', 0.72) : mixHex(ramps.skin.blush, '#a64d54', 0.46);
+  const baseNaturalLip = beaked
+    ? mixHex('#c88d36', ramps.skin.midShade, 0.2)
+    : snout
+      ? mixHex(ramps.skin.midShade, '#2a1e1f', 0.72)
+      : mixHex(ramps.skin.blush, '#a64d54', 0.46);
   // Natural (or no) makeup leaves a snout's lips their own colour; chosen lip colour still shows.
   const plainLips = snout && (makeup.style === 'natural' || makeup.style === 'none');
   const rawLip = mixHex(baseNaturalLip, makeup.lipColor, plainLips ? 0.06 : clamp01(0.2 + makeup.lipIntensity * 0.8));

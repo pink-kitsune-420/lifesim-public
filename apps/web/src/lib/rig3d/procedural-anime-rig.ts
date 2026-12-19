@@ -759,6 +759,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     );
     skinMat.userData.bodyPigment = new THREE.Color(pal.speciesPigment.accent);
   }
+  // A feathered body with a human-featured face (Harpy) keeps the face skin:
+  // w flags it and z carries the shoulder line the body pattern already uses.
+  if (bodyPlan.headMorph === 'avian-face') {
+    skinMat.userData.bodyPattern ??= new THREE.Vector4(0, 1 / Math.max(0.1, ev.scaleY), restWorldPositions[3]!.y, 0);
+    (skinMat.userData.bodyPattern as THREE.Vector4).w = 1;
+  }
   if (gelSurface) {
     skinMat.transparent = true;
     skinMat.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;

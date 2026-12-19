@@ -71,6 +71,20 @@ describe('human / animal features / anthro', () => {
     expect(animalLevelPatch(fox, 'human')).toMatchObject({ speciesModel: 'fox', headMorph: 'human', tailStyle: 'none' });
   });
 
+  it('an anthro wears its species coat; human and features show the skin; a chosen coat always stays', () => {
+    const fox = ANIMAL_LINEAGES.find((l) => l.id === 'fox')!;
+    expect(animalLevelPatch(fox, 'anthro', {}).coatColor).toBe('species-palette');
+    expect(animalLevelPatch(fox, 'anthro', { coatColor: 'match-skin' }).coatColor).toBe('species-palette');
+    expect(animalLevelPatch(fox, 'anthro', { coatColor: 'russet-fox' })).not.toHaveProperty('coatColor');
+    expect(animalLevelPatch(fox, 'anthro', { coatColor: 'species-markings' })).not.toHaveProperty('coatColor');
+    for (const level of ['features', 'human'] as const) {
+      expect(animalLevelPatch(fox, level, { coatColor: 'species-palette' }).coatColor).toBe('match-skin');
+      expect(animalLevelPatch(fox, level, { coatColor: 'russet-fox' })).not.toHaveProperty('coatColor');
+      expect(animalLevelPatch(fox, level, {})).not.toHaveProperty('coatColor');
+    }
+    expect(chooseAnimal(fox, 'anthro', { coatColor: 'match-skin' }).coatColor).toBe('species-palette');
+  });
+
   it('a level that is not drawn yet gives a reason, and choosing that animal falls back to one that is', () => {
     const horse = ANIMAL_LINEAGES.find((l) => l.id === 'horse')!;
     expect(levelUnavailable(horse, 'features')).toMatch(/aren't drawn yet/);

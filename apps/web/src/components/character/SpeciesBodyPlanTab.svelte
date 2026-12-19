@@ -131,11 +131,11 @@
       patchLook('Animal: none', SPECIES_PRESETS[0]!.spec);
       return;
     }
-    patchLook('Animal: ' + next.label, chooseAnimal(next, animalLevel ?? 'features'));
+    patchLook('Animal: ' + next.label, chooseAnimal(next, animalLevel ?? 'features', look));
   }
   function pickLevel(level: AnimalFeatureLevel) {
     if (!lineage) return;
-    patchLook(ANIMAL_LEVELS.find((l) => l.id === level)!.label + ' look', animalLevelPatch(lineage, level));
+    patchLook(ANIMAL_LEVELS.find((l) => l.id === level)!.label + ' look', animalLevelPatch(lineage, level, look));
   }
 
   function patchLook(label: string, patch: Partial<CharacterVisualSpec>) {

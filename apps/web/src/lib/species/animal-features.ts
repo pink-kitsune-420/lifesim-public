@@ -127,28 +127,47 @@ export function animalLevelOf(look: Partial<CharacterVisualSpec>, lineage: Anima
 }
 
 /** The look fields for an animal at a level. Throws for a level that isn't drawn yet. */
-export function animalLevelPatch(lineage: AnimalLineage, level: AnimalFeatureLevel): Partial<CharacterVisualSpec> {
+// An anthro wears its species' coat; a human or animal-features look shows
+// the character's own skin. Only a coat this control would have set changes:
+// a chosen fur, scale or swatch colour always stays.
+function coatFor(level: AnimalFeatureLevel, current?: Partial<CharacterVisualSpec>): Partial<CharacterVisualSpec> {
+  const coat = current?.coatColor;
+  if (level === 'anthro') return !coat || coat === 'match-skin' ? { coatColor: 'species-palette' } : {};
+  return coat === 'species-palette' ? { coatColor: 'match-skin' } : {};
+}
+
+export function animalLevelPatch(
+  lineage: AnimalLineage,
+  level: AnimalFeatureLevel,
+  current?: Partial<CharacterVisualSpec>,
+): Partial<CharacterVisualSpec> {
   const reason = levelUnavailable(lineage, level);
   if (reason) throw new Error(reason);
+  const coat = coatFor(level, current);
   if (level === 'human') {
     // Keeps the animal so the control can bring it back; only the human head, no tail and skin show.
     const species = (lineage.features ?? lineage.anthro)!.species;
-    return { speciesModel: species, headMorph: 'human', tailStyle: 'none', legStance: 'plantigrade', surfaceMedium: 'skin' };
+    return { speciesModel: species, headMorph: 'human', tailStyle: 'none', legStance: 'plantigrade', surfaceMedium: 'skin', ...coat };
   }
   if (level === 'features') {
     const { species, head } = lineage.features!;
-    return { speciesModel: species, headMorph: head, tailStyle: lineage.tail, legStance: 'plantigrade', surfaceMedium: 'skin' };
+    return { speciesModel: species, headMorph: head, tailStyle: lineage.tail, legStance: 'plantigrade', surfaceMedium: 'skin', ...coat };
   }
   const { species, head } = lineage.anthro!;
-  return { speciesModel: species, headMorph: head, tailStyle: lineage.tail, legStance: 'digitigrade', surfaceMedium: lineage.anthroSurface };
+  return { speciesModel: species, headMorph: head, tailStyle: lineage.tail, legStance: 'digitigrade', surfaceMedium: lineage.anthroSurface, ...coat };
 }
 
 /** Choosing an animal keeps the current level when it is drawn, otherwise the closest one that is. */
-export function chooseAnimal(lineage: AnimalLineage, level: AnimalFeatureLevel = 'features'): Partial<CharacterVisualSpec> {
+export function chooseAnimal(
+  lineage: AnimalLineage,
+  level: AnimalFeatureLevel = 'features',
+  current?: Partial<CharacterVisualSpec>,
+): Partial<CharacterVisualSpec> {
   const order: AnimalFeatureLevel[] =
     level === 'anthro' ? ['anthro', 'features', 'human'] : level === 'human' ? ['human'] : ['features', 'anthro', 'human'];
   return animalLevelPatch(
     lineage,
     order.find((l) => !levelUnavailable(lineage, l))!,
+    current,
   );
 }

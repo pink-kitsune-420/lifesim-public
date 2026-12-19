@@ -590,9 +590,28 @@ function attachUniversalSkinShader(
         float sweatBead = 0.0;
         #ifndef STUDIO_CAVITY
         if (uSurfaceMedium > 0.5 && uSurfaceMedium < 1.5) {
-          // Fur: subtle directional micro-sheen and warm follicle grain
-          float furStrand = sin(vSkinRest.y * 420.0 + sin(vSkinRest.x * 180.0) * 1.4);
-          diffuseColor.rgb *= mix(0.96, 1.04, 0.5 + 0.5 * furStrand);
+          // Fur: clumps of hair that run down the body and limbs, fine strands
+          // inside each clump and darker roots between them. Fades out where a
+          // pixel covers several clumps so distant fur stays calm.
+          vec3 fp = vSkinRest * 1000.0;
+          float lane = (fp.x + fp.z) * 0.3 + sin(fp.y * 0.05) * 1.5;
+          // Short strokes (about 2.5 x 11 mm) with random tone, staggered per
+          // column, read as individual locks rather than continuous stripes.
+          vec2 sc = vec2((fp.x + fp.z) / 2.5, fp.y / 11.0 + sin((fp.x + fp.z) * 0.35) * 0.6);
+          sc.y += fract(sin(floor(sc.x) * 91.7) * 4375.85);
+          vec2 sid = floor(sc);
+          vec2 sf = fract(sc);
+          float shade = fract(sin(dot(sid, vec2(12.9898, 78.233))) * 43758.5453);
+          float taper = smoothstep(0.0, 0.3, sf.y) * (1.0 - smoothstep(0.6, 1.0, sf.y)) * clamp(1.0 - abs(sf.x - 0.5) * 1.7, 0.0, 1.0);
+          float stroke = mix(0.25, mix(0.55, 1.0, shade), taper);
+          // Each layer fades on its own once a pixel spans a whole period.
+          float clumpFade = 1.0 - smoothstep(0.8, 2.4, length(fwidth(vec2(lane, fp.y * 0.07))));
+          float strokeFade = 1.0 - smoothstep(0.35, 0.9, length(fwidth(sc)));
+          // Two clump fields at different angles break the lanes into patches.
+          float lane2 = (fp.x - fp.z) * 0.23 - fp.y * 0.04 + sin(fp.y * 0.031 + fp.x * 0.05) * 1.7;
+          float clump = (0.5 + 0.5 * sin(lane) * sin(lane2 + 0.7)) * (0.65 + 0.35 * sin(fp.y * 0.07 + sin(lane * 0.5) * 2.0));
+          float fur = mix(0.5, clump, clumpFade) * 0.5 + mix(0.6, stroke, strokeFade) * 0.5;
+          diffuseColor.rgb *= mix(0.72, 1.08, fur);
         } else if (uSurfaceMedium > 1.5 && uSurfaceMedium < 2.5) {
           // Scales (Lizardfolk / Dragonkin / Lamia / Merfolk)
           vec3 sp = vSkinRest * 1000.0 / max(2.5, uScaleChitinParams.y);
@@ -606,9 +625,20 @@ function attachUniversalSkinShader(
           float seg = smoothstep(0.91, 0.99, abs(sin(vSkinRest.y * 24.0)));
           diffuseColor.rgb *= mix(0.98, 0.84, seg);
         } else if (uSurfaceMedium > 3.5 && uSurfaceMedium < 4.5) {
-          // Feathers: soft layered barbules
-          float barb = sin(vSkinRest.y * 310.0 + abs(vSkinRest.x) * 210.0);
-          diffuseColor.rgb *= mix(0.95, 1.05, 0.5 + 0.5 * barb);
+          // Feathers: overlapping rows of rounded tips that point down, each
+          // casting a soft shadow on the row below, with a shaft and barbs.
+          vec2 fq = vec2((vSkinRest.x + 0.5 * vSkinRest.z) * 1000.0 / 12.0, vSkinRest.y * 1000.0 / 10.0);
+          fq.x += 0.5 * mod(floor(fq.y), 2.0);
+          vec2 fc = fract(fq) - vec2(0.5, 0.0);
+          float tipEdge = length(vec2(fc.x, (fc.y - 1.0) * 0.92));
+          float tipShade = smoothstep(0.74, 0.99, tipEdge);
+          float shaft = (1.0 - smoothstep(0.015, 0.06, abs(fc.x))) * smoothstep(0.2, 0.9, fc.y);
+          float barb = 0.5 + 0.5 * sin((abs(fc.x) * 2.6 - fc.y) * 26.0);
+          float featherFade = 1.0 - smoothstep(0.25, 0.9, length(fwidth(fq)));
+          // A human-featured face on a feathered body stays skin above the shoulders.
+          featherFade *= 1.0 - uBodyPattern.w * smoothstep(0.024, 0.094, (vSkinRest.y - uBodyPattern.z) * uBodyPattern.y);
+          vec3 feathered = diffuseColor.rgb * mix(1.04, 0.78, tipShade) * mix(1.0, 1.06, shaft) * mix(0.97, 1.02, barb);
+          diffuseColor.rgb = mix(diffuseColor.rgb, feathered, featherFade);
         } else if (uSurfaceMedium > 4.5 && uSurfaceMedium < 5.5) {
           // Synthetic Android plating & articulated seam panels
           float panelY = smoothstep(0.94, 0.99, abs(sin(vSkinRest.y * 16.0)));
@@ -1129,7 +1159,12 @@ function attachUniversalSkinShader(
             float sSpec = pow(sNdh, 96.0) * (0.38 * uSweatParams.x + 0.55 * sweatBead);
             gl_FragColor.rgb += vec3(0.96, 0.98, 1.0) * sSpec;
           }
-          if (uSurfaceMedium > 4.5 && uSurfaceMedium < 5.5) {
+          if ((uSurfaceMedium > 0.5 && uSurfaceMedium < 1.5) || (uSurfaceMedium > 3.5 && uSurfaceMedium < 4.5)) {
+            // Fur and feathers scatter light at their tips: a soft, coat-colored
+            // fringe along the silhouette instead of a hard skin edge.
+            float coatRim = pow(1.0 - ndv, 2.6);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, diffuseColor.rgb * 1.06 + vec3(0.03), coatRim * 0.4);
+          } else if (uSurfaceMedium > 4.5 && uSurfaceMedium < 5.5) {
             float synthRim = pow(1.0 - ndv, 2.4);
             vec3 synthHalf = normalize(normalize(vec3(-0.32, 0.62, 0.72)) + vDir);
             float synthSpec = pow(max(0.0, dot(nView, synthHalf)), 56.0);
