@@ -6,6 +6,7 @@ import { gradeHex, SPECIES_PIGMENTS, type RigPalette, type ArtStylePreset } from
 import { resolveBodyPlanDescriptor, computeTopologyMetrics } from '../rig3d/body-plan';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
 import { deriveShadowColor, mixHexColors, animeOutlineWidth, rgbaOf } from './anime-style-helpers';
+import { muzzleSpecFor } from './animal-face-2d';
 
 // Work in projected centimetres. Use the same resolved plan as the mesh rig,
 // including explicit overrides, without requiring WebGL or a sprite atlas.
@@ -824,7 +825,9 @@ export function speciesLayers(
     }
     // Attach muzzle and nose to the visible cheek, following head yaw.
     // Keep the original eye line and vary the reach with the head morph.
-    if (!f.isBackView && /muzzle|snout|fox|wolf|cat|dog|bovine|kobold|raccoon|deer|mouse|rat/.test(type)) {
+    // The illustrated vector head draws its own lofted muzzle (animal-face-2d); paper and classic heads use this one.
+    const portraitMuzzle = !!drawing && drawing !== 'paper' && !!muzzleSpecFor(type);
+    if (!f.isBackView && !portraitMuzzle && /muzzle|snout|fox|wolf|cat|dog|bovine|kobold|raccoon|deer|mouse|rat/.test(type)) {
       const horse = /equine|bovine/.test(type);
       const feline = /cat|feline/.test(type);
       const reptile = /snout|kobold/.test(type);

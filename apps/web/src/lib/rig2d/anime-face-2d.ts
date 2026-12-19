@@ -4,6 +4,8 @@
 
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
+import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { hidesHumanEars } from './animal-face-2d';
 import type { SurfaceLight } from './surface-light';
 import {
   animeOutlineWidth,
@@ -378,7 +380,9 @@ export function drawAnimeHeadAndFace(
     }
   };
 
-  if (!isProfile) {
+  // Animal heads wear their ears on the crown (species layers), so the human ear is left out.
+  const humanEars = !hidesHumanEars(resolveBodyPlanDescriptor(palette).headMorph);
+  if (!isProfile && humanEars) {
     if (sinYaw <= 0.35) drawEar(r * 0.93, earY, 1);
     if (sinYaw >= -0.35) drawEar(-r * 0.93, earY, -1);
   }
@@ -527,7 +531,7 @@ export function drawAnimeHeadAndFace(
   }
 
   // Side-profile ear sits on top of the head silhouette
-  if (isProfile) {
+  if (isProfile && humanEars) {
     drawEar(-dir * r * 0.24, earY + r * 0.04, -dir);
   }
 

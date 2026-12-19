@@ -3,6 +3,8 @@ import { fringePath, type VectorParts } from './vector-parts';
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { ModelShape } from '@lifesim/images';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
+import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { drawMuzzle, hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
 
 type Color = string | CanvasGradient;
@@ -27,6 +29,9 @@ export function portrait(
     ink = r.lineColor,
     rim = r.rimColor;
   const zScale = dampedZoomScale(zoom);
+  const headMorph = resolveBodyPlanDescriptor(p).headMorph;
+  const muzzle = muzzleSpecFor(headMorph),
+    animalEars = hidesHumanEars(headMorph);
   const u = Math.max(0.1, (f.headRadiusPx * shape.head) / 100);
   const weight =
     r.line <= 0.04
@@ -304,7 +309,7 @@ export function portrait(
     eye(far, 1, visible);
     eye(near, -1, 1 - t * 0.12);
     const noseScale = clamp(1 - nose, 0, 1);
-    if (noseScale > 0.12) {
+    if (noseScale > 0.12 && !muzzle) {
       c.save();
       c.translate(t * 82, 29);
       c.scale(noseScale, 1);
@@ -319,6 +324,15 @@ export function portrait(
     }
     const smile = face.smile - face.frown,
       open = clamp(face.jawOpen + face.lipPart * 0.55, 0, 1);
+    if (muzzle) {
+      // The muzzle reaches past the face outline, so it is drawn outside the face clip with its own nose and mouth.
+      c.restore();
+      drawMuzzle(c, muzzle, t, { skin, edge, dark, weight, zScale, smile, open, face: base });
+      if (!animalEars) drawEar();
+      fringe();
+      c.restore();
+      return;
+    }
     c.translate(t * 63, 53);
     c.scale(1 - t * 0.34, 1);
     const y = -smile * 9,
@@ -334,6 +348,11 @@ export function portrait(
     line(lip, mix(edge, '#992b42', 0.4), (pixel ? 4.4 : 2.3) * zScale);
     line(`M-5 ${10 + open * 21} q5 1 9 -1`, alpha(warm, 0.71), 2.1 * zScale);
     c.restore();
+    if (!animalEars) drawEar();
+    fringe();
+    c.restore();
+  }
+  function drawEar() {
     c.save();
     c.translate(-81 + 64 * t, 21);
     fill('M4 -12 C-8 -32 -22 -18 -15 1 Q-8 22 3 17 Q10 14 9 8', skin, weight * 0.76, edge);
@@ -342,8 +361,6 @@ export function portrait(
     ellipse(0, 18, 4.7, 5.2, edge);
     ellipse(-0.5, 17, 3.9, 4.3, '#efb95a');
     ellipse(-2, 16, 1.7, 1.9, '#fff4c6');
-    c.restore();
-    fringe();
     c.restore();
   }
   return { head, backHair };

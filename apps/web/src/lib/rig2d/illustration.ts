@@ -11,6 +11,8 @@ import { modelDefaults, type ModelShape } from '@lifesim/images';
 import { portrait } from './vector-portrait';
 import { contourLimb } from './contour-limb';
 import { torsoEdgesAt, type TorsoSheet } from './model-sheet-2d';
+import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { hidesHumanEars } from './animal-face-2d';
 export type Illustration = 'ink' | 'paint' | 'cel' | 'paper' | 'pixel';
 type Side = 'l' | 'r';
 type Fill = string | CanvasGradient;
@@ -456,10 +458,12 @@ export function illustrator(
       if (open > 0.06) path(lip + ` Q0 ${open * 38 + 5} -19 ${-smile * 7}Z`, '#75293d');
       line(lip, mix(ink, '#ac4352', paint ? 0.6 : 0.32), paint ? 4.6 : 3.8);
       c.restore();
-      const ear = profile ? -11 : -80;
-      oval(ear, 18, 14, 21, skin, -0.24);
-      line(`M${ear - 5} 13 q6 -11 11 5 l-6 6`, shade(skin, 0.36), 3.6);
-      if (paper) oval(ear, 41, 7, 7, accent);
+      if (!hidesHumanEars(resolveBodyPlanDescriptor(p).headMorph)) {
+        const ear = profile ? -11 : -80;
+        oval(ear, 18, 14, 21, skin, -0.24);
+        line(`M${ear - 5} 13 q6 -11 11 5 l-6 6`, shade(skin, 0.36), 3.6);
+        if (paper) oval(ear, 41, 7, 7, accent);
+      }
     }
     if (back) oval(0, -7, 101, 107, wash(hair, -64, -88, 88, 79));
     else {
