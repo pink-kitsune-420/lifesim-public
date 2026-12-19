@@ -136,6 +136,8 @@ export function drawAnimeClothing(
   alternateLowerBody = false,
   lowerColor?: string,
   surface?: SurfaceLight,
+  /** The bare torso outline at this view. Basewear is cut from it, so it wraps the body at every turn. */
+  bodyClip?: Path2D,
 ): void {
   if (palette.dressState === 'uncensored') return;
   const { joints, shoulderWidthPx, waistWidthPx, hipWidthPx } = frame;
@@ -173,6 +175,25 @@ export function drawAnimeClothing(
     ctx.closePath();
     ctx.fillStyle = lowerColor ? gradeHex(lowerColor, style.render) : effBotFill;
     ctx.fill();
+  } else if (isBasewear && bodyClip) {
+    // Briefs: the pelvis below a waistband line, cut from the body outline (front, side and back alike).
+    const wbY = hipY - hipHalf * 0.22;
+    const reach = hipHalf * 4;
+    const band = new Path2D();
+    band.rect(cxH - reach, wbY, reach * 2, crotchY + hipHalf - wbY);
+    ctx.save();
+    ctx.clip(bodyClip);
+    ctx.fillStyle = effBotFill;
+    ctx.fill(band);
+    if (outlineW > 0) {
+      ctx.strokeStyle = '#141722';
+      ctx.lineWidth = outlineW * 0.85;
+      ctx.beginPath();
+      ctx.moveTo(cxH - reach, wbY);
+      ctx.lineTo(cxH + reach, wbY);
+      ctx.stroke();
+    }
+    ctx.restore();
   } else if (isBasewear) {
     ctx.beginPath();
     ctx.moveTo(cxH - hipHalf * 0.96, hipY - hipHalf * 0.22);
@@ -244,7 +265,27 @@ export function drawAnimeClothing(
   // Upper garment
   if (isBasewear) {
     const cs = (palette.chestStyle ?? 'flat').toLowerCase();
-    if (cs !== 'flat') {
+    if (cs !== 'flat' && bodyClip) {
+      // A chest band that wraps the torso: cut from the body outline so it follows the bust in profile.
+      const bandTop = lerp(shY, waistY, 0.2);
+      const bandBot = lerp(shY, waistY, 0.52);
+      const reach = shHalf * 4;
+      ctx.save();
+      ctx.clip(bodyClip);
+      ctx.fillStyle = effTopFill;
+      ctx.fillRect(cxW - reach, bandTop, reach * 2, bandBot - bandTop);
+      if (outlineW > 0) {
+        ctx.strokeStyle = '#151824';
+        ctx.lineWidth = outlineW * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(cxW - reach, bandTop);
+        ctx.lineTo(cxW + reach, bandTop);
+        ctx.moveTo(cxW - reach, bandBot);
+        ctx.lineTo(cxW + reach, bandBot);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (cs !== 'flat') {
       const bandTop = lerp(shY, waistY, 0.2);
       const bandBot = lerp(shY, waistY, 0.52);
       ctx.beginPath();

@@ -432,7 +432,7 @@ function renderSingleActor(
         }
         if (!actor.drawLower) species.waistCollar();
         if(!rearInFront) paintPelvis();
-        if(drawing && dressed)drawing.body();else drawAnimeClothing(ctx, frame, palette, topFill, botFill, style, species.hideBipedalLegs, source.upperSkin ? source.skin : undefined, species.surface);
+        if(drawing && dressed)drawing.body();else drawAnimeClothing(ctx, frame, palette, topFill, botFill, style, species.hideBipedalLegs, source.upperSkin ? source.skin : undefined, species.surface, torsoSilhouette);
         hookCalls += invokeAttachmentHooks(hooks, 'over-clothes', hookCtx);
         break;
       }
