@@ -111,7 +111,8 @@
   import StageHud from './stage/StageHud.svelte';
   import StageFramingBar from './stage/StageFramingBar.svelte';
   import StageViewPanel, { type ViewAngle } from './stage/StageViewPanel.svelte';
-  import { angleSet, presentationOfStudioRenderer } from '../lib/presentation/modes';
+  import { angleSet, angleSetsFor, presentationOfStudioRenderer } from '../lib/presentation/modes';
+  import { sampleViewTurn, settleTarget, startViewTurn, stepView, type ViewTurn } from '../lib/presentation/view-turn';
 
   let {
     palette,
@@ -277,6 +278,12 @@
 
   const activePointers = new Map<number, { x: number; y: number }>();
   let dragging = false;
+  // Phase P: in the 2D drawing the camera keeps to the chosen angle set's views. Buttons turn to a view in a
+  // short eased move and, with Snap on, a free drag settles on the nearest view. Studio can switch Snap off to inspect.
+  let viewAngleSet = $state('studio');
+  let snapToViews = $state(true);
+  let viewTurn: ViewTurn | null = null;
+  let settlePending = false;
   let lastX = 0;
   let lastY = 0;
   let pinchStartDist = 0;
@@ -967,6 +974,22 @@
     }
     const animElapsed = isFlat2D && flat2DCadence !== 'smooth' ? steppedElapsedSec : elapsed;
 
+    if (viewTurn) {
+      if (dragging || autoSpin) viewTurn = null;
+      else {
+        const step = sampleViewTurn(viewTurn, performance.now());
+        liveYaw = step.yawDeg;
+        livePitch = step.pitchDeg;
+        if (step.done) viewTurn = null;
+        syncCameraUiState(step.done);
+      }
+    } else if (settlePending && !dragging && !autoSpin && activePointers.size === 0 && Math.abs(touchVelYaw) <= 0.4 && Math.abs(touchVelPitch) <= 0.4) {
+      settlePending = false;
+      if (snapping && !flight) {
+        const target = settleTarget(snapSet, liveYaw, livePitch, flat2DTiltUnlocked);
+        if (target) viewTurn = startViewTurn(liveYaw, livePitch, target.yawDeg, target.pitchDeg, performance.now());
+      }
+    }
     if (autoSpin && !dragging) {
       liveYaw = (liveYaw + dt * 36) % 360;
       touchVelYaw = 0;
@@ -2082,24 +2105,39 @@
     autoSpin = false;
     if (id === 'below' || id === 'above') flat2DTiltUnlocked = true;
     const v = angleSet('studio')!.views.find((view) => view.id === id)!;
-    if (v.yawDeg !== undefined) liveYaw = v.yawDeg;
     // 3/4 back keeps the current tilt. In the flat views, side and back keep it too until below/above unlocks tilting.
     const keepsTilt = id === 'back-three-quarter' || ((id === 'side' || id === 'back') && isFlat2D && !flat2DTiltUnlocked);
-    if (!keepsTilt) livePitch = v.pitchDeg;
+    turnCameraTo(v.yawDeg ?? liveYaw, keepsTilt ? livePitch : v.pitchDeg);
+  }
+  /** Turn to a view: an eased turn in the 2D drawing (so the puppet draws the move), a cut elsewhere. */
+  function turnCameraTo(yaw: number, pitch: number) {
+    settlePending = false;
+    if (illustrated) viewTurn = startViewTurn(liveYaw, livePitch, yaw, pitch, performance.now());
+    else {
+      viewTurn = null;
+      liveYaw = yaw;
+      livePitch = pitch;
+    }
     syncCameraUiState(true);
   }
+  const snapping = $derived(illustrated && snapToViews);
+  // Switching Snap on, picking another set, entering the drawing or stopping Spin settles the camera on a view.
+  $effect(() => {
+    void [snapping, viewAngleSet, autoSpin];
+    settlePending = true;
+  });
   // The Studio's 3D / 2.5D / 2D switch as a presentation mode, so the view panel can offer that mode's angle sets.
   const presentation = $derived(presentationOfStudioRenderer(illustrated ? 'drawing' : isFlat2D ? '2d' : '3d'));
+  // The set the view panel shows: the chosen one if this mode offers it, else the Studio views.
+  const snapSet = $derived(angleSetsFor(presentation).find((set) => set.id === viewAngleSet) ?? angleSet('studio')!);
   function goToView(setId: string, viewId: string) {
     if (setId === 'studio') return viewAngle(viewId as ViewAngle);
     const v = angleSet(setId)?.views.find((view) => view.id === viewId);
     if (!v) return;
     autoSpin = false;
-    if (v.yawDeg !== undefined) liveYaw = v.yawDeg;
     // Flat views keep the tilt locked at eye level; a view that looks from above or below unlocks it.
     if (isFlat2D && Math.abs(v.pitchDeg - 4) > 6) flat2DTiltUnlocked = true;
-    if (!isFlat2D || flat2DTiltUnlocked) livePitch = v.pitchDeg;
-    syncCameraUiState(true);
+    turnCameraTo(v.yawDeg ?? liveYaw, !isFlat2D || flat2DTiltUnlocked ? v.pitchDeg : livePitch);
   }
   const hudBadge = $derived(
     (illustrated
@@ -2152,6 +2190,10 @@
     else if (h && e.shiftKey) {
       livePanX = clampPanX(livePanX + h * pan);
       syncCameraUiState(true);
+    } else if (h && snapping) {
+      // With Snap on the arrow keys step through the set's views.
+      const yaw = stepView(snapSet, liveYaw, h as -1 | 1);
+      if (yaw !== null) turnCameraTo(yaw, livePitch);
     } else if (h) {
       liveYaw = (liveYaw + h * 6 + 360) % 360;
       syncCameraUiState(true);
@@ -2447,6 +2489,7 @@
       touchVelPitch = 0;
     } else {
       dragging = false;
+      settlePending = true;
       if (e.pointerType !== 'touch' || wasTap || wasPinching || performance.now() - lastTouchMoveMs > 90) {
         touchVelYaw = 0;
         touchVelPitch = 0;
@@ -2886,6 +2929,9 @@
         {isFlat2D}
         {presentation}
         {goToView}
+        snapAvailable={illustrated}
+        bind:angleSetId={viewAngleSet}
+        bind:snapToViews
         paired={!!paired}
         imported={!!importedBuffer}
         tailAsideAvailable={illustrated && !paired && resolveBodyPlanDescriptor(palette).lowerBody === 'quadruped'}

@@ -70,3 +70,36 @@ test('the sprite sheet bakes the chosen angle set, and the classic turnaround by
   expect(new Set(top.meta.frames.map((f: { pitchDeg: number }) => f.pitchDeg))).toEqual(new Set([50]));
   expect(top.meta.sheetWidth).toBe(top.meta.frameWidth * 8);
 });
+
+test('the 2D drawing turns between set views and settles on the nearest one after a drag', async ({ page }) => {
+  test.slow();
+  await page.goto('/#animation-lab');
+  const badge = page.locator('.hud-badge');
+  const view = (name: string) => page.getByRole('group', { name: '3D orbit angle' }).getByRole('button', { name, exact: true });
+  await page.getByRole('group', { name: 'Render mode' }).getByRole('button', { name: '2D', exact: true }).click();
+  await page.getByLabel('Angle set', { exact: true }).selectOption('cutscene');
+  const snap = page.getByRole('button', { name: 'Snap', exact: true });
+  await expect(snap).toHaveAttribute('aria-pressed', 'true');
+  await view('Front').click();
+  await expect(badge).toContainText('· 0°');
+
+  const box = (await page.locator('[data-rig-renderer]').first().boundingBox())!;
+  const drag = async (dx: number) => {
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + box.width / 2 + (dx * i) / 8, box.y + box.height / 2);
+    await page.mouse.up();
+  };
+  // About 100° of drag ends nearest the side view.
+  await drag(150);
+  await expect(badge).toContainText('· 90°');
+  await expect(view('Side')).toHaveClass(/\bon\b/);
+
+  // Snap off: the Studio can rest at any angle to inspect it.
+  await snap.click();
+  await expect(snap).toHaveAttribute('aria-pressed', 'false');
+  await drag(-50);
+  await page.waitForTimeout(600);
+  await expect(badge).not.toContainText('· 90°');
+  await expect(view('Side')).not.toHaveClass(/\bon\b/);
+});

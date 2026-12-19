@@ -24,6 +24,7 @@
     isFlat2D,
     presentation,
     goToView,
+    snapAvailable = false,
     paired,
     imported,
     tailAsideAvailable,
@@ -48,6 +49,8 @@
     flat2DShowSkeleton = $bindable(),
     passMode = $bindable(),
     mobileToolsOpen = $bindable(),
+    angleSetId = $bindable('studio'),
+    snapToViews = $bindable(true),
   }: {
     flying: boolean;
     canFly: boolean;
@@ -61,6 +64,8 @@
     isFlat2D: boolean;
     presentation: PresentationModeId;
     goToView: (setId: string, viewId: string) => void;
+    /** The 2D drawing keeps to set views; Snap lets the Studio turn that off to inspect any angle. */
+    snapAvailable?: boolean;
     paired: boolean;
     imported: boolean;
     tailAsideAvailable: boolean;
@@ -85,12 +90,13 @@
     flat2DShowSkeleton: boolean;
     passMode: RenderPassMode | Rig3DInspectionPass;
     mobileToolsOpen: boolean;
+    angleSetId?: string;
+    snapToViews?: boolean;
   } = $props();
   let fileInputEl = $state<HTMLInputElement | null>(null);
   // Preview any angle set the current presentation mode offers. The Studio views are always available.
-  let chosenSet = $state('studio');
   const sets = $derived([studio, ...angleSetsFor(presentation).filter((s) => s.id !== 'studio')]);
-  const activeSet = $derived(sets.find((s) => s.id === chosenSet) ?? studio);
+  const activeSet = $derived(sets.find((s) => s.id === angleSetId) ?? studio);
 </script>
 
 <div class="rig3d-controls" class:tools-open={mobileToolsOpen}>
@@ -113,7 +119,7 @@
         aria-label="Angle set"
         title={activeSet.description}
         value={activeSet.id}
-        onchange={(e) => (chosenSet = e.currentTarget.value)}
+        onchange={(e) => (angleSetId = e.currentTarget.value)}
       >
         {#each sets as s (s.id)}
           <option value={s.id}>{s.label}</option>
@@ -132,6 +138,18 @@
           </button>
         {/if}
       {/each}
+      {#if snapAvailable}
+        <button
+          type="button"
+          class="mini-pill"
+          class:on={snapToViews}
+          aria-pressed={snapToViews}
+          title="Snap: after a turn the camera settles on the nearest view of this angle set, as the drawing appears in a game. Turn it off to inspect any angle."
+          onclick={() => (snapToViews = !snapToViews)}
+        >
+          Snap
+        </button>
+      {/if}
       <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
       <button
         type="button"
