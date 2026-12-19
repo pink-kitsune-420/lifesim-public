@@ -2,7 +2,7 @@ LifeSim
 Copyright 2026 pink-kitsune-420 and the LifeSim contributors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
-Files in examples/ are licensed under the MIT License, as marked in each file.
+Files in examples/ and templates/ are licensed under the MIT License.
 Third-party components and their licenses are listed in THIRD_PARTY_NOTICES.md.
 
 Characters, models, sprite sheets and saves that users create with LifeSim

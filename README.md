@@ -128,7 +128,7 @@ LifeSim is released under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE
 - **Characters you make are yours.** Characters, models, sprite sheets and saves you create with LifeSim belong to you, and you may use them in your own games and projects.
 - **Patent protection.** Everyone who contributes grants a patent license for their contribution. Anyone who sues claiming LifeSim infringes a patent loses their license to it.
 - **The name is not licensed.** The license doesn't grant use of the LifeSim name or logo (section 6). A changed version must use its own name and must not present itself as LifeSim.
-- **Modding examples stay MIT.** Files in `examples/` are MIT, so mod authors can copy them with the least paperwork.
+- **Modding examples stay MIT.** Files in `examples/` and the mod templates in `templates/` are MIT, so mod authors can copy them with the least paperwork.
 - **Earlier versions.** Versions published before this change were released under MIT, and those copies keep that license.
 
 Third-party dependency notices are generated automatically into `dist/licenses/dependencies.md` via `npm run licenses`.

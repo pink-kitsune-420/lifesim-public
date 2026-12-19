@@ -1,6 +1,6 @@
 # Third-party notices
 
-LifeSim's own code is licensed under Apache-2.0 (see `LICENSE` and `NOTICE`); the modding examples in `examples/` are MIT.
+LifeSim's own code is licensed under Apache-2.0 (see `LICENSE` and `NOTICE`); the modding examples in `examples/` and mod templates in `templates/` are MIT.
 
 LifeSim bundles or builds with:
 
