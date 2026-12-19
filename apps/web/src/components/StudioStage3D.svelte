@@ -110,7 +110,7 @@
   import StageHud from './stage/StageHud.svelte';
   import StageFramingBar from './stage/StageFramingBar.svelte';
   import StageViewPanel, { type ViewAngle } from './stage/StageViewPanel.svelte';
-  import { angleSet } from '../lib/presentation/modes';
+  import { angleSet, presentationOfStudioRenderer } from '../lib/presentation/modes';
 
   let {
     palette,
@@ -2088,6 +2088,19 @@
     if (!keepsTilt) livePitch = v.pitchDeg;
     syncCameraUiState(true);
   }
+  // The Studio's 3D / 2.5D / 2D switch as a presentation mode, so the view panel can offer that mode's angle sets.
+  const presentation = $derived(presentationOfStudioRenderer(illustrated ? 'drawing' : isFlat2D ? '2d' : '3d'));
+  function goToView(setId: string, viewId: string) {
+    if (setId === 'studio') return viewAngle(viewId as ViewAngle);
+    const v = angleSet(setId)?.views.find((view) => view.id === viewId);
+    if (!v) return;
+    autoSpin = false;
+    if (v.yawDeg !== undefined) liveYaw = v.yawDeg;
+    // Flat views keep the tilt locked at eye level; a view that looks from above or below unlocks it.
+    if (isFlat2D && Math.abs(v.pitchDeg - 4) > 6) flat2DTiltUnlocked = true;
+    if (!isFlat2D || flat2DTiltUnlocked) livePitch = v.pitchDeg;
+    syncCameraUiState(true);
+  }
   const hudBadge = $derived(
     (illustrated
       ? '2D drawing · '
@@ -2866,7 +2879,8 @@
         {yawDeg}
         {pitchDeg}
         {isFlat2D}
-        {viewAngle}
+        {presentation}
+        {goToView}
         paired={!!paired}
         imported={!!importedBuffer}
         tailAsideAvailable={illustrated && !paired && resolveBodyPlanDescriptor(palette).lowerBody === 'quadruped'}

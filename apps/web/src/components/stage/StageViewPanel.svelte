@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Flat2DCadence, Flat2DFramingMode } from '../../lib/rig2d';
   import type { RenderPassMode, Rig3DInspectionPass } from '../../lib/rig3d';
-  import { angleSet, atView } from '../../lib/presentation/modes';
+  import { angleSet, angleSetsFor, atView, type PresentationModeId } from '../../lib/presentation/modes';
 
   export type ViewAngle = 'front' | 'three-quarter' | 'side' | 'back-three-quarter' | 'back' | 'below' | 'above';
   // The Studio's inspection views come from the presentation registry's "studio" angle set.
-  const studioViews = angleSet('studio')!.views;
+  const studio = angleSet('studio')!;
 
   /**
    * Under the viewport: viewing angle and free camera, the 2D framing/cadence row, the multi-pass AI views and the
@@ -22,7 +22,8 @@
     yawDeg,
     pitchDeg,
     isFlat2D,
-    viewAngle,
+    presentation,
+    goToView,
     paired,
     imported,
     tailAsideAvailable,
@@ -58,7 +59,8 @@
     yawDeg: number;
     pitchDeg: number;
     isFlat2D: boolean;
-    viewAngle: (id: ViewAngle) => void;
+    presentation: PresentationModeId;
+    goToView: (setId: string, viewId: string) => void;
     paired: boolean;
     imported: boolean;
     tailAsideAvailable: boolean;
@@ -85,6 +87,10 @@
     mobileToolsOpen: boolean;
   } = $props();
   let fileInputEl = $state<HTMLInputElement | null>(null);
+  // Preview any angle set the current presentation mode offers. The Studio views are always available.
+  let chosenSet = $state('studio');
+  const sets = $derived([studio, ...angleSetsFor(presentation).filter((s) => s.id !== 'studio')]);
+  const activeSet = $derived(sets.find((s) => s.id === chosenSet) ?? studio);
 </script>
 
 <div class="rig3d-controls" class:tools-open={mobileToolsOpen}>
@@ -102,14 +108,25 @@
       {/each}
     {:else}
       {#if canFly}<button type="button" class="mini-pill" onclick={fly}>Free cam</button>{/if}
-      {#each studioViews as v (v.id)}
+      <select
+        class="mini-pill"
+        aria-label="Angle set"
+        title={activeSet.description}
+        value={activeSet.id}
+        onchange={(e) => (chosenSet = e.currentTarget.value)}
+      >
+        {#each sets as s (s.id)}
+          <option value={s.id}>{s.label}</option>
+        {/each}
+      </select>
+      {#each activeSet.views as v (`${activeSet.id}:${v.id}`)}
         {#if !v.flatOnly || isFlat2D}
           <button
             type="button"
             class="mini-pill"
             class:on={atView(v, yawDeg, pitchDeg) && !autoSpin && (v.yawDeg !== undefined || !isFlat2D || flat2DTiltUnlocked)}
             title={v.title}
-            onclick={() => viewAngle(v.id as ViewAngle)}
+            onclick={() => goToView(activeSet.id, v.id)}
           >
             {v.label}
           </button>
