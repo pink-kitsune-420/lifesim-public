@@ -5,6 +5,8 @@ import {savedMarks,type SkinLook} from './skin-marks';
 // when the player generates or imports raster art via their own connected image model.
 
 import { activeArtStyle, hash32, type ArtStylePreset } from '@lifesim/images';
+import { currentSpeciesId } from '@lifesim/mod-core-life';
+export { currentSpeciesId, MERGED_SPECIES, mergeSpeciesLook } from '@lifesim/mod-core-life';
 import { renderUnifiedPortraitSvg, type RigViewAngle } from './character-model';
 import { describeDentalSummary, resolveDentalChart, type DentalAlignment, type EnamelCareId, type OrthodonticStyle } from './dental-state';
 
@@ -703,7 +705,6 @@ export type SpeciesModelId =
   | 'anthro-canine'
   | 'anthro-feline'
   | 'anthro-equine'
-  | 'anthro-draconic'
   | 'anthro-lagomorph'
   | 'anthro-avian'
   | 'synthetic-android'
@@ -732,7 +733,6 @@ export const SPECIES_PIGMENTS: Record<SpeciesModelId, SpeciesPigment> = {
   'anthro-canine': pigment('#8e8690', '#e9d4bc', 'countershade'),
   'anthro-feline': pigment('#ce8951', '#5c3334', 'stripe'),
   'anthro-equine': pigment('#a06448', '#402633', 'patch'),
-  'anthro-draconic': pigment('#418674', '#b4e198', 'scale'),
   'anthro-lagomorph': pigment('#e8d6c7', '#996857', 'patch'),
   'anthro-avian': pigment('#7999b2', '#fff0c6', 'plume'),
   'synthetic-android': pigment('#8b98b5', '#54efff', 'circuit'),
@@ -1226,7 +1226,6 @@ export const CHARACTER_SPECIES_OPTIONS: {
     { id: 'anthro-canine', label: 'Anthro Canine (Wolf / Fox)' },
     { id: 'anthro-feline', label: 'Anthro Feline (Cat / Big Cat)' },
     { id: 'anthro-equine', label: 'Anthro Equine (Horse)' },
-    { id: 'anthro-draconic', label: 'Anthro Draconic (Dragon / Reptile)' },
     { id: 'anthro-lagomorph', label: 'Anthro Lagomorph (Rabbit)' },
     { id: 'anthro-avian', label: 'Anthro Avian (Bird)' },
     { id: 'synthetic-android', label: 'Synthetic Android (Cybernetic)' },
@@ -1236,7 +1235,7 @@ export const CHARACTER_SPECIES_OPTIONS: {
     { id: 'lamia-naga', label: 'Lamia / Naga (Serpentine)' },
     { id: 'arachne-insectoid', label: 'Arachne / Insectoid (Multi-Limb)' },
     { id: 'lizardfolk-reptilian', label: 'Lizardfolk / Reptilian (Scaled)' },
-    { id: 'dragonkin', label: 'Dragonkin (Wings, Horns & Tail)' },
+    { id: 'dragonkin', label: 'Dragonkin (Dragon: Wings, Horns & Tail)' },
     { id: 'merfolk', label: 'Merfolk (Aquatic Fin)' },
     { id: 'cecaelia', label: 'Cecaelia (Aquatic Tentacles)' },
     ...Object.entries(FANTASY_SPECIES).map(([id, { label }]) => ({ id, label })),
@@ -1325,6 +1324,32 @@ export const CHARACTER_SPECIES_OPTIONS: {
     { id: 'digitigrade', label: 'Digitigrade / Hooved Accent' },
   ],
 };
+
+/**
+ * Species that differ only in one detail are one entry in species pickers, with the detail chosen on the Species
+ * page. Every id stays a valid species, so looks that use it keep loading.
+ */
+export const SPECIES_VARIANTS: Readonly<Record<string, { listLabel: string; label: string; options: readonly VisualOptionItem[] }>> = {
+  succubus: {
+    listLabel: 'Succubus / Incubus',
+    label: 'Horns',
+    options: [
+      { id: 'succubus', label: 'Curled' },
+      { id: 'incubus', label: 'Swept back' },
+    ],
+  },
+};
+
+/** The species-picker entry an id belongs to (itself unless it is a variant). */
+export function speciesPickerId(id: string): string {
+  for (const [base, v] of Object.entries(SPECIES_VARIANTS)) if (v.options.some((o) => o.id === id)) return base;
+  return id;
+}
+
+/** Species as pickers list them: one entry per species, variants folded into their base. */
+export const SPECIES_PICKER_OPTIONS: readonly VisualOptionItem[] = CHARACTER_SPECIES_OPTIONS.speciesModel
+  .filter((o) => speciesPickerId(o.id) === o.id)
+  .map((o) => (SPECIES_VARIANTS[o.id] ? { ...o, label: SPECIES_VARIANTS[o.id]!.listLabel } : o));
 
 export const CHARACTER_ADAPTIVE_RIG_OPTIONS = {
   lowerBody: [
@@ -2050,8 +2075,8 @@ export function visualSpecFromCharacter(c: {
     ...(typeof saved?.enamelCare === 'string' ? { enamelCare: saved.enamelCare as EnamelCareId } : {}),
     ...(typeof saved?.orthodontics === 'string' ? { orthodontics: saved.orthodontics as OrthodonticStyle } : {}),
     ...(typeof saved?.dentalTeeth === 'string' && saved.dentalTeeth ? { dentalTeeth: saved.dentalTeeth } : {}),
-    ...(typeof saved?.speciesModel === 'string' && CHARACTER_SPECIES_OPTIONS.speciesModel.some((o) => o.id === saved.speciesModel)
-      ? { speciesModel: saved.speciesModel as SpeciesModelId }
+    ...(typeof saved?.speciesModel === 'string' && CHARACTER_SPECIES_OPTIONS.speciesModel.some((o) => o.id === currentSpeciesId(saved.speciesModel as string))
+      ? { speciesModel: currentSpeciesId(saved.speciesModel) as SpeciesModelId }
       : {}),
     ...(saved?.spectralArm==='left'||saved?.spectralArm==='right'||saved?.spectralArm==='attached' ? {spectralArm:saved.spectralArm} : {}),
     ...(saved?.boneWardrobe==='bones'||saved?.boneWardrobe==='outfit' ? {boneWardrobe:saved.boneWardrobe} : {}),

@@ -126,15 +126,6 @@ const SPECIES_DEFAULT_PLANS: Record<string, Partial<BodyPlanDescriptor>> = {
     surfaceMedium: 'fur',
     headMorph: 'muzzle-equine',
   },
-  'anthro-draconic': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 1,
-    wingMount: 'dorsal-wing',
-    tailChain: 'draconic',
-    surfaceMedium: 'scales',
-    headMorph: 'snout-draconic',
-  },
   'anthro-lagomorph': {
     lowerBody: 'digitigrade',
     armPairs: 1,

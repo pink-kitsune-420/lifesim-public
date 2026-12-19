@@ -79,7 +79,7 @@ export const ANIMAL_LINEAGES: readonly AnimalLineage[] = [
   {
     id: 'dragon',
     label: 'Dragon',
-    members: ['anthro-draconic', 'dragonkin'],
+    members: ['dragonkin'],
     anthro: own('dragonkin'),
     tail: 'draconic-ridged',
     anthroSurface: 'scales',

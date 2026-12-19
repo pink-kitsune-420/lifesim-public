@@ -37,3 +37,17 @@ test('Animal look switches one animal between human, animal features and anthro,
   await expect(field('Species / Model Type')).toHaveValue('human');
   await expect(levels).toHaveCount(0);
 });
+
+test('Succubus / Incubus is one species with a horn choice', async ({ page }) => {
+  await page.goto('/#animation-lab');
+  await page.locator('#lab-group-character').click();
+  await page.getByRole('navigation', { name: 'Studio navigation' }).getByRole('button', { name: 'Browse Species & Body Plan', exact: true }).click();
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  await expect(field('Horns')).toHaveCount(0);
+  await field('Species / Model Type').selectOption('succubus');
+  await expect(field('Horns')).toHaveValue('succubus');
+  await field('Horns').selectOption({ label: 'Swept back' });
+  await expect(field('Horns')).toHaveValue('incubus');
+  await expect(field('Species / Model Type')).toHaveValue('succubus');
+  await expect(field('Species / Model Type').locator('option[value="incubus"]')).toHaveCount(0);
+});

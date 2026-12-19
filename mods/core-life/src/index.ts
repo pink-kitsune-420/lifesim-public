@@ -1,8 +1,10 @@
+import { mergeSpeciesLook } from './species-merges';
 import { recordMeal, suspendMissingTract } from './digestion';
 import { registerLives } from './lives';
 import { registerCoreEquipment } from './equipment';
 import { ensureStarterPocketDevice, registerCorePocketDevices } from './pocket-device';
 export * from './pocket-device';
+export * from './species-merges';
 import { registerCharacterStates } from './character-state';
 import { microNeedsOnConsume, registerMicroNeeds } from './micro-needs';
 export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from './character-state';
@@ -631,7 +633,7 @@ export function pressing(game: Game, who: Id, need: string, at: number): number 
 export const coreLife: ModDefinition = {
   id: 'core-life',
   name: 'Core Life',
-  version: '0.3.0',
+  version: '0.3.1',
   description: 'Needs, mood, money, eating, sleeping, hygiene, shopping, travel and daily routines.',
   migrations: [
     {
@@ -647,6 +649,13 @@ export const coreLife: ModDefinition = {
         'residents have needs, money and mood now; in older saves they start rested, fed and with no savings until the setting gives them some',
       // Additive: residents' needs start at the stat defaults, and a setting mod adds budgets in its own migration.
       run() {},
+    },
+    {
+      to: '0.3.1',
+      describe: 'merged species: Anthro Draconic characters are Dragonkin now and keep their green scales',
+      run(world) {
+        for (const c of Object.values(world.characters)) mergeSpeciesLook(c.flags?.visualLook as Record<string, unknown> | undefined);
+      },
     },
   ],
   setup(api) {

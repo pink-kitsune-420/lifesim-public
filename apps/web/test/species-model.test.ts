@@ -41,7 +41,7 @@ describe('species & anthro character models', () => {
       'anthro-canine': 'silver-wolf',
       'anthro-feline': 'golden-tabby',
       'anthro-equine': 'chestnut-bay',
-      'anthro-draconic': 'emerald-scale',
+      dragonkin: 'emerald-scale',
       'anthro-lagomorph': 'snow-white',
     };
     const countNodes = (root: THREE.Object3D, prefix: string) => {

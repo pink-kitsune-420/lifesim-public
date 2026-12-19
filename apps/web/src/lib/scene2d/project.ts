@@ -1,7 +1,15 @@
 import { readParts, type VectorParts } from '../rig2d/vector-parts';
 import { FLAT_2D_STYLE_OPTIONS, type Flat2DRenderStyle } from '../rig3d/flat-anime-uniforms';
 import { readStylePack, styleLibrary, type StylePack } from '@lifesim/images';
-import { artStylePresets, CHARACTER_SPECIES_OPTIONS, type ArtStyleId, type SpeciesModelId } from '@lifesim/bundled';
+import {
+  artStylePresets,
+  CHARACTER_SPECIES_OPTIONS,
+  currentSpeciesId,
+  SPECIES_VARIANTS,
+  speciesPickerId,
+  type ArtStyleId,
+  type SpeciesModelId,
+} from '@lifesim/bundled';
 import type { BodyAnimationId } from '../rig3d/rig3d-types';
 
 export const modes = ['model', 'ink', 'paint', 'cel', 'paper', 'pixel'] as const;
@@ -22,7 +30,11 @@ export const shaders: readonly { id: Flat2DRenderStyle | 'standard'; label: stri
   ...FLAT_2D_STYLE_OPTIONS.filter((s) => s.id !== 'auto'),
 ];
 export const vectorMode = (mode: ActorMode) => mode === 'ink' || mode === 'cel' || mode === 'paint' || mode === 'pixel';
-export const species = CHARACTER_SPECIES_OPTIONS.speciesModel;
+// Every species, variants included (an actor has no separate variant control), labelled under their shared entry.
+export const species = CHARACTER_SPECIES_OPTIONS.speciesModel.map((o) => {
+  const v = SPECIES_VARIANTS[speciesPickerId(o.id)];
+  return v ? { ...o, label: `${v.listLabel} · ${v.label}: ${v.options.find((x) => x.id === o.id)!.label}` } : o;
+});
 export const actions = [
   'idle',
   'talking',
@@ -259,7 +271,7 @@ export function readProject(text: string): Project {
       hidden: v.hidden === true,
       keys: track(v.keys),
       species: choice(
-        v.species,
+        typeof v.species === 'string' ? currentSpeciesId(v.species) : v.species,
         species.map((s) => s.id),
       ) as SpeciesModelId,
       mode: choice(v.mode, modes),

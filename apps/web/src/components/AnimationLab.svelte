@@ -1757,7 +1757,7 @@
       label: 'Anthro Dragon',
       spec: {
         ...speciesResetSpec,
-        speciesModel: 'anthro-draconic' as const,
+        speciesModel: 'dragonkin' as const,
         coatColor: 'emerald-scale' as const,
         tailStyle: 'draconic-ridged' as const,
         legStance: 'auto' as const,

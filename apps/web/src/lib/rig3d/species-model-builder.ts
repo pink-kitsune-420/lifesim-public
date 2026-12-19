@@ -52,7 +52,6 @@ const DEFAULT_SPECIES_TAIL: Record<string, TailStyleId> = {
   'anthro-canine': 'canine-bushy',
   'anthro-feline': 'feline-slender',
   'anthro-equine': 'equine-flowing',
-  'anthro-draconic': 'draconic-ridged',
   'anthro-lagomorph': 'lagomorph-fluffy',
   'anthro-avian': 'avian-fan',
   'synthetic-android': 'none',

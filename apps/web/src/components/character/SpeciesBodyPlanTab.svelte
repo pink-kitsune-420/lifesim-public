@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CHARACTER_SPECIES_OPTIONS, type CharacterVisualSpec } from '@lifesim/bundled';
+  import { CHARACTER_SPECIES_OPTIONS, SPECIES_PICKER_OPTIONS, SPECIES_VARIANTS, speciesPickerId, type CharacterVisualSpec } from '@lifesim/bundled';
   import { resolveBodyPlanDescriptor } from '../../lib/rig3d/body-plan';
   import { useStudio } from '../../lib/studio/session.svelte';
   import BodyPlanControls from '../BodyPlanControls.svelte';
@@ -60,7 +60,7 @@
     },
     {
       label: 'Anthro Dragon',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-draconic' as const, coatColor: 'emerald-scale' as const, tailStyle: 'draconic-ridged' as const },
+      spec: { ...SPECIES_RESET, speciesModel: 'dragonkin' as const, coatColor: 'emerald-scale' as const, tailStyle: 'draconic-ridged' as const },
     },
     {
       label: 'Anthro Bunny',
@@ -97,7 +97,7 @@
   ];
 
   let speciesQuery = $state('');
-  const roster = CHARACTER_SPECIES_OPTIONS.speciesModel.map(item => ({
+  const roster = SPECIES_PICKER_OPTIONS.map(item => ({
     ...item,
     plan: resolveBodyPlanDescriptor({ speciesModel: item.id as CharacterVisualSpec['speciesModel'] }),
   }));
@@ -107,7 +107,9 @@
       ['merfolk', 'anthro-shark'].includes(id) ? 'fins' : '', plan.tailChain !== 'none' ? 'tail' : ''].join(' ').toLowerCase().replaceAll('-', ' ');
     return speciesQuery.trim().toLowerCase().split(/[\s-]+/).every(word => words.includes(word));
   }));
-  const native = $derived(roster.find(item => item.id === (look.speciesModel ?? 'human'))?.plan);
+  const pickedId = $derived(speciesPickerId(look.speciesModel ?? 'human'));
+  const variant = $derived(SPECIES_VARIANTS[pickedId]);
+  const native = $derived(roster.find(item => item.id === pickedId)?.plan);
   const overrides = $derived(Object.keys(SPECIES_RESET).filter(k => {
     const value = look[k as keyof CharacterVisualSpec];
     return value !== undefined && value !== 'auto';
@@ -152,7 +154,7 @@
       <p class="hint-row" role="status">{matches.length} matches · Keeps your custom choices</p>
       <div class="chip-strip species-matches" role="group" aria-label="Matching species">
         {#each matches as item (item.id)}
-          <button type="button" class="chip-btn" aria-pressed={(look.speciesModel ?? 'human') === item.id}
+          <button type="button" class="chip-btn" aria-pressed={pickedId === item.id}
             onclick={() => pickSpecies(item.id)}>{item.label} · {item.plan.lowerBody}</button>
         {/each}
         <button type="button" class="mini-reset" onclick={() => speciesQuery = ''}>Clear species search</button>
@@ -222,12 +224,24 @@
       <span>Species / Model Type</span>
       <select
         aria-label="Species / Model Type"
-        value={look.speciesModel ?? 'human'}
+        value={pickedId}
         onchange={(e) => pickSpecies(e.currentTarget.value)}
       >
-        {#each CHARACTER_SPECIES_OPTIONS.speciesModel as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+        {#each SPECIES_PICKER_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
       </select>
     </label>
+    {#if variant}
+      <label>
+        <span>{variant.label}</span>
+        <select
+          aria-label={variant.label}
+          value={look.speciesModel}
+          onchange={(e) => patchLook('Change ' + variant.label.toLowerCase(), { speciesModel: e.currentTarget.value as CharacterVisualSpec['speciesModel'] })}
+        >
+          {#each variant.options as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <label>
       <span>Coat / Fur / Scale Color</span>
       <select
