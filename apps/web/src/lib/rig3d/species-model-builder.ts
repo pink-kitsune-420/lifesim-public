@@ -1577,7 +1577,7 @@ export function createSpeciesModelController(opts: {
                       : activeTail === 'rat-taper'
                         ? { segs: 4, len: 0.17, rBase: 0.014, rMid: 0.009, rTip: 0.003 }
                         : activeTail === 'canine-bushy'
-                          ? { segs: 4, len: 0.11, rBase: 0.022, rMid: 0.048, rTip: 0.012 }
+                          ? { segs: 4, len: 0.13, rBase: 0.024, rMid: 0.058, rTip: 0.01 }
                           : activeTail === 'equine-flowing'
                             ? { segs: 4, len: 0.14, rBase: 0.018, rMid: 0.036, rTip: 0.02 }
                             : activeTail === 'draconic-ridged' || activeTail === 'reptilian-thick'
@@ -1616,7 +1616,12 @@ export function createSpeciesModelController(opts: {
         }
         const fan = activeTail === 'avian-fan';
         const ridge = (activeTail === 'draconic-ridged' || activeTail === 'reptilian-thick') && Math.sin(ang) > 0.72 ? 1.28 : 1;
-        return new THREE.Vector3(Math.cos(ang) * r * (fan ? 1.85 : 1), Math.sin(ang) * r * (fan ? 0.3 : ridge), 0);
+        // Furred plumes break into clumps that twist down the tail, so the
+        // outline reads as hair rather than a smooth sleeve.
+        const clump = plume
+          ? 1 + 0.11 * THREE.MathUtils.smoothstep(t, 0.06, 0.3) * (0.5 + 0.5 * Math.cos(ang * 9 + t * 11 + Math.sin(t * 23) * 1.4)) ** 2
+          : 1;
+        return new THREE.Vector3(Math.cos(ang) * r * clump * (fan ? 1.85 : 1), Math.sin(ang) * r * clump * (fan ? 0.3 : ridge), 0);
       };
       const tint = (t: number, u: number, out: THREE.Color) => {
         if (tailCoat) {
