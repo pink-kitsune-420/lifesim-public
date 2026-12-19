@@ -212,6 +212,21 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       level:'advanced',control:'text',default:'',affects:['structural'],preset:true,animatable:false,
       validate:v=>v===''||decodeMark(v)?undefined:'Choose an exposed skin surface.',
     })),
+    // Custom species colours ('' keeps the species palette): see SpeciesBodyPlanTab.
+    ...(['coatHex', 'markingHex'] as const).map((key): Definition => ({
+      id: prefix + key,
+      owner: 'lifesim',
+      label: key === 'coatHex' ? 'Coat color' : 'Marking color',
+      type: 'string',
+      category: sectionOf(key),
+      level: 'advanced',
+      control: 'color',
+      default: '',
+      validate: (v) => (v === '' || (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) ? undefined : 'Choose a color.'),
+      affects: ['structural'],
+      preset: true,
+      animatable: false,
+    })),
     {
       id: prefix + 'gumColor',
       owner: 'lifesim',

@@ -23,7 +23,7 @@ export const ANATOMY_SECTION: SectionLabel = 'Anatomy & Add-ons';
 
 const rules: [RegExp, SectionLabel][] = [
   [
-    /^(speciesModel|lowerBody|legStance|tailStyle|wing|armPairs|headMorph|horns|gills|dorsalNodes|coatColor|ghostTouch|spectralArm|motionStyle|boneWardrobe)/,
+    /^(speciesModel|lowerBody|legStance|tailStyle|wing|armPairs|headMorph|horns|gills|dorsalNodes|coatColor|coatHex|marking|ghostTouch|spectralArm|motionStyle|boneWardrobe)/,
     'Species & Body Plan',
   ],
   // Limb care and prosthetics are body-plan choices too.

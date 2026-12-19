@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CHARACTER_SPECIES_OPTIONS, SPECIES_PICKER_OPTIONS, SPECIES_VARIANTS, speciesPickerId, type CharacterVisualSpec } from '@lifesim/bundled';
+  import { CHARACTER_SPECIES_OPTIONS, SPECIES_COAT_TYPES, SPECIES_PICKER_OPTIONS, SPECIES_PIGMENTS, SPECIES_VARIANTS, speciesColorsByDefault, speciesPickerId, type CharacterVisualSpec, type SpeciesCoatType } from '@lifesim/bundled';
   import { resolveBodyPlanDescriptor } from '../../lib/rig3d/body-plan';
   import { useStudio } from '../../lib/studio/session.svelte';
   import BodyPlanControls from '../BodyPlanControls.svelte';
@@ -114,9 +114,27 @@
     const value = look[k as keyof CharacterVisualSpec];
     return value !== undefined && value !== 'auto';
   }));
+  // A species from the list shows its own colours, as the anthro presets do; human-toned species keep the skin tone.
+  // Custom colours belong to the species they were picked for, so a new species starts from its own palette.
   function pickSpecies(id: string) {
-    patchLook('Change species model', { speciesModel: id as CharacterVisualSpec['speciesModel'] });
+    const coat = look.coatColor;
+    const patch: Partial<CharacterVisualSpec> = { speciesModel: id as CharacterVisualSpec['speciesModel'], coatHex: '', markingHex: '', markingPattern: 'auto' };
+    if (speciesColorsByDefault(id)) {
+      if (!coat || coat === 'match-skin' || coat === 'species-palette') patch.coatColor = 'species-palette';
+    } else if (coat === 'species-palette') patch.coatColor = 'match-skin';
+    patchLook('Change species model', patch);
     speciesQuery = '';
+  }
+
+  // Species colours: a coat type, or your own coat and marking colours and pattern, over the species palette.
+  const pigment = $derived(SPECIES_PIGMENTS[(look.speciesModel ?? 'human') as keyof typeof SPECIES_PIGMENTS]);
+  const coatTypes = $derived<SpeciesCoatType[]>(SPECIES_COAT_TYPES[(look.speciesModel ?? 'human') as keyof typeof SPECIES_COAT_TYPES] ?? []);
+  const speciesCoat = $derived(look.coatColor === 'species-palette' || look.coatColor === 'species-markings');
+  const customCoat = $derived(!!look.coatHex || !!look.markingHex || (!!look.markingPattern && look.markingPattern !== 'auto'));
+  const typeOn = (t: SpeciesCoatType) =>
+    look.coatHex?.toLowerCase() === t.base && look.markingHex?.toLowerCase() === t.accent && (look.markingPattern ?? 'auto') === (t.pattern ?? 'auto');
+  function pickCoatType(t: SpeciesCoatType) {
+    patchLook('Coat type: ' + t.label, { coatColor: look.coatColor === 'species-markings' ? 'species-markings' : 'species-palette', coatHex: t.base, markingHex: t.accent, markingPattern: t.pattern ?? 'auto' });
   }
 
   // Human / animal features / anthro: one animal, shown at one of three levels.
@@ -254,6 +272,11 @@
       </select>
       {#if look.speciesModel === 'centaur' && !look.coatColor}
         <small class="hint-row">The horse body uses its own coat. Skin tone controls the upper body.</small>
+      {:else if pigment && !speciesCoat && look.speciesModel && look.speciesModel !== 'human'}
+        <small class="hint-row">
+          Choose Species colors to pick a coat type or your own colors.
+          <button type="button" class="mini-reset" onclick={() => patchLook('Use species colors', { coatColor: 'species-palette' })}>Species colors</button>
+        </small>
       {:else if look.coatColor && look.coatColor !== 'match-skin'}
         <small class="hint-row">
           Coat color overrides skin tone.
@@ -263,6 +286,48 @@
         </small>
       {/if}
     </label>
+    {#if speciesCoat && pigment}
+      <div class="species-colors" role="group" aria-label="Species colors">
+        {#if coatTypes.length}
+          <span class="species-colors-title">Coat type</span>
+          <div class="chip-strip" role="group" aria-label="Coat type">
+            {#each coatTypes as t (t.id)}
+              <button type="button" class="chip-btn" aria-pressed={typeOn(t)} onclick={() => pickCoatType(t)}>
+                <span class="swatch" style:background={t.base} style:border-color={t.accent}></span>{t.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="color-row">
+          <label title={look.coatColor === 'species-markings' ? 'Markings on selected skin: the skin tone sets the base color.' : undefined}>
+            <span>Coat color</span>
+            <input
+              type="color"
+              aria-label="Coat color"
+              value={look.coatHex || pigment.base}
+              disabled={look.coatColor === 'species-markings'}
+              onchange={(e) => patchLook('Change coat color', { coatHex: e.currentTarget.value })}
+            />
+          </label>
+          <label>
+            <span>Marking color</span>
+            <input type="color" aria-label="Marking color" value={look.markingHex || pigment.accent} onchange={(e) => patchLook('Change marking color', { markingHex: e.currentTarget.value })} />
+          </label>
+          <label>
+            <span>Marking pattern</span>
+            <select aria-label="Marking pattern" value={look.markingPattern ?? 'auto'} onchange={(e) => patchLook('Change marking pattern', { markingPattern: e.currentTarget.value as CharacterVisualSpec['markingPattern'] })}>
+              {#each CHARACTER_SPECIES_OPTIONS.markingPattern as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+            </select>
+          </label>
+        </div>
+        {#if look.coatColor === 'species-markings'}
+          <small class="hint-row">Markings on selected skin: the skin tone sets the base color. Choose Species colors &amp; markings to change it here.</small>
+        {/if}
+        {#if customCoat}
+          <button type="button" class="mini-reset" onclick={() => patchLook('Reset species colors', { coatHex: '', markingHex: '', markingPattern: 'auto' })}>Reset to species colors</button>
+        {/if}
+      </div>
+    {/if}
     <label>
       <span>Leg Stance</span>
       <select
@@ -345,4 +410,11 @@
   .animal-look label { display: grid; gap: .35rem; font-size: .84rem; margin-block: .35rem; }
   .species-matches { max-height: 14rem; overflow: auto; }
   .species-readout { border-left: 2px solid var(--sodium); padding-left: .65rem; overflow-wrap: anywhere; }
+  .species-colors { grid-column: 1 / -1; display: grid; gap: .45rem; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: .5rem; }
+  .species-colors-title { font-size: .84rem; }
+  .species-colors .color-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; }
+  .species-colors .color-row label { display: grid; gap: .3rem; font-size: .84rem; }
+  .species-colors input[type='color'] { width: 100%; min-height: 2.2rem; padding: .1rem; background: var(--sunken); border: 1px solid var(--line); border-radius: .4rem; }
+  .species-colors input[type='color']:disabled { opacity: .45; }
+  .swatch { display: inline-block; width: .85rem; height: .85rem; margin-right: .35rem; vertical-align: -.1rem; border-radius: 50%; border: 2px solid; }
 </style>

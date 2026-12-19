@@ -619,6 +619,10 @@ export interface CharacterVisualSpec extends CharacterOptions, SkinLook, BoneMat
   bubbleGum?: 'off' | 'chew' | 'classic' | 'large' | 'return' | 'large-return';
   tattooStyle?: 'none' | 'crescent' | 'thorn' | 'rune';
   coatColor?: CoatColorId;
+  /** Custom species colours over the species palette: '' or unset keeps the species default. */
+  coatHex?: string;
+  markingHex?: string;
+  markingPattern?: MarkingPatternId;
   tailStyle?: TailStyleId;
   legStance?: LegStanceId;
   // v5 Adaptive Body Plan, Bionics & Coupled Physiology (anatomy-neutral)
@@ -721,8 +725,10 @@ export type SpeciesModelId =
 export type SpeciesPigment = {
   base: string;
   accent: string;
-  motif: 'flecks' | 'leaf' | 'stripe' | 'patch' | 'countershade' | 'scale' | 'circuit' | 'plume' | 'marble';
+  motif: 'flecks' | 'leaf' | 'stripe' | 'patch' | 'countershade' | 'scale' | 'circuit' | 'plume' | 'marble' | 'none';
 };
+/** A marking pattern choice: 'auto' keeps the species pattern, 'none' shows plain colour. */
+export type MarkingPatternId = 'auto' | SpeciesPigment['motif'];
 
 const pigment = (base: string, accent: string, motif: SpeciesPigment['motif']): SpeciesPigment => ({ base, accent, motif });
 
@@ -787,11 +793,184 @@ export const SPECIES_PIGMENTS: Record<SpeciesModelId, SpeciesPigment> = {
   werewolf: pigment('#615660', '#332635', 'stripe'),
 };
 
+const HEX = /^#[0-9a-f]{6}$/i;
 export function speciesPigmentFor(spec: Partial<CharacterVisualSpec>): SpeciesPigment | undefined {
   if (spec.coatColor !== 'species-palette' && spec.coatColor !== 'species-markings') return;
   const id = spec.speciesModel ?? 'human';
-  if (Object.hasOwn(SPECIES_PIGMENTS, id)) return SPECIES_PIGMENTS[id];
+  if (!Object.hasOwn(SPECIES_PIGMENTS, id)) return;
+  const species = SPECIES_PIGMENTS[id];
+  const pattern = spec.markingPattern && spec.markingPattern !== 'auto' ? spec.markingPattern : species.motif;
+  return {
+    base: spec.coatHex && HEX.test(spec.coatHex) ? spec.coatHex : species.base,
+    accent: spec.markingHex && HEX.test(spec.markingHex) ? spec.markingHex : species.accent,
+    motif: pattern,
+  };
 }
+
+// Species whose look is the character's own skin: human-toned peoples, and those whose signature is a tint over
+// skin (decay, bark, pallor, fungus). Every other species with a pigment wears its own colours by default.
+const KEEPS_SKIN = new Set<string>(['human', 'kemonomimi', 'elf', 'dwarf', 'gnome', 'giant', 'angel', 'centaur', 'satyr', 'zombie', 'ghoul', 'vampire', 'mushroom', 'dryad', 'skeleton']);
+/** Whether picking this species shows its own colours ('species-palette') rather than the chosen skin tone. */
+export function speciesColorsByDefault(id: string | undefined): boolean {
+  return !!id && Object.hasOwn(SPECIES_PIGMENTS, id) && !KEEPS_SKIN.has(id);
+}
+
+export type SpeciesCoatType = { id: string; label: string; base: string; accent: string; pattern?: SpeciesPigment['motif'] };
+const coat = (id: string, label: string, base: string, accent: string, pattern?: SpeciesPigment['motif']): SpeciesCoatType => ({ id, label, base, accent, pattern });
+/** Natural colour types per species: one click fills the custom coat, marking and pattern. */
+export const SPECIES_COAT_TYPES: Partial<Record<SpeciesModelId, SpeciesCoatType[]>> = {
+  'anthro-canine': [
+    coat('timber', 'Timber wolf', '#8e8690', '#e9d4bc', 'countershade'),
+    coat('arctic', 'Arctic wolf', '#e8e4dc', '#c9c4bd', 'countershade'),
+    coat('black', 'Black wolf', '#2f2c33', '#57525a', 'countershade'),
+    coat('red-fox', 'Red fox', '#c4622f', '#f3e3cc', 'countershade'),
+    coat('husky', 'Husky', '#6f7684', '#f2efe9', 'patch'),
+    coat('golden', 'Golden retriever', '#d29a55', '#f0d3a2', 'countershade'),
+  ],
+  'anthro-feline': [
+    coat('ginger', 'Ginger tabby', '#ce8951', '#5c3334', 'stripe'),
+    coat('grey-tabby', 'Grey tabby', '#8a8790', '#3c3a42', 'stripe'),
+    coat('black', 'Black cat', '#2a2830', '#4a4652', 'none'),
+    coat('siamese', 'Siamese', '#eadbc6', '#5a4034', 'patch'),
+    coat('calico', 'Calico', '#f1e7da', '#c7743a', 'patch'),
+    coat('snow-leopard', 'Snow leopard', '#dcd8d0', '#5b5862', 'flecks'),
+  ],
+  'anthro-equine': [
+    coat('chestnut', 'Chestnut', '#a06448', '#402633', 'patch'),
+    coat('bay', 'Bay', '#6e3f28', '#1f1a1d', 'patch'),
+    coat('palomino', 'Palomino', '#d9b06b', '#f4ead2', 'patch'),
+    coat('dapple-grey', 'Dapple grey', '#a8a7ab', '#dedde0', 'flecks'),
+    coat('black', 'Black', '#26232a', '#3d3842', 'none'),
+    coat('pinto', 'Pinto', '#f0e9df', '#7a4a33', 'patch'),
+  ],
+  'anthro-lagomorph': [
+    coat('white', 'White', '#e8d6c7', '#996857', 'patch'),
+    coat('agouti', 'Wild brown', '#9b7a5c', '#eadac4', 'countershade'),
+    coat('grey', 'Grey', '#8d8a8e', '#e2dfe3', 'countershade'),
+    coat('dutch', 'Dutch', '#f0ebe4', '#3a3238', 'patch'),
+  ],
+  'anthro-avian': [
+    coat('blue-jay', 'Blue jay', '#7999b2', '#fff0c6', 'plume'),
+    coat('cardinal', 'Cardinal', '#b8323a', '#3a2228', 'plume'),
+    coat('owl', 'Owl', '#8a6a4e', '#e9d9bd', 'flecks'),
+    coat('raven', 'Raven', '#24232b', '#4c4a5c', 'plume'),
+  ],
+  'harpy-avian': [
+    coat('hawk', 'Hawk', '#b47963', '#653856', 'plume'),
+    coat('snowy', 'Snowy', '#ece9e2', '#8b8a90', 'flecks'),
+    coat('raven', 'Raven', '#2a2830', '#55516a', 'plume'),
+  ],
+  dragonkin: [
+    coat('rose', 'Rose', '#984969', '#efb467', 'scale'),
+    coat('emerald', 'Emerald', '#3b7a5e', '#d7c46a', 'scale'),
+    coat('crimson', 'Crimson', '#9c3842', '#f0b25e', 'scale'),
+    coat('cobalt', 'Cobalt', '#3a6196', '#b9d6f0', 'scale'),
+    coat('gold', 'Gold', '#c89a3c', '#7a4f22', 'scale'),
+    coat('obsidian', 'Obsidian', '#2b2d36', '#c4433b', 'scale'),
+  ],
+  'lizardfolk-reptilian': [
+    coat('moss', 'Moss', '#7f9b57', '#354c43', 'scale'),
+    coat('desert', 'Desert', '#c4a36e', '#7a5a3a', 'scale'),
+    coat('teal', 'Teal', '#3f8a86', '#e2d27a', 'scale'),
+    coat('ember', 'Ember', '#a4472f', '#f2c35b', 'scale'),
+  ],
+  kobold: [
+    coat('red', 'Red', '#b45641', '#f7b970', 'scale'),
+    coat('blue', 'Blue', '#4f6fa8', '#cfe1f7', 'scale'),
+    coat('green', 'Green', '#5f8a4c', '#e6d78a', 'scale'),
+    coat('copper', 'Copper', '#b0703c', '#f3d6a0', 'scale'),
+  ],
+  'lamia-naga': [
+    coat('jade', 'Jade', '#588b75', '#edc36c', 'scale'),
+    coat('coral', 'Coral snake', '#b8423a', '#f2d35e', 'stripe'),
+    coat('python', 'Python', '#8a7a52', '#3d3326', 'patch'),
+    coat('albino', 'Albino', '#efe6d4', '#e9c46a', 'scale'),
+  ],
+  merfolk: [
+    coat('teal', 'Teal', '#5aadb4', '#c6fbd1', 'scale'),
+    coat('coral', 'Coral', '#e07a6a', '#ffe0c4', 'scale'),
+    coat('abyss', 'Deep sea', '#2d4c7a', '#7fe0e6', 'scale'),
+    coat('gold', 'Goldfish', '#e39a3b', '#fff0c2', 'scale'),
+  ],
+  'slime-gelatinous': [
+    coat('aqua', 'Aqua', '#68c6c0', '#c7faff', 'marble'),
+    coat('lime', 'Lime', '#8fd16a', '#e6ffc7', 'marble'),
+    coat('rose', 'Rose', '#e88ab3', '#ffe0ef', 'marble'),
+    coat('violet', 'Violet', '#9a7ad6', '#ead9ff', 'marble'),
+  ],
+  orc: [
+    coat('green', 'Green', '#749267', '#365746', 'stripe'),
+    coat('grey', 'Grey', '#8a8c88', '#4a4c4a', 'stripe'),
+    coat('brown', 'Brown', '#8a6a4e', '#4a3526', 'stripe'),
+    coat('red', 'Red', '#9a5a4a', '#4a2a2a', 'stripe'),
+  ],
+  goblin: [
+    coat('green', 'Green', '#97ad5c', '#475438', 'flecks'),
+    coat('yellow', 'Yellow-green', '#b9b45a', '#5a5430', 'flecks'),
+    coat('grey', 'Grey', '#8f9796', '#4a5150', 'flecks'),
+  ],
+  demon: [
+    coat('red', 'Red', '#af3d48', '#491e32', 'marble'),
+    coat('violet', 'Violet', '#7a4a9a', '#2e1a3e', 'marble'),
+    coat('ash', 'Ash', '#6f6a72', '#2a262e', 'marble'),
+    coat('blue', 'Blue', '#3f5f9a', '#1c2440', 'marble'),
+  ],
+  succubus: [
+    coat('rose', 'Rose', '#af5b86', '#591e50', 'plume'),
+    coat('crimson', 'Crimson', '#a63a4a', '#4a1a2a', 'plume'),
+    coat('lilac', 'Lilac', '#9a7ab8', '#3e2a52', 'plume'),
+  ],
+  incubus: [
+    coat('plum', 'Plum', '#8a567f', '#e78480', 'marble'),
+    coat('crimson', 'Crimson', '#a63a4a', '#4a1a2a', 'marble'),
+    coat('ash', 'Ash', '#6f6a72', '#2a262e', 'marble'),
+  ],
+  'anthro-shark': [
+    coat('blue', 'Blue shark', '#5c8299', '#e2efe9', 'countershade'),
+    coat('tiger', 'Tiger shark', '#7a7f78', '#3f443e', 'stripe'),
+    coat('great-white', 'Great white', '#8b939b', '#f2f1ec', 'countershade'),
+  ],
+  'anthro-frog': [
+    coat('tree', 'Tree frog', '#82ad56', '#375638', 'flecks'),
+    coat('poison-blue', 'Blue poison dart', '#3a64b8', '#1a1a24', 'flecks'),
+    coat('poison-gold', 'Golden poison dart', '#e2b93a', '#2a2420', 'flecks'),
+  ],
+  'anthro-mouse': [
+    coat('field', 'Field mouse', '#a59994', '#f8d0af', 'countershade'),
+    coat('white', 'White', '#ece7e2', '#f2c6c6', 'none'),
+    coat('brown', 'Brown', '#7a5a44', '#e8cfb0', 'countershade'),
+  ],
+  'anthro-rat': [
+    coat('brown', 'Brown', '#766865', '#d4ab8e', 'countershade'),
+    coat('hooded', 'Hooded', '#efe9e2', '#4a4248', 'patch'),
+    coat('black', 'Black', '#2e2b30', '#57525a', 'none'),
+  ],
+  'anthro-bat': [
+    coat('dusk', 'Dusk', '#775c79', '#3f3250', 'countershade'),
+    coat('fruit', 'Fruit bat', '#8a5a3a', '#d9a066', 'countershade'),
+    coat('black', 'Black', '#2a2830', '#4a4652', 'none'),
+  ],
+  werewolf: [
+    coat('grey', 'Grey', '#615660', '#332635', 'stripe'),
+    coat('brown', 'Brown', '#6e5040', '#2e2220', 'stripe'),
+    coat('black', 'Black', '#26232a', '#3d3842', 'none'),
+  ],
+  'synthetic-android': [
+    coat('steel', 'Steel', '#8b98b5', '#54efff', 'circuit'),
+    coat('white', 'White shell', '#e6e8ee', '#5ab8ff', 'circuit'),
+    coat('graphite', 'Graphite', '#3a3d46', '#ff6a5a', 'circuit'),
+  ],
+  'arachne-insectoid': [
+    coat('plum', 'Plum', '#63536e', '#ff906c', 'stripe'),
+    coat('widow', 'Widow', '#1f1d24', '#c4303a', 'patch'),
+    coat('tarantula', 'Tarantula', '#6a4a36', '#e0a060', 'stripe'),
+  ],
+  ghost: [
+    coat('pale', 'Pale', '#acbdde', '#ebfbff', 'marble'),
+    coat('ember', 'Will-o-wisp', '#e6b07a', '#fff0c8', 'marble'),
+    coat('verdant', 'Verdant', '#9ad6b6', '#eafff3', 'marble'),
+  ],
+};
 
 export type CoatColorId =
   | 'species-palette'
@@ -1216,6 +1395,7 @@ export const CHARACTER_SPECIES_OPTIONS: {
   gumChew: readonly VisualOptionItem[];
   bubbleGum: readonly VisualOptionItem[];
   tattooStyle: readonly VisualOptionItem[];
+  markingPattern: readonly VisualOptionItem[];
   coatColor: readonly VisualOptionItem[];
   tailStyle: readonly VisualOptionItem[];
   legStance: readonly VisualOptionItem[];
@@ -1278,6 +1458,19 @@ export const CHARACTER_SPECIES_OPTIONS: {
     { id: 'crescent', label: 'Moon and stars' },
     { id: 'thorn', label: 'Wild briar' },
     { id: 'rune', label: 'Gilded rune' },
+  ],
+  markingPattern: [
+    { id: 'auto', label: 'Species pattern' },
+    { id: 'none', label: 'Plain (no markings)' },
+    { id: 'countershade', label: 'Countershade' },
+    { id: 'stripe', label: 'Stripes' },
+    { id: 'patch', label: 'Patches' },
+    { id: 'flecks', label: 'Flecks' },
+    { id: 'scale', label: 'Scale bands' },
+    { id: 'marble', label: 'Marbling' },
+    { id: 'leaf', label: 'Leaf veins' },
+    { id: 'plume', label: 'Plumage bars' },
+    { id: 'circuit', label: 'Circuit seams' },
   ],
   coatColor: [
     { id: 'match-skin', label: 'Match Skin Tone' },
