@@ -422,7 +422,7 @@ export function createSpeciesModelController(opts: {
       headMod.add(nose);
     }
     const infernal = headMorph === 'demon' || headMorph === 'succubus' || headMorph === 'incubus';
-    if (Object.values(FANTASY_SPECIES).some((spec) => spec.head === headMorph)) {
+    if (headMorph === 'avian-face' || Object.values(FANTASY_SPECIES).some((spec) => spec.head === headMorph)) {
       // Use the eye line as the origin for face details. Keep the existing
       // animated eyelids and jaw free. All offsets here are in millimetres.
       const scale = ev.headSize / 1000;
@@ -655,6 +655,44 @@ export function createSpeciesModelController(opts: {
             }
             oval('species_flower_' + side, center.toArray(), [12 * size, 12 * size, 9 * size], honey);
             sweep('species_stem_' + side, [[side * 49, 64, -47], [side * 64, 68, -11], center.toArray()], 9, 6, pine, sage);
+          }
+        }
+      } else if (headMorph === 'avian-face') {
+        // A bird-featured face without a beak (Harpy). The skin painter lays the brow and cheek plumage and the eye
+        // rings; here a crest of raised feathers sweeps back from each temple, following the evaluated face.
+        const plume = hairCol.clone().lerp(bellyCol, 0.18);
+        const tip = hairCol.clone().lerp(hornCol, 0.35);
+        // A flat vane laid on the face: rounded tip, a slight lift off the skin towards the tip, darker shaft.
+        const feather = (name: string, x: number, y: number, dx: number, dy: number, width: number, from: THREE.Color, to: THREE.Color) => {
+          const len = Math.hypot(dx, dy);
+          const px = -dy / len,
+            py = dx / len;
+          const geo = trackGeo(
+            buildLoft(
+              10,
+              12,
+              (t, u) => {
+                const a = u * Math.PI * 2;
+                const cx = x + dx * t,
+                  cy = y + dy * t;
+                const half = width * Math.max(0.08, Math.sin(Math.PI * Math.min(0.97, 0.12 + t * 0.92)) ** 0.55 * (1 - 0.25 * t));
+                const across = Math.cos(a) * half;
+                const ox = cx + px * across,
+                  oy = cy + py * across;
+                return [ox, oy, surfaceZ(ox, oy) + 0.5 + t * t * width * 0.55 + Math.sin(a) * 0.45];
+              },
+              (t, u, out) => out.copy(from).lerp(to, t ** 1.4).multiplyScalar(1 - 0.22 * Math.max(0, Math.cos(u * Math.PI * 2 - Math.PI)) ** 8),
+            ),
+          );
+          const mesh = new THREE.Mesh(geo, coatMat);
+          mesh.name = name;
+          face.add(mesh);
+        };
+        for (const side of [-1, 1]) {
+          const s = side < 0 ? 'R' : 'L';
+          // Temple crest: longer feathers that sweep up and back.
+          for (let i = 0; i < 4; i++) {
+            feather(`species_avian_crest_${s}${i}`, side * (60 + i * 3), 26 - i * 8, side * 14, 30 - i * 4, 5.2 - i * 0.4, plume, tip);
           }
         }
       } else if (headMorph === 'angel') {

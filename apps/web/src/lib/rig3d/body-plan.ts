@@ -15,6 +15,7 @@ export type HeadMorphId =
   | (typeof FANTASY_SPECIES)[keyof typeof FANTASY_SPECIES]['head']
   | 'human'
   | 'kemonomimi'
+  | 'avian-face'
   | 'muzzle-canine'
   | 'muzzle-feline'
   | 'muzzle-equine'
@@ -160,7 +161,7 @@ const SPECIES_DEFAULT_PLANS: Record<string, Partial<BodyPlanDescriptor>> = {
     wingMount: 'wing-arm',
     tailChain: 'feathered-fan',
     surfaceMedium: 'feathers',
-    headMorph: 'beak-avian',
+    headMorph: 'avian-face',
   },
   'slime-gelatinous': {
     lowerBody: 'gelatinous',

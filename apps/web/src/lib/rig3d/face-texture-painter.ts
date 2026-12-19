@@ -263,7 +263,8 @@ export function paintUniversalHumanSkinCanvas(
   const makeup = resolveMakeupConfig(pal, ramps);
   const browShape = pal.browShape ?? 'soft-arch';
   // An animal snout: leathery dark lips and fur over the brow ridge instead of drawn human eyebrows.
-  const snout = !!muzzleByHead[resolveBodyPlanDescriptor(pal).headMorph];
+  const facePlan = resolveBodyPlanDescriptor(pal).headMorph;
+  const snout = !!muzzleByHead[facePlan];
   const eyeShape = pal.eyeShape ?? 'almond';
   const beautyMark = pal.beautyMark ?? 'none';
   const scarStyle = pal.scarStyle ?? 'none';
@@ -511,6 +512,77 @@ export function paintUniversalHumanSkinCanvas(
   drawEyeAccent(landmarks.lEyeInner, landmarks.lEyeTop, landmarks.lEyeOuter, landmarks.lEyeBot, 1);
   drawEyeAccent(landmarks.rEyeInner, landmarks.rEyeTop, landmarks.rEyeOuter, landmarks.rEyeBot, -1);
 
+  // A bird-featured face: overlapping feathers from the brow to the temple and along the cheekbone, a keratin ring
+  // round each eye and a keratin-toned nose tip. Plumage takes the hair colour.
+  function paintPlumage() {
+    if (!ctx) return;
+    const plumage = pal.hair ?? '#6f5138';
+    const pale = mixHex(plumage, '#f3ead8', 0.5);
+    const dark = mixHex(plumage, '#17100d', 0.5);
+    const keratin = mixHex('#d39b3f', plumage, 0.2);
+    const unit = Math.hypot(rEye[0] - lEye[0], rEye[1] - lEye[1]) / 64;
+    const midX = (lEye[0] + rEye[0]) / 2;
+    const feather = (x: number, y: number, len: number, wide: number, angle: number, fill: string) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.moveTo(0, -wide);
+      ctx.quadraticCurveTo(len * 0.85, -wide * 1.05, len, 0);
+      ctx.quadraticCurveTo(len * 0.85, wide * 1.05, 0, wide);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.globalAlpha = 0.92;
+      ctx.fill();
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = unit * 0.45;
+      ctx.globalAlpha = 0.55;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(len * 0.8, 0);
+      ctx.lineWidth = unit * 0.3;
+      ctx.globalAlpha = 0.35;
+      ctx.stroke();
+      ctx.restore();
+    };
+    for (const eye of [lEye, rEye]) {
+      const side = Math.sign(eye[0] - midX) || 1;
+      // Back-to-front so the feathers nearer the face overlap the ones behind them.
+      const sweepBack = side > 0 ? 0 : Math.PI;
+      for (let row = 2; row >= 0; row--) {
+        for (let i = 7; i >= 0; i--) {
+          const x = eye[0] + side * unit * (i * 6.5 - 6);
+          const y = eye[1] - unit * (11 + row * 6 - i * 0.9);
+          feather(x, y, unit * (13 - row * 2), unit * 3.4, sweepBack - side * (0.25 + row * 0.12), mixHex(plumage, dark, row * 0.18));
+        }
+      }
+      for (let row = 1; row >= 0; row--) {
+        for (let i = 6; i >= 0; i--) {
+          const x = eye[0] + side * unit * (i * 6 - 2);
+          const y = eye[1] + unit * (12 + row * 6 + i * 1.1);
+          feather(x, y, unit * (11 - row * 1.5), unit * 3, sweepBack + side * (0.18 + row * 0.1), mixHex(pale, plumage, row * 0.35));
+        }
+      }
+      ctx.save();
+      ctx.strokeStyle = keratin;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = unit * 1.3;
+      ctx.beginPath();
+      ctx.ellipse(eye[0], eye[1], unit * 10.5, unit * 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    const beakTone = ctx.createRadialGradient(noseTip[0], noseTip[1], 0, noseTip[0], noseTip[1], unit * 9);
+    beakTone.addColorStop(0, keratin);
+    beakTone.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = beakTone;
+    ctx.fillRect(noseTip[0] - unit * 10, noseTip[1] - unit * 10, unit * 20, unit * 20);
+    ctx.restore();
+  }
+
   // Feathered individual hair-stroke Eyebrows (with subtle silvering at mature ages)
   const drawBrow = (innerUv: [number, number], archUv: [number, number], outerUv: [number, number], side: 1 | -1) => {
     const pIn = px(innerUv);
@@ -566,8 +638,9 @@ export function paintUniversalHumanSkinCanvas(
     ctx.restore();
   };
 
+  if (facePlan === 'avian-face') paintPlumage();
   ctx.save();
-  if (snout) ctx.globalAlpha = 0.28;
+  if (snout || facePlan === 'avian-face') ctx.globalAlpha = 0.28;
   drawBrow(landmarks.lBrowInner, landmarks.lBrowArch, landmarks.lBrowOuter, 1);
   drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
   ctx.restore();

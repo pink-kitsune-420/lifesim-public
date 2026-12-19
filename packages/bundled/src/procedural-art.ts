@@ -1410,6 +1410,7 @@ export const CHARACTER_ADAPTIVE_RIG_OPTIONS = {
     { id: 'snout-reptilian', label: 'Reptilian Snout' },
     { id: 'snout-draconic', label: 'Draconic Snout & Horns' },
     { id: 'beak-avian', label: 'Avian Beak' },
+    { id: 'avian-face', label: 'Bird-featured face (feathers, no beak)' },
     { id: 'insectoid-mandible', label: 'Insectoid Mandibles' },
     { id: 'slime-smooth', label: 'Gelatinous Smooth' },
     ...Object.values(FANTASY_SPECIES).map(({ head, label }) => ({ id: head, label })),
