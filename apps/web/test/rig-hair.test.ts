@@ -105,6 +105,30 @@ describe('Fitted hair', () => {
     }
   }, 20000);
 
+  it('rests the braids on the worn top and refits them when the top changes', () => {
+    const scope = {};
+    const tee = make('twin-braids', { topStyle: 'tee' }, scope);
+    const front = (rig: Rig) => {
+      const position = cap(rig).geometry.getAttribute('position');
+      let z = -Infinity;
+      for (let i = 0; i < position.count; i++) z = Math.max(z, position.getZ(i));
+      return z;
+    };
+    const teeFront = front(tee);
+    tee.dispose();
+    const blazer = make('twin-braids', {}, scope),
+      fresh = make('twin-braids');
+    try {
+      // The lapel stands proud of a tee, so the cached tee braids must not be reused.
+      expect(front(blazer)).toBeGreaterThan(teeFront + 0.01);
+      expect(front(blazer)).toBe(front(fresh));
+      check(blazer);
+    } finally {
+      blazer.dispose();
+      fresh.dispose();
+    }
+  }, 20000);
+
   it('lets long side locks clear the lapel when the head nods and turns together', () => {
     const rig = make('mid-back', { headPct: '114', bodyFatPct: '75' });
     try {

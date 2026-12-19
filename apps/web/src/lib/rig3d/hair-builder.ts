@@ -483,7 +483,7 @@ export function buildUniversalHairSlots(opts: {
       const front = anchors.frontDepth;
       const drop = Math.max(0.001, fall);
       for (let j = 3; j <= 7; j++) {
-        const z = Math.max(0.078, front?.[j] ?? 0, front?.[j - 1] ?? 0, front?.[j + 1] ?? 0) + 0.046;
+        const z = Math.max(0.078, front?.[j] ?? 0, front?.[j - 1] ?? 0, front?.[j + 1] ?? 0) + 0.016;
         path.push(new THREE.Vector3(side * (edge + 0.017 - 0.009 * (j - 3)), (-drop * j) / 4, z));
       }
       const arc = new THREE.CatmullRomCurve3(path);

@@ -1370,24 +1370,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     (pal.hairStyle === 'long' ? 'mid-back' : pal.hairStyle === 'wavy' ? 'shoulder' : pal.hairStyle === 'short' ? 'cropped' : 'chin-bob');
   const hairTex: HairTextureId = (pal.hairTexture as HairTextureId | undefined) ?? 'straight';
 
-  const endHair = measure('hair fitting');
-  const hairSlots = buildUniversalHairSlots({
-    skeleton,
-    fitScope: buildOptions.fitScope,
-    pal,
-    anchors: hairAnchors,
-    profile,
-    bangs,
-    back,
-    texture: hairTex,
-    hairMat: hairCapPack.material,
-    strandMat: hairStrandPack.material,
-    accentMat: hairAccentPack.material,
-    addTrackedMesh,
-  });
-  for (const g of hairSlots.geometries) trackGeo(g);
-  headBone.add(hairSlots.root);
-  endHair();
 
   // 4b. Optional 3D Glasses Accessory
   const glassesStyle = pal.glassesStyle ?? (pal.glasses ? 'square' : 'none');
@@ -1708,6 +1690,39 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
 
   endClothing();
+  // Hair below the shoulders rests on what is worn there, not on the skin:
+  // a blazer lapel stands ~4 cm proud of the bust. Fold the dressed front
+  // into the same quarter-shoulder rows; the hair cache compares them.
+  if (pal.hairBack !== 'buzz' && pal.hairBack !== 'cropped') {
+    const front = hairAnchors.frontDepth!;
+    for (const geo of garmentGeometries) {
+      const pos = geo.getAttribute('position');
+      for (let j = 0; j < pos.count; j++) {
+        const dx = Math.abs(pos.getX(j) - headJoint.x);
+        if (dx > 0.15 || dx <= 0.058) continue;
+        const i = Math.floor(((headJoint.y - pos.getY(j)) / shoulderFall) * 4);
+        if (i >= 0 && i < front.length) front[i] = Math.max(front[i]!, pos.getZ(j) - headJoint.z);
+      }
+    }
+  }
+  const endHair = measure('hair fitting');
+  const hairSlots = buildUniversalHairSlots({
+    skeleton,
+    fitScope: buildOptions.fitScope,
+    pal,
+    anchors: hairAnchors,
+    profile,
+    bangs,
+    back,
+    texture: hairTex,
+    hairMat: hairCapPack.material,
+    strandMat: hairStrandPack.material,
+    accentMat: hairAccentPack.material,
+    addTrackedMesh,
+  });
+  for (const g of hairSlots.geometries) trackGeo(g);
+  headBone.add(hairSlots.root);
+  endHair();
   // 6. Live Facial Expression, Oral/Throat/Tongue, Physiology, Body & Mod Controller
   let activeExpr: string = pal.expression ?? 'calm';
   let activeMakeup: MakeupConfig | undefined = pal.makeupConfig;
