@@ -10,6 +10,7 @@ import {
   presentationOfWorldView,
   registerAngleSet,
   registerPresentationMode,
+  snapYawToSet,
   yawDelta,
 } from '../src/lib/presentation/modes';
 
@@ -109,5 +110,23 @@ describe('presentation modes', () => {
     expect(() => registerAngleSet({ ...angleSet('studio')! })).toThrow(/built in/);
     expect(() => registerAngleSet({ id: 'bad', label: 'Bad', description: '', views: [{ id: 'up', label: 'Up', pitchDeg: 90 }] })).toThrow(/pitch/);
     expect(() => registerPresentationMode({ ...presentationMode('sprite')!, id: 'orphan', angleSets: ['missing'] })).toThrow(/unknown angle set/);
+  });
+});
+
+describe('snapping a free camera turn', () => {
+  it('takes the nearest set turn the short way round', () => {
+    const top = angleSet('top-down-8')!;
+    expect(snapYawToSet(top, 20)).toBe(0);
+    expect(snapYawToSet(top, 23)).toBe(45);
+    expect(snapYawToSet(top, 350)).toBe(360);
+    expect(snapYawToSet(top, -100)).toBe(-90);
+    expect(snapYawToSet(top, 725)).toBe(720);
+    const sides = angleSet('side-scroller')!;
+    expect(snapYawToSet(sides, 10)).toBe(90);
+    expect(snapYawToSet(sides, 200)).toBe(270);
+  });
+
+  it('leaves the turn alone for a set with only tilt views', () => {
+    expect(snapYawToSet({ id: 't', label: 'T', description: '', views: [{ id: 'up', label: 'Up', pitchDeg: 40 }] }, 33)).toBe(33);
   });
 });

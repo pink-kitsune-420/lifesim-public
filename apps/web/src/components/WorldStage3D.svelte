@@ -46,6 +46,7 @@
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import ModHudOverlay from './ModHudOverlay.svelte';
+  import { angleSet, angleSetsFor, snapYawToSet } from '../lib/presentation/modes';
 
   let {
     mode = '3d',
@@ -103,6 +104,35 @@
     fovDeg: 68,
     headBob: false,
   });
+
+  // 2.5D turning: free by default, or snap to one of the 2.5D presentation mode's angle sets when a drag ends.
+  const SNAP_KEY = 'lifesim.world.isoSnap';
+  const isoSnapSets = angleSetsFor('2.5d').filter((s) => s.id !== 'studio');
+  let isoSnap = $state(
+    untrack(() => {
+      try {
+        const saved = localStorage.getItem(SNAP_KEY) ?? 'free';
+        return saved === 'free' || isoSnapSets.some((s) => s.id === saved) ? saved : 'free';
+      } catch {
+        return 'free';
+      }
+    }),
+  );
+  function snapIsoYaw() {
+    const set = cameraMode === 'isometric-25d' && isoSnap !== 'free' ? angleSet(isoSnap) : undefined;
+    if (!set) return;
+    const yawDeg = (camCtrl.getOptions().yawRad * 180) / Math.PI;
+    camCtrl.setOptions({ yawRad: (snapYawToSet(set, yawDeg) * Math.PI) / 180 });
+  }
+  function setIsoSnap(id: string) {
+    isoSnap = id;
+    try {
+      localStorage.setItem(SNAP_KEY, id);
+    } catch {
+      // Private browsing: the choice lasts for this visit.
+    }
+    snapIsoYaw();
+  }
 
   let worldCtrl = $state.raw<WorldController | null>(null);
   let boundGame: typeof session.game = null;
@@ -802,7 +832,10 @@
           lastPointer = { x: e.clientX, y: e.clientY };
           camCtrl.applyLookDelta(dx, dy);
         }}
-        onpointerup={() => (dragging = false)}
+        onpointerup={() => {
+          dragging = false;
+          snapIsoYaw();
+        }}
         onwheel={(e) => {
           e.preventDefault();
           camCtrl.applyZoomDelta(Math.sign(e.deltaY));
@@ -818,6 +851,20 @@
               {label}
             </button>
           {/each}
+          {#if cameraMode === 'isometric-25d'}
+            <select
+              class="iso-snap"
+              aria-label="2.5D turning"
+              title="Turn freely, or snap to set directions when you let go"
+              value={isoSnap}
+              onchange={(e) => setIsoSnap(e.currentTarget.value)}
+            >
+              <option value="free">Turn freely</option>
+              {#each isoSnapSets as s (s.id)}
+                <option value={s.id}>Snap: {s.label}</option>
+              {/each}
+            </select>
+          {/if}
         </div>
         <div class="pill-group" role="group" aria-label="Posture">
           {#each [['stand', 'Stand'], ['sit', 'Sit'], ['lie', 'Lie'], ['kneel', 'Kneel']] as [pId, pLabel] (pId)}
@@ -1252,6 +1299,7 @@
     gap: 0.28rem;
   }
   .pill-group button,
+  .pill-group .iso-snap,
   .hud-btn,
   .pill-wrap button {
     font-size: 0.74rem;

@@ -206,6 +206,25 @@ export function nearestView(set: AngleSet, yawDeg: number, pitchDeg: number): Se
   return best;
 }
 
+/**
+ * Snap a free camera yaw to the nearest turn of a set, keeping whole turns so the camera takes the short way round
+ * (e.g. 350° snaps to 360°, not back to 0°). Tilt-only views are ignored; with none left the yaw is unchanged.
+ */
+export function snapYawToSet(set: AngleSet, yawDeg: number): number {
+  const turns = set.views.filter((v) => v.yawDeg !== undefined);
+  if (!turns.length) return yawDeg;
+  let best = yawDeg,
+    bestDelta = Infinity;
+  for (const v of turns) {
+    const d = yawDelta(v.yawDeg!, yawDeg);
+    if (Math.abs(d) < Math.abs(bestDelta)) {
+      bestDelta = d;
+      best = yawDeg + d;
+    }
+  }
+  return best;
+}
+
 /** The Studio's 3D / 2.5D / 2D switch as a presentation mode. */
 export const presentationOfStudioRenderer = (kind: '3d' | '2d' | 'drawing'): PresentationModeId =>
   kind === '3d' ? '3d' : kind === '2d' ? '2.5d' : 'flat-2d';
