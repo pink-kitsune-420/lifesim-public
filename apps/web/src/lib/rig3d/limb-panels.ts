@@ -144,6 +144,25 @@ export function fitLimb(
         break;
       }
   }
+  // Near the joints the coordinate changes steeply across short edges, so a split can land a fraction of a
+  // millimetre from a vertex whose coordinate is still far from the level. Snap by distance as well.
+  const NEAR = 0.003;
+  const pa = new THREE.Vector3(),
+    pb = new THREE.Vector3();
+  for (let j = 0; j < tri.length; j++) {
+    const v = tri[j]!,
+      next = tri[j - (j % 3) + ((j + 1) % 3)]!;
+    const s = coord[v]!,
+      e = coord[next]!;
+    if (s === e) continue;
+    for (const { lo } of strips) {
+      if (lo <= Math.min(s, e) || lo >= Math.max(s, e)) continue;
+      const len = pa.fromArray(ev.bodyPos, src[v]! * 3).distanceTo(pb.fromArray(ev.bodyPos, src[next]! * 3));
+      const t = (lo - s) / (e - s);
+      if (t * len < NEAR) coord[v] = lo;
+      else if ((1 - t) * len < NEAR) coord[next] = lo;
+    }
+  }
 
   function vertex(p: Panel, c: Corner, rise: number) {
     const { v, other, mix } = c;
