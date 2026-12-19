@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "public:check": "node scripts/check-public-files.mjs",
+    "sheets:views": "node scripts/set-view-sheet.mjs",
     "boundary:check": "node scripts/check-base-boundary.mjs",
     "version:bump": "node scripts/bump-version.mjs",
     "release:package": "python3 scripts/package-release.py",

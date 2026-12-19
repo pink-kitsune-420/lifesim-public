@@ -132,6 +132,7 @@
             class="mini-pill"
             class:on={atView(v, yawDeg, pitchDeg) && !autoSpin && (v.yawDeg !== undefined || !isFlat2D || flat2DTiltUnlocked)}
             title={v.title}
+            data-view={v.id}
             onclick={() => goToView(activeSet.id, v.id)}
           >
             {v.label}

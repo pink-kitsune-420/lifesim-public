@@ -3,6 +3,8 @@ dist/
 *.log
 .DS_Store
 saves/
+# Contact sheets from npm run sheets:views.
+set-view-sheets/
 # Working documents stay local wherever they are drafted. List public documents explicitly.
 *.[mM][dD]
 *.[mM][aA][rR][kK][dD][oO][wW][nN]
