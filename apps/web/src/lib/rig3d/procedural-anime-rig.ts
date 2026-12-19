@@ -576,6 +576,16 @@ export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vec
   out.set(cand[at * 3]!, cand[at * 3 + 1]!, cand[at * 3 + 2]!);
 }
 
+// Heritage signature per species: [kind, strength]; kinds as in uHeritage.
+const HERITAGE_SIGNATURES: Record<string, [number, number]> = {
+  zombie: [1, 1],
+  ghoul: [1, 0.65],
+  plantfolk: [2, 0.8],
+  dryad: [2, 1],
+  mushroom: [3, 1],
+  vampire: [4, 1],
+};
+
 export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender, buildOptions: Rig3DBuildOptions = {}): Rig3DInstance {
   if (pal.skinMarks?.length) {
     const repair = repairPlan(pal);
@@ -764,6 +774,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   if (bodyPlan.headMorph === 'avian-face') {
     skinMat.userData.bodyPattern ??= new THREE.Vector4(0, 1 / Math.max(0.1, ev.scaleY), restWorldPositions[3]!.y, 0);
     (skinMat.userData.bodyPattern as THREE.Vector4).w = 1;
+  }
+  // Heritage signatures show on the skin whatever its tone: decay for the
+  // undead, bark for plant people, cap spots for mushroom folk, pallor for vampires.
+  const heritage = HERITAGE_SIGNATURES[pal.speciesModel ?? ''];
+  if (heritage) {
+    skinMat.userData.heritage = new THREE.Vector4(heritage[0], heritage[1], restWorldPositions[3]!.y, 1 / Math.max(0.1, ev.scaleY));
   }
   if (gelSurface) {
     skinMat.transparent = true;

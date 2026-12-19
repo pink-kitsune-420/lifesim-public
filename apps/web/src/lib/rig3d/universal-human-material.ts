@@ -260,6 +260,7 @@ function attachUniversalSkinShader(
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCheekFrame = { value: mat.userData.cheekFrame ?? new THREE.Vector4() };
     shader.uniforms.uBodyPattern = { value: mat.userData.bodyPattern ?? new THREE.Vector4() };
+    shader.uniforms.uHeritage = { value: mat.userData.heritage ?? new THREE.Vector4() };
     shader.uniforms.uBodyPigment = { value: mat.userData.bodyPigment ?? new THREE.Color() };
     if (mat.userData.liner) Object.assign(shader.uniforms, mat.userData.liner);
     if(mat.userData.skinMarks) shader.uniforms.uSkinMarks = {value:mat.userData.skinMarks};
@@ -588,6 +589,8 @@ function attachUniversalSkinShader(
         // Modular sci-fi / synthetic / bioluminescent / chitin / crystalline skin accents (uniform-only, 0 extra vertex attribs).
         // Uniform-only species surface medium modulation (scales/chitin/slime/synth) & sweat/bioluminescent veins (0 extra vertex attribs).
         float sweatBead = 0.0;
+        // Heritage colour to restore after lighting (rgb) and how much (a).
+        vec4 heritageInk = vec4(0.0);
         #ifndef STUDIO_CAVITY
         if (uSurfaceMedium > 0.5 && uSurfaceMedium < 1.5) {
           // Fur: clumps of hair that run down the body and limbs, fine strands
@@ -650,6 +653,53 @@ function attachUniversalSkinShader(
           if (uSlimeParams.w > 0.75) {
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.43,0.033,0.34), 0.34);
           } else diffuseColor.rgb = diffuseColor.rgb * vec3(0.20, 0.85, 1.05) + vec3(0.015, 0.18, 0.32);
+        }
+        if (uHeritage.x > 0.5) {
+          vec3 hp = vSkinRest * 1000.0 * uHeritage.w;
+          float hs = uHeritage.y;
+          float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          // The face: z sits near the mouth, so this rises over the jaw and
+          // leaves the chin up as face, the neck and below as body.
+          float headward = smoothstep(-0.065, -0.035, (vSkinRest.y - uHeritage.z) * uHeritage.w);
+          float detailFade = 1.0 - smoothstep(0.6, 1.4, length(fwidth(hp.xy * 0.09)));
+          if (uHeritage.x < 1.5) {
+            // Decay: grey-green, desaturated flesh with mottled bruising and a
+            // dark vein tracery that fades out with distance.
+            float n = sin(hp.x * 0.031 + sin(hp.y * 0.023) * 2.0) * sin(hp.y * 0.027 + hp.z * 0.035) * sin(hp.z * 0.029 + hp.x * 0.017);
+            float blotch = smoothstep(0.04, 0.32, n);
+            // Studio light lifts pale albedo a lot, so the cast is strong and dark.
+            vec3 dead = vec3(0.4, 0.47, 0.36) * (lum * 0.7 + 0.25);
+            diffuseColor.rgb = mix(diffuseColor.rgb, dead, 0.8 * hs);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.42, 0.52), blotch * 0.65 * hs);
+            float vw = abs(sin(hp.x * 0.09 + sin(hp.y * 0.05) * 2.4 + hp.z * 0.07));
+            float veins = (1.0 - smoothstep(0.03, 0.11, vw)) * smoothstep(0.35, 0.85, sin(hp.y * 0.013 + hp.x * 0.01) * 0.5 + 0.5);
+            diffuseColor.rgb *= 1.0 - veins * 0.32 * hs * detailFade;
+            heritageInk = vec4(diffuseColor.rgb, 0.45 * hs);
+          } else if (uHeritage.x < 2.5) {
+            // Bark: furrowed plates running down the body and limbs, split by
+            // short cross cracks; the face keeps its skin with a green cast.
+            float along = (hp.x + hp.z) * 0.11 + sin(hp.y * 0.021) * 2.4 + sin(hp.y * 0.067 + hp.x * 0.03) * 0.5;
+            float furrow = 1.0 - smoothstep(0.0, 0.32, abs(sin(along)));
+            float crack = (1.0 - smoothstep(0.0, 0.1, abs(sin(hp.y * 0.045 + sin(along * 0.5) * 1.4)))) * smoothstep(0.55, 0.8, sin(along * 0.5 + 1.3));
+            vec3 barkCol = mix(vec3(0.3, 0.2, 0.12), vec3(0.28, 0.32, 0.15), 0.5 + 0.5 * sin(hp.y * 0.009 + hp.x * 0.004)) * (0.6 + lum * 0.5);
+            float body = hs * (1.0 - headward);
+            diffuseColor.rgb = mix(diffuseColor.rgb, barkCol, 0.85 * body);
+            diffuseColor.rgb *= 1.0 - (furrow * 0.5 + crack * 0.4) * body * mix(0.35, 1.0, detailFade);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 1.0, 0.74), 0.6 * hs * headward);
+            heritageInk = vec4(diffuseColor.rgb, 0.75 * body);
+          } else if (uHeritage.x < 3.5) {
+            // Fungal: an ochre-lilac cast with pale raised spots like a cap.
+            vec3 c = hp * 0.028;
+            vec3 ci = floor(c);
+            float h = fract(sin(dot(ci, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+            float spot = (1.0 - smoothstep(0.1 + 0.12 * h, 0.2 + 0.14 * h, length(fract(c) - 0.5))) * step(0.58, h);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 0.78, 0.84), 0.7 * hs);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.92, 0.82), spot * 0.85 * hs * detailFade);
+          } else {
+            // Pallor: bloodless, cool and slightly translucent-looking.
+            vec3 pale = vec3(lum) * vec3(0.95, 0.97, 1.04) * 1.12 + vec3(0.04, 0.04, 0.05);
+            diffuseColor.rgb = mix(diffuseColor.rgb, pale, 0.55 * hs);
+          }
         }
         if (uSweatParams.x > 0.01) {
           vec3 swP = vSkinRest * (110.0 / max(0.4, uSweatParams.y));
@@ -799,6 +849,9 @@ function attachUniversalSkinShader(
         ${linerUniforms}
         uniform vec4 uCheekFrame;
         uniform vec4 uBodyPattern;
+        // Heritage signature: x kind (1 decay, 2 bark, 3 fungal, 4 pallor), y strength,
+        // z rest height near the mouth (m), w 1/body scale.
+        uniform vec4 uHeritage;
         uniform vec3 uBodyPigment;
         #ifdef SKIN_MARK_ROWS
         uniform vec4 uSkinMarks[SKIN_MARK_ROWS];
@@ -1158,6 +1211,13 @@ function attachUniversalSkinShader(
             float sNdh = max(0.0, dot(nView, normalize(sKey + vDir)));
             float sSpec = pow(sNdh, 96.0) * (0.38 * uSweatParams.x + 0.55 * sweatBead);
             gl_FragColor.rgb += vec3(0.96, 0.98, 1.0) * sSpec;
+          }
+          if (heritageInk.a > 0.0) {
+            // Bark and decay keep their hue through the cel ramp: re-apply the
+            // colour scaled by how lit this point is.
+            vec3 lw = vec3(0.299, 0.587, 0.114);
+            float litLevel = clamp(dot(gl_FragColor.rgb, lw) / max(dot(heritageInk.rgb, lw), 0.04), 0.25, 1.15);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, heritageInk.rgb * litLevel, heritageInk.a);
           }
           if ((uSurfaceMedium > 0.5 && uSurfaceMedium < 1.5) || (uSurfaceMedium > 3.5 && uSurfaceMedium < 4.5)) {
             // Fur and feathers scatter light at their tips: a soft, coat-colored
