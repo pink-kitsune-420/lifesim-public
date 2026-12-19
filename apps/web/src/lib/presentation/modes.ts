@@ -15,6 +15,8 @@ export interface SetView {
   pitchDeg: number;
   /** How close the camera's yaw must be to count as this view. Default 12°. */
   toleranceDeg?: number;
+  /** How close the camera's pitch must be to count as this view, so a low shot and the front view differ. Default 12°. */
+  pitchToleranceDeg?: number;
   /** A tilt-only view counts as active past this pitch (below: pitch under it; above: pitch over it). */
   activePitchDeg?: number;
   /** Shown only in the flat (2.5D / 2D) views. */
@@ -182,13 +184,13 @@ export function yawDelta(a: number, b: number): number {
   return d === -180 ? 180 : d;
 }
 
-/** Whether the camera is at this view: within its yaw tolerance, or past its pitch for a tilt-only view. */
+/** Whether the camera is at this view: within its yaw and pitch tolerances, or past its pitch for a tilt-only view. */
 export function atView(v: SetView, yawDeg: number, pitchDeg: number): boolean {
   if (v.yawDeg === undefined) {
     const edge = v.activePitchDeg ?? v.pitchDeg;
     return v.pitchDeg < 0 ? pitchDeg < edge : pitchDeg > edge;
   }
-  return Math.abs(yawDelta(yawDeg, v.yawDeg)) < (v.toleranceDeg ?? 12);
+  return Math.abs(yawDelta(yawDeg, v.yawDeg)) < (v.toleranceDeg ?? 12) && Math.abs(pitchDeg - v.pitchDeg) < (v.pitchToleranceDeg ?? 12);
 }
 
 /** The view of a set closest to a camera angle (yaw and pitch weighted equally; tilt-only views keep the yaw). */
@@ -224,6 +226,15 @@ export function snapYawToSet(set: AngleSet, yawDeg: number): number {
   }
   return best;
 }
+
+/**
+ * The tilt range the 2D puppet draws itself (Phase P). It draws eye-level turns and takes a small tilt as depth, but
+ * not a real low or high shot. Past this range the drawing hands the frame to the 3D rig drawn flat (flat-from-3D),
+ * the mode's fallback, until the puppet learns those views.
+ */
+export const PUPPET_TILT_RANGE_DEG = { min: -8, max: 16 } as const;
+
+export const puppetDrawsTilt = (pitchDeg: number): boolean => pitchDeg >= PUPPET_TILT_RANGE_DEG.min && pitchDeg <= PUPPET_TILT_RANGE_DEG.max;
 
 /** The Studio's 3D / 2.5D / 2D switch as a presentation mode. */
 export const presentationOfStudioRenderer = (kind: '3d' | '2d' | 'drawing'): PresentationModeId =>

@@ -3,6 +3,7 @@ import {
   angleSet,
   angleSetsFor,
   atView,
+  puppetDrawsTilt,
   nearestView,
   presentationMode,
   presentationModes,
@@ -74,6 +75,23 @@ describe('presentation modes', () => {
     expect(atView(v('above'), 30, 51)).toBe(true);
     expect(atView(v('above'), 30, 50)).toBe(false);
     expect(v('back-three-quarter').flatOnly).toBe(true);
+  });
+
+  it('tells a low or high shot from the eye-level view at the same turn', () => {
+    const cutscene = angleSet('cutscene')!;
+    const c = (id: string) => cutscene.views.find((view) => view.id === id)!;
+    expect(atView(c('front'), 0, 4)).toBe(true);
+    expect(atView(c('low'), 0, 4)).toBe(false);
+    expect(atView(c('high'), 0, 4)).toBe(false);
+    expect(atView(c('low'), 0, -20)).toBe(true);
+    expect(atView(c('front'), 0, -20)).toBe(false);
+    expect(atView(c('high'), 0, 35)).toBe(true);
+  });
+
+  it('lets the puppet draw eye-level tilts and hands low and high shots to the 3D fallback', () => {
+    const cutscene = angleSet('cutscene')!;
+    for (const v of cutscene.views) expect(puppetDrawsTilt(v.pitchDeg), v.id).toBe(v.id !== 'low' && v.id !== 'high');
+    expect(puppetDrawsTilt(0)).toBe(true);
   });
 
   it('maps the Studio and world switches onto modes', () => {

@@ -111,7 +111,7 @@
   import StageHud from './stage/StageHud.svelte';
   import StageFramingBar from './stage/StageFramingBar.svelte';
   import StageViewPanel, { type ViewAngle } from './stage/StageViewPanel.svelte';
-  import { angleSet, angleSetsFor, presentationOfStudioRenderer } from '../lib/presentation/modes';
+  import { angleSet, angleSetsFor, presentationOfStudioRenderer, puppetDrawsTilt } from '../lib/presentation/modes';
   import { sampleViewTurn, settleTarget, startViewTurn, stepView, type ViewTurn } from '../lib/presentation/view-turn';
 
   let {
@@ -1165,7 +1165,7 @@
       camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, yaw).add(target);
       camera.lookAt(target);
       const finish = measure('pair render submission');
-      if(illustrated && overlay2DCanvasEl && passMode==='color'){
+      if(illustrated && puppetDrawsTilt(flat2DTiltUnlocked ? (pitch * 180) / Math.PI : 0) && overlay2DCanvasEl && passMode==='color'){
         const cast=visibleCast(preview.group,paired.cast);
         lastOrthoWorldHeight=viewHeightAt(distance,camera.fov);
         paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>drawCast(ctx,cast,{
@@ -1434,7 +1434,8 @@
     }
 
     const endRender = measure('render submission');
-    if (illustrated && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
+    // Past the tilt the puppet draws, the drawing falls back to the 3D rig drawn flat (the branch below).
+    if (illustrated && puppetDrawsTilt(effPitchDeg) && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
       const actor=rig;
       paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>renderRig2DStage(ctx, {
         width:cw, height:ch, style:art, elapsedSeconds:drawingSeconds,
@@ -2139,9 +2140,13 @@
     if (isFlat2D && Math.abs(v.pitchDeg - 4) > 6) flat2DTiltUnlocked = true;
     turnCameraTo(v.yawDeg ?? liveYaw, !isFlat2D || flat2DTiltUnlocked ? v.pitchDeg : livePitch);
   }
+  // The drawing can't show this tilt yet, so the frame is the 3D rig drawn flat. Said in the HUD badge.
+  const drawingFallback = $derived(illustrated && flat2DTiltUnlocked && !puppetDrawsTilt(pitchDeg));
   const hudBadge = $derived(
     (illustrated
-      ? '2D drawing · '
+      ? drawingFallback
+        ? '2D drawing, from 3D at this tilt · '
+        : '2D drawing · '
       : isFlat2D
         ? flat2DStyle === 'auto'
           ? '2.5D · '
@@ -2671,6 +2676,7 @@
     data-rig-chest={palette.chestStyle ?? 'flat'}
     data-rig-style={art.id}
     data-rig-renderer={illustrated ? 'illustrated-2d' : isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
+    data-drawing-fallback={drawingFallback ? 'tilt' : undefined}
     data-rig-2d-mode={isFlat2D ? flat2DFraming : undefined}
     data-rig-pass={passMode}
   >

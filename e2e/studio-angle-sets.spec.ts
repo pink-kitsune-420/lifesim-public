@@ -95,6 +95,16 @@ test('the 2D drawing turns between set views and settles on the nearest one afte
   await expect(badge).toContainText('· 90°');
   await expect(view('Side')).toHaveClass(/\bon\b/);
 
+  // The puppet can't draw a low or high shot yet, so those frames come from the 3D rig drawn flat, and the HUD says so.
+  const stage = page.locator('[data-rig-renderer]').first();
+  await view('Low shot').click();
+  await expect(stage).toHaveAttribute('data-drawing-fallback', 'tilt');
+  await expect(badge).toContainText('from 3D at this tilt');
+  await expect(view('Low shot')).toHaveClass(/\bon\b/);
+  await expect(view('Front')).not.toHaveClass(/\bon\b/);
+  await view('Side').click();
+  await expect(stage).not.toHaveAttribute('data-drawing-fallback', 'tilt');
+
   // Snap off: the Studio can rest at any angle to inspect it.
   await snap.click();
   await expect(snap).toHaveAttribute('aria-pressed', 'false');
