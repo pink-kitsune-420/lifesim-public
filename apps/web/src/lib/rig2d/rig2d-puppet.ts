@@ -440,6 +440,7 @@ function renderSingleActor(
         if(!rearInFront) paintPelvis();
         if(drawing && dressed)drawing.body();else drawAnimeClothing(ctx, frame, palette, topFill, botFill, style, species.hideBipedalLegs, source.upperSkin ? source.skin : undefined, species.surface, torsoSilhouette);
         hookCalls += invokeAttachmentHooks(hooks, 'over-clothes', hookCtx);
+        species.backForeground();
         break;
       }
       case 'front-leg':

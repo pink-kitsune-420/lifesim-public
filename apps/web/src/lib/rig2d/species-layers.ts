@@ -515,7 +515,7 @@ export function speciesLayers(
   }
   function lower(aside: boolean) {
     if (!hideBipedalLegs) {
-      tail(0, -2);
+      if (!f.isBackView) tail(0, -2);
       return;
     }
     const bottom = height;
@@ -679,7 +679,8 @@ export function speciesLayers(
     ctx.translate(h.x, h.y);
     ctx.scale(unit, unit);
     ctx.lineJoin = 'round';
-    wings();
+    // Seen from behind, wings and a biped's tail grow toward the camera: backForeground draws them over the body.
+    if (!f.isBackView) wings();
     if (hideBipedalLegs && customLower) customLower();
     else lower(aside);
     for (let pair = 1; pair < armPairs; pair++)
@@ -725,6 +726,17 @@ export function speciesLayers(
     ctx.translate(h.x, h.y);
     ctx.scale(unit, unit);
     haunches();
+    ctx.restore();
+  }
+  /** From behind: the wings over the back and a biped's tail over the seat, drawn after the clothes, under the hair. */
+  function backForeground() {
+    if (!f.isBackView) return;
+    ctx.save();
+    ctx.translate(h.x, h.y);
+    ctx.scale(unit, unit);
+    ctx.lineJoin = 'round';
+    wings();
+    if (!hideBipedalLegs) tail(0, -2);
     ctx.restore();
   }
   function lowerForeground() {
@@ -864,5 +876,5 @@ export function speciesLayers(
     }
     ctx.restore();
   }
-  return { groundShadow, surface, nearContour, behind, crown, hideBipedalLegs, armPairs, mounts, waistCollar, rearForeground, lowerForeground, tailForeground };
+  return { groundShadow, surface, nearContour, behind, backForeground, crown, hideBipedalLegs, armPairs, mounts, waistCollar, rearForeground, lowerForeground, tailForeground };
 }
