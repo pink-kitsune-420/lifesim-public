@@ -397,6 +397,13 @@ export interface TurnaroundSheetExportOptions {
   fillLight?: THREE.DirectionalLight | null;
   floorGroup?: THREE.Object3D | null;
   shadowMesh?: THREE.Object3D | null;
+  /**
+   * The views to bake, e.g. a presentation angle set. Leave out for the classic 5-angle turnaround. A view without a
+   * yaw (tilt only) is baked from the front.
+   */
+  views?: readonly { id: string; yawDeg?: number; pitchDeg?: number }[];
+  /** Recorded in the manifest with the views. */
+  angleSetId?: string;
 }
 
 const SHEET_ANGLES: Array<{ id: Rig2DViewAngle; yawDeg: number }> = [
@@ -430,6 +437,10 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
 
   const profile = resolveStyleProfile(style.render);
   const renderStyle = resolveEffectiveFlat2DStyle(requestedRenderStyle, profile);
+  // The classic turnaround keeps its slight 0.02 rad lift; a chosen view set bakes at each view's own tilt.
+  const slots = opts.views?.length
+    ? opts.views.map((v) => ({ id: v.id, yawDeg: v.yawDeg ?? 0, pitchDeg: v.pitchDeg ?? 0, pitchRad: THREE.MathUtils.degToRad(v.pitchDeg ?? 0) }))
+    : SHEET_ANGLES.map((a) => ({ ...a, pitchDeg: 0, pitchRad: 0.02 }));
 
   const prevSize = new THREE.Vector2();
   renderer.getSize(prevSize);
@@ -439,7 +450,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
   const prevClearAlpha = renderer.getClearAlpha();
 
   const sheetCanvas = document.createElement('canvas');
-  sheetCanvas.width = frameWidth * SHEET_ANGLES.length;
+  sheetCanvas.width = frameWidth * slots.length;
   sheetCanvas.height = frameHeight;
   const sheetCtx = sheetCanvas.getContext('2d')!;
 
@@ -451,6 +462,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
   const manifestFrames: Array<{
     id: string;
     yawDeg: number;
+    pitchDeg: number;
     x: number;
     y: number;
     width: number;
@@ -483,10 +495,10 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
     const restoreChibi = framingMode === 'chibi' ? applyChibiProportionsTemporary(rig) : null;
 
     try {
-      for (let i = 0; i < SHEET_ANGLES.length; i++) {
-        const slot = SHEET_ANGLES[i]!;
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i]!;
         const yawRad = THREE.MathUtils.degToRad(slot.yawDeg);
-        const target = positionCameraForRig(perspCam, rig, 'full', yawRad, 0.02, 1);
+        const target = positionCameraForRig(perspCam, rig, 'full', yawRad, slot.pitchRad, 1);
         const dist = perspCam.position.distanceTo(target);
         syncOrthoCameraFromPerspective({
           orthoCam,
@@ -515,7 +527,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
           joints2D,
           elapsedSeconds: 0,
           yawDeg: slot.yawDeg,
-          pitchDeg: 0,
+          pitchDeg: slot.pitchDeg,
           framingMode,
           showVitalsFx,
           showSkeleton: false,
@@ -555,6 +567,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
         manifestFrames.push({
           id: slot.id,
           yawDeg: slot.yawDeg,
+          pitchDeg: slot.pitchDeg,
           x: ox,
           y: 0,
           width: frameWidth,
@@ -587,6 +600,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
           version: 1,
           character: name,
           artStyle: style.id,
+          angleSet: opts.angleSetId ?? 'turnaround',
           framingMode,
           sheetWidth: sheetCanvas.width,
           sheetHeight: sheetCanvas.height,

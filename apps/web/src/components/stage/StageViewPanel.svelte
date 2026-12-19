@@ -70,7 +70,7 @@
     cycleCadence: () => void;
     exportBusy: string | null;
     exportStatus: string | null;
-    exportSpriteSheet2D: () => void;
+    exportSpriteSheet2D: (setId: string) => void;
     importVrm: (e: Event) => void;
     useBuiltIn: () => void;
     exportGlb: () => void;
@@ -187,8 +187,10 @@
             type="button"
             class="mini-pill accent"
             disabled={exportBusy !== null}
-            title="Export transparent 5-angle 2D Turnaround Sprite Sheet PNG + JSON rig metadata ZIP"
-            onclick={exportSpriteSheet2D}
+            title={activeSet.id === 'studio'
+              ? 'Export transparent 5-angle 2D Turnaround Sprite Sheet PNG + JSON rig metadata ZIP'
+              : `Export the ${activeSet.label} views (${activeSet.views.length}) as a transparent sprite sheet PNG + JSON frame data ZIP`}
+            onclick={() => exportSpriteSheet2D(activeSet.id)}
           >
             {exportBusy === 'sheet2d' ? 'Baking…' : '2D Sheet ZIP'}
           </button>

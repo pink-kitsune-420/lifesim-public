@@ -2544,8 +2544,10 @@
     }
   }
 
-  async function doExportSpriteSheet2D() {
+  async function doExportSpriteSheet2D(setId = 'studio') {
     if (!renderer || !scene || !camera || !orthoCamera || !rig || exportBusy || paired) return;
+    // The Studio set bakes the classic turnaround; any other angle set bakes its own views.
+    const set = setId === 'studio' ? undefined : angleSet(setId);
     exportBusy = 'sheet2d';
     try {
       const blob = await exportFlatAnimeSpriteSheetZip({
@@ -2566,10 +2568,13 @@
         fillLight,
         floorGroup,
         shadowMesh: shadow?.mesh ?? null,
+        ...(set ? { views: set.views, angleSetId: set.id } : {}),
       });
       const slug = (playerLabel || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      triggerDownload(blob, `${slug}-2d-turnaround-sheet.zip`);
-      exportStatus = 'Downloaded transparent 5-angle 2D Sprite Sheet ZIP';
+      triggerDownload(blob, `${slug}-2d-${set?.id ?? 'turnaround'}-sheet.zip`);
+      exportStatus = set
+        ? `Downloaded transparent ${set.views.length}-view sprite sheet ZIP (${set.label})`
+        : 'Downloaded transparent 5-angle 2D Sprite Sheet ZIP';
     } finally {
       exportBusy = null;
     }

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from './fixtures';
 
 test('the Studio previews each presentation mode at its own set angles', async ({ page }) => {
@@ -37,4 +38,35 @@ test('the Studio previews each presentation mode at its own set angles', async (
   await mode.getByRole('button', { name: '3D', exact: true }).click();
   await expect(sets).toHaveValue('studio');
   await expect(view('Front')).toBeVisible();
+});
+
+test('the sprite sheet bakes the chosen angle set, and the classic turnaround by default', async ({ page }) => {
+  test.slow();
+  await page.goto('/#animation-lab');
+  const sets = page.getByLabel('Angle set', { exact: true });
+  await page.getByRole('group', { name: 'Render mode' }).getByRole('button', { name: '2.5D', exact: true }).click();
+  const sheet = async () => {
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: '2D Sheet ZIP', exact: true }).click();
+    const file = await download;
+    const bytes = await readFile((await file.path())!);
+    // The zip is stored uncompressed: the manifest is the JSON object after its file name.
+    const text = bytes.toString('utf8');
+    const start = text.indexOf('{', text.indexOf('sheet-meta.json'));
+    const meta = JSON.parse(text.slice(start, text.lastIndexOf('}', text.indexOf('PK\u0001\u0002', start)) + 1));
+    return { name: file.suggestedFilename(), meta };
+  };
+
+  const classic = await sheet();
+  expect(classic.name).toMatch(/-2d-turnaround-sheet\.zip$/);
+  expect(classic.meta.angleSet).toBe('turnaround');
+  expect(classic.meta.frames.map((f: { yawDeg: number }) => f.yawDeg)).toEqual([0, -35, 90, 145, 180]);
+
+  await sets.selectOption('top-down-8');
+  const top = await sheet();
+  expect(top.name).toMatch(/-2d-top-down-8-sheet\.zip$/);
+  expect(top.meta.angleSet).toBe('top-down-8');
+  expect(top.meta.frames.map((f: { yawDeg: number }) => f.yawDeg)).toEqual([0, 45, 90, 135, 180, 225, 270, 315]);
+  expect(new Set(top.meta.frames.map((f: { pitchDeg: number }) => f.pitchDeg))).toEqual(new Set([50]));
+  expect(top.meta.sheetWidth).toBe(top.meta.frameWidth * 8);
 });
