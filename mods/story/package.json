@@ -9,5 +9,5 @@
   "dependencies": {
     "@lifesim/engine": "*"
   },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }

@@ -1,5 +1,5 @@
 // Unified Game Asset Generator & Resolver (Items, Gear, Clothes, Furniture, Vehicles & Website Hero Banners).
-// Works offline immediately with 100% MIT procedural SVGs and upgrades seamlessly when the player connects a
+// Works offline immediately with original procedural SVGs and upgrades seamlessly when the player connects a
 // local/cloud image model or imports an .art-pack.json.
 
 import type { Content, EquipmentDef, Game, GarmentDef, Id, Place, RoomDef, WebSiteDef } from '@lifesim/engine';
@@ -455,7 +455,7 @@ export async function loadStoredAssets(game: Game): Promise<number> {
   return found;
 }
 
-/** Resolve an interior room's artwork: generated/uploaded raster if available, else instant MIT procedural room SVG. */
+/** Resolve an interior room's artwork: generated/uploaded raster if available, else instant procedural room SVG. */
 export function resolveRoomAsset(
   placeId: Id,
   room: RoomDef,
@@ -468,7 +468,7 @@ export function resolveRoomAsset(
   return { url: indoorPainting(room.kind, band, sky), generated: false, key };
 }
 
-/** Resolve a recipe/dish artwork: generated/uploaded raster if available, else instant MIT plated-dish SVG. */
+/** Resolve a recipe/dish artwork: generated/uploaded raster if available, else instant plated-dish SVG. */
 export function resolveRecipeAsset(recipe: { id: string; label: string; category?: string }): { url: string; generated: boolean; key: string } {
   const key = recipeSubjectKey(recipe.id);
   const stored = assetStore.get(key);
@@ -476,7 +476,7 @@ export function resolveRecipeAsset(recipe: { id: string; label: string; category
   return { url: recipeDishSvg(recipe), generated: false, key };
 }
 
-/** Resolve a minigame station backdrop: generated/uploaded raster if available, else instant MIT backdrop SVG. */
+/** Resolve a minigame station backdrop: generated/uploaded raster if available, else instant backdrop SVG. */
 export function resolveStationAsset(stationId: string): { url: string; generated: boolean; key: string } {
   const key = stationSubjectKey(stationId);
   const stored = assetStore.get(key);
@@ -549,7 +549,7 @@ export function resolvePoseAsset(poseId: string, poseKey?: PoseId): { url: strin
   return { url: templateUrl, generated: false, key, templateUrl };
 }
 
-/** Resolve an item's artwork: generated/uploaded raster if available, else instant MIT procedural SVG. */
+/** Resolve an item's artwork: generated/uploaded raster if available, else instant procedural SVG. */
 export function resolveItemAsset(item: ItemArtInput): { url: string; generated: boolean; key: string } {
   const key = itemSubjectKey(item.id);
   const stored = assetStore.get(key);
@@ -570,7 +570,7 @@ export function matchedPlaceForSite(game: Game, site: WebSiteDef): string | unde
   return undefined;
 }
 
-/** Resolve a website's hero banner: generated/uploaded raster if available, else instant MIT procedural SVG. */
+/** Resolve a website's hero banner: generated/uploaded raster if available, else instant procedural SVG. */
 export function resolveWebsiteBanner(game: Game, site: WebSiteDef): { url: string; generated: boolean; key: string; matchedPlaceId?: string } {
   const key = webSubjectKey(site.domain);
   const stored = assetStore.get(key);

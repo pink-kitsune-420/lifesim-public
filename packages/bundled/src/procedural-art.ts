@@ -1,6 +1,6 @@
 import {readCharacterOptions,type CharacterOptions} from './character-options';
 import {savedMarks,type SkinLook} from './skin-marks';
-// 100% original MIT-licensed procedural SVG illustrations for items, gear, clothes, furniture, vehicles, and websites.
+// Original procedural SVG illustrations for items, gear, clothes, furniture, vehicles, and websites.
 // Zero external assets or model weight licensing ambiguity — instant offline rendering that upgrades seamlessly
 // when the player generates or imports raster art via their own connected image model.
 
@@ -228,7 +228,7 @@ function pickItemMotif(item: ItemArtInput, accent: string, ink: string): string 
     <text x="120" y="134" text-anchor="middle" fill="#171b24" font-family="system-ui,sans-serif" font-size="36" font-weight="800">${esc(initials || '★')}</text>`;
 }
 
-/** Deterministic MIT-licensed procedural SVG illustration for any item, garment, equipment, furniture, or vehicle. */
+/** Deterministic procedural SVG illustration for any item, garment, equipment, furniture, or vehicle. */
 export function itemArtSvg(item: ItemArtInput): string {
   const [bg1, bg2, accent, ink] = paletteOf(`${item.id}|${item.category ?? ''}|${item.slot ?? ''}`);
   const gid = `g${hash32(item.id).toString(36)}`;
@@ -248,7 +248,7 @@ export function itemArtSvg(item: ItemArtInput): string {
   return svgUrl(svg);
 }
 
-/** Deterministic MIT-licensed procedural SVG editorial hero banner for in-game websites. */
+/** Deterministic procedural SVG editorial hero banner for in-game websites. */
 export function websiteBannerSvg(site: WebBannerInput, rules?: WorldArtHint): string {
   const [bg1, bg2, accent, ink] = paletteOf(`${site.domain}|${site.category ?? ''}|${rules?.era ?? ''}`);
   const gid = `wb${hash32(site.domain).toString(36)}`;
@@ -328,7 +328,7 @@ export function websiteBannerSvg(site: WebBannerInput, rules?: WorldArtHint): st
   return svgUrl(svg);
 }
 
-/** Deterministic MIT-licensed overhead plated dish SVG fallback for recipes & simple meals. */
+/** Deterministic overhead plated dish SVG fallback for recipes & simple meals. */
 export function recipeDishSvg(recipe: { id: string; label: string; category?: string }): string {
   const hay = `${recipe.id} ${recipe.label} ${recipe.category ?? ''}`.toLowerCase();
   const [bg1, bg2, accent, ink] = paletteOf(`dish|${recipe.id}|${recipe.category ?? ''}`);
@@ -376,7 +376,7 @@ export function recipeDishSvg(recipe: { id: string; label: string; category?: st
   return svgUrl(svg);
 }
 
-/** Deterministic MIT-licensed atmospheric backdrop SVG for interactive minigame stations. */
+/** Deterministic atmospheric backdrop SVG for interactive minigame stations. */
 export function stationBackdropSvg(stationId: string): string {
   const [bg1, bg2, accent] = paletteOf(`station|${stationId}`);
   const gid = `st${hash32(stationId).toString(36)}`;
@@ -400,7 +400,7 @@ export function stationBackdropSvg(stationId: string): string {
   return svgUrl(svg);
 }
 
-/** Deterministic MIT-licensed stylized anatomy plate fallback for BodyMap schemas. */
+/** Deterministic stylized anatomy plate fallback for BodyMap schemas. */
 export function bodyDiagramSvg(schemaId: string, side: 'front' | 'back'): string {
   const [bg1, bg2, accent] = paletteOf(`body|${schemaId}|${side}`);
   const gid = `bd${hash32(`${schemaId}|${side}`).toString(36)}`;
@@ -417,7 +417,7 @@ export function bodyDiagramSvg(schemaId: string, side: 'front' | 'back'): string
   return svgUrl(svg);
 }
 
-/** Deterministic MIT-licensed emblem SVG fallback for skill trees and exercises. */
+/** Deterministic emblem SVG fallback for skill trees and exercises. */
 export function skillEmblemSvg(id: string, label: string, accentOverride?: string): string {
   const [bg1, bg2, palAccent, ink] = paletteOf(`skill|${id}`);
   const accent = accentOverride || palAccent;
@@ -2136,7 +2136,7 @@ export function visualSpecFromCharacter(c: {
   };
 }
 
-/** Deterministic MIT-licensed illustrated SVG bust portrait driven by structured traits, seed and the active art style. */
+/** Deterministic illustrated SVG bust portrait driven by structured traits, seed and the active art style. */
 export function characterPortraitSvg(
   specInput: Partial<CharacterVisualSpec> = {},
   seed = 'player',

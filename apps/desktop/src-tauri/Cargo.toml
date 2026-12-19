@@ -2,7 +2,7 @@
 name = "lifesim-desktop"
 version = "0.10.0-alpha.5"
 description = "lifesim desktop app"
-license = "MIT"
+license = "Apache-2.0"
 edition = "2021"
 publish = false
 

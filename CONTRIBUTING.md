@@ -46,4 +46,4 @@ Keep `AGENTS.md` and `.gitignore` tracked. Put working documents in `docs/privat
 
 Follow the architecture rules in [AGENTS.md](AGENTS.md). Keep the engine setting-free, change state through events, preserve replay and save compatibility, and provide a written fallback for AI features. New dependencies must pass `npm run licenses`.
 
-By contributing original work, you agree to release it under the project’s MIT license. Identify third-party material, include its applicable license and attribution, and submit only material you have permission to share.
+By contributing original work, you agree to release it under the project’s Apache-2.0 license (section 5 of [LICENSE](LICENSE)), and you sign off each commit (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/): that you wrote it or have the right to submit it. Identify third-party material, include its applicable license and attribution, and submit only material you have permission to share.

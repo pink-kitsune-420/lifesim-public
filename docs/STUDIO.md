@@ -609,7 +609,7 @@ Test `e2e/studio-workspace.spec.ts` together with the Studio foundation and revi
 | components/StudioStage3D.svelte | Compares palette signatures, schedules the latest preview and replaces resources |
 | lib/studio/profile.ts | Optional aggregate timings in the browser |
 
-The first three files can be copied together with the MIT notice and compiled with ES2022 without DOM types, Svelte or Three.js. Their host supplies an optional measurement function. The public constructors are also on `globalThis.__LIFESIM_MOD_API__.studio` version 1. Creating a document here does not grant access to the current player's draft. Use the existing mod API to install properties in game editors.
+The first three files can be copied together with the `LICENSE` and `NOTICE` files (Apache-2.0) and compiled with ES2022 without DOM types, Svelte or Three.js. Their host supplies an optional measurement function. The public constructors are also on `globalThis.__LIFESIM_MOD_API__.studio` version 1. Creating a document here does not grant access to the current player's draft. Use the existing mod API to install properties in game editors.
 
 ### Portable example
 
@@ -725,7 +725,7 @@ node_modules/.bin/playwright test e2e/studio-sculpt.spec.ts e2e/studio-workspace
 npm run sim -- 7 1 --quiet
 ```
 
-Run benchmarks separately from browser and geometry jobs. The [body mod guide](MODDING-BODY-ANATOMY.md) covers geometry tests, stage installation and edition boundaries. The code uses the existing project MIT license. Retain the shipped dependency and asset notices.
+Run benchmarks separately from browser and geometry jobs. The [body mod guide](MODDING-BODY-ANATOMY.md) covers geometry tests, stage installation and edition boundaries. The code uses the project license (Apache-2.0). Retain the shipped dependency and asset notices.
 
 ## Scene Studio
 

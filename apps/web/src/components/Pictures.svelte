@@ -372,7 +372,7 @@
       <div class="rev-head">
         <div>
           <h3>{review.label}</h3>
-          {#if review.note}<p class="muted">{review.note} · {isRaster ? 'Custom / Generated raster' : 'MIT Procedural Vector'}</p>{/if}
+          {#if review.note}<p class="muted">{review.note} · {isRaster ? 'Custom / Generated raster' : 'Procedural Vector'}</p>{/if}
         </div>
       </div>
 
@@ -422,7 +422,7 @@
       <p role="status">
         {v.made} of {v.items.length} custom raster assets{looking ? ' (loading…)' : ''}{v.drawing ? ' · generating…' : ''}{v.waiting
           ? ` · ${v.waiting} queued`
-          : ''}{v.paused ? ' · paused' : ''} · MIT procedural vector art active for all defaults
+          : ''}{v.paused ? ' · paused' : ''} · procedural vector art active for all defaults
       </p>
       {#if v.error}<p class="bad">Last problem: {v.error}</p>{/if}
 

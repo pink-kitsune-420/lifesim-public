@@ -20,8 +20,8 @@ import {
 
 const OFFLINE_MODS = DEFAULT_MODS.filter((id) => id !== 'ai' && id !== 'ai-dialogue');
 
-describe('MIT Procedural Vector Art & Unified Game Asset Generator', () => {
-  it('generates deterministic MIT SVG art for items and websites offline', () => {
+describe('Procedural Vector Art & Unified Game Asset Generator', () => {
+  it('generates deterministic SVG art for items and websites offline', () => {
     const bike = itemArtSvg({ id: 'veh.bike', label: 'City Bicycle', category: 'Vehicles' });
     const coat = itemArtSvg({ id: 'gar.coat', label: 'Rain Coat', category: 'Clothes', slot: 'outerwear' });
     expect(bike.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);

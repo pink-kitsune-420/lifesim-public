@@ -124,7 +124,7 @@
     const day = dayOf(g.world.time) + 1;
     const clock = fmtClock(g.world.time);
 
-    // Resolve hero banner for active site (generated raster -> matched real venue photo -> world cover -> MIT SVG).
+    // Resolve hero banner for active site (generated raster -> matched real venue photo -> world cover -> procedural SVG).
     let heroUrl = '';
     let matchedPlace: { name: string; district: string; open: boolean; hours: string; description: string } | undefined;
     if (activeSite) {

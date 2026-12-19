@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- **License: now Apache-2.0** (was MIT). You can still use, change, sell and share LifeSim freely, and characters you make are yours. Contributors now grant a patent license, and anyone who sues over a patent in LifeSim loses theirs. The LifeSim name isn't licensed, so changed versions use their own name. Modding examples stay MIT. Earlier releases stay MIT. Releases and the web build now ship a `NOTICE` file.
+
 - Illustrated rigs share material lighting, contact shadows and style-dependent outlines. Quadrupeds use the mesh rig’s hindquarter profile and leg flexion when available. Independent drawings can still run without a 3D rig.
 
 - Illustrated quadrupeds now turn around a shared hindquarter centerline. The rump covers the arms in rear view and the tail rests over the coat. Use **Tail aside** for a clear view in the illustrated studio.

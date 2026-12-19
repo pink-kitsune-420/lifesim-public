@@ -11,5 +11,5 @@
     "@lifesim/images": "*",
     "@lifesim/mod-core-life": "*"
   },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }

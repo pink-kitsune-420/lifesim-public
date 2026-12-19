@@ -7,5 +7,5 @@
     ".": "./src/index.ts"
   },
   "dependencies": {},
-  "license": "MIT"
+  "license": "Apache-2.0"
 }

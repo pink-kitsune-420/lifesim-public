@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Portable setup helper for LifeSim's 100% MIT / CC0-1.0 3D Anime-Cel character pipeline.
+# Portable setup helper for LifeSim's Apache-2.0 / CC0-1.0 3D Anime-Cel character pipeline.
 #
 # Normal runtime / contributors DO NOT need Blender installed:
 #   ./scripts/setup-3d-pipeline.sh
@@ -36,7 +36,7 @@ node -e '
 '
 (cd "${ROOT_DIR}" && npm install)
 
-echo "==> [2/3] Verifying MIT / CC0 dependency licenses..."
+echo "==> [2/3] Verifying dependency licenses..."
 (cd "${ROOT_DIR}" && npm run licenses)
 
 if [[ "${WITH_BLENDER}" -eq 0 ]]; then
@@ -85,7 +85,7 @@ CC0 Base Mesh Instructions (Blender Studio Human Base Meshes Bundle — CC0 1.0 
        https://www.blender.org/download/demo-files/
   2. Extract `human_base_meshes_bundle.blend` into:
        .cache/3d-assets/human_base_meshes_bundle.blend
-  3. Run headless asset baker (MIT script, produces CC0/MIT .glb files in apps/web/public/models/):
+  3. Run headless asset baker (Apache-2.0 script, produces .glb files in apps/web/public/models/):
        blender --background --python scripts/build-character-assets.py
 
 EOF

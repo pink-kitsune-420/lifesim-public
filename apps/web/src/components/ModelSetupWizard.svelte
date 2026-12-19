@@ -261,7 +261,7 @@
     <div class="body">
       {#if step === 1}
         <p class="lead">
-          Connect your own local models (private &amp; free) or optional cloud APIs — or stay 100% offline with built-in MIT procedural art.
+          Connect your own local models (private &amp; free) or optional cloud APIs — or stay 100% offline with built-in procedural art.
         </p>
 
         <div class="mode-grid" role="radiogroup" aria-label="Setup mode">
@@ -280,7 +280,7 @@
             onclick={() => ((mode = 'offline'), (aiEnabled = false), (imgKind = 'none'))}
           >
             <strong>Offline / Procedural Only</strong>
-            <small>0 GB VRAM required. Crisp MIT vector art + procedural websites &amp; worlds.</small>
+            <small>0 GB VRAM required. Crisp vector art + procedural websites &amp; worlds.</small>
           </button>
         </div>
 
@@ -370,7 +370,7 @@
       {:else if step === 3}
         <p class="lead">
           Connect a local image server (or OpenAI-compatible Images API) to generate custom raster scenes, portraits, item icons, and website banners
-          — or keep the built-in MIT vector art.
+          — or keep the built-in vector art.
         </p>
 
         <div class="chip-row">
@@ -439,7 +439,7 @@
             {/if}
           {/if}
         {:else}
-          <p class="status ok">Built-in MIT Procedural Vector Art active — zero GPU needed, works offline everywhere!</p>
+          <p class="status ok">Built-in Procedural Vector Art active — zero GPU needed, works offline everywhere!</p>
         {/if}
 
         <section class="safe-models" aria-label="Video AI and Cutscene settings" style="margin-top: 0.75rem;">
@@ -530,7 +530,7 @@
             <dd>
               {mode !== 'offline' && imgKind !== 'none'
                 ? `${imgKind.toUpperCase()} at ${imgEndpoint}${imgCheckpoint ? ` · ${imgCheckpoint}` : ''} (${imgQuality})`
-                : 'Built-in MIT Procedural Vector Art (0 GB VRAM)'}
+                : 'Built-in Procedural Vector Art (0 GB VRAM)'}
             </dd>
             <dt>Video AI &amp; Cutscenes</dt>
             <dd>
