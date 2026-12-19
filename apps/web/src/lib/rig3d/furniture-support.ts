@@ -5,6 +5,9 @@ import { stageSupport } from './stage-shadow';
 import type { BodyAnimationId } from './rig3d-types';
 
 const seatFront = 0.21;
+// The rounded front of a seat, and the ankle-to-ball reach the foot rolls over.
+const lipBand = 0.03,
+  ballReach = 0.155;
 
 export interface FurnitureSupport {
   bodyLoop: BodyAnimationId;
@@ -330,42 +333,62 @@ export function createFurnitureFit(root: THREE.Group, bones: THREE.Bone[]) {
         // When the seat is high relative to the lower leg, roll the
         // foot toward the ball instead of balancing on the seat lip.
         const footRoll = !preview && from !== undefined && chairChange ? THREE.MathUtils.smoothstep(elapsed / duration(), 0.25, 0.95) : weight;
-        appliedToe = footRoll * Math.asin(Math.min(0.56, Math.max(0, drop - 0.014) / 0.155));
+        appliedToe = footRoll * Math.asin(Math.min(0.56, Math.max(0, drop - 0.014) / ballReach));
         for (const i of thighs) bones[i + 2]!.rotateX(appliedToe);
         appliedDepth = advance * footRoll;
         hips.position.z += appliedDepth;
         hips.updateMatrixWorld(true);
       }
       if (!weight) return true;
-      let sole = readSole();
-      if (sole === undefined || !Number.isFinite(sole)) return false;
+      const firstSole = readSole();
+      if (firstSole === undefined || !Number.isFinite(firstSole)) return false;
+      let sole = firstSole;
       const support = () => Math.min(seatHeight(front), bed ? (mantle?.(inverse) ?? Infinity) : Infinity);
       let seat = support();
       if (!Number.isFinite(seat)) return false;
       const initial = seat,
         gap = seated ? THREE.MathUtils.lerp(seat - sole, target, weight) : 0;
-      let previousError = 0,
-        previousPitch = 0;
-      for (let pass = 0; pass < 5; pass++) {
-        const span = localZ(seated ? shin : ankle) - localZ(thighs[0]);
-        if (span < 0.1) break;
-        const error = sole - seat + gap;
-        if (Math.abs(error) < 0.00005) break;
-        const slope = previousPitch ? (previousError - error) / previousPitch : span;
-        // The derivative is the horizontal span on the first step.
-        // Subsequent secants account for the moving seat contact point.
-        // Leave unreachable feet hanging instead of folding a knee backwards.
-        const limit = seated ? 0.72 : 0.4;
-        const step = Math.atan2(error, slope > 0.1 ? slope : span) * (seated ? 1 : weight);
-        const angle = THREE.MathUtils.clamp(appliedPitch + step, -limit, limit) - appliedPitch;
-        if (Math.abs(angle) < 1e-6) break;
-        moveLegs(angle, seated);
-        appliedPitch += angle;
-        previousPitch = angle;
-        previousError = error;
-        seat = support();
+      const solveLegs = () => {
+        let previousError = 0,
+          previousPitch = 0;
+        for (let pass = 0; pass < 5; pass++) {
+          const span = localZ(seated ? shin : ankle) - localZ(thighs[0]);
+          if (span < 0.1) break;
+          const error = sole - seat + gap;
+          if (Math.abs(error) < 0.00005) break;
+          const slope = previousPitch ? (previousError - error) / previousPitch : span;
+          // The derivative is the horizontal span on the first step.
+          // Subsequent secants account for the moving seat contact point.
+          // Leave unreachable feet hanging instead of folding a knee backwards.
+          const limit = seated ? 0.72 : 0.4;
+          const step = Math.atan2(error, slope > 0.1 ? slope : span) * (seated ? 1 : weight);
+          const angle = THREE.MathUtils.clamp(appliedPitch + step, -limit, limit) - appliedPitch;
+          if (Math.abs(angle) < 1e-6) break;
+          moveLegs(angle, seated);
+          appliedPitch += angle;
+          previousPitch = angle;
+          previousError = error;
+          seat = support();
+          sole = readSole() ?? sole;
+          if (!seated && weight < 0.5) break;
+        }
+      };
+      solveLegs();
+      // A thigh that slopes down to the knee rests on the seat's front
+      // edge and lifts the buttocks off the seat. Roll further onto the
+      // ball of the foot: the knee rises until the load is behind the lip.
+      for (let round = 0; seated && round < 3; round++) {
+        const dip = seatHeight(seatFront - lipBand) - seat;
+        if (dip < 0.0002) break;
+        const reach = localZ(shin) - localZ(thighs[0]),
+          lip = seatFront - localZ(thighs[0]);
+        const roll = Math.asin(Math.min(0.56, Math.sin(appliedToe) + (1.15 * dip * reach) / Math.max(0.05, lip) / ballReach)) - appliedToe;
+        if (roll < 1e-4) break;
+        for (const i of thighs) bones[i + 2]!.rotateX(roll);
+        appliedToe += roll;
+        hips.updateMatrixWorld(true);
         sole = readSole() ?? sole;
-        if (!seated && weight < 0.5) break;
+        solveLegs();
       }
       hips.position.y += initial - seat + (target - initial) * weight;
       root.updateMatrixWorld(true);

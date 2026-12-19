@@ -3,15 +3,15 @@ import { Ray, Vector3, Mesh, SkinnedMesh, InstancedMesh } from 'three';
 import { type CharacterVisualSpec, resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import { buildProceduralAnimeRig, alignRigToFurniture, FURNITURE_PRESETS } from '../src/lib/rig3d';
 
-function fixture(look: Partial<CharacterVisualSpec> = {}) {
+function fixture(look: Partial<CharacterVisualSpec> = {}, styledProportions?: boolean) {
   const palette = rigPaletteFromVisualSpec(
     { topStyle: 'tee', bottomStyle: 'jeans', shoeStyle: 'sneakers', ...look },
     { age: 24, dressState: 'clothed' },
   );
-  const rig = buildProceduralAnimeRig(palette, resolveArtStyle('soft-anime-cel').render);
+  const rig = buildProceduralAnimeRig(palette, resolveArtStyle('soft-anime-cel').render, { styledProportions });
   const { root } = rig;
   // Inspect the rendered triangle indices independently, including unskinned attachments.
-  function measure() {
+  function measure(front = 0.21) {
     root.updateMatrixWorld(true);
     const point = new Vector3();
     let low = Infinity,
@@ -26,7 +26,7 @@ function fixture(look: Partial<CharacterVisualSpec> = {}) {
         low = Math.min(low, point.y);
         if (!(o instanceof SkinnedMesh) || !ids) continue;
         const bone = o.skeleton.bones[ids.getX(i)]!.name;
-        if (/^(hips|soft_glute[LR]|[lr]Thigh)$/.test(bone) && point.z - root.position.z < 0.21) seat = Math.min(seat, point.y);
+        if (/^(hips|soft_glute[LR]|[lr]Thigh)$/.test(bone) && point.z - root.position.z < front) seat = Math.min(seat, point.y);
         if (/^r(Hand|Thumb|Index|Pinky|Ring|Middle)/.test(bone)) hand = Math.min(hand, point.y);
       }
     });
@@ -92,6 +92,21 @@ it('transfers between supports without snapping the root or retaining the last l
         y = hips.position.y;
       }
       expect(Math.abs(measure().low - FURNITURE_PRESETS[key].seatHeightM)).toBeLessThan(0.001);
+    }
+  } finally {
+    rig.dispose();
+  }
+});
+
+it('rests a short anime body on the seat behind its front edge, not on the lip', () => {
+  // Longer anime shins roll the feet less; the thigh then slopes down to the knee.
+  const { rig, measure, settle } = fixture({ heightPct: '82' }, true);
+  try {
+    for (const key of ['chair', 'desk-chair'] as const) {
+      const f = alignRigToFurniture(rig, key);
+      settle();
+      expect(Math.abs(measure().low), key).toBeLessThan(0.001);
+      expect(Math.abs(measure(0.18).seat - f.seatHeightM), key).toBeLessThan(0.001);
     }
   } finally {
     rig.dispose();
