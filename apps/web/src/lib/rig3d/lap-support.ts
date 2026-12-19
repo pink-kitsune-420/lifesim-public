@@ -28,7 +28,8 @@ export function createLapSurface() {
       if (!patch || patch.index !== indices) {
         const used = new Set<number>(),
           triangles: number[] = [];
-        const leg = mesh.skeleton.bones.map((b) => /^(hips|[lr]Thigh)$/.test(b.name));
+        // A full seat hangs from the soft glute bones, as on a chair.
+        const leg = mesh.skeleton.bones.map((b) => /^(hips|[lr]Thigh|soft_glute[LR])$/.test(b.name));
         for (let j = 0; j < indices.count; j += 3) {
           const a = indices.getX(j),
             b = indices.getX(j + 1),

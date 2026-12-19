@@ -4,14 +4,17 @@ import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 
 it('rests the reclined seat and heels on the same local plane through playback and pause', () => {
-  for (const [heightPct, rate] of [
-    ['82', 30],
-    ['100', 60],
-    ['118', 90],
+  for (const [heightPct, rate, styledProportions] of [
+    ['82', 30, false],
+    ['100', 60, false],
+    ['118', 90, false],
+    // A fuller anime seat rests on triangles painted only to the soft glutes.
+    ['82', 30, true],
   ] as const) {
     const rig = buildProceduralAnimeRig(
       rigPaletteFromVisualSpec({ heightPct, bottomStyle: 'jeans', topStyle: 'tee' }, { actorId: 'reclined', age: 24, dressState: 'clothed' }),
       resolveArtStyle('soft-anime-cel').render,
+      { styledProportions },
     );
     try {
       const hip = rig.root.getObjectByName('hips')!;
