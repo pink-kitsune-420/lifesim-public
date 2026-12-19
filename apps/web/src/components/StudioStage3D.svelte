@@ -111,7 +111,7 @@
   import StageHud from './stage/StageHud.svelte';
   import StageFramingBar from './stage/StageFramingBar.svelte';
   import StageViewPanel, { type ViewAngle } from './stage/StageViewPanel.svelte';
-  import { angleSet, angleSetsFor, presentationOfStudioRenderer, puppetDrawsTilt } from '../lib/presentation/modes';
+  import { angleSet, angleSetsFor, presentationOfStudioRenderer, puppetDrawsTilt, puppetDrawsTrunk } from '../lib/presentation/modes';
   import { sampleViewTurn, settleTarget, startViewTurn, stepView, type ViewTurn } from '../lib/presentation/view-turn';
 
   let {
@@ -986,7 +986,7 @@
     } else if (settlePending && !dragging && !autoSpin && activePointers.size === 0 && Math.abs(touchVelYaw) <= 0.4 && Math.abs(touchVelPitch) <= 0.4) {
       settlePending = false;
       if (snapping && !flight) {
-        const target = settleTarget(snapSet, liveYaw, livePitch, flat2DTiltUnlocked);
+        const target = settleTarget(snapSet, liveYaw, livePitch);
         if (target) viewTurn = startViewTurn(liveYaw, livePitch, target.yawDeg, target.pitchDeg, performance.now());
       }
     }
@@ -1434,8 +1434,14 @@
     }
 
     const endRender = measure('render submission');
-    // Past the tilt the puppet draws, the drawing falls back to the 3D rig drawn flat (the branch below).
-    if (illustrated && puppetDrawsTilt(effPitchDeg) && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
+    // Past the tilt or the poses the puppet draws, the drawing falls back to the 3D rig drawn flat (the branch below).
+    if (illustrated) {
+      const trunk = rig.getJointWorldPositions();
+      const pelvis = trunk.lHip && trunk.rHip ? trunk.lHip.clone().add(trunk.rHip).multiplyScalar(0.5) : undefined;
+      const drawsPose = puppetDrawsTrunk(pelvis, trunk.neck);
+      if (drawsPose === poseFallback) poseFallback = !drawsPose;
+    }
+    if (illustrated && puppetDrawsTilt(effPitchDeg) && !poseFallback && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
       const actor=rig;
       paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>renderRig2DStage(ctx, {
         width:cw, height:ch, style:art, elapsedSeconds:drawingSeconds,
@@ -2140,12 +2146,16 @@
     if (isFlat2D && Math.abs(v.pitchDeg - 4) > 6) flat2DTiltUnlocked = true;
     turnCameraTo(v.yawDeg ?? liveYaw, !isFlat2D || flat2DTiltUnlocked ? v.pitchDeg : livePitch);
   }
-  // The drawing can't show this tilt yet, so the frame is the 3D rig drawn flat. Said in the HUD badge.
-  const drawingFallback = $derived(illustrated && flat2DTiltUnlocked && !puppetDrawsTilt(pitchDeg));
+  // The drawing can't show this tilt or pose yet, so the frame is the 3D rig drawn flat. Said in the HUD badge.
+  let poseFallback = $state(false);
+  const tiltFallback = $derived(illustrated && flat2DTiltUnlocked && !puppetDrawsTilt(pitchDeg));
+  const drawingFallback = $derived(tiltFallback || (illustrated && poseFallback));
   const hudBadge = $derived(
     (illustrated
       ? drawingFallback
-        ? '2D drawing, from 3D at this tilt · '
+        ? tiltFallback
+          ? '2D drawing, from 3D at this tilt · '
+          : '2D drawing, from 3D for this pose · '
         : '2D drawing · '
       : isFlat2D
         ? flat2DStyle === 'auto'
@@ -2676,7 +2686,7 @@
     data-rig-chest={palette.chestStyle ?? 'flat'}
     data-rig-style={art.id}
     data-rig-renderer={illustrated ? 'illustrated-2d' : isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
-    data-drawing-fallback={drawingFallback ? 'tilt' : undefined}
+    data-drawing-fallback={tiltFallback ? 'tilt' : drawingFallback ? 'pose' : undefined}
     data-rig-2d-mode={isFlat2D ? flat2DFraming : undefined}
     data-rig-pass={passMode}
   >

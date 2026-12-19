@@ -236,6 +236,20 @@ export const PUPPET_TILT_RANGE_DEG = { min: -8, max: 16 } as const;
 
 export const puppetDrawsTilt = (pitchDeg: number): boolean => pitchDeg >= PUPPET_TILT_RANGE_DEG.min && pitchDeg <= PUPPET_TILT_RANGE_DEG.max;
 
+/**
+ * Whether the 2D puppet can draw a pose: it is built for an upright trunk (standing, sitting, kneeling, leaning).
+ * A trunk more than about 50° from vertical (lying, sleeping) falls back to the 3D rig drawn flat. Takes the hips
+ * and neck in world space (y up); without them the puppet draws.
+ */
+export function puppetDrawsTrunk(hips?: { x: number; y: number; z: number }, neck?: { x: number; y: number; z: number }): boolean {
+  if (!hips || !neck) return true;
+  const dx = neck.x - hips.x,
+    dy = neck.y - hips.y,
+    dz = neck.z - hips.z;
+  const length = Math.hypot(dx, dy, dz);
+  return length < 1e-6 || dy / length >= Math.cos((50 * Math.PI) / 180);
+}
+
 /** The Studio's 3D / 2.5D / 2D switch as a presentation mode. */
 export const presentationOfStudioRenderer = (kind: '3d' | '2d' | 'drawing'): PresentationModeId =>
   kind === '3d' ? '3d' : kind === '2d' ? '2.5d' : 'flat-2d';

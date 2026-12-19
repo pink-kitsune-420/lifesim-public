@@ -24,21 +24,20 @@ describe('turning between set views', () => {
     expect(viewTurnDuration(180, 0)).toBeLessThanOrEqual(420);
   });
 
-  it('settles on the nearest eye-level view with the tilt locked', () => {
+  it('settles on the nearest turn', () => {
     const cutscene = angleSet('cutscene')!;
-    expect(settleTarget(cutscene, 70, 4, false)).toEqual({ yawDeg: 90, pitchDeg: 4 });
-    expect(settleTarget(cutscene, 330, 4, false)).toEqual({ yawDeg: -28, pitchDeg: 4 });
-    expect(settleTarget(cutscene, 200, 4, false)).toEqual({ yawDeg: 180, pitchDeg: 4 });
+    expect(settleTarget(cutscene, 70, 4)).toEqual({ yawDeg: 90, pitchDeg: 4 });
+    expect(settleTarget(cutscene, 330, 4)).toEqual({ yawDeg: -28, pitchDeg: 4 });
+    expect(settleTarget(cutscene, 200, 4)).toEqual({ yawDeg: 180, pitchDeg: 4 });
     // Already at a view: nothing to do.
-    expect(settleTarget(cutscene, 90.2, 4, false)).toBeNull();
+    expect(settleTarget(cutscene, 90.2, 4)).toBeNull();
   });
 
-  it('settles on low and high shots when the tilt is free', () => {
-    const cutscene = angleSet('cutscene')!;
-    expect(settleTarget(cutscene, 5, -16, true)).toEqual({ yawDeg: 0, pitchDeg: -20 });
-    expect(settleTarget(cutscene, 3, 30, true)).toEqual({ yawDeg: 0, pitchDeg: 35 });
-    // A tilt-only studio view keeps the yaw.
-    expect(settleTarget(angleSet('studio')!, 60, 58, true)).toEqual({ yawDeg: 60, pitchDeg: 60 });
+  it('keeps the tilt the user chose, so the Studio can look from below or above', () => {
+    const studio = angleSet('studio')!;
+    expect(settleTarget(studio, 10, -40)).toEqual({ yawDeg: 0, pitchDeg: -40 });
+    expect(settleTarget(studio, 80, 30)).toEqual({ yawDeg: 90, pitchDeg: 30 });
+    expect(settleTarget(studio, 0, -40)).toBeNull();
   });
 
   it('steps to the next view left or right', () => {

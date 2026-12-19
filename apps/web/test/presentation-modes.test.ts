@@ -4,6 +4,7 @@ import {
   angleSetsFor,
   atView,
   puppetDrawsTilt,
+  puppetDrawsTrunk,
   nearestView,
   presentationMode,
   presentationModes,
@@ -86,6 +87,15 @@ describe('presentation modes', () => {
     expect(atView(c('low'), 0, -20)).toBe(true);
     expect(atView(c('front'), 0, -20)).toBe(false);
     expect(atView(c('high'), 0, 35)).toBe(true);
+  });
+
+  it('hands a lying body to the 3D fallback and keeps upright poses in the drawing', () => {
+    const hips = { x: 0, y: 0.9, z: 0 };
+    expect(puppetDrawsTrunk(hips, { x: 0, y: 1.4, z: 0.05 })).toBe(true); // standing
+    expect(puppetDrawsTrunk(hips, { x: 0, y: 1.25, z: -0.25 })).toBe(true); // leaning back about 35°
+    expect(puppetDrawsTrunk(hips, { x: 0.5, y: 0.95, z: 0 })).toBe(false); // lying
+    expect(puppetDrawsTrunk(hips, { x: 0, y: 0.6, z: 0.3 })).toBe(false); // upside down
+    expect(puppetDrawsTrunk(undefined, undefined)).toBe(true);
   });
 
   it('lets the puppet draw eye-level tilts and hands low and high shots to the 3D fallback', () => {

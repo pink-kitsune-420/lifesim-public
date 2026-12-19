@@ -38,31 +38,24 @@ export function sampleViewTurn(turn: ViewTurn, nowMs: number): { yawDeg: number;
   };
 }
 
-/** Eye-level views are the ones a locked 2D tilt can show (the studio and cutscene sets sit at 4°). */
-const eyeLevel = (v: SetView) => v.yawDeg !== undefined && Math.abs(v.pitchDeg - 4) <= 6;
-
 /**
- * Where a camera at `yaw`/`pitch` should settle in a set. With the tilt locked only eye-level turns count and the
- * tilt stays put; with it free the nearest view by yaw and pitch wins, and a tilt-only view keeps the yaw. Returns
- * null when the set has nothing to settle on, or the camera is already there.
+ * Where a camera at `yaw`/`pitch` should settle in a set: the nearest turn (view with a yaw). The tilt stays where the
+ * user put it, so the Studio can still look from below or above; tilt-only views are reached with their buttons.
+ * Returns null when the set has no turns, or the camera is already on one.
  */
-export function settleTarget(set: AngleSet, yaw: number, pitch: number, tiltFree: boolean): { yawDeg: number; pitchDeg: number } | null {
-  const candidates = tiltFree ? set.views : set.views.filter(eyeLevel);
-  if (!candidates.length) return null;
+export function settleTarget(set: AngleSet, yaw: number, pitch: number): { yawDeg: number; pitchDeg: number } | null {
   let best: SetView | null = null,
     bestDistance = Infinity;
-  for (const v of candidates) {
-    const y = v.yawDeg === undefined ? 0 : yawDelta(yaw, v.yawDeg);
-    const distance = tiltFree ? Math.hypot(y, pitch - v.pitchDeg) : Math.abs(y);
+  for (const v of set.views) {
+    if (v.yawDeg === undefined) continue;
+    const distance = Math.abs(yawDelta(yaw, v.yawDeg));
     if (distance < bestDistance) {
       best = v;
       bestDistance = distance;
     }
   }
-  if (!best) return null;
-  const target = { yawDeg: best.yawDeg ?? yaw, pitchDeg: tiltFree ? best.pitchDeg : pitch };
-  if (Math.abs(yawDelta(target.yawDeg, yaw)) < 0.5 && Math.abs(target.pitchDeg - pitch) < 0.5) return null;
-  return target;
+  if (!best || bestDistance < 0.5) return null;
+  return { yawDeg: best.yawDeg!, pitchDeg: pitch };
 }
 
 /** The next eye-level turn of a set to the left (-1) or right (+1) of `yaw`, for stepping views with the arrow keys. */

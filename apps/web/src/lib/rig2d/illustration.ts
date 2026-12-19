@@ -247,7 +247,11 @@ export function illustrator(
     // The garment shell follows the body's measured trunk edges at this turn (model sheet), so a 3/4
     // view narrows the far side and a profile shows chest, back and seat. In the shell's local frame
     // x spans ±16 across the shoulders and y runs 0 → 50 from the shoulder line to the hips.
-    const fitted = vector && sheet ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50) : null;
+    // The sheet was measured on an upright body turning on the spot. A lying, bowing or foreshortened trunk keeps
+    // the drawn shell.
+    const trunkPx = Math.hypot(j.neck.x - j.hips.x, j.neck.y - j.hips.y);
+    const upright = Math.abs(trunkAngle) < 0.6 && !!sheet && trunkPx > sheet.hipNeckM * f.pxPerMetre * 0.8;
+    const fitted = vector && sheet && upright ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50) : null;
     place(shoulderX, shoulderY, trunkAngle);
     if (!alternate) oval(fitted?.hipMid ?? 0, h, fitted ? fitted.hipHalf * (w / 16) : b, 6, shade(pants, 0.25));
 
