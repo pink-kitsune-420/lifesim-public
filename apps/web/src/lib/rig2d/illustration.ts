@@ -10,6 +10,7 @@ import type { Rig2DActorFrame, Rig2DPoint } from './rig2d-skeleton';
 import { modelDefaults, type ModelShape } from '@lifesim/images';
 import { portrait } from './vector-portrait';
 import { contourLimb } from './contour-limb';
+import { torsoEdgesAt, type TorsoSheet } from './model-sheet-2d';
 export type Illustration = 'ink' | 'paint' | 'cel' | 'paper' | 'pixel';
 type Side = 'l' | 'r';
 type Fill = string | CanvasGradient;
@@ -23,6 +24,7 @@ export function illustrator(
   shape: ModelShape = modelDefaults,
   parts: VectorParts = ensembles.Original,
   zoom = 1,
+  sheet: TorsoSheet | null = null,
 ) {
   const paint = kind === 'paint',
     paper = kind === 'paper',
@@ -168,6 +170,64 @@ export function illustrator(
     line('M4.8 -1 L2 1 M7 0 L4 2', shade(shoe, 0.58), 0.48 * zScale);
     c.restore();
   }
+  /**
+   * A garment shell from the model sheet, in the body() frame: origin at the shoulder midpoint, rotated so +y runs
+   * to the hips, scaled sx per x unit and sy per y unit (in `unit`s). The neckline and shoulder slope stay drawn.
+   */
+  function sheetShell(table: TorsoSheet, ox: number, oy: number, angle: number, sx: number, sy: number) {
+    const hp = j.hips,
+      nk = j.neck;
+    const axX = nk.x - hp.x,
+      axY = nk.y - hp.y;
+    const axL2 = Math.max(1e-6, axX * axX + axY * axY),
+      axL = Math.sqrt(axL2);
+    const cos = Math.cos(angle),
+      sin = Math.sin(angle);
+    // Screen → shell-local.
+    const local = (x: number, y: number): [number, number] => {
+      const dx = x - ox,
+        dy = y - oy;
+      return [(dx * cos + dy * sin) / unit / sx, (-dx * sin + dy * cos) / unit / sy];
+    };
+    const ease = 0.012; // a jacket stands about 1.2 cm off the body
+    const edgesAtY = (yLocal: number): [number, number] => {
+      const s = yLocal / 50;
+      const qx = ox + (hp.x - ox) * s,
+        qy = oy + (hp.y - oy) * s;
+      const t = ((qx - hp.x) * axX + (qy - hp.y) * axY) / axL2;
+      const [l, r] = torsoEdgesAt(table, t, f.viewYawRad, f.flipX);
+      const k = f.pxPerMetre;
+      const px = -axY / axL,
+        py = axX / axL;
+      const bx = hp.x + axX * t,
+        by = hp.y + axY * t;
+      return [local(bx + px * (l - ease) * k, by + py * (l - ease) * k)[0], local(bx + px * (r + ease) * k, by + py * (r + ease) * k)[0]];
+    };
+    const ys = [3, 8, 13, 18, 23, 28, 33, 38, 43, 48];
+    const rows = ys.map((y) => [y, ...edgesAtY(y)] as const);
+    const [, l0, r0] = rows[0]!;
+    const [, lB, rB] = rows[rows.length - 1]!;
+    const mid = (l0 + r0) / 2;
+    // Shoulder caps reach the trunk's shoulder width; the neckline stays centred on the neck.
+    const neckX = ((nk.x - ox) * cos + (nk.y - oy) * sin) / unit / sx;
+    const fmt = (n: number) => n.toFixed(2);
+    let d = `M${fmt(neckX - 5)} -4 Q${fmt(l0 + (neckX - 5 - l0) * 0.3)} -4 ${fmt(l0)} ${3}`;
+    for (let i = 1; i < rows.length; i++) {
+      const [y, l] = rows[i]!;
+      const [py, pl] = rows[i - 1]!;
+      d += ` Q${fmt(pl)} ${py} ${fmt((pl + l) / 2)} ${(py + y) / 2}`;
+      if (i === rows.length - 1) d += ` L${fmt(l)} ${y}`;
+    }
+    d += ` L${fmt(lB)} 50 Q${fmt((lB + rB) / 2)} 54 ${fmt(rB)} 50 L${fmt(rB)} 48`;
+    for (let i = rows.length - 2; i >= 0; i--) {
+      const [y, , r] = rows[i]!;
+      const [ny, , nr] = rows[i + 1]!;
+      d += ` Q${fmt(nr)} ${ny} ${fmt((nr + r) / 2)} ${(ny + y) / 2}`;
+      if (i === 0) d += ` L${fmt(r)} ${y}`;
+    }
+    d += ` Q${fmt(r0 + (neckX + 5 - r0) * 0.3)} -4 ${fmt(neckX + 5)} -4 Q${fmt(neckX)} 6 ${fmt(neckX - 5)} -4Z`;
+    return { d, hipMid: ((lB + rB) / 2) * sx, hipHalf: (rB - lB) / 2, mid };
+  }
   // The local Y axis follows the moving spine, including a reclining pose.
   function body() {
     const shoulderX = (j.lShoulder.x + j.rShoulder.x) * 0.5,
@@ -183,8 +243,13 @@ export function illustrator(
     const h = Math.max(11, Math.hypot(j.hips.x - shoulderX, j.hips.y - shoulderY) / unit);
     const w = (f.shoulderWidthPx * 0.53) / unit,
       b = (f.hipWidthPx * 0.55) / unit;
-    place(shoulderX, shoulderY, Math.atan2(shoulderX - j.hips.x, j.hips.y - shoulderY));
-    if (!alternate) oval(0, h, b, 6, shade(pants, 0.25));
+    const trunkAngle = Math.atan2(shoulderX - j.hips.x, j.hips.y - shoulderY);
+    // The garment shell follows the body's measured trunk edges at this turn (model sheet), so a 3/4
+    // view narrows the far side and a profile shows chest, back and seat. In the shell's local frame
+    // x spans ±16 across the shoulders and y runs 0 → 50 from the shoulder line to the hips.
+    const fitted = vector && sheet ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50) : null;
+    place(shoulderX, shoulderY, trunkAngle);
+    if (!alternate) oval(fitted?.hipMid ?? 0, h, fitted ? fitted.hipHalf * (w / 16) : b, 6, shade(pants, 0.25));
 
     c.scale(w / 16, h / 50);
     const bodyScale = Math.hypot(w / 16, h / 50) * 0.7071;
@@ -198,7 +263,7 @@ export function illustrator(
     const cream = lit('#f8e6cb', 0.31);
     if (hoodie) path('M-14 6 Q-24 -11 -6 -8 Q0 -4 6 -8 Q25 -10 14 6Z', wash(top, -12, -5, 13, 6), bodyOutline);
     const shell = path(
-      hoodie ? 'M-6 -5 L-15 -2 Q-20 3 -16 20 L-17 39 Q-18 48 -14 49 L-14 52 Q0 56 14 52 L14 49 Q18 47 16 37 L16 17 Q20 0 15 -2 L6 -5 Q0 4 -6 -5Z' : d,
+      fitted ? fitted.d : hoodie ? 'M-6 -5 L-15 -2 Q-20 3 -16 20 L-17 39 Q-18 48 -14 49 L-14 52 Q0 56 14 52 L14 49 Q18 47 16 37 L16 17 Q20 0 15 -2 L6 -5 Q0 4 -6 -5Z' : d,
       wash(top, -15, 7, 15, 17),
       bodyOutline,
     );
