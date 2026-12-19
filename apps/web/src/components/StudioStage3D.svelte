@@ -110,6 +110,7 @@
   import StageHud from './stage/StageHud.svelte';
   import StageFramingBar from './stage/StageFramingBar.svelte';
   import StageViewPanel, { type ViewAngle } from './stage/StageViewPanel.svelte';
+  import { angleSet } from '../lib/presentation/modes';
 
   let {
     palette,
@@ -2080,15 +2081,11 @@
   function viewAngle(id: ViewAngle) {
     autoSpin = false;
     if (id === 'below' || id === 'above') flat2DTiltUnlocked = true;
-    if (id === 'front') liveYaw = 0;
-    else if (id === 'three-quarter') liveYaw = -28;
-    else if (id === 'side') liveYaw = 90;
-    else if (id === 'back-three-quarter') liveYaw = 145;
-    else if (id === 'back') liveYaw = 180;
-    if (id === 'front' || id === 'three-quarter') livePitch = 4;
-    else if ((id === 'side' || id === 'back') && (!isFlat2D || flat2DTiltUnlocked)) livePitch = 4;
-    else if (id === 'below') livePitch = -70;
-    else if (id === 'above') livePitch = 60;
+    const v = angleSet('studio')!.views.find((view) => view.id === id)!;
+    if (v.yawDeg !== undefined) liveYaw = v.yawDeg;
+    // 3/4 back keeps the current tilt. In the flat views, side and back keep it too until below/above unlocks tilting.
+    const keepsTilt = id === 'back-three-quarter' || ((id === 'side' || id === 'back') && isFlat2D && !flat2DTiltUnlocked);
+    if (!keepsTilt) livePitch = v.pitchDeg;
     syncCameraUiState(true);
   }
   const hudBadge = $derived(

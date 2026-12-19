@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import {
+  angleSet,
+  angleSetsFor,
+  atView,
+  nearestView,
+  presentationMode,
+  presentationModes,
+  presentationOfStudioRenderer,
+  presentationOfWorldView,
+  registerAngleSet,
+  registerPresentationMode,
+  yawDelta,
+} from '../src/lib/presentation/modes';
+
+describe('presentation modes', () => {
+  it('offers 3D, 2.5D, 2D and sprites, each with angle sets that exist', () => {
+    expect(presentationModes().map((m) => m.id)).toEqual(['3d', '2.5d', 'flat-2d', 'sprite']);
+    for (const mode of presentationModes()) {
+      expect(angleSetsFor(mode.id).map((s) => s.id)).toEqual(mode.angleSets);
+      for (const set of angleSetsFor(mode.id)) {
+        expect(new Set(set.views.map((v) => v.id)).size).toBe(set.views.length);
+        for (const v of set.views) expect(Math.abs(v.pitchDeg)).toBeLessThan(90);
+      }
+    }
+    expect(presentationMode('3d')!.freeCamera).toBe(true);
+    expect(presentationMode('flat-2d')!.renderer).toBe('puppet');
+  });
+
+  it('keeps the side-scroller on two sides and the top-down set on eight turns at one tilt', () => {
+    expect(angleSet('side-scroller')!.views.map((v) => [v.yawDeg, v.pitchDeg])).toEqual([
+      [90, 0],
+      [-90, 0],
+    ]);
+    const top = angleSet('top-down-8')!.views;
+    expect(top.map((v) => v.yawDeg)).toEqual([0, 45, 90, 135, 180, 225, 270, 315]);
+    expect(new Set(top.map((v) => v.pitchDeg)).size).toBe(1);
+  });
+
+  it('wraps yaw differences and snaps to the nearest view', () => {
+    expect(yawDelta(350, 10)).toBe(-20);
+    expect(yawDelta(-170, 170)).toBe(20);
+    expect(yawDelta(180, 0)).toBe(180);
+    const top = angleSet('top-down-8')!;
+    expect(nearestView(top, 100, 40).id).toBe('dir-90');
+    expect(nearestView(top, 338, 50).id).toBe('dir-0');
+    expect(nearestView(top, -50, 50).id).toBe('dir-315');
+    const scroller = angleSet('side-scroller')!;
+    expect(nearestView(scroller, 20, 0).id).toBe('side');
+    expect(nearestView(scroller, -20, 0).id).toBe('side-mirrored');
+  });
+
+  it('lights the Studio views exactly where the old buttons did', () => {
+    const v = (id: string) => angleSet('studio')!.views.find((view) => view.id === id)!;
+    // Old checks: front |yaw| < 12, 3/4 |yaw + 28| < 15, side |yaw - 90| < 12, below pitch < -55, above pitch > 50.
+    for (const [yaw, front, threeQuarter, side] of [
+      [0, true, false, false],
+      [11, true, false, false],
+      [-12, false, false, false],
+      [-14, false, true, false],
+      [-42, false, true, false],
+      [-43, false, false, false],
+      [79, false, false, true],
+      [101, false, false, true],
+      [102, false, false, false],
+    ] as const) {
+      expect(atView(v('front'), yaw, 4), `front ${yaw}`).toBe(front);
+      expect(atView(v('three-quarter'), yaw, 4), `3/4 ${yaw}`).toBe(threeQuarter);
+      expect(atView(v('side'), yaw, 4), `side ${yaw}`).toBe(side);
+    }
+    expect(atView(v('below'), 30, -56)).toBe(true);
+    expect(atView(v('below'), 30, -55)).toBe(false);
+    expect(atView(v('above'), 30, 51)).toBe(true);
+    expect(atView(v('above'), 30, 50)).toBe(false);
+    expect(v('back-three-quarter').flatOnly).toBe(true);
+  });
+
+  it('maps the Studio and world switches onto modes', () => {
+    expect(presentationOfStudioRenderer('3d')).toBe('3d');
+    expect(presentationOfStudioRenderer('2d')).toBe('2.5d');
+    expect(presentationOfStudioRenderer('drawing')).toBe('flat-2d');
+    expect(presentationOfWorldView('text')).toBeNull();
+    expect(presentationOfWorldView('hybrid')).toBe('3d');
+    expect(presentationOfWorldView('2.5d')).toBe('2.5d');
+  });
+
+  it('lets a mod add and remove its own angle set and mode, but not replace built-ins', () => {
+    const removeSet = registerAngleSet({
+      id: 'mod-isometric-4',
+      label: 'Isometric, 4 directions',
+      description: 'A mod view set.',
+      views: [45, 135, 225, 315].map((yaw) => ({ id: `iso-${yaw}`, label: `${yaw}°`, yawDeg: yaw, pitchDeg: 30 })),
+    });
+    const removeMode = registerPresentationMode({
+      id: 'mod-isometric',
+      label: 'Isometric',
+      description: 'A mod mode.',
+      projection: 'orthographic',
+      renderer: 'flat-from-3d',
+      freeCamera: false,
+      angleSets: ['mod-isometric-4'],
+    });
+    expect(angleSetsFor('mod-isometric')[0]!.views).toHaveLength(4);
+    removeMode();
+    removeSet();
+    expect(presentationMode('mod-isometric')).toBeUndefined();
+    expect(angleSet('mod-isometric-4')).toBeUndefined();
+
+    expect(() => registerAngleSet({ ...angleSet('studio')! })).toThrow(/built in/);
+    expect(() => registerAngleSet({ id: 'bad', label: 'Bad', description: '', views: [{ id: 'up', label: 'Up', pitchDeg: 90 }] })).toThrow(/pitch/);
+    expect(() => registerPresentationMode({ ...presentationMode('sprite')!, id: 'orphan', angleSets: ['missing'] })).toThrow(/unknown angle set/);
+  });
+});

@@ -1,8 +1,11 @@
 <script lang="ts">
   import type { Flat2DCadence, Flat2DFramingMode } from '../../lib/rig2d';
   import type { RenderPassMode, Rig3DInspectionPass } from '../../lib/rig3d';
+  import { angleSet, atView } from '../../lib/presentation/modes';
 
   export type ViewAngle = 'front' | 'three-quarter' | 'side' | 'back-three-quarter' | 'back' | 'below' | 'above';
+  // The Studio's inspection views come from the presentation registry's "studio" angle set.
+  const studioViews = angleSet('studio')!.views;
 
   /**
    * Under the viewport: viewing angle and free camera, the 2D framing/cadence row, the multi-pass AI views and the
@@ -99,42 +102,19 @@
       {/each}
     {:else}
       {#if canFly}<button type="button" class="mini-pill" onclick={fly}>Free cam</button>{/if}
-      <button type="button" class="mini-pill" class:on={Math.abs(((yawDeg + 540) % 360) - 180) < 12 && !autoSpin} onclick={() => viewAngle('front')}>
-        Front
-      </button>
-      <button
-        type="button"
-        class="mini-pill"
-        class:on={Math.abs(((yawDeg + 568) % 360) - 180) < 15 && !autoSpin}
-        onclick={() => viewAngle('three-quarter')}
-      >
-        3/4
-      </button>
-      <button type="button" class="mini-pill" class:on={Math.abs(yawDeg - 90) < 12 && !autoSpin} onclick={() => viewAngle('side')}> Side </button>
-      {#if isFlat2D}
-        <button type="button" class="mini-pill" class:on={Math.abs(yawDeg - 145) < 12 && !autoSpin} onclick={() => viewAngle('back-three-quarter')}>
-          3/4 Back
-        </button>
-      {/if}
-      <button type="button" class="mini-pill" class:on={Math.abs(yawDeg - 180) < 12 && !autoSpin} onclick={() => viewAngle('back')}> Back </button>
-      <button
-        type="button"
-        class="mini-pill"
-        class:on={pitchDeg < -55 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
-        title="Look up from below"
-        onclick={() => viewAngle('below')}
-      >
-        Below
-      </button>
-      <button
-        type="button"
-        class="mini-pill"
-        class:on={pitchDeg > 50 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
-        title="Look down from above"
-        onclick={() => viewAngle('above')}
-      >
-        Above
-      </button>
+      {#each studioViews as v (v.id)}
+        {#if !v.flatOnly || isFlat2D}
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={atView(v, yawDeg, pitchDeg) && !autoSpin && (v.yawDeg !== undefined || !isFlat2D || flat2DTiltUnlocked)}
+            title={v.title}
+            onclick={() => viewAngle(v.id as ViewAngle)}
+          >
+            {v.label}
+          </button>
+        {/if}
+      {/each}
       <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
       <button
         type="button"
