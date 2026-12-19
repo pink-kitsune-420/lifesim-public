@@ -17,10 +17,15 @@
   }
 </script>
 
-<div class="local">
+<div class="local" role="group" aria-label="Actor style">
+  <span class="local-head">Actor style <small>overrides the scene art direction</small></span>
   {#if model}
     <label>
-      3D shader<select aria-label="3D shader" value={layer.shader} onchange={(e) => update({ shader: e.currentTarget.value as Layer['shader'] })}>
+      Actor 3D shader<select
+        aria-label="Actor 3D shader"
+        value={layer.shader}
+        onchange={(e) => update({ shader: e.currentTarget.value as Layer['shader'] })}
+      >
         {#each shaders as shader}<option value={shader.id}>{shader.label}</option>{/each}
       </select>
     </label>
@@ -28,7 +33,7 @@
   {#if layer.mode === 'pixel' || (model && layer.shader !== 'standard' && isPixelShaderStyle(layer.shader))}
     {#if pixelFinish(layer, scene)}
       {#if scene?.finish.technique === 'pixel' && scene.finish.strength > 0}
-        <small>Scene grid · {scene.finish.pixelSize} px. Change Finish pixel size in Edit style.</small>
+        <small>Scene grid · {scene.finish.pixelSize} px. Change Finish pixel size in Edit scene style.</small>
       {/if}
       {#if pack?.finish.technique === 'pixel' && pack.finish.strength > 0}
         <small>Actor grid · {pack.finish.pixelSize} px. Change Finish pixel size in Edit actor style.</small>
@@ -49,12 +54,12 @@
     {/if}
   {/if}
   <label>
-    {model ? '3D art style' : '2D art style'}<select
-      aria-label={model ? '3D art style' : '2D art style'}
+    {model ? 'Actor 3D style' : 'Actor 2D style'}<select
+      aria-label={model ? 'Actor 3D style' : 'Actor 2D style'}
       value={selected}
       onchange={(e) => choose(e.currentTarget.value)}
     >
-      <option value="">Follow scene</option>
+      <option value="">Follow scene art direction</option>
       {#if selected === 'custom'}<option value="custom" disabled>{pack?.label} · edited</option>{/if}
       {#each library as item}<option value={item.label}>{item.label}</option>{/each}
     </select>
@@ -97,6 +102,15 @@
     border-left: 2px solid #527a78;
     padding: 0 0 0 10px;
     margin: 12px 0 14px;
+  }
+  .local-head {
+    display: block;
+    font-weight: 650;
+    margin-bottom: 6px;
+  }
+  .local-head small {
+    font-weight: 400;
+    opacity: 0.75;
   }
   .local .actorEdit {
     width: 100%;

@@ -13,7 +13,12 @@ describe('character editor sections', () => {
   it('files each kind of setting where a player would look for it', () => {
     const at = (key: string) => defs.find((d) => d.id === 'lifesim.look.' + key)?.category;
     expect(at('speciesModel')).toBe('Species & Body Plan');
-    expect(at('boneSkull')).toBe('Species & Body Plan');
+    expect(at('boneSkull')).toBe('Skin & Marks');
+    expect(at('surfaceMedium')).toBe('Skin & Marks');
+    expect(at('boneWardrobe')).toBe('Species & Body Plan');
+    expect(at('leftOptic')).toBe('Face');
+    expect(at('repairAbility')).toBe('Skin & Marks');
+    expect(at('garmentDrapePct')).toBe('Outfit & Accessories');
     expect(at('forearmLenPct')).toBe('Body');
     expect(at('skinMark1')).toBe('Skin & Marks');
     expect(at('eyeColor')).toBe('Face');
@@ -23,9 +28,10 @@ describe('character editor sections', () => {
     expect(at('lungType')).toBe('Health & Physiology');
     expect(sectionOf('somethingNew')).toBe('Body');
   });
-  it('keeps body regions as subgroups and gives every section an editor page', () => {
+  it('keeps body regions as subgroups and gives every section its own editor page', () => {
     expect(defs.find((d) => d.id === 'lifesim.look.forearmLenPct')?.subcategory).toBe('Arms');
-    for (const s of SECTIONS) expect(tabForSection(s.label)).toBe(s.tab);
+    for (const s of SECTIONS) expect(tabForSection(s.label)).toBe(s.id);
+    expect(new Set(SECTIONS.map((s) => tabForSection(s.label))).size).toBe(SECTIONS.length);
     expect(sectionOrder('Species & Body Plan')).toBeLessThan(sectionOrder('Anatomy & Add-ons'));
   });
   it('files add-on fields under Anatomy & Add-ons, named by their add-on', () => {

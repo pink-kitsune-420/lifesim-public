@@ -137,10 +137,10 @@ test('studio mixes a reusable look, previews changes and restores identical art'
       for (let i = 0; i < pixels.length; i += 53) n = (n * 31 + pixels[i]!) | 0;
       return n;
     });
-  await expect(label('Art direction')).toHaveValue('Indigo Press');
+  await expect(label('Scene art direction')).toHaveValue('Indigo Press');
   await expect.poll(hash).not.toBe(0);
   const before = await hash();
-  await button('Edit style').click();
+  await button('Edit scene style').click();
   await label('Face source').selectOption('Anime Cel');
   await label('Finish').selectOption('duotone');
   await label('Style name').fill('Harbor print');
@@ -159,7 +159,7 @@ test('studio mixes a reusable look, previews changes and restores identical art'
   expect(JSON.stringify(look).includes('data:image')).toBe(false);
   await button('Revert').click();
   expect(await hash()).toBe(before);
-  await button('Edit style').click();
+  await button('Edit scene style').click();
   await label('Style file').setInputFiles(file);
   await expect(label('Style name')).toHaveValue('Harbor print');
   await button('Done').click();
@@ -171,8 +171,8 @@ test('studio mixes a reusable look, previews changes and restores identical art'
   const sceneDownload = page.waitForEvent('download');
   await button('Save').click();
   const scene = await (await sceneDownload).path();
-  await label('Art direction').selectOption('Pocket Arcade');
-  await button('Edit style').click();
+  await label('Scene art direction').selectOption('Pocket Arcade');
+  await button('Edit scene style').click();
   const grid = label('Finish pixel size');
   await expect(grid).toHaveValue('2');
   const fine = await hash();
@@ -182,7 +182,7 @@ test('studio mixes a reusable look, previews changes and restores identical art'
   await grid.selectOption('1');
   await expect.poll(hash).not.toBe(chunky);
   await button('Done').click();
-  await button('Edit style').click();
+  await button('Edit scene style').click();
   await expect(grid).toHaveValue('1');
   await button('Done').click();
   await page.locator('header input[type=file]').setInputFiles(scene);
@@ -292,9 +292,9 @@ test('vector designs redraw at portrait resolution and retain the original shot 
     shapes.add(await fingerprint());
   }
   expect(shapes.size).toBe(4);
-  await label('Art direction').selectOption({ label: 'Graphic Comic' });
+  await label('Scene art direction').selectOption({ label: 'Graphic Comic' });
   await expect(label('Character design')).toHaveValue('Natural');
-  await button('Edit style').click();
+  await button('Edit scene style').click();
   await page.getByText('Character proportions', { exact: true }).click();
   const prior = await fingerprint();
   await label('Cheek fullness').fill('0.86');
@@ -306,7 +306,7 @@ test('vector designs redraw at portrait resolution and retain the original shot 
   expect(JSON.parse(await readFile(source, 'utf8')).shape.roundness).toBe(0.86);
   await button('Revert').click();
   await expect.poll(fingerprint).toBe(prior);
-  await button('Edit style').click();
+  await button('Edit scene style').click();
   await label('Style file').setInputFiles(source);
   await expect.poll(fingerprint).toBe(changed);
   await button('Done').click();
@@ -348,21 +348,21 @@ test('swaps individual drawings and restores separate actor styles without chang
   await label('Eyes').selectOption('Round');
   await label('Hands').selectOption('Point');
   await expect(label('2D parts')).toHaveValue('');
-  await label('2D art style').selectOption('Rosewater');
+  await label('Actor 2D style').selectOption('Rosewater');
   await button('Edit actor style').click();
   await label('Style name').fill('Custom tint');
   await label('Style name').press('Tab');
   await button('Revert').click();
-  await expect(label('2D art style')).toHaveValue('Rosewater');
+  await expect(label('Actor 2D style')).toHaveValue('Rosewater');
   const painted = await hash();
   await button('3D model').click();
-  await expect(label('3D art style')).toHaveValue('');
-  await label('3D shader').selectOption('comic-halftone');
-  await label('3D art style').selectOption('Graphic Comic');
+  await expect(label('Actor 3D style')).toHaveValue('');
+  await label('Actor 3D shader').selectOption('comic-halftone');
+  await label('Actor 3D style').selectOption('Graphic Comic');
   await button('Anime cel').click();
   await expect.poll(hash).toBe(painted);
   await button('Mira').click();
-  await expect(label('2D art style')).toHaveValue('');
+  await expect(label('Actor 2D style')).toHaveValue('');
   await expect(label('2D parts')).toHaveValue('Original');
   await button('Rowan').click();
   await button('Edit actor style').click();
@@ -377,12 +377,12 @@ test('swaps individual drawings and restores separate actor styles without chang
   expect(data.pack.label).toBe('Modern Anime');
   expect(data.layers[0].parts.hands).toBe('Point');
   expect(data.layers[0].style2D.finish.technique).toBe('duotone');
-  await label('2D art style').selectOption('');
+  await label('Actor 2D style').selectOption('');
   await page.locator('header input[type=file]').setInputFiles(src);
   await expect.poll(hash).toBe(changed);
   await button('3D model').click();
-  await expect(label('3D shader')).toHaveValue('comic-halftone');
-  await expect(label('3D art style')).toHaveValue('Graphic Comic');
+  await expect(label('Actor 3D shader')).toHaveValue('comic-halftone');
+  await expect(label('Actor 3D style')).toHaveValue('Graphic Comic');
   expect(errors).toEqual([]);
 });
 

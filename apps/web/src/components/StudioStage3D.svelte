@@ -107,6 +107,9 @@
   } from '../lib/rig2d';
   import { studioPixelRatio, parseStudioView, type StudioView } from '../lib/rig3d/studio-review';
   import PoseRigCanvas from './PoseRigCanvas.svelte';
+  import StageHud from './stage/StageHud.svelte';
+  import StageFramingBar from './stage/StageFramingBar.svelte';
+  import StageViewPanel, { type ViewAngle } from './stage/StageViewPanel.svelte';
 
   let {
     palette,
@@ -200,7 +203,6 @@
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let overlay2DCanvasEl = $state<HTMLCanvasElement | null>(null);
   let openPoseCanvasEl = $state<HTMLCanvasElement | null>(null);
-  let fileInputEl = $state<HTMLInputElement | null>(null);
 
   let section = $state<PortSection>();
   let sectionOpen = $state(false);
@@ -2069,6 +2071,48 @@
     flight?.clear();
     flight = undefined;
   }
+  function flightStep(step: readonly [string, number, number, number]) {
+    const d = flightSpeed * 0.18;
+    flight?.move(step[1] * d, step[2] * d, step[3] * d);
+    viewportEl?.focus({ preventScroll: true });
+  }
+  /** The angle row's buttons: turn to a set view (Below and Above also unlock the 2D tilt). */
+  function viewAngle(id: ViewAngle) {
+    autoSpin = false;
+    if (id === 'below' || id === 'above') flat2DTiltUnlocked = true;
+    if (id === 'front') liveYaw = 0;
+    else if (id === 'three-quarter') liveYaw = -28;
+    else if (id === 'side') liveYaw = 90;
+    else if (id === 'back-three-quarter') liveYaw = 145;
+    else if (id === 'back') liveYaw = 180;
+    if (id === 'front' || id === 'three-quarter') livePitch = 4;
+    else if ((id === 'side' || id === 'back') && (!isFlat2D || flat2DTiltUnlocked)) livePitch = 4;
+    else if (id === 'below') livePitch = -70;
+    else if (id === 'above') livePitch = 60;
+    syncCameraUiState(true);
+  }
+  const hudBadge = $derived(
+    (illustrated
+      ? '2D drawing · '
+      : isFlat2D
+        ? flat2DStyle === 'auto'
+          ? '2.5D · '
+          : `2.5D ${activeShaderOption.shortLabel} · `
+        : flat2DStyle === 'auto'
+          ? ''
+          : `3D ${activeShaderOption.shortLabel} · `) +
+      (importedName ? `VRM: ${importedName}` : paired?.session.figures ? resolveArtStyle('soft-anime-cel').label : art.label) +
+      ` · ${Math.round((yawDeg + 360) % 360)}°`,
+  );
+  const hudHint = $derived(
+    flight
+      ? 'Drag to look · WASD to fly · Q/E down/up · Pinch or scroll to move · Esc to return'
+      : sculpting
+        ? 'Drag background to orbit · [ ] adjust · Shift-drag pans'
+        : coarsePointer || lastPointerType === 'touch'
+          ? 'Swipe to spin · 2 fingers: pinch zoom, drag to pan · Double-tap to focus'
+          : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom at cursor · Double-click to focus',
+  );
   $effect(() => {
     if (!canFly) leaveFlight();
   });
@@ -2782,392 +2826,78 @@
           allowed={palette.dressState==='uncensored' && isAdultHooksAllowed(palette.age ?? -1)} />
       {/key}
     {/if}
-      <div class="rig3d-hud-top">
-        <span class="hud-badge">
-          {illustrated ? '2D drawing · ' : isFlat2D
-            ? flat2DStyle === 'auto'
-              ? '2.5D · '
-              : `2.5D ${activeShaderOption.shortLabel} · `
-            : flat2DStyle === 'auto'
-              ? ''
-              : `3D ${activeShaderOption.shortLabel} · `}{importedName
-            ? `VRM: ${importedName}`
-            : paired?.session.figures
-              ? resolveArtStyle('soft-anime-cel').label
-              : art.label} · {Math.round((yawDeg + 360) % 360)}°
-        </span>
-        <div class="hud-actions">
-          <button
-            type="button"
-            class="hud-btn"
-            class:on={touchNavMode === 'pan'}
-            aria-pressed={touchNavMode === 'pan'}
-            onclick={() => (touchNavMode = touchNavMode === 'orbit' ? 'pan' : 'orbit')}
-            title="Switch drag between Orbit (rotate) and Pan (move)"
-          >
-            {touchNavMode === 'orbit' ? 'Touch: Orbit' : 'Touch: Pan'}
-          </button>
-          {#if reviewMode && !importedBuffer}
-            <button type="button" class="hud-btn" class:on={sectionOpen} aria-pressed={sectionOpen}
-              onclick={() => (sectionOpen = !sectionOpen)} title="Inspect the opening and contact depth">Section</button>
-          {/if}
-          {#if hasAnatomyLandmarks && !compact && !paired && !importedBuffer && passMode === 'color'}
-            <button
-              type="button"
-              class="hud-btn"
-              class:on={anatomyLabelMode !== 'off'}
-              aria-pressed={anatomyLabelMode !== 'off'}
-              onclick={cycleAnatomyLabelMode}
-              title="Cycle on-anatomy reference labels: Off / Hover / All"
-            >
-              {anatomyLabelMode === 'off' ? 'Labels: Off' : anatomyLabelMode === 'hover' ? 'Labels: Hover' : 'Labels: All'}
-            </button>
-          {/if}
-          <div class="hud-seg" role="group" aria-label="Render mode">
-            <button
-              type="button"
-              class="hud-btn"
-              class:on={!isFlat2D}
-              aria-pressed={!isFlat2D}
-              onclick={() => (rendererKind = '3d')}
-              title="Interactive 3D perspective studio"
-            >
-              3D
-            </button>
-            <button
-              type="button"
-              class="hud-btn"
-              class:on={isFlat2D && !illustrated}
-              aria-pressed={isFlat2D && !illustrated}
-              onclick={() => (rendererKind = '2d')}
-              title="2.5D Flat-Anime orthographic cel view"
-            >
-              2.5D
-            </button>
-            {#if !importedBuffer}
-              <button type="button" class="hud-btn" class:on={illustrated} aria-pressed={illustrated}
-                onclick={() => (rendererKind = 'drawing')} title="Illustrated 2D puppet with live joints and contacts">2D</button>
-            {/if}
-          </div>
-          <details class="look-menu" bind:open={lookOpen}>
-            <summary class="hud-btn" class:on={lookOpen} title="Art style and shader for this view">Look</summary>
-            <div class="look-pop" role="group" aria-label="Look">
-              <label>
-                <span>Art style</span>
-                <select aria-label="Art style" value={art.id} onchange={(e) => chooseArtStyle({ id: e.currentTarget.value as (typeof artChoices)[number]['id'] })}>
-                  {#each artChoices as st (st.id)}<option value={st.id}>{st.label}</option>{/each}
-                </select>
-              </label>
-              <label>
-                <span>Shader</span>
-                <select
-                  aria-label="Viewport shader"
-                  title="Auto follows the art style; override with a cel, halftone, watercolor or pixel shader in 3D or 2D"
-                  bind:value={flat2DStyle}
-                >
-                  {#each FLAT_2D_STYLE_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                </select>
-              </label>
-              <small>{flat2DStyle === 'auto' ? `Shader follows the art style (${art.label}).` : `Shader overrides ${art.label} in this view.`}
-                The art style is saved with your life.</small>
-              {#if flat2DStyle !== 'auto'}
-                <button type="button" class="hud-btn" onclick={() => (flat2DStyle = 'auto')}>Reset shader to Auto</button>
-              {/if}
-            </div>
-          </details>
-        </div>
-      </div>
-      {#if !compact}
-        <div class="rig3d-pan" role="group" aria-label="Camera controls">
-          <button type="button" class="hud-btn pan-btn" aria-label="Zoom in" title="Zoom in (+)" onclick={() => nudgeZoom(1.25)}>+</button>
-          <button type="button" class="hud-btn pan-btn" aria-label="Zoom out" title="Zoom out (−)" onclick={() => nudgeZoom(1 / 1.25)}>−</button>
-          <button type="button" class="hud-btn pan-btn" aria-label="Move camera up" title="Move up (Shift+↑)" onclick={() => nudgePan(1)}> ▲ </button>
-          <div class="pan-row">
-            <button type="button" class="hud-btn pan-btn" aria-label="Move camera left" title="Move left (Shift+←)" onclick={() => nudgePanX(-1)}>
-              ◀
-            </button>
-            <button type="button" class="hud-btn pan-btn" aria-label="Move camera right" title="Move right (Shift+→)" onclick={() => nudgePanX(1)}>
-              ▶
-            </button>
-          </div>
-          <button type="button" class="hud-btn pan-btn" aria-label="Move camera down" title="Move down (Shift+↓)" onclick={() => nudgePan(-1)}>
-            ▼
-          </button>
-          <button type="button" class="hud-btn pan-btn" aria-label="Reset camera" title="Reset view (0)" onclick={resetOrbit}>⟲</button>
-        </div>
-        {#if focusPoint}
-          <button type="button" class="hud-btn focus-chip" title="Orbit the framing preset again" onclick={() => (focusPoint = null)}>
-            Focused · clear
-          </button>
-        {/if}
-        <div class="rig3d-hud-hint">
-          {flight
-            ? 'Drag to look · WASD to fly · Q/E down/up · Pinch or scroll to move · Esc to return'
-            : sculpting
-              ? 'Drag background to orbit · [ ] adjust · Shift-drag pans'
-              : coarsePointer || lastPointerType === 'touch'
-                ? 'Swipe to spin · 2 fingers: pinch zoom, drag to pan · Double-tap to focus'
-                : 'Drag to spin · Right/Shift-drag to pan · Scroll to zoom at cursor · Double-click to focus'}
-        </div>
-      {/if}
+      <StageHud
+        badge={hudBadge}
+        hint={hudHint}
+        {compact}
+        {reviewMode}
+        imported={!!importedBuffer}
+        {isFlat2D}
+        {illustrated}
+        labelsAvailable={hasAnatomyLandmarks && !compact && !paired && !importedBuffer && passMode === 'color'}
+        {anatomyLabelMode}
+        cycleLabels={cycleAnatomyLabelMode}
+        {art}
+        {artChoices}
+        chooseArt={(id) => chooseArtStyle({ id: id as (typeof artChoices)[number]['id'] })}
+        focused={!!focusPoint}
+        clearFocus={() => (focusPoint = null)}
+        {nudgeZoom}
+        {nudgePan}
+        {nudgePanX}
+        {resetOrbit}
+        bind:touchNavMode
+        bind:sectionOpen
+        bind:rendererKind
+        bind:lookOpen
+        bind:flat2DStyle
+      />
     </div>
 
     {#if framings?.length && onMatchCamera && !flight}
-      <div class="rig3d-bar frame-bar" role="group" aria-label="Camera framing">
-        {#each framings as f (f.id)}
-          <button type="button" class="mini-pill" class:on={cameraMode === f.id} aria-pressed={cameraMode === f.id} onclick={() => onMatchCamera?.(f.id)}>
-            {f.label}
-          </button>
-        {/each}
-      </div>
+      <StageFramingBar {framings} {cameraMode} {onMatchCamera} />
     {/if}
     {#if !compact}
-      <div class="rig3d-controls" class:tools-open={mobileToolsOpen}>
-        <div class="rig3d-bar orbit-bar" role="group" aria-label="3D orbit angle">
-          {#if flight}
-            <button type="button" class="mini-pill on" onclick={leaveFlight}>Exit free cam</button>
-            <button type="button" class="mini-pill" onclick={() => flight?.reset()}>Reset view</button>
-            <select class="mini-pill" aria-label="Flight speed" bind:value={flightSpeed}>
-              <option value={0.04}>Fine</option><option value={0.45}>Normal</option><option value={1.8}>Fast</option>
-            </select>
-            {#each flightSteps as step}
-              <button
-                type="button"
-                class="mini-pill"
-                onclick={() => {
-                  const d = flightSpeed * 0.18;
-                  flight?.move(step[1] * d, step[2] * d, step[3] * d);
-                  viewportEl?.focus({ preventScroll: true });
-                }}
-              >
-                {step[0]}
-              </button>
-            {/each}
-          {:else}
-            {#if canFly}<button type="button" class="mini-pill" onclick={fly}>Free cam</button>{/if}
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={Math.abs(((yawDeg + 540) % 360) - 180) < 12 && !autoSpin}
-              onclick={() => {
-                autoSpin = false;
-                liveYaw = 0;
-                livePitch = 4;
-                syncCameraUiState(true);
-              }}
-            >
-              Front
-            </button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={Math.abs(((yawDeg + 568) % 360) - 180) < 15 && !autoSpin}
-              onclick={() => {
-                autoSpin = false;
-                liveYaw = -28;
-                livePitch = 4;
-                syncCameraUiState(true);
-              }}
-            >
-              3/4
-            </button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={Math.abs(yawDeg - 90) < 12 && !autoSpin}
-              onclick={() => {
-                autoSpin = false;
-                liveYaw = 90;
-                if (!isFlat2D || flat2DTiltUnlocked) livePitch = 4;
-                syncCameraUiState(true);
-              }}
-            >
-              Side
-            </button>
-            {#if isFlat2D}
-              <button
-                type="button"
-                class="mini-pill"
-                class:on={Math.abs(yawDeg - 145) < 12 && !autoSpin}
-                onclick={() => {
-                  autoSpin = false;
-                  liveYaw = 145;
-                  syncCameraUiState(true);
-                }}
-              >
-                3/4 Back
-              </button>
-            {/if}
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={Math.abs(yawDeg - 180) < 12 && !autoSpin}
-              onclick={() => {
-                autoSpin = false;
-                liveYaw = 180;
-                if (!isFlat2D || flat2DTiltUnlocked) livePitch = 4;
-                syncCameraUiState(true);
-              }}
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={pitchDeg < -55 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
-              title="Look up from below"
-              onclick={() => {
-                autoSpin = false;
-                flat2DTiltUnlocked = true;
-                livePitch = -70;
-                syncCameraUiState(true);
-              }}
-            >
-              Below
-            </button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={pitchDeg > 50 && !autoSpin && (!isFlat2D || flat2DTiltUnlocked)}
-              title="Look down from above"
-              onclick={() => {
-                autoSpin = false;
-                flat2DTiltUnlocked = true;
-                livePitch = 60;
-                syncCameraUiState(true);
-              }}
-            >
-              Above
-            </button>
-            <button type="button" class="mini-pill" class:on={autoSpin} onclick={() => (autoSpin = !autoSpin)}>Spin</button>
-            <button
-              type="button"
-              class="mini-pill"
-              class:on={viewExportOpen}
-              aria-expanded={viewExportOpen}
-              onclick={() => (viewExportOpen = !viewExportOpen)}
-            >
-              {viewExportOpen ? 'View & Export ▴' : 'View & Export ▾'}
-            </button>
-            {#if isFlat2D}
-              <button
-                type="button"
-                class="mini-pill"
-                class:on={flat2DTiltUnlocked}
-                title="Lock level horizon turntable or unlock vertical tilt in 2D mode"
-                onclick={() => (flat2DTiltUnlocked = !flat2DTiltUnlocked)}
-              >
-                {flat2DTiltUnlocked ? 'Tilt: Free' : 'Tilt: Level'}
-              </button>
-            {/if}
-          {/if}
-        </div>
-
-        {#if isFlat2D}
-          <div class="rig3d-bar flat2d-bar" role="group" aria-label="2D framing">
-            {#if isFlat2D}
-              <button type="button" class="mini-pill" class:on={flat2DFraming === 'auto'} onclick={() => (flat2DFraming = 'auto')}>Full</button>
-              <button type="button" class="mini-pill" class:on={flat2DFraming === 'vn-portrait'} onclick={() => (flat2DFraming = 'vn-portrait')}>
-                VN Bust
-              </button>
-              <button type="button" class="mini-pill" class:on={flat2DFraming === 'chibi'} onclick={() => (flat2DFraming = 'chibi')}>Chibi</button>
-              <button
-                type="button"
-                class="mini-pill"
-                class:on={flat2DCadence !== 'smooth'}
-                title="Toggle 2D anime animation framerate cadence (60 / 24 / 12 FPS)"
-                onclick={cycleFlat2DCadence}
-              >
-                {flat2DCadence === 'smooth' ? '60 FPS' : flat2DCadence === '24fps' ? '24 FPS' : '12 FPS'}
-              </button>
-              <button type="button" class="mini-pill" class:on={flat2DShowVitals} onclick={() => (flat2DShowVitals = !flat2DShowVitals)}>
-                Vitals FX
-              </button>
-              {#if illustrated && !paired && resolveBodyPlanDescriptor(palette).lowerBody==='quadruped'}
-                <button type="button" class="mini-pill" class:on={showTailAside} aria-pressed={showTailAside}
-                  onclick={() => (tailAside=!showTailAside)}>Tail aside</button>
-              {/if}
-              <button type="button" class="mini-pill" class:on={flat2DShowSkeleton} onclick={() => (flat2DShowSkeleton = !flat2DShowSkeleton)}>
-                Bones
-              </button>
-              {#if !paired}
-                <button
-                  type="button"
-                  class="mini-pill accent"
-                  disabled={exportBusy !== null}
-                  title="Export transparent 5-angle 2D Turnaround Sprite Sheet PNG + JSON rig metadata ZIP"
-                  onclick={doExportSpriteSheet2D}
-                >
-                  {exportBusy === 'sheet2d' ? 'Baking…' : '2D Sheet ZIP'}
-                </button>
-              {/if}
-            {/if}
-          </div>
-        {/if}
-        {#if viewExportOpen || isFlat2D}
-          {#if !paired}<div class="rig3d-bar pass-bar" role="group" aria-label="Multi-pass AI view">
-              <button type="button" class="mini-pill" class:on={passMode === 'color'} onclick={() => (passMode = 'color')}>Anime</button>
-              <button type="button" class="mini-pill" class:on={passMode === 'depth'} onclick={() => (passMode = 'depth')}>Depth</button>
-              <button type="button" class="mini-pill" class:on={passMode === 'normal'} onclick={() => (passMode = 'normal')}>Normal</button>
-              <button type="button" class="mini-pill" class:on={passMode === 'openpose'} onclick={() => (passMode = 'openpose')}>OpenPose</button>
-              <button type="button" class="mini-pill" class:on={passMode === 'lineart'} onclick={() => (passMode = 'lineart')}>Lineart</button>
-              <button
-                type="button"
-                class="mini-pill"
-                class:on={passMode === 'zebra'}
-                title="Reflection stripes: flat spots widen a stripe, dents pinch it, creases kink it"
-                onclick={() => (passMode = 'zebra')}
-              >
-                Zebra
-              </button>
-              <button
-                type="button"
-                class="mini-pill"
-                class:on={passMode === 'curvature'}
-                title="Curvature: domed skin warm, dished skin blue, flat skin pale"
-                onclick={() => (passMode = 'curvature')}
-              >
-                Curvature
-              </button>
-            </div>
-
-            <div class="rig3d-bar export-bar" role="group" aria-label="Universal VRM and AI export tools">
-              <input bind:this={fileInputEl} type="file" accept=".vrm,.glb" class="sr-file" onchange={handleImportVrm} />
-              <button type="button" class="mini-pill mobile-secondary-tool" onclick={() => fileInputEl?.click()}>Import .VRM</button>
-              {#if importedBuffer}
-                <button
-                  type="button"
-                  class="mini-pill"
-                  onclick={() => {
-                    importedBuffer = null;
-                    importedName = null;
-                  }}
-                >
-                  Built-in 3D
-                </button>
-              {/if}
-              <button type="button" class="mini-pill" disabled={exportBusy !== null} onclick={doExportGlb}>Export .GLB</button>
-              <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportAiKit}>
-                {exportBusy === 'kit' ? 'Packing…' : 'AI Kit ZIP'}
-              </button>
-              <button type="button" class="mini-pill accent mobile-secondary-tool" disabled={exportBusy !== null} onclick={doExportVideoSeq}>
-                {exportBusy === 'seq' ? 'Capturing…' : 'Video Seq'}
-              </button>
-              <button
-                type="button"
-                class="mini-pill mobile-tools-btn"
-                class:on={mobileToolsOpen}
-                aria-expanded={mobileToolsOpen}
-                onclick={() => (mobileToolsOpen = !mobileToolsOpen)}
-              >
-                {mobileToolsOpen ? 'Less ▴' : 'Tools ▾'}
-              </button>
-            </div>
-            {#if exportStatus}
-              <div class="rig3d-status">{exportStatus}</div>{/if}
-          {/if}
-        {/if}
-      </div>
+      <StageViewPanel
+        flying={!!flight}
+        {canFly}
+        {fly}
+        {leaveFlight}
+        resetFlight={() => flight?.reset()}
+        {flightSteps}
+        {flightStep}
+        {yawDeg}
+        {pitchDeg}
+        {isFlat2D}
+        {viewAngle}
+        paired={!!paired}
+        imported={!!importedBuffer}
+        tailAsideAvailable={illustrated && !paired && resolveBodyPlanDescriptor(palette).lowerBody === 'quadruped'}
+        {showTailAside}
+        toggleTailAside={() => (tailAside = !showTailAside)}
+        {flat2DCadence}
+        cycleCadence={cycleFlat2DCadence}
+        {exportBusy}
+        {exportStatus}
+        exportSpriteSheet2D={doExportSpriteSheet2D}
+        importVrm={handleImportVrm}
+        useBuiltIn={() => {
+          importedBuffer = null;
+          importedName = null;
+        }}
+        exportGlb={doExportGlb}
+        exportAiKit={doExportAiKit}
+        exportVideoSeq={doExportVideoSeq}
+        bind:flightSpeed
+        bind:autoSpin
+        bind:viewExportOpen
+        bind:flat2DTiltUnlocked
+        bind:flat2DFraming
+        bind:flat2DShowVitals
+        bind:flat2DShowSkeleton
+        bind:passMode
+        bind:mobileToolsOpen
+      />
     {/if}
   </div>
 {/if}
@@ -3242,53 +2972,12 @@
     object-fit: contain;
     background: #121521;
   }
-  .creator .rig3d-hud-hint,
-  .creator.compact .hud-badge, .creator.compact .hud-actions > button:first-child {
-    display: none;
-  }
-  @media (min-width: 821px) {
-    .creator .rig3d-controls:not(.tools-open) .pass-bar,
-    .creator .rig3d-controls:not(.tools-open) .mobile-secondary-tool {
-      display: none;
-    }
-    .creator .mobile-tools-btn {
-      display: block;
-    }
-  }
-  .creator .rig3d-pan {
-    top: 56%;
-  }
-  .creator .rig3d-controls {
-    padding: 0 0.2rem 0.25rem;
-  }
-  .creator .rig3d-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: thin;
-  }
   .creator .mini-pill {
     padding-inline: 0.28rem;
   }
-  .rig3d-stage.reviewing,
-  .reviewing .rig3d-controls,
-  .reviewing .rig3d-bar {
+  .rig3d-stage.reviewing {
     min-width: 0;
     max-width: 100%;
-  }
-  .creator .pan-btn {
-    width: 1.75rem;
-    min-height: 1.75rem;
-  }
-  @container (height < 280px) {
-    .reviewing .rig3d-pan {
-      top: 56%;
-    }
-    .reviewing .rig3d-pan .pan-row,
-    .reviewing .rig3d-pan .pan-btn:nth-child(3),
-    .reviewing .rig3d-pan .pan-btn:nth-child(5),
-    .reviewing .rig3d-hud-hint {
-      display: none;
-    }
   }
   .rig3d-fallback-wrap {
     width: 100%;
@@ -3319,11 +3008,6 @@
     -webkit-user-select: none;
     user-select: none;
   }
-  .hud-actions {
-    display: flex;
-    gap: 0.35rem;
-    align-items: center;
-  }
   .rig3d-stage.compact .rig3d-viewport {
     height: 4.5rem;
   }
@@ -3333,9 +3017,6 @@
   @media (max-width: 960px) {
     .rig3d-stage.sculpting .compare-bar {
       order: 1;
-    }
-    .rig3d-stage.sculpting .rig3d-controls {
-      order: 2;
     }
   }
   .stage-toolbar {
@@ -3450,130 +3131,10 @@
   .pr-layer-meta {
     display: none;
   }
-  .rig3d-hud-top {
-    position: absolute;
-    top: 0.4rem;
-    left: 0.45rem;
-    right: 0.45rem;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    pointer-events: none;
-  }
-  .hud-badge {
-    background: rgba(11, 13, 20, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 999px;
-    padding: 0.14rem 0.5rem;
-    font-size: 0.68rem;
-    color: #e5e7eb;
-    max-width: 75%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .hud-btn {
-    pointer-events: auto;
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    background: rgba(15, 19, 30, 0.86);
-    color: #f3efe6;
-    border-radius: 6px;
-    font: inherit;
-    font-size: 0.66rem;
-    font-weight: 700;
-    padding: 0.15rem 0.45rem;
-    cursor: pointer;
-  }
-  .rig3d-pan {
-    position: absolute;
-    right: 0.45rem;
-    top: 50%;
-    transform: translateY(-50%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.3rem;
-  }
-  .pan-btn {
-    width: 2.1rem;
-    min-height: 2.1rem;
-    padding: 0;
-    font-size: 0.72rem;
-    border-radius: 999px;
-  }
-  .pan-row {
-    display: flex;
-    gap: 0.3rem;
-  }
-  .focus-chip {
-    position: absolute;
-    top: 2.4rem;
-    left: 0.5rem;
-    font-size: 0.68rem;
-    padding: 0.15rem 0.55rem;
-  }
-  .rig3d-stage.compact .rig3d-pan {
-    display: none;
-  }
-  .hud-btn.on {
-    border-color: var(--sodium, #f5b942);
-    background: rgba(245, 185, 66, 0.24);
-    color: #fff6e0;
-  }
-  .hud-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    pointer-events: auto;
-  }
-  .hud-actions { flex-shrink:0; }
-  .hud-seg {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px;
-    border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(11, 14, 24, 0.88);
-  }
-  .hud-seg .hud-btn {
-    border: none;
-    background: transparent;
-    border-radius: 5px;
-    padding: 0.13rem 0.44rem;
-  }
-  .hud-seg .hud-btn.on {
-    background: rgba(245, 185, 66, 0.28);
-    color: #fde68a;
-    box-shadow: inset 0 0 0 1px rgba(245, 185, 66, 0.72);
-  }
-  .rig3d-hud-hint {
-    position: absolute;
-    bottom: 0.32rem;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: 0.64rem;
-    color: rgba(226, 232, 240, 0.68);
-    background: rgba(11, 13, 20, 0.52);
-    padding: 0.1rem 0.45rem;
-    border-radius: 999px;
-    pointer-events: none;
-    white-space: nowrap;
-    max-width: calc(100% - 1rem);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .rig3d-controls {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
   .rig3d-bar {
     display: flex;
     flex-wrap: wrap;
     gap: 0.22rem;
-  }
-  .frame-bar .mini-pill {
-    min-height: 1.9rem;
   }
   .mini-pill {
     flex: 1 1 auto;
@@ -3594,22 +3155,9 @@
     background: var(--sodium-dim, rgba(245, 185, 66, 0.15));
     color: var(--paper, #f3efe6);
   }
-  .mini-pill.accent {
-    border-color: rgba(245, 185, 66, 0.45);
-    color: #fbbf24;
-  }
   .mini-pill:disabled {
     opacity: 0.55;
     cursor: progress;
-  }
-  .rig3d-status {
-    font-size: 0.66rem;
-    color: var(--muted, #9aa4b8);
-    text-align: center;
-  }
-  .sr-file,
-  .mobile-tools-btn {
-    display: none;
   }
   @media (max-width: 820px) {
     .rig3d-viewport {
@@ -3637,58 +3185,5 @@
       padding: 0.16rem 0.48rem;
       font-size: 0.7rem;
     }
-    .mobile-tools-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .rig3d-controls:not(.tools-open) .pass-bar,
-    .rig3d-controls:not(.tools-open) .mobile-secondary-tool {
-      display: none;
-    }
-  }
-  .look-menu {
-    position: relative;
-  }
-  .look-menu > summary {
-    list-style: none;
-  }
-  .look-menu > summary::-webkit-details-marker {
-    display: none;
-  }
-  .look-menu > summary::after {
-    content: ' ▾';
-  }
-  .look-pop {
-    position: absolute;
-    z-index: 30;
-    top: calc(100% + 0.3rem);
-    right: 0;
-    display: grid;
-    gap: 0.45rem;
-    width: 14rem;
-    padding: 0.55rem;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 0.6rem;
-    background: rgba(11, 14, 24, 0.96);
-    box-shadow: 0 8px 24px #0009;
-    font-size: 0.72rem;
-    color: #e5e7eb;
-  }
-  .look-pop label {
-    display: grid;
-    gap: 0.2rem;
-  }
-  .look-pop select {
-    font: inherit;
-    padding: 0.3rem;
-    border-radius: 0.4rem;
-    background: #111827;
-    color: #f3efe6;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-  }
-  .look-pop small {
-    opacity: 0.75;
-    line-height: 1.35;
   }
 </style>

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { CHARACTER_BODY_OPTIONS, CHARACTER_VISUAL_OPTIONS, type CharacterVisualSpec } from '@lifesim/bundled';
+  import { CHARACTER_BODY_OPTIONS, CHARACTER_VISUAL_OPTIONS, garmentHandles, type CharacterVisualSpec } from '@lifesim/bundled';
   import { useStudio } from '../../lib/studio/session.svelte';
+  import StudioControl from '../StudioControl.svelte';
 
   let {
     look,
@@ -8,8 +9,6 @@
     dressState = undefined,
     onDressStateChange = undefined,
     adultAddonEnabled = false,
-    appearanceNote = undefined,
-    onAppearanceNoteChange = undefined,
     extraSlot = undefined,
     onAfterLookChange = undefined,
   }: {
@@ -18,8 +17,6 @@
     dressState?: 'clothed' | 'basewear' | 'uncensored';
     onDressStateChange?: (next: 'clothed' | 'basewear' | 'uncensored') => void;
     adultAddonEnabled?: boolean;
-    appearanceNote?: string;
-    onAppearanceNoteChange?: (next: string) => void;
     extraSlot?: import('svelte').Snippet;
     onAfterLookChange?: () => void;
   } = $props();
@@ -115,18 +112,38 @@
     </label>
   </div>
 
-  {#if appearanceNote !== undefined && onAppearanceNoteChange}
-    <label class="full">
-      <span>Appearance note <small>(optional detail for AI scenes &amp; dialogue)</small></span>
-      <input
-        type="text"
-        value={appearanceNote}
-        maxlength="180"
-        placeholder="e.g. paint smudges on knuckles, silver hoop earrings…"
-        oninput={(e) => onAppearanceNoteChange(e.currentTarget.value)}
-      />
-    </label>
-  {/if}
+  <section class="group-block" aria-label="Accessories">
+    <h4>Accessories</h4>
+    <div class="two-col">
+      <label>
+        <span>Glasses</span>
+        <select aria-label="Glasses" value={look.glasses ?? 'none'} onchange={(e) => applyLook('Change glasses', { glasses: e.currentTarget.value })}>
+          {#each CHARACTER_VISUAL_OPTIONS.glasses as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+        </select>
+      </label>
+      <label>
+        <span>Earrings</span>
+        <select
+          aria-label="Earrings"
+          value={look.earrings ?? 'none'}
+          onchange={(e) => applyLook('Change earrings', { earrings: e.currentTarget.value })}
+        >
+          {#each CHARACTER_VISUAL_OPTIONS.earrings as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <section class="group-block" aria-label="Fit and wear">
+    <h4>Fit &amp; wear</h4>
+    <div class="slider-grid">
+      <StudioControl id="lifesim.look.garmentEasePct" />
+      <StudioControl id="lifesim.look.garmentDrapePct" />
+      {#each garmentHandles as handle (handle.key)}
+        <StudioControl id={'lifesim.look.' + handle.key} />
+      {/each}
+    </div>
+  </section>
 
   {#if extraSlot}{@render extraSlot()}{/if}
 </div>

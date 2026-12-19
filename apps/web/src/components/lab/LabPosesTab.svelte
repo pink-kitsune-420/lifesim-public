@@ -2,7 +2,6 @@
   import type { Snippet } from 'svelte';
   import { CHARACTER_VISUAL_OPTIONS, type PoseId } from '@lifesim/bundled';
   import {
-    BODY_ANIMATION_CATALOG,
     FURNITURE_PRESETS,
     type AnimationCatalogEntry,
     type BodyPartRotationOffsets,
@@ -37,7 +36,6 @@
     furnitureId = $bindable<FurnitureId>(),
     expressionOverride = $bindable<string>(),
     poseEntries,
-    addonBodyEntries,
     addonOralEntries,
     bodyPartSliders,
     updateBodyPart,
@@ -87,7 +85,6 @@
     furnitureId: FurnitureId;
     expressionOverride: string;
     poseEntries: [PoseId, unknown][];
-    addonBodyEntries: AnimationCatalogEntry[];
     addonOralEntries: AnimationCatalogEntry[];
     bodyPartSliders: readonly [keyof BodyPartRotationOffsets, string, number, number][];
     updateBodyPart: (part: keyof BodyPartRotationOffsets, deg: number) => void;
@@ -125,10 +122,36 @@
 </script>
 
 <div class="panel-stack">
-  <label class="inline-check">
-    <input type="checkbox" bind:checked={autoFrameOnPoseSelect} />
-    <span>Frame camera on pose select</span>
-  </label>
+  <section class="pose-group" aria-label="Pose">
+    <h3>Pose</h3>
+    {@render poseStrip()}
+    <div class="two-col">
+      <label>
+        <span>All poses</span>
+        <select
+          aria-label="Static pose preset"
+          value={poseId}
+          onchange={(e) => {
+            poseId = e.currentTarget.value as PoseId;
+            animState = { ...animState, bodyLoop: 'pose-static' };
+          }}
+        >
+          {#each poseEntries as [id] (id)}
+            <option value={id}>
+              {id
+                .split('-')
+                .map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : w))
+                .join(' ')}
+            </option>
+          {/each}
+        </select>
+      </label>
+      <label class="inline-check align-end">
+        <input type="checkbox" bind:checked={autoFrameOnPoseSelect} />
+        <span>Frame camera on pose select</span>
+      </label>
+    </div>
+  </section>
 
   <AnimationLibrary
     entries={animationCatalog}
@@ -140,53 +163,12 @@
     bind:motionPhaseDeg={motionPhaseDegUi}
   />
 
-  {@render poseStrip()}
-
   <details class="lab-adv" bind:open={drawers.body} data-testid="lab-adv-body">
-    <summary>Body, Posture &amp; Furniture</summary>
+    <summary>Furniture, breathing &amp; joints</summary>
     <div class="panel-stack lab-adv-body">
-      <h3>Body Activity Loops</h3>
-      <div class="btn-strip" role="group" aria-label="Body loop">
-        {#each BODY_ANIMATION_CATALOG as entry (entry.id)}
-          <button type="button" class="pill-btn" aria-pressed={activeAnimationIds.includes(entry.id)} onclick={() => selectAnimation(entry)}>
-            {entry.label}
-          </button>
-        {/each}
-      </div>
-      {#if addonBodyEntries.length > 0}
-        <h3>Add-on Poses &amp; Loops</h3>
-        <div class="btn-strip" role="group" aria-label="Add-on body loops">
-          {#each addonBodyEntries as entry (entry.id)}
-            <button type="button" class="pill-btn" aria-pressed={activeAnimationIds.includes(entry.id)} onclick={() => selectAnimation(entry)}>
-              {entry.label}
-            </button>
-          {/each}
-        </div>
-      {/if}
-
       <div class="two-col">
         <label>
-          <span>Base static pose</span>
-          <select
-            aria-label="Static pose preset"
-            value={poseId}
-            onchange={(e) => {
-              poseId = e.currentTarget.value as PoseId;
-              animState = { ...animState, bodyLoop: 'pose-static' };
-            }}
-          >
-            {#each poseEntries as [id] (id)}
-              <option value={id}>
-                {id
-                  .split('-')
-                  .map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : w))
-                  .join(' ')}
-              </option>
-            {/each}
-          </select>
-        </label>
-        <label>
-          <span>Furniture / surface</span>
+          <span>Furniture or surface</span>
           <select
             aria-label="Furniture scene align"
             value={furnitureId}
@@ -203,7 +185,7 @@
         </label>
       </div>
 
-      <h3>Breathing &amp; Exertion</h3>
+      <h3>Breathing &amp; exertion</h3>
       <div class="two-col">
         <label>
           <span>Breath rate <output>{animState.breathing?.rateBpm ?? 14} /min</output></span>
@@ -248,13 +230,13 @@
                 breathing: { ...animState.breathing, sighTrigger: (animState.breathing?.sighTrigger ?? 0) + 1 },
               })}
           >
-            Trigger Deep Sigh
+            Deep sigh
           </button>
         </div>
       </div>
 
       <details>
-        <summary>Per-Body-Part Joint Offsets (Hips, Spine, Chest, Neck, Head, Limbs, Toes)</summary>
+        <summary>Joint offsets (hips, spine, chest, neck, head, limbs, toes)</summary>
         <div class="two-col parts-grid">
           {#each bodyPartSliders as [key, label, min, max] (key)}
             <label>
@@ -270,15 +252,15 @@
             </label>
           {/each}
         </div>
-        <button type="button" class="pill-btn" onclick={() => (animState = { ...animState, bodyParts: {} })}> Reset Joint Offsets </button>
+        <button type="button" class="pill-btn" onclick={() => (animState = { ...animState, bodyParts: {} })}> Reset joint offsets </button>
       </details>
     </div>
   </details>
 
   <details class="lab-adv" bind:open={drawers.hands} data-testid="lab-adv-hands">
-    <summary>Hands, Fingers &amp; Props</summary>
+    <summary>Hands &amp; held props</summary>
     <div class="panel-stack lab-adv-body">
-      <h3>Parametric Contact Prop (Cylinder / Oval / Food)</h3>
+      <h3>Held prop</h3>
       <div class="btn-strip" role="group" aria-label="Oral prop kind">
         {#each propKinds as pk (pk.id)}
           <button
@@ -383,7 +365,7 @@
         </label>
       </div>
 
-      <h3>Articulated 5-Finger Hand Grips (20 Finger Bones)</h3>
+      <h3>Hand grips</h3>
       <div class="two-col">
         <div class="panel-box">
           <label>
@@ -462,9 +444,10 @@
   </details>
 
   <details class="lab-adv" bind:open={drawers.face} data-testid="lab-adv-face-oral">
-    <summary>Eyes, Face &amp; Oral</summary>
+    <summary>Face, eyes &amp; mouth</summary>
     <div class="panel-stack lab-adv-body">
-      <h3>Facial Expression &amp; Eye Animation</h3>
+      <h3>Expression &amp; eyes</h3>
+      <p>Plays over the character's saved expression (Character › Face) without changing it.</p>
       <div class="btn-strip" role="group" aria-label="Expression preset">
         {#each CHARACTER_VISUAL_OPTIONS.expression as exp (exp.id)}
           <button type="button" class="pill-btn" aria-pressed={expressionOverride === exp.id} onclick={() => (expressionOverride = exp.id)}>
@@ -683,7 +666,7 @@
         </label>
       </div>
 
-      <h3>Oral performance</h3>
+      <h3>Mouth motion</h3>
       <p>Choose an action, then open manual overrides only when you need precise control.</p>
       <OralAnimationControls
         {oralState}
@@ -701,7 +684,7 @@
   </details>
 
   <details class="lab-adv" bind:open={drawers.sequence} data-testid="lab-adv-sequence">
-    <summary>Animation Sequence</summary>
+    <summary>Animation sequence</summary>
     <div class="panel-stack lab-adv-body" data-observer-private>
       <StudioHistory />
       <div class="workspace-intro">

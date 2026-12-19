@@ -243,7 +243,7 @@
   let startingConditions = $state<string[]>([...(seed.initial.startingConditions ?? [])]);
   let customAnatomy = $state<Record<string, string | boolean | number>>({ ...initId.customAnatomy });
   let showFineProportions = $state(session.detailView === 'detailed');
-  let wizCharTab = $state<CharacterEditorTabId>('proportions');
+  let wizCharTab = $state<CharacterEditorTabId>('body');
 
   const anatomyMods = $derived.by(() => {
     addonTick;
@@ -291,7 +291,7 @@
   function goToStep(next: number) {
     step = next;
     if (next === 1) {
-      wizCharTab = 'proportions';
+      wizCharTab = 'body';
       previewView = 'full';
     } else if (next === 2) {
       wizCharTab = 'face';

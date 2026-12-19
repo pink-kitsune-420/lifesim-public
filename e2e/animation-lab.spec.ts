@@ -91,12 +91,14 @@ test('Animation Lab runs live oral, parametric cylinder, body, and eye controls'
 
   await page.getByRole('button', { name: 'Lower', exact: true }).click();
   await openLabTab(page, controls, 'Body & Poses');
-  await controls.getByRole('button', { name: 'Walk', exact: true }).click();
-  await expect(controls.getByRole('button', { name: 'Walk', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await controls.getByRole('button', { name: 'Dance', exact: true }).click();
-  await controls.getByRole('button', { name: 'Exercise', exact: true }).click();
-  await expect(controls.getByRole('button', { name: 'Exercise', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await controls.getByRole('button', { name: 'Trigger Deep Sigh' }).click();
+  // Body loops live in the Animation library, one card each.
+  const loop = (id: string) => controls.getByTestId('animation-body:' + id);
+  await loop('walk').click();
+  await expect(loop('walk')).toHaveAttribute('aria-pressed', 'true');
+  await loop('dance').click();
+  await loop('exercise').click();
+  await expect(loop('exercise')).toHaveAttribute('aria-pressed', 'true');
+  await controls.getByRole('button', { name: 'Deep sigh' }).click();
 
   await openLabTab(page, controls, 'Eyes & Face');
   await controls.getByRole('button', { name: 'Wander' }).click();
@@ -168,8 +170,8 @@ test('Animation Lab discovers orifices and runs synchronized parametric controls
   await page.getByRole('button', { name: 'Rear', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Rear', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await openLabTab(page, controls, 'Body & Poses');
-  for (const pose of ['Seated', 'Leaning', 'Lying', 'Kneeling']) {
-    const button = controls.getByRole('button', { name: pose, exact: true });
+  for (const pose of ['seated', 'leaning', 'lying', 'kneeling']) {
+    const button = controls.getByTestId('animation-body:' + pose);
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
   }

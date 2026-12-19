@@ -678,6 +678,12 @@ main.scene {
   }
 }
 main.scene {
+  & .style-scope {
+    display: block;
+    margin: -6px 0 13px;
+    opacity: 0.75;
+    line-height: 1.35;
+  }
   & .editstyle {
     border: 1px solid #406762;
     color: var(--mint);
@@ -709,6 +715,9 @@ main.scene {
     background: #92e5ce;
   }
   @media (max-width: 950px) {
+    & .style-scope {
+      display: none;
+    }
     & .editstyle {
       width: auto;
       margin: 0;

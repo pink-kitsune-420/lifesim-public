@@ -2326,7 +2326,6 @@
             bind:furnitureId
             bind:expressionOverride
             {poseEntries}
-            {addonBodyEntries}
             {addonOralEntries}
             {bodyPartSliders}
             {updateBodyPart}
@@ -2364,6 +2363,7 @@
         {:else if activeTab === 'interactions'}
           <LabInteractionsTab
             bind:drawers
+            viewportInspect={!pair}
             {orificeDefinitions}
             {orificeInputs}
             {orificeMetrics}
@@ -2483,8 +2483,6 @@
             bind:activeTab={charEditorTab}
             bind:measureUnit={charMeasureUnit}
             bind:showFineProportions={charShowFine}
-            {oralState}
-            onOralStateChange={handleOralStateChange}
             {makeupConfig}
             onMakeupChange={(next) => (makeupConfig = next)}
             {dressState}

@@ -510,15 +510,16 @@
       <button disabled={!current} onclick={remove}>Remove</button>
     </div>
     <label class="style">
-      Art direction<select aria-label="Art direction" value={active} onchange={(e) => choose(e.currentTarget.value)}>
+      Scene art direction<select aria-label="Scene art direction" value={active} onchange={(e) => choose(e.currentTarget.value)}>
         {#if !active}<option value="" disabled>{p.pack?.label ?? 'Custom'} · edited</option>{/if}
         {#each styles as s}<option value={s.label}>{s.label}</option>{/each}
       </select>
     </label>
     <button class="editstyle" class:chosen={editing} onclick={() => editStyle()}>
       {@render icon('sliders')}
-      {editing ? 'Back to inspector' : 'Edit style'}
+      {editing ? 'Back to inspector' : 'Edit scene style'}
     </button>
+    <small class="style-scope">Lighting, grade and finish for the whole scene. Actors follow it unless they have their own style.</small>
     <a href="#animation-lab">Animation Lab ↗</a>
   </aside>
   <section class="viewport">
@@ -581,7 +582,11 @@
   <aside class="inspector" bind:this={inspector}>
     {#if editing && workshop}
       <h2>{@render icon('sliders')}Style workshop</h2>
-      <small>{local ? local.layer.name + ' · ' + (local.key === 'style2D' ? '2D' : '3D') + ' only' : 'Shared scene settings'}</small>
+      <small>
+        {local
+          ? local.layer.name + ' · own ' + (local.key === 'style2D' ? '2D' : '3D') + ' style, overrides the scene'
+          : 'Scene art direction · every actor that follows the scene'}
+      </small>
       <SceneStyle
         actor={!!local}
         vector={!local || vectorMode(local.layer.mode)}

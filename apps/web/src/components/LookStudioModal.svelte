@@ -84,7 +84,7 @@
   let appearanceNote = $state<string>(snapshot.note);
   let measureUnit = $state<MeasurementUnit>(loadMeasureUnit());
   let showFineProportions = $state(false);
-  let lookCharTab = $state<CharacterEditorTabId>('proportions');
+  let lookCharTab = $state<CharacterEditorTabId>('body');
   let previewView = $state<'full' | 'upper' | 'lower' | 'portrait' | 'face'>('full');
   const lookCameras = { full: 'full', upper: 'upper', lower: 'lower', portrait: 'bust', face: 'face' } as const;
   let oralState = $state<OralAnimationInput>({ mode: 'auto' });

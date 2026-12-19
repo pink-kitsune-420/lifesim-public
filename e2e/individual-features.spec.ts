@@ -21,6 +21,8 @@ test('Studio mirrors optics in one edit and explains saved but unavailable fitti
   await expect(select('Right eye design')).toHaveValue('inherit');
   await action('Redo').click();
   await expect(select('Right iris shape')).toHaveValue('diamond');
+  // Glasses are an accessory, on the Outfit page.
+  await page.getByRole('navigation', { name: 'Studio navigation' }).getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await select('Glasses').selectOption('cat-eye');
   await expect(select('Glasses')).toHaveValue('cat-eye');
   await select('Glasses').selectOption('sunglasses');

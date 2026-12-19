@@ -15,13 +15,19 @@
   import StudioInspector from '../StudioInspector.svelte';
   import StudioTimeline from '../StudioTimeline.svelte';
   import { useStudio } from '../../lib/studio/session.svelte';
-  import { SECTIONS, tabForSection } from '../../lib/studio/sections';
+  import { sectionLabel, tabForSection } from '../../lib/studio/sections';
+  import { preserveDefaults } from '../../lib/body-shape';
   import { untrack } from 'svelte';
   import type SkinMarks from '../SkinMarks.svelte';
   import SpeciesBodyPlanTab from './SpeciesBodyPlanTab.svelte';
-  import ProportionsMaterialsTab from './ProportionsMaterialsTab.svelte';
-  import FaceHairTab from './FaceHairTab.svelte';
+  import BodySection from './BodySection.svelte';
+  import SkinSection from './SkinSection.svelte';
+  import FaceSection from './FaceSection.svelte';
+  import HairSection from './HairSection.svelte';
+  import MouthSection from './MouthSection.svelte';
   import OutfitTab from './OutfitTab.svelte';
+  import HealthSection from './HealthSection.svelte';
+  import IdentitySection from './IdentitySection.svelte';
   import AnatomyAddonsTab from './AnatomyAddonsTab.svelte';
 
   import type { CharacterEditorTabId } from '../../lib/studio/sections';
@@ -117,7 +123,7 @@
     showSwatches?: boolean;
   } = $props();
 
-  // The rail is the one navigation: picking a section shows the page that holds its controls.
+  // The rail is the one navigation: each section has its own page, and picking a section shows exactly that page.
   const studio = useStudio();
   const view = studio.view;
   // Only a new pick switches the page: a host that opens on a given page (a wizard step) keeps it.
@@ -129,21 +135,20 @@
     const tab = tabForSection(category);
     if (tab) activeTab = tab;
   });
-  // The rail always names the page on screen: when a host changes the page (a wizard step), a section from another
-  // page gives way to this page's first section.
+  // The rail always names the page on screen: when a host changes the page (a wizard step), the rail follows.
   $effect(() => {
     const tab = activeTab;
     untrack(() => {
       if (!view.category || tabForSection(view.category) === tab) return;
-      const first = SECTIONS.find((x) => x.tab === tab)?.label;
-      if (first) view.category = lastCategory = first;
+      view.category = lastCategory = sectionLabel(tab);
     });
   });
-  const pageLabel = $derived(
-    view.category && tabForSection(view.category) === activeTab
-      ? view.category
-      : SECTIONS.filter((x) => x.tab === activeTab).map((x) => x.label).join(' · '),
-  );
+  const pageLabel = $derived(sectionLabel(activeTab));
+  function beforeIdentityChange() {
+    onCustomAnatomyChange?.(preserveDefaults(extensions, customAnatomy, palette));
+    onIndependentLook?.();
+  }
+  // The full list and the curated page never show at once, so no control appears twice.
   let settingsOpen = $state(false);
   let shape = $state<BodyShapeControls>();
   // Search and filters open the full list. Picking a section does not: its page already holds those controls.
@@ -156,83 +161,62 @@
 <div class="char-editor-root">
   <BodyShapeControls bind:this={shape} {look} {palette} {extensions} values={customAnatomy} />
 
-
-  <div
-    id="char-editor-panel"
-    class="char-tab-panel"
-    role="region"
-    tabindex="-1"
-    data-section="guided"
-    aria-label={pageLabel}
-    hidden={!!view.search}
-  >
-    <h3 class="char-page-title">{pageLabel}</h3>
-    {#if activeTab === 'species'}
-      <SpeciesBodyPlanTab {look} {onFocusCamera} {onAfterLookChange} />
-    {:else if activeTab === 'proportions'}
-      <ProportionsMaterialsTab
-        {look}
-        {palette}
-        {extensions}
-        {customAnatomy}
-        {bodyFrame}
-        bind:measureUnit
-        bind:showFineProportions
-        {pronouns}
-        {onPronounsChange}
-        {biologyProfile}
-        {markElapsedDays}
-        bind:markTool
-        bind:marking
-        {onAfterLookChange}
-      />
-    {:else if activeTab === 'face'}
-      <FaceHairTab
-        {look}
-        {oralState}
-        {onOralStateChange}
-        {makeupConfig}
-        {onMakeupChange}
-        bind:bodyHairPreset
-        bind:bodyHairEnabled
-        {onSyncFacialHair}
-        {onFocusCamera}
-        {onAfterLookChange}
-        {showSwatches}
-      />
-    {:else if activeTab === 'outfit'}
-      <OutfitTab
-        {look}
-        {topChoices}
-        {dressState}
-        {onDressStateChange}
-        {adultAddonEnabled}
-        {appearanceNote}
-        {onAppearanceNoteChange}
-        extraSlot={outfitExtraSlot}
-        {onAfterLookChange}
-      />
-    {:else}
-      <AnatomyAddonsTab
-        {endocrineSlot}
-        {extensions}
-        {customAnatomy}
-        {onCustomAnatomyChange}
-        {palette}
-        {measureUnit}
-        {installedAddons}
-        {onAddonToggled}
-        {pronouns}
-        {onPronounsChange}
-        {age}
-        {onAgeChange}
-        {onIndependentLook}
-        {modAttachmentsCount}
-        {modAnimationsCount}
-        {onOpenLibrary}
-      />
-    {/if}
-  </div>
+  {#if !settingsOpen}
+    <section
+      id="char-editor-panel"
+      class="char-tab-panel"
+      tabindex="-1"
+      data-section="guided"
+      data-section-block={activeTab}
+      aria-labelledby="char-page-title"
+      hidden={!!view.search}
+    >
+      <h3 id="char-page-title" class="char-page-title" tabindex="-1" data-section-heading>{pageLabel}</h3>
+      {#if activeTab === 'species'}
+        <SpeciesBodyPlanTab {look} {onFocusCamera} {onAfterLookChange} />
+      {:else if activeTab === 'body'}
+        <BodySection
+          {look}
+          {palette}
+          {extensions}
+          {customAnatomy}
+          {bodyFrame}
+          bind:measureUnit
+          bind:showFineProportions
+          {pronouns}
+          {onPronounsChange}
+          {onAfterLookChange}
+        />
+      {:else if activeTab === 'skin'}
+        <SkinSection {look} {biologyProfile} {markElapsedDays} bind:markTool bind:marking {onAfterLookChange} {showSwatches} />
+      {:else if activeTab === 'face'}
+        <FaceSection {look} {makeupConfig} {onMakeupChange} {onFocusCamera} {onAfterLookChange} {showSwatches} />
+      {:else if activeTab === 'hair'}
+        <HairSection {look} bind:bodyHairPreset bind:bodyHairEnabled {onSyncFacialHair} {onAfterLookChange} {showSwatches} />
+      {:else if activeTab === 'mouth'}
+        <MouthSection {look} {oralState} {onOralStateChange} {onAfterLookChange} onOpenMotion={onOpenLibrary} />
+      {:else if activeTab === 'outfit'}
+        <OutfitTab {look} {topChoices} {dressState} {onDressStateChange} {adultAddonEnabled} extraSlot={outfitExtraSlot} {onAfterLookChange} />
+      {:else if activeTab === 'health'}
+        <HealthSection {look} {onAfterLookChange} />
+      {:else if activeTab === 'identity'}
+        <IdentitySection {pronouns} {onPronounsChange} {age} {onAgeChange} {appearanceNote} {onAppearanceNoteChange} {beforeIdentityChange} />
+      {:else}
+        <AnatomyAddonsTab
+          {endocrineSlot}
+          {extensions}
+          {customAnatomy}
+          {palette}
+          {measureUnit}
+          {installedAddons}
+          {onAddonToggled}
+          {modAttachmentsCount}
+          {modAnimationsCount}
+          {onOpenLibrary}
+        />
+      {/if}
+    </section>
+  {/if}
 
   <details class="adv-inspector" bind:open={settingsOpen}>
     <summary>{view.search ? 'Search results' : view.category ? 'All ' + view.category + ' settings' : 'All settings, presets & saved looks'}</summary>
@@ -251,7 +235,7 @@
     gap: 0.65rem;
     min-width: 0;
   }
-  .char-tab-panel {
+  .char-tab-panel:not([hidden]) {
     display: grid;
     gap: 0.75rem;
     min-width: 0;
@@ -423,6 +407,11 @@
   .char-page-title {
     margin: 0 0 0.4rem;
     font-size: 0.95rem;
+    scroll-margin-top: 0.5rem;
+  }
+  .char-page-title:focus-visible {
+    outline: 2px solid var(--accent, var(--sodium));
+    outline-offset: 2px;
   }
   .adv-inspector {
     padding: 0.45rem 0.6rem;

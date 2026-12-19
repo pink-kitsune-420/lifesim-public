@@ -1,7 +1,6 @@
 <script lang="ts">
   import { setEditionAddonEnabled, type AnatomyModExtension, type MeasurementUnit, type RigPalette } from '@lifesim/bundled';
   import type { Fields } from '../../lib/body-shape';
-  import { preserveDefaults } from '../../lib/body-shape';
   import AnatomyExtensionsPanel from '../AnatomyExtensionsPanel.svelte';
 
   interface EditionAddonEntry {
@@ -12,34 +11,22 @@
   let {
     extensions,
     customAnatomy,
-    onCustomAnatomyChange = undefined,
     palette,
     measureUnit = 'metric',
     endocrineSlot = undefined,
     installedAddons = [],
     onAddonToggled = undefined,
-    pronouns = undefined,
-    onPronounsChange = undefined,
-    age = undefined,
-    onAgeChange = undefined,
-    onIndependentLook = undefined,
     modAttachmentsCount = 0,
     modAnimationsCount = 0,
     onOpenLibrary = undefined,
   }: {
     extensions: AnatomyModExtension[];
     customAnatomy: Fields;
-    onCustomAnatomyChange?: (next: Fields) => void;
     palette: RigPalette;
     measureUnit?: MeasurementUnit;
     endocrineSlot?: import('svelte').Snippet;
     installedAddons?: readonly EditionAddonEntry[];
     onAddonToggled?: (id: string, enabled: boolean) => void;
-    pronouns?: string;
-    onPronounsChange?: (next: string) => void;
-    age?: number;
-    onAgeChange?: (next: number) => void;
-    onIndependentLook?: () => void;
     modAttachmentsCount?: number;
     modAnimationsCount?: number;
     onOpenLibrary?: () => void;
@@ -102,42 +89,12 @@
 
   {#if endocrineSlot}{@render endocrineSlot()}{/if}
 
-  {#if pronouns !== undefined && onPronounsChange}
-    <div class="two-col">
-      <label>
-        <span>Pronouns</span>
-        <input
-          type="text"
-          aria-label="Character pronouns"
-          maxlength="40"
-          value={pronouns}
-          onchange={(e) => {
-            onCustomAnatomyChange?.(preserveDefaults(extensions, customAnatomy, palette));
-            onIndependentLook?.();
-            onPronounsChange(e.currentTarget.value.trim());
-          }}
-        />
-      </label>
-      {#if age !== undefined && onAgeChange}
-        <label>
-          <span>Adult age <output>{age}</output></span>
-          <input
-            type="range"
-            aria-label="Adult age"
-            min="18"
-            max="85"
-            value={age}
-            oninput={(e) => onAgeChange(e.currentTarget.valueAsNumber)}
-          />
-        </label>
-      {/if}
-    </div>
-  {/if}
-
   {#if extensions.length > 0}
     <section class="block" aria-label="Installed body and roleplay extensions">
       {#if palette.speciesModel === 'skeleton'}
-        <p class="empty-hint">This rig starts with bare bones. Some attachments need a skeletal override. Your settings stay saved when a fitting is unavailable.</p>
+        <p class="empty-hint">
+          This rig starts with bare bones. Some attachments need a skeletal override. Your settings stay saved when a fitting is unavailable.
+        </p>
       {/if}
       <AnatomyExtensionsPanel speciesId={palette.speciesModel ?? 'human'} {extensions} values={customAnatomy} unit={measureUnit} />
     </section>

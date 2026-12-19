@@ -32,6 +32,7 @@
   }
 
   let {
+    viewportInspect = false,
     drawers = $bindable(),
     orificeDefinitions,
     orificeInputs,
@@ -211,12 +212,14 @@
     sceneText: string;
     loadScene: () => void;
     sceneMessage: string;
+    /** The viewport's Inspect buttons already toggle X-ray and cutaway; this panel then holds only their settings. */
+    viewportInspect?: boolean;
   } = $props();
 </script>
 
 <div class="panel-stack">
   <div class="workspace-intro">
-    <h3>Active Orifices &amp; Surface Tracking</h3>
+    <h3>Openings &amp; tracking camera</h3>
     <p>Choose a target and camera to follow the surface during playback. All active orifices appear below automatically.</p>
     <div class="btn-strip" role="group" aria-label="Tracking preview">
       <select aria-label="Preview target" bind:value={selectedOrificeId} disabled={!orificeDefinitions.length}>
@@ -259,7 +262,7 @@
 
   {#if adultExtensions.length > 0}
     <details class="panel-box" open>
-      <summary>Quick Modular Port Setup</summary>
+      <summary>Port setup</summary>
       <AnatomyExtensionsPanel extensions={adultExtensions} values={customAnatomy} quickPortOnly={true} />
     </details>
   {/if}
@@ -296,7 +299,9 @@
   <details class="panel-box lab-adv" bind:open={drawers.cutaway} data-testid="interior-cutaway-controls">
     <summary>Interior &amp; cutaway view</summary>
     <div class="panel-stack lab-adv-body">
+      {#if viewportInspect}<p>Turn X-Ray and Cutaway on with the buttons on the viewport; their settings are here.</p>{/if}
       <div class="btn-strip" role="group" aria-label="Interior inspection modes">
+        {#if !viewportInspect}
         <button
           type="button"
           class="pill-btn"
@@ -313,6 +318,7 @@
         >
           X-Ray
         </button>
+        {/if}
         <button
           type="button"
           class="pill-btn"

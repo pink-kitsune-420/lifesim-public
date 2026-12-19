@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { expect, openView, test } from './fixtures';
 
 test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-tier Cutscene Player work on desktop & mobile', async ({ page }) => {
+  // A long journey: each character section (Hair, Identity, …) is its own page to visit.
+  test.slow();
   await page.goto('/');
   await page.getByRole('button', { name: 'Character Wizard' }).click();
   const wiz = page.getByRole('dialog', { name: 'Character Wizard' });
@@ -78,11 +80,13 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await face.getByRole('slider', { name: 'Chin length' }).fill('90');
   await face.getByRole('slider', { name: 'Eye size' }).fill('91');
   await face.getByLabel('Nose profile').selectOption('aquiline');
+  await wiz.getByRole('button', { name: 'Browse Hair', exact: true }).click();
   await wiz.getByLabel('Hair style').selectOption('long');
   await wiz.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await wiz.getByLabel('Top style').selectOption('hoodie');
   await wiz.getByLabel('Bottom style').selectOption('shorts');
   await wiz.getByLabel('Shoes').selectOption('boots');
+  await wiz.getByRole('button', { name: 'Browse Identity', exact: true }).click();
   await wiz.getByLabel(/Appearance note/).fill('Wears a silver compass charm');
 
   const studioActor = wiz.locator('[data-rig-actor="player"]');
@@ -186,7 +190,7 @@ test('3D hairstyle presets change the exported silhouette and keep the face and 
   await wizard.getByRole('button', { name: '3. Face, Hair & Outfit' }).click();
   await wizard.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await wizard.getByLabel('Top style').selectOption('jacket');
-  await wizard.getByRole('button', { name: 'Browse Face', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Browse Hair', exact: true }).click();
   const exportPanel = wizard.getByRole('button', { name: /View & Export/ });
   test.skip(!(await exportPanel.isVisible()), 'The character studio is using the 2D fallback.');
   if ((await exportPanel.getAttribute('aria-expanded')) !== 'true') await exportPanel.click();
@@ -225,10 +229,10 @@ for (const studio of ['Character Wizard', 'Body & Outfit Studio']) {
       await page.getByRole('button', { name: 'Start with defaults' }).click();
       const hub = await openView(page, 'me');
       await hub.getByRole('button', { name: 'Edit Body & Outfit' }).click();
-      await page.getByRole('dialog', { name: studio }).getByRole('button', { name: 'Browse Face', exact: true }).click();
     }
-    const face = page.getByRole('dialog', { name: studio }).getByRole('region', { name: 'Head and face' });
-    await face.getByText('Expression, Mouth, Throat & Teeth', { exact: true }).click();
+    // Mouth motion and teeth have their own page.
+    await page.getByRole('dialog', { name: studio }).getByRole('button', { name: 'Browse Mouth, Teeth & Nails', exact: true }).click();
+    const face = page.getByRole('dialog', { name: studio }).getByRole('region', { name: 'Mouth and teeth' });
     await face.getByText('Manual mouth, tongue & contact overrides', { exact: true }).click();
     const autoLips = face.getByRole('checkbox', { name: 'Automatic lip opening' });
     await expect(autoLips).toBeChecked();

@@ -1,45 +1,43 @@
-/** The curated editor pages; each section's friendly controls live on one of them. */
-export type CharacterEditorTabId = 'species' | 'proportions' | 'face' | 'outfit' | 'anatomy';
-
 /**
  * The character editor's sections, in creation order. Every Studio property belongs to exactly one, so the rail, search
- * results and "Reset section" all agree on where a setting lives. Body regions (Chest, Torso, Arms, Legs) are subgroups.
+ * results and "Reset section" all agree on where a setting lives. Each section has its own editor page; body regions
+ * (Chest, Torso, Arms, Legs) are subgroups.
  */
 export const SECTIONS = [
-  { id: 'species', label: 'Species & Body Plan', tab: 'species' },
-  { id: 'body', label: 'Body', tab: 'proportions' },
-  { id: 'skin', label: 'Skin & Marks', tab: 'proportions' },
-  { id: 'face', label: 'Face', tab: 'face' },
-  { id: 'hair', label: 'Hair', tab: 'face' },
-  { id: 'mouth', label: 'Mouth, Teeth & Nails', tab: 'face' },
-  { id: 'outfit', label: 'Outfit & Accessories', tab: 'outfit' },
-  { id: 'health', label: 'Health & Physiology', tab: 'proportions' },
-  { id: 'identity', label: 'Identity', tab: 'anatomy' },
-  { id: 'anatomy', label: 'Anatomy & Add-ons', tab: 'anatomy' },
-] as const satisfies readonly { id: string; label: string; tab: CharacterEditorTabId }[];
+  { id: 'species', label: 'Species & Body Plan' },
+  { id: 'body', label: 'Body' },
+  { id: 'skin', label: 'Skin & Marks' },
+  { id: 'face', label: 'Face' },
+  { id: 'hair', label: 'Hair' },
+  { id: 'mouth', label: 'Mouth, Teeth & Nails' },
+  { id: 'outfit', label: 'Outfit & Accessories' },
+  { id: 'health', label: 'Health & Physiology' },
+  { id: 'identity', label: 'Identity' },
+  { id: 'anatomy', label: 'Anatomy & Add-ons' },
+] as const satisfies readonly { id: string; label: string }[];
 
+/** A character editor page: one per section. */
+export type CharacterEditorTabId = (typeof SECTIONS)[number]['id'];
 export type SectionLabel = (typeof SECTIONS)[number]['label'];
 export const ANATOMY_SECTION: SectionLabel = 'Anatomy & Add-ons';
 
 const rules: [RegExp, SectionLabel][] = [
   [
-    /^(speciesModel|lowerBody|legStance|tailStyle|wing|armPairs|headMorph|horns|gills|dorsalNodes|surfaceMedium|coatColor|ghostTouch|spectralArm|motionStyle)/,
+    /^(speciesModel|lowerBody|legStance|tailStyle|wing|armPairs|headMorph|horns|gills|dorsalNodes|coatColor|ghostTouch|spectralArm|motionStyle|boneWardrobe)/,
     'Species & Body Plan',
   ],
-  // Limb care, prosthetics and the skeleton model's bones are body-plan choices too.
+  // Limb care and prosthetics are body-plan choices too.
   [
-    /^(mobilityAid|aidSide|left|right)(Arm|Leg|Forearm|LowerLeg)|^(mobilityAid|aidSide|handsSlot|feetSlot|torsoChassisSlot|spineExoskeletonSlot)$|^bone/,
+    /^(mobilityAid|aidSide|left|right)(Arm|Leg|Forearm|LowerLeg)|^(mobilityAid|aidSide|handsSlot|feetSlot|torsoChassisSlot|spineExoskeletonSlot)$/,
     'Species & Body Plan',
   ],
-  [/^(skin|freckles|beautyMark|scarStyle|tattooStyle|subdermalVeins)/, 'Skin & Marks'],
+  // Skin surface and bone finishes are materials, edited beside skin tone.
+  [/^(skin|freckles|beautyMark|scarStyle|tattooStyle|subdermalVeins|surfaceMedium|bone|repairAbility$)/, 'Skin & Marks'],
   [/^(hair|facialHair)/, 'Hair'],
   [/^(dental|enamel|orthodontics|gum|bubbleGum|fingernails|toenails)/, 'Mouth, Teeth & Nails'],
-  [/^(face|brow|eye|leftIris|rightIris|nose|lip|expression|makeup|headPct|jawWidthPct|chinLengthPct)/, 'Face'],
-  [/^(top|bottom|outfit|shoe|garment|jacket|leftCuff|rightCuff|leftOptic|rightOptic|glasses|earrings)/, 'Outfit & Accessories'],
-  [
-    /^(abdominalType|circulatoryFluidId|exchangeModel|internalOrganOverride|lungType|pumpType|repairAbility|thermoregulationMode)$/,
-    'Health & Physiology',
-  ],
+  [/^(face|brow|eye|leftIris|rightIris|leftOptic|rightOptic|nose|lip|expression|makeup|headPct|jawWidthPct|chinLengthPct)/, 'Face'],
+  [/^(top|bottom|outfit|shoe|garment|jacket|leftCuff|rightCuff|glasses|earrings)/, 'Outfit & Accessories'],
+  [/^(abdominalType|circulatoryFluidId|exchangeModel|internalOrganOverride|lungType|pumpType|thermoregulationMode)$/, 'Health & Physiology'],
   [/^(genderPresentation|backdrop)$/, 'Identity'],
 ];
 
@@ -51,11 +49,12 @@ export function sectionOf(key: string): SectionLabel {
 
 /** A finer group inside a section, where one helps scanning (the skeleton model alone has 26 bone overrides). */
 export function subsectionOf(key: string): string | undefined {
-  if (/^bone/.test(key)) return 'Skeleton';
+  if (/^bone/.test(key) && key !== 'boneWardrobe') return 'Skeleton';
   if (/^(mobilityAid|aidSide|handsSlot|feetSlot|torsoChassisSlot|spineExoskeletonSlot)$|^(left|right)(Arm|Leg|Forearm|LowerLeg)/.test(key))
     return 'Limbs & mobility';
-  if (/^(skinMark|tattoo|scar|beautyMark)/.test(key)) return 'Marks';
-  if (/^(leftIris|rightIris|eye)/.test(key)) return 'Eyes';
+  if (/^(skinMark|tattoo|scar|beautyMark|repairAbility)/.test(key)) return 'Marks';
+  if (/^(leftIris|rightIris|leftOptic|rightOptic|eye)/.test(key)) return 'Eyes';
+  if (key === 'surfaceMedium') return 'Materials';
   return undefined;
 }
 
@@ -63,5 +62,7 @@ export const sectionOrder = (label: string) => {
   const i = SECTIONS.findIndex((s) => s.label === label);
   return i < 0 ? SECTIONS.length : i;
 };
-export const tabForSection = (label: string): CharacterEditorTabId | undefined => SECTIONS.find((s) => s.label === label)?.tab;
-export const sectionId = (label: string) => SECTIONS.find((s) => s.label === label)?.id;
+/** The editor page that holds a section's controls. */
+export const tabForSection = (label: string): CharacterEditorTabId | undefined => SECTIONS.find((s) => s.label === label)?.id;
+export const sectionId = tabForSection;
+export const sectionLabel = (id: CharacterEditorTabId): SectionLabel => SECTIONS.find((s) => s.id === id)!.label;
