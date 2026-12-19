@@ -1185,13 +1185,59 @@ function mapChestToVisual(chest?: string): string {
 
 // Relative to the authored dimensions. Applying these only at palette
 // resolution keeps imported percentages intact when switching species.
-const statureProfiles: Record<string, { height: number; build: number; shoulder: number; torso: number; leg: number; head: number; reach: number }> =
-  {
-    giant: { height: 1.11, build: 1.15, shoulder: 1.1, torso: 1.13, leg: 1.13, head: 0.99, reach: 1.1 },
-    dwarf: { height: 0.92, build: 1.07, shoulder: 1.1, torso: 0.94, leg: 0.76, head: 1, reach: 0.87 },
-    gnome: { height: 0.91, build: 0.94, shoulder: 0.96, torso: 0.82, leg: 0.72, head: 1.025, reach: 0.8 },
-    goblin: { height: 0.95, build: 0.94, shoulder: 0.98, torso: 0.92, leg: 0.89, head: 1.035, reach: 0.94 },
-  };
+// Optional keys scale neck length and girth, hands, feet, waist and hips.
+// `animal` profiles belong to the animal body: the Animal look's Human level
+// (a human head) keeps human proportions.
+interface StatureProfile {
+  height: number;
+  build: number;
+  shoulder: number;
+  torso: number;
+  leg: number;
+  head: number;
+  reach: number;
+  neckLen?: number;
+  neckGirth?: number;
+  hand?: number;
+  foot?: number;
+  waist?: number;
+  hip?: number;
+  animal?: boolean;
+}
+const S = (p: Partial<StatureProfile>): StatureProfile => ({ height: 1, build: 1, shoulder: 1, torso: 1, leg: 1, head: 1, reach: 1, ...p });
+const statureProfiles: Record<string, StatureProfile> = {
+  giant: { height: 1.11, build: 1.15, shoulder: 1.1, torso: 1.13, leg: 1.13, head: 0.99, reach: 1.1 },
+  dwarf: { height: 0.92, build: 1.07, shoulder: 1.1, torso: 0.94, leg: 0.76, head: 1, reach: 0.87 },
+  gnome: { height: 0.91, build: 0.94, shoulder: 0.96, torso: 0.82, leg: 0.72, head: 1.025, reach: 0.8 },
+  goblin: { height: 0.95, build: 0.94, shoulder: 0.98, torso: 0.92, leg: 0.89, head: 1.035, reach: 0.94, hand: 1.1 },
+  // Heritage builds.
+  orc: S({ height: 1.05, build: 1.12, shoulder: 1.12, reach: 1.04, neckLen: 0.9, neckGirth: 1.16, hand: 1.08 }),
+  elf: S({ height: 1.04, build: 0.92, shoulder: 0.96, leg: 1.05, neckLen: 1.06, neckGirth: 0.94 }),
+  kobold: S({ height: 0.84, build: 0.94, leg: 0.88, head: 1.05, reach: 0.92, neckLen: 0.94, hand: 0.96 }),
+  dragonkin: S({ height: 1.07, build: 1.1, shoulder: 1.1, reach: 1.04, neckLen: 1.08, neckGirth: 1.12 }),
+  'lizardfolk-reptilian': S({ build: 1.06, shoulder: 1.04, torso: 1.04, neckLen: 1.06, neckGirth: 1.14, waist: 1.04 }),
+  'harpy-avian': S({ build: 0.9, neckLen: 1.1, neckGirth: 0.92, waist: 0.94 }),
+  // Animal kits: lupine broad, feline long and slender, bovine heavy,
+  // avian light with a long neck, small mammals compact.
+  'anthro-canine': S({ build: 1.04, shoulder: 1.06, leg: 1.03, neckGirth: 1.08, hand: 1.04, waist: 0.96, animal: true }),
+  werewolf: S({ height: 1.08, build: 1.14, shoulder: 1.14, torso: 1.04, reach: 1.06, neckGirth: 1.15, hand: 1.12, animal: true }),
+  'anthro-feline': S({ build: 0.94, shoulder: 0.96, leg: 1.05, reach: 1.03, neckLen: 1.06, neckGirth: 0.94, waist: 0.94, hip: 1.02, animal: true }),
+  'anthro-equine': S({ height: 1.06, build: 1.06, torso: 1.03, leg: 1.06, neckLen: 1.12, neckGirth: 1.12, animal: true }),
+  'anthro-bovine': S({ height: 1.04, build: 1.14, shoulder: 1.1, torso: 1.04, neckLen: 0.9, neckGirth: 1.18, hand: 1.06, waist: 1.08, animal: true }),
+  'anthro-lagomorph': S({ height: 0.95, build: 0.94, shoulder: 0.94, leg: 1.03, reach: 0.96, neckLen: 0.94, hand: 0.94, foot: 1.12, hip: 1.04, animal: true }),
+  'anthro-mouse': S({ height: 0.88, build: 0.92, shoulder: 0.92, head: 1.04, reach: 0.94, neckLen: 0.9, hand: 0.92, animal: true }),
+  'anthro-rat': S({ height: 0.94, build: 0.94, shoulder: 0.94, head: 1.02, neckLen: 0.94, animal: true }),
+  // Compact through the legs; the jaw fits the smallest face only down to 0.96 overall.
+  'anthro-raccoon': S({ height: 0.96, build: 1.04, shoulder: 0.98, leg: 0.94, hand: 1.06, waist: 1.04, animal: true }),
+  'anthro-bat': S({ build: 0.92, leg: 0.96, reach: 1.08, hand: 1.06, animal: true }),
+  'anthro-shark': S({ height: 1.05, build: 1.08, shoulder: 1.1, torso: 1.06, neckLen: 0.86, neckGirth: 1.18, waist: 1.02, animal: true }),
+  'anthro-frog': S({ height: 0.92, shoulder: 0.94, torso: 0.94, leg: 1.06, neckLen: 0.82, neckGirth: 1.12, hand: 1.08, foot: 1.12, animal: true }),
+  'anthro-avian': S({ build: 0.9, shoulder: 0.94, leg: 1.04, head: 0.98, neckLen: 1.14, neckGirth: 0.9, animal: true }),
+};
+export function statureProfileFor(spec: { speciesModel?: string; headMorph?: string }): Readonly<StatureProfile> | undefined {
+  const profile = spec.speciesModel && Object.hasOwn(statureProfiles, spec.speciesModel) ? statureProfiles[spec.speciesModel] : undefined;
+  return profile?.animal && spec.headMorph === 'human' ? undefined : profile;
+}
 
 /** Build a full-body RigPalette directly from a CharacterVisualSpec (works standalone in Character Studio or live in-game). */
 export function rigPaletteFromVisualSpec(
@@ -1320,7 +1366,7 @@ export function rigPaletteFromVisualSpec(
     trainingPreviewFocus: opts.trainingPreviewFocus,
   });
 
-  const stature = spec.speciesModel && Object.hasOwn(statureProfiles, spec.speciesModel) ? statureProfiles[spec.speciesModel] : undefined;
+  const stature = statureProfileFor(spec);
   const actorBase = {
     skin: pal.skin,
     skinShade: pal.skinShade,
@@ -1335,9 +1381,9 @@ export function rigPaletteFromVisualSpec(
     heightScale: heightScale * (stature?.height ?? 1),
     buildScale: buildScale * (stature?.build ?? 1),
     shoulderScale: shoulderScale * (stature?.shoulder ?? 1),
-    waistScale,
+    waistScale: waistScale * (stature?.waist ?? 1),
     chestScale,
-    hipScale,
+    hipScale: hipScale * (stature?.hip ?? 1),
     torsoLenScale: torsoLenScale * (stature?.torso ?? 1),
     legLenScale: legLenScale * (stature?.leg ?? 1),
     armScale,
@@ -1351,8 +1397,10 @@ export function rigPaletteFromVisualSpec(
       ? {
           upperArmLenPct: Number(base.upperArmLenPct ?? 100) * stature.reach,
           forearmLenPct: Number(base.forearmLenPct ?? 100) * stature.reach,
-          handPct: Number(base.handPct ?? 100) * Math.sqrt(stature.reach),
-          footPct: Number(base.footPct ?? 100) * Math.sqrt(stature.reach),
+          handPct: Number(base.handPct ?? 100) * Math.sqrt(stature.reach) * (stature.hand ?? 1),
+          footPct: Number(base.footPct ?? 100) * Math.sqrt(stature.reach) * (stature.foot ?? 1),
+          ...(stature.neckLen ? { neckLenPct: Number(base.neckLenPct ?? 100) * stature.neckLen } : {}),
+          ...(stature.neckGirth ? { neckPct: Number(base.neckPct ?? 100) * stature.neckGirth } : {}),
         }
       : {}),
     ...(base.ribWidthPct !== undefined ? { ribWidthPct: Number(base.ribWidthPct) } : {}),
