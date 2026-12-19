@@ -6,6 +6,10 @@ An open, modular, browser-first **slice-of-life & cognitive roleplay simulation*
 
 ![LifeSim Desktop Play View](docs/img/screenshot.png)
 
+## Content notice
+
+All characters in LifeSim are fictional adults aged 18 or older, in every edition. None are based on real people; any resemblance is coincidental. The engine enforces this: a character under 18 can't be created, added by a mod, or loaded from a save.
+
 ## Development preview
 
 In Studio, try a winged or coiled body plan, then preview movement and switch camera angles. You can save horns, luminous veins, eye patterns, gills and dorsal nodes with a look. Some close-up views still need camera adjustments.

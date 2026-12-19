@@ -196,7 +196,7 @@
                 </button>
               {:else}
                 <div class="addon-confirm">
-                  <span>Confirm you are {entry.addon.ageGate ?? 18}+ (characters &lt;18 remain strictly locked):</span>
+                  <span>Confirm you are {entry.addon.ageGate ?? 18}+. Every character in the game is a fictional adult (18+).</span>
                   <div class="addon-confirm-btns">
                     <button
                       type="button"
@@ -495,6 +495,9 @@
     </details>
     <PlayObserver />
   </div>
+  <footer class="content-notice" aria-label="Content notice">
+    All characters in LifeSim are fictional adults aged 18 or older, in every edition. None are based on real people; any resemblance is coincidental.
+  </footer>
   {#if showWizard && scenarios.length}
     <CharacterWizard
       content={session.preview.content}
@@ -633,6 +636,14 @@
   }
   .secondary:hover:enabled {
     border-color: var(--sodium);
+  }
+  .content-notice {
+    max-width: 42rem;
+    margin: 1.5rem auto 1rem;
+    padding: 0 1rem;
+    text-align: center;
+    font-size: var(--t-xs);
+    color: var(--muted);
   }
   .quick-note {
     margin: 0.45rem 0 0;
