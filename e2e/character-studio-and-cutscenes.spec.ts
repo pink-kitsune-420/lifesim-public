@@ -174,7 +174,13 @@ test('Split-Screen Character Studio, minigame rig sync, LookStudioModal, and 3-t
   await page.getByRole('button', { name: /Cutscene/ }).click();
   const cs = page.getByRole('dialog', { name: 'Cutscene Player' });
   await expect(cs).toBeVisible();
+  // The player moves to the next beat on its own every few seconds, so on a busy machine it can be past beat 1 by now.
+  await expect(cs).toContainText(/Beat \d+ \/ \d+/);
+  // Picking a beat on the strip pauses playback; from there the counter, the strip and Next are deterministic.
+  const firstBeat = cs.getByRole('button', { name: /^Beat 1:/ });
+  await firstBeat.click();
   await expect(cs).toContainText('Beat 1 /');
+  await expect(firstBeat).toHaveAttribute('aria-current', 'step');
   await expect(cs.locator('[data-rig-actor="player"]')).toHaveAttribute('data-rig-top', /^jacket:/);
   await page.screenshot({ path: `test-results/screens/cutscene-player-${test.info().project.name}.png` });
   await cs.getByRole('button', { name: /Next/ }).click();
