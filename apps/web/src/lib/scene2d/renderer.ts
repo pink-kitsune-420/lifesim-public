@@ -1,5 +1,6 @@
 import { beginFlatAnimeScenePass, isPixelShaderStyle } from '../rig3d/flat-anime-uniforms';
 import { resolveStyleProfile } from '../rig3d/style-profile';
+import { animeProportionAmount } from '../rig3d/anime-body-shape';
 import { renderPixelGrid } from '../rig2d/pixel-art-pass';
 import { FinishPass } from './finish';
 import { packSetting } from '@lifesim/images';
@@ -90,7 +91,8 @@ export class SceneRenderer {
       l.hair,
       l.tint,
       l.hairColor,
-      l.mode === 'model' && !this.fallback ? JSON.stringify(render) : 'ink',
+      // A drawn actor keeps its rig across looks, except when the look's body proportions differ (anime-body-shape).
+      l.mode === 'model' && !this.fallback ? JSON.stringify(render) : 'ink' + animeProportionAmount(resolveStyleProfile(render)),
     ].join('/');
     let a = this.actors.get(l.id);
     if (!a || a.signature !== signature) {

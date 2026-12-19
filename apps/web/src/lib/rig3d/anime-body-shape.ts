@@ -50,9 +50,10 @@ export function animeProportionAmount(profile: Pick<RigStyleProfile, 'stylizatio
 
 /**
  * Whether a rig shapes its body for the art style when the build does not say (Rig3DBuildOptions.styledProportions).
- * Off until every fitted part (hair, footwear, bionic panels, supports) follows the shaped body; see PLAN.md, Phase 1.
+ * On: every fitted part (hair, footwear, bionic panels, seat and recline supports) follows the shaped body. Realistic
+ * styles (stylization ≤ 0.1) keep the character's own proportions. Render-only: nothing shaped is saved.
  */
-export const STYLED_PROPORTIONS_BY_DEFAULT = false;
+export const STYLED_PROPORTIONS_BY_DEFAULT = true;
 
 /**
  * The palette a rig builds its body from. Anything that evaluates the same character's body outside the rig (saved
