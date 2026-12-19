@@ -5,6 +5,7 @@ import type { ModelShape } from '@lifesim/images';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { drawMuzzle, hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
+import { faceCountershade } from './species-surface-2d';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
 
 type Color = string | CanvasGradient;
@@ -31,7 +32,8 @@ export function portrait(
   const zScale = dampedZoomScale(zoom);
   const headMorph = resolveBodyPlanDescriptor(p).headMorph;
   const muzzle = muzzleSpecFor(headMorph),
-    animalEars = hidesHumanEars(headMorph);
+    animalEars = hidesHumanEars(headMorph),
+    countershade = faceCountershade(p);
   const u = Math.max(0.1, (f.headRadiusPx * shape.head) / 100);
   const weight =
     r.line <= 0.04
@@ -277,6 +279,14 @@ export function portrait(
     const base = fill(jaw, cel ? skin : ramp(-80, 30, 66, -20, shade, skin, mix(skin, rim, 0.15)), weight, edge);
     c.save();
     c.clip(base);
+    if (countershade) {
+      // Shark, frog and kobold faces: the species colour over the brow and cheeks, a pale underside from the nose down.
+      const g = c.createLinearGradient(0, 12, 0, 44);
+      g.addColorStop(0, alpha(grade(countershade.top), 0.7));
+      g.addColorStop(1, alpha(grade(countershade.under), 0.7));
+      c.fillStyle = g;
+      c.fillRect(-110, -120, 220, 240);
+    }
     fill(
       `M-99 -48 L-20 -86 84 -51 89 -6 Q52 -8 24 -39 L34 -18 5 -42 Q-37 0 -67 -7 Q-56 61 ${-9 + chin} 100 H-102Z`,
       alpha(shade, paint ? 0.59 : 0.91),

@@ -13,6 +13,7 @@ import { contourLimb } from './contour-limb';
 import { torsoEdgesAt, type TorsoSheet } from './model-sheet-2d';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { hidesHumanEars } from './animal-face-2d';
+import { drawnLimbSkin, footKindFor } from './species-surface-2d';
 export type Illustration = 'ink' | 'paint' | 'cel' | 'paper' | 'pixel';
 type Side = 'l' | 'r';
 type Fill = string | CanvasGradient;
@@ -40,6 +41,7 @@ export function illustrator(
     pants = grade(p.bottom),
     hair = grade(p.hair),
     skin = grade(p.skin),
+    limbSkin = grade(drawnLimbSkin(p)),
     ink = r.lineColor,
     rim = r.rimColor;
   const shade = (color: string, t = 0.48) => mix(color, ink, t * (0.55 + r.shading * 0.7));
@@ -50,6 +52,7 @@ export function illustrator(
   const near = j.lShoulder.z >= j.rShoulder.z ? 'l' : 'r';
   const back = f.isBackView && !f.lookBackActive;
   const vector = !paper;
+  const feet = footKindFor(p);
   const zScale = dampedZoomScale(zoom);
   const outline =
     r.line <= 0.04
@@ -139,13 +142,13 @@ export function illustrator(
     else if (vector && parts.hands !== 'Relaxed') {
       const def = handDrawings[parts.hands],
         glove = parts.hands === 'Gloves';
-      path(def.contour, wash(glove ? shade(top, 0.64) : skin, -3, 1, 3, 6), outline * 0.66);
+      path(def.contour, wash(glove ? shade(top, 0.64) : limbSkin, -3, 1, 3, 6), outline * 0.66);
       line(def.seams, glove ? alpha(rim, 0.54) : alpha(ink, 0.54), 0.38 * zScale);
       if (glove) path('M-3.6 -1 H3.6 L3 1.5 H-3Z', accent, outline * 0.52);
     } else {
       path(
         'M-2.6 -1 C-2.1 1 -3.8 3 -3.4 5 L-2.6 9.5 Q-2.1 11 -1.6 10.2 L-1 11.9 Q-.6 12.6 .1 11.9 Q1.3 12.1 1.4 10.7 Q2.4 10.8 2.6 9 L2.8 4.9 L4.4 6.9 Q5.8 7.5 5.3 5.8 Q4.1 2.1 2.4 1 L2.4 -1 Z',
-        wash(skin, -3, 1, 3, 6),
+        wash(limbSkin, -3, 1, 3, 6),
         outline * 0.64,
       );
       line('M-2.1 6.4 L-1.6 10.2 M-.5 6.7 L.1 11.9 M1.2 6.6 L1.4 10.7 M2.8 4.9 Q1.2 3.4 1.6 2.4', alpha(ink, 0.36), 0.35 * zScale);
@@ -166,10 +169,25 @@ export function illustrator(
     if (paper) oval(knee.x, knee.y, 1.55 * unit, 1.55 * unit, accent);
     place(foot.x, foot.y);
     c.scale(Math.abs(yaw) < 0.1 ? (side === 'l' ? 1 : -1) : dir * (0.55 + 0.58 * Math.abs(yaw)), 1);
-    const shoe = paper ? shade(top, 0.7) : grade(p.shoes);
-    path('M-5 -3 L4 -3 Q6 1.4 12 2.1 Q16 3.1 15 6 L-5 6Z', wash(shoe, 0, -3, 1, 6), outline);
-    line('M-5 5.4 H14', paper ? accent : shade(shoe, 0.65), (paper ? 1.6 : 1.1) * zScale);
-    line('M4.8 -1 L2 1 M7 0 L4 2', shade(shoe, 0.58), 0.48 * zScale);
+    if (feet === 'shoe') {
+      const shoe = paper ? shade(top, 0.7) : grade(p.shoes);
+      path('M-5 -3 L4 -3 Q6 1.4 12 2.1 Q16 3.1 15 6 L-5 6Z', wash(shoe, 0, -3, 1, 6), outline);
+      line('M-5 5.4 H14', paper ? accent : shade(shoe, 0.65), (paper ? 1.6 : 1.1) * zScale);
+      line('M4.8 -1 L2 1 M7 0 L4 2', shade(shoe, 0.58), 0.48 * zScale);
+    } else if (feet === 'hoof') {
+      // A hoof below the coat: the coronet band, then a dark keratin wall sloping to the toe.
+      const horn = grade('#2b2629');
+      path('M-3.4 -3 L4.4 -3 L4.8 -0.6 L-3.8 -0.6Z', wash(limbSkin, 0, -3, 1, 0), outline * 0.7);
+      path('M-3.8 -0.6 L4.8 -0.6 Q8.6 2 9.6 6 L-4.6 6Z', wash(horn, 0, -1, 1, 6), outline);
+      line('M-2 0.8 Q3 0.2 6.4 1.6', alpha(rim, 0.5), 0.6 * zScale);
+    } else {
+      // A paw (or a taloned foot, or a bare foot) in the skin or coat colour, toes forward.
+      const pad = feet === 'bare' ? 'M-4 -3 L4 -3 Q5 2 11 3 Q14 4 13 6 L-4.6 6Z' : 'M-4.4 -3 L4 -3 Q5 0 9 1.2 Q14.4 2.2 13.6 6 L-4.6 6Z';
+      path(pad, wash(limbSkin, 0, -3, 1, 6), outline * 0.85);
+      if (feet !== 'bare') line('M8.4 3.2 L8.8 6 M11 2.6 L11.4 6', alpha(ink, 0.45), 0.5 * zScale);
+      if (feet === 'talon')
+        for (const x of [9.2, 11.8, 14.2]) path(`M${x - 1.2} 5.2 L${x + 1.8} 6.6 L${x - 0.6} 6.6Z`, grade('#efe3c8'), outline * 0.45);
+    }
     c.restore();
   }
   /**

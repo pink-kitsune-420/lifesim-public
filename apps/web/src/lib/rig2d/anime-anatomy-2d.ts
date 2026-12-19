@@ -6,6 +6,7 @@ import type {SurfaceLight} from './surface-light';
 
 import { effectiveHairDensity, gradeHex, hairVisualStage, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame, Rig2DBoneSegment, Rig2DPoint } from './rig2d-skeleton';
+import { footKindFor } from './species-surface-2d';
 import {
   animeOutlineWidth,
   clamp,
@@ -929,7 +930,9 @@ export function drawAnimeFoot(
   frame?: Rig2DActorFrame,
   side?: 'l' | 'r',
 ): void {
-  const barefoot = palette.dressState === 'uncensored' || palette.dressState === 'basewear' || palette.shoeStyle === 'barefoot';
+  // Paws, hooves and talons go unshod as in 3D (species-surface-2d); the bare foot takes the coat colour.
+  const barefoot =
+    palette.dressState === 'uncensored' || palette.dressState === 'basewear' || palette.shoeStyle === 'barefoot' || footKindFor(palette) !== 'shoe';
   const fillCol = barefoot ? gradeHex(palette.skin, style.render) : gradeHex(palette.shoes, style.render);
   const shadeCol = barefoot ? deriveShadowColor(palette.skin, style, 0.24) : deriveShadowColor(palette.shoes, style, 0.32);
   const ink = barefoot ? deriveSkinInk(palette.skinShade, style) : deriveShadowColor(palette.shoes, style, 0.58);
