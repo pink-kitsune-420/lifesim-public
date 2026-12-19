@@ -1,6 +1,6 @@
 # Third-party notices
 
-LifeSim's own code is MIT licensed (see `LICENSE`).
+LifeSim's own code is licensed under Apache-2.0 (see `LICENSE` and `NOTICE`); the modding examples in `examples/` and mod templates in `templates/` are MIT.
 
 LifeSim bundles or builds with:
 
@@ -22,7 +22,7 @@ The web build includes the project license in `licenses/lifesim.txt`. Vite colle
 
 The optional illustrated city pack, user-supplied reference images, and model weights are outside this source release. Check the applicable permissions separately before distributing any of those materials or a native binary.
 
-The café checkers rules implementation, board layout, checker styling and dialogue are original LifeSim contributions under the repository MIT license. The board uses text symbols rendered by the player's installed fonts.
+The café checkers rules implementation, board layout, checker styling and dialogue are original LifeSim contributions under the repository license (Apache-2.0). The board uses text symbols rendered by the player's installed fonts.
 
 Chess move generation uses chess.js 1.4.0 by Jeff Hlywa under BSD-2-Clause. The web distribution includes its license in the bundled dependency notices. The LifeSim opponent, board controls and harbour set are original contributions. [chess.js source and license](https://github.com/jhlywa/chess.js)
 

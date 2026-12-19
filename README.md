@@ -2,7 +2,7 @@
 
 An open, modular, browser-first **slice-of-life & cognitive roleplay simulation** that runs **100% offline in your browser** — and optionally connects to **your own local or cloud AI text & image models** when you want generative storytelling, character drafting, custom venues, or painted worlds.
 
-[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Apache-2.0 License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 ![LifeSim Desktop Play View](docs/img/screenshot.png)
 
@@ -68,7 +68,7 @@ Open **Settings -> Story Director** or **AI & Mods** anytime mid-save to reshape
 
 ## Optional AI & Image Model Setup
 
-LifeSim works completely offline with deterministic prose and 100% MIT-licensed procedural SVG art (portraits, room interiors, items, dishes, and website banners).
+LifeSim works completely offline with deterministic prose and original procedural SVG art (portraits, room interiors, items, dishes, and website banners).
 
 When you want dynamic dialogue, live newspaper websites, AI character drafting, or generated raster art:
 
@@ -112,4 +112,13 @@ npm run e2e          # Build & run Playwright end-to-end tests
 
 ## License
 
-Released under the [MIT License](LICENSE). Third-party dependency notices are generated automatically into `dist/licenses/dependencies.md` via `npm run licenses`.
+LifeSim is released under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
+
+- **Use it freely.** You may use, copy, change, sell and redistribute LifeSim, including in commercial games, as long as you keep the license and notices.
+- **Characters you make are yours.** Characters, models, sprite sheets and saves you create with LifeSim belong to you, and you may use them in your own games and projects.
+- **Patent protection.** Everyone who contributes grants a patent license for their contribution. Anyone who sues claiming LifeSim infringes a patent loses their license to it.
+- **The name is not licensed.** The license doesn't grant use of the LifeSim name or logo (section 6). A changed version must use its own name and must not present itself as LifeSim.
+- **Modding examples stay MIT.** Files in `examples/` and the mod templates in `templates/` are MIT, so mod authors can copy them with the least paperwork.
+- **Earlier versions.** Versions published before this change were released under MIT, and those copies keep that license.
+
+Third-party dependency notices are generated automatically into `dist/licenses/dependencies.md` via `npm run licenses`.

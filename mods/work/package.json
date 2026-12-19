@@ -11,5 +11,5 @@
     "@lifesim/mod-core-life": "*",
     "@lifesim/mod-phone": "*"
   },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }

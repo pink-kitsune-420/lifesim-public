@@ -33,5 +33,5 @@
     "@lifesim/mod-weather": "*",
     "@lifesim/mod-work": "*"
   },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }
