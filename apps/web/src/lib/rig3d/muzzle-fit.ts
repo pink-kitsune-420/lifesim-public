@@ -9,18 +9,23 @@ type Muzzle = {
   width: number;
   height: number;
   depth: number;
-  shape: 'canine' | 'feline' | 'equine' | 'bat' | 'rodent' | 'wolf' | 'mask';
+  shape: 'canine' | 'feline' | 'equine' | 'bat' | 'rodent' | 'wolf' | 'mask' | 'reptile' | 'beak';
 };
 
 export const muzzleByHead: Partial<Record<HeadMorphId, Muzzle>> = {
-  'muzzle-canine': { reach: 0.026, width: 0.017, height: 0.011, depth: 0.01, shape: 'canine' },
-  'muzzle-feline': { reach: 0.014, width: 0.013, height: 0.008, depth: 0.008, shape: 'feline' },
-  'muzzle-equine': { reach: 0.041, width: 0.0105, height: 0.014, depth: 0.0095, shape: 'equine' },
+  'muzzle-canine': { reach: 0.06, width: 0.017, height: 0.011, depth: 0.01, shape: 'canine' },
+  'muzzle-feline': { reach: 0.032, width: 0.013, height: 0.008, depth: 0.008, shape: 'feline' },
+  'muzzle-equine': { reach: 0.085, width: 0.0105, height: 0.014, depth: 0.0095, shape: 'equine' },
   bat: { reach: 0.012, width: 0.017, height: 0.012, depth: 0.009, shape: 'bat' },
-  werewolf: { reach: 0.032, width: 0.019, height: 0.012, depth: 0.012, shape: 'wolf' },
+  werewolf: { reach: 0.07, width: 0.019, height: 0.012, depth: 0.012, shape: 'wolf' },
   raccoon: { reach: 0.018, width: 0.014, height: 0.009, depth: 0.009, shape: 'mask' },
   mouse: { reach: 0.012, width: 0.01, height: 0.007, depth: 0.008, shape: 'rodent' },
   rat: { reach: 0.021, width: 0.01, height: 0.007, depth: 0.008, shape: 'rodent' },
+  // Long scaled snouts with small nostrils near the tip.
+  'snout-draconic': { reach: 0.066, width: 0.011, height: 0.006, depth: 0.006, shape: 'reptile' },
+  'snout-reptilian': { reach: 0.056, width: 0.01, height: 0.0055, depth: 0.0055, shape: 'reptile' },
+  // A short forward face under a separate beak (no nose pad).
+  'beak-avian': { reach: 0.02, width: 0.012, height: 0.008, depth: 0.008, shape: 'beak' },
 };
 
 export function nasalTip(ev: EvaluatedUniversalHuman) {

@@ -128,6 +128,8 @@ export function resolveMakeupConfig(pal: Pick<RigPalette, 'makeupStyle' | 'makeu
 }
 import type { ArtStyleRender } from '@lifesim/images';
 import { resolveEffectiveFaceArchetype, type RigStyleProfile } from './style-profile';
+import { resolveBodyPlanDescriptor } from './body-plan';
+import { muzzleByHead } from './muzzle-fit';
 
 export function resolveLiner(pal: RigPalette, ramps: CharacterRamps, profile: Pick<RigStyleProfile, 'theme'>) {
   const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
@@ -260,6 +262,8 @@ export function paintUniversalHumanSkinCanvas(
   const expr = exprOverride ?? pal.expression ?? 'calm';
   const makeup = resolveMakeupConfig(pal, ramps);
   const browShape = pal.browShape ?? 'soft-arch';
+  // An animal snout: leathery dark lips and fur over the brow ridge instead of drawn human eyebrows.
+  const snout = !!muzzleByHead[resolveBodyPlanDescriptor(pal).headMorph];
   const eyeShape = pal.eyeShape ?? 'almond';
   const beautyMark = pal.beautyMark ?? 'none';
   const scarStyle = pal.scarStyle ?? 'none';
@@ -562,12 +566,17 @@ export function paintUniversalHumanSkinCanvas(
     ctx.restore();
   };
 
+  ctx.save();
+  if (snout) ctx.globalAlpha = 0.28;
   drawBrow(landmarks.lBrowInner, landmarks.lBrowArch, landmarks.lBrowOuter, 1);
   drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
+  ctx.restore();
 
   // Soft Multi-Plane Sculpted Upper & Lower Lips aligned to MakeHuman's exact mouth-slit UV
-  const baseNaturalLip = mixHex(ramps.skin.blush, '#a64d54', 0.46);
-  const rawLip = mixHex(baseNaturalLip, makeup.lipColor, clamp01(0.2 + makeup.lipIntensity * 0.8));
+  const baseNaturalLip = snout ? mixHex(ramps.skin.midShade, '#2a1e1f', 0.72) : mixHex(ramps.skin.blush, '#a64d54', 0.46);
+  // Natural (or no) makeup leaves a snout's lips their own colour; chosen lip colour still shows.
+  const plainLips = snout && (makeup.style === 'natural' || makeup.style === 'none');
+  const rawLip = mixHex(baseNaturalLip, makeup.lipColor, plainLips ? 0.06 : clamp01(0.2 + makeup.lipIntensity * 0.8));
   const lipColor = dryNorm > 0.1 ? mixHex(rawLip, ramps.skin.midShade, dryNorm * 0.18 * (1 - makeup.lipIntensity * 0.6)) : rawLip;
 
   const lipW = Math.abs(mouthL[0] - mouthR[0]) * 0.78;
@@ -575,11 +584,17 @@ export function paintUniversalHumanSkinCanvas(
   ctx.save();
   const pigment = ctx.createLinearGradient(0, upperLipTop[1], 0, lowerLipBot[1]);
   pigment.addColorStop(0, ramps.skin.base);
-  pigment.addColorStop(0.27, mixHex(lipColor, ramps.skin.midShade, 0.15));
-  pigment.addColorStop(0.38, mixHex(lipColor, '#572d33', 0.32));
-  pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
+  if (plainLips) {
+    // Leathery lips along a snout: one dark band, no gloss.
+    pigment.addColorStop(0.2, lipColor);
+    pigment.addColorStop(0.8, lipColor);
+  } else {
+    pigment.addColorStop(0.27, mixHex(lipColor, ramps.skin.midShade, 0.15));
+    pigment.addColorStop(0.38, mixHex(lipColor, '#572d33', 0.32));
+    pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
+  }
   pigment.addColorStop(1, ramps.skin.base);
-  const opacity = clamp01(0.68 + makeup.lipIntensity * 0.28);
+  const opacity = plainLips ? 1 : clamp01(0.68 + makeup.lipIntensity * 0.28);
   ctx.fillStyle = pigment;
   if (landmarks.lipBorder) {
     const border = landmarks.lipBorder.map(px);

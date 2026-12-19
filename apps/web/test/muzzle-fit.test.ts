@@ -22,7 +22,8 @@ it.each(['82', '100', '118'])('keeps the active canine lip socket under the fitt
       expect(offset.z).toBeGreaterThan(-0.036);
       expect(offset.z).toBeLessThan(0);
       if (open) {
-        expect(jaw.rotation.x).toBeGreaterThan(open * 0.2);
+        // The jaw turns less as the snout lengthens: the same gape at the lips needs a smaller angle.
+        expect(jaw.rotation.x).toBeGreaterThan(open * 0.16);
         expect(jaw.rotation.x).toBeLessThan(open * 0.44);
       }
     }

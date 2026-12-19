@@ -394,7 +394,7 @@ export function createSpeciesModelController(opts: {
     const headMorph = bodyPlan.headMorph;
     const profileFit = muzzleByHead[headMorph];
     const fittedNose = profileFit && nasalTip(ev);
-    if (profileFit && fittedNose) {
+    if (profileFit && fittedNose && profileFit.shape !== 'beak') {
       const { shape } = profileFit;
       let geometry: THREE.BufferGeometry;
       if (shape === 'equine') {
@@ -1360,46 +1360,7 @@ export function createSpeciesModelController(opts: {
         frill.position.set(side * 0.068, eyeMid.y - 0.01, eyeMid.z - 0.042);
         headMod.add(frill);
       }
-      const buildReptileJaw = (upper: boolean) =>
-        trackGeo(
-          buildLoft(
-            16,
-            16,
-            (t, u) => {
-              const ang = u * Math.PI * 2;
-              const len = (headMorph === 'snout-draconic' ? 0.074 : 0.056) * (upper ? 1 : 0.92) * ev.headSize;
-              const sy = Math.sin(ang);
-              const clampedY = upper ? Math.max(-0.12, sy) : Math.min(0.12, sy);
-              const ridge = upper && sy > 0.78 ? 1.12 : 1.0;
-              return [
-                Math.cos(ang) * (0.042 - 0.024 * Math.pow(t, 0.85)) * (upper ? 1 : 0.88) * ev.headSize,
-                clampedY * (0.029 - 0.014 * Math.pow(t, 0.9)) * ridge * ev.headSize - 0.006 * t,
-                t * len,
-              ];
-            },
-            (t, u, out) => {
-              const ventral = Math.max(0, -Math.sin(u * Math.PI * 2));
-              return out
-                .copy(skinCol)
-                .lerp(bellyCol, ventral * 0.65)
-                .lerp(hornCol, Math.max(0, t - 0.82) * 2.2);
-            },
-          ),
-        );
-      const snout = new THREE.Mesh(buildReptileJaw(true), coatMat);
-      snout.name = `species_muzzle_${headMorph}`;
-      snout.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.006, -0.008));
-      headMod.add(snout);
-      if (!externalJaw) {
-        externalJaw = new THREE.Group();
-        externalJaw.name = 'species_jaw';
-        externalJaw.position.copy(ev.oralLandmarks.tmjPivot).sub(headJoint);
-        headMod.add(externalJaw);
-      }
-      const lowerSnout = new THREE.Mesh(buildReptileJaw(false), coatMat);
-      lowerSnout.name = `species_jaw_mandible_${headMorph}`;
-      lowerSnout.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.004, -0.008)).sub(externalJaw.position);
-      externalJaw.add(lowerSnout);
+      // The snout itself is the head mesh, projected forward (muzzle-fit), so it speaks and emotes with the face.
     } else if (headMorph === 'beak-avian') {
       const buildBeakJaw = (upper: boolean) =>
         trackGeo(
@@ -1408,20 +1369,23 @@ export function createSpeciesModelController(opts: {
             14,
             (t, u) => {
               const ang = u * Math.PI * 2;
-              const len = 0.056 * (upper ? 1 : 0.86) * ev.headSize;
+              const len = 0.064 * (upper ? 1 : 0.86) * ev.headSize;
               const sy = Math.sin(ang);
               const clampedY = upper ? Math.max(-0.1, sy) : Math.min(0.1, sy);
-              const w = 0.024 * Math.pow(1 - t, 0.72) * (upper ? 1 : 0.85) * ev.headSize;
-              const h = 0.021 * Math.pow(1 - t, 0.68) * ev.headSize;
+              const w = 0.026 * Math.pow(1 - t, 0.72) * (upper ? 1 : 0.88) * ev.headSize;
+              const h = (upper ? 0.026 : 0.019) * Math.pow(1 - t, 0.68) * ev.headSize;
               const hook = upper ? -0.016 * Math.pow(t, 2.2) * ev.headSize : -0.005 * Math.pow(t, 1.8) * ev.headSize;
               return [Math.cos(ang) * w, clampedY * h + hook, t * len];
             },
             (t, _u, out) => out.copy(new THREE.Color('#c88d36')).lerp(darkCol, Math.pow(t, 2.0) * 0.72),
           ),
         );
+      // Root the beak in the face over the nose and mouth so it stands clear of the skin.
+      const beakRoot = (nasalTip(ev) ?? snoutOrigin.clone().add(headJoint)).clone().sub(headJoint);
+      beakRoot.z -= 0.022 * ev.headSize;
       const beak = new THREE.Mesh(buildBeakJaw(true), coatMat);
       beak.name = 'species_beak_avian';
-      beak.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.005, -0.004));
+      beak.position.copy(beakRoot).add(new THREE.Vector3(0, -0.004 * ev.headSize, 0));
       headMod.add(beak);
       if (!externalJaw) {
         externalJaw = new THREE.Group();
@@ -1431,7 +1395,7 @@ export function createSpeciesModelController(opts: {
       }
       const lowerBeak = new THREE.Mesh(buildBeakJaw(false), coatMat);
       lowerBeak.name = 'species_jaw_mandible_beak';
-      lowerBeak.position.copy(snoutOrigin).add(new THREE.Vector3(0, 0.003, -0.004)).sub(externalJaw.position);
+      lowerBeak.position.copy(beakRoot).add(new THREE.Vector3(0, -0.019 * ev.headSize, -0.002)).sub(externalJaw.position);
       externalJaw.add(lowerBeak);
       // Feathered ear-plume crests for Harpy / Avian
       for (const side of [-1, 1]) {
