@@ -4,6 +4,16 @@
   import { useStudio } from '../../lib/studio/session.svelte';
   import BodyPlanControls from '../BodyPlanControls.svelte';
   import IndividualFeatures from '../IndividualFeatures.svelte';
+  import {
+    ANIMAL_LEVELS,
+    ANIMAL_LINEAGES,
+    animalLevelOf,
+    animalLevelPatch,
+    chooseAnimal,
+    levelUnavailable,
+    lineageOfSpecies,
+    type AnimalFeatureLevel,
+  } from '../../lib/species/animal-features';
 
   let {
     look,
@@ -107,6 +117,25 @@
     speciesQuery = '';
   }
 
+  // Human / animal features / anthro: one animal, shown at one of three levels.
+  const lineage = $derived(lineageOfSpecies(look.speciesModel));
+  const animalLevel = $derived(lineage ? animalLevelOf(look, lineage) : null);
+  const blockedLevels = $derived(
+    lineage ? ANIMAL_LEVELS.map((l) => levelUnavailable(lineage, l.id)).filter((r): r is string => !!r) : [],
+  );
+  function pickAnimal(id: string) {
+    const next = ANIMAL_LINEAGES.find((l) => l.id === id);
+    if (!next) {
+      patchLook('Animal: none', SPECIES_PRESETS[0]!.spec);
+      return;
+    }
+    patchLook('Animal: ' + next.label, chooseAnimal(next, animalLevel ?? 'features'));
+  }
+  function pickLevel(level: AnimalFeatureLevel) {
+    if (!lineage) return;
+    patchLook(ANIMAL_LEVELS.find((l) => l.id === level)!.label + ' look', animalLevelPatch(lineage, level));
+  }
+
   function patchLook(label: string, patch: Partial<CharacterVisualSpec>) {
     onAfterLookChange?.();
     studio.choose(label, patch);
@@ -156,6 +185,35 @@
           </div>
         {/if}
       </div>
+    {/if}
+  </div>
+
+  <div class="group-block animal-look">
+    <h4>Animal look</h4>
+    <label>
+      <span>Animal</span>
+      <select aria-label="Animal" value={lineage?.id ?? ''} onchange={(e) => pickAnimal(e.currentTarget.value)}>
+        <option value="">None</option>
+        {#each ANIMAL_LINEAGES as l (l.id)}<option value={l.id}>{l.label}</option>{/each}
+      </select>
+    </label>
+    {#if lineage}
+      <div class="chip-strip" role="group" aria-label="How animal">
+        {#each ANIMAL_LEVELS as level (level.id)}
+          <button
+            type="button"
+            class="chip-btn"
+            aria-pressed={animalLevel === level.id}
+            disabled={!!levelUnavailable(lineage, level.id)}
+            title={levelUnavailable(lineage, level.id) ?? undefined}
+            onclick={() => pickLevel(level.id)}>{level.label}</button
+          >
+        {/each}
+      </div>
+      {#if animalLevel === null}<small class="hint-row">Custom mix · pick a level to reset the head, tail, stance and coat.</small>{/if}
+      {#each blockedLevels as reason (reason)}<small class="hint-row">{reason}</small>{/each}
+    {:else}
+      <small class="hint-row">Pick an animal to add its ears and tail, or go fully anthro.</small>
     {/if}
   </div>
 
@@ -270,6 +328,7 @@
 <style>
   .species-search, .species-readout { display: grid; gap: .35rem; font-size: .84rem; margin-block: .55rem; }
   .species-search input { min-width: 0; width: 100%; padding: .55rem; background: var(--sunken); color: var(--paper); border: 1px solid var(--line); border-radius: .5rem; }
+  .animal-look label { display: grid; gap: .35rem; font-size: .84rem; margin-block: .35rem; }
   .species-matches { max-height: 14rem; overflow: auto; }
   .species-readout { border-left: 2px solid var(--sodium); padding-left: .65rem; overflow-wrap: anywhere; }
 </style>
