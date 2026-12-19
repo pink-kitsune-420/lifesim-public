@@ -53,6 +53,12 @@ it('fits both wrists on a rotated prop and both ankles near the shared floor in 
     return a;
   });
   try {
+    // Each actor's standing ankle height: a smaller (e.g. anime) foot rests its ankle lower.
+    const restAnkle = actors.map((a) => {
+      a.update(1 / 60, 0);
+      a.root.updateMatrixWorld(true);
+      return a.getJointWorldPositions().lAnkle!.y - a.root.position.y;
+    });
     const input: PairInput = { values: layout, paused: true, speed: 1, gesture: 'custom', allowA: false, allowB: false, overlay: false };
     const tick = () => pair.step(input, 1 / 60);
     for (const index of [1, 0]) {
@@ -77,7 +83,8 @@ it('fits both wrists on a rotated prop and both ankles near the shared floor in 
         expect(wrist.y).toBeCloseTo(bench.top + bench.palm, 2);
         expect(wrist.z).toBeCloseTo(bench.wrist, 2);
         expect(Math.abs(wrist.x)).toBeCloseTo(0.244, 2);
-        expect(joints[`${side}Ankle`]!.y - actors[1 - index]!.root.position.y).toBeCloseTo(0.07, 2);
+        // The braced foot keeps about 91% of its standing ankle height above the floor (0.07 m on the default foot).
+        expect(joints[`${side}Ankle`]!.y - actors[1 - index]!.root.position.y).toBeCloseTo(restAnkle[index]! * 0.91, 2);
       }
     }
     const prop = pair.group.getObjectByName('Pair support')!;

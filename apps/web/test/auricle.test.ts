@@ -2,13 +2,15 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { decodeMark, encodeMark, resolveArtStyle, rigPaletteFromVisualSpec, type SpeciesModelId } from '@lifesim/bundled';
 import { buildProceduralAnimeRig, evaluateUniversalHuman, resolveStyleProfile } from '../src/lib/rig3d';
+import { bodyPaletteForStyle } from '../src/lib/rig3d/anime-body-shape';
 import { buildHeadGeometry } from '../src/lib/rig3d/universal-human-data';
 import { skinPoint, fittedMark } from '../src/lib/rig3d/skin-pick';
 const art = resolveArtStyle('soft-anime-cel').render;
 const palette = (speciesModel: SpeciesModelId, heightPct = '100', headPct = '100') =>
   rigPaletteFromVisualSpec({ speciesModel, heightPct, headPct }, { age: 24, dressState: 'clothed' });
+// The body exactly as a default rig of this style builds it, so a saved mark fits where it was picked.
 const shape = (model: SpeciesModelId, height?: string, head?: string) =>
-  evaluateUniversalHuman(palette(model, height, head), art, resolveStyleProfile(art));
+  evaluateUniversalHuman(bodyPaletteForStyle(palette(model, height, head), resolveStyleProfile(art)), art, resolveStyleProfile(art));
 const outer = [4275, 4276, 4270, 4271, 4278, 4279, 2078, 2080, 2074, 2073, 2081, 2084];
 describe('Continuous upper ear folds', () => {
   it.each(['elf', 'gnome', 'dwarf', 'goblin', 'satyr', 'demon', 'kobold', 'anthro-bovine'] as const)(

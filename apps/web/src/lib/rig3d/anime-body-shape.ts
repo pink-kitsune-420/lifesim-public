@@ -48,6 +48,24 @@ export function animeProportionAmount(profile: Pick<RigStyleProfile, 'stylizatio
   return smoothstep(0.1, 1, profile.stylization);
 }
 
+/**
+ * Whether a rig shapes its body for the art style when the build does not say (Rig3DBuildOptions.styledProportions).
+ * Off until every fitted part (hair, footwear, bionic panels, supports) follows the shaped body; see PLAN.md, Phase 1.
+ */
+export const STYLED_PROPORTIONS_BY_DEFAULT = false;
+
+/**
+ * The palette a rig builds its body from. Anything that evaluates the same character's body outside the rig (saved
+ * skin marks, previews, tests) uses this so both agree on one shape per style.
+ */
+export function bodyPaletteForStyle<P extends Partial<RigPalette>>(
+  pal: P,
+  profile: Pick<RigStyleProfile, 'stylization'>,
+  shaped = STYLED_PROPORTIONS_BY_DEFAULT,
+): P & Partial<RigPalette> {
+  return shaped ? styledProportions(pal, profile) : pal;
+}
+
 /** The palette with this style's body proportions folded in. Returns the same object when nothing changes. */
 export function styledProportions<P extends Partial<RigPalette>>(pal: P, profile: Pick<RigStyleProfile, 'stylization'>): P & Partial<RigPalette> {
   const a = animeProportionAmount(profile);

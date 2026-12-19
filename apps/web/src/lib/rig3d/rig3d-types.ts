@@ -71,8 +71,7 @@ export interface Rig3DBuildOptions {
   detailPreset?: AnatomyDetailPreset;
   /**
    * Fold the art style's body proportions into the rest pose (anime styles: larger head, longer legs; see
-   * anime-body-shape.ts). Opt-in for now: live previews assume the body is linear in its morph weights, and this rest-pose
-   * reshaping is not, so it waits until the shaping becomes a linear morph target.
+   * anime-body-shape.ts). Unset follows STYLED_PROPORTIONS_BY_DEFAULT.
    */
   styledProportions?: boolean;
 }

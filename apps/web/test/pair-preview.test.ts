@@ -437,7 +437,11 @@ it('uses the inside wrists when walking abreast, including reversed placement', 
       const a = actors[0]!.getJointWorldPositions(),
         b = actors[1]!.getJointWorldPositions();
       const distance = direction > 0 ? a.lWrist!.distanceTo(b.rWrist!) : a.rWrist!.distanceTo(b.lWrist!);
-      expect(distance).toBeCloseTo(0.06, 2);
+      // The inside palms meet: the wrists sit one palm depth (as the pair solver measures it) from each other's palm.
+      const palm = (actor: Rig3DInstance, side: 'l' | 'r') => 0.26 * actor.root.getObjectByName(side + 'Middle1')!.position.length();
+      const palms = direction > 0 ? palm(actors[0]!, 'l') + palm(actors[1]!, 'r') : palm(actors[0]!, 'r') + palm(actors[1]!, 'l');
+      expect(palms).toBeGreaterThan(0.04);
+      expect(distance).toBeCloseTo(palms, 2);
       for (const [i, actor] of actors.entries()) {
         const left = (i === 0) === direction > 0;
         const joint = (key: string) => actor.root.getObjectByName((left ? 'l' : 'r') + key)!.getWorldPosition(new THREE.Vector3());

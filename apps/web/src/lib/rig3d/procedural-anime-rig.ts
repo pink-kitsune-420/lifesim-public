@@ -174,7 +174,7 @@ import type {
 } from './rig3d-types';
 import { garmentSupport, fitRegion } from './garment-support';
 import { resolveStyleProfile, rigStyleInfo } from './style-profile';
-import { styledProportions } from './anime-body-shape';
+import { STYLED_PROPORTIONS_BY_DEFAULT, styledProportions } from './anime-body-shape';
 import { createSkinAppendageSystem, type SkinAppendageSystem } from './skin-appendages';
 import { createSurfaceChannels, type SurfaceChannelUniforms } from './surface-channels';
 import {
@@ -600,7 +600,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let settlingDraft = false;
   const profile = resolveStyleProfile(render);
   // The art style's body proportions (anime styles: larger head, longer legs); every consumer below sees them.
-  const shapeProportions = !!buildOptions.styledProportions;
+  const shapeProportions = buildOptions.styledProportions ?? STYLED_PROPORTIONS_BY_DEFAULT;
   if (shapeProportions) pal = styledProportions(pal, profile);
   const phys = pal.physique ?? resolvePhysique({ spec: {}, age: pal.age ?? 26 });
   const ramps = buildCharacterRamps(
