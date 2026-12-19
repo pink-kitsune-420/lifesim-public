@@ -1948,6 +1948,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     pelvisPosteriorLocal,
     shoesOn,
     bodyPlan,
+    torsoGeometry: torsoGeo,
   });
   // Residual endpoints are collision-only. Keep them out of the grip and
   // sole maps used by interaction eligibility and pose retargeting.

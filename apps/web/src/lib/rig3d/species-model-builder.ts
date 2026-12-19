@@ -2,6 +2,7 @@ import { createExtensionBlend, createFinSupport } from './extension-motion';
 import type { LocalCore } from './body-clearance';
 import { finishEquineCoat, finishExtension } from './surface-finish';
 import { buildLoft } from './loft';
+import { clawGeometry, fingerNailFrames, mountClaw } from './hand-claws';
 import { animateSecondaryArm, secondaryArmGeometry } from './secondary-arms';
 import { hasFoot } from './mobility';
 import { fitExtension, registerExtension } from './skin-pick';
@@ -182,6 +183,22 @@ export function centaurCoatColor(pal: RigPalette) {
   return new THREE.Color(pal.coatColor ? pal.skin : SPECIES_PIGMENTS.centaur.base);
 }
 
+// Species whose anthro hands end in claws, and how hooked they are (0..1).
+const CLAWED_HANDS: Partial<Record<SpeciesModelId, number>> = {
+  'anthro-canine': 0.5,
+  werewolf: 1,
+  'anthro-feline': 0.9,
+  'anthro-lagomorph': 0.2,
+  'anthro-mouse': 0.3,
+  'anthro-rat': 0.4,
+  'anthro-raccoon': 0.5,
+  'anthro-bat': 0.7,
+  dragonkin: 1,
+  'lizardfolk-reptilian': 0.8,
+  kobold: 0.7,
+  'anthro-avian': 0.8,
+};
+
 export function createSpeciesModelController(opts: {
   pal: RigPalette;
   render?: ArtStyleRender;
@@ -192,6 +209,8 @@ export function createSpeciesModelController(opts: {
   pelvisPosteriorLocal: THREE.Vector3;
   shoesOn: boolean;
   bodyPlan?: BodyPlanDescriptor;
+  /** Bind-pose torso mesh; its nail map places claws on clawed hands. */
+  torsoGeometry?: THREE.BufferGeometry;
 }): SpeciesModelController {
   const { pal, ev, bonesByName, restWorldPositions, pelvisPosteriorLocal, shoesOn } = opts;
   const bodyPlan = opts.bodyPlan ?? resolveBodyPlanDescriptor(pal);
@@ -2424,6 +2443,19 @@ export function createSpeciesModelController(opts: {
         20,
       );
       supports.push(stageSupport([arm]));
+    }
+  }
+
+  // ── 5b. Clawed hands ──
+  // Furred, scaled or feathered anthros grow a claw from every fingernail;
+  // the same species with skin (a human or animal-features look) keeps nails.
+  const clawSharpness = CLAWED_HANDS[activeSpecies];
+  if (clawSharpness !== undefined && bodyPlan.surfaceMedium !== 'skin' && opts.torsoGeometry) {
+    const clawMat = trackMat(new THREE.MeshStandardMaterial({ color: hornCol.clone().lerp(shadeCol, 0.12), roughness: 0.38 }));
+    for (const frame of fingerNailFrames(opts.torsoGeometry)) {
+      const claw = new THREE.Mesh(trackGeo(clawGeometry(frame, clawSharpness)), clawMat);
+      claw.name = 'species_hand_claw';
+      if (mountClaw(claw, frame, opts.skeleton)) mountedGroups.push(claw);
     }
   }
 
