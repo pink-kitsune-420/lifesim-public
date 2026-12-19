@@ -24,6 +24,7 @@
 
   import { measure, profileUploads } from '../lib/studio/profile';
   import { createGhostStage } from '../lib/rig3d/ghost-stage';
+  import { applyCharacterToneMapping, characterExposure } from '../lib/rig3d/tone-mapping';
   import { createStageShadow } from '../lib/rig3d/stage-shadow';
   import { createPairPreview } from '../lib/rig3d/pair-preview';
   import type { PairSession } from '../lib/studio/pair-session.svelte';
@@ -366,7 +367,7 @@
   function applyStudioLighting(render: typeof art.render) {
     if (!renderer || !scene) return;
     const preset = resolveStudioLighting(render);
-    renderer.toneMappingExposure = preset.exposure;
+    renderer.toneMappingExposure = characterExposure(preset.exposure);
     if (hemiLight) {
       hemiLight.color.set(preset.hemiSky);
       hemiLight.groundColor.set(preset.hemiGround);
@@ -1617,8 +1618,7 @@
       profileUploads(renderer.getContext());
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.localClippingEnabled = true;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 0.78;
+      applyCharacterToneMapping(renderer, 0.78);
       renderer.setClearColor('#121521', 1);
       scene = new THREE.Scene();
       scene.background = new THREE.Color('#121521');

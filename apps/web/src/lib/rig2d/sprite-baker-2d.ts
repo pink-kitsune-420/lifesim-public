@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyCharacterToneMapping } from '../rig3d/tone-mapping';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { ArtStylePreset, RigPalette, SkeletonPose } from '@lifesim/bundled';
 import { getActiveAnatomyDetail } from '../rig3d/anatomy-detail';
@@ -153,8 +154,7 @@ function ensureOffscreenBaker(): {
         preserveDrawingBuffer: true,
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 0.86;
+      applyCharacterToneMapping(renderer, 0.86, 'flat');
       renderer.setClearColor(0x000000, 0);
 
       const scene = new THREE.Scene();

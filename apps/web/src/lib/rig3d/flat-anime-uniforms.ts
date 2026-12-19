@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { flatExposure } from './tone-mapping';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { RigStyleProfile, StyleThemeId } from './style-profile';
 
@@ -382,7 +383,7 @@ export function beginFlatAnimeScenePass(
   FLAT_ANIME_UNIFORMS.uFlatFaceFlatten.value = params.faceFlatten;
   FLAT_ANIME_UNIFORMS.uFlatShadowTint.value.set(params.shadowTint);
 
-  refs.renderer.toneMappingExposure = 0.96;
+  refs.renderer.toneMappingExposure = flatExposure(0.96);
   if (!opts.keepBackdrop) {
     scene.background = opts.transparentBackdrop ? null : new THREE.Color(params.backdrop);
   }
