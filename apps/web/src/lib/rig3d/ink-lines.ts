@@ -100,6 +100,16 @@ function chainOf(o: THREE.Object3D, stop?: THREE.Object3D): string {
 }
 
 /**
+ * A see-through surface whose texture cuts out its shape (hair cards and shells, decals, lashes): transparent,
+ * alpha-tested and not writing depth. Its geometry's edge is not the shape it draws, so it never gets an outline of
+ * its own: it draws with the part it lies on, like body hair.
+ */
+export function isTextureCutOverlay(mesh: THREE.Mesh): boolean {
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  return mats.length > 0 && mats.every((m) => !!m && m.transparent && m.depthWrite === false && (m.alphaTest ?? 0) > 0);
+}
+
+/**
  * How a mesh takes part in the line art. A builder can set `mesh.userData.ink` to one of the classes to override.
  * - body: skin and species parts; lines where one part covers another (not along joints).
  * - hair, separate (garments, accessories, the add-on's own meshes): always a line where they meet another class.
@@ -118,6 +128,7 @@ export function inkClassOf(mesh: THREE.Mesh, root?: THREE.Object3D): InkClass {
     return /claw|nail/i.test(chain) ? 'separate' : 'body';
   }
   if (/EyeBall|eye|lash|brow|teeth|gums|tongue|palate|uvula|pharynx|buccal|mouth|oral|body_hair|chest_hair|eyelid|lip_/i.test(chain)) return 'detail';
+  if (isTextureCutOverlay(mesh)) return 'detail';
   if (/hair/i.test(chain)) return 'hair';
   return 'separate';
 }

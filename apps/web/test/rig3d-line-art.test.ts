@@ -261,6 +261,55 @@ describe('line art: drawn-in marks', () => {
   });
 });
 
+describe('line art: texture-cut overlays', () => {
+  // A mod's body-hair shell is cut out by its texture. Its rectangular geometry once got a hull and a hair-class edge in
+  // the ID pass, which drew a square of ink near the groin.
+  it('draws a see-through, alpha-cut surface with the part under it: no hull, body class', () => {
+    const hook = {
+      id: 'ink-overlay-test',
+      mount: (ctx: { root: THREE.Object3D; bonesByName?: Record<string, THREE.Bone> }) => {
+        const group = new THREE.Group();
+        group.name = 'mod_coat_hair';
+        const shell = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.11, 0.08, 6, 4),
+          new THREE.MeshStandardMaterial({ transparent: true, alphaTest: 0.02, opacity: 0.86, depthWrite: false, side: THREE.DoubleSide }),
+        );
+        shell.name = 'mod_coat_shell';
+        const lock = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.06, 0.02), new THREE.MeshStandardMaterial());
+        lock.name = 'mod_coat_lock';
+        group.add(shell, lock);
+        (ctx.bonesByName?.hips ?? ctx.root).add(group);
+        return () => group.removeFromParent();
+      },
+    };
+    registerRig3DAttachmentHook(hook as never);
+    try {
+      const rig = build('soft-anime-cel');
+      rig.update(1 / 30, 1 / 30);
+      const shell = rig.root.getObjectByName('mod_coat_shell') as THREE.Mesh;
+      const lock = rig.root.getObjectByName('mod_coat_lock') as THREE.Mesh;
+      expect(shell, 'the hook mounted the shell').toBeTruthy();
+      expect(inkClassOf(shell, rig.root)).toBe('detail');
+      expect(
+        shell.children.some((c) => c.userData.isOutline),
+        'no hull on the shell',
+      ).toBe(false);
+      const ink = shell.geometry.getAttribute(INK_ATTR);
+      expect(ink, 'the shell is in the ID pass').toBeTruthy();
+      expect(Math.floor(ink.getY(0) / 64), 'body class, like the skin under it').toBe(0);
+      // An opaque mesh in the same "hair" group keeps its hair hull.
+      expect(inkClassOf(lock, rig.root)).toBe('hair');
+      expect(
+        lock.children.some((c) => c.userData.isOutline),
+        'the opaque lock keeps its hull',
+      ).toBe(true);
+      rig.dispose();
+    } finally {
+      unregisterRig3DAttachmentHook('ink-overlay-test');
+    }
+  });
+});
+
 describe('line art: editorial realism keeps the old look', () => {
   it('has no line art: no aInk, no ink hull define, no marks, amount 0', () => {
     const profile = resolveStyleProfile(resolveArtStyle('editorial-realism').render);
