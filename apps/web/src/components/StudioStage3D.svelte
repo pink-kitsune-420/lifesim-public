@@ -61,6 +61,7 @@
     FLAT_ANIME_UNIFORMS,
     FlatAnimeLineartPass,
     FLAT_2D_STYLE_OPTIONS,
+    lineArtAmount,
     isPixelShaderStyle,
     resolveEffectiveFlat2DStyle,
     resolveStyleProfile,
@@ -365,6 +366,18 @@
   const ghosts = createGhostStage();
   let renderer: THREE.WebGLRenderer | null = null;
   let flatLineartPass: FlatAnimeLineartPass | null = null;
+  const lineArtInk = new THREE.Color();
+  // Line art in 3D (Phase 3): part-ID lines blended over the drawn frame for the anime styles (none for editorial).
+  function drawLineArt3D(cam: THREE.Camera, render: typeof art.render, inkColor?: THREE.Color) {
+    if (!renderer || !scene) return;
+    const lineArt = lineArtAmount(resolveStyleProfile(render));
+    if (lineArt <= 0) return;
+    (flatLineartPass ??= new FlatAnimeLineartPass()).overlay(renderer, scene, cam, {
+      inkColor: inkColor ?? lineArtInk.set(render.lineColor || '#231928'),
+      inkGain: 1,
+      lineArt,
+    });
+  }
   let envRT: THREE.WebGLRenderTarget | null = null;
   let hemiLight: THREE.HemisphereLight | null = null;
   let keyLight: THREE.DirectionalLight | null = null;
@@ -1228,8 +1241,10 @@
             { renderStyle: flat2DStyle, hideStageHelpers: false },
           );
           try {
-            if (passMode === 'color') ghosts.draw(renderer, scene, camera, preview.group.children);
-            else renderer.render(scene, camera);
+            if (passMode === 'color') {
+              ghosts.draw(renderer, scene, camera, preview.group.children);
+              drawLineArt3D(camera, styleToUse, FLAT_ANIME_UNIFORMS.uFlatInkColor.value);
+            } else renderer.render(scene, camera);
           } finally {
             restoreFlat();
           }
@@ -1251,8 +1266,10 @@
             clearOverlay2D();
           }
         } else {
-          if (passMode === 'color') ghosts.draw(renderer, scene, camera, preview.group.children);
-          else renderer.render(scene, camera);
+          if (passMode === 'color') {
+            ghosts.draw(renderer, scene, camera, preview.group.children);
+            drawLineArt3D(camera, paired.session.figures ? resolveArtStyle('soft-anime-cel').render : art.render);
+          } else renderer.render(scene, camera);
           clearOverlay2D();
         }
       }
@@ -1484,8 +1501,10 @@
         { renderStyle: flat2DStyle, hideStageHelpers: false },
       );
       try {
-        if (passMode === 'color' && !interiorActive) ghosts.draw(renderer, scene, activeCam, [rig.root]);
-        else renderer.render(scene, activeCam);
+        if (passMode === 'color' && !interiorActive) {
+          ghosts.draw(renderer, scene, activeCam, [rig.root]);
+          drawLineArt3D(activeCam, art.render, FLAT_ANIME_UNIFORMS.uFlatInkColor.value);
+        } else renderer.render(scene, activeCam);
       } finally {
         restoreFlat();
       }
@@ -1508,8 +1527,10 @@
       }
     } else {
       clearOverlay2D();
-      if (passMode === 'color' && !interiorActive) ghosts.draw(renderer, scene, activeCam, [rig.root]);
-      else renderer.render(scene, activeCam);
+      if (passMode === 'color' && !interiorActive) {
+        ghosts.draw(renderer, scene, activeCam, [rig.root]);
+        drawLineArt3D(activeCam, art.render);
+      } else renderer.render(scene, activeCam);
     }
     endRender();
     if (sculpting && marker) {

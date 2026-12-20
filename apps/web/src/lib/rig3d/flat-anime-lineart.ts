@@ -1,9 +1,20 @@
 import * as THREE from 'three';
+import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
+import { createInkIdMaterial } from './ink-lines';
 
 export interface FlatAnimeLineartOptions {
   inkColor: THREE.Color;
   inkGain: number;
   enableCreaseLines?: boolean;
+  /**
+   * Phase 3 line set, 0..1 (ink-lines.ts lineArtAmount): part-ID lines, one-sided occlusion lines and tuned creases.
+   * 0 runs the old program unchanged. Defaults to the value beginFlatAnimeScenePass set for the style.
+   */
+  lineArt?: number;
+  /** Inner line width in CSS pixels (defaults to the uniform beginFlatAnimeScenePass set). */
+  innerPx?: number;
+  /** View depth of the character's centre (keeps the ID target's depth precise); defaults to the world origin's. */
+  depthRef?: number;
 }
 
 const POST_VERTEX_SHADER = /* glsl */ `
@@ -11,6 +22,99 @@ varying vec2 vUv;
 void main() {
   vUv = uv;
   gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+/**
+ * Part-ID lines (Phase 3). The ID target holds (view normal xy, part ID, view depth − reference); id 0 = background.
+ * A pixel takes ink when a nearer surface within the line width belongs to another class (garment, hair, skin), to
+ * another part that covers it (an occlusion contour, not a joint seam), or to the same part with a fold-sized gap.
+ * The line sits on the far side of the near part's contour, where the hull would draw it, so a line never doubles.
+ */
+const PART_LINES_GLSL = /* glsl */ `
+uniform sampler2D tId;
+uniform float uLineArt;
+uniform float uInnerPx;
+uniform float uGapEps;
+uniform float uGapFold;
+uniform float uWorldPerPx;
+
+vec4 sampleId(vec2 uv) {
+  return texture2D(tId, clamp(uv, vec2(0.0), vec2(1.0)));
+}
+vec3 idNormal(vec4 s) {
+  return vec3(s.xy, sqrt(max(0.0, 1.0 - dot(s.xy, s.xy))));
+}
+vec3 sampleIdNormal(vec2 uv) {
+  return idNormal(sampleId(uv));
+}
+bool idIsBg(vec4 s) {
+  return s.z < 0.5;
+}
+// Depth step a continuous surface with normal n makes over dpx pixels.
+float slopeGap(vec3 n, float dpx) {
+  return dpx * uWorldPerPx * min(length(n.xy) / max(n.z, 0.06), 8.0);
+}
+float occluderInk(vec4 C, vec4 Q, float dpx) {
+  if (idIsBg(Q)) return 0.0;
+  float idC = floor(C.z + 0.5);
+  float idQ = floor(Q.z + 0.5);
+  float gap = C.w - Q.w;
+  vec3 nC = idNormal(C);
+  vec3 nQ = idNormal(Q);
+  float clsC = floor(idC / 64.0);
+  float clsQ = floor(idQ / 64.0);
+  if (clsQ != clsC) {
+    // Class boundaries (garment, hair, skin) always carry one line, on the farther side; a flush tie goes to the
+    // larger ID so exactly one side inks.
+    return (gap > uGapEps || (abs(gap) <= uGapEps && idC > idQ)) ? 1.0 : 0.0;
+  }
+  float cont = 1.5 * slopeGap(nC, dpx);
+  // Grazing contact: Q's surface turns away at its contour while C faces the camera (a thigh resting on the belly).
+  bool contact = abs(gap) <= uGapEps + cont && nQ.z < 0.35 && nC.z > nQ.z + 0.25;
+  if (idQ == idC) return gap > uGapFold + cont ? 1.0 : 0.0;
+  // Same class, another part: an occlusion contour, not a joint seam (seams are continuous in depth and normal).
+  bool occl = gap > uGapFold * 0.5 + cont && length(nQ - nC) > 0.35;
+  return (contact || occl || gap > uGapFold + cont) ? 1.0 : 0.0;
+}
+// Concave folds inside one part (creases), not polygon facets: stricter than the old pass.
+float creaseInk(vec2 uv, vec4 C) {
+  vec2 ex = vec2(uTexel.x, 0.0);
+  vec2 ey = vec2(0.0, uTexel.y);
+  vec4 L = sampleId(uv - ex);
+  vec4 R = sampleId(uv + ex);
+  vec4 T = sampleId(uv + ey);
+  vec4 B = sampleId(uv - ey);
+  float id = floor(C.z + 0.5);
+  if (floor(L.z + 0.5) != id || floor(R.z + 0.5) != id || floor(T.z + 0.5) != id || floor(B.z + 0.5) != id) return 0.0;
+  vec3 nC = idNormal(C);
+  float steps = max(max(abs(L.w - C.w), abs(R.w - C.w)), max(abs(T.w - C.w), abs(B.w - C.w)));
+  if (steps > uGapFold * 0.5 + 1.5 * slopeGap(nC, 1.0)) return 0.0;
+  vec3 nL = idNormal(L);
+  vec3 nR = idNormal(R);
+  vec3 nT = idNormal(T);
+  vec3 nB = idNormal(B);
+  float conc = max(0.0, (nL.x - nR.x) + (nB.y - nT.y));
+  float nd = length(nL - nR) + length(nT - nB);
+  return smoothstep(0.26, 0.6, conc) * smoothstep(0.5, 1.0, nd);
+}
+float partLineInk(vec2 uv) {
+  vec4 C = sampleId(uv);
+  if (idIsBg(C)) return 0.0;
+  float ink = 0.0;
+  for (int r = 1; r <= 3; r++) {
+    float fr = float(r);
+    float ring = clamp(uInnerPx - fr + 1.0, 0.0, 1.0);
+    if (ring <= 0.0) break;
+    for (int k = 0; k < 8; k++) {
+      float a = float(k) * 0.78539816;
+      vec2 o = vec2(cos(a), sin(a)) * fr;
+      ink = max(ink, occluderInk(C, sampleId(uv + o * uTexel), fr) * ring);
+    }
+    if (ink >= 1.0) break;
+  }
+  if (uCreaseGain > 0.01) ink = max(ink, creaseInk(uv, C) * 0.8 * uCreaseGain);
+  return ink;
 }
 `;
 
@@ -34,7 +138,19 @@ float sampleDepth(vec2 uv) {
 vec3 sampleNormal(vec2 uv) {
   return normalize(texture2D(tNormal, clamp(uv, vec2(0.0), vec2(1.0))).xyz * 2.0 - 1.0);
 }
+#ifdef PART_LINES
+${PART_LINES_GLSL}
+#endif
 
+#ifdef INK_OVERLAY
+// 3D: ink only, blended over the frame that was already drawn.
+void main() {
+  float a = clamp(partLineInk(vUv) * uLineArt * min(uInkGain, 1.0), 0.0, 1.0);
+  if (a <= 0.004) discard;
+  gl_FragColor = vec4(uInkColor, a);
+  #include <colorspace_fragment>
+}
+#else
 void main() {
   vec4 baseCol = texture2D(tColor, vUv);
   if (uInkGain <= 0.02) {
@@ -54,6 +170,36 @@ void main() {
 
   vec2 dx = vec2(uTexel.x, 0.0);
   vec2 dy = vec2(0.0, uTexel.y);
+#ifdef PART_LINES
+  float partInk = partLineInk(vUv);
+  // Styles between none and the full line set (uLineArt < 1) blend the old depth/crease edges with the new lines.
+  float legacyEdge = 0.0;
+  vec3 legacyInk = baseCol.rgb;
+  if (uLineArt < 0.999) {
+    float lL = sampleDepth(vUv - dx);
+    float lR = sampleDepth(vUv + dx);
+    float lT = sampleDepth(vUv + dy);
+    float lB = sampleDepth(vUv - dy);
+    float lMax = max(max(abs(dC - lL), abs(dC - lR)), max(abs(dC - lT), abs(dC - lB))) * uDepthSpan;
+    float lThresh = clamp(uWorldHeight * 0.011, 0.0035, 0.022);
+    float lDepth = smoothstep(lThresh, lThresh * 2.2, lMax);
+    float lCrease = 0.0;
+    if (uCreaseGain > 0.01 && lMax < lThresh * 1.15) {
+      vec3 nL = sampleIdNormal(vUv - dx);
+      vec3 nR = sampleIdNormal(vUv + dx);
+      vec3 nT = sampleIdNormal(vUv + dy);
+      vec3 nB = sampleIdNormal(vUv - dy);
+      float conc = max(0.0, (nL.x - nR.x) + (nB.y - nT.y));
+      float nd = length(nL - nR) + length(nT - nB);
+      lCrease = smoothstep(0.14, 0.44, conc) * smoothstep(0.26, 0.78, nd) * uCreaseGain;
+    }
+    legacyEdge = clamp(max(lDepth * 0.92, lCrease * 0.74) * uInkGain, 0.0, 0.92);
+    legacyInk = mix(baseCol.rgb * 0.45, uInkColor, 0.62);
+  }
+  vec3 legacyCol = mix(baseCol.rgb, legacyInk, legacyEdge);
+  vec3 partCol = mix(baseCol.rgb, uInkColor, clamp(partInk * min(uInkGain, 1.0), 0.0, 1.0));
+  baseCol.rgb = mix(legacyCol, partCol, uLineArt);
+#else
 
   float dL = sampleDepth(vUv - dx);
   float dR = sampleDepth(vUv + dx);
@@ -79,11 +225,13 @@ void main() {
   vec3 coloredInk = mix(baseCol.rgb * 0.45, uInkColor, 0.62);
   float edge = clamp(max(depthEdge * 0.92, creaseEdge * 0.74) * uInkGain, 0.0, 0.92);
   baseCol.rgb = mix(baseCol.rgb, coloredInk, edge);
+#endif
 
   gl_FragColor = baseCol;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
+#endif
 `;
 
 function isTranslucentOverlay(obj: THREE.Object3D): boolean {
@@ -93,18 +241,40 @@ function isTranslucentOverlay(obj: THREE.Object3D): boolean {
   return list.every((m) => !!m && m.transparent && m.opacity < 0.45 && !((m as THREE.Material & { alphaTest?: number }).alphaTest && m.alphaTest > 0.1));
 }
 
+/** Objects the ID target leaves out: hulls, drawn marks, helpers, effects and see-through overlays. */
+function hiddenFromIds(obj: THREE.Object3D): boolean {
+  const u = obj.userData;
+  return !!(
+    u.isOutline ||
+    u.isInkMark ||
+    u.isStageHelper ||
+    u.isNonStructural ||
+    u.isInspectionHelper ||
+    u.isDebugOverlay ||
+    isTranslucentOverlay(obj)
+  );
+}
+
+const _ref = new THREE.Vector3();
+
 /**
  * Two-pass orthographic WebGL composite adding depth-step overlap lines and
  * concave anatomical crease ink on top of the inverted-hull silhouette pass.
+ *
+ * With a line-art amount (Phase 3), the second pass renders part IDs instead of plain normals and the composite inks
+ * part boundaries (ink-lines.ts); `overlay()` draws the same lines over a 3D frame that was already rendered.
  */
 export class FlatAnimeLineartPass {
   private colorRT: THREE.WebGLRenderTarget | null = null;
   private depthTex: THREE.DepthTexture | null = null;
   private normalRT: THREE.WebGLRenderTarget | null = null;
   private normalOverrideMat: THREE.MeshNormalMaterial | null = null;
+  private idMat: THREE.ShaderMaterial | null = null;
   private postScene: THREE.Scene | null = null;
   private postCam: THREE.OrthographicCamera | null = null;
   private postMat: THREE.ShaderMaterial | null = null;
+  private partMat: THREE.ShaderMaterial | null = null;
+  private overlayMat: THREE.ShaderMaterial | null = null;
   private postMesh: THREE.Mesh | null = null;
   private width = 0;
   private height = 0;
@@ -181,6 +351,13 @@ export class FlatAnimeLineartPass {
         this.postMat.uniforms.tNormal!.value = normalRT.texture;
         (this.postMat.uniforms.uTexel!.value as THREE.Vector2).set(1 / w, 1 / h);
       }
+      for (const m of [this.partMat, this.overlayMat]) {
+        if (!m) continue;
+        m.uniforms.tColor!.value = colorRT.texture;
+        m.uniforms.tDepth!.value = depthTex;
+        m.uniforms.tNormal!.value = normalRT.texture;
+        m.uniforms.tId!.value = normalRT.texture;
+      }
 
       this.colorRT = colorRT;
       this.depthTex = depthTex;
@@ -192,6 +369,98 @@ export class FlatAnimeLineartPass {
       this.disabled = true;
       return false;
     }
+  }
+
+  /** The part-line program (composite or 3D overlay); shares the legacy material's uniforms. */
+  private partMaterial(overlay: boolean): THREE.ShaderMaterial {
+    const have = overlay ? this.overlayMat : this.partMat;
+    if (have) return have;
+    const legacy = this.postMat!;
+    const uniforms = {
+      ...legacy.uniforms,
+      tId: { value: this.normalRT!.texture },
+      uLineArt: { value: 1 },
+      uInnerPx: { value: 1.3 },
+      uGapEps: { value: 0.002 },
+      uGapFold: { value: 0.02 },
+      uWorldPerPx: { value: 0.005 },
+    };
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: POST_VERTEX_SHADER,
+      fragmentShader: POST_FRAGMENT_SHADER,
+      defines: overlay ? { PART_LINES: 1, INK_OVERLAY: 1 } : { PART_LINES: 1 },
+      depthTest: false,
+      depthWrite: false,
+      transparent: overlay,
+      uniforms,
+    });
+    if (overlay) this.overlayMat = mat;
+    else this.partMat = mat;
+    return mat;
+  }
+
+  /** Renders the part-ID target (normals, IDs, depth) for the scene through `camera`. */
+  private renderIds(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, depthRef: number) {
+    const hidden: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    const prevOverride = scene.overrideMaterial;
+    const prevBg = scene.background;
+    try {
+      scene.traverse((obj) => {
+        if (obj.visible && hiddenFromIds(obj)) {
+          hidden.push({ obj, vis: obj.visible });
+          obj.visible = false;
+        }
+      });
+      this.idMat ??= createInkIdMaterial();
+      this.idMat.uniforms.uInkDepthRef!.value = depthRef;
+      scene.background = null;
+      scene.overrideMaterial = this.idMat;
+      renderer.setClearColor(0x000000, 0);
+      renderer.setRenderTarget(this.normalRT);
+      renderer.clear(true, true, true);
+      renderer.render(scene, camera);
+    } finally {
+      for (const hObj of hidden) hObj.obj.visible = hObj.vis;
+      scene.overrideMaterial = prevOverride;
+      scene.background = prevBg;
+    }
+  }
+
+  /** Sets the part-line uniforms for a frame (widths in device pixels, thresholds in metres). */
+  private setPartUniforms(
+    mat: THREE.ShaderMaterial,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    opts: FlatAnimeLineartOptions,
+    lineArt: number,
+    depthRef: number,
+    h: number,
+  ) {
+    const u = mat.uniforms;
+    const ortho = (camera as THREE.OrthographicCamera).isOrthographicCamera;
+    const oc = camera as THREE.OrthographicCamera;
+    const pc = camera as THREE.PerspectiveCamera;
+    const worldHeight = ortho
+      ? Math.max(0.02, (oc.top - oc.bottom) / Math.max(1e-6, oc.zoom))
+      : Math.max(0.02, (2 * Math.max(0.05, depthRef) * Math.tan(THREE.MathUtils.degToRad(pc.fov / 2))) / Math.max(1e-6, pc.zoom));
+    const worldPerPx = worldHeight / Math.max(1, h);
+    const dpr = typeof renderer.getPixelRatio === 'function' ? renderer.getPixelRatio() : 1;
+    (u.uInkColor!.value as THREE.Color).copy(opts.inkColor);
+    u.uInkGain!.value = opts.inkGain;
+    u.uLineArt!.value = lineArt;
+    u.uInnerPx!.value = (opts.innerPx ?? FLAT_ANIME_UNIFORMS.uFlatInnerPx.value) * dpr;
+    u.uWorldPerPx!.value = worldPerPx;
+    u.uGapEps!.value = Math.max(0.002, worldPerPx * 0.6);
+    u.uGapFold!.value = Math.min(0.022, Math.max(0.0035, worldHeight * 0.011));
+    u.uWorldHeight!.value = worldHeight;
+    u.uCreaseGain!.value = opts.enableCreaseLines === false ? 0.0 : 1.0;
+  }
+
+  private depthRefOf(camera: THREE.Camera, opts: FlatAnimeLineartOptions): number {
+    if (opts.depthRef !== undefined) return opts.depthRef;
+    camera.updateMatrixWorld();
+    _ref.set(0, 0, 0).applyMatrix4(camera.matrixWorldInverse);
+    return -_ref.z;
   }
 
   render(
@@ -212,6 +481,10 @@ export class FlatAnimeLineartPass {
       return;
     }
 
+    const lineArt = Math.max(0, Math.min(1, opts.lineArt ?? FLAT_ANIME_UNIFORMS.uFlatLineArt.value));
+    const parts = lineArt > 0 && opts.inkGain > 0.02;
+    const depthRef = parts ? this.depthRefOf(orthoCam, opts) : 0;
+
     const prevTarget = renderer.getRenderTarget();
     const prevOverride = scene.overrideMaterial;
     const prevBg = scene.background;
@@ -228,8 +501,10 @@ export class FlatAnimeLineartPass {
       renderer.clear(true, true, true);
       renderer.render(scene, orthoCam);
 
-      // 2. View-space normal pass for concave anatomical crease lines.
-      if (opts.enableCreaseLines !== false && opts.inkGain > 0.02) {
+      // 2. Part-ID target (line art) or view-space normal pass for concave anatomical crease lines.
+      if (parts) {
+        this.renderIds(renderer, scene, orthoCam, depthRef);
+      } else if (opts.enableCreaseLines !== false && opts.inkGain > 0.02) {
         scene.traverse((obj) => {
           if (obj.visible && (obj.userData.isOutline || obj.userData.isStageHelper || isTranslucentOverlay(obj))) {
             hiddenForNormal.push({ obj, vis: obj.visible });
@@ -252,14 +527,60 @@ export class FlatAnimeLineartPass {
     }
 
     // 3. Composite linear color + depth/normal crease ink to screen with renderer tone mapping & sRGB output.
+    const mat = parts ? this.partMaterial(false) : this.postMat;
+    if (parts) this.setPartUniforms(mat, renderer, orthoCam, opts, lineArt, depthRef, h);
     (this.postMat.uniforms.uInkColor!.value as THREE.Color).copy(opts.inkColor);
     this.postMat.uniforms.uInkGain!.value = opts.inkGain;
     this.postMat.uniforms.uDepthSpan!.value = Math.max(0.01, orthoCam.far - orthoCam.near);
     this.postMat.uniforms.uWorldHeight!.value = Math.max(0.02, orthoCam.top - orthoCam.bottom);
     this.postMat.uniforms.uCreaseGain!.value = opts.enableCreaseLines === false ? 0.0 : 1.0;
+    if (parts) mat.uniforms.uWorldHeight!.value = Math.max(0.02, orthoCam.top - orthoCam.bottom);
+    this.postMesh!.material = mat;
 
     renderer.setRenderTarget(prevTarget);
     renderer.render(this.postScene, this.postCam);
+  }
+
+  /**
+   * 3D line art: after the frame is drawn (to `renderer`'s current target), renders the part-ID target through
+   * `camera` and blends the inner lines over the frame. The colour frame keeps its antialiasing; the hull still draws
+   * the outer outline. Does nothing for a line-art amount of 0.
+   */
+  overlay(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, opts: FlatAnimeLineartOptions): void {
+    const lineArt = Math.max(0, Math.min(1, opts.lineArt ?? 0));
+    if (lineArt <= 0 || opts.inkGain <= 0.02) return;
+    const target = renderer.getRenderTarget();
+    let w: number, h: number;
+    if (target) {
+      w = target.width;
+      h = target.height;
+    } else {
+      const size = new THREE.Vector2();
+      renderer.getDrawingBufferSize(size);
+      w = Math.round(size.x);
+      h = Math.round(size.y);
+    }
+    if (w < 2 || h < 2 || !this.ensureTargets(renderer, w, h) || !this.normalRT || !this.postScene || !this.postCam || !this.postMat) return;
+    const depthRef = this.depthRefOf(camera, opts);
+    const prevClearColor = new THREE.Color();
+    renderer.getClearColor(prevClearColor);
+    const prevClearAlpha = renderer.getClearAlpha();
+    const prevAutoClear = renderer.autoClear;
+    try {
+      this.renderIds(renderer, scene, camera, depthRef);
+    } finally {
+      renderer.setClearColor(prevClearColor, prevClearAlpha);
+      renderer.setRenderTarget(target);
+    }
+    const mat = this.partMaterial(true);
+    this.setPartUniforms(mat, renderer, camera, opts, lineArt, depthRef, h);
+    this.postMesh!.material = mat;
+    renderer.autoClear = false;
+    try {
+      renderer.render(this.postScene, this.postCam);
+    } finally {
+      renderer.autoClear = prevAutoClear;
+    }
   }
 
   dispose(): void {
@@ -267,12 +588,18 @@ export class FlatAnimeLineartPass {
     this.depthTex?.dispose();
     this.normalRT?.dispose();
     this.normalOverrideMat?.dispose();
+    this.idMat?.dispose();
+    this.partMat?.dispose();
+    this.overlayMat?.dispose();
     this.postMesh?.geometry.dispose();
     this.postMat?.dispose();
     this.colorRT = null;
     this.depthTex = null;
     this.normalRT = null;
     this.normalOverrideMat = null;
+    this.idMat = null;
+    this.partMat = null;
+    this.overlayMat = null;
     this.postMesh = null;
     this.postMat = null;
     this.postScene = null;

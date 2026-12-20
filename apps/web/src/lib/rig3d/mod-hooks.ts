@@ -24,6 +24,7 @@ import type { Rig3DFluidSystem } from './fluid-system';
 import type { OralEffectorState } from './oral-anatomy';
 import type { Rig3DStyleInfo } from './style-profile';
 import type { BodyPlanDescriptor, TopologyMetrics } from './body-plan';
+import type { InkMarkSpec } from './ink-marks';
 
 export interface Rig3DModFrameContext {
   /** Convert a rig-local point for a frame-scoped animation target. */
@@ -177,6 +178,12 @@ export interface Rig3DAttachmentContext {
    * Applied to every skinned rig surface (skin, appendages, garments). Returns an unregister function.
    */
   registerShadowBias?: (id: string, painter: (x: number, y: number, z: number, mesh: THREE.Mesh) => number) => () => void;
+  /**
+   * Line art (Phase 3): add a drawn-in ink mark, a short stroke on the skin that fades by view angle. `points` are rest
+   * positions in the rig's bind space; they snap to the front of the skin. Only the anime styles draw marks; an
+   * `adultOnly` mark is refused on a character under 18. Returns a function that removes it.
+   */
+  registerInkMark?: (id: string, spec: InkMarkSpec) => () => void;
   /** A new material identical to the torso skin (texture pack, art-style shader, shared flush), for own meshes. */
   createTorsoSkinMaterial?: () => THREE.MeshStandardMaterial;
   /** Scale a region detail channel (`detail[].channel`): 0 hides, 1 as authored, up to 3. No torso rebuild (T-2527). */

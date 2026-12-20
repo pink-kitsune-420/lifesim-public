@@ -3,6 +3,7 @@ import { flatExposure } from './tone-mapping';
 import type { ArtStyleRender } from '@lifesim/images';
 import type { RigStyleProfile, StyleThemeId } from './style-profile';
 import { DESIGNED_KEY, DESIGNED_SHADE_GLSL, SHADE_PROXY_ATTR, SHADE_PROXY_VERTEX_GLSL, designedShadingStyle } from './shade-proxy';
+import { inkHullPx, INNER_LINE_RATIO, lineArtAmount } from './ink-lines';
 
 export type Flat2DRenderStyle = 'auto' | 'cel' | 'drawn-anime' | 'comic-halftone' | 'watercolor' | 'pixel-art' | 'pixel-modern';
 export type ResolvedFlat2DRenderStyle = Exclude<Flat2DRenderStyle, 'auto'>;
@@ -60,6 +61,9 @@ export const FLAT_ANIME_UNIFORMS = {
   uFlatDesignThresh: { value: 0.08 },
   /** The key light locked to the camera's turn (see DESIGNED_KEY). Constant; shared so skin and clothes cast one design. */
   uDesignKey: { value: DESIGNED_KEY.clone() },
+  /** Line art (ink-lines.ts) in the flat pass: amount 0..1 (0 = the old line pass) and inner line width in CSS px. */
+  uFlatLineArt: { value: 0.0 },
+  uFlatInnerPx: { value: 1.3 },
 };
 
 export interface FlatAnimeStyleParams {
@@ -406,6 +410,8 @@ export function beginFlatAnimeScenePass(
   const prevDesignGap = FLAT_ANIME_UNIFORMS.uFlatDesignCoreGap.value;
   const prevDesignShade = FLAT_ANIME_UNIFORMS.uFlatDesignCoreShade.value.clone();
   const prevDesignThresh = FLAT_ANIME_UNIFORMS.uFlatDesignThresh.value;
+  const prevLineArt = FLAT_ANIME_UNIFORMS.uFlatLineArt.value;
+  const prevInnerPx = FLAT_ANIME_UNIFORMS.uFlatInnerPx.value;
 
   const prevExposure = refs.renderer.toneMappingExposure;
   const prevBg = scene.background;
@@ -460,6 +466,8 @@ export function beginFlatAnimeScenePass(
   FLAT_ANIME_UNIFORMS.uFlatDesignCoreGap.value = design.coreGap;
   FLAT_ANIME_UNIFORMS.uFlatDesignCoreShade.value.set(design.coreShadow);
   FLAT_ANIME_UNIFORMS.uFlatDesignThresh.value = design.threshold;
+  FLAT_ANIME_UNIFORMS.uFlatLineArt.value = lineArtAmount(profile);
+  FLAT_ANIME_UNIFORMS.uFlatInnerPx.value = inkHullPx(profile) * INNER_LINE_RATIO;
 
   refs.renderer.toneMappingExposure = flatExposure(0.96);
   if (!opts.keepBackdrop) {
@@ -528,6 +536,8 @@ export function beginFlatAnimeScenePass(
     FLAT_ANIME_UNIFORMS.uFlatDesignCoreGap.value = prevDesignGap;
     FLAT_ANIME_UNIFORMS.uFlatDesignCoreShade.value.copy(prevDesignShade);
     FLAT_ANIME_UNIFORMS.uFlatDesignThresh.value = prevDesignThresh;
+    FLAT_ANIME_UNIFORMS.uFlatLineArt.value = prevLineArt;
+    FLAT_ANIME_UNIFORMS.uFlatInnerPx.value = prevInnerPx;
 
     refs.renderer.toneMappingExposure = prevExposure;
     scene.background = prevBg;

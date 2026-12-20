@@ -6,6 +6,7 @@ import { NAIL_FINISHES, type NailFinishId, type RigPalette, hexToRgb, mixHex, ty
 import type { ArtStyleRender } from '@lifesim/images';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
 import { DESIGNED_SHADE_GLSL, SHADE_PROXY_VERTEX_GLSL, designedShadingStyle } from './shade-proxy';
+import { INK_HULL_PARS_GLSL, INK_HULL_WIDTH_GLSL } from './ink-lines';
 import { createSurfaceChannelUniforms, SURFACE_CHANNEL_COUNT, type SurfaceChannelUniforms } from './surface-channels';
 import { resolveEffectiveFaceArchetype, resolveStudioLighting, rigStyleInfo, type RigStyleProfile } from './style-profile';
 
@@ -2457,6 +2458,10 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
       uniform float uFlat2D;
       uniform float uFlatInkGain;
       ${useOutlineMask ? 'attribute float aOutlineMask;\nvarying float vOutlineMask;' : ''}
+      #ifdef INK_LINES
+      ${INK_HULL_PARS_GLSL}
+      ${INK_HULL_WIDTH_GLSL}
+      #endif
       #include <common>
       #include <morphtarget_pars_vertex>
       #include <skinning_pars_vertex>
@@ -2485,6 +2490,9 @@ export function createSkinnedOutlineMaterial(lineColor: string, thickness = 0.00
         #ifdef HEAD_CONTOUR
         // Protect the facial contour from subpixel breakup in portrait views.
         if(!isOrtho) width=max(width,min(uThickness,height*0.0023)*smoothstep(0.035,0.13,height));
+        #endif
+        #ifdef INK_LINES
+        width = inkHullWidth(width, height, -view.z, mix(1.0, uFlatInkGain / 1.15, uFlat2D));
         #endif
         view.xyz += normalize(normalMatrix * objectNormal) * (width * mask);
         gl_Position = projectionMatrix * view;

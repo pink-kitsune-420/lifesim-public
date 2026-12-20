@@ -66,7 +66,7 @@ import {
 import type { ArtStyleRender } from '@lifesim/images';
 import { abdominalPlan, respiratoryPlan } from './respiration';
 import { createAnatomyPhysiologyEngine, type AnatomyTelemetry } from './anatomy-physiology';
-import { createOutlineMesh, linkOutline } from './anime-toon-material';
+import { createOutlineMaterial, createOutlineMesh, linkOutline } from './anime-toon-material';
 import { createBodyAnimationController, type BodyFrameResult } from './body-animation';
 import { buildUniversalSkinTextures, repaintUniversalSkinTextures } from './face-texture-painter';
 import { createBaseBodyHairController } from './body-hair-builder';
@@ -212,6 +212,8 @@ import {
   type SkinPerfusionUniforms,
 } from './universal-human-material';
 import { createShadeProxyManager } from './shade-proxy';
+import { createInkLineManager, enableInkHull, inkHullPx, lineArtAmount } from './ink-lines';
+import { baseInkMarks, createInkMarks } from './ink-marks';
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
@@ -654,11 +656,27 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const outlineWeight = profile.outlineWeight;
   const outlineColor = render.lineColor || '#231928';
   const outlineThick = 0.0012 + Math.max(0.35, outlineWeight) * 0.0014;
-  const skinnedOutlineMat = trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, false));
-  const headOutlineMat = trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, true));
+  // Line art (Phase 3): hulls with a width in screen pixels and a per-vertex taper, part-ID lines in the line pass.
+  // The anime styles show every hull in 3D (hair, garments, species parts); editorial realism keeps the old hull.
+  const inkAmount = lineArtAmount(profile);
+  const inkFull = inkAmount >= 0.5;
+  const inkPx = inkHullPx(profile);
+  const inkMats: THREE.ShaderMaterial[] = [];
+  // Hull lines thin on parts behind the hips and thicken a touch in front (the bone exists once the skeleton does).
+  let inkDepthBone: THREE.Object3D | null = null;
+  const inkHull = <T extends THREE.Material | THREE.Material[]>(m: T): T => {
+    if (inkAmount > 0)
+      for (const x of Array.isArray(m) ? m : [m]) {
+        enableInkHull(x as THREE.ShaderMaterial, { amount: inkAmount, px: inkPx, depthRef: inkDepthBone });
+        inkMats.push(x as THREE.ShaderMaterial);
+      }
+    return m;
+  };
+  const skinnedOutlineMat = trackMat(inkHull(createSkinnedOutlineMaterial(outlineColor, outlineThick, false)));
+  const headOutlineMat = trackMat(inkHull(createSkinnedOutlineMaterial(outlineColor, outlineThick, true)));
 
   const addTrackedMesh = (mesh: THREE.Mesh, withOutline = false): THREE.Mesh => {
-    const visibleIn3D = withOutline && outlineWeight > 0.2;
+    const visibleIn3D = (withOutline && outlineWeight > 0.2) || inkFull;
     const thick = 0.0011 + Math.max(0.35, outlineWeight) * 0.0012;
     if (mesh instanceof THREE.SkinnedMesh) {
       const ol = new THREE.SkinnedMesh(mesh.geometry, skinnedOutlineMat);
@@ -672,6 +690,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       Object.defineProperty(mesh.userData, 'siblingOutline', { value: ol, configurable: true });
     } else {
       const outline = createOutlineMesh(mesh, outlineColor, thick);
+      inkHull(outline.material);
       outline.userData.visibleIn3D = visibleIn3D;
       outline.visible = visibleIn3D;
       if (Array.isArray(outline.material)) materials.push(...outline.material);
@@ -680,6 +699,29 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     return mesh;
   };
+  // Meshes without a hull (species parts, the add-on's own meshes) get the same one once they are on the rig.
+  const rigidHullMat = trackMat(inkHull(createOutlineMaterial(outlineColor, 0.0011 + Math.max(0.35, outlineWeight) * 0.0012)));
+  const inkLines = createInkLineManager(root, profile, {
+    headCenter: () => (bonesByName.head ? bonesByName.head.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.06, 0)) : null),
+    attachHull: (mesh) => {
+      const skinned = mesh as THREE.SkinnedMesh;
+      const sol = skinned.isSkinnedMesh ? new THREE.SkinnedMesh(mesh.geometry, skinnedOutlineMat) : null;
+      const ol: THREE.Mesh = sol ?? new THREE.Mesh(mesh.geometry, rigidHullMat);
+      // Named apart from the part so name lookups (`species_tail_*`, `bionic_*`) never pick up the hull.
+      ol.name = `ink_hull:${mesh.name || 'mesh'}`;
+      ol.frustumCulled = false;
+      ol.userData.isOutline = true;
+      ol.userData.visibleIn3D = inkFull;
+      ol.visible = inkFull;
+      linkOutline(ol, mesh);
+      mesh.add(ol);
+      if (sol) {
+        sol.bindMode = skinned.bindMode;
+        sol.bind(skinned.skeleton, skinned.bindMatrix.clone());
+      }
+      return ol;
+    },
+  });
 
   endEvaluation();
   const endSkeleton = measure('skeleton');
@@ -731,6 +773,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const pad = pal.handlingBag ? attachHandLoad(activeHand, bonesByName) : undefined;
   root.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton([...bones, ...softSlots, ...(pad ? [pad.bone] : []), ...extensionBones]);
+  inkDepthBone = bonesByName.hips ?? null;
+  for (const m of inkMats) m.userData.inkDepthRef = inkDepthBone;
   skeleton.calculateInverses();
 
   const childTargetMap: Record<number, number> = {
@@ -853,10 +897,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   ): THREE.SkinnedMesh | null => {
     let material: THREE.Material | THREE.Material[] = masked ? headOutlineMat : skinnedOutlineMat;
     if (name === 'head_skin') {
-      const cavityOutlineMat = trackMat(headOutlineMat.clone());
+      const cavityOutlineMat = trackMat(inkHull(headOutlineMat.clone()));
       cavityOutlineMat.visible = false;
-      const contour = trackMat(createSkinnedOutlineMaterial(outlineColor, outlineThick, true));
-      contour.defines = { HEAD_CONTOUR: 1 };
+      const contour = trackMat(inkHull(createSkinnedOutlineMaterial(outlineColor, outlineThick, true)));
+      contour.defines = { ...contour.defines, HEAD_CONTOUR: 1 };
       material = [contour, cavityOutlineMat];
     }
     const ol = new THREE.SkinnedMesh(geo, material);
@@ -1009,6 +1053,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   torsoMesh.bind(skeleton);
   pad?.bind(torsoMesh);
   root.add(torsoMesh);
+  // Drawn-in marks (Phase 3): short ink strokes on the skin for the anime styles; mods add theirs (registerInkMark).
+  const inkMarks = inkAmount > 0 ? createInkMarks({ torso: torsoMesh, color: outlineColor, amount: inkAmount, allowAdult: allowAdultContent }) : null;
+  let inkMarkVolumes: unknown;
+  const baseMarksOff: Array<() => void> = [];
+  const syncInkMarks = () => {
+    if (!inkMarks) return;
+    // Base marks follow the body: re-placed whenever the shade volumes are refitted.
+    const vols = (root.userData as { shadeVolumes?: { chest: Array<{ c: THREE.Vector3; r: number; prot: number }> } | null }).shadeVolumes;
+    if (vols !== inkMarkVolumes) {
+      inkMarkVolumes = vols;
+      for (const off of baseMarksOff.splice(0)) off();
+      for (const [id, spec] of baseInkMarks(torsoMesh, vols?.chest ?? [])) baseMarksOff.push(inkMarks.add(id, spec));
+    }
+    inkMarks.refresh();
+  };
   // Surface regions (T-2518) rewrite torso_skin in place: refinement appends vertices (original indices never move),
   // heights are baked into the rest shape and pose correctives become GPU morph targets. Deformers always start from
   // the latest rest shape and only the vertices they move (plus a one-ring) get new normals.
@@ -1096,7 +1155,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
   // Masked (T-2546): the ink thins out around skin appendage roots and body-port openings/canals, where the inverted
   // hull would otherwise poke through folds or interior cavities as dark flecks in soft-anime-cel.
-  const torsoOutline = attachSkinnedOutline('torso_skin', torsoGeo, true, outlineWeight >= 0.7, torsoMesh);
+  const torsoOutline = attachSkinnedOutline('torso_skin', torsoGeo, true, outlineWeight >= 0.7 || inkFull, torsoMesh);
   const torsoCavityOutlineMat = torsoOutline ? trackMat(headOutlineMat.clone()) : null;
   if (torsoCavityOutlineMat) torsoCavityOutlineMat.visible = false;
   let portSystem: TorsoPortSystem | null = null;
@@ -1530,7 +1589,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           secondary: name === 'skirt' ? 'tube' : undefined,
         });
     }
-    const outline = attachSkinnedOutline(name, geo, false, addOutline && outlineWeight >= 0.45, mesh);
+    const outline = attachSkinnedOutline(name, geo, false, (addOutline && outlineWeight >= 0.45) || inkFull, mesh);
     if (outline) garmentMeshes.add(outline);
     if (name === 'thigh' || name === 'shin' || name === 'pelvis_bottoms') bendPanels.push({ mesh, outline });
     return mesh;
@@ -2401,7 +2460,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     regionVerts: (id) => regionsById.get(id)?.handle.regionVerts() ?? null,
     softTissue,
     // Appendage outlines read the per-vertex aOutlineMask (thin where they lie on the skin).
-    attachOutline: (name, geo) => attachSkinnedOutline(name, geo, true, outlineWeight >= 0.7),
+    attachOutline: (name, geo) => attachSkinnedOutline(name, geo, true, outlineWeight >= 0.7 || inkFull),
     allowAdult: allowAdultContent,
     deferBind: () => attachmentsMounting || attachmentsUpdating,
   });
@@ -3225,6 +3284,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           registerObjectProfile,
           registerSoftBody,
           registerShadowBias: (id, painter) => shadeProxies.registerShadowBias(id, painter),
+          registerInkMark: (id, spec) => inkMarks?.add(id, spec) ?? (() => {}),
           registerSkinAppendage: (spec) => {
             const handle = skinAppendages?.register(spec) ?? null;
             if (!handle) return null;
@@ -4374,6 +4434,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       void _wTmpD;
     }
     shadeProxies.refresh();
+    inkLines.refresh();
+    syncInkMarks();
   };
 
   // Named skin sites (soft-body ids, chest/pelvis anchors, belly, sternum) plus a tangent offset, snapped to the skin.
@@ -4695,6 +4757,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (disposed) return;
     restoreElbows();
     disposed = true;
+    inkMarks?.dispose();
     // Release the exact attributes the renderer uploaded before contact
     // cleanup removes skinStretch or the region planner restores pristine data.
     torsoGeo.dispose();
@@ -4941,6 +5004,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   };
   shadeProxies.refresh();
+  inkLines.refresh();
+  syncInkMarks();
   return {
     kind: 'procedural',
     garments,
@@ -5167,6 +5232,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       adjustments?.afterFit();
       shadeProxies.invalidate();
       shadeProxies.refresh();
+      inkLines.invalidate();
+      inkLines.refresh();
+      inkMarks?.invalidate();
+      syncInkMarks();
       finish();
       return true;
     },
