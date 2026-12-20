@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
-import { createInkIdMaterial, INK_PART_CAVITY, INK_PART_QUIET, INK_PART_QUIET_MOUTH } from './ink-lines';
+import { createInkIdMaterial, INK_PART_CAVITY, INK_PART_EAR, INK_PART_QUIET, INK_PART_QUIET_MOUTH } from './ink-lines';
 
 export interface FlatAnimeLineartOptions {
   inkColor: THREE.Color;
@@ -39,6 +39,7 @@ uniform float uGapEps;
 uniform float uGapFold;
 uniform float uWorldPerPx;
 uniform float uMouthLowerInk;
+uniform float uEarFold;
 /** Share of the line that came from an open mouth's lip line (it takes the lip ink colour). */
 float gMouthInk = 0.0;
 
@@ -112,6 +113,8 @@ float partLineInk(vec2 uv) {
   float partC = mod(floor(C.z + 0.5), 64.0);
   bool mouth = partC == ${INK_PART_QUIET_MOUTH}.0;
   bool quiet = mouth || partC == ${INK_PART_QUIET}.0;
+  // The outer ear: its outline as usual, but inside only its deepest folds (one or two drawn lines) and no creases.
+  bool ear = partC == ${INK_PART_EAR}.0;
   float ink = 0.0;
   float mouthInk = 0.0;
   for (int r = 1; r <= 3; r++) {
@@ -123,6 +126,11 @@ float partLineInk(vec2 uv) {
       vec2 o = vec2(cos(a), sin(a)) * fr;
       vec4 Q = sampleId(uv + o * uTexel);
       float line = quiet ? (idIsBg(Q) ? 1.0 : 0.0) : occluderInk(C, Q, fr);
+      if (ear) {
+        // The ear has no hull: its outline against the background is drawn here; inside, only folds deeper than uEarFold.
+        if (idIsBg(Q)) line = 1.0;
+        else if (floor(Q.z + 0.5) == floor(C.z + 0.5)) line = C.w - Q.w > max(uGapFold, uEarFold) + 1.5 * slopeGap(idNormal(C), fr) ? 1.0 : 0.0;
+      }
       if (mouth && idIsCavity(Q)) {
         // An open mouth: the upper lip (the opening below it) takes the full line, the lower lip a light one.
         float lip = mix(uMouthLowerInk, 1.0, clamp(0.5 - sin(a) * 0.75, 0.0, 1.0)) * ring;
@@ -133,7 +141,7 @@ float partLineInk(vec2 uv) {
     }
     if (ink >= 1.0) break;
   }
-  if (!quiet && uCreaseGain > 0.01) ink = max(ink, creaseInk(uv, C) * 0.8 * uCreaseGain);
+  if (!quiet && !ear && uCreaseGain > 0.01) ink = max(ink, creaseInk(uv, C) * 0.8 * uCreaseGain);
   gMouthInk = mouthInk > ink ? 1.0 : 0.0;
   return max(ink, mouthInk);
 }
@@ -262,6 +270,12 @@ void main() {
  * ring that makes the opening read as a cut-out. The lips' silhouette against the background keeps the normal ink.
  */
 const MOUTH_LOWER_INK = 0.3;
+/**
+ * Inside an outer ear (INK_PART_EAR) a fold is inked only where it is at least this deep (m, and never less than the
+ * body's fold gap): in practice the helix rim's line over the scapha and nothing smaller, so the ear reads as a flat
+ * shape with one drawn inner line. 0.012 leaves the outline alone; 0.003 adds a concha mark (nose-ears options).
+ */
+export const EAR_FOLD_GAP = 0.006;
 const MOUTH_INK = new THREE.Color('#6b2632');
 
 function isTranslucentOverlay(obj: THREE.Object3D): boolean {
@@ -417,6 +431,7 @@ export class FlatAnimeLineartPass {
       uGapFold: { value: 0.02 },
       uWorldPerPx: { value: 0.005 },
       uMouthLowerInk: { value: MOUTH_LOWER_INK },
+      uEarFold: { value: EAR_FOLD_GAP },
     };
     const mat = new THREE.ShaderMaterial({
       vertexShader: POST_VERTEX_SHADER,

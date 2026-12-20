@@ -420,16 +420,22 @@ export function paintUniversalHumanSkinCanvas(
   drawSoftOval(ctx, noseTip[0] + 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28 * noseShadowScale);
   drawSoftOval(ctx, noseTip[0] - 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38 * noseShadowScale);
   drawSoftOval(ctx, noseTip[0] + 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38 * noseShadowScale);
-  drawSoftOval(ctx, noseBridge[0], noseBridge[1], 8, 26, ramps.skin.highlight, 0.2 * (isCleanAnime ? 0.35 : 0.85));
-  drawSoftOval(ctx, noseTip[0], noseTip[1] - 2, isCleanAnime ? 6 : 10, isCleanAnime ? 5 : 7, ramps.skin.highlight, isCleanAnime ? 0.26 : 0.18);
+  // A painted face draws its nose (a tick from the front, a flat mark at 3/4): no soft bridge or tip highlight, which
+  // shows as a pale streak down the cheek in profile. A snout or beak keeps its own nose.
+  if (!opts.paintedFace || snout || beaked) {
+    drawSoftOval(ctx, noseBridge[0], noseBridge[1], 8, 26, ramps.skin.highlight, 0.2 * (isCleanAnime ? 0.35 : 0.85));
+    drawSoftOval(ctx, noseTip[0], noseTip[1] - 2, isCleanAnime ? 6 : 10, isCleanAnime ? 5 : 7, ramps.skin.highlight, isCleanAnime ? 0.26 : 0.18);
+  }
 
   // Philtrum columns & subtle mentolabial chin crease
   drawSoftOval(ctx, mouthC[0], (noseTip[1] + upperLipTop[1]) * 0.5, 5, 11, ramps.skin.subsurface, 0.2 * noseShadowScale);
   drawSoftOval(ctx, mouthC[0], lowerLipBot[1] + 7, 26, 7, ramps.skin.midShade, 0.22 * (isCleanAnime ? 0.32 : 0.9));
 
-  // Ears warm rose subsurface
-  drawSoftOval(ctx, W * 0.21, lEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
-  drawSoftOval(ctx, W * 0.79, rEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
+  // Ears warm rose subsurface. A painted face draws its ears flat (one skin tone, drawn inner lines).
+  if (!opts.paintedFace) {
+    drawSoftOval(ctx, W * 0.21, lEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
+    drawSoftOval(ctx, W * 0.79, rEye[1] + 14, 24, 30, ramps.skin.blush, 0.18 + flushPct * 0.12);
+  }
 
   // Subtle cooler jaw & under-chin contour
   drawSoftOval(ctx, chinTip[0], chinTip[1] + 20, 62, 18, ramps.skin.midShade, isCleanAnime ? 0.08 : 0.26);

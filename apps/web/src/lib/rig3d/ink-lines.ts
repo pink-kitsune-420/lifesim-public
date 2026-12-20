@@ -56,6 +56,12 @@ export const INK_PART_QUIET = 63;
 export const INK_PART_QUIET_MOUTH = 62;
 /** The mouth interior behind a painted face (teeth, tongue, cavity): it draws no lines of its own. */
 export const INK_PART_CAVITY = 61;
+/**
+ * The outer ear (the head's own ear and a species pinna). Its outline is inked like any part, but inside it the line
+ * pass draws no creases and only folds deeper than `earFoldGap` (flat-anime-lineart.ts), so an anime ear reads as a
+ * flat shape with one or two drawn inner lines instead of every crease of the 3D ear.
+ */
+export const INK_PART_EAR = 60;
 
 /**
  * Feature windows a mesh keeps quiet in the line pass (a painted face): bind position → canvas UV, eye centres
@@ -251,6 +257,7 @@ export function computeInkAttribute(
       out[i * 2] = Math.min(0.85, taper);
       out[i * 2 + 1] = slot * 64 + (cls === 'hair' ? 1 : (parts[best] ?? 1));
     }
+    if (cls === 'body') markEar(mesh, out);
     return attr;
   }
   // Rigid mesh: one part; pointed parts and hair locks taper toward their far end.
@@ -285,8 +292,31 @@ export function computeInkAttribute(
     return attr;
   }
   for (let i = 0; i < pos.count; i++) out[i * 2 + 1] = slot * 64 + part;
+  if (cls === 'body') markEar(mesh, out);
   return attr;
 }
+
+/**
+ * The outer ear's vertices take `INK_PART_EAR`: all of a mesh with `userData.inkEar` (a species pinna), or the ones a
+ * geometry lists in `userData.inkEarVerts` (the head's own ears). They get no hull: the hull would trace every curl
+ * of the 3D ear, so the line pass draws the ear's outline itself.
+ */
+function markEar(mesh: THREE.Mesh, out: Float32Array) {
+  const n = out.length / 2;
+  const set = (i: number) => {
+    out[i * 2] = EAR_HULL_TAPER;
+    out[i * 2 + 1] = INK_CLASS.body * 64 + INK_PART_EAR;
+  };
+  if (mesh.userData.inkEar) {
+    for (let i = 0; i < n; i++) set(i);
+    return;
+  }
+  const ears = mesh.geometry.userData.inkEarVerts as ArrayLike<number> | undefined;
+  if (!ears) return;
+  for (let k = 0; k < ears.length; k++) if (ears[k]! < n) set(ears[k]!);
+}
+/** Hull taper on the outer ear (0.95 = the narrowest the hull goes). */
+const EAR_HULL_TAPER = 0.95;
 
 // ---------------------------------------------------------------------------------------------------------------
 // Hull shader

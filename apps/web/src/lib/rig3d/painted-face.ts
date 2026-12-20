@@ -18,7 +18,7 @@ import type { InkFaceWindows } from './ink-lines';
 import { resolveBodyPlanDescriptor } from './body-plan';
 import { resolveEyeSocketSpec } from './face-landmarks';
 import { muzzleByHead } from './muzzle-fit';
-import { designedShadingAmount } from './shade-proxy';
+import { designedShadingAmount, designedShadingStyle } from './shade-proxy';
 import type { RigStyleProfile } from './style-profile';
 import { FACE_PAINT_REST_ATTR } from './universal-human-data';
 
@@ -56,6 +56,8 @@ export interface PaintedFaceViewWeights {
   yaw: number;
   pitch: number;
   noseFlat: number;
+  /** How much of the drawn three-quarter nose shows (0 from the front and in profile). */
+  noseMark: number;
   chinSharp: number;
   widenL: number;
   widenR: number;
@@ -64,10 +66,26 @@ export interface PaintedFaceViewWeights {
   biasR: number;
 }
 
+/**
+ * How the anime styles draw the nose away from the front. The 3D nose stays anatomical; only its drawing changes.
+ * - `shadow`: the nose stays flat into 3/4 and a small flat shadow shape on its far side carries it; toward profile
+ *   the real nose comes out for the silhouette.
+ * - `tick`: the same, with a short drawn tick down the far side and under the tip instead of the shadow.
+ * - `nose3d`: the 3D nose comes back from just off the front (the look before), with no drawn mark.
+ */
+export type DrawnNose = 'shadow' | 'tick' | 'nose3d';
+export const DRAWN_NOSE_DEFAULT: DrawnNose = 'shadow';
+function drawnNose(): DrawnNose {
+  return DRAWN_NOSE_DEFAULT;
+}
+/** Yaw (rad) where the drawn nose's 3D shape starts to come out, and where it is fully out (the profile silhouette). */
+export const NOSE_OUT: [number, number] = [0.5, 1.25];
+
 /** Corrective weights for a head turned `yaw` (rad, + = camera toward the character's left) and `pitch` from the camera. */
-export function paintedFaceViewWeights(yaw: number, pitch: number, amount = 1): PaintedFaceViewWeights {
+export function paintedFaceViewWeights(yaw: number, pitch: number, amount = 1, nose3d = drawnNose() === 'nose3d'): PaintedFaceViewWeights {
   const ay = Math.abs(yaw);
-  const nose = 1 - THREE.MathUtils.smoothstep(ay, 0.12, 1.1);
+  const nose = nose3d ? 1 - THREE.MathUtils.smoothstep(ay, 0.12, 1.1) : 1 - THREE.MathUtils.smoothstep(ay, NOSE_OUT[0], NOSE_OUT[1]);
+  const mark = nose3d ? 0 : THREE.MathUtils.smoothstep(ay, 0.05, 0.5) * (1 - THREE.MathUtils.smoothstep(ay, 0.9, 1.35));
   const chin = THREE.MathUtils.smoothstep(ay, 0.45, 1.45);
   // The far eye widens and wins over the nose bridge through 3/4, then gives way as the head nears profile, where it
   // is behind the face.
@@ -79,6 +97,7 @@ export function paintedFaceViewWeights(yaw: number, pitch: number, amount = 1): 
     yaw,
     pitch,
     noseFlat: amount * nose,
+    noseMark: amount * mark,
     chinSharp: amount * chin,
     // The far eye is the one on the side turning away: camera toward the left (+yaw) makes the right eye far.
     widenL: yaw < 0 ? far : 1,
@@ -238,6 +257,13 @@ export function createPaintedFace(input: PaintedFaceInput) {
     uFaceEyeBias: { value: new THREE.Vector2(0, 0) },
     /** Mouth window in canvas UV (cx, cy, rx, ry), mapped from the rest positions; zero radii when there is none. */
     uFaceMouthWin: { value: new THREE.Vector4(0, 0, 0, 0) },
+    /** Drawn three-quarter nose: (shadow amount, tick amount, far side in canvas x (±1), 0). */
+    uFaceNoseMark: { value: new THREE.Vector4(0, 0, 1, 0) },
+    /** The nose tip in canvas UV and the head radius in UV (the marks' unit). */
+    uFaceNoseGeo: { value: new THREE.Vector4(nose.x / SIZE, 1 - nose.y / SIZE, r / SIZE, 0) },
+    /** The shadow shape multiplies the skin by the style's designed shadow; the tick takes the face's ink. */
+    uFaceNoseShade: { value: new THREE.Color(designedShadingStyle(profile).shadow) },
+    uFaceNoseInk: { value: new THREE.Color(deriveSkinInk(pal.skinShade, style)) },
   };
   // The mouth window covers the lips and the corners' travel, and stays clear of the nose tick and the blush.
   if (seam && !muzzle) {
@@ -405,6 +431,8 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const rot = new THREE.Matrix3().setFromMatrix4(toFace);
   const rotInv = rot.clone().invert();
   const smooth = THREE.MathUtils.smoothstep;
+  /** Face-space box (m) of the nose: what stands out of the face plane between the eyes and the upper lip. */
+  const noseBox = new THREE.Box2(new THREE.Vector2(noseF.x, noseF.y), new THREE.Vector2(noseF.x, noseF.y));
   for (let i = 0; i < n; i++) {
     faceOf(p.fromBufferAttribute(pos, i), q);
     if (q.z < -0.05) continue;
@@ -441,6 +469,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
     if (wn > 0) {
       const t = THREE.MathUtils.clamp((q.y - mouthF.y) / Math.max(1e-4, -mouthF.y), 0, 1);
       const plane = THREE.MathUtils.lerp(lipZ, bridgeZ, t);
+      if (wn > 0.3 && q.z - plane > 0.002) noseBox.expandByPoint(new THREE.Vector2(q.x, q.y));
       const back = Math.max(0, q.z - plane) * wn * 0.85;
       if (back > 0) {
         _o.set(0, 0, -back).applyMatrix3(rotInv);
@@ -522,6 +551,10 @@ export function createPaintedFace(input: PaintedFaceInput) {
       inf[2] = muzzle ? 0 : last.chinSharp;
     }
     uniforms.uFaceEyeWiden.value.set(last.widenL, last.widenR);
+    // The drawn nose's mark sits on the side turning away: camera toward the left (+yaw) puts it on the right (−x).
+    const nose = muzzle ? 0 : last.noseMark;
+    const kind = drawnNose();
+    uniforms.uFaceNoseMark.value.set(kind === 'shadow' ? nose : 0, kind === 'tick' ? nose : 0, yaw > 0 ? -1 : 1, 0);
     setBias();
     return last;
   }
@@ -546,7 +579,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
         .replace('#include <common>', `#include <common>\n${FACE_PAINT_FRAGMENT_PARS}`)
         .replace('#include <emissivemap_fragment>', `${FACE_PAINT_FRAGMENT}\n#include <emissivemap_fragment>`);
     };
-    mat.customProgramCacheKey = () => `${prevKey()}-facepaint2`;
+    mat.customProgramCacheKey = () => `${prevKey()}-facepaint3`;
     mat.needsUpdate = true;
   }
 
@@ -555,7 +588,11 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const cornerR = canvasOf(faceOf(landmarkPoint(headGeo, landmarks.mouthRight, _v)));
   const mouthRx = Math.max(Math.abs(cornerL.x - cornerR.x) * 0.5 * 1.3, layout.r * 0.2);
   const mouthRy = Math.max(Math.abs(mouth.y - lipTop.y) * 2.2, layout.r * 0.29);
-  const noseR = new THREE.Vector2(layout.r * 0.34, layout.r * 0.38);
+  // The quiet nose window covers the whole nose, however big the head's nose is (a goblin's, a dwarf's).
+  const noseR = new THREE.Vector2(
+    Math.max(layout.r * 0.34, Math.max(noseF.x - noseBox.min.x, noseBox.max.x - noseF.x) * k * 1.3),
+    Math.max(layout.r * 0.38, Math.max(noseF.y - noseBox.min.y, noseBox.max.y - noseF.y) * k * 1.3),
+  );
   const inkWindows: InkFaceWindows = {
     frame: toUv,
     eyes: uniforms.uFaceEyes.value,
@@ -659,6 +696,25 @@ if (max(uFaceEyeBias.x, uFaceEyeBias.y) > 0.0 && vFacePaint.z > -0.04) {
 }`;
 
 const FACE_PAINT_FRAGMENT_PARS = /* glsl */ `
+uniform vec4 uFaceNoseMark;
+uniform vec4 uFaceNoseGeo;
+uniform vec3 uFaceNoseShade;
+uniform vec3 uFaceNoseInk;
+float faceNoseTri(vec2 p, vec2 a, vec2 b, vec2 c) {
+  vec2 e0 = b - a, e1 = c - b, e2 = a - c;
+  vec2 v0 = p - a, v1 = p - b, v2 = p - c;
+  vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+  vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+  vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+  float s = sign(e0.x * e2.y - e0.y * e2.x);
+  vec2 d = min(min(vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)), vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+    vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+  return -sqrt(d.x) * sign(d.y);
+}
+float faceNoseSeg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
 uniform sampler2D uFacePaintMap;
 uniform float uFacePaintOn;
 uniform vec4 uFaceEyes;
@@ -673,8 +729,24 @@ vec2 facePaintWiden(vec2 uv, vec2 c, float widen) {
 }`;
 
 // Features go into the surface colour, so they take the face's own light (the face front stays lit): no halo.
+// The drawn three-quarter nose is a shape in canvas space (units of the head radius, y up, +x = the far side): a flat
+// shadow down the far side of the nose and under its tip, or a short tick there. Its derivatives are taken before
+// any branch on the surface.
 const FACE_PAINT_FRAGMENT = /* glsl */ `
 #ifdef FACE_PAINT
+vec2 fnq = (vFacePaint.xy - uFaceNoseGeo.xy) / uFaceNoseGeo.z;
+fnq.x *= uFaceNoseMark.z;
+float fnShadow = faceNoseTri(fnq, vec2(0.012, 0.15), vec2(0.052, -0.005), vec2(-0.02, -0.032));
+float fnTick = min(faceNoseSeg(fnq, vec2(0.03, 0.115), vec2(0.05, 0.0)), faceNoseSeg(fnq, vec2(0.05, 0.0), vec2(0.012, -0.022))) - 0.011;
+float fnAaS = max(fwidth(fnShadow), 1e-5) * 0.75;
+float fnAaT = max(fwidth(fnTick), 1e-5) * 0.75;
+if (uFaceNoseMark.x + uFaceNoseMark.y > 0.001 && vFacePaint.z > -0.07) {
+  float fnOn = uFacePaintOn * smoothstep(-0.07, -0.05, vFacePaint.z);
+  float fnS = (1.0 - smoothstep(-fnAaS, fnAaS, fnShadow)) * uFaceNoseMark.x * fnOn;
+  float fnT = (1.0 - smoothstep(-fnAaT, fnAaT, fnTick)) * uFaceNoseMark.y * fnOn;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uFaceNoseShade, fnS * 0.7);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uFaceNoseInk, fnT * 0.85);
+}
 if (uFacePaintOn > 0.0 && vFacePaint.z > -0.07) {
   vec2 fuv = vFacePaint.xy;
   if (uFaceEyeWiden.x > 1.0) fuv = facePaintWiden(fuv, uFaceEyes.xy, uFaceEyeWiden.x);

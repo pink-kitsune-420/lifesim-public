@@ -6,7 +6,7 @@ import { createMobility, trimResidual, hasHand, hasFoot, supportsLegEquipment, r
 import {auxiliaryEyes} from './auxiliary-eyes';
 import { repairPlan } from '@lifesim/bundled';
 import {partnerPort,registerHandEndpoint} from './pair-hands';
-import { pigmentEars,mountPinnae } from './auricle';
+import { pigmentEars,mountPinnae,outerEarVertices } from './auricle';
 import { fitLiner } from './lid-ink';
 import {fitPiercings} from './ear-piercing';
 import {fittedMark,registerMarkSurface} from './skin-pick';
@@ -936,7 +936,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // 3. Core Skinned Body Meshes (head_skin + torso_skin + eyelashes)
   const headGeo = trackGeo(buildHeadGeometry(ev));
   applySpeciesMarkings(headGeo, ev, bodyPlan, pal);
-  pigmentEars(headGeo, bodyPlan.headMorph, pal);
+  pigmentEars(headGeo, bodyPlan.headMorph, pal, paintsFace);
   const liner = fitLiner(headGeo, pal, ramps, profile);
   skinMat.defines = { ...skinMat.defines, FITTED_LINER: 1 };
   skinMat.userData.liner = liner.uniforms;
@@ -2112,7 +2112,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   if (ev.cranium) {
     const features = headBone.getObjectByName('species_head_'+bodyPlan.headMorph)!;
     mountPinnae(headMesh,features,headJoint,skeleton,trackGeo,(mesh,ids)=>registerMarkSurface(mesh,'head',asset.headTris,ids));
+    // A species pinna is all outer ear to the line art.
+    for (const o of features.children) if (/^species_pinna_/.test(o.name)) o.userData.inkEar = true;
   }
+  // The head's own ears: the anime styles draw them simply (ink-lines.ts INK_PART_EAR).
+  if (inkAmount > 0) headMesh.geometry.userData.inkEarVerts = outerEarVertices(headMesh.geometry, [ev.oralLandmarks.earLobeL, ev.oralLandmarks.earLobeR]);
   const bionicController = createBionicLimbController({ pal, ev, skeleton, body:torsoMesh, hideLegs: topologyMetrics.hideBipedalLegs });
   const geneticController = createGeneticModsController({ pal, bonesByName, ev });
   const internalOrgansController = createInternalOrgansController({

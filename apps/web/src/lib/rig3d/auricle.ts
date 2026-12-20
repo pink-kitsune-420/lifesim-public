@@ -252,7 +252,7 @@ export function growEars(a: DecodedHumanAsset, p: Float32Array, head: string, la
   return { asset, bodyPos, cranium: p };
 }
 
-export function pigmentEars(g: THREE.BufferGeometry, head: string, pal: RigPalette) {
+export function pigmentEars(g: THREE.BufferGeometry, head: string, pal: RigPalette, flat = false) {
   if (!shapes[head]) return;
   const n = g.getAttribute('position').count;
   g.userData.earStart = n - extra;
@@ -265,6 +265,9 @@ export function pigmentEars(g: THREE.BufferGeometry, head: string, pal: RigPalet
     satyr = head === 'satyr';
   const outer = dry ? new THREE.Color('#407353') : satyr ? new THREE.Color('#754836').lerp(hair, 0.31) : fur ? hair : skin;
   const inner = dry ? new THREE.Color('#bdd86c') : satyr ? shade : new THREE.Color('#d88c99').lerp(skin, 0.28).lerp(shade, 0.38).multiplyScalar(0.61);
+  // Drawn flat (a painted anime face): the inner bowl is one tone with a hard edge, no ridge or crease shading. Its
+  // tone sits between the skin and the full inner pigment, so the bowl reads as a drawn shape, not a dark hole.
+  const flatInner = flat && !dry && !satyr && !fur ? skin.clone().lerp(inner, 0.45) : inner;
   const c = new THREE.Color();
   for (const [s] of sides.entries())
     for (let j = 0; j < count; j++) {
@@ -275,10 +278,18 @@ export function pigmentEars(g: THREE.BufferGeometry, head: string, pal: RigPalet
       const y = -Math.cos(turn);
       const ridge = Math.exp(-(((y - 0.43 + 0.19 * t) / 0.19) ** 2));
       const bowl = THREE.MathUtils.smoothstep(z, 0.13, 0.81) * Math.sin(Math.PI * t) ** 0.55;
+      const id = index(n - extra, s, j);
+      if (flat) {
+        // The bowl's middle (away from the root and the tip) is the inner tone; the root ring blends into the head.
+        const inside = bowl * (1 - 0.62 * ridge) > 0.3 && t > 0.14 ? 1 : 0;
+        c.copy(outer).lerp(flatInner, inside);
+        const strength = dry || satyr || fur ? THREE.MathUtils.smoothstep(t, 0, 0.21) : inside * THREE.MathUtils.smoothstep(t, 0, 0.21);
+        tint.setXYZW(id, c.r, c.g, c.b, 1 - strength);
+        continue;
+      }
       c.copy(outer).lerp(inner, bowl * (1 - 0.62 * ridge));
       const crease = Math.exp(-(((y - 0.72 + 0.2 * t) / 0.16) ** 2));
       c.multiplyScalar(1 + bowl * (0.13 * ridge - 0.36 * crease - 0.16));
-      const id = index(n - extra, s, j);
       const strength = THREE.MathUtils.smoothstep(t, 0, 0.21) * (dry || satyr || fur ? 1 : Math.sqrt(bowl));
       tint.setXYZW(id, c.r, c.g, c.b, 1 - strength);
     }
@@ -416,6 +427,10 @@ export function mountPinnae(
   // All attributes stay shared with the full outline and expression mesh.
   const skin = track(new THREE.BufferGeometry());
   for (const [name, attr] of Object.entries(source.attributes)) skin.setAttribute(name, attr);
+  // The painted face's corrective shapes and the head's shading volume (userData.shadeHead) stay with the head.
+  skin.morphAttributes = source.morphAttributes;
+  skin.morphTargetsRelative = source.morphTargetsRelative;
+  skin.userData = { ...source.userData };
   skin.addGroup(0, rest.length, 0);
   for (const group of source.groups.slice(1)) {
     skin.addGroup(rest.length, group.count, group.materialIndex);
@@ -441,4 +456,63 @@ export function mountPinnae(
     register(pinna, ids);
     container.add(pinna);
   }
+}
+
+/**
+ * The head's own outer ears: render indices of the ear's vertices, for drawing the ears simply in the anime styles
+ * (ink-lines.ts `INK_PART_EAR`; the shape is not changed). The ear's mesh is about three times denser than the scalp
+ * around it, so it is grown from the ear's inside vertices across short edges only (under 8 % of the ear's size),
+ * within a box from its upper helix walk (`rim`) down to the lobe landmark.
+ */
+export function outerEarVertices(g: THREE.BufferGeometry, lobes: [THREE.Vector3, THREE.Vector3]): Uint32Array {
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  const index = g.index;
+  if (!index) return new Uint32Array(0);
+  const links = new Map<number, number[]>();
+  const link = (a: number, b: number) => {
+    const l = links.get(a);
+    if (l) l.push(b);
+    else links.set(a, [b]);
+  };
+  for (let k = 0; k + 2 < index.count; k += 3) {
+    const t = [index.getX(k), index.getX(k + 1), index.getX(k + 2)];
+    for (let j = 0; j < 3; j++) {
+      link(t[j]!, t[(j + 1) % 3]!);
+      link(t[(j + 1) % 3]!, t[j]!);
+    }
+  }
+  const out: number[] = [];
+  const p = new THREE.Vector3(),
+    q = new THREE.Vector3();
+  for (const [s, { sign, rim, inside }] of sides.entries()) {
+    const lo = lobes[s]!.clone(),
+      hi = lobes[s]!.clone();
+    for (const i of [...rim, ...inside]) {
+      if (i >= pos.count) return new Uint32Array(0);
+      p.fromBufferAttribute(pos, i);
+      lo.min(p);
+      hi.max(p);
+    }
+    const size = lo.distanceTo(hi);
+    const margin = size * 0.1,
+      maxEdge = size * 0.082;
+    const medial = (sign > 0 ? lo.x : -hi.x) - size * 0.33;
+    const inBox = (i: number) => {
+      p.fromBufferAttribute(pos, i);
+      return sign * p.x >= medial && p.y >= lo.y - margin && p.y <= hi.y + margin && p.z >= lo.z - margin && p.z <= hi.z + margin;
+    };
+    const seen = new Set<number>(inside);
+    const stack = [...inside];
+    while (stack.length) {
+      const a = stack.pop()!;
+      q.fromBufferAttribute(pos, a);
+      for (const b of links.get(a) ?? []) {
+        if (seen.has(b) || !inBox(b) || p.distanceTo(q) >= maxEdge) continue;
+        seen.add(b);
+        stack.push(b);
+      }
+    }
+    out.push(...seen);
+  }
+  return Uint32Array.from(out.sort((a, b) => a - b));
 }
