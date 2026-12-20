@@ -44,6 +44,24 @@ export const INK_MAX_WORLD_WIDTH = 0.012;
 /** Class slots in a part ID (id = class × 64 + part). Half-float targets hold integers exactly up to 2048. */
 export const INK_CLASS = { body: 0, hair: 1, firstSeparate: 2, lastSeparate: 23, firstFallback: 24, lastFallback: 31 } as const;
 
+/**
+ * A reserved part where the line pass draws only the outer silhouette. A painted face (painted-face.ts) marks its eye
+ * windows with it, because the eyes there are painted lines, not contours of the lids under them.
+ */
+export const INK_PART_QUIET = 63;
+
+/**
+ * Feature windows a mesh keeps quiet in the line pass (a painted face): bind position → canvas UV, eye centres
+ * (lx, ly, rx, ry) and radii, the mouth (u, v, rx, ry) and the nose (u, v, rx, ry; a zero radius turns it off).
+ */
+export interface InkFaceWindows {
+  frame: THREE.Matrix4;
+  eyes: THREE.Vector4;
+  radii: THREE.Vector2;
+  mouth: THREE.Vector4;
+  nose: THREE.Vector4;
+}
+
 const side = (n: string): 'L' | 'R' | null => (/^l[A-Z0-9_]|L$|_l\b|Left/.test(n) ? 'L' : /^r[A-Z0-9_]|R$|_r\b|Right/.test(n) ? 'R' : null);
 
 /** Body part (1..63) of a bone, by name. Unknown bones belong to the trunk. */
@@ -141,6 +159,20 @@ function boneAncestor(o: THREE.Object3D | null): THREE.Bone | null {
 const _p = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _d = new THREE.Vector3();
+
+/**
+ * A builder can thin a mesh's hull in places with a per-vertex `inkTaper` attribute (0..1, same meaning as aInk.x):
+ * the taper becomes the larger of the two. A braid uses it where its cords cross the middle, so its lobes don't all
+ * get a full outline.
+ */
+export const INK_TAPER_ATTR = 'inkTaper';
+function withTaperFloor(geo: THREE.BufferGeometry, attr: THREE.BufferAttribute): THREE.BufferAttribute {
+  const floor = geo.getAttribute(INK_TAPER_ATTR) as THREE.BufferAttribute | undefined;
+  if (!floor || floor.count !== attr.count) return attr;
+  const out = attr.array as Float32Array;
+  for (let i = 0; i < attr.count; i++) out[i * 2] = Math.min(0.95, Math.max(out[i * 2]!, floor.getX(i)));
+  return attr;
+}
 
 /**
  * Computes `aInk` for one mesh. Skinned meshes blend their bones' taper by skin weight and take the part of their
@@ -326,10 +358,21 @@ export function enableInkHull(mat: THREE.ShaderMaterial, opts: { amount: number;
 export function createInkIdMaterial(): THREE.ShaderMaterial {
   const mat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    uniforms: { uInkDepthRef: { value: 0 }, uInkObject: { value: 0 } },
+    uniforms: {
+      uInkDepthRef: { value: 0 },
+      uInkObject: { value: 0 },
+      uInkFaceOn: { value: 0 },
+      uInkFace: { value: new THREE.Matrix4() },
+      uInkFaceEyes: { value: new THREE.Vector4() },
+      uInkFaceRadii: { value: new THREE.Vector2(1, 1) },
+      uInkFaceMouth: { value: new THREE.Vector4(0, 0, 1, 1) },
+      uInkFaceNose: { value: new THREE.Vector4(0, 0, 1, 1) },
+    },
     vertexShader: /* glsl */ `
       attribute vec2 aInk;
       uniform float uInkObject;
+      uniform mat4 uInkFace;
+      varying vec3 vInkFace;
       flat varying float vInkId;
       varying vec3 vInkN;
       varying float vInkDepth;
@@ -348,18 +391,34 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
         #include <skinning_vertex>
         #include <project_vertex>
         vInkId = aInk.y > 0.5 ? aInk.y : uInkObject;
+        vInkFace = (uInkFace * vec4(position, 1.0)).xyz;
         vInkN = transformedNormal;
         vInkDepth = -mvPosition.z;
       }`,
     fragmentShader: /* glsl */ `
       uniform float uInkDepthRef;
+      uniform float uInkFaceOn;
+      uniform vec4 uInkFaceEyes;
+      uniform vec2 uInkFaceRadii;
+      uniform vec4 uInkFaceMouth;
+      uniform vec4 uInkFaceNose;
+      varying vec3 vInkFace;
       flat varying float vInkId;
       varying vec3 vInkN;
       varying float vInkDepth;
       void main() {
         vec3 n = normalize(vInkN);
         if (!gl_FrontFacing) n = -n;
-        gl_FragColor = vec4(n.xy, vInkId, vInkDepth - uInkDepthRef);
+        float id = vInkId;
+        if (uInkFaceOn > 0.5 && vInkFace.z > -0.05) {
+          vec2 a = (vInkFace.xy - uInkFaceEyes.xy) / uInkFaceRadii;
+          vec2 b = (vInkFace.xy - uInkFaceEyes.zw) / uInkFaceRadii;
+          vec2 m = (vInkFace.xy - uInkFaceMouth.xy) / uInkFaceMouth.zw;
+          vec2 o = (vInkFace.xy - uInkFaceNose.xy) / max(uInkFaceNose.zw, vec2(1e-5));
+          float nose = uInkFaceNose.z > 1e-4 ? dot(o, o) : 2.0;
+          if (min(min(dot(a, a), dot(b, b)), min(dot(m, m), nose)) < 1.0) id = floor(id / 64.0) * 64.0 + ${INK_PART_QUIET}.0;
+        }
+        gl_FragColor = vec4(n.xy, id, vInkDepth - uInkDepthRef);
       }`,
   });
   mat.onBeforeRender = (_r, _s, _c, _g, object) => {
@@ -367,6 +426,20 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
     const id = (INK_CLASS.firstFallback + (object.id % slots)) * 64 + 1;
     if (mat.uniforms.uInkObject!.value !== id) {
       mat.uniforms.uInkObject!.value = id;
+      mat.uniformsNeedUpdate = true;
+    }
+    const face = object.userData.inkFaceWindows as InkFaceWindows | undefined;
+    const u = mat.uniforms;
+    if (face) {
+      u.uInkFaceOn!.value = 1;
+      (u.uInkFace!.value as THREE.Matrix4).copy(face.frame);
+      (u.uInkFaceEyes!.value as THREE.Vector4).copy(face.eyes);
+      (u.uInkFaceRadii!.value as THREE.Vector2).copy(face.radii);
+      (u.uInkFaceMouth!.value as THREE.Vector4).copy(face.mouth);
+      (u.uInkFaceNose!.value as THREE.Vector4).copy(face.nose);
+      mat.uniformsNeedUpdate = true;
+    } else if (u.uInkFaceOn!.value !== 0) {
+      u.uInkFaceOn!.value = 0;
       mat.uniformsNeedUpdate = true;
     }
   };
@@ -435,7 +508,7 @@ export function createInkLineManager(
       const existing = geo.getAttribute(INK_ATTR);
       if (!(s && s.pos === pos && s.count === pos.count && s.version === version && s.slot === slot && existing?.count === pos.count)) {
         head ??= opts.headCenter?.() ?? null;
-        geo.setAttribute(INK_ATTR, computeInkAttribute(m, cls, slot, head));
+        geo.setAttribute(INK_ATTR, withTaperFloor(geo, computeInkAttribute(m, cls, slot, head)));
         seen.set(geo, { pos, count: pos.count, version, slot });
         changed = true;
       }

@@ -317,6 +317,8 @@ export type HumanoidJointKey =
 export type JointWorldMap = Partial<Record<HumanoidJointKey, THREE.Vector3>>;
 
 export interface Rig3DInstance {
+  /** The painted anime face (Phase 4), when the style paints one: repaint stats, face frame and probe switches. */
+  paintedFace?: import('./painted-face').PaintedFace | null;
   fabricPaused?: () => boolean;
   fabric?: import('./fabric-motion').FabricMotion;
   garments?: import('./garment-motion').GarmentMotion;

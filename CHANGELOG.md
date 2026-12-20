@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Soft Anime Cel and Semi-Realistic Anime now paint eyes, brows, blush and lips onto the 3D head using the illustrated puppet's drawing tools. Facial features follow the head through turns in 3D and 2.5D. Hair has flatter colour, a shine band and lighter lines inside braids. Custom optics keep their mesh details.
+
 - Fixed a square of ink near the groin in the anime 3D and 2.5D views. See-through surfaces cut out by their texture, such as body-hair shells and decals, now draw with the skin under them instead of getting an outline along their geometry's edge.
 
 - Anime styles now draw the 3D rig in ink in the 3D, 2.5D and flat 3D views. The outer outline keeps the same width on screen at any zoom, thins toward fingertips, toes, hair and tail tips, and covers hair, clothing and species parts too. Lines appear where one part passes in front of another (one line where a thigh crosses the belly) and where forms fold, not along polygons. A few short marks at the collarbones, under the chest, under the kneecaps and at the navel fade in by view angle. Soft Anime Cel and Semi-Realistic Anime get the full set; other styles get it in proportion to their stylization, and Editorial Realism looks exactly as before. Mods can add their own marks with `registerInkMark`. The illustrated 2D puppet is unchanged.

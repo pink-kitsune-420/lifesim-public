@@ -155,6 +155,11 @@ export interface FacePaintOptions {
   render: ArtStyleRender;
   blinking?: boolean;
   exprOverride?: string;
+  /**
+   * The anime styles paint the puppet's eyes, brows and mouth onto the head (painted-face.ts), so the skin leaves out
+   * its own lid creases, brows and lips.
+   */
+  paintedFace?: boolean;
 }
 
 export interface UniversalSkinLandmarks {
@@ -384,17 +389,22 @@ export function paintUniversalHumanSkinCanvas(
   // Orbital socket depth & soft zygomatic cheekbone lift
   drawSoftOval(ctx, lEye[0], lEye[1] - 4, 34, 22, ramps.skin.subsurface, 0.18);
   drawSoftOval(ctx, rEye[0], rEye[1] - 4, 34, 22, ramps.skin.subsurface, 0.18);
-  drawSoftOval(ctx, lCheek[0] - 10, lCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
-  drawSoftOval(ctx, rCheek[0] + 10, rCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
+  // The painted face supplies its own cheek colour. Layering both leaves pale rings at the temples.
+  if (!opts.paintedFace) {
+    drawSoftOval(ctx, lCheek[0] - 10, lCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
+    drawSoftOval(ctx, rCheek[0] + 10, rCheek[1] - 8, 36, 16, ramps.skin.highlight, 0.16);
+  }
 
   // Cheekbone, ear & nose blush (modulated tastefully by flushPct, exertion, blush expression, and makeup)
   const blushAlpha = clamp01(
     (expr === 'blush' || expr === 'shy' ? 0.34 : 0.1) + R.blush * 0.15 + flushPct * 0.14 + (exertionPct / 100) * 0.08 + makeup.blushIntensity * 0.42,
   );
   const blushCol = mixHex(ramps.skin.blush, makeup.blushColor, clamp01(makeup.blushIntensity * 1.1));
-  drawSoftOval(ctx, lCheek[0], lCheek[1] + 4, 52, 34, blushCol, blushAlpha);
-  drawSoftOval(ctx, rCheek[0], rCheek[1] + 4, 52, 34, blushCol, blushAlpha);
-  drawSoftOval(ctx, noseTip[0], noseTip[1], 24, 15, blushCol, blushAlpha * 0.56);
+  if (!opts.paintedFace) {
+    drawSoftOval(ctx, lCheek[0], lCheek[1] + 4, 52, 34, blushCol, blushAlpha);
+    drawSoftOval(ctx, rCheek[0], rCheek[1] + 4, 52, 34, blushCol, blushAlpha);
+    drawSoftOval(ctx, noseTip[0], noseTip[1], 24, 15, blushCol, blushAlpha * 0.56);
+  }
   if (makeup.highlighterIntensity > 0.04) {
     const hiA = makeup.highlighterIntensity * 0.34;
     const hiCol = mixHex(ramps.skin.highlight, '#fff6eb', 0.45);
@@ -404,7 +414,8 @@ export function paintUniversalHumanSkinCanvas(
     drawSoftOval(ctx, noseTip[0], noseTip[1] - 3, 8, 6, hiCol, hiA * 0.9);
   }
   // Alar nose-wing shadow + soft dark nostril depth + subtle nose bridge highlight
-  const noseShadowScale = isCleanAnime ? 0.14 : faceArch === 'sharp-cool' || faceArch === 'manhwa' ? 0.42 : 1.0;
+  // A painted face draws its nose as a tick: no nostril shadows.
+  const noseShadowScale = opts.paintedFace ? 0 : isCleanAnime ? 0.14 : faceArch === 'sharp-cool' || faceArch === 'manhwa' ? 0.42 : 1.0;
   drawSoftOval(ctx, noseTip[0] - 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28 * noseShadowScale);
   drawSoftOval(ctx, noseTip[0] + 14, noseTip[1] + 4, 10, 8, ramps.skin.midShade, 0.28 * noseShadowScale);
   drawSoftOval(ctx, noseTip[0] - 8, noseTip[1] + 8, 5, 4, mixHex(ramps.skin.shadowCore, '#1e1012', 0.45), 0.38 * noseShadowScale);
@@ -511,8 +522,10 @@ export function paintUniversalHumanSkinCanvas(
     ctx.restore();
   };
 
-  drawEyeAccent(landmarks.lEyeInner, landmarks.lEyeTop, landmarks.lEyeOuter, landmarks.lEyeBot, 1);
-  drawEyeAccent(landmarks.rEyeInner, landmarks.rEyeTop, landmarks.rEyeOuter, landmarks.rEyeBot, -1);
+  if (!opts.paintedFace) {
+    drawEyeAccent(landmarks.lEyeInner, landmarks.lEyeTop, landmarks.lEyeOuter, landmarks.lEyeBot, 1);
+    drawEyeAccent(landmarks.rEyeInner, landmarks.rEyeTop, landmarks.rEyeOuter, landmarks.rEyeBot, -1);
+  }
 
   // A bird-featured face: overlapping feathers from the brow to the temple and along the cheekbone, a keratin ring
   // round each eye and a keratin-toned nose tip. Plumage takes the hair colour.
@@ -650,8 +663,10 @@ export function paintUniversalHumanSkinCanvas(
 
   if (facePlan === 'avian-face') paintPlumage();
   if (snout || facePlan === 'avian-face') browFade = beaked || facePlan === 'avian-face' ? 0.12 : 0.28;
-  drawBrow(landmarks.lBrowInner, landmarks.lBrowArch, landmarks.lBrowOuter, 1);
-  drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
+  if (!opts.paintedFace) {
+    drawBrow(landmarks.lBrowInner, landmarks.lBrowArch, landmarks.lBrowOuter, 1);
+    drawBrow(landmarks.rBrowInner, landmarks.rBrowArch, landmarks.rBrowOuter, -1);
+  }
   browFade = 1;
 
   // Soft Multi-Plane Sculpted Upper & Lower Lips aligned to MakeHuman's exact mouth-slit UV
@@ -667,44 +682,47 @@ export function paintUniversalHumanSkinCanvas(
 
   const lipW = Math.abs(mouthL[0] - mouthR[0]) * 0.78;
   const slitY = upperLipTop[1] * 0.645 + lowerLipBot[1] * 0.355;
-  ctx.save();
-  const pigment = ctx.createLinearGradient(0, upperLipTop[1], 0, lowerLipBot[1]);
-  pigment.addColorStop(0, ramps.skin.base);
-  if (plainLips) {
-    // Leathery lips along a snout: one dark band, no gloss.
-    pigment.addColorStop(0.2, lipColor);
-    pigment.addColorStop(0.8, lipColor);
-  } else {
-    pigment.addColorStop(0.27, mixHex(lipColor, ramps.skin.midShade, 0.15));
-    pigment.addColorStop(0.38, mixHex(lipColor, '#572d33', 0.32));
-    pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
-  }
-  pigment.addColorStop(1, ramps.skin.base);
-  const opacity = plainLips ? 1 : clamp01(0.68 + makeup.lipIntensity * 0.28);
-  ctx.fillStyle = pigment;
-  if (landmarks.lipBorder) {
-    const border = landmarks.lipBorder.map(px);
-    // Feather pigment inward from the vermilion border on the same UVs
-    // used by the deformed lips.
-    ctx.globalAlpha = 1 - Math.pow(1 - opacity, 1 / 7);
-    for (let band = 0; band < 7; band++) {
-      ctx.beginPath();
-      for (const [i, [x, y]] of border.entries()) {
-        const bx = mouthC[0] + (x - mouthC[0]) * (1 - band * 0.006);
-        const by = slitY + (y - slitY) * (1 - band * 0.045);
-        if (i === 0) ctx.moveTo(bx, by);
-        else ctx.lineTo(bx, by);
+  // A painted face draws its own mouth (a snout or beak keeps its lips).
+  if (!opts.paintedFace || snout || beaked) {
+    ctx.save();
+    const pigment = ctx.createLinearGradient(0, upperLipTop[1], 0, lowerLipBot[1]);
+    pigment.addColorStop(0, ramps.skin.base);
+    if (plainLips) {
+      // Leathery lips along a snout: one dark band, no gloss.
+      pigment.addColorStop(0.2, lipColor);
+      pigment.addColorStop(0.8, lipColor);
+    } else {
+      pigment.addColorStop(0.27, mixHex(lipColor, ramps.skin.midShade, 0.15));
+      pigment.addColorStop(0.38, mixHex(lipColor, '#572d33', 0.32));
+      pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
+    }
+    pigment.addColorStop(1, ramps.skin.base);
+    const opacity = plainLips ? 1 : clamp01(0.68 + makeup.lipIntensity * 0.28);
+    ctx.fillStyle = pigment;
+    if (landmarks.lipBorder) {
+      const border = landmarks.lipBorder.map(px);
+      // Feather pigment inward from the vermilion border on the same UVs
+      // used by the deformed lips.
+      ctx.globalAlpha = 1 - Math.pow(1 - opacity, 1 / 7);
+      for (let band = 0; band < 7; band++) {
+        ctx.beginPath();
+        for (const [i, [x, y]] of border.entries()) {
+          const bx = mouthC[0] + (x - mouthC[0]) * (1 - band * 0.006);
+          const by = slitY + (y - slitY) * (1 - band * 0.045);
+          if (i === 0) ctx.moveTo(bx, by);
+          else ctx.lineTo(bx, by);
+        }
+        ctx.closePath();
+        ctx.fill();
       }
-      ctx.closePath();
+    } else {
+      ctx.globalAlpha = opacity;
+      ctx.beginPath();
+      ctx.ellipse(mouthC[0], slitY, lipW / 2, 10, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else {
-    ctx.globalAlpha = opacity;
-    ctx.beginPath();
-    ctx.ellipse(mouthC[0], slitY, lipW / 2, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.restore();
   }
-  ctx.restore();
 
   // Freckles / Beauty Mark / Scars
   if (beautyMark === 'freckles' || pal.freckles) {

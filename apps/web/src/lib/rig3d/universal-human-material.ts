@@ -1922,6 +1922,7 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
     shader.uniforms.uFlatMode = FLAT_ANIME_UNIFORMS.uFlatMode;
     shader.uniforms.uFlatTheme = FLAT_ANIME_UNIFORMS.uFlatTheme;
     shader.uniforms.uFlatInkColor = FLAT_ANIME_UNIFORMS.uFlatInkColor;
+    Object.assign(shader.uniforms, createDesignUniforms(profile));
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -1935,11 +1936,57 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
         uniform float uFlatCelMix;
         uniform float uFlatMode;
         uniform float uFlatTheme;
-        uniform vec3 uFlatInkColor;`,
+        uniform vec3 uFlatInkColor;
+        uniform float uDesign3D;
+        uniform float uDesignThresh;
+        uniform float uDesignCore;
+        uniform float uDesignCoreGap;
+        uniform vec3 uDesignShadow;
+        uniform vec3 uDesignCoreShadow;
+        uniform vec3 uDesignKey;
+        uniform float uFlatDesign;
+        uniform float uFlatDesignThresh;
+        uniform float uFlatDesignCoreGap;
+        ${DESIGNED_SHADE_GLSL}
+        // Designed hair (Phase 4): the lock's dye averaged (no fibre streaks), and a crisp shine band on the lit side.
+        // A macro: the map and its UV are declared after this point.
+        #ifdef USE_MAP
+        #define hairDesignBase() (diffuse * texture2D(map, vMapUv, 9.0).rgb)
+        #else
+        #define hairDesignBase() diffuse
+        #endif
+        float hairShineBand(vec3 n) {
+          float band = n.y - 0.3;
+          float w = max(fwidth(band) * 0.7, 1e-4);
+          float inBand = smoothstep(-0.13 - w, -0.13 + w, band) * (1.0 - smoothstep(0.05 - w, 0.05 + w, band));
+          float facing = dot(n, normalize(vec3(-0.2, 0.45, 0.87)));
+          float fw = max(fwidth(facing) * 0.7, 1e-4);
+          return inBand * smoothstep(0.55 - fw, 0.55 + fw, facing);
+        }`,
       )
       .replace(
         '#include <tonemapping_fragment>',
         `
+        if (uFlat2D < 0.5 && uDesign3D > 0.0) {
+          // Flat fills in the style's Phase 2 tones (lit and shadow, the same light as skin and clothes) plus a shine band.
+          vec3 hN = normalize(normal);
+          vec2 dTone = designedTone(hN, 0.0, designedKeyView(uDesignKey), uDesignThresh, uDesignCoreGap, 0.0);
+          vec3 dLight = ambientLightColor;
+          #if NUM_DIR_LIGHTS > 0
+          for (int i = 0; i < NUM_DIR_LIGHTS; i++) dLight += directionalLights[i].color * 0.8;
+          #endif
+          #if NUM_HEMI_LIGHTS > 0
+          for (int i = 0; i < NUM_HEMI_LIGHTS; i++) dLight += mix(hemisphereLights[i].groundColor, hemisphereLights[i].skyColor, 0.75);
+          #endif
+          #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_PMREM)
+          dLight += ${DESIGNED_IBL_GLSL};
+          #endif
+          vec3 dLitCol = hairDesignBase() * RECIPROCAL_PI * dLight;
+          vec3 dShadowCol = dLitCol * uDesignShadow * mix(uDesignCoreShadow, vec3(1.0), mix(1.0, dTone.y, uDesignCore));
+          vec3 dCol = mix(dShadowCol, dLitCol, dTone.x);
+          dCol = mix(dCol, dLitCol * 1.55 + uHaloColor * 0.05, hairShineBand(hN) * dTone.x * 0.85);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, dCol, uDesign3D);
+        }
         if (uFlat2D > 0.5) {
           vec3 hNorm = normalize(normal);
           vec3 hView = normalize(vViewPosition);
@@ -1956,8 +2003,14 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
           float hSharp = mix(0.06, 0.016, clamp(uFlatCelMix, 0.0, 1.0));
           hSharp = mix(hSharp, 0.28, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
           float hLit = smoothstep(hThresh - hSharp, hThresh + hSharp, hNdl);
-          vec3 hDark = mix(diffuseColor.rgb * 0.70, uHairShadow, 0.45);
-          vec3 hCol = mix(hDark, diffuseColor.rgb * 1.06, hLit);
+          vec3 hBase = diffuseColor.rgb;
+          if (uFlatDesign > 0.0) {
+            // Designed hair: the shared camera-locked key and the dye averaged into one flat fill.
+            hLit = mix(hLit, designedTone(hNorm, 0.0, designedKeyView(uDesignKey), uFlatDesignThresh, uFlatDesignCoreGap, 0.0).x, uFlatDesign);
+            hBase = mix(hBase, hairDesignBase(), uFlatDesign);
+          }
+          vec3 hDark = mix(hBase * 0.70, uHairShadow, 0.45);
+          vec3 hCol = mix(hDark, hBase * 1.06, hLit);
           if (comicAmt > 0.05) {
             vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
             float hDot = 1.0 - smoothstep(0.24, 0.34, length(hCell));
@@ -1970,7 +2023,8 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
           float bandV = smoothstep(0.18, 0.32, abs(hNorm.y - 0.22));
           float ringRaw = (1.0 - bandV) * pow(clamp(dot(hNorm, normalize(vec3(-0.18, 0.55, 0.82))), 0.0, 1.0), 4.5);
           float ringMask = smoothstep(0.28, 0.36, ringRaw);
-          vec3 hairHighlight = diffuseColor.rgb * 1.56 + uHaloColor * 0.14;
+          vec3 hairHighlight = hBase * 1.56 + uHaloColor * 0.14;
+          if (uFlatDesign > 0.0) ringMask = mix(ringMask, hairShineBand(hNorm) * hLit, uFlatDesign);
           hCol = mix(hCol, hairHighlight, ringMask * 0.65 * (1.0 - waterAmt * 0.6));
           float hRim = smoothstep(0.72, 0.95, 1.0 - hNdv);
           hCol += uHaloColor * (hRim * 0.06);
@@ -1981,7 +2035,7 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
       .replace(
         '#include <dithering_fragment>',
         `
-        if (uFlat2D < 0.5) {
+        if (uFlat2D < 0.5 && uDesign3D <= 0.0) {
           vec3 hNorm = normalize(vNormal);
           vec3 hView = normalize(vViewPosition);
           float hNdv = clamp(dot(hNorm, hView), 0.0, 1.0);
@@ -2005,7 +2059,7 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-hair-v7-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-hair-v8-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
 }
 
 /** Opaque sculpted hair volume material (scalp dome & under-layers). */

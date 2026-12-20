@@ -68,7 +68,8 @@ import { abdominalPlan, respiratoryPlan } from './respiration';
 import { createAnatomyPhysiologyEngine, type AnatomyTelemetry } from './anatomy-physiology';
 import { createOutlineMaterial, createOutlineMesh, linkOutline } from './anime-toon-material';
 import { createBodyAnimationController, type BodyFrameResult } from './body-animation';
-import { buildUniversalSkinTextures, repaintUniversalSkinTextures } from './face-texture-painter';
+import { buildUniversalSkinTextures, repaintUniversalSkinTextures, resolveMakeupConfig } from './face-texture-painter';
+import { createPaintedFace, NEUTRAL_FACE, PAINTED_FACE_MIN, paintedFaceAmount, type PaintedFace } from './painted-face';
 import { createBaseBodyHairController } from './body-hair-builder';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
 import { createLipPose } from './lip-pose';
@@ -804,7 +805,17 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   endSkeleton();
   const endMaterials = measure('materials and textures');
   // 2. Materials & 1024x1024 Skin Albedo + 512x512 Per-Zone Roughness Map
-  const skinTexPack = buildUniversalSkinTextures({ fittedLiner: true, pal, ramps, render, exprOverride: pal.expression ?? 'calm' }, asset.landmarks, profile);
+  // Phase 4: the anime styles paint the puppet's face onto the head (eyes, brows, nose tick, mouth, blush).
+  // Keep the mesh renderer when there is no canvas, or the character needs optics the puppet cannot draw.
+  const customOptic = (design?: string, shape?: string) => {
+    const pattern = design && design !== 'inherit' ? design : pal.customAnatomy?.geneticEyePattern;
+    return (pattern && pattern !== 'natural') || (shape && shape !== 'auto');
+  };
+  const paintsFace =
+    typeof document !== 'undefined' && pal.speciesModel !== 'skeleton' && (!pal.eyeLayout || pal.eyeLayout === 'paired') &&
+    !customOptic(pal.leftOptic, pal.leftIrisShape) && !customOptic(pal.rightOptic, pal.rightIrisShape) &&
+    paintedFaceAmount(profile) >= PAINTED_FACE_MIN;
+  const skinTexPack = buildUniversalSkinTextures({ fittedLiner: true, pal, ramps, render, exprOverride: pal.expression ?? 'calm', paintedFace: paintsFace }, asset.landmarks, profile);
   trackTex(skinTexPack.albedoMap);
   trackTex(skinTexPack.roughnessMap);
   trackTex(skinTexPack.bumpMap);
@@ -1278,11 +1289,43 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     auxiliaryEyes(pal.eyeLayout,headGeo,headJoint,lEyeMesh,rEyeMesh) : undefined;
   if(optics)facialGroup.add(optics.group);
   if(optics?.central) lEyeMesh.visible=rEyeMesh.visible=lashMesh.visible=false;
+  // Painted eyes replace the eyeballs and lashes. The face's corrective shapes follow the head's angle to the camera.
+  const paintedFace: PaintedFace | null = paintsFace
+    ? createPaintedFace({
+        pal: { ...pal, makeupConfig: resolveMakeupConfig(pal, ramps) },
+        render,
+        profile,
+        headGeo,
+        eyeL: ev.eyeCenterL,
+        eyeR: ev.eyeCenterR,
+        eyeRadius: asset.eyeL.radius * ev.eyeScale,
+        landmarks: asset.landmarks,
+      })
+    : null;
+  const hideEyeMeshes = !!optics?.central || !!paintedFace;
+  if (paintedFace) {
+    paintedFace.patchMaterial(skinMat);
+    const faceMeshes: THREE.Mesh[] = headOutline ? [headMesh, headOutline] : [headMesh];
+    paintedFace.attachMorphs(faceMeshes);
+    const headIdx = skeleton.bones.indexOf(headBone);
+    const bindToWorld = new THREE.Matrix4();
+    const onView = (_r: THREE.WebGLRenderer, _s: THREE.Scene, camera: THREE.Camera) => {
+      bindToWorld.multiplyMatrices(headBone.matrixWorld, skeleton.boneInverses[headIdx]!).multiply(headMesh.bindMatrix);
+      paintedFace.view(camera, bindToWorld, faceMeshes);
+    };
+    for (const m of faceMeshes) m.onBeforeRender = onView;
+    headMesh.userData.inkFaceWindows = paintedFace.inkWindows;
+    lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = false;
+    liner.uniforms.uLidInk.value.w = 0;
+    paintedFace.paint({ ...NEUTRAL_FACE });
+  }
 
   const oralRig = createOralAnatomyRig({
     ev, headJoint, pal, ramps, render, profile, head: headBone, neck: bonesByName.neck!, chest: bonesByName.chest!,
   });
   facialGroup.add(oralRig.group);
+  // The visible lip opening carries the line. Avoid drawing each tooth as a separate contour inside it.
+  if (paintedFace) oralRig.group.userData.skipInteriorInk = true;
   const poseLips = createLipPose(ev, headGeo);
   const contactCenter = new THREE.Vector3();
   const strawLength = 0.058;
@@ -3677,6 +3720,37 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     baseWeights.expr_cheek_puff = clamp(Math.max(0, oralRes.cheekPuff), 0, 1);
     baseWeights.expr_cheek_suck = clamp(Math.max(0, -oralRes.cheekPuff), 0, 1);
 
+    if (paintedFace) {
+      // The painted face draws the eyes and brows (blink, wide, squint, lift, furrow); the head geometry keeps still
+      // under them. The mouth still opens in 3D so the teeth and tongue show.
+      const w = baseWeights;
+      const blushy = effectiveExpr === 'blush';
+      paintedFace.paint({
+        pupilDilation: bodyFrame?.eyes.pupilDilation,
+        convergence: bodyFrame?.eyes.convergence,
+        blinkL: lastBlinkL,
+        blinkR: lastBlinkR,
+        gazeX: clamp(THREE.MathUtils.radToDeg(bodyFrame?.eyes.gazeYaw ?? 0) / 35, -1, 1),
+        gazeY: clamp(THREE.MathUtils.radToDeg(bodyFrame?.eyes.gazePitch ?? 0) / 25, -1, 1),
+        smile: w.expr_smile ?? 0,
+        frown: w.expr_frown ?? 0,
+        pout: w.expr_pout ?? 0,
+        browsUp: w.expr_brows_up ?? 0,
+        browsFurrow: w.expr_brows_furrow ?? 0,
+        jawOpen: w.expr_mouth_open ?? 0,
+        lipPart: oralRes.lipOpen,
+        tongueOut: 0,
+        tongueLift: 0,
+        flush: blushy ? 0.62 : effectiveExpr === 'strained' ? 0.45 : 0,
+        blush: blushy ? 0.78 : effectiveExpr === 'happy' ? 0.25 : 0,
+        wideEyes: w.expr_wide_eyes ?? 0,
+        eyeSquint: w.expr_eye_squint ?? 0,
+      });
+      w.expr_blink_l = w.expr_blink_r = 0;
+      w.expr_wide_eyes = w.expr_eye_squint = 0;
+      w.expr_brows_up = w.expr_brows_furrow = 0;
+    }
+
     const ep = oralRes.effectiveProp;
     lastPropActive = ep.kind !== 'none';
     lastPropHandHeld = ep.handHeld;
@@ -4131,7 +4205,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     rEyeMesh.rotation.set(bodyFrame.eyes.gazePitch, bodyFrame.eyes.gazeYaw + conv, 0);
     optics?.sync(lastBlinkL,lastBlinkR);
     const desiredPupil = 0.78 + bodyFrame.eyes.pupilDilation * 0.52;
-    if (Math.abs(desiredPupil - lastPupilScale) > 0.06 && typeof document !== 'undefined') {
+    if (!paintedFace && Math.abs(desiredPupil - lastPupilScale) > 0.06 && typeof document !== 'undefined') {
       lastPupilScale = desiredPupil;
       for(const pack of eyePacks){
         const eyeImg=(pack.map as THREE.CanvasTexture).image as HTMLCanvasElement|undefined;
@@ -4592,9 +4666,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     activeMakeup = config;
     const nextPal: RigPalette = { ...pal, makeupStyle: config.style ?? pal.makeupStyle, makeupConfig: activeMakeup };
     liner.repaint(nextPal);
+    if (paintedFace) {
+      liner.uniforms.uLidInk.value.w = 0;
+      paintedFace.setPalette({ ...nextPal, makeupConfig: resolveMakeupConfig(nextPal, ramps) });
+    }
     repaintUniversalSkinTextures(
       { albedoMap: skinTexPack.albedoMap, roughnessMap: skinTexPack.roughnessMap },
-      { fittedLiner: true, pal: nextPal, ramps, render, exprOverride: activeExpr },
+      { fittedLiner: true, pal: nextPal, ramps, render, exprOverride: activeExpr, paintedFace: paintsFace },
       asset.landmarks,
       profile,
     );
@@ -4711,7 +4789,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       return;
     }
     if (!camera) {
-      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = !optics?.central;
+      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = !hideEyeMeshes;
       oralRig.group.visible = lastOralVisible;
       return;
     }
@@ -4724,9 +4802,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const isBackFacing = _visHeadFwd.dot(_visToCam) < -0.65;
     oralRig.group.visible = (inspectingMouth || !isBackFacing) && lastOralVisible;
     if(optics)optics.group.visible=!isBackFacing;
-    lEyeMesh.visible = !optics?.central && !isBackFacing && lastBlinkL < 0.94;
-    rEyeMesh.visible = !optics?.central && !isBackFacing && lastBlinkR < 0.94;
-    lashMesh.visible = !optics?.central && !isBackFacing;
+    lEyeMesh.visible = !hideEyeMeshes && !isBackFacing && lastBlinkL < 0.94;
+    rEyeMesh.visible = !hideEyeMeshes && !isBackFacing && lastBlinkR < 0.94;
+    lashMesh.visible = !hideEyeMeshes && !isBackFacing;
   };
 
   const releaseAttachments = () => {
@@ -4758,6 +4836,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     restoreElbows();
     disposed = true;
     inkMarks?.dispose();
+    paintedFace?.dispose();
     // Release the exact attributes the renderer uploaded before contact
     // cleanup removes skinStretch or the region planner restores pristine data.
     torsoGeo.dispose();
@@ -4972,6 +5051,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     if (id !== undefined) {
       const study = (id === 'digestive-study' || !!outlet) && !skeletal && !!getPortBinding('mouth');
       inspectingMouth = id === 'mouth' || study;
+      if (paintedFace) oralRig.group.userData.skipInteriorInk = !inspectingMouth;
       // Give the return path the same radial clearance as a camera entering
       // from the other end. The mouth and digestive study are passive.
       const channel = 'inspection:distal-scope';
@@ -5008,6 +5088,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   syncInkMarks();
   return {
     kind: 'procedural',
+    paintedFace,
     garments,
     fabricPaused: () => playbackPaused,
     fabric,
@@ -5211,7 +5292,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       if (headOutline) headOutline.visible = headVisible && !skeletal;
       headBone.visible = headVisible;
       if(optics)optics.group.visible=headVisible;
-      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = headVisible && !optics?.central;
+      lEyeMesh.visible = rEyeMesh.visible = lashMesh.visible = headVisible && !hideEyeMeshes;
       oralRig.group.visible = headVisible && lastOralVisible;
     },
     refitGarments(ease, drape) {

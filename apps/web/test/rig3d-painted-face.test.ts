@@ -1,0 +1,242 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
+import {
+  buildProceduralAnimeRig,
+  INK_ATTR,
+  INK_TAPER_ATTR,
+  NEUTRAL_FACE,
+  paintedFaceViewWeights,
+  type InkFaceWindows,
+  type PaintedFace,
+} from '../src/lib/rig3d';
+
+// Phase 4: the anime styles paint the puppet's face (eyes, brows, nose tick, mouth, blush) onto the 3D head, with
+// angle cheats that blend continuously; hair gets flat fills and a shine band; editorial realism is untouched.
+
+type Style = Parameters<typeof resolveArtStyle>[0];
+
+function build(style: Style, traits: Record<string, string> = {}) {
+  const pal = rigPaletteFromVisualSpec({ topStyle: 'tee', bottomStyle: 'jeans', hairBack: 'low-ponytail', ...traits } as never, {
+    actorId: 'face-test',
+    age: 30,
+    dressState: 'clothed',
+  });
+  return buildProceduralAnimeRig(pal, resolveArtStyle(style).render);
+}
+const painted = (rig: ReturnType<typeof build>) => rig.paintedFace as PaintedFace | null | undefined;
+
+/** A 2D context that accepts any call (the test runs without a DOM); records how many strokes and fills it got. */
+function fakeDocument() {
+  const calls = { draw: 0 };
+  const any: object = new Proxy(function () {}, {
+    get: (_t, k) => (k === 'canvas' ? canvas : k === Symbol.toPrimitive ? () => 0 : any),
+    apply: () => any,
+    set: () => true,
+  });
+  const ctx = new Proxy(
+    {},
+    {
+      get: (_t, k) => {
+        if (k === 'stroke' || k === 'fill' || k === 'fillRect') return () => void calls.draw++;
+        if (k === 'measureText') return () => ({ width: 1 });
+        return any;
+      },
+      set: () => true,
+    },
+  );
+  const canvas = { width: 0, height: 0, style: {}, getContext: () => ctx, addEventListener() {}, removeEventListener() {} };
+  return { calls, document: { createElement: () => canvas } };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('painted anime face (Phase 4)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', fakeDocument().document);
+  });
+
+  it('keeps mesh eyes for custom optics and renderers without a canvas', () => {
+    const checkMeshEyes = (traits: Record<string, string>) => {
+      const rig = build('soft-anime-cel', traits);
+      expect(rig.paintedFace).toBeNull();
+      expect(rig.root.getObjectByName('lEyeBall')?.visible).toBe(true);
+      rig.dispose();
+    };
+    checkMeshEyes({ leftOptic: 'camera' });
+    checkMeshEyes({ rightIrisShape: 'diamond' });
+    checkMeshEyes({ eyeLayout: 'third' });
+    vi.unstubAllGlobals();
+    checkMeshEyes({});
+  });
+
+  it('keeps a wink, pupil controls and makeup responsive while paused without restoring the meshes', () => {
+    const rig = build('soft-anime-cel', { leftIrisTint: '#118822', rightIrisTint: '#770022' });
+    const pf = painted(rig)!;
+    const pose = (blinkL: number, pupilDilation: number) => {
+      rig.setAnimationState!({ eyes: { gazeMode: 'manual', blinkL, blinkR: 0, pupilDilation } });
+      rig.update(0, 0);
+      return pf.stats.paints;
+    };
+    pose(0, 0);
+    const steady = pose(0, 0);
+    expect(pose(0, 0)).toBe(steady);
+    expect(pose(0.02, 0)).toBe(steady + 1);
+    expect(pose(0.021, 0)).toBe(steady + 2);
+    expect(pose(1, 0)).toBe(steady + 3);
+    expect(pose(1, 1)).toBe(steady + 4);
+    rig.setMakeup!({ style: 'bold-liner' });
+    expect(pf.stats.paints).toBe(steady + 5);
+    rig.setHeadVisible!(false);
+    rig.setHeadVisible!(true);
+    rig.updateVisibility!();
+    for (const name of ['lEyeBall', 'rEyeBall', 'eyelashes']) expect(rig.root.getObjectByName(name)?.visible).toBe(false);
+    rig.dispose();
+  });
+
+  it('soft and semi anime paint the face: eyeballs and lashes hidden, correctives on the head, lid ink off', () => {
+    for (const style of ['soft-anime-cel', 'semi-realistic-anime'] as const) {
+      const rig = build(style);
+      const pf = painted(rig);
+      expect(pf, style).toBeTruthy();
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const names = (head.geometry.morphAttributes.position ?? []).map((a) => a.name);
+      expect(names).toEqual(['paint_eye_fill', 'paint_nose_flat', 'paint_chin_sharp']);
+      for (const n of ['lEyeBall', 'rEyeBall', 'eyelashes']) {
+        const o = rig.root.getObjectByName(n);
+        if (o) expect(o.visible, `${style} ${n}`).toBe(false);
+      }
+      // The line pass keeps the painted features quiet.
+      const win = head.userData.inkFaceWindows as InkFaceWindows | undefined;
+      expect(win).toBeTruthy();
+      expect(win!.radii.x).toBeGreaterThan(0);
+      expect(win!.mouth.z).toBeGreaterThan(0);
+      rig.dispose();
+    }
+  });
+
+  it('editorial realism keeps the realistic face: no painted face, eyeballs shown, no extra morphs or ink windows', () => {
+    const rig = build('editorial-realism');
+    expect(painted(rig) ?? null).toBeNull();
+    const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+    expect((head.geometry.morphAttributes.position ?? []).some((a) => a.name.startsWith('paint_'))).toBe(false);
+    expect(head.userData.inkFaceWindows).toBeUndefined();
+    expect(rig.root.getObjectByName('lEyeBall')?.visible).toBe(true);
+    rig.dispose();
+  });
+
+  it('angle cheats blend continuously: no step above 0.06 (bias 1 mm) per degree of yaw', () => {
+    const keys = ['noseFlat', 'chinSharp', 'widenL', 'widenR', 'biasL', 'biasR'] as const;
+    let prev = paintedFaceViewWeights(-Math.PI, 0);
+    for (let d = -179; d <= 180; d++) {
+      const w = paintedFaceViewWeights(THREE.MathUtils.degToRad(d), 0);
+      for (const k of keys) expect(Math.abs(w[k] - prev[k]), `${k} at ${d}°`).toBeLessThan(k.startsWith('bias') ? 0.001 : 0.06);
+      prev = w;
+    }
+    const front = paintedFaceViewWeights(0, 0);
+    const threeQ = paintedFaceViewWeights(THREE.MathUtils.degToRad(-35), 0);
+    const profile = paintedFaceViewWeights(THREE.MathUtils.degToRad(-90), 0);
+    // Front: nose a tick, no jaw sharpening, eyes their own width.
+    expect(front.noseFlat).toBeGreaterThan(0.95);
+    expect(front.chinSharp).toBeLessThan(0.02);
+    expect(front.widenL).toBeCloseTo(1, 5);
+    // 3/4 (camera to the character's right): the far (left) eye widens and is biased over the nose bridge.
+    expect(threeQ.widenL).toBeGreaterThan(1.15);
+    expect(threeQ.widenR).toBe(1);
+    expect(threeQ.biasL).toBeGreaterThan(threeQ.biasR);
+    // Profile: the nose is back, the jaw sharp, and the far eye gives way.
+    expect(profile.noseFlat).toBeLessThan(0.05);
+    expect(profile.chinSharp).toBeGreaterThan(0.9);
+    expect(profile.widenL).toBeLessThan(1.05);
+    // Editorial amount: nothing at any angle.
+    const none = paintedFaceViewWeights(0.6, 0, 0);
+    expect([none.widenL, none.widenR]).toEqual([1, 1]);
+    expect([none.noseFlat, none.chinSharp, none.biasL, none.biasR]).toEqual([0, 0, 0, 0]);
+  });
+
+  it('repaints on an expression change, not every frame', () => {
+    const fake = fakeDocument();
+    vi.stubGlobal('document', fake.document);
+    const rig = build('soft-anime-cel');
+    const pf = painted(rig)!;
+    const before = pf.stats.paints;
+    for (let i = 0; i < 5; i++) rig.update(1 / 30, i / 30);
+    pf.paint(NEUTRAL_FACE);
+    pf.paint(NEUTRAL_FACE);
+    const steady = pf.stats.paints;
+    pf.paint({ ...NEUTRAL_FACE, smile: 0.8 });
+    expect(pf.stats.paints).toBe(steady + 1);
+    pf.paint({ ...NEUTRAL_FACE, smile: 0.8 });
+    expect(pf.stats.paints).toBe(steady + 1);
+    expect(steady).toBeGreaterThanOrEqual(before);
+    expect(fake.calls.draw).toBeGreaterThan(0);
+    rig.dispose();
+  });
+
+  it('a muzzle keeps its own nose and mouth: no nose flattening, chin or nose/mouth windows', () => {
+    const rig = build('soft-anime-cel', { speciesModel: 'anthro-canine' });
+    const pf = painted(rig)!;
+    expect(pf).toBeTruthy();
+    const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+    const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 30);
+    cam.position.set(0, 1.6, 4);
+    cam.lookAt(0, 1.6, 0);
+    cam.updateMatrixWorld(true);
+    rig.root.updateMatrixWorld(true);
+    pf.view(cam, head.matrixWorld, [head]);
+    expect(head.morphTargetInfluences![1]).toBe(0);
+    expect(head.morphTargetInfluences![2]).toBe(0);
+    const win = head.userData.inkFaceWindows as InkFaceWindows;
+    expect(win.nose.z).toBe(0);
+    expect(win.mouth.z).toBeLessThan(1e-5);
+    rig.dispose();
+  });
+});
+
+describe('designed hair (Phase 4)', () => {
+  it('braids thin their hull where the cords cross the middle, and keep full lines along the edges', () => {
+    const rig = build('soft-anime-cel', { hairBack: 'twin-braids' });
+    rig.update(1 / 30, 1 / 30);
+    const cap = rig.root.getObjectByName('hair_cap') as THREE.Mesh;
+    const floor = cap.geometry.getAttribute(INK_TAPER_ATTR);
+    const ink = cap.geometry.getAttribute(INK_ATTR);
+    expect(floor).toBeTruthy();
+    expect(ink).toBeTruthy();
+    let thin = 0,
+      full = 0;
+    for (let i = 0; i < floor.count; i++) {
+      if (floor.getX(i) > 0.5) thin++;
+      else full++;
+      expect(ink.getX(i)).toBeGreaterThanOrEqual(floor.getX(i) - 1e-6);
+    }
+    expect(thin).toBeGreaterThan(100);
+    expect(full).toBeGreaterThan(thin * 0.3);
+    rig.dispose();
+  });
+
+  it('hair shaders gain the designed fill only behind the style amount (editorial program output unchanged)', () => {
+    const rig = build('soft-anime-cel');
+    const cap = rig.root.getObjectByName('hair_cap') as THREE.Mesh;
+    const mat = cap.material as THREE.MeshStandardMaterial;
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    mat.onBeforeCompile(shader as never, undefined as never);
+    expect(shader.fragmentShader).toContain('uDesign3D > 0.0');
+    expect(shader.fragmentShader).toContain('hairShineBand');
+    expect((shader.uniforms.uDesign3D!.value as number) > 0).toBe(true);
+    rig.dispose();
+    const ed = build('editorial-realism');
+    const edMat = (ed.root.getObjectByName('hair_cap') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    const edShader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    };
+    edMat.onBeforeCompile(edShader as never, undefined as never);
+    expect(edShader.uniforms.uDesign3D!.value).toBe(0);
+    ed.dispose();
+  });
+});

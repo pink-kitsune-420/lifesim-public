@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
-import { createInkIdMaterial } from './ink-lines';
+import { createInkIdMaterial, INK_PART_QUIET } from './ink-lines';
 
 export interface FlatAnimeLineartOptions {
   inkColor: THREE.Color;
@@ -101,6 +101,8 @@ float creaseInk(vec2 uv, vec4 C) {
 float partLineInk(vec2 uv) {
   vec4 C = sampleId(uv);
   if (idIsBg(C)) return 0.0;
+  // The hull is masked inside the face. At profile keep its silhouette, but never trace a painted feature.
+  bool quiet = mod(floor(C.z + 0.5), 64.0) == ${INK_PART_QUIET}.0;
   float ink = 0.0;
   for (int r = 1; r <= 3; r++) {
     float fr = float(r);
@@ -109,11 +111,13 @@ float partLineInk(vec2 uv) {
     for (int k = 0; k < 8; k++) {
       float a = float(k) * 0.78539816;
       vec2 o = vec2(cos(a), sin(a)) * fr;
-      ink = max(ink, occluderInk(C, sampleId(uv + o * uTexel), fr) * ring);
+      vec4 Q = sampleId(uv + o * uTexel);
+      float line = quiet ? (idIsBg(Q) ? 1.0 : 0.0) : occluderInk(C, Q, fr);
+      ink = max(ink, line * ring);
     }
     if (ink >= 1.0) break;
   }
-  if (uCreaseGain > 0.01) ink = max(ink, creaseInk(uv, C) * 0.8 * uCreaseGain);
+  if (!quiet && uCreaseGain > 0.01) ink = max(ink, creaseInk(uv, C) * 0.8 * uCreaseGain);
   return ink;
 }
 `;
@@ -247,6 +251,7 @@ function hiddenFromIds(obj: THREE.Object3D): boolean {
   return !!(
     u.isOutline ||
     u.isInkMark ||
+    u.skipInteriorInk ||
     u.isStageHelper ||
     u.isNonStructural ||
     u.isInspectionHelper ||

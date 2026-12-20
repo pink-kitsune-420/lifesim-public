@@ -4,6 +4,7 @@ export * from './style-profile';
 export * from './flat-anime-uniforms';
 export * from './flat-anime-lineart';
 export * from './ink-lines';
+export * from './painted-face';
 export * from './ink-marks';
 export * from './face-landmarks';
 export * from './face-texture-painter';
