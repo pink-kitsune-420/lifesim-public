@@ -1578,6 +1578,9 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
 }
 
 /** Sync live expression + blink deltas onto head_skin, eyelashes, teeth (lower arch jaw tracking), and tongue. */
+/** Head attribute: expression-free bind positions, kept current by `applyLiveFaceExpressions` (painted face). */
+export const FACE_PAINT_REST_ATTR = 'facePaintRest';
+
 export function applyLiveFaceExpressions(
   ev: EvaluatedUniversalHuman,
   headGeo: THREE.BufferGeometry,
@@ -1615,6 +1618,20 @@ export function applyLiveFaceExpressions(
     hPosArr[i * 3] = bodyPos[sv * 3]!;
     hPosArr[i * 3 + 1] = bodyPos[sv * 3 + 1]!;
     hPosArr[i * 3 + 2] = bodyPos[sv * 3 + 2]!;
+  }
+  // A painted (anime) face maps its mouth from these expression-free positions, so its ink line stays on the lips
+  // as they smile, purse and part.
+  const rest = headGeo.getAttribute(FACE_PAINT_REST_ATTR) as THREE.BufferAttribute | undefined;
+  if (rest && rest.array.length === hPosArr.length) {
+    const ra = rest.array as Float32Array;
+    let changed = false;
+    for (let i = 0; i < ra.length; i++) {
+      if (ra[i] !== hPosArr[i]) {
+        ra[i] = hPosArr[i]!;
+        changed = true;
+      }
+    }
+    if (changed) rest.needsUpdate = true;
   }
   lPosArr.set(lashPos);
   if (tPosArr) {

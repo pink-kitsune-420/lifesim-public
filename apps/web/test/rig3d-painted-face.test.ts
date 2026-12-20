@@ -5,11 +5,13 @@ import {
   buildProceduralAnimeRig,
   INK_ATTR,
   INK_TAPER_ATTR,
+  lipSeam,
   NEUTRAL_FACE,
   paintedFaceViewWeights,
   type InkFaceWindows,
   type PaintedFace,
 } from '../src/lib/rig3d';
+import { FACE_PAINT_REST_ATTR } from '../src/lib/rig3d/universal-human-data';
 
 // Phase 4: the anime styles paint the puppet's face (eyes, brows, nose tick, mouth, blush) onto the 3D head, with
 // angle cheats that blend continuously; hair gets flat fills and a shine band; editorial realism is untouched.
@@ -189,7 +191,51 @@ describe('painted anime face (Phase 4)', () => {
     const win = head.userData.inkFaceWindows as InkFaceWindows;
     expect(win.nose.z).toBe(0);
     expect(win.mouth.z).toBeLessThan(1e-5);
+    expect(pf.uniforms.uFaceMouthWin.value.z).toBe(0);
     rig.dispose();
+  });
+
+  // Two mouths (owner, 2026-12-20): the expressions write into the head's positions, so a lip line projected from
+  // them hung still while the 3D lips parted under it. The mouth now maps from expression-free positions.
+  it('the lip line is glued to the lips: the mouth maps from rest positions that opening the mouth leaves alone', () => {
+    const rig = build('soft-anime-cel');
+    const pf = painted(rig)!;
+    const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+    for (let i = 0; i < 5; i++) rig.update(1 / 30, i / 30);
+    const rest = head.geometry.getAttribute(FACE_PAINT_REST_ATTR) as THREE.BufferAttribute;
+    expect(rest).toBeTruthy();
+    const restBefore = Float32Array.from(rest.array as Float32Array);
+    rig.setOralState!({ jawOpen: 0.4, lipOpen: 0.4 });
+    for (let i = 0; i < 40; i++) rig.update(1 / 30, (5 + i) / 30);
+    const pos = head.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let moved = 0;
+    for (let i = 0; i < pos.count; i++) moved = Math.max(moved, Math.abs(pos.getY(i) - rest.getY(i)));
+    expect(moved).toBeGreaterThan(0.002);
+    expect(Array.from(rest.array as Float32Array)).toEqual(Array.from(restBefore));
+    // The mouth window sits on the lips, clear of the nose tick, and the line's seam is close to the mouth landmark.
+    const win = pf.uniforms.uFaceMouthWin.value;
+    expect(win.z).toBeGreaterThan(0);
+    const cy = (1 - win.y) * 512;
+    expect(Math.abs(cy - pf.frame.mouth.y)).toBeLessThan(6);
+    expect(cy - win.w * 512).toBeGreaterThan(pf.frame.nose.y + 10);
+    rig.dispose();
+  });
+
+  it('lipSeam takes the midline between the rim\'s upper and lower edges', () => {
+    // 38 rim points: upper centre 0 → right corner 12 → lower centre 19 → left corner 26 → back up to the centre.
+    const rim: { x: number; y: number }[] = [];
+    const upper = (x: number) => 100 - 4 * (1 - (x / 40) ** 2);
+    const lower = (x: number) => 100 + 6 * (1 - (x / 40) ** 2);
+    for (let i = 0; i <= 12; i++) rim.push({ x: (40 * i) / 12, y: upper((40 * i) / 12) });
+    for (let i = 1; i <= 14; i++) rim.push({ x: 40 - (80 * i) / 14, y: lower(40 - (80 * i) / 14) });
+    for (let i = 1; i < 12; i++) rim.push({ x: -40 + (40 * i) / 12, y: upper(-40 + (40 * i) / 12) });
+    expect(rim.length).toBe(38);
+    const seam = lipSeam(rim)!;
+    expect(seam.cx).toBeCloseTo(0, 5);
+    expect(seam.halfW).toBeCloseTo(40, 5);
+    expect(seam.yAt(0)).toBeCloseTo(101, 1);
+    expect(seam.yAt(40)).toBeCloseTo(100, 1);
+    expect(lipSeam(rim.slice(0, 10))).toBeNull();
   });
 });
 

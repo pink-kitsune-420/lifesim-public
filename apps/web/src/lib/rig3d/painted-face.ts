@@ -20,6 +20,7 @@ import { resolveEyeSocketSpec } from './face-landmarks';
 import { muzzleByHead } from './muzzle-fit';
 import { designedShadingAmount } from './shade-proxy';
 import type { RigStyleProfile } from './style-profile';
+import { FACE_PAINT_REST_ATTR } from './universal-human-data';
 
 // Phase 4: the anime face painted onto the 3D head.
 //
@@ -39,6 +40,8 @@ const SIZE = 512;
 const R_PX = 150;
 /** The puppet's line widths are set for a head of about this radius (px). */
 const PUPPET_HEAD_PX = 55;
+/** Width factor of the lip line on the seam (see `paint`). */
+const SEAM_LINE_WIDEN = 1.8;
 /** Canvas row of the eyes. */
 const EYE_ROW = SIZE * 0.4;
 
@@ -96,6 +99,11 @@ export interface PaintedFaceInput {
   eyeR: THREE.Vector3;
   eyeRadius: number;
   landmarks: UniversalSkinLandmarks;
+  /**
+   * The lips' contact edge at rest (bind space), ordered from the upper centre past the right corner (12), the lower
+   * centre (19) and the left corner (26). The lip line is drawn on it.
+   */
+  lipRim?: THREE.Vector3[];
 }
 
 /** Face state for one paint (what the puppet frame's face and vitals carry). */
@@ -196,6 +204,11 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const lipTop = canvasOf(faceOf(landmarkPoint(headGeo, landmarks.upperLipTop, _v)));
   mouth.y += Math.abs(mouth.y - lipTop.y) * 0.35;
   const nose = canvasOf(faceOf(landmarkPoint(headGeo, landmarks.noseTip, _v)));
+  // The lip line lies on the real seam between the lips: the midline of the rim's upper and lower edges at rest. The
+  // mouth area is mapped from the head's expression-free positions (FACE_PAINT_REST_ATTR), so the line is glued to
+  // the lip skin. It moves with the 3D lips as they smile or purse, and when they part each half rides its own lip's
+  // edge instead of hanging over the opening.
+  const seam = lipSeam(input.lipRim?.map((p) => canvasOf(faceOf(p, _o))));
 
   // Bind → canvas UV (x, y), and face-space depth (z, metres). The canvas texture is flipped (canvas top = v 1).
   const toUv = new THREE.Matrix4().set(k / SIZE, 0, 0, 0.5, 0, k / SIZE, 0, 1 - EYE_ROW / SIZE, 0, 0, 1, 0, 0, 0, 0, 1).multiply(toFace);
@@ -223,7 +236,18 @@ export function createPaintedFace(input: PaintedFaceInput) {
     uFaceEyeWin: { value: new THREE.Vector2((layout.eyeW * 1.9) / SIZE, (layout.eyeH * 2.6) / SIZE) },
     uFaceEyeWiden: { value: new THREE.Vector2(1, 1) },
     uFaceEyeBias: { value: new THREE.Vector2(0, 0) },
+    /** Mouth window in canvas UV (cx, cy, rx, ry), mapped from the rest positions; zero radii when there is none. */
+    uFaceMouthWin: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
+  // The mouth window covers the lips and the corners' travel, and stays clear of the nose tick and the blush.
+  if (seam && !muzzle) {
+    if (!headGeo.getAttribute(FACE_PAINT_REST_ATTR)) {
+      headGeo.setAttribute(FACE_PAINT_REST_ATTR, (headGeo.getAttribute('position') as THREE.BufferAttribute).clone());
+    }
+    const rx = Math.max(seam.halfW * 1.45, r * 0.3);
+    const ry = clamp((seam.yAt(seam.cx) - nose.y) * 0.62, r * 0.08, r * 0.2);
+    uniforms.uFaceMouthWin.value.set(seam.cx / SIZE, 1 - seam.yAt(seam.cx) / SIZE, rx / SIZE, ry / SIZE);
+  }
 
   // Ink and line widths: the puppet's, scaled from its usual head size to the canvas head.
   const sizeMul = R_PX / PUPPET_HEAD_PX;
@@ -328,10 +352,22 @@ export function createPaintedFace(input: PaintedFaceInput) {
         // Only the ink line is drawn: the lip colour is painted on the 3D lips (face-texture-painter),
         // so it stays on them as they move and open.
         const opening = Math.max(face.jawOpen, face.lipPart);
-        const lips = { ...frame, face: { ...face, jawOpen: 0, lipPart: 0 } };
         ctx.globalAlpha = 1 - THREE.MathUtils.smoothstep(opening, 0.04, 0.24);
         if (ctx.globalAlpha > 0) {
-          drawAnimeMouth(ctx, mouth.x - head2D.x, mouth.y - head2D.y, r, lips, palette, style, ink.skinInk, ink.outlineW, false, ink.zScale, true);
+          if (seam) {
+            // On the rest seam the 3D lips carry the smile, frown and pout. The line takes the seam's own curve: the
+            // puppet's quadratic through the seam at the line's ends, with its middle on the seam's centre.
+            const halfW = r * 0.19;
+            const endY = (seam.yAt(seam.cx - halfW) + seam.yAt(seam.cx + halfW)) / 2;
+            const bend = (2 * (seam.yAt(seam.cx) - endY)) / (r * 0.11);
+            const lips = { ...frame, face: { ...face, jawOpen: 0, lipPart: 0, pout: 0, smile: Math.max(0, bend), frown: Math.max(0, -bend) } };
+            // Half the line falls on the lips' rolled-in contact edge, which faces away from the camera: draw it wider
+            // so the part that shows keeps the puppet's weight.
+            drawAnimeMouth(ctx, seam.cx - head2D.x, endY - head2D.y, r, lips, palette, style, ink.skinInk, ink.outlineW * SEAM_LINE_WIDEN, false, ink.zScale * SEAM_LINE_WIDEN, true);
+          } else {
+            const lips = { ...frame, face: { ...face, jawOpen: 0, lipPart: 0 } };
+            drawAnimeMouth(ctx, mouth.x - head2D.x, mouth.y - head2D.y, r, lips, palette, style, ink.skinInk, ink.outlineW, false, ink.zScale, true);
+          }
         }
       }
       ctx.restore();
@@ -497,6 +533,9 @@ export function createPaintedFace(input: PaintedFaceInput) {
     const prev = mat.onBeforeCompile.bind(mat);
     const prevKey = mat.customProgramCacheKey.bind(mat);
     mat.defines = { ...(mat.defines ?? {}), FACE_PAINT: 1 };
+    // Meshes that share the skin material but have no rest attribute read a point far outside the mouth window.
+    const m = mat as THREE.Material & { defaultAttributeValues?: Record<string, number[]> };
+    m.defaultAttributeValues = { ...(m.defaultAttributeValues ?? {}), [FACE_PAINT_REST_ATTR]: [0, -1000, 0] };
     mat.onBeforeCompile = (shader, renderer) => {
       prev(shader, renderer);
       Object.assign(shader.uniforms, uniforms);
@@ -507,7 +546,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
         .replace('#include <common>', `#include <common>\n${FACE_PAINT_FRAGMENT_PARS}`)
         .replace('#include <emissivemap_fragment>', `${FACE_PAINT_FRAGMENT}\n#include <emissivemap_fragment>`);
     };
-    mat.customProgramCacheKey = () => `${prevKey()}-facepaint1`;
+    mat.customProgramCacheKey = () => `${prevKey()}-facepaint2`;
     mat.needsUpdate = true;
   }
 
@@ -559,7 +598,40 @@ export function createPaintedFace(input: PaintedFaceInput) {
 
 export type PaintedFace = ReturnType<typeof createPaintedFace>;
 
+/**
+ * The seam between the lips in canvas pixels, from the rim's canvas points (see `PaintedFaceInput.lipRim`): the
+ * midline of its upper edge (from the left corner over the top to the right corner) and its lower edge.
+ */
+export function lipSeam(rim: { x: number; y: number }[] | undefined) {
+  if (!rim || rim.length < 30) return null;
+  const right = 12,
+    left = 26;
+  const upper = [...rim.slice(left), ...rim.slice(0, right + 1)];
+  const lower = rim.slice(right, left + 1);
+  const yOn = (edge: { x: number; y: number }[], x: number) => {
+    const pts = [...edge].sort((a, b) => a.x - b.x);
+    if (x <= pts[0]!.x) return pts[0]!.y;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1]!,
+        b = pts[i]!;
+      if (x <= b.x) return a.y + ((b.y - a.y) * (x - a.x)) / Math.max(1e-6, b.x - a.x);
+    }
+    return pts[pts.length - 1]!.y;
+  };
+  const cl = rim[left]!,
+    cr = rim[right]!;
+  const cx = (cl.x + cr.x) / 2;
+  if (!Number.isFinite(cx) || Math.abs(cr.x - cl.x) < 4) return null;
+  return {
+    cx,
+    halfW: Math.abs(cr.x - cl.x) / 2,
+    yAt: (x: number) => (yOn(upper, x) + yOn(lower, x)) / 2,
+  };
+}
+
 const FACE_PAINT_VERTEX_PARS = /* glsl */ `
+attribute vec3 ${FACE_PAINT_REST_ATTR};
+uniform vec4 uFaceMouthWin;
 uniform mat4 uFacePaintFrame;
 uniform vec4 uFaceEyes;
 uniform vec2 uFaceEyeWin;
@@ -570,6 +642,11 @@ varying vec3 vFacePaint;`;
 // unchanged) so the nose or a cheek never clips the painted eye.
 const FACE_PAINT_VERTEX = /* glsl */ `
 vFacePaint = (uFacePaintFrame * vec4(position, 1.0)).xyz;
+if (uFaceMouthWin.z > 0.0) {
+  vec3 fpRest = (uFacePaintFrame * vec4(${FACE_PAINT_REST_ATTR}, 1.0)).xyz;
+  float wm = 1.0 - smoothstep(0.7, 1.0, length((fpRest.xy - uFaceMouthWin.xy) / uFaceMouthWin.zw));
+  vFacePaint = mix(vFacePaint, fpRest, wm);
+}
 if (max(uFaceEyeBias.x, uFaceEyeBias.y) > 0.0 && vFacePaint.z > -0.04) {
   vec2 el = (vFacePaint.xy - uFaceEyes.xy) / uFaceEyeWin;
   vec2 er = (vFacePaint.xy - uFaceEyes.zw) / uFaceEyeWin;

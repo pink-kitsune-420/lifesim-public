@@ -1300,6 +1300,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         eyeR: ev.eyeCenterR,
         eyeRadius: asset.eyeL.radius * ev.eyeScale,
         landmarks: asset.landmarks,
+        // The lips' contact edge at rest: the drawn lip line goes on it.
+        lipRim: asset.lipRings[0]?.map((s) => new THREE.Vector3().fromArray(ev.bodyPos, s * 3)),
       })
     : null;
   const hideEyeMeshes = !!optics?.central || !!paintedFace;
