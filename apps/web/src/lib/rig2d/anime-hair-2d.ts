@@ -36,7 +36,7 @@ export function drawAnimeBackHair(
   ctx.save();
   ctx.translate(h.x, h.y);
   // Sweep the back mass behind the skull when the face turns into profile.
-  const yaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+  const yaw = Math.sin(frame.headYawRad ?? frame.viewYawRad) * (frame.flipX ? -1 : 1);
   const sinPB = Math.sin(frame.viewPitchRad ?? 0);
   // Live2D vertical parallax: back mass drops behind the neck from below, tucks behind the crown from above.
   ctx.translate(-yaw * r * 0.34, -sinPB * r * 0.36);
@@ -149,7 +149,7 @@ export function drawAnimeFrontHair(
   const zScale = surface?.profile.zoomScale ?? 1;
   const outlineW = animeOutlineWidth(style, frame.scalePx) * (surface?.profile.line ?? 1);
   const headTilt = clamp(frame.anchors.head.angleRad * 0.38, -0.35, 0.35);
-  const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+  const sinYaw = Math.sin(frame.headYawRad ?? frame.viewYawRad) * (frame.flipX ? -1 : 1);
   const sway = Math.sin(frame.elapsedSeconds * 1.85 + 0.5) * r * 0.05;
   const isFullBack = frame.isBackView && !frame.lookBackActive;
   const sinP = Math.sin(frame.viewPitchRad ?? 0);

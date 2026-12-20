@@ -14,6 +14,21 @@ import { torsoEdgesAt, type TorsoSheet } from './model-sheet-2d';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { hidesHumanEars } from './animal-face-2d';
 import { drawnLimbSkin, footKindFor } from './species-surface-2d';
+/**
+ * Where the garment's centre line (buttons, lapels, neckline) sits across the trunk at this turn, in px from
+ * the spine (screen-right positive). The drawn offset is 8.2 shell units (a shell unit is 1/16 of 0.53 ×
+ * the shoulder width) × sin yaw. With a model sheet, the 3/4 views take where the body's own chest front
+ * projects instead (front depth × sin yaw), blended in by sin²(2·yaw) so front-on and profile keep the
+ * drawn offset.
+ */
+export function garmentCentreLinePx(f: Rig2DActorFrame, sheet: TorsoSheet | null | undefined): number {
+  const yaw = Math.sin(f.viewYawRad) * (f.flipX ? -1 : 1);
+  const drawn = yaw * 8.2 * ((f.shoulderWidthPx * 0.53) / 16);
+  if (!sheet) return drawn;
+  const front = torsoEdgesAt(sheet, 0.75, Math.PI / 2)[1];
+  return drawn + (front * yaw * f.pxPerMetre - drawn) * Math.sin(2 * f.viewYawRad) ** 2;
+}
+
 export type Illustration = 'ink' | 'paint' | 'cel' | 'paper' | 'pixel';
 type Side = 'l' | 'r';
 type Fill = string | CanvasGradient;
@@ -49,6 +64,9 @@ export function illustrator(
   const accent = paper ? '#ecb955' : mix('#facb89', rim, 0.28);
   const yaw = Math.sin(f.viewYawRad) * (f.flipX ? -1 : 1);
   const dir = yaw < 0 ? -1 : 1;
+  // The head keeps the camera yaw; the body above takes the drawn turn (rig2d-skeleton).
+  const headYaw = Math.sin(f.headYawRad ?? f.viewYawRad) * (f.flipX ? -1 : 1);
+  const headDir = headYaw < 0 ? -1 : 1;
   const near = j.lShoulder.z >= j.rShoulder.z ? 'l' : 'r';
   const back = f.isBackView && !f.lookBackActive;
   const vector = !paper;
@@ -194,7 +212,7 @@ export function illustrator(
    * A garment shell from the model sheet, in the body() frame: origin at the shoulder midpoint, rotated so +y runs
    * to the hips, scaled sx per x unit and sy per y unit (in `unit`s). The neckline and shoulder slope stay drawn.
    */
-  function sheetShell(table: TorsoSheet, ox: number, oy: number, angle: number, sx: number, sy: number) {
+  function sheetShell(table: TorsoSheet, ox: number, oy: number, angle: number, sx: number, sy: number, centre: number) {
     const hp = j.hips,
       nk = j.neck;
     const axX = nk.x - hp.x,
@@ -245,7 +263,12 @@ export function illustrator(
       d += ` Q${fmt(nr)} ${ny} ${fmt((nr + r) / 2)} ${(ny + y) / 2}`;
       if (i === 0) d += ` L${fmt(r)} ${y}`;
     }
-    d += ` Q${fmt(r0 + (neckX + 5 - r0) * 0.3)} -4 ${fmt(neckX + 5)} -4 Q${fmt(neckX)} 6 ${fmt(neckX - 5)} -4Z`;
+    // The neckline dips to the front of the neck, which turns toward the far side about half as far as the
+    // chest's centre line (body()). It is the same curve split at its low point, so front-on, in profile and
+    // from behind (no shift) it is unchanged, and the low point stays between the neck edges.
+    const dip = neckX + clamp(back ? 0 : centre * 0.5 * clamp(Math.cos(f.viewYawRad) * 2, 0, 1), -3.5, 3.5);
+    d += ` Q${fmt(r0 + (neckX + 5 - r0) * 0.3)} -4 ${fmt(neckX + 5)} -4`;
+    d += ` Q${fmt((neckX + 5 + dip) / 2)} 1 ${fmt(dip)} 1 Q${fmt((neckX - 5 + dip) / 2)} 1 ${fmt(neckX - 5)} -4Z`;
     return { d, hipMid: ((lB + rB) / 2) * sx, hipHalf: (rB - lB) / 2, mid };
   }
   // The local Y axis follows the moving spine, including a reclining pose.
@@ -271,7 +294,9 @@ export function illustrator(
     // the drawn shell.
     const trunkPx = Math.hypot(j.neck.x - j.hips.x, j.neck.y - j.hips.y);
     const upright = Math.abs(trunkAngle) < 0.6 && !!sheet && trunkPx > sheet.hipNeckM * f.pxPerMetre * 0.8;
-    const fitted = vector && sheet && upright ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50) : null;
+    // The garment's centre line (buttons, lapels, neckline), in shell units.
+    const centre = garmentCentreLinePx(f, vector && upright ? sheet : null) / (unit * (w / 16));
+    const fitted = vector && sheet && upright ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50, centre) : null;
     place(shoulderX, shoulderY, trunkAngle);
     if (!alternate) oval(fitted?.hipMid ?? 0, h, fitted ? fitted.hipHalf * (w / 16) : b, 6, shade(pants, 0.25));
 
@@ -307,7 +332,7 @@ export function illustrator(
     }
     if (sailor) line('M-16 42 Q0 46 16 42 M-16 39 Q0 43 16 39', cream, 0.8 * zScale);
     if (hoodie) path('M-18 46 Q0 50 18 46 V56 H-18Z', shade(top, 0.52));
-    c.translate(yaw * 8.2, 0);
+    c.translate(centre, 0);
     if (vector) c.scale(1 - 0.31 * Math.abs(yaw), 1);
     if (hoodie && !back) {
       path('M-11 41 L-6 31 H6 L11 41 Q0 43 -11 41Z', shade(top, 0.25), bodyOutline * 0.5);
@@ -372,14 +397,14 @@ export function illustrator(
   const sway = Math.sin(f.elapsedSeconds * 2.2) * 7 - f.dynamics.pelvisVelocityX * 11;
   function atHead() {
     place(j.head.x, j.head.y, angle, radius / 100);
-    c.scale(dir, 1);
+    c.scale(headDir, 1);
   }
   function backHair() {
     if (hs === 'buzz') return;
     atHead();
     const h = long ? (hs === 'wavy' ? 217 : 288) : hs === 'bob' ? 131 : 82;
-    c.translate(-Math.abs(yaw) * 24, 0);
-    c.transform(1, 0, (sway - 14 * Math.abs(yaw)) / h, 1, 0, 0);
+    c.translate(-Math.abs(headYaw) * 24, 0);
+    c.transform(1, 0, (sway - 14 * Math.abs(headYaw)) / h, 1, 0, 0);
     const base = shade(hair, 0.3);
     if (paper) {
       path(`M-103 -38 L-39 -99 74 -77 96 -9 104 ${h - 23} 34 ${h} -46 ${h - 16} -113 ${h}Z`, base);
@@ -411,7 +436,7 @@ export function illustrator(
     const iris = grade(p.eyeColor ?? '#405789');
     const dy = f.face.browsFurrow * 15 - f.face.browsUp * 12;
     line(`M-19 ${-24 + dy} Q2 ${-32 - f.face.browsUp * 11} 20 -26`, shade(hair), paper ? 6 : 4.2);
-    const { offset, width, light } = eyeProjection(yaw, side, f.face.gazeX);
+    const { offset, width, light } = eyeProjection(headYaw, side, f.face.gazeX);
     if (open < 0.1) line('M-18 0 Q-2 8 20 -1', ink, 4);
     else if (paper) {
       oval(offset * 0.4, 0, 9, 14 * open, ink);
@@ -434,7 +459,7 @@ export function illustrator(
   }
   function head() {
     atHead();
-    const turn = Math.abs(yaw),
+    const turn = Math.abs(headYaw),
       profile = turn > 0.74;
     const face = paper
       ? 'M-84 -61 L22 -89 81 -45 88 19 97 39 82 44 67 83 19 104 -39 81 -85 29Z'
@@ -458,7 +483,7 @@ export function illustrator(
       const size = clamp(r.eyeScale * (paint ? 0.88 : 0.98), 0.7, 1.38);
       for (const s of profile ? [-1] : [-1, 1]) {
         const ex = x + (profile ? 0 : s * 37);
-        const physical = dir * s;
+        const physical = headDir * s;
         if (!paper) {
           const blush = c.createRadialGradient(ex, 31, 0, ex, 31, 27);
           blush.addColorStop(0, alpha('#e9675a', 0.1 + 0.56 * (r.blush + f.face.blush)));

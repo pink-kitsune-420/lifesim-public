@@ -325,8 +325,8 @@ export function drawAnimeHeadAndFace(
   const skinInk = deriveSkinInk(palette.skinShade, style);
   const sssCol = deriveSubsurfaceColor(skinBase);
 
-  const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-  const cosYaw = Math.cos(frame.viewYawRad);
+  const sinYaw = Math.sin(frame.headYawRad ?? frame.viewYawRad) * (frame.flipX ? -1 : 1);
+  const cosYaw = Math.cos(frame.headYawRad ?? frame.viewYawRad);
   const viewPitch = frame.viewPitchRad ?? 0;
   const sinP = Math.sin(viewPitch);
   const under = clamp(-sinP, 0, 1);

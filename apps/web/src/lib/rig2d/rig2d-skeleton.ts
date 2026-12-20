@@ -7,6 +7,7 @@ import type { RigPalette, RigViewAngle, SkeletonPose } from '@lifesim/bundled';
 import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, JointWorldMap } from '../rig3d/rig3d-types';
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
+import { computeTopologyMetrics, resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 
 export type Rig2DViewAngle = RigViewAngle | 'side' | 'three-quarter-back';
 
@@ -179,7 +180,13 @@ export interface Rig2DActorFrame {
   /** Fast 3D depth-buffer test at a pelvis-local point (lx, ly, lz) in metres. */
   isPelvisPointOccluded?: (lx: number, ly: number, lz: number, biasM?: number) => boolean;
   viewAngle: Rig2DViewAngle;
+  /**
+   * The turn the body is drawn at. For a standing biped this is the camera yaw with the drawn 3/4
+   * turn added (drawnBodyYawRad); body drawers, the model sheet and the pelvis use it.
+   */
   viewYawRad: number;
+  /** The camera yaw itself, which the head, face and hair are drawn at. Missing means viewYawRad. */
+  headYawRad?: number;
   viewPitchRad: number;
   representationMode: Rig2DRepresentationMode;
   posePreset: Rig2DPosePresetId;
@@ -256,6 +263,20 @@ function lerp(a: number, b: number, t: number): number {
 
 function finiteOr(v: number | undefined, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/** How far the drawn body turn leads the camera at the 3/4 (radians, at 45°). */
+export const DRAWN_TURN_LEAD = 0.25;
+
+/**
+ * The turn a flat 2D body is drawn at for a camera yaw. A real body at the 3/4 view barely
+ * narrows, while the drawn face already reads as a full 3/4, so the trunk, hips and legs are drawn
+ * further round, the way an illustrator turns a 3/4 body: yaw + lead · sin 2·yaw. It is exactly the
+ * camera yaw at front, side and back, smooth and always increasing in between (lead < 0.5), so a
+ * turn never pops. The cutscene 3/4 (28°) draws the body at about 40°.
+ */
+export function drawnBodyYawRad(yawRad: number, lead = DRAWN_TURN_LEAD): number {
+  return yawRad + lead * Math.sin(2 * yawRad);
 }
 
 export function viewAngleToYawDeg(viewAngle: Rig2DViewAngle | undefined, flipX = false): number {
@@ -1111,6 +1132,22 @@ function project3DJointsTo2D(
   };
 }
 
+const HEAD_JOINTS = ['head', 'nose', 'lEye', 'rEye', 'lEar', 'rEar'] as const;
+
+/**
+ * The head is drawn at the camera yaw while the body takes the drawn turn: take the head joints
+ * from a camera-yaw projection and move them so its neck lands on the body's neck.
+ */
+function headAtCamera(
+  joints: Record<Rig2DJointName, Rig2DPoint>,
+  cam: Pick<Record<Rig2DJointName, Rig2DPoint>, 'neck' | (typeof HEAD_JOINTS)[number]>,
+): Record<Rig2DJointName, Rig2DPoint> {
+  const dx = joints.neck.x - cam.neck.x, dy = joints.neck.y - cam.neck.y, dz = joints.neck.z - cam.neck.z;
+  const out = { ...joints };
+  for (const k of HEAD_JOINTS) out[k] = { x: cam[k].x + dx, y: cam[k].y + dy, z: cam[k].z + dz };
+  return out;
+}
+
 /**
  * Evaluate a complete 21-joint depth-sorted 2D skeletal frame from a 3D animation state,
  * static OpenPose skeleton, and/or live 3D joint positions.
@@ -1143,19 +1180,26 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
 
   const yawDeg = input.yawDeg !== undefined ? input.yawDeg : viewAngleToYawDeg(input.viewAngle ?? palette.viewAngle, flipX);
   const viewAngle = input.viewAngle ?? yawDegToViewAngle(yawDeg);
-  const yawRad = (yawDeg * Math.PI) / 180;
+  const camYawRad = (yawDeg * Math.PI) / 180;
+  // Standing bipeds draw the body at the drawn 3/4 turn; the head keeps the camera yaw. Taur,
+  // serpent and other non-biped lower bodies keep the camera yaw throughout.
+  const bipedTurn = !computeTopologyMetrics(resolveBodyPlanDescriptor(palette)).hideBipedalLegs;
+  const yawRad = bipedTurn ? drawnBodyYawRad(camYawRad) : camYawRad;
   const cosYaw = Math.cos(yawRad);
   const sinYaw = Math.sin(yawRad);
+  const cosCamYaw = Math.cos(camYawRad);
+  const sinCamYaw = Math.sin(camYawRad);
   const pitchDeg = clamp(finiteOr(input.pitchDeg, 0), -75, 65);
   const pitchRad = (pitchDeg * Math.PI) / 180;
   const sinPitch = Math.sin(pitchRad);
   const camPitchRad = pitchRad * 0.72;
   const cosCamPitch = Math.cos(camPitchRad);
   const sinCamPitch = Math.sin(camPitchRad);
-  const isBackView = cosYaw < -0.22;
-  const isSideView = Math.abs(cosYaw) < 0.44;
-  const lookBackActive = posePreset === 'look-back' && (isBackView || Math.abs(cosYaw) < 0.45);
-  const facingSign: 1 | -1 = flipX ? -1 : sinYaw >= -0.05 ? 1 : -1;
+  // View flags follow the camera, so the head switches exactly where it always has.
+  const isBackView = cosCamYaw < -0.22;
+  const isSideView = Math.abs(cosCamYaw) < 0.44;
+  const lookBackActive = posePreset === 'look-back' && (isBackView || Math.abs(cosCamYaw) < 0.45);
+  const facingSign: 1 | -1 = flipX ? -1 : sinCamYaw >= -0.05 ? 1 : -1;
 
   // Breathing & exertion
   const breathRate = clamp(finiteOr(animationState?.breathing?.rateBpm, 14), 6, 48);
@@ -1209,6 +1253,11 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
   let joints: Record<Rig2DJointName, Rig2DPoint>;
   const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) : null;
+  // The head joints as the camera sees them, moved onto the body's neck (see headAtCamera).
+  const liveHeadAtCamera =
+    projectedLive && liveJoints3D && yawRad !== camYawRad
+      ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, camYawRad, flipX, input.stageMetres, pitchRad)
+      : null;
   const projectWorld = projectedLive && liveJoints3D
     ? makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) ?? undefined
     : undefined;
@@ -1388,11 +1437,11 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const pivotY = hips3.y;
     const pitchMix = clamp(Math.abs(sinCamPitch), 0, 1);
     const flipSign = flipX ? -1 : 1;
-    const proj = (v: { x: number; y: number; z: number }): Rig2DPoint => {
+    const projAt = (cy: number, sy: number) => (v: { x: number; y: number; z: number }): Rig2DPoint => {
       const rx = v.x;
       const rz = v.z;
-      const px = (rx * cosYaw + rz * sinYaw) * flipSign;
-      const pz = -rx * sinYaw + rz * cosYaw;
+      const px = (rx * cy + rz * sy) * flipSign;
+      const pz = -rx * sy + rz * cy;
       const dy = v.y - pivotY;
       const py = dy * cosCamPitch - pz * sinCamPitch;
       const az = dy * sinCamPitch + pz * cosCamPitch;
@@ -1403,6 +1452,8 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
         z: az,
       };
     };
+    const proj = projAt(cosYaw, sinYaw);
+    const projCam = projAt(cosCamYaw, sinCamYaw);
 
     joints = {
       hips: proj(hips3),
@@ -1428,7 +1479,19 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
       rKnee: proj(rLeg.knee),
       rAnkle: proj(rLeg.ankle),
     };
+    if (yawRad !== camYawRad) {
+      joints = headAtCamera(joints, {
+        neck: projCam(neck3),
+        head: projCam(head3),
+        nose: projCam(nose3),
+        lEye: projCam(lEye3),
+        rEye: projCam(rEye3),
+        lEar: projCam(lEar3),
+        rEar: projCam(rEar3),
+      });
+    }
   }
+  if (projectedLive && liveHeadAtCamera) joints = headAtCamera(joints, liveHeadAtCamera);
 
   // Shoulder weld for steep pitch near profile: a rigid camera tilt lifts the near shoulder above the
   // neck, but the flat 2D trunk keeps its shoulder line level there (anime-anatomy-2d sidePitchBlend).
@@ -1491,6 +1554,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
 
   // Compute anatomical anchors with local orientation & front/side projection basis.
   const effSinYaw = sinYaw * (flipX ? -1 : 1);
+  const effSinCamYaw = sinCamYaw * (flipX ? -1 : 1);
   const chestPersp = perspAt(joints.chest.z);
   const chestBounceY = breathWave * 1.15 * unit + offsets.pelvisVelY * 1.8 * unit;
   const shMidY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
@@ -1532,8 +1596,8 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   };
 
   const anchors: Rig2DAnchors = {
-    head: makeAnchor(joints.head, { x: joints.head.x, y: joints.head.y - headRadiusPx, z: joints.head.z }, effSinYaw, cosYaw, cosYaw),
-    mouth: makeAnchor(mouthPos, joints.head, effSinYaw, cosYaw, cosYaw),
+    head: makeAnchor(joints.head, { x: joints.head.x, y: joints.head.y - headRadiusPx, z: joints.head.z }, effSinCamYaw, cosCamYaw, cosCamYaw),
+    mouth: makeAnchor(mouthPos, joints.head, effSinCamYaw, cosCamYaw, cosCamYaw),
     chest: makeAnchor(joints.chest, joints.neck, effSinYaw, cosYaw, cosYaw),
     chestL: makeAnchor(chestLPos, joints.neck, effSinYaw, cosYaw, cosYaw),
     chestR: makeAnchor(chestRPos, joints.neck, effSinYaw, cosYaw, cosYaw),
@@ -1591,6 +1655,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     projectPelvis,
     viewAngle,
     viewYawRad: yawRad,
+    headYawRad: camYawRad,
     viewPitchRad: pitchRad,
     representationMode,
     posePreset,

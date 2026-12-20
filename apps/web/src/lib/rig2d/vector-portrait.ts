@@ -44,7 +44,7 @@ export function portrait(
   const edge = mix(warm, ink, 0.68),
     strand = mix(hair, dark, 0.68);
   const shade = mix(skin, mix('#bc4c57', ink, 0.48), 0.47 * r.shading);
-  const yaw = Math.sin(f.viewYawRad) * (f.flipX ? -1 : 1),
+  const yaw = Math.sin(f.headYawRad ?? f.viewYawRad) * (f.flipX ? -1 : 1),
     dir = yaw < 0 ? -1 : 1,
     t = Math.abs(yaw);
   const back = f.isBackView && !f.lookBackActive;
