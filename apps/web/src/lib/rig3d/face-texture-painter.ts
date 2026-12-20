@@ -682,12 +682,19 @@ export function paintUniversalHumanSkinCanvas(
 
   const lipW = Math.abs(mouthL[0] - mouthR[0]) * 0.78;
   const slitY = upperLipTop[1] * 0.645 + lowerLipBot[1] * 0.355;
-  // A painted face draws its own mouth (a snout or beak keeps its lips).
-  if (!opts.paintedFace || snout || beaked) {
+  // A painted (anime) face inks only the lip line over the head; its colour lives here on the 3D lips, so it
+  // follows them as they move and stays on when the mouth opens. Anime lips get a flat, soft tint with no
+  // dark seam band (the ink line is the seam); a snout or beak keeps its own lips.
+  const animeLips = !!opts.paintedFace && !snout && !beaked;
+  {
     ctx.save();
     const pigment = ctx.createLinearGradient(0, upperLipTop[1], 0, lowerLipBot[1]);
     pigment.addColorStop(0, ramps.skin.base);
-    if (plainLips) {
+    if (animeLips) {
+      pigment.addColorStop(0.3, mixHex(lipColor, ramps.skin.base, 0.3));
+      pigment.addColorStop(0.55, lipColor);
+      pigment.addColorStop(0.72, mixHex(lipColor, ramps.skin.base, 0.2));
+    } else if (plainLips) {
       // Leathery lips along a snout: one dark band, no gloss.
       pigment.addColorStop(0.2, lipColor);
       pigment.addColorStop(0.8, lipColor);
@@ -697,7 +704,7 @@ export function paintUniversalHumanSkinCanvas(
       pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
     }
     pigment.addColorStop(1, ramps.skin.base);
-    const opacity = plainLips ? 1 : clamp01(0.68 + makeup.lipIntensity * 0.28);
+    const opacity = plainLips ? 1 : animeLips ? clamp01(0.42 + makeup.lipIntensity * 0.55) : clamp01(0.68 + makeup.lipIntensity * 0.28);
     ctx.fillStyle = pigment;
     if (landmarks.lipBorder) {
       const border = landmarks.lipBorder.map(px);
@@ -707,7 +714,7 @@ export function paintUniversalHumanSkinCanvas(
       for (let band = 0; band < 7; band++) {
         ctx.beginPath();
         for (const [i, [x, y]] of border.entries()) {
-          const bx = mouthC[0] + (x - mouthC[0]) * (1 - band * 0.006);
+          const bx = mouthC[0] + (x - mouthC[0]) * (1 - band * (animeLips ? 0.022 : 0.006));
           const by = slitY + (y - slitY) * (1 - band * 0.045);
           if (i === 0) ctx.moveTo(bx, by);
           else ctx.lineTo(bx, by);

@@ -325,11 +325,13 @@ export function createPaintedFace(input: PaintedFaceInput) {
         ctx.restore();
         // The rig already opens real lips and animates the tongue. Fade the drawn lip line as they part
         // so the puppet's second set of teeth and tongue cannot land above the moving mouth.
+        // Only the ink line is drawn: the lip colour is painted on the 3D lips (face-texture-painter),
+        // so it stays on them as they move and open.
         const opening = Math.max(face.jawOpen, face.lipPart);
         const lips = { ...frame, face: { ...face, jawOpen: 0, lipPart: 0 } };
         ctx.globalAlpha = 1 - THREE.MathUtils.smoothstep(opening, 0.04, 0.24);
         if (ctx.globalAlpha > 0) {
-          drawAnimeMouth(ctx, mouth.x - head2D.x, mouth.y - head2D.y, r, lips, palette, style, ink.skinInk, ink.outlineW, false, ink.zScale);
+          drawAnimeMouth(ctx, mouth.x - head2D.x, mouth.y - head2D.y, r, lips, palette, style, ink.skinInk, ink.outlineW, false, ink.zScale, true);
         }
       }
       ctx.restore();

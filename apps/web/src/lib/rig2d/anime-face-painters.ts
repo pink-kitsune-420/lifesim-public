@@ -220,6 +220,8 @@ export function drawAnimeMouth(
   outlineW: number,
   isProfile = false,
   zScale = 1,
+  /** Closed mouth: only the inked lip line. The 3D head paints the lip colour on its own lips. */
+  lineOnly = false,
 ): void {
   const f = frame.face;
   const v = frame.vitals;
@@ -296,6 +298,10 @@ export function drawAnimeMouth(
     ctx.lineWidth = Math.max(0.55 * zScale, outlineW * 0.78);
     ctx.lineCap = 'round';
     ctx.stroke();
+    if (lineOnly) {
+      ctx.restore();
+      return;
+    }
 
     // Soft tinted lower lip fill
     ctx.beginPath();
