@@ -253,6 +253,20 @@ export interface Rig2DDriverInput {
   stageMetres?: boolean;
 }
 
+const FRONT_PITCH = (4 * Math.PI) / 180;
+
+/** Keep the subtle perspective of the original Front drawing and ease into the
+ * full camera projection at either end of the cutscene move. */
+export function drawnPitchRad(pitch: number): number {
+  const t = Math.min(1, Math.abs(pitch - FRONT_PITCH) / (6 * FRONT_PITCH));
+  return pitch * (0.72 + 0.28 * t * t * (3 - 2 * t));
+}
+
+/** Depth projected onto screen Y relative to the authored Front view. */
+export function drawingTilt(pitch: number): number {
+  return Math.sin(clamp(pitch - FRONT_PITCH, -0.42, 0.55));
+}
+
 function clamp(n: number, lo: number, hi: number): number {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo;
 }
@@ -994,11 +1008,11 @@ export function makeRig2DWorldProjector(
   };
   const cosY = Math.cos(yawRad);
   const sinY = Math.sin(yawRad);
-  const camPitchRad = pitchRad * 0.72;
+  const camPitchRad = drawnPitchRad(pitchRad);
   const cosP = Math.cos(camPitchRad);
   const sinP = Math.sin(camPitchRad);
-  const pitchMix = clamp(Math.abs(sinP), 0, 1);
-  const pivotY = hips3.y;
+  const pitchMix = stageMetres ? 0 : Math.abs(sinP);
+  const pivotY = stageMetres ? 0 : hips3.y;
   const flipSign = flipX ? -1 : 1;
 
   const proj = ((v: { x: number; y: number; z: number }): Rig2DPoint => {
@@ -1192,7 +1206,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const pitchDeg = clamp(finiteOr(input.pitchDeg, 0), -75, 65);
   const pitchRad = (pitchDeg * Math.PI) / 180;
   const sinPitch = Math.sin(pitchRad);
-  const camPitchRad = pitchRad * 0.72;
+  const camPitchRad = drawnPitchRad(pitchRad);
   const cosCamPitch = Math.cos(camPitchRad);
   const sinCamPitch = Math.sin(camPitchRad);
   // View flags follow the camera, so the head switches exactly where it always has.
@@ -1589,9 +1603,10 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     y: joints.hips.y + lerp(4.8, 7.6, underPitch) * unit,
     z: joints.hips.z - 0.09 * cosYaw,
   };
+  const faceTilt = drawingTilt(pitchRad) * cosCamYaw;
   const mouthPos: Rig2DPoint = {
     x: lerp(joints.head.x, joints.nose.x, 0.65),
-    y: joints.head.y + headRadiusPx * 0.46,
+    y: joints.head.y + headRadiusPx * (0.46 * Math.sqrt(1 - faceTilt ** 2) + 0.84 * faceTilt),
     z: joints.nose.z,
   };
 

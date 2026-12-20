@@ -1,3 +1,5 @@
+import { illustrator } from '../src/lib/rig2d/illustration';
+import { evaluateRig2DFrame } from '../src/lib/rig2d/rig2d-skeleton';
 import { describe, expect, it, afterEach, vi } from 'vitest';
 import { BUILTIN_POSES, artStylePresets, type RigPalette } from '@lifesim/bundled';
 import {
@@ -70,6 +72,39 @@ afterEach(() => {
   clearRig2DAtlasCache();
   unregisterRig2DAttachmentHook('test.puppet.sfw');
   unregisterRig2DAttachmentHook('test.puppet.adult');
+});
+
+it('moves the painted eyes up and down the face as the camera tilts', () => {
+  // Track the Canvas Y transform of both irises in a straight-on portrait.
+  // Ignore the small head roll so this measures placement relative to the skull.
+  const eyes = (pitchDeg: number) => {
+    const f = evaluateRig2DFrame({
+      palette: SAMPLE_PALETTE, pose: BUILTIN_POSES['studio-stand']!, stageWidth: 600, stageHeight: 600, yawDeg: 0, pitchDeg,
+    });
+    const ctx = makeMockCtx();
+    const stack: [number, number][] = [];
+    const centres: number[] = [];
+    let y = 0, scale = 1;
+    ctx.save = () => stack.push([y, scale]);
+    ctx.restore = () => { [y, scale] = stack.pop()!; };
+    ctx.translate = (_, dy) => { y += dy * scale; };
+    ctx.scale = (_, sy) => { scale *= sy; };
+    ctx.ellipse = (_, cy, rx, ry) => {
+      if (rx === 12.8 && ry === 14.7) centres.push((y + cy * scale - f.joints.head.y) / f.headRadiusPx);
+    };
+    illustrator(ctx, f, SAMPLE_PALETTE, artStylePresets()[0]!, 'cel', false).head();
+    expect(stack).toHaveLength(0);
+    expect(centres).toHaveLength(2);
+    return centres;
+  };
+  vi.stubGlobal('Path2D', class {});
+  try {
+    for (const y of eyes(4)) expect(Math.abs(y)).toBeLessThan(0.1);
+    for (const y of eyes(-20)) expect(y).toBeLessThan(-0.23);
+    for (const y of eyes(35)) expect(y).toBeGreaterThan(0.35);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe('rig2d-puppet & atlas baker (Phase 3B)', () => {

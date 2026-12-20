@@ -95,14 +95,39 @@ test('the 2D drawing turns between set views and settles on the nearest one afte
   await expect(badge).toContainText('· 90°');
   await expect(view('Side')).toHaveClass(/\bon\b/);
 
-  // The puppet can't draw a low or high shot yet, so those frames come from the 3D rig drawn flat, and the HUD says so.
   const stage = page.locator('[data-rig-renderer]').first();
-  await view('Low shot').click();
-  await expect(stage).toHaveAttribute('data-drawing-fallback', 'tilt');
-  await expect(badge).toContainText('from 3D at this tilt');
-  await expect(view('Low shot')).toHaveClass(/\bon\b/);
-  await expect(view('Front')).not.toHaveClass(/\bon\b/);
+  for (const name of ['Low shot', 'Front', 'High shot', 'Low shot']) {
+    await view(name).click();
+    await expect(view(name)).toHaveClass(/\bon\b/);
+    for (const other of ['Low shot', 'Front', 'High shot'].filter((v) => v !== name)) {
+      await expect(view(other)).not.toHaveClass(/\bon\b/);
+    }
+    await expect(badge).toContainText('2D drawing ·');
+    await expect(stage).not.toHaveAttribute('data-drawing-fallback', /.+/);
+    // The fallback clears this canvas. Require opaque painted details in the
+    // central figure as well as the backdrop, independently of renderer labels.
+    const painted = await stage.locator('canvas.rig3d-overlay-2d').evaluate((canvas: HTMLCanvasElement) => {
+      const { width, height } = canvas;
+      const pixels = canvas.getContext('2d')!.getImageData(Math.floor(width / 3), 0, Math.floor(width / 3), height).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 3]! > 230 && pixels[i]! > 95 && pixels[i]! - pixels[i + 1]! > 8) count++;
+      }
+      return count;
+    });
+    expect(painted).toBeGreaterThan(100);
+  }
+  const sets = page.getByLabel('Angle set', { exact: true });
+  await sets.selectOption('studio');
+  for (const name of ['Below', 'Above']) {
+    await view(name).click();
+    await expect(view(name)).toHaveClass(/\bon\b/);
+    await expect(stage).toHaveAttribute('data-drawing-fallback', 'tilt');
+    await expect(badge).toContainText('from 3D at this tilt');
+  }
+  await sets.selectOption('cutscene');
   await view('Side').click();
+  await expect(view('Side')).toHaveClass(/\bon\b/);
   await expect(stage).not.toHaveAttribute('data-drawing-fallback', 'tilt');
 
   // Snap off: the Studio can rest at any angle to inspect it.
@@ -112,4 +137,23 @@ test('the 2D drawing turns between set views and settles on the nearest one afte
   await page.waitForTimeout(600);
   await expect(badge).not.toContainText('· 90°');
   await expect(view('Side')).not.toHaveClass(/\bon\b/);
+});
+
+test('lying and sleeping use pose fallback until the illustrated actor stands again', async ({ page }) => {
+  test.slow();
+  await page.goto('/#animation-lab');
+  await page.getByRole('group', { name: 'Render mode' }).getByRole('button', { name: '2D', exact: true }).click();
+  const stage = page.locator('[data-rig-renderer]').first();
+  const controls = page.getByRole('region', { name: 'Animation controls' });
+  await controls.getByRole('tab', { name: 'Poses & Motion', exact: true }).click();
+  const drawer = controls.getByTestId('lab-adv-body');
+  if (!(await drawer.evaluate((el) => (el as HTMLDetailsElement).open))) await drawer.locator('> summary').click();
+  for (const pose of ['lying', 'sleeping']) {
+    await controls.getByTestId('animation-body:' + pose).click();
+    await expect(stage).toHaveAttribute('data-drawing-fallback', 'pose');
+    await expect(page.locator('.hud-badge')).toContainText('from 3D for this pose');
+    await controls.getByTestId('animation-body:idle').click();
+    await expect(stage).not.toHaveAttribute('data-drawing-fallback', /.+/);
+    await expect(page.locator('.hud-badge')).toContainText('2D drawing ·');
+  }
 });

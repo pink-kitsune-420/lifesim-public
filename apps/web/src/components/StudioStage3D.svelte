@@ -1165,11 +1165,12 @@
       camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, yaw).add(target);
       camera.lookAt(target);
       const finish = measure('pair render submission');
-      if(illustrated && puppetDrawsTilt(flat2DTiltUnlocked ? (pitch * 180) / Math.PI : 0) && overlay2DCanvasEl && passMode==='color'){
-        const cast=visibleCast(preview.group,paired.cast);
+      const cast = illustrated ? visibleCast(preview.group, paired.cast) : [];
+      const drawPair = selectDrawing(effPairPitch, () => cast.every(({ rig }) => drawsPose(rig.getJointWorldPositions())));
+      if (drawPair && overlay2DCanvasEl && passMode === 'color') {
         lastOrthoWorldHeight=viewHeightAt(distance,camera.fov);
         paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>drawCast(ctx,cast,{
-          width:cw,height:ch,worldHeight:lastOrthoWorldHeight,target,yaw,pose,
+          width:cw,height:ch,worldHeight:lastOrthoWorldHeight,target,yaw,pitchDeg:effPairPitch,pose,
           style:art,elapsedSeconds:seconds,illustration,
         }));
       } else if (isFlat2D && orthoCamera) {
@@ -1435,19 +1436,15 @@
 
     const endRender = measure('render submission');
     // Past the tilt or the poses the puppet draws, the drawing falls back to the 3D rig drawn flat (the branch below).
-    if (illustrated) {
-      const trunk = rig.getJointWorldPositions();
-      const pelvis = trunk.lHip && trunk.rHip ? trunk.lHip.clone().add(trunk.rHip).multiplyScalar(0.5) : undefined;
-      const drawsPose = puppetDrawsTrunk(pelvis, trunk.neck);
-      if (drawsPose === poseFallback) poseFallback = !drawsPose;
-    }
-    if (illustrated && puppetDrawsTilt(effPitchDeg) && !poseFallback && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
+    const liveJoints = illustrated ? rig.getJointWorldPositions() : undefined;
+    const drawActor = selectDrawing(effPitchDeg, () => !liveJoints || drawsPose(liveJoints));
+    if (drawActor && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
       const actor=rig;
       paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>renderRig2DStage(ctx, {
         width:cw, height:ch, style:art, elapsedSeconds:drawingSeconds,
         inspectionId:section?.targetId() ?? inspectionPortId,
         primary:{palette, pose, actorAge:palette.age, actorId:palette.actorId, yawDeg:-liveYaw,
-          animationState, oralState, expressionOverride, liveJoints3D:actor.getJointWorldPositions(), pitchDeg:effPitchDeg,
+          animationState, oralState, expressionOverride, liveJoints3D:liveJoints, pitchDeg:effPitchDeg,
           legLoad:actor.getQuadrupedLoad?.(),
           readRim:readRims(actor),illustration,tailAside:showTailAside},
         cameraMode,representationMode:flat2DFraming==='auto'?'anime':flat2DFraming,
@@ -2146,14 +2143,21 @@
     if (isFlat2D && Math.abs(v.pitchDeg - 4) > 6) flat2DTiltUnlocked = true;
     turnCameraTo(v.yawDeg ?? liveYaw, !isFlat2D || flat2DTiltUnlocked ? v.pitchDeg : livePitch);
   }
-  // The drawing can't show this tilt or pose yet, so the frame is the 3D rig drawn flat. Said in the HUD badge.
-  let poseFallback = $state(false);
-  const tiltFallback = $derived(illustrated && flat2DTiltUnlocked && !puppetDrawsTilt(pitchDeg));
-  const drawingFallback = $derived(tiltFallback || (illustrated && poseFallback));
+  // Record the same decision used for this frame, including during an eased
+  // turn, when the throttled camera readout may still show an older pitch.
+  let drawingFallback = $state<'tilt' | 'pose' | undefined>();
+  function drawsPose(joints: ReturnType<Rig3DInstance['getJointWorldPositions']>) {
+    const pelvis = joints.lHip && joints.rHip ? joints.lHip.clone().add(joints.rHip).multiplyScalar(0.5) : undefined;
+    return puppetDrawsTrunk(pelvis, joints.neck);
+  }
+  function selectDrawing(pitch: number, supportedPose: () => boolean) {
+    drawingFallback = !illustrated ? undefined : !puppetDrawsTilt(pitch) ? 'tilt' : supportedPose() ? undefined : 'pose';
+    return illustrated && !drawingFallback;
+  }
   const hudBadge = $derived(
     (illustrated
       ? drawingFallback
-        ? tiltFallback
+        ? drawingFallback === 'tilt'
           ? '2D drawing, from 3D at this tilt · '
           : '2D drawing, from 3D for this pose · '
         : '2D drawing · '
@@ -2686,7 +2690,7 @@
     data-rig-chest={palette.chestStyle ?? 'flat'}
     data-rig-style={art.id}
     data-rig-renderer={illustrated ? 'illustrated-2d' : isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
-    data-drawing-fallback={tiltFallback ? 'tilt' : drawingFallback ? 'pose' : undefined}
+    data-drawing-fallback={drawingFallback}
     data-rig-2d-mode={isFlat2D ? flat2DFraming : undefined}
     data-rig-pass={passMode}
   >

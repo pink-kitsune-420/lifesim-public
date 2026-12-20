@@ -98,10 +98,12 @@ describe('presentation modes', () => {
     expect(puppetDrawsTrunk(undefined, undefined)).toBe(true);
   });
 
-  it('lets the puppet draw eye-level tilts and hands low and high shots to the 3D fallback', () => {
+  it('draws every cutscene shot and reserves tilt fallback for steeper views', () => {
     const cutscene = angleSet('cutscene')!;
-    for (const v of cutscene.views) expect(puppetDrawsTilt(v.pitchDeg), v.id).toBe(v.id !== 'low' && v.id !== 'high');
+    for (const v of cutscene.views) expect(puppetDrawsTilt(v.pitchDeg), v.id).toBe(true);
     expect(puppetDrawsTilt(0)).toBe(true);
+    for (let p = -20; p <= 35; p += 0.5) expect(puppetDrawsTilt(p)).toBe(true);
+    for (const p of [-70, -20.01, 35.01, 60]) expect(puppetDrawsTilt(p)).toBe(false);
   });
 
   it('maps the Studio and world switches onto modes', () => {

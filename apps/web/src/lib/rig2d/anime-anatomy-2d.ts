@@ -5,7 +5,7 @@ import type {SurfaceLight} from './surface-light';
 // delicate hands, sleek footwear, and live vitals renderer.
 
 import { effectiveHairDensity, gradeHex, hairVisualStage, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
-import type { Rig2DActorFrame, Rig2DBoneSegment, Rig2DPoint } from './rig2d-skeleton';
+import { drawnPitchRad, type Rig2DActorFrame, type Rig2DBoneSegment, type Rig2DPoint } from './rig2d-skeleton';
 import { footKindFor } from './species-surface-2d';
 import {
   animeOutlineWidth,
@@ -1127,7 +1127,7 @@ export function drawAnimeTorsoAndPelvis(
 
   const softnessExpand = 1 + v.softness * 0.14;
   const pitchRad = frame.viewPitchRad ?? 0;
-  const camPitchRad = pitchRad * 0.72;
+  const camPitchRad = drawnPitchRad(pitchRad);
   const cosCamP = Math.cos(camPitchRad);
   const pitchAmt = clamp(Math.abs(Math.sin(camPitchRad)), 0, 1);
   const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchAmt);

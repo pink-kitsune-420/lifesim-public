@@ -5,7 +5,7 @@ import { ensembles, handDrawings, type VectorParts } from './vector-parts';
 // viewport. The puppet owns draw order, attachments and species extensions.
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
-import type { Rig2DActorFrame, Rig2DPoint } from './rig2d-skeleton';
+import { drawingTilt, type Rig2DActorFrame, type Rig2DPoint } from './rig2d-skeleton';
 
 import { modelDefaults, type ModelShape } from '@lifesim/images';
 import { portrait } from './vector-portrait';
@@ -80,6 +80,9 @@ export function illustrator(
   const lit = (color: string, t = 0.32) => mix(color, rim, t * (0.55 + r.rimLight * 0.7));
   const accent = paper ? '#ecb955' : mix('#facb89', rim, 0.28);
   const yaw = Math.sin(f.viewYawRad) * (f.flipX ? -1 : 1);
+  const tilt = drawingTilt(f.viewPitchRad);
+  const above = Math.max(0, tilt);
+  const below = Math.max(0, -tilt);
   const dir = yaw < 0 ? -1 : 1;
   // The head keeps the camera yaw; the body above takes the drawn turn (rig2d-skeleton).
   const headYaw = Math.sin(f.headYawRad ?? f.viewYawRad) * (f.flipX ? -1 : 1);
@@ -206,9 +209,20 @@ export function illustrator(
     c.scale(Math.abs(yaw) < 0.1 ? (side === 'l' ? 1 : -1) : dir * (0.55 + 0.58 * Math.abs(yaw)), 1);
     if (feet === 'shoe') {
       const shoe = paper ? shade(top, 0.7) : grade(p.shoes);
-      path('M-5 -3 L4 -3 Q6 1.4 12 2.1 Q16 3.1 15 6 L-5 6Z', wash(shoe, 0, -3, 1, 6), outline);
-      line('M-5 5.4 H14', paper ? accent : shade(shoe, 0.65), (paper ? 1.6 : 1.1) * zScale);
-      line('M4.8 -1 L2 1 M7 0 L4 2', shade(shoe, 0.58), 0.48 * zScale);
+      // The toe is in front of the ankle. Reveal the vamp or the sole
+      // without moving the heel away from its projected joint.
+      // From behind the toe only moves: above or below, the heel hides the
+      // vamp and the sole is never seen from above.
+      const toe = tilt * Math.cos(f.viewYawRad) * 12;
+      const facing = Math.cos(f.viewYawRad) > 0;
+      const topDepth = facing ? Math.max(0, toe) : 0;
+      const soleDepth = facing ? Math.max(0, -toe) : 0;
+      path(`M-5 -3 L4 -3 Q6 ${1.4 + toe * 0.35} 12 ${2.1 + toe} Q16 ${3.1 + toe} 15 ${6 + toe} Q${5 + topDepth} ${6 + toe + topDepth * 0.68} -5 6Z`, wash(shoe, 0, -3, 1, 6), outline);
+      if (soleDepth > 0) {
+        path(`M-5 6 L15 ${6 - soleDepth} Q14 ${6 + soleDepth * 0.4} 5 ${6 + soleDepth * 0.25} Q-5 ${6 + soleDepth * 0.3} -5 6Z`, shade(shoe, 0.66));
+      }
+      line(`M-5 5.4 Q${5 + topDepth} ${5.4 + toe * 0.5 + topDepth * 1.18} 14 ${5.4 + toe}`, paper ? accent : shade(shoe, 0.65), (paper ? 1.6 : 1.1) * zScale);
+      line(`M4.8 ${-1 + toe * 0.2} L2 ${1 + toe * 0.2} M7 ${toe * 0.4} L4 ${2 + toe * 0.4}`, shade(shoe, 0.58), 0.48 * zScale);
     } else if (feet === 'hoof') {
       // A hoof below the coat: the coronet band, then a dark keratin wall sloping to the toe.
       const horn = grade('#2b2629');
@@ -266,14 +280,18 @@ export function illustrator(
     // Shoulder caps reach the trunk's shoulder width; the neckline stays centred on the neck.
     const neckX = ((nk.x - ox) * cos + (nk.y - oy) * sin) / unit / sx;
     const fmt = (n: number) => n.toFixed(2);
-    let d = `M${fmt(neckX - 5)} -4 Q${fmt(l0 + (neckX - 5 - l0) * 0.3)} -4 ${fmt(l0)} ${3}`;
+    // Each rim projects as an arc. Near points move down from above,
+    // up from below. A quadratic control point moves twice its midpoint.
+    const shoulder = -4 - 9 * above;
+    const collar = 1 + 7 * tilt;
+    let d = `M${fmt(neckX - 5)} ${shoulder} Q${fmt(l0 + (neckX - 5 - l0) * 0.3)} ${shoulder} ${fmt(l0)} ${3}`;
     for (let i = 1; i < rows.length; i++) {
       const [y, l] = rows[i]!;
       const [py, pl] = rows[i - 1]!;
       d += ` Q${fmt(pl)} ${py} ${fmt((pl + l) / 2)} ${(py + y) / 2}`;
       if (i === rows.length - 1) d += ` L${fmt(l)} ${y}`;
     }
-    d += ` L${fmt(lB)} 50 Q${fmt((lB + rB) / 2)} 54 ${fmt(rB)} 50 L${fmt(rB)} 48`;
+    d += ` L${fmt(lB)} 50 Q${fmt((lB + rB) / 2)} ${54 + 20 * tilt} ${fmt(rB)} 50 L${fmt(rB)} 48`;
     for (let i = rows.length - 2; i >= 0; i--) {
       const [y, , r] = rows[i]!;
       const [ny, , nr] = rows[i + 1]!;
@@ -284,8 +302,8 @@ export function illustrator(
     // chest's centre line (body()). It is the same curve split at its low point, so front-on, in profile and
     // from behind (no shift) it is unchanged, and the low point stays between the neck edges.
     const dip = neckX + clamp(back ? 0 : centre * 0.5 * clamp(Math.cos(f.viewYawRad) * 2, 0, 1), -3.5, 3.5);
-    d += ` Q${fmt(r0 + (neckX + 5 - r0) * 0.3)} -4 ${fmt(neckX + 5)} -4`;
-    d += ` Q${fmt((neckX + 5 + dip) / 2)} 1 ${fmt(dip)} 1 Q${fmt((neckX - 5 + dip) / 2)} 1 ${fmt(neckX - 5)} -4Z`;
+    d += ` Q${fmt(r0 + (neckX + 5 - r0) * 0.3)} ${shoulder} ${fmt(neckX + 5)} ${shoulder}`;
+    d += ` Q${fmt((neckX + 5 + dip) / 2)} ${collar} ${fmt(dip)} ${collar} Q${fmt((neckX - 5 + dip) / 2)} ${collar} ${fmt(neckX - 5)} ${shoulder}Z`;
     return { d, hipMid: ((lB + rB) / 2) * sx, hipHalf: (rB - lB) / 2, mid };
   }
   // The local Y axis follows the moving spine, including a reclining pose.
@@ -310,7 +328,7 @@ export function illustrator(
     // The sheet was measured on an upright body turning on the spot. A lying, bowing or foreshortened trunk keeps
     // the drawn shell.
     const trunkPx = Math.hypot(j.neck.x - j.hips.x, j.neck.y - j.hips.y);
-    const upright = Math.abs(trunkAngle) < 0.6 && !!sheet && trunkPx > sheet.hipNeckM * f.pxPerMetre * 0.8;
+    const upright = Math.abs(trunkAngle) < 0.6 && !!sheet && trunkPx > sheet.hipNeckM * f.pxPerMetre * 0.8 * Math.sqrt(1 - tilt ** 2);
     // The garment's centre line (buttons, lapels, neckline), in shell units.
     const centre = garmentCentreLinePx(f, vector && upright ? sheet : null) / (unit * (w / 16));
     const fitted = vector && sheet && upright ? sheetShell(sheet, shoulderX, shoulderY, trunkAngle, w / 16, h / 50, centre) : null;
@@ -328,6 +346,9 @@ export function illustrator(
       sailor = vector && parts.outfit === 'Sailor';
     const cream = lit('#f8e6cb', 0.31);
     if (hoodie) path('M-14 6 Q-24 -11 -6 -8 Q0 -4 6 -8 Q25 -10 14 6Z', wash(top, -12, -5, 13, 6), bodyOutline);
+    if (fitted && below > 0) {
+      oval(fitted.hipMid / (w / 16), 50, fitted.hipHalf, below * 8, shade(top, 0.74));
+    }
     const shell = path(
       fitted ? fitted.d : hoodie ? 'M-6 -5 L-15 -2 Q-20 3 -16 20 L-17 39 Q-18 48 -14 49 L-14 52 Q0 56 14 52 L14 49 Q18 47 16 37 L16 17 Q20 0 15 -2 L6 -5 Q0 4 -6 -5Z' : d,
       wash(top, -15, 7, 15, 17),
@@ -338,6 +359,10 @@ export function illustrator(
     const cloth=surfaceLight(c,style,kind,undefined,zoom);
     cloth.contact(0,1,10,6,.46);
     cloth.wash(-6,9,11,24,rim,cloth.profile.light*.31);
+    // Lit shoulder tops read as a glassy patch on the back, so the front only.
+    if (fitted && above > 0 && !back) {
+      path(`M-22 -14 H22 V4 Q0 ${4 - 14 * above} -22 4Z`, alpha(lit(top, 0.55), above));
+    }
     if (paper) {
       path('M-17 0 L7 41 17 18 18 60 -20 60Z', shade(top, 0.35));
       path('M-19 36 L21 28 20 36 -19 44Z', lit(top, 0.32));
@@ -345,11 +370,11 @@ export function illustrator(
     } else {
       path('M-20 13 Q-11 24 6 21 Q-10 30 -16 26Z M17 30 Q9 38 -6 38 L17 34Z M-16 35 Q-5 43 4 44 Q-11 44 -16 41Z', alpha(ink, r.shading * 0.32));
       line('M-12 32 Q-10 38 -1 40 M4 23 Q10 22 14 18 M-11 47 Q-4 49 10 47', alpha(rim, 0.26 * r.rimLight), 0.54 * zScale);
-      line('M-16 46 Q-1 51 16 46', shade(top, 0.53), 1.85 * zScale);
+      line(`M-16 46 Q-1 ${51 + 20 * tilt} 16 46`, shade(top, 0.53), 1.85 * zScale);
     }
     if (sailor) line('M-16 42 Q0 46 16 42 M-16 39 Q0 43 16 39', cream, 0.8 * zScale);
     if (hoodie) path('M-18 46 Q0 50 18 46 V56 H-18Z', shade(top, 0.52));
-    c.translate(centre, 0);
+    c.translate(centre, 7 * tilt);
     if (vector) c.scale(1 - 0.31 * Math.abs(yaw), 1);
     if (hoodie && !back) {
       path('M-11 41 L-6 31 H6 L11 41 Q0 43 -11 41Z', shade(top, 0.25), bodyOutline * 0.5);
@@ -496,6 +521,9 @@ export function illustrator(
         c.fillRect(-100, -100, 200, 220);
       }
       if (cel) path('M-99 -38 L-33 -5 -11 -20 9 0 30 -11 85 4 90 -100 -100 -100Z', alpha(ink, 0.21));
+      const faceTilt = tilt * Math.sqrt(1 - turn * turn);
+      c.translate(0, 84 * faceTilt);
+      c.scale(1, Math.sqrt(1 - faceTilt ** 2));
       const x = profile ? 45 : turn * 25;
       const size = clamp(r.eyeScale * (paint ? 0.88 : 0.98), 0.7, 1.38);
       for (const s of profile ? [-1] : [-1, 1]) {
@@ -536,6 +564,9 @@ export function illustrator(
           : cel
             ? `M-95 61 Q-140 -47 -66 -90 L-82 -111 -17 -101 Q77 -121 98 -17 L68 -39 80 -12 Q54 -20 28 -54 L39 -16 3 -40 -18 -3 -21 -22 -51 ${fall} Q-82 87 -78 15Z`
             : `M-94 38 C-130 -85 -45 -118 19 -108 Q88 -97 90 -16 Q62 -31 47 -57 Q56 -30 78 -12 Q34 -24 21 -66 Q-19 -59 -32 -16 Q-30 -21 -32 -27 Q-74 28 -48 ${fall} Q-106 64 -94 38Z`;
+      const fringeTilt = tilt * Math.sqrt(1 - turn * turn);
+      c.translate(0, 60 * fringeTilt);
+      c.scale(1, 1 + 0.55 * fringeTilt);
       const mass = path(fringe, wash(hair, -68, -103, 35, 20), headOutline * 0.85);
       c.save();
       c.clip(mass);

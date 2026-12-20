@@ -15,6 +15,7 @@ import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
 import { getOrBakeRig2DAtlas } from './rig2d-atlas-baker';
 import { locateRig2DTarget, type Rig2DFocus, rig2DAttachmentHooksOf, type Rig2DAttachmentContext, type Rig2DAttachmentHook, type Rig2DAttachmentSlot } from './mod-hooks';
 import {
+  drawnPitchRad,
   evaluateRig2DFrame,
   type Rig2DActorFrame,
   type Rig2DPosePresetId,
@@ -206,7 +207,7 @@ function renderSingleActor(
   const limbEdges = (upperSeg: LimbSegment, lowerSeg: LimbSegment) => {
     if (!model) return undefined;
     const k = frame.pxPerMetre;
-    const camPitchRad = (frame.viewPitchRad ?? 0) * 0.72;
+    const camPitchRad = drawnPitchRad(frame.viewPitchRad ?? 0);
     const pitchMix = clamp(Math.abs(Math.sin(camPitchRad)), 0, 1);
     const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
     const at = (seg: LimbSegment) => (t: number): [number, number] => {
@@ -496,6 +497,13 @@ function applyCameraTransform(
   let cy = height * 0.5;
   let zoom = 1;
 
+  // At full height a tall actor can put the eyes under the Studio controls.
+  // Use the free floor margin first, keeping the zoom and all joints intact.
+  if (!hasCompanion && (effectiveCam === 'full' || effectiveCam === 'profile')) {
+    const extra = Math.max(0, frame.scalePx - height * 0.68);
+    const ankle = Math.max(frame.joints.lAnkle.y, frame.joints.rAnkle.y);
+    cy -= Math.min(extra * 0.9, Math.max(0, height * 0.89 - ankle));
+  }
   if (!hasCompanion && mounts && (!effectiveCam || effectiveCam === 'full' || effectiveCam === 'profile')) {
     cx = (frame.joints.hips.x + mounts.posterior.x) * 0.5;
   }

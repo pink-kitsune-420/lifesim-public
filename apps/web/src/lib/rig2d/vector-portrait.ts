@@ -2,7 +2,7 @@ import { eyeProjection } from './eye-projection';
 import { fringePath, type VectorParts } from './vector-parts';
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { ModelShape } from '@lifesim/images';
-import type { Rig2DActorFrame } from './rig2d-skeleton';
+import { drawingTilt, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { drawMuzzle, hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
 import { faceCountershade } from './species-surface-2d';
@@ -47,6 +47,11 @@ export function portrait(
   const yaw = Math.sin(f.headYawRad ?? f.viewYawRad) * (f.flipX ? -1 : 1),
     dir = yaw < 0 ? -1 : 1,
     t = Math.abs(yaw);
+  // Tilt about the ear in profile. Facing the camera, project the features
+  // on the front of the skull, leaving the crown and ear on the cranium.
+  const tilt = drawingTilt(f.viewPitchRad);
+  const front = tilt * Math.max(0, Math.cos(f.headYawRad ?? f.viewYawRad));
+  const faceHeight = Math.sqrt(1 - front ** 2);
   const back = f.isBackView && !f.lookBackActive;
   const q =
       parts.jaw === 'Classic' ? shape.roundness : shape.roundness * 0.35 + (parts.jaw === 'Soft oval' ? 0.65 : parts.jaw === 'Heart' ? 0.29 : 0.02),
@@ -210,9 +215,12 @@ export function portrait(
   }
   function fringe() {
     c.save();
+    // The fringe pivots at the crown, closer to the viewer than the ears.
+    c.translate(0, 72 * front);
+    c.scale(1, 1 + 0.68 * front);
     c.scale(0.88 + shape.volume * 0.12, 0.73 + shape.volume * 0.27);
     const part = hs === 'side-part' ? 46 : wave ? 19 : 6;
-    const fall = short ? 39 : bob ? 112 : bun ? 73 : wave ? 120 : 146;
+    const fall = ((short ? 39 : bob ? 112 : bun ? 73 : wave ? 120 : 146) - 40 * front) / (1 + 0.68 * front);
     const fore =
       hs === 'buzz'
         ? 'M-92 22 Q-124 -107 0 -105 Q83 -106 94 -28 Q56 -58 6 -58 Q-59 -66 -76 25Z'
@@ -262,6 +270,7 @@ export function portrait(
       c.restore();
       return;
     }
+    c.rotate(tilt * t * 0.78);
     // The jaw, ear, bridge and both eyes turn at different rates. The far
     // eye narrows into the temple while the near eye remains expressive.
     const nose = clamp((t - 0.56) / 0.44, 0, 1),
@@ -276,6 +285,11 @@ export function portrait(
             ? `L${73 + 5 * t} 69 L${chin + 13} 96 L${chin - 15} 96 L${-70 + 38 * t} 64 L-80 32`
             : `Q${80 + 2 * nose} 56 ${74 + q * 5} 61 C${64 + cheek} 81 ${chin + 14} 99 ${chin + 3} 100 Q${chin - 4} 101 ${chin - 10} 98 C${chin - 24 - q * 9} 94 ${-72 + 36 * t - cheek * 0.53} ${63 + cheek * 0.69} -80 32`
     } Q-91 5 -87 -24Z`;
+    // The chin projects less than the nose. Shorten the lower contour
+    // looking up, and carry it over the neck looking down.
+    c.save();
+    c.translate(0, 18 * front);
+    c.scale(1, 1 + 0.19 * front);
     const base = fill(jaw, cel ? skin : ramp(-80, 30, 66, -20, shade, skin, mix(skin, rim, 0.15)), weight, edge);
     c.save();
     c.clip(base);
@@ -292,6 +306,14 @@ export function portrait(
       alpha(shade, paint ? 0.59 : 0.91),
     );
     if (parts.jaw === 'Classic') line(`M${chin - 4} 98 Q79 77 83 36`, alpha(rim, r.rimLight * 0.82), 2.6 * zScale);
+    if (front < 0) {
+      const underside = 100 + front * 75;
+      fill(`M-86 31 Q${chin - 16} ${underside + 18} ${chin} ${underside} Q${chin + 22} ${underside} 85 32 V112 H-86Z`,
+        alpha(shade, -front * 2));
+    }
+    // Undo the jaw projection inside the clip before placing the features.
+    c.scale(1, faceHeight / (1 + 0.19 * front));
+    c.translate(0, (66 * front) / faceHeight);
     if (parts.jaw === 'Soft oval')
       for (const [x, y] of [
         [-45, 28],
@@ -339,6 +361,7 @@ export function portrait(
       c.restore();
       drawMuzzle(c, muzzle, t, { skin, edge, dark, weight, zScale, smile, open, face: base });
       if (!animalEars) drawEar();
+      c.restore();
       fringe();
       c.restore();
       return;
@@ -359,12 +382,13 @@ export function portrait(
     line(`M-5 ${10 + open * 21} q5 1 9 -1`, alpha(warm, 0.71), 2.1 * zScale);
     c.restore();
     if (!animalEars) drawEar();
+    c.restore();
     fringe();
     c.restore();
   }
   function drawEar() {
     c.save();
-    c.translate(-81 + 64 * t, 21);
+    c.translate(-81 + 64 * t, (21 - 18 * front) / (1 + 0.19 * front));
     fill('M4 -12 C-8 -32 -22 -18 -15 1 Q-8 22 3 17 Q10 14 9 8', skin, weight * 0.76, edge);
     fill('M-11 -5 Q-4 -16 3 -3 L-2 2 Q7 6 2 11 Q-6 7 -4 1Z', shade);
     line('M-11 -4 Q-5 -14 1 -4', edge, 1.35 * zScale);

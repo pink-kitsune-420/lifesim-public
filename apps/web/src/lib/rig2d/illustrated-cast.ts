@@ -2,7 +2,7 @@ import { Vector3, type Object3D } from 'three';
 import type { ArtStylePreset, RigPalette, SkeletonPose } from '@lifesim/bundled';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
 import { canPairFigure } from '../rig3d/pair-preview';
-import { evaluateRig2DFrame } from './rig2d-skeleton';
+import { drawnPitchRad, evaluateRig2DFrame } from './rig2d-skeleton';
 import { paintRigActor, paintRig2DStudioBackdrop } from './rig2d-puppet';
 import type { Illustration } from './illustration';
 import { readRims } from './port-section';
@@ -25,19 +25,23 @@ export function drawCast(
     worldHeight: number;
     target: Vector3;
     yaw: number;
+    pitchDeg: number;
     pose: SkeletonPose;
     style: ArtStylePreset;
     elapsedSeconds: number;
     illustration: Illustration;
   },
 ) {
-  const { width, height, target, yaw, pose, style, illustration, elapsedSeconds } = opts;
+  const { width, height, target, yaw, pitchDeg, pose, style, illustration, elapsedSeconds } = opts;
   paintRig2DStudioBackdrop(ctx, width, height, style);
   if (!cast.length || !cast.every(({ palette: p }) => (p.dressState === 'clothed' ? Number.isFinite(p.age) && p.age! >= 18 : canPairFigure(p))))
     return;
   const ppm = height / Math.max(0.01, opts.worldHeight);
-  const normal = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  // Project each root and its local joints in the same orthographic basis.
+  const pitch = drawnPitchRad((pitchDeg * Math.PI) / 180);
+  const normal = new Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
   const right = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const up = normal.clone().cross(right);
   const members = cast.map(({ rig, palette }) => {
     const pos = rig.root.getWorldPosition(new Vector3()).sub(target);
     return { rig, palette, pos, z: pos.dot(normal) };
@@ -55,7 +59,8 @@ export function drawCast(
       stageWidth: width,
       stageHeight: height,
       centerX: width * 0.5 + pos.dot(right) * ppm,
-      groundY: height * 0.5 - pos.y * ppm,
+      groundY: height * 0.5 - pos.dot(up) * ppm,
+      pitchDeg,
       figureHeightPx: ppm * 1.68 * rig.root.getWorldScale(new Vector3()).y,
       yawDeg: ((Math.atan2(forward.x, forward.z) - yaw) * 180) / Math.PI,
       elapsedSeconds,

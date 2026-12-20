@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Low and High cutscene shots now tilt the illustrated 2D puppet through the full camera move. Steeper Studio angles and lying or sleeping poses still use the flat 3D view.
+
 - At three-quarter angles, the far sleeve of the illustrated 2D puppet now tucks behind the jacket and follows the arm as it lifts.
 
 - **License: now Apache-2.0** (was MIT). You can still use, change, sell and share LifeSim freely, and characters you make are yours. Contributors now grant a patent license, and anyone who sues over a patent in LifeSim loses theirs. The LifeSim name isn't licensed, so changed versions use their own name. Modding examples stay MIT. Earlier releases stay MIT. Releases and the web build now ship a `NOTICE` file.

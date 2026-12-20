@@ -227,12 +227,8 @@ export function snapYawToSet(set: AngleSet, yawDeg: number): number {
   return best;
 }
 
-/**
- * The tilt range the 2D puppet draws itself (Phase P). It draws eye-level turns and takes a small tilt as depth, but
- * not a real low or high shot. Past this range the drawing hands the frame to the 3D rig drawn flat (flat-from-3D),
- * the mode's fallback, until the puppet learns those views.
- */
-export const PUPPET_TILT_RANGE_DEG = { min: -8, max: 16 } as const;
+/** The continuous cutscene interval. Steeper Studio views use flat-from-3D. */
+export const PUPPET_TILT_RANGE_DEG = { min: -20, max: 35 } as const;
 
 export const puppetDrawsTilt = (pitchDeg: number): boolean => pitchDeg >= PUPPET_TILT_RANGE_DEG.min && pitchDeg <= PUPPET_TILT_RANGE_DEG.max;
 
