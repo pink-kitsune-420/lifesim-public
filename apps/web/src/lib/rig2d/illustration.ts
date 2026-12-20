@@ -31,6 +31,23 @@ export function garmentCentreLinePx(f: Rig2DActorFrame, sheet: TorsoSheet | null
 
 export type Illustration = 'ink' | 'paint' | 'cel' | 'paper' | 'pixel';
 type Side = 'l' | 'r';
+
+/** Let the far sleeve emerge from below the sloping shoulder of the fitted jacket.
+ * Only the contour starts here. The elbow, cuff and hand stay on their live joints. */
+export function sleeveStart(f: Rig2DActorFrame, side: Side): Rig2DPoint {
+  const { start, end, radiusStart: radius } = f.bones[side + 'UpperArm']!;
+  const other = side === 'l' ? f.joints.rShoulder : f.joints.lShoulder;
+  const depth = clamp(((other.z - start.z) * f.pxPerMetre) / (2 * radius), 0, 1);
+  // Release the cap as the arm lifts or points at the camera. Include depth so even
+  // a foreshortened upper arm has a stable direction.
+  const dy = end.y - start.y;
+  const length = Math.hypot(end.x - start.x, dy, (end.z - start.z) * f.pxPerMetre);
+  const hanging = Math.max(0, dy) / Math.max(radius, length);
+  const tuck = radius * depth * Math.sin(2 * f.viewYawRad) ** 2 * hanging ** 2;
+  const inward = clamp((other.x - start.x) / f.shoulderWidthPx, -1, 1);
+  return { x: start.x + inward * tuck, y: start.y + tuck, z: start.z };
+}
+
 type Fill = string | CanvasGradient;
 export function illustrator(
   c: CanvasRenderingContext2D,
@@ -145,7 +162,7 @@ export function illustrator(
       e = j[side === 'l' ? 'lWrist' : 'rWrist'];
     const color = side === near ? lit(top, 0.045) : shade(top, 0.34);
     const w = f.bones[side + 'UpperArm']!.radiusStart / unit;
-    if (vector) contourLimb(c, a, b, e, unit, w, color, ink, rim, outline, r, shape, false, paint);
+    if (vector) contourLimb(c, sheet ? sleeveStart(f, side) : a, b, e, unit, w, color, ink, rim, outline, r, shape, false, paint);
     else {
       segment(a, b, w * 1.31, w * 0.99, color, false);
       segment(b, e, w, w * 0.68, color, true);

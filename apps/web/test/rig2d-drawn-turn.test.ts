@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_POSES, resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
+import { modelDefaults } from '@lifesim/images';
+import { buildProceduralAnimeRig } from '../src/lib/rig3d';
 import { modelSheetFor } from '../src/lib/rig2d/model-sheet-2d';
-import { garmentCentreLinePx } from '../src/lib/rig2d/illustration';
+import { garmentCentreLinePx, sleeveStart } from '../src/lib/rig2d/illustration';
 import { DRAWN_TURN_LEAD, drawnBodyYawRad, evaluateRig2DFrame } from '../src/lib/rig2d/rig2d-skeleton';
 
 const style = resolveArtStyle('soft-anime-cel');
@@ -97,5 +99,67 @@ describe('2D puppet: drawn 3/4 turn of the body', () => {
     const f = frameAt(-28, make('centaur', { hideLegs: true }));
     expect(f.viewYawRad).toBeCloseTo(deg(-28), 12);
     expect(f.headYawRad).toBeCloseTo(deg(-28), 12);
+  });
+});
+
+// Sample the cubic sleeve crown from contourLimb in screen space, including the upper arm's
+// rotation. Positive exposure means the silhouette sticks up above the shoulder line.
+function capRise(f: ReturnType<typeof frameAt>, side: 'l' | 'r') {
+  const { start, end, radiusStart: radius } = f.bones[side + 'UpperArm']!;
+  const root = sleeveStart(f, side);
+  const angle = Math.atan2(root.x - end.x, end.y - root.y);
+  const width = radius * (1.21 + 0.16 * modelDefaults.taper);
+  let rise = -Infinity;
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    const x = 2 * t * t * (3 - 2 * t) - 1;
+    const y = -3 * 0.78 * t * (1 - t);
+    const screenY = root.y + width * (x * Math.sin(angle) + y * Math.cos(angle));
+    rise = Math.max(rise, (start.y - screenY) / radius);
+  }
+  return rise;
+}
+
+describe('illustrated sleeves', () => {
+  it.each([-28, 28, -145, 145])('tucks the far crown under the shoulder line at %d°', (yaw) => {
+    const f = frameAt(yaw);
+    const near = yaw < 0 ? 'l' : 'r';
+    const far = near === 'l' ? 'r' : 'l';
+    expect(capRise(f, near)).toBeGreaterThan(0.65);
+    expect(capRise(f, far)).toBeLessThan(0.15);
+  });
+
+  it('keeps the near crown clear and the far one low with live Studio joints', () => {
+    const rig = buildProceduralAnimeRig(human, style.render);
+    try {
+      for (let i = 1; i <= 30; i++) rig.update(1 / 30, i / 30);
+      rig.root.updateMatrixWorld(true);
+      const liveJoints3D = rig.getJointWorldPositions();
+      for (const yawDeg of [-28, 28]) {
+        const f = evaluateRig2DFrame({
+          pose: BUILTIN_POSES['studio-stand']!,
+          palette: human,
+          stageWidth: 720,
+          stageHeight: 720,
+          yawDeg,
+          liveJoints3D,
+        });
+        expect(capRise(f, yawDeg < 0 ? 'l' : 'r')).toBeGreaterThan(0.7);
+        expect(capRise(f, yawDeg < 0 ? 'r' : 'l')).toBeLessThan(0.25);
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('preserves the attachment at front, profile and back and when the far arm lifts', () => {
+    for (const yaw of [0, 90, -90, 180]) {
+      const f = frameAt(yaw);
+      for (const side of ['l', 'r'] as const) expect(sleeveStart(f, side)).toEqual(f.bones[side + 'UpperArm']!.start);
+    }
+    const f = frameAt(28);
+    const arm = f.bones.lUpperArm!;
+    arm.end.y = arm.start.y - arm.lengthPx;
+    expect(sleeveStart(f, 'l')).toEqual(arm.start);
   });
 });
