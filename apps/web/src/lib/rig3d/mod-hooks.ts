@@ -171,6 +171,12 @@ export interface Rig3DAttachmentContext {
    * when refused (an `adultOnly` appendage on a character under 18, or an invalid geometry). Dispose on unmount.
    */
   registerSkinAppendage?: (spec: Rig3DSkinAppendageSpec) => Rig3DSkinAppendageHandle | null;
+  /**
+   * Designed shading (Phase 2): paint the shadow-bias channel on the rig's surfaces. `painter` gets a rest position in
+   * the rig's bind space and the mesh, and returns a bias to add (+1 keeps the spot in shadow, −1 keeps it lit).
+   * Applied to every skinned rig surface (skin, appendages, garments). Returns an unregister function.
+   */
+  registerShadowBias?: (id: string, painter: (x: number, y: number, z: number, mesh: THREE.Mesh) => number) => () => void;
   /** A new material identical to the torso skin (texture pack, art-style shader, shared flush), for own meshes. */
   createTorsoSkinMaterial?: () => THREE.MeshStandardMaterial;
   /** Scale a region detail channel (`detail[].channel`): 0 hides, 1 as authored, up to 3. No torso rebuild (T-2527). */

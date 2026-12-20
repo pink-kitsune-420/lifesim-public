@@ -1524,7 +1524,9 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
 
   // Sphericalized anime face normals + anterior face mask so 2D anime lighting
   // reads like clean drawn illustration instead of realistic 3D bridge/socket triangles.
-  const faceFlatNormal = new Float32Array(asset.headSrc.length * 3);
+  // The same ellipsoid is the head's designed-shading volume (shade-proxy.ts): aShadeProxy starts as it, w = 1 (no
+  // bias), and the rig's shade-proxy manager blends in the neck where the skin does.
+  const faceFlatNormal = new Float32Array(asset.headSrc.length * 4);
   const faceFlatMask = new Float32Array(asset.headSrc.length);
   const sphCy = (ev.eyeCenterL.y + ev.oralLandmarks.palateApex.y) * 0.52;
   const sphCz = ev.eyeCenterL.z - 0.068 * headXz;
@@ -1540,9 +1542,10 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
     const ny = (py - sphCy) * 0.84;
     const nz = (pz - sphCz) * 1.15;
     const nLen = Math.hypot(nx, ny, nz) || 1;
-    faceFlatNormal[i * 3] = nx / nLen;
-    faceFlatNormal[i * 3 + 1] = ny / nLen;
-    faceFlatNormal[i * 3 + 2] = nz / nLen;
+    faceFlatNormal[i * 4] = nx / nLen;
+    faceFlatNormal[i * 4 + 1] = ny / nLen;
+    faceFlatNormal[i * 4 + 2] = nz / nLen;
+    faceFlatNormal[i * 4 + 3] = 1;
     if (oralSet.has(i)) {
       faceFlatMask[i] = 0;
       continue;
@@ -1553,8 +1556,19 @@ export function buildHeadGeometry(ev: EvaluatedUniversalHuman): THREE.BufferGeom
     const fYHi = 1 - THREE.MathUtils.smoothstep(py, faceHighY - 0.008, faceHighY + 0.016);
     faceFlatMask[i] = clamp(fZ * fX * fYLo * fYHi, 0, 1);
   }
-  geo.setAttribute('aFaceFlatNormal', new THREE.BufferAttribute(faceFlatNormal, 3));
+  geo.setAttribute('aShadeProxy', new THREE.BufferAttribute(faceFlatNormal, 4));
   geo.setAttribute('aFaceFlatMask', new THREE.BufferAttribute(faceFlatMask, 1));
+  // Chin: the most forward midline point below the mouth (the under-jaw shadow starts behind it).
+  let chin: [number, number, number] | undefined;
+  for (let i = 0; i < asset.headSrc.length; i++) {
+    const px = positions.getX(i);
+    const py = positions.getY(i);
+    const pz = positions.getZ(i);
+    if (Math.abs(px) > 0.015 * headXz || oralSet.has(i)) continue;
+    if (py > ev.oralLandmarks.palateApex.y - 0.035 * ev.scaleY || py < ev.oralLandmarks.palateApex.y - 0.1 * ev.scaleY) continue;
+    if (!chin || pz > chin[2]) chin = [px, py, pz];
+  }
+  geo.userData.shadeHead = { cy: sphCy, cz: sphCz, sy: 0.84, sz: 1.15, chin };
 
   indexHeadNormals(asset, orderedTris, oralSet);
   refreshHeadNormals(ev, geo);

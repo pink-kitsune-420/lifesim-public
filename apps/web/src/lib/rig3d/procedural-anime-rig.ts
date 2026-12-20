@@ -211,6 +211,7 @@ import {
   type ClothingFabricKind,
   type SkinPerfusionUniforms,
 } from './universal-human-material';
+import { createShadeProxyManager } from './shade-proxy';
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
@@ -627,6 +628,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const root = new THREE.Group();
   root.name = 'lifesim_universal_human_rig';
+  // Designed shading (Phase 2): proxy normals and the shadow-bias channel on every rig surface.
+  const shadeProxies = createShadeProxyManager(root, profile);
   if (pal.speciesModel === 'ghost') root.userData.ghostTouch = pal.ghostTouch ?? 'phase';
 
   const geometries: THREE.BufferGeometry[] = [];
@@ -3221,6 +3224,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           registerPort,
           registerObjectProfile,
           registerSoftBody,
+          registerShadowBias: (id, painter) => shadeProxies.registerShadowBias(id, painter),
           registerSkinAppendage: (spec) => {
             const handle = skinAppendages?.register(spec) ?? null;
             if (!handle) return null;
@@ -4369,6 +4373,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
       void _wTmpD;
     }
+    shadeProxies.refresh();
   };
 
   // Named skin sites (soft-body ids, chest/pelvis anchors, belly, sternum) plus a tangent offset, snapped to the skin.
@@ -4935,6 +4940,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       syncAnatomyLayer();
     }
   };
+  shadeProxies.refresh();
   return {
     kind: 'procedural',
     garments,
@@ -5159,11 +5165,18 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       clearance.refit();
       swingClearance.refit();
       adjustments?.afterFit();
+      shadeProxies.invalidate();
+      shadeProxies.refresh();
       finish();
       return true;
     },
     setNailFinishes: (next) => setSkinNailFinishes(skinMat, next),
-    previewPalette: (next) => previewPalette(next),
+    previewPalette: (next) => {
+      if (!previewPalette(next)) return false;
+      // Volumes barely move per drag step; refit once the drag pauses (a refit costs ~10 ms on a desktop).
+      shadeProxies.invalidateWhenSettled();
+      return true;
+    },
     setDetailPreset: (preset) => {
       detailOverride = !!preset;
       detailSizing.draft = detailOverride;

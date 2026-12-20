@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { NAIL_FINISHES, type NailFinishId, type RigPalette, hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
+import { DESIGNED_SHADE_GLSL, SHADE_PROXY_VERTEX_GLSL, designedShadingStyle } from './shade-proxy';
 import { createSurfaceChannelUniforms, SURFACE_CHANNEL_COUNT, type SurfaceChannelUniforms } from './surface-channels';
 import { resolveEffectiveFaceArchetype, resolveStudioLighting, rigStyleInfo, type RigStyleProfile } from './style-profile';
 
@@ -185,6 +186,33 @@ vec3 skinMicroPores(vec3 restPos, vec3 restNorm, float poreStrength) {
 }
 `;
 
+const NEUTRAL_DESIGN_PROFILE = { theme: 'editorial-realism', stylization: 0 } as RigStyleProfile;
+
+/**
+ * The room's light on designed (drawn) surfaces: one lookup in a direction fixed in the world (front, above), so the
+ * lit tone keeps its brightness as the camera circles the character.
+ */
+const DESIGNED_IBL_GLSL = `getIBLIrradiance(normalize((viewMatrix * vec4(0.0, 0.6, 0.8, 0.0)).xyz))`;
+
+/** Designed-shading uniforms of a style (3D amount per material; the flat pass sets its own amount). */
+export function createDesignUniforms(profile: RigStyleProfile) {
+  const d = designedShadingStyle(profile);
+  return {
+    uDesign3D: { value: d.amount },
+    uDesignThresh: { value: d.threshold },
+    uDesignCore: { value: d.core },
+    uDesignCoreGap: { value: d.coreGap },
+    uDesignShadow: { value: new THREE.Color(d.shadow) },
+    uDesignCoreShadow: { value: new THREE.Color(d.coreShadow) },
+    uDesignKey: FLAT_ANIME_UNIFORMS.uDesignKey,
+    uFlatDesign: FLAT_ANIME_UNIFORMS.uFlatDesign,
+    uFlatDesignCore: FLAT_ANIME_UNIFORMS.uFlatDesignCore,
+    uFlatDesignCoreGap: FLAT_ANIME_UNIFORMS.uFlatDesignCoreGap,
+    uFlatDesignCoreShade: FLAT_ANIME_UNIFORMS.uFlatDesignCoreShade,
+    uFlatDesignThresh: FLAT_ANIME_UNIFORMS.uFlatDesignThresh,
+  };
+}
+
 function attachUniversalSkinShader(
   mat: THREE.MeshStandardMaterial,
   ramps: CharacterRamps,
@@ -257,6 +285,8 @@ function attachUniversalSkinShader(
   liveSurfaceStates.set(mat, surfState);
   mat.userData.setModStyle = (opts: Parameters<typeof setSkinMaterialModStyle>[1]) => setSkinMaterialModStyle(mat, opts);
   mat.userData.flat2DPatched = true;
+  mat.userData.shadeProxy = true;
+  const designUniforms = createDesignUniforms(profile);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uCheekFrame = { value: mat.userData.cheekFrame ?? new THREE.Vector4() };
     shader.uniforms.uBodyPattern = { value: mat.userData.bodyPattern ?? new THREE.Vector4() };
@@ -313,6 +343,7 @@ function attachUniversalSkinShader(
     shader.uniforms.uFlatTheme = FLAT_ANIME_UNIFORMS.uFlatTheme;
     shader.uniforms.uFlatFaceFlatten = FLAT_ANIME_UNIFORMS.uFlatFaceFlatten;
     shader.uniforms.uFlatShadowTint = FLAT_ANIME_UNIFORMS.uFlatShadowTint;
+    Object.assign(shader.uniforms, designUniforms);
 
     // Surface-region pigment (T-2518): rgb + (1 - coverage), so meshes without the attribute stay untinted.
     // Skin stretch (T-2520): x = signed edge stretch vs rest (−1 compressed .. 1 taut), y = contact/tension intensity.
@@ -329,10 +360,16 @@ function attachUniversalSkinShader(
         #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
         attribute vec4 nailBed;
         varying vec4 vNailBed;
-        attribute vec3 aFaceFlatNormal;
         attribute vec4 aFaceFlatMask;
-        varying vec3 vFlatFaceNormView;
         varying vec4 vFlatFaceMask;
+        #endif
+        #ifndef STUDIO_CAVITY
+        // Designed shading (shade-proxy.ts): skinned proxy normal × strength, and 1 + shadow bias.
+        attribute vec4 aShadeProxy;
+        varying vec4 vShadeProxy;
+        uniform float uFlat2D;
+        uniform float uFlatDesign;
+        uniform float uDesign3D;
         #endif
         attribute vec4 regionTint;
         varying vec4 vRegionTint;
@@ -356,18 +393,25 @@ function attachUniversalSkinShader(
       .replace(
         '#include <skinnormal_vertex>',
         `#include <skinnormal_vertex>
+        #ifndef STUDIO_CAVITY
+        ${SHADE_PROXY_VERTEX_GLSL}
+        #endif
         #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
-        vec3 flatObjNorm = aFaceFlatNormal;
-        if (aFaceFlatMask.x > 0.001 && dot(flatObjNorm, flatObjNorm) > 0.01) {
-          #ifdef USE_SKINNING
-          flatObjNorm = vec4(skinMatrix * vec4(flatObjNorm, 0.0)).xyz;
-          #endif
-          float fNormLen = length(flatObjNorm);
-          vFlatFaceNormView = fNormLen > 1e-4 ? normalize(normalMatrix * (flatObjNorm / fNormLen)) : vec3(0.0, 0.0, 1.0);
-        } else {
-          vFlatFaceNormView = vec3(0.0, 0.0, 1.0);
-        }
         vFlatFaceMask = aFaceFlatMask;
+        if ((uFlat2D > 0.5 ? uFlatDesign : uDesign3D) <= 0.0) {
+          // Without designed shading only the flat look's face flattening reads this: the face normal exactly as
+          // before Phase 2, (0, 0, 1) off the face.
+          vec3 fo = aShadeProxy.xyz;
+          if (aFaceFlatMask.x > 0.001 && dot(fo, fo) > 0.01) {
+            #ifdef USE_SKINNING
+            fo = vec4(skinMatrix * vec4(fo, 0.0)).xyz;
+            #endif
+            float fl = length(fo);
+            vShadeProxy.xyz = fl > 1e-4 ? normalize(normalMatrix * (fo / fl)) : vec3(0.0, 0.0, 1.0);
+          } else {
+            vShadeProxy.xyz = vec3(0.0, 0.0, 1.0);
+          }
+        }
         #endif`,
       )
       .replace(
@@ -819,7 +863,15 @@ function attachUniversalSkinShader(
           float det = dot(dpdx, r1);
           vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
           if (abs(det) > 1e-14) normal = normalize(abs(det) * normal - grad);
-        }`,
+        }
+        #ifndef STUDIO_CAVITY
+        // Designed shading: shade the simple volume instead of every polygon (front faces; a back face keeps its own).
+        float designAmt = uFlat2D > 0.5 ? uFlatDesign : uDesign3D;
+        if (designAmt > 0.0 && gl_FrontFacing) {
+          float spW = length(vShadeProxy.xyz);
+          if (spW > 1e-3) normal = normalize(mix(normal, vShadeProxy.xyz / spW, clamp(designAmt * spW, 0.0, 1.0)));
+        }
+        #endif`,
       )
       .replace(
         '#include <common>',
@@ -830,9 +882,24 @@ function attachUniversalSkinShader(
         #endif
         #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
         varying vec4 vNailBed;
-        varying vec3 vFlatFaceNormView;
         varying vec4 vFlatFaceMask;
         #endif
+        #ifndef STUDIO_CAVITY
+        varying vec4 vShadeProxy;
+        #endif
+        uniform float uDesign3D;
+        uniform float uDesignThresh;
+        uniform float uDesignCore;
+        uniform float uDesignCoreGap;
+        uniform vec3 uDesignShadow;
+        uniform vec3 uDesignCoreShadow;
+        uniform vec3 uDesignKey;
+        uniform float uFlatDesign;
+        uniform float uFlatDesignCore;
+        uniform float uFlatDesignCoreGap;
+        uniform vec3 uFlatDesignCoreShade;
+        uniform float uFlatDesignThresh;
+        ${DESIGNED_SHADE_GLSL}
         uniform vec3 uSubsurfaceColor;
         uniform vec3 uShadowColor;
         uniform vec3 uRimColor;
@@ -912,7 +979,7 @@ function attachUniversalSkinShader(
           vec3 fNorm = normalize(normal);
           #if !defined(STUDIO_CAVITY) && !defined(STUDIO_APPENDAGE)
           if (vFlatFaceMask.x > 0.001 && uFlatFaceFlatten > 0.001) {
-            fNorm = normalize(mix(fNorm, normalize(vFlatFaceNormView), clamp(vFlatFaceMask.x * uFlatFaceFlatten, 0.0, 0.96)));
+            if (dot(vShadeProxy.xyz, vShadeProxy.xyz) > 1e-8) fNorm = normalize(mix(fNorm, normalize(vShadeProxy.xyz), clamp(vFlatFaceMask.x * uFlatFaceFlatten, 0.0, 0.96)));
           }
           #endif
           vec3 fView = normalize(vViewPosition);
@@ -959,6 +1026,19 @@ function attachUniversalSkinShader(
           fCut = mix(fCut, 0.36, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
           float fNdl = dot(fNorm, normalize(vec3(-0.38, 0.72, 0.58)));
           float fLitMask = smoothstep(fThresh - fCut, fThresh + fCut, fNdl);
+          float fAboveCore = 1.0;
+          float fDesign = uFlatDesign;
+          if (fDesign > 0.0) {
+            float fBias = 0.0;
+            #ifndef STUDIO_CAVITY
+            fBias = vShadeProxy.w;
+            #endif
+            // Hard, pixel-wide edge in the cel and drawn looks; the other looks keep their own softness.
+            float fEdge = fCut * mix(1.0 - fDesign, 1.0, step(0.5, max(isComicMode, max(isWaterMode, step(3.5, uFlatMode)))));
+            vec2 fdt = designedTone(fNorm, fBias * fDesign, designedKeyView(uDesignKey), mix(fThresh, uFlatDesignThresh, fDesign), uFlatDesignCoreGap, fEdge);
+            fLitMask = fdt.x;
+            fAboveCore = mix(1.0, fdt.y, uFlatDesignCore * fDesign);
+          }
           float flatRegionTint = clamp(1.0 - vRegionTint.w, 0.0, 1.0);
 
           vec3 coolAnimeSh = mix(baseSkin * uFlatShadowTint, max(uShadowColor * 1.08, baseSkin * mix(vec3(0.76, 0.64, 0.72), vec3(0.52, 0.58, 0.68), 1.0 - modDamp)), 0.34);
@@ -968,6 +1048,7 @@ function attachUniversalSkinShader(
           float termEdge = exp(-pow((fNdl - fThresh) / max(fCut * 2.1, 0.045), 2.0));
           vec3 warmTerm = mix(uSubsurfaceColor * 1.16, baseSkin * vec3(1.08, 0.78, 0.70), 0.55);
           vec3 flatSkin = mix(animeShadow, animeLit, fLitMask);
+          flatSkin = mix(animeShadow * uFlatDesignCoreShade, flatSkin, fAboveCore);
           if (flatRegionTint > 0.12) {
             float foldCrease = smoothstep(0.32, 0.02, fNdv) * flatRegionTint * 0.22 * modDamp;
             flatSkin = mix(flatSkin, warmTintSh * 0.92, foldCrease);
@@ -983,7 +1064,7 @@ function attachUniversalSkinShader(
             vec3 midPix = mix(animeShadow, animeLit, 0.42);
             flatSkin = mix(mix(deepPix, midPix, midStep), animeLit, fLitMask);
           }
-          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * mix(1.0, 0.35, isDrawnMode) * (1.0 - comicAmt * 0.65) * modDamp);
+          flatSkin = mix(flatSkin, max(flatSkin, warmTerm), termEdge * clamp(uFlatWarmth * 1.5, 0.0, 0.42) * mix(1.0, 0.35, isDrawnMode) * (1.0 - comicAmt * 0.65) * modDamp * (1.0 - fDesign));
 
           if (comicAmt > 0.05) {
             vec2 hCell = fract(mat2(0.7071, -0.7071, 0.7071, 0.7071) * (gl_FragCoord.xy / mix(6.2, 5.2, comicAmt))) - 0.5;
@@ -1004,7 +1085,7 @@ function attachUniversalSkinShader(
           }
 
           float fRim = smoothstep(0.70, 0.92, 1.0 - fNdv) * fLitMask;
-          flatSkin += baseSkin * (fRim * mix(mix(0.08, 0.02, isDrawnMode), 0.15, isModernPixelMode));
+          flatSkin += baseSkin * (fRim * mix(mix(0.08, 0.02, isDrawnMode), 0.15, isModernPixelMode) * (1.0 - 0.8 * fDesign));
           #ifndef STUDIO_CAVITY
           if (uFlatGrazingInk > 0.01) {
             float faceDamp = 1.0;
@@ -1156,9 +1237,35 @@ function attachUniversalSkinShader(
             gl_FragColor.rgb = mix(gl_FragColor.rgb, celCol, mix(uCelMix * 0.78, 0.92, smoothstep(0.7, 0.96, uCelMix)));
           }
           #endif
+          // Designed shading in 3D (Phase 2): flat lit and shadow tones from the scene's light level, split by the
+          // camera-locked key on the proxy normal, so the shadow shape is drawn rather than lit.
+          float designLit = 1.0;
+          #ifndef STUDIO_CAVITY
+          if (uDesign3D > 0.0) {
+            vec2 dTone = designedTone(normal, vShadeProxy.w * uDesign3D, designedKeyView(uDesignKey), uDesignThresh, uDesignCoreGap, 0.0);
+            designLit = dTone.x;
+            vec3 dLight = ambientLightColor;
+            #if NUM_DIR_LIGHTS > 0
+            for (int i = 0; i < NUM_DIR_LIGHTS; i++) dLight += directionalLights[i].color * 0.8;
+            #endif
+            #if NUM_HEMI_LIGHTS > 0
+            for (int i = 0; i < NUM_HEMI_LIGHTS; i++) dLight += mix(hemisphereLights[i].groundColor, hemisphereLights[i].skyColor, 0.75);
+            #endif
+            #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_PMREM)
+            dLight += ${DESIGNED_IBL_GLSL};
+            #endif
+            vec3 dLitCol = material.diffuseColor * RECIPROCAL_PI * dLight;
+            vec3 dShadowCol = dLitCol * uDesignShadow * mix(uDesignCoreShadow, vec3(1.0), mix(1.0, dTone.y, uDesignCore));
+            vec3 dCol = mix(dShadowCol, dLitCol, dTone.x) + totalEmissiveRadiance;
+            float dFlush = clamp(uFlushStrength * 0.3 * flushFocus + uPulseMod * 0.04 + stPress * 0.08, 0.0, 0.45);
+            dCol = mix(dCol, dCol * 0.9 + uFlushColor * 0.2 * max(dLitCol.r, 0.2), dFlush);
+            if (!syntheticSurface) gl_FragColor.rgb = mix(gl_FragColor.rgb, dCol, uDesign3D);
+          }
+          #endif
           // Retain the local markings through warm light and shadow ramps.
           if (facePigment > 0.0) {
             float diffuseLight = 0.57 + 0.48 * max(0.0, dot(nView, normalize(vec3(-0.34, 0.58, 0.74))));
+            diffuseLight = mix(diffuseLight, mix(0.66, 1.0, designLit), uDesign3D);
             // Protect the hue in shadow without painting over the highlights.
             float pigmentMix = 0.78;
             if (pigmentWeight > 0.0) {
@@ -2028,8 +2135,23 @@ export function createClothingMaterial(
 
   const isIll = profile?.theme === 'semi-realistic-illustrated' ? 1.0 : 0.0;
   material.userData.flat2DPatched = true;
+  material.userData.shadeProxy = true;
+  const clothDesign = profile ? createDesignUniforms(profile) : null;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uClothCel = { value: celMix };
+    Object.assign(shader.uniforms, clothDesign ?? createDesignUniforms({ ...NEUTRAL_DESIGN_PROFILE }));
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec4 aShadeProxy;
+        varying vec4 vShadeProxy;`,
+      )
+      .replace(
+        '#include <skinnormal_vertex>',
+        `#include <skinnormal_vertex>
+        ${SHADE_PROXY_VERTEX_GLSL}`,
+      );
     shader.uniforms.uClothPainterly = { value: painterly };
     shader.uniforms.uClothIll = { value: isIll };
     shader.uniforms.uFlat2D = FLAT_ANIME_UNIFORMS.uFlat2D;
@@ -2052,11 +2174,51 @@ export function createClothingMaterial(
         uniform float uFlatGrazingInk;
         uniform float uFlatMode;
         uniform float uFlatTheme;
-        uniform vec3 uFlatShadowTint;`,
+        uniform vec3 uFlatShadowTint;
+        varying vec4 vShadeProxy;
+        uniform float uDesign3D;
+        uniform float uDesignThresh;
+        uniform float uDesignCore;
+        uniform float uDesignCoreGap;
+        uniform vec3 uDesignShadow;
+        uniform vec3 uDesignCoreShadow;
+        uniform vec3 uDesignKey;
+        uniform float uFlatDesign;
+        uniform float uFlatDesignCore;
+        uniform float uFlatDesignCoreGap;
+        uniform vec3 uFlatDesignCoreShade;
+        uniform float uFlatDesignThresh;
+        ${DESIGNED_SHADE_GLSL}`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          // Designed shading: the garment shades the body's simple volume under it.
+          float cDesignAmt = uFlat2D > 0.5 ? uFlatDesign : uDesign3D;
+          float cW = length(vShadeProxy.xyz);
+          if (cDesignAmt > 0.0 && cW > 1e-3 && gl_FrontFacing) normal = normalize(mix(normal, vShadeProxy.xyz / cW, clamp(cDesignAmt * cW, 0.0, 1.0)));
+        }`,
       )
       .replace(
         '#include <tonemapping_fragment>',
         `
+        if (uFlat2D < 0.5 && uDesign3D > 0.0) {
+          vec2 dTone = designedTone(normal, vShadeProxy.w * uDesign3D, designedKeyView(uDesignKey), uDesignThresh, uDesignCoreGap, 0.0);
+          vec3 dLight = ambientLightColor;
+          #if NUM_DIR_LIGHTS > 0
+          for (int i = 0; i < NUM_DIR_LIGHTS; i++) dLight += directionalLights[i].color * 0.8;
+          #endif
+          #if NUM_HEMI_LIGHTS > 0
+          for (int i = 0; i < NUM_HEMI_LIGHTS; i++) dLight += mix(hemisphereLights[i].groundColor, hemisphereLights[i].skyColor, 0.75);
+          #endif
+          #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_PMREM)
+          dLight += ${DESIGNED_IBL_GLSL};
+          #endif
+          vec3 dLitCol = material.diffuseColor * RECIPROCAL_PI * dLight;
+          vec3 dShadowCol = dLitCol * uDesignShadow * mix(uDesignCoreShadow, vec3(1.0), mix(1.0, dTone.y, uDesignCore));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(dShadowCol, dLitCol, dTone.x) + totalEmissiveRadiance, uDesign3D);
+        }
         if (uFlat2D > 0.5) {
           // Sample the averaged cloth dye in pixel modes. The fine weave
           // otherwise crosses palette thresholds as the camera moves.
@@ -2067,6 +2229,7 @@ export function createClothingMaterial(
           vec3 cView = normalize(vViewPosition);
           float cNdv = clamp(dot(cNorm, cView), 0.0, 1.0);
           float cNdl = dot(cNorm, normalize(vec3(-0.32, 0.58, 0.74)));
+          float cAboveCore = 1.0;
           float isCelMode = 1.0 - step(0.5, uFlatMode);
           float isDrawnMode = step(0.5, uFlatMode) * step(uFlatMode, 1.5);
           float isComicMode = step(1.5, uFlatMode) * step(uFlatMode, 2.5);
@@ -2078,7 +2241,15 @@ export function createClothingMaterial(
           float cCut = mix(0.11, 0.024, clamp(uFlatCelMix, 0.0, 1.0));
           cCut = mix(cCut, 0.30, clamp(max(waterAmt, photoAmt), 0.0, 1.0));
           float cLitMask = smoothstep(cThresh - cCut, cThresh + cCut, cNdl);
+          if (uFlatDesign > 0.0) {
+            // One camera-locked key for skin and clothes; the drawn look keeps its slightly lower cloth threshold.
+            float cEdge = cCut * mix(1.0 - uFlatDesign, 1.0, step(0.5, max(isComicMode, max(isWaterMode, step(3.5, uFlatMode)))));
+            vec2 cdt = designedTone(cNorm, vShadeProxy.w * uFlatDesign, designedKeyView(uDesignKey), mix(cThresh, uFlatDesignThresh, uFlatDesign), uFlatDesignCoreGap, cEdge);
+            cLitMask = cdt.x;
+            cAboveCore = mix(1.0, cdt.y, uFlatDesignCore * uFlatDesign);
+          }
           vec3 cDark = diffuseColor.rgb * mix(vec3(0.68, 0.67, 0.78), uFlatShadowTint, 0.55);
+          cDark = mix(cDark * uFlatDesignCoreShade, cDark, cAboveCore);
           vec3 cLit = diffuseColor.rgb * 1.04;
           vec3 cFlat = mix(cDark, cLit, cLitMask);
           if (comicAmt > 0.05) {
@@ -2092,7 +2263,7 @@ export function createClothingMaterial(
             cFlat *= 1.0 + mix(-0.04, 0.05, cNoise * 0.5 + cWeave * 0.5) * waterAmt;
           }
           float cRim = smoothstep(0.72, 0.94, 1.0 - cNdv) * cLitMask;
-          cFlat += diffuseColor.rgb * (cRim * 0.1);
+          cFlat += diffuseColor.rgb * (cRim * 0.1 * (1.0 - 0.8 * uFlatDesign));
           if (uFlatGrazingInk > 0.01) {
             float cGraze = smoothstep(0.20, 0.03, cNdv);
             cFlat = mix(cFlat, uFlatInkColor, clamp(cGraze * uFlatGrazingInk * 0.85, 0.0, 0.36));
@@ -2115,10 +2286,10 @@ export function createClothingMaterial(
             vec3 warmCloth = mix(gl_FragColor.rgb * vec3(1.05, 1.01, 0.93), gl_FragColor.rgb * vec3(1.06, 0.88, 0.74), cSh * 0.55);
             gl_FragColor.rgb = mix(gl_FragColor.rgb, warmCloth, uClothPainterly * 0.82);
           }
-          if (uClothCel > 0.05) {
+          if (uClothCel > 0.05 && uDesign3D < 1.0) {
             float cSharp = mix(0.08, 0.016, uClothCel);
             float cStep = smoothstep(0.25 - cSharp, 0.25 + cSharp, cLum);
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(gl_FragColor.rgb * 0.72, gl_FragColor.rgb * 1.08, cStep), mix(uClothCel * 0.72, 0.90, smoothstep(0.7, 0.96, uClothCel)));
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(gl_FragColor.rgb * 0.72, gl_FragColor.rgb * 1.08, cStep), mix(uClothCel * 0.72, 0.90, smoothstep(0.7, 0.96, uClothCel)) * (1.0 - uDesign3D));
           }
         }
         #include <dithering_fragment>`,
