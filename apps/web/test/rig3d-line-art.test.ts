@@ -3,7 +3,11 @@ import * as THREE from 'three';
 import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import {
   buildProceduralAnimeRig,
+  createInkIdMaterial,
   INK_ATTR,
+  INK_PART_CAVITY,
+  INK_PART_QUIET,
+  INK_PART_QUIET_MOUTH,
   INK_HULL_WIDTH_GLSL,
   inkClassOf,
   inkHullPx,
@@ -211,6 +215,32 @@ describe('line art: part IDs', () => {
         expect(a.getY(i)).toBeGreaterThan(0);
       }
     });
+    rig.dispose();
+  });
+});
+
+describe('line art: open painted mouth', () => {
+  // Owner, 2026-12-20: the even black ring around an open mouth looked odd. The mouth interior now goes into the IDs as
+  // the cavity, so the line pass inks the lips like a drawn mouth (upper line, light lower one) and the background
+  // silhouette stays as it was.
+  it('reserves the quiet, mouth and cavity parts, and the ID program tags a cavity object', () => {
+    expect(new Set([INK_PART_QUIET, INK_PART_QUIET_MOUTH, INK_PART_CAVITY]).size).toBe(3);
+    const rig = build('soft-anime-cel');
+    rig.root.traverse((o) => {
+      const a = (o as THREE.Mesh).geometry?.getAttribute?.(INK_ATTR) as THREE.BufferAttribute | undefined;
+      if (!a) return;
+      for (let i = 0; i < a.count; i += 7) expect([INK_PART_QUIET, INK_PART_QUIET_MOUTH, INK_PART_CAVITY], o.name).not.toContain(a.getY(i) % 64);
+    });
+    const mat = createInkIdMaterial();
+    expect(mat.vertexShader).toContain(`uInkCavity > 0.5 ? ${INK_PART_CAVITY}.0`);
+    const call = (o: THREE.Object3D) => mat.onBeforeRender({} as never, {} as never, {} as never, {} as never, o as never, {} as never);
+    const tooth = new THREE.Mesh();
+    tooth.userData.inkCavity = true;
+    call(tooth);
+    expect(mat.uniforms.uInkCavity!.value).toBe(1);
+    call(new THREE.Mesh());
+    expect(mat.uniforms.uInkCavity!.value).toBe(0);
+    mat.dispose();
     rig.dispose();
   });
 });

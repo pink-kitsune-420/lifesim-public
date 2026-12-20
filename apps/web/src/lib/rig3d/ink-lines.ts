@@ -49,6 +49,13 @@ export const INK_CLASS = { body: 0, hair: 1, firstSeparate: 2, lastSeparate: 23,
  * windows with it, because the eyes there are painted lines, not contours of the lids under them.
  */
 export const INK_PART_QUIET = 63;
+/**
+ * A painted face's mouth window: quiet like `INK_PART_QUIET`, but where it meets the mouth interior (the cavity part)
+ * the line pass draws the lip line of an open anime mouth: full along the upper lip, light along the lower one.
+ */
+export const INK_PART_QUIET_MOUTH = 62;
+/** The mouth interior behind a painted face (teeth, tongue, cavity): it draws no lines of its own. */
+export const INK_PART_CAVITY = 61;
 
 /**
  * Feature windows a mesh keeps quiet in the line pass (a painted face): bind position → canvas UV, eye centres
@@ -361,6 +368,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uInkDepthRef: { value: 0 },
       uInkObject: { value: 0 },
+      uInkCavity: { value: 0 },
       uInkFaceOn: { value: 0 },
       uInkFace: { value: new THREE.Matrix4() },
       uInkFaceEyes: { value: new THREE.Vector4() },
@@ -371,6 +379,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
     vertexShader: /* glsl */ `
       attribute vec2 aInk;
       uniform float uInkObject;
+      uniform float uInkCavity;
       uniform mat4 uInkFace;
       varying vec3 vInkFace;
       flat varying float vInkId;
@@ -390,7 +399,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
         #include <morphtarget_vertex>
         #include <skinning_vertex>
         #include <project_vertex>
-        vInkId = aInk.y > 0.5 ? aInk.y : uInkObject;
+        vInkId = uInkCavity > 0.5 ? ${INK_PART_CAVITY}.0 : aInk.y > 0.5 ? aInk.y : uInkObject;
         vInkFace = (uInkFace * vec4(position, 1.0)).xyz;
         vInkN = transformedNormal;
         vInkDepth = -mvPosition.z;
@@ -416,7 +425,8 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
           vec2 m = (vInkFace.xy - uInkFaceMouth.xy) / uInkFaceMouth.zw;
           vec2 o = (vInkFace.xy - uInkFaceNose.xy) / max(uInkFaceNose.zw, vec2(1e-5));
           float nose = uInkFaceNose.z > 1e-4 ? dot(o, o) : 2.0;
-          if (min(min(dot(a, a), dot(b, b)), min(dot(m, m), nose)) < 1.0) id = floor(id / 64.0) * 64.0 + ${INK_PART_QUIET}.0;
+          if (min(min(dot(a, a), dot(b, b)), nose) < 1.0) id = floor(id / 64.0) * 64.0 + ${INK_PART_QUIET}.0;
+          else if (dot(m, m) < 1.0) id = floor(id / 64.0) * 64.0 + ${INK_PART_QUIET_MOUTH}.0;
         }
         gl_FragColor = vec4(n.xy, id, vInkDepth - uInkDepthRef);
       }`,
@@ -426,6 +436,11 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
     const id = (INK_CLASS.firstFallback + (object.id % slots)) * 64 + 1;
     if (mat.uniforms.uInkObject!.value !== id) {
       mat.uniforms.uInkObject!.value = id;
+      mat.uniformsNeedUpdate = true;
+    }
+    const cavity = object.userData.inkCavity ? 1 : 0;
+    if (mat.uniforms.uInkCavity!.value !== cavity) {
+      mat.uniforms.uInkCavity!.value = cavity;
       mat.uniformsNeedUpdate = true;
     }
     const face = object.userData.inkFaceWindows as InkFaceWindows | undefined;

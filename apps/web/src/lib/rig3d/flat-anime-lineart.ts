@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
-import { createInkIdMaterial, INK_PART_QUIET } from './ink-lines';
+import { createInkIdMaterial, INK_PART_CAVITY, INK_PART_QUIET, INK_PART_QUIET_MOUTH } from './ink-lines';
 
 export interface FlatAnimeLineartOptions {
   inkColor: THREE.Color;
@@ -38,6 +38,9 @@ uniform float uInnerPx;
 uniform float uGapEps;
 uniform float uGapFold;
 uniform float uWorldPerPx;
+uniform float uMouthLowerInk;
+/** Share of the line that came from an open mouth's lip line (it takes the lip ink colour). */
+float gMouthInk = 0.0;
 
 vec4 sampleId(vec2 uv) {
   return texture2D(tId, clamp(uv, vec2(0.0), vec2(1.0)));
@@ -55,8 +58,11 @@ bool idIsBg(vec4 s) {
 float slopeGap(vec3 n, float dpx) {
   return dpx * uWorldPerPx * min(length(n.xy) / max(n.z, 0.06), 8.0);
 }
+bool idIsCavity(vec4 s) {
+  return mod(floor(s.z + 0.5), 64.0) == ${INK_PART_CAVITY}.0;
+}
 float occluderInk(vec4 C, vec4 Q, float dpx) {
-  if (idIsBg(Q)) return 0.0;
+  if (idIsBg(Q) || idIsCavity(Q)) return 0.0;
   float idC = floor(C.z + 0.5);
   float idQ = floor(Q.z + 0.5);
   float gap = C.w - Q.w;
@@ -100,10 +106,14 @@ float creaseInk(vec2 uv, vec4 C) {
 }
 float partLineInk(vec2 uv) {
   vec4 C = sampleId(uv);
-  if (idIsBg(C)) return 0.0;
+  gMouthInk = 0.0;
+  if (idIsBg(C) || idIsCavity(C)) return 0.0;
   // The hull is masked inside the face. At profile keep its silhouette, but never trace a painted feature.
-  bool quiet = mod(floor(C.z + 0.5), 64.0) == ${INK_PART_QUIET}.0;
+  float partC = mod(floor(C.z + 0.5), 64.0);
+  bool mouth = partC == ${INK_PART_QUIET_MOUTH}.0;
+  bool quiet = mouth || partC == ${INK_PART_QUIET}.0;
   float ink = 0.0;
+  float mouthInk = 0.0;
   for (int r = 1; r <= 3; r++) {
     float fr = float(r);
     float ring = clamp(uInnerPx - fr + 1.0, 0.0, 1.0);
@@ -113,12 +123,19 @@ float partLineInk(vec2 uv) {
       vec2 o = vec2(cos(a), sin(a)) * fr;
       vec4 Q = sampleId(uv + o * uTexel);
       float line = quiet ? (idIsBg(Q) ? 1.0 : 0.0) : occluderInk(C, Q, fr);
+      if (mouth && idIsCavity(Q)) {
+        // An open mouth: the upper lip (the opening below it) takes the full line, the lower lip a light one.
+        float lip = mix(uMouthLowerInk, 1.0, clamp(0.5 - sin(a) * 0.75, 0.0, 1.0)) * ring;
+        mouthInk = max(mouthInk, lip);
+        line = 0.0;
+      }
       ink = max(ink, line * ring);
     }
     if (ink >= 1.0) break;
   }
   if (!quiet && uCreaseGain > 0.01) ink = max(ink, creaseInk(uv, C) * 0.8 * uCreaseGain);
-  return ink;
+  gMouthInk = mouthInk > ink ? 1.0 : 0.0;
+  return max(ink, mouthInk);
 }
 `;
 
@@ -130,6 +147,7 @@ uniform sampler2D tDepth;
 uniform sampler2D tNormal;
 uniform vec2 uTexel;
 uniform vec3 uInkColor;
+uniform vec3 uMouthInkColor;
 uniform float uInkGain;
 uniform float uDepthSpan;
 uniform float uWorldHeight;
@@ -151,7 +169,7 @@ ${PART_LINES_GLSL}
 void main() {
   float a = clamp(partLineInk(vUv) * uLineArt * min(uInkGain, 1.0), 0.0, 1.0);
   if (a <= 0.004) discard;
-  gl_FragColor = vec4(uInkColor, a);
+  gl_FragColor = vec4(mix(uInkColor, uMouthInkColor, gMouthInk), a);
   #include <colorspace_fragment>
 }
 #else
@@ -201,7 +219,7 @@ void main() {
     legacyInk = mix(baseCol.rgb * 0.45, uInkColor, 0.62);
   }
   vec3 legacyCol = mix(baseCol.rgb, legacyInk, legacyEdge);
-  vec3 partCol = mix(baseCol.rgb, uInkColor, clamp(partInk * min(uInkGain, 1.0), 0.0, 1.0));
+  vec3 partCol = mix(baseCol.rgb, mix(uInkColor, uMouthInkColor, gMouthInk), clamp(partInk * min(uInkGain, 1.0), 0.0, 1.0));
   baseCol.rgb = mix(legacyCol, partCol, uLineArt);
 #else
 
@@ -238,6 +256,14 @@ void main() {
 #endif
 `;
 
+/**
+ * An open painted mouth (a painted face's mouth window against the mouth interior) is inked like a drawn anime
+ * mouth: a warm lip-dark line along the upper lip and only a light one along the lower lip, instead of an even black
+ * ring that makes the opening read as a cut-out. The lips' silhouette against the background keeps the normal ink.
+ */
+const MOUTH_LOWER_INK = 0.3;
+const MOUTH_INK = new THREE.Color('#6b2632');
+
 function isTranslucentOverlay(obj: THREE.Object3D): boolean {
   const mat = (obj as THREE.Mesh).material;
   if (!mat) return false;
@@ -246,12 +272,12 @@ function isTranslucentOverlay(obj: THREE.Object3D): boolean {
 }
 
 /** Objects the ID target leaves out: hulls, drawn marks, helpers, effects and see-through overlays. */
-function hiddenFromIds(obj: THREE.Object3D): boolean {
+function hiddenFromIds(obj: THREE.Object3D, asCavity = false): boolean {
   const u = obj.userData;
   return !!(
     u.isOutline ||
     u.isInkMark ||
-    u.skipInteriorInk ||
+    (u.skipInteriorInk && !asCavity) ||
     u.isStageHelper ||
     u.isNonStructural ||
     u.isInspectionHelper ||
@@ -341,6 +367,7 @@ export class FlatAnimeLineartPass {
             tNormal: { value: normalRT.texture },
             uTexel: { value: new THREE.Vector2(1 / w, 1 / h) },
             uInkColor: { value: new THREE.Color('#2c1b2e') },
+            uMouthInkColor: { value: MOUTH_INK.clone() },
             uInkGain: { value: 1.0 },
             uDepthSpan: { value: 20.0 },
             uWorldHeight: { value: 2.0 },
@@ -389,6 +416,7 @@ export class FlatAnimeLineartPass {
       uGapEps: { value: 0.002 },
       uGapFold: { value: 0.02 },
       uWorldPerPx: { value: 0.005 },
+      uMouthLowerInk: { value: MOUTH_LOWER_INK },
     };
     const mat = new THREE.ShaderMaterial({
       vertexShader: POST_VERTEX_SHADER,
@@ -407,11 +435,20 @@ export class FlatAnimeLineartPass {
   /** Renders the part-ID target (normals, IDs, depth) for the scene through `camera`. */
   private renderIds(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, depthRef: number) {
     const hidden: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    const cavity: THREE.Object3D[] = [];
     const prevOverride = scene.overrideMaterial;
     const prevBg = scene.background;
     try {
       scene.traverse((obj) => {
-        if (obj.visible && hiddenFromIds(obj)) {
+        // A painted face's mouth interior goes into the IDs as the cavity, so the lip line can tell the opening from
+        // the background.
+        if (obj.visible && obj.userData.skipInteriorInk && !obj.userData.inkCavity) {
+          obj.traverse((c) => {
+            c.userData.inkCavity = true;
+            cavity.push(c);
+          });
+        }
+        if (obj.visible && hiddenFromIds(obj, !!obj.userData.inkCavity)) {
           hidden.push({ obj, vis: obj.visible });
           obj.visible = false;
         }
@@ -426,6 +463,7 @@ export class FlatAnimeLineartPass {
       renderer.render(scene, camera);
     } finally {
       for (const hObj of hidden) hObj.obj.visible = hObj.vis;
+      for (const c of cavity) delete c.userData.inkCavity;
       scene.overrideMaterial = prevOverride;
       scene.background = prevBg;
     }
@@ -451,6 +489,8 @@ export class FlatAnimeLineartPass {
     const worldPerPx = worldHeight / Math.max(1, h);
     const dpr = typeof renderer.getPixelRatio === 'function' ? renderer.getPixelRatio() : 1;
     (u.uInkColor!.value as THREE.Color).copy(opts.inkColor);
+    u.uMouthLowerInk!.value = MOUTH_LOWER_INK;
+    (u.uMouthInkColor!.value as THREE.Color).copy(MOUTH_INK);
     u.uInkGain!.value = opts.inkGain;
     u.uLineArt!.value = lineArt;
     u.uInnerPx!.value = (opts.innerPx ?? FLAT_ANIME_UNIFORMS.uFlatInnerPx.value) * dpr;
