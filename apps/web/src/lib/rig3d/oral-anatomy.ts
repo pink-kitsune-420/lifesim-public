@@ -4,6 +4,7 @@ import { createMouthCavityMaterial } from './universal-human-material';
 import { createThroatPath } from './throat-path';
 import { DEFAULT_GUM_COLOR, type GumMotion } from './gum-motion';
 import { updateDynamicNormals } from './dynamic-normals';
+import { buildToothBandGeometry, createDrawnMouth, type DrawnMouth, type ToothBandSlot } from './drawn-mouth';
 import * as THREE from 'three';
 import {
   hexToRgb,
@@ -121,6 +122,8 @@ export interface OralAnatomyRig {
   getDebugMetrics: () => OralDebugMetrics;
   getEffectorWorld: () => OralEffectorState;
   dispose: () => void;
+  /** How a painted face draws the open mouth (null without one). */
+  drawnMouth: DrawnMouth | null;
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -409,6 +412,7 @@ function buildDentalArchMeshes(
   geometries: THREE.BufferGeometry[],
   materials: THREE.Material[],
   fangLength = 0,
+  bandSlots?: ToothBandSlot[],
 ): THREE.Group {
   const archGroup = new THREE.Group();
   archGroup.name = isLower ? 'dental_arch_lower' : 'dental_arch_upper';
@@ -472,6 +476,7 @@ function buildDentalArchMeshes(
     const halfD = isMolar ? halfW * 0.96 : tooth.kind === 'premolar' ? halfW * 0.82 : halfW * 0.54;
 
     const isGold = tooth.condition === 'gold-crown';
+    bandSlots?.push({ s0: sCenter - sWidth * 0.5, s1: sCenter + sWidth * 0.5, gold: isGold });
     const dstPos = isGold ? goldPos : enamelPos;
     const dstIdx = isGold ? goldIdx : enamelIdx;
     const baseVert = dstPos.length / 3;
@@ -794,6 +799,8 @@ export function createOralAnatomyRig(opts: {
   ramps: CharacterRamps;
   render: ArtStyleRender;
   profile: RigStyleProfile;
+  /** Draw the open mouth the way anime does (a painted face): flat colours and one tooth band per arch. */
+  drawn?: boolean;
 }): OralAnatomyRig {
   const { ev, headJoint, pal, ramps, profile } = opts;
   const hydrationPct = pal.hydrationPct ?? 78;
@@ -1209,7 +1216,9 @@ export function createOralAnatomyRig(opts: {
   // -------------------------------------------------------------------------
   const { headMorph } = resolveBodyPlanDescriptor(pal);
   const fangLength = (headMorph === 'vampire' ? 0.0068 : headMorph === 'ghoul' ? 0.0054 : headMorph === 'werewolf' ? 0.0062 : 0) * ev.headSize;
-  const upperArchGroup = buildDentalArchMeshes(chart, upMetrics, false, enamelMat, gumMat, geometries, materials, fangLength);
+  const upperSlots: ToothBandSlot[] = [];
+  const lowerSlots: ToothBandSlot[] = [];
+  const upperArchGroup = buildDentalArchMeshes(chart, upMetrics, false, enamelMat, gumMat, geometries, materials, fangLength, upperSlots);
   group.add(upperArchGroup);
 
   const lowerOralPivot = new THREE.Group();
@@ -1217,9 +1226,30 @@ export function createOralAnatomyRig(opts: {
   lowerOralPivot.position.copy(tmjLocal);
   group.add(lowerOralPivot);
 
-  const lowerArchGroup = buildDentalArchMeshes(chart, loMetrics, true, enamelMat, gumMat, geometries, materials, fangLength);
+  const lowerArchGroup = buildDentalArchMeshes(chart, loMetrics, true, enamelMat, gumMat, geometries, materials, fangLength, lowerSlots);
   lowerArchGroup.position.copy(tmjLocal).negate();
   lowerOralPivot.add(lowerArchGroup);
+
+  // A painted face draws the teeth as one band per arch: a ribbon along the arch, from inside the gum to the biting
+  // edge, behind the tooth fronts. The teeth themselves are unchanged.
+  const toothBand = (slots: ToothBandSlot[], m: ArchMetrics, isLower: boolean) => {
+    const dir = isLower ? 1 : -1;
+    const crown = Math.max(0.0072, Math.abs(m.biteY - m.gumY));
+    // 0.8 mm toward the lips: in front of the tongue's edge (which rests on the lower teeth), behind any braces.
+    const sample = (s: number) => {
+      const p = sampleArchPoint(s, m);
+      return { x: p.x + Math.sin(p.yaw) * 0.0008, z: p.z + Math.cos(p.yaw) * 0.0008 };
+    };
+    const geo = buildToothBandGeometry(slots, sample, m.gumY - dir * 0.0015, m.gumY + dir * crown * 1.1);
+    geometries.push(geo);
+    const band = new THREE.Mesh(geo);
+    band.name = isLower ? 'teeth_band_lower' : 'teeth_band_upper';
+    band.visible = false;
+    (isLower ? lowerArchGroup : upperArchGroup).add(band);
+    return band;
+  };
+  const upperBand = opts.drawn ? toothBand(upperSlots, upMetrics, false) : null;
+  const lowerBand = opts.drawn ? toothBand(lowerSlots, loMetrics, true) : null;
 
   // Watertight Closed Radial-Loft Tongue Mesh (22 radial x 28 rings + closed base & tip poles).
   const tgRadial = 22;
@@ -1537,6 +1567,17 @@ export function createOralAnatomyRig(opts: {
       swallowTimer = 0;
     }
   };
+
+  const drawnMouth =
+    upperBand && lowerBand
+      ? createDrawnMouth({
+          group,
+          upperBand,
+          lowerBand,
+          lowerGumY: loMetrics.gumY,
+        })
+      : null;
+  if (drawnMouth) materials.push(...drawnMouth.materials);
 
   const update = (dtSeconds: number, elapsedSeconds: number, ctx: OralUpdateContext): OralFrameResult => {
     const dt = clamp(dtSeconds, 0, 0.1);
@@ -2059,6 +2100,8 @@ export function createOralAnatomyRig(opts: {
     const inspecting = !!ctx.inspectingMouth;
     const isVisible = inspecting || lipOpen < 0 || aperture > 0;
     group.visible = isVisible;
+    // Mouth inspection always shows the anatomy.
+    drawnMouth?.update(!inspecting, aperture);
 
     const breathPhase = ctx.breathPhase ?? Math.sin(elapsedSeconds * 1.75);
     const hyoidLift = swallowPhase >= 0 ? Math.sin(swallowPhase * Math.PI) * 0.85 : curThroatExp * 0.25;
@@ -2499,5 +2542,5 @@ export function createOralAnatomyRig(opts: {
     tongueMesh.visible = !hideBaseTongue;
   };
 
-  return { path, group, lowerOralPivot, setHideBaseTongue, update, setOralState, getDebugMetrics, getEffectorWorld, dispose };
+  return { path, group, lowerOralPivot, setHideBaseTongue, update, setOralState, getDebugMetrics, getEffectorWorld, dispose, drawnMouth };
 }

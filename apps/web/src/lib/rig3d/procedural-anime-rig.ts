@@ -89,6 +89,7 @@ import {
   type Rig3DTorsoDeformerOptions,
 } from './mod-hooks';
 import { createOralAnatomyRig, type OralAnimationInput, type OralFrameResult } from './oral-anatomy';
+import { createDrawnMouthLiningMaterial } from './drawn-mouth';
 import {
   createOrificeRegistry,
   createParametricOrificeProp,
@@ -892,7 +893,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   trackMat(hairAccentPack.material);
   trackTex(hairAccentPack.map);
 
-  const mouthCavityMat = trackMat(createMouthCavityMaterial());
+  // A painted face draws the mouth flat, its lining included (drawn-mouth.ts).
+  const mouthCavityMat = trackMat(paintsFace ? createDrawnMouthLiningMaterial() : createMouthCavityMaterial());
   let inspectingMouth = false;
   let digestiveStudy: ReturnType<typeof createDigestiveStudy> | undefined;
   let tractPreview: ReturnType<typeof createDigestiveStudy> | undefined;
@@ -1324,6 +1326,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   const oralRig = createOralAnatomyRig({
     ev, headJoint, pal, ramps, render, profile, head: headBone, neck: bonesByName.neck!, chest: bonesByName.chest!,
+    drawn: !!paintedFace,
   });
   facialGroup.add(oralRig.group);
   // The visible lip opening carries the line. Avoid drawing each tooth as a separate contour inside it.
@@ -5054,6 +5057,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       const study = (id === 'digestive-study' || !!outlet) && !skeletal && !!getPortBinding('mouth');
       inspectingMouth = id === 'mouth' || study;
       if (paintedFace) oralRig.group.userData.skipInteriorInk = !inspectingMouth;
+      // Inspection shows the anatomical mouth at once, not from the next frame.
+      oralRig.drawnMouth?.update(!inspectingMouth);
       // Give the return path the same radial clearance as a camera entering
       // from the other end. The mouth and digestive study are passive.
       const channel = 'inspection:distal-scope';
