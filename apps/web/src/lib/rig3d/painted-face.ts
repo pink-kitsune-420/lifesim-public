@@ -32,7 +32,9 @@ import { FACE_PAINT_REST_ATTR } from './universal-human-data';
 // Per-angle cheats are morph targets on the head, weighted each frame from the head's angle to the camera:
 // - eye fill: the eye sockets are filled up to the eyeball's front, so the painted eye lies on one smooth surface;
 // - nose flat: from the front the nose flattens into the face and the painted tick carries it;
-// - chin sharp: toward profile the chin comes forward and the jaw narrows.
+// - chin sharp: toward profile the chin comes forward and the jaw narrows;
+// - lips flat and lower face: simplify the lip roll and shorten the lower face, with no change on turns;
+// - profile nose: take over from nose flat with a small point in silhouette.
 // The shader also widens the far eye at 3/4 and biases the eye area toward the camera so a cheek never clips it.
 
 /** Canvas size and the head radius (px) the puppet's layout is drawn at. */
@@ -59,6 +61,8 @@ export interface PaintedFaceViewWeights {
   /** How much of the drawn three-quarter nose shows (0 from the front and in profile). */
   noseMark: number;
   chinSharp: number;
+  lowerFace: number;
+  profileNose: number;
   widenL: number;
   widenR: number;
   /** View-ray bias (m) of each eye's area toward the camera. */
@@ -99,6 +103,8 @@ export function paintedFaceViewWeights(yaw: number, pitch: number, amount = 1, n
     noseFlat: amount * nose,
     noseMark: amount * mark,
     chinSharp: amount * chin,
+    lowerFace: amount,
+    profileNose: amount * (1 - nose),
     // The far eye is the one on the side turning away: camera toward the left (+yaw) makes the right eye far.
     widenL: yaw < 0 ? far : 1,
     widenR: yaw > 0 ? far : 1,
@@ -108,7 +114,12 @@ export function paintedFaceViewWeights(yaw: number, pitch: number, amount = 1, n
   };
 }
 
+/** Cumulative drawing treatments for the painted human face. */
+export type DrawnFace = 'lips' | 'construction' | 'flat-light';
+export const DRAWN_FACE_DEFAULT: DrawnFace = 'flat-light';
+
 export interface PaintedFaceInput {
+  treatment?: DrawnFace;
   pal: RigPalette;
   render: ArtStyleRender;
   profile: RigStyleProfile;
@@ -186,6 +197,10 @@ export function createPaintedFace(input: PaintedFaceInput) {
   // An animal muzzle (anthro canine, feline, ...): painted eyes, brows and blush only; no nose flattening or chin.
   const muzzle = !!muzzleByHead[resolveBodyPlanDescriptor(pal).headMorph];
 
+  let inspecting = false;
+  const treatment = input.treatment ?? DRAWN_FACE_DEFAULT;
+  const constructed = !muzzle && treatment !== 'lips';
+
   // Face space (bind): origin between the eyes, X to the character's left, Y up, Z forward.
   const origin = input.eyeL.clone().lerp(input.eyeR, 0.5);
   const X = input.eyeL.clone().sub(input.eyeR);
@@ -249,6 +264,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
     uFacePaintMap: { value: texture as THREE.Texture },
     uFacePaintFrame: { value: toUv },
     uFacePaintOn: { value: 1 },
+    uFaceLight: { value: 0 },
     /** Eye centres in canvas UV: (lx, ly, rx, ry). */
     uFaceEyes: { value: new THREE.Vector4(lx, ly, rx, ry) },
     /** Eye window half-size in canvas UV (x, y) for widening and the depth bias. */
@@ -371,7 +387,18 @@ export function createPaintedFace(input: PaintedFaceInput) {
       if (!muzzle) {
         ctx.save();
         ctx.translate(0, nose.y - head2D.y - (layout.eyeY + r * 0.31));
-        drawAnimeNose(ctx, frame, palette, style, layout, ink);
+        if (!constructed || inspecting) drawAnimeNose(ctx, frame, palette, style, layout, ink);
+        else {
+          // A short tapered dash at the tip, instead of a dot layered over the three-quarter shadow.
+          const y = layout.eyeY + r * 0.31;
+          ctx.fillStyle = ink.skinInk;
+          ctx.globalAlpha = 0.76;
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.034, y + r * 0.016);
+          ctx.lineTo(r * 0.026, y - r * 0.022);
+          ctx.lineTo(r * 0.012, y + r * 0.014);
+          ctx.fill();
+        }
         ctx.restore();
         // The rig already opens real lips and animates the tongue. Fade the drawn lip line as they part
         // so the puppet's second set of teeth and tongue cannot land above the moving mouth.
@@ -383,13 +410,15 @@ export function createPaintedFace(input: PaintedFaceInput) {
           if (seam) {
             // On the rest seam the 3D lips carry the smile, frown and pout. The line takes the seam's own curve: the
             // puppet's quadratic through the seam at the line's ends, with its middle on the seam's centre.
-            const halfW = r * 0.19;
+            const radius = inspecting ? r : r * 0.78;
+            const weight = inspecting ? SEAM_LINE_WIDEN : SEAM_LINE_WIDEN * 1.18;
+            const halfW = radius * 0.19;
             const endY = (seam.yAt(seam.cx - halfW) + seam.yAt(seam.cx + halfW)) / 2;
-            const bend = (2 * (seam.yAt(seam.cx) - endY)) / (r * 0.11);
+            const bend = (2 * (seam.yAt(seam.cx) - endY)) / (radius * 0.11);
             const lips = { ...frame, face: { ...face, jawOpen: 0, lipPart: 0, pout: 0, smile: Math.max(0, bend), frown: Math.max(0, -bend) } };
             // Half the line falls on the lips' rolled-in contact edge, which faces away from the camera: draw it wider
             // so the part that shows keeps the puppet's weight.
-            drawAnimeMouth(ctx, seam.cx - head2D.x, endY - head2D.y, r, lips, palette, style, ink.skinInk, ink.outlineW * SEAM_LINE_WIDEN, false, ink.zScale * SEAM_LINE_WIDEN, true);
+            drawAnimeMouth(ctx, seam.cx - head2D.x, endY - head2D.y, radius, lips, palette, style, ink.skinInk, ink.outlineW * weight, false, ink.zScale * weight, true);
           } else {
             const lips = { ...frame, face: { ...face, jawOpen: 0, lipPart: 0 } };
             drawAnimeMouth(ctx, mouth.x - head2D.x, mouth.y - head2D.y, r, lips, palette, style, ink.skinInk, ink.outlineW, false, ink.zScale, true);
@@ -416,6 +445,14 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const flat = new Float32Array(n * 3),
     flatN = new Float32Array(n * 3);
   const chin = new Float32Array(n * 3);
+  const lips = new Float32Array(n * 3);
+  const jaw = new Float32Array(n * 3);
+  const point = new Float32Array(n * 3);
+  // Scale the drawing with the character. Translate both edges of the slit together, including the lining
+  // and the drawn interior. Leave the expression offsets and the UVs of the contact edge alone.
+  const seamY = seam ? (EYE_ROW - seam.yAt(seam.cx)) / k : (EYE_ROW - mouth.y) / k;
+  const lift = eyeDist * 0.17;
+  const mouthOffset = new THREE.Vector3(0, constructed ? lift : 0, -eyeDist * 0.105).multiplyScalar(amount);
   const R = input.eyeRadius;
   const eyesF = [faceOf(input.eyeL), faceOf(input.eyeR)];
   const mouthF = faceOf(landmarkPoint(headGeo, landmarks.mouthCenter, _v));
@@ -424,6 +461,9 @@ export function createPaintedFace(input: PaintedFaceInput) {
   // The face plane the nose flattens into: the brow between the eyes at the top, the upper lip at the bottom.
   const bridgeZ = (eyesF[0]!.z + eyesF[1]!.z) / 2 + R * 0.95;
   const lipZ = mouthF.z;
+  // Distances below the eye line in units of interocular separation.
+  const atLip = -seamY / eyeDist;
+  const tip = -noseF.y / eyeDist;
   const p = new THREE.Vector3(),
     q = new THREE.Vector3(),
     nn = new THREE.Vector3();
@@ -435,7 +475,38 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const noseBox = new THREE.Box2(new THREE.Vector2(noseF.x, noseF.y), new THREE.Vector2(noseF.x, noseF.y));
   for (let i = 0; i < n; i++) {
     faceOf(p.fromBufferAttribute(pos, i), q);
+    // Feather the jaw into the cheek and through the join with the neck. The chin rises a
+    // little further than the mouth. A relative taper preserves individual jaw shapes.
+    const side = Math.abs(q.x) / eyeDist;
+    const depth = q.z / eyeDist;
+    const down = -q.y / eyeDist;
+    const front = smooth(depth, -1.36, -0.54) * (1 - smooth(down, 1.98, 2.35));
+    if (front > 0 && down > 0.3) {
+      const raise = smooth(down, 0.65, atLip - 0.07);
+      const taper = smooth(down, 0.3, atLip + 0.12);
+      const under = smooth(down, atLip + 0.15, atLip + 0.65);
+      const y = lift * (raise + 0.32 * under) * (1 - 0.72 * smooth(side, 0.43, 1.1));
+      _o.set(-q.x * 0.17 * taper * smooth(side, 0.24, 0.69), y, 0).multiplyScalar(front).applyMatrix3(rotInv).toArray(jaw, i * 3);
+    }
     if (q.z < -0.05) continue;
+    // Recess the edges and lining together, then ease just the high points toward a shared plane.
+    // Moving the outside alone can expose a strip of dark lining above a smile.
+    const lipMask = (1 - smooth(side, 0.21, 0.59)) * (1 - smooth(Math.abs(down - atLip), 0.18, 0.37));
+    if (lipMask > 0) {
+      const plane = eyeDist * (0.43 - side * side * 0.48);
+      const recess = eyeDist * 0.068;
+      const dz = -(recess + Math.max(0, q.z - plane - recess) * 0.76) * lipMask * smooth(depth, -0.55, 0.08);
+      _o.set(0, 0, dz).applyMatrix3(rotInv).toArray(lips, i * 3);
+    }
+    // In profile, trim the round tip and bridge to two sloping planes. Cross-fade with the existing
+    // frontal flattening rather than adding both displacements at the same time.
+    const noseMask = (1 - smooth(side, 0.12, 0.36)) * smooth(down, 0.03, 0.3) * (1 - smooth(down, tip + 0.14, tip + 0.31));
+    if (noseMask > 0) {
+      const slope = down < tip ? 0.31 : 0.82;
+      const limit = eyeDist * (0.61 - Math.abs(down - tip) * slope - side * 0.31);
+      const dz = -Math.max(0, q.z - limit) * 0.92 * noseMask;
+      _o.set(0, 0, dz).applyMatrix3(rotInv).toArray(point, i * 3);
+    }
     // Eye fill: lift the socket to the eyeball's front sphere, feathered at the rim. The lids stay; the line pass
     // keeps the eye windows quiet (INK_PART_QUIET), so their margins draw no contour over the painted eye.
     for (const e of eyesF) {
@@ -505,8 +576,33 @@ export function createPaintedFace(input: PaintedFaceInput) {
   morphPos[2]!.name = 'paint_chin_sharp';
   const morphNrm = [new THREE.BufferAttribute(fillN, 3), new THREE.BufferAttribute(flatN, 3), new THREE.BufferAttribute(new Float32Array(n * 3), 3)];
 
+  if (!muzzle) {
+    for (const [name, delta] of [['paint_lips_flat', lips], ['paint_lower_face', jaw], ['paint_profile_nose', point]] as const) {
+      const attr = new THREE.BufferAttribute(delta, 3);
+      attr.name = name;
+      morphPos.push(attr);
+      morphNrm.push(new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    }
+  }
+
+  // Keep the original three-target shader for inspection, including the head outline. A different
+  // morph layout can change the rendered eye and nose even with zero weights on the extra channels.
+  let faceMeshes: THREE.Mesh[] = [];
+  function inspectionTargets(on: boolean) {
+    headGeo.morphAttributes.position = on ? morphPos.slice(0, 3) : morphPos;
+    if (nrm) headGeo.morphAttributes.normal = on ? morphNrm.slice(0, 3) : morphNrm;
+    for (const mesh of faceMeshes) {
+      const previous = mesh.morphTargetInfluences;
+      mesh.updateMorphTargets();
+      if (previous && mesh.morphTargetInfluences) {
+        for (let i = 0; i < 3; i++) mesh.morphTargetInfluences[i] = previous[i]!;
+      }
+    }
+  }
+
   /** Adds the corrective targets to the head geometry (once) and creates the meshes' influence arrays. */
   function attachMorphs(meshes: THREE.Mesh[]) {
+    faceMeshes = meshes;
     if (!headGeo.morphAttributes.position?.length) {
       headGeo.morphAttributes.position = morphPos;
       if (nrm) headGeo.morphAttributes.normal = morphNrm;
@@ -543,12 +639,19 @@ export function createPaintedFace(input: PaintedFaceInput) {
     const yaw = Math.atan2(_cam.x, _cam.z);
     const pitch = Math.atan2(_cam.y, Math.hypot(_cam.x, _cam.z));
     last = paintedFaceViewWeights(yaw, pitch, amount);
+    const shape = constructed && !inspecting;
+    uniforms.uFaceLight.value = shape && treatment === 'flat-light' ? amount : 0;
     for (const m of meshes) {
       const inf = m.morphTargetInfluences;
       if (!inf || inf.length < 3) continue;
       inf[0] = 1;
       inf[1] = muzzle ? 0 : last.noseFlat;
-      inf[2] = muzzle ? 0 : last.chinSharp;
+      inf[2] = muzzle ? 0 : last.chinSharp * (shape ? 0.17 : 1);
+      if (inf.length >= 6) {
+        inf[3] = muzzle || inspecting ? 0 : amount;
+        inf[4] = shape ? last.lowerFace : 0;
+        inf[5] = shape ? last.profileNose : 0;
+      }
     }
     uniforms.uFaceEyeWiden.value.set(last.widenL, last.widenR);
     // The drawn nose's mark sits on the side turning away: camera toward the left (+yaw) puts it on the right (−x).
@@ -614,6 +717,13 @@ export function createPaintedFace(input: PaintedFaceInput) {
     view,
     patchMaterial,
     lastView: () => last,
+    mouthOffset: muzzle ? null : mouthOffset,
+    setInspection(on: boolean) {
+      if (inspecting === on || muzzle) return;
+      inspecting = on;
+      inspectionTargets(on);
+      paint(lastFace, true);
+    },
     setPalette(next: RigPalette) {
       palette = next;
       vitals = resolveRig2DVitals(next);
@@ -668,6 +778,7 @@ export function lipSeam(rim: { x: number; y: number }[] | undefined) {
 
 const FACE_PAINT_VERTEX_PARS = /* glsl */ `
 attribute vec3 ${FACE_PAINT_REST_ATTR};
+uniform float uFaceLight;
 uniform vec4 uFaceMouthWin;
 uniform mat4 uFacePaintFrame;
 uniform vec4 uFaceEyes;
@@ -679,6 +790,14 @@ varying vec3 vFacePaint;`;
 // unchanged) so the nose or a cheek never clips the painted eye.
 const FACE_PAINT_VERTEX = /* glsl */ `
 vFacePaint = (uFacePaintFrame * vec4(position, 1.0)).xyz;
+// Carry the lit plane around the cheek in both passes. The mask stops above the underside of the jaw.
+if (uFaceLight > 0.0 && uFaceMouthWin.z > 0.0) {
+  vec2 face = (vFacePaint.xy - vec2(0.5, 0.6)) / 0.24;
+  float cheek = 1.0 - smoothstep(0.84, 1.32, length(vec2(face.x, (face.y + 0.7) * 0.59)));
+  cheek *= smoothstep(-0.08, -0.016, vFacePaint.z);
+  cheek *= smoothstep(-2.02, -1.55, face.y) * (1.0 - smoothstep(0.32, 0.66, face.y));
+  vShadeProxy.w = mix(vShadeProxy.w, -2.1, cheek * uFaceLight);
+}
 if (uFaceMouthWin.z > 0.0) {
   vec3 fpRest = (uFacePaintFrame * vec4(${FACE_PAINT_REST_ATTR}, 1.0)).xyz;
   float wm = 1.0 - smoothstep(0.7, 1.0, length((fpRest.xy - uFaceMouthWin.xy) / uFaceMouthWin.zw));

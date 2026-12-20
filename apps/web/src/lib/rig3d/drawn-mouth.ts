@@ -99,6 +99,8 @@ export interface DrawnMouthParts {
 
 export interface DrawnMouth {
   readonly variant: DrawnTeeth;
+  /** Align the drawing with the painted seam, without moving anatomy or contact points. */
+  alignToLips(head: THREE.Object3D, offset: THREE.Vector3): void;
   readonly materials: THREE.Material[];
   /** Draw the mouth (`on`) or show the anatomy, for the mouth opening (0..1; the last one when left out). */
   update(on: boolean, aperture?: number): void;
@@ -156,6 +158,24 @@ export function createDrawnMouth(parts: DrawnMouthParts): DrawnMouth {
   return {
     variant,
     materials: [...Object.values(mats), ...braces.values()],
+    alignToLips(head, offset) {
+      // Three rebuilds modelViewMatrix immediately before each material callback. Shift just that draw,
+      // including the separate ink ID pass. Never write the mesh's transform or its world matrix.
+      const basis = new THREE.Matrix3();
+      const delta = new THREE.Vector3();
+      const shift = (camera: THREE.Camera, object: THREE.Object3D) => {
+        if (!on) return;
+        delta.copy(offset).applyMatrix3(basis.setFromMatrix4(head.matrixWorld)).applyMatrix3(basis.setFromMatrix4(camera.matrixWorldInverse));
+        const matrix = object.modelViewMatrix.elements;
+        matrix[12] += delta.x;
+        matrix[13] += delta.y;
+        matrix[14] += delta.z;
+      };
+      for (const material of this.materials) {
+        material.onBeforeRender = (_r, _s, camera, _g, object) => shift(camera, object);
+      }
+      for (const mesh of [parts.upperBand, parts.lowerBand, ...swaps.map((s) => s.mesh)]) mesh.userData.inkMouthShift = shift;
+    },
     update(next, aperture = lastAperture) {
       lastAperture = aperture;
       if (next !== on) {

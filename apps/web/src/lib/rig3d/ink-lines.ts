@@ -461,13 +461,14 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
         gl_FragColor = vec4(n.xy, id, vInkDepth - uInkDepthRef);
       }`,
   });
-  mat.onBeforeRender = (_r, _s, _c, _g, object) => {
+  mat.onBeforeRender = (_r, _s, camera, _g, object) => {
     const slots = INK_CLASS.lastFallback - INK_CLASS.firstFallback + 1;
     const id = (INK_CLASS.firstFallback + (object.id % slots)) * 64 + 1;
     if (mat.uniforms.uInkObject!.value !== id) {
       mat.uniforms.uInkObject!.value = id;
       mat.uniformsNeedUpdate = true;
     }
+    object.userData.inkMouthShift?.(camera, object);
     const cavity = object.userData.inkCavity ? 1 : 0;
     if (mat.uniforms.uInkCavity!.value !== cavity) {
       mat.uniforms.uInkCavity!.value = cavity;

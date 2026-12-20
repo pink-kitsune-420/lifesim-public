@@ -103,7 +103,7 @@ describe('painted anime face (Phase 4)', () => {
       expect(pf, style).toBeTruthy();
       const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
       const names = (head.geometry.morphAttributes.position ?? []).map((a) => a.name);
-      expect(names).toEqual(['paint_eye_fill', 'paint_nose_flat', 'paint_chin_sharp']);
+      expect(names).toEqual(['paint_eye_fill', 'paint_nose_flat', 'paint_chin_sharp', 'paint_lips_flat', 'paint_lower_face', 'paint_profile_nose']);
       for (const n of ['lEyeBall', 'rEyeBall', 'eyelashes']) {
         const o = rig.root.getObjectByName(n);
         if (o) expect(o.visible, `${style} ${n}`).toBe(false);
@@ -188,11 +188,107 @@ describe('painted anime face (Phase 4)', () => {
     pf.view(cam, head.matrixWorld, [head]);
     expect(head.morphTargetInfluences![1]).toBe(0);
     expect(head.morphTargetInfluences![2]).toBe(0);
+    expect(head.morphTargetInfluences!.slice(3)).toEqual([]);
+    expect(pf.uniforms.uFaceLight.value).toBe(0);
+    expect(pf.mouthOffset).toBeNull();
     const win = head.userData.inkFaceWindows as InkFaceWindows;
     expect(win.nose.z).toBe(0);
     expect(win.mouth.z).toBeLessThan(1e-5);
     expect(pf.uniforms.uFaceMouthWin.value.z).toBe(0);
     rig.dispose();
+  });
+
+  it('crossfades the two nose shapes without changing face length through yaw and pitch', () => {
+    for (const pitch of [-20, 4, 35]) {
+      let last = 0;
+      for (let yaw = 0; yaw <= 180; yaw += 2) {
+        const w = paintedFaceViewWeights(THREE.MathUtils.degToRad(yaw), THREE.MathUtils.degToRad(pitch));
+        expect(w.lowerFace).toBe(1);
+        expect(w.profileNose + w.noseFlat).toBeCloseTo(1);
+        expect(Math.abs(w.profileNose - last)).toBeLessThan(0.08);
+        if (yaw <= 28) expect(w.profileNose).toBe(0);
+        if (yaw >= 90) expect(w.profileNose).toBe(1);
+        last = w.profileNose;
+      }
+    }
+    const off = paintedFaceViewWeights(Math.PI / 2, 0, 0);
+    expect([off.lowerFace, off.profileNose]).toEqual([0, 0]);
+  });
+
+  it('lifts both lip edges with the drawing and leaves inspection and the underlying positions alone', () => {
+    const rig = build('soft-anime-cel');
+    try {
+      const pf = painted(rig)!;
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const cam = new THREE.OrthographicCamera();
+      const influences = () => {
+        pf.view(cam, head.matrixWorld, [head]);
+        return head.morphTargetInfluences!.slice(3);
+      };
+      const pos = head.geometry.getAttribute('position');
+      const original = pos.array.slice();
+      const rest = head.geometry.getAttribute(FACE_PAINT_REST_ATTR);
+      const [lips, jaw, point] = head.geometry.morphAttributes.position!.slice(3);
+      const offset = pf.mouthOffset!;
+      expect(offset.y).toBeGreaterThan(0.005);
+      expect(influences()).toEqual([1, 1, 0]);
+      expect(pf.uniforms.uFaceLight.value).toBe(1);
+      const win = pf.uniforms.uFaceMouthWin.value;
+      let upper = 0;
+      let lower = 0;
+      for (let i = 0; i < rest.count; i++) {
+        const uv = new THREE.Vector3().fromBufferAttribute(rest, i).applyMatrix4(pf.uniforms.uFacePaintFrame.value);
+        if (Math.abs(uv.x - win.x) > 0.035 || Math.abs(uv.y - win.y) > 0.009 || uv.z < 0.018) continue;
+        expect(jaw!.getY(i)).toBeCloseTo(offset.y, 5);
+        expect(lips!.getY(i)).toBeCloseTo(0, 6);
+        if (uv.y > win.y) upper++;
+        else lower++;
+      }
+      expect(Math.min(upper, lower)).toBeGreaterThan(0);
+      expect(Math.min(...lips!.array)).toBeLessThan(-0.003);
+      expect(Math.min(...point!.array)).toBeLessThan(-0.003);
+      cam.rotation.y = Math.PI / 2;
+      expect(influences()).toEqual([1, 1, 1]);
+      rig.setInspectionVisibility!({ interiorPortId: 'mouth' });
+      expect(influences()).toEqual([]);
+      expect(pf.uniforms.uFaceLight.value).toBe(0);
+      rig.setInspectionVisibility!({ interiorPortId: null });
+      expect(influences()).toEqual([1, 1, 1]);
+      expect(pos.array).toEqual(original);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('keeps the tooth band on the drawn seam in both passes without moving its world transform', () => {
+    const rig = build('soft-anime-cel');
+    try {
+      rig.setOralState!({ jawOpen: 0.6, lipOpen: 0.6 });
+      rig.update(1 / 30, 1 / 30);
+      rig.root.updateMatrixWorld(true);
+      const tooth = rig.root.getObjectByName('teeth_band_upper') as THREE.Mesh;
+      const original = tooth.matrixWorld.clone();
+      const camera = new THREE.PerspectiveCamera();
+      camera.rotation.y = Math.PI / 3;
+      camera.updateMatrixWorld(true);
+      const head = rig.root.getObjectByName('facial_rig')!;
+      const expected = painted(rig)!.mouthOffset!.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(head.matrixWorld))
+        .applyMatrix3(new THREE.Matrix3().setFromMatrix4(camera.matrixWorldInverse));
+      const translation = () => new THREE.Vector3().setFromMatrixPosition(tooth.modelViewMatrix);
+      tooth.modelViewMatrix.identity();
+      (tooth.material as THREE.Material).onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), camera, tooth.geometry, tooth, null!);
+      expect(translation().distanceTo(expected)).toBeLessThan(1e-7);
+      tooth.modelViewMatrix.identity();
+      tooth.userData.inkMouthShift(camera, tooth);
+      expect(translation().distanceTo(expected)).toBeLessThan(1e-7);
+      expect(tooth.matrixWorld.equals(original)).toBe(true);
+      rig.setInspectionVisibility!({ interiorPortId: 'mouth' });
+      tooth.modelViewMatrix.identity();
+      tooth.userData.inkMouthShift(camera, tooth);
+      expect(translation().length()).toBe(0);
+    } finally {
+      rig.dispose();
+    }
   });
 
   // Two mouths (owner, 2026-12-20): the expressions write into the head's positions, so a lip line projected from

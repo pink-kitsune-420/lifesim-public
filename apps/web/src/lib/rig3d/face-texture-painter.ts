@@ -157,9 +157,10 @@ export interface FacePaintOptions {
   exprOverride?: string;
   /**
    * The anime styles paint the puppet's eyes, brows and mouth onto the head (painted-face.ts), so the skin leaves out
-   * its own lid creases, brows and lips.
+   * its own lid creases and brows. The UV atlas still carries lip colour.
    */
   paintedFace?: boolean;
+  inspectingMouth?: boolean;
 }
 
 export interface UniversalSkinLandmarks {
@@ -710,7 +711,9 @@ export function paintUniversalHumanSkinCanvas(
       pigment.addColorStop(0.63, mixHex(lipColor, ramps.skin.highlight, 0.18));
     }
     pigment.addColorStop(1, ramps.skin.base);
-    const opacity = plainLips ? 1 : animeLips ? clamp01(0.42 + makeup.lipIntensity * 0.55) : clamp01(0.68 + makeup.lipIntensity * 0.28);
+    // Leave a hint of colour on the moving skin. Deliberate lipstick still builds to full intensity.
+    const tint = opts.inspectingMouth ? 0.42 + makeup.lipIntensity * 0.55 : 0.08 + makeup.lipIntensity ** 2 * 0.9;
+    const opacity = plainLips ? 1 : animeLips ? clamp01(tint) : clamp01(0.68 + makeup.lipIntensity * 0.28);
     ctx.fillStyle = pigment;
     if (landmarks.lipBorder) {
       const border = landmarks.lipBorder.map(px);

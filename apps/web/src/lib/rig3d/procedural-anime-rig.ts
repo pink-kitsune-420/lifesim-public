@@ -1329,6 +1329,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     drawn: !!paintedFace,
   });
   facialGroup.add(oralRig.group);
+  if (paintedFace?.mouthOffset) oralRig.drawnMouth?.alignToLips(facialGroup, paintedFace.mouthOffset);
   // The visible lip opening carries the line. Avoid drawing each tooth as a separate contour inside it.
   if (paintedFace) oralRig.group.userData.skipInteriorInk = true;
   const poseLips = createLipPose(ev, headGeo);
@@ -4671,6 +4672,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   };
 
+  const repaintSkin = (nextPal: RigPalette) => {
+    repaintUniversalSkinTextures(
+      { albedoMap: skinTexPack.albedoMap, roughnessMap: skinTexPack.roughnessMap },
+      { fittedLiner: true, pal: nextPal, ramps, render, exprOverride: activeExpr, paintedFace: paintsFace, inspectingMouth },
+      asset.landmarks,
+      profile,
+    );
+  };
+
   const setMakeup = (config: MakeupConfig) => {
     activeMakeup = config;
     const nextPal: RigPalette = { ...pal, makeupStyle: config.style ?? pal.makeupStyle, makeupConfig: activeMakeup };
@@ -4679,12 +4689,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       liner.uniforms.uLidInk.value.w = 0;
       paintedFace.setPalette({ ...nextPal, makeupConfig: resolveMakeupConfig(nextPal, ramps) });
     }
-    repaintUniversalSkinTextures(
-      { albedoMap: skinTexPack.albedoMap, roughnessMap: skinTexPack.roughnessMap },
-      { fittedLiner: true, pal: nextPal, ramps, render, exprOverride: activeExpr, paintedFace: paintsFace },
-      asset.landmarks,
-      profile,
-    );
+    repaintSkin(nextPal);
   };
 
   const setPlayback = (opts: RigPlaybackOptions) => {
@@ -5059,7 +5064,12 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     const outlet = handle && port?.adultOnly ? { handle, port, skin: torsoMesh } : undefined;
     if (id !== undefined) {
       const study = (id === 'digestive-study' || !!outlet) && !skeletal && !!getPortBinding('mouth');
+      const wasInspecting = inspectingMouth;
       inspectingMouth = id === 'mouth' || study;
+      if (paintedFace?.mouthOffset && wasInspecting !== inspectingMouth) {
+        paintedFace.setInspection(inspectingMouth);
+        repaintSkin(activeMakeup ? { ...pal, makeupStyle: activeMakeup.style ?? pal.makeupStyle, makeupConfig: activeMakeup } : pal);
+      }
       if (paintedFace) oralRig.group.userData.skipInteriorInk = !inspectingMouth;
       // Inspection shows the anatomical mouth at once, not from the next frame.
       oralRig.drawnMouth?.update(!inspectingMouth);
