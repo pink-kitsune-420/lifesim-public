@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Anthro heads in the illustrated 2D puppet (wolf, cat, horse, lizard, dragon, werewolf, raccoon, bat, mouse and rat) now read as animal heads from the front and three-quarter views: the snout runs up between the eyes, the chin and cheeks follow the muzzle instead of a human jaw, and the snout overlaps the far cheek as the head turns. From a High shot the snout comes down over the mouth; from a Low shot the underside of the jaw shows. Profiles, humans and kemonomimi look the same as before.
+
 - Low and High cutscene shots now tilt the illustrated 2D puppet through the full camera move. Steeper Studio angles and lying or sleeping poses still use the flat 3D view.
 
 - At three-quarter angles, the far sleeve of the illustrated 2D puppet now tucks behind the jacket and follows the arm as it lifts.

@@ -4,7 +4,7 @@ import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled
 import type { ModelShape } from '@lifesim/images';
 import { drawingTilt, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
-import { drawMuzzle, hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
+import { animalJawMap, cheekTufts, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecFor } from './animal-face-2d';
 import { faceCountershade } from './species-surface-2d';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
 
@@ -276,21 +276,45 @@ export function portrait(
     const nose = clamp((t - 0.56) / 0.44, 0, 1),
       chin = t * 54,
       cheek = q * 22;
-    const jaw = `M-87 -24 C-82 -119 82 -116 87 -34 Q89 -13 ${87 - 7 * nose} 0 L${87 + 11 * nose} ${24 + 5 * nose} Q${88 + 12 * nose} 33 ${84 - 2 * nose} 35 Q${81 + q * 4} 44 ${79 + q * 4} 48 ${
+    // A muzzled head seen from the front loses the human chin and cheeks: the map pulls them in to the kind's.
+    const jawMap = animalJawMap(muzzle, t),
+      facing = muzzle ? muzzleFacing(t) : 0;
+    const P = (x: number, y: number) => {
+      const [u, v] = jawMap(x, y);
+      return `${u} ${v}`;
+    };
+    const jaw = `M${P(-87, -24)} C${P(-82, -119)} ${P(82, -116)} ${P(87, -34)} Q${P(89, -13)} ${P(87 - 7 * nose, 0)} L${P(87 + 11 * nose, 24 + 5 * nose)} Q${P(88 + 12 * nose, 33)} ${P(84 - 2 * nose, 35)} Q${P(81 + q * 4, 44)} ${P(79 + q * 4, 48)} ${
       parts.jaw === 'Heart'
-        ? `Q75 70 ${chin + 3} 101 Q${chin} 104 ${chin - 6} 100 Q${-67 + 30 * t} 72 -80 32`
+        ? `Q${P(75, 70)} ${P(chin + 3, 101)} Q${P(chin, 104)} ${P(chin - 6, 100)} Q${P(-67 + 30 * t, 72)} ${P(-80, 32)}`
         : parts.jaw === 'Soft oval'
-          ? `C${79 + q * 6} 77 ${chin + 24 * (1 - t)} 98 ${chin - 3} 98 Q${-71 + t * 27} 98 -80 32`
+          ? `C${P(79 + q * 6, 77)} ${P(chin + 24 * (1 - t), 98)} ${P(chin - 3, 98)} Q${P(-71 + t * 27, 98)} ${P(-80, 32)}`
           : parts.jaw === 'Angular'
-            ? `L${73 + 5 * t} 69 L${chin + 13} 96 L${chin - 15} 96 L${-70 + 38 * t} 64 L-80 32`
-            : `Q${80 + 2 * nose} 56 ${74 + q * 5} 61 C${64 + cheek} 81 ${chin + 14} 99 ${chin + 3} 100 Q${chin - 4} 101 ${chin - 10} 98 C${chin - 24 - q * 9} 94 ${-72 + 36 * t - cheek * 0.53} ${63 + cheek * 0.69} -80 32`
-    } Q-91 5 -87 -24Z`;
+            ? `L${P(73 + 5 * t, 69)} L${P(chin + 13, 96)} L${P(chin - 15, 96)} L${P(-70 + 38 * t, 64)} L${P(-80, 32)}`
+            : `Q${P(80 + 2 * nose, 56)} ${P(74 + q * 5, 61)} C${P(64 + cheek, 81)} ${P(chin + 14, 99)} ${P(chin + 3, 100)} Q${P(chin - 4, 101)} ${P(chin - 10, 98)} C${P(chin - 24 - q * 9, 94)} ${P(-72 + 36 * t - cheek * 0.53, 63 + cheek * 0.69)} ${P(-80, 32)}`
+    } Q${P(-91, 5)} ${P(-87, -24)}Z`;
     // The chin projects less than the nose. Shorten the lower contour
     // looking up, and carry it over the neck looking down.
     c.save();
     c.translate(0, 18 * front);
     c.scale(1, 1 + 0.19 * front);
     const base = fill(jaw, cel ? skin : ramp(-80, 30, 66, -20, shade, skin, mix(skin, rim, 0.15)), weight, edge);
+    // Furred muzzled heads have a ruff along the cheeks, inked where it leaves the face.
+    for (const tuft of cheekTufts(muzzle, t, [jawMap(-80, 40), jawMap(-76, 54), jawMap(79 + q * 4, 48), jawMap(70 + q * 5, 62)])) {
+      const path = new Path2D(`M${tuft.map((p) => p.join(' ')).join(' L')}Z`);
+      c.fillStyle = cel ? skin : shade;
+      c.fill(path);
+      if (weight > 0) {
+        c.save();
+        const outside = new Path2D();
+        outside.rect(-400, -400, 800, 800);
+        outside.addPath(base);
+        c.clip(outside, 'evenodd');
+        c.strokeStyle = edge;
+        c.lineWidth = weight * 0.8;
+        c.stroke(path);
+        c.restore();
+      }
+    }
     c.save();
     c.clip(base);
     if (countershade) {
@@ -302,13 +326,13 @@ export function portrait(
       c.fillRect(-110, -120, 220, 240);
     }
     fill(
-      `M-99 -48 L-20 -86 84 -51 89 -6 Q52 -8 24 -39 L34 -18 5 -42 Q-37 0 -67 -7 Q-56 61 ${-9 + chin} 100 H-102Z`,
+      `M-99 -48 L-20 -86 84 -51 89 -6 Q52 -8 24 -39 L34 -18 5 -42 Q-37 0 -67 -7 Q${P(-56, 61)} ${P(-9 + chin, 100)} H-102Z`,
       alpha(shade, paint ? 0.59 : 0.91),
     );
-    if (parts.jaw === 'Classic') line(`M${chin - 4} 98 Q79 77 83 36`, alpha(rim, r.rimLight * 0.82), 2.6 * zScale);
+    if (parts.jaw === 'Classic') line(`M${P(chin - 4, 98)} Q${P(79, 77)} ${P(83, 36)}`, alpha(rim, r.rimLight * 0.82), 2.6 * zScale);
     if (front < 0) {
       const underside = 100 + front * 75;
-      fill(`M-86 31 Q${chin - 16} ${underside + 18} ${chin} ${underside} Q${chin + 22} ${underside} 85 32 V112 H-86Z`,
+      fill(`M${P(-86, 31)} Q${P(chin - 16, underside + 18)} ${P(chin, underside)} Q${P(chin + 22, underside)} ${P(85, 32)} V112 H-86Z`,
         alpha(shade, -front * 2));
     }
     // Undo the jaw projection inside the clip before placing the features.
@@ -327,16 +351,18 @@ export function portrait(
     const near = -37 + 81 * Math.pow(t, 1.34);
     const far = 37 + 54 * t,
       visible = clamp((0.72 - t) / 0.29, 0, 1);
+    // A muzzle covers the human cheeks the blush sits on: only a trace of it stays.
+    const blush = 1 - 0.8 * facing;
     for (const x of [near, far]) {
       if (pixel) {
-        ellipse(x, 29, 17, 6, alpha(warm, 0.12 + 0.5 * (r.blush + face.blush)));
+        ellipse(x, 29, 17, 6, alpha(warm, (0.12 + 0.5 * (r.blush + face.blush)) * blush));
         continue;
       }
       const g = c.createRadialGradient(x, 29, 0, x, 29, 28);
-      g.addColorStop(0, alpha('#ef6060', 0.06 + 0.51 * (r.blush + face.blush)));
+      g.addColorStop(0, alpha('#ef6060', (0.06 + 0.51 * (r.blush + face.blush)) * blush));
       g.addColorStop(1, alpha('#ed5454', 0));
       ellipse(x, 29, 28, 18, g);
-      if (r.blush > 0.18) line(`M${x - 9} 25 l-3 6 M${x - 2} 25 l-3 6 M${x + 5} 25 l-3 6`, alpha(warm, r.blush * 0.82), 1.2 * zScale);
+      if (r.blush > 0.18) line(`M${x - 9} 25 l-3 6 M${x - 2} 25 l-3 6 M${x + 5} 25 l-3 6`, alpha(warm, r.blush * 0.82 * blush), 1.2 * zScale);
     }
     eye(far, 1, visible);
     eye(near, -1, 1 - t * 0.12);
@@ -359,7 +385,7 @@ export function portrait(
     if (muzzle) {
       // The muzzle reaches past the face outline, so it is drawn outside the face clip with its own nose and mouth.
       c.restore();
-      drawMuzzle(c, muzzle, t, { skin, edge, dark, weight, zScale, smile, open, face: base });
+      drawMuzzle(c, muzzle, t, { skin, edge, dark, weight, zScale, smile, open, face: base, lift: front, frame: [18 * front, 1 + 0.19 * front] });
       if (!animalEars) drawEar();
       c.restore();
       fringe();
