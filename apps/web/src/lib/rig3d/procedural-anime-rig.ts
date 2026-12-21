@@ -1641,7 +1641,11 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
     const outline = attachSkinnedOutline(name, geo, false, (addOutline && outlineWeight >= 0.45) || inkFull, mesh);
     if (outline) garmentMeshes.add(outline);
-    if (name === 'thigh' || name === 'shin' || name === 'pelvis_bottoms') bendPanels.push({ mesh, outline });
+    if (name === 'thigh' || name === 'shin' || name === 'pelvis_bottoms') {
+      // Splitting trousers for bending must not draw seams at the hip and knee.
+      mesh.userData.inkGroup = 'pelvis_bottoms';
+      bendPanels.push({ mesh, outline });
+    }
     return mesh;
   };
 

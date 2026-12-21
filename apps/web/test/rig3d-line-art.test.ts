@@ -176,6 +176,27 @@ describe('line art: hull width in screen pixels', () => {
 });
 
 describe('line art: part IDs', () => {
+  it.each(['soft-anime-cel', 'semi-realistic-anime'] as const)('keeps trouser panels in one ink class in %s', (style) => {
+    const rig = build(style, {}, 'clothed');
+    try {
+      const ink = (name: string) => mesh(rig, name).geometry.getAttribute(INK_ATTR);
+      const garment = (name: string) => Math.floor(ink(name).getY(0) / 64);
+      const trousers = garment('pelvis_bottoms');
+      expect(trousers).toBeGreaterThanOrEqual(2);
+      expect(garment('torso_clothing')).not.toBe(trousers);
+      expect(garment('shoes')).not.toBe(trousers);
+      for (const panel of ['thigh', 'shin']) {
+        const attr = ink(panel);
+        const ids = new Set(Array.from({ length: attr.count }, (_, i) => attr.getY(i)));
+        expect(new Set([...ids].map((id) => Math.floor(id / 64))), panel).toEqual(new Set([trousers]));
+        // A crossed leg still needs its own occlusion contour.
+        expect(ids.size).toBeGreaterThan(1);
+      }
+    } finally {
+      rig.dispose();
+    }
+  });
+
   it('labels body parts by dominant bone, joins the head and torso at the neck, and gives garments and hair their own class', () => {
     const rig = build('semi-realistic-anime', {}, 'clothed');
     const torso = mesh(rig, 'torso_skin');

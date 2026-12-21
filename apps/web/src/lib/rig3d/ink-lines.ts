@@ -560,8 +560,8 @@ export function createInkLineManager(
       const geo = m.geometry;
       const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
       if (!pos) continue;
-      // One class slot per separate mesh name (a garment keeps its slot across refits); its parts still differ.
-      const slot = cls === 'separate' ? slotFor(m.name || `#${m.id}`) : 0;
+      // Panels of one garment share a stable class across refits. Bone IDs still distinguish overlapping parts.
+      const slot = cls === 'separate' ? slotFor(m.userData.inkGroup || m.name || `#${m.id}`) : 0;
       const s = seen.get(geo);
       const existing = geo.getAttribute(INK_ATTR);
       if (!(s && s.pos === pos && s.count === pos.count && s.version === version && s.slot === slot && existing?.count === pos.count)) {

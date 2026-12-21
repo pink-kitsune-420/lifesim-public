@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Removed jagged lines across the hips and knees of trousers in 3D and 2.5D anime views.
+
 - Fixed invisible faces and body skin in Animation Lab and other anime views on Firefox with Mesa graphics.
 
 - Fixed an oversized jaw shadow that darkened shoulders, upper arms and clothing in anime views. Painted faces also keep their skin tone around the chin without pale rings below the lips in 3D and 2.5D.
