@@ -228,14 +228,23 @@ function clamp01(n: number): number {
   return Math.max(0, Math.min(1, n));
 }
 
-function drawSoftOval(ctx: CanvasRenderingContext2D, ox: number, oy: number, rx: number, ry: number, color: string, alpha: number) {
+function drawSoftOval(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  rx: number,
+  ry: number,
+  color: string,
+  alpha: number,
+  edge = 'rgba(255,255,255,0)',
+) {
   if (rx <= 0 || ry <= 0 || alpha <= 0.002) return;
   ctx.save();
   ctx.translate(ox, oy);
   ctx.scale(1, ry / rx);
   const g = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
   g.addColorStop(0, color);
-  g.addColorStop(1, 'rgba(255,255,255,0)');
+  g.addColorStop(1, edge);
   ctx.globalAlpha = alpha;
   ctx.fillStyle = g;
   ctx.beginPath();
@@ -428,9 +437,11 @@ export function paintUniversalHumanSkinCanvas(
     drawSoftOval(ctx, noseTip[0], noseTip[1] - 2, isCleanAnime ? 6 : 10, isCleanAnime ? 5 : 7, ramps.skin.highlight, isCleanAnime ? 0.26 : 0.18);
   }
 
+  // Canvas interpolates RGB even at zero alpha. Fading to white leaves pale rings on dark chins.
+  const chinEdge = opts.paintedFace && !snout && !opts.inspectingMouth ? ramps.skin.midShade + '00' : undefined;
   // Philtrum columns & subtle mentolabial chin crease
   drawSoftOval(ctx, mouthC[0], (noseTip[1] + upperLipTop[1]) * 0.5, 5, 11, ramps.skin.subsurface, 0.2 * noseShadowScale);
-  drawSoftOval(ctx, mouthC[0], lowerLipBot[1] + 7, 26, 7, ramps.skin.midShade, 0.22 * (isCleanAnime ? 0.32 : 0.9));
+  drawSoftOval(ctx, mouthC[0], lowerLipBot[1] + 7, 26, 7, ramps.skin.midShade, 0.22 * (isCleanAnime ? 0.32 : 0.9), chinEdge);
 
   // Ears warm rose subsurface. A painted face draws its ears flat (one skin tone, drawn inner lines).
   if (!opts.paintedFace) {
@@ -439,7 +450,7 @@ export function paintUniversalHumanSkinCanvas(
   }
 
   // Subtle cooler jaw & under-chin contour
-  drawSoftOval(ctx, chinTip[0], chinTip[1] + 20, 62, 18, ramps.skin.midShade, isCleanAnime ? 0.08 : 0.26);
+  drawSoftOval(ctx, chinTip[0], chinTip[1] + 20, 62, 18, ramps.skin.midShade, isCleanAnime ? 0.08 : 0.26, chinEdge);
 
   // Tasteful under-eye tiredness tint when energy is low
   if (tiredness > 0.06) {

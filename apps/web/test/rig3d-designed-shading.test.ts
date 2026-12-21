@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import { buildProceduralAnimeRig, registerRig3DAttachmentHook, unregisterRig3DAttachmentHook } from '../src/lib/rig3d';
+import { computeShadeProxy, type ShadeVolumes } from '../src/lib/rig3d/shade-proxy';
 
 // Phase 2 designed shading: anime styles shade simple volumes (proxy normals) instead of every polygon, with a
 // shadow-bias channel; editorial realism keeps the mesh normals.
@@ -149,6 +150,36 @@ describe('designed shading: proxy normals', () => {
 });
 
 describe('designed shading: shadow bias', () => {
+  it.each(['82', '100', '118'])('confines the jaw shadow to the throat at height setting %s', (heightPct) => {
+    const rig = build('soft-anime-cel', { heightPct, topStyle: 'tank', bottomStyle: 'shorts' }, 'clothed');
+    try {
+      const volumes = rig.root.userData.shadeVolumes as ShadeVolumes;
+      const chin = volumes.chin!;
+      const scale = Number(heightPct) / 100;
+      let throat = 0;
+      let spill = 0;
+      for (const m of [mesh(rig, 'head_skin'), mesh(rig, 'torso_skin')]) {
+        const proxy = m.geometry.getAttribute('aShadeProxy');
+        const pos = m.geometry.getAttribute('position');
+        // Subtract all other biases, including the shadow under clothing.
+        const withoutJaw = computeShadeProxy(m, { volumes: { ...volumes, chin: null }, painters: [], amount: 1 }, 'skinned');
+        const p = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          const extra = proxy.getW(i) - withoutJaw.getW(i);
+          if (extra <= 0.001) continue;
+          p.fromBufferAttribute(pos, i).applyMatrix4(m.bindMatrix);
+          const below = chin.y - p.y;
+          if (Math.abs(p.x - chin.x) > 0.09 * scale || below > 0.09 * scale) spill++;
+          if (below > 0 && below < 0.05 * scale && Math.abs(p.x - chin.x) < 0.04 && extra > 0.5) throat++;
+        }
+      }
+      expect(spill).toBe(0);
+      expect(throat).toBeGreaterThan(20);
+    } finally {
+      rig.dispose();
+    }
+  });
+
   it('keeps the face front lit and the throat under the jaw shadowed', () => {
     const rig = build('soft-anime-cel');
     const head = mesh(rig, 'head_skin');

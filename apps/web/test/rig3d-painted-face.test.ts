@@ -31,7 +31,7 @@ const painted = (rig: ReturnType<typeof build>) => rig.paintedFace as PaintedFac
 
 /** A 2D context that accepts any call (the test runs without a DOM); records how many strokes and fills it got. */
 function fakeDocument() {
-  const calls = { draw: 0, curves: [] as number[] };
+  const calls = { draw: 0, curves: [] as number[], gradients: [] as string[][] };
   let startX = 0;
   let alpha = 1;
   const any: object = new Proxy(function () {}, {
@@ -43,15 +43,24 @@ function fakeDocument() {
     {},
     {
       get: (_t, k) => {
+        if (k === 'createRadialGradient')
+          return (_x: number, _y: number, _r: number, _cx: number, _cy: number, radius: number) => {
+            const stops: string[] = [];
+            // The skin atlas uses these radii for the lower lip crease and chin shadow.
+            if (canvas.width === 1024 && (radius === 26 || radius === 62)) calls.gradients.push(stops);
+            return { addColorStop: (_offset: number, color: string) => stops.push(color) };
+          };
         if (k === 'stroke' || k === 'fill' || k === 'fillRect') return () => void calls.draw++;
         if (k === 'globalAlpha') return alpha;
-        if (k === 'moveTo') return (x: number) => {
-          startX = x;
-        };
-        if (k === 'quadraticCurveTo') return (_cx: number, _cy: number, x: number, y: number) => {
-          // Only a curve across the lower face, in the painter's head-centred canvas coordinates.
-          if (startX < 0 && x > 0 && y > 60) calls.curves.push(x - startX);
-        };
+        if (k === 'moveTo')
+          return (x: number) => {
+            startX = x;
+          };
+        if (k === 'quadraticCurveTo')
+          return (_cx: number, _cy: number, x: number, y: number) => {
+            // Only a curve across the lower face, in the painter's head-centred canvas coordinates.
+            if (startX < 0 && x > 0 && y > 60) calls.curves.push(x - startX);
+          };
         if (k === 'measureText') return () => ({ width: 1 });
         return any;
       },
@@ -70,6 +79,18 @@ afterEach(() => vi.unstubAllGlobals());
 describe('painted anime face (Phase 4)', () => {
   beforeEach(() => {
     vi.stubGlobal('document', fakeDocument().document);
+  });
+
+  it('fades both chin shadows to transparent skin pigment without a pale ring', () => {
+    const { document, calls } = fakeDocument();
+    vi.stubGlobal('document', document);
+    const rig = build('semi-realistic-anime', { skin: 'espresso' });
+    try {
+      expect(calls.gradients.length).toBeGreaterThanOrEqual(2);
+      for (const [centre, edge] of calls.gradients) expect(edge).toBe(centre + '00');
+    } finally {
+      rig.dispose();
+    }
   });
 
   it('keeps mesh eyes for custom optics and renderers without a canvas', () => {
@@ -362,7 +383,9 @@ describe('painted anime face (Phase 4)', () => {
       camera.rotation.y = Math.PI / 3;
       camera.updateMatrixWorld(true);
       const head = rig.root.getObjectByName('facial_rig')!;
-      const expected = painted(rig)!.mouthOffset!.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(head.matrixWorld))
+      const expected = painted(rig)!
+        .mouthOffset!.clone()
+        .applyMatrix3(new THREE.Matrix3().setFromMatrix4(head.matrixWorld))
         .applyMatrix3(new THREE.Matrix3().setFromMatrix4(camera.matrixWorldInverse));
       const translation = () => new THREE.Vector3().setFromMatrixPosition(tooth.modelViewMatrix);
       tooth.modelViewMatrix.identity();
@@ -407,7 +430,7 @@ describe('painted anime face (Phase 4)', () => {
     rig.dispose();
   });
 
-  it('lipSeam takes the midline between the rim\'s upper and lower edges', () => {
+  it("lipSeam takes the midline between the rim's upper and lower edges", () => {
     // 38 rim points: upper centre 0 → right corner 12 → lower centre 19 → left corner 26 → back up to the centre.
     const rim: { x: number; y: number }[] = [];
     const upper = (x: number) => 100 - 4 * (1 - (x / 40) ** 2);

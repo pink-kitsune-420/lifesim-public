@@ -432,14 +432,17 @@ function baseBias(p: THREE.Vector3, vols: ShadeVolumes, isHead: boolean, neckA: 
   // Under the jaw: the jaw's shadow on the throat, and the jaw's underside.
   if (vols.chin && neckA) {
     const c = vols.chin;
-    const scale = Math.max(0.6, c.y - neckA.y) / 0.11;
+    // The reference chin sits about 55 mm above the neck joint. Apply the minimum scale after converting metres to a ratio.
+    const scale = Math.max(0.6, (c.y - neckA.y) / 0.055);
+    const lateral = Math.abs(p.x - c.x);
     const below = c.y - p.y;
     const front = p.z - (neckA.z - 0.02 * scale);
-    if (below > -0.012 * scale && below < 0.07 * scale && front > 0 && Math.abs(p.x - c.x) < 0.075 * scale) {
+    if (below > -0.012 * scale && below < 0.07 * scale && front > 0 && lateral < 0.075 * scale) {
       const band = smooth(-0.012 * scale, 0.004 * scale, below) * (1 - smooth(0.035 * scale, 0.07 * scale, below));
       // Behind the chin only: the jaw line, not the chin's front.
       const behind = 1 - smooth(c.z - 0.03 * scale, c.z + 0.002 * scale, p.z);
-      bias += 0.95 * band * behind * (isHead ? 0.8 : 1);
+      const side = 1 - smooth(0.045 * scale, 0.075 * scale, lateral);
+      bias += 0.95 * band * behind * side * smooth(0, 0.02 * scale, front) * (isHead ? 0.8 : 1);
     }
   }
   // Under the chest: the fold below each chest volume.
