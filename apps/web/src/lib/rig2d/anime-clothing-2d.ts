@@ -18,6 +18,7 @@ export function drawAnimeLegGarment(
   botFill: string | CanvasPattern,
   style: ArtStylePreset,
   surface?: SurfaceLight,
+  edges?: { upper: (t: number) => [number, number]; lower: (t: number) => [number, number] },
 ): void {
   if (palette.dressState === 'uncensored' || palette.dressState === 'basewear') return;
   const botStyle = (palette.bottomStyle ?? 'jeans').toLowerCase();
@@ -47,6 +48,18 @@ export function drawAnimeLegGarment(
     );
   } else {
     const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
+    const outset = edges
+      ? {
+          upper: (t: number): [number, number] => {
+            const [n, p] = edges.upper(t);
+            return [n * 1.07, p * 1.07];
+          },
+          lower: (t: number): [number, number] => {
+            const [n, p] = edges.lower(t);
+            return [n * 1.07, p * 1.07];
+          },
+        }
+      : undefined;
     drawAnimeJointedLimb(
       ctx,
       { ...thigh, radiusStart: thigh.radiusStart * 1.1, radiusEnd: thigh.radiusEnd * 1.1 },
@@ -55,12 +68,12 @@ export function drawAnimeLegGarment(
       botBase,
       style,
       frame.scalePx,
-      0.06,
-      0.04,
+      0.15 + frame.vitals.quadScale * 0.05,
+      0.12,
       false,
       true,
       surface,
-      { kind: 'leg', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX },
+      { kind: 'leg', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, edges: outset },
     );
   }
 }

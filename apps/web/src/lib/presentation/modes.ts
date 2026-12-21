@@ -51,6 +51,8 @@ const view = (id: string, label: string, yawDeg: number | undefined, pitchDeg: n
   ...extra,
 });
 
+const topDownViews = [0, 45, 90, 135, 180, 225, 270, 315].map((yaw) => view(`dir-${yaw}`, `${yaw}°`, yaw, 50, { toleranceDeg: 22.5 }));
+
 const builtinAngleSets: readonly AngleSet[] = [
   {
     id: 'studio',
@@ -89,7 +91,13 @@ const builtinAngleSets: readonly AngleSet[] = [
     id: 'top-down-8',
     label: 'Top-down, 8 directions',
     description: 'Eight turns, 45° apart, at one fixed downward tilt.',
-    views: [0, 45, 90, 135, 180, 225, 270, 315].map((yaw) => view(`dir-${yaw}`, `${yaw}°`, yaw, 50, { toleranceDeg: 22.5 })),
+    views: topDownViews,
+  },
+  {
+    id: 'top-down-4',
+    label: 'Top-down, 4 directions',
+    description: 'The four cardinal views from the eight-way set.',
+    views: topDownViews.filter((v) => v.yawDeg! % 90 === 0),
   },
 ];
 
@@ -128,7 +136,7 @@ const builtinModes: readonly PresentationMode[] = [
     projection: 'orthographic',
     renderer: 'baked-sprite',
     freeCamera: false,
-    angleSets: ['top-down-8', 'side-scroller'],
+    angleSets: ['top-down-8', 'top-down-4', 'side-scroller'],
   },
 ];
 

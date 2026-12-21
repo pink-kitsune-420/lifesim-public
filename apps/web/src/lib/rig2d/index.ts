@@ -12,3 +12,5 @@ export * from './flat-anime-camera';
 export * from './anime-overlay-2d';
 export * from './pixel-art-pass';
 export * from './sprite-baker-2d';
+export * from './sprite-loop';
+export * from './bake-sprite-loop';

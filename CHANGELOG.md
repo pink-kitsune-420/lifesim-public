@@ -6,6 +6,10 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Added an animated **Sprites** preview and ZIP export in Studio / Animation Lab for side-scroller (left/right), top-down eight-direction (50° tilt), and top-down four-direction (cardinal subset) sheets. Preview idle or walk loops in **Standard** (`128 × 148`), **Modern** (`80 × 92`), or **Retro** (`56 × 64`) treatments at native and enlarged scale with playback, stepping, phase-preserving direction switches, light/dark backgrounds, bounded caching, and automatic whole-character fallback to flat-from-3D when a character or view uses features the 2D puppet does not draw.
+
+- Fixed full-length trousers in the illustrated 2D puppet leaving a narrow skin edge exposed along the front of the leg in profile.
+
 - In 3D, Soft Anime Cel and Semi-Realistic Anime now give human faces smoother eye sockets, tapered lashes and brows, and a consistent nose shape through turns. Lips ease closed after speech and keep the teeth in shadow as they meet. The 2D puppet, 2.5D view and mouth inspection keep their existing appearance.
 
 - Removed jagged lines across the hips and knees of trousers in 3D and 2.5D anime views.

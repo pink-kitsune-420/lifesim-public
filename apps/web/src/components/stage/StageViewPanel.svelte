@@ -35,6 +35,7 @@
     exportBusy,
     exportStatus,
     exportSpriteSheet2D,
+    openSprites,
     importVrm,
     useBuiltIn,
     exportGlb,
@@ -76,6 +77,7 @@
     exportBusy: string | null;
     exportStatus: string | null;
     exportSpriteSheet2D: (setId: string) => void;
+    openSprites: () => void;
     importVrm: (e: Event) => void;
     useBuiltIn: () => void;
     exportGlb: () => void;
@@ -113,6 +115,9 @@
         </button>
       {/each}
     {:else}
+      {#if !paired && !imported}
+        <button type="button" class="mini-pill accent" onclick={openSprites}>Sprites</button>
+      {/if}
       {#if canFly}<button type="button" class="mini-pill" onclick={fly}>Free cam</button>{/if}
       <select
         class="mini-pill"

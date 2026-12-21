@@ -111,6 +111,7 @@
   import PoseRigCanvas from './PoseRigCanvas.svelte';
   import StageHud from './stage/StageHud.svelte';
   import StageFramingBar from './stage/StageFramingBar.svelte';
+  import SpritePreview from './stage/SpritePreview.svelte';
   import StageViewPanel, { type ViewAngle } from './stage/StageViewPanel.svelte';
   import { angleSet, angleSetsFor, presentationOfStudioRenderer, puppetDrawsTilt, puppetDrawsTrunk } from '../lib/presentation/modes';
   import { sampleViewTurn, settleTarget, startViewTurn, stepView, type ViewTurn } from '../lib/presentation/view-turn';
@@ -282,6 +283,7 @@
   // Phase P: in the 2D drawing the camera keeps to the chosen angle set's views. Buttons turn to a view in a
   // short eased move and, with Snap on, a free drag settles on the nearest view. Studio can switch Snap off to inspect.
   let viewAngleSet = $state('studio');
+  let spritesOpen = $state(false);
   let snapToViews = $state(true);
   let viewTurn: ViewTurn | null = null;
   let settlePending = false;
@@ -2957,7 +2959,19 @@
       <StageFramingBar {framings} {cameraMode} {onMatchCamera} />
     {/if}
     {#if !compact}
+      {#if spritesOpen && !paired && !importedBuffer}
+        <SpritePreview
+          {palette}
+          style={art}
+          makeup={makeupConfig}
+          expression={expressionOverride}
+          name={playerLabel}
+          download={triggerDownload}
+          close={() => (spritesOpen = false)}
+        />
+      {/if}
       <StageViewPanel
+        openSprites={() => (spritesOpen = true)}
         flying={!!flight}
         {canFly}
         {fly}
@@ -3091,6 +3105,7 @@
     gap: 0.35rem;
   }
   .rig3d-stage {
+    position: relative;
     width: 100%;
     display: flex;
     flex-direction: column;

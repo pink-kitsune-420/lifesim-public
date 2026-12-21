@@ -47,6 +47,7 @@ export interface Rig2DPuppetActorInput {
   legLoad?: import('../rig3d/hindquarter-profile').QuadrupedLoad;
   liveJoints3D?: JointWorldMap | null;
   drawLower?: () => void;
+  hideShadow?: boolean;
   tailAside?: boolean;
   readRim?: Rig2DAttachmentContext['readRim'];
   illustration?: Illustration;
@@ -339,13 +340,13 @@ function renderSingleActor(
     if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
       drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
     }
-    drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface);
+    drawAnimeLegGarment(ctx, frame, side, palette, botFill, style, species.surface, opts.edges);
     drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.0, palette, style, frame.scalePx, species.surface, frame, side);
   };
 
   const rearInFront = !!hookCtx.mounts && Math.cos(frame.viewYawRad)<0;
   // The scene compositor supplies its own ground shadow.
-  if (!actor.drawLower) species.groundShadow();
+  if (!actor.drawLower && !actor.hideShadow) species.groundShadow();
   drawFlowAuraFx(ctx, frame, accent);
   if (rearInFront) drawArm(backSide);
   species.behind(actor.drawLower, actor.tailAside);

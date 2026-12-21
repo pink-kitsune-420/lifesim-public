@@ -614,3 +614,20 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
     },
   ]);
 }
+
+/** Serialize multi-frame work with still bakes. A suspended job must never
+ * keep shared flat uniforms active or let the idle timer dispose its context. */
+export function withSpriteBaker<T>(work: (baker: NonNullable<ReturnType<typeof ensureOffscreenBaker>>) => Promise<T>): Promise<T> {
+  const task = bakerQueue.then(async () => {
+    const baker = ensureOffscreenBaker();
+    if (!baker) throw new Error('Sprite baking needs WebGL 2.');
+    if (idleDisposeTimer) clearTimeout(idleDisposeTimer);
+    try {
+      return await work(baker);
+    } finally {
+      scheduleIdleDispose();
+    }
+  });
+  bakerQueue = task.catch(() => undefined);
+  return task;
+}

@@ -4068,7 +4068,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     bones[9]!.position.y = restWorldPositions[9]!.y - restWorldPositions[2]!.y + chestExp * 0.25;
   }
   let lastFabricTime: number | undefined;
-  const update: Rig3DInstance['update'] = (dtSeconds, elapsedSeconds, deferSurfaces, snapBody = false) => {
+  const update: Rig3DInstance['update'] = (dtSeconds, elapsedSeconds, deferSurfaces, snapBody = false, stride) => {
     matrixWorldTick++;
     const animation = animationTargets.select(
       activeModAnimId ? rig3DAnimationHooksOf({ actorAge }).find(h => h.id === activeModAnimId) : undefined,
@@ -4149,7 +4149,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       soleHeight: speciesController.soleHeight,
       mantleHeight: speciesController.mantleHeight,
       restFootHeight: bodyPlan.lowerBody === 'biped' || bodyPlan.lowerBody === 'digitigrade' ? getPosedSoleY : undefined,
-      roomStride: dressing?.stride,
+      roomStride: dressing?.stride ?? stride,
       garmentBend: dressing?.bend,
       pelvisPitchOffset: lastOrificeCoupling.pelvisPitchOffset,
       pelvisThrustZ: lastOrificeCoupling.pelvisThrustZ,

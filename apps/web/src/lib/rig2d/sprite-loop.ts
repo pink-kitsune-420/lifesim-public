@@ -1,0 +1,227 @@
+import type { ArtStylePreset, MakeupConfig, RigPalette } from '@lifesim/bundled';
+import { angleSetsFor, puppetDrawsTilt } from '../presentation/modes';
+import { roomStride } from '../garment-stride';
+import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+
+export type SpriteClip = 'walk' | 'idle';
+export type SpriteTreatment = 'standard' | 'retro' | 'modern';
+export type SpriteRenderer = 'puppet' | 'flat-from-3d';
+
+export type SpriteRequest = {
+  palette: RigPalette;
+  style: ArtStylePreset;
+  makeup?: MakeupConfig;
+  expression?: string;
+  name: string;
+  angleSet: string;
+  clip: SpriteClip;
+  treatment: SpriteTreatment;
+};
+
+/** Bounded cache budget (~16 MB) for baked animated sprite sheets. */
+export const MAX_SPRITE_LOOP_CACHE_BYTES = 16_000_000;
+
+export class SpriteLoopCache<T> {
+  private readonly entries = new Map<string, { value: T; bytes: number }>();
+  private total = 0;
+
+  constructor(
+    readonly maxBytes = MAX_SPRITE_LOOP_CACHE_BYTES,
+    private readonly onEvict?: (value: T, key: string) => void,
+  ) {}
+
+  get totalBytes(): number {
+    return this.total;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  has(key: string): boolean {
+    return this.entries.has(key);
+  }
+
+  get(key: string): T | null {
+    const found = this.entries.get(key);
+    if (!found) return null;
+    this.entries.delete(key);
+    this.entries.set(key, found);
+    return found.value;
+  }
+
+  set(key: string, value: T, bytes: number): boolean {
+    if (!key || bytes <= 0 || bytes > this.maxBytes) return false;
+    const prev = this.entries.get(key);
+    if (prev) {
+      this.entries.delete(key);
+      this.total -= prev.bytes;
+      if (prev.value !== value) this.onEvict?.(prev.value, key);
+    }
+    while (this.entries.size > 0 && this.total + bytes > this.maxBytes) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.entries.get(oldestKey)!;
+      this.entries.delete(oldestKey);
+      this.total -= oldest.bytes;
+      this.onEvict?.(oldest.value, oldestKey);
+    }
+    this.entries.set(key, { value, bytes });
+    this.total += bytes;
+    return true;
+  }
+
+  clear(): void {
+    const items = Array.from(this.entries.entries());
+    this.entries.clear();
+    this.total = 0;
+    for (const [key, entry] of items) this.onEvict?.(entry.value, key);
+  }
+}
+
+export function spriteKey(request: SpriteRequest): string {
+  return JSON.stringify({
+    name: request.name,
+    angleSet: request.angleSet,
+    clip: request.clip,
+    treatment: request.treatment,
+    expression: request.expression ?? request.palette.expression ?? 'calm',
+    makeup: request.makeup ?? null,
+    style: { id: request.style.id, render: request.style.render },
+    palette: request.palette,
+  });
+}
+
+const COMPASS = ['S', 'SW', 'W', 'NW', 'N', 'NE', 'E', 'SE'] as const;
+export type SpriteDirection = (typeof COMPASS)[number];
+const STEP_METRES = 0.4;
+
+const isNone = (v: string | undefined | null) => !v || v === 'none';
+
+/** Whether the 2D puppet can faithfully draw every visible part of this character across the requested view set. */
+export function spriteUsesPuppet(palette: RigPalette, views: readonly { pitchDeg?: number }[]): boolean {
+  const plan = resolveBodyPlanDescriptor(palette);
+  const biped = plan.lowerBody === 'biped' && isNone(palette.mobilityAid);
+  if (!views.every((v) => puppetDrawsTilt(v.pitchDeg ?? 0)) || !biped) return false;
+  if (plan.armPairs !== 1 || plan.wingPairs > 0 || plan.tailChain !== 'none' || plan.headMorph !== 'human' || plan.surfaceMedium !== 'skin') {
+    return false;
+  }
+  if (palette.speciesModel && palette.speciesModel !== 'human') return false;
+  if (palette.dressState !== 'clothed') return false;
+  if (
+    palette.wornBag ||
+    palette.wornHeadwear ||
+    palette.headphones ||
+    palette.glasses ||
+    palette.customBodyLayers?.length ||
+    palette.skinMarks?.length ||
+    !isNone(palette.earrings) ||
+    !isNone(palette.glassesStyle)
+  ) {
+    return false;
+  }
+  const extra = palette as RigPalette & Record<string, unknown>;
+  for (const key of [
+    'leftForearm',
+    'rightForearm',
+    'leftLowerLeg',
+    'rightLowerLeg',
+    'leftArmSlot',
+    'rightArmSlot',
+    'leftLegSlot',
+    'rightLegSlot',
+    'handsSlot',
+    'feetSlot',
+    'torsoChassisSlot',
+    'spineExoskeletonSlot',
+  ]) {
+    if (!isNone(typeof extra[key] === 'string' ? (extra[key] as string) : undefined)) return false;
+  }
+  const custom = palette.customAnatomy;
+  if (custom) {
+    if (!isNone(typeof custom.geneticHornStyle === 'string' ? custom.geneticHornStyle : undefined)) return false;
+    if (custom.geneticGills === true || custom.geneticDorsalNodes === true) return false;
+    if (typeof custom.bioluminescentVeinsPct === 'number' && custom.bioluminescentVeinsPct > 0) return false;
+  }
+  return true;
+}
+
+/** Frame dimensions per visual treatment (~7:8 portrait aspect). */
+export function spriteFrameSize(treatment: SpriteTreatment): readonly [number, number] {
+  if (treatment === 'retro') return [56, 64] as const;
+  if (treatment === 'modern') return [80, 92] as const;
+  return [128, 148] as const;
+}
+
+// Use two interior steps at constant velocity, without the start/stop ramps.
+// The gait starts with the left foot forward and the right foot swinging.
+export function spriteStride(phase: number) {
+  const stride = roomStride(5 * STEP_METRES, 0, (3 + 2 * phase) / 6, STEP_METRES);
+  stride.phase = phase * 2 * Math.PI;
+  return stride;
+}
+
+export function spriteLayout({ angleSet, clip, treatment, palette, style, name }: SpriteRequest) {
+  const set = angleSetsFor('sprite').find((s) => s.id === angleSet);
+  if (!set) throw new Error(`Unknown sprite angle set: ${angleSet}`);
+  const plan = resolveBodyPlanDescriptor(palette);
+  const biped = plan.lowerBody === 'biped' && palette.mobilityAid !== 'wheelchair';
+  const puppet = spriteUsesPuppet(palette, set.views);
+  const frameCount = 8;
+  const frameMs = clip === 'walk' ? 100 : 500;
+  const [baseWidth, baseHeight] = spriteFrameSize(treatment);
+  // Long forward-sweeping canes extend past the standard box; expand margins while keeping world scale identical.
+  const needsWideReach = palette.mobilityAid === 'white-cane';
+  const padX = needsWideReach ? Math.round(baseWidth * 0.16) : 0;
+  const padBottom = needsWideReach && angleSet !== 'side-scroller' ? Math.round(baseHeight * 0.14) : 0;
+  const width = baseWidth + 2 * padX;
+  const height = baseHeight + padBottom;
+  const anchor = { x: Math.round(width / 2), y: Math.round(baseHeight * (angleSet === 'side-scroller' ? 0.94 : 0.73)) };
+  const pixelsPerMetre = baseHeight / 2.4;
+  const directions = set.views.map(({ id, yawDeg = 0, pitchDeg = 0 }) => ({
+    id,
+    yawDeg,
+    pitchDeg,
+    direction: COMPASS[Math.round((((yawDeg % 360) + 360) % 360) / 45) % 8]!,
+  }));
+  const frames = directions.flatMap((view, row) =>
+    Array.from({ length: frameCount }, (_, index) => ({
+      ...view,
+      index,
+      timeMs: index * frameMs,
+      durationMs: frameMs,
+      x: index * width,
+      y: row * height,
+      width,
+      height,
+      anchor,
+    })),
+  );
+  return {
+    version: 1,
+    image: 'sprites.png',
+    character: name,
+    artStyle: style.id,
+    angleSet,
+    treatment,
+    renderer: (puppet ? 'puppet' : 'flat-from-3d') as SpriteRenderer,
+    clip,
+    loop: true,
+    frameCount,
+    frameMs,
+    durationMs: frameCount * frameMs,
+    anchor,
+    coordinates:
+      'Pixels from top left, +x right, +y down. Rectangles in sheet space. Anchor is ground under root, local to each frame. S faces down, W left. Camera yaw and downward pitch in degrees.',
+    directionOrder: directions.map((v) => v.direction),
+    pixelsPerMetre,
+    strideMetres: biped && clip === 'walk' ? 2 * STEP_METRES : 0,
+    frameWidth: width,
+    frameHeight: height,
+    sheetWidth: width * frameCount,
+    sheetHeight: height * directions.length,
+    frames,
+  };
+}
+
+export type SpriteManifest = ReturnType<typeof spriteLayout>;
