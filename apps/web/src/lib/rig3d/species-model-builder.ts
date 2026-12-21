@@ -15,10 +15,11 @@ import { legDepth, upperLegRadius } from './centaur-contact';
 import * as THREE from 'three';
 import { createWalkingSupport, type WalkingSupport } from './body-animation';
 import { stageSupport } from './stage-shadow';
-import { FANTASY_SPECIES, SPECIES_PIGMENTS } from '@lifesim/bundled';
+import { getSpeciesEntry, listSpeciesEntries, SPECIES_PIGMENTS } from '@lifesim/bundled';
 import type { ArtStyleRender, CoatColorId, RigPalette, SpeciesModelId, TailStyleId } from '@lifesim/bundled';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
 import { resolveBodyPlanDescriptor, type BodyPlanDescriptor } from './body-plan';
+import { resolveSpeciesCapabilities } from './species-registry';
 
 // Stable save IDs. Keep existing entries in order when new tails arrive.
 const tailHosts = [
@@ -46,26 +47,7 @@ export interface SpeciesModelController {
   dispose(): void;
 }
 
-const DEFAULT_SPECIES_TAIL: Record<string, TailStyleId> = {
-  ...Object.fromEntries(Object.entries(FANTASY_SPECIES).map(([id, model]) => [id, model.tail])),
-  human: 'none',
-  kemonomimi: 'canine-bushy',
-  'anthro-canine': 'canine-bushy',
-  'anthro-feline': 'feline-slender',
-  'anthro-equine': 'equine-flowing',
-  'anthro-lagomorph': 'lagomorph-fluffy',
-  'anthro-avian': 'avian-fan',
-  'synthetic-android': 'none',
-  'harpy-avian': 'avian-fan',
-  'slime-gelatinous': 'none',
-  centaur: 'equine-flowing',
-  'lamia-naga': 'serpentine-trunk',
-  'arachne-insectoid': 'none',
-  'lizardfolk-reptilian': 'reptilian-thick',
-  dragonkin: 'draconic-ridged',
-  merfolk: 'none',
-  cecaelia: 'none',
-};
+// Derived dynamically via `getSpeciesEntry(id)?.defaults.tailStyle` so mod-registered species resolve cleanly.
 
 function setUniformGeoColor(geo: THREE.BufferGeometry, c: THREE.Color): void {
   const count = geo.getAttribute('position').count;
@@ -183,21 +165,7 @@ export function centaurCoatColor(pal: RigPalette) {
   return new THREE.Color(pal.coatColor ? pal.skin : SPECIES_PIGMENTS.centaur.base);
 }
 
-// Species whose anthro hands end in claws, and how hooked they are (0..1).
-const CLAWED_HANDS: Partial<Record<SpeciesModelId, number>> = {
-  'anthro-canine': 0.5,
-  werewolf: 1,
-  'anthro-feline': 0.9,
-  'anthro-lagomorph': 0.2,
-  'anthro-mouse': 0.3,
-  'anthro-rat': 0.4,
-  'anthro-raccoon': 0.5,
-  'anthro-bat': 0.7,
-  dragonkin: 1,
-  'lizardfolk-reptilian': 0.8,
-  kobold: 0.7,
-  'anthro-avian': 0.8,
-};
+// Claw sharpness is defined in the canonical species registry (`speciesCaps.clawSharpness`).
 
 export function createSpeciesModelController(opts: {
   pal: RigPalette;
@@ -214,10 +182,11 @@ export function createSpeciesModelController(opts: {
 }): SpeciesModelController {
   const { pal, ev, bonesByName, restWorldPositions, pelvisPosteriorLocal, shoesOn } = opts;
   const bodyPlan = opts.bodyPlan ?? resolveBodyPlanDescriptor(pal);
+  const speciesCaps = resolveSpeciesCapabilities(pal, bodyPlan);
   const activeSpecies = (pal.speciesModel as SpeciesModelId | undefined) ?? 'human';
   const requestedTail = (pal.tailStyle as TailStyleId | undefined) ?? 'auto';
   const activeTail = requestedTail === 'auto'
-    ? bodyPlan.lowerBody === 'aquatic-fin' ? 'none' : DEFAULT_SPECIES_TAIL[activeSpecies] ?? 'none'
+    ? bodyPlan.lowerBody === 'aquatic-fin' ? 'none' : ((getSpeciesEntry(activeSpecies)?.defaults.tailStyle as TailStyleId | undefined) ?? 'none')
     : requestedTail;
   const digitigrade = bodyPlan.lowerBody === 'digitigrade';
   const coatId = (pal.coatColor as CoatColorId | undefined) ?? 'match-skin';
@@ -238,14 +207,18 @@ export function createSpeciesModelController(opts: {
   };
 
   const isPlainHuman =
-    activeSpecies === 'human' &&
     activeTail === 'none' &&
     !digitigrade &&
     bodyPlan.lowerBody === 'biped' &&
     bodyPlan.armPairs === 1 &&
     bodyPlan.wingPairs === 0 &&
     bodyPlan.surfaceMedium === 'skin' &&
-    bodyPlan.headMorph === 'human';
+    bodyPlan.headMorph === 'human' &&
+    !speciesCaps.dorsalFin &&
+    !speciesCaps.skeletal &&
+    !speciesCaps.spectral &&
+    !speciesCaps.gel &&
+    !speciesCaps.synthetic;
 
   if (isPlainHuman) {
     return {
@@ -298,7 +271,7 @@ export function createSpeciesModelController(opts: {
   const isMech = bodyPlan.surfaceMedium === 'synth-metal';
   const isGel = bodyPlan.surfaceMedium === 'translucent-gel';
   if (isGel) {
-    if (activeSpecies === 'jelly') {
+    if (speciesCaps.gelTint === 'jelly') {
       skinCol.lerp(new THREE.Color('#6e0857'), 0.34);
     } else {
       skinCol.setRGB(skinCol.r * 0.20 + 0.015, skinCol.g * 0.85 + 0.18, skinCol.b * 1.05 + 0.32);
@@ -315,7 +288,7 @@ export function createSpeciesModelController(opts: {
       roughness: isGel ? 0.12 : isChitin ? 0.16 : isMech ? 0.24 : isScaly ? 0.34 : 0.68,
       metalness: isMech ? 0.82 : isChitin ? 0.14 : isScaly ? 0.08 : 0.0,
       transparent: isGel,
-      opacity: isGel ? (activeSpecies === 'jelly' ? 0.86 : 0.72) : 1.0,
+      opacity: isGel ? speciesCaps.gelOpacity : 1.0,
       depthWrite: !isGel,
       side: THREE.DoubleSide,
     }),
@@ -441,7 +414,7 @@ export function createSpeciesModelController(opts: {
       headMod.add(nose);
     }
     const infernal = headMorph === 'demon' || headMorph === 'succubus' || headMorph === 'incubus';
-    if (headMorph === 'avian-face' || Object.values(FANTASY_SPECIES).some((spec) => spec.head === headMorph)) {
+    if (headMorph === 'avian-face' || listSpeciesEntries().some((spec) => spec.isFantasy && spec.headMorph === headMorph)) {
       // Use the eye line as the origin for face details. Keep the existing
       // animated eyelids and jaw free. All offsets here are in millimetres.
       const scale = ev.headSize / 1000;
@@ -1366,7 +1339,9 @@ export function createSpeciesModelController(opts: {
         }
       }
     } else if (headMorph === 'kemonomimi') {
-      buildCanineOrFelineEars(activeSpecies === 'anthro-lagomorph' ? 0.145 : 0.088, 0.028, 0.34, activeSpecies === 'anthro-lagomorph' ? 0.42 : 0.82);
+      buildCanineOrFelineEars(0.088, 0.028, 0.34, 0.82);
+    } else if (headMorph === 'muzzle-lagomorph') {
+      buildCanineOrFelineEars(0.145, 0.028, 0.34, 0.42);
     } else if (headMorph === 'muzzle-canine') {
       buildCanineOrFelineEars(0.095, 0.03, 0.3, 0.88);
     } else if (headMorph === 'muzzle-feline') {
@@ -1750,7 +1725,7 @@ export function createSpeciesModelController(opts: {
     return mesh;
   }
 
-  if (chestBone && activeSpecies === 'anthro-shark') {
+  if (chestBone && speciesCaps.dorsalFin) {
     const fin = trackGeo(
       buildLoft(
         22,
@@ -1777,19 +1752,20 @@ export function createSpeciesModelController(opts: {
   let mantleHeight: SpeciesModelController['mantleHeight'];
   const wingBonesL: THREE.Bone[] = [];
   const wingBonesR: THREE.Bone[] = [];
-  const faeWing = ['moth-fae', 'pixie', 'sylph'].includes(activeSpecies);
+  const wingStyle = speciesCaps.wingStyle;
+  const faeWing = wingStyle === 'moth' || wingStyle === 'pixie' || wingStyle === 'sylph';
   if (bodyPlan.wingPairs > 0) {
     const ivoryWing = new THREE.Color('#baa080');
-    const angel = activeSpecies === 'angel';
-    const isFeatherWing = angel || bodyPlan.surfaceMedium === 'feathers' || activeSpecies === 'harpy-avian' || activeSpecies === 'anthro-avian';
+    const angel = wingStyle === 'angel';
+    const isFeatherWing = angel || bodyPlan.surfaceMedium === 'feathers' || wingStyle === 'feathered';
     for (let p = 0; p < bodyPlan.wingPairs; p++) {
       const suffix = p === 0 ? '' : `${p + 1}`;
       for (const side of ['L', 'R'] as const) {
         const chain = [0, 1, 2, 3].map((i) => bonesByName[`wing${side}${suffix}_${i}`]!);
         (side === 'L' ? wingBonesL : wingBonesR).push(...chain.slice(0, 3));
         if (faeWing && !isFeatherWing) {
-          const moth = activeSpecies === 'moth-fae',
-            air = activeSpecies === 'sylph';
+          const moth = wingStyle === 'moth',
+            air = wingStyle === 'sylph';
           const dark = new THREE.Color(moth ? '#341b49' : air ? '#264878' : '#095663');
           const mid = new THREE.Color(moth ? '#bc5177' : air ? '#a3d5ec' : '#45dbc1');
           const light = new THREE.Color(moth ? '#ffcd7d' : air ? '#f0f5ff' : '#dcffa9');
@@ -1849,7 +1825,7 @@ export function createSpeciesModelController(opts: {
             const edge = Math.max(0, -Math.sin(u * Math.PI * 2));
             if (angel) return out.set('#fff9e8').lerp(ivoryWing, edge * (0.32 + 0.54 * Math.pow(Math.abs(Math.cos(t * Math.PI * 12)), 6)));
             if (isFeatherWing) return out.copy(hairCol).lerp(bellyCol, edge * 0.58 + t * 0.16);
-            if (activeSpecies === 'anthro-bat') return out.copy(hornCol).lerp(hairCol, edge * 0.64);
+            if (wingStyle === 'bat') return out.copy(hornCol).lerp(hairCol, edge * 0.64);
             if (['demon', 'succubus', 'incubus'].includes(activeSpecies)) {
               const rib = Math.abs(Math.sin(t * Math.PI * 4));
               return out.copy(hornCol).lerp(pinkInnerCol, (0.24 + edge * 0.48) * rib);
@@ -2378,8 +2354,8 @@ export function createSpeciesModelController(opts: {
     const positions = fin.geometry.getAttribute('position');
     for (const left of [true, false]) supports.push(stageSupport([fin], (i) => positions.getX(i) < 0 === left));
   } else if (bodyPlan.lowerBody === 'cecaelia-tentacles' && hipsBone) {
-    const deep = activeSpecies === 'abyssal';
-    const monster = deep || activeSpecies === 'kraken';
+    const deep = speciesCaps.tentacleStyle === 'abyssal';
+    const monster = deep || speciesCaps.tentacleStyle === 'kraken';
     const ink = monster ? new THREE.Color(deep ? '#35235f' : '#0b535b').lerp(hairCol, 0.12) : shadeCol;
     const rim = monster ? new THREE.Color(deep ? '#73e5ee' : '#ffc078').lerp(bellyCol, 0.08) : bellyCol;
     const mid = monster ? new THREE.Color(deep ? '#906aca' : '#24a899').lerp(shadeCol, 0.08) : skinCol;
@@ -2454,7 +2430,7 @@ export function createSpeciesModelController(opts: {
   // ── 5b. Clawed hands ──
   // Furred, scaled or feathered anthros grow a claw from every fingernail;
   // the same species with skin (a human or animal-features look) keeps nails.
-  const clawSharpness = CLAWED_HANDS[activeSpecies];
+  const clawSharpness = speciesCaps.clawSharpness;
   if (clawSharpness !== undefined && bodyPlan.surfaceMedium !== 'skin' && opts.torsoGeometry) {
     const clawMat = trackMat(new THREE.MeshStandardMaterial({ color: hornCol.clone().lerp(shadeCol, 0.12), roughness: 0.38 }));
     for (const frame of fingerNailFrames(opts.torsoGeometry)) {
@@ -2466,8 +2442,8 @@ export function createSpeciesModelController(opts: {
 
   // ── 6. Digitigrade / Hooved / Taloned Lower-Leg Silhouette ──
   if (digitigrade && !shoesOn) {
-    const hoof = activeSpecies === 'satyr' || activeSpecies === 'deer' || activeSpecies === 'anthro-equine' || activeSpecies === 'anthro-bovine';
-    const talons = ['kobold', 'harpy-avian', 'anthro-avian', 'dragonkin', 'lizardfolk-reptilian'].includes(activeSpecies);
+    const hoof = speciesCaps.footKind === 'hoof';
+    const talons = speciesCaps.footKind === 'talon';
     for (const side of ['l', 'r']) {
       if (!hasFoot(pal, side === 'l' ? 'left' : 'right', bodyPlan.lowerBody)) continue;
       const toe = bonesByName[side + 'Toe'];

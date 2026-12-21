@@ -817,6 +817,7 @@ export { allWebsitesOf, isInternetAvailable } from '@lifesim/mod-phone';
 export * from './internet-helpers';
 export * from './world-forge';
 export * from './world-web';
+export * from './species-registry';
 export * from './procedural-art';
 export * from './garment-actions';
 export * from './piece-look';

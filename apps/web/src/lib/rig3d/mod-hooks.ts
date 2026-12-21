@@ -1,5 +1,9 @@
 import type * as THREE from 'three';
-import { isAdultHooksAllowed, type RigPalette } from '@lifesim/bundled';
+import {
+  isAdultHooksAllowed,
+  type RigPalette,
+  type SpeciesCapabilities,
+} from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
 import type {
@@ -124,6 +128,7 @@ export interface Rig3DAttachmentContext {
   hairColorId?: string;
   bodyScaleXZ: number;
   bodyPlan?: BodyPlanDescriptor;
+  speciesCapabilities?: SpeciesCapabilities;
   topologyMetrics?: TopologyMetrics;
   customAnatomy?: Record<string, string | boolean | number>;
   createMatchingSkinMaterial: (

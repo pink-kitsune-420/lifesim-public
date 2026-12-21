@@ -1,3 +1,4 @@
+import { hidesHumanEarsForHead } from '@lifesim/bundled';
 import { mixHexColors as mix, rgbaOf as alpha } from './anime-style-helpers';
 
 /**
@@ -52,6 +53,13 @@ const SPECS: Partial<Record<string, MuzzleSpec>> = {
       [138, 58, 25, 24],
     ],
   },
+  'muzzle-lagomorph': {
+    kind: 'rodent',
+    sections: [
+      [56, 38, 25, 19],
+      [94, 41, 13, 11],
+    ],
+  },
   'snout-reptilian': {
     kind: 'reptile',
     sections: [
@@ -91,7 +99,7 @@ export function muzzleSpecFor(headMorph: string): MuzzleSpec | null {
 
 /** Heads drawn with animal ears in place of human ones. Kemonomimi keeps a human face but not four ears. */
 export function hidesHumanEars(headMorph: string): boolean {
-  return headMorph in SPECS || headMorph === 'kemonomimi';
+  return headMorph in SPECS || hidesHumanEarsForHead(headMorph);
 }
 
 type Point = readonly [number, number];

@@ -4,6 +4,7 @@
     BONE_REGIONS,
     BONE_MATERIALS,
     BONE_OVERRIDES,
+    speciesCapabilitiesFor,
     type BoneMaterials,
     type BoneRegion,
     type CharacterVisualSpec,
@@ -69,7 +70,7 @@
 {:else}
   <details class="organ-controls" open>
     <summary>Internal organs and breathing</summary>
-    {#if look.speciesModel === 'skeleton'}
+    {#if speciesCapabilitiesFor(look).skeletal}
       <p>This bone body has no lungs or circulatory pump. Saved organ choices stay available for other bodies.</p>
     {:else}
       <label>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { setEditionAddonEnabled, type AnatomyModExtension, type MeasurementUnit, type RigPalette } from '@lifesim/bundled';
+  import { setEditionAddonEnabled, speciesCapabilitiesFor, type AnatomyModExtension, type MeasurementUnit, type RigPalette } from '@lifesim/bundled';
   import type { Fields } from '../../lib/body-shape';
   import AnatomyExtensionsPanel from '../AnatomyExtensionsPanel.svelte';
 
@@ -91,7 +91,7 @@
 
   {#if extensions.length > 0}
     <section class="block" aria-label="Installed body and roleplay extensions">
-      {#if palette.speciesModel === 'skeleton'}
+      {#if speciesCapabilitiesFor(palette).skeletal}
         <p class="empty-hint">
           This rig starts with bare bones. Some attachments need a skeletal override. Your settings stay saved when a fitting is unavailable.
         </p>

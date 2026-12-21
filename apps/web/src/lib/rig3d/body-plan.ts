@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FANTASY_SPECIES, type RigPalette } from '@lifesim/bundled';
+import { getSpeciesEntry, listSpeciesEntries, type FantasyHeadId, type RigPalette } from '@lifesim/bundled';
 
 export type LowerBodyPlanId = 'biped' | 'digitigrade' | 'quadruped' | 'serpentine' | 'arachnid' | 'aquatic-fin' | 'cecaelia-tentacles' | 'gelatinous';
 
@@ -7,18 +7,19 @@ export type ArmPairCount = 0 | 1 | 2 | 3;
 export type WingPairCount = 0 | 1 | 2;
 export type WingMountId = 'none' | 'wing-arm' | 'dorsal-wing';
 
-export type TailChainId = 'none' | 'mammalian' | 'reptilian-thick' | 'draconic' | 'feathered-fan' | 'serpentine-trunk' | 'barbed';
+export type TailChainId = 'none' | 'mammalian' | 'reptilian-thick' | 'draconic' | 'feathered-fan' | 'serpentine-trunk' | 'barbed' | 'aquatic-shark';
 
-export type SurfaceMediumId = 'silicone' | 'satin-polymer' | 'ceramic' | 'carbon' | 'titanium' | 'steel' | 'bronze' | 'gold' | 'skin' | 'fur' | 'scales' | 'chitin' | 'feathers' | 'synth-metal' | 'translucent-gel';
+export type SurfaceMediumId = 'silicone' | 'satin-polymer' | 'ceramic' | 'carbon' | 'titanium' | 'steel' | 'bronze' | 'gold' | 'skin' | 'fur' | 'scales' | 'chitin' | 'feathers' | 'synth-metal' | 'translucent-gel' | 'bone';
 
 export type HeadMorphId =
-  | (typeof FANTASY_SPECIES)[keyof typeof FANTASY_SPECIES]['head']
+  | FantasyHeadId
   | 'human'
   | 'kemonomimi'
   | 'avian-face'
   | 'muzzle-canine'
   | 'muzzle-feline'
   | 'muzzle-equine'
+  | 'muzzle-lagomorph'
   | 'snout-reptilian'
   | 'snout-draconic'
   | 'beak-avian'
@@ -72,170 +73,11 @@ export interface ExtensionBoneSpec {
   chainRole: 'spine' | 'tail' | 'wing' | 'extraArm' | 'taurLeg' | 'serpentineCoil' | 'arachnidLeg' | 'arachnidAbdomen' | 'aquaticFin' | 'tentacle';
 }
 
-const SPECIES_DEFAULT_PLANS: Record<string, Partial<BodyPlanDescriptor>> = {
-  ...Object.fromEntries(Object.entries(FANTASY_SPECIES).map(([id, model]) => [id, {
-    lowerBody: model.legs,
-    armPairs: 1,
-    wingPairs: model.wings,
-    wingMount: model.wings ? 'dorsal-wing' : 'none',
-    surfaceMedium: model.surface,
-    headMorph: model.head,
-    tailChain: resolveTailFromPalette(id, model.tail),
-  } satisfies Partial<BodyPlanDescriptor>])),
-  human: {
-    lowerBody: 'biped',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'none',
-    surfaceMedium: 'skin',
-    headMorph: 'human',
-  },
-  kemonomimi: {
-    lowerBody: 'biped',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'mammalian',
-    surfaceMedium: 'skin',
-    headMorph: 'kemonomimi',
-  },
-  'anthro-canine': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'mammalian',
-    surfaceMedium: 'fur',
-    headMorph: 'muzzle-canine',
-  },
-  'anthro-feline': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'mammalian',
-    surfaceMedium: 'fur',
-    headMorph: 'muzzle-feline',
-  },
-  'anthro-equine': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'mammalian',
-    surfaceMedium: 'fur',
-    headMorph: 'muzzle-equine',
-  },
-  'anthro-lagomorph': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'mammalian',
-    surfaceMedium: 'fur',
-    headMorph: 'kemonomimi',
-  },
-  'anthro-avian': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 1,
-    wingMount: 'dorsal-wing',
-    tailChain: 'feathered-fan',
-    surfaceMedium: 'feathers',
-    headMorph: 'beak-avian',
-  },
-  'synthetic-android': {
-    lowerBody: 'biped',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'none',
-    surfaceMedium: 'synth-metal',
-    headMorph: 'human',
-  },
-  'harpy-avian': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 1,
-    wingMount: 'wing-arm',
-    tailChain: 'feathered-fan',
-    surfaceMedium: 'feathers',
-    headMorph: 'avian-face',
-  },
-  'slime-gelatinous': {
-    lowerBody: 'gelatinous',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'none',
-    surfaceMedium: 'translucent-gel',
-    headMorph: 'slime-smooth',
-  },
-  centaur: {
-    lowerBody: 'quadruped',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'mammalian',
-    surfaceMedium: 'fur',
-    headMorph: 'human',
-  },
-  'lamia-naga': {
-    lowerBody: 'serpentine',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'serpentine-trunk',
-    surfaceMedium: 'scales',
-    headMorph: 'human',
-  },
-  'arachne-insectoid': {
-    lowerBody: 'arachnid',
-    armPairs: 2,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'none',
-    surfaceMedium: 'chitin',
-    headMorph: 'insectoid-mandible',
-  },
-  'lizardfolk-reptilian': {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'reptilian-thick',
-    surfaceMedium: 'scales',
-    headMorph: 'snout-reptilian',
-  },
-  dragonkin: {
-    lowerBody: 'digitigrade',
-    armPairs: 1,
-    wingPairs: 1,
-    wingMount: 'dorsal-wing',
-    tailChain: 'draconic',
-    surfaceMedium: 'scales',
-    headMorph: 'snout-draconic',
-  },
-  merfolk: {
-    lowerBody: 'aquatic-fin',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'none',
-    surfaceMedium: 'scales',
-    headMorph: 'human',
-  },
-  cecaelia: {
-    lowerBody: 'cecaelia-tentacles',
-    armPairs: 1,
-    wingPairs: 0,
-    wingMount: 'none',
-    tailChain: 'none',
-    surfaceMedium: 'skin',
-    headMorph: 'human',
-  },
-};
+// Derived from the canonical species registry (`species-registry.ts`).
+// Dynamic lookups below use `getSpeciesEntry` so mod-registered species resolve without core edits.
+export const SPECIES_DEFAULT_PLANS: Record<string, Partial<BodyPlanDescriptor>> = Object.fromEntries(
+  listSpeciesEntries().map((e) => [e.id, { ...e.bodyPlan, headMorph: e.bodyPlan.headMorph as HeadMorphId }]),
+);
 
 function resolveGenderPresentation(pal: Partial<RigPalette>): GenderPresentationId {
   const explicit = pal.genderPresentation as GenderPresentationId | undefined;
@@ -253,16 +95,17 @@ function resolveTailFromPalette(speciesId: string, tailStyle?: string, lowerBody
   if (tailStyle === 'none' || (lowerBody === 'aquatic-fin' && (!tailStyle || tailStyle === 'auto'))) return 'none';
   if (tailStyle === 'draconic-ridged') return 'draconic';
   if (tailStyle === 'avian-fan') return 'feathered-fan';
-  if (tailStyle === 'reptilian-thick' || tailStyle === 'shark-fin') return 'reptilian-thick';
+  if (tailStyle === 'shark-fin') return 'aquatic-shark';
+  if (tailStyle === 'reptilian-thick') return 'reptilian-thick';
   if (tailStyle === 'barbed' || tailStyle === 'spade') return 'barbed';
   if (tailStyle && tailStyle !== 'auto') return 'mammalian';
-  return SPECIES_DEFAULT_PLANS[speciesId]?.tailChain ?? 'none';
+  return getSpeciesEntry(speciesId)?.bodyPlan.tailChain ?? 'none';
 }
 
 // Studio, skin generation, footwear and pose evaluation must use the same
 // effective stance. A stance override never replaces a specialty body plan.
 export function resolveLowerBodyPlan(pal: Pick<Partial<RigPalette>, 'speciesModel' | 'legStance' | 'lowerBody'>): LowerBodyPlanId {
-  const base = SPECIES_DEFAULT_PLANS[pal.speciesModel || 'human'];
+  const base = getSpeciesEntry(pal.speciesModel || 'human')?.bodyPlan;
   const variant = pal.lowerBody?.trim();
   const plan = variant && variant !== 'auto' ? variant as LowerBodyPlanId : base?.lowerBody ?? 'biped';
   if (plan === 'biped' || plan === 'digitigrade') {
@@ -274,7 +117,7 @@ export function resolveLowerBodyPlan(pal: Pick<Partial<RigPalette>, 'speciesMode
 
 export function resolveBodyPlanDescriptor(pal: Partial<RigPalette> = {}): BodyPlanDescriptor {
   const speciesId = typeof pal.speciesModel === 'string' && pal.speciesModel.trim() ? pal.speciesModel : 'human';
-  const base = SPECIES_DEFAULT_PLANS[speciesId] ?? SPECIES_DEFAULT_PLANS.human!;
+  const base = getSpeciesEntry(speciesId)?.bodyPlan ?? getSpeciesEntry('human')!.bodyPlan;
 
   const autoStr = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() && v !== 'auto' ? v.trim() : undefined);
 
@@ -294,7 +137,7 @@ export function resolveBodyPlanDescriptor(pal: Partial<RigPalette> = {}): BodyPl
 
   const tailChain = resolveTailFromPalette(speciesId, pal.tailStyle, lowerBody);
   const surfaceMedium: SurfaceMediumId = (autoStr(pal.surfaceMedium) as SurfaceMediumId | undefined) ?? base.surfaceMedium ?? 'skin';
-  const headMorph: HeadMorphId = (autoStr(pal.headMorph) as HeadMorphId | undefined) ?? base.headMorph ?? 'human';
+  const headMorph: HeadMorphId = (autoStr(pal.headMorph) ?? base.headMorph ?? 'human') as HeadMorphId;
   const genderPresentation = resolveGenderPresentation(pal);
 
   return {
@@ -479,7 +322,7 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
 
   // Articulated tail chain (replaces non-bone rigid tail groups)
   if (plan.tailChain !== 'none' && plan.lowerBody !== 'serpentine') {
-    const segs = plan.tailChain === 'draconic' || plan.tailChain === 'reptilian-thick' ? 5 : 4;
+    const segs = plan.tailChain === 'draconic' || plan.tailChain === 'reptilian-thick' || plan.tailChain === 'aquatic-shark' ? 5 : 4;
     const stepZ = plan.tailChain === 'feathered-fan' ? -0.055 : -0.105;
     for (let i = 0; i < segs; i++) {
       specs.push({

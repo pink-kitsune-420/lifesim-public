@@ -69,7 +69,7 @@ export const ANIMAL_LINEAGES: readonly AnimalLineage[] = [
     anthroSurface: 'fur',
   },
   { id: 'horse', label: 'Horse', members: ['anthro-equine'], anthro: own('anthro-equine'), tail: 'equine-flowing', anthroSurface: 'fur' },
-  { id: 'rabbit', label: 'Rabbit', members: ['anthro-lagomorph'], features: own('anthro-lagomorph'), tail: 'lagomorph-fluffy', anthroSurface: 'fur' },
+  { id: 'rabbit', label: 'Rabbit', members: ['anthro-lagomorph'], features: { species: 'anthro-lagomorph', head: 'kemonomimi' }, anthro: own('anthro-lagomorph'), tail: 'lagomorph-fluffy', anthroSurface: 'fur' },
   { id: 'deer', label: 'Deer', members: ['deer'], features: own('deer'), tail: 'deer-flag', anthroSurface: 'fur' },
   { id: 'cow', label: 'Cow', members: ['anthro-bovine'], features: own('anthro-bovine'), tail: 'bovine-tuft', anthroSurface: 'fur' },
   { id: 'mouse', label: 'Mouse', members: ['anthro-mouse'], features: own('anthro-mouse'), tail: 'mouse-thin', anthroSurface: 'fur' },

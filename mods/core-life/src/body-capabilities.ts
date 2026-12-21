@@ -1,5 +1,6 @@
 import type { Game, Id } from '@lifesim/engine';
 import { resolveBiology, type BiologyProfile } from './biology-profiles';
+import { speciesCapabilitiesFor } from './species-registry';
 // Fictional organ profiles for Studio. The numerical response is an animation
 // model, never a measurement, diagnosis or prediction about a real person.
 export type ExchangeType = 'biological' | 'augmented' | 'bionic' | 'radiator' | 'branchial' | 'foliar' | 'diffuse' | 'none';
@@ -29,9 +30,10 @@ export function respiratoryPlan(pal: BodyConfiguration): RespiratoryPlan {
   const bio = pal.biology ?? resolveBiology(model);
   const gel = bio.reformsGelMass;
   const synthetic = bio.usesBatteryNotFood && !bio.hasOrganicMetabolism;
-  const absent = model === 'skeleton' || model === 'ghost';
-  const aquatic = ['merfolk', 'cecaelia', 'anthro-shark', 'kraken', 'abyssal'].includes(model);
-  const plant = ['dryad', 'plantfolk', 'mushroom'].includes(model);
+  const caps = speciesCapabilitiesFor(pal);
+  const absent = caps.noOrgans;
+  const aquatic = caps.aquaticRespiration;
+  const plant = caps.plantTissue;
   let exchange: ExchangeType = absent ? 'none' : synthetic ? 'radiator' : gel ? 'diffuse' : aquatic ? 'branchial' : plant ? 'foliar' : 'biological';
   let pump: PumpType = absent ? 'none' : synthetic ? 'fusion' : gel ? 'nucleus' : 'biological';
   if (!absent) {
@@ -61,14 +63,15 @@ export function respiratoryPlan(pal: BodyConfiguration): RespiratoryPlan {
     case 'nucleus':
       pump = pal.pumpType;
   }
-  if (model === 'skeleton') exchange = pump = 'none';
+  if (caps.skeletal) exchange = pump = 'none';
   const medium =
     exchange === 'none' ? 'none' : exchange === 'radiator' ? 'coolant' : exchange === 'foliar' ? 'sap' : exchange === 'diffuse' ? 'gel' : 'blood';
   return { exchange, pump, medium, dynamic: pal.exchangeModel === 'dynamic' };
 }
 
 export function abdominalPlan(pal: BodyConfiguration) {
-  if (pal.speciesModel === 'skeleton') return 'none';
+  const caps = speciesCapabilitiesFor(pal);
+  if (caps.skeletal) return 'none';
   switch (pal.abdominalType) {
     case 'biological':
     case 'processor':
@@ -77,7 +80,7 @@ export function abdominalPlan(pal: BodyConfiguration) {
       return pal.abdominalType;
   }
   if (pal.internalOrganOverride === 'alchemical-stomach') return 'alchemical';
-  if (pal.speciesModel === 'ghost') return 'none';
+  if (caps.noOrgans) return 'none';
   const bio = pal.biology ?? resolveBiology(pal.speciesModel);
   if (bio.organOverrides.includes('alchemical-stomach')) return 'alchemical';
   return bio.usesBatteryNotFood || pal.internalOrganOverride === 'synth-fusion-core' ? 'processor' : 'biological';
@@ -95,15 +98,16 @@ export type RepairPlan = { tissue: Tissue; rate: number; selfRepair: boolean; va
 // so a living character may carry a self-repairing prosthesis.
 export function repairPlan(pal: BodyConfiguration): RepairPlan {
   const model = pal.speciesModel ?? 'human';
+  const caps = speciesCapabilitiesFor(pal);
   const bio = pal.biology ?? resolveBiology(model);
   const tissue: Tissue =
-    model === 'ghost' || model === 'skeleton'
+    caps.noOrgans
       ? 'inert'
       : bio.reformsGelMass
         ? 'gel'
         : !bio.hasOrganicMetabolism
           ? 'mechanical'
-          : ['dryad', 'plantfolk', 'mushroom'].includes(model)
+          : caps.plantTissue
             ? 'plant'
             : 'living';
   const vascular = tissue === 'living' && respiratoryPlan(pal).medium === 'blood';
@@ -125,11 +129,7 @@ export function repairPlan(pal: BodyConfiguration): RepairPlan {
                 ? 4
                 : tissue === 'plant'
                   ? 0.7
-                  : model === 'zombie'
-                    ? 0.35
-                    : model === 'werewolf' || model === 'vampire'
-                      ? 2
-                      : 1;
+                  : (caps.repairRateDefault ?? 1);
   return { tissue, rate, selfRepair, vascular };
 }
 export function repairPlanOf(game: Game, who: Id) {

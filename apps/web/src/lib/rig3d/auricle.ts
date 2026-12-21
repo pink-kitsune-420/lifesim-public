@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { RigPalette } from '@lifesim/bundled';
+import { hidesHumanEarsForHead, type RigPalette } from '@lifesim/bundled';
 import type { DecodedHumanAsset, EvaluatedUniversalHuman } from './universal-human-data';
 
 // Tip relative to lobe, vertical offset, half height and posterior sweep in mm.
@@ -156,9 +156,103 @@ function topology(a: DecodedHumanAsset) {
   return asset;
 }
 
+/**
+ * Smoothly tucks the protruding human outer ears flush onto the scalp for animal-eared
+ * and muzzled heads, preserving vertex count, triangle topology, UVs, skin weights, and
+ * `oralLandmarks.earLobeL/R` so earrings, saved marks, and ear-pivot raycasts stay intact.
+ */
+function tuckHumanEars(a: DecodedHumanAsset, p: Float32Array, landmarks: EvaluatedUniversalHuman['oralLandmarks']) {
+  const { headTris, headSrc } = a;
+  const links = new Map<number, number[]>();
+  const link = (u: number, v: number) => {
+    const l = links.get(u);
+    if (l) l.push(v);
+    else links.set(u, [v]);
+  };
+  for (let k = 0; k + 2 < headTris.length; k += 3) {
+    const t = [headTris[k]!, headTris[k + 1]!, headTris[k + 2]!];
+    for (let j = 0; j < 3; j++) {
+      link(t[j]!, t[(j + 1) % 3]!);
+      link(t[(j + 1) % 3]!, t[j]!);
+    }
+  }
+  const lobes = [landmarks.earLobeL, landmarks.earLobeR];
+  const out = new Float32Array(p);
+  const pt = new THREE.Vector3();
+  const q = new THREE.Vector3();
+  const readHead = (hid: number, target: THREE.Vector3) => target.fromArray(p, 3 * headSrc[hid]!);
+  for (const [s, { sign, rim, inside }] of sides.entries()) {
+    const lo = lobes[s]!.clone();
+    const hi = lobes[s]!.clone();
+    for (const id of [...rim, ...inside]) {
+      readHead(id, pt);
+      lo.min(pt);
+      hi.max(pt);
+    }
+    const size = lo.distanceTo(hi);
+    if (!(size > 1e-4)) continue;
+    const margin = size * 0.1;
+    const maxEdge = size * 0.082;
+    const medialLimit = (sign > 0 ? lo.x : -hi.x) - size * 0.33;
+    const inBox = (hid: number) => {
+      readHead(hid, pt);
+      return sign * pt.x >= medialLimit && pt.y >= lo.y - margin && pt.y <= hi.y + margin && pt.z >= lo.z - margin && pt.z <= hi.z + margin;
+    };
+    const seen = new Set<number>(inside);
+    const stack = [...inside];
+    while (stack.length) {
+      const u = stack.pop()!;
+      readHead(u, q);
+      for (const v of links.get(u) ?? []) {
+        if (seen.has(v) || !inBox(v) || pt.distanceTo(q) >= maxEdge) continue;
+        seen.add(v);
+        stack.push(v);
+      }
+    }
+    // Collect scalp anchor points just outside the tucked ear region.
+    const anchors: Array<{ x: number; y: number; z: number }> = [];
+    for (const u of seen) {
+      for (const v of links.get(u) ?? []) {
+        if (seen.has(v)) continue;
+        readHead(v, pt);
+        anchors.push({ x: sign * pt.x, y: pt.y, z: pt.z });
+      }
+    }
+    if (!anchors.length) continue;
+    // Tuck each ear vertex smoothly onto the local weighted scalp plane (inward along X only).
+    const eps = (size * 0.25) ** 2 + 1e-8;
+    const movedSrc = new Set<number>();
+    for (const u of seen) {
+      const srcIdx = headSrc[u]!;
+      if (movedSrc.has(srcIdx)) continue;
+      movedSrc.add(srcIdx);
+      const oy = p[srcIdx * 3 + 1]!;
+      const oz = p[srcIdx * 3 + 2]!;
+      let wSum = 0;
+      let xSum = 0;
+      for (const anc of anchors) {
+        const dy = oy - anc.y;
+        const dz = oz - anc.z;
+        const w = 1 / (dy * dy + dz * dz + eps);
+        wSum += w;
+        xSum += anc.x * w;
+      }
+      const scalpX = xSum / wSum;
+      const curX = sign * p[srcIdx * 3]!;
+      if (curX > scalpX) {
+        out[srcIdx * 3] = sign * (scalpX + (curX - scalpX) * 0.08);
+      }
+    }
+  }
+  return out;
+}
+
 export function growEars(a: DecodedHumanAsset, p: Float32Array, head: string, landmarks: EvaluatedUniversalHuman['oralLandmarks'], scale: number) {
   const shape = shapes[head];
-  if (!shape) return { asset: a, bodyPos: p };
+  if (!shape) {
+    if (hidesHumanEarsForHead(head)) return { asset: a, bodyPos: tuckHumanEars(a, p, landmarks) };
+    return { asset: a, bodyPos: p };
+  }
   const [span, lift, height, sweep] = shape;
   const round = head === 'giant' || head === 'dwarf' || head === 'bovine';
   const asset = topology(a);

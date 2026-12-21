@@ -17,6 +17,7 @@ export * from './hair-builder';
 export * from './lip-pose';
 export * from './viseme-engine';
 export * from './anatomy-physiology';
+export * from './species-registry';
 export * from './body-plan';
 export * from './species-model-builder';
 export * from './bionic-limb-builder';

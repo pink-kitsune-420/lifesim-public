@@ -7,6 +7,12 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Fixed
+- **Phase 8 — Unified Species Registry & Capability-Driven Body Plans:**
+  - Consolidated all 57 species definitions (`FANTASY_SPECIES`, `SPECIES_DEFAULT_PLANS`, `statureProfiles`, pigments, coat types, head morphs, and capability flags) into one canonical declarative registry (`mods/core-life/src/species-registry.ts`), re-exported via `@lifesim/bundled` and `apps/web/src/lib/rig3d/species-registry.ts`, with mod registration hooks (`registerSpecies`, `registerSpeciesPlan`, `registerSpeciesLineage`, `registerSpeciesOrigin`) exposed on `window.__LIFESIM_MOD_API__`.
+  - Replaced hardcoded `speciesModel` / `speciesId` / `activeSpecies` name branches across `core-life`, `bundled`, `rig3d`, `rig2d`, `scene2d`, and Studio species/body-plan UI components with descriptor and capability queries (`speciesCapabilitiesFor`, `resolveSpeciesCapabilities`).
+  - Closed the four remaining `SPECIES-AUDIT.md` glitches: shark tail now resolves to `aquatic-shark` (5 tail bones) instead of `reptilian-thick`; skeleton surface resolves to `bone` instead of `skin`; `anthro-lagomorph` now has a dedicated `muzzle-lagomorph` head in both 3D and 2D (unlocking all three Animal Look levels for Rabbit); and 3D animal-eared/muzzled heads smoothly tuck protruding human outer ears onto the scalp (and omit human `inkEarVerts`) without altering mesh topology, UVs, or landmarks.
+  - Added `apps/web/test/species-registry.test.ts` and `e2e/species-registry.spec.ts` covering registry completeness/parity, glitch fixes, mod registration, static branch guards, save migration & replay, and cross-species body-plan ports/motion.
+
 - **Phase 7 — 2D Feature Parity & Outfit/Framing Alignment:**
   - Excluded alpha-cutout overlays (`isTextureCutOverlay`, e.g., body-hair cards and shells), fluid materials (`isFluidMaterial`), and non-depth-writing translucent shells/lenses (`opacity < 0.9`) from `FlatAnimeLineartPass` part-ID and normal passes so 2.5D renders never draw stray rectangular or black ink rings.
   - Marked bubble glints, spell motes, and `spell-exchange` gems as `isNonStructural` so glowing FX skip outline passes in 2.5D.

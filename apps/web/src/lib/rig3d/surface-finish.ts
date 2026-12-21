@@ -17,6 +17,7 @@ const mediumCodes = {
   steel: 12,
   bronze: 13,
   gold: 14,
+  bone: 0,
 };
 export function surfaceCode(medium: SurfaceMediumId) {
   return Object.hasOwn(mediumCodes, medium) ? mediumCodes[medium] : 0;

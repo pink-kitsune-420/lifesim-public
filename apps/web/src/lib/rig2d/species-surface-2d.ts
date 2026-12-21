@@ -1,5 +1,6 @@
 import { SPECIES_PIGMENTS, type RigPalette } from '@lifesim/bundled';
 import { computeTopologyMetrics, resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { resolveSpeciesCapabilities } from '../rig3d/species-registry';
 import { mixHexColors } from './anime-style-helpers';
 
 /**
@@ -9,16 +10,12 @@ import { mixHexColors } from './anime-style-helpers';
  */
 export type FootKind = 'shoe' | 'bare' | 'paw' | 'hoof' | 'talon';
 
-// The same species lists as the 3D digitigrade foot (species-model-builder).
-const HOOVES = new Set(['satyr', 'deer', 'anthro-equine', 'anthro-bovine']);
-const TALONS = new Set(['kobold', 'harpy-avian', 'anthro-avian', 'dragonkin', 'lizardfolk-reptilian']);
-
 export function footKindFor(p: RigPalette): FootKind {
   const plan = resolveBodyPlanDescriptor(p);
   if (!computeTopologyMetrics(plan).clothingFootwearSupported) {
     if (plan.lowerBody !== 'digitigrade') return 'bare';
-    const id = plan.speciesId ?? p.speciesModel ?? '';
-    return HOOVES.has(id) ? 'hoof' : TALONS.has(id) ? 'talon' : 'paw';
+    const kind = resolveSpeciesCapabilities(p, plan).footKind;
+    return kind === 'hoof' || kind === 'talon' ? kind : 'paw';
   }
   if (p.dressState === 'uncensored' || p.dressState === 'basewear' || p.shoeStyle === 'barefoot' || p.shoeLayer === 'removed') return 'bare';
   return 'shoe';
@@ -38,15 +35,7 @@ function hexOf([r, g, b]: readonly number[]): string {
   return `#${byte(r!)}${byte(g!)}${byte(b!)}`;
 }
 
-// Heritage signatures, as in procedural-anime-rig (kind, strength): 1 decay, 2 bark, 3 fungal, 4 pallor.
-const HERITAGE: Partial<Record<string, readonly [number, number]>> = {
-  zombie: [1, 1],
-  ghoul: [1, 0.65],
-  plantfolk: [2, 0.8],
-  dryad: [2, 1],
-  mushroom: [3, 1],
-  vampire: [4, 1],
-};
+// Heritage signatures are supplied by `speciesCaps.heritageSignature` (1 decay, 2 bark, 3 fungal, 4 pallor).
 type Rgb = [number, number, number];
 const mixRgb = (a: Rgb, b: readonly number[], t: number): Rgb => [a[0] + (b[0]! - a[0]) * t, a[1] + (b[1]! - a[1]) * t, a[2] + (b[2]! - a[2]) * t];
 const luma = ([r, g, b]: Rgb) => r * 0.299 + g * 0.587 + b * 0.114;
@@ -76,20 +65,21 @@ function heritageTint(rgb: Rgb, kind: number, strength: number, part: 'face' | '
  */
 export function drawnSkin(p: RigPalette, part: 'face' | 'body' = 'face'): string {
   const plan = resolveBodyPlanDescriptor(p);
-  if (plan.speciesId === 'skeleton' || p.speciesModel === 'skeleton') return p.speciesPigment?.base ?? SPECIES_PIGMENTS.skeleton.base;
-  const heritage = HERITAGE[p.speciesModel ?? ''];
+  const caps = resolveSpeciesCapabilities(p, plan);
+  if (caps.skeletal) return p.speciesPigment?.base ?? SPECIES_PIGMENTS.skeleton.base;
+  const heritage = caps.heritageSignature;
   if (heritage) return hexOf(heritageTint(linearRgb(p.skin), heritage[0], heritage[1], part));
-  const gel = plan.surfaceMedium === 'translucent-gel' || plan.lowerBody === 'gelatinous';
+  const gel = caps.gel || plan.surfaceMedium === 'translucent-gel' || plan.lowerBody === 'gelatinous';
   if (!gel) return p.skin;
   const [r, g, b] = linearRgb(p.skin);
   // universal-human-material: jelly mixes toward magenta, other gels take a cyan tint over the base colour.
-  if (p.speciesModel === 'jelly') return hexOf([r + (0.43 - r) * 0.34, g + (0.033 - g) * 0.34, b + (0.34 - b) * 0.34]);
+  if (caps.gelTint === 'jelly') return hexOf([r + (0.43 - r) * 0.34, g + (0.033 - g) * 0.34, b + (0.34 - b) * 0.34]);
   return hexOf([r * 0.2 + 0.015, g * 0.85 + 0.18, b * 1.05 + 0.32]);
 }
 
 /** A skeleton's head is the skull the species layer draws: no face and no hair, as in 3D. */
 export function drawsSkullHead(p: RigPalette): boolean {
-  return p.speciesModel === 'skeleton' || resolveBodyPlanDescriptor(p).speciesId === 'skeleton';
+  return resolveSpeciesCapabilities(p, resolveBodyPlanDescriptor(p)).skeletal;
 }
 
 /**

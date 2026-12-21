@@ -3,6 +3,7 @@
 // slime gel mass reform, and ectothermic warmth stamina curves cleanly via deterministic game events.
 
 import type { Game, Id, Json, ModApi } from '@lifesim/engine';
+import { speciesCapabilitiesFor } from './species-registry';
 
 export type BiologyPresetId =
   'biological-human' | 'synthetic-android' | 'cyborg-hybrid' | 'slime-gelatinous' | 'genetically-altered-ectotherm' | 'fantasy-monster';
@@ -200,7 +201,7 @@ export function defaultBiologyState(): DivergentBiologyState {
 
 export function resolveBiology(species?: string, raw?: unknown): BiologyProfile {
   const saved = raw && typeof raw === 'object' ? raw as Partial<BiologyProfile> : {};
-  const inferred = species === 'synthetic-android' ? species : species === 'jelly' || species === 'slime-gelatinous' ? 'slime-gelatinous' : 'biological-human';
+  const inferred = speciesCapabilitiesFor(species).defaultBiologyPreset;
   const presetId = typeof saved.presetId === 'string' && Object.hasOwn(BIOLOGY_PROFILE_PRESETS, saved.presetId) ? saved.presetId : inferred;
   const base = BIOLOGY_PROFILE_PRESETS[presetId].defaults;
   const profile = { ...base };

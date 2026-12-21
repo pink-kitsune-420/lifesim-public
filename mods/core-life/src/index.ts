@@ -5,6 +5,7 @@ import { registerCoreEquipment } from './equipment';
 import { ensureStarterPocketDevice, registerCorePocketDevices } from './pocket-device';
 export * from './pocket-device';
 export * from './species-merges';
+export * from './species-registry';
 import { registerCharacterStates } from './character-state';
 import { microNeedsOnConsume, registerMicroNeeds } from './micro-needs';
 export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from './character-state';

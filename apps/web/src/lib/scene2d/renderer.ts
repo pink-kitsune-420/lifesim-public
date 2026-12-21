@@ -5,7 +5,7 @@ import { renderPixelGrid } from '../rig2d/pixel-art-pass';
 import { FinishPass } from './finish';
 import { packSetting } from '@lifesim/images';
 import * as T from 'three';
-import { BUILTIN_POSES, resolveArtStyle, rigPaletteFromVisualSpec, type RigPalette } from '@lifesim/bundled';
+import { BUILTIN_POSES, resolveArtStyle, rigPaletteFromVisualSpec, speciesCapabilitiesFor, speciesColorsByDefault, type RigPalette } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
 import { getActiveAnatomyDetail } from '../rig3d/anatomy-detail';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
@@ -97,14 +97,15 @@ export class SceneRenderer {
     let a = this.actors.get(l.id);
     if (!a || a.signature !== signature) {
       a?.rig.dispose();
-      const natural = l.speciesColors && l.species !== 'human' && l.species !== 'centaur';
+      const layerCaps = speciesCapabilitiesFor(l.species);
+      const natural = l.speciesColors && speciesColorsByDefault(l.species);
       const palette = rigPaletteFromVisualSpec(
         { speciesModel: l.species, hairStyle: l.hair, skin: l.tone, coatColor: natural ? 'species-palette' : undefined, topStyle: 'long-sleeve' },
         { actorId: 'scene-' + l.id, age: 30, dressState: 'clothed', bodyFrame: 'neutral' },
       );
       palette.top = l.tint;
       palette.hair = l.hairColor;
-      if (l.species === 'centaur') {
+      if (layerCaps.humanUpperSkinSplit) {
         palette.upperSkin = { skin: palette.skin, skinShade: palette.skinShade };
         palette.skin = l.coat;
         palette.coatColor = 'chestnut-bay';
@@ -165,7 +166,7 @@ export class SceneRenderer {
     const { rig, palette } = pose.actor;
     const yaw = (l.yaw * Math.PI) / 180;
     ctx.setTransform(pose.matrix);
-    const shift = l.species === 'centaur' ? -Math.sin(yaw) * 105 : 0;
+    const shift = speciesCapabilitiesFor(l.species).equineLower ? -Math.sin(yaw) * 105 : 0;
     ctx.save();
     ctx.translate(shift, -1);
     ctx.scale(92 + Math.abs(shift), 13);
@@ -251,7 +252,7 @@ export class SceneRenderer {
                 rig,
                 target,
                 yaw,
-                l.species === 'centaur' ? l.coat : (palette.speciesPigment?.base ?? palette.skin),
+                speciesCapabilitiesFor(l.species).humanUpperSkinSplit ? l.coat : (palette.speciesPigment?.base ?? palette.skin),
                 style.render,
                 illustration,
               ),

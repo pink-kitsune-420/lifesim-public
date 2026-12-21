@@ -1,6 +1,6 @@
 import type { LowerBodyPlanId } from './body-plan';
 import * as T from 'three';
-import type { RigPalette, CharacterOptions } from '@lifesim/bundled';
+import { speciesCapabilitiesFor, type RigPalette, type CharacterOptions } from '@lifesim/bundled';
 
 type Side = 'left' | 'right';
 const V = T.Vector3;
@@ -138,7 +138,7 @@ export function createMobility(p: RigPalette, root: T.Group, bones: T.Bone[], re
       (0.305 + rimRadius * Math.cos(angle) + 0.102 * lift) * sy,
       hip.z - 0.02 * scale + rimRadius * Math.sin(angle) * sy,
     );
-    return { point: root.localToWorld(contact), angle, tube: rimTube * scale, skeletal: p.speciesModel === 'skeleton' };
+    return { point: root.localToWorld(contact), angle, tube: rimTube * scale, skeletal: speciesCapabilitiesFor(p).skeletal };
   }
   const updates: ((t: number, walking: boolean, busy: Side[]) => void)[] = [];
   const owns = (s: Side) => hasHand(p, s) && (crutches || (cane && (p.aidSide ?? 'right') === s));

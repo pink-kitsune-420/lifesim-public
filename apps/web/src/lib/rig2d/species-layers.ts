@@ -4,6 +4,7 @@ import type { Illustration } from './illustration';
 import { croupProjection, tailCurve, projectedHip } from './quadruped-croup';
 import { gradeHex, SPECIES_PIGMENTS, type RigPalette, type ArtStylePreset } from '@lifesim/bundled';
 import { resolveBodyPlanDescriptor, computeTopologyMetrics } from '../rig3d/body-plan';
+import { resolveSpeciesCapabilities } from '../rig3d/species-registry';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
 import { deriveShadowColor, mixHexColors, animeOutlineWidth, rgbaOf } from './anime-style-helpers';
 import { muzzleSpecFor } from './animal-face-2d';
@@ -20,6 +21,7 @@ export function speciesLayers(
   zoom = 1,
 ) {
   const plan = resolveBodyPlanDescriptor(p);
+  const speciesCaps = resolveSpeciesCapabilities(p, plan);
   const surface = surfaceLight(ctx, style, drawing, plan.surfaceMedium, zoom);
   const { lowerBody, headMorph, tailChain, wingPairs, armPairs, speciesId } = plan;
   const { hideBipedalLegs } = computeTopologyMetrics(plan);
@@ -174,11 +176,12 @@ export function speciesLayers(
     ctx.scale(-dir, 1);
     const thin = ['rat', 'mouse'].includes(headMorph);
     const bushy = /wolf|canine|fox|raccoon|equine|dog/.test(headMorph);
-    const r = thin ? 1.2 : tailChain === 'reptilian-thick' ? 7 : bushy ? 4.8 : 2.5;
+    const r = thin ? 1.2 : tailChain === 'reptilian-thick' || tailChain === 'aquatic-shark' ? 7 : bushy ? 4.8 : 2.5;
     const tip = tailChain === 'barbed' ? 1 : bushy ? 5 : r * 0.46;
     const dx = 30 + 5 * wave,
       dy = 23 + 4 * Math.cos(time * 1.3);
-    if (speciesId === 'anthro-lagomorph') oval(13, 0, 6, 6, light);
+    const cottonTail = p.tailStyle === 'lagomorph-fluffy' || ((!p.tailStyle || p.tailStyle === 'auto') && speciesCaps.cottonTail);
+    if (cottonTail) oval(13, 0, 6, 6, light);
     else {
       ctx.beginPath();
       ctx.moveTo(0, -r);
@@ -188,7 +191,18 @@ export function speciesLayers(
       ctx.lineTo(0, r);
       paint(coat);
       surface.tube(0, 0, dx, dy, r * 1.4, 0.77);
-      if (tailChain === 'barbed' || headMorph === 'shark') poly(accent, dx + 8, dy - 14, dx + 12, dy - 24, dx + 17, dy - 11);
+      if (tailChain === 'barbed') poly(accent, dx + 8, dy - 14, dx + 12, dy - 24, dx + 17, dy - 11);
+      else if (tailChain === 'aquatic-shark') {
+        // Forked heterocercal shark caudal fin matching the 3D shark-fin tail.
+        ctx.beginPath();
+        ctx.moveTo(dx + 2, dy - 6);
+        ctx.quadraticCurveTo(dx + 10, dy - 18, dx + 14, dy - 30);
+        ctx.quadraticCurveTo(dx + 14, dy - 14, dx + 9, dy - 7);
+        ctx.quadraticCurveTo(dx + 16, dy - 4, dx + 19, dy + 6);
+        ctx.quadraticCurveTo(dx + 10, dy + 2, dx + 3, dy - 2);
+        ctx.closePath();
+        paint(coat);
+      }
       if (bushy) {
         ctx.beginPath();
         ctx.moveTo(dx + 4, dy - tip);
@@ -751,7 +765,7 @@ export function speciesLayers(
     ctx.rotate(Math.max(-0.35, Math.min(0.35, f.anchors.head.angleRad * 0.38)));
     const type = headMorph;
     const round = /mouse|rat|raccoon/.test(type);
-    const long = speciesId === 'anthro-lagomorph';
+    const long = headMorph === 'muzzle-lagomorph';
     const animal = /cat|dog|fox|wolf|muzzle|kemonomimi|bat|deer|bovine/.test(type);
     const horn = /snout-|demon|cubus|kobold|bovine|satyr/.test(type);
     const pointed = /elf|goblin|gnome|sylph|pixie|orc/.test(type);
@@ -860,7 +874,7 @@ export function speciesLayers(
       oval(x, y, span * (horse ? 0.64 : 0.43), span * 0.34, feline ? '#af6566' : dark, 0, '');
       limb(lip - span * 0.37, y + span * 0.6, 0.18, lip + span * 0.37, y + span * 0.59, 0.17, dark);
     }
-    if (speciesId === 'skeleton') {
+    if (speciesCaps.skeletal) {
       oval(0, -1, r * 0.92, r * 1.03, coat);
       if (!f.isBackView) {
         const offset = yaw * r * 0.52;

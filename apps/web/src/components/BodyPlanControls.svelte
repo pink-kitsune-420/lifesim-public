@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CHARACTER_ADAPTIVE_RIG_OPTIONS as options, type CharacterVisualSpec } from '@lifesim/bundled';
+  import { CHARACTER_ADAPTIVE_RIG_OPTIONS as options, speciesCapabilitiesFor, type CharacterVisualSpec } from '@lifesim/bundled';
   import { resolveBodyPlanDescriptor } from '../lib/rig3d/body-plan';
 
   let { look, change }: { look: Partial<CharacterVisualSpec>; change: (patch: Partial<CharacterVisualSpec>) => void } = $props();
@@ -58,7 +58,7 @@
         Wing attachment saved. Choose a wing pair to see it.
       </p>
     {:else if plan.wingPairs && look.wingMount === 'none'}<p>Wings use the back by default. Set Wing count to None to remove them.</p>{/if}
-    {#if look.speciesModel === 'skeleton' && plan.headMorph !== 'skeleton'}<p>The skull stays visible beneath added head features.</p>{/if}
+    {#if speciesCapabilitiesFor(look).skeletal && plan.headMorph !== 'skeleton'}<p>The skull stays visible beneath added head features.</p>{/if}
   </div>
   <button type="button" disabled={!overrides} onclick={() => change(restore)}>Reset body plan</button>
 </details>

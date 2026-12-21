@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CHARACTER_SPECIES_OPTIONS, SPECIES_COAT_TYPES, SPECIES_PICKER_OPTIONS, SPECIES_PIGMENTS, SPECIES_VARIANTS, speciesColorsByDefault, speciesPickerId, type CharacterVisualSpec, type SpeciesCoatType } from '@lifesim/bundled';
+  import { CHARACTER_SPECIES_OPTIONS, SPECIES_COAT_TYPES, SPECIES_PICKER_OPTIONS, SPECIES_PIGMENTS, SPECIES_VARIANTS, speciesCapabilitiesFor, speciesColorsByDefault, speciesPickerId, type CharacterVisualSpec, type SpeciesCoatType } from '@lifesim/bundled';
   import { resolveBodyPlanDescriptor } from '../../lib/rig3d/body-plan';
   import { useStudio } from '../../lib/studio/session.svelte';
   import BodyPlanControls from '../BodyPlanControls.svelte';
@@ -104,7 +104,7 @@
   const matches = $derived(roster.filter(({ id, label, plan }) => {
     const words = [id, label, plan.lowerBody, plan.headMorph, plan.surfaceMedium, plan.tailChain,
       plan.wingPairs ? 'wings' : '', plan.armPairs > 1 ? 'multiple arms' : '',
-      ['merfolk', 'anthro-shark'].includes(id) ? 'fins' : '', plan.tailChain !== 'none' ? 'tail' : ''].join(' ').toLowerCase().replaceAll('-', ' ');
+      speciesCapabilitiesFor(id).hasFinsSearchTag ? 'fins' : '', plan.tailChain !== 'none' ? 'tail' : ''].join(' ').toLowerCase().replaceAll('-', ' ');
     return speciesQuery.trim().toLowerCase().split(/[\s-]+/).every(word => words.includes(word));
   }));
   const pickedId = $derived(speciesPickerId(look.speciesModel ?? 'human'));
@@ -127,6 +127,7 @@
   }
 
   // Species colours: a coat type, or your own coat and marking colours and pattern, over the species palette.
+  const lookCaps = $derived(speciesCapabilitiesFor(look));
   const pigment = $derived(SPECIES_PIGMENTS[(look.speciesModel ?? 'human') as keyof typeof SPECIES_PIGMENTS]);
   const coatTypes = $derived<SpeciesCoatType[]>(SPECIES_COAT_TYPES[(look.speciesModel ?? 'human') as keyof typeof SPECIES_COAT_TYPES] ?? []);
   const speciesCoat = $derived(look.coatColor === 'species-palette' || look.coatColor === 'species-markings');
@@ -264,13 +265,13 @@
       <span>Coat / Fur / Scale Color</span>
       <select
         aria-label="Coat / Fur / Scale Color"
-        value={look.coatColor ?? (look.speciesModel === 'centaur' ? '' : 'match-skin')}
+        value={look.coatColor ?? (lookCaps.humanUpperSkinSplit ? '' : 'match-skin')}
         onchange={(e) => patchLook('Change coat color', { coatColor: (e.currentTarget.value || undefined) as CharacterVisualSpec['coatColor'] })}
       >
-        {#if look.speciesModel === 'centaur'}<option value="">Automatic · horse coat</option>{/if}
+        {#if lookCaps.humanUpperSkinSplit}<option value="">Automatic · horse coat</option>{/if}
         {#each CHARACTER_SPECIES_OPTIONS.coatColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
       </select>
-      {#if look.speciesModel === 'centaur' && !look.coatColor}
+      {#if lookCaps.humanUpperSkinSplit && !look.coatColor}
         <small class="hint-row">The horse body uses its own coat. Skin tone controls the upper body.</small>
       {:else if pigment && !speciesCoat && look.speciesModel && look.speciesModel !== 'human'}
         <small class="hint-row">
@@ -348,7 +349,7 @@
         {#each CHARACTER_SPECIES_OPTIONS.tailStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
       </select>
     </label>
-    {#if look.speciesModel === 'skeleton'}
+    {#if lookCaps.skeletal}
       <label>
         <span>Skeletal body</span>
         <select
@@ -370,7 +371,7 @@
         </select>
       </label>
     {/if}
-    {#if look.speciesModel === 'ghost'}
+    {#if lookCaps.spectral}
       <label>
         <span>Ghost touch in Pair</span>
         <select

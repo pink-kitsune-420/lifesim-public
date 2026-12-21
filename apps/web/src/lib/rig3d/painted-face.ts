@@ -16,6 +16,7 @@ import { resolveRig2DVitals, type Rig2DFaceState, type Rig2DVitalsState } from '
 import type { UniversalSkinLandmarks } from './face-texture-painter';
 import type { InkFaceWindows } from './ink-lines';
 import { resolveBodyPlanDescriptor } from './body-plan';
+import { resolveSpeciesCapabilities } from './species-registry';
 import { resolveEyeSocketSpec } from './face-landmarks';
 import { muzzleByHead } from './muzzle-fit';
 import { designedShadingAmount, designedShadingStyle } from './shade-proxy';
@@ -204,10 +205,11 @@ export function createPaintedFace(input: PaintedFaceInput) {
   let inspecting = false;
   const treatment = input.treatment ?? DRAWN_FACE_DEFAULT;
   const constructed = !muzzle && treatment !== 'lips';
+  const speciesCaps = resolveSpeciesCapabilities(pal);
   const sculpt =
     !!input.human &&
     constructed &&
-    (!pal.speciesModel || pal.speciesModel === 'human') &&
+    speciesCaps.allowPaintedAnimeSculpt &&
     headMorph === 'human' &&
     (profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime');
   let perspective = false;

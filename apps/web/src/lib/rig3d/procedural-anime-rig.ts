@@ -75,6 +75,7 @@ import { createBaseBodyHairController } from './body-hair-builder';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
 import { createLipPose } from './lip-pose';
 import { resolveBodyPlanDescriptor, computeTopologyMetrics, appendAdaptiveExtensionBones, shouldCullBipedalLegTriangle } from './body-plan';
+import { hidesHumanEarsForHead, resolveSpeciesCapabilities } from './species-registry';
 import { applySpeciesMarkings, centaurCoatColor, createSpeciesModelController } from './species-model-builder';
 import { createBionicLimbController } from './bionic-limb-builder';
 import { createGeneticModsController } from './genetic-mods-builder';
@@ -582,24 +583,15 @@ export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vec
   out.set(cand[at * 3]!, cand[at * 3 + 1]!, cand[at * 3 + 2]!);
 }
 
-// Heritage signature per species: [kind, strength]; kinds as in uHeritage.
-const HERITAGE_SIGNATURES: Record<string, [number, number]> = {
-  zombie: [1, 1],
-  ghoul: [1, 0.65],
-  plantfolk: [2, 0.8],
-  dryad: [2, 1],
-  mushroom: [3, 1],
-  vampire: [4, 1],
-};
-
 export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender, buildOptions: Rig3DBuildOptions = {}): Rig3DInstance {
   if (pal.skinMarks?.length) {
     const repair = repairPlan(pal);
     pal = { ...pal, skinMarks: pal.skinMarks.map(m => ({ ...m, repair })) };
   }
   const bodyPlan = resolveBodyPlanDescriptor(pal);
+  const speciesCaps = resolveSpeciesCapabilities(pal, bodyPlan);
   const coatPalette = pal;
-  const humanUpper = bodyPlan.speciesId === 'centaur' && bodyPlan.lowerBody === 'quadruped' &&
+  const humanUpper = speciesCaps.humanUpperSkinSplit && bodyPlan.lowerBody === 'quadruped' &&
     bodyPlan.headMorph === 'human' && (!pal.surfaceMedium || pal.surfaceMedium === 'auto' || pal.surfaceMedium === 'skin');
   const skinMedium = humanUpper ? 'skin' : bodyPlan.surfaceMedium;
   if (humanUpper && pal.upperSkin) {
@@ -635,7 +627,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   root.name = 'lifesim_universal_human_rig';
   // Designed shading (Phase 2): proxy normals and the shadow-bias channel on every rig surface.
   const shadeProxies = createShadeProxyManager(root, profile);
-  if (pal.speciesModel === 'ghost') root.userData.ghostTouch = pal.ghostTouch ?? 'phase';
+  if (speciesCaps.spectral) root.userData.ghostTouch = pal.ghostTouch ?? 'phase';
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -814,7 +806,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     return (pattern && pattern !== 'natural') || (shape && shape !== 'auto');
   };
   const paintsFace =
-    typeof document !== 'undefined' && pal.speciesModel !== 'skeleton' && (!pal.eyeLayout || pal.eyeLayout === 'paired') &&
+    typeof document !== 'undefined' && !speciesCaps.skeletal && (!pal.eyeLayout || pal.eyeLayout === 'paired') &&
     !customOptic(pal.leftOptic, pal.leftIrisShape) && !customOptic(pal.rightOptic, pal.rightIrisShape) &&
     paintedFaceAmount(profile) >= PAINTED_FACE_MIN;
   const skinTexPack = buildUniversalSkinTextures({ fittedLiner: true, pal, ramps, render, exprOverride: pal.expression ?? 'calm', paintedFace: paintsFace }, asset.landmarks, profile);
@@ -837,13 +829,13 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   }
   // Heritage signatures show on the skin whatever its tone: decay for the
   // undead, bark for plant people, cap spots for mushroom folk, pallor for vampires.
-  const heritage = HERITAGE_SIGNATURES[pal.speciesModel ?? ''];
+  const heritage = speciesCaps.heritageSignature;
   if (heritage) {
     skinMat.userData.heritage = new THREE.Vector4(heritage[0], heritage[1], restWorldPositions[3]!.y, 1 / Math.max(0.1, ev.scaleY));
   }
   if (gelSurface) {
     skinMat.transparent = true;
-    skinMat.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
+    skinMat.opacity = speciesCaps.gelOpacity;
     skinMat.depthWrite = false;
     skinMat.userData.isGelatinous = true;
   }
@@ -966,7 +958,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const dressState = pal.dressState ?? 'clothed';
   // An actorless edition query may describe settings. A rig always needs a known actor.
   const actorAge = Number.isFinite(pal.age) ? pal.age! : 0;
-  const skeletal = pal.speciesModel === 'skeleton';
+  const skeletal = speciesCaps.skeletal;
   const allowAdultContent = isAdultHooksAllowed(actorAge);
   const adultAccess = () => allowAdultContent && isAdultHooksAllowed(actorAge);
   const isUncensoredAdult = !skeletal && dressState === 'uncensored' && allowAdultContent;
@@ -2123,7 +2115,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     for (const o of features.children) if (/^species_pinna_/.test(o.name)) o.userData.inkEar = true;
   }
   // The head's own ears: the anime styles draw them simply (ink-lines.ts INK_PART_EAR).
-  if (inkAmount > 0) headMesh.geometry.userData.inkEarVerts = outerEarVertices(headMesh.geometry, [ev.oralLandmarks.earLobeL, ev.oralLandmarks.earLobeR]);
+  if (inkAmount > 0 && !hidesHumanEarsForHead(bodyPlan.headMorph)) headMesh.geometry.userData.inkEarVerts = outerEarVertices(headMesh.geometry, [ev.oralLandmarks.earLobeL, ev.oralLandmarks.earLobeR]);
   const bionicController = createBionicLimbController({ pal, ev, skeleton, body:torsoMesh, hideLegs: topologyMetrics.hideBipedalLegs });
   const geneticController = createGeneticModsController({ pal, bonesByName, ev });
   const internalOrgansController = createInternalOrgansController({
@@ -2238,7 +2230,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   portCanalMat.userData.inspectionRole = 'canal';
   if (gelSurface) {
     portCanalMat.transparent = true;
-    portCanalMat.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
+    portCanalMat.opacity = speciesCaps.gelOpacity;
     portCanalMat.depthWrite = false;
     portCanalMat.userData.isGelatinous = true;
   }
@@ -2305,7 +2297,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     m.customProgramCacheKey = () => 'port_canal_pooled_v1';
     if (gelSurface) {
       m.transparent = true;
-      m.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
+      m.opacity = speciesCaps.gelOpacity;
       m.depthWrite = false;
       m.userData.isGelatinous = true;
     }
@@ -2342,7 +2334,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   externalMucosaMat.name = 'external_mucosa';
   if (gelSurface) {
     externalMucosaMat.transparent = true;
-    externalMucosaMat.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
+    externalMucosaMat.opacity = speciesCaps.gelOpacity;
     externalMucosaMat.depthWrite = false;
     externalMucosaMat.userData.isGelatinous = true;
   }
@@ -2363,8 +2355,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const mediumCode = surfaceCode(skinMedium);
   if (perfUniforms.uSurfaceMedium) perfUniforms.uSurfaceMedium.value = mediumCode;
   if (perfUniforms.uSlimeParams) {
-    const gelAlpha = gelSurface ? (pal.speciesModel === 'jelly' ? 0.77 : 0.52) : 1.0;
-    perfUniforms.uSlimeParams.value.set(gelAlpha, 0.85, gelSurface ? 0.45 : 0.2, pal.speciesModel === 'jelly' ? 1.0 : 0.5);
+    const gelAlpha = gelSurface ? speciesCaps.gelShaderAlpha : 1.0;
+    perfUniforms.uSlimeParams.value.set(gelAlpha, 0.85, gelSurface ? 0.45 : 0.2, speciesCaps.gelTint === 'jelly' ? 1.0 : 0.5);
   }
   if (perfUniforms.uScaleChitinParams) {
     const scaleOverridePct = Number(pal.customAnatomy?.scaleReliefPct ?? 0);
@@ -3315,6 +3307,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
           hairColorId: pal.hair,
           bodyScaleXZ: ev.scaleXZ ?? 1,
           bodyPlan,
+          speciesCapabilities: speciesCaps,
           topologyMetrics,
           customAnatomy: pal.customAnatomy,
           updateDynamicNormals,
@@ -3328,7 +3321,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
             });
             if (gelSurface) {
               m.transparent = true;
-              m.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
+              m.opacity = speciesCaps.gelOpacity;
               m.depthWrite = false;
               m.userData.isGelatinous = true;
             }
@@ -3410,7 +3403,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
             );
             if (gelSurface) {
               m.transparent = true;
-              m.opacity = pal.speciesModel === 'jelly' ? 0.86 : 0.72;
+              m.opacity = speciesCaps.gelOpacity;
               m.depthWrite = false;
               m.userData.isGelatinous = true;
             }
@@ -4288,7 +4281,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       const thermMode =
         (pal.thermoregulationMode as string | undefined) ||
         (pal.biology?.presetId !== 'biological-human' && pal.biology?.thermoregulationMode) ||
-        (pal.speciesModel === 'synthetic-android'
+        (speciesCaps.synthetic
           ? 'synth-vent-mist'
           : bodyPlan.surfaceMedium === 'scales'
             ? 'ectothermic-basking'

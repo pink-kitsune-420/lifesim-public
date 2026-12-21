@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { characterOptions, type CharacterOptions, type CharacterVisualSpec } from '@lifesim/bundled';
+  import { characterOptions, speciesCapabilitiesFor, type CharacterOptions, type CharacterVisualSpec } from '@lifesim/bundled';
   import { resolveLowerBodyPlan } from '../lib/rig3d/body-plan';
   import { hasHand, supportsLegEquipment } from '../lib/rig3d/mobility';
   let {
@@ -61,7 +61,7 @@
   <summary>Eyes and optics <span>{characterOptions.eyeLayout.find((o) => o.id === layout)?.label}</span></summary>
   {#if focus}<button type="button" onclick={() => focus?.('face')}>Frame eyes</button>{/if}
   {@render choice('eyeLayout', 'Eye arrangement')}
-  {#if look.speciesModel === 'skeleton'}<small>The skull uses glowing sockets. Eye settings stay saved for other faces.</small>
+  {#if speciesCapabilitiesFor(look).skeletal}<small>The skull uses glowing sockets. Eye settings stay saved for other faces.</small>
   {:else if layout === 'central' || layout === 'third'}<small>The central eye follows the left eye. Hair and headwear may cover it.</small>{/if}
   <div class="pair">
     {#each eyes as [label, design, shape, tint], i}

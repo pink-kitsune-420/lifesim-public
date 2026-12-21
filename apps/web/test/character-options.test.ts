@@ -349,7 +349,7 @@ it('does not inherit a second tail with an aquatic trunk but keeps an explicit o
     try {
       expect(rig.root.getObjectByName('species_merfolk_fin_0')).toBeDefined();
       expect.soft(Boolean(rig.root.getObjectByName('species_tail_mesh_0'))).toBe(tailStyle !== 'auto');
-      expect.soft(rig.getBodyPlan!().tailChain).toBe(tailStyle === 'auto' ? 'none' : 'reptilian-thick');
+      expect.soft(rig.getBodyPlan!().tailChain).toBe(tailStyle === 'auto' ? 'none' : 'aquatic-shark');
     } finally {
       rig.dispose();
     }
