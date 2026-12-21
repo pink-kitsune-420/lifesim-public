@@ -10,6 +10,7 @@ import {
   extractPolishedAlpha,
   onSpritePolishChange,
   pickChromaBackdrop,
+  resampleAlphaNearest,
   sliceDirectionGrid,
   spritePolishBaseKey,
 } from '../src/lib/rig2d/sprite-ai-polish';
@@ -499,6 +500,171 @@ describe('sprite AI polish (pure helpers)', () => {
       expect(await store.findByCharacter(sig)).toHaveLength(0);
     } finally {
       off();
+    }
+  });
+
+  it('decontaminates semi-transparent cyan/magenta halos toward dark interior outlines and zeroes faint dust', () => {
+    for (const [bg, halo] of [
+      [
+        [0, 216, 255] as [number, number, number],
+        [75, 139, 151] as [number, number, number],
+      ],
+      [
+        [255, 0, 255] as [number, number, number],
+        [225, 209, 217] as [number, number, number],
+      ],
+    ]) {
+      const w = 13;
+      const h = 13;
+      const rigAlpha = new Uint8Array(w * h);
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        rgba[i * 4] = bg[0];
+        rgba[i * 4 + 1] = bg[1];
+        rgba[i * 4 + 2] = bg[2];
+        rgba[i * 4 + 3] = 255;
+      }
+      // Solid dark outline interior block (5..9, 5..9)
+      for (let y = 5; y <= 9; y++) {
+        for (let x = 5; x <= 9; x++) {
+          const p = y * w + x;
+          rigAlpha[p] = 255;
+          rgba[p * 4] = 36;
+          rgba[p * 4 + 1] = 30;
+          rgba[p * 4 + 2] = 38;
+        }
+      }
+      // Semi-transparent halo pixel on the edge adjacent to removed background
+      const hp = 5 * w + 7;
+      rgba[hp * 4] = halo[0];
+      rgba[hp * 4 + 1] = halo[1];
+      rgba[hp * 4 + 2] = halo[2];
+      rgba[hp * 4 + 3] = 127;
+      // Ultra-faint alpha dust pixel (a = 9)
+      const dp = 4 * w + 7;
+      rigAlpha[dp] = 255;
+      rgba[dp * 4] = 200;
+      rgba[dp * 4 + 1] = 200;
+      rgba[dp * 4 + 2] = 200;
+      rgba[dp * 4 + 3] = 9;
+
+      extractPolishedAlpha(rgba, rigAlpha, w, h, bg, { dilatePx: 3, hardTol: 68, softTol: 128 });
+      // Dust zeroed
+      expect(rgba[dp * 4 + 3]).toBe(0);
+      // Halo RGB pulled cleanly toward dark outline (no pastel/cyan fringe)
+      const lum = 0.299 * rgba[hp * 4]! + 0.587 * rgba[hp * 4 + 1]! + 0.114 * rgba[hp * 4 + 2]!;
+      expect(lum).toBeLessThan(110);
+    }
+  });
+
+  it('extracts alpha at native high-res before downscaling in sliceDirectionGrid while keeping blue jeans opaque', () => {
+    const srcW = 32;
+    const srcH = 32;
+    const bg: [number, number, number] = [0, 216, 255];
+    const scaled = resampleAlphaNearest(
+      (() => {
+        const a = new Uint8Array(16 * 16);
+        a[8 * 16 + 8] = 255;
+        return a;
+      })(),
+      16,
+      16,
+      32,
+      32,
+    );
+    expect(scaled[16 * 32 + 16]).toBe(255);
+    expect(scaled[0]).toBe(0);
+
+    const drawOrder: string[] = [];
+    let lastRaw: Uint8ClampedArray | null = null;
+    vi.stubGlobal('document', {
+      createElement: (tag: string) => {
+        if (tag !== 'canvas') throw new Error(`unexpected tag ${tag}`);
+        let width = 0;
+        let height = 0;
+        let buf: Uint8ClampedArray = new Uint8ClampedArray(0);
+        return {
+          get width() {
+            return width;
+          },
+          set width(v: number) {
+            width = v;
+            buf = new Uint8ClampedArray(width * height * 4);
+          },
+          get height() {
+            return height;
+          },
+          set height(v: number) {
+            height = v;
+            buf = new Uint8ClampedArray(width * height * 4);
+          },
+          getContext: () => ({
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+            drawImage: (_img: unknown, _sx: number, _sy: number, sw: number, sh: number, _dx: number, _dy: number, dw: number, dh: number) => {
+              drawOrder.push(`${sw}x${sh}->${dw}x${dh}`);
+              if (sw === srcW && sh === srcH && dw === srcW && dh === srcH) {
+                // Fill native cell with cyan backdrop, blue jeans block, and a narrow 2px cyan gap inside.
+                for (let i = 0; i < dw * dh; i++) {
+                  buf[i * 4] = bg[0];
+                  buf[i * 4 + 1] = bg[1];
+                  buf[i * 4 + 2] = bg[2];
+                  buf[i * 4 + 3] = 255;
+                }
+                for (let y = 10; y <= 22; y++) {
+                  for (let x = 10; x <= 22; x++) {
+                    const isGap = x >= 15 && x <= 16 && y >= 14 && y <= 18;
+                    if (!isGap) {
+                      const p = (y * dw + x) * 4;
+                      buf[p] = 58;
+                      buf[p + 1] = 80;
+                      buf[p + 2] = 105;
+                    }
+                  }
+                }
+              } else if (lastRaw && dw === 16 && dh === 16) {
+                // Simple 2x2 downsample carrying alpha from extracted native buffer
+                for (let y = 0; y < dh; y++) {
+                  for (let x = 0; x < dw; x++) {
+                    const sp = (y * 2 * srcW + x * 2) * 4;
+                    const dp = (y * dw + x) * 4;
+                    buf[dp] = lastRaw[sp]!;
+                    buf[dp + 1] = lastRaw[sp + 1]!;
+                    buf[dp + 2] = lastRaw[sp + 2]!;
+                    buf[dp + 3] = lastRaw[sp + 3]!;
+                  }
+                }
+              }
+            },
+            getImageData: () => ({ data: buf }),
+            putImageData: (im: { data: Uint8ClampedArray }) => {
+              buf = im.data;
+              if (width === srcW && height === srcH) lastRaw = new Uint8ClampedArray(buf);
+            },
+          }),
+          _buf: () => buf,
+        };
+      },
+    });
+    try {
+      const mockImg = { width: srcW * 4, height: srcH * 2 } as unknown as CanvasImageSource;
+      const cellAlphas = Array.from({ length: 8 }, () => {
+        const a = new Uint8Array(16 * 16);
+        for (let y = 5; y <= 11; y++) for (let x = 5; x <= 11; x++) a[y * 16 + x] = 255;
+        return a;
+      });
+      const cells = sliceDirectionGrid(mockImg, 16, 16, cellAlphas, bg);
+      expect(cells).toHaveLength(8);
+      // Verify native 32x32->32x32 extract happens BEFORE 32x32->16x16 downsample
+      expect(drawOrder[0]).toBe('32x32->32x32');
+      expect(drawOrder[1]).toBe('32x32->16x16');
+      const data = (cells[0] as unknown as { _buf: () => Uint8ClampedArray })._buf();
+      // Narrow gap cleared
+      expect(data[(8 * 16 + 8) * 4 + 3]).toBe(0);
+      // Blue jeans pixel preserved opaque
+      expect(data[(6 * 16 + 6) * 4 + 3]).toBe(255);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

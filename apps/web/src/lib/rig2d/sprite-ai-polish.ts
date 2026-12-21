@@ -221,18 +221,18 @@ export function extractPolishedAlpha(
       const excess = Math.min(r, b) - g;
       const balanced = Math.abs(r - b) <= 55;
       const minor = g;
-      return balanced && excess >= (outsideRig ? 76 : 92) && Math.min(r, b) > minor * (outsideRig ? 2.1 : 2.4) + (outsideRig ? 22 : 28);
+      return balanced && excess >= (outsideRig ? 62 : 92) && Math.min(r, b) > minor * (outsideRig ? 1.85 : 2.4) + (outsideRig ? 22 : 28);
     }
     if (isGreen) {
       const excess = g - Math.max(r, b);
       const minor = Math.max(r, b);
-      return excess >= (outsideRig ? 76 : 92) && g > minor * (outsideRig ? 1.9 : 2.2) + (outsideRig ? 22 : 28);
+      return excess >= (outsideRig ? 56 : 92) && g > minor * (outsideRig ? 1.65 : 2.2) + (outsideRig ? 24 : 28);
     }
     if (isCyan) {
       const excess = Math.min(g, b) - r;
       const balanced = Math.abs(g - b) <= 60;
       const minor = r;
-      return balanced && excess >= (outsideRig ? 76 : 92) && Math.min(g, b) > minor * (outsideRig ? 2.1 : 2.4) + (outsideRig ? 22 : 28);
+      return balanced && excess >= (outsideRig ? 56 : 92) && Math.min(g, b) > minor * (outsideRig ? 1.75 : 2.4) + (outsideRig ? 24 : 28);
     }
     return false;
   };
@@ -360,17 +360,40 @@ export function extractPolishedAlpha(
   const maxB = Math.max(br, bg, bb);
   const bMask = [br === maxB, bg === maxB, bb === maxB] as const;
 
+  // Build 3rd ring for native high-res extractions where JPEG chroma bleed extends ~2-3px inward.
+  const dist3 = new Uint8Array(n);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const p = row + x;
+      if (dist1[p] || dist2[p] || rgba[p * 4 + 3]! === 0) continue;
+      if ((x > 0 && dist2[p - 1]) || (x + 1 < width && dist2[p + 1]) || (y > 0 && dist2[p - width]) || (y + 1 < height && dist2[p + width])) {
+        dist3[p] = 1;
+      }
+    }
+  }
+
   for (let p = 0; p < n; p++) {
-    const strength = dist1[p] ? 0.9 : dist2[p] ? 0.55 : 0;
+    const strength = dist1[p] ? 1.0 : dist2[p] ? 0.8 : dist3[p] ? 0.45 : 0;
     if (strength === 0) continue;
     const idx = p * 4;
     const r = rgba[idx]!;
     const g = rgba[idx + 1]!;
     const b = rgba[idx + 2]!;
     let a = rgba[idx + 3]!;
-    if (dist1[p] && isSoftChromaSliver(r, g, b)) {
-      const excess = chromaExcess(r, g, b);
-      a = Math.min(a, Math.round(a * Math.max(0, 1 - (excess - 60) / 50)));
+    if (dist1[p]) {
+      // Tighten soft anti-aliased edge matte so faint ghost fringes disappear on both dark & light backgrounds.
+      if (a < 48) {
+        a = 0;
+      } else if (a > 215) {
+        a = 255;
+      } else {
+        a = Math.round(((a - 48) / 167) * 255);
+      }
+      if (a > 0 && isSoftChromaSliver(r, g, b)) {
+        const excess = chromaExcess(r, g, b);
+        a = Math.min(a, Math.round(a * Math.max(0, 1 - (excess - 60) / 50)));
+      }
       rgba[idx + 3] = a;
       if (a === 0) {
         rgba[idx] = 0;
@@ -381,26 +404,34 @@ export function extractPolishedAlpha(
     }
     if (isMagenta) {
       const spill = Math.min(r, b) - g;
-      if (spill > 10) {
+      if (spill > (dist1[p] ? 8 : 14)) {
         const sub = Math.round(spill * strength);
         rgba[idx] = Math.max(0, r - sub);
         rgba[idx + 2] = Math.max(0, b - sub);
       }
-      if (a < 255 && colorDist(r, g, b, br, bg, bb) < softTol * 1.5) {
-        rgba[idx] = Math.min(rgba[idx]!, Math.round(g + Math.max(0, rgba[idx]! - g) * 0.25));
-        rgba[idx + 2] = Math.min(rgba[idx + 2]!, Math.round(g + Math.max(0, rgba[idx + 2]! - g) * 0.25));
+      if (a < 255 && colorDist(r, g, b, br, bg, bb) < softTol * 1.65) {
+        rgba[idx] = Math.min(rgba[idx]!, Math.round(g + Math.max(0, rgba[idx]! - g) * 0.15));
+        rgba[idx + 2] = Math.min(rgba[idx + 2]!, Math.round(g + Math.max(0, rgba[idx + 2]! - g) * 0.15));
       }
     } else if (isGreen) {
       const spill = g - Math.max(r, b);
-      if (spill > 10) {
+      if (spill > (dist1[p] ? 8 : 14)) {
         rgba[idx + 1] = Math.max(0, g - Math.round(spill * strength));
+      }
+      if (a < 255 && colorDist(r, g, b, br, bg, bb) < softTol * 1.65) {
+        const minor = Math.max(r, b);
+        rgba[idx + 1] = Math.min(rgba[idx + 1]!, Math.round(minor + Math.max(0, rgba[idx + 1]! - minor) * 0.15));
       }
     } else if (isCyan) {
       const spill = Math.min(g, b) - r;
-      if (spill > 10) {
+      if (spill > (dist1[p] ? 8 : 14)) {
         const sub = Math.round(spill * strength);
         rgba[idx + 1] = Math.max(0, g - sub);
         rgba[idx + 2] = Math.max(0, b - sub);
+      }
+      if (a < 255 && colorDist(r, g, b, br, bg, bb) < softTol * 1.65) {
+        rgba[idx + 1] = Math.min(rgba[idx + 1]!, Math.round(r + Math.max(0, rgba[idx + 1]! - r) * 0.15));
+        rgba[idx + 2] = Math.min(rgba[idx + 2]!, Math.round(r + Math.max(0, rgba[idx + 2]! - r) * 0.15));
       }
     } else {
       const d = colorDist(r, g, b, br, bg, bb);
@@ -413,7 +444,104 @@ export function extractPolishedAlpha(
       }
     }
   }
+
+  // Inward foreground color decontamination: pull semi-transparent AA edge pixels and
+  // chroma-stained 1-2px border pixels toward clean interior opaque neighbors to prevent
+  // pastel/white/cyan/magenta halos on both dark and light backgrounds.
+  const snapshot = new Uint8ClampedArray(rgba);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const p = row + x;
+      if (!dist1[p] && !dist2[p]) continue;
+      const idx = p * 4;
+      const a = snapshot[idx + 3]!;
+      if (a === 0) continue;
+      if (a < 18) {
+        rgba[idx] = 0;
+        rgba[idx + 1] = 0;
+        rgba[idx + 2] = 0;
+        rgba[idx + 3] = 0;
+        continue;
+      }
+      const r = snapshot[idx]!;
+      const g = snapshot[idx + 1]!;
+      const b = snapshot[idx + 2]!;
+      const excess = chromaExcess(r, g, b);
+      const isSemi = a < 245;
+      const isStained = excess > 22;
+      if (!isSemi && !isStained) continue;
+
+      let wSum = 0;
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      // Prefer clean opaque interior pixels outside dist1/dist2, then fall back to any opaque pixel.
+      for (let pass = 0; pass < 2 && wSum === 0; pass++) {
+        for (let dy = -3; dy <= 3; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= height) continue;
+          const nrow = ny * width;
+          for (let dx = -3; dx <= 3; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            if (nx < 0 || nx >= width) continue;
+            const q = nrow + nx;
+            const qIdx = q * 4;
+            const qa = snapshot[qIdx + 3]!;
+            if (qa < 245) continue;
+            if (pass === 0 && (dist1[q] || dist2[q])) continue;
+            const wt = 1 / (dx * dx + dy * dy);
+            wSum += wt;
+            rSum += snapshot[qIdx]! * wt;
+            gSum += snapshot[qIdx + 1]! * wt;
+            bSum += snapshot[qIdx + 2]! * wt;
+          }
+        }
+      }
+      if (wSum > 0) {
+        const nr = rSum / wSum;
+        const ng = gSum / wSum;
+        const nb = bSum / wSum;
+        const weight = isSemi ? Math.min(0.95, Math.max(0.65, 1 - (a / 255) * 0.42)) : Math.min(0.8, (excess - 16) / 40);
+        rgba[idx] = Math.round(r * (1 - weight) + nr * weight);
+        rgba[idx + 1] = Math.round(g * (1 - weight) + ng * weight);
+        rgba[idx + 2] = Math.round(b * (1 - weight) + nb * weight);
+      }
+    }
+  }
+  zeroAlphaDust(rgba, 18);
   return keep;
+}
+
+/** Fast nearest-neighbor resampler mapping `rigAlpha` to the native AI output resolution before chroma extraction. */
+export function resampleAlphaNearest(alpha: Uint8Array, srcW: number, srcH: number, dstW: number, dstH: number): Uint8Array {
+  if (srcW === dstW && srcH === dstH) return alpha;
+  const out = new Uint8Array(dstW * dstH);
+  const scaleX = srcW / Math.max(1, dstW);
+  const scaleY = srcH / Math.max(1, dstH);
+  for (let y = 0; y < dstH; y++) {
+    const sy = Math.min(srcH - 1, Math.floor(y * scaleY));
+    const srcRow = sy * srcW;
+    const dstRow = y * dstW;
+    for (let x = 0; x < dstW; x++) {
+      const sx = Math.min(srcW - 1, Math.floor(x * scaleX));
+      out[dstRow + x] = alpha[srcRow + sx]!;
+    }
+  }
+  return out;
+}
+
+/** Zero ultra-faint alpha dust left over after chroma extraction or downscaling. */
+function zeroAlphaDust(rgba: Uint8ClampedArray, minAlpha = 18): void {
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3]! < minAlpha) {
+      rgba[i] = 0;
+      rgba[i + 1] = 0;
+      rgba[i + 2] = 0;
+      rgba[i + 3] = 0;
+    }
+  }
 }
 
 /** Extract single-channel alpha array from an RGBA canvas. */
@@ -534,6 +662,7 @@ export function sliceDirectionGrid(
   }
   const srcW = imgW / cols;
   const srcH = imgH / rows;
+  const extractAtNative = srcW > cellWidth || srcH > cellHeight;
   const out: HTMLCanvasElement[] = [];
   for (let i = 0; i < cellAlphas.length; i++) {
     const col = i % cols;
@@ -544,10 +673,31 @@ export function sliceDirectionGrid(
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, col * srcW, row * srcH, srcW, srcH, 0, 0, cellWidth, cellHeight);
-    const im = ctx.getImageData(0, 0, cellWidth, cellHeight);
-    extractPolishedAlpha(im.data, cellAlphas[i]!, cellWidth, cellHeight, backdropRgb);
-    ctx.putImageData(im, 0, 0);
+    if (extractAtNative) {
+      const rawW = Math.max(cellWidth, Math.round(srcW));
+      const rawH = Math.max(cellHeight, Math.round(srcH));
+      const rawCanvas = document.createElement('canvas');
+      rawCanvas.width = rawW;
+      rawCanvas.height = rawH;
+      const rctx = rawCanvas.getContext('2d', { willReadFrequently: true })!;
+      rctx.imageSmoothingEnabled = false;
+      rctx.drawImage(img, col * srcW, row * srcH, srcW, srcH, 0, 0, rawW, rawH);
+      const rawIm = rctx.getImageData(0, 0, rawW, rawH);
+      const nativeAlpha = resampleAlphaNearest(cellAlphas[i]!, cellWidth, cellHeight, rawW, rawH);
+      extractPolishedAlpha(rawIm.data, nativeAlpha, rawW, rawH, backdropRgb);
+      rctx.putImageData(rawIm, 0, 0);
+      ctx.drawImage(rawCanvas, 0, 0, rawW, rawH, 0, 0, cellWidth, cellHeight);
+      rawCanvas.width = 0;
+      rawCanvas.height = 0;
+      const finalIm = ctx.getImageData(0, 0, cellWidth, cellHeight);
+      zeroAlphaDust(finalIm.data, 18);
+      ctx.putImageData(finalIm, 0, 0);
+    } else {
+      ctx.drawImage(img, col * srcW, row * srcH, srcW, srcH, 0, 0, cellWidth, cellHeight);
+      const im = ctx.getImageData(0, 0, cellWidth, cellHeight);
+      extractPolishedAlpha(im.data, cellAlphas[i]!, cellWidth, cellHeight, backdropRgb);
+      ctx.putImageData(im, 0, 0);
+    }
     out.push(canvas);
   }
   return out;
@@ -649,10 +799,33 @@ export async function polishHeroCard(params: {
   cleanCanvas.width = hero.width;
   cleanCanvas.height = hero.height;
   const ctx = cleanCanvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(img, 0, 0, hero.width, hero.height);
-  const im = ctx.getImageData(0, 0, hero.width, hero.height);
-  extractPolishedAlpha(im.data, hero.rigAlpha, hero.width, hero.height, backdrop.rgb);
-  ctx.putImageData(im, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const natW = img.naturalWidth || img.width || hero.width;
+  const natH = img.naturalHeight || img.height || hero.height;
+  if (natW > hero.width || natH > hero.height) {
+    const rawCanvas = document.createElement('canvas');
+    rawCanvas.width = natW;
+    rawCanvas.height = natH;
+    const rctx = rawCanvas.getContext('2d', { willReadFrequently: true })!;
+    rctx.imageSmoothingEnabled = false;
+    rctx.drawImage(img, 0, 0, natW, natH);
+    const rawIm = rctx.getImageData(0, 0, natW, natH);
+    const nativeAlpha = resampleAlphaNearest(hero.rigAlpha, hero.width, hero.height, natW, natH);
+    extractPolishedAlpha(rawIm.data, nativeAlpha, natW, natH, backdrop.rgb);
+    rctx.putImageData(rawIm, 0, 0);
+    ctx.drawImage(rawCanvas, 0, 0, natW, natH, 0, 0, hero.width, hero.height);
+    rawCanvas.width = 0;
+    rawCanvas.height = 0;
+    const finalIm = ctx.getImageData(0, 0, hero.width, hero.height);
+    zeroAlphaDust(finalIm.data, 18);
+    ctx.putImageData(finalIm, 0, 0);
+  } else {
+    ctx.drawImage(img, 0, 0, hero.width, hero.height);
+    const im = ctx.getImageData(0, 0, hero.width, hero.height);
+    extractPolishedAlpha(im.data, hero.rigAlpha, hero.width, hero.height, backdrop.rgb);
+    ctx.putImageData(im, 0, 0);
+  }
   return { rawUrl, cleanUrl: cleanCanvas.toDataURL('image/png'), cleanCanvas };
 }
 
@@ -728,6 +901,11 @@ export function composePolishedSheet(params: {
       ctx.imageSmoothingEnabled = treatment === 'standard';
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(tile, f.x, f.y, f.width, f.height);
+      if (treatment === 'standard') {
+        const slotIm = ctx.getImageData(f.x, f.y, f.width, f.height);
+        zeroAlphaDust(slotIm.data, 28);
+        ctx.putImageData(slotIm, f.x, f.y);
+      }
     }
   }
   return {
