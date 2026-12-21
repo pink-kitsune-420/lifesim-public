@@ -124,6 +124,49 @@ describe('sprite AI polish (pure helpers)', () => {
     expect(rgba[fringe * 4 + 2]!).toBeLessThan(165);
   });
 
+  it('punches out enclosed interior chroma pockets and despills dark magenta-blended outlines', () => {
+    const w = 15;
+    const h = 15;
+    const bg: [number, number, number] = [255, 0, 255];
+    const rigAlpha = new Uint8Array(w * h);
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      rgba[i * 4] = bg[0];
+      rgba[i * 4 + 1] = bg[1];
+      rgba[i * 4 + 2] = bg[2];
+      rgba[i * 4 + 3] = 255;
+    }
+    // Solid dark-outline ring (simulating arm-torso loop) enclosing an interior 3x3 #ff00ff pocket at (6..8, 6..8)
+    for (let y = 5; y <= 9; y++) {
+      for (let x = 5; x <= 9; x++) {
+        const p = y * w + x;
+        rigAlpha[p] = 255;
+        const isHole = x >= 6 && x <= 8 && y >= 6 && y <= 8;
+        if (!isHole) {
+          rgba[p * 4] = 40;
+          rgba[p * 4 + 1] = 45;
+          rgba[p * 4 + 2] = 60;
+        }
+      }
+    }
+    // Simulate a dark outline pixel blended with magenta adjacent to removed background
+    const outline = 5 * w + 7;
+    rgba[outline * 4] = 120;
+    rgba[outline * 4 + 1] = 25;
+    rgba[outline * 4 + 2] = 125;
+
+    extractPolishedAlpha(rgba, rigAlpha, w, h, bg, { dilatePx: 3, hardTol: 68, softTol: 128 });
+
+    // Enclosed interior pocket must be fully transparent
+    expect(rgba[(7 * w + 7) * 4 + 3]).toBe(0);
+    // Ring body pixels stay opaque
+    expect(rgba[(9 * w + 7) * 4 + 3]).toBe(255);
+    // Dark outline blended with magenta is despilled to near-neutral dark
+    expect(rgba[outline * 4]!).toBeLessThanOrEqual(45);
+    expect(rgba[outline * 4 + 2]!).toBeLessThanOrEqual(45);
+    expect(Math.abs(rgba[outline * 4]! - rgba[outline * 4 + 1]!)).toBeLessThanOrEqual(20);
+  });
+
   it('builds anatomy-neutral prompts including user styleNote and backdrop name', () => {
     const req = makeBaseReq({ palette: makePalette({ speciesModel: 'kemonomimi', tailStyle: 'mammalian' }) });
     const hero = buildSpritePolishPrompt(req, { hex: '#00e640', rgb: [0, 230, 64], name: 'green' }, { kind: 'hero' }, 'painterly brushwork');

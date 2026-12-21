@@ -163,7 +163,10 @@ export function extractPolishedAlpha(
     }
   };
 
-  // Seed from image borders and every pixel outside the dilated rig keep-mask.
+  const [br, bg, bb] = backdropRgb;
+
+  // Seed from image borders, every pixel outside the dilated rig keep-mask,
+  // and strongly chroma-matched interior pockets (e.g. arm-torso / leg gaps).
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
@@ -175,10 +178,13 @@ export function extractPolishedAlpha(
         rgba[p * 4 + 3] = 0;
         removed[p] = 1;
         push(p);
-      } else if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+      } else {
         const idx = p * 4;
-        const d = colorDist(rgba[idx]!, rgba[idx + 1]!, rgba[idx + 2]!, backdropRgb[0], backdropRgb[1], backdropRgb[2]);
-        if (d < softTol) push(p);
+        const d = colorDist(rgba[idx]!, rgba[idx + 1]!, rgba[idx + 2]!, br, bg, bb);
+        const isBorder = x === 0 || y === 0 || x === width - 1 || y === height - 1;
+        if (d <= hardTol || (rigAlpha[p]! < 128 && d <= hardTol * 1.25) || (isBorder && d < softTol)) {
+          push(p);
+        }
       }
     }
   }
@@ -187,9 +193,9 @@ export function extractPolishedAlpha(
     const p = queue[head++]!;
     const idx = p * 4;
     if (keep[p]) {
-      const d = colorDist(rgba[idx]!, rgba[idx + 1]!, rgba[idx + 2]!, backdropRgb[0], backdropRgb[1], backdropRgb[2]);
+      const d = colorDist(rgba[idx]!, rgba[idx + 1]!, rgba[idx + 2]!, br, bg, bb);
       if (d >= softTol) continue;
-      if (d <= hardTol) {
+      if (d <= hardTol || (rigAlpha[p]! < 128 && d <= hardTol * 1.25)) {
         rgba[idx] = 0;
         rgba[idx + 1] = 0;
         rgba[idx + 2] = 0;
@@ -214,37 +220,82 @@ export function extractPolishedAlpha(
     if (y + 1 < height) push(p + width);
   }
 
-  // Neutralize chroma spill on boundary pixels adjacent to removed background.
-  const [br, bg, bb] = backdropRgb;
-  const maxB = Math.max(br, bg, bb);
-  const bMask = [br === maxB, bg === maxB, bb === maxB] as const;
+  // Build 2-pixel boundary rings around removed background for targeted VFX chroma despill.
+  const dist1 = new Uint8Array(n);
+  const dist2 = new Uint8Array(n);
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const p = row + x;
-      const idx = p * 4;
-      const a = rgba[idx + 3]!;
+      const a = rgba[p * 4 + 3]!;
       if (a === 0) continue;
-      const nearRemoved =
+      if (
         a < 255 ||
         (x > 0 && removed[p - 1]) ||
         (x + 1 < width && removed[p + 1]) ||
         (y > 0 && removed[p - width]) ||
-        (y + 1 < height && removed[p + width]);
-      if (!nearRemoved) continue;
-      const r = rgba[idx]!;
-      const g = rgba[idx + 1]!;
-      const b = rgba[idx + 2]!;
+        (y + 1 < height && removed[p + width])
+      ) {
+        dist1[p] = 1;
+      }
+    }
+  }
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const p = row + x;
+      if (dist1[p] || rgba[p * 4 + 3]! === 0) continue;
+      if ((x > 0 && dist1[p - 1]) || (x + 1 < width && dist1[p + 1]) || (y > 0 && dist1[p - width]) || (y + 1 < height && dist1[p + width])) {
+        dist2[p] = 1;
+      }
+    }
+  }
+
+  const isMagenta = br > 200 && bb > 200 && bg < 80;
+  const isGreen = bg > 200 && br < 80 && bb < 100;
+  const isCyan = bg > 200 && bb > 200 && br < 80;
+  const maxB = Math.max(br, bg, bb);
+  const bMask = [br === maxB, bg === maxB, bb === maxB] as const;
+
+  for (let p = 0; p < n; p++) {
+    const strength = dist1[p] ? 0.9 : dist2[p] ? 0.55 : 0;
+    if (strength === 0) continue;
+    const idx = p * 4;
+    const r = rgba[idx]!;
+    const g = rgba[idx + 1]!;
+    const b = rgba[idx + 2]!;
+    const a = rgba[idx + 3]!;
+    if (isMagenta) {
+      const spill = Math.min(r, b) - g;
+      if (spill > 10) {
+        const sub = Math.round(spill * strength);
+        rgba[idx] = Math.max(0, r - sub);
+        rgba[idx + 2] = Math.max(0, b - sub);
+      }
+      if (a < 255 && colorDist(r, g, b, br, bg, bb) < softTol * 1.5) {
+        rgba[idx] = Math.min(rgba[idx]!, Math.round(g + Math.max(0, rgba[idx]! - g) * 0.25));
+        rgba[idx + 2] = Math.min(rgba[idx + 2]!, Math.round(g + Math.max(0, rgba[idx + 2]! - g) * 0.25));
+      }
+    } else if (isGreen) {
+      const spill = g - Math.max(r, b);
+      if (spill > 10) {
+        rgba[idx + 1] = Math.max(0, g - Math.round(spill * strength));
+      }
+    } else if (isCyan) {
+      const spill = Math.min(g, b) - r;
+      if (spill > 10) {
+        const sub = Math.round(spill * strength);
+        rgba[idx + 1] = Math.max(0, g - sub);
+        rgba[idx + 2] = Math.max(0, b - sub);
+      }
+    } else {
       const d = colorDist(r, g, b, br, bg, bb);
       if (d < softTol * 1.45) {
         const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
         const mix = Math.max(0.25, Math.min(0.85, 1 - d / (softTol * 1.45)));
-        const nr = bMask[0] ? Math.round(r * (1 - mix) + lum * mix) : r;
-        const ng = bMask[1] ? Math.round(g * (1 - mix) + lum * mix) : g;
-        const nb = bMask[2] ? Math.round(b * (1 - mix) + lum * mix) : b;
-        rgba[idx] = nr;
-        rgba[idx + 1] = ng;
-        rgba[idx + 2] = nb;
+        rgba[idx] = bMask[0] ? Math.round(r * (1 - mix) + lum * mix) : r;
+        rgba[idx + 1] = bMask[1] ? Math.round(g * (1 - mix) + lum * mix) : g;
+        rgba[idx + 2] = bMask[2] ? Math.round(b * (1 - mix) + lum * mix) : b;
       }
     }
   }
