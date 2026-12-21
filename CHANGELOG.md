@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Added optional two-stage **AI Polish** to the Studio / Animation Lab **Sprites** preview: lock a 2-view Hero reference card, then restyle each direction's 8-frame `4 × 2` grid with auto-contrasting chroma extraction, a generous dilated rig keep-mask, spill defringing, Before/After toggle, per-direction reroll, IndexedDB persistence, and instant recomposition across Standard, Modern, and Retro treatments without extra AI calls. Added an offline **Export Polish Kit** ZIP (works with AI off) and `/images/edits` multipart support for OpenAI-compatible image backends.
+
 - Added an animated **Sprites** preview and ZIP export in Studio / Animation Lab for side-scroller (left/right), top-down eight-direction (50° tilt), and top-down four-direction (cardinal subset) sheets. Preview idle or walk loops in **Standard** (`128 × 148`), **Modern** (`80 × 92`), or **Retro** (`56 × 64`) treatments at native and enlarged scale with playback, stepping, phase-preserving direction switches, light/dark backgrounds, bounded caching, and automatic whole-character fallback to flat-from-3D when a character or view uses features the 2D puppet does not draw.
 
 - Fixed full-length trousers in the illustrated 2D puppet leaving a narrow skin edge exposed along the front of the leg in profile.

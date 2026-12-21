@@ -105,3 +105,98 @@ test('Sprite preview bakes, steps, preserves phase across directions, invalidate
   expect(await stage.evaluate((el) => ({ ...el.dataset }))).toEqual(beforeDataset);
   await expect(badge).toHaveText(badgeBefore!);
 });
+
+test('AI Polish explains disabled state offline and exports a Polish Kit ZIP', async ({ page }) => {
+  test.slow();
+  await page.goto('/#animation-lab');
+  await page.getByRole('button', { name: 'Sprites', exact: true }).first().click();
+  const preview = page.getByRole('region', { name: 'Sprite preview' });
+  await preview.getByRole('button', { name: 'Export sprite ZIP', exact: true }).waitFor({ timeout: 90000 });
+  await preview.getByRole('button', { name: /AI Polish/ }).click();
+  const polishRegion = preview.getByRole('region', { name: 'AI Polish controls' });
+  await expect(polishRegion).toContainText('Connect an Image AI server in Model Setup');
+  await expect(polishRegion.getByRole('button', { name: 'Lock Hero', exact: true })).toBeDisabled();
+
+  const kitDlPromise = page.waitForEvent('download');
+  await polishRegion.getByRole('button', { name: 'Export Polish Kit', exact: true }).click();
+  const kitDl = await kitDlPromise;
+  expect(kitDl.suggestedFilename()).toMatch(/-polish-kit\.zip$/);
+  const kitText = (await readFile((await kitDl.path())!)).toString('utf8');
+  expect(kitText).toContain('hero-init.png');
+  expect(kitText).toContain('polish-kit.json');
+  expect(kitText).toContain('rows/S-init.png');
+  expect(kitText).toContain('rows/S-mask.png');
+});
+
+test('AI Polish runs two-stage mock polish and switches treatments with zero extra HTTP calls', async ({ page }) => {
+  test.slow();
+  const editCalls: number[] = [];
+  await page.route('http://mock-ai.local/v1/images/edits', async (route) => {
+    editCalls.push(Date.now());
+    const pngB64 = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#00e640';
+      ctx.fillRect(0, 0, 64, 64);
+      ctx.fillStyle = '#4466aa';
+      ctx.fillRect(20, 14, 24, 40);
+      return c.toDataURL('image/png').split(',')[1]!;
+    });
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: [{ b64_json: pngB64 }] }),
+    });
+  });
+
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'lifesim.settings.v1',
+      JSON.stringify({
+        scenes: { source: 'openai', endpoint: 'http://mock-ai.local/v1', checkpoint: 'gpt-image-1' },
+      }),
+    );
+  });
+  await page.goto('/#animation-lab');
+  await page.getByRole('button', { name: 'Sprites', exact: true }).first().click();
+  const preview = page.getByRole('region', { name: 'Sprite preview' });
+  await preview.getByRole('button', { name: 'Export sprite ZIP', exact: true }).waitFor({ timeout: 90000 });
+  await preview.getByRole('button', { name: /AI Polish/ }).click();
+  const polishRegion = preview.getByRole('region', { name: 'AI Polish controls' });
+
+  await expect(polishRegion.getByRole('button', { name: 'Lock Hero', exact: true })).toBeEnabled();
+  await polishRegion.getByRole('button', { name: 'Lock Hero', exact: true }).click();
+  await expect(polishRegion.locator('img.hero-thumb')).toBeVisible({ timeout: 30000 });
+  expect(editCalls).toHaveLength(1);
+
+  await polishRegion.getByRole('button', { name: 'Polish S', exact: true }).click();
+  await expect(polishRegion.getByRole('button', { name: /Showing: AI Polished/ })).toBeVisible({ timeout: 30000 });
+  expect(editCalls).toHaveLength(2);
+
+  // Toggle Before / After
+  await polishRegion.getByRole('button', { name: 'Showing: AI Polished', exact: true }).click();
+  await expect(polishRegion.getByRole('button', { name: 'Showing: Original', exact: true })).toBeVisible();
+  await polishRegion.getByRole('button', { name: 'Showing: Original', exact: true }).click();
+  await expect(polishRegion.getByRole('button', { name: 'Showing: AI Polished', exact: true })).toBeVisible();
+
+  // Switch Standard -> Modern: must reuse cached high-res polished cells with zero extra AI calls.
+  await preview.getByLabel('Sprite treatment').selectOption('modern');
+  await preview.getByRole('button', { name: 'Export sprite ZIP', exact: true }).waitFor({ timeout: 90000 });
+  await expect(preview.getByLabel('Native sprite')).toHaveAttribute('width', '80');
+  await expect(preview).toContainText('+ AI');
+  expect(editCalls).toHaveLength(2);
+
+  // Export polished sprite ZIP and check aiPolish metadata in sprites.json.
+  const aiDlPromise = page.waitForEvent('download');
+  await preview.getByRole('button', { name: 'Export sprite ZIP', exact: true }).click();
+  const aiDl = await aiDlPromise;
+  expect(aiDl.suggestedFilename()).toMatch(/-modern-ai\.zip$/);
+  const aiText = (await readFile((await aiDl.path())!)).toString('utf8');
+  const start = aiText.indexOf('{', aiText.indexOf('sprites.json'));
+  const aiMeta = JSON.parse(aiText.slice(start, aiText.lastIndexOf('}', aiText.indexOf('PK\u0001\u0002', start)) + 1));
+  expect(aiMeta.aiPolish).toBeDefined();
+  expect(aiMeta.aiPolish.polishedDirections).toEqual(['S']);
+  expect(aiMeta.aiPolish.strength).toBe('creative');
+});

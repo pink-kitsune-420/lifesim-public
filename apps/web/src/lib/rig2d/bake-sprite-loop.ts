@@ -10,7 +10,29 @@ import { evaluateRig2DFrame } from './rig2d-skeleton';
 import { withSpriteBaker } from './sprite-baker-2d';
 import { spriteLayout, spriteStride, type SpriteManifest, type SpriteRequest } from './sprite-loop';
 
-export type SpriteSheet = { canvas: HTMLCanvasElement; meta: SpriteManifest };
+export const SPRITE_AI_CELL = { width: 256, height: 296 } as const;
+
+export type SpritePolishMeta = {
+  strength: 'subtle' | 'creative' | 'bold';
+  styleNote: string;
+  heroSeed: number;
+  providerId: string;
+  polishedDirections: string[];
+  cellWidth: number;
+  cellHeight: number;
+};
+
+export type SpriteSheet = {
+  canvas: HTMLCanvasElement;
+  meta: SpriteManifest & { aiPolish?: SpritePolishMeta };
+};
+
+export type SpriteSourceFrames = {
+  frames: HTMLCanvasElement[];
+  meta: SpriteManifest;
+  cellWidth: number;
+  cellHeight: number;
+};
 
 function surface(width: number, height: number) {
   const canvas = document.createElement('canvas');
@@ -19,22 +41,24 @@ function surface(width: number, height: number) {
   return canvas.getContext('2d')!;
 }
 
-/** One disposable actor, one atlas. Never seek the live actor or move a Studio camera. */
-export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal, progress: (n: number) => void): Promise<SpriteSheet> {
+/** Shared disposable-actor baker emitting one frame per (direction, index) slot into `onFrame`. */
+async function renderLoopFrames(
+  request: SpriteRequest,
+  meta: SpriteManifest,
+  renderScale: number,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+  onFrame: (source: HTMLCanvasElement, slotIndex: number, frame: SpriteManifest['frames'][number]) => void,
+): Promise<void> {
   signal.throwIfAborted();
-  const meta = spriteLayout(request);
-  const runBake = async (baker: Parameters<Parameters<typeof withSpriteBaker>[0]>[0] | null): Promise<SpriteSheet> => {
+  const runBake = async (baker: Parameters<Parameters<typeof withSpriteBaker>[0]>[0] | null): Promise<void> => {
     signal.throwIfAborted();
-    const { palette, style, clip, treatment } = request;
+    const { palette, style, clip } = request;
     const pose = BUILTIN_POSES['studio-stand'];
     const { frameWidth, frameHeight, frameCount, durationMs } = meta;
-    const sheet = surface(meta.sheetWidth, meta.sheetHeight);
-    sheet.imageSmoothingEnabled = true;
-    sheet.imageSmoothingQuality = 'high';
-    const scale = 4;
-    const width = frameWidth * scale;
-    const height = frameHeight * scale;
-    const ppm = meta.pixelsPerMetre * scale;
+    const width = frameWidth * renderScale;
+    const height = frameHeight * renderScale;
+    const ppm = meta.pixelsPerMetre * renderScale;
     const drawing = meta.renderer === 'puppet' ? surface(width, height) : null;
     const camera = new OrthographicCamera(-width / (2 * ppm), width / (2 * ppm), 1, -1, 0.05, 20);
     const profile = resolveStyleProfile(style.render);
@@ -67,7 +91,8 @@ export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal
         const index = tick / interval;
         for (let i = index; i < meta.frames.length; i += frameCount) {
           signal.throwIfAborted();
-          const { yawDeg, pitchDeg, anchor, x, y } = meta.frames[i]!;
+          const frameMeta = meta.frames[i]!;
+          const { yawDeg, pitchDeg, anchor } = frameMeta;
           let source: HTMLCanvasElement;
           if (meta.renderer === 'puppet' && drawing) {
             drawing.clearRect(0, 0, width, height);
@@ -81,8 +106,8 @@ export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal
               stageMetres: true,
               stageWidth: width,
               stageHeight: height,
-              centerX: anchor.x * scale,
-              groundY: anchor.y * scale,
+              centerX: anchor.x * renderScale,
+              groundY: anchor.y * renderScale,
               // evaluateRig2DFrame scales figureHeightPx by heightFactor; liveJoints3D already includes it.
               figureHeightPx: (ppm * 1.68) / heightFactor,
               yawDeg: -yawDeg,
@@ -107,7 +132,7 @@ export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal
             source = drawing.canvas;
           } else if (baker) {
             // A fixed world origin in an asymmetric frustum keeps the floor still through the stride.
-            camera.top = (anchor.y * scale) / ppm;
+            camera.top = (anchor.y * renderScale) / ppm;
             camera.bottom = camera.top - height / ppm;
             camera.position.setFromSphericalCoords(5, MathUtils.degToRad(90 - pitchDeg), MathUtils.degToRad(yawDeg));
             camera.lookAt(0, 0, 0);
@@ -138,17 +163,11 @@ export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal
           } else {
             throw new Error('Sprite baking needs WebGL 2.');
           }
-          const tile =
-            treatment === 'standard' ? source : renderPixelGrid(source, { preset: treatment, targetHeight: frameHeight, transparent: true });
-          if (!tile) throw new Error('Cannot draw sprite pixels.');
-          sheet.imageSmoothingEnabled = treatment === 'standard';
-          sheet.imageSmoothingQuality = 'high';
-          sheet.drawImage(tile, x, y, frameWidth, frameHeight);
+          onFrame(source, i, frameMeta);
         }
         progress(index + 1);
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      return { canvas: sheet.canvas, meta };
     } finally {
       if (drawing) {
         drawing.canvas.width = 0;
@@ -161,11 +180,50 @@ export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal
   return meta.renderer === 'puppet' ? runBake(null) : withSpriteBaker(runBake);
 }
 
-export async function spriteZip({ canvas, meta }: SpriteSheet) {
+/** One disposable actor, one atlas. Never seek the live actor or move a Studio camera. */
+export async function bakeSpriteLoop(request: SpriteRequest, signal: AbortSignal, progress: (n: number) => void): Promise<SpriteSheet> {
+  const meta = spriteLayout(request);
+  const sheet = surface(meta.sheetWidth, meta.sheetHeight);
+  sheet.imageSmoothingEnabled = true;
+  sheet.imageSmoothingQuality = 'high';
+  await renderLoopFrames(request, meta, 4, signal, progress, (source, _i, { x, y, width, height }) => {
+    const tile =
+      request.treatment === 'standard' ? source : renderPixelGrid(source, { preset: request.treatment, targetHeight: height, transparent: true });
+    if (!tile) throw new Error('Cannot draw sprite pixels.');
+    sheet.imageSmoothingEnabled = request.treatment === 'standard';
+    sheet.imageSmoothingQuality = 'high';
+    sheet.drawImage(tile, x, y, width, height);
+  });
+  return { canvas: sheet.canvas, meta };
+}
+
+/** Bake high-res (2× standard, typically 256×296) transparent frames for AI Polish grids. */
+export async function bakeSpriteSourceFrames(
+  request: Omit<SpriteRequest, 'treatment'>,
+  signal: AbortSignal,
+  progress: (n: number) => void = () => {},
+): Promise<SpriteSourceFrames> {
+  const fullRequest: SpriteRequest = { ...request, treatment: 'standard' };
+  const meta = spriteLayout(fullRequest);
+  const cellWidth = meta.frameWidth * 2;
+  const cellHeight = meta.frameHeight * 2;
+  const frames: HTMLCanvasElement[] = new Array(meta.frames.length);
+  await renderLoopFrames(fullRequest, meta, 4, signal, progress, (source, slotIndex) => {
+    const cell = surface(cellWidth, cellHeight);
+    cell.imageSmoothingEnabled = true;
+    cell.imageSmoothingQuality = 'high';
+    cell.drawImage(source, 0, 0, cellWidth, cellHeight);
+    frames[slotIndex] = cell.canvas;
+  });
+  return { frames, meta, cellWidth, cellHeight };
+}
+
+export async function spriteZip({ canvas, meta }: SpriteSheet, extraMeta?: Record<string, unknown>) {
   const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!png) throw new Error('Could not encode sprite sheet.');
+  const manifest = extraMeta ? { ...meta, ...extraMeta } : meta;
   return createZipBlob([
     { name: meta.image, data: new Uint8Array(await png.arrayBuffer()) },
-    { name: 'sprites.json', data: JSON.stringify(meta, null, 2) },
+    { name: 'sprites.json', data: JSON.stringify(manifest, null, 2) },
   ]);
 }
