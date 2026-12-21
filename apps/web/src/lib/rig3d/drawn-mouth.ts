@@ -112,7 +112,7 @@ export interface DrawnMouthParts {
 export interface DrawnMouth {
   readonly variant: DrawnTeeth;
   /** Align the drawing with the painted seam, without moving anatomy or contact points. */
-  alignToLips(head: THREE.Object3D, offset: THREE.Vector3): void;
+  alignToLips(head: THREE.Object3D, offset: THREE.Vector3, shadeTeeth?: boolean): void;
   readonly materials: THREE.Material[];
   /** Draw the mouth (`on`) or show the anatomy, for the mouth opening (0..1; the last one when left out). */
   update(on: boolean, aperture?: number): void;
@@ -170,7 +170,7 @@ export function createDrawnMouth(parts: DrawnMouthParts): DrawnMouth {
   return {
     variant,
     materials: [...Object.values(mats), ...braces.values()],
-    alignToLips(head, offset) {
+    alignToLips(head, offset, shadeTeeth = false) {
       // Three rebuilds modelViewMatrix immediately before each material callback. Shift just that draw,
       // including the separate ink ID pass. Never write the mesh's transform or its world matrix.
       const basis = new THREE.Matrix3();
@@ -183,8 +183,19 @@ export function createDrawnMouth(parts: DrawnMouthParts): DrawnMouth {
         matrix[13] += delta.y;
         matrix[14] += delta.z;
       };
+      const shade = new THREE.Color(C.interior);
       for (const material of this.materials) {
-        material.onBeforeRender = (_r, _s, camera, _g, object) => shift(camera, object);
+        const enamel = material === mats.band || material === mats.teeth || material === mats.gold;
+        const original = enamel ? (material as THREE.MeshBasicMaterial).color.clone() : null;
+        material.onBeforeRender = (_r, _s, camera, _g, object) => {
+          shift(camera, object);
+          if (original) {
+            // The first sliver of the aperture is in the shadow of the lip.
+            const light =
+              shadeTeeth && (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? THREE.MathUtils.smoothstep(lastAperture, 0.1, 0.23) : 1;
+            (material as THREE.MeshBasicMaterial).color.copy(shade).lerp(original, light);
+          }
+        };
       }
       for (const mesh of [parts.upperBand, parts.lowerBand, ...swaps.map((s) => s.mesh)]) mesh.userData.inkMouthShift = shift;
     },

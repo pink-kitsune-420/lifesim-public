@@ -46,13 +46,14 @@ export function drawAnimeEye(
   outlineW: number,
   isProfile = false,
   zScale = 1,
+  tapered = false,
 ): void {
   const f = frame.face;
   const v = frame.vitals;
   const makeup = palette.makeupConfig;
   const tiredDroop = v.tiredness * 0.26;
   const openRatio = clamp((1 - blink) * (1 + f.wideEyes * 0.22 - f.eyeSquint * 0.28 - tiredDroop), 0.05, 1.25);
-  const effH = h * openRatio;
+  const effH = h * (tapered ? Math.max(0, openRatio - 0.05) / 0.95 : openRatio);
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -73,7 +74,12 @@ export function drawAnimeEye(
   }
 
   // Closed or blinking eye -> graceful curved anime eyelash arch
-  if (openRatio < 0.16) {
+  if (tapered && openRatio <= 0.05) {
+    drawTaperedLid(ctx, w, h, 0, side, outlineW, zScale, style, palette, skinInk);
+    ctx.restore();
+    return;
+  }
+  if (!tapered && openRatio < 0.16) {
     const smileLift = f.smile > 0.45 ? -h * 0.35 : h * 0.22;
     ctx.beginPath();
     ctx.moveTo(-w * 0.98, 0);
@@ -176,6 +182,12 @@ export function drawAnimeEye(
   }
   ctx.restore();
 
+  if (tapered) {
+    drawTaperedLid(ctx, w, h, effH, side, outlineW, zScale, style, palette, skinInk);
+    ctx.restore();
+    return;
+  }
+
   // Sculpted upper eyelash ribbon (graceful outer sweep, crisp anime open-bottom look!)
   const lashW = Math.max(0.75 * zScale, outlineW * (1.0 + style.render.lashes * 0.72));
   const wingExtra = makeup?.eyelinerStyle === 'winged' || makeup?.eyelinerStyle === 'dramatic' ? w * 0.24 : w * 0.08;
@@ -206,6 +218,51 @@ export function drawAnimeEye(
   }
 
   ctx.restore();
+}
+
+// Mirror the outer corner, keeping iris motion and highlights in screen order.
+// Use the aperture's own control points all the way through a blink.
+function drawTaperedLid(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  open: number,
+  side: number,
+  outline: number,
+  scale: number,
+  style: ArtStylePreset,
+  palette: RigPalette,
+  ink: string,
+) {
+  const liner = palette.makeupConfig?.eyelinerStyle;
+  const wing = liner === 'dramatic' || liner === 'winged' ? 1.32 : 1.14;
+  const t = Math.max(0.75 * scale, outline * (1 + style.render.lashes * 0.72));
+  const arc = h * 0.32 * (1 - clamp(open / (h * 0.35), 0, 1));
+  ctx.scale(side, 1);
+  ctx.fillStyle = '#1d1524';
+  ctx.beginPath();
+  ctx.moveTo(-w, open * 0.08);
+  ctx.bezierCurveTo(-w * 0.62, arc - open * 1.08 - t * 0.85, w * 0.54, arc - open * 1.08 - t * 1.18, w * 0.94, -t * 0.95);
+  ctx.lineTo(w * wing, -t * 1.38);
+  ctx.lineTo(w * 0.99, t * 0.35);
+  ctx.bezierCurveTo(w * 0.55, arc - open * 1.08 + t * 0.54, -w * 0.6, arc - open * 1.08 + t * 0.27, -w, open * 0.08);
+  ctx.fill();
+  if (open < h * 0.12) return;
+  ctx.globalAlpha *= Math.min(1, (open / h - 0.12) * 2);
+  ctx.fillStyle = rgbaOf(ink, 0.65);
+  ctx.beginPath();
+  ctx.moveTo(w * 0.96, open * 0.18);
+  ctx.quadraticCurveTo(w * 0.74, open * 0.69, w * 0.32, open * 0.72);
+  ctx.quadraticCurveTo(w * 0.77, open * 0.78, w * 0.96, open * 0.18);
+  ctx.fill();
+  if (style.render.line > 0.2) {
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.66, -open * 0.78 - t);
+    ctx.quadraticCurveTo(0, -open * 1.34 - t, w * 0.66, -open * 0.81 - t);
+    ctx.strokeStyle = rgbaOf(ink, 0.43);
+    ctx.lineWidth = t * 0.19;
+    ctx.stroke();
+  }
 }
 
 export function drawAnimeMouth(
@@ -374,6 +431,7 @@ export function drawAnimeBrows(
   style: ArtStylePreset,
   layout: AnimeFaceLayout,
   ink: AnimeFaceInk,
+  tapered = false,
 ): void {
   const f = frame.face;
   const v = frame.vitals;
@@ -385,6 +443,23 @@ export function drawAnimeBrows(
   const browPinch = (f.browsFurrow + v.stressCue * 0.45) * r * 0.08;
   ctx.strokeStyle = browCol;
   ctx.lineWidth = Math.max(0.42 * zScale, outlineW * (palette.browShape === 'thick' ? 1.05 : 0.74));
+  if (tapered) {
+    const thickness = ctx.lineWidth * 1.65;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(faceShiftX + side * eyeSpan, eyeY + browLift - eyeH * 1.32);
+      ctx.scale(side, 1);
+      ctx.fillStyle = browCol;
+      ctx.beginPath();
+      ctx.moveTo(-eyeW * 0.86, browPinch);
+      ctx.bezierCurveTo(-eyeW * 0.54, browPinch - thickness, eyeW * 0.42, -eyeH * 0.45, eyeW, 0);
+      ctx.quadraticCurveTo(eyeW * 0.51, -eyeH * 0.22, -eyeW * 0.78, browPinch + thickness * 0.54);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    return;
+  }
   ctx.lineCap = 'round';
   if (isProfile) {
     ctx.beginPath();

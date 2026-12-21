@@ -12,6 +12,7 @@ import {
   type InkFaceWindows,
   type PaintedFace,
 } from '../src/lib/rig3d';
+import { getUniversalHumanAsset } from '../src/lib/rig3d/universal-human-data';
 import { preprocessDefines } from './shader-test-utils';
 
 // Phase 4: the anime styles paint the puppet's face (eyes, brows, nose tick, mouth, blush) onto the 3D head, with
@@ -385,6 +386,110 @@ describe('painted anime face (Phase 4)', () => {
       rig.setInspectionVisibility!({ interiorPortId: null });
       expect(influences()).toEqual([1, 1, 1]);
       expect(pos.array).toEqual(original);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it.each(['soft-anime-cel', 'semi-realistic-anime'] as const)('rounds both %s sockets and keeps the bridge fixed in perspective', (style) => {
+    const rig = build(style);
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const pf = painted(rig)!;
+      const camera = new THREE.PerspectiveCamera();
+      const { origin, k } = pf.frame;
+      const spacing = 123 / k;
+      const pos = head.geometry.getAttribute('position');
+      const point = new THREE.Vector3();
+      const delta = new THREE.Vector3();
+      const sample = (yaw: number) => {
+        camera.position.copy(origin).add(new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
+        camera.updateMatrixWorld(true);
+        pf.view(camera, new THREE.Matrix4(), [head]);
+        const depths: number[][] = [[], []];
+        let tip = 0;
+        for (let i = 0; i < pos.count; i++) {
+          point.fromBufferAttribute(pos, i).sub(origin).divideScalar(spacing);
+          if (point.z < -0.29) continue;
+          const { x, y } = point;
+          const socket = Math.abs(Math.abs(x) - 0.5) < 0.09 && Math.abs(y) < 0.1;
+          const nose = Math.abs(x) < 0.05 && y < -0.46 && y > -0.81;
+          if (!socket && !nose) continue;
+          head.geometry.morphAttributes.position!.forEach((a, j) =>
+            point.addScaledVector(delta.fromBufferAttribute(a, i), head.morphTargetInfluences![j]! / spacing),
+          );
+          if (nose) tip = Math.max(tip, point.z);
+          if (socket) depths[x < 0 ? 0 : 1]!.push(point.z);
+        }
+        for (const d of depths) {
+          expect(d.length).toBeGreaterThan(8);
+          // The previous spherical fill left a step between the rim and the socket back.
+          expect(Math.max(...d) - Math.min(...d)).toBeLessThan(0.07);
+        }
+        expect(pf.uniforms.uFaceEyeBias.value.length()).toBe(0);
+        expect(pf.uniforms.uFaceEyeWiden.value.toArray()).toEqual([1, 1]);
+        return tip;
+      };
+      const front = sample(0);
+      expect(front).toBeGreaterThan(0.5);
+      expect(front).toBeLessThan(0.65);
+      for (const angle of [-90, -50, -28, 28, 50, 90]) expect(sample(THREE.MathUtils.degToRad(angle))).toBeCloseTo(front, 6);
+      pf.view(new THREE.OrthographicCamera(), new THREE.Matrix4(), [head]);
+      expect(head.morphTargetInfluences).toHaveLength(6);
+      expect(pf.uniforms.uFacePaintMap.value).toBe(pf.texture);
+    } finally {
+      rig.dispose();
+    }
+  });
+
+  it('seals both lips after speech and shades the first sliver of enamel only in perspective', () => {
+    const rig = build('soft-anime-cel');
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const pf = painted(rig)!;
+      const cam = new THREE.PerspectiveCamera();
+      const band = rig.root.getObjectByName('teeth_band_upper') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+      const { lipRings, headSrc } = getUniversalHumanAsset();
+      const rim = lipRings[0]!.map((s) => headSrc.indexOf(s));
+      const color = (camera: THREE.Camera) => {
+        band.material.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), camera, band.geometry, band, null!);
+        return band.material.color.getHexString();
+      };
+      const sample = (lipOpen: number) => {
+        rig.setOralState!({ action: 'auto', mode: 'rest', lipOpen, jawOpen: lipOpen });
+        rig.update(1 / 30, 1);
+        pf.view(cam, new THREE.Matrix4(), [head]);
+        const edge = (j: number) => {
+          const i = rim[j]!;
+          const point = new THREE.Vector3().fromBufferAttribute(head.geometry.getAttribute('position'), i);
+          head.geometry.morphAttributes.position!.forEach((a, t) =>
+            point.addScaledVector(new THREE.Vector3().fromBufferAttribute(a, i), head.morphTargetInfluences![t]!),
+          );
+          return point;
+        };
+        if (lipOpen === 0) {
+          for (const side of [1, -1]) {
+            for (const [i, j] of [0, 2, 4, 6, 8, 10, 11].entries()) {
+              expect(edge((38 + side * j) % 38).distanceTo(edge(19 - side * i))).toBeLessThan(0.00001);
+            }
+          }
+        }
+        return edge(0).y - edge(19).y;
+      };
+      rig.setOralState!({ mode: 'speaking', action: 'speaking', speechText: 'Hello' });
+      for (let i = 0; i < 12; i++) rig.update(1 / 30, i / 30);
+      expect(sample(0.7)).toBeGreaterThan(0.01);
+      expect(color(cam)).toBe('ffffff');
+      expect(sample(0.05)).toBeGreaterThan(0);
+      expect(color(cam)).toBe('6a2331');
+      expect(color(new THREE.OrthographicCamera())).toBe('ffffff');
+      expect(sample(0)).toBeCloseTo(0, 6);
+      pf.paint({ ...NEUTRAL_FACE, jawOpen: 0.01, lipPart: -1 });
+      pf.view(cam, new THREE.Matrix4(), [head]);
+      expect(head.morphTargetInfluences![7]).toBeGreaterThan(0.97);
+      pf.paint({ ...NEUTRAL_FACE, jawOpen: 0.01, lipPart: 0 });
+      pf.view(cam, new THREE.Matrix4(), [head]);
+      expect(head.morphTargetInfluences![7]).toBe(0);
     } finally {
       rig.dispose();
     }

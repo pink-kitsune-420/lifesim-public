@@ -1295,6 +1295,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // Painted eyes replace the eyeballs and lashes. The face's corrective shapes follow the head's angle to the camera.
   const paintedFace: PaintedFace | null = paintsFace
     ? createPaintedFace({
+        human: ev,
         pal: { ...pal, makeupConfig: resolveMakeupConfig(pal, ramps) },
         render,
         profile,
@@ -1330,7 +1331,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     drawn: !!paintedFace,
   });
   facialGroup.add(oralRig.group);
-  if (paintedFace?.mouthOffset) oralRig.drawnMouth?.alignToLips(facialGroup, paintedFace.mouthOffset);
+  if (paintedFace?.mouthOffset) oralRig.drawnMouth?.alignToLips(facialGroup, paintedFace.mouthOffset, paintedFace.sculpt);
   // The visible lip opening carries the line. Avoid drawing each tooth as a separate contour inside it.
   if (paintedFace) oralRig.group.userData.skipInteriorInk = true;
   const poseLips = createLipPose(ev, headGeo);

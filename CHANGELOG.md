@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- In 3D, Soft Anime Cel and Semi-Realistic Anime now give human faces smoother eye sockets, tapered lashes and brows, and a consistent nose shape through turns. Lips ease closed after speech and keep the teeth in shadow as they meet. The 2D puppet, 2.5D view and mouth inspection keep their existing appearance.
+
 - Removed jagged lines across the hips and knees of trousers in 3D and 2.5D anime views.
 
 - Fixed invisible faces and body skin in Animation Lab and other anime views on Firefox with Mesa graphics.
