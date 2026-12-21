@@ -36,6 +36,9 @@
     exportStatus,
     exportSpriteSheet2D,
     openSprites,
+    openPolish2D,
+    aiPolish2DAvailable = false,
+    aiPolish2DStatus = 'none',
     importVrm,
     useBuiltIn,
     exportGlb,
@@ -52,6 +55,7 @@
     mobileToolsOpen = $bindable(),
     angleSetId = $bindable('studio'),
     snapToViews = $bindable(true),
+    showAiPolish2D = $bindable(true),
   }: {
     flying: boolean;
     canFly: boolean;
@@ -78,6 +82,10 @@
     exportStatus: string | null;
     exportSpriteSheet2D: (setId: string) => void;
     openSprites: () => void;
+    openPolish2D?: () => void;
+    aiPolish2DAvailable?: boolean;
+    aiPolish2DStatus?: 'active' | 'fallback-angle' | 'fallback-clip' | 'off' | 'none';
+    showAiPolish2D?: boolean;
     importVrm: (e: Event) => void;
     useBuiltIn: () => void;
     exportGlb: () => void;
@@ -206,6 +214,34 @@
         <button type="button" class="mini-pill" class:on={flat2DShowSkeleton} onclick={() => (flat2DShowSkeleton = !flat2DShowSkeleton)}>
           Bones
         </button>
+        {#if !paired && !imported && openPolish2D}
+          <button
+            type="button"
+            class="mini-pill accent"
+            title="Open AI Polish controls for the current 2D angle set and clip"
+            onclick={openPolish2D}
+          >
+            AI Polish
+          </button>
+        {/if}
+        {#if !paired && !imported && aiPolish2DAvailable}
+          <button
+            type="button"
+            class="mini-pill"
+            class:on={showAiPolish2D && aiPolish2DStatus === 'active'}
+            aria-pressed={showAiPolish2D}
+            title={!showAiPolish2D
+              ? 'Showing deterministic Original 2D rig — click to display cached AI-polished frames'
+              : aiPolish2DStatus === 'active'
+                ? 'Showing live AI-polished 2D frames — click to compare with Original'
+                : aiPolish2DStatus === 'fallback-clip'
+                  ? 'Live deterministic fallback: current pose/clip is unpolished'
+                  : 'Live deterministic fallback: current camera angle is unpolished'}
+            onclick={() => (showAiPolish2D = !showAiPolish2D)}
+          >
+            {!showAiPolish2D ? 'AI 2D: Original' : aiPolish2DStatus === 'active' ? 'AI 2D: Polished' : 'AI 2D: Fallback'}
+          </button>
+        {/if}
         {#if !paired}
           <button
             type="button"

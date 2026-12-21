@@ -269,4 +269,25 @@ describe('sprite loop layout & contract', () => {
     expect(parsed.anchor).toEqual(meta.anchor);
     expect(parsed.frameMs).toBe(100);
   });
+
+  it('supports studio 5-angle and cutscene 6-view 2D viewsets with puppet selection and fallback', () => {
+    const plain = makePalette();
+    const studio = spriteLayout(makeRequest({ palette: plain, angleSet: 'studio', clip: 'idle' }));
+    expect(studio.directionOrder).toEqual(['Front', '3/4', 'Side', '3/4 Back', 'Back']);
+    expect(studio.renderer).toBe('puppet');
+    expect(studio.frames).toHaveLength(40);
+    expect(studio.anchor.y / studio.frameHeight).toBeCloseTo(0.9, 1);
+
+    const cutscene = spriteLayout(makeRequest({ palette: plain, angleSet: 'cutscene', clip: 'idle' }));
+    expect(cutscene.directionOrder).toEqual(['Front', '3/4', 'Side', 'Back', 'Low', 'High']);
+    expect(cutscene.renderer).toBe('puppet');
+    expect(cutscene.frames).toHaveLength(48);
+    expect(new Set(cutscene.directionOrder).size).toBe(6);
+
+    // Features outside puppet coverage fall back to flat-from-3d cleanly.
+    const kemono = makePalette({ speciesModel: 'kemonomimi', tailStyle: 'mammalian' });
+    expect(spriteLayout(makeRequest({ palette: kemono, angleSet: 'studio', clip: 'idle' })).renderer).toBe('flat-from-3d');
+    const glasses = makePalette({ glasses: 'round' });
+    expect(spriteLayout(makeRequest({ palette: glasses, angleSet: 'cutscene', clip: 'walk' })).renderer).toBe('flat-from-3d');
+  });
 });

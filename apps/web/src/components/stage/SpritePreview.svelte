@@ -4,10 +4,11 @@
   import { onDestroy, untrack } from 'svelte';
   import { angleSetsFor } from '../../lib/presentation/modes';
   import { session } from '../../lib/session.svelte';
-  import { MAX_SPRITE_LOOP_CACHE_BYTES, SpriteLoopCache, spriteKey, type SpriteDirection, type SpriteRequest } from '../../lib/rig2d/sprite-loop';
+  import { MAX_SPRITE_LOOP_CACHE_BYTES, SpriteLoopCache, spriteKey, type SpriteClip, type SpriteDirection, type SpriteRequest } from '../../lib/rig2d/sprite-loop';
   import { bakeSpriteLoop, bakeSpriteSourceFrames, spriteZip, type SpriteSheet, type SpriteSourceFrames } from '../../lib/rig2d/bake-sprite-loop';
   import {
     SpritePolishStore,
+    characterPolishSignature,
     chooseBackdropForFrames,
     composePolishedSheet,
     exportSpritePolishKitZip,
@@ -27,10 +28,16 @@
     close,
     download,
     imageSource = undefined,
+    initialAngleSet = 'top-down-8',
+    initialClip = 'walk',
+    initialPolishOpen = false,
   }: Omit<SpriteRequest, 'clip' | 'treatment' | 'angleSet'> & {
     close: () => void;
     download: (blob: Blob, filename: string) => void;
     imageSource?: ImageSource | null;
+    initialAngleSet?: string;
+    initialClip?: SpriteClip;
+    initialPolishOpen?: boolean;
   } = $props();
 
   const cache = new SpriteLoopCache<SpriteSheet>(MAX_SPRITE_LOOP_CACHE_BYTES, (evicted) => {
@@ -39,8 +46,8 @@
   });
   const polishStore = new SpritePolishStore();
 
-  let angleSet = $state('top-down-8');
-  let clip = $state<SpriteRequest['clip']>('walk');
+  let angleSet = $state(untrack(() => initialAngleSet));
+  let clip = $state<SpriteRequest['clip']>(untrack(() => initialClip));
   let treatment = $state<SpriteRequest['treatment']>('standard');
   let direction = $state<SpriteDirection>('S');
   let index = $state(0);
@@ -54,7 +61,7 @@
   let large = $state<HTMLCanvasElement>();
 
   // Optional AI Polish state
-  let polishOpen = $state(false);
+  let polishOpen = $state(untrack(() => initialPolishOpen));
   let polishStrength = $state<SpritePolishStrength>('creative');
   let styleNote = $state('');
   let heroSeed = $state(42);
@@ -309,6 +316,12 @@
       directionRawUrls: polishedRowRawUrls,
       directionCleanUrls: polishedRowCleanUrls,
       directionSeeds: polishedRowSeeds,
+      characterSignature: characterPolishSignature({ name, palette, style, makeup, expression }),
+      angleSet,
+      clip,
+      strength: polishStrength,
+      styleNote: styleNote.trim(),
+      providerId: activeSource?.id ?? 'cached',
     });
   }
 

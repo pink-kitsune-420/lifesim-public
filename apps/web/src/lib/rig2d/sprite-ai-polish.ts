@@ -3,7 +3,7 @@ import { blobOf } from '@lifesim/images';
 import { createZipBlob, type ZipInputFile } from '../rig3d/zip-store';
 import { renderPixelGrid } from './pixel-art-pass';
 import type { SpritePolishMeta, SpriteSheet, SpriteSourceFrames } from './bake-sprite-loop';
-import type { SpriteDirection, SpriteManifest, SpriteRequest, SpriteTreatment } from './sprite-loop';
+import type { SpriteClip, SpriteDirection, SpriteManifest, SpriteRequest, SpriteTreatment } from './sprite-loop';
 
 export type SpritePolishStrength = 'subtle' | 'creative' | 'bold';
 
@@ -34,6 +34,47 @@ export interface SpritePolishCacheRecord {
   directionRawUrls: Partial<Record<SpriteDirection, string>>;
   directionCleanUrls: Partial<Record<SpriteDirection, string[]>>;
   directionSeeds: Partial<Record<SpriteDirection, number>>;
+  characterSignature?: string;
+  angleSet?: string;
+  clip?: SpriteClip;
+  strength?: SpritePolishStrength;
+  styleNote?: string;
+  providerId?: string;
+}
+
+const polishListeners = new Set<() => void>();
+
+/** Subscribe to AI polish cache mutations (`put` / `delete`). Returns an unsubscribe callback. */
+export function onSpritePolishChange(listener: () => void): () => void {
+  polishListeners.add(listener);
+  return () => {
+    polishListeners.delete(listener);
+  };
+}
+
+function notifySpritePolishChange(): void {
+  for (const fn of polishListeners) {
+    try {
+      fn();
+    } catch {
+      /* ignore listener errors */
+    }
+  }
+}
+
+/**
+ * Canonical character/outfit/style/expression/makeup signature used to match and invalidate
+ * cached AI-polished sprites during live 2D / 2.5D playback.
+ */
+export function characterPolishSignature(params: Pick<SpriteRequest, 'name' | 'palette' | 'style' | 'makeup' | 'expression'>): string {
+  return JSON.stringify({
+    v: 1,
+    name: params.name,
+    expression: params.expression ?? params.palette.expression ?? 'calm',
+    makeup: params.makeup ?? null,
+    style: { id: params.style.id, render: params.style.render },
+    palette: params.palette,
+  });
 }
 
 export function spritePolishBaseKey(
@@ -164,9 +205,62 @@ export function extractPolishedAlpha(
   };
 
   const [br, bg, bb] = backdropRgb;
+  const isMagenta = br > 200 && bb > 200 && bg < 80;
+  const isGreen = bg > 200 && br < 80 && bb < 100;
+  const isCyan = bg > 200 && bb > 200 && br < 80;
+
+  const chromaExcess = (r: number, g: number, b: number): number => {
+    if (isMagenta) return Math.min(r, b) - g;
+    if (isGreen) return g - Math.max(r, b);
+    if (isCyan) return Math.min(g, b) - r;
+    return 0;
+  };
+
+  const isHardChromaSliver = (r: number, g: number, b: number, outsideRig: boolean): boolean => {
+    if (isMagenta) {
+      const excess = Math.min(r, b) - g;
+      const balanced = Math.abs(r - b) <= 55;
+      const minor = g;
+      return balanced && excess >= (outsideRig ? 76 : 92) && Math.min(r, b) > minor * (outsideRig ? 2.1 : 2.4) + (outsideRig ? 22 : 28);
+    }
+    if (isGreen) {
+      const excess = g - Math.max(r, b);
+      const minor = Math.max(r, b);
+      return excess >= (outsideRig ? 76 : 92) && g > minor * (outsideRig ? 1.9 : 2.2) + (outsideRig ? 22 : 28);
+    }
+    if (isCyan) {
+      const excess = Math.min(g, b) - r;
+      const balanced = Math.abs(g - b) <= 60;
+      const minor = r;
+      return balanced && excess >= (outsideRig ? 76 : 92) && Math.min(g, b) > minor * (outsideRig ? 2.1 : 2.4) + (outsideRig ? 22 : 28);
+    }
+    return false;
+  };
+
+  const isSoftChromaSliver = (r: number, g: number, b: number): boolean => {
+    if (isMagenta) {
+      const excess = Math.min(r, b) - g;
+      const balanced = Math.abs(r - b) <= 55;
+      const minor = g;
+      return balanced && excess >= 66 && Math.min(r, b) > minor * 2.0 + 18;
+    }
+    if (isGreen) {
+      const excess = g - Math.max(r, b);
+      const minor = Math.max(r, b);
+      return excess >= 66 && g > minor * 1.85 + 18;
+    }
+    if (isCyan) {
+      const excess = Math.min(g, b) - r;
+      const balanced = Math.abs(g - b) <= 60;
+      const minor = r;
+      return balanced && excess >= 66 && Math.min(g, b) > minor * 2.0 + 18;
+    }
+    return false;
+  };
 
   // Seed from image borders, every pixel outside the dilated rig keep-mask,
-  // and strongly chroma-matched interior pockets (e.g. arm-torso / leg gaps).
+  // strongly chroma-matched interior pockets (e.g. arm-torso / leg gaps),
+  // and darkened/anti-aliased chroma slivers inside tight enclosed loops.
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
@@ -180,9 +274,13 @@ export function extractPolishedAlpha(
         push(p);
       } else {
         const idx = p * 4;
-        const d = colorDist(rgba[idx]!, rgba[idx + 1]!, rgba[idx + 2]!, br, bg, bb);
+        const r = rgba[idx]!;
+        const g = rgba[idx + 1]!;
+        const b = rgba[idx + 2]!;
+        const d = colorDist(r, g, b, br, bg, bb);
+        const outsideRig = rigAlpha[p]! < 128;
         const isBorder = x === 0 || y === 0 || x === width - 1 || y === height - 1;
-        if (d <= hardTol || (rigAlpha[p]! < 128 && d <= hardTol * 1.25) || (isBorder && d < softTol)) {
+        if (d <= hardTol || (outsideRig && d <= hardTol * 1.25) || isHardChromaSliver(r, g, b, outsideRig) || (isBorder && d < softTol)) {
           push(p);
         }
       }
@@ -193,16 +291,24 @@ export function extractPolishedAlpha(
     const p = queue[head++]!;
     const idx = p * 4;
     if (keep[p]) {
-      const d = colorDist(rgba[idx]!, rgba[idx + 1]!, rgba[idx + 2]!, br, bg, bb);
-      if (d >= softTol) continue;
-      if (d <= hardTol || (rigAlpha[p]! < 128 && d <= hardTol * 1.25)) {
+      const r = rgba[idx]!;
+      const g = rgba[idx + 1]!;
+      const b = rgba[idx + 2]!;
+      const d = colorDist(r, g, b, br, bg, bb);
+      const outsideRig = rigAlpha[p]! < 128;
+      const hardSliver = isHardChromaSliver(r, g, b, outsideRig);
+      const softSliver = isSoftChromaSliver(r, g, b);
+      if (d >= softTol && !hardSliver && !softSliver) continue;
+      if (d <= hardTol || (outsideRig && d <= hardTol * 1.25) || hardSliver) {
         rgba[idx] = 0;
         rgba[idx + 1] = 0;
         rgba[idx + 2] = 0;
         rgba[idx + 3] = 0;
         removed[p] = 1;
       } else {
-        const t = (d - hardTol) / Math.max(1, softTol - hardTol);
+        const tDist = d < softTol ? (d - hardTol) / Math.max(1, softTol - hardTol) : 1;
+        const tExcess = softSliver ? Math.max(0, Math.min(1, 1 - (chromaExcess(r, g, b) - 62) / 38)) : 1;
+        const t = Math.min(tDist, tExcess);
         rgba[idx + 3] = Math.round(rgba[idx + 3]! * t);
         // Only continue flood-filling through mostly background-colored pixels.
         if (t < 0.65) {
@@ -251,9 +357,6 @@ export function extractPolishedAlpha(
     }
   }
 
-  const isMagenta = br > 200 && bb > 200 && bg < 80;
-  const isGreen = bg > 200 && br < 80 && bb < 100;
-  const isCyan = bg > 200 && bb > 200 && br < 80;
   const maxB = Math.max(br, bg, bb);
   const bMask = [br === maxB, bg === maxB, bb === maxB] as const;
 
@@ -264,7 +367,18 @@ export function extractPolishedAlpha(
     const r = rgba[idx]!;
     const g = rgba[idx + 1]!;
     const b = rgba[idx + 2]!;
-    const a = rgba[idx + 3]!;
+    let a = rgba[idx + 3]!;
+    if (dist1[p] && isSoftChromaSliver(r, g, b)) {
+      const excess = chromaExcess(r, g, b);
+      a = Math.min(a, Math.round(a * Math.max(0, 1 - (excess - 60) / 50)));
+      rgba[idx + 3] = a;
+      if (a === 0) {
+        rgba[idx] = 0;
+        rgba[idx + 1] = 0;
+        rgba[idx + 2] = 0;
+        continue;
+      }
+    }
     if (isMagenta) {
       const spill = Math.min(r, b) - g;
       if (spill > 10) {
@@ -332,8 +446,12 @@ export function packHeroCard(
 ): { canvas: HTMLCanvasElement; dataUrl: string; rigAlpha: Uint8Array; width: number; height: number } {
   const { frames, meta, cellWidth, cellHeight } = source;
   const dirs = meta.directionOrder;
-  const firstDir = dirs.includes('S') ? dirs.indexOf('S') : 0;
-  const secondDir = dirs.includes('E') ? dirs.indexOf('E') : Math.min(1, dirs.length - 1);
+  const firstDir = dirs.includes('S') ? dirs.indexOf('S') : dirs.includes('Front') ? dirs.indexOf('Front') : 0;
+  const secondDir = dirs.includes('E')
+    ? dirs.indexOf('E')
+    : dirs.includes('Side')
+      ? dirs.indexOf('Side')
+      : Math.min(1, dirs.length - 1);
   const frameIdx = Math.min(1, meta.frameCount - 1);
   const width = cellWidth * 2;
   const height = cellHeight;
@@ -458,10 +576,31 @@ export function buildSpritePolishPrompt(
   if (palette.mobilityAid && palette.mobilityAid !== 'none') traits.push(`with ${palette.mobilityAid.replace(/-/g, ' ')}`);
   if (palette.tailStyle && palette.tailStyle !== 'none') traits.push(`${palette.tailStyle.replace(/-/g, ' ')} tail`);
 
+  const describeDirection = (direction: SpriteDirection): string => {
+    switch (direction) {
+      case 'Front':
+        return 'front view';
+      case '3/4':
+        return 'three-quarter front view';
+      case 'Side':
+        return 'side profile view';
+      case '3/4 Back':
+        return 'three-quarter back view';
+      case 'Back':
+        return 'back view';
+      case 'Low':
+        return 'front view from a low camera angle';
+      case 'High':
+        return 'front view from a high camera angle';
+      default:
+        return `facing ${direction}`;
+    }
+  };
+
   const layout =
     stage.kind === 'hero'
       ? `clean 2D anime game character reference sheet, 2 views side by side, matching exact positions`
-      : `clean 2D anime game sprite sheet, 4x2 grid of 8 ${clip} animation frames facing ${stage.direction}, exact same frame slots and consistent character design across every frame`;
+      : `clean 2D anime game sprite sheet, 4x2 grid of 8 ${clip} animation frames ${describeDirection(stage.direction)}, exact same frame slots and consistent character design across every frame`;
 
   const parts = [
     layout,
@@ -663,8 +802,9 @@ export async function exportSpritePolishKitZip(params: {
     const dir = source.meta.directionOrder[row]!;
     const grid = packDirectionGrid(source, row, backdrop.hex);
     const maskCanvas = visualizeKeepMask(grid.cellAlphas, source.cellWidth, source.cellHeight);
-    const initPath = `rows/${dir}-init.png`;
-    const maskPath = `rows/${dir}-mask.png`;
+    const safeDir = dir.replace(/[^A-Za-z0-9_-]+/g, '-');
+    const initPath = `rows/${safeDir}-init.png`;
+    const maskPath = `rows/${safeDir}-mask.png`;
     files.push({ name: initPath, data: await canvasToPngBytes(grid.canvas) });
     files.push({ name: maskPath, data: await canvasToPngBytes(maskCanvas) });
     grid.canvas.width = 0;
@@ -766,50 +906,102 @@ export class SpritePolishStore {
     });
   }
 
+  async findByCharacter(characterSignature: string): Promise<SpritePolishCacheRecord[]> {
+    const matches = (rec: SpritePolishCacheRecord): boolean => {
+      if (rec.characterSignature) return rec.characterSignature === characterSignature;
+      try {
+        const parsed = JSON.parse(rec.key) as Partial<SpriteRequest> & { v?: number };
+        if (!parsed || !parsed.palette || !parsed.style || !parsed.name) return false;
+        const legacySig = characterPolishSignature({
+          name: parsed.name,
+          palette: parsed.palette,
+          style: parsed.style,
+          makeup: parsed.makeup ?? undefined,
+          expression: parsed.expression,
+        });
+        return legacySig === characterSignature;
+      } catch {
+        return false;
+      }
+    };
+
+    const byKey = new Map<string, SpritePolishCacheRecord>();
+    for (const rec of this.memory.values()) {
+      if (matches(rec)) byKey.set(rec.key, rec);
+    }
+    const db = await this.openDb();
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction('entries', 'readonly');
+          const req = tx.objectStore('entries').getAll();
+          req.onsuccess = () => {
+            const items = (req.result as SpritePolishCacheRecord[]) || [];
+            for (const rec of items) {
+              if (matches(rec)) {
+                this.memory.set(rec.key, rec);
+                byKey.set(rec.key, rec);
+              }
+            }
+            resolve();
+          };
+          req.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+    return Array.from(byKey.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
   async put(record: SpritePolishCacheRecord): Promise<void> {
     const saved: SpritePolishCacheRecord = { ...record, updatedAt: Date.now() };
     this.memory.set(saved.key, saved);
     this.evictMemory();
     const db = await this.openDb();
-    if (!db) return;
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction('entries', 'readwrite');
-        const store = tx.objectStore('entries');
-        store.put(saved);
-        const allReq = store.getAll();
-        allReq.onsuccess = () => {
-          const items = (allReq.result as SpritePolishCacheRecord[]) || [];
-          if (items.length > this.maxEntries) {
-            items.sort((a, b) => a.updatedAt - b.updatedAt);
-            while (items.length > this.maxEntries) {
-              const oldest = items.shift()!;
-              store.delete(oldest.key);
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction('entries', 'readwrite');
+          const store = tx.objectStore('entries');
+          store.put(saved);
+          const allReq = store.getAll();
+          allReq.onsuccess = () => {
+            const items = (allReq.result as SpritePolishCacheRecord[]) || [];
+            if (items.length > this.maxEntries) {
+              items.sort((a, b) => a.updatedAt - b.updatedAt);
+              while (items.length > this.maxEntries) {
+                const oldest = items.shift()!;
+                store.delete(oldest.key);
+              }
             }
-          }
-        };
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+    notifySpritePolishChange();
   }
 
   async delete(key: string): Promise<void> {
     this.memory.delete(key);
     const db = await this.openDb();
-    if (!db) return;
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction('entries', 'readwrite');
-        tx.objectStore('entries').delete(key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
+    if (db) {
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction('entries', 'readwrite');
+          tx.objectStore('entries').delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+    notifySpritePolishChange();
   }
 }
 

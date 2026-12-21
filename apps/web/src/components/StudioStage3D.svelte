@@ -5,7 +5,23 @@
   import type {Illustration} from '../lib/rig2d/illustration';
   import PortSection from './PortSection.svelte';
   import { readRims } from '../lib/rig2d/port-section';
-  import { renderRig2DStage } from '../lib/rig2d';
+  import {
+    SpritePolishStore,
+    characterPolishSignature,
+    composePolished2DTurnaroundSheet,
+    drawPolishedSpriteOn2DStage,
+    inferPolishRecordMeta,
+    liveClipFromAnimationState,
+    loadImageFromDataUrl,
+    matchPolishedViewSlot,
+    onSpritePolishChange,
+    polishedFrameIndex,
+    renderRig2DStage,
+    type AiPolish2DStatus,
+    type HydratedPolishRecord,
+    type SpriteClip,
+    type SpriteDirection,
+  } from '../lib/rig2d';
   import { artStylePresets, isAdultHooksAllowed, resolveArtStyle, onOuterwearChange } from '@lifesim/bundled';
   import { subscribeRig3DModHooks, type Rig3DAnatomyLandmark } from '../lib/rig3d/mod-hooks';
   const editor = useStudio();
@@ -284,6 +300,196 @@
   // short eased move and, with Snap on, a free drag settles on the nearest view. Studio can switch Snap off to inspect.
   let viewAngleSet = $state('studio');
   let spritesOpen = $state(false);
+  let spritesInit = $state<{ angleSet: string; clip: SpriteClip; polishOpen: boolean }>({
+    angleSet: 'top-down-8',
+    clip: 'walk',
+    polishOpen: false,
+  });
+  const polishStore2D = new SpritePolishStore();
+  let polishRevision = $state(0);
+  let showAiPolish2D = $state(true);
+  let aiPolish2DStatus = $state<AiPolish2DStatus>('none');
+  let hydratedPolishRecords = $state.raw<HydratedPolishRecord[]>([]);
+  const aiPolish2DAvailable = $derived(hydratedPolishRecords.length > 0);
+  const charPolishSig = $derived(
+    characterPolishSignature({
+      name: playerLabel,
+      palette,
+      style: art,
+      makeup: makeupConfig,
+      expression: expressionOverride,
+    }),
+  );
+
+  function freeHydratedPolish(records: readonly HydratedPolishRecord[]) {
+    for (const rec of records) {
+      for (const list of rec.frames.values()) {
+        for (const c of list) {
+          c.width = 0;
+          c.height = 0;
+        }
+      }
+    }
+  }
+
+  function setAiPolish2DStatus(next: AiPolish2DStatus) {
+    if (aiPolish2DStatus !== next) aiPolish2DStatus = next;
+  }
+
+  $effect(() => {
+    const off = onSpritePolishChange(() => {
+      polishRevision++;
+    });
+    return off;
+  });
+
+  $effect(() => {
+    const sig = charPolishSig;
+    void polishRevision;
+    const prev = untrack(() => hydratedPolishRecords);
+    freeHydratedPolish(prev);
+    hydratedPolishRecords = [];
+    if (!sig || paired || importedBuffer) {
+      setAiPolish2DStatus('none');
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const found = await polishStore2D.findByCharacter(sig);
+      if (cancelled) return;
+      const hydrated: HydratedPolishRecord[] = [];
+      for (const record of found) {
+        const meta = inferPolishRecordMeta(record);
+        if (!meta) continue;
+        const frames = new Map<SpriteDirection, HTMLCanvasElement[]>();
+        for (const [dir, urls] of Object.entries(record.directionCleanUrls) as [SpriteDirection, string[]][]) {
+          if (!Array.isArray(urls) || urls.length === 0) continue;
+          const canvases: HTMLCanvasElement[] = [];
+          for (const url of urls) {
+            try {
+              const img = await loadImageFromDataUrl(url);
+              if (cancelled) {
+                freeHydratedPolish(hydrated);
+                for (const c of canvases) {
+                  c.width = 0;
+                  c.height = 0;
+                }
+                return;
+              }
+              const c = document.createElement('canvas');
+              c.width = img.naturalWidth || img.width;
+              c.height = img.naturalHeight || img.height;
+              c.getContext('2d')!.drawImage(img, 0, 0);
+              canvases.push(c);
+            } catch {
+              /* skip undecodable cached frame */
+            }
+          }
+          if (canvases.length > 0) frames.set(dir, canvases);
+        }
+        if (frames.size > 0) {
+          hydrated.push({
+            record,
+            angleSet: meta.angleSet,
+            clip: meta.clip,
+            manifest: {
+              version: 1,
+              image: 'sprites.png',
+              character: playerLabel,
+              artStyle: art.id,
+              angleSet: meta.angleSet,
+              treatment: 'standard',
+              renderer: 'puppet',
+              clip: meta.clip,
+              loop: true,
+              frameCount: 8,
+              frameMs: meta.clip === 'walk' ? 100 : 500,
+              durationMs: meta.clip === 'walk' ? 800 : 4000,
+              anchor: { x: 64, y: 133 },
+              coordinates: '',
+              directionOrder: [],
+              pixelsPerMetre: 148 / 2.4,
+              strideMetres: 0,
+              frameWidth: 128,
+              frameHeight: 148,
+              sheetWidth: 1024,
+              sheetHeight: 148,
+              frames: [],
+            },
+            frames,
+          });
+        }
+      }
+      if (!cancelled) {
+        hydratedPolishRecords = hydrated;
+      } else {
+        freeHydratedPolish(hydrated);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function openSpritesDefault() {
+    spritesInit = { angleSet: 'top-down-8', clip: 'walk', polishOpen: false };
+    spritesOpen = true;
+  }
+
+  function openPolish2D() {
+    const spriteSets = angleSetsFor('sprite').map((s) => s.id);
+    const chosenSet = spriteSets.includes(viewAngleSet) ? viewAngleSet : 'side-scroller';
+    const liveClip = liveClipFromAnimationState(animationState, pose) ?? 'idle';
+    spritesInit = { angleSet: chosenSet, clip: liveClip, polishOpen: true };
+    spritesOpen = true;
+  }
+
+  function resolveLivePolishFrame(effPitchDeg: number, poseSupported: boolean) {
+    if (!isFlat2D || paired || importedBuffer || passMode !== 'color' || interiorActiveState || sculpting || clothing || touchToolMode || sectionOpen || cameraMode !== 'full' || flat2DFraming !== 'auto') {
+      setAiPolish2DStatus('none');
+      return null;
+    }
+    if (hydratedPolishRecords.length === 0) {
+      setAiPolish2DStatus('none');
+      return null;
+    }
+    if (!showAiPolish2D) {
+      setAiPolish2DStatus('off');
+      return null;
+    }
+    const liveClip = poseSupported ? liveClipFromAnimationState(animationState, pose) : null;
+    const match = matchPolishedViewSlot({
+      records: hydratedPolishRecords.map((h) => h.record),
+      preferredAngleSet: viewAngleSet,
+      clip: liveClip,
+      yawDeg: liveYaw,
+      pitchDeg: effPitchDeg,
+      palette,
+      style: art,
+      name: playerLabel,
+      makeup: makeupConfig,
+      expression: expressionOverride,
+    });
+    if (!match.matched) {
+      setAiPolish2DStatus(match.reason === 'clip' ? 'fallback-clip' : match.reason === 'angle' ? 'fallback-angle' : 'none');
+      return null;
+    }
+    const hydrated = hydratedPolishRecords.find((h) => h.record.key === match.record.key);
+    const list = hydrated?.frames.get(match.direction);
+    if (!hydrated || !list || list.length === 0) {
+      setAiPolish2DStatus('fallback-angle');
+      return null;
+    }
+    const idx = polishedFrameIndex(drawingSeconds, match.manifest.durationMs, list.length);
+    const cell = list[idx];
+    if (!cell || !cell.width || !cell.height) {
+      setAiPolish2DStatus('fallback-angle');
+      return null;
+    }
+    setAiPolish2DStatus('active');
+    return { cell, manifest: match.manifest };
+  }
+  let interiorActiveState = false;
   let snapToViews = $state(true);
   let viewTurn: ViewTurn | null = null;
   let settlePending = false;
@@ -1322,6 +1528,7 @@
       interiorController?.exit();
     }
     const interiorActive = wantsInterior && (interiorController?.update(dt) ?? false);
+    interiorActiveState = interiorActive;
 
     const effPitchDeg = isFlat2D && !flat2DTiltUnlocked && !cameraMode.startsWith('port-') && cameraMode !== 'perineal' ? 0 : livePitch;
     const yawRad = (liveYaw * Math.PI) / 180;
@@ -1456,8 +1663,52 @@
     const endRender = measure('render submission');
     // Past the tilt or the poses the puppet draws, the drawing falls back to the 3D rig drawn flat (the branch below).
     const liveJoints = illustrated ? rig.getJointWorldPositions() : undefined;
-    const drawActor = selectDrawing(effPitchDeg, () => !liveJoints || drawsPose(liveJoints));
-    if (drawActor && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
+    const poseSupported2D = !liveJoints || drawsPose(liveJoints);
+    const drawActor = selectDrawing(effPitchDeg, () => poseSupported2D);
+    const livePolished = resolveLivePolishFrame(effPitchDeg, poseSupported2D);
+    if (livePolished && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
+      if (drawActor) {
+        paintDrawing(overlay2DCanvasEl, cw, ch, (ctx) =>
+          drawPolishedSpriteOn2DStage(ctx, {
+            width: cw,
+            height: ch,
+            style: art,
+            cell: livePolished.cell,
+            cellWidth: livePolished.cell.width,
+            cellHeight: livePolished.cell.height,
+            manifest: livePolished.manifest,
+            stagePpm: (ch * 0.68) / 1.68,
+            destAnchorX: cw * 0.5,
+            destAnchorY: ch * 0.78,
+            userZoom: liveZoom,
+            userPanX: -livePanX * ch * 0.5,
+            userPanY: livePanY * ch * 0.5,
+          }),
+        );
+      } else if (isFlat2D && orthoCamera) {
+        const originProj = new THREE.Vector3(0, 0, 0).project(orthoCamera);
+        const destAnchorX = (originProj.x * 0.5 + 0.5) * cw;
+        const destAnchorY = (-originProj.y * 0.5 + 0.5) * ch;
+        const stagePpm = ch / Math.max(0.05, lastOrthoWorldHeight);
+        paintDrawing(overlay2DCanvasEl, cw, ch, (ctx) =>
+          drawPolishedSpriteOn2DStage(ctx, {
+            width: cw,
+            height: ch,
+            style: art,
+            cell: livePolished.cell,
+            cellWidth: livePolished.cell.width,
+            cellHeight: livePolished.cell.height,
+            manifest: livePolished.manifest,
+            stagePpm,
+            destAnchorX,
+            destAnchorY,
+            userZoom: 1,
+            userPanX: 0,
+            userPanY: 0,
+          }),
+        );
+      }
+    } else if (drawActor && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
       const actor=rig;
       paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>renderRig2DStage(ctx, {
         width:cw, height:ch, style:art, elapsedSeconds:drawingSeconds,
@@ -1764,6 +2015,8 @@
   });
 
   onDestroy(() => {
+    freeHydratedPolish(hydratedPolishRecords);
+    hydratedPolishRecords = [];
     stopPair();
     if (inspectMat) for (const m of Object.values(inspectMat)) m.dispose();
     inspectMat = null;
@@ -2192,6 +2445,7 @@
           ? ''
           : `3D ${activeShaderOption.shortLabel} · `) +
       (importedName ? `VRM: ${importedName}` : paired?.session.figures ? resolveArtStyle('soft-anime-cel').label : art.label) +
+      (aiPolish2DStatus === 'active' ? ' + AI' : '') +
       ` · ${Math.round((yawDeg + 360) % 360)}°`,
   );
   const hudHint = $derived(
@@ -2348,7 +2602,7 @@
   }
 
   function onPointerDown(e: PointerEvent) {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button, summary, details, select, input')) return;
     if (flight) viewportEl?.focus({ preventScroll: true });
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -2634,7 +2888,9 @@
     // The Studio set bakes the classic turnaround; any other angle set bakes its own views.
     const set = setId === 'studio' ? undefined : angleSet(setId);
     exportBusy = 'sheet2d';
+    let appliedPolish = false;
     try {
+      const activeClip = liveClipFromAnimationState(animationState, pose) ?? 'idle';
       const blob = await exportFlatAnimeSpriteSheetZip({
         renderer,
         scene,
@@ -2654,12 +2910,36 @@
         floorGroup,
         shadowMesh: shadow?.mesh ?? null,
         ...(set ? { views: set.views, angleSetId: set.id } : {}),
+        ...(showAiPolish2D && hydratedPolishRecords.length > 0
+          ? {
+              aiPolishOverlay: (sheetCtx, slots, frameWidth, frameHeight) => {
+                const res = composePolished2DTurnaroundSheet({
+                  sheetCtx,
+                  slots,
+                  frameWidth,
+                  frameHeight,
+                  hydrated: hydratedPolishRecords,
+                  preferredAngleSet: setId,
+                  clip: activeClip,
+                  elapsedSeconds: drawingSeconds,
+                  palette,
+                  style: art,
+                  name: playerLabel,
+                  makeup: makeupConfig,
+                  expression: expressionOverride,
+                });
+                if (res) appliedPolish = true;
+                return res;
+              },
+            }
+          : {}),
       });
       const slug = (playerLabel || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      triggerDownload(blob, `${slug}-2d-${set?.id ?? 'turnaround'}-sheet.zip`);
+      const suffix = appliedPolish ? '-ai' : '';
+      triggerDownload(blob, `${slug}-2d-${set?.id ?? 'turnaround'}-sheet${suffix}.zip`);
       exportStatus = set
-        ? `Downloaded transparent ${set.views.length}-view sprite sheet ZIP (${set.label})`
-        : 'Downloaded transparent 5-angle 2D Sprite Sheet ZIP';
+        ? `Downloaded transparent ${set.views.length}-view${appliedPolish ? ' AI-polished' : ''} sprite sheet ZIP (${set.label})`
+        : `Downloaded transparent 5-angle${appliedPolish ? ' AI-polished' : ''} 2D Sprite Sheet ZIP`;
     } finally {
       exportBusy = null;
     }
@@ -2714,6 +2994,7 @@
     data-rig-style={art.id}
     data-rig-renderer={illustrated ? 'illustrated-2d' : isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
     data-drawing-fallback={drawingFallback}
+    data-ai-polish-2d={aiPolish2DStatus}
     data-rig-2d-mode={isFlat2D ? flat2DFraming : undefined}
     data-rig-pass={passMode}
   >
@@ -2966,12 +3247,19 @@
           makeup={makeupConfig}
           expression={expressionOverride}
           name={playerLabel}
+          initialAngleSet={spritesInit.angleSet}
+          initialClip={spritesInit.clip}
+          initialPolishOpen={spritesInit.polishOpen}
           download={triggerDownload}
           close={() => (spritesOpen = false)}
         />
       {/if}
       <StageViewPanel
-        openSprites={() => (spritesOpen = true)}
+        openSprites={openSpritesDefault}
+        {openPolish2D}
+        {aiPolish2DAvailable}
+        {aiPolish2DStatus}
+        bind:showAiPolish2D
         flying={!!flight}
         {canFly}
         {fly}

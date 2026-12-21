@@ -47,6 +47,17 @@
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { angleSet, angleSetsFor, snapYawToSet } from '../lib/presentation/modes';
+  import {
+    SpritePolishStore,
+    characterPolishSignature,
+    inferPolishRecordMeta,
+    loadImageFromDataUrl,
+    matchPolishedViewSlot,
+    onSpritePolishChange,
+    polishedFrameIndex,
+    type HydratedPolishRecord,
+    type SpriteDirection,
+  } from '../lib/rig2d';
 
   let {
     mode = '3d',
@@ -155,6 +166,221 @@
   let ceilingMesh: THREE.Mesh | null = null;
   let playerRig: Rig3DInstance | null = null;
   let playerRigKey = '';
+  let playerPalette = $state.raw<RigPalette | null>(null);
+  let playerNameForPolish = $state('');
+  const worldPolishStore = new SpritePolishStore();
+  let worldPolishRevision = $state(0);
+  let showWorldAiSprite = $state(true);
+  let worldHydratedPolish = $state.raw<HydratedPolishRecord[]>([]);
+  const worldAiSpriteAvailable = $derived(worldHydratedPolish.length > 0);
+  let aiSpriteMesh: THREE.Mesh | null = null;
+  let aiSpriteTex: THREE.CanvasTexture | null = null;
+  let aiSpriteCanvas: HTMLCanvasElement | null = null;
+  let aiSpriteDrawnKey = '';
+
+  function freeWorldHydratedPolish(records: readonly HydratedPolishRecord[]) {
+    for (const rec of records) {
+      for (const list of rec.frames.values()) {
+        for (const c of list) {
+          c.width = 0;
+          c.height = 0;
+        }
+      }
+    }
+  }
+
+  $effect(() => {
+    const off = onSpritePolishChange(() => {
+      worldPolishRevision++;
+    });
+    return off;
+  });
+
+  $effect(() => {
+    void worldPolishRevision;
+    const pal = playerPalette;
+    const styleNow = art;
+    const name = playerNameForPolish;
+    const prev = untrack(() => worldHydratedPolish);
+    freeWorldHydratedPolish(prev);
+    worldHydratedPolish = [];
+    aiSpriteDrawnKey = '';
+    if (!pal || !name) return;
+    const sig = characterPolishSignature({ name, palette: pal, style: styleNow });
+    let cancelled = false;
+    void (async () => {
+      const found = await worldPolishStore.findByCharacter(sig);
+      if (cancelled) return;
+      const hydrated: HydratedPolishRecord[] = [];
+      for (const record of found) {
+        const meta = inferPolishRecordMeta(record);
+        if (!meta) continue;
+        const frames = new Map<SpriteDirection, HTMLCanvasElement[]>();
+        for (const [dir, urls] of Object.entries(record.directionCleanUrls) as [SpriteDirection, string[]][]) {
+          if (!Array.isArray(urls) || urls.length === 0) continue;
+          const canvases: HTMLCanvasElement[] = [];
+          for (const url of urls) {
+            try {
+              const img = await loadImageFromDataUrl(url);
+              if (cancelled) {
+                freeWorldHydratedPolish(hydrated);
+                for (const c of canvases) {
+                  c.width = 0;
+                  c.height = 0;
+                }
+                return;
+              }
+              const c = document.createElement('canvas');
+              c.width = img.naturalWidth || img.width;
+              c.height = img.naturalHeight || img.height;
+              c.getContext('2d')!.drawImage(img, 0, 0);
+              canvases.push(c);
+            } catch {
+              /* skip undecodable cached frame */
+            }
+          }
+          if (canvases.length > 0) frames.set(dir, canvases);
+        }
+        if (frames.size > 0) {
+          hydrated.push({
+            record,
+            angleSet: meta.angleSet,
+            clip: meta.clip,
+            manifest: {
+              version: 1,
+              image: 'sprites.png',
+              character: name,
+              artStyle: styleNow.id,
+              angleSet: meta.angleSet,
+              treatment: 'standard',
+              renderer: 'puppet',
+              clip: meta.clip,
+              loop: true,
+              frameCount: 8,
+              frameMs: meta.clip === 'walk' ? 100 : 500,
+              durationMs: meta.clip === 'walk' ? 800 : 4000,
+              anchor: { x: 64, y: 133 },
+              coordinates: '',
+              directionOrder: [],
+              pixelsPerMetre: 148 / 2.4,
+              strideMetres: 0,
+              frameWidth: 128,
+              frameHeight: 148,
+              sheetWidth: 1024,
+              sheetHeight: 148,
+              frames: [],
+            },
+            frames,
+          });
+        }
+      }
+      if (!cancelled) worldHydratedPolish = hydrated;
+      else freeWorldHydratedPolish(hydrated);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function hideWorldAiSprite() {
+    if (aiSpriteMesh) aiSpriteMesh.visible = false;
+    if (playerRig) playerRig.root.visible = true;
+  }
+
+  function updateWorldAiSpriteBillboard(params: {
+    useFlat2D: boolean;
+    activeCam: THREE.Camera;
+    player: ReturnType<WorldController['getPlayer']>;
+    elapsed: number;
+  }) {
+    const { useFlat2D, activeCam, player, elapsed } = params;
+    if (
+      !scene ||
+      !playerRig ||
+      !useFlat2D ||
+      !showWorldAiSprite ||
+      worldHydratedPolish.length === 0 ||
+      !playerPalette ||
+      player.posture !== 'stand' ||
+      (player.locomotion !== 'idle' && player.locomotion !== 'walk') ||
+      directorBodyLoop !== 'auto' ||
+      !!directorModAnim
+    ) {
+      hideWorldAiSprite();
+      return;
+    }
+    const camPos = activeCam.position;
+    const dx = camPos.x - player.x;
+    const dy = camPos.y - (player.y + 0.85);
+    const dz = camPos.z - player.z;
+    const camYawWorld = Math.atan2(dx, dz);
+    const relYawDeg = ((camYawWorld - player.yawRad) * 180) / Math.PI;
+    const pitchDeg = (Math.atan2(dy, Math.max(1e-4, Math.hypot(dx, dz))) * 180) / Math.PI;
+    const clip = player.locomotion === 'walk' ? 'walk' : 'idle';
+    const match = matchPolishedViewSlot({
+      records: worldHydratedPolish.map((h) => h.record),
+      preferredAngleSet: isoSnap !== 'free' ? isoSnap : 'top-down-8',
+      clip,
+      yawDeg: relYawDeg,
+      pitchDeg,
+      palette: playerPalette,
+      style: art,
+      name: playerNameForPolish || player.name,
+    });
+    if (!match.matched) {
+      hideWorldAiSprite();
+      return;
+    }
+    const h = worldHydratedPolish.find((item) => item.record.key === match.record.key);
+    const list = h?.frames.get(match.direction);
+    if (!h || !list || list.length === 0) {
+      hideWorldAiSprite();
+      return;
+    }
+    const idx = polishedFrameIndex(elapsed, match.manifest.durationMs, list.length);
+    const cell = list[idx];
+    if (!cell || !cell.width || !cell.height) {
+      hideWorldAiSprite();
+      return;
+    }
+    if (!aiSpriteMesh) {
+      aiSpriteCanvas = document.createElement('canvas');
+      aiSpriteCanvas.width = 256;
+      aiSpriteCanvas.height = 296;
+      aiSpriteTex = new THREE.CanvasTexture(aiSpriteCanvas);
+      aiSpriteTex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: aiSpriteTex, transparent: true, alphaTest: 0.05, side: THREE.DoubleSide });
+      const geom = new THREE.PlaneGeometry(1, 1);
+      aiSpriteMesh = new THREE.Mesh(geom, mat);
+      aiSpriteMesh.name = 'world-ai-sprite-billboard';
+      scene.add(aiSpriteMesh);
+    }
+    if (aiSpriteCanvas && aiSpriteTex) {
+      const drawKey = `${match.record.key}|${match.direction}|${idx}`;
+      if (drawKey !== aiSpriteDrawnKey) {
+        if (aiSpriteCanvas.width !== cell.width || aiSpriteCanvas.height !== cell.height) {
+          aiSpriteCanvas.width = cell.width;
+          aiSpriteCanvas.height = cell.height;
+        }
+        const ctx = aiSpriteCanvas.getContext('2d')!;
+        ctx.clearRect(0, 0, aiSpriteCanvas.width, aiSpriteCanvas.height);
+        ctx.drawImage(cell, 0, 0);
+        aiSpriteTex.needsUpdate = true;
+        aiSpriteDrawnKey = drawKey;
+      }
+      const cellScaleY = cell.height / Math.max(1, match.manifest.frameHeight);
+      const effectivePpm = match.manifest.pixelsPerMetre * cellScaleY;
+      const worldW = cell.width / Math.max(1e-4, effectivePpm);
+      const worldH = cell.height / Math.max(1e-4, effectivePpm);
+      const anchorFracFromTop = match.manifest.anchor.y / Math.max(1, match.manifest.frameHeight);
+      const centerYOffset = (anchorFracFromTop - 0.5) * worldH;
+      aiSpriteMesh.scale.set(worldW, worldH, 1);
+      aiSpriteMesh.position.set(player.x, player.y + centerYOffset, player.z);
+      aiSpriteMesh.quaternion.copy(activeCam.quaternion);
+      aiSpriteMesh.visible = true;
+      playerRig.root.visible = false;
+    }
+  }
   const actorRigs = new Map<string, { rig: Rig3DInstance; key: string; x: number; z: number; yawRad: number }>();
   let builtZoneId = '';
   let rafId = 0;
@@ -311,6 +537,8 @@
       playerRig = null;
     }
     const pal = buildPaletteForActor(p.name, p.wearMode);
+    playerPalette = pal;
+    playerNameForPolish = p.name;
     playerRig = buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
     playerRigKey = key;
@@ -750,6 +978,7 @@
       if (frontCurbMesh) frontCurbMesh.visible = !camRes.isFirstPerson;
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
+      updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed });
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);
         const restoreFlat = beginFlatAnimeScenePass(
@@ -773,6 +1002,21 @@
 
   onDestroy(() => {
     cancelAnimationFrame(rafId);
+    freeWorldHydratedPolish(worldHydratedPolish);
+    worldHydratedPolish = [];
+    if (aiSpriteMesh) {
+      scene?.remove(aiSpriteMesh);
+      aiSpriteMesh.geometry.dispose();
+      (aiSpriteMesh.material as THREE.Material).dispose();
+      aiSpriteMesh = null;
+    }
+    aiSpriteTex?.dispose();
+    aiSpriteTex = null;
+    if (aiSpriteCanvas) {
+      aiSpriteCanvas.width = 0;
+      aiSpriteCanvas.height = 0;
+      aiSpriteCanvas = null;
+    }
     if (playerRig) {
       playerRig.dispose();
       playerRig = null;
@@ -864,6 +1108,17 @@
                 <option value={s.id}>Snap: {s.label}</option>
               {/each}
             </select>
+            {#if worldAiSpriteAvailable}
+              <button
+                type="button"
+                class:active={showWorldAiSprite}
+                aria-pressed={showWorldAiSprite}
+                title="Display cached AI-polished sprite frames in 2.5D mode when standing/walking at a matching angle"
+                onclick={() => (showWorldAiSprite = !showWorldAiSprite)}
+              >
+                AI Sprite
+              </button>
+            {/if}
           {/if}
         </div>
         <div class="pill-group" role="group" aria-label="Posture">

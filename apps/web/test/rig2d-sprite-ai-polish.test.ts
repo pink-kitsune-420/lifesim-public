@@ -5,8 +5,10 @@ import {
   SPRITE_POLISH_DENOISE,
   SpritePolishStore,
   buildSpritePolishPrompt,
+  characterPolishSignature,
   dilateAlphaMask,
   extractPolishedAlpha,
+  onSpritePolishChange,
   pickChromaBackdrop,
   sliceDirectionGrid,
   spritePolishBaseKey,
@@ -355,6 +357,148 @@ describe('sprite AI polish (pure helpers)', () => {
       }
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('clears darkened/AA bent-elbow chroma slivers without eroding plum shirt, skin, or dark outlines', () => {
+    const w = 21;
+    const h = 21;
+    const bg: [number, number, number] = [255, 0, 255];
+    const rigAlpha = new Uint8Array(w * h);
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      rgba[i * 4] = bg[0];
+      rgba[i * 4 + 1] = bg[1];
+      rgba[i * 4 + 2] = bg[2];
+      rgba[i * 4 + 3] = 255;
+    }
+    const setPx = (x: number, y: number, r: number, g: number, b: number, aRig = 255) => {
+      const p = y * w + x;
+      rigAlpha[p] = aRig;
+      rgba[p * 4] = r;
+      rgba[p * 4 + 1] = g;
+      rgba[p * 4 + 2] = b;
+      rgba[p * 4 + 3] = 255;
+    };
+    // Fill solid dark-outline ring around (5..15, 5..15) so slivers are enclosed.
+    for (let y = 5; y <= 15; y++) {
+      for (let x = 5; x <= 15; x++) {
+        setPx(x, y, 30, 26, 36);
+      }
+    }
+    // Exact darkened/AA magenta slivers observed behind the bent elbow in 52ca9f6.
+    setPx(8, 8, 194, 35, 181);
+    setPx(9, 8, 213, 33, 193);
+    setPx(10, 8, 174, 26, 154);
+    // Genuine plum shirt colors, skin tones (light/medium/dark), and dark outline inside keep-mask.
+    setPx(8, 11, 127, 68, 101);
+    setPx(9, 11, 83, 20, 69);
+    setPx(10, 11, 238, 196, 168);
+    setPx(11, 11, 182, 126, 94);
+    setPx(12, 11, 74, 46, 34);
+    setPx(13, 11, 30, 26, 36);
+
+    extractPolishedAlpha(rgba, rigAlpha, w, h, bg, { dilatePx: 3, hardTol: 68, softTol: 128 });
+
+    // Every darkened magenta sliver must be completely transparent.
+    for (const [x, y] of [
+      [8, 8],
+      [9, 8],
+      [10, 8],
+    ] as const) {
+      expect(rgba[(y * w + x) * 4 + 3], `sliver at (${x},${y})`).toBe(0);
+    }
+    // Plum shirt, light/medium/dark skin, and dark outline remain opaque.
+    for (const [x, y] of [
+      [8, 11],
+      [9, 11],
+      [10, 11],
+      [11, 11],
+      [12, 11],
+      [13, 11],
+    ] as const) {
+      expect(rgba[(y * w + x) * 4 + 3], `keep at (${x},${y})`).toBe(255);
+    }
+  });
+
+  it('clears darkened green and cyan enclosed slivers cleanly', () => {
+    for (const [bg, sliver, keep] of [
+      [
+        [0, 230, 64] as [number, number, number],
+        [32, 168, 48] as [number, number, number],
+        [62, 108, 72] as [number, number, number],
+      ],
+      [
+        [0, 216, 255] as [number, number, number],
+        [24, 152, 182] as [number, number, number],
+        [48, 88, 104] as [number, number, number],
+      ],
+    ]) {
+      const w = 13;
+      const h = 13;
+      const rigAlpha = new Uint8Array(w * h);
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        rgba[i * 4] = bg[0];
+        rgba[i * 4 + 1] = bg[1];
+        rgba[i * 4 + 2] = bg[2];
+        rgba[i * 4 + 3] = 255;
+      }
+      for (let y = 3; y <= 9; y++) {
+        for (let x = 3; x <= 9; x++) {
+          const p = y * w + x;
+          rigAlpha[p] = 255;
+          rgba[p * 4] = keep[0];
+          rgba[p * 4 + 1] = keep[1];
+          rgba[p * 4 + 2] = keep[2];
+        }
+      }
+      const sp = 6 * w + 6;
+      rgba[sp * 4] = sliver[0];
+      rgba[sp * 4 + 1] = sliver[1];
+      rgba[sp * 4 + 2] = sliver[2];
+
+      extractPolishedAlpha(rgba, rigAlpha, w, h, bg, { dilatePx: 2, hardTol: 68, softTol: 128 });
+      expect(rgba[sp * 4 + 3]).toBe(0);
+      expect(rgba[(8 * w + 6) * 4 + 3]).toBe(255);
+    }
+  });
+
+  it('describes named 2D views clearly in prompts and notifies subscribers on store mutations', async () => {
+    const req = makeBaseReq({ angleSet: 'studio', clip: 'idle' });
+    const pFront = buildSpritePolishPrompt(req, { hex: '#ff00ff', rgb: [255, 0, 255], name: 'magenta' }, { kind: 'direction', direction: 'Front' }, '');
+    const pLow = buildSpritePolishPrompt(req, { hex: '#ff00ff', rgb: [255, 0, 255], name: 'magenta' }, { kind: 'direction', direction: 'Low' }, '');
+    const p34 = buildSpritePolishPrompt(req, { hex: '#ff00ff', rgb: [255, 0, 255], name: 'magenta' }, { kind: 'direction', direction: '3/4' }, '');
+    expect(pFront.prompt).toContain('front view');
+    expect(pLow.prompt).toContain('low camera angle');
+    expect(p34.prompt).toContain('three-quarter front view');
+
+    const store = new SpritePolishStore(4);
+    const sig = characterPolishSignature(req);
+    let hits = 0;
+    const off = onSpritePolishChange(() => hits++);
+    try {
+      await store.put({
+        key: 'char-a',
+        updatedAt: 1,
+        heroRawUrl: 'data:image/png;base64,AA==',
+        heroCleanUrl: 'data:image/png;base64,AA==',
+        heroSeed: 42,
+        directionRawUrls: {},
+        directionCleanUrls: { Front: ['data:image/png;base64,AA=='] },
+        directionSeeds: {},
+        characterSignature: sig,
+        angleSet: 'studio',
+        clip: 'idle',
+      });
+      expect(hits).toBe(1);
+      expect(await store.findByCharacter(sig)).toHaveLength(1);
+      expect(await store.findByCharacter('other-sig')).toHaveLength(0);
+      await store.delete('char-a');
+      expect(hits).toBe(2);
+      expect(await store.findByCharacter(sig)).toHaveLength(0);
+    } finally {
+      off();
     }
   });
 });

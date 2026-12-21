@@ -200,3 +200,116 @@ test('AI Polish runs two-stage mock polish and switches treatments with zero ext
   expect(aiMeta.aiPolish.polishedDirections).toEqual(['S']);
   expect(aiMeta.aiPolish.strength).toBe('creative');
 });
+
+test('2D mode AI Polish supports live playback, Before/After toggle, pose/angle fallback, AI 2D Sheet ZIP, and edit invalidation', async ({
+  page,
+}) => {
+  test.slow();
+  const editCalls: number[] = [];
+  await page.route('http://mock-ai-2d.local/v1/images/edits', async (route) => {
+    editCalls.push(Date.now());
+    const pngB64 = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#ff00ff';
+      ctx.fillRect(0, 0, 64, 64);
+      ctx.fillStyle = '#22aa88';
+      ctx.fillRect(18, 10, 28, 48);
+      return c.toDataURL('image/png').split(',')[1]!;
+    });
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: [{ b64_json: pngB64 }] }),
+    });
+  });
+
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'lifesim.settings.v1',
+      JSON.stringify({
+        scenes: { source: 'openai', endpoint: 'http://mock-ai-2d.local/v1', checkpoint: 'gpt-image-1' },
+      }),
+    );
+  });
+
+  await page.goto('/#animation-lab');
+  await page.getByRole('group', { name: 'Render mode' }).getByRole('button', { name: '2D', exact: true }).click();
+  const stage = page.locator('[data-rig-renderer]').first();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'none');
+
+  // Open AI Polish directly from 2D mode bar on studio viewset.
+  await page.getByRole('button', { name: 'AI Polish', exact: true }).click();
+  const preview = page.getByRole('region', { name: 'Sprite preview' });
+  await expect(preview).toBeVisible();
+  await expect(preview.getByLabel('Sprite directions')).toHaveValue('studio');
+  await preview.getByRole('button', { name: 'Export sprite ZIP', exact: true }).waitFor({ timeout: 90000 });
+
+  const polishRegion = preview.getByRole('region', { name: 'AI Polish controls' });
+  await expect(polishRegion).toBeVisible();
+  await polishRegion.getByRole('button', { name: 'Lock Hero', exact: true }).click();
+  await expect(polishRegion.locator('img.hero-thumb')).toBeVisible({ timeout: 30000 });
+  expect(editCalls).toHaveLength(1);
+
+  await polishRegion.getByRole('button', { name: 'Polish Front', exact: true }).click();
+  await expect(polishRegion.getByRole('button', { name: /Showing: AI Polished/ })).toBeVisible({ timeout: 30000 });
+  expect(editCalls).toHaveLength(2);
+
+  // Zero-extra-call treatment switch inside 2D viewset preview.
+  await preview.getByLabel('Sprite treatment').selectOption('modern');
+  await preview.getByRole('button', { name: 'Export sprite ZIP', exact: true }).waitFor({ timeout: 90000 });
+  await expect(preview).toContainText('+ AI');
+  expect(editCalls).toHaveLength(2);
+
+  // Return to Studio 2D mode and go to Front angle: live AI-polished 2D playback activates.
+  await preview.getByRole('button', { name: 'Back to Studio', exact: true }).click();
+  await expect(preview).toBeHidden();
+  await page.getByRole('group', { name: '3D orbit angle' }).getByRole('button', { name: 'Front', exact: true }).click();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'active', { timeout: 15000 });
+  await expect(page.locator('.hud-badge')).toContainText('+ AI');
+
+  // Toggle Before / After cleanly.
+  const toggleBtn = page.getByRole('button', { name: 'AI 2D: Polished', exact: true });
+  await expect(toggleBtn).toBeVisible();
+  await toggleBtn.click();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'off');
+  await expect(page.getByRole('button', { name: 'AI 2D: Original', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'AI 2D: Original', exact: true }).click();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'active');
+
+  // Export AI-polished 2D Sheet ZIP and verify aiPolish metadata.
+  const sheetDlPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '2D Sheet ZIP', exact: true }).click();
+  const sheetDl = await sheetDlPromise;
+  expect(sheetDl.suggestedFilename()).toMatch(/-2d-turnaround-sheet-ai\.zip$/);
+  const sheetText = (await readFile((await sheetDl.path())!)).toString('utf8');
+  const sheetStart = sheetText.indexOf('{', sheetText.indexOf('sheet-meta.json'));
+  const sheetMeta = JSON.parse(sheetText.slice(sheetStart, sheetText.lastIndexOf('}', sheetText.indexOf('PK\u0001\u0002', sheetStart)) + 1));
+  expect(sheetMeta.aiPolish).toBeDefined();
+  expect(sheetMeta.aiPolish.replacedViews).toContain('front');
+
+  // Unpolished angle (Back) seamlessly falls back to deterministic 2D puppet.
+  await page.getByRole('group', { name: '3D orbit angle' }).getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'fallback-angle');
+  await expect(page.getByRole('button', { name: 'AI 2D: Fallback', exact: true })).toBeVisible();
+
+  // Back to Front -> active again, then switch to lying pose -> fallback-clip.
+  await page.getByRole('group', { name: '3D orbit angle' }).getByRole('button', { name: 'Front', exact: true }).click();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'active');
+  const controls = page.getByRole('region', { name: 'Animation controls' });
+  await controls.getByRole('tab', { name: 'Poses & Motion', exact: true }).click();
+  const drawer = controls.getByTestId('lab-adv-body');
+  if (!(await drawer.evaluate((el) => (el as HTMLDetailsElement).open))) await drawer.locator('> summary').click();
+  await controls.getByTestId('animation-body:lying').click();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'fallback-clip');
+  await expect(stage).toHaveAttribute('data-drawing-fallback', 'pose');
+
+  // Return to standing idle, then change Art style -> automatic cache invalidation.
+  await controls.getByTestId('animation-body:idle').click();
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'active');
+  await page.locator('details.look-menu summary').click();
+  await page.getByLabel('Art style', { exact: true }).selectOption({ label: 'Graphic Comic' });
+  await expect(stage).toHaveAttribute('data-ai-polish-2d', 'none', { timeout: 10000 });
+});

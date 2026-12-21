@@ -404,6 +404,13 @@ export interface TurnaroundSheetExportOptions {
   views?: readonly { id: string; yawDeg?: number; pitchDeg?: number }[];
   /** Recorded in the manifest with the views. */
   angleSetId?: string;
+  /** Optional post-pass hook to overlay cached AI-polished frames and attach metadata to `sheet-meta.json`. */
+  aiPolishOverlay?: (
+    sheetCtx: CanvasRenderingContext2D,
+    slots: ReadonlyArray<{ id: string; yawDeg: number; pitchDeg: number }>,
+    frameWidth: number,
+    frameHeight: number,
+  ) => Record<string, unknown> | null;
 }
 
 const SHEET_ANGLES: Array<{ id: Rig2DViewAngle; yawDeg: number }> = [
@@ -587,6 +594,8 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
     perspCam.updateProjectionMatrix();
   }
 
+  const aiPolishMeta = opts.aiPolishOverlay ? opts.aiPolishOverlay(sheetCtx, slots, frameWidth, frameHeight) : null;
+
   const pngBlob = await new Promise<Blob | null>((resolve) => sheetCanvas.toBlob(resolve, 'image/png'));
   if (!pngBlob) throw new Error('Failed to encode 2D turnaround PNG sprite sheet.');
   const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
@@ -607,6 +616,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
           frameWidth,
           frameHeight,
           frames: manifestFrames,
+          ...(aiPolishMeta ? { aiPolish: aiPolishMeta } : {}),
         },
         null,
         2,

@@ -15,3 +15,4 @@ export * from './sprite-baker-2d';
 export * from './sprite-loop';
 export * from './bake-sprite-loop';
 export * from './sprite-ai-polish';
+export * from './sprite-ai-playback';

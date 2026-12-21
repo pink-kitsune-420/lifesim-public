@@ -136,7 +136,7 @@ const builtinModes: readonly PresentationMode[] = [
     projection: 'orthographic',
     renderer: 'baked-sprite',
     freeCamera: false,
-    angleSets: ['top-down-8', 'top-down-4', 'side-scroller'],
+    angleSets: ['top-down-8', 'top-down-4', 'side-scroller', 'cutscene', 'studio'],
   },
 ];
 

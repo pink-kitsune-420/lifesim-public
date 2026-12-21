@@ -93,7 +93,16 @@ export function spriteKey(request: SpriteRequest): string {
 }
 
 const COMPASS = ['S', 'SW', 'W', 'NW', 'N', 'NE', 'E', 'SE'] as const;
-export type SpriteDirection = (typeof COMPASS)[number];
+const NAMED_VIEW_DIRECTIONS: Readonly<Record<string, SpriteDirection>> = {
+  front: 'Front',
+  'three-quarter': '3/4',
+  side: 'Side',
+  'back-three-quarter': '3/4 Back',
+  back: 'Back',
+  low: 'Low',
+  high: 'High',
+};
+export type SpriteDirection = (typeof COMPASS)[number] | 'Front' | '3/4' | 'Side' | '3/4 Back' | 'Back' | 'Low' | 'High';
 const STEP_METRES = 0.4;
 
 const isNone = (v: string | undefined | null) => !v || v === 'none';
@@ -166,7 +175,8 @@ export function spriteLayout({ angleSet, clip, treatment, palette, style, name }
   if (!set) throw new Error(`Unknown sprite angle set: ${angleSet}`);
   const plan = resolveBodyPlanDescriptor(palette);
   const biped = plan.lowerBody === 'biped' && palette.mobilityAid !== 'wheelchair';
-  const puppet = spriteUsesPuppet(palette, set.views);
+  const views = set.views.filter((v) => v.yawDeg !== undefined);
+  const puppet = spriteUsesPuppet(palette, views);
   const frameCount = 8;
   const frameMs = clip === 'walk' ? 100 : 500;
   const [baseWidth, baseHeight] = spriteFrameSize(treatment);
@@ -176,13 +186,17 @@ export function spriteLayout({ angleSet, clip, treatment, palette, style, name }
   const padBottom = needsWideReach && angleSet !== 'side-scroller' ? Math.round(baseHeight * 0.14) : 0;
   const width = baseWidth + 2 * padX;
   const height = baseHeight + padBottom;
-  const anchor = { x: Math.round(width / 2), y: Math.round(baseHeight * (angleSet === 'side-scroller' ? 0.94 : 0.73)) };
+  const anchorYFactor = angleSet === 'side-scroller' ? 0.94 : angleSet === 'studio' || angleSet === 'cutscene' ? 0.9 : 0.73;
+  const anchor = { x: Math.round(width / 2), y: Math.round(baseHeight * anchorYFactor) };
   const pixelsPerMetre = baseHeight / 2.4;
-  const directions = set.views.map(({ id, yawDeg = 0, pitchDeg = 0 }) => ({
+  const useNamedViews = angleSet === 'studio' || angleSet === 'cutscene';
+  const directions = views.map(({ id, yawDeg = 0, pitchDeg = 0 }) => ({
     id,
     yawDeg,
     pitchDeg,
-    direction: COMPASS[Math.round((((yawDeg % 360) + 360) % 360) / 45) % 8]!,
+    direction: (useNamedViews
+      ? (NAMED_VIEW_DIRECTIONS[id] ?? COMPASS[Math.round((((yawDeg % 360) + 360) % 360) / 45) % 8]!)
+      : COMPASS[Math.round((((yawDeg % 360) + 360) % 360) / 45) % 8]!) as SpriteDirection,
   }));
   const frames = directions.flatMap((view, row) =>
     Array.from({ length: frameCount }, (_, index) => ({
