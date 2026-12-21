@@ -2,6 +2,7 @@ import type { ArtStylePreset, MakeupConfig, RigPalette } from '@lifesim/bundled'
 import { angleSetsFor, puppetDrawsTilt } from '../presentation/modes';
 import { roomStride } from '../garment-stride';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { puppetDrawsCharacter, type PuppetCapabilityOptions } from './puppet-capabilities';
 
 export type SpriteClip = 'walk' | 'idle';
 export type SpriteTreatment = 'standard' | 'retro' | 'modern';
@@ -108,51 +109,13 @@ const STEP_METRES = 0.4;
 const isNone = (v: string | undefined | null) => !v || v === 'none';
 
 /** Whether the 2D puppet can faithfully draw every visible part of this character across the requested view set. */
-export function spriteUsesPuppet(palette: RigPalette, views: readonly { pitchDeg?: number }[]): boolean {
-  const plan = resolveBodyPlanDescriptor(palette);
-  const biped = plan.lowerBody === 'biped' && isNone(palette.mobilityAid);
-  if (!views.every((v) => puppetDrawsTilt(v.pitchDeg ?? 0)) || !biped) return false;
-  if (plan.armPairs !== 1 || plan.wingPairs > 0 || plan.tailChain !== 'none' || plan.headMorph !== 'human' || plan.surfaceMedium !== 'skin') {
-    return false;
-  }
-  if (palette.speciesModel && palette.speciesModel !== 'human') return false;
-  if (palette.dressState !== 'clothed') return false;
-  if (
-    palette.wornBag ||
-    palette.wornHeadwear ||
-    palette.headphones ||
-    palette.glasses ||
-    palette.customBodyLayers?.length ||
-    palette.skinMarks?.length ||
-    !isNone(palette.earrings) ||
-    !isNone(palette.glassesStyle)
-  ) {
-    return false;
-  }
-  const extra = palette as RigPalette & Record<string, unknown>;
-  for (const key of [
-    'leftForearm',
-    'rightForearm',
-    'leftLowerLeg',
-    'rightLowerLeg',
-    'leftArmSlot',
-    'rightArmSlot',
-    'leftLegSlot',
-    'rightLegSlot',
-    'handsSlot',
-    'feetSlot',
-    'torsoChassisSlot',
-    'spineExoskeletonSlot',
-  ]) {
-    if (!isNone(typeof extra[key] === 'string' ? (extra[key] as string) : undefined)) return false;
-  }
-  const custom = palette.customAnatomy;
-  if (custom) {
-    if (!isNone(typeof custom.geneticHornStyle === 'string' ? custom.geneticHornStyle : undefined)) return false;
-    if (custom.geneticGills === true || custom.geneticDorsalNodes === true) return false;
-    if (typeof custom.bioluminescentVeinsPct === 'number' && custom.bioluminescentVeinsPct > 0) return false;
-  }
-  return true;
+export function spriteUsesPuppet(
+  palette: RigPalette,
+  views: readonly { pitchDeg?: number }[],
+  opts: Omit<PuppetCapabilityOptions, 'surface'> = {},
+): boolean {
+  if (!views.every((v) => puppetDrawsTilt(v.pitchDeg ?? 0))) return false;
+  return puppetDrawsCharacter(palette, { ...opts, surface: 'sprite' });
 }
 
 /** Frame dimensions per visual treatment (~7:8 portrait aspect). */
@@ -170,13 +133,13 @@ export function spriteStride(phase: number) {
   return stride;
 }
 
-export function spriteLayout({ angleSet, clip, treatment, palette, style, name }: SpriteRequest) {
+export function spriteLayout({ angleSet, clip, treatment, palette, style, name, makeup }: SpriteRequest) {
   const set = angleSetsFor('sprite').find((s) => s.id === angleSet);
   if (!set) throw new Error(`Unknown sprite angle set: ${angleSet}`);
   const plan = resolveBodyPlanDescriptor(palette);
   const biped = plan.lowerBody === 'biped' && palette.mobilityAid !== 'wheelchair';
   const views = set.views.filter((v) => v.yawDeg !== undefined);
-  const puppet = spriteUsesPuppet(palette, views);
+  const puppet = spriteUsesPuppet(palette, views, { makeup });
   const frameCount = 8;
   const frameMs = clip === 'walk' ? 100 : 500;
   const [baseWidth, baseHeight] = spriteFrameSize(treatment);
@@ -186,9 +149,18 @@ export function spriteLayout({ angleSet, clip, treatment, palette, style, name }
   const padBottom = needsWideReach && angleSet !== 'side-scroller' ? Math.round(baseHeight * 0.14) : 0;
   const width = baseWidth + 2 * padX;
   const height = baseHeight + padBottom;
-  const anchorYFactor = angleSet === 'side-scroller' ? 0.94 : angleSet === 'studio' || angleSet === 'cutscene' ? 0.9 : 0.73;
+  const anchorYFactor = angleSet === 'side-scroller' ? 0.94 : angleSet === 'studio' || angleSet === 'cutscene' ? 0.92 : 0.73;
   const anchor = { x: Math.round(width / 2), y: Math.round(baseHeight * anchorYFactor) };
-  const pixelsPerMetre = baseHeight / 2.4;
+  const heightScale = Math.max(0.82, Math.min(1.18, Number.isFinite(palette.heightScale) ? palette.heightScale! : 1));
+  const crownExtraM =
+    plan.headMorph === 'kemonomimi' ||
+    !!palette.wornHeadwear ||
+    !isNone(typeof palette.customAnatomy?.geneticHornStyle === 'string' ? palette.customAnatomy.geneticHornStyle : undefined)
+      ? 0.16
+      : 0;
+  const tallExcessM = heightScale > 1.04 ? (heightScale - 1.04) * 1.68 : 0;
+  const worldHeightM = heightScale > 1.04 ? 2.4 + tallExcessM * 1.35 + crownExtraM : 2.4;
+  const pixelsPerMetre = baseHeight / worldHeightM;
   const useNamedViews = angleSet === 'studio' || angleSet === 'cutscene';
   const directions = views.map(({ id, yawDeg = 0, pitchDeg = 0 }) => ({
     id,

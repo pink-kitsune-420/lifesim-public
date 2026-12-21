@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
-import { createInkIdMaterial, INK_PART_CAVITY, INK_PART_EAR, INK_PART_QUIET, INK_PART_QUIET_MOUTH } from './ink-lines';
+import { createInkIdMaterial, INK_PART_CAVITY, INK_PART_EAR, INK_PART_QUIET, INK_PART_QUIET_MOUTH, isTextureCutOverlay } from './ink-lines';
 
 export interface FlatAnimeLineartOptions {
   inkColor: THREE.Color;
@@ -279,14 +279,24 @@ export const EAR_FOLD_GAP = 0.006;
 const MOUTH_INK = new THREE.Color('#6b2632');
 
 function isTranslucentOverlay(obj: THREE.Object3D): boolean {
-  const mat = (obj as THREE.Mesh).material;
+  const mesh = obj as THREE.Mesh;
+  const mat = mesh.material;
   if (!mat) return false;
+  if (mesh.isMesh && isTextureCutOverlay(mesh)) return true;
   const list = Array.isArray(mat) ? mat : [mat];
-  return list.every((m) => !!m && m.transparent && m.opacity < 0.45 && !((m as THREE.Material & { alphaTest?: number }).alphaTest && m.alphaTest > 0.1));
+  return list.every((m) => {
+    if (!m) return true;
+    if (m.userData?.isFluidMaterial || m.userData?.isNonStructural) return true;
+    if (!m.transparent) return false;
+    // Non-depth-writing translucent shells/lenses/FX (eyewear glass, bubble membrane, safe-sex films, overlays)
+    // and very faint transparent meshes stay out of the part-ID/normal passes so they never draw rectangular or black ink rings.
+    if (m.depthWrite === false && m.opacity < 0.9) return true;
+    return m.opacity < 0.45 && !((m as THREE.Material & { alphaTest?: number }).alphaTest && m.alphaTest > 0.1);
+  });
 }
 
-/** Objects the ID target leaves out: hulls, drawn marks, helpers, effects and see-through overlays. */
-function hiddenFromIds(obj: THREE.Object3D, asCavity = false): boolean {
+/** Objects the ID target leaves out: hulls, drawn marks, helpers, effects, alpha-cutout overlays and see-through overlays. */
+export function hiddenFromIds(obj: THREE.Object3D, asCavity = false): boolean {
   const u = obj.userData;
   return !!(
     u.isOutline ||
@@ -566,7 +576,7 @@ export class FlatAnimeLineartPass {
         this.renderIds(renderer, scene, orthoCam, depthRef);
       } else if (opts.enableCreaseLines !== false && opts.inkGain > 0.02) {
         scene.traverse((obj) => {
-          if (obj.visible && (obj.userData.isOutline || obj.userData.isStageHelper || isTranslucentOverlay(obj))) {
+          if (obj.visible && hiddenFromIds(obj)) {
             hiddenForNormal.push({ obj, vis: obj.visible });
             obj.visible = false;
           }

@@ -479,6 +479,39 @@ function renderSingleActor(
   return hookCalls;
 }
 
+/**
+ * Compute center & zoom for full-body 2D puppet framing so tall characters (118% height, tall hair, kemonomimi ears)
+ * keep clear top headroom even in compact 360 px cells without altering 82%/100% framing.
+ */
+export function computeRig2DFullFraming(
+  frame: Pick<Rig2DActorFrame, 'scalePx' | 'headRadiusPx' | 'joints'>,
+  width: number,
+  height: number,
+): { cx: number; cy: number; zoom: number } {
+  const cx = width * 0.5;
+  let cy = height * 0.5;
+  let zoom = 1;
+  const headTop = frame.joints.head.y - frame.headRadiusPx * 1.65;
+  const footBottom = Math.max(frame.joints.lAnkle.y, frame.joints.rAnkle.y) + frame.scalePx * 0.05;
+  const topMargin = height * 0.055;
+  const botLimit = height * 0.92;
+  if (headTop < topMargin) {
+    const shift = Math.min(topMargin - headTop, Math.max(0, botLimit - footBottom));
+    cy -= shift;
+    const remainingTop = headTop + shift;
+    if (remainingTop < topMargin) {
+      const span = Math.max(1, footBottom - headTop);
+      zoom = Math.min(1, (botLimit - topMargin) / span);
+      cy = (headTop + footBottom) * 0.5 - ((botLimit + topMargin) * 0.5 - height * 0.5) / Math.max(0.01, zoom);
+    }
+  } else {
+    const extra = Math.max(0, frame.scalePx - height * 0.68);
+    const ankle = Math.max(frame.joints.lAnkle.y, frame.joints.rAnkle.y);
+    cy -= Math.min(extra * 0.9, Math.max(0, height * 0.89 - ankle));
+  }
+  return { cx, cy, zoom };
+}
+
 function applyCameraTransform(
   ctx: CanvasRenderingContext2D,
   frame: Rig2DActorFrame,
@@ -498,12 +531,13 @@ function applyCameraTransform(
   let cy = height * 0.5;
   let zoom = 1;
 
-  // At full height a tall actor can put the eyes under the Studio controls.
-  // Use the free floor margin first, keeping the zoom and all joints intact.
-  if (!hasCompanion && (effectiveCam === 'full' || effectiveCam === 'profile')) {
-    const extra = Math.max(0, frame.scalePx - height * 0.68);
-    const ankle = Math.max(frame.joints.lAnkle.y, frame.joints.rAnkle.y);
-    cy -= Math.min(extra * 0.9, Math.max(0, height * 0.89 - ankle));
+  // At full height a tall actor can put the eyes under the Studio controls or clip tall hair/ears.
+  // Use free floor margin first, then zoom slightly so the whole crown stays visible.
+  if (!hasCompanion && (!effectiveCam || effectiveCam === 'full' || effectiveCam === 'profile')) {
+    const fit = computeRig2DFullFraming(frame, width, height);
+    cx = fit.cx;
+    cy = fit.cy;
+    zoom = fit.zoom;
   }
   if (!hasCompanion && mounts && (!effectiveCam || effectiveCam === 'full' || effectiveCam === 'profile')) {
     cx = (frame.joints.hips.x + mounts.posterior.x) * 0.5;

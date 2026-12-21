@@ -100,7 +100,11 @@ function buildSpell(loop: BodyAnimationId) {
     }
     piece(moving, new THREE.OctahedronGeometry(0.022), light).scale.y = 1.5;
   }
-  const motes = Array.from({ length: 10 }, (_, i) => piece(prop, new THREE.OctahedronGeometry(0.006), i % 2 ? fire : light));
+  const motes = Array.from({ length: 10 }, (_, i) => {
+    const m = piece(prop, new THREE.OctahedronGeometry(0.006), i % 2 ? fire : light);
+    m.userData.isNonStructural = true;
+    return m;
+  });
   return {
     prop,
     animate(t: number, amp: number) {
@@ -174,6 +178,7 @@ export function createSpellExchange(parent: THREE.Group) {
   const material = new THREE.MeshBasicMaterial({ toneMapped: false });
   const gems = new THREE.InstancedMesh(geometry, material, count);
   gems.name = 'spell-exchange';
+  gems.userData.isNonStructural = true;
   gems.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const start = new THREE.Color('#6be8ff'),
     end = new THREE.Color('#ffc572');

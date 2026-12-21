@@ -86,6 +86,7 @@ export function createBubbleFilm(opts: {
     new THREE.MeshBasicMaterial({ color: '#fff5ff', transparent: true, opacity: 0.73, depthWrite: false }),
     3,
   );
+  glints.userData.isNonStructural = true;
   glints.renderOrder = 6;
   glints.frustumCulled = false;
   shell.add(glints);

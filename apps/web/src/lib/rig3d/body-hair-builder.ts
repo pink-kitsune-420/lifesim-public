@@ -129,6 +129,7 @@ export function createBaseBodyHairController(opts: {
       const geo = buildCurvedPatchGeo(p.w, p.h, p.curve, 3, 3);
       geometries.push(geo);
       const card = new THREE.Mesh(geo, cardMat);
+      card.userData.isNonStructural = false;
       card.position.set(...p.pos);
       card.rotation.set(...p.rot);
       card.renderOrder = 2;
@@ -140,6 +141,7 @@ export function createBaseBodyHairController(opts: {
       const sGeo = buildCurvedPatchGeo(p.w * 0.95, p.h * 0.92, p.curve, 2, 2);
       geometries.push(sGeo);
       const shell = new THREE.Mesh(sGeo, shellMat);
+      shell.userData.isNonStructural = false;
       shell.position.set(p.pos[0], p.pos[1], p.pos[2] + (p.pos[2] >= 0 ? 0.0025 : -0.0025));
       shell.rotation.set(...p.rot);
       shell.renderOrder = 2;

@@ -19,6 +19,7 @@ export function contourLimb(
   shape: ModelShape,
   leg: boolean,
   paint: boolean,
+  bare = false,
 ) {
   const t = shape.taper;
   const shoulder = w * (leg ? 1.05 : 1.21) + w * t * 0.16,
@@ -68,20 +69,20 @@ export function contourLimb(
     c.stroke(union);
   }
   const g = c.createLinearGradient(a.x - shoulder * unit, a.y - shoulder * unit, e.x + tip * unit, e.y);
-  g.addColorStop(0, mix(color, rim, 0.28 * r.rimLight));
+  g.addColorStop(0, mix(color, rim, (bare ? 0.16 : 0.28) * r.rimLight));
   g.addColorStop(0.26, color);
-  g.addColorStop(0.56, mix(color, ink, 0.24 * r.shading));
+  g.addColorStop(0.56, mix(color, ink, (bare ? 0.12 : 0.24) * r.shading));
   g.addColorStop(0.71, color);
-  g.addColorStop(1, mix(color, ink, 0.34 * r.shading));
+  g.addColorStop(1, mix(color, ink, (bare ? 0.16 : 0.34) * r.shading));
   c.fillStyle = g;
   c.fill(union);
   c.clip(union);
-  c.fillStyle = alpha(ink, r.shading * (paint ? 0.27 : 0.56));
+  c.fillStyle = alpha(ink, r.shading * (paint ? 0.16 : bare ? 0.24 : 0.56));
   c.fill(shadow);
-  c.fillStyle = alpha(rim, r.rimLight * 0.5);
+  c.fillStyle = alpha(rim, r.rimLight * (bare ? 0.28 : 0.5));
   c.fill(gloss);
   c.transform(m.a, m.b, m.c, m.d, m.e, m.f);
-  if (h > 9) {
+  if (!bare && h > 9) {
     c.fillStyle = alpha(ink, r.shading * 0.55);
     c.fill(new Path2D(`M${-joint} -1 Q${-joint * 0.6} 3 ${joint * 0.48} 3 L${-joint} 1 M${-joint} 7 Q0 5 ${joint * 0.28} 5 L${-joint} 9Z`));
     c.translate(0, h);

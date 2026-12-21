@@ -4,6 +4,7 @@ import { beginFlatAnimeScenePass } from '../rig3d/flat-anime-uniforms';
 import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
 import { resolveStyleProfile } from '../rig3d/style-profile';
 import { createZipBlob } from '../rig3d/zip-store';
+import { illustrationForFlatStyle } from './illustration';
 import { renderPixelGrid } from './pixel-art-pass';
 import { paintRigActor } from './rig2d-puppet';
 import { evaluateRig2DFrame } from './rig2d-skeleton';
@@ -126,6 +127,7 @@ async function renderLoopFrames(
                 actorId: palette.actorId,
                 hideShadow: true,
                 animationState,
+                illustration: illustrationForFlatStyle('auto', style.render),
               },
               style,
             );

@@ -113,8 +113,10 @@
     applyChibiProportionsTemporary,
     applyPixelArtPass,
     exportFlatAnimeSpriteSheetZip,
+    illustrationForFlatStyle,
     orthoMetresPerPixel,
     pixelArtTargetHeight,
+    puppetDrawsCharacter,
     renderFlatAnimeHudOverlay2D,
     renderFlatAnimeOverlay2D,
     syncOrthoCameraDirect,
@@ -637,10 +639,10 @@
     const w=Math.max(1,Math.round(cw*dpr)), h=Math.max(1,Math.round(ch*dpr));
     if(surface.width!==w || surface.height!==h){surface.width=w; surface.height=h;}
     const ctx=surface.getContext('2d')!;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    paint(ctx,illustrationForFlatStyle(flat2DStyle,art.render));
     const shader=resolveEffectiveFlat2DStyle(flat2DStyle,resolveStyleProfile(art.render));
     const pixels=isPixelShaderStyle(shader);
-    ctx.setTransform(dpr,0,0,dpr,0,0);
-    paint(ctx,pixels?'pixel':shader==='drawn-anime'?'ink':shader==='watercolor'?'paint':shader==='comic-halftone'?'paper':'cel');
     ctx.resetTransform();
     if(pixels){
       const preset=shader==='pixel-modern'?'modern':'retro';
@@ -1387,7 +1389,21 @@
       camera.lookAt(target);
       const finish = measure('pair render submission');
       const cast = illustrated ? visibleCast(preview.group, paired.cast) : [];
-      const drawPair = selectDrawing(effPairPitch, () => cast.every(({ rig }) => drawsPose(rig.getJointWorldPositions())));
+      const pairFeaturesSupported = cast.every(({ palette: actorPalette, rig: actorRig }) =>
+        puppetDrawsCharacter(actorPalette, {
+          animationState,
+          hasActiveFluids:
+            !!actorRig.fluidSystem &&
+            (actorRig.fluidSystem.activeTexelCount() > 0 ||
+              actorRig.fluidSystem.listPortReservoirs().some((r) => r.leakEnabled && r.volumeMl > 0.01)),
+          surface: 'studio',
+        }),
+      );
+      const drawPair = selectDrawing(
+        effPairPitch,
+        () => cast.every(({ rig }) => drawsPose(rig.getJointWorldPositions())),
+        pairFeaturesSupported,
+      );
       if (drawPair && overlay2DCanvasEl && passMode === 'color') {
         lastOrthoWorldHeight=viewHeightAt(distance,camera.fov);
         paintDrawing(overlay2DCanvasEl,cw,ch,(ctx,illustration)=>drawCast(ctx,cast,{
@@ -1661,10 +1677,19 @@
     }
 
     const endRender = measure('render submission');
-    // Past the tilt or the poses the puppet draws, the drawing falls back to the 3D rig drawn flat (the branch below).
+    // Past the tilt, features or poses the puppet draws, the drawing falls back to the 3D rig drawn flat (the branch below).
     const liveJoints = illustrated ? rig.getJointWorldPositions() : undefined;
     const poseSupported2D = !liveJoints || drawsPose(liveJoints);
-    const drawActor = selectDrawing(effPitchDeg, () => poseSupported2D);
+    const hasActiveFluids =
+      !!rig?.fluidSystem &&
+      (rig.fluidSystem.activeTexelCount() > 0 || rig.fluidSystem.listPortReservoirs().some((r) => r.leakEnabled && r.volumeMl > 0.01));
+    const featureSupported2D = puppetDrawsCharacter(palette, {
+      makeup: makeupConfig,
+      animationState,
+      hasActiveFluids,
+      surface: 'studio',
+    });
+    const drawActor = selectDrawing(effPitchDeg, () => poseSupported2D, featureSupported2D);
     const livePolished = resolveLivePolishFrame(effPitchDeg, poseSupported2D);
     if (livePolished && overlay2DCanvasEl && passMode === 'color' && !interiorActive) {
       if (drawActor) {
@@ -2421,13 +2446,21 @@
   }
   // Record the same decision used for this frame, including during an eased
   // turn, when the throttled camera readout may still show an older pitch.
-  let drawingFallback = $state<'tilt' | 'pose' | undefined>();
+  let drawingFallback = $state<'tilt' | 'pose' | 'feature' | undefined>();
   function drawsPose(joints: ReturnType<Rig3DInstance['getJointWorldPositions']>) {
     const pelvis = joints.lHip && joints.rHip ? joints.lHip.clone().add(joints.rHip).multiplyScalar(0.5) : undefined;
     return puppetDrawsTrunk(pelvis, joints.neck);
   }
-  function selectDrawing(pitch: number, supportedPose: () => boolean) {
-    drawingFallback = !illustrated ? undefined : !puppetDrawsTilt(pitch) ? 'tilt' : supportedPose() ? undefined : 'pose';
+  function selectDrawing(pitch: number, supportedPose: () => boolean, supportedFeature = true) {
+    drawingFallback = !illustrated
+      ? undefined
+      : !puppetDrawsTilt(pitch)
+        ? 'tilt'
+        : !supportedFeature
+          ? 'feature'
+          : supportedPose()
+            ? undefined
+            : 'pose';
     return illustrated && !drawingFallback;
   }
   const hudBadge = $derived(
@@ -2435,7 +2468,9 @@
       ? drawingFallback
         ? drawingFallback === 'tilt'
           ? '2D drawing, from 3D at this tilt · '
-          : '2D drawing, from 3D for this pose · '
+          : drawingFallback === 'feature'
+            ? '2D drawing, from 3D for this look · '
+            : '2D drawing, from 3D for this pose · '
         : '2D drawing · '
       : isFlat2D
         ? flat2DStyle === 'auto'
