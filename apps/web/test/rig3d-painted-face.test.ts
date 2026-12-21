@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import {
   buildProceduralAnimeRig,
+  createInkIdMaterial,
   INK_ATTR,
   INK_TAPER_ATTR,
   lipSeam,
@@ -30,7 +31,9 @@ const painted = (rig: ReturnType<typeof build>) => rig.paintedFace as PaintedFac
 
 /** A 2D context that accepts any call (the test runs without a DOM); records how many strokes and fills it got. */
 function fakeDocument() {
-  const calls = { draw: 0 };
+  const calls = { draw: 0, curves: [] as number[] };
+  let startX = 0;
+  let alpha = 1;
   const any: object = new Proxy(function () {}, {
     get: (_t, k) => (k === 'canvas' ? canvas : k === Symbol.toPrimitive ? () => 0 : any),
     apply: () => any,
@@ -41,10 +44,21 @@ function fakeDocument() {
     {
       get: (_t, k) => {
         if (k === 'stroke' || k === 'fill' || k === 'fillRect') return () => void calls.draw++;
+        if (k === 'globalAlpha') return alpha;
+        if (k === 'moveTo') return (x: number) => {
+          startX = x;
+        };
+        if (k === 'quadraticCurveTo') return (_cx: number, _cy: number, x: number, y: number) => {
+          // Only a curve across the lower face, in the painter's head-centred canvas coordinates.
+          if (startX < 0 && x > 0 && y > 60) calls.curves.push(x - startX);
+        };
         if (k === 'measureText') return () => ({ width: 1 });
         return any;
       },
-      set: () => true,
+      set: (_t, k, v) => {
+        if (k === 'globalAlpha') alpha = v;
+        return true;
+      },
     },
   );
   const canvas = { width: 0, height: 0, style: {}, getContext: () => ctx, addEventListener() {}, removeEventListener() {} };
@@ -196,6 +210,82 @@ describe('painted anime face (Phase 4)', () => {
     expect(win.mouth.z).toBeLessThan(1e-5);
     expect(pf.uniforms.uFaceMouthWin.value.z).toBe(0);
     rig.dispose();
+  });
+
+  it('masks the projected cheek in both ink passes and restores it after either inspection', () => {
+    const rig = build('soft-anime-cel');
+    const id = createInkIdMaterial();
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+      const outline = rig.root.getObjectByName('head_skin_outline') as THREE.SkinnedMesh;
+      const mask = head.geometry.getAttribute('aOutlineMask');
+      const paintedMask = mask.array.slice();
+      const depth = () => {
+        id.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), new THREE.Camera(), head.geometry, head, null!);
+        return id.uniforms.uInkCheekDepth!.value as number;
+      };
+      expect(outline.geometry.getAttribute('aOutlineMask')).toBe(mask);
+      const extent = depth();
+      expect(extent).toBeGreaterThan(0.03);
+      const frame = painted(rig)!.inkWindows.frame;
+      for (const interiorPortId of ['mouth', 'digestive-study']) {
+        rig.setInspectionVisibility!({ interiorPortId });
+        expect(depth()).toBe(0);
+        let changed = 0;
+        for (let i = 0; i < mask.count; i++) {
+          if (mask.getX(i) === paintedMask[i]) continue;
+          const uv = new THREE.Vector3().fromBufferAttribute(head.geometry.getAttribute('position'), i).applyMatrix4(frame);
+          expect(uv.z).toBeGreaterThan(-extent);
+          expect(uv.y).toBeLessThan(0.6);
+          expect(mask.getX(i)).toBeGreaterThan(paintedMask[i]!);
+          changed++;
+        }
+        expect(changed).toBeGreaterThan(0);
+        rig.setInspectionVisibility!({ interiorPortId: null });
+        expect(depth()).toBe(extent);
+        expect(mask.array).toEqual(paintedMask);
+      }
+    } finally {
+      id.dispose();
+      rig.dispose();
+    }
+  });
+
+  it('rejects steep lining fragments on a painted jaw and leaves a muzzle alone', () => {
+    for (const speciesModel of ['human', 'anthro-canine']) {
+      const rig = build('soft-anime-cel', { speciesModel });
+      try {
+        const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
+        const lining = (head.material as THREE.Material[])[1]!;
+        const shader = { fragmentShader: THREE.ShaderLib.basic.fragmentShader };
+        lining.onBeforeCompile(shader as Parameters<THREE.Material['onBeforeCompile']>[0], {} as THREE.WebGLRenderer);
+        expect(shader.fragmentShader.includes('fwidth(1.0 / gl_FragCoord.w)')).toBe(speciesModel === 'human');
+        expect(painted(rig)!.inkWindows.cheekDepth! > 0).toBe(speciesModel === 'human');
+      } finally {
+        rig.dispose();
+      }
+    }
+  });
+
+  it('inks a short single resting stroke and hands off to the open mouth', () => {
+    const fake = fakeDocument();
+    vi.stubGlobal('document', fake.document);
+    const rig = build('soft-anime-cel');
+    try {
+      const spans = (opening: number) => {
+        fake.calls.curves.length = 0;
+        painted(rig)!.paint({ ...NEUTRAL_FACE, jawOpen: opening, lipPart: opening }, true);
+        return fake.calls.curves.slice();
+      };
+      // The 512 px canvas spans 123 px between eye centres. The resting mouth spans about 39% of that.
+      const closed = spans(0);
+      expect(closed).toHaveLength(1);
+      expect(closed[0]! / 123).toBeCloseTo(0.39, 2);
+      expect(spans(0.05)).toEqual(closed);
+      expect(spans(0.3)).toEqual([]);
+    } finally {
+      rig.dispose();
+    }
   });
 
   it('crossfades the two nose shapes without changing face length through yaw and pitch', () => {

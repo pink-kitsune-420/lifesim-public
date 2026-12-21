@@ -39,8 +39,20 @@ function flat(hex: string, vertexColors = false): THREE.MeshBasicMaterial {
 }
 
 /** The head's skinned mouth lining in the interior tone (a painted face draws it flat like the rest of the mouth). */
-export function createDrawnMouthLiningMaterial(): THREE.MeshBasicMaterial {
-  return flat(DRAWN_MOUTH_COLORS.interior);
+export function createDrawnMouthLiningMaterial(guardCheeks = false): THREE.MeshBasicMaterial {
+  const lining = flat(DRAWN_MOUTH_COLORS.interior);
+  if (guardCheeks) {
+    // On nearly edge-on triangles a partially covered pixel can extrapolate the lining through
+    // the cheek. Reject only extreme depth slopes. Reciprocal gl_FragCoord.w gives view depth in metres
+    // for a perspective camera and stays constant in orthographic views.
+    lining.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        '#include <clipping_planes_fragment>\nif (fwidth(1.0 / gl_FragCoord.w) > 0.025) discard;',
+      );
+    };
+  }
+  return lining;
 }
 
 /** One stretch of the arch a tooth occupies, in the arch's s coordinate (-0.87 .. 0.87). */

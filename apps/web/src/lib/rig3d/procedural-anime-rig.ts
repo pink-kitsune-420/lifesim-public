@@ -69,6 +69,7 @@ import { createAnatomyPhysiologyEngine, type AnatomyTelemetry } from './anatomy-
 import { createOutlineMaterial, createOutlineMesh, linkOutline } from './anime-toon-material';
 import { createBodyAnimationController, type BodyFrameResult } from './body-animation';
 import { buildUniversalSkinTextures, repaintUniversalSkinTextures, resolveMakeupConfig } from './face-texture-painter';
+import { muzzleByHead } from './muzzle-fit';
 import { createPaintedFace, NEUTRAL_FACE, PAINTED_FACE_MIN, paintedFaceAmount, type PaintedFace } from './painted-face';
 import { createBaseBodyHairController } from './body-hair-builder';
 import { buildUniversalHairSlots, type UniversalHeadHairAnchors } from './hair-builder';
@@ -894,7 +895,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   trackTex(hairAccentPack.map);
 
   // A painted face draws the mouth flat, its lining included (drawn-mouth.ts).
-  const mouthCavityMat = trackMat(paintsFace ? createDrawnMouthLiningMaterial() : createMouthCavityMaterial());
+  const mouthCavityMat = trackMat(paintsFace ? createDrawnMouthLiningMaterial(!muzzleByHead[bodyPlan.headMorph]) : createMouthCavityMaterial());
   let inspectingMouth = false;
   let digestiveStudy: ReturnType<typeof createDigestiveStudy> | undefined;
   let tractPreview: ReturnType<typeof createDigestiveStudy> | undefined;

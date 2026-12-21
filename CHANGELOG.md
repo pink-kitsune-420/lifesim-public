@@ -6,7 +6,7 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
-- Soft Anime Cel and Semi-Realistic Anime now draw a shorter, tapered lower face with a smaller nose in profile, a lighter lip tint and a short mouth line that follows speech. The cheek stays lit as the head turns. The changes apply to painted faces in 3D and 2.5D. Mouth inspection, muzzles, Editorial Realism and the 2D puppet keep their existing appearance.
+- Soft Anime Cel and Semi-Realistic Anime now draw a shorter, tapered lower face with a smaller nose in profile, a lighter lip tint and a short mouth line that follows speech. The cheek stays lit through turns, with a clearer resting mouth and fewer stray lines along the jaw. The changes apply to painted faces in 3D and 2.5D. Mouth inspection, muzzles, Editorial Realism and the 2D puppet keep their existing appearance.
 
 - Soft Anime Cel and Semi-Realistic Anime now paint eyes, brows, blush and lips onto the 3D head using the illustrated puppet's drawing tools. Facial features follow the head through turns in 3D and 2.5D. Hair has flatter colour, a shine band and lighter lines inside braids. Custom optics keep their mesh details.
 

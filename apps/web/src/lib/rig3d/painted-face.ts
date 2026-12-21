@@ -410,8 +410,8 @@ export function createPaintedFace(input: PaintedFaceInput) {
           if (seam) {
             // On the rest seam the 3D lips carry the smile, frown and pout. The line takes the seam's own curve: the
             // puppet's quadratic through the seam at the line's ends, with its middle on the seam's centre.
-            const radius = inspecting ? r : r * 0.78;
-            const weight = inspecting ? SEAM_LINE_WIDEN : SEAM_LINE_WIDEN * 1.18;
+            const radius = inspecting ? r : r * 0.84;
+            const weight = inspecting ? SEAM_LINE_WIDEN : SEAM_LINE_WIDEN * 1.43;
             const halfW = radius * 0.19;
             const endY = (seam.yAt(seam.cx - halfW) + seam.yAt(seam.cx + halfW)) / 2;
             const bend = (2 * (seam.yAt(seam.cx) - endY)) / (radius * 0.11);
@@ -463,6 +463,9 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const lipZ = mouthF.z;
   // Distances below the eye line in units of interocular separation.
   const atLip = -seamY / eyeDist;
+  // Feather the hull into the unlined cheek. Inspection uses the original outline.
+  const outline = constructed ? (headGeo.getAttribute('aOutlineMask') as THREE.BufferAttribute | undefined) : undefined;
+  const originalMask = outline?.array.slice();
   const tip = -noseF.y / eyeDist;
   const p = new THREE.Vector3(),
     q = new THREE.Vector3(),
@@ -480,6 +483,10 @@ export function createPaintedFace(input: PaintedFaceInput) {
     const side = Math.abs(q.x) / eyeDist;
     const depth = q.z / eyeDist;
     const down = -q.y / eyeDist;
+    if (outline) {
+      const cheek = smooth(depth, -0.84, -0.35) * smooth(down, 0, 0.25) * (1 - smooth(down, atLip - 0.08, atLip + 0.2));
+      outline.setX(i, outline.getX(i) * (1 - cheek));
+    }
     const front = smooth(depth, -1.36, -0.54) * (1 - smooth(down, 1.98, 2.35));
     if (front > 0 && down > 0.3) {
       const raise = smooth(down, 0.65, atLip - 0.07);
@@ -588,7 +595,12 @@ export function createPaintedFace(input: PaintedFaceInput) {
   // Keep the original three-target shader for inspection, including the head outline. A different
   // morph layout can change the rendered eye and nose even with zero weights on the extra channels.
   let faceMeshes: THREE.Mesh[] = [];
+  const paintedMask = outline?.array.slice();
   function inspectionTargets(on: boolean) {
+    if (outline && originalMask && paintedMask) {
+      outline.array.set(on ? originalMask : paintedMask);
+      outline.needsUpdate = true;
+    }
     headGeo.morphAttributes.position = on ? morphPos.slice(0, 3) : morphPos;
     if (nrm) headGeo.morphAttributes.normal = on ? morphNrm.slice(0, 3) : morphNrm;
     for (const mesh of faceMeshes) {
@@ -698,6 +710,9 @@ export function createPaintedFace(input: PaintedFaceInput) {
   );
   const inkWindows: InkFaceWindows = {
     frame: toUv,
+    get cheekDepth() {
+      return constructed && !inspecting ? eyeDist * 0.86 : 0;
+    },
     eyes: uniforms.uFaceEyes.value,
     radii: new THREE.Vector2((layout.eyeW * 1.4) / SIZE, (layout.eyeH * 1.75) / SIZE),
     // A muzzle's nose and mouth keep their contours: no window (a zero radius never matches).

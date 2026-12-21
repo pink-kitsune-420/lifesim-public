@@ -62,6 +62,7 @@ export const INK_PART_CAVITY = 61;
  * flat shape with one or two drawn inner lines instead of every crease of the 3D ear.
  */
 export const INK_PART_EAR = 60;
+const INK_PART_HEAD = 3;
 
 /**
  * Feature windows a mesh keeps quiet in the line pass (a painted face): bind position → canvas UV, eye centres
@@ -73,6 +74,8 @@ export interface InkFaceWindows {
   radii: THREE.Vector2;
   mouth: THREE.Vector4;
   nose: THREE.Vector4;
+  /** Depth behind the eye plane (m) covered by the painted cheek. Zero outside the constructed face. */
+  cheekDepth?: number;
 }
 
 const side = (n: string): 'L' | 'R' | null => (/^l[A-Z0-9_]|L$|_l\b|Left/.test(n) ? 'L' : /^r[A-Z0-9_]|R$|_r\b|Right/.test(n) ? 'R' : null);
@@ -82,7 +85,7 @@ export function inkPartOfBone(name: string): number {
   const s = side(name);
   const lr = (l: number) => (s === 'R' ? l + 1 : l);
   if (name === 'neck') return 2;
-  if (/^head$|jaw|eye|ear|brow|^face/i.test(name)) return 3;
+  if (/^head$|jaw|eye|ear|brow|^face/i.test(name)) return INK_PART_HEAD;
   if (/^tail/i.test(name)) return 16;
   const taur = /^taur(FL|FR|BL|BR)_(upper|lower|fetlock|hoof)/.exec(name);
   if (taur) return (taur[2] === 'upper' ? 17 : 21) + ['FL', 'FR', 'BL', 'BR'].indexOf(taur[1]!);
@@ -400,6 +403,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
       uInkObject: { value: 0 },
       uInkCavity: { value: 0 },
       uInkFaceOn: { value: 0 },
+      uInkCheekDepth: { value: 0 },
       uInkFace: { value: new THREE.Matrix4() },
       uInkFaceEyes: { value: new THREE.Vector4() },
       uInkFaceRadii: { value: new THREE.Vector2(1, 1) },
@@ -437,6 +441,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uInkDepthRef;
       uniform float uInkFaceOn;
+      uniform float uInkCheekDepth;
       uniform vec4 uInkFaceEyes;
       uniform vec2 uInkFaceRadii;
       uniform vec4 uInkFaceMouth;
@@ -458,6 +463,12 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
           if (min(min(dot(a, a), dot(b, b)), nose) < 1.0) id = floor(id / 64.0) * 64.0 + ${INK_PART_QUIET}.0;
           else if (dot(m, m) < 1.0) id = floor(id / 64.0) * 64.0 + ${INK_PART_QUIET_MOUTH}.0;
         }
+        // The tapered cheek can fold over itself in projection. Keep one silhouette and let the
+        // more distant surface under the jaw take the occlusion line. Preserve the mouth and ear IDs.
+        if (uInkFaceOn > 0.5 && uInkCheekDepth > 0.0 && id == ${INK_PART_HEAD}.0 &&
+            vInkFace.z > -uInkCheekDepth && vInkFace.y > uInkFaceMouth.y - 0.025 && vInkFace.y < uInkFaceEyes.y) {
+          id = ${INK_PART_QUIET}.0;
+        }
         gl_FragColor = vec4(n.xy, id, vInkDepth - uInkDepthRef);
       }`,
   });
@@ -478,6 +489,7 @@ export function createInkIdMaterial(): THREE.ShaderMaterial {
     const u = mat.uniforms;
     if (face) {
       u.uInkFaceOn!.value = 1;
+      u.uInkCheekDepth!.value = face.cheekDepth ?? 0;
       (u.uInkFace!.value as THREE.Matrix4).copy(face.frame);
       (u.uInkFaceEyes!.value as THREE.Vector4).copy(face.eyes);
       (u.uInkFaceRadii!.value as THREE.Vector2).copy(face.radii);
