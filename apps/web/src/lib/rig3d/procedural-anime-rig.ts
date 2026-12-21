@@ -942,10 +942,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   skinMat.defines = { ...skinMat.defines, FITTED_LINER: 1 };
   skinMat.userData.liner = liner.uniforms;
   if (humanUpper) finishCentaurWaist(skinMat, centaurCoatColor(coatPalette), restWorldPositions[0]!, ev.scaleY, ev.scaleXZ);
-  if (skinMarks?.some((m) => m.anchor?.part === 'head' || !m.anchor)) {
-    bindFaceMarks(headGeo);
-    skinMat.defines.HEAD_MARK_REST = 1;
-  }
+  const headMarks = skinMarks?.some((m) => m.anchor?.part === 'head' || !m.anchor);
+  // The painted lip seam and skin marks share the same expression-free head coordinates.
+  if (paintsFace || headMarks) bindFaceMarks(headGeo);
+  if (headMarks) skinMat.defines.HEAD_MARK_REST = 1;
   const syncPiercings=skinMarks?.length?fitPiercings(headGeo,ev,skinMarks,skinMedium):undefined;
   const faceMaterials=[skinMat,mouthCavityMat];
   if(syncPiercings){

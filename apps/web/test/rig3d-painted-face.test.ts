@@ -12,7 +12,7 @@ import {
   type InkFaceWindows,
   type PaintedFace,
 } from '../src/lib/rig3d';
-import { FACE_PAINT_REST_ATTR } from '../src/lib/rig3d/universal-human-data';
+import { preprocessDefines } from './shader-test-utils';
 
 // Phase 4: the anime styles paint the puppet's face (eyes, brows, nose tick, mouth, blush) onto the 3D head, with
 // angle cheats that blend continuously; hair gets flat fills and a shine band; editorial realism is untouched.
@@ -79,6 +79,25 @@ afterEach(() => vi.unstubAllGlobals());
 describe('painted anime face (Phase 4)', () => {
   beforeEach(() => {
     vi.stubGlobal('document', fakeDocument().document);
+  });
+
+  it.each(['soft-anime-cel', 'semi-realistic-anime'] as const)('fits the complete painted %s skin shader into 16 vertex slots', (style) => {
+    const rig = build(style);
+    try {
+      const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh<THREE.BufferGeometry, THREE.Material[]>;
+      const mat = head.material[0]!;
+      expect(mat.defines?.FACE_PAINT).toBe(1);
+      expect((rig.root.getObjectByName('torso_skin') as THREE.Mesh).material).toBe(mat);
+      const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+      mat.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+      const vertex = preprocessDefines(shader.vertexShader, new Set([...Object.keys(mat.defines ?? {}), 'USE_SKINNING']));
+      expect(vertex).toContain('uFaceMouthWin');
+      // Reserve six locations for Three's built-ins, as in the base skin material budget.
+      const attributes = [...vertex.matchAll(/^\s*attribute\s+\S+\s+(\w+)\s*;/gm)].map((m) => m[1]);
+      expect(attributes.length + 6, attributes.join(', ')).toBeLessThanOrEqual(16);
+    } finally {
+      rig.dispose();
+    }
   });
 
   it('fades both chin shadows to transparent skin pigment without a pale ring', () => {
@@ -338,7 +357,7 @@ describe('painted anime face (Phase 4)', () => {
       };
       const pos = head.geometry.getAttribute('position');
       const original = pos.array.slice();
-      const rest = head.geometry.getAttribute(FACE_PAINT_REST_ATTR);
+      const rest = head.geometry.getAttribute('aFaceFlatMask');
       const [lips, jaw, point] = head.geometry.morphAttributes.position!.slice(3);
       const offset = pf.mouthOffset!;
       expect(offset.y).toBeGreaterThan(0.005);
@@ -348,7 +367,7 @@ describe('painted anime face (Phase 4)', () => {
       let upper = 0;
       let lower = 0;
       for (let i = 0; i < rest.count; i++) {
-        const uv = new THREE.Vector3().fromBufferAttribute(rest, i).applyMatrix4(pf.uniforms.uFacePaintFrame.value);
+        const uv = new THREE.Vector3(rest.getY(i), rest.getZ(i), rest.getW(i)).applyMatrix4(pf.uniforms.uFacePaintFrame.value);
         if (Math.abs(uv.x - win.x) > 0.035 || Math.abs(uv.y - win.y) > 0.009 || uv.z < 0.018) continue;
         expect(jaw!.getY(i)).toBeCloseTo(offset.y, 5);
         expect(lips!.getY(i)).toBeCloseTo(0, 6);
@@ -411,14 +430,15 @@ describe('painted anime face (Phase 4)', () => {
     const pf = painted(rig)!;
     const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
     for (let i = 0; i < 5; i++) rig.update(1 / 30, i / 30);
-    const rest = head.geometry.getAttribute(FACE_PAINT_REST_ATTR) as THREE.BufferAttribute;
-    expect(rest).toBeTruthy();
+    const rest = head.geometry.getAttribute('aFaceFlatMask') as THREE.BufferAttribute;
+    expect(rest.itemSize).toBe(4);
+    expect(head.geometry.getAttribute('nailBed').getW(0)).toBe(-1);
     const restBefore = Float32Array.from(rest.array as Float32Array);
     rig.setOralState!({ jawOpen: 0.4, lipOpen: 0.4 });
     for (let i = 0; i < 40; i++) rig.update(1 / 30, (5 + i) / 30);
     const pos = head.geometry.getAttribute('position') as THREE.BufferAttribute;
     let moved = 0;
-    for (let i = 0; i < pos.count; i++) moved = Math.max(moved, Math.abs(pos.getY(i) - rest.getY(i)));
+    for (let i = 0; i < pos.count; i++) moved = Math.max(moved, Math.abs(pos.getY(i) - rest.getZ(i)));
     expect(moved).toBeGreaterThan(0.002);
     expect(Array.from(rest.array as Float32Array)).toEqual(Array.from(restBefore));
     // The mouth window sits on the lips, clear of the nose tick, and the line's seam is close to the mouth landmark.

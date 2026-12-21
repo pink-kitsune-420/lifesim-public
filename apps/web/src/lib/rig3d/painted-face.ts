@@ -20,7 +20,6 @@ import { resolveEyeSocketSpec } from './face-landmarks';
 import { muzzleByHead } from './muzzle-fit';
 import { designedShadingAmount, designedShadingStyle } from './shade-proxy';
 import type { RigStyleProfile } from './style-profile';
-import { FACE_PAINT_REST_ATTR } from './universal-human-data';
 
 // Phase 4: the anime face painted onto the 3D head.
 //
@@ -239,7 +238,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
   mouth.y += Math.abs(mouth.y - lipTop.y) * 0.35;
   const nose = canvasOf(faceOf(landmarkPoint(headGeo, landmarks.noseTip, _v)));
   // The lip line lies on the real seam between the lips: the midline of the rim's upper and lower edges at rest. The
-  // mouth area is mapped from the head's expression-free positions (FACE_PAINT_REST_ATTR), so the line is glued to
+  // mouth area is mapped from the head's expression-free positions (aFaceFlatMask.yzw), so the line is glued to
   // the lip skin. It moves with the 3D lips as they smile or purse, and when they part each half rides its own lip's
   // edge instead of hanging over the opening.
   const seam = lipSeam(input.lipRim?.map((p) => canvasOf(faceOf(p, _o))));
@@ -283,9 +282,6 @@ export function createPaintedFace(input: PaintedFaceInput) {
   };
   // The mouth window covers the lips and the corners' travel, and stays clear of the nose tick and the blush.
   if (seam && !muzzle) {
-    if (!headGeo.getAttribute(FACE_PAINT_REST_ATTR)) {
-      headGeo.setAttribute(FACE_PAINT_REST_ATTR, (headGeo.getAttribute('position') as THREE.BufferAttribute).clone());
-    }
     const rx = Math.max(seam.halfW * 1.45, r * 0.3);
     const ry = clamp((seam.yAt(seam.cx) - nose.y) * 0.62, r * 0.08, r * 0.2);
     uniforms.uFaceMouthWin.value.set(seam.cx / SIZE, 1 - seam.yAt(seam.cx) / SIZE, rx / SIZE, ry / SIZE);
@@ -681,9 +677,6 @@ export function createPaintedFace(input: PaintedFaceInput) {
     const prev = mat.onBeforeCompile.bind(mat);
     const prevKey = mat.customProgramCacheKey.bind(mat);
     mat.defines = { ...(mat.defines ?? {}), FACE_PAINT: 1 };
-    // Meshes that share the skin material but have no rest attribute read a point far outside the mouth window.
-    const m = mat as THREE.Material & { defaultAttributeValues?: Record<string, number[]> };
-    m.defaultAttributeValues = { ...(m.defaultAttributeValues ?? {}), [FACE_PAINT_REST_ATTR]: [0, -1000, 0] };
     mat.onBeforeCompile = (shader, renderer) => {
       prev(shader, renderer);
       Object.assign(shader.uniforms, uniforms);
@@ -694,7 +687,7 @@ export function createPaintedFace(input: PaintedFaceInput) {
         .replace('#include <common>', `#include <common>\n${FACE_PAINT_FRAGMENT_PARS}`)
         .replace('#include <emissivemap_fragment>', `${FACE_PAINT_FRAGMENT}\n#include <emissivemap_fragment>`);
     };
-    mat.customProgramCacheKey = () => `${prevKey()}-facepaint3`;
+    mat.customProgramCacheKey = () => `${prevKey()}-facepaint4`;
     mat.needsUpdate = true;
   }
 
@@ -792,7 +785,6 @@ export function lipSeam(rim: { x: number; y: number }[] | undefined) {
 }
 
 const FACE_PAINT_VERTEX_PARS = /* glsl */ `
-attribute vec3 ${FACE_PAINT_REST_ATTR};
 uniform float uFaceLight;
 uniform vec4 uFaceMouthWin;
 uniform mat4 uFacePaintFrame;
@@ -813,8 +805,10 @@ if (uFaceLight > 0.0 && uFaceMouthWin.z > 0.0) {
   cheek *= smoothstep(-2.02, -1.55, face.y) * (1.0 - smoothstep(0.32, 0.66, face.y));
   vShadeProxy.w = mix(vShadeProxy.w, -2.1, cheek * uFaceLight);
 }
-if (uFaceMouthWin.z > 0.0) {
-  vec3 fpRest = (uFacePaintFrame * vec4(${FACE_PAINT_REST_ATTR}, 1.0)).xyz;
+// bindFaceMarks stores the head's rest position alongside the lighting mask. Only the head has negative nailBed.w.
+// A separate attribute would exceed the 16-slot budget on Firefox/Mesa for this shared head and torso shader.
+if (uFaceMouthWin.z > 0.0 && nailBed.w < 0.0) {
+  vec3 fpRest = (uFacePaintFrame * vec4(aFaceFlatMask.yzw, 1.0)).xyz;
   float wm = 1.0 - smoothstep(0.7, 1.0, length((fpRest.xy - uFaceMouthWin.xy) / uFaceMouthWin.zw));
   vFacePaint = mix(vFacePaint, fpRest, wm);
 }

@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+- Fixed invisible faces and body skin in Animation Lab and other anime views on Firefox with Mesa graphics.
+
 - Fixed an oversized jaw shadow that darkened shoulders, upper arms and clothing in anime views. Painted faces also keep their skin tone around the chin without pale rings below the lips in 3D and 2.5D.
 
 - Soft Anime Cel and Semi-Realistic Anime now draw a shorter, tapered lower face with a smaller nose in profile, a lighter lip tint and a short mouth line that follows speech. The cheek stays lit through turns, with a clearer resting mouth and fewer stray lines along the jaw. The changes apply to painted faces in 3D and 2.5D. Mouth inspection, muzzles, Editorial Realism and the 2D puppet keep their existing appearance.
