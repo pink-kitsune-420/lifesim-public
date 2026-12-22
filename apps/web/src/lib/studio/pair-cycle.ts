@@ -2,7 +2,10 @@
 // serialised marks always refer to the document's unshifted value.
 export class PairCycle {
   private phase = 0;
-  constructor(readonly action: string, private readonly direction: -1 | 1) {}
+  constructor(
+    readonly action: string,
+    private readonly direction: -1 | 1,
+  ) {}
 
   sample(base: number, dt: number, speed: number, travel: number) {
     if (dt > 0 && Number.isFinite(dt) && Number.isFinite(speed) && speed > 0) {

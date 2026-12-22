@@ -149,4 +149,3 @@ export function buildLoft(
   geo.computeVertexNormals();
   return geo;
 }
-

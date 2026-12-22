@@ -1,4 +1,4 @@
-import {surfaceLight} from './surface-light';
+import { surfaceLight } from './surface-light';
 import { eyeProjection } from './eye-projection';
 import { ensembles, handDrawings, type VectorParts } from './vector-parts';
 // Per-part Canvas painters. All dimensions follow the fitted frame, never the
@@ -17,7 +17,14 @@ import { contourLimb } from './contour-limb';
 import { torsoEdgesAt, type TorsoSheet } from './model-sheet-2d';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { hidesHumanEars } from './animal-face-2d';
-import { drawnLimbSkin, footKindFor, paintFaceCoatMarkings2D, paintLimbCoatMarkings2D, paintTorsoCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
+import {
+  drawnLimbSkin,
+  footKindFor,
+  paintFaceCoatMarkings2D,
+  paintLimbCoatMarkings2D,
+  paintTorsoCoatMarkings2D,
+  resolveCoatMarkings2D,
+} from './species-surface-2d';
 /**
  * Where the garment's centre line (buttons, lapels, neckline) sits across the trunk at this turn, in px from
  * the spine (screen-right positive). The drawn offset is 8.2 shell units (a shell unit is 1/16 of 0.53 ×
@@ -94,7 +101,8 @@ export function illustrator(
     ? resolvedParts.outfit === 'Blazer'
     : rawTop.includes('jacket') || rawTop.includes('blazer') || rawTop.includes('coat');
   const isButtonUpTop = !explicitParts && !isBlazerTop && rawTop.includes('button');
-  const isSweaterTop = !explicitParts && !isBlazerTop && !isHoodieTop && !isButtonUpTop && (rawTop.includes('sweater') || rawTop.includes('long-sleeve'));
+  const isSweaterTop =
+    !explicitParts && !isBlazerTop && !isHoodieTop && !isButtonUpTop && (rawTop.includes('sweater') || rawTop.includes('long-sleeve'));
   const paint = kind === 'paint',
     paper = kind === 'paper',
     pixel = kind === 'pixel';
@@ -130,9 +138,7 @@ export function illustrator(
   const outline =
     r.line <= 0.04
       ? 0
-      : (animeOutlineWidth(style, f.scalePx) / Math.max(0.1, unit)) *
-        (kind === 'ink' ? 0.88 : paper ? 0.78 : paint ? 0.36 : cel ? 0.68 : 0) *
-        zScale;
+      : (animeOutlineWidth(style, f.scalePx) / Math.max(0.1, unit)) * (kind === 'ink' ? 0.88 : paper ? 0.78 : paint ? 0.36 : cel ? 0.68 : 0) * zScale;
   function path(d: string, fill: Fill, width = 0, stroke = ink) {
     const shape = new Path2D(d);
     c.fillStyle = fill;
@@ -289,7 +295,8 @@ export function illustrator(
     const hip = j[side === 'l' ? 'lHip' : 'rHip'],
       knee = j[side === 'l' ? 'lKnee' : 'rKnee'],
       foot = j[side === 'l' ? 'lAnkle' : 'rAnkle'];
-    const legCol = isSkirt || isShorts ? (side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.24)) : side === near ? lit(pants, 0.08) : shade(pants, 0.36);
+    const legCol =
+      isSkirt || isShorts ? (side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.24)) : side === near ? lit(pants, 0.08) : shade(pants, 0.36);
     const w = f.bones[side + 'Thigh']!.radiusStart / unit;
     if (vector) {
       const bareLeg = isSkirt || isShorts;
@@ -353,7 +360,11 @@ export function illustrator(
       const facing = Math.cos(f.viewYawRad) > 0;
       const topDepth = facing ? Math.max(0, toe) : 0;
       const soleDepth = facing ? Math.max(0, -toe) : 0;
-      path(`M-5 -3 L4 -3 Q6 ${1.4 + toe * 0.35} 12 ${2.1 + toe} Q16 ${3.1 + toe} 15 ${6 + toe} Q${5 + topDepth} ${6 + toe + topDepth * 0.68} -5 6Z`, wash(shoe, 0, -3, 1, 6), outline);
+      path(
+        `M-5 -3 L4 -3 Q6 ${1.4 + toe * 0.35} 12 ${2.1 + toe} Q16 ${3.1 + toe} 15 ${6 + toe} Q${5 + topDepth} ${6 + toe + topDepth * 0.68} -5 6Z`,
+        wash(shoe, 0, -3, 1, 6),
+        outline,
+      );
       if (soleDepth > 0) {
         path(`M-5 6 L15 ${6 - soleDepth} Q14 ${6 + soleDepth * 0.4} 5 ${6 + soleDepth * 0.25} Q-5 ${6 + soleDepth * 0.3} -5 6Z`, shade(shoe, 0.66));
       }
@@ -452,7 +463,17 @@ export function illustrator(
       const neck = path(`M-7 1 Q-4 -5 -4.7 ${-n} H4.7 Q4 -5 7 1 Q0 6 -7 1Z`, skin, outline * 0.65, shade(skin, 0.75));
       c.clip(neck);
       if (coatMarking) {
-        paintTorsoCoatMarkings2D(c, coatMarking, { cx: 0, shY: -n, waistY: -n * 0.5, hipY: -1, crotchY: 2, shHalf: 6, hipHalf: 6.5, yaw, isBackView: back });
+        paintTorsoCoatMarkings2D(c, coatMarking, {
+          cx: 0,
+          shY: -n,
+          waistY: -n * 0.5,
+          hipY: -1,
+          crotchY: 2,
+          shHalf: 6,
+          hipHalf: 6.5,
+          yaw,
+          isBackView: back,
+        });
       }
       path(`M-8 ${-n} H8 L8 -8 Q-1 -2 -8 -5Z`, shade(skin, 0.33));
       c.restore();
@@ -507,15 +528,19 @@ export function illustrator(
       oval(fitted.hipMid / (w / 16), 50, fitted.hipHalf, below * 8, shade(top, 0.74));
     }
     const shell = path(
-      fitted ? fitted.d : hoodie ? 'M-6 -5 L-15 -2 Q-20 3 -16 20 L-17 39 Q-18 48 -14 49 L-14 52 Q0 56 14 52 L14 49 Q18 47 16 37 L16 17 Q20 0 15 -2 L6 -5 Q0 4 -6 -5Z' : d,
+      fitted
+        ? fitted.d
+        : hoodie
+          ? 'M-6 -5 L-15 -2 Q-20 3 -16 20 L-17 39 Q-18 48 -14 49 L-14 52 Q0 56 14 52 L14 49 Q18 47 16 37 L16 17 Q20 0 15 -2 L6 -5 Q0 4 -6 -5Z'
+          : d,
       wash(top, -15, 7, 15, 17),
       bodyOutline,
     );
     c.save();
     c.clip(shell);
-    const cloth=surfaceLight(c,style,kind,undefined,zoom);
-    cloth.contact(0,1,10,6,.46);
-    cloth.wash(-6,9,11,24,rim,cloth.profile.light*.31);
+    const cloth = surfaceLight(c, style, kind, undefined, zoom);
+    cloth.contact(0, 1, 10, 6, 0.46);
+    cloth.wash(-6, 9, 11, 24, rim, cloth.profile.light * 0.31);
     // Lit shoulder tops read as a glassy patch on the back, so the front only.
     if (fitted && above > 0 && !back) {
       path(`M-22 -14 H22 V4 Q0 ${4 - 14 * above} -22 4Z`, alpha(lit(top, 0.55), above));

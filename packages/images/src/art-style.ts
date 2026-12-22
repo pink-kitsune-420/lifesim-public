@@ -316,9 +316,7 @@ export function resolveArtStyle(setting?: ArtStyleSetting | ArtStyleId | string 
   if (s.id !== 'custom') {
     const p = PRESETS[s.id];
     const render: ArtStyleRender = s.renderStyleId ? { ...p.render, renderStyleId: s.renderStyleId } : { ...p.render };
-    return s.renderStyleId
-      ? { ...p, render, ai: { ...p.ai }, renderStyleId: s.renderStyleId }
-      : { ...p, render, ai: { ...p.ai } };
+    return s.renderStyleId ? { ...p, render, ai: { ...p.ai }, renderStyleId: s.renderStyleId } : { ...p, render, ai: { ...p.ai } };
   }
   const baseId = s.custom?.base ?? DEFAULT_ART_STYLE_ID;
   const base = PRESETS[baseId];

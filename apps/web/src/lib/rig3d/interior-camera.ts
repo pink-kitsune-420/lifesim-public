@@ -148,14 +148,18 @@ function enableScopeShader(material: THREE.Material): ScopeShaderData | null {
         '#include <color_fragment>',
         `#include <color_fragment>
         if (uInteriorScope > 0.001) {
-          ${oralLining ? `
+          ${
+            oralLining
+              ? `
           // Exterior vertex colors and the palate atlas both bake depth
           // shadow. Restore the local tissue response under the scope lamp.
           float fold = vInteriorUv.x * 37.699 + 0.55 * sin(vInteriorUv.y * 42.0) + 0.17 * sin(vInteriorUv.y * 84.0);
           float ridge = smoothstep(0.0, 0.04, vInteriorUv.y) * (0.065 * sin(fold) + 0.035 * cos(2.0 * fold));
           float variation = 0.94 + 0.05 * sin(vInteriorRest.y * 137.0 + sin(fold)) + ridge;
           diffuseColor.rgb = (vec3(0.285, 0.046, 0.065) + 0.25 * diffuseColor.rgb) * variation;
-          ` : ''}
+          `
+              : ''
+          }
           vec3 mp = vInteriorRest * 1000.0;
           float vesselField = abs(sin(mp.y * 0.51 + sin(mp.z * 0.29) * 2.1) * cos(mp.x * 0.37 + mp.z * 0.13));
           float vessels = smoothstep(0.965, 0.995, vesselField) * uInteriorScope;

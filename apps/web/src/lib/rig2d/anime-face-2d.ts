@@ -161,7 +161,14 @@ export function drawAnimeHeadAndFace(
       const pShift = sinP * r * 0.32;
       // Authentic anime side-profile face contour with pitch rotation
       ctx.moveTo(-dir * r * 0.86, -r * 0.15 - pShift * 0.25);
-      ctx.bezierCurveTo(-dir * r * 0.95, -r * (1.06 - under * 0.14 + over * 0.08), dir * r * 0.72, -r * (1.12 - under * 0.16 + over * 0.1), dir * r * 0.82, -r * 0.26 + pShift * 0.75);
+      ctx.bezierCurveTo(
+        -dir * r * 0.95,
+        -r * (1.06 - under * 0.14 + over * 0.08),
+        dir * r * 0.72,
+        -r * (1.12 - under * 0.16 + over * 0.1),
+        dir * r * 0.82,
+        -r * 0.26 + pShift * 0.75,
+      );
       // Brow dip -> nose bridge -> delicate anime nose tip
       ctx.lineTo(dir * r * 0.8, -r * 0.06 + pShift * 0.85);
       ctx.lineTo(dir * r * 1.03, r * 0.2 + pShift);

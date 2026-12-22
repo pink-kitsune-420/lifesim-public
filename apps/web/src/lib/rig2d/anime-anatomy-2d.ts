@@ -1,6 +1,6 @@
 import { torsoEdgesAt, type PelvisShell, type TorsoSheet } from './model-sheet-2d';
 import { drawPelvisWrap2D, projectPelvisBasis } from './pelvis-wrap-2d';
-import type {SurfaceLight} from './surface-light';
+import type { SurfaceLight } from './surface-light';
 // Sculpted multi-angle anime torso, unified neck/trapezius/shoulder silhouette, limbs,
 // delicate hands, sleek footwear, and live vitals renderer.
 
@@ -34,7 +34,7 @@ export function drawAnimeLimb(
   belly = 0.14,
   isSkin = true,
   openStartCap = false,
-  surface?:SurfaceLight,
+  surface?: SurfaceLight,
 ): void {
   const { start: a, end: b, radiusStart: r1, radiusEnd: r2 } = bone;
   const dx = b.x - a.x;
@@ -80,7 +80,7 @@ export function drawAnimeLimb(
   ctx.fillStyle = fill;
   ctx.fill();
 
-  if(isSkin)surface?.tube(a.x,a.y,b.x,b.y,(r1+r2)/2,.64);
+  if (isSkin) surface?.tube(a.x, a.y, b.x, b.y, (r1 + r2) / 2, 0.64);
   // Shape the near sleeve or trouser leg around its moving axis.
   if (!isSkin && style.render.shading) {
     const mat = ctx.createLinearGradient(p0.x, p0.y, q1.x, q1.y);
@@ -267,17 +267,13 @@ export function drawAnimeJointedLimb(
       const frontSwell = isLat
         ? 0.14 * Math.sin(Math.PI * Math.pow(t, 0.72))
         : 0.22 * Math.exp(-Math.pow((t - 0.12) / 0.25, 2)) - 0.04 * Math.sin(Math.PI * clamp((t - 0.32) / 0.68, 0, 1));
-      const sideSwell = isAnt
-        ? 0.2 * Math.sin(Math.PI * Math.pow(t, 0.86))
-        : 0.12 * Math.sin(Math.PI * Math.pow(t, 0.76)) - 0.05 * t * t;
+      const sideSwell = isAnt ? 0.2 * Math.sin(Math.PI * Math.pow(t, 0.86)) : 0.12 * Math.sin(Math.PI * Math.pow(t, 0.76)) - 0.05 * t * t;
       return lerp(frontSwell, sideSwell, legSideBlend);
     }
     const frontSwell = isLat
       ? 0.17 * Math.sin(Math.PI * Math.pow(t, 0.68)) - 0.05 * Math.max(0, t - 0.65)
       : 0.22 * Math.sin(Math.PI * Math.pow(t, 0.78)) - 0.06 * Math.max(0, t - 0.68);
-    const sideSwell = isAnt
-      ? -0.04 * Math.sin(Math.PI * t)
-      : 0.34 * Math.exp(-Math.pow((t - 0.3) / 0.24, 2)) - 0.1 * Math.max(0, t - 0.62);
+    const sideSwell = isAnt ? -0.04 * Math.sin(Math.PI * t) : 0.34 * Math.exp(-Math.pow((t - 0.3) / 0.24, 2)) - 0.1 * Math.max(0, t - 0.62);
     return lerp(frontSwell, sideSwell, legSideBlend);
   };
 
@@ -285,7 +281,8 @@ export function drawAnimeJointedLimb(
   // With model-sheet edges the measured flesh profile replaces the radius taper and swell guesses.
   const uPt = (t: number, side: number, swell = 0) => {
     if (edges) {
-      const e = edges.upper(t), o = side > 0 ? e[1] : e[0];
+      const e = edges.upper(t),
+        o = side > 0 ? e[1] : e[0];
       return { x: upper.start.x + ux * t + unx * o, y: upper.start.y + uy * t + uny * o };
     }
     const r = lerp(upper.radiusStart, rJ, t) * (1 + swell);
@@ -293,7 +290,8 @@ export function drawAnimeJointedLimb(
   };
   const lPt = (t: number, side: number, swell = 0) => {
     if (edges) {
-      const e = edges.lower(t), o = side > 0 ? e[1] : e[0];
+      const e = edges.lower(t),
+        o = side > 0 ? e[1] : e[0];
       return { x: j.x + lx * t + lnx * o, y: j.y + ly * t + lny * o };
     }
     const r = lerp(rJ, lower.radiusEnd, t) * (1 + swell);
@@ -301,7 +299,8 @@ export function drawAnimeJointedLimb(
   };
   const jOuter = (side: number) => {
     if (edges) {
-      const a = uPt(1, side), b = lPt(0, side);
+      const a = uPt(1, side),
+        b = lPt(0, side);
       return { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
     }
     const kScale = isLeg ? (side === antSide ? 0.96 : lerp(0.95, 0.88, legSideBlend)) : 1;
@@ -313,11 +312,24 @@ export function drawAnimeJointedLimb(
 
   // End caps: with measured edges the flesh is off-centre on the bone, so cap through the
   // midpoint of the two edge points instead of around the bone end.
-  const capArc = (ex: number, ey: number, r: number, _ang: number, a0: number, a1: number, ccw: boolean, t0: 0 | 1, isLower: boolean, target: CanvasPath = ctx) => {
+  const capArc = (
+    ex: number,
+    ey: number,
+    r: number,
+    _ang: number,
+    a0: number,
+    a1: number,
+    ccw: boolean,
+    t0: 0 | 1,
+    isLower: boolean,
+    target: CanvasPath = ctx,
+  ) => {
     if (!edges) return target.arc(ex, ey, r, a0, a1, ccw);
     const e = isLower ? edges.lower(t0) : edges.upper(t0);
-    const nx = isLower ? lnx : unx, ny = isLower ? lny : uny;
-    const mid = (e[0] + e[1]) * 0.5, hr = Math.max(0.5, (e[1] - e[0]) * 0.5);
+    const nx = isLower ? lnx : unx,
+      ny = isLower ? lny : uny;
+    const mid = (e[0] + e[1]) * 0.5,
+      hr = Math.max(0.5, (e[1] - e[0]) * 0.5);
     target.arc(ex + nx * mid, ey + ny * mid, hr, a0, a1, ccw);
   };
   const pStartPos = uPt(0, 1);
@@ -476,7 +488,10 @@ export function drawAnimeJointedLimb(
       { x: lower.end.x - lnx * lower.radiusEnd * 1.4, y: lower.end.y - lny * lower.radiusEnd * 1.4 },
       { x: lower.end.x + lnx * lower.radiusEnd * 1.4, y: lower.end.y + lny * lower.radiusEnd * 1.4 },
     ];
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
     for (const p of pts) {
       const sx = T.a * p.x + T.c * p.y + T.e;
       const sy = T.b * p.x + T.d * p.y + T.f;
@@ -490,7 +505,8 @@ export function drawAnimeJointedLimb(
     const by = Math.max(0, Math.floor(minY - pad));
     const ex = Math.min(cw, Math.ceil(maxX + pad));
     const ey = Math.min(ch, Math.ceil(maxY + pad));
-    const bw = ex - bx, bh = ey - by;
+    const bw = ex - bx,
+      bh = ey - by;
     const sc = bw >= 2 && bh >= 2 ? getLimbScratchCanvas(cw, ch) : null;
     const lctx = sc?.getContext('2d') as CanvasRenderingContext2D | null;
     if (sc && lctx) {
@@ -745,7 +761,8 @@ export function drawAnimeJointedLimb(
       const mStr = clamp(limbOpts.medialContourInTorso.strength, 0, 1);
       const medSide = -latSide;
       const medPts = [0.2, 0.34, 0.5, 0.68, 0.84].map((t) => uPt(t, medSide, legSwell(t, medSide, true)));
-      const mp0 = medPts[0]!, mp1 = medPts[medPts.length - 1]!;
+      const mp0 = medPts[0]!,
+        mp1 = medPts[medPts.length - 1]!;
       ctx.save();
       ctx.clip(limbOpts.medialContourInTorso.torso);
       ctx.beginPath();
@@ -770,7 +787,8 @@ export function drawAnimeJointedLimb(
       const dNeg = Math.abs(uPt(0.25, -1).x - trunkX);
       const foldSide: 1 | -1 = Math.abs(dPos - dNeg) < 1e-3 ? antSide : dPos < dNeg ? 1 : -1;
       const axPts = [0.06, 0.16, 0.25, 0.34].map((t) => uPt(t, foldSide, 0));
-      const ap0 = axPts[0]!, apEnd = axPts[axPts.length - 1]!;
+      const ap0 = axPts[0]!,
+        apEnd = axPts[axPts.length - 1]!;
       ctx.save();
       ctx.clip(limbOpts.armAxillaCrease.torso);
       ctx.beginPath();
@@ -1097,12 +1115,11 @@ export function drawAnimeFoot(
 function catmullRomTo(t: CanvasPath, pts: [number, number][]) {
   const n = pts.length;
   for (let i = 0; i < n - 1; i++) {
-    const p0 = pts[Math.max(0, i - 1)]!, p1 = pts[i]!, p2 = pts[i + 1]!, p3 = pts[Math.min(n - 1, i + 2)]!;
-    t.bezierCurveTo(
-      p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
-      p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
-      p2[0], p2[1],
-    );
+    const p0 = pts[Math.max(0, i - 1)]!,
+      p1 = pts[i]!,
+      p2 = pts[i + 1]!,
+      p3 = pts[Math.min(n - 1, i + 2)]!;
+    t.bezierCurveTo(p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6, p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6, p2[0], p2[1]);
   }
 }
 
@@ -1112,7 +1129,7 @@ export function drawAnimeTorsoAndPelvis(
   palette: RigPalette,
   skinFill: string | CanvasPattern,
   style: ArtStylePreset,
-  surface?:SurfaceLight,
+  surface?: SurfaceLight,
   opts?: {
     pass?: 'ink' | 'paint';
     unionInk?: boolean;
@@ -1152,10 +1169,7 @@ export function drawAnimeTorsoAndPelvis(
   // Proportional neck anchored cleanly under jaw (never inverts below neckBaseY under pitch)
   const neckHalf = clamp(frame.headRadiusPx * 0.36, 3.2 * unit, 6.2 * unit);
   const neckBaseY = joints.neck.y;
-  const neckTopY = Math.min(
-    neckBaseY - 1.5 * unit,
-    joints.head.y + frame.headRadiusPx * lerp(0.56, 0.22, underPitch) * lerp(1.0, 0.65, overPitch),
-  );
+  const neckTopY = Math.min(neckBaseY - 1.5 * unit, joints.head.y + frame.headRadiusPx * lerp(0.56, 0.22, underPitch) * lerp(1.0, 0.65, overPitch));
   const shY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
   const chestY = joints.chest.y;
   const waistY = joints.spine.y;
@@ -1174,10 +1188,7 @@ export function drawAnimeTorsoAndPelvis(
   const lThighR = frame.bones.lThigh?.radiusStart ?? 0;
   const rThighR = frame.bones.rThigh?.radiusStart ?? 0;
   const maxThighR = Math.max(lThighR, rThighR);
-  const thighOuterHalf = Math.max(
-    Math.abs(joints.lHip.x - cxH) + lThighR * 0.98,
-    Math.abs(joints.rHip.x - cxH) + rThighR * 0.98,
-  );
+  const thighOuterHalf = Math.max(Math.abs(joints.lHip.x - cxH) + lThighR * 0.98, Math.abs(joints.rHip.x - cxH) + rThighR * 0.98);
   const frontalHipHalf = clamp(Math.max(hipHalf, thighOuterHalf), hipHalf, hipHalf * 1.28);
   const hipAttachY = lThighR > 0 ? Math.max(hipY + 0.8 * unit * cosCamP, (joints.lHip.y + joints.rHip.y) * 0.5 + 1.0 * unit * cosCamP) : hipY;
   let crotchY = Number.isFinite(frame.pelvisCrotchY)
@@ -1208,16 +1219,8 @@ export function drawAnimeTorsoAndPelvis(
   const bellyCurve = dir * (1.2 + v.softness * 3.8) * unit;
   const gluteCurve = -dir * (4.8 + v.gluteScale * 4.4 + v.softness * 2.4) * unit;
   const lumbarIn = dir * 2.9 * unit;
-  const posSideExtent = Math.max(
-    (joints.lHip.x - cxH) * dir + lThighR * 0.98,
-    (joints.rHip.x - cxH) * dir + rThighR * 0.98,
-    0,
-  );
-  const negSideExtent = Math.max(
-    (cxH - joints.lHip.x) * dir + lThighR * 0.98,
-    (cxH - joints.rHip.x) * dir + rThighR * 0.98,
-    0,
-  );
+  const posSideExtent = Math.max((joints.lHip.x - cxH) * dir + lThighR * 0.98, (joints.rHip.x - cxH) * dir + rThighR * 0.98, 0);
+  const negSideExtent = Math.max((cxH - joints.lHip.x) * dir + lThighR * 0.98, (cxH - joints.rHip.x) * dir + rThighR * 0.98, 0);
   const sideFrontHipOff = Math.max(hipHalf * 0.62, maxThighR * 1.0);
   const sideBackHipOff = Math.max(Math.abs(gluteCurve) * 1.18, maxThighR * 1.08);
   let hipROff = Math.min(frontalHipHalf * 1.14, Math.max(lerp(frontalHipHalf, sideFrontHipOff, sideBlend), posSideExtent));
@@ -1225,14 +1228,17 @@ export function drawAnimeTorsoAndPelvis(
 
   // Model sheet: the trunk's real edges at this yaw, from the 3D body. "R" is the dir side.
   const sheet = opts?.sheet;
-  const hp = joints.hips, nk = joints.neck;
-  const axX = nk.x - hp.x, axY = nk.y - hp.y;
-  const axL2 = Math.max(1e-6, axX * axX + axY * axY), axL = Math.sqrt(axL2);
+  const hp = joints.hips,
+    nk = joints.neck;
+  const axX = nk.x - hp.x,
+    axY = nk.y - hp.y;
+  const axL2 = Math.max(1e-6, axX * axX + axY * axY),
+    axL = Math.sqrt(axL2);
   const tOfY = (x: number, y: number) => ((x - hp.x) * axX + (y - hp.y) * axY) / axL2;
   const sheetPt = (t: number, side: 'R' | 'L'): [number, number] => {
     const [l, r] = torsoEdgesAt(sheet!, t, frame.viewYawRad, frame.flipX);
     const p = perspAt(lerp(hp.z, nk.z, t));
-    const off = ((side === 'R') === (dir > 0) ? r : l) * frame.pxPerMetre * p;
+    const off = ((side === 'R') === dir > 0 ? r : l) * frame.pxPerMetre * p;
     return [hp.x + axX * t + (-axY / axL) * off, hp.y + axY * t + (axX / axL) * off];
   };
   if (sheet) {
@@ -1263,7 +1269,12 @@ export function drawAnimeTorsoAndPelvis(
     rShPt.y - rArmR * lerp(0.92, 0.48 * cosCamP, sidePitchBlend),
   ];
   const pShRC2: [number, number] = [lerp(cxN, pShRTop[0], 0.52), neckBaseY + (0.1 + 0.25 * sideBlend) * unit * cosCamP];
-  const pShR = lp(rShPt.x, rShPt.y + rArmR * 0.14 * cosCamP, cxN + dir * Math.max(shoulderJointHalf * 0.92, shHalf * 0.58), shY + 0.6 * unit * cosCamP);
+  const pShR = lp(
+    rShPt.x,
+    rShPt.y + rArmR * 0.14 * cosCamP,
+    cxN + dir * Math.max(shoulderJointHalf * 0.92, shHalf * 0.58),
+    shY + 0.6 * unit * cosCamP,
+  );
   const maxAxillaY = lerp(shY, waistY, 0.55);
   const rAxYFront = Math.min(maxAxillaY, lerp(shY, rShPt.y, pitchAmt * (1 - sideBlend)) + 5.2 * unit * cosCamP);
   const rAxYSide = Math.min(maxAxillaY, shY + 4.4 * unit * cosCamP);
@@ -1275,20 +1286,50 @@ export function drawAnimeTorsoAndPelvis(
   const pHipRC = lp(cxH + dir * lerp(wHalf, hipROff, 0.65), lerp(waistY, hipAttachY, 0.48), frontX + bellyCurve, lerp(waistY, hipAttachY, 0.55));
   let pHipR: [number, number] = [cxH + dir * hipROff, hipAttachY];
 
-  const pCrotchC1 = lp(cxH + dir * hipROff * lerp(0.54, 0.64, underPitch), lerp(hipAttachY, crotchY, 0.45), cxH + dir * hipROff * 0.74, lerp(hipAttachY, crotchY, 0.58));
-  const pCrotchC2 = lp(crotchX + dir * hipROff * lerp(0.28, 0.42, underPitch), crotchY + lerp(0.05, 0.35, underPitch) * unit, cxH + dir * hipROff * 0.36, crotchY);
+  const pCrotchC1 = lp(
+    cxH + dir * hipROff * lerp(0.54, 0.64, underPitch),
+    lerp(hipAttachY, crotchY, 0.45),
+    cxH + dir * hipROff * 0.74,
+    lerp(hipAttachY, crotchY, 0.58),
+  );
+  const pCrotchC2 = lp(
+    crotchX + dir * hipROff * lerp(0.28, 0.42, underPitch),
+    crotchY + lerp(0.05, 0.35, underPitch) * unit,
+    cxH + dir * hipROff * 0.36,
+    crotchY,
+  );
   const pCrotch = lp(crotchX, crotchY + lerp(0.9, 1.15, underPitch) * unit, cxH, crotchY + 1.2 * unit);
-  const pHipLC1 = lp(crotchX - dir * hipLOff * lerp(0.28, 0.42, underPitch), crotchY + lerp(0.05, 0.35, underPitch) * unit, cxH - dir * hipLOff * 0.62, crotchY);
-  const pHipLC2 = lp(cxH - dir * hipLOff * lerp(0.54, 0.64, underPitch), lerp(hipAttachY, crotchY, 0.45), cxH - dir * hipLOff * 1.04, lerp(hipAttachY, crotchY, 0.66));
+  const pHipLC1 = lp(
+    crotchX - dir * hipLOff * lerp(0.28, 0.42, underPitch),
+    crotchY + lerp(0.05, 0.35, underPitch) * unit,
+    cxH - dir * hipLOff * 0.62,
+    crotchY,
+  );
+  const pHipLC2 = lp(
+    cxH - dir * hipLOff * lerp(0.54, 0.64, underPitch),
+    lerp(hipAttachY, crotchY, 0.45),
+    cxH - dir * hipLOff * 1.04,
+    lerp(hipAttachY, crotchY, 0.66),
+  );
   let pHipL: [number, number] = [cxH - dir * hipLOff, hipAttachY];
 
-  const pHipLC = lp(cxH - dir * lerp(wHalf, hipLOff, 0.65), lerp(waistY, hipAttachY, 0.48), cxH - dir * hipLOff * 0.85, lerp(waistY, hipAttachY, 0.58));
+  const pHipLC = lp(
+    cxH - dir * lerp(wHalf, hipLOff, 0.65),
+    lerp(waistY, hipAttachY, 0.48),
+    cxH - dir * hipLOff * 0.85,
+    lerp(waistY, hipAttachY, 0.58),
+  );
   let pWaistL = lp(cxW - dir * wHalf, waistY, backX + lumbarIn, waistY - 0.5 * unit * cosCamP);
   const pRibLC = lp(cxW - dir * shHalf * 0.82, lerp(shY, waistY, 0.5), backX - dir * 2.0 * unit, chestY + 1.0 * unit * cosCamP);
   const lAxYFront = Math.min(maxAxillaY, lerp(shY, lShPt.y, pitchAmt * (1 - sideBlend)) + 5.2 * unit * cosCamP);
   const lAxYSide = Math.min(maxAxillaY, shY + 4.0 * unit * cosCamP);
   let pAxillaL = lp(cxN - dir * axillaHalf, lAxYFront, backX - dir * 0.6 * unit, lAxYSide);
-  const pShL = lp(lShPt.x, lShPt.y + lArmR * 0.14 * cosCamP, cxN - dir * Math.max(shoulderJointHalf * 0.92, shHalf * 0.56), shY + 0.4 * unit * cosCamP);
+  const pShL = lp(
+    lShPt.x,
+    lShPt.y + lArmR * 0.14 * cosCamP,
+    cxN - dir * Math.max(shoulderJointHalf * 0.92, shHalf * 0.56),
+    shY + 0.4 * unit * cosCamP,
+  );
   const pShLTop: [number, number] = [
     lerp(outward(lShPt.x, shTopSideL, -dir), shTopSideL, sidePitchBlend),
     // The skeleton already welds this shoulder onto the trunk line at steep pitch; only the cap flattens.
@@ -1337,7 +1378,9 @@ export function drawAnimeTorsoAndPelvis(
   const pelvisShell = opts?.pelvisShell;
   const pelvisBasis = typeof frame.projectPelvis === 'function' ? projectPelvisBasis(frame) : null;
   if (pelvisShell && pelvisBasis) {
-    const x0 = pHipR[0], x1 = pHipL[0], dx = x1 - x0;
+    const x0 = pHipR[0],
+      x1 = pHipL[0],
+      dx = x1 - x0;
     const M = 11;
     const stepX = Math.abs(dx) / (M - 1);
     if (stepX > 0.5) {
@@ -1357,7 +1400,9 @@ export function drawAnimeTorsoAndPelvis(
       const vzMin = lerp(-1.1, -0.22, pitchT * pitchT * (3 - 2 * pitchT));
       for (let i = 0; i < nv; i++) {
         if (!isTrunk[i]) continue;
-        const lx = pos[3 * i]!, ly = pos[3 * i + 1]!, lz = pos[3 * i + 2]!;
+        const lx = pos[3 * i]!,
+          ly = pos[3 * i + 1]!,
+          lz = pos[3 * i + 2]!;
         if (ly > 0.025) continue;
         const vz = norm[3 * i]! * B.nr[2] + norm[3 * i + 1]! * B.nu[2] + norm[3 * i + 2]! * B.nf[2];
         if (vz < vzMin) continue;
@@ -1403,10 +1448,7 @@ export function drawAnimeTorsoAndPelvis(
         }
         smoothY[kMid] = Math.max(smoothY[kMid]!, bestMid.y + 0.35 * unit);
       }
-      lowerPts = Array.from({ length: M }, (_, k) => [
-        x0 + (dx * k) / (M - 1),
-        k === 0 ? pHipR[1] : k === M - 1 ? pHipL[1] : smoothY[k]!,
-      ]);
+      lowerPts = Array.from({ length: M }, (_, k) => [x0 + (dx * k) / (M - 1), k === 0 ? pHipR[1] : k === M - 1 ? pHipL[1] : smoothY[k]!]);
       let maxLowerY = pHipR[1];
       for (const pt of lowerPts) if (pt[1] > maxLowerY) maxLowerY = pt[1];
       crotchY = maxLowerY - lerp(0.9, 1.15, underPitch) * unit;
@@ -1590,8 +1632,24 @@ export function drawAnimeTorsoAndPelvis(
   // Front / 3-quarter torso sculpting: waist obliques, under-rib contour, iliac V, clavicles, navel, inguinal creases
   if (frontVis > 0.05) {
     // Waist-cinch oblique washes tucked inside the waist and tapering toward the iliac crests
-    surface?.wash(lerp(cxW, pWaistR[0], 0.74), lerp(waistY, hipAttachY, 0.22), wHalf * 0.26, (hipAttachY - waistY) * 0.68, waistTone, 0.13 * frontVis, -0.18 * dir);
-    surface?.wash(lerp(cxW, pWaistL[0], 0.74), lerp(waistY, hipAttachY, 0.22), wHalf * 0.26, (hipAttachY - waistY) * 0.68, waistTone, 0.13 * frontVis, 0.18 * dir);
+    surface?.wash(
+      lerp(cxW, pWaistR[0], 0.74),
+      lerp(waistY, hipAttachY, 0.22),
+      wHalf * 0.26,
+      (hipAttachY - waistY) * 0.68,
+      waistTone,
+      0.13 * frontVis,
+      -0.18 * dir,
+    );
+    surface?.wash(
+      lerp(cxW, pWaistL[0], 0.74),
+      lerp(waistY, hipAttachY, 0.22),
+      wHalf * 0.26,
+      (hipAttachY - waistY) * 0.68,
+      waistTone,
+      0.13 * frontVis,
+      0.18 * dir,
+    );
     surface?.wash(cxW, lerp(chestY, waistY, 0.46), wHalf * 0.52, 2.2 * unit * cosCamP, waistTone, 0.09 * frontVis);
     // Iliac / lower-belly V-contour washes
     const iliacY = lerp(waistY, hipAttachY, 0.72);
@@ -1674,7 +1732,15 @@ export function drawAnimeTorsoAndPelvis(
   // Side-profile lumbar arch & hip-to-glute wrap shadow
   if (sideBlend > 0.2) {
     surface?.wash(pWaistL[0] + dir * wHalf * 0.24, waistY, wHalf * 0.34, 4.2 * unit * cosCamP, waistTone, 0.14 * sideBlend, 0.18 * dir);
-    surface?.wash(cxH - dir * hipLOff * 0.35, lerp(waistY, hipAttachY, 0.68), hipLOff * 0.42, 4.8 * unit * cosCamP, waistTone, 0.13 * sideBlend, -0.22 * dir);
+    surface?.wash(
+      cxH - dir * hipLOff * 0.35,
+      lerp(waistY, hipAttachY, 0.68),
+      hipLOff * 0.42,
+      4.8 * unit * cosCamP,
+      waistTone,
+      0.13 * sideBlend,
+      -0.22 * dir,
+    );
   }
 
   if (frame.showVitalsFx && v.sweatStrength > 0.32 && !isBack) {
@@ -1692,17 +1758,17 @@ export function drawAnimeTorsoAndPelvis(
     // Skipped when the union pre-pass already inked the torso + legs silhouette as one line.
     ctx.beginPath();
     if (!opts?.unionInk) {
-    ctx.moveTo(pNeckTopR[0], pNeckTopR[1]);
-    ctx.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
-    ctx.moveTo(pAxillaR[0], pAxillaR[1]);
-    traceFlankR(ctx);
-    ctx.moveTo(pHipL[0], pHipL[1]);
-    traceFlankL(ctx);
-    ctx.moveTo(pShLTop[0], pShLTop[1]);
-    ctx.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
-    ctx.strokeStyle = skinInk;
-    ctx.lineWidth = outlineW;
-    ctx.stroke();
+      ctx.moveTo(pNeckTopR[0], pNeckTopR[1]);
+      ctx.bezierCurveTo(pShRC1[0], pShRC1[1], pShRC2[0], pShRC2[1], pShRTop[0], pShRTop[1]);
+      ctx.moveTo(pAxillaR[0], pAxillaR[1]);
+      traceFlankR(ctx);
+      ctx.moveTo(pHipL[0], pHipL[1]);
+      traceFlankL(ctx);
+      ctx.moveTo(pShLTop[0], pShLTop[1]);
+      ctx.bezierCurveTo(pNeckLC1[0], pNeckLC1[1], pNeckLC2[0], pNeckLC2[1], pNeckTopL[0], pNeckTopL[1]);
+      ctx.strokeStyle = skinInk;
+      ctx.lineWidth = outlineW;
+      ctx.stroke();
     }
 
     // Shoulder-socket chest/back silhouette fades cleanly in as body turns into profile.
@@ -1716,10 +1782,7 @@ export function drawAnimeTorsoAndPelvis(
         const t0 = 0.48;
         const splitQuad = (A: [number, number], B: [number, number], C: [number, number]) => {
           const mt = 1 - t0;
-          const S: [number, number] = [
-            mt * mt * A[0] + 2 * mt * t0 * B[0] + t0 * t0 * C[0],
-            mt * mt * A[1] + 2 * mt * t0 * B[1] + t0 * t0 * C[1],
-          ];
+          const S: [number, number] = [mt * mt * A[0] + 2 * mt * t0 * B[0] + t0 * t0 * C[0], mt * mt * A[1] + 2 * mt * t0 * B[1] + t0 * t0 * C[1]];
           const K: [number, number] = [mt * B[0] + t0 * C[0], mt * B[1] + t0 * C[1]];
           ctx.moveTo(S[0], S[1]);
           ctx.quadraticCurveTo(K[0], K[1], C[0], C[1]);

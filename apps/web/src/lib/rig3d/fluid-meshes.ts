@@ -341,8 +341,7 @@ export function createFluidMeshPool(profile?: RigStyleProfile): FluidMeshPool {
           dropletMesh.updateWorldMatrix(true, false);
           inverseDrops.copy(dropletMesh.matrixWorld).invert();
         }
-        const flight = d.firstStepSeconds === undefined || !Number.isFinite(d.firstStepSeconds)
-          ? dt : Math.max(0, Math.min(dt, d.firstStepSeconds));
+        const flight = d.firstStepSeconds === undefined || !Number.isFinite(d.firstStepSeconds) ? dt : Math.max(0, Math.min(dt, d.firstStepSeconds));
         d.firstStepSeconds = undefined;
         d.age += flight;
         if (d.age >= d.maxLifeSec || d.pos.y < -0.25) {

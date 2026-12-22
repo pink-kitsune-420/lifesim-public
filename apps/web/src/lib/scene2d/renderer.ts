@@ -5,7 +5,14 @@ import { renderPixelGrid } from '../rig2d/pixel-art-pass';
 import { FinishPass } from './finish';
 import { packSetting } from '@lifesim/images';
 import * as T from 'three';
-import { BUILTIN_POSES, resolveArtStyle, rigPaletteFromVisualSpec, speciesCapabilitiesFor, speciesColorsByDefault, type RigPalette } from '@lifesim/bundled';
+import {
+  BUILTIN_POSES,
+  resolveArtStyle,
+  rigPaletteFromVisualSpec,
+  speciesCapabilitiesFor,
+  speciesColorsByDefault,
+  type RigPalette,
+} from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
 import { getActiveAnatomyDetail } from '../rig3d/anatomy-detail';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';

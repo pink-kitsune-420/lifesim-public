@@ -6,11 +6,13 @@ import { resolveBodyMotion } from '../src/lib/rig3d/body-motion';
 import { alignRigToFurniture } from '../src/lib/rig3d/scene-interaction';
 
 it.each([
-  ['quadruped', 'quadruped-trot'], ['serpentine', 'serpentine-slither'],
-  ['arachnid', 'arachnid-skitter'], ['aquatic-fin', 'aquatic-swim'],
+  ['quadruped', 'quadruped-trot'],
+  ['serpentine', 'serpentine-slither'],
+  ['arachnid', 'arachnid-skitter'],
+  ['aquatic-fin', 'aquatic-swim'],
   ['cecaelia-tentacles', 'tentacle-sway'],
 ] as const)('selects travel from the %s skeleton without changing custom actions', (plan, gait) => {
-  const speeds = (['walk', 'jog', 'run'] as const).map(action => {
+  const speeds = (['walk', 'jog', 'run'] as const).map((action) => {
     const motion = resolveBodyMotion(plan, action);
     expect(motion.loop).toBe(gait);
     return motion.tempo;
@@ -23,13 +25,13 @@ it.each([
   expect(resolveBodyMotion(plan, 'talking').loop).toBe('talking');
 });
 
-it.each(['biped', 'digitigrade', 'gelatinous'] as const)('keeps existing %s actions intact', plan => {
+it.each(['biped', 'digitigrade', 'gelatinous'] as const)('keeps existing %s actions intact', (plan) => {
   for (const action of ['seated', 'walk', 'run', 'jog', 'sleeping'] as const) {
     expect(resolveBodyMotion(plan, action)).toMatchObject({ loop: action, lower: action, folded: false, tempo: 1 });
   }
 });
 
-it.each(['82', '100', '118'])('grounds four limbs at %s percent stature for a seat, chair and drawn pose', heightPct => {
+it.each(['82', '100', '118'])('grounds four limbs at %s percent stature for a seat, chair and drawn pose', (heightPct) => {
   const rig = buildProceduralAnimeRig(rigPaletteFromVisualSpec({ speciesModel: 'centaur', heightPct }, { age: 30, dressState: 'clothed' }));
   try {
     const { root } = rig;
@@ -37,7 +39,7 @@ it.each(['82', '100', '118'])('grounds four limbs at %s percent stature for a se
     const barrel = root.getObjectByName('species_centaur_equine_barrel') as THREE.Mesh;
     const v = new THREE.Vector3();
     const meshes = [barrel];
-    root.traverseVisible(obj => {
+    root.traverseVisible((obj) => {
       if (obj instanceof THREE.Mesh && obj.name.startsWith('species_centaur_leg_')) meshes.push(obj);
     });
     const low = (mesh: THREE.Mesh) => {
@@ -52,7 +54,7 @@ it.each(['82', '100', '118'])('grounds four limbs at %s percent stature for a se
         rig.applyPose(BUILTIN_POSES[preset]!);
         rig.setAnimationState!({ bodyLoop: 'pose-static' });
       } else alignRigToFurniture(rig, preset);
-      for (let i = 0; i < 40; i++) rig.update(1 / 30, t += 1 / 30);
+      for (let i = 0; i < 40; i++) rig.update(1 / 30, (t += 1 / 30));
       root.updateMatrixWorld(true);
       expect(root.position.y).toBe(0);
       expect(low(barrel), preset).toBeLessThan(0.01);
@@ -62,7 +64,9 @@ it.each(['82', '100', '118'])('grounds four limbs at %s percent stature for a se
       expect(feet).toHaveLength(4);
       for (const foot of feet) expect(Math.abs(foot.y)).toBeLessThan(0.001);
     }
-  } finally { rig.dispose(); }
+  } finally {
+    rig.dispose();
+  }
 });
 
 it('uses the fitted quadruped legs for generic movements on a custom body and can reverse a sit', () => {
@@ -72,13 +76,21 @@ it('uses the fitted quadruped legs for generic movements on a custom body and ca
     let t = 60;
     let last: number | undefined;
     const hips = rig.root.getObjectByName('hips')!;
-    for (const [bodyLoop, count] of [['idle', 5], ['seated', 15], ['idle', 8], ['seated', 40], ['walk', 80], ['jog', 50], ['run', 50]] as const) {
+    for (const [bodyLoop, count] of [
+      ['idle', 5],
+      ['seated', 15],
+      ['idle', 8],
+      ['seated', 40],
+      ['walk', 80],
+      ['jog', 50],
+      ['run', 50],
+    ] as const) {
       let high = 0;
       for (let frame = 0; frame < count; frame++) {
         rig.setAnimationState!({ bodyLoop });
-        rig.update(1 / 30, t += 1 / 30);
+        rig.update(1 / 30, (t += 1 / 30));
         rig.root.updateMatrixWorld(true);
-        const soles = rig.getStageContacts!().map(p => p.y);
+        const soles = rig.getStageContacts!().map((p) => p.y);
         high = Math.max(...soles, high);
         expect(Math.abs(Math.min(...soles))).toBeLessThan(0.001);
         if (last !== undefined) expect(Math.abs(hips.position.y - last), bodyLoop + ' ' + frame).toBeLessThan(0.045);
@@ -87,5 +99,7 @@ it('uses the fitted quadruped legs for generic movements on a custom body and ca
       if (bodyLoop === 'seated' && count === 40) expect(last).toBeLessThan(0.33);
       if (bodyLoop === 'walk' || bodyLoop === 'jog' || bodyLoop === 'run') expect(high).toBeGreaterThan(0.04);
     }
-  } finally { rig.dispose(); }
+  } finally {
+    rig.dispose();
+  }
 });

@@ -1,4 +1,4 @@
-import {limbChoice} from './mobility';
+import { limbChoice } from './mobility';
 import { fitChassis } from './chassis';
 import { paintPlate } from './skin-ink';
 import { fittedMark } from './skin-pick';
@@ -143,7 +143,7 @@ export function createBionicLimbController(opts: {
     ['r', false, rightLegStyle],
   ] as const) {
     if (!arm && opts.hideLegs) continue;
-    if(limbChoice(pal,side==='l'?'left':'right',arm)==='residual') continue;
+    if (limbChoice(pal, side === 'l' ? 'left' : 'right', arm) === 'residual') continue;
     const end = arm ? handsStyle : feetStyle;
     const finish = end === 'biological' ? style : end;
     if (style === 'biological' && finish === 'biological') continue;

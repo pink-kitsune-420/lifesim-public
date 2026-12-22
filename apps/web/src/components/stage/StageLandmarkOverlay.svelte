@@ -112,7 +112,9 @@
     font-weight: 700;
     white-space: nowrap;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-    transition: opacity 0.12s, border-color 0.12s;
+    transition:
+      opacity 0.12s,
+      border-color 0.12s;
   }
   .lm-pill.hot {
     border-color: #ffd695;

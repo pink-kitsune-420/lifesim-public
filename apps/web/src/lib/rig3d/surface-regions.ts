@@ -2947,21 +2947,25 @@ interface ExtraGroupBucket {
   tris: number[];
 }
 
-interface EdgeSample { v: number; a: number; b: number; mix: number; weight: number }
+interface EdgeSample {
+  v: number;
+  a: number;
+  b: number;
+  mix: number;
+  weight: number;
+}
 
-interface CutBound { plane: THREE.Plane; radial: number; contour: boolean }
+interface CutBound {
+  plane: THREE.Plane;
+  radial: number;
+  contour: boolean;
+}
 
 // A densely sampled cut can double back on itself where two skirts
 // meet. Even correctly wound triangles can then cross after skinning.
 // Redistribute only the original skin on guarded edges. Read the final
 // triangles because a later cut can remove part of an earlier boundary.
-function relaxCutEdges(
-  mesh: MeshData,
-  positions: number[],
-  skinVertices: number,
-  bounds: Map<number, CutBound>,
-  dirty: Uint8Array,
-): void {
+function relaxCutEdges(mesh: MeshData, positions: number[], skinVertices: number, bounds: Map<number, CutBound>, dirty: Uint8Array): void {
   const links = new Map<number, Set<number>>();
   for (const [v, bound] of bounds) {
     // Coarser loops need their corner samples to hold the silhouette.
@@ -2970,12 +2974,15 @@ function relaxCutEdges(
   if (!links.size) return;
   const connect = (a: number, b: number) => {
     if (a >= skinVertices || b >= skinVertices) return;
-    const u = mesh.canon[a]!, v = mesh.canon[b]!;
+    const u = mesh.canon[a]!,
+      v = mesh.canon[b]!;
     links.get(u)?.add(v);
     links.get(v)?.add(u);
   };
   for (let i = 0; i < mesh.index.length; i += 3) {
-    const a = mesh.index[i]!, b = mesh.index[i + 1]!, c = mesh.index[i + 2]!;
+    const a = mesh.index[i]!,
+      b = mesh.index[i + 1]!,
+      c = mesh.index[i + 2]!;
     if (a >= skinVertices) connect(b, c);
     else if (b >= skinVertices) connect(c, a);
     else if (c >= skinVertices) connect(a, b);
@@ -2991,24 +2998,41 @@ function relaxCutEdges(
     const initial = new THREE.Vector3().fromArray(positions, 3 * v);
     let hold = 0.04;
     if (bounds.get(v)!.contour) {
-      const left = new THREE.Vector3().fromArray(positions, 3 * a!).sub(initial).normalize();
-      const right = new THREE.Vector3().fromArray(positions, 3 * b!).sub(initial).normalize();
+      const left = new THREE.Vector3()
+        .fromArray(positions, 3 * a!)
+        .sub(initial)
+        .normalize();
+      const right = new THREE.Vector3()
+        .fromArray(positions, 3 * b!)
+        .sub(initial)
+        .normalize();
       hold = THREE.MathUtils.lerp(0.15, 0.035, THREE.MathUtils.smoothstep(left.dot(right), 0.94, 1));
     }
     chain.push({
-      v, a: a!, b: b!, hold, initial,
+      v,
+      a: a!,
+      b: b!,
+      hold,
+      initial,
       plane: bounds.get(v)!.plane,
       next: new THREE.Vector3(),
     });
   }
-  const current = new THREE.Vector3(), other = new THREE.Vector3();
+  const current = new THREE.Vector3(),
+    other = new THREE.Vector3();
   // Take simultaneous, bounded steps so vertex order and UV splits do
   // not bias the result. Preserve the radial reserve for the fold pass.
   for (let pass = 0; pass < 12; pass++) {
     for (const { v, a, b, plane, next, initial, hold } of chain) {
       current.fromArray(positions, 3 * v);
-      next.fromArray(positions, 3 * a).add(other.fromArray(positions, 3 * b))
-        .multiplyScalar(0.5).lerp(initial, hold).sub(current).multiplyScalar(0.45).clampLength(0, MAX_FOLD_REPAIR_STEP);
+      next
+        .fromArray(positions, 3 * a)
+        .add(other.fromArray(positions, 3 * b))
+        .multiplyScalar(0.5)
+        .lerp(initial, hold)
+        .sub(current)
+        .multiplyScalar(0.45)
+        .clampLength(0, MAX_FOLD_REPAIR_STEP);
       const room = Math.max(0, plane.distanceToPoint(current));
       next.addScaledVector(plane.normal, -Math.min(0, room + next.dot(plane.normal))).add(current);
     }
@@ -3058,8 +3082,12 @@ function relaxCutEdges(
       current.fromArray(positions, 3 * v);
       next.setScalar(0);
       for (const u of ns) next.add(other.fromArray(positions, 3 * u));
-      next.multiplyScalar(1 / ns.size).sub(current).multiplyScalar(weight)
-        .clampLength(0, MAX_FOLD_REPAIR_STEP).add(current);
+      next
+        .multiplyScalar(1 / ns.size)
+        .sub(current)
+        .multiplyScalar(weight)
+        .clampLength(0, MAX_FOLD_REPAIR_STEP)
+        .add(current);
     }
     for (const { v, next } of cells) next.toArray(positions, 3 * v);
   }

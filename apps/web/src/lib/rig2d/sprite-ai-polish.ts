@@ -575,11 +575,7 @@ export function packHeroCard(
   const { frames, meta, cellWidth, cellHeight } = source;
   const dirs = meta.directionOrder;
   const firstDir = dirs.includes('S') ? dirs.indexOf('S') : dirs.includes('Front') ? dirs.indexOf('Front') : 0;
-  const secondDir = dirs.includes('E')
-    ? dirs.indexOf('E')
-    : dirs.includes('Side')
-      ? dirs.indexOf('Side')
-      : Math.min(1, dirs.length - 1);
+  const secondDir = dirs.includes('E') ? dirs.indexOf('E') : dirs.includes('Side') ? dirs.indexOf('Side') : Math.min(1, dirs.length - 1);
   const frameIdx = Math.min(1, meta.frameCount - 1);
   const width = cellWidth * 2;
   const height = cellHeight;

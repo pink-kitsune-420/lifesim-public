@@ -61,42 +61,46 @@
   const count = $derived(visibleExtensions.reduce((n, ext) => n + ext.fields.length, 0));
   const filtered = $derived.by(() => {
     if (!filtering) return visibleExtensions;
-    const ids = new Set(studio.registry.list(query).map(d => d.id));
+    const ids = new Set(studio.registry.list(query).map((d) => d.id));
     const doc = studio.doc;
     const changed = new Set(doc.modified);
-    return visibleExtensions.map(ext => {
-      const fields = ext.fields.filter(f => {
-        const id = ext.id + ':' + f.key;
-        if (!ids.has(id)) return false;
-        if (mode === 'Guided') return !f.advanced;
-        if (mode === 'Favorites') return doc.favorites.has(id);
-        if (mode === 'Recent') return doc.recent.includes(id);
-        if (mode === 'Changed') return changed.has(id);
-        return true;
-      });
-      return { ...ext, fields };
-    }).filter(ext => ext.fields.length);
+    return visibleExtensions
+      .map((ext) => {
+        const fields = ext.fields.filter((f) => {
+          const id = ext.id + ':' + f.key;
+          if (!ids.has(id)) return false;
+          if (mode === 'Guided') return !f.advanced;
+          if (mode === 'Favorites') return doc.favorites.has(id);
+          if (mode === 'Recent') return doc.recent.includes(id);
+          if (mode === 'Changed') return changed.has(id);
+          return true;
+        });
+        return { ...ext, fields };
+      })
+      .filter((ext) => ext.fields.length);
   });
   function speciesPatch(id: string, species: string | undefined, current: typeof values) {
-    const ext = extensions.find(item => item.id === id);
+    const ext = extensions.find((item) => item.id === id);
     if (!species || !ext?.speciesDefaults) return {};
     const patch: typeof values = {};
     const known = readNormalized(id, current);
     try {
-      const own = Object.fromEntries(ext.fields.filter(f => known[f.key] !== undefined).map(f => [f.key, known[f.key]!]));
+      const own = Object.fromEntries(ext.fields.filter((f) => known[f.key] !== undefined).map((f) => [f.key, known[f.key]!]));
       for (const [key, value] of Object.entries(ext.speciesDefaults(species, own))) {
-        if (known[key] === undefined && ext.fields.some(f => f.key === key)) patch[id + ':' + key] = value;
+        if (known[key] === undefined && ext.fields.some((f) => f.key === key)) patch[id + ':' + key] = value;
       }
-    } catch { return {}; }
+    } catch {
+      return {};
+    }
     return patch;
   }
   function resetSection(extId: string, title: string) {
-    const ext = extensions.find(item => item.id === extId);
-    const fields = ext?.fields.filter(f => (f.section?.trim() || 'Options') === title) ?? [];
-    studio.run(d => {
+    const ext = extensions.find((item) => item.id === extId);
+    const fields = ext?.fields.filter((f) => (f.section?.trim() || 'Options') === title) ?? [];
+    studio.run((d) => {
       const modified = new Set(d.modified);
-      const ids = fields.map(f => extId + ':' + f.key).filter(id => d.registry.get(id) && modified.has(id));
-      if (ids.length) d.setMany(Object.fromEntries(ids.map(id => [id, d.original[id]])), 'Restore ' + title);
+      const ids = fields.map((f) => extId + ':' + f.key).filter((id) => d.registry.get(id) && modified.has(id));
+      if (ids.length) d.setMany(Object.fromEntries(ids.map((id) => [id, d.original[id]])), 'Restore ' + title);
     });
   }
   type SectionGroup = { title: string; primary: AnatomyModField[]; advanced: AnatomyModField[]; total: number };
@@ -115,10 +119,7 @@
         terms: grp.group.toLowerCase().includes(q)
           ? grp.terms
           : grp.terms.filter(
-              (t) =>
-                t.term.toLowerCase().includes(q) ||
-                (t.latin?.toLowerCase().includes(q) ?? false) ||
-                t.summary.toLowerCase().includes(q),
+              (t) => t.term.toLowerCase().includes(q) || (t.latin?.toLowerCase().includes(q) ?? false) || t.summary.toLowerCase().includes(q),
             ),
       }))
       .filter((grp) => grp.terms.length > 0);
@@ -175,13 +176,23 @@
     {#if !quickPortOnly && (count > 0 || query)}
       <div class="ext-presets" role="group" aria-label="Control filters">
         {#each modes as choice}
-          <button type="button" class="ext-chip" class:active={mode === choice}
-            aria-pressed={mode === choice} onclick={() => mode = choice}>{choice}</button>
+          <button type="button" class="ext-chip" class:active={mode === choice} aria-pressed={mode === choice} onclick={() => (mode = choice)}>
+            {choice}
+          </button>
         {/each}
       </div>
       <div class="field-search">
         <input aria-label="Search add-on controls" type="search" placeholder={'Filter ' + count + ' visible controls'} bind:value={query} />
-        {#if filtering}<button type="button" class="ext-chip" onclick={() => { query = ''; mode = 'All'; }}>Clear filter</button>{/if}
+        {#if filtering}<button
+            type="button"
+            class="ext-chip"
+            onclick={() => {
+              query = '';
+              mode = 'All';
+            }}
+          >
+            Clear filter
+          </button>{/if}
       </div>
       {#if !filtered.length}<p class="ext-desc" role="status">No matching controls. Try a different name or clear the filter.</p>{/if}
     {/if}
@@ -197,7 +208,9 @@
           </header>
           {#if Object.keys(suggested).length && !filtering}
             <div class="ext-presets">
-              <button class="ext-chip" type="button" onclick={() => studio.editBatch(suggested, 'Apply species defaults')}>Apply species defaults</button>
+              <button class="ext-chip" type="button" onclick={() => studio.editBatch(suggested, 'Apply species defaults')}>
+                Apply species defaults
+              </button>
               <span class="ext-desc">Fills {Object.keys(suggested).length} unset choices. Keeps your edits and body configuration.</span>
             </div>
           {/if}
@@ -277,16 +290,19 @@
               class="ext-section"
               bind:open={
                 () => isSectionOpen(grp.title, idx),
-                (value) => { if (!filtering) openSections[grp.title] = value; }
+                (value) => {
+                  if (!filtering) openSections[grp.title] = value;
+                }
               }
             >
               <summary class="ext-section-head">
                 <span>{grp.title}</span>
                 <small class="ext-count">{grp.total}</small>
               </summary>
-              {#if !quickPortOnly && !filtering && ext.fields.some(f => (f.section?.trim() || 'Options') === grp.title && studio.modified(ext.id + ':' + f.key))}
-                <button class="ext-chip" type="button" aria-label={'Restore section ' + grp.title}
-                  onclick={() => resetSection(ext.id, grp.title)}>Restore section</button>
+              {#if !quickPortOnly && !filtering && ext.fields.some((f) => (f.section?.trim() || 'Options') === grp.title && studio.modified(ext.id + ':' + f.key))}
+                <button class="ext-chip" type="button" aria-label={'Restore section ' + grp.title} onclick={() => resetSection(ext.id, grp.title)}>
+                  Restore section
+                </button>
               {/if}
               {#if grp.primary.length}
                 <div class="ext-grid">
@@ -302,7 +318,9 @@
                   class="ext-adv"
                   bind:open={
                     () => isAdvOpen(grp.title, grp.primary.length),
-                    (value) => { if (!filtering) openAdv[grp.title] = value; }
+                    (value) => {
+                      if (!filtering) openAdv[grp.title] = value;
+                    }
                   }
                 >
                   <summary>Advanced physics &amp; fine-tuning ({grp.advanced.length})</summary>
@@ -331,7 +349,10 @@
                     <dl class="ext-ref-list">
                       {#each rg.terms as t (t.term)}
                         <div class="ext-ref-item">
-                          <dt><strong>{t.term}</strong>{#if t.latin} <em>({t.latin})</em>{/if}</dt>
+                          <dt>
+                            <strong>{t.term}</strong>{#if t.latin}
+                              <em>({t.latin})</em>{/if}
+                          </dt>
                           <dd>{t.summary}</dd>
                         </div>
                       {/each}

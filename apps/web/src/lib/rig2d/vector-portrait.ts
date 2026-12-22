@@ -35,10 +35,7 @@ export function portrait(
     animalEars = hidesHumanEars(headMorph),
     countershade = faceCountershade(p);
   const u = Math.max(0.1, (f.headRadiusPx * shape.head) / 100);
-  const weight =
-    r.line <= 0.04
-      ? 0
-      : (animeOutlineWidth(style, f.scalePx) * (medium === 'ink' ? 0.9 : paint ? 0.42 : 0.72) * zScale) / u;
+  const weight = r.line <= 0.04 ? 0 : (animeOutlineWidth(style, f.scalePx) * (medium === 'ink' ? 0.9 : paint ? 0.42 : 0.72) * zScale) / u;
   const dark = mix(ink, '#130f22', 0.48),
     warm = mix(skin, '#b33847', 0.44);
   const edge = mix(warm, ink, 0.68),
@@ -334,8 +331,10 @@ export function portrait(
     if (parts.jaw === 'Classic') line(`M${P(chin - 4, 98)} Q${P(79, 77)} ${P(83, 36)}`, alpha(rim, r.rimLight * 0.82), 2.6 * zScale);
     if (front < 0) {
       const underside = 100 + front * 75;
-      fill(`M${P(-86, 31)} Q${P(chin - 16, underside + 18)} ${P(chin, underside)} Q${P(chin + 22, underside)} ${P(85, 32)} V112 H-86Z`,
-        alpha(shade, -front * 2));
+      fill(
+        `M${P(-86, 31)} Q${P(chin - 16, underside + 18)} ${P(chin, underside)} Q${P(chin + 22, underside)} ${P(85, 32)} V112 H-86Z`,
+        alpha(shade, -front * 2),
+      );
     }
     // Undo the jaw projection inside the clip before placing the features.
     c.scale(1, faceHeight / (1 + 0.19 * front));

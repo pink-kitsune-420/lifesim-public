@@ -87,14 +87,14 @@ export function infect(
   const now = game.world.time;
   const c = game.char(who);
   if (id === 'flu' && ((c.flags.fluImmune as number | undefined) ?? -1) > now) return false;
-  const plan=zoneRepair(game,who,id==='sprain'?'calves':'systemic');
+  const plan = zoneRepair(game, who, id === 'sprain' ? 'calves' : 'systemic');
   const sev = opts.sev ?? 1;
-  if (id==='flu' && plan.tissue!=='living') return false;
-  if (id==='sprain' && (plan.tissue!=='living' || !plan.rate)) {
-    return inflictLocalizedInjury(game,who,'inj.ankle-sprain',{severity:sev===3?3:sev===2?2:1,cause:opts.cause}).ok;
+  if (id === 'flu' && plan.tissue !== 'living') return false;
+  if (id === 'sprain' && (plan.tissue !== 'living' || !plan.rate)) {
+    return inflictLocalizedInjury(game, who, 'inj.ankle-sprain', { severity: sev === 3 ? 3 : sev === 2 ? 2 : 1, cause: opts.cause }).ok;
   }
   let ailment: Ailment;
-  if (id === 'sprain') ailment = { sev, stage: 'injured', since: now, until: now + Math.ceil(SPRAIN_DAYS[sev]! * DAY / plan.rate) };
+  if (id === 'sprain') ailment = { sev, stage: 'injured', since: now, until: now + Math.ceil((SPRAIN_DAYS[sev]! * DAY) / plan.rate) };
   else if (opts.stage === 'sick') ailment = { sev, stage: 'sick', since: now, until: now + FLU_SICK_DAYS[sev]! * DAY };
   else ailment = { sev, stage: 'incubating', since: now, until: now + INCUBATION };
   if (opts.from) ailment.from = opts.from;

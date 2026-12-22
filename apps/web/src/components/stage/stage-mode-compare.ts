@@ -172,7 +172,7 @@ function compositeBackdropTile(src: HTMLCanvasElement, w: number, h: number, bg:
     const sz = 12;
     for (let y = 0; y < h; y += sz) {
       for (let x = 0; x < w; x += sz) {
-        if (((x / sz) + (y / sz)) % 2 === 0) {
+        if ((x / sz + y / sz) % 2 === 0) {
           ctx.fillStyle = 'rgba(255,255,255,0.035)';
           ctx.fillRect(x, y, sz, sz);
         }
@@ -270,7 +270,15 @@ export function captureCompareModeSnapshots(p: CaptureCompareParams): CompareMod
     if (useStylized3D) {
       const restoreFlat = beginFlatAnimeScenePass(
         scene,
-        { renderer, hemiLight: p.hemiLight, keyLight: p.keyLight, rimLight: p.rimLight, fillLight: p.fillLight, floorGroup: p.floorGroup, shadowMesh: p.shadowMesh },
+        {
+          renderer,
+          hemiLight: p.hemiLight,
+          keyLight: p.keyLight,
+          rimLight: p.rimLight,
+          fillLight: p.fillLight,
+          floorGroup: p.floorGroup,
+          shadowMesh: p.shadowMesh,
+        },
         p.art.render,
         styleProfile,
         { renderStyle: p.flat2DStyle, hideStageHelpers: false },
@@ -339,7 +347,15 @@ export function captureCompareModeSnapshots(p: CaptureCompareParams): CompareMod
     rig.updateVisibility?.(orthoCamera);
     const restoreFlat25 = beginFlatAnimeScenePass(
       scene,
-      { renderer, hemiLight: p.hemiLight, keyLight: p.keyLight, rimLight: p.rimLight, fillLight: p.fillLight, floorGroup: p.floorGroup, shadowMesh: p.shadowMesh },
+      {
+        renderer,
+        hemiLight: p.hemiLight,
+        keyLight: p.keyLight,
+        rimLight: p.rimLight,
+        fillLight: p.fillLight,
+        floorGroup: p.floorGroup,
+        shadowMesh: p.shadowMesh,
+      },
       p.art.render,
       styleProfile,
       { renderStyle: p.flat2DStyle },

@@ -867,13 +867,13 @@
               <small>{item.def.careHint}</small>
               <div class="hd-actions">
                 {#if item.repair.tissue !== 'living'}
-                  <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId,'repair')}>Manual repair (25m)</button>
+                  <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId, 'repair')}>Manual repair (25m)</button>
                 {:else}
-                <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'ice')}>Ice (10m)</button>
-                <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'wrap')}>Wrap (5m)</button>
-                <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId, 'physio-rehab')}>
-                  Gentle Physio Rehab (25m)
-                </button>
+                  <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'ice')}>Ice (10m)</button>
+                  <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'wrap')}>Wrap (5m)</button>
+                  <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId, 'physio-rehab')}>
+                    Gentle Physio Rehab (25m)
+                  </button>
                 {/if}
               </div>
             </li>

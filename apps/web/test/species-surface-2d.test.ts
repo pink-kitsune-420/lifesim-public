@@ -169,7 +169,17 @@ describe('2D coat marking pattern parity & determinism', () => {
       const run = () => {
         const { ctx, ops } = mockCtx();
         paintFaceCoatMarkings2D(ctx, spec, { yaw: 0.25, scale: 0.4, isMuzzled: true });
-        paintTorsoCoatMarkings2D(ctx, spec, { cx: 100, shY: 50, waistY: 100, hipY: 130, crotchY: 150, shHalf: 24, hipHalf: 22, yaw: 0.25, isBackView: false });
+        paintTorsoCoatMarkings2D(ctx, spec, {
+          cx: 100,
+          shY: 50,
+          waistY: 100,
+          hipY: 130,
+          crotchY: 150,
+          shHalf: 24,
+          hipHalf: 22,
+          yaw: 0.25,
+          isBackView: false,
+        });
         paintLimbCoatMarkings2D(ctx, spec, { ax: 40, ay: 60, bx: 36, by: 105, ex: 34, ey: 150, radius: 10, isLeg: false, side: 'l', yaw: 0.25 });
         paintRegionCoatMarkings2D(ctx, spec, { x: -20, y: 0, w: 40, h: 30, yaw: 0.25 });
         return ops;
@@ -179,7 +189,10 @@ describe('2D coat marking pattern parity & determinism', () => {
       const b = run();
       expect(a.length, motif).toBeGreaterThan(8);
       expect(a, `${motif} must be deterministic`).toEqual(b);
-      expect(a.some((op) => op.startsWith('fill:') || op.startsWith('stroke:')), motif).toBe(true);
+      expect(
+        a.some((op) => op.startsWith('fill:') || op.startsWith('stroke:')),
+        motif,
+      ).toBe(true);
     }
     // Unused import guard for vitest environments that tree-shake differently.
     expect(typeof vi.fn).toBe('function');

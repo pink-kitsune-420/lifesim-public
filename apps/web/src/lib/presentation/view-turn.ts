@@ -48,17 +48,11 @@ export function startViewTurn(
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 /** Camera angle at a moment of the turn. The yaw is kept in [0, 360). */
-export function sampleViewTurn(
-  turn: ViewTurn,
-  nowMs: number,
-  cadence?: MotionCadencePolicy,
-): { yawDeg: number; pitchDeg: number; done: boolean } {
+export function sampleViewTurn(turn: ViewTurn, nowMs: number, cadence?: MotionCadencePolicy): { yawDeg: number; pitchDeg: number; done: boolean } {
   const rawElapsed = Math.max(0, nowMs - turn.startMs);
   const policy = cadence ?? turn.cadence;
   const elapsed =
-    policy && policy.stepCameraTurn && policy.cadence !== 'smooth'
-      ? quantizePresentationMs(rawElapsed, turn.durationMs, policy)
-      : rawElapsed;
+    policy && policy.stepCameraTurn && policy.cadence !== 'smooth' ? quantizePresentationMs(rawElapsed, turn.durationMs, policy) : rawElapsed;
   const t = turn.durationMs > 0 ? Math.min(1, Math.max(0, elapsed / turn.durationMs)) : 1;
   const k = easeInOut(t);
   return {

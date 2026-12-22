@@ -1,7 +1,7 @@
-import {readCharacterOptions,type CharacterOptions} from './character-options';
+import { readCharacterOptions, type CharacterOptions } from './character-options';
 import { resolveBiology, speciesCapabilitiesFor, statureProfileFor, type BiologyProfile, type SpeciesCapabilities } from '@lifesim/mod-core-life';
 export { statureProfileFor };
-import {visibleMarks,type SkinMark} from './skin-marks';
+import { visibleMarks, type SkinMark } from './skin-marks';
 // Modular 2D Articulated Skeleton & OpenPose Pose-Template Engine.
 // Defines canonical 18-keypoint OpenPose/COCO skeletons for every interactive activity,
 // smooth keyframe interpolation, character palette syncing, and exact OpenPose PNG/SVG
@@ -263,7 +263,7 @@ export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Rec
   pumpType?: string;
   abdominalType?: string;
   exchangeModel?: string;
-  digestiveFill?: { stomachFill01:number; bowelFill01:number; bladderFill01:number };
+  digestiveFill?: { stomachFill01: number; bowelFill01: number; bladderFill01: number };
   circulatoryFluidId?: string;
   circulatoryFluidHex?: string;
   thermoregulationMode?: string;
@@ -1253,8 +1253,7 @@ export function rigPaletteFromVisualSpec(
   const spec: CharacterVisualSpec = { ...base, ...specInput };
   const speciesCaps = speciesCapabilitiesFor(spec);
   const pal = resolveVisualPalette(spec);
-  const complexion = speciesCaps.humanUpperSkinSplit && spec.coatColor
-    ? resolveVisualPalette({ skin: spec.skin }) : undefined;
+  const complexion = speciesCaps.humanUpperSkinSplit && spec.coatColor ? resolveVisualPalette({ skin: spec.skin }) : undefined;
 
   const biology = resolveBiology(spec.speciesModel, opts.biologyProfile);
   const skinMarks = visibleMarks(spec, opts.markTime, opts.markStarts);
@@ -1378,7 +1377,7 @@ export function rigPaletteFromVisualSpec(
     faceArchetype: spec.faceArchetype,
     ...(spec.speciesModel ? { speciesModel: spec.speciesModel } : {}),
     speciesCapabilities: speciesCaps,
-    ...(speciesCaps.skeletal ? {spectralArm:spec.spectralArm??'attached',boneWardrobe:spec.boneWardrobe??'outfit'} : {}),
+    ...(speciesCaps.skeletal ? { spectralArm: spec.spectralArm ?? 'attached', boneWardrobe: spec.boneWardrobe ?? 'outfit' } : {}),
     ...(speciesCaps.spectral ? { ghostTouch: spec.ghostTouch ?? 'phase' } : {}),
     ...(spec.motionStyle ? { motionStyle: spec.motionStyle } : {}),
     ...(spec.gumColor && /^#[0-9a-f]{6}$/i.test(spec.gumColor) ? { gumColor: spec.gumColor } : {}),
@@ -1409,7 +1408,7 @@ export function rigPaletteFromVisualSpec(
     ...(spec.thermoregulationMode ? { thermoregulationMode: spec.thermoregulationMode } : {}),
     ...(spec.internalOrganOverride ? { internalOrganOverride: spec.internalOrganOverride } : {}),
     biology,
-    ...readCharacterOptions({...spec}),
+    ...readCharacterOptions({ ...spec }),
     ...(spec.repairAbility ? { repairAbility: spec.repairAbility } : {}),
     ...(spec.lungType ? { lungType: spec.lungType } : {}),
     ...(spec.pumpType ? { pumpType: spec.pumpType } : {}),

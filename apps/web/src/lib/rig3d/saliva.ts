@@ -20,9 +20,10 @@ export function createSaliva(kind: SalivaKind, exaggerated: boolean) {
   const release = exaggerated ? 1 / 3 : 0.25;
   const duration = release + (exaggerated ? 0.56 : 0.4);
   const sample = { gather: 0, release: 0 };
-  const reason = (busy: string) => !capacityMl ? 'No fluid-producing mouth on this body.' : busy ||
-    (age >= 0 ? 'Finishing the current motion.' : swallowing ? 'Swallowing.' :
-      volumeMl < 0.16 ? 'Waiting for the mouth to refill.' : '');
+  const reason = (busy: string) =>
+    !capacityMl
+      ? 'No fluid-producing mouth on this body.'
+      : busy || (age >= 0 ? 'Finishing the current motion.' : swallowing ? 'Swallowing.' : volumeMl < 0.16 ? 'Waiting for the mouth to refill.' : '');
   const withdraw = (amount: number) => {
     const taken = Number.isFinite(amount) ? Math.max(0, Math.min(volumeMl, amount)) : 0;
     volumeMl -= taken;
@@ -30,20 +31,30 @@ export function createSaliva(kind: SalivaKind, exaggerated: boolean) {
   };
   return {
     withdraw,
-    get flightTime() { return flightTime; },
+    get flightTime() {
+      return flightTime;
+    },
     read(busy: string): SalivaReading {
-      return { kind, volumeMl, capacityMl, ejectedMl, reason: reason(busy),
-        phase: age < 0 ? 'ready' : age < release ? 'gather' : age < release + 0.11 ? 'release' : 'recover' };
+      return {
+        kind,
+        volumeMl,
+        capacityMl,
+        ejectedMl,
+        reason: reason(busy),
+        phase: age < 0 ? 'ready' : age < release ? 'gather' : age < release + 0.11 ? 'release' : 'recover',
+      };
     },
     request(busy: string) {
       if (reason(busy)) return false;
       age = 0;
       return true;
     },
-    cancel() { age = -1; },
+    cancel() {
+      age = -1;
+    },
     get gesture() {
       if (age < 0) return undefined;
-      const smooth = (t: number) => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+      const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
       sample.gather = smooth(age / release) * (1 - smooth((age - release) / 0.11));
       sample.release = smooth((age - release + 0.065) / 0.065) * (1 - smooth((age - release) / (duration - release)));
       return sample;

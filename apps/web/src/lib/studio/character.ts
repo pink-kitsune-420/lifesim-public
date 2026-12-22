@@ -1,4 +1,4 @@
-import { characterOptions,irisTints,markSlots, decodeMark } from '@lifesim/bundled';
+import { characterOptions, irisTints, markSlots, decodeMark } from '@lifesim/bundled';
 import { DEFAULT_GUM_COLOR } from '../rig3d/gum-motion';
 import { wardrobeFor } from './wardrobe';
 import {
@@ -8,7 +8,10 @@ import {
   CHARACTER_BODY_OPTIONS,
   CHARACTER_FACE_OPTIONS,
   CHARACTER_HAIR_MODULAR_OPTIONS,
-  CHARACTER_SPECIES_OPTIONS, BONE_MATERIALS, BONE_REGIONS, BONE_OVERRIDES,
+  CHARACTER_SPECIES_OPTIONS,
+  BONE_MATERIALS,
+  BONE_REGIONS,
+  BONE_OVERRIDES,
   CHARACTER_ADAPTIVE_RIG_OPTIONS,
   CHARACTER_DENTAL_OPTIONS,
   NAIL_FINISHES,
@@ -105,7 +108,7 @@ const options = {
   ...CHARACTER_HAIR_MODULAR_OPTIONS,
   ...CHARACTER_SPECIES_OPTIONS,
   boneMaterial: BONE_MATERIALS,
-  ...Object.fromEntries(Object.keys(BONE_REGIONS).map(key => [key, BONE_OVERRIDES])),
+  ...Object.fromEntries(Object.keys(BONE_REGIONS).map((key) => [key, BONE_OVERRIDES])),
   lowerBody: CHARACTER_ADAPTIVE_RIG_OPTIONS.lowerBody,
   armPairs: CHARACTER_ADAPTIVE_RIG_OPTIONS.armPairs,
   wingPairs: CHARACTER_ADAPTIVE_RIG_OPTIONS.wingPairs,
@@ -144,10 +147,8 @@ const isSkeletalRead = (read: Reader) =>
   !!speciesCapabilitiesFor({ speciesModel: String(read(prefix + 'speciesModel') ?? 'human') as never }).skeletal;
 const isSpectralRead = (read: Reader) =>
   !!speciesCapabilitiesFor({ speciesModel: String(read(prefix + 'speciesModel') ?? 'human') as never }).spectral;
-const SKELETAL_ORGAN_REASON =
-  'This bone body has no lungs or circulatory pump. Saved organ choices stay available for other bodies.';
-const COAT_MARKINGS_REASON =
-  'Markings on selected skin: the skin tone sets the base color. Choose Species colors & markings to change it here.';
+const SKELETAL_ORGAN_REASON = 'This bone body has no lungs or circulatory pump. Saved organ choices stay available for other bodies.';
+const COAT_MARKINGS_REASON = 'Markings on selected skin: the skin tone sets the base color. Choose Species colors & markings to change it here.';
 
 const LOOK_VISIBLE_WHEN: Record<string, (read: Reader, context?: ControlContext) => boolean> = {
   aidSide: (read) => {
@@ -251,15 +252,39 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
   const r = new Registry(wardrobe.check);
   r.register(
     ...bodyDefinitions,
-    ...irisTints.map((key):Definition=>({
-      id:prefix+key,owner:'lifesim',label:(key.startsWith('left')?'Left':'Right')+' iris tint',type:'string',category:sectionOf(key),group:groupForSection(sectionOf(key)),rendererSupport:rendererSupportForLookKey(key),subcategory:subsectionOf(key),level:'advanced',control:'color',
-      default:'',validate:v=>v===''||typeof v==='string' && /^#[a-f0-9]{6}$/i.test(v)?undefined:'Choose an iris color.',
-      affects:['structural'],preset:true,animatable:false,
+    ...irisTints.map((key): Definition => ({
+      id: prefix + key,
+      owner: 'lifesim',
+      label: (key.startsWith('left') ? 'Left' : 'Right') + ' iris tint',
+      type: 'string',
+      category: sectionOf(key),
+      group: groupForSection(sectionOf(key)),
+      rendererSupport: rendererSupportForLookKey(key),
+      subcategory: subsectionOf(key),
+      level: 'advanced',
+      control: 'color',
+      default: '',
+      validate: (v) => (v === '' || (typeof v === 'string' && /^#[a-f0-9]{6}$/i.test(v)) ? undefined : 'Choose an iris color.'),
+      affects: ['structural'],
+      preset: true,
+      animatable: false,
     })),
-    ...markSlots.map((key,i):Definition=>({
-      id:prefix+key, owner:'lifesim',label:'Skin mark '+(i+1), type:'string',category:sectionOf(key),group:groupForSection(sectionOf(key)),rendererSupport:rendererSupportForLookKey(key),subcategory:subsectionOf(key),
-      level:'advanced',control:'text',default:'',affects:['structural'],preset:true,animatable:false,
-      validate:v=>v===''||decodeMark(v)?undefined:'Choose an exposed skin surface.',
+    ...markSlots.map((key, i): Definition => ({
+      id: prefix + key,
+      owner: 'lifesim',
+      label: 'Skin mark ' + (i + 1),
+      type: 'string',
+      category: sectionOf(key),
+      group: groupForSection(sectionOf(key)),
+      rendererSupport: rendererSupportForLookKey(key),
+      subcategory: subsectionOf(key),
+      level: 'advanced',
+      control: 'text',
+      default: '',
+      affects: ['structural'],
+      preset: true,
+      animatable: false,
+      validate: (v) => (v === '' || decodeMark(v) ? undefined : 'Choose an exposed skin surface.'),
     })),
     // Custom species colours ('' keeps the species palette): see SpeciesBodyPlanTab.
     ...(['coatHex', 'markingHex'] as const).map((key): Definition => ({
@@ -291,7 +316,7 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       level: 'advanced',
       control: 'color',
       default: DEFAULT_GUM_COLOR,
-      validate: (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? undefined : 'Enter a six-digit hex color.',
+      validate: (value) => (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? undefined : 'Enter a six-digit hex color.'),
       affects: ['structural'],
       preset: true,
       animatable: true,

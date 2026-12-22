@@ -217,9 +217,15 @@ it('keeps centaur support continuous between kneeling variants and standing', ()
   const rig = buildProceduralAnimeRig(rigPaletteFromVisualSpec({ speciesModel: 'centaur' }, { age: 30, dressState: 'clothed' }));
   try {
     const hips = rig.root.getObjectByName('hips')!;
-    let elapsed = 0, peak = 0;
+    let elapsed = 0,
+      peak = 0;
     let last: number | undefined;
-    for (const [bodyLoop, steps] of [['kneeling', 60], ['idle', 12], ['kneeling-spread', 60], ['idle', 60]] as const) {
+    for (const [bodyLoop, steps] of [
+      ['kneeling', 60],
+      ['idle', 12],
+      ['kneeling-spread', 60],
+      ['idle', 60],
+    ] as const) {
       rig.setAnimationState!({ bodyLoop });
       for (let i = 0; i < steps; i++) {
         rig.update(1 / 30, (elapsed += 1 / 30));

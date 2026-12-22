@@ -63,7 +63,10 @@ describe('Phase 7: whole-character puppet capabilities & fallback', () => {
     ];
     for (const [label, pal, opts, expected] of cases) {
       const reasons = puppetUnsupportedFeatures(pal, opts);
-      expect(reasons.some((r) => r.includes(expected)), label).toBe(true);
+      expect(
+        reasons.some((r) => r.includes(expected)),
+        label,
+      ).toBe(true);
       expect(puppetDrawsCharacter(pal, opts), label).toBe(false);
     }
 
@@ -101,9 +104,15 @@ describe('Phase 7: outfit & illustration parity', () => {
       addPath() {}
     }
     class MockDOMMatrix {
-      translate() { return this; }
-      rotate() { return this; }
-      scale() { return this; }
+      translate() {
+        return this;
+      }
+      rotate() {
+        return this;
+      }
+      scale() {
+        return this;
+      }
     }
     (globalThis as Record<string, unknown>).Path2D = MockPath2D;
     (globalThis as Record<string, unknown>).DOMMatrix = prevDOMMatrix ?? MockDOMMatrix;
@@ -111,11 +120,35 @@ describe('Phase 7: outfit & illustration parity', () => {
     const grad = { addColorStop: vi.fn() };
     const noop = vi.fn();
     const ctx = {
-      save: noop, restore: noop, clearRect: noop, fillRect: noop, beginPath: noop, closePath: noop,
-      moveTo: noop, lineTo: noop, bezierCurveTo: noop, quadraticCurveTo: noop, arc: noop, ellipse: noop,
-      rect: noop, roundRect: noop, clip: noop, fill: noop, stroke: noop, translate: noop, scale: noop,
-      rotate: noop, transform: noop, createRadialGradient: () => grad, createLinearGradient: () => grad,
-      globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: 'round', lineJoin: 'round',
+      save: noop,
+      restore: noop,
+      clearRect: noop,
+      fillRect: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      bezierCurveTo: noop,
+      quadraticCurveTo: noop,
+      arc: noop,
+      ellipse: noop,
+      rect: noop,
+      roundRect: noop,
+      clip: noop,
+      fill: noop,
+      stroke: noop,
+      translate: noop,
+      scale: noop,
+      rotate: noop,
+      transform: noop,
+      createRadialGradient: () => grad,
+      createLinearGradient: () => grad,
+      globalAlpha: 1,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'round',
+      lineJoin: 'round',
     } as unknown as CanvasRenderingContext2D;
 
     try {
@@ -215,10 +248,7 @@ describe('Phase 7: FlatAnimeLineartPass overlay & ID exclusions', () => {
   it('excludes alpha-cutout overlays, fluid materials, and non-depth-writing translucent lenses while keeping opaque garments', () => {
     const geo = new THREE.BoxGeometry(1, 1, 1);
 
-    const alphaCard = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, alphaTest: 0.14, opacity: 0.78 }),
-    );
+    const alphaCard = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, alphaTest: 0.14, opacity: 0.78 }));
     expect(hiddenFromIds(alphaCard)).toBe(true);
 
     const fluidMat = new THREE.ShaderMaterial();
@@ -226,10 +256,7 @@ describe('Phase 7: FlatAnimeLineartPass overlay & ID exclusions', () => {
     const fluidMesh = new THREE.Mesh(geo, fluidMat);
     expect(hiddenFromIds(fluidMesh)).toBe(true);
 
-    const lensMesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshPhysicalMaterial({ transparent: true, depthWrite: false, opacity: 0.79 }),
-    );
+    const lensMesh = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ transparent: true, depthWrite: false, opacity: 0.79 }));
     expect(hiddenFromIds(lensMesh)).toBe(true);
 
     const nonStruct = new THREE.Mesh(geo, new THREE.MeshBasicMaterial());
@@ -239,10 +266,7 @@ describe('Phase 7: FlatAnimeLineartPass overlay & ID exclusions', () => {
     const opaqueRim = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#222222' }));
     expect(hiddenFromIds(opaqueRim)).toBe(false);
 
-    const sheerDepthGarment = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({ transparent: true, depthWrite: true, opacity: 0.72 }),
-    );
+    const sheerDepthGarment = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ transparent: true, depthWrite: true, opacity: 0.72 }));
     expect(hiddenFromIds(sheerDepthGarment)).toBe(false);
 
     geo.dispose();
@@ -258,9 +282,15 @@ describe('Phase 10: semi-realistic-illustrated & comic-halftone 2D puppet regres
       addPath() {}
     }
     class MockDOMMatrix {
-      translate() { return this; }
-      rotate() { return this; }
-      scale() { return this; }
+      translate() {
+        return this;
+      }
+      rotate() {
+        return this;
+      }
+      scale() {
+        return this;
+      }
     }
     (globalThis as Record<string, unknown>).Path2D = MockPath2D;
     (globalThis as Record<string, unknown>).DOMMatrix = prevDOMMatrix ?? MockDOMMatrix;
@@ -317,9 +347,15 @@ describe('Phase 10: semi-realistic-illustrated & comic-halftone 2D puppet regres
             transform: noop,
             createRadialGradient: () => grad,
             createLinearGradient: () => grad,
-            arc: () => { arcCount++; },
-            ellipse: (x: number, y: number, rx: number, ry: number) => { ellipses.push([x, y, rx, ry]); },
-            fill: () => { if (typeof activeFill === 'string') colors.push(activeFill.toLowerCase()); },
+            arc: () => {
+              arcCount++;
+            },
+            ellipse: (x: number, y: number, rx: number, ry: number) => {
+              ellipses.push([x, y, rx, ry]);
+            },
+            fill: () => {
+              if (typeof activeFill === 'string') colors.push(activeFill.toLowerCase());
+            },
             stroke: () => {
               if (typeof activeStroke === 'string') colors.push(activeStroke.toLowerCase());
               if (activeWidth > 0) strokedWithWidth++;
@@ -327,12 +363,24 @@ describe('Phase 10: semi-realistic-illustrated & comic-halftone 2D puppet regres
             globalAlpha: 1,
             lineCap: 'round',
             lineJoin: 'round',
-            get fillStyle() { return activeFill; },
-            set fillStyle(v: unknown) { activeFill = typeof v === 'string' ? v : ''; },
-            get strokeStyle() { return activeStroke; },
-            set strokeStyle(v: unknown) { activeStroke = typeof v === 'string' ? v : ''; },
-            get lineWidth() { return activeWidth; },
-            set lineWidth(v: number) { activeWidth = v; },
+            get fillStyle() {
+              return activeFill;
+            },
+            set fillStyle(v: unknown) {
+              activeFill = typeof v === 'string' ? v : '';
+            },
+            get strokeStyle() {
+              return activeStroke;
+            },
+            set strokeStyle(v: unknown) {
+              activeStroke = typeof v === 'string' ? v : '';
+            },
+            get lineWidth() {
+              return activeWidth;
+            },
+            set lineWidth(v: number) {
+              activeWidth = v;
+            },
           } as unknown as CanvasRenderingContext2D;
 
           const inst = illustrator(ctx, frame, palette, style, 'paper', false);
@@ -344,7 +392,10 @@ describe('Phase 10: semi-realistic-illustrated & comic-halftone 2D puppet regres
           inst.body();
           inst.head();
 
-          expect(colors.some((c) => c.includes('ecb955')), `${styleId} ${label} must not emit #ecb955`).toBe(false);
+          expect(
+            colors.some((c) => c.includes('ecb955')),
+            `${styleId} ${label} must not emit #ecb955`,
+          ).toBe(false);
           expect(strokedWithWidth, `${styleId} ${label} must keep graphic ink outlines`).toBeGreaterThan(0);
           expect(arcCount, `${styleId} ${label} must draw halftone shadow dots`).toBeGreaterThan(0);
 

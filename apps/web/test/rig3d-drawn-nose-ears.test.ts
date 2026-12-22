@@ -163,12 +163,15 @@ describe('drawn anime ears', () => {
     editorial.dispose();
   });
 
-  it('a head with grown fantasy ears keeps the painted face\'s corrective shapes and its shading volume', () => {
+  it("a head with grown fantasy ears keeps the painted face's corrective shapes and its shading volume", () => {
     for (const speciesModel of ['elf', 'orc', 'goblin']) {
       const rig = build('soft-anime-cel', { speciesModel });
       const head = rig.root.getObjectByName('head_skin') as THREE.SkinnedMesh;
       expect(rig.root.getObjectByName('species_pinna_1'), speciesModel).toBeTruthy();
-      expect((head.geometry.morphAttributes.position ?? []).map((a) => a.name), speciesModel).toEqual(['paint_eye_fill', 'paint_nose_flat', 'paint_chin_sharp', 'paint_lips_flat', 'paint_lower_face', 'paint_profile_nose']);
+      expect(
+        (head.geometry.morphAttributes.position ?? []).map((a) => a.name),
+        speciesModel,
+      ).toEqual(['paint_eye_fill', 'paint_nose_flat', 'paint_chin_sharp', 'paint_lips_flat', 'paint_lower_face', 'paint_profile_nose']);
       expect(head.geometry.userData.shadeHead, speciesModel).toBeTruthy();
       rig.dispose();
     }

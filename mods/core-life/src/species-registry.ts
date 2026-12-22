@@ -5,28 +5,14 @@
 import { currentSpeciesId } from './species-merges';
 
 export type SpeciesLowerBodyId =
-  | 'biped'
-  | 'digitigrade'
-  | 'quadruped'
-  | 'serpentine'
-  | 'arachnid'
-  | 'aquatic-fin'
-  | 'cecaelia-tentacles'
-  | 'gelatinous';
+  'biped' | 'digitigrade' | 'quadruped' | 'serpentine' | 'arachnid' | 'aquatic-fin' | 'cecaelia-tentacles' | 'gelatinous';
 
 export type SpeciesArmPairCount = 0 | 1 | 2 | 3;
 export type SpeciesWingPairCount = 0 | 1 | 2;
 export type SpeciesWingMountId = 'none' | 'wing-arm' | 'dorsal-wing';
 
 export type SpeciesTailChainId =
-  | 'none'
-  | 'mammalian'
-  | 'reptilian-thick'
-  | 'draconic'
-  | 'feathered-fan'
-  | 'serpentine-trunk'
-  | 'barbed'
-  | 'aquatic-shark';
+  'none' | 'mammalian' | 'reptilian-thick' | 'draconic' | 'feathered-fan' | 'serpentine-trunk' | 'barbed' | 'aquatic-shark';
 
 export type SpeciesSurfaceMediumId =
   | 'silicone'
@@ -46,31 +32,11 @@ export type SpeciesSurfaceMediumId =
   | 'translucent-gel'
   | 'bone';
 
-export type SpeciesOriginId =
-  | 'natural'
-  | 'heritage'
-  | 'magical'
-  | 'fae'
-  | 'celestial'
-  | 'infernal'
-  | 'undead'
-  | 'cursed'
-  | 'eldritch'
-  | 'synthetic';
+export type SpeciesOriginId = 'natural' | 'heritage' | 'magical' | 'fae' | 'celestial' | 'infernal' | 'undead' | 'cursed' | 'eldritch' | 'synthetic';
 
 export type SpeciesBlendId = 'human' | 'kemonomimi' | 'hybrid' | 'anthro';
 
-export type SpeciesPigmentMotif =
-  | 'flecks'
-  | 'leaf'
-  | 'stripe'
-  | 'patch'
-  | 'countershade'
-  | 'scale'
-  | 'circuit'
-  | 'plume'
-  | 'marble'
-  | 'none';
+export type SpeciesPigmentMotif = 'flecks' | 'leaf' | 'stripe' | 'patch' | 'countershade' | 'scale' | 'circuit' | 'plume' | 'marble' | 'none';
 
 export interface SpeciesPigmentDef {
   base: string;
@@ -1255,8 +1221,24 @@ const BUILTIN_LINEAGES: readonly SpeciesLineageDef[] = [
   { id: 'feline', label: 'Feline', defaultSurface: 'fur', defaultTailStyle: 'feline-slender', hidesHumanEars: true },
   { id: 'equine', label: 'Equine', defaultSurface: 'fur', defaultTailStyle: 'equine-flowing', defaultFootKind: 'hoof', hidesHumanEars: true },
   { id: 'lagomorph', label: 'Lagomorph', defaultSurface: 'fur', defaultTailStyle: 'lagomorph-fluffy', hidesHumanEars: true },
-  { id: 'avian', label: 'Avian', defaultSurface: 'feathers', defaultTailStyle: 'avian-fan', defaultFootKind: 'talon', defaultPelvicOutlet: 'cloaca', cloacaKind: 'avian' },
-  { id: 'reptile', label: 'Reptile', defaultSurface: 'scales', defaultTailStyle: 'reptilian-thick', defaultFootKind: 'talon', defaultPelvicOutlet: 'cloaca', cloacaKind: 'reptilian' },
+  {
+    id: 'avian',
+    label: 'Avian',
+    defaultSurface: 'feathers',
+    defaultTailStyle: 'avian-fan',
+    defaultFootKind: 'talon',
+    defaultPelvicOutlet: 'cloaca',
+    cloacaKind: 'avian',
+  },
+  {
+    id: 'reptile',
+    label: 'Reptile',
+    defaultSurface: 'scales',
+    defaultTailStyle: 'reptilian-thick',
+    defaultFootKind: 'talon',
+    defaultPelvicOutlet: 'cloaca',
+    cloacaKind: 'reptilian',
+  },
   { id: 'draconic', label: 'Draconic', defaultSurface: 'scales', defaultTailStyle: 'draconic-ridged', defaultFootKind: 'talon' },
   { id: 'bovine', label: 'Bovine', defaultSurface: 'fur', defaultTailStyle: 'bovine-tuft', defaultFootKind: 'hoof' },
   { id: 'caprine', label: 'Caprine', defaultSurface: 'fur', defaultTailStyle: 'deer-flag', defaultFootKind: 'hoof' },
@@ -1371,7 +1353,8 @@ export function isBuiltinSpeciesId(id: string | undefined | null): boolean {
 }
 
 export function speciesCapabilitiesFor(
-  idOrSpec: string | { speciesModel?: string; surfaceMedium?: string; lowerBody?: string; speciesCapabilities?: SpeciesCapabilities } | undefined | null,
+  idOrSpec:
+    string | { speciesModel?: string; surfaceMedium?: string; lowerBody?: string; speciesCapabilities?: SpeciesCapabilities } | undefined | null,
 ): SpeciesCapabilities {
   if (typeof idOrSpec === 'object' && idOrSpec !== null) {
     const explicitId = typeof idOrSpec.speciesModel === 'string' ? idOrSpec.speciesModel.trim() : '';
@@ -1386,15 +1369,20 @@ export function speciesCapabilitiesFor(
     return {
       ...base,
       ...(synthOverride ? { synthetic: true, hairless: true } : {}),
-      ...(gelOverride ? { gel: true, gelOpacity: base.gel ? base.gelOpacity : 0.72, gelShaderAlpha: base.gel ? base.gelShaderAlpha : 0.52, gelTint: base.gelTint === 'none' ? 'slime' : base.gelTint } : {}),
+      ...(gelOverride
+        ? {
+            gel: true,
+            gelOpacity: base.gel ? base.gelOpacity : 0.72,
+            gelShaderAlpha: base.gel ? base.gelShaderAlpha : 0.52,
+            gelTint: base.gelTint === 'none' ? 'slime' : base.gelTint,
+          }
+        : {}),
     };
   }
   return getSpeciesEntry(idOrSpec)?.capabilities ?? DEFAULT_CAPABILITIES;
 }
 
-export function resolveSpeciesRecipe(
-  idOrSpec: string | { speciesModel?: string } | undefined | null,
-): SpeciesRecipe {
+export function resolveSpeciesRecipe(idOrSpec: string | { speciesModel?: string } | undefined | null): SpeciesRecipe {
   const id = typeof idOrSpec === 'string' ? idOrSpec : idOrSpec?.speciesModel;
   return getSpeciesEntry(id)?.recipe ?? BUILTIN_SPECIES_MAP.get('human')!.recipe;
 }

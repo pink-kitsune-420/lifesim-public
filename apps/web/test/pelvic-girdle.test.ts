@@ -121,7 +121,10 @@ it.each(['82', '100', '118'])('connects the offset femoral neck to both hinges a
       rig.setAnimationState!({ bodyLoop });
       for (let frame = 0; frame < 26; frame++) rig.update(1 / 30, frame / 30);
       rig.root.updateMatrixWorld(true);
-      for (const [side, finish] of [['l', 'ceramic'], ['r', 'gold']] as const) {
+      for (const [side, finish] of [
+        ['l', 'ceramic'],
+        ['r', 'gold'],
+      ] as const) {
         const thigh = rig.root.getObjectByName(side + 'Thigh')!;
         const hip = thigh.getWorldPosition(new THREE.Vector3());
         const knee = rig.root.getObjectByName(side + 'Shin')!.getWorldPosition(new THREE.Vector3());
@@ -173,7 +176,8 @@ it.each(['kneeling', 'seated'] as const)('keeps the posed skeletal femurs inside
       joined++;
     });
     expect(joined).toBeGreaterThan(20);
-    const ray = new THREE.Ray(), hit = new THREE.Vector3();
+    const ray = new THREE.Ray(),
+      hit = new THREE.Vector3();
     const fabric = panel.geometry.index!;
     let crossings = 0;
     for (const finish of ['ceramic', 'gold']) {
@@ -182,7 +186,8 @@ it.each(['kneeling', 'seated'] as const)('keeps the posed skeletal femurs inside
       const transform = new THREE.Matrix4();
       batch.getMatrixAt(1, transform);
       transform.premultiply(batch.matrixWorld);
-      const g = batch.geometry, index = g.index!;
+      const g = batch.geometry,
+        index = g.index!;
       const shaft = Array.from({ length: g.getAttribute('position').count }, (_, i) =>
         new THREE.Vector3().fromBufferAttribute(g.getAttribute('position'), i).applyMatrix4(transform),
       );
@@ -193,10 +198,12 @@ it.each(['kneeling', 'seated'] as const)('keeps the posed skeletal femurs inside
         if (!bounds.intersectsTriangle(triangle)) continue;
         for (let k = 0; k < index.count; k += 3) {
           for (let edge = 0; edge < 3; edge++) {
-            const p = shaft[index.getX(k + edge)]!, q = shaft[index.getX(k + ((edge + 1) % 3))]!;
+            const p = shaft[index.getX(k + edge)]!,
+              q = shaft[index.getX(k + ((edge + 1) % 3))]!;
             ray.origin.copy(p);
             ray.direction.subVectors(q, p).normalize();
-            if (ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit) && p.distanceToSquared(hit) < p.distanceToSquared(q)) crossings++;
+            if (ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit) && p.distanceToSquared(hit) < p.distanceToSquared(q))
+              crossings++;
           }
         }
       }
@@ -233,10 +240,14 @@ it('retains trouser area through the deepest part of an interrupted kneel', () =
       if (tick < 120) continue;
       rig.root.updateMatrixWorld(true);
       for (const panel of panels) {
-        const g = panel.geometry, index = g.index!, position = g.getAttribute('position');
+        const g = panel.geometry,
+          index = g.index!,
+          position = g.getAttribute('position');
         const posed = Array.from({ length: position.count }, (_, i) => panel.getVertexPosition(i, new THREE.Vector3()));
         for (let k = 0; k < index.count; k += 3) {
-          const a = index.getX(k), b = index.getX(k + 1), c = index.getX(k + 2);
+          const a = index.getX(k),
+            b = index.getX(k + 1),
+            c = index.getX(k + 2);
           tri.a.fromBufferAttribute(position, a);
           tri.b.fromBufferAttribute(position, b);
           tri.c.fromBufferAttribute(position, c);

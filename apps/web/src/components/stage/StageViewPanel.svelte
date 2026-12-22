@@ -238,12 +238,7 @@
           Bones
         </button>
         {#if !paired && !imported && openPolish2D}
-          <button
-            type="button"
-            class="mini-pill accent"
-            title="Open AI Polish controls for the current 2D angle set and clip"
-            onclick={openPolish2D}
-          >
+          <button type="button" class="mini-pill accent" title="Open AI Polish controls for the current 2D angle set and clip" onclick={openPolish2D}>
             AI Polish
           </button>
         {/if}

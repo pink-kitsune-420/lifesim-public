@@ -204,7 +204,7 @@ export function normalizePortScene(raw: unknown): Rig3DPortSceneSpec | null {
         spread: h.spread,
         fingerCount: Math.round(num(h.fingerCount, 1, 4) ?? 1) as 1 | 2 | 3 | 4,
         thumb: h.thumb === true,
-        depthMm: num(h.depthMm, -20, h.limb === "forearm" ? 500 : 200) ?? 0,
+        depthMm: num(h.depthMm, -20, h.limb === 'forearm' ? 500 : 200) ?? 0,
         pullMm: num(h.pullMm, 0, 60),
         rollDeg: num(h.rollDeg, -360, 360),
         hook: h.hook === true,
@@ -311,8 +311,16 @@ export function applyPortScene(rig: Rig3DInstance, raw: unknown, opts: { actorAg
   releasePortScene(rig.root);
   const usedHands = new Set<Rig3DHandSource>();
   const live: ActiveScene = {
-    owner: Symbol('scene'), hands: usedHands, restricted: !!scene.adultOnly, allowAdult,
-    rig, objectIds: new Map(), previous: new Map(), profiles: new Map(), sources: new Map() };
+    owner: Symbol('scene'),
+    hands: usedHands,
+    restricted: !!scene.adultOnly,
+    allowAdult,
+    rig,
+    objectIds: new Map(),
+    previous: new Map(),
+    profiles: new Map(),
+    sources: new Map(),
+  };
   active.set(rig.root, live);
   const definitions = [...(rig.getPorts?.() ?? []), ...(rig.getOrifices?.() ?? [])];
   const knownPorts = new Set(definitions.map((p) => p.id));
@@ -563,7 +571,7 @@ export function createSceneObjectRenderer(root: THREE.Object3D) {
                 const gain = lanes ? 0 : d * 0.00025 * Math.min(1, Math.abs(d) / length);
                 origin
                   .addScaledVector(right, (m.offsetMm ?? 0) * 0.001 + Math.tan(((c.axisOffset?.yawDeg ?? 0) * Math.PI) / 180) * gain)
-                  .addScaledVector(up, (m.offsetYMm ?? 0) * .001 + Math.tan(((c.axisOffset?.pitchDeg ?? 0) * Math.PI) / 180) * gain);
+                  .addScaledVector(up, (m.offsetYMm ?? 0) * 0.001 + Math.tan(((c.axisOffset?.pitchDeg ?? 0) * Math.PI) / 180) * gain);
               }
               point
                 .copy(origin)

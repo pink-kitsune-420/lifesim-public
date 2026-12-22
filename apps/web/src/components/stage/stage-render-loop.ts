@@ -77,13 +77,7 @@ export function selectDrawingFallback(
   supportedFeature = true,
 ): { draw: boolean; fallback: DrawingFallbackReason } {
   if (!illustrated) return { draw: false, fallback: undefined };
-  const fallback: DrawingFallbackReason = !puppetDrawsTilt(pitchDeg)
-    ? 'tilt'
-    : !supportedFeature
-      ? 'feature'
-      : supportedPose()
-        ? undefined
-        : 'pose';
+  const fallback: DrawingFallbackReason = !puppetDrawsTilt(pitchDeg) ? 'tilt' : !supportedFeature ? 'feature' : supportedPose() ? undefined : 'pose';
   return { draw: !fallback, fallback };
 }
 
@@ -600,7 +594,12 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
         hidden.push({ obj, vis: obj.visible });
         obj.visible = false;
       } else if (obj.userData.isOutline) {
-        if (p.passMode === 'lineart' && obj instanceof THREE.Mesh && obj.material instanceof THREE.ShaderMaterial && obj.material.uniforms.uOutlineColor) {
+        if (
+          p.passMode === 'lineart' &&
+          obj instanceof THREE.Mesh &&
+          obj.material instanceof THREE.ShaderMaterial &&
+          obj.material.uniforms.uOutlineColor
+        ) {
           outlineSaves.push({ mat: obj.material, col: (obj.material.uniforms.uOutlineColor.value as THREE.Color).clone() });
           (obj.material.uniforms.uOutlineColor.value as THREE.Color).set('#111111');
         } else {
@@ -689,11 +688,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
               ? 'comic-frame'
               : 'none'
       : (styleProfile.overlayPass ?? 'none');
-  const useStylized3DPass =
-    !p.isFlat2D &&
-    p.passMode === 'color' &&
-    !interiorActive &&
-    (p.flat2DStyle !== 'auto' || effectiveOverlayPass !== 'none');
+  const useStylized3DPass = !p.isFlat2D && p.passMode === 'color' && !interiorActive && (p.flat2DStyle !== 'auto' || effectiveOverlayPass !== 'none');
 
   if (polishRes.frame && p.overlay2DCanvasEl && p.passMode === 'color' && !interiorActive) {
     last2DPaintKey = '';

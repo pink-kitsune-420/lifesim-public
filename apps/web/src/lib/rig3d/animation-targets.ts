@@ -14,7 +14,10 @@ export class AnimationTargets {
   gaze: THREE.Vector3 | null = null;
   physiology: Physiology = null;
 
-  constructor(private readonly root: THREE.Object3D, private readonly hasHand: (side: Hand) => boolean) {}
+  constructor(
+    private readonly root: THREE.Object3D,
+    private readonly hasHand: (side: Hand) => boolean,
+  ) {}
 
   reset() {
     this.owner = undefined;
@@ -37,12 +40,16 @@ export class AnimationTargets {
     try {
       clip.apply?.({
         ...frame,
-        rigLocalToWorld: p => this.root.localToWorld(new THREE.Vector3(p.x, p.y, p.z)),
+        rigLocalToWorld: (p) => this.root.localToWorld(new THREE.Vector3(p.x, p.y, p.z)),
         setHandIkTarget: (side, p) => {
           if (side === 'left' || side === 'right') this[side] = this.hasHand(side) ? validPoint(p) : null;
         },
-        setLookAtTarget: p => { this.gaze = validPoint(p); },
-        setPhysiologyOverride: patch => { this.physiology = patch ? { ...patch } : null; },
+        setLookAtTarget: (p) => {
+          this.gaze = validPoint(p);
+        },
+        setPhysiologyOverride: (patch) => {
+          this.physiology = patch ? { ...patch } : null;
+        },
       });
       this.owner = clip;
     } catch (error) {
@@ -53,8 +60,7 @@ export class AnimationTargets {
 }
 
 function validPoint(p: THREE.Vector3 | null) {
-  return p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
-    ? new THREE.Vector3(p.x, p.y, p.z) : null;
+  return p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z) ? new THREE.Vector3(p.x, p.y, p.z) : null;
 }
 
 /** Ease only the visible pose of a scoped gesture. Targets and effect
@@ -69,19 +75,20 @@ export class GestureTransition {
   private readonly joints: THREE.Bone[];
   private baseline?: THREE.Quaternion[];
   private restore = false;
-  constructor(bones: THREE.Bone[], private readonly extensions: THREE.Bone[]) {
+  constructor(
+    bones: THREE.Bone[],
+    private readonly extensions: THREE.Bone[],
+  ) {
     this.joints = [...bones.slice(0, 19), ...extensions];
   }
 
-  begin(clip: Rig3DAnimationHook | undefined, dt: number, independent: boolean,
-    available: (clip: Rig3DAnimationHook) => boolean) {
+  begin(clip: Rig3DAnimationHook | undefined, dt: number, independent: boolean, available: (clip: Rig3DAnimationHook) => boolean) {
     const changed = this.clip !== clip;
     const previous = this.clip;
     this.clip = clip;
     if (changed) {
       this.source = undefined;
-      if (this.initialized && independent && dt > 0 && (clip?.frameScopedTargets || !clip) &&
-          (previous?.frameScopedTargets || !previous)) {
+      if (this.initialized && independent && dt > 0 && (clip?.frameScopedTargets || !clip) && (previous?.frameScopedTargets || !previous)) {
         this.source = previous ?? clip;
         this.elapsed = 0;
         // Fingers and equipment remain under their own solvers.

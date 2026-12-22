@@ -929,92 +929,97 @@
 
             {#if step === 2}
               <section class="block portrait-block">
-              <div class="portrait-controls">
-                <h3>AI Illustration &amp; Custom Upload</h3>
-                <p class="hint">
-                  Your custom full-body rig above renders live in minigames &amp; scenes. Optionally upload art or generate an AI portrait using your
-                  look description.
-                </p>
-                <div class="btn-row">
-                  <button type="button" class="ghost" onclick={() => portraitInput?.click()}>Upload image</button>
-                  {#if hasImageBackend}
-                    <button type="button" class="ghost" disabled={generatingPortrait} onclick={() => void generateAiPortrait()}>
-                      {generatingPortrait ? 'Generating…' : 'Generate AI portrait'}
-                    </button>
-                  {/if}
-                  {#if portrait}
-                    <button
-                      type="button"
-                      class="ghost"
-                      onclick={() => {
-                        portrait = '';
-                        previewView = 'full';
-                      }}
-                    >
-                      Clear custom photo
-                    </button>
-                  {/if}
+                <div class="portrait-controls">
+                  <h3>AI Illustration &amp; Custom Upload</h3>
+                  <p class="hint">
+                    Your custom full-body rig above renders live in minigames &amp; scenes. Optionally upload art or generate an AI portrait using
+                    your look description.
+                  </p>
+                  <div class="btn-row">
+                    <button type="button" class="ghost" onclick={() => portraitInput?.click()}>Upload image</button>
+                    {#if hasImageBackend}
+                      <button type="button" class="ghost" disabled={generatingPortrait} onclick={() => void generateAiPortrait()}>
+                        {generatingPortrait ? 'Generating…' : 'Generate AI portrait'}
+                      </button>
+                    {/if}
+                    {#if portrait}
+                      <button
+                        type="button"
+                        class="ghost"
+                        onclick={() => {
+                          portrait = '';
+                          previewView = 'full';
+                        }}
+                      >
+                        Clear custom photo
+                      </button>
+                    {/if}
+                  </div>
+                  <input
+                    bind:this={portraitInput}
+                    class="visually-hidden"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onchange={(e) => {
+                      const f = e.currentTarget.files?.[0];
+                      if (f) {
+                        void uploadPortrait(f);
+                        previewView = 'ai';
+                      }
+                      e.currentTarget.value = '';
+                    }}
+                  />
                 </div>
-                <input
-                  bind:this={portraitInput}
-                  class="visually-hidden"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onchange={(e) => {
-                    const f = e.currentTarget.files?.[0];
-                    if (f) {
-                      void uploadPortrait(f);
-                      previewView = 'ai';
-                    }
-                    e.currentTarget.value = '';
-                  }}
-                />
-              </div>
-            </section>
+              </section>
 
-            <section class="block">
-              <h3>Appearance &amp; Narrative Flavor</h3>
-              {#if looks.length}
-                <div class="row-2">
-                  {#each looks as l (l.id)}
-                    <label>
-                      <span>{l.label}</span>
-                      <select value={appearance[l.id] ?? l.options[0]?.value} onchange={(e) => (appearance[l.id] = e.currentTarget.value)}>
-                        {#each l.options as o (o.value)}
-                          <option value={o.value}>{o.label}</option>
-                        {/each}
-                      </select>
-                    </label>
-                  {/each}
-                </div>
-              {/if}
-              <label class="full">
-                <span>Appearance note <small>(optional detail for AI cutscenes, portraits &amp; dialogue)</small></span>
-                <input type="text" bind:value={appearanceNote} maxlength="180" placeholder="e.g. paint smudges on knuckles, silver hoop earrings…" />
-              </label>
-            </section>
-
-            {#if slots.length && garments.length}
               <section class="block">
-                <h3>Starter wardrobe</h3>
-                <div class="row-2">
-                  {#each slots as sl (sl.id)}
-                    {@const opts = garments.filter((g) => g.slot === sl.id)}
-                    {#if opts.length}
+                <h3>Appearance &amp; Narrative Flavor</h3>
+                {#if looks.length}
+                  <div class="row-2">
+                    {#each looks as l (l.id)}
                       <label>
-                        <span>{sl.label}</span>
-                        <select value={worn[sl.id] ?? ''} onchange={(e) => (worn = { ...worn, [sl.id]: e.currentTarget.value })}>
-                          <option value="">Default / none</option>
-                          {#each opts as g (g.id)}
-                            <option value={g.id}>{g.label}</option>
+                        <span>{l.label}</span>
+                        <select value={appearance[l.id] ?? l.options[0]?.value} onchange={(e) => (appearance[l.id] = e.currentTarget.value)}>
+                          {#each l.options as o (o.value)}
+                            <option value={o.value}>{o.label}</option>
                           {/each}
                         </select>
                       </label>
-                    {/if}
-                  {/each}
-                </div>
+                    {/each}
+                  </div>
+                {/if}
+                <label class="full">
+                  <span>Appearance note <small>(optional detail for AI cutscenes, portraits &amp; dialogue)</small></span>
+                  <input
+                    type="text"
+                    bind:value={appearanceNote}
+                    maxlength="180"
+                    placeholder="e.g. paint smudges on knuckles, silver hoop earrings…"
+                  />
+                </label>
               </section>
-            {/if}
+
+              {#if slots.length && garments.length}
+                <section class="block">
+                  <h3>Starter wardrobe</h3>
+                  <div class="row-2">
+                    {#each slots as sl (sl.id)}
+                      {@const opts = garments.filter((g) => g.slot === sl.id)}
+                      {#if opts.length}
+                        <label>
+                          <span>{sl.label}</span>
+                          <select value={worn[sl.id] ?? ''} onchange={(e) => (worn = { ...worn, [sl.id]: e.currentTarget.value })}>
+                            <option value="">Default / none</option>
+                            {#each opts as g (g.id)}
+                              <option value={g.id}>{g.label}</option>
+                            {/each}
+                          </select>
+                        </label>
+                      {/if}
+                    {/each}
+                  </div>
+                </section>
+              {/if}
             {/if}
           {:else if step === 3}
             <section class="block sandbox-bar">

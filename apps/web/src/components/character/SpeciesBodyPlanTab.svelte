@@ -1,5 +1,16 @@
 <script lang="ts">
-  import { CHARACTER_SPECIES_OPTIONS, SPECIES_COAT_TYPES, SPECIES_PICKER_OPTIONS, SPECIES_PIGMENTS, SPECIES_VARIANTS, speciesCapabilitiesFor, speciesColorsByDefault, speciesPickerId, type CharacterVisualSpec, type SpeciesCoatType } from '@lifesim/bundled';
+  import {
+    CHARACTER_SPECIES_OPTIONS,
+    SPECIES_COAT_TYPES,
+    SPECIES_PICKER_OPTIONS,
+    SPECIES_PIGMENTS,
+    SPECIES_VARIANTS,
+    speciesCapabilitiesFor,
+    speciesColorsByDefault,
+    speciesPickerId,
+    type CharacterVisualSpec,
+    type SpeciesCoatType,
+  } from '@lifesim/bundled';
   import { resolveBodyPlanDescriptor } from '../../lib/rig3d/body-plan';
   import { useStudio } from '../../lib/studio/session.svelte';
   import BodyPlanControls from '../BodyPlanControls.svelte';
@@ -45,7 +56,12 @@
   function coatPreset(speciesId: keyof typeof SPECIES_COAT_TYPES, coatTypeId: string) {
     const t = SPECIES_COAT_TYPES[speciesId]?.find((c) => c.id === coatTypeId);
     if (!t) return { coatColor: 'species-palette' as const, coatHex: '', markingHex: '', markingPattern: 'auto' as const };
-    return { coatColor: 'species-palette' as const, coatHex: t.base, markingHex: t.accent, markingPattern: (t.pattern ?? 'auto') as CharacterVisualSpec['markingPattern'] };
+    return {
+      coatColor: 'species-palette' as const,
+      coatHex: t.base,
+      markingHex: t.accent,
+      markingPattern: (t.pattern ?? 'auto') as CharacterVisualSpec['markingPattern'],
+    };
   }
 
   const SPECIES_PRESETS = [
@@ -59,15 +75,30 @@
     },
     {
       label: 'Anthro Wolf',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-canine' as const, ...coatPreset('anthro-canine', 'timber'), tailStyle: 'canine-bushy' as const },
+      spec: {
+        ...SPECIES_RESET,
+        speciesModel: 'anthro-canine' as const,
+        ...coatPreset('anthro-canine', 'timber'),
+        tailStyle: 'canine-bushy' as const,
+      },
     },
     {
       label: 'Anthro Cat',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-feline' as const, ...coatPreset('anthro-feline', 'ginger'), tailStyle: 'feline-slender' as const },
+      spec: {
+        ...SPECIES_RESET,
+        speciesModel: 'anthro-feline' as const,
+        ...coatPreset('anthro-feline', 'ginger'),
+        tailStyle: 'feline-slender' as const,
+      },
     },
     {
       label: 'Anthro Horse',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-equine' as const, ...coatPreset('anthro-equine', 'chestnut'), tailStyle: 'equine-flowing' as const },
+      spec: {
+        ...SPECIES_RESET,
+        speciesModel: 'anthro-equine' as const,
+        ...coatPreset('anthro-equine', 'chestnut'),
+        tailStyle: 'equine-flowing' as const,
+      },
     },
     {
       label: 'Anthro Dragon',
@@ -75,7 +106,12 @@
     },
     {
       label: 'Anthro Bunny',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-lagomorph' as const, ...coatPreset('anthro-lagomorph', 'white'), tailStyle: 'lagomorph-fluffy' as const },
+      spec: {
+        ...SPECIES_RESET,
+        speciesModel: 'anthro-lagomorph' as const,
+        ...coatPreset('anthro-lagomorph', 'white'),
+        tailStyle: 'lagomorph-fluffy' as const,
+      },
     },
     {
       label: 'Synthetic Android',
@@ -108,28 +144,53 @@
   ];
 
   let speciesQuery = $state('');
-  const roster = SPECIES_PICKER_OPTIONS.map(item => ({
+  const roster = SPECIES_PICKER_OPTIONS.map((item) => ({
     ...item,
     plan: resolveBodyPlanDescriptor({ speciesModel: item.id as CharacterVisualSpec['speciesModel'] }),
   }));
-  const matches = $derived(roster.filter(({ id, label, plan }) => {
-    const words = [id, label, plan.lowerBody, plan.headMorph, plan.surfaceMedium, plan.tailChain,
-      plan.wingPairs ? 'wings' : '', plan.armPairs > 1 ? 'multiple arms' : '',
-      speciesCapabilitiesFor(id).hasFinsSearchTag ? 'fins' : '', plan.tailChain !== 'none' ? 'tail' : ''].join(' ').toLowerCase().replaceAll('-', ' ');
-    return speciesQuery.trim().toLowerCase().split(/[\s-]+/).every(word => words.includes(word));
-  }));
+  const matches = $derived(
+    roster.filter(({ id, label, plan }) => {
+      const words = [
+        id,
+        label,
+        plan.lowerBody,
+        plan.headMorph,
+        plan.surfaceMedium,
+        plan.tailChain,
+        plan.wingPairs ? 'wings' : '',
+        plan.armPairs > 1 ? 'multiple arms' : '',
+        speciesCapabilitiesFor(id).hasFinsSearchTag ? 'fins' : '',
+        plan.tailChain !== 'none' ? 'tail' : '',
+      ]
+        .join(' ')
+        .toLowerCase()
+        .replaceAll('-', ' ');
+      return speciesQuery
+        .trim()
+        .toLowerCase()
+        .split(/[\s-]+/)
+        .every((word) => words.includes(word));
+    }),
+  );
   const pickedId = $derived(speciesPickerId(look.speciesModel ?? 'human'));
   const variant = $derived(SPECIES_VARIANTS[pickedId]);
-  const native = $derived(roster.find(item => item.id === pickedId)?.plan);
-  const overrides = $derived(Object.keys(SPECIES_RESET).filter(k => {
-    const value = look[k as keyof CharacterVisualSpec];
-    return value !== undefined && value !== 'auto';
-  }));
+  const native = $derived(roster.find((item) => item.id === pickedId)?.plan);
+  const overrides = $derived(
+    Object.keys(SPECIES_RESET).filter((k) => {
+      const value = look[k as keyof CharacterVisualSpec];
+      return value !== undefined && value !== 'auto';
+    }),
+  );
   // A species from the list shows its own colours, as the anthro presets do; human-toned species keep the skin tone.
   // Custom colours belong to the species they were picked for, so a new species starts from its own palette.
   function pickSpecies(id: string) {
     const coat = look.coatColor;
-    const patch: Partial<CharacterVisualSpec> = { speciesModel: id as CharacterVisualSpec['speciesModel'], coatHex: '', markingHex: '', markingPattern: 'auto' };
+    const patch: Partial<CharacterVisualSpec> = {
+      speciesModel: id as CharacterVisualSpec['speciesModel'],
+      coatHex: '',
+      markingHex: '',
+      markingPattern: 'auto',
+    };
     if (speciesColorsByDefault(id)) {
       if (!coat || coat === 'match-skin' || coat === 'species-palette') patch.coatColor = 'species-palette';
     } else if (coat === 'species-palette') patch.coatColor = 'match-skin';
@@ -144,17 +205,22 @@
   const speciesCoat = $derived(look.coatColor === 'species-palette' || look.coatColor === 'species-markings');
   const customCoat = $derived(!!look.coatHex || !!look.markingHex || (!!look.markingPattern && look.markingPattern !== 'auto'));
   const typeOn = (t: SpeciesCoatType) =>
-    look.coatHex?.toLowerCase() === t.base && look.markingHex?.toLowerCase() === t.accent && (look.markingPattern ?? 'auto') === (t.pattern ?? 'auto');
+    look.coatHex?.toLowerCase() === t.base &&
+    look.markingHex?.toLowerCase() === t.accent &&
+    (look.markingPattern ?? 'auto') === (t.pattern ?? 'auto');
   function pickCoatType(t: SpeciesCoatType) {
-    patchLook('Coat type: ' + t.label, { coatColor: look.coatColor === 'species-markings' ? 'species-markings' : 'species-palette', coatHex: t.base, markingHex: t.accent, markingPattern: t.pattern ?? 'auto' });
+    patchLook('Coat type: ' + t.label, {
+      coatColor: look.coatColor === 'species-markings' ? 'species-markings' : 'species-palette',
+      coatHex: t.base,
+      markingHex: t.accent,
+      markingPattern: t.pattern ?? 'auto',
+    });
   }
 
   // Human / animal features / anthro: one animal, shown at one of three levels.
   const lineage = $derived(lineageOfSpecies(look.speciesModel));
   const animalLevel = $derived(lineage ? animalLevelOf(look, lineage) : null);
-  const blockedLevels = $derived(
-    lineage ? ANIMAL_LEVELS.map((l) => levelUnavailable(lineage, l.id)).filter((r): r is string => !!r) : [],
-  );
+  const blockedLevels = $derived(lineage ? ANIMAL_LEVELS.map((l) => levelUnavailable(lineage, l.id)).filter((r): r is string => !!r) : []);
   function pickAnimal(id: string) {
     const next = ANIMAL_LINEAGES.find((l) => l.id === id);
     if (!next) {
@@ -238,32 +304,33 @@
       <p class="hint-row" role="status">{matches.length} matches · Keeps your custom choices</p>
       <div class="chip-strip species-matches" role="group" aria-label="Matching species">
         {#each matches as item (item.id)}
-          <button type="button" class="chip-btn" aria-pressed={pickedId === item.id}
-            onclick={() => pickSpecies(item.id)}>{item.label} · {item.plan.lowerBody}</button>
+          <button type="button" class="chip-btn" aria-pressed={pickedId === item.id} onclick={() => pickSpecies(item.id)}>
+            {item.label} · {item.plan.lowerBody}
+          </button>
         {/each}
-        <button type="button" class="mini-reset" onclick={() => speciesQuery = ''}>Clear species search</button>
+        <button type="button" class="mini-reset" onclick={() => (speciesQuery = '')}>Clear species search</button>
       </div>
     {:else}
-    <h4>Quick species presets</h4>
-    <p class="hint-row">Presets replace body plan, coat and tail choices. Use the model list to keep them.</p>
-    <div class="chip-strip" role="group" aria-label="Species model presets">
-      {#each SPECIES_PRESETS as sp (sp.label)}
-        <button
-          type="button"
-          class="chip-btn"
-          aria-pressed={(look.speciesModel ?? 'human') === sp.spec.speciesModel}
-          onclick={() => patchLook('Species preset: ' + sp.label, sp.spec)}
-        >
-          {sp.label}
-        </button>
-      {/each}
-    </div>
+      <h4>Quick species presets</h4>
+      <p class="hint-row">Presets replace body plan, coat and tail choices. Use the model list to keep them.</p>
+      <div class="chip-strip" role="group" aria-label="Species model presets">
+        {#each SPECIES_PRESETS as sp (sp.label)}
+          <button
+            type="button"
+            class="chip-btn"
+            aria-pressed={(look.speciesModel ?? 'human') === sp.spec.speciesModel}
+            onclick={() => patchLook('Species preset: ' + sp.label, sp.spec)}
+          >
+            {sp.label}
+          </button>
+        {/each}
+      </div>
     {/if}
     {#if native}
       <div class="species-readout" aria-live="polite">
         <strong>Species defaults</strong>
         <span>{native.lowerBody} · {native.armPairs * 2} arms · {native.wingPairs * 2} wings · {native.surfaceMedium}</span>
-        {#if overrides.length}<small>Custom choices · {overrides.map(k => k.replace(/([A-Z])/g, ' $1').toLowerCase()).join(', ')}</small>{/if}
+        {#if overrides.length}<small>Custom choices · {overrides.map((k) => k.replace(/([A-Z])/g, ' $1').toLowerCase()).join(', ')}</small>{/if}
         {#if onFocusCamera}
           <div class="chip-strip">
             <button type="button" class="chip-btn" onclick={() => onFocusCamera?.('full')}>View whole body</button>
@@ -292,8 +359,10 @@
             aria-pressed={animalLevel === level.id}
             disabled={!!levelUnavailable(lineage, level.id)}
             title={levelUnavailable(lineage, level.id) ?? undefined}
-            onclick={() => pickLevel(level.id)}>{level.label}</button
+            onclick={() => pickLevel(level.id)}
           >
+            {level.label}
+          </button>
         {/each}
       </div>
       {#if animalLevel === null}<small class="hint-row">Custom mix · pick a level to reset the head, tail, stance and coat.</small>{/if}
@@ -306,11 +375,7 @@
   <div class="two-col">
     <label>
       <span>Species / Model Type</span>
-      <select
-        aria-label="Species / Model Type"
-        value={pickedId}
-        onchange={(e) => pickSpecies(e.currentTarget.value)}
-      >
+      <select aria-label="Species / Model Type" value={pickedId} onchange={(e) => pickSpecies(e.currentTarget.value)}>
         {#each SPECIES_PICKER_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
       </select>
     </label>
@@ -320,7 +385,8 @@
         <select
           aria-label={variant.label}
           value={look.speciesModel}
-          onchange={(e) => patchLook('Change ' + variant.label.toLowerCase(), { speciesModel: e.currentTarget.value as CharacterVisualSpec['speciesModel'] })}
+          onchange={(e) =>
+            patchLook('Change ' + variant.label.toLowerCase(), { speciesModel: e.currentTarget.value as CharacterVisualSpec['speciesModel'] })}
         >
           {#each variant.options as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
         </select>
@@ -341,7 +407,9 @@
         {:else if pigment && !speciesCoat && look.speciesModel && look.speciesModel !== 'human'}
           <small class="hint-row">
             Choose Species colors to pick a coat type or your own colors.
-            <button type="button" class="mini-reset" onclick={() => patchLook('Use species colors', { coatColor: 'species-palette' })}>Species colors</button>
+            <button type="button" class="mini-reset" onclick={() => patchLook('Use species colors', { coatColor: 'species-palette' })}>
+              Species colors
+            </button>
           </small>
         {:else if look.coatColor && look.coatColor !== 'match-skin'}
           <small class="hint-row">
@@ -374,7 +442,13 @@
           />
         </div>
         {#if customCoat}
-          <button type="button" class="mini-reset" onclick={() => patchLook('Reset species colors', { coatHex: '', markingHex: '', markingPattern: 'auto' })}>Reset to species colors</button>
+          <button
+            type="button"
+            class="mini-reset"
+            onclick={() => patchLook('Reset species colors', { coatHex: '', markingHex: '', markingPattern: 'auto' })}
+          >
+            Reset to species colors
+          </button>
         {/if}
       </div>
     {/if}
@@ -408,17 +482,76 @@
 </div>
 
 <style>
-  .species-search, .species-readout { display: grid; gap: .35rem; font-size: .84rem; margin-block: .55rem; }
-  .species-search input { min-width: 0; width: 100%; padding: .55rem; background: var(--sunken); color: var(--paper); border: 1px solid var(--line); border-radius: .5rem; }
-  .animal-look label { display: grid; gap: .35rem; font-size: .84rem; margin-block: .35rem; }
-  .species-matches { max-height: 14rem; overflow: auto; }
-  .species-readout { border-left: 2px solid var(--sodium); padding-left: .65rem; overflow-wrap: anywhere; }
-  .species-colors { grid-column: 1 / -1; display: grid; gap: .45rem; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: .5rem; }
-  .species-colors-title { font-size: .84rem; }
-  .species-colors .color-row { min-width: 0; }
-  .species-colors .color-row :global(.two-col) { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
-  .trait-grid { grid-column: 1 / -1; min-width: 0; }
-  .species-colors :global(input[type='color']) { width: 100%; min-height: 2.2rem; padding: .1rem; background: var(--sunken); border: 1px solid var(--line); border-radius: .4rem; }
-  .species-colors :global(input[type='color']:disabled) { opacity: .45; }
-  .swatch { display: inline-block; width: .85rem; height: .85rem; margin-right: .35rem; vertical-align: -.1rem; border-radius: 50%; border: 2px solid; }
+  .species-search,
+  .species-readout {
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.84rem;
+    margin-block: 0.55rem;
+  }
+  .species-search input {
+    min-width: 0;
+    width: 100%;
+    padding: 0.55rem;
+    background: var(--sunken);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+  }
+  .animal-look label {
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.84rem;
+    margin-block: 0.35rem;
+  }
+  .species-matches {
+    max-height: 14rem;
+    overflow: auto;
+  }
+  .species-readout {
+    border-left: 2px solid var(--sodium);
+    padding-left: 0.65rem;
+    overflow-wrap: anywhere;
+  }
+  .species-colors {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 0.45rem;
+    padding: 0.55rem 0.65rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+  }
+  .species-colors-title {
+    font-size: 0.84rem;
+  }
+  .species-colors .color-row {
+    min-width: 0;
+  }
+  .species-colors .color-row :global(.two-col) {
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  }
+  .trait-grid {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .species-colors :global(input[type='color']) {
+    width: 100%;
+    min-height: 2.2rem;
+    padding: 0.1rem;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: 0.4rem;
+  }
+  .species-colors :global(input[type='color']:disabled) {
+    opacity: 0.45;
+  }
+  .swatch {
+    display: inline-block;
+    width: 0.85rem;
+    height: 0.85rem;
+    margin-right: 0.35rem;
+    vertical-align: -0.1rem;
+    border-radius: 50%;
+    border: 2px solid;
+  }
 </style>

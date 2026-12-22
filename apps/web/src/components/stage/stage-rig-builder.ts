@@ -339,8 +339,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     const oldDetail = oldRig?.getDetailState?.();
     const owner = JSON.stringify([pal.actorId, pal.speciesModel, pal.age, pal.lungType, pal.pumpType, pal.internalOrganOverride, pal.biology]);
     const options: Rig3DBuildOptions = {
-      previousCirculation:
-        pal.exchangeModel === 'dynamic' && owner === exchangeOwner ? oldRig?.getAnatomyTelemetry?.()?.circulatory : undefined,
+      previousCirculation: pal.exchangeModel === 'dynamic' && owner === exchangeOwner ? oldRig?.getAnatomyTelemetry?.()?.circulatory : undefined,
       fitScope,
       ...(oldDetail && typeof oldDetail.viewDistanceM === 'number'
         ? { distanceLod: { viewDistanceM: oldDetail.viewDistanceM, far: oldDetail.far } }
@@ -366,7 +365,9 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     if (
       deps.isDisposed() ||
       !activeScene ||
-      (buffer && deps.getImportedBuffer() && (buffer !== deps.getImportedBuffer() || pal !== deps.getPalette() || artKeyOf(currentArt) !== artKeyOf(deps.getArt()))) ||
+      (buffer &&
+        deps.getImportedBuffer() &&
+        (buffer !== deps.getImportedBuffer() || pal !== deps.getPalette() || artKeyOf(currentArt) !== artKeyOf(deps.getArt()))) ||
       (buffer && !deps.getImportedBuffer() && nextRig.kind !== 'procedural')
     ) {
       nextRig.dispose();

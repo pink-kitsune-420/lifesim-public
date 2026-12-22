@@ -14,7 +14,7 @@ import { buildProceduralAnimeRig, resolveBodyPlanDescriptor, positionCameraForRi
 
 describe('species & anthro character models', () => {
   it('restores species coats separately from skin and body plan for every Studio species', () => {
-    expect(Object.keys(SPECIES_PIGMENTS).sort()).toEqual(CHARACTER_SPECIES_OPTIONS.speciesModel.map(o => o.id).sort());
+    expect(Object.keys(SPECIES_PIGMENTS).sort()).toEqual(CHARACTER_SPECIES_OPTIONS.speciesModel.map((o) => o.id).sort());
     for (const speciesModel of Object.keys(SPECIES_PIGMENTS) as SpeciesModelId[]) {
       const pigment = SPECIES_PIGMENTS[speciesModel];
       const palette = (coatColor: CoatColorId) => {
@@ -278,71 +278,82 @@ it.each(['anthro-equine', 'anthro-canine', 'fox', 'wolf', 'dog'] as const)(
   },
 );
 
-it.each([['centaur', 'species_centaur_equine_barrel'], ['arachne-insectoid', 'species_arachne_abdomen']] as const)(
-  'frames the rear body of %s without moving the camera inside it',
-  (speciesModel, mesh) => {
-    const pal = rigPaletteFromVisualSpec({ speciesModel }, { age: 24, dressState: 'basewear' });
-    const rig = buildProceduralAnimeRig(pal, resolveArtStyle('soft-anime-cel').render);
-    try {
-      const body = rig.root.getObjectByName(mesh) as THREE.Mesh;
-      for (const aspect of [0.6, 1.5]) {
-        const camera = new THREE.PerspectiveCamera(34, aspect, 0.005, 60);
-        for (const preset of ['rear', 'lower'] as const) {
-          const yaw = preset === 'rear' ? -0.48 : Math.PI;
-          const target = positionCameraForRig(camera, rig, preset, yaw);
-          const distance = camera.position.distanceTo(target);
-          const p = new THREE.Vector3();
-          let extent = 0;
-          const pos = body.geometry.getAttribute('position');
-          for (let i = 0; i < pos.count; i++) {
-            p.fromBufferAttribute(pos, i).applyMatrix4(body.matrixWorld).project(camera);
-            extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y), Math.abs(p.z));
-          }
-          expect(extent).toBeLessThan(1);
-          positionCameraForRig(camera, rig, preset, yaw, 0.06, 2);
-          expect(camera.position.distanceTo(target)).toBeCloseTo(distance / 2);
-        }
-      }
-    } finally {
-      rig.dispose();
-    }
-  },
-);
-
-it('keeps the aquatic loft closed and responsive to swim intensity with stable mark addresses',()=>{
-  const rig=buildProceduralAnimeRig(rigPaletteFromVisualSpec({speciesModel:'merfolk',coatColor:'species-palette'},{age:24,dressState:'clothed'}));
+it.each([
+  ['centaur', 'species_centaur_equine_barrel'],
+  ['arachne-insectoid', 'species_arachne_abdomen'],
+] as const)('frames the rear body of %s without moving the camera inside it', (speciesModel, mesh) => {
+  const pal = rigPaletteFromVisualSpec({ speciesModel }, { age: 24, dressState: 'basewear' });
+  const rig = buildProceduralAnimeRig(pal, resolveArtStyle('soft-anime-cel').render);
   try {
-    const mesh=rig.root.getObjectByName('species_merfolk_fin_0') as THREE.SkinnedMesh;
-    const indices=mesh.geometry.index!.array;
-    expect(indices.length).toBe(1952*3);
-    const directed=new Set<string>();
-    for(let i=0;i<indices.length;i+=3)for(let k=0;k<3;k++){
-      const a=indices[i+k],b=indices[i+(k+1)%3];
-      if(!directed.delete(b+','+a))directed.add(a+','+b);
+    const body = rig.root.getObjectByName(mesh) as THREE.Mesh;
+    for (const aspect of [0.6, 1.5]) {
+      const camera = new THREE.PerspectiveCamera(34, aspect, 0.005, 60);
+      for (const preset of ['rear', 'lower'] as const) {
+        const yaw = preset === 'rear' ? -0.48 : Math.PI;
+        const target = positionCameraForRig(camera, rig, preset, yaw);
+        const distance = camera.position.distanceTo(target);
+        const p = new THREE.Vector3();
+        let extent = 0;
+        const pos = body.geometry.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) {
+          p.fromBufferAttribute(pos, i).applyMatrix4(body.matrixWorld).project(camera);
+          extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y), Math.abs(p.z));
+        }
+        expect(extent).toBeLessThan(1);
+        positionCameraForRig(camera, rig, preset, yaw, 0.06, 2);
+        expect(camera.position.distanceTo(target)).toBeCloseTo(distance / 2);
+      }
     }
+  } finally {
+    rig.dispose();
+  }
+});
+
+it('keeps the aquatic loft closed and responsive to swim intensity with stable mark addresses', () => {
+  const rig = buildProceduralAnimeRig(
+    rigPaletteFromVisualSpec({ speciesModel: 'merfolk', coatColor: 'species-palette' }, { age: 24, dressState: 'clothed' }),
+  );
+  try {
+    const mesh = rig.root.getObjectByName('species_merfolk_fin_0') as THREE.SkinnedMesh;
+    const indices = mesh.geometry.index!.array;
+    expect(indices.length).toBe(1952 * 3);
+    const directed = new Set<string>();
+    for (let i = 0; i < indices.length; i += 3)
+      for (let k = 0; k < 3; k++) {
+        const a = indices[i + k],
+          b = indices[i + ((k + 1) % 3)];
+        if (!directed.delete(b + ',' + a)) directed.add(a + ',' + b);
+      }
     expect(directed.size).toBe(0);
-    const amplitudes:number[]=[];
-    for(const motionIntensity of [0.45,1.25]){
-      rig.setAnimationState!({bodyLoop:'aquatic-swim',motionIntensity});
-      let max=0;
-      for(let i=0;i<=60;i++){
-        rig.update(1/30,i/30);
-        const fin=rig.root.getObjectByName('fin4')!;
-        max=Math.max(max,Math.abs(fin.rotation.x));
-        if(i%6)continue;
-        const points=Array.from({length:mesh.geometry.attributes.position.count},(_,j)=>mesh.getVertexPosition(j,new THREE.Vector3()));
-        const normal=new THREE.Vector3(),delta=new THREE.Vector3();
-        let volume=0,min=Infinity;
-        for(let f=0;f<indices.length;f+=3){
-          const a=points[indices[f]!]!,b=points[indices[f+1]!]!,c=points[indices[f+2]!]!;
-          normal.subVectors(b,a).cross(delta.subVectors(c,a));
-          volume+=a.dot(normal);min=Math.min(min,normal.lengthSq());
+    const amplitudes: number[] = [];
+    for (const motionIntensity of [0.45, 1.25]) {
+      rig.setAnimationState!({ bodyLoop: 'aquatic-swim', motionIntensity });
+      let max = 0;
+      for (let i = 0; i <= 60; i++) {
+        rig.update(1 / 30, i / 30);
+        const fin = rig.root.getObjectByName('fin4')!;
+        max = Math.max(max, Math.abs(fin.rotation.x));
+        if (i % 6) continue;
+        const points = Array.from({ length: mesh.geometry.attributes.position.count }, (_, j) => mesh.getVertexPosition(j, new THREE.Vector3()));
+        const normal = new THREE.Vector3(),
+          delta = new THREE.Vector3();
+        let volume = 0,
+          min = Infinity;
+        for (let f = 0; f < indices.length; f += 3) {
+          const a = points[indices[f]!]!,
+            b = points[indices[f + 1]!]!,
+            c = points[indices[f + 2]!]!;
+          normal.subVectors(b, a).cross(delta.subVectors(c, a));
+          volume += a.dot(normal);
+          min = Math.min(min, normal.lengthSq());
         }
         expect(volume).toBeGreaterThan(0);
         expect(min).toBeGreaterThan(1e-14);
       }
       amplitudes.push(max);
     }
-    expect(amplitudes[1]!).toBeGreaterThan(1.6*amplitudes[0]!);
-  }finally {rig.dispose()}
+    expect(amplitudes[1]!).toBeGreaterThan(1.6 * amplitudes[0]!);
+  } finally {
+    rig.dispose();
+  }
 });

@@ -100,16 +100,15 @@ export function repairPlan(pal: BodyConfiguration): RepairPlan {
   const model = pal.speciesModel ?? 'human';
   const caps = speciesCapabilitiesFor(pal);
   const bio = pal.biology ?? resolveBiology(model);
-  const tissue: Tissue =
-    caps.noOrgans
-      ? 'inert'
-      : bio.reformsGelMass
-        ? 'gel'
-        : !bio.hasOrganicMetabolism
-          ? 'mechanical'
-          : caps.plantTissue
-            ? 'plant'
-            : 'living';
+  const tissue: Tissue = caps.noOrgans
+    ? 'inert'
+    : bio.reformsGelMass
+      ? 'gel'
+      : !bio.hasOrganicMetabolism
+        ? 'mechanical'
+        : caps.plantTissue
+          ? 'plant'
+          : 'living';
   const vascular = tissue === 'living' && respiratoryPlan(pal).medium === 'blood';
   const selfRepair = pal.repairAbility === 'self-repair';
   const rate =

@@ -198,31 +198,29 @@ export function defaultBiologyState(): DivergentBiologyState {
   };
 }
 
-
 export function resolveBiology(species?: string, raw?: unknown): BiologyProfile {
-  const saved = raw && typeof raw === 'object' ? raw as Partial<BiologyProfile> : {};
+  const saved = raw && typeof raw === 'object' ? (raw as Partial<BiologyProfile>) : {};
   const inferred = speciesCapabilitiesFor(species).defaultBiologyPreset;
   const presetId = typeof saved.presetId === 'string' && Object.hasOwn(BIOLOGY_PROFILE_PRESETS, saved.presetId) ? saved.presetId : inferred;
   const base = BIOLOGY_PROFILE_PRESETS[presetId].defaults;
   const profile = { ...base };
   for (const key of Object.keys(base) as (keyof BiologyProfile)[]) {
-    if (key !== 'presetId' && typeof saved[key] === typeof base[key] && typeof base[key] !== 'object')
-      Object.assign(profile, { [key]: saved[key] });
+    if (key !== 'presetId' && typeof saved[key] === typeof base[key] && typeof base[key] !== 'object') Object.assign(profile, { [key]: saved[key] });
   }
-  profile.organOverrides = Array.isArray(saved.organOverrides) ? saved.organOverrides.filter(x => typeof x === 'string') : [...base.organOverrides];
+  profile.organOverrides = Array.isArray(saved.organOverrides) ? saved.organOverrides.filter((x) => typeof x === 'string') : [...base.organOverrides];
   return profile;
 }
 
 export function biologyProfileOf(game: Game, who: Id): BiologyProfile {
   const flags = game.char(who)?.flags;
-  return resolveBiology((flags?.visualLook as {speciesModel?:string})?.speciesModel, flags?.biologyProfile);
+  return resolveBiology((flags?.visualLook as { speciesModel?: string })?.speciesModel, flags?.biologyProfile);
 }
 
 export function setBiologyProfile(game: Game, who: Id, patch: Partial<BiologyProfile> & { applyPresetDefaults?: boolean }): BiologyProfile {
   const current = biologyProfileOf(game, who);
-  const reset = typeof patch.presetId === 'string' && Object.hasOwn(BIOLOGY_PROFILE_PRESETS,patch.presetId);
+  const reset = typeof patch.presetId === 'string' && Object.hasOwn(BIOLOGY_PROFILE_PRESETS, patch.presetId);
   const base = reset && patch.applyPresetDefaults !== false ? BIOLOGY_PROFILE_PRESETS[patch.presetId!].defaults : current;
-  const merged = resolveBiology(undefined,{ ...base, ...patch, presetId: reset ? patch.presetId : current.presetId });
+  const merged = resolveBiology(undefined, { ...base, ...patch, presetId: reset ? patch.presetId : current.presetId });
   game.emit('biology.profile.update', { who, profile: merged as unknown as Json });
   return merged;
 }

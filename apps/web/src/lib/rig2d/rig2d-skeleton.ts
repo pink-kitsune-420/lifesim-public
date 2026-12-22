@@ -172,11 +172,7 @@ export interface Rig2DActorFrame {
    * Pixel-accurate 3D depth mask over the pelvis region (buttock cheeks + posed thighs/shins):
    * erases parts of an offscreen layer sitting behind the cheeks or legs in camera space.
    */
-  maskPelvisOcclusion?: (
-    layerCtx: CanvasRenderingContext2D,
-    surfaceZAt: (frameX: number, frameY: number) => number,
-    biasM?: number,
-  ) => void;
+  maskPelvisOcclusion?: (layerCtx: CanvasRenderingContext2D, surfaceZAt: (frameX: number, frameY: number) => number, biasM?: number) => void;
   /** Fast 3D depth-buffer test at a pelvis-local point (lx, ly, lz) in metres. */
   isPelvisPointOccluded?: (lx: number, ly: number, lz: number, biasM?: number) => boolean;
   viewAngle: Rig2DViewAngle;
@@ -1099,15 +1095,9 @@ function project3DJointsTo2D(
     y: Math.min(neck.y, lerp(neck.y, shMid3.y, 0.65)),
     z: lerp(neck.z, shMid3.z, 0.5),
   });
-  const eyeMidY =
-    liveJoints3D.lEye && liveJoints3D.rEye
-      ? (liveJoints3D.lEye.y + liveJoints3D.rEye.y) * 0.5
-      : null;
+  const eyeMidY = liveJoints3D.lEye && liveJoints3D.rEye ? (liveJoints3D.lEye.y + liveJoints3D.rEye.y) * 0.5 : null;
   const rawHead = liveJoints3D.head ?? { x: neck.x, y: neck.y + 0.14, z: neck.z };
-  const headBase =
-    eyeMidY !== null
-      ? { x: rawHead.x, y: lerp(rawHead.y, eyeMidY, 0.35), z: rawHead.z }
-      : rawHead;
+  const headBase = eyeMidY !== null ? { x: rawHead.x, y: lerp(rawHead.y, eyeMidY, 0.35), z: rawHead.z } : rawHead;
   const headPt = proj(headBase);
   const spinePt: Rig2DPoint = {
     x: lerp(hipsPt.x, neckPt.x, 0.42),
@@ -1156,7 +1146,9 @@ function headAtCamera(
   joints: Record<Rig2DJointName, Rig2DPoint>,
   cam: Pick<Record<Rig2DJointName, Rig2DPoint>, 'neck' | (typeof HEAD_JOINTS)[number]>,
 ): Record<Rig2DJointName, Rig2DPoint> {
-  const dx = joints.neck.x - cam.neck.x, dy = joints.neck.y - cam.neck.y, dz = joints.neck.z - cam.neck.z;
+  const dx = joints.neck.x - cam.neck.x,
+    dy = joints.neck.y - cam.neck.y,
+    dz = joints.neck.z - cam.neck.z;
   const out = { ...joints };
   for (const k of HEAD_JOINTS) out[k] = { x: cam[k].x + dx, y: cam[k].y + dy, z: cam[k].z + dz };
   return out;
@@ -1266,19 +1258,23 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
 
   // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
   let joints: Record<Rig2DJointName, Rig2DPoint>;
-  const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) : null;
+  const projectedLive = liveJoints3D
+    ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad)
+    : null;
   // The head joints as the camera sees them, moved onto the body's neck (see headAtCamera).
   const liveHeadAtCamera =
     projectedLive && liveJoints3D && yawRad !== camYawRad
       ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, camYawRad, flipX, input.stageMetres, pitchRad)
       : null;
-  const projectWorld = projectedLive && liveJoints3D
-    ? makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) ?? undefined
-    : undefined;
+  const projectWorld =
+    projectedLive && liveJoints3D
+      ? (makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) ?? undefined)
+      : undefined;
 
-  const livePelvis = projectWorld && liveJoints3D?.lHip && liveJoints3D.rHip && liveJoints3D.neck
-    ? pelvisAxes(liveJoints3D.lHip, liveJoints3D.rHip, liveJoints3D.neck)
-    : null;
+  const livePelvis =
+    projectWorld && liveJoints3D?.lHip && liveJoints3D.rHip && liveJoints3D.neck
+      ? pelvisAxes(liveJoints3D.lHip, liveJoints3D.rHip, liveJoints3D.neck)
+      : null;
 
   if (projectedLive) {
     joints = projectedLive;
@@ -1451,21 +1447,23 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const pivotY = hips3.y;
     const pitchMix = clamp(Math.abs(sinCamPitch), 0, 1);
     const flipSign = flipX ? -1 : 1;
-    const projAt = (cy: number, sy: number) => (v: { x: number; y: number; z: number }): Rig2DPoint => {
-      const rx = v.x;
-      const rz = v.z;
-      const px = (rx * cy + rz * sy) * flipSign;
-      const pz = -rx * sy + rz * cy;
-      const dy = v.y - pivotY;
-      const py = dy * cosCamPitch - pz * sinCamPitch;
-      const az = dy * sinCamPitch + pz * cosCamPitch;
-      const persp = lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - az), 0.78, 1.2), pitchMix);
-      return {
-        x: centerX + px * persp * pxPerM,
-        y: groundY - (pivotY + floorShiftY + py * persp) * pxPerM,
-        z: az,
+    const projAt =
+      (cy: number, sy: number) =>
+      (v: { x: number; y: number; z: number }): Rig2DPoint => {
+        const rx = v.x;
+        const rz = v.z;
+        const px = (rx * cy + rz * sy) * flipSign;
+        const pz = -rx * sy + rz * cy;
+        const dy = v.y - pivotY;
+        const py = dy * cosCamPitch - pz * sinCamPitch;
+        const az = dy * sinCamPitch + pz * cosCamPitch;
+        const persp = lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - az), 0.78, 1.2), pitchMix);
+        return {
+          x: centerX + px * persp * pxPerM,
+          y: groundY - (pivotY + floorShiftY + py * persp) * pxPerM,
+          z: az,
+        };
       };
-    };
     const proj = projAt(cosYaw, sinYaw);
     const projCam = projAt(cosCamYaw, sinCamYaw);
 
@@ -1590,8 +1588,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const pelvisHipHalf = hipWidthPx * 0.54 * (1 + vitals.softness * 0.1 + vitals.gluteScale * 0.06);
   const crotchBaseY =
     joints.hips.y +
-    Math.max(pelvisHipHalf * lerp(0.62, 0.72, underPitch) * lerp(1.0, 0.88, overPitch), 8.8 * unit) *
-      lerp(1.0, 1.05, pelvisSideBlend);
+    Math.max(pelvisHipHalf * lerp(0.62, 0.72, underPitch) * lerp(1.0, 0.88, overPitch), 8.8 * unit) * lerp(1.0, 1.05, pelvisSideBlend);
   const pelvisCrotchY = crotchBaseY + lerp(0.9, 1.15, underPitch) * unit;
   const lowerCenterPos: Rig2DPoint = {
     x: joints.hips.x + effSinYaw * 4.8 * unit,
@@ -1642,7 +1639,8 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
 
   const pxPerMetre = projectWorld?.pxPerM ?? figureHeightPx / 1.68;
   const pelvisFlip = flipX ? -1 : 1;
-  const pelvisOx = (joints.lHip.x + joints.rHip.x) * 0.5, pelvisOy = (joints.lHip.y + joints.rHip.y) * 0.5;
+  const pelvisOx = (joints.lHip.x + joints.rHip.x) * 0.5,
+    pelvisOy = (joints.lHip.y + joints.rHip.y) * 0.5;
   const projectPelvis = livePelvis
     ? (x: number, y: number, z: number): Rig2DPoint => {
         const { o, r, u, f } = livePelvis;
@@ -1657,7 +1655,11 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
         const px = (x * cosYaw + z * sinYaw) * pelvisFlip;
         const pz = -x * sinYaw + z * cosYaw;
         const py = y * cosCamPitch - pz * sinCamPitch;
-        return { x: pelvisOx + px * pxPerMetre, y: pelvisOy - py * pxPerMetre, z: (joints.lHip.z + joints.rHip.z) * 0.5 + y * sinCamPitch + pz * cosCamPitch };
+        return {
+          x: pelvisOx + px * pxPerMetre,
+          y: pelvisOy - py * pxPerMetre,
+          z: (joints.lHip.z + joints.rHip.z) * 0.5 + y * sinCamPitch + pz * cosCamPitch,
+        };
       };
 
   return {

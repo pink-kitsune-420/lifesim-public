@@ -20,10 +20,16 @@ export function resolveBodyMotion(plan: LowerBodyPlanId, action: BodyAnimationId
   const travel = !externalSupport && (action === 'walk' || action === 'jog' || action === 'run') && profile.travel;
   const loop = travel || action;
   const seated = action === 'seated' || action === 'lounging' || (action === 'pose-static' && seatedPose);
-  const lower = profile.groundSeat && seated
-    ? (externalSupport ? 'pose-static' : 'seated')
-    : loop;
-  const folded = !externalSupport && !!profile.fold && (seated || action === 'lying' || action === 'sleeping' ||
-    action === 'lying-reclined' || action === 'kneeling' || action === 'kneeling-spread' || action === 'all-fours');
+  const lower = profile.groundSeat && seated ? (externalSupport ? 'pose-static' : 'seated') : loop;
+  const folded =
+    !externalSupport &&
+    !!profile.fold &&
+    (seated ||
+      action === 'lying' ||
+      action === 'sleeping' ||
+      action === 'lying-reclined' ||
+      action === 'kneeling' ||
+      action === 'kneeling-spread' ||
+      action === 'all-fours');
   return { loop, lower, folded, travel: !!travel, tempo: travel ? (action === 'walk' ? 0.72 : action === 'run' ? 1.32 : 1) : 1 };
 }

@@ -803,10 +803,13 @@ function fitDigitigradeLegs(asset: DecodedHumanAsset, pos: Float32Array, joints:
     if (!(length > 0 && reach > 0)) continue;
     const drop = ankle.y - toe.y;
     const span = Math.hypot(reach, drop);
-    const upY = reach / span, upZ = drop / span;
+    const upY = reach / span,
+      upZ = drop / span;
     const radius = reach * 0.24;
     for (let i = 0; i < pos.length; i += 3) {
-      const x = pos[i]!, y = pos[i + 1]!, z = pos[i + 2]!;
+      const x = pos[i]!,
+        y = pos[i + 1]!,
+        z = pos[i + 2]!;
       const h = (y - ankle.y) / length;
       if (h > 0.56 || x * ankle.x <= 0) continue;
       if (h > 0) {
@@ -1107,9 +1110,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   const scaleXZ = clamp(1.0 + buildDelta * 0.92, 0.78, 1.38);
   const neckJointIdx = asset.meta.boneNames.indexOf('neck');
   const neckY =
-    neckJointIdx >= 0
-      ? asset.meta.neckSplitY + (joints[neckJointIdx * 3 + 1]! - asset.joints[neckJointIdx * 3 + 1]!)
-      : asset.meta.neckSplitY;
+    neckJointIdx >= 0 ? asset.meta.neckSplitY + (joints[neckJointIdx * 3 + 1]! - asset.joints[neckJointIdx * 3 + 1]!) : asset.meta.neckSplitY;
 
   const scaleArr = (arr: Float32Array, isBody = false) => {
     for (let i = 0; i < arr.length; i += 3) {
@@ -1220,7 +1221,7 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     // their animated skin weights and the lips, nostrils and eyelid loops.
     const mid = eyeCenterL.clone().lerp(eyeCenterR, 0.5);
     const scale = headSize * 0.001;
-    const {smoothstep} = THREE.MathUtils;
+    const { smoothstep } = THREE.MathUtils;
     for (const source of new Set(asset.headSrc)) {
       const k = source * 3;
       const x = (bodyPos[k]! - mid.x) / scale;
@@ -1229,9 +1230,8 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
       if (z < -24 || y < -49 || y > 55) continue;
       const broad = plan.headMorph === 'giant' || plan.headMorph === 'dwarf';
       const hooked = plan.headMorph === 'goblin';
-      const tip = smoothstep(z, 0, 18) * smoothstep(y, -49, -36) * (1 - smoothstep(y, -30, -3)) *
-        (1 - smoothstep(Math.abs(x), 5, hooked ? 18 : 24));
-      const brow = smoothstep(z, -24, -5) * Math.exp(-(((Math.abs(x) - 34) / 29) ** 2) - (((y - 25) / 10) ** 2)) * smoothstep(y, 8, 19);
+      const tip = smoothstep(z, 0, 18) * smoothstep(y, -49, -36) * (1 - smoothstep(y, -30, -3)) * (1 - smoothstep(Math.abs(x), 5, hooked ? 18 : 24));
+      const brow = smoothstep(z, -24, -5) * Math.exp(-(((Math.abs(x) - 34) / 29) ** 2) - ((y - 25) / 10) ** 2) * smoothstep(y, 8, 19);
       bodyPos[k] = bodyPos[k]! + scale * x * tip * (hooked ? -0.12 : broad ? 0.22 : 0.33);
       bodyPos[k + 1] = bodyPos[k + 1]! + scale * tip * (hooked ? -4 : broad ? 0 : 1.6);
       bodyPos[k + 2] = bodyPos[k + 2]! + scale * (tip * (hooked ? 14 : broad ? 2 : 6) + brow * (broad ? 5.5 : 1.5));
@@ -1247,8 +1247,8 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
       const y = (bodyPos[source * 3 + 1]! - mid.y) / scale;
       const z = (bodyPos[source * 3 + 2]! - mid.z) / scale;
       if (z <= 19 || y < -62 || y > -5 || x > 29) continue;
-      const blend = (1 - THREE.MathUtils.smoothstep(x, 8, 29)) *
-        THREE.MathUtils.smoothstep(y, -62, -46) * (1 - THREE.MathUtils.smoothstep(y, -26, -5));
+      const blend =
+        (1 - THREE.MathUtils.smoothstep(x, 8, 29)) * THREE.MathUtils.smoothstep(y, -62, -46) * (1 - THREE.MathUtils.smoothstep(y, -26, -5));
       bodyPos[source * 3 + 2] = mid.z + scale * (z - (z - 19) * 0.76 * blend);
     }
   }
@@ -1392,7 +1392,7 @@ export function buildTorsoSkinGeometry(ev: EvaluatedUniversalHuman, occludedGarm
     const ic = torsoTris[ti * 3 + 2]!;
     // The replacement cloth leaves the human hip contour after the first
     // edge loop. A second row of human thigh faces protrudes through it.
-    const border = trunkWaist && (garmentMask[ti]! & GARMENT_BITS.UNDERWEAR_BOTTOM) ? exposedVert : borderVert;
+    const border = trunkWaist && garmentMask[ti]! & GARMENT_BITS.UNDERWEAR_BOTTOM ? exposedVert : borderVert;
     if ((garmentMask[ti]! & occludedGarmentMask) === 0 || border[ia] || border[ib] || border[ic]) {
       keptTris.push(ia, ib, ic);
     } else hidden.push(ia, ib, ic);
@@ -1694,8 +1694,7 @@ export function applyLiveFaceExpressions(
             const cornerY = bodyPos[corner + 1]!;
             const lateral = Math.abs(x) / halfWidth;
             const down = (cornerY - bodyPos[v + 1]!) / scaleY;
-            const cheek = THREE.MathUtils.smoothstep(lateral, 0.55, 1.08)
-              * (1 - THREE.MathUtils.smoothstep(lateral, 1.65, 2.25));
+            const cheek = THREE.MathUtils.smoothstep(lateral, 0.55, 1.08) * (1 - THREE.MathUtils.smoothstep(lateral, 1.65, 2.25));
             dx *= 1 - cheek * THREE.MathUtils.smoothstep(down, -0.006, 0.002);
           }
         }

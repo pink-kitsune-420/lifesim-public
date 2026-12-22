@@ -61,100 +61,100 @@
 {/snippet}
 
 {#if section === 'all' || section === 'eyes'}
-<details>
-  <summary>Eyes and optics <span>{characterOptions.eyeLayout.find((o) => o.id === layout)?.label}</span></summary>
-  {#if focus}<button type="button" onclick={() => focus?.('face')}>Frame eyes</button>{/if}
-  {@render choice('eyeLayout', 'Eye arrangement')}
-  {#if speciesCapabilitiesFor(look).skeletal}<small>The skull uses glowing sockets. Eye settings stay saved for other faces.</small>
-  {:else if layout === 'central' || layout === 'third'}<small>The central eye follows the left eye. Hair and headwear may cover it.</small>{/if}
-  <div class="pair">
-    {#each eyes as [label, design, shape, tint], i}
-      <div class="side">
-        {@render choice(design, label + ' eye design')}
-        {@render choice(shape, label + ' iris shape')}
-        <div class="tint">
-          <StudioControlField
-            id={`lifesim.look.${tint}`}
-            variant="compact"
-            label={label + ' iris tint'}
-            valueOverride={look[tint] || '#497887'}
-            colorFallback="#497887"
-            onChangeOverride={(v) => change({ [tint]: String(v) })}
-          />
-          <button
-            type="button"
-            disabled={!look[tint]}
-            title={!look[tint] ? 'Already using base eye color.' : undefined}
-            aria-label={'Restore ' + label.toLowerCase() + ' iris tint'}
-            onclick={() => change({ [tint]: '' })}
-          >
-            {look[tint] ? 'Use base' : 'Inherited'}
-          </button>
+  <details>
+    <summary>Eyes and optics <span>{characterOptions.eyeLayout.find((o) => o.id === layout)?.label}</span></summary>
+    {#if focus}<button type="button" onclick={() => focus?.('face')}>Frame eyes</button>{/if}
+    {@render choice('eyeLayout', 'Eye arrangement')}
+    {#if speciesCapabilitiesFor(look).skeletal}<small>The skull uses glowing sockets. Eye settings stay saved for other faces.</small>
+    {:else if layout === 'central' || layout === 'third'}<small>The central eye follows the left eye. Hair and headwear may cover it.</small>{/if}
+    <div class="pair">
+      {#each eyes as [label, design, shape, tint], i}
+        <div class="side">
+          {@render choice(design, label + ' eye design')}
+          {@render choice(shape, label + ' iris shape')}
+          <div class="tint">
+            <StudioControlField
+              id={`lifesim.look.${tint}`}
+              variant="compact"
+              label={label + ' iris tint'}
+              valueOverride={look[tint] || '#497887'}
+              colorFallback="#497887"
+              onChangeOverride={(v) => change({ [tint]: String(v) })}
+            />
+            <button
+              type="button"
+              disabled={!look[tint]}
+              title={!look[tint] ? 'Already using base eye color.' : undefined}
+              aria-label={'Restore ' + label.toLowerCase() + ' iris tint'}
+              onclick={() => change({ [tint]: '' })}
+            >
+              {look[tint] ? 'Use base' : 'Inherited'}
+            </button>
+          </div>
+          <button type="button" onclick={() => copyEye(i === 0 ? 0 : 1)}>{i ? 'Copy right eye to left' : 'Copy left eye to right'}</button>
         </div>
-        <button type="button" onclick={() => copyEye(i === 0 ? 0 : 1)}>{i ? 'Copy right eye to left' : 'Copy left eye to right'}</button>
-      </div>
-    {/each}
-  </div>
-  <button
-    type="button"
-    onclick={() =>
-      change({
-        eyeLayout: 'paired',
-        leftOptic: 'inherit',
-        rightOptic: 'inherit',
-        leftIrisShape: 'auto',
-        rightIrisShape: 'auto',
-        leftIrisTint: '',
-        rightIrisTint: '',
-      })}
-  >
-    Reset eyes
-  </button>
-</details>
-{/if}
-{#if section === 'all' || section === 'mobility'}
-<details>
-  <summary>Mobility and limb care <span>{characterOptions.mobilityAid.find((o) => o.id === aid)?.label}</span></summary>
-  {#if focus}<button type="button" onclick={() => focus?.('full')}>Show full body</button>{/if}
-  <div class="pair">
-    {@render choice('mobilityAid', 'Mobility aid')}
-    {#if cane}{@render choice('aidSide', 'Cane hand')}{/if}
-  </div>
-  <div aria-live="polite">
-    {#if fit}<div data-fit>
-        {fit}
-        {#if unavailable && hasHand(look, other)}<button type="button" onclick={() => change({ aidSide: other })}>Use {other} hand</button>{/if}
-      </div>{/if}
-  </div>
-  <div class="pair">
-    {@render choice('leftForearm', 'Left forearm')}
-    {@render choice('rightForearm', 'Right forearm')}
-    {@render choice('leftLowerLeg', 'Left lower leg')}
-    {@render choice('rightLowerLeg', 'Right lower leg')}
-  </div>
-  <small>Residual limbs end below the elbow or knee. Choose Unchanged to restore the limb. Canes and crutches follow free hands.</small>
-  <div class="actions">
+      {/each}
+    </div>
     <button
       type="button"
       onclick={() =>
         change({
-          leftForearm: value('rightForearm'),
-          rightForearm: value('leftForearm'),
-          leftLowerLeg: value('rightLowerLeg'),
-          rightLowerLeg: value('leftLowerLeg'),
+          eyeLayout: 'paired',
+          leftOptic: 'inherit',
+          rightOptic: 'inherit',
+          leftIrisShape: 'auto',
+          rightIrisShape: 'auto',
+          leftIrisTint: '',
+          rightIrisTint: '',
         })}
     >
-      Switch limb settings
+      Reset eyes
     </button>
-    <button
-      type="button"
-      onclick={() =>
-        change({ mobilityAid: 'none', aidSide: 'right', leftForearm: 'none', rightForearm: 'none', leftLowerLeg: 'none', rightLowerLeg: 'none' })}
-    >
-      Reset mobility
-    </button>
-  </div>
-</details>
+  </details>
+{/if}
+{#if section === 'all' || section === 'mobility'}
+  <details>
+    <summary>Mobility and limb care <span>{characterOptions.mobilityAid.find((o) => o.id === aid)?.label}</span></summary>
+    {#if focus}<button type="button" onclick={() => focus?.('full')}>Show full body</button>{/if}
+    <div class="pair">
+      {@render choice('mobilityAid', 'Mobility aid')}
+      {#if cane}{@render choice('aidSide', 'Cane hand')}{/if}
+    </div>
+    <div aria-live="polite">
+      {#if fit}<div data-fit>
+          {fit}
+          {#if unavailable && hasHand(look, other)}<button type="button" onclick={() => change({ aidSide: other })}>Use {other} hand</button>{/if}
+        </div>{/if}
+    </div>
+    <div class="pair">
+      {@render choice('leftForearm', 'Left forearm')}
+      {@render choice('rightForearm', 'Right forearm')}
+      {@render choice('leftLowerLeg', 'Left lower leg')}
+      {@render choice('rightLowerLeg', 'Right lower leg')}
+    </div>
+    <small>Residual limbs end below the elbow or knee. Choose Unchanged to restore the limb. Canes and crutches follow free hands.</small>
+    <div class="actions">
+      <button
+        type="button"
+        onclick={() =>
+          change({
+            leftForearm: value('rightForearm'),
+            rightForearm: value('leftForearm'),
+            leftLowerLeg: value('rightLowerLeg'),
+            rightLowerLeg: value('leftLowerLeg'),
+          })}
+      >
+        Switch limb settings
+      </button>
+      <button
+        type="button"
+        onclick={() =>
+          change({ mobilityAid: 'none', aidSide: 'right', leftForearm: 'none', rightForearm: 'none', leftLowerLeg: 'none', rightLowerLeg: 'none' })}
+      >
+        Reset mobility
+      </button>
+    </div>
+  </details>
 {/if}
 
 <style>

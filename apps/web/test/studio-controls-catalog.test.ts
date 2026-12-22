@@ -38,8 +38,7 @@ describe('Phase 9 declarative control catalog', () => {
   });
 
   it('evaluates visibleWhen predicates for conditional controls', () => {
-    const readWith = (overrides: Record<string, string | number | boolean>) => (id: string) =>
-      overrides[id] ?? registry.get(id)?.default;
+    const readWith = (overrides: Record<string, string | number | boolean>) => (id: string) => overrides[id] ?? registry.get(id)?.default;
 
     expect(registry.visible('lifesim.look.aidSide', readWith({ 'lifesim.look.mobilityAid': 'none' }))).toBe(false);
     expect(registry.visible('lifesim.look.aidSide', readWith({ 'lifesim.look.mobilityAid': 'white-cane' }))).toBe(true);
@@ -59,8 +58,7 @@ describe('Phase 9 declarative control catalog', () => {
   });
 
   it('returns non-empty human-readable disabled reasons whenever available() blocks a control', () => {
-    const readWith = (overrides: Record<string, string | number | boolean>) => (id: string) =>
-      overrides[id] ?? registry.get(id)?.default;
+    const readWith = (overrides: Record<string, string | number | boolean>) => (id: string) => overrides[id] ?? registry.get(id)?.default;
 
     const coatReason = registry.disabled('lifesim.look.coatHex', readWith({ 'lifesim.look.coatColor': 'species-markings' }));
     expect(coatReason).toMatch(/skin tone sets the base color/i);

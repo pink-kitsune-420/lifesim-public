@@ -316,15 +316,15 @@ export function setPlayerVisualLook(game: Game, visualLook: object, opts: { appe
     if (typeof k === 'string' && typeof v === 'string' && v.trim()) clean[k] = v.trim().slice(0, 48);
   }
   const previous = game.world.characters[who]?.flags;
-  const priorLook = previous?.visualLook as Record<string,unknown> | undefined;
-  const priorStarts = previous?.skinMarkStarts as Record<string,unknown> | undefined;
-  const starts: Record<string,number> = {};
-  for(const [key,value] of Object.entries(clean)) {
-    if(!/^skinMark[1-8]$/.test(key)) continue;
+  const priorLook = previous?.visualLook as Record<string, unknown> | undefined;
+  const priorStarts = previous?.skinMarkStarts as Record<string, unknown> | undefined;
+  const starts: Record<string, number> = {};
+  for (const [key, value] of Object.entries(clean)) {
+    if (!/^skinMark[1-8]$/.test(key)) continue;
     const old = priorStarts?.[key];
     starts[key] = skinMarkStart(priorLook?.[key], value, old, game.world.time);
   }
-  if(priorStarts || Object.keys(starts).length) game.setFlag(who,'skinMarkStarts',starts);
+  if (priorStarts || Object.keys(starts).length) game.setFlag(who, 'skinMarkStarts', starts);
   game.setFlag(who, 'visualLook', clean);
   if (opts.appearanceNote !== undefined) {
     game.setFlag(who, 'appearanceNote', opts.appearanceNote.trim().slice(0, 200));
@@ -476,7 +476,7 @@ export function consume(game: Game, who: Id, item: ItemDef): void {
   const prof = itemNutrients(item.id, item);
   const gi = itemGlycemicLoad(item.id, item);
   const drink = item.tags.includes('drink') || /coffee|espresso|latte|water|juice|soda|smoothie/.test(id);
-  if (drink || item.tags.some(tag => tag === 'meal' || tag === 'food') || (item.effects?.stats?.['need.food'] ?? 0) > 0) {
+  if (drink || item.tags.some((tag) => tag === 'meal' || tag === 'food') || (item.effects?.stats?.['need.food'] ?? 0) > 0) {
     recordMeal(game, who, prof, drink ? 'drink' : item.tags.includes('meal') ? 'meal' : 'snack');
   }
   if (Object.values(prof).some((v) => v !== 0) || gi.carbsGrams > 0) {

@@ -241,24 +241,24 @@
     <p>Whole-body framing and the viewing angle are above the viewport; body poses are in Poses &amp; Motion.</p>
   </div>
 
-    <MultiOrificeControls
-      definitions={orificeDefinitions}
-      inputs={orificeInputs}
-      metrics={orificeMetrics}
-      selectedId={selectedOrificeId}
-      simultaneous={simultaneousOrifices}
-      phaseOffsets={phaseOffsetChoreography}
-      {extendedControls}
-      {mouthOwnerNotice}
-      onSelect={(id) => (selectedOrificeId = id)}
-      onChange={updateOrifice}
-      onSyncAll={syncAllOrifices}
-      onResetAll={resetAllOrifices}
-      onApplyPreset={applyOrificePreset}
-      onModeChange={(enabled) => (simultaneousOrifices = enabled)}
-      onPhaseOffsetsChange={(enabled) => (phaseOffsetChoreography = enabled)}
-      onFocus={focusOrifice}
-    />
+  <MultiOrificeControls
+    definitions={orificeDefinitions}
+    inputs={orificeInputs}
+    metrics={orificeMetrics}
+    selectedId={selectedOrificeId}
+    simultaneous={simultaneousOrifices}
+    phaseOffsets={phaseOffsetChoreography}
+    {extendedControls}
+    {mouthOwnerNotice}
+    onSelect={(id) => (selectedOrificeId = id)}
+    onChange={updateOrifice}
+    onSyncAll={syncAllOrifices}
+    onResetAll={resetAllOrifices}
+    onApplyPreset={applyOrificePreset}
+    onModeChange={(enabled) => (simultaneousOrifices = enabled)}
+    onPhaseOffsetsChange={(enabled) => (phaseOffsetChoreography = enabled)}
+    onFocus={focusOrifice}
+  />
 
   {#if adultExtensions.length > 0}
     <details class="panel-box" open>
@@ -302,22 +302,22 @@
       {#if viewportInspect}<p>Turn X-Ray and Cutaway on with the buttons on the viewport; their settings are here.</p>{/if}
       <div class="btn-strip" role="group" aria-label="Interior inspection modes">
         {#if !viewportInspect}
-        <button
-          type="button"
-          class="pill-btn"
-          aria-pressed={!!inspectionSettings.cutaway}
-          onclick={() => (inspectionSettings = { ...inspectionSettings, cutaway: !inspectionSettings.cutaway })}
-        >
-          Sagittal cutaway
-        </button>
-        <button
-          type="button"
-          class="pill-btn"
-          aria-pressed={!!inspectionSettings.xray}
-          onclick={() => (inspectionSettings = { ...inspectionSettings, xray: !inspectionSettings.xray })}
-        >
-          X-Ray
-        </button>
+          <button
+            type="button"
+            class="pill-btn"
+            aria-pressed={!!inspectionSettings.cutaway}
+            onclick={() => (inspectionSettings = { ...inspectionSettings, cutaway: !inspectionSettings.cutaway })}
+          >
+            Sagittal cutaway
+          </button>
+          <button
+            type="button"
+            class="pill-btn"
+            aria-pressed={!!inspectionSettings.xray}
+            onclick={() => (inspectionSettings = { ...inspectionSettings, xray: !inspectionSettings.xray })}
+          >
+            X-Ray
+          </button>
         {/if}
         <button
           type="button"
@@ -424,8 +424,7 @@
           <select
             aria-label="X-Ray layer"
             value={debugOverlay.anatomyLayer ?? 'organs'}
-            onchange={(e) =>
-              (debugOverlay = { ...debugOverlay, anatomyLayer: e.currentTarget.value as RigDebugOverlayOptions['anatomyLayer'] })}
+            onchange={(e) => (debugOverlay = { ...debugOverlay, anatomyLayer: e.currentTarget.value as RigDebugOverlayOptions['anatomyLayer'] })}
           >
             <option value="organs">Internal organs</option>
             <option value="skeleton">Skeleton</option>
@@ -460,7 +459,11 @@
             {#if outletAvailable}
               <label><input type="checkbox" aria-label="Include integrated outlet" bind:checked={extendRoute} />Include integrated outlet</label>
             {/if}
-            <p>Stylized inspection model through the lower bowel. {extendRoute ? 'Continue through the outer rim.' : 'The route ends inside the pelvis.'}</p>
+            <p>
+              Stylized inspection model through the lower bowel. {extendRoute
+                ? 'Continue through the outer rim.'
+                : 'The route ends inside the pelvis.'}
+            </p>
           {/if}
         {/if}
         <p>Probe POV follows the selected opening. Change depth or look around, then switch off Interior scope to return.</p>
@@ -517,8 +520,7 @@
               min="0"
               max="150"
               value={softTissue.jigglePct[region.id]}
-              oninput={(e) =>
-                setSoftTissue({ ...softTissue, jigglePct: { ...softTissue.jigglePct, [region.id]: e.currentTarget.valueAsNumber } })}
+              oninput={(e) => setSoftTissue({ ...softTissue, jigglePct: { ...softTissue.jigglePct, [region.id]: e.currentTarget.valueAsNumber } })}
             />
           </label>
           <label>
@@ -626,7 +628,8 @@
     <summary>Scene objects and grip</summary>
     <div class="panel-stack lab-adv-body">
       <p>
-        Choose an opening below, then add up to four objects. Hold keeps the last solved depth. Remove releases the object. A blocked object stays out.
+        Choose an opening below, then add up to four objects. Hold keeps the last solved depth. Remove releases the object. A blocked object stays
+        out.
       </p>
       <div class="btn-strip">
         <select aria-label="Scene object profile" bind:value={objectKind}>
@@ -657,22 +660,55 @@
         {#each port.hands ?? [] as hand, i}
           {#if adultAddon && isAdultHooksAllowed(age) && hand.source.startsWith('self-')}
             {@const report = handReports.find((s) => s.source === hand.source && s.portId === port.portId)}
-            <p>{hand.source === 'self-left' ? 'Left' : 'Right'} · {hand.limb ?? 'fingers'} · {port.portId} · {report?.contacts ? (report.reachable ? 'Reached' : 'Limited') + ' · ' + Math.round(report.depthMm) + ' mm' : 'No contact'}</p>
+            <p>
+              {hand.source === 'self-left' ? 'Left' : 'Right'} · {hand.limb ?? 'fingers'} · {port.portId} · {report?.contacts
+                ? (report.reachable ? 'Reached' : 'Limited') + ' · ' + Math.round(report.depthMm) + ' mm'
+                : 'No contact'}
+            </p>
             <div class="btn-strip">
               {#if !hand.limb || hand.limb === 'fingers'}
-                <label>Fingers
-                  <select aria-label={hand.source + ' finger count'} value={hand.fingerCount} onchange={(e) => editHand(port.portId, hand, { fingerCount: Number(e.currentTarget.value) as 1 | 2 | 3 | 4 })}>
+                <label>
+                  Fingers
+                  <select
+                    aria-label={hand.source + ' finger count'}
+                    value={hand.fingerCount}
+                    onchange={(e) => editHand(port.portId, hand, { fingerCount: Number(e.currentTarget.value) as 1 | 2 | 3 | 4 })}
+                  >
                     {#each [1, 2, 3, 4] as count}<option value={count}>{count}</option>{/each}
                   </select>
                 </label>
               {/if}
-              <label>Depth · {hand.depthMm} mm
-                <input aria-label={hand.source + ' depth'} type="range" min="-5" max={hand.limb === 'forearm' ? 500 : 200} step="1" value={hand.depthMm} oninput={(e) => editHand(port.portId, hand, { depthMm: e.currentTarget.valueAsNumber })} />
+              <label>
+                Depth · {hand.depthMm} mm
+                <input
+                  aria-label={hand.source + ' depth'}
+                  type="range"
+                  min="-5"
+                  max={hand.limb === 'forearm' ? 500 : 200}
+                  step="1"
+                  value={hand.depthMm}
+                  oninput={(e) => editHand(port.portId, hand, { depthMm: e.currentTarget.valueAsNumber })}
+                />
               </label>
-              <label>Roll · {hand.rollDeg ?? 0}°
-                <input aria-label={hand.source + ' roll'} type="range" min="-180" max="180" value={hand.rollDeg ?? 0} oninput={(e) => editHand(port.portId, hand, { rollDeg: e.currentTarget.valueAsNumber })} />
+              <label>
+                Roll · {hand.rollDeg ?? 0}°
+                <input
+                  aria-label={hand.source + ' roll'}
+                  type="range"
+                  min="-180"
+                  max="180"
+                  value={hand.rollDeg ?? 0}
+                  oninput={(e) => editHand(port.portId, hand, { rollDeg: e.currentTarget.valueAsNumber })}
+                />
               </label>
-              <select aria-label={hand.source + ' motion'} value={hand.motion?.kind ?? 'hold'} onchange={(e) => editHand(port.portId, hand, { motion: { ...hand.motion, kind: e.currentTarget.value as NonNullable<Rig3DPortSceneHand['motion']>['kind'] } })}>
+              <select
+                aria-label={hand.source + ' motion'}
+                value={hand.motion?.kind ?? 'hold'}
+                onchange={(e) =>
+                  editHand(port.portId, hand, {
+                    motion: { ...hand.motion, kind: e.currentTarget.value as NonNullable<Rig3DPortSceneHand['motion']>['kind'] },
+                  })}
+              >
                 <option value="hold">Hold</option>
                 <option value="stroke">Stroke</option>
                 <option value="twist">Twist</option>
@@ -680,8 +716,17 @@
               </select>
               {#if hand.motion && hand.motion.kind !== 'hold'}
                 {@const motion = hand.motion}
-                <label>Speed · {motion.hz ?? 0.5} Hz
-                  <input aria-label={hand.source + ' speed'} type="range" min="0" max="4" step="0.05" value={motion.hz ?? 0.5} oninput={(e) => editHand(port.portId, hand, { motion: { ...motion, hz: e.currentTarget.valueAsNumber } })} />
+                <label>
+                  Speed · {motion.hz ?? 0.5} Hz
+                  <input
+                    aria-label={hand.source + ' speed'}
+                    type="range"
+                    min="0"
+                    max="4"
+                    step="0.05"
+                    value={motion.hz ?? 0.5}
+                    oninput={(e) => editHand(port.portId, hand, { motion: { ...motion, hz: e.currentTarget.valueAsNumber } })}
+                  />
                 </label>
               {/if}
               <button type="button" class="pill-btn" onclick={() => removeHand(port.portId, i)}>Release hand</button>

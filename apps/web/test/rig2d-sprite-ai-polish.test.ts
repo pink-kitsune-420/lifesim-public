@@ -424,16 +424,8 @@ describe('sprite AI polish (pure helpers)', () => {
 
   it('clears darkened green and cyan enclosed slivers cleanly', () => {
     for (const [bg, sliver, keep] of [
-      [
-        [0, 230, 64] as [number, number, number],
-        [32, 168, 48] as [number, number, number],
-        [62, 108, 72] as [number, number, number],
-      ],
-      [
-        [0, 216, 255] as [number, number, number],
-        [24, 152, 182] as [number, number, number],
-        [48, 88, 104] as [number, number, number],
-      ],
+      [[0, 230, 64] as [number, number, number], [32, 168, 48] as [number, number, number], [62, 108, 72] as [number, number, number]],
+      [[0, 216, 255] as [number, number, number], [24, 152, 182] as [number, number, number], [48, 88, 104] as [number, number, number]],
     ]) {
       const w = 13;
       const h = 13;
@@ -467,7 +459,12 @@ describe('sprite AI polish (pure helpers)', () => {
 
   it('describes named 2D views clearly in prompts and notifies subscribers on store mutations', async () => {
     const req = makeBaseReq({ angleSet: 'studio', clip: 'idle' });
-    const pFront = buildSpritePolishPrompt(req, { hex: '#ff00ff', rgb: [255, 0, 255], name: 'magenta' }, { kind: 'direction', direction: 'Front' }, '');
+    const pFront = buildSpritePolishPrompt(
+      req,
+      { hex: '#ff00ff', rgb: [255, 0, 255], name: 'magenta' },
+      { kind: 'direction', direction: 'Front' },
+      '',
+    );
     const pLow = buildSpritePolishPrompt(req, { hex: '#ff00ff', rgb: [255, 0, 255], name: 'magenta' }, { kind: 'direction', direction: 'Low' }, '');
     const p34 = buildSpritePolishPrompt(req, { hex: '#ff00ff', rgb: [255, 0, 255], name: 'magenta' }, { kind: 'direction', direction: '3/4' }, '');
     expect(pFront.prompt).toContain('front view');
@@ -505,14 +502,8 @@ describe('sprite AI polish (pure helpers)', () => {
 
   it('decontaminates semi-transparent cyan/magenta halos toward dark interior outlines and zeroes faint dust', () => {
     for (const [bg, halo] of [
-      [
-        [0, 216, 255] as [number, number, number],
-        [75, 139, 151] as [number, number, number],
-      ],
-      [
-        [255, 0, 255] as [number, number, number],
-        [225, 209, 217] as [number, number, number],
-      ],
+      [[0, 216, 255] as [number, number, number], [75, 139, 151] as [number, number, number]],
+      [[255, 0, 255] as [number, number, number], [225, 209, 217] as [number, number, number]],
     ]) {
       const w = 13;
       const h = 13;

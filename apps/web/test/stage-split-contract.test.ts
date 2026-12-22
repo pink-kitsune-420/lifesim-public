@@ -7,16 +7,8 @@ import {
   computePaletteSignature,
   computePreviewSignature,
 } from '../src/components/stage/stage-rig-builder';
-import {
-  clampPanX,
-  clampPanY,
-  createStageCameraInput,
-} from '../src/components/stage/stage-camera-input';
-import {
-  landmarkListsEqual,
-  projectAnatomyLandmarksToViewport,
-  selectDrawingFallback,
-} from '../src/components/stage/stage-render-loop';
+import { clampPanX, clampPanY, createStageCameraInput } from '../src/components/stage/stage-camera-input';
+import { landmarkListsEqual, projectAnatomyLandmarksToViewport, selectDrawingFallback } from '../src/components/stage/stage-render-loop';
 import { angleSet } from '../src/lib/presentation/modes';
 import { createMotionCadenceStepper, CADENCE_12FPS_POLICY, SMOOTH_CADENCE_POLICY } from '../src/lib/presentation/motion-cadence';
 import { COMPARE_MODES, compareModeSignature } from '../src/components/stage/stage-mode-compare';
@@ -245,43 +237,47 @@ describe('StudioStage3D split module contracts', () => {
       showVitals: true,
       showSkeleton: false,
     });
-    expect(compareModeSignature({
-      styleId: 'chibi',
-      flat2DStyle: 'auto',
-      flat2DFraming: 'auto',
-      cameraMode: 'full',
-      yawDeg: -28,
-      pitchDeg: 4,
-      zoom: 1,
-      speciesModel: 'anthro-feline',
-      coatColor: 'species-palette',
-      coatHex: '#ce8951',
-      markingHex: '#5c3334',
-      markingPattern: 'stripe',
-      topStyle: 'tee',
-      bottomStyle: 'jeans',
-      dressState: 'clothed',
-      showVitals: true,
-      showSkeleton: false,
-    })).not.toBe(base);
-    expect(compareModeSignature({
-      styleId: 'modern-anime-cel',
-      flat2DStyle: 'auto',
-      flat2DFraming: 'auto',
-      cameraMode: 'full',
-      yawDeg: -28,
-      pitchDeg: 4,
-      zoom: 1,
-      speciesModel: 'anthro-feline',
-      coatColor: 'species-palette',
-      coatHex: '#dcd8d0',
-      markingHex: '#5b5862',
-      markingPattern: 'flecks',
-      topStyle: 'tee',
-      bottomStyle: 'jeans',
-      dressState: 'clothed',
-      showVitals: true,
-      showSkeleton: false,
-    })).not.toBe(base);
+    expect(
+      compareModeSignature({
+        styleId: 'chibi',
+        flat2DStyle: 'auto',
+        flat2DFraming: 'auto',
+        cameraMode: 'full',
+        yawDeg: -28,
+        pitchDeg: 4,
+        zoom: 1,
+        speciesModel: 'anthro-feline',
+        coatColor: 'species-palette',
+        coatHex: '#ce8951',
+        markingHex: '#5c3334',
+        markingPattern: 'stripe',
+        topStyle: 'tee',
+        bottomStyle: 'jeans',
+        dressState: 'clothed',
+        showVitals: true,
+        showSkeleton: false,
+      }),
+    ).not.toBe(base);
+    expect(
+      compareModeSignature({
+        styleId: 'modern-anime-cel',
+        flat2DStyle: 'auto',
+        flat2DFraming: 'auto',
+        cameraMode: 'full',
+        yawDeg: -28,
+        pitchDeg: 4,
+        zoom: 1,
+        speciesModel: 'anthro-feline',
+        coatColor: 'species-palette',
+        coatHex: '#dcd8d0',
+        markingHex: '#5b5862',
+        markingPattern: 'flecks',
+        topStyle: 'tee',
+        bottomStyle: 'jeans',
+        dressState: 'clothed',
+        showVitals: true,
+        showSkeleton: false,
+      }),
+    ).not.toBe(base);
   });
 });

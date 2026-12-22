@@ -83,7 +83,7 @@ export function bodyCapsules(joints: JointWorldMap, layout?: ContactLayout) {
       const start = core.start ? core.start.clone().applyMatrix4(matrix) : new THREE.Vector3().setFromMatrixPosition(matrix);
       const end = core.end.clone().applyMatrix4(matrix);
       const radiusMm = core.radius * matrix.getMaxScaleOnAxis() * 1000;
-      capsules.push({id: core.id, start, end, radiusMm});
+      capsules.push({ id: core.id, start, end, radiusMm });
     }
   }
   return capsules;

@@ -84,7 +84,11 @@ it('keeps synthetic cel shadow and perfusion separate from the skin palette when
     expect(frag).toContain('mix(uSkinBaseLum, localLum, max(regionTintW, discW))');
     expect(frag).not.toContain('pow((lum -');
     expect(frag).toContain('if (!syntheticSurface) gl_FragColor.rgb = mix(gl_FragColor.rgb');
-    for (const [style, id] of [['bionic-synth', 2], ['bionic-chrome', 1], ['biological', 0]] as const) {
+    for (const [style, id] of [
+      ['bionic-synth', 2],
+      ['bionic-chrome', 1],
+      ['biological', 0],
+    ] as const) {
       mat.userData.setModStyle({ style });
       expect(shader.uniforms.uModMaterialStyle!.value).toBe(id);
     }

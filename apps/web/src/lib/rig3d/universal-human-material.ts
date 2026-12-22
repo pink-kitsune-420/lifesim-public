@@ -1,6 +1,6 @@
 import { studioFinish } from './surface-finish';
 import { linerFragment, linerUniforms } from './lid-ink';
-import {skinInk} from './skin-ink';
+import { skinInk } from './skin-ink';
 import * as THREE from 'three';
 import { NAIL_FINISHES, type NailFinishId, type RigPalette, hexToRgb, mixHex, type CharacterRamps } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
@@ -98,7 +98,13 @@ export function setSkinMaterialWetness(material: THREE.Material | null | undefin
 
 export function setSkinMaterialModStyle(
   material: THREE.Material | null | undefined,
-  opts: { style?: ModSurfaceMaterialStyle; emissiveHex?: string; emissiveStrength?: number; metallic?: number; pigment?: readonly [boolean, boolean] },
+  opts: {
+    style?: ModSurfaceMaterialStyle;
+    emissiveHex?: string;
+    emissiveStrength?: number;
+    metallic?: number;
+    pigment?: readonly [boolean, boolean];
+  },
 ): void {
   if (!material) return;
   const s = liveSurfaceStates.get(material);
@@ -294,7 +300,7 @@ function attachUniversalSkinShader(
     shader.uniforms.uHeritage = { value: mat.userData.heritage ?? new THREE.Vector4() };
     shader.uniforms.uBodyPigment = { value: mat.userData.bodyPigment ?? new THREE.Color() };
     if (mat.userData.liner) Object.assign(shader.uniforms, mat.userData.liner);
-    if(mat.userData.skinMarks) shader.uniforms.uSkinMarks = {value:mat.userData.skinMarks};
+    if (mat.userData.skinMarks) shader.uniforms.uSkinMarks = { value: mat.userData.skinMarks };
     shader.uniforms.uCheekInk = { value: mat.userData.cheekInk ?? 0 };
     shader.uniforms.uFingerFinish = { value: live.fingers };
     shader.uniforms.uToeFinish = { value: live.toes };
@@ -1547,7 +1553,7 @@ export function paintUniversalEyeCanvas(
   const isPainterly = profile.theme === 'painterly-cozy';
 
   // 1. Creamy off-white sclera (or dark/iridescent sclera for genetic/chimera variants) + peripheral warmth
-  const darkSclera = eyePattern==='camera' || eyePattern === 'dark-sclera' || eyePattern === 'faceted-insect';
+  const darkSclera = eyePattern === 'camera' || eyePattern === 'dark-sclera' || eyePattern === 'faceted-insect';
   const scleraGrad = ctx.createRadialGradient(cx, cy, maxR * 0.25, cx, cy, maxR);
   scleraGrad.addColorStop(0, darkSclera ? '#1a1c26' : isCel ? '#fbf8f4' : '#f3ede7');
   scleraGrad.addColorStop(0.68, darkSclera ? '#12131a' : isCel ? '#f2ece6' : '#e9e0d8');
@@ -1577,17 +1583,23 @@ export function paintUniversalEyeCanvas(
 
   const archIrisMult = arch === 'soft-moe' ? 1.12 : arch === 'classic-90s' ? 1.06 : arch === 'sharp-cool' ? 0.92 : arch === 'realistic' ? 0.9 : 1.0;
   const irisR = maxR * clamp(profile.irisRadiusRatio * archIrisMult, 0.34, 0.62);
-  const irisRx = irisR*(shape==='oval'?.68:shape==='wide'?1.15:shape==='round'?1:arch==='classic-90s'?.88:1);
-  const irisRy=irisR*(shape==='wide'?.64:shape==='oval'?1.18:shape==='round'?1:arch==='classic-90s'?1.12:arch==='soft-moe'?1.05:1);
+  const irisRx = irisR * (shape === 'oval' ? 0.68 : shape === 'wide' ? 1.15 : shape === 'round' ? 1 : arch === 'classic-90s' ? 0.88 : 1);
+  const irisRy =
+    irisR *
+    (shape === 'wide' ? 0.64 : shape === 'oval' ? 1.18 : shape === 'round' ? 1 : arch === 'classic-90s' ? 1.12 : arch === 'soft-moe' ? 1.05 : 1);
   const pupilR =
     irisR * lerp(0.34, 0.42, profile.stylization) * (arch === 'sharp-cool' ? 0.88 : arch === 'soft-moe' ? 1.06 : 1.0) * clamp(pupilScale, 0.85, 1.24);
 
   // 2. Layered Iris
   ctx.save();
   ctx.beginPath();
-  if(shape==='diamond'){
-    ctx.moveTo(cx,cy-irisRy*1.16);ctx.lineTo(cx+irisRx*1.12,cy);ctx.lineTo(cx,cy+irisRy*1.16);ctx.lineTo(cx-irisRx*1.12,cy);ctx.closePath();
-  }else ctx.ellipse(cx, cy, irisRx * 1.03, irisRy * 1.03, 0, 0, Math.PI * 2);
+  if (shape === 'diamond') {
+    ctx.moveTo(cx, cy - irisRy * 1.16);
+    ctx.lineTo(cx + irisRx * 1.12, cy);
+    ctx.lineTo(cx, cy + irisRy * 1.16);
+    ctx.lineTo(cx - irisRx * 1.12, cy);
+    ctx.closePath();
+  } else ctx.ellipse(cx, cy, irisRx * 1.03, irisRy * 1.03, 0, 0, Math.PI * 2);
   ctx.clip();
 
   const irisGrad = ctx.createRadialGradient(cx, cy + irisRy * 0.14, pupilR * 0.85, cx, cy, Math.max(irisRx, irisRy));
@@ -1629,11 +1641,11 @@ export function paintUniversalEyeCanvas(
   pupilGrad.addColorStop(0.86, '#0b0d14');
   pupilGrad.addColorStop(1, 'rgba(12,14,22,0)');
   ctx.fillStyle = pupilGrad;
-  if (eyePattern === 'horizontal'||eyePattern === 'slitted-reptile') {
-    ctx.fillStyle=ramps.iris.pupil;
+  if (eyePattern === 'horizontal' || eyePattern === 'slitted-reptile') {
+    ctx.fillStyle = ramps.iris.pupil;
     ctx.beginPath();
-    const horizontal=eyePattern==='horizontal';
-    ctx.ellipse(cx,cy,pupilR*.34,(horizontal?irisRx:irisRy)*.86,horizontal?Math.PI/2:0,0,Math.PI*2);
+    const horizontal = eyePattern === 'horizontal';
+    ctx.ellipse(cx, cy, pupilR * 0.34, (horizontal ? irisRx : irisRy) * 0.86, horizontal ? Math.PI / 2 : 0, 0, Math.PI * 2);
     ctx.fill();
   } else if (eyePattern === 'double-pupil') {
     ctx.beginPath();
@@ -1691,17 +1703,33 @@ export function paintUniversalEyeCanvas(
   ctx.globalAlpha = 1;
   ctx.restore();
 
-  if(eyePattern==='camera'){
+  if (eyePattern === 'camera') {
     ctx.save();
-    ctx.translate(cx,cy);
-    for(const [radius,color] of [[1.24,'#131d29'],[1.1,ramps.iris.bounceBottom],[1.025,'#111d2d'],[.86,ramps.iris.mid],[.80,'#0d1622']] as const){
-      ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(0,0,irisRx*radius,irisRy*radius,0,0,Math.PI*2);ctx.fill();
+    ctx.translate(cx, cy);
+    for (const [radius, color] of [
+      [1.24, '#131d29'],
+      [1.1, ramps.iris.bounceBottom],
+      [1.025, '#111d2d'],
+      [0.86, ramps.iris.mid],
+      [0.8, '#0d1622'],
+    ] as const) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, irisRx * radius, irisRy * radius, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
-    for(let i=0;i<8;i++){
-      ctx.rotate(Math.PI/4);ctx.fillStyle=i%2?'#374a60':'#233248';
-      ctx.beginPath();ctx.moveTo(.8*irisR,0);ctx.lineTo(.44*irisR,.61*irisR);ctx.lineTo(.42*pupilR,pupilR);ctx.lineTo(pupilR,0);ctx.fill();
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = i % 2 ? '#374a60' : '#233248';
+      ctx.beginPath();
+      ctx.moveTo(0.8 * irisR, 0);
+      ctx.lineTo(0.44 * irisR, 0.61 * irisR);
+      ctx.lineTo(0.42 * pupilR, pupilR);
+      ctx.lineTo(pupilR, 0);
+      ctx.fill();
     }
-    ctx.fillStyle='#a1faff';ctx.fillRect(-.10*irisR,-irisRy,.2*irisR,.11*irisRy);
+    ctx.fillStyle = '#a1faff';
+    ctx.fillRect(-0.1 * irisR, -irisRy, 0.2 * irisR, 0.11 * irisRy);
     ctx.restore();
   }
   // Upper eyelid shadow arc
@@ -1750,7 +1778,7 @@ export function createPbrEyeMaterial(
 ): { material: THREE.MeshPhysicalMaterial; map: THREE.Texture } {
   const lighting = resolveStudioLighting(render);
   const map = makeProceduralTexture(512, 512, ramps.iris.mid, (ctx) => {
-    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile, pupilScale, faceArchetype, eyePattern,shape);
+    paintUniversalEyeCanvas(ctx.canvas, ramps, render, profile, pupilScale, faceArchetype, eyePattern, shape);
   });
   const material = new THREE.MeshPhysicalMaterial({
     map,

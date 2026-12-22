@@ -117,11 +117,7 @@ export function renderFlatAnimeOverlay2D(ctx: CanvasRenderingContext2D, opts: Fl
           ? 'comic-frame'
           : 'none'
       : (styleProfile?.overlayPass ??
-        (effectiveRenderStyle === 'watercolor'
-          ? 'watercolor-paper'
-          : effectiveRenderStyle === 'comic-halftone'
-            ? 'comic-frame'
-            : 'none'));
+        (effectiveRenderStyle === 'watercolor' ? 'watercolor-paper' : effectiveRenderStyle === 'comic-halftone' ? 'comic-frame' : 'none'));
 
   if (showVitalsFx && headPx >= 18) {
     const expr = palette.expression ?? 'calm';

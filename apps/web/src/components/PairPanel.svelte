@@ -174,7 +174,8 @@
           {/each}
         </div>
         <span class="count" title="Overlapping collision shapes between these two actors">
-          {s.reading.overlaps} {s.reading.overlaps === 1 ? 'overlap' : 'overlaps'}
+          {s.reading.overlaps}
+          {s.reading.overlaps === 1 ? 'overlap' : 'overlaps'}
         </span>
       </div>
     {/if}
@@ -227,10 +228,18 @@
         : s.unresolved
           ? 'Contact suspended'
           : s.allowA && s.allowB
-            ? s.gestureIssue ? 'Body response only' : 'Contact active'
+            ? s.gestureIssue
+              ? 'Body response only'
+              : 'Contact active'
             : 'Contact off'}
     </span>
-    <select bind:this={pairContact} aria-label="Pair contact" aria-describedby={s.gestureIssue ? 'pair-issue' : undefined} disabled={s.phaseA || s.phaseB || !s.allowA || !s.allowB || !!s.action} bind:value={s.gesture}>
+    <select
+      bind:this={pairContact}
+      aria-label="Pair contact"
+      aria-describedby={s.gestureIssue ? 'pair-issue' : undefined}
+      disabled={s.phaseA || s.phaseB || !s.allowA || !s.allowB || !!s.action}
+      bind:value={s.gesture}
+    >
       <option value="custom">Body response</option><option value="handshake">Handshake</option><option value="high-five">High five</option>
       <option value="spell-exchange">Spell exchange · palm to palm</option>
       {#if s.canGreet}<option value="tentacle-greeting">Tentacle greeting · A to B’s palm</option>{/if}
@@ -729,7 +738,13 @@
             {#each linkOptions as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
           </select>
           {#if !linkOptions.length}<span>Choose two different actors with a compatible action.</span>{/if}
-          <button type="button" disabled={!linkOptions.some(a => a.id === newLinkAction)} onclick={() => s.addTargetLink(newLinkFrom, newLinkTo, newLinkAction)}>Add Link</button>
+          <button
+            type="button"
+            disabled={!linkOptions.some((a) => a.id === newLinkAction)}
+            onclick={() => s.addTargetLink(newLinkFrom, newLinkTo, newLinkAction)}
+          >
+            Add Link
+          </button>
         </div>
         {#each s.targetLinks as tl (tl.id)}
           <div class="row">
@@ -741,9 +756,9 @@
     {/if}
   </section>
   <p>
-    Mint marks separated body shapes and amber marks overlap. The highlight follows the closest pair. Keep bodies apart temporarily moves A and B to clear their pose. This can
-    separate their hands. Release restores the entered offsets. Native resolution uses fewer pixels during playback on standard displays. Pause for
-    full detail. Switching tabs or pressing Escape ends the preview.
+    Mint marks separated body shapes and amber marks overlap. The highlight follows the closest pair. Keep bodies apart temporarily moves A and B to
+    clear their pose. This can separate their hands. Release restores the entered offsets. Native resolution uses fewer pixels during playback on
+    standard displays. Pause for full detail. Switching tabs or pressing Escape ends the preview.
   </p>
 </div>
 

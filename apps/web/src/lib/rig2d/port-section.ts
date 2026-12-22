@@ -37,7 +37,7 @@ export function readRims(rig: Rig3DInstance): ReadRim {
     // The second contour is a real section from the same solved frame.
     // Bound the setback for short channels and skip zero-length ports.
     const length = finite(port.canalLengthMm());
-    const insetMm = Math.min(length * .16, 8);
+    const insetMm = Math.min(length * 0.16, 8);
     const inner = insetMm > 0 ? sampleRing(port, insetMm / length) : undefined;
     let path: PortStation[] | undefined | null = null;
     return {
@@ -65,7 +65,9 @@ export function samplePath(port: PathPort, length = finite(port.canalLengthMm())
   const p0 = f0.position;
   return STATIONS.map((s) => {
     const c = port.centerAt!(s);
-    const dx = c.x - p0.x, dy = c.y - p0.y, dz = c.z - p0.z;
+    const dx = c.x - p0.x,
+      dy = c.y - p0.y,
+      dz = c.z - p0.z;
     const dot = (v: { x: number; y: number; z: number }) => (dx * v.x + dy * v.y + dz * v.z) * WORLD_TO_MM;
     // The frame axis points out of the canal, so depth is the offset against it.
     return { s, depthMm: Math.max(0, -dot(f0.axis)), x: dot(f0.right), y: dot(f0.up), radii: sampleRing(port, s) };

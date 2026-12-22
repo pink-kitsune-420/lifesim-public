@@ -670,7 +670,8 @@ it.each([false, true])('keeps the rear hem clear as a tall figure steps down to 
     for (let j = 0; j < cut.count; j++) {
       const a = cut.getX(j),
         b = cut.getX(j % 3 === 2 ? j - 2 : j + 1);
-      if (a < b && (Math.min(rear.getY(a), rear.getY(b)) < hem + 0.03 || Math.max(Math.abs(rear.getX(a)), Math.abs(rear.getX(b))) > 0.13)) edges.push([a, b] as const);
+      if (a < b && (Math.min(rear.getY(a), rear.getY(b)) < hem + 0.03 || Math.max(Math.abs(rear.getX(a)), Math.abs(rear.getX(b))) > 0.13))
+        edges.push([a, b] as const);
     }
     expect(edges.length).toBeGreaterThan(10);
     const ray = new Ray(),

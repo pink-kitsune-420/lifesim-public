@@ -57,9 +57,10 @@ export function computeInteractionSockets(
   const rFootW = wPos('rFoot');
 
   const eyesPos = headW.clone().add(new THREE.Vector3(0, 0.068, 0.088).applyQuaternion(headQ));
-  const mouthPos = headRest && bonesByName.head
-    ? localAnchorToWorld('head', anchors.mouthCenter, headRest)
-    : headW.clone().add(new THREE.Vector3(0, 0.014, 0.095).applyQuaternion(headQ));
+  const mouthPos =
+    headRest && bonesByName.head
+      ? localAnchorToWorld('head', anchors.mouthCenter, headRest)
+      : headW.clone().add(new THREE.Vector3(0, 0.014, 0.095).applyQuaternion(headQ));
   const foreheadPos = headW.clone().add(new THREE.Vector3(0, 0.115, 0.085).applyQuaternion(headQ));
   const cheekLPos = headW.clone().add(new THREE.Vector3(0.042, 0.032, 0.082).applyQuaternion(headQ));
   const cheekRPos = headW.clone().add(new THREE.Vector3(-0.042, 0.032, 0.082).applyQuaternion(headQ));
@@ -277,8 +278,11 @@ export function solveCharacterPairInteraction(actorA: Rig3DInstance, actorB: Rig
   actorB.setLookAtTarget?.(eyesA);
 
   let handContact: THREE.Vector3 | null = null;
-  if ((kind === 'handshake' || kind === 'high-five' || kind === 'pass-item') &&
-      sA?.rHandGrip?.available!==false && sB?.rHandGrip?.available!==false) {
+  if (
+    (kind === 'handshake' || kind === 'high-five' || kind === 'pass-item') &&
+    sA?.rHandGrip?.available !== false &&
+    sB?.rHandGrip?.available !== false
+  ) {
     // A previous two-hand pose must not hold the other wrist in space.
     actorA.setHandIkTarget?.('left', null);
     actorB.setHandIkTarget?.('left', null);
@@ -292,8 +296,14 @@ export function solveCharacterPairInteraction(actorA: Rig3DInstance, actorB: Rig
   } else if (kind === 'hug') {
     const torsoB = sB?.backCenter.position ?? new THREE.Vector3(cx + dx * 0.4, cy + 1.24, cz + dz * 0.4);
     const torsoA = sA?.backCenter.position ?? new THREE.Vector3(cx - dx * 0.4, cy + 1.24, cz - dz * 0.4);
-    for (const [actor, sockets, target] of [[actorA, sA, torsoB], [actorB, sB, torsoA]] as const) {
-      for (const [side, key] of [['left', 'lHandGrip'], ['right', 'rHandGrip']] as const) {
+    for (const [actor, sockets, target] of [
+      [actorA, sA, torsoB],
+      [actorB, sB, torsoA],
+    ] as const) {
+      for (const [side, key] of [
+        ['left', 'lHandGrip'],
+        ['right', 'rHandGrip'],
+      ] as const) {
         if (sockets?.[key].available === false) actor.setHandIkTarget?.(side, null);
         else {
           actor.setHandIkTarget?.(side, target, 'open');

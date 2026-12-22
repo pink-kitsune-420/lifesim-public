@@ -70,7 +70,7 @@ function paintSkinTile(c: HTMLCanvasElement, palette: RigPalette, style: ArtStyl
     ctx.fill();
   }
   for (let y = 0; y < s; y += 3) {
-    for (let x = (y % 6 === 0 ? 0 : 1); x < s; x += 3) {
+    for (let x = y % 6 === 0 ? 0 : 1; x < s; x += 3) {
       ctx.fillStyle = (x * 7 + y * 13) & 4 ? rgbaOf(shade, 0.02) : rgbaOf('#fff5ee', 0.022);
       ctx.fillRect(x, y, 1.5, 1.5);
     }

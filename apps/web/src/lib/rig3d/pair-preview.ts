@@ -49,45 +49,45 @@ export interface PairInput {
 }
 function partnerLook(look: Partial<CharacterVisualSpec>, partner: Partner): Partial<CharacterVisualSpec> {
   return partner === 'Match'
-      ? look
-      : partner === 'Rowan'
-        ? {
-            skin: 'chestnut',
-            hairStyle: 'curly',
-            hairColor: 'black',
-            heightPct: '108',
-            buildPct: '110',
-            shoulderPct: '116',
-            waistPct: '92',
-            hipPct: '96',
-            frameBlendPct: '-45',
-            faceArchetype: 'sharp-cool',
-            faceShape: 'square',
-            eyeShape: 'narrow',
-            eyeSizePct: '94',
-            browShape: 'thick',
-            noseStyle: 'broad',
-            jawWidthPct: '112',
-          }
-        : {
-            skin: 'olive',
-            hairStyle: 'bob',
-            hairColor: 'auburn',
-            heightPct: '92',
-            buildPct: '92',
-            shoulderPct: '92',
-            waistPct: '86',
-            hipPct: '112',
-            frameBlendPct: '40',
-            faceArchetype: 'soft-moe',
-            faceShape: 'heart',
-            eyeShape: 'wide',
-            eyeSizePct: '112',
-            browShape: 'soft-arch',
-            noseStyle: 'button',
-            lipFullness: 'full',
-            jawWidthPct: '90',
-          };
+    ? look
+    : partner === 'Rowan'
+      ? {
+          skin: 'chestnut',
+          hairStyle: 'curly',
+          hairColor: 'black',
+          heightPct: '108',
+          buildPct: '110',
+          shoulderPct: '116',
+          waistPct: '92',
+          hipPct: '96',
+          frameBlendPct: '-45',
+          faceArchetype: 'sharp-cool',
+          faceShape: 'square',
+          eyeShape: 'narrow',
+          eyeSizePct: '94',
+          browShape: 'thick',
+          noseStyle: 'broad',
+          jawWidthPct: '112',
+        }
+      : {
+          skin: 'olive',
+          hairStyle: 'bob',
+          hairColor: 'auburn',
+          heightPct: '92',
+          buildPct: '92',
+          shoulderPct: '92',
+          waistPct: '86',
+          hipPct: '112',
+          frameBlendPct: '40',
+          faceArchetype: 'soft-moe',
+          faceShape: 'heart',
+          eyeShape: 'wide',
+          eyeSizePct: '112',
+          browShape: 'soft-arch',
+          noseStyle: 'button',
+          lipFullness: 'full',
+          jawWidthPct: '90',
+        };
 }
 
 export function pairPalettes(look: Partial<CharacterVisualSpec>, age: number, frame: string, partner: Partner): [RigPalette, RigPalette] {
@@ -238,26 +238,27 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
     // the roles on stage. Supplied C/D palettes bypass this factory entirely.
     const actorId = 'pair-' + slot;
     const reference = palettes[0]!;
-    const rebuilt: RigPalette = partnerKind === 'Match'
-      ? { ...reference, actorId }
-      : rigPaletteFromVisualSpec(
-          {
-            ...partnerLook({}, partnerKind),
-            topStyle: 'tee',
-            bottomStyle: 'jeans',
-            shoeStyle: 'sneakers',
-            topLayer: 'worn',
-            bottomLayer: 'worn',
-            shoeLayer: 'worn',
-          },
-          {
-            actorId,
-            age: 28,
-            bodyFrame: 'neutral',
-            dressState: figures ? 'uncensored' : 'clothed',
-            customAnatomy: figures ? palettes[slot === 'C' ? 1 : 0]?.customAnatomy : undefined,
-          },
-        );
+    const rebuilt: RigPalette =
+      partnerKind === 'Match'
+        ? { ...reference, actorId }
+        : rigPaletteFromVisualSpec(
+            {
+              ...partnerLook({}, partnerKind),
+              topStyle: 'tee',
+              bottomStyle: 'jeans',
+              shoeStyle: 'sneakers',
+              topLayer: 'worn',
+              bottomLayer: 'worn',
+              shoeLayer: 'worn',
+            },
+            {
+              actorId,
+              age: 28,
+              bodyFrame: 'neutral',
+              dressState: figures ? 'uncensored' : 'clothed',
+              customAnatomy: figures ? palettes[slot === 'C' ? 1 : 0]?.customAnatomy : undefined,
+            },
+          );
     return figures
       ? rebuilt
       : {
@@ -276,7 +277,7 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
     activeActorCount = targetCount;
     for (let idx = 2; idx < targetCount; ++idx) {
       const slot = idx === 2 ? 'C' : 'D';
-      const partner = extras.find(e => e.id === slot)?.partner ?? (idx === 2 ? 'Alex' : 'Rowan');
+      const partner = extras.find((e) => e.id === slot)?.partner ?? (idx === 2 ? 'Alex' : 'Rowan');
       const old = actors[idx];
       // Explicit preset palettes own their identity. Layouts only move them.
       if (old && (palettes[idx] || builtPartners.get(slot) === partner)) continue;
@@ -299,12 +300,27 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
     const idxB = slotNames.indexOf(toSlot);
     const aObj = actors[idxA];
     const bObj = actors[idxB];
-    if (disposed || !eligible() || idxA >= activeActorCount || idxB >= activeActorCount || !aObj || !bObj || !canTouch(idxA) || !canTouch(idxB) || fromSlot === toSlot) return [];
+    if (
+      disposed ||
+      !eligible() ||
+      idxA >= activeActorCount ||
+      idxB >= activeActorCount ||
+      !aObj ||
+      !bObj ||
+      !canTouch(idxA) ||
+      !canTouch(idxB) ||
+      fromSlot === toSlot
+    )
+      return [];
     const discovered: PairAction[] = [];
     for (const hook of rig3DAttachmentHooksOf({ actorAge: palettes[0]!.age, includeAdult: figures })) {
       if (!hook.pairActions || (hook.adultOnly && !figures)) continue;
       try {
-        for (const opt of hook.pairActions(aObj.root, bObj.root, figures && hook.adultOnly ? {hands:()=>handActions(aObj.root,bObj.root)} : undefined)) {
+        for (const opt of hook.pairActions(
+          aObj.root,
+          bObj.root,
+          figures && hook.adultOnly ? { hands: () => handActions(aObj.root, bObj.root) } : undefined,
+        )) {
           if (!opt?.id || !opt.label || typeof opt.connect !== 'function') continue;
           discovered.push({ ...opt, id: `${hook.id}:${opt.id}` });
         }
@@ -375,7 +391,11 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
   for (const hook of rig3DAttachmentHooksOf({ actorAge: palettes[0].age, includeAdult: figures })) {
     if (!canTouch(0) || !canTouch(1) || !hook.pairActions || (hook.adultOnly && !figures)) continue;
     try {
-      for (const option of hook.pairActions(first.root, second.root, figures && hook.adultOnly ? {hands:()=>handActions(first.root,second.root)} : undefined)) {
+      for (const option of hook.pairActions(
+        first.root,
+        second.root,
+        figures && hook.adultOnly ? { hands: () => handActions(first.root, second.root) } : undefined,
+      )) {
         if (!option?.id || !option.label || typeof option.connect !== 'function') continue;
         const key = hook.id + ':' + option.id;
         if (actions.has(key)) continue;
@@ -496,13 +516,15 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
     }
     for (const [id, tl] of desiredLinks) {
       if (extraLinks.has(id)) continue;
-      const opt = actionsForPair(tl.from, tl.to).find(a => a.id === tl.actionId || a.id.endsWith(`:${tl.actionId}`));
+      const opt = actionsForPair(tl.from, tl.to).find((a) => a.id === tl.actionId || a.id.endsWith(`:${tl.actionId}`));
       if (!opt) continue;
       const { from, to, actionId } = tl;
       let live = true;
-      const revoke = () => { live = false; };
+      const revoke = () => {
+        live = false;
+      };
       try {
-        const conn = opt.connect(root => {
+        const conn = opt.connect((root) => {
           const slot = slotForRoot(root);
           return live && (slot === from || slot === to) && slotAllowed(from) && slotAllowed(to) && eligible();
         });
@@ -527,12 +549,11 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
     // either IK target. Never reach across the torso for a substitute.
     const turnA = THREE.MathUtils.degToRad(Number(v['pair.turnA']));
     const turnB = THREE.MathUtils.degToRad(Number(v['pair.turnB']));
-    const dx = Number(v['pair.x']), dz = Number(v['pair.z']);
+    const dx = Number(v['pair.x']),
+      dz = Number(v['pair.z']);
     const lateral = (dx * Math.cos(turnA) - dz * Math.sin(turnA)) / (Math.hypot(dx, dz) || 1);
     const sideBySide = manual && Math.cos(turnA - turnB) > 0.75 && Math.abs(lateral) > 0.75;
-    const requestedHands: typeof hands = sideBySide
-      ? lateral > 0 ? ['left', 'right'] : ['right', 'left']
-      : ['right', 'right'];
+    const requestedHands: typeof hands = sideBySide ? (lateral > 0 ? ['left', 'right'] : ['right', 'left']) : ['right', 'right'];
     let gestureIssue = '';
     if (requested === 'tentacle-greeting' && !canGreet) {
       gestureIssue = 'A needs a movable tentacle and B needs a palm for this greeting.';
@@ -545,7 +566,11 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
         const grip = sockets?.[side === 'left' ? 'lHandGrip' : 'rHandGrip'];
         const tip = requested === 'spell-exchange' ? sockets?.rFingerTipIndex : grip;
         if (!grip || grip.available === false || !tip || tip.available === false || !actor.setHandIkTarget) {
-          gestureIssue = (index ? 'B' : 'A') + '’s ' + side + ' hand is unavailable. ' +
+          gestureIssue =
+            (index ? 'B' : 'A') +
+            '’s ' +
+            side +
+            ' hand is unavailable. ' +
             (sideBySide ? 'Change the placement or choose Body response.' : 'Choose Body response or change the limb setting.');
           break;
         }
@@ -566,7 +591,9 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
       input.modAnimA ?? '',
       input.modAnimB ?? '',
       input.extraActors ?? [],
-      allowA, allowB, input.targetLinks ?? [],
+      allowA,
+      allowB,
+      input.targetLinks ?? [],
     ]);
     const config =
       (raised ? 'supported-' : '') + mode + (adapt ? '-reach' : '') + (fit ? '-fit' : '') + (input.plantFeet ? '-plant' : '') + '|' + extrasSig;
@@ -879,7 +906,8 @@ export function createPairPreview(palettes: readonly RigPalette[], factory: (p: 
       // and the optional automatic fit above remain scoped to A and B.
       incomplete = !reading;
       const samples = [a, b];
-      let closestFirst = a, closestSecond = b;
+      let closestFirst = a,
+        closestSecond = b;
       for (let i = 2; i < activeActorCount; ++i) {
         const candidate = sample(actors[i]!);
         for (let j = 0; j < i; ++j) {

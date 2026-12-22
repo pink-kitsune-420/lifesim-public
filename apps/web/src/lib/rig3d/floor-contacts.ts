@@ -7,7 +7,13 @@ import { stageSupport } from './stage-shadow';
 // Limit the floor query to actually drawn triangles near the supporting
 // joints. The trouser seam straddles two meshes. Uncovered legs share the
 // skin buffer with both hands.
-export function createFloorContacts(skin: THREE.SkinnedMesh, trousers: (THREE.SkinnedMesh | undefined)[], kneeY: number, ankleY: number, syncBends?: () => void) {
+export function createFloorContacts(
+  skin: THREE.SkinnedMesh,
+  trousers: (THREE.SkinnedMesh | undefined)[],
+  kneeY: number,
+  ankleY: number,
+  syncBends?: () => void,
+) {
   const finger = /^[lr](Hand|Thumb|Index|Middle|Ring|Pinky)/;
   const names = skin.skeleton.bones.map((b) => b.name);
   const joint = (i: number) => names[skin.geometry.getAttribute('skinIndex').getX(i)] ?? '';

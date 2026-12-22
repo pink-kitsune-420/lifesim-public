@@ -99,13 +99,13 @@ describe('interior camera', () => {
       expect(port.getMetrics().endContact).toBe(false);
       expect(port.getMetrics().endForce01).toBe(0);
       expect(port.canalLengthMm()).toBeCloseTo(length, 5);
-      expect(port.getMetrics().contacts.some(c => c.depthMm >= length - 0.01)).toBe(true);
+      expect(port.getMetrics().contacts.some((c) => c.depthMm >= length - 0.01)).toBe(true);
       port.setContacts([{ id: 'independent', kind: 'finger', depthMm: length, radiusMm: 3 }], 'test');
       controller.update(1 / 60);
       expect(port.getMetrics().endContact).toBe(true);
       expect(port.getMetrics().endForce01).toBeGreaterThan(0);
       controller.dispose();
-      expect(port.getMetrics().contacts.some(c => c.id === 'independent')).toBe(true);
+      expect(port.getMetrics().contacts.some((c) => c.id === 'independent')).toBe(true);
     });
   });
 

@@ -33,11 +33,7 @@ export function slugifyCharacterName(name: string): string {
   return (name || 'character').toLowerCase().replace(/[^a-z0-9]+/g, '-');
 }
 
-export async function exportStageGlb(params: {
-  rig: Rig3DInstance;
-  camera: THREE.PerspectiveCamera | null;
-  playerLabel: string;
-}): Promise<string> {
+export async function exportStageGlb(params: { rig: Rig3DInstance; camera: THREE.PerspectiveCamera | null; playerLabel: string }): Promise<string> {
   const { rig, camera, playerLabel } = params;
   try {
     // The portable mesh can be viewed from any angle after export.

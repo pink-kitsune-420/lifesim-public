@@ -99,8 +99,8 @@
   import { type FluidTouchToolId, type FluidProfileOption } from './FluidTouchControls.svelte';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import SkinMarks from './SkinMarks.svelte';
-  let markTool=$state<SkinMarks>();
-  let marking=$state(false);
+  let markTool = $state<SkinMarks>();
+  let marking = $state(false);
   import StudioStage3D from './StudioStage3D.svelte';
   import { FRAMINGS, framingsFor } from '../lib/studio/framing';
   import LabPosesTab from './lab/LabPosesTab.svelte';
@@ -120,8 +120,14 @@
   let resetMenuOpen = $state(false);
   // Keep each drawer open across edits and tab changes. Advanced toggles the whole set.
   const drawerDefaults = (open: boolean) => ({
-    body: open, hands: open, face: open, sequence: open,
-    cutaway: open, tissue: open, objects: open, pair: open,
+    body: open,
+    hands: open,
+    face: open,
+    sequence: open,
+    cutaway: open,
+    tissue: open,
+    objects: open,
+    pair: open,
   });
   let drawers = $state(drawerDefaults(false));
   const showAdvanced = $derived(Object.values(drawers).every(Boolean));
@@ -185,8 +191,7 @@
           customAnatomy: (spec.customAnatomy as Record<string, string | boolean | number> | undefined) ?? {},
         },
       );
-    const supplied = preset.actorCount === 4 && preset.extraActors?.D ? 4
-      : (preset.actorCount ?? 2) >= 3 && preset.extraActors?.C ? 3 : 2;
+    const supplied = preset.actorCount === 4 && preset.extraActors?.D ? 4 : (preset.actorCount ?? 2) >= 3 && preset.extraActors?.C ? 3 : 2;
     const session = new PairSession(partner, true, supplied);
     try {
       const palA = buildActor(preset.actorA, 'A');
@@ -253,11 +258,20 @@
     const index = Array.from(tabs).indexOf(current);
     let target: number;
     switch (event.key) {
-      case 'ArrowLeft': target = (index + tabs.length - 1) % tabs.length; break;
-      case 'ArrowRight': target = (index + 1) % tabs.length; break;
-      case 'Home': target = 0; break;
-      case 'End': target = tabs.length - 1; break;
-      default: return;
+      case 'ArrowLeft':
+        target = (index + tabs.length - 1) % tabs.length;
+        break;
+      case 'ArrowRight':
+        target = (index + 1) % tabs.length;
+        break;
+      case 'Home':
+        target = 0;
+        break;
+      case 'End':
+        target = tabs.length - 1;
+        break;
+      default:
+        return;
     }
     event.preventDefault();
     tabs[target]?.focus();
@@ -598,8 +612,13 @@
   let selectedOrificeId = $state('mouth');
   let outletAvailable = $state(false);
   let extendRoute = $state(false);
-  const cameraRoute = $derived(interiorScopeActive && digestiveRoute && selectedOrificeId === 'mouth'
-    ? (outletAvailable && extendRoute ? 'digestive-outlet-study' : 'digestive-study') : selectedOrificeId);
+  const cameraRoute = $derived(
+    interiorScopeActive && digestiveRoute && selectedOrificeId === 'mouth'
+      ? outletAvailable && extendRoute
+        ? 'digestive-outlet-study'
+        : 'digestive-study'
+      : selectedOrificeId,
+  );
   const interiorCameraState = $derived<InteriorCameraState | undefined>(
     interiorScopeActive && inspectionIds.includes(selectedOrificeId)
       ? {
@@ -654,32 +673,33 @@
     sceneData = { version: 1, ports: [] };
     sceneMessage = 'Scene released';
   }
-  let limbSide = $state<'self-left'|'self-right'>('self-right');
-  let limbMode = $state<'fingers'|'fist'|'forearm'>('fingers');
+  let limbSide = $state<'self-left' | 'self-right'>('self-right');
+  let limbMode = $state<'fingers' | 'fist' | 'forearm'>('fingers');
   let handReports = $state<ReturnType<NonNullable<Rig3DInstance['getPortFingers']>>>([]);
   function addHand() {
     if (!adultAddon || !isAdultHooksAllowed(age) || !inspectionIds.includes(selectedOrificeId)) return;
-    if (sceneData.ports.some(p=>p.hands?.some(h=>h.source===limbSide))) {
+    if (sceneData.ports.some((p) => p.hands?.some((h) => h.source === limbSide))) {
       sceneMessage = 'Release that hand before assigning a new target.';
       return;
     }
-    let port = sceneData.ports.find(p=>p.portId===selectedOrificeId);
-    if(!port){
-      sceneData.ports.push({portId:selectedOrificeId});
-      port=sceneData.ports.at(-1)!;
+    let port = sceneData.ports.find((p) => p.portId === selectedOrificeId);
+    if (!port) {
+      sceneData.ports.push({ portId: selectedOrificeId });
+      port = sceneData.ports.at(-1)!;
     }
-    port.hands=[...(port.hands??[]),{source:limbSide,limb:limbMode,fingerCount:1,spread:'together',depthMm:0,adultOnly:true}];
+    port.hands = [...(port.hands ?? []), { source: limbSide, limb: limbMode, fingerCount: 1, spread: 'together', depthMm: 0, adultOnly: true }];
     setScene();
   }
-  function editHand(portId:string,hand:Rig3DPortSceneHand,change:Partial<Rig3DPortSceneHand>){
-    Object.assign(hand,change);
-    if(!sceneActive||!labRig||!adultAddon||!isAdultHooksAllowed(age)||!updatePortSceneHand(labRig,{...$state.snapshot(hand),portId})) setScene();
+  function editHand(portId: string, hand: Rig3DPortSceneHand, change: Partial<Rig3DPortSceneHand>) {
+    Object.assign(hand, change);
+    if (!sceneActive || !labRig || !adultAddon || !isAdultHooksAllowed(age) || !updatePortSceneHand(labRig, { ...$state.snapshot(hand), portId }))
+      setScene();
   }
-  function removeHand(portId:string,i:number){
-    const port=sceneData.ports.find(p=>p.portId===portId);
-    port?.hands?.splice(i,1);
-    if(!port?.hands?.length&&!port?.objects?.length&&!port?.contacts?.length)
-      sceneData.ports=sceneData.ports.filter(p=>p.portId!==portId);
+  function removeHand(portId: string, i: number) {
+    const port = sceneData.ports.find((p) => p.portId === portId);
+    port?.hands?.splice(i, 1);
+    if (!port?.hands?.length && !port?.objects?.length && !port?.contacts?.length)
+      sceneData.ports = sceneData.ports.filter((p) => p.portId !== portId);
     setScene();
   }
   function addObject() {
@@ -1484,8 +1504,12 @@
     const definitions = rig.getOrifices?.() ?? [];
     const ids = definitions.filter((def) => rig.getInspectionPort?.(def.id)).map((def) => def.id);
     if (ids.join('|') !== inspectionIds.join('|')) inspectionIds = ids;
-    outletAvailable = !!(adultAddon && rig.adultContactsAllowed && rig.getPorts?.().some(p => p.adultOnly && p.spec.digestiveOutlet && p.spec.canal.closedEnd && p.status === 'ready'));
-    if(!outletAvailable || !digestiveRoute || !interiorScopeActive || selectedOrificeId !== 'mouth') extendRoute=false;
+    outletAvailable = !!(
+      adultAddon &&
+      rig.adultContactsAllowed &&
+      rig.getPorts?.().some((p) => p.adultOnly && p.spec.digestiveOutlet && p.spec.canal.closedEnd && p.status === 'ready')
+    );
+    if (!outletAvailable || !digestiveRoute || !interiorScopeActive || selectedOrificeId !== 'mouth') extendRoute = false;
     const depth = rig.getInspectionPort?.(cameraRoute)?.canalLengthMm();
     inspectionDepth = depth ? Math.max(0, Math.floor(depth - 1.5)) : 120;
     if ((cameraMode.startsWith('port-') || interiorScopeActive) && !ids.includes(selectedOrificeId)) focusCamera('full');
@@ -1511,7 +1535,7 @@
       if (!definitions.some((definition) => definition.id === selectedOrificeId)) selectedOrificeId = definitions[0]?.id ?? '';
       for (const id of [...touchedOrificeIds]) if (!definitions.some((definition) => definition.id === id)) touchedOrificeIds.delete(id);
     }
-    handReports = sceneActive ? rig.getPortFingers?.() ?? [] : [];
+    handReports = sceneActive ? (rig.getPortFingers?.() ?? []) : [];
     orificeMetrics = rig.getOrificeMetrics?.() ?? {};
   }
 
@@ -1721,16 +1745,33 @@
   function coatPresetSpec(speciesId: keyof typeof SPECIES_COAT_TYPES, coatTypeId: string) {
     const t = SPECIES_COAT_TYPES[speciesId]?.find((c) => c.id === coatTypeId);
     if (!t) return { coatColor: 'species-palette' as const, coatHex: '', markingHex: '', markingPattern: 'auto' as const };
-    return { coatColor: 'species-palette' as const, coatHex: t.base, markingHex: t.accent, markingPattern: (t.pattern ?? 'auto') as CharacterVisualSpec['markingPattern'] };
+    return {
+      coatColor: 'species-palette' as const,
+      coatHex: t.base,
+      markingHex: t.accent,
+      markingPattern: (t.pattern ?? 'auto') as CharacterVisualSpec['markingPattern'],
+    };
   }
   const speciesPresets = [
     {
       label: 'Human',
-      spec: { ...speciesResetSpec, speciesModel: 'human' as const, coatColor: 'match-skin' as const, tailStyle: 'auto' as const, legStance: 'auto' as const },
+      spec: {
+        ...speciesResetSpec,
+        speciesModel: 'human' as const,
+        coatColor: 'match-skin' as const,
+        tailStyle: 'auto' as const,
+        legStance: 'auto' as const,
+      },
     },
     {
       label: 'Kemonomimi',
-      spec: { ...speciesResetSpec, speciesModel: 'kemonomimi' as const, coatColor: 'match-skin' as const, tailStyle: 'auto' as const, legStance: 'auto' as const },
+      spec: {
+        ...speciesResetSpec,
+        speciesModel: 'kemonomimi' as const,
+        coatColor: 'match-skin' as const,
+        tailStyle: 'auto' as const,
+        legStance: 'auto' as const,
+      },
     },
     {
       label: 'Anthro Wolf',
@@ -2105,21 +2146,33 @@
         </select>
       </label>
       {#if pair}
-        <button
-          type="button"
-          class="pill-btn"
-          onclick={() => pair?.release(true)}
-          disabled={!pair.canRelease}
-          title="Release both actors"
-        >
+        <button type="button" class="pill-btn" onclick={() => pair?.release(true)} disabled={!pair.canRelease} title="Release both actors">
           Release
         </button>
       {:else}
         <details class="reset-menu" bind:open={resetMenuOpen}>
           <summary class="pill-btn" title="Reset the pose, clean fluids, or both">Reset</summary>
           <div class="reset-items" role="group" aria-label="Reset">
-            <button type="button" class="pill-btn" onclick={() => { resetAll(); resetMenuOpen = false; }}>Reset pose</button>
-            <button type="button" class="pill-btn" onclick={() => { cleanAllFluids(); resetMenuOpen = false; }}>Clean fluids</button>
+            <button
+              type="button"
+              class="pill-btn"
+              onclick={() => {
+                resetAll();
+                resetMenuOpen = false;
+              }}
+            >
+              Reset pose
+            </button>
+            <button
+              type="button"
+              class="pill-btn"
+              onclick={() => {
+                cleanAllFluids();
+                resetMenuOpen = false;
+              }}
+            >
+              Clean fluids
+            </button>
             <button
               type="button"
               class="pill-btn"
@@ -2196,7 +2249,7 @@
           <StudioStage3D
             bind:this={stage}
             reviewMode="lab"
-            onSkinPoint={marking && activeTab==='character' && markTool ? (p)=>markTool?.place(p) : undefined}
+            onSkinPoint={marking && activeTab === 'character' && markTool ? (p) => markTool?.place(p) : undefined}
             onMatchCamera={focusCamera}
             framings={pair ? undefined : labFramings}
             {palette}
@@ -2516,8 +2569,7 @@
             bind:markTool
             bind:marking
             showSwatches={false}
-          >
-          </CharacterEditorTabs>
+          ></CharacterEditorTabs>
         {:else if activeTab === 'debug'}
           <LabDebugTab
             bind:checkFile
@@ -3274,17 +3326,51 @@
   }
   /* Keep the actor and editable rows on screen together in portrait. */
   @media (max-width: 600px) {
-    .animation-lab { padding: .36rem; gap: .35rem; }
-    .title-block { display:flex; justify-content:space-between; align-items:center; }
-    .lab-header { gap:.3rem; }
-    .transport {display:flex;flex-wrap:nowrap;overflow-x:auto;justify-content:start}
-    .transport > * {flex:none; white-space:nowrap}
-    .controls,.preview {padding:.35rem;gap:.28rem}
-    .animation-lab :global(.live-panel) {max-height:clamp(9rem,38dvh,22rem)}
-    .preview :global(.stage-toolbar) {flex-wrap:nowrap; overflow-x:auto}
-    .preview :global(.stage-toolbar > *) {flex:none;white-space:nowrap}
-    .preview :global(.rig3d-viewport) {height:clamp(8rem,22dvh,13rem);min-height:8rem;}
-    .tab-panel { scroll-padding-top: 3.6rem; }
+    .animation-lab {
+      padding: 0.36rem;
+      gap: 0.35rem;
+    }
+    .title-block {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .lab-header {
+      gap: 0.3rem;
+    }
+    .transport {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      justify-content: start;
+    }
+    .transport > * {
+      flex: none;
+      white-space: nowrap;
+    }
+    .controls,
+    .preview {
+      padding: 0.35rem;
+      gap: 0.28rem;
+    }
+    .animation-lab :global(.live-panel) {
+      max-height: clamp(9rem, 38dvh, 22rem);
+    }
+    .preview :global(.stage-toolbar) {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+    }
+    .preview :global(.stage-toolbar > *) {
+      flex: none;
+      white-space: nowrap;
+    }
+    .preview :global(.rig3d-viewport) {
+      height: clamp(8rem, 22dvh, 13rem);
+      min-height: 8rem;
+    }
+    .tab-panel {
+      scroll-padding-top: 3.6rem;
+    }
   }
   .reset-menu {
     position: relative;

@@ -24,7 +24,9 @@
       headMorph: look.headMorph,
     }),
   );
-  const overridesCount = $derived(fields.filter(([key]) => (look[key] ?? 'auto') !== 'auto').length + Number(!!look.legStance && look.legStance !== 'auto'));
+  const overridesCount = $derived(
+    fields.filter(([key]) => (look[key] ?? 'auto') !== 'auto').length + Number(!!look.legStance && look.legStance !== 'auto'),
+  );
   const restore = { lowerBody: 'auto', legStance: undefined, armPairs: 'auto', wingMount: 'auto', wingPairs: 'auto', headMorph: 'auto' };
   const label = (key: Key) => options[key].find((m) => m.id === String(plan[key]))?.label ?? String(plan[key]);
   function edit(key: Key, value: string) {
@@ -52,7 +54,9 @@
 </script>
 
 <details class="plan">
-  <summary>Body plan <span>{overridesCount ? overridesCount + (overridesCount === 1 ? ' override' : ' overrides') : 'Species defaults'}</span></summary>
+  <summary>
+    Body plan <span>{overridesCount ? overridesCount + (overridesCount === 1 ? ' override' : ' overrides') : 'Species defaults'}</span>
+  </summary>
   <p>Mix features across species. Auto follows the selected species. Appearance changes leave organ and repair choices in place.</p>
   <div class="features">
     <DeclarativeControlPanel {ids} variant="compact" columns="stack" overrides={fieldOverrides} showRendererHints={true} />

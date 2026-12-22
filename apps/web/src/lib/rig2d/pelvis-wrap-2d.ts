@@ -1,16 +1,7 @@
 import type { ArtStylePreset, RigPalette } from '@lifesim/bundled';
 import type { PelvisShell } from './model-sheet-2d';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
-import {
-  animeOutlineWidth,
-  clamp,
-  deriveShadowColor,
-  deriveSkinInk,
-  deriveSubsurfaceColor,
-  lerp,
-  mixHexColors,
-  rgbaOf,
-} from './anime-style-helpers';
+import { animeOutlineWidth, clamp, deriveShadowColor, deriveSkinInk, deriveSubsurfaceColor, lerp, mixHexColors, rgbaOf } from './anime-style-helpers';
 
 // Upper-left frontal key light matching SurfaceLight.
 const LX = -0.28;
@@ -105,17 +96,33 @@ export function projectPelvisBasis(frame: Pick<Rig2DActorFrame, 'projectPelvis' 
   const px = frame.projectPelvis(eps, 0, 0);
   const py = frame.projectPelvis(0, eps, 0);
   const pz = frame.projectPelvis(0, 0, eps);
-  const rx = (px.x - o.x) * inv, ry = (px.y - o.y) * inv, rz = (px.z - o.z) * inv;
-  const ux = (py.x - o.x) * inv, uy = (py.y - o.y) * inv, uz = (py.z - o.z) * inv;
-  const fx = (pz.x - o.x) * inv, fy = (pz.y - o.y) * inv, fz = (pz.z - o.z) * inv;
+  const rx = (px.x - o.x) * inv,
+    ry = (px.y - o.y) * inv,
+    rz = (px.z - o.z) * inv;
+  const ux = (py.x - o.x) * inv,
+    uy = (py.y - o.y) * inv,
+    uz = (py.z - o.z) * inv;
+  const fx = (pz.x - o.x) * inv,
+    fy = (pz.y - o.y) * inv,
+    fz = (pz.z - o.z) * inv;
   const k = frame.pxPerMetre || 1;
   const unit3 = (a: number, b: number, c: number): [number, number, number] => {
     const l = Math.hypot(a, b, c) || 1;
     return [a / l, b / l, c / l];
   };
   return {
-    ox: o.x, oy: o.y, oz: o.z,
-    rx, ry, rz, ux, uy, uz, fx, fy, fz,
+    ox: o.x,
+    oy: o.y,
+    oz: o.z,
+    rx,
+    ry,
+    rz,
+    ux,
+    uy,
+    uz,
+    fx,
+    fy,
+    fz,
     nr: unit3(rx, -ry, rz * k),
     nu: unit3(ux, -uy, uz * k),
     nf: unit3(fx, -fy, fz * k),
@@ -126,12 +133,7 @@ export function projectPelvisBasis(frame: Pick<Rig2DActorFrame, 'projectPelvis' 
  * Pure per-vertex wrap shading intensities in [0..1] from key-light dot product `ndotl`,
  * camera-facing `vz`, geometric crease `ao`, and cel mode flag. Exported for unit tests.
  */
-export function pelvisWrapShadeValue(
-  ndotl: number,
-  vz: number,
-  ao: number,
-  cel: boolean,
-): { shade: number; hi: number; sss: number } {
+export function pelvisWrapShadeValue(ndotl: number, vz: number, ao: number, cel: boolean): { shade: number; hi: number; sss: number } {
   const aoC = clamp(ao, 0, 1);
   if (cel) {
     const form = 0.56 * smooth01((0.4 - ndotl) / 0.08);
@@ -162,11 +164,7 @@ export interface PelvisOcclusionBuffer {
   h: number;
   ds: number;
   occZ: Float32Array;
-  maskPelvisOcclusion: (
-    layerCtx: CanvasRenderingContext2D,
-    surfaceZAt: (frameX: number, frameY: number) => number,
-    biasM?: number,
-  ) => void;
+  maskPelvisOcclusion: (layerCtx: CanvasRenderingContext2D, surfaceZAt: (frameX: number, frameY: number) => number, biasM?: number) => void;
   isPelvisPointOccluded: (lx: number, ly: number, lz: number, biasM?: number) => boolean;
 }
 
@@ -196,9 +194,14 @@ export function buildPelvisOcclusionBuffer(
   const SX = new Float32Array(nv);
   const SY = new Float32Array(nv);
   const ZM = new Float32Array(nv);
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
   for (let i = 0; i < nv; i++) {
-    const lx = pos[3 * i]!, ly = pos[3 * i + 1]!, lz = pos[3 * i + 2]!;
+    const lx = pos[3 * i]!,
+      ly = pos[3 * i + 1]!,
+      lz = pos[3 * i + 2]!;
     const fx = B.ox + lx * B.rx + ly * B.ux + lz * B.fx;
     const fy = B.oy + lx * B.ry + ly * B.uy + lz * B.fy;
     const fz = B.oz + lx * B.rz + ly * B.uz + lz * B.fz;
@@ -221,7 +224,8 @@ export function buildPelvisOcclusionBuffer(
   const by = Math.max(0, Math.floor(minY - pad));
   const ex = Math.min(canvasW, Math.ceil(maxX + pad));
   const ey = Math.min(canvasH, Math.ceil(maxY + pad));
-  const fw = ex - bx, fh = ey - by;
+  const fw = ex - bx,
+    fh = ey - by;
   if (fw < 2 || fh < 2 || fw * fh > 4.2e6) return null;
 
   const ds = Math.min(1, OCC_DIM / Math.max(fw, fh));
@@ -231,7 +235,9 @@ export function buildPelvisOcclusionBuffer(
 
   // 1. Posterior buttock cheeks + shell upper thighs (excluding central midline |lx| < 1.6 cm).
   for (let t = 0; t + 2 < tris.length; t += 3) {
-    const i0 = tris[t]!, i1 = tris[t + 1]!, i2 = tris[t + 2]!;
+    const i0 = tris[t]!,
+      i1 = tris[t + 1]!,
+      i2 = tris[t + 2]!;
     const cx = (pos[3 * i0]! + pos[3 * i1]! + pos[3 * i2]!) / 3;
     const cz = (pos[3 * i0 + 2]! + pos[3 * i1 + 2]! + pos[3 * i2 + 2]!) / 3;
     const cy = (pos[3 * i0 + 1]! + pos[3 * i1 + 1]! + pos[3 * i2 + 1]!) / 3;
@@ -239,9 +245,12 @@ export function buildPelvisOcclusionBuffer(
     const allTrunk = isTrunk[i0]! && isTrunk[i1]! && isTrunk[i2]!;
     if (allTrunk && (cz > -0.01 || cy > 0.05)) continue;
 
-    const x0 = (SX[i0]! - bx) * ds, y0 = (SY[i0]! - by) * ds;
-    const x1 = (SX[i1]! - bx) * ds, y1 = (SY[i1]! - by) * ds;
-    const x2 = (SX[i2]! - bx) * ds, y2 = (SY[i2]! - by) * ds;
+    const x0 = (SX[i0]! - bx) * ds,
+      y0 = (SY[i0]! - by) * ds;
+    const x1 = (SX[i1]! - bx) * ds,
+      y1 = (SY[i1]! - by) * ds;
+    const x2 = (SX[i2]! - bx) * ds,
+      y2 = (SY[i2]! - by) * ds;
     const area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if (Math.abs(area) < 0.04) continue;
     const invA = 1 / area;
@@ -249,7 +258,9 @@ export function buildPelvisOcclusionBuffer(
     const xMax = Math.min(w - 1, Math.ceil(Math.max(x0, x1, x2)));
     const yMin = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
     const yMax = Math.min(h - 1, Math.ceil(Math.max(y0, y1, y2)));
-    const z0 = ZM[i0]!, z1 = ZM[i1]!, z2 = ZM[i2]!;
+    const z0 = ZM[i0]!,
+      z1 = ZM[i1]!,
+      z2 = ZM[i2]!;
 
     for (let y = yMin; y <= yMax; y++) {
       const py = y + 0.5;
@@ -274,19 +285,30 @@ export function buildPelvisOcclusionBuffer(
     tEnd: number,
   ) => {
     if (!seg) return;
-    const fx0 = seg.start.x, fy0 = seg.start.y, fz0 = seg.start.z;
-    const fx1 = seg.end.x, fy1 = seg.end.y, fz1 = seg.end.z;
-    const sx0 = T.a * fx0 + T.c * fy0 + T.e, sy0 = T.b * fx0 + T.d * fy0 + T.f;
-    const sx1 = T.a * fx1 + T.c * fy1 + T.e, sy1 = T.b * fx1 + T.d * fy1 + T.f;
-    const gx0 = (sx0 - bx) * ds, gy0 = (sy0 - by) * ds;
-    const gx1 = (sx1 - bx) * ds, gy1 = (sy1 - by) * ds;
-    const ux = gx1 - gx0, uy = gy1 - gy0;
+    const fx0 = seg.start.x,
+      fy0 = seg.start.y,
+      fz0 = seg.start.z;
+    const fx1 = seg.end.x,
+      fy1 = seg.end.y,
+      fz1 = seg.end.z;
+    const sx0 = T.a * fx0 + T.c * fy0 + T.e,
+      sy0 = T.b * fx0 + T.d * fy0 + T.f;
+    const sx1 = T.a * fx1 + T.c * fy1 + T.e,
+      sy1 = T.b * fx1 + T.d * fy1 + T.f;
+    const gx0 = (sx0 - bx) * ds,
+      gy0 = (sy0 - by) * ds;
+    const gx1 = (sx1 - bx) * ds,
+      gy1 = (sy1 - by) * ds;
+    const ux = gx1 - gx0,
+      uy = gy1 - gy0;
     const len = Math.hypot(ux, uy);
     if (len < 0.5) return;
 
-    const fdx = fx1 - fx0, fdy = fy1 - fy0;
+    const fdx = fx1 - fx0,
+      fdy = fy1 - fy0;
     const fLen = Math.hypot(fdx, fdy) || 1;
-    const fnx = -fdy / fLen, fny = fdx / fLen;
+    const fnx = -fdy / fLen,
+      fny = fdx / fLen;
     const pxScale = Math.hypot(T.a * fnx + T.c * fny, T.b * fnx + T.d * fny) * ds;
     const maxR = Math.max(seg.radiusStart, seg.radiusEnd) * pxScale * 1.15;
 
@@ -297,7 +319,8 @@ export function buildPelvisOcclusionBuffer(
     if (xMax < xMin || yMax < yMin) return;
 
     const invLen2 = 1 / (ux * ux + uy * uy);
-    const nx = -uy / len, ny = ux / len;
+    const nx = -uy / len,
+      ny = ux / len;
     const STEPS = 16;
     const eNeg = new Float32Array(STEPS + 1);
     const ePos = new Float32Array(STEPS + 1);
@@ -322,7 +345,8 @@ export function buildPelvisOcclusionBuffer(
         if (t < tStart || t > tEnd) continue;
         const off = pxX * nx + py * ny;
         const tf = clamp(t, 0, 1) * STEPS;
-        const i0 = Math.min(STEPS - 1, Math.floor(tf)), ft = tf - i0;
+        const i0 = Math.min(STEPS - 1, Math.floor(tf)),
+          ft = tf - i0;
         const lo = lerp(eNeg[i0]!, eNeg[i0 + 1]!, ft);
         const hi = lerp(ePos[i0]!, ePos[i0 + 1]!, ft);
         if (off < lo || off > hi) continue;
@@ -343,7 +367,10 @@ export function buildPelvisOcclusionBuffer(
   rasterLimb(frame.bones.rShin, legEdges?.r?.lower, 0.0, 0.5);
 
   const det = T.a * T.d - T.b * T.c || 1;
-  const invA = T.d / det, invB = -T.b / det, invC = -T.c / det, invD = T.a / det;
+  const invA = T.d / det,
+    invB = -T.b / det,
+    invC = -T.c / det,
+    invD = T.a / det;
   const invE = (T.c * T.f - T.d * T.e) / det;
   const invF = (T.b * T.e - T.a * T.f) / det;
 
@@ -359,11 +386,7 @@ export function buildPelvisOcclusionBuffer(
     return occZ[gy * w + gx]! > fz + biasM;
   };
 
-  const maskPelvisOcclusion = (
-    layerCtx: CanvasRenderingContext2D,
-    surfaceZAt: (frameX: number, frameY: number) => number,
-    biasM = 0.008,
-  ) => {
+  const maskPelvisOcclusion = (layerCtx: CanvasRenderingContext2D, surfaceZAt: (frameX: number, frameY: number) => number, biasM = 0.008) => {
     const mc = ensureCpuCanvas('occ', w, h);
     if (!mc) return;
     const mctx = mc.getContext('2d', CPU_2D) as CanvasRenderingContext2D | null;
@@ -386,7 +409,10 @@ export function buildPelvisOcclusionBuffer(
         const a = Math.round(smooth01(dz / 0.012) * 255);
         if (a <= 0) continue;
         const o = (row + x) * 4;
-        mp[o] = 255; mp[o + 1] = 255; mp[o + 2] = 255; mp[o + 3] = a;
+        mp[o] = 255;
+        mp[o + 1] = 255;
+        mp[o + 2] = 255;
+        mp[o + 3] = a;
       }
     }
     blurPremulRGBA(mp, w, h, 1);
@@ -420,7 +446,8 @@ export function drawPelvisWrap2D(
   if (!shell || typeof ctx.getTransform !== 'function' || typeof ctx.drawImage !== 'function' || !ctx.canvas) {
     return false;
   }
-  const cw = ctx.canvas.width, ch = ctx.canvas.height;
+  const cw = ctx.canvas.width,
+    ch = ctx.canvas.height;
   if (!(cw > 0 && ch > 0)) return false;
 
   const { pos, norm, isTrunk, fade, ao, tris } = shell;
@@ -439,9 +466,14 @@ export function drawPelvisWrap2D(
   const HI = new Float32Array(nv);
   const SS = new Float32Array(nv);
 
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
   for (let i = 0; i < nv; i++) {
-    const lx = pos[3 * i]!, ly = pos[3 * i + 1]!, lz = pos[3 * i + 2]!;
+    const lx = pos[3 * i]!,
+      ly = pos[3 * i + 1]!,
+      lz = pos[3 * i + 2]!;
     const fx = B.ox + lx * B.rx + ly * B.ux + lz * B.fx;
     const fy = B.oy + lx * B.ry + ly * B.uy + lz * B.fy;
     const fz = (B.oz + lx * B.rz + ly * B.uz + lz * B.fz) * k;
@@ -451,7 +483,9 @@ export function drawPelvisWrap2D(
     Y[i] = sy;
     Z[i] = fz;
 
-    const nx = norm[3 * i]!, ny = norm[3 * i + 1]!, nz = norm[3 * i + 2]!;
+    const nx = norm[3 * i]!,
+      ny = norm[3 * i + 1]!,
+      nz = norm[3 * i + 2]!;
     const vx = nx * B.nr[0] + ny * B.nu[0] + nz * B.nf[0];
     const vy = nx * B.nr[1] + ny * B.nu[1] + nz * B.nf[1];
     const vz = nx * B.nr[2] + ny * B.nu[2] + nz * B.nf[2];
@@ -475,7 +509,8 @@ export function drawPelvisWrap2D(
   const by = Math.max(0, Math.floor(minY) - 1);
   const ex = Math.min(cw, Math.ceil(maxX) + 1);
   const ey = Math.min(ch, Math.ceil(maxY) + 1);
-  const fw = ex - bx, fh = ey - by;
+  const fw = ex - bx,
+    fh = ey - by;
   if (fw < 2 || fh < 2 || fw * fh > 4.2e6) return false;
 
   const ds = Math.min(1, MAX_DIM / Math.max(fw, fh));
@@ -506,15 +541,22 @@ export function drawPelvisWrap2D(
 
   const occBuf = opts?.occBuf;
   for (let t = 0; t + 2 < tris.length; t += 3) {
-    const i0 = tris[t]!, i1 = tris[t + 1]!, i2 = tris[t + 2]!;
+    const i0 = tris[t]!,
+      i1 = tris[t + 1]!,
+      i2 = tris[t + 2]!;
     if (trunkOnly && (!isTrunk[i0] || !isTrunk[i1] || !isTrunk[i2])) continue;
     if (VZ[i0]! + VZ[i1]! + VZ[i2]! < -0.25) continue;
-    const f0 = fade[i0]!, f1 = fade[i1]!, f2 = fade[i2]!;
+    const f0 = fade[i0]!,
+      f1 = fade[i1]!,
+      f2 = fade[i2]!;
     const triIsTrunk = !!(isTrunk[i0] && isTrunk[i1] && isTrunk[i2]);
 
-    const x0 = (X[i0]! - bx) * ds, y0 = (Y[i0]! - by) * ds;
-    const x1 = (X[i1]! - bx) * ds, y1 = (Y[i1]! - by) * ds;
-    const x2 = (X[i2]! - bx) * ds, y2 = (Y[i2]! - by) * ds;
+    const x0 = (X[i0]! - bx) * ds,
+      y0 = (Y[i0]! - by) * ds;
+    const x1 = (X[i1]! - bx) * ds,
+      y1 = (Y[i1]! - by) * ds;
+    const x2 = (X[i2]! - bx) * ds,
+      y2 = (Y[i2]! - by) * ds;
     const area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if (Math.abs(area) < 0.05) continue;
 
@@ -523,10 +565,18 @@ export function drawPelvisWrap2D(
     const xMax = Math.min(w - 1, Math.ceil(Math.max(x0, x1, x2)));
     const yMin = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
     const yMax = Math.min(h - 1, Math.ceil(Math.max(y0, y1, y2)));
-    const z0 = Z[i0]!, z1 = Z[i1]!, z2 = Z[i2]!;
-    const sh0 = SH[i0]!, sh1 = SH[i1]!, sh2 = SH[i2]!;
-    const hi0 = HI[i0]!, hi1 = HI[i1]!, hi2 = HI[i2]!;
-    const ss0 = SS[i0]!, ss1 = SS[i1]!, ss2 = SS[i2]!;
+    const z0 = Z[i0]!,
+      z1 = Z[i1]!,
+      z2 = Z[i2]!;
+    const sh0 = SH[i0]!,
+      sh1 = SH[i1]!,
+      sh2 = SH[i2]!;
+    const hi0 = HI[i0]!,
+      hi1 = HI[i1]!,
+      hi2 = HI[i2]!;
+    const ss0 = SS[i0]!,
+      ss1 = SS[i1]!,
+      ss2 = SS[i2]!;
 
     for (let y = yMin; y <= yMax; y++) {
       const py = y + 0.5;
@@ -550,16 +600,24 @@ export function drawPelvisWrap2D(
           const oy = Math.round((sy - occBuf.by) * occBuf.ds - 0.5);
           if (ox >= 0 && ox < occBuf.w && oy >= 0 && oy < occBuf.h) {
             if (occBuf.occZ[oy * occBuf.w + ox]! > z / k + 0.008) {
-              px[o] = 0; px[o + 1] = 0; px[o + 2] = 0; px[o + 3] = 0;
+              px[o] = 0;
+              px[o + 1] = 0;
+              px[o + 2] = 0;
+              px[o + 3] = 0;
               continue;
             }
           }
         }
 
-        const fw0 = Math.max(0, w0), fw1 = Math.max(0, w1), fw2 = Math.max(0, w2);
+        const fw0 = Math.max(0, w0),
+          fw1 = Math.max(0, w1),
+          fw2 = Math.max(0, w2);
         const f = fw0 * f0 + fw1 * f1 + fw2 * f2;
         if (f < 0.01) {
-          px[o] = 0; px[o + 1] = 0; px[o + 2] = 0; px[o + 3] = 0;
+          px[o] = 0;
+          px[o + 1] = 0;
+          px[o + 2] = 0;
+          px[o + 3] = 0;
           continue;
         }
 
@@ -623,14 +681,18 @@ function blurPremulRGBA(px: Uint8ClampedArray, w: number, h: number, passes: num
     for (let y = 0; y < h; y++) {
       const r = y * rowStride;
       for (let x = 0; x < w; x++) {
-        const xm = Math.max(0, x - 1) * 4, xc = x * 4, xp = Math.min(w - 1, x + 1) * 4;
+        const xm = Math.max(0, x - 1) * 4,
+          xc = x * 4,
+          xp = Math.min(w - 1, x + 1) * 4;
         for (let c = 0; c < 4; c++) {
           bufB[r + xc + c] = (bufA[r + xm + c]! + 2 * bufA[r + xc + c]! + bufA[r + xp + c]!) * 0.25;
         }
       }
     }
     for (let y = 0; y < h; y++) {
-      const ym = Math.max(0, y - 1) * rowStride, yc = y * rowStride, yp = Math.min(h - 1, y + 1) * rowStride;
+      const ym = Math.max(0, y - 1) * rowStride,
+        yc = y * rowStride,
+        yp = Math.min(h - 1, y + 1) * rowStride;
       for (let x = 0; x < w; x++) {
         const xc = x * 4;
         for (let c = 0; c < 4; c++) {
@@ -642,7 +704,10 @@ function blurPremulRGBA(px: Uint8ClampedArray, w: number, h: number, passes: num
   for (let i = 0; i < n; i += 4) {
     const a = bufA[i + 3]!;
     if (a < 0.5) {
-      px[i] = 0; px[i + 1] = 0; px[i + 2] = 0; px[i + 3] = 0;
+      px[i] = 0;
+      px[i + 1] = 0;
+      px[i + 2] = 0;
+      px[i + 3] = 0;
     } else {
       const inv = 255 / a;
       px[i] = Math.round(bufA[i]! * inv);
@@ -653,19 +718,18 @@ function blurPremulRGBA(px: Uint8ClampedArray, w: number, h: number, passes: num
   }
 }
 
-function fillTaperedPolyCurve(
-  ctx: CanvasRenderingContext2D,
-  pts: [number, number][],
-  maxW: number,
-  fillStyle: string,
-) {
+function fillTaperedPolyCurve(ctx: CanvasRenderingContext2D, pts: [number, number][], maxW: number, fillStyle: string) {
   if (pts.length < 3 || maxW <= 0) return;
   const sampleAt = (t: number): [number, number] => {
     const u = clamp(t, 0, 1) * (pts.length - 1);
     const i = Math.min(pts.length - 2, Math.floor(u));
     const f = u - i;
-    const p0 = pts[Math.max(0, i - 1)]!, p1 = pts[i]!, p2 = pts[i + 1]!, p3 = pts[Math.min(pts.length - 1, i + 2)]!;
-    const f2 = f * f, f3 = f2 * f;
+    const p0 = pts[Math.max(0, i - 1)]!,
+      p1 = pts[i]!,
+      p2 = pts[i + 1]!,
+      p3 = pts[Math.min(pts.length - 1, i + 2)]!;
+    const f2 = f * f,
+      f3 = f2 * f;
     return [
       0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * f + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * f2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * f3),
       0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * f + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * f2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * f3),
@@ -677,9 +741,13 @@ function fillTaperedPolyCurve(
   const right: [number, number][] = [];
   for (let i = 0; i <= N; i++) {
     const p = spine[i]!;
-    const a = spine[Math.max(0, i - 1)]!, b = spine[Math.min(N, i + 1)]!;
-    const tx = b[0] - a[0], ty = b[1] - a[1], len = Math.hypot(tx, ty) || 1;
-    const nx = -ty / len, ny = tx / len;
+    const a = spine[Math.max(0, i - 1)]!,
+      b = spine[Math.min(N, i + 1)]!;
+    const tx = b[0] - a[0],
+      ty = b[1] - a[1],
+      len = Math.hypot(tx, ty) || 1;
+    const nx = -ty / len,
+      ny = tx / len;
     const hw = maxW * 0.5 * Math.sin((i / N) * Math.PI);
     left.push([p[0] + nx * hw, p[1] + ny * hw]);
     right.push([p[0] - nx * hw, p[1] - ny * hw]);
@@ -695,15 +763,7 @@ function fillTaperedPolyCurve(
   ctx.restore();
 }
 
-function drawSoftWash(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  rx: number,
-  ry: number,
-  hex: string,
-  alpha: number,
-) {
+function drawSoftWash(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, hex: string, alpha: number) {
   if (!(rx > 0 && ry > 0 && alpha > 0.005)) return;
   ctx.save();
   ctx.translate(x, y);
@@ -747,13 +807,13 @@ function drawPelvisCreaseAccents(
     B.oy + lx * B.ry + ly * B.uy + lz * B.fy,
     B.oz + lx * B.rz + ly * B.uz + lz * B.fz,
   ];
-  const facingOf = (nx: number, ny: number, nz: number) =>
-    nx * B.nr[2] + ny * B.nu[2] + nz * B.nf[2];
+  const facingOf = (nx: number, ny: number, nz: number) => nx * B.nr[2] + ny * B.nu[2] + nz * B.nf[2];
 
   const creaseSegs: { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }[] = [];
   const recordPolylineZ = (pts3: [number, number, number][]) => {
     for (let i = 0; i < pts3.length - 1; i++) {
-      const a = pts3[i]!, b = pts3[i + 1]!;
+      const a = pts3[i]!,
+        b = pts3[i + 1]!;
       creaseSegs.push({ x0: a[0], y0: a[1], z0: a[2], x1: b[0], y1: b[1], z1: b[2] });
     }
   };
@@ -798,9 +858,7 @@ function drawPelvisCreaseAccents(
       );
     }
   }
-  const needsOccMask =
-    !!occBuf &&
-    creasePtsLocal.some(([lx, ly, lz]) => occBuf.isPelvisPointOccluded(lx, ly, lz, -0.015));
+  const needsOccMask = !!occBuf && creasePtsLocal.some(([lx, ly, lz]) => occBuf.isPelvisPointOccluded(lx, ly, lz, -0.015));
 
   const canMaskLayer =
     needsOccMask &&
@@ -848,12 +906,14 @@ function drawPelvisCreaseAccents(
         }
         recordPolylineZ(pts3);
         const visPts: [number, number][] = pts3.map(([x, y]) => [x, y]);
-        const p0 = visPts[0]!, p1 = visPts[visPts.length - 1]!;
+        const p0 = visPts[0]!,
+          p1 = visPts[visPts.length - 1]!;
         targetCtx.save();
         targetCtx.beginPath();
         targetCtx.moveTo(p0[0], p0[1]);
         for (let i = 1; i < visPts.length - 1; i++) {
-          const cur = visPts[i]!, nxt = visPts[i + 1]!;
+          const cur = visPts[i]!,
+            nxt = visPts[i + 1]!;
           targetCtx.quadraticCurveTo(cur[0], cur[1], (cur[0] + nxt[0]) * 0.5, (cur[1] + nxt[1]) * 0.5);
         }
         targetCtx.lineTo(p1[0], p1[1]);
@@ -943,7 +1003,8 @@ function drawPelvisCreaseAccents(
         let bestZ = -Infinity;
         for (let i = 0; i < creaseSegs.length; i++) {
           const s = creaseSegs[i]!;
-          const dx = s.x1 - s.x0, dy = s.y1 - s.y0;
+          const dx = s.x1 - s.x0,
+            dy = s.y1 - s.y0;
           const len2 = dx * dx + dy * dy || 1e-6;
           const t = clamp(((fx - s.x0) * dx + (fy - s.y0) * dy) / len2, 0, 1);
           const cx = s.x0 + dx * t - fx;

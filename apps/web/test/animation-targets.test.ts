@@ -9,9 +9,10 @@ describe('temporary clip targets', () => {
     const root = new Group();
     root.rotation.y = Math.PI / 2;
     root.position.set(-2, 1, 3);
-    const intent = new AnimationTargets(root, side => side !== 'right');
+    const intent = new AnimationTargets(root, (side) => side !== 'right');
     const clip: Rig3DAnimationHook = {
-      id: 'neutral', label: 'Test',
+      id: 'neutral',
+      label: 'Test',
       apply(ctx) {
         const p = ctx.rigLocalToWorld!({ x: 0, y: 0, z: 0.25 });
         ctx.setHandIkTarget!('left', p);
@@ -33,7 +34,9 @@ describe('temporary clip targets', () => {
     const intent = new AnimationTargets(new Group(), () => true);
     let eligible = true;
     const clip: Rig3DAnimationHook = {
-      id: 'test', label: 'Test', available: () => eligible,
+      id: 'test',
+      label: 'Test',
+      available: () => eligible,
       apply(ctx) {
         ctx.setPhysiologyOverride!({ breathDepthScale: 0.8 });
         ctx.setLookAtTarget!(new Vector3(NaN, 0, 0));
@@ -48,10 +51,18 @@ describe('temporary clip targets', () => {
     eligible = false;
     expect(intent.select(clip, frame.palette, {})).toBeUndefined();
     expect(intent.physiology).toBeNull();
-    expect(() => intent.sample({ ...clip, apply(ctx) {
-      clip.apply!(ctx);
-      throw Error('cancel');
-    } }, frame)).toThrow('cancel');
+    expect(() =>
+      intent.sample(
+        {
+          ...clip,
+          apply(ctx) {
+            clip.apply!(ctx);
+            throw Error('cancel');
+          },
+        },
+        frame,
+      ),
+    ).toThrow('cancel');
     expect(intent.physiology).toBeNull();
   });
 });

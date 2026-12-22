@@ -18,10 +18,16 @@ export function buildEyewear(
   const swept = style === 'cat-eye';
   const dark = style === 'sunglasses' || style === 'shades';
   const frame = trackMat(new T.MeshStandardMaterial({ color: '#272b36', roughness: 0.28, metalness: 0.65 }));
-  const lens = trackMat(new T.MeshPhysicalMaterial({
-    color: dark ? '#172941' : '#e8f2ff', transparent: true, opacity: dark ? 0.79 : 0.16,
-    depthWrite: false, roughness: 0.05, clearcoat: 1,
-  }));
+  const lens = trackMat(
+    new T.MeshPhysicalMaterial({
+      color: dark ? '#172941' : '#e8f2ff',
+      transparent: true,
+      opacity: dark ? 0.79 : 0.16,
+      depthWrite: false,
+      roughness: 0.05,
+      clearcoat: 1,
+    }),
+  );
   const mid = left.clone().lerp(right, 0.5);
   const spacing = Math.max(0.052, Math.abs(left.x - right.x));
   const z = shield ? opticFront + 0.006 : Math.max(left.z, right.z) + 0.028;
@@ -36,7 +42,7 @@ export function buildEyewear(
     part.name = name;
     group.add(part);
   };
-  const shape = (t: number) => round || swept ? t : Math.sign(t) * Math.pow(Math.abs(t), 0.51);
+  const shape = (t: number) => (round || swept ? t : Math.sign(t) * Math.pow(Math.abs(t), 0.51));
   function outline(side: number, angle: number) {
     const x = shape(Math.cos(angle));
     const y = shape(Math.sin(angle));
@@ -44,9 +50,9 @@ export function buildEyewear(
     return v(side * center + w * x, h * (y + lift));
   }
   for (const side of shield ? [0] : [-1, 1]) {
-    const ring = Array.from({ length: 32 }, (_, i) => outline(side, i * Math.PI / 16));
+    const ring = Array.from({ length: 32 }, (_, i) => outline(side, (i * Math.PI) / 16));
     const geometry = trackGeo(new T.BufferGeometry().setFromPoints([v(side * center, 0), ...ring]));
-    geometry.setIndex(ring.flatMap((_, i) => [0, i + 1, (i + 1) % ring.length + 1]));
+    geometry.setIndex(ring.flatMap((_, i) => [0, i + 1, ((i + 1) % ring.length) + 1]));
     geometry.computeVertexNormals();
     const glass = new T.Mesh(geometry, lens);
     glass.name = 'glasses_lens_' + side;
@@ -56,9 +62,7 @@ export function buildEyewear(
   for (const side of [-1, 1]) {
     const hinge = outline(shield ? 0 : side, side > 0 ? 0 : Math.PI);
     const temple = side * Math.max(0.88 * headRadius, Math.abs(hinge.x - mid.x));
-    wire('glasses_arm_' + side, [
-      hinge, v(temple, 0.003, z - 0.013), v(temple, 0.004, 0.012), v(temple, -0.004, -0.006),
-    ], 0.0014);
+    wire('glasses_arm_' + side, [hinge, v(temple, 0.003, z - 0.013), v(temple, 0.004, 0.012), v(temple, -0.004, -0.006)], 0.0014);
   }
   if (!shield) wire('glasses_bridge', [outline(-1, 0), v(0, h * 0.2, z + 0.002), outline(1, Math.PI)], 0.0015);
   return group;

@@ -146,11 +146,7 @@ function makeRng(seed: number): () => number {
 export function resolveCoatMarkings2D(palette: RigPalette, style: ArtStylePreset): CoatMarkingSpec | null {
   const pig = palette.speciesPigment;
   if (!pig || !pig.motif || pig.motif === 'none') return null;
-  if (
-    palette.upperSkin &&
-    palette.coatColor !== 'species-markings' &&
-    resolveBodyPlanDescriptor(palette).headMorph === 'human'
-  ) {
+  if (palette.upperSkin && palette.coatColor !== 'species-markings' && resolveBodyPlanDescriptor(palette).headMorph === 'human') {
     return null;
   }
   const motif = pig.motif;
@@ -633,7 +629,14 @@ export function paintTorsoCoatMarkings2D(
       ctx.moveTo(opts.cx - w * 1.1, opts.shY + h * 0.18);
       ctx.bezierCurveTo(opts.cx - w * 0.2, opts.waistY, opts.cx + w * 0.3, opts.shY + h * 0.32, opts.cx + w * 1.1, opts.hipY);
       ctx.moveTo(opts.cx - w * 0.9, opts.hipY + h * 0.08);
-      ctx.bezierCurveTo(opts.cx - w * 0.1, opts.waistY + h * 0.1, opts.cx + w * 0.35, opts.hipY + h * 0.22, opts.cx + w * 1.0, opts.waistY + h * 0.04);
+      ctx.bezierCurveTo(
+        opts.cx - w * 0.1,
+        opts.waistY + h * 0.1,
+        opts.cx + w * 0.35,
+        opts.hipY + h * 0.22,
+        opts.cx + w * 1.0,
+        opts.waistY + h * 0.04,
+      );
       ctx.stroke();
       break;
     }

@@ -105,7 +105,10 @@ describe('Phase 8 unified species registry', () => {
     expect(drawnSkin(skelPal)).toBe(SPECIES_PIGMENTS.skeleton.base);
 
     // Mutating speciesModel on an existing palette must not inherit stale speciesCapabilities.
-    const spreadSkel = { ...rigPaletteFromVisualSpec({ speciesModel: 'human' }, { age: 25, dressState: 'clothed' }), speciesModel: 'skeleton' as SpeciesModelId };
+    const spreadSkel = {
+      ...rigPaletteFromVisualSpec({ speciesModel: 'human' }, { age: 25, dressState: 'clothed' }),
+      speciesModel: 'skeleton' as SpeciesModelId,
+    };
     expect(speciesCapabilitiesFor(spreadSkel).skeletal).toBe(true);
     expect(resolveSpeciesCapabilities(spreadSkel).skeletal).toBe(true);
     const customCaps = { ...speciesCapabilitiesFor('human'), clawSharpness: 0.77, defaultPelvicOutlet: 'cloaca' as const };
@@ -128,9 +131,17 @@ describe('Phase 8 unified species registry', () => {
     // 4. 3D anthro heads tuck human outer ears while preserving vertex count and earlobe landmarks.
     const render = resolveArtStyle('soft-anime-cel').render;
     const profile = resolveStyleProfile(render);
-    const humanEv = evaluateUniversalHuman(rigPaletteFromVisualSpec({ speciesModel: 'human', headMorph: 'human' }, { age: 25, dressState: 'clothed' }), render, profile);
+    const humanEv = evaluateUniversalHuman(
+      rigPaletteFromVisualSpec({ speciesModel: 'human', headMorph: 'human' }, { age: 25, dressState: 'clothed' }),
+      render,
+      profile,
+    );
     for (const headMorph of ['muzzle-canine', 'muzzle-feline', 'muzzle-lagomorph', 'kemonomimi'] as const) {
-      const ev = evaluateUniversalHuman(rigPaletteFromVisualSpec({ speciesModel: 'human', headMorph }, { age: 25, dressState: 'clothed' }), render, profile);
+      const ev = evaluateUniversalHuman(
+        rigPaletteFromVisualSpec({ speciesModel: 'human', headMorph }, { age: 25, dressState: 'clothed' }),
+        render,
+        profile,
+      );
       expect(ev.bodyPos.length, headMorph).toBe(humanEv.bodyPos.length);
       expect(ev.oralLandmarks.earLobeL.distanceTo(humanEv.oralLandmarks.earLobeL)).toBeLessThan(1e-5);
       // Compare left ear outer vertex max |x| (tucked inward relative to human head).
@@ -156,7 +167,13 @@ describe('Phase 8 unified species registry', () => {
     const originId = 'mod-gryphon-origin-test';
 
     const unPlan = registerSpeciesPlan({ id: planId, label: 'Test Taur', lowerBody: 'quadruped' });
-    const unLineage = registerSpeciesLineage({ id: lineageId, label: 'Gryphon', defaultSurface: 'feathers', defaultPelvicOutlet: 'cloaca', cloacaKind: 'avian' });
+    const unLineage = registerSpeciesLineage({
+      id: lineageId,
+      label: 'Gryphon',
+      defaultSurface: 'feathers',
+      defaultPelvicOutlet: 'cloaca',
+      cloacaKind: 'avian',
+    });
     const unOrigin = registerSpeciesOrigin({ id: originId, label: 'Mythic' });
     const unSpecies = registerSpecies({
       id,

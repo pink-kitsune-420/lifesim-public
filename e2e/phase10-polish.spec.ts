@@ -89,7 +89,14 @@ test('Phase 10 polish: comic/illustrated 2D, coat markings & presets, stepped au
     const img = comparePanel.locator(`[data-compare-mode="${id}"] img`);
     await expect(img).toBeVisible({ timeout: 15_000 });
     await expect
-      .poll(async () => img.evaluate((el) => (el as HTMLImageElement).getAttribute('src')?.startsWith('data:image/png;base64,') && (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0))
+      .poll(async () =>
+        img.evaluate(
+          (el) =>
+            (el as HTMLImageElement).getAttribute('src')?.startsWith('data:image/png;base64,') &&
+            (el as HTMLImageElement).complete &&
+            (el as HTMLImageElement).naturalWidth > 0,
+        ),
+      )
       .toBe(true);
   }
 

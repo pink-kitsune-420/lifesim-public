@@ -150,14 +150,16 @@ export function positionCameraForRig(
   function boundsCorners(root: THREE.Object3D) {
     root.updateWorldMatrix(true, true);
     const points: THREE.Vector3[] = [];
-    root.traverseVisible(o => {
+    root.traverseVisible((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       const geo = o.geometry;
       if (!geo.boundingBox) geo.computeBoundingBox();
       const { min, max } = geo.boundingBox;
-      for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
-        points.push(new THREE.Vector3(x, y, z).applyMatrix4(o.matrixWorld));
-      }
+      for (const x of [min.x, max.x])
+        for (const y of [min.y, max.y])
+          for (const z of [min.z, max.z]) {
+            points.push(new THREE.Vector3(x, y, z).applyMatrix4(o.matrixWorld));
+          }
     });
     return points;
   }
@@ -207,7 +209,7 @@ export function positionCameraForRig(
     // to the lens. Blend from the standing frame, retaining orbit and zoom.
     if (!view.focus && joints?.head && hipsPos && sockets) {
       const up = Math.abs(joints.head.y - hipsPos.y) / Math.max(0.001, joints.head.distanceTo(hipsPos));
-      const low = 1 - THREE.MathUtils.smoothstep(hipsPos.y - m.minY, 0.20 * frameHeight, 0.40 * frameHeight);
+      const low = 1 - THREE.MathUtils.smoothstep(hipsPos.y - m.minY, 0.2 * frameHeight, 0.4 * frameHeight);
       const recline = low * (1 - THREE.MathUtils.smoothstep(up, 0.28, 0.78));
       if (recline > 0) {
         const points = [joints.head, hipsPos];
@@ -247,7 +249,7 @@ export function positionCameraForRig(
     if (accents) {
       const center = new THREE.Vector3(targetX, targetY, targetZ);
       const points = boundsCorners(accents);
-      const top = Math.max(targetY, ...points.map(p => p.y));
+      const top = Math.max(targetY, ...points.map((p) => p.y));
       targetY += Math.max(0, top - targetY - 0.46 * headSpan) * 0.5;
       center.y = targetY;
       points.push(center.clone().setY(targetY - 0.52 * headSpan));
@@ -259,12 +261,14 @@ export function positionCameraForRig(
     if (radius && sockets?.mouthContact) {
       const { position, forward } = sockets.mouthContact;
       targetY -= 0.25 * radius;
-      const center = new THREE.Vector3(targetX,targetY,targetZ);
+      const center = new THREE.Vector3(targetX, targetY, targetZ);
       const at = position.clone().addScaledVector(forward, radius);
       const points: THREE.Vector3[] = [];
-      for (const x of [-radius,radius]) for (const y of [-radius,radius]) for (const z of [-radius,radius]) {
-        points.push(at.clone().add(new THREE.Vector3(x,y,z)));
-      }
+      for (const x of [-radius, radius])
+        for (const y of [-radius, radius])
+          for (const z of [-radius, radius]) {
+            points.push(at.clone().add(new THREE.Vector3(x, y, z)));
+          }
       dist = fitDistance(points, center, 0.009, dist * zoomFactor) / zoomFactor;
     }
   } else if (preset === 'bust') {

@@ -213,8 +213,8 @@ export function createDigestiveStudy(
         k = Math.min(guide.length - 2, Math.floor(f));
       let radius = THREE.MathUtils.lerp(guide[k]![3], guide[k + 1]![3], f - k) * xz * 0.001;
       if (fill) {
-        const gastric = THREE.MathUtils.smoothstep(f,3,5) * (1-THREE.MathUtils.smoothstep(f,6,8));
-        const colon = THREE.MathUtils.smoothstep(f,23,25) * (1-THREE.MathUtils.smoothstep(f,34,38));
+        const gastric = THREE.MathUtils.smoothstep(f, 3, 5) * (1 - THREE.MathUtils.smoothstep(f, 6, 8));
+        const colon = THREE.MathUtils.smoothstep(f, 23, 25) * (1 - THREE.MathUtils.smoothstep(f, 34, 38));
         radius *= 1 + gastric * (fill.stomachFill01 - 0.25) * 0.56 + colon * (fill.bowelFill01 - 0.2) * 0.32;
       }
       // A swept cross section must fit inside the bend's radius of curvature.

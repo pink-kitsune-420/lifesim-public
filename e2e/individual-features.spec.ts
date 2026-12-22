@@ -8,7 +8,8 @@ test('Studio mirrors optics in one edit and explains saved but unavailable fitti
   const action = (name: string) => page.getByRole('button', { name, exact: true }).first();
   const panel = page.locator('#lab-panel');
   const sectionFor: Record<string, string> = { 'Face & Hair': 'Browse Face', 'Species & Body Plan': 'Browse Species & Body Plan' };
-  const charTab = (name: string) => page.getByRole('navigation', { name: 'Studio navigation' }).getByRole('button', { name: sectionFor[name] ?? name, exact: true });
+  const charTab = (name: string) =>
+    page.getByRole('navigation', { name: 'Studio navigation' }).getByRole('button', { name: sectionFor[name] ?? name, exact: true });
   await charTab('Face & Hair').click();
   await panel.locator('summary').filter({ hasText: 'Eyes and optics' }).click();
   await select('Left eye design').selectOption('camera');
@@ -85,10 +86,13 @@ test('species search keeps manual body choices and supports an undoable change',
   await page.locator('details.plan summary').first().click();
   await field('Arm count').selectOption('3');
   await field('Find a species').fill('quadruped');
-  await page.getByRole('group', {name:'Matching species'}).getByRole('button', {name:/Centaur/}).click();
+  await page
+    .getByRole('group', { name: 'Matching species' })
+    .getByRole('button', { name: /Centaur/ })
+    .click();
   await expect(field('Species / Model Type')).toHaveValue('centaur');
   await expect(field('Arm count')).toHaveValue('3');
-  await page.getByRole('button', {name:'Undo',exact:true}).first().click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).first().click();
   await expect(field('Species / Model Type')).toHaveValue('human');
   await expect(field('Arm count')).toHaveValue('3');
 });

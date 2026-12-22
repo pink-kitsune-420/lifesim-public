@@ -19,7 +19,11 @@ it('shares derived values only within one extension and one evaluation pass', ()
 
 it('supports single-argument fields and isolates provider errors', () => {
   const visible = fieldVisibility({ on: false });
-  expect(visible(v => !!v.on)).toBe(false);
-  expect(visible(() => { throw Error('missing mod'); })).toBe(true);
+  expect(visible((v) => !!v.on)).toBe(false);
+  expect(
+    visible(() => {
+      throw Error('missing mod');
+    }),
+  ).toBe(true);
   expect(visible(undefined)).toBe(true);
 });

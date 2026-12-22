@@ -25,7 +25,12 @@ const out = args.out || 'set-view-sheets';
 const modes = (args.modes || '2D,2.5D,3D').split(',');
 const wantedSets = args.sets ? args.sets.split(',') : null;
 const presets = args.presets ? args.presets.split(',').map((p) => p.trim()) : [null];
-const styles = args.styles ? args.styles.split(',').map((s) => s.trim()).filter(Boolean) : [null];
+const styles = args.styles
+  ? args.styles
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : [null];
 mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--enable-unsafe-swiftshader'] });

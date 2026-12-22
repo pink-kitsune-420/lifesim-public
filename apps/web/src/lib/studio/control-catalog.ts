@@ -92,12 +92,7 @@ export interface EvaluatedControlState {
   rendererHint: string | undefined;
 }
 
-export function evaluateControlState(
-  registry: Registry,
-  id: string,
-  read: Reader,
-  context?: ControlContext,
-): EvaluatedControlState | undefined {
+export function evaluateControlState(registry: Registry, id: string, read: Reader, context?: ControlContext): EvaluatedControlState | undefined {
   const def = registry.get(id);
   if (!def) return undefined;
   const rendererSupport = def.rendererSupport ?? 'both';

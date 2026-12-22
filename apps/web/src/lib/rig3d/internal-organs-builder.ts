@@ -209,7 +209,7 @@ export function createInternalOrgansController(opts: {
   );
   // The spine pivot is already posterior. Leave space for the back wall
   // behind the convex renal surface, including the cartridge cooling fins.
-  const renalDepth = (processor ? -0.006 : -0.010) * xz;
+  const renalDepth = (processor ? -0.006 : -0.01) * xz;
   for (const side of [-1, 1]) {
     const geo = trackGeo(processor ? new THREE.CylinderGeometry(0.019 * xz, 0.019 * xz, 0.076 * sy, 16, 20) : new THREE.SphereGeometry(1, 20, 16));
     const p = geo.attributes.position!;

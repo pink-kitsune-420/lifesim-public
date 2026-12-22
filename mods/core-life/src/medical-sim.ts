@@ -969,9 +969,18 @@ export function activeSubstancesOf(game: Game, who: Id): ActiveSubstanceView[] {
   return [...byId.values()]
     .map(({ def, level, lastAt, peak }) => {
       const dt = Math.max(0, now - lastAt);
-      const stage: 'rising' | 'peaking' | 'tapering' = peak !== undefined
-        ? dt < peak * 0.9 ? 'rising' : dt <= peak * 1.1 ? 'peaking' : 'tapering'
-        : dt < def.onsetMinutes ? 'rising' : dt <= def.peakMinutes * 1.4 ? 'peaking' : 'tapering';
+      const stage: 'rising' | 'peaking' | 'tapering' =
+        peak !== undefined
+          ? dt < peak * 0.9
+            ? 'rising'
+            : dt <= peak * 1.1
+              ? 'peaking'
+              : 'tapering'
+          : dt < def.onsetMinutes
+            ? 'rising'
+            : dt <= def.peakMinutes * 1.4
+              ? 'peaking'
+              : 'tapering';
       return {
         def,
         level,
@@ -1004,9 +1013,7 @@ export function takeSubstance(
   // food, filters or body type. Custom routes keep their authored kinetics.
   const delay = Math.round(20 * Math.min(1, (load ?? 0) / 550));
   const onset = Math.max(0, def.onsetMinutes) + delay;
-  const absorption = load !== undefined && def.category !== 'custom'
-    ? { onset, peak: Math.max(onset + 1, def.peakMinutes + delay) }
-    : undefined;
+  const absorption = load !== undefined && def.category !== 'custom' ? { onset, peak: Math.max(onset + 1, def.peakMinutes + delay) } : undefined;
   const pot = cfg.substancePotencyMult;
 
   // Prune only genuinely expired post-peak doses (keep doses still absorbing toward peak!)
@@ -1048,11 +1055,15 @@ export function takeSubstance(
 // Localized Anatomical Injuries & First-Aid / Physio Rehab
 // ============================================================================
 
-function injuryView(def:LocalizedInjuryDef,plan:RepairPlan):LocalizedInjuryDef {
-  if(plan.tissue==='living' || def.custom) return def;
-  return {...def,label:plan.tissue==='gel'?'Gel disruption':plan.tissue==='mechanical'?'Component damage':'Structural damage',
-    summary:'Reduced function in the affected region.',visibleClue:'moving a damaged area carefully',
-    careHint:plan.rate?'Over time this area recovers. Manual repair also helps.':'This area needs manual repair.'};
+function injuryView(def: LocalizedInjuryDef, plan: RepairPlan): LocalizedInjuryDef {
+  if (plan.tissue === 'living' || def.custom) return def;
+  return {
+    ...def,
+    label: plan.tissue === 'gel' ? 'Gel disruption' : plan.tissue === 'mechanical' ? 'Component damage' : 'Structural damage',
+    summary: 'Reduced function in the affected region.',
+    visibleClue: 'moving a damaged area carefully',
+    careHint: plan.rate ? 'Over time this area recovers. Manual repair also helps.' : 'This area needs manual repair.',
+  };
 }
 
 export function inflictLocalizedInjury(
@@ -1080,42 +1091,54 @@ export function inflictLocalizedInjury(
     cause: opts.cause,
   };
   saveMedicalState(game, who, { ...st, injuries: { ...st.injuries, [def.zoneId]: injury } });
-  const view = injuryView(def,zoneRepair(game,who,def.zoneId));
+  const view = injuryView(def, zoneRepair(game, who, def.zoneId));
   const msg = `${view.label} (${BODY_ZONE_BY_ID[def.zoneId]?.shortLabel ?? def.zoneId}) — ${view.careHint}`;
   if (!opts.silent && game.char(who).isPlayer) game.narrate(msg, 'warn');
   return { ok: true, injury, message: msg };
 }
 
-export function applyFirstAid(game: Game, who: Id, zoneId: BodyZoneId, method: 'ice' | 'wrap' | 'physio-rehab' | 'repair'): { ok: boolean; message: string } {
+export function applyFirstAid(
+  game: Game,
+  who: Id,
+  zoneId: BodyZoneId,
+  method: 'ice' | 'wrap' | 'physio-rehab' | 'repair',
+): { ok: boolean; message: string } {
   const st = medicalStateOf(game, who);
   const inj = st.injuries[zoneId];
   if (!inj) return { ok: false, message: 'No active injury on that body zone.' };
   const def = injuryDefsRegistry(game).find((d) => d.id === inj.defId);
-  if (!['ice','wrap','physio-rehab','repair'].includes(method)) return {ok:false,message:'Unknown care method.'};
-  const plan=zoneRepair(game,who,zoneId);
-  const service=method==='repair';
-  if(service !== (plan.tissue!=='living')) return {ok:false,message:service?'Use first aid for living tissue.':'This area needs a repair action.'};
+  if (!['ice', 'wrap', 'physio-rehab', 'repair'].includes(method)) return { ok: false, message: 'Unknown care method.' };
+  const plan = zoneRepair(game, who, zoneId);
+  const service = method === 'repair';
+  if (service !== (plan.tissue !== 'living'))
+    return { ok: false, message: service ? 'Use first aid for living tissue.' : 'This area needs a repair action.' };
   const now = game.world.time;
   const next: ActiveLocalizedInjury = { ...inj };
-  if(method==='ice') next.icedAt=now;
-  if(method==='wrap') next.wrappedAt=now;
-  if(method==='physio-rehab') next.physioPlanUntil=now+4*MINUTES_PER_DAY;
-  const [progress,minutes,verb]=({
-    ice:[12,10,'Iced'],wrap:[10,5,'Wrapped'],'physio-rehab':[24,25,'Completed rehab for'],repair:[35,25,'Repaired']
-  } as const)[method];
-  next.healProgress=clamp(next.healProgress+progress);
-  const injuries={...st.injuries,[zoneId]:next};
-  if(next.healProgress>=100) delete injuries[zoneId];
+  if (method === 'ice') next.icedAt = now;
+  if (method === 'wrap') next.wrappedAt = now;
+  if (method === 'physio-rehab') next.physioPlanUntil = now + 4 * MINUTES_PER_DAY;
+  const [progress, minutes, verb] = (
+    {
+      ice: [12, 10, 'Iced'],
+      wrap: [10, 5, 'Wrapped'],
+      'physio-rehab': [24, 25, 'Completed rehab for'],
+      repair: [35, 25, 'Repaired'],
+    } as const
+  )[method];
+  next.healProgress = clamp(next.healProgress + progress);
+  const injuries = { ...st.injuries, [zoneId]: next };
+  if (next.healProgress >= 100) delete injuries[zoneId];
   // Commit before advancing. A medical tick during care may also update
   // other injuries, doses or ailments and must never be overwritten.
-  saveMedicalState(game,who,{...st,injuries});
+  saveMedicalState(game, who, { ...st, injuries });
   game.advance(minutes);
-  const remaining=medicalStateOf(game,who).injuries[zoneId];
-  const label = service ? zoneId : def?.label ?? zoneId;
-  const msg = remaining ? `${verb} your ${label} (${Math.round(remaining.healProgress)}% ${service?'repaired':'healed'}).` :
-    `${label} has fully ${service?'recovered':'healed'} after care!`;
-  if(game.char(who).isPlayer) game.narrate(msg,'good');
-  return {ok:true,message:msg};
+  const remaining = medicalStateOf(game, who).injuries[zoneId];
+  const label = service ? zoneId : (def?.label ?? zoneId);
+  const msg = remaining
+    ? `${verb} your ${label} (${Math.round(remaining.healProgress)}% ${service ? 'repaired' : 'healed'}).`
+    : `${label} has fully ${service ? 'recovered' : 'healed'} after care!`;
+  if (game.char(who).isPlayer) game.narrate(msg, 'good');
+  return { ok: true, message: msg };
 }
 
 // ============================================================================
@@ -1132,8 +1155,8 @@ export function contractAcuteAilment(
   if (!cfg.acuteIllnesses) return { ok: false, message: 'Acute illnesses are disabled.' };
   const def = acuteAilmentDefsRegistry(game).find((d) => d.id === defId);
   if (!def) return { ok: false, message: 'Unknown ailment.' };
-  if(!def.custom && BUILTIN_AILMENT_DEFS.some(d=>d.id===def.id) && repairPlanOf(game,who).tissue!=='living')
-    return {ok:false,message:'This ailment requires compatible living tissue.'};
+  if (!def.custom && BUILTIN_AILMENT_DEFS.some((d) => d.id === def.id) && repairPlanOf(game, who).tissue !== 'living')
+    return { ok: false, message: 'This ailment requires compatible living tissue.' };
   const st = medicalStateOf(game, who);
   if (st.ailments[def.id]) return { ok: false, message: `Already experiencing ${def.label}.` };
   if (def.vaccineId && (st.vaccines[def.vaccineId] ?? 0) > game.world.time) {
@@ -1216,8 +1239,8 @@ export function runClinicalTriageAndDiagnose(
   const nextInjuries = { ...st.injuries };
   const injDefs = new Map(injuryDefsRegistry(game).map((i) => [i.id, i]));
   for (const [zid, inj] of Object.entries(nextInjuries)) {
-    if(zoneRepair(game,who,zid).tissue!=='living') {
-      diagnosed.push(zid+' (manual repair available)');
+    if (zoneRepair(game, who, zid).tissue !== 'living') {
+      diagnosed.push(zid + ' (manual repair available)');
       continue;
     }
     nextInjuries[zid] = { ...inj, physioPlanUntil: game.world.time + 7 * MINUTES_PER_DAY, healProgress: clamp(inj.healProgress + 16) };
@@ -1310,23 +1333,24 @@ export function stepCharacterMedicalHour(game: Game, who: Id, hours = 1): void {
   // 2. Progress Localized Injuries
   const nextInjuries = { ...st.injuries };
   if (cfg.localizedInjuries && Object.keys(nextInjuries).length > 0) {
-    let proteinBoost:number|undefined;
+    let proteinBoost: number | undefined;
     for (const [zid, inj] of Object.entries(nextInjuries)) {
       const def = defsInj.get(inj.defId);
       const baseHrs = (def?.baseHealHours ?? 42) * (0.7 + inj.severity * 0.35);
       const iced = inj.icedAt !== undefined && now - inj.icedAt <= 6 * 60 ? 1.25 : 1;
       const wrapped = inj.wrappedAt !== undefined && now - inj.wrappedAt <= 12 * 60 ? 1.15 : 1;
       const physio = inj.physioPlanUntil !== undefined && inj.physioPlanUntil > now ? 1.45 : 1;
-      const plan=zoneRepair(game,who,zid);
-      if(!plan.rate) continue;
-      if(plan.tissue==='living' && proteinBoost===undefined)proteinBoost=vitalsOf(game,who).nutrients.protein>=60?1.15:.95;
-      const support=plan.tissue==='living'?(proteinBoost??1) * iced * wrapped * physio:1;
+      const plan = zoneRepair(game, who, zid);
+      if (!plan.rate) continue;
+      if (plan.tissue === 'living' && proteinBoost === undefined) proteinBoost = vitalsOf(game, who).nutrients.protein >= 60 ? 1.15 : 0.95;
+      const support = plan.tissue === 'living' ? (proteinBoost ?? 1) * iced * wrapped * physio : 1;
       const deltaPct = (100 / baseHrs) * hours * cfg.recoverySpeedMult * plan.rate * support;
       const nextProg = inj.healProgress + deltaPct;
       changed = true;
       if (nextProg >= 100) {
         delete nextInjuries[zid];
-        if (c.isPlayer) game.narrate(plan.tissue==='living'?`Your ${def?.label ?? zid} has fully healed.`:`Your ${zid} have recovered.`, 'good');
+        if (c.isPlayer)
+          game.narrate(plan.tissue === 'living' ? `Your ${def?.label ?? zid} has fully healed.` : `Your ${zid} have recovered.`, 'good');
       } else {
         nextInjuries[zid] = { ...inj, healProgress: clamp(nextProg) };
       }
@@ -1425,7 +1449,10 @@ export function medicalOverviewReport(game: Game, who: Id): MedicalOverviewRepor
   const activeInjuries = Object.values(state.injuries)
     .map((injury) => ({ injury, def: injDefs.get(injury.defId) }))
     .filter((x): x is { injury: ActiveLocalizedInjury; def: LocalizedInjuryDef } => !!x.def)
-    .map(({injury,def})=>{const repair=zoneRepair(game,who,injury.zoneId);return {injury,def:injuryView(def,repair),repair}});
+    .map(({ injury, def }) => {
+      const repair = zoneRepair(game, who, injury.zoneId);
+      return { injury, def: injuryView(def, repair), repair };
+    });
 
   const activeAilments = Object.values(state.ailments)
     .map((ailment) => ({ ailment, def: ailDefs.get(ailment.defId) }))

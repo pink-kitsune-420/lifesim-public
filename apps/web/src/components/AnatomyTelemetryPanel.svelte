@@ -50,14 +50,16 @@
                 : Math.round(c.coolantHeat * 100) + '%'
               : medium}
         </strong>
-        {#if c.carbonDioxideLoad!==undefined}<small>CO₂ load · {c.carbonDioxideLoad.toFixed(2)}×</small>{/if}
+        {#if c.carbonDioxideLoad !== undefined}<small>CO₂ load · {c.carbonDioxideLoad.toFixed(2)}×</small>{/if}
         <div class="pulse-bar" aria-hidden="true">
           <div class="pulse-fill flush" style={`width:${Math.round((medium === 'blood' ? c.facePerfusion : (c.coolantHeat ?? 0)) * 100)}%`}></div>
         </div>
       </div>
       <div class="vital-card">
         <span class="vital-label">{medium === 'coolant' ? 'Cooling cycle' : 'Respiration'}</span>
-        <strong>{c.respiratory?.exchange==='diffuse'?'Diffusion':c.respiratory?.exchange==='none'?'—':c.respirationRateBpm+' /min'}</strong>
+        <strong>
+          {c.respiratory?.exchange === 'diffuse' ? 'Diffusion' : c.respiratory?.exchange === 'none' ? '—' : c.respirationRateBpm + ' /min'}
+        </strong>
         <div class="pulse-bar" aria-hidden="true">
           <div
             class="pulse-fill resp"

@@ -30,12 +30,7 @@ import {
   unregisterRenderStyle,
   type RenderStyle,
 } from '../src/lib/rig3d';
-import {
-  ANIME_PROPORTION_TARGETS,
-  CHIBI_PROPORTION_TARGETS,
-  bodyShapeCacheKey,
-  styledProportions,
-} from '../src/lib/rig3d/anime-body-shape';
+import { ANIME_PROPORTION_TARGETS, CHIBI_PROPORTION_TARGETS, bodyShapeCacheKey, styledProportions } from '../src/lib/rig3d/anime-body-shape';
 import { createPairPreview } from '../src/lib/rig3d/pair-preview';
 import { designedShadingAmount, designedShadingStyle } from '../src/lib/rig3d/shade-proxy';
 
@@ -67,7 +62,9 @@ function assertFiniteTree(obj: import('three').Object3D, label: string) {
     if (mesh.isMesh && mesh.geometry?.attributes?.position) {
       const attr = mesh.geometry.attributes.position;
       for (let i = 0; i < Math.min(attr.count, 128); i++) {
-        expect(Number.isFinite(attr.getX(i)) && Number.isFinite(attr.getY(i)) && Number.isFinite(attr.getZ(i)), `${label}:${node.name}:v${i}`).toBe(true);
+        expect(Number.isFinite(attr.getX(i)) && Number.isFinite(attr.getY(i)) && Number.isFinite(attr.getZ(i)), `${label}:${node.name}:v${i}`).toBe(
+          true,
+        );
       }
     }
   });
@@ -198,9 +195,18 @@ describe('unified RenderStyle profile registry (Phase 6)', () => {
     const chibiProfile = resolveStyleProfile(chibiRender);
     expect(chibiProfile.chibiMode).toBe(true);
 
-    const edPal = rigPaletteFromVisualSpec({ topStyle: 'tee', bottomStyle: 'jeans', hairStyle: 'long' }, { actorId: 'st-ed', age: 26, dressState: 'clothed' });
-    const chibiTeePal = rigPaletteFromVisualSpec({ topStyle: 'tee', bottomStyle: 'jeans', hairStyle: 'long' }, { actorId: 'st-chibi', age: 26, dressState: 'clothed' });
-    const chibiBlazerPal = rigPaletteFromVisualSpec({ topStyle: 'blazer', bottomStyle: 'skirt', hairStyle: 'braids' }, { actorId: 'st-chibi-b', age: 26, dressState: 'clothed' });
+    const edPal = rigPaletteFromVisualSpec(
+      { topStyle: 'tee', bottomStyle: 'jeans', hairStyle: 'long' },
+      { actorId: 'st-ed', age: 26, dressState: 'clothed' },
+    );
+    const chibiTeePal = rigPaletteFromVisualSpec(
+      { topStyle: 'tee', bottomStyle: 'jeans', hairStyle: 'long' },
+      { actorId: 'st-chibi', age: 26, dressState: 'clothed' },
+    );
+    const chibiBlazerPal = rigPaletteFromVisualSpec(
+      { topStyle: 'blazer', bottomStyle: 'skirt', hairStyle: 'braids' },
+      { actorId: 'st-chibi-b', age: 26, dressState: 'clothed' },
+    );
 
     const edRig = buildProceduralAnimeRig(edPal, edRender);
     const chibiTee = buildProceduralAnimeRig(chibiTeePal, chibiRender);

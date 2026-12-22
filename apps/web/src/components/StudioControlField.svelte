@@ -128,7 +128,14 @@
     let next = input.value;
     if (def?.control === 'color' && def.default === 'auto') {
       next = next.trim().toLowerCase() || 'auto';
-      if (/^#[0-9a-f]{3}$/.test(next)) next = '#' + next.slice(1).split('').map((c) => c + c).join('');
+      if (/^#[0-9a-f]{3}$/.test(next))
+        next =
+          '#' +
+          next
+            .slice(1)
+            .split('')
+            .map((c) => c + c)
+            .join('');
       if (next !== 'auto' && !/^#[0-9a-f]{6}$/.test(next)) {
         warning = 'Enter a color such as #4281a6 or choose automatic color.';
         input.value = String(currentValue);
@@ -143,7 +150,7 @@
   const colorValue = $derived(
     /^#[0-9a-f]{6}$/i.test(String(currentValue))
       ? String(currentValue)
-      : colorFallback ?? (def?.default === 'auto' ? '#808080' : /^#[0-9a-f]{6}$/i.test(String(def?.default)) ? String(def?.default) : '#808080'),
+      : (colorFallback ?? (def?.default === 'auto' ? '#808080' : /^#[0-9a-f]{6}$/i.test(String(def?.default)) ? String(def?.default) : '#808080')),
   );
 </script>
 
@@ -224,7 +231,10 @@
         </label>
       {:else if def.type === 'number'}
         <label title={reason ?? hint ?? undefined}>
-          <span>{title}{#if measurement} <output>{measurement}</output>{/if}</span>
+          <span>
+            {title}{#if measurement}
+              <output>{measurement}</output>{/if}
+          </span>
           <input
             type="range"
             aria-label={title}

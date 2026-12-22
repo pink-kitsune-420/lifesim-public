@@ -178,11 +178,13 @@ export function createAnatomyLayer(
         // The lower ring itself is a continuous hip-local surface.
         const pivot = bones[prefix + 'Thigh']?.position;
         if (pivot) {
-          const x = pivot.x * 1000 / xz, y = pivot.y * 1000 / sy, z = pivot.z * 1000 / xz;
-          span(hips(x * .78, y + 10, z - 3), hips(x * .95, y - 16, z), 21, ivory, 20);
-          span(hips(x * .87, y - 17, z - 9), hips(x * .69, y - 48, z - 9), 14, ivory, 16);
-          span(hips(x * .69, y - 48, z - 9), hips(x * .48, y - 59, z + 5), 12, ivory, 13);
-          span(hips(x * .14, y - 43, z + 61), hips(0, -36, 55), 10, ivory, 12);
+          const x = (pivot.x * 1000) / xz,
+            y = (pivot.y * 1000) / sy,
+            z = (pivot.z * 1000) / xz;
+          span(hips(x * 0.78, y + 10, z - 3), hips(x * 0.95, y - 16, z), 21, ivory, 20);
+          span(hips(x * 0.87, y - 17, z - 9), hips(x * 0.69, y - 48, z - 9), 14, ivory, 16);
+          span(hips(x * 0.69, y - 48, z - 9), hips(x * 0.48, y - 59, z + 5), 12, ivory, 13);
+          span(hips(x * 0.14, y - 43, z + 61), hips(0, -36, 55), 10, ivory, 12);
         }
         region = prefix === 'l' ? 'boneLFemur' : 'boneRFemur';
         // The neck and shaft rotate together in thigh space. Preserve the

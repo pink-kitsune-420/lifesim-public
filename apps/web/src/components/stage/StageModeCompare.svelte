@@ -22,11 +22,7 @@
   } = $props();
 </script>
 
-<section
-  class="mode-compare"
-  aria-label="Multi-mode presentation comparison"
-  data-compare-modes="open"
->
+<section class="mode-compare" aria-label="Multi-mode presentation comparison" data-compare-modes="open">
   <header class="compare-head">
     <div class="compare-title">
       <strong>Compare modes</strong>
@@ -62,11 +58,7 @@
           </div>
           <div class="card-frame">
             {#if snap.dataUrl}
-              <img
-                src={snap.dataUrl}
-                alt={`${snap.label} preview of active character`}
-                class:pixelated={snap.pixelated}
-              />
+              <img src={snap.dataUrl} alt={`${snap.label} preview of active character`} class:pixelated={snap.pixelated} />
             {:else}
               <span class="card-placeholder">—</span>
             {/if}

@@ -247,8 +247,7 @@ export function drawPairedStageFrame(params: {
       animationState: params.animationState,
       hasActiveFluids:
         !!actorRig.fluidSystem &&
-        (actorRig.fluidSystem.activeTexelCount() > 0 ||
-          actorRig.fluidSystem.listPortReservoirs().some((r) => r.leakEnabled && r.volumeMl > 0.01)),
+        (actorRig.fluidSystem.activeTexelCount() > 0 || actorRig.fluidSystem.listPortReservoirs().some((r) => r.leakEnabled && r.volumeMl > 0.01)),
       surface: 'studio',
     }),
   );

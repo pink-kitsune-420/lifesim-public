@@ -829,9 +829,7 @@ export function createOralAnatomyRig(opts: {
   // in toward the chin. The lower gum and tongue use this same arch.
   // Gum thickness is in world units. A small head needs the same
   // clearance at its outer surface before rotating down.
-  const overbite = ev.jawExtension
-    ? ev.jawExtension * Math.max(0, 1 - ev.scaleY) + lowerGumProjection * Math.max(0, 1 - ev.headSize)
-    : 0;
+  const overbite = ev.jawExtension ? ev.jawExtension * Math.max(0, 1 - ev.scaleY) + lowerGumProjection * Math.max(0, 1 - ev.headSize) : 0;
   loMetrics.frontZ -= overbite;
 
   // Measure evaluated tongue bounds in head-local space
@@ -1400,12 +1398,13 @@ export function createOralAnatomyRig(opts: {
   let hideBaseTongue = false;
   lowerOralPivot.add(tongueMesh);
 
-  const chewingGum = pal.bubbleGum === 'chew' || (pal.bubbleGum && pal.bubbleGum !== 'off' && pal.gumChew && pal.gumChew !== 'off')
-    ? new THREE.Mesh(
-        new THREE.SphereGeometry(1, 22, 14),
-        new THREE.MeshPhysicalMaterial({ color: pal.gumColor ?? DEFAULT_GUM_COLOR, roughness: 0.32, clearcoat: 0.7 }),
-      )
-    : undefined;
+  const chewingGum =
+    pal.bubbleGum === 'chew' || (pal.bubbleGum && pal.bubbleGum !== 'off' && pal.gumChew && pal.gumChew !== 'off')
+      ? new THREE.Mesh(
+          new THREE.SphereGeometry(1, 22, 14),
+          new THREE.MeshPhysicalMaterial({ color: pal.gumColor ?? DEFAULT_GUM_COLOR, roughness: 0.32, clearcoat: 0.7 }),
+        )
+      : undefined;
   if (chewingGum) {
     chewingGum.name = 'chewing_gum';
     chewingGum.visible = false;
@@ -1527,8 +1526,12 @@ export function createOralAnatomyRig(opts: {
     }
     if (next.actionSpeed !== undefined) state.actionSpeed = clamp(next.actionSpeed, 0.25, 2.5);
     if (next.actionIntensity !== undefined) state.actionIntensity = clamp(next.actionIntensity, 0, 1);
-    if (previousAction !== state.action || (next.lickStyle !== undefined && next.lickStyle !== state.lickStyle) ||
-        (next.popsicleMode !== undefined && next.popsicleMode !== state.popsicleMode)) actionStartElapsed = -1;
+    if (
+      previousAction !== state.action ||
+      (next.lickStyle !== undefined && next.lickStyle !== state.lickStyle) ||
+      (next.popsicleMode !== undefined && next.popsicleMode !== state.popsicleMode)
+    )
+      actionStartElapsed = -1;
     if (next.lickStyle !== undefined) state.lickStyle = next.lickStyle;
     if (next.motionDriver !== undefined) state.motionDriver = next.motionDriver;
     if (next.wetness !== undefined) state.wetness = next.wetness;
@@ -1976,8 +1979,15 @@ export function createOralAnatomyRig(opts: {
       reactiveFlushBoost = (0.18 + 0.16 * cycle) * effIntensity;
     }
 
-    if (styled && !ctx.portEngaged && (effectiveAction === 'chew' || effectiveAction === 'speaking' ||
-        effectiveAction === 'sip' || effectiveAction === 'kiss' || effectiveAction === 'blow')) {
+    if (
+      styled &&
+      !ctx.portEngaged &&
+      (effectiveAction === 'chew' ||
+        effectiveAction === 'speaking' ||
+        effectiveAction === 'sip' ||
+        effectiveAction === 'kiss' ||
+        effectiveAction === 'blow')
+    ) {
       targetJaw = clamp(Math.max(ctx.baseJawOpen, targetJaw * gain), 0, 1);
       if (actionLipOpen >= 0) actionLipOpen = clamp(actionLipOpen * gain, 0, 1);
       actionLipPurse *= gain;
@@ -1993,9 +2003,10 @@ export function createOralAnatomyRig(opts: {
 
     // Drive the same jaw, tongue, cheek and lip targets as ordinary chewing.
     // Explicit oral actions, contact and manual overrides retain priority.
-    const gum = swallowPhase < 0 && !ctx.portEngaged && effectiveProp.kind === 'none' && (effectiveAction === 'auto' || effectiveAction === 'rest')
-      ? ctx.gum
-      : undefined;
+    const gum =
+      swallowPhase < 0 && !ctx.portEngaged && effectiveProp.kind === 'none' && (effectiveAction === 'auto' || effectiveAction === 'rest')
+        ? ctx.gum
+        : undefined;
     if (gum) {
       targetJaw = Math.max(gum.jaw, ctx.baseJawOpen);
       actionLipOpen = gum.lip;
@@ -2266,9 +2277,12 @@ export function createOralAnatomyRig(opts: {
           for (let row = palRows - 4; row <= palRows; row++) {
             const i = last - (palRows - row) * (palCols + 1);
             const t = THREE.MathUtils.smoothstep(row, palRows - 5, palRows);
-            arch.setXYZ(i, THREE.MathUtils.lerp(arch.getX(i), wall.x, t),
+            arch.setXYZ(
+              i,
+              THREE.MathUtils.lerp(arch.getX(i), wall.x, t),
               THREE.MathUtils.lerp(arch.getY(i), wall.y, t),
-              THREE.MathUtils.lerp(arch.getZ(i), wall.z, t));
+              THREE.MathUtils.lerp(arch.getZ(i), wall.z, t),
+            );
           }
         }
         const apex = palRows * (palCols + 1) + palCols / 2;
@@ -2474,11 +2488,12 @@ export function createOralAnatomyRig(opts: {
       const lo = Math.floor(ring);
       const a = lo * tgRadial + 5;
       const b = Math.min(tgRings - 1, lo + 1) * tgRadial + 5;
-      const sample = (axis: number) => THREE.MathUtils.lerp(
-        (tgAttr.getComponent(a, axis) + tgAttr.getComponent(a + 1, axis)) / 2,
-        (tgAttr.getComponent(b, axis) + tgAttr.getComponent(b + 1, axis)) / 2,
-        ring - lo,
-      );
+      const sample = (axis: number) =>
+        THREE.MathUtils.lerp(
+          (tgAttr.getComponent(a, axis) + tgAttr.getComponent(a + 1, axis)) / 2,
+          (tgAttr.getComponent(b, axis) + tgAttr.getComponent(b + 1, axis)) / 2,
+          ring - lo,
+        );
       const h = (0.0016 + 0.0031 * gum.lift) * gum.fade;
       const spread = Math.sqrt(0.0031 / Math.max(0.0016, h)) * gum.fade;
       chewingGum.position.set(sample(0), sample(1) + h * 0.65, sample(2));

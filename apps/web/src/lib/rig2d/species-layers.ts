@@ -425,7 +425,15 @@ export function speciesLayers(
       surface.contact(midline(y), y + 4, 1.6 * front + 0.4, depth * 0.13, 0.24 * hipSculpt, -croup.slope);
       const washX = anterior ? midline(y) + span * (0.32 + 0.14 * rearSilhouette) : peak - span * 0.07;
       const washRx = w * (anterior ? 0.26 + 0.16 * rearSilhouette : 0.42);
-      surface.wash(washX, high + depth * 0.086, washRx, depth * 0.088, light, 0.3 * strength * hipSculpt * (anterior ? 0.5 + 0.5 * rearSilhouette : 1), side * 0.31);
+      surface.wash(
+        washX,
+        high + depth * 0.086,
+        washRx,
+        depth * 0.088,
+        light,
+        0.3 * strength * hipSculpt * (anterior ? 0.5 + 0.5 * rearSilhouette : 1),
+        side * 0.31,
+      );
       // Hamstring turning into the thigh, tapering toward the center.
       if (edgeWeight > 0.01) {
         ctx.beginPath();
@@ -693,14 +701,14 @@ export function speciesLayers(
     }
   }
   function groundShadow() {
-    const half = mounts ? rearX * .5 : 0;
+    const half = mounts ? rearX * 0.5 : 0;
     const radius = lowerBody === 'arachnid' ? 43 : lowerBody === 'cecaelia-tentacles' ? 38 : 21;
     ctx.save();
     ctx.translate(h.x, h.y);
     ctx.scale(unit, unit);
-    surface.wash(half, height, Math.abs(half) + radius*1.35, 3.4, '#080b16', .39);
+    surface.wash(half, height, Math.abs(half) + radius * 1.35, 3.4, '#080b16', 0.39);
     if (mounts) {
-      for (const x of [0, rearX]) surface.wash(x, height, 16, 2.25, '#080b16', .25);
+      for (const x of [0, rearX]) surface.wash(x, height, 16, 2.25, '#080b16', 0.25);
     }
     ctx.restore();
   }
@@ -907,5 +915,19 @@ export function speciesLayers(
     }
     ctx.restore();
   }
-  return { groundShadow, surface, nearContour, behind, backForeground, crown, hideBipedalLegs, armPairs, mounts, waistCollar, rearForeground, lowerForeground, tailForeground };
+  return {
+    groundShadow,
+    surface,
+    nearContour,
+    behind,
+    backForeground,
+    crown,
+    hideBipedalLegs,
+    armPairs,
+    mounts,
+    waistCollar,
+    rearForeground,
+    lowerForeground,
+    tailForeground,
+  };
 }

@@ -120,10 +120,14 @@ export function finishEquineCoat(material: THREE.MeshStandardMaterial, limb: boo
   material.onBeforeCompile = function (shader, renderer) {
     previous.call(this, shader, renderer);
     const varying = 'varying vec3 vCoatNormal; varying vec3 vCoatRest;\n';
-    shader.vertexShader = varying + shader.vertexShader.replace(
-      '#include <begin_vertex>', '#include <begin_vertex>\nvCoatRest = position; vCoatNormal = normal;'
-    );
-    shader.fragmentShader = varying + coatGrain + shader.fragmentShader.replace('#include <color_fragment>', `
+    shader.vertexShader =
+      varying + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoatRest = position; vCoatNormal = normal;');
+    shader.fragmentShader =
+      varying +
+      coatGrain +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
       #include <color_fragment>
       {
         vec3 p = vCoatRest;
@@ -142,7 +146,8 @@ export function finishEquineCoat(material: THREE.MeshStandardMaterial, limb: boo
         #endif
         diffuseColor.rgb *= 1. + fibre + .055*mottling + .125*sheen;
       }
-    `);
+    `,
+      );
   };
 }
 
@@ -157,9 +162,13 @@ export function finishCentaurWaist(material: THREE.MeshStandardMaterial, coat: T
     previous.call(material, shader, renderer);
     shader.uniforms.uWaistCoat = { value: coat };
     shader.uniforms.uWaistFrame = { value: [hips.y, 1 / scale, 1 / width] };
-    shader.fragmentShader = 'uniform vec3 uWaistCoat; uniform vec3 uWaistFrame;\n' + coatGrain + shader.fragmentShader.replace(
-      '#include <roughnessmap_fragment>',
-      `
+    shader.fragmentShader =
+      'uniform vec3 uWaistCoat; uniform vec3 uWaistFrame;\n' +
+      coatGrain +
+      shader.fragmentShader
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `
       float side = abs(vSkinRest.x)*uWaistFrame.z;
       float drop = (uWaistFrame.x-vSkinRest.y)*uWaistFrame.y;
       vec2 lay = vec2((vSkinRest.x + vSkinRest.z*.36)*uWaistFrame.z,drop);
@@ -169,10 +178,11 @@ export function finishCentaurWaist(material: THREE.MeshStandardMaterial, coat: T
       float grain = horseHair(lay) + .05*coatNoise(lay*25.);
       diffuseColor.rgb = mix(diffuseColor.rgb, uWaistCoat*(1.+grain), waistBlend);
       #include <roughnessmap_fragment>
-      roughnessFactor = mix(roughnessFactor,.87,waistBlend);`
-    ).replace(
-      '#include <tonemapping_fragment>',
-      'gl_FragColor.rgb = mix(gl_FragColor.rgb, outgoingLight, waistBlend);\n#include <tonemapping_fragment>'
-    );
+      roughnessFactor = mix(roughnessFactor,.87,waistBlend);`,
+        )
+        .replace(
+          '#include <tonemapping_fragment>',
+          'gl_FragColor.rgb = mix(gl_FragColor.rgb, outgoingLight, waistBlend);\n#include <tonemapping_fragment>',
+        );
   };
 }

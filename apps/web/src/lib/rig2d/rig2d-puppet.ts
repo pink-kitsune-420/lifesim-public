@@ -1,6 +1,6 @@
 import { limbEdgesAt, modelSheetFor, pelvisMidlineAt, type LimbSegment } from './model-sheet-2d';
 import { buildPelvisOcclusionBuffer, drawPelvisWrap2D } from './pelvis-wrap-2d';
-import type {VectorParts} from './vector-parts';
+import type { VectorParts } from './vector-parts';
 import { illustrator, type Illustration } from './illustration';
 import type { ModelShape } from '@lifesim/images';
 // Modern Anime & Multi-Style 2D Skeletal Puppet Renderer (HTML5 Canvas 2D).
@@ -13,7 +13,14 @@ import type { FullAnimationInput, JointWorldMap, Rig3DCameraPreset } from '../ri
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
 import { getOrBakeRig2DAtlas } from './rig2d-atlas-baker';
-import { locateRig2DTarget, type Rig2DFocus, rig2DAttachmentHooksOf, type Rig2DAttachmentContext, type Rig2DAttachmentHook, type Rig2DAttachmentSlot } from './mod-hooks';
+import {
+  locateRig2DTarget,
+  type Rig2DFocus,
+  rig2DAttachmentHooksOf,
+  type Rig2DAttachmentContext,
+  type Rig2DAttachmentHook,
+  type Rig2DAttachmentSlot,
+} from './mod-hooks';
 import {
   drawnPitchRad,
   evaluateRig2DFrame,
@@ -24,7 +31,7 @@ import {
 } from './rig2d-skeleton';
 import { computeTopologyMetrics, resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { drawnLimbSkin, drawsSkullHead, resolveCoatMarkings2D, withDrawnSkin } from './species-surface-2d';
-import {speciesLayers} from './species-layers';
+import { speciesLayers } from './species-layers';
 import { clamp, lerp } from './anime-style-helpers';
 import { drawAnimeHeadAndFace } from './anime-face-2d';
 import { drawAnimeBackHair, drawAnimeFrontHair } from './anime-hair-2d';
@@ -103,8 +110,8 @@ function drawSkeletonOverlay(ctx: CanvasRenderingContext2D, frame: Rig2DActorFra
     ctx.lineTo(bone.end.x, bone.end.y);
     ctx.stroke();
   }
-  for (const [joint,pt] of Object.entries(frame.joints)) {
-    if(hidden(joint))continue;
+  for (const [joint, pt] of Object.entries(frame.joints)) {
+    if (hidden(joint)) continue;
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 1.2;
@@ -146,18 +153,20 @@ function renderSingleActor(
 ): number {
   // Bare skin as the 3D rig paints it: a slime's gel tint, a skeleton's bone (species-surface-2d).
   const source = withDrawnSkin(actor.palette);
-  const palette = source.upperSkin && (!source.surfaceMedium || source.surfaceMedium === 'auto') &&
-    resolveBodyPlanDescriptor(source).headMorph === 'human'
-    ? { ...source, ...source.upperSkin, speciesPigment: source.coatColor === 'species-markings' ? source.speciesPigment : undefined }
-    : source;
+  const palette =
+    source.upperSkin && (!source.surfaceMedium || source.surfaceMedium === 'auto') && resolveBodyPlanDescriptor(source).headMorph === 'human'
+      ? { ...source, ...source.upperSkin, speciesPigment: source.coatColor === 'species-markings' ? source.speciesPigment : undefined }
+      : source;
   const coatMarking = resolveCoatMarkings2D(palette, style);
   const skull = drawsSkullHead(source);
-  const species=speciesLayers(ctx,frame,source,style,actor.illustration,actor.legLoad,zoom);
+  const species = speciesLayers(ctx, frame, source, style, actor.illustration, actor.legLoad, zoom);
   const dressed = palette.dressState === undefined || palette.dressState === 'clothed';
   // Trunk proportions from the 3D body (model sheet) for bipeds built on the universal human.
   const model = !species.hideBipedalLegs && !species.mounts ? modelSheetFor(palette, style) : null;
   const sheet = model?.torso ?? null;
-  const drawing=actor.illustration?illustrator(ctx,frame,palette,style,actor.illustration,species.hideBipedalLegs,actor.shape,actor.parts,zoom,sheet):undefined;
+  const drawing = actor.illustration
+    ? illustrator(ctx, frame, palette, style, actor.illustration, species.hideBipedalLegs, actor.shape, actor.parts, zoom, sheet)
+    : undefined;
   const atlas = useHybridTex ? getOrBakeRig2DAtlas(ctx, palette, style) : null;
   const skinBase = gradeHex(palette.skin, style.render);
   const hairBase = gradeHex(palette.hair, style.render);
@@ -214,12 +223,14 @@ function renderSingleActor(
     const camPitchRad = drawnPitchRad(frame.viewPitchRad ?? 0);
     const pitchMix = clamp(Math.abs(Math.sin(camPitchRad)), 0, 1);
     const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
-    const at = (seg: LimbSegment) => (t: number): [number, number] => {
-      const [n, pEdge] = limbEdgesAt(model.limbs[seg], t, frame.viewYawRad, frame.flipX);
-      const b = frame.bones[seg];
-      const p = b ? perspAt(lerp(b.start.z, b.end.z, t)) : 1;
-      return [n * k * p, pEdge * k * p];
-    };
+    const at =
+      (seg: LimbSegment) =>
+      (t: number): [number, number] => {
+        const [n, pEdge] = limbEdgesAt(model.limbs[seg], t, frame.viewYawRad, frame.flipX);
+        const b = frame.bones[seg];
+        const p = b ? perspAt(lerp(b.start.z, b.end.z, t)) : 1;
+        return [n * k * p, pEdge * k * p];
+      };
     return { upper: at(upperSeg), lower: at(lowerSeg) };
   };
 
@@ -246,26 +257,41 @@ function renderSingleActor(
     Math.max(smooth01((absSinYaw - 0.1) / 0.22), clamp(Math.abs((frame.joints.lKnee?.z ?? 0) - (frame.joints.rKnee?.z ?? 0)) * 4, 0, 1)) * 0.78;
 
   const drawArm = (side: 'l' | 'r', overTorso = false) => {
-    if(!species.armPairs)return;
-    if(drawing && dressed)return drawing.arm(side);
+    if (!species.armPairs) return;
+    if (drawing && dressed) return drawing.arm(side);
     const upper = frame.bones[`${side}UpperArm`]!;
     const fore = frame.bones[`${side}ForeArm`]!;
     const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-    drawAnimeJointedLimb(ctx, upper, fore, limbFill, limbBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, 0.09, true, true, species.surface, {
-      kind: 'arm',
-      side,
-      sinYaw,
-      isBackView: frame.isBackView,
-      flipX: frame.flipX,
-      unionInk: bareArm,
-      innerContourOutside: bareArm && overTorso ? torsoSilhouette : undefined,
-      innerContourAlpha: armInnerAlpha,
-      proximalFeather: bareArm && overTorso ? torsoSilhouette : undefined,
-      armAxillaCrease: bareArm && overTorso && torsoSilhouette && armAxillaStr > 0.05
-        ? { torso: torsoSilhouette, strength: armAxillaStr, trunkX: frame.joints.chest.x }
-        : undefined,
-      coatMarking,
-    });
+    drawAnimeJointedLimb(
+      ctx,
+      upper,
+      fore,
+      limbFill,
+      limbBase,
+      style,
+      frame.scalePx,
+      0.12 + frame.vitals.deltScale * 0.05,
+      0.09,
+      true,
+      true,
+      species.surface,
+      {
+        kind: 'arm',
+        side,
+        sinYaw,
+        isBackView: frame.isBackView,
+        flipX: frame.flipX,
+        unionInk: bareArm,
+        innerContourOutside: bareArm && overTorso ? torsoSilhouette : undefined,
+        innerContourAlpha: armInnerAlpha,
+        proximalFeather: bareArm && overTorso ? torsoSilhouette : undefined,
+        armAxillaCrease:
+          bareArm && overTorso && torsoSilhouette && armAxillaStr > 0.05
+            ? { torso: torsoSilhouette, strength: armAxillaStr, trunkX: frame.joints.chest.x }
+            : undefined,
+        coatMarking,
+      },
+    );
     if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
       drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
     }
@@ -292,7 +318,11 @@ function renderSingleActor(
     const thigh = frame.bones[`${side}Thigh`]!;
     const shin = frame.bones[`${side}Shin`]!;
     const sinYaw = Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1);
-    return { thigh, shin, opts: { kind: 'leg' as const, side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, edges: limbEdges(`${side}Thigh`, `${side}Shin`) } };
+    return {
+      thigh,
+      shin,
+      opts: { kind: 'leg' as const, side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, edges: limbEdges(`${side}Thigh`, `${side}Shin`) },
+    };
   };
   const inkBodyUnion = () => {
     if (!unionInk) return;
@@ -303,12 +333,40 @@ function renderSingleActor(
       for (const side of ['l', 'r'] as const) {
         const upper = frame.bones[`${side}UpperArm`]!;
         const fore = frame.bones[`${side}ForeArm`]!;
-        drawAnimeJointedLimb(ctx, upper, fore, limbFill, limbBase, style, frame.scalePx, 0.12 + frame.vitals.deltScale * 0.05, 0.09, true, true, species.surface, { kind: 'arm', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, pass: 'ink' });
+        drawAnimeJointedLimb(
+          ctx,
+          upper,
+          fore,
+          limbFill,
+          limbBase,
+          style,
+          frame.scalePx,
+          0.12 + frame.vitals.deltScale * 0.05,
+          0.09,
+          true,
+          true,
+          species.surface,
+          { kind: 'arm', side, sinYaw, isBackView: frame.isBackView, flipX: frame.flipX, pass: 'ink' },
+        );
       }
     }
     for (const side of ['l', 'r'] as const) {
       const { thigh, shin, opts } = legArgs(side);
-      const legPath = drawAnimeJointedLimb(ctx, thigh, shin, limbFill, limbBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, { ...opts, pass: 'ink' });
+      const legPath = drawAnimeJointedLimb(
+        ctx,
+        thigh,
+        shin,
+        limbFill,
+        limbBase,
+        style,
+        frame.scalePx,
+        0.15 + frame.vitals.quadScale * 0.05,
+        0.12,
+        true,
+        true,
+        species.surface,
+        { ...opts, pass: 'ink' },
+      );
       if (side === 'l') lLegSilhouette = legPath;
       else rLegSilhouette = legPath;
     }
@@ -327,21 +385,35 @@ function renderSingleActor(
   const medialStr = clamp(Math.max(frontOrUnder * 0.72, sideOverlap * 0.78), 0, 0.85);
 
   const drawLeg = (side: 'l' | 'r', overTorso = false) => {
-    if(species.hideBipedalLegs)return;
-    if(drawing && dressed)return drawing.leg(side);
+    if (species.hideBipedalLegs) return;
+    if (drawing && dressed) return drawing.leg(side);
     const { thigh, shin, opts } = legArgs(side);
     const isFrontLeg = side === frontLegSide;
     const useMedialContour =
       overTorso && unionInk && !!torsoSilhouette && medialStr > 0.06 && (isFrontLeg || (bothLegsOverTorso && underPitch > 0.15));
-    drawAnimeJointedLimb(ctx, thigh, shin, limbFill, limbBase, style, frame.scalePx, 0.15 + frame.vitals.quadScale * 0.05, 0.12, true, true, species.surface, {
-      ...opts,
-      unionInk,
-      innerContourOutside: unionInk && isFrontLeg ? torsoSilhouette : undefined,
-      innerContourAlpha: legInnerAlpha,
-      proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
-      medialContourInTorso: useMedialContour && torsoSilhouette ? { torso: torsoSilhouette, strength: medialStr } : undefined,
-      coatMarking,
-    });
+    drawAnimeJointedLimb(
+      ctx,
+      thigh,
+      shin,
+      limbFill,
+      limbBase,
+      style,
+      frame.scalePx,
+      0.15 + frame.vitals.quadScale * 0.05,
+      0.12,
+      true,
+      true,
+      species.surface,
+      {
+        ...opts,
+        unionInk,
+        innerContourOutside: unionInk && isFrontLeg ? torsoSilhouette : undefined,
+        innerContourAlpha: legInnerAlpha,
+        proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
+        medialContourInTorso: useMedialContour && torsoSilhouette ? { torso: torsoSilhouette, strength: medialStr } : undefined,
+        coatMarking,
+      },
+    );
     if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
       drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);
     }
@@ -349,7 +421,7 @@ function renderSingleActor(
     drawAnimeFoot(ctx, shin.end, frame.facingSign, shin.radiusEnd * 1.0, palette, style, frame.scalePx, species.surface, frame, side);
   };
 
-  const rearInFront = !!hookCtx.mounts && Math.cos(frame.viewYawRad)<0;
+  const rearInFront = !!hookCtx.mounts && Math.cos(frame.viewYawRad) < 0;
   // The scene compositor supplies its own ground shadow.
   if (!actor.drawLower && !actor.hideShadow) species.groundShadow();
   drawFlowAuraFx(ctx, frame, accent);
@@ -387,7 +459,9 @@ function renderSingleActor(
   for (const part of frame.drawOrder) {
     switch (part) {
       case 'back-hair':
-        if(skull){}else if(drawing)drawing.backHair();else drawAnimeBackHair(ctx, frame, palette, hairFill, style, species.surface);
+        if (skull) {
+        } else if (drawing) drawing.backHair();
+        else drawAnimeBackHair(ctx, frame, palette, hairFill, style, species.surface);
         break;
       case 'back-arm':
         if (!rearInFront) {
@@ -405,9 +479,23 @@ function renderSingleActor(
       case 'torso': {
         inkOnce();
         hookCalls += invokeAttachmentHooks(hooks, 'under-clothes', hookCtx);
-        const canUnionWrap = unionInk && (!drawing || !dressed) && palette.dressState !== 'clothed' && !!pelvisShell && !!torsoSilhouette && !!lLegSilhouette && !!rLegSilhouette;
+        const canUnionWrap =
+          unionInk &&
+          (!drawing || !dressed) &&
+          palette.dressState !== 'clothed' &&
+          !!pelvisShell &&
+          !!torsoSilhouette &&
+          !!lLegSilhouette &&
+          !!rLegSilhouette;
         didUnionWrap = canUnionWrap;
-        if(!drawing || !dressed)drawAnimeTorsoAndPelvis(ctx, frame, palette, limbFill, style,species.surface, { unionInk, bareArmUnion: bareArm, sheet, pelvisShell, skipPelvisWrap: canUnionWrap });
+        if (!drawing || !dressed)
+          drawAnimeTorsoAndPelvis(ctx, frame, palette, limbFill, style, species.surface, {
+            unionInk,
+            bareArmUnion: bareArm,
+            sheet,
+            pelvisShell,
+            skipPelvisWrap: canUnionWrap,
+          });
         torsoDrawn = true;
         hookCalls += invokeAttachmentHooks(hooks, 'over-torso', hookCtx);
         if (bareBiped) finishBareLegsOverTorso();
@@ -444,8 +532,21 @@ function renderSingleActor(
           ctx.restore();
         }
         if (!actor.drawLower) species.waistCollar();
-        if(!rearInFront) paintPelvis();
-        if(drawing && dressed)drawing.body();else drawAnimeClothing(ctx, frame, palette, topFill, botFill, style, species.hideBipedalLegs, source.upperSkin ? source.skin : undefined, species.surface, torsoSilhouette);
+        if (!rearInFront) paintPelvis();
+        if (drawing && dressed) drawing.body();
+        else
+          drawAnimeClothing(
+            ctx,
+            frame,
+            palette,
+            topFill,
+            botFill,
+            style,
+            species.hideBipedalLegs,
+            source.upperSkin ? source.skin : undefined,
+            species.surface,
+            torsoSilhouette,
+          );
         hookCalls += invokeAttachmentHooks(hooks, 'over-clothes', hookCtx);
         species.backForeground();
         break;
@@ -458,9 +559,11 @@ function renderSingleActor(
         }
         break;
       case 'head':
-        if(skull){}else if(drawing)drawing.head();else {
-        drawAnimeHeadAndFace(ctx, frame, palette, skinFill, style, species.surface);
-        drawAnimeFrontHair(ctx, frame, palette, hairFill, style, species.surface);
+        if (skull) {
+        } else if (drawing) drawing.head();
+        else {
+          drawAnimeHeadAndFace(ctx, frame, palette, skinFill, style, species.surface);
+          drawAnimeFrontHair(ctx, frame, palette, hairFill, style, species.surface);
         }
         hookCalls += invokeAttachmentHooks(hooks, 'over-head', hookCtx);
         break;
@@ -478,8 +581,8 @@ function renderSingleActor(
 
   // At the back the hindquarters occlude the upright torso and arms.
   // The tail is closest, including when it covers an attachment.
-  if(rearInFront) paintPelvis();
-  if(!actor.drawLower) species.tailForeground(actor.tailAside??false);
+  if (rearInFront) paintPelvis();
+  if (!actor.drawLower) species.tailForeground(actor.tailAside ?? false);
   species.crown();
   return hookCalls;
 }
@@ -528,7 +631,7 @@ function applyCameraTransform(
   userPanX = 0,
   userPanY = 0,
   userZoom = 1,
-  mounts?: ReturnType<typeof speciesLayers>["mounts"],
+  mounts?: ReturnType<typeof speciesLayers>['mounts'],
   focus?: Rig2DFocus,
 ): number {
   const effectiveCam = representationMode === 'vn-portrait' && (!cameraMode || cameraMode === 'full') ? 'bust' : cameraMode;
@@ -561,7 +664,7 @@ function applyCameraTransform(
       cy = lerp(frame.joints.head.y, frame.joints.hips.y, 0.48);
       zoom = 1.55;
     } else if (effectiveCam === 'lower' || effectiveCam === 'perineal' || effectiveCam === 'rear' || String(effectiveCam).startsWith('port-')) {
-      const lower = frame.isBackView ? mounts?.posterior ?? frame.anchors.rearCenter : mounts?.ventral ?? frame.anchors.lowerCenter;
+      const lower = frame.isBackView ? (mounts?.posterior ?? frame.anchors.rearCenter) : (mounts?.ventral ?? frame.anchors.lowerCenter);
       cx = lower.x;
       cy = lower.y;
       zoom = effectiveCam === 'perineal' || String(effectiveCam).startsWith('port-') ? 2.45 : 1.95;
@@ -650,29 +753,30 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
   const figureH = height * (hasCompanion ? 0.65 : 0.68);
   const actorGroundY = height * 0.78;
 
-  const project = (yawDeg?:number) => evaluateRig2DFrame({
-    actorId: primary.actorId ?? 'player',
-    pose: primary.pose,
-    palette: primary.palette,
-    stageWidth: width,
-    stageHeight: height,
-    centerX: hasCompanion ? width * (pairActionId ? 0.44 : 0.34) : width * 0.5,
-    groundY: actorGroundY,
-    figureHeightPx: figureH,
-    viewAngle: primary.viewAngle ?? (cameraMode === 'rear' ? 'back' : cameraMode === 'profile' ? 'side' : undefined),
-    yawDeg,
-    pitchDeg: primary.pitchDeg,
-    representationMode,
-    posePreset,
-    showVitalsFx,
-    flipX: primary.flipX ?? false,
-    elapsedSeconds,
-    animationState: primary.animationState,
-    oralState: primary.oralState,
-    expressionOverride: primary.expressionOverride,
-    modAnimations,
-    liveJoints3D: primary.liveJoints3D,
-  });
+  const project = (yawDeg?: number) =>
+    evaluateRig2DFrame({
+      actorId: primary.actorId ?? 'player',
+      pose: primary.pose,
+      palette: primary.palette,
+      stageWidth: width,
+      stageHeight: height,
+      centerX: hasCompanion ? width * (pairActionId ? 0.44 : 0.34) : width * 0.5,
+      groundY: actorGroundY,
+      figureHeightPx: figureH,
+      viewAngle: primary.viewAngle ?? (cameraMode === 'rear' ? 'back' : cameraMode === 'profile' ? 'side' : undefined),
+      yawDeg,
+      pitchDeg: primary.pitchDeg,
+      representationMode,
+      posePreset,
+      showVitalsFx,
+      flipX: primary.flipX ?? false,
+      elapsedSeconds,
+      animationState: primary.animationState,
+      oralState: primary.oralState,
+      expressionOverride: primary.expressionOverride,
+      modAnimations,
+      liveJoints3D: primary.liveJoints3D,
+    });
 
   const yaw = primary.yawDeg;
   let primaryFrame = project(cameraMode === 'rear' && yaw !== undefined && !hasCompanion ? yaw + 180 : yaw);
@@ -680,18 +784,28 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
   let focus: Rig2DFocus | undefined;
   const inspection = cameraMode === 'perineal' || cameraMode?.startsWith('port-');
   if (!hasCompanion && opts.inspectionId && (inspection || cameraMode === 'lower' || cameraMode === 'rear' || cameraMode === 'bust')) {
-    const locate = () => locateRig2DTarget(opts.inspectionId!, {
-      frame:primaryFrame, mounts, palette:primary.palette, actorAge:primary.actorAge ?? primary.palette.age,
-      dressState: primary.palette.dressState ?? 'clothed', customAnatomy:primary.palette.customAnatomy,
-    });
+    const locate = () =>
+      locateRig2DTarget(opts.inspectionId!, {
+        frame: primaryFrame,
+        mounts,
+        palette: primary.palette,
+        actorAge: primary.actorAge ?? primary.palette.age,
+        dressState: primary.palette.dressState ?? 'clothed',
+        customAnatomy: primary.palette.customAnatomy,
+      });
     const point = locate();
-    if (point && (inspection || point.region===cameraMode || (cameraMode==='bust' && point.region==='chest')
-        || (cameraMode==='lower' && point.region==='rear'))) {
+    if (
+      point &&
+      (inspection ||
+        point.region === cameraMode ||
+        (cameraMode === 'bust' && point.region === 'chest') ||
+        (cameraMode === 'lower' && point.region === 'rear'))
+    ) {
       if (point.yaw && cameraMode !== 'rear') {
-        primaryFrame=project((yaw??0)+point.yaw);
-        mounts=speciesLayers(ctx,primaryFrame,primary.palette,style).mounts;
-        focus=locate();
-      } else focus=point;
+        primaryFrame = project((yaw ?? 0) + point.yaw);
+        mounts = speciesLayers(ctx, primaryFrame, primary.palette, style).mounts;
+        focus = locate();
+      } else focus = point;
     }
   }
 
@@ -722,7 +836,20 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
     : null;
 
   ctx.save();
-  const stageZoom = applyCameraTransform(ctx, primaryFrame, width, height, cameraMode, representationMode, hasCompanion, userPanX, userPanY, userZoom, mounts, focus);
+  const stageZoom = applyCameraTransform(
+    ctx,
+    primaryFrame,
+    width,
+    height,
+    cameraMode,
+    representationMode,
+    hasCompanion,
+    userPanX,
+    userPanY,
+    userZoom,
+    mounts,
+    focus,
+  );
 
   const primaryHooks = rig2DAttachmentHooksOf({ actorAge: primary.actorAge ?? primary.palette.age });
   let hooksExecuted = 0;
@@ -769,10 +896,11 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
       pairPhase,
     };
     // Ordinary depth effects remain available without a selected action.
-    const pairHooks = primaryHooks.filter(h => !h.adultOnly || (
-      betweenCtx.pairPermitted && Number.isFinite(betweenCtx.actorAge) &&
-      Number.isFinite(betweenCtx.partnerAge) && compHooks.includes(h)
-    ));
+    const pairHooks = primaryHooks.filter(
+      (h) =>
+        !h.adultOnly ||
+        (betweenCtx.pairPermitted && Number.isFinite(betweenCtx.actorAge) && Number.isFinite(betweenCtx.partnerAge) && compHooks.includes(h)),
+    );
     hooksExecuted += invokeAttachmentHooks(pairHooks, 'pair-between', betweenCtx);
 
     hooksExecuted += renderSingleActor(
@@ -847,10 +975,22 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
   return { primaryFrame, companionFrame, hooksExecuted };
 }
 
-
 // Draw into an existing composited scene without clearing the other tracks.
 export function paintRigActor(ctx: CanvasRenderingContext2D, frame: Rig2DActorFrame, actor: Rig2DPuppetActorInput, style: ArtStylePreset, zoom = 1) {
   const useHybridTex = actor.illustration !== 'pixel' && actor.illustration !== 'ink';
-  return renderSingleActor(ctx,frame,null,actor,null,style,frame.elapsedSeconds,useHybridTex,actor.palette.aura,null,0,
-    rig2DAttachmentHooksOf({actorAge: actor.actorAge ?? actor.palette.age}),zoom);
+  return renderSingleActor(
+    ctx,
+    frame,
+    null,
+    actor,
+    null,
+    style,
+    frame.elapsedSeconds,
+    useHybridTex,
+    actor.palette.aura,
+    null,
+    0,
+    rig2DAttachmentHooksOf({ actorAge: actor.actorAge ?? actor.palette.age }),
+    zoom,
+  );
 }

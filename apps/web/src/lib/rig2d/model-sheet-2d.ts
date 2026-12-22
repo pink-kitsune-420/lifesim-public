@@ -45,7 +45,8 @@ export function bakeTorsoSheet(ev: EvaluatedUniversalHuman): TorsoSheet {
     const i = names.indexOf(n);
     return { x: joints[3 * i]!, y: joints[3 * i + 1]!, z: joints[3 * i + 2]! };
   };
-  const hips = J('hips'), neck = J('neck');
+  const hips = J('hips'),
+    neck = J('neck');
   const thighs = new Set([names.indexOf('lThigh'), names.indexOf('rThigh')]);
   const trunk = new Set(TRUNK_BONES.map((n) => names.indexOf(n)));
   const span = neck.y - hips.y;
@@ -61,7 +62,8 @@ export function bakeTorsoSheet(ev: EvaluatedUniversalHuman): TorsoSheet {
   const count = asset.meta.vertexCount;
   for (let v = 0; v < count; v++) {
     // Dominant bone of the vertex.
-    let best = 0, bone = -1;
+    let best = 0,
+      bone = -1;
     for (let k = 0; k < 4; k++) {
       const w = asset.bodySkinW[v * 4 + k]!;
       if (w > best) {
@@ -74,9 +76,11 @@ export function bakeTorsoSheet(ev: EvaluatedUniversalHuman): TorsoSheet {
     // Upper-thigh flesh belongs to the hip outline above the crotch, not lower down the leg.
     if (!trunk.has(bone) && !(thighs.has(bone) && t > -0.12)) continue;
     if (t < T0 - DT || t > T1 + DT) continue;
-    const x = bodyPos[3 * v]! - axisX(t), z = bodyPos[3 * v + 2]! - axisZ(t);
+    const x = bodyPos[3 * v]! - axisX(t),
+      z = bodyPos[3 * v + 2]! - axisZ(t);
     // Each vertex informs the rows within one spacing, so thin bands never come up empty.
-    const r0 = Math.max(0, Math.ceil((t - T0) / DT - 1)), r1 = Math.min(ROWS - 1, Math.floor((t - T0) / DT + 1));
+    const r0 = Math.max(0, Math.ceil((t - T0) / DT - 1)),
+      r1 = Math.min(ROWS - 1, Math.floor((t - T0) / DT + 1));
     for (let k = 0; k < SHEET_YAWS; k++) {
       const p = x * cos[k]! + z * sin[k]!;
       for (let r = r0; r <= r1; r++) {
@@ -92,7 +96,8 @@ export function bakeTorsoSheet(ev: EvaluatedUniversalHuman): TorsoSheet {
       const i = k * ROWS + r;
       if (Number.isFinite(left[i]!)) continue;
       for (let d = 1; d < ROWS; d++) {
-        const a = r - d >= 0 ? k * ROWS + r - d : -1, b = r + d < ROWS ? k * ROWS + r + d : -1;
+        const a = r - d >= 0 ? k * ROWS + r - d : -1,
+          b = r + d < ROWS ? k * ROWS + r + d : -1;
         const src = a >= 0 && Number.isFinite(left[a]!) ? a : b >= 0 && Number.isFinite(left[b]!) ? b : -1;
         if (src >= 0) {
           left[i] = left[src]!;
@@ -112,9 +117,12 @@ export function bakeTorsoSheet(ev: EvaluatedUniversalHuman): TorsoSheet {
 export function torsoEdgesAt(sheet: TorsoSheet, t: number, yawRad: number, flipX = false): [number, number] {
   const tc = Math.min(T1, Math.max(T0, t));
   const rf = (tc - T0) / DT;
-  const r0 = Math.min(ROWS - 2, Math.floor(rf)), ft = rf - r0;
+  const r0 = Math.min(ROWS - 2, Math.floor(rf)),
+    ft = rf - r0;
   const yf = ((((yawRad / (2 * Math.PI)) * SHEET_YAWS) % SHEET_YAWS) + SHEET_YAWS) % SHEET_YAWS;
-  const k0 = Math.floor(yf) % SHEET_YAWS, k1 = (k0 + 1) % SHEET_YAWS, fy = yf - Math.floor(yf);
+  const k0 = Math.floor(yf) % SHEET_YAWS,
+    k1 = (k0 + 1) % SHEET_YAWS,
+    fy = yf - Math.floor(yf);
   const at = (arr: Float32Array, k: number) => lerp(arr[k * ROWS + r0]!, arr[k * ROWS + r0 + 1]!, ft);
   const l = lerp(at(sheet.left, k0), at(sheet.left, k1), fy);
   const r = lerp(at(sheet.right, k0), at(sheet.right, k1), fy);
@@ -124,8 +132,14 @@ export function torsoEdgesAt(sheet: TorsoSheet, t: number, yawRad: number, flipX
 export const LIMB_SEGMENTS = ['lUpperArm', 'lForearm', 'rUpperArm', 'rForearm', 'lThigh', 'lShin', 'rThigh', 'rShin'] as const;
 export type LimbSegment = (typeof LIMB_SEGMENTS)[number];
 const LIMB_CHILD: Record<LimbSegment, string> = {
-  lUpperArm: 'lForearm', lForearm: 'lHand', rUpperArm: 'rForearm', rForearm: 'rHand',
-  lThigh: 'lShin', lShin: 'lFoot', rThigh: 'rShin', rShin: 'rFoot',
+  lUpperArm: 'lForearm',
+  lForearm: 'lHand',
+  rUpperArm: 'rForearm',
+  rForearm: 'rHand',
+  lThigh: 'lShin',
+  lShin: 'lFoot',
+  rThigh: 'rShin',
+  rShin: 'rFoot',
 };
 const LROWS = 13;
 
@@ -151,7 +165,8 @@ export function bakeLimbSheets(ev: EvaluatedUniversalHuman): Record<LimbSegment,
   const out = {} as Record<LimbSegment, LimbSheet>;
   const boneOf = new Int16Array(asset.meta.vertexCount);
   for (let v = 0; v < boneOf.length; v++) {
-    let best = 0, bone = -1;
+    let best = 0,
+      bone = -1;
     for (let k = 0; k < 4; k++) {
       const w = asset.bodySkinW[v * 4 + k]!;
       if (w > best) {
@@ -163,17 +178,23 @@ export function bakeLimbSheets(ev: EvaluatedUniversalHuman): Record<LimbSegment,
   }
   for (const seg of LIMB_SEGMENTS) {
     const bi = names.indexOf(seg);
-    const A = J(seg), B = J(LIMB_CHILD[seg]);
+    const A = J(seg),
+      B = J(LIMB_CHILD[seg]);
     const neg = new Float32Array(SHEET_YAWS * LROWS).fill(Infinity);
     const pos = new Float32Array(SHEET_YAWS * LROWS).fill(-Infinity);
     for (let k = 0; k < SHEET_YAWS; k++) {
-      const c = Math.cos((2 * Math.PI * k) / SHEET_YAWS), s = Math.sin((2 * Math.PI * k) / SHEET_YAWS);
+      const c = Math.cos((2 * Math.PI * k) / SHEET_YAWS),
+        s = Math.sin((2 * Math.PI * k) / SHEET_YAWS);
       // Screen space at this yaw (x right, y down), same as the 2D stage.
-      const ax = A[0] * c + A[2] * s, ay = -A[1];
-      const dx = B[0] * c + B[2] * s - ax, dy = -B[1] - ay;
+      const ax = A[0] * c + A[2] * s,
+        ay = -A[1];
+      const dx = B[0] * c + B[2] * s - ax,
+        dy = -B[1] - ay;
       const d2 = dx * dx + dy * dy;
       if (d2 < 1e-8) continue;
-      const dl = Math.sqrt(d2), nx = -dy / dl, ny = dx / dl;
+      const dl = Math.sqrt(d2),
+        nx = -dy / dl,
+        ny = dx / dl;
       for (let v = 0; v < boneOf.length; v++) {
         let maxR = LROWS - 1;
         if (boneOf[v] !== bi) {
@@ -185,12 +206,14 @@ export function bakeLimbSheets(ev: EvaluatedUniversalHuman): Record<LimbSegment,
           if (wBi < 64) continue;
           maxR = 1;
         }
-        const px = bodyPos[3 * v]! * c + bodyPos[3 * v + 2]! * s - ax, py = -bodyPos[3 * v + 1]! - ay;
+        const px = bodyPos[3 * v]! * c + bodyPos[3 * v + 2]! * s - ax,
+          py = -bodyPos[3 * v + 1]! - ay;
         const t = (px * dx + py * dy) / d2;
         if (t < -0.12 || t > 1.12) continue;
         const off = px * nx + py * ny;
         const rf = t * (LROWS - 1);
-        const r0 = Math.max(0, Math.ceil(rf - 1)), r1 = Math.min(maxR, Math.floor(rf + 1));
+        const r0 = Math.max(0, Math.ceil(rf - 1)),
+          r1 = Math.min(maxR, Math.floor(rf + 1));
         if (r0 > r1) continue;
         for (let r = r0; r <= r1; r++) {
           const i = k * LROWS + r;
@@ -211,9 +234,12 @@ export function bakeLimbSheets(ev: EvaluatedUniversalHuman): Record<LimbSegment,
 /** Edge offsets [neg, pos] (metres along the 2D normal) at station t and yaw. */
 export function limbEdgesAt(sheet: LimbSheet, t: number, yawRad: number, flipX = false): [number, number] {
   const rf = Math.min(1, Math.max(0, t)) * (LROWS - 1);
-  const r0 = Math.min(LROWS - 2, Math.floor(rf)), ft = rf - r0;
+  const r0 = Math.min(LROWS - 2, Math.floor(rf)),
+    ft = rf - r0;
   const yf = ((((yawRad / (2 * Math.PI)) * SHEET_YAWS) % SHEET_YAWS) + SHEET_YAWS) % SHEET_YAWS;
-  const k0 = Math.floor(yf) % SHEET_YAWS, k1 = (k0 + 1) % SHEET_YAWS, fy = yf - Math.floor(yf);
+  const k0 = Math.floor(yf) % SHEET_YAWS,
+    k1 = (k0 + 1) % SHEET_YAWS,
+    fy = yf - Math.floor(yf);
   const at = (arr: Float32Array, k: number) => lerp(arr[k * LROWS + r0]!, arr[k * LROWS + r0 + 1]!, ft);
   const n = lerp(at(sheet.neg, k0), at(sheet.neg, k1), fy);
   const p = lerp(at(sheet.pos, k0), at(sheet.pos, k1), fy);
@@ -273,7 +299,8 @@ export function bakePelvisSheet(ev: EvaluatedUniversalHuman, offsetX = 0): Pelvi
   const count = asset.meta.vertexCount;
   const keep = new Uint8Array(count);
   for (let v = 0; v < count; v++) {
-    let best = 0, bone = -1;
+    let best = 0,
+      bone = -1;
     for (let k = 0; k < 4; k++) {
       const w = asset.bodySkinW[v * 4 + k]!;
       if (w > best) {
@@ -285,7 +312,9 @@ export function bakePelvisSheet(ev: EvaluatedUniversalHuman, offsetX = 0): Pelvi
     keep[v] = trunk.has(bone) ? 1 : 0;
   }
   const local = (v: number) => {
-    const dx = bodyPos[3 * v]! - o[0]!, dy = bodyPos[3 * v + 1]! - o[1]!, dz = bodyPos[3 * v + 2]! - o[2]!;
+    const dx = bodyPos[3 * v]! - o[0]!,
+      dy = bodyPos[3 * v + 1]! - o[1]!,
+      dz = bodyPos[3 * v + 2]! - o[2]!;
     return [dx * r[0]! + dy * r[1]! + dz * r[2]! - offsetX, dx * u[0]! + dy * u[1]! + dz * u[2]!, dx * f[0]! + dy * f[1]! + dz * f[2]!];
   };
   const bins = Math.round((MID_TH1 - MID_TH0) / MID_STEP) + 1;
@@ -293,12 +322,15 @@ export function bakePelvisSheet(ev: EvaluatedUniversalHuman, offsetX = 0): Pelvi
   const tris = asset.allTris;
   for (let t = 0; t + 2 < tris.length; t += 3) {
     for (let e = 0; e < 3; e++) {
-      const a = tris[t + e]!, b = tris[t + ((e + 1) % 3)]!;
+      const a = tris[t + e]!,
+        b = tris[t + ((e + 1) % 3)]!;
       if (!keep[a] || !keep[b]) continue;
-      const A = local(a), B = local(b);
+      const A = local(a),
+        B = local(b);
       if (A[0]! < 0 === B[0]! < 0) continue;
       const k = A[0]! / (A[0]! - B[0]!);
-      const y = A[1]! + k * (B[1]! - A[1]!), z = A[2]! + k * (B[2]! - A[2]!);
+      const y = A[1]! + k * (B[1]! - A[1]!),
+        z = A[2]! + k * (B[2]! - A[2]!);
       if (y > 0.14 || Math.abs(z) > 0.3) continue;
       const th = (Math.atan2(MID_CY - y, z) * 180) / Math.PI;
       const thw = th < MID_TH0 - 90 ? th + 360 : th;
@@ -313,12 +345,16 @@ export function bakePelvisSheet(ev: EvaluatedUniversalHuman, offsetX = 0): Pelvi
   if (!known.length) throw new Error('pelvis midline: no trunk skin on the midline');
   for (let i = 0; i < bins; i++) {
     if (R[i]! > 0) continue;
-    const lo = known.filter((k) => k < i).pop(), hi = known.find((k) => k > i);
+    const lo = known.filter((k) => k < i).pop(),
+      hi = known.find((k) => k > i);
     R[i] = lo === undefined ? R[hi!]! : hi === undefined ? R[lo]! : lerp(R[lo]!, R[hi]!, (i - lo) / (hi - lo));
   }
   const Rs = R.map((_, i) => (R[Math.max(0, i - 1)]! + 2 * R[i]! + R[Math.min(bins - 1, i + 1)]!) / 4);
-  const y = new Float32Array(bins), z = new Float32Array(bins), s = new Float32Array(bins);
-  let sLow = 0, yLow = Infinity;
+  const y = new Float32Array(bins),
+    z = new Float32Array(bins),
+    s = new Float32Array(bins);
+  let sLow = 0,
+    yLow = Infinity;
   for (let i = 0; i < bins; i++) {
     const th = ((MID_TH0 + i * MID_STEP) * Math.PI) / 180;
     y[i] = MID_CY - Rs[i]! * Math.sin(th);
@@ -337,14 +373,17 @@ export function pelvisMidlineAt(sheet: PelvisSheet, s: number): { y: number; z: 
   const { y, z, s: S } = sheet;
   const n = S.length;
   const sc = Math.min(S[n - 1]!, Math.max(0, s));
-  let lo = 0, hi = n - 1;
+  let lo = 0,
+    hi = n - 1;
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
     if (S[mid]! <= sc) lo = mid;
     else hi = mid;
   }
   const t = (sc - S[lo]!) / Math.max(1e-9, S[hi]! - S[lo]!);
-  const dy = y[hi]! - y[lo]!, dz = z[hi]! - z[lo]!, dl = Math.hypot(dy, dz) || 1;
+  const dy = y[hi]! - y[lo]!,
+    dz = z[hi]! - z[lo]!,
+    dl = Math.hypot(dy, dz) || 1;
   return { y: lerp(y[lo]!, y[hi]!, t), z: lerp(z[lo]!, z[hi]!, t), ty: dy / dl, tz: dz / dl };
 }
 
@@ -390,7 +429,8 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
   const fadeList: number[] = [];
 
   for (let v = 0; v < count; v++) {
-    let best = 0, bone = -1;
+    let best = 0,
+      bone = -1;
     for (let k = 0; k < 4; k++) {
       const w = asset.bodySkinW[v * 4 + k]!;
       if (w > best) {
@@ -400,7 +440,9 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
     }
     const isTrunk = trunkSet.has(bone);
     if (!isTrunk && !thighSet.has(bone)) continue;
-    const dx = bodyPos[3 * v]! - o[0]!, dy = bodyPos[3 * v + 1]! - o[1]!, dz = bodyPos[3 * v + 2]! - o[2]!;
+    const dx = bodyPos[3 * v]! - o[0]!,
+      dy = bodyPos[3 * v + 1]! - o[1]!,
+      dz = bodyPos[3 * v + 2]! - o[2]!;
     const lx = dx * r[0]! + dy * r[1]! + dz * r[2]!;
     const ly = dx * u[0]! + dy * u[1]! + dz * u[2]!;
     const lz = dx * f[0]! + dy * f[1]! + dz * f[2]!;
@@ -420,18 +462,32 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
   const srcTris = asset.allTris;
 
   for (let t = 0; t + 2 < srcTris.length; t += 3) {
-    const a = mapIdx[srcTris[t]!]!, b = mapIdx[srcTris[t + 1]!]!, c = mapIdx[srcTris[t + 2]!]!;
+    const a = mapIdx[srcTris[t]!]!,
+      b = mapIdx[srcTris[t + 1]!]!,
+      c = mapIdx[srcTris[t + 2]!]!;
     if (a < 0 || b < 0 || c < 0) continue;
     triList.push(a, b, c);
-    const ax = pos[3 * a]!, ay = pos[3 * a + 1]!, az = pos[3 * a + 2]!;
-    const e1x = pos[3 * b]! - ax, e1y = pos[3 * b + 1]! - ay, e1z = pos[3 * b + 2]! - az;
-    const e2x = pos[3 * c]! - ax, e2y = pos[3 * c + 1]! - ay, e2z = pos[3 * c + 2]! - az;
+    const ax = pos[3 * a]!,
+      ay = pos[3 * a + 1]!,
+      az = pos[3 * a + 2]!;
+    const e1x = pos[3 * b]! - ax,
+      e1y = pos[3 * b + 1]! - ay,
+      e1z = pos[3 * b + 2]! - az;
+    const e2x = pos[3 * c]! - ax,
+      e2y = pos[3 * c + 1]! - ay,
+      e2z = pos[3 * c + 2]! - az;
     const nx = e1y * e2z - e1z * e2y;
     const ny = e1z * e2x - e1x * e2z;
     const nz = e1x * e2y - e1y * e2x;
-    norm[3 * a]! += nx; norm[3 * a + 1]! += ny; norm[3 * a + 2]! += nz;
-    norm[3 * b]! += nx; norm[3 * b + 1]! += ny; norm[3 * b + 2]! += nz;
-    norm[3 * c]! += nx; norm[3 * c + 1]! += ny; norm[3 * c + 2]! += nz;
+    norm[3 * a]! += nx;
+    norm[3 * a + 1]! += ny;
+    norm[3 * a + 2]! += nz;
+    norm[3 * b]! += nx;
+    norm[3 * b + 1]! += ny;
+    norm[3 * b + 2]! += nz;
+    norm[3 * c]! += nx;
+    norm[3 * c + 1]! += ny;
+    norm[3 * c + 2]! += nz;
   }
 
   let outDot = 0;
@@ -440,13 +496,19 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
   }
   const nSign = outDot < 0 ? -1 : 1;
   for (let i = 0; i < nv; i++) {
-    let nx = norm[3 * i]! * nSign, ny = norm[3 * i + 1]! * nSign, nz = norm[3 * i + 2]! * nSign;
+    let nx = norm[3 * i]! * nSign,
+      ny = norm[3 * i + 1]! * nSign,
+      nz = norm[3 * i + 2]! * nSign;
     let l = Math.hypot(nx, ny, nz);
     if (l < 1e-9) {
-      nx = pos[3 * i]!; ny = pos[3 * i + 1]! * 0.3; nz = pos[3 * i + 2]!;
+      nx = pos[3 * i]!;
+      ny = pos[3 * i + 1]! * 0.3;
+      nz = pos[3 * i + 2]!;
       l = Math.hypot(nx, ny, nz) || 1;
     }
-    norm[3 * i] = nx / l; norm[3 * i + 1] = ny / l; norm[3 * i + 2] = nz / l;
+    norm[3 * i] = nx / l;
+    norm[3 * i + 1] = ny / l;
+    norm[3 * i + 2] = nz / l;
   }
 
   // Cheek posterior depth by height band so the intergluteal cleft recess can be measured against
@@ -455,7 +517,9 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
   const cheekZ = new Float32Array(CBINS).fill(Infinity);
   for (let i = 0; i < nv; i++) {
     if (!isTrunk[i]) continue;
-    const lx = Math.abs(pos[3 * i]!), ly = pos[3 * i + 1]!, lz = pos[3 * i + 2]!;
+    const lx = Math.abs(pos[3 * i]!),
+      ly = pos[3 * i + 1]!,
+      lz = pos[3 * i + 2]!;
     if (lx < 0.038 || lx > 0.085 || lz > -0.02) continue;
     const b = Math.min(CBINS - 1, Math.max(0, Math.floor(((ly + 0.12) / 0.22) * CBINS)));
     if (lz < cheekZ[b]!) cheekZ[b] = lz;
@@ -463,15 +527,23 @@ export function bakePelvisShell(ev: EvaluatedUniversalHuman): PelvisShell {
   for (let b = 0; b < CBINS; b++) {
     if (Number.isFinite(cheekZ[b]!)) continue;
     for (let d = 1; d < CBINS; d++) {
-      if (b - d >= 0 && Number.isFinite(cheekZ[b - d]!)) { cheekZ[b] = cheekZ[b - d]!; break; }
-      if (b + d < CBINS && Number.isFinite(cheekZ[b + d]!)) { cheekZ[b] = cheekZ[b + d]!; break; }
+      if (b - d >= 0 && Number.isFinite(cheekZ[b - d]!)) {
+        cheekZ[b] = cheekZ[b - d]!;
+        break;
+      }
+      if (b + d < CBINS && Number.isFinite(cheekZ[b + d]!)) {
+        cheekZ[b] = cheekZ[b + d]!;
+        break;
+      }
     }
     if (!Number.isFinite(cheekZ[b]!)) cheekZ[b] = -0.08;
   }
 
   const ao = new Float32Array(nv);
   for (let i = 0; i < nv; i++) {
-    const lx = pos[3 * i]!, ly = pos[3 * i + 1]!, lz = pos[3 * i + 2]!;
+    const lx = pos[3 * i]!,
+      ly = pos[3 * i + 1]!,
+      lz = pos[3 * i + 2]!;
     const ny = norm[3 * i + 1]!;
     const ax = Math.abs(lx);
     let recess = 0;
@@ -504,9 +576,28 @@ const cache = new Map<string, ModelSheet>();
 
 /** Rest-pose proportion inputs read by fitProportions (bind-proportions.ts); they change the baked shape too. */
 const PROPORTION_KEYS = [
-  'headScale', 'legLenScale', 'torsoLenScale', 'armScale', 'thighScale', 'neckPct', 'neckLenPct', 'upperArmLenPct',
-  'forearmLenPct', 'upperLegLenPct', 'lowerLegLenPct', 'handPct', 'footPct', 'calfPct', 'shoulderSlopePct',
-  'armBalancePct', 'thighBalancePct', 'hipDepthPct', 'muscleTonePct', 'bodyFatPct', 'deltoidPct', 'backTonePct',
+  'headScale',
+  'legLenScale',
+  'torsoLenScale',
+  'armScale',
+  'thighScale',
+  'neckPct',
+  'neckLenPct',
+  'upperArmLenPct',
+  'forearmLenPct',
+  'upperLegLenPct',
+  'lowerLegLenPct',
+  'handPct',
+  'footPct',
+  'calfPct',
+  'shoulderSlopePct',
+  'armBalancePct',
+  'thighBalancePct',
+  'hipDepthPct',
+  'muscleTonePct',
+  'bodyFatPct',
+  'deltoidPct',
+  'backTonePct',
 ] as const satisfies readonly (keyof RigPalette)[];
 
 /** The model sheet for this character, baked on first use and cached by body signature. */
@@ -517,7 +608,14 @@ export function modelSheetFor(palette: RigPalette, style: ArtStylePreset): Model
     // The same body the 3D rig builds for this style (anime proportions when they are on).
     palette = bodyPaletteForStyle(palette, profile);
     const fit = PROPORTION_KEYS.map((k) => palette[k] ?? null);
-    const key = JSON.stringify([bodyShapeCacheKey(profile), resolveMorphWeights(palette, style.render, profile), palette.chestStyle, palette.chestContourPct, palette.buildScale, fit]);
+    const key = JSON.stringify([
+      bodyShapeCacheKey(profile),
+      resolveMorphWeights(palette, style.render, profile),
+      palette.chestStyle,
+      palette.chestContourPct,
+      palette.buildScale,
+      fit,
+    ]);
     let sheet = cache.get(key);
     if (!sheet) {
       const ev = evaluateUniversalHuman(palette, style.render, profile);

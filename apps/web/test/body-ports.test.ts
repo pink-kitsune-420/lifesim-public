@@ -63,7 +63,7 @@ describe('body ports', () => {
     expect(joint).toBeGreaterThanOrEqual(0);
     const spec = examplePortSpec({ interiorBoneIndex: joint });
     spec.canal.closedEnd = true;
-    spec.canal.modelCenterlineMm = s => new THREE.Vector3(0, 50 * s, 0);
+    spec.canal.modelCenterlineMm = (s) => new THREE.Vector3(0, 50 * s, 0);
     withPortRig(adultPalette(), [spec], (ctx, rig, [handle]) => {
       expect(handle?.status).toBe('ready');
       const bone = ctx.skeleton!.bones[joint]!;

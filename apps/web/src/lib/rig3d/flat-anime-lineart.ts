@@ -601,12 +601,7 @@ export class FlatAnimeLineartPass {
     return -_ref.z;
   }
 
-  render(
-    renderer: THREE.WebGLRenderer,
-    scene: THREE.Scene,
-    orthoCam: THREE.OrthographicCamera,
-    opts: FlatAnimeLineartOptions,
-  ): void {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, orthoCam: THREE.OrthographicCamera, opts: FlatAnimeLineartOptions): void {
     const drawingSize = this.tmpSize;
     if (typeof renderer.getDrawingBufferSize === 'function') {
       renderer.getDrawingBufferSize(drawingSize);
@@ -616,7 +611,16 @@ export class FlatAnimeLineartPass {
     const w = Math.max(0, Math.round(drawingSize.x));
     const h = Math.max(0, Math.round(drawingSize.y));
 
-    if (w < 2 || h < 2 || !this.ensureTargets(renderer, w, h) || !this.colorRT || !this.normalRT || !this.postScene || !this.postCam || !this.postMat) {
+    if (
+      w < 2 ||
+      h < 2 ||
+      !this.ensureTargets(renderer, w, h) ||
+      !this.colorRT ||
+      !this.normalRT ||
+      !this.postScene ||
+      !this.postCam ||
+      !this.postMat
+    ) {
       renderer.render(scene, orthoCam);
       return;
     }

@@ -140,7 +140,7 @@ it('matches live skinned foreleg contacts across wrist, morph and pose changes',
 
 it.each(['lamia-naga', 'merfolk', 'arachne-insectoid', 'cecaelia', 'kraken', 'centaur'] as const)(
   'fits one waist with no thigh cuffs on %s through garment refits',
-  speciesModel => {
+  (speciesModel) => {
     const pal = rigPaletteFromVisualSpec({ speciesModel, coatColor: 'species-palette' }, { age: 24, dressState: 'basewear' });
     const rig = buildProceduralAnimeRig(pal, resolveArtStyle('soft-anime-cel').render);
     try {
@@ -150,7 +150,8 @@ it.each(['lamia-naga', 'merfolk', 'arachne-insectoid', 'cecaelia', 'kraken', 'ce
       const edge = new Map<string, [number, number]>();
       for (let i = 0; i < faces.count; i += 3) {
         for (let k = 0; k < 3; k++) {
-          const a = faces.getX(i + k), b = faces.getX(i + (k + 1) % 3);
+          const a = faces.getX(i + k),
+            b = faces.getX(i + ((k + 1) % 3));
           if (!edge.delete([b, a].join())) edge.set([a, b].join(), [a, b]);
         }
       }
@@ -190,10 +191,7 @@ it.each(['lamia-naga', 'merfolk', 'arachne-insectoid', 'cecaelia', 'kraken', 'ce
 
 it('uses a directional horse coat on the barrel and legs and keeps explicit colors', () => {
   for (const coatColor of [undefined, 'match-skin', 'snow-white'] as const) {
-    const pal = rigPaletteFromVisualSpec(
-      { speciesModel: 'centaur', ...(coatColor ? { coatColor } : {}) },
-      { age: 30, dressState: 'clothed' },
-    );
+    const pal = rigPaletteFromVisualSpec({ speciesModel: 'centaur', ...(coatColor ? { coatColor } : {}) }, { age: 30, dressState: 'clothed' });
     const rig = buildProceduralAnimeRig(pal, resolveArtStyle('soft-anime-cel').render);
     try {
       const barrel = rig.root.getObjectByName('species_centaur_equine_barrel') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
@@ -203,15 +201,16 @@ it('uses a directional horse coat on the barrel and legs and keeps explicit colo
       const coat = new THREE.Color().fromBufferAttribute(barrel.geometry.getAttribute('color') as THREE.BufferAttribute, 0);
       const position = barrel.geometry.getAttribute('position');
       const colors = barrel.geometry.getAttribute('color');
-      const center: number[] = [], flanks: number[] = [];
+      const center: number[] = [],
+        flanks: number[] = [];
       for (let i = 0; i < position.count; i++) {
-        if (position.getZ(i) > -.61 || position.getY(i) > -.10) continue;
-        if (Math.abs(position.getX(i)) < .028) center.push(colors.getX(i));
-        if (Math.abs(position.getX(i)) > .11) flanks.push(colors.getX(i));
+        if (position.getZ(i) > -0.61 || position.getY(i) > -0.1) continue;
+        if (Math.abs(position.getX(i)) < 0.028) center.push(colors.getX(i));
+        if (Math.abs(position.getX(i)) > 0.11) flanks.push(colors.getX(i));
       }
       expect(center.length).toBeGreaterThan(0);
       expect(flanks.length).toBeGreaterThan(0);
-      expect(Math.min(...center)).toBeLessThan(Math.min(...flanks) * .8);
+      expect(Math.min(...center)).toBeLessThan(Math.min(...flanks) * 0.8);
       expect(coat.getHexString()).toBe(new THREE.Color(coatColor ? pal.skin : '#c58c65').getHexString());
     } finally {
       rig.dispose();
@@ -226,20 +225,20 @@ it('rounds both quarters around a shallow midline and tapers the thighs towards 
     const points = (name: string) => {
       const mesh = rig.root.getObjectByName(name) as THREE.Mesh;
       const position = mesh.geometry.getAttribute('position');
-      return Array.from({length: position.count}, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i));
+      return Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i));
     };
-    const rear = points('species_centaur_equine_barrel').filter(p => p.z < -.66 && Math.abs(p.y + .112) < .03);
-    const back = (side: number) => Math.min(...rear.filter(p => Math.abs(p.x - side * .08) < .015).map(p => p.z));
+    const rear = points('species_centaur_equine_barrel').filter((p) => p.z < -0.66 && Math.abs(p.y + 0.112) < 0.03);
+    const back = (side: number) => Math.min(...rear.filter((p) => Math.abs(p.x - side * 0.08) < 0.015).map((p) => p.z));
     expect(back(1)).toBeCloseTo(back(-1), 5);
     const inset = back(0) - back(1);
-    expect(inset).toBeGreaterThan(.008);
-    expect(inset).toBeLessThan(.045);
+    expect(inset).toBeGreaterThan(0.008);
+    expect(inset).toBeLessThan(0.045);
     for (const side of ['L', 'R']) {
       const thigh = points('species_centaur_leg_B' + side + '_upper');
       const fore = points('species_centaur_leg_F' + side + '_upper');
       const depth = (ps: THREE.Vector3[]) => new THREE.Box3().setFromPoints(ps).getSize(new THREE.Vector3()).z;
       expect(depth(thigh)).toBeGreaterThan(depth(fore) * 1.2);
-      expect(depth(thigh.filter(p => p.y < -.31))).toBeCloseTo(depth(fore.filter(p => p.y < -.31)), 4);
+      expect(depth(thigh.filter((p) => p.y < -0.31))).toBeCloseTo(depth(fore.filter((p) => p.y < -0.31)), 4);
     }
   } finally {
     rig.dispose();
@@ -342,10 +341,7 @@ it('keeps a human complexion above the automatic centaur coat and respects expli
     ['chestnut-bay', 'fur', 1],
     ['snow-white', 'scales', 2],
   ] as const) {
-    const pal = rigPaletteFromVisualSpec(
-      { speciesModel: 'centaur', skin: 'chestnut', coatColor, surfaceMedium },
-      { age: 30, dressState: 'clothed' },
-    );
+    const pal = rigPaletteFromVisualSpec({ speciesModel: 'centaur', skin: 'chestnut', coatColor, surfaceMedium }, { age: 30, dressState: 'clothed' });
     expect(pal.upperSkin?.skin).toBe('#8b573b');
     const original = pal.skin;
     const rig = buildProceduralAnimeRig(pal, render);

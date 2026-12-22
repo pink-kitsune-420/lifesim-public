@@ -151,8 +151,17 @@ export function createBubbleFilm(opts: {
     drops.length = stains.count = threads.count = 0;
     shell.visible = false;
     Object.assign(stats, {
-      phase: preparation ? 'chewing' : 'ready', seconds: 0, radiusMm: 0, stuck: 0, transferred: 0, contact: false,
-      volumeMl: 0, flowMlPerSec: 0, launched: 0, threads: 0, style: opts.style ?? 'authored',
+      phase: preparation ? 'chewing' : 'ready',
+      seconds: 0,
+      radiusMm: 0,
+      stuck: 0,
+      transferred: 0,
+      contact: false,
+      volumeMl: 0,
+      flowMlPerSec: 0,
+      launched: 0,
+      threads: 0,
+      style: opts.style ?? 'authored',
     });
   };
   reset();

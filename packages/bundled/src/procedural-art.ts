@@ -1,5 +1,5 @@
-import {readCharacterOptions,type CharacterOptions} from './character-options';
-import {savedMarks,type SkinLook} from './skin-marks';
+import { readCharacterOptions, type CharacterOptions } from './character-options';
+import { savedMarks, type SkinLook } from './skin-marks';
 // Original procedural SVG illustrations for items, gear, clothes, furniture, vehicles, and websites.
 // Zero external assets or model weight licensing ambiguity — instant offline rendering that upgrades seamlessly
 // when the player generates or imports raster art via their own connected image model.
@@ -514,16 +514,29 @@ export const BONE_MATERIALS = [
   { id: 'carbon', label: 'Carbon composite' },
 ] as const;
 export const BONE_REGIONS = {
-  boneSkull: 'Cranium', boneJaw: 'Jaw', boneSpine: 'Spine', boneChest: 'Rib cage and sternum', bonePelvis: 'Pelvis',
-  boneLShoulder: 'Left shoulder girdle', boneRShoulder: 'Right shoulder girdle',
-  boneLHumerus: 'Left humerus', boneRHumerus: 'Right humerus',
-  boneLRadius: 'Left radius', boneRRadius: 'Right radius',
-  boneLUlna: 'Left ulna', boneRUlna: 'Right ulna',
-  boneLHand: 'Left hand', boneRHand: 'Right hand',
-  boneLFemur: 'Left femur', boneRFemur: 'Right femur',
-  boneLTibia: 'Left tibia', boneRTibia: 'Right tibia',
-  boneLFibula: 'Left fibula', boneRFibula: 'Right fibula',
-  boneLFoot: 'Left foot', boneRFoot: 'Right foot',
+  boneSkull: 'Cranium',
+  boneJaw: 'Jaw',
+  boneSpine: 'Spine',
+  boneChest: 'Rib cage and sternum',
+  bonePelvis: 'Pelvis',
+  boneLShoulder: 'Left shoulder girdle',
+  boneRShoulder: 'Right shoulder girdle',
+  boneLHumerus: 'Left humerus',
+  boneRHumerus: 'Right humerus',
+  boneLRadius: 'Left radius',
+  boneRRadius: 'Right radius',
+  boneLUlna: 'Left ulna',
+  boneRUlna: 'Right ulna',
+  boneLHand: 'Left hand',
+  boneRHand: 'Right hand',
+  boneLFemur: 'Left femur',
+  boneRFemur: 'Right femur',
+  boneLTibia: 'Left tibia',
+  boneRTibia: 'Right tibia',
+  boneLFibula: 'Left fibula',
+  boneRFibula: 'Right fibula',
+  boneLFoot: 'Left foot',
+  boneRFoot: 'Right foot',
 } as const;
 export type BoneRegion = keyof typeof BONE_REGIONS;
 export type BoneMaterial = (typeof BONE_MATERIALS)[number]['id'];
@@ -534,7 +547,7 @@ export function boneMaterialsOf(source?: object): BoneMaterials {
   const out: BoneMaterials = {};
   if (!source) return out;
   const values = source as Record<string, unknown>;
-  const valid = (v: unknown): v is BoneMaterial => BONE_MATERIALS.some(m => m.id === v);
+  const valid = (v: unknown): v is BoneMaterial => BONE_MATERIALS.some((m) => m.id === v);
   const whole = values.boneMaterial;
   if (valid(whole)) out.boneMaterial = whole;
   for (const key of boneKeys) {
@@ -668,24 +681,105 @@ export interface CharacterVisualSpec extends CharacterOptions, SkinLook, BoneMat
 // Literal types preserve full compile-time precision while runtime data is derived
 // from the canonical registry (`mods/core-life/src/species-registry.ts`).
 export type FantasySpeciesId =
-  | 'ghost' | 'angel' | 'giant' | 'dwarf' | 'gnome' | 'goblin' | 'orc' | 'elf'
-  | 'pixie' | 'bubblegum' | 'jelly' | 'mushroom' | 'plantfolk' | 'dryad' | 'moth-fae' | 'sylph'
-  | 'satyr' | 'deer' | 'fox' | 'wolf' | 'cat' | 'dog'
-  | 'kraken' | 'abyssal' | 'demon' | 'succubus' | 'incubus'
-  | 'kobold' | 'anthro-bovine' | 'anthro-shark' | 'anthro-frog' | 'anthro-mouse' | 'anthro-rat' | 'anthro-raccoon' | 'anthro-bat'
-  | 'zombie' | 'ghoul' | 'skeleton' | 'vampire' | 'werewolf';
+  | 'ghost'
+  | 'angel'
+  | 'giant'
+  | 'dwarf'
+  | 'gnome'
+  | 'goblin'
+  | 'orc'
+  | 'elf'
+  | 'pixie'
+  | 'bubblegum'
+  | 'jelly'
+  | 'mushroom'
+  | 'plantfolk'
+  | 'dryad'
+  | 'moth-fae'
+  | 'sylph'
+  | 'satyr'
+  | 'deer'
+  | 'fox'
+  | 'wolf'
+  | 'cat'
+  | 'dog'
+  | 'kraken'
+  | 'abyssal'
+  | 'demon'
+  | 'succubus'
+  | 'incubus'
+  | 'kobold'
+  | 'anthro-bovine'
+  | 'anthro-shark'
+  | 'anthro-frog'
+  | 'anthro-mouse'
+  | 'anthro-rat'
+  | 'anthro-raccoon'
+  | 'anthro-bat'
+  | 'zombie'
+  | 'ghoul'
+  | 'skeleton'
+  | 'vampire'
+  | 'werewolf';
 
 export type FantasyHeadId =
-  | 'ghost' | 'angel' | 'giant' | 'dwarf' | 'gnome' | 'goblin' | 'orc' | 'elf'
-  | 'pixie' | 'bubblegum' | 'jelly' | 'mushroom' | 'plantfolk' | 'dryad' | 'moth-fae' | 'sylph'
-  | 'satyr' | 'deer' | 'fox' | 'wolf' | 'cat' | 'dog'
-  | 'kraken' | 'abyssal' | 'demon' | 'succubus' | 'incubus'
-  | 'kobold' | 'bovine' | 'shark' | 'frog' | 'mouse' | 'rat' | 'raccoon' | 'bat'
-  | 'zombie' | 'ghoul' | 'skeleton' | 'vampire' | 'werewolf';
+  | 'ghost'
+  | 'angel'
+  | 'giant'
+  | 'dwarf'
+  | 'gnome'
+  | 'goblin'
+  | 'orc'
+  | 'elf'
+  | 'pixie'
+  | 'bubblegum'
+  | 'jelly'
+  | 'mushroom'
+  | 'plantfolk'
+  | 'dryad'
+  | 'moth-fae'
+  | 'sylph'
+  | 'satyr'
+  | 'deer'
+  | 'fox'
+  | 'wolf'
+  | 'cat'
+  | 'dog'
+  | 'kraken'
+  | 'abyssal'
+  | 'demon'
+  | 'succubus'
+  | 'incubus'
+  | 'kobold'
+  | 'bovine'
+  | 'shark'
+  | 'frog'
+  | 'mouse'
+  | 'rat'
+  | 'raccoon'
+  | 'bat'
+  | 'zombie'
+  | 'ghoul'
+  | 'skeleton'
+  | 'vampire'
+  | 'werewolf';
 
 export type FantasyTailId =
-  | 'none' | 'deer-flag' | 'fox-brush' | 'wolf-plume' | 'cat-tabby' | 'dog-feather'
-  | 'barbed' | 'spade' | 'reptilian-thick' | 'bovine-tuft' | 'shark-fin' | 'mouse-thin' | 'rat-taper' | 'raccoon-ringed' | 'canine-bushy';
+  | 'none'
+  | 'deer-flag'
+  | 'fox-brush'
+  | 'wolf-plume'
+  | 'cat-tabby'
+  | 'dog-feather'
+  | 'barbed'
+  | 'spade'
+  | 'reptilian-thick'
+  | 'bovine-tuft'
+  | 'shark-fin'
+  | 'mouse-thin'
+  | 'rat-taper'
+  | 'raccoon-ringed'
+  | 'canine-bushy';
 
 export type FantasySpeciesMeta = {
   readonly label: string;
@@ -2055,8 +2149,10 @@ export function visualSpecFromCharacter(c: {
       hasSpeciesEntry(saved.speciesModel as string))
       ? { speciesModel: currentSpeciesId(saved.speciesModel) as SpeciesModelId }
       : {}),
-    ...(saved?.spectralArm==='left'||saved?.spectralArm==='right'||saved?.spectralArm==='attached' ? {spectralArm:saved.spectralArm} : {}),
-    ...(saved?.boneWardrobe==='bones'||saved?.boneWardrobe==='outfit' ? {boneWardrobe:saved.boneWardrobe} : {}),
+    ...(saved?.spectralArm === 'left' || saved?.spectralArm === 'right' || saved?.spectralArm === 'attached'
+      ? { spectralArm: saved.spectralArm }
+      : {}),
+    ...(saved?.boneWardrobe === 'bones' || saved?.boneWardrobe === 'outfit' ? { boneWardrobe: saved.boneWardrobe } : {}),
     ...(typeof saved?.ghostTouch === 'string' && CHARACTER_SPECIES_OPTIONS.ghostTouch.some((o) => o.id === saved.ghostTouch)
       ? { ghostTouch: saved.ghostTouch as CharacterVisualSpec['ghostTouch'] }
       : {}),

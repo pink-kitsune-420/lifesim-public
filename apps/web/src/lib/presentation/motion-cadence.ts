@@ -97,10 +97,7 @@ export function cadenceIntervalSec(cadence: MotionCadenceId, holdFrames = 1): nu
   return holds / fps;
 }
 
-export function resolveEffectiveCadencePolicy(
-  stylePolicy: MotionCadencePolicy,
-  override?: CadenceOverride,
-): MotionCadencePolicy {
+export function resolveEffectiveCadencePolicy(stylePolicy: MotionCadencePolicy, override?: CadenceOverride): MotionCadencePolicy {
   if (!override || override === 'auto') {
     return {
       cadence: stylePolicy.cadence,
@@ -128,10 +125,7 @@ export function resolveEffectiveCadencePolicy(
   };
 }
 
-export function quantizePresentationTime(
-  seconds: number,
-  policy: Pick<MotionCadencePolicy, 'cadence' | 'holdFrames'>,
-): number {
+export function quantizePresentationTime(seconds: number, policy: Pick<MotionCadencePolicy, 'cadence' | 'holdFrames'>): number {
   if (!Number.isFinite(seconds)) return 0;
   const interval = cadenceIntervalSec(policy.cadence, policy.holdFrames);
   if (interval <= 0) return seconds;

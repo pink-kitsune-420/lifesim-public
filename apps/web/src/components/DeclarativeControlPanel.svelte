@@ -60,11 +60,14 @@
   const visibleIds = $derived.by(() => {
     const base = ids
       ? ids.filter((id) => !!studio.registry.get(id))
-      : studio.registry.list(searchable ? query : '', {
-          ...(category ? { category } : {}),
-          ...(group ? { group } : {}),
-          ...(owner ? { owner } : {}),
-        }).filter((d) => d.level !== 'developer').map((d) => d.id);
+      : studio.registry
+          .list(searchable ? query : '', {
+            ...(category ? { category } : {}),
+            ...(group ? { group } : {}),
+            ...(owner ? { owner } : {}),
+          })
+          .filter((d) => d.level !== 'developer')
+          .map((d) => d.id);
     const q = searchable && ids ? query.trim().toLowerCase() : '';
     return base.filter((id) => {
       const ov = overrides[id];

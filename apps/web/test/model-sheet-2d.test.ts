@@ -37,7 +37,8 @@ describe('2D model sheet', () => {
   it('changes smoothly with yaw', () => {
     for (const t of [-0.1, 0.3, 0.7]) {
       for (let d = 0; d < 360; d += 5) {
-        const a = torsoEdgesAt(sheet.torso, t, deg(d)), b = torsoEdgesAt(sheet.torso, t, deg(d + 5));
+        const a = torsoEdgesAt(sheet.torso, t, deg(d)),
+          b = torsoEdgesAt(sheet.torso, t, deg(d + 5));
         expect(Math.abs(a[0] - b[0])).toBeLessThan(0.02);
         expect(Math.abs(a[1] - b[1])).toBeLessThan(0.02);
       }
@@ -163,6 +164,14 @@ describe('2D model sheet', () => {
     const rearQtr150 = mk(150, 0);
     expect(rearQtr150.isPelvisPointOccluded(0, midAnal.y, midAnal.z, 0.012)).toBe(true);
 
-    expect(buildPelvisOcclusionBuffer(evaluateRig2DFrame({ pose: BUILTIN_POSES['studio-stand'], palette, stageWidth: 400, stageHeight: 400 }), sheet.pelvisShell, 0, 0, ident)).toBeNull();
+    expect(
+      buildPelvisOcclusionBuffer(
+        evaluateRig2DFrame({ pose: BUILTIN_POSES['studio-stand'], palette, stageWidth: 400, stageHeight: 400 }),
+        sheet.pelvisShell,
+        0,
+        0,
+        ident,
+      ),
+    ).toBeNull();
   });
 });

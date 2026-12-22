@@ -49,7 +49,7 @@ export class PairSession implements PairInput {
     const id = this.permittedAction;
     if (!id || this.keepApart || this.playingCues || this.separated || this.cycle) return;
     // Preserve older providers which only encoded the direction in the key.
-    const direction = this.actions.find(a => a.id === id)?.cycleDirection ?? (/(^|:)ba\./.test(id) ? 1 : -1);
+    const direction = this.actions.find((a) => a.id === id)?.cycleDirection ?? (/(^|:)ba\./.test(id) ? 1 : -1);
     this.cycle = new PairCycle(id, direction);
   }
   stopCycle() {
@@ -81,25 +81,27 @@ export class PairSession implements PairInput {
   actionsForPair: (from: ActorSlot, to: ActorSlot) => readonly Omit<import('../rig3d/mod-hooks').PairAction, 'connect'>[] = () => [];
   get permittedAction(): string | null {
     if (this.allowA !== true || this.allowB !== true || this.phaseA || this.phaseB || !this.action) return null;
-    return this.actions.some(item => item.id === this.action) ? this.action : null;
+    return this.actions.some((item) => item.id === this.action) ? this.action : null;
   }
   get canRelease() {
-    return this.allowA || this.allowB || this.extraActors.some(a => a.allow) || this.targetLinks.length > 0;
+    return this.allowA || this.allowB || this.extraActors.some((a) => a.allow) || this.targetLinks.length > 0;
   }
   setActorCount(n: 2 | 3 | 4) {
     const removed = (slot: ActorSlot) => (slot === 'C' && n < 3) || (slot === 'D' && n < 4);
     if (n < this.actorCount) {
-      this.extraActors = this.extraActors.map(a => removed(a.id) ? { ...a, allow: false } : a);
-      this.targetLinks = this.targetLinks.filter(l => !removed(l.from) && !removed(l.to));
+      this.extraActors = this.extraActors.map((a) => (removed(a.id) ? { ...a, allow: false } : a));
+      this.targetLinks = this.targetLinks.filter((l) => !removed(l.from) && !removed(l.to));
     }
     this.actorCount = n;
   }
   setExtraActor(id: 'C' | 'D', patch: Partial<ExtraActorSpec>) {
-    const previous = this.extraActors.find(a => a.id === id);
+    const previous = this.extraActors.find((a) => a.id === id);
     if (!previous) return;
     const replacing = patch.partner !== undefined && patch.partner !== previous.partner;
-    if (replacing) this.targetLinks = this.targetLinks.filter(l => l.from !== id && l.to !== id);
-    this.extraActors = this.extraActors.map(a => a.id === id ? { ...a, ...patch, id, allow: !replacing && (patch.allow ?? a.allow) === true } : a);
+    if (replacing) this.targetLinks = this.targetLinks.filter((l) => l.from !== id && l.to !== id);
+    this.extraActors = this.extraActors.map((a) =>
+      a.id === id ? { ...a, ...patch, id, allow: !replacing && (patch.allow ?? a.allow) === true } : a,
+    );
   }
   addTargetLink(from: ActorSlot, to: ActorSlot, actionId: string) {
     if (!from || !to || from === to || !actionId) return;

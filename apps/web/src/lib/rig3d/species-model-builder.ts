@@ -23,10 +23,26 @@ import { resolveSpeciesCapabilities } from './species-registry';
 
 // Stable save IDs. Keep existing entries in order when new tails arrive.
 const tailHosts = [
-  'canine-bushy', 'feline-slender', 'equine-flowing', 'draconic-ridged', 'lagomorph-fluffy',
-  'avian-fan', 'reptilian-thick', 'serpentine-trunk', 'barbed', 'deer-flag', 'fox-brush',
-  'wolf-plume', 'cat-tabby', 'dog-feather', 'bovine-tuft', 'mouse-thin', 'raccoon-ringed',
-  'rat-taper', 'shark-fin', 'spade',
+  'canine-bushy',
+  'feline-slender',
+  'equine-flowing',
+  'draconic-ridged',
+  'lagomorph-fluffy',
+  'avian-fan',
+  'reptilian-thick',
+  'serpentine-trunk',
+  'barbed',
+  'deer-flag',
+  'fox-brush',
+  'wolf-plume',
+  'cat-tabby',
+  'dog-feather',
+  'bovine-tuft',
+  'mouse-thin',
+  'raccoon-ringed',
+  'rat-taper',
+  'shark-fin',
+  'spade',
 ];
 
 export interface SpeciesModelController {
@@ -66,7 +82,9 @@ export function applySpeciesMarkings(geometry: THREE.BufferGeometry, ev: Evaluat
   const head = plan.headMorph;
   if (
     ![
-      'zombie', 'ghoul', 'muzzle-equine',
+      'zombie',
+      'ghoul',
+      'muzzle-equine',
       'plantfolk',
       'mushroom',
       'frog',
@@ -110,11 +128,11 @@ export function applySpeciesMarkings(geometry: THREE.BufferGeometry, ev: Evaluat
       const wing = Math.hypot((x - 18) / 13, (level + 49) / 17);
       c.copy(shade).lerp(fur, 0.55);
       coverage = smoothstep(z, 31, 57) * (0.46 * (1 - smoothstep(pad, 0.5, 1.3)) + 0.35 * (1 - smoothstep(wing, 0.5, 1.3)));
-    } else if(head==='zombie'||head==='ghoul'){
-      const hollow=Math.exp(-Math.pow((orbit-.7)/.54,2));
-      const cheek=Math.exp(-Math.pow((y+28-.51*(x-36))/9,2))*smoothstep(x,22,52);
-      c.set(head==='zombie'?'#50374a':'#21192f');
-      coverage=Math.min(.9,hollow*.69+cheek*.59);
+    } else if (head === 'zombie' || head === 'ghoul') {
+      const hollow = Math.exp(-Math.pow((orbit - 0.7) / 0.54, 2));
+      const cheek = Math.exp(-Math.pow((y + 28 - 0.51 * (x - 36)) / 9, 2)) * smoothstep(x, 22, 52);
+      c.set(head === 'zombie' ? '#50374a' : '#21192f');
+      coverage = Math.min(0.9, hollow * 0.69 + cheek * 0.59);
     } else if (head === 'plantfolk' || head === 'mushroom') {
       const cheek = Math.hypot((x - 50) / 20, (y + 24 - 0.37 * (x - 50)) / 13);
       c.copy(head === 'plantfolk' ? leaf : blushColor).lerp(shade, 0.15);
@@ -185,9 +203,12 @@ export function createSpeciesModelController(opts: {
   const speciesCaps = resolveSpeciesCapabilities(pal, bodyPlan);
   const activeSpecies = (pal.speciesModel as SpeciesModelId | undefined) ?? 'human';
   const requestedTail = (pal.tailStyle as TailStyleId | undefined) ?? 'auto';
-  const activeTail = requestedTail === 'auto'
-    ? bodyPlan.lowerBody === 'aquatic-fin' ? 'none' : ((getSpeciesEntry(activeSpecies)?.defaults.tailStyle as TailStyleId | undefined) ?? 'none')
-    : requestedTail;
+  const activeTail =
+    requestedTail === 'auto'
+      ? bodyPlan.lowerBody === 'aquatic-fin'
+        ? 'none'
+        : ((getSpeciesEntry(activeSpecies)?.defaults.tailStyle as TailStyleId | undefined) ?? 'none')
+      : requestedTail;
   const digitigrade = bodyPlan.lowerBody === 'digitigrade';
   const coatId = (pal.coatColor as CoatColorId | undefined) ?? 'match-skin';
 
@@ -237,8 +258,7 @@ export function createSpeciesModelController(opts: {
   const contactCores: LocalCore[] = [];
   function chainCores(label: string, chain: THREE.Bone[], tip: THREE.Vector3, radius: (t: number) => number) {
     chain.forEach((bone, i) => {
-      contactCores.push({ id: label + ' · ' + (i + 1), bone,
-        end: chain[i + 1]?.position ?? tip, radius: radius((i + 0.5) / chain.length) });
+      contactCores.push({ id: label + ' · ' + (i + 1), bone, end: chain[i + 1]?.position ?? tip, radius: radius((i + 0.5) / chain.length) });
     });
   }
   const wisps: THREE.Group[] = [];
@@ -274,7 +294,7 @@ export function createSpeciesModelController(opts: {
     if (speciesCaps.gelTint === 'jelly') {
       skinCol.lerp(new THREE.Color('#6e0857'), 0.34);
     } else {
-      skinCol.setRGB(skinCol.r * 0.20 + 0.015, skinCol.g * 0.85 + 0.18, skinCol.b * 1.05 + 0.32);
+      skinCol.setRGB(skinCol.r * 0.2 + 0.015, skinCol.g * 0.85 + 0.18, skinCol.b * 1.05 + 0.32);
     }
   } else if (pal.speciesPigment?.accent && (coatId === 'species-palette' || coatId === 'species-markings')) {
     shadeCol.lerp(new THREE.Color(pal.speciesPigment.accent), 0.24);
@@ -328,13 +348,15 @@ export function createSpeciesModelController(opts: {
       // Height and head scale are independent and hair is optional.
       const { headTris, headSrc } = ev.asset;
       const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
-      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3();
+      const a = new THREE.Vector3(),
+        b = new THREE.Vector3(),
+        c = new THREE.Vector3(),
+        hit = new THREE.Vector3();
       const vertex = (i: number, v: THREE.Vector3) => v.fromArray(ev.bodyPos, 3 * headSrc[headTris[i]!]!);
       const eye = eyeMid.clone().add(headJoint);
       const concha = pinkInnerCol.clone().lerp(shadeCol, 0.42).multiplyScalar(0.52);
       const hollow = (t: number, angle: number) =>
-        Math.max(0, Math.sin(angle)) ** 3 * THREE.MathUtils.smoothstep(t, 0.06, 0.25) *
-        (1 - THREE.MathUtils.smoothstep(t, 0.64, 0.96));
+        Math.max(0, Math.sin(angle)) ** 3 * THREE.MathUtils.smoothstep(t, 0.06, 0.25) * (1 - THREE.MathUtils.smoothstep(t, 0.64, 0.96));
       for (const side of [-1, 1]) {
         const earPivot = side < 0 ? earGroupR : earGroupL;
         earPivot.name = `species_ear_${side < 0 ? 'R' : 'L'}`;
@@ -397,9 +419,10 @@ export function createSpeciesModelController(opts: {
         geometry = mergeGeometries(wings)!;
         wings.forEach((wing) => wing.dispose());
       } else {
-        const leather = shape === 'feline' || shape === 'rodent'
-          ? pinkInnerCol.clone().lerp(shadeCol, 0.32).multiplyScalar(0.55)
-          : darkCol.clone().lerp(hairCol, 0.4).multiplyScalar(0.18);
+        const leather =
+          shape === 'feline' || shape === 'rodent'
+            ? pinkInnerCol.clone().lerp(shadeCol, 0.32).multiplyScalar(0.55)
+            : darkCol.clone().lerp(hairCol, 0.4).multiplyScalar(0.18);
         const { point, pigment } = nasalSurface(profileFit, leather);
         geometry = buildLoft(24, 36, point, pigment);
       }
@@ -490,18 +513,31 @@ export function createSpeciesModelController(opts: {
           const y = side === 1 ? 42 : 34;
           oval('species_candy_drop', [x, y, -39], [24, 28, 24], syrup);
           if (jelly) {
-            sweep('species_jelly_ribbon', [[x, y,-38],[x*1.18,8,-31],[x*1.14,-27,-22],[x*1.16,-44,-17]], 13, 6, syrup, cream);
-            oval('species_jelly_pearl', [x*1.16,-44,-17], [8,11,8], cream);
+            sweep(
+              'species_jelly_ribbon',
+              [
+                [x, y, -38],
+                [x * 1.18, 8, -31],
+                [x * 1.14, -27, -22],
+                [x * 1.16, -44, -17],
+              ],
+              13,
+              6,
+              syrup,
+              cream,
+            );
+            oval('species_jelly_pearl', [x * 1.16, -44, -17], [8, 11, 8], cream);
           } else {
             // Raised spiral on the candy button, following the rounded face.
-            const spiral = Array.from({length:28}, (_,i) => {
-              const a = i * 0.43, r = 1.5 + i * 0.69;
-              return [x + r * Math.cos(a), y + r * 1.16 * Math.sin(a), -39 + Math.sqrt(576 - r*r)];
+            const spiral = Array.from({ length: 28 }, (_, i) => {
+              const a = i * 0.43,
+                r = 1.5 + i * 0.69;
+              return [x + r * Math.cos(a), y + r * 1.16 * Math.sin(a), -39 + Math.sqrt(576 - r * r)];
             });
             sweep('species_sugar_swirl', spiral, 2.3, 2.6, cream, shine);
           }
-          oval('species_sugar_glint',[x-8,y+14,-20],[3.7,5.2,2.8],shine,-0.5);
-          oval('species_sugar_bead',[side*83, y-32, -21],[7,7,7],cream);
+          oval('species_sugar_glint', [x - 8, y + 14, -20], [3.7, 5.2, 2.8], shine, -0.5);
+          oval('species_sugar_bead', [side * 83, y - 32, -21], [7, 7, 7], cream);
         }
       } else if (headMorph === 'mushroom' || headMorph === 'plantfolk') {
         const fungus = headMorph === 'mushroom';
@@ -673,7 +709,11 @@ export function createSpeciesModelController(opts: {
                   oy = cy + py * across;
                 return [ox, oy, surfaceZ(ox, oy) + 0.5 + t * t * width * 0.55 + Math.sin(a) * 0.45];
               },
-              (t, u, out) => out.copy(from).lerp(to, t ** 1.4).multiplyScalar(1 - 0.22 * Math.max(0, Math.cos(u * Math.PI * 2 - Math.PI)) ** 8),
+              (t, u, out) =>
+                out
+                  .copy(from)
+                  .lerp(to, t ** 1.4)
+                  .multiplyScalar(1 - 0.22 * Math.max(0, Math.cos(u * Math.PI * 2 - Math.PI)) ** 8),
             ),
           );
           const mesh = new THREE.Mesh(geo, coatMat);
@@ -736,7 +776,9 @@ export function createSpeciesModelController(opts: {
           face.add(wisp);
           wisps.push(wisp);
         }
-      } else if (['orc', 'elf', 'pixie', 'dryad', 'moth-fae', 'sylph', 'satyr', 'giant', 'dwarf', 'gnome', 'goblin', 'vampire', 'ghoul'].includes(headMorph)) {
+      } else if (
+        ['orc', 'elf', 'pixie', 'dryad', 'moth-fae', 'sylph', 'satyr', 'giant', 'dwarf', 'gnome', 'goblin', 'vampire', 'ghoul'].includes(headMorph)
+      ) {
         const bark = new THREE.Color('#754836').lerp(hairCol, 0.31);
         const moss = new THREE.Color('#407353');
         const spring = new THREE.Color('#bdd86c');
@@ -1202,14 +1244,17 @@ export function createSpeciesModelController(opts: {
             }
         }
       }
-      if(headMorph==='zombie'){
-        const stitch=new THREE.Color('#40283b');
-        const seam=new THREE.Color('#753947');
-        const point=(x:number,d:number)=>{const y=-14-(x-38)*.65+d;return [x,y,surfaceZ(x,y)+.4]};
-        sweep('species_mended_cheek',[point(30,0),point(40,0),point(52,0),point(61,0)],1.55,.6,seam,seam);
-        for(let i=0;i<4;i++){
-          const x=35+i*6;
-          sweep('species_stitch_'+i,[point(x-1,-3),point(x,.5),point(x+1,3)],.94,.73,stitch,stitch);
+      if (headMorph === 'zombie') {
+        const stitch = new THREE.Color('#40283b');
+        const seam = new THREE.Color('#753947');
+        const point = (x: number, d: number) => {
+          const y = -14 - (x - 38) * 0.65 + d;
+          return [x, y, surfaceZ(x, y) + 0.4];
+        };
+        sweep('species_mended_cheek', [point(30, 0), point(40, 0), point(52, 0), point(61, 0)], 1.55, 0.6, seam, seam);
+        for (let i = 0; i < 4; i++) {
+          const x = 35 + i * 6;
+          sweep('species_stitch_' + i, [point(x - 1, -3), point(x, 0.5), point(x + 1, 3)], 0.94, 0.73, stitch, stitch);
         }
       }
       if (headMorph === 'bovine' || headMorph === 'kobold') {
@@ -1427,7 +1472,10 @@ export function createSpeciesModelController(opts: {
       }
       const lowerBeak = new THREE.Mesh(buildBeakJaw(false), coatMat);
       lowerBeak.name = 'species_jaw_mandible_beak';
-      lowerBeak.position.copy(beakRoot).add(new THREE.Vector3(0, -0.019 * ev.headSize, -0.002)).sub(externalJaw.position);
+      lowerBeak.position
+        .copy(beakRoot)
+        .add(new THREE.Vector3(0, -0.019 * ev.headSize, -0.002))
+        .sub(externalJaw.position);
       externalJaw.add(lowerBeak);
       // Feathered ear-plume crests for Harpy / Avian
       for (const side of [-1, 1]) {
@@ -1878,10 +1926,16 @@ export function createSpeciesModelController(opts: {
           if (!b) continue;
           const role = seg === 'upper' ? 'extraArmUpper' : seg === 'fore' ? 'extraArmFore' : 'extraArmHand';
           animatedLimbBones.push({ bone: b, role, index: idx, side: sgn });
-          const end = seg === 'hand' ? new THREE.Vector3(0, -0.102 * ev.scaleY, 0.01)
-            : bonesByName['extraArm' + side + idx + (seg === 'upper' ? '_fore' : '_hand')]!.position;
-          contactCores.push({id: (sgn > 0 ? 'left ' : 'right ') + (seg === 'upper' ? 'upper arm' : seg === 'fore' ? 'forearm' : 'palm') + ' ' + idx,
-            bone: b, end, radius: (seg === 'upper' ? 0.032 : 0.022) * ev.scaleXZ});
+          const end =
+            seg === 'hand'
+              ? new THREE.Vector3(0, -0.102 * ev.scaleY, 0.01)
+              : bonesByName['extraArm' + side + idx + (seg === 'upper' ? '_fore' : '_hand')]!.position;
+          contactCores.push({
+            id: (sgn > 0 ? 'left ' : 'right ') + (seg === 'upper' ? 'upper arm' : seg === 'fore' ? 'forearm' : 'palm') + ' ' + idx,
+            bone: b,
+            end,
+            radius: (seg === 'upper' ? 0.032 : 0.022) * ev.scaleXZ,
+          });
           const armGeo = trackGeo(secondaryArmGeometry(seg, b, sgn, ev.scaleXZ, ev.scaleY, skinCol));
           const mesh = new THREE.Mesh(armGeo, coatMat);
           mesh.name = `species_extra_arm_${side}${idx}_${seg}`;
@@ -1896,9 +1950,8 @@ export function createSpeciesModelController(opts: {
   // Start replacement surfaces inside the pelvis, expanding below the fitted
   // waistband. Use hip-local drop so different chain lengths share the same fit.
   const hipSection = (drop: number, rx: number, rz: number) => {
-    const blend = bodyPlan.lowerBody === 'aquatic-fin'
-      ? THREE.MathUtils.smoothstep(drop, 0.047, 0.136)
-      : THREE.MathUtils.smoothstep(drop, 0.069, 0.167);
+    const blend =
+      bodyPlan.lowerBody === 'aquatic-fin' ? THREE.MathUtils.smoothstep(drop, 0.047, 0.136) : THREE.MathUtils.smoothstep(drop, 0.069, 0.167);
     return [THREE.MathUtils.lerp(0.116 * ev.scaleXZ, rx, blend), THREE.MathUtils.lerp(0.061 * ev.scaleXZ, rz, blend)] as const;
   };
   if (bodyPlan.lowerBody === 'quadruped' && hipsBone) {
@@ -1906,18 +1959,18 @@ export function createSpeciesModelController(opts: {
     // The upper body retains its own skin. Explicit coat choices arrive
     // already resolved in the palette, including Match Skin Tone.
     const horseCoat = centaurCoatColor(pal);
-    const points = horseCoat.clone().lerp(new THREE.Color('#251917'), .78);
-    const undercoat = horseCoat.clone().lerp(new THREE.Color('#f3d5b6'), .30);
+    const points = horseCoat.clone().lerp(new THREE.Color('#251917'), 0.78);
+    const undercoat = horseCoat.clone().lerp(new THREE.Color('#f3d5b6'), 0.3);
     const trunkMat = trackMat(coatMat.clone());
     const legMat = trackMat(coatMat.clone());
     if (bodyPlan.surfaceMedium === 'fur') {
-      trunkMat.roughness = legMat.roughness = .87;
+      trunkMat.roughness = legMat.roughness = 0.87;
       finishEquineCoat(trunkMat, false);
       finishEquineCoat(legMat, true);
     }
     const barrelStation = (row: number) => {
       const i = row * 36;
-      return i <= 14 ? i / 20 : .70 + .30 * Math.sin((i - 14) / 22 * Math.PI / 2);
+      return i <= 14 ? i / 20 : 0.7 + 0.3 * Math.sin((((i - 14) / 22) * Math.PI) / 2);
     };
     const barrelGeo = trackGeo(
       buildLoft(
@@ -1935,26 +1988,25 @@ export function createSpeciesModelController(opts: {
           const shoulder = 1 - THREE.MathUtils.smoothstep(t, 0.11, 0.38);
           const y = yOff + Math.sin(ang) * ry;
           const neck = shoulder * THREE.MathUtils.smoothstep(y, -0.19, 0.03);
-          const z = .176 - t * .926 - .051 * neck;
-          const blend = THREE.MathUtils.smoothstep(t, .61, .78);
-          const q = Math.max(0, (t - .70) / .30);
+          const z = 0.176 - t * 0.926 - 0.051 * neck;
+          const blend = THREE.MathUtils.smoothstep(t, 0.61, 0.78);
+          const q = Math.max(0, (t - 0.7) / 0.3);
           const arc = Math.sqrt(Math.max(0, 1 - q * q));
-          const x = Math.cos(ang) * THREE.MathUtils.lerp(rx * (1 - .17 * neck), hipRadius * arc, blend);
+          const x = Math.cos(ang) * THREE.MathUtils.lerp(rx * (1 - 0.17 * neck), hipRadius * arc, blend);
           // Paired gluteal masses above, descending hamstrings below.
           // Leave a narrow, shallow midline under the tail.
           const { muscle, seat, tuck } = hipRelief(x);
           const vertical = Math.sin(ang) * arc;
-          const hipY = -.077 - .035 * q + vertical * (.222 + .019 * muscle)
-            + .022 * Math.min(0, vertical) * muscle + .014 * Math.max(0, vertical) * q;
-          const contour = THREE.MathUtils.smoothstep(t, .77, .98) *
-            (1 - THREE.MathUtils.smoothstep(vertical, .18, .86));
+          const hipY =
+            -0.077 - 0.035 * q + vertical * (0.222 + 0.019 * muscle) + 0.022 * Math.min(0, vertical) * muscle + 0.014 * Math.max(0, vertical) * q;
+          const contour = THREE.MathUtils.smoothstep(t, 0.77, 0.98) * (1 - THREE.MathUtils.smoothstep(vertical, 0.18, 0.86));
           // Roll the underside up between the thighs. Extend each outer
           // mass towards its leg, clear of the central attachment surface.
-          const lower = THREE.MathUtils.smoothstep(-hipY, .19, .32) * THREE.MathUtils.smoothstep(t, .70, .90);
+          const lower = THREE.MathUtils.smoothstep(-hipY, 0.19, 0.32) * THREE.MathUtils.smoothstep(t, 0.7, 0.9);
           return [
             x,
-            THREE.MathUtils.lerp(y - shoulder * .057, hipY, blend) + lower * (.056 * tuck - .006 * muscle),
-            z - seat * contour + lower * (.022 * tuck - .023 * muscle),
+            THREE.MathUtils.lerp(y - shoulder * 0.057, hipY, blend) + lower * (0.056 * tuck - 0.006 * muscle),
+            z - seat * contour + lower * (0.022 * tuck - 0.023 * muscle),
           ];
         },
         (row, u, out) => {
@@ -1962,8 +2014,8 @@ export function createSpeciesModelController(opts: {
           const ventral = Math.max(0, -Math.sin(u * Math.PI * 2));
           return out
             .copy(horseCoat)
-            .lerp(undercoat, ventral ** 3 * .46)
-            .lerp(points, .13 * t + .18 * Math.max(0, Math.sin(u * Math.PI * 2)) ** 5);
+            .lerp(undercoat, ventral ** 3 * 0.46)
+            .lerp(points, 0.13 * t + 0.18 * Math.max(0, Math.sin(u * Math.PI * 2)) ** 5);
         },
       ),
     );
@@ -1977,24 +2029,24 @@ export function createSpeciesModelController(opts: {
       uv.setY(i, barrelStation(uv.getY(i)));
       const x = Math.abs(coatPosition.getX(i));
       const y = coatPosition.getY(i);
-      const rear = THREE.MathUtils.smoothstep(-coatPosition.getZ(i), .49, .69);
-      const medial = (1 - THREE.MathUtils.smoothstep(x, .012, .115)) *
-        (1 - THREE.MathUtils.smoothstep(y, -.105, .035));
-      const innerThigh = THREE.MathUtils.smoothstep(-y, .17, .30) * (1 - THREE.MathUtils.smoothstep(x, .015, .082));
-      const shade = 1 + rear * (.11 - .46 * medial - .18 * innerThigh);
+      const rear = THREE.MathUtils.smoothstep(-coatPosition.getZ(i), 0.49, 0.69);
+      const medial = (1 - THREE.MathUtils.smoothstep(x, 0.012, 0.115)) * (1 - THREE.MathUtils.smoothstep(y, -0.105, 0.035));
+      const innerThigh = THREE.MathUtils.smoothstep(-y, 0.17, 0.3) * (1 - THREE.MathUtils.smoothstep(x, 0.015, 0.082));
+      const shade = 1 + rear * (0.11 - 0.46 * medial - 0.18 * innerThigh);
       coatColors.setXYZ(i, coatColors.getX(i) * shade, coatColors.getY(i) * shade, coatColors.getZ(i) * shade);
     }
-    contactCores.push({id: 'equine trunk', bone: hipsBone, start: new THREE.Vector3(0, -0.106, 0),
-      end: new THREE.Vector3(0, -0.1, -0.574), radius: 0.18});
+    contactCores.push({
+      id: 'equine trunk',
+      bone: hipsBone,
+      start: new THREE.Vector3(0, -0.106, 0),
+      end: new THREE.Vector3(0, -0.1, -0.574),
+      radius: 0.18,
+    });
     const taurS0 = bonesByName.taurSpine0;
     const taurS1 = bonesByName.taurSpine1;
     let barrel: THREE.Mesh;
     if (taurS0 && taurS1 && opts.skeleton.bones.includes(hipsBone) && opts.skeleton.bones.includes(taurS0) && opts.skeleton.bones.includes(taurS1)) {
-      const bIds = [
-        opts.skeleton.bones.indexOf(hipsBone),
-        opts.skeleton.bones.indexOf(taurS0),
-        opts.skeleton.bones.indexOf(taurS1),
-      ] as const;
+      const bIds = [opts.skeleton.bones.indexOf(hipsBone), opts.skeleton.bones.indexOf(taurS0), opts.skeleton.bones.indexOf(taurS1)] as const;
       const uvAttr = barrelGeo.getAttribute('uv');
       const bIdx = new THREE.Uint16BufferAttribute(new Uint16Array(uvAttr.count * 4), 4);
       const bW = new THREE.Float32BufferAttribute(new Float32Array(uvAttr.count * 4), 4);
@@ -2029,10 +2081,10 @@ export function createSpeciesModelController(opts: {
           const ang = u * Math.PI * 2;
           const drop = 0.046 + t * 0.172;
           const [rx, rz] = hipSection(drop, 0.184, 0.142);
-          const join = .013 * Math.sin(t * Math.PI);
+          const join = 0.013 * Math.sin(t * Math.PI);
           return [Math.cos(ang) * (rx + join), -drop, -0.04 * t * t + Math.sin(ang) * (rz + join)];
         },
-        (t, _u, out) => out.copy(skinCol).lerp(horseCoat, THREE.MathUtils.smoothstep(t, 0, .36)),
+        (t, _u, out) => out.copy(skinCol).lerp(horseCoat, THREE.MathUtils.smoothstep(t, 0, 0.36)),
       ),
     );
     const collar = new THREE.Mesh(collarGeo, legMat);
@@ -2051,7 +2103,7 @@ export function createSpeciesModelController(opts: {
         if (!b) continue;
         if (seg === 'upper') animatedLimbBones.push({ bone: b, role: 'taurUpper', index: idx });
         const delta = bonesByName[`taur${tag}_${next}`]!.position;
-        contactCores.push({id: 'equine leg ' + (idx + 1) + ' · ' + seg, bone: b, end: delta, radius: (rA + rB) * 0.5});
+        contactCores.push({ id: 'equine leg ' + (idx + 1) + ' · ' + seg, bone: b, end: delta, radius: (rA + rB) * 0.5 });
         const hindThigh = idx >= 2 && seg === 'upper';
         const legGeo = trackGeo(
           buildLoft(
@@ -2065,22 +2117,22 @@ export function createSpeciesModelController(opts: {
               if (hindThigh) {
                 // Carry the quarter down to the stifle, tapering back into
                 // the original joint so the hock and hoof tracks stay fixed.
-                const envelope = t < 0 ? Math.cos(t * Math.PI) : 1 - THREE.MathUtils.smoothstep(t, .12, .88);
+                const envelope = t < 0 ? Math.cos(t * Math.PI) : 1 - THREE.MathUtils.smoothstep(t, 0.12, 0.88);
                 const r = t < 0 ? rA * envelope : upperLegRadius(t);
-                const y = t < 0 ? -Math.sin(t * Math.PI) * .15 : t * delta.y;
-                const side = Math.cos(ang), fore = Math.sin(ang);
+                const y = t < 0 ? -Math.sin(t * Math.PI) * 0.15 : t * delta.y;
+                const side = Math.cos(ang),
+                  fore = Math.sin(ang);
                 const outside = side * Math.sign(b.position.x);
-                const width = r + (.005 + .007 * outside * (1 - THREE.MathUtils.smoothstep(t, .08, .45))) * envelope;
-                const hamstring = THREE.MathUtils.smoothstep(t, -.25, .38) * Math.max(0, -fore);
-                const depth = r * legDepth + (.047 - .025 * fore + .028 * hamstring) * envelope;
+                const width = r + (0.005 + 0.007 * outside * (1 - THREE.MathUtils.smoothstep(t, 0.08, 0.45))) * envelope;
+                const hamstring = THREE.MathUtils.smoothstep(t, -0.25, 0.38) * Math.max(0, -fore);
+                const depth = r * legDepth + (0.047 - 0.025 * fore + 0.028 * hamstring) * envelope;
                 // The medial surface flattens against the pelvis. Reserve
                 // space between the two thigh roots as the legs swing back.
-                const medial = THREE.MathUtils.smoothstep(-outside, 0, .64);
-                const pelvic = THREE.MathUtils.smoothstep(t, -.42, -.08) * (1 - THREE.MathUtils.smoothstep(t, .41, .74));
-                const caudal = THREE.MathUtils.smoothstep(-fore, -.03, .48);
-                const innerWidth = width * (1 - (.05 + .335 * caudal) * medial * pelvic);
-                return [delta.x * Math.max(0, t) + side * innerWidth, y,
-                  delta.z * Math.max(0, t) + fore * depth - .012 * envelope];
+                const medial = THREE.MathUtils.smoothstep(-outside, 0, 0.64);
+                const pelvic = THREE.MathUtils.smoothstep(t, -0.42, -0.08) * (1 - THREE.MathUtils.smoothstep(t, 0.41, 0.74));
+                const caudal = THREE.MathUtils.smoothstep(-fore, -0.03, 0.48);
+                const innerWidth = width * (1 - (0.05 + 0.335 * caudal) * medial * pelvic);
+                return [delta.x * Math.max(0, t) + side * innerWidth, y, delta.z * Math.max(0, t) + fore * depth - 0.012 * envelope];
               }
               if (t < 0) {
                 const angle = t * Math.PI;
@@ -2091,11 +2143,11 @@ export function createSpeciesModelController(opts: {
               return [delta.x * t + Math.cos(ang) * r, t * delta.y, delta.z * t + Math.sin(ang) * r * legDepth];
             },
             (t, u, out) => {
-              const shade = seg === 'upper' ? .28 * t : seg === 'lower' ? .28 + .65 * t : .93;
+              const shade = seg === 'upper' ? 0.28 * t : seg === 'lower' ? 0.28 + 0.65 * t : 0.93;
               out.copy(horseCoat).lerp(points, shade);
               if (hindThigh) {
                 const inside = Math.max(0, -Math.cos(u * Math.PI * 2) * Math.sign(b.position.x));
-                out.multiplyScalar(1 - .30 * inside ** 2 * Math.sin(t * Math.PI));
+                out.multiplyScalar(1 - 0.3 * inside ** 2 * Math.sin(t * Math.PI));
               }
               return out;
             },
@@ -2113,7 +2165,7 @@ export function createSpeciesModelController(opts: {
         const hoofMesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.034, 0.044, 0.064, 14)), hoofMat);
         hoofMesh.name = `species_centaur_hoof_${tag}`;
         hoofMesh.position.set(0, -0.025, 0.01);
-        contactCores.push({id: 'hoof ' + (idx + 1), bone: hoofBone, end: hoofMesh.position, radius: 0.038});
+        contactCores.push({ id: 'hoof ' + (idx + 1), bone: hoofBone, end: hoofMesh.position, radius: 0.038 });
         hoofBone.add(hoofMesh);
         mountedGroups.push(hoofMesh);
         supports.push(stageSupport([hoofMesh]));
@@ -2161,10 +2213,8 @@ export function createSpeciesModelController(opts: {
     // Arachne glossy chitinous abdomen + waist carapace bridge + 8 3-segment spider legs
     const ab0 = bonesByName.abdomen0 ?? hipsBone;
     contactCores.push(
-      {id: 'carapace', bone: hipsBone, start: new THREE.Vector3(0, -0.106, -0.04),
-        end: new THREE.Vector3(0, -0.106, -0.27), radius: 0.17},
-      {id: 'arachnid abdomen', bone: ab0, start: new THREE.Vector3(0, 0.04, -0.1),
-        end: new THREE.Vector3(0, 0.04, -0.3), radius: 0.19},
+      { id: 'carapace', bone: hipsBone, start: new THREE.Vector3(0, -0.106, -0.04), end: new THREE.Vector3(0, -0.106, -0.27), radius: 0.17 },
+      { id: 'arachnid abdomen', bone: ab0, start: new THREE.Vector3(0, 0.04, -0.1), end: new THREE.Vector3(0, 0.04, -0.3), radius: 0.19 },
     );
     // The leg pivots span both sides of the thorax. Flare behind the
     // waistband and rise to meet the front sockets before rounding under.
@@ -2180,8 +2230,9 @@ export function createSpeciesModelController(opts: {
           const drift = 0.46 * shoulder * (1 - THREE.MathUtils.smoothstep(t, 0.5, 1));
           const eccentricity = THREE.MathUtils.lerp(0.21, -0.065, shoulder);
           const ang = phi + Math.cos(phi) * drift + Math.sin(2 * phi) * eccentricity;
-          const ca = Math.cos(ang), sa = Math.sin(ang);
-          const arc = Math.max(0, t - 0.49) * Math.PI / 1.02;
+          const ca = Math.cos(ang),
+            sa = Math.sin(ang);
+          const arc = (Math.max(0, t - 0.49) * Math.PI) / 1.02;
           const rx = THREE.MathUtils.lerp(0.116 * ev.scaleXZ, 0.211, shoulder);
           const rz = THREE.MathUtils.lerp(0.061 * ev.scaleXZ, 0.287, shoulder);
           const z = -0.151 * shoulder + sa * rz * Math.cos(arc);
@@ -2227,7 +2278,7 @@ export function createSpeciesModelController(opts: {
       const pair = Math.floor(leg / 2);
       const fanYaw = (1.5 - pair) * 0.63;
       for (const [seg, next, rA, rB, rings] of [
-        ['coxa', 'femur', 0.030, 0.023, 8],
+        ['coxa', 'femur', 0.03, 0.023, 8],
         ['femur', 'tibia', 0.022, 0.014, 15],
         ['tibia', null, 0.013, 0.004, 15],
       ] as const) {
@@ -2239,7 +2290,7 @@ export function createSpeciesModelController(opts: {
         const end = next
           ? bonesByName[`spiderLeg${leg}_${next}`]!.position
           : new THREE.Vector3((leg % 2 ? -1 : 1) * 0.06 * Math.cos(fanYaw), -0.34 * ev.scaleY, 0.05 * Math.sin(fanYaw)).multiplyScalar(1.02);
-        contactCores.push({id: 'spider leg ' + (leg + 1) + ' · ' + seg, bone: b, end, radius: (rA + rB) * 0.5});
+        contactCores.push({ id: 'spider leg ' + (leg + 1) + ' · ' + seg, bone: b, end, radius: (rA + rB) * 0.5 });
         const axis = end.clone().normalize();
         const xAxis = new THREE.Vector3().crossVectors(axis, new THREE.Vector3(0, 0, 1)).normalize();
         const yAxis = new THREE.Vector3().crossVectors(xAxis, axis);
@@ -2249,20 +2300,22 @@ export function createSpeciesModelController(opts: {
         const root = seg === 'coxa' ? rA * 1.18 : rA;
         const tip = seg === 'coxa' ? rB * 1.24 : rB;
         for (let j = 0; j < 4; ++j) {
-          const theta = j * Math.PI / 8;
+          const theta = (j * Math.PI) / 8;
           profile.push([-root * Math.cos(theta), root * Math.sin(theta)]);
         }
         for (let j = 0; j <= rings; ++j) {
           const t = (1 - (rB / rA) ** (j / rings)) / (1 - rB / rA);
-          const r = THREE.MathUtils.lerp(rA, rB, t)
-            + (root - rA) * (1 - THREE.MathUtils.smoothstep(t, 0, 0.26))
-            + (tip - rB) * THREE.MathUtils.smoothstep(t, 0.75, 1);
+          const r =
+            THREE.MathUtils.lerp(rA, rB, t) +
+            (root - rA) * (1 - THREE.MathUtils.smoothstep(t, 0, 0.26)) +
+            (tip - rB) * THREE.MathUtils.smoothstep(t, 0.75, 1);
           profile.push([t * end.length(), r]);
         }
-        if (next) for (let j = 1; j <= 4; ++j) {
-          const theta = j * Math.PI / 8;
-          profile.push([end.length() + tip * Math.sin(theta), tip * Math.cos(theta)]);
-        }
+        if (next)
+          for (let j = 1; j <= 4; ++j) {
+            const theta = (j * Math.PI) / 8;
+            profile.push([end.length() + tip * Math.sin(theta), tip * Math.cos(theta)]);
+          }
         const segGeo = trackGeo(
           buildLoft(
             profile.length - 1,
@@ -2270,7 +2323,9 @@ export function createSpeciesModelController(opts: {
             (t, u) => {
               const [axial, radius] = profile[Math.round(t * (profile.length - 1))]!;
               const ang = u * Math.PI * 2;
-              const v = axis.clone().multiplyScalar(axial)
+              const v = axis
+                .clone()
+                .multiplyScalar(axial)
                 .addScaledVector(xAxis, Math.cos(ang) * radius)
                 .addScaledVector(yAxis, Math.sin(ang) * radius);
               return [v.x, v.y, v.z];
@@ -2304,15 +2359,13 @@ export function createSpeciesModelController(opts: {
     chain.forEach((bone, index) => animatedLimbBones.push({ bone, role: 'aquaticFin', index }));
     // Keep the 60 x 16 loft and host ID. Existing surface marks refer to
     // its triangle order. The narrow peduncle spreads into two swept lobes.
-    const finEdge = pal.speciesPigment
-      ? new THREE.Color(pal.speciesPigment.accent)
-      : bellyCol.clone().lerp(hairCol, 0.18);
+    const finEdge = pal.speciesPigment ? new THREE.Color(pal.speciesPigment.accent) : bellyCol.clone().lerp(hairCol, 0.18);
     const finBack = shadeCol.clone().lerp(hairCol, 0.32);
     const finTip = new THREE.Vector3(0, -0.13 * ev.scaleY, -0.16);
     const finWidth = (t: number) => 0.046 + 0.12 * (1 - THREE.MathUtils.smoothstep(t, 0.09, 0.74));
-    chainCores('fin', chain, finTip, t => finWidth(t) * ev.scaleXZ * 0.91);
+    chainCores('fin', chain, finTip, (t) => finWidth(t) * ev.scaleXZ * 0.91);
     const edge = new THREE.Vector3(0.195 * ev.scaleXZ, -0.13 * ev.scaleY - 0.04, -0.21);
-    contactCores.push({id: 'tail fan', bone: chain.at(-1)!, start: edge.clone().setX(-edge.x), end: edge, radius: 0.038});
+    contactCores.push({ id: 'tail fan', bone: chain.at(-1)!, start: edge.clone().setX(-edge.x), end: edge, radius: 0.038 });
     const fin = mountChain(
       'species_merfolk_fin_0',
       chain,
@@ -2380,8 +2433,13 @@ export function createSpeciesModelController(opts: {
             .lerp(rim, Math.exp(-((t - 0.9) ** 2) * 540) * (0.6 + 0.25 * Math.cos(12 * Math.PI * u))),
       ),
     );
-    contactCores.push({id: 'mantle', bone: hipsBone, start: new THREE.Vector3(0, -0.09, 0),
-      end: new THREE.Vector3(0, -0.18, 0), radius: 0.155 * ev.scaleXZ});
+    contactCores.push({
+      id: 'mantle',
+      bone: hipsBone,
+      start: new THREE.Vector3(0, -0.09, 0),
+      end: new THREE.Vector3(0, -0.18, 0),
+      radius: 0.155 * ev.scaleXZ,
+    });
     const mantleMesh = new THREE.Mesh(mantleGeo, coatMat);
     mantleMesh.name = 'species_cecaelia_pelvic_mantle';
     enableMarks(mantleMesh, 232);
@@ -2394,7 +2452,7 @@ export function createSpeciesModelController(opts: {
       const curl = azimuth + (deep ? 1.22 : 0.76);
       const tip = new THREE.Vector3(Math.cos(curl) * 0.224, -0.174 * ev.scaleY, Math.sin(curl) * 0.224);
       arms.push({ chain, tip, azimuth });
-      chainCores('tentacle ' + (tc + 1), chain, tip, t => 0.077 - 0.063 * t);
+      chainCores('tentacle ' + (tc + 1), chain, tip, (t) => 0.077 - 0.063 * t);
       // Use a perpendicular section around the changing centreline. Each pair of
       // raised cups is part of the skinned surface, including under tight bends.
       const down = new THREE.Vector3(0, -1, 0);

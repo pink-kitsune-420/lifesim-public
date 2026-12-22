@@ -566,8 +566,8 @@ it('keeps optional opening profiles local, bounded and subordinate to contact', 
   const target = run(spec, [], 0.5, input).rings[0]!;
   expect(target.rest[0]).toBe(plain.rings[0]!.rest[0]);
   expect(target.rest[RADIAL / 4]).toBeCloseTo(target.maxMm);
-  expect(target.rest[3 * RADIAL / 4]).toBeCloseTo(1.6);
+  expect(target.rest[(3 * RADIAL) / 4]).toBeCloseTo(1.6);
   const touch = run(spec, [finger({ angle: -Math.PI / 2, pullMm: 15 })], 0.5, input);
-  expect(touch.rings[0]!.radius[3 * RADIAL / 4]).toBeGreaterThan(target.radius[3 * RADIAL / 4]!);
+  expect(touch.rings[0]!.radius[(3 * RADIAL) / 4]).toBeGreaterThan(target.radius[(3 * RADIAL) / 4]!);
   expect(run(spec, [], 0.5, input).rings[1]!.rest).toEqual(plain.rings[1]!.rest);
 });

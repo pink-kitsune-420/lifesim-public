@@ -79,30 +79,36 @@ export interface StageCameraInputDeps {
   pickSkinPoint?: (hit: THREE.Intersection | undefined) => unknown;
   canPickSkinPoint: () => boolean;
   onFluidBrush?: (hit: THREE.Intersection, force: boolean) => void;
-  getTool: () => {
-    start: (e: PointerEvent, hit: THREE.Intersection, rig: Rig3DInstance, w: number) => void;
-    move: (e: PointerEvent) => boolean;
-    finish: (e: PointerEvent) => void;
-    cancel: () => void;
-    nudge: (dir: 1 | -1) => void;
-  } | undefined;
-  getWardrobe: () => {
-    start: (e: PointerEvent, hit: THREE.Intersection, w: number) => void;
-    retrieve: () => boolean;
-    move: (e: PointerEvent) => boolean;
-    finish: (e: PointerEvent) => void;
-    cancel: () => void;
-  } | undefined;
+  getTool: () =>
+    | {
+        start: (e: PointerEvent, hit: THREE.Intersection, rig: Rig3DInstance, w: number) => void;
+        move: (e: PointerEvent) => boolean;
+        finish: (e: PointerEvent) => void;
+        cancel: () => void;
+        nudge: (dir: 1 | -1) => void;
+      }
+    | undefined;
+  getWardrobe: () =>
+    | {
+        start: (e: PointerEvent, hit: THREE.Intersection, w: number) => void;
+        retrieve: () => boolean;
+        move: (e: PointerEvent) => boolean;
+        finish: (e: PointerEvent) => void;
+        cancel: () => void;
+      }
+    | undefined;
   getFluidTool: () => 'emit' | 'lick' | 'wipe' | 'insert';
   getFluidBrushRadiusMm: () => number;
   getFluidTypeId: () => string;
-  getOnFluidSurfaceInteract?: () => ((ev: {
-    point: THREE.Vector3;
-    normal?: THREE.Vector3;
-    tool: 'emit' | 'lick' | 'wipe' | 'insert';
-    brushRadiusMm: number;
-    fluidTypeId: string;
-  }) => void) | undefined;
+  getOnFluidSurfaceInteract?: () =>
+    | ((ev: {
+        point: THREE.Vector3;
+        normal?: THREE.Vector3;
+        tool: 'emit' | 'lick' | 'wipe' | 'insert';
+        brushRadiusMm: number;
+        fluidTypeId: string;
+      }) => void)
+    | undefined;
 }
 
 export function createStageCameraInput(deps: StageCameraInputDeps) {
@@ -593,7 +599,15 @@ export function createStageCameraInput(deps: StageCameraInputDeps) {
       onSkin(deps.pickSkinPoint?.(hit) as never);
       return;
     }
-    if (deps.isTouchToolMode() && !deps.isSculpting() && !deps.isClothing() && activePointers.size === 1 && e.isPrimary && e.button === 0 && !e.shiftKey) {
+    if (
+      deps.isTouchToolMode() &&
+      !deps.isSculpting() &&
+      !deps.isClothing() &&
+      activePointers.size === 1 &&
+      e.isPrimary &&
+      e.button === 0 &&
+      !e.shiftKey
+    ) {
       if (applyFluidBrushAt(e, true)) {
         touchBrushPainting = true;
         dragging = false;

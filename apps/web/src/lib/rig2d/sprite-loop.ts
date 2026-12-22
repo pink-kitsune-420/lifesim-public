@@ -1,10 +1,6 @@
 import type { ArtStylePreset, MakeupConfig, RigPalette } from '@lifesim/bundled';
 import { angleSetsFor, puppetDrawsTilt } from '../presentation/modes';
-import {
-  cadenceFps,
-  resolveEffectiveCadencePolicy,
-  type CadenceOverride,
-} from '../presentation/motion-cadence';
+import { cadenceFps, resolveEffectiveCadencePolicy, type CadenceOverride } from '../presentation/motion-cadence';
 import { roomStride } from '../garment-stride';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { resolveRenderStyleFromRender } from '../rig3d/render-styles';

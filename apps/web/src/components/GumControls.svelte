@@ -17,7 +17,7 @@
     },
     'lifesim.look.gumChew': {
       label: solo ? 'Chewing pace' : 'Chew before blowing',
-      value: solo && (!look.gumChew || look.gumChew === 'off') ? 'regular' : look.gumChew ?? 'off',
+      value: solo && (!look.gumChew || look.gumChew === 'off') ? 'regular' : (look.gumChew ?? 'off'),
       options: CHARACTER_SPECIES_OPTIONS.gumChew.filter((opt) => !solo || opt.id !== 'off'),
       onChange: (v) => change({ gumChew: String(v) as CharacterVisualSpec['gumChew'] }),
     },
@@ -33,14 +33,9 @@
 
 {#snippet gumColorSlot({ disabledReason, set }: FieldSlotArgs)}
   <div class="gum-color">
-    <label>Gum color
-      <input
-        type="color"
-        aria-label="Gum color"
-        disabled={!!disabledReason}
-        value={color}
-        onchange={(e) => set(e.currentTarget.value)}
-      />
+    <label>
+      Gum color
+      <input type="color" aria-label="Gum color" disabled={!!disabledReason} value={color} onchange={(e) => set(e.currentTarget.value)} />
     </label>
     <input
       type="text"
@@ -69,8 +64,25 @@
 />
 
 <style>
-  label { display: grid; gap: .3rem; min-width: 0; font-size: .8rem; }
-  .gum-color { display: flex; align-items: end; gap: .4rem; flex-wrap: wrap; }
-  input[type='color'] { width: 4rem; height: 2rem; padding: 2px; }
-  input[type='text'] { width: 6rem; font: inherit; }
+  label {
+    display: grid;
+    gap: 0.3rem;
+    min-width: 0;
+    font-size: 0.8rem;
+  }
+  .gum-color {
+    display: flex;
+    align-items: end;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+  input[type='color'] {
+    width: 4rem;
+    height: 2rem;
+    padding: 2px;
+  }
+  input[type='text'] {
+    width: 6rem;
+    font: inherit;
+  }
 </style>

@@ -265,7 +265,9 @@ function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.V
     try {
       p = spec.canal.modelCenterlineMm?.(s);
       if (p && Number.isFinite(p.x + p.y + p.z)) {
-        return out.copy(p).multiplyScalar(MM)
+        return out
+          .copy(p)
+          .multiplyScalar(MM)
           .addScaledVector(U, (live?.bendU ?? 0) * s * s * MM)
           .addScaledVector(V, (live?.bendV ?? 0) * s * s * MM);
       }
@@ -1274,7 +1276,7 @@ function buildPort(
       const gap = gaps[j]!;
       const local = (gaps[(j + Nr - 1) % Nr]! + gaps[(j + 1) % Nr]!) / 2;
       const peak = dense && K >= 3 && gap > local && gap > 0 ? (gap - local) / gap : 0;
-      const t = step * (1 - peak * (K - m) / Math.max(K - 1, 1));
+      const t = step * (1 - (peak * (K - m)) / Math.max(K - 1, 1));
       skirtT[(m - 1) * Nr + j] = t;
       const lp = loopPts[j]!;
       gp.copy(lp.p).sub(origin);
@@ -1376,7 +1378,7 @@ function buildPort(
       const area = normal.length();
       // Score the same winding that join() and the outer strip emit. On
       // a mirrored frame the uncorrected cross product points inward.
-      const facing = (direct ? 1 : -1) * normal.dot(N) / Math.max(1e-16, area);
+      const facing = ((direct ? 1 : -1) * normal.dot(N)) / Math.max(1e-16, area);
       const aspect = (x.lengthSq() + y.lengthSq() + b.distanceToSquared(c)) / Math.max(1e-16, area);
       return aspect + 60 * Math.max(0, 0.1 - facing);
     };
@@ -2101,7 +2103,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
             // expands beyond the available space. A pointwise clamp leaves
             // a straight chord and kinks the transition at both ends.
             const reach = e.spec.projectedClearanceMm ? sr[0]!.radius[j]! * MM : 0;
-            const bound = reach > limit && curProj > 0 ? Math.min(limit, curProj * limit / reach) : limit;
+            const bound = reach > limit && curProj > 0 ? Math.min(limit, (curProj * limit) / reach) : limit;
             if (curProj > bound) {
               const excess = curProj - bound;
               rx -= sib.dx * excess;
@@ -2380,7 +2382,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       e.needsWakeSync = false;
     } else if (changed || e.interiorVisible) {
       b.restSynced = false;
-    repairDirty = true;
+      repairDirty = true;
       e.needsWakeSync = false;
     }
   };

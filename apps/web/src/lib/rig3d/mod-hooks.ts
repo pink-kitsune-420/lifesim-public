@@ -1,9 +1,5 @@
 import type * as THREE from 'three';
-import {
-  isAdultHooksAllowed,
-  type RigPalette,
-  type SpeciesCapabilities,
-} from '@lifesim/bundled';
+import { isAdultHooksAllowed, type RigPalette, type SpeciesCapabilities } from '@lifesim/bundled';
 import type { AnatomyTelemetry } from './anatomy-physiology';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
 import type {

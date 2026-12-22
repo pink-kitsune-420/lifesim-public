@@ -120,7 +120,9 @@ export function matchPolishedViewSlot(params: {
 
   const candidates = usable
     .map((record) => ({ record, meta: inferPolishRecordMeta(record) }))
-    .filter((item): item is { record: SpritePolishCacheRecord; meta: { angleSet: string; clip: SpriteClip } } => !!item.meta && item.meta.clip === clip);
+    .filter(
+      (item): item is { record: SpritePolishCacheRecord; meta: { angleSet: string; clip: SpriteClip } } => !!item.meta && item.meta.clip === clip,
+    );
 
   if (candidates.length === 0) return { matched: false, reason: 'clip' };
 
@@ -199,8 +201,19 @@ export function computePolished2DPlacement(params: {
   userPanX?: number;
   userPanY?: number;
 }): { dx: number; dy: number; dw: number; dh: number; drawScale: number } {
-  const { stageWidth, stageHeight, stagePpm, destAnchorX, destAnchorY, cellWidth, cellHeight, manifest, userZoom = 1, userPanX = 0, userPanY = 0 } =
-    params;
+  const {
+    stageWidth,
+    stageHeight,
+    stagePpm,
+    destAnchorX,
+    destAnchorY,
+    cellWidth,
+    cellHeight,
+    manifest,
+    userZoom = 1,
+    userPanX = 0,
+    userPanY = 0,
+  } = params;
   const cellScaleX = cellWidth / Math.max(1, manifest.frameWidth);
   const cellScaleY = cellHeight / Math.max(1, manifest.frameHeight);
   const effectiveCellPpm = manifest.pixelsPerMetre * cellScaleY;
@@ -239,8 +252,21 @@ export function drawPolishedSpriteOn2DStage(
     userPanY?: number;
   },
 ): void {
-  const { width, height, style, cell, cellWidth, cellHeight, manifest, stagePpm, destAnchorX, destAnchorY, userZoom = 1, userPanX = 0, userPanY = 0 } =
-    opts;
+  const {
+    width,
+    height,
+    style,
+    cell,
+    cellWidth,
+    cellHeight,
+    manifest,
+    stagePpm,
+    destAnchorX,
+    destAnchorY,
+    userZoom = 1,
+    userPanX = 0,
+    userPanY = 0,
+  } = opts;
   ctx.save();
   ctx.clearRect(0, 0, width, height);
   paintRig2DStudioBackdrop(ctx, width, height, style);

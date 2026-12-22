@@ -148,8 +148,7 @@ describe('Universal Adaptive BodyPlanDescriptor, Expanded Skeleton & Muscle Engi
 });
 
 it('resolves gait and footwear together from explicit stance and keeps replacement body plans', () => {
-  const stance = (speciesModel: SpeciesModelId, legStance?: string) =>
-    resolveBodyPlanDescriptor({ speciesModel, legStance });
+  const stance = (speciesModel: SpeciesModelId, legStance?: string) => resolveBodyPlanDescriptor({ speciesModel, legStance });
   expect(stance('anthro-canine').lowerBody).toBe('digitigrade');
   expect(stance('anthro-canine', 'plantigrade').lowerBody).toBe('biped');
   expect(computeTopologyMetrics(stance('anthro-canine', 'plantigrade'), 1).clothingFootwearSupported).toBe(true);

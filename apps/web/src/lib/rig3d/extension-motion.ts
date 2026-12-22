@@ -69,7 +69,7 @@ export function createFinSupport() {
       offset = target + gap;
     } else {
       gap = undefined;
-      offset = step === undefined ? target ?? 0 : MathUtils.lerp(offset, 0, step);
+      offset = step === undefined ? (target ?? 0) : MathUtils.lerp(offset, 0, step);
     }
     return offset;
   };
@@ -82,7 +82,7 @@ export function createStanceTransfer() {
   let progress = 1;
   return (loop: BodyAnimationId, dt: number) => {
     if (previous !== undefined && previous !== loop) {
-      if ([previous, loop].some(id => id === 'aquatic-swim' || id === 'arachnid-skitter')) progress = 1;
+      if ([previous, loop].some((id) => id === 'aquatic-swim' || id === 'arachnid-skitter')) progress = 1;
       else if (extensionStance(previous) !== extensionStance(loop)) progress = dt > 0 ? 0 : 1;
     }
     previous = loop;

@@ -264,12 +264,23 @@ describe('rig2d-skeleton shared 3D->2D pose & animation driver (Phase 3A)', () =
   });
 });
 
-it('keeps torso depth in profile without moving the projected pins',()=>{
- const at=(yawDeg:number)=>evaluateRig2DFrame({pose:BUILTIN_POSES['studio-stand']!,palette:SAMPLE_PALETTE,stageWidth:640,stageHeight:480,
-    figureHeightPx:336,groundY:420,centerX:300,yawDeg,elapsedSeconds:0});
- const front=at(0),side=at(90);
- expect(side.shoulderWidthPx).toBeGreaterThan(front.shoulderWidthPx*.55);
- expect(side.hipWidthPx).toBeGreaterThan(front.hipWidthPx*.6);
- expect(side.waistWidthPx).toBeGreaterThan(30);
- expect(Math.abs(side.joints.lShoulder.x-side.joints.rShoulder.x)).toBeLessThan(side.shoulderWidthPx/2);
+it('keeps torso depth in profile without moving the projected pins', () => {
+  const at = (yawDeg: number) =>
+    evaluateRig2DFrame({
+      pose: BUILTIN_POSES['studio-stand']!,
+      palette: SAMPLE_PALETTE,
+      stageWidth: 640,
+      stageHeight: 480,
+      figureHeightPx: 336,
+      groundY: 420,
+      centerX: 300,
+      yawDeg,
+      elapsedSeconds: 0,
+    });
+  const front = at(0),
+    side = at(90);
+  expect(side.shoulderWidthPx).toBeGreaterThan(front.shoulderWidthPx * 0.55);
+  expect(side.hipWidthPx).toBeGreaterThan(front.hipWidthPx * 0.6);
+  expect(side.waistWidthPx).toBeGreaterThan(30);
+  expect(Math.abs(side.joints.lShoulder.x - side.joints.rShoulder.x)).toBeLessThan(side.shoulderWidthPx / 2);
 });

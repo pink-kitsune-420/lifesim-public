@@ -287,11 +287,7 @@
           Unobstructed Close-up
         </button>
         <label class="inline-check">
-          <input
-            type="checkbox"
-            checked={!!oralState.prop?.animateMotion}
-            onchange={(e) => updateProp({ animateMotion: e.currentTarget.checked })}
-          />
+          <input type="checkbox" checked={!!oralState.prop?.animateMotion} onchange={(e) => updateProp({ animateMotion: e.currentTarget.checked })} />
           <span>Animate insertion stroke</span>
         </label>
       </div>
@@ -790,18 +786,13 @@
       {/if}
       <div class="btn-strip">
         <button type="button" class="pill-btn" onclick={() => onExportSequence()}>Export JSON</button>
-        <button
-          type="button"
-          class="pill-btn"
-          disabled={!trackPointsCount || !trackAvailable}
-          onclick={() => onExportSequence(true)}
-        >
+        <button type="button" class="pill-btn" disabled={!trackPointsCount || !trackAvailable} onclick={() => onExportSequence(true)}>
           Export with looks
         </button>
       </div>
       <small>
-        Pose files replace steps. Combined files also replace looks. Exports include pose settings, speech and labels. Private appearance tracks
-        stay local.
+        Pose files replace steps. Combined files also replace looks. Exports include pose settings, speech and labels. Private appearance tracks stay
+        local.
       </small>
       <textarea rows="5" aria-label="Sequence JSON" placeholder="Paste a pose or combined file here" bind:value={seqJsonDraft}></textarea>
       <button type="button" class="pill-btn" disabled={!seqJsonDraft.trim()} onclick={onLoadSequence}>Load JSON</button>

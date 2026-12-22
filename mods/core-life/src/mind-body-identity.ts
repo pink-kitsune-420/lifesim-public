@@ -110,7 +110,10 @@ export interface AnatomyModExtension {
   adultOnly?: boolean;
   fields: AnatomyModField[];
   /** Suggested field defaults for the current species. Editors only fill unset fields on request. */
-  speciesDefaults?: (speciesId: string, current?: Readonly<Record<string, string | number | boolean>>) => Readonly<Record<string, string | number | boolean>>;
+  speciesDefaults?: (
+    speciesId: string,
+    current?: Readonly<Record<string, string | number | boolean>>,
+  ) => Readonly<Record<string, string | number | boolean>>;
   studioPresets?: { id?: string; group?: string; label: string; quickPort?: boolean; values: Record<string, string | number | boolean> }[];
   /** Optional body presets. Only declared fields of this extension can be written. */
   shapeSteps?: {

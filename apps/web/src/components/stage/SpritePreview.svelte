@@ -4,7 +4,14 @@
   import { onDestroy, untrack } from 'svelte';
   import { angleSetsFor } from '../../lib/presentation/modes';
   import { session } from '../../lib/session.svelte';
-  import { MAX_SPRITE_LOOP_CACHE_BYTES, SpriteLoopCache, spriteKey, type SpriteClip, type SpriteDirection, type SpriteRequest } from '../../lib/rig2d/sprite-loop';
+  import {
+    MAX_SPRITE_LOOP_CACHE_BYTES,
+    SpriteLoopCache,
+    spriteKey,
+    type SpriteClip,
+    type SpriteDirection,
+    type SpriteRequest,
+  } from '../../lib/rig2d/sprite-loop';
   import { bakeSpriteLoop, bakeSpriteSourceFrames, spriteZip, type SpriteSheet, type SpriteSourceFrames } from '../../lib/rig2d/bake-sprite-loop';
   import {
     SpritePolishStore,

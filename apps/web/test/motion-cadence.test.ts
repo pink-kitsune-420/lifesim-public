@@ -136,7 +136,15 @@ describe('presentation motion cadence (Phase 5)', () => {
     expect(edOverride.cadence).toMatchObject({ id: '24fps', fps: 24, source: 'override' });
 
     const kAuto = spriteKey({ name: 'Hero', palette: pal, style: edStyle, angleSet: 'side-scroller', clip: 'walk', treatment: 'standard' });
-    const k24 = spriteKey({ name: 'Hero', palette: pal, style: edStyle, angleSet: 'side-scroller', clip: 'walk', treatment: 'standard', cadenceOverride: '24fps' });
+    const k24 = spriteKey({
+      name: 'Hero',
+      palette: pal,
+      style: edStyle,
+      angleSet: 'side-scroller',
+      clip: 'walk',
+      treatment: 'standard',
+      cadenceOverride: '24fps',
+    });
     expect(k24).not.toBe(kAuto);
   });
 });

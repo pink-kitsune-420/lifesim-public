@@ -101,9 +101,7 @@
       session={pair}
       stop={stopPair}
       preferredActionId={pairPreferredActionId}
-      modClips={[...addonBodyEntries, ...addonOralEntries]
-        .filter((e) => e.modAnimationId)
-        .map((e) => ({ id: e.modAnimationId!, label: e.label }))}
+      modClips={[...addonBodyEntries, ...addonOralEntries].filter((e) => e.modAnimationId).map((e) => ({ id: e.modAnimationId!, label: e.label }))}
     />
   </div>
 {:else}
@@ -112,9 +110,7 @@
       <div class="panel-box" data-testid="quick-pair-presets">
         <h3>Quick-launch pair scenarios · 18+</h3>
         <p>
-          Stage two configured adult figures in 1 click. Each scenario starts with contact off — click <strong>
-            Enable both &amp; Align
-          </strong>
+          Stage two configured adult figures in 1 click. Each scenario starts with contact off — click <strong> Enable both &amp; Align </strong>
           inside the preview to test live contact, bending, and X-Ray.
         </p>
         <div class="btn-strip" role="group" aria-label="Quick-launch pair scenarios">
@@ -127,9 +123,7 @@
       </div>
     {/if}
     <h3>Stage two characters</h3>
-    <p>
-      Preview your Lab character alongside a second adult. Both wear a T-shirt and jeans. The solo character and camera return when you leave.
-    </p>
+    <p>Preview your Lab character alongside a second adult. Both wear a T-shirt and jeans. The solo character and camera return when you leave.</p>
     <label>
       Partner
       <select aria-label="Partner" bind:value={partner}>
@@ -138,9 +132,7 @@
     </label>
     <button type="button" class="pill-btn" onclick={() => startPair()} disabled={!Number.isFinite(age) || age < 18}>Start preview</button>
     {#if !Number.isFinite(age) || age < 18}<p>Choose an adult Lab character to start.</p>{/if}
-    <p>
-      Inspect clearance freely. Enable both actors for physical response. Stop or switch tabs to discard the placement, or copy its JSON first.
-    </p>
+    <p>Inspect clearance freely. Enable both actors for physical response. Stop or switch tabs to discard the placement, or copy its JSON first.</p>
     {#if adultAddon && canPairFigure(palette)}
       <h3>Figure pair · 18+</h3>
       <p>

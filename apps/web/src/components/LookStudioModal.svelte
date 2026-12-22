@@ -88,9 +88,7 @@
   let previewView = $state<'full' | 'upper' | 'lower' | 'portrait' | 'face'>('full');
   const lookCameras = { full: 'full', upper: 'upper', lower: 'lower', portrait: 'bust', face: 'face' } as const;
   let oralState = $state<OralAnimationInput>({ mode: 'auto' });
-  let makeupConfig = $state<MakeupConfig | undefined>(
-    snapshot.spec.makeupStyle ? { style: snapshot.spec.makeupStyle } : undefined,
-  );
+  let makeupConfig = $state<MakeupConfig | undefined>(snapshot.spec.makeupStyle ? { style: snapshot.spec.makeupStyle } : undefined);
   let previewPose = $state<'squat-stand' | 'flow-inhale' | 'combat-guard'>('squat-stand');
   let previewWear = $state<string>('casual');
   let addonTick = $state(0);
@@ -125,7 +123,7 @@
         age: snapshot.age,
         biologyProfile: snapshot.biologyProfile,
         markTime: snapshot.time,
-        markStarts: Object.fromEntries(markSlots.map(k => [k, original ? snapshot.starts[k] : markStarted(k)])),
+        markStarts: Object.fromEntries(markSlots.map((k) => [k, original ? snapshot.starts[k] : markStarted(k)])),
         pronouns: snapshot.pronouns,
         customAnatomy: original ? snapshot.customAnatomy : customAnatomy,
         context: previewWear === 'athletic' ? 'workout' : 'casual',
@@ -210,11 +208,7 @@
         }
       }
       const cleanNote = appearanceNote.trim().slice(0, 180);
-      setPlayerVisualLook(
-        g,
-        { ...visualLook, ...(makeupConfig?.style ? { makeupStyle: makeupConfig.style } : {}) },
-        { appearanceNote: cleanNote },
-      );
+      setPlayerVisualLook(g, { ...visualLook, ...(makeupConfig?.style ? { makeupStyle: makeupConfig.style } : {}) }, { appearanceNote: cleanNote });
       setIdentityAnatomy(g, g.player.id, { bodyFrame, chestTrait, facialHair, customAnatomy: { ...customAnatomy } });
       if (bodyHairPreset !== snapshot.bodyHair.preset) setBodyHairPreset(g, g.player.id, bodyHairPreset);
       if (bodyHairEnabled !== snapshot.bodyHair.enabled) setBodyHairEnabled(g, g.player.id, bodyHairEnabled);
@@ -290,7 +284,8 @@
             pose={BUILTIN_POSES[previewPose]}
             cameraMode={lookCameras[previewView] ?? 'full'}
             framings={EDITOR_FRAMINGS}
-            onMatchCamera={(preset) => (previewView = (Object.keys(lookCameras) as (keyof typeof lookCameras)[]).find((v) => lookCameras[v] === preset) ?? 'full')}
+            onMatchCamera={(preset) =>
+              (previewView = (Object.keys(lookCameras) as (keyof typeof lookCameras)[]).find((v) => lookCameras[v] === preset) ?? 'full')}
             playerLabel={snapshot.name}
             visualSpec={comparing ? snapshot.spec : visualLook}
             {oralState}

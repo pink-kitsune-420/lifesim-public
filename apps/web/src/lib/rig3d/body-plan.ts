@@ -9,7 +9,23 @@ export type WingMountId = 'none' | 'wing-arm' | 'dorsal-wing';
 
 export type TailChainId = 'none' | 'mammalian' | 'reptilian-thick' | 'draconic' | 'feathered-fan' | 'serpentine-trunk' | 'barbed' | 'aquatic-shark';
 
-export type SurfaceMediumId = 'silicone' | 'satin-polymer' | 'ceramic' | 'carbon' | 'titanium' | 'steel' | 'bronze' | 'gold' | 'skin' | 'fur' | 'scales' | 'chitin' | 'feathers' | 'synth-metal' | 'translucent-gel' | 'bone';
+export type SurfaceMediumId =
+  | 'silicone'
+  | 'satin-polymer'
+  | 'ceramic'
+  | 'carbon'
+  | 'titanium'
+  | 'steel'
+  | 'bronze'
+  | 'gold'
+  | 'skin'
+  | 'fur'
+  | 'scales'
+  | 'chitin'
+  | 'feathers'
+  | 'synth-metal'
+  | 'translucent-gel'
+  | 'bone';
 
 export type HeadMorphId =
   | FantasyHeadId
@@ -107,7 +123,7 @@ function resolveTailFromPalette(speciesId: string, tailStyle?: string, lowerBody
 export function resolveLowerBodyPlan(pal: Pick<Partial<RigPalette>, 'speciesModel' | 'legStance' | 'lowerBody'>): LowerBodyPlanId {
   const base = getSpeciesEntry(pal.speciesModel || 'human')?.bodyPlan;
   const variant = pal.lowerBody?.trim();
-  const plan = variant && variant !== 'auto' ? variant as LowerBodyPlanId : base?.lowerBody ?? 'biped';
+  const plan = variant && variant !== 'auto' ? (variant as LowerBodyPlanId) : (base?.lowerBody ?? 'biped');
   if (plan === 'biped' || plan === 'digitigrade') {
     if (pal.legStance === 'plantigrade') return 'biped';
     if (pal.legStance === 'digitigrade') return 'digitigrade';
@@ -275,11 +291,11 @@ export function computeTopologyMetrics(plan: BodyPlanDescriptor, scale = 1): Top
               },
             }
           : {
-            pelvicAnterior: { portKey: 'pelvicAnterior', offsetM: [0, 0, 0], axisLocal: [0, -0.15, 0.98], upLocal: [0, 0.98, 0.15] },
-            pelvicInferior: { portKey: 'pelvicInferior', offsetM: [0, 0, 0], axisLocal: [0, -0.97, 0.24], upLocal: [0, 0.24, 0.97] },
-            pelvicPosterior: { portKey: 'pelvicPosterior', offsetM: [0, 0, 0], axisLocal: [0, -0.78, -0.62], upLocal: [0, 0.62, -0.78] },
-            perinealBridge: { portKey: 'perinealBridge', offsetM: [0, 0, 0], axisLocal: [0, -0.96, -0.28], upLocal: [0, 0.28, -0.96] },
-          };
+              pelvicAnterior: { portKey: 'pelvicAnterior', offsetM: [0, 0, 0], axisLocal: [0, -0.15, 0.98], upLocal: [0, 0.98, 0.15] },
+              pelvicInferior: { portKey: 'pelvicInferior', offsetM: [0, 0, 0], axisLocal: [0, -0.97, 0.24], upLocal: [0, 0.24, 0.97] },
+              pelvicPosterior: { portKey: 'pelvicPosterior', offsetM: [0, 0, 0], axisLocal: [0, -0.78, -0.62], upLocal: [0, 0.62, -0.78] },
+              perinealBridge: { portKey: 'perinealBridge', offsetM: [0, 0, 0], axisLocal: [0, -0.96, -0.28], upLocal: [0, 0.28, -0.96] },
+            };
 
   const multiPartnerOffsetM: [number, number, number] = isQuadruped
     ? [0, 0.08 * scale, -0.48 * scale]
@@ -360,7 +376,13 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
     for (const side of ['L', 'R'] as const) {
       const sgn = side === 'L' ? 1 : -1;
       specs.push(
-        { name: `extraArm${side}${idx}_upper`, parentName: 'spine', localOffset: [sgn * 0.108, dropY, 0.028], chainRole: 'extraArm', scaleWith: 'body' },
+        {
+          name: `extraArm${side}${idx}_upper`,
+          parentName: 'spine',
+          localOffset: [sgn * 0.108, dropY, 0.028],
+          chainRole: 'extraArm',
+          scaleWith: 'body',
+        },
         {
           name: `extraArm${side}${idx}_fore`,
           parentName: `extraArm${side}${idx}_upper`,
@@ -368,7 +390,13 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
           chainRole: 'extraArm',
           scaleWith: 'body',
         },
-        { name: `extraArm${side}${idx}_hand`, parentName: `extraArm${side}${idx}_fore`, localOffset: [0, -0.2, 0.04], chainRole: 'extraArm', scaleWith: 'body' },
+        {
+          name: `extraArm${side}${idx}_hand`,
+          parentName: `extraArm${side}${idx}_fore`,
+          localOffset: [0, -0.2, 0.04],
+          chainRole: 'extraArm',
+          scaleWith: 'body',
+        },
       );
     }
   }
@@ -468,7 +496,13 @@ export function computeExtensionBoneSpecs(plan: BodyPlanDescriptor): ExtensionBo
   return specs;
 }
 
-export function appendAdaptiveExtensionBones(bones: THREE.Bone[], bonesByName: Record<string, THREE.Bone>, plan: BodyPlanDescriptor, scaleXZ = 1, scaleY = 1): THREE.Bone[] {
+export function appendAdaptiveExtensionBones(
+  bones: THREE.Bone[],
+  bonesByName: Record<string, THREE.Bone>,
+  plan: BodyPlanDescriptor,
+  scaleXZ = 1,
+  scaleY = 1,
+): THREE.Bone[] {
   const specs = computeExtensionBoneSpecs(plan);
   const created: THREE.Bone[] = [];
   for (const spec of specs) {

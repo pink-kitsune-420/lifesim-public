@@ -140,7 +140,8 @@
     <div class="oral-modes" role="group" aria-label="Oral fluid">
       <button type="button" disabled={!oralFluid || !!oralFluid.reason} onclick={spitOnce}>Spit</button>
       {#if oralFluid?.capacityMl}
-        <label>{oralFluid.kind === 'synthetic' ? 'Synthetic saliva' : 'Saliva'}
+        <label>
+          {oralFluid.kind === 'synthetic' ? 'Synthetic saliva' : 'Saliva'}
           <meter aria-label="Saliva reserve" value={oralFluid.volumeMl} min="0" max={oralFluid.capacityMl}></meter>
           <output>{oralFluid.volumeMl.toFixed(2)} / {oralFluid.capacityMl.toFixed(2)} mL</output>
         </label>
@@ -463,11 +464,7 @@
             Tongue extend
             <output>{(oralState.tongueOut ?? -1) < 0 ? 'Auto' : `${Math.round((oralState.tongueOut ?? 0) * 100)}%`}</output>
             {#if (oralState.tongueOut ?? -1) >= 0}
-              <button
-                type="button"
-                class="mini-reset"
-                onclick={() => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueOut: -1 })}
-              >
+              <button type="button" class="mini-reset" onclick={() => onOralStateChange({ ...oralState, popsicleMode: 'none', tongueOut: -1 })}>
                 Auto
               </button>
             {/if}

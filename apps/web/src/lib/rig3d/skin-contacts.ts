@@ -1326,7 +1326,8 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
             offset.y += disp[k + 1]!;
             offset.z += disp[k + 2]!;
           }
-          const u = offset.dot(p.U), v = offset.dot(p.V);
+          const u = offset.dot(p.U),
+            v = offset.dot(p.V);
           const d = Math.hypot(u, v);
           if (d < 1e-7 || d > (peak + 3) * MM) continue;
           // A neighboring surface can shorten one side, so a uniform
@@ -1341,9 +1342,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
           const delta = rim + gap - d;
           if (delta <= 0) continue;
           touch(i);
-          disp[k] += delta * (p.U.x * u + p.V.x * v) / d;
-          disp[k + 1] += delta * (p.U.y * u + p.V.y * v) / d;
-          disp[k + 2] += delta * (p.U.z * u + p.V.z * v) / d;
+          disp[k] += (delta * (p.U.x * u + p.V.x * v)) / d;
+          disp[k + 1] += (delta * (p.U.y * u + p.V.y * v)) / d;
+          disp[k + 2] += (delta * (p.U.z * u + p.V.z * v)) / d;
         }
       }
       for (const id of tension.keys()) if (!live.has(id)) tension.delete(id);

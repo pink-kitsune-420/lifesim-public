@@ -99,7 +99,12 @@ export function createThroatPath(
       guide.y = roofY - 0.013 * scale;
       axes[0]!.set(0, 0, 1);
       for (let i = 1; i < nodes.length; i++) {
-        distances[i] = distances[i - 1]! + delta.subVectors(nodes[i]!, nodes[i - 1]!).applyMatrix3(linear).length();
+        distances[i] =
+          distances[i - 1]! +
+          delta
+            .subVectors(nodes[i]!, nodes[i - 1]!)
+            .applyMatrix3(linear)
+            .length();
         axes[i]!.subVectors(nodes[i - 1]!, nodes[Math.min(nodes.length - 1, i + 1)]!).normalize();
       }
       dirty = false;

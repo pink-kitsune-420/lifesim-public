@@ -2,20 +2,10 @@
 // Unifies StyleThemeId (3D shading/lighting/body-shape), FLAT_2D_STYLE_OPTIONS (flat shaders/overlays),
 // line-art parameters, chibi body targets, and Phase 5 stepped motion cadence into one source of truth.
 import type { ArtStyleId, ArtStyleRender, ArtStyleSetting } from '@lifesim/images';
-import {
-  CADENCE_12FPS_POLICY,
-  CADENCE_24FPS_POLICY,
-  SMOOTH_CADENCE_POLICY,
-  type MotionCadencePolicy,
-} from '../presentation/motion-cadence';
+import { CADENCE_12FPS_POLICY, CADENCE_24FPS_POLICY, SMOOTH_CADENCE_POLICY, type MotionCadencePolicy } from '../presentation/motion-cadence';
 import { ANIME_PROPORTION_TARGETS, CHIBI_PROPORTION_TARGETS, type StyledProportionTargets } from './anime-body-shape';
 
-export type LegacyStyleThemeId =
-  | 'editorial-realism'
-  | 'painterly-cozy'
-  | 'semi-realistic-illustrated'
-  | 'semi-realistic-anime'
-  | 'soft-anime-cel';
+export type LegacyStyleThemeId = 'editorial-realism' | 'painterly-cozy' | 'semi-realistic-illustrated' | 'semi-realistic-anime' | 'soft-anime-cel';
 
 export type RenderStyleFlatShaderId = 'cel' | 'drawn-anime' | 'comic-halftone' | 'watercolor' | 'pixel-art' | 'pixel-modern';
 export type RenderStyleOverlayPass = 'none' | 'watercolor-paper' | 'comic-frame' | 'pixel-retro' | 'pixel-modern';

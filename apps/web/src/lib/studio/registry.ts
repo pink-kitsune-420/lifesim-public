@@ -13,19 +13,7 @@ export interface ControlContext {
 }
 export const effects = ['ui', 'material', 'transform', 'morph', 'skeleton', 'regional', 'physics', 'attachment', 'structural'] as const;
 export type Effect = (typeof effects)[number];
-export type ControlKind =
-  | 'slider'
-  | 'number'
-  | 'toggle'
-  | 'radio'
-  | 'select'
-  | 'color'
-  | 'swatch'
-  | 'text'
-  | 'vector'
-  | 'pair'
-  | 'preset'
-  | 'custom';
+export type ControlKind = 'slider' | 'number' | 'toggle' | 'radio' | 'select' | 'color' | 'swatch' | 'text' | 'vector' | 'pair' | 'preset' | 'custom';
 export interface Definition {
   id: string;
   owner: string;
