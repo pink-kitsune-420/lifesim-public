@@ -5,6 +5,7 @@ import type { RigStyleProfile } from './style-profile';
 
 import { hairBinding } from './hair-motion';
 import { buildSculptedHairLockGeometry, lockGeometry, separateLocks, type LockRing } from './hair-lock';
+import { INK_TAPER_ATTR } from './ink-lines';
 import { createSkullFitter, buildSmoothScalpCap, type UniversalHeadHairAnchors } from './hair-scalp';
 export type { UniversalHeadHairAnchors } from './hair-scalp';
 export { buildSculptedHairLockGeometry } from './hair-lock';
@@ -182,6 +183,8 @@ export function buildUniversalHairSlots(opts: {
 
   const scalpGeo = buildSmoothScalpCap(fit, anchors, bangs, back, texture, waveAmp);
   const backHairParts: THREE.BufferGeometry[] = [scalpGeo];
+  // Per-vertex hull taper (ink-lines INK_TAPER_ATTR) for parts that want thinner lines in places, merged with the cap.
+  const partInkTaper = new Map<THREE.BufferGeometry, Float32Array>();
 
   const addLock = (target: THREE.Group, pts: THREE.Vector3[], baseW: number, tipW: number, thick: number, segs = 18, clearance = 0.0115) => {
     // The guide starts under the cap, then rises clear at the temple.
@@ -483,12 +486,15 @@ export function buildUniversalHairSlots(opts: {
       const front = anchors.frontDepth;
       const drop = Math.max(0.001, fall);
       for (let j = 3; j <= 7; j++) {
-        const z = Math.max(0.078, front?.[j] ?? 0, front?.[j - 1] ?? 0, front?.[j + 1] ?? 0) + 0.046;
+        const z = Math.max(0.078, front?.[j] ?? 0, front?.[j - 1] ?? 0, front?.[j + 1] ?? 0) + 0.016;
         path.push(new THREE.Vector3(side * (edge + 0.017 - 0.009 * (j - 3)), (-drop * j) / 4, z));
       }
       const arc = new THREE.CatmullRomCurve3(path);
       const count = 84;
       const cords: LockRing[][] = [[], [], []];
+      // Where each cord crosses the middle of the braid (1) or runs along its edge (0): the hull thins in the middle,
+      // so the braid keeps its outline and its lobes get light inner lines instead of a full outline each.
+      const crossing: number[][] = [[], [], []];
       const across = new THREE.Vector3(1, 0, 0),
         cross = new THREE.Vector3();
       const radial = root.clone().sub(fit.center).normalize();
@@ -513,6 +519,7 @@ export function buildUniversalHairSlots(opts: {
         const tie = THREE.MathUtils.smoothstep(t, 0.75, 0.855);
         for (let cord = 0; cord < 3; cord++) {
           const angle = (cord * Math.PI * 2) / 3 + turn * 2 * Math.PI * 3.5;
+          crossing[cord]!.push(1 - Math.abs(Math.sin(angle)) * lift);
           cords[cord]!.push({
             pos: pos
               .clone()
@@ -528,16 +535,37 @@ export function buildUniversalHairSlots(opts: {
       separateLocks(cords);
       const start = arc.getTangentAt(0),
         end = arc.getTangentAt(1);
-      for (const cord of cords) {
+      cords.forEach((cord, ci) => {
         const rootPos = cord[0]!.pos.clone().addScaledVector(start, -0.002);
         const tip = cord[count]!.pos.clone().addScaledVector(end, 0.004);
-        backHairParts.push(lockGeometry(cord, 0, rootPos, tip));
-      }
+        const geo = lockGeometry(cord, 0, rootPos, tip);
+        // lockGeometry lays out one ring of vertices per cord sample, then the root and tip caps.
+        const n = geo.getAttribute('position').count;
+        const per = Math.floor((n - 2) / cord.length);
+        const taper = new Float32Array(n);
+        const ring = crossing[ci]!;
+        for (let v = 0; v < n; v++) {
+          const i = v < per * cord.length ? Math.floor(v / per) : v === n - 2 ? 0 : cord.length - 1;
+          taper[v] = 0.72 * THREE.MathUtils.smoothstep(ring[i]!, 0.35, 0.85);
+        }
+        partInkTaper.set(geo, taper);
+        backHairParts.push(geo);
+      });
       tieAt(arc.getPointAt(0.842), arc.getTangentAt(0.842), headR * 0.108, 0.0032, true);
     }
   }
 
   const mergedCapGeo = backHairParts.length === 1 ? scalpGeo : (mergeGeometries(backHairParts, false) ?? scalpGeo);
+  if (partInkTaper.size && mergedCapGeo !== scalpGeo) {
+    const taper = new Float32Array(mergedCapGeo.getAttribute('position').count);
+    let at = 0;
+    for (const part of backHairParts) {
+      const own = partInkTaper.get(part);
+      if (own) taper.set(own, at);
+      at += part.getAttribute('position').count;
+    }
+    if (at === taper.length) mergedCapGeo.setAttribute(INK_TAPER_ATTR, new THREE.BufferAttribute(taper, 1));
+  }
   for (const part of backHairParts) {
     if (part !== mergedCapGeo) part.dispose();
   }

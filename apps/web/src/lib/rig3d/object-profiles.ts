@@ -22,6 +22,8 @@ export interface Rig3DObjectProfile {
   lengthMm: number;
   /** Half-axes (mm) at `sMm` millimetres from the tip; zero outside 0..lengthMm. Already includes tip and base shaping. */
   section: (sMm: number) => Rig3DObjectSection;
+  /** Optional polar cross-section radius (mm) at `sMm` and angle `thetaRad` (in the section plane), for arbitrary non-circular profiles. */
+  polarRadiusAt?: (sMm: number, thetaRad: number) => number;
   /** Set for sampled, animated geometry. Limits must follow the current frame. */
   dynamic?: boolean;
   /** Optional sideways bend of the centreline at `sMm` (mm, in the section's a/b axes). */

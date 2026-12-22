@@ -1,3 +1,5 @@
+import { zoneRepair } from './body-capabilities';
+import { recordMeal } from './digestion';
 // 3-Tier Deterministic NPC Medical & Human Body Simulation + Caregiving Interactions.
 // Tier 1 (same place or close friend/partner): hourly physiology update + autonomous self-care + contagion
 // Tier 2 (acquaintances / same district): lightweight 6-hour step
@@ -359,7 +361,7 @@ export function npcWellbeingView(game: Game, npcId: Id): NpcWellbeingView {
     if (overview.activeInjuries.length > 0 || overview.activeAilments.some((a) => a.def.treatedBySubstances?.includes('sub.ibuprofen'))) {
       careOptions.push({
         id: 'offer-first-aid',
-        label: overview.activeInjuries.length > 0 ? 'Help with Ice / Wrap First-Aid' : 'Offer Painkiller & Rest',
+        label: overview.activeInjuries.length > 0 ? (overview.activeInjuries[0]!.repair.tissue==='living'?'Help with Ice / Wrap First-Aid':'Offer manual repair') : 'Offer Painkiller & Rest',
         note: 'Actively speeds healing & relieves pain',
         available: true,
       });
@@ -426,6 +428,7 @@ export function careForNpc(game: Game, npcId: Id, action: NpcCareActionId): { ok
 
   if (action === 'offer-water') {
     takeSubstance(game, npcId, 'sub.electrolytes', { silent: true });
+    recordMeal(game, npcId, {}, 'drink');
     absorbNutrients(game, npcId, { hydration: 24 });
     game.relate(game.player.id, npcId, { familiarity: 2, affection: 3 });
     game.advance(5);
@@ -438,6 +441,7 @@ export function careForNpc(game: Game, npcId: Id, action: NpcCareActionId): { ok
     // Prefer sharing a leftover meal from player inventory if carried
     const hasLeftover = (game.player.inventory['leftover-meal'] ?? 0) > 0;
     if (hasLeftover) game.give(game.player.id, 'leftover-meal', -1);
+    recordMeal(game, npcId, {hydration:20,fiber:16}, 'meal');
     absorbNutrients(game, npcId, { protein: 24, vitC: 22, hydration: 20, fiber: 16 });
     game.addStats(npcId, { 'need.food': 28, 'need.energy': 10 });
     // Warm care meal speeds up active acute ailment recovery!
@@ -464,14 +468,16 @@ export function careForNpc(game: Game, npcId: Id, action: NpcCareActionId): { ok
     const st = medicalStateOf(game, npcId);
     const firstInj = Object.values(st.injuries)[0];
     if (firstInj) {
-      applyFirstAid(game, npcId, firstInj.zoneId, 'ice');
+      const service=zoneRepair(game,npcId,firstInj.zoneId).tissue!=='living';
+      const care=applyFirstAid(game,npcId,firstInj.zoneId,service?'repair':'ice');
+      if(!care.ok) return care;
       const zoneLabel = BODY_ZONE_BY_ID[firstInj.zoneId]?.shortLabel ?? firstInj.zoneId;
       game.relate(game.player.id, npcId, { familiarity: 3, affection: 5 });
-      game.remember(npcId, [game.player.id], `helped ice and wrap my sore ${zoneLabel.toLowerCase()}`, {
+      game.remember(npcId, [game.player.id], service ? `helped repair my ${zoneLabel.toLowerCase()}` : `helped ice and wrap my sore ${zoneLabel.toLowerCase()}`, {
         kind: 'caregiving',
         salience: 7,
       });
-      const msg = `You help ice and wrap ${name}'s ${zoneLabel.toLowerCase()} — they thank you warmly.`;
+      const msg = service ? `You help repair the damage to ${name}’s ${zoneLabel.toLowerCase()}.` : `You help ice and wrap ${name}'s ${zoneLabel.toLowerCase()} — they thank you warmly.`;
       game.narrate(msg, 'good');
       return { ok: true, message: msg };
     }

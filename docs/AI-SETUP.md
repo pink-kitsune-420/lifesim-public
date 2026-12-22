@@ -1,6 +1,6 @@
 # AI & Art Setup Guide
 
-LifeSim runs **100% offline out of the box** using deterministic writing and built-in MIT-licensed procedural SVG art. Connecting an AI text or image model is completely optional — when enabled, models help draft characters, author interactive scenes and places, power neighborhood newspapers/websites, and voice NPCs.
+LifeSim runs **100% offline out of the box** using deterministic writing and built-in original procedural SVG art. Connecting an AI text or image model is completely optional — when enabled, models help draft characters, author interactive scenes and places, power neighborhood newspapers/websites, and voice NPCs.
 
 Everything runs **browser-to-localhost** or **browser-to-your-own-API**. Your prompts, character cards, and API keys stay on your own machine.
 

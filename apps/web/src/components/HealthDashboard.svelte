@@ -281,7 +281,7 @@
     };
   });
 
-  function doFirstAid(zoneId: BodyZoneId, method: 'ice' | 'wrap' | 'physio-rehab') {
+  function doFirstAid(zoneId: BodyZoneId, method: 'ice' | 'wrap' | 'physio-rehab' | 'repair') {
     session.mutate((g) => {
       note = applyFirstAid(g, g.player.id, zoneId, method).message;
     });
@@ -861,16 +861,20 @@
             <li class="sym-card moderate">
               <div class="mc-top">
                 <strong>{item.def.label} ({item.injury.zoneId})</strong>
-                <span class="doc-tag">{Math.round(item.injury.healProgress)}% healed</span>
+                <span class="doc-tag">{Math.round(item.injury.healProgress)}% {item.repair.tissue === 'living' ? 'healed' : 'repaired'}</span>
               </div>
               <p class="sym-body">{item.def.summary}</p>
               <small>{item.def.careHint}</small>
               <div class="hd-actions">
+                {#if item.repair.tissue !== 'living'}
+                  <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId,'repair')}>Manual repair (25m)</button>
+                {:else}
                 <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'ice')}>Ice (10m)</button>
                 <button type="button" class="hd-btn" onclick={() => doFirstAid(item.injury.zoneId, 'wrap')}>Wrap (5m)</button>
                 <button type="button" class="hd-btn primary" onclick={() => doFirstAid(item.injury.zoneId, 'physio-rehab')}>
                   Gentle Physio Rehab (25m)
                 </button>
+                {/if}
               </div>
             </li>
           {/each}

@@ -1,0 +1,536 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { quantizeTransform } from './protocol.mjs';
+
+export function createWorldRoomManager(config, sendFn) {
+  const peers = new Map(); // peerId -> { id, ip, name, pronouns, adultOptIn, isHost, card, transform, mutedBy, socket }
+  const bannedIps = new Set();
+  const bannedPeerIds = new Set();
+  const tables = new Map(); // tableId -> { id, kind, hostId, seats: string[], revision, state }
+  const pendingConsents = new Map(); // reqId -> { id, fromId, toId, actionLabel, createdAt }
+  let worldTime = 9 * 60; // Monotonic total minutes since Day 1 00:00
+  let weather = 'clear';
+  let companionTick = 0;
+  let paused = false;
+  let rateMultiplier = Math.max(0, Math.min(60, Number.isFinite(config.timeSpeed) ? config.timeSpeed : 1));
+  let dayLengthMinutes = Math.max(1, Math.min(1440, Number(config.dayLengthMinutes) || 120));
+  let skipVotePolicy = config.skipVotePolicy === 'majority' ? 'majority' : 'all';
+  let fastForwardActive = false;
+  let lastClockBroadcastMs = 0;
+  let lastBroadcastKey = '';
+
+  const derivedClockFields = () => {
+    const wholeTime = Math.floor(worldTime);
+    const dayIndex = Math.floor(wholeTime / 1440);
+    return {
+      worldTime,
+      worldDay: dayIndex + 1,
+      worldMinutes: wholeTime % 1440,
+      weekday: dayIndex % 7,
+    };
+  };
+
+  // Optional persistent host-disk world state (strictly isolated from player personal saves / FileKv)
+  const loadSavedWorld = () => {
+    if (!config.savePath || !existsSync(config.savePath)) return;
+    try {
+      const data = JSON.parse(readFileSync(config.savePath, 'utf8'));
+      if (Number.isFinite(data.worldTime)) worldTime = Math.max(0, data.worldTime);
+      else if (Number.isFinite(data.worldMinutes)) worldTime = Math.max(0, data.worldMinutes);
+      if (typeof data.weather === 'string') weather = data.weather;
+      if (Number.isFinite(data.dayLengthMinutes)) dayLengthMinutes = Math.max(1, Math.min(1440, data.dayLengthMinutes));
+      if (data.skipVotePolicy === 'majority' || data.skipVotePolicy === 'all') skipVotePolicy = data.skipVotePolicy;
+    } catch {
+      // Ignore corrupt optional world save
+    }
+  };
+  const persistWorld = () => {
+    if (!config.savePath) return;
+    try {
+      const clock = derivedClockFields();
+      mkdirSync(path.dirname(path.resolve(config.savePath)), { recursive: true });
+      writeFileSync(
+        config.savePath,
+        JSON.stringify(
+          {
+            worldName: config.worldName,
+            worldTime,
+            worldMinutes: clock.worldMinutes,
+            worldDay: clock.worldDay,
+            weather,
+            dayLengthMinutes,
+            skipVotePolicy,
+            savedAt: new Date().toISOString(),
+          },
+          null,
+          2,
+        ),
+      );
+    } catch {
+      // Non-fatal
+    }
+  };
+  loadSavedWorld();
+
+  const effectivePeerWear = (viewer, target) => {
+    if (!config.adultEnabled || !viewer.adultOptIn) return 'clothed';
+    return target.transform.wearMode;
+  };
+
+  const publicPeerSummary = (viewer, target) => ({
+    id: target.id,
+    name: target.name,
+    pronouns: target.pronouns,
+    isHost: target.isHost,
+    adultOptIn: target.adultOptIn,
+    card: target.card,
+    activityState: target.activityState,
+    activityLabel: target.activityLabel,
+    readyToSkip: target.readyToSkip,
+    transform: {
+      ...target.transform,
+      wearMode: effectivePeerWear(viewer, target),
+    },
+  });
+
+  const evaluateConsensusSkip = (nowMs = Date.now()) => {
+    const afkMs = Math.max(15, Number(config.afkTimeoutSec) || 120) * 1000;
+    const peerStates = [];
+    let activeCount = 0;
+    let skippableCount = 0;
+    let earliestEnd = null;
+    for (const p of peers.values()) {
+      const skippable = p.activityState === 'sleeping' || p.activityState === 'auto-working' || p.readyToSkip === true;
+      const afk = !skippable && nowMs - p.lastInputAt >= afkMs;
+      if (!afk) {
+        activeCount++;
+        if (skippable) {
+          skippableCount++;
+          if (Number.isFinite(p.activityEndsAtWorldTime) && p.activityEndsAtWorldTime > worldTime) {
+            earliestEnd = earliestEnd === null ? p.activityEndsAtWorldTime : Math.min(earliestEnd, p.activityEndsAtWorldTime);
+          }
+        }
+      }
+      peerStates.push({
+        id: p.id,
+        name: p.name,
+        state: p.activityState,
+        label: p.activityLabel,
+        readyToSkip: p.readyToSkip,
+        afk,
+        endsAtWorldTime: p.activityEndsAtWorldTime,
+      });
+    }
+    const required = skipVotePolicy === 'majority' ? Math.floor(activeCount / 2) + 1 : activeCount;
+    const active = !paused && activeCount > 0 && skippableCount >= required;
+    return { active, earliestEnd, activeCount, skippableCount, required, peers: peerStates };
+  };
+
+  const worldClockPayload = (nowMs = Date.now()) => {
+    const consensus = evaluateConsensusSkip(nowMs);
+    fastForwardActive = consensus.active;
+    const clock = derivedClockFields();
+    return {
+      type: 'world_clock',
+      ...clock,
+      weather,
+      paused,
+      rateMultiplier,
+      dayLengthMinutes,
+      skipVotePolicy,
+      fastForwardActive,
+      skipStatus: {
+        activeCount: consensus.activeCount,
+        skippableCount: consensus.skippableCount,
+        required: consensus.required,
+        earliestEnd: consensus.earliestEnd,
+        peers: consensus.peers,
+      },
+    };
+  };
+
+  const roomDirectoryPayload = () => {
+    const rooms = {};
+    for (const p of peers.values()) {
+      const rid = p.transform.roomId;
+      if (!rooms[rid]) rooms[rid] = [];
+      rooms[rid].push({ id: p.id, name: p.name, posture: p.transform.posture });
+    }
+    const clock = derivedClockFields();
+    return {
+      type: 'room_directory',
+      rooms,
+      worldTime: clock.worldTime,
+      worldDay: clock.worldDay,
+      worldMinutes: clock.worldMinutes,
+      weather,
+      playerCount: peers.size,
+    };
+  };
+
+  const broadcastAll = (msg, excludeId = null) => {
+    for (const p of peers.values()) {
+      if (excludeId && p.id === excludeId) continue;
+      sendFn(p.socket, msg);
+    }
+  };
+
+  const broadcastSameRoom = (roomId, msgFn, excludeId = null) => {
+    for (const p of peers.values()) {
+      if (p.transform.roomId !== roomId) continue;
+      if (excludeId && p.id === excludeId) continue;
+      const payload = typeof msgFn === 'function' ? msgFn(p) : msgFn;
+      if (payload) sendFn(p.socket, payload);
+    }
+  };
+
+  const companionsPayload = () => {
+    const names = ['Mira', 'Kai', 'Rowan', 'Soren', 'Lyra', 'Theo', 'Nadia', 'Eli'];
+    const out = [];
+    for (let i = 0; i < config.aiCompanionCount; i++) {
+      const t = companionTick * 0.15 + i * 1.4;
+      out.push({
+        id: `host-ai:${i + 1}`,
+        name: names[i % names.length],
+        pronouns: i % 3 === 0 ? 'she' : i % 3 === 1 ? 'they' : 'he',
+        roomId: config.enabledRooms[i % config.enabledRooms.length] || 'living',
+        xMm: Math.round(Math.sin(t) * 1100),
+        zMm: Math.round(Math.cos(t * 0.7) * 900),
+        yawMrad: Math.round(Math.atan2(Math.cos(t), -Math.sin(t)) * 1000),
+        posture: i % 2 === 0 ? 'sit' : 'stand',
+      });
+    }
+    return { type: 'companions_sync', companions: out };
+  };
+
+  return {
+    peerCount: () => peers.size,
+    isBanned: (ip, peerId) => bannedIps.has(ip) || (peerId ? bannedPeerIds.has(peerId) : false),
+    addPeer({ id, ip, socket, card, adultOptIn, isHost }) {
+      const cleanName =
+        String(card?.name || 'Traveler')
+          .trim()
+          .slice(0, 32) || 'Traveler';
+      const pronouns = ['she', 'he', 'they'].includes(card?.pronouns) ? card.pronouns : 'they';
+      const nowMs = Date.now();
+      const peer = {
+        id,
+        ip,
+        socket,
+        name: cleanName,
+        pronouns,
+        adultOptIn: Boolean(adultOptIn && config.adultEnabled),
+        isHost: Boolean(isHost),
+        activityState: 'idle',
+        activityLabel: '',
+        activityEndsAtWorldTime: null,
+        readyToSkip: false,
+        lastInputAt: nowMs,
+        card: {
+          name: cleanName,
+          pronouns,
+          skin: typeof card?.skin === 'string' ? card.skin : '#e8c1a0',
+          hair: typeof card?.hair === 'string' ? card.hair : '#3d2820',
+          hairStyle: typeof card?.hairStyle === 'string' ? card.hairStyle : 'long',
+          topStyle: typeof card?.topStyle === 'string' ? card.topStyle : 'tee',
+          bottomStyle: typeof card?.bottomStyle === 'string' ? card.bottomStyle : 'trousers',
+          top: typeof card?.top === 'string' ? card.top : '#38598b',
+          bottom: typeof card?.bottom === 'string' ? card.bottom : '#2b3240',
+        },
+        transform: quantizeTransform({
+          roomId: config.enabledRooms[0] || 'living',
+          x: 0,
+          z: 0,
+          yawRad: 0,
+          posture: 'stand',
+          locomotion: 'idle',
+          wearMode: adultOptIn && config.adultEnabled ? card?.wearMode || 'clothed' : 'clothed',
+        }),
+      };
+      peers.set(id, peer);
+
+      // Send initial snapshot of peers in the same room + directory + tables + companions + clock
+      const sameRoomPeers = [];
+      for (const other of peers.values()) {
+        if (other.id !== id && other.transform.roomId === peer.transform.roomId) {
+          sameRoomPeers.push(publicPeerSummary(peer, other));
+        }
+      }
+      const clock = worldClockPayload(nowMs);
+      sendFn(socket, {
+        type: 'welcome',
+        selfId: id,
+        isHost: peer.isHost,
+        worldName: config.worldName,
+        adultEnabled: config.adultEnabled,
+        editionPolicy: config.editionPolicy,
+        worldTime: clock.worldTime,
+        worldDay: clock.worldDay,
+        worldMinutes: clock.worldMinutes,
+        weekday: clock.weekday,
+        weather,
+        paused,
+        rateMultiplier,
+        dayLengthMinutes,
+        skipVotePolicy,
+        fastForwardActive: clock.fastForwardActive,
+        skipStatus: clock.skipStatus,
+        peers: sameRoomPeers,
+        tables: [...tables.values()],
+      });
+      sendFn(socket, companionsPayload());
+      broadcastAll(clock);
+      broadcastAll(roomDirectoryPayload());
+      broadcastSameRoom(peer.transform.roomId, (viewer) => ({ type: 'peer_join', peer: publicPeerSummary(viewer, peer) }), id);
+      return peer;
+    },
+    removePeer(id) {
+      const peer = peers.get(id);
+      if (!peer) return;
+      peers.delete(id);
+      for (const [reqId, req] of pendingConsents.entries()) {
+        if (req.fromId === id || req.toId === id) {
+          pendingConsents.delete(reqId);
+          const other = peers.get(req.fromId === id ? req.toId : req.fromId);
+          if (other) sendFn(other.socket, { type: 'consent_cancelled', requestId: reqId });
+        }
+      }
+      for (const t of tables.values()) {
+        if (t.seats.includes(id)) {
+          t.seats = t.seats.filter((s) => s !== id);
+          t.revision++;
+          broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+        }
+      }
+      broadcastSameRoom(peer.transform.roomId, { type: 'peer_leave', peerId: id }, id);
+      broadcastAll(roomDirectoryPayload());
+      broadcastAll(worldClockPayload(Date.now()));
+    },
+    getClockState() {
+      return worldClockPayload(Date.now());
+    },
+    handleMessage(id, msg) {
+      const peer = peers.get(id);
+      if (!peer || !msg || typeof msg.type !== 'string') return;
+      const nowMs = Date.now();
+
+      if (msg.type === 'transform') {
+        const prevRoom = peer.transform.roomId;
+        const prevX = peer.transform.xMm;
+        const prevZ = peer.transform.zMm;
+        const next = quantizeTransform(msg);
+        if (config.enabledRooms.length && !config.enabledRooms.includes(next.roomId)) {
+          next.roomId = prevRoom;
+        }
+        if (!peer.adultOptIn || !config.adultEnabled) next.wearMode = 'clothed';
+        const movedDistMm = Math.hypot(next.xMm - prevX, next.zMm - prevZ);
+        if (movedDistMm > 50 || next.roomId !== prevRoom || next.locomotion === 'walk' || next.locomotion === 'run') {
+          peer.lastInputAt = nowMs;
+          if (peer.readyToSkip || peer.activityState !== 'idle') {
+            peer.readyToSkip = false;
+            peer.activityState = 'idle';
+            peer.activityLabel = '';
+            peer.activityEndsAtWorldTime = null;
+            broadcastAll(worldClockPayload(nowMs));
+          }
+        }
+        peer.transform = next;
+
+        if (next.roomId !== prevRoom) {
+          broadcastSameRoom(prevRoom, { type: 'peer_leave', peerId: id }, id);
+          // Send new room peers to mover
+          const peersInNewRoom = [];
+          for (const other of peers.values()) {
+            if (other.id !== id && other.transform.roomId === next.roomId) {
+              peersInNewRoom.push(publicPeerSummary(peer, other));
+            }
+          }
+          sendFn(peer.socket, { type: 'room_peers', roomId: next.roomId, peers: peersInNewRoom });
+          broadcastSameRoom(next.roomId, (viewer) => ({ type: 'peer_join', peer: publicPeerSummary(viewer, peer) }), id);
+          broadcastAll(roomDirectoryPayload());
+        } else {
+          // Room-scoped 15-20 Hz transform broadcast: peers in other rooms do NOT receive this!
+          broadcastSameRoom(
+            next.roomId,
+            (viewer) => ({
+              type: 'peer_transform',
+              peerId: id,
+              transform: { ...next, wearMode: effectivePeerWear(viewer, peer) },
+            }),
+            id,
+          );
+        }
+      } else if (msg.type === 'chat') {
+        const text = String(msg.text || '')
+          .trim()
+          .slice(0, 400);
+        if (!text) return;
+        const scope = msg.scope === 'world' ? 'world' : 'room';
+        const payload = {
+          type: 'chat',
+          fromId: id,
+          fromName: peer.name,
+          roomId: peer.transform.roomId,
+          scope,
+          text,
+          at: Date.now(),
+        };
+        if (scope === 'world') broadcastAll(payload);
+        else broadcastSameRoom(peer.transform.roomId, payload);
+      } else if (msg.type === 'table_join') {
+        const tableId = String(msg.tableId || '').slice(0, 64);
+        const kind = ['chess', 'checkers', 'poker'].includes(msg.kind) ? msg.kind : 'chess';
+        if (!tableId) return;
+        let t = tables.get(tableId);
+        if (!t) {
+          t = { id: tableId, kind, hostId: id, seats: [id], revision: 1, state: msg.state ?? null };
+          tables.set(tableId, t);
+        } else if (!t.seats.includes(id) && t.seats.length < (kind === 'poker' ? 4 : 2)) {
+          t.seats.push(id);
+          t.revision++;
+        }
+        broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+      } else if (msg.type === 'table_move') {
+        const tableId = String(msg.tableId || '');
+        const t = tables.get(tableId);
+        if (!t || !t.seats.includes(id)) return;
+        t.state = msg.state ?? t.state;
+        t.revision++;
+        broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+      } else if (msg.type === 'table_leave') {
+        const t = tables.get(String(msg.tableId || ''));
+        if (!t) return;
+        t.seats = t.seats.filter((s) => s !== id);
+        t.revision++;
+        broadcastSameRoom(peer.transform.roomId, { type: 'table_state', table: t });
+      } else if (msg.type === 'consent_request') {
+        const target = peers.get(String(msg.toId || ''));
+        if (!target || target.id === id || target.transform.roomId !== peer.transform.roomId) return;
+        if (msg.category === 'intimate' && (!config.adultEnabled || !peer.adultOptIn || !target.adultOptIn)) {
+          sendFn(peer.socket, {
+            type: 'consent_response',
+            requestId: String(msg.requestId || ''),
+            accepted: false,
+            reason: 'Both players must have 18+ opt-in enabled on an adult-enabled server.',
+          });
+          return;
+        }
+        const reqId = String(msg.requestId || `${id}:${Date.now()}`);
+        const req = {
+          id: reqId,
+          fromId: id,
+          fromName: peer.name,
+          toId: target.id,
+          category: msg.category === 'intimate' ? 'intimate' : 'social',
+          actionLabel: String(msg.actionLabel || 'Interact').slice(0, 64),
+          createdAt: Date.now(),
+        };
+        pendingConsents.set(reqId, req);
+        sendFn(target.socket, { type: 'consent_prompt', request: req });
+      } else if (msg.type === 'consent_response') {
+        const req = pendingConsents.get(String(msg.requestId || ''));
+        if (!req || req.toId !== id) return;
+        pendingConsents.delete(req.id);
+        const sender = peers.get(req.fromId);
+        const accepted = Boolean(msg.accepted);
+        if (sender) {
+          sendFn(sender.socket, {
+            type: 'consent_response',
+            requestId: req.id,
+            fromId: id,
+            accepted,
+            actionLabel: req.actionLabel,
+          });
+        }
+      } else if (msg.type === 'activity_state') {
+        const validStates = ['idle', 'sleeping', 'auto-working', 'busy'];
+        const nextState = validStates.includes(msg.state) ? msg.state : 'idle';
+        peer.activityState = nextState;
+        peer.activityLabel = nextState === 'idle' ? '' : String(msg.label || '').slice(0, 64);
+        peer.activityEndsAtWorldTime = nextState !== 'idle' && Number.isFinite(msg.endsAtWorldTime) ? Number(msg.endsAtWorldTime) : null;
+        if (typeof msg.readyToSkip === 'boolean') peer.readyToSkip = msg.readyToSkip;
+        else if (nextState === 'idle') peer.readyToSkip = false;
+        peer.lastInputAt = nowMs;
+        broadcastAll(worldClockPayload(nowMs));
+      } else if (msg.type === 'host_clock_control') {
+        if (!peer.isHost) return;
+        if (typeof msg.paused === 'boolean') paused = msg.paused;
+        if (Number.isFinite(msg.rateMultiplier)) rateMultiplier = Math.max(0, Math.min(60, Number(msg.rateMultiplier)));
+        if (Number.isFinite(msg.dayLengthMinutes)) dayLengthMinutes = Math.max(1, Math.min(1440, Math.round(Number(msg.dayLengthMinutes))));
+        if (msg.skipVotePolicy === 'all' || msg.skipVotePolicy === 'majority') skipVotePolicy = msg.skipVotePolicy;
+        peer.lastInputAt = nowMs;
+        broadcastAll(worldClockPayload(nowMs));
+      } else if (msg.type === 'admin_kick' || msg.type === 'admin_ban') {
+        if (!peer.isHost) return;
+        const target = peers.get(String(msg.targetId || ''));
+        if (!target || target.id === id) return;
+        if (msg.type === 'admin_ban') {
+          bannedIps.add(target.ip);
+          bannedPeerIds.add(target.id);
+        }
+        sendFn(target.socket, { type: 'kicked', banned: msg.type === 'admin_ban' });
+        target.socket.end();
+        this.removePeer(target.id);
+      }
+    },
+    tickClock(dtSeconds = 0.25, nowMs = Date.now()) {
+      const dt = Math.max(0, Math.min(2, Number(dtSeconds) || 0));
+      const consensus = evaluateConsensusSkip(nowMs);
+      fastForwardActive = consensus.active;
+      const ffRate = Math.max(5, Number(config.fastForwardRateMinPerSec) || 60);
+      const baseRate = (1440 / (dayLengthMinutes * 60)) * rateMultiplier;
+      const rate = paused ? 0 : consensus.active ? ffRate : baseRate;
+      const prevWholeMin = Math.floor(worldTime);
+
+      if (rate > 0 && dt > 0) {
+        let nextTime = worldTime + dt * rate;
+        if (consensus.active && consensus.earliestEnd !== null && nextTime >= consensus.earliestEnd) {
+          nextTime = consensus.earliestEnd;
+        }
+        worldTime = nextTime;
+      }
+
+      // Expire completed skippable activities & readyToSkip when their target end time arrives.
+      let stateChanged = false;
+      for (const p of peers.values()) {
+        if (p.activityState !== 'idle' && Number.isFinite(p.activityEndsAtWorldTime) && worldTime >= p.activityEndsAtWorldTime) {
+          p.activityState = 'idle';
+          p.activityLabel = '';
+          p.activityEndsAtWorldTime = null;
+          p.readyToSkip = false;
+          stateChanged = true;
+        }
+      }
+      if (stateChanged) {
+        for (const p of peers.values()) {
+          if (p.readyToSkip && p.activityState === 'idle') p.readyToSkip = false;
+        }
+      }
+
+      // Deterministic daily weather roll at 05:00 if crossing day 05:00 boundary
+      const curWholeMin = Math.floor(worldTime);
+      if (curWholeMin > prevWholeMin && curWholeMin % 1440 === 5 * 60) {
+        const choices = ['clear', 'cloudy', 'breezy', 'rain', 'sunny'];
+        weather = choices[Math.floor(curWholeMin / 1440) % choices.length] || 'clear';
+      }
+
+      if (peers.size > 0) {
+        const payload = worldClockPayload(nowMs);
+        const key = `${payload.paused}:${payload.rateMultiplier}:${payload.dayLengthMinutes}:${payload.skipVotePolicy}:${payload.fastForwardActive}:${payload.weather}:${JSON.stringify(payload.skipStatus)}`;
+        const due = nowMs - lastClockBroadcastMs >= (payload.fastForwardActive ? 220 : 1000);
+        if (stateChanged || key !== lastBroadcastKey || due) {
+          lastBroadcastKey = key;
+          lastClockBroadcastMs = nowMs;
+          broadcastAll(payload);
+        }
+      }
+    },
+    tickWorld() {
+      companionTick++;
+      if (config.aiCompanionCount > 0 && peers.size > 0) {
+        broadcastAll(companionsPayload());
+      }
+      persistWorld();
+    },
+  };
+}

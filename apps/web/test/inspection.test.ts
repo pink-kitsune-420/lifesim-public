@@ -62,7 +62,10 @@ describe('port inspection', () => {
       expect(canal.depthWrite).toBe(original[1]!.depthWrite);
       const cap = inspection.group.getObjectByName('inspection_section_cap') as THREE.Mesh;
       expect(cap).toBeTruthy();
+      expect(cap.renderOrder).toBe(50);
       expect((cap.material as THREE.Material).stencilWrite).toBe(true);
+      const oralMesh = rig.root.getObjectByName('oral_anatomy')?.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh);
+      if (oralMesh) expect(oralMesh.renderOrder).toBe(120);
       let stencilMeshes = 0;
       rig.root.traverse((object) => {
         if (object instanceof THREE.Mesh && object.userData.isInspectionHelper && object !== cap) stencilMeshes++;
@@ -72,6 +75,7 @@ describe('port inspection', () => {
 
       inspection.setSettings({ cutaway: false, xray: false });
       expect(inspection.group.getObjectByName('inspection_section_cap')).toBeUndefined();
+      if (oralMesh) expect(oralMesh.renderOrder).toBe(0);
       inspection.dispose();
       [skin, canal].forEach((material, i) => {
         expect(material.clippingPlanes).toBe(original[i]!.clipping);

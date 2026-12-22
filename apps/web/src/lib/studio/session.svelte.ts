@@ -1,3 +1,4 @@
+import { SECTIONS, sectionOrder } from './sections';
 import { wardrobeFor } from './wardrobe';
 import { createTransport } from './transport.svelte';
 import { captureKey } from './appearance';
@@ -7,7 +8,7 @@ import { onOuterwearChange, outerwearPathsOf, BODY_PRESET_VALUES } from '@lifesi
 import { independentLook, frameFor, preserveDefaults, editFields, type Fields, type Look } from '../body-shape';
 import { characterRegistry, project, applyPatch, resolvedShape, prefix, type Source } from './character';
 import { StudioDocument, difference } from './document';
-import { type Value, type Patch } from './registry';
+import { type Value, type Patch, type RendererMode } from './registry';
 import { measure } from './profile';
 
 const key = Symbol('Studio');
@@ -40,7 +41,15 @@ export function createStudio(
   }
   let doc = $state.raw(untrack(() => open(initial)));
   // Editor-only state outlives a tab or Wizard step, never a session.
-  const view = $state({ floorStyle: '', search: '', category: '', mode: 'Basic', stage: false, target: '' });
+  const view = $state({
+    floorStyle: '',
+    search: '',
+    category: '',
+    mode: 'Basic',
+    stage: false,
+    target: '',
+    renderer: '3d' as RendererMode,
+  });
   const track = createTransport(
     () => doc,
     (label) => captureKey(label, doc.registry, source(), palette(), providers),
@@ -48,13 +57,17 @@ export function createStudio(
     safe,
   );
   const groups = $derived.by(() => {
-    const counts = new Map<string, number>();
+    // Every section is listed, even without registry properties: each has an editor page.
+    const counts = new Map<string, number>(SECTIONS.map((x) => [x.label, 0]));
     for (const d of doc.registry.list()) if (d.level !== 'developer') counts.set(d.category, (counts.get(d.category) ?? 0) + 1);
-    return [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, count]) => ({ name, count }));
+    return [...counts]
+      .sort(([a], [b]) => sectionOrder(a) - sectionOrder(b) || (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, count]) => ({ name, count }));
   });
   let tick = $state(0);
   let error = $state('');
   let syncing = false;
+  let skipNextPreSync = false;
   let pointer: number | undefined;
   let abortSurface: (() => void) | undefined;
   let rollbackInput: (() => void) | undefined;
@@ -81,6 +94,7 @@ export function createStudio(
       if (changed.length) {
         finishReactive?.();
         finishReactive = measure('reactive propagation');
+        skipNextPreSync = true;
         write(applyPatch(now, patch), changed);
       }
     });
@@ -120,6 +134,10 @@ export function createStudio(
         subscribe();
         pointer = undefined;
         tick++;
+        return;
+      }
+      if (skipNextPreSync) {
+        skipNextPreSync = false;
         return;
       }
       const values = project(doc.registry, { look, fields, traits });
@@ -187,6 +205,17 @@ export function createStudio(
       }
     });
     end();
+  }
+  function editBatch(patch: Fields, label = 'Apply preset') {
+    pause();
+    track.finish();
+    safe(() => {
+      for (const [id, v] of Object.entries(patch)) doc.registry.check(id, v, (k) => doc.read(k));
+      const { look, fields } = source();
+      const next = editFields(providers, fields, { ...fields, ...patch }, palette(), look);
+      // Shape steps supply defaults. An explicit preset choice takes priority.
+      apply(next.look, { ...next.values, ...patch }, label);
+    });
   }
   function apply(look: Look, fields: Fields, label = 'Apply look', automatic = false) {
     if (automatic && doc.pending) return;
@@ -314,11 +343,15 @@ export function createStudio(
     const chestTrait = chestStyle === 'bound' ? 'bound-compressed' : chestStyle === 'post-top' ? 'post-top-surgery' : chestStyle;
     const s = source(),
       pal = palette();
+    const preserved = { ...preserveDefaults(providers, s.fields, pal) };
+    for (const k of Object.keys(preserved)) {
+      if (k === 'chestProportion' || k.endsWith(':chestProportion')) delete preserved[k];
+    }
     choose(
       bodyFrame ? 'Randomize appearance' : 'Change chest profile',
       { ...independentLook(s.look, pal), chestStyle, chestContourPct: undefined, ...extra },
       bodyFrame ? { bodyFrame, chestTrait } : { chestTrait },
-      preserveDefaults(providers, s.fields, pal),
+      preserved,
     );
   }
   const wardrobe = $derived.by(() => {
@@ -333,6 +366,9 @@ export function createStudio(
       return wardrobe;
     },
     view,
+    setRenderer(mode: RendererMode) {
+      if (view.renderer !== mode) view.renderer = mode;
+    },
     choose,
     bodyPreset,
     chestProfile,
@@ -366,6 +402,7 @@ export function createStudio(
     },
     endSurface,
     edit,
+    editBatch,
     apply,
     renderer(id: string) {
       const owner = doc.registry.get(id)?.owner;
@@ -387,6 +424,10 @@ export function createStudio(
     modified(id: string) {
       tick;
       return doc.original[id] !== doc.current[id];
+    },
+    get extensions() {
+      void tick;
+      return providers;
     },
   };
   setContext(key, studio);

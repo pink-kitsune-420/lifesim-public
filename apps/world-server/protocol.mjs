@@ -1,0 +1,130 @@
+import { createHash } from 'node:crypto';
+
+const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+export const MAX_WS_FRAME_BYTES = 65536;
+
+export function computeWebSocketAccept(key) {
+  return createHash('sha1')
+    .update(String(key) + WS_MAGIC, 'utf8')
+    .digest('base64');
+}
+
+export function encodeWsFrame(opcode, payloadBuf) {
+  const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(String(payloadBuf ?? ''), 'utf8');
+  const len = payload.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.allocUnsafe(2);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.allocUnsafe(4);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.allocUnsafe(10);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+export function encodeWsText(obj) {
+  return encodeWsFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
+}
+
+export function encodeWsClose(code = 1000, reason = '') {
+  const r = Buffer.from(String(reason).slice(0, 120), 'utf8');
+  const buf = Buffer.allocUnsafe(2 + r.length);
+  buf.writeUInt16BE(code, 0);
+  r.copy(buf, 2);
+  return encodeWsFrame(0x8, buf);
+}
+
+/**
+ * Incrementally parse RFC 6455 WebSocket frames from a socket buffer.
+ * Returns `{ frames, rest, error }`.
+ */
+export function parseWsFrames(buffer) {
+  const frames = [];
+  let offset = 0;
+  while (offset + 2 <= buffer.length) {
+    const b0 = buffer[offset];
+    const b1 = buffer[offset + 1];
+    const opcode = b0 & 0x0f;
+    const masked = (b1 & 0x80) !== 0;
+    let payloadLen = b1 & 0x7f;
+    let cursor = offset + 2;
+
+    if (payloadLen === 126) {
+      if (cursor + 2 > buffer.length) break;
+      payloadLen = buffer.readUInt16BE(cursor);
+      cursor += 2;
+    } else if (payloadLen === 127) {
+      if (cursor + 8 > buffer.length) break;
+      const big = buffer.readBigUInt64BE(cursor);
+      if (big > BigInt(MAX_WS_FRAME_BYTES)) {
+        return { frames, rest: Buffer.alloc(0), error: 'Frame exceeds max size' };
+      }
+      payloadLen = Number(big);
+      cursor += 8;
+    }
+
+    if (payloadLen > MAX_WS_FRAME_BYTES) {
+      return { frames, rest: Buffer.alloc(0), error: 'Frame exceeds max size' };
+    }
+
+    const maskLen = masked ? 4 : 0;
+    if (cursor + maskLen + payloadLen > buffer.length) break;
+
+    let payload;
+    if (masked) {
+      const mask = buffer.subarray(cursor, cursor + 4);
+      cursor += 4;
+      payload = Buffer.allocUnsafe(payloadLen);
+      for (let i = 0; i < payloadLen; i++) {
+        payload[i] = buffer[cursor + i] ^ mask[i & 3];
+      }
+    } else {
+      payload = Buffer.from(buffer.subarray(cursor, cursor + payloadLen));
+    }
+    cursor += payloadLen;
+    frames.push({ opcode, payload });
+    offset = cursor;
+  }
+  return { frames, rest: buffer.subarray(offset), error: null };
+}
+
+/** Quantize transform fields (millimetres & milliradians) for compact high-rate room sync. */
+export function quantizeTransform(input = {}) {
+  const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+  const posture = ['stand', 'sit', 'lie', 'kneel'].includes(input.posture) ? input.posture : 'stand';
+  const locomotion = ['idle', 'walk', 'run'].includes(input.locomotion) ? input.locomotion : 'idle';
+  const wearMode = ['clothed', 'basewear', 'uncensored'].includes(input.wearMode) ? input.wearMode : 'clothed';
+  return {
+    roomId: String(input.roomId || 'living').slice(0, 48),
+    xMm: clampInt(input.x !== undefined ? Number(input.x) * 1000 : input.xMm, -50000, 50000),
+    zMm: clampInt(input.z !== undefined ? Number(input.z) * 1000 : input.zMm, -50000, 50000),
+    yawMrad: clampInt(input.yawRad !== undefined ? Number(input.yawRad) * 1000 : input.yawMrad, -6284, 6284),
+    posture,
+    locomotion,
+    wearMode,
+  };
+}
+
+export function createRateLimiter({ maxTokens = 45, refillPerSec = 30 } = {}) {
+  let tokens = maxTokens;
+  let lastMs = Date.now();
+  return {
+    allow(now = Date.now(), cost = 1) {
+      const dtSec = Math.max(0, (now - lastMs) / 1000);
+      lastMs = now;
+      tokens = Math.min(maxTokens, tokens + dtSec * refillPerSec);
+      if (tokens < cost) return false;
+      tokens -= cost;
+      return true;
+    },
+  };
+}

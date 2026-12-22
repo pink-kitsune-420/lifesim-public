@@ -519,6 +519,21 @@
       onwheel={onFpWheel}
     >
       <!-- Illustrated pure-SVG floorplan OR img2img AI-painted map locked pixel-for-pixel to layout -->
+      <defs>
+        <pattern id="fp-pat-wood" width="16" height="8" patternUnits="userSpaceOnUse">
+          <rect width="16" height="8" fill="rgba(168, 128, 92, 0.14)" />
+          <path d="M0 4 H16 M8 0 V4 M16 4 V8" stroke="rgba(120, 82, 48, 0.24)" stroke-width="0.6" />
+        </pattern>
+        <pattern id="fp-pat-tile" width="10" height="10" patternUnits="userSpaceOnUse">
+          <rect width="10" height="10" fill="rgba(165, 208, 224, 0.14)" />
+          <path d="M0 0 H10 V10" fill="none" stroke="rgba(148, 184, 204, 0.28)" stroke-width="0.6" />
+        </pattern>
+        <pattern id="fp-pat-tatami" width="16" height="16" patternUnits="userSpaceOnUse">
+          <rect width="16" height="16" fill="rgba(196, 186, 122, 0.16)" />
+          <rect x="0.5" y="0.5" width="7" height="15" fill="none" stroke="rgba(86, 102, 72, 0.32)" stroke-width="0.7" />
+          <rect x="8.5" y="0.5" width="7" height="15" fill="none" stroke="rgba(86, 102, 72, 0.32)" stroke-width="0.7" />
+        </pattern>
+      </defs>
       <image href={showAiMap ? mapArt.url : mapArt.svgUrl} x="0" y="0" width={layout.width} height={layout.height} preserveAspectRatio="none" />
 
       <!-- Interactive Room Hitboxes + Placed Furniture Overlays + Named Interactive Spots -->
@@ -530,8 +545,15 @@
         {@const rLbl = compactLabel(r.room.name, r.w - 14)}
         {@const rPillW = Math.min(r.w - 10, Math.max(32, rLbl.length * 5.2 + 12))}
 
+        {@const patFill =
+          r.room.kind === 'kitchen' || r.room.kind === 'bathroom' || r.room.kind === 'clinic'
+            ? 'url(#fp-pat-tile)'
+            : r.room.kind === 'dojo' || r.room.kind === 'gym'
+              ? 'url(#fp-pat-tatami)'
+              : 'url(#fp-pat-wood)'}
         <g class="fp-room" class:active={isActive}>
-          <!-- Clickable room floor -->
+          <!-- Clickable room floor with subtle kind-specific architectural texture -->
+          <rect x={r.x + 1} y={r.y + 1} width={Math.max(2, r.w - 2)} height={Math.max(2, r.h - 2)} rx="3" fill={patFill} pointer-events="none" />
           <rect
             class="room-box"
             x={r.x}

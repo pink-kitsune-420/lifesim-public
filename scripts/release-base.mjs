@@ -48,7 +48,7 @@ for (const entry of fs.readdirSync(distDir)) {
   if (entry === 'lifesim.html') continue;
   fs.cpSync(path.join(distDir, entry), path.join(siteStage, entry), { recursive: true });
 }
-for (const doc of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md']) {
+for (const doc of ['LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md']) {
   const src = path.join(root, doc);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(siteStage, doc));
 }

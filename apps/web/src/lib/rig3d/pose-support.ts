@@ -65,9 +65,15 @@ export function supportGuide(color: number) {
 // Intersect the two reachable volumes for a shared hand target, accounting
 // for the wrist inset on each side. When the volumes are disjoint, split the
 // missing distance between actors and report it rather than stretching bones.
-export function fitHandTarget(a: JointWorldMap, b: JointWorldMap, wanted: THREE.Vector3, inset: THREE.Vector3) {
+export function fitHandTarget(
+  a: JointWorldMap,
+  b: JointWorldMap,
+  wanted: THREE.Vector3,
+  inset: THREE.Vector3,
+  hands: readonly ['left' | 'right', 'left' | 'right'] = ['right', 'right'],
+) {
   function arm(j: JointWorldMap, sign: number) {
-    const { rShoulder: s, rElbow: e, rWrist: w } = j;
+    const [s, e, w] = hands[sign > 0 ? 0 : 1] === 'left' ? [j.lShoulder, j.lElbow, j.lWrist] : [j.rShoulder, j.rElbow, j.rWrist];
     if (!s || !e || !w) return null;
     const upper = s.distanceTo(e),
       lower = e.distanceTo(w);

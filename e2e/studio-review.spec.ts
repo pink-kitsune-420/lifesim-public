@@ -11,7 +11,7 @@ test('creator compares one pinned frame across edits, matches the camera and cle
   if (await expand.isVisible()) await expand.click();
   await click('2. Body & Anatomy');
   await click('Pause motion');
-  const shape = wizard.getByRole('region', { name: 'Body shape and transition timeline' });
+  const shape = wizard.locator('.char-editor-root');
   await shape.locator('details.adv-inspector > summary').click();
   const contour = shape.getByRole('slider', { name: 'Chest contour' });
   await contour.fill('18');
@@ -40,6 +40,8 @@ test('creator compares one pinned frame across edits, matches the camera and cle
   await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(80);
   const split = wizard.getByLabel('Comparison split');
   await split.fill('70');
+  // Body presets are on the Body page, which replaces the full settings list.
+  await wizard.getByRole('button', { name: 'Browse Body', exact: true }).click();
   await click('Curvy');
   await expect(image).toBeVisible();
   await click('Lower');
@@ -49,6 +51,7 @@ test('creator compares one pinned frame across edits, matches the camera and cle
   await expect(wizard.locator('.hud-badge')).toContainText(/· 0°/);
   await expect(split).toHaveValue('70');
   await click('Resume motion');
+  await wizard.getByRole('button', { name: 'Browse Outfit & Accessories', exact: true }).click();
   await click('Basewear');
   await expect(image).toHaveCount(0);
   await expect(wizard.locator('.rig3d-viewport')).toHaveCount(1);
@@ -61,11 +64,11 @@ test('lab saves a mesh check, restores camera and slider state, and keeps pinned
   await page.goto('/#animation-lab');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const tab = (name: string) => page.getByRole('tab', { name, exact: true }).click();
-  await expect(page.getByRole('tab')).toHaveCount(7);
+  await expect(page.getByRole('tab')).toHaveCount(4);
   await click('Dev tools');
   await expect(page.locator('.detail-summary')).toContainText(/fold/i, { timeout: 15000 });
   await click('Pause');
-  await click('Bust');
+  await click('Portrait');
   await click('Front');
   await click('Zoom in');
   await click('Pin view');

@@ -18,8 +18,10 @@
   } from '@lifesim/bundled';
   import { fmtClock, type Pronouns, type SettingValue } from '@lifesim/engine';
   import { session } from '../lib/session.svelte';
+  import { ui } from '../lib/ui.svelte';
   import { skyAt } from '../lib/sky';
   import ModList from './ModList.svelte';
+  import MultiplayerModal from './MultiplayerModal.svelte';
   import PhoneAccess from './PhoneAccess.svelte';
   import CharacterWizard from './CharacterWizard.svelte';
   import ModelSetupWizard from './ModelSetupWizard.svelte';
@@ -194,7 +196,7 @@
                 </button>
               {:else}
                 <div class="addon-confirm">
-                  <span>Confirm you are {entry.addon.ageGate ?? 18}+ (characters &lt;18 remain strictly locked):</span>
+                  <span>Confirm you are {entry.addon.ageGate ?? 18}+. Every character in the game is a fictional adult (18+).</span>
                   <div class="addon-confirm-btns">
                     <button
                       type="button"
@@ -273,6 +275,7 @@
           Quick edit
         </button>
         <button type="button" class="link" onclick={() => (window.location.hash = 'animation-lab')}>Animation Lab</button>
+        <button type="button" class="link" onclick={() => (window.location.hash = 'scene-studio')}>Scene Studio</button>
       </div>
       {#if scenarios[0] && quickStarts.length}
         <p class="quick-note">“Start with defaults” begins at {scenarios[0].label}.</p>
@@ -283,6 +286,7 @@
         {showMods ? 'Hide mods' : `Mods (${session.preview.content.mods.length} loaded)`}
       </button>
       <button type="button" class="link" onclick={() => (showModelSetup = true)}>AI &amp; Art Setup</button>
+      <button type="button" class="link" onclick={() => ui.openMultiplayer()} data-testid="title-multiplayer-btn">Multiplayer</button>
       <button type="button" class="link" onclick={() => fileInput?.click()}>Load a save file</button>
       <input
         bind:this={fileInput}
@@ -491,6 +495,9 @@
     </details>
     <PlayObserver />
   </div>
+  <footer class="content-notice" aria-label="Content notice">
+    All characters in LifeSim are fictional adults aged 18 or older, in every edition. None are based on real people; any resemblance is coincidental.
+  </footer>
   {#if showWizard && scenarios.length}
     <CharacterWizard
       content={session.preview.content}
@@ -515,6 +522,9 @@
   {/if}
   {#if showModelSetup}
     <ModelSetupWizard onClose={() => (showModelSetup = false)} />
+  {/if}
+  {#if ui.multiplayerOpen}
+    <MultiplayerModal onclose={() => ui.closeMultiplayer()} />
   {/if}
 </main>
 
@@ -626,6 +636,14 @@
   }
   .secondary:hover:enabled {
     border-color: var(--sodium);
+  }
+  .content-notice {
+    max-width: 42rem;
+    margin: 1.5rem auto 1rem;
+    padding: 0 1rem;
+    text-align: center;
+    font-size: var(--t-xs);
+    color: var(--muted);
   }
   .quick-note {
     margin: 0.45rem 0 0;

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { applyCharacterToneMapping } from './tone-mapping';
 import { measure } from '../studio/profile';
 import type { RigPalette } from '@lifesim/bundled';
 import { buildProceduralAnimeRig } from './procedural-anime-rig';
@@ -29,8 +30,7 @@ export function createGarmentStage(canvas: HTMLCanvasElement, palettes: RigPalet
     // framebuffer can dominate a software WebGL frame even at 510 × 301.
     renderer = new T.WebGLRenderer({ canvas, alpha: false, antialias: false });
     renderer.outputColorSpace = T.SRGBColorSpace;
-    renderer.toneMapping = T.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.85;
+    applyCharacterToneMapping(renderer, 0.85);
     scene.background = new T.Color('#161f30');
     const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 20);
     const light = new T.DirectionalLight('#fff3df', 1.65);

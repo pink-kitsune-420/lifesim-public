@@ -165,8 +165,8 @@ export function captureShape(label: string, pal: RigPalette, exts: Extension[], 
       waistPct: pct(pal.waistScale),
       hipPct: pct(pal.hipScale),
       buildPct: pct(pal.buildScale),
-      bodyFatPct: Number(look.bodyFatPct ?? pal.bodyFatPct ?? 24),
-      muscleTonePct: pal.muscleTonePct ?? 42,
+      bodyFatPct: Number(look.bodyFatPct ?? pal.bodyFatPct ?? 22),
+      muscleTonePct: pal.muscleTonePct ?? 32,
     },
   };
 }

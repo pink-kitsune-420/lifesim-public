@@ -51,6 +51,7 @@ export interface Anchor {
   right: number;
 }
 
+export type WorldViewMode = 'text' | 'hybrid' | '3d' | '2.5d';
 export type PicturesTabKind = 'place' | 'room' | 'map' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose';
 
 export type ActivityStage =
@@ -120,6 +121,10 @@ class Ui {
   picturesTab = $state<PicturesTabKind | null>(null);
   /** Full-focus interactive Activity Stage brought directly onto the main screen when clicking Start. */
   stage = $state<ActivityStage | null>(null);
+  /** Playable world mode ('text' classic default, 'hybrid' split, '3d', or '2.5d' Flat-Anime). */
+  worldViewMode = $state<WorldViewMode>('text');
+  /** Multiplayer join/host modal open state. */
+  multiplayerOpen = $state(false);
   /** Whether the user dismissed the first-play orientation guide strip. */
   guideDismissed = $state(false);
   narrow = $state(typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches);
@@ -322,6 +327,18 @@ class Ui {
 
   closeStage() {
     this.stage = null;
+  }
+
+  setWorldViewMode(mode: WorldViewMode) {
+    this.worldViewMode = mode;
+  }
+
+  openMultiplayer() {
+    this.multiplayerOpen = true;
+  }
+
+  closeMultiplayer() {
+    this.multiplayerOpen = false;
   }
 
   closePause() {

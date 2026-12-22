@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blobOf, ComfySource, ImageStore, keyOf, SdApiSource, type ImageCache, type ImageRequest, type ImageSource } from '../src';
+import { blobOf, ComfySource, ImageStore, keyOf, OpenAIImageSource, SdApiSource, type ImageCache, type ImageRequest, type ImageSource } from '../src';
 
 // T-806: the shared picture pipeline. Portraits' own tests cover the plain ComfyUI path.
 const PNG = 'data:image/png;base64,' + btoa(String.fromCharCode(137, 80, 78, 71, 1, 2, 3));
@@ -196,6 +196,60 @@ describe('the sdapi picture API (KoboldCpp, Forge, A1111)', () => {
       fetch: (async () => Response.json({ images: [] })) as typeof fetch,
     });
     await expect(empty.draw(req('k'), new AbortController().signal)).rejects.toThrow(/no picture/);
+  });
+});
+
+describe('OpenAIImageSource', () => {
+  it('keeps JSON POST to /images/generations when req.init is omitted', async () => {
+    const calls: { url: string; headers: Record<string, string>; body: unknown }[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, headers: init?.headers as Record<string, string>, body: init?.body });
+      return Response.json({ data: [{ b64_json: btoa('gen!') }] });
+    }) as typeof fetch;
+    const src = new OpenAIImageSource({ endpoint: 'https://api.example/v1', model: 'gpt-image-1', apiKey: 'sk-test', fetch: f });
+    const out = await src.draw(req('g'), new AbortController().signal);
+    expect(out).toBe(`data:image/png;base64,${btoa('gen!')}`);
+    expect(calls[0]!.url).toBe('https://api.example/v1/images/generations');
+    expect(calls[0]!.headers['content-type']).toBe('application/json');
+    expect(calls[0]!.headers.authorization).toBe('Bearer sk-test');
+    const parsed = JSON.parse(String(calls[0]!.body));
+    expect(parsed).toEqual({ prompt: 'a café', size: '64x64', n: 1, model: 'gpt-image-1' });
+  });
+
+  it('sends FormData POST to /images/edits with image when only req.init is set', async () => {
+    const calls: { url: string; headers: Record<string, string>; form: FormData }[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, headers: init?.headers as Record<string, string>, form: init?.body as FormData });
+      return Response.json({ data: [{ b64_json: btoa('edit!') }] });
+    }) as typeof fetch;
+    const src = new OpenAIImageSource({ endpoint: 'https://api.example/v1/images/generations', model: 'flux-edit', fetch: f });
+    const out = await src.draw(req('e1', { init: { image: PNG, denoise: 0.52 } }), new AbortController().signal);
+    expect(out).toBe(`data:image/png;base64,${btoa('edit!')}`);
+    expect(calls[0]!.url).toBe('https://api.example/v1/images/edits');
+    expect(calls[0]!.headers['content-type']).toBeUndefined();
+    const form = calls[0]!.form;
+    expect(form).toBeInstanceOf(FormData);
+    expect(form.get('image')).toBeInstanceOf(Blob);
+    expect(form.get('image[]')).toBeNull();
+    expect(form.get('prompt')).toBe('a café');
+    expect(form.get('size')).toBe('64x64');
+    expect(form.get('n')).toBe('1');
+    expect(form.get('model')).toBe('flux-edit');
+    expect(form.get('response_format')).toBe('b64_json');
+  });
+
+  it('sends image[] init and reference when both req.init and req.characterRef are set', async () => {
+    const calls: { url: string; form: FormData }[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, form: init?.body as FormData });
+      return Response.json({ data: [{ b64_json: btoa('ref!') }] });
+    }) as typeof fetch;
+    const src = new OpenAIImageSource({ endpoint: 'https://api.example/v1/', model: 'gpt-image-1', fetch: f });
+    await src.draw(req('e2', { init: { image: PNG, denoise: 0.52 }, characterRef: { image: PNG, weight: 0.65 } }), new AbortController().signal);
+    expect(calls[0]!.url).toBe('https://api.example/v1/images/edits');
+    const imgs = calls[0]!.form.getAll('image[]');
+    expect(imgs).toHaveLength(2);
+    expect(calls[0]!.form.get('response_format')).toBeNull();
   });
 });
 

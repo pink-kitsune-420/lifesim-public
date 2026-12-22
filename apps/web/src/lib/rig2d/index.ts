@@ -1,5 +1,6 @@
 export * from './rig2d-skeleton';
 export * from './mod-hooks';
+export * from './surface-light';
 export * from './rig2d-atlas-baker';
 export * from './anime-style-helpers';
 export * from './anime-face-2d';
@@ -10,4 +11,10 @@ export * from './rig2d-puppet';
 export * from './flat-anime-camera';
 export * from './anime-overlay-2d';
 export * from './pixel-art-pass';
+export * from './illustration';
 export * from './sprite-baker-2d';
+export * from './puppet-capabilities';
+export * from './sprite-loop';
+export * from './bake-sprite-loop';
+export * from './sprite-ai-polish';
+export * from './sprite-ai-playback';

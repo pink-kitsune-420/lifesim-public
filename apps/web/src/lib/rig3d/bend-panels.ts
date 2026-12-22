@@ -1,4 +1,4 @@
-import { BufferAttribute, type SkinnedMesh } from 'three';
+import { BufferAttribute, MathUtils, type SkinnedMesh } from 'three';
 import { morphTextureBytes } from './anatomy-detail';
 import { garmentSourceIndices, torsoSourceLookup } from './universal-human-data';
 
@@ -21,9 +21,10 @@ export function bendPanelBytes(panels: readonly BendPanel[], id: string) {
  * normal change. The original vertices survive torso refinement and UV
  * splits. Rebind on a rebuild, then only copy scalar influences per tick.
  */
-export function bindBendPanels(body: SkinnedMesh, source: Uint16Array, panels: readonly BendPanel[]) {
+export function bindBendPanels(body: SkinnedMesh, source: Uint16Array, panels: readonly BendPanel[], rigidKneeY?: number) {
   const data = body.geometry.morphAttributes;
   const index = torsoSourceLookup(source);
+  const positionRef = body.geometry.getAttribute('position');
   const normalRef = body.geometry.getAttribute('normal');
   const bindings: { mesh: SkinnedMesh; targets: number[] }[] = [];
   let bytes = 0;
@@ -46,10 +47,22 @@ export function bindBendPanels(body: SkinnedMesh, source: Uint16Array, panels: r
         if (i === undefined) continue;
         // The outer curve travels farther, the lining inside the bend less.
         const facing = normalRef.getZ(i);
-        const ease = 1 + (facing < 0 ? 0.14 : 0.09) * facing;
+        // A rigid femur occupies the hollow behind the knee. Retain the
+        // outer cap motion but roll the back panel out over the shaft.
+        // Use the shared torso normal so split panels agree at their seam.
+        const row = rigidKneeY === undefined ? 0 : positionRef.getY(i) - rigidKneeY;
+        const rear = rigidKneeY === undefined ? 0 : MathUtils.smoothstep(-facing, 0, 0.9);
+        const backing = rear * MathUtils.smoothstep(row, -0.032, 0.02);
+        // Near equal thigh/shin weights, pushing straight back can flatten a
+        // whole ring in deep flexion. Let the cloth slide toward the cuff.
+        // This knee's existing morph supplies the side and the bend weight.
+        const slide = rear * MathUtils.smoothstep(row, -0.15, -0.025) * (1 - MathUtils.smoothstep(row, -0.025, 0.028)) * 0.016;
+        const ease = MathUtils.lerp(1 + (facing < 0 ? 0.14 : 0.09) * facing, -0.35, backing);
+        const normalEase = MathUtils.lerp(1, -0.35, backing);
         for (let j = 0; j < 3; j++) {
           pos[v * 3 + j] = attr.getComponent(i, j) * ease;
-          normal[v * 3 + j] = n.getComponent(i, j);
+          normal[v * 3 + j] = n.getComponent(i, j) * normalEase;
+          if (j === 1 && slide && attr.getZ(i) > 0) pos[v * 3 + j] = pos[v * 3 + j]! - slide;
           if (pos[v * 3 + j] !== 0) active = true;
         }
       }

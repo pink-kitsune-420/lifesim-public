@@ -1,7 +1,12 @@
 export * from './rig3d-types';
 export * from './zip-store';
+export * from './render-styles';
 export * from './style-profile';
 export * from './flat-anime-uniforms';
+export * from './flat-anime-lineart';
+export * from './ink-lines';
+export * from './painted-face';
+export * from './ink-marks';
 export * from './face-landmarks';
 export * from './face-texture-painter';
 export * from './anime-toon-material';
@@ -13,6 +18,12 @@ export * from './hair-builder';
 export * from './lip-pose';
 export * from './viseme-engine';
 export * from './anatomy-physiology';
+export * from './species-registry';
+export * from './body-plan';
+export * from './species-model-builder';
+export * from './bionic-limb-builder';
+export * from './genetic-mods-builder';
+export * from './internal-organs-builder';
 export * from './mod-hooks';
 export * from './orifice-system';
 export * from './surface-regions';
@@ -41,5 +52,9 @@ export * from './procedural-anime-rig';
 export * from './vrm-loader';
 export * from './multipass-ai-renderer';
 
-export type { OralActionId, OralAnimationInput, OralAnimationMode, OralDebugMetrics } from './oral-anatomy';
+export * from './fluid-shader';
+export * from './fluid-meshes';
+export * from './fluid-system';
+
+export type { OralActionId, OralAnimationInput, OralAnimationMode, OralDebugMetrics, OralEffectorState } from './oral-anatomy';
 export * from './rebuild-scheduler';

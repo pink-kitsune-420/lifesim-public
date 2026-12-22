@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fieldVisibility } from '../lib/studio/field-visibility';
   import { rigPaletteFromVisualSpec, formatLengthCm, type AnatomyModExtension, type AnatomyModField, type MeasurementUnit } from '@lifesim/bundled';
   import StudioControl from './StudioControl.svelte';
   import { createStudio, useStudio } from '../lib/studio/session.svelte';
@@ -7,12 +8,16 @@
     extensions,
     values,
     unit = 'metric',
+    speciesId = undefined,
+    quickPortOnly = false,
     onChange,
   }: {
     extensions: AnatomyModExtension[];
     values: Record<string, string | number | boolean>;
     onChange?: (values: Record<string, string | number | boolean>) => void;
     unit?: MeasurementUnit;
+    speciesId?: string;
+    quickPortOnly?: boolean;
   } = $props();
   // The live identity dashboard already has a gameplay event callback.
   const studio =
@@ -25,10 +30,13 @@
       true,
     );
   let query = $state('');
+  let mode = $state<'All' | 'Guided' | 'Favorites' | 'Recent' | 'Changed'>('All');
+  const modes = ['All', 'Guided', 'Favorites', 'Recent', 'Changed'] as const;
+  const filtering = $derived(!!query.trim() || mode !== 'All');
   let openSections = $state<Record<string, boolean>>({});
   let openAdv = $state<Record<string, boolean>>({});
-  const isSectionOpen = (title: string, idx: number) => !!query.trim() || (openSections[title] ?? idx === 0);
-  const isAdvOpen = (title: string, primaryCount: number) => !!query.trim() || primaryCount === 0 || !!openAdv[title];
+  const isSectionOpen = (title: string, idx: number) => filtering || (openSections[title] ?? idx === 0);
+  const isAdvOpen = (title: string, primaryCount: number) => filtering || primaryCount === 0 || !!openAdv[title];
   const readNormalized = (extId: string, raw: Record<string, string | number | boolean>) => {
     const out: Record<string, string | number | boolean> = { ...raw };
     const prefix = `${extId}:`;
@@ -40,31 +48,81 @@
   const visibleExtensions = $derived.by(() =>
     extensions
       .map((ext) => {
-        const norm = readNormalized(ext.id, values);
+        const visible = fieldVisibility(readNormalized(ext.id, values));
         const visibleFields = ext.fields.filter((f) => {
-          if (typeof f.visibleWhen !== 'function') return true;
-          try {
-            return f.visibleWhen(norm) !== false;
-          } catch {
-            return true;
-          }
+          if (quickPortOnly && !f.quickPort) return false;
+          return visible(f.visibleWhen);
         });
-        return { ...ext, fields: visibleFields };
+        const quickPresets = quickPortOnly ? (ext.studioPresets ?? []).filter((p) => p.quickPort) : ext.studioPresets;
+        return { ...ext, fields: visibleFields, studioPresets: quickPresets };
       })
-      .filter((ext) => ext.fields.length),
+      .filter((ext) => ext.fields.length || (ext.studioPresets?.length ?? 0) > 0),
   );
   const count = $derived(visibleExtensions.reduce((n, ext) => n + ext.fields.length, 0));
   const filtered = $derived.by(() => {
-    if (!query.trim()) return visibleExtensions;
-    const ids = new Set(studio.registry.list(query).map((d) => d.id));
-    return visibleExtensions
-      .map((ext) => ({ ...ext, fields: ext.fields.filter((f) => ids.has(ext.id + ':' + f.key)) }))
-      .filter((ext) => ext.fields.length);
+    if (!filtering) return visibleExtensions;
+    const ids = new Set(studio.registry.list(query).map(d => d.id));
+    const doc = studio.doc;
+    const changed = new Set(doc.modified);
+    return visibleExtensions.map(ext => {
+      const fields = ext.fields.filter(f => {
+        const id = ext.id + ':' + f.key;
+        if (!ids.has(id)) return false;
+        if (mode === 'Guided') return !f.advanced;
+        if (mode === 'Favorites') return doc.favorites.has(id);
+        if (mode === 'Recent') return doc.recent.includes(id);
+        if (mode === 'Changed') return changed.has(id);
+        return true;
+      });
+      return { ...ext, fields };
+    }).filter(ext => ext.fields.length);
   });
+  function speciesPatch(id: string, species: string | undefined, current: typeof values) {
+    const ext = extensions.find(item => item.id === id);
+    if (!species || !ext?.speciesDefaults) return {};
+    const patch: typeof values = {};
+    const known = readNormalized(id, current);
+    try {
+      const own = Object.fromEntries(ext.fields.filter(f => known[f.key] !== undefined).map(f => [f.key, known[f.key]!]));
+      for (const [key, value] of Object.entries(ext.speciesDefaults(species, own))) {
+        if (known[key] === undefined && ext.fields.some(f => f.key === key)) patch[id + ':' + key] = value;
+      }
+    } catch { return {}; }
+    return patch;
+  }
+  function resetSection(extId: string, title: string) {
+    const ext = extensions.find(item => item.id === extId);
+    const fields = ext?.fields.filter(f => (f.section?.trim() || 'Options') === title) ?? [];
+    studio.run(d => {
+      const modified = new Set(d.modified);
+      const ids = fields.map(f => extId + ':' + f.key).filter(id => d.registry.get(id) && modified.has(id));
+      if (ids.length) d.setMany(Object.fromEntries(ids.map(id => [id, d.original[id]])), 'Restore ' + title);
+    });
+  }
   type SectionGroup = { title: string; primary: AnatomyModField[]; advanced: AnatomyModField[]; total: number };
 
   type PresetItem = NonNullable<AnatomyModExtension['studioPresets']>[number];
   type PresetGroup = { group: string; items: PresetItem[] };
+  type RefGroup = NonNullable<AnatomyModExtension['anatomyReference']>[number];
+
+  function filterReference(ref: RefGroup[] | undefined, rawQuery: string): RefGroup[] {
+    if (!ref?.length) return [];
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) return ref;
+    return ref
+      .map((grp) => ({
+        group: grp.group,
+        terms: grp.group.toLowerCase().includes(q)
+          ? grp.terms
+          : grp.terms.filter(
+              (t) =>
+                t.term.toLowerCase().includes(q) ||
+                (t.latin?.toLowerCase().includes(q) ?? false) ||
+                t.summary.toLowerCase().includes(q),
+            ),
+      }))
+      .filter((grp) => grp.terms.length > 0);
+  }
 
   function groupPresets(presets: PresetItem[]): PresetGroup[] {
     const map = new Map<string, PresetItem[]>();
@@ -87,7 +145,7 @@
   }
 
   function quickFieldsOf(fields: AnatomyModField[]): AnatomyModField[] {
-    return fields.filter((f) => f.quick && !f.advanced).slice(0, 8);
+    return fields.filter((f) => f.quick && !f.advanced);
   }
 
   function groupFields(fields: AnatomyModField[], excludeKeys?: Set<string>): SectionGroup[] {
@@ -112,29 +170,44 @@
   }
 </script>
 
-{#if extensions.length}
+{#if visibleExtensions.length}
   <div class="ext-root" data-observer-private>
-    {#if count > 0 || query}
+    {#if !quickPortOnly && (count > 0 || query)}
+      <div class="ext-presets" role="group" aria-label="Control filters">
+        {#each modes as choice}
+          <button type="button" class="ext-chip" class:active={mode === choice}
+            aria-pressed={mode === choice} onclick={() => mode = choice}>{choice}</button>
+        {/each}
+      </div>
       <div class="field-search">
         <input aria-label="Search add-on controls" type="search" placeholder={'Filter ' + count + ' visible controls'} bind:value={query} />
-        {#if query}<button type="button" class="ext-chip" onclick={() => (query = '')}>Clear filter</button>{/if}
+        {#if filtering}<button type="button" class="ext-chip" onclick={() => { query = ''; mode = 'All'; }}>Clear filter</button>{/if}
       </div>
       {#if !filtered.length}<p class="ext-desc" role="status">No matching controls. Try a different name or clear the filter.</p>{/if}
     {/if}
     {#each filtered as ext (ext.id)}
-      {@const quickList = !query ? quickFieldsOf(ext.fields) : []}
+      {@const quickList = !filtering && !quickPortOnly ? quickFieldsOf(ext.fields) : []}
       {@const quickKeys = new Set(quickList.map((f) => f.key))}
       <section class="ext-card" aria-label={ext.label}>
-        <header class="ext-head">
-          <h4>{ext.label}</h4>
-          {#if ext.description}<p class="ext-desc">{ext.description}</p>{/if}
-        </header>
-        {#if !query && ext.studioPresets}
+        {#if !quickPortOnly}
+          {@const suggested = speciesPatch(ext.id, speciesId, values)}
+          <header class="ext-head">
+            <h4>{ext.label}</h4>
+            {#if ext.description}<p class="ext-desc">{ext.description}</p>{/if}
+          </header>
+          {#if Object.keys(suggested).length && !filtering}
+            <div class="ext-presets">
+              <button class="ext-chip" type="button" onclick={() => studio.editBatch(suggested, 'Apply species defaults')}>Apply species defaults</button>
+              <span class="ext-desc">Fills {Object.keys(suggested).length} unset choices. Keeps your edits and body configuration.</span>
+            </div>
+          {/if}
+        {/if}
+        {#if (mode === 'Guided' || mode === 'All') && !query && ext.studioPresets?.length}
           {@const presetGroups = groupPresets(ext.studioPresets)}
           <div class="ext-preset-groups">
             {#each presetGroups as pg (pg.group)}
               <div class="ext-preset-group">
-                {#if presetGroups.length > 1}<span class="ext-group-label">{pg.group}</span>{/if}
+                {#if !quickPortOnly && presetGroups.length > 1}<span class="ext-group-label">{pg.group}</span>{/if}
                 <div class="ext-presets">
                   {#each pg.items as preset (preset.id ?? preset.label)}
                     {@const activePreset = isPresetActive(ext.id, preset)}
@@ -144,15 +217,23 @@
                       class:active={activePreset}
                       aria-pressed={activePreset}
                       onclick={() => {
-                        studio.run((d) => {
-                          const entries = Object.entries(preset.values);
-                          const fullFields = extensions.find((e) => e.id === ext.id)?.fields ?? ext.fields;
-                          if (entries.some(([key]) => !fullFields.some((f) => f.key === key))) throw Error('Preset requires unavailable fields.');
-                          d.setMany(Object.fromEntries(entries.map(([key, v]) => [ext.id + ':' + key, v])), preset.label);
-                        });
-                        // Auto-open sections touched by this preset so detailed sliders are immediately reachable.
+                        const entries = Object.entries(preset.values);
                         const fullFields = extensions.find((e) => e.id === ext.id)?.fields ?? ext.fields;
-                        const touched = new Set(Object.keys(preset.values));
+                        if (entries.some(([key]) => !fullFields.some((f) => f.key === key))) {
+                          studio.report('Preset requires unavailable fields.');
+                          return;
+                        }
+                        const patch = Object.fromEntries(entries.map(([key, v]) => [ext.id + ':' + key, v]));
+                        if ('editBatch' in studio && typeof studio.editBatch === 'function') {
+                          studio.editBatch(patch, preset.label);
+                        } else {
+                          studio.run((d) => {
+                            d.setMany(patch, preset.label);
+                          });
+                        }
+                        // Auto-open sections touched by non-default preset choices so detailed sliders are immediately reachable.
+                        const defaultByKey = new Map(fullFields.map((f) => [f.key, f.defaultValue]));
+                        const touched = new Set(entries.filter(([k, v]) => defaultByKey.get(k) !== v).map(([k]) => k));
                         const nextOpen = { ...openSections };
                         for (const f of fullFields) {
                           if (touched.has(f.key) && f.section) nextOpen[f.section] = true;
@@ -168,59 +249,99 @@
             {/each}
           </div>
         {/if}
-        {#if quickList.length}
-          <div class="ext-quick-box" aria-label="Quick anatomy controls">
-            <span class="ext-group-label">Quick controls</span>
+        {#if quickPortOnly}
+          {#if ext.fields.length}
             <div class="ext-grid">
-              {#each quickList as fld (fld.key)}
+              {#each ext.fields as fld (fld.key)}
                 {@const fullKey = `${ext.id}:${fld.key}`}
                 {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
                 <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
               {/each}
             </div>
-          </div>
-        {/if}
-        {#each groupFields(ext.fields, quickKeys) as grp, idx (grp.title)}
-          <details
-            class="ext-section"
-            open={isSectionOpen(grp.title, idx)}
-            ontoggle={(e) => {
-              if (!query.trim()) openSections[grp.title] = e.currentTarget.open;
-            }}
-          >
-            <summary class="ext-section-head">
-              <span>{grp.title}</span>
-              <small class="ext-count">{grp.total}</small>
-            </summary>
-            {#if grp.primary.length}
+          {/if}
+        {:else}
+          {#if quickList.length}
+            <div class="ext-quick-box" aria-label="Quick anatomy controls">
+              <span class="ext-group-label">Quick controls</span>
               <div class="ext-grid">
-                {#each grp.primary as fld (fld.key)}
+                {#each quickList as fld (fld.key)}
                   {@const fullKey = `${ext.id}:${fld.key}`}
                   {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
                   <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
                 {/each}
               </div>
-            {/if}
-            {#if grp.advanced.length}
-              <details
-                class="ext-adv"
-                open={isAdvOpen(grp.title, grp.primary.length)}
-                ontoggle={(e) => {
-                  if (!query.trim()) openAdv[grp.title] = e.currentTarget.open;
-                }}
-              >
-                <summary>Advanced physics &amp; fine-tuning ({grp.advanced.length})</summary>
+            </div>
+          {/if}
+          {#each groupFields(ext.fields, quickKeys) as grp, idx (grp.title)}
+            <details
+              class="ext-section"
+              bind:open={
+                () => isSectionOpen(grp.title, idx),
+                (value) => { if (!filtering) openSections[grp.title] = value; }
+              }
+            >
+              <summary class="ext-section-head">
+                <span>{grp.title}</span>
+                <small class="ext-count">{grp.total}</small>
+              </summary>
+              {#if !quickPortOnly && !filtering && ext.fields.some(f => (f.section?.trim() || 'Options') === grp.title && studio.modified(ext.id + ':' + f.key))}
+                <button class="ext-chip" type="button" aria-label={'Restore section ' + grp.title}
+                  onclick={() => resetSection(ext.id, grp.title)}>Restore section</button>
+              {/if}
+              {#if grp.primary.length}
                 <div class="ext-grid">
-                  {#each grp.advanced as fld (fld.key)}
+                  {#each grp.primary as fld (fld.key)}
                     {@const fullKey = `${ext.id}:${fld.key}`}
                     {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
                     <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
                   {/each}
                 </div>
-              </details>
-            {/if}
-          </details>
-        {/each}
+              {/if}
+              {#if grp.advanced.length}
+                <details
+                  class="ext-adv"
+                  bind:open={
+                    () => isAdvOpen(grp.title, grp.primary.length),
+                    (value) => { if (!filtering) openAdv[grp.title] = value; }
+                  }
+                >
+                  <summary>Advanced physics &amp; fine-tuning ({grp.advanced.length})</summary>
+                  <div class="ext-grid">
+                    {#each grp.advanced as fld (fld.key)}
+                      {@const fullKey = `${ext.id}:${fld.key}`}
+                      {@const curVal = values[fullKey] ?? values[fld.key] ?? fld.defaultValue}
+                      <StudioControl id={fullKey} measurement={fld.unit === 'cm' ? formatLengthCm(Number(curVal), unit) : undefined} />
+                    {/each}
+                  </div>
+                </details>
+              {/if}
+            </details>
+          {/each}
+          {@const matchedRef = filterReference(ext.anatomyReference, query)}
+          {#if matchedRef.length}
+            <details class="ext-section ext-ref" open={!!query.trim()}>
+              <summary class="ext-section-head">
+                <span>Anatomy reference &amp; terminology</span>
+                <small class="ext-count">{matchedRef.reduce((n, g) => n + g.terms.length, 0)}</small>
+              </summary>
+              <div class="ext-ref-groups">
+                {#each matchedRef as rg (rg.group)}
+                  <div class="ext-ref-group">
+                    <span class="ext-group-label">{rg.group}</span>
+                    <dl class="ext-ref-list">
+                      {#each rg.terms as t (t.term)}
+                        <div class="ext-ref-item">
+                          <dt><strong>{t.term}</strong>{#if t.latin} <em>({t.latin})</em>{/if}</dt>
+                          <dd>{t.summary}</dd>
+                        </div>
+                      {/each}
+                    </dl>
+                  </div>
+                {/each}
+              </div>
+            </details>
+          {/if}
+        {/if}
       </section>
     {/each}
   </div>
@@ -363,5 +484,39 @@
     border-color: var(--sodium, #ffba60);
     background: color-mix(in srgb, var(--sodium, #ffba60) 18%, var(--raised));
     color: var(--sodium, #ffba60);
+  }
+  .ext-ref-groups {
+    display: grid;
+    gap: 0.6rem;
+  }
+  .ext-ref-group {
+    display: grid;
+    gap: 0.3rem;
+  }
+  .ext-ref-list {
+    margin: 0;
+    display: grid;
+    gap: 0.32rem;
+  }
+  .ext-ref-item {
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.45rem;
+    background: color-mix(in srgb, var(--sunken) 78%, transparent);
+    border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  }
+  .ext-ref-item dt {
+    font-size: 0.78rem;
+    color: var(--paper);
+  }
+  .ext-ref-item dt em {
+    color: var(--sodium, #ffba60);
+    font-style: italic;
+    font-weight: 400;
+  }
+  .ext-ref-item dd {
+    margin: 0.14rem 0 0;
+    font-size: 0.74rem;
+    color: var(--muted);
+    line-height: 1.38;
   }
 </style>

@@ -4,6 +4,8 @@
 // isn't limited by arm reach). Either way the fingertips are emitted as `finger` contacts to the port's solver, laid
 // out by a spread preset: together, scissor, V-spread, ring or hook-pull.
 import * as THREE from 'three';
+import { applyContactMotion, type Rig3DContactMotion, type Rig3DOrificeSocket } from './orifice-system';
+import { planHand, fitHand, type HandPlan } from './limb-contact';
 import type { Rig3DPortBinding } from './body-ports';
 import { FINGER_CAPSULE_RADIUS_MM } from './object-profiles';
 import type { Rig3DPortContact } from './contact-solver';
@@ -21,6 +23,9 @@ const FINGER_ORDER: readonly Rig3DFingerName[] = ['index', 'middle', 'ring', 'pi
 export interface Rig3DFingerEffectorSpec {
   source: Rig3DHandSource;
   portId: string;
+  /** Select a contact surface on an attached arm. Older scenes use fingers. */
+  limb?: 'fingers' | 'fist' | 'forearm';
+  motion?: Rig3DContactMotion;
   /** Fingers from the index outward. */
   fingerCount: 1 | 2 | 3 | 4;
   /** Add the thumb on the rim opposite the fingers. */
@@ -164,18 +169,24 @@ export interface Rig3DFingerEffectorStatus {
 }
 
 export interface FingerEffectorSystemOptions {
+  /** Rig bones can outlive a usable hand. Keep release and independent sources available. */
+  hasHand?: (side: 'left' | 'right') => boolean;
   bonesByName: Record<string, THREE.Bone>;
+  skin?: THREE.SkinnedMesh;
+  handSurface?: (hand: THREE.Bone, normal: THREE.Vector3) => number;
   /** Parent for examiner hands (the hips bone, so they ride the pelvis). */
   examinerParent: THREE.Object3D;
   /** Inverse bind matrix of `examinerParent` (model → parent local). */
   examinerParentInverseBind: THREE.Matrix4;
   getPort: (id: string) => Rig3DPortBinding | undefined;
+  /** Live owner frame for sockets on moving joints and handheld objects. */
+  getSocketWorld?: (id: string) => Rig3DOrificeSocket | undefined;
   setHandIkTarget: (side: 'left' | 'right', worldPos: THREE.Vector3 | null, pose?: HandPoseId) => void;
   /** Bare examiner hands use the character's own skin material, so they match the art style. */
   createSkinMaterial?: () => THREE.Material;
   /** Root of the rig, for world/model conversion of self-hand targets. */
   root: THREE.Object3D;
-  allowAdult?: boolean;
+  allowAdult?: boolean | (() => boolean);
   /**
    * Skin contacts (T-2520): fingers resting outside the opening (depth < 0, and the thumb) press the skin there.
    * Called every update with this hand's contacts in torso model space; an empty list when the hand leaves.
@@ -220,9 +231,11 @@ export function fingerSkinContactsFor(
 
 export interface FingerEffectorSystem {
   /** Set (or clear with null) the hand for one source. Returns false when refused. */
-  set: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null) => boolean;
+  set: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null, owner?: symbol) => boolean;
   get: (source: Rig3DHandSource) => Rig3DFingerEffectorSpec | null;
   status: () => Rig3DFingerEffectorStatus[];
+  /** Supply targets before the current frame's two-bone solve. */
+  prepare: (elapsedSeconds: number) => void;
   /** After body animation: pose hands, place examiner meshes and push contacts to ports. */
   update: (dtSeconds: number) => void;
   dispose: () => void;
@@ -265,8 +278,20 @@ function buildExaminerHand(material: THREE.Material, ownsMaterial: boolean, rf: 
     group.add(m);
     fingers.set(name, m);
   }
-  const palmGeo = new THREE.BoxGeometry(rf * 8.5, rf * 2.6, rf * 10);
-  palmGeo.translate(0, 0, rf * 5);
+  // A rounded metacarpal pad tapers from the knuckles into the wrist.
+  // Keep the distal face close to the finger roots for a continuous glove.
+  const palmGeo = new THREE.SphereGeometry(1, 28, 18);
+  const pad = palmGeo.attributes.position!;
+  const rounded = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 0.54);
+  for (let i = 0; i < pad.count; i++) {
+    const x = rounded(pad.getX(i)),
+      y = rounded(pad.getY(i)),
+      z = rounded(pad.getZ(i));
+    const width = 4.25 - 1.13 * THREE.MathUtils.smoothstep(z, -0.48, 0.96);
+    const thenar = Math.exp(-((x + 0.57) ** 2 + z * z) * 4);
+    pad.setXYZ(i, x * width * rf, (y * (1.31 + 0.24 * z) - 0.38 * thenar) * rf, (4.65 + 5.5 * z + 0.3 * x) * rf);
+  }
+  palmGeo.computeVertexNormals();
   geometries.push(palmGeo);
   const palm = new THREE.Mesh(palmGeo, material);
   palm.name = 'examiner_palm';
@@ -276,7 +301,8 @@ function buildExaminerHand(material: THREE.Material, ownsMaterial: boolean, rf: 
   group.add(palm);
   const wristGeo = new THREE.CylinderGeometry(rf * 3, rf * 3.4, rf * 12, 14);
   wristGeo.rotateX(Math.PI / 2);
-  wristGeo.translate(0, 0, rf * 15);
+  wristGeo.scale(0.93, 0.55, 1);
+  wristGeo.translate(0, 0, rf * 14);
   geometries.push(wristGeo);
   const wrist = new THREE.Mesh(wristGeo, material);
   wrist.name = 'examiner_wrist';
@@ -290,27 +316,30 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
   const examiners = new Map<Rig3DHandSource, ExaminerHand>();
   const statuses = new Map<Rig3DHandSource, Rig3DFingerEffectorStatus>();
   const touchedPorts = new Map<Rig3DHandSource, string>();
-  const allowAdult = opts.allowAdult ?? false;
+  const owners = new Map<Rig3DHandSource, symbol>();
+  const permitted = (spec: Rig3DFingerEffectorSpec, port: Rig3DPortBinding) => {
+    if (!port.adultOnly && !spec.adultOnly && !spec.motion && spec.limb !== 'forearm' && spec.limb !== 'fist') return true;
+    return typeof opts.allowAdult === 'function' ? opts.allowAdult() : opts.allowAdult === true;
+  };
   const bones = opts.bonesByName;
-  const v1 = new THREE.Vector3();
-  const v2 = new THREE.Vector3();
-  const v3 = new THREE.Vector3();
+  const plans = new Map<Rig3DHandSource, HandPlan>();
+  let time = 0;
+  const approach = new Map<Rig3DHandSource, { at: number; from: THREE.Vector3 }>();
   const q1 = new THREE.Quaternion();
   const q2 = new THREE.Quaternion();
 
-  // Rest geometry of each hand: wrist → fingertip length and per-finger flex axes in the hand's local frame.
+  // Per-finger flex axes in the hand's local frame.
   const handRest = (side: 'l' | 'r') => {
     const hand = bones[`${side}Hand`];
     const i1 = bones[`${side}Index1`];
     const i2 = bones[`${side}Index2`];
     const p1 = bones[`${side}Pinky1`];
     if (!hand || !i1 || !i2 || !p1) return null;
-    const reach = i1.position.length() + i2.position.length() * 2;
     const fwd = i1.position.clone().normalize();
     const across = p1.position.clone().sub(i1.position).normalize();
     const palmN = new THREE.Vector3().crossVectors(fwd, across).normalize();
     if (side === 'l') palmN.negate();
-    return { hand, reachM: reach, palmN, across };
+    return { palmN, across };
   };
   const rest = { l: handRest('l'), r: handRest('r') };
 
@@ -336,6 +365,7 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
     const used = new Set(layout.map((f) => f.finger));
     const hook = spec.hook === true || spec.spread === 'hook-pull';
     for (const name of ['thumb', ...FINGER_ORDER] as const) {
+      if (name === 'thumb' && !spec.thumb) continue;
       const b1 = bones[`${side}${FINGER_BONE[name]}1`];
       const b2 = bones[`${side}${FINGER_BONE[name]}2`];
       if (!b1 || !b2) continue;
@@ -353,6 +383,18 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
       b1.quaternion.copy(q1).multiply(q2);
       b2.quaternion.setFromAxisAngle(flexAxis, curl2);
     }
+  };
+
+  const socketInParent = (id: string, port: Rig3DPortBinding) => {
+    const world = opts.getSocketWorld?.(id);
+    if (!world) return port.socketLocal(opts.examinerParentInverseBind);
+    opts.examinerParent.updateWorldMatrix(true, false);
+    const inverse = new THREE.Matrix4().copy(opts.examinerParent.matrixWorld).invert();
+    return {
+      position: world.position.clone().applyMatrix4(inverse),
+      axis: world.axis.clone().transformDirection(inverse),
+      up: world.up.clone().transformDirection(inverse),
+    };
   };
 
   const updateExaminer = (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec, port: Rig3DPortBinding, layout: Rig3DFingerLayout[]) => {
@@ -373,7 +415,7 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
       examiners.set(source, h);
     }
     // The hand lives in the port frame: +Z out of the opening, X/Y along the port's u/v.
-    const sock = port.socketLocal(opts.examinerParentInverseBind);
+    const sock = socketInParent(spec.portId, port);
     const out = sock.axis.clone().normalize();
     const up = sock.up.clone().addScaledVector(out, -sock.up.dot(out)).normalize();
     const right = new THREE.Vector3().crossVectors(up, out).normalize();
@@ -404,10 +446,30 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
     if (wrist) wrist.position.copy(h.palm.position);
   };
 
+  const moving = (spec: Rig3DFingerEffectorSpec) => {
+    if (!spec.motion) return spec;
+    const motion = applyContactMotion(
+      { id: spec.source, kind: 'finger' as const, depthMm: spec.depthMm, rollDeg: spec.rollDeg, pullMm: spec.pullMm },
+      spec.motion,
+      time,
+    );
+    return {
+      ...spec,
+      depthMm: motion.depthMm,
+      rollDeg: (motion.rollDeg ?? 0) + ('angle' in motion ? Number(motion.angle) : 0) / DEG,
+      pullMm: motion.pullMm,
+    };
+  };
+
   const system: FingerEffectorSystem = {
-    set(source, spec) {
+    set(source, spec, owner) {
+      if (!RIG3D_HAND_SOURCES.includes(source)) return false;
       if (!spec) {
+        if (owner && owners.get(source) !== owner) return false;
+        owners.delete(source);
         specs.delete(source);
+        plans.delete(source);
+        approach.delete(source);
         clearPort(source);
         removeExaminer(source);
         statuses.delete(source);
@@ -415,50 +477,118 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
         if (source === 'self-right') opts.setHandIkTarget('right', null);
         return true;
       }
-      if (spec.adultOnly && !allowAdult) return false;
+      if (!Number.isFinite(spec.depthMm) || !RIG3D_FINGER_SPREAD_PRESETS.includes(spec.spread)) return false;
+      if (!Number.isInteger(spec.fingerCount) || spec.fingerCount < 1 || spec.fingerCount > 4) return false;
+      if (spec.limb !== undefined && !['fingers', 'fist', 'forearm'].includes(spec.limb)) return false;
+      if (spec.motion && !['hold', 'stroke', 'pulse', 'twist', 'circle'].includes(spec.motion.kind)) return false;
+      const m = spec.motion;
+      for (const n of [spec.rollDeg, spec.pullMm, spec.fingerRadiusMm, m?.amplitudeMm, m?.amplitudeDeg, m?.hz, m?.phaseDeg]) {
+        if (n !== undefined && !Number.isFinite(n)) return false;
+      }
+      const self = source === 'self-left' || source === 'self-right';
+      if (spec.limb && spec.limb !== 'fingers' && !self) return false;
+      if (self) {
+        if (opts.hasHand?.(source === 'self-left' ? 'left' : 'right') === false) return false;
+        const side = source === 'self-left' ? 'l' : 'r';
+        const names = spec.limb === 'fist' || spec.limb === 'forearm' ? FINGER_ORDER : FINGER_ORDER.slice(0, spec.fingerCount);
+        if (
+          !rest[side] ||
+          !bones[side + 'UpperArm'] ||
+          !bones[side + 'Forearm'] ||
+          !bones[side + 'Middle1'] ||
+          names.some((k) => !bones[side + FINGER_BONE[k] + '1'] || !bones[side + FINGER_BONE[k] + '2'])
+        )
+          return false;
+      }
       const port = opts.getPort(spec.portId);
-      if (!port || (port.adultOnly && !allowAdult)) return false;
+      if (!port || !permitted(spec, port)) return false;
       if (touchedPorts.get(source) && touchedPorts.get(source) !== spec.portId) clearPort(source);
-      specs.set(source, { ...spec, source });
+      if (specs.get(source)?.portId !== spec.portId) approach.delete(source);
+      if (owner) owners.set(source, owner);
+      else owners.delete(source);
+      specs.set(source, { ...spec, source, motion: spec.motion && { ...spec.motion } });
       return true;
     },
     get: (source) => specs.get(source) ?? null,
     status: () => [...statuses.values()].map((s) => ({ ...s })),
+    prepare(seconds) {
+      time = seconds;
+      plans.clear();
+      for (const [source, saved] of specs) {
+        if (source !== 'self-left' && source !== 'self-right') continue;
+        const side = source === 'self-left' ? 'l' : 'r';
+        const port = opts.getPort(saved.portId);
+        if (!port || !permitted(saved, port)) {
+          system.set(source, null);
+          continue;
+        }
+        const spec = moving(saved);
+        const layout = fingerLayout(spec);
+        const sock = socketInParent(spec.portId, port);
+        const parent = opts.examinerParent;
+        parent.updateWorldMatrix(true, false);
+        const world = {
+          position: parent.localToWorld(sock.position.clone()),
+          axis: sock.axis.clone().transformDirection(parent.matrixWorld),
+          up: sock.up.clone().transformDirection(parent.matrixWorld),
+        };
+        const fist = spec.limb === 'fist' || spec.limb === 'forearm';
+        if (!fist) poseSelfFingers(side, spec, layout);
+        const plan = planHand(spec, bones, side, port, world, layout, opts.root.matrixWorld, opts.skin, opts.handSurface);
+        plans.set(source, plan);
+        let start = approach.get(source);
+        if (!start || seconds < start.at) {
+          start = { at: seconds, from: plan.hand.getWorldPosition(new THREE.Vector3()) };
+          approach.set(source, start);
+        }
+        const goal = start.from.clone().lerp(plan.wrist, THREE.MathUtils.smoothstep(seconds - start.at, 0, 0.28));
+        opts.setHandIkTarget(side === 'l' ? 'left' : 'right', goal, fist ? 'fist' : 'point');
+      }
+    },
     update() {
       for (const [source, spec] of specs) {
         const port = opts.getPort(spec.portId);
-        if (!port) {
-          clearPort(source);
+        if (!port || !permitted(spec, port)) {
+          system.set(source, null);
           continue;
         }
-        let layout = fingerLayout(spec);
+        const active = moving(spec);
+        let layout = fingerLayout(active);
         let reachable = true;
+        const plan = plans.get(source);
         if (source === 'self-left' || source === 'self-right') {
+          if (!plan) {
+            clearPort(source);
+            continue;
+          }
           const side = source === 'self-left' ? 'l' : 'r';
-          const r = rest[side];
-          const upper = bones[`${side}UpperArm`];
-          const fore = bones[`${side}Forearm`];
-          if (r && upper && fore) {
-            // The live socket rides the posed hips: bind space → hips local → world.
-            opts.root.updateMatrixWorld(true);
-            const sock = port.socketLocal(opts.examinerParentInverseBind);
-            const sockW = opts.examinerParent.localToWorld(sock.position.clone());
-            const inward = sock.axis.clone().transformDirection(opts.examinerParent.matrixWorld).negate();
-            const shoulder = upper.getWorldPosition(v1);
-            const armLen = fore.position.length() + r.hand.position.length() + r.reachM;
-            const tipTarget = v2.copy(sockW).addScaledVector(inward, Math.max(0, spec.depthMm) * 0.001);
-            const shortBy = shoulder.distanceTo(tipTarget) - armLen * 0.98;
-            reachable = shortBy <= 0;
-            const effDepth = spec.depthMm - Math.max(0, shortBy) * 1000;
-            if (!reachable) layout = layout.map((f) => ({ ...f, depthMm: Math.min(f.depthMm, effDepth) }));
-            // Wrist so the fingertips land on the tip target, approaching along the canal axis.
-            const wrist = v3.copy(tipTarget).addScaledVector(inward, -r.reachM);
-            opts.setHandIkTarget(side === 'l' ? 'left' : 'right', wrist.clone(), 'point');
-            poseSelfFingers(side, spec, layout);
-            if (!reachable && effDepth < -12) layout = [];
+          if (!plan.profile) poseSelfFingers(side, active, layout);
+          const fit = fitHand(plan);
+          reachable = fit.reachable;
+          if (!fit.touching) layout = [];
+          else layout = layout.map((f) => ({ ...f, depthMm: Math.min(f.depthMm, fit.depth) }));
+          if (plan.profile) {
+            const contacts: Rig3DPortContact[] = fit.touching
+              ? [
+                  {
+                    id: source + ':' + active.limb,
+                    source,
+                    kind: 'object',
+                    profile: plan.profile,
+                    depthMm: fit.depth,
+                    adultOnly: spec.adultOnly,
+                    rollDeg: active.rollDeg,
+                  },
+                ]
+              : [];
+            port.setContacts(contacts, 'fingers:' + source);
+            opts.setSkinContacts?.(source, []);
+            touchedPorts.set(source, spec.portId);
+            statuses.set(source, { source, portId: spec.portId, reachable, depthMm: fit.touching ? fit.depth : 0, contacts: contacts.length });
+            continue;
           }
         } else {
-          updateExaminer(source, spec, port, layout);
+          updateExaminer(source, active, port, layout);
         }
         const rf = Math.max(2, spec.fingerRadiusMm ?? FINGER_CAPSULE_RADIUS_MM);
         const contacts: Rig3DPortContact[] = layout.map((f) => ({
@@ -473,7 +603,7 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
           adultOnly: spec.adultOnly,
         }));
         port.setContacts(contacts, `fingers:${source}`);
-        if (opts.setSkinContacts) {
+        if (opts.setSkinContacts && !spec.portId.startsWith('pair-hand:')) {
           const rimR = Math.max(1, Math.sqrt(port.getMetrics().apertureMm.w * port.getMetrics().apertureMm.h) / 2);
           opts.setSkinContacts(source, fingerSkinContactsFor(spec, layout, port.socketLocal(), rimR));
         }
@@ -482,7 +612,7 @@ export function createFingerEffectorSystem(opts: FingerEffectorSystemOptions): F
           source,
           portId: spec.portId,
           reachable,
-          depthMm: layout.reduce((d, f) => (f.finger !== 'thumb' ? Math.max(d, f.depthMm) : d), -Infinity),
+          depthMm: !layout.length ? 0 : layout.reduce((d, f) => (f.finger !== 'thumb' ? Math.max(d, f.depthMm) : d), -Infinity),
           contacts: contacts.length,
         });
       }

@@ -4,6 +4,7 @@ import { extensionMod, readExtension, type Extension } from '@lifesim/bundled';
 import {
   BUNDLED_MODS,
   DEFAULT_MODS,
+  applyCharacterBodyHairSpec,
   applyMinigameOverride,
   applyStartingIdentityAndHealth,
   migratePictures,
@@ -30,6 +31,7 @@ import {
   type SaveFile,
   type SettingsStore,
   type SettingValue,
+  type TimedActivityHandle,
 } from '@lifesim/engine';
 import { IndexedKV, MemoryKV, newSlotId } from './saves';
 import { SessionSaves } from './session-saves.svelte';
@@ -37,6 +39,19 @@ import { DesktopKV, isDesktop } from './desktop';
 import { keepPicturesIn } from '@lifesim/images';
 import { picturesIn, smaller } from './pictures';
 import { isRemote, pairingCode, RemoteKV, remoteAiSettings, remotePictures, watchPairing } from './remote';
+import { ui } from './ui.svelte';
+import { worldMultiplayer, type WorldClockSyncEvent } from './world/multiplayer-client';
+import {
+  classifyTimedActionKind,
+  createEphemeralGameMirror,
+  defaultWorldClockConfig,
+  FAST_FORWARD_RATE_MIN_PER_SEC,
+  gameMinutesPerRealSecond,
+  isSkippableActionKind,
+  WorldClockAccumulator,
+  type TimedActivityState,
+  type WorldClockConfig,
+} from './world/world-clock';
 
 /** Served to a phone by the desktop app (T-804): saves and AI go through the PC. Read once, at start. */
 const REMOTE = isRemote();
@@ -422,11 +437,187 @@ class Session extends SessionSaves {
   /** Where pictures are kept: next to the saves (T-806), shared by every save of a world (T-1503). */
   private readonly pictures = picturesIn(this.kv);
   private unwatchAi: (() => void) | null = null;
+  /** Isolated ephemeral in-memory mirror active while connected to a Multiplayer server (never mutates SP saves). */
+  multiplayerMirror = $state(false);
+  clockConfig = $state<WorldClockConfig>(defaultWorldClockConfig());
+  timedActivity = $state<TimedActivityState | null>(null);
+  readyToSkip = $state(false);
+  private spBackup: { game: Game; slotId: string | null; slotName: string } | null = null;
+  private mirrorEntering = false;
+  private clockAcc = new WorldClockAccumulator();
+  private activeTimedHandle: TimedActivityHandle | null = null;
+
+  protected override isSaveIsolated(): boolean {
+    return this.multiplayerMirror;
+  }
+
   constructor() {
     super(isDesktop() ? new DesktopKV() : REMOTE ? new RemoteKV(PAIRING) : typeof indexedDB === 'undefined' ? new MemoryKV() : new IndexedKV());
     // Pictures (portraits, scenes) are kept with the saves (T-806).
     keepPicturesIn(this.pictures, smaller);
     this.startSaves(REMOTE);
+    worldMultiplayer.onClock((clock) => {
+      if (this.multiplayerMirror) this.syncMirrorToServerClock(clock);
+    });
+    worldMultiplayer.onChange(() => {
+      if (worldMultiplayer.connected && !this.multiplayerMirror && !this.mirrorEntering && this.game) {
+        void this.enterMultiplayerMirror(worldMultiplayer.worldTime, worldMultiplayer.weather);
+      } else if (!worldMultiplayer.connected && !worldMultiplayer.connecting && this.multiplayerMirror) {
+        this.exitMultiplayerMirror();
+      }
+    });
+  }
+
+  isLiveClockActive(): boolean {
+    return this.multiplayerMirror || ui.worldViewMode !== 'text' || this.clockConfig.realTimeInText;
+  }
+
+  setClockConfig(patch: Partial<WorldClockConfig>) {
+    this.clockConfig = { ...this.clockConfig, ...patch };
+  }
+
+  toggleReadyToSkip() {
+    this.readyToSkip = !this.readyToSkip;
+    if (this.multiplayerMirror && worldMultiplayer.connected) {
+      worldMultiplayer.sendActivityState({
+        state: this.timedActivity?.kind ?? 'idle',
+        label: this.timedActivity?.label ?? '',
+        endsAtWorldTime: this.timedActivity?.endsAtWorldTime ?? null,
+        readyToSkip: this.readyToSkip,
+      });
+    }
+  }
+
+  async enterMultiplayerMirror(serverWorldTime: number, serverWeather?: string): Promise<void> {
+    if (this.multiplayerMirror || this.mirrorEntering || !this.game) return;
+    this.mirrorEntering = true;
+    try {
+      // Persist any pending Singleplayer changes to disk before entering the isolated MP mirror.
+      await this.save();
+      this.cancelTimedActivity();
+      const spGame = this.game;
+      if (!spGame) return;
+      this.spBackup = { game: spGame, slotId: this.slotId, slotName: this.slotName };
+      const mirror = createEphemeralGameMirror(spGame, serverWorldTime, serverWeather);
+      this.multiplayerMirror = true;
+      this.slotId = null;
+      this.game = mirror;
+      this.needSamples = {};
+      this.watchAi(mirror);
+      this.version++;
+    } finally {
+      this.mirrorEntering = false;
+    }
+  }
+
+  exitMultiplayerMirror(): void {
+    if (!this.multiplayerMirror) return;
+    this.cancelTimedActivity();
+    this.readyToSkip = false;
+    this.clockAcc.reset();
+    const backup = this.spBackup;
+    this.spBackup = null;
+    this.multiplayerMirror = false;
+    if (backup) {
+      this.game = backup.game;
+      this.slotId = backup.slotId;
+      this.slotName = backup.slotName;
+      this.needSamples = {};
+      this.watchAi(backup.game);
+    }
+    this.version++;
+  }
+
+  syncMirrorToServerClock(clock: WorldClockSyncEvent): void {
+    const g = this.game;
+    if (!g || !this.multiplayerMirror) return;
+    const label = clock.weather.charAt(0).toUpperCase() + clock.weather.slice(1);
+    const curWeather = g.world.flags.weather as { id?: string } | undefined;
+    let changed = false;
+    if (curWeather?.id !== clock.weather) {
+      g.world.flags.weather = { id: clock.weather, label, line: `The sky outside is ${clock.weather}.` };
+      changed = true;
+    }
+    const targetWhole = Math.max(0, Math.floor(clock.worldTime));
+    const delta = targetWhole - g.world.time;
+    if (delta >= 1) {
+      this.advanceGameWithTimedActivity(g, delta);
+      changed = true;
+    }
+    if (changed) this.version++;
+  }
+
+  stepWorldClock(dtSeconds: number): void {
+    const g = this.game;
+    if (!g || this.multiplayerMirror) return;
+    if (!this.isLiveClockActive()) return;
+    if (this.clockConfig.paused || this.clockConfig.rateMultiplier <= 0) return;
+
+    const autoFastForward = this.clockConfig.autoSkipWhenSleepingOrWorking && !!this.timedActivity?.skippable;
+    const rateMinPerSec = autoFastForward
+      ? Math.max(FAST_FORWARD_RATE_MIN_PER_SEC, gameMinutesPerRealSecond(this.clockConfig.dayLengthMinutes, this.clockConfig.rateMultiplier))
+      : gameMinutesPerRealSecond(this.clockConfig.dayLengthMinutes, this.clockConfig.rateMultiplier);
+
+    const whole = this.clockAcc.step(dtSeconds, rateMinPerSec);
+    if (whole < 1) return;
+    const step = this.timedActivity ? Math.min(whole, Math.max(1, this.timedActivity.remainingMinutes)) : whole;
+    this.advanceGameWithTimedActivity(g, step);
+    this.version++;
+  }
+
+  private advanceGameWithTimedActivity(g: Game, minutes: number): void {
+    if (minutes <= 0) return;
+    const handle = this.activeTimedHandle;
+    this.noteNeeds();
+    if (handle) {
+      const remaining = Math.max(0, handle.endsAt - g.world.time);
+      const activeSlice = Math.min(minutes, remaining);
+      const afterSlice = Math.max(0, minutes - activeSlice);
+      if (activeSlice > 0) {
+        g.advance(activeSlice, (step) => handle.tick(step));
+      }
+      if (g.world.time >= handle.endsAt) {
+        const result = handle.finish();
+        this.activeTimedHandle = null;
+        this.timedActivity = null;
+        this.readyToSkip = false;
+        this.lastResult = result;
+        if (this.multiplayerMirror && worldMultiplayer.connected) {
+          worldMultiplayer.sendActivityState({ state: 'idle', readyToSkip: false });
+        } else {
+          void this.save();
+        }
+      } else if (this.timedActivity) {
+        const elapsed = Math.max(0, g.world.time - handle.startTime);
+        this.timedActivity = {
+          ...this.timedActivity,
+          elapsedMinutes: elapsed,
+          remainingMinutes: Math.max(0, handle.endsAt - g.world.time),
+        };
+      }
+      if (afterSlice > 0) {
+        g.advance(afterSlice);
+      }
+    } else {
+      g.advance(minutes);
+    }
+    this.noteNeeds();
+  }
+
+  cancelTimedActivity(): void {
+    const handle = this.activeTimedHandle;
+    this.activeTimedHandle = null;
+    this.timedActivity = null;
+    this.readyToSkip = false;
+    if (handle) {
+      this.lastResult = handle.cancel('Cancelled');
+      if (this.multiplayerMirror && worldMultiplayer.connected) {
+        worldMultiplayer.sendActivityState({ state: 'idle', readyToSkip: false });
+      } else {
+        void this.save();
+      }
+      this.version++;
+    }
   }
 
   /** Do something with a place's picture (T-806): draw another, use your own... Returns a problem, or null. */
@@ -560,6 +751,7 @@ class Session extends SessionSaves {
     if (player.identityAnatomy || player.startingConditions?.length) {
       applyStartingIdentityAndHealth(this.game, this.game.player.id, player);
     }
+    applyCharacterBodyHairSpec(this.game, this.game.player.id, player);
     this.watchAi(this.game);
     void migratePictures(this.game, this.pictures);
     this.warnings = content.problems.map((p) => p.message);
@@ -616,6 +808,42 @@ class Session extends SessionSaves {
     const wasDialog = g.openPanels(SLOTS.dialog, { viewer: g.player.id }).length > 0;
     if (wasDialog) this.dialogWrites++;
     try {
+      // In live real-time modes (3D/2.5D/Hybrid/Multiplayer or Text + Real-Time Clock),
+      // timed actions >= 5 min run continuously as ongoing actor states rather than teleporting the clock.
+      if (autos === 0 && !wasDialog && this.isLiveClockActive() && !this.timedActivity) {
+        const opt = g.options().find((o) => o.key === key && o.enabled);
+        if (opt && opt.minutes >= 5) {
+          const started = await g.beginTimedActivity(key, undefined, { input, invited });
+          if ('ok' in started && started.ok && 'finish' in started) {
+            const kind = classifyTimedActionKind(started.actionId);
+            const skippable = isSkippableActionKind(kind);
+            this.activeTimedHandle = started;
+            this.timedActivity = {
+              key: started.key,
+              actionId: started.actionId,
+              label: started.label,
+              kind,
+              totalMinutes: started.minutes,
+              elapsedMinutes: 0,
+              remainingMinutes: started.minutes,
+              startedAtWorldTime: started.startTime,
+              endsAtWorldTime: started.endsAt,
+              skippable,
+            };
+            if (this.multiplayerMirror && worldMultiplayer.connected) {
+              worldMultiplayer.sendActivityState({
+                state: kind,
+                label: started.label,
+                endsAtWorldTime: started.endsAt,
+                readyToSkip: skippable ? true : this.readyToSkip,
+              });
+            }
+            this.version++;
+            return { ok: true, minutes: 0, events: [] };
+          }
+          if (!started.ok) return started;
+        }
+      }
       const running = g.performAsync(key, undefined, { input, invited });
       this.version++;
       const result = await running.catch((error: unknown) => {
@@ -686,7 +914,13 @@ class Session extends SessionSaves {
   }
 
   async quit() {
+    if (this.multiplayerMirror) {
+      worldMultiplayer.disconnect();
+      this.exitMultiplayerMirror();
+      return;
+    }
     if (this.takenOver) return this.leave();
+    this.cancelTimedActivity();
     if (!(await this.save())) return;
     observer.bind(null);
     this.game = null;

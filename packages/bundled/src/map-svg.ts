@@ -1,4 +1,4 @@
-// 100% original MIT-licensed procedural SVG cartography for interior floorplans and exterior town maps.
+// Original procedural SVG cartography for interior floorplans and exterior town maps.
 // Renders crisp vector architecture & terrain immediately offline AND generates clean structure-only PNGs
 // for img2img / ControlNet AI map painting while keeping clickable rooms, spots, and pins pixel-aligned.
 

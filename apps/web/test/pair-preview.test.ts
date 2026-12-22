@@ -339,3 +339,125 @@ it('requires both actors for extension actions, plants standing feet, and report
     unregisterRig3DAttachmentHook(id);
   }
 }, 20000);
+
+it('builds 4-actor pair preview cleanly without skin gradient errors', () => {
+  const [pA, pB] = pairPalettes({}, 25, 'neutral', 'Match');
+  const pair = createPairPreview([pA, pB], buildProceduralAnimeRig);
+  try {
+    expect(pair.actorCount()).toBe(2);
+    const doc = createPairDocument();
+    const res = pair.step(
+      {
+        values: doc.current,
+        paused: false,
+        speed: 1,
+        overlay: false,
+        allowA: true,
+        allowB: true,
+        continuousMotion: true,
+        gesture: 'handshake',
+        actorCount: 4,
+        extraActors: [
+          { id: 'C', partner: 'Rowan', allow: true, motion: 'idle', x: -320, y: 0, z: 760, turn: 180, scale: 1 },
+          { id: 'D', partner: 'Alex', allow: true, motion: 'idle', x: 320, y: 0, z: 760, turn: 180, scale: 1 },
+        ],
+      },
+      1 / 60,
+    );
+    expect(pair.actorCount()).toBe(4);
+    expect(res.seconds).toBeGreaterThan(0);
+  } finally {
+    pair.dispose();
+  }
+}, 25000);
+
+it.each(['phase', 'mutual', 'solid'] as const)('respects ghost touch %s independently of pair permission', (ghostTouch) => {
+  const palettes = pairPalettes({ speciesModel: 'ghost', ghostTouch }, 24, 'neutral', 'Rowan');
+  const actors: Rig3DInstance[] = [];
+  const pair = createPairPreview(palettes, (p) => {
+    const rig = buildProceduralAnimeRig(p);
+    actors.push(rig);
+    return rig;
+  });
+  try {
+    const root = actors[0]!.root;
+    const contacts = vi.spyOn(actors[0]!, 'setSceneColliders');
+    const input: PairInput = {
+      values: createPairDocument().current,
+      paused: false,
+      speed: 1,
+      overlay: false,
+      allowA: true,
+      allowB: false,
+      gesture: 'handshake',
+    };
+    expect(root.userData.ghostTouch).toBe(ghostTouch);
+    expect(actors[1]!.root.userData.ghostTouch).toBeUndefined();
+    expect(pair.step(input, 1 / 60).contact).toBe(false);
+    input.allowB = true;
+    expect(pair.step(input, 1 / 60).contact).toBe(ghostTouch !== 'phase');
+    expect(!!root.userData.materialized).toBe(ghostTouch === 'mutual');
+    if (ghostTouch === 'phase') {
+      expect(pair.actionsForPair('A', 'B')).toEqual([]);
+      expect(contacts).not.toHaveBeenCalled();
+    } else expect(contacts.mock.calls.at(-1)![1].length).toBeGreaterThan(0);
+    input.paused = true;
+    input.allowA = false;
+    expect(pair.step(input, 0).contact).toBe(false);
+    expect(root.userData.materialized).toBeFalsy();
+    if (ghostTouch !== 'phase') expect(contacts).toHaveBeenLastCalledWith('studio-pair', []);
+  } finally {
+    pair.dispose();
+  }
+});
+
+it('uses the inside wrists when walking abreast, including reversed placement', () => {
+  const actors: Rig3DInstance[] = [];
+  const pair = createPairPreview(pairPalettes({}, 24, 'neutral', 'Rowan'), (p) => {
+    const actor = buildProceduralAnimeRig(p);
+    actors.push(actor);
+    return actor;
+  });
+  try {
+    const layout = pairLayouts.find((l) => l.label === 'Side by side')!;
+    for (const direction of [1, -1]) {
+      const values = { ...layout.values, 'pair.x': direction * 760 };
+      const input: PairInput = {
+        values,
+        paused: false,
+        speed: 1,
+        allowA: true,
+        allowB: true,
+        gesture: direction > 0 ? 'handshake' : 'high-five',
+        fitReach: direction < 0,
+        overlay: false,
+      };
+      for (let i = 0; i < 32; i++) pair.step(input, 1 / 60);
+      const result = pair.step(input, 1 / 60);
+      const a = actors[0]!.getJointWorldPositions(),
+        b = actors[1]!.getJointWorldPositions();
+      const distance = direction > 0 ? a.lWrist!.distanceTo(b.rWrist!) : a.rWrist!.distanceTo(b.lWrist!);
+      // The inside palms meet: the wrists sit one palm depth (as the pair solver measures it) from each other's palm.
+      const palm = (actor: Rig3DInstance, side: 'l' | 'r') => 0.26 * actor.root.getObjectByName(side + 'Middle1')!.position.length();
+      const palms = direction > 0 ? palm(actors[0]!, 'l') + palm(actors[1]!, 'r') : palm(actors[0]!, 'r') + palm(actors[1]!, 'l');
+      expect(palms).toBeGreaterThan(0.04);
+      expect(distance).toBeCloseTo(palms, 2);
+      for (const [i, actor] of actors.entries()) {
+        const left = (i === 0) === direction > 0;
+        const joint = (key: string) => actor.root.getObjectByName((left ? 'l' : 'r') + key)!.getWorldPosition(new THREE.Vector3());
+        const forward = joint('Middle1').sub(joint('Hand')).normalize();
+        const normal = joint('Pinky1')
+          .sub(joint('Index1'))
+          .cross(forward)
+          .normalize()
+          .multiplyScalar(left ? 1 : -1);
+        expect(normal.x * (left ? 1 : -1)).toBeGreaterThan(0.97);
+        expect(forward.y * direction).toBeLessThan(-0.7);
+        expect(joint('Thumb2').x * (left ? -1 : 1)).toBeGreaterThan(0);
+      }
+      expect(result.reachMm).toBeLessThan(6);
+    }
+  } finally {
+    pair.dispose();
+  }
+});

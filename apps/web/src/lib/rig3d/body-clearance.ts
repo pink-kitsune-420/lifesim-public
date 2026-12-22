@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { JointWorldMap } from './rig3d-types';
+import type { JointWorldMap, Rig3DInstance } from './rig3d-types';
 
 const segments = [
   ['lWrist', 'lElbow', 0.135],
@@ -22,9 +22,40 @@ export interface BodyCapsule {
   radiusMm: number;
 }
 
+// A profile belongs to one constructed rig. Offsets are in the same local
+// coordinates as the rendered sections. These are collision cores, never
+// interaction sockets or evidence of permission.
+export interface LocalCore {
+  id: string;
+  bone: THREE.Bone;
+  start?: THREE.Vector3;
+  end: THREE.Vector3;
+  radius: number;
+}
+
+export interface ContactLayout {
+  omitted: ReadonlySet<string>;
+  cores: readonly LocalCore[];
+}
+
+// A raw joint map retains the original complete humanoid contract. A configured
+// rig must supply every remaining segment and every registered core.
+type CapsuleSet = BodyCapsule[] & { expectedCount?: number };
+function complete(set: CapsuleSet) {
+  if (!set.length || set.length !== (set.expectedCount ?? segments.length + 1)) return false;
+  return set.every((c) => {
+    const lengthSq = c.start.distanceToSquared(c.end);
+    return Number.isFinite(c.radiusMm) && c.radiusMm > 0 && Number.isFinite(lengthSq) && lengthSq > 1e-14;
+  });
+}
+
+export function actorCapsules(actor: Rig3DInstance, joints: JointWorldMap) {
+  return bodyCapsules(joints, actor.contactLayout);
+}
+
 /** The same shortened cores feed both the collision group and the pair inspector. */
-export function bodyCapsules(joints: JointWorldMap) {
-  const capsules: BodyCapsule[] = [];
+export function bodyCapsules(joints: JointWorldMap, layout?: ContactLayout) {
+  const capsules: CapsuleSet = [];
   function add(id: string, p: THREE.Vector3, q: THREE.Vector3, ratio: number) {
     const axis = q.clone().sub(p);
     const length = axis.length();
@@ -36,6 +67,7 @@ export function bodyCapsules(joints: JointWorldMap) {
     capsules.push({ id, start: mid.clone().sub(axis), end: mid.add(axis), radiusMm });
   }
   for (const [a, b, ratio] of segments) {
+    if (layout?.omitted.has(a + '-' + b)) continue;
     const p = joints[a],
       q = joints[b];
     if (p && q) add(a + '-' + b, p, q, ratio);
@@ -43,6 +75,16 @@ export function bodyCapsules(joints: JointWorldMap) {
   const { lHip, rHip, lShoulder, rShoulder } = joints;
   if (lHip && rHip && lShoulder && rShoulder) {
     add('trunk', lHip.clone().lerp(rHip, 0.5), lShoulder.clone().lerp(rShoulder, 0.5), 0.23);
+  }
+  if (layout) {
+    capsules.expectedCount = segments.length + 1 - layout.omitted.size + layout.cores.length;
+    for (const core of layout.cores) {
+      const matrix = core.bone.matrixWorld;
+      const start = core.start ? core.start.clone().applyMatrix4(matrix) : new THREE.Vector3().setFromMatrixPosition(matrix);
+      const end = core.end.clone().applyMatrix4(matrix);
+      const radiusMm = core.radius * matrix.getMaxScaleOnAxis() * 1000;
+      capsules.push({id: core.id, start, end, radiusMm});
+    }
   }
   return capsules;
 }
@@ -79,7 +121,7 @@ export function measureBodyClearance(first: JointWorldMap, second: JointWorldMap
 }
 
 export function capsuleClearance(a: BodyCapsule[], b: BodyCapsule[]): BodyClearance | null {
-  if (a.length !== segments.length + 1 || b.length !== segments.length + 1) return null;
+  if (!complete(a) || !complete(b)) return null;
   const u = new THREE.Vector3(),
     v = new THREE.Vector3(),
     w = new THREE.Vector3();
@@ -105,8 +147,8 @@ export function capsuleClearance(a: BodyCapsule[], b: BodyCapsule[]): BodyCleara
  * The lower bound permits a slow return after a wide pose. */
 export function fitCapsules(a: BodyCapsule[], b: BodyCapsule[], axis: THREE.Vector3, minimum = 0): number | null {
   if (
-    a.length !== segments.length + 1 ||
-    b.length !== segments.length + 1 ||
+    !complete(a) ||
+    !complete(b) ||
     !Number.isFinite(minimum) ||
     minimum < 0 ||
     minimum > 2 ||

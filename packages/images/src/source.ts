@@ -461,23 +461,53 @@ export class OpenAIImageSource implements ImageSource {
     return /\/images\/generations$/i.test(clean) ? clean : `${clean}/images/generations`;
   }
 
+  private get editsUrl(): string {
+    const clean = this.o.endpoint.replace(/\/+$/, '').replace(/\/images\/(generations|edits)$/i, '');
+    return `${clean}/images/edits`;
+  }
+
   async draw(req: ImageRequest, signal: AbortSignal): Promise<string> {
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    const headers: Record<string, string> = {};
     if (this.o.apiKey?.trim()) headers.authorization = `Bearer ${this.o.apiKey.trim()}`;
     const size = `${req.width}x${req.height}`;
-    const body: Record<string, unknown> = {
-      prompt: req.prompt,
-      size,
-      n: 1,
-      response_format: 'b64_json',
-    };
-    if (this.o.model?.trim()) body.model = this.o.model.trim();
-    const r = await this.f(this.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
+    const isGptImage = /^gpt-image-/i.test(this.o.model?.trim() ?? '');
+    let r: Response;
+    if (req.init?.image) {
+      const form = new FormData();
+      if (req.characterRef?.image) {
+        form.append('image[]', blobOf(req.init.image), 'init.png');
+        form.append('image[]', blobOf(req.characterRef.image), 'reference.png');
+      } else {
+        form.append('image', blobOf(req.init.image), 'init.png');
+      }
+      form.append('prompt', req.prompt);
+      form.append('size', size);
+      form.append('n', '1');
+      if (this.o.model?.trim()) form.append('model', this.o.model.trim());
+      if (!isGptImage) form.append('response_format', 'b64_json');
+      r = await this.f(this.editsUrl, {
+        method: 'POST',
+        headers,
+        body: form,
+        signal,
+      });
+    } else {
+      headers['content-type'] = 'application/json';
+      const body: Record<string, unknown> = {
+        prompt: req.prompt,
+        size,
+        n: 1,
+        // GPT Image already returns base64 and rejects the legacy format field.
+        ...(isGptImage ? {} : { response_format: 'b64_json' }),
+      };
+      if (this.o.model?.trim()) body.model = this.o.model.trim();
+      r = await this.f(this.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      });
+    }
     if (!r.ok) throw new Error(`The image API refused the job (HTTP ${r.status}).`);
     const payload = (await r.json()) as { data?: { b64_json?: string; url?: string }[] };
     const first = payload.data?.[0];

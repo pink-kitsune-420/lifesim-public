@@ -1,3 +1,7 @@
+import {readCharacterOptions,type CharacterOptions} from './character-options';
+import { resolveBiology, speciesCapabilitiesFor, statureProfileFor, type BiologyProfile, type SpeciesCapabilities } from '@lifesim/mod-core-life';
+export { statureProfileFor };
+import {visibleMarks,type SkinMark} from './skin-marks';
 // Modular 2D Articulated Skeleton & OpenPose Pose-Template Engine.
 // Defines canonical 18-keypoint OpenPose/COCO skeletons for every interactive activity,
 // smooth keyframe interpolation, character palette syncing, and exact OpenPose PNG/SVG
@@ -16,7 +20,9 @@ import {
 import { isAdultHooksAllowed } from './edition';
 import {
   carriedBagsOf,
+  digestiveFill,
   bodyConditioningOf,
+  bodyHairOf,
   chronicHealthReport,
   identityAnatomyOf,
   medicalStateOf,
@@ -25,6 +31,7 @@ import {
   placeVenueKind,
   vitalsOf,
   type BodyConditioningMap,
+  type BodyHairProfile,
   type PhysiqueState,
 } from '@lifesim/mod-core-life';
 import {
@@ -33,8 +40,12 @@ import {
   type NailFinishId,
   clampPct,
   resolveVisualPalette,
+  speciesPigmentFor,
+  type SpeciesPigment,
   visualSpecFromCharacter,
   type CharacterVisualSpec,
+  type BoneMaterials,
+  boneMaterialsOf,
   type FaceArchetypeId,
 } from './procedural-art';
 import { resolveDentalChart, type ResolvedDentalChart } from './dental-state';
@@ -142,7 +153,7 @@ export interface MakeupConfig {
   highlighterIntensity?: number;
 }
 
-export interface RigPalette extends Partial<Record<RigDimension, number>> {
+export interface RigPalette extends CharacterOptions, BoneMaterials, Partial<Record<RigDimension, number>> {
   skin: string;
   skinShade: string;
   hair: string;
@@ -208,6 +219,66 @@ export interface RigPalette extends Partial<Record<RigDimension, number>> {
   viewAngle?: RigViewAngle;
   physique?: ResolvedPhysique;
   faceArchetype?: FaceArchetypeId | string;
+  speciesModel?: string;
+  speciesCapabilities?: SpeciesCapabilities;
+  spectralArm?: CharacterVisualSpec['spectralArm'];
+  boneWardrobe?: CharacterVisualSpec['boneWardrobe'];
+  ghostTouch?: CharacterVisualSpec['ghostTouch'];
+  motionStyle?: CharacterVisualSpec['motionStyle'];
+  gumColor?: string;
+  gumChew?: CharacterVisualSpec['gumChew'];
+  bubbleGum?: CharacterVisualSpec['bubbleGum'];
+  skinMarks?: SkinMark[];
+  tattooStyle?: CharacterVisualSpec['tattooStyle'];
+  coatColor?: string;
+  // The full coat palette remains available for extensions and portraits.
+  // A mixed body also needs the complexion selected before the coat swatch.
+  upperSkin?: { skin: string; skinShade: string };
+  speciesPigment?: SpeciesPigment;
+  tailStyle?: string;
+  legStance?: string;
+  // Adaptive BodyPlanDescriptor overrides
+  lowerBody?: string;
+  armPairs?: number | string;
+  wingPairs?: number | string;
+  wingMount?: string;
+  surfaceMedium?: string;
+  headMorph?: string;
+  genderPresentation?: string;
+  // Per-slot bionic & chassis overrides
+  leftArmSlot?: string;
+  rightArmSlot?: string;
+  leftLegSlot?: string;
+  rightLegSlot?: string;
+  handsSlot?: string;
+  feetSlot?: string;
+  torsoChassisSlot?: string;
+  spineExoskeletonSlot?: string;
+  bionicAccentColor?: string;
+  // Internal organ & circulatory fluid / thermoregulation overrides
+  internalOrganOverride?: string;
+  biology?: BiologyProfile;
+  repairAbility?: string;
+  lungType?: string;
+  pumpType?: string;
+  abdominalType?: string;
+  exchangeModel?: string;
+  digestiveFill?: { stomachFill01:number; bowelFill01:number; bladderFill01:number };
+  circulatoryFluidId?: string;
+  circulatoryFluidHex?: string;
+  thermoregulationMode?: string;
+  slimeOpacityPct?: number;
+  geneticMods?: {
+    biolumVeins?: boolean;
+    veinHex?: string;
+    scalePatch?: boolean;
+    chitinPatch?: boolean;
+    furPatch?: boolean;
+    hornsStyle?: string;
+    antennae?: boolean;
+    gillSlits?: boolean;
+    muscleHyperDef?: number;
+  };
   faceShape?: string;
   eyeShape?: string;
   eyeSizePct?: number;
@@ -229,6 +300,7 @@ export interface RigPalette extends Partial<Record<RigDimension, number>> {
   muscleTonePct?: number;
   /** v3 32-tooth dental tracking + live simulation facial/oral context */
   dental?: ResolvedDentalChart;
+  bodyHair?: BodyHairProfile;
   hydrationPct?: number;
   hygienePct?: number;
   energyPct?: number;
@@ -1113,10 +1185,15 @@ function mapChestToVisual(chest?: string): string {
   return 'flat';
 }
 
+// Stature profiles are defined in the canonical species registry (`species-registry.ts`).
+
 /** Build a full-body RigPalette directly from a CharacterVisualSpec (works standalone in Character Studio or live in-game). */
 export function rigPaletteFromVisualSpec(
   specInput: Partial<CharacterVisualSpec>,
   opts: {
+    biologyProfile?: unknown;
+    markTime?: number;
+    markStarts?: unknown;
     actorId?: Id;
     displayName?: string;
     pronouns?: string;
@@ -1148,6 +1225,7 @@ export function rigPaletteFromVisualSpec(
     flowAura?: boolean;
     game?: Game | null;
     conditioning?: BodyConditioningMap | null;
+    bodyHair?: BodyHairProfile | null;
     physiqueState?: Pick<PhysiqueState, 'bodyFatPct' | 'locked'> | null;
     viewAngle?: RigViewAngle;
     trainingPreviewLevel?: number;
@@ -1160,9 +1238,26 @@ export function rigPaletteFromVisualSpec(
     pronouns: opts.pronouns,
     flags: { visualLook: specInput },
   });
+  // Use validated Studio choices while preserving legacy mod fields on older looks.
+  const genetics: Record<string, string | number | boolean> = {};
+  if (base.horns) genetics.geneticHornStyle = base.horns;
+  if (base.eyePattern) genetics.geneticEyePattern = base.eyePattern;
+  if (base.gills) genetics.geneticGills = base.gills === 'neck';
+  if (base.dorsalNodes) genetics.geneticDorsalNodes = base.dorsalNodes === 'spine';
+  if (base.subdermalVeins) {
+    const colors = { 'cyan-bio': '#38e8ff', 'violet-bio': '#b882ff', 'gold-bio': '#ffcf55' };
+    genetics.bioluminescentVeinsPct = base.subdermalVeins === 'none' ? 0 : 80;
+    if (base.subdermalVeins !== 'none') genetics.geneticVeinColor = colors[base.subdermalVeins];
+  }
+  if (Object.keys(genetics).length) opts = { ...opts, customAnatomy: { ...opts.customAnatomy, ...genetics } };
   const spec: CharacterVisualSpec = { ...base, ...specInput };
+  const speciesCaps = speciesCapabilitiesFor(spec);
   const pal = resolveVisualPalette(spec);
+  const complexion = speciesCaps.humanUpperSkinSplit && spec.coatColor
+    ? resolveVisualPalette({ skin: spec.skin }) : undefined;
 
+  const biology = resolveBiology(spec.speciesModel, opts.biologyProfile);
+  const skinMarks = visibleMarks(spec, opts.markTime, opts.markStarts);
   let heightScale = toScale(spec.heightPct, 0.82, 1.18, 1);
   let buildScale = toScale(spec.buildPct, 0.76, 1.32, 1);
   let shoulderScale = toScale(spec.shoulderPct, 0.78, 1.26, 1);
@@ -1220,9 +1315,11 @@ export function rigPaletteFromVisualSpec(
     trainingPreviewFocus: opts.trainingPreviewFocus,
   });
 
+  const stature = statureProfileFor(spec);
   const actorBase = {
     skin: pal.skin,
     skinShade: pal.skinShade,
+    ...(complexion ? { upperSkin: { skin: complexion.skin, skinShade: complexion.skinShade } } : {}),
     hair: pal.hair,
     hairHighlight: pal.hairHighlight,
     actorId: opts.actorId,
@@ -1230,21 +1327,31 @@ export function rigPaletteFromVisualSpec(
     pronouns: opts.pronouns,
     hairStyle,
     eyeColor: pal.eyeColor,
-    heightScale,
-    buildScale,
-    shoulderScale,
-    waistScale,
+    heightScale: heightScale * (stature?.height ?? 1),
+    buildScale: buildScale * (stature?.build ?? 1),
+    shoulderScale: shoulderScale * (stature?.shoulder ?? 1),
+    waistScale: waistScale * (stature?.waist ?? 1),
     chestScale,
-    hipScale,
-    torsoLenScale,
-    legLenScale,
+    hipScale: hipScale * (stature?.hip ?? 1),
+    torsoLenScale: torsoLenScale * (stature?.torso ?? 1),
+    legLenScale: legLenScale * (stature?.leg ?? 1),
     armScale,
     thighScale,
-    headScale,
+    headScale: headScale * (stature?.head ?? 1),
     chestStyle,
     frameBlendPct: base.frameBlendPct !== undefined ? Number(base.frameBlendPct) : frameBlendOf({ chestStyle, pronouns: opts.pronouns }),
     ...(base.chestContourPct !== undefined ? { chestContourPct: Number(base.chestContourPct) } : {}),
     ...Object.fromEntries(rigDimensionKeys.filter((k) => base[k] !== undefined).map((k) => [k, Number(base[k])])),
+    ...(stature
+      ? {
+          upperArmLenPct: Number(base.upperArmLenPct ?? 100) * stature.reach,
+          forearmLenPct: Number(base.forearmLenPct ?? 100) * stature.reach,
+          handPct: Number(base.handPct ?? 100) * Math.sqrt(stature.reach) * (stature.hand ?? 1),
+          footPct: Number(base.footPct ?? 100) * Math.sqrt(stature.reach) * (stature.foot ?? 1),
+          ...(stature.neckLen ? { neckLenPct: Number(base.neckLenPct ?? 100) * stature.neckLen } : {}),
+          ...(stature.neckGirth ? { neckPct: Number(base.neckPct ?? 100) * stature.neckGirth } : {}),
+        }
+      : {}),
     ...(base.ribWidthPct !== undefined ? { ribWidthPct: Number(base.ribWidthPct) } : {}),
     ...(base.ribDepthPct !== undefined ? { ribDepthPct: Number(base.ribDepthPct) } : {}),
     ...(base.abdominalPct !== undefined ? { abdominalPct: Number(base.abdominalPct) } : {}),
@@ -1269,6 +1376,45 @@ export function rigPaletteFromVisualSpec(
     viewAngle,
     physique,
     faceArchetype: spec.faceArchetype,
+    ...(spec.speciesModel ? { speciesModel: spec.speciesModel } : {}),
+    speciesCapabilities: speciesCaps,
+    ...(speciesCaps.skeletal ? {spectralArm:spec.spectralArm??'attached',boneWardrobe:spec.boneWardrobe??'outfit'} : {}),
+    ...(speciesCaps.spectral ? { ghostTouch: spec.ghostTouch ?? 'phase' } : {}),
+    ...(spec.motionStyle ? { motionStyle: spec.motionStyle } : {}),
+    ...(spec.gumColor && /^#[0-9a-f]{6}$/i.test(spec.gumColor) ? { gumColor: spec.gumColor } : {}),
+    ...(spec.gumChew ? { gumChew: spec.gumChew } : {}),
+    ...(spec.bubbleGum ? { bubbleGum: spec.bubbleGum } : {}),
+    ...(skinMarks.length ? { skinMarks } : {}),
+    ...(spec.tattooStyle ? { tattooStyle: spec.tattooStyle } : {}),
+    ...(spec.coatColor ? { coatColor: spec.coatColor, speciesPigment: speciesPigmentFor(spec) } : {}),
+    ...(spec.tailStyle ? { tailStyle: spec.tailStyle } : {}),
+    ...(spec.legStance && spec.legStance !== 'auto' ? { legStance: spec.legStance } : {}),
+    ...(spec.lowerBody ? { lowerBody: spec.lowerBody } : {}),
+    ...(spec.armPairs ? { armPairs: spec.armPairs } : {}),
+    ...(spec.wingPairs ? { wingPairs: spec.wingPairs } : {}),
+    ...(spec.wingMount ? { wingMount: spec.wingMount } : {}),
+    ...boneMaterialsOf(spec),
+    ...(spec.surfaceMedium ? { surfaceMedium: spec.surfaceMedium } : {}),
+    ...(spec.headMorph ? { headMorph: spec.headMorph } : {}),
+    ...(spec.genderPresentation ? { genderPresentation: spec.genderPresentation } : {}),
+    ...(spec.leftArmSlot ? { leftArmSlot: spec.leftArmSlot } : {}),
+    ...(spec.rightArmSlot ? { rightArmSlot: spec.rightArmSlot } : {}),
+    ...(spec.leftLegSlot ? { leftLegSlot: spec.leftLegSlot } : {}),
+    ...(spec.rightLegSlot ? { rightLegSlot: spec.rightLegSlot } : {}),
+    ...(spec.handsSlot ? { handsSlot: spec.handsSlot } : {}),
+    ...(spec.feetSlot ? { feetSlot: spec.feetSlot } : {}),
+    ...(spec.torsoChassisSlot ? { torsoChassisSlot: spec.torsoChassisSlot } : {}),
+    ...(spec.spineExoskeletonSlot ? { spineExoskeletonSlot: spec.spineExoskeletonSlot } : {}),
+    ...(spec.circulatoryFluidId ? { circulatoryFluidId: spec.circulatoryFluidId } : {}),
+    ...(spec.thermoregulationMode ? { thermoregulationMode: spec.thermoregulationMode } : {}),
+    ...(spec.internalOrganOverride ? { internalOrganOverride: spec.internalOrganOverride } : {}),
+    biology,
+    ...readCharacterOptions({...spec}),
+    ...(spec.repairAbility ? { repairAbility: spec.repairAbility } : {}),
+    ...(spec.lungType ? { lungType: spec.lungType } : {}),
+    ...(spec.pumpType ? { pumpType: spec.pumpType } : {}),
+    ...(spec.abdominalType ? { abdominalType: spec.abdominalType } : {}),
+    ...(spec.exchangeModel ? { exchangeModel: spec.exchangeModel } : {}),
     faceShape: spec.faceShape,
     eyeShape: spec.eyeShape,
     eyeSizePct: Number(clampPct(spec.eyeSizePct, 85, 118)),
@@ -1308,6 +1454,7 @@ export function rigPaletteFromVisualSpec(
     oralState: opts.oralState,
     ...(opts.makeupConfig ? { makeupConfig: opts.makeupConfig } : {}),
     ...(opts.customAnatomy ? { customAnatomy: opts.customAnatomy } : {}),
+    ...(opts.bodyHair ? { bodyHair: opts.bodyHair } : {}),
   };
 
   const activeHooks = rigBodyLayerHooksOf({ includeAdult: allowAdult });
@@ -1327,13 +1474,16 @@ export function rigPaletteFromVisualSpec(
     : undefined;
 
   if (dressState === 'basewear' || dressState === 'uncensored') {
+    // The skeletal rig retains fabric in figure mode. Use its actual
+    // garment palette instead of tinting the fabric like tissue.
+    const skinLayer = dressState === 'uncensored' && !speciesCaps.skeletal;
     return {
       ...actorBase,
-      top: dressState === 'uncensored' ? pal.skinShade : '#334155',
-      topAccent: dressState === 'uncensored' ? pal.skinShade : '#475569',
+      top: skinLayer ? pal.skinShade : '#334155',
+      topAccent: skinLayer ? pal.skinShade : '#475569',
       topStyle: 'tank',
-      bottom: dressState === 'uncensored' ? pal.skinShade : '#1e293b',
-      bottomShade: dressState === 'uncensored' ? pal.skinShade : '#0f172a',
+      bottom: skinLayer ? pal.skinShade : '#1e293b',
+      bottomShade: skinLayer ? pal.skinShade : '#0f172a',
       bottomStyle: 'shorts',
       shoes: pal.skinShade,
       shoeStyle: 'sandals',
@@ -1524,6 +1674,9 @@ export function characterRigPaletteOf(
   const effectiveCtx: RigContext = context === 'dojo' || venue === 'dojo' ? 'dojo' : (context ?? 'casual');
 
   const palette = rigPaletteFromVisualSpec(spec, {
+    biologyProfile: c?.flags.biologyProfile,
+    markTime: game?.world.time,
+    markStarts: c?.flags.skinMarkStarts,
     actorId: c?.id,
     displayName: game && c ? game.displayName(game.player.id, c.id) : 'You',
     pronouns: idAnat?.pronounDisplay,
@@ -1552,8 +1705,14 @@ export function characterRigPaletteOf(
     hasToothache,
     game,
     conditioning: game && c ? bodyConditioningOf(game, c.id) : null,
+    bodyHair: game && c ? bodyHairOf(game, c.id) : null,
     physiqueState: game && c ? physiqueStateOf(game, c.id, Number(spec.bodyFatPct ?? 22)) : null,
   });
+
+  if (game && c) {
+    const fill = digestiveFill(game, c.id);
+    if (fill) palette.digestiveFill = fill;
+  }
   const accessory = (c?.flags.worn as Record<string, string> | undefined)?.accessory;
   const hat = accessory && handlingProfile(accessory);
   if (hat && hat.family === 'headwear' && palette.dressState === 'clothed') palette.wornHeadwear = hat;

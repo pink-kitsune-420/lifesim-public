@@ -354,6 +354,28 @@ describe('draft rigs (T-2554)', () => {
     expect(err * 1000).toBeLessThan(0.05);
     for (const r of [rig, real, before]) r.dispose();
   });
+  // Regression: the preview added raw morph deltas to a body already warped to its proportions, so any non-default
+  // proportions (or an anime style's) drifted from a fresh build.
+  it.each([
+    ['custom proportions', { torsoLenScale: 1.08, headScale: 1.15, armScale: 0.92, neckPct: 85 }, {}],
+    ['an anime style', {}, { styledProportions: true }],
+  ] as const)('previews chest size like a real build with %s', (_, shape, options) => {
+    const pal = { ...adultPalette(30), chestScale: 1, ...shape };
+    const rig = buildProceduralAnimeRig(pal, render, options);
+    rig.update(0, 0);
+    expect(rig.previewPalette!({ ...pal, chestScale: 1.2 })).toBe(true);
+    rig.update(0, 0);
+    const preview = torsoOf(rig).pos;
+    const real = buildProceduralAnimeRig({ ...pal, chestScale: 1.2 }, render, options);
+    real.update(0, 0);
+    const target = torsoOf(real).pos;
+    const n = Math.min(preview.length, target.length);
+    let err = 0;
+    for (let i = 0; i < n; i += 3)
+      err = Math.max(err, Math.hypot(preview[i]! - target[i]!, preview[i + 1]! - target[i + 1]!, preview[i + 2]! - target[i + 2]!));
+    expect(err * 1000).toBeLessThan(0.05);
+    for (const r of [rig, real]) r.dispose();
+  });
 
   it('live custom anatomy takes only the keys an attachment follows', () =>
     withRegionHook(() => {

@@ -13,8 +13,11 @@ const noFilters = { query: '', category: 'all', source: 'all', activeOnly: false
 describe('universal animation catalog', () => {
   it('lists every built-in body and oral layer under stable namespaced ids', () => {
     const catalog = animationCatalogOf([]);
-    expect(catalog).toHaveLength(22);
+    expect(catalog).toHaveLength(BODY_ANIMATION_CATALOG.length + ORAL_ANIMATION_CATALOG.length);
     expect(BODY_ANIMATION_CATALOG.map((entry) => entry.bodyLoop)).toContain('pose-static');
+    expect(BODY_ANIMATION_CATALOG.map((entry) => entry.bodyLoop)).toEqual(
+      expect.arrayContaining(['jog', 'turn', 'lounging', 'cooking', 'sleeping', 'flirting', 'hugging']),
+    );
     for (const removedBody of ['standing-wide', 'kneeling-spread', 'lying-reclined', 'all-fours']) {
       expect(BODY_ANIMATION_CATALOG.map((entry) => entry.bodyLoop)).not.toContain(removedBody);
     }
@@ -77,5 +80,22 @@ describe('universal animation catalog', () => {
       'oral:kiss',
     ]);
     expect(filterAnimationCatalog(catalog, [], { ...noFilters, activeOnly: true })).toEqual([]);
+  });
+
+  it('supports extended addon activity categories with neutral filtering', () => {
+    const catalog = animationCatalogOf([
+      { id: 'studio.test:close', label: 'Close motion', category: 'foreplay' },
+      { id: 'studio.test:dynamic', label: 'Dynamic cycle', category: 'activity' },
+      { id: 'studio.test:rest', label: 'Quiet rest', category: 'aftercare' },
+    ]);
+    expect(filterAnimationCatalog(catalog, [], { ...noFilters, source: 'addon', category: 'foreplay' }).map((e) => e.id)).toEqual([
+      'mod:studio.test:close',
+    ]);
+    expect(filterAnimationCatalog(catalog, [], { ...noFilters, source: 'addon', category: 'activity' }).map((e) => e.id)).toEqual([
+      'mod:studio.test:dynamic',
+    ]);
+    expect(filterAnimationCatalog(catalog, [], { ...noFilters, source: 'addon', category: 'aftercare' }).map((e) => e.id)).toEqual([
+      'mod:studio.test:rest',
+    ]);
   });
 });

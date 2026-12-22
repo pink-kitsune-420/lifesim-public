@@ -7,6 +7,7 @@ import type { RigPalette, RigViewAngle, SkeletonPose } from '@lifesim/bundled';
 import type { BodyAnimationId, BodyPartRotationOffsets, FullAnimationInput, JointWorldMap } from '../rig3d/rig3d-types';
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import type { Rig3DAnimationHook } from '../rig3d/mod-hooks';
+import { computeTopologyMetrics, resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 
 export type Rig2DViewAngle = RigViewAngle | 'side' | 'three-quarter-back';
 
@@ -159,8 +160,34 @@ export interface Rig2DActorFrame {
   stageHeight: number;
   /** Pixels per logical human height unit (~1.68 m). */
   scalePx: number;
+  /** With live 3D joints: maps any world point (metres) to this frame, exactly as the joints. */
+  projectWorld?: Rig2DWorldProjector;
+  /** Stage pixels per body metre (live: the projector's scale; otherwise the 1.68 m figure). */
+  pxPerMetre: number;
+  /** Projects a point given in the pelvis frame (metres from the hip-socket centre). */
+  projectPelvis: (x: number, y: number, z: number) => Rig2DPoint;
+  /** The body's measured midline round the pelvis (set by the puppet when it has a model sheet). */
+  pelvisMidline?: Rig2DPelvisMidline;
+  /**
+   * Pixel-accurate 3D depth mask over the pelvis region (buttock cheeks + posed thighs/shins):
+   * erases parts of an offscreen layer sitting behind the cheeks or legs in camera space.
+   */
+  maskPelvisOcclusion?: (
+    layerCtx: CanvasRenderingContext2D,
+    surfaceZAt: (frameX: number, frameY: number) => number,
+    biasM?: number,
+  ) => void;
+  /** Fast 3D depth-buffer test at a pelvis-local point (lx, ly, lz) in metres. */
+  isPelvisPointOccluded?: (lx: number, ly: number, lz: number, biasM?: number) => boolean;
   viewAngle: Rig2DViewAngle;
+  /**
+   * The turn the body is drawn at. For a standing biped this is the camera yaw with the drawn 3/4
+   * turn added (drawnBodyYawRad); body drawers, the model sheet and the pelvis use it.
+   */
   viewYawRad: number;
+  /** The camera yaw itself, which the head, face and hair are drawn at. Missing means viewYawRad. */
+  headYawRad?: number;
+  viewPitchRad: number;
   representationMode: Rig2DRepresentationMode;
   posePreset: Rig2DPosePresetId;
   lookBackActive: boolean;
@@ -174,6 +201,7 @@ export interface Rig2DActorFrame {
   shoulderWidthPx: number;
   hipWidthPx: number;
   waistWidthPx: number;
+  pelvisCrotchY: number;
   bodyLoop: BodyAnimationId;
   activeModAnimationId: string | null;
   joints: Record<Rig2DJointName, Rig2DPoint>;
@@ -183,6 +211,15 @@ export interface Rig2DActorFrame {
   vitals: Rig2DVitalsState;
   dynamics: Rig2DDynamicsState;
   drawOrder: Rig2DDrawPartId[];
+}
+
+/** Midline round the pelvis in the pelvis frame; arc length s runs front → crotch → back (metres). */
+export interface Rig2DPelvisMidline {
+  /** Arc length of the crotch (lowest point) and of the whole sampled midline. */
+  sLow: number;
+  length: number;
+  /** Point (y, z) and unit tangent toward the back at arc length s. */
+  at(s: number): { y: number; z: number; ty: number; tz: number };
 }
 
 export interface Rig2DDriverInput {
@@ -200,6 +237,8 @@ export interface Rig2DDriverInput {
   viewAngle?: Rig2DViewAngle;
   /** Continuous camera yaw in degrees (0 = front, +90 = right profile, 180 = back). */
   yawDeg?: number;
+  /** Continuous camera pitch/elevation in degrees (-70 = underneath looking up, 0 = level, +35 = overhead). */
+  pitchDeg?: number;
   representationMode?: Rig2DRepresentationMode;
   posePreset?: Rig2DPosePresetId;
   showVitalsFx?: boolean;
@@ -211,6 +250,21 @@ export interface Rig2DDriverInput {
   modAnimations?: readonly Rig3DAnimationHook[];
   /** Optional live 3D joint positions to project directly into 2D. */
   liveJoints3D?: JointWorldMap | null;
+  stageMetres?: boolean;
+}
+
+const FRONT_PITCH = (4 * Math.PI) / 180;
+
+/** Keep the subtle perspective of the original Front drawing and ease into the
+ * full camera projection at either end of the cutscene move. */
+export function drawnPitchRad(pitch: number): number {
+  const t = Math.min(1, Math.abs(pitch - FRONT_PITCH) / (6 * FRONT_PITCH));
+  return pitch * (0.72 + 0.28 * t * t * (3 - 2 * t));
+}
+
+/** Depth projected onto screen Y relative to the authored Front view. */
+export function drawingTilt(pitch: number): number {
+  return Math.sin(clamp(pitch - FRONT_PITCH, -0.42, 0.55));
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -223,6 +277,20 @@ function lerp(a: number, b: number, t: number): number {
 
 function finiteOr(v: number | undefined, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/** How far the drawn body turn leads the camera at the 3/4 (radians, at 45°). */
+export const DRAWN_TURN_LEAD = 0.25;
+
+/**
+ * The turn a flat 2D body is drawn at for a camera yaw. A real body at the 3/4 view barely
+ * narrows, while the drawn face already reads as a full 3/4, so the trunk, hips and legs are drawn
+ * further round, the way an illustrator turns a 3/4 body: yaw + lead · sin 2·yaw. It is exactly the
+ * camera yaw at front, side and back, smooth and always increasing in between (lead < 0.5), so a
+ * turn never pops. The cutscene 3/4 (28°) draws the body at about 40°.
+ */
+export function drawnBodyYawRad(yawRad: number, lead = DRAWN_TURN_LEAD): number {
+  return yawRad + lead * Math.sin(2 * yawRad);
 }
 
 export function viewAngleToYawDeg(viewAngle: Rig2DViewAngle | undefined, flipX = false): number {
@@ -383,10 +451,10 @@ function evaluateBodyLoopOffsets(
     rArmSpread: 0.12,
     rElbowBend: 0.14,
     lHipPitch: 0,
-    lHipSpread: 0.05,
+    lHipSpread: -0.025,
     lKneeBend: 0.04,
     rHipPitch: 0,
-    rHipSpread: 0.05,
+    rHipSpread: -0.025,
     rKneeBend: 0.04,
     pelvisVelX: 0,
     pelvisVelY: 0,
@@ -593,6 +661,84 @@ function evaluateBodyLoopOffsets(
       out.rArmPitch = 0.35 + sq * 0.65;
       out.lElbowBend = 0.48;
       out.rElbowBend = 0.48;
+      break;
+    }
+    case 'jog': {
+      const cy = t * 5.4;
+      const stride = Math.sin(cy);
+      out.hipsDy = Math.abs(Math.cos(cy)) * 0.025;
+      out.torsoPitch = 0.1;
+      out.lHipPitch = stride * 0.48;
+      out.rHipPitch = -stride * 0.48;
+      out.lKneeBend = Math.max(0.08, -stride * 0.72 + 0.25);
+      out.rKneeBend = Math.max(0.08, stride * 0.72 + 0.25);
+      out.lArmPitch = -stride * 0.42;
+      out.rArmPitch = stride * 0.42;
+      out.lElbowBend = 1.05;
+      out.rElbowBend = 1.05;
+      break;
+    }
+    case 'turn': {
+      const tw = Math.sin(t * 2.0);
+      out.swingAngleRad = tw * 0.28;
+      out.torsoRoll = tw * 0.04;
+      out.headYaw = -tw * 0.12;
+      out.lHipPitch = Math.max(0, tw) * 0.14;
+      out.rHipPitch = Math.max(0, -tw) * 0.14;
+      out.lArmSpread = 0.2;
+      out.rArmSpread = 0.2;
+      break;
+    }
+    case 'lounging': {
+      out.torsoPitch = -0.18;
+      out.hipsDy = -0.28;
+      out.lHipPitch = 1.1;
+      out.rHipPitch = 0.92;
+      out.lKneeBend = 1.1;
+      out.rKneeBend = 1.3;
+      out.lArmSpread = 0.28;
+      out.rArmSpread = 0.34;
+      out.lElbowBend = 0.6;
+      out.rElbowBend = 0.55;
+      break;
+    }
+    case 'sleeping': {
+      out.torsoPitch = -1.48;
+      out.hipsDy = -0.78;
+      out.headPitch = 0.08;
+      out.lArmSpread = 0.24;
+      out.rArmSpread = 0.24;
+      break;
+    }
+    case 'cooking': {
+      const stir = Math.sin(t * 3.1);
+      out.torsoPitch = 0.06;
+      out.rArmPitch = 0.55 + stir * 0.16;
+      out.rArmSpread = 0.22 + Math.cos(t * 3.1) * 0.12;
+      out.rElbowBend = 1.15;
+      out.lArmPitch = 0.25;
+      out.lElbowBend = 0.55;
+      break;
+    }
+    case 'flirting': {
+      const sway = Math.sin(t * 1.1);
+      out.hipsDx = sway * 0.025;
+      out.swingAngleRad = sway * 0.1;
+      out.torsoRoll = -sway * 0.06;
+      out.headYaw = 0.12 + sway * 0.08;
+      out.rArmPitch = 0.52;
+      out.rElbowBend = 1.35;
+      out.lArmSpread = 0.18;
+      break;
+    }
+    case 'hugging': {
+      out.torsoPitch = 0.08;
+      out.lArmPitch = 0.92;
+      out.rArmPitch = 0.92;
+      out.lArmSpread = -0.18;
+      out.rArmSpread = -0.18;
+      out.lElbowBend = 1.15;
+      out.rElbowBend = 1.15;
       break;
     }
     case 'pose-static':
@@ -823,6 +969,87 @@ function makeAnchor(pt: Rig2DPoint, upTarget: Rig2DPoint, sinYaw: number, cosYaw
   };
 }
 
+export type Rig2DWorldProjector = ((v: { x: number; y: number; z: number }) => Rig2DPoint) & {
+  /** Stage pixels per world metre at the pivot (before pitch perspective). */
+  pxPerM: number;
+};
+
+/**
+ * The live 3D → 2D stage projection: any world point (metres, Y-up) lands where the joints of the
+ * same frame do. Null when the joint map lacks the neck or hips it is anchored to.
+ */
+export function makeRig2DWorldProjector(
+  liveJoints3D: JointWorldMap,
+  centerX: number,
+  groundY: number,
+  figureHeightPx: number,
+  yawRad: number,
+  flipX: boolean,
+  stageMetres = false,
+  pitchRad = 0,
+): Rig2DWorldProjector | null {
+  const neck = liveJoints3D.neck;
+  const lHip = liveJoints3D.lHip;
+  const rHip = liveJoints3D.rHip;
+  if (!neck || !lHip || !rHip) return null;
+
+  const ys: number[] = [];
+  for (const v of Object.values(liveJoints3D)) {
+    if (v && Number.isFinite(v.y)) ys.push(v.y);
+  }
+  const minY = stageMetres || (!liveJoints3D.lAnkle && !liveJoints3D.rAnkle) ? 0 : ys.length ? Math.min(...ys) : 0;
+  const maxY = ys.length ? Math.max(...ys) + 0.14 : 1.68;
+  const spanY = stageMetres ? 1.68 : Math.max(0.45, maxY - minY);
+  const pxPerM = figureHeightPx / spanY;
+  const hips3 = {
+    x: (lHip.x + rHip.x) * 0.5,
+    y: (lHip.y + rHip.y) * 0.5,
+    z: (lHip.z + rHip.z) * 0.5,
+  };
+  const cosY = Math.cos(yawRad);
+  const sinY = Math.sin(yawRad);
+  const camPitchRad = drawnPitchRad(pitchRad);
+  const cosP = Math.cos(camPitchRad);
+  const sinP = Math.sin(camPitchRad);
+  const pitchMix = stageMetres ? 0 : Math.abs(sinP);
+  const pivotY = stageMetres ? 0 : hips3.y;
+  const flipSign = flipX ? -1 : 1;
+
+  const proj = ((v: { x: number; y: number; z: number }): Rig2DPoint => {
+    const rx = v.x - (stageMetres ? 0 : hips3.x);
+    const rz = v.z - (stageMetres ? 0 : hips3.z);
+    const px = (rx * cosY + rz * sinY) * flipSign;
+    const pz = -rx * sinY + rz * cosY;
+    const dy = v.y - pivotY;
+    const py = dy * cosP - pz * sinP;
+    const az = dy * sinP + pz * cosP;
+    const persp = lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - az), 0.78, 1.2), pitchMix);
+    return {
+      x: centerX + px * persp * pxPerM,
+      y: groundY - (pivotY - minY + py * persp) * pxPerM,
+      z: az,
+    };
+  }) as Rig2DWorldProjector;
+  proj.pxPerM = pxPerM;
+  return proj;
+}
+
+type Vec3 = { x: number; y: number; z: number };
+/** Pelvis axes of a posed body: origin between the hip sockets, right toward the left socket, up toward the neck. */
+function pelvisAxes(lHip: Vec3, rHip: Vec3, neck: Vec3) {
+  const o = { x: (lHip.x + rHip.x) * 0.5, y: (lHip.y + rHip.y) * 0.5, z: (lHip.z + rHip.z) * 0.5 };
+  const norm = (v: Vec3) => {
+    const l = Math.hypot(v.x, v.y, v.z) || 1;
+    return { x: v.x / l, y: v.y / l, z: v.z / l };
+  };
+  const r = norm({ x: lHip.x - rHip.x, y: lHip.y - rHip.y, z: lHip.z - rHip.z });
+  const n = { x: neck.x - o.x, y: neck.y - o.y, z: neck.z - o.z };
+  const d = n.x * r.x + n.y * r.y + n.z * r.z;
+  const u = norm({ x: n.x - d * r.x, y: n.y - d * r.y, z: n.z - d * r.z });
+  const f = { x: r.y * u.z - r.z * u.y, y: r.z * u.x - r.x * u.z, z: r.x * u.y - r.y * u.x };
+  return { o, r, u, f };
+}
+
 /**
  * Project a live 3D JointWorldMap (metres, Y-up) into 2D stage coordinates at any camera yaw.
  */
@@ -833,39 +1060,24 @@ function project3DJointsTo2D(
   figureHeightPx: number,
   yawRad: number,
   flipX: boolean,
+  stageMetres = false,
+  pitchRad = 0,
 ): Record<Rig2DJointName, Rig2DPoint> | null {
-  const neck = liveJoints3D.neck;
-  const lHip = liveJoints3D.lHip;
-  const rHip = liveJoints3D.rHip;
-  if (!neck || !lHip || !rHip) return null;
-
-  const ys: number[] = [];
-  for (const v of Object.values(liveJoints3D)) {
-    if (v && Number.isFinite(v.y)) ys.push(v.y);
+  const proj = makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, stageMetres, pitchRad);
+  if (!proj) return null;
+  const neck = liveJoints3D.neck!;
+  const lHip = liveJoints3D.lHip!;
+  const rHip = liveJoints3D.rHip!;
+  // Same floor the projector uses for joints with no live position.
+  let minY = 0;
+  if (!stageMetres && (liveJoints3D.lAnkle || liveJoints3D.rAnkle)) {
+    const ys = Object.values(liveJoints3D).flatMap((v) => (v && Number.isFinite(v.y) ? [v.y] : []));
+    if (ys.length) minY = Math.min(...ys);
   }
-  const minY = ys.length ? Math.min(...ys) : 0;
-  const maxY = ys.length ? Math.max(...ys) + 0.14 : 1.68;
-  const spanY = Math.max(0.45, maxY - minY);
-  const pxPerM = figureHeightPx / spanY;
   const hips3 = {
     x: (lHip.x + rHip.x) * 0.5,
     y: (lHip.y + rHip.y) * 0.5,
     z: (lHip.z + rHip.z) * 0.5,
-  };
-  const cosY = Math.cos(yawRad);
-  const sinY = Math.sin(yawRad);
-  const flipSign = flipX ? -1 : 1;
-
-  const proj = (v: { x: number; y: number; z: number }): Rig2DPoint => {
-    const rx = v.x - hips3.x;
-    const rz = v.z - hips3.z;
-    const px = (rx * cosY + rz * sinY) * flipSign;
-    const pz = -rx * sinY + rz * cosY;
-    return {
-      x: centerX + px * pxPerM,
-      y: groundY - (v.y - minY) * pxPerM,
-      z: pz,
-    };
   };
 
   const get = (key: keyof JointWorldMap, fallback: { x: number; y: number; z: number }): Rig2DPoint => {
@@ -874,8 +1086,28 @@ function project3DJointsTo2D(
   };
 
   const hipsPt = proj(hips3);
-  const neckPt = proj(neck);
-  const headBase = liveJoints3D.head ?? { x: neck.x, y: neck.y + 0.16, z: neck.z };
+  const shMid3 =
+    liveJoints3D.lShoulder && liveJoints3D.rShoulder
+      ? {
+          x: (liveJoints3D.lShoulder.x + liveJoints3D.rShoulder.x) * 0.5,
+          y: (liveJoints3D.lShoulder.y + liveJoints3D.rShoulder.y) * 0.5 + 0.036,
+          z: (liveJoints3D.lShoulder.z + liveJoints3D.rShoulder.z) * 0.5,
+        }
+      : neck;
+  const neckPt = proj({
+    x: lerp(neck.x, shMid3.x, 0.5),
+    y: Math.min(neck.y, lerp(neck.y, shMid3.y, 0.65)),
+    z: lerp(neck.z, shMid3.z, 0.5),
+  });
+  const eyeMidY =
+    liveJoints3D.lEye && liveJoints3D.rEye
+      ? (liveJoints3D.lEye.y + liveJoints3D.rEye.y) * 0.5
+      : null;
+  const rawHead = liveJoints3D.head ?? { x: neck.x, y: neck.y + 0.14, z: neck.z };
+  const headBase =
+    eyeMidY !== null
+      ? { x: rawHead.x, y: lerp(rawHead.y, eyeMidY, 0.35), z: rawHead.z }
+      : rawHead;
   const headPt = proj(headBase);
   const spinePt: Rig2DPoint = {
     x: lerp(hipsPt.x, neckPt.x, 0.42),
@@ -914,6 +1146,22 @@ function project3DJointsTo2D(
   };
 }
 
+const HEAD_JOINTS = ['head', 'nose', 'lEye', 'rEye', 'lEar', 'rEar'] as const;
+
+/**
+ * The head is drawn at the camera yaw while the body takes the drawn turn: take the head joints
+ * from a camera-yaw projection and move them so its neck lands on the body's neck.
+ */
+function headAtCamera(
+  joints: Record<Rig2DJointName, Rig2DPoint>,
+  cam: Pick<Record<Rig2DJointName, Rig2DPoint>, 'neck' | (typeof HEAD_JOINTS)[number]>,
+): Record<Rig2DJointName, Rig2DPoint> {
+  const dx = joints.neck.x - cam.neck.x, dy = joints.neck.y - cam.neck.y, dz = joints.neck.z - cam.neck.z;
+  const out = { ...joints };
+  for (const k of HEAD_JOINTS) out[k] = { x: cam[k].x + dx, y: cam[k].y + dy, z: cam[k].z + dz };
+  return out;
+}
+
 /**
  * Evaluate a complete 21-joint depth-sorted 2D skeletal frame from a 3D animation state,
  * static OpenPose skeleton, and/or live 3D joint positions.
@@ -942,17 +1190,30 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const isChibi = representationMode === 'chibi';
   const centerX = input.centerX ?? stageWidth * 0.5;
   const groundY = input.groundY ?? stageHeight * 0.91;
-  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi ? 0.78 : 1);
+  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi && !input.stageMetres ? 0.78 : 1);
 
   const yawDeg = input.yawDeg !== undefined ? input.yawDeg : viewAngleToYawDeg(input.viewAngle ?? palette.viewAngle, flipX);
   const viewAngle = input.viewAngle ?? yawDegToViewAngle(yawDeg);
-  const yawRad = (yawDeg * Math.PI) / 180;
+  const camYawRad = (yawDeg * Math.PI) / 180;
+  // Standing bipeds draw the body at the drawn 3/4 turn; the head keeps the camera yaw. Taur,
+  // serpent and other non-biped lower bodies keep the camera yaw throughout.
+  const bipedTurn = !computeTopologyMetrics(resolveBodyPlanDescriptor(palette)).hideBipedalLegs;
+  const yawRad = bipedTurn ? drawnBodyYawRad(camYawRad) : camYawRad;
   const cosYaw = Math.cos(yawRad);
   const sinYaw = Math.sin(yawRad);
-  const isBackView = cosYaw < -0.22;
-  const isSideView = Math.abs(cosYaw) < 0.44;
-  const lookBackActive = posePreset === 'look-back' && (isBackView || Math.abs(cosYaw) < 0.45);
-  const facingSign: 1 | -1 = flipX ? -1 : sinYaw >= -0.05 ? 1 : -1;
+  const cosCamYaw = Math.cos(camYawRad);
+  const sinCamYaw = Math.sin(camYawRad);
+  const pitchDeg = clamp(finiteOr(input.pitchDeg, 0), -75, 65);
+  const pitchRad = (pitchDeg * Math.PI) / 180;
+  const sinPitch = Math.sin(pitchRad);
+  const camPitchRad = drawnPitchRad(pitchRad);
+  const cosCamPitch = Math.cos(camPitchRad);
+  const sinCamPitch = Math.sin(camPitchRad);
+  // View flags follow the camera, so the head switches exactly where it always has.
+  const isBackView = cosCamYaw < -0.22;
+  const isSideView = Math.abs(cosCamYaw) < 0.44;
+  const lookBackActive = posePreset === 'look-back' && (isBackView || Math.abs(cosCamYaw) < 0.45);
+  const facingSign: 1 | -1 = flipX ? -1 : sinCamYaw >= -0.05 ? 1 : -1;
 
   // Breathing & exertion
   const breathRate = clamp(finiteOr(animationState?.breathing?.rateBpm, 14), 6, 48);
@@ -1005,7 +1266,19 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
 
   // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
   let joints: Record<Rig2DJointName, Rig2DPoint>;
-  const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX) : null;
+  const projectedLive = liveJoints3D ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) : null;
+  // The head joints as the camera sees them, moved onto the body's neck (see headAtCamera).
+  const liveHeadAtCamera =
+    projectedLive && liveJoints3D && yawRad !== camYawRad
+      ? project3DJointsTo2D(liveJoints3D, centerX, groundY, figureHeightPx, camYawRad, flipX, input.stageMetres, pitchRad)
+      : null;
+  const projectWorld = projectedLive && liveJoints3D
+    ? makeRig2DWorldProjector(liveJoints3D, centerX, groundY, figureHeightPx, yawRad, flipX, input.stageMetres, pitchRad) ?? undefined
+    : undefined;
+
+  const livePelvis = projectWorld && liveJoints3D?.lHip && liveJoints3D.rHip && liveJoints3D.neck
+    ? pelvisAxes(liveJoints3D.lHip, liveJoints3D.rHip, liveJoints3D.neck)
+    : null;
 
   if (projectedLive) {
     joints = projectedLive;
@@ -1016,11 +1289,11 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const poseHipCenterY = ((pose?.lHip?.y ?? 0.52) + (pose?.rHip?.y ?? 0.52)) * 0.5;
     const pxPerM = figureHeightPx / 1.68;
 
-    const shHalf = 0.16 * scales.shoulderFactor;
-    const hipHalf = 0.125 * scales.hipFactor;
-    const torsoLen = 0.45;
-    const neckLen = 0.115;
-    const headLen = 0.145 * scales.headFactor;
+    const shHalf = 0.148 * scales.shoulderFactor;
+    const hipHalf = 0.094 * scales.hipFactor;
+    const torsoLen = 0.46;
+    const neckLen = 0.078;
+    const headLen = 0.14 * scales.headFactor;
     const upperArmLen = 0.275;
     const foreArmLen = 0.245;
     const thighLen = 0.43;
@@ -1058,9 +1331,9 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const headPitch = offsets.torsoPitch * 0.35 + offsets.headPitch;
     const headYaw = offsets.torsoYaw * 0.5 + offsets.headYaw;
     const head3 = {
-      x: neck3.x + Math.sin(offsets.torsoRoll * 0.6) * (neckLen + headLen * 0.55),
-      y: neck3.y + Math.cos(headPitch) * (neckLen + headLen * 0.55),
-      z: neck3.z + Math.sin(headPitch) * (neckLen + headLen * 0.55),
+      x: neck3.x + Math.sin(offsets.torsoRoll * 0.6) * (neckLen + headLen * 0.52),
+      y: neck3.y + Math.cos(headPitch) * (neckLen + headLen * 0.52),
+      z: neck3.z + Math.sin(headPitch) * (neckLen + headLen * 0.52),
     };
     const headFwdX = Math.sin(headYaw);
     const headFwdZ = Math.cos(headYaw);
@@ -1095,12 +1368,12 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     // Shoulders sit naturally along the sloped trapezius below the neck base
     const lShoulder3 = {
       x: neck3.x + shHalf * cosTY,
-      y: neck3.y - 0.055 + breathWave * 0.005,
+      y: neck3.y - 0.036 + breathWave * 0.005,
       z: neck3.z - shHalf * sinTY,
     };
     const rShoulder3 = {
       x: neck3.x - shHalf * cosTY,
-      y: neck3.y - 0.055 + breathWave * 0.005,
+      y: neck3.y - 0.036 + breathWave * 0.005,
       z: neck3.z + shHalf * sinTY,
     };
 
@@ -1175,18 +1448,26 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     const min3Y = Math.min(lLeg.ankle.y, rLeg.ankle.y, lLeg.knee.y, rLeg.knee.y, hips3.y - 0.14);
     const floorShiftY = Math.max(0, 0.05 - min3Y) - Math.max(0, min3Y - 0.05) * (bodyLoop === 'lying' || bodyLoop === 'lying-reclined' ? 0.5 : 0.85);
 
+    const pivotY = hips3.y;
+    const pitchMix = clamp(Math.abs(sinCamPitch), 0, 1);
     const flipSign = flipX ? -1 : 1;
-    const proj = (v: { x: number; y: number; z: number }): Rig2DPoint => {
+    const projAt = (cy: number, sy: number) => (v: { x: number; y: number; z: number }): Rig2DPoint => {
       const rx = v.x;
       const rz = v.z;
-      const px = (rx * cosYaw + rz * sinYaw) * flipSign;
-      const pz = -rx * sinYaw + rz * cosYaw;
+      const px = (rx * cy + rz * sy) * flipSign;
+      const pz = -rx * sy + rz * cy;
+      const dy = v.y - pivotY;
+      const py = dy * cosCamPitch - pz * sinCamPitch;
+      const az = dy * sinCamPitch + pz * cosCamPitch;
+      const persp = lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - az), 0.78, 1.2), pitchMix);
       return {
-        x: centerX + px * pxPerM,
-        y: groundY - (v.y + floorShiftY) * pxPerM,
-        z: pz,
+        x: centerX + px * persp * pxPerM,
+        y: groundY - (pivotY + floorShiftY + py * persp) * pxPerM,
+        z: az,
       };
     };
+    const proj = projAt(cosYaw, sinYaw);
+    const projCam = projAt(cosCamYaw, sinCamYaw);
 
     joints = {
       hips: proj(hips3),
@@ -1212,73 +1493,126 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
       rKnee: proj(rLeg.knee),
       rAnkle: proj(rLeg.ankle),
     };
+    if (yawRad !== camYawRad) {
+      joints = headAtCamera(joints, {
+        neck: projCam(neck3),
+        head: projCam(head3),
+        nose: projCam(nose3),
+        lEye: projCam(lEye3),
+        rEye: projCam(rEye3),
+        lEar: projCam(lEar3),
+        rEar: projCam(rEar3),
+      });
+    }
+  }
+  if (projectedLive && liveHeadAtCamera) joints = headAtCamera(joints, liveHeadAtCamera);
+
+  // Shoulder weld for steep pitch near profile: a rigid camera tilt lifts the near shoulder above the
+  // neck, but the flat 2D trunk keeps its shoulder line level there (anime-anatomy-2d sidePitchBlend).
+  // Move each shoulder to the trunk's line and carry its elbow and wrist with it, so the arm stays on
+  // the body. Identical at pitch 0 and at frontal yaw.
+  {
+    const absSinYaw = Math.abs(sinYaw);
+    const sideT = clamp((absSinYaw - 0.28) / (0.86 - 0.28), 0, 1);
+    const weld = sideT * sideT * (3 - 2 * sideT) * clamp(Math.abs(sinCamPitch), 0, 1);
+    if (weld > 0) {
+      const shY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
+      const shift = (s: 'lShoulder' | 'rShoulder', e: 'lElbow' | 'rElbow', w: 'lWrist' | 'rWrist') => {
+        const dy = (shY - joints[s].y) * weld;
+        joints[s] = { ...joints[s], y: joints[s].y + dy };
+        joints[e] = { ...joints[e], y: joints[e].y + dy };
+        joints[w] = { ...joints[w], y: joints[w].y + dy };
+      };
+      shift('lShoulder', 'lElbow', 'lWrist');
+      shift('rShoulder', 'rElbow', 'rWrist');
+    }
   }
 
   const unit = figureHeightPx / 168; // ~1 px per cm at standard height
-  // Modern Anime uses ~6.8 heads tall; Chibi scales head up to ~3.2 heads tall for playful stylized charm!
-  const headRadiusPx = clamp((isChibi ? 21.0 : 12.2) * unit * scales.headFactor, 8, 68);
-  const shoulderWidthPx = Math.max(
-    14 * unit * scales.shoulderFactor,
-    Math.hypot(joints.lShoulder.x - joints.rShoulder.x, joints.lShoulder.y - joints.rShoulder.y),
-  );
-  const hipWidthPx = Math.max(12 * unit * scales.hipFactor, Math.hypot(joints.lHip.x - joints.rHip.x, joints.lHip.y - joints.rHip.y));
-  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.72 * scales.waistFactor);
+  const pitchMix = clamp(Math.abs(sinCamPitch), 0, 1);
+  const perspAt = (z: number) => lerp(1, clamp(3.8 / Math.max(1.4, 3.8 - z), 0.78, 1.2), pitchMix);
+  // Match 3D anime rig (~7.2 heads tall); Chibi scales head up to ~3.2 heads tall for playful stylized charm!
+  const headPersp = perspAt(joints.head.z);
+  const headRadiusPx = clamp((isChibi ? 21.0 : 11.5) * unit * scales.headFactor * headPersp, 6, 82);
+  // The joint span has already been projected once. Add the transverse
+  // depth of an elliptical section so profiles keep a ribcage and pelvis.
+  const span = (a: Rig2DPoint, b: Rig2DPoint, breadth: number, depth: number, factor: number) => {
+    const p = perspAt((a.z + b.z) * 0.5);
+    return Math.hypot(Math.max(Math.hypot(a.x - b.x, a.y - b.y), breadth * unit * factor * p * Math.abs(cosYaw)), depth * unit * factor * p * sinYaw);
+  };
+  const shoulderWidthPx = span(joints.lShoulder, joints.rShoulder, 33, 22, scales.shoulderFactor);
+  const hipWidthPx = span(joints.lHip, joints.rHip, 32, 22, scales.hipFactor);
+  const waistWidthPx = Math.min(shoulderWidthPx, hipWidthPx) * (0.78 * scales.waistFactor);
 
-  // Graceful modern-anime limb tapering (slender wrists/ankles, natural deltoids/thighs)
-  const uArmR = 3.4 * unit * scales.limbFactor;
-  const elbowR = 2.65 * unit * scales.limbFactor;
-  const wristR = 1.95 * unit * scales.limbFactor;
-  const thighR = 6.2 * unit * scales.limbFactor;
-  const kneeR = 4.1 * unit * scales.limbFactor;
-  const ankleR = 2.55 * unit * scales.limbFactor;
+  const uArmR = 3.85 * unit * scales.limbFactor;
+  const elbowR = 2.95 * unit * scales.limbFactor;
+  const wristR = 2.1 * unit * scales.limbFactor;
+  const thighR = 8.45 * unit * scales.limbFactor;
+  const kneeR = 4.65 * unit * scales.limbFactor;
+  const ankleR = 2.85 * unit * scales.limbFactor;
 
   const bones: Record<string, Rig2DBoneSegment> = {
     lowerSpine: makeBone('lowerSpine', 'hips', 'spine', joints, hipWidthPx * 0.44, waistWidthPx * 0.45),
     upperSpine: makeBone('upperSpine', 'spine', 'chest', joints, waistWidthPx * 0.45, shoulderWidthPx * 0.48),
-    neck: makeBone('neck', 'chest', 'neck', joints, 5.2 * unit, 4.4 * unit),
-    head: makeBone('head', 'neck', 'head', joints, 4.6 * unit, headRadiusPx),
-    lUpperArm: makeBone('lUpperArm', 'lShoulder', 'lElbow', joints, uArmR, elbowR),
-    lForeArm: makeBone('lForeArm', 'lElbow', 'lWrist', joints, elbowR, wristR),
-    rUpperArm: makeBone('rUpperArm', 'rShoulder', 'rElbow', joints, uArmR, elbowR),
-    rForeArm: makeBone('rForeArm', 'rElbow', 'rWrist', joints, elbowR, wristR),
-    lThigh: makeBone('lThigh', 'lHip', 'lKnee', joints, thighR, kneeR),
-    lShin: makeBone('lShin', 'lKnee', 'lAnkle', joints, kneeR, ankleR),
-    rThigh: makeBone('rThigh', 'rHip', 'rKnee', joints, thighR, kneeR),
-    rShin: makeBone('rShin', 'rKnee', 'rAnkle', joints, kneeR, ankleR),
+    neck: makeBone('neck', 'chest', 'neck', joints, 5.2 * unit * perspAt(joints.chest.z), 4.4 * unit * perspAt(joints.neck.z)),
+    head: makeBone('head', 'neck', 'head', joints, 4.6 * unit * perspAt(joints.neck.z), headRadiusPx),
+    lUpperArm: makeBone('lUpperArm', 'lShoulder', 'lElbow', joints, uArmR * perspAt(joints.lShoulder.z), elbowR * perspAt(joints.lElbow.z)),
+    lForeArm: makeBone('lForeArm', 'lElbow', 'lWrist', joints, elbowR * perspAt(joints.lElbow.z), wristR * perspAt(joints.lWrist.z)),
+    rUpperArm: makeBone('rUpperArm', 'rShoulder', 'rElbow', joints, uArmR * perspAt(joints.rShoulder.z), elbowR * perspAt(joints.rElbow.z)),
+    rForeArm: makeBone('rForeArm', 'rElbow', 'rWrist', joints, elbowR * perspAt(joints.rElbow.z), wristR * perspAt(joints.rWrist.z)),
+    lThigh: makeBone('lThigh', 'lHip', 'lKnee', joints, thighR * perspAt(joints.lHip.z), kneeR * perspAt(joints.lKnee.z)),
+    lShin: makeBone('lShin', 'lKnee', 'lAnkle', joints, kneeR * perspAt(joints.lKnee.z), ankleR * perspAt(joints.lAnkle.z)),
+    rThigh: makeBone('rThigh', 'rHip', 'rKnee', joints, thighR * perspAt(joints.rHip.z), kneeR * perspAt(joints.rKnee.z)),
+    rShin: makeBone('rShin', 'rKnee', 'rAnkle', joints, kneeR * perspAt(joints.rKnee.z), ankleR * perspAt(joints.rAnkle.z)),
   };
 
   // Compute anatomical anchors with local orientation & front/side projection basis.
   const effSinYaw = sinYaw * (flipX ? -1 : 1);
+  const effSinCamYaw = sinCamYaw * (flipX ? -1 : 1);
+  const chestPersp = perspAt(joints.chest.z);
   const chestBounceY = breathWave * 1.15 * unit + offsets.pelvisVelY * 1.8 * unit;
+  const shMidY = (joints.lShoulder.y + joints.rShoulder.y) * 0.5;
+  const chestPitchY = (3.4 * cosCamPitch + 6.5 * cosYaw * sinCamPitch) * unit * chestPersp;
   const chestLPos: Rig2DPoint = {
-    x: lerp(joints.chest.x, joints.lShoulder.x, 0.42) + effSinYaw * 4.5 * unit,
-    y: joints.chest.y + 4.5 * unit + chestBounceY,
-    z: joints.chest.z + 0.08 * cosYaw,
+    x: lerp(joints.chest.x, joints.lShoulder.x, 0.36) + effSinYaw * 4.2 * unit * chestPersp,
+    y: joints.chest.y + chestPitchY + (joints.lShoulder.y - shMidY) * 0.45 + chestBounceY,
+    z: joints.chest.z + 0.08 * cosYaw * cosCamPitch,
   };
   const chestRPos: Rig2DPoint = {
-    x: lerp(joints.chest.x, joints.rShoulder.x, 0.42) + effSinYaw * 4.5 * unit,
-    y: joints.chest.y + 4.5 * unit + chestBounceY,
-    z: joints.chest.z + 0.08 * cosYaw,
+    x: lerp(joints.chest.x, joints.rShoulder.x, 0.36) + effSinYaw * 4.2 * unit * chestPersp,
+    y: joints.chest.y + chestPitchY + (joints.rShoulder.y - shMidY) * 0.45 + chestBounceY,
+    z: joints.chest.z + 0.08 * cosYaw * cosCamPitch,
   };
+  const underPitch = clamp(-sinPitch / 0.86, 0, 1);
+  const overPitch = clamp(sinPitch / 0.65, 0, 1);
+  const sideBlendT = clamp((Math.abs(effSinYaw) - 0.28) / (0.86 - 0.28), 0, 1);
+  const pelvisSideBlend = sideBlendT * sideBlendT * (3 - 2 * sideBlendT);
+  const pelvisHipHalf = hipWidthPx * 0.54 * (1 + vitals.softness * 0.1 + vitals.gluteScale * 0.06);
+  const crotchBaseY =
+    joints.hips.y +
+    Math.max(pelvisHipHalf * lerp(0.62, 0.72, underPitch) * lerp(1.0, 0.88, overPitch), 8.8 * unit) *
+      lerp(1.0, 1.05, pelvisSideBlend);
+  const pelvisCrotchY = crotchBaseY + lerp(0.9, 1.15, underPitch) * unit;
   const lowerCenterPos: Rig2DPoint = {
-    x: joints.hips.x + effSinYaw * 5.2 * unit,
-    y: joints.hips.y + 5.8 * unit,
+    x: joints.hips.x + effSinYaw * 4.8 * unit,
+    y: joints.hips.y + lerp(6.6, 5.1, underPitch) * unit,
     z: joints.hips.z + 0.07 * cosYaw,
   };
   const rearCenterPos: Rig2DPoint = {
-    x: joints.hips.x - effSinYaw * 6.5 * unit,
-    y: joints.hips.y + 4.8 * unit,
+    x: joints.hips.x - effSinYaw * (isSideView ? 6.5 : 2.0) * unit,
+    y: joints.hips.y + lerp(4.8, 7.6, underPitch) * unit,
     z: joints.hips.z - 0.09 * cosYaw,
   };
+  const faceTilt = drawingTilt(pitchRad) * cosCamYaw;
   const mouthPos: Rig2DPoint = {
     x: lerp(joints.head.x, joints.nose.x, 0.65),
-    y: joints.head.y + headRadiusPx * 0.46,
+    y: joints.head.y + headRadiusPx * (0.46 * Math.sqrt(1 - faceTilt ** 2) + 0.84 * faceTilt),
     z: joints.nose.z,
   };
 
   const anchors: Rig2DAnchors = {
-    head: makeAnchor(joints.head, { x: joints.head.x, y: joints.head.y - headRadiusPx, z: joints.head.z }, effSinYaw, cosYaw, cosYaw),
-    mouth: makeAnchor(mouthPos, joints.head, effSinYaw, cosYaw, cosYaw),
+    head: makeAnchor(joints.head, { x: joints.head.x, y: joints.head.y - headRadiusPx, z: joints.head.z }, effSinCamYaw, cosCamYaw, cosCamYaw),
+    mouth: makeAnchor(mouthPos, joints.head, effSinCamYaw, cosCamYaw, cosCamYaw),
     chest: makeAnchor(joints.chest, joints.neck, effSinYaw, cosYaw, cosYaw),
     chestL: makeAnchor(chestLPos, joints.neck, effSinYaw, cosYaw, cosYaw),
     chestR: makeAnchor(chestRPos, joints.neck, effSinYaw, cosYaw, cosYaw),
@@ -1290,17 +1624,54 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     rHand: makeAnchor(joints.rWrist, joints.rElbow, effSinYaw, cosYaw, cosYaw),
   };
 
+  const thighRaised = Math.max(offsets.lHipPitch, offsets.rHipPitch) > 0.55;
+  const frontLegBeforeTorso = !thighRaised || Math.abs(cosYaw) > 0.86;
+  const armRaisedForward = Math.max(offsets.lArmPitch, offsets.rArmPitch) > 0.35 || offsets.lArmSpread < -0.1 || offsets.rArmSpread < -0.1;
+  const frontArmBeforeTorso = Math.abs(cosYaw) > 0.78 && !armRaisedForward && representationMode !== 'chibi';
   const drawOrder: Rig2DDrawPartId[] = isBackView
-    ? ['front-arm', 'front-leg', 'torso', 'back-leg', 'pelvis', 'head', 'back-arm', 'back-hair']
-    : ['back-hair', 'back-arm', 'torso', 'back-leg', 'front-leg', 'pelvis', 'head', 'front-arm'];
+    ? frontLegBeforeTorso
+      ? frontArmBeforeTorso
+        ? ['back-arm', 'front-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head', 'back-hair']
+        : ['back-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'front-arm', 'head', 'back-hair']
+      : ['back-arm', 'back-leg', 'torso', 'front-leg', 'pelvis', 'front-arm', 'head', 'back-hair']
+    : frontLegBeforeTorso
+      ? frontArmBeforeTorso
+        ? ['back-hair', 'back-arm', 'front-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head']
+        : ['back-hair', 'back-arm', 'back-leg', 'front-leg', 'torso', 'pelvis', 'head', 'front-arm']
+      : ['back-hair', 'back-arm', 'back-leg', 'torso', 'front-leg', 'pelvis', 'head', 'front-arm'];
+
+  const pxPerMetre = projectWorld?.pxPerM ?? figureHeightPx / 1.68;
+  const pelvisFlip = flipX ? -1 : 1;
+  const pelvisOx = (joints.lHip.x + joints.rHip.x) * 0.5, pelvisOy = (joints.lHip.y + joints.rHip.y) * 0.5;
+  const projectPelvis = livePelvis
+    ? (x: number, y: number, z: number): Rig2DPoint => {
+        const { o, r, u, f } = livePelvis;
+        return projectWorld!({
+          x: o.x + x * r.x + y * u.x + z * f.x,
+          y: o.y + x * r.y + y * u.y + z * f.y,
+          z: o.z + x * r.z + y * u.z + z * f.z,
+        });
+      }
+    : (x: number, y: number, z: number): Rig2DPoint => {
+        // Same rotation as the live projector, about the 2D hips.
+        const px = (x * cosYaw + z * sinYaw) * pelvisFlip;
+        const pz = -x * sinYaw + z * cosYaw;
+        const py = y * cosCamPitch - pz * sinCamPitch;
+        return { x: pelvisOx + px * pxPerMetre, y: pelvisOy - py * pxPerMetre, z: (joints.lHip.z + joints.rHip.z) * 0.5 + y * sinCamPitch + pz * cosCamPitch };
+      };
 
   return {
     actorId,
     stageWidth,
     stageHeight,
     scalePx: figureHeightPx,
+    projectWorld,
+    pxPerMetre,
+    projectPelvis,
     viewAngle,
     viewYawRad: yawRad,
+    headYawRad: camYawRad,
+    viewPitchRad: pitchRad,
     representationMode,
     posePreset,
     lookBackActive,
@@ -1314,6 +1685,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     shoulderWidthPx,
     hipWidthPx,
     waistWidthPx,
+    pelvisCrotchY,
     bodyLoop,
     activeModAnimationId: activeModId,
     joints,

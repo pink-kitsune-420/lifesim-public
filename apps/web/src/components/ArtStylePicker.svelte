@@ -11,6 +11,33 @@
   } from '@lifesim/bundled';
   import { chooseArtStyle, currentArtStyle, lifeHasOwnArtStyle } from '../lib/art-style.svelte';
   import { session } from '../lib/session.svelte';
+  import { listRenderStyles, renderStyleIdFromArtSetting, renderStyleToArtSetting } from '../lib/rig3d/render-styles';
+
+  import { fromSetting, packSetting, readStylePack, styleLibrary } from '@lifesim/images';
+  const studioLooks = styleLibrary().filter((s) => s.finish.technique !== 'original');
+  let styleMessage = $state('');
+  async function importLook(el: HTMLInputElement) {
+    const file = el.files?.[0];
+    el.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 32000) throw Error();
+      const pack = readStylePack(JSON.parse(await file.text()));
+      chooseArtStyle(packSetting(pack));
+      styleMessage = 'Applied ' + pack.label + '.';
+    } catch {
+      styleMessage = 'Choose a valid LifeSim style file under 32 KB.';
+    }
+  }
+  function saveLook() {
+    const pack = fromSetting(setting);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'lifesim.style.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
 
   // One picker for Settings and the Character Wizard: five presets plus a custom style built on one of them.
   let {
@@ -23,12 +50,14 @@
   } = $props();
 
   const presets = artStylePresets();
+  const unifiedStyles = $derived(listRenderStyles());
   const active = $derived(currentArtStyle());
   const setting = $derived.by(() => {
     void session.version;
     void active;
     return artStyleSettingOf(session.game);
   });
+  const selectedId = $derived(setting.id === 'custom' ? 'custom' : renderStyleIdFromArtSetting(setting));
   const ownStyle = $derived(lifeHasOwnArtStyle());
   const preview = $derived(
     characterPortraitSvg(sample ?? { hairStyle: 'wavy', hairColor: 'chestnut', expression: 'warm' }, 'style-sample', undefined, active),
@@ -48,9 +77,16 @@
   ];
 
   function pick(id: string) {
+    const studio = studioLooks.find((s) => s.label === id);
+    if (studio) {
+      chooseArtStyle(packSetting(studio));
+      return;
+    }
     if (id === 'custom') {
       const base = setting.id === 'custom' ? (setting.custom?.base ?? 'semi-realistic-anime') : (setting.id as Exclude<ArtStyleId, 'custom'>);
       chooseArtStyle({ id: 'custom', custom: { base, render: { ...resolveArtStyle(base).render } } });
+    } else if (unifiedStyles.some((s) => s.id === id)) {
+      chooseArtStyle(renderStyleToArtSetting(id));
     } else {
       chooseArtStyle({ id: id as ArtStyleId });
     }
@@ -74,11 +110,14 @@
     <div class="row-head">
       <label class="row">
         <span>Art style</span>
-        <select value={setting.id} onchange={(e) => pick(e.currentTarget.value)} data-testid="art-style-select">
-          {#each presets as p (p.id)}
-            <option value={p.id}>{p.label}</option>
+        <select value={selectedId} onchange={(e) => pick(e.currentTarget.value)} data-testid="art-style-select">
+          {#each unifiedStyles as rs (rs.id)}
+            <option value={rs.id}>{rs.label}</option>
           {/each}
-          <option value="custom">Custom…</option>
+          <optgroup label="Studio styles">
+            {#each studioLooks as s}<option value={s.label}>{s.label}</option>{/each}
+          </optgroup>
+          <option value="custom">{setting.id === 'custom' ? active.label : 'Custom…'}</option>
         </select>
       </label>
       <button
@@ -97,6 +136,13 @@
           {ownStyle ? 'Saved with this life.' : 'Applies to every life on this device.'}
         {/if}
       </p>
+      <details>
+        <summary>Share style with Scene Studio</summary>
+        <p class="hint">Import the character settings and AI prompts. The final image effect stays in Scene Studio.</p>
+        <input type="file" accept=".json" aria-label="Import LifeSim style" onchange={(e) => void importLook(e.currentTarget)} />
+        <button type="button" class="customize-btn" onclick={saveLook}>Save style</button>
+        {#if styleMessage}<p role="status" class="hint">{styleMessage}</p>{/if}
+      </details>
     {/if}
     {#if setting.id === 'custom'}
       <div class="knobs">
@@ -143,6 +189,15 @@
 </div>
 
 <style>
+  details input {
+    display: block;
+    max-width: 100%;
+    margin: 8px 0;
+  }
+  summary {
+    cursor: pointer;
+    font-size: 0.83rem;
+  }
   .art-style {
     display: flex;
     gap: 0.75rem;

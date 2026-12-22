@@ -339,7 +339,9 @@ function lacePattern(
   quad: (a: number, b: number, c: number, d: number) => void,
 ) {
   const rows = boot ? [0.38, 0.46, 0.54, 0.62, 0.7, 0.78, 0.86] : [0.46, 0.55, 0.64, 0.73, 0.82];
-  const n = 16;
+  // Columns crowd toward each strand's narrowed ends, so the cells there stay close to square when
+  // the instep folds in a deep squat; the strand's shape is unchanged.
+  const n = 24;
   const accentLace = boot ? leather.clone().lerp(new Color('#997e65'), 0.33) : laces;
   const eye = leather.clone().lerp(new Color('#b4bed4'), 0.16);
   const hardware = boot ? new Color('#9a8675') : new Color('#aab7c5');
@@ -375,7 +377,8 @@ function lacePattern(
       const mid = (start + end) * 0.5;
       for (let j = 0; j <= 3; j++)
         for (let i = 0; i <= n; i++) {
-          const x = (2 * i) / n - 1;
+          const u = (2 * i) / n - 1;
+          const x = 0.5 * (u + Math.sin(u * Math.PI * 0.5));
           const tip = smoothstep(Math.abs(x), 0.77, 1);
           const step = middle + 4 * x;
           const q = mid + direction * x * ((end - start) * 0.5 + tip * 0.0075) + (j / 1.5 - 1) * (boot ? 0.0105 : 0.012) * (1 - 0.55 * tip);

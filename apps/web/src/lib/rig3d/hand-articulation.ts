@@ -171,7 +171,7 @@ export function fingerMotion(bones: Bone[], hand: ReturnType<typeof handFrame>) 
     ease = 0;
   const passage = (amount: number) => MathUtils.smoothstep(amount, 0.32, 0.58) * (1 - MathUtils.smoothstep(amount, 0.72, 0.97));
   const keys = ['thumb', 'index', 'middle', 'ring', 'pinky'] as const;
-  return (spec: FingerSpec, contact: boolean, alpha: number, load?: number, resting = 0) => {
+  return (spec: FingerSpec, contact: boolean, alpha: number, load?: number, resting = 0, palmContact: boolean | number = false) => {
     const wrap = load ?? 0;
     // Filter degrees of freedom before constructing the opposition arc.
     // A direct slerp between extended and opposed thumbs cuts through the index.
@@ -226,6 +226,11 @@ export function fingerMotion(bones: Bone[], hand: ReturnType<typeof handFrame>) 
     turn(thumbEnd, oppose(-0.22 * b, 0.05, 0.25), oppose(0.85 * b * (1 - 0.44 * bridge), 0.23, 0.768), oppose(-0.88 * b, -0.36, -0.91));
     // Share adduction between the saddle and the tip. A single large
     // rotation can fold the web at the base, even on an open fist.
+    if (palmContact) {
+      // Extend the thumb outside the contact patch between the two palms.
+      bones[thumbBase]!.quaternion.premultiply(spread.setFromAxisAngle(x, -0.42 * Number(palmContact)));
+      bones[thumbEnd]!.quaternion.premultiply(spread.setFromAxisAngle(x, -0.22 * Number(palmContact)));
+    }
     if (ease > 1e-5) {
       const root = bones[thumbBase]!;
       root.quaternion.premultiply(spread.setFromAxisAngle(z, -0.171 * ease));

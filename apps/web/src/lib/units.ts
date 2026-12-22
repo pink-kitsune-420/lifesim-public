@@ -47,7 +47,7 @@ export const BODY_PROPORTION_SLIDERS: readonly BodyProportionSlider[] = [
   { key: 'headPct', label: 'Head Scale', tier: 'fine', min: 86, max: 114 },
 ];
 
-export function formatSliderMeasure(spec: CharacterVisualSpec, slider: BodyProportionSlider, unit: MeasurementUnit): string {
+export function formatSliderMeasure(spec: Partial<CharacterVisualSpec>, slider: BodyProportionSlider, unit: MeasurementUnit): string {
   const pct = Number(spec[slider.key] ?? 100);
   if (slider.isHeight) return `${formatHeight(pct, unit)} (${Math.round(pct)}%)`;
   if (slider.baseCm) return `${formatBodyMeasure(pct, slider.baseCm, unit)} (${Math.round(pct)}%)`;

@@ -23,6 +23,7 @@ export function samplePortLumenRadius(rings: readonly Rig3DPortRingState[], s: n
 }
 
 export interface Rig3DInspectionPort {
+  readonly passive?: boolean;
   readonly id: string;
   readonly adultOnly: boolean;
   /** A live world-space frame; axis points out of the canal. */
@@ -45,6 +46,7 @@ export interface Rig3DInspectionSettings {
   xray?: boolean;
   xrayOpacity?: number;
   measurementOverlay?: boolean;
+  probeLight?: boolean;
 }
 
 export interface Rig3DInspectionController {
@@ -91,7 +93,7 @@ export function positionInspectionCamera(
 
 interface MaterialSave {
   material: THREE.Material;
-  role: 'skin' | 'canal' | 'object';
+  role: 'skin' | 'canal' | 'object' | 'organ';
   clippingPlanes: THREE.Plane[] | null;
   clipShadows: boolean;
   transparent: boolean;
@@ -101,10 +103,14 @@ interface MaterialSave {
 }
 
 function inspectionRole(object: THREE.Object3D, material: THREE.Material): MaterialSave['role'] {
-  if (material.userData.inspectionRole === 'canal' || material.userData.inspectionRole === 'object') return material.userData.inspectionRole;
+  if (material.userData.inspectionRole === 'canal' || material.userData.inspectionRole === 'object' || material.userData.inspectionRole === 'organ') {
+    return material.userData.inspectionRole;
+  }
   let current: THREE.Object3D | null = object;
   while (current) {
-    if (current.userData.inspectionRole === 'canal' || current.userData.inspectionRole === 'object') return current.userData.inspectionRole;
+    if (current.userData.inspectionRole === 'canal' || current.userData.inspectionRole === 'object' || current.userData.inspectionRole === 'organ') {
+      return current.userData.inspectionRole;
+    }
     if (current.name === 'oral_anatomy') return 'canal';
     if (current.name === 'universal_orifice_prop') return 'object';
     current = current.parent;
@@ -172,21 +178,64 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
     xray: false,
     xrayOpacity: 0.16,
     measurementOverlay: false,
+    probeLight: false,
   };
   const saved = new Map<THREE.Material, MaterialSave>();
+  const savedRenderOrders = new Map<THREE.Mesh, number>();
+  const trackedGeometry = new WeakMap<THREE.Mesh, THREE.BufferGeometry>();
   const meshes: THREE.Mesh[] = [];
   let capPlane: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> | null = null;
   const stencilClones: THREE.Mesh[] = [];
   let disposed = false;
 
-  const sync = () => {
+  const isMeshCanal = (object: THREE.Mesh): boolean => {
+    const mats = Array.isArray(object.material) ? object.material : [object.material];
+    for (const mat of mats) {
+      const state = saved.get(mat);
+      if (state?.role === 'canal') return true;
+    }
+    return inspectionRole(object, mats[0]!) === 'canal';
+  };
+
+  const sync = (): boolean => {
+    let changed = false;
     root.updateMatrixWorld(true);
+    for (let i = meshes.length - 1; i >= 0; i--) {
+      const m = meshes[i]!;
+      let cur: THREE.Object3D | null = m;
+      let attached = false;
+      while (cur) {
+        if (cur === root) {
+          attached = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (!attached) {
+        const origOrder = savedRenderOrders.get(m);
+        if (origOrder !== undefined) {
+          m.renderOrder = origOrder;
+          savedRenderOrders.delete(m);
+        }
+        meshes.splice(i, 1);
+        changed = true;
+      }
+    }
     root.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || isInspectionHelper(object)) return;
-      if (!meshes.includes(object)) meshes.push(object);
+      if (!meshes.includes(object)) {
+        meshes.push(object);
+        savedRenderOrders.set(object, object.renderOrder);
+        trackedGeometry.set(object, object.geometry);
+        changed = true;
+      } else if (trackedGeometry.get(object) !== object.geometry) {
+        trackedGeometry.set(object, object.geometry);
+        changed = true;
+      }
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       for (const material of materials) {
         if (saved.has(material)) continue;
+        changed = true;
         saved.set(material, {
           material,
           role: inspectionRole(object, material),
@@ -199,6 +248,7 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
         });
       }
     });
+    return changed;
   };
 
   const applyMaterials = () => {
@@ -218,8 +268,31 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
       material.clipShadows = settings.cutaway || state.clipShadows;
       material.transparent = nextTransparent;
       material.opacity = settings.xray && state.role === 'skin' ? settings.xrayOpacity : state.opacity;
+      // Custom outline shaders do not read the standard opacity uniform.
+      if (material instanceof THREE.ShaderMaterial && material.uniforms.uOutlineOpacity) {
+        material.uniforms.uOutlineOpacity.value = material.opacity;
+      }
       material.depthWrite = settings.xray && state.role === 'skin' ? false : state.depthWrite;
       material.side = nextSide;
+    }
+    for (const mesh of meshes) {
+      if (!savedRenderOrders.has(mesh)) savedRenderOrders.set(mesh, mesh.renderOrder);
+      const origOrder = savedRenderOrders.get(mesh) ?? 0;
+      if (isMeshCanal(mesh)) {
+        mesh.renderOrder = settings.cutaway || settings.xray ? 120 : origOrder;
+      } else {
+        mesh.renderOrder = origOrder;
+      }
+    }
+    if (capPlane) {
+      const capMat = capPlane.material;
+      const nextCapTrans = settings.xray;
+      const nextCapOpacity = settings.xray ? Math.max(0.28, settings.xrayOpacity + 0.14) : 1;
+      if (capMat.transparent !== nextCapTrans) {
+        capMat.transparent = nextCapTrans;
+        capMat.needsUpdate = true;
+      }
+      capMat.opacity = nextCapOpacity;
     }
   };
 
@@ -243,6 +316,18 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
       const skinned = new THREE.SkinnedMesh(mesh.geometry, material);
       skinned.bind(mesh.skeleton, mesh.bindMatrix);
       skinned.bindMode = mesh.bindMode;
+      if (mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
+        Object.defineProperty(skinned, 'morphTargetInfluences', {
+          configurable: true,
+          get: () => mesh.morphTargetInfluences,
+          set: () => {},
+        });
+        Object.defineProperty(skinned, 'morphTargetDictionary', {
+          configurable: true,
+          get: () => mesh.morphTargetDictionary,
+          set: () => {},
+        });
+      }
       clone = skinned;
     } else {
       clone = new THREE.Mesh(mesh.geometry, material);
@@ -264,7 +349,14 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
       if (seen.has(mesh.geometry) || isInspectionHelper(mesh)) continue;
       seen.add(mesh.geometry);
       const state = saved.get(Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material);
-      if (state?.role === 'object') continue;
+      if (
+        state?.role === 'object' ||
+        state?.role === 'canal' ||
+        state?.role === 'organ' ||
+        mesh.userData?.inspectionRole === 'canal' ||
+        mesh.userData?.inspectionRole === 'organ'
+      )
+        continue;
       for (const side of [THREE.BackSide, THREE.FrontSide] as const) {
         const operation = side === THREE.BackSide ? THREE.IncrementWrapStencilOp : THREE.DecrementWrapStencilOp;
         const material = new THREE.MeshBasicMaterial({
@@ -279,14 +371,17 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
           stencilZPass: operation,
         });
         const clone = cloneForStencil(mesh, material);
+        clone.renderOrder = side === THREE.BackSide ? 40 : 41;
         mesh.parent?.add(clone);
         stencilClones.push(clone);
       }
     }
     const material = new THREE.MeshBasicMaterial({
-      color: '#b86f76',
+      color: '#9c525c',
       side: THREE.DoubleSide,
       depthWrite: false,
+      transparent: settings.xray,
+      opacity: settings.xray ? Math.max(0.28, settings.xrayOpacity + 0.14) : 1,
       stencilWrite: true,
       stencilFunc: THREE.NotEqualStencilFunc,
       stencilRef: 0,
@@ -296,7 +391,7 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
     });
     capPlane = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), material);
     capPlane.name = 'inspection_section_cap';
-    capPlane.renderOrder = 1000;
+    capPlane.renderOrder = 50;
     capPlane.userData.isInspectionHelper = true;
     capGroup.add(capPlane);
   };
@@ -383,8 +478,6 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
     setSettings(patch) {
       if (disposed) return;
       const oldCutaway = settings.cutaway;
-      const oldAngle = settings.cutawayAngleDeg;
-      const oldConstant = settings.cutawayConstant;
       settings = {
         ...settings,
         ...patch,
@@ -393,26 +486,42 @@ export function createInspectionController(root: THREE.Object3D): Rig3DInspectio
       const angle = THREE.MathUtils.degToRad(settings.cutawayAngleDeg);
       clippingPlane.normal.set(Math.cos(angle), 0, Math.sin(angle)).normalize();
       clippingPlane.constant = settings.cutawayConstant;
-      sync();
-      applyMaterials();
-      if (settings.cutaway && (!oldCutaway || oldAngle !== settings.cutawayAngleDeg || oldConstant !== settings.cutawayConstant)) rebuildCaps();
+      const changed = sync();
+      if (settings.cutaway && (!oldCutaway || changed || !capPlane)) rebuildCaps();
       else if (!settings.cutaway && oldCutaway) removeCaps();
+      applyMaterials();
       updateCapPlane();
       overlay.visible = settings.measurementOverlay;
     },
     getSettings: () => ({ ...settings }),
     update(port) {
-      if (!disposed) updateOverlay(port);
+      if (disposed) return;
+      if (settings.cutaway || settings.xray) {
+        const added = sync();
+        if (added) {
+          applyMaterials();
+          if (settings.cutaway) rebuildCaps();
+        }
+        if (settings.cutaway) updateCapPlane();
+      }
+      updateOverlay(port);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       removeCaps();
+      for (const [mesh, origOrder] of savedRenderOrders.entries()) {
+        mesh.renderOrder = origOrder;
+      }
+      savedRenderOrders.clear();
       for (const state of saved.values()) {
         state.material.clippingPlanes = state.clippingPlanes;
         state.material.clipShadows = state.clipShadows;
         state.material.transparent = state.transparent;
         state.material.opacity = state.opacity;
+        if (state.material instanceof THREE.ShaderMaterial && state.material.uniforms.uOutlineOpacity) {
+          state.material.uniforms.uOutlineOpacity.value = state.opacity;
+        }
         state.material.depthWrite = state.depthWrite;
         state.material.side = state.side;
         state.material.needsUpdate = true;

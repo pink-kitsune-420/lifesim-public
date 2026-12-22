@@ -1,5 +1,6 @@
 // T-2525: skin-welded appendages, the torso skin material for add-ons, and style info. Neutral fixtures only.
 import * as THREE from 'three';
+import { createSkinAppendageSystem, fitEdgeInfluences } from '../src/lib/rig3d/skin-appendages';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveArtStyle, rigPaletteFromVisualSpec } from '@lifesim/bundled';
 import {
@@ -508,10 +509,11 @@ describe('skin-welded appendages (T-2525)', () => {
     const seen: Record<string, { outline: boolean; detail: number }> = {};
     for (const style of ['editorial-realism', 'semi-realistic-anime', 'soft-anime-cel'] as const) {
       withAppendage({ artStyle: style }, (ctx, rig) => {
-        const torsoOutline = !!rig.root.getObjectByName('torso_skin_outline');
-        const outline = !!rig.root.getObjectByName('appendage_test.tube_outline');
+        const torsoOutline = rig.root.getObjectByName('torso_skin_outline')?.visible;
+        const outline = rig.root.getObjectByName('appendage_test.tube_outline')?.visible;
+        expect(torsoOutline).toBeDefined();
         expect(outline).toBe(torsoOutline);
-        seen[style] = { outline, detail: ctx.style!.detailScale };
+        seen[style] = { outline: !!outline, detail: ctx.style!.detailScale };
       });
     }
     expect(seen['editorial-realism']!.detail).toBe(1);
@@ -755,4 +757,61 @@ describe('chest anchors (T-2525)', () => {
       expect(Math.abs(chestL.y - chestR.y)).toBeLessThan(0.004);
     });
   });
+});
+
+it('retains the two small joint weights when an edge crosses between soft tissue zones', () => {
+  const bones = Array.from({ length: 5 }, () => new THREE.Bone());
+  bones[3]!.name = 'soft_left';
+  bones[4]!.name = 'soft_right';
+  bones[0]!.add(...bones.slice(1));
+  const mix = new Map([0.969, 0.002, 0.002, 0.024, 0.003].map((w, i) => [i, w] as const));
+  fitEdgeInfluences(mix, new THREE.Skeleton(bones));
+  expect([...mix.keys()]).toEqual([0, 1, 2, 3]);
+  expect(mix.get(0)).toBeCloseTo(0.972, 8);
+  expect(mix.get(2)).toBe(0.002);
+  expect([...mix.values()].reduce((sum, w) => sum + w)).toBeCloseTo(1, 8);
+});
+
+it('filters sliding-weld jitter from adaptive subdivision while coverage follows the live root', () => {
+  const torsoMesh = new THREE.SkinnedMesh();
+  const skeleton = new THREE.Skeleton([new THREE.Bone()]);
+  const system = createSkinAppendageSystem({
+    torsoMesh,
+    skeleton,
+    bonesByName: {},
+    parent: new THREE.Group(),
+    skinMaterial: torsoMesh.material as THREE.Material,
+    mucosaMaterial: torsoMesh.material as THREE.Material,
+    staticPositions: () => new Float32Array(),
+    staticNormals: () => new Float32Array(),
+    regionVerts: () => null,
+    deferBind: () => true,
+  });
+  try {
+    for (const sliding of [true, false]) {
+      const { geo, rootRows } = tube(new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+      const handle = system.register({ id: 'test.moving', geometry: geo, rootRows, liveEdge: sliding ? () => null : undefined });
+      expect(handle?.status).toBe('pending');
+      const initial = system.refineHints()[0]!;
+      geo.translate(0.00002, 0, 0);
+      handle!.update();
+      const moved = system.refineHints(true)[0]!;
+      expect(moved.point.x - initial.point.x).toBeCloseTo(0.00002, 6);
+      const planned = system.refineHints()[0]!;
+      expect(planned.point.x).toBeCloseTo(sliding ? initial.point.x : moved.point.x, 6);
+      geo.translate(0.01, 0, 0);
+      handle!.update();
+      expect(system.refineHints()[0]!.point.x - planned.point.x).toBeCloseTo(0.01, 6);
+      planned.point.x = 1;
+      expect(system.refineHints()[0]!.point.x).toBeLessThan(0.02);
+      handle!.dispose();
+      expect(system.refineHints()).toHaveLength(0);
+      geo.dispose();
+    }
+  } finally {
+    system.dispose();
+    skeleton.dispose();
+    torsoMesh.geometry.dispose();
+    (torsoMesh.material as THREE.Material).dispose();
+  }
 });

@@ -20,7 +20,7 @@ export interface ActionCategoryDef {
 /**
  * Canonical action categories ordered into four predictable life pillars:
  * 1. Purpose & Place (`Work`, `Learning`, `Order`, `Shop`)
- * 2. Body & Care (`Needs`, `Health`, `Fitness`, `Clothes`)
+ * 2. Body & Care (`Needs`, `Health`, `Fitness`, `Clothes`, `Grooming`, `Clinic & Salon`)
  * 3. Living & Fun (`Leisure`, `Games`, `Skills`, `Home`, `Bank`, `Goals`)
  * 4. Utility (`Phone`, `Time`) — always separated cleanly at the end
  */
@@ -34,6 +34,9 @@ export const CANONICAL_ACTION_CATEGORIES: readonly ActionCategoryDef[] = [
   { id: 'Health', group: 'body', order: 60, description: 'Medications, GP visits, bloodwork, and clinical care' },
   { id: 'Fitness', group: 'body', order: 70, description: 'Workouts, routines, jogging, self-training, and dojo classes' },
   { id: 'Clothes', group: 'body', order: 80, chore: true, description: 'Outfits, grooming, hair, and laundry' },
+
+  { id: 'Grooming', group: 'body', order: 82, chore: true, description: 'Shaving, trimming and waxing' },
+  { id: 'Clinic & Salon', group: 'body', order: 84, description: 'Professional hair removal services' },
 
   { id: 'Leisure', group: 'living', order: 90, description: 'Relaxing, walking, hobbies, and everyday downtime' },
   { id: 'Games', group: 'living', order: 100, description: 'Board games, card tables, and solo games' },

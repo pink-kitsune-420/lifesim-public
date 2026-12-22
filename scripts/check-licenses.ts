@@ -1,5 +1,5 @@
 // Fails if any installed dependency (direct or transitive) uses a license that isn't compatible with releasing
-// this project under MIT. Fonts may be OFL-1.1 (bundled as-is with their license files).
+// this project under Apache-2.0. Fonts may be OFL-1.1 (bundled as-is with their license files).
 //   npm run licenses
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -97,7 +97,7 @@ console.log(
     .join(', ')}`,
 );
 if (bad.length) {
-  console.error(`\nNot allowed for an MIT release (add to ALLOWED only after checking, or replace the package):`);
+  console.error(`\nNot allowed for an Apache-2.0 release (add to ALLOWED only after checking, or replace the package):`);
   for (const [id, lic] of bad) console.error(`  ${id}: ${lic}`);
   process.exit(1);
 }
@@ -122,7 +122,7 @@ if (cargo && existsSync(MANIFEST)) {
   const badCrates = crates.filter((p) => !ok(p.license ?? 'UNKNOWN', ALLOWED_RUST) && !REVIEWED[p.name]);
   console.log(`${crates.length} Rust crates for the desktop app.`);
   if (badCrates.length) {
-    console.error(`\nRust crates not allowed for an MIT release:`);
+    console.error(`\nRust crates not allowed for an Apache-2.0 release:`);
     for (const p of badCrates) console.error(`  ${p.name}@${p.version}: ${p.license}`);
     process.exit(1);
   }

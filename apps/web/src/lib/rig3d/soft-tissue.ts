@@ -109,12 +109,25 @@ export interface Rig3DSoftBodySpec {
   surfaceDepthMm?: number;
   /** Group for per-region jiggle/firmness and the Anatomy Detail body set; guessed from the id when missing. */
   region?: Rig3DSoftRegionGroup;
+  /** Include this attachment when the detail preset simulates only primary bodies. */
+  primaryBody?: boolean;
   /** Bones whose skin may be repainted (default: the parent bone and its parent). */
   paintBones?: string[];
   /** Peak painted weight at the anchor, 0..1 (default 1). */
   weight?: number;
+  /** Optional collision bounce restitution (0..0.85, default 0). */
+  restitution?: number;
   /** Refused on characters under 18 (add-on bodies). */
   adultOnly?: boolean;
+}
+
+export interface Rig3DSoftBodyImpactEvent {
+  bodyId: string;
+  otherId: string;
+  pointWorld: THREE.Vector3;
+  normalWorld: THREE.Vector3;
+  closingSpeedMS: number;
+  penetrationMm: number;
 }
 
 export interface Rig3DSoftBodyStatus {
@@ -558,6 +571,10 @@ export interface SoftTissueSystem {
   setWorldColliders(colliders: readonly Rig3DWorldCollider[]): void;
   /** Soft bodies that pressed on each other on the last update. */
   pairContacts(): Rig3DSoftBodyPairContact[];
+  /** Export active soft-body spheres as scene colliders for partner interaction. */
+  exportColliders(): Rig3DSceneCollider[];
+  /** Subscribe to rapid collision impacts (e.g. slap/rebound events). */
+  onImpact(cb: (ev: Rig3DSoftBodyImpactEvent) => void): () => void;
   /** Advance by dt after the body is posed; writes the spring bones. */
   update(dtSeconds: number): void;
   dispose(): void;
@@ -718,7 +735,8 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
   const restWorldOf = (idx: number, out: THREE.Matrix4) => out.copy(skeleton.boneInverses[idx]!).invert();
 
   const isActive = () => settings.secondaryMotion && pref.secondaryMotion && !pref.reducedMotion;
-  const regionAllowed = (r: Rig3DSoftRegionGroup) => detail.softTissueBodies === 'all' || r === 'chest' || r === 'glutes';
+  const regionAllowed = (r: Rig3DSoftRegionGroup, primaryBody?: boolean) =>
+    detail.softTissueBodies === 'all' || r === 'chest' || r === 'glutes' || primaryBody === true;
 
   const computeParams = (e: BodyEntry) => {
     const firm = settings.firmness[e.region] ?? 1;
@@ -776,13 +794,14 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
   const probe = new THREE.Vector3();
   // Bone colliders (the arms) are hard: the tissue is moved out of them. Scene colliders are a contact spring as stiff as
   // the tissue's own along the push, so the spring takes about half the overlap and the skin shapes round the rest.
-  const pushOut = (e: BodyEntry, placed: PlacedCollider, restPenMm: number, atSkin = false, softDt = 0) => {
+  const pushOut = (e: BodyEntry, placed: PlacedCollider, restPenMm: number, atSkin = false, softDt = 0, otherId = 'collider') => {
     probe.copy(com);
     const depth = e.spec.surfaceDepthMm;
     if (atSkin && depth !== undefined) probe.addScaledVector(tmpV3.copy(e.nLocal).applyQuaternion(parentQ), (depth - tissueRadiusMm(e.spec)) * MM);
     const sd = placedSignedDistanceMm(placed, probe, pushN);
     const penM = (tissueRadiusMm(e.spec) - sd - restPenMm) * MM;
     if (!(penM > 0)) return;
+    const worldPushN = pushN.clone();
     const dirL = pushN.applyQuaternion(parentQInv);
     if (softDt > 0) {
       const k = e.params.k;
@@ -793,6 +812,21 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       // Damped only while closing, so the tissue does not stick to a solid moving away.
       const f = kd * penM - (vn < 0 ? cd * vn : 0);
       e.state.v.addScaledVector(dirL, (f / e.params.massKg) * softDt);
+      if (vn < -0.18) {
+        const restit = clamp(e.spec.restitution ?? 0, 0, 0.85);
+        if (restit > 0) e.state.v.addScaledVector(dirL, -vn * restit);
+        if (impactListeners.size) {
+          const ev: Rig3DSoftBodyImpactEvent = {
+            bodyId: e.spec.id,
+            otherId,
+            pointWorld: probe.clone(),
+            normalWorld: worldPushN,
+            closingSpeedMS: -vn,
+            penetrationMm: penM / MM,
+          };
+          for (const cb of impactListeners) cb(ev);
+        }
+      }
       return;
     }
     e.state.x.addScaledVector(dirL, penM);
@@ -802,8 +836,9 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
     com.copy(e.state.x).applyQuaternion(parentQ).add(anchorW);
   };
   let worldColliders: readonly Rig3DWorldCollider[] = [];
-  let worldPlaced: Array<{ placed: PlacedCollider; regions?: Rig3DSoftRegionGroup[] }> = [];
+  let worldPlaced: Array<{ id: string; placed: PlacedCollider; regions?: Rig3DSoftRegionGroup[] }> = [];
   let lastPairs: Rig3DSoftBodyPairContact[] = [];
+  const impactListeners = new Set<(ev: Rig3DSoftBodyImpactEvent) => void>();
   const pairRestPen = new Map<string, number>();
   // Body-to-body (T-2548): two tissue spheres overlapping beyond their rest overlap are pushed apart equally, and
   // their closing speed along the line between them is taken out.
@@ -1207,6 +1242,29 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       worldColliders = list ?? [];
     },
     pairContacts: () => lastPairs.map((c) => ({ ...c, point: c.point.clone(), normal: c.normal.clone() })),
+    exportColliders: () => {
+      const out: Rig3DSceneCollider[] = [];
+      for (const e of bodies.values()) {
+        if (!e.enabled) continue;
+        const r = tissueRadiusMm(e.spec);
+        if (!(r > 1)) continue;
+        e.parent.updateWorldMatrix(true, false);
+        e.parent.matrixWorld.decompose(tmpV, parentQ, tmpS);
+        anchorW.copy(e.restLocal).addScaledVector(e.nLocal, e.leverM).applyMatrix4(e.parent.matrixWorld);
+        const liveComW = e.state.x.clone().applyQuaternion(parentQ).add(anchorW);
+        out.push({
+          id: `soft:${e.spec.id}`,
+          shape: { kind: 'sphere', radiusMm: r },
+          matrixWorld: new THREE.Matrix4().makeTranslation(liveComW.x, liveComW.y, liveComW.z),
+          adultOnly: e.spec.adultOnly,
+        });
+      }
+      return out;
+    },
+    onImpact(cb) {
+      impactListeners.add(cb);
+      return () => impactListeners.delete(cb);
+    },
     update(dtSeconds) {
       if (!bodies.size) return;
       const on = isActive();
@@ -1225,10 +1283,10 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
       const alpha = clamp(acc / h, 0, 1);
       // Scene colliders are what the scene asks for, at every detail level; the preset's collider switch covers the
       // bodies' own bone colliders (the arms), checked on every substep.
-      worldPlaced = worldColliders.map((w) => ({ placed: placeCollider(w.shape, w.matrixWorld), regions: w.regions }));
+      worldPlaced = worldColliders.map((w) => ({ id: w.id, placed: placeCollider(w.shape, w.matrixWorld), regions: w.regions }));
 
       for (const e of bodies.values()) {
-        const enabled = on && regionAllowed(e.region) && (settings.jigglePct[e.region] ?? 100) > 0;
+        const enabled = on && regionAllowed(e.region, e.spec.primaryBody) && (settings.jigglePct[e.region] ?? 100) > 0;
         if (!enabled) {
           if (e.enabled || e.state.x.lengthSq() > 0 || e.state.twist !== 0) {
             resetState(e);
@@ -1327,7 +1385,7 @@ export function createSoftTissueSystem(opts: SoftTissueSystemOptions): SoftTissu
             if (!b) continue;
             pushOut(e, placeBoneCollider(c, b.matrixWorld), e.colliderRestPen[ci] ?? 0);
           }
-          for (const w of worldPlaced) if (!w.regions || w.regions.includes(e.region)) pushOut(e, w.placed, 0, true, h);
+          for (const w of worldPlaced) if (!w.regions || w.regions.includes(e.region)) pushOut(e, w.placed, 0, true, h, w.id);
         }
         e.comW.copy(e.state.x).applyQuaternion(parentQ).add(anchorW);
         e.parentQW.copy(parentQ);

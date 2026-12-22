@@ -48,22 +48,32 @@ export interface PortEndInstance {
   object?: THREE.Object3D;
   /** Called each frame with the solver metrics and the live canal-end centre (model space). */
   update?: (metrics: Rig3DPortMetrics, endCenter: THREE.Vector3) => void;
+  /** Called when the enclosing port switches between culled rest and awake interior visibility. */
+  setVisible?: (visible: boolean, inspect?: { xray: boolean; cutaway: boolean; interior: boolean }) => void;
   dispose?: () => void;
 }
 
 export interface Rig3DPortSpec extends Rig3DPortSolverSpec {
+  /** Optional distal connection for an enabled inspection model. */
+  digestiveOutlet?: boolean;
   /** 'oral' | add-on ids | custom. */
   id: string;
   label?: string;
   /** Surface region the rim is cut into. */
   regionId: string;
   adultOnly?: boolean;
+  /** Optional skeleton joint for the deep wall, closure and inspection frame. Defaults to the hips. */
+  interiorBoneIndex?: number;
   /** Shift of the opening from the region centre, in the region's tangent frame (mm). */
   offsetMm?: { u?: number; v?: number };
   /** Minimum radius in mm reserved for the moving skin around a small but extensible opening. */
   skirtRadiusMm?: number;
+  /** Optional lateral (tangent-u) radius in mm reserved for the moving skin around wide openings. */
+  skirtRadiusUMm?: number;
   /** Optional smaller skin reserve to try once when the preferred cut has no valid closed loop. */
   fallbackSkirtRadiusMm?: number;
+  /** Minimum clearance in the tangent plane for a small extensible rim on curved skin. */
+  projectedClearanceMm?: number;
   /** Optional model-axis radii of the skin supported by the pelvis as a leg bends inward. */
   hipSupportMm?: HipSupportZone['radiusMm'];
   /** Optional additional footprint for a leg turned strongly inward. Requires hipSupportMm. */
@@ -80,9 +90,30 @@ export interface Rig3DPortSpec extends Rig3DPortSolverSpec {
   canal: Rig3DPortSolverSpec['canal'] & {
     /** Centreline at normalised depth s ∈ [0, 1], in mm in the region's tangent frame (x = u, y = v, z = outward). */
     centerline?: (s: number) => THREE.Vector3;
+    /** Optional centerline offsets in model bind axes (mm), independent of local surface tilt. */
+    modelCenterlineMm?: (s: number) => THREE.Vector3;
     /** Pose-dependent end displacement in tangent millimetres. The rim stays welded. */
     bendMm?: () => { u: number; v: number };
-    rugae?: { count: number; depthMm: number };
+    rugae?: {
+      count: number;
+      depthMm: number;
+      profile?:
+        | 'smooth'
+        | 'staggered-columns'
+        | 'entry-columns'
+        | 'ribbed'
+        | 'spiral'
+        | 'segmented-rings'
+        | 'honeycomb'
+        | 'chevron'
+        | 'fluted'
+        | 'nubbed'
+        | 'muscular-rings'
+        | 'knot-chamber'
+        | 'tapered-snug';
+      twistTurns?: number;
+      customReliefMm?: (s: number, theta: number, stretch01: number) => number;
+    };
     /** Close the canal end with a vault. Otherwise the end stays open for an end structure. */
     closedEnd?: boolean;
   };
@@ -91,7 +122,24 @@ export interface Rig3DPortSpec extends Rig3DPortSolverSpec {
   afterContacts?: () => void;
   /** Optional closed structure at the canal end (e.g. an add-on's internal organ), skinned to the same bones. */
   endStructure?: (ctx: PortEndCtx) => PortEndInstance;
-  materials?: { rimHex?: string; canalHex?: string; deepHex?: string; wetness?: number };
+  materials?: {
+    rimHex?: string;
+    canalHex?: string;
+    deepHex?: string;
+    wetness?: number;
+    preserveRegionTint?: boolean;
+    /** Retain authored pigments at the entrance and far end through finish shading. */
+    pigment?: readonly [boolean, boolean];
+    /** Use the rim color on the lip itself and blend into the wall. */
+    tintLip?: boolean;
+    /** Pigment of the surrounding surface on the new transition rows. */
+    surround?: { colorHex: string; strength: number };
+    style?: 'default' | 'metallic' | 'synthetic' | 'luminous' | 'gloss' | 'silicone' | 'elastomer' | 'bio-gel';
+    metalness?: number;
+    roughness?: number;
+    emissiveHex?: string;
+    emissiveIntensity?: number;
+  };
 }
 
 export interface Rig3DPortFrame {
@@ -106,6 +154,7 @@ export interface Rig3DPortFrame {
 export interface Rig3DPortBinding {
   readonly id: string;
   readonly adultOnly: boolean;
+  readonly status?: Rig3DPortStatus;
   /** Optional auxiliary surface displacement in the moving socket frame, mm. */
   pathOffsetMm?: (s: number) => { u: number; v: number };
   /** Replace the contacts of one channel (default 'default'); the solver sees the union of all channels. */
@@ -120,6 +169,10 @@ export interface Rig3DPortBinding {
   refreshSections?: () => void;
   /** Opening frame: position, outward axis and up. In model space, or a bone's local space when given its inverse bind. */
   socketLocal: (boneInverse?: THREE.Matrix4) => Rig3DOrificeSocket;
+  /** Canal centerline point at normalised depth s (0..1), in bone-local or model space. */
+  centerAtLocal?: (s: number, boneInverse?: THREE.Matrix4, out?: THREE.Vector3) => THREE.Vector3;
+  /** Current solved canal length (mm). */
+  canalLengthMm?: () => number;
 }
 
 export type Rig3DPortStatus = 'pending' | 'ready' | 'missing-region' | 'cut-failed' | 'disposed';
@@ -133,6 +186,10 @@ export interface Rig3DPortHandle extends Rig3DPortBinding {
   centerAt: (s: number, out?: THREE.Vector3) => THREE.Vector3;
   /** Live centre and rest cross-section frame at normalised depth (model space). */
   frameAt: (s: number) => Rig3DPortFrame;
+  /** Live centre and rest cross-section frame transformed into bone-local space when given boneInverse. */
+  frameAtLocal: (s: number, boneInverse?: THREE.Matrix4) => Rig3DPortFrame;
+  /** Flush outer-skin surface frame at the live rim centroid (axis = outer skin normal, up = +v, right = +u). */
+  surfaceFrameAtLocal: (boneInverse?: THREE.Matrix4) => Rig3DPortFrame;
   dispose: () => void;
 }
 
@@ -177,9 +234,12 @@ interface PortBuild {
   apex: number;
   /** Triangles whose normals the rim needs (the skin annulus), as index triples. */
   rimTris: Uint32Array;
+  /** Later cuts sharing skin with this wall and requesting clearance. */
+  neighbors?: PortEntry[];
   /** Rest rim positions (m), 3 per sample. */
   rimRest: Float32Array;
   lastRim?: Float32Array;
+  axialSamples?: Float32Array;
   repairSeam?: () => void;
   guardSkirt?: () => void;
   seam?: { rim: Float32Array; rimNormals: Float32Array; skirt: Float32Array; skirtNormals: Float32Array };
@@ -189,6 +249,13 @@ interface PortBuild {
   skirtRadiusMm: number;
   skirtT: Float32Array;
   skirtRest: Float32Array;
+  /** Fixed outer cut-loop positions (m), 3 per sample. */
+  loopRest: Float32Array;
+  /** Canal index counts for O(1) draw-group culling: shallow folds (rings 0..3) vs full canal + cap. */
+  shallowTriIndexCount: number;
+  fullTriIndexCount: number;
+  /** True once resting closed vertices & normals have been synced and require no rewrite until wake/contact. */
+  restSynced?: boolean;
 }
 
 function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.Vector3, N: THREE.Vector3, live?: PortBuild) {
@@ -196,6 +263,12 @@ function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.V
   const cl = (s: number, out: THREE.Vector3) => {
     let p: THREE.Vector3 | undefined;
     try {
+      p = spec.canal.modelCenterlineMm?.(s);
+      if (p && Number.isFinite(p.x + p.y + p.z)) {
+        return out.copy(p).multiplyScalar(MM)
+          .addScaledVector(U, (live?.bendU ?? 0) * s * s * MM)
+          .addScaledVector(V, (live?.bendV ?? 0) * s * s * MM);
+      }
       p = spec.canal.centerline?.(s);
     } catch {
       p = undefined;
@@ -243,8 +316,11 @@ function ringFrames(spec: Rig3DPortSpec, R: number, U: THREE.Vector3, V: THREE.V
     if (y.lengthSq() < 1e-8) y.crossVectors(x, t);
     y.normalize();
     t.toArray(tan, k * 3);
-    x.toArray(e1, k * 3);
-    y.toArray(e2, k * 3);
+    // Keep the first ring welded to the skin even for a slanted path.
+    // The path tangent still drives inspection and contact orientation.
+    const atSkin = k === 0 && spec.canal.modelCenterlineMm;
+    (atSkin ? U : x).toArray(e1, k * 3);
+    (atSkin ? V : y).toArray(e2, k * 3);
   }
   return { center, tan, e1, e2 };
 }
@@ -276,6 +352,9 @@ function cutOpening(
   N: THREE.Vector3,
   ra: number,
   rb: number,
+  projectedClearance = 0,
+  compactSeed = false,
+  denseNeighbor = false,
 ): CutResult | null {
   const tris = edit.triangles;
   const nt = tris.length / 3;
@@ -306,11 +385,12 @@ function cutOpening(
   let edgeSum = 0;
   let edgeN = 0;
   const near = 2 * Math.max(ra, rb) + 15;
-  // Candidates: the region's triangles plus two rings of neighbouring skin, so a coarse mesh (low detail presets)
-  // still leaves room around the opening for the repair loop.
+  // Include the two neighboring skin rows needed to repair the boundary.
+  // A projected cut can also cross a previously generated skirt with up to nine rows
+  // and its transition. Keep all normal edge and ownership checks below.
   {
     const wantW = new Uint8Array(vc);
-    for (let ring = 0; ring <= 2; ring++) {
+    for (let ring = 0; ring <= (denseNeighbor ? 12 : projectedClearance ? 7 : 2); ring++) {
       for (let t = 0; t < nt; t++) {
         const a = tris[t * 3]!;
         const b = tris[t * 3 + 1]!;
@@ -346,7 +426,7 @@ function cutOpening(
     }
   }
   const edgeMm = edgeN ? edgeSum / edgeN : 10;
-  const margin = Math.max(3, edgeMm);
+  const margin = compactSeed ? 0 : Math.max(3, edgeMm);
   const ca = ra + margin;
   const cb = rb + margin;
 
@@ -585,6 +665,21 @@ function cutOpening(
     for (const w of degree.keys()) {
       if ((fu[w]! / ra) ** 2 + (fv[w]! / rb) ** 2 < 1.6) bad.add(w);
     }
+    // Geodesic distance can substantially overestimate the available room on a
+    // crease. Check the closest point on each boundary edge in the plane where
+    // the rim actually moves. Keep growth local to the connected cut.
+    if (projectedClearance > 0) {
+      for (const [a, edges] of bnd) {
+        for (const { to: b } of edges) {
+          const x = lu[a]!,
+            y = lv[a]!;
+          const dx = lu[b]! - x,
+            dy = lv[b]! - y;
+          const t = clamp(-(x * dx + y * dy) / Math.max(1e-12, dx * dx + dy * dy), 0, 1);
+          if (Math.hypot(x + t * dx, y + t * dy) < projectedClearance) bad.add(t < 0.5 ? a : b);
+        }
+      }
+    }
     if (!bad.size) {
       // 4. Chain into one loop following the kept triangles' winding.
       const loop: number[] = [];
@@ -638,12 +733,30 @@ function cutOpening(
                 B.push(ea[j]!);
               }
             }
+            // On curved skin, consecutive rows can form a
+            // narrow finger pointing back across this opening. Absorb the
+            // tip only when its full neighborhood is interior skin.
+            if (projectedClearance && iter < 16) {
+              for (let k = 0; k < L.length; k++) {
+                const a = L[k]!,
+                  b = L[(k + 1) % L.length]!;
+                if (lu[a]! * lv[b]! >= lv[a]! * lu[b]!) continue;
+                const tip = Math.hypot(lu[a]!, lv[a]!) < Math.hypot(lu[b]!, lv[b]!) ? a : b;
+                const star = vertTris.get(tip);
+                if (star?.every((t) => neighbours(t, nb).length === 3 && nb.every((n) => cand[n]))) bad.add(tip);
+              }
+              if (bad.size) {
+                for (const w of bad) for (const t of vertTris.get(w) ?? []) removed[t] = 1;
+                continue;
+              }
+            }
             // Monotonised cumulative angle, rescaled to exactly one turn.
-            const a0 = Math.atan2(fv[L[0]!]!, fu[L[0]!]!);
+            const theta = (w: number) => (projectedClearance ? Math.atan2(lv[w]!, lu[w]!) : Math.atan2(fv[w]!, fu[w]!));
+            const a0 = theta(L[0]!);
             const steps: number[] = [0];
             let cum = 0;
             for (let i = 1; i <= L.length; i++) {
-              let d = Math.atan2(fv[L[i % L.length]!]!, fu[L[i % L.length]!]!) - Math.atan2(fv[L[i - 1]!]!, fu[L[i - 1]!]!);
+              let d = theta(L[i % L.length]!) - theta(L[i - 1]!);
               d = Math.atan2(Math.sin(d), Math.cos(d));
               cum += Math.max(d, 2e-3);
               steps.push(cum);
@@ -758,7 +871,9 @@ function buildPort(
   spec: Rig3DPortSpec,
   rings: number,
   radial: number,
-  hipsBone: number,
+  interiorBone: number,
+  adjacentCut = false,
+  guideContour = false,
 ): { build: PortBuild | null; status: Rig3DPortStatus } {
   const region = edit.region(spec.regionId);
   if (!region) return { build: null, status: 'missing-region' };
@@ -772,7 +887,9 @@ function buildPort(
     .addScaledVector(f.u, (spec.offsetMm?.u ?? 0) * MM)
     .addScaledVector(f.v, (spec.offsetMm?.v ?? 0) * MM);
   const snapped = snapToSkin(edit, region, wanted, f.normal, Math.max(ra, rb) * 2 + 8);
-  const frame = surfaceFrame(snapped.origin, snapped.normal);
+  // On a folded surface a nearby wall can dominate the sampled normal.
+  // A model-space path retains the authored orientation of its footprint.
+  const frame = surfaceFrame(snapped.origin, spec.canal.modelCenterlineMm ? f.normal : snapped.normal);
   // Keep the port's tangent orientation aligned with its parent surface region so small normal tilts
   // across horizontal skin never trip surfaceFrame's v.y sign flip and rotate the port 180°.
   if (frame.v.dot(f.v) < 0) frame.v.negate();
@@ -784,15 +901,55 @@ function buildPort(
   // cutOpening only replaces triangles after all boundary checks pass.
   // A coarse replan may reach a neighbouring opening. Allow one opt-in
   // retry on the unchanged mesh, preserving the actual rim dimensions.
-  const attempt = (radius: number) => cutOpening(edit, region, origin, U, V, N, Math.max(ra, radius), Math.max(rb, radius));
+  const attempt = (radius: number, uRadius = spec.skirtRadiusUMm ?? radius, clearance = 0, compactSeed = false) =>
+    cutOpening(edit, region, origin, U, V, N, Math.max(ra, uRadius), Math.max(rb, radius), clearance, compactSeed);
   let reserve = clamp(spec.skirtRadiusMm ?? 3, 3, 25);
-  let cut = attempt(reserve);
+  // Grow from the original seed to avoid cutting through a nearby boundary
+  // on coarse meshes. Keep the original unmodified cut as a last resort.
+  let clearance = spec.projectedClearanceMm ?? 0;
+  let cut = attempt(reserve, spec.skirtRadiusUMm, clearance);
+  if (!cut && clearance) {
+    clearance = 0;
+    cut = attempt(reserve);
+  }
   const fallback = spec.fallbackSkirtRadiusMm;
   if (!cut && fallback !== undefined && fallback >= 3 && fallback < reserve) {
     reserve = fallback;
-    cut = attempt(reserve);
+    const fallbackU = spec.skirtRadiusUMm !== undefined ? Math.min(spec.skirtRadiusUMm, fallback * 1.25) : fallback;
+    cut = attempt(reserve, fallbackU);
+    // Dense rows on a neighboring skirt can reach the expanded seed.
+    // Retry from the requested footprint, retaining all loop checks.
+    if (!cut && Nr >= 32) cut = attempt(reserve, fallbackU, 0, true);
+    // Only widen the candidate search after both local seeds fail.
+    // The extra rows let a dense neighboring join supply a closed boundary.
+    if (!cut && Nr >= 32 && !spec.projectedClearanceMm) {
+      cut = cutOpening(edit, region, origin, U, V, N, Math.max(ra, fallbackU), Math.max(rb, reserve), 0, true, true);
+    }
+  }
+  if (!cut && spec.projectedClearanceMm) {
+    // On coarse skin, adding an average edge length to the initial seed
+    // can reach the open boundary of a neighboring wall. Grow from the
+    // required footprint instead, keeping all loop and ownership checks.
+    clearance = spec.projectedClearanceMm;
+    cut = attempt(reserve, spec.skirtRadiusUMm, clearance, true);
+    if (!cut) {
+      clearance = 0;
+      cut = attempt(reserve, spec.skirtRadiusUMm, 0, true);
+    }
   }
   if (!cut) return { build: null, status: 'cut-failed' };
+  // A dense fallback footprint needs the same neighboring skin repair
+  // even when the port does not request projected clearance.
+  if ((clearance || (guideContour && Nr >= 32 && fallback !== undefined && !spec.projectedClearanceMm)) && edit.preserveClearance) {
+    // The global body repair runs after cutting. Its neighboring faces may
+    // otherwise drag a shared vertex back inside the projected opening.
+    const outward = new THREE.Vector3();
+    for (const i of cut.loop) {
+      edit.position(i, outward).sub(origin);
+      outward.addScaledVector(N, -outward.dot(N));
+      edit.preserveClearance(i, outward, (clearance || Math.max(ra, rb)) * MM, Nr, !clearance);
+    }
+  }
   // UV of a point near a skin vertex, extrapolated with the texture's local gradient: an original triangle that
   // uses this exact vertex (so the same side of any UV seam) gives uv as an affine function of (u, v) in the
   // opening's tangent plane. Keeps the skin texture continuous across the annulus instead of smearing it.
@@ -931,6 +1088,8 @@ function buildPort(
   const { center, tan, e1, e2 } = ringFrames(spec, R, U, V, N);
   const tints = spec.materials ?? {};
   const rimColor = tints.rimHex ? new THREE.Color(tints.rimHex) : null;
+  const surround = tints.surround;
+  const surroundColor = surround && surround.strength > 0 ? new THREE.Color(surround.colorHex) : null;
   const canalColor = new THREE.Color(tints.canalHex ?? '#c77b80');
   const deepColor = new THREE.Color(tints.deepHex ?? '#a2525d');
   const tmpColor = new THREE.Color();
@@ -997,7 +1156,7 @@ function buildPort(
       .addScaledVector(V, r * Math.sin(th) * MM)
       .addScaledVector(N, rimW[j]!);
     const vi = edit.appendVertex(rimSrc[j]!, { position: pos, normal: N, uv: rimUv[j], skin: rimSkin[j] });
-    if (rimColor) edit.setTint(vi, rimColor.r, rimColor.g, rimColor.b, 0.85);
+    if (rimColor) edit.setTint(vi, rimColor.r, rimColor.g, rimColor.b, 1.0);
     rimRest[j * 3] = pos.x;
     rimRest[j * 3 + 1] = pos.y;
     rimRest[j * 3 + 2] = pos.z;
@@ -1012,8 +1171,8 @@ function buildPort(
     edit.position(c, pc).sub(pa);
     return pb.cross(pc).dot(expect) >= 0 ? [a, b, c] : [a, c, b];
   };
-  // Canal rings 1..R-1, skinned from the rim weights toward the hips.
-  const hipsSkin = { indices: [hipsBone, 0, 0, 0], weights: [1, 0, 0, 0] };
+  // Canal rings 1..R-1, skinned from the rim weights toward the interior joint.
+  const interiorSkin = { indices: [interiorBone, 0, 0, 0], weights: [1, 0, 0, 0] };
   const nrm = new THREE.Vector3();
   const ringVert = (k: number, j: number) => (k === 0 ? start + j : start + Nr + (k - 1) * Nr + j);
   for (let k = 1; k < R; k++) {
@@ -1031,8 +1190,9 @@ function buildPort(
         origin.z + center[k * 3 + 2]! + (c * e1[k * 3 + 2]! + sn * e2[k * 3 + 2]!) * r + N.z * rimW[j]! * fade,
       );
       nrm.set(-(c * e1[k * 3]! + sn * e2[k * 3]!), -(c * e1[k * 3 + 1]! + sn * e2[k * 3 + 1]!), -(c * e1[k * 3 + 2]! + sn * e2[k * 3 + 2]!));
-      const vi = edit.appendVertex(rimSrc[j]!, { position: pos, normal: nrm, uv: rimUv[j], skin: blendSkin(rimSkin[j]!, hipsSkin, blend) });
+      const vi = edit.appendVertex(rimSrc[j]!, { position: pos, normal: nrm, uv: rimUv[j], skin: blendSkin(rimSkin[j]!, interiorSkin, blend) });
       tmpColor.copy(canalColor).lerp(deepColor, s);
+      if (rimColor && tints.tintLip && k < 2) tmpColor.lerp(rimColor, 1 - k / 2);
       edit.setTint(vi, tmpColor.r, tmpColor.g, tmpColor.b, 1);
     }
   }
@@ -1040,7 +1200,7 @@ function buildPort(
   const endTan = new THREE.Vector3().fromArray(tan, (R - 1) * 3);
   if (spec.canal.closedEnd) {
     pos.fromArray(center, (R - 1) * 3).add(origin);
-    apex = edit.appendVertex(rimSrc[0]!, { position: pos, normal: endTan.clone().negate(), uv: rimUv[0], skin: hipsSkin });
+    apex = edit.appendVertex(rimSrc[0]!, { position: pos, normal: endTan.clone().negate(), uv: rimUv[0], skin: interiorSkin });
     edit.setTint(apex, deepColor.r, deepColor.g, deepColor.b, 1);
   }
   // Canal triangles face the lumen.
@@ -1053,6 +1213,7 @@ function buildPort(
     if (direct) canal.push(a, b, c);
     else canal.push(a, c, b);
   };
+  const shallowRings = Math.min(3, R - 1);
   for (let k = 0; k < R - 1; k++) {
     for (let j = 0; j < Nr; j++) {
       const j1 = (j + 1) % Nr;
@@ -1064,6 +1225,7 @@ function buildPort(
       wall(b, d, c);
     }
   }
+  const shallowTriIndexCount = Math.min(canal.length, shallowRings * Nr * 6);
   if (apex >= 0) {
     for (let j = 0; j < Nr; j++) wall(apex, ringVert(R - 1, j), ringVert(R - 1, (j + 1) % Nr));
   }
@@ -1081,33 +1243,50 @@ function buildPort(
     return { p: pA.lerp(pB, t), ia, ib, t };
   };
   const loopPts = Array.from({ length: Nr }, (_, j) => loopPoint(j));
+  const loopRest = new Float32Array(Nr * 3);
+  for (let j = 0; j < Nr; j++) {
+    const p = loopPts[j]!.p;
+    loopRest[j * 3] = p.x;
+    loopRest[j * 3 + 1] = p.y;
+    loopRest[j * 3 + 2] = p.z;
+  }
   const gaps = loopPts.map((lp, j) => {
     gp.copy(lp.p).sub(origin);
     return Math.hypot(gp.dot(U) - planarRim(j)[0], gp.dot(V) - planarRim(j)[1]);
   });
   const medianGap = [...gaps].sort((x, y) => x - y)[Math.floor(Nr / 2)]!;
-  // Match the radial spacing of a wide skirt to its coarse circumference.
-  // This keeps the cut in budget without dropping wall rings or the seam.
-  const maxRows = spec.skirtRadiusMm && Nr <= 16 ? 1 : 3;
-  const K = Math.max(0, Math.min(maxRows, Math.round(medianGap / (4 * MM)) - 1));
+  // Dense radial sampling needs shorter steps across a wide join too.
+  // Keep the low-detail budgets and the existing wall resolution intact.
+  const dense = !!spec.skirtRadiusMm && Nr >= 32;
+  const pitch = dense ? (Nr >= 48 ? 1.85 : 2.15) : 4;
+  const maxRows = dense ? (Nr >= 48 ? 9 : 5) : spec.skirtRadiusMm && Nr <= 16 ? (adjacentCut ? 2 : 1) : 3;
+  const K = Math.max(0, Math.min(maxRows, Math.round(medianGap / (pitch * MM)) - 1));
   const skirtStart = edit.vertexCount;
-  const skirtT = new Float32Array(K);
+  // An isolated long spoke can reach past a neighbor on the first row.
+  // Limit its step to the mean of the adjoining spans there, then ease
+  // back to the boundary. Keep the last row and the outer seam fixed.
+  const skirtT = new Float32Array(K * Nr);
   const skirtRest = new Float32Array(K * Nr * 3);
   const prevH = Array.from(rimW);
   for (let m = 1; m <= K; m++) {
-    const t = m / (K + 1);
-    skirtT[m - 1] = t;
+    const step = Math.pow(m / (K + 1), dense ? 1.35 : 1.65);
     for (let j = 0; j < Nr; j++) {
+      const gap = gaps[j]!;
+      const local = (gaps[(j + Nr - 1) % Nr]! + gaps[(j + 1) % Nr]!) / 2;
+      const peak = dense && K >= 3 && gap > local && gap > 0 ? (gap - local) / gap : 0;
+      const t = step * (1 - peak * (K - m) / Math.max(K - 1, 1));
+      skirtT[(m - 1) * Nr + j] = t;
       const lp = loopPts[j]!;
       gp.copy(lp.p).sub(origin);
       const [rxp, ryp] = planarRim(j);
       const x = rxp + (gp.dot(U) - rxp) * t;
       const y = ryp + (gp.dot(V) - ryp) * t;
       const smp = sampleSkin(x, y, prevH[j]! + (gp.dot(N) - prevH[j]!) * (1 / (K + 2 - m)));
+      let skirtIdx = -1;
       if (smp) {
         const at = sampleAttrs(smp);
         prevH[j] = smp.h;
-        edit.appendVertex(at.src, { position: at.position, normal: at.normal, uv: at.uv, skin: at.skin });
+        skirtIdx = edit.appendVertex(at.src, { position: at.position, normal: at.normal, uv: at.uv, skin: at.skin });
         pos.copy(at.position);
       } else {
         pos.fromArray(rimRest, j * 3).lerp(lp.p, t);
@@ -1115,14 +1294,26 @@ function buildPort(
         const uvB = edit.uv(lp.ib);
         const uvL: [number, number] = [uvA[0] + (uvB[0] - uvA[0]) * lp.t, uvA[1] + (uvB[1] - uvA[1]) * lp.t];
         const uvR = rimUv[j]!;
-        edit.appendVertex(lp.ia, {
+        skirtIdx = edit.appendVertex(lp.ia, {
           position: pos,
           normal: N,
           uv: [uvR[0] + (uvL[0] - uvR[0]) * t, uvR[1] + (uvL[1] - uvR[1]) * t],
           skin: blendSkin(rimSkin[j]!, blendSkin(edit.skin(lp.ia), edit.skin(lp.ib), lp.t), t),
         });
       }
+      // Appended vertices are outside the original region's vertex list.
+      // Composite the rim over the surrounding pigment on these rows too.
+      if (surroundColor && surround) {
+        const rimWeight = rimColor && m === 1 && !tints.preserveRegionTint ? 0.42 * (1 - t) : 0;
+        const coverage = rimWeight + (1 - rimWeight) * surround.strength;
+        tmpColor.copy(surroundColor);
+        if (rimColor) tmpColor.lerp(rimColor, rimWeight / coverage);
+        edit.setTint(skirtIdx, tmpColor.r, tmpColor.g, tmpColor.b, coverage);
+      } else if (rimColor && m === 1 && skirtIdx >= 0 && !tints.preserveRegionTint) {
+        edit.setTint(skirtIdx, rimColor.r, rimColor.g, rimColor.b, 0.42 * (1 - t));
+      }
       const o = ((m - 1) * Nr + j) * 3;
+      if (dense) edit.followEdge?.(skirtIdx, lp.ia, lp.ib, lp.t, t);
       skirtRest[o] = pos.x;
       skirtRest[o + 1] = pos.y;
       skirtRest[o + 2] = pos.z;
@@ -1130,7 +1321,7 @@ function buildPort(
   }
   const skirtVert = (m: number, j: number) => (m === 0 ? start + j : skirtStart + (m - 1) * Nr + j);
   const outer = (j: number) => skirtVert(K, j);
-  // Zip the outermost ring to the loop.
+  // Zip the outermost ring to the loop with uniform topological winding so steep creases never flip individual faces.
   const annulus: number[] = [];
   for (let m = 0; m < K; m++) {
     for (let j = 0; j < Nr; j++) {
@@ -1139,7 +1330,7 @@ function buildPort(
       const b = skirtVert(m, j1);
       const c = skirtVert(m + 1, j);
       const d = skirtVert(m + 1, j1);
-      annulus.push(...(m === 0 ? join(a, b, c) : oriented(a, b, c, N)), ...oriented(b, d, c, N));
+      annulus.push(...join(a, b, c), ...(direct ? [b, c, d] : [b, d, c]));
     }
   }
   let j0 = 0;
@@ -1160,6 +1351,72 @@ function buildPort(
     while (th >= a0 + TAU) th -= TAU;
     return th + Math.floor(step / Nr) * TAU;
   };
+  // For an opening that expands across a curved patch, matching by polar
+  // angle alone can join an outer edge to the wrong side of a fold. Find
+  // the cheapest monotone strip over both the rest and expanded surfaces.
+  // Each transition consumes exactly one boundary edge, preserving UV seams.
+  const strip = () => {
+    // A coarse neighbor also supplies the boundary for the next cut.
+    if (!K || (!clearance && !adjacentCut)) return null;
+    const inner = Array.from({ length: Nr }, (_, j) => edit.position(outer(j), new THREE.Vector3()));
+    const loaded = inner.map((p, j) => {
+      const q = p.clone().sub(origin);
+      const tangent = q.clone().addScaledVector(N, -q.dot(N)).normalize();
+      const offset = (clearance * MM - q.dot(tangent)) * (1 - skirtT[(K - 1) * Nr]!);
+      return p.clone().addScaledVector(tangent, Math.max(0, offset));
+    });
+    const boundary = cut.edgeA.map((i) => edit.position(i, new THREE.Vector3()));
+    const x = new THREE.Vector3(),
+      y = new THREE.Vector3(),
+      normal = new THREE.Vector3();
+    const cost = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+      x.subVectors(b, a);
+      y.subVectors(c, a);
+      normal.crossVectors(x, y);
+      const area = normal.length();
+      // Score the same winding that join() and the outer strip emit. On
+      // a mirrored frame the uncorrected cross product points inward.
+      const facing = (direct ? 1 : -1) * normal.dot(N) / Math.max(1e-16, area);
+      const aspect = (x.lengthSq() + y.lengthSq() + b.distanceToSquared(c)) / Math.max(1e-16, area);
+      return aspect + 60 * Math.max(0, 0.1 - facing);
+    };
+    const stride = Nr + 1;
+    const score = new Float64Array((M + 1) * stride).fill(Infinity);
+    const advance = new Uint8Array(score.length);
+    score[0] = 0;
+    for (let i = 0; i <= M; i++) {
+      const a = boundary[i % M]!,
+        b = boundary[(i + 1) % M]!;
+      for (let j = 0; j <= Nr; j++) {
+        const at = i * stride + j;
+        if (!Number.isFinite(score[at])) continue;
+        const k = (j0 + j) % Nr,
+          next = (k + 1) % Nr;
+        if (i < M) {
+          const v = score[at]! + cost(a, b, inner[k]!) + cost(a, b, loaded[k]!);
+          if (v < score[at + stride]!) {
+            score[at + stride] = v;
+            advance[at + stride] = 1;
+          }
+        }
+        if (j < Nr) {
+          const v = score[at]! + cost(inner[next]!, inner[k]!, a) + cost(loaded[next]!, loaded[k]!, a);
+          if (v < score[at + 1]!) {
+            score[at + 1] = v;
+            advance[at + 1] = 0;
+          }
+        }
+      }
+    }
+    const steps = new Uint8Array(M + Nr);
+    let cursor = score.length - 1;
+    for (let n = steps.length - 1; n >= 0; n--) {
+      steps[n] = advance[cursor]!;
+      cursor -= steps[n] ? stride : 1;
+    }
+    return steps;
+  };
+  const steps = strip();
   let li = 0;
   let rj = 0;
   while (li < M || rj < Nr) {
@@ -1169,20 +1426,26 @@ function buildPort(
     // Match the midpoint of each edge to the nearest opposite sample. Comparing
     // only endpoints fans a long outer edge back to a distant inner vertex.
     const loopAngle = li < M ? cut.angle[li]! : a0 + TAU;
-    if (nextLoop + loopAngle <= nextRim + rimAngle(rj)) {
-      const t = oriented(cut.edgeA[li % M]!, cut.edgeB[li % M]!, rimCur, N);
-      annulus.push(...t);
+    if (steps ? steps[li + rj] : nextLoop + loopAngle <= nextRim + rimAngle(rj)) {
+      const ea = cut.edgeA[li % M]!;
+      const eb = cut.edgeB[li % M]!;
+      annulus.push(...(direct ? [ea, eb, rimCur] : [ea, rimCur, eb]));
       li++;
     } else {
       const rimNext = outer((j0 + rj + 1) % Nr);
-      const t = K === 0 ? join(rimCur, rimNext, cut.edgeA[li % M]!) : oriented(cut.edgeA[li % M]!, rimCur, rimNext, N);
-      annulus.push(...t);
+      annulus.push(...join(rimCur, rimNext, cut.edgeA[li % M]!));
       rj++;
     }
   }
   for (const v of annulus) edit.triangles.push(v);
 
-  edit.addTriangles(canal);
+  const canalMatKey =
+    tints.style && tints.style !== 'default'
+      ? `port:${tints.style}:${tints.style === 'luminous' || tints.style === 'bio-gel' ? (tints.emissiveHex ?? '') : ''}`
+      : 'default';
+  // Pool by the two flags only. The actual colors live in the vertex data.
+  const mask = (tints.pigment?.[0] ? 1 : 0) | (tints.pigment?.[1] ? 2 : 0);
+  edit.addTriangles(canal, mask && canalMatKey !== 'default' ? canalMatKey + '::::' + mask : canalMatKey, spec.id);
   return {
     status: 'ready',
     build: {
@@ -1206,9 +1469,12 @@ function buildPort(
       rimRest,
       skirtStart,
       skirtRings: K,
-      skirtRadiusMm: reserve,
+      skirtRadiusMm: Math.max(reserve, clearance),
       skirtT,
       skirtRest,
+      loopRest,
+      shallowTriIndexCount,
+      fullTriIndexCount: canal.length,
     },
   };
 }
@@ -1226,7 +1492,27 @@ interface PortEntry {
   /** Solved since the last system update (controllers solve their own port before the system runs). */
   solved: boolean;
   end: PortEndInstance | null;
+  plugMesh?: THREE.SkinnedMesh | THREE.Mesh | null;
+  plugRadial?: number;
+  interiorVisible: boolean;
+  closedHoldSec: number;
+  needsWakeSync: boolean;
   handle: Rig3DPortHandle;
+}
+
+export interface PortInspectionState {
+  xray?: boolean;
+  cutaway?: boolean;
+  interiorPortId?: string | null;
+  continuationId?: string | null;
+  probeLight?: boolean;
+}
+
+export interface PortCullingStats {
+  totalPorts: number;
+  activeCanals: number;
+  culledCanals: number;
+  savedTriangles: number;
 }
 
 export interface TorsoPortSystem {
@@ -1236,9 +1522,13 @@ export interface TorsoPortSystem {
   list: () => Rig3DPortHandle[];
   /** Canal rings × radial samples (Anatomy Detail canalRings/canalRadial); changing it rebuilds live. */
   setTessellation: (rings: number, radial: number) => void;
+  /** Synchronize X-Ray, Cutaway, Interior Scope, and Probe Light visibility & cavity uniforms. */
+  setInspectionState: (opts: PortInspectionState) => void;
+  /** Per-port dynamic culling stats (culled closed resting canals & saved triangles). */
+  getCullingStats: () => PortCullingStats;
   /** A full skin rewrite has restored all dynamic seam vertices. */
   invalidateRims(): void;
-  afterContacts(signals?: Rig3DPoseSignals): void;
+  afterContacts(signals?: Rig3DPoseSignals, contactsDirty?: boolean): void;
   /** Solve every port not already solved this frame and write its vertices. */
   update: (dtSeconds: number) => void;
   dispose: () => void;
@@ -1253,6 +1543,10 @@ export interface TorsoPortSystemOptions {
   tessellation?: { rings: number; radial: number };
   /** False for characters under 18: adult-only contacts are dropped. Registration gating is the caller's job. */
   allowAdult?: boolean;
+  /** Optional shared shader uniforms driving realistic interior depth lighting. */
+  cavityUniforms?: { uCavityLight: { value: number }; uCavityAperture: { value: number } };
+  /** Optional host group & skeleton for lightweight opaque shadow plugs backing culled closed canals. */
+  plugTarget?: { parent: THREE.Object3D; skeleton?: THREE.Skeleton };
 }
 
 export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSystem {
@@ -1262,6 +1556,153 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
   let radial = Math.max(8, Math.floor(opts.tessellation?.radial ?? 32));
   const ports = new Map<string, PortEntry>();
   let offStage: (() => void) | null = null;
+  let repairDirty = true;
+  const inspectState: Required<PortInspectionState> = {
+    xray: false,
+    cutaway: false,
+    interiorPortId: null,
+    continuationId: null,
+    probeLight: false,
+  };
+  const syncCavityUniforms = () => {
+    const cu = opts.cavityUniforms;
+    if (!cu) return;
+    cu.uCavityLight.value = inspectState.xray || inspectState.cutaway || !!inspectState.interiorPortId || !!inspectState.probeLight ? 1 : 0;
+    let maxOpen01 = 0;
+    for (const e of ports.values()) {
+      if (e.status !== 'ready') continue;
+      const restMax = Math.max(e.spec.rim.restWidthMm, e.spec.rim.restHeightMm);
+      const dia = e.solver.metrics.diameterMm ?? 0;
+      const open01 = clamp((dia - restMax) / 28, 0, 1);
+      if (open01 > maxOpen01) maxOpen01 = open01;
+    }
+    cu.uCavityAperture.value = maxOpen01;
+  };
+  const plugMatsByHex = new Map<string, THREE.MeshBasicMaterial>();
+  const plugMatFor = (spec: Rig3DPortSpec): THREE.MeshBasicMaterial | null => {
+    if (!opts.plugTarget) return null;
+    const isDark =
+      spec.materials?.style === 'metallic' ||
+      spec.materials?.style === 'synthetic' ||
+      spec.materials?.style === 'silicone' ||
+      spec.materials?.style === 'elastomer';
+    const hex = spec.materials?.deepHex ?? (isDark ? '#141820' : '#0d0408');
+    let m = plugMatsByHex.get(hex);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide });
+      plugMatsByHex.set(hex, m);
+    }
+    return m;
+  };
+  const disposePlug = (e: PortEntry) => {
+    if (!e.plugMesh) return;
+    e.plugMesh.removeFromParent();
+    e.plugMesh.geometry.dispose();
+    e.plugMesh = null;
+    e.plugRadial = 0;
+  };
+  const interiorBone = (spec: Rig3DPortSpec) => {
+    const index = spec.interiorBoneIndex;
+    return index !== undefined && Number.isInteger(index) && opts.plugTarget?.skeleton?.bones[index] ? index : opts.hipsBoneIndex;
+  };
+  const syncPlugGeometry = (e: PortEntry) => {
+    const plugMat = plugMatFor(e.spec);
+    if (!opts.plugTarget || !plugMat || !e.build || e.build.rings < 2) return;
+    const b = e.build;
+    const Nr = b.radial;
+    const shallowIdx = Math.min(3, b.rings - 1);
+    const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!posAttr || b.start + b.rings * Nr > posAttr.count) return;
+    if (!e.plugMesh || e.plugRadial !== Nr) {
+      disposePlug(e);
+      const geo = new THREE.BufferGeometry();
+      const verts = new Float32Array((Nr + 1) * 3);
+      const skinIndices = new Uint16Array((Nr + 1) * 4);
+      const skinWeights = new Float32Array((Nr + 1) * 4);
+      for (let v = 0; v <= Nr; v++) {
+        skinIndices[v * 4] = Math.max(0, interiorBone(e.spec) | 0);
+        skinWeights[v * 4] = 1;
+      }
+      const indices: number[] = [];
+      for (let j = 0; j < Nr; j++) indices.push(Nr, j, (j + 1) % Nr);
+      geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      geo.setIndex(indices);
+      let mesh: THREE.SkinnedMesh | THREE.Mesh;
+      if (opts.plugTarget.skeleton) {
+        geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+        geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+        const sm = new THREE.SkinnedMesh(geo, plugMat);
+        sm.bind(opts.plugTarget.skeleton, new THREE.Matrix4());
+        mesh = sm;
+      } else {
+        mesh = new THREE.Mesh(geo, plugMat);
+      }
+      mesh.name = `port_cull_plug_${e.spec.id}`;
+      mesh.frustumCulled = false;
+      opts.plugTarget.parent.add(mesh);
+      e.plugMesh = mesh;
+      e.plugRadial = Nr;
+    }
+    const plugPos = e.plugMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const ringBase = b.start + shallowIdx * Nr;
+    const cx = b.origin.x + b.center[shallowIdx * 3]! * (e.solver.lengthMm / Math.max(1, e.spec.canal.lengthMm));
+    const cy = b.origin.y + b.center[shallowIdx * 3 + 1]! * (e.solver.lengthMm / Math.max(1, e.spec.canal.lengthMm));
+    const cz = b.origin.z + b.center[shallowIdx * 3 + 2]! * (e.solver.lengthMm / Math.max(1, e.spec.canal.lengthMm));
+    const tx = b.tan[shallowIdx * 3]!;
+    const ty = b.tan[shallowIdx * 3 + 1]!;
+    const tz = b.tan[shallowIdx * 3 + 2]!;
+    for (let j = 0; j < Nr; j++) {
+      const si = ringBase + j;
+      plugPos.setXYZ(j, posAttr.getX(si) + tx * 0.0008, posAttr.getY(si) + ty * 0.0008, posAttr.getZ(si) + tz * 0.0008);
+    }
+    plugPos.setXYZ(Nr, cx + tx * 0.004, cy + ty * 0.004, cz + tz * 0.004);
+    plugPos.needsUpdate = true;
+    e.plugMesh.visible = !e.interiorVisible;
+  };
+  const updatePortVisibility = (e: PortEntry, dt: number, immediateCull = false) => {
+    const b = e.build;
+    if (!b) return;
+    let activeContacts = 0;
+    for (const list of e.channels.values()) activeContacts += list.length;
+    const restMaxMm = Math.max(e.spec.rim.restWidthMm, e.spec.rim.restHeightMm);
+    const cullThresholdMm = Math.max(restMaxMm + 2.2, 5.2);
+    const metrics = e.solver.metrics;
+    const forceInspect = !!(inspectState.xray || inspectState.cutaway || (inspectState.interiorPortId && inspectState.interiorPortId === e.spec.id));
+    const wantsVisible =
+      forceInspect ||
+      activeContacts > 0 ||
+      (metrics.depthMm ?? 0) > 0.5 ||
+      (metrics.diameterMm ?? 0) > cullThresholdMm ||
+      (e.tone.open01 ?? 0) > 0.04;
+    if (wantsVisible) {
+      e.closedHoldSec = 0;
+      if (!e.interiorVisible) {
+        e.interiorVisible = true;
+        e.needsWakeSync = true;
+      }
+      // Only the final fan is replaced. Other canals keep their closure.
+      const connected = e.spec.digestiveOutlet && e.spec.canal.closedEnd && inspectState.continuationId === e.spec.id;
+      regions.setExtraGroupVisibleCount(e.spec.id, b.fullTriIndexCount - (connected ? b.radial * 3 : 0));
+    } else {
+      e.closedHoldSec = immediateCull ? 1 : e.closedHoldSec + Math.max(0, dt);
+      if (e.closedHoldSec >= 0.35) {
+        e.interiorVisible = false;
+        regions.setExtraGroupVisibleCount(e.spec.id, b.shallowTriIndexCount);
+      }
+    }
+    if (e.plugMesh) e.plugMesh.visible = !e.interiorVisible;
+    if (e.end?.setVisible) {
+      try {
+        e.end.setVisible(e.interiorVisible, {
+          xray: !!inspectState.xray,
+          cutaway: !!inspectState.cutaway,
+          interior: inspectState.interiorPortId === e.spec.id,
+        });
+      } catch {
+        /* isolate add-on end structures */
+      }
+    }
+  };
 
   // Adaptive regions (T-2531) keep the skin dense around every opening, so the rim cut has vertices to work with.
   const offHints = regions.addRefineHint((regionId, f) => {
@@ -1285,17 +1726,51 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     offStage = regions.addStage({
       id: 'core.body-ports',
       apply(edit) {
+        const built: PortEntry[] = [];
+        // The broader contour pass is for closely spaced working openings.
+        // Leave isolated cuts aligned with their passive attachments.
+        const guideContour = [...ports.values()].some((entry) => !!entry.spec.projectedClearanceMm);
         for (const e of ports.values()) {
           let res: { build: PortBuild | null; status: Rig3DPortStatus };
           try {
-            res = buildPort(edit, e.spec, rings, radial, opts.hipsBoneIndex);
+            // A second small cut needs a skin row between it and a nearby open
+            // edge even at coarse detail. Leave unrelated budgets unchanged.
+            const center = edit.region(e.spec.regionId)?.footprint.frame.origin;
+            const adjacentCut =
+              radial <= 16 &&
+              !!center &&
+              [...ports.values()].some((other) => {
+                if (other === e || !other.spec.projectedClearanceMm) return false;
+                const neighbor = edit.region(other.spec.regionId)?.footprint.frame.origin;
+                return neighbor && neighbor.distanceTo(center) < ((e.spec.skirtRadiusMm ?? 3) + other.spec.projectedClearanceMm) * MM;
+              });
+            res = buildPort(edit, e.spec, rings, radial, interiorBone(e.spec), adjacentCut, guideContour);
           } catch {
             res = { build: null, status: 'cut-failed' };
           }
           e.build = res.build;
+          if (e.build) built.push(e);
           e.status = res.status;
           if (e.build && (e.solver.rings.length !== e.build.rings || e.solver.radial !== e.build.radial)) {
             e.solver = createPortSolverState(e.spec, e.build.rings, e.build.radial, e.spec.id);
+          }
+        }
+        // A later opening may replace part of an earlier skirt. Its discarded
+        // triangles must not contribute to normals or pull on the live seam.
+        // Each skin triangle belongs to the last cut that added a corner.
+        const t = edit.triangles;
+        for (let k = 0; k + 1 < built.length; k++) {
+          const b = built[k]!.build!;
+          const live: number[] = [];
+          for (let i = 0; i < t.length; i += 3) {
+            const max = Math.max(t[i]!, t[i + 1]!, t[i + 2]!);
+            if (max >= b.start && max < b.start + b.count) live.push(t[i]!, t[i + 1]!, t[i + 2]!);
+          }
+          if (live.length !== b.rimTris.length) {
+            b.rimTris = Uint32Array.from(live);
+            b.neighbors = built
+              .slice(k + 1)
+              .filter((other) => other.spec.projectedClearanceMm && other.build!.rimTris.some((v) => v >= b.start && v < b.start + b.count));
           }
         }
       },
@@ -1346,6 +1821,99 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     return { position: centerAtS(e, s, new THREE.Vector3()), axis: inward.negate(), up, right };
   };
 
+  const refreshWallNormals = (e: PortEntry, P: Float32Array, Nn: Float32Array) => {
+    const b = e.build!;
+    const R = b.rings;
+    const Nr = b.radial;
+    const { cos: cosT, sin: sinT } = e.solver.scratch;
+    // Smooth finite-difference canal normals along both circumference and axial depth
+    // computed AFTER seam restoration so stationary rim positions are accurate for k = 1.
+    for (let k = 1; k < R; k++) {
+      const base = b.start + Nr + (k - 1) * Nr;
+      const prevBase = k === 1 ? b.start : b.start + Nr + (k - 2) * Nr;
+      const nextBase = k < R - 1 ? b.start + Nr + k * Nr : base;
+      for (let j = 0; j < Nr; j++) {
+        const jl = (j - 1 + Nr) % Nr;
+        const jr = (j + 1) % Nr;
+        const iL = (base + jl) * 3;
+        const iR = (base + jr) * 3;
+        const iP = (prevBase + j) * 3;
+        const iN = (nextBase + j) * 3;
+        const ux = P[iR]! - P[iL]!;
+        const uy = P[iR + 1]! - P[iL + 1]!;
+        const uz = P[iR + 2]! - P[iL + 2]!;
+        const vx = P[iN]! - P[iP]!;
+        const vy = P[iN + 1]! - P[iP + 1]!;
+        const vz = P[iN + 2]! - P[iP + 2]!;
+        let nx = -(uy * vz - uz * vy);
+        let ny = -(uz * vx - ux * vz);
+        let nz = -(ux * vy - uy * vx);
+        const len = Math.hypot(nx, ny, nz);
+        const i = (base + j) * 3;
+        if (len > 1e-10) {
+          nx /= len;
+          ny /= len;
+          nz /= len;
+          const rdx = cosT[j]! * b.e1[k * 3]! + sinT[j]! * b.e2[k * 3]!;
+          const rdy = cosT[j]! * b.e1[k * 3 + 1]! + sinT[j]! * b.e2[k * 3 + 1]!;
+          const rdz = cosT[j]! * b.e1[k * 3 + 2]! + sinT[j]! * b.e2[k * 3 + 2]!;
+          if (nx * rdx + ny * rdy + nz * rdz > 0) {
+            nx = -nx;
+            ny = -ny;
+            nz = -nz;
+          }
+          Nn[i] = nx;
+          Nn[i + 1] = ny;
+          Nn[i + 2] = nz;
+        }
+      }
+    }
+  };
+
+  // An adjacent cut can share a strip of skin with an expanding channel.
+  // After both solvers have written this frame, reserve the smaller wall's
+  // actual envelope along its axis. Apply pressure within each larger ring's
+  // plane, leaving both entrance rings, depths and the seam cache intact.
+  const separateWalls = (e: PortEntry, neighbor: PortEntry) => {
+    const b = e.build!;
+    const other = neighbor.build!;
+    const axis = new THREE.Vector3().fromArray(other.tan).normalize();
+    const toward = new THREE.Vector3().subVectors(other.origin, b.origin).projectOnPlane(axis);
+    if (toward.lengthSq() < 1e-10) return;
+    toward.normalize();
+    const P = geometry.getAttribute('position').array as Float32Array;
+    const pt = new THREE.Vector3();
+    let limit = Infinity;
+    for (let v = other.start; v < other.skirtStart; v++) {
+      limit = Math.min(limit, pt.fromArray(P, v * 3).dot(toward));
+    }
+    // Maintain a 1 mm layer between the two interiors. Ease into contact
+    // over a further millimetre so neighboring samples turn continuously.
+    limit -= MM;
+    const center = new THREE.Vector3();
+    const tangent = new THREE.Vector3();
+    const slide = new THREE.Vector3();
+    let moved = false;
+    for (let k = 1; k < b.rings; k++) {
+      centerAtS(e, k / (b.rings - 1), center);
+      const space = limit - center.dot(toward);
+      if (space <= 0) continue;
+      tangent.fromArray(b.tan, k * 3).normalize();
+      slide.copy(toward).projectOnPlane(tangent);
+      const weight = slide.dot(toward);
+      if (weight < 1e-6) continue;
+      for (let j = 0; j < b.radial; j++) {
+        const i = (b.start + k * b.radial + j) * 3;
+        const gap = limit - pt.fromArray(P, i).dot(toward);
+        if (gap >= MM) continue;
+        const push = gap <= -MM ? -gap : (MM - gap) ** 2 / (4 * MM);
+        pt.addScaledVector(slide, -push / weight).toArray(P, i);
+        moved = true;
+      }
+    }
+    if (moved) refreshWallNormals(e, P, geometry.getAttribute('normal').array as Float32Array);
+  };
+
   const writeVertices = (e: PortEntry) => {
     const b = e.build;
     if (!b) return;
@@ -1356,6 +1924,23 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     const Nn = nrmAttr.array as Float32Array;
     const R = b.rings;
     const Nr = b.radial;
+    const isIdleClosed = !e.interiorVisible && !e.needsWakeSync && e.solver.metrics.contacts.length === 0 && (e.tone.open01 ?? 0) <= 0.02;
+    const lastSkirtIdx = (b.skirtStart + Nr * b.skirtRings) * 3 - 1;
+    const seamSkirtLast = b.seam ? b.seam.skirt.length - 1 : -1;
+    if (
+      isIdleClosed &&
+      b.restSynced &&
+      b.seam &&
+      seamSkirtLast >= 0 &&
+      P[b.start * 3] === b.seam.rim[0] &&
+      Nn[b.start * 3] === b.seam.rimNormals[0] &&
+      P[lastSkirtIdx] === b.seam.skirt[seamSkirtLast] &&
+      Nn[lastSkirtIdx] === b.seam.skirtNormals[seamSkirtLast]
+    ) {
+      return;
+    }
+    b.restSynced = false;
+    repairDirty = true;
     const scale = e.solver.lengthMm / Math.max(1, e.spec.canal.lengthMm);
     const rugae = e.spec.canal.rugae;
     const sr = e.solver.rings;
@@ -1373,7 +1958,9 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       const cy = b.origin.y + b.center[k * 3 + 1]! * scale + b.tan[k * 3 + 1]! * ax;
       const cz = b.origin.z + b.center[k * 3 + 2]! * scale + b.tan[k * 3 + 2]! * ax;
       const fade = Math.max(0, 1 - k / 2);
-      const rug = rugae && k > 0 && rugae.depthMm > 0 ? 0.5 + 0.5 * Math.cos(TAU * rugae.count * ring.s) : 0;
+      const rugaeProfile = rugae?.profile ?? 'smooth';
+      const hasRug = !!(rugae && k > 0 && rugae.depthMm > 0);
+      const rugWave = hasRug ? 0.5 + 0.5 * Math.cos(TAU * rugae!.count * ring.s) : 0;
       const ex = b.e1[k * 3]!;
       const ey = b.e1[k * 3 + 1]!;
       const ez = b.e1[k * 3 + 2]!;
@@ -1383,10 +1970,63 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       const base = k === 0 ? b.start : b.start + Nr + (k - 1) * Nr;
       for (let j = 0; j < Nr; j++) {
         let r = ring.radius[j]!;
-        if (rug) r += rugae!.depthMm * rug * (1 - ring.stretch[j]!) * 0.5;
-        r *= MM;
         const c = cosT[j]!;
         const s = sinT[j]!;
+        if (hasRug) {
+          let foldMod = rugWave;
+          const theta = (j / Nr) * TAU;
+          if (rugaeProfile === 'staggered-columns') {
+            // Anterior/posterior median columns + gentle staggered organic mucosal folds.
+            const colAmp = 0.68 + 0.32 * Math.cos(2 * theta);
+            const stagger = 0.5 + 0.5 * Math.cos(TAU * rugae!.count * ring.s + 0.55 * Math.sin(3 * theta));
+            foldMod = stagger * colAmp;
+          } else if (rugaeProfile === 'entry-columns') {
+            // Longitudinal columns fade into transverse folds over the first 28% of the channel.
+            const entryFade = Math.min(1, Math.max(0, (ring.s - 0.06) / 0.1));
+            const distalFade = 1 - Math.min(1, Math.max(0, (ring.s - 0.04) / 0.24));
+            foldMod = ((0.5 + 0.5 * Math.cos(10 * theta)) * distalFade * 1.1 + rugWave * 0.25 * (1 - distalFade)) * entryFade;
+          } else if (rugaeProfile === 'ribbed') {
+            foldMod = Math.pow(rugWave, 0.72) * 1.35;
+          } else if (rugaeProfile === 'spiral') {
+            foldMod = 0.5 + 0.5 * Math.cos(TAU * rugae!.count * ring.s + (rugae!.twistTurns ?? 2.5) * theta);
+          } else if (rugaeProfile === 'segmented-rings') {
+            foldMod = Math.pow(rugWave, 1.8) * 1.25;
+          } else if (rugaeProfile === 'honeycomb') {
+            const halfShift = (Math.floor(ring.s * rugae!.count * 2) % 2) * (Math.PI * 0.5);
+            foldMod = 0.5 + 0.5 * Math.cos(TAU * rugae!.count * ring.s) * Math.cos(6 * theta + halfShift);
+          } else if (rugaeProfile === 'chevron') {
+            foldMod = 0.5 + 0.5 * Math.cos(TAU * rugae!.count * (ring.s + 0.16 * Math.abs(Math.sin(2.5 * theta))));
+          } else if (rugaeProfile === 'fluted') {
+            foldMod = 0.5 + 0.5 * Math.cos(Math.max(4, rugae!.count) * theta);
+          } else if (rugaeProfile === 'nubbed') {
+            const cell = Math.max(0, 0.5 + 0.5 * Math.cos(TAU * rugae!.count * ring.s) * Math.cos(8 * theta));
+            foldMod = Math.pow(cell, 2.2) * 1.45;
+          } else if (rugaeProfile === 'muscular-rings') {
+            const band = 0.5 + 0.5 * Math.cos(TAU * Math.max(5, rugae!.count * 0.75) * ring.s);
+            foldMod = Math.pow(band, 1.35) * 1.55;
+          } else if (rugaeProfile === 'knot-chamber') {
+            const pinch = -1.6 * Math.exp(-Math.pow((ring.s - 0.2) / 0.065, 2));
+            const pocket = 1.8 * Math.exp(-Math.pow((ring.s - 0.58) / 0.22, 2)) + 0.45 * rugWave;
+            foldMod = pinch + pocket;
+          } else if (rugaeProfile === 'tapered-snug') {
+            foldMod = (0.5 + 0.5 * Math.cos(TAU * (rugae!.count + 4) * ring.s)) * (0.85 - 0.35 * ring.s);
+          }
+          r += rugae!.depthMm * foldMod * (1 - ring.stretch[j]!) * 0.5;
+          if (typeof rugae!.customReliefMm === 'function') {
+            try {
+              const extraRelief = rugae!.customReliefMm(ring.s, theta, ring.stretch[j]!);
+              if (Number.isFinite(extraRelief)) r += clamp(extraRelief, -6, 6);
+            } catch {
+              /* isolate custom relief callback */
+            }
+          }
+        }
+        // Toroidal radial rim roll / eversion on withdrawal or inward tuck on insertion.
+        if (ring.radialRollMm && k <= 3) {
+          const rollFactor = k === 0 ? 1 : k === 1 ? 0.62 : k === 2 ? 0.28 : 0.08;
+          r = Math.min(ring.maxMm, Math.max(0.4, r + ring.radialRollMm * rollFactor));
+        }
+        r *= MM;
         const dx = c * ex + s * fx;
         const dy = c * ey + s * fy;
         const dz = c * ez + s * fz;
@@ -1406,11 +2046,6 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
         P[i] = px;
         P[i + 1] = py;
         P[i + 2] = pz;
-        if (k > 0) {
-          Nn[i] = -dx;
-          Nn[i + 1] = -dy;
-          Nn[i + 2] = -dz;
-        }
       }
     }
     if (b.apex >= 0) {
@@ -1428,17 +2063,150 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       skirtNormals: new Float32Array(Nr * b.skirtRings * 3),
     });
     if (changed) {
-      P.set(last, b.start * 3);
-      // Skirt rings follow the rim's displacement, fading out toward the loop.
-      for (let m = 0; m < b.skirtRings; m++) {
-        const wgt = 1 - b.skirtT[m]!;
+      // Keep adjacent rim and skirt vertices on their own side of the dividing plane.
+      const siblings: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number; rimLimit: number; skirtLimit: number }[] = [];
+      for (const other of ports.values()) {
+        if (other === e || other.status !== 'ready' || !other.build) continue;
+        const sdx = other.build.origin.x - b.origin.x;
+        const sdy = other.build.origin.y - b.origin.y;
+        const sdz = other.build.origin.z - b.origin.z;
+        const distM = Math.hypot(sdx, sdy, sdz);
+        if (distM > 0.008 && distM < 0.085) {
+          siblings.push({
+            ox: b.origin.x,
+            oy: b.origin.y,
+            oz: b.origin.z,
+            dx: sdx / distM,
+            dy: sdy / distM,
+            dz: sdz / distM,
+            rimLimit: distM * 0.5 - 0.0022,
+            skirtLimit: distM * 0.5 - 0.0011,
+          });
+        }
+      }
+      if (siblings.length > 0) {
         for (let j = 0; j < Nr; j++) {
+          const o = j * 3;
+          let rx = last[o]!;
+          let ry = last[o + 1]!;
+          let rz = last[o + 2]!;
+          const restRx = b.rimRest[o]!;
+          const restRy = b.rimRest[o + 1]!;
+          const restRz = b.rimRest[o + 2]!;
+          for (const sib of siblings) {
+            const restProj = (restRx - sib.ox) * sib.dx + (restRy - sib.oy) * sib.dy + (restRz - sib.oz) * sib.dz;
+            const limit = Math.max(restProj + 0.0004, sib.rimLimit);
+            const curProj = (rx - sib.ox) * sib.dx + (ry - sib.oy) * sib.dy + (rz - sib.oz) * sib.dz;
+            // Compress the entire facing arc of a small opening when it
+            // expands beyond the available space. A pointwise clamp leaves
+            // a straight chord and kinks the transition at both ends.
+            const reach = e.spec.projectedClearanceMm ? sr[0]!.radius[j]! * MM : 0;
+            const bound = reach > limit && curProj > 0 ? Math.min(limit, curProj * limit / reach) : limit;
+            if (curProj > bound) {
+              const excess = curProj - bound;
+              rx -= sib.dx * excess;
+              ry -= sib.dy * excess;
+              rz -= sib.dz * excess;
+            }
+          }
+          last[o] = rx;
+          last[o + 1] = ry;
+          last[o + 2] = rz;
+        }
+      }
+      // A coarse fitted rim may sample the two sides of a crease in
+      // successive sectors. Average only the depth along the normal so
+      // the solver retains its radial shape and the channel stays open.
+      if (Nr <= 16 && e.spec.projectedClearanceMm && e.spec.canal.modelCenterlineMm) {
+        const depth = (b.axialSamples ??= new Float32Array(Nr));
+        for (let j = 0; j < Nr; j++) {
+          const o = 3 * j;
+          depth[j] = last[o]! * N.x + last[o + 1]! * N.y + last[o + 2]! * N.z;
+        }
+        for (let j = 0; j < Nr; j++) {
+          const o = 3 * j;
+          const delta = clamp(0.45 * (depth[(j + Nr - 1) % Nr]! + depth[(j + 1) % Nr]! - 2 * depth[j]!), -0.5 * MM, 0.5 * MM);
+          last[o] += delta * N.x;
+          last[o + 1] += delta * N.y;
+          last[o + 2] += delta * N.z;
+        }
+      }
+      P.set(last, b.start * 3);
+      // Skirt rings follow the rim's displacement while staying strictly monotonic inside the fixed outer loop.
+      for (let m = 0; m < b.skirtRings; m++) {
+        for (let j = 0; j < Nr; j++) {
+          const t = b.skirtT[m * Nr + j]!;
+          // Dense expanding rims follow the wall at the inner edge and
+          // settle gently at the stationary skin. A linear falloff can
+          // push the outermost row across a neighboring face under load.
+          const wgt = 1 - (e.spec.projectedClearanceMm && b.skirtRings >= 3 ? smoothstep(0, 1, t) : t);
           const ri = (b.start + j) * 3;
+          const ro = j * 3;
           const o = (m * Nr + j) * 3;
           const i = (b.skirtStart + m * Nr + j) * 3;
-          P[i] = b.skirtRest[o]! + (P[ri]! - b.rimRest[j * 3]!) * wgt;
-          P[i + 1] = b.skirtRest[o + 1]! + (P[ri + 1]! - b.rimRest[j * 3 + 1]!) * wgt;
-          P[i + 2] = b.skirtRest[o + 2]! + (P[ri + 2]! - b.rimRest[j * 3 + 2]!) * wgt;
+          const ux = cosT[j]!,
+            vx = sinT[j]!;
+          const rxHat = b.U.x * ux + b.V.x * vx;
+          const ryHat = b.U.y * ux + b.V.y * vx;
+          const rzHat = b.U.z * ux + b.V.z * vx;
+          const lx = b.loopRest[ro]!,
+            ly = b.loopRest[ro + 1]!,
+            lz = b.loopRest[ro + 2]!;
+          const px = P[ri]!,
+            py = P[ri + 1]!,
+            pz = P[ri + 2]!;
+          let bx = b.skirtRest[o]! + (px - b.rimRest[ro]!) * wgt;
+          let by = b.skirtRest[o + 1]! + (py - b.rimRest[ro + 1]!) * wgt;
+          let bz = b.skirtRest[o + 2]! + (pz - b.rimRest[ro + 2]!) * wgt;
+          const gapUV = (lx - px) * rxHat + (ly - py) * ryHat + (lz - pz) * rzHat;
+          if (gapUV < 0.0012) {
+            const crowd01 = clamp((0.0012 - gapUV) / 0.0024, 0, 1);
+            const mx = px + (lx - px) * t;
+            const my = py + (ly - py) * t;
+            const mz = pz + (lz - pz) * t;
+            bx = bx + (mx - bx) * crowd01;
+            by = by + (my - by) * crowd01;
+            bz = bz + (mz - bz) * crowd01;
+          }
+          for (const sib of siblings) {
+            const loopProj = (lx - sib.ox) * sib.dx + (ly - sib.oy) * sib.dy + (lz - sib.oz) * sib.dz;
+            const sLimit = Math.max(loopProj, sib.skirtLimit);
+            const curProj = (bx - sib.ox) * sib.dx + (by - sib.oy) * sib.dy + (bz - sib.oz) * sib.dz;
+            if (curProj > sLimit) {
+              const excess = curProj - sLimit;
+              bx -= sib.dx * excess;
+              by -= sib.dy * excess;
+              bz -= sib.dz * excess;
+            }
+          }
+          P[i] = bx;
+          P[i + 1] = by;
+          P[i + 2] = bz;
+        }
+      }
+      // Tangential Laplacian smoothing on interior skirt rings under high dilation to prevent vertical gluteal/perineal pinch creases.
+      if (b.skirtRings >= 2) {
+        const tmpRing = new Float32Array(Nr * 3);
+        for (let m = 0; m < b.skirtRings - 1; m++) {
+          for (let j = 0; j < Nr; j++) {
+            const load = smoothstep(2, 9, sr[0]!.radius[j]! - sr[0]!.base[j]!);
+            const iC = (b.skirtStart + m * Nr + j) * 3;
+            if (load <= 0.01) {
+              tmpRing[j * 3] = P[iC]!;
+              tmpRing[j * 3 + 1] = P[iC + 1]!;
+              tmpRing[j * 3 + 2] = P[iC + 2]!;
+              continue;
+            }
+            const jl = (j - 1 + Nr) % Nr;
+            const jr = (j + 1) % Nr;
+            const iL = (b.skirtStart + m * Nr + jl) * 3;
+            const iR = (b.skirtStart + m * Nr + jr) * 3;
+            const alpha = 0.24 * load;
+            tmpRing[j * 3] = P[iC]! * (1 - alpha) + 0.5 * (P[iL]! + P[iR]!) * alpha;
+            tmpRing[j * 3 + 1] = P[iC + 1]! * (1 - alpha) + 0.5 * (P[iL + 1]! + P[iR + 1]!) * alpha;
+            tmpRing[j * 3 + 2] = P[iC + 2]! * (1 - alpha) + 0.5 * (P[iL + 2]! + P[iR + 2]!) * alpha;
+          }
+          P.set(tmpRing, (b.skirtStart + m * Nr) * 3);
         }
       }
       // Recompute normals for the moving skirt too. Its initial samples were
@@ -1511,23 +2279,41 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
               P[rim + 2] = seam.rim[o + 2]! + shiftZ * scale;
               shifted = true;
             }
-            const space = Math.max(2, reserve - sr[0]!.radius[j]!) * MM;
+            const space = Math.max(1.2, reserve - sr[0]!.radius[j]!) * MM;
+            const ro = j * 3;
+            const lx = b.loopRest[ro]!,
+              ly = b.loopRest[ro + 1]!,
+              lz = b.loopRest[ro + 2]!;
+            const maxLoopRadial = Math.max(0.0004, (lx - P[rim]!) * x + (ly - P[rim + 1]!) * y + (lz - P[rim + 2]!) * z);
             for (let m = 0; m < b.skirtRings; m++) {
               const i = (b.skirtStart + m * Nr + j) * 3;
               const dx = P[i]! - P[rim]!,
                 dy = P[i + 1]! - P[rim + 1]!,
                 dz = P[i + 2]! - P[rim + 2]!;
-              const push = b.skirtT[m]! * space - (x * dx + y * dy + z * dz);
+              const radDist = x * dx + y * dy + z * dz;
+              const desiredRad = Math.min(b.skirtT[m * Nr + j]! * space, maxLoopRadial * b.skirtT[m * Nr + j]!);
+              const push = desiredRad - radDist;
               // A deep crease can tuck under the rim when the wall dilates.
-              // Ease it toward the tangent plane only under stretch.
-              const w = 1 - b.skirtT[m]!;
+              // Ease it toward the tangent plane only under stretch without lifting past outer loop sliver bounds.
+              const w = 1 - b.skirtT[m * Nr + j]!;
               const load = smoothstep(1, 8, sr[0]!.radius[j]! - sr[0]!.base[j]!);
               const depth = dx * N.x + dy * N.y + dz * N.z;
-              const lift = Math.max(0, -depth + 0.002 * w) * load;
+              const lift = Math.max(0, -depth + 0.0018 * w) * load;
               if (push <= 0 && !lift) continue;
               P[i] += Math.max(0, push) * x + lift * N.x;
               P[i + 1] += Math.max(0, push) * y + lift * N.y;
               P[i + 2] += Math.max(0, push) * z + lift * N.z;
+              for (const sib of siblings) {
+                const loopProj = (lx - sib.ox) * sib.dx + (ly - sib.oy) * sib.dy + (lz - sib.oz) * sib.dz;
+                const sLimit = Math.max(loopProj, sib.skirtLimit);
+                const curProj = (P[i]! - sib.ox) * sib.dx + (P[i + 1]! - sib.oy) * sib.dy + (P[i + 2]! - sib.oz) * sib.dz;
+                if (curProj > sLimit) {
+                  const excess = curProj - sLimit;
+                  P[i] -= sib.dx * excess;
+                  P[i + 1] -= sib.dy * excess;
+                  P[i + 2] -= sib.dz * excess;
+                }
+              }
               shifted = true;
             }
           }
@@ -1554,6 +2340,33 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       P.set(seam.skirt, skirtStart);
       Nn.set(seam.skirtNormals, skirtStart);
     }
+    // A fitted entrance can slope steeply across a shared surface. Carry
+    // its displacement into the first section of an authored path. Dropping
+    // the offset after two samples lets the wall double back through the
+    // surface as detail increases. Apply a displacement to the live rows so
+    // each retains its own contact response, relief and axial motion.
+    const clearance = e.spec.projectedClearanceMm;
+    if (clearance && e.spec.canal.modelCenterlineMm) {
+      for (let k = 1; k < R; k++) {
+        const depth = sr[k]!.s * e.solver.lengthMm;
+        const blend = 1 - smoothstep(0, 2.6 * clearance, depth);
+        if (blend <= 0) break;
+        const fade = Math.max(0, 1 - k / 2);
+        for (let j = 0; j < Nr; j++) {
+          const idx = (b.start + k * Nr + j) * 3;
+          const rim = (b.start + j) * 3;
+          const r = sr[0]!.radius[j]! * MM;
+          const lift = b.rimW[j]! * fade;
+          const u = r * cosT[j]!,
+            v = r * sinT[j]!;
+          for (let c = 0; c < 3; c++) {
+            const projected = b.origin.getComponent(c) + u * b.e1[k * 3 + c]! + v * b.e2[k * 3 + c]! + N.getComponent(c) * lift;
+            P[idx + c]! += (P[rim + c]! - projected) * blend;
+          }
+        }
+      }
+    }
+    refreshWallNormals(e, P, Nn);
     // Upload only this port's range. If nothing has rendered for a while, fall back to one full upload.
     if (posAttr.updateRanges.length > 64) posAttr.clearUpdateRanges();
     if (nrmAttr.updateRanges.length > 64) nrmAttr.clearUpdateRanges();
@@ -1561,12 +2374,147 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     nrmAttr.addUpdateRange(b.start * 3, b.count * 3);
     posAttr.needsUpdate = true;
     nrmAttr.needsUpdate = true;
+    if (!e.interiorVisible || !e.plugMesh) syncPlugGeometry(e);
+    if (!changed && !e.interiorVisible && e.solver.metrics.contacts.length === 0 && (e.tone.open01 ?? 0) <= 0.02) {
+      b.restSynced = true;
+      e.needsWakeSync = false;
+    } else if (changed || e.interiorVisible) {
+      b.restSynced = false;
+    repairDirty = true;
+      e.needsWakeSync = false;
+    }
+  };
+
+  // A cut between two existing openings can consume part of both skirts.
+  // Neither independent repair can move a corner owned by its neighbor.
+  // Assemble only the shared patch on rebuild and solve it after both sides.
+  let repairBridge: (() => void) | undefined;
+  const bridgeRepair = () => {
+    const entries = [...ports.values()].filter((e) => e.build);
+    const patch = new Set<PortBuild>();
+    for (const entry of entries) {
+      const adjacent = entries.filter((e) => e.build?.neighbors?.includes(entry));
+      if (adjacent.length < 2) continue;
+      patch.add(entry.build!);
+      for (const other of adjacent) patch.add(other.build!);
+    }
+    if (!patch.size) return;
+    // A third cut can share the opposite side of the same skirt.
+    // Include that seam before collecting the moving vertices.
+    for (const other of entries) {
+      if (other.build!.radial > 16 || !patch.has(other.build!)) continue;
+      for (const neighbor of other.build!.neighbors ?? []) patch.add(neighbor.build!);
+    }
+    const index = Uint32Array.from([...patch].flatMap((b) => Array.from(b.rimTris)));
+    // The two cuts can share skin rows. Each per-port solver knows
+    // only one edge of that strip, so the independent solutions can
+    // fold over one another. Redistribute the shared rows as a
+    // membrane with the actual rims and unaffected skin as fixed edges.
+    const owner = new Map<number, PortBuild>();
+    for (const part of patch) {
+      for (let v = part.skirtStart; v < part.skirtStart + part.radial * part.skirtRings; v++) owner.set(v, part);
+    }
+    const boundary = new Set<number>();
+    const links = new Map<number, Set<number>>();
+    for (let i = 0; i < index.length; i += 3) {
+      for (let j = 0; j < 3; j++) {
+        const v = index[i + j]!;
+        if (!owner.has(v)) continue;
+        if (!links.has(v)) links.set(v, new Set());
+        for (let k = 1; k < 3; k++) {
+          const u = index[i + ((j + k) % 3)]!;
+          links.get(v)!.add(u);
+          if (owner.has(u) && owner.get(u) !== owner.get(v)!) boundary.add(v);
+        }
+      }
+    }
+    const nodes = [...links]
+      .filter(([v, ns]) => boundary.has(v) || [...ns].some((u) => boundary.has(u)))
+      .map(([v, ns]) => ({
+        offset: v * 3,
+        neighbors: Uint32Array.from(ns, (u) => 3 * u),
+        weight: boundary.has(v) ? 0.5 : 0.18,
+      }));
+    const guards = entries.filter((e) => e.spec.projectedClearanceMm && patch.has(e.build!)).map((e) => e.build!);
+    const radial = new THREE.Vector3();
+    const shift = new Float32Array(nodes.length * 3);
+    const p = geometry.getAttribute('position').array as Float32Array;
+    const n = geometry.getAttribute('normal').array as Float32Array;
+    const a = new THREE.Vector3(),
+      b = new THREE.Vector3(),
+      c = new THREE.Vector3();
+    const refresh = () => {
+      for (const v of owner.keys()) n.fill(0, v * 3, v * 3 + 3);
+      for (let i = 0; i < index.length; i += 3) {
+        a.fromArray(p, index[i]! * 3);
+        b.fromArray(p, index[i + 1]! * 3).sub(a);
+        c.fromArray(p, index[i + 2]! * 3).sub(a);
+        b.cross(c);
+        for (let j = 0; j < 3; j++) {
+          const v = index[i + j]!;
+          if (owner.has(v))
+            a.fromArray(n, v * 3)
+              .add(b)
+              .toArray(n, v * 3);
+        }
+      }
+      for (const v of owner.keys())
+        a.fromArray(n, v * 3)
+          .normalize()
+          .toArray(n, v * 3);
+    };
+    return () => {
+      for (let pass = 0; pass < 5; pass++) {
+        for (let j = 0; j < nodes.length; j++) {
+          const { offset, neighbors, weight } = nodes[j]!;
+          a.setScalar(0);
+          for (const o of neighbors) a.add(b.fromArray(p, o));
+          a.multiplyScalar(1 / neighbors.length)
+            .sub(b.fromArray(p, offset))
+            .multiplyScalar(weight);
+          // Follow the curvature without reducing the projected space
+          // reserved for an adjacent moving opening.
+          for (const port of guards) {
+            radial.subVectors(b, port.origin);
+            radial.addScaledVector(port.N, -radial.dot(port.N));
+            if (port.radial <= 16 && radial.length() > port.skirtRadiusMm * MM) continue;
+            radial.normalize();
+            a.addScaledVector(radial, -a.dot(radial));
+          }
+          a.toArray(shift, 3 * j);
+        }
+        for (let j = 0; j < nodes.length; j++) {
+          const o = nodes[j]!.offset;
+          a.fromArray(p, o)
+            .add(b.fromArray(shift, 3 * j))
+            .toArray(p, o);
+        }
+      }
+      refresh();
+      // Coupled rows may share only one movable corner. Allow the same
+      // convergence budget as a welded patch while keeping each step bounded.
+      repairFoldedFaces(
+        p,
+        index,
+        n,
+        refresh,
+        undefined,
+        (v, g) => {
+          if (!owner.has(v)) g.setScalar(0);
+        },
+        undefined,
+        0.025,
+        24,
+      );
+    };
   };
 
   let support: ReturnType<typeof createHipSupport>;
   const offRebuild = regions.onRebuild(() => {
+    repairDirty = true;
     support?.dispose();
     support = undefined;
+    repairBridge = bridgeRepair();
     // One normalized byte per vertex. The moving wall keeps the same
     // parameterization through contact and independent paint updates.
     let depth: Uint8Array | undefined;
@@ -1607,6 +2555,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     }
     for (const e of ports.values()) {
       if (!e.build) continue;
+      e.needsWakeSync = true;
       writeVertices(e);
       if (e.spec.endStructure && !e.end) {
         try {
@@ -1624,7 +2573,9 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
           e.end = null;
         }
       }
+      updatePortVisibility(e, 0, true);
     }
+    syncCavityUniforms();
   });
 
   const solveEntry = (e: PortEntry, dt: number): Rig3DPortMetrics => {
@@ -1632,6 +2583,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     const all: Rig3DPortContact[] = [];
     for (const list of e.channels.values()) for (const c of list) all.push(c);
     solvePortRings(e.spec, all, e.solver, dt, e.tone);
+    updatePortVisibility(e, dt, false);
     const b = e.build;
     if (b && e.spec.canal.bendMm) {
       let u = 0,
@@ -1639,7 +2591,8 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       try {
         const delta = e.spec.canal.bendMm();
         if (Number.isFinite(delta.u) && Number.isFinite(delta.v)) {
-          const weight = Math.min(1, (e.spec.canal.lengthMm * 0.15) / Math.max(0.001, Math.hypot(delta.u, delta.v)));
+          const bendFactor = e.tone.elasticStretchMode === 'extended' ? 0.32 : 0.15;
+          const weight = Math.min(1, (e.spec.canal.lengthMm * bendFactor) / Math.max(0.001, Math.hypot(delta.u, delta.v)));
           u = weight * delta.u;
           v = weight * delta.v;
         }
@@ -1653,7 +2606,8 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       }
     }
     writeVertices(e);
-    if (e.end?.update) {
+    syncCavityUniforms();
+    if (e.end?.update && e.interiorVisible) {
       try {
         e.end.update(e.solver.metrics, endCenter(e, new THREE.Vector3()));
       } catch {
@@ -1684,21 +2638,71 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
     socketLocal(boneInverse) {
       const b = e.build;
       const position = b ? b.origin.clone() : new THREE.Vector3();
-      const axis = b ? b.N.clone() : new THREE.Vector3(0, 0, 1);
+      const axis = b ? new THREE.Vector3(-b.tan[0]!, -b.tan[1]!, -b.tan[2]!) : new THREE.Vector3(0, 0, 1);
+      if (axis.lengthSq() > 1e-6) axis.normalize();
+      else if (b) axis.copy(b.N);
       const up = b ? b.V.clone() : new THREE.Vector3(0, 1, 0);
+      up.addScaledVector(axis, -up.dot(axis));
+      if (up.lengthSq() > 1e-6) up.normalize();
+      else up.set(0, 1, 0);
       if (boneInverse) {
         position.applyMatrix4(boneInverse);
-        axis.transformDirection(boneInverse);
-        up.transformDirection(boneInverse);
+        axis.transformDirection(boneInverse).normalize();
+        up.transformDirection(boneInverse).normalize();
       }
       return { position, axis, up };
     },
+    centerAtLocal: (s, boneInverse, out = new THREE.Vector3()) => {
+      centerAtS(e, s, out);
+      if (boneInverse) out.applyMatrix4(boneInverse);
+      return out;
+    },
+    canalLengthMm: () => e.solver.lengthMm,
     vertexRange: () =>
       e.build
         ? { start: e.build.start, count: e.build.count, rings: e.build.rings, radial: e.build.radial, skirt: e.build.skirtRings }
         : { start: 0, count: 0, rings: 0, radial: 0, skirt: 0 },
     centerAt: (s, out = new THREE.Vector3()) => centerAtS(e, s, out),
     frameAt: (s) => frameAtS(e, s),
+    frameAtLocal: (s, boneInverse) => {
+      const f = frameAtS(e, s);
+      if (boneInverse) {
+        f.position.applyMatrix4(boneInverse);
+        f.axis.transformDirection(boneInverse).normalize();
+        f.up.transformDirection(boneInverse).normalize();
+        f.right.transformDirection(boneInverse).normalize();
+      }
+      return f;
+    },
+    surfaceFrameAtLocal: (boneInverse) => {
+      const b = e.build;
+      const position = new THREE.Vector3();
+      const posAttr = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (b && posAttr && b.start + b.radial <= posAttr.count && b.radial > 0) {
+        for (let j = 0; j < b.radial; j++) {
+          const i = b.start + j;
+          position.x += posAttr.getX(i);
+          position.y += posAttr.getY(i);
+          position.z += posAttr.getZ(i);
+        }
+        position.multiplyScalar(1 / b.radial);
+      } else {
+        centerAtS(e, 0, position);
+      }
+      const axis = b ? b.N.clone().normalize() : new THREE.Vector3(0, 0, 1);
+      const right = b ? b.U.clone().normalize() : new THREE.Vector3(1, 0, 0);
+      right.addScaledVector(axis, -right.dot(axis)).normalize();
+      const up = b ? b.V.clone().normalize() : new THREE.Vector3(0, 1, 0);
+      up.addScaledVector(axis, -up.dot(axis)).addScaledVector(right, -up.dot(right)).normalize();
+      if (new THREE.Vector3().crossVectors(right, up).dot(axis) < 0) right.negate();
+      if (boneInverse) {
+        position.applyMatrix4(boneInverse);
+        axis.transformDirection(boneInverse).normalize();
+        right.transformDirection(boneInverse).normalize();
+        up.transformDirection(boneInverse).normalize();
+      }
+      return { position, axis, up, right };
+    },
     dispose: () => {
       if (ports.get(e.spec.id) === e) system.unregister(e.spec.id);
     },
@@ -1717,6 +2721,9 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
         tone: { wetness01: clamp(spec.materials?.wetness ?? 0.4, 0, 1) },
         solved: false,
         end: null,
+        interiorVisible: false,
+        closedHoldSec: 1,
+        needsWakeSync: true,
       } as unknown as PortEntry;
       entry.handle = makeHandle(entry);
       ports.set(spec.id, entry);
@@ -1734,6 +2741,7 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       ports.delete(id);
       e.status = 'disposed';
       try {
+        disposePlug(e);
         e.end?.dispose?.();
       } catch {
         /* ignore */
@@ -1751,28 +2759,78 @@ export function createTorsoPortSystem(opts: TorsoPortSystemOptions): TorsoPortSy
       radial = nn;
       if (ports.size) regions.invalidate();
     },
-    afterContacts(signals) {
+    setInspectionState(nextOpts) {
+      if (nextOpts.xray !== undefined) inspectState.xray = !!nextOpts.xray;
+      if (nextOpts.cutaway !== undefined) inspectState.cutaway = !!nextOpts.cutaway;
+      if (nextOpts.interiorPortId !== undefined) inspectState.interiorPortId = nextOpts.interiorPortId ?? null;
+      if (nextOpts.continuationId !== undefined) inspectState.continuationId = nextOpts.continuationId;
+      if (nextOpts.probeLight !== undefined) inspectState.probeLight = !!nextOpts.probeLight;
+      for (const e of ports.values()) {
+        if (e.status !== 'ready' || !e.build) continue;
+        const wasVisible = e.interiorVisible;
+        updatePortVisibility(e, 0, true);
+        if (!wasVisible && e.interiorVisible) writeVertices(e);
+      }
+      syncCavityUniforms();
+    },
+    getCullingStats() {
+      let totalPorts = 0;
+      let activeCanals = 0;
+      let culledCanals = 0;
+      let savedTriangles = 0;
+      for (const e of ports.values()) {
+        if (e.status !== 'ready' || !e.build) continue;
+        totalPorts++;
+        if (e.interiorVisible) {
+          activeCanals++;
+        } else {
+          culledCanals++;
+          savedTriangles += Math.max(0, Math.floor((e.build.fullTriIndexCount - e.build.shallowTriIndexCount) / 3));
+        }
+      }
+      return { totalPorts, activeCanals, culledCanals, savedTriangles };
+    },
+    afterContacts(signals, contactsDirty = true) {
       if (signals) support?.update(signals);
       // Rim tension and contact normals can turn the last row of triangles
       // inside out after the port solver has cached its uncompressed surface.
       // Repair only the live buffer. The cache remains the next frame's baseline.
-      for (const e of ports.values()) {
-        e.build?.guardSkirt?.();
-        e.build?.repairSeam?.();
-        if (e.build) e.spec.afterContacts?.();
+      if (repairDirty || contactsDirty) {
+        repairDirty = false;
+        for (const e of ports.values()) {
+          e.build?.guardSkirt?.();
+          e.build?.repairSeam?.();
+          if (e.build) e.spec.afterContacts?.();
+        }
+        repairBridge?.();
+      } else {
+        for (const e of ports.values()) {
+          if (e.build) e.spec.afterContacts?.();
+        }
       }
     },
     invalidateRims() {
-      for (const e of ports.values()) if (e.build) e.build.lastRim = undefined;
+      repairDirty = true;
+      for (const e of ports.values())
+        if (e.build) {
+          e.build.lastRim = undefined;
+          e.build.restSynced = false;
+        }
     },
     update(dt) {
       for (const e of ports.values()) {
         if (e.build && !e.solved) solveEntry(e, dt);
         e.solved = false;
       }
+      for (const e of ports.values()) {
+        if (!e.build?.neighbors?.length || !e.interiorVisible) continue;
+        for (const n of e.build.neighbors) if (n.build) separateWalls(e, n);
+      }
     },
     dispose() {
       for (const id of [...ports.keys()]) system.unregister(id);
+      for (const m of plugMatsByHex.values()) m.dispose();
+      plugMatsByHex.clear();
       offStage?.();
       offStage = null;
       offHints();
@@ -1844,6 +2902,8 @@ export function createOralPortAdapter(opts: {
   maxRadiusMm?: number;
   /** How deep the cavity is before the throat limit (mm). */
   depthMm?: number;
+  maxLengthMm?: number;
+  rings?: number;
   tissue?: Partial<Rig3DPortTissue>;
   socket: () => Rig3DOrificeSocket;
   allowAdult?: boolean;
@@ -1854,13 +2914,14 @@ export function createOralPortAdapter(opts: {
   const spec: Rig3DPortSolverSpec = {
     rim: { restWidthMm: restW, restHeightMm: restH, shape: 'slit' },
     canal: {
-      lengthMm: opts.depthMm ?? 90,
+      lengthMm: opts.depthMm ?? 145,
+      maxLengthMm: opts.maxLengthMm ?? 260,
       restRadiusMm: (s) => ({ a: restW / 2 - s * (restW / 2 - 12), b: restH / 2 + s * 10 }),
       maxRadiusMm: (s) => (s < 0.2 ? maxR : maxR * 0.8),
     },
     tissue: { elasticity: 0.82, restingTone: 0.2, damping: 0.3, recoverySec: 0.6, friction: 0.35, ...(opts.tissue ?? {}) },
   };
-  const binding = createSurfaceBinding({ ...opts, id: opts.id ?? 'mouth', spec });
+  const binding = createSurfaceBinding({ ...opts, id: opts.id ?? 'mouth', spec, rings: opts.rings ?? 12 });
   return {
     ...binding,
     oralPose() {
@@ -1896,6 +2957,7 @@ export function createSurfaceBinding(opts: {
   return {
     id: opts.id,
     adultOnly: opts.adultOnly ?? false,
+    status: 'ready' as const,
     setContacts(list, channel = 'default') {
       channels.set(channel, filterPortContacts(list, allowAdult));
     },

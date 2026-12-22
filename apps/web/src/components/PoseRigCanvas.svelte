@@ -91,6 +91,7 @@
     actorAge = undefined,
     companionAge = undefined,
     pairActionId = null,
+    pairPermitted = false,
     liveJoints3D = null,
   }: {
     pose: SkeletonPose;
@@ -124,6 +125,7 @@
     actorAge?: number;
     companionAge?: number;
     pairActionId?: string | null;
+    pairPermitted?: boolean;
     liveJoints3D?: JointWorldMap | null;
   } = $props();
 
@@ -437,6 +439,7 @@
               showSkeleton: showSkeleton || puppetShowSkeleton,
               modAnimations,
               pairActionId,
+              pairPermitted,
               pairPhase: (elapsedSec * 0.85) % 1,
               primary: {
                 actorId: 'player',
@@ -730,6 +733,9 @@
     {/if}
     {#if studioMode}
       <div class="pr-puppet-hud" role="toolbar" aria-label="2D puppet controls">
+        {#if palette.speciesModel && palette.speciesModel !== 'human'}
+          <div class="pr-hud-row">2D simplifies limb shapes. Check joint placement and fittings in 3D.</div>
+        {/if}
         <div class="pr-hud-row">
           {#each [{ id: 'front', lbl: 'Front' }, { id: 'three-quarter', lbl: '3/4' }, { id: 'side', lbl: 'Side' }, { id: 'three-quarter-back', lbl: '3/4 Back' }, { id: 'back', lbl: 'Back' }] as ang (ang.id)}
             <button

@@ -34,8 +34,8 @@ test('Timeline edits, temporary playback and combined pose files share Studio hi
   await expect(undo).toHaveAttribute('title', 'Keep appearance frame');
   await undo.click();
   await expect(undo).toHaveAttribute('title', 'Blend looks');
-  await tab('Pair & Scene').click();
-  await tab('Sequence').click();
+  await tab('Poses & Motion').click();
+  await page.getByTestId('lab-adv-sequence').locator('> summary').click();
   const add = button('+ Add Current Pose Step');
   await add.click();
   await add.click();
@@ -76,7 +76,8 @@ test('Timeline edits, temporary playback and combined pose files share Studio hi
   await button('Stop sequence').click();
   await expect(head).toHaveValue('0');
   await tab('Character').click();
-  await nav.getByRole('button', { name: 'Browse Outfit' }).click();
+  await nav.getByRole('button', { name: 'Browse Outfit & Accessories' }).click();
+  await page.locator('details.adv-inspector > summary').click();
   await expect(page.getByLabel('Garment ease', { exact: true })).toHaveValue('5');
 });
 
@@ -87,7 +88,7 @@ test('Wizard and Look Studio submit only the committed draft during playback', a
   const nav = page.getByRole('navigation', { name: 'Studio navigation' });
   const panel = page.locator('[data-section=timeline]');
   const slider = panel.getByRole('slider', { name: 'Blend looks' });
-  const contour = page.locator('.shape').getByLabel('Chest contour', { exact: true });
+  const contour = page.locator('.char-editor-root').getByLabel('Chest contour', { exact: true });
   const file = {
     name: 'preview.json',
     mimeType: 'application/json',

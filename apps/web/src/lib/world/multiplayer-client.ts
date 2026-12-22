@@ -1,0 +1,589 @@
+import { isAdultHooksAllowed } from '@lifesim/bundled';
+import { ADULT_AGE } from '@lifesim/engine';
+import type { WorldLocomotion, WorldPosture } from './world-controller';
+
+export interface WorldInfoManifest {
+  protocolVersion: number;
+  worldName: string;
+  editionPolicy: 'base-only' | 'adult-opt-in-clothed-fallback';
+  adultEnabled: boolean;
+  requiresInviteCode: boolean;
+  maxPlayers: number;
+  playerCount: number;
+  aiCompanionCount: number;
+  enabledRooms: string[];
+  enabledMinigames: string[];
+  serverNotice: string;
+  ageGate: number;
+  hostTrustWarning: string;
+  worldTime?: number;
+  worldDay?: number;
+  worldMinutes?: number;
+  dayLengthMinutes?: number;
+  skipVotePolicy?: 'all' | 'majority';
+  afkTimeoutSec?: number;
+}
+
+export interface WorldSkipPeerStatus {
+  id: string;
+  name: string;
+  state: 'idle' | 'sleeping' | 'auto-working' | 'busy';
+  label: string;
+  readyToSkip: boolean;
+  afk: boolean;
+  endsAtWorldTime: number | null;
+}
+
+export interface WorldSkipStatus {
+  activeCount: number;
+  skippableCount: number;
+  required: number;
+  earliestEnd: number | null;
+  peers: WorldSkipPeerStatus[];
+}
+
+export interface WorldClockSyncEvent {
+  worldTime: number;
+  worldDay: number;
+  worldMinutes: number;
+  weekday: number;
+  weather: string;
+  paused: boolean;
+  rateMultiplier: number;
+  dayLengthMinutes: number;
+  skipVotePolicy: 'all' | 'majority';
+  fastForwardActive: boolean;
+  skipStatus: WorldSkipStatus;
+}
+
+export interface PortableCharacterCard {
+  name: string;
+  pronouns: 'she' | 'he' | 'they';
+  wearMode: 'clothed' | 'basewear' | 'uncensored';
+  skin?: string;
+  hair?: string;
+  hairStyle?: string;
+  topStyle?: string;
+  bottomStyle?: string;
+  top?: string;
+  bottom?: string;
+}
+
+export interface RemotePeerState {
+  id: string;
+  name: string;
+  pronouns: string;
+  isHost: boolean;
+  adultOptIn: boolean;
+  card: PortableCharacterCard;
+  roomId: string;
+  x: number;
+  z: number;
+  yawRad: number;
+  posture: WorldPosture;
+  locomotion: WorldLocomotion;
+  wearMode: string;
+  clothedOverride: boolean;
+  hidden: boolean;
+  muted: boolean;
+  blocked: boolean;
+}
+
+export interface WorldChatMessage {
+  fromId: string;
+  fromName: string;
+  roomId: string;
+  scope: 'room' | 'world';
+  text: string;
+  at: number;
+}
+
+export interface ConsentPromptRequest {
+  id: string;
+  fromId: string;
+  fromName: string;
+  toId: string;
+  category: 'social' | 'intimate';
+  actionLabel: string;
+}
+
+export interface SyncedTableState {
+  id: string;
+  kind: 'chess' | 'checkers' | 'poker';
+  hostId: string;
+  seats: string[];
+  revision: number;
+  state: unknown;
+}
+
+export interface HostCompanionSnapshot {
+  id: string;
+  name: string;
+  pronouns: string;
+  roomId: string;
+  x: number;
+  z: number;
+  yawRad: number;
+  posture: WorldPosture;
+}
+
+export interface ConnectWorldOptions {
+  serverUrl: string;
+  inviteCode?: string;
+  confirmedAdult18: boolean;
+  confirmedHostTrust: boolean;
+  card: PortableCharacterCard;
+  hostToken?: string;
+  claimHost?: boolean;
+}
+
+export function normalizeServerHttpUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return 'http://127.0.0.1:4182';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^wss?:\/\//i.test(trimmed)) return trimmed.replace(/^ws/i, 'http');
+  return `http://${trimmed}`;
+}
+
+export function toWebSocketUrl(httpUrl: string): string {
+  return normalizeServerHttpUrl(httpUrl).replace(/^http/i, 'ws') + '/ws';
+}
+
+export async function fetchWorldInfo(serverUrl: string): Promise<WorldInfoManifest> {
+  const base = normalizeServerHttpUrl(serverUrl);
+  const res = await fetch(`${base}/api/world/info`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Server returned HTTP ${res.status}`);
+  return (await res.json()) as WorldInfoManifest;
+}
+
+export class WorldMultiplayerClient {
+  private ws: WebSocket | null = null;
+  private listeners = new Set<() => void>();
+  private clockListeners = new Set<(clock: WorldClockSyncEvent) => void>();
+  private lastTransformMs = 0;
+
+  connected = false;
+  connecting = false;
+  selfId: string | null = null;
+  isHost = false;
+  worldName = '';
+  clothedFallbackActive = true;
+  adultOptIn = false;
+  errorMessage: string | null = null;
+  worldTime = 9 * 60;
+  worldDay = 1;
+  worldMinutes = 9 * 60;
+  weekday = 0;
+  weather = 'clear';
+  paused = false;
+  rateMultiplier = 1;
+  dayLengthMinutes = 120;
+  skipVotePolicy: 'all' | 'majority' = 'all';
+  fastForwardActive = false;
+  skipStatus: WorldSkipStatus = { activeCount: 0, skippableCount: 0, required: 0, earliestEnd: null, peers: [] };
+  peers = new Map<string, RemotePeerState>();
+  companions: HostCompanionSnapshot[] = [];
+  chat: WorldChatMessage[] = [];
+  tables = new Map<string, SyncedTableState>();
+  pendingPrompt: ConsentPromptRequest | null = null;
+  lastConsentNotice: string | null = null;
+  roomDirectory: Record<string, { id: string; name: string; posture: string }[]> = {};
+
+  onChange(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  onClock(fn: (clock: WorldClockSyncEvent) => void): () => void {
+    this.clockListeners.add(fn);
+    return () => this.clockListeners.delete(fn);
+  }
+
+  private notify(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  private notifyClock(): void {
+    const ev: WorldClockSyncEvent = {
+      worldTime: this.worldTime,
+      worldDay: this.worldDay,
+      worldMinutes: this.worldMinutes,
+      weekday: this.weekday,
+      weather: this.weather,
+      paused: this.paused,
+      rateMultiplier: this.rateMultiplier,
+      dayLengthMinutes: this.dayLengthMinutes,
+      skipVotePolicy: this.skipVotePolicy,
+      fastForwardActive: this.fastForwardActive,
+      skipStatus: this.skipStatus,
+    };
+    for (const fn of this.clockListeners) fn(ev);
+  }
+
+  private applyClockFields(msg: Record<string, unknown>): boolean {
+    let changed = false;
+    if (typeof msg.worldTime === 'number' && Number.isFinite(msg.worldTime)) {
+      this.worldTime = msg.worldTime;
+      changed = true;
+    }
+    if (typeof msg.worldDay === 'number') this.worldDay = msg.worldDay;
+    if (typeof msg.worldMinutes === 'number') this.worldMinutes = msg.worldMinutes;
+    if (typeof msg.weekday === 'number') this.weekday = msg.weekday;
+    if (typeof msg.weather === 'string') {
+      this.weather = msg.weather;
+      changed = true;
+    }
+    if (typeof msg.paused === 'boolean') this.paused = msg.paused;
+    if (typeof msg.rateMultiplier === 'number') this.rateMultiplier = msg.rateMultiplier;
+    if (typeof msg.dayLengthMinutes === 'number') this.dayLengthMinutes = msg.dayLengthMinutes;
+    if (msg.skipVotePolicy === 'all' || msg.skipVotePolicy === 'majority') this.skipVotePolicy = msg.skipVotePolicy;
+    if (typeof msg.fastForwardActive === 'boolean') this.fastForwardActive = msg.fastForwardActive;
+    if (msg.skipStatus && typeof msg.skipStatus === 'object') {
+      this.skipStatus = msg.skipStatus as WorldSkipStatus;
+    }
+    return changed;
+  }
+
+  connect(opts: ConnectWorldOptions): void {
+    if (!opts.confirmedAdult18 || !opts.confirmedHostTrust) {
+      throw new Error('Explicit 18+ confirmation and Host-Trust warning acknowledgement are required before connecting.');
+    }
+    this.disconnect();
+    this.connecting = true;
+    this.errorMessage = null;
+    // Never silently bypass local 18+ opt-in gates: Base-only or 18+-off clients enforce clothed fallback.
+    this.adultOptIn = isAdultHooksAllowed(ADULT_AGE);
+    this.clothedFallbackActive = !this.adultOptIn;
+    this.notify();
+
+    const ws = new WebSocket(toWebSocketUrl(opts.serverUrl));
+    this.ws = ws;
+
+    ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
+      ws.send(
+        JSON.stringify({
+          type: 'hello',
+          confirmedAdult18: true,
+          confirmedHostTrust: true,
+          inviteCode: opts.inviteCode ?? '',
+          adultOptIn: this.adultOptIn,
+          hostToken: opts.hostToken,
+          claimHost: opts.claimHost,
+          card: {
+            ...opts.card,
+            wearMode: this.adultOptIn ? opts.card.wearMode : 'clothed',
+          },
+        }),
+      );
+    });
+
+    ws.addEventListener('message', (ev) => {
+      if (this.ws !== ws) return;
+      try {
+        const msg = JSON.parse(String(ev.data));
+        this.handleMessage(msg);
+      } catch {
+        // Ignore malformed packets
+      }
+    });
+
+    ws.addEventListener('close', (ev) => {
+      if (this.ws !== ws) return;
+      this.connected = false;
+      this.connecting = false;
+      if (ev.code === 4001) this.errorMessage = 'Invalid invite code.';
+      else if (ev.code === 4003) this.errorMessage = '18+ and Host-Trust confirmation required.';
+      else if (ev.code === 4008) this.errorMessage = ev.reason || 'Disconnected by host moderation.';
+      else if (ev.code === 4009) this.errorMessage = 'World server is full.';
+      this.ws = null;
+      this.notify();
+    });
+
+    ws.addEventListener('error', () => {
+      if (this.ws !== ws) return;
+      this.errorMessage = 'Unable to connect to world server.';
+      this.connecting = false;
+      this.notify();
+    });
+  }
+
+  private resolveWearMode(serverWear: string, clothedOverride: boolean): string {
+    if (this.clothedFallbackActive || clothedOverride) return 'clothed';
+    return serverWear || 'clothed';
+  }
+
+  private upsertPeer(raw: {
+    id: string;
+    name: string;
+    pronouns: string;
+    isHost: boolean;
+    adultOptIn: boolean;
+    card: PortableCharacterCard;
+    transform: { roomId: string; xMm: number; zMm: number; yawMrad: number; posture: WorldPosture; locomotion: WorldLocomotion; wearMode: string };
+  }): void {
+    const existing = this.peers.get(raw.id);
+    const clothedOverride = existing?.clothedOverride ?? false;
+    this.peers.set(raw.id, {
+      id: raw.id,
+      name: raw.name,
+      pronouns: raw.pronouns,
+      isHost: raw.isHost,
+      adultOptIn: raw.adultOptIn,
+      card: raw.card,
+      roomId: raw.transform.roomId,
+      x: raw.transform.xMm / 1000,
+      z: raw.transform.zMm / 1000,
+      yawRad: raw.transform.yawMrad / 1000,
+      posture: raw.transform.posture,
+      locomotion: raw.transform.locomotion,
+      wearMode: this.resolveWearMode(raw.transform.wearMode, clothedOverride),
+      clothedOverride,
+      hidden: existing?.hidden ?? false,
+      muted: existing?.muted ?? false,
+      blocked: existing?.blocked ?? false,
+    });
+  }
+
+  private handleMessage(msg: Record<string, unknown>): void {
+    const type = msg.type;
+    if (type === 'error') {
+      this.errorMessage = String(msg.message || 'Server error');
+    } else if (type === 'welcome') {
+      this.connected = true;
+      this.connecting = false;
+      this.selfId = String(msg.selfId || '');
+      this.isHost = msg.isHost === true;
+      this.worldName = String(msg.worldName || '');
+      if (!msg.adultEnabled) this.clothedFallbackActive = true;
+      this.applyClockFields(msg);
+      this.peers.clear();
+      if (Array.isArray(msg.peers)) {
+        for (const p of msg.peers) this.upsertPeer(p as Parameters<WorldMultiplayerClient['upsertPeer']>[0]);
+      }
+      this.tables.clear();
+      if (Array.isArray(msg.tables)) {
+        for (const t of msg.tables as SyncedTableState[]) this.tables.set(t.id, t);
+      }
+      this.notifyClock();
+    } else if (type === 'world_clock') {
+      this.applyClockFields(msg);
+      this.notifyClock();
+    } else if (type === 'room_peers') {
+      this.peers.clear();
+      if (Array.isArray(msg.peers)) {
+        for (const p of msg.peers) this.upsertPeer(p as Parameters<WorldMultiplayerClient['upsertPeer']>[0]);
+      }
+    } else if (type === 'peer_join') {
+      this.upsertPeer(msg.peer as Parameters<WorldMultiplayerClient['upsertPeer']>[0]);
+    } else if (type === 'peer_leave') {
+      this.peers.delete(String(msg.peerId || ''));
+    } else if (type === 'peer_transform') {
+      const peer = this.peers.get(String(msg.peerId || ''));
+      const t = msg.transform as {
+        roomId: string;
+        xMm: number;
+        zMm: number;
+        yawMrad: number;
+        posture: WorldPosture;
+        locomotion: WorldLocomotion;
+        wearMode: string;
+      };
+      if (peer && t) {
+        peer.roomId = t.roomId;
+        peer.x = t.xMm / 1000;
+        peer.z = t.zMm / 1000;
+        peer.yawRad = t.yawMrad / 1000;
+        peer.posture = t.posture;
+        peer.locomotion = t.locomotion;
+        peer.wearMode = this.resolveWearMode(t.wearMode, peer.clothedOverride);
+      }
+    } else if (type === 'chat') {
+      const fromId = String(msg.fromId || '');
+      const sender = this.peers.get(fromId);
+      if (sender?.muted || sender?.blocked) return;
+      this.chat = [
+        ...this.chat.slice(-49),
+        {
+          fromId,
+          fromName: String(msg.fromName || 'Peer'),
+          roomId: String(msg.roomId || 'living'),
+          scope: msg.scope === 'world' ? 'world' : 'room',
+          text: String(msg.text || ''),
+          at: Number(msg.at) || Date.now(),
+        },
+      ];
+    } else if (type === 'room_directory') {
+      this.roomDirectory = (msg.rooms as typeof this.roomDirectory) || {};
+      if (this.applyClockFields(msg)) this.notifyClock();
+    } else if (type === 'companions_sync' && Array.isArray(msg.companions)) {
+      this.companions = (msg.companions as Record<string, unknown>[]).map((c) => ({
+        id: String(c.id),
+        name: String(c.name),
+        pronouns: String(c.pronouns || 'they'),
+        roomId: String(c.roomId || 'living'),
+        x: (Number(c.xMm) || 0) / 1000,
+        z: (Number(c.zMm) || 0) / 1000,
+        yawRad: (Number(c.yawMrad) || 0) / 1000,
+        posture: (c.posture as WorldPosture) || 'stand',
+      }));
+    } else if (type === 'table_state' && msg.table) {
+      const t = msg.table as SyncedTableState;
+      this.tables.set(t.id, t);
+    } else if (type === 'consent_prompt' && msg.request) {
+      const req = msg.request as ConsentPromptRequest;
+      const sender = this.peers.get(req.fromId);
+      if (!sender?.blocked) this.pendingPrompt = req;
+    } else if (type === 'consent_response') {
+      this.lastConsentNotice = msg.accepted ? `${msg.actionLabel || 'Interaction'} accepted.` : String(msg.reason || 'Interaction declined.');
+    } else if (type === 'consent_cancelled') {
+      this.pendingPrompt = null;
+    } else if (type === 'kicked') {
+      this.errorMessage = msg.banned ? 'You were banned from this server.' : 'You were removed from this server.';
+    }
+    this.notify();
+  }
+
+  private send(payload: Record<string, unknown>): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify(payload));
+  }
+
+  sendTransform(input: {
+    roomId: string;
+    x: number;
+    z: number;
+    yawRad: number;
+    posture: WorldPosture;
+    locomotion: WorldLocomotion;
+    wearMode: string;
+    force?: boolean;
+  }): void {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!input.force && now - this.lastTransformMs < 55) return; // ~18 Hz quantized sync
+    this.lastTransformMs = now;
+    this.send({
+      type: 'transform',
+      roomId: input.roomId,
+      x: input.x,
+      z: input.z,
+      yawRad: input.yawRad,
+      posture: input.posture,
+      locomotion: input.locomotion,
+      wearMode: this.clothedFallbackActive ? 'clothed' : input.wearMode,
+    });
+  }
+
+  sendChat(text: string, scope: 'room' | 'world' = 'room'): void {
+    if (!text.trim()) return;
+    this.send({ type: 'chat', text: text.trim().slice(0, 400), scope });
+  }
+
+  joinTable(tableId: string, kind: 'chess' | 'checkers' | 'poker', state?: unknown): void {
+    this.send({ type: 'table_join', tableId, kind, state });
+  }
+
+  sendTableMove(tableId: string, state: unknown): void {
+    this.send({ type: 'table_move', tableId, state });
+  }
+
+  leaveTable(tableId: string): void {
+    this.send({ type: 'table_leave', tableId });
+  }
+
+  requestInteraction(toId: string, actionLabel: string, category: 'social' | 'intimate' = 'social'): void {
+    if (category === 'intimate' && this.clothedFallbackActive) {
+      this.lastConsentNotice = 'Enable local 18+ opt-in before requesting adult interactions.';
+      this.notify();
+      return;
+    }
+    this.send({ type: 'consent_request', requestId: `c_${Date.now()}`, toId, actionLabel, category });
+  }
+
+  respondInteraction(requestId: string, accepted: boolean): void {
+    this.send({ type: 'consent_response', requestId, accepted });
+    this.pendingPrompt = null;
+    this.notify();
+  }
+
+  clothePeer(id: string, clothed: boolean): void {
+    const p = this.peers.get(id);
+    if (!p) return;
+    p.clothedOverride = clothed;
+    p.wearMode = this.resolveWearMode(p.wearMode, clothed);
+    this.notify();
+  }
+
+  hidePeer(id: string, hidden: boolean): void {
+    const p = this.peers.get(id);
+    if (!p) return;
+    p.hidden = hidden;
+    this.notify();
+  }
+
+  mutePeer(id: string, muted: boolean): void {
+    const p = this.peers.get(id);
+    if (!p) return;
+    p.muted = muted;
+    this.notify();
+  }
+
+  blockPeer(id: string, blocked: boolean): void {
+    const p = this.peers.get(id);
+    if (!p) return;
+    p.blocked = blocked;
+    p.muted = blocked;
+    p.hidden = blocked;
+    this.notify();
+  }
+
+  kickPeer(id: string): void {
+    this.send({ type: 'admin_kick', targetId: id });
+  }
+
+  banPeer(id: string): void {
+    this.send({ type: 'admin_ban', targetId: id });
+  }
+
+  sendActivityState(input: {
+    state: 'idle' | 'sleeping' | 'auto-working' | 'busy';
+    label?: string;
+    endsAtWorldTime?: number | null;
+    readyToSkip?: boolean;
+  }): void {
+    this.send({
+      type: 'activity_state',
+      state: input.state,
+      label: input.label ?? '',
+      endsAtWorldTime: input.endsAtWorldTime ?? null,
+      readyToSkip: input.readyToSkip,
+    });
+  }
+
+  sendHostClockControl(input: { paused?: boolean; rateMultiplier?: number; dayLengthMinutes?: number; skipVotePolicy?: 'all' | 'majority' }): void {
+    this.send({
+      type: 'host_clock_control',
+      ...input,
+    });
+  }
+
+  disconnect(): void {
+    const ws = this.ws;
+    this.ws = null;
+    this.connected = false;
+    this.connecting = false;
+    this.selfId = null;
+    this.isHost = false;
+    this.fastForwardActive = false;
+    this.skipStatus = { activeCount: 0, skippableCount: 0, required: 0, earliestEnd: null, peers: [] };
+    this.peers.clear();
+    this.companions = [];
+    this.pendingPrompt = null;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      ws.close(1000, 'Left world');
+    }
+    this.notify();
+  }
+}
+
+export const worldMultiplayer = new WorldMultiplayerClient();

@@ -21,7 +21,7 @@ test('Sculpt selects a live surface, coalesces moves and gives the camera back',
   if (info.project.name === 'mobile') await page.touchscreen.tap(x, y);
   else await page.mouse.click(x, y);
   await expect(page.locator('.sculpt-marker')).toBeVisible();
-  await expect(page.getByLabel('Property category')).toHaveValue('Chest');
+  await expect(page.getByLabel('Property category')).toHaveValue('Body');
   await expect(page.locator('.grid .target')).toHaveAttribute('data-property', 'lifesim.look.chestPct');
   await expect(output).toHaveText('100%');
   await expect(undo).toBeDisabled();
@@ -114,11 +114,12 @@ test('Outfit drags, cancellation and history refit without rebuilding the rig', 
   const x = box.x + box.width * 0.5,
     y = box.y + box.height * 0.35;
   type Profile = { reset(): void; report(): Record<string, { count: number }> };
-  await button('Browse Outfit').click();
+  await button('Browse Outfit & Accessories').click();
+  await page.locator('details.adv-inspector > summary').click();
   await expect(page.getByLabel('Garment ease', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Fabric tension', { exact: true })).toBeVisible();
   await property.selectOption('lifesim.look.garmentEasePct');
-  await expect(page.getByLabel('Property category')).toHaveValue('Outfit');
+  await expect(page.getByLabel('Property category')).toHaveValue('Outfit & Accessories');
   await expect(output).toHaveText('0%');
   await page.evaluate(() => (window as unknown as { __studioProfile: Profile }).__studioProfile.reset());
   const stats = () => page.evaluate(() => (window as unknown as { __studioProfile: Profile }).__studioProfile.report());

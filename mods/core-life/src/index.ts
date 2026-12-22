@@ -1,7 +1,11 @@
+import { mergeSpeciesLook } from './species-merges';
+import { recordMeal, suspendMissingTract } from './digestion';
 import { registerLives } from './lives';
 import { registerCoreEquipment } from './equipment';
 import { ensureStarterPocketDevice, registerCorePocketDevices } from './pocket-device';
 export * from './pocket-device';
+export * from './species-merges';
+export * from './species-registry';
 import { registerCharacterStates } from './character-state';
 import { microNeedsOnConsume, registerMicroNeeds } from './micro-needs';
 export { ATTRIBUTES, attributeWord, hasWeatherProtection, recordHabitStep } from './character-state';
@@ -19,6 +23,8 @@ import {
   vitalsOf,
 } from './food-health';
 export * from './food-health';
+export * from './digestion';
+export type { Feed } from './body-power';
 import { chronicHealthOf, registerChronicHealthSystem } from './health-conditions';
 export * from './health-conditions';
 export * from './environment';
@@ -39,9 +45,16 @@ import { registerStoryDirectorSystem } from './story-director';
 export * from './story-director';
 export * from './dialogue-presets';
 import { bodyConditioningPerks, recoverBodyZones, registerBodyConditioningSystem } from './body-conditioning';
+import { registerBodyHairSystem } from './body-hair';
 export * from './body-conditioning';
+export * from './body-hair';
 import { registerBodySchemaSystem } from './body-schemas';
 export * from './body-schemas';
+import { registerBiologyProfileSystem } from './biology-profiles';
+export * from './biology-profiles';
+export * from './body-capabilities';
+import { registerSensoryPerceptionSystem } from './sensory-perception';
+export * from './sensory-perception';
 import { registerSkillTreeSystem } from './skill-trees';
 export * from './skill-trees';
 import { registerTrainingSystem, hasActiveMembership, trainingStateOf } from './training';
@@ -285,6 +298,16 @@ export function applyPlayerCustomizations(game: Game, who: Id, player: PlayerSpe
   ensureStarterPocketDevice(game, who);
 }
 
+// Each slot stores kind first and the user-authored starting age last.
+// Moving or restyling the same mark must not restart its elapsed game time.
+export function skinMarkStart(before: unknown, after: string | undefined, started: unknown, now: number): number {
+  if (typeof before !== 'string' || !after) return now;
+  const a = before.split('.');
+  const b = after.split('.');
+  if (a.length !== 11 || b.length !== 11 || a[0] !== b[0] || a[10] !== b[10]) return now;
+  return typeof started === 'number' && Number.isFinite(started) ? started : 0;
+}
+
 /** Update the live player's structured visualLook and optional appearance note via replay-safe engine flags. */
 export function setPlayerVisualLook(game: Game, visualLook: object, opts: { appearanceNote?: string; who?: Id } = {}): void {
   const who = opts.who ?? game.player.id;
@@ -292,6 +315,16 @@ export function setPlayerVisualLook(game: Game, visualLook: object, opts: { appe
   for (const [k, v] of Object.entries(visualLook)) {
     if (typeof k === 'string' && typeof v === 'string' && v.trim()) clean[k] = v.trim().slice(0, 48);
   }
+  const previous = game.world.characters[who]?.flags;
+  const priorLook = previous?.visualLook as Record<string,unknown> | undefined;
+  const priorStarts = previous?.skinMarkStarts as Record<string,unknown> | undefined;
+  const starts: Record<string,number> = {};
+  for(const [key,value] of Object.entries(clean)) {
+    if(!/^skinMark[1-8]$/.test(key)) continue;
+    const old = priorStarts?.[key];
+    starts[key] = skinMarkStart(priorLook?.[key], value, old, game.world.time);
+  }
+  if(priorStarts || Object.keys(starts).length) game.setFlag(who,'skinMarkStarts',starts);
   game.setFlag(who, 'visualLook', clean);
   if (opts.appearanceNote !== undefined) {
     game.setFlag(who, 'appearanceNote', opts.appearanceNote.trim().slice(0, 200));
@@ -442,6 +475,10 @@ export function consume(game: Game, who: Id, item: ItemDef): void {
   const id = item.id.toLowerCase();
   const prof = itemNutrients(item.id, item);
   const gi = itemGlycemicLoad(item.id, item);
+  const drink = item.tags.includes('drink') || /coffee|espresso|latte|water|juice|soda|smoothie/.test(id);
+  if (drink || item.tags.some(tag => tag === 'meal' || tag === 'food') || (item.effects?.stats?.['need.food'] ?? 0) > 0) {
+    recordMeal(game, who, prof, drink ? 'drink' : item.tags.includes('meal') ? 'meal' : 'snack');
+  }
   if (Object.values(prof).some((v) => v !== 0) || gi.carbsGrams > 0) {
     absorbNutrients(game, who, prof, {
       sugary: /pastry|cake|donut|chocolate|honey|sugar/.test(id),
@@ -597,7 +634,7 @@ export function pressing(game: Game, who: Id, need: string, at: number): number 
 export const coreLife: ModDefinition = {
   id: 'core-life',
   name: 'Core Life',
-  version: '0.3.0',
+  version: '0.3.1',
   description: 'Needs, mood, money, eating, sleeping, hygiene, shopping, travel and daily routines.',
   migrations: [
     {
@@ -613,6 +650,13 @@ export const coreLife: ModDefinition = {
         'residents have needs, money and mood now; in older saves they start rested, fed and with no savings until the setting gives them some',
       // Additive: residents' needs start at the stat defaults, and a setting mod adds budgets in its own migration.
       run() {},
+    },
+    {
+      to: '0.3.1',
+      describe: 'merged species: Anthro Draconic characters are Dragonkin now and keep their green scales',
+      run(world) {
+        for (const c of Object.values(world.characters)) mergeSpeciesLook(c.flags?.visualLook as Record<string, unknown> | undefined);
+      },
     },
   ],
   setup(api) {
@@ -725,7 +769,10 @@ export const coreLife: ModDefinition = {
     registerWorldCalendarSystem(api);
     registerStoryDirectorSystem(api);
     registerBodyConditioningSystem(api);
+    registerBodyHairSystem(api);
     registerBodySchemaSystem(api);
+    registerBiologyProfileSystem(api);
+    registerSensoryPerceptionSystem(api);
     registerSkillTreeSystem(api);
     registerTrainingSystem(api);
     registerExerciseSystem(api);
@@ -797,6 +844,11 @@ export const coreLife: ModDefinition = {
         put(d.to);
       },
       describe: () => null,
+    });
+
+    api.on('flag.set', (ev, game) => {
+      const { who, key } = ev.data as { who?: Id; key: string };
+      if (who && key === 'visualLook') suspendMissingTract(game, who);
     });
 
     api.on('item.add', (ev, game) => {

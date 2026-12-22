@@ -1,7 +1,17 @@
 import type { ArtStyleRender } from '@lifesim/images';
+import type { MotionCadencePolicy } from '../presentation/motion-cadence';
 import type { Rig3DDetailSizing } from './anatomy-detail';
+import type { StyledProportionTargets } from './anime-body-shape';
+import {
+  inferLegacyThemeFromRender,
+  resolveRenderStyleFromRender,
+  type LegacyStyleThemeId,
+  type RenderStyleFlatShaderId,
+  type RenderStyleId,
+  type RenderStyleOverlayPass,
+} from './render-styles';
 
-export type StyleThemeId = 'editorial-realism' | 'painterly-cozy' | 'semi-realistic-illustrated' | 'semi-realistic-anime' | 'soft-anime-cel';
+export type StyleThemeId = LegacyStyleThemeId;
 
 export interface StudioLightingPreset {
   backdrop: string;
@@ -23,6 +33,30 @@ export interface StudioLightingPreset {
 
 export interface RigStyleProfile {
   theme: StyleThemeId;
+  /** Canonical unified RenderStyle profile id (Phase 6). */
+  renderStyleId?: RenderStyleId;
+  /** Explicit body-shape blend 0..1 (decoupled from stylization curve). */
+  bodyShapeAmount?: number;
+  /** Optional custom proportion targets (e.g. Chibi). */
+  bodyTargets?: Readonly<StyledProportionTargets>;
+  /** Informational stature multiplier relative to neutral realism. */
+  statureMultiplier?: number;
+  /** True when the style uses chibi proportions (guards against double-chibi). */
+  chibiMode?: boolean;
+  /** Shadow tone bands: 0 continuous PBR, 2 hard 2-tone cel, 3 lit/shadow/core. */
+  toneBands?: 0 | 2 | 3;
+  /** Explicit Phase 3 line-art amount (0..1). */
+  lineArtAmount?: number;
+  /** Explicit outer hull width in CSS pixels. */
+  hullPx?: number;
+  /** Inner part-ID line ratio relative to hullPx. */
+  innerLineRatio?: number;
+  /** Default flat shader resolved when viewport shader is 'auto'. */
+  defaultFlatStyle?: RenderStyleFlatShaderId;
+  /** Post-process overlay pass required by this style (even in 3D). */
+  overlayPass?: RenderStyleOverlayPass;
+  /** Default motion cadence policy (Phase 5). */
+  motion?: Readonly<MotionCadencePolicy>;
   /** 0 = photorealistic editorial, ~0.58 = semi-realistic anime, 1 = soft cel anime */
   stylization: number;
   /** Spherical head-normal blend for smooth facial lighting (kept modest so sculptural landmarks stay crisp) */
@@ -69,150 +103,51 @@ function lerp(a: number, b: number, t: number): number {
 
 /** Infer primary visual theme cleanly from ArtStyleRender (supports built-in presets & custom mixes). */
 export function resolveStyleTheme(render: ArtStyleRender): StyleThemeId {
-  if (render.cel) return 'soft-anime-cel';
-  if (render.backdrop === 'painterly' || render.texture >= 0.28 || render.warmth >= 0.2) return 'painterly-cozy';
-  if (render.backdrop === 'editorial' || render.eyeScale <= 0.98) return 'editorial-realism';
-  if (render.eyeScale >= 1.16 || (render.catchlights >= 2 && render.nose !== 'bridge')) return 'semi-realistic-anime';
-  return 'semi-realistic-illustrated';
+  return render.renderStyleId ? resolveRenderStyleFromRender(render).legacyThemeId : inferLegacyThemeFromRender(render);
 }
 
 /** Compute style-matched 3-point lighting mood, tone exposure, IBL intensity, and backdrop atmosphere. */
 export function resolveStudioLighting(render: ArtStyleRender): StudioLightingPreset {
-  const theme = resolveStyleTheme(render);
-  switch (theme) {
-    case 'editorial-realism':
-      return {
-        backdrop: '#0f1218',
-        exposure: 0.72,
-        hemiSky: '#cfe0ff',
-        hemiGround: '#3d2c26',
-        hemiIntensity: 0.3,
-        keyColor: '#fff5ec',
-        keyIntensity: 1.48,
-        keyPos: [-1.85, 2.35, 2.15],
-        rimColor: '#a8ceff',
-        rimIntensity: 1.05,
-        rimPos: [1.95, 1.7, -2.0],
-        fillColor: '#f5e6dc',
-        fillIntensity: 0.08,
-        fillPos: [1.0, 1.0, 1.9],
-        envIntensity: 0.38,
-      };
-    case 'painterly-cozy':
-      return {
-        backdrop: '#2f2018',
-        exposure: 0.78,
-        hemiSky: '#ffe3bc',
-        hemiGround: '#7a4a33',
-        hemiIntensity: 0.56,
-        keyColor: '#ffd296',
-        keyIntensity: 1.28,
-        keyPos: [-1.35, 2.4, 2.5],
-        rimColor: '#ffb469',
-        rimIntensity: 0.78,
-        rimPos: [1.8, 1.55, -2.05],
-        fillColor: '#ffce99',
-        fillIntensity: 0.34,
-        fillPos: [0.85, 1.1, 2.1],
-        envIntensity: 0.14,
-      };
-    case 'semi-realistic-illustrated':
-      return {
-        backdrop: '#181a2c',
-        exposure: 0.84,
-        hemiSky: '#cad8ff',
-        hemiGround: '#4a325c',
-        hemiIntensity: 0.42,
-        keyColor: '#fff0dc',
-        keyIntensity: 1.36,
-        keyPos: [-1.65, 2.25, 2.35],
-        rimColor: '#9ecbff',
-        rimIntensity: 1.02,
-        rimPos: [1.95, 1.65, -2.05],
-        fillColor: '#7c98f0',
-        fillIntensity: 0.28,
-        fillPos: [0.95, 1.15, 2.0],
-        envIntensity: 0.22,
-      };
-    case 'semi-realistic-anime':
-      return {
-        backdrop: '#17233b',
-        exposure: 0.82,
-        hemiSky: '#e0eeff',
-        hemiGround: '#6c5274',
-        hemiIntensity: 0.54,
-        keyColor: '#fff8f2',
-        keyIntensity: 1.24,
-        keyPos: [-1.45, 2.1, 2.55],
-        rimColor: render.rimColor || '#ffdfa8',
-        rimIntensity: 0.92,
-        rimPos: [1.85, 1.6, -2.1],
-        fillColor: '#cfe2ff',
-        fillIntensity: 0.36,
-        fillPos: [0.7, 1.25, 2.15],
-        envIntensity: 0.14,
-      };
-    case 'soft-anime-cel':
-      return {
-        backdrop: '#241c3c',
-        exposure: 0.8,
-        hemiSky: '#f4eeff',
-        hemiGround: '#7a5d8c',
-        hemiIntensity: 0.64,
-        keyColor: '#ffffff',
-        keyIntensity: 1.22,
-        keyPos: [-1.25, 2.0, 2.65],
-        rimColor: render.rimColor || '#ffffff',
-        rimIntensity: 0.85,
-        rimPos: [1.85, 1.55, -2.0],
-        fillColor: '#eadfff',
-        fillIntensity: 0.42,
-        fillPos: [0.65, 1.3, 2.2],
-        envIntensity: 0.04,
-      };
-  }
+  const rs = resolveRenderStyleFromRender(render);
+  const L = rs.shading.lighting;
+  const keepRimFromRender = rs.legacyThemeId === 'semi-realistic-anime' || rs.legacyThemeId === 'soft-anime-cel';
+  return {
+    backdrop: L.backdrop,
+    exposure: L.exposure,
+    hemiSky: L.hemiSky,
+    hemiGround: L.hemiGround,
+    hemiIntensity: L.hemiIntensity,
+    keyColor: L.keyColor,
+    keyIntensity: L.keyIntensity,
+    keyPos: [...L.keyPos] as [number, number, number],
+    rimColor: keepRimFromRender && render.rimColor ? render.rimColor : L.rimColor,
+    rimIntensity: L.rimIntensity,
+    rimPos: [...L.rimPos] as [number, number, number],
+    fillColor: L.fillColor,
+    fillIntensity: L.fillIntensity,
+    fillPos: [...L.fillPos] as [number, number, number],
+    envIntensity: L.envIntensity,
+  };
 }
 
 /**
  * Derive a continuous, universal 3D facial/shader profile from any ArtStyleRender
- * (built-in presets or user-customized styles).
+ * (unified RenderStyle presets or user-customized styles).
  */
 export function resolveStyleProfile(render: ArtStyleRender): RigStyleProfile {
-  const theme = resolveStyleTheme(render);
+  const rs = resolveRenderStyleFromRender(render);
+  const theme = rs.legacyThemeId;
   const eyeNorm = clamp01((render.eyeScale - 0.94) / 0.42);
   const noseNorm = render.nose === 'dot' ? 1 : render.nose === 'shaded' ? 0.65 : 0.15;
   const celBonus = render.cel ? 0.22 : 0;
-  const stylization = clamp01(eyeNorm * 0.62 + noseNorm * 0.2 + celBonus);
+  const stylization = render.renderStyleId ? rs.stylization : clamp01(eyeNorm * 0.62 + noseNorm * 0.2 + celBonus);
 
-  const celMix =
-    theme === 'soft-anime-cel'
-      ? 0.96
-      : theme === 'semi-realistic-anime'
-        ? 0.56
-        : theme === 'semi-realistic-illustrated'
-          ? 0.22
-          : theme === 'painterly-cozy'
-            ? 0.08
-            : 0.0;
-
-  const outlineWeight =
-    theme === 'soft-anime-cel' ? 0.92 : theme === 'semi-realistic-anime' ? 0.46 : theme === 'semi-realistic-illustrated' ? 0.35 : 0.0;
-
+  const celMix = rs.shading.celMix;
+  const outlineWeight = rs.lineArt.outlineWeight;
   const painterlyStrength =
-    theme === 'painterly-cozy' ? Math.max(0.92, clamp01(render.texture * 2.4)) : theme === 'semi-realistic-illustrated' ? 0.28 : 0.0;
-
-  const poreStrength = theme === 'editorial-realism' ? 1.0 : theme === 'semi-realistic-illustrated' ? 0.38 : theme === 'painterly-cozy' ? 0.12 : 0.02;
-
-  const hairHaloStrength =
-    theme === 'soft-anime-cel'
-      ? 1.0
-      : theme === 'semi-realistic-anime'
-        ? 0.82
-        : theme === 'semi-realistic-illustrated'
-          ? 0.32
-          : theme === 'painterly-cozy'
-            ? 0.18
-            : 0.06;
+    rs.id === 'painterly-cozy' ? Math.max(rs.surface.painterlyStrength, clamp01(render.texture * 2.4)) : rs.surface.painterlyStrength;
+  const poreStrength = rs.surface.poreStrength;
+  const hairHaloStrength = rs.surface.hairHaloStrength;
 
   const noseRefinement =
     theme === 'soft-anime-cel'
@@ -229,8 +164,20 @@ export function resolveStyleProfile(render: ArtStyleRender): RigStyleProfile {
 
   return {
     theme,
+    renderStyleId: rs.id,
+    bodyShapeAmount: rs.bodyShape.amount,
+    bodyTargets: rs.bodyShape.targets,
+    statureMultiplier: rs.bodyShape.statureMultiplier,
+    chibiMode: rs.bodyShape.chibiMode,
+    toneBands: rs.shading.toneBands,
+    lineArtAmount: rs.lineArt.lineArtAmount,
+    hullPx: rs.lineArt.hullPx,
+    innerLineRatio: rs.lineArt.innerLineRatio,
+    defaultFlatStyle: rs.legacyFlatStyleId,
+    overlayPass: rs.surface.overlayPass,
+    motion: rs.motion,
     stylization,
-    faceNormalBlend: lerp(0.06, 0.44, celMix),
+    faceNormalBlend: rs.shading.faceNormalBlend,
     eyeWidthScale: lerp(0.96, 1.12, eyeNorm),
     eyeHeightScale: lerp(0.9, 1.24, eyeNorm),
     irisRadiusRatio: lerp(0.41, 0.56, eyeNorm),
@@ -245,7 +192,7 @@ export function resolveStyleProfile(render: ArtStyleRender): RigStyleProfile {
     cheekSmoothPasses,
     poreStrength,
     hairHaloStrength,
-    hairSheen: render.hairSheen,
+    hairSheen: render.renderStyleId ? rs.surface.hairSheen : render.hairSheen,
   };
 }
 
@@ -268,14 +215,6 @@ export interface Rig3DStyleInfo {
    */
   detail?: Rig3DDetailSizing;
 }
-
-const DETAIL_SCALE: Record<StyleThemeId, number> = {
-  'editorial-realism': 1,
-  'semi-realistic-illustrated': 0.85,
-  'painterly-cozy': 0.72,
-  'semi-realistic-anime': 0.66,
-  'soft-anime-cel': 0.45,
-};
 
 export type ResolvedFaceArchetype = 'modern-anime' | 'soft-moe' | 'sharp-cool' | 'classic-90s' | 'manhwa' | 'realistic';
 
@@ -305,6 +244,27 @@ export function resolveEffectiveFaceArchetype(faceArchetype: string | undefined,
 }
 
 export function rigStyleInfo(profile: RigStyleProfile): Rig3DStyleInfo {
+  const detailScale = resolveRenderStyleFromRender({
+    shading: profile.celMix,
+    cel: profile.theme === 'soft-anime-cel',
+    rimLight: 0.5,
+    rimColor: '#ffffff',
+    line: profile.outlineWeight,
+    lineColor: '#231928',
+    eyeScale: 1.1,
+    lashes: 0.5,
+    irisGradient: true,
+    catchlights: 1,
+    hairSheen: profile.hairSheen,
+    hairStrands: 4,
+    blush: 0.2,
+    saturation: 1,
+    warmth: 0,
+    nose: 'shaded',
+    backdrop: profile.theme === 'editorial-realism' ? 'editorial' : profile.theme === 'painterly-cozy' ? 'painterly' : 'studio',
+    texture: profile.painterlyStrength,
+    ...(profile.renderStyleId ? { renderStyleId: profile.renderStyleId } : {}),
+  }).surface.detailScale;
   return {
     theme: profile.theme,
     stylization: profile.stylization,
@@ -312,6 +272,6 @@ export function rigStyleInfo(profile: RigStyleProfile): Rig3DStyleInfo {
     outlineWeight: profile.outlineWeight,
     poreStrength: profile.poreStrength,
     painterlyStrength: profile.painterlyStrength,
-    detailScale: DETAIL_SCALE[profile.theme] ?? 0.75,
+    detailScale,
   };
 }

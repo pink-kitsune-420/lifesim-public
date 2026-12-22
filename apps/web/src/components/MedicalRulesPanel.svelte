@@ -1,4 +1,6 @@
 <script lang="ts">
+  import HealthStudy from './HealthStudy.svelte';
+  import DigestionPanel from './DigestionPanel.svelte';
   import {
     MEDICAL_PRESETS,
     addCustomMedicalDef,
@@ -187,6 +189,8 @@
 </script>
 
 <div class="mr-wrap">
+  <DigestionPanel />
+  <HealthStudy />
   {#if note}
     <p class="mr-note" role="status">{note}</p>
   {/if}

@@ -9,6 +9,7 @@ import {
   solvePortRings,
   tensionCurve,
   twoHandStretch,
+  type Rig3DObjectProfile,
   type Rig3DPortContact,
   type Rig3DPortSolverInput,
   type Rig3DPortSolverSpec,
@@ -357,4 +358,216 @@ it('rechecks a changing cross-section without replacing the profile or losing th
   run(spec, contacts, DT, {}, state);
   expect(state.metrics.depthMm).toBe(50);
   expect(state.stops.size).toBe(0);
+});
+
+describe('Viscoelastic gaping, asymmetric rim eversion & resting tenting', () => {
+  it('builds longer lingering gape after sustained wide dilation than a brief touch', () => {
+    const spec = examplePortSpec();
+    spec.tissue.viscoelastic = {
+      creepRate: 0.75,
+      maxCreep01: 0.65,
+      slowRecoverySec: 18,
+      fatigueRate: 0.25,
+      fatigueRecoverySec: 20,
+      flutterHz: 2.2,
+      flutterAmpMm: 0.25,
+    };
+    const wide = { id: 'wide', label: 'Wide', lengthMm: 80, section: () => ({ a: 16, b: 16 }) };
+    const brief = run(spec, [{ id: 'w', kind: 'object', depthMm: 45, profile: wide }], 0.1);
+    run(spec, [], 2.0, {}, brief);
+
+    const sustained = run(spec, [{ id: 'w', kind: 'object', depthMm: 45, profile: wide }], 2.5);
+    run(spec, [], 2.0, {}, sustained);
+
+    expect(sustained.metrics.gapeResidualMm).toBeGreaterThan(brief.metrics.gapeResidualMm + 0.5);
+    expect(sustained.metrics.gapeRecoverySecRemaining).toBeGreaterThan(2);
+    expect(sustained.metrics.fatigue01).toBeGreaterThan(0.05);
+  });
+
+  it('produces outward radial eversion on withdrawal strokes even with lubrication', () => {
+    const spec = examplePortSpec();
+    spec.tissue.friction = 0.7;
+    spec.tissue.asymmetricDrag = { inward: 0.55, outward: 1.35, rimRollMm: 2.4, wetDragFloor: 0.3 };
+    const cyl = BUILTIN_OBJECT_PROFILES.find((p) => p.id === 'cylinder')!;
+    const st = run(spec, [{ id: 'obj', kind: 'object', depthMm: 40, profile: cyl }], 0.1, { wetness01: 0.9, strokeVelocityMmS: 35 });
+    const inwardDrag = st.metrics.rimDragMm;
+    expect(inwardDrag).toBeGreaterThan(0);
+
+    run(spec, [{ id: 'obj', kind: 'object', depthMm: 30, profile: cyl }], 0.25, { wetness01: 0.9, strokeVelocityMmS: -55 }, st);
+    expect(st.metrics.rimDragMm).toBeLessThan(0);
+    expect(st.metrics.radialEversionMm).toBeGreaterThan(0.5);
+    expect(Math.abs(st.metrics.rimDragMm)).toBeGreaterThan(inwardDrag * 0.8);
+  });
+
+  it('elevates resting canal length smoothly under tenting01 with zero contacts', () => {
+    const spec = examplePortSpec();
+    spec.canal.maxLengthMm = spec.canal.lengthMm + 24;
+    const rest = run(spec, [], 0.2, { tenting01: 0 });
+    const aroused = run(spec, [], 0.2, { tenting01: 1 });
+    expect(aroused.metrics.lengthMm).toBeGreaterThan(rest.metrics.lengthMm + 10);
+  });
+});
+
+describe('Phase 2 conforming cross-sections, shared-orifice packing & dual-mode stretch', () => {
+  it('conforms canal rings to non-circular polarRadiusAt shapes and necks behind a distal knot', () => {
+    const spec = examplePortSpec();
+    const knotted: Rig3DObjectProfile = {
+      id: 'knotted-test',
+      label: 'Knotted',
+      lengthMm: 90,
+      section: (s: number) => {
+        const knot = Math.exp(-Math.pow((s - 35) / 8, 2));
+        const r = 7 + 10 * knot;
+        return { a: r, b: r };
+      },
+      polarRadiusAt: (s: number, theta: number) => {
+        const knot = Math.exp(-Math.pow((s - 35) / 8, 2));
+        return 7 + 10 * knot + 2.5 * Math.cos(2 * theta);
+      },
+    };
+    const st = run(spec, [{ id: 'k', kind: 'object', depthMm: 65, profile: knotted }], 0.35);
+    // Depth at ring: tip = 65mm -> knot at s = 35mm from tip is at canal depth d = 30mm; proximal rim (d=0, s=65) should neck inward!
+    const rimRing = st.rings[0]!;
+    const midRing = st.rings.reduce((best, r) => (Math.abs(r.depthMm - 30) < Math.abs(best.depthMm - 30) ? r : best), st.rings[0]!);
+    const rimAvg = rimRing.radius.reduce((a, b) => a + b, 0) / rimRing.radius.length;
+    const midAvg = midRing.radius.reduce((a, b) => a + b, 0) / midRing.radius.length;
+    expect(midAvg).toBeGreaterThan(rimAvg + 3);
+    // Polar asymmetry (cos 2*theta) shows wider radius at theta=0 than theta=pi/2 on the midRing
+    const N = st.radial;
+    expect(midRing.radius[0]!).toBeGreaterThan(midRing.radius[N >> 2]! + 2.0);
+  });
+
+  it('packs 2-3 simultaneous objects into shared orifice without blocking or triangle flips', () => {
+    const spec = examplePortSpec();
+    const slim: Rig3DObjectProfile = {
+      id: 'slim-test',
+      label: 'Slim',
+      lengthMm: 85,
+      section: () => ({ a: 7, b: 7 }),
+    };
+    const st = run(
+      spec,
+      [
+        { id: 'obj1', kind: 'object', depthMm: 55, profile: slim },
+        { id: 'obj2', kind: 'object', depthMm: 50, profile: slim },
+      ],
+      0.3,
+    );
+    expect(st.metrics.contacts[0]?.blocked).toBeFalsy();
+    expect(st.metrics.contacts[1]?.blocked).toBeFalsy();
+    expect(st.metrics.apertureMm.w).toBeGreaterThan(24);
+  });
+
+  it('enforces realistic ceiling by default and unlocks wide stretch in extended mode', () => {
+    const spec = examplePortSpec();
+    const macro: Rig3DObjectProfile = {
+      id: 'macro-test',
+      label: 'Macro',
+      lengthMm: 140,
+      section: () => ({ a: 36, b: 36 }),
+    };
+    const realistic = run(spec, [{ id: 'm', kind: 'object', depthMm: 80, profile: macro }], 0.25, { elasticStretchMode: 'realistic' });
+    expect(realistic.metrics.contacts[0]?.stopped || realistic.metrics.depthMm < 5).toBeTruthy();
+
+    const extended = run(spec, [{ id: 'm', kind: 'object', depthMm: 80, profile: macro }], 0.25, { elasticStretchMode: 'extended' });
+    expect(extended.metrics.depthMm).toBe(80);
+    expect(extended.metrics.apertureMm.w).toBeGreaterThan(60);
+  });
+
+  it('supports contoured rim shapes (lobed, polygon, star, custom) and traveling peristalsis wave', () => {
+    const lobedSpec = examplePortSpec();
+    lobedSpec.rim = { restWidthMm: 14, restHeightMm: 14, shape: 'lobed', lobes: 5, contourDepth: 0.25 };
+    lobedSpec.canal.sectionPolarScale = (s, theta) => 1 + 0.1 * s * Math.cos(3 * theta);
+    const stLobed = run(lobedSpec, [], 0.05);
+    const rim = stLobed.rings[0]!;
+    const minRim = Math.min(...rim.radius);
+    const maxRim = Math.max(...rim.radius);
+    expect(maxRim - minRim).toBeGreaterThan(1.5);
+
+    const starSpec = examplePortSpec();
+    starSpec.rim = { restWidthMm: 12, restHeightMm: 12, shape: 'star', lobes: 5, contourDepth: 0.3 };
+    const restStar = starSpec.rim;
+    expect(restStar.shape).toBe('star');
+    const stStar = run(starSpec, [], 0.2, { open01: 0.9 });
+    // Voluntary opening rounds contoured star peaks smoothly
+    const spreadClosed = Math.max(...run(starSpec, [], 0.05).rings[0]!.radius) - Math.min(...run(starSpec, [], 0.05).rings[0]!.radius);
+    const spreadOpen = Math.max(...stStar.rings[0]!.radius) - Math.min(...stStar.rings[0]!.radius);
+    expect(spreadOpen).toBeLessThan(spreadClosed * 0.65);
+
+    const periSpec = examplePortSpec();
+    periSpec.tissue.peristalsis = { amplitude01: 0.28, speedHz: 1.0, wavelengths: 2 };
+    const s0 = run(periSpec, [], 0.1);
+    const rEarly = s0.rings[4]!.radius[0]!;
+    const s1 = run(periSpec, [], 0.5);
+    const rLater = s1.rings[4]!.radius[0]!;
+    expect(Math.abs(rLater - rEarly)).toBeGreaterThan(0.05);
+  });
+});
+
+describe('capacity along the whole path', () => {
+  const spec = examplePortSpec();
+  const item = (radius: number): Rig3DPortContact => ({
+    id: 'probe',
+    kind: 'object',
+    depthMm: 45,
+    profile: { id: 'gauge', label: 'Gauge', lengthMm: 70, section: () => ({ a: radius, b: radius }) },
+  });
+  it('holds an oversized flat tip outside, preserves rest and admits an exact fit with the same id', () => {
+    const state = run(spec, [item(22.1)]);
+    expect(state.metrics.contacts[0]).toMatchObject({ stopped: true, blocked: true, stopReason: 'entrance' });
+    expect(state.rings.some((r) => r.contact)).toBe(false);
+    expect(state.prevDepth.size).toBe(0);
+    run(spec, [item(22)], DT, {}, state);
+    expect(state.metrics.contacts[0]).toMatchObject({ blocked: false, depthMm: 45 });
+  });
+  it('stops at a downstream constriction and rechecks after it opens', () => {
+    const narrowed = examplePortSpec();
+    narrowed.canal.maxRadiusMm = (s) => (s >= 0.4 ? 6 : 22);
+    const obj = item(7);
+    const state = run(narrowed, [obj]);
+    const m = state.metrics.contacts[0]!;
+    expect(m).toMatchObject({ stopped: true, blocked: false, stopReason: 'narrowing' });
+    expect(m.depthMm).toBeGreaterThan(19);
+    expect(m.depthMm).toBeLessThan(23);
+    expect(state.rings.filter((r) => r.s >= 0.4).every((r) => !r.contact)).toBe(true);
+    run(narrowed, [obj], DT, { elasticStretchMode: 'extended' }, state);
+    expect(state.metrics.contacts[0]?.depthMm).toBe(45);
+  });
+  it('counts a curved centerline together with both lane offsets', () => {
+    const gauge = item(10);
+    gauge.profile!.centerOffset = () => ({ x: 0, y: 8 });
+    gauge.laneOffsetMm = { x: 4, y: 4 };
+    expect(run(spec, [gauge]).metrics.contacts[0]?.blocked).toBe(true);
+    gauge.laneOffsetMm = { x: 0, y: -8 };
+    expect(run(spec, [gauge]).metrics.contacts[0]).toMatchObject({ blocked: false, offsetYMm: -8, depthMm: 45 });
+  });
+  it('allows surface traction and excludes oversized finger capsules', () => {
+    expect(run(spec, [finger({ radiusMm: 23 })]).metrics.contacts[0]?.blocked).toBe(true);
+    expect(run(spec, [finger({ radiusMm: 23, depthMm: -2, pullMm: 3 })]).rings[0]?.contact).toBe(true);
+  });
+  it('places blocked scene members in separate exterior lanes', () => {
+    const objects = ['a', 'b', 'c', 'd'].map((id) => ({ ...item(10), id }));
+    const solved = run(spec, objects).metrics.contacts;
+    expect(solved[2]).toMatchObject({ blocked: true, stopReason: 'shared' });
+    expect(solved[2]!.offsetYMm!).toBeLessThan(-32);
+    expect(solved[3]!.offsetYMm!).toBeLessThan(solved[2]!.offsetYMm! - 20);
+  });
+});
+
+it('keeps optional opening profiles local, bounded and subordinate to contact', () => {
+  const spec = examplePortSpec();
+  const input = { open01: 1, openGain: 0.8 };
+  const plain = run(spec, [], 0.5, input);
+  spec.canal.openingRadiusMm = (s, angle, fraction, max, fallback) => {
+    if (s > 0) return fallback;
+    if (angle === 0) return NaN;
+    return Math.sin(angle) > 0 ? 2 * max : fraction * 2;
+  };
+  const target = run(spec, [], 0.5, input).rings[0]!;
+  expect(target.rest[0]).toBe(plain.rings[0]!.rest[0]);
+  expect(target.rest[RADIAL / 4]).toBeCloseTo(target.maxMm);
+  expect(target.rest[3 * RADIAL / 4]).toBeCloseTo(1.6);
+  const touch = run(spec, [finger({ angle: -Math.PI / 2, pullMm: 15 })], 0.5, input);
+  expect(touch.rings[0]!.radius[3 * RADIAL / 4]).toBeGreaterThan(target.radius[3 * RADIAL / 4]!);
+  expect(run(spec, [], 0.5, input).rings[1]!.rest).toEqual(plain.rings[1]!.rest);
 });

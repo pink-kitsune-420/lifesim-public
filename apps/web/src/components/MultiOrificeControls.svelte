@@ -11,6 +11,7 @@
     simultaneous,
     phaseOffsets,
     extendedControls = false,
+    mouthOwnerNotice = '',
     onSelect,
     onChange,
     onSyncAll,
@@ -27,6 +28,7 @@
     simultaneous: boolean;
     phaseOffsets: boolean;
     extendedControls?: boolean;
+    mouthOwnerNotice?: string;
     onSelect: (id: string) => void;
     onChange: (id: string, next: Partial<Rig3DOrificeInput>) => void;
     onSyncAll: () => void;
@@ -147,6 +149,17 @@
                   />
                   <span>Active</span>
                 </label>
+                {#if definition.category === 'pelvic'}
+                  <label class="mode-toggle active-toggle" title="Naturally part slightly with hip spread & squat pose">
+                    <input
+                      type="checkbox"
+                      aria-label={`${definition.label} Pose-driven opening`}
+                      checked={state.poseOpenEnabled !== false}
+                      onchange={(e) => onChange(definition.id, { poseOpenEnabled: (e.currentTarget as HTMLInputElement).checked })}
+                    />
+                    <span>Pose-driven opening</span>
+                  </label>
+                {/if}
               </div>
               <button type="button" class="focus-button" onclick={() => onFocus(definition)}>{definition.label} Camera</button>
             </header>
@@ -154,7 +167,16 @@
               Dia {(metric?.diameterMm ?? 0).toFixed(1)} mm · Depth {(metric?.depthMm ?? 0).toFixed(1)} mm · Tension {Math.round(
                 metric?.tensionPct ?? 0,
               )}% · Rim Drag {(metric?.rimDragMm ?? 0).toFixed(2)} mm
+              {#if (metric?.gapeResidualMm ?? 0) > 0.1 || (metric?.radialEversionMm ?? 0) > 0.05 || (metric?.fatigue01 ?? 0) > 0.02}
+                <br />
+                Gape {(metric?.gapeResidualMm ?? 0).toFixed(1)} mm ({Math.round(metric?.gapeRecoverySecRemaining ?? 0)}s left) · Eversion {(
+                  metric?.radialEversionMm ?? 0
+                ).toFixed(2)} mm · Fatigue {Math.round((metric?.fatigue01 ?? 0) * 100)}%
+              {/if}
             </div>
+            {#if definition.id === 'mouth' && mouthOwnerNotice}
+              <div class="owner-banner" role="status">{mouthOwnerNotice}</div>
+            {/if}
 
             <div class="slider-grid">
               {#each [{ key: 'openPct', label: 'Aperture', value: state.openPct ?? 0 }, { key: 'clenchPct', label: 'Tone / Tension', value: state.clenchPct ?? 0 }, { key: 'wetness', label: 'Surface Gloss', value: state.wetness ?? 0 }] as slider (slider.key)}
@@ -466,6 +488,14 @@
   output {
     color: var(--muted);
     font-variant-numeric: tabular-nums;
+  }
+  .owner-banner {
+    padding: 0.45rem 0.65rem;
+    border-radius: 0.55rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    font-size: 0.78rem;
+    line-height: 1.35;
   }
   .orifice-cards:has(.orifice-card:nth-child(2)) {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));

@@ -54,7 +54,7 @@ def package(work, linux):
     guide.mkdir()
     for filename in ["ALPHA.md", "MODDING.md"]:
         shutil.copy2(ROOT / "docs" / filename, guide)
-    for filename in ["LICENSE", "THIRD_PARTY_NOTICES.md"]:
+    for filename in ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]:
         shutil.copy2(ROOT / filename, site)
     zip_path = work / f"lifesim-{VERSION}-web.zip"
     with ZipFile(zip_path, "w", ZIP_DEFLATED) as archive:
@@ -66,7 +66,7 @@ def package(work, linux):
         notices = work / "rust-notices.txt"
         native_notices(notices)
         docs = {"/usr/share/doc/lifesim/" + name: str(path) for name, path in {
-            "copyright": site / "LICENSE", "THIRD_PARTY_NOTICES.md": site / "THIRD_PARTY_NOTICES.md",
+            "copyright": site / "LICENSE", "NOTICE": site / "NOTICE", "THIRD_PARTY_NOTICES.md": site / "THIRD_PARTY_NOTICES.md",
             "web-notices.md": site / "licenses/dependencies.md", "rust-notices.txt": notices,
             "ALPHA.md": guide / "ALPHA.md", "MODDING.md": guide / "MODDING.md"}.items()}
         config = {"build": {"beforeBuildCommand": "", "frontendDist": os.path.relpath(site, NATIVE)}, "bundle": {"linux": {"deb": {"files": docs}}}}

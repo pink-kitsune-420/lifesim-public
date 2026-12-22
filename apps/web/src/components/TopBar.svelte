@@ -9,9 +9,31 @@
   import { session } from '../lib/session.svelte';
   import { skyAt } from '../lib/sky';
   import { ui } from '../lib/ui.svelte';
+  import { worldMultiplayer } from '../lib/world/multiplayer-client';
+  import { DAY_LENGTH_PRESETS, TIME_RATE_PRESETS, formatDayLengthLabel } from '../lib/world/world-clock';
   import type { ActionView } from '../lib/shortcuts';
 
   let { view }: { view: ActionView } = $props();
+
+  let mpTick = $state(0);
+  $effect(() => {
+    return worldMultiplayer.onChange(() => {
+      mpTick++;
+    });
+  });
+
+  const mpClock = $derived.by(() => {
+    mpTick;
+    return {
+      connected: worldMultiplayer.connected,
+      isHost: worldMultiplayer.isHost,
+      paused: worldMultiplayer.paused,
+      rateMultiplier: worldMultiplayer.rateMultiplier,
+      dayLengthMinutes: worldMultiplayer.dayLengthMinutes,
+      fastForwardActive: worldMultiplayer.fastForwardActive,
+      skipStatus: worldMultiplayer.skipStatus,
+    };
+  });
 
   /** A need shows as a chip in the TopBar only when pressing (below 35%). */
   const CHIP_BELOW = 35;
@@ -54,10 +76,106 @@
 
 <header class="top" style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon} style:--sky-ink={v.sky.ink}>
   <div class="when">
-    <span class="clock">{v.clock}</span>
-    <span class="day">{v.day}</span>
+    <span class="clock" data-testid="topbar-clock">{v.clock}</span>
+    <span class="day" data-testid="topbar-day">{v.day}</span>
     {#if v.weather}
       <span class="weather"><strong>{v.weather.label}</strong></span>
+    {/if}
+    {#if session.multiplayerMirror}
+      <span class="clock-pill active" title="Isolated Multiplayer session — local singleplayer save is preserved" data-testid="mp-mirror-badge">
+        MP Sync
+      </span>
+      {#if mpClock.fastForwardActive}
+        <span class="clock-pill ff" data-testid="mp-fast-forward-badge">Fast-Forward ~1h/s</span>
+      {/if}
+      <button
+        type="button"
+        class="clock-btn"
+        class:active={session.readyToSkip}
+        aria-pressed={session.readyToSkip}
+        onclick={() => session.toggleReadyToSkip()}
+        data-testid="mp-ready-skip-btn"
+      >
+        {session.readyToSkip ? 'Ready to Skip ✓' : 'Ready to Skip'}
+      </button>
+      {#if mpClock.isHost}
+        <button
+          type="button"
+          class="clock-btn"
+          class:active={mpClock.paused}
+          onclick={() => worldMultiplayer.sendHostClockControl({ paused: !mpClock.paused })}
+          data-testid="mp-host-pause-btn"
+        >
+          {mpClock.paused ? 'Resume' : 'Pause'}
+        </button>
+        {#each [1, 3, 10, 60] as rate (rate)}
+          <button
+            type="button"
+            class="clock-btn"
+            class:active={!mpClock.paused && mpClock.rateMultiplier === rate}
+            onclick={() => worldMultiplayer.sendHostClockControl({ paused: false, rateMultiplier: rate })}
+          >
+            {rate}x
+          </button>
+        {/each}
+      {/if}
+    {:else}
+      {#if ui.worldViewMode === 'text'}
+        <button
+          type="button"
+          class="clock-btn"
+          class:active={session.clockConfig.realTimeInText}
+          aria-pressed={session.clockConfig.realTimeInText}
+          onclick={() => session.setClockConfig({ realTimeInText: !session.clockConfig.realTimeInText })}
+          data-testid="sp-realtime-text-toggle"
+        >
+          Real-Time Clock
+        </button>
+      {/if}
+      {#if session.isLiveClockActive()}
+        <div class="clock-controls" role="group" aria-label="World time speed" data-testid="sp-clock-controls">
+          {#each TIME_RATE_PRESETS as rate (rate)}
+            {@const isPausedBtn = rate === 0}
+            {@const activeBtn = isPausedBtn
+              ? session.clockConfig.paused || session.clockConfig.rateMultiplier === 0
+              : !session.clockConfig.paused && session.clockConfig.rateMultiplier === rate}
+            <button
+              type="button"
+              class="clock-btn"
+              class:active={activeBtn}
+              aria-pressed={activeBtn}
+              onclick={() => session.setClockConfig(isPausedBtn ? { paused: true } : { paused: false, rateMultiplier: rate })}
+            >
+              {isPausedBtn ? 'Pause' : `${rate}x`}
+            </button>
+          {/each}
+          <select
+            class="clock-select"
+            aria-label="In-game day length"
+            value={session.clockConfig.dayLengthMinutes}
+            onchange={(e) => session.setClockConfig({ dayLengthMinutes: Number(e.currentTarget.value) || 120 })}
+            data-testid="sp-day-length-select"
+          >
+            {#each DAY_LENGTH_PRESETS as mins (mins)}
+              <option value={mins}>{formatDayLengthLabel(mins)}</option>
+            {/each}
+          </select>
+          <button
+            type="button"
+            class="clock-btn"
+            class:active={session.clockConfig.autoSkipWhenSleepingOrWorking}
+            aria-pressed={session.clockConfig.autoSkipWhenSleepingOrWorking}
+            title="Automatically fast-forward when sleeping or working"
+            onclick={() =>
+              session.setClockConfig({
+                autoSkipWhenSleepingOrWorking: !session.clockConfig.autoSkipWhenSleepingOrWorking,
+              })}
+            data-testid="sp-autoskip-toggle"
+          >
+            Auto-Skip
+          </button>
+        </div>
+      {/if}
     {/if}
   </div>
 
@@ -102,6 +220,20 @@
         Rec
       </button>
     {/if}
+    <div class="view-mode-switch" role="group" aria-label="World view mode" data-testid="view-mode-switcher">
+      {#each [['text', 'Text'], ['hybrid', 'Hybrid'], ['3d', '3D World'], ['2.5d', '2.5D World']] as [mId, mLabel] (mId)}
+        <button
+          type="button"
+          class="view-mode-btn"
+          class:active={ui.worldViewMode === mId}
+          aria-pressed={ui.worldViewMode === mId}
+          onclick={() => ui.setWorldViewMode(mId as 'text' | 'hybrid' | '3d' | '2.5d')}
+        >
+          {mLabel}
+        </button>
+      {/each}
+    </div>
+    <button type="button" class="status-control" onclick={() => ui.openMultiplayer()} data-testid="topbar-multiplayer-btn"> Multiplayer </button>
     <span class="wallet"><span class="visually-hidden">Money: </span>{v.money}</span>
     <button
       type="button"
@@ -311,6 +443,71 @@
     justify-content: center;
     padding: 0 4px;
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  }
+  .view-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+  }
+  .view-mode-btn {
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font-size: 0.72rem;
+    padding: 0.22rem 0.48rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .view-mode-btn.active {
+    background: #f8fafc;
+    color: #0f172a;
+    font-weight: 600;
+  }
+  .clock-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+  }
+  .clock-btn,
+  .clock-pill {
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.22);
+    color: inherit;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.16rem 0.45rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .clock-btn.active,
+  .clock-pill.active {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: #f8fafc;
+  }
+  .clock-pill.ff {
+    background: #fbbf24;
+    color: #0f172a;
+    border-color: #fbbf24;
+  }
+  .clock-select {
+    border: 0;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.45);
+    color: inherit;
+    font-size: 0.7rem;
+    padding: 0.14rem 0.35rem;
+    cursor: pointer;
   }
   @media (max-width: 860px) {
     .top {

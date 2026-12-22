@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { BUILTIN_MINIGAMES, BUNDLED_MODS, DEFAULT_MODS, matchOf } from '@lifesim/bundled';
+import { Game, loadMods } from '@lifesim/engine';
+import { WorldController } from '../src/lib/world/world-controller';
+import {
+  buildRoomActivityStations,
+  completeActivityStation,
+  findNearestActivityStation,
+  launchActivityStation,
+  seatActorAtStation,
+} from '../src/lib/world/activity-stations';
+
+function makeTestGame(): Game {
+  const { content } = loadMods(BUNDLED_MODS, DEFAULT_MODS);
+  return Game.create(content, 'city.new-in-town', {
+    seed: 1,
+    player: { name: 'Jordan', pronouns: 'she', age: 24 },
+  });
+}
+
+describe('unified interactive activity & minigame stations', () => {
+  it('binds living room furniture stations to chess, poker, and universal minigame mechanics', () => {
+    const game = makeTestGame();
+    const ctrl = new WorldController(game);
+    const zone = ctrl.getZone();
+    const place = game.world.places[game.player.location]!;
+    const stations = buildRoomActivityStations(place, zone.room, zone);
+    expect(stations.some((s) => s.kind === 'chess')).toBe(true);
+    expect(stations.some((s) => s.kind === 'poker')).toBe(true);
+    expect(stations.some((s) => s.kind === 'minigame')).toBe(true);
+
+    const chess = stations.find((s) => s.kind === 'chess')!;
+    const found = findNearestActivityStation(stations, chess.x, chess.z, 2.0);
+    expect(found?.id).toBe(chess.id);
+
+    seatActorAtStation(ctrl, chess);
+    expect(ctrl.getPlayer().posture).toBe('sit');
+
+    launchActivityStation(game, chess);
+    expect(matchOf(game)?.definition).toBe('standard-chess');
+
+    // Verify all 8 minigame mechanics exist in BUILTIN_MINIGAMES and award outcomes cleanly
+    const seenMechs = new Set(BUILTIN_MINIGAMES.map((m) => m.mechanic));
+    for (const mech of ['precision', 'breath', 'focus', 'sequence', 'memory', 'sort', 'rhythm', 'observe'] as const) {
+      expect(seenMechs.has(mech)).toBe(true);
+    }
+    const mg = stations.find((s) => s.kind === 'minigame')!;
+    const outcome = completeActivityStation(game, mg, 92, false);
+    expect(outcome).not.toBeNull();
+    expect(outcome!.score).toBe(92);
+    expect(outcome!.grade).toBe('Masterful');
+  });
+});

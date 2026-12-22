@@ -12,6 +12,9 @@ export abstract class SessionSaves {
   abstract game: Game | null;
   abstract warnings: string[];
   abstract load(save: SaveFile): void;
+  protected isSaveIsolated(): boolean {
+    return false;
+  }
 
   /** Why the last attempt to load a save failed (shown on the title screen). */
   loadError = $state<string | null>(null);
@@ -81,6 +84,7 @@ export abstract class SessionSaves {
 
   /** Notice another device taking the running game's life over, without waiting for the next save. */
   private async checkHolder() {
+    if (this.isSaveIsolated()) return;
     const id = this.slotId;
     if (!this.game || !id || this.takenOver) return;
     try {
@@ -119,6 +123,7 @@ export abstract class SessionSaves {
 
   /** Autosave the running game to its slot. Writes are queued so they land in order. */
   save(): Promise<boolean> {
+    if (this.isSaveIsolated()) return Promise.resolve(false);
     const g = this.game;
     const id = this.slotId;
     if (!g || !id) return Promise.resolve(false);
@@ -196,6 +201,7 @@ export abstract class SessionSaves {
 
   /** Keep the current moment as its own slot; the game goes on autosaving to the original one. */
   async saveCopy(): Promise<string | null> {
+    if (this.isSaveIsolated()) return null;
     if (!this.game || !this.slotId) return null;
     if (!(await this.save())) return null;
     const id = newSlotId();

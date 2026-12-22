@@ -382,6 +382,9 @@ export function normalizeSkinContact(raw: unknown): Rig3DSkinContact | null {
 // Port rim tension (input from the rig each frame).
 
 export interface SkinTensionPort {
+  /** Balance normals where a moving transition meets much finer skin triangles. */
+  balanceBoundaryNormals?: boolean;
+  projectedClearanceMm?: number;
   id: string;
   /** Opening frame (model space): centre, tangent axes and outward normal. */
   origin: THREE.Vector3;
@@ -505,7 +508,7 @@ const RIGID_DISC_BLEND_MM = 4;
 export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinContactSystem {
   const geo = opts.geometry;
   const allowAdult = opts.allowAdult ?? false;
-  let maxContacts = Math.max(0, Math.floor(opts.maxContacts ?? 6));
+  let maxContacts = Math.max(0, Math.floor(opts.maxContacts ?? 16));
   const contacts = new Map<string, ContactEntry>();
   let order = 0;
 
@@ -532,6 +535,8 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
   let grid = { ox: 0, oy: 0, oz: 0, nx: 0, ny: 0, nz: 0, start: new Uint32Array(1), items: new Uint32Array(0) };
   /** 0 free, 1 port skirt and 3 port rim (both additive), 2 canal/apex (never touched). */
   let portClass = new Uint8Array(0);
+  let balancedWelds: Set<number> | undefined;
+  let angleWelds: Set<number> | undefined;
   const portRestCaptured = new Set<string>();
   let stretchAttr: THREE.BufferAttribute | null = null;
 
@@ -545,6 +550,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
   let ringPrev: number[] = [];
   let solidsPrev: Array<{ placed: PlacedCollider; envelope: number }> = [];
   let stretchPrev: number[] = [];
+  let weldsSynced = false;
   const tension = new Map<string, { draw: Float32Array; tight: Float32Array }>();
 
   const positionAttr = () => geo.getAttribute('position') as THREE.BufferAttribute;
@@ -766,9 +772,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
     return nearest(point, maxDist);
   };
 
-  const classifyPorts = () => {
+  const classifyPorts = (ports: SkinTensionPort[]) => {
     portClass = new Uint8Array(count);
-    for (const p of opts.ports?.() ?? []) {
+    for (const p of ports) {
       const r = p.range;
       if (!r.count) continue;
       const canalStart = r.start + r.radial;
@@ -777,7 +783,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
     }
   };
 
-  const buildTopology = () => {
+  const buildTopology = (ports: SkinTensionPort[]) => {
     const index = geo.index ? (geo.index.array as ArrayLike<number>) : null;
     const hidden = opts.coveredTriangles;
     const drawn = index?.length ?? count;
@@ -802,12 +808,48 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
     }
     const ids = opts.weldIds();
     weld = ids.length >= count ? ids.slice(0, count) : Uint32Array.from({ length: count }, (_, i) => ids[i] ?? i);
+    // The expanded band can be orders of magnitude larger than the next
+    // strip of skin. Identify only shared outer welds from the final topology.
+    balancedWelds = undefined;
+    for (const port of ports) {
+      if (!port.balanceBoundaryNormals) continue;
+      const { start, count: size, skirt, radial } = port.range;
+      const first = start + size - skirt * radial;
+      for (let i = first; i < start + size && i < count; i++) {
+        for (let q = triStart[i]!; q < triStart[i + 1]!; q++) {
+          const t = triList[q]! * 3;
+          for (let k = 0; k < 3; k++) {
+            const v = triV[t + k]!;
+            if (portClass[v] === 0) (balancedWelds ??= new Set()).add(weld[v]!);
+          }
+        }
+      }
+    }
     dupStart = new Uint32Array(count + 1);
     for (let i = 0; i < count; i++) dupStart[weld[i]! + 1]!++;
     for (let i = 0; i < count; i++) dupStart[i + 1]! += dupStart[i]!;
     dupList = new Uint32Array(count);
     fill.set(dupStart.subarray(0, count));
     for (let i = 0; i < count; i++) dupList[fill[weld[i]!]!++] = i;
+    // The first skin strip beyond a balanced boundary can have nearly
+    // straight corners on thin faces. Use corner angles there so a broad
+    // face on the other side of a crease cannot dominate the whole fan.
+    angleWelds = undefined;
+    if (balancedWelds) {
+      angleWelds = new Set();
+      for (const w of balancedWelds) {
+        for (let d = dupStart[w]!; d < dupStart[w + 1]!; d++) {
+          const i = dupList[d]!;
+          for (let q = triStart[i]!; q < triStart[i + 1]!; q++) {
+            const t = triList[q]! * 3;
+            for (let k = 0; k < 3; k++) {
+              const v = triV[t + k]!;
+              if (!portClass[v] && !balancedWelds.has(weld[v]!)) angleWelds.add(weld[v]!);
+            }
+          }
+        }
+      }
+    }
     nbrStart = new Uint32Array(count);
     nbrEnd = new Uint32Array(count);
     nbrSeen = new Uint32Array(count);
@@ -1013,8 +1055,9 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       count = positionAttr().count;
       portRestCaptured.clear();
       for (const e of contacts.values()) e.hint = -1;
-      classifyPorts();
-      buildTopology();
+      const ports = opts.ports?.() ?? [];
+      classifyPorts(ports);
+      buildTopology(ports);
       refreshRest();
       ensureContactGeometry();
       disp = new Float32Array(count * 3);
@@ -1025,6 +1068,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       solidsPrev = [];
       ringPrev = [];
       stretchPrev = [];
+      weldsSynced = false;
       tension.clear();
       stretchAttr = new THREE.BufferAttribute(new Float32Array(count * 2), 2);
       stretchAttr.setUsage(THREE.DynamicDrawUsage);
@@ -1041,6 +1085,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       touchedPrev = [];
       ringPrev = [];
       solidsPrev = [];
+      weldsSynced = false;
       frame++;
     },
     update(dt) {
@@ -1249,7 +1294,63 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         });
         for (let i = skirtStart; i < p.range.start + p.range.count && i < count; i++) apply(i, 0);
       }
+      // A compliant opening can grow past the cut in the rest mesh. Move the
+      // attached skin outward with it, after *all* nearby tension fields have
+      // contributed. Use the solved outline, including shared boundary limits.
+      for (const p of ports) {
+        const reserve = p.projectedClearanceMm;
+        if (!reserve || !p.range.skirt || !tense.has(p.id)) continue;
+        const { start, radial, skirt, count: size } = p.range;
+        const end = start + size;
+        const first = end - skirt * radial;
+        let peak = 0;
+        for (let j = 0; j < radial; j++) peak = Math.max(peak, p.rim.radius[j]!);
+        if (peak < reserve - 1.5) continue;
+        const offset = new THREE.Vector3();
+        const margin = 1.25 * MM;
+        const points = new Set<number>();
+        for (let i = first; i < end; i++) {
+          points.add(i);
+          for (let q = neighbours(i); q < nbrEnd[i]!; q++) {
+            const v = nbr[q]!;
+            if (v < start || v >= end) points.add(v);
+          }
+        }
+        for (const i of p.regionVerts) points.add(i);
+        for (const i of points) {
+          if (portClass[i]! >= 2) continue;
+          const k = i * 3;
+          offset.fromArray(portClass[i] ? P : SP, k).sub(p.origin);
+          if (stamp[i] === frame) {
+            offset.x += disp[k]!;
+            offset.y += disp[k + 1]!;
+            offset.z += disp[k + 2]!;
+          }
+          const u = offset.dot(p.U), v = offset.dot(p.V);
+          const d = Math.hypot(u, v);
+          if (d < 1e-7 || d > (peak + 3) * MM) continue;
+          // A neighboring surface can shorten one side, so a uniform
+          // angle lookup into the radial samples is no longer valid.
+          let rim = 0;
+          for (let j = 0; j < radial; j++) {
+            offset.fromArray(P, (start + j) * 3).sub(p.origin);
+            rim = Math.max(rim, (u * offset.dot(p.U) + v * offset.dot(p.V)) / d);
+          }
+          const row = Math.floor((i - first) / radial);
+          const gap = row >= 0 && row < skirt ? (margin * (row + 1)) / (skirt + 1) : margin;
+          const delta = rim + gap - d;
+          if (delta <= 0) continue;
+          touch(i);
+          disp[k] += delta * (p.U.x * u + p.V.x * v) / d;
+          disp[k + 1] += delta * (p.U.y * u + p.V.y * v) / d;
+          disp[k + 2] += delta * (p.U.z * u + p.V.z * v) / d;
+        }
+      }
       for (const id of tension.keys()) if (!live.has(id)) tension.delete(id);
+      const allPortsAtRest = ports.every((p) => p.atRest);
+      if (touched.length === 0 && touchedPrev.length === 0 && tense.size === 0 && allPortsAtRest && weldsSynced) {
+        return;
+      }
 
       // 5. Restore what was displaced last frame and isn't now; normals of anything left behind.
       let lo = Infinity;
@@ -1310,6 +1411,18 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
           addRing(triV[t + 2]!);
         }
       }
+      // Include the same welds at rest so first contact does not change
+      // the weighting rule and UV duplicates never shade independently.
+      if (balancedWelds) {
+        for (const w of balancedWelds) {
+          for (let d = dupStart[w]!; d < dupStart[w + 1]!; d++) addRing(dupList[d]!);
+        }
+      }
+      if (angleWelds) {
+        for (const w of angleWelds) {
+          for (let d = dupStart[w]!; d < dupStart[w + 1]!; d++) addRing(dupList[d]!);
+        }
+      }
       for (const i of ringPrev) {
         if (ringStamp[i] === frame) continue;
         // Left the ring: back to the static normal (rim normals are the port's, rewritten every frame).
@@ -1324,6 +1437,8 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
         let ny = 0;
         let nz = 0;
         const w = weld[i]!;
+        const balance = balancedWelds?.has(w);
+        const byAngle = angleWelds?.has(w);
         for (let d = dupStart[w]!; d < dupStart[w + 1]!; d++) {
           const v = dupList[d]!;
           for (let q = triStart[v]!; q < triStart[v + 1]!; q++) {
@@ -1344,9 +1459,29 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
               faceN[t * 3 + 1] = e1z * e2x - e1x * e2z;
               faceN[t * 3 + 2] = e1x * e2y - e1y * e2x;
             }
-            nx += faceN[t * 3]!;
-            ny += faceN[t * 3 + 1]!;
-            nz += faceN[t * 3 + 2]!;
+            const x = faceN[t * 3]!,
+              y = faceN[t * 3 + 1]!,
+              z = faceN[t * 3 + 2]!;
+            let weight = 1;
+            if (balance || byAngle) {
+              const area = Math.sqrt(x * x + y * y + z * z);
+              if (area < 1e-16) continue;
+              weight = 1 / area;
+              if (byAngle) {
+                const j = t * 3;
+                const a = v * 3;
+                const b = (triV[j] === v ? triV[j + 1]! : triV[j]!) * 3;
+                const c = (triV[j + 2] === v ? triV[j + 1]! : triV[j + 2]!) * 3;
+                const dot =
+                  (P[b]! - P[a]!) * (P[c]! - P[a]!) +
+                  (P[b + 1]! - P[a + 1]!) * (P[c + 1]! - P[a + 1]!) +
+                  (P[b + 2]! - P[a + 2]!) * (P[c + 2]! - P[a + 2]!);
+                weight *= Math.atan2(area, dot);
+              }
+            }
+            nx += x * weight;
+            ny += y * weight;
+            nz += z * weight;
           }
         }
         const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
@@ -1422,6 +1557,7 @@ export function createSkinContactSystem(opts: SkinContactSystemOptions): SkinCon
       }
       touchedPrev = touched;
       ringPrev = ring;
+      weldsSynced = touched.length === 0 && tense.size === 0 && allPortsAtRest;
     },
     touchedCount: () => touchedPrev.length,
     addDisplacement(i, out) {

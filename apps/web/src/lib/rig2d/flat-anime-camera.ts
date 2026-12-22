@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { clampZoom, STUDIO_ZOOM_MIN, viewHeightAt } from '../rig3d/studio-camera';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
+import type { MotionCadenceId } from '../presentation/motion-cadence';
 
 export type Flat2DFramingMode = 'auto' | 'vn-portrait' | 'chibi';
-export type Flat2DCadence = 'smooth' | '24fps' | '12fps';
+export type Flat2DCadence = MotionCadenceId;
 
 export const ORTHO_STANDOFF_M = 6.0;
 export const ORTHO_NEAR_M = 0.05;
@@ -91,14 +92,16 @@ export function syncOrthoCameraFromPerspective(input: SyncOrthoCameraInput): Ort
 
   const safeAspect = Math.max(0.15, Number.isFinite(aspect) ? aspect : 1);
   const halfW = halfH * safeAspect;
+  const isCanalMacro = preset.startsWith('port-') || preset === 'perineal';
+  const standoff = isCanalMacro ? Math.max(0.35, dist) : ORTHO_STANDOFF_M;
 
-  orthoCam.position.copy(effectiveTarget).addScaledVector(viewDir, ORTHO_STANDOFF_M);
+  orthoCam.position.copy(effectiveTarget).addScaledVector(viewDir, standoff);
   orthoCam.left = -halfW;
   orthoCam.right = halfW;
   orthoCam.top = halfH;
   orthoCam.bottom = -halfH;
-  orthoCam.near = ORTHO_NEAR_M;
-  orthoCam.far = ORTHO_FAR_M;
+  orthoCam.near = isCanalMacro ? -1.2 : ORTHO_NEAR_M;
+  orthoCam.far = isCanalMacro ? 4.0 : ORTHO_FAR_M;
   orthoCam.zoom = 1;
   orthoCam.lookAt(effectiveTarget);
   orthoCam.updateProjectionMatrix();

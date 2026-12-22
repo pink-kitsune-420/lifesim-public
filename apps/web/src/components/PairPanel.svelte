@@ -1,8 +1,49 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { PairSession } from '../lib/studio/pair-session.svelte';
-  import { cueLimit, readCues, writeCues, pairLayouts, pairMotions, placementControls, loadPair, writePair } from '../lib/studio/pair';
-  let { session: s, stop, preferredActionId = '' }: { session: PairSession; stop: () => void; preferredActionId?: string } = $props();
+  import {
+    cueLimit,
+    readCues,
+    writeCues,
+    pairLayouts,
+    pairMotions,
+    extraPairMotions,
+    groupLayouts,
+    placementControls,
+    loadPair,
+    writePair,
+    type ActorSlot,
+  } from '../lib/studio/pair';
+  let {
+    session: s,
+    stop,
+    preferredActionId = '',
+    modClips = [],
+  }: {
+    session: PairSession;
+    stop: () => void;
+    preferredActionId?: string;
+    modClips?: readonly { id: string; label: string }[];
+  } = $props();
+  let newLinkFrom = $state<ActorSlot>('A');
+  let newLinkTo = $state<ActorSlot>('B');
+  let newLinkAction = $state('');
+  const linkOptions = $derived.by(() => {
+    // Discovery depends on the live roots, including those created on the next stage frame.
+    void s.rosterVersion;
+    return s.actionsForPair(newLinkFrom, newLinkTo);
+  });
+  $effect(() => {
+    const active = (slot: ActorSlot) => 'ABCD'.indexOf(slot) < s.actorCount;
+    if (!active(newLinkFrom)) newLinkFrom = 'A';
+    if (!active(newLinkTo)) newLinkTo = 'B';
+    const opts = linkOptions;
+    if (!opts.length) {
+      newLinkAction = '';
+    } else if (!opts.some((a) => a.id === newLinkAction)) {
+      newLinkAction = opts[0]!.id;
+    }
+  });
   const doc = $derived(s.doc);
   let message = $state(''),
     text = $state('');
@@ -10,60 +51,10 @@
     sequence = $state(''),
     cueNote = $state(''),
     alignNote = $state('');
-  let cycleActive = $state(false);
-  let cycleSpeed = $state(1.0);
-  let cycleStrokeMm = $state(34);
-  let cycleRaf = 0;
-
   function stopCycle() {
-    cycleActive = false;
-    if (cycleRaf) {
-      cancelAnimationFrame(cycleRaf);
-      cycleRaf = 0;
-    }
-    if (doc.pending) doc.cancel();
+    s.stopCycle();
   }
-
-  $effect(() => {
-    const active = cycleActive && s.allowA && s.allowB && !!s.action && !s.playingCues && !s.keepApart;
-    if (!active) {
-      if (cycleRaf) {
-        cancelAnimationFrame(cycleRaf);
-        cycleRaf = 0;
-      }
-      if (doc.pending) doc.cancel();
-      if (cycleActive) cycleActive = false;
-      return;
-    }
-    const baseZ = Number(s.values['pair.z'] ?? 0);
-    const dirZ = s.action.startsWith('ba.') ? 1 : -1;
-    let startMs = 0;
-    if (!doc.pending) doc.begin('Rhythmic motion test');
-    const step = (now: number) => {
-      if (!cycleActive || !s.allowA || !s.allowB || !s.action || s.playingCues || s.keepApart) {
-        stopCycle();
-        return;
-      }
-      if (!startMs) startMs = now;
-      const elapsed = (now - startMs) / 1000;
-      const phase = 0.5 - 0.5 * Math.cos(elapsed * Math.PI * 2 * (0.45 * cycleSpeed));
-      const nextZ = Math.max(-1500, Math.min(1500, Math.round(baseZ + dirZ * cycleStrokeMm * phase)));
-      doc.preview({ 'pair.z': nextZ });
-      cycleRaf = requestAnimationFrame(step);
-    };
-    cycleRaf = requestAnimationFrame(step);
-    return () => {
-      if (cycleRaf) {
-        cancelAnimationFrame(cycleRaf);
-        cycleRaf = 0;
-      }
-      if (doc.pending) doc.cancel();
-    };
-  });
-
-  onDestroy(() => {
-    stopCycle();
-  });
+  onDestroy(stopCycle);
 
   function enableBothAndAlign() {
     stopCycle();
@@ -73,8 +64,8 @@
     s.gesture = 'custom';
     s.keepApart = false;
     if (!s.action && s.actions.length) {
-      const preferred = preferredActionId && s.actions.some((a) => a.id === preferredActionId) ? preferredActionId : s.actions[0]!.id;
-      s.action = preferred;
+      const matched = preferredActionId ? s.actions.find((a) => a.id === preferredActionId || a.id.endsWith(':' + preferredActionId)) : undefined;
+      s.action = matched ? matched.id : s.actions[0]!.id;
     }
     const staged = s.action ? s.stageAction() : false;
     alignNote = staged ? 'Both enabled & pose staged — aligning…' : 'Both enabled — aligning…';
@@ -110,8 +101,19 @@
     params = {};
     alignNote = '';
   }
-  let params = $state<Record<string, number>>({});
-  function adjust(id: string, value?: number) {
+  let params = $state<Record<string, number | string>>({});
+  let actionCategoryFilter = $state<'all' | 'foreplay' | 'activity' | 'aftercare'>('all');
+  const actionCategories = [
+    { id: 'all', label: 'All' },
+    { id: 'foreplay', label: 'Foreplay' },
+    { id: 'activity', label: 'Activity' },
+    { id: 'aftercare', label: 'Aftercare' },
+  ] as const;
+  const filteredActions = $derived.by(() => {
+    if (actionCategoryFilter === 'all') return s.actions;
+    return s.actions.filter((a) => ((a as { category?: string }).category ?? 'activity') === actionCategoryFilter);
+  });
+  function adjust(id: string, value?: number | string) {
     const note = s.adjust(id, value);
     if (note !== null && value !== undefined) params[id] = value;
     alignNote = note ?? 'Control unavailable. Check the action and both permissions.';
@@ -130,6 +132,14 @@
     'neck-head': 'head',
     trunk: 'torso',
   };
+  let pairContact: HTMLSelectElement;
+  function bodyResponse() {
+    s.gesture = 'custom';
+    pairContact.focus({ preventScroll: true });
+  }
+  function partName(id: string) {
+    return parts[id] ?? id.replace(/^fin · /, 'tail fin ').replace(' · ', ' ');
+  }
   function apply() {
     try {
       loadPair(doc, text);
@@ -150,11 +160,22 @@
     <strong><span class="teal">A</span> {s.figures ? 'Capture' : 'Lab'} · <span class="coral">B</span> {s.figures ? 'Lab' : s.partner}</strong>
     <button type="button" onclick={stop}>Stop preview</button>
   </div>
-  <section class:overlap={!!s.reading?.overlaps}>
+  <section class="measurement" aria-label="Body spacing" class:overlap={s.incomplete || !!s.reading?.overlaps}>
     <div class="row"><strong data-pair-gap>{s.gap}</strong><span data-pair-clock>{s.seconds.toFixed(2)} s</span></div>
+    {#if s.incomplete}
+      <div role="status">Some body parts could not be measured. Only known overlaps are shown.</div>
+    {/if}
     {#if s.reading}
-      <div>
-        A {parts[s.reading.first]} · B {parts[s.reading.second]} · {s.reading.overlaps} overlapping {s.reading.overlaps === 1 ? 'pair' : 'pairs'}
+      <div class="row">
+        <div class="closest">
+          {#each [s.reading.first, s.reading.second] as part, i}
+            {@const slot = s.reading.slots?.[i] ?? (i ? 'B' : 'A')}
+            <span><b class:teal={slot === 'A'} class:coral={slot === 'B'}>{slot}</b> {partName(part)}</span>
+          {/each}
+        </div>
+        <span class="count" title="Overlapping collision shapes between these two actors">
+          {s.reading.overlaps} {s.reading.overlaps === 1 ? 'overlap' : 'overlaps'}
+        </span>
       </div>
     {/if}
     <div class="row">
@@ -164,16 +185,24 @@
   </section>
   <div class="row">
     <label>
-      <input type="checkbox" checked={s.allowA} disabled={s.separated && !s.allowA} onchange={(e) => permission('A', e.currentTarget.checked)} /> Allow
-      A
+      <input
+        type="checkbox"
+        checked={s.allowA}
+        disabled={s.phaseA || (s.separated && !s.allowA)}
+        onchange={(e) => permission('A', e.currentTarget.checked)}
+      /> Allow A
     </label>
     <label>
-      <input type="checkbox" checked={s.allowB} disabled={s.separated && !s.allowB} onchange={(e) => permission('B', e.currentTarget.checked)} /> Allow
-      B
+      <input
+        type="checkbox"
+        checked={s.allowB}
+        disabled={s.phaseB || (s.separated && !s.allowB)}
+        onchange={(e) => permission('B', e.currentTarget.checked)}
+      /> Allow B
     </label>
     <button
       type="button"
-      disabled={!s.allowA && !s.allowB}
+      disabled={!s.canRelease}
       onclick={() => {
         stopCycle();
         s.release(true);
@@ -192,23 +221,50 @@
       <span role="status">Separated · placement unchanged</span>
       <button type="button" onclick={() => s.returnToMarks()}>Return to placement</button>
     {/if}
-    <span role="status">{s.unresolved ? 'Contact suspended' : s.allowA && s.allowB ? 'Contact active' : 'Contact off'}</span>
-    <select aria-label="Pair contact" disabled={!s.allowA || !s.allowB || !!s.action} bind:value={s.gesture}>
+    <span role="status">
+      {s.phaseA || s.phaseB
+        ? 'Ghost passes through · touch off'
+        : s.unresolved
+          ? 'Contact suspended'
+          : s.allowA && s.allowB
+            ? s.gestureIssue ? 'Body response only' : 'Contact active'
+            : 'Contact off'}
+    </span>
+    <select bind:this={pairContact} aria-label="Pair contact" aria-describedby={s.gestureIssue ? 'pair-issue' : undefined} disabled={s.phaseA || s.phaseB || !s.allowA || !s.allowB || !!s.action} bind:value={s.gesture}>
       <option value="custom">Body response</option><option value="handshake">Handshake</option><option value="high-five">High five</option>
+      <option value="spell-exchange">Spell exchange · palm to palm</option>
+      {#if s.canGreet}<option value="tentacle-greeting">Tentacle greeting · A to B’s palm</option>{/if}
     </select>
   </div>
+  {#if s.gestureIssue}
+    <div class="row issue">
+      <span role="status" id="pair-issue" data-gesture-issue>{s.gestureIssue}</span>
+      <button type="button" onclick={bodyResponse}>Use body response</button>
+    </div>
+  {/if}
   <div class="row">
     <label title="Requires both actors. Moves each actor equally while preserving the authored offsets.">
       <input type="checkbox" disabled={!s.allowA || !s.allowB} bind:checked={s.keepApart} /> Keep bodies apart
     </label>
     <span data-pair-spacing>
-      {#if !s.allowA || !s.allowB}Requires both actors{:else if s.unresolved}No clear fit · colliders off{:else if s.keepApart}Temporary +{s.extraMm.toFixed(
-          1,
-        )} mm{:else}Inspect only{/if}
+      {#if s.phaseA || s.phaseB}Change ghost touch in Character to allow contact{:else if !s.allowA || !s.allowB}Requires both actors{:else if s.unresolved}No
+        clear fit · colliders off{:else if s.keepApart}Temporary +{s.extraMm.toFixed(1)} mm{:else}Inspect only{/if}
     </span>
   </div>
   {#if s.actions.length}
     <section>
+      <div class="row" role="group" aria-label="Pair action category">
+        {#each actionCategories as cat (cat.id)}
+          <button
+            type="button"
+            class:active-cat={actionCategoryFilter === cat.id}
+            aria-pressed={actionCategoryFilter === cat.id}
+            onclick={() => (actionCategoryFilter = cat.id)}
+          >
+            {cat.label}
+          </button>
+        {/each}
+      </div>
       <label>
         Pair action
         <select
@@ -223,14 +279,39 @@
           }}
         >
           <option value="">None</option>
-          {#each s.actions as action}<option value={action.id}>{action.label}</option>{/each}
+          {#if actionCategoryFilter !== 'all'}
+            {#each filteredActions as action (action.id)}<option value={action.id}>{action.label}</option>{/each}
+          {:else}
+            {#each ['foreplay', 'activity', 'aftercare'] as cat}
+              {@const groupList = s.actions.filter((a) => ((a as { category?: string }).category ?? 'activity') === cat)}
+              {#if groupList.length}
+                <optgroup label={cat[0]!.toUpperCase() + cat.slice(1)}>
+                  {#each groupList as action (action.id)}<option value={action.id}>{action.label}</option>{/each}
+                </optgroup>
+              {/if}
+            {/each}
+            {@const uncategorized = s.actions.filter(
+              (a) => !['foreplay', 'activity', 'aftercare'].includes((a as { category?: string }).category ?? 'activity'),
+            )}
+            {#each uncategorized as action (action.id)}<option value={action.id}>{action.label}</option>{/each}
+          {/if}
         </select>
       </label>
       {#if s.action}
         <span data-pair-action>{s.status}</span>
         {#each s.actions.find((x) => x.id === s.action)?.controls ?? [] as control (control.id)}
-          {#if control.kind === 'range'}
-            {@const value = params[control.id] ?? control.initial}
+          {#if control.kind === 'choice'}
+            {@const curChoice = String(params[control.id] ?? control.initial ?? control.options?.[0] ?? '')}
+            <label>
+              {control.label}
+              <select aria-label={control.label} value={curChoice} onchange={(event) => adjust(control.id, event.currentTarget.value)}>
+                {#each control.options ?? [] as opt}
+                  <option value={opt}>{opt[0]!.toUpperCase() + opt.slice(1)}</option>
+                {/each}
+              </select>
+            </label>
+          {:else if control.kind === 'range'}
+            {@const value = Number(params[control.id] ?? control.initial)}
             <div>
               <div class="row">
                 <label>
@@ -289,21 +370,28 @@
         <div class="row" data-testid="pair-motion-cycle">
           <button
             type="button"
-            disabled={!s.allowA || !s.allowB || s.keepApart || s.playingCues}
-            aria-pressed={cycleActive}
-            onclick={() => (cycleActive = !cycleActive)}
+            disabled={!s.permittedAction || s.keepApart || s.playingCues || s.separated}
+            aria-pressed={s.continuousMotion}
+            onclick={() => (s.continuousMotion ? stopCycle() : s.startCycle())}
           >
-            {cycleActive ? 'Stop motion cycle' : 'Play motion cycle'}
+            {s.continuousMotion ? 'Stop motion cycle' : 'Play motion cycle'}
           </button>
           <label>
-            Speed {cycleSpeed.toFixed(1)}×
-            <input type="range" aria-label="Motion cycle speed" min="0.4" max="2.0" step="0.1" bind:value={cycleSpeed} />
+            Speed {s.cycleSpeed.toFixed(1)}×
+            <input type="range" aria-label="Motion cycle speed" min="0.4" max="2.0" step="0.1" bind:value={s.cycleSpeed} />
           </label>
           <label>
-            Stroke {cycleStrokeMm} mm
-            <input type="range" aria-label="Motion cycle stroke" min="10" max="70" step="2" bind:value={cycleStrokeMm} />
+            Travel {s.cycleTravel} mm
+            <input type="range" aria-label="Motion cycle stroke" min="10" max="70" step="2" bind:value={s.cycleTravel} />
           </label>
         </div>
+        {#if s.continuousMotion}
+          <small data-cycle-offset>
+            {s.paused ? 'Paused · press Play to resume' : 'Preview'} · Depth {s.cycleOffset > 0 ? '+' : ''}{s.cycleOffset} mm from placement
+          </small>
+        {:else}
+          <small>Follows playback. Your saved placement stays fixed.</small>
+        {/if}
         <span role="status">{alignNote}</span>
       {/if}
     </section>
@@ -315,7 +403,7 @@
   {#if s.reachGapMm !== null && s.reachGapMm > 0}
     <span data-reach-gap>Beyond reach by {Math.ceil(s.reachGapMm)} mm. Bring the actors closer.</span>
   {/if}
-  {#if s.reachMm !== null}<span>Worst wrist error {s.reachMm.toFixed(1)} mm</span>{/if}
+  {#if s.reachMm !== null}<span>{s.gesture === 'tentacle-greeting' ? 'Tip to palm' : 'Worst wrist error'} {s.reachMm.toFixed(1)} mm</span>{/if}
   <label><input type="checkbox" bind:checked={s.supportGuides} /> Show support guides</label>
   {#if s.supportGuides && s.support}
     <section>
@@ -430,9 +518,25 @@
           </select>
         </label>
       {/each}
+      {#if modClips.length > 0}
+        <label>
+          Clip A
+          <select aria-label="Clip A" bind:value={s.modAnimA}>
+            <option value="">Base Motion</option>
+            {#each modClips as c (c.id)}<option value={c.id}>{c.label}</option>{/each}
+          </select>
+        </label>
+        <label>
+          Clip B
+          <select aria-label="Clip B" bind:value={s.modAnimB}>
+            <option value="">Base Motion</option>
+            {#each modClips as c (c.id)}<option value={c.id}>{c.label}</option>{/each}
+          </select>
+        </label>
+      {/if}
     </div>
     {#each placementControls as d}
-      {@const n = Number((s.separated ? doc.current : s.values)[d.id])}
+      {@const n = Number((s.separated || s.continuousMotion ? doc.current : s.values)[d.id])}
       <div>
         <div class="row">
           <label for={d.id}>{d.label} ({d.unit})</label>
@@ -488,8 +592,156 @@
       <span role="status">{message}</span>
     </details>
   {/if}
+  <section class="group-staging" data-testid="pair-group-staging">
+    <div class="row">
+      <strong>Group Staging (2–4 Actors)</strong>
+      <div class="row" role="group" aria-label="Actor count">
+        {#each [2, 3, 4] as count (count)}
+          <button
+            type="button"
+            class:active-cat={s.actorCount === count}
+            aria-pressed={s.actorCount === count}
+            onclick={() => s.setActorCount(count as 2 | 3 | 4)}
+          >
+            {count} Actors
+          </button>
+        {/each}
+      </div>
+    </div>
+    <div class="row">
+      {#each groupLayouts as preset (preset.id)}
+        <button type="button" disabled={s.playingCues} onclick={() => s.applyGroupLayout(preset)}>{preset.label}</button>
+      {/each}
+    </div>
+    <div class="grid">
+      <label>
+        <span>Scale A ({s.scaleA.toFixed(2)}x)</span>
+        <input type="range" min={0.08} max={6.0} step={0.02} bind:value={s.scaleA} />
+      </label>
+      <label>
+        <span>Scale B ({s.scaleB.toFixed(2)}x)</span>
+        <input type="range" min={0.08} max={6.0} step={0.02} bind:value={s.scaleB} />
+      </label>
+    </div>
+    {#if s.actorCount >= 3}
+      {#each s.extraActors.slice(0, s.actorCount - 2) as ext (ext.id)}
+        <div style="border-top:1px solid var(--line);padding-top:0.4rem;">
+          <div class="row">
+            <strong>Actor {ext.id} ({s.suppliedActors >= (ext.id === 'C' ? 3 : 4) ? 'Preset' : ext.partner})</strong>
+            <label>
+              <input type="checkbox" checked={ext.allow} onchange={(e) => s.setExtraActor(ext.id, { allow: e.currentTarget.checked })} /> Allow {ext.id}
+            </label>
+          </div>
+          <div class="grid">
+            <label>
+              <span>Motion {ext.id}</span>
+              <select value={ext.motion} onchange={(e) => s.setExtraActor(ext.id, { motion: e.currentTarget.value })}>
+                {#each extraPairMotions as [mId, mLabel] (mId)}<option value={mId}>{mLabel}</option>{/each}
+              </select>
+            </label>
+            {#if modClips.length > 0}
+              <label>
+                <span>Clip {ext.id}</span>
+                <select
+                  aria-label={'Clip ' + ext.id}
+                  value={ext.modAnimationId ?? ''}
+                  onchange={(e) => s.setExtraActor(ext.id, { modAnimationId: e.currentTarget.value || undefined })}
+                >
+                  <option value="">Base Motion</option>
+                  {#each modClips as c (c.id)}<option value={c.id}>{c.label}</option>{/each}
+                </select>
+              </label>
+            {/if}
+            <label>
+              <span>Scale {ext.id} ({ext.scale.toFixed(2)}x)</span>
+              <input
+                type="range"
+                min={0.08}
+                max={6.0}
+                step={0.02}
+                value={ext.scale}
+                oninput={(e) => s.setExtraActor(ext.id, { scale: e.currentTarget.valueAsNumber })}
+              />
+            </label>
+          </div>
+          <div class="grid">
+            <label>
+              <span>X {ext.x} mm</span>
+              <input
+                type="range"
+                min={-1800}
+                max={1800}
+                step={10}
+                value={ext.x}
+                oninput={(e) => s.setExtraActor(ext.id, { x: e.currentTarget.valueAsNumber })}
+              />
+            </label>
+            <label>
+              <span>Z {ext.z} mm</span>
+              <input
+                type="range"
+                min={-1500}
+                max={1500}
+                step={10}
+                value={ext.z}
+                oninput={(e) => s.setExtraActor(ext.id, { z: e.currentTarget.valueAsNumber })}
+              />
+            </label>
+            <label>
+              <span>Y {ext.y} mm</span>
+              <input
+                type="range"
+                min={-500}
+                max={1500}
+                step={10}
+                value={ext.y}
+                oninput={(e) => s.setExtraActor(ext.id, { y: e.currentTarget.valueAsNumber })}
+              />
+            </label>
+            <label>
+              <span>Turn {ext.turn}°</span>
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                step={1}
+                value={ext.turn}
+                oninput={(e) => s.setExtraActor(ext.id, { turn: e.currentTarget.valueAsNumber })}
+              />
+            </label>
+          </div>
+        </div>
+      {/each}
+    {/if}
+    {#if s.actions.length}
+      {@const slotOptions =
+        s.actorCount === 4 ? (['A', 'B', 'C', 'D'] as const) : s.actorCount === 3 ? (['A', 'B', 'C'] as const) : (['A', 'B'] as const)}
+      <div style="border-top:1px solid var(--line);padding-top:0.4rem;">
+        <div class="row">
+          <strong>Shared / Multi-Actor Slot Links</strong>
+          <select aria-label="Link source slot" bind:value={newLinkFrom}>
+            {#each slotOptions as sl (sl)}<option value={sl}>From {sl}</option>{/each}
+          </select>
+          <select aria-label="Link target slot" bind:value={newLinkTo}>
+            {#each slotOptions as sl (sl)}<option value={sl}>To {sl}</option>{/each}
+          </select>
+          <select aria-label="Link action" bind:value={newLinkAction}>
+            {#each linkOptions as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
+          </select>
+          {#if !linkOptions.length}<span>Choose two different actors with a compatible action.</span>{/if}
+          <button type="button" disabled={!linkOptions.some(a => a.id === newLinkAction)} onclick={() => s.addTargetLink(newLinkFrom, newLinkTo, newLinkAction)}>Add Link</button>
+        </div>
+        {#each s.targetLinks as tl (tl.id)}
+          <div class="row">
+            <span>{tl.from} → {tl.to} ({tl.actionId})</span>
+            <button type="button" onclick={() => s.removeTargetLink(tl.id)}>Remove</button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
   <p>
-    Mint marks separated body shapes and amber marks overlap. Keep bodies apart temporarily moves both actors to clear the current pose. This can
+    Mint marks separated body shapes and amber marks overlap. The highlight follows the closest pair. Keep bodies apart temporarily moves A and B to clear their pose. This can
     separate their hands. Release restores the entered offsets. Native resolution uses fewer pixels during playback on standard displays. Pause for
     full detail. Switching tabs or pressing Escape ends the preview.
   </p>
@@ -520,6 +772,50 @@
     padding: 0.56rem 0.7rem;
     background: var(--sunken);
     border-radius: 0.4rem;
+  }
+  .measurement {
+    font-variant-numeric: tabular-nums;
+  }
+  .measurement strong {
+    font-size: 1.08rem;
+  }
+  .closest,
+  .measurement label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .closest {
+    gap: 0.85rem;
+    flex-wrap: wrap;
+  }
+  .closest b {
+    display: inline-block;
+    min-width: 1.25rem;
+    text-align: center;
+  }
+  .measurement input {
+    margin: 0;
+  }
+  .measurement label {
+    min-height: 2rem;
+  }
+  .count {
+    font-size: 0.82rem;
+  }
+  .issue {
+    padding: 0.55rem 0.7rem;
+    border-radius: 0.4rem;
+    border-left: 3px solid var(--accent);
+    background: var(--sunken);
+    line-height: 1.4;
+    gap: 0.5rem;
+  }
+  .issue span {
+    flex: 1 1 15rem;
+  }
+  .issue button {
+    border-color: var(--accent);
   }
   .overlap {
     border-color: #f5a33d;
@@ -554,6 +850,10 @@
   select,
   input[type='range'] {
     cursor: pointer;
+  }
+  button.active-cat {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   button:disabled {
     opacity: 0.55;

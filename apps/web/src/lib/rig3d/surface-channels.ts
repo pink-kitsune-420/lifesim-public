@@ -19,6 +19,8 @@ export const SURFACE_DETAIL_CODE_STRIDE = 8;
 export interface SurfaceChannelUniforms {
   uDetailChannels: { value: number[] };
   uTintChannels: { value: THREE.Vector4[] };
+  /** Per-region surface wetness/gloss multiplier (0..1) per channel, mirroring detail channels. */
+  uWetnessChannels: { value: number[] };
   /** Relief slots the skin samples (T-2531): 1 = slot A only (Low), 2 = both. A uniform, so presets switch live. */
   uReliefSlots: { value: number };
   /** 1 = two-tap antialiased relief (Ultra). */
@@ -31,19 +33,26 @@ export interface SurfaceChannels {
   detailIndex(id: string | undefined): number;
   /** Index for a tint channel id (allocating it, with an initial colour); -1 when all channels are taken. */
   tintIndex(id: string | undefined, colorHex?: string): number;
+  /** Index for a wetness channel id (allocating it); 0 for none/undefined; -1 when full. */
+  wetnessIndex(id: string | undefined): number;
   /** Strength multiplier of a detail channel (0 hides it, 1 = as authored, up to 3). False when unknown/full. */
   setDetail(id: string, value: number): boolean;
   /** Colour and 0..1 strength of a tint channel. False when full. */
   setTint(id: string, colorHex: string | null, strength: number): boolean;
+  /** Wetness/gloss (0..1) of a wetness channel. False when unknown/full. */
+  setWetness(id: string, value01: number): boolean;
   detailValue(id: string): number | null;
   tintValue(id: string): { color: string; strength: number } | null;
+  wetnessValue(id: string): number | null;
 }
 
 export function createSurfaceChannelUniforms(): SurfaceChannelUniforms {
   const detail = new Array<number>(SURFACE_CHANNEL_COUNT).fill(1);
+  const wetness = new Array<number>(SURFACE_CHANNEL_COUNT).fill(0);
   return {
     uDetailChannels: { value: detail },
     uTintChannels: { value: Array.from({ length: SURFACE_CHANNEL_COUNT }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    uWetnessChannels: { value: wetness },
     uReliefSlots: { value: 2 },
     uReliefAA: { value: 0 },
   };
@@ -52,6 +61,7 @@ export function createSurfaceChannelUniforms(): SurfaceChannelUniforms {
 export function createSurfaceChannels(uniforms: SurfaceChannelUniforms = createSurfaceChannelUniforms()): SurfaceChannels {
   const detailIds = new Map<string, number>();
   const tintIds = new Map<string, number>();
+  const wetnessIds = new Map<string, number>();
   const color = new THREE.Color();
   const alloc = (map: Map<string, number>, id: string) => {
     const have = map.get(id);
@@ -78,6 +88,10 @@ export function createSurfaceChannels(uniforms: SurfaceChannelUniforms = createS
       }
       return index;
     },
+    wetnessIndex(id) {
+      if (!id) return 0;
+      return alloc(wetnessIds, id);
+    },
     setDetail(id, value) {
       const index = alloc(detailIds, id);
       if (index <= 0) return false;
@@ -97,6 +111,12 @@ export function createSurfaceChannels(uniforms: SurfaceChannelUniforms = createS
       v.w = clamp(strength, 0, 1);
       return true;
     },
+    setWetness(id, value01) {
+      const index = alloc(wetnessIds, id);
+      if (index <= 0) return false;
+      uniforms.uWetnessChannels.value[index] = clamp(value01, 0, 1);
+      return true;
+    },
     detailValue(id) {
       const index = detailIds.get(id);
       return index === undefined ? null : uniforms.uDetailChannels.value[index]!;
@@ -106,6 +126,10 @@ export function createSurfaceChannels(uniforms: SurfaceChannelUniforms = createS
       if (index === undefined) return null;
       const v = uniforms.uTintChannels.value[index]!;
       return { color: `#${color.setRGB(v.x, v.y, v.z).getHexString()}`, strength: v.w };
+    },
+    wetnessValue(id) {
+      const index = wetnessIds.get(id);
+      return index === undefined ? null : uniforms.uWetnessChannels.value[index]!;
     },
   };
 }

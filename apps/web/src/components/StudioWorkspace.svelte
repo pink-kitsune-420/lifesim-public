@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
   import { useStudio } from '../lib/studio/session.svelte';
+  import { sectionId } from '../lib/studio/sections';
 
   let {
     viewport,
@@ -102,14 +103,44 @@
     if (!root?.isConnected) return;
     const scroll = pane();
     if (!scroll) return;
-    if (dest !== 'guided') {
+    // A section pick or Guided goes back to the page and closes the full list, so no control is shown twice.
+    if ((dest === 'filter' && category) || dest === 'guided') {
+      const adv = scroll.querySelector<HTMLDetailsElement>('details.adv-inspector');
+      if (adv?.open) {
+        // The page shows again on the toggle event; wait for it before scrolling to the page.
+        const closed = new Promise((resolve) => adv.addEventListener('toggle', resolve, { once: true }));
+        adv.open = false;
+        await closed;
+        await tick();
+        if (!root?.isConnected) return;
+      }
+    }
+    // Search, presets, saved looks and the Overview live in the full settings list.
+    if (dest !== 'guided' && !(dest === 'filter' && category)) {
       const adv = scroll.querySelector<HTMLDetailsElement>('details.adv-inspector');
       if (adv && !adv.open) {
+        // The list renders on the toggle event; wait for it before looking inside.
+        const opened = new Promise((resolve) => adv.addEventListener('toggle', resolve, { once: true }));
         adv.open = true;
+        await opened;
         await tick();
       }
     }
-    if (dest === 'search' || dest === 'filter') {
+    if (dest === 'filter' && category) {
+      // A section pick lands on its block: scroll only the editor pane, then focus the block's heading.
+      let block: HTMLElement | null = null;
+      for (let i = 0; i < 3 && !block; i++) {
+        block = scroll.querySelector<HTMLElement>('[data-section-block="' + sectionId(category) + '"]');
+        if (!block) await tick();
+      }
+      if (!root?.isConnected) return;
+      if (!block) {
+        scroll.scrollTop = 0;
+        return;
+      }
+      scroll.scrollTop += block.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+      (block.querySelector<HTMLElement>('[data-section-heading]') ?? block).focus({ preventScroll: true });
+    } else if (dest === 'search' || dest === 'filter') {
       scroll.scrollTop = 0;
       if (dest === 'search') {
         const field = scroll.querySelector<HTMLInputElement>('[data-studio-search]');
@@ -135,8 +166,11 @@
       )
         return;
       e.preventDefault();
-      if (document.activeElement instanceof HTMLElement && !document.activeElement.hasAttribute('data-studio-search'))
-        returnFocus = document.activeElement;
+      const active = document.activeElement;
+      // From a section heading (where a rail pick lands), Escape returns to that section in the rail.
+      if (active instanceof HTMLElement && active.hasAttribute('data-section-heading'))
+        returnFocus = rail?.querySelector<HTMLElement>('[aria-label="Browse ' + view.category + '"]') ?? active;
+      else if (active instanceof HTMLElement && !active.hasAttribute('data-studio-search')) returnFocus = active;
       void jump('search');
     } else if (e.key === 'Escape' && e.target instanceof HTMLInputElement && e.target.hasAttribute('data-studio-search')) {
       e.preventDefault();
@@ -159,7 +193,7 @@
         {collapsed ? 'Show preview' : 'Hide preview'}
       </button>
       <nav class="regions" aria-label="Studio navigation" bind:this={rail}>
-        <div class="rail-heading">Inspector</div>
+        <div class="rail-heading">Sections</div>
         <button
           type="button"
           class="find"
@@ -180,7 +214,7 @@
               onclick={() => jump('filter', group.name)}
               onkeydown={navigate}
             >
-              <span>{group.name}</span><small>{group.count}</small>
+              <span>{group.name}</span>{#if group.count}<small>{group.count}</small>{/if}
             </button>
           {/each}
         </div>

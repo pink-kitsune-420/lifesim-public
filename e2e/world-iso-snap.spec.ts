@@ -1,0 +1,30 @@
+import { expect, test } from './fixtures';
+
+test('the 2.5D world turns freely by default and remembers a snap choice', async ({ page }) => {
+  test.slow();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+  const views = page.getByRole('group', { name: 'World view mode' });
+  await views.getByRole('button', { name: '2.5D World', exact: true }).click();
+  const camera = page.getByRole('group', { name: 'Camera perspective' });
+  const turning = camera.getByLabel('2.5D turning', { exact: true });
+  await expect(turning).toHaveValue('free');
+  await turning.selectOption('top-down-8');
+
+  // Only the isometric camera offers it.
+  await camera.getByRole('button', { name: '3rd Person', exact: true }).click();
+  await expect(turning).toHaveCount(0);
+  await camera.getByRole('button', { name: '2.5D Iso', exact: true }).click();
+  await expect(turning).toHaveValue('top-down-8');
+
+  // The choice survives a reload.
+  await page.reload();
+  await page
+    .getByRole('button', { name: /Continue/ })
+    .first()
+    .click();
+  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+  await views.getByRole('button', { name: '2.5D World', exact: true }).click();
+  await expect(camera.getByLabel('2.5D turning', { exact: true })).toHaveValue('top-down-8');
+});

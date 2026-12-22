@@ -1,18 +1,21 @@
 import * as THREE from 'three';
+import { applyCharacterToneMapping } from '../rig3d/tone-mapping';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { ArtStylePreset, RigPalette, SkeletonPose } from '@lifesim/bundled';
 import { getActiveAnatomyDetail } from '../rig3d/anatomy-detail';
 import { buildProceduralAnimeRig } from '../rig3d/procedural-anime-rig';
-import { beginFlatAnimeScenePass, type Flat2DRenderStyle } from '../rig3d/flat-anime-uniforms';
+import { beginFlatAnimeScenePass, isPixelShaderStyle, resolveEffectiveFlat2DStyle, type Flat2DRenderStyle } from '../rig3d/flat-anime-uniforms';
 import { positionCameraForRig, projectJointsToScreen2D, type ScreenJoint2D } from '../rig3d/multipass-ai-renderer';
 import { createZipBlob } from '../rig3d/zip-store';
 import { resolveStyleProfile } from '../rig3d/style-profile';
+import { cadenceFps, resolveEffectiveCadencePolicy, type CadenceOverride } from '../presentation/motion-cadence';
+import { resolveRenderStyleFromRender } from '../rig3d/render-styles';
 import type { FullAnimationInput, HumanoidJointKey, Rig3DInstance } from '../rig3d/rig3d-types';
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import { viewAngleToYawDeg, type Rig2DViewAngle } from './rig2d-skeleton';
 import { applyChibiProportionsTemporary, syncOrthoCameraFromPerspective, type Flat2DFramingMode } from './flat-anime-camera';
-import { renderFlatAnimeOverlay2D } from './anime-overlay-2d';
-import { applyPixelArtPass } from './pixel-art-pass';
+import { renderFlatAnimeHudOverlay2D, renderFlatAnimeOverlay2D } from './anime-overlay-2d';
+import { applyPixelArtPass, pixelArtTargetHeight } from './pixel-art-pass';
 
 /** Strict <2 MB memory budget across all cached baked 2D anime sprites. */
 export const MAX_BAKED_SPRITE_CACHE_BYTES = 1_900_000;
@@ -93,6 +96,7 @@ export interface BakeFlatAnimeSpriteRequest {
   expressionOverride?: string;
   showVitalsFx?: boolean;
   playerLabel?: string;
+  cadenceOverride?: CadenceOverride;
 }
 
 const spriteCache = new BakedSpriteCache<HTMLCanvasElement>(MAX_BAKED_SPRITE_CACHE_BYTES);
@@ -153,8 +157,7 @@ function ensureOffscreenBaker(): {
         preserveDrawingBuffer: true,
       });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 0.86;
+      applyCharacterToneMapping(renderer, 0.86, 'flat');
       renderer.setClearColor(0x000000, 0);
 
       const scene = new THREE.Scene();
@@ -196,13 +199,17 @@ function ensureOffscreenBaker(): {
 
 export function bakedSpriteCacheKey(req: BakeFlatAnimeSpriteRequest): string {
   const { palette, pose, style } = req;
+  const profile = resolveStyleProfile(style.render);
+  const effectiveStyle = resolveEffectiveFlat2DStyle(req.renderStyle ?? 'auto', profile);
   return JSON.stringify({
-    v: 1,
+    v: 3,
     w: req.width ?? 256,
     h: req.height ?? 384,
     ang: req.viewAngle ?? palette.viewAngle ?? 'three-quarter',
     mode: req.framingMode ?? 'auto',
-    rstyle: req.renderStyle ?? 'cel',
+    rstyle: effectiveStyle,
+    renderStyleId: profile.renderStyleId,
+    ...(req.cadenceOverride && req.cadenceOverride !== 'auto' ? { cadenceOverride: req.cadenceOverride } : {}),
     expr: req.expressionOverride ?? palette.expression ?? 'calm',
     fx: req.showVitalsFx ?? true,
     styleId: style.id,
@@ -240,11 +247,11 @@ export function bakeFlatAnimeSprite2D(req: BakeFlatAnimeSpriteRequest): Promise<
     const width = Math.max(96, Math.min(512, Math.round(req.width ?? 256)));
     const height = Math.max(128, Math.min(768, Math.round(req.height ?? 384)));
     const framingMode = req.framingMode ?? 'auto';
-    const renderStyle = req.renderStyle ?? 'cel';
+    const profile = resolveStyleProfile(req.style.render);
+    const renderStyle = resolveEffectiveFlat2DStyle(req.renderStyle ?? 'auto', profile);
     const viewAngle = req.viewAngle ?? (req.palette.viewAngle as Rig2DViewAngle | undefined) ?? 'three-quarter';
     const yawDeg = viewAngleToYawDeg(viewAngle);
     const yawRad = THREE.MathUtils.degToRad(yawDeg);
-    const profile = resolveStyleProfile(req.style.render);
 
     let tempRig: Rig3DInstance | null = null;
     try {
@@ -293,7 +300,7 @@ export function bakeFlatAnimeSprite2D(req: BakeFlatAnimeSpriteRequest): Promise<
         profile,
         { transparentBackdrop: true, renderStyle },
       );
-      const restoreChibi = framingMode === 'chibi' ? applyChibiProportionsTemporary(tempRig) : null;
+      const restoreChibi = framingMode === 'chibi' && !profile.chibiMode ? applyChibiProportionsTemporary(tempRig) : null;
       let joints2D: Partial<Record<HumanoidJointKey, ScreenJoint2D>> = {};
       try {
         baker.renderer.setClearColor(0x000000, 0);
@@ -312,37 +319,43 @@ export function bakeFlatAnimeSprite2D(req: BakeFlatAnimeSpriteRequest): Promise<
       if (!ctx) return null;
       ctx.drawImage(baker.renderer.domElement, 0, 0, width, height);
 
+      const pixelMode = isPixelShaderStyle(renderStyle);
+      const overlayOpts = {
+        width,
+        height,
+        palette: req.palette,
+        joints2D,
+        elapsedSeconds: 0,
+        yawDeg,
+        pitchDeg: 0,
+        framingMode,
+        showVitalsFx: req.showVitalsFx ?? true,
+        showSkeleton: false,
+        showGroundShadow: false,
+        renderStyle,
+        transparentBackdrop: true,
+        skipHudOverlays: pixelMode,
+        playerLabel: req.playerLabel,
+        style: req.style,
+        animationState: req.animationState,
+      };
       // Composite transparent overlay FX canvas on top without destroying alpha channel
       const fxCanvas = document.createElement('canvas');
       fxCanvas.width = width;
       fxCanvas.height = height;
       const fxCtx = fxCanvas.getContext('2d');
       if (fxCtx) {
-        renderFlatAnimeOverlay2D(fxCtx, {
-          width,
-          height,
-          palette: req.palette,
-          joints2D,
-          elapsedSeconds: 0,
-          yawDeg,
-          pitchDeg: 0,
-          framingMode,
-          showVitalsFx: req.showVitalsFx ?? true,
-          showSkeleton: false,
-          showGroundShadow: false,
-          renderStyle,
-          transparentBackdrop: true,
-          playerLabel: req.playerLabel,
-          style: req.style,
-          animationState: req.animationState,
-        });
+        renderFlatAnimeOverlay2D(fxCtx, overlayOpts);
         ctx.drawImage(fxCanvas, 0, 0);
       }
-      if (renderStyle === 'pixel-art') {
+      if (pixelMode) {
+        const preset = renderStyle === 'pixel-modern' ? 'modern' : 'retro';
         applyPixelArtPass(outCanvas, outCanvas, {
-          targetHeight: framingMode === 'vn-portrait' ? 96 : 128,
+          preset,
+          targetHeight: pixelArtTargetHeight(preset, framingMode),
           transparent: true,
         });
+        renderFlatAnimeHudOverlay2D(ctx, overlayOpts);
       }
 
       const entry: BakedSpriteEntry<HTMLCanvasElement> = {
@@ -380,6 +393,7 @@ export interface TurnaroundSheetExportOptions {
   style: ArtStylePreset;
   framingMode?: Flat2DFramingMode;
   renderStyle?: Flat2DRenderStyle;
+  cadenceOverride?: CadenceOverride;
   showVitalsFx?: boolean;
   name?: string;
   frameWidth?: number;
@@ -390,6 +404,20 @@ export interface TurnaroundSheetExportOptions {
   fillLight?: THREE.DirectionalLight | null;
   floorGroup?: THREE.Object3D | null;
   shadowMesh?: THREE.Object3D | null;
+  /**
+   * The views to bake, e.g. a presentation angle set. Leave out for the classic 5-angle turnaround. A view without a
+   * yaw (tilt only) is baked from the front.
+   */
+  views?: readonly { id: string; yawDeg?: number; pitchDeg?: number }[];
+  /** Recorded in the manifest with the views. */
+  angleSetId?: string;
+  /** Optional post-pass hook to overlay cached AI-polished frames and attach metadata to `sheet-meta.json`. */
+  aiPolishOverlay?: (
+    sheetCtx: CanvasRenderingContext2D,
+    slots: ReadonlyArray<{ id: string; yawDeg: number; pitchDeg: number }>,
+    frameWidth: number,
+    frameHeight: number,
+  ) => Record<string, unknown> | null;
 }
 
 const SHEET_ANGLES: Array<{ id: Rig2DViewAngle; yawDeg: number }> = [
@@ -414,12 +442,19 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
     palette,
     style,
     framingMode = 'auto',
-    renderStyle = 'cel',
+    renderStyle: requestedRenderStyle = 'auto',
     showVitalsFx = true,
     name = 'character',
     frameWidth = 512,
     frameHeight = 768,
   } = opts;
+
+  const profile = resolveStyleProfile(style.render);
+  const renderStyle = resolveEffectiveFlat2DStyle(requestedRenderStyle, profile);
+  // The classic turnaround keeps its slight 0.02 rad lift; a chosen view set bakes at each view's own tilt.
+  const slots = opts.views?.length
+    ? opts.views.map((v) => ({ id: v.id, yawDeg: v.yawDeg ?? 0, pitchDeg: v.pitchDeg ?? 0, pitchRad: THREE.MathUtils.degToRad(v.pitchDeg ?? 0) }))
+    : SHEET_ANGLES.map((a) => ({ ...a, pitchDeg: 0, pitchRad: 0.02 }));
 
   const prevSize = new THREE.Vector2();
   renderer.getSize(prevSize);
@@ -429,7 +464,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
   const prevClearAlpha = renderer.getClearAlpha();
 
   const sheetCanvas = document.createElement('canvas');
-  sheetCanvas.width = frameWidth * SHEET_ANGLES.length;
+  sheetCanvas.width = frameWidth * slots.length;
   sheetCanvas.height = frameHeight;
   const sheetCtx = sheetCanvas.getContext('2d')!;
 
@@ -438,10 +473,10 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
   fxCanvas.height = frameHeight;
   const fxCtx = fxCanvas.getContext('2d')!;
 
-  const profile = resolveStyleProfile(style.render);
   const manifestFrames: Array<{
     id: string;
     yawDeg: number;
+    pitchDeg: number;
     x: number;
     y: number;
     width: number;
@@ -471,13 +506,13 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
       profile,
       { transparentBackdrop: true, renderStyle },
     );
-    const restoreChibi = framingMode === 'chibi' ? applyChibiProportionsTemporary(rig) : null;
+    const restoreChibi = framingMode === 'chibi' && !profile.chibiMode ? applyChibiProportionsTemporary(rig) : null;
 
     try {
-      for (let i = 0; i < SHEET_ANGLES.length; i++) {
-        const slot = SHEET_ANGLES[i]!;
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i]!;
         const yawRad = THREE.MathUtils.degToRad(slot.yawDeg);
-        const target = positionCameraForRig(perspCam, rig, 'full', yawRad, 0.02, 1);
+        const target = positionCameraForRig(perspCam, rig, 'full', yawRad, slot.pitchRad, 1);
         const dist = perspCam.position.distanceTo(target);
         syncOrthoCameraFromPerspective({
           orthoCam,
@@ -498,53 +533,47 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
 
         const ox = i * frameWidth;
         const joints2D = projectJointsToScreen2D(rig.getJointWorldPositions(), orthoCam, frameWidth, frameHeight);
-        if (renderStyle === 'pixel-art') {
+        const pixelMode = isPixelShaderStyle(renderStyle);
+        const overlayOpts = {
+          width: frameWidth,
+          height: frameHeight,
+          palette,
+          joints2D,
+          elapsedSeconds: 0,
+          yawDeg: slot.yawDeg,
+          pitchDeg: slot.pitchDeg,
+          framingMode,
+          showVitalsFx,
+          showSkeleton: false,
+          showGroundShadow: false,
+          renderStyle,
+          transparentBackdrop: true,
+          skipHudOverlays: pixelMode,
+          playerLabel: name,
+          style,
+        };
+        if (pixelMode) {
           fxCtx.clearRect(0, 0, frameWidth, frameHeight);
           if (showVitalsFx || framingMode === 'vn-portrait') {
-            renderFlatAnimeOverlay2D(fxCtx, {
-              width: frameWidth,
-              height: frameHeight,
-              palette,
-              joints2D,
-              elapsedSeconds: 0,
-              yawDeg: slot.yawDeg,
-              pitchDeg: 0,
-              framingMode,
-              showVitalsFx,
-              showSkeleton: false,
-              showGroundShadow: false,
-              renderStyle,
-              transparentBackdrop: true,
-              playerLabel: name,
-              style,
-            });
+            renderFlatAnimeOverlay2D(fxCtx, overlayOpts);
           }
+          const preset = renderStyle === 'pixel-modern' ? 'modern' : 'retro';
           applyPixelArtPass(renderer.domElement, fxCanvas, {
-            targetHeight: framingMode === 'vn-portrait' ? 96 : 128,
+            preset,
+            targetHeight: pixelArtTargetHeight(preset, framingMode),
             overlayCanvas: fxCanvas,
             transparent: true,
           });
           sheetCtx.drawImage(fxCanvas, ox, 0);
+          if (framingMode === 'vn-portrait') {
+            fxCtx.clearRect(0, 0, frameWidth, frameHeight);
+            renderFlatAnimeHudOverlay2D(fxCtx, overlayOpts);
+            sheetCtx.drawImage(fxCanvas, ox, 0);
+          }
         } else {
           sheetCtx.drawImage(renderer.domElement, ox, 0, frameWidth, frameHeight);
           if (showVitalsFx || framingMode === 'vn-portrait') {
-            renderFlatAnimeOverlay2D(fxCtx, {
-              width: frameWidth,
-              height: frameHeight,
-              palette,
-              joints2D,
-              elapsedSeconds: 0,
-              yawDeg: slot.yawDeg,
-              pitchDeg: 0,
-              framingMode,
-              showVitalsFx,
-              showSkeleton: false,
-              showGroundShadow: false,
-              renderStyle,
-              transparentBackdrop: true,
-              playerLabel: name,
-              style,
-            });
+            renderFlatAnimeOverlay2D(fxCtx, overlayOpts);
             sheetCtx.drawImage(fxCanvas, ox, 0);
           }
         }
@@ -552,6 +581,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
         manifestFrames.push({
           id: slot.id,
           yawDeg: slot.yawDeg,
+          pitchDeg: slot.pitchDeg,
           x: ox,
           y: 0,
           width: frameWidth,
@@ -571,10 +601,14 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
     perspCam.updateProjectionMatrix();
   }
 
+  const aiPolishMeta = opts.aiPolishOverlay ? opts.aiPolishOverlay(sheetCtx, slots, frameWidth, frameHeight) : null;
+
   const pngBlob = await new Promise<Blob | null>((resolve) => sheetCanvas.toBlob(resolve, 'image/png'));
   if (!pngBlob) throw new Error('Failed to encode 2D turnaround PNG sprite sheet.');
   const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
 
+  const resolvedRenderStyle = resolveRenderStyleFromRender(style.render);
+  const effectiveCadence = resolveEffectiveCadencePolicy(resolvedRenderStyle.motion, opts.cadenceOverride);
   return createZipBlob([
     { name: 'turnaround-sheet.png', data: pngBytes },
     {
@@ -584,16 +618,44 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
           version: 1,
           character: name,
           artStyle: style.id,
+          renderStyleId: resolvedRenderStyle.id,
+          cadence: {
+            id: effectiveCadence.cadence,
+            fps: cadenceFps(effectiveCadence.cadence) || 60,
+            holdFrames: effectiveCadence.holdFrames,
+            poseHoldFrames: effectiveCadence.poseHoldFrames,
+            stepCameraTurn: effectiveCadence.stepCameraTurn,
+            source: opts.cadenceOverride && opts.cadenceOverride !== 'auto' ? 'override' : 'style',
+          },
+          angleSet: opts.angleSetId ?? 'turnaround',
           framingMode,
           sheetWidth: sheetCanvas.width,
           sheetHeight: sheetCanvas.height,
           frameWidth,
           frameHeight,
           frames: manifestFrames,
+          ...(aiPolishMeta ? { aiPolish: aiPolishMeta } : {}),
         },
         null,
         2,
       ),
     },
   ]);
+}
+
+/** Serialize multi-frame work with still bakes. A suspended job must never
+ * keep shared flat uniforms active or let the idle timer dispose its context. */
+export function withSpriteBaker<T>(work: (baker: NonNullable<ReturnType<typeof ensureOffscreenBaker>>) => Promise<T>): Promise<T> {
+  const task = bakerQueue.then(async () => {
+    const baker = ensureOffscreenBaker();
+    if (!baker) throw new Error('Sprite baking needs WebGL 2.');
+    if (idleDisposeTimer) clearTimeout(idleDisposeTimer);
+    try {
+      return await work(baker);
+    } finally {
+      scheduleIdleDispose();
+    }
+  });
+  bakerQueue = task.catch(() => undefined);
+  return task;
 }

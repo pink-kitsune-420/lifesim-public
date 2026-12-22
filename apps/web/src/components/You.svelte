@@ -1,21 +1,39 @@
 <script lang="ts">
   import { fmtDuration, skillLevel, SLOTS } from '@lifesim/engine';
   import {
+    BODY_HAIR_PRESET_OPTIONS,
     bodyConditioningPerks,
+    bodyHairOf,
     chronicHealthReport,
     clinicalVisibility,
     feltSymptomsOf,
     fitnessRoutineStateOf,
     genderIdentityLabel,
+    hairVisualStage,
+    hairZoneLabel,
     identityAnatomyOf,
     PLAYER_VOICE_STYLES,
     physiqueDescriptorsOf,
     playerVoiceProfileOf,
+    setBodyHairEnabled,
+    setBodyHairPreset,
     setPlayerVoiceProfile,
     skillTreeReport,
     todaysScheduledRoutines,
     trainingReport,
     vitalsReport,
+    BIOLOGY_PRESET_LIST,
+    PERCEPTION_CHANNEL_LIST,
+    TACTILE_CURVE_LIST,
+    divergentNeedSummaryOf,
+    sensoryProfileOf,
+    setBiologyProfile,
+    setSensoryProfile,
+    generatePerceptionObservations,
+    type BiologyPresetId,
+    type BodyHairPreset,
+    type PerceptionChannelId,
+    type TactileFeelCurveId,
   } from '@lifesim/bundled';
   import { attributeEffects, conditionEffects, traitEffects } from '../lib/character-effects';
   import { previewAvatar } from '../lib/hosted-art';
@@ -147,11 +165,30 @@
     const idProf = identityAnatomyOf(g, me.id);
     const identitySummary = `${genderIdentityLabel(idProf)} · ${idProf.pronounDisplay}`;
     const voiceProfile = playerVoiceProfileOf(g, me.id);
+    const bodyHair = bodyHairOf(g, me.id);
+    const bodyHairZones = Object.entries(bodyHair.zones).map(([id, z]) => ({
+      id,
+      label: hairZoneLabel(id),
+      stage: hairVisualStage(z),
+      lengthMm: z.lengthMm,
+      reductionPct: Math.round(z.permanentReduction * 100),
+      irritationPct: Math.round(z.irritation * 100),
+    }));
+    const profilePinned=!!me.flags.biologyProfile;
+    const bioSummary = divergentNeedSummaryOf(g, me.id);
+    const sensoryProfile = sensoryProfileOf(g, me.id);
+    const sensoryCues = generatePerceptionObservations(sensoryProfile, { ambientTempC: 22, npcCount: 1 });
 
     return {
       name: me.name,
       identitySummary,
       voiceProfile,
+      bodyHair,
+      bodyHairZones,
+      profilePinned,
+      bioSummary,
+      sensoryProfile,
+      sensoryCues,
       bio: me.bio,
       quirks,
       sandbox: !!me.flags.sandbox,
@@ -302,6 +339,137 @@
     <p class="body-flavor">Physique: {v.bodyDescriptors.join(' · ')}</p>
   {/if}
   <BodyMap compact allowSchemaSwitch />
+</section>
+
+<section id="me-biology" class="summary-hub-card" aria-label="Biology profile and sensory perception" data-testid="you-biology-card">
+  <div class="hub-card-head">
+    <div>
+      <h3 class="col-heading">Biology Profile &amp; Sensory Perception</h3>
+      <div class="hub-chips">
+        <span class="hub-chip">
+          Muscle Growth: <strong>{v.bioSummary.organicHypertrophyEnabled ? 'Organic / Myomer' : 'Servo Calibration Only'}</strong>
+        </span>
+        <span class="hub-chip">Fluid: <strong>{v.bioSummary.profile.circulatoryFluidId}</strong></span>
+        {#each v.bioSummary.metrics as m (m.id)}
+          <span class="hub-chip">{m.label}: <strong>{m.valueText}</strong></span>
+        {/each}
+      </div>
+    </div>
+    <div class="hub-card-actions" style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+      <select
+        aria-label="Biology Preset"
+        value={v.bioSummary.profile.presetId}
+        onchange={(e) => {
+          const presetId = e.currentTarget.value as BiologyPresetId;
+          session.mutate((g) => {
+            setBiologyProfile(g, g.player.id, { presetId, applyPresetDefaults: true });
+          });
+        }}
+      >
+        {#each BIOLOGY_PRESET_LIST as bp (bp.id)}
+          <option value={bp.id}>{bp.label}</option>
+        {/each}
+      </select>
+      <label style="font-size:0.78rem;display:inline-flex;align-items:center;gap:0.3rem;">
+        <input
+          type="checkbox"
+          checked={v.bioSummary.profile.canSimulateMyomerHypertrophy}
+          onchange={(e) => {
+            const val = e.currentTarget.checked;
+            session.mutate((g) => {
+              setBiologyProfile(g, g.player.id, { canSimulateMyomerHypertrophy: val });
+            });
+          }}
+        />
+        <span>Myomer Hypertrophy</span>
+      </label>
+      {#if v.profilePinned}
+        <button type="button" onclick={()=>session.mutate(g=>g.setFlag(g.player.id,'biologyProfile',null))}>Follow species biology</button>
+      {/if}
+      <select
+        aria-label="Tactile Feel Curve"
+        value={v.sensoryProfile.feelCurve}
+        onchange={(e) => {
+          const feelCurve = e.currentTarget.value as TactileFeelCurveId;
+          session.mutate((g) => {
+            setSensoryProfile(g, g.player.id, { feelCurve });
+          });
+        }}
+      >
+        {#each TACTILE_CURVE_LIST as tc (tc.id)}
+          <option value={tc.id}>{tc.label}</option>
+        {/each}
+      </select>
+    </div>
+  </div>
+  <div class="hub-chips" style="margin-top:0.45rem;">
+    {#each PERCEPTION_CHANNEL_LIST as ch (ch.id)}
+      {@const active = v.sensoryProfile.activeChannels.includes(ch.id)}
+      <button
+        type="button"
+        class={active ? 'hub-primary-btn' : 'hub-ghost-btn'}
+        style="padding:0.15rem 0.45rem;font-size:0.74rem;"
+        onclick={() => {
+          const cur = v.sensoryProfile.activeChannels;
+          const next: PerceptionChannelId[] = active ? cur.filter((x) => x !== ch.id) : [...cur, ch.id];
+          session.mutate((g) => {
+            setSensoryProfile(g, g.player.id, { activeChannels: next });
+          });
+        }}
+      >
+        {active ? '✓ ' : '+ '}{ch.label}
+      </button>
+    {/each}
+  </div>
+  {#if v.sensoryCues.length > 0}
+    <p class="body-flavor">{v.sensoryCues.map((c) => c.cue).join(' · ')}</p>
+  {/if}
+</section>
+
+<section id="me-body-hair" class="summary-hub-card" aria-label="Body hair and grooming" data-testid="you-body-hair-card">
+  <div class="hub-card-head">
+    <div>
+      <h3 class="col-heading">Body Hair &amp; Grooming</h3>
+      <div class="hub-chips">
+        {#each v.bodyHairZones as z (z.id)}
+          <span class="hub-chip">
+            {z.label}: <strong>{z.stage}</strong>
+            {#if z.lengthMm > 0}
+              ({z.lengthMm.toFixed(1)}mm){/if}
+            {#if z.reductionPct > 0}
+              · {z.reductionPct}% perm{/if}
+          </span>
+        {/each}
+      </div>
+    </div>
+    <div class="hub-card-actions" style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+      <label style="font-size:0.78rem;display:inline-flex;align-items:center;gap:0.3rem;">
+        <input
+          type="checkbox"
+          checked={!v.bodyHair.enabled}
+          onchange={(e) => {
+            const disableGrowth = e.currentTarget.checked;
+            session.mutate((g) => {
+              setBodyHairEnabled(g, g.player.id, !disableGrowth);
+            });
+          }}
+        />
+        <span>No Body Hair Growth</span>
+      </label>
+      <select
+        aria-label="Body hair preset"
+        value={v.bodyHair.preset}
+        onchange={(e) => {
+          const preset = e.currentTarget.value as BodyHairPreset;
+          session.mutate((g) => {
+            setBodyHairPreset(g, g.player.id, preset);
+          });
+        }}
+      >
+        {#each BODY_HAIR_PRESET_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
+      </select>
+    </div>
+  </div>
 </section>
 
 <section id="me-skill-trees" class="summary-hub-card" aria-label="Skill mastery trees">

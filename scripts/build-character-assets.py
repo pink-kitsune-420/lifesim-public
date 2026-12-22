@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless Blender CC0 Character Base Mesh Baker for LifeSim (MIT-licensed script).
+"""Headless Blender CC0 Character Base Mesh Baker for LifeSim (Apache-2.0).
 
 Usage (no Blender GUI required):
   blender --background --python scripts/build-character-assets.py

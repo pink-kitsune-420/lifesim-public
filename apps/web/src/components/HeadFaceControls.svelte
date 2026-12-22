@@ -1,5 +1,6 @@
 <script lang="ts">
   import StudioControl from './StudioControl.svelte';
+  import DeclarativeControlPanel, { type FieldOverride } from './DeclarativeControlPanel.svelte';
   import {
     CHARACTER_DENTAL_OPTIONS,
     CHARACTER_FACE_OPTIONS,
@@ -31,13 +32,16 @@
     onOralStateChange = undefined,
     makeupConfig = undefined,
     onMakeupChange = undefined,
+    part = 'face',
   }: {
-    look: CharacterVisualSpec;
-    onChange: (next: CharacterVisualSpec) => void;
+    look: Partial<CharacterVisualSpec>;
+    onChange: (next: Partial<CharacterVisualSpec>) => void;
     oralState?: OralAnimationInput;
     onOralStateChange?: (next: OralAnimationInput) => void;
     makeupConfig?: MakeupConfig;
     onMakeupChange?: (next: MakeupConfig) => void;
+    /** The face page draws shape, features, expression and makeup; the mouth page draws teeth and mouth motion. */
+    part?: 'face' | 'mouth';
   } = $props();
 
   const sliders = [
@@ -57,6 +61,47 @@
   const toothCycle: ToothCondition[] = ['healthy', 'chipped', 'gold-crown', 'missing'];
   const teethMap = $derived(parseDentalTeethMap(look.dentalTeeth));
   const activeMakeup = $derived<MakeupConfig>(makeupConfig ?? { style: (look.makeupStyle as MakeupPresetId) ?? 'natural' });
+
+  const faceFieldOverrides = $derived<Record<string, FieldOverride>>({
+    ...Object.fromEntries(
+      features.map((f) => [
+        `lifesim.look.${f.key}`,
+        {
+          label: f.label,
+          value: look[f.key] ?? CHARACTER_FACE_OPTIONS[f.key][0]?.id,
+          options: CHARACTER_FACE_OPTIONS[f.key],
+          onChange: (v) => onChange({ ...look, [f.key]: String(v) }),
+        } satisfies FieldOverride,
+      ]),
+    ),
+    'lifesim.look.expression': {
+      label: 'Expression',
+      value: look.expression ?? 'calm',
+      options: CHARACTER_VISUAL_OPTIONS.expression,
+      onChange: (v) => onChange({ ...look, expression: String(v) }),
+    },
+  });
+
+  const mouthFieldOverrides = $derived<Record<string, FieldOverride>>({
+    'lifesim.look.dentalAlignment': {
+      label: 'Dental alignment',
+      value: look.dentalAlignment ?? 'natural',
+      options: CHARACTER_DENTAL_OPTIONS.alignment,
+      onChange: (v) => onChange({ ...look, dentalAlignment: String(v) as DentalAlignment }),
+    },
+    'lifesim.look.enamelCare': {
+      label: 'Enamel shade',
+      value: look.enamelCare ?? 'natural',
+      options: CHARACTER_DENTAL_OPTIONS.enamelCare,
+      onChange: (v) => onChange({ ...look, enamelCare: String(v) as EnamelCareId }),
+    },
+    'lifesim.look.orthodontics': {
+      label: 'Braces / Aligner',
+      value: look.orthodontics ?? 'none',
+      options: CHARACTER_DENTAL_OPTIONS.orthodontics,
+      onChange: (v) => onChange({ ...look, orthodontics: String(v) as OrthodonticStyle }),
+    },
+  });
 
   function handleMakeupUpdate(next: MakeupConfig) {
     onMakeupChange?.(next);
@@ -86,115 +131,86 @@
   }
 </script>
 
-<section class="head-editor" aria-label="Head and face">
-  <h3>Head &amp; face</h3>
-  <fieldset>
-    <legend>Face shape</legend>
-    <div class="shape-choices">
-      {#each CHARACTER_FACE_OPTIONS.faceShape as shape (shape.id)}
-        <button
-          type="button"
-          aria-pressed={(look.faceShape ?? 'oval') === shape.id}
-          onclick={() => onChange({ ...look, faceShape: shape.id as FaceShapeId })}
-        >
-          <svg viewBox="10 7 80 106" aria-hidden="true"><path d={headOutlinePath(shape.id, 'front', 0)} /></svg>
-          {shape.label}
-        </button>
+{#if part === 'face'}
+  <section class="head-editor" aria-label="Head and face">
+    <h3>Head &amp; face</h3>
+    <fieldset>
+      <legend>Face shape</legend>
+      <div class="shape-choices">
+        {#each CHARACTER_FACE_OPTIONS.faceShape as shape (shape.id)}
+          <button
+            type="button"
+            aria-pressed={(look.faceShape ?? 'oval') === shape.id}
+            onclick={() => onChange({ ...look, faceShape: shape.id as FaceShapeId })}
+          >
+            <svg viewBox="10 7 80 106" aria-hidden="true"><path d={headOutlinePath(shape.id, 'front', 0)} /></svg>
+            {shape.label}
+          </button>
+        {/each}
+      </div>
+    </fieldset>
+    <div class="features">
+      {#each sliders as item (item.key)}
+        <StudioControl id={'lifesim.look.' + item.key} label={item.label} />
       {/each}
     </div>
-  </fieldset>
-  <div class="features">
-    {#each sliders as item (item.key)}
-      <StudioControl id={'lifesim.look.' + item.key} label={item.label} focus={() => onChange(look)} />
-    {/each}
-  </div>
-  <div class="features">
-    {#each features as feature (feature.key)}
-      <label>
-        <span>{feature.label}</span>
-        <select value={look[feature.key]} onchange={(e) => onChange({ ...look, [feature.key]: e.currentTarget.value })}>
-          {#each CHARACTER_FACE_OPTIONS[feature.key] as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
-        </select>
-      </label>
-    {/each}
-  </div>
+    <DeclarativeControlPanel
+      ids={[...features.map((f) => `lifesim.look.${f.key}`), 'lifesim.look.expression']}
+      variant="compact"
+      columns="two-col"
+      overrides={faceFieldOverrides}
+      showRendererHints={true}
+    />
 
-  <details class="oral-dental-details">
-    <summary>Makeup &amp; Skin Finish</summary>
-    <div class="oral-dental-body">
-      <MakeupControls makeup={activeMakeup} onChange={handleMakeupUpdate} />
-    </div>
-  </details>
-
-  <details class="oral-dental-details">
-    <summary>Expression, Mouth, Throat &amp; Teeth</summary>
-    <div class="oral-dental-body">
-      <div class="features">
-        <label>
-          <span>Expression</span>
-          <select value={look.expression ?? 'calm'} onchange={(e) => onChange({ ...look, expression: e.currentTarget.value })}>
-            {#each CHARACTER_VISUAL_OPTIONS.expression as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-          </select>
-        </label>
-        <label>
-          <span>Dental alignment</span>
-          <select
-            value={look.dentalAlignment ?? 'natural'}
-            onchange={(e) => onChange({ ...look, dentalAlignment: e.currentTarget.value as DentalAlignment })}
-          >
-            {#each CHARACTER_DENTAL_OPTIONS.alignment as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-          </select>
-        </label>
-        <label>
-          <span>Enamel shade</span>
-          <select value={look.enamelCare ?? 'natural'} onchange={(e) => onChange({ ...look, enamelCare: e.currentTarget.value as EnamelCareId })}>
-            {#each CHARACTER_DENTAL_OPTIONS.enamelCare as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-          </select>
-        </label>
-        <label>
-          <span>Braces / Aligner</span>
-          <select
-            value={look.orthodontics ?? 'none'}
-            onchange={(e) => onChange({ ...look, orthodontics: e.currentTarget.value as OrthodonticStyle })}
-          >
-            {#each CHARACTER_DENTAL_OPTIONS.orthodontics as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-          </select>
-        </label>
+    <details class="oral-dental-details" data-testid="character-makeup">
+      <summary>Makeup &amp; Skin Finish</summary>
+      <div class="oral-dental-body">
+        <MakeupControls makeup={activeMakeup} onChange={handleMakeupUpdate} />
       </div>
+    </details>
+  </section>
+{:else}
+  <section class="head-editor" aria-label="Mouth and teeth">
+    <DeclarativeControlPanel
+      ids={['lifesim.look.dentalAlignment', 'lifesim.look.enamelCare', 'lifesim.look.orthodontics']}
+      variant="compact"
+      columns="two-col"
+      overrides={mouthFieldOverrides}
+      showRendererHints={true}
+    />
 
-      {#if onOralStateChange}
-        <OralAnimationControls {oralState} {onOralStateChange} />
-      {/if}
+    {#if onOralStateChange}
+      <OralAnimationControls {oralState} {onOralStateChange} />
+    {/if}
 
-      <div class="dental-chart">
-        <div class="dental-chart-head">
-          <span>Tooth chart (tap a tooth to cycle Healthy → Chipped → Gold → Missing)</span>
-          {#if look.dentalTeeth}
-            <button type="button" class="reset-teeth" onclick={() => onChange({ ...look, dentalTeeth: undefined })}>Reset teeth</button>
-          {/if}
-        </div>
-        <div class="tooth-row" aria-label="Upper teeth #2 to #15">
-          {#each VISIBLE_UPPER_TEETH as num (num)}
-            {@const cond = teethMap[num]}
-            <button type="button" class="tooth-chip" data-cond={cond ?? 'healthy'} title={toothLabel(num)} onclick={() => cycleTooth(num)}>
-              <span>{num}</span>
-              {#if cond}<small>{toothBadge(cond)}</small>{/if}
-            </button>
-          {/each}
-        </div>
-        <div class="tooth-row" aria-label="Lower teeth #31 to #18">
-          {#each VISIBLE_LOWER_TEETH as num (num)}
-            {@const cond = teethMap[num]}
-            <button type="button" class="tooth-chip" data-cond={cond ?? 'healthy'} title={toothLabel(num)} onclick={() => cycleTooth(num)}>
-              <span>{num}</span>
-              {#if cond}<small>{toothBadge(cond)}</small>{/if}
-            </button>
-          {/each}
-        </div>
+    <div class="dental-chart">
+      <div class="dental-chart-head">
+        <span>Tooth chart (tap a tooth to cycle Healthy → Chipped → Gold → Missing)</span>
+        {#if look.dentalTeeth}
+          <button type="button" class="reset-teeth" onclick={() => onChange({ ...look, dentalTeeth: undefined })}>Reset teeth</button>
+        {/if}
+      </div>
+      <div class="tooth-row" aria-label="Upper teeth #2 to #15">
+        {#each VISIBLE_UPPER_TEETH as num (num)}
+          {@const cond = teethMap[num]}
+          <button type="button" class="tooth-chip" data-cond={cond ?? 'healthy'} title={toothLabel(num)} onclick={() => cycleTooth(num)}>
+            <span>{num}</span>
+            {#if cond}<small>{toothBadge(cond)}</small>{/if}
+          </button>
+        {/each}
+      </div>
+      <div class="tooth-row" aria-label="Lower teeth #31 to #18">
+        {#each VISIBLE_LOWER_TEETH as num (num)}
+          {@const cond = teethMap[num]}
+          <button type="button" class="tooth-chip" data-cond={cond ?? 'healthy'} title={toothLabel(num)} onclick={() => cycleTooth(num)}>
+            <span>{num}</span>
+            {#if cond}<small>{toothBadge(cond)}</small>{/if}
+          </button>
+        {/each}
       </div>
     </div>
-  </details>
-</section>
+  </section>
+{/if}
 
 <style>
   .head-editor {
@@ -211,12 +227,9 @@
     border: 0;
     min-width: 0;
   }
-  legend,
-  label > span {
+  legend {
     font-weight: 600;
     font-size: 0.84rem;
-  }
-  legend {
     margin-bottom: 0.35rem;
   }
   .shape-choices {
@@ -256,21 +269,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(14.5rem, 100%), 1fr));
     gap: 0.65rem 0.9rem;
-  }
-  label {
-    display: grid;
-    min-width: 0;
-    gap: 0.18rem;
-  }
-  label > span {
-    display: flex;
-    justify-content: space-between;
-    gap: 0.35rem;
-  }
-  select {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
   }
   .oral-dental-details {
     border: 1px solid var(--line);

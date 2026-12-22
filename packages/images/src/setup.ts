@@ -85,7 +85,7 @@ export const IMAGE_BACKEND_PRESETS: ImageBackendPreset[] = [
     kind: 'none',
     endpoint: '',
     location: 'offline',
-    note: 'Zero GPU required — crisp MIT vector art for items, shops, scenes, and websites.',
+    note: 'Zero GPU required — crisp built-in vector art for items, shops, scenes, and websites.',
   },
 ];
 
@@ -193,7 +193,7 @@ export async function testImageBackend(
 ): Promise<BackendCheckResult> {
   const t0 = Date.now();
   if (config.kind === 'none') {
-    return { ok: true, models: [], message: 'Using built-in MIT procedural vector art (0 GB VRAM).', latencyMs: 0 };
+    return { ok: true, models: [], message: 'Using built-in procedural vector art (0 GB VRAM).', latencyMs: 0 };
   }
   const base = config.endpoint.trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(base)) {

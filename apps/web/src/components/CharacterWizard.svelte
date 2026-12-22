@@ -15,6 +15,7 @@
   import {
     type MakeupConfig,
     BODY_FRAME_OPTIONS,
+    BODY_HAIR_PRESET_OPTIONS,
     chronicConditionsRegistry,
     type ChronicConditionDef,
     CHARACTER_BODY_OPTIONS,
@@ -31,6 +32,8 @@
     activeRelaxedPromptPolicy,
     anatomyExtensionsOf,
     characterPortraitSvg,
+    defaultBodyHairProfile,
+    type BodyHairPreset,
     stableSeed,
     characterPromptFromVisualSpec,
     describeConditionEffects,
@@ -76,9 +79,8 @@
   import CharacterReviewStep from './CharacterReviewStep.svelte';
   import CharacterStudioStage, { type StudioPoseId, type StudioViewMode } from './CharacterStudioStage.svelte';
   import type { OralAnimationInput } from '../lib/rig3d';
-  import NailFinishControls from './NailFinishControls.svelte';
-  import HeadFaceControls from './HeadFaceControls.svelte';
-  import ArtStylePicker from './ArtStylePicker.svelte';
+  import CharacterEditorTabs from './character/CharacterEditorTabs.svelte';
+  import type { CharacterEditorTabId } from '../lib/studio/sections';
   import { currentArtStyle } from '../lib/art-style.svelte';
 
   interface BackgroundChoice {
@@ -234,12 +236,14 @@
   let menstruates = $state(initId.menstruates);
   let voicePitch = $state<VoicePitchTrait>(initId.voicePitch);
   let facialHair = $state<FacialHairTrait>(initId.facialHair);
+  let bodyHairPreset = $state<string>('moderate');
+  let bodyHairEnabled = $state<boolean>(true);
   let startingCycleMode = $state<CycleMode>(initId.startingCycleMode);
   let startingDiabetesMode = $state<DiabetesMode>(initId.startingDiabetesMode);
   let startingConditions = $state<string[]>([...(seed.initial.startingConditions ?? [])]);
-  let customAnatomy = $state<Record<string, string | boolean | number>>(initId.customAnatomy);
+  let customAnatomy = $state<Record<string, string | boolean | number>>({ ...initId.customAnatomy });
   let showFineProportions = $state(session.detailView === 'detailed');
-  const shownBodySliders = $derived(showFineProportions ? BODY_PROPORTION_SLIDERS : BODY_PROPORTION_SLIDERS.filter((s) => s.tier === 'core'));
+  let wizCharTab = $state<CharacterEditorTabId>('body');
 
   const anatomyMods = $derived.by(() => {
     addonTick;
@@ -259,7 +263,11 @@
   });
 
   function changeProfile(style: string) {
-    customAnatomy = preserveDefaults(anatomyMods, customAnatomy, liveRigPalette);
+    const nextCustom = { ...preserveDefaults(anatomyMods, customAnatomy, liveRigPalette) };
+    for (const k of Object.keys(nextCustom)) {
+      if (k === 'chestProportion' || k.endsWith(':chestProportion')) delete nextCustom[k];
+    }
+    customAnatomy = nextCustom;
     visualLook = { ...independentLook(visualLook, liveRigPalette), chestStyle: style, chestContourPct: undefined };
   }
 
@@ -270,6 +278,7 @@
         bodyFrame,
         chestTrait,
         facialHair,
+        bodyHair: defaultBodyHairProfile({ bodyFrame, facialHair, bodyHairPreset: bodyHairPreset as BodyHairPreset, bodyHairEnabled }),
         age: Number(age) || 0,
         customAnatomy,
         context: previewWear === 'athletic' ? 'workout' : 'casual',
@@ -281,7 +290,13 @@
 
   function goToStep(next: number) {
     step = next;
-    if (next === 2) previewView = 'portrait';
+    if (next === 1) {
+      wizCharTab = 'body';
+      previewView = 'full';
+    } else if (next === 2) {
+      wizCharTab = 'face';
+      previewView = 'portrait';
+    }
   }
 
   function syncChestFromIdentity(val: ChestTrait) {
@@ -388,12 +403,33 @@
     traits = [...(p.traits ?? [])].filter((id) => traitDefs.some((t) => t.id === id));
     appearance = { ...appearance, ...(p.appearance ?? {}) };
     appearanceNote = p.appearanceNote ?? '';
+    const idAnat = p.identityAnatomy as
+      | Partial<{
+          bodyFrame: BodyFrameTrait;
+          chestTrait: ChestTrait;
+          facialHair: FacialHairTrait;
+          customAnatomy: Record<string, string | boolean | number>;
+        }>
+      | undefined;
+    if (idAnat) {
+      if (idAnat.bodyFrame) bodyFrame = idAnat.bodyFrame;
+      if (idAnat.chestTrait) chestTrait = idAnat.chestTrait;
+      if (idAnat.facialHair) facialHair = idAnat.facialHair;
+      customAnatomy = { ...(idAnat.customAnatomy ?? {}) };
+    } else {
+      customAnatomy = {};
+    }
     visualLook = visualSpecFromCharacter({
       id: p.name || name || 'player',
       name: p.name || name,
       pronouns: p.pronouns || pronouns,
       traits: p.traits ?? traits,
-      flags: { appearance, appearanceNote, ...(p.visualLook ? { visualLook: p.visualLook } : {}) },
+      flags: {
+        ...(p.identityAnatomy ? { identityAnatomy: p.identityAnatomy } : {}),
+        appearance,
+        appearanceNote,
+        ...(p.visualLook ? { visualLook: p.visualLook } : {}),
+      },
     });
     if (p.worn) worn = { ...p.worn };
     if (p.portrait) portrait = p.portrait;
@@ -519,6 +555,8 @@
       ...(sandbox ? { sandbox: true, startingMoney: Math.max(0, Math.round(Number(startingMoney) || 0)) } : {}),
       ...(Object.keys(wornClean).length ? { worn: wornClean } : {}),
       ...(portrait ? { portrait } : {}),
+      bodyHairPreset,
+      bodyHairEnabled,
       identityAnatomy: {
         genderIdentity,
         ...(genderIdentity === 'custom' && customGenderLabel.trim() ? { customGenderLabel: customGenderLabel.trim() } : {}),
@@ -656,7 +694,7 @@
     {#if importError}<p class="err" role="alert">{importError}</p>{/if}
 
     <!-- Split-Screen Studio Workspace -->
-    <StudioWorkspace page={String(step)} editing={step === 1} openEditor={() => goToStep(1)}>
+    <StudioWorkspace page={String(step)} editing={step === 1 || step === 2} openEditor={() => goToStep(1)}>
       {#snippet viewport()}
         <CharacterStudioStage
           {name}
@@ -698,7 +736,6 @@
           {/each}
         </nav>
 
-        {#if step === 2}<StudioHistory />{/if}
         <div class="wiz-body scroll" data-studio-scroll>
           {#if step === 0}
             {#if presets.length}
@@ -844,32 +881,41 @@
                 </div>
               </section>
             {/if}
-          {:else if step === 1}
-            <section tabindex="-1" data-section="guided" class="block body-studio" aria-label="Full-body sizing and anatomy">
-              <div class="block-head">
-                <h3>Body, Sizing &amp; Anatomy</h3>
-                <div class="unit-toggle" role="group" aria-label="Measurement units">
-                  <button type="button" class:on={measureUnit === 'metric'} onclick={() => (measureUnit = saveMeasureUnit('metric'))}>cm</button>
-                  <button type="button" class:on={measureUnit === 'imperial'} onclick={() => (measureUnit = saveMeasureUnit('imperial'))}>
-                    ft/in
-                  </button>
-                </div>
-              </div>
-              <div class="row-2">
-                <label>
-                  <span>Body frame</span>
-                  <select
-                    value={bodyFrame}
-                    onchange={(e) => {
-                      const frame = e.currentTarget.value as BodyFrameTrait;
-                      studio.choose('Change frame', { frameBlendPct: frameFor(frame) }, { bodyFrame: frame });
-                    }}
-                  >
-                    {#each BODY_FRAME_OPTIONS as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
-                    {/each}
-                  </select>
-                </label>
+          {:else if step === 1 || step === 2}
+            <CharacterEditorTabs
+              look={visualLook}
+              palette={liveRigPalette}
+              extensions={anatomyMods}
+              {customAnatomy}
+              onCustomAnatomyChange={(next) => (customAnatomy = next)}
+              {bodyFrame}
+              bind:activeTab={wizCharTab}
+              bind:measureUnit
+              bind:showFineProportions
+              {oralState}
+              onOralStateChange={(next) => {
+                oralState = next;
+                previewView = 'face';
+              }}
+              {makeupConfig}
+              onMakeupChange={(next) => (makeupConfig = next)}
+              bind:bodyHairPreset
+              bind:bodyHairEnabled
+              onSyncFacialHair={(val) => {
+                portrait = '';
+                syncFacialHair(val);
+              }}
+              {topChoices}
+              installedAddons={registeredAddons}
+              onAddonToggled={(_id, enabled) => {
+                if (!enabled) previewWear = 'casual';
+              }}
+              onAfterLookChange={() => {
+                portrait = '';
+              }}
+              showSwatches={true}
+            >
+              {#snippet endocrineSlot()}
                 <label>
                   <span>{activeAddon?.anatomyFieldLabel ?? 'Endocrine & cycle baseline'}</span>
                   <select bind:value={reproductiveAnatomy}>
@@ -878,351 +924,11 @@
                     {/each}
                   </select>
                 </label>
-              </div>
-              <div class="preset-pills" role="group" aria-label="Body build presets">
-                {#each CHARACTER_BODY_OPTIONS.bodyPreset as p (p.id)}
-                  <button type="button" class="chip" class:on={(visualLook.bodyPreset ?? 'average') === p.id} onclick={() => studio.bodyPreset(p.id)}>
-                    {p.label}
-                  </button>
-                {/each}
-              </div>
-              <div class="slider-grid">
-                {#each shownBodySliders as sl (sl.key)}
-                  <StudioControl id={'lifesim.look.' + sl.key} label={sl.label} measurement={formatSliderMeasure(visualLook, sl, measureUnit)} />
-                {/each}
-              </div>
-              <div>
-                <button
-                  type="button"
-                  class="fine-toggle"
-                  aria-expanded={showFineProportions}
-                  onclick={() => (showFineProportions = !showFineProportions)}
-                >
-                  {showFineProportions ? 'Hide fine proportions ▴' : 'Fine-tune all 11 proportions (+6) ▾'}
-                </button>
-              </div>
-              <div class="quirk-editor">
-                <span>Chest profile <small>(live preview on rig)</small></span>
-                <div class="chips">
-                  {#each CHARACTER_BODY_OPTIONS.chestStyle as cs (cs.id)}
-                    <button
-                      type="button"
-                      class="chip"
-                      class:on={(visualLook.chestStyle ?? 'flat') === cs.id}
-                      onclick={() => studio.chestProfile(cs.id)}
-                    >
-                      {cs.label}
-                    </button>
-                  {/each}
-                </div>
-              </div>
+              {/snippet}
+            </CharacterEditorTabs>
 
-              {#if registeredAddons.length}
-                {#each registeredAddons as entry (entry.addon.id)}
-                  <div class="edition-box">
-                    {#if entry.enabled}
-                      <span class="ed-info">{entry.addon.label} active.</span>
-                      <button
-                        type="button"
-                        class="ghost mini-btn"
-                        onclick={() => {
-                          setEditionAddonEnabled(entry.addon.id, false);
-                          previewWear = 'casual';
-                          pendingAddonId = null;
-                        }}
-                      >
-                        Disable {entry.addon.label}
-                      </button>
-                    {:else if !entry.addon.ageGate}
-                      <span class="ed-info">{entry.addon.description}</span>
-                      <button type="button" class="ghost mini-btn" onclick={() => setEditionAddonEnabled(entry.addon.id, true)}>
-                        Enable {entry.addon.label}
-                      </button>
-                    {:else if pendingAddonId !== entry.addon.id}
-                      <span class="ed-info">{entry.addon.description}</span>
-                      <button type="button" class="ghost mini-btn" onclick={() => (pendingAddonId = entry.addon.id)}>
-                        Enable {entry.addon.label} ({entry.addon.ageGate}+)…
-                      </button>
-                    {:else}
-                      <span class="ed-info">
-                        <strong>Age Confirmation ({entry.addon.ageGate}+):</strong> Confirm you are {entry.addon.ageGate}+ to enable {entry.addon
-                          .label}.
-                      </span>
-                      <div class="btn-row">
-                        <button
-                          type="button"
-                          class="primary mini-btn"
-                          onclick={() => {
-                            setEditionAddonEnabled(entry.addon.id, true);
-                            pendingAddonId = null;
-                          }}
-                        >
-                          I confirm I am {entry.addon.ageGate}+ — Enable {entry.addon.label}
-                        </button>
-                        <button type="button" class="ghost mini-btn" onclick={() => (pendingAddonId = null)}>Cancel</button>
-                      </div>
-                    {/if}
-                  </div>
-                {/each}
-              {/if}
-              {#if anatomyMods.length}
-                <AnatomyExtensionsPanel extensions={anatomyMods} values={customAnatomy} unit={measureUnit} />
-              {/if}
-            </section>
-            <BodyShapeControls look={visualLook} palette={liveRigPalette} extensions={anatomyMods} values={customAnatomy} />
-          {:else if step === 2}
-            <section class="block visual-builder" aria-label="Interactive visual portrait builder">
-              <div class="wiz-art-style">
-                <ArtStylePicker compact sample={visualLook} />
-              </div>
-
-              <HeadFaceControls
-                {oralState}
-                {makeupConfig}
-                onMakeupChange={(next) => (makeupConfig = next)}
-                onOralStateChange={(next) => {
-                  oralState = next;
-                  previewView = 'face';
-                }}
-                look={visualLook}
-                onChange={(look) => {
-                  portrait = '';
-                  visualLook = look;
-                }}
-              />
-              <h3>Hair, skin &amp; accessories</h3>
-              <div class="swatch-groups">
-                <div class="swatch-group">
-                  <span>Skin tone</span>
-                  <div class="swatches">
-                    {#each CHARACTER_VISUAL_OPTIONS.skin as opt (opt.id)}
-                      <button
-                        type="button"
-                        class="swatch-dot"
-                        class:on={visualLook.skin === opt.id}
-                        style:--swatch={opt.swatch}
-                        title={opt.label}
-                        aria-label={`Skin tone: ${opt.label}`}
-                        aria-pressed={visualLook.skin === opt.id}
-                        onclick={() => {
-                          portrait = '';
-                          visualLook = { ...visualLook, skin: opt.id };
-                        }}
-                      ></button>
-                    {/each}
-                  </div>
-                </div>
-                <div class="swatch-group">
-                  <span>Hair color</span>
-                  <div class="swatches">
-                    {#each CHARACTER_VISUAL_OPTIONS.hairColor as opt (opt.id)}
-                      <button
-                        type="button"
-                        class="swatch-dot"
-                        class:on={visualLook.hairColor === opt.id}
-                        style:--swatch={opt.swatch}
-                        title={opt.label}
-                        aria-label={`Hair color: ${opt.label}`}
-                        aria-pressed={visualLook.hairColor === opt.id}
-                        onclick={() => {
-                          portrait = '';
-                          visualLook = { ...visualLook, hairColor: opt.id };
-                        }}
-                      ></button>
-                    {/each}
-                  </div>
-                </div>
-                <div class="swatch-group">
-                  <span>Eye color</span>
-                  <div class="swatches">
-                    {#each CHARACTER_VISUAL_OPTIONS.eyeColor as opt (opt.id)}
-                      <button
-                        type="button"
-                        class="swatch-dot"
-                        class:on={visualLook.eyeColor === opt.id}
-                        style:--swatch={opt.swatch}
-                        title={opt.label}
-                        aria-label={`Eye color: ${opt.label}`}
-                        aria-pressed={visualLook.eyeColor === opt.id}
-                        onclick={() => {
-                          portrait = '';
-                          visualLook = { ...visualLook, eyeColor: opt.id };
-                        }}
-                      ></button>
-                    {/each}
-                  </div>
-                </div>
-              </div>
-
-              <div class="row-identity">
-                <label>
-                  <span>Hair style</span>
-                  <select
-                    value={visualLook.hairStyle}
-                    onchange={(e) => {
-                      portrait = '';
-                      visualLook = { ...visualLook, hairStyle: e.currentTarget.value, ...resolveModularHair({ hairStyle: e.currentTarget.value }) };
-                    }}
-                  >
-                    {#each CHARACTER_VISUAL_OPTIONS.hairStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Expression</span>
-                  <select
-                    value={visualLook.expression}
-                    onchange={(e) => {
-                      portrait = '';
-                      visualLook = { ...visualLook, expression: e.currentTarget.value };
-                    }}
-                  >
-                    {#each CHARACTER_VISUAL_OPTIONS.expression as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Glasses</span>
-                  <select
-                    value={visualLook.glasses}
-                    onchange={(e) => {
-                      portrait = '';
-                      visualLook = { ...visualLook, glasses: e.currentTarget.value };
-                    }}
-                  >
-                    {#each CHARACTER_VISUAL_OPTIONS.glasses as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-              </div>
-              <div class="row-identity">
-                <label>
-                  <span>Facial hair</span>
-                  <select
-                    value={visualLook.facialHair}
-                    onchange={(e) => {
-                      portrait = '';
-                      syncFacialHair(e.currentTarget.value as FacialHairTrait);
-                    }}
-                  >
-                    {#each CHARACTER_VISUAL_OPTIONS.facialHair as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Earrings</span>
-                  <select
-                    value={visualLook.earrings}
-                    onchange={(e) => {
-                      portrait = '';
-                      visualLook = { ...visualLook, earrings: e.currentTarget.value };
-                    }}
-                  >
-                    {#each CHARACTER_VISUAL_OPTIONS.earrings as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Freckles &amp; Glow</span>
-                  <select
-                    value={visualLook.freckles ?? 'none'}
-                    onchange={(e) => {
-                      portrait = '';
-                      visualLook = { ...visualLook, freckles: e.currentTarget.value };
-                    }}
-                  >
-                    {#each CHARACTER_VISUAL_OPTIONS.freckles as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-              </div>
-              <NailFinishControls
-                look={visualLook}
-                change={(field, value) => {
-                  visualLook = { ...visualLook, [field]: value };
-                }}
-              />
-            </section>
-
-            <section class="block outfit-studio" aria-label="Everyday outfit and footwear">
-              <h3>Everyday Outfit</h3>
-              <div class="row-identity">
-                <label>
-                  <span>Top style</span>
-                  <select
-                    value={visualLook.topStyle ?? 'tee'}
-                    onchange={(e) => (visualLook = { ...visualLook, topStyle: e.currentTarget.value as CharacterVisualSpec['topStyle'] })}
-                  >
-                    {#each topChoices as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Bottom style</span>
-                  <select
-                    value={visualLook.bottomStyle ?? 'jeans'}
-                    onchange={(e) => (visualLook = { ...visualLook, bottomStyle: e.currentTarget.value as CharacterVisualSpec['bottomStyle'] })}
-                  >
-                    {#each CHARACTER_BODY_OPTIONS.bottomStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-                <label>
-                  <span>Shoes</span>
-                  <select
-                    value={visualLook.shoeStyle ?? 'sneakers'}
-                    onchange={(e) => (visualLook = { ...visualLook, shoeStyle: e.currentTarget.value as CharacterVisualSpec['shoeStyle'] })}
-                  >
-                    {#each CHARACTER_BODY_OPTIONS.shoeStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-                  </select>
-                </label>
-              </div>
-              <div class="swatch-groups">
-                <div class="swatch-group">
-                  <span>Top color</span>
-                  <div class="swatches">
-                    {#each CHARACTER_VISUAL_OPTIONS.outfitColor as opt (opt.id)}
-                      <button
-                        type="button"
-                        class="swatch-dot"
-                        class:on={visualLook.outfitColor === opt.id}
-                        style:--swatch={opt.swatch}
-                        title={`Top: ${opt.label}`}
-                        aria-label={`Shirt color: ${opt.label}`}
-                        aria-pressed={visualLook.outfitColor === opt.id}
-                        onclick={() => (visualLook = { ...visualLook, outfitColor: opt.id })}
-                      ></button>
-                    {/each}
-                  </div>
-                </div>
-                <div class="swatch-group">
-                  <span>Bottom color</span>
-                  <div class="swatches">
-                    {#each CHARACTER_BODY_OPTIONS.bottomColor as opt (opt.id)}
-                      <button
-                        type="button"
-                        class="swatch-dot"
-                        class:on={(visualLook.bottomColor ?? 'denim') === opt.id}
-                        style:--swatch={opt.swatch}
-                        title={`Bottom: ${opt.label}`}
-                        aria-label={`Bottom color: ${opt.label}`}
-                        onclick={() => (visualLook = { ...visualLook, bottomColor: opt.id })}
-                      ></button>
-                    {/each}
-                  </div>
-                </div>
-                <div class="swatch-group">
-                  <span>Shoe color</span>
-                  <div class="swatches">
-                    {#each CHARACTER_BODY_OPTIONS.shoeColor as opt (opt.id)}
-                      <button
-                        type="button"
-                        class="swatch-dot"
-                        class:on={(visualLook.shoeColor ?? 'white') === opt.id}
-                        style:--swatch={opt.swatch}
-                        title={`Shoes: ${opt.label}`}
-                        aria-label={`Shoe color: ${opt.label}`}
-                        onclick={() => (visualLook = { ...visualLook, shoeColor: opt.id })}
-                      ></button>
-                    {/each}
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section class="block portrait-block">
+            {#if step === 2}
+              <section class="block portrait-block">
               <div class="portrait-controls">
                 <h3>AI Illustration &amp; Custom Upload</h3>
                 <p class="hint">
@@ -1308,6 +1014,7 @@
                   {/each}
                 </div>
               </section>
+            {/if}
             {/if}
           {:else if step === 3}
             <section class="block sandbox-bar">
@@ -1703,21 +1410,6 @@
     overflow: hidden;
     background: var(--sunken);
   }
-  .unit-toggle button {
-    min-height: 1.9rem;
-    padding: 0.15rem 0.55rem;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--t-xs);
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .unit-toggle button.on {
-    background: var(--sodium-dim);
-    color: var(--sodium);
-  }
   .cond-search {
     width: 100%;
     min-height: 2.35rem;
@@ -1892,12 +1584,6 @@
     font-weight: 700;
     cursor: pointer;
   }
-  .fine-toggle:hover,
-  .fine-toggle[aria-expanded='true'] {
-    border-style: solid;
-    border-color: var(--sodium);
-    color: var(--sodium);
-  }
   .quirk-editor {
     display: grid;
     gap: 0.35rem;
@@ -2038,11 +1724,6 @@
   .swatch-group {
     display: grid;
     gap: 0.3rem;
-  }
-  .swatch-group span {
-    font-size: var(--t-xs);
-    color: var(--muted);
-    font-weight: 600;
   }
   .swatches {
     display: flex;
@@ -2197,9 +1878,6 @@
   .ef.bad {
     color: var(--bad);
   }
-  .visual-builder .row-identity {
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  }
   @media (max-width: 820px) {
     .studio-controls {
       flex: none;
@@ -2349,13 +2027,6 @@
   .wcc-pill.buff {
     border-color: color-mix(in srgb, var(--good) 50%, var(--line));
     color: var(--good);
-  }
-  .wiz-art-style {
-    padding: 0.5rem 0.6rem;
-    margin-bottom: 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--panel-elevated);
   }
   .wcc-day {
     display: block;

@@ -25,6 +25,7 @@ export default defineConfig({
           source: readFileSync(new URL('../../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8'),
         });
         this.emitFile({ type: 'asset', fileName: 'licenses/lifesim.txt', source: readFileSync(new URL('../../LICENSE', import.meta.url), 'utf8') });
+        this.emitFile({ type: 'asset', fileName: 'licenses/NOTICE.txt', source: readFileSync(new URL('../../NOTICE', import.meta.url), 'utf8') });
       },
     },
   ],

@@ -57,6 +57,8 @@ export interface Rig3DDetailState {
 
 /** Per-rig build options (T-2554). Every field is optional; a plain build follows the Anatomy Detail setting. */
 export interface Rig3DBuildOptions {
+  /** Transient Studio state when a slider rebuilds the same actor. */
+  previousCirculation?: AnatomyTelemetry['circulatory'];
   /** Optional lifetime for one view's last fitted hair shape. Each rig still
    * owns fresh materials, transforms and geometry. Drop the key with the view. */
   fitScope?: object;
@@ -67,6 +69,11 @@ export interface Rig3DBuildOptions {
   distanceLod?: { viewDistanceM: number; far: boolean };
   /** Build at this preset instead of the setting, e.g. a draft without region refinement while a slider drags; see setDetailPreset. */
   detailPreset?: AnatomyDetailPreset;
+  /**
+   * Fold the art style's body proportions into the rest pose (anime styles: larger head, longer legs; see
+   * anime-body-shape.ts). Unset follows STYLED_PROPORTIONS_BY_DEFAULT.
+   */
+  styledProportions?: boolean;
 }
 
 export type RenderPassMode = 'color' | 'depth' | 'normal' | 'openpose' | 'lineart';
@@ -79,21 +86,43 @@ export type OralMotionDriver = 'both' | 'head' | 'hand';
 export type BodyAnimationId =
   | 'idle'
   | 'walk'
+  | 'jog'
+  | 'run'
+  | 'turn'
   | 'dance'
   | 'seated'
+  | 'lounging'
   | 'leaning'
   | 'lying'
+  | 'sleeping'
   | 'kneeling'
   | 'standing-wide'
   | 'kneeling-spread'
   | 'lying-reclined'
   | 'all-fours'
   | 'talking'
+  | 'cooking'
   | 'eating-drinking'
+  | 'flirting'
+  | 'hugging'
   | 'reaching'
   | 'stretching'
   | 'exercise'
-  | 'pose-static';
+  | 'pose-static'
+  | 'quadruped-trot'
+  | 'serpentine-slither'
+  | 'serpentine-coil'
+  | 'arachnid-skitter'
+  | 'avian-wing-flap'
+  | 'slime-bounce'
+  | 'aquatic-swim'
+  | 'tentacle-sway'
+  | 'cast-ward'
+  | 'grimoire'
+  | 'mimic-surprise'
+  | 'tentacle-wave'
+  | 'tentacle-fan'
+  | 'multi-arm-gesture';
 
 export type HandPoseId = 'relaxed' | 'open' | 'fist' | 'point' | 'pinch' | 'cylinder-grip' | 'popsicle-hold' | 'cup-hold' | 'wave' | 'peace';
 
@@ -124,6 +153,8 @@ export type InteractionSocketId =
   | 'groundCenter';
 
 export interface SocketTransform {
+  /** False when the anatomical endpoint is absent. Coordinates remain available to legacy editors. */
+  available?: boolean;
   position: THREE.Vector3;
   quaternion: THREE.Quaternion;
   forward: THREE.Vector3;
@@ -164,6 +195,27 @@ export interface BodyPartRotationOffsets {
   rToeCurl?: number;
 }
 
+export interface LocomotionAnimState {
+  /** Instantaneous ground speed (m/s). */
+  speedMps?: number;
+  /** Signed forward/backward velocity in character frame (m/s, negative = backpedal). */
+  forwardSpeedMps?: number;
+  /** Signed lateral strafe velocity in character frame (m/s, + = right, - = left). */
+  strafeSpeedMps?: number;
+  /** Angular turn rate (rad/s, + = turning left). */
+  angularVelRadPerSec?: number;
+  /** Ground distance moved this frame (m) for zero-skate phase locking. */
+  distanceDeltaM?: number;
+  /** Normalized mood (0..1, 0.5 neutral). */
+  mood01?: number;
+  /** Normalized energy (0..1, 0.7 rested). */
+  energy01?: number;
+  /** Whether first-person POV footwork (strafe/backpedal/turn-in-place) is active. */
+  isFirstPerson?: boolean;
+  /** True when feet are grounded. */
+  grounded?: boolean;
+}
+
 export interface FullAnimationInput {
   /** Hold the fitted standing stance through small root shifts. */
   /** Keep the floor relative to the actor's authored vertical placement. */
@@ -178,6 +230,8 @@ export interface FullAnimationInput {
   retreatFeet?: readonly [THREE.Vector3Like, THREE.Vector3Like] | null;
   plantFeet?: boolean;
   fitHandReach?: boolean;
+  /** World-space inward normal for the active hand when walking abreast. */
+  pairPalm?: { side: 'left' | 'right'; inward: THREE.Vector3Like; raised: boolean } | null;
   bodyLoop?: BodyAnimationId;
   leftHandPose?: HandPoseId;
   rightHandPose?: HandPoseId;
@@ -221,6 +275,10 @@ export interface FullAnimationInput {
   naturalRhythm?: boolean;
   oral?: Partial<OralAnimationInput>;
   activeModAnimationId?: string | null;
+  motionIntensity?: number;
+  motionRhythm?: number;
+  motionPhaseOffsetRad?: number;
+  locomotion?: LocomotionAnimState;
 }
 
 export interface RigPlaybackOptions {
@@ -229,6 +287,7 @@ export interface RigPlaybackOptions {
 }
 
 export interface RigDebugOverlayOptions {
+  anatomyLayer?: 'organs' | 'skeleton' | 'musculature' | 'circulation';
   showBones?: boolean;
   showMuscles?: boolean;
   wireframe?: boolean;
@@ -258,6 +317,8 @@ export type HumanoidJointKey =
 export type JointWorldMap = Partial<Record<HumanoidJointKey, THREE.Vector3>>;
 
 export interface Rig3DInstance {
+  /** The painted anime face (Phase 4), when the style paints one: repaint stats, face frame and probe switches. */
+  paintedFace?: import('./painted-face').PaintedFace | null;
   fabricPaused?: () => boolean;
   fabric?: import('./fabric-motion').FabricMotion;
   garments?: import('./garment-motion').GarmentMotion;
@@ -277,13 +338,20 @@ export interface Rig3DInstance {
   setPlayback?: (opts: RigPlaybackOptions) => void;
   setDebugOverlay?: (opts: RigDebugOverlayOptions) => void;
   setLookAtTarget?: (worldPos: THREE.Vector3 | null) => void;
+  tentacleRadius?: number;
+  greetWithTentacle?: (goal: THREE.Vector3, weight: number) => number;
   setHandIkTarget?: (side: 'left' | 'right', worldPos: THREE.Vector3 | null, handPose?: HandPoseId) => void;
   attachPropToSocket?: (socket: InteractionSocketId, object: THREE.Object3D) => () => void;
   getSolePlane?: () => number;
   /** Lowest visible foot and shoe vertex in world space, for static stage shadows. */
+  setFurnitureSupport?: (support?: import('./furniture-support').FurnitureSupport, immediate?: boolean, changeOfFrame?: THREE.Matrix4) => void;
   getPosedSoleY?: () => number | undefined;
+  /** Current lower support points in world space, reused on subsequent frames. */
+  getStageContacts?: () => readonly THREE.Vector3[];
   getBraceFit?: () => Readonly<{ top: number; step: number }> | undefined;
   getInteractionSockets?: () => Record<InteractionSocketId, SocketTransform>;
+  getSaliva?: () => import('./saliva').SalivaReading;
+  requestSpit?: () => boolean;
   getOralDebugMetrics?: () => OralDebugMetrics | null;
   getAnatomyTelemetry?: () => AnatomyTelemetry | null;
   getOrifices?: () => Rig3DOrificeDefinition[];
@@ -292,12 +360,24 @@ export interface Rig3DInstance {
   resetAllOrifices?: () => void;
   getOrificeState?: (id: string) => Rig3DOrificeInput | null;
   getOrificeMetrics?: (id?: string) => Record<string, Rig3DOrificeMetrics>;
-  update: (dtSeconds: number, elapsedSeconds: number) => void;
+  /** A pair preview can queue the receiving rig's surface pass until clearance is known. Drain within this frame. */
+  update: (
+    dtSeconds: number,
+    elapsedSeconds: number,
+    deferSurfaces?: (finish: () => void) => void,
+    snapBody?: boolean,
+    stride?: import('../garment-stride').RoomStride,
+  ) => void;
   updateVisibility?: (camera?: THREE.Camera) => void;
   getJointWorldPositions: () => JointWorldMap;
+  getQuadrupedLoad?: () => import('./hindquarter-profile').QuadrupedLoad;
+  /** Optional posed geometry for the Studio collision inspector. */
+  readonly contactLayout?: import('./body-clearance').ContactLayout;
   getBoundingMetrics: () => { minY: number; maxY: number; centerY: number; height: number };
   /** Pose signals (hip flexion/abduction, cleft spread) from the last update (T-2518). */
   getPoseSignals?: () => Rig3DPoseSignals;
+  /** Optional projected 3D anatomy landmarks returned by active mods/attachments. */
+  getAnatomyLandmarks?: () => import('./mod-hooks').Rig3DAnatomyLandmark[];
   /** Register a torso surface region; null when refused (e.g. adult-only on a character under 18). */
   registerSurfaceRegion?: (spec: Rig3DSurfaceRegionSpec) => Rig3DSurfaceRegionHandle | null;
   /** Pose correctives on torso_skin and their current influences. */
@@ -310,7 +390,7 @@ export interface Rig3DInstance {
   /** Live world-space inspection path for the mouth or a registered body port (T-2521). */
   getInspectionPort?: (id: string) => Rig3DInspectionPort | null;
   /** Put a hand on a port, or take it away with null. Several hands may work one port at once. False when refused. */
-  setPortFingers?: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null) => boolean;
+  setPortFingers?: (source: Rig3DHandSource, spec: Rig3DFingerEffectorSpec | null, owner?: symbol) => boolean;
   getPortFingers?: () => Rig3DFingerEffectorStatus[];
   /** Object profiles this character may use (adult-only ones only for adults with an enabled 18+ edition). */
   getSceneShapes?: () => Rig3DObjectShapeSpec[];
@@ -320,6 +400,10 @@ export interface Rig3DInstance {
   /** Per-character jiggle (0–150 % per region), firmness and the secondary-motion toggle; partial updates merge. */
   setSoftTissueSettings?: (settings: Rig3DSoftTissueSettingsPatch) => void;
   getSoftTissueSettings?: () => Rig3DSoftTissueSettings;
+  /** Synchronize X-Ray, Cutaway, Interior Scope, and Probe Light visibility & cavity lighting uniforms. */
+  setInspectionVisibility?: (opts: { xray?: boolean; cutaway?: boolean; interiorPortId?: string | null; probeLight?: boolean }) => void;
+  /** Inspect dynamic port canal culling telemetry. */
+  getPortCullingStats?: () => { totalPorts: number; activeCanals: number; culledCanals: number; savedTriangles: number };
   /** Press, grab, pinch or pull the skin. Replaces a contact with the same id. False when refused. */
   addSkinContact?: (contact: Rig3DSkinContact) => boolean;
   /**
@@ -337,17 +421,44 @@ export interface Rig3DInstance {
   /** Animated surface channels (T-2527): see the attachment context's `setDetailChannel` / `setTintChannel`. */
   setDetailChannel?: (id: string, value: number) => boolean;
   setTintChannel?: (id: string, colorHex: string | null, strength: number) => boolean;
-  getSurfaceChannel?: (id: string) => { detail: number | null; tint: { color: string; strength: number } | null };
+  setWetnessChannel?: (id: string, value01: number) => boolean;
+  getSurfaceChannel?: (id: string) => { detail: number | null; tint: { color: string; strength: number } | null; wetness: number | null };
+  /** Exported attachment & soft-body colliders for pair interactions. */
+  getExportedColliders?: () => Rig3DSceneCollider[];
+  /** Shared UV fluid simulation & orifice reservoir system. */
+  fluidSystem?: import('./fluid-system').Rig3DFluidSystem;
+  /** Live oral/tongue world effector. */
+  getOralEffector?: () => import('./oral-anatomy').OralEffectorState;
+  /** Mount group, head bone, and effector accessor for modular oral attachments. */
+  getOralMount?: () => {
+    group: THREE.Group;
+    headBone: THREE.Bone;
+    getEffectorWorld: () => import('./oral-anatomy').OralEffectorState;
+    jawOpen?: number;
+    throatExpansion?: number;
+    deepInsertionMm?: number;
+    lowerOralPivot?: THREE.Object3D;
+    setHideBaseTongue?: (hide: boolean) => void;
+  };
+  /** Declarative adaptive rig descriptor and derived topology metrics. */
+  getBodyPlan?: () => import('./body-plan').BodyPlanDescriptor;
+  getTopologyMetrics?: () => import('./body-plan').TopologyMetrics;
+  getCirculatoryFluid?: () => import('./fluid-system').CirculatoryFluidProfile;
+  setOrganFillState?: (patch: { stomachFill01?: number; bladderFill01?: number; bowelFill01?: number }) => void;
+  getOrganFillState?: () => { stomachFill01: number; bladderFill01: number; bowelFill01: number };
   /** Resolve a named site ('belly', 'gluteL', 'chestR', 'pelvisPosterior', ...) plus a tangent offset (mm). */
   resolveSkinSite?: (site: string, offsetMm?: { u?: number; v?: number }) => Rig3DSkinSite | null;
   getAnatomyFrameStats?: () => Rig3DAnatomyFrameStats;
-  /**
-   * Focus boost (T-2531): refine the surface region under this world-space point one level above the preset, inside
-   * the triangle budget, with hysteresis and a 400 ms rebuild throttle. Null clears it. Returns the focused region id.
-   */
+  /** Focus boost (T-2531)... */
   setDetailFocus?: (point: THREE.Vector3 | null, radiusMm?: number) => string | null;
   /** Camera distance for the distance LOD when no camera reaches `updateVisibility`. */
   setDetailViewDistance?: (metres: number) => void;
+  /** Subtle lower-torso distension deformer for extended elastic modes (anatomy-neutral). */
+  setAbdomenDistension?: (spec: { active: boolean; depthMm: number; radiusMm: number; lateralMm?: number; elevationMm?: number }) => void;
+  /** Continuous anterior cervical/esophageal bulge synchronized across head_skin & torso_skin seam. */
+  setNeckThroatDistension?: (spec: { active: boolean; depthMm: number; radiusMm: number; lateralMm?: number }) => void;
+  /** Toggle port solver elastic ceiling mode ('realistic' default vs 'extended'). */
+  setElasticStretchMode?: (mode: 'realistic' | 'extended') => void;
   /**
    * Run this rig at its own Anatomy Detail preset (T-2554), or null to follow the device setting again. Applies like a
    * setting change: regions, ports, soft tissue and appendages re-plan in place, with no rebuild of the rig.
@@ -358,6 +469,8 @@ export interface Rig3DInstance {
    * attachment declared live (liveCustomAnatomyKeys) and Base itself does not build from; false means rebuild the rig.
    */
   setCustomAnatomy?: (next: Record<string, string | boolean | number> | undefined) => boolean;
+  /** Toggle visibility of head/hair/face accessories (e.g., First-Person POV camera). */
+  setHeadVisible?: (visible: boolean) => void;
   /**
    * Preview a palette that differs only in body proportions this rig can show live (chest size) and in live
    * customAnatomy (T-2554): the torso takes the body morph's change as a deformer. It is a preview: rebuild the rig

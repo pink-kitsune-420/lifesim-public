@@ -19,30 +19,48 @@ const BAYER_4X4 = [
   5 / 16 - 0.5,
 ];
 
+export type PixelArtPreset = 'retro' | 'modern';
+
 export interface QuantizePixelArtOptions {
+  preset?: PixelArtPreset;
   levels?: number;
   ditherStrength?: number;
+  gradThreshold?: number;
+  hueShift?: number;
+  selectiveOutline?: boolean;
   transparent?: boolean;
   outlineRgba?: [number, number, number, number];
 }
 
 /**
- * Pure pixel-buffer processor for Retro Pixel Art: applies 4x4 ordered Bayer dithering,
- * discrete color-channel quantization, and 1-pixel sprite perimeter outline (in transparent
- * sprite mode) or edge-luminance ink snap (in opaque viewport mode).
+ * Resolve crisp target pixel grid height for Retro vs. Modern (hi-bit) Pixel Art.
+ */
+export function pixelArtTargetHeight(preset: PixelArtPreset, framingMode: 'auto' | 'vn-portrait' | 'chibi' = 'auto'): number {
+  if (preset === 'modern') return framingMode === 'vn-portrait' ? 164 : 208;
+  return framingMode === 'vn-portrait' ? 96 : 128;
+}
+
+/**
+ * Pure pixel-buffer processor for Retro and Modern Pixel Art:
+ * - `'retro'`: 16-bit SNES/GBA feel (14 levels, crisp dark 1px perimeter outline).
+ * - `'modern'`: hi-bit / HD-2D feel (28 levels, subtle shadow/highlight hue shift, clean clusters, selective tinted outlines).
  */
 export function quantizePixelArtData(data: Uint8ClampedArray, w: number, h: number, opts: QuantizePixelArtOptions = {}): void {
-  const levels = Math.max(4, Math.min(32, Math.round(opts.levels ?? 14)));
+  const isModern = opts.preset === 'modern';
+  const levels = Math.max(4, Math.min(36, Math.round(opts.levels ?? (isModern ? 28 : 14))));
   const step = 255 / (levels - 1);
-  const ditherAmp = (opts.ditherStrength ?? 0.65) * step;
+  const ditherAmp = (opts.ditherStrength ?? 0) * step;
+  const gradThreshold = opts.gradThreshold ?? (isModern ? 14 : 6);
+  const hueShift = opts.hueShift ?? (isModern ? 1 : 0);
+  const selectiveOutline = opts.selectiveOutline ?? isModern;
   const outline = opts.outlineRgba ?? [25, 20, 34, 255];
 
-  let origAlpha: Uint8Array | null = null;
-  if (opts.transparent) {
-    origAlpha = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) origAlpha[i] = data[i * 4 + 3]!;
-  }
-
+  // Read neighbors from the same unmodified frame. Average small differences
+  // within a material before rounding so tiny variations near a palette
+  // boundary don't turn into speckles. Exclude ink, glints and silhouettes.
+  const source = data.slice();
+  const stride = 4 * w;
+  const light = (j: number) => (source[j + 3]! < 240 ? 0 : (source[j]! + 2 * source[j + 1]! + source[j + 2]!) / 4);
   for (let y = 0; y < h; y++) {
     const rowShift = (y & 3) * 4;
     for (let x = 0; x < w; x++) {
@@ -58,40 +76,91 @@ export function quantizePixelArtData(data: Uint8ClampedArray, w: number, h: numb
         continue;
       }
       if (opts.transparent) data[idx + 3] = 255;
-      const r0 = data[idx]!;
-      const g0 = data[idx + 1]!;
-      const b0 = data[idx + 2]!;
-      const ri = (y * w + (x + 1 < w ? x + 1 : x)) * 4;
-      const di = ((y + 1 < h ? y + 1 : y) * w + x) * 4;
-      const gradDiff =
-        Math.abs(r0 - data[ri]!) +
-        Math.abs(g0 - data[ri + 1]!) +
-        Math.abs(b0 - data[ri + 2]!) +
-        Math.abs(r0 - data[di]!) +
-        Math.abs(g0 - data[di + 1]!) +
-        Math.abs(b0 - data[di + 2]!);
-      const bayer = gradDiff > 6 ? BAYER_4X4[rowShift + (x & 3)]! * ditherAmp : 0;
-      data[idx] = clamp(Math.round((r0 + bayer) / step) * step, 0, 255);
-      data[idx + 1] = clamp(Math.round((g0 + bayer) / step) * step, 0, 255);
-      data[idx + 2] = clamp(Math.round((b0 + bayer) / step) * step, 0, 255);
+      let r0 = data[idx]!;
+      let g0 = data[idx + 1]!;
+      let b0 = data[idx + 2]!;
+      if (x > 0 && y > 0 && x + 1 < w && y + 1 < h && a >= 240) {
+        let red = 0,
+          green = 0,
+          blue = 0,
+          n = 0;
+        // The center always qualifies and is counted once.
+        for (let row = idx - stride; row <= idx + stride; row += stride) {
+          for (let j = row - 4; j <= row + 4; j += 4) {
+            if (source[j + 3]! < 240 || Math.abs(r0 - source[j]!) > 20 || Math.abs(g0 - source[j + 1]!) > 20 || Math.abs(b0 - source[j + 2]!) > 20)
+              continue;
+            red += source[j]!;
+            green += source[j + 1]!;
+            blue += source[j + 2]!;
+            n++;
+          }
+        }
+        // Recover thin ink strokes lost during reduction. Only deepen a dark
+        // trough between two brighter samples, never a one-sided shadow edge.
+        const contrast = Math.max(Math.min(light(idx - 4), light(idx + 4)), Math.min(light(idx - stride), light(idx + stride))) - light(idx);
+        const ink = Math.min(48, Math.max(0, contrast - 20) * 1.2);
+        r0 = Math.max(0, red / n - ink);
+        g0 = Math.max(0, green / n - ink);
+        b0 = Math.max(0, blue / n - ink);
+      }
+      if (hueShift > 0) {
+        const lum = (0.299 * r0 + 0.587 * g0 + 0.114 * b0) / 255;
+        if (lum < 0.45) {
+          const sh = (0.45 - lum) * 2.2 * hueShift;
+          r0 = clamp(r0 - 4 * sh, 0, 255);
+          g0 = clamp(g0 - 5 * sh, 0, 255);
+          b0 = clamp(b0 + 5 * sh, 0, 255);
+        } else if (lum > 0.68) {
+          const hi = (lum - 0.68) * 3.0 * hueShift;
+          r0 = clamp(r0 + 4 * hi, 0, 255);
+          g0 = clamp(g0 + 2 * hi, 0, 255);
+          b0 = clamp(b0 - 3 * hi, 0, 255);
+        }
+      }
+      let bayer = 0;
+      if (ditherAmp) {
+        const right = x + 1 < w ? idx + 4 : idx;
+        const down = y + 1 < h ? idx + stride : idx;
+        let gradient = 0;
+        for (let c = 0; c < 3; c++) {
+          gradient += Math.abs(source[idx + c]! - source[right + c]!) + Math.abs(source[idx + c]! - source[down + c]!);
+        }
+        if (gradient > gradThreshold) bayer = BAYER_4X4[rowShift + (x & 3)]! * ditherAmp;
+      }
+      const qr = clamp(Math.round((r0 + bayer) / step) * step, 0, 255);
+      const qg = clamp(Math.round((g0 + bayer) / step) * step, 0, 255);
+      const qb = clamp(Math.round((b0 + bayer) / step) * step, 0, 255);
+      data[idx] = qr;
+      data[idx + 1] = qg;
+      data[idx + 2] = qb;
     }
   }
 
-  if (origAlpha) {
+  if (opts.transparent) {
+    const alpha = (p: number) => source[p * 4 + 3]!;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const p = y * w + x;
-        if (origAlpha[p]! >= 84) continue;
-        const left = x > 0 && origAlpha[p - 1]! >= 120;
-        const right = x + 1 < w && origAlpha[p + 1]! >= 120;
-        const up = y > 0 && origAlpha[p - w]! >= 120;
-        const down = y + 1 < h && origAlpha[p + w]! >= 120;
-        if (left || right || up || down) {
+        if (alpha(p) >= 84) continue;
+        const leftP = x > 0 && alpha(p - 1) >= 120 ? p - 1 : -1;
+        const rightP = x + 1 < w && alpha(p + 1) >= 120 ? p + 1 : -1;
+        const upP = y > 0 && alpha(p - w) >= 120 ? p - w : -1;
+        const downP = y + 1 < h && alpha(p + w) >= 120 ? p + w : -1;
+        const refP = leftP >= 0 ? leftP : rightP >= 0 ? rightP : upP >= 0 ? upP : downP;
+        if (refP >= 0) {
           const idx = p * 4;
-          data[idx] = outline[0];
-          data[idx + 1] = outline[1];
-          data[idx + 2] = outline[2];
-          data[idx + 3] = outline[3];
+          if (selectiveOutline) {
+            const ref = refP * 4;
+            data[idx] = clamp(Math.round(data[ref]! * 0.34 + 10), 14, 92);
+            data[idx + 1] = clamp(Math.round(data[ref + 1]! * 0.3 + 6), 10, 80);
+            data[idx + 2] = clamp(Math.round(data[ref + 2]! * 0.4 + 18), 18, 108);
+            data[idx + 3] = 255;
+          } else {
+            data[idx] = outline[0];
+            data[idx + 1] = outline[1];
+            data[idx + 2] = outline[2];
+            data[idx + 3] = outline[3];
+          }
         }
       }
     }
@@ -99,6 +168,7 @@ export function quantizePixelArtData(data: Uint8ClampedArray, w: number, h: numb
 }
 
 export interface PixelArtPassOptions {
+  preset?: PixelArtPreset;
   targetHeight?: number;
   transparent?: boolean;
   overlayCanvas?: HTMLCanvasElement | null;
@@ -116,25 +186,25 @@ function ensureScratchCanvas(w: number, h: number): HTMLCanvasElement | null {
   return pixelScratchCanvas;
 }
 
-/**
- * Render `srcCanvas` (plus optional `overlayCanvas`) into `dstCanvas` as crisp nearest-neighbor
- * retro pixel art (`~96..136` vertical pixel grid, ordered Bayer dithering, quantized palette).
- */
-export function applyPixelArtPass(srcCanvas: HTMLCanvasElement, dstCanvas: HTMLCanvasElement, opts: PixelArtPassOptions = {}): void {
-  const dstW = dstCanvas.width;
-  const dstH = dstCanvas.height;
-  if (dstW < 8 || dstH < 8 || srcCanvas.width < 8 || srcCanvas.height < 8) return;
-
-  const gridH = Math.max(64, Math.min(180, Math.round(opts.targetHeight ?? 128)));
-  const gridW = Math.max(48, Math.min(260, Math.round((dstW / dstH) * gridH)));
+// The returned canvas is shared scratch space. Draw it immediately, with
+// smoothing disabled, so the output only goes through one enlargement.
+export function renderPixelGrid(
+  srcCanvas: HTMLCanvasElement,
+  opts: PixelArtPassOptions = {},
+  aspect = srcCanvas.width / srcCanvas.height,
+): HTMLCanvasElement | null {
+  if (srcCanvas.width < 8 || srcCanvas.height < 8) return null;
+  const preset: PixelArtPreset = opts.preset ?? 'retro';
+  const gridH = Math.max(64, Math.min(512, Math.round(opts.targetHeight ?? pixelArtTargetHeight(preset))));
+  const gridW = Math.max(48, Math.min(960, Math.round(aspect * gridH)));
   const scratch = ensureScratchCanvas(gridW, gridH);
-  if (!scratch) return;
+  if (!scratch) return null;
   const sctx = scratch.getContext('2d', { willReadFrequently: true });
-  const dctx = dstCanvas.getContext('2d');
-  if (!sctx || !dctx) return;
+  if (!sctx) return null;
 
   sctx.clearRect(0, 0, gridW, gridH);
   sctx.imageSmoothingEnabled = true;
+  sctx.imageSmoothingQuality = 'high';
   sctx.drawImage(srcCanvas, 0, 0, gridW, gridH);
   if (opts.overlayCanvas && opts.overlayCanvas.width > 0 && opts.overlayCanvas.height > 0) {
     sctx.drawImage(opts.overlayCanvas, 0, 0, gridW, gridH);
@@ -142,12 +212,23 @@ export function applyPixelArtPass(srcCanvas: HTMLCanvasElement, dstCanvas: HTMLC
 
   const img = sctx.getImageData(0, 0, gridW, gridH);
   quantizePixelArtData(img.data, gridW, gridH, {
-    levels: opts.levels ?? 14,
-    ditherStrength: opts.ditherStrength ?? 0.65,
+    preset,
+    levels: opts.levels,
+    ditherStrength: opts.ditherStrength,
     transparent: opts.transparent,
   });
   sctx.putImageData(img, 0, 0);
 
+  return scratch;
+}
+
+export function applyPixelArtPass(srcCanvas: HTMLCanvasElement, dstCanvas: HTMLCanvasElement, opts: PixelArtPassOptions = {}): void {
+  const { width: dstW, height: dstH } = dstCanvas;
+  if (dstW < 8 || dstH < 8) return;
+  const dctx = dstCanvas.getContext('2d');
+  if (!dctx) return;
+  const scratch = renderPixelGrid(srcCanvas, opts, dstW / dstH);
+  if (!scratch) return;
   dctx.save();
   dctx.clearRect(0, 0, dstW, dstH);
   dctx.imageSmoothingEnabled = false;

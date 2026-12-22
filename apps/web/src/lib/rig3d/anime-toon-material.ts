@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ArtStyleRender } from '@lifesim/images';
 import { FLAT_ANIME_UNIFORMS } from './flat-anime-uniforms';
+import { INK_HULL_PARS_GLSL, INK_HULL_WIDTH_GLSL } from './ink-lines';
 
 export interface AnimeToonOptions {
   baseColor: string;
@@ -126,7 +127,12 @@ void main() {
 
 const OUTLINE_VERTEX_SHADER = /* glsl */ `
 uniform float uThickness;
+uniform float uFlat2D;
 uniform float uFlatInkGain;
+#ifdef INK_LINES
+${INK_HULL_PARS_GLSL}
+${INK_HULL_WIDTH_GLSL}
+#endif
 void main() {
   vec4 view = modelViewMatrix * vec4(position, 1.0);
   bool isOrtho = projectionMatrix[3][3] > 0.5;
@@ -135,7 +141,10 @@ void main() {
     : (2.0 * max(0.0, -view.z) / max(0.0001, projectionMatrix[1][1]));
   float width = isOrtho
     ? clamp(height * 0.0018 * uFlatInkGain, 0.0003, 0.0046) * smoothstep(0.04, 0.18, height)
-    : uThickness;
+    : min(uThickness * mix(1.0, uFlatInkGain, uFlat2D), height * mix(0.0014, 0.0022 * uFlatInkGain, uFlat2D)) * smoothstep(0.08, 0.38, height);
+  #ifdef INK_LINES
+  width = inkHullWidth(width, height, -view.z, mix(1.0, uFlatInkGain / 1.15, uFlat2D));
+  #endif
   view.xyz += normalize(normalMatrix * normal) * width;
   gl_Position = projectionMatrix * view;
 }
@@ -202,8 +211,15 @@ export function createAnimeToonMaterial(opts: AnimeToonOptions): THREE.ShaderMat
   });
 }
 
-export function createOutlineMesh(sourceMesh: THREE.Mesh, lineColor: string, thickness = 0.0032): THREE.Mesh {
-  const mat = new THREE.ShaderMaterial({
+// The outline points back to the mesh that owns it. Keep this runtime link
+// out of the JSON metadata copied by Object3D.clone and the GLB exporter.
+export function linkOutline(outline: THREE.Object3D, source?: THREE.Object3D) {
+  Object.defineProperty(outline.userData, 'sourceMesh', { value: source, writable: true, configurable: true });
+}
+
+/** The rigid inverted-hull material (back faces pushed out along the normal). */
+export function createOutlineMaterial(lineColor: string, thickness = 0.0032): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
     vertexShader: OUTLINE_VERTEX_SHADER,
     fragmentShader: OUTLINE_FRAGMENT_SHADER,
     side: THREE.BackSide,
@@ -215,10 +231,14 @@ export function createOutlineMesh(sourceMesh: THREE.Mesh, lineColor: string, thi
       uFlatInkColor: FLAT_ANIME_UNIFORMS.uFlatInkColor,
     },
   });
+}
+
+export function createOutlineMesh(sourceMesh: THREE.Mesh, lineColor: string, thickness = 0.0032): THREE.Mesh {
+  const mat = createOutlineMaterial(lineColor, thickness);
   const outline = new THREE.Mesh(sourceMesh.geometry, mat);
   outline.userData.isOutline = true;
   outline.userData.baseColor = lineColor;
-  outline.userData.sourceMesh = sourceMesh;
+  linkOutline(outline, sourceMesh);
   outline.name = `${sourceMesh.name || 'mesh'}_outline`;
   return outline;
 }

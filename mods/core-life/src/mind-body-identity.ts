@@ -54,7 +54,7 @@ export interface AnatomyModField {
   bodyMorph?: 'frame' | 'shoulders' | 'waist' | 'hips' | 'muscle' | 'build';
   key: string;
   label: string;
-  kind: 'select' | 'chips' | 'toggle' | 'text' | 'slider';
+  kind: 'select' | 'chips' | 'toggle' | 'text' | 'slider' | 'color';
   section?: string;
   placeholder?: string;
   promptChannel?: 'visual' | 'dialogue' | 'both' | 'none';
@@ -63,12 +63,18 @@ export interface AnatomyModField {
   max?: number;
   step?: number;
   unit?: 'cm' | 'pct' | 'deg' | 'mm';
-  /** Optional predicate hiding this field when irrelevant for the current anatomy values. */
-  visibleWhen?: (values: Record<string, string | number | boolean>) => boolean;
+  /** The optional helper shares a pure calculation across fields in the same
+   * extension for one visibility pass. Older hosts only pass values. */
+  visibleWhen?: (
+    values: Record<string, string | number | boolean>,
+    derive?: <T>(read: (values: Record<string, string | number | boolean>) => T) => T,
+  ) => boolean;
   /** Marks primary high-frequency fields surfaced in the top Quick Controls strip when visible. */
   quick?: boolean;
   /** Marks secondary fine-tuning / physics fields so UIs can tuck them under an expandable Advanced drawer. */
   advanced?: boolean;
+  /** Marks portable setup controls that can also appear in a focused port configuration panel. */
+  quickPort?: boolean;
   /** Editor-only metadata. Shared exports require explicit permission. */
   studio?: {
     /** Trusted host UI. Return a cleanup function. A normal field remains the fallback. */
@@ -81,6 +87,8 @@ export interface AnatomyModField {
     available?: (read: (id: string) => string | number | boolean | undefined) => string | undefined;
     migrate?: (value: string | number | boolean, from: number) => string | number | boolean;
     region?: string;
+    group?: 'View' | 'Body' | 'Look' | 'Anatomy' | 'Animation' | 'Scene';
+    rendererSupport?: '2d' | '3d' | 'both';
     camera?: string;
     level?: 'basic' | 'advanced' | 'developer';
     keywords?: string[];
@@ -101,13 +109,20 @@ export interface AnatomyModExtension {
   description?: string;
   adultOnly?: boolean;
   fields: AnatomyModField[];
-  studioPresets?: { id?: string; group?: string; label: string; values: Record<string, string | number | boolean> }[];
+  /** Suggested field defaults for the current species. Editors only fill unset fields on request. */
+  speciesDefaults?: (speciesId: string, current?: Readonly<Record<string, string | number | boolean>>) => Readonly<Record<string, string | number | boolean>>;
+  studioPresets?: { id?: string; group?: string; label: string; quickPort?: boolean; values: Record<string, string | number | boolean> }[];
   /** Optional body presets. Only declared fields of this extension can be written. */
   shapeSteps?: {
     key: string;
     fields: string[];
     choices: { id: string; label: string; description: string; contour: number; values: Record<string, string | number> }[];
   };
+  /** Optional studio anatomy reference glossary surfaced in searchable studio panels. */
+  anatomyReference?: {
+    group: string;
+    terms: { term: string; latin?: string; summary: string }[];
+  }[];
   /** Freeze inferred selections before a shape edit. Never receives the game or identity record. */
   preserveShapeDefaults?: (
     values: Readonly<Record<string, string | number | boolean>>,

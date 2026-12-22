@@ -5,10 +5,18 @@
     entries,
     activeIds,
     onSelect,
+    onHover = undefined,
+    motionRhythm = $bindable(1),
+    motionIntensity = $bindable(1),
+    motionPhaseDeg = $bindable(0),
   }: {
     entries: readonly AnimationCatalogEntry[];
     activeIds: readonly string[];
     onSelect: (entry: AnimationCatalogEntry) => void;
+    onHover?: (entry: AnimationCatalogEntry | null) => void;
+    motionRhythm?: number;
+    motionIntensity?: number;
+    motionPhaseDeg?: number;
   } = $props();
 
   let query = $state('');
@@ -18,6 +26,16 @@
 
   const filtered = $derived.by(() => filterAnimationCatalog(entries, activeIds, { query, category, source, activeOnly }));
   const activeCount = $derived(entries.filter((entry) => activeIds.includes(entry.id)).length);
+
+  // A filter change can unmount a card without firing mouseleave.
+  let hoveredId = $state<string | null>(null);
+  function preview(entry: AnimationCatalogEntry | null) {
+    hoveredId = entry?.id ?? null;
+    onHover?.(entry);
+  }
+  $effect(() => {
+    if (hoveredId && !filtered.some((entry) => entry.id === hoveredId)) preview(null);
+  });
 
   function clearFilters() {
     query = '';
@@ -49,19 +67,37 @@
         <option value="oral">Oral</option>
         <option value="prop">Prop</option>
         <option value="contact">Contact</option>
+        <option value="foreplay">Close &amp; Expressive</option>
+        <option value="activity">Dynamic &amp; Rhythm</option>
+        <option value="aftercare">Rest &amp; Recovery</option>
       </select>
     </label>
     <label>
       <span>Source</span>
       <select aria-label="Animation source" bind:value={source}>
         <option value="all">All sources</option>
-        <option value="builtin">LifeSim built-ins</option>
+        <option value="builtin">Everyday &amp; Motion (LifeSim)</option>
         <option value="addon">Registered add-ons</option>
       </select>
     </label>
     <label class="active-filter">
       <input type="checkbox" aria-label="Active animations only" bind:checked={activeOnly} />
       <span>Active only</span>
+    </label>
+  </div>
+
+  <div class="motion-tuning" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0.45rem;font-size:0.74rem;">
+    <label>
+      <span>Rhythm {motionRhythm.toFixed(2)}x</span>
+      <input type="range" min={0.25} max={2.5} step={0.05} bind:value={motionRhythm} style="width:100%;" />
+    </label>
+    <label>
+      <span>Intensity {Math.round(motionIntensity * 100)}%</span>
+      <input type="range" min={0.3} max={1.8} step={0.05} bind:value={motionIntensity} style="width:100%;" />
+    </label>
+    <label>
+      <span>Phase {Math.round(motionPhaseDeg)}°</span>
+      <input type="range" min={0} max={360} step={15} bind:value={motionPhaseDeg} style="width:100%;" />
     </label>
   </div>
 
@@ -84,6 +120,8 @@
           data-testid={`animation-${entry.id}`}
           data-category={entry.category}
           data-source={entry.sourceKind}
+          onmouseenter={() => preview(entry)}
+          onmouseleave={() => preview(null)}
           onclick={() => onSelect(entry)}
         >
           <span class="card-top">
