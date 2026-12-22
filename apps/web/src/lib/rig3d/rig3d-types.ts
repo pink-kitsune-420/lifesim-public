@@ -481,6 +481,10 @@ export interface Rig3DInstance {
   setNailFinishes?: (next: Pick<RigPalette, 'fingernails' | 'toenails'>) => void;
   /** Exact fit-only edit. False requests a rebuild for unsupported hooks or an active body preview. */
   refitGarments?: (easePct: number, drapePct: number) => boolean;
+  /** Incremental live hair geometry rebuild (style/bangs/back/texture) without rebuilding body/skeleton. */
+  updateHairLive?: (nextPal: RigPalette) => boolean;
+  /** Incremental live garment color update (top/bottom/accents) without rebuilding geometry. */
+  updateGarmentColorsLive?: (nextPal: RigPalette) => boolean;
   getDetailState?: () => Rig3DDetailState;
   /**
    * Mesh quality of the torso skin as it is drawn at rest (T-2546): folded triangles, slivers, short edges, creases.

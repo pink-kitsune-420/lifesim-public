@@ -219,369 +219,29 @@ import { createShadeProxyManager } from './shade-proxy';
 import { createInkLineManager, enableInkHull, inkHullPx, lineArtAmount } from './ink-lines';
 import { baseInkMarks, createInkMarks } from './ink-marks';
 
-function clamp(n: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, n));
-}
-
-function resolveExpressionWeights(expr: string, blinkL: number, blinkR: number, baselineFatigue = 0): Record<string, number> {
-  const w: Record<string, number> = {
-    expr_blink_l: clamp(blinkL + baselineFatigue, 0, 1),
-    expr_blink_r: clamp(blinkR + baselineFatigue, 0, 1),
-    expr_wide_eyes: 0,
-    expr_eye_squint: 0,
-    expr_smile: 0,
-    expr_mouth_open: 0,
-    expr_mouth_wide: 0,
-    expr_mouth_stretch: 0,
-    expr_frown: 0,
-    expr_pout: 0,
-    expr_brows_up: 0,
-    expr_brows_furrow: 0,
-    expr_nostril_flare: 0,
-    expr_neck_strain: 0,
-  };
-  switch (expr) {
-    case 'happy':
-    case 'excited':
-      w.expr_smile = 0.68;
-      w.expr_eye_squint = expr === 'excited' ? 0.42 : 0.3;
-      w.expr_mouth_open = expr === 'excited' ? 0.34 : 0.18;
-      w.expr_mouth_stretch = expr === 'excited' ? 0.24 : 0.1;
-      w.expr_brows_up = 0.26;
-      break;
-    case 'warm':
-      w.expr_smile = 0.22;
-      w.expr_eye_squint = 0.18;
-      w.expr_mouth_open = 0.0;
-      w.expr_brows_up = 0.1;
-      break;
-    case 'smirk':
-      w.expr_smile = 0.44;
-      w.expr_mouth_open = 0.0;
-      w.expr_brows_up = 0.12;
-      break;
-    case 'surprised':
-      w.expr_wide_eyes = 0.72;
-      w.expr_brows_up = 0.78;
-      w.expr_mouth_open = 0.48;
-      w.expr_mouth_wide = 0.46;
-      w.expr_nostril_flare = 0.32;
-      break;
-    case 'angry':
-    case 'strained':
-      w.expr_brows_furrow = expr === 'angry' ? 0.8 : 0.5;
-      w.expr_frown = expr === 'angry' ? 0.38 : 0.24;
-      w.expr_eye_squint = 0.25;
-      w.expr_nostril_flare = 0.25;
-      break;
-    case 'sad':
-    case 'tired':
-      w.expr_frown = 0.52;
-      w.expr_brows_up = 0.18;
-      w.expr_blink_l = Math.max(w.expr_blink_l!, expr === 'tired' ? 0.34 : 0.14);
-      w.expr_blink_r = Math.max(w.expr_blink_r!, expr === 'tired' ? 0.34 : 0.14);
-      break;
-    case 'wink':
-      w.expr_blink_r = Math.max(w.expr_blink_r!, 0.92);
-      w.expr_smile = 0.52;
-      w.expr_eye_squint = 0.22;
-      break;
-    case 'blush':
-    case 'shy':
-      w.expr_smile = 0.32;
-      w.expr_mouth_open = 0.0;
-      break;
-    case 'pout':
-      w.expr_pout = 0.72;
-      break;
-    case 'focused':
-      w.expr_brows_furrow = 0.26;
-      w.expr_eye_squint = 0.14;
-      break;
-    case 'flushed':
-      w.expr_smile = 0.18;
-      w.expr_eye_squint = 0.28;
-      w.expr_mouth_open = 0.22;
-      w.expr_brows_up = 0.22;
-      w.expr_nostril_flare = 0.16;
-      break;
-    case 'breathless':
-      w.expr_eye_squint = 0.36;
-      w.expr_mouth_open = 0.56;
-      w.expr_mouth_stretch = 0.24;
-      w.expr_brows_up = 0.32;
-      w.expr_nostril_flare = 0.34;
-      w.expr_neck_strain = 0.35;
-      break;
-    case 'bliss':
-      w.expr_smile = 0.42;
-      w.expr_eye_squint = 0.58;
-      w.expr_blink_l = Math.max(w.expr_blink_l!, 0.42);
-      w.expr_blink_r = Math.max(w.expr_blink_r!, 0.42);
-      w.expr_mouth_open = 0.38;
-      w.expr_brows_up = 0.28;
-      w.expr_neck_strain = 0.25;
-      break;
-    case 'gaze-up':
-      w.expr_wide_eyes = 0.38;
-      w.expr_brows_up = 0.44;
-      w.expr_mouth_open = 0.16;
-      w.expr_smile = 0.16;
-      break;
-    case 'lip-bite':
-      w.expr_pout = 0.48;
-      w.expr_eye_squint = 0.32;
-      w.expr_brows_furrow = 0.22;
-      w.expr_nostril_flare = 0.18;
-      break;
-    case 'relaxed-glow':
-      w.expr_smile = 0.46;
-      w.expr_eye_squint = 0.36;
-      w.expr_blink_l = Math.max(w.expr_blink_l!, 0.22);
-      w.expr_blink_r = Math.max(w.expr_blink_r!, 0.22);
-      w.expr_mouth_open = 0.08;
-      break;
-    default:
-      w.expr_smile = 0.08;
-      w.expr_mouth_open = 0.0;
-      break;
-  }
-  return w;
-}
-
-/** Build a smooth high-resolution eyeball sphere with centered front-polar iris UVs. */
-function buildSmoothEyeballGeometry(radius: number): THREE.BufferGeometry {
-  const r = Math.max(0.011, radius * 1.02);
-  const geo = new THREE.SphereGeometry(r, 28, 22);
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
-  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    uv.setXY(i, 0.5 + x / (2 * r), 0.5 + y / (2 * r));
-  }
-  uv.needsUpdate = true;
-  return geo;
-}
-
-/** Distance LOD (T-2531): appendages and refined regions step down a level beyond 2.5 m and come back under 2 m. */
-/** Body morph target the chest-size slider drives, and the torso attribute that carries it for live previews. */
-const torsoAxes = [
-  ['chest_compression', 0],
-  ['chest_compression', 1],
-  ['chest_compression', 2],
-  ['pectoral', 2],
-  ['rib_width', 0],
-  ['rib_depth', 2],
-  ['abdominal', 2],
-  ['belly_softness', 2],
-] as const;
-const CHEST_SIZE_MORPH = 'breast_cup';
-const chestFields = [CHEST_SIZE_MORPH, 'chest_compression'];
-const torsoFields = [...new Set([CHEST_SIZE_MORPH, ...torsoAxes.map(([name]) => name)])];
-const CHEST_SIZE_PREVIEW_ATTR = 'previewChestSize';
-/** Palette fields previewPalette() can show live: changing only these (and live customAnatomy) skips the rebuild. */
-const PREVIEW_PALETTE_KEYS = new Set([
-  'chestScale',
-  'chestContourPct',
-  'pectoralPct',
-  'ribWidthPct',
-  'ribDepthPct',
-  'abdominalPct',
-  'bellySoftnessPct',
-  'customAnatomy',
-  'customBodyLayers',
-  'bodyHair',
-]);
-const CHEST_SIZE_PREVIEW_DEFORMER = 'core.chestSizePreview';
-
-/** customAnatomy keys Base itself builds from; a change to one always rebuilds the rig (T-2554). */
-const BASE_BUILT_CUSTOM_KEYS: ReadonlySet<string> = new Set(['gluteFullness']);
-export const LOD_FAR_ENTER_M = 2.5;
-export const LOD_FAR_LEAVE_M = 2.0;
-/** Soft detail changes (focus boost, distance LOD) rebuild the torso at most this often. */
-const MIN_DETAIL_REBUILD_MS = 400;
-
-/** Build a unified skinned full-body CC0 human rig driven by universal MakeHuman morphs & style-themed materials. */
-/**
- * How far candidate `i` stands above the least-squares plane z = a + b·dx + c·dy through the candidates `rMin`–`rMax`
- * away from it, or null when that ring has too few points or does not surround it (all four quadrants).
- */
-function ringProminence(cand: ArrayLike<number>, i: number, rMin: number, rMax: number): number | null {
-  const n = cand.length / 3;
-  const x = cand[i * 3]!;
-  const y = cand[i * 3 + 1]!;
-  const z = cand[i * 3 + 2]!;
-  let s0 = 0,
-    sx = 0,
-    sy = 0,
-    sxx = 0,
-    sxy = 0,
-    syy = 0,
-    sz = 0,
-    sxz = 0,
-    syz = 0;
-  let quadrants = 0;
-  for (let j = 0; j < n; j++) {
-    const dx = cand[j * 3]! - x;
-    const dy = cand[j * 3 + 1]! - y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < rMin * rMin || d2 > rMax * rMax) continue;
-    const dz = cand[j * 3 + 2]! - z;
-    s0++;
-    sx += dx;
-    sy += dy;
-    sxx += dx * dx;
-    sxy += dx * dy;
-    syy += dy * dy;
-    sz += dz;
-    sxz += dx * dz;
-    syz += dy * dz;
-    quadrants |= 1 << ((dx >= 0 ? 1 : 0) + (dy >= 0 ? 2 : 0));
-  }
-  if (s0 < 8 || quadrants !== 15) return null;
-  const m = new THREE.Matrix3().set(s0, sx, sy, sx, sxx, sxy, sy, sxy, syy);
-  if (Math.abs(m.determinant()) < 1e-18) return null;
-  // The plane's height at the point, relative to it.
-  return -new THREE.Vector3(sz, sxz, syz).applyMatrix3(m.invert()).x;
-}
-
-/**
- * Height of candidate `i` above a quadratic fitted through its rMin–rMax ring (x, y, z triples; z is height). Unlike
- * the plane of `ringProminence`, the quadratic takes up the curvature of the mound the point sits on, so a small modelled
- * knob on a rounded mound still stands out, and the summit of a smooth dome scores about zero. A breast folds back
- * over the skin under it in x/y, so ring points far in front of or behind the point (more than 0.6 × rMax + 4 mm in z)
- * are left out: that is other skin, not the ring.
- */
-export function ringBump(cand: ArrayLike<number>, i: number, rMin: number, rMax: number): number | null {
-  const n = cand.length / 3;
-  const x = cand[i * 3]!;
-  const y = cand[i * 3 + 1]!;
-  const z = cand[i * 3 + 2]!;
-  const A = new Float64Array(36);
-  const b = new Float64Array(6);
-  const q = new Float64Array(6);
-  let count = 0;
-  let quadrants = 0;
-  for (let j = 0; j < n; j++) {
-    const dx = cand[j * 3]! - x;
-    const dy = cand[j * 3 + 1]! - y;
-    const d2 = dx * dx + dy * dy;
-    if (d2 < rMin * rMin || d2 > rMax * rMax) continue;
-    if (Math.abs(cand[j * 3 + 2]! - z) > 0.6 * rMax + 0.004) continue;
-    // Scaled to the ring so the normal equations stay well conditioned.
-    const u = dx / rMax;
-    const v = dy / rMax;
-    q[0] = 1;
-    q[1] = u;
-    q[2] = v;
-    q[3] = u * u;
-    q[4] = u * v;
-    q[5] = v * v;
-    const dz = cand[j * 3 + 2]! - z;
-    for (let r = 0; r < 6; r++) {
-      b[r] += q[r]! * dz;
-      for (let c = 0; c < 6; c++) A[r * 6 + c] += q[r]! * q[c]!;
-    }
-    count++;
-    quadrants |= 1 << ((dx >= 0 ? 1 : 0) + (dy >= 0 ? 2 : 0));
-  }
-  if (count < 12 || quadrants !== 15) return null;
-  // Gaussian elimination with partial pivoting.
-  for (let c = 0; c < 6; c++) {
-    let piv = c;
-    for (let r = c + 1; r < 6; r++) if (Math.abs(A[r * 6 + c]!) > Math.abs(A[piv * 6 + c]!)) piv = r;
-    if (Math.abs(A[piv * 6 + c]!) < 1e-12) return null;
-    if (piv !== c) {
-      for (let k = 0; k < 6; k++) [A[c * 6 + k], A[piv * 6 + k]] = [A[piv * 6 + k]!, A[c * 6 + k]!];
-      [b[c], b[piv]] = [b[piv]!, b[c]!];
-    }
-    for (let r = c + 1; r < 6; r++) {
-      const f = A[r * 6 + c]! / A[c * 6 + c]!;
-      if (!f) continue;
-      for (let k = c; k < 6; k++) A[r * 6 + k] -= f * A[c * 6 + k]!;
-      b[r] -= f * b[c]!;
-    }
-  }
-  const sol = new Float64Array(6);
-  for (let r = 5; r >= 0; r--) {
-    let acc = b[r]!;
-    for (let k = r + 1; k < 6; k++) acc -= A[r * 6 + k]! * sol[k]!;
-    sol[r] = acc / A[r * 6 + r]!;
-  }
-  // The fitted surface's height at the point, relative to it.
-  return -sol[0]!;
-}
-
-/**
- * Move `out` to the summit of the chest mound among candidate points (x, y, z triples, bind space): the point that
- * stands furthest in front of the skin 8–20 mm around it, preferring points near the front. Keeps `out` (the most
- * forward point) when nothing stands out by 0.5 mm.
- */
-export function chestApex(cand: ArrayLike<number>, bestZ: number, out: THREE.Vector3): void {
-  const n = cand.length / 3;
-  if (n < 8 || !Number.isFinite(bestZ)) return;
-  let bestScore = -Infinity;
-  let at = -1;
-  for (let i = 0; i < n; i++) {
-    const x = cand[i * 3]!;
-    const y = cand[i * 3 + 1]!;
-    const z = cand[i * 3 + 2]!;
-    if (z < bestZ - 0.03) continue;
-    // Least-squares plane through the 8–20 mm ring; prominence is how far the point stands above it,
-    // so a sloping plateau scores zero.
-    const prominence = ringProminence(cand, i, 0.008, 0.02);
-    if (prominence === null) continue;
-    if (prominence < 0.0005) continue;
-    // Depth costs 0.3 mm of prominence per mm behind the most forward point: on a small flat chest a ridge at the
-    // side (the armpit fold, 25–30 mm back) otherwise outscores the mound itself.
-    const score = prominence - (bestZ - z) * 0.3;
-    if (score > bestScore) {
-      bestScore = score;
-      at = i;
-    }
-  }
-  if (at < 0) return;
-  // Then climb to the nearest local peak (steps to vertices within 12 mm, at most 35 mm): the plane-fit summit can sit on the slope of a
-  // large mound, while the body's own small mound (where it was modelled to carry detail) is the peak above it. Height
-  // is taken along a chest normal tilted slightly outward, so a flat chest does not slide medially toward the sternum.
-  const side = Math.sign(cand[at * 3]!) || 1;
-  const tilt = 0.2 / Math.hypot(0.2, 1);
-  const up = 1 / Math.hypot(0.2, 1);
-  const height = (i: number) => cand[i * 3]! * side * tilt + cand[i * 3 + 2]! * up;
-  const sx = cand[at * 3]!;
-  const sy = cand[at * 3 + 1]!;
-  for (let step = 0; step < 40; step++) {
-    let next = at;
-    for (let i = 0; i < n; i++) {
-      const dx = cand[i * 3]! - cand[at * 3]!;
-      const dy = cand[i * 3 + 1]! - cand[at * 3 + 1]!;
-      if (dx * dx + dy * dy > 0.012 * 0.012) continue;
-      if (Math.hypot(cand[i * 3]! - sx, cand[i * 3 + 1]! - sy) > 0.035) continue;
-      if (height(i) > height(next) + 1e-7) next = i;
-    }
-    if (next === at) break;
-    at = next;
-  }
-  // Last, the body's own modelled detail: a small knob within 26 mm of the summit. A flat chest's broad summit can sit
-  // 10 mm medial of it, and on a rounded mound the climb ends 12–15 mm from it, leaving the knob and its fold beside
-  // whatever an add-on centres on the anchor (and set the two sides 3–4 cm too far apart). Measured against a quadratic through the 5–13 mm ring (`ringBump`), the
-  // knob stands 1 mm or more proud however curved the mound under it is (T-2546).
-  let lumpAt = -1;
-  let lumpProm = 0.001;
-  const ax = cand[at * 3]!;
-  const ay = cand[at * 3 + 1]!;
-  for (let i = 0; i < n; i++) {
-    if (Math.hypot(cand[i * 3]! - ax, cand[i * 3 + 1]! - ay) > 0.026) continue;
-    const prom = ringBump(cand, i, 0.005, 0.013);
-    if (prom !== null && prom > lumpProm) {
-      lumpProm = prom;
-      lumpAt = i;
-    }
-  }
-  if (lumpAt >= 0) at = lumpAt;
-  out.set(cand[at * 3]!, cand[at * 3 + 1]!, cand[at * 3 + 2]!);
-}
+import { buildHeadProps, computeHeadHairAnchors, createHairController, foldGarmentDepthIntoHairAnchors } from './rig-head-hair';
+import { buildRigWardrobe } from './rig-wardrobe-builder';
+import { sampleAnatomicalAnchors, resolveRigSkinSite } from './rig-anchors-sites';
+import { createRigColliderContacts } from './rig-collider-contacts';
+import { createRigDebugOverlay } from './rig-debug-overlay';
+import { createBoundingMetricsReader, createJointWorldReader, createRigPoseRetargeter } from './rig-pose-retarget';
+import {
+  BASE_BUILT_CUSTOM_KEYS,
+  buildSmoothEyeballGeometry,
+  chestFields,
+  CHEST_SIZE_MORPH,
+  CHEST_SIZE_PREVIEW_ATTR,
+  CHEST_SIZE_PREVIEW_DEFORMER,
+  clamp,
+  LOD_FAR_ENTER_M,
+  LOD_FAR_LEAVE_M,
+  MIN_DETAIL_REBUILD_MS,
+  PREVIEW_PALETTE_KEYS,
+  resolveExpressionWeights,
+  torsoAxes,
+  torsoFields,
+} from './rig-surface-math';
+export { chestApex, LOD_FAR_ENTER_M, LOD_FAR_LEAVE_M, ringBump } from './rig-surface-math';
 
 export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleRender, buildOptions: Rig3DBuildOptions = {}): Rig3DInstance {
   if (pal.skinMarks?.length) {
@@ -1356,158 +1016,24 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   if (paintedFace) oralRig.group.userData.skipInteriorInk = true;
   const poseLips = createLipPose(ev, headGeo);
   const contactCenter = new THREE.Vector3();
-  const strawLength = 0.058;
-  const straw = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.01, 0.01, strawLength, 32, 1, true)),
-    trackMat(new THREE.MeshStandardMaterial({ color: '#4a9b98', roughness: 0.48, side: THREE.DoubleSide })),
-  );
-  straw.name = 'drinking_straw';
-  straw.rotation.x = Math.PI / 2;
-  straw.scale.set(0.003, 1, 0.003);
-  straw.visible = false;
-  facialGroup.add(straw);
-
-  const popsicle = new THREE.Group();
-  popsicle.name = 'popsicle';
-  const popsicleBar = new THREE.Mesh(
-    trackGeo(new THREE.CapsuleGeometry(0.0075, 0.027, 6, 16)),
-    trackMat(new THREE.MeshPhysicalMaterial({ color: '#ef7c8e', roughness: 0.38, clearcoat: 0.25 })),
-  );
-  popsicleBar.name = 'popsicle_bar';
-  popsicleBar.scale.z = 0.48;
-  const popsicleStick = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.006, 0.024, 0.002)),
-    trackMat(new THREE.MeshStandardMaterial({ color: '#d9ae76', roughness: 0.82 })),
-  );
-  popsicleStick.name = 'popsicle_stick';
-  popsicleStick.position.y = -0.033;
-  popsicle.add(popsicleBar, popsicleStick);
-  popsicle.visible = false;
-  facialGroup.add(popsicle);
-
-  // Unified parametric cylinder/oval prop rig (cylinders, ovals, lollipops, spoons, cups)
-  const parametricProp = new THREE.Group();
-  parametricProp.name = 'parametric_prop';
-  const paramBodyMat = trackMat(new THREE.MeshPhysicalMaterial({ color: '#7ab8c4', roughness: 0.32, clearcoat: 0.35 }));
-  const paramBodyMesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.01, 32, 1, false)), paramBodyMat);
-  paramBodyMesh.name = 'parametric_prop_body';
-  paramBodyMesh.rotation.x = Math.PI / 2;
-  const paramTipMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.01, 24, 16)), paramBodyMat);
-  paramTipMesh.name = 'parametric_prop_tip';
-  const paramHandleMesh = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.0032, 0.0032, 0.045, 16)),
-    trackMat(new THREE.MeshStandardMaterial({ color: '#d9ae76', roughness: 0.72 })),
-  );
-  paramHandleMesh.name = 'parametric_prop_handle';
-  paramHandleMesh.rotation.x = Math.PI / 2;
-  parametricProp.add(paramBodyMesh, paramTipMesh, paramHandleMesh);
-  parametricProp.visible = false;
-  facialGroup.add(parametricProp);
+  const { hairAnchors, headRx, headH, maxHy, shoulderFall } = computeHeadHairAnchors(headGeo, asset, ev, headJoint, restWorldPositions);
+  const { straw, popsicle, parametricProp, paramBodyMat, paramBodyMesh, paramTipMesh, paramHandleMesh } = buildHeadProps({
+    facialGroup,
+    headBone,
+    ev,
+    headJoint,
+    pal,
+    headRx,
+    lEyePos: lEyeMesh.position,
+    rEyePos: rEyeMesh.position,
+    shieldFront: optics?.shieldFront,
+    trackGeo,
+    trackMat,
+  });
   const propHandleAnchorLocal = new THREE.Vector3();
   const propHandleTargetWorld = new THREE.Vector3();
-
-  // 4a. Optional 3D Earrings anchored directly to MakeHuman earlobe landmarks
-  const earringKind = rigFeatureFlags(pal).earrings;
-  if (earringKind !== 'none') {
-    const earGroup = new THREE.Group();
-    earGroup.name = 'earrings_group';
-    const goldMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#ebc366'),
-        metalness: 0.88,
-        roughness: 0.22,
-        envMapIntensity: 0.8,
-      }),
-    );
-    const lobes = [ev.oralLandmarks.earLobeL.clone().sub(headJoint), ev.oralLandmarks.earLobeR.clone().sub(headJoint)];
-    for (let sIdx = 0; sIdx < lobes.length; sIdx++) {
-      const lp = lobes[sIdx]!;
-      const side = sIdx === 0 ? 1 : -1;
-      if (earringKind === 'hoops') {
-        const hoopGeo = trackGeo(new THREE.TorusGeometry(0.0072, 0.0011, 10, 22));
-        const hoop = new THREE.Mesh(hoopGeo, goldMat);
-        hoop.rotation.y = Math.PI * 0.5;
-        hoop.position.set(lp.x + side * 0.0012, lp.y - 0.0055, lp.z);
-        earGroup.add(hoop);
-      } else {
-        const studGeo = trackGeo(new THREE.SphereGeometry(0.0022, 12, 10));
-        const stud = new THREE.Mesh(studGeo, goldMat);
-        stud.position.set(lp.x + side * 0.0015, lp.y + 0.001, lp.z + 0.001);
-        earGroup.add(stud);
-      }
-    }
-    facialGroup.add(earGroup);
-  }
-
-  // Compute head-bone-local CRANIUM bounds strictly above eyes/nose + nose-free skull samples for collision-free hair fitting
-  const craniumMinY = ev.eyeCenterL.y - headJoint.y + 0.016;
-  let minHx = Infinity,
-    maxHx = -Infinity;
-  let minHz = Infinity,
-    maxHz = -Infinity;
-  let maxHy = -Infinity,
-    minChinHy = Infinity;
-  const skullPts: number[] = [];
+  const strawLength = 0.058;
   const headPosAttr = headGeo.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < asset.headSrc.length; i++) {
-    const source = asset.headSrc[i]! * 3;
-    if (ev.cranium && source >= ev.cranium.length) continue;
-    const lx = (ev.cranium?.[source] ?? headPosAttr.getX(i)) - headJoint.x;
-    const ly = (ev.cranium?.[source + 1] ?? headPosAttr.getY(i)) - headJoint.y;
-    const lz = (ev.cranium?.[source + 2] ?? headPosAttr.getZ(i)) - headJoint.z;
-    if (ly > maxHy) maxHy = ly;
-    if (lz > 0.045 && ly < minChinHy) minChinHy = ly;
-    if (ly > craniumMinY) {
-      if (lx < minHx) minHx = lx;
-      if (lx > maxHx) maxHx = lx;
-      if (lz < minHz) minHz = lz;
-      if (lz > maxHz) maxHz = lz;
-    }
-    const isNoseCone = ly < craniumMinY && lz > 0.072 && Math.abs(lx) < 0.036;
-    if ((ly > -0.015 || (lz < -0.01 && ly > -0.068)) && !isNoseCone) {
-      skullPts.push(lx, ly, lz);
-    }
-  }
-  const headRx = Math.max(0.068, (maxHx - minHx) * 0.5);
-  const headRz = Math.max(0.088, (maxHz - minHz) * 0.5);
-  const minBaseY = Number.isFinite(minChinHy) ? minChinHy : -0.055;
-  const headH = Math.max(0.18, maxHy - minBaseY);
-  const skullCenterZ = (minHz + maxHz) * 0.5;
-  const shoulderFall = headJoint.y - restWorldPositions[6]!.y;
-  const backDepth = new Float32Array(12);
-  const frontDepth = new Float32Array(12);
-  if (pal.hairBack !== 'buzz' && pal.hairBack !== 'cropped') {
-    for (let j = 0; j < ev.bodyPos.length; j += 3) {
-      if (Math.abs(ev.bodyPos[j]! - headJoint.x) > 0.15) continue;
-      const i = Math.floor(((headJoint.y - ev.bodyPos[j + 1]!) / shoulderFall) * 4);
-      if (i < 0 || i >= backDepth.length) continue;
-      backDepth[i] = Math.max(backDepth[i]!, headJoint.z - ev.bodyPos[j + 2]!);
-      if (Math.abs(ev.bodyPos[j]! - headJoint.x) > 0.058) frontDepth[i] = Math.max(frontDepth[i]!, ev.bodyPos[j + 2]! - headJoint.z);
-    }
-  }
-  const hairAnchors: UniversalHeadHairAnchors = {
-    shoulderFall,
-    backDepth,
-    frontDepth,
-    headRx,
-    headRz,
-    headH,
-    origin: new THREE.Vector3(0, minBaseY, skullCenterZ),
-    skullCenterZ,
-    skullSamples: new Float32Array(skullPts),
-  };
-
-  const bangs: HairBangsId = (pal.hairBangs as HairBangsId | undefined) ?? 'curtain';
-  const back: HairBackId =
-    (pal.hairBack as HairBackId | undefined) ??
-    (pal.hairStyle === 'long' ? 'mid-back' : pal.hairStyle === 'wavy' ? 'shoulder' : pal.hairStyle === 'short' ? 'cropped' : 'chin-bob');
-  const hairTex: HairTextureId = (pal.hairTexture as HairTextureId | undefined) ?? 'straight';
-
-  // 4b. Optional 3D Glasses Accessory
-  const glassesStyle = pal.glassesStyle ?? (pal.glasses ? 'square' : 'none');
-  if (glassesStyle !== 'none') {
-    headBone.add(buildEyewear(glassesStyle, lEyeMesh.position, rEyeMesh.position, headRx, optics?.shieldFront, trackGeo, trackMat));
-  }
 
   let maxBodyY = 0;
   for (let i = 1; i < ev.bodyPos.length; i += 3) {
@@ -1518,344 +1044,94 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
 
   endHead();
   const endClothing = measure('clothing');
-  // 5. Fitted Skinned Wardrobe (or clean anatomical basewear when dressState === 'basewear' / 'none')
-  const hipY = restWorldPositions[13]!.y;
-  const kneeY = restWorldPositions[14]!.y;
-  const ankleY = restWorldPositions[15]!.y;
-
-  let currentEase = pal.garmentEasePct ?? 0;
-  let currentDrape = pal.garmentDrapePct ?? 0;
-  const easeScale = () => 1 + currentEase * 0.005;
-  const previewRefitters: Array<(shape?: EvaluatedUniversalHuman) => void> = [];
-  const refitters: Array<(easeChanged: boolean) => void> = [];
-  const fitted = (opts: GarmentSliceOptions) => {
-    const tension = () => (opts.drapeStrength === undefined ? 0 : clamp(opts.drapeStrength + currentDrape * 0.003, 0, 1));
-    const geo = buildFittedGarmentGeometry(ev, opts, {
-      ease: easeScale(),
-      drapeStrength: tension(),
-      register(fit) {
-        if (opts.drapeStrength !== undefined) {
-          previewRefitters.push((shape) => {
-            fit(easeScale(), tension(), shape);
-            geo.computeBoundingBox();
-          });
-        }
-        refitters.push((easeChanged) => {
-          if (!easeChanged && opts.drapeStrength === undefined) return;
-          fit(easeScale(), tension());
-          geo.computeBoundingBox();
-          softTissue?.refit(geo);
-        });
-      },
-    });
-    return geo;
-  };
-  let trunkPanel: ReturnType<typeof trunkWaist> | undefined;
-  let panelPaint: ReturnType<typeof fittedPaintPoint>;
-  const baseBottom = () => {
-    const panel = fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 });
-    if (!topologyMetrics.hideBipedalLegs) return panel;
-    const waist = trunkWaist(panel, restWorldPositions[0]!, ev.scaleXZ, bodyPlan.lowerBody);
-    trunkPanel = waist;
-    panelPaint = fittedPaintPoint(panel, ev.bodyPos);
-    refitters.push((easeChanged) => {
-      if (easeChanged) {
-        waist.refit();
-        softTissue?.refit(waist.geometry);
-      }
-    });
-    return waist.geometry;
-  };
-  const fabric = createFabricMotion(
+  let resumeElbows: (() => void) | undefined;
+  const wardrobe = buildRigWardrobe({
+    root,
+    skeleton,
     bones,
-    ev.scaleXZ ?? 1,
-    () => {
-      if (garments.heldPanel) garments.cancel();
-    },
+    restWorldPositions,
+    ev,
+    asset,
+    torsoGeo,
     torsoMesh,
-  );
-  const pressure = createFittedPressure(torsoGeo, asset.torsoSrc);
-  const garments = createGarmentMotion(fabric, pressure, () => restoreElbows());
-  let footwear: THREE.SkinnedMesh | undefined;
-  // During recovery the heel or cuff can touch down before the toes.
-  // The static shadow uses the same foot band in world coordinates.
-  const soleIndices = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, number[]>();
-  const solePoint = new THREE.Vector3();
-  const soleVertices = createContactReader();
-  let thighs: THREE.SkinnedMesh | undefined;
-  let cuffs: THREE.SkinnedMesh | undefined;
-  const footTransform = new THREE.Matrix4();
-  function getPosedSoleY(toFloor?: THREE.Matrix4) {
-    let lowest = Infinity;
-    const measureFoot = (mesh: THREE.SkinnedMesh) => {
-      const positions = mesh.geometry.getAttribute('position');
-      let indices = soleIndices.get(positions);
-      if (!indices) {
-        const limit = ankleY + (mesh === cuffs ? 0.11 : 0.042) * ev.scaleY;
-        // Only visible triangles can touch the floor. Covered toes can
-        // still be present in the underlying skin buffers.
-        const index = mesh.geometry.index;
-        const used = new Set<number>();
-        for (let j = 0; j < (index?.count ?? positions.count); j++) {
-          const i = index ? index.getX(j) : j;
-          if (positions.getY(i) <= limit) used.add(i);
-        }
-        indices = [...used];
-        soleIndices.set(positions, indices);
-      }
-      const transform = toFloor ? footTransform.multiplyMatrices(toFloor, mesh.matrixWorld) : mesh.matrixWorld;
-      const read = soleVertices(mesh);
-      for (const i of indices) {
-        read(i, solePoint).applyMatrix4(transform);
-        lowest = Math.min(lowest, solePoint.y);
-      }
-    };
-    measureFoot(torsoMesh);
-    if (footwear?.visible) measureFoot(footwear);
-    if (toFloor && cuffs?.visible) measureFoot(cuffs);
-    return Number.isFinite(lowest) ? lowest : undefined;
-  }
-  let dressing: JacketDressing | undefined;
+    pal,
+    ramps,
+    render,
+    profile,
+    isUncensoredAdult,
+    isBasewear,
+    wearTop,
+    topOff,
+    bottomOff,
+    stowed,
+    isShorts,
+    isSkirt,
+    isDress,
+    isHoodieOrBlazer,
+    topStyle,
+    bottomStyle,
+    topBit,
+    adjustable,
+    zipper,
+    shoesOn,
+    path,
+    hasResidual,
+    equipmentLegs,
+    hideBipedalLegs: topologyMetrics.hideBipedalLegs,
+    lowerBody: bodyPlan.lowerBody,
+    outlineWeight,
+    inkFull,
+    hairAccentPack,
+    attachSkinnedOutline,
+    trackGeo,
+    trackMat,
+    trackTex,
+    getSoftTissue: () => softTissue,
+    restoreElbows: () => restoreElbows(),
+    getResumeElbows: () => resumeElbows,
+  });
+  const {
+    hipY,
+    kneeY,
+    ankleY,
+    previewRefitters,
+    refitters,
+    fabric,
+    pressure,
+    garments,
+    footwear,
+    thighs,
+    cuffs,
+    skirtPanel,
+    trunkPanel,
+    panelPaint,
+    adjustments,
+    bendPanels,
+    armPanels,
+    garmentGeometries,
+    garmentMeshes,
+    getPosedSoleY,
+  } = wardrobe;
+  let dressing = wardrobe.dressing;
   let palmContact: (() => number) | undefined;
   let updateBagGrip: (() => void) | undefined;
   let updateBagContact: (() => void) | undefined;
-  let adjustments: GarmentAdjustments | undefined;
-  let resumeElbows: (() => void) | undefined;
-  const bendPanels: BendPanel[] = [];
   let panelTargets: ReturnType<typeof bindBendPanels> | undefined;
-  const armPanels: THREE.SkinnedMesh[] = [];
-  const garmentGeometries: THREE.BufferGeometry[] = [];
-  const garmentMeshes = new Set<THREE.Object3D>();
-  let skirtPanel: THREE.SkinnedMesh | undefined;
-  const bindGarment = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, addOutline = false) => {
-    geo.computeBoundingBox();
-    trackGeo(geo);
-    if (hasResidual) trimResidual(geo, pal, bones, restWorldPositions, equipmentLegs);
-    garmentGeometries.push(geo);
-    const mesh = new THREE.SkinnedMesh(geo, mat);
-    mesh.name = name;
-    mesh.frustumCulled = false;
-    mesh.bind(skeleton);
-    root.add(mesh);
-    garmentMeshes.add(mesh);
-    mesh.updateMatrixWorld(true);
-    if (garmentSourceIndices(geo)) {
-      pressure.register(mesh);
-      // The jacket can return from storage under a different mesh name.
-      if (name === 'torso_clothing' || name === 'stowed_jacket' || name === 'jacket_lining' || name === 'underwear_top') armPanels.push(mesh);
-    }
-    // Do not tag coverage pieces or the liner under a skirt.
-    if (!isBasewear && !isUncensoredAdult) {
-      if (name === 'torso_clothing' || name === 'stowed_jacket')
-        garments.register(mesh, 'lifesim.look.topLayer', {
-          grip: new THREE.Vector3(restWorldPositions[9]!.x * 0.75, hipY + (restWorldPositions[2]!.y - hipY) * 0.42, 0.15),
-        });
-      if (name === 'shoes') garments.register(mesh, 'lifesim.look.shoeLayer', { rigid: true });
-      if (name === 'skirt' || name === 'thigh' || name === 'shin' || (name === 'pelvis_bottoms' && !isSkirt))
-        garments.register(mesh, isDress ? 'lifesim.look.topLayer' : 'lifesim.look.bottomLayer', {
-          travel: name === 'skirt' ? 0.07 : 0.035,
-          secondary: name === 'skirt' ? 'tube' : undefined,
-        });
-    }
-    const outline = attachSkinnedOutline(name, geo, false, (addOutline && outlineWeight >= 0.45) || inkFull, mesh);
-    if (outline) garmentMeshes.add(outline);
-    if (name === 'thigh' || name === 'shin' || name === 'pelvis_bottoms') {
-      // Splitting trousers for bending must not draw seams at the hip and knee.
-      mesh.userData.inkGroup = 'pelvis_bottoms';
-      bendPanels.push({ mesh, outline });
-    }
-    return mesh;
-  };
-
-  if (isUncensoredAdult) {
-    // Clean unoccluded MakeHuman mannequin torso/pelvis for external 18+ mod attachments.
-  } else if (isBasewear) {
-    const bwColor = pal.topAccent || '#2d3342';
-    const bwPack = createClothingMaterial(bwColor, 'knit', render, profile);
-    trackMat(bwPack.material);
-    trackTex(bwPack.map);
-
-    if (wearTop) {
-      bindGarment('underwear_top', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_TOP, offsetM: 0.0028, drapeStrength: 0.45 }), bwPack.material);
-    }
-    bindGarment('underwear_bottom', baseBottom(), bwPack.material);
-  } else {
-    // Two separate shells over the same waist faces intersect when each hem
-    // is smoothed. Share a single loop with the same position and skin weights.
-    const waist = isShorts ? { bitMask: GARMENT_BITS.SHORTS, offsetM: 0.0056 } : { bitMask: GARMENT_BITS.TROUSERS, offsetM: 0.0064 };
-    const join = bottomOff || isSkirt ? { bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 } : waist;
-    if (topOff && !stowed) {
-      const base = createClothingMaterial('#475569', 'knit', render, profile);
-      trackMat(base.material);
-      trackTex(base.map);
-      bindGarment('underwear_top', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_TOP, offsetM: 0.0028, drapeStrength: 0.45, join }), base.material);
-    } else {
-      const topFabric: ClothingFabricKind = isHoodieOrBlazer ? 'fleece' : 'cotton';
-      const topPack = createClothingMaterial(ramps.top.base, topFabric, render, profile);
-      trackMat(topPack.material);
-      trackTex(topPack.map);
-
-      if (path) {
-        const tee = createClothingMaterial('#e2e8f0', 'cotton', render, profile);
-        trackMat(tee.material);
-        trackTex(tee.map);
-        bindGarment(
-          'jacket_lining',
-          fitted({ bitMask: GARMENT_BITS.TEE, lining: true, offsetM: 0.0029, drapeStrength: 0.6, join: isSkirt && !bottomOff ? undefined : join }),
-          tee.material,
-        );
-      }
-      const shell = bindGarment(
-        stowed ? 'stowed_jacket' : 'torso_clothing',
-        fitted({
-          bitMask: topBit,
-          splitFront: !!path,
-          join: isSkirt && !bottomOff ? undefined : join,
-          offsetM: isHoodieOrBlazer ? 0.0072 : 0.0056,
-          drapeStrength: isHoodieOrBlazer ? 0.88 : 0.68,
-        }),
-        topPack.material,
-        true,
-      );
-      if (adjustable) {
-        topPack.material.vertexColors = true;
-        const tab = zipper
-          ? new THREE.Mesh(
-              trackGeo(new THREE.BoxGeometry(0.017, 0.032, 0.009)),
-              trackMat(new THREE.MeshStandardMaterial({ color: 0xf0b352, metalness: 0.45, roughness: 0.33 })),
-            )
-          : undefined;
-        if (tab) {
-          tab.name = 'zipper_tab';
-          root.add(tab);
-          garmentMeshes.add(tab);
-          garments.register(tab, 'lifesim.look.topLayer', { rigid: true });
-        }
-        adjustments = createGarmentAdjustments(shell, topStyle, restWorldPositions, tab, garments, () => resumeElbows?.());
-        adjustments.set(stowed ? pal.stowedJacket!.handles : (pal.garmentAdjustments ?? {}));
-        if (path && !pal.handlingHeadwear && !pal.handlingBag)
-          dressing = createJacketDressing(root, shell, tab, adjustments, restWorldPositions, stowed, garments.cancel, path);
-      }
-    }
-    if (bottomOff) {
-      const base = createClothingMaterial(topologyMetrics.hideBipedalLegs ? ramps.bottom.base : '#334155', 'knit', render, profile);
-      trackMat(base.material);
-      trackTex(base.map);
-      bindGarment('underwear_bottom', baseBottom(), base.material);
-    } else {
-      const botFabric: ClothingFabricKind = bottomStyle === 'denim' || bottomStyle === 'jeans' || bottomStyle === 'chinos' ? 'denim' : 'knit';
-      const botPack = createClothingMaterial(isDress ? ramps.top.base : ramps.bottom.base, isDress ? 'cotton' : botFabric, render, profile);
-      trackMat(botPack.material);
-      trackTex(botPack.map);
-
-      if (isSkirt) {
-        const skGeo = trackGeo(new THREE.BufferGeometry());
-        const skPos = new Float32Array(ev.skirtPos.length);
-        skPos.set(ev.skirtPos);
-        const skirtCutY = kneeY - 0.04;
-        const trimmedTris: number[] = [];
-        for (let i = 0; i < asset.skirt.tris.length; i += 3) {
-          const a = asset.skirt.tris[i]!;
-          const b = asset.skirt.tris[i + 1]!;
-          const c = asset.skirt.tris[i + 2]!;
-          const cy = (skPos[a * 3 + 1]! + skPos[b * 3 + 1]! + skPos[c * 3 + 1]!) / 3;
-          if (cy >= skirtCutY) trimmedTris.push(a, b, c);
-        }
-        skGeo.setAttribute('position', new THREE.BufferAttribute(skPos, 3));
-        skGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(asset.skirt.uv), 2));
-        const skIdx = new Uint8Array(asset.skirt.skinIdx);
-        const skW = new Float32Array(asset.skirt.skinW.length);
-        for (let i = 0; i < asset.skirt.skinW.length; i++) skW[i] = asset.skirt.skinW[i]! / 255;
-        skGeo.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(skIdx, 4));
-        skGeo.setAttribute('skinWeight', new THREE.BufferAttribute(skW, 4));
-        skGeo.setIndex(trimmedTris);
-        skGeo.computeVertexNormals();
-        skirtPanel = bindGarment('skirt', skGeo, botPack.material, true);
-
-        bindGarment('pelvis_bottoms', fitted({ bitMask: GARMENT_BITS.UNDERWEAR_BOTTOM, offsetM: 0.0028 }), botPack.material);
-      } else if (isShorts) {
-        bindGarment('pelvis_bottoms', fitted(waist), botPack.material, true);
-      } else {
-        const splitPelvisY = hipY - 0.04;
-        const splitKneeY = kneeY + 0.02;
-        bindGarment(
-          'pelvis_bottoms',
-          fitted({
-            ...waist,
-            minY: splitPelvisY,
-            freezeMinYEdge: true,
-          }),
-          botPack.material,
-        );
-        thighs = bindGarment(
-          'thigh',
-          fitted({
-            bitMask: GARMENT_BITS.TROUSERS,
-            offsetM: 0.0064,
-            minY: splitKneeY,
-            maxY: splitPelvisY,
-            freezeMinYEdge: true,
-            freezeMaxYEdge: true,
-          }),
-          botPack.material,
-        );
-        cuffs = bindGarment(
-          'shin',
-          fitted({
-            digitigrade: bodyPlan.lowerBody === 'digitigrade',
-            bitMask: GARMENT_BITS.TROUSERS,
-            offsetM: 0.0064,
-            maxY: splitKneeY,
-            freezeMaxYEdge: true,
-          }),
-          botPack.material,
-        );
-      }
-    }
-    if (shoesOn) {
-      const shoeColor = mixHex(ramps.shoes.base, ramps.shoes.deepShade, 0.35);
-      const shoePack = createClothingMaterial('#ffffff', 'leather', render, profile);
-      shoePack.material.vertexColors = true;
-      shoePack.material.roughness = pal.shoeStyle === 'sneakers' ? 0.65 : 0.5;
-      trackMat(shoePack.material);
-      trackTex(shoePack.map);
-      footwear = bindGarment('shoes', buildFootwear(ev, pal.shoeStyle, shoeColor), shoePack.material);
-    }
-  }
-
   endClothing();
-  // Hair below the shoulders rests on what is worn there, not on the skin:
-  // a blazer lapel stands ~4 cm proud of the bust. Fold the dressed front
-  // into the same quarter-shoulder rows; the hair cache compares them.
-  if (pal.hairBack !== 'buzz' && pal.hairBack !== 'cropped') {
-    const front = hairAnchors.frontDepth!;
-    for (const geo of garmentGeometries) {
-      const pos = geo.getAttribute('position');
-      for (let j = 0; j < pos.count; j++) {
-        const dx = Math.abs(pos.getX(j) - headJoint.x);
-        if (dx > 0.15 || dx <= 0.058) continue;
-        const i = Math.floor(((headJoint.y - pos.getY(j)) / shoulderFall) * 4);
-        if (i >= 0 && i < front.length) front[i] = Math.max(front[i]!, pos.getZ(j) - headJoint.z);
-      }
-    }
-  }
+  foldGarmentDepthIntoHairAnchors(hairAnchors, headJoint, shoulderFall, garmentGeometries);
   const endHair = measure('hair fitting');
-  const hairSlots = buildUniversalHairSlots({
+  const hairCtrl = createHairController({
+    headBone,
     skeleton,
     fitScope: buildOptions.fitScope,
     pal,
-    anchors: hairAnchors,
+    hairAnchors,
     profile,
-    bangs,
-    back,
-    texture: hairTex,
     hairMat: hairCapPack.material,
     strandMat: hairStrandPack.material,
     accentMat: hairAccentPack.material,
     addTrackedMesh,
   });
-  for (const g of hairSlots.geometries) trackGeo(g);
-  headBone.add(hairSlots.root);
   endHair();
   // 6. Live Facial Expression, Oral/Throat/Tongue, Physiology, Body & Mod Controller
   let activeExpr: string = pal.expression ?? 'calm';
@@ -1934,111 +1210,10 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   let leftHandIkPose: HandPoseId | undefined;
   let rightHandIkPose: HandPoseId | undefined;
 
-  // Exact surface-fitted anatomical anchor sockets sampled from evaluated bodyPos
-  const chestRefY = restWorldPositions[2]!.y;
-  const hipBase = restWorldPositions[0]!;
+  const sampledAnchors = sampleAnatomicalAnchors(ev, restWorldPositions, builtWeights);
+  const { hipBase, chestLSurf, chestRSurf, pelvisInfSurf, pelvisPostSurf, anatomicalAnchors, surfaceAnchorFrames, pelvisPosteriorLocal } =
+    sampledAnchors;
   const bpArr = ev.bodyPos;
-  let bestChestLZ = -Infinity;
-  const chestLSurf = new THREE.Vector3(0.078 * (ev.scaleXZ ?? 1), chestRefY - 0.03, 0.14 * (ev.scaleXZ ?? 1));
-  let bestChestRZ = -Infinity;
-  const chestRSurf = new THREE.Vector3(-0.078 * (ev.scaleXZ ?? 1), chestRefY - 0.03, 0.14 * (ev.scaleXZ ?? 1));
-  let bestPelvisZ = -Infinity;
-  const pelvisAntSurf = new THREE.Vector3(0, hipBase.y - 0.072 * ev.scaleY, 0.088 * (ev.scaleXZ ?? 1));
-  let bestInferiorScore = Infinity;
-  const pelvisInfSurf = new THREE.Vector3(0, hipBase.y - 0.092 * ev.scaleY, 0.028 * ev.scaleXZ);
-  let bestPosteriorScore = Infinity;
-  const pelvisPostSurf = new THREE.Vector3(0, hipBase.y - 0.075 * ev.scaleY, -0.025 * ev.scaleXZ);
-  let bestPerinealScore = Infinity;
-  const perinealSurf = new THREE.Vector3(0, hipBase.y - 0.09 * ev.scaleY, 0.008 * ev.scaleXZ);
-  let bestAbdomenScore = Infinity;
-  const abdomenMidSurf = new THREE.Vector3(0, hipBase.y + 0.068 * ev.scaleY, 0.095 * (ev.scaleXZ ?? 1));
-  let bestPelvisUpperScore = Infinity;
-  const pelvisUpperSurf = new THREE.Vector3(0, hipBase.y - 0.032 * ev.scaleY, 0.09 * (ev.scaleXZ ?? 1));
-  const chestCandL: number[] = [];
-  const chestCandR: number[] = [];
-  for (let vi = 0; vi < bpArr.length; vi += 3) {
-    const bx = bpArr[vi]!;
-    const by = bpArr[vi + 1]!;
-    const bz = bpArr[vi + 2]!;
-    if (bx > 0.045 && bx < 0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > 0) {
-      chestCandL.push(bx, by, bz);
-      if (bz > bestChestLZ) {
-        bestChestLZ = bz;
-        chestLSurf.set(bx, by, bz);
-      }
-    }
-    if (bx < -0.045 && bx > -0.145 && by > chestRefY - 0.13 && by < chestRefY + 0.04 && bz > 0) {
-      chestCandR.push(bx, by, bz);
-      if (bz > bestChestRZ) {
-        bestChestRZ = bz;
-        chestRSurf.set(bx, by, bz);
-      }
-    }
-    // Sample pelvic landmarks strictly on the true sagittal midline (|x| < 5 mm scaled):
-    // wider windows grab inner-thigh or inner-glute overhang vertices 18–35 mm below the
-    // real midline skin, floating anchors in mid-air once x is zeroed.
-    const drop = (hipBase.y - by) / ev.scaleY;
-    const depth = bz / ev.scaleXZ;
-    const onMidline = Math.abs(bx) < 0.005 * ev.scaleXZ;
-    if (onMidline && drop < 0.115 && drop > 0.05 && depth < -0.012 && depth > -0.048) {
-      const score = Math.abs(drop - 0.075) + Math.abs(depth + 0.0254) * 1.1;
-      if (score < bestPosteriorScore) {
-        bestPosteriorScore = score;
-        pelvisPostSurf.set(0, by, bz);
-      }
-    }
-    // Inferior pelvic floor (anterior/mid crotch vestibule, true midline skin).
-    if (onMidline && drop > 0.065 && drop < 0.12 && depth > 0.012 && depth < 0.055) {
-      const score = Math.abs(drop - 0.0915) + Math.abs(depth - 0.028) * 1.1;
-      if (score < bestInferiorScore) {
-        bestInferiorScore = score;
-        pelvisInfSurf.set(0, by, bz);
-      }
-    }
-    if (onMidline && drop > 0.065 && drop < 0.12 && depth > -0.008 && depth < 0.022) {
-      const perinealScore = Math.abs(drop - 0.0895) + Math.abs(depth - 0.0086) * 1.1;
-      if (perinealScore < bestPerinealScore) {
-        bestPerinealScore = perinealScore;
-        perinealSurf.set(0, by, bz);
-      }
-    }
-    if (Math.abs(bx) < 0.018 * ev.scaleXZ) {
-      if (drop > 0.042 && drop < 0.098 && depth > 0.04 && bz > bestPelvisZ) {
-        bestPelvisZ = bz;
-        pelvisAntSurf.set(0, by, bz);
-      }
-      const abdDy = Math.abs((by - hipBase.y) / ev.scaleY - 0.068);
-      if (abdDy < 0.025 && depth > 0.045) {
-        const abdScore = abdDy * 2.0 + Math.abs(bx) - depth * 0.25;
-        if (abdScore < bestAbdomenScore) {
-          bestAbdomenScore = abdScore;
-          abdomenMidSurf.set(0, by, bz);
-        }
-      }
-      if (drop >= 0.015 && drop <= 0.048 && depth > 0.045) {
-        const puScore = Math.abs(drop - 0.032) * 2.0 + Math.abs(bx) - depth * 0.25;
-        if (puScore < bestPelvisUpperScore) {
-          bestPelvisUpperScore = puScore;
-          pelvisUpperSurf.set(0, by, bz);
-        }
-      }
-    }
-  }
-  // The chest apex is the local summit of the breast or pectoral mound, not the most forward vertex: on a flat or
-  // forward-leaning chest that sits on the sternal plateau, centimetres medial of the mound.
-  // Near a flat surface a moving ridge can outscore the mound and pull
-  // the anchor away from the dense rings. Follow the source landmark as
-  // the contour compresses, keeping the usual peak fit for fuller forms.
-  const sites = compressedChestSites(ev.asset);
-  const follow = sites ? THREE.MathUtils.smoothstep(-(builtWeights[CHEST_SIZE_MORPH] ?? 0), 0.1, 0.42) : 0;
-  if (follow < 1) {
-    chestApex(chestCandL, bestChestLZ, chestLSurf);
-    chestApex(chestCandR, bestChestRZ, chestRSurf);
-  }
-  if (sites && follow) {
-    chestLSurf.lerp(new THREE.Vector3().fromArray(ev.bodyPos, sites.left), follow);
-    chestRSurf.lerp(new THREE.Vector3().fromArray(ev.bodyPos, sites.right), follow);
-  }
   const swingClearance = createSwingClearance(ev, restWorldPositions, garmentGeometries, bones, torsoMesh, skirtPanel);
   const clearance = createArmClearance(ev, restWorldPositions, garmentGeometries, bones);
   const furnitureFit = bodyPlan.lowerBody === 'biped' || bodyPlan.lowerBody === 'digitigrade' ? createFurnitureFit(root, bones) : undefined;
@@ -2071,38 +1246,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     shoulderScale: pal.shoulderScale,
   });
 
-  const anatomicalAnchors: Rig3DAnatomicalAnchors = {
-    chestL: chestLSurf,
-    chestR: chestRSurf,
-    chestNormalL: new THREE.Vector3(0.22, -0.06, 0.97).normalize(),
-    chestNormalR: new THREE.Vector3(-0.22, -0.06, 0.97).normalize(),
-    sternum: new THREE.Vector3(0, (chestLSurf.y + chestRSurf.y) * 0.5 + 0.01, Math.min(chestLSurf.z, chestRSurf.z) - 0.018),
-    pelvisAnterior: pelvisAntSurf,
-    pelvisInferior: pelvisInfSurf,
-    pelvisNormal: new THREE.Vector3(0, -0.32, 0.94).normalize(),
-    pelvisPosterior: pelvisPostSurf,
-    pelvisPosteriorNormal: new THREE.Vector3(0, -0.78, -0.62).normalize(),
-    perinealBridge: perinealSurf,
-    pelvisUpper: pelvisUpperSurf,
-    abdomenMid: abdomenMidSurf,
-    hipsCenter: hipBase.clone(),
-    mouthCenter: new THREE.Vector3(0, ev.eyeCenterL.y - 0.056, 0.105),
-    lHand: restWorldPositions[8]!.clone(),
-    rHand: restWorldPositions[12]!.clone(),
-  };
-
-  // Surface regions: anchors resolve to rest-pose skin points with outward normals.
-  const surfaceAnchorFrames: Record<Rig3DSurfaceAnchorName, { origin: THREE.Vector3; normal: THREE.Vector3 }> = {
-    pelvisAnterior: { origin: anatomicalAnchors.pelvisAnterior, normal: anatomicalAnchors.pelvisNormal },
-    pelvisInferior: { origin: anatomicalAnchors.pelvisInferior, normal: new THREE.Vector3(0, -0.97, 0.24).normalize() },
-    pelvisPosterior: { origin: anatomicalAnchors.pelvisPosterior, normal: anatomicalAnchors.pelvisPosteriorNormal },
-    perinealBridge: { origin: anatomicalAnchors.perinealBridge, normal: new THREE.Vector3(0, -0.96, -0.28).normalize() },
-    pelvisUpper: { origin: anatomicalAnchors.pelvisUpper!, normal: new THREE.Vector3(0, 0.12, 0.99).normalize() },
-    abdomenMid: { origin: anatomicalAnchors.abdomenMid!, normal: new THREE.Vector3(0, 0.04, 1.0).normalize() },
-    chestL: { origin: anatomicalAnchors.chestL, normal: anatomicalAnchors.chestNormalL },
-    chestR: { origin: anatomicalAnchors.chestR, normal: anatomicalAnchors.chestNormalR },
-  };
-  const pelvisPosteriorLocal = anatomicalAnchors.pelvisPosterior.clone().sub(restWorldPositions[0]!);
   const spellProps = createSpellProps(root, bonesByName.rHand!, bonesByName.chest!);
   const speciesController = createSpeciesModelController({
     skeleton,
@@ -2745,181 +1888,21 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   // press on each other flatten against the plane between them.
   // Attachments may query colliders during their initial mount.
   const sceneObjects = createSceneObjectRenderer(root);
-  const sceneColliders = new Map<string, Rig3DSceneCollider[]>();
-  const _cm = new THREE.Matrix4();
-  const _cp = new THREE.Vector3();
-  const _cq = new THREE.Quaternion();
-  const _cs = new THREE.Vector3();
-  const _propScale = new THREE.Vector3();
-  /** The held prop (the Lab's cylinder / oval / food) is a capsule collider while it shows. */
-  const heldPropColliders = (): Rig3DSceneCollider[] => {
-    if (!parametricProp.visible || !paramBodyMesh.visible) return [];
-    paramBodyMesh.updateWorldMatrix(true, false);
-    // The body mesh is a unit cylinder scaled to the prop (0.01 m → scale·10 mm), its axis along local +Y.
-    const radiusMm = Math.max(paramBodyMesh.scale.x, paramBodyMesh.scale.z) * 10;
-    const halfLengthMm = paramBodyMesh.scale.y * 5;
-    const m = new THREE.Matrix4();
-    paramBodyMesh.matrixWorld.decompose(_cp, _cq, _propScale);
-    m.compose(_cp, _cq, new THREE.Vector3(1, 1, 1));
-    return [{ id: 'held-prop', shape: { kind: 'capsule', radiusMm, halfLengthMm }, matrixWorld: m }];
-  };
-  const exportedColliderProviders = new Map<string, () => Rig3DSceneCollider | Rig3DSceneCollider[] | null>();
-  const normalizeProviderCollider = (raw: unknown): Rig3DSceneCollider | null => {
-    if (!raw || typeof raw !== 'object') return null;
-    const c = raw as Partial<Rig3DSceneCollider> & { center?: THREE.Vector3; radius?: number };
-    if (c.adultOnly && !allowAdultContent) return null;
-    if (c.matrixWorld && c.shape && c.id) return c as Rig3DSceneCollider;
-    if (c.center && Number.isFinite(c.radius) && c.id) {
-      return {
-        id: c.id,
-        shape: { kind: 'sphere', radiusMm: Math.max(2, c.radius! * 1000) },
-        matrixWorld: new THREE.Matrix4().makeTranslation(c.center.x, c.center.y, c.center.z),
-        ...(c.adultOnly ? { adultOnly: true } : {}),
-      };
-    }
-    return null;
-  };
-  const getExportedColliders = (): Rig3DSceneCollider[] => {
-    const out: Rig3DSceneCollider[] = softTissue ? softTissue.exportColliders() : [];
-    for (const provider of exportedColliderProviders.values()) {
-      try {
-        const res = provider();
-        if (!res) continue;
-        if (Array.isArray(res)) {
-          for (const item of res) {
-            const norm = normalizeProviderCollider(item);
-            if (norm) out.push(norm);
-          }
-        } else {
-          const norm = normalizeProviderCollider(res);
-          if (norm) out.push(norm);
-        }
-      } catch {
-        // Isolate attachment collider errors
-      }
-    }
-    return out;
-  };
-  const activeSceneColliders = (): Rig3DSceneCollider[] =>
-    [...sceneColliders.values()].flat().concat(heldPropColliders(), orificeRegistry.getPropColliders(), sceneObjects.colliders);
-  const skinningMatrix = (bi: number, out: THREE.Matrix4) =>
-    out.multiplyMatrices(skeleton.bones[bi]!.matrixWorld, skeleton.boneInverses[bi]!).multiply(torsoMesh.bindMatrix);
-  /** A world matrix into torso bind space through one bone's skinning, kept rigid. */
-  const toBindSpace = (bi: number, world: THREE.Matrix4) => {
-    const m = skinningMatrix(bi, _cm).invert().multiply(world);
-    m.decompose(_cp, _cq, _cs);
-    return { position: _cp.clone(), rotation: _cq.clone() };
-  };
-  /** Core skeleton bones by distance from a world point. */
-  const coreBonesByDistance = (p: THREE.Vector3) =>
-    coreSearchBones
-      .filter((bi) => skeleton.bones[bi])
-      .map((bi) => ({ bi, d: p.distanceTo(skeleton.bones[bi]!.getWorldPosition(_cs)) }))
-      .sort((a, b) => a.d - b.d)
-      .map((e) => e.bi);
-  /** The skeleton bone (not a soft-tissue spring) that carries most of a torso vertex. */
-  const dominantCoreBone = (vertex: number, fallback: number) => {
-    const si = torsoGeo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
-    const sw = torsoGeo.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
-    if (!si || !sw || vertex < 0 || vertex >= si.count) return fallback;
-    let best = fallback;
-    let bestW = 0;
-    for (let k = 0; k < 4; k++) {
-      const bi = si.getComponent(vertex, k);
-      const w = sw.getComponent(vertex, k);
-      if (bi < bones.length && w > bestW) ((bestW = w), (best = bi));
-    }
-    return best;
-  };
-  const updateColliderSkinContacts = () => {
-    if (!skinContacts) return;
-    const list: Rig3DSkinContact[] = [];
-    for (const c of activeSceneColliders()) {
-      if (c.skin === false || c.shape.kind === 'plane') continue;
-      const center = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
-      const bound = colliderBoundingRadiusMm(c.shape);
-      // Into bind space through the skeleton bone that carries the skin under the solid (not a soft-tissue spring, so
-      // the press is measured against the skin at rest and the spring's share moves the tissue without feedback). A
-      // nearby limb posed far from its bind pose maps the solid nowhere useful, so a few near bones are tried.
-      const allowMultiBone = c.id.startsWith('orifice:');
-      const pushedBones = new Set<number>();
-      for (const cand of coreBonesByDistance(center).slice(0, 4)) {
-        let bi = cand;
-        let mapped: {
-          position: THREE.Vector3;
-          rotation: THREE.Quaternion;
-          snap: { point: THREE.Vector3; normal: THREE.Vector3; index: number };
-        } | null = null;
-        for (let pass = 0; pass < 3; pass++) {
-          const m = toBindSpace(bi, c.matrixWorld);
-          const placedHere = placeCollider(c.shape, new THREE.Matrix4().compose(m.position, m.rotation, new THREE.Vector3(1, 1, 1)));
-          // Nearest skin to the solid's core, refined once from the first skin point found.
-          let snap = skinContacts.snapToSkin(m.position, (bound + 30) / 1000);
-          if (snap) snap = skinContacts.snapToSkin(placedCorePoint(placedHere, snap.point), (bound + 30) / 1000) ?? snap;
-          if (!snap) break;
-          const dom = dominantCoreBone(snap.index, bi);
-          if (dom === bi) {
-            mapped = { ...m, snap };
-            break;
-          }
-          bi = dom;
-        }
-        if (!mapped || pushedBones.has(bi)) continue;
-        pushedBones.add(bi);
-        const { position, rotation, snap } = mapped;
-        const placed = placeCollider(c.shape, new THREE.Matrix4().compose(position, rotation, new THREE.Vector3(1, 1, 1)));
-        // Not touching yet: the solid is farther from the nearest skin than its bulge ring reaches.
-        if (placedSignedDistanceMm(placed, snap.point) > 3 * shapeBulgeWidthMm(c.shape)) continue;
-        list.push({
-          id: allowMultiBone ? `${c.id}:${bi}` : c.id,
-          mode: 'shape',
-          worldPoint: snap.point,
-          normal: snap.normal,
-          space: 'model',
-          radiusMm: Math.min(150, bound + 4 * shapeBulgeWidthMm(c.shape)),
-          shape: c.shape,
-          shapeCenter: position,
-          shapeRotation: rotation,
-          springShare: SHAPE_CONTACT_SPRING_SHARE,
-          recoverySec: 0.2,
-          adultOnly: c.adultOnly,
-        });
-        if (!allowMultiBone) break;
-      }
-    }
-    // Soft bodies pressing on each other: each one's skin flattens against the plane between them.
-    for (const p of softTissue?.pairContacts() ?? []) {
-      for (const [id, dir] of [
-        [p.a, -1],
-        [p.b, 1],
-      ] as const) {
-        const body = softTissue?.list().find((b) => b.id === id);
-        if (!body) continue;
-        // Plane through the meeting point facing this body (its local +Y towards the body).
-        const n = p.normal.clone().multiplyScalar(-dir);
-        const rot = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
-        const world = new THREE.Matrix4().compose(p.point, rot, new THREE.Vector3(1, 1, 1));
-        const { position, rotation } = toBindSpace(body.boneIndex, world);
-        const snap = skinContacts.snapToSkin(position, 0.06);
-        if (!snap) continue;
-        list.push({
-          id: `pair:${p.a}:${p.b}:${id}`,
-          mode: 'shape',
-          worldPoint: snap.point,
-          normal: snap.normal,
-          space: 'model',
-          radiusMm: Math.min(150, body.tissueRadiusMm * 1.6),
-          shape: { kind: 'plane', radiusMm: 1 },
-          shapeCenter: position,
-          shapeRotation: rotation,
-          // The springs were already pushed apart; the skin flattens on what is left.
-          springShare: 0,
-          recoverySec: 0.2,
-        });
-      }
-    }
-    skinContacts.setSourceContacts('scene-colliders', list);
-  };
+  const colliderContacts = createRigColliderContacts({
+    allowAdultContent,
+    parametricProp,
+    paramBodyMesh,
+    getOrificeRegistry: () => orificeRegistry,
+    sceneObjectsColliders: () => sceneObjects.colliders,
+    skeleton,
+    torsoMesh,
+    torsoGeo,
+    coreBoneCount: bones.length,
+    coreSearchBones,
+    getSoftTissue: () => softTissue,
+    getSkinContacts: () => skinContacts,
+  });
+  const { exportedColliderProviders, getExportedColliders, activeSceneColliders, updateColliderSkinContacts } = colliderContacts;
 
   // Detail sizing for attachments (T-2531): one live object shared through ctx.style.detail, updated in place when the
   // preset or the distance LOD changes, so an add-on re-sizes its parts on its next update.
@@ -3628,72 +2611,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         })
       : undefined;
 
-  // Toggleable Anatomy Debug Overlay (41 bones + 12 muscle groups + wireframe)
-  const debugOverlayGroup = new THREE.Group();
-  debugOverlayGroup.name = 'anatomy_debug_overlay';
-  debugOverlayGroup.userData.isDebugOverlay = true;
-  debugOverlayGroup.visible = false;
-  root.add(debugOverlayGroup);
-
-  const bonesOverlayGroup = new THREE.Group();
-  bonesOverlayGroup.name = 'bones_overlay';
-  bonesOverlayGroup.visible = false;
-  debugOverlayGroup.add(bonesOverlayGroup);
-
-  const jointDotGeo = trackGeo(new THREE.SphereGeometry(0.0075, 10, 8));
-  const jointDotMat = trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8', depthTest: false, transparent: true, opacity: 0.9 }));
-  const jointDots: THREE.Mesh[] = [];
-  for (let i = 0; i < bones.length; i++) {
-    const dot = new THREE.Mesh(jointDotGeo, jointDotMat);
-    dot.renderOrder = 999;
-    bonesOverlayGroup.add(dot);
-    jointDots.push(dot);
-  }
-  const boneLinkPairs: [number, number][] = [];
-  for (let i = 0; i < parents.length; i++) {
-    if (parents[i]! >= 0) boneLinkPairs.push([parents[i]!, i]);
-  }
-  const boneLinePos = new Float32Array(boneLinkPairs.length * 6);
-  const boneLineGeo = trackGeo(new THREE.BufferGeometry());
-  boneLineGeo.setAttribute('position', new THREE.BufferAttribute(boneLinePos, 3));
-  const boneLineMat = trackMat(new THREE.LineBasicMaterial({ color: '#7dd3fc', depthTest: false, transparent: true, opacity: 0.9 }));
-  const boneLines = new THREE.LineSegments(boneLineGeo, boneLineMat);
-  boneLines.renderOrder = 998;
-  bonesOverlayGroup.add(boneLines);
-
-  const musclesOverlayGroup = new THREE.Group();
-  musclesOverlayGroup.name = 'muscles_overlay';
-  musclesOverlayGroup.visible = false;
-  debugOverlayGroup.add(musclesOverlayGroup);
-
-  const muscleSphereGeo = trackGeo(new THREE.SphereGeometry(0.022, 12, 10));
-  const muscleSpecs: {
-    key: keyof AnatomyTelemetry['muscles'];
-    boneIdx: number;
-    offset: [number, number, number];
-    scale: [number, number, number];
-  }[] = [
-    { key: 'orbicularisOris', boneIdx: 4, offset: [0, ev.eyeCenterL.y - headJoint.y - 0.056, 0.11], scale: [1.1, 0.65, 0.65] },
-    { key: 'buccinator', boneIdx: 4, offset: [0.036, ev.eyeCenterL.y - headJoint.y - 0.048, 0.088], scale: [0.65, 0.75, 0.75] },
-    { key: 'masseter', boneIdx: 4, offset: [-0.042, ev.eyeCenterL.y - headJoint.y - 0.055, 0.06], scale: [0.65, 0.95, 0.75] },
-    { key: 'sternocleidomastoid', boneIdx: 3, offset: [0.024, 0.04, 0.022], scale: [0.5, 1.8, 0.55] },
-    { key: 'diaphragm', boneIdx: 2, offset: [0, -0.02, 0.095], scale: [3.2, 1.35, 1.2] },
-    { key: 'deltoidL', boneIdx: 6, offset: [0.02, 0.01, 0], scale: [1.4, 1.5, 1.4] },
-    { key: 'deltoidR', boneIdx: 10, offset: [-0.02, 0.01, 0], scale: [1.4, 1.5, 1.4] },
-    { key: 'bicepsL', boneIdx: 6, offset: [0.075, -0.075, 0.015], scale: [1.1, 1.9, 1.1] },
-    { key: 'bicepsR', boneIdx: 10, offset: [-0.075, -0.075, 0.015], scale: [1.1, 1.9, 1.1] },
-    { key: 'forearmFlexorsL', boneIdx: 7, offset: [0.065, -0.06, 0.05], scale: [0.95, 1.8, 0.95] },
-    { key: 'forearmFlexorsR', boneIdx: 11, offset: [-0.065, -0.06, 0.05], scale: [0.95, 1.8, 0.95] },
-    { key: 'quadricepsL', boneIdx: 13, offset: [0, -0.18, 0.03], scale: [1.6, 3.6, 1.5] },
-    { key: 'quadricepsR', boneIdx: 16, offset: [0, -0.18, 0.03], scale: [1.6, 3.6, 1.5] },
-  ];
-  const muscleIndicators = muscleSpecs.map((ms) => {
-    const mat = trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.45, depthTest: false }));
-    const mesh = new THREE.Mesh(muscleSphereGeo, mat);
-    mesh.scale.set(...ms.scale);
-    mesh.renderOrder = 997;
-    musclesOverlayGroup.add(mesh);
-    return { ...ms, mesh, mat };
+  const debugOverlay = createRigDebugOverlay({
+    root,
+    bones,
+    parents,
+    eyeCenterLY: ev.eyeCenterL.y,
+    headJointY: headJoint.y,
+    trackGeo,
+    trackMat,
   });
 
   const gesture = new GestureTransition(bones, extensionBones);
@@ -3922,25 +2847,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   syncExpressions(0, 0, null);
 
   // 7. A-Pose-Aware Skeleton Pose Retargeting
-  const tmpParentQ = new THREE.Quaternion();
-  const tmpTargetDir = new THREE.Vector3();
-  const tmpLocalDir = new THREE.Vector3();
-  const tmpRotQ = new THREE.Quaternion();
-
-  const aimBoneToward = (boneIdx: number, worldDir: THREE.Vector3, slerpAlpha = 1.0) => {
-    const restDir = restWorldDirs[boneIdx];
-    const bone = bones[boneIdx];
-    const parentIdx = parents[boneIdx]!;
-    if (!restDir || !bone || parentIdx < 0) return;
-
-    bones[parentIdx]!.getWorldQuaternion(tmpParentQ);
-    tmpLocalDir.copy(worldDir).normalize().applyQuaternion(tmpParentQ.invert());
-    tmpRotQ.setFromUnitVectors(restDir, tmpLocalDir);
-    if (slerpAlpha < 0.999) bone.quaternion.slerp(tmpRotQ, slerpAlpha);
-    else bone.quaternion.copy(tmpRotQ);
-    bone.updateMatrixWorld(true);
-  };
-
   let matrixWorldTick = 0;
   let syncedMatrixWorldTick = -1;
   const ensureMatrixWorld = (force = false) => {
@@ -3950,124 +2856,34 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     }
   };
   let prevSkinTouched = 0;
-
-  const hipDepth = fittedHipDepth(ev, restWorldPositions);
-  const applyPose = (pose: SkeletonPose) => {
-    matrixWorldTick++;
-    lastPose = pose;
-    if (!explicitBodyLoopSet) bodyController.setAnimationState({ bodyLoop: 'pose-static' });
-    for (const b of bones) b.quaternion.identity();
-    bones[0]!.position.copy(restWorldPositions[0]!);
-    ensureMatrixWorld(true);
-
-    const midHipY = (pose.rHip.y + pose.lHip.y) * 0.5;
-    const midHipX = (pose.rHip.x + pose.lHip.x) * 0.5;
-    const midShX = (pose.rShoulder.x + pose.lShoulder.x) * 0.5;
-
-    // Side-view source poses encode travel in screen X. Sending that directly
-    // to world X twists one shoulder across the torso. Recover heading from
-    // the eye/nose offset used by the pose library, fading with foreshortening.
-    const facing = clamp(((pose.lEye.x + pose.rEye.x) * 0.5 - pose.nose.x) / 0.006, -1, 1);
-    const side = facing * clamp((0.16 - Math.abs(pose.lShoulder.x - pose.rShoulder.x)) / 0.1, 0, 1);
-    const lateral = 1 - Math.abs(side);
-    const spineLeanX = lateral * clamp((midShX - midHipX) * 1.6, -0.35, 0.35);
-    const torsoPitch = side * Math.atan2(midShX - midHipX, Math.max(0.01, midHipY - (pose.lShoulder.y + pose.rShoulder.y) * 0.5));
-    const hipDrop = clamp((midHipY - 0.508) * 1.4, -0.1, 0.45);
-    bones[0]!.position.y = restWorldPositions[0]!.y - hipDrop * 0.45;
-    // A horizontal trunk moves as a unit. Flex the spine only on the
-    // approach to horizontal, keeping the pelvis and ribs aligned at full reach.
-    const flex = 0.2 * torsoPitch * Math.cos(torsoPitch) ** 2;
-    bones[0]!.rotation.x = torsoPitch - flex;
-    bones[1]!.rotation.x = flex + (hipDrop > 0.04 ? lateral * hipDrop * 0.35 : 0);
-    bones[1]!.rotation.z = -spineLeanX;
-    root.updateMatrixWorld(true);
-
-    const headYaw = clamp((pose.nose.x - pose.neck.x) * 2.2, -0.42, 0.42);
-    const headPitch = clamp((pose.nose.y - (pose.neck.y - 0.072)) * 1.8, -0.28, 0.32);
-    bones[4]!.rotation.set(headPitch, headYaw, clamp(-spineLeanX * 0.25, -0.2, 0.2));
-
-    const dir2d = (a: { x: number; y: number }, b: { x: number; y: number }, zBias: number, spread = 0, frontSpread = 0) =>
-      tmpTargetDir.set(lateral * (b.x - a.x + frontSpread) + Math.abs(side) * spread, a.y - b.y, lateral * zBias + side * (b.x - a.x)).normalize();
-
-    // Common forward travel of both knees on a lowered pelvis depicts a
-    // seat in profile. Use that travel for depth and leave the knees apart.
-    // A front squat or a single lifted knee retains its drawn separation.
-    const forward = Math.min((pose.lKnee.x - pose.lHip.x) * facing, (pose.rKnee.x - pose.rHip.x) * facing);
-    const seat = THREE.MathUtils.smoothstep(forward, 0.045, 0.11) * THREE.MathUtils.smoothstep(hipDrop, 0.06, 0.145);
-    const bendZ = clamp(hipDrop * 1.15, 0, 0.95);
-    const lower = (a: SkeletonPose['lHip'], b: SkeletonPose['lKnee'], bias: number, width: number) =>
-      dir2d(a, b, bias, 0, seat * (width - (b.x - a.x)));
-    aimBoneToward(13, lower(pose.lHip, pose.lKnee, bendZ, 0.04), 0.95);
-    aimBoneToward(14, lower(pose.lKnee, pose.lAnkle, -bendZ * 0.72, 0.01), 0.95);
-    aimBoneToward(16, lower(pose.rHip, pose.rKnee, bendZ, -0.04), 0.95);
-    aimBoneToward(17, lower(pose.rKnee, pose.rAnkle, -bendZ * 0.72, -0.01), 0.95);
-
-    const guide = (left: boolean, goal: THREE.Vector3) => guideSeatedWrist(goal, pose, left, seat, facing, hipDepth, restWorldPositions, root, bones);
-    const left = projectBentArm(pose, true, lateral, restWorldPositions, pal.armScale ?? 1, hipDepth);
-    const right = projectBentArm(pose, false, lateral, restWorldPositions, pal.armScale ?? 1, hipDepth);
-    aimBoneToward(6, dir2d(pose.lShoulder, pose.lElbow, left.upperZ, 0.052, left.outward), 0.92);
-    aimBoneToward(7, guide(true, dir2d(pose.lElbow, pose.lWrist, left.lowerZ, 0, left.returnX)), 0.95);
-    aimBoneToward(10, dir2d(pose.rShoulder, pose.rElbow, right.upperZ, -0.052, right.outward), 0.92);
-    aimBoneToward(11, guide(false, dir2d(pose.rElbow, pose.rWrist, right.lowerZ, 0, right.returnX)), 0.95);
-
-    // Cross-legged seats have tucked ankles rather than level feet on a
-    // chair baseline. Read the drawn landmarks for replacement trunks.
-    const tucked =
-      topologyMetrics.hideBipedalLegs &&
-      hipDrop > 0.15 &&
-      pose.lKnee.x > pose.lHip.x &&
-      pose.rKnee.x < pose.rHip.x &&
-      Math.abs(pose.lAnkle.x - pose.rAnkle.x) < 0.08 &&
-      Math.max(pose.lAnkle.y, pose.rAnkle.y) < 0.86;
-    const support = fitStance(pose, lateral, root, bones, seat);
-    bodyController.capturePose(support, seat, tucked);
-    // A caller can draw immediately after applyPose, before the first tick.
-    // Fit that frame too, after capturing the uncorrected animation source.
-    if (pose !== BUILTIN_POSES['pushup-low'])
-      clearance.apply(leftHandIkTargetWorld || animationTargets.left ? 0 : 1, rightHandIkTargetWorld || animationTargets.right ? 0 : 1);
-    ensureMatrixWorld(true);
-  };
+  const { aimBoneToward, applyPose } = createRigPoseRetargeter({
+    root,
+    bones,
+    parents,
+    restWorldPositions,
+    restWorldDirs,
+    ev,
+    pal,
+    hideBipedalLegs: topologyMetrics.hideBipedalLegs,
+    bodyController,
+    clearance,
+    isExplicitBodyLoopSet: () => explicitBodyLoopSet,
+    hasHandIkLeft: () => !!(leftHandIkTargetWorld || animationTargets.left),
+    hasHandIkRight: () => !!(rightHandIkTargetWorld || animationTargets.right),
+    onPoseApplied: (p) => {
+      lastPose = p;
+    },
+    ensureMatrixWorld,
+    markMatrixWorldDirty: () => {
+      matrixWorldTick++;
+    },
+  });
 
   let stateBreathExertion = pal.exertionPct ?? 15;
   let stateHeartRateOverride: number | undefined;
   let stateFlushOverride: number | undefined;
 
-  const updateOverlayVisuals = (telemetry: AnatomyTelemetry) => {
-    if (bonesOverlayGroup.visible) {
-      for (let i = 0; i < bones.length; i++) {
-        bones[i]!.getWorldPosition(jointDots[i]!.position);
-      }
-      for (let k = 0; k < boneLinkPairs.length; k++) {
-        const [pa, ch] = boneLinkPairs[k]!;
-        const pA = jointDots[pa]!.position;
-        const pB = jointDots[ch]!.position;
-        boneLinePos[k * 6] = pA.x;
-        boneLinePos[k * 6 + 1] = pA.y;
-        boneLinePos[k * 6 + 2] = pA.z;
-        boneLinePos[k * 6 + 3] = pB.x;
-        boneLinePos[k * 6 + 4] = pB.y;
-        boneLinePos[k * 6 + 5] = pB.z;
-      }
-      (boneLineGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    }
-    if (musclesOverlayGroup.visible) {
-      const tmpW = new THREE.Vector3();
-      const tmpQ = new THREE.Quaternion();
-      const coolCol = new THREE.Color('#38bdf8');
-      const warmCol = new THREE.Color('#f59e0b');
-      const hotCol = new THREE.Color('#ef4444');
-      for (const mi of muscleIndicators) {
-        bones[mi.boneIdx]!.getWorldPosition(tmpW);
-        bones[mi.boneIdx]!.getWorldQuaternion(tmpQ);
-        mi.mesh.position.copy(tmpW).add(new THREE.Vector3(...mi.offset).applyQuaternion(tmpQ));
-        mi.mesh.quaternion.copy(tmpQ);
-        const load = clamp(telemetry.muscles[mi.key], 0, 1);
-        if (load < 0.5) mi.mat.color.copy(coolCol).lerp(warmCol, load * 2);
-        else mi.mat.color.copy(warmCol).lerp(hotCol, (load - 0.5) * 2);
-        mi.mat.opacity = 0.25 + load * 0.6;
-      }
-    }
-  };
+  const updateOverlayVisuals = (telemetry: AnatomyTelemetry) => debugOverlay.update(telemetry);
 
   const baseChestScaleY = 1.0;
   const _wTmpA = new THREE.Vector3();
@@ -4599,7 +3415,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         }
         digestiveStudy?.update(sampleMouthCenter(), internalOrgansController.getOrganFillState());
       }
-      if (debugOverlayGroup.visible) updateOverlayVisuals(telemetry);
+      if (debugOverlay.group.visible) updateOverlayVisuals(telemetry);
       void _wTmpD;
     }
     shadeProxies.refresh();
@@ -4607,113 +3423,28 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     syncInkMarks();
   };
 
-  // Named skin sites (soft-body ids, chest/pelvis anchors, belly, sternum) plus a tangent offset, snapped to the skin.
-  const resolveSkinSite = (site: string, offsetMm: { u?: number; v?: number } = {}): Rig3DSkinSite | null => {
-    const base = skinSites.get(site);
-    if (!base || !skinContacts) return null;
-    const n = base.normal.clone().normalize();
-    const up = Math.abs(n.y) > 0.92 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
-    const u = new THREE.Vector3().crossVectors(up, n).normalize();
-    const v = new THREE.Vector3().crossVectors(n, u).normalize();
-    const target = base.point
-      .clone()
-      .addScaledVector(u, clamp(offsetMm.u ?? 0, -120, 120) * 0.001)
-      .addScaledVector(v, clamp(offsetMm.v ?? 0, -120, 120) * 0.001);
-    const snap = skinContacts.snapToSkin(target, 0.05);
-    if (!snap) return null;
-    // World position through the vertex's own skinning at the current pose.
-    ensureMatrixWorld();
-    const worldPoint = snap.point.clone();
-    torsoMesh.applyBoneTransform(snap.index, worldPoint);
-    worldPoint.applyMatrix4(torsoMesh.matrixWorld);
-    const tip = snap.point.clone().addScaledVector(snap.normal, 0.01).applyMatrix4(torsoMesh.bindMatrix);
-    const si = torsoGeo.getAttribute('skinIndex') as THREE.BufferAttribute;
-    const sw = torsoGeo.getAttribute('skinWeight') as THREE.BufferAttribute;
-    const m = new THREE.Matrix4();
-    const acc = new THREE.Vector3();
-    const tmp = new THREE.Vector3();
-    for (let k = 0; k < 4; k++) {
-      const w = sw.getComponent(snap.index, k);
-      if (w <= 0) continue;
-      const bi = si.getComponent(snap.index, k);
-      const bone = skeleton.bones[bi];
-      if (!bone) continue;
-      m.multiplyMatrices(bone.matrixWorld, skeleton.boneInverses[bi]!);
-      acc.addScaledVector(tmp.copy(tip).applyMatrix4(m), w);
-    }
-    const worldNormal = acc.sub(worldPoint).normalize();
-    return { modelPoint: snap.point, modelNormal: snap.normal, worldPoint, worldNormal };
-  };
+  const resolveSkinSite = (site: string, offsetMm: { u?: number; v?: number } = {}): Rig3DSkinSite | null =>
+    resolveRigSkinSite({ site, offsetMm, skinSites, skinContacts, torsoMesh, torsoGeo, skeleton, ensureMatrixWorld });
 
+  const readJointWorldPositions = createJointWorldReader({
+    bones,
+    ev,
+    headJoint,
+    headRx,
+    lEyeMesh,
+    rEyeMesh,
+    pal,
+    hideBipedalLegs: topologyMetrics.hideBipedalLegs,
+    leftFoot,
+    rightFoot,
+    hasResidual,
+    ensureMatrixWorld,
+  });
   function getJointWorldPositions(): JointWorldMap {
-    ensureMatrixWorld();
-    const out: JointWorldMap = {};
-    const wp = (boneIdx: number) => bones[boneIdx]!.getWorldPosition(new THREE.Vector3());
-
-    out.neck = wp(3);
-    out.head = wp(4);
-    out.rShoulder = wp(10);
-    out.rElbow = wp(11);
-    out.rWrist = wp(12);
-    out.lShoulder = wp(6);
-    out.lElbow = wp(7);
-    out.lWrist = wp(8);
-    out.lHip = wp(13);
-    out.rHip = wp(16);
-    if (!topologyMetrics.hideBipedalLegs) {
-      out.lKnee = wp(14);
-      out.rKnee = wp(17);
-    }
-    if (leftFoot) out.lAnkle = wp(15);
-    if (rightFoot) out.rAnkle = wp(18);
-    if (hasResidual) {
-      if (pal.leftForearm === 'residual') delete out.lWrist;
-      if (pal.rightForearm === 'residual') delete out.rWrist;
-    }
-
-    const wHeadQ = bones[4]!.getWorldQuaternion(new THREE.Quaternion());
-    const noseLocal = new THREE.Vector3(0, ev.eyeCenterL.y - headJoint.y - 0.025, 0.112).applyQuaternion(wHeadQ);
-    out.nose = out.head.clone().add(noseLocal);
-    out.lEye = lEyeMesh.getWorldPosition(new THREE.Vector3());
-    out.rEye = rEyeMesh.getWorldPosition(new THREE.Vector3());
-    const earOffset = headRx * 0.96;
-    out.lEar = out.head.clone().add(new THREE.Vector3(earOffset, ev.eyeCenterL.y - headJoint.y - 0.005, -0.01).applyQuaternion(wHeadQ));
-    out.rEar = out.head.clone().add(new THREE.Vector3(-earOffset, ev.eyeCenterR.y - headJoint.y - 0.005, -0.01).applyQuaternion(wHeadQ));
-
-    return out as Partial<Record<HumanoidJointKey, THREE.Vector3>>;
+    return readJointWorldPositions();
   }
 
-  // Camera framing reads this every frame: a mesh's box is recomputed only when its positions changed (T-2554).
-  const boxVersion = new WeakMap<THREE.BufferGeometry, { attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute; version: number }>();
-  const worldBox = new THREE.Box3();
-  const getBoundingMetrics = () => {
-    ensureMatrixWorld();
-    const minY = 0;
-    const crownWorld = new THREE.Vector3(0, maxHy + 0.02, 0).applyMatrix4(headBone.matrixWorld);
-    let maxY = Math.max(crownWorld.y, 0.5);
-    headBone.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && obj.visible && obj.geometry && !obj.userData.isNonStructural) {
-        const g = obj.geometry as THREE.BufferGeometry;
-        const attr = g.getAttribute('position');
-        const seen = boxVersion.get(g);
-        if (!g.boundingBox || !attr || !seen || seen.attr !== attr || seen.version !== (attr as THREE.BufferAttribute).version) {
-          g.computeBoundingBox();
-          if (attr) boxVersion.set(g, { attr, version: (attr as THREE.BufferAttribute).version });
-        }
-        if (g.boundingBox) {
-          const b = worldBox.copy(g.boundingBox).applyMatrix4(obj.matrixWorld);
-          if (b.max.y > maxY) maxY = b.max.y;
-        }
-      }
-    });
-    const height = Math.max(0.4, maxY - minY);
-    return {
-      minY,
-      maxY,
-      centerY: minY + height * 0.5,
-      height,
-    };
-  };
+  const getBoundingMetrics = createBoundingMetricsReader({ headBone, maxHy, ensureMatrixWorld });
 
   const setExpression = (expr: string) => {
     activeExpr = expr;
@@ -4787,11 +3518,9 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       layerSelection = opts.anatomyLayer;
       syncAnatomyLayer();
     }
-    if (opts.showBones !== undefined) bonesOverlayGroup.visible = opts.showBones;
-    if (opts.showMuscles !== undefined) musclesOverlayGroup.visible = opts.showMuscles;
+    const visible = debugOverlay.setVisible(opts.showBones, opts.showMuscles);
     if (opts.wireframe !== undefined) skinMat.wireframe = opts.wireframe;
-    debugOverlayGroup.visible = bonesOverlayGroup.visible || musclesOverlayGroup.visible;
-    if (debugOverlayGroup.visible && lastTelemetry) updateOverlayVisuals(lastTelemetry);
+    if (visible && lastTelemetry) updateOverlayVisuals(lastTelemetry);
   };
 
   const getOralDebugMetrics = () => oralRig.getDebugMetrics();
@@ -4915,7 +3644,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       }
     }
     releasePortScene(root, true);
-    exportedColliderProviders.clear();
+    colliderContacts.clear();
     sceneObjects.dispose();
     orificeRegistry.dispose();
     releaseEndpoint?.();
@@ -4926,7 +3655,6 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     ownedSoftBodies.clear();
     skinAppendages?.dispose();
     skinAppendages = null;
-    sceneColliders.clear();
     softTissue?.dispose();
     softTissue = null;
   };
@@ -4972,6 +3700,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     digestiveStudy?.dispose();
     optics?.dispose();
     oralRig.dispose();
+    hairCtrl.dispose();
     spellProps.dispose();
     speciesController.dispose();
     equipment?.dispose();
@@ -5043,7 +3772,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   const previewPalette = (next: RigPalette): boolean => {
     // Compare like with like: the rig was built from the style-shaped palette.
     if (shapeProportions) next = styledProportions(next, profile);
-    if ((next.garmentEasePct ?? 0) !== currentEase || (next.garmentDrapePct ?? 0) !== currentDrape) return false;
+    if ((next.garmentEasePct ?? 0) !== wardrobe.currentEase || (next.garmentDrapePct ?? 0) !== wardrobe.currentDrape) return false;
     const a = pal as unknown as Record<string, unknown>;
     const b = next as unknown as Record<string, unknown>;
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
@@ -5126,7 +3855,7 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
   };
   if (boneBody) {
     headMesh.visible = torsoMesh.visible = lashMesh.visible = lEyeMesh.visible = rEyeMesh.visible = oralRig.group.visible = false;
-    hairSlots.root.visible = false;
+    hairCtrl.setVisible(false);
     if (headOutline) headOutline.visible = false;
     if (torsoOutline) torsoOutline.visible = false;
     // Bare bones applies to the skeletal rig's wardrobe in every view.
@@ -5344,21 +4073,8 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     setInspectionVisibility: rigInspection,
     getPortCullingStats: () => portSystem?.getCullingStats() ?? { totalPorts: 0, activeCanals: 0, culledCanals: 0, savedTriangles: 0 },
     addSkinContact: (contact) => skinContacts?.add(contact) ?? false,
-    setSceneColliders: (source: string, colliders: readonly Rig3DSceneCollider[]) => {
-      const key = String(source).slice(0, 60);
-      const valid: Rig3DSceneCollider[] = [];
-      for (const c of colliders ?? []) {
-        const shape = normalizeColliderShape(c?.shape);
-        // Any 16-number matrix (an add-on may bundle its own three.js, so no instanceof).
-        const el = (c?.matrixWorld as { elements?: ArrayLike<number> } | undefined)?.elements;
-        if (!shape || !el || el.length !== 16 || !Array.from(el).every(Number.isFinite) || typeof c.id !== 'string') continue;
-        if (c.adultOnly && !allowAdultContent) continue;
-        valid.push({ ...c, id: `${key}:${c.id.slice(0, 60)}`, shape, matrixWorld: new THREE.Matrix4().fromArray(Array.from(el)) });
-      }
-      if (valid.length) sceneColliders.set(key, valid);
-      else sceneColliders.delete(key);
-    },
-    getSceneColliders: () => activeSceneColliders().map((c) => ({ ...c, matrixWorld: c.matrixWorld.clone() })),
+    setSceneColliders: (source: string, colliders: readonly Rig3DSceneCollider[]) => colliderContacts.setSceneColliders(source, colliders),
+    getSceneColliders: () => colliderContacts.getSceneColliders(),
     removeSkinContact: (id) => skinContacts?.remove(id) ?? false,
     clearSkinContacts: (source) => skinContacts?.clear(source),
     getSkinContacts: () => skinContacts?.list() ?? [],
@@ -5428,15 +4144,14 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     refitGarments(ease, drape) {
       if (!supportsRefit || disposed || torsoDeformers.has(CHEST_SIZE_PREVIEW_DEFORMER)) return false;
       if (![ease, drape].every((v) => Number.isFinite(v) && Math.abs(v) <= 100)) return false;
-      if (currentEase === ease && currentDrape === drape) return true;
+      if (wardrobe.currentEase === ease && wardrobe.currentDrape === drape) return true;
       garments.cancel();
       if (fabric.count) fabric.reset();
       dressing?.cancel();
       adjustments?.beforeFit();
       const finish = measure('garment refit');
-      const easeChanged = currentEase !== ease;
-      currentEase = ease;
-      currentDrape = drape;
+      const easeChanged = wardrobe.currentEase !== ease;
+      wardrobe.setEaseDrape(ease, drape);
       for (const refit of refitters) refit(easeChanged);
       clearance.refit();
       swingClearance.refit();
@@ -5448,6 +4163,35 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
       inkMarks?.invalidate();
       syncInkMarks();
       finish();
+      return true;
+    },
+    updateHairLive: (nextPal) => {
+      if (disposed || boneBody || !!pal.wornHeadwear || !!pal.handlingHeadwear || !!nextPal.wornHeadwear || !!nextPal.handlingHeadwear) return false;
+      const ok = hairCtrl.rebuild(nextPal);
+      if (!ok) return false;
+      pal.hairStyle = nextPal.hairStyle;
+      pal.hairBangs = nextPal.hairBangs;
+      pal.hairBack = nextPal.hairBack;
+      pal.hairTexture = nextPal.hairTexture;
+      shadeProxies.invalidate();
+      shadeProxies.refresh();
+      inkLines.invalidate();
+      inkLines.refresh();
+      return true;
+    },
+    updateGarmentColorsLive: (nextPal) => {
+      if (disposed || isUncensoredAdult) return false;
+      const nextRamps = buildCharacterRamps(
+        { ...nextPal, top: nextPal.stowedJacket?.color ?? nextPal.top, eyeColor: nextPal.eyeColor ?? '#4f6d9a' },
+        (nextPal.skinUndertone as SkinUndertoneId | undefined) ?? 'neutral',
+        render,
+        phys.pumpFlush,
+      );
+      const ok = wardrobe.updateColors(nextPal, nextRamps);
+      if (!ok) return false;
+      pal.top = nextPal.top;
+      pal.bottom = nextPal.bottom;
+      pal.topAccent = nextPal.topAccent;
       return true;
     },
     setNailFinishes: (next) => setSkinNailFinishes(skinMat, next),

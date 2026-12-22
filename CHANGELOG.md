@@ -6,6 +6,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Changed
+- **Character Architecture Overhaul — Phase A (Modular Rig & Performance):**
+  - Modularized `apps/web/src/lib/rig3d/procedural-anime-rig.ts` (`5,490 → ~4,220` lines) by extracting 7 cohesive sub-modules (`rig-surface-math.ts`, `rig-debug-overlay.ts`, `rig-anchors-sites.ts`, `rig-collider-contacts.ts`, `rig-head-hair.ts`, `rig-wardrobe-builder.ts`, `rig-pose-retarget.ts`) with full re-export compatibility and zero changes to `lifesim-uncensored` hook contracts.
+  - Added incremental live update fast paths on `Rig3DInstance` (`updateHairLive` for hair style/bangs/back/texture swaps, `updateGarmentColorsLive` for top/bottom/accent color swaps) wired through `computeHairGeometrySignature` and `computeGarmentColorSignature` in `stage-rig-builder.ts` with safe fallbacks for headwear, shoe vertex colors, and uncensored mode.
+  - Added held-frame WebGL redraw skipping (`StageRenderCache`, `computeStageRenderKey`, `shouldSkipStageRedraw`) and hoisted per-frame scratch allocations in `stage-render-loop.ts`, paired with `forceRedraw` on `pinView()` / `Compare modes` captures.
+  - Added viewport- and GPU-adaptive `effectiveStagePixelRatio` in `studio-review.ts` (preserving desktop `studioPixelRatio` parity while capping mobile `< 640px` DPR at `<= 1.25` and stepping down slow GPUs with hysteresis).
+  - Added unit coverage in `apps/web/test/rig-phaseA-modular.test.ts`.
+
 ## [0.10.0-alpha.7] - 2026-12-22
 
 ### Changed

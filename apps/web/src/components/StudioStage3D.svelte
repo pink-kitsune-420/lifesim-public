@@ -62,7 +62,7 @@
     type SpriteClip,
   } from '../lib/rig2d';
   import { createMotionCadenceStepper, resolveEffectiveCadencePolicy, type CadenceOverride } from '../lib/presentation/motion-cadence';
-  import { studioPixelRatio, type StudioView } from '../lib/rig3d/studio-review';
+  import { effectiveStagePixelRatio, type StudioView } from '../lib/rig3d/studio-review';
   import { angleSet, angleSetsFor, presentationOfStudioRenderer } from '../lib/presentation/modes';
   import type { CastMember } from '../lib/rig2d/illustrated-cast';
   import type StudioClothing from './StudioClothing.svelte';
@@ -91,6 +91,7 @@
   import {
     createCurvatureMaterial,
     createIsophoteMaterial,
+    createStageRenderCache,
     drawSingleActorStageFrame,
     FlatAnimeLineartPass,
     initStageWebGL,
@@ -377,9 +378,13 @@
     lastDetailFocusMs = 0,
     lastAnatomyStatsMs = 0;
   const motionStepper = createMotionCadenceStepper();
+  const renderCache = createStageRenderCache();
   let lastMotionPoseKey = '';
   let rigSceneVersion = 0;
   let lastObservedRig: Rig3DInstance | null = null;
+  let steadyFrameMs = 16;
+  let steadyDrawnSamples = 0;
+  let slowGpuMode = false;
   const qualityState = { rig: null as unknown, rebuilds: -1, contacts: false, last: null as MeshQualityReport | null };
   let disposed = false,
     sliderPointer: number | null = null,
@@ -413,6 +418,11 @@
     isDraggingSlider: () => sliderPointer !== null,
     cancelWardrobe: () => wardrobe?.cancel(),
     applyLighting: (render) => applyStudioLightingPreset({ renderer, scene, hemiLight, keyLight, rimLight, fillLight }, render),
+    onLiveUpdate: () => {
+      rigSceneVersion++;
+      reset2DPaintCache();
+      renderCache.lastKey = '';
+    },
     getRegistryMeta: editor ? (id) => editor.registry.get(id) : undefined,
   });
 
@@ -477,13 +487,16 @@
 
   function sizeViewport(desiredNear: number) {
     const { cw, ch } = camInput.getCanvasBounds();
-    const full = dragRatio ?? studioPixelRatio(window.devicePixelRatio);
+    const adaptiveMs = slowGpuMode ? steadyFrameMs : undefined;
+    const full = dragRatio ?? effectiveStagePixelRatio(window.devicePixelRatio, cw, undefined, adaptiveMs);
     const pixelRatio = paired?.session.nativePlayback && !paired.session.paused ? Math.min(full, Math.max(1, window.devicePixelRatio)) : full;
+    let resized = false;
     if (
       canvasEl &&
       (renderer!.getPixelRatio() !== pixelRatio || canvasEl.width !== Math.floor(cw * pixelRatio) || canvasEl.height !== Math.floor(ch * pixelRatio))
     ) {
       renderer!.setDrawingBufferSize(cw, ch, pixelRatio);
+      resized = true;
     }
     const aspect = cw / ch;
     if (Math.abs(camera!.near - desiredNear) > desiredNear * 0.15 || Math.abs(camera!.aspect - aspect) > 1e-4) {
@@ -491,10 +504,10 @@
       camera!.near = desiredNear;
       camera!.updateProjectionMatrix();
     }
-    return { cw, ch };
+    return { cw, ch, pixelRatio, resized };
   }
 
-  function drawFrame(nowMs: number) {
+  function drawFrame(nowMs: number, forceRedraw = false) {
     const rig = rigCtrl.rig;
     if (disposed) return;
     if (!renderer || !scene || !camera || !rig || is2DFallback) {
@@ -503,7 +516,12 @@
     }
     if (pendingInput) {
       pendingInput = false;
-      dragRatio ??= studioPixelRatio(window.devicePixelRatio, frameCostMs);
+      dragRatio ??= effectiveStagePixelRatio(
+        window.devicePixelRatio,
+        camInput.getCanvasBounds().cw,
+        frameCostMs,
+        slowGpuMode ? steadyFrameMs : undefined,
+      );
       rigCtrl.scheduler.request();
     }
     const frameMs = nowMs - prevMs;
@@ -519,10 +537,12 @@
       lastObservedRig = rig;
       rigSceneVersion++;
       reset2DPaintCache();
+      renderCache.lastKey = '';
     }
     if (stepRes.advanced) rigSceneVersion++;
 
     if (paired) {
+      renderCache.lastKey = '';
       drawPairedStageFrame({
         paired,
         stepDt,
@@ -571,6 +591,8 @@
       return;
     }
     if (!playback?.paused) drawingSeconds += stepDt * (playback?.speed ?? 1);
+    const prevDrawn = renderCache.drawnFrames;
+    const drawStartMs = performance.now();
     drawSingleActorStageFrame({
       rig,
       rigCtrl,
@@ -603,6 +625,8 @@
       fabricBlockedByTrack: !!editor?.track.scrubbing || !!(editor?.track.preview && !editor.track.playing),
       stepDt,
       stepAdvanced: stepRes.advanced,
+      forceRedraw,
+      renderCache,
       idCacheVersion: rigSceneVersion,
       dt,
       animElapsed,
@@ -682,6 +706,15 @@
       },
       onFrameStep,
     });
+    if (renderCache.drawnFrames > prevDrawn && !isFlat2D && dragRatio === null) {
+      const workMs = performance.now() - drawStartMs;
+      if (workMs > 0 && workMs < 250) {
+        steadyFrameMs = steadyDrawnSamples === 0 ? workMs : steadyFrameMs + 0.15 * (workMs - steadyFrameMs);
+        steadyDrawnSamples++;
+        if (!slowGpuMode && steadyDrawnSamples >= 20 && steadyFrameMs > 44) slowGpuMode = true;
+        else if (slowGpuMode && steadyFrameMs < 28) slowGpuMode = false;
+      }
+    }
   }
 
   function renderFrame(nowMs: number) {
@@ -742,6 +775,7 @@
     if (rigCtrl.rig) rigCtrl.rig.root.visible = true;
     camInput.applyView(view);
     autoSpin = spin;
+    renderCache.lastKey = '';
     startMs += performance.now() - started;
     prevMs = 0;
   }
@@ -801,7 +835,12 @@
     if (sliderPointer === null && e.target instanceof HTMLInputElement && e.target.type === 'range') rigCtrl.scheduler.settleNow();
   };
 
+  const onContextRestored = () => {
+    renderCache.lastKey = '';
+    reset2DPaintCache();
+  };
   onMount(() => {
+    canvasEl?.addEventListener('webglcontextrestored', onContextRestored);
     const offOuter = onOuterwearChange(() => {
       rigCtrl.markHooksChanged();
       requestRebuild();
@@ -837,6 +876,7 @@
     window.addEventListener('blur', camInput.abandon, true);
     window.addEventListener('blur', onSliderEnd);
     return () => {
+      canvasEl?.removeEventListener('webglcontextrestored', onContextRestored);
       offOuter();
       offMod();
       offEd();
@@ -978,8 +1018,9 @@
     }
   });
   $effect(() => {
-    void [sculpting, clothing, touchToolMode, sectionOpen, inspection];
+    void [sculpting, clothing, touchToolMode, sectionOpen, inspection, flat2DStyle, rendererKind, art.id, activeRenderStyleId, compareModesOpen];
     rigSceneVersion++;
+    renderCache.lastKey = '';
   });
   $effect(() => {
     void [snapping, viewAngleSet, autoSpin];
@@ -1044,7 +1085,8 @@
         expressionOverride,
         redrawMain: () => {
           reset2DPaintCache();
-          drawFrame(performance.now());
+          renderCache.lastKey = '';
+          drawFrame(performance.now(), true);
         },
       });
     } finally {
@@ -1134,7 +1176,7 @@
         compareMessage = 'Wait for the model to finish updating, then pin again.';
         return;
       }
-      if (passMode !== 'openpose' && !is2DFallback) drawFrame(performance.now());
+      if (passMode !== 'openpose' && !is2DFallback) drawFrame(performance.now(), true);
       const image = captureCanvasReferenceDataUrl({
         baseCanvas: canvas,
         overlayCanvas: overlay2DCanvasEl,

@@ -247,6 +247,116 @@ export function applyPixelPostPassIfNeeded(params: {
   }
 }
 
+const FULL_OVERVIEW_LANDMARK_IDS = new Set(['nipple', 'labia-majora', 'vaginal', 'shaft', 'scrotum', 'anal']);
+const _lmToCam = new THREE.Vector3();
+const _lmNdc = new THREE.Vector3();
+const _frameCamTarget = new THREE.Vector3();
+const _depthTarget = new THREE.Vector3();
+const _blackBg = new THREE.Color('#000000');
+const _originVec = new THREE.Vector3(0, 0, 0);
+const _frameHidden: { obj: THREE.Object3D; vis: boolean }[] = [];
+const _frameSavedMats: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
+const _frameOutlineSaves: { mat: THREE.ShaderMaterial; col: THREE.Color }[] = [];
+
+export interface StageRenderCache {
+  lastKey: string;
+  drawnFrames: number;
+  skippedFrames: number;
+}
+
+export function createStageRenderCache(): StageRenderCache {
+  return { lastKey: '', drawnFrames: 0, skippedFrames: 0 };
+}
+
+export function computeStageRenderKey(params: {
+  idCacheVersion?: number;
+  cw: number;
+  ch: number;
+  pixelRatio: number;
+  liveYaw: number;
+  effPitchDeg: number;
+  liveZoom: number;
+  livePanX: number;
+  livePanY: number;
+  cameraMode: Rig3DCameraPreset;
+  inspectionPortId: string;
+  isFlat2D: boolean;
+  illustrated: boolean;
+  flat2DStyle: Flat2DRenderStyle;
+  flat2DFraming: Flat2DFramingMode;
+  flat2DShowVitals: boolean;
+  flat2DShowSkeleton: boolean;
+  showTailAside: boolean;
+  showAiPolish2D: boolean;
+  polishCount: number;
+  polishStatus: AiPolish2DStatus;
+  artId: string;
+  renderStyleId?: string;
+  viewAngleSet: string;
+  drawingSeconds: number;
+  expressionOverride?: string;
+  inspectionSig: string;
+  anatomyLabelMode: 'off' | 'hover' | 'all';
+  hasActiveFluids: boolean;
+  draw2D: boolean;
+  fallback: DrawingFallbackReason;
+}): string {
+  return [
+    params.idCacheVersion ?? -1,
+    params.cw,
+    params.ch,
+    params.pixelRatio.toFixed(2),
+    params.liveYaw.toFixed(3),
+    params.effPitchDeg.toFixed(3),
+    params.liveZoom.toFixed(4),
+    params.livePanX.toFixed(4),
+    params.livePanY.toFixed(4),
+    params.cameraMode,
+    params.inspectionPortId,
+    params.isFlat2D ? 1 : 0,
+    params.illustrated ? 1 : 0,
+    params.flat2DStyle,
+    params.flat2DFraming,
+    params.flat2DShowVitals ? 1 : 0,
+    params.flat2DShowSkeleton ? 1 : 0,
+    params.showTailAside ? 1 : 0,
+    params.showAiPolish2D ? 1 : 0,
+    params.polishCount,
+    params.polishStatus,
+    params.artId,
+    params.renderStyleId ?? '',
+    params.viewAngleSet,
+    params.drawingSeconds.toFixed(4),
+    params.expressionOverride ?? '',
+    params.inspectionSig,
+    params.anatomyLabelMode,
+    params.hasActiveFluids ? 1 : 0,
+    params.draw2D ? 1 : 0,
+    params.fallback ?? '',
+  ].join('|');
+}
+
+export function shouldSkipStageRedraw(params: {
+  forceRedraw?: boolean;
+  stepAdvanced?: boolean;
+  sculpting: boolean;
+  clothing: boolean;
+  hasFlight: boolean;
+  interiorActive: boolean;
+  passMode: RenderPassMode | Rig3DInspectionPass;
+  isGhostActor: boolean;
+  resized: boolean;
+  renderKey: string;
+  lastKey: string;
+}): boolean {
+  if (params.forceRedraw) return false;
+  if (params.stepAdvanced !== false) return false;
+  if (params.sculpting || params.clothing || params.hasFlight || params.interiorActive) return false;
+  if (params.passMode !== 'color') return false;
+  if (params.isGhostActor || params.resized) return false;
+  return params.lastKey !== '' && params.renderKey === params.lastKey;
+}
+
 export function projectAnatomyLandmarksToViewport(params: {
   rawLms: readonly Rig3DAnatomyLandmark[];
   activeCam: THREE.Camera;
@@ -258,7 +368,6 @@ export function projectAnatomyLandmarksToViewport(params: {
   anatomyLabelMode: 'off' | 'hover' | 'all';
 }): ProjectedLandmark[] {
   const { rawLms, activeCam, cameraMode, inspectionPortId, liveZoom, cw, ch, anatomyLabelMode } = params;
-  const fullOverviewIds = new Set(['nipple', 'labia-majora', 'vaginal', 'shaft', 'scrotum', 'anal']);
   const visibleLms = rawLms.filter((lm) => {
     if (cameraMode === 'upper' || cameraMode === 'bust') return lm.region === 'chest';
     if (cameraMode === 'lower' || cameraMode === 'perineal') return lm.region === 'lower';
@@ -269,21 +378,19 @@ export function projectAnatomyLandmarksToViewport(params: {
       if (inspectionPortId === 'mouth' || inspectionPortId === 'oral') return false;
       return lm.region === 'lower';
     }
-    return liveZoom >= 1.8 || fullOverviewIds.has(lm.id);
+    return liveZoom >= 1.8 || FULL_OVERVIEW_LANDMARK_IDS.has(lm.id);
   });
   const camPos = activeCam.position;
   const projList: ProjectedLandmark[] = [];
-  const toCam = new THREE.Vector3();
-  const ndc = new THREE.Vector3();
   for (const lm of visibleLms) {
     if (lm.worldNormal) {
-      toCam.subVectors(camPos, lm.worldPos).normalize();
-      if (lm.worldNormal.dot(toCam) < -0.22) continue;
+      _lmToCam.subVectors(camPos, lm.worldPos).normalize();
+      if (lm.worldNormal.dot(_lmToCam) < -0.22) continue;
     }
-    ndc.copy(lm.worldPos).project(activeCam);
-    if (ndc.z < -1 || ndc.z > 1) continue;
-    const sx = (ndc.x * 0.5 + 0.5) * cw;
-    const sy = (-ndc.y * 0.5 + 0.5) * ch;
+    _lmNdc.copy(lm.worldPos).project(activeCam);
+    if (_lmNdc.z < -1 || _lmNdc.z > 1) continue;
+    const sx = (_lmNdc.x * 0.5 + 0.5) * cw;
+    const sy = (-_lmNdc.y * 0.5 + 0.5) * ch;
     if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx < 8 || sx > cw - 8 || sy < 8 || sy > ch - 8) continue;
     projList.push({
       id: lm.id,
@@ -399,6 +506,8 @@ export interface SingleActorFrameParams {
   fabricBlockedByTrack: boolean;
   stepDt: number;
   stepAdvanced?: boolean;
+  forceRedraw?: boolean;
+  renderCache?: StageRenderCache;
   idCacheVersion?: number;
   dt: number;
   animElapsed: number;
@@ -440,7 +549,7 @@ export interface SingleActorFrameParams {
   lastOrthoWorldHeight: number;
   dragging: boolean;
   desiredNear: (interiorActive: boolean, portMacro: boolean) => number;
-  sizeViewport: (desiredNear: number) => { cw: number; ch: number };
+  sizeViewport: (desiredNear: number) => { cw: number; ch: number; pixelRatio?: number; resized?: boolean };
   setLastCamDist: (d: number) => void;
   setLastOrthoWorldHeight: (h: number) => void;
   setInteriorActiveState: (v: boolean) => void;
@@ -528,8 +637,8 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     } else rigCtrl.shadow.mesh.visible = false;
   }
 
-  const { cw, ch } = p.sizeViewport(p.desiredNear(interiorActive, portMacro));
-  let camTarget = new THREE.Vector3();
+  const { cw, ch, pixelRatio = renderer.getPixelRatio(), resized = false } = p.sizeViewport(p.desiredNear(interiorActive, portMacro));
+  let camTarget = _frameCamTarget.set(0, 0, 0);
   let nextDist = p.lastCamDist;
   if (p.flight && !interiorActive) p.flight.apply(camera, p.dt, p.flightSpeed);
   else if (!interiorActive) {
@@ -569,6 +678,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
   rig.updateVisibility?.(activeCam);
 
   if (p.passMode === 'openpose') {
+    if (p.renderCache) p.renderCache.lastKey = '';
     clearOverlay2DSurface(p.overlay2DCanvasEl);
     if (p.openPoseCanvasEl) {
       if (p.openPoseCanvasEl.width !== cw || p.openPoseCanvasEl.height !== ch) {
@@ -582,62 +692,11 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     return;
   }
 
-  const prevBg = scene.background;
-  const prevOverride = scene.overrideMaterial;
-  const hidden: { obj: THREE.Object3D; vis: boolean }[] = [];
-  const savedMats: { mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }[] = [];
-  const outlineSaves: { mat: THREE.ShaderMaterial; col: THREE.Color }[] = [];
-  let tempMat: THREE.Material | null = null;
-  if (p.passMode !== 'color') {
-    scene.traverse((obj) => {
-      if (obj.userData.isStageHelper) {
-        hidden.push({ obj, vis: obj.visible });
-        obj.visible = false;
-      } else if (obj.userData.isOutline) {
-        if (
-          p.passMode === 'lineart' &&
-          obj instanceof THREE.Mesh &&
-          obj.material instanceof THREE.ShaderMaterial &&
-          obj.material.uniforms.uOutlineColor
-        ) {
-          outlineSaves.push({ mat: obj.material, col: (obj.material.uniforms.uOutlineColor.value as THREE.Color).clone() });
-          (obj.material.uniforms.uOutlineColor.value as THREE.Color).set('#111111');
-        } else {
-          hidden.push({ obj, vis: obj.visible });
-          obj.visible = false;
-        }
-      }
-    });
-    if (p.passMode === 'depth') {
-      const camDist = camera.position.distanceTo(new THREE.Vector3(0, rig.getBoundingMetrics().centerY, 0));
-      tempMat = createLinearDepthMaterial(Math.max(0.1, camDist - 0.55), camDist + 0.55);
-      scene.background = new THREE.Color('#000000');
-      scene.overrideMaterial = tempMat;
-    } else if (p.passMode === 'normal') {
-      tempMat = new THREE.MeshNormalMaterial();
-      scene.background = p.getBackdropColor('#8080ff');
-      scene.overrideMaterial = tempMat;
-    } else if (p.passMode === 'zebra' || p.passMode === 'curvature') {
-      scene.background = p.getBackdropColor(p.passMode === 'zebra' ? '#3a3f52' : '#2a2e3d');
-      scene.overrideMaterial = p.getInspectMat()[p.passMode];
-    } else if (p.passMode === 'lineart') {
-      tempMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-      scene.background = p.getBackdropColor('#ffffff');
-      scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && !obj.userData.isOutline && !obj.userData.isStageHelper) {
-          savedMats.push({ mesh: obj, mat: obj.material });
-          obj.material = tempMat!;
-        }
-      });
-    }
-  } else scene.background = p.getBackdropColor(resolveStudioLighting(p.art.render).backdrop);
-
-  const endRender = measure('render submission');
-  const liveJoints = p.illustrated ? rig.getJointWorldPositions() : undefined;
-  const poseSupported2D = !liveJoints || drawsPoseFromJoints(liveJoints);
   const hasActiveFluids =
     !!rig.fluidSystem &&
     (rig.fluidSystem.activeTexelCount() > 0 || rig.fluidSystem.listPortReservoirs().some((r) => r.leakEnabled && r.volumeMl > 0.01));
+  const liveJoints = p.illustrated ? rig.getJointWorldPositions() : undefined;
+  const poseSupported2D = !liveJoints || drawsPoseFromJoints(liveJoints);
   const decision = selectDrawingFallback(
     p.illustrated,
     effPitchDeg,
@@ -673,6 +732,118 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     expressionOverride: p.expressionOverride,
   });
   p.setAiPolish2DStatus(polishRes.status);
+
+  const renderKey = p.renderCache
+    ? computeStageRenderKey({
+        idCacheVersion: p.idCacheVersion,
+        cw,
+        ch,
+        pixelRatio,
+        liveYaw: p.liveYaw,
+        effPitchDeg,
+        liveZoom: p.liveZoom,
+        livePanX: p.livePanX,
+        livePanY: p.livePanY,
+        cameraMode: p.cameraMode,
+        inspectionPortId: p.inspectionPortId,
+        isFlat2D: p.isFlat2D,
+        illustrated: p.illustrated,
+        flat2DStyle: p.flat2DStyle,
+        flat2DFraming: p.flat2DFraming,
+        flat2DShowVitals: p.flat2DShowVitals,
+        flat2DShowSkeleton: p.flat2DShowSkeleton,
+        showTailAside: p.showTailAside,
+        showAiPolish2D: p.showAiPolish2D,
+        polishCount: p.hydratedPolishRecords.length,
+        polishStatus: polishRes.status,
+        artId: p.art.id,
+        renderStyleId: p.art.renderStyleId,
+        viewAngleSet: p.viewAngleSet,
+        drawingSeconds: p.drawingSeconds,
+        expressionOverride: p.expressionOverride,
+        inspectionSig: nextInspSig,
+        anatomyLabelMode: p.anatomyLabelMode,
+        hasActiveFluids,
+        draw2D: decision.draw,
+        fallback: decision.fallback,
+      })
+    : '';
+
+  if (
+    p.renderCache &&
+    shouldSkipStageRedraw({
+      forceRedraw: p.forceRedraw,
+      stepAdvanced: p.stepAdvanced,
+      sculpting: p.sculpting,
+      clothing: p.clothing,
+      hasFlight: !!p.flight,
+      interiorActive,
+      passMode: p.passMode,
+      isGhostActor: !!rig.root.userData.ghostTouch,
+      resized,
+      renderKey,
+      lastKey: p.renderCache.lastKey,
+    })
+  ) {
+    p.renderCache.skippedFrames++;
+    if (rigCtrl.hasRetiredRigs) setTimeout(rigCtrl.disposeRetiredRigs, 0);
+    return;
+  }
+
+  const prevBg = scene.background;
+  const prevOverride = scene.overrideMaterial;
+  const hidden = _frameHidden;
+  const savedMats = _frameSavedMats;
+  const outlineSaves = _frameOutlineSaves;
+  hidden.length = 0;
+  savedMats.length = 0;
+  outlineSaves.length = 0;
+  let tempMat: THREE.Material | null = null;
+  if (p.passMode !== 'color') {
+    scene.traverse((obj) => {
+      if (obj.userData.isStageHelper) {
+        hidden.push({ obj, vis: obj.visible });
+        obj.visible = false;
+      } else if (obj.userData.isOutline) {
+        if (
+          p.passMode === 'lineart' &&
+          obj instanceof THREE.Mesh &&
+          obj.material instanceof THREE.ShaderMaterial &&
+          obj.material.uniforms.uOutlineColor
+        ) {
+          outlineSaves.push({ mat: obj.material, col: (obj.material.uniforms.uOutlineColor.value as THREE.Color).clone() });
+          (obj.material.uniforms.uOutlineColor.value as THREE.Color).set('#111111');
+        } else {
+          hidden.push({ obj, vis: obj.visible });
+          obj.visible = false;
+        }
+      }
+    });
+    if (p.passMode === 'depth') {
+      const camDist = camera.position.distanceTo(_depthTarget.set(0, rig.getBoundingMetrics().centerY, 0));
+      tempMat = createLinearDepthMaterial(Math.max(0.1, camDist - 0.55), camDist + 0.55);
+      scene.background = _blackBg;
+      scene.overrideMaterial = tempMat;
+    } else if (p.passMode === 'normal') {
+      tempMat = new THREE.MeshNormalMaterial();
+      scene.background = p.getBackdropColor('#8080ff');
+      scene.overrideMaterial = tempMat;
+    } else if (p.passMode === 'zebra' || p.passMode === 'curvature') {
+      scene.background = p.getBackdropColor(p.passMode === 'zebra' ? '#3a3f52' : '#2a2e3d');
+      scene.overrideMaterial = p.getInspectMat()[p.passMode];
+    } else if (p.passMode === 'lineart') {
+      tempMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+      scene.background = p.getBackdropColor('#ffffff');
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && !obj.userData.isOutline && !obj.userData.isStageHelper) {
+          savedMats.push({ mesh: obj, mat: obj.material });
+          obj.material = tempMat!;
+        }
+      });
+    }
+  } else scene.background = p.getBackdropColor(resolveStudioLighting(p.art.render).backdrop);
+
+  const endRender = measure('render submission');
 
   const styleProfile = resolveStyleProfile(p.art.render);
   const effectiveFlatStyle = resolveEffectiveFlat2DStyle(p.flat2DStyle, styleProfile);
@@ -719,7 +890,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
           }),
       });
     } else if (p.isFlat2D && orthoCamera) {
-      const originProj = new THREE.Vector3(0, 0, 0).project(orthoCamera);
+      const originProj = _originVec.set(0, 0, 0).project(orthoCamera);
       paintDrawingSurface({
         surface: p.overlay2DCanvasEl,
         cw,
@@ -895,6 +1066,10 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     } else renderer.render(scene, activeCam);
   }
   endRender();
+  if (p.renderCache) {
+    p.renderCache.drawnFrames++;
+    p.renderCache.lastKey = p.passMode === 'color' && !interiorActive ? renderKey : '';
+  }
 
   if (p.sculpting && p.marker) {
     const pt = p.projectTool?.(rig.root, activeCam);
@@ -932,6 +1107,9 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
   for (const s of savedMats) s.mesh.material = s.mat;
   for (const h of hidden) h.obj.visible = h.vis;
   for (const o of outlineSaves) (o.mat.uniforms.uOutlineColor!.value as THREE.Color).copy(o.col);
+  savedMats.length = 0;
+  hidden.length = 0;
+  outlineSaves.length = 0;
 
   const rawLms = rig.getAnatomyLandmarks?.() ?? [];
   if (p.anatomyLabelMode !== 'off' && rawLms.length > 0 && p.passMode === 'color' && !interiorActive && !p.compact && !p.importedBuffer) {

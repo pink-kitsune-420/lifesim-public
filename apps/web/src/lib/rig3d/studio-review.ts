@@ -12,6 +12,24 @@ export function studioPixelRatio(dpr: number, dragFrameMs?: number): number {
   return Math.max(1, full * Math.sqrt(18 / dragFrameMs));
 }
 
+/**
+ * Viewport- and GPU-adaptive stage pixel ratio.
+ * - Desktop (`>= 640px`) with responsive GPU delegates directly to `studioPixelRatio`.
+ * - Narrow mobile viewports (`< 640px`) cap resting DPR at `1.25` (or `1.0` when slow/dragging) to halve fragment fill.
+ * - Slow desktop GPUs / software WebGL (`steadyFrameMs > 42`) cap at `1.25` (or `1.0` above `58 ms`).
+ */
+export function effectiveStagePixelRatio(dpr: number, viewportWidth: number, dragFrameMs?: number, steadyFrameMs?: number): number {
+  const safeDpr = Math.max(1, dpr || 1);
+  if (viewportWidth < 640) {
+    const mobileCap = steadyFrameMs !== undefined && steadyFrameMs > 42 ? 1 : Math.min(safeDpr, 1.25);
+    if (dragFrameMs !== undefined && dragFrameMs > 22) return Math.max(1, mobileCap * Math.sqrt(18 / dragFrameMs));
+    return mobileCap;
+  }
+  const base = studioPixelRatio(safeDpr, dragFrameMs);
+  if (steadyFrameMs === undefined || steadyFrameMs <= 42) return base;
+  return Math.min(base, steadyFrameMs > 58 ? 1 : 1.25);
+}
+
 export interface StudioView {
   yaw: number;
   pitch: number;

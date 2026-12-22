@@ -181,6 +181,14 @@ export function computeFitSignature(pal: RigPalette): string {
   return computePaletteSignature({ ...pal, garmentEasePct: undefined, garmentDrapePct: undefined });
 }
 
+export function computeHairGeometrySignature(pal: RigPalette): string {
+  return computePaletteSignature({ ...pal, hairStyle: undefined, hairBangs: undefined, hairBack: undefined, hairTexture: undefined });
+}
+
+export function computeGarmentColorSignature(pal: RigPalette): string {
+  return computePaletteSignature({ ...pal, top: '', bottom: '', topAccent: '' });
+}
+
 export function computePreviewSignature(pal: RigPalette): string {
   return JSON.stringify({
     ...pal,
@@ -224,6 +232,7 @@ export interface StageRigControllerDeps {
   isDraggingSlider: () => boolean;
   cancelWardrobe: () => void;
   applyLighting: (render: ArtStylePreset['render']) => void;
+  onLiveUpdate?: () => void;
   getRegistryMeta?: (id: string) => { private?: boolean; affects?: readonly string[] } | undefined;
 }
 
@@ -242,6 +251,8 @@ export function createStageRigController(deps: StageRigControllerDeps) {
   let builtSignature = '';
   let builtHandleSignature = '';
   let builtFitSignature = '';
+  let builtHairGeomSignature = '';
+  let builtGarmentColorSignature = '';
   let builtPreviewSignature = '';
   let builtCustomSignature = '';
   let builtArtKey = '';
@@ -279,10 +290,19 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     applyLive: () => {
       const pal = deps.getPalette();
       if (!rig || hooksChanged || artKeyOf(deps.getArt()) !== builtArtKey || deps.getImportedBuffer() !== builtImport) return false;
+      const syncAllSigs = () => {
+        builtHandleSignature = computeHandleSignature(pal);
+        builtSignature = computePaletteSignature(pal);
+        builtFitSignature = computeFitSignature(pal);
+        builtHairGeomSignature = computeHairGeometrySignature(pal);
+        builtGarmentColorSignature = computeGarmentColorSignature(pal);
+        builtPreviewSignature = computePreviewSignature(pal);
+      };
       if (!previewed && computePaletteSignature(pal) === builtSignature) {
         if (!rig.setCustomAnatomy?.(pal.customAnatomy)) return false;
         builtCustomSignature = customSig(pal);
         enterLiveDraft();
+        deps.onLiveUpdate?.();
         return true;
       }
       if (
@@ -295,9 +315,8 @@ export function createStageRigController(deps: StageRigControllerDeps) {
         if (rig.dressing && (pal.stowedJacket || rig.dressing.stowed)) {
           if (!timed('jacket layer', () => rig?.syncJacket?.(!!pal.stowedJacket, values))) return false;
         } else if (!timed('garment adjustment', () => rig?.adjustments?.set(values))) return false;
-        builtSignature = computePaletteSignature(pal);
-        builtFitSignature = computeFitSignature(pal);
-        builtPreviewSignature = computePreviewSignature(pal);
+        syncAllSigs();
+        deps.onLiveUpdate?.();
         return true;
       }
       if (
@@ -306,15 +325,35 @@ export function createStageRigController(deps: StageRigControllerDeps) {
         customSig(pal) === builtCustomSignature &&
         rig.refitGarments?.(pal.garmentEasePct ?? 0, pal.garmentDrapePct ?? 0)
       ) {
-        builtHandleSignature = computeHandleSignature(pal);
-        builtSignature = computePaletteSignature(pal);
-        builtPreviewSignature = computePreviewSignature(pal);
+        syncAllSigs();
+        deps.onLiveUpdate?.();
+        return true;
+      }
+      if (
+        !previewed &&
+        computeHairGeometrySignature(pal) === builtHairGeomSignature &&
+        customSig(pal) === builtCustomSignature &&
+        timed('hair live rebuild', () => !!rig?.updateHairLive?.(pal))
+      ) {
+        syncAllSigs();
+        deps.onLiveUpdate?.();
+        return true;
+      }
+      if (
+        !previewed &&
+        computeGarmentColorSignature(pal) === builtGarmentColorSignature &&
+        customSig(pal) === builtCustomSignature &&
+        timed('garment color update', () => !!rig?.updateGarmentColorsLive?.(pal))
+      ) {
+        syncAllSigs();
+        deps.onLiveUpdate?.();
         return true;
       }
       if (computePreviewSignature(pal) !== builtPreviewSignature || !rig.previewPalette?.(pal)) return false;
       builtCustomSignature = customSig(pal);
       previewed = true;
       enterLiveDraft();
+      deps.onLiveUpdate?.();
       return true;
     },
     build: (draft) => rebuildRig(draft && !deps.getImportedBuffer()),
@@ -388,6 +427,8 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     builtHandleSignature = computeHandleSignature(pal);
     builtSignature = computePaletteSignature(pal);
     builtFitSignature = computeFitSignature(pal);
+    builtHairGeomSignature = computeHairGeometrySignature(pal);
+    builtGarmentColorSignature = computeGarmentColorSignature(pal);
     builtPreviewSignature = computePreviewSignature(pal);
     previewed = false;
     builtCustomSignature = customSig(pal);
