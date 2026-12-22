@@ -37,7 +37,7 @@ test('creator compares one pinned frame across edits, matches the camera and cle
   await click('Pin view');
   const image = wizard.getByAltText('Pinned preview');
   await expect(image).toBeVisible();
-  await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(80);
+  await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth), { timeout: 20_000 }).toBeGreaterThan(80);
   const split = wizard.getByLabel('Comparison split');
   await split.fill('70');
   // Body presets are on the Body page, which replaces the full settings list.

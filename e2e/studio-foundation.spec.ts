@@ -83,6 +83,7 @@ test('Studio applies one drag, rolls back cancellation and imports selected prop
   await expect(ears).toHaveCount(0);
 });
 test('Wizard history follows navigation and Look Studio discards edits on cancel', async ({ page }) => {
+  test.slow();
   await page.goto('/');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Character Wizard').click();

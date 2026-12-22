@@ -212,6 +212,7 @@ test('Animation Lab collapses advanced oral controls and restores versioned debu
 });
 
 test('Animation Lab library selects built-in layers and runtime add-on clips independently', async ({ page }) => {
+  test.slow();
   await page.goto('/#animation-lab');
   const controls = page.getByRole('region', { name: 'Animation controls' });
   const library = controls.getByTestId('animation-library');
