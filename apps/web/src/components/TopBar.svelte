@@ -81,6 +81,41 @@
     {#if v.weather}
       <span class="weather"><strong>{v.weather.label}</strong></span>
     {/if}
+  </div>
+
+  <div class="state">
+    {#if v.mood}
+      <span class="mood">
+        {v.mood.label === 'Mood' ? 'Feeling' : v.mood.label}
+        <strong>{v.mood.word}</strong>{#if session.showNumbers}<span class="num"> ({Math.round(v.mood.value)})</span>{/if}
+      </span>
+    {/if}
+    {#if !statsOpenOnDesktop}
+      <button
+        class="status-control"
+        aria-expanded={ui.narrow ? ui.pop?.kind === 'stats' : false}
+        onclick={(e) => (ui.narrow ? ui.open('stats', e.currentTarget) : workspace.update('life.stats', { open: true }))}
+      >
+        Stats
+      </button>
+    {/if}
+    {#each v.chips as c (c.id)}
+      <button
+        class="chip"
+        class:crit={c.priority < 0.15}
+        aria-expanded={ui.pop?.kind === 'need' && ui.pop.id === c.id}
+        aria-label="{c.label}: {c.word}{c.worse ? ', getting worse' : ''}. Ways to fix it"
+        onclick={(e) => ui.open('need', e.currentTarget, { id: c.id })}
+      >
+        {cap(c.word)}{#if session.showNumbers}&nbsp;{Math.round(c.value)}{/if}
+      </button>
+    {/each}
+    {#each v.pins as p (p.id)}
+      <button class="pin" title="Pinned shortcut" onclick={() => (ui.close(), void session.perform(p.option.key))}>
+        <span aria-hidden="true">★</span>
+        {p.label}
+      </button>
+    {/each}
     {#if session.multiplayerMirror}
       <span class="clock-pill active" title="Isolated Multiplayer session — local singleplayer save is preserved" data-testid="mp-mirror-badge">
         MP Sync
@@ -177,49 +212,6 @@
         </div>
       {/if}
     {/if}
-  </div>
-
-  <div class="state">
-    {#if v.mood}
-      <span class="mood">
-        {v.mood.label === 'Mood' ? 'Feeling' : v.mood.label}
-        <strong>{v.mood.word}</strong>{#if session.showNumbers}<span class="num"> ({Math.round(v.mood.value)})</span>{/if}
-      </span>
-    {/if}
-    {#if !statsOpenOnDesktop}
-      <button
-        class="status-control"
-        aria-expanded={ui.narrow ? ui.pop?.kind === 'stats' : false}
-        onclick={(e) => (ui.narrow ? ui.open('stats', e.currentTarget) : workspace.update('life.stats', { open: true }))}
-      >
-        Stats
-      </button>
-    {/if}
-    {#each v.chips as c (c.id)}
-      <button
-        class="chip"
-        class:crit={c.priority < 0.15}
-        aria-expanded={ui.pop?.kind === 'need' && ui.pop.id === c.id}
-        aria-label="{c.label}: {c.word}{c.worse ? ', getting worse' : ''}. Ways to fix it"
-        onclick={(e) => ui.open('need', e.currentTarget, { id: c.id })}
-      >
-        {cap(c.word)}{#if session.showNumbers}&nbsp;{Math.round(c.value)}{/if}
-      </button>
-    {/each}
-    {#each v.pins as p (p.id)}
-      <button class="pin" title="Pinned shortcut" onclick={() => (ui.close(), void session.perform(p.option.key))}>
-        <span aria-hidden="true">★</span>
-        {p.label}
-      </button>
-    {/each}
-  </div>
-
-  <div class="end">
-    {#if observer.enabled}
-      <button data-observer-private class="status-control" aria-label="Stop playtest recording" onclick={() => observer.setEnabled(false)}>
-        Rec
-      </button>
-    {/if}
     <div class="view-mode-switch" role="group" aria-label="World view mode" data-testid="view-mode-switcher">
       {#each [['text', 'Text'], ['hybrid', 'Hybrid'], ['3d', '3D World'], ['2.5d', '2.5D World']] as [mId, mLabel] (mId)}
         <button
@@ -234,6 +226,14 @@
       {/each}
     </div>
     <button type="button" class="status-control" onclick={() => ui.openMultiplayer()} data-testid="topbar-multiplayer-btn"> Multiplayer </button>
+  </div>
+
+  <div class="end">
+    {#if observer.enabled}
+      <button data-observer-private class="status-control" aria-label="Stop playtest recording" onclick={() => observer.setEnabled(false)}>
+        Rec
+      </button>
+    {/if}
     <span class="wallet"><span class="visually-hidden">Money: </span>{v.money}</span>
     <button
       type="button"
@@ -548,9 +548,17 @@
     }
     .status-control,
     .chip,
+    .pin,
+    .view-mode-switch,
+    .clock-controls,
+    .clock-btn,
+    .clock-pill {
+      flex: 0 0 auto;
+    }
+    .status-control,
+    .chip,
     .pin {
       min-height: 2.3rem;
-      flex: 0 0 auto;
     }
     .pause,
     .top-pill {

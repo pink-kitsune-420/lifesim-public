@@ -76,7 +76,7 @@ test('text size, contrast and reduced motion: set in Settings, applied at once, 
   const view = await openView(page, 'settings');
   await view.getByLabel('Text size').selectOption('larger');
   await view.getByLabel('Contrast').selectOption('high');
-  await view.getByLabel('Motion').selectOption('reduce');
+  await view.getByLabel(/^Motion\b/).selectOption('reduce');
   expect(await rootSize()).toBe(20);
   await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high');
   await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
