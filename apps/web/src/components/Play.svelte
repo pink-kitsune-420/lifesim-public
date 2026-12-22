@@ -5,7 +5,7 @@
   import { actionView } from '../lib/shortcuts';
   import { workspace } from '../lib/workspace.svelte';
   import { commandFor } from '../lib/keys';
-  import { ui } from '../lib/ui.svelte';
+  import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
   import KeysPop from './KeysPop.svelte';
   import { artTick } from '../lib/art-queue';
   import { cutscenePregenTick } from '../lib/cutscene-pregen';
@@ -97,7 +97,7 @@
     // action button has disappeared and focus briefly lands on the body.
     if (e.defaultPrevented || e.repeat || !session.game || document.querySelector('dialog:modal')) return;
     if (
-      (ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d' || ui.worldViewMode === 'hybrid') &&
+      isWalkableWorldMode(ui.worldViewMode) &&
       !modalOpen &&
       !e.ctrlKey &&
       !e.metaKey &&

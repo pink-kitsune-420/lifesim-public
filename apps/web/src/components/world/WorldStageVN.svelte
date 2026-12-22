@@ -1,0 +1,528 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
+  import { ADULT_AGE, fmtClock } from '@lifesim/engine';
+  import { currentArtStyle } from '../../lib/art-style.svelte';
+  import {
+    createMotionCadenceStepper,
+    MOTION_CADENCE_OPTIONS,
+    resolveEffectiveCadencePolicy,
+    type CadenceOverride,
+  } from '../../lib/presentation/motion-cadence';
+  import { evaluateRig2DFrame, illustrationForFlatStyle, paintRigActor } from '../../lib/rig2d';
+  import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
+  import { session } from '../../lib/session.svelte';
+  import { ui } from '../../lib/ui.svelte';
+  import { buildRoomActivityStations } from '../../lib/world/activity-stations';
+  import { WorldController } from '../../lib/world/world-controller';
+  import ModHudOverlay from '../ModHudOverlay.svelte';
+  import { applyWorldStyleFinish2D, drawSideBackdrop2D } from './world-backdrop-2d';
+  import { projectWorldStageSnapshot, type WorldStageActor } from './world-stage-state';
+
+  let {
+    modalOpen = false,
+    backdropUrl = undefined,
+    ambience = undefined,
+    entries = [],
+    onInspectNpc,
+  }: {
+    modalOpen?: boolean;
+    backdropUrl?: string;
+    ambience?: string;
+    entries?: readonly { seq: number; kind: string; text: string; t: number }[];
+    onInspectNpc?: (npcId: string) => void;
+  } = $props();
+
+  const art = $derived(currentArtStyle());
+  const activeRenderStyle = $derived(resolveRenderStyleFromRender(art.render));
+  let cadenceOverride = $state<CadenceOverride>('auto');
+  const effectiveMotionPolicy = $derived(resolveEffectiveCadencePolicy(activeRenderStyle.motion, cadenceOverride));
+  const effectiveCadence = $derived(effectiveMotionPolicy.cadence);
+  const motionStepper = createMotionCadenceStepper();
+
+  const adultAllowed = $derived.by(() => {
+    session.version;
+    return isAdultHooksAllowed(ADULT_AGE);
+  });
+
+  let canvasEl = $state<HTMLCanvasElement | null>(null);
+  let activeWear = $state<'clothed' | 'basewear' | 'uncensored'>('clothed');
+  let activeRoomId = $state('');
+  const placeName = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    return (g && g.world.places[g.player.location]?.name) || 'World';
+  });
+  let focusedNpcId = $state<string | null>(null);
+  let roomNpcs = $state<WorldStageActor[]>([]);
+  let activeSpeakerName = $state('Narrator');
+  let worldCtrl: WorldController | null = null;
+  let boundGame: typeof session.game = null;
+  let builtZoneId = '';
+  let rafId = 0;
+  let dirty = true;
+  let lastSig = '';
+  let bgImg: HTMLImageElement | null = null;
+  let loadedBgUrl = '';
+
+  $effect(() => {
+    const url = backdropUrl ?? '';
+    if (url === loadedBgUrl) return;
+    loadedBgUrl = url;
+    if (!url || typeof Image === 'undefined') {
+      bgImg = null;
+      dirty = true;
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      if (loadedBgUrl === url) {
+        bgImg = img;
+        dirty = true;
+      }
+    };
+    img.src = url;
+  });
+
+  $effect(() => {
+    void art.id;
+    void activeRenderStyle.id;
+    void effectiveCadence;
+    void activeWear;
+    void focusedNpcId;
+    dirty = true;
+    lastSig = '';
+  });
+
+  const roomsInPlace = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    const place = g ? g.world.places[g.player.location] : undefined;
+    return place ? roomsOfPlace(place) : [];
+  });
+
+  const recentLines = $derived(entries.slice(-3));
+  const focusedNpc = $derived(roomNpcs.find((n) => n.id === focusedNpcId) ?? roomNpcs[0] ?? null);
+
+  onMount(() => {
+    if (!canvasEl || !session.game) return;
+    boundGame = session.game;
+    worldCtrl = new WorldController(session.game, activeWear);
+
+    let lastMs = performance.now();
+    let elapsed = 0;
+    let animElapsed = 0;
+    let lastDrawMs = 0;
+    let lastDrawCostMs = 0;
+
+    const loop = (nowMs: number) => {
+      rafId = requestAnimationFrame(loop);
+      if (document.hidden || modalOpen || !canvasEl || !session.game) {
+        lastMs = nowMs;
+        return;
+      }
+      const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      elapsed += rawDt;
+
+      if (session.game !== boundGame) {
+        boundGame = session.game;
+        worldCtrl = new WorldController(session.game, activeWear);
+        builtZoneId = '';
+        dirty = true;
+      }
+      if (!worldCtrl) return;
+      worldCtrl.setWearMode(activeWear);
+      worldCtrl.syncFromGame(false);
+      const zone = worldCtrl.getZone();
+      if (zone.zoneId !== builtZoneId) {
+        builtZoneId = zone.zoneId;
+        activeRoomId = zone.room.id;
+        dirty = true;
+      }
+
+      const cw = Math.max(240, canvasEl.clientWidth);
+      const ch = Math.max(200, canvasEl.clientHeight);
+      const dpr = cw < 640 ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 1.5);
+      const targetW = Math.round(cw * dpr);
+      const targetH = Math.round(ch * dpr);
+      const resized = canvasEl.width !== targetW || canvasEl.height !== targetH;
+      if (resized) {
+        canvasEl.width = targetW;
+        canvasEl.height = targetH;
+      }
+
+      const cad = motionStepper.step(rawDt, elapsed, effectiveMotionPolicy);
+      animElapsed = cad.animElapsed;
+
+      const sig = [zone.zoneId, activeRenderStyle.id, effectiveCadence, activeWear, cw, ch, focusedNpcId ?? '', session.version].join('|');
+      if (!dirty && !resized && sig === lastSig) {
+        const minIdleGapMs = Math.max(120, lastDrawCostMs * 2.5);
+        if (!cad.advanced || nowMs - lastDrawMs < minIdleGapMs) return;
+      }
+      const drawT0 = performance.now();
+      dirty = false;
+      lastSig = sig;
+
+      const place = session.game.world.places[session.game.player.location];
+      const stations = place ? buildRoomActivityStations(place, zone.room, zone) : [];
+      const snap = projectWorldStageSnapshot({
+        game: session.game,
+        zone,
+        playerActor: worldCtrl.getPlayer(),
+        secondaryActors: worldCtrl.getNpcsInRoom(),
+        stations,
+        artStyle: art,
+        wearMode: activeWear,
+        adultAllowed,
+        selectedNpcId: focusedNpcId,
+        cadenceOverride,
+      });
+
+      const npcs = snap.actors.filter((a) => !a.isPlayer);
+      roomNpcs = npcs;
+      const speaker = npcs.find((n) => n.id === snap.activeSpeakerId) ?? npcs[0] ?? null;
+      activeSpeakerName = speaker?.shortName || 'Narrator';
+
+      const ctx = canvasEl.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+
+      if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+        // Cover-fit room backdrop
+        const scale = Math.max(cw / bgImg.naturalWidth, ch / bgImg.naturalHeight);
+        const dw = bgImg.naturalWidth * scale;
+        const dh = bgImg.naturalHeight * scale;
+        ctx.drawImage(bgImg, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.fillRect(0, 0, cw, ch);
+      } else {
+        drawSideBackdrop2D({
+          ctx,
+          width: cw,
+          height: ch,
+          theme: snap.roomTheme,
+          templateKind: snap.templateKind,
+          sky: snap.sky,
+          daylight01: snap.daylight01,
+          bounds: snap.bounds,
+          landmarks: [],
+          vnMode: true,
+        });
+      }
+
+      // Draw crisp bust / upper-body live 2D rigged portraits: player on left, focused NPC on right
+      const player = snap.actors.find((a) => a.isPlayer);
+      const cast: { actor: WorldStageActor; cx: number; yawDeg: number; dim: boolean }[] = [];
+      if (player) cast.push({ actor: player, cx: speaker ? cw * 0.28 : cw * 0.5, yawDeg: 20, dim: !!speaker });
+      if (speaker) cast.push({ actor: speaker, cx: cw * 0.72, yawDeg: -22, dim: false });
+
+      const illustration = illustrationForFlatStyle('auto', art.render);
+      const portraitH = Math.min(ch * 1.32, Math.max(280, cw * 0.56));
+      const baseGroundY = ch * 1.34;
+      for (const entry of cast) {
+        ctx.save();
+        if (entry.dim) ctx.globalAlpha = 0.86;
+        const frame = evaluateRig2DFrame({
+          actorId: entry.actor.id,
+          pose: entry.actor.pose,
+          palette: entry.actor.palette,
+          stageWidth: cw,
+          stageHeight: ch,
+          centerX: entry.cx,
+          groundY: baseGroundY,
+          figureHeightPx: portraitH,
+          yawDeg: entry.yawDeg,
+          representationMode: activeRenderStyle.bodyShape.chibiMode ? 'chibi' : 'vn-portrait',
+          showVitalsFx: true,
+          elapsedSeconds: animElapsed,
+          animationState: { bodyLoop: 'idle' },
+        });
+        paintRigActor(
+          ctx,
+          frame,
+          {
+            actorId: entry.actor.id,
+            label: entry.actor.shortName,
+            pose: entry.actor.pose,
+            palette: entry.actor.palette,
+            actorAge: entry.actor.age,
+            yawDeg: entry.yawDeg,
+            illustration,
+            animationState: { bodyLoop: 'idle' },
+          },
+          art,
+          1,
+        );
+        ctx.restore();
+      }
+
+      applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, 'vn-portrait');
+      lastDrawMs = nowMs;
+      lastDrawCostMs = performance.now() - drawT0;
+    };
+    rafId = requestAnimationFrame(loop);
+  });
+
+  onDestroy(() => {
+    cancelAnimationFrame(rafId);
+  });
+</script>
+
+<section
+  class="vn-stage"
+  aria-label="Visual Novel Stage"
+  data-testid="world-stage-vn"
+  data-world-mode="vn"
+  data-rig-style={activeRenderStyle.id}
+  data-rig-cadence={effectiveCadence}
+>
+  <div class="vn-viewport">
+    <canvas bind:this={canvasEl} class="vn-canvas"></canvas>
+
+    <div class="vn-hud">
+      <div class="vn-hud-left">
+        <h1 class="stage-title">
+          <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
+        </h1>
+        {#if roomsInPlace.length > 1}
+          <div class="pill-row" role="group" aria-label="Rooms">
+            {#each roomsInPlace as r (r.id)}
+              <button
+                type="button"
+                class:active={activeRoomId === r.id}
+                onclick={() => {
+                  session.mutate(() => worldCtrl?.enterRoomById(r.id));
+                  dirty = true;
+                }}
+              >
+                {r.name}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+      <div class="vn-hud-right">
+        <select class="hud-select" aria-label="Motion cadence" bind:value={cadenceOverride}>
+          {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
+            <option value={opt.id}>{opt.shortLabel}</option>
+          {/each}
+        </select>
+        {#if adultAllowed}
+          <select class="hud-select" aria-label="Presentation" bind:value={activeWear}>
+            <option value="clothed">Clothed</option>
+            <option value="basewear">Loungewear</option>
+            <option value="uncensored">Uncensored (18+)</option>
+          </select>
+        {/if}
+      </div>
+    </div>
+
+    {#if roomNpcs.length > 0}
+      <div class="vn-cast-bar" role="group" aria-label="Characters in room">
+        {#each roomNpcs as npc (npc.id)}
+          <button
+            type="button"
+            class="cast-chip"
+            class:active={(focusedNpc?.id ?? '') === npc.id}
+            onclick={() => {
+              focusedNpcId = npc.id;
+              dirty = true;
+            }}
+          >
+            {npc.shortName}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
+  </div>
+
+  <div class="vn-dialogue-box">
+    <div class="vn-dialogue-head">
+      <span class="vn-speaker">{activeSpeakerName}</span>
+      {#if focusedNpc}
+        <div class="vn-actions">
+          <button
+            type="button"
+            onclick={(e) => {
+              if (onInspectNpc) onInspectNpc(focusedNpc.id);
+              else ui.open('person', e.currentTarget, { id: focusedNpc.id });
+            }}
+          >
+            Interact with {focusedNpc.shortName}
+          </button>
+        </div>
+      {/if}
+    </div>
+    <div class="vn-lines">
+      {#if ambience}<p class="vn-ambience">{ambience}</p>{/if}
+      {#each recentLines as line (line.seq)}
+        <p class="vn-line {line.kind}">
+          {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>
+          {/if}{line.text}
+        </p>
+      {/each}
+    </div>
+  </div>
+</section>
+
+<style>
+  .vn-stage {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 360px;
+    height: 100%;
+    overflow: hidden;
+    background: #0f172a;
+  }
+  .vn-viewport {
+    position: relative;
+    flex: 1 1 62%;
+    min-height: 220px;
+    overflow: hidden;
+  }
+  .vn-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .vn-hud {
+    position: absolute;
+    top: 0.45rem;
+    left: 0.45rem;
+    right: 0.45rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.4rem;
+    pointer-events: none;
+  }
+  .vn-hud-left,
+  .vn-hud-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.28rem;
+    pointer-events: auto;
+  }
+  .vn-hud-left {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .stage-title {
+    margin: 0;
+    line-height: 1.1;
+  }
+  .title-btn {
+    font-family: var(--story);
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: #f8fafc;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 7px;
+    padding: 0.18rem 0.5rem;
+    cursor: pointer;
+  }
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.24rem;
+  }
+  .pill-row button,
+  .hud-select,
+  .cast-chip {
+    font-size: 0.7rem;
+    padding: 0.2rem 0.48rem;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(15, 23, 42, 0.8);
+    color: #f1f5f9;
+    cursor: pointer;
+  }
+  .pill-row button.active,
+  .cast-chip.active {
+    background: #38bdf8;
+    color: #0f172a;
+    border-color: #38bdf8;
+    font-weight: 700;
+  }
+  .vn-cast-bar {
+    position: absolute;
+    bottom: 0.5rem;
+    left: 0.6rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    max-width: calc(100% - 1.2rem);
+  }
+  .vn-dialogue-box {
+    flex: 0 0 auto;
+    max-height: 40%;
+    background: rgba(15, 20, 32, 0.96);
+    border-top: 2px solid var(--sodium, #f59e0b);
+    color: var(--paper, #f8fafc);
+    padding: 0.65rem 0.95rem 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.38rem;
+    overflow-y: auto;
+  }
+  .vn-dialogue-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .vn-speaker {
+    display: inline-block;
+    font-size: 0.76rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 0.16rem 0.58rem;
+    border-radius: 999px;
+    background: var(--sodium, #f59e0b);
+    color: #0f172a;
+  }
+  .vn-actions button {
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.22rem 0.58rem;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.1);
+    color: #f8fafc;
+    cursor: pointer;
+  }
+  .vn-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 0.26rem;
+    font-family: var(--story);
+    font-size: 0.92rem;
+    line-height: 1.42;
+  }
+  .vn-ambience,
+  .vn-line {
+    margin: 0;
+  }
+  .vn-ambience {
+    font-style: italic;
+    color: #cbd5e1;
+    font-size: 0.86rem;
+  }
+  .vn-line.choice {
+    color: #fde68a;
+    font-size: 0.82rem;
+  }
+  .vn-line time {
+    color: #94a3b8;
+    margin-right: 0.4rem;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

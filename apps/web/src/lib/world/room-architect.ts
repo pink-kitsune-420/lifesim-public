@@ -180,6 +180,10 @@ const THEME_PRESETS: Record<RoomTemplateKind, RoomThemePalette> = {
   },
 };
 
+export function resolveRoomThemePalette(place: Place | undefined, room: RoomDef): RoomThemePalette {
+  return { ...THEME_PRESETS[resolveRoomTemplateKind(place, room)] };
+}
+
 export function resolveRoomTemplateKind(place: Place | undefined, room: RoomDef): RoomTemplateKind {
   const token = `${room.id} ${room.kind} ${(room.tags ?? []).join(' ')} ${place?.kind ?? ''} ${place?.name ?? ''}`.toLowerCase();
   if (place?.viewpoint === 'exterior' || /\b(park|plaza|outdoor|street|garden)\b/.test(token)) return 'outdoors';

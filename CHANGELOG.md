@@ -7,6 +7,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Changed
+- **Character Architecture Overhaul — Phase E (World & Gameplay Multi-Mode Views):**
+  - Extended `WorldViewMode` (`apps/web/src/lib/ui.svelte.ts`) with `side-2d` (**2D Side**), `top-down` (**Top-Down**), and `vn` (**VN**) alongside `text`, `hybrid`, `3d`, and `2.5d`, with safe `localStorage` persistence (`lifesim.worldViewMode.v1`) and zero simulation/save mutations.
+  - Updated `TopBar.svelte`, `Play.svelte`, and `session.svelte.ts` so `Text` and `VN` stay turn-friendly (respecting `clockConfig.realTimeInText`) while walkable modes route `WASD`/`E` cleanly with zero mobile horizontal overflow.
+  - Added shared pure projection module `apps/web/src/components/world/world-stage-state.ts` (real `characterRigPaletteOf` species/outfit palettes, `ADULT_AGE = 18` dress-state enforcement, room landmarks/stations/portals, invertible side/top-down coordinates, and hit-testing) and `apps/web/src/components/world/world-backdrop-2d.ts`.
+  - Upgraded `WorldStage3D.svelte` (`3D`, `2.5D`, `Hybrid`) with unified `RenderStyle` lighting & tone mapping, `applyPixelPostPassIfNeeded` overlay canvas, `createMotionCadenceStepper` override in Director, Phase A `effectiveStagePixelRatio` & held-frame skip, `document.hidden || modalOpen` pause, click-to-inspect NPC hit-testing, clean WebGL disposal (`forceContextLoss`), and mobile-safe HUD layout.
+  - Added modular live 2D stages: `WorldStage2DSide.svelte` (parallax room backdrop + Phase B/C rigged 2D actors), `WorldStageTopDown.svelte` (floorplan/tile room + directional species-aware tokens + clickable doors/NPCs), and `WorldStageVN.svelte` (atmospheric room backdrop + live rigged bust portraits + speaker rail & dialogue box).
+  - Added unit coverage in `apps/web/test/world-views-phaseE.test.ts` and Playwright E2E coverage in `e2e/world-multi-mode.spec.ts`.
+
 - **Character Architecture Overhaul — Phase C (Integrated Species Models & Facial/Jaw/Limb Craft):**
   - Integrated `bovine` and `kobold` into the real projected head-mesh snout pipeline (`muzzle-fit.ts`, `universal-human-data.ts`), removing the bolted-on `SphereGeometry` bovine muzzle and duplicate floating kobold snout lofts, and adding bilateral spring-driven bovine ears (`species-model-builder.ts`).
   - Added canonical `mouthTreatmentForHead` (`'human' | 'snout' | 'beak' | 'creature'`) to suppress human lipstick and glossy wet lip roughness ovals on non-human plain mouths (`face-texture-painter.ts`, `painted-face.ts`).

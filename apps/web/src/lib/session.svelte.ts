@@ -39,7 +39,7 @@ import { DesktopKV, isDesktop } from './desktop';
 import { keepPicturesIn } from '@lifesim/images';
 import { picturesIn, smaller } from './pictures';
 import { isRemote, pairingCode, RemoteKV, remoteAiSettings, remotePictures, watchPairing } from './remote';
-import { ui } from './ui.svelte';
+import { isTurnFriendlyWorldMode, ui } from './ui.svelte';
 import { worldMultiplayer, type WorldClockSyncEvent } from './world/multiplayer-client';
 import {
   classifyTimedActionKind,
@@ -469,7 +469,7 @@ class Session extends SessionSaves {
   }
 
   isLiveClockActive(): boolean {
-    return this.multiplayerMirror || ui.worldViewMode !== 'text' || this.clockConfig.realTimeInText;
+    return this.multiplayerMirror || !isTurnFriendlyWorldMode(ui.worldViewMode) || this.clockConfig.realTimeInText;
   }
 
   setClockConfig(patch: Partial<WorldClockConfig>) {

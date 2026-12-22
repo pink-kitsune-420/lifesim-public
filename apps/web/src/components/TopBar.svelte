@@ -8,7 +8,7 @@
   import { LOOK_ICONS, pauseNotes } from '../lib/pause';
   import { session } from '../lib/session.svelte';
   import { skyAt } from '../lib/sky';
-  import { ui } from '../lib/ui.svelte';
+  import { WORLD_VIEW_MODES, isTurnFriendlyWorldMode, ui } from '../lib/ui.svelte';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { DAY_LENGTH_PRESETS, TIME_RATE_PRESETS, formatDayLengthLabel } from '../lib/world/world-clock';
   import type { ActionView } from '../lib/shortcuts';
@@ -155,7 +155,7 @@
         {/each}
       {/if}
     {:else}
-      {#if ui.worldViewMode === 'text'}
+      {#if isTurnFriendlyWorldMode(ui.worldViewMode)}
         <button
           type="button"
           class="clock-btn"
@@ -213,15 +213,16 @@
       {/if}
     {/if}
     <div class="view-mode-switch" role="group" aria-label="World view mode" data-testid="view-mode-switcher">
-      {#each [['text', 'Text'], ['hybrid', 'Hybrid'], ['3d', '3D World'], ['2.5d', '2.5D World']] as [mId, mLabel] (mId)}
+      {#each WORLD_VIEW_MODES as m (m.id)}
         <button
           type="button"
           class="view-mode-btn"
-          class:active={ui.worldViewMode === mId}
-          aria-pressed={ui.worldViewMode === mId}
-          onclick={() => ui.setWorldViewMode(mId as 'text' | 'hybrid' | '3d' | '2.5d')}
+          class:active={ui.worldViewMode === m.id}
+          data-view-mode={m.id}
+          aria-pressed={ui.worldViewMode === m.id}
+          onclick={() => ui.setWorldViewMode(m.id)}
         >
-          {mLabel}
+          {m.label}
         </button>
       {/each}
     </div>
@@ -447,7 +448,7 @@
   .view-mode-switch {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 1px;
     padding: 2px;
     border-radius: 999px;
     background: rgba(15, 23, 42, 0.28);
@@ -458,10 +459,14 @@
     border-radius: 999px;
     background: transparent;
     color: inherit;
-    font-size: 0.72rem;
-    padding: 0.22rem 0.48rem;
+    font-size: 0.7rem;
+    padding: 0.2rem 0.42rem;
     cursor: pointer;
     white-space: nowrap;
+  }
+  .view-mode-btn:focus-visible {
+    outline: 2px solid #f8fafc;
+    outline-offset: 1px;
   }
   .view-mode-btn.active {
     background: #f8fafc;

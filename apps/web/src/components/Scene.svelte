@@ -46,6 +46,9 @@
   import InteriorMap, { type SpotQuickAction } from './InteriorMap.svelte';
   import ExteriorMap from './ExteriorMap.svelte';
   import WorldStage3D from './WorldStage3D.svelte';
+  import WorldStage2DSide from './world/WorldStage2DSide.svelte';
+  import WorldStageTopDown from './world/WorldStageTopDown.svelte';
+  import WorldStageVN from './world/WorldStageVN.svelte';
 
   // The scene: the place's picture with its name as a button, the faces of who is here, then the story so far.
 
@@ -527,10 +530,22 @@
   {#snippet scene()}
     <div class="scene">
       {#if ui.worldViewMode === '3d' || ui.worldViewMode === '2.5d'}
-        <WorldStage3D mode={ui.worldViewMode} />
+        <WorldStage3D mode={ui.worldViewMode} {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
+      {:else if ui.worldViewMode === 'side-2d'}
+        <WorldStage2DSide {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
+      {:else if ui.worldViewMode === 'top-down'}
+        <WorldStageTopDown {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
+      {:else if ui.worldViewMode === 'vn'}
+        <WorldStageVN
+          {modalOpen}
+          backdropUrl={v.backdrop?.url}
+          ambience={v.ambience}
+          entries={v.entries}
+          onInspectNpc={(id) => walkAndInspectNpc(id)}
+        />
       {:else}
         {#if ui.worldViewMode === 'hybrid'}
-          <WorldStage3D mode="hybrid" />
+          <WorldStage3D mode="hybrid" {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
         {/if}
         <div class="backdrop-shell">
           <figure

@@ -51,7 +51,29 @@ export interface Anchor {
   right: number;
 }
 
-export type WorldViewMode = 'text' | 'hybrid' | '3d' | '2.5d';
+import {
+  WORLD_VIEW_MODE_STORAGE_KEY,
+  WORLD_VIEW_MODES,
+  isTurnFriendlyWorldMode,
+  isWalkableWorldMode,
+  isWorldViewMode,
+  persistWorldViewMode,
+  readStoredWorldViewMode,
+  type WorldViewMode,
+  type WorldViewModeOption,
+} from './world/world-view-mode';
+
+export {
+  WORLD_VIEW_MODE_STORAGE_KEY,
+  WORLD_VIEW_MODES,
+  isTurnFriendlyWorldMode,
+  isWalkableWorldMode,
+  isWorldViewMode,
+  persistWorldViewMode,
+  readStoredWorldViewMode,
+  type WorldViewMode,
+  type WorldViewModeOption,
+};
 export type PicturesTabKind = 'place' | 'room' | 'map' | 'person' | 'item' | 'web' | 'moment' | 'recipe' | 'station' | 'body' | 'skill' | 'pose';
 
 export type ActivityStage =
@@ -121,8 +143,8 @@ class Ui {
   picturesTab = $state<PicturesTabKind | null>(null);
   /** Full-focus interactive Activity Stage brought directly onto the main screen when clicking Start. */
   stage = $state<ActivityStage | null>(null);
-  /** Playable world mode ('text' classic default, 'hybrid' split, '3d', or '2.5d' Flat-Anime). */
-  worldViewMode = $state<WorldViewMode>('text');
+  /** Playable world mode ('text' classic default, 'hybrid' split, '3d', '2.5d', 'side-2d', 'top-down', or 'vn'). */
+  worldViewMode = $state<WorldViewMode>(readStoredWorldViewMode());
   /** Multiplayer join/host modal open state. */
   multiplayerOpen = $state(false);
   /** Whether the user dismissed the first-play orientation guide strip. */
@@ -330,7 +352,9 @@ class Ui {
   }
 
   setWorldViewMode(mode: WorldViewMode) {
+    if (!isWorldViewMode(mode)) return;
     this.worldViewMode = mode;
+    persistWorldViewMode(mode);
   }
 
   openMultiplayer() {

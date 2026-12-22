@@ -1,0 +1,152 @@
+import { expect, openView, test, watchErrors } from './fixtures';
+
+async function isCanvasNonBlank(locator: import('@playwright/test').Locator): Promise<boolean> {
+  return locator.evaluate((el) => {
+    const c = el as HTMLCanvasElement;
+    if (c.width < 16 || c.height < 16) return false;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const data = ctx.getImageData(0, 0, Math.min(c.width, 200), Math.min(c.height, 140)).data;
+      let nonZero = 0;
+      for (let i = 3; i < data.length; i += 64) {
+        if (data[i]! > 10) nonZero++;
+      }
+      return nonZero > 5;
+    }
+    return c.getBoundingClientRect().width > 100 && c.getBoundingClientRect().height > 100;
+  });
+}
+
+test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero errors, mobile overflow-free)', async ({ page }) => {
+  test.slow();
+  const errors = watchErrors(page);
+
+  await page.goto('/');
+  await page.evaluate(async () => {
+    localStorage.clear();
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase('lifesim');
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    });
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Start with defaults' }).click();
+  await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
+
+  // Travel to Bean & Bloom so NPCs and multi-room landmarks are present
+  await page.locator('button.act').click();
+  await page.getByRole('searchbox').fill('Bean & Bloom');
+  await page.locator('.rows .opt:enabled').first().click();
+  await expect(page.getByRole('button', { name: 'Bean & Bloom' }).first()).toBeVisible();
+
+  const switcher = page.getByRole('group', { name: 'World view mode' });
+  const walletBefore = ((await page.locator('.wallet').textContent()) ?? '').trim();
+
+  // Verify zero horizontal overflow and live canvas in every mode
+  const modes: Array<{ label: string; testId: string | null; worldMode: string | null }> = [
+    { label: 'Text', testId: null, worldMode: null },
+    { label: 'Hybrid', testId: 'world-stage-3d', worldMode: 'hybrid' },
+    { label: '3D World', testId: 'world-stage-3d', worldMode: '3d' },
+    { label: '2.5D World', testId: 'world-stage-3d', worldMode: '2.5d' },
+    { label: '2D Side', testId: 'world-stage-side-2d', worldMode: 'side-2d' },
+    { label: 'Top-Down', testId: 'world-stage-top-down', worldMode: 'top-down' },
+    { label: 'VN', testId: 'world-stage-vn', worldMode: 'vn' },
+  ];
+
+  for (const m of modes) {
+    await switcher.getByRole('button', { name: m.label, exact: true }).click();
+    if (m.testId) {
+      const stage = page.getByTestId(m.testId);
+      await expect(stage).toBeVisible();
+      await expect(stage).toHaveAttribute('data-world-mode', m.worldMode!);
+      await expect(stage).toHaveAttribute('data-rig-style', /.+/);
+      await expect(stage).toHaveAttribute('data-rig-cadence', /smooth|24fps|12fps/);
+      const canvas = stage.locator('canvas').first();
+      await expect.poll(() => isCanvasNonBlank(canvas), { timeout: 15_000 }).toBe(true);
+    }
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(overflow, `overflow in mode ${m.label}`).toBe(false);
+    // Wallet and location persist unchanged across mode switches
+    await expect(page.locator('.wallet')).toHaveText(walletBefore);
+    await expect(page.getByRole('button', { name: 'Bean & Bloom' }).first()).toBeVisible();
+  }
+
+  // Test NPC interaction inside VN mode
+  await switcher.getByRole('button', { name: 'VN', exact: true }).click();
+  const vnStage = page.getByTestId('world-stage-vn');
+  const interactBtn = vnStage.getByRole('button', { name: /^Interact with / });
+  if (await interactBtn.count()) {
+    await interactBtn.first().click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
+
+  // Test RenderStyle & cadence propagation across live modes
+  await openView(page, 'settings');
+  await page.getByTestId('art-style-select').selectOption('hard-cel');
+  await page.getByRole('button', { name: 'Back to the world' }).click();
+  await expect(vnStage).toHaveAttribute('data-rig-style', 'hard-cel');
+  await expect(vnStage).toHaveAttribute('data-rig-cadence', '12fps');
+
+  await switcher.getByRole('button', { name: '2D Side', exact: true }).click();
+  const sideStage = page.getByTestId('world-stage-side-2d');
+  await expect(sideStage).toHaveAttribute('data-rig-style', 'hard-cel');
+  await expect(sideStage).toHaveAttribute('data-rig-cadence', '12fps');
+
+  await switcher.getByRole('button', { name: 'Top-Down', exact: true }).click();
+  const tdStage = page.getByTestId('world-stage-top-down');
+  await expect(tdStage).toHaveAttribute('data-rig-style', 'hard-cel');
+  await expect(tdStage).toHaveAttribute('data-rig-cadence', '12fps');
+
+  // Verify persistence across reload
+  await page.reload();
+  await page
+    .getByRole('button', { name: /Continue/ })
+    .first()
+    .click();
+  await expect(page.getByTestId('world-stage-top-down')).toBeVisible();
+
+  // Switch back cleanly to Text
+  await switcher.getByRole('button', { name: 'Text', exact: true }).click();
+  await expect(page.getByTestId('world-stage-top-down')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+test('Phase E: Harrow Bay renders cleanly in 2D Side and VN modes', async ({ page }) => {
+  const errors = watchErrors(page);
+
+  await page.goto('/');
+  await page.evaluate(async () => {
+    localStorage.clear();
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase('lifesim');
+      req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    });
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Quick edit' }).click();
+  await page
+    .getByRole('radiogroup', { name: 'World' })
+    .getByRole('radio', { name: /Harrow Bay/ })
+    .check();
+  await page.getByRole('button', { name: 'Start a new life' }).click();
+  await expect(page.getByRole('heading', { name: 'Your cottage' })).toBeVisible();
+
+  const switcher = page.getByRole('group', { name: 'World view mode' });
+  await switcher.getByRole('button', { name: '2D Side', exact: true }).click();
+  const sideStage = page.getByTestId('world-stage-side-2d');
+  await expect(sideStage).toBeVisible();
+  await expect(sideStage.getByRole('heading', { name: 'Your cottage' })).toBeVisible();
+  await expect.poll(() => isCanvasNonBlank(sideStage.locator('canvas').first()), { timeout: 15_000 }).toBe(true);
+
+  await switcher.getByRole('button', { name: 'VN', exact: true }).click();
+  const vnStage = page.getByTestId('world-stage-vn');
+  await expect(vnStage).toBeVisible();
+  await expect(vnStage.getByRole('heading', { name: 'Your cottage' })).toBeVisible();
+  await expect.poll(() => isCanvasNonBlank(vnStage.locator('canvas').first()), { timeout: 15_000 }).toBe(true);
+
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(overflow).toBe(false);
+  expect(errors).toEqual([]);
+});
