@@ -7,6 +7,7 @@
     type FacialHairTrait,
   } from '@lifesim/bundled';
   import { useStudio } from '../../lib/studio/session.svelte';
+  import DeclarativeControlPanel, { type FieldOverride } from '../DeclarativeControlPanel.svelte';
   import Swatches from './Swatches.svelte';
 
   let {
@@ -30,6 +31,35 @@
     onAfterLookChange?.();
     studio.choose(label, patch);
   }
+
+  const hairOverrides = $derived<Record<string, FieldOverride>>({
+    'lifesim.look.hairStyle': {
+      label: 'Hair style',
+      value: look.hairStyle ?? 'wavy',
+      options: CHARACTER_VISUAL_OPTIONS.hairStyle,
+      onChange: (v) => {
+        const hairStyle = String(v);
+        applyLook('Change hair style', { hairStyle, ...resolveModularHair({ hairStyle }) });
+      },
+    },
+    'lifesim.look.hairColor': {
+      label: 'Hair color',
+      value: look.hairColor ?? 'espresso',
+      options: CHARACTER_VISUAL_OPTIONS.hairColor,
+      onChange: (v) => applyLook('Change hair color', { hairColor: String(v) }),
+    },
+    'lifesim.look.facialHair': {
+      label: 'Facial hair',
+      value: look.facialHair ?? 'none',
+      options: CHARACTER_VISUAL_OPTIONS.facialHair,
+      onChange: (v) => {
+        const val = String(v);
+        onAfterLookChange?.();
+        if (onSyncFacialHair) onSyncFacialHair(val);
+        else studio.edit('lifesim.look.facialHair', val);
+      },
+    },
+  });
 </script>
 
 <div class="char-tab-stack">
@@ -42,46 +72,16 @@
     />
   {/if}
 
-  <div class="two-col">
-    <label>
-      <span>Hair style</span>
-      <select
-        aria-label="Hair style"
-        value={look.hairStyle ?? 'wavy'}
-        onchange={(e) => {
-          const hairStyle = e.currentTarget.value;
-          applyLook('Change hair style', { hairStyle, ...resolveModularHair({ hairStyle }) });
-        }}
-      >
-        {#each CHARACTER_VISUAL_OPTIONS.hairStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Hair color</span>
-      <select
-        aria-label="Hair color"
-        value={look.hairColor ?? 'espresso'}
-        onchange={(e) => applyLook('Change hair color', { hairColor: e.currentTarget.value })}
-      >
-        {#each CHARACTER_VISUAL_OPTIONS.hairColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Facial hair</span>
-      <select
-        aria-label="Facial hair"
-        value={look.facialHair ?? 'none'}
-        onchange={(e) => {
-          const val = e.currentTarget.value;
-          onAfterLookChange?.();
-          if (onSyncFacialHair) onSyncFacialHair(val);
-          else studio.edit('lifesim.look.facialHair', val);
-        }}
-      >
-        {#each CHARACTER_VISUAL_OPTIONS.facialHair as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    {#if bodyHairPreset !== undefined && bodyHairEnabled !== undefined}
+  <DeclarativeControlPanel
+    ids={['lifesim.look.hairStyle', 'lifesim.look.hairColor', 'lifesim.look.facialHair']}
+    variant="compact"
+    columns="two-col"
+    overrides={hairOverrides}
+    showRendererHints={true}
+  />
+
+  {#if bodyHairPreset !== undefined && bodyHairEnabled !== undefined}
+    <div class="two-col">
       <label>
         <span>Body hair density</span>
         <select aria-label="Body hair density" bind:value={bodyHairPreset}>
@@ -92,6 +92,6 @@
         <input type="checkbox" checked={!bodyHairEnabled} onchange={(e) => (bodyHairEnabled = !e.currentTarget.checked)} />
         <span>No Body Hair Growth</span>
       </label>
-    {/if}
-  </div>
+    </div>
+  {/if}
 </div>

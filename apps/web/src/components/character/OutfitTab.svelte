@@ -1,6 +1,7 @@
 <script lang="ts">
   import { CHARACTER_BODY_OPTIONS, CHARACTER_VISUAL_OPTIONS, garmentHandles, type CharacterVisualSpec } from '@lifesim/bundled';
   import { useStudio } from '../../lib/studio/session.svelte';
+  import DeclarativeControlPanel, { type FieldOverride } from '../DeclarativeControlPanel.svelte';
   import StudioControl from '../StudioControl.svelte';
 
   let {
@@ -27,6 +28,60 @@
     onAfterLookChange?.();
     studio.choose(label, patch);
   }
+
+  const outfitOverrides = $derived<Record<string, FieldOverride>>({
+    'lifesim.look.topStyle': {
+      label: 'Top style',
+      value: look.topStyle ?? 'tee',
+      options: topChoices,
+      onChange: (v) => applyLook('Change top style', { topStyle: String(v) as CharacterVisualSpec['topStyle'] }),
+    },
+    'lifesim.look.outfitColor': {
+      label: 'Top color',
+      value: look.outfitColor ?? 'slate',
+      options: CHARACTER_VISUAL_OPTIONS.outfitColor,
+      onChange: (v) => applyLook('Change top color', { outfitColor: String(v) }),
+    },
+    'lifesim.look.bottomStyle': {
+      label: 'Bottom style',
+      value: look.bottomStyle ?? 'jeans',
+      options: CHARACTER_BODY_OPTIONS.bottomStyle,
+      onChange: (v) => applyLook('Change bottom style', { bottomStyle: String(v) as CharacterVisualSpec['bottomStyle'] }),
+    },
+    'lifesim.look.bottomColor': {
+      label: 'Bottom color',
+      value: look.bottomColor ?? 'denim',
+      options: CHARACTER_BODY_OPTIONS.bottomColor,
+      onChange: (v) => applyLook('Change bottom color', { bottomColor: String(v) }),
+    },
+    'lifesim.look.shoeStyle': {
+      label: 'Shoes',
+      value: look.shoeStyle ?? 'sneakers',
+      options: CHARACTER_BODY_OPTIONS.shoeStyle,
+      onChange: (v) => applyLook('Change shoes', { shoeStyle: String(v) as CharacterVisualSpec['shoeStyle'] }),
+    },
+    'lifesim.look.shoeColor': {
+      label: 'Shoe color',
+      value: look.shoeColor ?? 'white',
+      options: CHARACTER_BODY_OPTIONS.shoeColor,
+      onChange: (v) => applyLook('Change shoe color', { shoeColor: String(v) }),
+    },
+  });
+
+  const accessoryOverrides = $derived<Record<string, FieldOverride>>({
+    'lifesim.look.glasses': {
+      label: 'Glasses',
+      value: look.glasses ?? 'none',
+      options: CHARACTER_VISUAL_OPTIONS.glasses,
+      onChange: (v) => applyLook('Change glasses', { glasses: String(v) }),
+    },
+    'lifesim.look.earrings': {
+      label: 'Earrings',
+      value: look.earrings ?? 'none',
+      options: CHARACTER_VISUAL_OPTIONS.earrings,
+      onChange: (v) => applyLook('Change earrings', { earrings: String(v) }),
+    },
+  });
 </script>
 
 <div class="char-tab-stack">
@@ -49,89 +104,30 @@
     </div>
   {/if}
 
-  <div class="two-col">
-    <label>
-      <span>Top style</span>
-      <select
-        aria-label="Top style"
-        value={look.topStyle ?? 'tee'}
-        onchange={(e) => applyLook('Change top style', { topStyle: e.currentTarget.value as CharacterVisualSpec['topStyle'] })}
-      >
-        {#each topChoices as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Top color</span>
-      <select
-        aria-label="Top color"
-        value={look.outfitColor ?? 'slate'}
-        onchange={(e) => applyLook('Change top color', { outfitColor: e.currentTarget.value })}
-      >
-        {#each CHARACTER_VISUAL_OPTIONS.outfitColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Bottom style</span>
-      <select
-        aria-label="Bottom style"
-        value={look.bottomStyle ?? 'jeans'}
-        onchange={(e) => applyLook('Change bottom style', { bottomStyle: e.currentTarget.value as CharacterVisualSpec['bottomStyle'] })}
-      >
-        {#each CHARACTER_BODY_OPTIONS.bottomStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Bottom color</span>
-      <select
-        aria-label="Bottom color"
-        value={look.bottomColor ?? 'denim'}
-        onchange={(e) => applyLook('Change bottom color', { bottomColor: e.currentTarget.value })}
-      >
-        {#each CHARACTER_BODY_OPTIONS.bottomColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Shoes</span>
-      <select
-        aria-label="Shoes"
-        value={look.shoeStyle ?? 'sneakers'}
-        onchange={(e) => applyLook('Change shoes', { shoeStyle: e.currentTarget.value as CharacterVisualSpec['shoeStyle'] })}
-      >
-        {#each CHARACTER_BODY_OPTIONS.shoeStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Shoe color</span>
-      <select
-        aria-label="Shoe color"
-        value={look.shoeColor ?? 'white'}
-        onchange={(e) => applyLook('Change shoe color', { shoeColor: e.currentTarget.value })}
-      >
-        {#each CHARACTER_BODY_OPTIONS.shoeColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-  </div>
+  <DeclarativeControlPanel
+    ids={[
+      'lifesim.look.topStyle',
+      'lifesim.look.outfitColor',
+      'lifesim.look.bottomStyle',
+      'lifesim.look.bottomColor',
+      'lifesim.look.shoeStyle',
+      'lifesim.look.shoeColor',
+    ]}
+    variant="compact"
+    columns="two-col"
+    overrides={outfitOverrides}
+    showRendererHints={true}
+  />
 
   <section class="group-block" aria-label="Accessories">
     <h4>Accessories</h4>
-    <div class="two-col">
-      <label>
-        <span>Glasses</span>
-        <select aria-label="Glasses" value={look.glasses ?? 'none'} onchange={(e) => applyLook('Change glasses', { glasses: e.currentTarget.value })}>
-          {#each CHARACTER_VISUAL_OPTIONS.glasses as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-      <label>
-        <span>Earrings</span>
-        <select
-          aria-label="Earrings"
-          value={look.earrings ?? 'none'}
-          onchange={(e) => applyLook('Change earrings', { earrings: e.currentTarget.value })}
-        >
-          {#each CHARACTER_VISUAL_OPTIONS.earrings as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-    </div>
+    <DeclarativeControlPanel
+      ids={['lifesim.look.glasses', 'lifesim.look.earrings']}
+      variant="compact"
+      columns="two-col"
+      overrides={accessoryOverrides}
+      showRendererHints={true}
+    />
   </section>
 
   <section class="group-block" aria-label="Fit and wear">

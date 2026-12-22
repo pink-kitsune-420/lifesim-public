@@ -40,8 +40,11 @@
   const controls = $derived.by(() => {
     // An ordinary drag does not change the results of a basic or advanced query.
     const doc = view.mode === 'Favorites' || view.mode === 'Recent' ? studio.doc : undefined;
+    const readFn = (k: string) => studio.value(k);
+    const ctx = { renderer: view.renderer };
     return studio.registry.list(view.search).filter((d) => {
       if (d.level === 'developer' || (view.category && view.category !== d.category)) return false;
+      if (!studio.registry.visible(d.id, readFn, ctx)) return false;
       const vw = fieldVisibleMap.get(d.id);
       if (vw && visibilityByOwner.get(d.owner)?.(vw) === false) return false;
       if (view.mode === 'Modified') return studio.modified(d.id);

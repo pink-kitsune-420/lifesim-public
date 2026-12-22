@@ -87,6 +87,8 @@ export interface AnatomyModField {
     available?: (read: (id: string) => string | number | boolean | undefined) => string | undefined;
     migrate?: (value: string | number | boolean, from: number) => string | number | boolean;
     region?: string;
+    group?: 'View' | 'Body' | 'Look' | 'Anatomy' | 'Animation' | 'Scene';
+    rendererSupport?: '2d' | '3d' | 'both';
     camera?: string;
     level?: 'basic' | 'advanced' | 'developer';
     keywords?: string[];

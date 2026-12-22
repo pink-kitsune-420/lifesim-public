@@ -1,5 +1,6 @@
 <script lang="ts">
   import { NAIL_FINISHES, type CharacterVisualSpec, type NailFinishId } from '@lifesim/bundled';
+  import StudioControlField from './StudioControlField.svelte';
   type Key = 'fingernails' | 'toenails';
   const entries = [
     ['fingernails', 'Fingernails'],
@@ -17,24 +18,35 @@
 <div class="finishes" role="group" aria-label="3D nail finishes">
   {#each entries as [key, caption] (key)}
     {@const picked = NAIL_FINISHES.find((x) => x.id === look[key]) ?? NAIL_FINISHES[0]}
-    <label>
-      <span>
-        {caption}
-        {#if picked.swatch}<i aria-hidden="true" style:background-color={picked.swatch}></i>{/if}
-      </span>
-      <select
-        value={picked.id}
-        aria-label={caption}
-        onchange={(e) => {
-          const next = e.currentTarget.value;
-          change(key, NAIL_FINISHES.find((x) => x.id === next)?.id ?? 'natural');
-        }}
-      >
-        {#each NAIL_FINISHES as finish (finish.id)}
-          <option value={finish.id}>{finish.label}</option>
-        {/each}
-      </select>
-    </label>
+    <StudioControlField
+      id={`lifesim.look.${key}`}
+      variant="compact"
+      label={caption}
+      options={NAIL_FINISHES}
+      valueOverride={picked.id}
+      onChangeOverride={(next) => change(key, NAIL_FINISHES.find((x) => x.id === String(next))?.id ?? 'natural')}
+      showRendererHint={true}
+    >
+      {#snippet slot({ label, value, disabledReason, set })}
+        <label>
+          <span>
+            {label}
+            {#if picked.swatch}<i aria-hidden="true" style:background-color={picked.swatch}></i>{/if}
+          </span>
+          <select
+            value={String(value ?? picked.id)}
+            aria-label={label}
+            disabled={!!disabledReason}
+            title={disabledReason ?? undefined}
+            onchange={(e) => set(e.currentTarget.value)}
+          >
+            {#each NAIL_FINISHES as finish (finish.id)}
+              <option value={finish.id}>{finish.label}</option>
+            {/each}
+          </select>
+        </label>
+      {/snippet}
+    </StudioControlField>
   {/each}
 </div>
 

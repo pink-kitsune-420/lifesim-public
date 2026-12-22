@@ -3,7 +3,9 @@
   import { resolveBodyPlanDescriptor } from '../../lib/rig3d/body-plan';
   import { useStudio } from '../../lib/studio/session.svelte';
   import BodyPlanControls from '../BodyPlanControls.svelte';
+  import DeclarativeControlPanel, { type FieldOverride } from '../DeclarativeControlPanel.svelte';
   import IndividualFeatures from '../IndividualFeatures.svelte';
+  import StudioControlField from '../StudioControlField.svelte';
   import {
     ANIMAL_LEVELS,
     ANIMAL_LINEAGES,
@@ -161,6 +163,60 @@
     onAfterLookChange?.();
     studio.choose(label, patch);
   }
+
+  const coatOverrides = $derived<Record<string, FieldOverride>>({
+    'lifesim.look.coatHex': {
+      label: 'Coat color',
+      value: look.coatHex || pigment?.base || '#808080',
+      colorFallback: pigment?.base ?? '#808080',
+      onChange: (v) => patchLook('Change coat color', { coatHex: String(v) }),
+    },
+    'lifesim.look.markingHex': {
+      label: 'Marking color',
+      value: look.markingHex || pigment?.accent || '#808080',
+      colorFallback: pigment?.accent ?? '#808080',
+      onChange: (v) => patchLook('Change marking color', { markingHex: String(v) }),
+    },
+    'lifesim.look.markingPattern': {
+      label: 'Marking pattern',
+      value: look.markingPattern ?? 'auto',
+      options: CHARACTER_SPECIES_OPTIONS.markingPattern,
+      onChange: (v) => patchLook('Change marking pattern', { markingPattern: String(v) as CharacterVisualSpec['markingPattern'] }),
+    },
+  });
+
+  const speciesTraitOverrides = $derived<Record<string, FieldOverride>>({
+    'lifesim.look.legStance': {
+      label: 'Leg Stance',
+      value: look.legStance ?? 'auto',
+      options: CHARACTER_SPECIES_OPTIONS.legStance,
+      onChange: (v) => patchLook('Change leg stance', { legStance: String(v) as CharacterVisualSpec['legStance'] }),
+    },
+    'lifesim.look.tailStyle': {
+      label: 'Tail Style',
+      value: look.tailStyle ?? 'auto',
+      options: CHARACTER_SPECIES_OPTIONS.tailStyle,
+      onChange: (v) => patchLook('Change tail style', { tailStyle: String(v) as CharacterVisualSpec['tailStyle'] }),
+    },
+    'lifesim.look.boneWardrobe': {
+      label: 'Skeletal body',
+      value: look.boneWardrobe ?? 'outfit',
+      options: CHARACTER_SPECIES_OPTIONS.boneWardrobe,
+      onChange: (v) => patchLook('Change Skeletal body', { boneWardrobe: String(v) as CharacterVisualSpec['boneWardrobe'] }),
+    },
+    'lifesim.look.spectralArm': {
+      label: 'Spectral forearm',
+      value: look.spectralArm ?? 'attached',
+      options: CHARACTER_SPECIES_OPTIONS.spectralArm,
+      onChange: (v) => patchLook('Change Spectral forearm', { spectralArm: String(v) as CharacterVisualSpec['spectralArm'] }),
+    },
+    'lifesim.look.ghostTouch': {
+      label: 'Ghost touch in Pair',
+      value: look.ghostTouch ?? 'phase',
+      options: CHARACTER_SPECIES_OPTIONS.ghostTouch,
+      onChange: (v) => patchLook('Change ghost touch', { ghostTouch: String(v) as CharacterVisualSpec['ghostTouch'] }),
+    },
+  });
 </script>
 
 <div class="char-tab-stack">
@@ -261,32 +317,33 @@
         </select>
       </label>
     {/if}
-    <label>
-      <span>Coat / Fur / Scale Color</span>
-      <select
-        aria-label="Coat / Fur / Scale Color"
-        value={look.coatColor ?? (lookCaps.humanUpperSkinSplit ? '' : 'match-skin')}
-        onchange={(e) => patchLook('Change coat color', { coatColor: (e.currentTarget.value || undefined) as CharacterVisualSpec['coatColor'] })}
-      >
-        {#if lookCaps.humanUpperSkinSplit}<option value="">Automatic · horse coat</option>{/if}
-        {#each CHARACTER_SPECIES_OPTIONS.coatColor as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-      {#if lookCaps.humanUpperSkinSplit && !look.coatColor}
-        <small class="hint-row">The horse body uses its own coat. Skin tone controls the upper body.</small>
-      {:else if pigment && !speciesCoat && look.speciesModel && look.speciesModel !== 'human'}
-        <small class="hint-row">
-          Choose Species colors to pick a coat type or your own colors.
-          <button type="button" class="mini-reset" onclick={() => patchLook('Use species colors', { coatColor: 'species-palette' })}>Species colors</button>
-        </small>
-      {:else if look.coatColor && look.coatColor !== 'match-skin'}
-        <small class="hint-row">
-          Coat color overrides skin tone.
-          <button type="button" class="mini-reset" onclick={() => patchLook('Match coat to skin', { coatColor: 'match-skin' })}>
-            Match skin
-          </button>
-        </small>
-      {/if}
-    </label>
+    <StudioControlField
+      id="lifesim.look.coatColor"
+      variant="compact"
+      label="Coat / Fur / Scale Color"
+      extraOption={lookCaps.humanUpperSkinSplit ? { id: '', label: 'Automatic · horse coat' } : undefined}
+      options={CHARACTER_SPECIES_OPTIONS.coatColor}
+      valueOverride={look.coatColor ?? (lookCaps.humanUpperSkinSplit ? '' : 'match-skin')}
+      onChangeOverride={(v) => patchLook('Change coat color', { coatColor: (String(v) || undefined) as CharacterVisualSpec['coatColor'] })}
+    >
+      {#snippet footerSlot()}
+        {#if lookCaps.humanUpperSkinSplit && !look.coatColor}
+          <small class="hint-row">The horse body uses its own coat. Skin tone controls the upper body.</small>
+        {:else if pigment && !speciesCoat && look.speciesModel && look.speciesModel !== 'human'}
+          <small class="hint-row">
+            Choose Species colors to pick a coat type or your own colors.
+            <button type="button" class="mini-reset" onclick={() => patchLook('Use species colors', { coatColor: 'species-palette' })}>Species colors</button>
+          </small>
+        {:else if look.coatColor && look.coatColor !== 'match-skin'}
+          <small class="hint-row">
+            Coat color overrides skin tone.
+            <button type="button" class="mini-reset" onclick={() => patchLook('Match coat to skin', { coatColor: 'match-skin' })}>
+              Match skin
+            </button>
+          </small>
+        {/if}
+      {/snippet}
+    </StudioControlField>
     {#if speciesCoat && pigment}
       <div class="species-colors" role="group" aria-label="Species colors">
         {#if coatTypes.length}
@@ -300,89 +357,27 @@
           </div>
         {/if}
         <div class="color-row">
-          <label title={look.coatColor === 'species-markings' ? 'Markings on selected skin: the skin tone sets the base color.' : undefined}>
-            <span>Coat color</span>
-            <input
-              type="color"
-              aria-label="Coat color"
-              value={look.coatHex || pigment.base}
-              disabled={look.coatColor === 'species-markings'}
-              onchange={(e) => patchLook('Change coat color', { coatHex: e.currentTarget.value })}
-            />
-          </label>
-          <label>
-            <span>Marking color</span>
-            <input type="color" aria-label="Marking color" value={look.markingHex || pigment.accent} onchange={(e) => patchLook('Change marking color', { markingHex: e.currentTarget.value })} />
-          </label>
-          <label>
-            <span>Marking pattern</span>
-            <select aria-label="Marking pattern" value={look.markingPattern ?? 'auto'} onchange={(e) => patchLook('Change marking pattern', { markingPattern: e.currentTarget.value as CharacterVisualSpec['markingPattern'] })}>
-              {#each CHARACTER_SPECIES_OPTIONS.markingPattern as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-            </select>
-          </label>
+          <DeclarativeControlPanel
+            ids={['lifesim.look.coatHex', 'lifesim.look.markingHex', 'lifesim.look.markingPattern']}
+            variant="compact"
+            columns="two-col"
+            overrides={coatOverrides}
+          />
         </div>
-        {#if look.coatColor === 'species-markings'}
-          <small class="hint-row">Markings on selected skin: the skin tone sets the base color. Choose Species colors &amp; markings to change it here.</small>
-        {/if}
         {#if customCoat}
           <button type="button" class="mini-reset" onclick={() => patchLook('Reset species colors', { coatHex: '', markingHex: '', markingPattern: 'auto' })}>Reset to species colors</button>
         {/if}
       </div>
     {/if}
-    <label>
-      <span>Leg Stance</span>
-      <select
-        aria-label="Leg Stance"
-        value={look.legStance ?? 'auto'}
-        onchange={(e) => patchLook('Change leg stance', { legStance: e.currentTarget.value as CharacterVisualSpec['legStance'] })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.legStance as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    <label>
-      <span>Tail Style</span>
-      <select
-        aria-label="Tail Style"
-        value={look.tailStyle ?? 'auto'}
-        onchange={(e) => patchLook('Change tail style', { tailStyle: e.currentTarget.value as CharacterVisualSpec['tailStyle'] })}
-      >
-        {#each CHARACTER_SPECIES_OPTIONS.tailStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-      </select>
-    </label>
-    {#if lookCaps.skeletal}
-      <label>
-        <span>Skeletal body</span>
-        <select
-          aria-label="Skeletal body"
-          value={look.boneWardrobe ?? 'outfit'}
-          onchange={(e) => patchLook('Change Skeletal body', { boneWardrobe: e.currentTarget.value as CharacterVisualSpec['boneWardrobe'] })}
-        >
-          {#each CHARACTER_SPECIES_OPTIONS.boneWardrobe as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-      <label>
-        <span>Spectral forearm</span>
-        <select
-          aria-label="Spectral forearm"
-          value={look.spectralArm ?? 'attached'}
-          onchange={(e) => patchLook('Change Spectral forearm', { spectralArm: e.currentTarget.value as CharacterVisualSpec['spectralArm'] })}
-        >
-          {#each CHARACTER_SPECIES_OPTIONS.spectralArm as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-    {/if}
-    {#if lookCaps.spectral}
-      <label>
-        <span>Ghost touch in Pair</span>
-        <select
-          aria-label="Ghost touch in Pair"
-          value={look.ghostTouch ?? 'phase'}
-          onchange={(e) => patchLook('Change ghost touch', { ghostTouch: e.currentTarget.value as CharacterVisualSpec['ghostTouch'] })}
-        >
-          {#each CHARACTER_SPECIES_OPTIONS.ghostTouch as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
-    {/if}
+    <div class="trait-grid">
+      <DeclarativeControlPanel
+        ids={['lifesim.look.legStance', 'lifesim.look.tailStyle', 'lifesim.look.boneWardrobe', 'lifesim.look.spectralArm', 'lifesim.look.ghostTouch']}
+        variant="compact"
+        columns="two-col"
+        overrides={speciesTraitOverrides}
+        showRendererHints={true}
+      />
+    </div>
   </div>
 
   <BodyPlanControls {look} change={(patch) => patchLook('Edit body plan', patch)} />
@@ -390,17 +385,15 @@
 
   <details class="char-adv">
     <summary>Motion style</summary>
-    <div class="two-col adv-body">
-      <label>
-        <span>Motion style</span>
-        <select
-          aria-label="Motion style"
-          value={look.motionStyle ?? 'authored'}
-          onchange={(e) => patchLook('Change motion style', { motionStyle: e.currentTarget.value as CharacterVisualSpec['motionStyle'] })}
-        >
-          {#each CHARACTER_SPECIES_OPTIONS.motionStyle as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
-        </select>
-      </label>
+    <div class="adv-body">
+      <StudioControlField
+        id="lifesim.look.motionStyle"
+        variant="compact"
+        label="Motion style"
+        options={CHARACTER_SPECIES_OPTIONS.motionStyle}
+        valueOverride={look.motionStyle ?? 'authored'}
+        onChangeOverride={(v) => patchLook('Change motion style', { motionStyle: String(v) as CharacterVisualSpec['motionStyle'] })}
+      />
     </div>
   </details>
 </div>
@@ -413,9 +406,10 @@
   .species-readout { border-left: 2px solid var(--sodium); padding-left: .65rem; overflow-wrap: anywhere; }
   .species-colors { grid-column: 1 / -1; display: grid; gap: .45rem; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: .5rem; }
   .species-colors-title { font-size: .84rem; }
-  .species-colors .color-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; }
-  .species-colors .color-row label { display: grid; gap: .3rem; font-size: .84rem; }
-  .species-colors input[type='color'] { width: 100%; min-height: 2.2rem; padding: .1rem; background: var(--sunken); border: 1px solid var(--line); border-radius: .4rem; }
-  .species-colors input[type='color']:disabled { opacity: .45; }
+  .species-colors .color-row { min-width: 0; }
+  .species-colors .color-row :global(.two-col) { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+  .trait-grid { grid-column: 1 / -1; min-width: 0; }
+  .species-colors :global(input[type='color']) { width: 100%; min-height: 2.2rem; padding: .1rem; background: var(--sunken); border: 1px solid var(--line); border-radius: .4rem; }
+  .species-colors :global(input[type='color']:disabled) { opacity: .45; }
   .swatch { display: inline-block; width: .85rem; height: .85rem; margin-right: .35rem; vertical-align: -.1rem; border-radius: 50%; border: 2px solid; }
 </style>

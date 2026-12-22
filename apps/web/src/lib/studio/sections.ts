@@ -21,6 +21,30 @@ export type CharacterEditorTabId = (typeof SECTIONS)[number]['id'];
 export type SectionLabel = (typeof SECTIONS)[number]['label'];
 export const ANATOMY_SECTION: SectionLabel = 'Anatomy & Add-ons';
 
+/** High-level declarative control groups (Phase 9). Maps cleanly onto SECTIONS without changing rail labels. */
+export const CONTROL_GROUPS = ['View', 'Body', 'Look', 'Anatomy', 'Animation', 'Scene'] as const;
+export type ControlGroup = (typeof CONTROL_GROUPS)[number];
+
+const SECTION_TO_GROUP: Record<string, ControlGroup> = {
+  'Species & Body Plan': 'Body',
+  Body: 'Body',
+  'Health & Physiology': 'Body',
+  'Skin & Marks': 'Look',
+  Face: 'Look',
+  Hair: 'Look',
+  'Mouth, Teeth & Nails': 'Look',
+  'Outfit & Accessories': 'Look',
+  Identity: 'Look',
+  'Anatomy & Add-ons': 'Anatomy',
+  View: 'View',
+  Animation: 'Animation',
+  Scene: 'Scene',
+};
+
+export function groupForSection(category: string): ControlGroup {
+  return SECTION_TO_GROUP[category] ?? 'Look';
+}
+
 const rules: [RegExp, SectionLabel][] = [
   [
     /^(speciesModel|lowerBody|legStance|tailStyle|wing|armPairs|headMorph|horns|gills|dorsalNodes|coatColor|coatHex|marking|ghostTouch|spectralArm|motionStyle|boneWardrobe)/,

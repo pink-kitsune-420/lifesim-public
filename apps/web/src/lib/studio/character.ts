@@ -13,12 +13,14 @@ import {
   CHARACTER_DENTAL_OPTIONS,
   NAIL_FINISHES,
   rigDimensions,
+  speciesCapabilitiesFor,
   type AnatomyModExtension,
   type RigPalette,
 } from '@lifesim/bundled';
 import { trackLabels, limits, captureShape, type Fields, type Look } from '../body-shape';
-import { Registry, type Definition, type Values, type Patch } from './registry';
-import { ANATOMY_SECTION, sectionOf, subsectionOf } from './sections';
+import { Registry, type ControlContext, type Definition, type Reader, type Values, type Patch } from './registry';
+import { ANATOMY_SECTION, groupForSection, sectionOf, subsectionOf } from './sections';
+import { rendererSupportForLookKey } from './control-catalog';
 
 export const prefix = 'lifesim.look.';
 export const axes = Object.keys(limits) as (keyof typeof limits)[];
@@ -64,11 +66,14 @@ export const bodyDefinitions: Definition[] = axes.map((key) => {
             ? 100
             : 0;
   const partial = ['Chest', 'Torso'].includes(region) && !['waistPct', 'torsoLenPct'].includes(key);
+  const category = sectionOf(key);
   return {
     id: prefix + key,
     owner: 'lifesim',
     label: trackLabels[key],
-    category: sectionOf(key),
+    category,
+    group: groupForSection(category),
+    rendererSupport: rendererSupportForLookKey(key),
     subcategory: region,
     region,
     level: basic.includes(key) ? 'basic' : 'advanced',
@@ -135,25 +140,67 @@ const options = {
   orthodontics: CHARACTER_DENTAL_OPTIONS.orthodontics,
   chestStyle: [...CHARACTER_BODY_OPTIONS.chestStyle, { id: 'balanced', label: 'Balanced' }],
 };
-const choices: Definition[] = Object.entries(options).map(([key, items]) => ({
-  id: prefix + key,
-  owner: 'lifesim',
-  type: 'string',
-  garment: Object.hasOwn(garmentLayers, key) ? (key === 'shoeLayer' ? 'rigid' : 'fabric') : undefined,
-  label: Object.hasOwn(garmentLayers, key)
-    ? garmentLayers[key as keyof typeof garmentLayers] + ' layer'
-    : (key[0]!.toUpperCase() + key.slice(1)).replace(/([a-z])([A-Z])/g, '$1 $2'),
-  category: sectionOf(key),
-  subcategory: subsectionOf(key),
-  level: ['bodyPreset', 'chestStyle', 'facialHair'].includes(key) ? 'developer' : 'advanced',
-  control: 'select',
-  options: items,
-  default: key === 'bodyPreset' ? 'average' : items[0]!.id,
-  affects: [/color|skin|backdrop|nails/i.test(key) && key !== 'coatColor' ? 'material' : 'structural'],
-  animatable: !['bodyPreset', 'chestStyle', 'facialHair', 'expression', 'backdrop'].includes(key),
-  interpolation: 'step',
-  preset: !['bodyPreset', 'chestStyle', 'facialHair'].includes(key),
-}));
+const isSkeletalRead = (read: Reader) =>
+  !!speciesCapabilitiesFor({ speciesModel: String(read(prefix + 'speciesModel') ?? 'human') as never }).skeletal;
+const isSpectralRead = (read: Reader) =>
+  !!speciesCapabilitiesFor({ speciesModel: String(read(prefix + 'speciesModel') ?? 'human') as never }).spectral;
+const SKELETAL_ORGAN_REASON =
+  'This bone body has no lungs or circulatory pump. Saved organ choices stay available for other bodies.';
+const COAT_MARKINGS_REASON =
+  'Markings on selected skin: the skin tone sets the base color. Choose Species colors & markings to change it here.';
+
+const LOOK_VISIBLE_WHEN: Record<string, (read: Reader, context?: ControlContext) => boolean> = {
+  aidSide: (read) => {
+    const aid = read(prefix + 'mobilityAid');
+    return aid === 'white-cane' || aid === 'walking-stick';
+  },
+  boneWardrobe: isSkeletalRead,
+  spectralArm: isSkeletalRead,
+  ghostTouch: isSpectralRead,
+  gumChew: (read) => {
+    const g = read(prefix + 'bubbleGum');
+    return !!g && g !== 'off';
+  },
+  gumColor: (read) => {
+    const g = read(prefix + 'bubbleGum');
+    return !!g && g !== 'off';
+  },
+};
+
+const LOOK_AVAILABLE: Record<string, (read: Reader, context?: ControlContext) => string | undefined> = {
+  coatHex: (read) => (read(prefix + 'coatColor') === 'species-markings' ? COAT_MARKINGS_REASON : undefined),
+  lungType: (read) => (isSkeletalRead(read) ? SKELETAL_ORGAN_REASON : undefined),
+  pumpType: (read) => (isSkeletalRead(read) ? SKELETAL_ORGAN_REASON : undefined),
+  abdominalType: (read) => (isSkeletalRead(read) ? SKELETAL_ORGAN_REASON : undefined),
+  exchangeModel: (read) => (isSkeletalRead(read) ? SKELETAL_ORGAN_REASON : undefined),
+};
+
+const choices: Definition[] = Object.entries(options).map(([key, items]) => {
+  const category = sectionOf(key);
+  return {
+    id: prefix + key,
+    owner: 'lifesim',
+    type: 'string',
+    garment: Object.hasOwn(garmentLayers, key) ? (key === 'shoeLayer' ? 'rigid' : 'fabric') : undefined,
+    label: Object.hasOwn(garmentLayers, key)
+      ? garmentLayers[key as keyof typeof garmentLayers] + ' layer'
+      : (key[0]!.toUpperCase() + key.slice(1)).replace(/([a-z])([A-Z])/g, '$1 $2'),
+    category,
+    group: groupForSection(category),
+    rendererSupport: rendererSupportForLookKey(key),
+    visibleWhen: LOOK_VISIBLE_WHEN[key],
+    available: LOOK_AVAILABLE[key],
+    subcategory: subsectionOf(key),
+    level: ['bodyPreset', 'chestStyle', 'facialHair'].includes(key) ? 'developer' : 'advanced',
+    control: 'select',
+    options: items,
+    default: key === 'bodyPreset' ? 'average' : items[0]!.id,
+    affects: [/color|skin|backdrop|nails/i.test(key) && key !== 'coatColor' ? 'material' : 'structural'],
+    animatable: !['bodyPreset', 'chestStyle', 'facialHair', 'expression', 'backdrop'].includes(key),
+    interpolation: 'step',
+    preset: !['bodyPreset', 'chestStyle', 'facialHair'].includes(key),
+  };
+});
 export function extensionDefinitions(ext: AnatomyModExtension): Definition[] {
   return ext.fields.map((f) => {
     const numeric = f.kind === 'slider',
@@ -169,6 +216,8 @@ export function extensionDefinitions(ext: AnatomyModExtension): Definition[] {
       owner: ext.id,
       id: ext.id + ':' + f.key,
       category: ANATOMY_SECTION,
+      group: meta?.group ?? 'Anatomy',
+      rendererSupport: meta?.rendererSupport ?? 'both',
       region: meta?.region ?? f.section,
       subcategory: f.section ? ext.label + ' · ' + f.section : ext.label,
       keywords:
@@ -203,12 +252,12 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
   r.register(
     ...bodyDefinitions,
     ...irisTints.map((key):Definition=>({
-      id:prefix+key,owner:'lifesim',label:(key.startsWith('left')?'Left':'Right')+' iris tint',type:'string',category:sectionOf(key),subcategory:subsectionOf(key),level:'advanced',control:'color',
+      id:prefix+key,owner:'lifesim',label:(key.startsWith('left')?'Left':'Right')+' iris tint',type:'string',category:sectionOf(key),group:groupForSection(sectionOf(key)),rendererSupport:rendererSupportForLookKey(key),subcategory:subsectionOf(key),level:'advanced',control:'color',
       default:'',validate:v=>v===''||typeof v==='string' && /^#[a-f0-9]{6}$/i.test(v)?undefined:'Choose an iris color.',
       affects:['structural'],preset:true,animatable:false,
     })),
     ...markSlots.map((key,i):Definition=>({
-      id:prefix+key, owner:'lifesim',label:'Skin mark '+(i+1), type:'string',category:sectionOf(key),subcategory:subsectionOf(key),
+      id:prefix+key, owner:'lifesim',label:'Skin mark '+(i+1), type:'string',category:sectionOf(key),group:groupForSection(sectionOf(key)),rendererSupport:rendererSupportForLookKey(key),subcategory:subsectionOf(key),
       level:'advanced',control:'text',default:'',affects:['structural'],preset:true,animatable:false,
       validate:v=>v===''||decodeMark(v)?undefined:'Choose an exposed skin surface.',
     })),
@@ -219,6 +268,9 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       label: key === 'coatHex' ? 'Coat color' : 'Marking color',
       type: 'string',
       category: sectionOf(key),
+      group: groupForSection(sectionOf(key)),
+      rendererSupport: rendererSupportForLookKey(key),
+      available: LOOK_AVAILABLE[key],
       level: 'advanced',
       control: 'color',
       default: '',
@@ -233,6 +285,9 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       label: 'Gum color',
       type: 'string',
       category: sectionOf('gumColor'),
+      group: groupForSection(sectionOf('gumColor')),
+      rendererSupport: rendererSupportForLookKey('gumColor'),
+      visibleWhen: LOOK_VISIBLE_WHEN.gumColor,
       level: 'advanced',
       control: 'color',
       default: DEFAULT_GUM_COLOR,
@@ -248,6 +303,8 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       owner: 'lifesim',
       type: 'number',
       category: sectionOf(key),
+      group: groupForSection(sectionOf(key)),
+      rendererSupport: rendererSupportForLookKey(key),
       level: 'advanced',
       control: 'slider',
       min: 0,
@@ -270,6 +327,8 @@ export function characterRegistry(extensions: AnatomyModExtension[]) {
       type: 'string',
       label: key,
       category: 'Identity',
+      group: 'Look',
+      rendererSupport: 'both',
       level: 'developer',
       private: true,
       default: '',

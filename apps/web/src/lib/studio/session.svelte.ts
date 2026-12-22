@@ -8,7 +8,7 @@ import { onOuterwearChange, outerwearPathsOf, BODY_PRESET_VALUES } from '@lifesi
 import { independentLook, frameFor, preserveDefaults, editFields, type Fields, type Look } from '../body-shape';
 import { characterRegistry, project, applyPatch, resolvedShape, prefix, type Source } from './character';
 import { StudioDocument, difference } from './document';
-import { type Value, type Patch } from './registry';
+import { type Value, type Patch, type RendererMode } from './registry';
 import { measure } from './profile';
 
 const key = Symbol('Studio');
@@ -41,7 +41,15 @@ export function createStudio(
   }
   let doc = $state.raw(untrack(() => open(initial)));
   // Editor-only state outlives a tab or Wizard step, never a session.
-  const view = $state({ floorStyle: '', search: '', category: '', mode: 'Basic', stage: false, target: '' });
+  const view = $state({
+    floorStyle: '',
+    search: '',
+    category: '',
+    mode: 'Basic',
+    stage: false,
+    target: '',
+    renderer: '3d' as RendererMode,
+  });
   const track = createTransport(
     () => doc,
     (label) => captureKey(label, doc.registry, source(), palette(), providers),
@@ -358,6 +366,9 @@ export function createStudio(
       return wardrobe;
     },
     view,
+    setRenderer(mode: RendererMode) {
+      if (view.renderer !== mode) view.renderer = mode;
+    },
     choose,
     bodyPreset,
     chestProfile,

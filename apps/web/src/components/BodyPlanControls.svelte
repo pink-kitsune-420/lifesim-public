@@ -1,6 +1,7 @@
 <script lang="ts">
   import { CHARACTER_ADAPTIVE_RIG_OPTIONS as options, speciesCapabilitiesFor, type CharacterVisualSpec } from '@lifesim/bundled';
   import { resolveBodyPlanDescriptor } from '../lib/rig3d/body-plan';
+  import DeclarativeControlPanel, { type FieldOverride } from './DeclarativeControlPanel.svelte';
 
   let { look, change }: { look: Partial<CharacterVisualSpec>; change: (patch: Partial<CharacterVisualSpec>) => void } = $props();
   const fields = [
@@ -11,6 +12,7 @@
     ['wingMount', 'Wing attachment'],
   ] as const;
   type Key = (typeof fields)[number][0];
+  const ids = fields.map(([k]) => `lifesim.look.${k}`);
   const plan = $derived(
     resolveBodyPlanDescriptor({
       speciesModel: look.speciesModel,
@@ -22,7 +24,7 @@
       headMorph: look.headMorph,
     }),
   );
-  const overrides = $derived(fields.filter(([key]) => (look[key] ?? 'auto') !== 'auto').length + Number(!!look.legStance && look.legStance !== 'auto'));
+  const overridesCount = $derived(fields.filter(([key]) => (look[key] ?? 'auto') !== 'auto').length + Number(!!look.legStance && look.legStance !== 'auto'));
   const restore = { lowerBody: 'auto', legStance: undefined, armPairs: 'auto', wingMount: 'auto', wingPairs: 'auto', headMorph: 'auto' };
   const label = (key: Key) => options[key].find((m) => m.id === String(plan[key]))?.label ?? String(plan[key]);
   function edit(key: Key, value: string) {
@@ -30,24 +32,30 @@
     // Release that override in the same undo step when choosing new legs.
     change(key === 'lowerBody' ? { lowerBody: value, legStance: undefined } : { [key]: value });
   }
+  const fieldOverrides = $derived<Record<string, FieldOverride>>(
+    Object.fromEntries(
+      fields.map(([key, title]) => {
+        const value = String(look[key] ?? 'auto');
+        return [
+          `lifesim.look.${key}`,
+          {
+            label: title,
+            value,
+            options: options[key].map((item) => ({ id: item.id, label: item.id === 'auto' ? 'Auto' : item.label })),
+            statusNote: `${value === 'auto' ? 'Auto' : 'In use'} · ${label(key)}`,
+            onChange: (next) => edit(key, String(next)),
+          } satisfies FieldOverride,
+        ];
+      }),
+    ),
+  );
 </script>
 
 <details class="plan">
-  <summary>Body plan <span>{overrides ? overrides + (overrides === 1 ? ' override' : ' overrides') : 'Species defaults'}</span></summary>
+  <summary>Body plan <span>{overridesCount ? overridesCount + (overridesCount === 1 ? ' override' : ' overrides') : 'Species defaults'}</span></summary>
   <p>Mix features across species. Auto follows the selected species. Appearance changes leave organ and repair choices in place.</p>
   <div class="features">
-    {#each fields as [key, title]}
-      {@const value = look[key] ?? 'auto'}
-      <label>
-        <span>{title}</span>
-        <select aria-label={title} {value} onchange={(e) => edit(key, e.currentTarget.value)}>
-          {#each options[key] as item}
-            <option value={item.id}>{item.id === 'auto' ? 'Auto' : item.label}</option>
-          {/each}
-        </select>
-        <small>{value === 'auto' ? 'Auto' : 'In use'} · {label(key)}</small>
-      </label>
-    {/each}
+    <DeclarativeControlPanel {ids} variant="compact" columns="stack" overrides={fieldOverrides} showRendererHints={true} />
   </div>
   <div aria-live="polite">
     {#if look.legStance && look.legStance !== 'auto'}<p>Leg stance is set separately. Choosing a lower body resets that stance.</p>{/if}
@@ -60,7 +68,14 @@
     {:else if plan.wingPairs && look.wingMount === 'none'}<p>Wings use the back by default. Set Wing count to None to remove them.</p>{/if}
     {#if speciesCapabilitiesFor(look).skeletal && plan.headMorph !== 'skeleton'}<p>The skull stays visible beneath added head features.</p>{/if}
   </div>
-  <button type="button" disabled={!overrides} onclick={() => change(restore)}>Reset body plan</button>
+  <button
+    type="button"
+    disabled={!overridesCount}
+    title={!overridesCount ? 'All body plan controls are already at species defaults.' : undefined}
+    onclick={() => change(restore)}
+  >
+    Reset body plan
+  </button>
 </details>
 
 <style>
@@ -84,23 +99,23 @@
     margin-inline-start: 0.5rem;
     color: #b2d9fa;
   }
-  .features {
+  .features :global(.dcp-stack) {
     display: grid;
     gap: 0.68rem;
   }
   @container (min-width: 26rem) {
-    .features {
+    .features :global(.dcp-stack) {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
-  label {
+  .features :global(label) {
     display: grid;
     min-width: 0;
     gap: 0.2rem;
     font-size: 0.83rem;
     font-weight: 600;
   }
-  select,
+  .features :global(select),
   button {
     box-sizing: border-box;
     width: 100%;
@@ -114,7 +129,7 @@
     padding: 0.38rem;
     font: inherit;
   }
-  small,
+  .features :global(small),
   p {
     font-size: 0.77rem;
     line-height: 1.44;

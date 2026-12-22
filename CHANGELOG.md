@@ -6,6 +6,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+### Changed
+- **Phase 9 — Declarative Controls Refactor & `StudioStage3D.svelte` Split:**
+  - Extended the Studio property registry (`apps/web/src/lib/studio/registry.ts`, `sections.ts`, `character.ts`) with high-level `CONTROL_GROUPS` (`View`, `Body`, `Look`, `Anatomy`, `Animation`, `Scene`), explicit `rendererSupport` (`'2d' | '3d' | 'both'`), `visibleWhen`, context-aware `available` disabled-reason predicates, and `rendererHint` metadata (`control-catalog.ts`).
+  - Added unified declarative field/panel components (`StudioControlField.svelte`, `DeclarativeControlPanel.svelte`) preserving favorite/reset inspector features, compact curated pages, custom/mod slots, keyboard accessibility, non-blocking flat-from-3D fallback hints in 2D mode, and visible disabled reasons (AGENTS rule 5).
+  - Consolidated duplicated control markup across `BodyPlanControls.svelte`, `BodyMaterialControls.svelte`, `IndividualFeatures.svelte`, `NailFinishControls.svelte`, `GumControls.svelte`, `HeadFaceControls.svelte`, `SpeciesBodyPlanTab.svelte`, `SkinSection.svelte`, `HairSection.svelte`, and `OutfitTab.svelte` (preserving every custom widget, species search, Animal Look switcher, coat swatches, and undo grouping).
+  - Split `StudioStage3D.svelte` (3,630 lines → thin orchestrator) into cohesive typed modules under `apps/web/src/components/stage/`: `stage-polish-loader.ts`, `stage-exports.ts`, `stage-rig-builder.ts`, `stage-camera-input.ts`, `stage-render-loop.ts`, `stage-pair-frame.ts`, `StageToolbar.svelte`, and `StageLandmarkOverlay.svelte`.
+  - Synced live renderer mode (`3d` / `2.5d` / `2d`) into Studio context and added unit, contract, and Playwright E2E coverage (`studio-controls-catalog.test.ts`, `stage-split-contract.test.ts`, `e2e/phase9-controls.spec.ts`).
+
 ### Fixed
 - **Phase 8 — Unified Species Registry & Capability-Driven Body Plans:**
   - Consolidated all 57 species definitions (`FANTASY_SPECIES`, `SPECIES_DEFAULT_PLANS`, `statureProfiles`, pigments, coat types, head morphs, and capability flags) into one canonical declarative registry (`mods/core-life/src/species-registry.ts`), re-exported via `@lifesim/bundled` and `apps/web/src/lib/rig3d/species-registry.ts`, with mod registration hooks (`registerSpecies`, `registerSpeciesPlan`, `registerSpeciesLineage`, `registerSpeciesOrigin`) exposed on `window.__LIFESIM_MOD_API__`.

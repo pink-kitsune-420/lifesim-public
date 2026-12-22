@@ -2,6 +2,7 @@
   import { characterOptions, speciesCapabilitiesFor, type CharacterOptions, type CharacterVisualSpec } from '@lifesim/bundled';
   import { resolveLowerBodyPlan } from '../lib/rig3d/body-plan';
   import { hasHand, supportsLegEquipment } from '../lib/rig3d/mobility';
+  import StudioControlField from './StudioControlField.svelte';
   let {
     look,
     change,
@@ -48,12 +49,15 @@
 </script>
 
 {#snippet choice(key: Choice, label: string)}
-  <label>
-    <span>{label}</span>
-    <select aria-label={label} value={value(key)} onchange={(e) => change({ [key]: e.currentTarget.value })}>
-      {#each characterOptions[key] as option}<option value={option.id}>{option.label}</option>{/each}
-    </select>
-  </label>
+  <StudioControlField
+    id={`lifesim.look.${key}`}
+    variant="compact"
+    {label}
+    options={characterOptions[key]}
+    valueOverride={value(key)}
+    onChangeOverride={(v) => change({ [key]: String(v) })}
+    showRendererHint={key === 'mobilityAid' || key === 'leftLowerLeg' || key === 'rightLowerLeg'}
+  />
 {/snippet}
 
 {#if section === 'all' || section === 'eyes'}
@@ -69,18 +73,18 @@
         {@render choice(design, label + ' eye design')}
         {@render choice(shape, label + ' iris shape')}
         <div class="tint">
-          <label>
-            <span>{label} iris tint</span>
-            <input
-              aria-label={label + ' iris tint'}
-              type="color"
-              value={look[tint] || '#497887'}
-              onchange={(e) => change({ [tint]: e.currentTarget.value })}
-            />
-          </label>
+          <StudioControlField
+            id={`lifesim.look.${tint}`}
+            variant="compact"
+            label={label + ' iris tint'}
+            valueOverride={look[tint] || '#497887'}
+            colorFallback="#497887"
+            onChangeOverride={(v) => change({ [tint]: String(v) })}
+          />
           <button
             type="button"
             disabled={!look[tint]}
+            title={!look[tint] ? 'Already using base eye color.' : undefined}
             aria-label={'Restore ' + label.toLowerCase() + ' iris tint'}
             onclick={() => change({ [tint]: '' })}
           >
@@ -178,21 +182,12 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, max(9rem, 50% - 0.35rem)), 1fr));
     gap: 0.3rem 0.7rem;
+    margin-top: 0.35rem;
   }
   .side {
     min-width: 0;
-  }
-  label {
     display: grid;
-    min-width: 0;
-    gap: 0.28rem;
-    margin-top: 0.52rem;
-  }
-  select {
-    min-width: 0;
-    width: 100%;
-    max-width: 100%;
-    text-overflow: ellipsis;
+    gap: 0.35rem;
   }
   .actions,
   .tint {
@@ -201,7 +196,10 @@
     flex-wrap: wrap;
     align-items: end;
   }
-  input {
+  .tint :global(.compact-field) {
+    flex: 0 0 3.2rem;
+  }
+  .tint :global(input[type='color']) {
     background: var(--sunken);
     border: 1px solid var(--line);
     border-radius: 0.36rem;
@@ -230,7 +228,7 @@
   summary:hover {
     color: var(--sodium);
   }
-  :is(button, summary, select, input):focus-visible {
+  :is(button, summary):focus-visible {
     outline: 2px solid var(--sodium);
     outline-offset: 2px;
   }
