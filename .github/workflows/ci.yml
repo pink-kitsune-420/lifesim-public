@@ -2,10 +2,11 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  verify:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,5 +17,41 @@ jobs:
       - run: npm run public:check
       - run: npm run boundary:check
       - run: npm ci
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm run room:test
+      - run: npm run world:test
+      - run: npm run licenses
+      - run: npm run build
+      - run: npm run build:html
+      - run: npm run sim -- 7 1 --quiet
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run verify
+      - run: npm run build
+      - run: npm run build:html
+      - run: npx playwright test --shard=${{ matrix.shard }}

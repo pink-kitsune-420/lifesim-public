@@ -4,9 +4,13 @@ LifeSim is a text-based game about getting to know a place and the people who li
 
 ## Start playing
 
-**Linux (Debian or Ubuntu, x86-64).** Open the LifeSim `.deb` in your software installer. Once installed, open **lifesim** from the applications menu. The installer needs access to your distribution's packages if GTK or WebKitGTK is missing.
+**Play in browser (easiest, zero install).** Open **[pink-kitsune-420.github.io/lifesim-public](https://pink-kitsune-420.github.io/lifesim-public/)** on desktop or phone. You can install it as an app (PWA) from your browser menu, and saves stay locally in your browser.
 
-**Web download.** Extract the web ZIP into a folder. In that folder, run `python3 -m http.server 8000 --bind 127.0.0.1` and open `http://localhost:8000/`. Keep the server running while playing. Site operators can serve the same extracted files from an HTTPS directory, including a project subdirectory.
+**Offline single-file HTML.** Download `lifesim-<version>-standalone.html` from **[GitHub Releases](https://github.com/pink-kitsune-420/lifesim-public/releases/latest)** and double-click it to open directly via `file://`. Use **Download save file** / **Load a save file** to back up or move saves across browsers.
+
+**Web ZIP (self-host).** Extract `lifesim-<version>-web.zip` into a folder, run `python3 -m http.server 8000 --bind 127.0.0.1`, and open `http://localhost:8000/`. Keep the server running while playing. Site operators can serve the same extracted files from any HTTPS directory, including a project subdirectory.
+
+**From source (Node.js 22+).** Run `git clone https://github.com/pink-kitsune-420/lifesim-public.git && cd lifesim-public && npm install && npm run play`.
 
 1. Choose **Start at Bean & Bloom** to begin at the café in Linden City.
 2. Choose **Inspect** on a resident, then **Chess** or **Checkers** under **Play a table game**. The board opens with that resident across from you. You can also practice on your own from the café's actions.
@@ -43,18 +47,19 @@ The game saves as you play. Web saves belong to the browser profile and site add
 
 For an issue report, include the version shown above the world name, your platform and the steps that led to the problem. [LifeSim public issues](https://github.com/pink-kitsune-420/lifesim-public/issues)
 
-## Preview changes in 0.10.0-alpha.2
+## Conversation & pacing
 
 In Talk, type beneath the transcript, choose a suggested line, or open **More replies**. Open **Shared activities** for games and outings with this resident. **Leave** sits beside the clock. On a later day, Mara can bring up an actual move from your last café game, talk about it, and offer another game. The board exit stays within reach when the phone keyboard is open.
 
 Both boards take two in-game minutes to set up. A round includes both sides’ moves and takes one more minute in checkers or two in chess. The last two exchanges stay visible. Earlier conversation opens the older part of the recent transcript. A suggested line can follow a detail your opponent mentioned, share something about yourself, or bring the conversation back to play. Quick remarks fit within play. Type a line or choose a suggested reply without advancing the clock. The clock pauses while you read, choose a piece, or wait for a reply. The café’s quick checkers option still plays out the whole game in five minutes.
 
-## What’s in 0.10.0-alpha.1
+## Core alpha highlights
 
 - Chess and checkers with residents, solo practice with skill progression, and same-device play.
 - Conversation at the table, move history, and saved games that resume during an opponent’s turn.
 - Resident menus that collect shared activities, social choices and the reasons an action is unavailable.
 - Compact phone layouts, keyboard navigation, and customizable panels.
+- Unified Character Studio & Animation Lab (`#animation-lab`) with `3D`, `2.5D`, `2D Puppet`, and `Sprites` modes, side-by-side **Compare modes**, 11 `RenderStyle` profiles, and stepped motion cadence.
 
 The packaged web and Linux builds use the bundled illustrations and written dialogue. Optional hosted artwork, model weights and a shared multiplayer relay are supplied separately.
 

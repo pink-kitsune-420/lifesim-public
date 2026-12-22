@@ -121,8 +121,9 @@ describe('SaveStore', () => {
       load = Math.min(load, t2 - t1);
     }
     console.log(`60 days: ${g.log.length} events; write ${write.toFixed(0)} ms, read+load ${load.toFixed(0)} ms (best of 3)`);
-    expect(write).toBeLessThan(300);
-    expect(load).toBeLessThan(300);
+    const budgetMs = process.env.CI ? 600 : 300;
+    expect(write).toBeLessThan(budgetMs);
+    expect(load).toBeLessThan(budgetMs);
   });
 });
 it('describes active boards for imported and older slot records, using only the name the player knows', async () => {

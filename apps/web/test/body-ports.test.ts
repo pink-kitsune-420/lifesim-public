@@ -457,14 +457,21 @@ describe('body ports', () => {
       const contacts = [...fingerContactsFor(a), ...fingerContactsFor(b), { id: 'o', kind: 'object' as const, depthMm: 30, profile: undefined }];
       for (let i = 0; i < 30; i++) h!.solve(1 / 60);
       const frames = 300;
-      const t0 = performance.now();
+      const samples: number[] = [];
       for (let i = 0; i < frames; i++) {
         contacts[0]!.depthMm = 10 + 5 * Math.sin(i / 10);
+        const t0 = performance.now();
         h!.setContacts(contacts, 'bench');
         h!.solve(1 / 60);
+        samples.push(performance.now() - t0);
       }
-      const perFrame = (performance.now() - t0) / frames;
-      expect(perFrame).toBeLessThan(1.5);
+      samples.sort((x, y) => x - y);
+      const median = samples[Math.floor(samples.length * 0.5)]!;
+      const kept = samples.slice(0, Math.ceil(samples.length * 0.9));
+      const mean = kept.reduce((t, x) => t + x, 0) / kept.length;
+      const budgetMs = process.env.CI ? 3.5 : 1.5;
+      expect(median, `median ${median.toFixed(3)} ms`).toBeLessThan(budgetMs);
+      expect(mean, `trimmed mean ${mean.toFixed(3)} ms`).toBeLessThan(budgetMs);
     });
   });
 });

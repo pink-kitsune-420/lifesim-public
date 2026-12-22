@@ -1,0 +1,33 @@
+// Run the Vitest suite, isolating CPU-budget timing tests into a sequential pass
+// so parallel worker contention does not distort per-frame or save-timing assertions.
+import { spawnSync } from 'node:child_process';
+
+const TIMING_FILES = [
+  'apps/web/test/body-ports.test.ts',
+  'apps/web/test/skin-contacts.test.ts',
+  'apps/web/test/saves.test.ts',
+  'apps/web/test/species-model.test.ts',
+];
+
+const extraArgs = process.argv.slice(2);
+const hasExplicitTarget = extraArgs.some((arg) => !arg.startsWith('-'));
+
+function runVitest(args) {
+  const res = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', ...args], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (res.error) throw res.error;
+  return res.status ?? 1;
+}
+
+if (hasExplicitTarget) {
+  process.exit(runVitest(extraArgs));
+}
+
+const excludeArgs = TIMING_FILES.flatMap((file) => ['--exclude', file]);
+const status1 = runVitest([...excludeArgs, ...extraArgs]);
+if (status1 !== 0) process.exit(status1);
+
+const status2 = runVitest(['--no-file-parallelism', '--maxWorkers=1', ...TIMING_FILES, ...extraArgs]);
+process.exit(status2);
