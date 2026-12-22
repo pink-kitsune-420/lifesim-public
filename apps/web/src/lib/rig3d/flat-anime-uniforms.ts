@@ -4,6 +4,7 @@ import type { ArtStyleRender } from '@lifesim/images';
 import type { RigStyleProfile, StyleThemeId } from './style-profile';
 import { DESIGNED_KEY, DESIGNED_SHADE_GLSL, SHADE_PROXY_ATTR, SHADE_PROXY_VERTEX_GLSL, designedShadingStyle } from './shade-proxy';
 import { inkHullPx, INNER_LINE_RATIO, lineArtAmount } from './ink-lines';
+import { resolveRenderStyle } from './render-styles';
 
 export type Flat2DRenderStyle = 'auto' | 'cel' | 'drawn-anime' | 'comic-halftone' | 'watercolor' | 'pixel-art' | 'pixel-modern';
 export type ResolvedFlat2DRenderStyle = Exclude<Flat2DRenderStyle, 'auto'>;
@@ -31,6 +32,7 @@ export function isPixelShaderStyle(style: Flat2DRenderStyle): style is 'pixel-ar
 
 export function resolveEffectiveFlat2DStyle(requested: Flat2DRenderStyle, profile: RigStyleProfile): ResolvedFlat2DRenderStyle {
   if (requested !== 'auto') return requested;
+  if (profile.defaultFlatStyle) return profile.defaultFlatStyle;
   if (profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime') return 'drawn-anime';
   if (profile.theme === 'semi-realistic-illustrated') return 'comic-halftone';
   if (profile.theme === 'painterly-cozy') return 'watercolor';
@@ -149,71 +151,86 @@ const THEME_FLAT_DEFAULTS: Record<StyleThemeId, Omit<FlatAnimeStyleParams, 'inkC
   },
 };
 
-/** Resolve guaranteed clean 2D/3D shader parameters adapting to both the shader override and active Art Style. */
+/** Resolve guaranteed clean 2D/3D shader parameters adapting to both the shader override and active RenderStyle. */
 export function resolveFlatAnimeStyleParams(
   render: ArtStyleRender,
   profile: RigStyleProfile,
   renderStyle: Flat2DRenderStyle = 'auto',
 ): FlatAnimeStyleParams {
+  const rs = resolveRenderStyle(profile.renderStyleId ?? profile.theme);
   const effectiveStyle = resolveEffectiveFlat2DStyle(renderStyle, profile);
-  const base = THEME_FLAT_DEFAULTS[profile.theme] ?? THEME_FLAT_DEFAULTS['semi-realistic-anime'];
+  const useProfileDirectly = renderStyle === 'auto' && Boolean(render.renderStyleId);
+  const fallbackBase = THEME_FLAT_DEFAULTS[profile.theme] ?? THEME_FLAT_DEFAULTS['semi-realistic-anime'];
+  const base = useProfileDirectly
+    ? {
+        celMix: rs.surface.flatCelMix,
+        inkGain: rs.lineArt.flatInkGain,
+        warmth: rs.surface.flatWarmth,
+        grazingInk: rs.lineArt.grazingInk,
+        faceFlatten: rs.surface.flatFaceFlatten,
+        shadowTint: rs.surface.flatShadowTint,
+        backdrop: rs.surface.flatBackdrop,
+      }
+    : fallbackBase;
   const celDelta = (render.cel ? 0.08 : 0) + (render.shading - 0.35) * 0.16;
   const outlineNorm = clamp(0.76 + (render.line ?? 0.8) * 0.35, 0.35, 1.38);
 
-  let celMix = clamp(base.celMix + celDelta, 0.2, 0.98);
-  let inkGain = clamp(base.inkGain * outlineNorm, 0.22, 1.45);
-  let inkColor = render.lineColor || '#231928';
-  let warmth = clamp(base.warmth + (render.warmth ?? 0) * 0.35, 0.04, 0.36);
-  let grazingInk = clamp(base.grazingInk * (0.85 + (render.line ?? 0.8) * 0.2), 0.06, 0.32);
+  let celMix = useProfileDirectly ? clamp(base.celMix, 0.2, 1.0) : clamp(base.celMix + celDelta, 0.2, 0.98);
+  let inkGain = useProfileDirectly ? clamp(base.inkGain, 0.22, 1.52) : clamp(base.inkGain * outlineNorm, 0.22, 1.45);
+  let inkColor = useProfileDirectly ? rs.lineArt.inkColor : render.lineColor || rs.lineArt.inkColor || '#231928';
+  let warmth = useProfileDirectly ? clamp(base.warmth, 0.04, 0.36) : clamp(base.warmth + (render.warmth ?? 0) * 0.35, 0.04, 0.36);
+  let grazingInk = useProfileDirectly ? clamp(base.grazingInk, 0.04, 0.32) : clamp(base.grazingInk * (0.85 + (render.line ?? 0.8) * 0.2), 0.06, 0.32);
   let faceFlatten = base.faceFlatten;
   let shadowTint = base.shadowTint;
   let backdrop = base.backdrop;
 
-  if (effectiveStyle === 'drawn-anime') {
-    celMix = 0.98;
-    inkGain = clamp(Math.max(1.05, inkGain), 1.0, 1.32);
-    inkColor = profile.theme === 'soft-anime-cel' ? '#2c1b2e' : '#3a2128';
-    warmth = clamp(warmth + 0.04, 0.12, 0.28);
-    grazingInk = 0.04;
-    faceFlatten = 0.95;
-    shadowTint = '#d4aec2';
-    backdrop = '#2e3552';
-  } else if (effectiveStyle === 'comic-halftone') {
-    celMix = 0.95;
-    inkGain = clamp(Math.max(1.26, inkGain * 1.18), 1.15, 1.52);
-    inkColor = '#15131f';
-    warmth = 0.06;
-    grazingInk = 0.3;
-    faceFlatten = 0.48;
-    shadowTint = '#7c7fb4';
-    backdrop = '#26283e';
-  } else if (effectiveStyle === 'watercolor') {
-    celMix = 0.36;
-    inkGain = clamp(Math.min(0.62, inkGain * 0.65), 0.28, 0.68);
-    inkColor = '#4c3329';
-    warmth = 0.28;
-    grazingInk = 0.1;
-    faceFlatten = 0.52;
-    shadowTint = '#c69382';
-    backdrop = '#3f3127';
-  } else if (effectiveStyle === 'pixel-art') {
-    celMix = 0.98;
-    inkGain = 1.22;
-    inkColor = '#191422';
-    warmth = 0.1;
-    grazingInk = 0.22;
-    faceFlatten = 0.82;
-    shadowTint = '#a48eb8';
-    backdrop = '#2b334f';
-  } else if (effectiveStyle === 'pixel-modern') {
-    celMix = 0.86;
-    inkGain = 0.9;
-    inkColor = '#251b30';
-    warmth = 0.16;
-    grazingInk = 0.14;
-    faceFlatten = 0.68;
-    shadowTint = '#b498c0';
-    backdrop = '#282f4a';
+  if (!useProfileDirectly) {
+    if (effectiveStyle === 'drawn-anime') {
+      celMix = 0.98;
+      inkGain = clamp(Math.max(1.05, inkGain), 1.0, 1.32);
+      inkColor = profile.theme === 'soft-anime-cel' ? '#2c1b2e' : '#3a2128';
+      warmth = clamp(warmth + 0.04, 0.12, 0.28);
+      grazingInk = 0.04;
+      faceFlatten = 0.95;
+      shadowTint = '#d4aec2';
+      backdrop = '#2e3552';
+    } else if (effectiveStyle === 'comic-halftone') {
+      celMix = 0.95;
+      inkGain = clamp(Math.max(1.26, inkGain * 1.18), 1.15, 1.52);
+      inkColor = '#15131f';
+      warmth = 0.06;
+      grazingInk = 0.3;
+      faceFlatten = 0.48;
+      shadowTint = '#7c7fb4';
+      backdrop = '#26283e';
+    } else if (effectiveStyle === 'watercolor') {
+      celMix = 0.36;
+      inkGain = clamp(Math.min(0.62, inkGain * 0.65), 0.28, 0.68);
+      inkColor = '#4c3329';
+      warmth = 0.28;
+      grazingInk = 0.1;
+      faceFlatten = 0.52;
+      shadowTint = '#c69382';
+      backdrop = '#3f3127';
+    } else if (effectiveStyle === 'pixel-art') {
+      celMix = 0.98;
+      inkGain = 1.22;
+      inkColor = '#191422';
+      warmth = 0.1;
+      grazingInk = 0.22;
+      faceFlatten = 0.82;
+      shadowTint = '#a48eb8';
+      backdrop = '#2b334f';
+    } else if (effectiveStyle === 'pixel-modern') {
+      celMix = 0.86;
+      inkGain = 0.9;
+      inkColor = '#251b30';
+      warmth = 0.16;
+      grazingInk = 0.14;
+      faceFlatten = 0.68;
+      shadowTint = '#b498c0';
+      backdrop = '#282f4a';
+    }
   }
 
   return {
@@ -460,6 +477,7 @@ export function beginFlatAnimeScenePass(
   FLAT_ANIME_UNIFORMS.uFlatTheme.value = params.themeId;
   FLAT_ANIME_UNIFORMS.uFlatFaceFlatten.value = params.faceFlatten;
   FLAT_ANIME_UNIFORMS.uFlatShadowTint.value.set(params.shadowTint);
+  const rs = resolveRenderStyle(profile.renderStyleId ?? profile.theme);
   const design = designedShadingStyle(profile);
   FLAT_ANIME_UNIFORMS.uFlatDesign.value = design.amount;
   FLAT_ANIME_UNIFORMS.uFlatDesignCore.value = design.core;
@@ -467,9 +485,9 @@ export function beginFlatAnimeScenePass(
   FLAT_ANIME_UNIFORMS.uFlatDesignCoreShade.value.set(design.coreShadow);
   FLAT_ANIME_UNIFORMS.uFlatDesignThresh.value = design.threshold;
   FLAT_ANIME_UNIFORMS.uFlatLineArt.value = lineArtAmount(profile);
-  FLAT_ANIME_UNIFORMS.uFlatInnerPx.value = inkHullPx(profile) * INNER_LINE_RATIO;
+  FLAT_ANIME_UNIFORMS.uFlatInnerPx.value = inkHullPx(profile) * (rs.lineArt.innerLineRatio ?? INNER_LINE_RATIO);
 
-  refs.renderer.toneMappingExposure = flatExposure(0.96);
+  refs.renderer.toneMappingExposure = flatExposure(rs.shading.flatExposure);
   if (!opts.keepBackdrop) {
     scene.background = opts.transparentBackdrop ? null : new THREE.Color(params.backdrop);
   }

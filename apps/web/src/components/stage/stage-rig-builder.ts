@@ -7,8 +7,11 @@ import {
   createInteriorCameraController,
   createRebuildScheduler,
   getActiveAnatomyDetail,
+  inkHullPx,
+  INNER_LINE_RATIO,
   lineArtAmount,
   loadVrmOrGlbFromBuffer,
+  resolveRenderStyleFromRender,
   resolveStyleProfile,
   resolveStudioLighting,
   type AnatomyDetailPreset,
@@ -116,12 +119,17 @@ export function renderLineArtOverlay3D(params: {
   inkColorScratch: THREE.Color;
   inkColor?: THREE.Color;
 }): void {
-  const lineArt = lineArtAmount(resolveStyleProfile(params.render));
+  const profile = resolveStyleProfile(params.render);
+  const lineArt = lineArtAmount(profile);
   if (lineArt <= 0) return;
+  const rs = resolveRenderStyleFromRender(params.render);
+  const innerPx = inkHullPx(profile) * (profile.innerLineRatio ?? INNER_LINE_RATIO);
   params.lineartPass.overlay(params.renderer, params.scene, params.camera, {
-    inkColor: params.inkColor ?? params.inkColorScratch.set(params.render.lineColor || '#231928'),
+    inkColor: params.inkColor ?? params.inkColorScratch.set(rs.lineArt.inkColor || params.render.lineColor || '#231928'),
     inkGain: 1,
     lineArt,
+    innerPx,
+    enableCreaseLines: rs.lineArt.enableCreases,
   });
 }
 
@@ -234,10 +242,12 @@ export function createStageRigController(deps: StageRigControllerDeps) {
   let builtFitSignature = '';
   let builtPreviewSignature = '';
   let builtCustomSignature = '';
-  let builtArtId = '';
+  let builtArtKey = '';
   let builtImport: ArrayBuffer | null = null;
   let previewed = false;
   let exchangeOwner: string | undefined;
+
+  const artKeyOf = (art: ArtStylePreset) => `${art.id}:${art.renderStyleId ?? ''}`;
 
   const disposeRetiredRigs = () => {
     for (const r of retiredRigs.splice(0)) {
@@ -252,7 +262,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
   const sameRigInputs = () =>
     !!rig &&
     !hooksChanged &&
-    deps.getArt().id === builtArtId &&
+    artKeyOf(deps.getArt()) === builtArtKey &&
     deps.getImportedBuffer() === builtImport &&
     computePaletteSignature(deps.getPalette()) === builtSignature;
 
@@ -266,7 +276,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     unchanged: () => !previewed && sameRigInputs() && customSig(deps.getPalette()) === builtCustomSignature,
     applyLive: () => {
       const pal = deps.getPalette();
-      if (!rig || hooksChanged || deps.getArt().id !== builtArtId || deps.getImportedBuffer() !== builtImport) return false;
+      if (!rig || hooksChanged || artKeyOf(deps.getArt()) !== builtArtKey || deps.getImportedBuffer() !== builtImport) return false;
       if (!previewed && computePaletteSignature(pal) === builtSignature) {
         if (!rig.setCustomAnatomy?.(pal.customAnatomy)) return false;
         builtCustomSignature = customSig(pal);
@@ -354,7 +364,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     if (
       deps.isDisposed() ||
       !activeScene ||
-      (buffer && deps.getImportedBuffer() && (buffer !== deps.getImportedBuffer() || pal !== deps.getPalette() || currentArt.id !== deps.getArt().id)) ||
+      (buffer && deps.getImportedBuffer() && (buffer !== deps.getImportedBuffer() || pal !== deps.getPalette() || artKeyOf(currentArt) !== artKeyOf(deps.getArt()))) ||
       (buffer && !deps.getImportedBuffer() && nextRig.kind !== 'procedural')
     ) {
       nextRig.dispose();
@@ -378,7 +388,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
     builtPreviewSignature = computePreviewSignature(pal);
     previewed = false;
     builtCustomSignature = customSig(pal);
-    builtArtId = currentArt.id;
+    builtArtKey = artKeyOf(currentArt);
     builtImport = deps.getImportedBuffer();
     activeScene.add(nextRig.root);
     if (oldRig) {
@@ -417,7 +427,7 @@ export function createStageRigController(deps: StageRigControllerDeps) {
         activeScene.add(shadow.mesh);
       }
     }
-    if (computePaletteSignature(deps.getPalette()) !== builtSignature || deps.getArt().id !== builtArtId) scheduler.request();
+    if (computePaletteSignature(deps.getPalette()) !== builtSignature || artKeyOf(deps.getArt()) !== builtArtKey) scheduler.request();
   }
 
   return {

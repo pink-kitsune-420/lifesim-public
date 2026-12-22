@@ -113,6 +113,7 @@ async function renderLoopFrames(
               figureHeightPx: (ppm * 1.68) / heightFactor,
               yawDeg: -yawDeg,
               pitchDeg,
+              representationMode: profile.chibiMode ? 'chibi' : 'anime',
               showVitalsFx: false,
               liveJoints3D: actor.getJointWorldPositions(),
               expressionOverride: request.expression,

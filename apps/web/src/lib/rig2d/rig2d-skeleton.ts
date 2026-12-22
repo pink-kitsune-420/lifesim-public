@@ -1190,7 +1190,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const isChibi = representationMode === 'chibi';
   const centerX = input.centerX ?? stageWidth * 0.5;
   const groundY = input.groundY ?? stageHeight * 0.91;
-  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi ? 0.78 : 1);
+  const figureHeightPx = (input.figureHeightPx ?? stageHeight * 0.8) * scales.heightFactor * (isChibi && !input.stageMetres ? 0.78 : 1);
 
   const yawDeg = input.yawDeg !== undefined ? input.yawDeg : viewAngleToYawDeg(input.viewAngle ?? palette.viewAngle, flipX);
   const viewAngle = input.viewAngle ?? yawDegToViewAngle(yawDeg);

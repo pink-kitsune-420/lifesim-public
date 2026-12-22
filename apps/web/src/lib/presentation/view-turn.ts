@@ -3,6 +3,9 @@
 // eased move (the puppet draws each step of the turn) and, after a free drag,
 // settles on the nearest view instead of resting at an in-between angle.
 import { type AngleSet, type SetView, yawDelta } from './modes';
+import { quantizePresentationMs, type MotionCadencePolicy } from './motion-cadence';
+
+export * from './motion-cadence';
 
 export interface ViewTurn {
   fromYaw: number;
@@ -12,6 +15,8 @@ export interface ViewTurn {
   dPitch: number;
   startMs: number;
   durationMs: number;
+  /** Optional presentation cadence policy for stepped camera turns. */
+  cadence?: MotionCadencePolicy;
 }
 
 /** Turn length: quick for a nudge, never longer than about 0.4 s for a half turn. */
@@ -19,22 +24,47 @@ export function viewTurnDuration(dYaw: number, dPitch: number): number {
   return Math.min(420, 140 + 1.6 * Math.hypot(dYaw, dPitch));
 }
 
-export function startViewTurn(fromYaw: number, fromPitch: number, toYaw: number, toPitch: number, nowMs: number): ViewTurn {
+export function startViewTurn(
+  fromYaw: number,
+  fromPitch: number,
+  toYaw: number,
+  toPitch: number,
+  nowMs: number,
+  cadence?: MotionCadencePolicy,
+): ViewTurn {
   const dYaw = yawDelta(toYaw, fromYaw);
   const dPitch = toPitch - fromPitch;
-  return { fromYaw, fromPitch, dYaw, dPitch, startMs: nowMs, durationMs: viewTurnDuration(dYaw, dPitch) };
+  return {
+    fromYaw,
+    fromPitch,
+    dYaw,
+    dPitch,
+    startMs: nowMs,
+    durationMs: viewTurnDuration(dYaw, dPitch),
+    ...(cadence ? { cadence } : {}),
+  };
 }
 
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 /** Camera angle at a moment of the turn. The yaw is kept in [0, 360). */
-export function sampleViewTurn(turn: ViewTurn, nowMs: number): { yawDeg: number; pitchDeg: number; done: boolean } {
-  const t = turn.durationMs > 0 ? Math.min(1, Math.max(0, (nowMs - turn.startMs) / turn.durationMs)) : 1;
+export function sampleViewTurn(
+  turn: ViewTurn,
+  nowMs: number,
+  cadence?: MotionCadencePolicy,
+): { yawDeg: number; pitchDeg: number; done: boolean } {
+  const rawElapsed = Math.max(0, nowMs - turn.startMs);
+  const policy = cadence ?? turn.cadence;
+  const elapsed =
+    policy && policy.stepCameraTurn && policy.cadence !== 'smooth'
+      ? quantizePresentationMs(rawElapsed, turn.durationMs, policy)
+      : rawElapsed;
+  const t = turn.durationMs > 0 ? Math.min(1, Math.max(0, elapsed / turn.durationMs)) : 1;
   const k = easeInOut(t);
   return {
     yawDeg: (((turn.fromYaw + turn.dYaw * k) % 360) + 360) % 360,
     pitchDeg: turn.fromPitch + turn.dPitch * k,
-    done: t >= 1,
+    done: rawElapsed >= turn.durationMs || turn.durationMs <= 0,
   };
 }
 

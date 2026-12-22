@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { clampZoom, STUDIO_ZOOM_MIN, viewHeightAt } from '../rig3d/studio-camera';
 import type { Rig3DInstance } from '../rig3d/rig3d-types';
+import type { MotionCadenceId } from '../presentation/motion-cadence';
 
 export type Flat2DFramingMode = 'auto' | 'vn-portrait' | 'chibi';
-export type Flat2DCadence = 'smooth' | '24fps' | '12fps';
+export type Flat2DCadence = MotionCadenceId;
 
 export const ORTHO_STANDOFF_M = 6.0;
 export const ORTHO_NEAR_M = 0.05;

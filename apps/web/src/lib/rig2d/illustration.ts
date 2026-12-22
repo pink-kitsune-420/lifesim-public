@@ -6,6 +6,7 @@ import { ensembles, handDrawings, type VectorParts } from './vector-parts';
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { ArtStyleRender } from '@lifesim/images';
 import { isPixelShaderStyle, resolveEffectiveFlat2DStyle, type Flat2DRenderStyle } from '../rig3d/flat-anime-uniforms';
+import { resolveRenderStyleFromRender } from '../rig3d/render-styles';
 import { resolveStyleProfile } from '../rig3d/style-profile';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
 import { drawingTilt, type Rig2DActorFrame, type Rig2DPoint } from './rig2d-skeleton';
@@ -37,6 +38,9 @@ type Side = 'l' | 'r';
 
 /** Shared mapping from flat shader style + art style render config to the puppet's illustration mode. */
 export function illustrationForFlatStyle(renderStyle: Flat2DRenderStyle, render: ArtStyleRender): Illustration {
+  if (renderStyle === 'auto') {
+    return resolveRenderStyleFromRender(render).surface.puppetIllustration;
+  }
   const shader = resolveEffectiveFlat2DStyle(renderStyle, resolveStyleProfile(render));
   if (isPixelShaderStyle(shader)) return 'pixel';
   if (shader === 'drawn-anime') return 'ink';

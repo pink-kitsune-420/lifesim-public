@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { RigStyleProfile, StyleThemeId } from './style-profile';
-import { animeProportionAmount } from './anime-body-shape';
+import type { RigStyleProfile } from './style-profile';
+import { resolveRenderStyle } from './render-styles';
 import { coveredSkinFaces } from './universal-human-data';
 
 /**
@@ -23,11 +23,9 @@ export const SHADE_PROXY_ATTR = 'aShadeProxy';
 /** Painter for the shadow-bias channel: rest position in the rig's bind space → bias to add (−1..1). */
 export type ShadowBiasPainter = (x: number, y: number, z: number, mesh: THREE.Mesh) => number;
 
-/** How strongly a style draws designed shading: full for the anime styles, scaled by stylization otherwise. */
-export function designedShadingAmount(profile: Pick<RigStyleProfile, 'theme' | 'stylization'>): number {
-  if (profile.theme === 'soft-anime-cel' || profile.theme === 'semi-realistic-anime') return 1;
-  if (profile.theme === 'editorial-realism') return 0;
-  return animeProportionAmount(profile);
+/** How strongly a style draws designed shading (delegates to the canonical RenderStyle registry). */
+export function designedShadingAmount(profile: Pick<RigStyleProfile, 'theme' | 'stylization' | 'renderStyleId'>): number {
+  return resolveRenderStyle(profile.renderStyleId ?? profile.theme).shading.designedShading.amount;
 }
 
 export interface DesignedShadingStyle {
@@ -44,16 +42,8 @@ export interface DesignedShadingStyle {
   coreShadow: string;
 }
 
-const STYLE: Record<StyleThemeId, Omit<DesignedShadingStyle, 'amount'>> = {
-  'soft-anime-cel': { threshold: 0.1, core: 0, coreGap: 0.55, shadow: '#cdb0d2', coreShadow: '#c8b4cf' },
-  'semi-realistic-anime': { threshold: 0.08, core: 1, coreGap: 0.55, shadow: '#d0aab6', coreShadow: '#cbb2c2' },
-  'semi-realistic-illustrated': { threshold: 0.02, core: 1, coreGap: 0.5, shadow: '#b4b4d2', coreShadow: '#c0c0d8' },
-  'painterly-cozy': { threshold: 0.0, core: 0, coreGap: 0.5, shadow: '#d0ac9e', coreShadow: '#ccb4aa' },
-  'editorial-realism': { threshold: 0.0, core: 0, coreGap: 0.5, shadow: '#b4b4c0', coreShadow: '#c0c0c8' },
-};
-
-export function designedShadingStyle(profile: Pick<RigStyleProfile, 'theme' | 'stylization'>): DesignedShadingStyle {
-  return { amount: designedShadingAmount(profile), ...(STYLE[profile.theme] ?? STYLE['semi-realistic-anime']) };
+export function designedShadingStyle(profile: Pick<RigStyleProfile, 'theme' | 'stylization' | 'renderStyleId'>): DesignedShadingStyle {
+  return { ...resolveRenderStyle(profile.renderStyleId ?? profile.theme).shading.designedShading };
 }
 
 /**

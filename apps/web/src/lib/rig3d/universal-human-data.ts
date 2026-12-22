@@ -1105,7 +1105,11 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
   const scaleY = clamp(pal.heightScale ?? 1.0, 0.75, 1.32);
   const buildDelta = (pal.buildScale ?? 1.0) - 1.0;
   const scaleXZ = clamp(1.0 + buildDelta * 0.92, 0.78, 1.38);
-  const neckY = asset.meta.neckSplitY;
+  const neckJointIdx = asset.meta.boneNames.indexOf('neck');
+  const neckY =
+    neckJointIdx >= 0
+      ? asset.meta.neckSplitY + (joints[neckJointIdx * 3 + 1]! - asset.joints[neckJointIdx * 3 + 1]!)
+      : asset.meta.neckSplitY;
 
   const scaleArr = (arr: Float32Array, isBody = false) => {
     for (let i = 0; i < arr.length; i += 3) {

@@ -1,6 +1,6 @@
 import { beginFlatAnimeScenePass, isPixelShaderStyle } from '../rig3d/flat-anime-uniforms';
 import { resolveStyleProfile } from '../rig3d/style-profile';
-import { animeProportionAmount } from '../rig3d/anime-body-shape';
+import { bodyShapeCacheKey } from '../rig3d/anime-body-shape';
 import { renderPixelGrid } from '../rig2d/pixel-art-pass';
 import { FinishPass } from './finish';
 import { packSetting } from '@lifesim/images';
@@ -83,6 +83,8 @@ export class SceneRenderer {
   }
   private pose(l: Layer, p: Project, index: number, ctx: CanvasRenderingContext2D): Pose {
     const render = actorStyle(l)?.render ?? p.pack?.render ?? resolveArtStyle(p.style).render;
+    const styleProfile = resolveStyleProfile(render);
+    const shapeKey = bodyShapeCacheKey(styleProfile);
     const signature = [
       l.species,
       l.speciesColors,
@@ -91,8 +93,9 @@ export class SceneRenderer {
       l.hair,
       l.tint,
       l.hairColor,
-      // A drawn actor keeps its rig across looks, except when the look's body proportions differ (anime-body-shape).
-      l.mode === 'model' && !this.fallback ? JSON.stringify(render) : 'ink' + animeProportionAmount(resolveStyleProfile(render)),
+      // Include active RenderStyle id and body-shape hash so switching styles (e.g. into/out of Chibi or Illustrated)
+      // always refreshes rig proportions cleanly in both 3D model and 2D drawn modes.
+      l.mode === 'model' && !this.fallback ? JSON.stringify(render) + '|' + shapeKey : 'ink|' + shapeKey,
     ].join('/');
     let a = this.actors.get(l.id);
     if (!a || a.signature !== signature) {
@@ -144,6 +147,7 @@ export class SceneRenderer {
       centerX: 0,
       groundY: 0,
       figureHeightPx: ppm * 1.68,
+      representationMode: styleProfile.chibiMode ? 'chibi' : 'anime',
       yawDeg: l.yaw,
       elapsedSeconds: index / p.fps,
       animationState: { bodyLoop: key.action },

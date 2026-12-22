@@ -11,6 +11,7 @@
   } from '@lifesim/bundled';
   import { chooseArtStyle, currentArtStyle, lifeHasOwnArtStyle } from '../lib/art-style.svelte';
   import { session } from '../lib/session.svelte';
+  import { listRenderStyles, renderStyleIdFromArtSetting, renderStyleToArtSetting } from '../lib/rig3d/render-styles';
 
   import { fromSetting, packSetting, readStylePack, styleLibrary } from '@lifesim/images';
   const studioLooks = styleLibrary().filter((s) => s.finish.technique !== 'original');
@@ -49,12 +50,14 @@
   } = $props();
 
   const presets = artStylePresets();
+  const unifiedStyles = $derived(listRenderStyles());
   const active = $derived(currentArtStyle());
   const setting = $derived.by(() => {
     void session.version;
     void active;
     return artStyleSettingOf(session.game);
   });
+  const selectedId = $derived(setting.id === 'custom' ? 'custom' : renderStyleIdFromArtSetting(setting));
   const ownStyle = $derived(lifeHasOwnArtStyle());
   const preview = $derived(
     characterPortraitSvg(sample ?? { hairStyle: 'wavy', hairColor: 'chestnut', expression: 'warm' }, 'style-sample', undefined, active),
@@ -82,6 +85,8 @@
     if (id === 'custom') {
       const base = setting.id === 'custom' ? (setting.custom?.base ?? 'semi-realistic-anime') : (setting.id as Exclude<ArtStyleId, 'custom'>);
       chooseArtStyle({ id: 'custom', custom: { base, render: { ...resolveArtStyle(base).render } } });
+    } else if (unifiedStyles.some((s) => s.id === id)) {
+      chooseArtStyle(renderStyleToArtSetting(id));
     } else {
       chooseArtStyle({ id: id as ArtStyleId });
     }
@@ -105,9 +110,9 @@
     <div class="row-head">
       <label class="row">
         <span>Art style</span>
-        <select value={setting.id} onchange={(e) => pick(e.currentTarget.value)} data-testid="art-style-select">
-          {#each presets as p (p.id)}
-            <option value={p.id}>{p.label}</option>
+        <select value={selectedId} onchange={(e) => pick(e.currentTarget.value)} data-testid="art-style-select">
+          {#each unifiedStyles as rs (rs.id)}
+            <option value={rs.id}>{rs.label}</option>
           {/each}
           <optgroup label="Studio styles">
             {#each studioLooks as s}<option value={s.label}>{s.label}</option>{/each}

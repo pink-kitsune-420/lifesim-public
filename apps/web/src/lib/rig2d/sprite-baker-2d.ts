@@ -8,6 +8,8 @@ import { beginFlatAnimeScenePass, isPixelShaderStyle, resolveEffectiveFlat2DStyl
 import { positionCameraForRig, projectJointsToScreen2D, type ScreenJoint2D } from '../rig3d/multipass-ai-renderer';
 import { createZipBlob } from '../rig3d/zip-store';
 import { resolveStyleProfile } from '../rig3d/style-profile';
+import { cadenceFps, resolveEffectiveCadencePolicy, type CadenceOverride } from '../presentation/motion-cadence';
+import { resolveRenderStyleFromRender } from '../rig3d/render-styles';
 import type { FullAnimationInput, HumanoidJointKey, Rig3DInstance } from '../rig3d/rig3d-types';
 import type { OralAnimationInput } from '../rig3d/oral-anatomy';
 import { viewAngleToYawDeg, type Rig2DViewAngle } from './rig2d-skeleton';
@@ -94,6 +96,7 @@ export interface BakeFlatAnimeSpriteRequest {
   expressionOverride?: string;
   showVitalsFx?: boolean;
   playerLabel?: string;
+  cadenceOverride?: CadenceOverride;
 }
 
 const spriteCache = new BakedSpriteCache<HTMLCanvasElement>(MAX_BAKED_SPRITE_CACHE_BYTES);
@@ -196,14 +199,17 @@ function ensureOffscreenBaker(): {
 
 export function bakedSpriteCacheKey(req: BakeFlatAnimeSpriteRequest): string {
   const { palette, pose, style } = req;
-  const effectiveStyle = resolveEffectiveFlat2DStyle(req.renderStyle ?? 'auto', resolveStyleProfile(style.render));
+  const profile = resolveStyleProfile(style.render);
+  const effectiveStyle = resolveEffectiveFlat2DStyle(req.renderStyle ?? 'auto', profile);
   return JSON.stringify({
-    v: 2,
+    v: 3,
     w: req.width ?? 256,
     h: req.height ?? 384,
     ang: req.viewAngle ?? palette.viewAngle ?? 'three-quarter',
     mode: req.framingMode ?? 'auto',
     rstyle: effectiveStyle,
+    renderStyleId: profile.renderStyleId,
+    ...(req.cadenceOverride && req.cadenceOverride !== 'auto' ? { cadenceOverride: req.cadenceOverride } : {}),
     expr: req.expressionOverride ?? palette.expression ?? 'calm',
     fx: req.showVitalsFx ?? true,
     styleId: style.id,
@@ -294,7 +300,7 @@ export function bakeFlatAnimeSprite2D(req: BakeFlatAnimeSpriteRequest): Promise<
         profile,
         { transparentBackdrop: true, renderStyle },
       );
-      const restoreChibi = framingMode === 'chibi' ? applyChibiProportionsTemporary(tempRig) : null;
+      const restoreChibi = framingMode === 'chibi' && !profile.chibiMode ? applyChibiProportionsTemporary(tempRig) : null;
       let joints2D: Partial<Record<HumanoidJointKey, ScreenJoint2D>> = {};
       try {
         baker.renderer.setClearColor(0x000000, 0);
@@ -387,6 +393,7 @@ export interface TurnaroundSheetExportOptions {
   style: ArtStylePreset;
   framingMode?: Flat2DFramingMode;
   renderStyle?: Flat2DRenderStyle;
+  cadenceOverride?: CadenceOverride;
   showVitalsFx?: boolean;
   name?: string;
   frameWidth?: number;
@@ -499,7 +506,7 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
       profile,
       { transparentBackdrop: true, renderStyle },
     );
-    const restoreChibi = framingMode === 'chibi' ? applyChibiProportionsTemporary(rig) : null;
+    const restoreChibi = framingMode === 'chibi' && !profile.chibiMode ? applyChibiProportionsTemporary(rig) : null;
 
     try {
       for (let i = 0; i < slots.length; i++) {
@@ -600,6 +607,8 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
   if (!pngBlob) throw new Error('Failed to encode 2D turnaround PNG sprite sheet.');
   const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
 
+  const resolvedRenderStyle = resolveRenderStyleFromRender(style.render);
+  const effectiveCadence = resolveEffectiveCadencePolicy(resolvedRenderStyle.motion, opts.cadenceOverride);
   return createZipBlob([
     { name: 'turnaround-sheet.png', data: pngBytes },
     {
@@ -609,6 +618,15 @@ export async function exportFlatAnimeSpriteSheetZip(opts: TurnaroundSheetExportO
           version: 1,
           character: name,
           artStyle: style.id,
+          renderStyleId: resolvedRenderStyle.id,
+          cadence: {
+            id: effectiveCadence.cadence,
+            fps: cadenceFps(effectiveCadence.cadence) || 60,
+            holdFrames: effectiveCadence.holdFrames,
+            poseHoldFrames: effectiveCadence.poseHoldFrames,
+            stepCameraTurn: effectiveCadence.stepCameraTurn,
+            source: opts.cadenceOverride && opts.cadenceOverride !== 'auto' ? 'override' : 'style',
+          },
           angleSet: opts.angleSetId ?? 'turnaround',
           framingMode,
           sheetWidth: sheetCanvas.width,

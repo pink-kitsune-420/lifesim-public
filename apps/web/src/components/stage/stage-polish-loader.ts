@@ -73,6 +73,8 @@ export async function hydratePolishRecordsForCharacter(params: {
           image: 'sprites.png',
           character: playerLabel,
           artStyle: artId,
+          renderStyleId: artId,
+          cadence: { id: '24fps', fps: 24, holdFrames: 1, poseHoldFrames: 0, stepCameraTurn: false, source: 'style' },
           angleSet: meta.angleSet,
           treatment: 'standard',
           renderer: 'puppet',

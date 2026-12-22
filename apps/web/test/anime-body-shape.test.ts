@@ -6,9 +6,11 @@ import { resolveStyleProfile } from '../src/lib/rig3d/style-profile';
 const profileOf = (id: Parameters<typeof resolveArtStyle>[0]) => resolveStyleProfile(resolveArtStyle(id).render);
 
 describe('art-style body proportions', () => {
-  it('leaves realistic styles untouched', () => {
+  it('leaves realistic styles and semi-realistic-illustrated untouched', () => {
     const pal = { headScale: 1, legLenScale: 1 };
     expect(styledProportions(pal, profileOf('editorial-realism'))).toBe(pal);
+    expect(styledProportions(pal, profileOf('semi-realistic-illustrated'))).toBe(pal);
+    expect(profileOf('semi-realistic-illustrated').bodyShapeAmount).toBe(0);
     expect(animeProportionAmount({ stylization: 0 })).toBe(0);
   });
 

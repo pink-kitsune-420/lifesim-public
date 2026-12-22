@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Flat2DCadence, Flat2DFramingMode } from '../../lib/rig2d';
+  import type { CadenceOverride } from '../../lib/presentation/motion-cadence';
   import type { RenderPassMode, Rig3DInspectionPass } from '../../lib/rig3d';
   import { angleSet, angleSetsFor, atView, type PresentationModeId } from '../../lib/presentation/modes';
 
@@ -31,6 +32,7 @@
     showTailAside,
     toggleTailAside,
     flat2DCadence,
+    cadenceOverride = 'auto',
     cycleCadence,
     exportBusy,
     exportStatus,
@@ -77,6 +79,7 @@
     showTailAside: boolean;
     toggleTailAside: () => void;
     flat2DCadence: Flat2DCadence;
+    cadenceOverride?: CadenceOverride;
     cycleCadence: () => void;
     exportBusy: string | null;
     exportStatus: string | null;
@@ -199,11 +202,18 @@
         <button
           type="button"
           class="mini-pill"
-          class:on={flat2DCadence !== 'smooth'}
-          title="Toggle 2D anime animation framerate cadence (60 / 24 / 12 FPS)"
+          class:on={cadenceOverride !== 'auto' || flat2DCadence !== 'smooth'}
+          data-cadence-btn
+          title="Cycle motion cadence override (Auto from style / 60 / 24 / 12 FPS)"
           onclick={cycleCadence}
         >
-          {flat2DCadence === 'smooth' ? '60 FPS' : flat2DCadence === '24fps' ? '24 FPS' : '12 FPS'}
+          {cadenceOverride === 'auto'
+            ? `Auto · ${flat2DCadence === 'smooth' ? '60 FPS' : flat2DCadence === '24fps' ? '24 FPS' : '12 FPS'}`
+            : flat2DCadence === 'smooth'
+              ? '60 FPS'
+              : flat2DCadence === '24fps'
+                ? '24 FPS'
+                : '12 FPS'}
         </button>
         <button type="button" class="mini-pill" class:on={flat2DShowVitals} onclick={() => (flat2DShowVitals = !flat2DShowVitals)}>
           Vitals FX

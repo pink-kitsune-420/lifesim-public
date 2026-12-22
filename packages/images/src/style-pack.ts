@@ -55,7 +55,12 @@ export function fromSetting(setting: ArtStyleSetting): StylePack {
   };
 }
 export function packSetting(pack: StylePack): ArtStyleSetting {
-  return { id: 'custom', custom: { base: pack.base, label: pack.label, render: { ...pack.render }, ai: { ...pack.ai } } };
+  const renderStyleId = pack.render.renderStyleId;
+  return {
+    id: 'custom',
+    ...(renderStyleId ? { renderStyleId } : {}),
+    custom: { base: pack.base, label: pack.label, render: { ...pack.render }, ai: { ...pack.ai } },
+  };
 }
 export function moduleFrom(pack: StylePack, group: keyof typeof styleModules, source: StylePack) {
   for (const k of styleModules[group]) Object.assign(pack.render, { [k]: source.render[k] });

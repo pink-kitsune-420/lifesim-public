@@ -15,6 +15,7 @@ import {
   type Flat2DFramingMode,
   type HydratedPolishRecord,
 } from '../../lib/rig2d';
+import type { CadenceOverride } from '../../lib/presentation/motion-cadence';
 import { angleSet } from '../../lib/presentation/modes';
 
 export function triggerStageDownload(blob: Blob, filename: string): void {
@@ -101,6 +102,7 @@ export async function exportStageSpriteSheet2D(params: {
   style: ArtStylePreset;
   framingMode: Flat2DFramingMode;
   renderStyle: Flat2DRenderStyle;
+  cadenceOverride?: CadenceOverride;
   showVitalsFx: boolean;
   playerLabel: string;
   hemiLight: THREE.HemisphereLight | null;
@@ -130,6 +132,7 @@ export async function exportStageSpriteSheet2D(params: {
     style: params.style,
     framingMode: params.framingMode,
     renderStyle: params.renderStyle,
+    cadenceOverride: params.cadenceOverride,
     showVitalsFx: params.showVitalsFx,
     name: params.playerLabel,
     hemiLight: params.hemiLight,

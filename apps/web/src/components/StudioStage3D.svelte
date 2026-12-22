@@ -2,7 +2,6 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import * as THREE from 'three';
   import {
-    artStylePresets,
     isAdultHooksAllowed,
     onEditionChange,
     onOuterwearChange,
@@ -29,7 +28,12 @@
     createInspectionController,
     FLAT_2D_STYLE_OPTIONS,
     isPixelShaderStyle,
+    listRenderStyles,
     nearPlaneFor,
+    renderStyleToArtSetting,
+    resolveEffectiveFlat2DStyle,
+    resolveRenderStyleFromRender,
+    resolveStyleProfile,
     type AnatomyTelemetry,
     type Flat2DRenderStyle,
     type FullAnimationInput,
@@ -53,11 +57,11 @@
     liveClipFromAnimationState,
     onSpritePolishChange,
     type AiPolish2DStatus,
-    type Flat2DCadence,
     type Flat2DFramingMode,
     type HydratedPolishRecord,
     type SpriteClip,
   } from '../lib/rig2d';
+  import { createMotionCadenceStepper, resolveEffectiveCadencePolicy, type CadenceOverride } from '../lib/presentation/motion-cadence';
   import { studioPixelRatio, type StudioView } from '../lib/rig3d/studio-review';
   import { angleSet, angleSetsFor, presentationOfStudioRenderer } from '../lib/presentation/modes';
   import type { CastMember } from '../lib/rig2d/illustrated-cast';
@@ -179,7 +183,9 @@
   } = $props();
 
   const art = $derived(currentArtStyle());
-  const artChoices = artStylePresets();
+  const activeRenderStyle = $derived(resolveRenderStyleFromRender(art.render));
+  const activeRenderStyleId = $derived(activeRenderStyle.id);
+  const artChoices = $derived(listRenderStyles().map((s) => ({ id: s.id, label: s.label })));
   const coarsePointer = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -199,7 +205,7 @@
   let rendererKind = $state<'3d' | '2d' | 'drawing'>('3d');
   let flat2DStyle = $state<Flat2DRenderStyle>('auto');
   let flat2DFraming = $state<Flat2DFramingMode>('auto');
-  let flat2DCadence = $state<Flat2DCadence>('smooth');
+  let cadenceOverride = $state<CadenceOverride>('auto');
   let flat2DTiltUnlocked = $state(true);
   let flat2DShowVitals = $state(true);
   let flat2DShowSkeleton = $state(false);
@@ -243,7 +249,25 @@
   const is2DFallback = $derived(webglFailed);
   const illustrated = $derived.by(() => rendererKind === 'drawing' && !importedBuffer);
   const isFlat2D = $derived((rendererKind === '2d' || illustrated) && !webglFailed);
-  const isPixelShaderActive = $derived(isPixelShaderStyle(flat2DStyle));
+  const effectiveFlatStyle = $derived(resolveEffectiveFlat2DStyle(flat2DStyle, resolveStyleProfile(art.render)));
+  const effectiveOverlayPass = $derived(
+    flat2DStyle !== 'auto'
+      ? effectiveFlatStyle === 'pixel-art'
+        ? 'pixel-retro'
+        : effectiveFlatStyle === 'pixel-modern'
+          ? 'pixel-modern'
+          : effectiveFlatStyle === 'watercolor'
+            ? 'watercolor-paper'
+            : effectiveFlatStyle === 'comic-halftone'
+              ? 'comic-frame'
+              : 'none'
+      : activeRenderStyle.surface.overlayPass,
+  );
+  const isPixelShaderActive = $derived(
+    isPixelShaderStyle(effectiveFlatStyle) || effectiveOverlayPass === 'pixel-retro' || effectiveOverlayPass === 'pixel-modern',
+  );
+  const effectiveMotionPolicy = $derived(resolveEffectiveCadencePolicy(activeRenderStyle.motion, cadenceOverride));
+  const effectiveCadence = $derived(effectiveMotionPolicy.cadence);
   const activeShaderOption = $derived(FLAT_2D_STYLE_OPTIONS.find((s) => s.id === flat2DStyle) ?? FLAT_2D_STYLE_OPTIONS[0]!);
   const presentation = $derived(presentationOfStudioRenderer(illustrated ? 'drawing' : isFlat2D ? '2d' : '3d'));
   const snapSet = $derived(angleSetsFor(presentation).find((set) => set.id === viewAngleSet) ?? angleSet('studio')!);
@@ -311,8 +335,10 @@
   const getLineartPass = () => (flatLineartPass ??= new FlatAnimeLineartPass());
   const getInspectMat = () => (inspectMat ??= { zebra: createIsophoteMaterial(), curvature: createCurvatureMaterial() });
   let canvasResizeObserver: ResizeObserver | null = null;
-  let rafId = 0, startMs = 0, prevMs = 0, stepAccumSec = 0, drawingSeconds = 0, steppedElapsedSec = 0;
+  let rafId = 0, startMs = 0, prevMs = 0, drawingSeconds = 0;
   let lastTelemetryMs = 0, lastDetailFocusMs = 0, lastAnatomyStatsMs = 0;
+  const motionStepper = createMotionCadenceStepper();
+  let lastMotionPoseKey = '';
   const qualityState = { rig: null as unknown, rebuilds: -1, contacts: false, last: null as MeshQualityReport | null };
   let disposed = false, sliderPointer: number | null = null, pendingInput = false, frameCostMs = 16, dragRatio: number | null = null, releaseVersion = 0;
 
@@ -335,6 +361,7 @@
     getCameraMode: () => cameraMode, getPassMode: () => passMode, setPassMode: (p) => (passMode = p),
     getInspectionPortId: () => inspectionPortId, isFlat2D: () => isFlat2D, isIllustrated: () => illustrated,
     isPaired: () => !!paired, isSnapping: () => snapping, getSnapSet: () => snapSet,
+    getMotionCadence: () => effectiveMotionPolicy,
     isTiltUnlocked: () => flat2DTiltUnlocked, setTiltUnlocked: (v) => (flat2DTiltUnlocked = v),
     isSculpting: () => sculpting, isClothing: () => clothing, isTouchToolMode: () => touchToolMode,
     getTouchNavMode: () => touchNavMode, isAutoSpin: () => autoSpin, setAutoSpin: (v) => (autoSpin = v),
@@ -381,15 +408,10 @@
     const dt = prevMs ? Math.min(0.05, (nowMs - prevMs) / 1000) : 1 / 60;
     prevMs = nowMs;
     const elapsed = (nowMs - startMs) / 1000;
-    let stepDt = dt;
-    if (isFlat2D && flat2DCadence !== 'smooth') {
-      const stepInterval = flat2DCadence === '12fps' ? 1 / 12 : 1 / 24;
-      stepAccumSec += dt;
-      if (stepAccumSec >= stepInterval) { stepDt = Math.floor(stepAccumSec / stepInterval) * stepInterval; stepAccumSec -= stepDt; steppedElapsedSec += stepDt; }
-      else stepDt = 0;
-    } else { stepAccumSec = 0; steppedElapsedSec = elapsed; }
-    const animElapsed = isFlat2D && flat2DCadence !== 'smooth' ? steppedElapsedSec : elapsed;
-    camInput.stepOrbitMotion(dt);
+    const stepRes = motionStepper.step(dt, elapsed, effectiveMotionPolicy);
+    const stepDt = stepRes.stepDt;
+    const animElapsed = stepRes.animElapsed;
+    camInput.stepOrbitMotion(dt, stepDt);
 
     if (paired) {
       drawPairedStageFrame({
@@ -412,7 +434,7 @@
       sectionTargetId: section?.targetId(), paintSection: () => section?.paint(rig), frameWardrobe: () => wardrobe?.frame(),
       projectTool: (root, cam) => tool?.project(root, cam) ?? null,
       fabricEnabled, fabricBlockedByTrack: !!editor?.track.scrubbing || !!(editor?.track.preview && !editor.track.playing),
-      stepDt, dt, animElapsed, drawingSeconds, nowMs, cameraMode, inspectionPortId, inspection, interiorCamera, furnitureId,
+      stepDt, stepAdvanced: stepRes.advanced, dt, animElapsed, drawingSeconds, nowMs, cameraMode, inspectionPortId, inspection, interiorCamera, furnitureId,
       passMode, isFlat2D, illustrated, flat2DStyle, flat2DFraming, flat2DTiltUnlocked, flat2DShowVitals, flat2DShowSkeleton,
       showTailAside, compact, importedBuffer, palette, pose, art, playerLabel, animationState, oralState, makeupConfig,
       expressionOverride, flight, flightSpeed, focusPoint,
@@ -550,7 +572,14 @@
     renderer?.dispose(); renderer = null; scene = null; camInput.leaveFlight(); camera = null; orthoCamera = null;
   });
 
-  $effect(() => { void [palette, art.id, importedBuffer]; if (!is2DFallback) untrack(requestRebuild); });
+  $effect(() => { void [palette, art.id, activeRenderStyleId, importedBuffer]; if (!is2DFallback) untrack(requestRebuild); });
+  $effect(() => {
+    const poseKey = `${animationState?.bodyLoop ?? 'idle'}|${pose?.lHip?.x?.toFixed(2) ?? ''}:${pose?.lHip?.y?.toFixed(2) ?? ''}:${pose?.lKnee?.y?.toFixed(2) ?? ''}:${pose?.rKnee?.y?.toFixed(2) ?? ''}`;
+    if (lastMotionPoseKey && lastMotionPoseKey !== poseKey && effectiveMotionPolicy.poseHoldFrames > 0) {
+      motionStepper.triggerPoseHold(effectiveMotionPolicy.poseHoldFrames);
+    }
+    lastMotionPoseKey = poseKey;
+  });
   $effect(() => { const p = pose; if (rigCtrl.rig && !is2DFallback) rigCtrl.rig.applyPose(p); });
   $effect(() => { const o = oralState; if (rigCtrl.rig && o && !is2DFallback) rigCtrl.rig.setOralState?.(o); });
   $effect(() => { const f = furnitureId; if (rigCtrl.rig && f && !is2DFallback) alignRigToFurniture(rigCtrl.rig, f); });
@@ -590,7 +619,7 @@
     (illustrated ? (drawingFallback ? (drawingFallback === 'tilt' ? '2D drawing, from 3D at this tilt · ' : drawingFallback === 'feature' ? '2D drawing, from 3D for this look · ' : '2D drawing, from 3D for this pose · ') : '2D drawing · ')
       : isFlat2D ? (flat2DStyle === 'auto' ? '2.5D · ' : `2.5D ${activeShaderOption.shortLabel} · `)
       : flat2DStyle === 'auto' ? '' : `3D ${activeShaderOption.shortLabel} · `) +
-      (importedName ? `VRM: ${importedName}` : paired?.session.figures ? resolveArtStyle('soft-anime-cel').label : art.label) +
+      (importedName ? `VRM: ${importedName}` : paired?.session.figures ? resolveArtStyle('soft-anime-cel').label : activeRenderStyle.label) +
       (aiPolish2DStatus === 'active' ? ' + AI' : '') + ` · ${Math.round((yawDeg + 360) % 360)}°`,
   );
   const hudHint = $derived(
@@ -638,7 +667,10 @@
     data-rig-top={`${palette.topStyle ?? 'tee'}:${palette.top}`}
     data-rig-bottom={`${palette.bottomStyle ?? 'jeans'}:${palette.bottom}`}
     data-rig-chest={palette.chestStyle ?? 'flat'}
-    data-rig-style={art.id}
+    data-rig-style={activeRenderStyleId}
+    data-rig-legacy-style={art.id}
+    data-rig-cadence={effectiveCadence}
+    data-rig-cadence-override={cadenceOverride}
     data-rig-renderer={illustrated ? 'illustrated-2d' : isFlat2D ? 'flat-anime-2d' : importedName ? '3d-vrm' : '3d-procedural'}
     data-drawing-fallback={drawingFallback}
     data-ai-polish-2d={aiPolish2DStatus}
@@ -673,7 +705,7 @@
       ondblclick={camInput.onDoubleClick} oncontextmenu={(e) => e.preventDefault()} onwheel={camInput.onWheel}
     >
       <canvas bind:this={canvasEl} class="rig3d-canvas" class:hidden={passMode === 'openpose'}></canvas>
-      <canvas bind:this={overlay2DCanvasEl} class="rig3d-overlay-2d" class:hidden={(!isFlat2D && !isPixelShaderActive) || passMode !== 'color'} aria-label="2D anime vitals and shader overlay"></canvas>
+      <canvas bind:this={overlay2DCanvasEl} class="rig3d-overlay-2d" class:hidden={(!isFlat2D && !isPixelShaderActive && effectiveOverlayPass === 'none') || passMode !== 'color'} aria-label="2D anime vitals and shader overlay"></canvas>
       <canvas bind:this={openPoseCanvasEl} class="rig3d-canvas" class:hidden={passMode !== 'openpose'}></canvas>
       {#if reference && !compact && !paired}<div class="reference" style:width={split + '%'}><img alt="Pinned preview" src={reference.image} /></div>{/if}
       {#if sculpting}<div class="sculpt-marker" hidden aria-hidden="true" bind:this={marker}></div>{/if}
@@ -689,10 +721,11 @@
         badge={hudBadge} hint={hudHint} {compact} {reviewMode} imported={!!importedBuffer} {isFlat2D} {illustrated}
         labelsAvailable={hasAnatomyLandmarks && !compact && !paired && !importedBuffer && passMode === 'color'} {anatomyLabelMode}
         cycleLabels={() => { anatomyLabelMode = anatomyLabelMode === 'off' ? 'hover' : anatomyLabelMode === 'hover' ? 'all' : 'off'; if (anatomyLabelMode === 'off') projectedLandmarks = lastProjCache = []; }}
-        {art} {artChoices} chooseArt={(id) => chooseArtStyle({ id: id as (typeof artChoices)[number]['id'] })}
+        art={{ id: activeRenderStyleId, label: activeRenderStyle.label }} {artChoices} chooseArt={(id) => chooseArtStyle(renderStyleToArtSetting(id))}
+        styleDefaultCadence={activeRenderStyle.motion.cadence}
         focused={!!focusPoint} clearFocus={() => (focusPoint = null)}
         nudgeZoom={camInput.nudgeZoom} nudgePan={camInput.nudgePan} nudgePanX={camInput.nudgePanX} resetOrbit={camInput.resetOrbit}
-        bind:touchNavMode bind:sectionOpen bind:rendererKind bind:lookOpen bind:flat2DStyle
+        bind:touchNavMode bind:sectionOpen bind:rendererKind bind:lookOpen bind:flat2DStyle bind:cadenceOverride
       />
     </div>
     {#if framings?.length && onMatchCamera && !flight}<StageFramingBar {framings} {cameraMode} {onMatchCamera} />{/if}
@@ -708,9 +741,10 @@
         {flightSteps} flightStep={camInput.flightStep} {yawDeg} {pitchDeg} {isFlat2D} {presentation} goToView={camInput.goToView}
         snapAvailable={illustrated} bind:angleSetId={viewAngleSet} bind:snapToViews paired={!!paired} imported={!!importedBuffer}
         tailAsideAvailable={illustrated && !paired && resolveBodyPlanDescriptor(palette).lowerBody === 'quadruped'} {showTailAside} toggleTailAside={() => (tailAside = !showTailAside)}
-        {flat2DCadence} cycleCadence={() => { flat2DCadence = flat2DCadence === 'smooth' ? '24fps' : flat2DCadence === '24fps' ? '12fps' : 'smooth'; }}
+        flat2DCadence={effectiveCadence} {cadenceOverride}
+        cycleCadence={() => { cadenceOverride = cadenceOverride === 'auto' ? 'smooth' : cadenceOverride === 'smooth' ? '24fps' : cadenceOverride === '24fps' ? '12fps' : 'auto'; }}
         {exportBusy} {exportStatus}
-        exportSpriteSheet2D={(setId) => { if (renderer && scene && camera && orthoCamera && rigCtrl.rig && !paired) void runExport('sheet2d', () => exportStageSpriteSheet2D({ setId, renderer: renderer!, scene: scene!, perspCam: camera!, orthoCam: orthoCamera!, rig: rigCtrl.rig!, palette, style: art, framingMode: flat2DFraming, renderStyle: flat2DStyle, showVitalsFx: flat2DShowVitals, playerLabel, hemiLight, keyLight, rimLight, fillLight, floorGroup: rigCtrl.floorGroup, shadowMesh: rigCtrl.shadow?.mesh ?? null, animationState, pose, showAiPolish2D, hydratedPolishRecords, drawingSeconds, makeupConfig, expressionOverride })); }}
+        exportSpriteSheet2D={(setId) => { if (renderer && scene && camera && orthoCamera && rigCtrl.rig && !paired) void runExport('sheet2d', () => exportStageSpriteSheet2D({ setId, renderer: renderer!, scene: scene!, perspCam: camera!, orthoCam: orthoCamera!, rig: rigCtrl.rig!, palette, style: art, framingMode: flat2DFraming, renderStyle: flat2DStyle, cadenceOverride, showVitalsFx: flat2DShowVitals, playerLabel, hemiLight, keyLight, rimLight, fillLight, floorGroup: rigCtrl.floorGroup, shadowMesh: rigCtrl.shadow?.mesh ?? null, animationState, pose, showAiPolish2D, hydratedPolishRecords, drawingSeconds, makeupConfig, expressionOverride })); }}
         importVrm={handleImportVrm} useBuiltIn={() => { importedBuffer = null; importedName = null; }}
         exportGlb={() => { if (rigCtrl.rig) void runExport('glb', () => exportStageGlb({ rig: rigCtrl.rig!, camera, playerLabel })); }}
         exportAiKit={() => { if (renderer && scene && camera && rigCtrl.rig) void runExport('kit', () => exportStageAiKit({ renderer: renderer!, scene: scene!, camera: camera!, rig: rigCtrl.rig!, playerLabel, visualSpec, palette })); }}

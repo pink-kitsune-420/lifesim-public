@@ -251,6 +251,8 @@
               image: 'sprites.png',
               character: name,
               artStyle: styleNow.id,
+              renderStyleId: styleNow.id,
+              cadence: { id: '24fps', fps: 24, holdFrames: 1, poseHoldFrames: 0, stepCameraTurn: false, source: 'style' },
               angleSet: meta.angleSet,
               treatment: 'standard',
               renderer: 'puppet',

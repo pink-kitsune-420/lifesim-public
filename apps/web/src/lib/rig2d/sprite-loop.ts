@@ -1,7 +1,13 @@
 import type { ArtStylePreset, MakeupConfig, RigPalette } from '@lifesim/bundled';
 import { angleSetsFor, puppetDrawsTilt } from '../presentation/modes';
+import {
+  cadenceFps,
+  resolveEffectiveCadencePolicy,
+  type CadenceOverride,
+} from '../presentation/motion-cadence';
 import { roomStride } from '../garment-stride';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { resolveRenderStyleFromRender } from '../rig3d/render-styles';
 import { puppetDrawsCharacter, type PuppetCapabilityOptions } from './puppet-capabilities';
 
 export type SpriteClip = 'walk' | 'idle';
@@ -17,6 +23,7 @@ export type SpriteRequest = {
   angleSet: string;
   clip: SpriteClip;
   treatment: SpriteTreatment;
+  cadenceOverride?: CadenceOverride;
 };
 
 /** Bounded cache budget (~16 MB) for baked animated sprite sheets. */
@@ -81,6 +88,7 @@ export class SpriteLoopCache<T> {
 }
 
 export function spriteKey(request: SpriteRequest): string {
+  const rs = resolveRenderStyleFromRender(request.style.render);
   return JSON.stringify({
     name: request.name,
     angleSet: request.angleSet,
@@ -88,7 +96,8 @@ export function spriteKey(request: SpriteRequest): string {
     treatment: request.treatment,
     expression: request.expression ?? request.palette.expression ?? 'calm',
     makeup: request.makeup ?? null,
-    style: { id: request.style.id, render: request.style.render },
+    style: { id: request.style.id, renderStyleId: rs.id, render: request.style.render },
+    ...(request.cadenceOverride && request.cadenceOverride !== 'auto' ? { cadenceOverride: request.cadenceOverride } : {}),
     palette: request.palette,
   });
 }
@@ -133,9 +142,11 @@ export function spriteStride(phase: number) {
   return stride;
 }
 
-export function spriteLayout({ angleSet, clip, treatment, palette, style, name, makeup }: SpriteRequest) {
+export function spriteLayout({ angleSet, clip, treatment, palette, style, name, makeup, cadenceOverride }: SpriteRequest) {
   const set = angleSetsFor('sprite').find((s) => s.id === angleSet);
   if (!set) throw new Error(`Unknown sprite angle set: ${angleSet}`);
+  const renderStyle = resolveRenderStyleFromRender(style.render);
+  const effectiveCadence = resolveEffectiveCadencePolicy(renderStyle.motion, cadenceOverride);
   const plan = resolveBodyPlanDescriptor(palette);
   const biped = plan.lowerBody === 'biped' && palette.mobilityAid !== 'wheelchair';
   const views = set.views.filter((v) => v.yawDeg !== undefined);
@@ -188,6 +199,15 @@ export function spriteLayout({ angleSet, clip, treatment, palette, style, name, 
     image: 'sprites.png',
     character: name,
     artStyle: style.id,
+    renderStyleId: renderStyle.id,
+    cadence: {
+      id: effectiveCadence.cadence,
+      fps: cadenceFps(effectiveCadence.cadence) || 60,
+      holdFrames: effectiveCadence.holdFrames,
+      poseHoldFrames: effectiveCadence.poseHoldFrames,
+      stepCameraTurn: effectiveCadence.stepCameraTurn,
+      source: cadenceOverride && cadenceOverride !== 'auto' ? ('override' as const) : ('style' as const),
+    },
     angleSet,
     treatment,
     renderer: (puppet ? 'puppet' : 'flat-from-3d') as SpriteRenderer,

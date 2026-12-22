@@ -310,6 +310,6 @@ test('2D mode AI Polish supports live playback, Before/After toggle, pose/angle 
   await controls.getByTestId('animation-body:idle').click();
   await expect(stage).toHaveAttribute('data-ai-polish-2d', 'active');
   await page.locator('details.look-menu summary').click();
-  await page.getByLabel('Art style', { exact: true }).selectOption({ label: 'Graphic Comic' });
+  await page.getByLabel('Art style', { exact: true }).selectOption('semi-realistic-illustrated');
   await expect(stage).toHaveAttribute('data-ai-polish-2d', 'none', { timeout: 10000 });
 });

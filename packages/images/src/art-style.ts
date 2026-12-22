@@ -39,6 +39,8 @@ export interface ArtStyleRender {
   backdrop: 'sunlit' | 'studio' | 'painterly' | 'editorial';
   /** Painterly grain strength (0 .. 1). */
   texture: number;
+  /** Optional canonical unified RenderStyle profile ID (only present when overriding the base preset). */
+  renderStyleId?: string;
 }
 
 /** Prompt tokens the AI image, cutscene and video builders append. */
@@ -54,6 +56,8 @@ export interface ArtStylePreset {
   description: string;
   render: ArtStyleRender;
   ai: ArtStyleAiTokens;
+  /** Optional canonical unified RenderStyle profile ID (omitted on default legacy presets). */
+  renderStyleId?: string;
 }
 
 /** Saved shape (display preference and `world.flags.artStyle`). */
@@ -61,6 +65,8 @@ export interface ArtStyleSetting {
   id: ArtStyleId;
   /** Only read when `id === 'custom'`. */
   custom?: CustomArtStyle;
+  /** Optional canonical unified RenderStyle profile ID for saves using expanded profiles. */
+  renderStyleId?: string;
 }
 
 export interface CustomArtStyle {
@@ -249,63 +255,109 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number) => {
 const colour = (v: unknown, fallback: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : fallback);
 const tokens = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 400) : fallback);
 
+const RENDER_STYLE_LEGACY_BASE: Readonly<Record<string, { id: Exclude<ArtStyleId, 'custom'>; renderStyleId?: string }>> = {
+  'modern-anime-cel': { id: 'semi-realistic-anime' },
+  'modern-anime': { id: 'semi-realistic-anime' },
+  'drawn-anime': { id: 'semi-realistic-anime' },
+  'hard-cel': { id: 'soft-anime-cel', renderStyleId: 'hard-cel' },
+  'hard-anime-cel': { id: 'soft-anime-cel', renderStyleId: 'hard-cel' },
+  cel: { id: 'soft-anime-cel', renderStyleId: 'hard-cel' },
+  'anime-cel': { id: 'soft-anime-cel' },
+  'graphic-comic': { id: 'semi-realistic-illustrated' },
+  'studio-photo': { id: 'editorial-realism' },
+  chibi: { id: 'soft-anime-cel', renderStyleId: 'chibi' },
+  watercolor: { id: 'painterly-cozy', renderStyleId: 'watercolor' },
+  'watercolor-wash': { id: 'painterly-cozy', renderStyleId: 'watercolor' },
+  'comic-halftone': { id: 'semi-realistic-illustrated', renderStyleId: 'comic-halftone' },
+  'pixel-art': { id: 'soft-anime-cel', renderStyleId: 'pixel-art' },
+  'retro-pixel': { id: 'soft-anime-cel', renderStyleId: 'pixel-art' },
+  'pixel-modern': { id: 'semi-realistic-anime', renderStyleId: 'pixel-modern' },
+  'modern-pixel': { id: 'semi-realistic-anime', renderStyleId: 'pixel-modern' },
+};
+
+function sanitizeRenderStyleId(raw: unknown, baseId: ArtStyleId): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!/^[a-z0-9._-]{1,64}$/i.test(trimmed)) return undefined;
+  if (trimmed === baseId) return undefined;
+  if (baseId === 'semi-realistic-anime' && trimmed === 'modern-anime-cel') return undefined;
+  return trimmed;
+}
+
 /** Sanitise a saved / imported setting (unknown values fall back to the default preset). */
 export function normalizeArtStyleSetting(raw: unknown): ArtStyleSetting {
-  if (typeof raw === 'string') return { id: isArtStyleId(raw) ? raw : DEFAULT_ART_STYLE_ID };
+  if (typeof raw === 'string') {
+    const alias = RENDER_STYLE_LEGACY_BASE[raw];
+    if (alias) return alias.renderStyleId ? { id: alias.id, renderStyleId: alias.renderStyleId } : { id: alias.id };
+    return { id: isArtStyleId(raw) ? raw : DEFAULT_ART_STYLE_ID };
+  }
   if (!raw || typeof raw !== 'object') return { id: DEFAULT_ART_STYLE_ID };
-  const r = raw as { id?: unknown; custom?: unknown };
+  const r = raw as { id?: unknown; custom?: unknown; renderStyleId?: unknown };
+  if (typeof r.id === 'string' && r.id in RENDER_STYLE_LEGACY_BASE) {
+    const alias = RENDER_STYLE_LEGACY_BASE[r.id]!;
+    const explicit = sanitizeRenderStyleId(r.renderStyleId, alias.id) ?? alias.renderStyleId;
+    return explicit ? { id: alias.id, renderStyleId: explicit } : { id: alias.id };
+  }
   const id = isArtStyleId(r.id) ? r.id : DEFAULT_ART_STYLE_ID;
-  if (id !== 'custom') return { id };
+  const renderStyleId = isArtStyleId(r.id) ? sanitizeRenderStyleId(r.renderStyleId, id) : undefined;
+  if (id !== 'custom') return renderStyleId ? { id, renderStyleId } : { id };
   const c = (r.custom && typeof r.custom === 'object' ? r.custom : {}) as { base?: unknown; label?: unknown; render?: unknown; ai?: unknown };
   const base = isArtStyleId(c.base) && c.base !== 'custom' ? c.base : DEFAULT_ART_STYLE_ID;
   const custom: CustomArtStyle = { base };
   if (typeof c.label === 'string' && c.label.trim()) custom.label = c.label.trim().slice(0, 60);
   if (c.render && typeof c.render === 'object') custom.render = { ...(c.render as Partial<ArtStyleRender>) };
   if (c.ai && typeof c.ai === 'object') custom.ai = { ...(c.ai as Partial<ArtStyleAiTokens>) };
-  return { id, custom };
+  return renderStyleId ? { id, custom, renderStyleId } : { id, custom };
 }
 
 /** Resolve a setting (or id) into a fully-populated, clamped preset. */
-export function resolveArtStyle(setting?: ArtStyleSetting | ArtStyleId | null): ArtStylePreset {
+export function resolveArtStyle(setting?: ArtStyleSetting | ArtStyleId | string | null): ArtStylePreset {
   const s = normalizeArtStyleSetting(setting ?? undefined);
   if (s.id !== 'custom') {
     const p = PRESETS[s.id];
-    return { ...p, render: { ...p.render }, ai: { ...p.ai } };
+    const render: ArtStyleRender = s.renderStyleId ? { ...p.render, renderStyleId: s.renderStyleId } : { ...p.render };
+    return s.renderStyleId
+      ? { ...p, render, ai: { ...p.ai }, renderStyleId: s.renderStyleId }
+      : { ...p, render, ai: { ...p.ai } };
   }
   const baseId = s.custom?.base ?? DEFAULT_ART_STYLE_ID;
   const base = PRESETS[baseId];
   const r = { ...base.render, ...(s.custom?.render ?? {}) } as ArtStyleRender;
+  const customRenderStyleId = sanitizeRenderStyleId(s.renderStyleId ?? s.custom?.render?.renderStyleId, baseId);
   const backdrops: ArtStyleRender['backdrop'][] = ['sunlit', 'studio', 'painterly', 'editorial'];
   const noses: ArtStyleRender['nose'][] = ['dot', 'shaded', 'bridge'];
+  const resolvedRender: ArtStyleRender = {
+    shading: clamp(r.shading, 0, 1, base.render.shading),
+    cel: typeof r.cel === 'boolean' ? r.cel : base.render.cel,
+    rimLight: clamp(r.rimLight, 0, 1, base.render.rimLight),
+    rimColor: colour(r.rimColor, base.render.rimColor),
+    line: clamp(r.line, 0, 2, base.render.line),
+    lineColor: colour(r.lineColor, base.render.lineColor),
+    eyeScale: clamp(r.eyeScale, 0.8, 1.5, base.render.eyeScale),
+    lashes: clamp(r.lashes, 0, 1, base.render.lashes),
+    irisGradient: typeof r.irisGradient === 'boolean' ? r.irisGradient : base.render.irisGradient,
+    catchlights: r.catchlights === 1 || r.catchlights === 2 ? r.catchlights : base.render.catchlights,
+    hairSheen: clamp(r.hairSheen, 0, 1, base.render.hairSheen),
+    hairStrands: Math.round(clamp(r.hairStrands, 0, 6, base.render.hairStrands)),
+    blush: clamp(r.blush, 0, 1, base.render.blush),
+    saturation: clamp(r.saturation, 0.7, 1.25, base.render.saturation),
+    warmth: clamp(r.warmth, -0.3, 0.3, base.render.warmth),
+    nose: noses.includes(r.nose) ? r.nose : base.render.nose,
+    backdrop: backdrops.includes(r.backdrop) ? r.backdrop : base.render.backdrop,
+    texture: clamp(r.texture, 0, 1, base.render.texture),
+    ...(customRenderStyleId ? { renderStyleId: customRenderStyleId } : {}),
+  };
   return {
     id: 'custom',
     label: s.custom?.label ?? `Custom (${base.label})`,
     description: `Custom style built on ${base.label}.`,
-    render: {
-      shading: clamp(r.shading, 0, 1, base.render.shading),
-      cel: typeof r.cel === 'boolean' ? r.cel : base.render.cel,
-      rimLight: clamp(r.rimLight, 0, 1, base.render.rimLight),
-      rimColor: colour(r.rimColor, base.render.rimColor),
-      line: clamp(r.line, 0, 2, base.render.line),
-      lineColor: colour(r.lineColor, base.render.lineColor),
-      eyeScale: clamp(r.eyeScale, 0.8, 1.5, base.render.eyeScale),
-      lashes: clamp(r.lashes, 0, 1, base.render.lashes),
-      irisGradient: typeof r.irisGradient === 'boolean' ? r.irisGradient : base.render.irisGradient,
-      catchlights: r.catchlights === 1 || r.catchlights === 2 ? r.catchlights : base.render.catchlights,
-      hairSheen: clamp(r.hairSheen, 0, 1, base.render.hairSheen),
-      hairStrands: Math.round(clamp(r.hairStrands, 0, 6, base.render.hairStrands)),
-      blush: clamp(r.blush, 0, 1, base.render.blush),
-      saturation: clamp(r.saturation, 0.7, 1.25, base.render.saturation),
-      warmth: clamp(r.warmth, -0.3, 0.3, base.render.warmth),
-      nose: noses.includes(r.nose) ? r.nose : base.render.nose,
-      backdrop: backdrops.includes(r.backdrop) ? r.backdrop : base.render.backdrop,
-      texture: clamp(r.texture, 0, 1, base.render.texture),
-    },
+    render: resolvedRender,
     ai: {
       positive: tokens(s.custom?.ai?.positive, base.ai.positive),
       negative: tokens(s.custom?.ai?.negative, base.ai.negative),
       motion: tokens(s.custom?.ai?.motion, base.ai.motion),
     },
+    ...(customRenderStyleId ? { renderStyleId: customRenderStyleId } : {}),
   };
 }
 

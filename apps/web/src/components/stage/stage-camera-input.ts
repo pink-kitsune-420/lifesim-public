@@ -17,7 +17,7 @@ import { orthoMetresPerPixel, zoomOrthoTowardCursor } from '../../lib/rig2d';
 import { pickSurface } from '../../lib/rig3d/studio-camera';
 import { parseStudioView, type StudioView } from '../../lib/rig3d/studio-review';
 import { angleSet, type AngleSet } from '../../lib/presentation/modes';
-import { sampleViewTurn, settleTarget, startViewTurn, stepView, type ViewTurn } from '../../lib/presentation/view-turn';
+import { sampleViewTurn, settleTarget, startViewTurn, stepView, type MotionCadencePolicy, type ViewTurn } from '../../lib/presentation/view-turn';
 import { timed } from '../../lib/studio/profile';
 export type ViewAngle = 'front' | 'three-quarter' | 'side' | 'back-three-quarter' | 'back' | 'below' | 'above';
 
@@ -56,6 +56,7 @@ export interface StageCameraInputDeps {
   isPaired: () => boolean;
   isSnapping: () => boolean;
   getSnapSet: () => AngleSet;
+  getMotionCadence?: () => MotionCadencePolicy;
   isTiltUnlocked: () => boolean;
   setTiltUnlocked: (v: boolean) => void;
   isSculpting: () => boolean;
@@ -342,7 +343,9 @@ export function createStageCameraInput(deps: StageCameraInputDeps) {
 
   function turnCameraTo(yaw: number, pitch: number) {
     settlePending = false;
-    if (deps.isIllustrated()) viewTurn = startViewTurn(liveYaw, livePitch, yaw, pitch, performance.now());
+    const motion = deps.getMotionCadence?.();
+    const shouldEase = deps.isIllustrated() || (motion?.stepCameraTurn && motion.cadence !== 'smooth');
+    if (shouldEase) viewTurn = startViewTurn(liveYaw, livePitch, yaw, pitch, performance.now(), motion);
     else {
       viewTurn = null;
       liveYaw = yaw;
@@ -368,12 +371,13 @@ export function createStageCameraInput(deps: StageCameraInputDeps) {
     turnCameraTo(v.yawDeg ?? liveYaw, !deps.isFlat2D() || deps.isTiltUnlocked() ? v.pitchDeg : livePitch);
   }
 
-  function stepOrbitMotion(dt: number) {
+  function stepOrbitMotion(dt: number, stepDt = dt) {
     const autoSpin = deps.isAutoSpin();
+    const motion = deps.getMotionCadence?.();
     if (viewTurn) {
       if (dragging || autoSpin) viewTurn = null;
       else {
-        const step = sampleViewTurn(viewTurn, performance.now());
+        const step = sampleViewTurn(viewTurn, performance.now(), motion);
         liveYaw = step.yawDeg;
         livePitch = step.pitchDeg;
         if (step.done) viewTurn = null;
@@ -390,11 +394,12 @@ export function createStageCameraInput(deps: StageCameraInputDeps) {
       settlePending = false;
       if (deps.isSnapping() && !deps.getFlight()) {
         const target = settleTarget(deps.getSnapSet(), liveYaw, livePitch);
-        if (target) viewTurn = startViewTurn(liveYaw, livePitch, target.yawDeg, target.pitchDeg, performance.now());
+        if (target) viewTurn = startViewTurn(liveYaw, livePitch, target.yawDeg, target.pitchDeg, performance.now(), motion);
       }
     }
     if (autoSpin && !dragging) {
-      liveYaw = (liveYaw + dt * 36) % 360;
+      const spinDt = motion?.stepCameraTurn && motion.cadence !== 'smooth' ? stepDt : dt;
+      liveYaw = (liveYaw + spinDt * 36) % 360;
       touchVelYaw = 0;
       touchVelPitch = 0;
       syncCameraUiState(false);

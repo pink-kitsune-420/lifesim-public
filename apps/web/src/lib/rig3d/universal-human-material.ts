@@ -1371,7 +1371,7 @@ function attachUniversalSkinShader(
       );
   };
   mat.customProgramCacheKey = () =>
-    `universal-skin-v25-${mat.defines?.STUDIO_CAVITY ? 'cav' : mat.defines?.STUDIO_APPENDAGE ? 'app' : 'body'}-${profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
+    `universal-skin-v25-${mat.defines?.STUDIO_CAVITY ? 'cav' : mat.defines?.STUDIO_APPENDAGE ? 'app' : 'body'}-${profile.renderStyleId ?? profile.theme}-${celMix.toFixed(2)}-${painterly.toFixed(2)}`;
 }
 
 function makeProceduralTexture(
@@ -1787,7 +1787,7 @@ export function createPbrEyeMaterial(
         #include <tonemapping_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `universal-eye-v4-${profile.theme}-${faceArchetype ?? 'auto'}`;
+  material.customProgramCacheKey = () => `universal-eye-v4-${profile.renderStyleId ?? profile.theme}-${faceArchetype ?? 'auto'}`;
   return { material, map };
 }
 
@@ -2059,7 +2059,7 @@ function attachHairHaloAndCelHook(mat: THREE.MeshStandardMaterial, ramps: Charac
         #include <dithering_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `universal-hair-v8-${suffix}-${profile.theme}-${celMix.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `universal-hair-v8-${suffix}-${profile.renderStyleId ?? profile.theme}-${celMix.toFixed(2)}`;
 }
 
 /** Opaque sculpted hair volume material (scalp dome & under-layers). */

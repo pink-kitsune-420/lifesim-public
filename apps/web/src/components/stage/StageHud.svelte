@@ -1,9 +1,10 @@
 <script lang="ts">
   import { FLAT_2D_STYLE_OPTIONS, type Flat2DRenderStyle } from '../../lib/rig3d';
+  import { MOTION_CADENCE_OPTIONS, type CadenceOverride, type MotionCadenceId } from '../../lib/presentation/motion-cadence';
 
   /**
-   * The viewport overlay: what the view shows (badge), presentation 3D / 2.5D / 2D, the Look menu (art style + shader),
-   * touch drag mode, Section and Labels, plus the zoom/pan pad and the gesture hint. State stays in the stage.
+   * The viewport overlay: what the view shows (badge), presentation 3D / 2.5D / 2D, the Look menu (unified RenderStyle
+   * profile + shader + motion cadence), touch drag mode, Section and Labels, plus the zoom/pan pad and gesture hint.
    */
   let {
     badge,
@@ -19,6 +20,7 @@
     art,
     artChoices,
     chooseArt,
+    styleDefaultCadence = '24fps',
     focused,
     clearFocus,
     nudgeZoom,
@@ -30,6 +32,7 @@
     rendererKind = $bindable(),
     lookOpen = $bindable(),
     flat2DStyle = $bindable(),
+    cadenceOverride = $bindable('auto'),
   }: {
     badge: string;
     hint: string;
@@ -44,6 +47,7 @@
     art: { id: string; label: string };
     artChoices: readonly { id: string; label: string }[];
     chooseArt: (id: string) => void;
+    styleDefaultCadence?: MotionCadenceId;
     focused: boolean;
     clearFocus: () => void;
     nudgeZoom: (factor: number) => void;
@@ -55,7 +59,12 @@
     rendererKind: '3d' | '2d' | 'drawing';
     lookOpen: boolean;
     flat2DStyle: Flat2DRenderStyle;
+    cadenceOverride?: CadenceOverride;
   } = $props();
+
+  const autoCadenceLabel = $derived(
+    styleDefaultCadence === '12fps' ? 'Auto (12 FPS)' : styleDefaultCadence === '24fps' ? 'Auto (24 FPS)' : 'Auto (Smooth)',
+  );
 </script>
 
 <div class="rig3d-hud-top">
@@ -148,12 +157,28 @@
             {#each FLAT_2D_STYLE_OPTIONS as opt (opt.id)}<option value={opt.id}>{opt.label}</option>{/each}
           </select>
         </label>
+        <label>
+          <span>Motion cadence</span>
+          <select
+            aria-label="Motion cadence"
+            title="Auto follows the active style's cadence; override with Smooth, 24 FPS, or 12 FPS"
+            bind:value={cadenceOverride}
+          >
+            {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
+              <option value={opt.id}>{opt.id === 'auto' ? autoCadenceLabel : opt.label}</option>
+            {/each}
+          </select>
+        </label>
         <small>
           {flat2DStyle === 'auto' ? `Shader follows the art style (${art.label}).` : `Shader overrides ${art.label} in this view.`}
+          {cadenceOverride === 'auto' ? ` Cadence: ${autoCadenceLabel}.` : ` Cadence override active.`}
           The art style is saved with your life.
         </small>
         {#if flat2DStyle !== 'auto'}
           <button type="button" class="hud-btn" onclick={() => (flat2DStyle = 'auto')}>Reset shader to Auto</button>
+        {/if}
+        {#if cadenceOverride !== 'auto'}
+          <button type="button" class="hud-btn" onclick={() => (cadenceOverride = 'auto')}>Reset cadence to Auto</button>
         {/if}
       </div>
     </details>

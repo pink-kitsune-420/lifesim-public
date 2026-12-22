@@ -4,6 +4,7 @@ import {
   beginFlatAnimeScenePass,
   FLAT_ANIME_UNIFORMS,
   FlatAnimeLineartPass,
+  resolveEffectiveFlat2DStyle,
   resolveStyleProfile,
   viewHeightAt,
   type Flat2DRenderStyle,
@@ -164,6 +165,7 @@ export function drawPairedStageFrame(params: {
         params.focusPoint?.y,
         params.focusPoint?.z,
         params.art.id,
+        params.art.renderStyleId ?? '',
         params.rendererKind,
         params.flat2DStyle,
         params.flat2DTiltUnlocked,
@@ -259,6 +261,20 @@ export function drawPairedStageFrame(params: {
       })();
   params.setDrawingFallback(fallbackCheck.fallback);
   const styleToUse = paired.session.figures ? resolveArtStyle('soft-anime-cel').render : params.art.render;
+  const pairProfile = resolveStyleProfile(styleToUse);
+  const pairEffectiveFlat = resolveEffectiveFlat2DStyle(params.flat2DStyle, pairProfile);
+  const pairOverlayPass =
+    params.flat2DStyle !== 'auto'
+      ? pairEffectiveFlat === 'pixel-art'
+        ? 'pixel-retro'
+        : pairEffectiveFlat === 'pixel-modern'
+          ? 'pixel-modern'
+          : pairEffectiveFlat === 'watercolor'
+            ? 'watercolor-paper'
+            : pairEffectiveFlat === 'comic-halftone'
+              ? 'comic-frame'
+              : 'none'
+      : (pairProfile.overlayPass ?? 'none');
   if (fallbackCheck.draw && params.overlay2DCanvasEl && params.passMode === 'color') {
     const wh = viewHeightAt(distance, camera.fov);
     params.setLastOrthoWorldHeight(wh);
@@ -318,13 +334,14 @@ export function drawPairedStageFrame(params: {
       restoreFlat();
     }
     applyPixelPostPassIfNeeded({
-      flat2DStyle: params.flat2DStyle,
+      flat2DStyle: pairEffectiveFlat,
       overlayCanvas: params.overlay2DCanvasEl,
       baseCanvas: params.canvasEl,
       cw,
       ch,
+      overlayPass: pairOverlayPass,
     });
-  } else if (params.flat2DStyle !== 'auto') {
+  } else if (params.flat2DStyle !== 'auto' || pairOverlayPass !== 'none') {
     const restoreFlat = beginFlatAnimeScenePass(
       scene,
       {
@@ -337,7 +354,7 @@ export function drawPairedStageFrame(params: {
         shadowMesh: params.shadowMesh,
       },
       styleToUse,
-      resolveStyleProfile(styleToUse),
+      pairProfile,
       { renderStyle: params.flat2DStyle, hideStageHelpers: false },
     );
     try {
@@ -357,11 +374,12 @@ export function drawPairedStageFrame(params: {
       restoreFlat();
     }
     applyPixelPostPassIfNeeded({
-      flat2DStyle: params.flat2DStyle,
+      flat2DStyle: pairEffectiveFlat,
       overlayCanvas: params.overlay2DCanvasEl,
       baseCanvas: params.canvasEl,
       cw,
       ch,
+      overlayPass: pairOverlayPass,
     });
   } else {
     if (params.passMode === 'color') {

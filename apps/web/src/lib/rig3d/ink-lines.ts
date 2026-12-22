@@ -22,13 +22,15 @@ import { designedShadingAmount } from './shade-proxy';
  */
 export const INK_ATTR = 'aInk';
 
-/** How strongly a style draws the Phase 3 line set (same curve as designed shading: full for the anime styles). */
-export function lineArtAmount(profile: Pick<RigStyleProfile, 'theme' | 'stylization'>): number {
+/** How strongly a style draws the Phase 3 line set (reads RenderStyle.lineArt.lineArtAmount first). */
+export function lineArtAmount(profile: Pick<RigStyleProfile, 'theme' | 'stylization' | 'renderStyleId' | 'lineArtAmount'>): number {
+  if (typeof profile.lineArtAmount === 'number') return Math.max(0, Math.min(1, profile.lineArtAmount));
   return designedShadingAmount(profile);
 }
 
 /** Hull width in CSS pixels for a style (the inner lines are a little thinner). */
-export function inkHullPx(profile: Pick<RigStyleProfile, 'outlineWeight'>): number {
+export function inkHullPx(profile: Pick<RigStyleProfile, 'outlineWeight' | 'hullPx'>): number {
+  if (typeof profile.hullPx === 'number' && Number.isFinite(profile.hullPx)) return profile.hullPx;
   return 1.1 + Math.max(0, Math.min(1, profile.outlineWeight)) * 0.75;
 }
 

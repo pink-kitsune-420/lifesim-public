@@ -1,7 +1,26 @@
 import { speciesCapabilitiesFor, type CharacterVisualSpec } from '@lifesim/bundled';
+import { MOTION_CADENCE_OPTIONS } from '../presentation/motion-cadence';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
+import { listRenderStyles } from '../rig3d/render-styles';
 import type { ControlContext, Definition, Reader, Registry, RendererMode, RendererSupport } from './registry';
 import type { ControlGroup } from './sections';
+
+export function renderStyleControlOptions() {
+  return listRenderStyles().map((s) => ({
+    id: s.id,
+    label: s.label,
+    shortLabel: s.shortLabel,
+    description: s.description,
+    defaultCadence: s.motion.cadence,
+    stepCameraTurn: s.motion.stepCameraTurn,
+    bodyShapeAmount: s.bodyShape.amount,
+    chibiMode: Boolean(s.bodyShape.chibiMode),
+  }));
+}
+
+export function cadenceControlOptions() {
+  return MOTION_CADENCE_OPTIONS;
+}
 
 /**
  * Look keys whose full rendering requires the 3D scene (in 2D puppet mode they remain editable and
@@ -118,7 +137,7 @@ export const STAGE_VIEW_CONTROLS: readonly ViewControlDescriptor[] = [
     group: 'View',
     control: 'select',
     rendererSupport: 'both',
-    description: 'Saved life-wide art style profile.',
+    description: 'Unified RenderStyle profile covering body shape, shading, line art, color treatment, and default motion cadence.',
   },
   {
     id: 'view.shader',
@@ -168,9 +187,8 @@ export const STAGE_VIEW_CONTROLS: readonly ViewControlDescriptor[] = [
     label: 'Cadence',
     group: 'View',
     control: 'select',
-    rendererSupport: '2d',
-    description: 'Toggle 60 / 24 / 12 FPS stepped anime motion cadence.',
-    unavailableReason: ({ isFlat2D }) => (!isFlat2D ? 'Stepped cadence applies in 2.5D and 2D modes.' : undefined),
+    rendererSupport: 'both',
+    description: 'Auto (from style) or explicit Smooth / 24 FPS / 12 FPS stepped presentation timing and camera turns.',
   },
   {
     id: 'view.vitalsFx',

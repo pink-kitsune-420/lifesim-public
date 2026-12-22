@@ -7,6 +7,13 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Changed
+- **Phases 5–6 — Motion Feel & Unified Art Style Profiles:**
+  - Added shared presentation-only motion cadence helper (`apps/web/src/lib/presentation/motion-cadence.ts`) supporting `smooth`, `24fps`, and `12fps`, optional `holdFrames` / pose-hold beats, and stepped camera turns (`view-turn.ts`, `stage-camera-input.ts`) wired through `StudioStage3D.svelte`, `stage-render-loop.ts`, and `stage-pair-frame.ts` without altering simulation time or replay determinism.
+  - Aligned sprite loop manifests (`sprite-loop.ts`, `bake-sprite-loop.ts`, `sprite-baker-2d.ts`) with active style `renderStyleId` and cadence metadata while keeping approved `frameCount` / `frameMs` / `durationMs` timing unchanged.
+  - Unified `StyleThemeId` and `FLAT_2D_STYLE_OPTIONS` into one canonical `RenderStyle` profile registry (`apps/web/src/lib/rig3d/render-styles.ts`) with 11 built-in profiles (`modern-anime-cel` default, `hard-cel`, `soft-anime-cel`, `semi-realistic-illustrated` with explicit `bodyShapeAmount: 0`, `painterly-cozy`, `editorial-realism`, `watercolor`, `comic-halftone`, `pixel-art`, `pixel-modern`, and `chibi` with `CHIBI_PROPORTION_TARGETS`), legacy alias mapping for zero save breakage, mod registration (`registerRenderStyle` / `unregisterRenderStyle` protecting built-ins), and Scene Studio / model-sheet cache keying by `bodyShapeCacheKey`.
+  - Wired the unified style picker and cadence override (`Auto (from style)` + `Smooth` / `24 FPS` / `12 FPS` + reset) through `control-catalog.ts`, `StageHud.svelte`, `StageViewPanel.svelte`, `ArtStylePicker.svelte`, and `rig3d` shader program cache keys.
+  - Added unit and E2E coverage (`render-styles.test.ts`, `motion-cadence.test.ts`, `e2e/phase5-6-styles.spec.ts`).
+
 - **Phase 9 — Declarative Controls Refactor & `StudioStage3D.svelte` Split:**
   - Extended the Studio property registry (`apps/web/src/lib/studio/registry.ts`, `sections.ts`, `character.ts`) with high-level `CONTROL_GROUPS` (`View`, `Body`, `Look`, `Anatomy`, `Animation`, `Scene`), explicit `rendererSupport` (`'2d' | '3d' | 'both'`), `visibleWhen`, context-aware `available` disabled-reason predicates, and `rendererHint` metadata (`control-catalog.ts`).
   - Added unified declarative field/panel components (`StudioControlField.svelte`, `DeclarativeControlPanel.svelte`) preserving favorite/reset inspector features, compact curated pages, custom/mod slots, keyboard accessibility, non-blocking flat-from-3D fallback hints in 2D mode, and visible disabled reasons (AGENTS rule 5).

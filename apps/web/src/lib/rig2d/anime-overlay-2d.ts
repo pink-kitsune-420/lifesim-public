@@ -103,11 +103,25 @@ export function renderFlatAnimeOverlay2D(ctx: CanvasRenderingContext2D, opts: Fl
   const anchorFaceX = nose?.visible ? nose.x : head?.visible ? head.x : lEye?.visible && rEye?.visible ? (lEye.x + rEye.x) * 0.5 : 0;
   const anchorFaceY = nose?.visible ? nose.y : head?.visible ? head.y : lEye?.visible && rEye?.visible ? (lEye.y + rEye.y) * 0.5 : 0;
 
-  const effectiveRenderStyle = opts.style
-    ? resolveEffectiveFlat2DStyle(opts.renderStyle ?? 'auto', resolveStyleProfile(opts.style.render))
+  const styleProfile = opts.style ? resolveStyleProfile(opts.style.render) : null;
+  const effectiveRenderStyle = styleProfile
+    ? resolveEffectiveFlat2DStyle(opts.renderStyle ?? 'auto', styleProfile)
     : opts.renderStyle && opts.renderStyle !== 'auto'
       ? opts.renderStyle
       : 'cel';
+  const overlayPass =
+    opts.renderStyle && opts.renderStyle !== 'auto'
+      ? effectiveRenderStyle === 'watercolor'
+        ? 'watercolor-paper'
+        : effectiveRenderStyle === 'comic-halftone'
+          ? 'comic-frame'
+          : 'none'
+      : (styleProfile?.overlayPass ??
+        (effectiveRenderStyle === 'watercolor'
+          ? 'watercolor-paper'
+          : effectiveRenderStyle === 'comic-halftone'
+            ? 'comic-frame'
+            : 'none'));
 
   if (showVitalsFx && headPx >= 18) {
     const expr = palette.expression ?? 'calm';
@@ -258,7 +272,7 @@ export function renderFlatAnimeOverlay2D(ctx: CanvasRenderingContext2D, opts: Fl
     ctx.fillRect(0, height - botH, width, botH);
   }
 
-  if (effectiveRenderStyle === 'watercolor' && !opts.transparentBackdrop) {
+  if (overlayPass === 'watercolor-paper' && !opts.transparentBackdrop) {
     ctx.save();
     const borderGrad = ctx.createRadialGradient(
       width * 0.5,
@@ -273,7 +287,7 @@ export function renderFlatAnimeOverlay2D(ctx: CanvasRenderingContext2D, opts: Fl
     ctx.fillStyle = borderGrad;
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
-  } else if (effectiveRenderStyle === 'comic-halftone' && !opts.transparentBackdrop) {
+  } else if (overlayPass === 'comic-frame' && !opts.transparentBackdrop) {
     ctx.save();
     ctx.strokeStyle = 'rgba(16, 14, 24, 0.88)';
     ctx.lineWidth = 3;

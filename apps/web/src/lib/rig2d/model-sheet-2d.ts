@@ -1,7 +1,7 @@
 import type { ArtStylePreset, RigPalette } from '@lifesim/bundled';
 import { evaluateUniversalHuman, resolveMorphWeights, type EvaluatedUniversalHuman } from '../rig3d/universal-human-data';
 import { resolveStyleProfile } from '../rig3d/style-profile';
-import { bodyPaletteForStyle } from '../rig3d/anime-body-shape';
+import { bodyPaletteForStyle, bodyShapeCacheKey } from '../rig3d/anime-body-shape';
 
 /**
  * 2D "model sheet": the torso's real silhouette, baked once per body from the same evaluated
@@ -517,7 +517,7 @@ export function modelSheetFor(palette: RigPalette, style: ArtStylePreset): Model
     // The same body the 3D rig builds for this style (anime proportions when they are on).
     palette = bodyPaletteForStyle(palette, profile);
     const fit = PROPORTION_KEYS.map((k) => palette[k] ?? null);
-    const key = JSON.stringify([resolveMorphWeights(palette, style.render, profile), palette.chestStyle, palette.chestContourPct, palette.buildScale, fit]);
+    const key = JSON.stringify([bodyShapeCacheKey(profile), resolveMorphWeights(palette, style.render, profile), palette.chestStyle, palette.chestContourPct, palette.buildScale, fit]);
     let sheet = cache.get(key);
     if (!sheet) {
       const ev = evaluateUniversalHuman(palette, style.render, profile);

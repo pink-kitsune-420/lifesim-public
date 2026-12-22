@@ -200,9 +200,11 @@ export function applyPixelPostPassIfNeeded(params: {
   baseCanvas: HTMLCanvasElement | null;
   cw: number;
   ch: number;
+  overlayPass?: 'none' | 'watercolor-paper' | 'comic-frame' | 'pixel-retro' | 'pixel-modern';
 }): void {
-  const { flat2DStyle, overlayCanvas, baseCanvas, cw, ch } = params;
-  if (isPixelShaderStyle(flat2DStyle) && overlayCanvas && baseCanvas) {
+  const { flat2DStyle, overlayCanvas, baseCanvas, cw, ch, overlayPass } = params;
+  const pixelActive = isPixelShaderStyle(flat2DStyle) || overlayPass === 'pixel-retro' || overlayPass === 'pixel-modern';
+  if (pixelActive && overlayCanvas && baseCanvas) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.max(1, Math.round(cw * dpr));
     const targetH = Math.max(1, Math.round(ch * dpr));
@@ -210,12 +212,36 @@ export function applyPixelPostPassIfNeeded(params: {
       overlayCanvas.width = targetW;
       overlayCanvas.height = targetH;
     }
-    const preset = flat2DStyle === 'pixel-modern' ? 'modern' : 'retro';
+    const preset = flat2DStyle === 'pixel-modern' || overlayPass === 'pixel-modern' ? 'modern' : 'retro';
     applyPixelArtPass(baseCanvas, overlayCanvas, {
       preset,
       targetHeight: pixelArtTargetHeight(preset, 'auto'),
       transparent: false,
     });
+  } else if ((overlayPass === 'watercolor-paper' || overlayPass === 'comic-frame') && overlayCanvas) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.max(1, Math.round(cw * dpr));
+    const targetH = Math.max(1, Math.round(ch * dpr));
+    if (overlayCanvas.width !== targetW || overlayCanvas.height !== targetH) {
+      overlayCanvas.width = targetW;
+      overlayCanvas.height = targetH;
+    }
+    const ctx = overlayCanvas.getContext('2d');
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+      if (overlayPass === 'watercolor-paper') {
+        const grad = ctx.createRadialGradient(cw * 0.5, ch * 0.5, Math.min(cw, ch) * 0.35, cw * 0.5, ch * 0.5, Math.hypot(cw, ch) * 0.56);
+        grad.addColorStop(0, 'rgba(255, 242, 224, 0)');
+        grad.addColorStop(1, 'rgba(64, 42, 28, 0.26)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, cw, ch);
+      } else {
+        ctx.strokeStyle = 'rgba(16, 14, 24, 0.88)';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(1.5, 1.5, cw - 3, ch - 3);
+      }
+    }
   } else {
     clearOverlay2DSurface(overlayCanvas);
   }
@@ -372,6 +398,7 @@ export interface SingleActorFrameParams {
   fabricEnabled: boolean;
   fabricBlockedByTrack: boolean;
   stepDt: number;
+  stepAdvanced?: boolean;
   dt: number;
   animElapsed: number;
   drawingSeconds: number;
@@ -438,9 +465,11 @@ export interface SingleActorFrameParams {
 
 export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
   const { rig, rigCtrl, renderer, scene, camera, orthoCamera, nowMs } = p;
-  p.onFrameStep?.(p.stepDt, rig);
-  rig.fabric?.enable(p.fabricEnabled && !p.fabricBlockedByTrack);
-  rig.update(p.stepDt, p.animElapsed);
+  if (p.stepAdvanced !== false) {
+    p.onFrameStep?.(p.stepDt, rig);
+    rig.fabric?.enable(p.fabricEnabled && !p.fabricBlockedByTrack);
+    rig.update(p.stepDt, p.animElapsed);
+  }
   p.paintSection?.();
   p.frameWardrobe?.();
   if (p.onTelemetry && nowMs - p.lastTelemetryMs > 150) {
@@ -639,6 +668,26 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
   });
   p.setAiPolish2DStatus(polishRes.status);
 
+  const styleProfile = resolveStyleProfile(p.art.render);
+  const effectiveFlatStyle = resolveEffectiveFlat2DStyle(p.flat2DStyle, styleProfile);
+  const effectiveOverlayPass =
+    p.flat2DStyle !== 'auto'
+      ? effectiveFlatStyle === 'pixel-art'
+        ? 'pixel-retro'
+        : effectiveFlatStyle === 'pixel-modern'
+          ? 'pixel-modern'
+          : effectiveFlatStyle === 'watercolor'
+            ? 'watercolor-paper'
+            : effectiveFlatStyle === 'comic-halftone'
+              ? 'comic-frame'
+              : 'none'
+      : (styleProfile.overlayPass ?? 'none');
+  const useStylized3DPass =
+    !p.isFlat2D &&
+    p.passMode === 'color' &&
+    !interiorActive &&
+    (p.flat2DStyle !== 'auto' || effectiveOverlayPass !== 'none');
+
   if (polishRes.frame && p.overlay2DCanvasEl && p.passMode === 'color' && !interiorActive) {
     const lp = polishRes.frame;
     if (decision.draw) {
@@ -725,7 +774,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
             tailAside: p.showTailAside,
           },
           cameraMode: p.cameraMode,
-          representationMode: p.flat2DFraming === 'auto' ? 'anime' : p.flat2DFraming,
+          representationMode: p.flat2DFraming === 'auto' ? (styleProfile.chibiMode ? 'chibi' : 'anime') : p.flat2DFraming,
           userZoom: p.liveZoom,
           userPanX: -p.livePanX * ch * 0.5,
           userPanY: p.livePanY * ch * 0.5,
@@ -746,10 +795,10 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
         shadowMesh: rigCtrl.shadow?.mesh ?? null,
       },
       p.art.render,
-      resolveStyleProfile(p.art.render),
+      styleProfile,
       { renderStyle: p.flat2DStyle },
     );
-    const restoreChibi = p.flat2DFraming === 'chibi' ? applyChibiProportionsTemporary(rig) : null;
+    const restoreChibi = p.flat2DFraming === 'chibi' && !styleProfile.chibiMode ? applyChibiProportionsTemporary(rig) : null;
     let joints2D: Partial<Record<HumanoidJointKey, ScreenJoint2D>> = {};
     try {
       p.getLineartPass().render(renderer, scene, orthoCamera, {
@@ -780,7 +829,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
       art: p.art,
       animationState: p.animationState,
     });
-  } else if (!p.isFlat2D && p.passMode === 'color' && !interiorActive && p.flat2DStyle !== 'auto') {
+  } else if (useStylized3DPass) {
     const restoreFlat = beginFlatAnimeScenePass(
       scene,
       {
@@ -793,7 +842,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
         shadowMesh: rigCtrl.shadow?.mesh ?? null,
       },
       p.art.render,
-      resolveStyleProfile(p.art.render),
+      styleProfile,
       { renderStyle: p.flat2DStyle, hideStageHelpers: false },
     );
     try {
@@ -810,7 +859,14 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     } finally {
       restoreFlat();
     }
-    applyPixelPostPassIfNeeded({ flat2DStyle: p.flat2DStyle, overlayCanvas: p.overlay2DCanvasEl, baseCanvas: p.canvasEl, cw, ch });
+    applyPixelPostPassIfNeeded({
+      flat2DStyle: effectiveFlatStyle,
+      overlayCanvas: p.overlay2DCanvasEl,
+      baseCanvas: p.canvasEl,
+      cw,
+      ch,
+      overlayPass: effectiveOverlayPass,
+    });
   } else {
     clearOverlay2DSurface(p.overlay2DCanvasEl);
     if (p.passMode === 'color' && !interiorActive) {
