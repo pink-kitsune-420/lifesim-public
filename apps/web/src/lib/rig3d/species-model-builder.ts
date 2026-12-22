@@ -1,3 +1,5 @@
+import { buildSpeciesCrests } from './species-crests-builder';
+import { buildSpeciesFeet } from './species-feet-builder';
 import { createSpring1D, createSpringChain, SPRING_PRESETS } from './secondary-springs';
 import { createExtensionBlend, createFinSupport } from './extension-motion';
 import type { LocalCore } from './body-clearance';
@@ -5,7 +7,6 @@ import { finishEquineCoat, finishExtension } from './surface-finish';
 import { buildLoft } from './loft';
 import { clawGeometry, fingerNailFrames, mountClaw } from './hand-claws';
 import { animateSecondaryArm, secondaryArmGeometry } from './secondary-arms';
-import { hasFoot } from './mobility';
 import { fitExtension, registerExtension } from './skin-pick';
 import { paintRestSurface } from './skin-ink';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -274,6 +275,7 @@ export function createSpeciesModelController(opts: {
   const foliage: { mesh: THREE.Mesh; rest: number }[] = [];
   let externalJaw: THREE.Group | undefined;
   const headBone = bonesByName.head;
+  const neckBone = bonesByName.neck;
   const hipsBone = bonesByName.hips;
   const chestBone = bonesByName.chest;
   const headJoint = restWorldPositions[4] ?? new THREE.Vector3(0, 1.48, 0);
@@ -344,12 +346,14 @@ export function createSpeciesModelController(opts: {
   let baseEarTiltL = -0.3;
   let baseEarTiltR = 0.3;
 
+  let headParent: THREE.Object3D | undefined = headBone;
   // ── 1. Head / Muzzle / Ears / Horns / Mandibles / Crest ──
   if (headBone && bodyPlan.headMorph !== 'human') {
     const headMod = new THREE.Group();
     headMod.name = `species_head_${bodyPlan.headMorph}`;
     headBone.add(headMod);
     mountedGroups.push(headMod);
+    headParent = headMod;
 
     const buildCanineOrFelineEars = (tall: number, width: number, tiltOut: number, tipPoint: number) => {
       hasEars = true;
@@ -1268,49 +1272,10 @@ export function createSpeciesModelController(opts: {
           sweep('species_stitch_' + i, [point(x - 1, -3), point(x, 0.5), point(x + 1, 3)], 0.94, 0.73, stitch, stitch);
         }
       }
-      if (headMorph === 'bovine' || headMorph === 'kobold') {
-        const cow = headMorph === 'bovine';
-        const nose = new THREE.Color('#ae6151').lerp(shadeCol, 0.23);
-        if (cow) {
-          oval('species_muzzle_bovine', [0, -41, 34], [40, 20, 25], pinkInnerCol);
-        } else {
-          const buildKoboldJaw = (upper: boolean) =>
-            trackGeo(
-              buildLoft(
-                16,
-                18,
-                (t, u) => {
-                  const a = 2 * Math.PI * u;
-                  const taper = (1 - 0.5 * t) * (1 - THREE.MathUtils.smoothstep(t, 0.81, 1));
-                  const sy = Math.sin(a);
-                  const yBase = upper ? Math.max(-0.18, sy) : Math.min(0.18, sy);
-                  return [Math.cos(a) * (upper ? 36 : 32) * taper, -37 - 10 * t + yBase * 18 * taper, 10 + (upper ? 62 : 56) * t];
-                },
-                (t, u, out) => out.copy(nose).lerp(bellyCol, Math.max(0, -Math.sin(u * Math.PI * 2)) * 0.55),
-              ),
-            );
-          const upperSnout = new THREE.Mesh(buildKoboldJaw(true), coatMat);
-          upperSnout.name = 'species_muzzle_kobold';
-          face.add(upperSnout);
-          if (!externalJaw && headBone) {
-            externalJaw = new THREE.Group();
-            externalJaw.name = 'species_jaw';
-            externalJaw.position.copy(ev.oralLandmarks.tmjPivot).sub(headJoint);
-            headMod.add(externalJaw);
-          }
-          const lowerSnout = new THREE.Mesh(buildKoboldJaw(false), coatMat);
-          lowerSnout.name = 'species_jaw_mandible_kobold';
-          lowerSnout.scale.setScalar(scale);
-          if (externalJaw) {
-            lowerSnout.position.copy(eyeMid).sub(externalJaw.position);
-            externalJaw.add(lowerSnout);
-          } else {
-            face.add(lowerSnout);
-          }
-        }
-        for (const s of [-1, 1]) {
-          oval('species_nostril_' + s, [s * (cow ? 19 : 9), cow ? -40 : -38, cow ? 55 : 61], cow ? [6, 4, 2.4] : [3.4, 2.3, 1.5], contrast, s * 0.45);
-        }
+      if (headMorph === 'bovine') {
+        // Integrated snout & recessed nostrils come from muzzleByHead.bovine (closed loft at nasalTip);
+        // add articulated drooping-outward bovine ears wired to Phase B ear springs.
+        buildCanineOrFelineEars(0.078, 0.03, 0.68, 0.55);
       }
       for (const s of [-1, 1]) {
         if (infernal || headMorph === 'bovine' || headMorph === 'kobold') {
@@ -1450,22 +1415,36 @@ export function createSpeciesModelController(opts: {
       }
       // The snout itself is the head mesh, projected forward (muzzle-fit), so it speaks and emotes with the face.
     } else if (headMorph === 'beak-avian') {
+      const cereCol = new THREE.Color('#b57c3a').lerp(shadeCol, 0.25);
       const buildBeakJaw = (upper: boolean) =>
         trackGeo(
           buildLoft(
-            14,
-            14,
+            18,
+            18,
             (t, u) => {
               const ang = u * Math.PI * 2;
-              const len = 0.064 * (upper ? 1 : 0.86) * ev.headSize;
+              const len = 0.068 * (upper ? 1 : 0.86) * ev.headSize;
               const sy = Math.sin(ang);
-              const clampedY = upper ? Math.max(-0.1, sy) : Math.min(0.1, sy);
-              const w = 0.026 * Math.pow(1 - t, 0.72) * (upper ? 1 : 0.88) * ev.headSize;
-              const h = (upper ? 0.026 : 0.019) * Math.pow(1 - t, 0.68) * ev.headSize;
-              const hook = upper ? -0.016 * Math.pow(t, 2.2) * ev.headSize : -0.005 * Math.pow(t, 1.8) * ev.headSize;
-              return [Math.cos(ang) * w, clampedY * h + hook, t * len];
+              const sx = Math.cos(ang);
+              // Overlapping upper tomia edge over the hinged lower mandible.
+              const clampedY = upper ? Math.max(-0.18, sy) : Math.min(0.1, sy);
+              const cere = upper ? 1 + 0.14 * Math.exp(-(((t - 0.11) / 0.1) ** 2)) : 1;
+              const nare = upper ? Math.exp(-(((t - 0.22) / 0.075) ** 2)) * Math.exp(-(((Math.abs(sx) - 0.56) / 0.22) ** 2)) * Math.max(0, sy) : 0;
+              const w = 0.027 * Math.pow(1 - t, 0.7) * (upper ? 1 : 0.86) * cere * ev.headSize * (1 - 0.1 * nare);
+              const h = (upper ? 0.027 : 0.019) * Math.pow(1 - t, 0.66) * cere * ev.headSize * (1 - 0.16 * nare);
+              const hook = upper ? -0.018 * Math.pow(t, 2.15) * ev.headSize : -0.005 * Math.pow(t, 1.8) * ev.headSize;
+              return [sx * w, clampedY * h + hook, t * len];
             },
-            (t, _u, out) => out.copy(new THREE.Color('#c88d36')).lerp(darkCol, Math.pow(t, 2.0) * 0.72),
+            (t, u, out) => {
+              const cereBlend = upper ? 1 - THREE.MathUtils.smoothstep(t, 0.1, 0.26) : 0;
+              const sx = Math.cos(u * Math.PI * 2);
+              const sy = Math.sin(u * Math.PI * 2);
+              const nare = upper ? Math.exp(-(((t - 0.22) / 0.07) ** 2)) * Math.exp(-(((Math.abs(sx) - 0.56) / 0.2) ** 2)) * Math.max(0, sy) : 0;
+              return out
+                .copy(new THREE.Color('#c88d36'))
+                .lerp(cereCol, cereBlend * 0.62)
+                .lerp(darkCol, Math.pow(t, 2.0) * 0.72 + nare * 0.65);
+            },
           ),
         );
       // Root the beak in the face over the nose and mouth so it stands clear of the skin.
@@ -1556,6 +1535,25 @@ export function createSpeciesModelController(opts: {
         headMod.add(drop);
       }
     }
+  }
+
+  if (headParent) {
+    buildSpeciesCrests({
+      headParent,
+      neckBone,
+      ev,
+      bodyPlan,
+      activeSpecies,
+      eyeMid,
+      coatMat,
+      skinCol,
+      bellyCol,
+      darkCol,
+      hornCol,
+      hairCol,
+      mountedGroups,
+      trackGeo,
+    });
   }
 
   if (headBone && isMech) {
@@ -2511,88 +2509,26 @@ export function createSpeciesModelController(opts: {
 
   // ── 6. Digitigrade / Hooved / Taloned Lower-Leg Silhouette ──
   if (digitigrade && !shoesOn) {
-    const hoof = speciesCaps.footKind === 'hoof';
-    const talons = speciesCaps.footKind === 'talon';
-    for (const side of ['l', 'r']) {
-      if (!hasFoot(pal, side === 'l' ? 'left' : 'right', bodyPlan.lowerBody)) continue;
-      const toe = bonesByName[side + 'Toe'];
-      const foot = bonesByName[side + 'Foot'];
-      if (!foot || !toe) continue;
-      const width = ev.scaleXZ;
-      const height = ev.scaleY;
-      const reach = toe.position.z;
-      const sole = -restWorldPositions[opts.skeleton.bones.indexOf(toe)]!.y;
-      const pad = new THREE.Group();
-      pad.name = hoof ? 'species_hoof_accent' : talons ? 'species_talon_foot' : 'species_paw_accent';
-      pad.position.x = -toe.position.x;
-      toe.add(pad);
-      mountedGroups.push(pad);
-      const base = hoof ? hornCol.clone().multiplyScalar(0.4) : shadeCol;
-      const footGeo = trackGeo(
-        buildLoft(
-          14,
-          20,
-          (t, u) => {
-            const a = u * Math.PI * 2;
-            const radius = Math.sin(Math.PI * t) ** 0.64;
-            if (hoof) {
-              // Carry the slope of the pastern through the toe wall. The
-              // heel is lower and the coronet curves in around the leg.
-              const wall = THREE.MathUtils.smoothstep(t, 0.06, 0.94);
-              const bevel = Math.sin(Math.min(1, t * 8, (1 - t) * 6) * Math.PI * 0.5);
-              const rim = Math.exp(-(((t - 0.83) / 0.07) ** 2));
-              const r = bevel * (1.1 - 0.29 * wall + 0.034 * rim);
-              const forward = Math.sin(a);
-              const rear = Math.max(0, -forward);
-              return [
-                Math.cos(a) * width * 0.054 * r,
-                sole + height * wall * (0.085 + 0.012 * forward * r),
-                reach * (forward * 0.47 * r - 0.405 * wall - rear * r * (0.09 + 0.085 * wall)),
-              ];
-            }
-            return [
-              Math.cos(a) * width * (talons ? 0.043 : 0.054) * radius,
-              sole + 0.068 * height * t,
-              reach * (Math.sin(a) * 0.39 * radius - 0.03 - 0.22 * t),
-            ];
-          },
-          (t, _u, out) => {
-            if (!hoof) return out.copy(base).lerp(skinCol, 0.5 * t);
-            const wall = out.copy(base).lerp(darkCol, 0.38 * t);
-            return wall.lerp(shadeCol, 0.42 * THREE.MathUtils.smoothstep(t, 0.78, 0.96));
-          },
-        ),
-      );
-      const soleMesh = new THREE.Mesh(footGeo, coatMat);
-      soleMesh.name = 'species_' + (hoof ? 'hoof' : 'pad') + '_' + side;
-      pad.add(soleMesh);
-      const soleParts = [soleMesh];
-      const count = hoof ? 0 : talons ? 3 : 4;
-      for (let i = 0; i < count; i++) {
-        const f = (i - (count - 1) / 2) / ((count - 1) / 2);
-        const length = reach * (talons ? 0.34 : 0.2) * (1 - 0.22 * f * f);
-        const digitGeo = trackGeo(
-          buildLoft(
-            10,
-            12,
-            (t, u) => {
-              const a = u * Math.PI * 2;
-              // The keratin tip curves down from the same digit surface.
-              const claw = talons ? THREE.MathUtils.smoothstep(t, 0.64, 1) : 0;
-              const r = Math.sin(t * Math.PI) ** 0.7 * (1 - 0.54 * claw);
-              const y = sole + height * (0.02 - 0.015 * claw ** 2 + (talons ? 0.014 : 0.019) * r * Math.sin(a));
-              return [width * (f * 0.038 + Math.cos(a) * r * (talons ? 0.012 : 0.014)), y, reach * 0.016 + t * length * 2];
-            },
-            (t, _u, out) => out.copy(base).lerp(talons ? hornCol : bellyCol, talons ? THREE.MathUtils.smoothstep(t, 0.58, 0.8) : t * 0.68),
-          ),
-        );
-        const digit = new THREE.Mesh(digitGeo, coatMat);
-        digit.name = 'species_digit_' + side + i;
-        pad.add(digit);
-        soleParts.push(digit);
-      }
-      supports.push(stageSupport(soleParts));
-    }
+    buildSpeciesFeet({
+      pal,
+      ev,
+      bodyPlan,
+      activeSpecies,
+      footKind: speciesCaps.footKind,
+      bonesByName,
+      restWorldPositions,
+      skeleton: opts.skeleton,
+      coatMat,
+      skinCol,
+      shadeCol,
+      bellyCol,
+      darkCol,
+      hornCol,
+      hairCol,
+      mountedGroups,
+      supports,
+      trackGeo,
+    });
   }
 
   // Fold the fan back onto the floor at rest. The small residual wave

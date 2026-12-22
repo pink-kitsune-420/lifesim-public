@@ -8,7 +8,7 @@ import { mixHexColors as mix, rgbaOf as alpha } from './anime-style-helpers';
  * side, +y down, eyes on y = 4.
  */
 export interface MuzzleSpec {
-  kind: 'canine' | 'feline' | 'equine' | 'reptile' | 'rodent';
+  kind: 'canine' | 'feline' | 'equine' | 'bovine' | 'reptile' | 'rodent';
   /** Forward depth, centre height, half-width and half-height of each section, root first. */
   sections: readonly (readonly [number, number, number, number])[];
 }
@@ -51,6 +51,22 @@ const SPECS: Partial<Record<string, MuzzleSpec>> = {
       [48, 26, 31, 30],
       [100, 42, 27, 26],
       [138, 58, 25, 24],
+    ],
+  },
+  bovine: {
+    kind: 'bovine',
+    sections: [
+      [50, 32, 34, 26],
+      [88, 39, 31, 22],
+      [108, 43, 28, 20],
+    ],
+  },
+  kobold: {
+    kind: 'reptile',
+    sections: [
+      [52, 32, 28, 21],
+      [88, 37, 20, 17],
+      [112, 40, 15, 13],
     ],
   },
   'muzzle-lagomorph': {
@@ -113,13 +129,14 @@ const STOP: Record<MuzzleSpec['kind'], readonly [number, number]> = {
   canine: [0.42, 0.5],
   feline: [0.36, 0.42],
   equine: [0.52, 0.45],
+  bovine: [0.58, 0.46],
   reptile: [0.56, 0.4],
   rodent: [0.38, 0.45],
 };
 /** The bridge rises from the stop to this far above the eye line, between the brows. */
 const BROW = 12;
 /** Cheek half-width of each kind seen from the front, where the human jaw would be. */
-const CHEEK: Record<MuzzleSpec['kind'], number> = { canine: 82, feline: 85, equine: 66, reptile: 80, rodent: 80 };
+const CHEEK: Record<MuzzleSpec['kind'], number> = { canine: 82, feline: 85, equine: 66, bovine: 84, reptile: 80, rodent: 80 };
 const CHEEK_DEPTH = 55;
 const CHEEK_LINE = 34;
 /** The cheeks sit behind the muzzle's root, so at the turn they slide back behind it. */
@@ -290,9 +307,11 @@ export function drawMuzzle(c: CanvasRenderingContext2D, spec: MuzzleSpec, t: num
   const base =
     spec.kind === 'equine'
       ? mix(skin, '#fff1e4', 0.12)
-      : spec.kind === 'reptile'
-        ? mix(skin, '#fff6d8', 0.18)
-        : mix(skin, '#fff6ea', spec.kind === 'feline' ? 0.5 : 0.42);
+      : spec.kind === 'bovine'
+        ? mix(skin, '#f3cfc8', 0.44)
+        : spec.kind === 'reptile'
+          ? mix(skin, '#fff6d8', 0.18)
+          : mix(skin, '#fff6ea', spec.kind === 'feline' ? 0.5 : 0.42);
   const path = roundedPath(outline);
   const jawPath = jaw && roundedPath(jaw);
   const inkOutline = (shape: Path2D) => {
@@ -407,6 +426,23 @@ export function drawMuzzle(c: CanvasRenderingContext2D, spec: MuzzleSpec, t: num
     c.ellipse(noseX - w * 0.3, noseY - h * 0.35, w * 0.28, h * 0.18, -0.2, 0, Math.PI * 2);
     c.fillStyle = alpha('#ffffff', 0.45);
     c.fill();
+  } else if (spec.kind === 'bovine') {
+    // Broad soft bovine rhinarium with wide-set comma nostrils and no heavy human lip.
+    const rw = tip[2] * 0.92 * (0.45 + 0.55 * across) + t * 2;
+    const rh = tip[3] * 0.72;
+    c.beginPath();
+    c.ellipse(noseX, noseY + rh * 0.12, rw, rh, 0, 0, Math.PI * 2);
+    c.fillStyle = mix('#d9a39f', skin, 0.25);
+    c.fill();
+    if (weight > 0) {
+      c.strokeStyle = alpha(edge, 0.55);
+      c.lineWidth = weight * 0.5;
+      c.stroke();
+    }
+    const spread = tip[2] * 0.62 * across;
+    const color = mix(dark, '#3a2224', 0.45);
+    if (across > 0.25) for (const s of [-1, 1]) nostril(s * spread, 4.4 * (0.5 + 0.5 * across), 6.2, color, -s * 0.35);
+    else nostril(-2, 2.8, 6.2, color, 0.3);
   } else {
     // Horses and reptiles show nostrils on the snout itself: a horse's are wide-set commas flaring outward.
     const equine = spec.kind === 'equine';
@@ -432,7 +468,7 @@ export function drawMuzzle(c: CanvasRenderingContext2D, spec: MuzzleSpec, t: num
   c.strokeStyle = lineColor;
   c.lineWidth = 2.1 * zScale;
   c.beginPath();
-  if (spec.kind !== 'equine' && spec.kind !== 'reptile') {
+  if (spec.kind !== 'equine' && spec.kind !== 'bovine' && spec.kind !== 'reptile') {
     const [, philtrumY] = at(0, noseY0 + tip[3] * 0.4, noseZ);
     c.moveTo(noseX, philtrumY);
     c.lineTo(noseX - t * 2, mouthY);
@@ -473,4 +509,112 @@ export function drawMuzzle(c: CanvasRenderingContext2D, spec: MuzzleSpec, t: num
         c.stroke();
       }
   }
+}
+
+/**
+ * Draws a sculpted curved avian beak (cere collar, nares, hooked upper culmen, hinged lower mandible)
+ * in the portrait's head frame (radius 100, +x facing direction, +y down).
+ */
+export function drawBeak2D(c: CanvasRenderingContext2D, t: number, ink: MuzzleInk): void {
+  const { edge, dark, weight, zScale, open, lift = 0, frame = [0, 1] } = ink;
+  const to = (p: Point): Point => [p[0], (p[1] - frame[0]) / frame[1]];
+  const at = (x: number, y: number, z: number) => to(projectMuzzlePoint(x, y, z, t, lift));
+  const across = Math.sqrt(Math.max(0, 1 - t * t));
+
+  const rootZ = 66;
+  const tipZ = 132;
+  const baseY = 26;
+  const halfW = 24 * Math.max(0.45, across);
+  const gapeDrop = Math.max(0, open) * 20;
+
+  const [lx, ly] = at(-halfW, baseY + 6, rootZ);
+  const [rx, ry] = at(halfW, baseY + 6, rootZ);
+  const [topX, topY] = at(0, baseY - 12, rootZ + 6);
+  const [tipX, tipY] = at(0, baseY + 26, tipZ);
+  const [lowTipX, lowTipY] = at(0, baseY + 20 + gapeDrop, tipZ - 14);
+  const [chinX, chinY] = at(0, baseY + 22 + gapeDrop * 0.45, rootZ + 4);
+  const [jawLX, jawLY] = at(-halfW * 0.84, baseY + 9, rootZ + 2);
+  const [jawRX, jawRY] = at(halfW * 0.84, baseY + 9, rootZ + 2);
+
+  const beakMid = '#d49a3c';
+  const beakDark = mix(dark, '#6e4616', 0.55);
+  const cereCol = mix('#b87f3d', ink.skin, 0.22);
+
+  c.save();
+  // Dark mouth gape & tongue when open
+  if (open > 0.05) {
+    c.beginPath();
+    c.moveTo(lx, ly);
+    c.lineTo(tipX, tipY - 5);
+    c.lineTo(rx, ry);
+    c.lineTo(jawRX, jawRY);
+    c.quadraticCurveTo(lowTipX, lowTipY, jawLX, jawLY);
+    c.closePath();
+    c.fillStyle = '#531f2e';
+    c.fill();
+    c.beginPath();
+    c.ellipse((lx + rx + lowTipX) / 3, (ly + ry + lowTipY) / 3 + 1, Math.max(4, halfW * 0.45), Math.max(2, gapeDrop * 0.28), 0, 0, Math.PI * 2);
+    c.fillStyle = '#e57982';
+    c.fill();
+  }
+
+  // Hinged lower mandible
+  c.beginPath();
+  c.moveTo(jawLX, jawLY);
+  c.quadraticCurveTo(lowTipX, lowTipY, jawRX, jawRY);
+  c.quadraticCurveTo(chinX, chinY, jawLX, jawLY);
+  c.closePath();
+  c.fillStyle = mix(beakMid, beakDark, 0.28);
+  c.fill();
+  if (weight > 0) {
+    c.strokeStyle = edge;
+    c.lineWidth = weight * 0.72;
+    c.lineJoin = 'round';
+    c.stroke();
+  }
+
+  // Upper hooked beak culmen
+  const upperGrad = c.createLinearGradient(topX, topY, tipX, tipY);
+  upperGrad.addColorStop(0, mix(beakMid, '#ffebac', 0.25));
+  upperGrad.addColorStop(0.65, beakMid);
+  upperGrad.addColorStop(1, beakDark);
+  c.beginPath();
+  c.moveTo(lx, ly);
+  c.quadraticCurveTo(topX - halfW * 0.45, topY - 2, topX, topY);
+  c.quadraticCurveTo(topX + halfW * 0.55, topY - 2, rx, ry);
+  c.quadraticCurveTo((rx + tipX) / 2 + 4 * t, (ry + tipY) / 2 + 2, tipX, tipY);
+  c.quadraticCurveTo((lx + tipX) / 2, (ly + tipY) / 2 + 2, lx, ly);
+  c.closePath();
+  c.fillStyle = upperGrad;
+  c.fill();
+  if (weight > 0) {
+    c.strokeStyle = edge;
+    c.lineWidth = weight * 0.85;
+    c.stroke();
+  }
+
+  // Cere collar at base blending beak into lore/face
+  c.beginPath();
+  c.ellipse(topX, (topY + ly) * 0.52, Math.max(5, halfW * 0.62), 6.5, 0, Math.PI, Math.PI * 2);
+  c.fillStyle = cereCol;
+  c.fill();
+
+  // Culmen highlight
+  c.strokeStyle = alpha('#fff7d4', 0.55);
+  c.lineWidth = 2.0 * zScale;
+  c.beginPath();
+  c.moveTo(topX, topY + 2);
+  c.quadraticCurveTo((topX + tipX) / 2 + 2 * t, (topY + tipY) / 2 - 2, tipX - 2 * t, tipY - 6);
+  c.stroke();
+
+  // Nares indents
+  const nareSides = across > 0.3 ? [-1, 1] : [1];
+  c.fillStyle = alpha(beakDark, 0.82);
+  for (const s of nareSides) {
+    const [nx, ny] = at(s * 9 * across, baseY - 2, rootZ + 22);
+    c.beginPath();
+    c.ellipse(nx, ny, 2.2, 1.3, s * 0.35, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.restore();
 }

@@ -7,6 +7,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Changed
+- **Character Architecture Overhaul — Phase C (Integrated Species Models & Facial/Jaw/Limb Craft):**
+  - Integrated `bovine` and `kobold` into the real projected head-mesh snout pipeline (`muzzle-fit.ts`, `universal-human-data.ts`), removing the bolted-on `SphereGeometry` bovine muzzle and duplicate floating kobold snout lofts, and adding bilateral spring-driven bovine ears (`species-model-builder.ts`).
+  - Added canonical `mouthTreatmentForHead` (`'human' | 'snout' | 'beak' | 'creature'`) to suppress human lipstick and glossy wet lip roughness ovals on non-human plain mouths (`face-texture-painter.ts`, `painted-face.ts`).
+  - Upgraded the hinged avian beak with a sculpted cere collar, nares indents, curved culmen hook, and overlapping tomia edge (`species-model-builder.ts`).
+  - Extracted modular `species-feet-builder.ts` (paws with ventral plantar shading & curved claw tips, cloven bovine/deer/satyr hooves, equine fetlock tufts, scuted talons with rear hallux spurs) and `species-crests-builder.ts` (equine/centaur neck-crest mane & forelock, canine/feline cheek-fur ruffs, draconic/reptilian dorsal head-crests) from `species-model-builder.ts`.
+  - Unified 2D species head/mouth/foot parity across `animal-face-2d.ts` (`bovine` + `kobold` muzzles, multi-angle hinged `drawBeak2D`), `vector-portrait.ts`, `anime-face-2d.ts` (suppressing human nose/lips behind snouts and beaks), `species-layers.ts` (matching forelock/crest accents without duplicate muzzles), and `illustration.ts` (cloven hooves, equine fetlock tuft, paw claws/pad, talon hallux).
+  - Added unit coverage in `apps/web/test/species-craft-phaseC.test.ts`.
+
 - **Character Architecture Overhaul — Phase B (Universal Data-Driven Animation & IK Engine):**
   - Added pure, allocation-free declarative `AnimationClip` evaluator, easing curves (`linear`, `smoothstep`, `easeInOutCubic`, `easeOutBack`, `hermite`, `quintic`), layer masks, and `AnimationClipRegistry` (`apps/web/src/lib/rig3d/animation-clip.ts`) with multi-keyframe overlapping-action built-ins (`apps/web/src/lib/rig3d/builtin-clips.ts`).
   - Added dual-clip shortest-arc quaternion cross-fader (`apps/web/src/lib/rig3d/animation-mixer.ts`) with Hermite S-curve blending and stage-root `rebase` support, replacing abrupt Euler loop switches in `body-animation.ts` while leaving furniture, stride, spell, and static-pose solvers intact.

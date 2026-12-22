@@ -18,7 +18,7 @@ import type { InkFaceWindows } from './ink-lines';
 import { resolveBodyPlanDescriptor } from './body-plan';
 import { resolveSpeciesCapabilities } from './species-registry';
 import { resolveEyeSocketSpec } from './face-landmarks';
-import { muzzleByHead } from './muzzle-fit';
+import { mouthTreatmentForHead } from './muzzle-fit';
 import { designedShadingAmount, designedShadingStyle } from './shade-proxy';
 import type { EvaluatedUniversalHuman } from './universal-human-data';
 import { animeFaceSurface } from './anime-face-surface';
@@ -198,9 +198,9 @@ export function createPaintedFace(input: PaintedFaceInput) {
   const { pal, render, profile, headGeo, landmarks } = input;
   const amount = paintedFaceAmount(profile);
   const style: ArtStylePreset = { ...resolveArtStyle(profile.theme), render };
-  // An animal muzzle (anthro canine, feline, ...): painted eyes, brows and blush only; no nose flattening or chin.
+  // An animal muzzle, beak, or creature face: painted eyes, brows and blush only; no human nose flattening or chin.
   const { headMorph } = resolveBodyPlanDescriptor(pal);
-  const muzzle = !!muzzleByHead[headMorph];
+  const muzzle = mouthTreatmentForHead(headMorph) !== 'human';
 
   let inspecting = false;
   const treatment = input.treatment ?? DRAWN_FACE_DEFAULT;

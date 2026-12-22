@@ -4,7 +4,7 @@ import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled
 import type { ModelShape } from '@lifesim/images';
 import { drawingTilt, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
-import { animalJawMap, cheekTufts, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecFor } from './animal-face-2d';
+import { animalJawMap, cheekTufts, drawBeak2D, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecFor } from './animal-face-2d';
 import { faceCountershade, paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
 
@@ -32,6 +32,7 @@ export function portrait(
   const zScale = dampedZoomScale(zoom);
   const headMorph = resolveBodyPlanDescriptor(p).headMorph;
   const muzzle = muzzleSpecFor(headMorph),
+    beaked = headMorph === 'beak-avian',
     animalEars = hidesHumanEars(headMorph),
     countershade = faceCountershade(p);
   const u = Math.max(0.1, (f.headRadiusPx * shape.head) / 100);
@@ -368,7 +369,7 @@ export function portrait(
     eye(far, 1, visible);
     eye(near, -1, 1 - t * 0.12);
     const noseScale = clamp(1 - nose, 0, 1);
-    if (noseScale > 0.12 && !muzzle) {
+    if (noseScale > 0.12 && !muzzle && !beaked) {
       c.save();
       c.translate(t * 82, 29);
       c.scale(noseScale, 1);
@@ -383,10 +384,12 @@ export function portrait(
     }
     const smile = face.smile - face.frown,
       open = clamp(face.jawOpen + face.lipPart * 0.55, 0, 1);
-    if (muzzle) {
-      // The muzzle reaches past the face outline, so it is drawn outside the face clip with its own nose and mouth.
+    if (muzzle || beaked) {
+      // The muzzle/beak reaches past the face outline, so it is drawn outside the face clip with its own nose/nares and mouth.
       c.restore();
-      drawMuzzle(c, muzzle, t, { skin, edge, dark, weight, zScale, smile, open, face: base, lift: front, frame: [18 * front, 1 + 0.19 * front] });
+      const inkOpts = { skin, edge, dark, weight, zScale, smile, open, face: base, lift: front, frame: [18 * front, 1 + 0.19 * front] as const };
+      if (muzzle) drawMuzzle(c, muzzle, t, inkOpts);
+      else drawBeak2D(c, t, inkOpts);
       if (!animalEars) drawEar();
       c.restore();
       fringe();

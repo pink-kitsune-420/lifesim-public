@@ -5,7 +5,7 @@
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
-import { hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
+import { drawBeak2D, drawMuzzle, hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
 import { paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 import type { SurfaceLight } from './surface-light';
 import {
@@ -326,12 +326,35 @@ export function drawAnimeHeadAndFace(
 
   drawAnimeBrows(ctx, frame, palette, style, faceLayout, faceInk);
 
-  drawAnimeNose(ctx, frame, palette, style, faceLayout, faceInk);
+  const headMorph2d = resolveBodyPlanDescriptor(palette).headMorph;
+  const muzzle2d = muzzleSpecFor(headMorph2d);
+  const beaked2d = headMorph2d === 'beak-avian';
+  if (muzzle2d || beaked2d) {
+    // Non-human snouts & beaks replace the human nose and pink human lips cleanly.
+    ctx.save();
+    ctx.scale((dir * r) / 100, r / 100);
+    const inkOpts = {
+      skin: skinBase,
+      edge: skinInk,
+      dark: skinShade,
+      weight: (outlineW * 100) / Math.max(1, r),
+      zScale,
+      smile: f.smile - f.frown,
+      open: clamp(f.jawOpen + f.lipPart * 0.55, 0, 1),
+      lift: -sinP * Math.cos(frame.headYawRad ?? frame.viewYawRad),
+    };
+    if (muzzle2d) drawMuzzle(ctx, muzzle2d, Math.abs(sinYaw), inkOpts);
+    else drawBeak2D(ctx, Math.abs(sinYaw), inkOpts);
+    ctx.restore();
+  } else {
+    drawAnimeNose(ctx, frame, palette, style, faceLayout, faceInk);
 
-  // Mouth
+    // Mouth
+    const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
+    const my = eyeY + r * lerp(0.5, 0.35, under) * lerp(1.0, 1.1, over);
+    drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile, zScale);
+  }
   const mx = isProfile ? dir * r * 0.72 : faceShiftX * 1.04;
-  const my = eyeY + r * lerp(0.5, 0.35, under) * lerp(1.0, 1.1, over);
-  drawAnimeMouth(ctx, mx, my, r, frame, palette, style, skinInk, outlineW, isProfile, zScale);
 
   // Subtle facial hair (stubble / goatee / beard)
   if (palette.facialHair && palette.facialHair !== 'none' && palette.facialHair !== 'clean') {

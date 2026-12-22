@@ -1238,18 +1238,26 @@ export function evaluateUniversalHuman(pal: RigPalette, render: ArtStyleRender, 
     }
   }
   if (['bovine', 'kobold'].includes(plan.headMorph)) {
-    // Blend the nose bridge into the proximal muzzle in the bind surface.
-    // Preserve the lip loop and the animated eyelids.
+    // Shape cheek/muzzle width on the already-projected snout while keeping lip rings & eyelids intact.
     const mid = eyeCenterL.clone().lerp(eyeCenterR, 0.5);
     const scale = headSize * 0.001;
+    const isBovine = plan.headMorph === 'bovine';
+    const { smoothstep } = THREE.MathUtils;
     for (const source of new Set(asset.headSrc)) {
-      const x = Math.abs(bodyPos[source * 3]! - mid.x) / scale;
-      const y = (bodyPos[source * 3 + 1]! - mid.y) / scale;
-      const z = (bodyPos[source * 3 + 2]! - mid.z) / scale;
-      if (z <= 19 || y < -62 || y > -5 || x > 29) continue;
-      const blend =
-        (1 - THREE.MathUtils.smoothstep(x, 8, 29)) * THREE.MathUtils.smoothstep(y, -62, -46) * (1 - THREE.MathUtils.smoothstep(y, -26, -5));
-      bodyPos[source * 3 + 2] = mid.z + scale * (z - (z - 19) * 0.76 * blend);
+      const k = source * 3;
+      const xRaw = (bodyPos[k]! - mid.x) / scale;
+      const xAbs = Math.abs(xRaw);
+      const y = (bodyPos[k + 1]! - mid.y) / (scale * scaleY);
+      const z = (bodyPos[k + 2]! - mid.z) / scale;
+      if (z < 10 || y < -96 || y > -18 || xAbs > 56) continue;
+      const mask = smoothstep(z, 10, 38) * smoothstep(y, -96, -70) * (1 - smoothstep(y, -38, -18)) * (1 - smoothstep(xAbs, 22, 56));
+      if (isBovine) {
+        // Broad, gentle bovine muzzle flare.
+        bodyPos[k] = mid.x + scale * xRaw * (1 + 0.14 * mask);
+      } else {
+        // Narrow tapered reptilian kobold snout bridge.
+        bodyPos[k] = mid.x + scale * xRaw * (1 - 0.18 * mask);
+      }
     }
   }
   const surface = growEars(asset, bodyPos, plan.headMorph, oralLandmarks, headSize);

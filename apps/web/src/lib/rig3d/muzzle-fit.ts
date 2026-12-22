@@ -9,13 +9,17 @@ type Muzzle = {
   width: number;
   height: number;
   depth: number;
-  shape: 'canine' | 'feline' | 'equine' | 'bat' | 'rodent' | 'wolf' | 'mask' | 'reptile' | 'beak';
+  shape: 'canine' | 'feline' | 'equine' | 'bovine' | 'bat' | 'rodent' | 'wolf' | 'mask' | 'reptile' | 'beak';
 };
+
+export type HeadMouthTreatment = 'human' | 'snout' | 'beak' | 'creature';
 
 export const muzzleByHead: Partial<Record<HeadMorphId, Muzzle>> = {
   'muzzle-canine': { reach: 0.06, width: 0.017, height: 0.011, depth: 0.01, shape: 'canine' },
   'muzzle-feline': { reach: 0.032, width: 0.013, height: 0.008, depth: 0.008, shape: 'feline' },
   'muzzle-equine': { reach: 0.085, width: 0.0105, height: 0.014, depth: 0.0095, shape: 'equine' },
+  bovine: { reach: 0.044, width: 0.022, height: 0.013, depth: 0.01, shape: 'bovine' },
+  kobold: { reach: 0.044, width: 0.011, height: 0.0065, depth: 0.0065, shape: 'reptile' },
   'muzzle-lagomorph': { reach: 0.022, width: 0.011, height: 0.008, depth: 0.0085, shape: 'rodent' },
   bat: { reach: 0.012, width: 0.017, height: 0.012, depth: 0.009, shape: 'bat' },
   werewolf: { reach: 0.07, width: 0.019, height: 0.012, depth: 0.012, shape: 'wolf' },
@@ -28,6 +32,14 @@ export const muzzleByHead: Partial<Record<HeadMorphId, Muzzle>> = {
   // A short forward face under a separate beak (no nose pad).
   'beak-avian': { reach: 0.02, width: 0.012, height: 0.008, depth: 0.008, shape: 'beak' },
 };
+
+/** Classify whether a head morph renders human lips, a projected snout, a beak, or creature lips. */
+export function mouthTreatmentForHead(headMorph: HeadMorphId): HeadMouthTreatment {
+  if (headMorph === 'beak-avian') return 'beak';
+  if (headMorph in muzzleByHead) return 'snout';
+  if (headMorph === 'frog' || headMorph === 'shark' || headMorph === 'insectoid-mandible') return 'creature';
+  return 'human';
+}
 
 export function nasalTip(ev: EvaluatedUniversalHuman) {
   const drop = ev.eyeCenterL.y - ev.bodyPos[ev.asset.lipRings[0]![0]! * 3 + 1]!;
@@ -48,6 +60,7 @@ export function nasalTip(ev: EvaluatedUniversalHuman) {
 export function nasalSurface(profile: Muzzle, color: THREE.Color) {
   const cat = profile.shape === 'feline';
   const bat = profile.shape === 'bat';
+  const bovine = profile.shape === 'bovine';
   const rodent = profile.shape === 'rodent';
   const { smoothstep } = THREE.MathUtils;
   const deep = color.clone().multiplyScalar(0.035);
@@ -58,30 +71,31 @@ export function nasalSurface(profile: Muzzle, color: THREE.Color) {
     const x = r * Math.cos(a);
     const h = r * Math.sin(a);
     const front = -Math.cos(t * Math.PI);
-    const dx = (Math.abs(x) - (bat ? 0.47 : 0.54) + 0.08 * h) / 0.215;
-    const dy = (h - (bat ? -0.19 : 0.07)) / (cat ? 0.23 : 0.32);
+    const dx = (Math.abs(x) - (bovine ? 0.64 : bat ? 0.47 : 0.54) + (bovine ? 0.16 : 0.08) * h) / (bovine ? 0.2 : 0.215);
+    const dy = (h - (bovine ? -0.02 : bat ? -0.19 : 0.07)) / (bovine ? 0.26 : cat ? 0.23 : 0.32);
     const distance = Math.hypot(dx, dy);
     const facing = smoothstep(front, 0.12, 0.44);
     const hollow = (1 - smoothstep(distance, 0.38, 1.08)) * facing;
     const roll = Math.exp(-(((distance - 1.13) / 0.34) ** 2)) * facing;
-    return { x, h, front, hollow, roll };
+    const groove = bovine ? Math.exp(-((x / 0.12) ** 2)) * smoothstep(-h, -0.05, 0.55) * facing : 0;
+    return { x, h, front, hollow, roll, groove };
   };
   return {
     point(t: number, u: number): [number, number, number] {
-      const { x, h, front, hollow, roll } = sample(t, u);
-      const flare = bat ? 1 - h * 0.42 : 1 + h * (cat ? 0.51 : rodent ? 0.14 : 0.29);
+      const { x, h, front, hollow, roll, groove } = sample(t, u);
+      const flare = bovine ? 1.04 + 0.08 * Math.cos(h * 1.4) : bat ? 1 - h * 0.42 : 1 + h * (cat ? 0.51 : rodent ? 0.14 : 0.29);
       const peak = bat ? 0.72 * Math.max(0, h) ** 2 * Math.exp(-18 * x * x) : 0;
       return [
         profile.width * x * flare,
-        profile.height * (h + peak + (bat ? 0 : 0.24 * x * x)),
-        profile.depth * (front + 0.115 * roll - 0.36 * hollow),
+        profile.height * (h + peak + (bat ? 0 : bovine ? 0.08 * x * x : 0.24 * x * x)),
+        profile.depth * (front + 0.115 * roll - 0.36 * hollow - 0.12 * groove),
       ];
     },
     pigment(t: number, u: number, out: THREE.Color) {
-      const { h, hollow, roll } = sample(t, u);
+      const { h, hollow, roll, groove } = sample(t, u);
       return out
         .copy(color)
-        .multiplyScalar(0.94 + h * 0.16)
+        .multiplyScalar(0.94 + h * 0.16 - groove * 0.22)
         .lerp(rim, roll * 0.55)
         .lerp(deep, hollow);
     },

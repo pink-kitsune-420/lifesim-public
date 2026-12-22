@@ -128,8 +128,8 @@ export function resolveMakeupConfig(pal: Pick<RigPalette, 'makeupStyle' | 'makeu
 }
 import type { ArtStyleRender } from '@lifesim/images';
 import { resolveEffectiveFaceArchetype, type RigStyleProfile } from './style-profile';
-import { resolveBodyPlanDescriptor } from './body-plan';
-import { muzzleByHead } from './muzzle-fit';
+import { resolveBodyPlanDescriptor, type HeadMorphId } from './body-plan';
+import { mouthTreatmentForHead, muzzleByHead } from './muzzle-fit';
 
 export function resolveLiner(pal: RigPalette, ramps: CharacterRamps, profile: Pick<RigStyleProfile, 'theme'>) {
   const arch = resolveEffectiveFaceArchetype(pal.faceArchetype, profile);
@@ -277,11 +277,13 @@ export function paintUniversalHumanSkinCanvas(
   const expr = exprOverride ?? pal.expression ?? 'calm';
   const makeup = resolveMakeupConfig(pal, ramps);
   const browShape = pal.browShape ?? 'soft-arch';
-  // An animal snout: leathery dark lips and fur over the brow ridge instead of drawn human eyebrows.
+  // An animal snout or creature face: leathery/scale/skin-matched lips and brow instead of human lipstick.
   const facePlan = resolveBodyPlanDescriptor(pal).headMorph;
-  const snout = !!muzzleByHead[facePlan];
-  // A beak is the mouth: the lips take the beak's keratin colour (the gape).
-  const beaked = muzzleByHead[facePlan]?.shape === 'beak';
+  const mouthTreatment = mouthTreatmentForHead(facePlan);
+  const snout = mouthTreatment === 'snout';
+  const beaked = mouthTreatment === 'beak';
+  const creatureMouth = mouthTreatment === 'creature';
+  const muzzleShape = muzzleByHead[facePlan]?.shape;
   const eyeShape = pal.eyeShape ?? 'almond';
   const beautyMark = pal.beautyMark ?? 'none';
   const scarStyle = pal.scarStyle ?? 'none';
@@ -691,10 +693,16 @@ export function paintUniversalHumanSkinCanvas(
   const baseNaturalLip = beaked
     ? mixHex('#c88d36', ramps.skin.midShade, 0.2)
     : snout
-      ? mixHex(ramps.skin.midShade, '#2a1e1f', 0.72)
-      : mixHex(ramps.skin.blush, '#a64d54', 0.46);
-  // Natural (or no) makeup leaves a snout's lips their own colour; chosen lip colour still shows.
-  const plainLips = snout && (makeup.style === 'natural' || makeup.style === 'none');
+      ? muzzleShape === 'bovine'
+        ? mixHex(ramps.skin.blush, ramps.skin.midShade, 0.42)
+        : muzzleShape === 'reptile'
+          ? mixHex(ramps.skin.midShade, '#2f2924', 0.48)
+          : mixHex(ramps.skin.midShade, '#2a1e1f', 0.72)
+      : creatureMouth
+        ? mixHex(ramps.skin.midShade, ramps.skin.base, 0.35)
+        : mixHex(ramps.skin.blush, '#a64d54', 0.46);
+  // Natural (or no) makeup leaves a snout/beak/creature mouth its own colour; chosen lip colour still shows.
+  const plainLips = (snout || creatureMouth) && (makeup.style === 'natural' || makeup.style === 'none');
   const rawLip = mixHex(baseNaturalLip, makeup.lipColor, plainLips ? 0.06 : clamp01(0.2 + makeup.lipIntensity * 0.8));
   const lipColor = dryNorm > 0.1 ? mixHex(rawLip, ramps.skin.midShade, dryNorm * 0.18 * (1 - makeup.lipIntensity * 0.6)) : rawLip;
 
@@ -702,8 +710,8 @@ export function paintUniversalHumanSkinCanvas(
   const slitY = upperLipTop[1] * 0.645 + lowerLipBot[1] * 0.355;
   // A painted (anime) face inks only the lip line over the head; its colour lives here on the 3D lips, so it
   // follows them as they move and stays on when the mouth opens. Anime lips get a flat, soft tint with no
-  // dark seam band (the ink line is the seam); a snout or beak keeps its own lips.
-  const animeLips = !!opts.paintedFace && !snout && !beaked;
+  // dark seam band (the ink line is the seam); a snout, beak, or creature face keeps its own lips.
+  const animeLips = !!opts.paintedFace && mouthTreatment === 'human';
   {
     ctx.save();
     const pigment = ctx.createLinearGradient(0, upperLipTop[1], 0, lowerLipBot[1]);
@@ -866,7 +874,15 @@ export function paintUniversalRoughnessCanvas(
   canvas: HTMLCanvasElement,
   landmarks: UniversalSkinLandmarks = DEFAULT_LANDMARKS,
   profile?: RigStyleProfile,
-  opts?: { hydrationPct?: number; exertionPct?: number; sweat?: boolean; lipGloss?: number; highlighterIntensity?: number },
+  opts?: {
+    hydrationPct?: number;
+    exertionPct?: number;
+    sweat?: boolean;
+    lipGloss?: number;
+    highlighterIntensity?: number;
+    headMorph?: HeadMorphId;
+    plainLips?: boolean;
+  },
 ): HTMLCanvasElement {
   const S = 512;
   canvas.width = S;
@@ -907,10 +923,13 @@ export function paintUniversalRoughnessCanvas(
       drawSoftOval(ctx, lCheek[0], lCheek[1] - 6, 18, 10, '#6a6a6a', sweatBoost * 0.5);
       drawSoftOval(ctx, rCheek[0], rCheek[1] - 6, 18, 10, '#6a6a6a', sweatBoost * 0.5);
     }
-    const gloss = clamp01(opts?.lipGloss ?? 0.35);
-    const lipGrey = Math.round(clamp01(1 - hydration * 0.52 - gloss * 0.38) * 165 + 24);
-    const lipHex = `rgb(${lipGrey},${lipGrey},${lipGrey})`;
-    drawSoftOval(ctx, mouthC[0], rSlitY + 1, 27, 14, lipHex, 0.88);
+    const skipLipGloss = opts?.plainLips && mouthTreatmentForHead(opts?.headMorph ?? 'human') !== 'human';
+    if (!skipLipGloss) {
+      const gloss = clamp01(opts?.lipGloss ?? 0.35);
+      const lipGrey = Math.round(clamp01(1 - hydration * 0.52 - gloss * 0.38) * 165 + 24);
+      const lipHex = `rgb(${lipGrey},${lipGrey},${lipGrey})`;
+      drawSoftOval(ctx, mouthC[0], rSlitY + 1, 27, 14, lipHex, 0.88);
+    }
     if ((opts?.highlighterIntensity ?? 0) > 0.08) {
       const hiG = Math.round(132 - (opts?.highlighterIntensity ?? 0) * 76);
       const hiHex = `rgb(${hiG},${hiG},${hiG})`;
@@ -1024,6 +1043,8 @@ export function buildUniversalSkinTextures(
   albedoMap.needsUpdate = true;
 
   const mk = resolveMakeupConfig(opts.pal, opts.ramps);
+  const headMorph = resolveBodyPlanDescriptor(opts.pal).headMorph;
+  const plainLips = mk.style === 'natural' || mk.style === 'none';
   const rCanvas = document.createElement('canvas');
   paintUniversalRoughnessCanvas(rCanvas, landmarks, profile, {
     hydrationPct: opts.pal.hydrationPct,
@@ -1031,6 +1052,8 @@ export function buildUniversalSkinTextures(
     sweat: opts.pal.sweat,
     lipGloss: mk.lipGloss,
     highlighterIntensity: mk.highlighterIntensity,
+    headMorph,
+    plainLips,
   });
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.colorSpace = THREE.NoColorSpace;
@@ -1070,12 +1093,16 @@ export function repaintUniversalSkinTextures(
   }
   if (rImg && typeof rImg.getContext === 'function') {
     const mk = resolveMakeupConfig(opts.pal, opts.ramps);
+    const headMorph = resolveBodyPlanDescriptor(opts.pal).headMorph;
+    const plainLips = mk.style === 'natural' || mk.style === 'none';
     paintUniversalRoughnessCanvas(rImg, landmarks, profile, {
       hydrationPct: opts.pal.hydrationPct,
       exertionPct: opts.pal.exertionPct,
       sweat: opts.pal.sweat,
       lipGloss: mk.lipGloss,
       highlighterIntensity: mk.highlighterIntensity,
+      headMorph,
+      plainLips,
     });
     maps.roughnessMap.needsUpdate = true;
   }

@@ -876,8 +876,8 @@ export function speciesLayers(
     }
     // Attach muzzle and nose to the visible cheek, following head yaw.
     // Keep the original eye line and vary the reach with the head morph.
-    // The illustrated vector head draws its own lofted muzzle (animal-face-2d); paper and classic heads use this one.
-    const portraitMuzzle = !!drawing && drawing !== 'paper' && !!muzzleSpecFor(type);
+    // The illustrated vector head draws its own lofted muzzle / beak (animal-face-2d); paper and classic heads use this one.
+    const portraitMuzzle = !!drawing && drawing !== 'paper' && (!!muzzleSpecFor(type) || type === 'beak-avian');
     if (!f.isBackView && !portraitMuzzle && /muzzle|snout|fox|wolf|cat|dog|bovine|kobold|raccoon|deer|mouse|rat/.test(type)) {
       const horse = /equine|bovine/.test(type);
       const feline = /cat|feline/.test(type);
@@ -909,9 +909,21 @@ export function speciesLayers(
         for (const k of [-2, 0, 2]) limb(offset + k, 5.6, 0.09, offset + k, 7, 0.09, ink);
       }
     }
-    if (type === 'beak-avian' && !f.isBackView) {
+    if (type === 'beak-avian' && !f.isBackView && (!drawing || drawing === 'paper')) {
       const x = yaw * r * 0.85;
       poly('#f4b65e', x - 3, 2, x + 3, 2, x + yaw * 6, 6);
+    }
+    if (type === 'muzzle-equine' || lowerBody === 'quadruped') {
+      // Forelock mane accent matching the 3D equine mane & forelock.
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.18, -r * 0.96);
+      ctx.quadraticCurveTo(yaw * r * 0.12, -r * 1.18, r * 0.22, -r * 0.82);
+      ctx.quadraticCurveTo(0, -r * 0.62, -r * 0.18, -r * 0.96);
+      paint(gradeHex(p.hair || '#3a2a30', style.render), ink, 0.65);
+    }
+    if (type === 'snout-draconic' || type === 'snout-reptilian') {
+      // Dorsal head-crest ridge matching 3D draconic/reptilian crest.
+      poly(accent, -r * 0.16, -r * 0.88, -yaw * r * 0.1, -r * 1.24, r * 0.16, -r * 0.88);
     }
     ctx.restore();
   }

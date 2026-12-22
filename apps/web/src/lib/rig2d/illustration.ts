@@ -371,18 +371,33 @@ export function illustrator(
       line(`M-5 5.4 Q${5 + topDepth} ${5.4 + toe * 0.5 + topDepth * 1.18} 14 ${5.4 + toe}`, shade(shoe, 0.65), (paper ? 1.25 : 1.1) * zScale);
       line(`M4.8 ${-1 + toe * 0.2} L2 ${1 + toe * 0.2} M7 ${toe * 0.4} L4 ${2 + toe * 0.4}`, shade(shoe, 0.58), 0.48 * zScale);
     } else if (feet === 'hoof') {
-      // A hoof below the coat: the coronet band, then a dark keratin wall sloping to the toe.
+      // A hoof below the coat: the coronet band, optional equine fetlock tuft, then a dark keratin wall (cloven cleft for bovine/satyr/deer).
       const horn = grade('#2b2629');
+      const isCloven = p.speciesModel === 'anthro-bovine' || p.speciesModel === 'satyr' || p.speciesModel === 'deer';
+      const isEquine = !isCloven && p.speciesModel === 'anthro-equine';
+      if (isEquine) {
+        path('M-5.2 -5.4 Q-7.2 -2 -6.2 0.8 L-2.6 -0.6 L-3.2 -5.4Z', wash(grade(p.hair || limbSkin), -5, -5, -3, 0.8), outline * 0.55);
+      }
       path('M-3.4 -3 L4.4 -3 L4.8 -0.6 L-3.8 -0.6Z', wash(limbSkin, 0, -3, 1, 0), outline * 0.7);
       path('M-3.8 -0.6 L4.8 -0.6 Q8.6 2 9.6 6 L-4.6 6Z', wash(horn, 0, -1, 1, 6), outline);
+      if (isCloven) line('M2.6 -0.3 L4.6 6', alpha('#0d0b0e', 0.72), 0.9 * zScale);
       line('M-2 0.8 Q3 0.2 6.4 1.6', alpha(rim, 0.5), 0.6 * zScale);
     } else {
       // A paw (or a taloned foot, or a bare foot) in the skin or coat colour, toes forward.
       const pad = feet === 'bare' ? 'M-4 -3 L4 -3 Q5 2 11 3 Q14 4 13 6 L-4.6 6Z' : 'M-4.4 -3 L4 -3 Q5 0 9 1.2 Q14.4 2.2 13.6 6 L-4.6 6Z';
       path(pad, wash(limbSkin, 0, -3, 1, 6), outline * 0.85);
-      if (feet !== 'bare') line('M8.4 3.2 L8.8 6 M11 2.6 L11.4 6', alpha(ink, 0.45), 0.5 * zScale);
-      if (feet === 'talon')
+      if (feet === 'paw') {
+        line('M8.4 3.2 L8.8 6 M11 2.6 L11.4 6', alpha(ink, 0.48), 0.55 * zScale);
+        // Subtle plantar pad & small toe claws.
+        path('M-3.2 4.8 Q2 4.2 7.2 5.4 L-3.2 6Z', alpha(ink, 0.34));
+        for (const x of [9.6, 12.1, 13.9]) path(`M${x - 0.8} 4.8 L${x + 1.2} 6.2 L${x - 0.2} 6.2Z`, grade('#efe3c8'), outline * 0.35);
+      }
+      if (feet === 'talon') {
+        line('M8.4 3.2 L8.8 6 M11 2.6 L11.4 6', alpha(ink, 0.45), 0.5 * zScale);
+        // Rear hallux claw spur + three forward talons.
+        path('M-4.2 3.8 L-8.2 6.2 L-3.8 5.6Z', grade('#efe3c8'), outline * 0.42);
         for (const x of [9.2, 11.8, 14.2]) path(`M${x - 1.2} 5.2 L${x + 1.8} 6.6 L${x - 0.6} 6.6Z`, grade('#efe3c8'), outline * 0.45);
+      }
     }
     c.restore();
   }
