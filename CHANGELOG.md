@@ -6,6 +6,8 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.10.0-alpha.6] - 2026-12-22
+
 ### Changed
 - **Phase 10 — Render Unification Polish & Sign-Off Sweep:**
   - Removed legacy paper-doll `#ecb955` orange accents (waist-band, diagonal sash, elbow/knee rivet dots, orange cuffs/shoe soles, blazer collar, ear dot) from `semi-realistic-illustrated` and `comic-halftone` 2D puppet mode (`apps/web/src/lib/rig2d/illustration.ts`), adding crisp graphic-ink outlines (`0.78`) and subtle halftone dot shading in the torso shadow wedge while keeping `puppetIllustration: 'paper'` intact.

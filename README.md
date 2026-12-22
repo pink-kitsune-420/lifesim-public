@@ -10,9 +10,9 @@ An open, modular, browser-first **slice-of-life & cognitive roleplay simulation*
 
 All characters in LifeSim are fictional adults aged 18 or older, in every edition. None are based on real people; any resemblance is coincidental. The engine enforces this: a character under 18 can't be created, added by a mod, or loaded from a save.
 
-## Development preview
+## Development preview (`v0.10.0-alpha.6`)
 
-In Studio, try a winged or coiled body plan, then preview movement and switch camera angles. You can save horns, luminous veins, eye patterns, gills and dorsal nodes with a look. Some close-up views still need camera adjustments.
+Render Unification (Phases 0–10) is now on `main`: inspect any character across unified **3D**, **2.5D**, **2D Puppet**, and **Sprites** presentation modes (with a side-by-side **Compare modes** strip), switch across **11 canonical `RenderStyle` profiles** (including **Modern Anime Cel**, **Anime Hard Cel**, **Editorial Realism**, **Comic Halftone**, and **Chibi**) with presentation-only **`smooth` / `24fps` / `12fps`** stepped cadence, explore **capability-driven Species & Body Plans** with matching 2D/3D coat markings and declarative Studio controls, and optionally export or preview **AI Sprite Polish** kits. Winged, coiled, and multi-limbed body plans, horns, luminous veins, eye patterns, gills, and dorsal nodes save cleanly with a look.
 
 The experimental 3D world adds room activities, companions and a shared clock. Single-player works offline. To try a local multiplayer session from a source checkout, run `npm run world:server` after installing dependencies. The server listens on the loopback interface by default. Only connect to hosts you trust.
 
