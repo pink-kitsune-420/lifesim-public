@@ -6,6 +6,18 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 
 ## [Unreleased]
 
+## [0.10.0-alpha.7] - 2026-12-22
+
+### Changed
+- **GitHub Pages, Install Guides & Public Repo Polish:**
+  - Enabled GitHub Pages workflow deployment at `https://pink-kitsune-420.github.io/lifesim-public/` with relative `./` manifest/icon paths and OpenGraph metadata in `apps/web/index.html` for clean subpath hosting.
+  - Refreshed `README.md`, `docs/ALPHA.md`, and `docs/RELEASE.md` with prominent play-now links, CI/Pages badges, ordered install options, Render Unification highlights, and a documentation index.
+  - Stabilized CI with `scripts/run-tests.mjs` (running timing-sensitive `body-ports`, `skin-contacts`, `saves`, and `species-model` sequentially), parallel `checks` / `unit` / 8-way sharded `e2e` jobs in `.github/workflows/ci.yml`, `enablement: true` in `.github/workflows/pages.yml`, and cloud-CI timing budgets in `apps/web/test/`.
+
+### Fixed
+- Prevented mobile `TopBar.svelte` clipping on `390×844` and `360×640` viewports by moving clock/multiplayer controls, view switcher, and the Multiplayer button into the horizontally scrollable `.state` row so `Me`, `Phone`, and `Settings` remain unclipped and `.story` stays `>= 180px`.
+- Updated `e2e/a11y.spec.ts` to match `/^Motion\b/` unambiguously, marked heavy Studio E2E tests slow (`animation-lab.spec.ts`, `studio-foundation.spec.ts`), and raised the pinned-image poll timeout in `studio-review.spec.ts`.
+
 ## [0.10.0-alpha.6] - 2026-12-22
 
 ### Changed

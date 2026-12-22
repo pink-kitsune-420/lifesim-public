@@ -57,7 +57,7 @@
     "typescript": "~5.9.3",
     "vitest": "^5.1.2"
   },
-  "version": "0.10.0-alpha.6",
+  "version": "0.10.0-alpha.7",
   "description": "A modular, text-based life sim engine with AI roleplay. Apache-2.0 licensed.",
   "license": "Apache-2.0",
   "engines": {
