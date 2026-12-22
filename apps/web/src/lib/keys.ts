@@ -43,21 +43,37 @@ export function commandFor(e: KeyLike, s: KeyState, maxNow = 3): KeyCommand | nu
   const digit = /^[1-9]$/.test(e.key) ? Number(e.key) : 0;
   if (s.card) return digit ? { kind: 'card', n: digit } : e.key === '?' ? { kind: 'help' } : null;
   if (digit && digit <= maxNow) return { kind: 'now', n: digit };
-  if (e.key === 'a' || e.key === 'A') return { kind: 'act' };
+  if (e.key === 'a' || e.key === 'A' || e.key === 'f' || e.key === 'F') return { kind: 'act' };
   if (e.key === 'b' || e.key === 'B') return { kind: 'bag' };
   if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') return { kind: 'pause' };
   if (e.key === '?') return { kind: 'help' };
   return null;
 }
 
-/** For the help list. */
+/** For the help list (turn-friendly Text/VN modes). */
 export const KEYS: [string, string][] = [
   ['1 – 6', 'Do one of the things in Now'],
   ['1 – 9', 'In a scene, pick a choice'],
-  ['A', 'Act: everything you can do (type to search, ↓ to the list)'],
+  ['A or F', 'Act: everything you can do (type to search, ↓ to the list)'],
   ['B', 'Open Bag & Pockets'],
   ['P or Esc', 'Menu: settings, save/load, Story Director…'],
   ['Esc', 'Close what is open'],
   ['Tab, Enter', 'Move between buttons and press one'],
   ['?', 'This list'],
 ];
+
+/** Mode-aware shortcut list reflecting walkable controls when active. */
+export function keysForMode(walkable: boolean): [string, string][] {
+  if (!walkable) return KEYS;
+  return [
+    ['WASD / Arrows', 'Move around the room'],
+    ['Shift', 'Sprint while moving'],
+    ['E', 'Use the nearest station'],
+    ['0', 'Reset the 3D / 2.5D camera'],
+    ['F', 'Act: everything you can do (type to search, ↓ to the list)'],
+    ['1 – 6', 'Do one of the visible things in Now'],
+    ['B', 'Open Bag & Pockets'],
+    ['P or Esc', 'Menu: settings, save/load, Story Director…'],
+    ['?', 'This list'],
+  ];
+}

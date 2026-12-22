@@ -12,6 +12,7 @@
   import { evaluateRig2DFrame, illustrationForFlatStyle, paintRigActor } from '../../lib/rig2d';
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
   import { computeWalkMoveVector } from '../../lib/rig3d/world-camera';
+  import { typingIn } from '../../lib/keys';
   import { session } from '../../lib/session.svelte';
   import { ui } from '../../lib/ui.svelte';
   import {
@@ -141,10 +142,30 @@
     dirty = true;
   }
 
+  function clearHeldKeys() {
+    keysHeld.forward = false;
+    keysHeld.backward = false;
+    keysHeld.left = false;
+    keysHeld.right = false;
+    keysHeld.sprint = false;
+    joystickActive = false;
+    joystickVec = { x: 0, y: 0 };
+  }
+
+  $effect(() => {
+    if (modalOpen) clearHeldKeys();
+  });
+
+  $effect(() => {
+    if (!statusNotice) return;
+    const t = setTimeout(() => {
+      statusNotice = null;
+    }, 4000);
+    return () => clearTimeout(t);
+  });
+
   function onKeyDown(e: KeyboardEvent) {
-    if (modalOpen) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (modalOpen || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target) || document.querySelector('dialog:modal')) return;
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
@@ -405,7 +426,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} />
+<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={clearHeldKeys} />
 
 <section
   class="side-stage"
@@ -482,7 +503,7 @@
   .side-stage {
     position: relative;
     flex: 1;
-    min-height: 360px;
+    min-height: 0;
     height: 100%;
     overflow: hidden;
     background: #151926;
@@ -591,8 +612,8 @@
     position: absolute;
     bottom: 0.65rem;
     left: 0.65rem;
-    width: 64px;
-    height: 64px;
+    width: 80px;
+    height: 80px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.12);
     border: 1px solid rgba(255, 255, 255, 0.28);
@@ -601,10 +622,15 @@
     touch-action: none;
   }
   .joy-knob {
-    width: 24px;
-    height: 24px;
+    width: 36px;
+    height: 36px;
     border-radius: 999px;
     background: rgba(56, 189, 248, 0.85);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .joystick {
+      display: none;
+    }
   }
   @media (max-width: 640px) {
     .pill-row {

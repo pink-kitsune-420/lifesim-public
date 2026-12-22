@@ -16,11 +16,33 @@
   let { view }: { view: ActionView } = $props();
 
   let mpTick = $state(0);
+  let clockOpen = $state(false);
+  let viewMenuOpen = $state(false);
+  let headerEl: HTMLElement | undefined = $state();
+
   $effect(() => {
     return worldMultiplayer.onChange(() => {
       mpTick++;
     });
   });
+
+  function closeMenus() {
+    clockOpen = false;
+    viewMenuOpen = false;
+  }
+
+  function onDocPointerDown(e: PointerEvent) {
+    if (!clockOpen && !viewMenuOpen) return;
+    if (headerEl && !headerEl.contains(e.target as Node)) closeMenus();
+  }
+
+  function onWindowKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && (clockOpen || viewMenuOpen)) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenus();
+    }
+  }
 
   const mpClock = $derived.by(() => {
     mpTick;
@@ -56,6 +78,7 @@
     return {
       clock: fmtClock(t),
       day: `${WEEKDAYS[weekdayOf(t)]}, day ${dayOf(t) + 1}`,
+      shortDay: `${WEEKDAYS[weekdayOf(t)]?.slice(0, 3) ?? ''} D${dayOf(t) + 1}`,
       weather,
       money: money(g.stat(me.id, 'money')),
       bagCount,
@@ -70,14 +93,160 @@
     };
   });
 
+  const activeViewMeta = $derived(WORLD_VIEW_MODES.find((m) => m.id === ui.worldViewMode) ?? WORLD_VIEW_MODES[0]);
+  const clockRateLabel = $derived.by(() => {
+    if (session.multiplayerMirror) return mpClock.fastForwardActive ? 'MP 1h/s' : mpClock.paused ? 'MP II' : `MP ${mpClock.rateMultiplier}x`;
+    if (!session.isLiveClockActive()) return 'Turn';
+    if (session.clockConfig.paused || session.clockConfig.rateMultiplier <= 0) return 'Paused';
+    return `${session.clockConfig.rateMultiplier}x`;
+  });
+
   const statsOpenOnDesktop = $derived(!ui.narrow && !!workspace.data.panels.find((p) => p.id === 'life.stats')?.open);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 </script>
 
-<header class="top" style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon} style:--sky-ink={v.sky.ink}>
+<svelte:document onpointerdown={onDocPointerDown} />
+<svelte:window onkeydowncapture={onWindowKey} />
+
+<header class="top" bind:this={headerEl} style:--sky-top={v.sky.top} style:--sky-horizon={v.sky.horizon} style:--sky-ink={v.sky.ink}>
   <div class="when">
-    <span class="clock" data-testid="topbar-clock">{v.clock}</span>
-    <span class="day" data-testid="topbar-day">{v.day}</span>
+    <div class="popover-anchor">
+      <button
+        type="button"
+        class="clock-trigger"
+        aria-haspopup="true"
+        aria-expanded={clockOpen}
+        aria-label="Time and clock speed controls"
+        data-testid="clock-popover-trigger"
+        onclick={() => {
+          clockOpen = !clockOpen;
+          viewMenuOpen = false;
+        }}
+      >
+        <span class="clock-main">
+          <span class="clock" data-testid="topbar-clock">{v.clock}</span>
+          <span class="clock-badge" class:ff={session.multiplayerMirror && mpClock.fastForwardActive}>{clockRateLabel}</span>
+          <span class="caret" aria-hidden="true">▾</span>
+        </span>
+        <span class="day-mini" data-testid="topbar-day-mobile">{v.day}</span>
+      </button>
+      {#if clockOpen}
+        <div class="top-popover clock-popover" role="group" aria-label="Time controls" data-testid="clock-popover">
+          <div class="pop-meta">
+            <span data-testid="topbar-day">{v.day}</span>
+            {#if v.weather}<strong>{v.weather.label}</strong>{/if}
+          </div>
+          {#if session.multiplayerMirror}
+            <div class="pop-row">
+              <span
+                class="clock-pill active"
+                title="Isolated Multiplayer session — local singleplayer save is preserved"
+                data-testid="mp-mirror-badge"
+              >
+                MP Sync
+              </span>
+              {#if mpClock.fastForwardActive}
+                <span class="clock-pill ff" data-testid="mp-fast-forward-badge">Fast-Forward ~1h/s</span>
+              {/if}
+            </div>
+            <button
+              type="button"
+              class="pop-action"
+              class:active={session.readyToSkip}
+              aria-pressed={session.readyToSkip}
+              onclick={() => session.toggleReadyToSkip()}
+              data-testid="mp-ready-skip-btn"
+            >
+              {session.readyToSkip ? 'Ready to Skip ✓' : 'Ready to Skip'}
+            </button>
+            {#if mpClock.isHost}
+              <div class="pop-grid">
+                <button
+                  type="button"
+                  class="pop-chip"
+                  class:active={mpClock.paused}
+                  onclick={() => worldMultiplayer.sendHostClockControl({ paused: !mpClock.paused })}
+                  data-testid="mp-host-pause-btn"
+                >
+                  {mpClock.paused ? 'Resume' : 'Pause'}
+                </button>
+                {#each [1, 3, 10, 60] as rate (rate)}
+                  <button
+                    type="button"
+                    class="pop-chip"
+                    class:active={!mpClock.paused && mpClock.rateMultiplier === rate}
+                    onclick={() => worldMultiplayer.sendHostClockControl({ paused: false, rateMultiplier: rate })}
+                  >
+                    {rate}x
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          {:else}
+            {#if isTurnFriendlyWorldMode(ui.worldViewMode)}
+              <button
+                type="button"
+                class="pop-action"
+                class:active={session.clockConfig.realTimeInText}
+                aria-pressed={session.clockConfig.realTimeInText}
+                onclick={() => session.setClockConfig({ realTimeInText: !session.clockConfig.realTimeInText })}
+                data-testid="sp-realtime-text-toggle"
+              >
+                Real-Time Clock: {session.clockConfig.realTimeInText ? 'On' : 'Off'}
+              </button>
+            {/if}
+            {#if session.isLiveClockActive()}
+              <div class="pop-grid" role="group" aria-label="World time speed" data-testid="sp-clock-controls">
+                {#each TIME_RATE_PRESETS as rate (rate)}
+                  {@const isPausedBtn = rate === 0}
+                  {@const activeBtn = isPausedBtn
+                    ? session.clockConfig.paused || session.clockConfig.rateMultiplier === 0
+                    : !session.clockConfig.paused && session.clockConfig.rateMultiplier === rate}
+                  <button
+                    type="button"
+                    class="pop-chip"
+                    class:active={activeBtn}
+                    aria-pressed={activeBtn}
+                    onclick={() => session.setClockConfig(isPausedBtn ? { paused: true } : { paused: false, rateMultiplier: rate })}
+                  >
+                    {isPausedBtn ? 'Pause' : `${rate}x`}
+                  </button>
+                {/each}
+              </div>
+              <label class="pop-field">
+                <span>Day length</span>
+                <select
+                  class="pop-select"
+                  aria-label="In-game day length"
+                  value={session.clockConfig.dayLengthMinutes}
+                  onchange={(e) => session.setClockConfig({ dayLengthMinutes: Number(e.currentTarget.value) || 120 })}
+                  data-testid="sp-day-length-select"
+                >
+                  {#each DAY_LENGTH_PRESETS as mins (mins)}
+                    <option value={mins}>{formatDayLengthLabel(mins)}</option>
+                  {/each}
+                </select>
+              </label>
+              <button
+                type="button"
+                class="pop-action"
+                class:active={session.clockConfig.autoSkipWhenSleepingOrWorking}
+                aria-pressed={session.clockConfig.autoSkipWhenSleepingOrWorking}
+                title="Automatically fast-forward when sleeping or working"
+                onclick={() =>
+                  session.setClockConfig({
+                    autoSkipWhenSleepingOrWorking: !session.clockConfig.autoSkipWhenSleepingOrWorking,
+                  })}
+                data-testid="sp-autoskip-toggle"
+              >
+                Auto-Skip Sleep / Work: {session.clockConfig.autoSkipWhenSleepingOrWorking ? 'On' : 'Off'}
+              </button>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+    </div>
+    <span class="day" data-testid={clockOpen ? undefined : 'topbar-day'}>{v.day}</span>
     {#if v.weather}
       <span class="weather"><strong>{v.weather.label}</strong></span>
     {/if}
@@ -92,6 +261,7 @@
     {/if}
     {#if !statsOpenOnDesktop}
       <button
+        type="button"
         class="status-control"
         aria-expanded={ui.narrow ? ui.pop?.kind === 'stats' : false}
         onclick={(e) => (ui.narrow ? ui.open('stats', e.currentTarget) : workspace.update('life.stats', { open: true }))}
@@ -99,8 +269,9 @@
         Stats
       </button>
     {/if}
-    {#each v.chips as c (c.id)}
+    {#each v.chips.slice(0, 2) as c (c.id)}
       <button
+        type="button"
         class="chip"
         class:crit={c.priority < 0.15}
         aria-expanded={ui.pop?.kind === 'need' && ui.pop.id === c.id}
@@ -111,122 +282,65 @@
       </button>
     {/each}
     {#each v.pins as p (p.id)}
-      <button class="pin" title="Pinned shortcut" onclick={() => (ui.close(), void session.perform(p.option.key))}>
+      <button type="button" class="pin" title="Pinned shortcut" onclick={() => (ui.close(), void session.perform(p.option.key))}>
         <span aria-hidden="true">★</span>
         {p.label}
       </button>
     {/each}
-    {#if session.multiplayerMirror}
-      <span class="clock-pill active" title="Isolated Multiplayer session — local singleplayer save is preserved" data-testid="mp-mirror-badge">
-        MP Sync
-      </span>
-      {#if mpClock.fastForwardActive}
-        <span class="clock-pill ff" data-testid="mp-fast-forward-badge">Fast-Forward ~1h/s</span>
-      {/if}
+
+    <div class="popover-anchor">
       <button
         type="button"
-        class="clock-btn"
-        class:active={session.readyToSkip}
-        aria-pressed={session.readyToSkip}
-        onclick={() => session.toggleReadyToSkip()}
-        data-testid="mp-ready-skip-btn"
+        class="status-control view-trigger"
+        aria-haspopup="true"
+        aria-expanded={viewMenuOpen}
+        aria-label="World view mode: {activeViewMeta.label}"
+        data-testid="view-mode-trigger"
+        onclick={() => {
+          viewMenuOpen = !viewMenuOpen;
+          clockOpen = false;
+        }}
       >
-        {session.readyToSkip ? 'Ready to Skip ✓' : 'Ready to Skip'}
+        <span class="view-label-full">{activeViewMeta.label}</span>
+        <span class="view-label-short">{activeViewMeta.shortLabel}</span>
+        <span class="caret" aria-hidden="true">▾</span>
       </button>
-      {#if mpClock.isHost}
-        <button
-          type="button"
-          class="clock-btn"
-          class:active={mpClock.paused}
-          onclick={() => worldMultiplayer.sendHostClockControl({ paused: !mpClock.paused })}
-          data-testid="mp-host-pause-btn"
-        >
-          {mpClock.paused ? 'Resume' : 'Pause'}
-        </button>
-        {#each [1, 3, 10, 60] as rate (rate)}
-          <button
-            type="button"
-            class="clock-btn"
-            class:active={!mpClock.paused && mpClock.rateMultiplier === rate}
-            onclick={() => worldMultiplayer.sendHostClockControl({ paused: false, rateMultiplier: rate })}
-          >
-            {rate}x
-          </button>
-        {/each}
-      {/if}
-    {:else}
-      {#if isTurnFriendlyWorldMode(ui.worldViewMode)}
-        <button
-          type="button"
-          class="clock-btn"
-          class:active={session.clockConfig.realTimeInText}
-          aria-pressed={session.clockConfig.realTimeInText}
-          onclick={() => session.setClockConfig({ realTimeInText: !session.clockConfig.realTimeInText })}
-          data-testid="sp-realtime-text-toggle"
-        >
-          Real-Time Clock
-        </button>
-      {/if}
-      {#if session.isLiveClockActive()}
-        <div class="clock-controls" role="group" aria-label="World time speed" data-testid="sp-clock-controls">
-          {#each TIME_RATE_PRESETS as rate (rate)}
-            {@const isPausedBtn = rate === 0}
-            {@const activeBtn = isPausedBtn
-              ? session.clockConfig.paused || session.clockConfig.rateMultiplier === 0
-              : !session.clockConfig.paused && session.clockConfig.rateMultiplier === rate}
+      {#if viewMenuOpen}
+        <div class="top-popover view-mode-menu" role="group" aria-label="World view mode" data-testid="view-mode-switcher">
+          {#each WORLD_VIEW_MODES as m (m.id)}
             <button
               type="button"
-              class="clock-btn"
-              class:active={activeBtn}
-              aria-pressed={activeBtn}
-              onclick={() => session.setClockConfig(isPausedBtn ? { paused: true } : { paused: false, rateMultiplier: rate })}
+              class="view-mode-item"
+              class:active={ui.worldViewMode === m.id}
+              data-view-mode={m.id}
+              aria-pressed={ui.worldViewMode === m.id}
+              onclick={() => {
+                ui.setWorldViewMode(m.id);
+                viewMenuOpen = false;
+              }}
             >
-              {isPausedBtn ? 'Pause' : `${rate}x`}
+              <span>{m.label}</span>
+              {#if ui.worldViewMode === m.id}<span aria-hidden="true">✓</span>{/if}
             </button>
           {/each}
-          <select
-            class="clock-select"
-            aria-label="In-game day length"
-            value={session.clockConfig.dayLengthMinutes}
-            onchange={(e) => session.setClockConfig({ dayLengthMinutes: Number(e.currentTarget.value) || 120 })}
-            data-testid="sp-day-length-select"
-          >
-            {#each DAY_LENGTH_PRESETS as mins (mins)}
-              <option value={mins}>{formatDayLengthLabel(mins)}</option>
-            {/each}
-          </select>
+          <div class="menu-sep"></div>
           <button
             type="button"
-            class="clock-btn"
-            class:active={session.clockConfig.autoSkipWhenSleepingOrWorking}
-            aria-pressed={session.clockConfig.autoSkipWhenSleepingOrWorking}
-            title="Automatically fast-forward when sleeping or working"
-            onclick={() =>
-              session.setClockConfig({
-                autoSkipWhenSleepingOrWorking: !session.clockConfig.autoSkipWhenSleepingOrWorking,
-              })}
-            data-testid="sp-autoskip-toggle"
+            class="view-mode-item mp-item"
+            onclick={() => {
+              viewMenuOpen = false;
+              ui.openMultiplayer();
+            }}
           >
-            Auto-Skip
+            <span>Multiplayer…</span>
           </button>
         </div>
       {/if}
-    {/if}
-    <div class="view-mode-switch" role="group" aria-label="World view mode" data-testid="view-mode-switcher">
-      {#each WORLD_VIEW_MODES as m (m.id)}
-        <button
-          type="button"
-          class="view-mode-btn"
-          class:active={ui.worldViewMode === m.id}
-          data-view-mode={m.id}
-          aria-pressed={ui.worldViewMode === m.id}
-          onclick={() => ui.setWorldViewMode(m.id)}
-        >
-          {m.label}
-        </button>
-      {/each}
     </div>
-    <button type="button" class="status-control" onclick={() => ui.openMultiplayer()} data-testid="topbar-multiplayer-btn"> Multiplayer </button>
+
+    <button type="button" class="status-control mp-top-btn" onclick={() => ui.openMultiplayer()} data-testid="topbar-multiplayer-btn">
+      Multiplayer
+    </button>
   </div>
 
   <div class="end">
@@ -318,44 +432,99 @@
 <style>
   .top {
     flex: none;
+    position: relative;
+    z-index: var(--z-float);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.4rem 0.9rem;
-    padding: 0.45rem 1.25rem;
+    flex-wrap: nowrap;
+    gap: 0.45rem 0.7rem;
+    min-height: 3rem;
+    padding: 0.34rem 0.9rem;
     color: var(--sky-ink);
     background: linear-gradient(180deg, var(--sky-top), var(--sky-horizon));
     transition: background 1.2s ease;
   }
   .when {
     display: flex;
-    align-items: baseline;
-    gap: 0.6rem;
+    align-items: center;
+    gap: 0.55rem;
     min-width: 0;
+    flex: 0 0 auto;
+  }
+  .popover-anchor {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .clock-trigger {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.08rem;
+    min-height: 2.15rem;
+    padding: 0.16rem 0.55rem;
+    border-radius: var(--r-pill);
+    border: 1px solid color-mix(in srgb, var(--ink-on-accent) 26%, transparent);
+    background: rgb(255 255 255 / 0.28);
+    color: inherit;
+    white-space: nowrap;
+  }
+  .clock-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .day-mini {
+    display: none;
+    font-size: 0.58rem;
+    font-weight: 700;
+    line-height: 1;
+    opacity: 0.9;
+  }
+  .clock-trigger:hover {
+    background: rgb(255 255 255 / 0.42);
   }
   .clock {
     font-family: var(--story);
     font-weight: 600;
-    font-size: 1.75rem;
+    font-size: 1.35rem;
     line-height: 1;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
   }
+  .clock-badge {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.08rem 0.36rem;
+    border-radius: 999px;
+    background: var(--sunken);
+    color: var(--paper);
+    line-height: 1.2;
+  }
+  .clock-badge.ff {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+  }
+  .caret {
+    font-size: 0.7rem;
+    opacity: 0.8;
+  }
   .day {
     font-weight: 700;
-    font-size: var(--t-sm);
+    font-size: var(--t-xs);
     white-space: nowrap;
   }
   .weather {
-    font-size: var(--t-sm);
+    font-size: var(--t-xs);
     white-space: nowrap;
   }
   .state {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 0.45rem;
+    flex-wrap: nowrap;
+    gap: 0.38rem;
     min-width: 0;
   }
   .mood {
@@ -363,20 +532,30 @@
     white-space: nowrap;
   }
   .status-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
     color: inherit;
-    border: 1px solid color-mix(in srgb, var(--ink-on-accent) 35%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ink-on-accent) 32%, transparent);
     border-radius: var(--r-pill);
-    background: rgb(255 255 255 / 0.25);
+    background: rgb(255 255 255 / 0.28);
     font-size: var(--t-xs);
     font-weight: 700;
-    min-height: 2rem;
-    padding: 0 0.65rem;
+    min-height: 2.15rem;
+    padding: 0 0.62rem;
+    white-space: nowrap;
+  }
+  .status-control:hover {
+    background: rgb(255 255 255 / 0.42);
+  }
+  .view-label-short {
+    display: none;
   }
   .chip {
     font-size: var(--t-xs);
     font-weight: 700;
-    padding: 0 0.7rem;
-    min-height: 2rem;
+    padding: 0 0.65rem;
+    min-height: 2.15rem;
     border-radius: var(--r-pill);
     border: 0;
     background: var(--sunken);
@@ -389,23 +568,24 @@
   .pin {
     font-size: var(--t-xs);
     font-weight: 700;
-    padding: 0 0.65rem;
-    min-height: 2rem;
+    padding: 0 0.6rem;
+    min-height: 2.15rem;
     border-radius: var(--r-pill);
-    border: 1px solid color-mix(in srgb, var(--ink-on-accent) 35%, transparent);
-    background: rgb(255 255 255 / 0.45);
+    border: 1px solid color-mix(in srgb, var(--ink-on-accent) 32%, transparent);
+    background: rgb(255 255 255 / 0.42);
     color: var(--ink-on-accent);
     white-space: nowrap;
   }
   .end {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.4rem;
     margin-left: auto;
+    flex: 0 0 auto;
   }
   .wallet {
     font-weight: 700;
-    font-size: 1.05rem;
+    font-size: 0.95rem;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
@@ -414,15 +594,16 @@
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.36rem;
     font-weight: 700;
-    font-size: var(--t-sm);
+    font-size: var(--t-xs);
     color: var(--paper);
     background: var(--sunken);
     border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
     border-radius: var(--r-md);
-    padding-inline: 0.72rem;
-    min-height: 2.35rem;
+    padding-inline: 0.62rem;
+    min-height: 2.2rem;
+    white-space: nowrap;
   }
   .hub-btn.overloaded {
     outline: 2px solid var(--warn);
@@ -445,148 +626,212 @@
     padding: 0 4px;
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
   }
-  .view-mode-switch {
-    display: inline-flex;
+  .top-popover {
+    position: absolute;
+    top: calc(100% + 0.35rem);
+    left: 0;
+    z-index: var(--z-pop);
+    min-width: 13.5rem;
+    padding: 0.55rem;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--paper);
+    box-shadow: var(--modal-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 0.42rem;
+  }
+  .view-mode-menu {
+    left: auto;
+    right: 0;
+    min-width: 11rem;
+  }
+  .pop-meta {
+    display: flex;
+    justify-content: space-between;
     align-items: center;
-    gap: 1px;
-    padding: 2px;
-    border-radius: 999px;
-    background: rgba(15, 23, 42, 0.28);
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    gap: 0.5rem;
+    font-size: var(--t-xs);
+    color: var(--muted);
+    padding-bottom: 0.28rem;
+    border-bottom: 1px solid var(--line);
   }
-  .view-mode-btn {
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: inherit;
-    font-size: 0.7rem;
-    padding: 0.2rem 0.42rem;
-    cursor: pointer;
-    white-space: nowrap;
+  .pop-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
   }
-  .view-mode-btn:focus-visible {
-    outline: 2px solid #f8fafc;
-    outline-offset: 1px;
+  .pop-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.28rem;
   }
-  .view-mode-btn.active {
-    background: #f8fafc;
-    color: #0f172a;
+  .pop-chip {
+    flex: 1 1 auto;
+    min-height: 2.1rem;
+    padding: 0.22rem 0.48rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: var(--t-xs);
     font-weight: 600;
   }
-  .clock-controls {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 999px;
-    background: rgba(15, 23, 42, 0.24);
-    border: 1px solid rgba(255, 255, 255, 0.2);
+  .pop-chip.active,
+  .pop-action.active,
+  .view-mode-item.active {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: var(--sodium);
+    font-weight: 700;
   }
-  .clock-btn,
+  .pop-action {
+    width: 100%;
+    min-height: 2.2rem;
+    padding: 0.28rem 0.6rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    text-align: left;
+  }
+  .pop-field {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: var(--t-xs);
+    color: var(--muted);
+  }
+  .pop-select {
+    min-height: 2rem;
+    padding: 0.15rem 0.45rem;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--sunken);
+    color: var(--paper);
+    font-size: var(--t-xs);
+  }
   .clock-pill {
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    border: 1px solid var(--line);
     border-radius: 999px;
-    background: rgba(15, 23, 42, 0.22);
-    color: inherit;
+    background: var(--sunken);
+    color: var(--paper);
     font-size: 0.7rem;
-    font-weight: 600;
-    padding: 0.16rem 0.45rem;
-    cursor: pointer;
-    white-space: nowrap;
+    font-weight: 700;
+    padding: 0.14rem 0.48rem;
   }
-  .clock-btn.active,
   .clock-pill.active {
-    background: #f8fafc;
-    color: #0f172a;
-    border-color: #f8fafc;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: var(--sodium);
   }
   .clock-pill.ff {
-    background: #fbbf24;
-    color: #0f172a;
-    border-color: #fbbf24;
+    background: var(--warn);
+    color: var(--ink-on-accent);
+    border-color: var(--warn);
   }
-  .clock-select {
+  .view-mode-item {
+    width: 100%;
+    min-height: 2.2rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.28rem 0.6rem;
+    border-radius: var(--r-sm);
     border: 0;
-    border-radius: 999px;
-    background: rgba(15, 23, 42, 0.45);
-    color: inherit;
-    font-size: 0.7rem;
-    padding: 0.14rem 0.35rem;
-    cursor: pointer;
+    background: transparent;
+    color: var(--paper);
+    font-size: var(--t-xs);
+    font-weight: 600;
+    text-align: left;
   }
+  .view-mode-item:hover:not(.active) {
+    background: var(--sunken);
+  }
+  .menu-sep {
+    height: 1px;
+    background: var(--line);
+    margin: 0.1rem 0;
+  }
+  @media (min-width: 861px) {
+    .menu-sep,
+    .mp-item {
+      display: none;
+    }
+  }
+
+  @media (max-width: 1120px) {
+    .weather,
+    .mood,
+    .pin {
+      display: none;
+    }
+  }
+
   @media (max-width: 860px) {
     .top {
-      padding: 0.34rem 0.6rem;
-      padding-top: calc(0.36rem + env(safe-area-inset-top));
-      gap: 0.25rem 0.42rem;
+      padding: 0.3rem 0.45rem;
+      padding-top: calc(0.3rem + env(safe-area-inset-top));
+      gap: 0.28rem;
+      min-height: var(--touch-min);
       box-shadow: 0 2px 10px rgb(0 0 0 / 0.16);
     }
-    .clock {
-      font-size: 1.15rem;
+    .day,
+    .weather,
+    .mood,
+    .pin,
+    .mp-top-btn,
+    .wallet {
+      display: none;
     }
-    .day {
-      font-size: 0.74rem;
+    .clock-trigger,
+    .status-control,
+    .chip,
+    .pause,
+    .top-pill {
+      min-height: var(--touch-min);
+    }
+    .clock-trigger {
+      padding-inline: 0.55rem;
+      gap: 0.08rem;
+    }
+    .day-mini {
+      display: block;
+    }
+    .clock {
+      font-size: 1rem;
+    }
+    .clock-badge {
+      font-size: 0.62rem;
+      padding: 0.05rem 0.28rem;
+    }
+    .view-label-full {
+      display: none;
+    }
+    .view-label-short {
+      display: inline;
+    }
+    .view-trigger {
+      padding-inline: 0.5rem;
+    }
+    .status-control {
+      padding-inline: 0.46rem;
+    }
+    .chip {
+      padding-inline: 0.46rem;
     }
     .end {
-      order: 2;
-      gap: 0.3rem;
-      margin-left: auto;
-      flex-wrap: nowrap;
-      justify-content: flex-end;
-    }
-    .wallet {
-      font-size: 0.88rem;
-    }
-    .state {
-      order: 3;
-      width: 100%;
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
-      gap: 0.34rem;
-      padding-inline: 0.1rem 0.85rem;
-      -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
-      mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 1.25rem), transparent 100%);
-    }
-    .state::-webkit-scrollbar {
-      display: none;
-    }
-    .status-control,
-    .chip,
-    .pin,
-    .view-mode-switch,
-    .clock-controls,
-    .clock-btn,
-    .clock-pill {
-      flex: 0 0 auto;
-    }
-    .status-control,
-    .chip,
-    .pin {
-      min-height: 2.3rem;
-    }
-    .pause,
-    .top-pill {
-      padding-inline: 0.55rem;
       gap: 0.24rem;
-      min-height: 2.25rem;
-      font-size: 0.78rem;
-    }
-  }
-  @media (max-width: 520px) {
-    .when {
-      flex-direction: row;
-      align-items: baseline;
-      gap: 0.4rem;
-    }
-    .weather {
-      display: none;
     }
     .pause,
     .top-pill {
-      padding-inline: 0.5rem;
-      min-width: 2.5rem;
-      min-height: 2.5rem;
+      padding-inline: 0;
+      min-width: var(--touch-min);
       justify-content: center;
       gap: 0;
     }
@@ -599,10 +844,60 @@
       clip: rect(0 0 0 0);
       white-space: nowrap;
     }
-    .pause svg,
-    .top-pill svg {
-      width: 16px;
-      height: 16px;
+    .top-popover {
+      position: fixed;
+      top: calc(var(--touch-min) + 0.55rem + env(safe-area-inset-top));
+      left: 0.5rem;
+      right: 0.5rem;
+      min-width: 0;
+      max-width: calc(100vw - 1rem);
+    }
+    .pop-chip,
+    .pop-action,
+    .view-mode-item,
+    .pop-select {
+      min-height: var(--touch-min);
+    }
+  }
+
+  @media (max-height: 450px) and (orientation: landscape) {
+    .top {
+      min-height: 2.4rem;
+      padding: 0.14rem 0.55rem;
+      gap: 0.35rem;
+    }
+    .day-mini {
+      display: none;
+    }
+    .wallet {
+      display: inline;
+      font-size: 0.82rem;
+    }
+    .day {
+      display: inline;
+      font-size: 0.72rem;
+    }
+    .clock-trigger,
+    .status-control,
+    .chip,
+    .pause,
+    .top-pill {
+      min-height: 2.15rem;
+    }
+    .pause,
+    .top-pill {
+      min-width: 2.15rem;
+    }
+    .clock {
+      font-size: 1rem;
+    }
+    .top-popover {
+      top: 2.7rem;
+      left: auto;
+      right: 0.5rem;
+      width: min(19rem, calc(100vw - 1rem));
+      max-height: calc(100dvh - 3.4rem);
+      overflow-y: auto;
     }
   }
 </style>

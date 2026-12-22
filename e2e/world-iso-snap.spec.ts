@@ -1,12 +1,16 @@
 import { expect, test } from './fixtures';
 
+async function switchWorldMode(page: import('@playwright/test').Page, label: string) {
+  await page.getByTestId('view-mode-trigger').click();
+  await page.getByRole('group', { name: 'World view mode' }).getByRole('button', { name: label, exact: true }).click();
+}
+
 test('the 2.5D world turns freely by default and remembers a snap choice', async ({ page }) => {
   test.slow();
   await page.goto('/');
   await page.getByRole('button', { name: 'Start with defaults' }).click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
-  const views = page.getByRole('group', { name: 'World view mode' });
-  await views.getByRole('button', { name: '2.5D World', exact: true }).click();
+  await switchWorldMode(page, '2.5D World');
   const camera = page.getByRole('group', { name: 'Camera perspective' });
   const turning = camera.getByLabel('2.5D turning', { exact: true });
   await expect(turning).toHaveValue('free');
@@ -25,6 +29,6 @@ test('the 2.5D world turns freely by default and remembers a snap choice', async
     .first()
     .click();
   await expect(page.getByRole('heading', { name: 'Your flat' })).toBeVisible();
-  await views.getByRole('button', { name: '2.5D World', exact: true }).click();
+  await switchWorldMode(page, '2.5D World');
   await expect(camera.getByLabel('2.5D turning', { exact: true })).toHaveValue('top-down-8');
 });

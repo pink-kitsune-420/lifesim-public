@@ -475,14 +475,14 @@ export function registerCustomMinigame(game: Game, spec: MinigameSpec): Minigame
   };
   const existing = customMinigameList(game).filter((m) => m.id !== normalized.id);
   const next = [...existing, normalized];
-  game.world.flags.customMinigames = next as unknown as Json;
+  game.emit('story.custom-minigames', { minigames: next as unknown as Json });
   return normalized;
 }
 
 /** Remove a user/mod custom minigame by ID. */
 export function removeCustomMinigame(game: Game, id: Id): void {
   const next = customMinigameList(game).filter((m) => m.id !== id);
-  game.world.flags.customMinigames = next as unknown as Json;
+  game.emit('story.custom-minigames', { minigames: next as unknown as Json });
 }
 
 /** Return all custom + built-in minigame specs. */

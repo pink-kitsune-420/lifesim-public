@@ -563,7 +563,7 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 60;
+    z-index: var(--z-wizard);
     background: rgba(10, 12, 18, 0.78);
     display: grid;
     place-items: center;

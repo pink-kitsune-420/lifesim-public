@@ -379,7 +379,7 @@
     display: grid;
     place-items: center;
     padding: 0.45rem;
-    z-index: 80;
+    z-index: var(--z-studio);
   }
   .look-modal {
     width: min(100rem, 98vw);

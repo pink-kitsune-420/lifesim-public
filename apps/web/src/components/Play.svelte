@@ -44,6 +44,7 @@
     });
   });
   const dock = $derived(view.shortcuts.slice(0, workspace.shortcutCount));
+  let visibleDockCount = $state(6);
   const dockOptionKeys = $derived(dock.flatMap((s) => ('option' in s ? [s.option.key] : [])));
   const sceneActivities = $derived(
     workspace.activities === 'scene' ? view.activities.filter((a) => !dock.some((s) => 'activity' in s && s.activity.id === a.id)) : [],
@@ -73,6 +74,7 @@
       const now = performance.now();
       const dt = Math.min(1, Math.max(0.05, (now - lastTick) / 1000));
       lastTick = now;
+      if (modalOpen) return;
       session.stepWorldClock(dt);
     }, 200);
     return () => {
@@ -112,7 +114,7 @@
     const cmd = commandFor(
       e,
       { pop: !!ui.pop || !!ui.stage, pause: !!ui.pause || ui.deviceOpen, card, talk: dialog.length > 0 && !card },
-      Math.max(3, dock.length),
+      Math.max(1, visibleDockCount),
     );
     if (!cmd || ((session.dialogWrites || session.dialogSaveFailed) && cmd.kind !== 'help')) return;
     observer.record('shortcut', cmd);
@@ -169,7 +171,9 @@
   <main class="stage">
     <Scene {view} activities={sceneActivities} {dockOptionKeys} {modalOpen} />
   </main>
-  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}><Dock shortcuts={dock} {view} /></div>
+  <div class="chrome-wrap" inert={modalOpen} aria-hidden={modalOpen ? 'true' : undefined}>
+    <Dock shortcuts={dock} {view} bind:visibleCount={visibleDockCount} />
+  </div>
 
   {#if ui.pop?.kind === 'act' || ui.pop?.fromAct || ui.planningFromAct}
     <div hidden={ui.pop?.kind !== 'act'}>

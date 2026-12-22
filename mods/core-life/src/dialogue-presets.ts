@@ -185,7 +185,7 @@ export function registerCustomDialoguePreset(game: Game, spec: Omit<DialogueProm
   if (!clean) throw new Error('Preset requires a valid id and label.');
   const next = customDialoguePresetsOf(game).filter((p) => p.id !== clean.id);
   next.push(clean);
-  game.world.flags[FLAG_KEY] = next as unknown as Json;
+  game.emit('story.dialogue-presets', { presets: next as unknown as Json });
   return clean;
 }
 
@@ -194,7 +194,6 @@ export function removeCustomDialoguePreset(game: Game, id: string): boolean {
   const prev = customDialoguePresetsOf(game);
   const next = prev.filter((p) => p.id !== id);
   if (next.length === prev.length) return false;
-  if (next.length) game.world.flags[FLAG_KEY] = next as unknown as Json;
-  else delete game.world.flags[FLAG_KEY];
+  game.emit('story.dialogue-presets', { presets: next.length ? (next as unknown as Json) : null });
   return true;
 }

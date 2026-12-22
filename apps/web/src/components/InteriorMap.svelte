@@ -174,11 +174,11 @@
     onSelectSpot(rId, sId);
   }
   function onFpWinKey(e: KeyboardEvent) {
-    if (fpExpanded && e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      fpExpanded = false;
-    }
+    if (!fpExpanded || e.key !== 'Escape') return;
+    if (document.querySelector('dialog:modal') || document.querySelector('[role="dialog"][aria-modal="true"]:not(.floorplan-wrap)')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fpExpanded = false;
   }
   const offMapAsset = assetStore.onChange(() => mapTick++);
   const mapArt = $derived.by(() => {
@@ -1027,7 +1027,7 @@
   .fp-backdrop {
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-wizard) - 1);
+    z-index: calc(var(--z-pop) - 1);
     background: var(--scrim);
     border: none;
     cursor: pointer;
@@ -1045,7 +1045,7 @@
   .floorplan-wrap.expanded {
     position: fixed;
     inset: 1rem;
-    z-index: var(--z-wizard);
+    z-index: var(--z-pop);
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);

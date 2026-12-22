@@ -1,20 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { commandFor, typingIn } from '../src/lib/keys';
+import { commandFor, keysForMode, typingIn } from '../src/lib/keys';
 
 // T-1801: the keys, and never while typing.
 const free = { pop: false, pause: false, card: false, talk: false };
 const el = (tagName: string, type?: string, editable = false) => ({ tagName, type, isContentEditable: editable }) as unknown as EventTarget;
 
 describe('keyboard play (T-1801)', () => {
-  it('on the play screen: 1–3 Now, A Act, P or Esc pause, ? help', () => {
+  it('on the play screen: 1–3 Now, A/F Act, P or Esc pause, ? help', () => {
     expect(commandFor({ key: '1' }, free)).toEqual({ kind: 'now', n: 1 });
     expect(commandFor({ key: '3' }, free)).toEqual({ kind: 'now', n: 3 });
     expect(commandFor({ key: '4' }, free)).toBeNull();
     expect(commandFor({ key: 'a' }, free)).toEqual({ kind: 'act' });
+    expect(commandFor({ key: 'f' }, free)).toEqual({ kind: 'act' });
+    expect(commandFor({ key: 'F' }, free)).toEqual({ kind: 'act' });
     expect(commandFor({ key: 'P' }, free)).toEqual({ kind: 'pause' });
     expect(commandFor({ key: 'Escape' }, free)).toEqual({ kind: 'pause' });
     expect(commandFor({ key: '?' }, free)).toEqual({ kind: 'help' });
     expect(commandFor({ key: 'x' }, free)).toBeNull();
+  });
+
+  it('mode-aware help list reflects walkable controls', () => {
+    const walkKeys = keysForMode(true).map(([k]) => k);
+    expect(walkKeys).toContain('WASD / Arrows');
+    expect(walkKeys).toContain('E');
+    expect(walkKeys).toContain('0');
+    expect(walkKeys).toContain('F');
+    const textKeys = keysForMode(false).map(([k]) => k);
+    expect(textKeys).toContain('A or F');
   });
 
   it('a scene card: digits pick its choices, nothing else runs behind it', () => {

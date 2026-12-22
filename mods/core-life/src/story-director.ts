@@ -503,4 +503,21 @@ export function registerStoryDirectorSystem(api: ModApi): void {
     },
     describe: () => null,
   });
+
+  api.event<{ presets: Json | null }>({
+    id: 'story.dialogue-presets',
+    reduce(world, d) {
+      if (d.presets === null) delete world.flags['dialogue.customPresets'];
+      else world.flags['dialogue.customPresets'] = structuredClone(d.presets);
+    },
+    describe: () => null,
+  });
+
+  api.event<{ minigames: Json }>({
+    id: 'story.custom-minigames',
+    reduce(world, d) {
+      world.flags.customMinigames = structuredClone(d.minigames);
+    },
+    describe: () => null,
+  });
 }

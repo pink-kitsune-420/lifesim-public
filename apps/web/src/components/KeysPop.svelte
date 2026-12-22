@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { KEYS } from '../lib/keys';
+  import { keysForMode } from '../lib/keys';
+  import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
   import Pop from './Pop.svelte';
 
-  // T-1801: the keyboard shortcuts (?), never active while you type.
+  // T-1801: the keyboard shortcuts (?), never active while you type, tailored to the active world mode.
+  const entries = $derived(keysForMode(isWalkableWorldMode(ui.worldViewMode)));
 </script>
 
 <Pop title="Keys" label="Keyboard shortcuts" sub="Never while you're typing.">
   <dl class="keys">
-    {#each KEYS as [k, what] (k + what)}
+    {#each entries as [k, what] (k + what)}
       <dt><kbd>{k}</kbd></dt>
       <dd>{what}</dd>
     {/each}

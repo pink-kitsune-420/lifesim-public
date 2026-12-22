@@ -6,9 +6,9 @@
   import OptionRow from './OptionRow.svelte';
   import { openLauncher } from '../lib/navigation';
   import { session } from '../lib/session.svelte';
-  import { ui } from '../lib/ui.svelte';
+  import { isWalkableWorldMode, ui } from '../lib/ui.svelte';
 
-  let { shortcuts, view }: { shortcuts: Shortcut[]; view: ActionView } = $props();
+  let { shortcuts, view, visibleCount = $bindable(6) }: { shortcuts: Shortcut[]; view: ActionView; visibleCount?: number } = $props();
 
   let dockEl: HTMLElement | undefined = $state();
   let actEl: HTMLElement | undefined = $state();
@@ -53,12 +53,22 @@
 
   const hasTravel = $derived(view.districts.length > 0);
   const shownShortcuts = $derived(shortcuts.slice(0, fittingCount));
+  const actShortcut = $derived(isWalkableWorldMode(ui.worldViewMode) ? 'F' : 'A F');
+  $effect(() => {
+    visibleCount = shownShortcuts.length;
+  });
   const shortcutKey = (s: Shortcut) =>
     'activity' in s ? s.activity.id : 'category' in s ? 'branch:' + s.category : 'launcher' in s ? 'launcher:' + s.launcher.id : s.option.key;
 </script>
 
 <nav class="dock" aria-label="What you do" bind:this={dockEl}>
-  <button class="act" bind:this={actEl} aria-expanded={ui.pop?.kind === 'act'} aria-keyshortcuts="A" onclick={(e) => ui.open('act', e.currentTarget)}>
+  <button
+    class="act"
+    bind:this={actEl}
+    aria-expanded={ui.pop?.kind === 'act'}
+    aria-keyshortcuts={actShortcut}
+    onclick={(e) => ui.open('act', e.currentTarget)}
+  >
     All actions…
   </button>
   {#if hasTravel}
@@ -168,7 +178,7 @@
     .act,
     .go-btn,
     .now :global(button) {
-      min-height: 2.7rem;
+      min-height: var(--touch-min);
     }
     .act {
       padding-inline: 0.85rem;
@@ -177,6 +187,26 @@
     .go-btn {
       padding-inline: 0.78rem;
       font-size: var(--t-sm);
+    }
+  }
+  @media (max-height: 450px) and (orientation: landscape) {
+    .dock {
+      padding: 0.16rem 0.45rem max(0.16rem, env(safe-area-inset-bottom, 0px));
+      gap: 0.28rem;
+    }
+    .act,
+    .go-btn,
+    .now :global(button) {
+      min-height: 2rem;
+      max-height: 2.25rem;
+      padding-block: 0.12rem;
+      font-size: var(--t-xs);
+      line-height: 1.1;
+    }
+    .now :global(small),
+    .now :global(.meta),
+    .now :global(.sub) {
+      display: none;
     }
   }
 </style>

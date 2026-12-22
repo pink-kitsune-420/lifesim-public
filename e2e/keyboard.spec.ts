@@ -80,9 +80,9 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
     let i = 0;
     i < 400 &&
     !(await page
-      .getByText(/Tuesday, day 2/)
-      .first()
-      .isVisible());
+      .locator('[data-testid="topbar-day"]:visible, [data-testid="topbar-day-mobile"]:visible')
+      .filter({ hasText: /Tuesday, day 2/ })
+      .count());
     i++
   ) {
     const picker = page.getByRole('dialog', { name: /Who’s up for/ });
@@ -148,7 +148,9 @@ test('a first day by keyboard alone (T-1801)', async ({ page }) => {
     await page.keyboard.press('1');
     await page.waitForTimeout(20);
   }
-  await expect(page.getByText(/Tuesday, day 2/).first()).toBeVisible();
+  await expect(
+    page.locator('[data-testid="topbar-day"]:visible, [data-testid="topbar-day-mobile"]:visible').filter({ hasText: /Tuesday, day 2/ }),
+  ).toHaveCount(1);
   await shot(page, 'm18-keyboard-day2');
   test.info().annotations.push({ type: 'cards answered by key', description: String(cards) });
   expect(errors).toEqual([]);

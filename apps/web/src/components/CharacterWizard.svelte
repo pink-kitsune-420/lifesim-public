@@ -1,6 +1,7 @@
 <script lang="ts">
   import StudioWorkspace from './StudioWorkspace.svelte';
-  import { onDestroy, untrack } from 'svelte';
+  import { cycleDialogTab } from '../lib/dialog-tab';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import {
     parseCharacterCard,
     type CharacterPresetDef,
@@ -646,12 +647,31 @@
       if (ids.includes('lifesim.trait.facialHair')) facialHair = next.traits.facialHair as typeof facialHair;
     },
   );
+  let wizardModalEl = $state<HTMLDivElement | null>(null);
+  let prevFocusedEl: HTMLElement | null = null;
+  onMount(() => {
+    prevFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    wizardModalEl?.focus();
+    return () => {
+      prevFocusedEl?.focus?.();
+    };
+  });
+
+  function onWizardKey(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.key !== 'Escape') return;
+    if (document.querySelector('dialog:modal')) return;
+    e.preventDefault();
+    onClose();
+  }
+
   onDestroy(onOuterwearChange(() => addonTick++));
   onDestroy(onAnatomyChange(() => addonTick++));
 </script>
 
+<svelte:window onkeydown={onWizardKey} />
+
 <div class="wizard-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
-  <div class="wizard-modal" role="dialog" aria-modal="true" aria-label="Character Wizard">
+  <div class="wizard-modal" bind:this={wizardModalEl} tabindex="-1" use:cycleDialogTab role="dialog" aria-modal="true" aria-label="Character Wizard">
     <header class="wiz-head">
       <div>
         <h2>Character Wizard</h2>

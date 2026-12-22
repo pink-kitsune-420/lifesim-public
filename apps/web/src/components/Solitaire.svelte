@@ -591,7 +591,7 @@
   .floating {
     position: fixed;
     pointer-events: none;
-    z-index: 100;
+    z-index: var(--z-toast);
     transform: translate(-50%, -82%);
     width: auto;
     height: auto;

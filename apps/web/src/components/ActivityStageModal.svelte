@@ -499,7 +499,7 @@
   .theater-stage {
     position: fixed;
     inset: 0;
-    z-index: 95;
+    z-index: var(--z-stage);
     display: flex;
     flex-direction: column;
     background: #0a0f1c;

@@ -43,6 +43,7 @@ export interface WorldCameraController {
   setOptions(patch: Partial<WorldCameraOptions>): void;
   applyLookDelta(dxPx: number, dyPx: number): void;
   applyZoomDelta(delta: number): void;
+  reset(): void;
   update(input: WorldCameraUpdateInput): { activeCamera: THREE.Camera; isFirstPerson: boolean; isOrtho25D: boolean };
 }
 
@@ -168,6 +169,14 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
     },
     applyZoomDelta(delta) {
       options.distanceM = clamp(options.distanceM + delta * 0.25, 1.2, 8.5);
+    },
+    reset() {
+      options.yawRad = initial?.yawRad ?? 0;
+      options.pitchRad = options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.28);
+      options.distanceM = initial?.distanceM ?? 3.1;
+      options.panX = 0;
+      options.panZ = 0;
+      hasSmooth = false;
     },
     update(input) {
       const { camera, orthoCamera, aspect, dtSeconds, elapsedSeconds, playerRig, playerPos, locomotion, roomBounds } = input;

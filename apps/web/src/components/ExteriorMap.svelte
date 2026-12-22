@@ -287,11 +287,11 @@
   }
 
   function handleWindowKey(e: KeyboardEvent) {
-    if (expanded && e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      expanded = false;
-    }
+    if (!expanded || e.key !== 'Escape') return;
+    if (document.querySelector('dialog:modal') || document.querySelector('[role="dialog"][aria-modal="true"]:not(.ext-atlas-frame)')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    expanded = false;
   }
 
   async function paintAiChunk(redo = false) {
@@ -589,7 +589,7 @@
   .atlas-backdrop {
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-wizard) - 1);
+    z-index: calc(var(--z-pop) - 1);
     background: var(--scrim);
     border: none;
     cursor: pointer;
@@ -605,7 +605,7 @@
   .ext-atlas-frame.expanded {
     position: fixed;
     inset: 1.4rem;
-    z-index: var(--z-wizard);
+    z-index: var(--z-pop);
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);

@@ -357,7 +357,7 @@
   .mp-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 90;
+    z-index: var(--z-cutscene);
     background: rgba(10, 12, 20, 0.72);
     display: grid;
     place-items: center;

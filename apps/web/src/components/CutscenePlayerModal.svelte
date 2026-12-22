@@ -493,7 +493,7 @@
     display: grid;
     place-items: center;
     padding: 1rem;
-    z-index: 90;
+    z-index: var(--z-cutscene);
   }
   .cs-modal {
     width: min(56rem, 96vw);

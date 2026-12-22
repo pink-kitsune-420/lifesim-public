@@ -615,7 +615,7 @@
     display: grid;
     place-items: center;
     padding: 1rem;
-    z-index: 65;
+    z-index: var(--z-wizard);
   }
   .studio-modal {
     width: min(56rem, 96vw);

@@ -17,6 +17,12 @@ async function isCanvasNonBlank(locator: import('@playwright/test').Locator): Pr
   });
 }
 
+async function switchWorldMode(page: import('@playwright/test').Page, label: string) {
+  await page.getByTestId('view-mode-trigger').click();
+  const switcher = page.getByRole('group', { name: 'World view mode' });
+  await switcher.getByRole('button', { name: label, exact: true }).click();
+}
+
 test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero errors, mobile overflow-free)', async ({ page }) => {
   test.slow();
   const errors = watchErrors(page);
@@ -39,8 +45,11 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
   await page.locator('.rows .opt:enabled').first().click();
   await expect(page.getByRole('button', { name: 'Bean & Bloom' }).first()).toBeVisible();
 
-  const switcher = page.getByRole('group', { name: 'World view mode' });
   const walletBefore = ((await page.locator('.wallet').textContent()) ?? '').trim();
+
+  // Verify slim single-row TopBar on desktop (<=56px)
+  const topH = await page.locator('header.top').evaluate((el) => el.getBoundingClientRect().height);
+  expect(topH, 'desktop TopBar height').toBeLessThanOrEqual(56);
 
   // Verify zero horizontal overflow and live canvas in every mode
   const modes: Array<{ label: string; testId: string | null; worldMode: string | null }> = [
@@ -54,7 +63,7 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
   ];
 
   for (const m of modes) {
-    await switcher.getByRole('button', { name: m.label, exact: true }).click();
+    await switchWorldMode(page, m.label);
     if (m.testId) {
       const stage = page.getByTestId(m.testId);
       await expect(stage).toBeVisible();
@@ -71,8 +80,15 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
     await expect(page.getByRole('button', { name: 'Bean & Bloom' }).first()).toBeVisible();
   }
 
+  // Test F hotkey opens ActPop in walkable mode (3D World) & clock pauses while Settings open
+  await switchWorldMode(page, '3D World');
+  await page.keyboard.press('f');
+  await expect(page.getByRole('dialog', { name: 'What do you do?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'What do you do?' })).toBeHidden();
+
   // Test NPC interaction inside VN mode
-  await switcher.getByRole('button', { name: 'VN', exact: true }).click();
+  await switchWorldMode(page, 'VN');
   const vnStage = page.getByTestId('world-stage-vn');
   const interactBtn = vnStage.getByRole('button', { name: /^Interact with / });
   if (await interactBtn.count()) {
@@ -88,12 +104,12 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
   await expect(vnStage).toHaveAttribute('data-rig-style', 'hard-cel');
   await expect(vnStage).toHaveAttribute('data-rig-cadence', '12fps');
 
-  await switcher.getByRole('button', { name: '2D Side', exact: true }).click();
+  await switchWorldMode(page, '2D Side');
   const sideStage = page.getByTestId('world-stage-side-2d');
   await expect(sideStage).toHaveAttribute('data-rig-style', 'hard-cel');
   await expect(sideStage).toHaveAttribute('data-rig-cadence', '12fps');
 
-  await switcher.getByRole('button', { name: 'Top-Down', exact: true }).click();
+  await switchWorldMode(page, 'Top-Down');
   const tdStage = page.getByTestId('world-stage-top-down');
   await expect(tdStage).toHaveAttribute('data-rig-style', 'hard-cel');
   await expect(tdStage).toHaveAttribute('data-rig-cadence', '12fps');
@@ -107,7 +123,7 @@ test('Phase E: live multi-mode world switching in Linden City (all 7 modes, zero
   await expect(page.getByTestId('world-stage-top-down')).toBeVisible();
 
   // Switch back cleanly to Text
-  await switcher.getByRole('button', { name: 'Text', exact: true }).click();
+  await switchWorldMode(page, 'Text');
   await expect(page.getByTestId('world-stage-top-down')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -133,14 +149,13 @@ test('Phase E: Harrow Bay renders cleanly in 2D Side and VN modes', async ({ pag
   await page.getByRole('button', { name: 'Start a new life' }).click();
   await expect(page.getByRole('heading', { name: 'Your cottage' })).toBeVisible();
 
-  const switcher = page.getByRole('group', { name: 'World view mode' });
-  await switcher.getByRole('button', { name: '2D Side', exact: true }).click();
+  await switchWorldMode(page, '2D Side');
   const sideStage = page.getByTestId('world-stage-side-2d');
   await expect(sideStage).toBeVisible();
   await expect(sideStage.getByRole('heading', { name: 'Your cottage' })).toBeVisible();
   await expect.poll(() => isCanvasNonBlank(sideStage.locator('canvas').first()), { timeout: 15_000 }).toBe(true);
 
-  await switcher.getByRole('button', { name: 'VN', exact: true }).click();
+  await switchWorldMode(page, 'VN');
   const vnStage = page.getByTestId('world-stage-vn');
   await expect(vnStage).toBeVisible();
   await expect(vnStage.getByRole('heading', { name: 'Your cottage' })).toBeVisible();

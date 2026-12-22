@@ -374,15 +374,15 @@
     display: flex;
     flex-direction: column;
     flex: 1;
-    min-height: 360px;
+    min-height: 0;
     height: 100%;
     overflow: hidden;
     background: #0f172a;
   }
   .vn-viewport {
     position: relative;
-    flex: 1 1 62%;
-    min-height: 220px;
+    flex: 1 1 60%;
+    min-height: 0;
     overflow: hidden;
   }
   .vn-canvas {
@@ -524,5 +524,26 @@
     color: #94a3b8;
     margin-right: 0.4rem;
     font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 520px) {
+    .vn-dialogue-box {
+      max-height: 45%;
+      padding: 0.5rem 0.72rem 0.6rem;
+    }
+  }
+  @media (max-height: 450px) and (orientation: landscape) {
+    .vn-viewport {
+      flex: 1 1 54%;
+    }
+    .vn-dialogue-box {
+      max-height: 46%;
+      padding: 0.34rem 0.7rem 0.4rem;
+      gap: 0.22rem;
+    }
+    .vn-lines {
+      font-size: 0.82rem;
+      line-height: 1.3;
+      gap: 0.16rem;
+    }
   }
 </style>

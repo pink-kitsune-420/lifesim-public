@@ -38,6 +38,8 @@
   import { computeWalkMoveVector, createWorldCameraController, raycastFloorTarget, type WorldCameraMode } from '../lib/rig3d/world-camera';
   import { BODY_ANIMATION_CATALOG } from '../lib/rig3d/animation-catalog';
   import { rig3DAnimationHooksOf, roomPropHooksOf } from '../lib/rig3d/mod-hooks';
+  import { cycleDialogTab } from '../lib/dialog-tab';
+  import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
   import {
@@ -751,16 +753,80 @@
     if (hit) worldCtrl.setWalkTarget(hit.x, hit.z);
   }
 
+  function clearHeldKeys() {
+    keysHeld.forward = false;
+    keysHeld.backward = false;
+    keysHeld.left = false;
+    keysHeld.right = false;
+    keysHeld.sprint = false;
+    joystickActive = false;
+    joystickVec = { x: 0, y: 0 };
+    dragging = false;
+  }
+
+  $effect(() => {
+    if (modalOpen || hairStationModal || mp.pendingPrompt) clearHeldKeys();
+  });
+
+  $effect(() => {
+    if (!statusNotice) return;
+    const t = setTimeout(() => {
+      statusNotice = null;
+    }, 4000);
+    return () => clearTimeout(t);
+  });
+
+  function onPointerLockChange() {
+    pointerLockActive = document.pointerLockElement === canvasEl;
+  }
+
+  $effect(() => {
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    return () => document.removeEventListener('pointerlockchange', onPointerLockChange);
+  });
+
+  function onWindowBlur() {
+    clearHeldKeys();
+  }
+
   function onKeyDown(e: KeyboardEvent) {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'Escape') {
+      if (hairStationModal) {
+        e.preventDefault();
+        hairStationModal = null;
+        return;
+      }
+      if (mp.pendingPrompt) {
+        e.preventDefault();
+        worldMultiplayer.respondInteraction(mp.pendingPrompt.id, false);
+        return;
+      }
+      return;
+    }
+    if (
+      modalOpen ||
+      hairStationModal ||
+      mp.pendingPrompt ||
+      e.defaultPrevented ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      typingIn(e.target) ||
+      document.querySelector('dialog:modal')
+    ) {
+      return;
+    }
     const k = e.key.toLowerCase();
     if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
     else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
     else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;
     else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = true;
     else if (e.key === 'Shift') keysHeld.sprint = true;
-    else if (k === 'e' && nearestStation) {
+    else if (e.key === '0') {
+      e.preventDefault();
+      camCtrl.reset();
+      statusNotice = 'Camera reset.';
+    } else if (k === 'e' && nearestStation) {
       e.preventDefault();
       interactWithStation(nearestStation);
     }
@@ -1191,7 +1257,7 @@
   const peersInRoom = $derived(mp.peers);
 </script>
 
-<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} />
+<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={onWindowBlur} />
 
 <section
   class="world-stage"
@@ -1214,6 +1280,7 @@
           dragging = true;
           dragMoved = false;
           lastPointer = { x: e.clientX, y: e.clientY };
+          e.currentTarget.setPointerCapture?.(e.pointerId);
         }}
         onpointermove={(e) => {
           if (document.pointerLockElement === canvasEl) {
@@ -1227,7 +1294,16 @@
           lastPointer = { x: e.clientX, y: e.clientY };
           camCtrl.applyLookDelta(dx, dy);
         }}
-        onpointerup={() => {
+        onpointerup={(e) => {
+          dragging = false;
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+          snapIsoYaw();
+        }}
+        onpointercancel={() => {
+          dragging = false;
+          snapIsoYaw();
+        }}
+        onlostpointercapture={() => {
           dragging = false;
           snapIsoYaw();
         }}
@@ -1377,6 +1453,16 @@
         >
           {pointerLockActive ? 'Unlock Cursor' : 'Mouse Look'}
         </button>
+        <button
+          type="button"
+          class="hud-btn"
+          onclick={() => {
+            camCtrl.reset();
+            statusNotice = 'Camera reset.';
+          }}
+        >
+          Reset Camera (0)
+        </button>
         <label class="dir-field">
           <span>Motion Loop</span>
           <select bind:value={directorBodyLoop} aria-label="Director motion loop">
@@ -1444,7 +1530,9 @@
     {#if nearestStation}
       <div class="interact-banner" data-testid="world-station-prompt">
         <span>Near <strong>{nearestStation.label}</strong></span>
-        <button type="button" class="primary" onclick={() => nearestStation && interactWithStation(nearestStation)}> [E] Use Station </button>
+        <button type="button" class="primary" onclick={() => nearestStation && interactWithStation(nearestStation)}>
+          <span class="kbd-hint" aria-hidden="true">[E] </span>Use Station
+        </button>
       </div>
     {/if}
 
@@ -1469,7 +1557,16 @@
 
     {#if hairStationModal && session.game}
       {@const gHair = bodyHairOf(session.game, session.game.player.id)}
-      <div class="consent-modal" role="dialog" aria-label="Grooming &amp; Clinic Care" data-testid="world-hair-modal" style="max-width:440px;">
+      <div
+        class="consent-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Grooming &amp; Clinic Care"
+        data-testid="world-hair-modal"
+        tabindex="-1"
+        use:cycleDialogTab
+        style="max-width:440px;"
+      >
         <div class="side-head">
           <strong>{hairStationModal === 'clinic-hair' ? 'Clinic Laser & Electrolysis' : 'Bathroom Grooming'}</strong>
           <button type="button" onclick={() => (hairStationModal = null)}>Close</button>
@@ -1563,7 +1660,15 @@
 
     {#if mp.pendingPrompt}
       {@const promptReq = mp.pendingPrompt}
-      <div class="consent-modal" role="dialog" aria-label="Interaction Consent Prompt" data-testid="mp-consent-prompt">
+      <div
+        class="consent-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Interaction Consent Prompt"
+        data-testid="mp-consent-prompt"
+        tabindex="-1"
+        use:cycleDialogTab
+      >
         <strong>{promptReq.fromName} requests: {promptReq.actionLabel}</strong>
         <div class="consent-actions">
           <button type="button" class="primary" onclick={() => worldMultiplayer.respondInteraction(promptReq.id, true)}> Accept </button>
@@ -1862,21 +1967,34 @@
     position: absolute;
     bottom: 0.75rem;
     left: 0.75rem;
-    width: 74px;
-    height: 74px;
+    width: 80px;
+    height: 80px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.1);
     border: 1px solid rgba(255, 255, 255, 0.25);
     display: grid;
     place-items: center;
     touch-action: none;
-    z-index: 4;
+    z-index: var(--z-sticky);
   }
   .joy-knob {
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
     border-radius: 999px;
     background: rgba(56, 189, 248, 0.8);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .joystick {
+      display: none;
+    }
+  }
+  .kbd-hint {
+    margin-right: 0.25rem;
+  }
+  @media (pointer: coarse) {
+    .kbd-hint {
+      display: none;
+    }
   }
   .consent-modal {
     position: absolute;
