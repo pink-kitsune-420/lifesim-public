@@ -15,6 +15,8 @@ export interface FlatAnimeLineartOptions {
   innerPx?: number;
   /** View depth of the character's centre (keeps the ID target's depth precise); defaults to the world origin's. */
   depthRef?: number;
+  /** Optional monotonic scene/pose/rig version allowing exact part-ID target reuse on held stepped frames. */
+  idCacheVersion?: number;
 }
 
 const POST_VERTEX_SHADER = /* glsl */ `
@@ -122,9 +124,15 @@ float partLineInk(vec2 uv) {
     float ring = clamp(uInnerPx - fr + 1.0, 0.0, 1.0);
     if (ring <= 0.0) break;
     for (int k = 0; k < 8; k++) {
-      float a = float(k) * 0.78539816;
-      vec2 o = vec2(cos(a), sin(a)) * fr;
-      vec4 Q = sampleId(uv + o * uTexel);
+      vec2 dir = k == 0 ? vec2(1.0, 0.0)
+        : k == 1 ? vec2(0.70710678, 0.70710678)
+        : k == 2 ? vec2(0.0, 1.0)
+        : k == 3 ? vec2(-0.70710678, 0.70710678)
+        : k == 4 ? vec2(-1.0, 0.0)
+        : k == 5 ? vec2(-0.70710678, -0.70710678)
+        : k == 6 ? vec2(0.0, -1.0)
+        : vec2(0.70710678, -0.70710678);
+      vec4 Q = sampleId(uv + dir * fr * uTexel);
       float line = quiet ? (idIsBg(Q) ? 1.0 : 0.0) : occluderInk(C, Q, fr);
       if (ear) {
         // The ear has no hull: its outline against the background is drawn here; inside, only folds deeper than uEarFold.
@@ -133,7 +141,7 @@ float partLineInk(vec2 uv) {
       }
       if (mouth && idIsCavity(Q)) {
         // An open mouth: the upper lip (the opening below it) takes the full line, the lower lip a light one.
-        float lip = mix(uMouthLowerInk, 1.0, clamp(0.5 - sin(a) * 0.75, 0.0, 1.0)) * ring;
+        float lip = mix(uMouthLowerInk, 1.0, clamp(0.5 - dir.y * 0.75, 0.0, 1.0)) * ring;
         mouthInk = max(mouthInk, lip);
         line = 0.0;
       }
@@ -334,6 +342,39 @@ export class FlatAnimeLineartPass {
   private width = 0;
   private height = 0;
   private disabled = false;
+  private idCacheValid = false;
+  private idCacheVersion = -1;
+  private idCacheW = 0;
+  private idCacheH = 0;
+  private idCacheDepthRef = 0;
+  private readonly idCacheWorldInv = new THREE.Matrix4();
+  private readonly idCacheProj = new THREE.Matrix4();
+  private readonly tmpSize = new THREE.Vector2();
+  private readonly tmpColor = new THREE.Color();
+  private readonly hiddenScratch: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+  private readonly cavityScratch: THREE.Object3D[] = [];
+  public idPassCount = 0;
+
+  private matricesClose(a: THREE.Matrix4, b: THREE.Matrix4): boolean {
+    const ae = a.elements;
+    const be = b.elements;
+    for (let i = 0; i < 16; i++) {
+      if (Math.abs(ae[i]! - be[i]!) > 1e-6) return false;
+    }
+    return true;
+  }
+
+  private canReuseIds(camera: THREE.Camera, w: number, h: number, depthRef: number, version: number | undefined): boolean {
+    if (version === undefined || !this.idCacheValid || !this.normalRT) return false;
+    if (this.idCacheVersion !== version || this.idCacheW !== w || this.idCacheH !== h) return false;
+    if (Math.abs(this.idCacheDepthRef - depthRef) > 1e-5) return false;
+    camera.updateMatrixWorld();
+    return this.matricesClose(camera.matrixWorldInverse, this.idCacheWorldInv) && this.matricesClose(camera.projectionMatrix, this.idCacheProj);
+  }
+
+  public invalidateIdCache(): void {
+    this.idCacheValid = false;
+  }
 
   private ensureTargets(renderer: THREE.WebGLRenderer, w: number, h: number): boolean {
     if (this.disabled) return false;
@@ -420,6 +461,7 @@ export class FlatAnimeLineartPass {
       this.normalRT = normalRT;
       this.width = w;
       this.height = h;
+      this.idCacheValid = false;
       return true;
     } catch {
       this.disabled = true;
@@ -458,9 +500,20 @@ export class FlatAnimeLineartPass {
   }
 
   /** Renders the part-ID target (normals, IDs, depth) for the scene through `camera`. */
-  private renderIds(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, depthRef: number) {
-    const hidden: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
-    const cavity: THREE.Object3D[] = [];
+  private renderIds(
+    renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    depthRef: number,
+    w: number,
+    h: number,
+    version: number | undefined,
+  ) {
+    if (this.canReuseIds(camera, w, h, depthRef, version)) return;
+    const hidden = this.hiddenScratch;
+    const cavity = this.cavityScratch;
+    hidden.length = 0;
+    cavity.length = 0;
     const prevOverride = scene.overrideMaterial;
     const prevBg = scene.background;
     try {
@@ -486,9 +539,24 @@ export class FlatAnimeLineartPass {
       renderer.setRenderTarget(this.normalRT);
       renderer.clear(true, true, true);
       renderer.render(scene, camera);
+      this.idPassCount++;
+      if (version !== undefined) {
+        camera.updateMatrixWorld();
+        this.idCacheValid = true;
+        this.idCacheVersion = version;
+        this.idCacheW = w;
+        this.idCacheH = h;
+        this.idCacheDepthRef = depthRef;
+        this.idCacheWorldInv.copy(camera.matrixWorldInverse);
+        this.idCacheProj.copy(camera.projectionMatrix);
+      } else {
+        this.idCacheValid = false;
+      }
     } finally {
       for (const hObj of hidden) hObj.obj.visible = hObj.vis;
       for (const c of cavity) delete c.userData.inkCavity;
+      hidden.length = 0;
+      cavity.length = 0;
       scene.overrideMaterial = prevOverride;
       scene.background = prevBg;
     }
@@ -539,9 +607,11 @@ export class FlatAnimeLineartPass {
     orthoCam: THREE.OrthographicCamera,
     opts: FlatAnimeLineartOptions,
   ): void {
-    const drawingSize = new THREE.Vector2();
+    const drawingSize = this.tmpSize;
     if (typeof renderer.getDrawingBufferSize === 'function') {
       renderer.getDrawingBufferSize(drawingSize);
+    } else {
+      drawingSize.set(0, 0);
     }
     const w = Math.max(0, Math.round(drawingSize.x));
     const h = Math.max(0, Math.round(drawingSize.y));
@@ -558,13 +628,14 @@ export class FlatAnimeLineartPass {
     const prevTarget = renderer.getRenderTarget();
     const prevOverride = scene.overrideMaterial;
     const prevBg = scene.background;
-    const prevClearColor = new THREE.Color();
+    const prevClearColor = this.tmpColor;
     const prevClearAlpha = typeof renderer.getClearAlpha === 'function' ? renderer.getClearAlpha() : 1;
     if (typeof renderer.getClearColor === 'function') {
       renderer.getClearColor(prevClearColor);
     }
 
-    const hiddenForNormal: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    const hiddenForNormal = this.hiddenScratch;
+    hiddenForNormal.length = 0;
     try {
       // 1. Color + inverted-hull silhouette pass (also captures linear depth texture).
       renderer.setRenderTarget(this.colorRT);
@@ -573,8 +644,9 @@ export class FlatAnimeLineartPass {
 
       // 2. Part-ID target (line art) or view-space normal pass for concave anatomical crease lines.
       if (parts) {
-        this.renderIds(renderer, scene, orthoCam, depthRef);
+        this.renderIds(renderer, scene, orthoCam, depthRef, w, h, opts.idCacheVersion);
       } else if (opts.enableCreaseLines !== false && opts.inkGain > 0.02) {
+        this.idCacheValid = false;
         scene.traverse((obj) => {
           if (obj.visible && hiddenFromIds(obj)) {
             hiddenForNormal.push({ obj, vis: obj.visible });
@@ -590,6 +662,7 @@ export class FlatAnimeLineartPass {
       }
     } finally {
       for (const hObj of hiddenForNormal) hObj.obj.visible = hObj.vis;
+      hiddenForNormal.length = 0;
       scene.overrideMaterial = prevOverride;
       scene.background = prevBg;
       renderer.setClearColor(prevClearColor, prevClearAlpha);
@@ -625,19 +698,19 @@ export class FlatAnimeLineartPass {
       w = target.width;
       h = target.height;
     } else {
-      const size = new THREE.Vector2();
+      const size = this.tmpSize;
       renderer.getDrawingBufferSize(size);
       w = Math.round(size.x);
       h = Math.round(size.y);
     }
     if (w < 2 || h < 2 || !this.ensureTargets(renderer, w, h) || !this.normalRT || !this.postScene || !this.postCam || !this.postMat) return;
     const depthRef = this.depthRefOf(camera, opts);
-    const prevClearColor = new THREE.Color();
+    const prevClearColor = this.tmpColor;
     renderer.getClearColor(prevClearColor);
     const prevClearAlpha = renderer.getClearAlpha();
     const prevAutoClear = renderer.autoClear;
     try {
-      this.renderIds(renderer, scene, camera, depthRef);
+      this.renderIds(renderer, scene, camera, depthRef, w, h, opts.idCacheVersion);
     } finally {
       renderer.setClearColor(prevClearColor, prevClearAlpha);
       renderer.setRenderTarget(target);
@@ -674,5 +747,6 @@ export class FlatAnimeLineartPass {
     this.postMat = null;
     this.postScene = null;
     this.postCam = null;
+    this.idCacheValid = false;
   }
 }

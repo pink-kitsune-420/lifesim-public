@@ -73,6 +73,8 @@
   import StageFramingBar from './stage/StageFramingBar.svelte';
   import SpritePreview from './stage/SpritePreview.svelte';
   import StageViewPanel from './stage/StageViewPanel.svelte';
+  import StageModeCompare from './stage/StageModeCompare.svelte';
+  import { captureCompareModeSnapshots, compareModeSignature, type CompareModeId, type CompareModeSnapshot } from './stage/stage-mode-compare';
   import StageToolbar from './stage/StageToolbar.svelte';
   import StageLandmarkOverlay from './stage/StageLandmarkOverlay.svelte';
   import { freeHydratedPolish, hydratePolishRecordsForCharacter } from './stage/stage-polish-loader';
@@ -93,6 +95,7 @@
     FlatAnimeLineartPass,
     initStageWebGL,
     landmarkListsEqual,
+    reset2DPaintCache,
     type DrawingFallbackReason,
     type ProjectedLandmark,
   } from './stage/stage-render-loop';
@@ -226,6 +229,10 @@
   let snapToViews = $state(true);
   let spritesOpen = $state(false);
   let spritesInit = $state<{ angleSet: string; clip: SpriteClip; polishOpen: boolean }>({ angleSet: 'top-down-8', clip: 'walk', polishOpen: false });
+  let compareModesOpen = $state(false);
+  let compareSnapshots = $state.raw<CompareModeSnapshot[]>([]);
+  let compareBusy = $state(false);
+  let compareTimer: ReturnType<typeof setTimeout> | null = null;
   let flight = $state.raw<ReturnType<typeof createFreeCamera>>();
   let flightSpeed = $state(0.45);
   let focusPoint = $state<THREE.Vector3 | null>(null);
@@ -339,6 +346,8 @@
   let lastTelemetryMs = 0, lastDetailFocusMs = 0, lastAnatomyStatsMs = 0;
   const motionStepper = createMotionCadenceStepper();
   let lastMotionPoseKey = '';
+  let rigSceneVersion = 0;
+  let lastObservedRig: Rig3DInstance | null = null;
   const qualityState = { rig: null as unknown, rebuilds: -1, contacts: false, last: null as MeshQualityReport | null };
   let disposed = false, sliderPointer: number | null = null, pendingInput = false, frameCostMs = 16, dragRatio: number | null = null, releaseVersion = 0;
 
@@ -412,6 +421,8 @@
     const stepDt = stepRes.stepDt;
     const animElapsed = stepRes.animElapsed;
     camInput.stepOrbitMotion(dt, stepDt);
+    if (rig !== lastObservedRig) { lastObservedRig = rig; rigSceneVersion++; reset2DPaintCache(); }
+    if (stepRes.advanced) rigSceneVersion++;
 
     if (paired) {
       drawPairedStageFrame({
@@ -434,7 +445,7 @@
       sectionTargetId: section?.targetId(), paintSection: () => section?.paint(rig), frameWardrobe: () => wardrobe?.frame(),
       projectTool: (root, cam) => tool?.project(root, cam) ?? null,
       fabricEnabled, fabricBlockedByTrack: !!editor?.track.scrubbing || !!(editor?.track.preview && !editor.track.playing),
-      stepDt, stepAdvanced: stepRes.advanced, dt, animElapsed, drawingSeconds, nowMs, cameraMode, inspectionPortId, inspection, interiorCamera, furnitureId,
+      stepDt, stepAdvanced: stepRes.advanced, idCacheVersion: rigSceneVersion, dt, animElapsed, drawingSeconds, nowMs, cameraMode, inspectionPortId, inspection, interiorCamera, furnitureId,
       passMode, isFlat2D, illustrated, flat2DStyle, flat2DFraming, flat2DTiltUnlocked, flat2DShowVitals, flat2DShowSkeleton,
       showTailAside, compact, importedBuffer, palette, pose, art, playerLabel, animationState, oralState, makeupConfig,
       expressionOverride, flight, flightSpeed, focusPoint,
@@ -569,6 +580,7 @@
     window.removeEventListener('blur', onSliderEnd);
     rigCtrl.dispose();
     envRT?.dispose(); envRT = null; ghosts.dispose(); flatLineartPass?.dispose(); flatLineartPass = null;
+    if (compareTimer) { clearTimeout(compareTimer); compareTimer = null; }
     renderer?.dispose(); renderer = null; scene = null; camInput.leaveFlight(); camera = null; orthoCamera = null;
   });
 
@@ -580,20 +592,60 @@
     }
     lastMotionPoseKey = poseKey;
   });
-  $effect(() => { const p = pose; if (rigCtrl.rig && !is2DFallback) rigCtrl.rig.applyPose(p); });
-  $effect(() => { const o = oralState; if (rigCtrl.rig && o && !is2DFallback) rigCtrl.rig.setOralState?.(o); });
-  $effect(() => { const f = furnitureId; if (rigCtrl.rig && f && !is2DFallback) alignRigToFurniture(rigCtrl.rig, f); });
-  $effect(() => { const a = animationState; if (rigCtrl.rig && a && !is2DFallback) rigCtrl.rig.setAnimationState?.(a); });
-  $effect(() => { const { fingernails, toenails } = palette; if (rigCtrl.rig && !is2DFallback) rigCtrl.rig.setNailFinishes?.({ fingernails, toenails }); });
-  $effect(() => { const mk = makeupConfig; if (rigCtrl.rig && mk && !is2DFallback) rigCtrl.rig.setMakeup?.(mk); });
-  $effect(() => { const pb = playback; if (rigCtrl.rig && pb && !is2DFallback) rigCtrl.rig.setPlayback?.(pb); });
-  $effect(() => { const dbg = debugOverlay; if (rigCtrl.rig && dbg && !is2DFallback) rigCtrl.rig.setDebugOverlay?.(dbg); });
-  $effect(() => { const ex = expressionOverride; if (rigCtrl.rig && ex && !is2DFallback) rigCtrl.rig.setExpression?.(ex); });
+  $effect(() => { const p = pose; if (rigCtrl.rig && !is2DFallback) { rigCtrl.rig.applyPose(p); rigSceneVersion++; } });
+  $effect(() => { const o = oralState; if (rigCtrl.rig && o && !is2DFallback) { rigCtrl.rig.setOralState?.(o); rigSceneVersion++; } });
+  $effect(() => { const f = furnitureId; if (rigCtrl.rig && f && !is2DFallback) { alignRigToFurniture(rigCtrl.rig, f); rigSceneVersion++; } });
+  $effect(() => { const a = animationState; if (rigCtrl.rig && a && !is2DFallback) { rigCtrl.rig.setAnimationState?.(a); rigSceneVersion++; } });
+  $effect(() => { const { fingernails, toenails } = palette; if (rigCtrl.rig && !is2DFallback) { rigCtrl.rig.setNailFinishes?.({ fingernails, toenails }); rigSceneVersion++; } });
+  $effect(() => { const mk = makeupConfig; if (rigCtrl.rig && mk && !is2DFallback) { rigCtrl.rig.setMakeup?.(mk); rigSceneVersion++; } });
+  $effect(() => { const pb = playback; if (rigCtrl.rig && pb && !is2DFallback) { rigCtrl.rig.setPlayback?.(pb); rigSceneVersion++; } });
+  $effect(() => { const dbg = debugOverlay; if (rigCtrl.rig && dbg && !is2DFallback) { rigCtrl.rig.setDebugOverlay?.(dbg); rigSceneVersion++; } });
+  $effect(() => { const ex = expressionOverride; if (rigCtrl.rig && ex && !is2DFallback) { rigCtrl.rig.setExpression?.(ex); rigSceneVersion++; } });
+  $effect(() => { void [sculpting, clothing, touchToolMode, sectionOpen, inspection]; rigSceneVersion++; });
   $effect(() => { void [snapping, viewAngleSet, autoSpin]; camInput.markSettlePending(); });
   $effect(() => { if (!canFly) camInput.leaveFlight(); });
   $effect(() => { camInput.applyPresetOrbit(cameraMode, initialYawDeg, initialPitchDeg); });
   const reviewScope = $derived(reviewMode ? String(palette.age) + '/' + palette.dressState : '');
   $effect(() => { if (reviewScope) { void importedBuffer; void rendererKind; clearReference(); } });
+
+  function refreshCompareModes() {
+    if (disposed || paired || importedBuffer || !renderer || !scene || !camera || !orthoCamera || !rigCtrl.rig) return;
+    compareBusy = true;
+    try {
+      const effPitch = isFlat2D && !flat2DTiltUnlocked && !cameraMode.startsWith('port-') && cameraMode !== 'perineal' ? 0 : camInput.pitch;
+      compareSnapshots = captureCompareModeSnapshots({
+        renderer, scene, camera, orthoCamera, rig: rigCtrl.rig, lineartPass: getLineartPass(), inkColorScratch: lineArtInk,
+        hemiLight, keyLight, rimLight, fillLight, floorGroup: rigCtrl.floorGroup, shadowMesh: rigCtrl.shadow?.mesh ?? null,
+        palette, pose, art, playerLabel, cameraMode, inspectionPortId,
+        yawDeg: camInput.yaw, pitchDeg: effPitch, zoom: camInput.zoom, panX: camInput.panX, panY: camInput.panY, focusPoint,
+        flat2DStyle, flat2DFraming, flat2DShowVitals, flat2DShowSkeleton, showTailAside,
+        drawingSeconds, animElapsed: drawingSeconds, animationState, oralState, makeupConfig, expressionOverride,
+        redrawMain: () => { reset2DPaintCache(); drawFrame(performance.now()); },
+      });
+    } finally { compareBusy = false; }
+  }
+  const activeCompareMode = $derived<CompareModeId>(spritesOpen ? 'sprite' : illustrated ? '2d' : isFlat2D ? '2.5d' : '3d');
+  const compareSig = $derived(compareModeSignature({
+    styleId: activeRenderStyleId, flat2DStyle, flat2DFraming, cameraMode, yawDeg, pitchDeg, zoom: camInput.zoom,
+    speciesModel: palette.speciesModel, coatColor: palette.coatColor, coatHex: palette.speciesPigment?.base,
+    markingHex: palette.speciesPigment?.accent, markingPattern: palette.speciesPigment?.motif,
+    topStyle: palette.topStyle, bottomStyle: palette.bottomStyle, dressState: palette.dressState,
+    hairStyle: palette.hairStyle, expression: expressionOverride ?? palette.expression, bodyLoop: animationState?.bodyLoop,
+    showVitals: flat2DShowVitals, showSkeleton: flat2DShowSkeleton,
+  }));
+  $effect(() => {
+    void compareSig;
+    if (!compareModesOpen || paired || importedBuffer || autoSpin || compact) return;
+    if (compareTimer) clearTimeout(compareTimer);
+    compareTimer = setTimeout(() => { compareTimer = null; if (compareModesOpen && !camInput.dragging && !autoSpin) refreshCompareModes(); }, 220);
+    return () => { if (compareTimer) { clearTimeout(compareTimer); compareTimer = null; } };
+  });
+  function selectCompareMode(id: CompareModeId) {
+    if (id === 'sprite') { spritesInit = { angleSet: 'top-down-8', clip: 'walk', polishOpen: false }; spritesOpen = true; }
+    else if (id === '2d') rendererKind = 'drawing';
+    else if (id === '2.5d') rendererKind = '2d';
+    else rendererKind = '3d';
+  }
 
   function clearReference() { revision++; reference = null; compareMessage = ''; }
   function matchReference() { if (reference) { onMatchCamera?.(reference.mode); void restoreView(reference.view); } }
@@ -733,6 +785,9 @@
       {#if spritesOpen && !paired && !importedBuffer}
         <SpritePreview {palette} style={art} makeup={makeupConfig} expression={expressionOverride} name={playerLabel} initialAngleSet={spritesInit.angleSet} initialClip={spritesInit.clip} initialPolishOpen={spritesInit.polishOpen} download={triggerStageDownload} close={() => (spritesOpen = false)} />
       {/if}
+      {#if compareModesOpen && !paired && !importedBuffer}
+        <StageModeCompare snapshots={compareSnapshots} activeMode={activeCompareMode} styleLabel={activeRenderStyle.label} {yawDeg} busy={compareBusy} onSelect={selectCompareMode} onRefresh={refreshCompareModes} onClose={() => (compareModesOpen = false)} />
+      {/if}
       <StageViewPanel
         openSprites={() => { spritesInit = { angleSet: 'top-down-8', clip: 'walk', polishOpen: false }; spritesOpen = true; }}
         openPolish2D={() => { const s = angleSetsFor('sprite').map((x) => x.id); spritesInit = { angleSet: s.includes(viewAngleSet) ? viewAngleSet : 'side-scroller', clip: liveClipFromAnimationState(animationState, pose) ?? 'idle', polishOpen: true }; spritesOpen = true; }}
@@ -749,7 +804,7 @@
         exportGlb={() => { if (rigCtrl.rig) void runExport('glb', () => exportStageGlb({ rig: rigCtrl.rig!, camera, playerLabel })); }}
         exportAiKit={() => { if (renderer && scene && camera && rigCtrl.rig) void runExport('kit', () => exportStageAiKit({ renderer: renderer!, scene: scene!, camera: camera!, rig: rigCtrl.rig!, playerLabel, visualSpec, palette })); }}
         exportVideoSeq={() => { if (renderer && scene && camera && rigCtrl.rig) void runExport('seq', () => exportStageVideoSeq({ renderer: renderer!, scene: scene!, camera: camera!, rig: rigCtrl.rig!, playerLabel })); }}
-        bind:flightSpeed bind:autoSpin bind:viewExportOpen bind:flat2DTiltUnlocked bind:flat2DFraming bind:flat2DShowVitals bind:flat2DShowSkeleton bind:passMode bind:mobileToolsOpen
+        bind:flightSpeed bind:autoSpin bind:viewExportOpen bind:flat2DTiltUnlocked bind:flat2DFraming bind:flat2DShowVitals bind:flat2DShowSkeleton bind:passMode bind:mobileToolsOpen bind:compareModesOpen
       />
     {/if}
   </div>

@@ -37,7 +37,16 @@
     wingMount: 'auto',
     surfaceMedium: 'auto',
     legStance: 'auto',
+    coatHex: '',
+    markingHex: '',
+    markingPattern: 'auto' as const,
   } as const;
+
+  function coatPreset(speciesId: keyof typeof SPECIES_COAT_TYPES, coatTypeId: string) {
+    const t = SPECIES_COAT_TYPES[speciesId]?.find((c) => c.id === coatTypeId);
+    if (!t) return { coatColor: 'species-palette' as const, coatHex: '', markingHex: '', markingPattern: 'auto' as const };
+    return { coatColor: 'species-palette' as const, coatHex: t.base, markingHex: t.accent, markingPattern: (t.pattern ?? 'auto') as CharacterVisualSpec['markingPattern'] };
+  }
 
   const SPECIES_PRESETS = [
     {
@@ -50,23 +59,23 @@
     },
     {
       label: 'Anthro Wolf',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-canine' as const, coatColor: 'silver-wolf' as const, tailStyle: 'canine-bushy' as const },
+      spec: { ...SPECIES_RESET, speciesModel: 'anthro-canine' as const, ...coatPreset('anthro-canine', 'timber'), tailStyle: 'canine-bushy' as const },
     },
     {
       label: 'Anthro Cat',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-feline' as const, coatColor: 'golden-tabby' as const, tailStyle: 'feline-slender' as const },
+      spec: { ...SPECIES_RESET, speciesModel: 'anthro-feline' as const, ...coatPreset('anthro-feline', 'ginger'), tailStyle: 'feline-slender' as const },
     },
     {
       label: 'Anthro Horse',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-equine' as const, coatColor: 'chestnut-bay' as const, tailStyle: 'equine-flowing' as const },
+      spec: { ...SPECIES_RESET, speciesModel: 'anthro-equine' as const, ...coatPreset('anthro-equine', 'chestnut'), tailStyle: 'equine-flowing' as const },
     },
     {
       label: 'Anthro Dragon',
-      spec: { ...SPECIES_RESET, speciesModel: 'dragonkin' as const, coatColor: 'emerald-scale' as const, tailStyle: 'draconic-ridged' as const },
+      spec: { ...SPECIES_RESET, speciesModel: 'dragonkin' as const, ...coatPreset('dragonkin', 'emerald'), tailStyle: 'draconic-ridged' as const },
     },
     {
       label: 'Anthro Bunny',
-      spec: { ...SPECIES_RESET, speciesModel: 'anthro-lagomorph' as const, coatColor: 'snow-white' as const, tailStyle: 'lagomorph-fluffy' as const },
+      spec: { ...SPECIES_RESET, speciesModel: 'anthro-lagomorph' as const, ...coatPreset('anthro-lagomorph', 'white'), tailStyle: 'lagomorph-fluffy' as const },
     },
     {
       label: 'Synthetic Android',
@@ -78,7 +87,7 @@
     },
     {
       label: 'Lamia / Naga',
-      spec: { ...SPECIES_RESET, speciesModel: 'lamia-naga' as const, coatColor: 'emerald-scale' as const, tailStyle: 'serpentine-trunk' as const },
+      spec: { ...SPECIES_RESET, speciesModel: 'lamia-naga' as const, ...coatPreset('lamia-naga', 'jade'), tailStyle: 'serpentine-trunk' as const },
     },
     {
       label: 'Merfolk',

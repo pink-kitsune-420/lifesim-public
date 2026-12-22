@@ -17,7 +17,7 @@ import { contourLimb } from './contour-limb';
 import { torsoEdgesAt, type TorsoSheet } from './model-sheet-2d';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { hidesHumanEars } from './animal-face-2d';
-import { drawnLimbSkin, footKindFor } from './species-surface-2d';
+import { drawnLimbSkin, footKindFor, paintFaceCoatMarkings2D, paintLimbCoatMarkings2D, paintTorsoCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 /**
  * Where the garment's centre line (buttons, lapels, neckline) sits across the trunk at this turn, in px from
  * the spine (screen-right positive). The drawn offset is 8.2 shell units (a shell unit is 1/16 of 0.53 ×
@@ -112,7 +112,8 @@ export function illustrator(
     rim = r.rimColor;
   const shade = (color: string, t = 0.48) => mix(color, ink, t * (0.55 + r.shading * 0.7));
   const lit = (color: string, t = 0.32) => mix(color, rim, t * (0.55 + r.rimLight * 0.7));
-  const accent = paper ? '#ecb955' : mix('#facb89', rim, 0.28);
+  const accent = mix('#facb89', rim, 0.28);
+  const coatMarking = resolveCoatMarkings2D(p, style);
   const yaw = Math.sin(f.viewYawRad) * (f.flipX ? -1 : 1);
   const tilt = drawingTilt(f.viewPitchRad);
   const above = Math.max(0, tilt);
@@ -130,7 +131,7 @@ export function illustrator(
     r.line <= 0.04
       ? 0
       : (animeOutlineWidth(style, f.scalePx) / Math.max(0.1, unit)) *
-        (kind === 'ink' ? 0.88 : paint ? 0.36 : cel ? 0.68 : 0) *
+        (kind === 'ink' ? 0.88 : paper ? 0.78 : paint ? 0.36 : cel ? 0.68 : 0) *
         zScale;
   function path(d: string, fill: Fill, width = 0, stroke = ink) {
     const shape = new Path2D(d);
@@ -174,7 +175,7 @@ export function illustrator(
     c.lineJoin = paper ? 'bevel' : 'round';
   }
   // Each segment has its own length, taper, cuff and near/far value.
-  function segment(a: Rig2DPoint, b: Rig2DPoint, w: number, v: number, color: string, cuff: boolean) {
+  function segment(a: Rig2DPoint, b: Rig2DPoint, w: number, v: number, color: string, cuff: boolean, bare = false) {
     const h = Math.max(0.15, Math.hypot(b.x - a.x, b.y - a.y) / unit);
     place(a.x, a.y, Math.atan2(a.x - b.x, b.y - a.y));
     const d = paper
@@ -182,6 +183,20 @@ export function illustrator(
       : `M${-w} 0 C${-w} ${-1.33 * w} ${w} ${-1.33 * w} ${w} 0 Q${w * 1.13} ${h * 0.32} ${v} ${h} Q0 ${h + 1.65 * v} ${-v} ${h} Q${-w * 1.08} ${h * 0.36} ${-w} 0Z`;
     const shape = path(d, wash(color, -w, 0, w, h * 0.07), outline * 0.67, shade(color, 0.82));
     c.clip(shape);
+    if (bare && coatMarking) {
+      paintLimbCoatMarkings2D(c, coatMarking, {
+        ax: 0,
+        ay: 0,
+        bx: 0,
+        by: h * 0.5,
+        ex: 0,
+        ey: h,
+        radius: (w + v) * 0.5,
+        isLeg: false,
+        side: 'l',
+        yaw,
+      });
+    }
     if (!paper && h > 9) {
       path(`M${-w} ${h * 0.67} l${w * 1.42} ${h * 0.13} L${-w} ${h * 0.74}Z`, alpha(ink, 0.24 * r.shading));
       line(`M${-w * 0.78} 0 Q${-w} ${h * 0.42} ${-v * 0.76} ${h * 0.74}`, alpha(rim, r.rimLight * 0.36), 0.55 * zScale);
@@ -189,7 +204,7 @@ export function illustrator(
     if (cuff) {
       c.fillStyle = shade(color, 0.6);
       c.fillRect(-w * 1.6, h - 3.9, w * 3.2, 8);
-      line(`M${-w} ${h - 3.3} h${w * 2}`, paper ? accent : lit(color, 0.23), 0.83 * zScale);
+      line(`M${-w} ${h - 3.3} h${w * 2}`, paper ? shade(color, 0.74) : lit(color, 0.23), 0.83 * zScale);
     }
     c.restore();
   }
@@ -201,10 +216,25 @@ export function illustrator(
     const bareColor = side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.24);
     const w = f.bones[side + 'UpperArm']!.radiusStart / unit;
     if (vector) {
+      const startPt = sheet ? sleeveStart(f, side) : a;
+      const paintArmMark = coatMarking
+        ? (ctx: CanvasRenderingContext2D) =>
+            paintLimbCoatMarkings2D(ctx, coatMarking, {
+              ax: startPt.x,
+              ay: startPt.y,
+              bx: b.x,
+              by: b.y,
+              ex: e.x,
+              ey: e.y,
+              radius: w * unit,
+              isLeg: false,
+              side,
+              yaw,
+            })
+        : undefined;
       if (isShortSleeve) {
         // Draw bare arm first, then cap the upper half with a contoured short T-shirt / dress sleeve.
-        contourLimb(c, sheet ? sleeveStart(f, side) : a, b, e, unit, w, bareColor, ink, rim, outline, r, shape, false, paint, true);
-        const startPt = sheet ? sleeveStart(f, side) : a;
+        contourLimb(c, startPt, b, e, unit, w, bareColor, ink, rim, outline, r, shape, false, paint, true, paintArmMark);
         const sleeveEnd: Rig2DPoint = {
           x: startPt.x + (b.x - startPt.x) * 0.56,
           y: startPt.y + (b.y - startPt.y) * 0.56,
@@ -219,12 +249,12 @@ export function illustrator(
         path(sd, wash(sleeveCol, -rw, 0, rw, len * 0.15), outline * 0.66, shade(sleeveCol, 0.82));
         c.restore();
       } else {
-        contourLimb(c, sheet ? sleeveStart(f, side) : a, b, e, unit, w, baseColor, ink, rim, outline, r, shape, false, paint, isTank);
+        contourLimb(c, startPt, b, e, unit, w, baseColor, ink, rim, outline, r, shape, false, paint, isTank, paintArmMark);
       }
     } else {
       if (isShortSleeve) {
-        segment(a, b, w * 1.31, w * 0.99, bareColor, false);
-        segment(b, e, w, w * 0.68, bareColor, false);
+        segment(a, b, w * 1.31, w * 0.99, bareColor, false, true);
+        segment(b, e, w, w * 0.68, bareColor, false, true);
         const sleeveEnd: Rig2DPoint = {
           x: a.x + (b.x - a.x) * 0.56,
           y: a.y + (b.y - a.y) * 0.56,
@@ -232,13 +262,9 @@ export function illustrator(
         };
         segment(a, sleeveEnd, w * 1.36, w * 1.12, side === near ? lit(top, 0.045) : shade(top, 0.34), false);
       } else {
-        segment(a, b, w * 1.31, w * 0.99, baseColor, false);
-        segment(b, e, w, w * 0.68, baseColor, !isTank);
+        segment(a, b, w * 1.31, w * 0.99, baseColor, false, isTank);
+        segment(b, e, w, w * 0.68, baseColor, !isTank, isTank);
       }
-    }
-    if (paper) {
-      oval(b.x, b.y, unit * 1.38, unit * 1.38, accent);
-      oval(b.x, b.y, unit * 0.63, unit * 0.63, shade(top));
     }
     place(e.x, e.y, Math.atan2(b.x - e.x, e.y - b.y));
     c.scale(side === 'l' ? 1 : -1, 1);
@@ -266,7 +292,24 @@ export function illustrator(
     const legCol = isSkirt || isShorts ? (side === near ? lit(limbSkin, 0.04) : shade(limbSkin, 0.24)) : side === near ? lit(pants, 0.08) : shade(pants, 0.36);
     const w = f.bones[side + 'Thigh']!.radiusStart / unit;
     if (vector) {
-      contourLimb(c, hip, knee, foot, unit, w, legCol, ink, rim, outline, r, shape, true, paint, isSkirt || isShorts);
+      const bareLeg = isSkirt || isShorts;
+      const paintLegMark =
+        bareLeg && coatMarking
+          ? (ctx: CanvasRenderingContext2D) =>
+              paintLimbCoatMarkings2D(ctx, coatMarking, {
+                ax: hip.x,
+                ay: hip.y,
+                bx: knee.x,
+                by: knee.y,
+                ex: foot.x,
+                ey: foot.y,
+                radius: w * unit,
+                isLeg: true,
+                side,
+                yaw,
+              })
+          : undefined;
+      contourLimb(c, hip, knee, foot, unit, w, legCol, ink, rim, outline, r, shape, true, paint, bareLeg, paintLegMark);
       if (isShorts) {
         const shortEnd: Rig2DPoint = {
           x: hip.x + (knee.x - hip.x) * 0.5,
@@ -283,8 +326,9 @@ export function illustrator(
         c.restore();
       }
     } else {
-      segment(hip, knee, w * 1.11, w * 0.77, legCol, false);
-      segment(knee, foot, w * 0.78, w * 0.52, legCol, !isSkirt && !isShorts);
+      const bareLeg = isSkirt || isShorts;
+      segment(hip, knee, w * 1.11, w * 0.77, legCol, false, bareLeg);
+      segment(knee, foot, w * 0.78, w * 0.52, legCol, !bareLeg, bareLeg);
       if (isShorts) {
         const shortEnd: Rig2DPoint = {
           x: hip.x + (knee.x - hip.x) * 0.5,
@@ -294,7 +338,9 @@ export function illustrator(
         segment(hip, shortEnd, w * 1.16, w * 0.92, side === near ? lit(pants, 0.08) : shade(pants, 0.36), false);
       }
     }
-    if (paper) oval(knee.x, knee.y, 1.55 * unit, 1.55 * unit, accent);
+    if (paper && !isSkirt && !isShorts) {
+      line(`M${knee.x - 1.4 * unit} ${knee.y} L${knee.x + 1.4 * unit} ${knee.y - 0.5 * unit}`, alpha(ink, 0.24), 0.75 * zScale);
+    }
     place(foot.x, foot.y);
     c.scale(Math.abs(yaw) < 0.1 ? (side === 'l' ? 1 : -1) : dir * (0.55 + 0.58 * Math.abs(yaw)), 1);
     if (feet === 'shoe') {
@@ -311,7 +357,7 @@ export function illustrator(
       if (soleDepth > 0) {
         path(`M-5 6 L15 ${6 - soleDepth} Q14 ${6 + soleDepth * 0.4} 5 ${6 + soleDepth * 0.25} Q-5 ${6 + soleDepth * 0.3} -5 6Z`, shade(shoe, 0.66));
       }
-      line(`M-5 5.4 Q${5 + topDepth} ${5.4 + toe * 0.5 + topDepth * 1.18} 14 ${5.4 + toe}`, paper ? accent : shade(shoe, 0.65), (paper ? 1.6 : 1.1) * zScale);
+      line(`M-5 5.4 Q${5 + topDepth} ${5.4 + toe * 0.5 + topDepth * 1.18} 14 ${5.4 + toe}`, shade(shoe, 0.65), (paper ? 1.25 : 1.1) * zScale);
       line(`M4.8 ${-1 + toe * 0.2} L2 ${1 + toe * 0.2} M7 ${toe * 0.4} L4 ${2 + toe * 0.4}`, shade(shoe, 0.58), 0.48 * zScale);
     } else if (feet === 'hoof') {
       // A hoof below the coat: the coronet band, then a dark keratin wall sloping to the toe.
@@ -405,9 +451,12 @@ export function illustrator(
       place(shoulderX, shoulderY, Math.atan2(j.head.x - shoulderX, shoulderY - j.head.y));
       const neck = path(`M-7 1 Q-4 -5 -4.7 ${-n} H4.7 Q4 -5 7 1 Q0 6 -7 1Z`, skin, outline * 0.65, shade(skin, 0.75));
       c.clip(neck);
+      if (coatMarking) {
+        paintTorsoCoatMarkings2D(c, coatMarking, { cx: 0, shY: -n, waistY: -n * 0.5, hipY: -1, crotchY: 2, shHalf: 6, hipHalf: 6.5, yaw, isBackView: back });
+      }
       path(`M-8 ${-n} H8 L8 -8 Q-1 -2 -8 -5Z`, shade(skin, 0.33));
       c.restore();
-    } else segment(j.head, { x: shoulderX, y: shoulderY, z: 0 }, 4.7, 5.6, shade(skin, 0.14), false);
+    } else segment(j.head, { x: shoulderX, y: shoulderY, z: 0 }, 4.7, 5.6, shade(skin, 0.14), false, true);
     const h = Math.max(11, Math.hypot(j.hips.x - shoulderX, j.hips.y - shoulderY) / unit);
     const w = (f.shoulderWidthPx * 0.53) / unit,
       b = (f.hipWidthPx * 0.55) / unit;
@@ -472,9 +521,18 @@ export function illustrator(
       path(`M-22 -14 H22 V4 Q0 ${4 - 14 * above} -22 4Z`, alpha(lit(top, 0.55), above));
     }
     if (paper) {
-      path('M-17 0 L7 41 17 18 18 60 -20 60Z', shade(top, 0.35));
-      path('M-19 36 L21 28 20 36 -19 44Z', lit(top, 0.32));
-      line('M-16 47 L4 50 18 45', accent, 1.25 * zScale);
+      path('M-17 0 L7 41 17 18 18 60 -20 60Z', shade(top, 0.32));
+      c.fillStyle = alpha(ink, 0.16 * r.shading);
+      for (let hy = 14; hy <= 44; hy += 6) {
+        for (let hx = -13; hx <= 2; hx += 6) {
+          if (hy > hx * 1.4 + 26) {
+            c.beginPath();
+            c.arc(hx + ((hy / 6) % 2) * 2.5, hy, 1.05, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+      }
+      line(`M-16 47 Q0 ${51 + 16 * tilt} 16 46`, shade(top, 0.56), 1.15 * zScale);
     } else {
       path('M-20 13 Q-11 24 6 21 Q-10 30 -16 26Z M17 30 Q9 38 -6 38 L17 34Z M-16 35 Q-5 43 4 44 Q-11 44 -16 41Z', alpha(ink, r.shading * 0.32));
       line('M-12 32 Q-10 38 -1 40 M4 23 Q10 22 14 18 M-11 47 Q-4 49 10 47', alpha(rim, 0.26 * r.rimLight), 0.54 * zScale);
@@ -522,7 +580,7 @@ export function illustrator(
         }
         path(
           paper ? 'M-10 -4 L0 1 -4 10 -12 -2Z M10 -4 L0 1 4 10 12 -2Z' : 'M-7 -4 L0 2 -3 8 -10 -1Z M7 -4 L0 2 3 8 10 -1Z',
-          paper ? accent : vector ? '#fff2db' : lit(top, 0.33),
+          paper ? lit(top, 0.28) : vector ? '#fff2db' : lit(top, 0.33),
           bodyOutline * 0.62,
         );
         if (cel || kind === 'ink') path('M0 0 L2.5 4 1 6 2 14 0 17 -2 14 -1 6 -2.5 4Z', accent, bodyOutline * 0.62);
@@ -649,6 +707,7 @@ export function illustrator(
         c.fillRect(-100, -100, 200, 220);
       }
       if (cel) path('M-99 -38 L-33 -5 -11 -20 9 0 30 -11 85 4 90 -100 -100 -100Z', alpha(ink, 0.21));
+      if (coatMarking) paintFaceCoatMarkings2D(c, coatMarking, { yaw: headYaw, scale: 1, isMuzzled: false, isBackView: back });
       const faceTilt = tilt * Math.sqrt(1 - turn * turn);
       c.translate(0, 84 * faceTilt);
       c.scale(1, Math.sqrt(1 - faceTilt ** 2));
@@ -678,7 +737,6 @@ export function illustrator(
         const ear = profile ? -11 : -80;
         oval(ear, 18, 14, 21, skin, -0.24);
         line(`M${ear - 5} 13 q6 -11 11 5 l-6 6`, shade(skin, 0.36), 3.6);
-        if (paper) oval(ear, 41, 7, 7, accent);
       }
     }
     if (back) oval(0, -7, 101, 107, wash(hair, -64, -88, 88, 79));

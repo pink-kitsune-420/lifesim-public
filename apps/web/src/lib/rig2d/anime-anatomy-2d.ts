@@ -6,7 +6,7 @@ import type {SurfaceLight} from './surface-light';
 
 import { effectiveHairDensity, gradeHex, hairVisualStage, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import { drawnPitchRad, type Rig2DActorFrame, type Rig2DBoneSegment, type Rig2DPoint } from './rig2d-skeleton';
-import { footKindFor } from './species-surface-2d';
+import { footKindFor, paintLimbCoatMarkings2D, paintTorsoCoatMarkings2D, resolveCoatMarkings2D, type CoatMarkingSpec } from './species-surface-2d';
 import {
   animeOutlineWidth,
   clamp,
@@ -204,6 +204,8 @@ export function drawAnimeJointedLimb(
     armAxillaCrease?: { torso: Path2D; strength: number; trunkX: number };
     /** Model-sheet flesh edges in px along the 2D normal, [neg, pos], at station t of each bone. */
     edges?: { upper: (t: number) => [number, number]; lower: (t: number) => [number, number] };
+    /** Optional deterministic 2D coat markings clipped inside bare limb silhouettes. */
+    coatMarking?: CoatMarkingSpec | null;
   },
 ): Path2D | undefined {
   const ux = upper.end.x - upper.start.x;
@@ -595,6 +597,20 @@ export function drawAnimeJointedLimb(
   const shadowDir = (unx + lnx) * 0.38 + (uny + lny) * 0.32 >= 0 ? 1 : -1;
   ctx.save();
   ctx.clip();
+  if (isSkin && limbOpts?.coatMarking) {
+    paintLimbCoatMarkings2D(ctx, limbOpts.coatMarking, {
+      ax: upper.start.x,
+      ay: upper.start.y,
+      bx: j.x,
+      by: j.y,
+      ex: lower.end.x,
+      ey: lower.end.y,
+      radius: (upper.radiusStart + rJ + lower.radiusEnd) / 3,
+      isLeg,
+      side: limbOpts.side ?? 'l',
+      yaw: limbOpts.sinYaw ?? 0,
+    });
+  }
   const avgR = (upper.radiusStart + rJ * 2 + lower.radiusEnd) * 0.25;
   // The form-shadow band starts at the limb root and fades in along the bone, so it melts into
   // the trunk instead of ending in a round cap that reads as a pale patch above it.
@@ -1445,6 +1461,21 @@ export function drawAnimeTorsoAndPelvis(
   ctx.save();
   traceUnifiedBody();
   ctx.clip();
+
+  const torsoCoatMarking = resolveCoatMarkings2D(palette, style);
+  if (torsoCoatMarking) {
+    paintTorsoCoatMarkings2D(ctx, torsoCoatMarking, {
+      cx: cxW,
+      shY,
+      waistY,
+      hipY,
+      crotchY,
+      shHalf,
+      hipHalf,
+      yaw: Math.sin(frame.viewYawRad) * (frame.flipX ? -1 : 1),
+      isBackView: isBack,
+    });
+  }
 
   if (style.render.cel) {
     // Curved anatomical form shadow replacing straight vertical rect cut

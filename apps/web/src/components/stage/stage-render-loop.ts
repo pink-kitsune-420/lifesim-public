@@ -92,7 +92,13 @@ export function drawsPoseFromJoints(joints: ReturnType<Rig3DInstance['getJointWo
   return puppetDrawsTrunk(pelvis, joints.neck);
 }
 
+let last2DPaintKey = '';
+export function reset2DPaintCache(): void {
+  last2DPaintKey = '';
+}
+
 export function clearOverlay2DSurface(canvas: HTMLCanvasElement | null): void {
+  last2DPaintKey = '';
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   if (ctx && canvas.width && canvas.height) {
@@ -399,6 +405,7 @@ export interface SingleActorFrameParams {
   fabricBlockedByTrack: boolean;
   stepDt: number;
   stepAdvanced?: boolean;
+  idCacheVersion?: number;
   dt: number;
   animElapsed: number;
   drawingSeconds: number;
@@ -689,6 +696,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     (p.flat2DStyle !== 'auto' || effectiveOverlayPass !== 'none');
 
   if (polishRes.frame && p.overlay2DCanvasEl && p.passMode === 'color' && !interiorActive) {
+    last2DPaintKey = '';
     const lp = polishRes.frame;
     if (decision.draw) {
       paintDrawingSurface({
@@ -743,46 +751,52 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
       });
     }
   } else if (decision.draw && p.overlay2DCanvasEl && p.passMode === 'color' && !interiorActive) {
-    paintDrawingSurface({
-      surface: p.overlay2DCanvasEl,
-      cw,
-      ch,
-      flat2DStyle: p.flat2DStyle,
-      flat2DFraming: p.flat2DFraming,
-      artRender: p.art.render,
-      paint: (ctx, illustration) =>
-        renderRig2DStage(ctx, {
-          width: cw,
-          height: ch,
-          style: p.art,
-          elapsedSeconds: p.drawingSeconds,
-          inspectionId: p.sectionTargetId ?? p.inspectionPortId,
-          primary: {
-            palette: p.palette,
-            pose: p.pose,
-            actorAge: p.palette.age,
-            actorId: p.palette.actorId,
-            yawDeg: -p.liveYaw,
-            animationState: p.animationState,
-            oralState: p.oralState,
-            expressionOverride: p.expressionOverride,
-            liveJoints3D: liveJoints,
-            pitchDeg: effPitchDeg,
-            legLoad: rig.getQuadrupedLoad?.(),
-            readRim: readRims(rig),
-            illustration,
-            tailAside: p.showTailAside,
-          },
-          cameraMode: p.cameraMode,
-          representationMode: p.flat2DFraming === 'auto' ? (styleProfile.chibiMode ? 'chibi' : 'anime') : p.flat2DFraming,
-          userZoom: p.liveZoom,
-          userPanX: -p.livePanX * ch * 0.5,
-          userPanY: p.livePanY * ch * 0.5,
-          showVitalsFx: p.flat2DShowVitals,
-          showSkeleton: p.flat2DShowSkeleton,
-        }),
-    });
+    const dpr2d = Math.min(window.devicePixelRatio || 1, 2);
+    const paintKey = `${p.idCacheVersion ?? -1}|${cw}|${ch}|${dpr2d}|${p.liveYaw.toFixed(2)}|${effPitchDeg.toFixed(2)}|${p.liveZoom.toFixed(3)}|${p.livePanX.toFixed(4)}|${p.livePanY.toFixed(4)}|${p.flat2DStyle}|${p.flat2DFraming}|${p.art.id}|${p.art.renderStyleId ?? ''}|${p.cameraMode}|${p.sectionTargetId ?? ''}|${p.inspectionPortId}|${p.flat2DShowVitals ? 1 : 0}|${p.flat2DShowSkeleton ? 1 : 0}|${p.showTailAside ? 1 : 0}|${p.drawingSeconds.toFixed(4)}|${p.expressionOverride ?? ''}`;
+    if (p.stepAdvanced !== false || p.idCacheVersion === undefined || paintKey !== last2DPaintKey) {
+      last2DPaintKey = paintKey;
+      paintDrawingSurface({
+        surface: p.overlay2DCanvasEl,
+        cw,
+        ch,
+        flat2DStyle: p.flat2DStyle,
+        flat2DFraming: p.flat2DFraming,
+        artRender: p.art.render,
+        paint: (ctx, illustration) =>
+          renderRig2DStage(ctx, {
+            width: cw,
+            height: ch,
+            style: p.art,
+            elapsedSeconds: p.drawingSeconds,
+            inspectionId: p.sectionTargetId ?? p.inspectionPortId,
+            primary: {
+              palette: p.palette,
+              pose: p.pose,
+              actorAge: p.palette.age,
+              actorId: p.palette.actorId,
+              yawDeg: -p.liveYaw,
+              animationState: p.animationState,
+              oralState: p.oralState,
+              expressionOverride: p.expressionOverride,
+              liveJoints3D: liveJoints,
+              pitchDeg: effPitchDeg,
+              legLoad: rig.getQuadrupedLoad?.(),
+              readRim: readRims(rig),
+              illustration,
+              tailAside: p.showTailAside,
+            },
+            cameraMode: p.cameraMode,
+            representationMode: p.flat2DFraming === 'auto' ? (styleProfile.chibiMode ? 'chibi' : 'anime') : p.flat2DFraming,
+            userZoom: p.liveZoom,
+            userPanX: -p.livePanX * ch * 0.5,
+            userPanY: p.livePanY * ch * 0.5,
+            showVitalsFx: p.flat2DShowVitals,
+            showSkeleton: p.flat2DShowSkeleton,
+          }),
+      });
+    }
   } else if (p.isFlat2D && orthoCamera && p.passMode === 'color' && !interiorActive) {
+    last2DPaintKey = '';
     const restoreFlat = beginFlatAnimeScenePass(
       scene,
       {
@@ -805,6 +819,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
         inkColor: FLAT_ANIME_UNIFORMS.uFlatInkColor.value,
         inkGain: FLAT_ANIME_UNIFORMS.uFlatInkGain.value,
         enableCreaseLines: true,
+        idCacheVersion: p.idCacheVersion,
       });
       joints2D = projectJointsToScreen2D(rig.getJointWorldPositions(), orthoCamera, cw, ch);
     } finally {
@@ -830,6 +845,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
       animationState: p.animationState,
     });
   } else if (useStylized3DPass) {
+    last2DPaintKey = '';
     const restoreFlat = beginFlatAnimeScenePass(
       scene,
       {
@@ -855,6 +871,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
         lineartPass: p.getLineartPass(),
         inkColorScratch: p.lineArtInk,
         inkColor: FLAT_ANIME_UNIFORMS.uFlatInkColor.value,
+        idCacheVersion: p.idCacheVersion,
       });
     } finally {
       restoreFlat();
@@ -871,7 +888,15 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
     clearOverlay2DSurface(p.overlay2DCanvasEl);
     if (p.passMode === 'color' && !interiorActive) {
       p.ghosts.draw(renderer, scene, activeCam, [rig.root]);
-      renderLineArtOverlay3D({ renderer, scene, camera: activeCam, render: p.art.render, lineartPass: p.getLineartPass(), inkColorScratch: p.lineArtInk });
+      renderLineArtOverlay3D({
+        renderer,
+        scene,
+        camera: activeCam,
+        render: p.art.render,
+        lineartPass: p.getLineartPass(),
+        inkColorScratch: p.lineArtInk,
+        idCacheVersion: p.idCacheVersion,
+      });
     } else renderer.render(scene, activeCam);
   }
   endRender();

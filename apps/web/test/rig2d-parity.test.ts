@@ -248,3 +248,117 @@ describe('Phase 7: FlatAnimeLineartPass overlay & ID exclusions', () => {
     geo.dispose();
   });
 });
+
+describe('Phase 10: semi-realistic-illustrated & comic-halftone 2D puppet regression guard', () => {
+  it('removes legacy #ecb955 orange waist-band, sash, and elbow/knee/ear dots while keeping crisp ink outlines and halftone shadow', () => {
+    const prevPath2D = (globalThis as Record<string, unknown>).Path2D;
+    const prevDOMMatrix = (globalThis as Record<string, unknown>).DOMMatrix;
+    class MockPath2D {
+      constructor(public d = '') {}
+      addPath() {}
+    }
+    class MockDOMMatrix {
+      translate() { return this; }
+      rotate() { return this; }
+      scale() { return this; }
+    }
+    (globalThis as Record<string, unknown>).Path2D = MockPath2D;
+    (globalThis as Record<string, unknown>).DOMMatrix = prevDOMMatrix ?? MockDOMMatrix;
+
+    try {
+      for (const styleId of ['semi-realistic-illustrated', 'comic-halftone'] as const) {
+        const style = resolveArtStyle(styleId === 'comic-halftone' ? 'semi-realistic-illustrated' : styleId);
+        for (const [label, palOverrides] of [
+          ['tee+jeans', { topStyle: 'tee', bottomStyle: 'jeans', dressState: 'clothed' }],
+          ['jacket+jeans', { topStyle: 'jacket', bottomStyle: 'jeans', dressState: 'clothed' }],
+          ['hoodie+shorts', { topStyle: 'hoodie', bottomStyle: 'shorts', dressState: 'clothed' }],
+          ['dress', { topStyle: 'dress', bottomStyle: 'jeans', dressState: 'clothed' }],
+          ['skirt', { topStyle: 'tee', bottomStyle: 'skirt', dressState: 'clothed' }],
+          ['basewear', { topStyle: 'tee', bottomStyle: 'jeans', dressState: 'basewear' }],
+        ] as const) {
+          const palette = rigPaletteFromVisualSpec(
+            { topStyle: palOverrides.topStyle, bottomStyle: palOverrides.bottomStyle, shoeStyle: 'sneakers', hairStyle: 'wavy' },
+            { actorId: `paper-${styleId}-${label}`, age: 26, dressState: palOverrides.dressState },
+          );
+          const frame = evaluateRig2DFrame({
+            actorId: palette.actorId!,
+            pose: BUILTIN_POSES['studio-stand']!,
+            palette,
+            stageWidth: 400,
+            stageHeight: 400,
+            yawDeg: 0,
+          });
+          const colors: string[] = [];
+          const ellipses: Array<[number, number, number, number]> = [];
+          let arcCount = 0;
+          let strokedWithWidth = 0;
+          let activeFill = '';
+          let activeStroke = '';
+          let activeWidth = 0;
+          const grad = { addColorStop: vi.fn() };
+          const noop = vi.fn();
+          const ctx = {
+            save: noop,
+            restore: noop,
+            clearRect: noop,
+            fillRect: noop,
+            beginPath: noop,
+            closePath: noop,
+            moveTo: noop,
+            lineTo: noop,
+            bezierCurveTo: noop,
+            quadraticCurveTo: noop,
+            rect: noop,
+            roundRect: noop,
+            clip: noop,
+            translate: noop,
+            scale: noop,
+            rotate: noop,
+            transform: noop,
+            createRadialGradient: () => grad,
+            createLinearGradient: () => grad,
+            arc: () => { arcCount++; },
+            ellipse: (x: number, y: number, rx: number, ry: number) => { ellipses.push([x, y, rx, ry]); },
+            fill: () => { if (typeof activeFill === 'string') colors.push(activeFill.toLowerCase()); },
+            stroke: () => {
+              if (typeof activeStroke === 'string') colors.push(activeStroke.toLowerCase());
+              if (activeWidth > 0) strokedWithWidth++;
+            },
+            globalAlpha: 1,
+            lineCap: 'round',
+            lineJoin: 'round',
+            get fillStyle() { return activeFill; },
+            set fillStyle(v: unknown) { activeFill = typeof v === 'string' ? v : ''; },
+            get strokeStyle() { return activeStroke; },
+            set strokeStyle(v: unknown) { activeStroke = typeof v === 'string' ? v : ''; },
+            get lineWidth() { return activeWidth; },
+            set lineWidth(v: number) { activeWidth = v; },
+          } as unknown as CanvasRenderingContext2D;
+
+          const inst = illustrator(ctx, frame, palette, style, 'paper', false);
+          inst.backHair();
+          inst.arm('l');
+          inst.arm('r');
+          inst.leg('l');
+          inst.leg('r');
+          inst.body();
+          inst.head();
+
+          expect(colors.some((c) => c.includes('ecb955')), `${styleId} ${label} must not emit #ecb955`).toBe(false);
+          expect(strokedWithWidth, `${styleId} ${label} must keep graphic ink outlines`).toBeGreaterThan(0);
+          expect(arcCount, `${styleId} ${label} must draw halftone shadow dots`).toBeGreaterThan(0);
+
+          const joints = [frame.joints.lKnee, frame.joints.rKnee, frame.joints.lElbow, frame.joints.rElbow];
+          for (const [ex, ey] of ellipses) {
+            for (const jt of joints) {
+              expect(Math.hypot(ex - jt.x, ey - jt.y), `${styleId} ${label} must not draw joint rivet dot`).toBeGreaterThan(0.5);
+            }
+          }
+        }
+      }
+    } finally {
+      (globalThis as Record<string, unknown>).Path2D = prevPath2D;
+      (globalThis as Record<string, unknown>).DOMMatrix = prevDOMMatrix;
+    }
+  });
+});

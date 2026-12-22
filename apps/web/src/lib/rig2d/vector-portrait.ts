@@ -5,7 +5,7 @@ import type { ModelShape } from '@lifesim/images';
 import { drawingTilt, type Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
 import { animalJawMap, cheekTufts, drawMuzzle, hidesHumanEars, muzzleFacing, muzzleSpecFor } from './animal-face-2d';
-import { faceCountershade } from './species-surface-2d';
+import { faceCountershade, paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 import { animeOutlineWidth, dampedZoomScale, mixHexColors as mix, rgbaOf as alpha, clamp } from './anime-style-helpers';
 
 type Color = string | CanvasGradient;
@@ -325,6 +325,8 @@ export function portrait(
       c.fillStyle = g;
       c.fillRect(-110, -120, 220, 240);
     }
+    const coatMarking = resolveCoatMarkings2D(p, style);
+    if (coatMarking) paintFaceCoatMarkings2D(c, coatMarking, { yaw, scale: 1, isMuzzled: !!muzzle, isBackView: back });
     fill(
       `M-99 -48 L-20 -86 84 -51 89 -6 Q52 -8 24 -39 L34 -18 5 -42 Q-37 0 -67 -7 Q${P(-56, 61)} ${P(-9 + chin, 100)} H-102Z`,
       alpha(shade, paint ? 0.59 : 0.91),

@@ -8,6 +8,7 @@ import { resolveSpeciesCapabilities } from '../rig3d/species-registry';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
 import { deriveShadowColor, mixHexColors, animeOutlineWidth, rgbaOf } from './anime-style-helpers';
 import { muzzleSpecFor } from './animal-face-2d';
+import { paintRegionCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 
 // Work in projected centimetres. Use the same resolved plan as the mesh rig,
 // including explicit overrides, without requiring WebGL or a sprite atlas.
@@ -34,6 +35,7 @@ export function speciesLayers(
     style.render,
   );
   const accent = gradeHex(p.speciesPigment?.accent ?? pigment.accent, style.render);
+  const coatMarking = resolveCoatMarkings2D(p, style);
   const shade = deriveShadowColor(coat, style, 0.32),
     ink = deriveShadowColor(coat, style, 0.64);
   const light = mixHexColors(coat, '#fff5df', 0.42);
@@ -190,6 +192,12 @@ export function speciesLayers(
       ctx.bezierCurveTo(dx + 14, dy + tip * 2, 18, dy + tip * 4, 13, 14);
       ctx.lineTo(0, r);
       paint(coat);
+      if (coatMarking && (tailChain === 'reptilian-thick' || tailChain === 'mammalian' || tailChain === 'draconic')) {
+        ctx.save();
+        ctx.clip();
+        paintRegionCoatMarkings2D(ctx, coatMarking, { x: 0, y: -r * 1.4, w: dx + 14, h: Math.max(r * 3, Math.abs(dy) + r * 2.5), yaw });
+        ctx.restore();
+      }
       surface.tube(0, 0, dx, dy, r * 1.4, 0.77);
       if (tailChain === 'barbed') poly(accent, dx + 8, dy - 14, dx + 12, dy - 24, dx + 17, dy - 11);
       else if (tailChain === 'aquatic-shark') {
@@ -311,6 +319,9 @@ export function speciesLayers(
     const oblique = Math.min(1, span / 24);
     surface.volume(span * 0.49, bend, (fore + span + 16) * 0.72, depth * 0.254, 0.72 * intensity, 0, yaw > 0);
     ctx.clip();
+    if (coatMarking) {
+      paintRegionCoatMarkings2D(ctx, coatMarking, { x: -fore, y: topLine, w: fore + span + 16, h: belly - topLine, yaw });
+    }
     // Sculpted haunch sheen, flank tuck, and gaskin contour across all views
     surface.wash(span + 1.2 * oblique, topLine + depth * 0.115, 11.5, depth * 0.095, light, 0.34 * intensity, -0.24 * oblique);
     if (oblique > 0.04) {
@@ -667,6 +678,12 @@ export function speciesLayers(
       if (!fin) ctx.quadraticCurveTo(x + dir * 9, bottom * 0.96, x + dir * 11, bottom * 0.85);
       ctx.bezierCurveTo(bend - 1, bottom * 0.96, width + 9, bottom * 0.52, width, -3);
       paint(coat);
+      if (coatMarking) {
+        ctx.save();
+        ctx.clip();
+        paintRegionCoatMarkings2D(ctx, coatMarking, { x: -width - 10, y: -3, w: width * 2 + Math.abs(bend) + 32, h: bottom, yaw });
+        ctx.restore();
+      }
       surface.tube(0, 0, bend, bottom * 0.76, width, 0.82);
       ctx.beginPath();
       ctx.moveTo(-width * 0.5, 4);

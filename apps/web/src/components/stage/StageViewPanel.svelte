@@ -58,6 +58,7 @@
     angleSetId = $bindable('studio'),
     snapToViews = $bindable(true),
     showAiPolish2D = $bindable(true),
+    compareModesOpen = $bindable(false),
   }: {
     flying: boolean;
     canFly: boolean;
@@ -105,6 +106,7 @@
     mobileToolsOpen: boolean;
     angleSetId?: string;
     snapToViews?: boolean;
+    compareModesOpen?: boolean;
   } = $props();
   let fileInputEl = $state<HTMLInputElement | null>(null);
   // Preview any angle set the current presentation mode offers. The Studio views are always available.
@@ -128,6 +130,17 @@
     {:else}
       {#if !paired && !imported}
         <button type="button" class="mini-pill accent" onclick={openSprites}>Sprites</button>
+        <button
+          type="button"
+          class="mini-pill"
+          class:on={compareModesOpen}
+          data-compare-modes-toggle
+          aria-pressed={compareModesOpen}
+          title="Compare 3D, 2.5D Cel, 2D Puppet, and Sprites side by side"
+          onclick={() => (compareModesOpen = !compareModesOpen)}
+        >
+          Compare
+        </button>
       {/if}
       {#if canFly}<button type="button" class="mini-pill" onclick={fly}>Free cam</button>{/if}
       <select

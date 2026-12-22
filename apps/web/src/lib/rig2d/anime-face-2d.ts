@@ -5,7 +5,8 @@
 import { gradeHex, type ArtStylePreset, type RigPalette } from '@lifesim/bundled';
 import type { Rig2DActorFrame } from './rig2d-skeleton';
 import { resolveBodyPlanDescriptor } from '../rig3d/body-plan';
-import { hidesHumanEars } from './animal-face-2d';
+import { hidesHumanEars, muzzleSpecFor } from './animal-face-2d';
+import { paintFaceCoatMarkings2D, resolveCoatMarkings2D } from './species-surface-2d';
 import type { SurfaceLight } from './surface-light';
 import {
   animeOutlineWidth,
@@ -198,6 +199,12 @@ export function drawAnimeHeadAndFace(
   ctx.save();
   traceHead();
   ctx.clip();
+
+  const coatMarking = resolveCoatMarkings2D(palette, style);
+  if (coatMarking) {
+    const headMorph = resolveBodyPlanDescriptor(palette).headMorph;
+    paintFaceCoatMarkings2D(ctx, coatMarking, { yaw: sinYaw, scale: r / 100, isMuzzled: !!muzzleSpecFor(headMorph), isBackView: isFullBack });
+  }
 
   // Directional form shadow + warm subsurface bounce along jaw & far cheek
   const shadowSideSign = isProfile ? -dir : sinYaw >= 0 ? -1 : 1;

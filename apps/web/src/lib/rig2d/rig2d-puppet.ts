@@ -23,7 +23,7 @@ import {
   type Rig2DViewAngle,
 } from './rig2d-skeleton';
 import { computeTopologyMetrics, resolveBodyPlanDescriptor } from '../rig3d/body-plan';
-import { drawnLimbSkin, drawsSkullHead, withDrawnSkin } from './species-surface-2d';
+import { drawnLimbSkin, drawsSkullHead, resolveCoatMarkings2D, withDrawnSkin } from './species-surface-2d';
 import {speciesLayers} from './species-layers';
 import { clamp, lerp } from './anime-style-helpers';
 import { drawAnimeHeadAndFace } from './anime-face-2d';
@@ -147,7 +147,10 @@ function renderSingleActor(
   // Bare skin as the 3D rig paints it: a slime's gel tint, a skeleton's bone (species-surface-2d).
   const source = withDrawnSkin(actor.palette);
   const palette = source.upperSkin && (!source.surfaceMedium || source.surfaceMedium === 'auto') &&
-    resolveBodyPlanDescriptor(source).headMorph === 'human' ? { ...source, ...source.upperSkin } : source;
+    resolveBodyPlanDescriptor(source).headMorph === 'human'
+    ? { ...source, ...source.upperSkin, speciesPigment: source.coatColor === 'species-markings' ? source.speciesPigment : undefined }
+    : source;
+  const coatMarking = resolveCoatMarkings2D(palette, style);
   const skull = drawsSkullHead(source);
   const species=speciesLayers(ctx,frame,source,style,actor.illustration,actor.legLoad,zoom);
   const dressed = palette.dressState === undefined || palette.dressState === 'clothed';
@@ -261,6 +264,7 @@ function renderSingleActor(
       armAxillaCrease: bareArm && overTorso && torsoSilhouette && armAxillaStr > 0.05
         ? { torso: torsoSilhouette, strength: armAxillaStr, trunkX: frame.joints.chest.x }
         : undefined,
+      coatMarking,
     });
     if (palette.dressState !== 'clothed' || palette.topStyle === 'tank' || palette.topStyle === 'tee') {
       drawLimbBodyHair2D(ctx, fore, palette, 'arms', 0.09);
@@ -336,6 +340,7 @@ function renderSingleActor(
       innerContourAlpha: legInnerAlpha,
       proximalFeather: overTorso && unionInk ? torsoSilhouette : undefined,
       medialContourInTorso: useMedialContour && torsoSilhouette ? { torso: torsoSilhouette, strength: medialStr } : undefined,
+      coatMarking,
     });
     if (palette.dressState !== 'clothed' || palette.bottomStyle === 'shorts' || palette.bottomStyle === 'skirt') {
       drawLimbBodyHair2D(ctx, shin, palette, 'legs', 0.12);

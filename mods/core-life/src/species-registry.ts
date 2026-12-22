@@ -422,6 +422,7 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
       coat('siamese', 'Siamese', '#eadbc6', '#5a4034', 'patch'),
       coat('calico', 'Calico', '#f1e7da', '#c7743a', 'patch'),
       coat('snow-leopard', 'Snow leopard', '#dcd8d0', '#5b5862', 'flecks'),
+      coat('tuxedo', 'Tuxedo', '#2a2830', '#f2eee8', 'patch'),
     ],
     caps: { clawSharpness: 0.9 },
   }),
@@ -1050,6 +1051,12 @@ const BUILTIN_SPECIES_LIST: readonly SpeciesRegistryEntry[] = [
     head: 'bovine',
     pigment: pigment('#f0dfcc', '#3b2b36', 'patch'),
     stature: S({ height: 1.04, build: 1.14, shoulder: 1.1, torso: 1.04, neckLen: 0.9, neckGirth: 1.18, hand: 1.06, waist: 1.08, animal: true }),
+    coatTypes: [
+      coat('holstein', 'Holstein piebald', '#f0dfcc', '#3b2b36', 'patch'),
+      coat('belted', 'Belted tuxedo', '#2c2830', '#f1ece4', 'patch'),
+      coat('roan', 'Strawberry roan', '#b8897e', '#623b36', 'flecks'),
+      coat('highland', 'Highland', '#b36d3a', '#f0d8b8', 'countershade'),
+    ],
     caps: { footKind: 'hoof' },
   }),
   makeEntry({

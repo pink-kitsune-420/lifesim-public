@@ -377,11 +377,14 @@ export function createStageCameraInput(deps: StageCameraInputDeps) {
     if (viewTurn) {
       if (dragging || autoSpin) viewTurn = null;
       else {
+        const steppedTurn = !!(motion?.stepCameraTurn && motion.cadence !== 'smooth');
         const step = sampleViewTurn(viewTurn, performance.now(), motion);
+        const changed = Math.abs(step.yawDeg - liveYaw) > 1e-4 || Math.abs(step.pitchDeg - livePitch) > 1e-4;
         liveYaw = step.yawDeg;
         livePitch = step.pitchDeg;
         if (step.done) viewTurn = null;
-        syncCameraUiState(step.done);
+        if (step.done || (steppedTurn && changed)) syncCameraUiState(true);
+        else if (!steppedTurn) syncCameraUiState(false);
       }
     } else if (
       settlePending &&
@@ -398,11 +401,18 @@ export function createStageCameraInput(deps: StageCameraInputDeps) {
       }
     }
     if (autoSpin && !dragging) {
-      const spinDt = motion?.stepCameraTurn && motion.cadence !== 'smooth' ? stepDt : dt;
-      liveYaw = (liveYaw + spinDt * 36) % 360;
+      const steppedSpin = !!(motion?.stepCameraTurn && motion.cadence !== 'smooth');
       touchVelYaw = 0;
       touchVelPitch = 0;
-      syncCameraUiState(false);
+      if (steppedSpin) {
+        if (stepDt > 0) {
+          liveYaw = (liveYaw + stepDt * 36) % 360;
+          syncCameraUiState(true);
+        }
+      } else {
+        liveYaw = (liveYaw + dt * 36) % 360;
+        syncCameraUiState(false);
+      }
     } else if (!dragging && activePointers.size === 0 && (Math.abs(touchVelYaw) > 0.4 || Math.abs(touchVelPitch) > 0.4)) {
       const cameraMode = deps.getCameraMode();
       liveYaw = (liveYaw + touchVelYaw * dt + 360) % 360;

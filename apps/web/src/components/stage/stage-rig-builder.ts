@@ -118,6 +118,7 @@ export function renderLineArtOverlay3D(params: {
   lineartPass: FlatAnimeLineartPass;
   inkColorScratch: THREE.Color;
   inkColor?: THREE.Color;
+  idCacheVersion?: number;
 }): void {
   const profile = resolveStyleProfile(params.render);
   const lineArt = lineArtAmount(profile);
@@ -130,6 +131,7 @@ export function renderLineArtOverlay3D(params: {
     lineArt,
     innerPx,
     enableCreaseLines: rs.lineArt.enableCreases,
+    idCacheVersion: params.idCacheVersion,
   });
 }
 

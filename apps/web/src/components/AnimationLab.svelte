@@ -10,6 +10,7 @@
     CHARACTER_FACE_OPTIONS,
     CHARACTER_SPECIES_OPTIONS,
     CHARACTER_VISUAL_OPTIONS,
+    SPECIES_COAT_TYPES,
     activeEditionAddon,
     anatomyExtensionsOf,
     editionAddonsOf,
@@ -1713,7 +1714,15 @@
     wingPairs: 'auto',
     wingMount: 'auto',
     surfaceMedium: 'auto',
+    coatHex: '',
+    markingHex: '',
+    markingPattern: 'auto' as const,
   } as const;
+  function coatPresetSpec(speciesId: keyof typeof SPECIES_COAT_TYPES, coatTypeId: string) {
+    const t = SPECIES_COAT_TYPES[speciesId]?.find((c) => c.id === coatTypeId);
+    if (!t) return { coatColor: 'species-palette' as const, coatHex: '', markingHex: '', markingPattern: 'auto' as const };
+    return { coatColor: 'species-palette' as const, coatHex: t.base, markingHex: t.accent, markingPattern: (t.pattern ?? 'auto') as CharacterVisualSpec['markingPattern'] };
+  }
   const speciesPresets = [
     {
       label: 'Human',
@@ -1728,7 +1737,7 @@
       spec: {
         ...speciesResetSpec,
         speciesModel: 'anthro-canine' as const,
-        coatColor: 'silver-wolf' as const,
+        ...coatPresetSpec('anthro-canine', 'timber'),
         tailStyle: 'canine-bushy' as const,
         legStance: 'auto' as const,
       },
@@ -1738,7 +1747,7 @@
       spec: {
         ...speciesResetSpec,
         speciesModel: 'anthro-feline' as const,
-        coatColor: 'golden-tabby' as const,
+        ...coatPresetSpec('anthro-feline', 'ginger'),
         tailStyle: 'feline-slender' as const,
         legStance: 'auto' as const,
       },
@@ -1748,7 +1757,7 @@
       spec: {
         ...speciesResetSpec,
         speciesModel: 'anthro-equine' as const,
-        coatColor: 'chestnut-bay' as const,
+        ...coatPresetSpec('anthro-equine', 'chestnut'),
         tailStyle: 'equine-flowing' as const,
         legStance: 'auto' as const,
       },
@@ -1758,7 +1767,7 @@
       spec: {
         ...speciesResetSpec,
         speciesModel: 'dragonkin' as const,
-        coatColor: 'emerald-scale' as const,
+        ...coatPresetSpec('dragonkin', 'emerald'),
         tailStyle: 'draconic-ridged' as const,
         legStance: 'auto' as const,
       },
@@ -1768,7 +1777,7 @@
       spec: {
         ...speciesResetSpec,
         speciesModel: 'anthro-lagomorph' as const,
-        coatColor: 'snow-white' as const,
+        ...coatPresetSpec('anthro-lagomorph', 'white'),
         tailStyle: 'lagomorph-fluffy' as const,
         legStance: 'auto' as const,
       },
@@ -3125,6 +3134,9 @@
     }
     .animation-lab:has(.stage-compact) :global(.live-panel) {
       max-height: 28dvh;
+    }
+    .animation-lab:has(:global([data-compare-modes='open'])) :global(.live-panel) {
+      max-height: 78dvh;
     }
     .preview :global(.rig3d-viewport),
     .preview :global(.pr-puppet-wrap.studio) {
