@@ -7,6 +7,14 @@ Each mod also carries its own semver in its definition; breaking data changes sh
 ## [Unreleased]
 
 ### Changed
+- **Character Architecture Overhaul — Phase B (Universal Data-Driven Animation & IK Engine):**
+  - Added pure, allocation-free declarative `AnimationClip` evaluator, easing curves (`linear`, `smoothstep`, `easeInOutCubic`, `easeOutBack`, `hermite`, `quintic`), layer masks, and `AnimationClipRegistry` (`apps/web/src/lib/rig3d/animation-clip.ts`) with multi-keyframe overlapping-action built-ins (`apps/web/src/lib/rig3d/builtin-clips.ts`).
+  - Added dual-clip shortest-arc quaternion cross-fader (`apps/web/src/lib/rig3d/animation-mixer.ts`) with Hermite S-curve blending and stage-root `rebase` support, replacing abrupt Euler loop switches in `body-animation.ts` while leaving furniture, stride, spell, and static-pose solvers intact.
+  - Extended `resolveBodyMotion` (`apps/web/src/lib/rig3d/body-motion.ts`) with `bipedalLegs`, `hipDropScale`, `tailEnergy`, and `wingEnergy`, preventing non-bipeds (`centaur`, `lamia-naga`, `merfolk`, `arachnid`) from inheriting biped hip-drop/squat plunges or leg tracks during expressive actions, plus exact biped floor grounding on grounded clip loops.
+  - Added damped harmonic secondary-motion springs (`apps/web/src/lib/rig3d/secondary-springs.ts`) wired into `species-model-builder.ts` for inertial tail whip/follow-through, bilateral left/right ear bounce & independent twitches, and wing settle (100% deterministic at `dt <= 0`).
+  - Added `getLiveMotionState` on `Rig3DInstance` (`rig3d-types.ts`, `procedural-anime-rig.ts`) wired through `stage-render-loop.ts`, `rig2d-puppet.ts`, and `rig2d-skeleton.ts` so the 2D puppet mirrors live 3D breath, bilateral blink, gaze, and jaw state 1:1.
+  - Added unit coverage in `apps/web/test/animation-engine-phaseB.test.ts`.
+
 - **Character Architecture Overhaul — Phase A (Modular Rig & Performance):**
   - Modularized `apps/web/src/lib/rig3d/procedural-anime-rig.ts` (`5,490 → ~4,220` lines) by extracting 7 cohesive sub-modules (`rig-surface-math.ts`, `rig-debug-overlay.ts`, `rig-anchors-sites.ts`, `rig-collider-contacts.ts`, `rig-head-hair.ts`, `rig-wardrobe-builder.ts`, `rig-pose-retarget.ts`) with full re-export compatibility and zero changes to `lifesim-uncensored` hook contracts.
   - Added incremental live update fast paths on `Rig3DInstance` (`updateHairLive` for hair style/bangs/back/texture swaps, `updateGarmentColorsLive` for top/bottom/accent color swaps) wired through `computeHairGeometrySignature` and `computeGarmentColorSignature` in `stage-rig-builder.ts` with safe fallbacks for headwear, shoe vertex colors, and uncensored mode.

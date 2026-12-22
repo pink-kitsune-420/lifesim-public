@@ -1,3 +1,6 @@
+import { evaluateAnimationClip, getBuiltinClip } from './animation-clip';
+import './builtin-clips';
+import { createSkeletonCrossFader } from './animation-mixer';
 import { resolveBodyMotion } from './body-motion';
 import type { LowerBodyPlanId } from './body-plan';
 import { seatDuration, createStanceTransfer, createSwimTransfer, extensionStance } from './extension-motion';
@@ -229,6 +232,8 @@ export interface BodyFrameResult {
   armIkActiveL: boolean;
   gripLoadL: number;
   gripLoadR: number;
+  tailEnergy?: number;
+  wingEnergy?: number;
   eyes: EyeFrameState;
   flushBoost: number;
   faceOverrides: {
@@ -552,6 +557,7 @@ export function createBodyAnimationController(opts: {
   let leftDeskWeight = 0;
   let initialized = false;
   const gaitTracker = createGaitTracker();
+  const crossFader = createSkeletonCrossFader(bones.length);
   const swimTransfer = createSwimTransfer();
   const stanceTransfer = createStanceTransfer();
   let freeTransition = 1;
@@ -736,6 +742,7 @@ export function createBodyAnimationController(opts: {
     const folded = quadrupedRest ? 1 : 0;
     const onKnees = loop === 'all-fours' && supportLift === 0 && !!ctx.restFootHeight && !ctx.roomStride;
     let isLying = false;
+    const activeClip = getBuiltinClip(loop);
     // A supine biped rotates as a whole. Joint range limits still apply
     // to local pelvis gestures layered over this orientation.
     const recline = (pitch: number, roll = 0) => {
@@ -815,46 +822,30 @@ export function createBodyAnimationController(opts: {
         swingForearm(10, -1, armSwingR, breathWave);
         addLocalEuler('lForearm', -0.58 * motionAmp, 0, 0);
         addLocalEuler('rForearm', -0.58 * motionAmp, 0, 0);
-      } else if (loop === 'turn') {
-        const tw = Math.sin(t * 2.1) * motionAmp;
-        const step = Math.max(0, Math.sin(t * 4.2));
-        addLocalEuler('hips', 0.02, tw * 0.28, tw * 0.04);
-        addLocalEuler('spine', breathWave * 0.015, tw * 0.12, -tw * 0.04);
-        addLocalEuler('chest', -breathWave * 0.02, -tw * 0.16, 0);
-        addLocalEuler('head', -0.02, -tw * 0.14, 0);
-        addLocalEuler('lThigh', -0.14 * Math.max(0, tw) * step, tw * 0.16, 0.06);
-        addLocalEuler('rThigh', -0.14 * Math.max(0, -tw) * step, tw * 0.16, -0.06);
-        addLocalEuler('lShin', 0.24 * Math.max(0, tw) * step, 0, 0);
-        addLocalEuler('rShin', 0.24 * Math.max(0, -tw) * step, 0, 0);
-        addLocalEuler('lUpperArm', 0.06, 0, -0.44);
-        addLocalEuler('rUpperArm', 0.06, 0, 0.44);
-      } else if (loop === 'lounging') {
-        const relax = Math.sin(t * 0.55) * 0.03 * motionAmp;
-        bones[0]!.position.y = restWorldPositions[0]!.y - 0.34;
-        addLocalEuler('hips', -0.24, relax * 0.5, relax * 0.4);
-        addLocalEuler('spine', -0.12 + breathWave * 0.015, 0, -relax * 0.5);
-        addLocalEuler('chest', -0.16 - breathWave * 0.02, 0.05, 0);
-        addLocalEuler('head', 0.12, Math.sin(t * 0.42) * 0.08, relax);
-        addLocalEuler('lThigh', -1.24, 0.14, 0.18);
-        addLocalEuler('rThigh', -1.12, -0.18, -0.22);
-        addLocalEuler('lShin', 1.15, 0, 0);
-        addLocalEuler('rShin', 1.38, 0, 0);
-        addLocalEuler('lUpperArm', -0.18, 0.12, -0.58);
-        addLocalEuler('rUpperArm', -0.26, -0.1, 0.54);
-        addLocalEuler('lForearm', -0.52, -0.15, 0);
-        addLocalEuler('rForearm', -0.68, 0.18, 0);
-      } else if (loop === 'sleeping') {
-        isLying = true;
-        bones[0]!.position.y = 0.15;
-        recline(-1.48, 0.06 * Math.sin(t * 0.2));
-        addLocalEuler('spine', -0.04 + breathWave * 0.024 * motionAmp, 0, 0);
-        addLocalEuler('chest', -0.04 - breathWave * 0.034 * motionAmp, 0, 0);
-        addLocalEuler('neck', 0.12, 0.06, 0);
-        addLocalEuler('head', 0.1, 0.12 + Math.sin(t * 0.25) * 0.04, 0.05);
-        addLocalEuler('lUpperArm', 0.32, 0.1, -0.52);
-        addLocalEuler('rUpperArm', 0.32, -0.14, 0.48);
-        addLocalEuler('lForearm', -0.11, 0, 0);
-        addLocalEuler('rForearm', -0.18, 0.2, 0);
+      } else if (activeClip) {
+        if (activeClip.supine) {
+          isLying = true;
+          if (activeClip.hipBaseY !== undefined) bones[0]!.position.y = activeClip.hipBaseY;
+          if (activeClip.reclinePitch !== undefined) recline(activeClip.reclinePitch, loop === 'sleeping' ? 0.06 * Math.sin(t * 0.2) : 0);
+        }
+        evaluateAnimationClip(activeClip, t, {
+          addEuler: addLocalEuler,
+          addHipPos: (dx, dy, dz) => {
+            bones[0]!.position.x += dx;
+            bones[0]!.position.y += dy;
+            bones[0]!.position.z += dz;
+          },
+          breathWave,
+          motionAmp,
+          bipedalLegs: motion.bipedalLegs,
+          hipDropScale: motion.hipDropScale,
+          motionStyle: opts.motionStyle,
+        });
+        if (loop === 'eating-drinking' && (!ctx.propActive || !ctx.propHandHeld)) {
+          const sipLift = gestureProgress(0.5 + 0.5 * Math.sin(t * 1.8), opts.motionStyle);
+          addLocalEuler('rUpperArm', -0.55 - sipLift * 0.35, -0.25, -0.18);
+          addLocalEuler('rForearm', -1.15 - sipLift * 0.4, 0.45, 0.12);
+        }
       } else if (loop === 'cast-ward' || loop === 'grimoire' || loop === 'mimic-surprise') {
         const { charge, snap, phase } = spellPhase(t);
         const recoil = loop === 'mimic-surprise' ? snap * Math.min(1.3, motionAmp) : 0;
@@ -871,60 +862,6 @@ export function createBodyAnimationController(opts: {
         addLocalEuler('rForearm', -0.92 - 0.25 * charge - 0.52 * recoil, 0.21, 0.11);
         addLocalEuler('lUpperArm', cast ? -0.19 : -0.53 + 0.3 * recoil, cast ? 0.16 : -0.08, cast ? -0.36 : -0.08 - 0.42 * recoil);
         addLocalEuler('lForearm', cast ? -0.34 : -0.97 - 0.42 * recoil, -0.23, -0.12);
-      } else if (loop === 'cooking') {
-        const stir = Math.sin(t * 3.1) * motionAmp;
-        const circle = Math.cos(t * 3.1) * motionAmp;
-        addLocalEuler('hips', 0.04, stir * 0.03, 0);
-        addLocalEuler('spine', 0.07 + breathWave * 0.015, -0.06 + stir * 0.025, 0);
-        addLocalEuler('chest', 0.05 - breathWave * 0.02, -0.06, 0);
-        addLocalEuler('head', 0.22, -0.08, 0);
-        addLocalEuler('rUpperArm', -0.58 + stir * 0.12, -0.18 + circle * 0.1, 0.28 + circle * 0.1);
-        addLocalEuler('rForearm', -1.08 + Math.sin(t * 6.2) * 0.06, 0.35, 0.15);
-        addLocalEuler('lUpperArm', -0.32, 0.14, -0.44);
-        addLocalEuler('lForearm', -0.78, -0.22, 0);
-      } else if (loop === 'flirting') {
-        const sway = Math.sin(t * 1.15) * motionAmp;
-        addLocalEuler('hips', 0.03, sway * 0.08, sway * 0.085);
-        addLocalEuler('spine', breathWave * 0.015, -sway * 0.05, -sway * 0.06);
-        addLocalEuler('chest', -breathWave * 0.022, sway * 0.04, -sway * 0.03);
-        addLocalEuler('neck', 0.04, 0.08 + sway * 0.05, 0.06);
-        addLocalEuler('head', -0.04, 0.1 + sway * 0.06, 0.1);
-        addLocalEuler('rUpperArm', -0.42 + Math.sin(t * 1.4) * 0.06, -0.26, 0.32);
-        addLocalEuler('rForearm', -1.28 + Math.cos(t * 1.4) * 0.08, 0.32, 0.12);
-        addLocalEuler('lUpperArm', 0.06, 0, -0.46);
-        addLocalEuler('lThigh', -0.05, 0.04, 0.08);
-        addLocalEuler('rThigh', 0.04, -0.04, -0.08);
-      } else if (loop === 'hugging') {
-        const breatheHug = Math.sin(t * 1.3) * 0.04 * motionAmp;
-        addLocalEuler('hips', -0.02, 0, 0);
-        addLocalEuler('spine', 0.09 + breathWave * 0.014, 0, 0);
-        addLocalEuler('chest', 0.08 - breathWave * 0.02, breatheHug, 0);
-        addLocalEuler('head', 0.06, 0.18, -0.08);
-        addLocalEuler('lUpperArm', -0.82 - breatheHug, 0.34, -0.22);
-        addLocalEuler('rUpperArm', -0.86 - breatheHug, -0.34, 0.22);
-        addLocalEuler('lForearm', -1.18, -0.42, -0.18);
-        addLocalEuler('rForearm', -1.18, 0.42, 0.18);
-      } else if (loop === 'dance') {
-        // Fluid figure-8 hip sway, torso groove, expressive shoulder roll, gentle knee bounce & alternating arms
-        const b1 = t * 2.2;
-        const swayX = Math.sin(b1) * expressionGain;
-        const bounce = 0.5 - 0.5 * Math.cos(b1 * 2);
-        bones[0]!.position.y = restWorldPositions[0]!.y - 0.035 - bounce * 0.045;
-        addLocalEuler('hips', -0.04 + bounce * 0.06, swayX * 0.16, swayX * 0.11);
-        addLocalEuler('spine', 0.05 + breathWave * 0.015, -swayX * 0.1, -swayX * 0.08);
-        addLocalEuler('chest', -0.06 * bounce - breathWave * 0.02, swayX * 0.14, Math.cos(b1) * 0.07);
-        addLocalEuler('neck', 0.03, -swayX * 0.08, -Math.cos(b1) * 0.05);
-        addLocalEuler('head', -0.04 + bounce * 0.05, Math.sin(b1 * 0.5) * 0.1, Math.cos(b1) * 0.08);
-        addLocalEuler('lThigh', -0.16 - bounce * 0.18, 0.06, 0.08 + swayX * 0.04);
-        addLocalEuler('rThigh', -0.16 - bounce * 0.18, -0.06, -0.08 + swayX * 0.04);
-        addLocalEuler('lShin', 0.26 + bounce * 0.28, 0, 0);
-        addLocalEuler('rShin', 0.26 + bounce * 0.28, 0, 0);
-        addLocalEuler('lShoulder', 0, 0, Math.sin(b1) * 0.09);
-        addLocalEuler('rShoulder', 0, 0, Math.sin(b1) * 0.09);
-        addLocalEuler('lUpperArm', -0.32 - Math.sin(b1) * 0.26 * expressionGain, 0.14, -0.24 + Math.cos(b1) * 0.14);
-        addLocalEuler('rUpperArm', -0.32 + Math.sin(b1) * 0.26 * expressionGain, -0.14, 0.24 + Math.cos(b1) * 0.14);
-        addLocalEuler('lForearm', -0.78 - Math.cos(b1) * 0.26 * expressionGain, -0.25, 0);
-        addLocalEuler('rForearm', -0.78 + Math.cos(b1) * 0.26 * expressionGain, 0.25, 0);
       } else if (loop === 'seated') {
         const settle = Math.sin(t * 0.65) * 0.025 * expressionGain;
         bones[0]!.position.y = restWorldPositions[0]!.y - 0.36;
@@ -1355,7 +1292,15 @@ export function createBodyAnimationController(opts: {
         }
       }
       const floor = minRestFootY + (localFloor || ctx.groundShoes?.visible ? ctx.root.matrixWorld.elements[13]! : 0);
-      if (!ctx.roomStride && lowY < floor - 0.008) {
+      const exactGround =
+        !!activeClip?.grounded && motion.bipedalLegs && !ctx.roomStride && !ctx.groundShoes?.visible && !opts.furnitureFit?.anchor && !supportLift;
+      if (exactGround && Number.isFinite(lowY)) {
+        const deltaY = floor - lowY;
+        if (Math.abs(deltaY) > 0.0005 && Math.abs(deltaY) < 0.22) {
+          bones[0]!.position.y += deltaY;
+          ctx.root.updateMatrixWorld(true);
+        }
+      } else if (!ctx.roomStride && lowY < floor - 0.008) {
         bones[0]!.position.y += floor - lowY;
         ctx.root.updateMatrixWorld(true);
       }
@@ -1456,7 +1401,11 @@ export function createBodyAnimationController(opts: {
     const braceFit = fittedTop === undefined ? undefined : { top: fittedTop, step: 0 };
     // Give free movement a soft lead-in while keeping authored inspection poses responsive.
     const inspectionPose = loop === 'all-fours' || loop === 'standing-wide' || loop === 'lying-reclined' || loop === 'kneeling-spread';
-    loopTransitionRemain = loop !== prevBodyLoop ? 0.22 : Math.max(0, loopTransitionRemain - dt);
+    const prevLoop = prevBodyLoop;
+    const isLocomotion = (id: BodyAnimationId) => id === 'idle' || id === 'walk' || id === 'jog' || id === 'run';
+    const locomotionSwitch = isLocomotion(prevLoop) && isLocomotion(loop);
+    const loopChanged = loop !== prevBodyLoop;
+    loopTransitionRemain = loopChanged ? 0.22 : Math.max(0, loopTransitionRemain - dt);
     if (loop !== prevBodyLoop || opts.furnitureFit?.startingSeat) {
       restTransfer = isSupine(prevBodyLoop) || isSupine(loop);
       // Changing to a gait after a deep supported seat otherwise moves
@@ -1514,23 +1463,80 @@ export function createBodyAnimationController(opts: {
     const swimStep = ctx.lowerBody === 'aquatic-fin' ? swimTransfer(lower, dt) : undefined;
     const stanceStep = ctx.poseLower && !ctx.roomStride && !supportLift ? stanceTransfer(lower, dt) : undefined;
     const finStep = swimStep ?? stanceStep;
+    const canCrossFade =
+      initialized &&
+      dt > 0 &&
+      !inspectionPose &&
+      !transferring &&
+      swimStep === undefined &&
+      stanceStep === undefined &&
+      !ctx.roomStride &&
+      !chairChange &&
+      !rising &&
+      !ctx.groundShoes?.visible;
+    if (loopChanged) {
+      if (canCrossFade && !locomotionSwitch) {
+        crossFader.begin(smoothBoneQuats, smoothHipPos, activeClip?.crossFadeSec ?? 0.3);
+      } else {
+        crossFader.cancel();
+      }
+    } else if (!canCrossFade) {
+      crossFader.cancel();
+    }
     if (swimStep !== undefined) blendAlpha = swimStep;
     else if (stanceStep !== undefined) blendAlpha = Math.min(stanceStep, blendAlpha);
-    if (!initialized || (dt <= 0 && finStep === undefined)) {
-      smoothHipPos.copy(bones[0]!.position);
+    const faded = canCrossFade && crossFader.step(dt, bones, bones[0]!.position, smoothBoneQuats, smoothHipPos);
+    if (!faded) {
+      if (!initialized || (dt <= 0 && finStep === undefined)) {
+        smoothHipPos.copy(bones[0]!.position);
+      } else {
+        smoothHipPos.lerp(
+          bones[0]!.position,
+          transferring || finStep !== undefined || (freeTransition < 1 && !ctx.restFootHeight)
+            ? blendAlpha
+            : clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1),
+        );
+        bones[0]!.position.copy(smoothHipPos);
+      }
+      initialized = true;
+      for (let i = 0; i < bones.length; i++) {
+        smoothBoneQuats[i]!.slerp(bones[i]!.quaternion, blendAlpha);
+        bones[i]!.quaternion.copy(smoothBoneQuats[i]!);
+      }
     } else {
-      smoothHipPos.lerp(
-        bones[0]!.position,
-        transferring || finStep !== undefined || (freeTransition < 1 && !ctx.restFootHeight)
-          ? blendAlpha
-          : clamp(1 - Math.exp(-dt * (loopTransitionRemain > 0 ? 8 : 12)), 0.12, 1),
-      );
-      bones[0]!.position.copy(smoothHipPos);
+      initialized = true;
     }
-    initialized = true;
-    for (let i = 0; i < bones.length; i++) {
-      smoothBoneQuats[i]!.slerp(bones[i]!.quaternion, blendAlpha);
-      bones[i]!.quaternion.copy(smoothBoneQuats[i]!);
+    if (
+      !!activeClip?.grounded &&
+      motion.bipedalLegs &&
+      !loadedExtension &&
+      !isLying &&
+      !ctx.roomStride &&
+      !ctx.groundShoes?.visible &&
+      !opts.furnitureFit?.anchor &&
+      !supportLift &&
+      (!ctx.hasStaticPose || loop !== 'pose-static')
+    ) {
+      ctx.root.updateMatrixWorld(true);
+      const checkNames = ['lFoot', 'rFoot', 'lToe', 'rToe'];
+      let lowY = Infinity;
+      const wp = new THREE.Vector3();
+      for (const n of checkNames) {
+        const idx = boneByName.get(n);
+        if (idx !== undefined) {
+          bones[idx]!.getWorldPosition(wp);
+          if (wp.y < lowY) lowY = wp.y;
+        }
+      }
+      const floor = minRestFootY + (localFloor || ctx.groundShoes?.visible ? ctx.root.matrixWorld.elements[13]! : 0);
+      if (Number.isFinite(lowY)) {
+        const deltaY = floor - lowY;
+        if (Math.abs(deltaY) > 0.0005 && Math.abs(deltaY) < 0.22) {
+          bones[0]!.position.y += deltaY;
+          smoothHipPos.y += deltaY;
+          ctx.root.updateMatrixWorld(true);
+        }
+      }
     }
     // Sit up and bend the knees before extending to stand.
     if (rising && transferring) {
@@ -2283,6 +2289,8 @@ export function createBodyAnimationController(opts: {
       armIkActiveL,
       gripLoadL: gripLoadOf(leftPose, state.leftFingerCurl ?? 0),
       gripLoadR: gripLoadOf(rightPose, state.rightFingerCurl ?? 0),
+      tailEnergy: activeClip?.tailEnergy ?? motion.tailEnergy,
+      wingEnergy: activeClip?.wingEnergy ?? motion.wingEnergy,
       flushBoost: useReactive ? (oral?.reactiveFlushBoost ?? 0) : 0,
       eyes: {
         gazeYaw: smoothGazeYaw,
@@ -2317,6 +2325,7 @@ export function createBodyAnimationController(opts: {
     bones[0]!.quaternion.premultiply(rotation);
     smoothHipPos.applyMatrix4(frame);
     smoothBoneQuats[0]!.premultiply(rotation);
+    crossFader.rebase(frame);
   }
 
   // A partial reach or lap contact can also move the collar. Start

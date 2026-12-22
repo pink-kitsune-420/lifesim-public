@@ -53,6 +53,7 @@ export interface Rig2DPuppetActorInput {
   expressionOverride?: string;
   legLoad?: import('../rig3d/hindquarter-profile').QuadrupedLoad;
   liveJoints3D?: JointWorldMap | null;
+  liveMotion?: import('../rig3d/rig3d-types').Rig3DLiveMotionState | null;
   drawLower?: () => void;
   hideShadow?: boolean;
   tailAside?: boolean;
@@ -776,6 +777,7 @@ export function renderRig2DStage(ctx: CanvasRenderingContext2D, opts: Rig2DStage
       expressionOverride: primary.expressionOverride,
       modAnimations,
       liveJoints3D: primary.liveJoints3D,
+      liveMotion: primary.liveMotion,
     });
 
   const yaw = primary.yawDeg;

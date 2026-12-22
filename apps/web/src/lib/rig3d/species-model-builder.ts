@@ -1,3 +1,4 @@
+import { createSpring1D, createSpringChain, SPRING_PRESETS } from './secondary-springs';
 import { createExtensionBlend, createFinSupport } from './extension-motion';
 import type { LocalCore } from './body-clearance';
 import { finishEquineCoat, finishExtension } from './surface-finish';
@@ -59,7 +60,15 @@ export interface SpeciesModelController {
   plantExtensions?: ReturnType<typeof createWalkingSupport>;
   tentacleRadius?: number;
   greet?: (goal: THREE.Vector3, weight: number) => number;
-  update(dt: number, elapsed: number, hipsVelocity?: THREE.Vector3, loopId?: string, intensity?: number): void;
+  update(
+    dt: number,
+    elapsed: number,
+    hipsVelocity?: THREE.Vector3,
+    loopId?: string,
+    intensity?: number,
+    tailEnergy?: number,
+    wingEnergy?: number,
+  ): void;
   dispose(): void;
 }
 
@@ -333,6 +342,7 @@ export function createSpeciesModelController(opts: {
   const arms: Array<{ chain: THREE.Bone[]; tip: THREE.Vector3; azimuth: number }> = [];
   let hasEars = false;
   let baseEarTiltL = -0.3;
+  let baseEarTiltR = 0.3;
 
   // ── 1. Head / Muzzle / Ears / Horns / Mandibles / Crest ──
   if (headBone && bodyPlan.headMorph !== 'human') {
@@ -344,6 +354,7 @@ export function createSpeciesModelController(opts: {
     const buildCanineOrFelineEars = (tall: number, width: number, tiltOut: number, tipPoint: number) => {
       hasEars = true;
       baseEarTiltL = -tiltOut;
+      baseEarTiltR = tiltOut;
       // Intersect the actual scalp before converting to head-local space.
       // Height and head scale are independent and hair is optional.
       const { headTris, headSrc } = ev.asset;
@@ -2672,6 +2683,13 @@ export function createSpeciesModelController(opts: {
       });
     }
   }
+  const tailSpringY = tailSegments.length > 0 ? createSpringChain(tailSegments.length, SPRING_PRESETS.tail) : null;
+  const earSpringL = createSpring1D(SPRING_PRESETS.ear);
+  const earSpringR = createSpring1D(SPRING_PRESETS.ear);
+  const wingSpring = createSpring1D(SPRING_PRESETS.wing);
+  let prevHipsY: number | undefined;
+  let prevHipsYaw: number | undefined;
+  const tailTargetY = new Float64Array(tailSegments.length);
   let disposed = false;
   return {
     poseLower: supports.length && !digitigrade && bodyPlan.lowerBody !== 'quadruped' ? poseLower : undefined,
@@ -2744,8 +2762,24 @@ export function createSpeciesModelController(opts: {
             chain[0]!.updateWorldMatrix(true, true);
             return chain[2]!.localToWorld(tip.clone()).distanceTo(goal) * 1000;
           },
-    update(_dt, elapsed, hipsVelocity, loopId, intensity = 1) {
+    update(_dt, elapsed, hipsVelocity, loopId, intensity = 1, tailEnergy = 0.55, wingEnergy = 0.25) {
       if (disposed) return;
+      const dt = Math.max(0, _dt);
+      let hipsVelY = 0;
+      let hipsYawVel = 0;
+      if (hipsBone) {
+        const curY = hipsBone.position.y;
+        const curYaw = hipsBone.rotation.y;
+        if (dt > 1e-4 && prevHipsY !== undefined && prevHipsYaw !== undefined) {
+          hipsVelY = THREE.MathUtils.clamp((curY - prevHipsY) / dt, -3, 3);
+          let dyaw = curYaw - prevHipsYaw;
+          if (dyaw > Math.PI) dyaw -= Math.PI * 2;
+          if (dyaw < -Math.PI) dyaw += Math.PI * 2;
+          hipsYawVel = THREE.MathUtils.clamp(dyaw / dt, -6, 6);
+        }
+        prevHipsY = curY;
+        prevHipsYaw = curYaw;
+      }
       for (const [i, leaf] of foliage.entries()) {
         leaf.mesh.rotation.z = leaf.rest + 0.034 * Math.sin(1.9 * elapsed + 0.71 * i);
       }
@@ -2754,20 +2788,22 @@ export function createSpeciesModelController(opts: {
         wisp.rotation.z = 0.16 * Math.cos(3 * elapsed + i);
       }
       const speed = hipsVelocity ? Math.hypot(hipsVelocity.x, hipsVelocity.z) : 0;
-      const wagSpeed = 1.8 + Math.min(3.5, speed * 1.4);
-      // Sweep the tail to one side as the pelvis rolls onto its back.
-      // Follow the filtered root so the tail unfolds during recovery.
+      const energyGain = THREE.MathUtils.clamp(tailEnergy, 0.1, 1.5);
+      const wagSpeed = (1.6 + Math.min(3.5, speed * 1.4)) * THREE.MathUtils.lerp(0.8, 1.25, Math.min(1, energyGain));
       const supine = hipsBone && (bodyPlan.lowerBody === 'biped' || digitigrade) ? THREE.MathUtils.smoothstep(-hipsBone.rotation.x, 0.25, 0.95) : 0;
-      // As the pelvis turns over, the dock turns with it. Let gravity
-      // curl the free end of a long tail back down behind the knees.
       const tilted = hipsBone && uprightTail ? THREE.MathUtils.smoothstep(hipsBone.rotation.x, 0.28, Math.PI / 2) : 0;
       const dockPitch =
         hipsBone && bodyPlan.lowerBody === 'quadruped' ? -1.05 + 0.64 * THREE.MathUtils.smoothstep(0.83 - hipsBone.position.y, 0, 0.41) : -0.25;
       for (let i = 0; i < tailSegments.length; i++) {
+        const phase = elapsed * wagSpeed - i * 0.65;
+        tailTargetY[i] = Math.sin(phase) * (0.14 + 0.05 * i) * THREE.MathUtils.lerp(0.45, 1.15, Math.min(1, energyGain));
+      }
+      const springY = tailSpringY ? tailSpringY.step(tailTargetY, dt, -hipsYawVel * 0.35) : tailTargetY;
+      for (let i = 0; i < tailSegments.length; i++) {
         const seg = tailSegments[i]!;
         const phase = elapsed * wagSpeed - i * 0.65;
         if (seg === hipsBone) continue;
-        seg.rotation.y = Math.sin(phase) * (0.14 + 0.05 * i);
+        seg.rotation.y = springY[i]!;
         if (tailSegments.length > 1) {
           seg.rotation.x = THREE.MathUtils.clamp((i === 0 ? dockPitch : 0.08) + Math.cos(phase * 0.5) * 0.06, -1.2, 0.65);
           if (hanging) {
@@ -2776,20 +2812,25 @@ export function createSpeciesModelController(opts: {
           } else if (plume && tilted && tailSegments.length >= 4) {
             seg.rotation.x -= tilted * (i === 0 ? 0.54 : 0.73 / (tailSegments.length - 1));
           }
-          // Present the flat face of a feather fan to the ground.
           if (activeTail === 'avian-fan' && i === 0) seg.rotation.z = supine * Math.PI * 0.5;
           seg.rotation.y = THREE.MathUtils.lerp(seg.rotation.y, i === 0 ? -1.69 : 0, supine);
           seg.rotation.x = THREE.MathUtils.lerp(seg.rotation.x, i === 0 ? -0.4 : 0, supine);
         }
       }
       if (hasEars) {
-        const twitch = Math.pow(Math.max(0, Math.sin(elapsed * 2.7)), 14) * 0.09;
-        earGroupL.rotation.z = baseEarTiltL - twitch;
+        const twitchL = Math.pow(Math.max(0, Math.sin(elapsed * 2.7)), 14) * 0.095;
+        const twitchR = Math.pow(Math.max(0, Math.sin(elapsed * 2.15 + 1.9)), 16) * 0.085;
+        const perk = (Math.min(1.2, energyGain) - 0.5) * 0.04;
+        const bounceL = earSpringL.step(baseEarTiltL - twitchL - perk, dt, hipsVelY * 0.18);
+        const bounceR = earSpringR.step(baseEarTiltR + twitchR + perk, dt, -hipsVelY * 0.18);
+        earGroupL.rotation.z = bounceL;
+        earGroupR.rotation.z = bounceR;
       }
-      // Subtle topology secondary motion for wings, serpentine coils, spider legs, fins & tentacles
       const flap = loopId === 'avian-wing-flap' ? 1 : 0;
-      wingWeight = wingWeight === undefined ? flap : THREE.MathUtils.damp(wingWeight, flap, 4, Math.max(0, _dt));
-      const wingFlap = THREE.MathUtils.lerp(0.08 * Math.sin(elapsed * 1.6), 0.48 * intensity * Math.sin(elapsed * 5.2), wingWeight);
+      wingWeight = wingWeight === undefined ? flap : THREE.MathUtils.damp(wingWeight, flap, 4, dt);
+      const passiveLift = (0.06 + 0.08 * Math.min(1, wingEnergy)) * Math.sin(elapsed * (1.6 + wingEnergy * 0.5));
+      const targetWingFlap = THREE.MathUtils.lerp(passiveLift, 0.48 * intensity * Math.sin(elapsed * 5.2), wingWeight);
+      const wingFlap = wingSpring.step(targetWingFlap, dt, -hipsVelY * 0.16);
       const wingAngle = (i: number) =>
         faeWing ? (i % 3 === 0 ? (i < 3 ? 0.17 : -0.21) : 0.015) + wingFlap * 0.13 : 0.14 + wingFlap * (1 + i * 0.25);
       const sweepAngle = (i: number) => (faeWing ? (i % 3 === 0 ? -0.39 - 0.36 * wingFlap : -0.025) : 0.24 + wingFlap * 0.18);

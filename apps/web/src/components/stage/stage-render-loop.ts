@@ -945,6 +945,7 @@ export function drawSingleActorStageFrame(p: SingleActorFrameParams): void {
               oralState: p.oralState,
               expressionOverride: p.expressionOverride,
               liveJoints3D: liveJoints,
+              liveMotion: rig.getLiveMotionState?.(),
               pitchDeg: effPitchDeg,
               legLoad: rig.getQuadrupedLoad?.(),
               readRim: readRims(rig),

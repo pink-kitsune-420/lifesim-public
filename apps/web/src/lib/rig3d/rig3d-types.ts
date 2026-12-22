@@ -314,6 +314,20 @@ export type HumanoidJointKey =
   | 'rEar'
   | 'lEar';
 
+export interface Rig3DLiveMotionState {
+  bodyLoop: BodyAnimationId;
+  motionTime: number;
+  breathWave: number;
+  blinkL: number;
+  blinkR: number;
+  gazeYaw: number;
+  gazePitch: number;
+  eyeSquint: number;
+  jawOpen: number;
+  tailEnergy: number;
+  wingEnergy: number;
+}
+
 export type JointWorldMap = Partial<Record<HumanoidJointKey, THREE.Vector3>>;
 
 export interface Rig3DInstance {
@@ -370,6 +384,8 @@ export interface Rig3DInstance {
   ) => void;
   updateVisibility?: (camera?: THREE.Camera) => void;
   getJointWorldPositions: () => JointWorldMap;
+  /** Optional live 3D animation/eye/jaw state for single-source-of-truth 2D puppet sync. */
+  getLiveMotionState?: () => Rig3DLiveMotionState | null;
   getQuadrupedLoad?: () => import('./hindquarter-profile').QuadrupedLoad;
   /** Optional posed geometry for the Studio collision inspector. */
   readonly contactLayout?: import('./body-clearance').ContactLayout;

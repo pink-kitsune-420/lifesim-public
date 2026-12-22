@@ -246,6 +246,8 @@ export interface Rig2DDriverInput {
   modAnimations?: readonly Rig3DAnimationHook[];
   /** Optional live 3D joint positions to project directly into 2D. */
   liveJoints3D?: JointWorldMap | null;
+  /** Optional live 3D animation/eye/jaw state for single-source-of-truth 2D puppet sync. */
+  liveMotion?: import('../rig3d/rig3d-types').Rig3DLiveMotionState | null;
   stageMetres?: boolean;
 }
 
@@ -814,16 +816,18 @@ function evaluateFaceState(
   oralState: Partial<OralAnimationInput> | undefined,
   elapsedSeconds: number,
   exertion: number,
+  liveMotion?: import('../rig3d/rig3d-types').Rig3DLiveMotionState | null,
 ): Rig2DFaceState {
   const expr = (expressionOverride ?? palette.expression ?? 'calm').toLowerCase();
   const faceIn = animationState?.face;
   const eyesIn = animationState?.eyes;
 
-  // Natural periodic blink when not manually overridden.
+  // Natural periodic blink when not manually overridden (or driven directly by live 3D motion).
   const blinkCycle = elapsedSeconds % 4.3;
-  const autoBlink = blinkCycle > 4.12 ? Math.sin(((blinkCycle - 4.12) / 0.18) * Math.PI) : 0;
+  const autoBlink = liveMotion ? clamp(liveMotion.blinkL, 0, 1) : blinkCycle > 4.12 ? Math.sin(((blinkCycle - 4.12) / 0.18) * Math.PI) : 0;
+  const autoBlinkR = liveMotion ? clamp(liveMotion.blinkR, 0, 1) : autoBlink;
   const blinkL = eyesIn?.blinkL !== undefined && eyesIn.blinkL >= 0 ? clamp(eyesIn.blinkL, 0, 1) : autoBlink;
-  const blinkR = eyesIn?.blinkR !== undefined && eyesIn.blinkR >= 0 ? clamp(eyesIn.blinkR, 0, 1) : autoBlink;
+  const blinkR = eyesIn?.blinkR !== undefined && eyesIn.blinkR >= 0 ? clamp(eyesIn.blinkR, 0, 1) : autoBlinkR;
 
   let smile = expr === 'happy' ? 0.72 : expr === 'blush' ? 0.35 : expr === 'calm' ? 0.16 : 0;
   let frown = expr === 'strained' ? 0.45 : expr === 'tired' ? 0.22 : 0;
@@ -851,8 +855,8 @@ function evaluateFaceState(
     blush = clamp(Math.max(blush, (arousalRaw / 100) * 0.65), 0, 1);
   }
 
-  // Oral / jaw / tongue state synced with OralAnimationInput.
-  let jawOpen = clamp(finiteOr(oralState?.jawOpen, 0), 0, 1);
+  // Oral / jaw / tongue state synced with OralAnimationInput (or live 3D jaw when unoverridden).
+  let jawOpen = clamp(oralState?.jawOpen !== undefined && oralState.jawOpen >= 0 ? oralState.jawOpen : (liveMotion?.jawOpen ?? 0), 0, 1);
   let lipPart = clamp(oralState?.lipOpen !== undefined && oralState.lipOpen >= 0 ? oralState.lipOpen : jawOpen * 0.7, 0, 1);
   let tongueOut = clamp(finiteOr(oralState?.tongueOut, 0), 0, 1);
   let tongueLift = clamp(finiteOr(oralState?.tongueLift, 0), -1, 1);
@@ -892,8 +896,8 @@ function evaluateFaceState(
   return {
     blinkL,
     blinkR,
-    gazeX: clamp(finiteOr(eyesIn?.gazeYaw, 0) / 35, -1, 1),
-    gazeY: clamp(finiteOr(eyesIn?.gazePitch, 0) / 25, -1, 1),
+    gazeX: clamp(eyesIn?.gazeYaw !== undefined ? finiteOr(eyesIn.gazeYaw, 0) / 35 : (liveMotion?.gazeYaw ?? 0) * 2, -1, 1),
+    gazeY: clamp(eyesIn?.gazePitch !== undefined ? finiteOr(eyesIn.gazePitch, 0) / 25 : (liveMotion?.gazePitch ?? 0) * 2, -1, 1),
     smile,
     frown,
     pout,
@@ -1175,6 +1179,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     expressionOverride,
     modAnimations,
     liveJoints3D,
+    liveMotion,
   } = input;
 
   const scales = resolveBodyScale(palette);
@@ -1212,7 +1217,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
   const breathDepth = clamp(finiteOr(animationState?.breathing?.depth, 1), 0.2, 2.5);
   const exertionPct = clamp(finiteOr(animationState?.breathing?.exertionPct, 15), 0, 100);
   const exertion = exertionPct / 100;
-  const breathWave = Math.sin(elapsedSeconds * ((breathRate / 60) * Math.PI * 2)) * breathDepth;
+  const breathWave = liveMotion ? liveMotion.breathWave : Math.sin(elapsedSeconds * ((breathRate / 60) * Math.PI * 2)) * breathDepth;
 
   // Resolve active mod animation hook (if any) so 2D rig mirrors add-on body loops & oral actions.
   const activeModId = animationState?.activeModAnimationId ?? null;
@@ -1254,7 +1259,7 @@ export function evaluateRig2DFrame(input: Rig2DDriverInput): Rig2DActorFrame {
     offsets.rHipSpread = 0.28;
     offsets.torsoRoll += 0.04;
   }
-  const face = evaluateFaceState(palette, expressionOverride, animationState, effectiveOral, elapsedSeconds, exertion);
+  const face = evaluateFaceState(palette, expressionOverride, animationState, effectiveOral, elapsedSeconds, exertion, liveMotion);
 
   // Build 3D-space articulated skeleton (metres, Y-up, ~1.68m tall), blending base SkeletonPose with bodyLoop offsets.
   let joints: Record<Rig2DJointName, Rig2DPoint>;

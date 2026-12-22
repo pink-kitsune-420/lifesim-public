@@ -3087,7 +3087,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     // Anatomical ribcage & clavicle breathing synced to bodyController
     if (!bodyFrame.braceFit) fitChest(bodyFrame.breathWave);
     spellProps.update(bodyFrame.bodyLoop, bodyFrame.motionTime, bodyFrame.motionAmplitude);
-    speciesController.update(stepDt, bodyFrame.motionTime, hipsVelocity, bodyFrame.bodyLoop, bodyFrame.motionAmplitude);
+    speciesController.update(
+      stepDt,
+      bodyFrame.motionTime,
+      hipsVelocity,
+      bodyFrame.bodyLoop,
+      bodyFrame.motionAmplitude,
+      bodyFrame.tailEnergy,
+      bodyFrame.wingEnergy,
+    );
     geneticController.update(simTime);
 
     // The preview clock can jump when resuming. Only consume played ticks.
@@ -4219,6 +4227,22 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
     update,
     updateVisibility,
     getJointWorldPositions,
+    getLiveMotionState: () =>
+      lastBodyFrame
+        ? {
+            bodyLoop: lastBodyFrame.bodyLoop,
+            motionTime: lastBodyFrame.motionTime,
+            breathWave: lastBodyFrame.breathWave,
+            blinkL: lastBodyFrame.eyes.blinkL,
+            blinkR: lastBodyFrame.eyes.blinkR,
+            gazeYaw: lastBodyFrame.eyes.gazeYaw,
+            gazePitch: lastBodyFrame.eyes.gazePitch,
+            eyeSquint: lastBodyFrame.eyes.eyeSquint,
+            jawOpen: lastOralRes?.effectiveJawOpen ?? 0,
+            tailEnergy: lastBodyFrame.tailEnergy ?? 0.5,
+            wingEnergy: lastBodyFrame.wingEnergy ?? 0.25,
+          }
+        : null,
     getAnatomyLandmarks: () => {
       const out: import('./mod-hooks').Rig3DAnatomyLandmark[] = [];
       for (const inst of mountedAttachments) {
