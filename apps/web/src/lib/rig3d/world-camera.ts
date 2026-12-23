@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { syncOrthoCameraDirect } from '../rig2d/flat-anime-camera';
 import type { Rig3DInstance } from './rig3d-types';
 
-export type WorldCameraMode = 'third-person' | 'first-person' | 'isometric-25d' | 'free-orbit';
+export type WorldCameraMode = 'third-person' | 'first-person' | 'isometric-25d' | 'free-orbit' | 'top-down' | 'side';
 
 export interface WorldCameraOptions {
   mode: WorldCameraMode;
@@ -35,6 +35,9 @@ export interface WorldCameraUpdateInput {
   locomotion: 'idle' | 'walk' | 'run';
   roomBounds?: WorldRoomBounds | null;
   allowFrontCutaway?: boolean;
+  /** On the street: longer sight lines, and `solidAt` keeps the follow camera out of buildings. */
+  outdoors?: boolean;
+  solidAt?: (x: number, y: number, z: number) => boolean;
 }
 
 export interface WorldCameraController {
@@ -47,6 +50,14 @@ export interface WorldCameraController {
   reset(): void;
   update(input: WorldCameraUpdateInput): { activeCamera: THREE.Camera; isFirstPerson: boolean; isOrtho25D: boolean };
 }
+
+/** Starting tilt, distance and lens for each fixed-framing camera. A long lens keeps characters large and rooms undistorted. */
+const FRAMING: Partial<Record<WorldCameraMode, { pitch: number; distance: number; fov: number; lookY: number }>> = {
+  'top-down': { pitch: 0.82, distance: 7.6, fov: 30, lookY: 0.6 },
+  side: { pitch: 0.13, distance: 7.6, fov: 30, lookY: 1.1 },
+};
+const ZOOM_MIN = 1.2;
+const ZOOM_MAX = 22;
 
 function clamp(n: number, lo: number, hi: number): number {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : lo;
@@ -112,6 +123,15 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
   return {
     getMode: () => options.mode,
     setMode(mode) {
+      const from = FRAMING[options.mode];
+      const to = FRAMING[mode];
+      if (mode !== options.mode && (from || to)) {
+        // These cameras have their own framing; leaving one goes back to the ordinary follow distance.
+        options.pitchRad = to?.pitch ?? initial?.pitchRad ?? 0.34;
+        options.distanceM = to?.distance ?? initial?.distanceM ?? 3.35;
+        if (to) options.yawRad = 0;
+        hasSmooth = false;
+      }
       options.mode = mode;
       if (mode === 'first-person') {
         options.pitchRad = clamp(options.pitchRad, -1.25, 1.25);
@@ -129,7 +149,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         options.pitchRad = clamp(patch.pitchRad, minP, maxP);
       }
       if (patch.distanceM !== undefined && Number.isFinite(patch.distanceM)) {
-        options.distanceM = clamp(patch.distanceM, 1.2, 8.5);
+        options.distanceM = clamp(patch.distanceM, ZOOM_MIN, ZOOM_MAX);
       }
       if (patch.fovDeg !== undefined && Number.isFinite(patch.fovDeg)) {
         options.fovDeg = clamp(patch.fovDeg, 55, 105);
@@ -146,12 +166,15 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       options.pitchRad = clamp(options.pitchRad + dir * dyPx * 0.0045, minP, maxP);
     },
     applyZoomDelta(delta) {
-      options.distanceM = clamp(options.distanceM + delta * 0.25, 1.2, 8.5);
+      // Proportional, so each notch feels the same near and far.
+      options.distanceM = clamp(options.distanceM * (1 + clamp(delta, -3, 3) * 0.09), ZOOM_MIN, FRAMING[options.mode] ? ZOOM_MAX : 14);
     },
     reset() {
       options.yawRad = initial?.yawRad ?? 0;
-      options.pitchRad = options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.34);
-      options.distanceM = initial?.distanceM ?? 3.35;
+      const framing = FRAMING[options.mode];
+      if (framing) options.yawRad = 0;
+      options.pitchRad = framing?.pitch ?? (options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.34));
+      options.distanceM = framing?.distance ?? initial?.distanceM ?? 3.35;
       options.panX = 0;
       options.panZ = 0;
       hasSmooth = false;
@@ -168,7 +191,10 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         locomotion,
         roomBounds,
         allowFrontCutaway = false,
+        outdoors = false,
+        solidAt,
       } = input;
+      const framing = FRAMING[options.mode];
       const safeAspect = Math.max(0.2, Number.isFinite(aspect) ? aspect : 1);
       const isFirstPerson = options.mode === 'first-person';
       const isIso = options.mode === 'isometric-25d';
@@ -194,7 +220,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
           eyeZ - Math.cos(options.yawRad) * cosP * lookDist,
         );
         camera.near = 0.03;
-        camera.far = 40;
+        camera.far = outdoors ? 170 : 40;
         camera.fov = options.fovDeg;
         camera.aspect = safeAspect;
         camera.lookAt(lookAtPos);
@@ -207,13 +233,19 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       const target =
         options.mode === 'free-orbit'
           ? new THREE.Vector3(playerPos.x + options.panX, playerPos.y + 1.05, playerPos.z + options.panZ)
-          : isIso && roomBounds
+          : isIso && roomBounds && !outdoors
             ? new THREE.Vector3(
                 playerPos.x * 0.55 + ((roomBounds.minX + roomBounds.maxX) / 2) * 0.45,
                 playerPos.y + 0.9,
                 playerPos.z * 0.55 + ((roomBounds.minZ + roomBounds.maxZ) / 2) * 0.45,
               )
-            : new THREE.Vector3(playerPos.x, playerPos.y + (allowFrontCutaway ? 1.04 : 1.24), playerPos.z);
+            : new THREE.Vector3(playerPos.x, playerPos.y + (framing?.lookY ?? (allowFrontCutaway ? 1.04 : 1.24)), playerPos.z);
+
+      if (framing && roomBounds && !outdoors) {
+        // Drift toward the middle of the room so less of the view falls outside its walls.
+        target.x += ((roomBounds.minX + roomBounds.maxX) / 2 - target.x) * 0.4;
+        if (options.mode === 'top-down') target.z += ((roomBounds.minZ + roomBounds.maxZ) / 2 - target.z) * 0.3;
+      }
 
       const pitch = isIso ? 0.59 : clamp(options.pitchRad, 0.04, 1.35);
       const cosP = Math.cos(pitch);
@@ -225,7 +257,20 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
 
       const effectiveBounds =
         options.mode === 'third-person' && allowFrontCutaway && roomBounds ? { ...roomBounds, maxZ: roomBounds.maxZ + 1.55 } : roomBounds;
-      const bounded = options.mode === 'third-person' ? pullCameraInsideBounds(target, desired, effectiveBounds) : desired;
+      let bounded = desired;
+      if (options.mode === 'third-person') {
+        if (outdoors) {
+          desired.y = Math.max(0.25, desired.y);
+          bounded = desired.clone();
+          // Stop just short of the first wall between the player and the camera.
+          for (let i = 1; i <= 16; i++) {
+            const p = target.clone().lerp(desired, i / 16);
+            if (!solidAt?.(p.x, p.y, p.z)) continue;
+            bounded = target.clone().lerp(desired, Math.max(0.12, (i - 1.5) / 16));
+            break;
+          }
+        } else bounded = pullCameraInsideBounds(target, desired, effectiveBounds);
+      }
       if (!hasSmooth || options.mode !== 'third-person') {
         smoothCamPos.copy(bounded);
         hasSmooth = true;
@@ -235,9 +280,9 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       }
 
       camera.position.copy(smoothCamPos);
-      camera.near = 0.05;
-      camera.far = 45;
-      camera.fov = options.fovDeg;
+      camera.near = framing ? 1 : outdoors ? 0.15 : 0.05;
+      camera.far = outdoors ? 170 : 45;
+      camera.fov = framing?.fov ?? options.fovDeg;
       camera.aspect = safeAspect;
       camera.lookAt(target);
       camera.updateProjectionMatrix();
@@ -247,11 +292,18 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         syncOrthoCameraDirect({
           orthoCam: orthoCamera,
           target,
-          worldHeight: clamp(options.distanceM * 1.42, 3.2, 8.6),
+          worldHeight: clamp(options.distanceM * 1.42 * (outdoors ? 1.25 : 1), 2.4, outdoors ? 26 : 12),
           aspect: safeAspect,
           yawRad: options.yawRad,
           pitchRad: pitch,
         });
+        if (outdoors) {
+          // Back the camera off so tall buildings aren't sliced by the near plane.
+          orthoCamera.position.lerpVectors(target, orthoCamera.position, 7);
+          orthoCamera.far = 120;
+          orthoCamera.updateProjectionMatrix();
+          orthoCamera.updateMatrixWorld(true);
+        }
         return { activeCamera: orthoCamera, isFirstPerson: false, isOrtho25D: true };
       }
 

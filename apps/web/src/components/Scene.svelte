@@ -52,8 +52,7 @@
       import('./WorldStage3D.svelte').then((m) => (WorldStage3DComp = m.default)).catch(() => (world3dError = 'Could not load 3D stage.'));
     }
   });
-  import WorldStage2DSide from './world/WorldStage2DSide.svelte';
-  import WorldStageTopDown from './world/WorldStageTopDown.svelte';
+  import WorldStage2D from './world/WorldStage2D.svelte';
   import WorldStageVN from './world/WorldStageVN.svelte';
 
   // The scene: the place's picture with its name as a button, the faces of who is here, then the story so far.
@@ -544,10 +543,8 @@
         {:else}
           <p role="status" style="padding:1rem;color:var(--muted);">Loading 3D world…</p>
         {/if}
-      {:else if ui.worldViewMode === 'side-2d'}
-        <WorldStage2DSide {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
-      {:else if ui.worldViewMode === 'top-down'}
-        <WorldStageTopDown {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
+      {:else if ui.worldViewMode === 'side-2d' || ui.worldViewMode === 'top-down'}
+        <WorldStage2D view={ui.worldViewMode} {modalOpen} onInspectNpc={(id) => walkAndInspectNpc(id)} />
       {:else if ui.worldViewMode === 'vn'}
         <WorldStageVN
           {modalOpen}

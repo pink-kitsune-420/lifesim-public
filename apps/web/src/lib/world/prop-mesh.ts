@@ -232,7 +232,7 @@ export function createWorldMaterials(look: WorldLook): WorldMaterials {
     ink,
     lift,
     setLight(daylight01, indoors) {
-      const k = indoors ? 0.3 + daylight01 * 0.16 : 0.1 + daylight01 * 0.36;
+      const k = indoors ? 0.3 + daylight01 * 0.16 : 0.2 + daylight01 * 0.4;
       const cool = indoors ? 0.02 : (1 - daylight01) * 0.12;
       ambient.value.setRGB(k * (indoors ? 1.06 : 1 - cool), k, k * (indoors ? 0.92 : 1 + cool * 2.4));
       glow.color.setScalar(0.82 + (1 - daylight01) * 0.5);

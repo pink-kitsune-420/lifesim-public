@@ -41,10 +41,15 @@
   import { typingIn } from '../lib/keys';
   import { session } from '../lib/session.svelte';
   import { ui } from '../lib/ui.svelte';
-  import { buildRoomActivityStations, findNearestActivityStation, type ActivityStation } from '../lib/world/activity-stations';
+  import { findNearestActivityStation, type ActivityStation } from '../lib/world/activity-stations';
   import { worldMultiplayer } from '../lib/world/multiplayer-client';
   import { WorldController, type WorldActorState, type WorldPosture } from '../lib/world/world-controller';
   import { buildArchitecturalRoom, type BuiltArchitecturalRoom } from '../lib/world/room-architect';
+  import { applyWorldChibi } from '../lib/world/chibi';
+  import type { WorldLook } from '../lib/world/prop-mesh';
+  import { StreetScene } from '../lib/world/street-scene';
+  import { StreetState } from '../lib/world/street.svelte';
+  import WorldStreetHud from './world/WorldStreetHud.svelte';
   import ModHudOverlay from './ModHudOverlay.svelte';
   import { applyPixelPostPassIfNeeded, clearOverlay2DSurface } from './stage/stage-render-loop';
   import { dispatchWorldStation } from './world/world-station-dispatch';
@@ -180,7 +185,35 @@
 
   let worldCtrl = $state.raw<WorldController | null>(null);
   let boundGame: typeof session.game = null;
-  let stations: ActivityStation[] = [];
+  const street = new StreetState();
+  const CHIBI_KEY = 'lifesim.world.chibi3d';
+  /** Little big-headed characters: 'auto' uses them for the Top camera only. */
+  let chibi = $state<'auto' | 'on' | 'off'>(
+    untrack(() => {
+      try {
+        const saved = localStorage.getItem(CHIBI_KEY);
+        return saved === 'on' || saved === 'off' ? saved : 'auto';
+      } catch {
+        return 'auto';
+      }
+    }),
+  );
+  const chibiOn = $derived(!activeRenderStyle.bodyShape.chibiMode && (chibi === 'on' || (chibi === 'auto' && cameraMode === 'top-down')));
+  function toggleChibi() {
+    chibi = chibiOn ? 'off' : 'on';
+    styleDirty = true;
+    try {
+      localStorage.setItem(CHIBI_KEY, chibi);
+    } catch {
+      // Private browsing: the choice lasts for this visit.
+    }
+  }
+  $effect(() => {
+    if (!street.notice) return;
+    statusNotice = street.notice;
+    street.notice = null;
+  });
+  let stations: readonly ActivityStation[] = [];
   let pendingStationId: string | null = null;
   let pendingPortalId: string | null = null;
   let hoveredTarget = $state<{ label: string; x: number; y: number } | null>(null);
@@ -194,12 +227,10 @@
   let keyLight: THREE.DirectionalLight | null = null;
   let rimLight: THREE.DirectionalLight | null = null;
   let fillLight: THREE.DirectionalLight | null = null;
-  let roomGroup: THREE.Group | null = null;
   let builtRoom: BuiltArchitecturalRoom | null = null;
-  let frontWallMesh: THREE.Mesh | null = null;
-  let frontCurbMesh: THREE.Mesh | null = null;
-  let ceilingMesh: THREE.Mesh | null = null;
-  let frontPortalFrames: THREE.Object3D[] = [];
+  let ceilingLamp: THREE.PointLight | null = null;
+  let streetScene: StreetScene | null = null;
+  let builtLook = '';
   let playerRig: Rig3DInstance | null = null;
   let playerRigKey = '';
   let playerPalette = $state.raw<RigPalette | null>(null);
@@ -395,21 +426,31 @@
     if (!place) return;
     builtZoneId = zone.zoneId;
     activeRoomId = zone.room.id;
-
+    stations = zone.stations;
+    const look: WorldLook = {
+      cel: activeRenderStyle.shading.toneBands > 0,
+      ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null,
+    };
+    const lookKey = `${look.cel}:${look.ink}`;
     if (builtRoom) {
+      scene.remove(builtRoom.group);
       builtRoom.dispose();
       builtRoom = null;
-    } else if (roomGroup) {
-      roomGroup.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose();
-          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-          else o.material.dispose();
-        }
-      });
     }
-    if (roomGroup) scene.remove(roomGroup);
-
+    if (streetScene && (zone.kind !== 'exterior' || lookKey !== builtLook)) {
+      scene.remove(streetScene.group);
+      streetScene.dispose();
+      streetScene = null;
+    }
+    builtLook = lookKey;
+    if (ceilingLamp) ceilingLamp.intensity = zone.kind === 'exterior' ? 0 : 1.1;
+    if (zone.kind === 'exterior') {
+      if (!streetScene) {
+        streetScene = new StreetScene(look);
+        scene.add(streetScene.group);
+      }
+      return;
+    }
     builtRoom = buildArchitecturalRoom({
       game: session.game,
       place,
@@ -419,58 +460,19 @@
       allowAdultProps: adultAllowed && activeWear === 'uncensored',
       enabledPropIds: enabledRoomPropIds,
       minute: minuteOfDay(session.game.world.time),
+      look,
     });
-    roomGroup = builtRoom.group;
-    frontCurbMesh = builtRoom.frontCurbMesh;
-    frontWallMesh = builtRoom.frontWallMesh;
-    ceilingMesh = builtRoom.ceilingMesh;
-    frontPortalFrames = builtRoom.frontPortalFrames;
-
-    const w = zone.space.width;
-    const d = zone.space.depth;
-
-    // Activity stations (tables, stove, sink, mat, couch/bed beacons)
-    stations = buildRoomActivityStations(place, zone.room, zone);
-    const stationColors: Record<string, string> = {
-      chess: '#f59e0b',
-      checkers: '#fbbf24',
-      poker: '#34d399',
-      solitaire: '#4ade80',
-      cooking: '#fb923c',
-      dishwash: '#22d3ee',
-      workout: '#f472b6',
-      shop: '#fbbf24',
-      minigame: '#a78bfa',
-    };
-    for (const st of stations) {
-      const col = stationColors[st.kind] || '#a78bfa';
-      const isFloorSpot = st.furnitureType === 'mat' || st.furnitureType === 'couch' || st.furnitureType === 'bed';
-      const meshH = st.furnitureType === 'mat' ? 0.04 : isFloorSpot ? 0.24 : 0.66;
-      const offsetZ = st.z - 0.62 > -d / 2 + 0.45 ? -0.62 : 0.62;
-      const propX = isFloorSpot ? st.x : st.x;
-      const propZ = isFloorSpot ? st.z : st.z + offsetZ;
-      const stMesh = new THREE.Mesh(
-        isFloorSpot ? new THREE.BoxGeometry(0.95, meshH, 0.65) : new THREE.CylinderGeometry(0.28, 0.22, meshH, 16),
-        new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.65 }),
-      );
-      stMesh.position.set(propX, meshH / 2, propZ);
-      const beacon = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.18, 0.03, 18),
-        new THREE.MeshStandardMaterial({ color: col, emissive: new THREE.Color(col), emissiveIntensity: 0.55 }),
-      );
-      beacon.position.set(propX, meshH + 0.02, propZ);
-      const floorRing = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.32, 0.32, 0.015, 20),
-        new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: 0.35 }),
-      );
-      floorRing.position.set(st.x, 0.01, st.z);
-      roomGroup.add(stMesh, beacon, floorRing);
-    }
-
-    roomGroup.traverse((o) => {
+    builtRoom.group.traverse((o) => {
       o.userData.skipFlat2D = true;
     });
-    scene.add(roomGroup);
+    scene.add(builtRoom.group);
+  }
+
+  /** Characters throw shadows onto the world but keep their own drawn shading. */
+  function castShadows(rig: Rig3DInstance) {
+    rig.root.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.castShadow = true;
+    });
   }
 
   function syncPlayerRig() {
@@ -488,6 +490,7 @@
     playerNameForPolish = p.name;
     playerRig = buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
     playerRig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+    castShadows(playerRig);
     playerRigKey = key;
     styleDirty = true;
     scene.add(playerRig.root);
@@ -518,6 +521,7 @@
         }
         const rig = buildProceduralAnimeRig(pal, art.render, { detailPreset: ANATOMY_DETAIL_PRESETS.low });
         rig.applyPose(BUILTIN_POSES['studio-stand'] ?? Object.values(BUILTIN_POSES)[0]!);
+        castShadows(rig);
         entry = { rig, key, x: actor.x, z: actor.z, yawRad: actor.yawRad };
         actorRigs.set(actor.id, entry);
         styleDirty = true;
@@ -634,7 +638,7 @@
       if (proj.z < -1 || proj.z > 1) continue;
       const sx = (proj.x * 0.5 + 0.5) * rect.width;
       const sy = (-proj.y * 0.5 + 0.5) * rect.height;
-      const lbl = p.kind === 'exit' ? 'Exit / Travel' : p.label;
+      const lbl = p.kind === 'exit' ? 'Go outside' : p.label;
       consider(
         {
           kind: 'portal',
@@ -684,15 +688,8 @@
       pendingStationId = null;
       if (Math.hypot(player.x - picked.x, player.z - picked.z) <= 1.25) {
         pendingPortalId = null;
-        if (picked.portalKind === 'door' && picked.targetRoomId) {
-          const targetId = picked.targetRoomId;
-          session.mutate(() => worldCtrl?.enterRoomById(targetId));
-          statusNotice = `Entered ${picked.label.replace(/^To /, '')}`;
-          rebuildRoomGeometry();
-          styleDirty = true;
-        } else {
-          ui.open('act', null, { path: ['Go'] });
-        }
+        if (picked.portalKind === 'travel') void street.enter();
+        else street.usePortal({ kind: picked.portalKind, label: picked.label, targetRoomId: picked.targetRoomId });
       } else {
         pendingPortalId = picked.id;
         worldCtrl.setWalkTarget(picked.x, picked.z);
@@ -781,9 +778,10 @@
       e.preventDefault();
       camCtrl.reset();
       statusNotice = 'Camera reset.';
-    } else if (k === 'e' && nearestStation) {
+    } else if (k === 'e' && (nearestStation || street.door)) {
       e.preventDefault();
-      interactWithStation(nearestStation);
+      if (street.door) void street.enter();
+      else if (nearestStation) interactWithStation(nearestStation);
     }
   }
 
@@ -836,9 +834,21 @@
       rimLight.position.set(-3, 3, -3);
       fillLight = new THREE.DirectionalLight('#ffecda', 0.35);
       fillLight.position.set(0, 2, 4);
-      const ceilingLamp = new THREE.PointLight('#fff4e4', 1.35, 14);
+      ceilingLamp = new THREE.PointLight('#fff4e4', 1.35, 14);
       ceilingLamp.position.set(0, 2.45, 0);
-      scene.add(hemiLight, keyLight, rimLight, fillLight, ceilingLamp);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(2048, 2048);
+      const sc = keyLight.shadow.camera;
+      sc.left = sc.bottom = -13;
+      sc.right = sc.top = 13;
+      sc.near = -12;
+      sc.far = 30;
+      keyLight.shadow.bias = -0.0006;
+      keyLight.shadow.normalBias = 0.03;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
+      scene.fog = new THREE.Fog('#151926', 399, 400);
+      scene.add(hemiLight, keyLight, keyLight.target, rimLight, fillLight, ceilingLamp);
 
       rebuildRoomGeometry();
       syncPlayerRig();
@@ -850,6 +860,7 @@
     let lastMs = performance.now();
     let elapsed = 0;
     let animElapsed = 0;
+    let daylightNow = 1;
     const loop = (nowMs: number) => {
       rafId = requestAnimationFrame(loop);
       if (document.hidden || modalOpen) {
@@ -890,13 +901,14 @@
       if (rs.id !== lastStyleId) {
         lastStyleId = rs.id;
         styleDirty = true;
+        builtZoneId = '';
       }
       if (session.game && hemiLight && keyLight && rimLight && fillLight && scene) {
         const g = session.game;
         const w = g.world.flags.weather as { id?: string } | undefined;
         const m = minuteOfDay(g.world.time);
         const sky = skyAt(m, w?.id);
-        const daylight = Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((m - 330) / 840) * Math.PI))));
+        const daylight = (daylightNow = Math.max(0.18, Math.sin(Math.max(0, Math.min(Math.PI, ((m - 330) / 840) * Math.PI)))));
         hemiLight.color.set(studioLights.hemiSky);
         hemiLight.groundColor.set(studioLights.hemiGround);
         hemiLight.intensity = studioLights.hemiIntensity * (0.68 + daylight * 0.42);
@@ -906,16 +918,31 @@
         rimLight.intensity = studioLights.rimIntensity;
         fillLight.color.set(studioLights.fillColor);
         fillLight.intensity = studioLights.fillIntensity;
+        if (worldCtrl.isOutside) keyLight.intensity *= 0.25 + daylight * 0.75;
         if (scene.background instanceof THREE.Color) {
-          scene.background.set(sky.horizon).lerp(new THREE.Color(studioLights.backdrop), 0.72);
+          scene.background.set(sky.horizon).lerp(new THREE.Color(studioLights.backdrop), worldCtrl.isOutside ? 0.08 : 0.72);
         }
       }
       const zone = worldCtrl.getZone();
+      const outdoors = zone.kind === 'exterior';
+      if (scene.fog instanceof THREE.Fog) {
+        scene.fog.far = outdoors ? 105 : 400;
+        scene.fog.near = outdoors ? 45 : 399;
+        if (scene.background instanceof THREE.Color) scene.fog.color.copy(scene.background);
+      }
       if (zone.zoneId !== builtZoneId) {
         rebuildRoomGeometry();
         styleDirty = true;
       }
 
+      const ride = worldCtrl.getRide();
+      const chase = !!ride && (cameraMode === 'third-person' || cameraMode === 'first-person');
+      if (chase && !dragging) {
+        // Swing round behind the vehicle
+        const cur = camCtrl.getOptions().yawRad;
+        const diff = Math.atan2(Math.sin(ride.state.yawRad + Math.PI - cur), Math.cos(ride.state.yawRad + Math.PI - cur));
+        camCtrl.setOptions({ yawRad: cur + diff * (1 - Math.exp(-rawDt * 4)) });
+      }
       const camYaw = camCtrl.getOptions().yawRad;
       const walk = computeWalkMoveVector(keysHeld, joystickVec, camYaw);
       const isFpv = cameraMode === 'first-person';
@@ -925,17 +952,16 @@
         sprint: walk.sprint,
         facingYawRad: camYaw + Math.PI,
         strafeMode: isFpv,
+        ...(chase
+          ? {
+              throttle: (keysHeld.forward ? 1 : 0) - (keysHeld.backward ? 1 : 0) - joystickVec.y,
+              steer: (keysHeld.right ? 1 : 0) - (keysHeld.left ? 1 : 0) + joystickVec.x,
+            }
+          : {}),
       });
       const portal = stepRes.portalTriggered;
-      if (portal?.kind === 'door' && portal.targetRoomId) {
-        const targetId = portal.targetRoomId;
-        session.mutate(() => worldCtrl?.enterRoomById(targetId));
-        statusNotice = `Entered ${portal.label.replace(/^To /, '')}`;
-        rebuildRoomGeometry();
-        styleDirty = true;
-      } else if (portal?.kind === 'exit') {
-        ui.open('act', null, { path: ['Go'] });
-      }
+      if (portal) street.usePortal(portal);
+      street.update(worldCtrl);
 
       const cadenceRes = motionStepper.step(rawDt, elapsed, effectiveMotionPolicy);
       const dt = cadenceRes.stepDt;
@@ -958,15 +984,8 @@
         if (!p) pendingPortalId = null;
         else if (Math.hypot(player.x - p.x, player.z - p.z) <= p.radiusM + 0.3) {
           pendingPortalId = null;
-          if (p.kind === 'door' && p.targetRoomId) {
-            const targetId = p.targetRoomId;
-            session.mutate(() => worldCtrl?.enterRoomById(targetId));
-            statusNotice = `Entered ${p.label.replace(/^To /, '')}`;
-            rebuildRoomGeometry();
-            styleDirty = true;
-          } else {
-            ui.open('act', null, { path: ['Go'] });
-          }
+          if (p.kind === 'travel') void street.enter();
+          else street.usePortal(p);
         }
       }
 
@@ -1004,6 +1023,9 @@
         fovDeg,
         directorBodyLoop,
         directorModAnim,
+        cameraMode,
+        chibiOn,
+        session.version,
       ].join('|');
 
       const shouldRender = styleDirty || resized || cadenceRes.advanced || stepRes.moved || dragging || renderSig !== lastRenderSig;
@@ -1017,10 +1039,16 @@
       syncPlayerRig();
       if (playerRig) {
         const vit = actorVitalityOf();
+        playerRig.root.visible = !ride || ride.spec.seatY !== null;
         playerRig.root.position.set(player.x, player.y, player.z);
         playerRig.root.rotation.y = player.yawRad;
         playerRig.setAnimationState?.({
-          bodyLoop: directorBodyLoop !== 'auto' ? (directorBodyLoop as BodyAnimationId) : postureToBodyLoop(player.posture, player.locomotion),
+          bodyLoop:
+            directorBodyLoop !== 'auto'
+              ? (directorBodyLoop as BodyAnimationId)
+              : ride?.spec.prop === 'bike'
+                ? 'seated'
+                : postureToBodyLoop(player.posture, player.locomotion),
           activeModAnimationId: directorModAnim || null,
           motionIntensity: directorIntensity,
           motionRhythm: directorRhythm,
@@ -1075,6 +1103,11 @@
         : [];
       const secondary = [...worldCtrl.getNpcsInRoom(), ...hostCompanions, ...remotePeers];
       syncSecondaryActors(secondary, animDt, animElapsed);
+      if (streetScene) {
+        if (streetScene.update(worldCtrl.getOpenWorld(), player.x, player.z)) styleDirty = true;
+        streetScene.setRide(ride);
+        streetScene.setDaylight(daylightNow);
+      }
       if (builtRoom) {
         builtRoom.updateProps(animDt, animElapsed);
         if (session.game) builtRoom.updateTimeOfDay(minuteOfDay(session.game.world.time));
@@ -1091,16 +1124,26 @@
         playerYawRad: player.yawRad,
         locomotion: player.locomotion,
         roomBounds: zone.bounds,
-        allowFrontCutaway: !builtRoom?.theme.isOutdoor,
+        allowFrontCutaway: !outdoors,
+        outdoors,
+        solidAt: outdoors ? (x, y, z) => worldCtrl!.getOpenWorld().solidAt(x, y, z) : undefined,
       });
-      if (frontWallMesh) frontWallMesh.visible = camRes.isFirstPerson;
-      if (ceilingMesh) ceilingMesh.visible = camRes.isFirstPerson;
-      if (frontCurbMesh) frontCurbMesh.visible = !camRes.isFirstPerson;
-      for (const frame of frontPortalFrames) frame.visible = camRes.isFirstPerson;
+      builtRoom?.updateCutaway(camRes.activeCamera.position, camRes.isFirstPerson);
+      if (streetScene && !camRes.isFirstPerson && cameraMode !== 'third-person')
+        streetScene.revealPlayer(camRes.activeCamera.position, new THREE.Vector3(player.x, 1, player.z));
+      if (keyLight) {
+        // The sun follows the player so shadows stay sharp; its direction never changes.
+        keyLight.target.position.set(player.x, 0, player.z);
+        keyLight.position.set(player.x + 4.2, 7, player.z + 5.6);
+        keyLight.castShadow = !slowGpuMode;
+      }
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
       applyCharacterToneMapping(renderer, useFlat2D ? studioLights.exposure * 0.92 : studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
       updateWorldAiSpriteBillboard({ useFlat2D, activeCam: camRes.activeCamera, player, elapsed: animElapsed });
+      const restoreChibi = chibiOn
+        ? [playerRig, ...[...actorRigs.values()].map((e) => e.rig)].map((r) => (r ? applyWorldChibi(r.root) : () => {}))
+        : [];
       if (useFlat2D && hemiLight && keyLight && rimLight && fillLight) {
         const flatProfile = resolveStyleProfile(art.render);
         const restoreFlat = beginFlatAnimeScenePass(
@@ -1118,6 +1161,7 @@
       } else {
         renderer.render(scene, camRes.activeCamera);
       }
+      for (const restore of restoreChibi) restore();
 
       applyPixelPostPassIfNeeded({
         flat2DStyle: useFlat2D ? 'auto' : 'cel',
@@ -1146,20 +1190,10 @@
     freeWorldHydratedPolish(worldHydratedPolish);
     worldHydratedPolish = [];
     clearOverlay2DSurface(overlayCanvasEl);
-    if (builtRoom) {
-      builtRoom.dispose();
-      builtRoom = null;
-      roomGroup = null;
-    } else if (roomGroup) {
-      roomGroup.traverse((o) => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry?.dispose?.();
-          if (Array.isArray(o.material)) o.material.forEach((m) => m?.dispose?.());
-          else o.material?.dispose?.();
-        }
-      });
-      roomGroup = null;
-    }
+    builtRoom?.dispose();
+    builtRoom = null;
+    streetScene?.dispose();
+    streetScene = null;
     if (aiSpriteMesh) {
       scene?.remove(aiSpriteMesh);
       aiSpriteMesh.geometry.dispose();
@@ -1292,6 +1326,7 @@
         onwheel={(e) => {
           e.preventDefault();
           camCtrl.applyZoomDelta(Math.sign(e.deltaY));
+          styleDirty = true;
         }}
       ></canvas>
       <canvas bind:this={overlayCanvasEl} class="world-overlay-canvas" aria-hidden="true"></canvas>
@@ -1331,11 +1366,16 @@
           </div>
         {/if}
         <div class="pill-group" role="group" aria-label="Camera perspective">
-          {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
+          {#each [['third-person', '3rd Person'], ['first-person', '1st Person (POV)'], ['top-down', 'Top'], ['side', 'Side'], ['isometric-25d', '2.5D Iso'], ['free-orbit', 'Free Orbit']] as [id, label] (id)}
             <button type="button" class:active={cameraMode === id} onclick={() => (cameraMode = id as WorldCameraMode)}>
               {label}
             </button>
           {/each}
+          {#if !activeRenderStyle.bodyShape.chibiMode && cameraMode !== 'first-person'}
+            <button type="button" class:active={chibiOn} aria-pressed={chibiOn} title="Little big-headed characters" onclick={toggleChibi}>
+              Chibi
+            </button>
+          {/if}
           {#if cameraMode === 'isometric-25d'}
             <select
               class="iso-snap"
@@ -1500,6 +1540,8 @@
         </button>
       </div>
     {/if}
+
+    <WorldStreetHud {street} />
 
     {#if statusNotice}
       <div class="status-toast">{statusNotice}</div>

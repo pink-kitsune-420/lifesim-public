@@ -638,6 +638,13 @@ export class OpenWorld implements ChunkStreamer {
     return false;
   }
 
+  /** Whether a point in the air is inside a building or other solid thing. */
+  solidAt(x: number, y: number, z: number): boolean {
+    return this.chunkAt(x, z).solids.some(
+      (b) => y < (b.heightM ?? 0) && x > b.minX - 0.15 && x < b.maxX + 0.15 && z > b.minZ - 0.15 && z < b.maxZ + 0.15,
+    );
+  }
+
   /** Move as far as possible toward a point, sliding along whatever is in the way. */
   slide(fromX: number, fromZ: number, toX: number, toZ: number, radius: number): { x: number; z: number } {
     if (!this.blocked(toX, toZ, radius)) return { x: toX, z: toZ };

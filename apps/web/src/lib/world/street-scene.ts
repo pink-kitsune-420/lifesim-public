@@ -1,0 +1,169 @@
+import * as THREE from 'three';
+import type { OpenWorld, OutdoorChunk, OutdoorObject } from './open-world';
+import { buildPartsMesh, createWorldMaterials, disposeParts, type WorldLook, type WorldMaterials } from './prop-mesh';
+import { DEFAULT_PROP_COLORS, buildProp } from './prop-parts';
+import type { RideSpec, RideState } from './vehicles';
+
+/** How far around the player the street is built. */
+const DRAW_RANGE_M = 78;
+
+interface BuiltChunk {
+  group: THREE.Group;
+  buildings: { o: OutdoorObject; mesh: THREE.Group }[];
+  signs: THREE.Mesh[];
+}
+
+function signMesh(o: OutdoorObject, chunk: OutdoorChunk): THREE.Mesh | null {
+  if (!o.label || o.kind !== 'building' || typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 52;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#fff3d6';
+  ctx.font = '700 38px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(o.label, 256, 28, 490);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const w = Math.min(o.w - 0.8, 5.6);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, w * (52 / 512)), new THREE.MeshBasicMaterial({ map, transparent: true }));
+  const door = chunk.doors.find((d) => d.placeId === o.placeId);
+  const side = door && door.z < o.z ? -1 : 1;
+  mesh.position.set(o.x, 3.09, o.z + side * (o.d / 2 + 0.18));
+  if (side < 0) mesh.rotation.y = Math.PI;
+  return mesh;
+}
+
+/** The 3D street: builds chunks as the player nears them and drops the ones left behind. */
+export class StreetScene {
+  readonly group = new THREE.Group();
+  private readonly chunks = new Map<string, BuiltChunk>();
+  private readonly mats: WorldMaterials;
+  private rideMesh: THREE.Group | null = null;
+  private rideMode = '';
+  private hidden: THREE.Object3D[] = [];
+
+  constructor(look: WorldLook) {
+    this.mats = createWorldMaterials(look);
+    this.group.name = 'world_street';
+  }
+
+  /** Bring the streets around a point up to date. Returns true when something was added or removed. */
+  update(world: OpenWorld, x: number, z: number): boolean {
+    let changed = false;
+    const near = world.near(x, z, DRAW_RANGE_M);
+    for (const c of near) {
+      if (this.chunks.has(c.key)) continue;
+      this.build(c);
+      changed = true;
+      // One chunk per frame once there is something to stand on, so driving stays smooth.
+      break;
+    }
+    const keep = new Set(world.near(x, z, DRAW_RANGE_M + 40).map((c) => c.key));
+    for (const [key, built] of this.chunks) {
+      if (keep.has(key)) continue;
+      this.drop(built);
+      this.chunks.delete(key);
+      changed = true;
+    }
+    if (changed) world.unloadFar({ x, y: 0, z }, 3);
+    return changed;
+  }
+
+  private build(c: OutdoorChunk): void {
+    const group = new THREE.Group();
+    const ground = buildPartsMesh([{ parts: c.ground, x: 0, y: 0, z: 0 }], this.mats, { shadows: false, ink: false });
+    const loose = buildPartsMesh(
+      c.objects.filter((o) => o.kind !== 'building'),
+      this.mats,
+    );
+    group.add(ground, loose);
+    const buildings: BuiltChunk['buildings'] = [];
+    const signs: THREE.Mesh[] = [];
+    for (const o of c.objects) {
+      if (o.kind !== 'building') continue;
+      const mesh = buildPartsMesh([o], this.mats);
+      const sign = signMesh(o, c);
+      if (sign) {
+        mesh.add(sign);
+        signs.push(sign);
+      }
+      buildings.push({ o, mesh });
+      group.add(mesh);
+    }
+    group.traverse((n) => {
+      n.userData.skipFlat2D = true;
+      n.matrixAutoUpdate = false;
+      n.updateMatrix();
+    });
+    this.group.add(group);
+    this.chunks.set(c.key, { group, buildings, signs });
+  }
+
+  /** Hide buildings standing between the camera and the player. */
+  revealPlayer(cam: THREE.Vector3, target: THREE.Vector3): void {
+    for (const m of this.hidden) m.visible = true;
+    this.hidden = [];
+    const p = new THREE.Vector3();
+    for (const { buildings } of this.chunks.values())
+      for (const { o, mesh } of buildings) {
+        if (Math.abs(o.x - target.x) > 45 || Math.abs(o.z - target.z) > 45) continue;
+        for (let i = 1; i <= 20; i++) {
+          p.lerpVectors(target, cam, i / 20);
+          if (p.y > o.h + 0.5 || Math.abs(p.x - o.x) > o.w / 2 + 0.6 || Math.abs(p.z - o.z) > o.d / 2 + 0.6) continue;
+          mesh.visible = false;
+          this.hidden.push(mesh);
+          break;
+        }
+      }
+  }
+
+  setRide(ride: { spec: RideSpec; state: RideState } | null): void {
+    if ((ride?.spec.mode ?? '') !== this.rideMode) {
+      this.rideMode = ride?.spec.mode ?? '';
+      if (this.rideMesh) {
+        this.group.remove(this.rideMesh);
+        disposeParts(this.rideMesh);
+        this.rideMesh = null;
+      }
+      if (ride) {
+        const { prop, w, d } = ride.spec;
+        this.rideMesh = buildPartsMesh(
+          [{ parts: buildProp(prop, w, d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7), x: 0, y: 0, z: 0 }],
+          this.mats,
+          { bevel: 0.03 },
+        );
+        this.rideMesh.traverse((n) => (n.userData.skipFlat2D = true));
+        this.group.add(this.rideMesh);
+      }
+    }
+    if (ride && this.rideMesh) {
+      this.rideMesh.position.set(ride.state.x, 0, ride.state.z);
+      this.rideMesh.rotation.y = ride.state.yawRad;
+    }
+  }
+
+  setDaylight(daylight01: number): void {
+    this.mats.setLight(daylight01, false);
+  }
+
+  private drop(built: BuiltChunk): void {
+    this.group.remove(built.group);
+    for (const s of built.signs) {
+      const m = s.material as THREE.MeshBasicMaterial;
+      m.map?.dispose();
+      m.dispose();
+    }
+    disposeParts(built.group);
+  }
+
+  dispose(): void {
+    for (const b of this.chunks.values()) this.drop(b);
+    this.chunks.clear();
+    if (this.rideMesh) disposeParts(this.rideMesh);
+    this.mats.dispose();
+  }
+}

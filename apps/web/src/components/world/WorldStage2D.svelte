@@ -1,0 +1,1000 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
+  import { ADULT_AGE } from '@lifesim/engine';
+  import { currentArtStyle } from '../../lib/art-style.svelte';
+  import {
+    createMotionCadenceStepper,
+    MOTION_CADENCE_OPTIONS,
+    resolveEffectiveCadencePolicy,
+    type CadenceOverride,
+  } from '../../lib/presentation/motion-cadence';
+  import { evaluateRig2DFrame } from '../../lib/rig2d/rig2d-skeleton';
+  import { paintRigActor } from '../../lib/rig2d/rig2d-puppet';
+  import { illustrationForFlatStyle } from '../../lib/rig2d/illustration';
+  import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
+  import { computeWalkMoveVector } from '../../lib/world/walk-input';
+  import { typingIn } from '../../lib/keys';
+  import { session } from '../../lib/session.svelte';
+  import { ui } from '../../lib/ui.svelte';
+  import { findNearestActivityStation, type ActivityStation } from '../../lib/world/activity-stations';
+  import { WorldController } from '../../lib/world/world-controller';
+  import ModHudOverlay from '../ModHudOverlay.svelte';
+  import { applyWorldStyleFinish2D } from './world-backdrop-2d';
+  import { buildProp, DEFAULT_PROP_COLORS, turnParts } from '../../lib/world/prop-parts';
+  import { WALL_HEIGHT, type PlacedProp } from '../../lib/world/scene-plan';
+  import { StreetState } from '../../lib/world/street.svelte';
+  import type { WorldPortal } from '../../lib/world/world-interfaces';
+  import WorldStreetHud from './WorldStreetHud.svelte';
+  import {
+    paintNight,
+    paintOutdoorObject,
+    paintParts,
+    paintProp,
+    paintRoomShell,
+    paintStreetGround,
+    propScreenBox,
+    px as projX,
+    py as projY,
+    unproject,
+    type PaintLook,
+    type Projection2D,
+  } from './prop-paint-2d';
+  import { dispatchWorldStation } from './world-station-dispatch';
+  import {
+    hitTestWorldActor2D,
+    projectWorldStageSnapshot,
+    readSavedDressState,
+    safeWorldDressState,
+    setSavedDressState,
+    type WorldActorHit2D,
+    type WorldDressState,
+    type WorldStageActor,
+  } from './world-stage-state';
+
+  // The drawn 2D world. Both views use the same rooms, streets and painter; only the viewing angle differs.
+  let {
+    view,
+    modalOpen = false,
+    onInspectNpc,
+  }: {
+    view: 'side-2d' | 'top-down';
+    modalOpen?: boolean;
+    onInspectNpc?: (npcId: string) => void;
+  } = $props();
+
+  const art = $derived(currentArtStyle());
+  const activeRenderStyle = $derived(resolveRenderStyleFromRender(art.render));
+  let cadenceOverride = $state<CadenceOverride>('auto');
+  const effectiveMotionPolicy = $derived(resolveEffectiveCadencePolicy(activeRenderStyle.motion, cadenceOverride));
+  const effectiveCadence = $derived(effectiveMotionPolicy.cadence);
+  const motionStepper = createMotionCadenceStepper();
+
+  const adultAllowed = $derived.by(() => {
+    session.version;
+    return isAdultHooksAllowed(session.game?.player.age ?? 0);
+  });
+
+  let canvasEl = $state<HTMLCanvasElement | null>(null);
+  const activeWear = $derived.by<WorldDressState>(() => {
+    session.version;
+    return safeWorldDressState(readSavedDressState(session.game), session.game?.player.age, adultAllowed);
+  });
+  function changeWear(next: WorldDressState) {
+    const safe = safeWorldDressState(next, session.game?.player.age, adultAllowed);
+    session.mutate((game) => setSavedDressState(game, safe));
+    worldCtrl?.setWearMode(safe);
+    dirty = true;
+    lastSig = '';
+  }
+  let activeRoomId = $state('');
+  const placeName = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    return (g && g.world.places[g.player.location]?.name) || 'World';
+  });
+  let nearestStation = $state<ActivityStation | null>(null);
+  let selectedNpcId = $state<string | null>(null);
+  let statusNotice = $state<string | null>(null);
+  let lastTarget = $state<{ x: number; z: number } | null>(null);
+  let joystickActive = $state(false);
+  let joystickVec = $state({ x: 0, y: 0 });
+  let joyOrigin = { x: 0, y: 0 };
+
+  const keysHeld = { forward: false, backward: false, left: false, right: false, sprint: false };
+  let worldCtrl: WorldController | null = null;
+  let boundGame: typeof session.game = null;
+  let builtZoneId = '';
+  let stations: readonly ActivityStation[] = [];
+  const street = new StreetState();
+  interface BoxHit<T> {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    target: T;
+  }
+  let actorHits: WorldActorHit2D[] = [];
+  let stationHits: BoxHit<ActivityStation>[] = [];
+  let portalHits: BoxHit<WorldPortal>[] = [];
+  const boxAt = <T,>(hits: BoxHit<T>[], px: number, py: number) =>
+    [...hits].reverse().find((h) => px >= h.x - 5 && px <= h.x + h.w + 5 && py >= h.y - 5 && py <= h.y + h.h + 5)?.target ?? null;
+
+  /** How much height (ky) and depth (kz) each view shows, how tall the view is in metres, and character proportions. */
+  const VIEWS = {
+    'side-2d': { ky: 1, kz: 0.3, roomM: 4.5, streetM: 6.4, figureM: 1.72, chibi: false },
+    'top-down': { ky: 0.55, kz: 1, roomM: 5.5, streetM: 7, figureM: 1.4, chibi: true },
+  } as const;
+  const cfg = $derived(VIEWS[view]);
+  const ZOOM_MIN = 0.45;
+  const ZOOM_MAX = 2.6;
+  const zoomKey = $derived(`lifesim.world.zoom.${view}`);
+  let zoom = $state(1);
+  $effect(() => {
+    try {
+      const saved = Number(localStorage.getItem(zoomKey));
+      zoom = saved >= ZOOM_MIN && saved <= ZOOM_MAX ? saved : 1;
+    } catch {
+      zoom = 1;
+    }
+  });
+  function setZoom(next: number) {
+    zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next));
+    dirty = true;
+    try {
+      localStorage.setItem(zoomKey, zoom.toFixed(2));
+    } catch {
+      // Private browsing: the zoom lasts for this visit.
+    }
+  }
+  // Two fingers zoom on touch screens.
+  const touches = new Map<number, { x: number; y: number }>();
+  let pinchFrom = 0;
+  let pinched = false;
+  function onPointerDown(e: PointerEvent) {
+    if (touches.size === 0) pinched = false;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    pinchFrom = 0;
+  }
+  function onPointerEnd(e: PointerEvent) {
+    touches.delete(e.pointerId);
+  }
+  function pinch(e: PointerEvent): boolean {
+    if (!touches.has(e.pointerId)) return false;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size !== 2) return false;
+    const [a, b] = [...touches.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    const gap = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchFrom > 0) setZoom((zoom * gap) / pinchFrom);
+    pinchFrom = gap;
+    pinched = true;
+    return true;
+  }
+
+  let proj: Projection2D = { s: 100, ox: 0, oy: 0, kz: 1, ky: 0.55 };
+  let camera: { x: number; z: number } | null = null;
+  let pendingStationId: string | null = null;
+  let pendingPortalId: string | null = null;
+  let hoveredStationId = $state<string | null>(null);
+  let hoveredPortalId = $state<string | null>(null);
+  let hoveredAny = $state(false);
+  let rafId = 0;
+  let dirty = true;
+  let lastSig = '';
+
+  $effect(() => {
+    void art.id;
+    void activeRenderStyle.id;
+    void effectiveCadence;
+    void activeWear;
+    void view;
+    camera = null;
+    dirty = true;
+    lastSig = '';
+  });
+
+  const roomsInPlace = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    const place = g ? g.world.places[g.player.location] : undefined;
+    return place ? roomsOfPlace(place) : [];
+  });
+
+  function useStation(st: ActivityStation) {
+    dispatchWorldStation(worldCtrl, st, {
+      onNotice: (msg) => {
+        statusNotice = msg;
+      },
+    });
+  }
+
+  $effect(() => {
+    if (!street.notice) return;
+    statusNotice = street.notice;
+    street.notice = null;
+  });
+
+  function handlePointerMove(e: PointerEvent) {
+    if (!canvasEl || pinch(e)) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const overNpc = hitTestWorldActor2D(px, py, actorHits)?.kind === 'npc';
+    const st = overNpc ? null : boxAt(stationHits, px, py);
+    const portal = overNpc || st ? null : boxAt(portalHits, px, py);
+    if (hoveredStationId !== (st?.id ?? null) || hoveredPortalId !== (portal?.id ?? null)) dirty = true;
+    hoveredStationId = st?.id ?? null;
+    hoveredPortalId = portal?.id ?? null;
+    hoveredAny = overNpc || !!st || !!portal;
+  }
+
+  function walkTo(x: number, z: number) {
+    lastTarget = { x, z };
+    worldCtrl?.setWalkTarget(x, z);
+    dirty = true;
+  }
+
+  function handleCanvasClick(e: MouseEvent) {
+    if (!canvasEl || !worldCtrl || pinched) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const player = worldCtrl.getPlayer();
+    pendingStationId = null;
+    pendingPortalId = null;
+
+    const hit = hitTestWorldActor2D(px, py, actorHits);
+    if (hit && hit.kind === 'npc') {
+      selectedNpcId = hit.id;
+      const npc = worldCtrl.getNpcsInRoom().find((n) => n.id === hit.id);
+      if (npc) worldCtrl.setWalkTarget(npc.x, npc.z);
+      if (onInspectNpc) onInspectNpc(hit.id);
+      else ui.open('person', null, { id: hit.id });
+      dirty = true;
+      return;
+    }
+    const st = boxAt(stationHits, px, py);
+    if (st) {
+      if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.3) useStation(st);
+      else {
+        pendingStationId = st.id;
+        walkTo(st.x, st.z);
+      }
+      return;
+    }
+    const portal = boxAt(portalHits, px, py);
+    if (portal) {
+      if (Math.hypot(player.x - portal.x, player.z - portal.z) <= portal.radiusM + 0.5) usePortal(portal);
+      else {
+        pendingPortalId = portal.id;
+        walkTo(portal.x, portal.z);
+      }
+      return;
+    }
+    const m = unproject(proj, px, py);
+    const { bounds } = worldCtrl.getZone();
+    walkTo(Math.max(bounds.minX, Math.min(bounds.maxX, m.x)), Math.max(bounds.minZ, Math.min(bounds.maxZ, m.z)));
+  }
+
+  function usePortal(portal: WorldPortal) {
+    if (portal.kind === 'travel') void street.enter();
+    else street.usePortal(portal);
+    dirty = true;
+  }
+
+  function clearHeldKeys() {
+    keysHeld.forward = false;
+    keysHeld.backward = false;
+    keysHeld.left = false;
+    keysHeld.right = false;
+    keysHeld.sprint = false;
+    joystickActive = false;
+    joystickVec = { x: 0, y: 0 };
+  }
+
+  $effect(() => {
+    if (modalOpen) clearHeldKeys();
+  });
+
+  $effect(() => {
+    if (!statusNotice) return;
+    const t = setTimeout(() => {
+      statusNotice = null;
+    }, 4000);
+    return () => clearTimeout(t);
+  });
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (modalOpen || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target) || document.querySelector('dialog:modal')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = true;
+    else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = true;
+    else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = true;
+    else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = true;
+    else if (e.key === 'Shift') keysHeld.sprint = true;
+    else if (k === 'e' && (nearestStation || street.door)) {
+      e.preventDefault();
+      if (street.door) void street.enter();
+      else if (nearestStation) useStation(nearestStation);
+    } else if (e.key === '+' || e.key === '=') setZoom(zoom * 1.15);
+    else if (e.key === '-') setZoom(zoom / 1.15);
+  }
+
+  function onKeyUp(e: KeyboardEvent) {
+    const k = e.key.toLowerCase();
+    if (k === 'w' || e.key === 'ArrowUp') keysHeld.forward = false;
+    else if (k === 's' || e.key === 'ArrowDown') keysHeld.backward = false;
+    else if (k === 'a' || e.key === 'ArrowLeft') keysHeld.left = false;
+    else if (k === 'd' || e.key === 'ArrowRight') keysHeld.right = false;
+    else if (e.key === 'Shift') keysHeld.sprint = false;
+  }
+
+  function onJoyPointerDown(e: PointerEvent) {
+    joystickActive = true;
+    joyOrigin = { x: e.clientX, y: e.clientY };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  function onJoyPointerMove(e: PointerEvent) {
+    if (!joystickActive) return;
+    const maxR = 32;
+    const dx = e.clientX - joyOrigin.x;
+    const dy = e.clientY - joyOrigin.y;
+    const mag = Math.hypot(dx, dy);
+    const scale = mag > maxR ? maxR / mag : 1;
+    joystickVec = { x: (dx * scale) / maxR, y: (dy * scale) / maxR };
+  }
+  function onJoyPointerUp() {
+    joystickActive = false;
+    joystickVec = { x: 0, y: 0 };
+  }
+
+  function drawActorLabel(ctx: CanvasRenderingContext2D, actor: WorldStageActor, px: number, y: number, selected: boolean) {
+    const lbl = actor.shortName.slice(0, 16);
+    ctx.save();
+    ctx.font = '700 10.5px system-ui, -apple-system, sans-serif';
+    const tw = Math.max(32, ctx.measureText(lbl).width + 10);
+    ctx.fillStyle = actor.isPlayer ? 'rgba(245, 158, 11, 0.94)' : selected ? 'rgba(251, 191, 36, 0.96)' : 'rgba(20, 22, 29, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect?.(px - tw / 2, y - 9, tw, 17, 8);
+    ctx.fill();
+    ctx.fillStyle = actor.isPlayer || selected ? '#14161d' : '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lbl, px, y);
+    ctx.restore();
+  }
+
+  onMount(() => {
+    if (!canvasEl || !session.game) return;
+    boundGame = session.game;
+    worldCtrl = new WorldController(session.game, activeWear);
+
+    let lastMs = performance.now();
+    let elapsed = 0;
+    let animElapsed = 0;
+    let lastDrawMs = 0;
+    let lastCostMs = 0;
+    let cameraMoving = false;
+
+    const loop = (nowMs: number) => {
+      rafId = requestAnimationFrame(loop);
+      if (document.hidden || modalOpen || !canvasEl || !session.game) {
+        lastMs = nowMs;
+        return;
+      }
+      const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+      lastMs = nowMs;
+      elapsed += rawDt;
+
+      if (session.game !== boundGame) {
+        boundGame = session.game;
+        worldCtrl = new WorldController(session.game, activeWear);
+        builtZoneId = '';
+        dirty = true;
+      }
+      if (!worldCtrl) return;
+      worldCtrl.setWearMode(activeWear);
+      worldCtrl.syncFromGame(false);
+      const zone = worldCtrl.getZone();
+      if (zone.zoneId !== builtZoneId) {
+        builtZoneId = zone.zoneId;
+        activeRoomId = zone.room.id;
+        lastTarget = null;
+        camera = null;
+        dirty = true;
+      }
+
+      stations = zone.stations;
+
+      const walk = computeWalkMoveVector(keysHeld, joystickVec, 0);
+      const stepRes = worldCtrl.step(rawDt, { moveX: walk.moveX, moveZ: walk.moveZ, sprint: walk.sprint });
+      if (stepRes.portalTriggered) usePortal(stepRes.portalTriggered);
+      street.update(worldCtrl);
+      const player = worldCtrl.getPlayer();
+      if (lastTarget && Math.hypot(player.x - lastTarget.x, player.z - lastTarget.z) < 0.25) {
+        lastTarget = null;
+      }
+      nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
+      if (pendingStationId) {
+        const st = stations.find((s) => s.id === pendingStationId);
+        if (!st) pendingStationId = null;
+        else if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.25) {
+          pendingStationId = null;
+          useStation(st);
+        }
+      }
+      if (pendingPortalId && !stepRes.portalTriggered) {
+        const p = zone.portals.find((q) => q.id === pendingPortalId);
+        if (!p) pendingPortalId = null;
+        else if (Math.hypot(player.x - p.x, player.z - p.z) <= p.radiusM + 0.3) {
+          pendingPortalId = null;
+          usePortal(p);
+        }
+      }
+
+      const cw = Math.max(240, canvasEl.clientWidth);
+      const ch = Math.max(220, canvasEl.clientHeight);
+      const dpr = cw < 640 ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 1.5);
+      const targetW = Math.round(cw * dpr);
+      const targetH = Math.round(ch * dpr);
+      const resized = canvasEl.width !== targetW || canvasEl.height !== targetH;
+      if (resized) {
+        canvasEl.width = targetW;
+        canvasEl.height = targetH;
+      }
+
+      const cad = motionStepper.step(rawDt, elapsed, effectiveMotionPolicy);
+      animElapsed = cad.animElapsed;
+
+      const sig = [
+        zone.zoneId,
+        activeRenderStyle.id,
+        effectiveCadence,
+        activeWear,
+        cw,
+        ch,
+        player.x.toFixed(2),
+        player.z.toFixed(2),
+        player.yawRad.toFixed(2),
+        zoom.toFixed(2),
+        hoveredStationId ?? '',
+        hoveredPortalId ?? '',
+        nearestStation?.id ?? '',
+        selectedNpcId ?? '',
+        session.version,
+      ].join('|');
+      // Standing still only needs a breath now and then; give slow computers a rest between those.
+      const gliding = !!camera && Math.hypot(camera.x - player.x, camera.z - player.z) > 0.02 && cameraMoving;
+      if (
+        !dirty &&
+        !resized &&
+        !stepRes.moved &&
+        !gliding &&
+        sig === lastSig &&
+        (!cad.advanced || nowMs - lastDrawMs < Math.max(60, lastCostMs * 2.5))
+      )
+        return;
+      const drawT0 = performance.now();
+      dirty = false;
+      lastSig = sig;
+
+      const snap = projectWorldStageSnapshot({
+        game: session.game,
+        zone,
+        playerActor: player,
+        secondaryActors: worldCtrl.getNpcsInRoom(),
+        stations,
+        artStyle: art,
+        wearMode: activeWear,
+        adultAllowed,
+        selectedNpcId,
+        cadenceOverride,
+      });
+
+      const ctx = canvasEl.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Camera: follow the player, but don't show more emptiness beyond a room than needed.
+      const outside = zone.kind === 'exterior';
+      const { ky, kz } = cfg;
+      const s = (ch / (outside ? cfg.streetM : cfg.roomM)) * zoom;
+      const ahead = worldCtrl.getRide()?.state;
+      const want = {
+        x: player.x + (ahead ? Math.sin(ahead.yawRad) * ahead.speed * 0.35 : 0),
+        z: player.z + (ahead ? Math.cos(ahead.yawRad) * ahead.speed * 0.35 : 0),
+      };
+      if (!camera) camera = want;
+      const ease = 1 - Math.exp(-rawDt * 9);
+      const before = camera;
+      camera = { x: camera.x + (want.x - camera.x) * ease, z: camera.z + (want.z - camera.z) * ease };
+      cameraMoving = Math.hypot(camera.x - before.x, camera.z - before.z) * s > 0.2;
+      const b = zone.bounds;
+      /** Offset that keeps `lo..hi` on screen: centred when it fits, following `focus` when it doesn't. */
+      const frame1 = (lo: number, hi: number, focus: number, size: number, at: number) => {
+        if (hi - lo <= size) return (size - (hi + lo)) / 2;
+        return Math.max(size - hi, Math.min(-lo, size * at - focus));
+      };
+      const flare = 0.34 * (b.maxZ - b.minZ) * ky;
+      const margin = 26;
+      proj = outside
+        ? { s, kz, ky, ox: cw / 2 - camera.x * s, oy: ch * (view === 'side-2d' ? 0.8 : 0.58) - camera.z * s * kz }
+        : {
+            s,
+            kz,
+            ky,
+            ox: frame1((b.minX - flare) * s - margin, (b.maxX + flare) * s + margin, camera.x * s, cw, 0.5),
+            oy: frame1(b.minZ * s * kz - WALL_HEIGHT * s * ky - margin, b.maxZ * s * kz + margin, camera.z * s * kz, ch, 0.72),
+          };
+
+      const lit = snap.daylight01;
+      const look: PaintLook = { ink: activeRenderStyle.lineArt.lineArtAmount > 0.1 ? activeRenderStyle.lineArt.inkColor : null, daylight: lit };
+      const open = worldCtrl.getOpenWorld();
+      const reach = Math.max(cw, ch / Math.min(1, kz)) / s / 2 + 14;
+      const lamps: { x: number; y: number; r: number }[] = [];
+      /** Everything standing on the floor, far to near, with characters in between. */
+      const layers: { z: number; draw: () => void }[] = [];
+      const nextStationHits: typeof stationHits = [];
+      const nextPortalHits: typeof portalHits = [];
+      const cover = { x: player.x, z: player.z };
+
+      if (outside) {
+        const objects = paintStreetGround(ctx, open.near(camera.x, camera.z, reach), camera, proj, look, snap.sky, cw, ch);
+        for (const o of objects) {
+          layers.push({ z: o.z + o.d / 2, draw: () => paintOutdoorObject(ctx, o, proj, look, cover) });
+          if (o.kind === 'street-lamp') lamps.push({ x: projX(proj, o.x), y: projY(proj, o.h * 0.9, o.z), r: 3.2 * s });
+        }
+        for (const st of stations)
+          nextStationHits.push({ x: projX(proj, st.x) - s * 0.8, y: projY(proj, 0.9, st.z), w: s * 1.6, h: s * 0.9, target: st });
+      } else if (zone.plan) {
+        const plan = zone.plan;
+        ctx.fillStyle = '#1b1a24';
+        ctx.fillRect(0, 0, cw, ch);
+        paintRoomShell(ctx, plan, b, proj, look, snap.sky);
+        const drawProp = (p: PlacedProp) => {
+          const lead = p.stationId && (p.stationId === hoveredStationId || p.stationId === nearestStation?.id);
+          if (lead) {
+            ctx.strokeStyle = '#f7b955';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.ellipse(projX(proj, p.x), projY(proj, 0, p.z), (p.w / 2 + 0.16) * s, (p.d / 2 + 0.16) * s * kz, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          const box = propScreenBox(p, proj);
+          const over = p.y === 0 && p.z > player.z && p.h > 0.9 && Math.abs(p.x - player.x) < p.w / 2 + 0.2 && box.y < projY(proj, 0.5, player.z);
+          ctx.save();
+          if (over) ctx.globalAlpha = 0.45;
+          paintProp(ctx, p, proj, look);
+          ctx.restore();
+        };
+        for (const p of plan.props) {
+          if (p.kind === 'floor-lamp' || p.kind === 'pendant')
+            lamps.push({ x: projX(proj, p.x), y: projY(proj, p.y + p.h * (p.y > 0 ? 0.2 : 0.85), p.z), r: 2.4 * s });
+          if (p.stationId) {
+            const st = stations.find((q) => q.id === p.stationId);
+            if (st) nextStationHits.push({ ...propScreenBox(p, proj), target: st });
+          }
+          if (p.wall) continue;
+          // Mats lie under everyone; hanging lamps are above.
+          layers.push({ z: p.h < 0.1 ? -1e6 : p.y > 0 ? 1e6 : p.z + p.d / 2 - (p.solid ? 0 : p.d / 2 + 0.01), draw: () => drawProp(p) });
+        }
+      }
+      stationHits = nextStationHits;
+
+      // Ways out
+      const labels: { text: string; x: number; y: number; accent: boolean }[] = [];
+      for (const portal of zone.portals) {
+        const x = projX(proj, portal.x);
+        const y = projY(proj, 0, portal.z);
+        if (x < -80 || x > cw + 80 || y < -80 || y > ch + 80) continue;
+        const wide = (portal.kind === 'travel' ? 0.75 : 0.45) * s;
+        const deep = Math.max(7, 0.28 * s * kz);
+        const hot = hoveredPortalId === portal.id;
+        ctx.fillStyle = hot ? 'rgba(247, 185, 85, 0.75)' : portal.kind === 'door' ? 'rgba(74, 52, 40, 0.45)' : 'rgba(201, 130, 74, 0.6)';
+        ctx.beginPath();
+        ctx.roundRect(x - wide, y - deep, wide * 2, deep * 2, 5);
+        ctx.fill();
+        nextPortalHits.push({
+          x: x - wide,
+          y: y - deep - (portal.kind === 'exit' ? 0 : 1.6 * s * ky),
+          w: wide * 2,
+          h: deep * 2 + (portal.kind === 'exit' ? 0 : 1.6 * s * ky),
+          target: portal,
+        });
+        const named = portal.kind === 'exit' ? 'Go outside' : portal.label.replace(/^To /, '');
+        if (street.door?.placeId !== portal.targetPlaceId || portal.kind !== 'travel')
+          labels.push({ text: named, x, y: portal.kind === 'travel' ? y + deep + 10 : y, accent: hot });
+      }
+      portalHits = nextPortalHits;
+
+      if (lastTarget && !worldCtrl.getRide()) {
+        ctx.save();
+        ctx.setLineDash([5, 6]);
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(projX(proj, player.x), projY(proj, 0, player.z));
+        ctx.lineTo(projX(proj, lastTarget.x), projY(proj, 0, lastTarget.z));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.ellipse(projX(proj, lastTarget.x), projY(proj, 0, lastTarget.z), s * 0.16, s * 0.16 * kz, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const ride = worldCtrl.getRide();
+      if (ride) {
+        const turns = ((Math.round(ride.state.yawRad / (Math.PI / 2)) % 4) + 4) % 4;
+        const parts = turnParts(buildProp(ride.spec.prop, ride.spec.w, ride.spec.d, { ...DEFAULT_PROP_COLORS, accent: '#d9803f' }, 7), turns);
+        layers.push({ z: ride.state.z + 0.01, draw: () => paintParts(ctx, parts, ride.state.x, 0, ride.state.z, proj, look) });
+      }
+
+      const illustration = illustrationForFlatStyle('auto', art.render);
+      const chibi = cfg.chibi || !!activeRenderStyle.bodyShape.chibiMode;
+      const figureH = (chibi ? 1.4 : cfg.figureM) * s;
+      const nextHits: WorldActorHit2D[] = [];
+      const actorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
+      for (const actor of snap.actors) {
+        if (actor.isPlayer && ride?.spec.seatY === null) continue;
+        const ax = projX(proj, actor.x);
+        const feet = projY(proj, actor.isPlayer ? actor.y : 0, actor.z);
+        if (ax < -figureH || ax > cw + figureH || feet < -20 || feet > ch + figureH) continue;
+        const selected = actor.id === selectedNpcId;
+        const sideways = Math.abs(Math.sin(actor.yawRad)) >= 0.2;
+        const yawDeg =
+          view === 'top-down' ? Math.sin(actor.yawRad) * 72 : actor.locomotion === 'idle' && !sideways ? 12 : actor.facing > 0 ? 74 : -74;
+        const bodyLoop = actor.isPlayer && ride?.spec.prop === 'bike' ? ('seated' as const) : actor.bodyLoop;
+        const frame = evaluateRig2DFrame({
+          actorId: actor.id,
+          pose: actor.pose,
+          palette: actor.palette,
+          stageWidth: cw,
+          stageHeight: ch,
+          centerX: ax,
+          groundY: feet,
+          figureHeightPx: figureH,
+          yawDeg,
+          representationMode: chibi ? 'chibi' : 'anime',
+          showVitalsFx: true,
+          elapsedSeconds: animElapsed,
+          animationState: { bodyLoop },
+        });
+        layers.push({
+          z: actor.z,
+          draw: () => {
+            ctx.save();
+            ctx.fillStyle = 'rgba(20, 14, 18, 0.28)';
+            ctx.beginPath();
+            ctx.ellipse(ax, feet, 0.27 * s, Math.max(4, 0.17 * s * Math.min(1, kz + 0.1)), 0, 0, Math.PI * 2);
+            ctx.fill();
+            if ((actor.isPlayer && view === 'top-down') || selected) {
+              ctx.strokeStyle = actor.isPlayer ? '#f59e0b' : '#fde68a';
+              ctx.lineWidth = 2.4;
+              ctx.stroke();
+            }
+            ctx.restore();
+            paintRigActor(
+              ctx,
+              frame,
+              {
+                actorId: actor.id,
+                label: actor.shortName,
+                pose: actor.pose,
+                palette: actor.palette,
+                actorAge: actor.age,
+                yawDeg,
+                illustration,
+                animationState: { bodyLoop },
+              },
+              art,
+              1,
+            );
+          },
+        });
+        const headY = frame.joints.head?.y ?? feet - figureH * 0.8;
+        actorLabels.push({ actor, px: ax, y: Math.max(46, headY - (frame.headRadiusPx || 14) - 13), selected });
+        nextHits.push({
+          id: actor.id,
+          kind: actor.kind,
+          x: ax,
+          y: feet - figureH * 0.48,
+          radiusX: Math.max(20, figureH * 0.26),
+          radiusY: Math.max(30, figureH * 0.54),
+        });
+      }
+      actorHits = nextHits;
+      layers.sort((p, q) => p.z - q.z);
+      for (const l of layers) l.draw();
+      paintNight(ctx, cw, ch, lit, outside ? 0.55 : 0.2, lamps);
+
+      applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, chibi ? 'chibi' : 'auto');
+
+      // Render crisp text labels AFTER pixel/style finish so labels stay readable in pixel-art modes.
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const active = stationHits.find((h) => h.target.id === (hoveredStationId ?? nearestStation?.id));
+      if (active) labels.push({ text: active.target.label, x: active.x + active.w / 2, y: Math.max(56, active.y - 12), accent: true });
+      ctx.save();
+      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const l of labels) {
+        const tw = ctx.measureText(l.text).width + 14;
+        ctx.fillStyle = l.accent ? 'rgba(245, 158, 11, 0.96)' : 'rgba(20, 22, 29, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(l.x - tw / 2, l.y - 9, tw, 18, 9);
+        ctx.fill();
+        ctx.fillStyle = l.accent ? '#14161d' : '#fde6b8';
+        ctx.fillText(l.text, l.x, l.y + 0.5);
+      }
+      ctx.restore();
+      for (const al of actorLabels) drawActorLabel(ctx, al.actor, al.px, al.y, al.selected);
+      lastDrawMs = nowMs;
+      lastCostMs = performance.now() - drawT0;
+    };
+    rafId = requestAnimationFrame(loop);
+  });
+
+  onDestroy(() => {
+    cancelAnimationFrame(rafId);
+  });
+</script>
+
+<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={clearHeldKeys} />
+
+<section
+  class="topdown-stage"
+  aria-label={view === 'top-down' ? 'Interactive Top-Down World' : 'Interactive 2D Side World'}
+  data-testid={`world-stage-${view}`}
+  data-world-mode={view}
+  data-rig-style={activeRenderStyle.id}
+  data-rig-cadence={effectiveCadence}
+>
+  <canvas
+    bind:this={canvasEl}
+    class="topdown-canvas"
+    class:pointer={hoveredAny}
+    onclick={handleCanvasClick}
+    onpointermove={handlePointerMove}
+    onpointerdown={onPointerDown}
+    onpointerup={onPointerEnd}
+    onpointercancel={onPointerEnd}
+    onwheel={(e) => {
+      e.preventDefault();
+      setZoom(zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+    }}
+    onpointerleave={(e) => {
+      onPointerEnd(e);
+      hoveredStationId = null;
+      hoveredPortalId = null;
+      hoveredAny = false;
+      dirty = true;
+    }}
+  ></canvas>
+
+  <div class="hud-bar">
+    <div class="hud-left">
+      <h1 class="stage-title">
+        <button type="button" class="title-btn" onclick={(e) => ui.open('place', e.currentTarget)}>{placeName}</button>
+      </h1>
+      {#if roomsInPlace.length > 1}
+        <div class="pill-row" role="group" aria-label="Rooms">
+          {#each roomsInPlace as r (r.id)}
+            <button
+              type="button"
+              class:active={activeRoomId === r.id}
+              onclick={() => {
+                session.mutate(() => worldCtrl?.enterRoomById(r.id));
+                dirty = true;
+              }}
+            >
+              {r.name}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    <div class="hud-right">
+      <div class="pill-row" role="group" aria-label="Zoom">
+        <button type="button" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onclick={() => setZoom(zoom / 1.2)}>−</button>
+        <button type="button" title="Reset zoom" onclick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+        <button type="button" aria-label="Zoom in" disabled={zoom >= ZOOM_MAX} onclick={() => setZoom(zoom * 1.2)}>+</button>
+      </div>
+      <select class="hud-select" aria-label="Motion cadence" bind:value={cadenceOverride}>
+        {#each MOTION_CADENCE_OPTIONS as opt (opt.id)}
+          <option value={opt.id}>{opt.shortLabel}</option>
+        {/each}
+      </select>
+      {#if adultAllowed}
+        <select
+          class="hud-select"
+          aria-label="Presentation"
+          value={activeWear}
+          onchange={(e) => changeWear(e.currentTarget.value as WorldDressState)}
+        >
+          <option value="clothed">Clothed</option>
+          <option value="basewear">Loungewear</option>
+          <option value="uncensored">Uncensored (18+)</option>
+        </select>
+      {/if}
+    </div>
+  </div>
+
+  {#if nearestStation}
+    <div class="interact-banner" data-testid="world-station-prompt">
+      <span>Near <strong>{nearestStation.label}</strong></span>
+      <button type="button" class="primary" onclick={() => nearestStation && useStation(nearestStation)}>Use</button>
+    </div>
+  {/if}
+  <WorldStreetHud {street} />
+  {#if statusNotice}<div class="toast">{statusNotice}</div>{/if}
+
+  <div
+    class="joystick"
+    role="application"
+    aria-label="Movement joystick"
+    onpointerdown={onJoyPointerDown}
+    onpointermove={onJoyPointerMove}
+    onpointerup={onJoyPointerUp}
+    onpointercancel={onJoyPointerUp}
+  >
+    <div class="joy-knob" style:transform={`translate(${joystickVec.x * 20}px, ${joystickVec.y * 20}px)`}></div>
+  </div>
+
+  <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
+</section>
+
+<style>
+  .topdown-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    background: var(--asphalt);
+  }
+  .topdown-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .topdown-canvas.pointer {
+    cursor: pointer;
+  }
+  .hud-bar {
+    position: absolute;
+    top: 0.45rem;
+    left: 0.45rem;
+    right: 0.45rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.4rem;
+    pointer-events: none;
+  }
+  .hud-left,
+  .hud-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.28rem;
+    pointer-events: auto;
+  }
+  .hud-left {
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+  }
+  .stage-title {
+    margin: 0;
+    line-height: 1.1;
+  }
+  .title-btn {
+    font-family: var(--story);
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: #f8fafc;
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 7px;
+    padding: 0.18rem 0.5rem;
+    cursor: pointer;
+  }
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.24rem;
+  }
+  .pill-row button,
+  .hud-select {
+    font-size: 0.7rem;
+    padding: 0.2rem 0.46rem;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(15, 23, 42, 0.8);
+    color: #f1f5f9;
+    cursor: pointer;
+  }
+  .pill-row button.active,
+  button.primary {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
+    font-weight: 700;
+  }
+  .interact-banner {
+    position: absolute;
+    bottom: 0.65rem;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--sodium);
+    border-radius: 9px;
+    padding: 0.36rem 0.65rem;
+    font-size: 0.78rem;
+  }
+  .interact-banner button {
+    padding: 0.22rem 0.55rem;
+    border-radius: 6px;
+    border: 0;
+    cursor: pointer;
+  }
+  .toast {
+    position: absolute;
+    bottom: 3.1rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: color-mix(in srgb, var(--sunken) 92%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--line);
+    padding: 0.26rem 0.6rem;
+    border-radius: 7px;
+    font-size: 0.74rem;
+    pointer-events: none;
+  }
+  .joystick {
+    position: absolute;
+    bottom: 0.65rem;
+    left: 0.65rem;
+    width: 80px;
+    height: 80px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    display: grid;
+    place-items: center;
+    touch-action: none;
+  }
+  .joy-knob {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sodium) 85%, transparent);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .joystick {
+      display: none;
+    }
+  }
+  @media (max-width: 640px) {
+    .pill-row {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      max-width: calc(100vw - 8rem);
+      scrollbar-width: none;
+    }
+    .interact-banner {
+      bottom: 3.3rem;
+      left: 5.75rem;
+      right: 0.5rem;
+      transform: none;
+      justify-content: space-between;
+    }
+  }
+</style>

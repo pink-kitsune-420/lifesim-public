@@ -1,4 +1,5 @@
 import { shade, type PropPart } from '../../lib/world/prop-parts';
+import type { OutdoorChunk, OutdoorObject } from '../../lib/world/open-world';
 import { WALL_HEIGHT, type PlacedProp, type ScenePlan } from '../../lib/world/scene-plan';
 import type { WorldAABB } from '../../lib/world/world-interfaces';
 
@@ -38,11 +39,28 @@ function tone(hex: string, amount: number): string {
 }
 
 const ordered = new WeakMap<readonly PropPart[], PropPart[]>();
-/** Far-to-near, then bottom-to-top. */
-function paintOrder(parts: readonly PropPart[]): PropPart[] {
-  let v = ordered.get(parts);
-  if (!v) ordered.set(parts, (v = [...parts].sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2) || a.y - b.y)));
-  return v;
+/** Order parts so anything behind or underneath another is painted first. */
+export function paintOrder(parts: readonly PropPart[]): PropPart[] {
+  const cached = ordered.get(parts);
+  if (cached) return cached;
+  const E = 0.012;
+  const left = [...parts].sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2) || a.y - b.y);
+  const before = (a: PropPart, b: PropPart) => {
+    const behind = a.z + a.d / 2 <= b.z - b.d / 2 + E;
+    const inFront = b.z + b.d / 2 <= a.z - a.d / 2 + E;
+    const under = a.y + a.h <= b.y + E;
+    const over = b.y + b.h <= a.y + E;
+    return (behind || under) && !(inFront || over);
+  };
+  const out: PropPart[] = [];
+  while (left.length) {
+    // The first part with nothing still waiting underneath or behind it; ties keep far-to-near order.
+    let pick = left.findIndex((p) => !left.some((q) => q !== p && Math.abs(q.x - p.x) < (q.w + p.w) / 2 && before(q, p)));
+    if (pick < 0) pick = 0;
+    out.push(...left.splice(pick, 1));
+  }
+  ordered.set(parts, out);
+  return out;
 }
 
 export function paintParts(
@@ -402,7 +420,7 @@ export function paintNight(
   strength: number,
   lamps: readonly { x: number; y: number; r: number }[],
 ): void {
-  const dark = (1 - daylight) * strength;
+  const dark = Math.pow(1 - daylight, 1.5) * strength;
   if (dark < 0.03) return;
   ctx.fillStyle = `rgba(22, 24, 58, ${dark.toFixed(3)})`;
   ctx.fillRect(0, 0, w, h);
@@ -414,6 +432,113 @@ export function paintNight(
     g.addColorStop(1, 'rgba(255, 196, 110, 0)');
     ctx.fillStyle = g;
     ctx.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
+  }
+  ctx.restore();
+}
+
+/** How far up the street the side view looks before the skyline takes over. */
+export const SIDE_VIEW_DEPTH_M = 17;
+
+/** Sky, skyline and ground. Buildings and street furniture are returned far-to-near, ready to mix with characters. */
+export function paintStreetGround(
+  ctx: CanvasRenderingContext2D,
+  chunks: readonly OutdoorChunk[],
+  focus: { x: number; z: number },
+  proj: Projection2D,
+  look: PaintLook,
+  sky: { top: string; horizon: string },
+  width: number,
+  height: number,
+): OutdoorObject[] {
+  const sideOn = proj.ky > 0.9;
+  const { x: x0, z: zTop } = unproject(proj, 0, 0);
+  const { x: x1, z: zBottom } = unproject(proj, width, height);
+  const zFar = sideOn ? focus.z - SIDE_VIEW_DEPTH_M : zTop;
+  ctx.save();
+  if (sideOn) {
+    const horizon = py(proj, 0, zFar);
+    const g = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizon));
+    g.addColorStop(0, sky.top);
+    g.addColorStop(1, sky.horizon);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, horizon + 1);
+    // Distant rooftops slide by more slowly than the street
+    for (const [rate, tall, alpha] of [
+      [0.25, 7, 0.16],
+      [0.45, 4.6, 0.26],
+    ] as const) {
+      ctx.fillStyle = `rgba(58, 72, 104, ${alpha})`;
+      const step = 5.2 * proj.s;
+      const shift = (focus.x * rate * proj.s) % step;
+      const first = Math.floor((focus.x * rate * proj.s) / step);
+      for (let i = -1; i * step < width + step; i++) {
+        const h = (0.55 + (((((first + i) * 7919) % 11) + 11) % 11) / 20) * tall * proj.s;
+        ctx.fillRect(i * step - shift, horizon - h, step * 0.8, h + 1);
+      }
+    }
+    ctx.beginPath();
+    ctx.rect(0, horizon, width, Math.max(0, height - horizon));
+    ctx.clip();
+  }
+  for (const layer of [0, 1])
+    for (const c of chunks)
+      c.ground.forEach((p, i) => {
+        if ((i === 0) !== (layer === 0)) return;
+        ctx.fillStyle = p.c;
+        if (p.s === 'poly' && p.pts) {
+          ctx.beginPath();
+          p.pts.forEach(([a, b], k) => (k ? ctx.lineTo(px(proj, a), py(proj, 0, b)) : ctx.moveTo(px(proj, a), py(proj, 0, b))));
+          ctx.fill();
+          return;
+        }
+        if (p.x + p.w / 2 < x0 || p.x - p.w / 2 > x1 || p.z + p.d / 2 < Math.max(zTop, zFar) || p.z - p.d / 2 > zBottom) return;
+        ctx.fillRect(px(proj, p.x - p.w / 2), py(proj, 0, p.z - p.d / 2), p.w * proj.s + 0.6, p.d * proj.s * proj.kz + 0.6);
+      });
+  ctx.restore();
+
+  return chunks
+    .flatMap((c) => c.objects)
+    .filter((o) => {
+      const zf = o.z + o.d / 2;
+      if (o.x + o.w / 2 + 1 < x0 || o.x - o.w / 2 - 1 > x1 || zf < zFar || o.z - o.d / 2 > zBottom + (o.h * proj.ky) / proj.kz) return false;
+      // Seen side-on, buildings across the road would stand between us and the player.
+      return !(sideOn && o.kind === 'building' && o.z > focus.z);
+    })
+    .sort((a, b) => a.z + a.d / 2 - (b.z + b.d / 2));
+}
+
+/** One building, tree or bench, see-through while it covers `cover`. */
+export function paintOutdoorObject(
+  ctx: CanvasRenderingContext2D,
+  o: OutdoorObject,
+  proj: Projection2D,
+  look: PaintLook,
+  cover: { x: number; z: number } | null,
+): void {
+  let covers = false;
+  if (cover && o.z + o.d / 2 > cover.z) {
+    const x = px(proj, cover.x);
+    const feet = py(proj, 0, cover.z);
+    const head = py(proj, 1.5, cover.z);
+    const box = propScreenBox(o, proj);
+    covers = x > box.x - 6 && x < box.x + box.w + 6 && feet > box.y && head < box.y + box.h;
+  }
+  ctx.save();
+  if (covers) ctx.globalAlpha = o.kind === 'building' ? 0.22 : 0.42;
+  if (o.kind === 'building') {
+    ctx.fillStyle = 'rgba(32, 24, 30, 0.2)';
+    ctx.fillRect(px(proj, o.x - o.w / 2) + proj.s * 0.2, py(proj, 0, o.z - o.d / 2), (o.w + 0.5) * proj.s, (o.d + 0.6) * proj.s * proj.kz);
+  } else groundShadow(ctx, o.x, o.z, Math.min(o.w, o.kind === 'tree' ? 1.6 : o.w), o.d, proj);
+  paintParts(ctx, o.parts, o.x, 0, o.z, proj, look);
+  if (o.label && o.kind === 'building') {
+    const sign = o.parts.find((p) => p.y === 2.78);
+    if (sign && sign.z > 0) {
+      ctx.fillStyle = '#fff3d6';
+      ctx.font = `700 ${Math.max(8, 0.36 * proj.s * Math.max(0.75, proj.ky)).toFixed(1)}px Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(o.label, px(proj, o.x), py(proj, sign.y + sign.h / 2, o.z + sign.z + sign.d / 2), (sign.w - 0.2) * proj.s);
+    }
   }
   ctx.restore();
 }

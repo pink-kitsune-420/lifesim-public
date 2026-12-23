@@ -9,21 +9,38 @@ export interface WorldViewModeOption {
   shortLabel: string;
   turnFriendly: boolean;
   walkable: boolean;
+  /** What the player can do in this view, so a game can offer only the views that suit it. */
+  capabilities: WorldViewCapabilities;
 }
+
+export interface WorldViewCapabilities {
+  /** Leaves the building: streets, other venues' doors, the streamed city. */
+  openWorld: boolean;
+  /** Bikes, scooters and cars on those streets. */
+  ride: boolean;
+  zoom: boolean;
+}
+
+const STILL: WorldViewCapabilities = { openWorld: false, ride: false, zoom: false };
+const ROAM: WorldViewCapabilities = { openWorld: true, ride: true, zoom: true };
 
 export const WORLD_VIEW_MODE_STORAGE_KEY = 'lifesim.worldViewMode.v1';
 
 export const WORLD_VIEW_MODES: readonly WorldViewModeOption[] = [
-  { id: 'text', label: 'Text', shortLabel: 'Text', turnFriendly: true, walkable: false },
-  { id: '3d', label: '3D World', shortLabel: '3D', turnFriendly: false, walkable: true },
-  { id: '2.5d', label: '2.5D World', shortLabel: '2.5D', turnFriendly: false, walkable: true },
-  { id: 'side-2d', label: '2D Side', shortLabel: 'Side', turnFriendly: false, walkable: true },
-  { id: 'top-down', label: 'Top-Down', shortLabel: 'Top', turnFriendly: false, walkable: true },
-  { id: 'vn', label: 'VN', shortLabel: 'VN', turnFriendly: true, walkable: false },
+  { id: 'text', label: 'Text', shortLabel: 'Text', turnFriendly: true, walkable: false, capabilities: STILL },
+  { id: '3d', label: '3D World', shortLabel: '3D', turnFriendly: false, walkable: true, capabilities: ROAM },
+  { id: '2.5d', label: '2.5D World', shortLabel: '2.5D', turnFriendly: false, walkable: true, capabilities: ROAM },
+  { id: 'side-2d', label: '2D Side', shortLabel: 'Side', turnFriendly: false, walkable: true, capabilities: ROAM },
+  { id: 'top-down', label: 'Top-Down', shortLabel: 'Top', turnFriendly: false, walkable: true, capabilities: ROAM },
+  { id: 'vn', label: 'VN', shortLabel: 'VN', turnFriendly: true, walkable: false, capabilities: STILL },
 ];
 
 export function isWorldViewMode(value: unknown): value is WorldViewMode {
   return typeof value === 'string' && WORLD_VIEW_MODES.some((m) => m.id === value);
+}
+
+export function worldViewCapabilities(mode: WorldViewMode): WorldViewCapabilities {
+  return WORLD_VIEW_MODES.find((m) => m.id === mode)?.capabilities ?? STILL;
 }
 
 export function isTurnFriendlyWorldMode(mode: WorldViewMode): boolean {
