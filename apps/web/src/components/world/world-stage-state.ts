@@ -564,3 +564,33 @@ export function hitTestWorldActor2D(px: number, py: number, hits: readonly World
   }
   return null;
 }
+
+/**
+ * Determine the VN dialogue speaker nameplate accurately:
+ * prefer explicit dialog speaker, only attribute to an NPC when the latest non-arrival line
+ * actually quotes speech or names them speaking, and otherwise credit `Narrator`.
+ */
+export function resolveVnSpeakerLabel(params: {
+  entries: readonly { kind: string; text: string }[];
+  focusedNpc: { name: string; shortName: string } | null;
+  dialogSpeaker?: string | null;
+}): string {
+  const { entries, focusedNpc, dialogSpeaker } = params;
+  if (dialogSpeaker && dialogSpeaker.trim().length > 0) return dialogSpeaker.trim();
+  if (!focusedNpc) return 'Narrator';
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    const text = (entry.text || '').trim();
+    if (!text) continue;
+    if (entry.kind === 'choice' || /^you arrive\b/i.test(text) || /^your first morning\b/i.test(text)) return 'Narrator';
+    const hasQuote = /["“”]/.test(text);
+    const lower = text.toLowerCase();
+    const shortL = focusedNpc.shortName.toLowerCase();
+    const fullL = focusedNpc.name.toLowerCase();
+    const namesSpeaker = (shortL.length > 0 && lower.includes(shortL)) || (fullL.length > 0 && lower.includes(fullL));
+    if (hasQuote && namesSpeaker) return focusedNpc.shortName;
+    if (shortL.length > 0 && (lower.startsWith(`${shortL}:`) || lower.startsWith(`${fullL}:`))) return focusedNpc.shortName;
+    return 'Narrator';
+  }
+  return 'Narrator';
+}

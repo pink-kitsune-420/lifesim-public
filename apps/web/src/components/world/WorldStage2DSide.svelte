@@ -83,6 +83,22 @@
   let builtZoneId = '';
   let stations: ActivityStation[] = [];
   let actorHits: WorldActorHit2D[] = [];
+  let stationHits: { id: string; label: string; x: number; y: number; r: number; station: ActivityStation }[] = [];
+  let portalHits: {
+    id: string;
+    label: string;
+    kind: 'travel' | 'door' | 'exit';
+    targetRoomId?: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }[] = [];
+  let pendingStationId: string | null = null;
+  let pendingPortalId: string | null = null;
+  let hoveredStationId = $state<string | null>(null);
+  let hoveredPortalId = $state<string | null>(null);
+  let hoveredAny = $state(false);
   let rafId = 0;
   let dirty = true;
   let lastSig = '';
@@ -112,13 +128,50 @@
     });
   }
 
+  function handlePointerMove(e: PointerEvent) {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const npcHit = hitTestWorldActor2D(px, py, actorHits);
+    if (npcHit && npcHit.kind === 'npc') {
+      hoveredStationId = null;
+      hoveredPortalId = null;
+      hoveredAny = true;
+      return;
+    }
+    const stHit = stationHits.find((s) => Math.hypot(px - s.x, py - s.y) <= s.r);
+    if (stHit) {
+      if (hoveredStationId !== stHit.id) dirty = true;
+      hoveredStationId = stHit.id;
+      hoveredPortalId = null;
+      hoveredAny = true;
+      return;
+    }
+    const pHit = portalHits.find((p) => Math.abs(px - p.x) <= p.w / 2 && py >= p.y - p.h && py <= p.y);
+    if (pHit) {
+      if (hoveredPortalId !== pHit.id) dirty = true;
+      hoveredPortalId = pHit.id;
+      hoveredStationId = null;
+      hoveredAny = true;
+      return;
+    }
+    if (hoveredStationId || hoveredPortalId) dirty = true;
+    hoveredStationId = null;
+    hoveredPortalId = null;
+    hoveredAny = false;
+  }
+
   function handleCanvasClick(e: MouseEvent) {
     if (!canvasEl || !worldCtrl) return;
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    const player = worldCtrl.getPlayer();
     const hit = hitTestWorldActor2D(px, py, actorHits);
     if (hit && hit.kind === 'npc') {
+      pendingStationId = null;
+      pendingPortalId = null;
       selectedNpcId = hit.id;
       const npc = worldCtrl.getNpcsInRoom().find((n) => n.id === hit.id);
       if (npc) worldCtrl.setWalkTarget(npc.x, npc.z);
@@ -127,6 +180,33 @@
       dirty = true;
       return;
     }
+    const stHit = stationHits.find((s) => Math.hypot(px - s.x, py - s.y) <= s.r);
+    if (stHit) {
+      pendingPortalId = null;
+      if (Math.hypot(player.x - stHit.station.x, player.z - stHit.station.z) <= stHit.station.radiusM + 0.35) {
+        pendingStationId = null;
+        useStation(stHit.station);
+      } else {
+        pendingStationId = stHit.id;
+        worldCtrl.setWalkTarget(stHit.station.x, stHit.station.z);
+      }
+      dirty = true;
+      return;
+    }
+    const pHit = portalHits.find((p) => Math.abs(px - p.x) <= p.w / 2 && py >= p.y - p.h && py <= p.y);
+    if (pHit) {
+      pendingStationId = null;
+      if (pHit.kind === 'door' && pHit.targetRoomId) {
+        session.mutate(() => worldCtrl?.enterRoomById(pHit.targetRoomId!));
+        statusNotice = `Entered ${pHit.label}`;
+        dirty = true;
+      } else {
+        ui.open('act', null, { path: ['Go'] });
+      }
+      return;
+    }
+    pendingStationId = null;
+    pendingPortalId = null;
     // Map click x/y back to room bounds
     const zone = worldCtrl.getZone();
     const usableW = Math.max(120, rect.width * 0.86);
@@ -273,6 +353,14 @@
       }
       const player = worldCtrl.getPlayer();
       nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
+      if (pendingStationId) {
+        const st = stations.find((s) => s.id === pendingStationId);
+        if (!st) pendingStationId = null;
+        else if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.25) {
+          pendingStationId = null;
+          useStation(st);
+        }
+      }
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(200, canvasEl.clientHeight);
@@ -342,20 +430,45 @@
         daylight01: snap.daylight01,
         bounds: snap.bounds,
         landmarks: snap.landmarks,
+        portals: snap.portals,
+        hoveredStationId,
+        activeStationId: nearestStation?.id ?? null,
+        hoveredPortalId,
         cameraOffsetX: cameraX,
       });
 
-      // Station beacon rings
+      const horizonY = ch * 0.63;
+      const nextPortalHits: typeof portalHits = [];
+      const pendingBubbles: { text: string; x: number; y: number; accent: boolean }[] = [];
+      if (!snap.roomTheme.isOutdoor) {
+        for (const p of snap.portals) {
+          const pp = roomMeterToSideScreen(p.x, snap.bounds.minZ, snap.bounds, cw, ch, cameraX);
+          const lbl = p.kind === 'exit' ? 'Exit' : p.label.replace(/^To /, '');
+          nextPortalHits.push({ id: p.id, label: lbl, kind: p.kind, targetRoomId: p.targetRoomId, x: pp.sx, y: horizonY, w: 54, h: 98 });
+          if (hoveredPortalId === p.id) pendingBubbles.push({ text: `→ ${lbl}`, x: pp.sx, y: horizonY - 104, accent: true });
+        }
+      }
+      portalHits = nextPortalHits;
+
+      // Station beacon rings + hit areas
+      const nextStationHits: typeof stationHits = [];
       for (const st of snap.stations) {
         const p = roomMeterToSideScreen(st.x, st.z, snap.bounds, cw, ch, cameraX);
+        const isActive = nearestStation?.id === st.id;
+        const isHovered = hoveredStationId === st.id;
         ctx.save();
-        ctx.strokeStyle = nearestStation?.id === st.id ? '#f59e0b' : 'rgba(255,255,255,0.45)';
-        ctx.lineWidth = nearestStation?.id === st.id ? 2.5 : 1.5;
+        ctx.strokeStyle = isActive || isHovered ? '#f59e0b' : 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = isActive || isHovered ? 2.5 : 1.5;
         ctx.beginPath();
         ctx.ellipse(p.sx, p.sy, 22 * p.depthScale, 7 * p.depthScale, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+        nextStationHits.push({ id: st.id, label: st.label, x: p.sx, y: p.sy - 24 * p.depthScale, r: 36 * p.depthScale, station: st });
+        if (isHovered || isActive) {
+          pendingBubbles.push({ text: isActive ? `[E] ${st.label}` : st.label, x: p.sx, y: p.sy - 56 * p.depthScale, accent: isActive });
+        }
       }
+      stationHits = nextStationHits;
 
       // Depth-sorted real Phase B/C 2D rigged actors
       const illustration = illustrationForFlatStyle('auto', art.render);
@@ -411,8 +524,22 @@
       actorHits = nextHits;
 
       applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, activeRenderStyle.bodyShape.chibiMode ? 'chibi' : 'auto');
-      // Draw crisp actor nameplates AFTER pixel/style pass so labels stay legible in pixel-art modes.
+      // Draw crisp actor nameplates and in-world action bubbles AFTER pixel/style pass.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      for (const b of pendingBubbles) {
+        ctx.save();
+        ctx.font = '700 10.5px system-ui, -apple-system, sans-serif';
+        const tw = Math.max(46, ctx.measureText(b.text).width + 14);
+        ctx.fillStyle = b.accent ? 'rgba(245, 158, 11, 0.96)' : 'rgba(20, 22, 29, 0.9)';
+        ctx.beginPath();
+        ctx.roundRect?.(b.x - tw / 2, b.y - 10, tw, 20, 10);
+        ctx.fill();
+        ctx.fillStyle = b.accent ? '#14161d' : '#f8fafc';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(b.text, b.x, b.y + 0.5);
+        ctx.restore();
+      }
       for (const lbl of pendingLabels) {
         drawActorLabel(ctx, lbl.actor, lbl.x, lbl.y, lbl.selected);
       }
@@ -437,7 +564,19 @@
   data-rig-style={activeRenderStyle.id}
   data-rig-cadence={effectiveCadence}
 >
-  <canvas bind:this={canvasEl} class="side-canvas" onclick={handleCanvasClick}></canvas>
+  <canvas
+    bind:this={canvasEl}
+    class="side-canvas"
+    class:pointer={hoveredAny}
+    onclick={handleCanvasClick}
+    onpointermove={handlePointerMove}
+    onpointerleave={() => {
+      hoveredStationId = null;
+      hoveredPortalId = null;
+      hoveredAny = false;
+      dirty = true;
+    }}
+  ></canvas>
 
   <div class="hud-bar">
     <div class="hud-left">
@@ -518,6 +657,9 @@
     width: 100%;
     height: 100%;
     display: block;
+    cursor: default;
+  }
+  .side-canvas.pointer {
     cursor: pointer;
   }
   .hud-bar {

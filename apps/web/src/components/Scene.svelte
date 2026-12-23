@@ -547,6 +547,10 @@
           ambience={v.ambience}
           entries={v.entries}
           onInspectNpc={(id) => walkAndInspectNpc(id)}
+          onPlayCutscene={() =>
+            session.game &&
+            (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
+          quickActions={v.quickStripActions}
         />
       {:else}
         <div class="backdrop-shell">
@@ -599,15 +603,18 @@
               </p>
             </div>
             <div class="backdrop-tools">
+              {#if v.backdrop?.url || v.event}
+                <span class="cg-badge" aria-hidden="true">CG</span>
+              {/if}
               <button
                 type="button"
-                class="art-shortcut"
+                class="art-shortcut cg-play-btn"
                 title="Play live character-driven cutscene of this moment"
                 onclick={() =>
                   session.game &&
                   (activeCutscene = { ...buildAdaptiveLiveCutscene(session.game), ...(v.backdrop?.url ? { backdropUrl: v.backdrop.url } : {}) })}
               >
-                🎬 <span class="tool-label">Cutscene</span>
+                ▶ <span class="tool-label">Animated CG</span>
               </button>
               <button
                 type="button"
@@ -644,6 +651,21 @@
                 ⋯
               </button>
             </div>
+            {#if v.people.length > 0}
+              <div class="hero-cast-strip" role="group" aria-label="People in this scene">
+                {#each v.people.slice(0, 4) as p (p.id)}
+                  <button
+                    type="button"
+                    class="hero-cast-chip"
+                    title="Inspect or talk to {p.short}"
+                    onclick={(e) => walkAndInspectNpc(p.id, e.currentTarget)}
+                  >
+                    {#if pic(p.id)}<img src={pic(p.id)} alt="" />{:else}<span class="hero-cast-init">{initials(p.name)}</span>{/if}
+                    <span class="hero-cast-name">{p.short}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
             <input
               class="visually-hidden"
               type="file"
@@ -809,6 +831,15 @@
           </details>{/each}
         {#if activities.length}
           <div class="activity-strip"><ActivityChoices choices={activities} place={v.place.name} /></div>
+        {/if}
+        {#if v.quickStripActions.length > 0 && (v.rooms.length <= 1 || showMap || railOpenOnDesktop)}
+          <div class="room-quick-strip text-inline-choices" role="group" aria-label="Scene choices" data-testid="text-inline-choices">
+            {#each v.quickStripActions.slice(0, 4) as act (act.id)}
+              <button type="button" class="rq-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
+                {act.label}
+              </button>
+            {/each}
+          </div>
         {/if}
         <div class="story" bind:this={feedEl}>
           {#if v.ambience}<p class="ambience">{v.ambience}</p>{/if}
@@ -1138,7 +1169,7 @@
       overflow-y: auto;
     }
     .scene .backdrop {
-      height: clamp(10.5rem, 28vh, 18rem);
+      height: clamp(12rem, 30vh, 19.5rem);
     }
     .scene .backdrop.withMap {
       height: clamp(7.5rem, 16vh, 11rem);
@@ -1154,6 +1185,79 @@
     position: relative;
     flex: none;
     z-index: var(--z-sticky);
+  }
+  .cg-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.42rem;
+    border-radius: 6px;
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    font-size: 0.65rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+  }
+  .cg-play-btn {
+    border-color: color-mix(in srgb, var(--sodium) 65%, transparent);
+    background: color-mix(in srgb, var(--sunken) 88%, transparent);
+    font-weight: 700;
+  }
+  .hero-cast-strip {
+    position: absolute;
+    right: 0.6rem;
+    bottom: 0.55rem;
+    z-index: 3;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.3rem;
+    max-width: 55%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .hero-cast-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .hero-cast-chip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    padding: 0.16rem 0.5rem 0.16rem 0.18rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: color-mix(in srgb, var(--sunken) 88%, transparent);
+    color: var(--paper);
+    font-size: 0.7rem;
+    font-weight: 650;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+  }
+  .hero-cast-chip:hover {
+    border-color: var(--sodium);
+  }
+  .hero-cast-chip img,
+  .hero-cast-init {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    object-fit: cover;
+    display: inline-grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--sodium) 25%, var(--raised));
+    color: #fde68a;
+    font-size: 0.64rem;
+    font-weight: 800;
+  }
+  @media (max-width: 640px) {
+    .hero-cast-strip {
+      max-width: 52%;
+    }
+    .hero-cast-name {
+      display: none;
+    }
+    .hero-cast-chip {
+      padding: 0.14rem;
+    }
   }
   .backdrop {
     position: relative;

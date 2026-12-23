@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { isAdultHooksAllowed, roomsOfPlace } from '@lifesim/bundled';
-  import { ADULT_AGE, fmtClock } from '@lifesim/engine';
+  import { ADULT_AGE, SLOTS, fmtClock } from '@lifesim/engine';
   import { currentArtStyle } from '../../lib/art-style.svelte';
   import {
     createMotionCadenceStepper,
@@ -20,11 +20,14 @@
   import {
     projectWorldStageSnapshot,
     readSavedDressState,
+    resolveVnSpeakerLabel,
     safeWorldDressState,
     setSavedDressState,
     type WorldDressState,
     type WorldStageActor,
   } from './world-stage-state';
+
+  type VnQuickAction = { id: string; label: string; primary?: boolean; onClick: (el: HTMLButtonElement) => void };
 
   let {
     modalOpen = false,
@@ -32,12 +35,16 @@
     ambience = undefined,
     entries = [],
     onInspectNpc,
+    onPlayCutscene,
+    quickActions = [],
   }: {
     modalOpen?: boolean;
     backdropUrl?: string;
     ambience?: string;
     entries?: readonly { seq: number; kind: string; text: string; t: number }[];
     onInspectNpc?: (npcId: string) => void;
+    onPlayCutscene?: () => void;
+    quickActions?: readonly VnQuickAction[];
   } = $props();
 
   const art = $derived(currentArtStyle());
@@ -72,7 +79,7 @@
   });
   let focusedNpcId = $state<string | null>(null);
   let roomNpcs = $state<WorldStageActor[]>([]);
-  let activeSpeakerName = $state('Narrator');
+  let showHistory = $state(false);
   let worldCtrl: WorldController | null = null;
   let boundGame: typeof session.game = null;
   let builtZoneId = '';
@@ -118,8 +125,22 @@
     return place ? roomsOfPlace(place) : [];
   });
 
-  const recentLines = $derived(entries.slice(-3));
+  const recentLines = $derived(showHistory ? entries.slice(-14) : entries.slice(-3));
   const focusedNpc = $derived(roomNpcs.find((n) => n.id === focusedNpcId) ?? roomNpcs[0] ?? null);
+  const activeDialogSpeaker = $derived.by(() => {
+    session.version;
+    const g = session.game;
+    if (!g) return null;
+    const panels = g.panels(SLOTS.dialog, { viewer: g.world.playerId });
+    return panels.find((p) => p.title && p.title.trim().length > 0)?.title ?? null;
+  });
+  const activeSpeakerName = $derived(
+    resolveVnSpeakerLabel({
+      entries,
+      focusedNpc,
+      dialogSpeaker: activeDialogSpeaker,
+    }),
+  );
 
   onMount(() => {
     if (!canvasEl || !session.game) return;
@@ -199,7 +220,6 @@
       const npcs = snap.actors.filter((a) => !a.isPlayer);
       roomNpcs = npcs;
       const speaker = npcs.find((n) => n.id === snap.activeSpeakerId) ?? npcs[0] ?? null;
-      activeSpeakerName = speaker?.shortName || 'Narrator';
 
       const ctx = canvasEl.getContext('2d');
       if (!ctx) return;
@@ -236,8 +256,9 @@
       if (speaker) cast.push({ actor: speaker, cx: cw * 0.72, yawDeg: -22, dim: false });
 
       const illustration = illustrationForFlatStyle('auto', art.render);
-      const portraitH = Math.min(ch * 1.32, Math.max(280, cw * 0.56));
-      const baseGroundY = ch * 1.34;
+      const isPortrait = ch > cw * 1.1;
+      const portraitH = isPortrait ? Math.min(ch * 0.86, Math.max(360, cw * 1.25)) : Math.min(ch * 1.32, Math.max(280, cw * 0.56));
+      const baseGroundY = isPortrait ? ch * 1.04 : ch * 1.34;
       for (const entry of cast) {
         ctx.save();
         if (entry.dim) ctx.globalAlpha = 0.86;
@@ -362,11 +383,17 @@
     <ModHudOverlay surface="world" actorId={session.game?.player.id} age={session.game?.player.age ?? ADULT_AGE} />
   </div>
 
-  <div class="vn-dialogue-box">
+  <div class="vn-dialogue-box" class:expanded={showHistory}>
     <div class="vn-dialogue-head">
-      <span class="vn-speaker">{activeSpeakerName}</span>
-      {#if focusedNpc}
-        <div class="vn-actions">
+      <span class="vn-speaker" data-testid="vn-speaker">{activeSpeakerName}</span>
+      <div class="vn-actions">
+        {#if onPlayCutscene}
+          <button type="button" class="vn-cutscene-btn" onclick={onPlayCutscene}>▶ Cutscene</button>
+        {/if}
+        <button type="button" class:active={showHistory} aria-pressed={showHistory} onclick={() => (showHistory = !showHistory)}>
+          {showHistory ? 'Compact' : 'History'}
+        </button>
+        {#if focusedNpc}
           <button
             type="button"
             onclick={(e) => {
@@ -376,11 +403,11 @@
           >
             Interact with {focusedNpc.shortName}
           </button>
-        </div>
-      {/if}
+        {/if}
+      </div>
     </div>
     <div class="vn-lines">
-      {#if ambience}<p class="vn-ambience">{ambience}</p>{/if}
+      {#if ambience && !showHistory}<p class="vn-ambience">{ambience}</p>{/if}
       {#each recentLines as line (line.seq)}
         <p class="vn-line {line.kind}">
           {#if line.kind === 'choice'}<time>{fmtClock(line.t)}</time>
@@ -388,11 +415,21 @@
         </p>
       {/each}
     </div>
+    {#if quickActions.length > 0 && !showHistory}
+      <div class="vn-choices" role="group" aria-label="Quick choices">
+        {#each quickActions.slice(0, 4) as act (act.id)}
+          <button type="button" class="vn-choice-btn" class:primary={act.primary} onclick={(e) => act.onClick(e.currentTarget)}>
+            {act.label}
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
 </section>
 
 <style>
   .vn-stage {
+    position: relative;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -403,8 +440,9 @@
   }
   .vn-viewport {
     position: relative;
-    flex: 1 1 60%;
+    flex: 1 1 100%;
     min-height: 0;
+    height: 100%;
     overflow: hidden;
   }
   .vn-canvas {
@@ -475,30 +513,45 @@
   }
   .vn-cast-bar {
     position: absolute;
-    bottom: 0.5rem;
-    left: 0.6rem;
+    bottom: calc(min(34%, 13.5rem) + 0.85rem);
+    left: 0.75rem;
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
-    max-width: calc(100% - 1.2rem);
+    max-width: calc(100% - 1.5rem);
+    z-index: 3;
   }
   .vn-dialogue-box {
-    flex: 0 0 auto;
-    max-height: 40%;
-    background: rgba(15, 20, 32, 0.96);
+    position: absolute;
+    bottom: 0.65rem;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(58rem, calc(100% - 1.1rem));
+    max-height: 36%;
+    background: rgba(16, 18, 25, 0.84);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-top: 2px solid var(--sodium, #f59e0b);
+    border-radius: 12px;
     color: var(--paper, #f8fafc);
-    padding: 0.65rem 0.95rem 0.8rem;
+    padding: 0.62rem 0.95rem 0.72rem;
     display: flex;
     flex-direction: column;
-    gap: 0.38rem;
+    gap: 0.36rem;
     overflow-y: auto;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    z-index: 4;
+  }
+  .vn-dialogue-box.expanded {
+    max-height: 62%;
   }
   .vn-dialogue-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 0.5rem;
+    flex-wrap: wrap;
+    gap: 0.4rem;
   }
   .vn-speaker {
     display: inline-block;
@@ -511,23 +564,33 @@
     background: var(--sodium, #f59e0b);
     color: var(--ink-on-accent, #14161d);
   }
+  .vn-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.28rem;
+  }
   .vn-actions button {
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     font-weight: 600;
-    padding: 0.22rem 0.58rem;
+    padding: 0.2rem 0.54rem;
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.09);
     color: #f8fafc;
     cursor: pointer;
+  }
+  .vn-actions button.active,
+  .vn-actions .vn-cutscene-btn {
+    border-color: color-mix(in srgb, var(--sodium) 65%, transparent);
+    color: #fde68a;
   }
   .vn-lines {
     display: flex;
     flex-direction: column;
-    gap: 0.26rem;
+    gap: 0.24rem;
     font-family: var(--story);
-    font-size: 0.92rem;
-    line-height: 1.42;
+    font-size: 0.91rem;
+    line-height: 1.4;
   }
   .vn-ambience,
   .vn-line {
@@ -536,36 +599,63 @@
   .vn-ambience {
     font-style: italic;
     color: #cbd5e1;
-    font-size: 0.86rem;
+    font-size: 0.85rem;
   }
   .vn-line.choice {
     color: #fde68a;
-    font-size: 0.82rem;
+    font-size: 0.81rem;
   }
   .vn-line time {
     color: #94a3b8;
     margin-right: 0.4rem;
     font-variant-numeric: tabular-nums;
   }
+  .vn-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    padding-top: 0.15rem;
+  }
+  .vn-choice-btn {
+    font-size: 0.74rem;
+    font-weight: 650;
+    padding: 0.22rem 0.62rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(24, 28, 38, 0.88);
+    color: #f8fafc;
+    cursor: pointer;
+  }
+  .vn-choice-btn.primary {
+    background: var(--sodium);
+    color: var(--ink-on-accent);
+    border-color: transparent;
+  }
   @media (max-width: 520px) {
+    .vn-cast-bar {
+      bottom: calc(min(44%, 15.5rem) + 0.8rem);
+    }
     .vn-dialogue-box {
-      max-height: 45%;
-      padding: 0.5rem 0.72rem 0.6rem;
+      width: calc(100% - 0.7rem);
+      bottom: 0.4rem;
+      max-height: 44%;
+      padding: 0.48rem 0.68rem 0.56rem;
     }
   }
   @media (max-height: 450px) and (orientation: landscape) {
-    .vn-viewport {
-      flex: 1 1 54%;
+    .vn-cast-bar {
+      bottom: calc(46% + 0.7rem);
     }
     .vn-dialogue-box {
+      bottom: 0.32rem;
       max-height: 46%;
-      padding: 0.34rem 0.7rem 0.4rem;
-      gap: 0.22rem;
+      padding: 0.32rem 0.68rem 0.38rem;
+      gap: 0.2rem;
     }
     .vn-lines {
-      font-size: 0.82rem;
-      line-height: 1.3;
-      gap: 0.16rem;
+      font-size: 0.81rem;
+      line-height: 1.28;
+      gap: 0.14rem;
     }
   }
 </style>

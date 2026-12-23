@@ -182,6 +182,9 @@
   let worldCtrl = $state.raw<WorldController | null>(null);
   let boundGame: typeof session.game = null;
   let stations: ActivityStation[] = [];
+  let pendingStationId: string | null = null;
+  let pendingPortalId: string | null = null;
+  let hoveredTarget = $state<{ label: string; x: number; y: number } | null>(null);
 
   // Three.js runtime
   let renderer: THREE.WebGLRenderer | null = null;
@@ -197,6 +200,7 @@
   let frontWallMesh: THREE.Mesh | null = null;
   let frontCurbMesh: THREE.Mesh | null = null;
   let ceilingMesh: THREE.Mesh | null = null;
+  let frontPortalFrames: THREE.Object3D[] = [];
   let playerRig: Rig3DInstance | null = null;
   let playerRigKey = '';
   let playerPalette = $state.raw<RigPalette | null>(null);
@@ -493,6 +497,7 @@
     frontCurbMesh = builtRoom.frontCurbMesh;
     frontWallMesh = builtRoom.frontWallMesh;
     ceilingMesh = builtRoom.ceilingMesh;
+    frontPortalFrames = builtRoom.frontPortalFrames;
 
     const w = zone.space.width;
     const d = zone.space.depth;
@@ -655,18 +660,29 @@
     });
   }
 
-  function handleCanvasClick(e: MouseEvent) {
-    if (dragMoved || !canvasEl || !perspCam || !orthoCam || !worldCtrl) return;
-    const rect = canvasEl.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const clickY = e.clientY - rect.top;
-    const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+  type PickedTarget =
+    | { kind: 'npc'; id: string; label: string; x: number; z: number; dist: number }
+    | { kind: 'station'; id: string; label: string; x: number; z: number; dist: number; station: ActivityStation }
+    | {
+        kind: 'portal';
+        id: string;
+        label: string;
+        x: number;
+        z: number;
+        dist: number;
+        portalKind: 'travel' | 'door' | 'exit';
+        targetRoomId?: string;
+      };
 
-    // Hit-test room NPCs first so players can click directly on a character to inspect/talk.
-    const npcs = worldCtrl.getNpcsInRoom();
-    let bestNpc: { id: string; x: number; z: number; dist: number } | null = null;
+  function pickWorldTarget(px: number, py: number, rect: DOMRect, activeCam: THREE.Camera): PickedTarget | null {
+    if (!worldCtrl) return null;
     const proj = new THREE.Vector3();
-    for (const npc of npcs) {
+    let best: PickedTarget | null = null;
+    const consider = (cand: PickedTarget, maxR: number) => {
+      if (cand.dist <= maxR && (!best || cand.dist < best.dist)) best = cand;
+    };
+
+    for (const npc of worldCtrl.getNpcsInRoom()) {
       const entry = actorRigs.get(npc.id);
       const nx = entry?.x ?? npc.x;
       const nz = entry?.z ?? npc.z;
@@ -674,18 +690,88 @@
       if (proj.z < -1 || proj.z > 1) continue;
       const sx = (proj.x * 0.5 + 0.5) * rect.width;
       const sy = (-proj.y * 0.5 + 0.5) * rect.height;
-      const dist = Math.hypot(clickX - sx, clickY - sy);
-      if (dist < 42 && (!bestNpc || dist < bestNpc.dist)) {
-        bestNpc = { id: npc.id, x: nx, z: nz, dist };
-      }
+      consider({ kind: 'npc', id: npc.id, label: npc.name, x: nx, z: nz, dist: Math.hypot(px - sx, py - sy) }, 44);
     }
-    if (bestNpc) {
-      worldCtrl.setWalkTarget(bestNpc.x, bestNpc.z);
-      if (onInspectNpc) onInspectNpc(bestNpc.id);
-      else ui.open('person', null, { id: bestNpc.id });
+    for (const st of stations) {
+      proj.set(st.x, 0.55, st.z).project(activeCam);
+      if (proj.z < -1 || proj.z > 1) continue;
+      const sx = (proj.x * 0.5 + 0.5) * rect.width;
+      const sy = (-proj.y * 0.5 + 0.5) * rect.height;
+      consider({ kind: 'station', id: st.id, label: st.label, x: st.x, z: st.z, dist: Math.hypot(px - sx, py - sy), station: st }, 34);
+    }
+    for (const p of worldCtrl.getZone().portals) {
+      proj.set(p.x, 0.45, p.z).project(activeCam);
+      if (proj.z < -1 || proj.z > 1) continue;
+      const sx = (proj.x * 0.5 + 0.5) * rect.width;
+      const sy = (-proj.y * 0.5 + 0.5) * rect.height;
+      const lbl = p.kind === 'exit' ? 'Exit / Travel' : p.label;
+      consider(
+        {
+          kind: 'portal',
+          id: p.id,
+          label: lbl,
+          x: p.x,
+          z: p.z,
+          dist: Math.hypot(px - sx, py - sy),
+          portalKind: p.kind,
+          targetRoomId: p.targetRoomId,
+        },
+        34,
+      );
+    }
+    return best;
+  }
+
+  function handleCanvasClick(e: MouseEvent) {
+    if (dragMoved || !canvasEl || !perspCam || !orthoCam || !worldCtrl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
+    const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+    const picked = pickWorldTarget(clickX, clickY, rect, activeCam);
+    const player = worldCtrl.getPlayer();
+
+    if (picked?.kind === 'npc') {
+      pendingStationId = null;
+      pendingPortalId = null;
+      worldCtrl.setWalkTarget(picked.x, picked.z);
+      if (onInspectNpc) onInspectNpc(picked.id);
+      else ui.open('person', null, { id: picked.id });
+      return;
+    }
+    if (picked?.kind === 'station') {
+      pendingPortalId = null;
+      if (Math.hypot(player.x - picked.x, player.z - picked.z) <= picked.station.radiusM + 0.35) {
+        pendingStationId = null;
+        interactWithStation(picked.station);
+      } else {
+        pendingStationId = picked.id;
+        worldCtrl.setWalkTarget(picked.x, picked.z);
+      }
+      return;
+    }
+    if (picked?.kind === 'portal') {
+      pendingStationId = null;
+      if (Math.hypot(player.x - picked.x, player.z - picked.z) <= 1.25) {
+        pendingPortalId = null;
+        if (picked.portalKind === 'door' && picked.targetRoomId) {
+          const targetId = picked.targetRoomId;
+          session.mutate(() => worldCtrl?.enterRoomById(targetId));
+          statusNotice = `Entered ${picked.label.replace(/^To /, '')}`;
+          rebuildRoomGeometry();
+          styleDirty = true;
+        } else {
+          ui.open('act', null, { path: ['Go'] });
+        }
+      } else {
+        pendingPortalId = picked.id;
+        worldCtrl.setWalkTarget(picked.x, picked.z);
+      }
       return;
     }
 
+    pendingStationId = null;
+    pendingPortalId = null;
     const ndcX = (clickX / Math.max(1, rect.width)) * 2 - 1;
     const ndcY = -(clickY / Math.max(1, rect.height)) * 2 + 1;
     const hit = raycastFloorTarget(ndcX, ndcY, activeCam, 0);
@@ -929,6 +1015,31 @@
       activePosture = player.posture;
       nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
 
+      if (pendingStationId) {
+        const st = stations.find((s) => s.id === pendingStationId);
+        if (!st) pendingStationId = null;
+        else if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.25) {
+          pendingStationId = null;
+          interactWithStation(st);
+        }
+      }
+      if (pendingPortalId && !portal) {
+        const p = zone.portals.find((pt) => pt.id === pendingPortalId);
+        if (!p) pendingPortalId = null;
+        else if (Math.hypot(player.x - p.x, player.z - p.z) <= p.radiusM + 0.3) {
+          pendingPortalId = null;
+          if (p.kind === 'door' && p.targetRoomId) {
+            const targetId = p.targetRoomId;
+            session.mutate(() => worldCtrl?.enterRoomById(targetId));
+            statusNotice = `Entered ${p.label.replace(/^To /, '')}`;
+            rebuildRoomGeometry();
+            styleDirty = true;
+          } else {
+            ui.open('act', null, { path: ['Go'] });
+          }
+        }
+      }
+
       if (worldMultiplayer.connected) {
         worldMultiplayer.sendTransform({
           roomId: player.roomId,
@@ -1050,10 +1161,12 @@
         playerYawRad: player.yawRad,
         locomotion: player.locomotion,
         roomBounds: zone.bounds,
+        allowFrontCutaway: !builtRoom?.theme.isOutdoor,
       });
       if (frontWallMesh) frontWallMesh.visible = camRes.isFirstPerson;
       if (ceilingMesh) ceilingMesh.visible = camRes.isFirstPerson;
       if (frontCurbMesh) frontCurbMesh.visible = !camRes.isFirstPerson;
+      for (const frame of frontPortalFrames) frame.visible = camRes.isFirstPerson;
 
       const useFlat2D = mode === '2.5d' || camRes.isOrtho25D;
       applyCharacterToneMapping(renderer, studioLights.exposure, useFlat2D ? 'flat' : 'shaded');
@@ -1199,10 +1312,12 @@
       <canvas
         bind:this={canvasEl}
         class="world-canvas rig3d-canvas"
+        class:pointer={!!hoveredTarget}
         onclick={handleCanvasClick}
         onpointerdown={(e) => {
           dragging = true;
           dragMoved = false;
+          hoveredTarget = null;
           lastPointer = { x: e.clientX, y: e.clientY };
           e.currentTarget.setPointerCapture?.(e.pointerId);
         }}
@@ -1211,12 +1326,25 @@
             camCtrl.applyLookDelta(e.movementX, e.movementY);
             return;
           }
-          if (!dragging) return;
-          const dx = e.clientX - lastPointer.x;
-          const dy = e.clientY - lastPointer.y;
-          if (Math.hypot(dx, dy) > 3) dragMoved = true;
-          lastPointer = { x: e.clientX, y: e.clientY };
-          camCtrl.applyLookDelta(dx, dy);
+          if (dragging) {
+            const dx = e.clientX - lastPointer.x;
+            const dy = e.clientY - lastPointer.y;
+            if (Math.hypot(dx, dy) > 3) dragMoved = true;
+            lastPointer = { x: e.clientX, y: e.clientY };
+            camCtrl.applyLookDelta(dx, dy);
+            return;
+          }
+          if (canvasEl && perspCam && orthoCam && !pointerLockActive) {
+            const rect = canvasEl.getBoundingClientRect();
+            const px = e.clientX - rect.left;
+            const py = e.clientY - rect.top;
+            const activeCam = cameraMode === 'isometric-25d' ? orthoCam : perspCam;
+            const picked = pickWorldTarget(px, py, rect, activeCam);
+            hoveredTarget = picked ? { label: picked.label, x: px, y: py } : null;
+          }
+        }}
+        onpointerleave={() => {
+          hoveredTarget = null;
         }}
         onpointerup={(e) => {
           dragging = false;
@@ -1237,6 +1365,15 @@
         }}
       ></canvas>
       <canvas bind:this={overlayCanvasEl} class="world-overlay-canvas" aria-hidden="true"></canvas>
+      {#if hoveredTarget}
+        <div
+          class="world-hover-tip"
+          style:left={`${Math.min(hoveredTarget.x + 14, (canvasEl?.clientWidth ?? 600) - 160)}px`}
+          style:top={`${Math.max(12, hoveredTarget.y - 30)}px`}
+        >
+          {hoveredTarget.label}
+        </div>
+      {/if}
     {/if}
 
     <div class="hud-top-bar">
@@ -1632,6 +1769,23 @@
     height: 100%;
     display: block;
     cursor: grab;
+  }
+  .world-canvas.pointer {
+    cursor: pointer;
+  }
+  .world-hover-tip {
+    position: absolute;
+    pointer-events: none;
+    z-index: 6;
+    background: color-mix(in srgb, var(--sunken) 94%, transparent);
+    color: var(--paper);
+    border: 1px solid var(--sodium);
+    border-radius: 7px;
+    padding: 0.18rem 0.48rem;
+    font-size: 0.72rem;
+    font-weight: 650;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
   }
   .world-overlay-canvas {
     position: absolute;

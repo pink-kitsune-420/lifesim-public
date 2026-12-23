@@ -25,6 +25,7 @@ export interface BuiltArchitecturalRoom {
   frontWallMesh: THREE.Mesh;
   frontCurbMesh: THREE.Mesh;
   ceilingMesh: THREE.Mesh;
+  frontPortalFrames: THREE.Object3D[];
   mountedProps: RoomPropInstance[];
   updateTimeOfDay: (minute: number) => void;
   updateProps: (dt: number, elapsed: number) => void;
@@ -461,21 +462,28 @@ export function buildArchitecturalRoom(opts: {
     addFurnitureAsset(group, 'clinic bed', 0.45, -d / 2 + 0.85, 0.9, 1.6, furnMats);
   }
 
-  // Framed 3D doorways at zone portals
+  // Framed 3D doorways at zone portals (hide front-wall frames in 3rd-person / 2.5D cutaway)
+  const frontPortalFrames: THREE.Object3D[] = [];
   for (const portal of zone.portals) {
-    const pCol = portal.kind === 'exit' ? '#f59e0b' : '#38bdf8';
+    const pCol = portal.kind === 'exit' ? '#f59e0b' : '#fbbf24';
     const doorGroup = new THREE.Group();
     doorGroup.position.set(portal.x, 0, portal.z);
     const frameMat = new THREE.MeshStandardMaterial({ color: pCol, emissive: new THREE.Color(pCol), emissiveIntensity: 0.35, roughness: 0.4 });
+    const frameGroup = new THREE.Group();
     const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 0.12), trimMat);
     leftPost.position.set(-0.46, 1.025, 0);
     const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 0.12), trimMat);
     rightPost.position.set(0.46, 1.025, 0);
     const header = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.1, 0.12), trimMat);
     header.position.set(0, 2.08, 0);
+    frameGroup.add(leftPost, rightPost, header);
+    if (portal.z > d * 0.32) {
+      frameGroup.visible = cameraMode === 'first-person' && !theme.isOutdoor;
+      frontPortalFrames.push(frameGroup);
+    }
     const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.035, 20), frameMat);
     pad.position.set(0, 0.02, 0);
-    doorGroup.add(leftPost, rightPost, header, pad);
+    doorGroup.add(frameGroup, pad);
     group.add(doorGroup);
   }
 
@@ -517,6 +525,7 @@ export function buildArchitecturalRoom(opts: {
     frontWallMesh,
     frontCurbMesh,
     ceilingMesh,
+    frontPortalFrames,
     mountedProps,
     updateTimeOfDay,
     updateProps: (dt, elapsed) => {

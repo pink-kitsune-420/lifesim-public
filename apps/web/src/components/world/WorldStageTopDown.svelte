@@ -9,7 +9,7 @@
     resolveEffectiveCadencePolicy,
     type CadenceOverride,
   } from '../../lib/presentation/motion-cadence';
-  import { resolveBodyPlanDescriptor } from '../../lib/rig3d/body-plan';
+  import { evaluateRig2DFrame, illustrationForFlatStyle, paintRigActor } from '../../lib/rig2d';
   import { resolveRenderStyleFromRender } from '../../lib/rig3d/render-styles';
   import { computeWalkMoveVector } from '../../lib/rig3d/world-camera';
   import { typingIn } from '../../lib/keys';
@@ -19,6 +19,7 @@
   import { WorldController } from '../../lib/world/world-controller';
   import ModHudOverlay from '../ModHudOverlay.svelte';
   import { applyWorldStyleFinish2D } from './world-backdrop-2d';
+  import { drawTopDownFurnitureProp, drawTopDownPortal, drawTopDownRoomArt } from './world-topdown-art';
   import { dispatchWorldStation } from './world-station-dispatch';
   import {
     hitTestWorldActor2D,
@@ -85,7 +86,13 @@
   let builtZoneId = '';
   let stations: ActivityStation[] = [];
   let actorHits: WorldActorHit2D[] = [];
-  let portalHits: { id: string; kind: 'travel' | 'door' | 'exit'; targetRoomId?: string; x: number; y: number; r: number }[] = [];
+  let stationHits: { id: string; label: string; x: number; y: number; w: number; h: number; station: ActivityStation }[] = [];
+  let portalHits: { id: string; label: string; kind: 'travel' | 'door' | 'exit'; targetRoomId?: string; x: number; y: number; r: number }[] = [];
+  let pendingStationId: string | null = null;
+  let pendingPortalId: string | null = null;
+  let hoveredStationId = $state<string | null>(null);
+  let hoveredPortalId = $state<string | null>(null);
+  let hoveredAny = $state(false);
   let rafId = 0;
   let dirty = true;
   let lastSig = '';
@@ -115,15 +122,52 @@
     });
   }
 
+  function handlePointerMove(e: PointerEvent) {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const actorHit = hitTestWorldActor2D(px, py, actorHits);
+    if (actorHit && actorHit.kind === 'npc') {
+      hoveredStationId = null;
+      hoveredPortalId = null;
+      hoveredAny = true;
+      return;
+    }
+    const stHit = stationHits.find((s) => Math.abs(px - s.x) <= s.w / 2 + 6 && Math.abs(py - s.y) <= s.h / 2 + 6);
+    if (stHit) {
+      if (hoveredStationId !== stHit.id) dirty = true;
+      hoveredStationId = stHit.id;
+      hoveredPortalId = null;
+      hoveredAny = true;
+      return;
+    }
+    const pHit = portalHits.find((p) => Math.hypot(px - p.x, py - p.y) <= p.r);
+    if (pHit) {
+      if (hoveredPortalId !== pHit.id) dirty = true;
+      hoveredPortalId = pHit.id;
+      hoveredStationId = null;
+      hoveredAny = true;
+      return;
+    }
+    if (hoveredStationId || hoveredPortalId) dirty = true;
+    hoveredStationId = null;
+    hoveredPortalId = null;
+    hoveredAny = false;
+  }
+
   function handleCanvasClick(e: MouseEvent) {
     if (!canvasEl || !worldCtrl) return;
     const rect = canvasEl.getBoundingClientRect();
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
+    const player = worldCtrl.getPlayer();
 
     // 1. Check NPC hit
     const hit = hitTestWorldActor2D(px, py, actorHits);
     if (hit && hit.kind === 'npc') {
+      pendingStationId = null;
+      pendingPortalId = null;
       selectedNpcId = hit.id;
       const npc = worldCtrl.getNpcsInRoom().find((n) => n.id === hit.id);
       if (npc) worldCtrl.setWalkTarget(npc.x, npc.z);
@@ -133,9 +177,26 @@
       return;
     }
 
-    // 2. Check doorway portal hit
+    // 2. Check station hit (walk to station and use on arrival)
+    const stHit = stationHits.find((s) => Math.abs(px - s.x) <= s.w / 2 + 6 && Math.abs(py - s.y) <= s.h / 2 + 6);
+    if (stHit) {
+      pendingPortalId = null;
+      if (Math.hypot(player.x - stHit.station.x, player.z - stHit.station.z) <= stHit.station.radiusM + 0.3) {
+        pendingStationId = null;
+        useStation(stHit.station);
+      } else {
+        pendingStationId = stHit.id;
+        lastTarget = { x: stHit.station.x, z: stHit.station.z };
+        worldCtrl.setWalkTarget(stHit.station.x, stHit.station.z);
+      }
+      dirty = true;
+      return;
+    }
+
+    // 3. Check doorway portal hit
     for (const p of portalHits) {
       if (Math.hypot(px - p.x, py - p.y) <= p.r) {
+        pendingStationId = null;
         if (p.kind === 'door' && p.targetRoomId) {
           session.mutate(() => worldCtrl?.enterRoomById(p.targetRoomId!));
           statusNotice = 'Moved through doorway';
@@ -149,7 +210,9 @@
       }
     }
 
-    // 3. Walk to floor position
+    // 4. Walk to floor position
+    pendingStationId = null;
+    pendingPortalId = null;
     const zone = worldCtrl.getZone();
     const m = topDownToRoomMeter(px, py, zone.bounds, PAD, rect.width, rect.height);
     lastTarget = m;
@@ -221,135 +284,19 @@
     joystickVec = { x: 0, y: 0 };
   }
 
-  function drawTopDownToken(
-    ctx: CanvasRenderingContext2D,
-    actor: WorldStageActor,
-    px: number,
-    py: number,
-    scale: number,
-    elapsed: number,
-    selected: boolean,
-  ) {
-    const plan = resolveBodyPlanDescriptor(actor.palette);
-    const radius = Math.max(13, Math.min(24, scale * 0.28));
-    const bob = actor.locomotion === 'idle' ? Math.sin(elapsed * 2.2) * 0.6 : Math.sin(elapsed * 10) * 1.8;
-    const topCol = gradeHex(actor.palette.top, art.render);
-    const hairCol = gradeHex(actor.palette.hair, art.render);
-    const skinCol = gradeHex(actor.palette.skin, art.render);
-    const accentCol = gradeHex(actor.palette.speciesPigment?.accent ?? actor.palette.hair, art.render);
-
-    ctx.save();
-    ctx.translate(px, py + bob);
-
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.beginPath();
-    ctx.ellipse(0, radius * 0.45, radius * 0.95, radius * 0.55, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Selection / player ring
-    if (actor.isPlayer || selected) {
-      ctx.strokeStyle = actor.isPlayer ? '#f59e0b' : '#fde68a';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius + 4, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Rotate directional body features
-    ctx.save();
-    ctx.rotate(-actor.yawRad + Math.PI / 2);
-
-    // Species wings (top-down silhouette)
-    if (plan.wingPairs > 0) {
-      ctx.fillStyle = accentCol;
-      ctx.globalAlpha = 0.85;
-      for (const s of [-1, 1]) {
-        ctx.beginPath();
-        ctx.ellipse(-radius * 0.2, s * radius * 0.95, radius * 0.65, radius * 0.32, s * 0.35, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    // Species tail
-    if (plan.tailChain && plan.tailChain !== 'none') {
-      const wag = Math.sin(elapsed * (actor.locomotion === 'idle' ? 3 : 8)) * 0.25;
-      ctx.strokeStyle = accentCol;
-      ctx.lineWidth = 4.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-radius * 0.7, 0);
-      ctx.quadraticCurveTo(-radius * 1.2, Math.sin(wag) * radius * 0.6, -radius * 1.45, Math.sin(wag * 1.4) * radius * 0.9);
-      ctx.stroke();
-    }
-
-    // Shoulders / torso oval
-    ctx.fillStyle = actor.palette.dressState === 'uncensored' ? skinCol : topCol;
-    ctx.strokeStyle = art.render.lineColor || '#1e1b26';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, radius * 0.72, radius * 0.98, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Forward snout / beak indicator
-    if (plan.headMorph !== 'human') {
-      ctx.fillStyle = plan.headMorph === 'beak-avian' ? '#d4a644' : skinCol;
-      ctx.beginPath();
-      if (plan.headMorph === 'beak-avian') {
-        ctx.moveTo(radius * 0.45, -4);
-        ctx.lineTo(radius * 1.05, 0);
-        ctx.lineTo(radius * 0.45, 4);
-      } else {
-        ctx.ellipse(radius * 0.7, 0, radius * 0.34, radius * 0.26, 0, 0, Math.PI * 2);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Head crown
-    ctx.fillStyle = hairCol;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius * 0.56, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Species ears
-    if (plan.headMorph !== 'human' && plan.headMorph !== 'beak-avian') {
-      ctx.fillStyle = accentCol;
-      for (const s of [-1, 1]) {
-        ctx.beginPath();
-        ctx.ellipse(-radius * 0.08, s * radius * 0.54, radius * 0.2, radius * 0.14, s * 0.25, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-
-    // Crisp facing arrow dot
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(radius * 0.46, 0, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    ctx.restore();
-  }
-
-  function drawTopDownActorLabel(ctx: CanvasRenderingContext2D, actor: WorldStageActor, px: number, py: number, scale: number, selected: boolean) {
-    const radius = Math.max(13, Math.min(24, scale * 0.28));
+  function drawTopDownActorLabel(ctx: CanvasRenderingContext2D, actor: WorldStageActor, px: number, y: number, selected: boolean) {
     const lbl = actor.shortName.slice(0, 16);
     ctx.save();
     ctx.font = '700 10.5px system-ui, -apple-system, sans-serif';
     const tw = Math.max(32, ctx.measureText(lbl).width + 10);
-    ctx.fillStyle = actor.isPlayer ? 'rgba(245, 158, 11, 0.94)' : selected ? 'rgba(251, 191, 36, 0.96)' : 'rgba(20, 22, 29, 0.86)';
+    ctx.fillStyle = actor.isPlayer ? 'rgba(245, 158, 11, 0.94)' : selected ? 'rgba(251, 191, 36, 0.96)' : 'rgba(20, 22, 29, 0.88)';
     ctx.beginPath();
-    ctx.roundRect?.(px - tw / 2, py - radius - 20, tw, 15, 7);
+    ctx.roundRect?.(px - tw / 2, y - 9, tw, 17, 8);
     ctx.fill();
     ctx.fillStyle = actor.isPlayer || selected ? '#14161d' : '#f8fafc';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(lbl, px, py - radius - 12);
+    ctx.fillText(lbl, px, y);
     ctx.restore();
   }
 
@@ -407,6 +354,14 @@
         lastTarget = null;
       }
       nearestStation = findNearestActivityStation(stations, player.x, player.z, 1.55);
+      if (pendingStationId) {
+        const st = stations.find((s) => s.id === pendingStationId);
+        if (!st) pendingStationId = null;
+        else if (Math.hypot(player.x - st.x, player.z - st.z) <= st.radiusM + 0.25) {
+          pendingStationId = null;
+          useStation(st);
+        }
+      }
 
       const cw = Math.max(240, canvasEl.clientWidth);
       const ch = Math.max(220, canvasEl.clientHeight);
@@ -455,7 +410,7 @@
       const ctx = canvasEl.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#161820';
       ctx.fillRect(0, 0, cw, ch);
 
       const tl = roomMeterToTopDown(snap.bounds.minX, snap.bounds.minZ, snap.bounds, PAD, cw, ch);
@@ -463,86 +418,60 @@
       const rw = br.px - tl.px;
       const rh = br.py - tl.py;
 
-      // Room floorplan & tile grid
-      ctx.fillStyle = snap.roomTheme.floorHex;
-      ctx.fillRect(tl.px, tl.py, rw, rh);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
-      ctx.lineWidth = 1;
-      const step = Math.max(18, tl.scale * 0.6);
-      for (let x = tl.px + step; x < br.px; x += step) {
-        ctx.beginPath();
-        ctx.moveTo(x, tl.py);
-        ctx.lineTo(x, br.py);
-        ctx.stroke();
-      }
-      for (let y = tl.py + step; y < br.py; y += step) {
-        ctx.beginPath();
-        ctx.moveTo(tl.px, y);
-        ctx.lineTo(br.px, y);
-        ctx.stroke();
-      }
-
-      // Rug
-      if (snap.roomTheme.rugHex) {
-        ctx.fillStyle = snap.roomTheme.rugHex;
-        ctx.globalAlpha = 0.45;
-        ctx.fillRect(tl.px + rw * 0.22, tl.py + rh * 0.26, rw * 0.56, rh * 0.48);
-        ctx.globalAlpha = 1;
-      }
-
-      // Walls border
-      ctx.strokeStyle = snap.roomTheme.trimHex;
-      ctx.lineWidth = 6;
-      ctx.strokeRect(tl.px, tl.py, rw, rh);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(tl.px - 3, tl.py - 3, rw + 6, rh + 6);
+      drawTopDownRoomArt({
+        ctx,
+        tl,
+        br,
+        rw,
+        rh,
+        scale: tl.scale,
+        theme: snap.roomTheme,
+        templateKind: snap.templateKind,
+        daylight01: snap.daylight01,
+      });
 
       // Ambient time-of-day wash
-      ctx.fillStyle = `rgba(15, 23, 42, ${(1 - snap.daylight01) * 0.25})`;
+      ctx.fillStyle = `rgba(16, 18, 26, ${(1 - snap.daylight01) * 0.2})`;
       ctx.fillRect(tl.px, tl.py, rw, rh);
 
-      // Furniture & station footprints (text labels drawn AFTER pixel/style pass)
-      const pendingFurnLabels: { text: string; x: number; y: number; maxW: number }[] = [];
+      // Illustrated furniture & interactive station props
+      const pendingFurnLabels: { text: string; x: number; y: number; maxW: number; isStation: boolean }[] = [];
+      const nextStationHits: typeof stationHits = [];
       for (const lm of snap.landmarks) {
         const p = roomMeterToTopDown(lm.x, lm.z, snap.bounds, PAD, cw, ch);
-        const fw = Math.max(16, lm.w * p.scale);
-        const fd = Math.max(14, lm.d * p.scale);
-        ctx.save();
-        ctx.fillStyle = lm.colorHex;
-        ctx.globalAlpha = lm.stationId ? 0.82 : 0.9;
-        ctx.fillRect(p.px - fw / 2, p.py - fd / 2, fw, fd);
-        ctx.strokeStyle = lm.stationId && nearestStation?.id === lm.stationId ? '#f59e0b' : 'rgba(20, 22, 29, 0.5)';
-        ctx.lineWidth = lm.stationId && nearestStation?.id === lm.stationId ? 2.5 : 1.2;
-        ctx.strokeRect(p.px - fw / 2, p.py - fd / 2, fw, fd);
-        ctx.restore();
+        const fw = Math.max(22, lm.w * p.scale);
+        const fd = Math.max(18, lm.d * p.scale);
+        const isActive = !!(lm.stationId && nearestStation?.id === lm.stationId);
+        const isHovered = !!(lm.stationId && hoveredStationId === lm.stationId);
+        drawTopDownFurnitureProp({ ctx, lm, px: p.px, py: p.py, fw, fd, isActive, isHovered });
+        if (lm.stationId) {
+          const st = snap.stations.find((s) => s.id === lm.stationId);
+          if (st) nextStationHits.push({ id: st.id, label: st.label, x: p.px, y: p.py, w: fw, h: fd, station: st });
+        }
         const shortLbl = lm.label
           .replace(/\s*\(.*?\)\s*/g, '')
           .replace(/\s*&\s*.*$/, '')
           .replace(/\s+Seat$/, '')
           .replace(/^Solo\s+/i, '');
-        pendingFurnLabels.push({ text: shortLbl.length > 0 ? shortLbl : lm.label, x: p.px, y: p.py, maxW: Math.max(18, fw - 6) });
+        pendingFurnLabels.push({
+          text: shortLbl.length > 0 ? shortLbl : lm.label,
+          x: p.px,
+          y: p.py + fd / 2 + 8,
+          maxW: Math.max(36, fw + 20),
+          isStation: !!lm.stationId,
+        });
       }
+      stationHits = nextStationHits;
 
-      // Clickable doorway portals (text labels drawn AFTER pixel/style pass)
+      // Architectural doorway portals & welcome mats
       const nextPortals: typeof portalHits = [];
       const pendingPortalLabels: { text: string; x: number; y: number }[] = [];
       for (const portal of snap.portals) {
         const p = roomMeterToTopDown(portal.x, portal.z, snap.bounds, PAD, cw, ch);
-        const col = portal.kind === 'exit' ? '#f59e0b' : '#d97706';
-        ctx.save();
-        ctx.fillStyle = col;
-        ctx.globalAlpha = 0.88;
-        ctx.beginPath();
-        ctx.arc(p.px, p.py, 13, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.restore();
-        pendingPortalLabels.push({ text: portal.kind === 'exit' ? 'OUT' : 'DOOR', x: p.px, y: p.py });
-        nextPortals.push({ id: portal.id, kind: portal.kind, targetRoomId: portal.targetRoomId, x: p.px, y: p.py, r: 18 });
+        drawTopDownPortal({ ctx, portal, px: p.px, py: p.py, isHovered: hoveredPortalId === portal.id });
+        const pLbl = portal.kind === 'exit' ? 'Exit' : portal.label.replace(/^To /, '');
+        pendingPortalLabels.push({ text: pLbl, x: p.px, y: p.py + (portal.kind === 'exit' ? 19 : -12) });
+        nextPortals.push({ id: portal.id, label: pLbl, kind: portal.kind, targetRoomId: portal.targetRoomId, x: p.px, y: p.py, r: 22 });
       }
       portalHits = nextPortals;
 
@@ -561,37 +490,108 @@
         ctx.restore();
       }
 
-      // Actors (nameplates drawn AFTER pixel/style pass)
+      // Expressive 3/4-top-down Phase B/C animated characters sorted back-to-front
+      const illustration = illustrationForFlatStyle('auto', art.render);
       const nextHits: WorldActorHit2D[] = [];
-      const pendingActorLabels: { actor: WorldStageActor; px: number; py: number; scale: number; selected: boolean }[] = [];
+      const pendingActorLabels: { actor: WorldStageActor; px: number; y: number; selected: boolean }[] = [];
       for (const actor of snap.actors) {
         const p = roomMeterToTopDown(actor.x, actor.z, snap.bounds, PAD, cw, ch);
-        drawTopDownToken(ctx, actor, p.px, p.py, p.scale, animElapsed, actor.id === selectedNpcId);
-        pendingActorLabels.push({ actor, px: p.px, py: p.py, scale: p.scale, selected: actor.id === selectedNpcId });
-        nextHits.push({ id: actor.id, kind: actor.kind, x: p.px, y: p.py, radiusX: 22, radiusY: 22 });
+        const figureH = Math.max(48, Math.min(84, p.scale * 0.96));
+        const selected = actor.id === selectedNpcId;
+
+        // Ground shadow + player/selection ring
+        ctx.save();
+        ctx.fillStyle = 'rgba(12, 10, 8, 0.34)';
+        ctx.beginPath();
+        ctx.ellipse(p.px, p.py + 8, figureH * 0.24, figureH * 0.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (actor.isPlayer || selected) {
+          ctx.strokeStyle = actor.isPlayer ? '#f59e0b' : '#fde68a';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.ellipse(p.px, p.py + 8, figureH * 0.29, figureH * 0.13, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const yawDeg = Math.sin(actor.yawRad) * 72;
+        const frame = evaluateRig2DFrame({
+          actorId: actor.id,
+          pose: actor.pose,
+          palette: actor.palette,
+          stageWidth: cw,
+          stageHeight: ch,
+          centerX: p.px,
+          groundY: p.py + 12,
+          figureHeightPx: figureH,
+          yawDeg,
+          representationMode: 'chibi',
+          showVitalsFx: true,
+          elapsedSeconds: animElapsed,
+          animationState: { bodyLoop: actor.bodyLoop },
+        });
+        paintRigActor(
+          ctx,
+          frame,
+          {
+            actorId: actor.id,
+            label: actor.shortName,
+            pose: actor.pose,
+            palette: actor.palette,
+            actorAge: actor.age,
+            yawDeg,
+            illustration,
+            animationState: { bodyLoop: actor.bodyLoop },
+          },
+          art,
+          1,
+        );
+
+        const headY = frame.joints.head?.y ?? p.py - figureH * 0.72;
+        const labelY = Math.max(46, headY - (frame.headRadiusPx || 14) - 12);
+        pendingActorLabels.push({ actor, px: p.px, y: labelY, selected });
+        nextHits.push({
+          id: actor.id,
+          kind: actor.kind,
+          x: p.px,
+          y: p.py - figureH * 0.35,
+          radiusX: Math.max(18, figureH * 0.3),
+          radiusY: Math.max(28, figureH * 0.56),
+        });
       }
       actorHits = nextHits;
 
-      applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, 'auto');
+      applyWorldStyleFinish2D(canvasEl, snap.renderStyle.surface.overlayPass, cw, ch, 'chibi');
 
       // Render crisp text labels AFTER pixel/style finish so labels stay readable in pixel-art modes.
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '600 9.5px system-ui, sans-serif';
       for (const fl of pendingFurnLabels) {
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+        if (!fl.isStation && hoveredStationId !== null) continue;
+        ctx.font = fl.isStation ? '700 9.5px system-ui, sans-serif' : '600 8.5px system-ui, sans-serif';
+        const tw = Math.min(fl.maxW + 8, ctx.measureText(fl.text).width + 8);
+        ctx.fillStyle = fl.isStation ? 'rgba(20, 22, 29, 0.82)' : 'rgba(20, 22, 29, 0.52)';
+        ctx.beginPath();
+        ctx.roundRect?.(fl.x - tw / 2, fl.y - 6.5, tw, 13, 6);
+        ctx.fill();
+        ctx.fillStyle = fl.isStation ? '#fde68a' : 'rgba(248, 250, 252, 0.88)';
         ctx.fillText(fl.text, fl.x, fl.y, fl.maxW);
       }
       ctx.font = '700 9px system-ui, sans-serif';
-      ctx.fillStyle = '#0f172a';
       for (const pl of pendingPortalLabels) {
+        const tw = ctx.measureText(pl.text).width + 10;
+        ctx.fillStyle = 'rgba(20, 22, 29, 0.86)';
+        ctx.beginPath();
+        ctx.roundRect?.(pl.x - tw / 2, pl.y - 7, tw, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = '#fbbf24';
         ctx.fillText(pl.text, pl.x, pl.y);
       }
       ctx.restore();
       for (const al of pendingActorLabels) {
-        drawTopDownActorLabel(ctx, al.actor, al.px, al.py, al.scale, al.selected);
+        drawTopDownActorLabel(ctx, al.actor, al.px, al.y, al.selected);
       }
     };
     rafId = requestAnimationFrame(loop);
@@ -612,7 +612,19 @@
   data-rig-style={activeRenderStyle.id}
   data-rig-cadence={effectiveCadence}
 >
-  <canvas bind:this={canvasEl} class="topdown-canvas" onclick={handleCanvasClick}></canvas>
+  <canvas
+    bind:this={canvasEl}
+    class="topdown-canvas"
+    class:pointer={hoveredAny}
+    onclick={handleCanvasClick}
+    onpointermove={handlePointerMove}
+    onpointerleave={() => {
+      hoveredStationId = null;
+      hoveredPortalId = null;
+      hoveredAny = false;
+      dirty = true;
+    }}
+  ></canvas>
 
   <div class="hud-bar">
     <div class="hud-left">
@@ -694,6 +706,9 @@
     height: 100%;
     display: block;
     cursor: crosshair;
+  }
+  .topdown-canvas.pointer {
+    cursor: pointer;
   }
   .hud-bar {
     position: absolute;

@@ -34,6 +34,7 @@ export interface WorldCameraUpdateInput {
   playerYawRad: number;
   locomotion: 'idle' | 'walk' | 'run';
   roomBounds?: WorldRoomBounds | null;
+  allowFrontCutaway?: boolean;
 }
 
 export interface WorldCameraController {
@@ -120,8 +121,8 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
   const options: WorldCameraOptions = {
     mode: initial?.mode ?? 'third-person',
     yawRad: initial?.yawRad ?? Math.PI,
-    pitchRad: initial?.pitchRad ?? 0.28,
-    distanceM: initial?.distanceM ?? 3.1,
+    pitchRad: initial?.pitchRad ?? 0.34,
+    distanceM: initial?.distanceM ?? 3.35,
     fovDeg: clamp(initial?.fovDeg ?? 68, 55, 105),
     headBob: initial?.headBob ?? false,
     panX: initial?.panX ?? 0,
@@ -172,14 +173,25 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
     },
     reset() {
       options.yawRad = initial?.yawRad ?? 0;
-      options.pitchRad = options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.28);
-      options.distanceM = initial?.distanceM ?? 3.1;
+      options.pitchRad = options.mode === 'isometric-25d' ? 0.59 : (initial?.pitchRad ?? 0.34);
+      options.distanceM = initial?.distanceM ?? 3.35;
       options.panX = 0;
       options.panZ = 0;
       hasSmooth = false;
     },
     update(input) {
-      const { camera, orthoCamera, aspect, dtSeconds, elapsedSeconds, playerRig, playerPos, locomotion, roomBounds } = input;
+      const {
+        camera,
+        orthoCamera,
+        aspect,
+        dtSeconds,
+        elapsedSeconds,
+        playerRig,
+        playerPos,
+        locomotion,
+        roomBounds,
+        allowFrontCutaway = false,
+      } = input;
       const safeAspect = Math.max(0.2, Number.isFinite(aspect) ? aspect : 1);
       const isFirstPerson = options.mode === 'first-person';
       const isIso = options.mode === 'isometric-25d';
@@ -218,7 +230,13 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
       const target =
         options.mode === 'free-orbit'
           ? new THREE.Vector3(playerPos.x + options.panX, playerPos.y + 1.05, playerPos.z + options.panZ)
-          : new THREE.Vector3(playerPos.x, playerPos.y + 1.24, playerPos.z);
+          : isIso && roomBounds
+            ? new THREE.Vector3(
+                playerPos.x * 0.55 + ((roomBounds.minX + roomBounds.maxX) / 2) * 0.45,
+                playerPos.y + 0.9,
+                playerPos.z * 0.55 + ((roomBounds.minZ + roomBounds.maxZ) / 2) * 0.45,
+              )
+            : new THREE.Vector3(playerPos.x, playerPos.y + (allowFrontCutaway ? 1.04 : 1.24), playerPos.z);
 
       const pitch = isIso ? 0.59 : clamp(options.pitchRad, 0.04, 1.35);
       const cosP = Math.cos(pitch);
@@ -228,7 +246,9 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         target.z + Math.cos(options.yawRad) * cosP * options.distanceM,
       );
 
-      const bounded = options.mode === 'third-person' ? pullCameraInsideBounds(target, desired, roomBounds) : desired;
+      const effectiveBounds =
+        options.mode === 'third-person' && allowFrontCutaway && roomBounds ? { ...roomBounds, maxZ: roomBounds.maxZ + 1.55 } : roomBounds;
+      const bounded = options.mode === 'third-person' ? pullCameraInsideBounds(target, desired, effectiveBounds) : desired;
       if (!hasSmooth || options.mode !== 'third-person') {
         smoothCamPos.copy(bounded);
         hasSmooth = true;
@@ -250,7 +270,7 @@ export function createWorldCameraController(initial?: Partial<WorldCameraOptions
         syncOrthoCameraDirect({
           orthoCam: orthoCamera,
           target,
-          worldHeight: clamp(options.distanceM * 1.18, 2.2, 8.2),
+          worldHeight: clamp(options.distanceM * 1.42, 3.2, 8.6),
           aspect: safeAspect,
           yawRad: options.yawRad,
           pitchRad: pitch,
