@@ -382,7 +382,9 @@ export function projectAnatomyLandmarksToViewport(params: {
   });
   const camPos = activeCam.position;
   const projList: ProjectedLandmark[] = [];
+  const seenIds = new Set<string>();
   for (const lm of visibleLms) {
+    if (seenIds.has(lm.id)) continue;
     if (lm.worldNormal) {
       _lmToCam.subVectors(camPos, lm.worldPos).normalize();
       if (lm.worldNormal.dot(_lmToCam) < -0.22) continue;
@@ -392,6 +394,7 @@ export function projectAnatomyLandmarksToViewport(params: {
     const sx = (_lmNdc.x * 0.5 + 0.5) * cw;
     const sy = (-_lmNdc.y * 0.5 + 0.5) * ch;
     if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx < 8 || sx > cw - 8 || sy < 8 || sy > ch - 8) continue;
+    seenIds.add(lm.id);
     projList.push({
       id: lm.id,
       label: lm.label,

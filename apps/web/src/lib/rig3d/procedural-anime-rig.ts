@@ -4262,9 +4262,15 @@ export function buildProceduralAnimeRig(pal: RigPalette, styleRender?: ArtStyleR
         : null,
     getAnatomyLandmarks: () => {
       const out: import('./mod-hooks').Rig3DAnatomyLandmark[] = [];
+      const seen = new Set<string>();
       for (const inst of mountedAttachments) {
         const list = inst.getLandmarks?.();
-        if (list?.length) out.push(...list);
+        if (!list?.length) continue;
+        for (const lm of list) {
+          if (!lm || seen.has(lm.id)) continue;
+          seen.add(lm.id);
+          out.push(lm);
+        }
       }
       return out;
     },

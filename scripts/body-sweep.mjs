@@ -8,6 +8,7 @@ import {
   garmentSourceIndices,
   GARMENT_BITS,
 } from '../apps/web/src/lib/rig3d/universal-human-data.ts';
+import { fitLegBends } from '../apps/web/src/lib/rig3d/leg-weights.ts';
 import { resolveStyleProfile } from '../apps/web/src/lib/rig3d/style-profile.ts';
 import { limits, captureShape, readProgression, shapeAt, defaultPlayback } from '../apps/web/src/lib/body-shape.ts';
 
@@ -57,23 +58,54 @@ for (let i = 0; i < Number(count); i++) {
   }
   const floor = Math.min(...ev.bodyPos.filter((_, k) => k % 3 === 1));
   if (Math.abs(floor) > 1e-5) faults.push('floor');
+  const bitMask = [GARMENT_BITS.TEE, GARMENT_BITS.TANK, GARMENT_BITS.TROUSERS, GARMENT_BITS.LONGSLEEVE][seed % 4];
+  const isUpper = !!(bitMask & (GARMENT_BITS.TANK | GARMENT_BITS.TEE | GARMENT_BITS.LONGSLEEVE));
   const fit = buildFittedGarmentGeometry(ev, {
     retainSources: true,
-    bitMask: [GARMENT_BITS.TEE, GARMENT_BITS.TANK, GARMENT_BITS.TROUSERS, GARMENT_BITS.LONGSLEEVE][seed % 4],
+    bitMask,
     offsetM: 0.006 * (1 + Number(spec.garmentEasePct) * 0.005),
   });
   const source = garmentSourceIndices(fit);
   const attr = fit.attributes;
   if (!source?.length || !attr.position.array.every(Number.isFinite)) faults.push('garment');
+  const expIdx = new Uint8Array(source.length * 4);
+  const expW = new Float32Array(source.length * 4);
+  for (let j = 0; j < source.length; j++) {
+    const b = 4 * source[j],
+      d = 4 * j;
+    for (let k = 0; k < 4; k++) {
+      expIdx[d + k] = ev.asset.bodySkinIdx[b + k];
+      expW[d + k] = ev.asset.bodySkinW[b + k] / 255;
+    }
+  }
+  fitLegBends(ev, source, expIdx, expW, true);
+  const names = ev.asset.meta.boneNames;
+  const chestBone = names.indexOf('chest');
+  const neckBone = names.indexOf('neck');
+  const lUpperArm = names.indexOf('lUpperArm');
+  const rUpperArm = names.indexOf('rUpperArm');
+  const lShoulder = names.indexOf('lShoulder');
+  const rShoulder = names.indexOf('rShoulder');
   for (let j = 0; j < source.length; j++) {
     const weight = attr.skinWeight.array,
       idx = attr.skinIndex.array;
+    const base = 4 * j;
+    const slots = expIdx.subarray(base, base + 4);
+    const hasChest = chestBone >= 0 && slots.includes(chestBone);
+    const hasArm = (lUpperArm >= 0 && slots.includes(lUpperArm)) || (rUpperArm >= 0 && slots.includes(rUpperArm));
+    const hasCollar =
+      neckBone >= 0 && slots.includes(neckBone) && ((lShoulder >= 0 && slots.includes(lShoulder)) || (rShoulder >= 0 && slots.includes(rShoulder)));
+    // Upper garments run bindGarmentOpenings, redistributing weight among already-occupied slots on collar/armhole vertices.
+    const openingEligible = isUpper && hasChest && (hasArm || hasCollar);
     let sum = 0;
     for (let k = 0; k < 4; k++) {
-      const w = 4 * j + k,
-        b = 4 * source[j] + k;
+      const w = base + k;
+      if (!Number.isFinite(weight[w]) || weight[w] < -1e-6) faults.push('weight sum');
       sum += weight[w];
-      if (idx[w] !== ev.asset.bodySkinIdx[b] || Math.abs(weight[w] - ev.asset.bodySkinW[b] / 255) > 1e-6) faults.push('transfer');
+      if (idx[w] !== expIdx[w]) faults.push('transfer');
+      else if (openingEligible) {
+        if (weight[w] > 1e-6 && !(expW[w] > 0)) faults.push('transfer');
+      } else if (Math.abs(weight[w] - expW[w]) > 1e-6) faults.push('transfer');
     }
     if (Math.abs(sum - 1) > 0.005) faults.push('weight sum');
     if (faults.length) break;

@@ -64,6 +64,14 @@
     { hex: '#8b9eb8', label: 'Steel Mist' },
     { hex: '#2e3440', label: 'Obsidian' },
   ];
+  const uniqueDefinitions = $derived.by(() => {
+    const seen = new Set<string>();
+    return definitions.filter((def) => {
+      if (seen.has(def.id)) return false;
+      seen.add(def.id);
+      return true;
+    });
+  });
 
   function stateFor(id: string): Rig3DOrificeInput {
     return inputs[id] ?? { enabled: true, openPct: 0, clenchPct: 0, wetness: 40, action: 'rest', phaseOffsetDeg: 0, prop: { kind: 'none' } };
@@ -94,7 +102,7 @@
     <p class="empty">Preparing the rig's port controllers…</p>
   {:else}
     <div class="orifice-badges" role="group" aria-label="Available ports">
-      {#each definitions as definition (definition.id)}
+      {#each uniqueDefinitions as definition (definition.id)}
         {@const metric = metrics[definition.id]}
         {@const state = stateFor(definition.id)}
         {@const isEnabled = state.enabled !== false}
@@ -131,7 +139,7 @@
     </div>
 
     <div class="orifice-cards">
-      {#each definitions as definition (definition.id)}
+      {#each uniqueDefinitions as definition (definition.id)}
         {@const state = stateFor(definition.id)}
         {@const metric = metrics[definition.id]}
         {@const isEnabled = state.enabled !== false}

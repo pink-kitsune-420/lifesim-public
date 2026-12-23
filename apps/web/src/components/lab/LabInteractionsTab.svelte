@@ -215,6 +215,23 @@
     /** The viewport's Inspect buttons already toggle X-ray and cutaway; this panel then holds only their settings. */
     viewportInspect?: boolean;
   } = $props();
+
+  const uniqueOrificeDefinitions = $derived.by(() => {
+    const seen = new Set<string>();
+    return orificeDefinitions.filter((def) => {
+      if (seen.has(def.id)) return false;
+      seen.add(def.id);
+      return true;
+    });
+  });
+  const uniqueScenePorts = $derived.by(() => {
+    const seen = new Set<string>();
+    return sceneData.ports.filter((port) => {
+      if (seen.has(port.portId)) return false;
+      seen.add(port.portId);
+      return true;
+    });
+  });
 </script>
 
 <div class="panel-stack">
@@ -223,7 +240,7 @@
     <p>Choose a target and camera to follow the surface during playback. All active orifices appear below automatically.</p>
     <div class="btn-strip" role="group" aria-label="Tracking preview">
       <select aria-label="Preview target" bind:value={selectedOrificeId} disabled={!orificeDefinitions.length}>
-        {#each orificeDefinitions as def (def.id)}<option value={def.id}>{def.label}</option>{/each}
+        {#each uniqueOrificeDefinitions as def (def.id)}<option value={def.id}>{def.label}</option>{/each}
       </select>
       {#each trackingShots as shot (shot.id)}
         <button
@@ -656,7 +673,7 @@
           <button type="button" class="pill-btn" onclick={addHand}>Reach toward {selectedOrificeId}</button>
         </div>
       {/if}
-      {#each sceneData.ports as port (port.portId)}
+      {#each uniqueScenePorts as port (port.portId)}
         {#each port.hands ?? [] as hand, i}
           {#if adultAddon && isAdultHooksAllowed(age) && hand.source.startsWith('self-')}
             {@const report = handReports.find((s) => s.source === hand.source && s.portId === port.portId)}

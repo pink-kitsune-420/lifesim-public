@@ -45,19 +45,35 @@
     }
     return out;
   };
-  const visibleExtensions = $derived.by(() =>
-    extensions
+  const visibleExtensions = $derived.by(() => {
+    const seenExt = new Set<string>();
+    return extensions
+      .filter((ext) => {
+        if (seenExt.has(ext.id)) return false;
+        seenExt.add(ext.id);
+        return true;
+      })
       .map((ext) => {
         const visible = fieldVisibility(readNormalized(ext.id, values));
+        const seenField = new Set<string>();
         const visibleFields = ext.fields.filter((f) => {
+          if (seenField.has(f.key)) return false;
           if (quickPortOnly && !f.quickPort) return false;
-          return visible(f.visibleWhen);
+          if (!visible(f.visibleWhen)) return false;
+          seenField.add(f.key);
+          return true;
         });
-        const quickPresets = quickPortOnly ? (ext.studioPresets ?? []).filter((p) => p.quickPort) : ext.studioPresets;
+        const seenPreset = new Set<string>();
+        const quickPresets = (quickPortOnly ? (ext.studioPresets ?? []).filter((p) => p.quickPort) : ext.studioPresets)?.filter((p) => {
+          const pk = p.id ?? p.label;
+          if (seenPreset.has(pk)) return false;
+          seenPreset.add(pk);
+          return true;
+        });
         return { ...ext, fields: visibleFields, studioPresets: quickPresets };
       })
-      .filter((ext) => ext.fields.length || (ext.studioPresets?.length ?? 0) > 0),
-  );
+      .filter((ext) => ext.fields.length || (ext.studioPresets?.length ?? 0) > 0);
+  });
   const count = $derived(visibleExtensions.reduce((n, ext) => n + ext.fields.length, 0));
   const filtered = $derived.by(() => {
     if (!filtering) return visibleExtensions;
@@ -127,7 +143,11 @@
 
   function groupPresets(presets: PresetItem[]): PresetGroup[] {
     const map = new Map<string, PresetItem[]>();
+    const seen = new Set<string>();
     for (const p of presets) {
+      const pk = p.id ?? p.label;
+      if (seen.has(pk)) continue;
+      seen.add(pk);
       const g = p.group?.trim() || 'Presets';
       let list = map.get(g);
       if (!list) {
